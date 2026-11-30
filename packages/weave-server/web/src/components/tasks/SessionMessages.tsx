@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, Square, SquareTerminal, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import type { HarnessLifecycle } from '@weavecode/core/harness';
@@ -133,22 +133,93 @@ const sendKeyOf = (): SendKeyMode =>
 const fmtTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}m` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
 
+/** 视口稳定窗：滚动停止后再静置这么久，才允许该行做重活（markdown 解析、
+ *  路径识别、渲染块切段、预览图标）。滚动中一律只摆纯文本占位。 */
+const ROW_SETTLE_MS = 140;
+
 /**
- * 气泡级富预览开关：独立小组件持有 useState（列表 map 里直接调 hooks 会在
- * 翻页增减条目时破坏 hooks 次序），右上角绝对定位一枚图标，开态把 `on` 经
- * render-prop 传回正文（markdown 据此内嵌文件卡片）。切换只重渲染这一条
- * 气泡，其余气泡的 memo 不破。
+ * 对话行的「视口稳定后激活」门：独立小组件持有 useState（列表 map 里直接调
+ * hooks 会在翻页增减条目时破坏 hooks 次序）。
+ *
+ * **为什么要门**：长会话首屏要解析上百条 markdown、扫上百条路径正则，是打开
+ * 卡顿的主因；且随滚动逐行进视口，等价于「滚到哪算到哪」的原地卡。这里让行
+ * 只在**进过视口且滚动已静止**后才激活一次，激活前只摆纯文本（可选中/可搜索，
+ * 不重解析、不识别路径、不出预览图标）；激活后常驻，来回滚动不反复重算。
+ *
+ * 还顺带持有气泡级富预览开关（`on`）；`richable` 也只在激活后才扫，避免预检
+ * 成本落在滚动期。
  */
-function PathRichFrame({
-  richable,
+function ConvRowGate({
+  bodyText,
   children,
 }: {
-  /** 识别到路径的气泡才可开（false 不出图标也不许切）。 */
-  richable: boolean;
-  children: (api: { on: boolean; toggle: () => void }) => void;
+  /** 用于富预览识别的正文；null = 本行不参与（如失败行）。 */
+  bodyText: string | null;
+  children: (api: {
+    /** 挂到行根元素上（IntersectionObserver 观察它）。 */
+    rowRef: (el: HTMLDivElement | null) => void;
+    /** 视口稳定后才 true；此后做重活。 */
+    active: boolean;
+    /** active 且正文里有路径——决定出不出预览图标。 */
+    richable: boolean;
+    /** 富预览开关态（且 richable）。 */
+    on: boolean;
+    toggle: () => void;
+  }) => ReactNode;
 }) {
+  const elRef = useRef<HTMLDivElement | null>(null);
+  const [active, setActive] = useState(false);
   const [on, setOn] = useState(false);
-  return <>{children({ on: on && richable, toggle: () => richable && setOn((v) => !v) })}</>;
+  const rowRef = useCallback((el: HTMLDivElement | null) => {
+    elRef.current = el;
+  }, []);
+  useEffect(() => {
+    if (active) return;
+    const el = elRef.current;
+    if (!el) return;
+    let visible = false;
+    let timer: number | null = null;
+    const arm = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      timer = window.setTimeout(() => setActive(true), ROW_SETTLE_MS);
+    };
+    const disarm = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const io = new IntersectionObserver(
+      (es) => {
+        for (const e of es) {
+          visible = e.isIntersecting;
+          if (visible) arm();
+          else disarm();
+        }
+      },
+      { rootMargin: '160px 0px' },
+    );
+    io.observe(el);
+    // 滚动一开始就推翻待激活（「不要滚动时也加载」）；停下后重新起表。
+    const onScroll = (): void => {
+      if (!visible) return;
+      disarm();
+      arm();
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      io.disconnect();
+      window.removeEventListener('scroll', onScroll, true);
+      disarm();
+    };
+  }, [active]);
+  // 只在激活后扫路径（滚动期不预检）。
+  const richable = useMemo(() => active && bodyText !== null && hasPathLike(bodyText), [active, bodyText]);
+  return (
+    <>
+      {children({ rowRef, active, richable, on: on && richable, toggle: () => richable && setOn((v) => !v) })}
+    </>
+  );
 }
 
 /**
@@ -640,10 +711,11 @@ export function SessionMessages({
     threadRef,
   });
 
-  // 浮窗/全屏对话占着屏幕右下角：AI 浮球（fixed right-4 bottom-4 z-50）会盖住
-  // composer 尾部——发送键序下拉点不开、无状态条时直接压输入框。挂载期间通知
-  // 浮球退场（conv-screen 总线；嵌入右栏不占右下角不退，pane 弹出窗是独立窗口无浮球）。
-  const convOverlay = !embedded && !minimized;
+  // 对话 composer 贴着视口右下角（浮窗/全屏/桌面嵌入右栏都算——右栏底沿就在
+  // 视口底部，AI 浮球 fixed right-4 bottom-4 会盖住 ESC/Enter/发送键——2026-11-29
+  // 用户实测）。挂载期间通知浮球退场（conv-screen 总线）；pane 弹出窗是独立
+  // 窗口无浮球，置位无害。
+  const convOverlay = !minimized;
   useEffect(() => {
     if (!convOverlay) return;
     setConvOverlayOpen(true);
@@ -1329,21 +1401,27 @@ export function SessionMessages({
                 if (unit.kind === 'group') {
                   const g = unit.group;
                   return (
-                    <div key={g.key} data-conv-anchor={g.key} className="weave-conv-row group/stack">
-                      <NarrationStack
-                        group={g}
-                        selecting={selecting}
-                        coarse={coarse}
-                        isOpen={isOpen}
-                        toggleOpen={toggleOpen}
-                        pickedCount={groupPickedCount(g.segs)}
-                        allPicked={groupAllPicked(g.segs)}
-                        segPickedKeys={picked}
-                        onToggleSeg={togglePick}
-                        onToggleGroup={() => toggleGroup(g.segs)}
-                        bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
-                      />
-                    </div>
+                    <ConvRowGate key={g.key} bodyText={null}>
+                      {({ rowRef, active }) => (
+                        <div ref={rowRef} data-conv-anchor={g.key} className="weave-conv-row group/stack">
+                          <NarrationStack
+                            group={g}
+                            sessionId={sessionId}
+                            active={active}
+                            selecting={selecting}
+                            coarse={coarse}
+                            isOpen={isOpen}
+                            toggleOpen={toggleOpen}
+                            pickedCount={groupPickedCount(g.segs)}
+                            allPicked={groupAllPicked(g.segs)}
+                            segPickedKeys={picked}
+                            onToggleSeg={togglePick}
+                            onToggleGroup={() => toggleGroup(g.segs)}
+                            bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
+                          />
+                        </div>
+                      )}
+                    </ConvRowGate>
                   );
                 }
                 const m = unit.entry;
@@ -1360,25 +1438,23 @@ export function SessionMessages({
                   );
                 }
                 if (m.role === 'assistant') {
-                  // 渲染块引用行只在最终回复出现；无引用行时 null（走原路渲染，零开销）
-                  const vizSegs = m.failed ? null : hasVisualizeRef(m.text) ? visualizeSegments(m.text) : null;
-                  const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
-                  // 富预览（气泡级开关）：只在识别到路径的气泡出图标，默认关。
-                  const pathRichable = !m.failed && hasPathLike(m.text);
                   return (
-                    <div
-                      key={m.key}
-                      data-conv-anchor={m.key}
-                      {...rowProps(m.key)}
-                      className={cn(
-                        // touch-manipulation：双击是我们开菜单的手势，压掉移动浏览器的双击缩放
-                        'weave-conv-row flex touch-manipulation justify-start',
-                        selecting && 'select-none',
-                      )}
-                    >
-                      <PathRichFrame richable={pathRichable}>
-                      {({ on: pathRich, toggle: togglePathRich }) => (
-                      <>
+                    <ConvRowGate key={m.key} bodyText={m.failed ? null : m.text}>
+                      {({ rowRef, active, richable, on: pathRich, toggle: togglePathRich }) => {
+                        // 渲染块引用行只在**激活后**才切（滚动期不扫）；无引用行 null。
+                        const vizSegs = !active || m.failed ? null : hasVisualizeRef(m.text) ? visualizeSegments(m.text) : null;
+                        const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
+                        return (
+                          <div
+                            ref={rowRef}
+                            data-conv-anchor={m.key}
+                            {...rowProps(m.key)}
+                            className={cn(
+                              // touch-manipulation：双击是我们开菜单的手势，压掉移动浏览器的双击缩放
+                              'weave-conv-row flex touch-manipulation justify-start',
+                              selecting && 'select-none',
+                            )}
+                          >
                       {/* 长内容（markdown 里没得换行的长串）在气泡自己里面横滚，
                           不把整块对话撑出横向滚动条。过程输出单段（未成叠）与叠层
                           顶卡同款右侧滑入——实时进场的第一段也有方向感。 */}
@@ -1435,7 +1511,7 @@ export function SessionMessages({
                               ↑{fmtTokens(m.tokens.in)} ↓{fmtTokens(m.tokens.out)}
                             </span>
                           )}
-                          {pathRichable && (
+                          {richable && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1460,7 +1536,7 @@ export function SessionMessages({
                             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                             {m.text}
                           </p>
-                        ) : (
+                        ) : active ? (
                           <Collapsible
                             text={m.text}
                             open={isOpen(m.key)}
@@ -1484,13 +1560,17 @@ export function SessionMessages({
                               </div>
                             )}
                           </Collapsible>
+                        ) : (
+                          // 未激活（滚动中/未进视口）：纯文本占位，可选中可搜索，
+                          // 不解析 markdown、不识别路径——重活等视口稳定再做。
+                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-200">{m.text}</p>
                         )}
-                      </div>
-                      </>
-                      )}
-                      </PathRichFrame>
-                      {selecting && <CheckBox on={picked.has(m.key)} className="ml-1.5 mt-1" />}
-                    </div>
+                          </div>
+                          {selecting && <CheckBox on={picked.has(m.key)} className="ml-1.5 mt-1" />}
+                          </div>
+                        );
+                      }}
+                    </ConvRowGate>
                   );
                 }
                 const pipe = m.pipe;
@@ -1513,14 +1593,14 @@ export function SessionMessages({
                   (a) => !isImageUpload(a) || !inlinedIds.has(a.id),
                 );
                 // 用户气泡同享富预览开关（路径在发送正文里同样常见——上传图路径、
-                // 粘贴的报错路径）；只在识别到路径的气泡出图标。
-                const userPathRichable = !cmdTokens && hasPathLike(m.text);
+                // 粘贴的报错路径）；只在识别到路径的气泡出图标。命令回显不参与。
+                const userBodyText = cmdTokens.some((tok) => 'cmd' in tok) ? null : m.text;
                 return (
-                  <PathRichFrame richable={userPathRichable}>
-                  {({ on: userPathRich }) => (
+                  <ConvRowGate key={m.key} bodyText={userBodyText}>
+                  {({ rowRef, active, richable: userRichable, on: userPathRich, toggle: toggleUserPathRich }) => (
                   <>
                   <div
-                    key={m.key}
+                    ref={rowRef}
                     data-conv-anchor={m.key}
                     {...rowProps(m.key)}
                     className={cn(
@@ -1590,6 +1670,22 @@ export function SessionMessages({
                         <span className="ml-auto shrink-0 text-10 text-neutral-400">
                           {formatStamp(m.at)}
                         </span>
+                        {userRichable && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleUserPathRich();
+                            }}
+                            title={t('tasks.convPathRich')}
+                            className={cn(
+                              'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
+                              userPathRich ? 'text-sky-400' : 'text-neutral-500 hover:text-neutral-300',
+                            )}
+                          >
+                            <FileCode className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                       {/* 随附文件：图出缩略图（点开大图），其余出可下载的文件行。
                           已按记号内联回正文的图不重复摆（见上方 inlineSegs）。 */}
@@ -1667,7 +1763,11 @@ export function SessionMessages({
                                 </button>
                               </Tooltip>
                             ) : seg.text.trim() ? (
-                              <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userPathRich} />
+                              active ? (
+                                <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userPathRich} />
+                              ) : (
+                                <p key={i} className="whitespace-pre-wrap break-words text-xs leading-relaxed">{seg.text}</p>
+                              )
                             ) : null,
                           )}
                         </div>
@@ -1696,6 +1796,7 @@ export function SessionMessages({
                             箭头是唯一收/展入口（缺省只展开最新那条）。带图分段与命令
                             回显两支不收——前者收了会把图藏进渐隐里，后者的 `<pre>`
                             自己封顶 max-h-40。 */
+                        active ? (
                         <Collapsible
                           text={m.text}
                           open={isOpen(m.key)}
@@ -1706,6 +1807,9 @@ export function SessionMessages({
                             <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={userPathRich} />
                           </div>
                         </Collapsible>
+                        ) : (
+                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{m.text}</p>
+                        )
                       )}
                       {/* 判死落定（会话进程不在）：说人话，别把英文技术串端上来 */}
                       {pipe?.reason === 'offline' ? (
@@ -1778,7 +1882,7 @@ export function SessionMessages({
                   </div>
                   </>
                   )}
-                  </PathRichFrame>
+                  </ConvRowGate>
                 );
               })}
               {/* 发送队列 = 尾巴上的「最新几条」：还没落进事件流的行（排队/在飞/已发出
