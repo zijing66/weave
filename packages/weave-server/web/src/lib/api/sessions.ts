@@ -65,6 +65,10 @@ export interface SessionRow {
     | null;
   /** 还没等到用户 prompt（1 小时快速过期档）：编排的会话选择器按它排除。 */
   promptless?: boolean;
+  /** 只读分享数（未吊销；服务端派生）：>0 会话卡亮分享图标。 */
+  shareCount?: number;
+  /** 正被观看的访客数（服务端派生）：>0 亮观看角标。 */
+  shareViewers?: number;
 }
 
 /** GET /sessions 载荷：会话行 + 各 harness 的模型别名表（别名 → 真名）。 */

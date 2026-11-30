@@ -1,33 +1,30 @@
 import path from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { HARNESS_KEYS, HARNESS_DIRS, LOCAL_INSTRUCTION_FILES, logger } from '@weavecode/core';
+import { LOCAL_INSTRUCTION_FILES, logger } from '@weavecode/core';
 import { t } from '../i18n/index.js';
 import { findGitRepoRoot } from './git-commit.js';
 
 /**
  * weave 生成物的 git 免登记（`.git/info/exclude`，2026-11-13 用户裁决「init
- * 完全无污染」）。
+ * 完全无污染」；2026-11-27 收窄裁决：**只免登记 weave 自己的运行态**）。
  *
- * 生成目录（`.claude/` / `.codex/` / `.weave/`）与本机私有指令文件
- * （`CLAUDE.local.md` / `AGENTS.override.md`）全部登记 exclude——git status
- * 零痕迹、用户的根 `.gitignore` 永不碰、也不再有嵌套 `.gitignore` 待提交项。
- * exclude 的 per-clone 语义恰好正确：机器本地、可再生，协作者自己跑 weave init
- * 时各自拿到自己的 exclude 块。git 仓缺席时静默跳过。
+ * `.claude/` / `.codex/` 里的 settings/skills/commands/agents 是用户可审阅、
+ * 可提交的项目资产，weave 不替用户决定排除——整目录 exclude 会把它们从
+ * `git status` 里藏掉。exclude 只收：`.weave/`（运行态）与本机私有指令文件
+ * （`CLAUDE.local.md` / `AGENTS.override.md`，机器本地、不进仓）。用户的根
+ * `.gitignore` 永不碰。exclude 的 per-clone 语义恰好正确：协作者自己跑
+ * weave init 时各自拿到自己的 exclude 块。git 仓缺席时静默跳过。
  *
  * 写入走 `# weave:start/end` 标记块（与 CLAUDE.md 管理块同约定）：重跑 init
- * 原地替换，幂等。
+ * 原地替换，幂等（含 2026-11-13 旧形 `.claude/ .codex/` 整目录行的升级）。
  */
 
 export const EXCLUDE_BLOCK_START = '# weave:start';
 export const EXCLUDE_BLOCK_END = '# weave:end';
 
-/** 免登记名单：生成目录（harness 注册表派生）+ local 指令文件。 */
+/** 免登记名单：weave 运行态目录 + local 指令文件（不含 harness 生成目录）。 */
 export function excludeEntries(): readonly string[] {
-  return [
-    ...HARNESS_KEYS.map((h) => `${HARNESS_DIRS[h].projectDir}/`),
-    '.weave/',
-    ...LOCAL_INSTRUCTION_FILES,
-  ];
+  return ['.weave/', ...LOCAL_INSTRUCTION_FILES];
 }
 
 /**
@@ -43,10 +40,21 @@ export async function ensureGitExcludes(targetDir: string): Promise<void> {
   const startIdx = existing.indexOf(EXCLUDE_BLOCK_START);
   const endIdx = existing.indexOf(EXCLUDE_BLOCK_END);
 
-  // 标记块已在 → 内容不变就是幂等命中（行集固定，无需重写）
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) return;
-
   const block = `${EXCLUDE_BLOCK_START}\n${excludeEntries().join('\n')}\n${EXCLUDE_BLOCK_END}\n`;
+
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    // 标记块已在：行集等于当前名单就是幂等命中；不等（旧形 `.claude/` 整目录
+    // 行等）= 用户块外内容原样、weave 段原地替换——init 即修正过时配置。
+    const current = existing.slice(startIdx, endIdx + EXCLUDE_BLOCK_END.length) + '\n';
+    if (current === block) return;
+    // block 自带收尾换行；旧段后的换行不再重复（否则块尾双 \n）
+    const tail = existing.slice(endIdx + EXCLUDE_BLOCK_END.length);
+    const merged = existing.slice(0, startIdx) + block + (tail.startsWith('\n') && !tail.startsWith('\n\n') ? tail.slice(1) : tail);
+    await writeFile(excludePath, merged, 'utf-8');
+    logger.dim(t('init.exclude.updated', { file: path.relative(repoRoot, excludePath) }));
+    return;
+  }
+
   const merged =
     startIdx !== -1 || endIdx !== -1
       ? existing // 半截块（手动删了一半）：不猜，原样保留

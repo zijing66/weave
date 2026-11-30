@@ -1,7 +1,9 @@
-import { stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isHarness, type Harness } from '@weavecode/core';
-import type { ResumeCommandSpec } from '@weavecode/harness';
+import { CLAUDE_ASSETS, type ResumeCommandSpec } from '@weavecode/harness';
 import type { WeaveServerDeps } from './server.js';
 import { readDaemonSettings, type TerminalSettings } from './settings.js';
 import { defaultProjectOpener, terminalBackendFor } from './opener.js';
@@ -71,6 +73,8 @@ export async function spawnHeadlessInstance(
     args: string[];
     cwd: string;
     instanceId?: string;
+    /** 已知 sessionId（resume 路径）：`/tui fullscreen` 引导按会话去重。 */
+    sessionId?: string;
     headlessEnv?: boolean;
     /** runtimeSupervisor 缺席的错误码：resume 链历史口径 503，new-session 501。 */
     missingSupervisorStatus?: 501 | 503;
@@ -89,6 +93,7 @@ export async function spawnHeadlessInstance(
   // 发 DEC 2026 同步块（xterm 6 原子提交，中间态不再画出）；fullscreen 引导
   // 切备用屏渲染器（官方 flicker-free），重复帧整根消失。注入只对 claude。
   const isClaude = meta.harness === 'claude';
+  if (isClaude) await ensureClaudeTuiFullscreen();
   try {
     await deps.runtimeSupervisor.spawnInstance(
       {
@@ -107,7 +112,7 @@ export async function spawnHeadlessInstance(
       },
       meta,
     );
-    if (isClaude) scheduleTuiFullscreen(deps.runtimeSupervisor, instanceId);
+    if (isClaude) await ensureClaudeTuiFullscreen();
     return { ok: true, instanceId };
   } catch (e) {
     return { ok: false, status: 503, error: `Runtime host spawn failed: ${e instanceof Error ? e.message : e}` };
@@ -267,24 +272,31 @@ export function sweepDisplacedWebInstances(
 }
 
 /**
- * claude headless 实例的 `/tui fullscreen` 引导（≥2.1.110）：TUI 冷启动 2-6s，
- * 注入早了整段被吃——T1 贴文本+提交、T2 重来（与 bootstrap 三拍同哲学，压缩到
- * 两拍：fullscreen 是幂等本地命令，重发无害）。fire-and-forget、失败静默。
+ * claude 的 TUI 渲染模式直接落用户级 settings.json（`tui: "fullscreen"`，
+ * scope=any、跨会话持久）：spawn 前确保键就位，冷启动即带 fullscreen 渲染器，
+ * 不再走 stdin 引导（`/tui fullscreen` 每实例重发曾堆满对话气泡——用户裁决
+ * 「全局生效不需要额外发，直接改配置」）。只补缺：键已是 fullscreen 不动；
+ * 用户显式设了 default/其它值也尊重，不抢。失败静默（最坏退回旧行为）。
  */
-const TUI_FULLSCREEN_AT_MS = 8_000;
-const TUI_FULLSCREEN_RETRY_MS = 14_000;
-
-function scheduleTuiFullscreen(supervisor: NonNullable<SessionOpenDeps['runtimeSupervisor']>, instanceId: string): void {
-  void (async () => {
-    for (const delay of [TUI_FULLSCREEN_AT_MS, TUI_FULLSCREEN_RETRY_MS]) {
-      await new Promise((r) => setTimeout(r, delay));
-      try {
-        await supervisor.sendStdin(instanceId, '/tui fullscreen\r');
-      } catch {
-        return; // 实例已没了：后续拍全放弃
+async function ensureClaudeTuiFullscreen(): Promise<void> {
+  try {
+    const file = CLAUDE_ASSETS.userConfigFile(homedir());
+    let settings: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        settings = parsed as Record<string, unknown>;
       }
+    } catch {
+      /* 缺失/损坏：从空档起写 */
     }
-  })();
+    if (settings.tui === 'fullscreen') return;
+    settings.tui = 'fullscreen';
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+  } catch {
+    /* 写不进就算了：渲染模式回退宿主自选 */
+  }
 }
 
 /** 交互式 resume 的门禁（外部终端开窗与 Web 终端 headless 恢复共用这一份判据）。 */
@@ -370,6 +382,7 @@ export async function openSessionTerminal(
         command: spec.bin,
         args,
         cwd: runCwd,
+        sessionId,
         missingSupervisorStatus: 503,
       });
       if (!spawned.ok) return spawned;

@@ -299,6 +299,12 @@ export class AckGate {
         ...msg,
         acked: true,
         stalled: false,
+        // 回执命中即送达已成事实：行还停在 delivering（runTerminal 协程死于重启窗
+        // 等）就在这一拍收尾成 delivered——delivering+acked 的行 listVisible 无
+        // TTL 常驻、探针又只管未 acked 的，没人收尾就永远「投递中」。
+        ...(msg.status === 'delivering'
+          ? { status: 'delivered', settledAt: new Date().toISOString() }
+          : {}),
         ...(eventId === undefined ? {} : { ackedEventId: eventId }),
       });
       // 回执命中暂停闸成因 → 闸解除；队头在等它 → 撤防（下一条可以发了）。

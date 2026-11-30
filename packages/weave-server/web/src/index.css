@@ -1019,3 +1019,19 @@
 [data-theme='dark'] .terminal-block-hidden {
   --w-grid-alpha: 0.1;
 }
+
+/* ---- 分享访客页弹幕：右侧进场、匀速左移飞出（子弹幕流） ---- */
+@keyframes share-danmaku-fly {
+  from {
+    transform: translateX(100vw);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+.share-danmaku-fly {
+  right: 0;
+  animation-name: share-danmaku-fly;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}

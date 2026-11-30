@@ -9,7 +9,7 @@ import { useT, type TFunc } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AgentBadge } from '@/components/AgentBadge';
-import { AlertTriangle, Archive, Bell, BellRing, Check, ChevronDown, Copy, Cpu, Eye, EyeOff, FileWarning, HardDrive, HelpCircle, Loader2, MemoryStick, MessageSquareText, Pencil, Power, SquareTerminal, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, Bell, BellRing, Check, ChevronDown, Copy, Cpu, Eye, EyeOff, FileWarning, HardDrive, HelpCircle, Loader2, MemoryStick, MessageSquareText, Pencil, Power, Share2, SquareTerminal, Trash2 } from 'lucide-react';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useToast } from '@/components/Toast';
 import { api } from '@/lib/api';
@@ -624,6 +624,22 @@ export function SessionList({
                   </span>
                 </Tooltip>
               )}
+              {/* 只读分享：有分享亮链接徽标（数 = 分享数）；正被观看时旁观眼睛
+                  替代——观看比「存在分享」更值得注意，一格一个信号。纯指示。 */}
+              {(s.shareViewers ?? 0) > 0 ? (
+                <Tooltip label={t('share.viewing', { n: s.shareViewers ?? 0 })}>
+                  <span className="inline-flex items-center gap-0.5 rounded border border-sky-400/40 bg-sky-500/10 px-1 py-0.5 text-10 font-semibold leading-none text-sky-300">
+                    <Eye className="h-3 w-3" />
+                    {s.shareViewers}
+                  </span>
+                </Tooltip>
+              ) : (s.shareCount ?? 0) > 0 ? (
+                <Tooltip label={t('share.sharedBadge', { n: s.shareCount ?? 0 })}>
+                  <span className="inline-flex items-center gap-0.5 rounded border border-edge/[0.12] bg-edge/[0.04] px-1 py-0.5 text-10 font-semibold leading-none text-neutral-400">
+                    <Share2 className="h-3 w-3" />
+                  </span>
+                </Tooltip>
+              ) : null}
               {/* 消息信号同一格（与动作按钮同行、贴在按钮组左侧）：同一枚消息图标
                   三态换色，一次只亮一个——失败红 > 在途 amber > 草稿 blue（状态机
                   从后往前：failed 是更靠后的态；草稿在 composer，最靠前）。

@@ -746,7 +746,9 @@ export function failedTail(
   return !hasQueued && tail?.failed === true ? tail : null;
 }
 
-/** 命令执行记录插进对话流（按时刻定位；与事件条目同一条时间线）。 */
+/** 命令执行记录插进对话流（按时刻定位；与事件条目同一条时间线）。
+ *  weave 代发的引导命令（`/tui fullscreen`，headless spawn 的防闪烁注入）不是
+ *  用户说的话——不插气泡（历史转录里已落的也不补显）。 */
 export function withCommands(
   entries: readonly ConvEntry[],
   executions: readonly CommandExecutionRow[] | null,
@@ -754,6 +756,7 @@ export function withCommands(
   if (!executions || executions.length === 0) return [...entries];
   const out = [...entries];
   for (const x of executions) {
+    if ((x.sigil ?? '/') === '/' && x.name === 'tui' && x.args?.trim() === 'fullscreen') continue;
     const sigil = x.sigil ?? '/';
     const entry: ConvEntry = {
       key: `x${x.at}:${x.name}`,

@@ -26,7 +26,8 @@ export type Route =
   | { kind: 'project'; projectId: number; category: MainCategory; sessionId: string | null }
   | { kind: 'rpg'; scene: string }
   | { kind: 'market' }
-  | { kind: 'pane-frame' };
+  | { kind: 'pane-frame' }
+  | { kind: 'share'; shareId: string };
 
 const DEFAULT_CATEGORY: MainCategory = 'tasks';
 const CATEGORY_KEYS: readonly string[] = MAIN_CATEGORIES.map((c) => c.key);
@@ -42,6 +43,8 @@ export function parseRoute(pathname: string): Route {
   if (parts[0] === 'rpg') return { kind: 'rpg', scene: parts[1] ?? 'home' };
   if (parts[0] === 'marketplace') return { kind: 'market' };
   if (parts[0] === 'pane-frame') return { kind: 'pane-frame' };
+  // 会话只读分享（访客页；独立于 dashboard 登录门，凭据是 share cookie）。
+  if (parts[0] === 'share' && parts[1]) return { kind: 'share', shareId: parts[1] };
   if (parts[0] === 'p') {
     const projectId = Number(parts[1]);
     if (!Number.isInteger(projectId) || projectId <= 0) return { kind: 'none' };
@@ -60,6 +63,7 @@ export function routeToPath(route: Route): string {
   if (route.kind === 'rpg') return `/rpg/${route.scene}`;
   if (route.kind === 'market') return '/marketplace';
   if (route.kind === 'pane-frame') return '/pane-frame';
+  if (route.kind === 'share') return `/share/${route.shareId}`;
   if (route.kind === 'global') return `/g/${route.category}`;
   const base = `/p/${route.projectId}/${route.category}`;
   return route.sessionId === null ? base : `${base}/${encodeURIComponent(route.sessionId)}`;

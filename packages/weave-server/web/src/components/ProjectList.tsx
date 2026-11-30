@@ -54,6 +54,7 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Share2,
   Wrench,
   Settings,
   Terminal,
@@ -93,6 +94,8 @@ interface ProjectListProps {
   onOpenWebTerminal?: (project: ProjectRow, instance: AgentInstanceRow) => void;
   /** Row badges: 该项目各 harness 的「运行中/就绪」会话计数（全局状态总线供给）。 */
   sessionStatsOf?: (projectId: number) => HarnessSessionCounts[] | undefined;
+  /** 该项目的只读分享数 / 观看数（全局状态总线派生，会话行字段求和）：有则亮徽标。 */
+  shareStatsOf?: (projectId: number) => { shares: number; viewers: number } | undefined;
   /** 该项目下待答的阻塞问题数：有则卡片边框换成与会话行问答图标同一档 amber。 */
   pendingQuestionsOf?: (projectId: number) => number;
   /** 该项目下会话的消息信号（会话行消息图标同款三态汇总）：失败红 > 在途 amber
@@ -239,6 +242,7 @@ export function ProjectList({
   openTerminalStateOf,
   onCloseTerminal,
   sessionStatsOf,
+  shareStatsOf,
   pendingQuestionsOf,
   messageSignalOf,
   terminalsOf,
@@ -713,6 +717,7 @@ export function ProjectList({
           const pending = summary?.available;
           const initVersionLag = summary?.initVersionBehind;
           const stats = sessionStatsOf?.(p.id) ?? [];
+          const shareStats = shareStatsOf?.(p.id);
           const terminals = terminalsOf?.(p.id) ?? 0;
           const terminalsHidden = terminalsHiddenOf?.(p.id) ?? 0;
           const terminalsVisible = Math.max(0, terminals - terminalsHidden);
@@ -829,6 +834,27 @@ export function ProjectList({
                     {p.superagent && <Badge variant="superagent">superagent</Badge>}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                    {shareStats && (shareStats.viewers > 0 || shareStats.shares > 0) && (
+                      <Tooltip
+                        label={
+                          shareStats.viewers > 0
+                            ? t('share.viewing', { n: shareStats.viewers })
+                            : t('share.sharedBadge', { n: shareStats.shares })
+                        }
+                      >
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-0.5 rounded-full px-1.5 text-10 leading-4',
+                            shareStats.viewers > 0
+                              ? 'bg-sky-900/40 text-sky-300'
+                              : 'bg-edge/[0.06] text-neutral-400',
+                          )}
+                        >
+                          <Share2 className="h-3 w-3" />
+                          {shareStats.viewers > 0 ? shareStats.viewers : shareStats.shares}
+                        </span>
+                      </Tooltip>
+                    )}
                     <SessionBadges counts={stats} />
                     <HealthBadge projectId={p.id} />
                     {expeditionBadge > 0 && (

@@ -3,9 +3,11 @@ import path from 'node:path';
 import { readdir } from 'node:fs/promises';
 import { openDatabase } from '../db/db.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
+import { SessionShareRepository } from '../repositories/session-shares.js';
 import { RuntimeSupervisor } from '../runtime/supervisor.js';
 import { TerminalGateway } from '../runtime/terminal/session-gateway.js';
 import { attachTerminalWebSocket } from '../runtime/terminal/ws-endpoint.js';
+import { shareAccessVerifierOf } from './server.js';
 import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
 import { BackupEngine, applyPendingRestore } from './backup.js';
 import { startBackupScheduler } from './backup-scheduler.js';
@@ -268,6 +270,7 @@ export async function startDaemon(): Promise<void> {
   // Agent Runtime（B1）：supervisor 懒连——Host 起不来/不在不拦 daemon（层②
   // headless 通道只是缺席，外部终端通道照常）。对账 fire-and-forget（异步）。
   const agentInstances = new AgentInstanceRepository(db);
+  const sessionShares = new SessionShareRepository(db);
   const runtimeSup = new RuntimeSupervisor(agentInstances);
   // B3：终端流 Gateway——订阅 Host 事件流，/terminals/ws 的广播/重放/Lease 面。
   const terminalGateway = new TerminalGateway(runtimeSup);
@@ -970,6 +973,7 @@ export async function startDaemon(): Promise<void> {
     pushSubscriptions,
     pushNotifier,
     notifyChannels,
+    sessionShares,
     rpgRoles,
     rpgGrowth,
     rpgScores,
@@ -999,7 +1003,16 @@ export async function startDaemon(): Promise<void> {
   const server = await createDaemonServer(requestHandler);
   // B3：终端流 WS（挂同一 server 的 upgrade；不挂会把 WS upgrade 当普通请求回落 SPA）。
   if (terminalGateway && runtimeSup) {
-    attachTerminalWebSocket(server, { auth, runtimeSupervisor: runtimeSup }, terminalGateway);
+    attachTerminalWebSocket(
+      server,
+      {
+        auth,
+        runtimeSupervisor: runtimeSup,
+        agentInstances,
+        shareAuth: shareAccessVerifierOf({ auth, sessionShares }),
+      },
+      terminalGateway,
+    );
   }
 
   // mTCP 发现（E3）：联邦/广播开关（settings federation）开着才播；只广播不

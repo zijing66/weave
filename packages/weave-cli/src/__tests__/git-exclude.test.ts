@@ -18,15 +18,15 @@ const excludeOf = async (repo = tmpDir): Promise<string> =>
   readFile(path.join(repo, '.git', 'info', 'exclude'), 'utf-8');
 
 describe('excludeEntries', () => {
-  it('lists generated dirs of every harness plus local instruction files', () => {
+  it('lists weave runtime state only — harness dirs stay visible to the user', () => {
     const entries = excludeEntries();
-    expect(entries).toContain('.claude/');
-    expect(entries).toContain('.codex/');
     expect(entries).toContain('.weave/');
     expect(entries).toContain('CLAUDE.local.md');
     expect(entries).toContain('AGENTS.override.md');
-    // 旧条目已退役：.weave/ 整目录进 exclude 后，单列 token 冗余
-    expect(entries).not.toContain('.weave/token');
+    // 2026-11-27 收窄裁决：.claude/.codex 里的 skills/commands 是可提交资产，
+    // 不整目录排除（用户自己决定）；本机指令文件仍免登记
+    expect(entries).not.toContain('.claude/');
+    expect(entries).not.toContain('.codex/');
   });
 });
 
@@ -70,11 +70,35 @@ describe('ensureGitExcludes', () => {
     expect(await excludeOf()).toBe('# weave:start\nFOO\n');
   });
 
-  it('skips writing when the block already exists (even with other content)', async () => {
+  it('replaces a stale block in place (user content before/after kept)', async () => {
     await mkdir(path.join(tmpDir, '.git', 'info'), { recursive: true });
-    const pre = `user rule\n# weave:start\nX\n# weave:end\ntrailing\n`;
+    const pre = 'user rule\n# weave:start\nX\n# weave:end\ntrailing\n';
     await writeFile(path.join(tmpDir, '.git', 'info', 'exclude'), pre);
     await ensureGitExcludes(tmpDir);
-    expect(await excludeOf()).toBe(pre);
+    const text = await excludeOf();
+    expect(text.startsWith('user rule\n')).toBe(true);
+    expect(text.endsWith('trailing\n')).toBe(true);
+    expect(text).toContain('.weave/'); // 段内已换成当前名单
+  });
+
+  it('upgrades a legacy block in place (whole-dir lines narrowed, user content kept)', async () => {
+    await mkdir(path.join(tmpDir, '.git', 'info'), { recursive: true });
+    const legacy = 'user rule\n\n# weave:start\n.claude/\n.codex/\n.weave/\nCLAUDE.local.md\nAGENTS.override.md\n# weave:end\n';
+    await writeFile(path.join(tmpDir, '.git', 'info', 'exclude'), legacy);
+    await ensureGitExcludes(tmpDir);
+    const text = await excludeOf();
+    expect(text.startsWith('user rule\n\n')).toBe(true); // 用户内容原样
+    expect(text).toContain('.weave/');
+    expect(text).not.toContain('.claude/'); // 旧整目录行被替换
+    expect(text.endsWith('# weave:end\n')).toBe(true); // 块后无残留
+  });
+
+  it('current-form block is an idempotent hit (no rewrite)', async () => {
+    await mkdir(path.join(tmpDir, '.git', 'info'), { recursive: true });
+    await writeFile(path.join(tmpDir, '.git', 'info', 'exclude'), 'user rule\n');
+    await ensureGitExcludes(tmpDir);
+    const first = await excludeOf();
+    await ensureGitExcludes(tmpDir);
+    expect(await excludeOf()).toBe(first);
   });
 });
