@@ -3,6 +3,7 @@ import { homedir as osHomedir } from 'node:os';
 import path from 'node:path';
 import type { CommandExecution, CommandsSurface, HarnessCommand } from '../driver.js';
 import { execCli as claudeExec, type PluginExecutor } from './plugins.js';
+import { cachedInitProbe, probeInit } from './init-probe.js';
 import { readNewLines, transcriptSize, type LineCursor } from './transcript-cursor.js';
 
 /**
@@ -415,6 +416,21 @@ export async function commandExecutions(transcriptPath: string): Promise<Command
 const LIST_TTL_MS = 60_000;
 const LIST_CACHE_MAX = 16;
 
+/** 写短缓存并返回（list 的收尾，抽出来只是少一份重复）。 */
+function surfaceFinish(
+  key: string,
+  now: number,
+  rows: HarnessCommand[],
+  cache: Map<string, { at: number; rows: HarnessCommand[] }>,
+): HarnessCommand[] {
+  if (cache.size >= LIST_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, { at: now, rows });
+  return rows;
+}
+
 export function createClaudeCommandSurface(deps: { exec?: PluginExecutor } = {}): CommandsSurface {
   const exec = deps.exec ?? claudeExec;
   const cache = new Map<string, { at: number; rows: HarnessCommand[] }>();
@@ -432,20 +448,29 @@ export function createClaudeCommandSurface(deps: { exec?: PluginExecutor } = {})
       const hit = cache.get(key);
       if (hit && now - hit.at < LIST_TTL_MS) return hit.rows;
       const home = path.join(homedir, '.claude');
-      const rows = dedupe([
-        ...BUILTINS,
+      const local = [
         ...(await readCommands(path.join(projectPath, '.claude', 'commands'))),
         ...(await readCommands(path.join(home, 'commands'))),
         ...(await readSkills(path.join(projectPath, '.claude', 'skills'))),
         ...(await readSkills(path.join(home, 'skills'))),
         ...((await enabledPluginSkills(exec)) ?? (await readPluginSkills(home))),
-      ]);
-      if (cache.size >= LIST_CACHE_MAX) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
+      ];
+      // 内置 skill（simplify / code-review / dataviz…）没有目录可扫，实时信源 =
+      // init 探针的 `slash_commands` 全集：与「BUILTINS 快照 + 本地扫描」做差集，
+      // 剩下的就是宿主内置的 prompt 型 skill。探针没跑过（首启）先返回快照账、
+      // **不写短缓存**——探针 ~9s 落账后下一拍 list 重算就补上；写了的话快照账
+      // 会被钉满 60s（实测空窗）。探针失败也是这个节奏，每拍重试一次。
+      const probe = cachedInitProbe();
+      if (!probe) {
+        void probeInit();
+        const rows = dedupe([...BUILTINS, ...local]);
+        return rows;
       }
-      cache.set(key, { at: now, rows });
-      return rows;
+      const known = new Set([...BUILTINS, ...local].map((c) => c.name));
+      const builtinSkills = probe.slashCommands
+        .filter((name) => !known.has(name))
+        .map((name) => ({ name, description: '', source: 'builtin' as const, inline: true }));
+      return surfaceFinish(key, now, dedupe([...BUILTINS, ...builtinSkills, ...local]), cache);
     },
     executions: (transcriptPath) => (transcriptPath ? commandExecutions(transcriptPath) : Promise.resolve(null)),
   };
