@@ -1,11 +1,13 @@
 /** 全局搜索（Ctrl+K）词条。 */
 export const searchZh = {
-  'search.placeholder': ':chat :content project:x "phrase" -word',
+  'search.placeholder': '关键词 :file :project:myapp :session:调试 "短语" -排除',
   'search.open': '全局搜索（Ctrl+K）',
   'search.sectionSessions': '会话',
   'search.sectionMessages': '聊天记录',
   'search.sectionFiles': '文件',
   'search.sectionContent': '文件内容',
+  'search.scopeFile': '文件（文件名+内容）',
+  'search.scopeSession': '会话（标题+聊天）',
   'search.tabAll': '全部',
   'search.tabMessages': '聊天',
   'search.tabFiles': '文件名',
@@ -29,12 +31,14 @@ export const searchZh = {
 };
 
 export const searchEn: Record<keyof typeof searchZh, string> = {
-  'search.placeholder': ':chat :content project:x "phrase" -word',
+  'search.placeholder': 'keyword :file :project:myapp :session:debug "phrase" -word',
   'search.open': 'Search everywhere (Ctrl+K)',
   'search.sectionSessions': 'Sessions',
   'search.sectionMessages': 'Chat history',
   'search.sectionFiles': 'Files',
   'search.sectionContent': 'File contents',
+  'search.scopeFile': 'Files (names + contents)',
+  'search.scopeSession': 'Sessions (titles + chat)',
   'search.tabAll': 'All',
   'search.tabMessages': 'Chat',
   'search.tabFiles': 'Filenames',
