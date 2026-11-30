@@ -51,6 +51,8 @@ export interface SessionMessageRow {
   reason?: 'offline' | null;
   /** 闸自动清除本行的时刻（只给「已发出却没回执」那种成因行）；web 拿它走倒计时。 */
   releaseAt?: string | null;
+  /** 超窗未回执（闸到点）：行保留呈「疑似未送达、可重发」——回执迟到时照常认领退场。 */
+  stale?: boolean | null;
   output: string | null;
   error: string | null;
   at: string;

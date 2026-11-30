@@ -218,23 +218,29 @@ export class AckGate {
   /**
    * 闸到点自动解除：回执一直不来 = 那条很可能压根没进对话（贴着文本按下去的时候
    * 会话正在重启，输入框被清掉就是这样），闸不能因此把该会话的队列永久停住。
-   * 「已发出却没回执」的行到点**直接从队列清除**（用户裁决：正文只在这一行里，
-   * 窗口期就是给人看清与重发的）；投递失败的行留着等人重发，只解闸续排。
+   * 「已发出却没回执」的行到点**保留**（不再清除——2026-11-29 实测：层② CR 被
+   * 吐时回执迟到数分钟，行被清后气泡孤悬、对话里查无此信），标记 `stale` 让
+   * web 呈「疑似未送达、可重发」；投递失败的行本来就一直留着。两者都只解闸续排。
    */
   autoRelease(sessionId: string, messageId: string): void {
     // 期间已被回执 / 重发 / 删除处理过：闸不在了或换了成因，这一拍作废。
     if (this.store.stalled.get(sessionId)?.messageId !== messageId) return;
     const current = this.store.memory.get(messageId);
     if (current && current.status === 'delivered' && current.acked !== true) {
-      this.dropAndRelease(sessionId, messageId); // 解闸 + 撤防 + 续排都在里面
-      return;
+      this.store.memory.set(messageId, { ...current, stale: true, stalled: false });
+      this.events.emit({
+        kind: 'message.stale',
+        messageId,
+        sessionId,
+        at: new Date().toISOString(),
+      });
     }
     this.store.stalled.delete(sessionId);
     this.release(sessionId, messageId);
     this.onAutoRelease?.(sessionId);
   }
 
-  /** 到点清除 / 手动删除共用的收尾：摘行 + 解闸 + 撤防 + dismissed 帧 + 续排回调。 */
+  /** 手动删除的收尾：摘行 + 解闸 + 撤防 + dismissed 帧 + 续排回调。 */
   dropAndRelease(sessionId: string, messageId: string): void {
     this.store.memory.delete(messageId);
     this.store.stalled.delete(sessionId);
