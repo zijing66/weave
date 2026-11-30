@@ -59,6 +59,7 @@ export {
   rewindEmptyOf,
 } from './rewind-ui.js';
 export { CLAUDE_COMMANDS, commandExecutions } from './commands.js';
+export { cachedInitProbe, probeInit, seedInitProbe, onInitProbePersisted, type InitProbe } from './init-probe.js';
 export { CLAUDE_TITLES, claudeSessionTitleOf } from './titles.js';
 export { CLAUDE_MEMORY } from './memory.js';
 export {

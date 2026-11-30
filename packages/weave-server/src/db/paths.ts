@@ -229,6 +229,11 @@ export function getNarrationCursorsPath(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'narration-cursors.json');
 }
 
+/** claude init 探针账面（slash_commands 全集；重启后首拍免 9s 重探）。 */
+export function getInitProbeLedgerPath(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'claude-init-probe.json');
+}
+
 /**
  * 备份包滚动目录（`<cache>/backups/`，7 天滚动保留）：可弃语义——包由库+uploads
  * 现打现取，放 data/ 会被当作实体数据随迁移整档带走（体积翻倍），放 cache/ 丢了

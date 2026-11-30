@@ -22,9 +22,11 @@ import { HookRuleRepository } from '../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../repositories/hook-dispatches.js';
 import { PluginStateRepository } from '../repositories/plugin-states.js';
 import { SessionRepository } from '../repositories/sessions.js';
-import { createRuntimeRegistry } from '@weavecode/harness';
+import { createRuntimeRegistry, onInitProbePersisted, probeInit, seedInitProbe } from '@weavecode/harness';
 import { TERMINAL_LOCATOR_ENV_KEYS, isHarness } from '@weavecode/core';
 import { memorySinkFor, messagingSurfaceFor, narrationSurfaceFor } from '../surfaces.js';
+import { getInitProbeLedgerPath } from '../db/paths.js';
+import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { syntheticSessionIds } from '../hooks/synthetic-sessions.js';
 import { createEdgeExtract } from '../hooks/edge-extract.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
@@ -410,6 +412,24 @@ async function main(): Promise<void> {
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
   narrationWatcher.start();
+  // claude 命令面的内置 skill 探针：落盘账回灌（重启后首拍免 9s 重探），空账
+  // 后台探一次。探到新账经 persist 口落盘——cache 档账面，丢了回落快照清单。
+  {
+    const probeLedgerPath = getInitProbeLedgerPath();
+    onInitProbePersisted((probe) => writeJsonLedger(probeLedgerPath, probe));
+    const seeded = readJsonLedger<{ slashCommands?: unknown; terminalSlashCommands?: unknown }>(probeLedgerPath);
+    const rows = seeded?.slashCommands;
+    if (Array.isArray(rows) && rows.length > 0) {
+      seedInitProbe({
+        slashCommands: rows.filter((v): v is string => typeof v === 'string'),
+        terminalSlashCommands: Array.isArray(seeded?.terminalSlashCommands)
+          ? seeded!.terminalSlashCommands.filter((v): v is string => typeof v === 'string')
+          : [],
+      });
+    } else {
+      void probeInit();
+    }
+  }
   // 数据变更帧总线 + 终端世界隐藏刷新（角标 + 会话分块）：前端不再轮询，改由
   // 后端「有人看时每 30s 探一次、只在值变化时推」。探测要 spawn `wezterm cli`，
   // 绑 SSE 客户端数。

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginExecutor } from '../plugins.js';
 import { commandExecutions, createClaudeCommandSurface } from '../commands.js';
+import { seedInitProbe } from '../init-probe.js';
 
 let root = '';
 const project = (): string => path.join(root, 'proj');
@@ -112,6 +113,19 @@ describe('claude 命令清单', () => {
     const surface = createClaudeCommandSurface({ exec: noCli });
     const list = await surface.list({ projectPath: project(), homedir: home() });
     expect(list.every((c) => c.sigil === undefined)).toBe(true);
+  });
+
+  it('init 探针差集 = 内置 skill：探针名单里快照与本地扫描盖不住的补成 builtin/inline', async () => {
+    seedInitProbe({ slashCommands: ['compact', 'simplify', 'code-review', 'deploy', 'plug:design'], terminalSlashCommands: ['doctor'] });
+    touch(path.join(project(), '.claude/commands/deploy.md'), '自定义命令');
+    const surface = createClaudeCommandSurface({ exec: noCli });
+    const list = await surface.list({ projectPath: project(), homedir: home() });
+    const byName = new Map(list.map((c) => [c.name, c]));
+    // 快照盖住的（compact）与本地扫到的（deploy）不重复列；差集只剩内置 skill
+    expect(byName.get('simplify')).toMatchObject({ source: 'builtin', inline: true });
+    expect(byName.get('code-review')).toMatchObject({ source: 'builtin' });
+    expect(byName.get('deploy')?.source).toBe('command');
+    expect(list.filter((c) => c.name === 'code-review')).toHaveLength(1);
   });
 });
 
