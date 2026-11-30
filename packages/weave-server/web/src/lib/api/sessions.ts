@@ -411,8 +411,9 @@ export const sessionApi = {
       method: 'POST',
       body: JSON.stringify({ question }),
     }),
-  /** 关闭旁路会话（web 弹窗退场时调）：恰发一记 Esc 关掉 TUI 里的 /btw 面板。 */
-  closeSideQuestion: (sessionId: string): Promise<{ ok: boolean }> =>
+  /** 关闭旁路会话（web 弹窗退场时调）：发 Esc 关掉 TUI 里的 /btw 面板；confirmed=false
+   *  = 两枪后屏没变（面板可能还开着，前端提示手动 Esc）。 */
+  closeSideQuestion: (sessionId: string): Promise<{ ok: boolean; confirmed: boolean }> =>
     apiFetch(`/sessions/${encodeURIComponent(sessionId)}/side-question/close`, { method: 'POST' }),
   /** 旁路历史（倒序游标翻页；`beforeId` = 上一页最早那条的 id）。 */
   listSideQuestions: (

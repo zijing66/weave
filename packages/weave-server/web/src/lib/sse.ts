@@ -1,5 +1,6 @@
 import { api } from './api';
 import { authState, recheckAuth, subscribeAuth } from './auth';
+import { subscribePaneFrames } from '../components/tasks/term-panes/pane-transfer';
 
 /**
  * 全站唯一的 /events 客户端 + 发布订阅总线。
@@ -101,6 +102,9 @@ const hookByKind = new Map<string, Set<(frame: HookFrame) => void>>();
  */
 const invalidators = new Map<string, Set<() => void>>();
 let source: EventSource | null = null;
+/** 建连时订的会话集（pane 过滤流）：pane 增减后比对决定要不要重建。 */
+let currentSids: string[] = [];
+const currentSessionIds = (): string[] => currentSids;
 /** 最后收到的帧 id（服务端 `id:` 行）：重建连接时带回去换回漏掉的那些帧。
  *  我们重建的是**新** EventSource 对象，浏览器不会替它带上 `Last-Event-ID`。 */
 let lastEventId: string | null = null;
@@ -113,28 +117,34 @@ const STREAM_SILENT_MS = 65_000;
 const WATCHDOG_MS = 15_000;
 
 // 独立框架页（/pane-frame，route.ts 里的固定路由）开**会话流**：/events?sessionId=
-// <种子会话>——服务端出站过滤，只发该会话的 hook 帧（push/invalidate 照发，行补丁
-// 与失效信号靠它们），且不触发 dashboard 首连快照。与全量流共用同一套分发表——同一
-// 窗口只处一种模式（框架页路由是窗口生命期固定的，SPA 不跨模式导航）。判据惰性求值：
-// 模块顶层摸 location 会炸 node 测试环境（无 DOM）。
+// <当前全部视图会话>——服务端出站过滤，只发这些会话的 hook 帧（push/invalidate 照
+// 发，行补丁与失效信号靠它们），且不触发 dashboard 首连快照。与全量流共用同一套
+// 分发表——同一窗口只处一种模式（框架页路由是窗口生命期固定的，SPA 不跨模式导航）。
+// 判据惰性求值：模块顶层摸 location 会炸 node 测试环境（无 DOM）。
 const isPaneFrameRoute = (): boolean =>
   typeof location !== 'undefined' && /^\/pane-frame\/?$/.test(location.pathname);
 
 /**
- * 框架页窗口锚定的会话 id（window.name = `weave-pane:<frameId>` → localStorage 记录，
+ * 框架页窗口锚定的会话 id 集（window.name = `weave-pane:<frameId>` → localStorage 记录，
  * 形状归 term-panes/pane-transfer.ts schema 2——lib 层不 import 组件树，这里只做窄读，
- * 取打开时的种子会话）。非框架页窗口 / 记录没了（归还后主窗会删）= null，
- * 调用方回落全量口径。
+ * 取**当前全部视图**的会话去重——第 2 个 pane 是后来拖进来的另一个会话，只订种子
+ * 会话它的状态帧全被过滤掉（2026-11-27 用户实测）。非框架页窗口 / 记录没了
+ * （归还后主窗会删）= 空表，调用方回落全量口径。
  */
-export function paneSessionId(): string | null {
-  if (!isPaneFrameRoute() || typeof window === 'undefined' || !window.name.startsWith('weave-pane:')) return null;
+export function paneSessionIds(): string[] {
+  if (!isPaneFrameRoute() || typeof window === 'undefined' || !window.name.startsWith('weave-pane:')) return [];
   try {
     const p = JSON.parse(
       localStorage.getItem(`weave:pane-frame:${window.name.slice('weave-pane:'.length)}`) ?? 'null',
-    ) as { schema?: number; seedSessionId?: string } | null;
-    return p?.schema === 2 && typeof p.seedSessionId === 'string' ? p.seedSessionId : null;
+    ) as { schema?: number; views?: Record<string, { sessionId?: string }> } | null;
+    if (p?.schema !== 2 || !p.views) return [];
+    const ids = new Set<string>();
+    for (const v of Object.values(p.views)) {
+      if (typeof v?.sessionId === 'string' && v.sessionId) ids.add(v.sessionId);
+    }
+    return [...ids];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -155,8 +165,9 @@ function ensureSource(): EventSource | null {
   // 未登录不建连（连上也是 401）：登录成功后由认证态订阅者补连，或新订阅者触发。
   if (authState() !== 'authenticated') return null;
   if (source) return source;
-  const paneSid = isPaneFrameRoute() ? paneSessionId() : null;
-  source = new EventSource(api.eventsUrl(lastEventId, paneSid ? [paneSid] : undefined));
+  const paneSids = isPaneFrameRoute() ? paneSessionIds() : [];
+  currentSids = paneSids;
+  source = new EventSource(api.eventsUrl(lastEventId, paneSids));
   lastFrameAt = Date.now();
   source.onopen = () => {
     lastFrameAt = Date.now();
@@ -251,6 +262,22 @@ subscribeAuth(() => {
   closeSource();
   lastEventId = null; // 换了身份就别拿旧 offset 去要补发
 });
+
+// 框架页 pane 增减 → 会话集变化 → 重建连接（`?since=` 补发垫着，不丢帧）。
+// pane 变化是本窗动作（同窗 storage 事件不触发，只有 CHANGE 事件），订阅即可。
+// 存在性守卫：node 测试环境无 window，pane-transfer 的订阅口摸 window 会炸。
+if (typeof window !== 'undefined') {
+  subscribePaneFrames(() => {
+    if (!isPaneFrameRoute() || !source) return;
+    const want = new Set(paneSessionIds());
+    const cur = new Set(currentSessionIds());
+    const same = want.size === cur.size && [...want].every((id) => cur.has(id));
+    if (!same) {
+      closeSource();
+      ensureSource();
+    }
+  });
+}
 
 /** 订阅整条裸流；返回退订函数（组件优先走下面按域拆面的订阅口）。 */
 export function subscribeSse(handler: FrameHandler): () => void {

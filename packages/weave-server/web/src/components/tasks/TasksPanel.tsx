@@ -28,6 +28,7 @@ import { TerminalPicker } from './TerminalPicker';
 import { HarnessPicker } from './HarnessPicker';
 import { focusSessionPanes, openPane, useTermPanes } from './term-panes/term-pane-store';
 import { attachFrameView, openPaneFrame, reclaimPaneFrame, usePaneFrames, windows as paneFrameWindows } from './term-panes/pane-transfer';
+import { paneSync } from './term-panes/pane-sync';
 import {
   openTerminalStateOf as openTerminalButtonState,
   webTerminalAvailabilityOf,
@@ -726,10 +727,34 @@ export function TasksPanel({
     (sessionId: string): void => {
       const popped = poppedConvs[sessionId];
       if (!popped) return;
-      reclaimPaneFrame(popped.frameId);
+      reclaimPaneFrame(popped.frameId, { sessionId, kind: 'conversation' });
     },
     [poppedConvs],
   );
+  // 弹出窗里的自持 Web 终端随切回接回主窗：ConversationPane 开终端时落 carry
+  // 账，这里见「会话此前在弹出态、现在恢复了」就按 carry 把终端开回 panel pane
+  // （不另起实例——就是弹出窗里那一份；没有 carry = 弹出窗没开过终端，不动作）。
+  const carriedConvs = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const sid of Object.keys(poppedConvs)) carriedConvs.current.add(sid);
+    for (const sid of [...carriedConvs.current]) {
+      if (poppedConvs[sid]) continue;
+      carriedConvs.current.delete(sid);
+      try {
+        const inst = localStorage.getItem(`weave:pane-term-carry:${sid}`);
+        if (inst) {
+          localStorage.removeItem(`weave:pane-term-carry:${sid}`);
+          const row = projectSessions?.find((s) => s.sessionId === sid);
+          if (row?.webInstanceId === inst) {
+            const res = openPane({ instanceId: inst, label: harnessUiOf((row.harness ?? 'claude') as Harness).label, slot: 'panel', sessionId: sid, projectId });
+            if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
+          }
+        }
+      } catch {
+        // storage 不可用：跳过接回（终端按钮还在，用户手动点）
+      }
+    }
+  }, [poppedConvs, projectSessions, show, t]);
   /** 点会话（行本体或对话图标）= 选中它并挂上它的对话；<lg 进全屏态。 */
   const focusSession = useCallback(
     (sessionId: string): void => {
@@ -981,13 +1006,26 @@ export function TasksPanel({
             <ExternalLink className="size-3.5 text-neutral-600" />
             {poppedConvs[selectedId]!.label} · {t('tasks.panePoppedOut')}
           </span>
-          <button
-            type="button"
-            onClick={() => reclaimConversation(selectedId)}
-            className="shrink-0 rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300 transition-colors hover:bg-blue-500/30"
-          >
-            {t('tasks.paneReclaim')}
-          </button>
+          <span className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                // 持窗引用还在就直调 focus；引用丢失靠各窗按视图自认领（顺带前台化）
+                paneFrameWindows.get(poppedConvs[selectedId]!.frameId)?.focus();
+                paneSync.flashPane(`conversation:${selectedId}`);
+              }}
+              className="shrink-0 rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/30"
+            >
+              {t('tasks.paneFocus')}
+            </button>
+            <button
+              type="button"
+              onClick={() => reclaimConversation(selectedId)}
+              className="shrink-0 rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300 transition-colors hover:bg-blue-500/30"
+            >
+              {t('tasks.paneReclaim')}
+            </button>
+          </span>
         </div>
       )}
       {[...convs.values()].map((c) => (

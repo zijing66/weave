@@ -92,6 +92,9 @@ export class HeadlessTerminal implements PromptTerminal {
         await sleep(STDIN_CHUNK_GAP_MS);
       }
       await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_END);
+      // END 与 CR 之间必须让一拍：ConPTY 还在消化 paste 结束序列时 CR 已到，
+      // 会被宿主当粘贴态的换行卷进正文尾（2026-11-26 实测「消息尾部多一个换行」）。
+      await sleep(STDIN_CHUNK_GAP_MS);
     }
     await this.supervisor.sendStdin(paneId, '\r');
   }

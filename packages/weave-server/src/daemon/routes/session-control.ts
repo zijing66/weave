@@ -349,7 +349,12 @@ export async function handleSessionControlRoutes(
     }
     const sessionId = decodeURIComponent(sideCloseMatch[1]!);
     const result = await deps.messageDeliverer.closeSidePanel(sessionId);
-    sendJson(res, result.ok ? 200 : result.status, result.ok ? { ok: true } : { error: result.error });
+    // confirmed:false = 两枪 ESC 屏都没变（面板可能不在/ESC 被吞）：如实交前端提示。
+    sendJson(
+      res,
+      result.ok ? 200 : result.status,
+      result.ok ? { ok: true, confirmed: result.confirmed !== false } : { error: result.error },
+    );
     return true;
   }
 

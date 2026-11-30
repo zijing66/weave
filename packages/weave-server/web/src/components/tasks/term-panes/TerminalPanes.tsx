@@ -25,7 +25,7 @@ import {
   useTermPanes,
 } from './term-pane-store';
 import { paneSync, type RemoteDrag } from './pane-sync';
-import { openPaneFrame, reclaimPaneFrame } from './pane-transfer';
+import { openPaneFrame, reclaimPaneFrame, windows as paneFrameWindows } from './pane-transfer';
 import { getTermPaneState } from './term-pane-store';
 
 interface LocalDrag {
@@ -200,12 +200,13 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
     [state.panes, popout],
   );
 
-  /** 切回：把 storage 记录置 returning，持窗卸载视图后删记录；上面的 storage
-   *  监听见记录消失即恢复本地显示（不会双挂同一终端实例）。 */
+  /** 切回：只摘本 pane 对应的终端视图（逐扇切回；持窗最后一扇关掉即整窗收尾）。
+   *  没有绑会话的 overlay shell（sessionId=paneId 兜底）照旧按 key 认——
+   *  弹出页只有终端视图，摘掉即收尾。 */
   const reclaim = useCallback(
     (pane: PaneRecord): void => {
       if (!pane.poppedWinId) return;
-      reclaimPaneFrame(pane.poppedWinId);
+      reclaimPaneFrame(pane.poppedWinId, pane.sessionId ? { sessionId: pane.sessionId, kind: 'terminal' } : undefined);
     },
     [],
   );
@@ -320,18 +321,35 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
               </span>
             </div>
             {pane.poppedOut ? (
-              // 占位卡：终端在独立窗口里跑，这里只留位置与切回入口
-              <button
-                type="button"
-                onClick={() => reclaim(pane)}
-                className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 border border-dashed border-edge/[0.12] text-neutral-600 transition-colors hover:border-blue-500/40 hover:text-neutral-400"
-              >
+              // 占位卡：终端在独立窗口里跑，这里留聚焦（去持窗前台）与切回两个入口；
+              // button 不能嵌套（DOM 解析会拆散），外壳用 div + 双按钮。
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 border border-dashed border-edge/[0.12] text-neutral-600">
                 <ExternalLink className="size-5" />
                 <span className="text-xs">{t('tasks.panePoppedOut')}</span>
-                <span className="rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300">
-                  {t('tasks.paneReclaim')}
+                <span className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={t('tasks.paneFocus')}
+                    onClick={() => {
+                      // 聚焦持窗（引用还在就直调 focus）+ 广播闪烁（引用丢失的
+                      // 持窗靠各窗按视图自认领；目标窗认领后同时把自己调前台）
+                      paneFrameWindows.get(pane.poppedWinId ?? '')?.focus();
+                      paneSync.flashPane(`terminal:${pane.sessionId ?? pane.paneId}`);
+                    }}
+                    className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/30"
+                  >
+                    {t('tasks.paneFocus')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t('tasks.paneReclaim')}
+                    onClick={() => reclaim(pane)}
+                    className="rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300 transition-colors hover:bg-blue-500/30"
+                  >
+                    {t('tasks.paneReclaim')}
+                  </button>
                 </span>
-              </button>
+              </div>
             ) : (
               <div className="relative min-h-0 flex-1">
                 <TerminalView instanceId={pane.instanceId} initialCommand={pane.initialCommand} />

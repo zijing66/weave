@@ -30,7 +30,8 @@ type Msg =
       projectId?: number;
       view: DropView;
     }
-  | { type: 'drop-ack'; winId: string; to: string; accepted: boolean };
+  | { type: 'drop-ack'; winId: string; to: string; accepted: boolean }
+  | { type: 'flash-pane'; winId: string; viewId: string };
 
 /** 跨窗投放的视图载荷（与 pane-transfer 的 FrameView 同形；不携带任何凭据）。 */
 export type DropView =
@@ -119,6 +120,8 @@ class PaneSync {
       if (!p || msg.to !== this.winId || msg.winId !== p.to) return;
       this.pendingDrop = null;
       p.resolve(msg.accepted);
+    } else if (msg.type === 'flash-pane') {
+      this.flashCb?.(msg.viewId);
     }
   }
 
@@ -167,6 +170,20 @@ class PaneSync {
       if (this.dropOfferCb === cb) this.dropOfferCb = null;
     };
   }
+
+  /** 广播「聚焦某视图」：目标窗（按布局 paneId 认领）亮边框闪烁。 */
+  flashPane(viewId: string): void {
+    this.post({ type: 'flash-pane', winId: this.winId, viewId });
+  }
+
+  /** 订阅聚焦闪烁（收方按本窗布局里的 viewId 认领）。 */
+  onFlashPane(cb: (viewId: string) => void): () => void {
+    this.flashCb = cb;
+    return () => {
+      if (this.flashCb === cb) this.flashCb = null;
+    };
+  }
+  private flashCb: ((viewId: string) => void) | null = null;
 
   /** 松手那一刻问目标窗要不要这份视图；无接单方（窗口已关/超上限）回 false。 */
   offerDrop(

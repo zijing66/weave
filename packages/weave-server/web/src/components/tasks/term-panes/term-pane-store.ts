@@ -148,8 +148,16 @@ export interface OpenPaneResult {
   paneId?: string;
 }
 
-/** 开一个 pane（新终端）。同实例在本窗已有 pane → 聚焦它；在别的窗口 → 拒绝。 */
+/** 开一个 pane（新终端）。同实例在本窗已有 pane → 聚焦它；在别的窗口 → 拒绝。
+ *  同会话已有 pane 但实例 id 变了（daemon 重启 / resume 换实例）→ 旧 pane 已死
+ *  （TerminalView 只会显示「实例已退出」死黑），替换之。 */
 export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean }): OpenPaneResult {
+  if (input.sessionId) {
+    const stale = Object.values(state.panes).find(
+      (p) => p.sessionId === input.sessionId && p.instanceId !== input.instanceId,
+    );
+    if (stale) closePane(stale.paneId);
+  }
   const dup = Object.values(state.panes).find((p) => p.instanceId === input.instanceId);
   if (dup) {
     focusPane(dup.paneId);
@@ -187,6 +195,25 @@ export function closePane(paneId: string): void {
     active[pane.slot] = rest[0] ?? null;
   }
   set({ ...state, panes, layouts: { ...state.layouts, [pane.slot]: layout }, active });
+}
+
+/** 按服务端实例快照对账（push 'webInstance' 帧，15s 指纹变化才推）：
+ *  绑了会话的 pane，其实例已不在活清单（退出/daemon 重启换绑）→ 就地清掉，
+ *  不留「实例已退出」死黑；实例换了 → 把 pane 指到新实例（不重开，保住布局位）。 */
+export function reconcileWebInstances(bySession: Record<string, string>): void {
+  for (const pane of Object.values(state.panes)) {
+    if (!pane.sessionId) continue;
+    const live = bySession[pane.sessionId];
+    if (live === undefined) {
+      if (pane.poppedOut) continue; // 弹出窗那边自己订阅同一帧清理
+      closePane(pane.paneId);
+    } else if (live !== pane.instanceId && !pane.poppedOut) {
+      set({
+        ...state,
+        panes: { ...state.panes, [pane.paneId]: { ...pane, instanceId: live } },
+      });
+    }
+  }
 }
 
 /** 标记弹出到独立窗口（本窗留占位、卸 xterm）／清除标记（切回或持窗失联）。

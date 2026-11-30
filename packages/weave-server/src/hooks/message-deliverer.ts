@@ -389,6 +389,8 @@ const SUBMIT_PROBE_VERIFY_MS = 1_200;
 const SUBMIT_PROBE_TAIL_CHARS = 40;
 /** 输入行前缀（宿主 TUI 的 prompt 符）：探针只认挂在这行上的正文。 */
 const SUBMIT_PROMPT_PREFIX = '❯';
+/** 旁路面板关闭验证：打 ESC 后等宿主消化一拍再复读屏（比照 SUBMIT_PROBE_VERIFY）。 */
+const SIDE_CLOSE_VERIFY_MS = 600;
 
 /** 探针判据用尾片段：归一空白后取尾部（屏上折行/装饰只差空白，比对不受影响）。 */
 export function promptTailOf(text: string): string {
@@ -716,8 +718,15 @@ export class MessageDeliverer {
     this.persistedPipeMemory = this.pipeMemoryJson();
     // 重启前在途的层② prompt：探针协程随旧进程死了——重启即重新布防（ pane 重定位
     // + 同一套正面证据循环），「已发出未回执」不再因重启漏补（2026-11-25 实测）。
+    // delivering 也纳入：投递后 2s 内就重启的话行还没落成 delivered（2026-11-26
+    // 实测：布防拍撞上重启窗，正文进框后无人补 CR）。探针每拍自验状态，行若
+    // 已终态会自然退出。
     for (const msg of this.memory.values()) {
-      if (msg.status === 'delivered' && msg.acked !== true && msg.via === 'terminal') {
+      if (
+        msg.via === 'terminal' &&
+        msg.acked !== true &&
+        (msg.status === 'delivered' || msg.status === 'delivering')
+      ) {
         void this.rearmSubmitProbe(msg);
       }
     }
@@ -1566,24 +1575,43 @@ export class MessageDeliverer {
   }
 
   /**
-   * 关掉旁路会话（/btw）面板：**恰发一记 Kitty 编码的 Esc**，不读屏、不走
-   * `interrupt` 的键梯子。
+   * 关掉旁路会话（/btw）面板：Kitty 编码的 Esc，**打键 + 读屏验证**（2026-11-26
+   * 改：盲发一记无法区分「已关」与「被吞」，面板滞留就是这里——用户实测）。判据
+   * 与中断同一思路但更宽：面板是 local JSX，关闭前后**屏一定变**（面板框/按钮/
+   * 高亮行消失），对比打键前后的屏尾即可认收。屏没变 = ESC 被吞或面板不在——
+   * 补一记再验，两枪后仍无变化如实报 `confirmed:false`（用户按 Esc 兜底）。
    *
-   * 为什么单开一个方法（2026-11-05 定案）：`interrupt` 自 2026-10-30 起是三键梯子
-   * （ESC_KITTY → 裸 ESC → Ctrl+B），每记之后读屏找 `Interrupted` / `· done`。
-   * 面板开着时第一记被面板消费关掉，屏上却没有那两句证据 ⇒ 梯子继续往下打：裸
-   * ESC 被 Kitty 协议吞掉，Ctrl+B 把跑着的工具转后台——主回合就这么被摁掉。收尾
-   * 只要那第一记。
+   * 为什么单开一个方法（2026-11-05 定案）：不走 `interrupt` 的三键梯子——梯子的
+   * 裸 ESC 被 Kitty 协议吞掉、Ctrl+B 把跑着的工具转后台（收尾杀掉主回合）。收尾
+   * 只要那第一记，补打也只补同一记 Kitty Esc。
    *
-   * 残余代价照 2026-10-19 口径：用户已自己关掉面板且回合在跑时，这一记会打断
-   * 那一轮——只打一次、不重试、不补键。
+   * 残余代价照 2026-10-19 口径：用户已自己关掉面板且回合在跑时，第一记会打断
+   * 那一轮；屏变验证对它恒成立（打断本身就让屏变），不会多补第二枪。
    */
-  async closeSidePanel(sessionId: string): Promise<AnswerResult> {
+  async closeSidePanel(
+    sessionId: string,
+  ): Promise<AnswerResult & { confirmed?: boolean }> {
     const target = await this.sessionKeysTarget(sessionId, '击键');
     if (!target.ok) return target;
+    const readScreen = async (): Promise<string | null> => {
+      try {
+        return (await target.terminal.getPaneText?.(target.paneId)) ?? null;
+      } catch {
+        return null;
+      }
+    };
     try {
-      await target.terminal.sendKeys(target.paneId, ESC_KITTY);
-      return { ok: true };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const before = await readScreen();
+        await target.terminal.sendKeys(target.paneId, ESC_KITTY);
+        await sleep(SIDE_CLOSE_VERIFY_MS);
+        const after = await readScreen();
+        // 读屏拿不到（无读屏能力的装配）：与旧口径一致——送出即答 ok，不猜。
+        if (before === null || after === null) return { ok: true, confirmed: true };
+        if (after !== before) return { ok: true, confirmed: true };
+        // 屏纹丝不动：ESC 可能被吞；最后一枪后不再打（用户手动兜底）。
+      }
+      return { ok: true, confirmed: false };
     } catch (err) {
       return { ok: false, status: 409, error: err instanceof Error ? err.message : String(err) };
     }
@@ -2566,15 +2594,23 @@ export class MessageDeliverer {
     while (true) {
       await sleep(first ? SUBMIT_PROBE_DELAY_MS : SUBMIT_PROBE_RETRY_MS);
       first = false;
-      // 每拍重验：回执到了（正常送达）/ 行被人工移除 / 重发置 delivering / 已超窗——都停。
+      // 每拍重验：回执到了（正常送达）/ 行被人工移除 / 已超窗——都停。delivering
+      // 也认：重启恢复布防的行可能停在投递中态（runTerminal 协程死了没人落
+      // delivered），正文已在框、探针就是它唯一的补 CR 与收尾出口。
       const current = this.memory.get(messageId);
-      if (!current || current.acked === true || current.status !== 'delivered') return;
+      if (!current || current.acked === true) return;
+      if (current.status !== 'delivered' && current.status !== 'delivering') return;
       if (Date.now() >= deadline) return;
       const screen = await terminal.getPaneText(paneId).catch(() => null);
-      if (screen === null) return; // pane 没了/读不到：状态守不住，不盲打
-      // 片段不在输入行的两种情形：真已提交（❯ 行无正文无摘要 → 收手）；超长正文
-      // 被宿主折叠成 paste 摘要（全文尾巴不在屏上，但正文在框待提交 → 照样补）。
-      if (!screenTailMatches(screen, tail) && !screenPasteFolded(screen)) return;
+      // 读不到不放弃：ring 空（daemon 重启后）是瞬态，下一拍再验；补键只认
+      // 正面证据，读不到时这一拍本来就不会打。
+      if (screen === null) continue;
+      // 片段不在输入行 ≠ 已提交：分块投递下贴正文要数秒，首拍常撞上「贴了一半」
+      // （尾片段还没上屏、折叠摘要也没出）——2026-11-26 实测长正文气泡不出全靠
+      // 人手补 Enter 就是这里提前收手。改为对不上就等下一拍，只有「补键后复读
+      // 确认消失」与「回执命中」两种正面证据才停；90s 窗内空转每拍只是读一次
+      // ring 尾，不碰 pane、不发键。
+      if (!screenTailMatches(screen, tail) && !screenPasteFolded(screen)) continue;
       try {
         await terminal.sendKeys(paneId, '\r');
       } catch {
@@ -2585,7 +2621,17 @@ export class MessageDeliverer {
       await sleep(SUBMIT_PROBE_VERIFY_MS);
       const after = await terminal.getPaneText(paneId).catch(() => null);
       if (after !== null && !screenTailMatches(after, tail) && !screenPasteFolded(after)) {
-        this.memory.set(messageId, { ...this.memory.get(messageId)!, settledAt: new Date().toISOString() });
+        // 停在 delivering 的行（重启恢复布防的）由探针收尾成 delivered：runTerminal
+        // 协程已死，这里不落它就永远「投递中」。armAckWatch 照常布（回执闸要看它）。
+        const settled = this.memory.get(messageId);
+        if (settled && settled.status === 'delivering') {
+          const done: PipeMessage = { ...settled, status: 'delivered', settledAt: new Date().toISOString() };
+          this.memory.set(messageId, done);
+          this.armAckWatch(done);
+          this.bus({ kind: 'message.delivered', messageId, sessionId: done.sessionId, at: new Date().toISOString() });
+        } else {
+          this.memory.set(messageId, { ...this.memory.get(messageId)!, settledAt: new Date().toISOString() });
+        }
         return;
       }
     }

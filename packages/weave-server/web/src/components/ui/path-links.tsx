@@ -75,7 +75,27 @@ export function remarkPaths(sessionId: string): (tree: unknown) => void {
   return (tree) => visit((tree ?? { type: 'root' }) as MdNode);
 }
 
-/** a 组件：weave-path: 伪协议 → 服务端验证 + 资源管理器打开；其余照常外链。 */
+/**
+ * 路径按分隔符切段（逐级点击用）：首段含盘符/`~`/根前缀，其后每段是
+ * 「上一级下的一个名字」。前缀 i = 前 i+1 段拼回的路径（点击第 i 段 =
+ * 打开那一级）。空段（`a//b`、结尾分隔符）跳过。
+ */
+export function pathSegments(p: string): string[] {
+  return p.split(/[\\/]+/).filter((s) => s.length > 0);
+}
+
+/** 前 `n` 段（1 起）拼回的路径前缀：分隔符按原路径风格（Windows `\`、POSIX `/`），
+ *  服务端 join 两种都吃，这里保形状只为语义清楚。 */
+export function pathPrefixOf(p: string, n: number): string {
+  const sep = /^[A-Za-z]:/.test(p) || p.includes('\\') ? '\\' : '/';
+  const parts = p.split(/[\\/]+/).filter((s) => s.length > 0);
+  let out = parts.slice(0, n).join(sep);
+  if (p.startsWith('/') && sep === '/') out = `/${out}`;
+  return out;
+}
+
+/** a 组件：weave-path: 伪协议 → 按段渲染，每段可点（点击 = 打开那一级目录 /
+ *  文件用默认软件）；其余照常外链。段间分隔符是普通文本、不可点。 */
 export function PathLinkAnchor(props: Record<string, unknown> & { children?: ReactNode }): ReactNode {
   const href = typeof props.href === 'string' ? props.href : '';
   const { show } = useToast();
@@ -86,17 +106,33 @@ export function PathLinkAnchor(props: Record<string, unknown> & { children?: Rea
   const q = rest.indexOf('?');
   const sessionId = q >= 0 ? decodeURIComponent(rest.slice(0, q)) : null;
   const path = q >= 0 ? decodeURIComponent(rest.slice(q + 1)) : rest;
-  const onClick = (e: React.MouseEvent): void => {
+  if (!sessionId) return <span>{path}</span>;
+  const segments = pathSegments(path);
+  const open = (e: React.MouseEvent, target: string): void => {
     e.preventDefault();
     e.stopPropagation();
-    if (!sessionId) return;
     void api
-      .openSessionPath(sessionId, path)
+      .openSessionPath(sessionId, target)
       .catch((err: unknown) => show('error', errorText(err)));
   };
+  // 形状还原：Windows（盘符/`\` 出现）用 `\`，POSIX 根前补 `/`；`~` 开头无根符。
+  const windows = /^[A-Za-z]:/.test(path) || path.includes('\\');
+  const rootSlash = path.startsWith('/');
   return (
-    <a href="#" title={path} onClick={onClick}>
-      {props.children}
-    </a>
+    <span title={path} className="break-all">
+      {rootSlash && <span>/</span>}
+      {segments.map((seg, i) => (
+        <span key={i}>
+          {i > 0 && <span>{windows ? '\\' : '/'}</span>}
+          <a
+            href="#"
+            onClick={(e) => open(e, pathPrefixOf(path, i + 1))}
+            className="underline decoration-dotted underline-offset-2 hover:decoration-solid"
+          >
+            {seg}
+          </a>
+        </span>
+      ))}
+    </span>
   );
 }

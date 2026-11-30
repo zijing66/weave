@@ -149,8 +149,26 @@ export function readSideQuestions(
   sessionId: string,
   opts: { beforeId?: number; limit: number },
 ): SideQuestionRow[] {
-  deps.repo.expirePending(
+  // 超窗落 timeout 的行也是「这一轮旁路结束了」：面板还开着会一直吃键盘，
+  // 收尾通道同样跑一拍（2026-11-26 补——此前 timeout 永不关面板）。
+  const expired = deps.repo.expirePending(
     new Date((deps.now?.() ?? Date.now()) - SIDE_ANSWER_WINDOW_MS).toISOString(),
   );
+  for (const row of expired) deps.settle?.(row);
   return deps.repo.list(sessionId, opts);
+}
+
+/**
+ * 重启恢复稳定窗：daemon 重启把内存里的 settleTimers 全带走——已 answered 但
+ * 窗还没闭的行永远等不到收尾，btw 面板滞留。启动时按 answeredAt 重挂剩余窗。
+ * （窗已闭的不补发：那一拍大概率已过去，补一记 ESC 反而可能打断主回合。）
+ */
+export function rearmSideSettles(deps: SideQuestionDeps): void {
+  const settledAfter = new Date(
+    (deps.now?.() ?? Date.now()) - SIDE_SETTLE_WINDOW_MS,
+  ).toISOString();
+  const before = new Date((deps.now?.() ?? Date.now()) + 60_000).toISOString();
+  for (const row of deps.repo.listAnsweredBetween(settledAfter, before)) {
+    scheduleSettle(deps, row, deps.now?.() ?? Date.now());
+  }
 }

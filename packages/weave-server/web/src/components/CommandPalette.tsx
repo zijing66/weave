@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useQuery } from '@tanstack/react-query';
 import { Check, ChevronRight, Copy, FileText, Folder, Loader2, MessageSquareText, Search } from 'lucide-react';
 import { api } from '@/lib/api';
+import type { ProjectRow, SessionRow } from '@/lib/api';
+import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import type { MessageContextResult } from '@/lib/api';
 import { navigate } from '@/lib/route';
 import { useBackPop } from '@/lib/back-pop';
@@ -40,8 +43,8 @@ function buildQuery(query: string, tab: Tab, projectId: number | null, sessionId
   };
   const parts: string[] = [];
   if (tab !== 'all') parts.push(inOf[tab]);
-  if (projectId != null) parts.push(`project:${projectId}`);
-  if (sessionId) parts.push(`session:${sessionId}`);
+  if (projectId != null) parts.push(`:project:${projectId}`);
+  if (sessionId) parts.push(`:session:${sessionId}`);
   parts.push(query.trim());
   return parts.join(' ');
 }
@@ -59,7 +62,7 @@ function tokenAtCursor(query: string, caret: number): string {
   return at >= 0 ? before.slice(at) : '';
 }
 
-function suggestFor(token: string, t: ReturnType<typeof useT>): SuggestItem[] {
+function suggestFor(token: string, t: ReturnType<typeof useT>): SuggestItem[] | null {
   // `:` 或 `:par` 形 → 分类候选（含按已敲前缀过滤）
   if (token.startsWith(':') && !token.slice(1).includes(':')) {
     const typed = token.slice(1).toLowerCase();
@@ -71,13 +74,44 @@ function suggestFor(token: string, t: ReturnType<typeof useT>): SuggestItem[] {
     ];
     return items.filter((i) => i.insert.slice(1).startsWith(typed));
   }
-  if (token === 'project' || token === 'project:') {
-    return [{ insert: 'project:', label: t('search.filterProject') }];
+  if (token === ':project' || token === ':project:') {
+    return [{ insert: ':project:', label: t('search.filterProject') }];
   }
-  if (token === 'session' || token === 'session:') {
-    return [{ insert: 'session:', label: t('search.filterSession') }];
+  if (token === ':session' || token === ':session:') {
+    return [{ insert: ':session:', label: t('search.filterSession') }];
   }
-  return [];
+  return null;
+}
+
+/** 限定值补全：`:project:<前缀>` / `:session:<前缀>` 给候选（落定成完整 token）。 */
+function valueSuggests(
+  token: string,
+  sessions: SessionRow[] | null,
+  projects: ProjectRow[],
+): SuggestItem[] | null {
+  const pm = /^:project:(.*)$/i.exec(token);
+  if (pm) {
+    const typed = pm[1]!.toLowerCase();
+    return projects
+      .filter((p) => p.name.toLowerCase().includes(typed) || String(p.id) === typed)
+      .slice(0, 8)
+      .map((p) => ({ insert: `:project:${p.id} `, label: p.name }));
+  }
+  const sm = /^:session:(.*)$/i.exec(token);
+  if (sm) {
+    const typed = sm[1]!.toLowerCase();
+    const items: SuggestItem[] = [];
+    for (const s of sessions ?? []) {
+      const label = sessionLabel(s.title, s.sessionId);
+      if ((s.title ?? '').toLowerCase().includes(typed) || label.toLowerCase().includes(typed)) {
+        const proj = projects.find((p) => p.id === s.projectId);
+        items.push({ insert: `:session:${s.sessionId} `, label: proj ? `${label} · ${proj.name}` : label });
+      }
+      if (items.length >= 8) break;
+    }
+    return items;
+  }
+  return null;
 }
 
 /** 键盘可聚焦的一条扁平结果（四组摊平后统一 ↑↓/Enter）。 */
@@ -167,12 +201,16 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       setLoading(false);
       return;
     }
-    // 裸限定词（: / :chat / -）还在敲的中间态：不构成可检索查询，不发枪——
-    // 否则会出现「没有匹配」假空态（用户裁决 2026-11-25）。
+    // 裸限定词（: / :chat / :project: / -）还在敲的中间态：不构成可检索查询，
+    // 不发枪——否则会出现「没有匹配」假空态（用户裁决 2026-11-25）。
     const bare = query
       .trim()
       .split(/\s+/)
-      .every((tok) => /^(in|:.*|-)$/i.test(tok) || /^:(chat|file|content|session|messages|files|code|sessions)?$/i.test(tok));
+      .every((tok) =>
+        /^:?$|^-?$/.test(tok) ||
+        /^:(chat|file|content|session|messages|files|code|sessions)?$/i.test(tok) ||
+        /^:(project|session):?$/i.test(tok),
+      );
     if (bare) {
       seq.current++;
       ctrlRef.current?.abort();
@@ -216,8 +254,15 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       .slice(0, 8);
   }, [query, sessions]);
 
-  // 语法补全：光标所在 token 敲到 `:`/`project:`/`session:` 时浮候选。
-  const suggests = useMemo(() => suggestFor(tokenAtCursor(query, caret), t), [query, caret, t]);
+  /** 项目下拉候选：全量注册项目（结果里出现过的排前面，命中多的优先）。 */
+  const projects = useQuery(PROJECTS_QUERY).data ?? [];
+
+  // 语法补全：光标所在 token 敲到 `:`/`project:`/`session:` 时浮候选；
+  // `project:<前缀>` / `session:<前缀>` 再给值候选（落定成完整 token）。
+  const suggests = useMemo(() => {
+    const token = tokenAtCursor(query, caret);
+    return suggestFor(token, t) ?? valueSuggests(token, sessions, projects) ?? [];
+  }, [query, caret, t, sessions, projects]);
   useEffect(() => setSuggestIdx(0), [suggests.length]);
 
   /** 落一个补全候选：替换光标前的当前 token。 */
@@ -238,12 +283,16 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
     [query, caret],
   );
 
-  /** 项目下拉候选（结果里出现过的项目名优先；空态给全部项目）。 */
   const projectOptions = useMemo(() => {
-    void result;
-    return [];
-  }, [result]);
-
+    const hit = new Map<number, number>();
+    for (const row of result?.sessions ?? []) {
+      if (row.projectId != null) hit.set(row.projectId, (hit.get(row.projectId) ?? 0) + 1);
+    }
+    const sorted = [...projects].sort(
+      (a, b) => (hit.get(b.id) ?? 0) - (hit.get(a.id) ?? 0) || a.name.localeCompare(b.name),
+    );
+    return sorted.map((p) => ({ value: String(p.id), label: p.name }));
+  }, [projects, result]);
   /** 四组摊平成键盘导航序（会话 → 聊天 → 文件名 → 文件内容）。 */
   const rows = useMemo<PaletteRow[]>(() => {
     const q = query.trim();
@@ -407,8 +456,8 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setActive((a) => Math.max(a - 1, 0));
-      } else if (e.key === 'Enter' && suggestsOpen && !e.shiftKey) {
-        // 补全开着：Enter 落候选（Shift+Enter 仍是打开会话）
+      } else if ((e.key === 'Enter' || e.key === 'Tab') && suggestsOpen && !e.shiftKey) {
+        // 补全开着：Enter/Tab 落候选（Shift+Enter 仍是打开会话）
         e.preventDefault();
         applySuggest(suggests[Math.min(suggestIdx, suggests.length - 1)]);
       } else if (e.key === 'Enter') {

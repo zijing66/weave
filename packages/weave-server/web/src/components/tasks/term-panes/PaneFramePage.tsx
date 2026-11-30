@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { subscribePush } from '@/lib/sse';
 import { TerminalView } from '@/components/TerminalView';
 import { useT } from '@/i18n/I18nProvider';
 import { ConversationPane } from './ConversationPane';
@@ -43,6 +44,8 @@ export function PaneFramePage() {
   const [remoteDrag, setRemoteDrag] = useState<RemoteDrag | null>(null);
   /** 分隔条拖动中：关掉位置过渡，否则每次权重更新都追着动画跑（发黏） */
   const [sepDrag, setSepDrag] = useState(false);
+  /** 聚焦闪烁中的视图 paneId（外部「聚焦窗口」触发，边框闪三下） */
+  const [flashPaneId, setFlashPaneId] = useState<string | null>(null);
 
   // 记录被外部改写（主窗贴 pane / returning）/ 删除（源窗异常清理）。
   // returning = 主窗已切回（对话本体在主窗恢复显示）：先卸视图（断 WS / SSE）
@@ -77,6 +80,37 @@ export function PaneFramePage() {
     paneSync.start();
   }, []);
   useEffect(() => paneSync.onRemoteDrag(setRemoteDrag), []);
+  // 别窗「聚焦窗口」：本窗布局里有该视图就亮边框（发送方不知道视图在哪扇，各窗
+  // 按 sessionId+kind 认领——viewId 的 key 形有历史两样，不按 key 匹配）
+  useEffect(() => {
+    let timer: number | undefined;
+    return paneSync.onFlashPane((viewId) => {
+      const [kind, ...rest] = viewId.split(':');
+      const sid = rest.join(':');
+      const hit = Object.entries(frame?.views ?? {}).find(
+        ([, v]) => v.kind === kind && v.sessionId === sid,
+      );
+      if (!hit) return;
+      window.focus(); // 认领即前台化（浏览器允许脚本 focus 自己的窗口）
+      setFlashPaneId(hit[0]);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setFlashPaneId(null), 1800);
+    });
+  }, [frame]);
+
+  // 实例锚点快照对账：终端视图的实例退出/换绑（daemon 重启、resume）→ 就地摘视图
+  useEffect(() => {
+    return subscribePush<{ bySession?: Record<string, string> }>('webInstance', (p) => {
+      if (!p.bySession || !frame) return;
+      for (const [paneId, view] of Object.entries(frame.views)) {
+        if (view.kind !== 'terminal') continue;
+        const live = p.bySession[view.sessionId];
+        if (live === undefined || (live !== view.instanceId && p.bySession[view.sessionId] !== undefined)) {
+          if (live !== view.instanceId) detachFrameView(frame.frameId, paneId);
+        }
+      }
+    });
+  }, [frame]);
 
   // 卸载完成后确认归还 + 自关（window.close 可能被拦，留着也不重复显示——
   // 记录已删，源窗已恢复本地显示；presence 互斥兜底）。
@@ -131,6 +165,12 @@ export function PaneFramePage() {
     const next = { paneId, over: null };
     dragRef.current = next;
     setDrag(next);
+  };
+
+  /** 拖拽判定（供标题栏 cursor 用）：头部 34px 内 = 可拖拽区。 */
+  const inDragZone = (e: React.PointerEvent) => {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return e.clientY - box.top <= 34;
   };
 
   const onDragMove = (paneId: string, e: React.PointerEvent) => {
@@ -206,6 +246,7 @@ export function PaneFramePage() {
                 'absolute flex flex-col overflow-hidden rounded-md border border-edge/[0.2]',
                 sepDrag ? 'transition-none' : 'transition-[left,top,width,height] duration-150 ease-out',
                 drag?.paneId === rect.paneId && 'opacity-60',
+                flashPaneId === rect.paneId && 'pane-flash ring-2 ring-blue-400/70',
               )}
               style={{
                 left: `${rect.x * 100}%`,
@@ -221,7 +262,16 @@ export function PaneFramePage() {
               {view.kind === 'terminal' ? (
                 <>
                   {/* 终端 pane 保留窄头：只有关闭（对话 pane 的关闭并进对话头部） */}
-                  <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.06] bg-neutral-900/80 px-2 py-1 text-10 text-neutral-500">
+                  <div
+                    className={cn(
+                      'flex shrink-0 items-center gap-2 border-b border-edge/[0.06] bg-neutral-900/80 px-2 py-1 text-10 text-neutral-500',
+                      drag?.paneId === rect.paneId ? 'cursor-grabbing' : 'cursor-grab',
+                    )}
+                    onPointerEnter={(e) => {
+                      if (!drag && inDragZone(e)) (e.currentTarget as HTMLElement).dataset.grabHint = '1';
+                    }}
+                    onPointerLeave={(e) => delete (e.currentTarget as HTMLElement).dataset.grabHint}
+                  >
                     <span className="min-w-0 truncate">{view.label}</span>
                     <button
                       type="button"
@@ -236,20 +286,13 @@ export function PaneFramePage() {
                 </>
               ) : (
                 <ConversationPane
+                  headerCursor={drag?.paneId === rect.paneId ? 'grabbing' : 'grab'}
                   sessionId={view.sessionId}
                   projectId={frame.projectId}
                   label={view.label}
                   projectLabel={frame.projectLabel}
                   onClose={() => detachFrameView(frame.frameId, rect.paneId)}
-                  onFrameReclaim={() => reclaimPaneFrame(frame.frameId)}
-                  onOpenTerminal={(instanceId: string) =>
-                    attachFrameView(frame.frameId, {
-                      kind: 'terminal',
-                      instanceId,
-                      label: view.label,
-                      sessionId: view.sessionId,
-                    })
-                  }
+                  onFrameReclaim={() => reclaimPaneFrame(frame.frameId, { sessionId: view.sessionId, kind: 'conversation' })}
                 />
               )}
               {/* 落点预览：本窗拖拽（实心，带被拖 pane 标签 = 插入位）+ 别窗拖过来（虚线） */}

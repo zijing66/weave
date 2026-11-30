@@ -66,29 +66,29 @@ describe('parseSearchQuery', () => {
     expect(p.scopes.sessions).toBe(true);
   });
 
-  it('project: 数字 → projectId；名字 → projectName', () => {
-    expect(parseSearchQuery('project:3 x').projectId).toBe(3);
-    expect(parseSearchQuery('project:weave x').projectName).toBe('weave');
-    expect(parseSearchQuery('project:weave x').projectId).toBeNull();
+  it(':project: 数字 → projectId；名字 → projectName', () => {
+    expect(parseSearchQuery(':project:3 x').projectId).toBe(3);
+    expect(parseSearchQuery(':project:weave x').projectName).toBe('weave');
+    expect(parseSearchQuery(':project:weave x').projectId).toBeNull();
   });
 
-  it('session: id 形 vs 标题形分流', () => {
-    const id = parseSearchQuery('session:ffe252b3-4b95-400a-a6ef-0b6f5503d553');
+  it(':session: id 形 vs 标题形分流', () => {
+    const id = parseSearchQuery(':session:ffe252b3-4b95-400a-a6ef-0b6f5503d553');
     expect(id.sessionId).toBe('ffe252b3-4b95-400a-a6ef-0b6f5503d553');
     expect(id.sessionTitle).toBeNull();
-    const title = parseSearchQuery('session:串口调试');
+    const title = parseSearchQuery(':session:串口调试');
     expect(title.sessionTitle).toBe('串口调试');
     expect(title.sessionId).toBeNull();
   });
 
-  it('空值限定符按普通词', () => {
-    const p = parseSearchQuery('project: x');
-    expect(p.terms).toEqual(['project:', 'x']);
+  it('空值限定符忽略（不当搜索词）', () => {
+    const p = parseSearchQuery(':project: x');
+    expect(p.terms).toEqual(['x']);
     expect(p.scopes).toEqual({ sessions: true, messages: true, files: true, content: true });
   });
 
   it('只有过滤词没有 terms：text 为空', () => {
-    const p = parseSearchQuery(':chat project:weave');
+    const p = parseSearchQuery(':chat :project:weave');
     expect(p.terms).toEqual([]);
     expect(p.text).toBe('');
     expect(p.scopes.messages).toBe(true);

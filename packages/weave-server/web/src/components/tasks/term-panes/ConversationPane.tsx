@@ -13,6 +13,7 @@ import { api } from '@/lib/api';
 import type { MessagingCapability, PromptLimits } from '@/lib/api';
 import { useActionFeedback, errorText } from '@/lib/action-feedback';
 import { SessionMessages } from '../SessionMessages';
+import { SessionScopeProvider, useSessionScope } from '../session-scope';
 import { webTerminalAvailabilityOf } from '../conv-model';
 
 export function ConversationPane({
@@ -22,7 +23,7 @@ export function ConversationPane({
   projectLabel,
   onClose,
   onFrameReclaim,
-  onOpenTerminal,
+  headerCursor,
 }: {
   sessionId: string;
   projectId: number;
@@ -32,18 +33,52 @@ export function ConversationPane({
   onClose?: () => void;
   /** 切回（头部右上角、关闭左侧）：视图归还主窗（主窗留空壳占位）。 */
   onFrameReclaim?: () => void;
-  /** 头部终端按钮的落点（框架页 = 贴进本窗布局树）：给了才摆按钮。 */
-  onOpenTerminal?: (instanceId: string) => void;
+  /** 头部拖拽把手 cursor（PaneFramePage 拖拽态驱动）。 */
+  headerCursor?: 'grab' | 'grabbing';
+}) {
+  // provider 包在 caps 判空之外：caps 拉取/失败不阻塞会话域首拉
+  return (
+    <SessionScopeProvider sessionId={sessionId}>
+      <ConversationPaneInner
+        sessionId={sessionId}
+        projectId={projectId}
+        label={label}
+        projectLabel={projectLabel}
+        onClose={onClose}
+        onFrameReclaim={onFrameReclaim}
+        headerCursor={headerCursor}
+      />
+    </SessionScopeProvider>
+  );
+}
+
+function ConversationPaneInner({
+  sessionId,
+  projectId,
+  label,
+  projectLabel,
+  onClose,
+  onFrameReclaim,
+  headerCursor,
+}: {
+  sessionId: string;
+  projectId: number;
+  label: string;
+  projectLabel: string;
+  onClose?: () => void;
+  onFrameReclaim?: () => void;
+  headerCursor?: 'grab' | 'grabbing';
 }) {
   const t = useT();
   const fb = useActionFeedback();
+  const scope = useSessionScope();
   const [caps, setCaps] = useState<{ capability: MessagingCapability; promptLimits: PromptLimits | null } | null>(
     null,
   );
-  const [webInstance, setWebInstance] = useState<string | null>(null);
-  const [pidAlive, setPidAlive] = useState<boolean | null>(null);
+  const webInstance = scope.sessionRow?.webInstanceId ?? null;
+  const pidAlive = scope.sessionRow?.pidAlive ?? null;
   /** 会话行已不存在（被清扫/删除）：弹窗独立挂载，没人替它退场——自己认领空态。 */
-  const [sessionGone, setSessionGone] = useState(false);
+  const sessionGone = scope.settled && scope.fetchError == null && scope.sessionRow == null;
 
   useEffect(() => {
     let alive = true;
@@ -55,18 +90,6 @@ export function ConversationPane({
         // 渲染（对话面板自身对能力缺失有占位说明，不猜缺省）。
         const capability = r.capabilities[0] ?? null;
         if (capability) setCaps({ capability, promptLimits: r.promptLimits });
-      })
-      .catch(() => {});
-    api
-      .listSessions(projectId)
-      .then((r) => {
-        if (!alive) return;
-        const row = r.sessions.find((s) => s.sessionId === sessionId);
-        if (!row) setSessionGone(true);
-        else {
-          setWebInstance(row.webInstanceId ?? null);
-          setPidAlive(row.pidAlive ?? null);
-        }
       })
       .catch(() => {});
     return () => {
@@ -88,6 +111,23 @@ export function ConversationPane({
     [fb, t],
   );
   const interruptStateOf = useCallback((sid: string) => fb.stateOf(`interrupt:${sid}`), [fb]);
+
+  // 点终端 = 本扇就地切到 Web 终端覆盖视图（与主窗对话一致：只留标题行，终端
+  // 盖住下方整块）；再点/收起回对话。不再是布局树加一格（用户裁决）。
+  const [termInstance, setTermInstance] = useState<string | null>(null);
+
+  // 自持终端落 carry 账：切回主窗时对话本体在主窗恢复、本窗卸载即销毁这份
+  // 状态——主窗见对话从弹出态恢复就按 carry 把终端接回 panel pane（否则用户
+  // 在弹出窗里开过的终端「切回即消失」，再点一次终端按钮又挂出一份）。
+  useEffect(() => {
+    const key = `weave:pane-term-carry:${sessionId}`;
+    try {
+      if (termInstance) localStorage.setItem(key, termInstance);
+      else localStorage.removeItem(key);
+    } catch {
+      /* 写不进就算了：退化为切回后不自动接回 */
+    }
+  }, [termInstance, sessionId]);
 
   if (!caps) {
     return (
@@ -114,13 +154,13 @@ export function ConversationPane({
     pidAlive,
     transcriptPresent: null,
   });
-  const webTerminal = onOpenTerminal
-    ? {
-        available: avail === 'live',
-        reason: avail === 'busy' ? ('busy' as const) : avail === 'gone' ? ('gone' as const) : undefined,
-        onOpen: () => webInstance && onOpenTerminal(webInstance),
-      }
-    : null;
+  // 点终端 = 本扇就地切到 Web 终端覆盖视图（与主窗对话一致：只留标题行，终端
+  // 盖住下方整块）；再点/收起回对话。不再是布局树加一格（用户裁决）。
+  const webTerminal = {
+    available: avail === 'live',
+    reason: avail === 'busy' ? ('busy' as const) : avail === 'gone' ? ('gone' as const) : undefined,
+    onOpen: () => webInstance && setTermInstance(webInstance),
+  };
 
   return (
     <SessionMessages
@@ -139,6 +179,8 @@ export function ConversationPane({
       onFrameReclaim={onFrameReclaim}
       onFrameClose={onClose}
       pane
+      headerCursor={headerCursor}
+      paneTerminal={termInstance ? { instanceId: termInstance, onClose: () => setTermInstance(null) } : null}
     />
   );
 }

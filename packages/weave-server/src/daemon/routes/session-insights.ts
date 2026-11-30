@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path, { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, type Harness } from '@weavecode/core';
@@ -48,6 +49,13 @@ function latestHarnessOf(deps: WeaveServerDeps, sessionId: string): Harness | nu
   const latest = deps.hookEvents.listBySession(sessionId, 1);
   const src = latest[latest.length - 1]?.source;
   return isHarness(src) ? src : null;
+}
+
+/** `~/` 前缀按本机家目录展开（气泡里模型常写 `~/.codex/...`；跨平台 homedir）。 */
+function expandHome(p: string): string {
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(os.homedir(), p.slice(2));
+  return p;
 }
 
 /** 计划扫描窗口（最近的提交/写盘调用条数；一次计划模式只留最近的一两份）。 */
@@ -279,7 +287,7 @@ export async function handleSessionInsightRoutes(
         }
       })
       .find((c): c is string => c != null);
-    const abs = path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel);
+    const abs = expandHome(path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel));
     try {
       const st = statSync(abs);
       sendJson(res, 200, { path: abs, kind: st.isDirectory() ? 'dir' : 'file' });
@@ -321,7 +329,7 @@ export async function handleSessionInsightRoutes(
         }
       })
       .find((c): c is string => c != null);
-    const abs = path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel);
+    const abs = expandHome(path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel));
     let st: import('node:fs').Stats;
     try {
       st = statSync(abs);
@@ -329,17 +337,12 @@ export async function handleSessionInsightRoutes(
       sendJson(res, 404, { error: 'Path not found' });
       return true;
     }
-    const { openInExplorer } = await import('../opener/facade.js');
+    const { openInExplorer, openInDefaultApp } = await import('../opener/facade.js');
+    // 目录 = 平台文件管理器进入；文件 = 默认软件直接打开（用户 2026-11-26 口径）。
     if (st.isDirectory()) {
       await openInExplorer(abs);
     } else {
-      // explorer 的选中语义：开父目录并高亮该文件（win32 /select,；其余平台开父目录）。
-      if (process.platform === 'win32') {
-        const { spawn } = await import('node:child_process');
-        spawn('explorer.exe', ['/select,', abs], { detached: true, stdio: 'ignore' }).unref();
-      } else {
-        await openInExplorer(path.dirname(abs));
-      }
+      await openInDefaultApp(abs);
     }
     sendJson(res, 200, { ok: true });
     return true;

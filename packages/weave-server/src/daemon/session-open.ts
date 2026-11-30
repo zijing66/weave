@@ -84,6 +84,11 @@ export async function spawnHeadlessInstance(
     };
   }
   const instanceId = payload.instanceId ?? `wvi-${randomUUID().slice(0, 12)}`;
+  // claude TUI 默认渲染模式整视口重绘且帧写进主缓冲——Web 终端里光标乱跳、
+  // scrollback 堆重复帧（上游 claude-code#37076/#61106）。NO_FLICKER=1 让宿主
+  // 发 DEC 2026 同步块（xterm 6 原子提交，中间态不再画出）；fullscreen 引导
+  // 切备用屏渲染器（官方 flicker-free），重复帧整根消失。注入只对 claude。
+  const isClaude = meta.harness === 'claude';
   try {
     await deps.runtimeSupervisor.spawnInstance(
       {
@@ -97,10 +102,12 @@ export async function spawnHeadlessInstance(
           ...process.env,
           WEAVE_INSTANCE_ID: instanceId,
           ...(payload.headlessEnv === false ? {} : { WEAVE_RUNTIME_HEADLESS: '1' }),
+          ...(isClaude ? { CLAUDE_CODE_NO_FLICKER: '1' } : {}),
         },
       },
       meta,
     );
+    if (isClaude) scheduleTuiFullscreen(deps.runtimeSupervisor, instanceId);
     return { ok: true, instanceId };
   } catch (e) {
     return { ok: false, status: 503, error: `Runtime host spawn failed: ${e instanceof Error ? e.message : e}` };
@@ -257,6 +264,27 @@ export function sweepDisplacedWebInstances(
       void deps.runtimeSupervisor.killInstance(id).catch(() => {});
     }
   }
+}
+
+/**
+ * claude headless 实例的 `/tui fullscreen` 引导（≥2.1.110）：TUI 冷启动 2-6s，
+ * 注入早了整段被吃——T1 贴文本+提交、T2 重来（与 bootstrap 三拍同哲学，压缩到
+ * 两拍：fullscreen 是幂等本地命令，重发无害）。fire-and-forget、失败静默。
+ */
+const TUI_FULLSCREEN_AT_MS = 8_000;
+const TUI_FULLSCREEN_RETRY_MS = 14_000;
+
+function scheduleTuiFullscreen(supervisor: NonNullable<SessionOpenDeps['runtimeSupervisor']>, instanceId: string): void {
+  void (async () => {
+    for (const delay of [TUI_FULLSCREEN_AT_MS, TUI_FULLSCREEN_RETRY_MS]) {
+      await new Promise((r) => setTimeout(r, delay));
+      try {
+        await supervisor.sendStdin(instanceId, '/tui fullscreen\r');
+      } catch {
+        return; // 实例已没了：后续拍全放弃
+      }
+    }
+  })();
 }
 
 /** 交互式 resume 的门禁（外部终端开窗与 Web 终端 headless 恢复共用这一份判据）。 */

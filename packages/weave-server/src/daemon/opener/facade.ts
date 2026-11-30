@@ -51,6 +51,20 @@ export async function openInExplorer(dir: string): Promise<void> {
   }
 }
 
+/** 默认软件打开文件（气泡路径点击；跨平台）：win32 走 cmd start（关联程序），
+ *  darwin `open`、其余 `xdg-open`。 */
+export async function openInDefaultApp(file: string): Promise<void> {
+  const launch =
+    process.platform === 'win32'
+      ? { command: 'cmd.exe', args: ['/c', 'start', '', file] }
+      : process.platform === 'darwin'
+        ? { command: 'open', args: [file] }
+        : { command: 'xdg-open', args: [file] };
+  if (!(await trySpawn(launch))) {
+    throw new Error(`Failed to open file (${launch.command})`);
+  }
+}
+
 /** Open a terminal at `dir` following the configured preset. `auto` tries the
  * platform candidates in order until one launches. */
 export async function openInTerminal(dir: string, terminal: TerminalSettings): Promise<void> {
