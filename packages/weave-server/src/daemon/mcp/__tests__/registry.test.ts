@@ -58,6 +58,7 @@ const SESSION_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   get_plan: { sessionId: 's1' },
   list_commands: { sessionId: 's1' },
   open_terminal: { sessionId: 's1' },
+  search: { q: 'probe' },
 };
 
 describe('MCP 注册表', () => {
@@ -96,6 +97,7 @@ describe('MCP 注册表', () => {
       'get_plan',
       'list_commands',
       'open_terminal',
+      'search',
     ]);
     for (const tool of SESSIONS_TOOLS) {
       expect(tool.outputSchema.type, `${tool.name} outputSchema`).toBeTruthy();

@@ -3,8 +3,8 @@ import { api } from './api.js';
 
 /**
  * 会话域内置 MCP 服务 `weave-sessions`：活会话的观察 / 投递 / 问答 / 中断 / 订阅 /
- * 改动汇总。工具面只转发 daemon 自己的 HTTP API，**不缓存任何状态、不自带业务
- * 逻辑**——投递层序、判活、问答键序白名单等一切裁决仍在 daemon。
+ * 改动汇总 / 全局检索。工具面只转发 daemon 自己的 HTTP API，**不缓存任何状态、
+ * 不自带业务逻辑**——投递层序、判活、问答键序白名单等一切裁决仍在 daemon。
  */
 
 const qs = (params: Record<string, string | number | undefined>): string => {
@@ -81,6 +81,11 @@ export const SESSIONS_TOOLS = [
       properties: {
         status: { type: 'string', enum: ['pending', 'delivering', 'running', 'injected', 'delivered', 'succeeded', 'failed', 'timeout'] },
         executed: { type: 'boolean' },
+        acked: { type: 'boolean' },
+        at: { type: 'string' },
+        settledAt: { type: 'string' },
+        completedAt: { type: 'string' },
+        via: { type: 'string', enum: ['socket', 'queue', 'relay', 'terminal'] },
       },
       required: ['status', 'executed'],
     },
@@ -153,7 +158,11 @@ export const SESSIONS_TOOLS = [
     },
     outputSchema: {
       type: 'object',
-      properties: { ok: { type: 'boolean' }, watchId: { type: 'number' } },
+      properties: {
+        ok: { type: 'boolean' },
+        watchId: { type: 'number' },
+        watch: { type: 'object', additionalProperties: true },
+      },
       required: ['ok', 'watchId'],
     },
   },
@@ -298,6 +307,19 @@ export const SESSIONS_TOOLS = [
     },
     outputSchema: { type: 'object', additionalProperties: true },
   },
+  {
+    name: 'search',
+    description:
+      "Global search across all projects with GitHub-search-style syntax: `:chat` (chat history), `:file` (filenames + file contents), `:content` (file contents only), `:session` (session titles + chat) scope categories (`-:file` excludes both of its scopes); `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Returns { q, sessions, messages, files, content, truncated }; message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
+    inputSchema: {
+      type: 'object',
+      required: ['q'],
+      properties: {
+        q: { type: 'string', description: 'query string, e.g. `deploy :content :project:weave` or `"exact phrase" -:chat`' },
+      },
+    },
+    outputSchema: { type: 'object', additionalProperties: true },
+  },
 ] as const satisfies readonly McpToolDef[];
 
 type Args = Record<string, unknown>;
@@ -327,6 +349,10 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
         method: 'GET',
         path: `/sessions/${idOf(args)}/messages/${encodeURIComponent(String(args.messageId))}/status`,
       };
+    case 'search': {
+      const params = new URLSearchParams({ q: String(args.q ?? '') });
+      return { method: 'GET', path: `/search?${params.toString()}` };
+    }
     case 'list_questions':
       return { method: 'GET', path: '/messaging/questions' };
     case 'answer_question':
@@ -416,9 +442,22 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
         ...(r.message === undefined ? {} : { message: r.message }),
       };
     }
+    case 'get_message_status': {
+      const m = (data as { message?: Record<string, unknown> }).message;
+      if (!m) throw new Error('Message status unavailable');
+      return {
+        status: m.status as string,
+        executed: (m.executed as boolean | null) ?? false,
+        acked: (m.acked as boolean | null) ?? undefined,
+        at: m.at as string | undefined,
+        settledAt: m.settledAt as string | undefined,
+        completedAt: m.completedAt as string | undefined,
+        via: m.via as string | undefined,
+      };
+    }
     case 'watch_session': {
-      const r = data as { watchId?: number };
-      return { ok: true, watchId: r.watchId };
+      const r = data as { watchId?: number; watch?: unknown };
+      return { ok: true, watchId: r.watchId, ...(r.watch === undefined ? {} : { watch: r.watch }) };
     }
     case 'resend_message': {
       const r = data as { ok?: boolean; messageId?: string; status?: string };

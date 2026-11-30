@@ -52,12 +52,12 @@ describe('parseSearchQuery', () => {
   });
 
   it(': 叠加与别名；有任一限定时其余 scope 为 false', () => {
-    const p = parseSearchQuery('x :chat :files');
-    expect(p.scopes).toEqual({ sessions: false, messages: true, files: true, content: false });
+    const p = parseSearchQuery('x :chat :content');
+    expect(p.scopes).toEqual({ sessions: false, messages: true, files: false, content: true });
     const code = parseSearchQuery('x :code');
     expect(code.scopes.content).toBe(true);
-    const names = parseSearchQuery('x :session');
-    expect(names.scopes.sessions).toBe(true);
+    const names = parseSearchQuery('x :chat');
+    expect(names.scopes.messages).toBe(true);
   });
 
   it(': 未知值按普通词容错', () => {
@@ -70,6 +70,24 @@ describe('parseSearchQuery', () => {
     expect(parseSearchQuery(':project:3 x').projectId).toBe(3);
     expect(parseSearchQuery(':project:weave x').projectName).toBe('weave');
     expect(parseSearchQuery(':project:weave x').projectId).toBeNull();
+  });
+
+  it(':project: 多枚 = 并集（多选，用户裁决 2026-11-28）', () => {
+    const p = parseSearchQuery(':project:3 :project:7 :project:weave x');
+    expect(p.projectIds).toEqual(new Set([3, 7]));
+    expect(p.projectNames).toEqual(new Set(['weave']));
+    expect(p.projectId).toBe(3); // 单值兼容读 = 首个
+    expect(p.projectName).toBe('weave');
+  });
+
+  it(':file = 文件名+文件内容两路；:session = 会话+聊天两路（2026-11-28 二合一裁决）', () => {
+    const f = parseSearchQuery('x :file');
+    expect(f.scopes).toEqual({ sessions: false, messages: false, files: true, content: true });
+    const s = parseSearchQuery('x :session');
+    expect(s.scopes).toEqual({ sessions: true, messages: true, files: false, content: false });
+    const neg = parseSearchQuery('x -:file');
+    expect(neg.scopes.files).toBe(false);
+    expect(neg.scopes.content).toBe(false);
   });
 
   it(':session: id 形 vs 标题形分流', () => {

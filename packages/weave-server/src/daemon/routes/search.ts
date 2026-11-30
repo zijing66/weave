@@ -167,7 +167,7 @@ async function transcriptSearch(
     if (sessionIds && !sessionIds.has(sessionId)) return;
     const session = deps.hookSessions.getBySessionId(sessionId);
     const projectId = session?.projectId ?? -1;
-    if (parsed.projectId != null && projectId !== parsed.projectId) return;
+    if (parsed.projectIds && !parsed.projectIds.has(projectId)) return;
     byPath.set(key, { sessionId, projectId });
   };
   for (const { sessionId, path } of deps.hookEvents.recentTranscriptPaths()) seed(path, sessionId);
@@ -290,22 +290,27 @@ async function resolveSessionFilter(
   return new Set(rows.map((r) => r.sessionId));
 }
 
-/** project: 过滤值 → 允许的项目 id 集（name 对项目名/path 末段小写包含）。
- *  null = 无项目过滤；空集 = 过滤词没命中任何项目（结果必空）。 */
+/** project: 过滤值 → 允许的项目 id 集（id 精确 ∪ 名字/path 末段小写包含；
+ *  多枚 :project: 是并集——用户裁决 2026-11-28 多选）。 */
 function resolveProjectFilter(
   projects: Array<{ id: number; name: string; path: string }>,
   parsed: ParsedQuery,
 ): Set<number> | null {
-  if (parsed.projectId != null) return new Set([parsed.projectId]);
-  if (!parsed.projectName) return null;
-  const needle = parsed.projectName.toLowerCase();
-  const out = new Set<number>();
-  for (const p of projects) {
-    if (p.name.toLowerCase().includes(needle) || p.path.replaceAll('\\', '/').split('/').pop()?.toLowerCase().includes(needle)) {
-      out.add(p.id);
+  const out = new Set<number>(parsed.projectIds ?? []);
+  const names = parsed.projectNames;
+  if (names) {
+    for (const p of projects) {
+      const last = p.path.replaceAll('\\', '/').split('/').pop()?.toLowerCase();
+      if (
+        names.has(p.name.toLowerCase()) ||
+        (last !== undefined && [...names].some((n) => last.includes(n)))
+      ) {
+        out.add(p.id);
+      }
     }
   }
-  return out;
+  if (out.size === 0 && (parsed.projectIds || parsed.projectNames)) return new Set();
+  return out.size > 0 ? out : null;
 }
 
 /** 项目内容扫单项目命中上限内的一枪 rg。失败/超时/目录缺席 → 空。 */

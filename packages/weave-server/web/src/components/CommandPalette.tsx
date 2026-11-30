@@ -15,12 +15,12 @@ import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
-import { Combobox } from '@/components/ui/combobox';
 
 /**
  * 全局搜索弹层（Ctrl/Cmd+K）：会话名 / 聊天记录 / 文件名 / 文件内容四路聚合。
- * 查询语法解析在服务端——这里的分类 chips 与项目/会话下拉只把状态拼回查询串
- * （`in:chat project:3 …`），语义归服务端 search-query.ts 一处。
+ * 查询语法解析在服务端——筛选全部走 `:` 语法（2026-11-28 用户裁决：分类 chips
+ * 与项目/会话下拉整排退役，`:project:` 多选、`:file` 文件名+内容、`:session`
+ * 标题+聊天），补全面板辅助敲法。
  * 防抖三件套照 FilePicker 范式——setTimeout 防抖 + AbortController 掐旧波 +
  * seq 序号守卫（慢响应不覆盖新结果）。空查询只出本地会话候选，零请求。
  * 聊天结果点击 = 行内展开上下文预览（不再直接跳会话——历史太多滚不回去）；
@@ -28,26 +28,6 @@ import { Combobox } from '@/components/ui/combobox';
  */
 
 const SEARCH_DEBOUNCE_MS = 150;
-
-type Tab = 'all' | 'messages' | 'files' | 'content' | 'sessions';
-
-/** chips/下拉态 → 查询串（语法真源在服务端解析器；这里只拼形）。
- *  `in`/`in:`/`:` 裸值不构成可检索查询——防抖不发枪（避免「没有匹配」假空态）。 */
-function buildQuery(query: string, tab: Tab, projectId: number | null, sessionId: string | null): string {
-  if (!query.trim()) return '';
-  const inOf: Record<Exclude<Tab, 'all'>, string> = {
-    messages: ':chat',
-    files: ':file',
-    content: ':content',
-    sessions: ':session',
-  };
-  const parts: string[] = [];
-  if (tab !== 'all') parts.push(inOf[tab]);
-  if (projectId != null) parts.push(`:project:${projectId}`);
-  if (sessionId) parts.push(`:session:${sessionId}`);
-  parts.push(query.trim());
-  return parts.join(' ');
-}
 
 /** 语法补全候选：`:` 起头的未完 token 给分类值，`project:`/`session:` 给提示。 */
 interface SuggestItem {
@@ -68,9 +48,9 @@ function suggestFor(token: string, t: ReturnType<typeof useT>): SuggestItem[] | 
     const typed = token.slice(1).toLowerCase();
     const items: SuggestItem[] = [
       { insert: ':chat ', label: t('search.tabMessages') },
-      { insert: ':file ', label: t('search.tabFiles') },
+      { insert: ':file ', label: t('search.scopeFile') },
       { insert: ':content ', label: t('search.tabContent') },
-      { insert: ':session ', label: t('search.tabSessions') },
+      { insert: ':session ', label: t('search.scopeSession') },
     ];
     return items.filter((i) => i.insert.slice(1).startsWith(typed));
   }
@@ -156,9 +136,6 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   const t = useT();
   const { sessions } = useSessionStatus();
   const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<Tab>('all');
-  const [projFilter, setProjFilter] = useState<number | null>(null);
-  const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.searchAll>> | null>(null);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
@@ -178,9 +155,6 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   useEffect(() => {
     if (open) {
       setQuery('');
-      setTab('all');
-      setProjFilter(null);
-      setSessionFilter(null);
       setResult(null);
       setActive(0);
       setPreview(null);
@@ -191,7 +165,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
 
   useEffect(() => {
     if (!open) return;
-    const q = buildQuery(query, tab, projFilter, sessionFilter);
+    const q = query.trim();
     // 空查询不发请求：本地会话候选即时出（零请求），网络层清账。
     if (!q) {
       seq.current++;
@@ -241,7 +215,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, tab, projFilter, sessionFilter, open]);
+  }, [query, open]);
 
   useEffect(() => () => ctrlRef.current?.abort(), []);
 
@@ -254,7 +228,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       .slice(0, 8);
   }, [query, sessions]);
 
-  /** 项目下拉候选：全量注册项目（结果里出现过的排前面，命中多的优先）。 */
+  /** 项目候选（:project: 值补全用）：全量注册项目。 */
   const projects = useQuery(PROJECTS_QUERY).data ?? [];
 
   // 语法补全：光标所在 token 敲到 `:`/`project:`/`session:` 时浮候选；
@@ -283,16 +257,6 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
     [query, caret],
   );
 
-  const projectOptions = useMemo(() => {
-    const hit = new Map<number, number>();
-    for (const row of result?.sessions ?? []) {
-      if (row.projectId != null) hit.set(row.projectId, (hit.get(row.projectId) ?? 0) + 1);
-    }
-    const sorted = [...projects].sort(
-      (a, b) => (hit.get(b.id) ?? 0) - (hit.get(a.id) ?? 0) || a.name.localeCompare(b.name),
-    );
-    return sorted.map((p) => ({ value: String(p.id), label: p.name }));
-  }, [projects, result]);
   /** 四组摊平成键盘导航序（会话 → 聊天 → 文件名 → 文件内容）。 */
   const rows = useMemo<PaletteRow[]>(() => {
     const q = query.trim();
@@ -489,17 +453,6 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
     { id: 'files', title: t('search.sectionFiles') },
     { id: 'content', title: t('search.sectionContent') },
   ];
-  const tabs: Array<{ id: Tab; label: string }> = [
-    { id: 'all', label: t('search.tabAll') },
-    { id: 'messages', label: t('search.tabMessages') },
-    { id: 'files', label: t('search.tabFiles') },
-    { id: 'content', label: t('search.tabContent') },
-    { id: 'sessions', label: t('search.tabSessions') },
-  ];
-  const sessionOptions = (sessions ?? [])
-    .filter((s) => projFilter == null || s.projectId === projFilter)
-    .slice(0, 200)
-    .map((s) => ({ value: s.sessionId, label: sessionLabel(s.title, s.sessionId) }));
   let flatIndex = -1;
 
   return createPortal(
@@ -543,45 +496,6 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
             ))}
           </div>
         )}
-        {/* 分类 chips + 项目/会话下拉：枚举全程点选（拼回查询串，语义归服务端） */}
-        <div className="shrink-0 flex flex-wrap items-center gap-1 border-b border-edge/[0.06] px-2.5 py-1.5">
-          {tabs.map((tb) => (
-            <button
-              key={tb.id}
-              type="button"
-              onClick={() => setTab(tb.id)}
-              className={cn(
-                'rounded-full px-2 py-0.5 text-11 transition-colors',
-                tab === tb.id
-                  ? 'bg-edge/[0.14] text-neutral-100'
-                  : 'text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-300',
-              )}
-            >
-              {tb.label}
-            </button>
-          ))}
-          <span className="min-w-0 flex-1" />
-          <Combobox
-            value={projFilter != null ? String(projFilter) : ''}
-            onChange={(v) => {
-              setProjFilter(v ? Number(v) : null);
-              setSessionFilter(null);
-            }}
-            options={projectOptions}
-            placeholder={t('search.filterProject')}
-            align="end"
-            className="max-w-40 py-0.5"
-          />
-          <Combobox
-            value={sessionFilter ?? ''}
-            onChange={(v) => setSessionFilter(v || null)}
-            options={sessionOptions}
-            placeholder={t('search.filterSession')}
-            disabled={projFilter == null || sessionOptions.length === 0}
-            align="end"
-            className="max-w-40 py-0.5"
-          />
-        </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {rows.length === 0 && !loading && query.trim() !== '' && !suggestsOpen && (
             <p className="px-3 py-6 text-center text-xs text-neutral-500">{t('search.empty')}</p>

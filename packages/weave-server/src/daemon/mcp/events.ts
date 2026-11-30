@@ -94,7 +94,7 @@ export const EVENTS_TOOLS = [
   {
     name: 'run_backup',
     description:
-      'Trigger a backup run now. includeHistory=true additionally packs the history domain (transcripts/sessions/events) and uploads — off by default (default pack = settings, projects, market git-tracked files, plugins). Returns { ok, result } when finished; 409 when a run is already in progress.',
+      'Trigger a backup run now. includeHistory=true additionally packs the history domain (transcripts/sessions/events) and uploads — off by default (default pack = settings, projects, market git-tracked files, plugins). Returns { result, packages } when finished; 409 when a run is already in progress.',
     inputSchema: {
       type: 'object',
       properties: { includeHistory: { type: 'boolean' } },
