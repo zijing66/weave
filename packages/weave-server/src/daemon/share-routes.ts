@@ -16,7 +16,7 @@ import { generatePassword } from './dashboard-auth.js';
 import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { isHarness } from '@weavecode/core';
-import { allRecentDanmaku, broadcastDanmaku, recentDanmaku } from './danmaku-bus.js';
+import { allRecentDanmaku, broadcastDanmaku, danmakuEpoch, recentDanmaku } from './danmaku-bus.js';
 import { danmakuLimitGc, danmakuSendAllowed } from './danmaku-rate-limit.js';
 import type { WeaveServerDeps } from './server.js';
 
@@ -121,12 +121,13 @@ export async function handleShareAdminRoutes(
 
   // GET /shares/danmaku —— 全局弹幕流（dashboard 主框；内存广播账，新→旧）
   if (pathname === '/shares/danmaku' && req.method === 'GET') {
-    sendJson(res, 200, { danmaku: allRecentDanmaku() });
+    sendJson(res, 200, { epoch: danmakuEpoch(), danmaku: allRecentDanmaku() });
     return true;
   }
 
-  // POST /shares/danmaku —— 主框发弹幕：广播到全部有效分享（targetShareId
-  // 指定 = 只推该会话），sender 缺省「主人」
+  // POST /shares/danmaku —— 主框发弹幕：**一条全局消息**（shareId=''），所有
+  // 分享会话都看见同一条；不按会话各造一条（那会让同一句话在墙上 N 份）。
+  // sender 缺省「主人」；sessionTitle 只是来源标注（无目标会话 = 空）。
   if (pathname === '/shares/danmaku' && req.method === 'POST') {
     const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     danmakuLimitGc();
@@ -134,9 +135,9 @@ export async function handleShareAdminRoutes(
       sendJson(res, 429, { error: 'Too many danmaku' });
       return true;
     }
-    let body: { text?: unknown; sender?: unknown; targetShareId?: unknown };
+    let body: { text?: unknown; sender?: unknown };
     try {
-      body = (await readJson(req)) as { text?: unknown; sender?: unknown; targetShareId?: unknown };
+      body = (await readJson(req)) as { text?: unknown; sender?: unknown };
     } catch {
       sendJson(res, 400, { error: 'Invalid JSON body' });
       return true;
@@ -147,16 +148,9 @@ export async function handleShareAdminRoutes(
       return true;
     }
     const sender = (typeof body.sender === 'string' ? body.sender : '').trim().slice(0, 24) || '主人';
-    const targets =
-      typeof body.targetShareId === 'string' && /^[0-9a-f-]{36}$/.test(body.targetShareId)
-        ? [body.targetShareId]
-        : deps.sessionShares?.listAll().filter((s) => !s.revoked).map((s) => s.id) ?? [];
-    const out = targets.map((id) => {
-      const share = deps.sessionShares!.get(id)!;
-      return broadcastDanmaku(id, sessionTitleOf(deps, share.sessionId), sender, text);
-    });
+    const row = broadcastDanmaku('', '', sender, text);
     deps.invalidate?.('share.danmaku');
-    sendJson(res, 200, { danmaku: out });
+    sendJson(res, 200, { danmaku: [row] });
     return true;
   }
 
@@ -343,7 +337,13 @@ export async function handleShareGuestRoutes(
     }
     const afterRaw = new URL(req.url ?? '/', 'http://localhost').searchParams.get('after');
     const after = afterRaw != null && Number.isFinite(Number(afterRaw)) ? Number(afterRaw) : 0;
-    sendJson(res, 200, { danmaku: recentDanmaku(shareId, after) });
+    // 游标纪元：客户端带着它上次记的纪元来；对不上（daemon 重启过）= 回全量，
+    // 客户端发现纪元变化自会清掉本地历史重记
+    const clientEpoch = new URL(req.url ?? '/', 'http://localhost').searchParams.get('epoch');
+    sendJson(res, 200, {
+      epoch: danmakuEpoch(),
+      danmaku: recentDanmaku(shareId, after, clientEpoch),
+    });
     return true;
   }
 

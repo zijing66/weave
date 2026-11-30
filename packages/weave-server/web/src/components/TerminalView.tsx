@@ -6,6 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, Keyboard } from 'lucide-react';
 import { TerminalClient, type TerminalFrame } from '@/lib/terminal';
+import { useFontScale } from '@/lib/font-scale';
 import { useIsCoarsePointer } from '@/lib/use-media-query';
 
 /**
@@ -19,6 +20,11 @@ interface TerminalViewProps {
   /** 连上后一次性注入的命令（带 \r 结尾；只发一拍，重连不再补发）。 */
   initialCommand?: string;
 }
+
+/** 终端基准字号：与对话气泡正文一致（text-xs 12px，站内主档），随界面缩放
+ *  （font-scale）等比——与 dashboard 一致含缩放。取整防 85% 档出小数 cell。 */
+const baseTermFontPx = (scale: number): number => Math.max(8, Math.round(12 * (scale / 100)));
+
 
 /** 输出合帧窗：ConPTY/WS 把一个 TUI 重绘帧拆成多个 chunk 分批到达（实测簇均
  *  ~6 chunk、簇间隔 33–500ms），逐 chunk 渲染会把「上移重画状态条→下移归位」
@@ -86,8 +92,27 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
   const [scrolledUp, setScrolledUp] = useState(false);
   // 移动端软键盘没有 Esc/方向键/Ctrl 组合：触屏指针下给一个快捷键面板。
   const coarse = useIsCoarsePointer();
+  const fontScale = useFontScale();
   const [showKeys, setShowKeys] = useState(false);
   const sendKey = (data: string): void => clientRef.current?.stdin(data);
+
+  // 界面缩放变化：字号跟 dashboard 同步重设，PTY 几何跟着重 fit（列行数随
+  // 字号重算——缩放不是纯视觉放大，宿主拿到的 cols/rows 与屏上所见一致）。
+  // fit 触发的 renderer 尺寸变化会走 proposeDimensions→resize 链，PTY 同步
+  // 复用与 window resize 同一三连（setDimensions/resize/scrollToBottom 钉底）。
+  useEffect(() => {
+    const term = termRef.current;
+    const client = clientRef.current;
+    if (!term || !client) return;
+    const size = baseTermFontPx(fontScale);
+    if (term.options.fontSize === size) return;
+    term.options.fontSize = size;
+    term.scrollToBottom();
+    requestAnimationFrame(() => {
+      client.setDimensions(term.cols, term.rows);
+      client.resize(term.cols, term.rows);
+    });
+  }, [fontScale]);
 
   useEffect(() => {
     setStatus('connecting');
@@ -95,7 +120,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     initialSentRef.current = false;
     const term = new Terminal({
       fontFamily: "'Weave Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace",
-      fontSize: 12,
+      fontSize: baseTermFontPx(fontScale),
       cursorBlink: true,
       convertEol: false,
       scrollback: 5000,
@@ -262,6 +287,10 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     };
     const onTouchStart = (e: TouchEvent): void => {
       if (e.touches.length !== 1) return;
+      // 触摸即聚焦（用户手势同步栈内）：xterm 的聚焦靠 mousedown 监听，触摸
+      // 设备上合成链不可靠（viewport 层/手势处理都会打断）——软键盘唤不起
+      // 的根因。手势内 focus 隐藏 textarea，软键盘即弹；滚动手势下无副作用。
+      if (interactive) term.focus();
       touchLastY = e.touches[0].clientY;
       touchAccLines = 0;
       touchMoved = false;

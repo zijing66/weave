@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MessagesSquare, Send, X } from 'lucide-react';
-import { api, type ShareDanmakuRow, type ShareRow } from '@/lib/api';
+import { api, type ShareDanmakuRow } from '@/lib/api';
 import { registerInvalidator } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -9,16 +9,15 @@ import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 
 /**
- * 主框弹幕面板（右下浮球展开组里的「弹幕记录」）：所有分享会话的弹幕流
- * （带来源会话与发送者）+ 发送框——可指定推到某个共享会话，不选 = 推全部。
+ * 主框弹幕面板（右下浮球展开组里的「弹幕记录」）：全部弹幕流（带来源标注与
+ * 发送者）+ 发送框——**全局一条**：主人发的弹幕是单条全局消息，所有分享会话
+ * 都看见同一条（不按会话各造一份）。
  * 刷新靠 invalidate('share.danmaku')（服务端内存广播账，不落库）。
  */
 export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
   const t = useT();
   const { show } = useToast();
   const [rows, setRows] = useState<ShareDanmakuRow[]>([]);
-  const [shares, setShares] = useState<ShareRow[]>([]);
-  const [target, setTarget] = useState<string>('');
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [nonce, setNonce] = useState(0);
@@ -28,7 +27,6 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     let stopped = false;
     void api.listDanmaku().then((r) => !stopped && setRows(r.danmaku)).catch(() => {});
-    void api.listShares().then((r) => !stopped && setShares(r.shares.filter((s) => !s.revoked))).catch(() => {});
     return () => {
       stopped = true;
     };
@@ -39,13 +37,13 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
     if (!body || sending) return;
     setSending(true);
     try {
-      await api.sendDanmaku(body, target ? { targetShareId: target } : undefined);
+      await api.sendDanmaku(body);
       setText('');
     } catch (e) {
       show('error', errorText(e));
     }
     setSending(false);
-  }, [text, target, sending, show]);
+  }, [text, sending, show]);
 
   return createPortal(
     // 双锚同 AiAssistant 面板：zoom 下单锚定宽会左溢
@@ -76,21 +74,6 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="shrink-0 border-t border-edge/[0.06] p-2.5">
-          <div className="mb-1.5 flex items-center gap-1.5">
-            <select
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              className="min-w-0 flex-1 rounded border border-neutral-800 bg-neutral-950 px-1.5 py-1 text-10 text-neutral-300 outline-none focus:border-neutral-600"
-            >
-              <option value="">{t('share.danmakuTargetAll')}</option>
-              {/* 同名分享靠随机 id 短码区分；创建时间帮助确认是分享给谁的 */}
-              {shares.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {`${s.title} · #${s.id.slice(0, 6)} · ${s.createdAt.slice(0, 16)}`}
-                </option>
-              ))}
-            </select>
-          </div>
           <div className="flex items-center gap-1.5">
             <input
               value={text}

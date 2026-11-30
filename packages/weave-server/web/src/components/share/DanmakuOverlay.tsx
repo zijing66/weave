@@ -37,9 +37,18 @@ export function DanmakuOverlay() {
   // 池挂 ref 不进 state：rAF 循环每帧读写它，走 state 会整树重渲染
   const poolRef = useRef<Flier[]>([]);
   const seenRef = useRef(0);
+  // 服务端游标纪元：daemon 重启即换——换纪元 = 旧账作废（seq 从头计数，
+  // 拿旧 seenRef 去比会把新弹幕当已见全部丢掉，或反之历史重放刷屏）。
+  const epochRef = useRef('');
 
   const absorb = useCallback((rows: ShareDanmakuRow[]): void => {
     if (rows.length === 0) return;
+    const incomingEpoch = rows[0]!.epoch ?? '';
+    if (epochRef.current !== '' && incomingEpoch !== '' && incomingEpoch !== epochRef.current) {
+      poolRef.current = [];
+      seenRef.current = 0;
+    }
+    epochRef.current = incomingEpoch;
     seenRef.current = Math.max(seenRef.current, ...rows.map((d) => d.seq));
     const canvas = canvasRef.current;
     const w = canvas?.clientWidth ?? window.innerWidth;

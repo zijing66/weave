@@ -57,6 +57,7 @@ import { useConvShare } from './use-conv-share';
 import { useConvQueue } from './use-conv-queue';
 import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
+import { setConvOverlayOpen } from '@/lib/conv-screen';
 import {
   ATTACH_MAX_COUNT,
   IMAGE_TYPES,
@@ -621,10 +622,21 @@ export function SessionMessages({
     threadRef,
   });
 
+  // 浮窗/全屏对话占着屏幕右下角：AI 浮球（fixed right-4 bottom-4 z-50）会盖住
+  // composer 尾部——发送键序下拉点不开、无状态条时直接压输入框。挂载期间通知
+  // 浮球退场（conv-screen 总线；嵌入右栏不占右下角不退，pane 弹出窗是独立窗口无浮球）。
+  const convOverlay = !embedded && !minimized;
+  useEffect(() => {
+    if (!convOverlay) return;
+    setConvOverlayOpen(true);
+    return () => setConvOverlayOpen(false);
+  }, [convOverlay]);
+
   // 多选 + 气泡手势域：勾选账、右键/双击开菜单
   const {
     selecting, setSelecting, picked, setPicked, menu, setMenu,
     enterSelect, pickedEntries, allPicked, toggleAll,
+    togglePick, groupPickedCount, groupAllPicked, toggleGroup,
     rowProps, cancelTap,
   } = useConvSelect({ thread, coarse });
 
@@ -1045,7 +1057,7 @@ export function SessionMessages({
             </button>
           ))}
           <span className="ml-auto shrink-0 text-10 text-neutral-600">
-            {t('tasks.convCount', { n: convUnits(visible, selecting).filter((u) => u.kind !== 'rewind').length })}
+            {t('tasks.convCount', { n: convUnits(visible).filter((u) => u.kind !== 'rewind').length })}
           </span>
           <div className="flex shrink-0 items-center gap-1">
             {/* 嵌入形态：事件链不再占右栏，从这枚按钮开成弹窗 */}
@@ -1285,7 +1297,7 @@ export function SessionMessages({
                   {t('tasks.convFilterEmpty')}
                 </p>
               )}
-              {convUnits(visible, selecting).map((unit) => {
+              {convUnits(visible).map((unit) => {
                 if (unit.kind === 'rewind') {
                   // 回退点：以上被退掉、以下从新分支继续（不是谁说的话，不参与勾选）
                   return (
@@ -1306,6 +1318,11 @@ export function SessionMessages({
                         coarse={coarse}
                         isOpen={isOpen}
                         toggleOpen={toggleOpen}
+                        pickedCount={groupPickedCount(g.segs)}
+                        allPicked={groupAllPicked(g.segs)}
+                        segPickedKeys={picked}
+                        onToggleSeg={togglePick}
+                        onToggleGroup={() => toggleGroup(g.segs)}
                       />
                     </div>
                   );
