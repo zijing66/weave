@@ -154,6 +154,16 @@ export async function handleShareAdminRoutes(
     return true;
   }
 
+  // DELETE /sessions/:id/shares —— 该会话全部分享整清（会话卡片「取消全部」）
+  const clearMatch = pathname.match(/^\/sessions\/([^/]+)\/shares$/);
+  if (clearMatch && req.method === 'DELETE') {
+    const sessionId = decodeURIComponent(clearMatch[1]!);
+    const n = shares.removeBySession(sessionId);
+    if (n > 0) deps.invalidate?.('share.stats');
+    sendJson(res, 200, { removed: n });
+    return true;
+  }
+
   const revokeMatch = pathname.match(/^\/shares\/([^/]+)$/);
   if (revokeMatch && req.method === 'DELETE') {
     // 用户裁决：吊销 = 直接移除，不留 revoked 行

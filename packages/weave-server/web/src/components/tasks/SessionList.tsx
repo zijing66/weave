@@ -1,4 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { cssPx } from '@/lib/font-scale';
 import { Input } from '../ui/input';
 import { type SessionRow, type SessionTerminal, type SessionWatchRow, type MessagingCapability, type AnswerPick, type PendingQuestionEntry, type WatchOn } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
@@ -13,6 +15,8 @@ import { AlertTriangle, Archive, Bell, BellRing, Check, ChevronDown, Copy, Cpu, 
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useToast } from '@/components/Toast';
 import { api } from '@/lib/api';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ShareDialog } from './ShareDialog';
 import { useSessionStatus } from './session-status-store';
 import { usePaneFrames } from './term-panes/pane-transfer';
 import { copyText } from '@/lib/clipboard';
@@ -419,6 +423,9 @@ export function SessionList({
   const [draft, setDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [droppingId, setDroppingId] = useState<string | null>(null);
+  /** 分享徽标小菜单展开的会话（null = 收起）；管理弹窗目标同源。 */
+  const [shareMenuId, setShareMenuId] = useState<string | null>(null);
+  const [manageShareId, setManageShareId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   /** 有未发送草稿的会话（输入框里还有字没发出去 → 行首蓝色消息图标）。 */
   const draftIds = useDraftSessionIds();
@@ -625,21 +632,52 @@ export function SessionList({
                 </Tooltip>
               )}
               {/* 只读分享：有分享亮链接徽标（数 = 分享数）；正被观看时旁观眼睛
-                  替代——观看比「存在分享」更值得注意，一格一个信号。纯指示。 */}
+                  替代——观看比「存在分享」更值得注意，一格一个信号。点击弹小
+                  菜单：管理分享 / 全部取消（二次确认后清该会话所有分享）。 */}
               {(s.shareViewers ?? 0) > 0 ? (
                 <Tooltip label={t('share.viewing', { n: s.shareViewers ?? 0 })}>
-                  <span className="inline-flex items-center gap-0.5 rounded border border-sky-400/40 bg-sky-500/10 px-1 py-0.5 text-10 font-semibold leading-none text-sky-300">
+                  <button
+                    type="button"
+                    data-share-badge-anchor
+                    aria-label={t('share.sharedBadge', { n: s.shareCount ?? 0 })}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShareMenuId((cur) => (cur === s.sessionId ? null : s.sessionId));
+                    }}
+                    className="inline-flex items-center gap-0.5 rounded border border-sky-400/40 bg-sky-500/10 px-1 py-0.5 text-10 font-semibold leading-none text-sky-300"
+                  >
                     <Eye className="h-3 w-3" />
                     {s.shareViewers}
-                  </span>
+                  </button>
                 </Tooltip>
               ) : (s.shareCount ?? 0) > 0 ? (
                 <Tooltip label={t('share.sharedBadge', { n: s.shareCount ?? 0 })}>
-                  <span className="inline-flex items-center gap-0.5 rounded border border-edge/[0.12] bg-edge/[0.04] px-1 py-0.5 text-10 font-semibold leading-none text-neutral-400">
+                  <button
+                    type="button"
+                    data-share-badge-anchor
+                    aria-label={t('share.sharedBadge', { n: s.shareCount ?? 0 })}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShareMenuId((cur) => (cur === s.sessionId ? null : s.sessionId));
+                    }}
+                    className="inline-flex items-center gap-0.5 rounded border border-edge/[0.12] bg-edge/[0.04] px-1 py-0.5 text-10 font-semibold leading-none text-neutral-400"
+                  >
                     <Share2 className="h-3 w-3" />
-                  </span>
+                  </button>
                 </Tooltip>
               ) : null}
+              {/* 菜单挂按钮组尾：锚定查询按「父行内最近锚」找——每行自己的徽标 */}
+              {shareMenuId === s.sessionId && (
+                <ShareBadgeMenu
+                  sessionId={s.sessionId}
+                  shareCount={s.shareCount ?? 0}
+                  onManage={() => {
+                    setShareMenuId(null);
+                    setManageShareId(s.sessionId);
+                  }}
+                  onCleared={() => setShareMenuId(null)}
+                />
+              )}
               {/* 消息信号同一格（与动作按钮同行、贴在按钮组左侧）：同一枚消息图标
                   三态换色，一次只亮一个——失败红 > 在途 amber > 草稿 blue（状态机
                   从后往前：failed 是更靠后的态；草稿在 composer，最靠前）。
@@ -1062,7 +1100,108 @@ export function SessionList({
           onClose={() => setWatchPickerFor(null)}
         />
       )}
+      {manageShareId && <ShareDialog sessionId={manageShareId} onClose={() => setManageShareId(null)} />}
     </ul>
+  );
+}
+
+/** 分享徽标小菜单：管理分享（开 ShareDialog）/ 取消全部（二次确认后清该会话
+ *  所有分享）。**portal + fixed 贴锚**（锚 = 触发按钮矩形，右缘对齐、下侧偏移）
+ *  ——徽标在 overflow/滚动容器里，文档流 absolute 会被裁、坐标不随根 zoom 校正
+ *  （与 Tooltip 同一套两步定位：渲染后量实际尺寸，越界夹回视口，落 style 过
+ *  cssPx 除回 zoom）。点外面收起。 */
+function ShareBadgeMenu({
+  sessionId,
+  shareCount,
+  onManage,
+  onCleared,
+}: {
+  sessionId: string;
+  shareCount: number;
+  onManage: () => void;
+  onCleared: () => void;
+}) {
+  const t = useT();
+  const { show } = useToast();
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // 锚 = 触发它的按钮（菜单挂进按钮相邻位置，向前找兄弟拿不到就退回父行）
+  const anchorRect = (): DOMRect | null => {
+    const el = ref.current?.parentElement?.querySelector<HTMLElement>('[data-share-badge-anchor]');
+    return el?.getBoundingClientRect() ?? null;
+  };
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const r = anchorRect();
+    if (!r) return;
+    const w = 160;
+    const h = 76; // 两行菜单的毛估；越界夹回已按视口算
+    const left = Math.min(Math.max(r.right - w, 8), window.innerWidth - w - 8);
+    const top = r.bottom + 6 + h <= window.innerHeight - 8 ? r.bottom + 6 : r.top - 6 - h;
+    setPos({ left: cssPx(left), top: cssPx(top) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // 点外面收起（弹确认框期间不收——ConfirmDialog 在 portal，会误判在外面）
+  useEffect(() => {
+    if (confirming) return;
+    const onDown = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onCleared();
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [confirming, onCleared]);
+  const revokeAll = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const r = await api.revokeSessionShares(sessionId);
+      show('success', t('share.clearedAll', { n: r.removed }));
+      onCleared();
+    } catch (e) {
+      show('error', errorText(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      <div ref={ref}>
+        {createPortal(
+          <div
+            style={{ position: 'fixed', left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: 160 }}
+            className="z-30 overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900 shadow-mac"
+          >
+            <button
+              type="button"
+              onClick={onManage}
+              className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs text-neutral-200 transition-colors hover:bg-edge/[0.06]"
+            >
+              <Share2 className="h-3 w-3 text-neutral-400" />
+              {t('share.manage')}
+            </button>
+            <button
+              type="button"
+              disabled={busy || shareCount === 0}
+              onClick={() => setConfirming(true)}
+              className="flex w-full items-center gap-1.5 border-t border-edge/[0.06] px-2.5 py-1.5 text-left text-xs text-red-300 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Trash2 className="h-3 w-3" />
+              {t('share.revokeAll')}
+            </button>
+          </div>,
+          document.body,
+        )}
+      </div>
+      {confirming && (
+        <ConfirmDialog
+          open
+          title={t('share.revokeAllTitle')}
+          message={t('share.revokeAllMessage', { n: shareCount })}
+          confirmLabel={t('share.revokeAll')}
+          onConfirm={() => void revokeAll()}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </>
   );
 }
 

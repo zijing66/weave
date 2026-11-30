@@ -77,6 +77,13 @@ export class SessionShareRepository {
   remove(id: string): boolean {
     return Number(this.db.prepare('DELETE FROM session_shares WHERE id = ?').run(id).changes) === 1;
   }
+
+  /** 该会话的全部分享整清（会话卡片「取消全部」）：返回清掉的条数。 */
+  removeBySession(sessionId: string): number {
+    return Number(
+      this.db.prepare('DELETE FROM session_shares WHERE session_id = ?').run(sessionId).changes,
+    );
+  }
 }
 
 function toRow(row: Record<string, unknown>): SessionShareRow {
