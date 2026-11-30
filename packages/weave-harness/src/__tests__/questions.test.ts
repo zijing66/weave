@@ -277,6 +277,16 @@ describe('claude 阻塞问答面', () => {
     it('判据不成立不给问题面（幽灵问题会把键序打进输入框）', () => {
       expect(face('PreModelSwitch', { ...warm, prompt_cache_warm: false })).toBeNull();
       expect(face('PreModelSwitch', { ...warm, to_model: warm.from_model })).toBeNull();
+      // 宿主一次切换连发两条：第二条是同一模型只差大小写的空转事件（实测
+      // ftm-flash[1m] → ftm-flash[1M]），给了面就会顶掉真目标那条
+      expect(
+        face('PreModelSwitch', { ...warm, from_model: 'ftm-flash[1m]', to_model: 'ftm-flash[1M]' }),
+      ).toBeNull();
+      // 同一批里真目标那条照常给面（真目标先到、空转到后被跳过，面停在真目标上）
+      expect(
+        face('PreModelSwitch', { ...warm, from_model: 'ftm-flash[1m]', to_model: 'deepseek-flash[1M]' })!
+          .question,
+      ).toContain('deepseek-flash[1M]');
       expect(face('PreModelSwitch', { prompt_cache_warm: true })).toBeNull();
       expect(face('PreModelSwitch', null)).toBeNull();
       expect(face('PreModelSwitch', 'nope')).toBeNull();

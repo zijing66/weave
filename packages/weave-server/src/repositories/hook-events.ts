@@ -313,6 +313,33 @@ export class HookEventRepository {
   }
 
   /**
+   * 该会话的对话正文（prompt + 最终回复）里是否出现过 `needle`（LIKE 子串）。
+   * 气泡富预览的证据闸：项目外文件的字节要读进 dashboard 渲染，前提是「这轮
+   * 对话确实提到过它」——泄露面收敛到对话已暴露的内容。子串级命中即可（服务端
+   * 再做归一变体匹配），false = 全会话正文没这条串。
+   */
+  sessionTextContains(sessionId: string, needle: string): boolean {
+    if (!needle) return false;
+    const types = new Set<string>();
+    for (const l of Object.values(HARNESS_LIFECYCLE)) {
+      types.add(l.open);
+      for (const t of l.close) types.add(t);
+    }
+    const typeList = [...types].map((t) => `'${t}'`).join(',');
+    const like = likeEscape(needle);
+    const rows = this.db
+      .prepare(
+        `SELECT 1 FROM hook_events
+         WHERE session_id = ? AND event_type IN (${typeList})
+           AND (COALESCE(json_extract(payload, '$.raw.prompt'), '') LIKE '%' || ? || '%' ESCAPE '\\'
+            OR COALESCE(json_extract(payload, '$.raw.last_assistant_message'), '') LIKE '%' || ? || '%' ESCAPE '\\')
+         LIMIT 1`,
+      )
+      .get(sessionId, like, like);
+    return rows != null;
+  }
+
+  /**
    * 最近登记住的转录路径（全局搜索 rg 路的文件清单）：daemon 重启后探针内存账
    * 是空的——rg 文件清单从库上捞最近带 transcriptPath 的事件，同会话取最新一条。
    */

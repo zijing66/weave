@@ -24,13 +24,15 @@ function scopeGuard(
  */
 
 /** 预览栏的字节上限（比资产读取小：预览只要头几十行，不需要整份大文件）。 */
-const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
+export const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
 
 /** 文本预览上限：编辑器扛得动更大的，但一次预览不需要整份大文件。 */
-const PREVIEW_MAX_TEXT_BYTES = 1024 * 1024;
+export const PREVIEW_MAX_TEXT_BYTES = 1024 * 1024;
 
 /** 二进制嗅探窗：前这么多字节里出现 NUL 就当二进制（编辑器渲不出它，别塞乱码）。 */
-const BINARY_SNIFF_BYTES = 8192;
+export const BINARY_SNIFF_BYTES = 8192;
+
+export { imageTypeOf, iframeTypeOf, downloadTypeOf };
 
 /** 列表条数：缺省 100，封顶 200。 */
 function clampLimit(raw: string | null): number {

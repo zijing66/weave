@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path, { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -9,6 +10,168 @@ import { readBody, sendJson } from '../http.js';
 import { blockingPromptFor, commandsSurfaceFor, editSurfaceFor, narrationSurfaceFor, rewindSurfaceFor, activitySurfaceFor, usageSurfaceFor } from '../../surfaces.js';
 import type { HookEventRow } from '../../repositories/hook-events.js';
 import type { ProjectRow } from '../../repositories/projects.js';
+import { imageTypeOf, iframeTypeOf, BINARY_SNIFF_BYTES, PREVIEW_MAX_BYTES, PREVIEW_MAX_TEXT_BYTES } from './project-files.js';
+
+/**
+ * 会话维度文件预览（气泡富预览的字节面）。定基与 resolve-path 同一套（相对按
+ * 会话 cwd、`~` 展开家目录）；权限两档：
+ * - 项目内 → 直接放行（与 /projects/:id/file 同一预览分派）。
+ * - 项目外 → 证据闸：路径原文（及正反斜杠变体）必须在该会话对话正文里出现过
+ *   才读字节——模型产物文本不能变成任意文件读取口，泄露面收敛到对话已暴露
+ *   的内容。分派只认图片 / html·svg·pdf（恒 sandbox）/ 文本（截断），下载型
+ *   与二进制不给内嵌（403/415），卡片前端回落路径链接。
+ */
+function sessionPathVariants(rel: string, abs: string): string[] {
+  const variants = new Set<string>([rel, rel.replace(/\\/g, '/'), rel.replace(/\//g, '\\'), abs, abs.replace(/\\/g, '/')]);
+  const home = os.homedir();
+  if (abs.toLowerCase().startsWith(home.toLowerCase())) {
+    const homeForm = '~' + abs.slice(home.length);
+    variants.add(homeForm);
+    variants.add(homeForm.replace(/\\/g, '/'));
+  }
+  return [...variants].filter((v) => v.length > 0);
+}
+
+/** 目录卡清单：目录不是字节面，回 JSON 清单（前端出图标+名称的文件夹卡）。 */
+async function readSessionDirListing(
+  res: ServerResponse,
+  abs: string,
+): Promise<void> {
+  const { readdirSync } = await import('node:fs');
+  let entries: { name: string; kind: 'file' | 'dir' }[];
+  try {
+    entries = readdirSync(abs, { withFileTypes: true })
+      .slice(0, 200)
+      .map((d) => ({ name: d.name, kind: d.isDirectory() ? ('dir' as const) : ('file' as const) }));
+  } catch {
+    entries = [];
+  }
+  entries.sort((a, b) => (a.kind !== b.kind ? (a.kind === 'dir' ? -1 : 1) : a.name.localeCompare(b.name)));
+  sendJson(res, 200, { kind: 'dir', entries });
+}
+
+async function readSessionPreviewFile(
+  res: ServerResponse,
+  abs: string,
+): Promise<boolean> {
+  let info;
+  try {
+    info = statSync(abs);
+  } catch {
+    sendJson(res, 404, { error: 'Path not found' });
+    return true;
+  }
+  if (info.isDirectory()) {
+    await readSessionDirListing(res, abs);
+    return true;
+  }
+  // zip：解压到 tmp（TTL 即「关闭即删」），回 JSON 清单 + 解压 key（成员读走
+  // `?zip=<key>&entry=`，同一鉴权链）。
+  if (/\.zip$/i.test(abs)) {
+    const { createHash } = await import('node:crypto');
+    const { extractZipForPreview } = await import('../zip-preview.js');
+    try {
+      const entries = extractZipForPreview(abs);
+      const key = createHash('sha256').update(abs).digest('hex').slice(0, 16);
+      sendJson(res, 200, { kind: 'zip', key, entries });
+    } catch {
+      sendJson(res, 415, { error: 'Not a readable zip' });
+    }
+    return true;
+  }
+  const image = imageTypeOf(abs);
+  const iframe = iframeTypeOf(abs);
+  if (info.size > PREVIEW_MAX_BYTES) {
+    sendJson(res, 413, { error: 'File too large to preview' });
+    return true;
+  }
+  let bytes = await readFile(abs);
+  if (!image && !iframe) {
+    if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+      sendJson(res, 415, { error: 'Binary file' });
+      return true;
+    }
+    if (bytes.length > PREVIEW_MAX_TEXT_BYTES) {
+      const cut = bytes.subarray(0, PREVIEW_MAX_TEXT_BYTES);
+      const nl = cut.lastIndexOf(10);
+      bytes = nl > 0 ? cut.subarray(0, nl) : cut;
+      res.setHeader('x-weave-truncated', '1');
+    }
+  }
+  if (iframe) res.setHeader('content-security-policy', 'sandbox');
+  res.writeHead(200, {
+    'content-type': image ?? iframe ?? 'text/plain; charset=utf-8',
+    'content-length': String(bytes.length),
+    'cache-control': 'private, max-age=60',
+  });
+  res.end(bytes);
+  return true;
+}
+
+async function handleSessionFilePreview(
+  res: ServerResponse,
+  deps: WeaveServerDeps,
+  sessionId: string,
+  url: URL,
+): Promise<void> {
+  const project = projectOfSession(res, deps, sessionId);
+  if (!project) return;
+  // 已解 zip 的成员文件读取（`zip=<hash16>&entry=...`）：同一鉴权链（会话归属
+  // 闸已过），成员读只认解压目录里的安全名，不碰盘上任意路径。
+  const zipKeyEarly = (url.searchParams.get('zip') ?? '').replace(/[^0-9a-f]/g, '');
+  const zipEntryEarly = url.searchParams.get('entry');
+  if (zipKeyEarly.length === 16 && zipEntryEarly) {
+    const { readZipEntry } = await import('../zip-preview.js');
+    try {
+      const bytes = readZipEntry(zipKeyEarly, zipEntryEarly);
+      const name = zipEntryEarly.split('/').pop() ?? 'entry';
+      const image = imageTypeOf(name);
+      const iframe = iframeTypeOf(name);
+      if (iframe) res.setHeader('content-security-policy', 'sandbox');
+      res.writeHead(200, {
+        'content-type': image ?? iframe ?? 'text/plain; charset=utf-8',
+        'content-length': String(bytes.length),
+        'cache-control': 'private, max-age=60',
+      });
+      res.end(bytes);
+    } catch {
+      sendJson(res, 404, { error: 'Zip entry not found' });
+    }
+    return;
+  }
+  const rel = (url.searchParams.get('path') ?? '').trim();
+  if (!rel) {
+    sendJson(res, 400, { error: 'Missing "path" query' });
+    return;
+  }
+  const events = deps.hookEvents!;
+  const cwd = events
+    .listBySession(sessionId, 8)
+    .map((row) => {
+      try {
+        const p = JSON.parse(row.payload) as { cwd?: unknown };
+        return typeof p.cwd === 'string' && p.cwd.trim() ? p.cwd : null;
+      } catch {
+        return null;
+      }
+    })
+    .find((c): c is string => c != null);
+  const abs = expandHome(path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel));
+  const inside = project.path.endsWith(path.sep)
+    ? abs.startsWith(project.path)
+    : abs.startsWith(project.path + path.sep) || abs === project.path;
+  if (inside) {
+    await readSessionPreviewFile(res, abs);
+    return;
+  }
+  // 项目外：证据闸——该会话对话正文里出现过这个路径（原文或变体）才放行
+  const hit = sessionPathVariants(rel, abs).some((v) => events.sessionTextContains(sessionId, v));
+  if (!hit) {
+    sendJson(res, 403, { error: 'Path not mentioned in this conversation; inline preview denied' });
+    return;
+  }
+  await readSessionPreviewFile(res, abs);
+}
 
 /**
  * 会话洞察域路由（只读）：计划模式正文、提问前说明、命令候选、命令返显、改动汇总。
@@ -294,6 +457,13 @@ export async function handleSessionInsightRoutes(
     } catch {
       sendJson(res, 404, { error: 'Path not found' });
     }
+    return true;
+  }
+
+  // ---- 气泡富预览字节面：GET ?path=<识别出的原文>（定基同 resolve-path）。 ----
+  const sessionFileMatch = pathname.match(/^\/sessions\/([^/]+)\/file$/);
+  if (sessionFileMatch && req.method === 'GET') {
+    await handleSessionFilePreview(res, deps, decodeURIComponent(sessionFileMatch[1]!), url);
     return true;
   }
 

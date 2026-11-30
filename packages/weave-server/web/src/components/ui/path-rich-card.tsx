@@ -1,0 +1,291 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { FileCode, FileText, Folder, Image as ImageIcon, Globe, Maximize, Minimize, Package, X } from 'lucide-react';
+import { api } from '@/lib/api';
+import { errorText } from '@/lib/action-feedback';
+import { useToast } from '@/components/Toast';
+import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
+
+/**
+ * 路径 chip（行内）：与文本同行高的「类型图标+文件名」，悬停 tooltip 显示原始
+ * 路径，点击开 modal 预览（可全屏）；文件夹 chip 点击直接资源管理器打开。
+ * modal 按 `/sessions/:id/file` 响应分派：图片 / html·svg·pdf sandbox iframe /
+ * 文本代码块 / 目录清单 / zip 条目列表（成员点开再拉字节）。zip 解压落 tmp、
+ * TTL 过期即删（关闭即删的语义由服务端 TTL 兜住）。
+ */
+
+/** 响应分派形状（mirror of 服务端 `/sessions/:id/file`）。 */
+type Preview =
+  | { kind: 'image' | 'iframe'; url: string }
+  | { kind: 'text'; text: string; truncated: boolean }
+  | { kind: 'dir'; entries: { name: string; kind: 'file' | 'dir' }[] }
+  | { kind: 'zip'; key: string; entries: { name: string; size: number; isDir: boolean }[] };
+
+type Fail = { code: number; message: string };
+
+function failText(f: Fail): string {
+  if (f.code === 403) return '项目外文件未在本对话正文中出现，不内嵌读取';
+  if (f.code === 404) return '路径不存在';
+  if (f.code === 413) return '文件过大';
+  if (f.code === 415) return '二进制/无法识别的格式';
+  return f.message || '读取失败';
+}
+
+/** 文件名（尾段）与类型图标。 */
+function chipParts(path: string): { name: string; Icon: typeof FileCode; tint: string } {
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) return { name, Icon: ImageIcon, tint: 'text-emerald-400' };
+  if (['html', 'htm', 'pdf'].includes(ext)) return { name, Icon: Globe, tint: 'text-violet-400' };
+  if (ext === 'zip') return { name, Icon: Package, tint: 'text-amber-400' };
+  if (['md', 'txt', 'log', 'json', 'yaml', 'yml', 'toml'].includes(ext)) return { name, Icon: FileText, tint: 'text-sky-400' };
+  return { name, Icon: FileCode, tint: 'text-neutral-400' };
+}
+
+/** 拉预览（403 证据闸 / 404 / 413 / 415 原样带码上抛）。 */
+async function fetchPreview(sessionId: string, path: string, entry?: { key: string; name: string }): Promise<Preview> {
+  const qs = entry
+    ? `zip=${encodeURIComponent(entry.key)}&entry=${encodeURIComponent(entry.name)}`
+    : `path=${encodeURIComponent(path)}`;
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/file?${qs}`);
+  if (!res.ok) throw { code: res.status, message: await res.text().catch(() => '') } as Fail;
+  const mime = res.headers.get('content-type') ?? 'text/plain';
+  if (mime.includes('application/json')) {
+    const body = (await res.json()) as { kind?: string; key?: string; entries?: unknown[] };
+    if (body.kind === 'zip') return { kind: 'zip', key: body.key ?? '', entries: (body.entries ?? []) as { name: string; size: number; isDir: boolean }[] };
+    return { kind: 'dir', entries: (body.entries ?? []) as { name: string; kind: 'file' | 'dir' }[] };
+  }
+  if (mime.startsWith('image/') || mime === 'application/pdf' || mime.startsWith('text/html') || mime.includes('svg')) {
+    return { kind: mime.startsWith('image/') ? 'image' : 'iframe', url: URL.createObjectURL(await res.blob()) };
+  }
+  return { kind: 'text', text: await res.text(), truncated: res.headers.get('x-weave-truncated') === '1' };
+}
+
+/** 行内 chip：与文本同行高（h-[1.25em]，随正文 text-xs），图标+文件名。 */
+export function PathChip({ sessionId, path, line }: { sessionId: string; path: string; line: number | null }) {
+  const { show } = useToast();
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [fail, setFail] = useState<Fail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const isDir = /[\\/]$/.test(path) || !/\.[A-Za-z0-9]+$/.test(path.split(/[\\/]/).pop() ?? '');
+  const { name, Icon, tint } = chipParts(path.replace(/[\\/]+$/, ''));
+
+  const openModal = (): void => {
+    setOpen(true);
+    setFail(null);
+    if (preview || isDir) return;
+    setLoading(true);
+    fetchPreview(sessionId, path)
+      .then(setPreview)
+      .catch((e: Fail) => setFail(e))
+      .finally(() => setLoading(false));
+  };
+
+  // 文件夹 chip：直接资源管理器（无 modal）
+  if (isDir) {
+    return (
+      <button
+        type="button"
+        title={path}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)));
+        }}
+        className="mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-edge/[0.1] bg-neutral-950/50 px-1 align-middle text-[1em] leading-none text-neutral-300 hover:border-edge/[0.2] hover:text-neutral-100"
+      >
+        <Folder className={`h-[1em] w-[1em] shrink-0 ${tint}`} />
+        <span className="truncate">{name}</span>
+      </button>
+    );
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        title={path}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openModal();
+        }}
+        className="mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-edge/[0.1] bg-neutral-950/50 px-1 align-middle text-[1em] leading-none text-neutral-300 hover:border-edge/[0.2] hover:text-neutral-100"
+      >
+        <Icon className={`h-[1em] w-[1em] shrink-0 ${tint}`} />
+        <span className="truncate">
+          {name}
+          {line != null ? `:${line}` : ''}
+        </span>
+      </button>
+      {open &&
+        createPortal(
+          <PathPreviewModal
+            sessionId={sessionId}
+            path={path}
+            line={line}
+            preview={preview}
+            fail={fail}
+            loading={loading}
+            full={full}
+            onToggleFull={() => setFull((v) => !v)}
+            onClose={() => setOpen(false)}
+            onOpenEntry={(key, entryName) =>
+              fetchPreview(sessionId, path, { key, name: entryName })
+                .then((p) => {
+                  setPreview(p);
+                })
+                .catch((e: Fail) => setFail(e))
+            }
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** 预览 modal：点遮罩/Esc 收；右上「全屏」切换铺满视口。 */
+function PathPreviewModal({
+  sessionId,
+  path,
+  line,
+  preview,
+  fail,
+  loading,
+  full,
+  onToggleFull,
+  onClose,
+  onOpenEntry,
+}: {
+  sessionId: string;
+  path: string;
+  line: number | null;
+  preview: Preview | null;
+  fail: Fail | null;
+  loading: boolean;
+  full: boolean;
+  onToggleFull: () => void;
+  onClose: () => void;
+  onOpenEntry: (key: string, name: string) => void;
+}) {
+  const { show } = useToast();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const shell = full ? 'z-[80] p-0' : 'z-[75] p-6';
+  return createPortal(
+    <div
+      className={`fixed inset-0 ${shell} flex items-center justify-center bg-black/70`}
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={
+          full
+            ? 'flex h-full w-full flex-col overflow-hidden bg-neutral-900'
+            : 'flex max-h-[85vh] w-[min(880px,94vw)] flex-col overflow-hidden rounded-lg border border-edge/[0.12] bg-neutral-900'
+        }
+      >
+        {/* 标题条：原始路径（tooltip 之外的长文落点）+ 全屏 + 关 */}
+        <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-11 text-neutral-400">{path}</span>
+          <button
+            type="button"
+            onClick={onToggleFull}
+            title="全屏切换"
+            className="rounded p-1 text-neutral-500 hover:text-neutral-200"
+          >
+            {full ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)))}
+            title="在资源管理器中显示"
+            className="rounded p-1 text-neutral-500 hover:text-neutral-200"
+          >
+            <Folder className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" onClick={onClose} title="关闭" className="rounded p-1 text-neutral-500 hover:text-neutral-200">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-3">
+          {loading && <p className="text-11 text-neutral-500">读取中…</p>}
+          {fail && (
+            <p className="text-11 text-amber-400">
+              ⚠ {failText(fail)}
+              <button
+                type="button"
+                onClick={() => void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)))}
+                className="ml-2 underline"
+              >
+                在资源管理器中定位
+              </button>
+            </p>
+          )}
+          {preview?.kind === 'image' && (
+            <img src={preview.url} alt={path} className="mx-auto max-h-full max-w-full object-contain" />
+          )}
+          {preview?.kind === 'iframe' && <iframe src={preview.url} title={path} sandbox="" className="h-full min-h-[60vh] w-full rounded border border-edge/[0.08]" />}
+          {preview?.kind === 'text' &&
+            (/\.(md|markdown|mdx)$/i.test(path) ? (
+              // markdown 用当前这套渲染器渲染（不再是原始文本）
+              <div className="max-w-none">
+                <AssistantMarkdown text={preview.text} />
+                {preview.truncated && <p className="mt-1 text-10 text-neutral-500">已截断</p>}
+              </div>
+            ) : (
+              <div className="text-11 leading-relaxed text-neutral-300">
+                {preview.text.split('\n').map((l, i) => (
+                  <div key={i} className={line != null && i + 1 <= line && i + 1 > line - 5 ? 'bg-sky-500/10' : undefined}>
+                    <span className="mr-2 inline-block w-8 select-none text-right text-neutral-600 tabular-nums">{i + 1}</span>
+                    <span className="whitespace-pre">{l}</span>
+                  </div>
+                ))}
+                {preview.truncated && <p className="mt-1 text-10 text-neutral-500">已截断</p>}
+              </div>
+            ))}
+          {preview?.kind === 'dir' && (
+            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-11 text-neutral-300">
+              {preview.entries.length === 0 && <span className="text-neutral-500">空目录</span>}
+              {preview.entries.map((e) => (
+                <span key={e.name} className="inline-flex max-w-full items-center gap-1">
+                  {e.kind === 'dir' ? <Folder className="h-3 w-3 shrink-0 text-sky-400" /> : <FileText className="h-3 w-3 shrink-0 text-neutral-500" />}
+                  <span className="truncate">{e.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {preview?.kind === 'zip' && (
+            <div className="flex flex-col gap-px text-11 text-neutral-300">
+              {preview.entries.map((e) => (
+                <button
+                  key={e.name}
+                  type="button"
+                  disabled={e.isDir}
+                  onClick={() => onOpenEntry(preview.key, e.name)}
+                  className="flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-neutral-800 disabled:opacity-70"
+                >
+                  {e.isDir ? <Folder className="h-3 w-3 shrink-0 text-sky-400" /> : <FileText className="h-3 w-3 shrink-0 text-neutral-500" />}
+                  <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                  {!e.isDir && <span className="shrink-0 text-10 text-neutral-600">{fmtSize(e.size)}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function fmtSize(n: number): string {
+  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : n >= 1024 ? `${(n / 1024).toFixed(1)}KB` : `${n}B`;
+}

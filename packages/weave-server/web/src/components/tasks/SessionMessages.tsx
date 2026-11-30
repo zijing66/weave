@@ -107,7 +107,7 @@ import {
   MENU_H,
   MENU_W,
 } from './conv-widgets';
-import { convUnits, NarrationStack } from './conv-stack';
+import { convUnits, NarrationStack, type RewindUnit, type StackUnit } from './conv-stack';
 
 /** ESC 键帽点完歇几秒：连点会连发好几记（宿主的 ESC 后面接 rewind，连发会把
  *  刚开的那层菜单也退掉）。冷却只为防连发，与「能不能点」无关。 */
@@ -133,32 +133,51 @@ const sendKeyOf = (): SendKeyMode =>
 const fmtTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}m` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
 
-/** 视口稳定窗：滚动停止后再静置这么久，才允许该行做重活（markdown 解析、
- *  路径识别、渲染块切段、预览图标）。滚动中一律只摆纯文本占位。 */
-const ROW_SETTLE_MS = 140;
+/** 预加载带：视口上下各扩这么远先渲染，滚到时已就绪（虚拟列表的 overscan /
+ *  `IntersectionObserver.rootMargin` 预取的同一思路，市面通行的「渲染一带」）。 */
+const PRELOAD_PX = 800;
+
+/** 首屏预渲染预算（高度粗估，约一屏多一点）：从尾部往前累计到超过它为止，
+ *  这些行 eager 首帧即渲染——进会话就停在底部，最新几条必须是 markdown 而非
+ *  纯文本占位，避免「看得见渲染前状态」和二次渲染。 */
+const EAGER_BUDGET_PX = 1800;
+
+/** 首屏预渲染用的高度粗估（只求量级）：正文按每行约 60 字折行。 */
+function approxUnitHeight(unit: StackUnit | RewindUnit): number {
+  if (unit.kind === 'rewind') return 24;
+  if (unit.kind === 'group') return 140;
+  return Math.min(2400, Math.ceil(Math.max(1, unit.entry.text.length / 60)) * 18 + 56);
+}
 
 /**
- * 对话行的「视口稳定后激活」门：独立小组件持有 useState（列表 map 里直接调
- * hooks 会在翻页增减条目时破坏 hooks 次序）。
+ * 对话行的「进预取带再激活」门：独立小组件持有 useState（列表 map 里直接
+ * 调 hooks 会在翻页增减条目时破坏 hooks 次序）。
  *
  * **为什么要门**：长会话首屏要解析上百条 markdown、扫上百条路径正则，是打开
- * 卡顿的主因；且随滚动逐行进视口，等价于「滚到哪算到哪」的原地卡。这里让行
- * 只在**进过视口且滚动已静止**后才激活一次，激活前只摆纯文本（可选中/可搜索，
- * 不重解析、不识别路径、不出预览图标）；激活后常驻，来回滚动不反复重算。
+ * 卡顿的主因。激活前只摆纯文本（可选中/可搜索，不重解析、不识别路径、不出
+ * 预览图标）；激活后常驻，来回滚动不反复重算。
  *
- * 还顺带持有气泡级富预览开关（`on`）；`richable` 也只在激活后才扫，避免预检
- * 成本落在滚动期。
+ * **何时激活**：
+ *  - `eager`（最新一屏的预算内）→ **首帧即 active**，第一帧就是渲染后的正文，
+ *    用户看不到纯文本占位，也不会「先纯文本再 markdown」二次渲染；
+ *  - 其余行进入 `PRELOAD_PX` 预取带（视口上下各扩一圈）→ **立即**激活，不再
+ *    走空闲延迟判断。
+ *
+ * 还顺带持有气泡级富预览开关（`on`）；`richable` 也只在激活后才扫。
  */
 function ConvRowGate({
   bodyText,
+  eager = false,
   children,
 }: {
   /** 用于富预览识别的正文；null = 本行不参与（如失败行）。 */
   bodyText: string | null;
+  /** 首屏即渲染（最新一屏预加载）：跳过门，第一帧直接出正文。 */
+  eager?: boolean;
   children: (api: {
     /** 挂到行根元素上（IntersectionObserver 观察它）。 */
     rowRef: (el: HTMLDivElement | null) => void;
-    /** 视口稳定后才 true；此后做重活。 */
+    /** 进预取带或 eager 后为 true；此后做重活。 */
     active: boolean;
     /** active 且正文里有路径——决定出不出预览图标。 */
     richable: boolean;
@@ -168,7 +187,7 @@ function ConvRowGate({
   }) => ReactNode;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
-  const [active, setActive] = useState(false);
+  const [active, setActive] = useState(eager);
   const [on, setOn] = useState(false);
   const rowRef = useCallback((el: HTMLDivElement | null) => {
     elRef.current = el;
@@ -177,43 +196,19 @@ function ConvRowGate({
     if (active) return;
     const el = elRef.current;
     if (!el) return;
-    let visible = false;
-    let timer: number | null = null;
-    const arm = (): void => {
-      if (timer !== null) clearTimeout(timer);
-      timer = window.setTimeout(() => setActive(true), ROW_SETTLE_MS);
-    };
-    const disarm = (): void => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
     const io = new IntersectionObserver(
-      (es) => {
-        for (const e of es) {
-          visible = e.isIntersecting;
-          if (visible) arm();
-          else disarm();
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setActive(true);
+          io.disconnect();
         }
       },
-      { rootMargin: '160px 0px' },
+      { rootMargin: `${PRELOAD_PX}px 0px` },
     );
     io.observe(el);
-    // 滚动一开始就推翻待激活（「不要滚动时也加载」）；停下后重新起表。
-    const onScroll = (): void => {
-      if (!visible) return;
-      disarm();
-      arm();
-    };
-    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    return () => {
-      io.disconnect();
-      window.removeEventListener('scroll', onScroll, true);
-      disarm();
-    };
+    return () => io.disconnect();
   }, [active]);
-  // 只在激活后扫路径（滚动期不预检）。
+  // 只在激活后扫路径。
   const richable = useMemo(() => active && bodyText !== null && hasPathLike(bodyText), [active, bodyText]);
   return (
     <>
@@ -378,6 +373,19 @@ export function SessionMessages({
     answerPending: answerPending === true,
     minimized,
   });
+
+  /** 对话渲染单元（含回退节点）+ 首屏预渲染起点：从尾部往前累计估算高度到
+   *  EAGER_BUDGET_PX，这一段首帧即渲染（最新几条不做纯文本占位、不二次渲染）。 */
+  const convUnitsList = useMemo(() => convUnits(visible), [visible]);
+  const eagerFrom = useMemo(() => {
+    let h = 0;
+    let i = convUnitsList.length;
+    while (i > 0 && h < EAGER_BUDGET_PX) {
+      i--;
+      h += approxUnitHeight(convUnitsList[i]!);
+    }
+    return i;
+  }, [convUnitsList]);
 
   /** 这条此刻展开没有：手动账优先，没记过账就看是不是最新那条（回复与发送各认各的最新）。 */
   const isOpen = (key: string): boolean =>
@@ -1147,7 +1155,7 @@ export function SessionMessages({
             </button>
           ))}
           <span className="ml-auto shrink-0 text-10 text-neutral-600">
-            {t('tasks.convCount', { n: convUnits(visible).filter((u) => u.kind !== 'rewind').length })}
+            {t('tasks.convCount', { n: convUnitsList.filter((u) => u.kind !== 'rewind').length })}
           </span>
           <div className="flex shrink-0 items-center gap-1">
             {/* 嵌入形态：事件链不再占右栏，从这枚按钮开成弹窗 */}
@@ -1387,7 +1395,8 @@ export function SessionMessages({
                   {t('tasks.convFilterEmpty')}
                 </p>
               )}
-              {convUnits(visible).map((unit) => {
+              {convUnitsList.map((unit, ui) => {
+                const eager = ui >= eagerFrom;
                 if (unit.kind === 'rewind') {
                   // 回退点：以上被退掉、以下从新分支继续（不是谁说的话，不参与勾选）
                   return (
@@ -1401,7 +1410,7 @@ export function SessionMessages({
                 if (unit.kind === 'group') {
                   const g = unit.group;
                   return (
-                    <ConvRowGate key={g.key} bodyText={null}>
+                    <ConvRowGate key={g.key} bodyText={null} eager={eager}>
                       {({ rowRef, active }) => (
                         <div ref={rowRef} data-conv-anchor={g.key} className="weave-conv-row group/stack">
                           <NarrationStack
@@ -1439,7 +1448,7 @@ export function SessionMessages({
                 }
                 if (m.role === 'assistant') {
                   return (
-                    <ConvRowGate key={m.key} bodyText={m.failed ? null : m.text}>
+                    <ConvRowGate key={m.key} bodyText={m.failed ? null : m.text} eager={eager}>
                       {({ rowRef, active, richable, on: pathRich, toggle: togglePathRich }) => {
                         // 渲染块引用行只在**激活后**才切（滚动期不扫）；无引用行 null。
                         const vizSegs = !active || m.failed ? null : hasVisualizeRef(m.text) ? visualizeSegments(m.text) : null;
@@ -1596,7 +1605,7 @@ export function SessionMessages({
                 // 粘贴的报错路径）；只在识别到路径的气泡出图标。命令回显不参与。
                 const userBodyText = cmdTokens.some((tok) => 'cmd' in tok) ? null : m.text;
                 return (
-                  <ConvRowGate key={m.key} bodyText={userBodyText}>
+                  <ConvRowGate key={m.key} bodyText={userBodyText} eager={eager}>
                   {({ rowRef, active, richable: userRichable, on: userPathRich, toggle: toggleUserPathRich }) => (
                   <>
                   <div

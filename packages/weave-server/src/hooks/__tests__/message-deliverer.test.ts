@@ -4414,6 +4414,27 @@ describe('提交确认探针判据（promptTailOf / screenTailMatches）', () =>
   it('屏上没有 ❯ 行（模态框/面板开着）→ 不命中', () => {
     expect(screenTailMatches('Choose an option\n1. yes\n2. no', 'yes')).toBe(false);
   });
+
+  it('输入行下方有分隔线/状态栏（❯ 行起拼到屏底不以正文尾收）→ 仍命中', () => {
+    // 2026-11-29 实测：endsWith 被屏底状态栏顶掉、折行断口插空格，探针永不补 CR
+    const screen = [
+      '❯ 三、帮我 整理规则落地方案，写入：runtime',
+      '组件开发规则落地说明.md ',
+      '──────',
+      ' ▊ weave v0.1.14   🤖 Model: x    🌿 main',
+    ];
+    expect(screenTailMatches(screen.join('\n'), promptTailOf('写入：runtime组件开发规则落地说明.md'))).toBe(true);
+  });
+
+  it('正文在 ❯ 上方（已提交，即使带了同样文本）→ 不命中', () => {
+    const screen = [
+      '> 写入：runtime组件开发规则落地说明.md',
+      '好的，开始整理。',
+      '❯',
+      '──────',
+    ];
+    expect(screenTailMatches(screen.join('\n'), promptTailOf('写入：runtime组件开发规则落地说明.md'))).toBe(false);
+  });
 });
 
 describe('消息执行确认（markCompleted / statusOf）', () => {

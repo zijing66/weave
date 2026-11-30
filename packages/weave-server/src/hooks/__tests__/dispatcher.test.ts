@@ -492,6 +492,39 @@ describe('HookDispatcher', () => {
     expect(sessions.getBySessionId('s1')).toMatchObject({ title: '下发名', pendingTitle: null });
   });
 
+  it('titles 读方向：derived 派生名只填空、不覆盖已确认的标题', async () => {
+    const sessions = new SessionRepository(db);
+    sessions.touch('s1', project.id);
+    let hostName: string | null = 'weave-60';
+    const dispatcher2 = new HookDispatcher({
+      registry,
+      dispatches,
+      bus,
+      projects,
+      sessions,
+      sessionTitleOf: () => Promise.resolve(hostName),
+      titleSourceOf: () => Promise.resolve('derived'),
+    });
+
+    // 还没名字 → 派生名填空（宿主侧唯一可读的名字）
+    await dispatcher2.onIngest(ctx());
+    expect(sessions.getBySessionId('s1')?.title).toBe('weave-60');
+
+    // 改名落定（UPS 上报同值清 pending）后，宿主 resume 换了份新派生名 → 不许覆盖
+    sessions.setPendingTitle('s1', '对话问题修复1129');
+    await dispatcher2.onIngest({
+      ...ctx(),
+      payload: payload({ eventType: 'UserPromptSubmit', raw: { session_title: '对话问题修复1129' } }),
+    });
+    expect(sessions.getBySessionId('s1')).toMatchObject({
+      title: '对话问题修复1129',
+      pendingTitle: null,
+    });
+    hostName = 'weave-61';
+    await dispatcher2.onIngest(ctx());
+    expect(sessions.getBySessionId('s1')?.title).toBe('对话问题修复1129');
+  });
+
   it('titles 读方向：注入面抛错不拦 ingest', async () => {
     const sessions = new SessionRepository(db);
     sessions.touch('s1', project.id);

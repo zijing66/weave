@@ -533,6 +533,7 @@ export function ShareView({ shareId }: { shareId: string }) {
             events={payload?.events ?? []}
             narration={payload?.narration ?? null}
             running={turnRunning(payload?.events ?? [])}
+            sessionId={session?.sessionId ?? ''}
           />
         ) : session?.webInstanceId ? (
           <TerminalView instanceId={session.webInstanceId} interactive={false} />
@@ -919,10 +920,12 @@ function ConversationView({
   events,
   narration,
   running,
+  sessionId,
 }: {
   events: HookEventRow[];
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
   running: boolean;
+  sessionId: string;
 }) {
   const t = useT();
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -971,7 +974,7 @@ function ConversationView({
           // group/stack：桌面翻页箭头挂 hover 在这层（opacity-0 → group-hover 显）
           return (
             <div key={unit.group.key} className="flex justify-start group/stack">
-              <NarrationStack group={unit.group} selecting={false} coarse={false} isOpen={isOpen} toggleOpen={toggleOpen} />
+              <NarrationStack group={unit.group} sessionId={sessionId} active selecting={false} coarse={false} isOpen={isOpen} toggleOpen={toggleOpen} />
             </div>
           );
         }

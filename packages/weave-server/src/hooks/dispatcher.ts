@@ -194,6 +194,16 @@ export class HookDispatcher {
         if (reported === null && this.deps.sessionTitleOf) {
           try {
             hostTitle = await this.deps.sessionTitleOf(ctx.sessionId);
+            // 派生名（derived = 宿主按「目录-后缀」现编的默认名，每次 resume 换一份）
+            // 没有用户意志：只给还没名字的会话填空，绝不覆盖已有标题——否则改名在
+            // 确认后的下一个工具事件（无 session_title 上报）就被打回派生名
+            // （2026-11-30 实测：改完秒变 weave-60，续 resume 的会话全中）。
+            if (hostTitle !== null && this.deps.titleSourceOf) {
+              const src = await this.deps.titleSourceOf(ctx.sessionId);
+              if (src === 'derived' && this.deps.sessions.getBySessionId(ctx.sessionId)?.title) {
+                hostTitle = null;
+              }
+            }
           } catch {
             // 宿主侧读失败不拦 ingest
           }
