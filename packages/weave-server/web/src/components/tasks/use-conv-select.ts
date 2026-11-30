@@ -50,6 +50,23 @@ const allPicked = selectable.length > 0 && selectable.every((e) => picked.has(e.
 const toggleAll = (): void =>
   setPicked(allPicked ? new Set() : new Set(selectable.map((e) => e.key)));
 
+/** 叠层局部勾选（牌堆保持收纳态，顶卡多选框 + 头部全选/取消——2026-11-28 用户裁决）：
+ *  一叠内的已选数与全选态，toggleGroup 整叠置/清。 */
+const groupPickedCount = (segs: readonly ConvEntry[]): number =>
+  segs.filter((e) => picked.has(e.key)).length;
+const groupAllPicked = (segs: readonly ConvEntry[]): boolean =>
+  segs.length > 0 && segs.every((e) => picked.has(e.key));
+const toggleGroup = (segs: readonly ConvEntry[]): void =>
+  setPicked((prev) => {
+    const next = new Set(prev);
+    const all = segs.every((e) => next.has(e.key));
+    for (const e of segs) {
+      if (all) next.delete(e.key);
+      else next.add(e.key);
+    }
+    return next;
+  });
+
 
 /** 触屏双击开菜单（桌面走右键；鼠标不该有双击这回事）。
  *  多选不再是长按直达——它只是菜单里的一项，双击也只开菜单。 */
@@ -101,6 +118,7 @@ const rowProps = (key: string): React.HTMLAttributes<HTMLDivElement> => ({
   return {
     selecting, setSelecting, picked, setPicked, menu, setMenu,
     togglePick, enterSelect, pickedEntries, selectable, allPicked, toggleAll,
+    groupPickedCount, groupAllPicked, toggleGroup,
     rowProps, cancelTap,
   };
 }

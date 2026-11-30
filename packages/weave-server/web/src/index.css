@@ -1039,3 +1039,12 @@
   animation-fill-mode: forwards;
   will-change: transform;
 }
+
+/* ---- Web Terminal：webgl addon 的链接渲染层放行触摸 ----
+   LinkRenderLayer 的 canvas 常驻盖满终端区（z=2、pointer-events:auto），
+   触摸设备上叠在终端里的悬浮按钮（快捷键面板/滚到底）收不到 touch——
+   链接点击本就由 screen 层的 mouse 处理接手（DOM renderer 同语义），
+   这层不需要自己接事件。 */
+.xterm .xterm-link-layer {
+  pointer-events: none;
+}

@@ -1866,14 +1866,10 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
     expect(units[2]).toEqual({ kind: 'entry', entry: entries[2] });
   });
 
-  it('③ 多选态（flat）整叠摊平成独立条目', () => {
+  it('③ 多选态不摊平：连续段保持成叠（摊平退役，2026-11-28）', () => {
     const entries = [narr(1, 'a'), narr(2, 'b'), narr(3, 'c')];
-    const units = stackUnitsOf(entries, true);
-    expect(units.map((u) => (u.kind === 'entry' ? u.entry.key : 'GROUP'))).toEqual([
-      'n1',
-      'n2',
-      'n3',
-    ]);
+    const units = stackUnitsOf(entries);
+    expect(units.map((u) => (u.kind === 'entry' ? u.entry.key : 'GROUP'))).toEqual(['GROUP']);
   });
 
   it('④ 全是 narration 也只折一叠；空表出空表', () => {

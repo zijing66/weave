@@ -9,6 +9,7 @@ import { promptOf, turnSummaryOf, formatStamp } from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from '@weavecode/core/harness';
 import { conversationOf, withNarration } from '@/components/tasks/conv-model';
 import { convUnits, NarrationStack } from '@/components/tasks/conv-stack';
+import { Collapsible } from '@/components/tasks/conv-widgets';
 import type { HookEventRow, ShareDanmakuRow } from '@/lib/api';
 import { errorText } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
@@ -546,42 +547,76 @@ export function ShareView({ shareId }: { shareId: string }) {
 
 const DANMAKU_POLL_MS = 3_000;
 const NAME_KEY = 'weave:share-name';
-/** 弹幕历史（本 tab 专属，关窗即散）与拉取游标的 sessionStorage key。 */
-const danmakuKey = (shareId: string): string => `weave:share-danmaku:${shareId}`;
+/** 弹幕历史与拉取游标落 IndexedDB（刷新不丢）：一行一分享（rows + 游标）。
+ *  服务端账 10 分钟滚动，本地历史比它长——刷新只拉 after=游标 的增量，历史
+ *  全部来自本地。 */
+const DANMAKU_DB = 'weave-share-danmaku';
+const DANMAKU_STORE = 'history';
 
-function readHistory(shareId: string): ShareDanmakuRow[] {
-  try {
-    const raw = sessionStorage.getItem(danmakuKey(shareId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    // 形状闸：旧版（落库时代）存的行是 {id, createdAt}，没有 seq/at——读进来
-    // 会把游标污染成 NaN（after=NaN → 服务端全量重发 → 死循环）。不合法即弃。
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (d): d is ShareDanmakuRow =>
-        d != null && typeof d === 'object' && Number.isFinite((d as ShareDanmakuRow).seq) && typeof (d as ShareDanmakuRow).at === 'string',
-    );
-  } catch {
-    return [];
-  }
+interface DanmakuHistoryRow {
+  rows: ShareDanmakuRow[];
+  /** 记账时的服务端游标纪元：daemon 重启即换——换纪元 = 本地历史作废重拉。 */
+  epoch: string;
 }
 
-function writeHistory(shareId: string, rows: ShareDanmakuRow[]): void {
-  try {
-    sessionStorage.setItem(danmakuKey(shareId), JSON.stringify(rows));
-    sessionStorage.setItem(`${danmakuKey(shareId)}:cursor`, String(rows[rows.length - 1]?.seq ?? 0));
-  } catch {
-    // 存不进就只在内存里活
-  }
+let danmakuDbPromise: Promise<IDBDatabase | null> | null = null;
+function danmakuDb(): Promise<IDBDatabase | null> {
+  danmakuDbPromise ??= new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
+      const req = indexedDB.open(DANMAKU_DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(DANMAKU_STORE)) req.result.createObjectStore(DANMAKU_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return danmakuDbPromise;
 }
 
-function readCursor(shareId: string): number {
-  try {
-    const n = Number(sessionStorage.getItem(`${danmakuKey(shareId)}:cursor`) ?? 0);
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  } catch {
-    return 0;
-  }
+/** 读该分享的本地弹幕历史（异步；形状闸过滤旧形状行；纪元由调用方比对）。 */
+function readHistory(shareId: string): Promise<DanmakuHistoryRow | null> {
+  return danmakuDb().then(
+    (db) =>
+      new Promise<DanmakuHistoryRow | null>((resolve) => {
+        if (!db) return resolve(null);
+        try {
+          const req = db.transaction(DANMAKU_STORE, 'readonly').objectStore(DANMAKU_STORE).get(shareId) as IDBRequest<
+            DanmakuHistoryRow | undefined
+          >;
+          req.onsuccess = () => {
+            const parsed = req.result?.rows;
+            if (!Array.isArray(parsed)) return resolve(null);
+            const rows = parsed.filter(
+              (d): d is ShareDanmakuRow =>
+                d != null &&
+                typeof d === 'object' &&
+                Number.isFinite((d as ShareDanmakuRow).seq) &&
+                typeof (d as ShareDanmakuRow).at === 'string',
+            );
+            resolve({ rows, epoch: req.result?.epoch ?? '' });
+          };
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      }),
+  );
+}
+
+function writeHistory(shareId: string, rows: ShareDanmakuRow[], epoch: string): void {
+  void danmakuDb().then((db) => {
+    if (!db) return;
+    try {
+      const store = db.transaction(DANMAKU_STORE, 'readwrite').objectStore(DANMAKU_STORE);
+      store.put({ rows, epoch } satisfies DanmakuHistoryRow, shareId);
+    } catch {
+      // 存不进就只在内存里活
+    }
+  });
 }
 
 function randomGuestName(): string {
@@ -600,16 +635,33 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   const t = useT();
   const [editingName, setEditingName] = useState(false);
   const [text, setText] = useState('');
-  // flying：待发射的弹幕（横飞动画进行中）；history：本窗口历史（sessionStorage
-  // ——用户裁决：服务端不落库，历史只活在本 tab，关窗即散）
+  // flying：待发射的弹幕（横飞动画进行中）；history：本地历史（IndexedDB，
+  // 刷新不丢——服务端账 10 分钟滚动，本地是长账）。游标 = 本地最大 seq，
+  // 服务端只发增量。
   const [flying, setFlying] = useState<ShareDanmakuRow[]>([]);
-  const [history, setHistory] = useState<ShareDanmakuRow[]>(() => readHistory(shareId));
+  const [history, setHistory] = useState<ShareDanmakuRow[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sending, setSending] = useState(false);
   // 抽屉高度（px，拖顶边调）：默认 160、最小 120、最大半个视口
   const [drawerH, setDrawerH] = useState(160);
-  const lastSeq = useRef(readCursor(shareId));
+  const lastSeq = useRef(0);
+  // 服务端游标纪元（弹幕行自带）：daemon 重启即换——换纪元 = 本地历史作废重拉
+  // （旧 seq 对新账没有意义，否则就会出现「一进页历史又冒出来」的重放）。
+  const epochRef = useRef('');
   const drawerRef = useRef<HTMLDivElement | null>(null);
+  // 进页先读本地历史（历史即出画），游标从历史最大 seq 起算——首拍只拉增量
+  useEffect(() => {
+    let alive = true;
+    void readHistory(shareId).then((saved) => {
+      if (!alive || !saved || saved.rows.length === 0) return;
+      epochRef.current = saved.epoch;
+      lastSeq.current = Math.max(...saved.rows.map((d) => d.seq));
+      setHistory(saved.rows);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [shareId]);
   // 抽屉开着时新弹幕进来 → 钉底（最新在下方可见）
   useEffect(() => {
     if (drawerOpen) drawerRef.current?.scrollTo({ top: drawerRef.current.scrollHeight });
@@ -633,15 +685,27 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   }, []);
 
   const absorb = useCallback(
-    (rows: ShareDanmakuRow[]): void => {
+    (rows: ShareDanmakuRow[], opts: { reset?: boolean } = {}): void => {
+      // 纪元变化（或 reset）= 旧账作废：飞层清掉、历史从这份重记
+      const incomingEpoch = rows[0]?.epoch ?? '';
+      const reset = opts.reset === true || (epochRef.current !== '' && incomingEpoch !== '' && incomingEpoch !== epochRef.current);
+      if (reset) {
+        epochRef.current = incomingEpoch;
+        setFlying(rows.slice(-6));
+        setHistory(rows.slice(-200));
+        writeHistory(shareId, rows.slice(-200), incomingEpoch);
+        lastSeq.current = rows.length > 0 ? Math.max(...rows.map((d) => d.seq)) : 0;
+        return;
+      }
       if (rows.length === 0) return;
       const seqs = rows.map((d) => d.seq).filter((n) => Number.isFinite(n));
       if (seqs.length === 0) return;
       lastSeq.current = Math.max(lastSeq.current, ...seqs);
       setFlying((prev) => [...prev, ...rows].slice(-20));
       setHistory((prev) => {
-        const next = [...prev, ...rows].slice(-100);
-        writeHistory(shareId, next);
+        const seen = new Set(prev.map((d) => d.seq));
+        const next = [...prev, ...rows.filter((r) => !seen.has(r.seq))].slice(-200);
+        writeHistory(shareId, next, epochRef.current);
         return next;
       });
     },
@@ -649,13 +713,14 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   );
 
   // 增量拉取：3s 快轮询——所有打开本分享的窗口都在拉同一端点，一发即广播
-  // （延迟 ≤3s，不发弹幕的窗口也靠这拍看到，零新通道）。
+  // （延迟 ≤3s，不发弹幕的窗口也靠这拍看到，零新通道）。带 epoch：服务端纪元
+  // 变了回全量，本地按 reset 重记。
   useEffect(() => {
     let stopped = false;
     const pull = async (): Promise<void> => {
       try {
         const data = await guestFetch<{ danmaku: ShareDanmakuRow[] }>(
-          `/api/share/${shareId}/danmaku?after=${lastSeq.current}`,
+          `/api/share/${shareId}/danmaku?after=${lastSeq.current}&epoch=${encodeURIComponent(epochRef.current)}`,
         );
         if (stopped) return;
         absorb(data.danmaku);
@@ -683,7 +748,7 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
       setText('');
       // 发完立刻拉一拍：本窗口零延迟发射（其他窗口 ≤3s 跟上）
       const data = await guestFetch<{ danmaku: ShareDanmakuRow[] }>(
-        `/api/share/${shareId}/danmaku?after=${lastSeq.current}`,
+        `/api/share/${shareId}/danmaku?after=${lastSeq.current}&epoch=${encodeURIComponent(epochRef.current)}`,
       );
       absorb(data.danmaku);
     } catch {
@@ -872,8 +937,30 @@ function ConversationView({
     [events, narration],
   );
   const units = useMemo(() => convUnits(entries), [entries]);
-  const isOpen = useCallback(() => true, []);
-  const toggleOpen = useCallback(() => {}, []);
+  // 折叠态机（对齐 SessionMessages）：手动账优先，没记过账 = 最新那条展开
+  // （回复与发送各认各的最新；旁白段不认——它们收纳在叠层里）
+  const [expanded, setExpanded] = useState<Map<string, boolean>>(new Map());
+  const newestAssistantKey = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i]!;
+      if (e.role === 'assistant' && e.narration !== true) return e.key;
+    }
+    return null;
+  }, [entries]);
+  const newestUserKey = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i]!.role === 'user') return entries[i]!.key;
+    }
+    return null;
+  }, [entries]);
+  const isOpen = useCallback(
+    (key: string) => expanded.get(key) ?? (key === newestAssistantKey || key === newestUserKey),
+    [expanded, newestAssistantKey, newestUserKey],
+  );
+  const toggleOpen = useCallback(
+    (key: string) => setExpanded((prev) => new Map(prev).set(key, !isOpen(key))),
+    [isOpen],
+  );
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3 p-3">
@@ -881,8 +968,9 @@ function ConversationView({
       {units.map((unit) => {
         if (unit.kind === 'rewind') return null;
         if (unit.kind === 'group') {
+          // group/stack：桌面翻页箭头挂 hover 在这层（opacity-0 → group-hover 显）
           return (
-            <div key={unit.group.key} className="flex justify-start">
+            <div key={unit.group.key} className="flex justify-start group/stack">
               <NarrationStack group={unit.group} selecting={false} coarse={false} isOpen={isOpen} toggleOpen={toggleOpen} />
             </div>
           );
@@ -909,7 +997,10 @@ function ConversationView({
                   )}
                   <span className="ml-auto shrink-0 text-10 text-neutral-400">{formatStamp(m.at)}</span>
                 </div>
-                <div className="[&_p]:whitespace-pre-wrap break-words text-sm">{m.text}</div>
+                {/* 长发送气泡同规收纳：超六行收三行 + 底部渐隐（与主对话同款） */}
+                <Collapsible text={m.text} open={isOpen(m.key)} onToggle={() => toggleOpen(m.key)} disabled={false}>
+                  <div className="[&_p]:whitespace-pre-wrap break-words text-sm">{m.text}</div>
+                </Collapsible>
               </div>
             </div>
           );
@@ -930,9 +1021,11 @@ function ConversationView({
                     </span>
                   )}
                 </div>
-                <div className="[&_p]:whitespace-pre-wrap">
-                  <AssistantMarkdown text={m.text} />
-                </div>
+                <Collapsible text={m.text} open={isOpen(m.key)} onToggle={() => toggleOpen(m.key)} disabled={false}>
+                  <div className="[&_p]:whitespace-pre-wrap">
+                    <AssistantMarkdown text={m.text} />
+                  </div>
+                </Collapsible>
               </div>
             </div>
           );

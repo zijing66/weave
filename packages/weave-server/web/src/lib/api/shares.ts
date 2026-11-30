@@ -27,6 +27,8 @@ export interface ShareCreateResult {
 
 export interface ShareDanmakuRow {
   seq: number;
+  /** 游标纪元（daemon 进程标识）：重启即换——本地历史绑纪元，换了整账重拉。 */
+  epoch: string;
   shareId: string;
   sessionTitle: string;
   sender: string;
@@ -48,10 +50,10 @@ export const shareApi = {
     apiFetch(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** 全局弹幕流（新→旧）。 */
   listDanmaku: (): Promise<{ danmaku: ShareDanmakuRow[] }> => apiFetch('/shares/danmaku'),
-  /** 主框发弹幕：广播到全部有效分享（targetShareId 指定 = 只推该会话）。 */
-  sendDanmaku: (text: string, opts?: { sender?: string; targetShareId?: string }): Promise<{ danmaku: ShareDanmakuRow[] }> =>
+  /** 主框发弹幕：一条全局消息（所有分享会话都看见同一条）。 */
+  sendDanmaku: (text: string, opts?: { sender?: string }): Promise<{ danmaku: ShareDanmakuRow[] }> =>
     apiFetch('/shares/danmaku', {
       method: 'POST',
-      body: JSON.stringify({ text, sender: opts?.sender, targetShareId: opts?.targetShareId }),
+      body: JSON.stringify({ text, sender: opts?.sender }),
     }),
 };

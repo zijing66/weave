@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { CheckCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
-import { Collapsible } from './conv-widgets';
+import { CheckBox, Collapsible } from './conv-widgets';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
 import { VizSegments } from './VisualizationFrame';
@@ -32,13 +32,14 @@ export type StackUnit =
   | { kind: 'group'; group: NarrationGroup }
   | { kind: 'entry'; entry: ConvEntry };
 
-export function stackUnitsOf(entries: readonly ConvEntry[], flat = false): StackUnit[] {
+export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
   const units: StackUnit[] = [];
   let cur: ConvEntry[] = [];
   const flush = (): void => {
     if (cur.length === 0) return;
-    if (cur.length === 1 || flat) {
-      // 单段不成叠（叠层 chrome 比一条普通气泡贵）；多选态整叠摊平（勾选粒度 = 段）
+    if (cur.length === 1) {
+      // 单段不成叠（叠层 chrome 比一条普通气泡贵）。多选态不再摊平——牌堆保持
+      // 收纳、顶卡带多选框 + 头部整叠全选（2026-11-28 用户裁决，摊平退役）。
       for (const e of cur) units.push({ kind: 'entry', entry: e });
     } else {
       units.push({
@@ -68,7 +69,7 @@ export type RewindUnit = { kind: 'rewind'; key: string; count: number };
  * 气泡尾部挂一枚分隔——它就是「回退点」，此后是新分支。挂点 = 紧跟其后的
  * 第一条正常气泡（`rewound` 由 `withRewinds` 的区间判定给出）。
  */
-export function convUnits(entries: readonly ConvEntry[], flat = false): Array<StackUnit | RewindUnit> {
+export function convUnits(entries: readonly ConvEntry[]): Array<StackUnit | RewindUnit> {
   const dividers = new Map<string, number>();
   let run = 0;
   for (const e of entries) {
@@ -79,7 +80,7 @@ export function convUnits(entries: readonly ConvEntry[], flat = false): Array<St
     }
   }
   const out: Array<StackUnit | RewindUnit> = [];
-  for (const unit of stackUnitsOf(entries, flat)) {
+  for (const unit of stackUnitsOf(entries)) {
     const head = unit.kind === 'group' ? unit.group.segs[0]! : unit.entry;
     const count = dividers.get(head.key);
     if (count !== undefined) out.push({ kind: 'rewind', key: `rw:${head.key}`, count });
@@ -135,6 +136,11 @@ export function NarrationStack({
   coarse,
   isOpen,
   toggleOpen,
+  pickedCount,
+  allPicked,
+  segPickedKeys,
+  onToggleSeg,
+  onToggleGroup,
 }: {
   group: NarrationGroup;
   selecting: boolean;
@@ -143,8 +149,18 @@ export function NarrationStack({
   coarse: boolean;
   isOpen: (key: string) => boolean;
   toggleOpen: (key: string) => void;
+  /** 多选态（牌堆不摊平后的勾选面）：本叠已选数 / 全选态 / 顶卡勾选 / 整叠全选。
+   *  只有多选入口（SessionMessages）传；只读分享（ShareView）不传。 */
+  pickedCount?: number;
+  allPicked?: boolean;
+  /** 本叠内已勾选段的 key 集（顶卡框态用它，翻页跟着换）。 */
+  segPickedKeys?: ReadonlySet<string>;
+  onToggleSeg?: (key: string) => void;
+  onToggleGroup?: () => void;
 }) {
   const t = useT();
+  /** 只读面（ShareView）不传勾选面 props——勾选 UI 只在多选态出现。 */
+  const pickable = selecting && onToggleSeg !== undefined && onToggleGroup !== undefined;
   const n = group.segs.length;
   /** 看到第几张（0 基，0 = 最旧）。缺省盯最新段——实时流式时新卡滑入即顶卡；
    *  面板重开时从 pageMemo 恢复上次读到的位置（atLatest 语义 = 恢复值是否为
@@ -211,6 +227,8 @@ export function NarrationStack({
   const seg = group.segs[Math.min(idx, n - 1)]!;
   const vizSegs = hasVisualizeRef(seg.text) ? visualizeSegments(seg.text) : null;
   const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
+  /** 顶卡（当前看到这段）的勾选态：翻到哪张框跟到哪张。 */
+  const segOn = segPickedKeys?.has(seg.key) ?? false;
   return (
     <div
       // 只挂 touch-pan-y：横向手势归 JS（浏览器不当滚动接管、不发 pointercancel），
@@ -249,14 +267,31 @@ export function NarrationStack({
               }}
             />
           ))}
-          {/* 顶卡：当前段完整正文（复用普通气泡的壳与 Collapsible） */}
+          {/* 顶卡：当前段完整正文（复用普通气泡的壳与 Collapsible）。多选态牌堆
+              不摊平：顶卡右上角多选框跟着卡片走——翻到哪张勾哪张，不展开也能勾
+              （2026-11-28 用户裁决）；点框只勾选，不触发翻页/展开。 */}
           <div
             key={seg.key}
             className={cn(
               'relative rounded-lg border border-edge/[0.1] bg-neutral-900 px-2 py-1.5 weave-card-in',
               seg.rewound === true && 'border-dashed border-red-500/70',
+              selecting && segOn && 'ring-1 ring-blue-500/40',
             )}
           >
+            {pickable && (
+              <span
+                role="checkbox"
+                aria-checked={segOn}
+                aria-label={t('tasks.convPickSeg')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSeg(seg.key);
+                }}
+                className="absolute right-1.5 top-1.5 z-10 cursor-pointer"
+              >
+                <CheckBox on={segOn} />
+              </span>
+            )}
             <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
               {formatStamp(seg.at)}
               <span className="shrink-0 rounded bg-neutral-500/15 px-1 py-px text-10 font-medium text-neutral-400">
@@ -267,6 +302,34 @@ export function NarrationStack({
                   {t('tasks.convVisual')}
                   {vizCount > 1 ? ` ×${vizCount}` : ''}
                 </span>
+              )}
+              {/* 多选态：本叠已选统计 + 整叠全选/取消（只管自己这一叠）。
+                  勾了的部分用蓝点数，全选态按钮翻成「取消」 */}
+              {pickable && (
+                <>
+                  {(pickedCount ?? 0) > 0 && (
+                    <span className="shrink-0 rounded bg-blue-500/15 px-1 py-px text-10 font-medium text-blue-300">
+                      {pickedCount}/{n}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={allPicked ? t('tasks.convDeselectAll') : t('tasks.convSelectAll')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleGroup();
+                    }}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-px transition-colors',
+                      allPicked
+                        ? 'bg-blue-500/15 text-blue-300'
+                        : 'text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200',
+                    )}
+                  >
+                    <CheckCheck className="h-3 w-3" />
+                    {allPicked ? t('tasks.convDeselectAll') : t('tasks.convSelectAll')}
+                  </button>
+                </>
               )}
               {n > 1 && (
                 <span className="flex shrink-0 items-center gap-0.5">
