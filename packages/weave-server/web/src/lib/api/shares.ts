@@ -48,6 +48,9 @@ export const shareApi = {
     apiFetch(`/shares/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ note }) }),
   revokeShare: (id: string): Promise<{ ok: boolean }> =>
     apiFetch(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** 该会话全部分享整清（会话卡片「取消全部」）。 */
+  revokeSessionShares: (sessionId: string): Promise<{ removed: number }> =>
+    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/shares`, { method: 'DELETE' }),
   /** 全局弹幕流（新→旧）。 */
   listDanmaku: (): Promise<{ danmaku: ShareDanmakuRow[] }> => apiFetch('/shares/danmaku'),
   /** 主框发弹幕：一条全局消息（所有分享会话都看见同一条）。 */
