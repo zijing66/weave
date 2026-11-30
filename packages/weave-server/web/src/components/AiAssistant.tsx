@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Send, Square, Trash2, X } from 'lucide-react';
+import { Bot, MessagesSquare, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { aiStatus, streamChat, type AiChatMessage, type AiStatus } from '@/lib/ai';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
@@ -10,6 +10,7 @@ import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
+import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
 
 /**
  * 右下角 AI 助手浮层：**配置齐（地址 + 模型 + key）才出现按钮**，点开是与 weave
@@ -24,6 +25,9 @@ export function AiAssistant() {
   const { show } = useToast();
   const convScreen = useConvScreenOpen();
   const [status, setStatus] = useState<AiStatus | null>(null);
+  // fabOpen = 浮球展开组（AI 助手 / 弹幕记录两枚子按钮）；open = AI 面板本体
+  const [fabOpen, setFabOpen] = useState(false);
+  const [wallOpen, setWallOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -104,17 +108,47 @@ export function AiAssistant() {
     <>
       {/* 定位挂在外层：Tooltip 的 wrapper 是参与文档流的 inline-flex，
           直接包 fixed 按钮会在 #root 尾部多出一个空行 box（页面多一条滚动条） */}
-      <span className="fixed bottom-4 right-4 z-50">
-        <Tooltip label={open ? t('ai.close') : t('ai.open')} side="top" align="end">
-          <button
-            type="button"
-            onClick={() => setOpen((value) => !value)}
-            className="grid h-11 w-11 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-neutral-300 shadow-mac backdrop-blur transition-colors hover:bg-neutral-800 hover:text-neutral-100"
-          >
-            <Bot className="h-5 w-5" />
-          </button>
-        </Tooltip>
+      <span className="group fixed bottom-4 right-4 z-50 flex flex-col items-center gap-2">
+        {/* 展开组：主浮球点开后竖排两枚子按钮（AI 助手 / 弹幕记录） */}
+        {fabOpen && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setWallOpen(true);
+                setFabOpen(false);
+              }}
+              className="grid h-9 w-9 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-sky-300 shadow-mac backdrop-blur transition-colors hover:bg-neutral-800"
+            >
+              <MessagesSquare className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(true);
+                setFabOpen(false);
+              }}
+              className="grid h-9 w-9 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-violet-300 shadow-mac backdrop-blur transition-colors hover:bg-neutral-800"
+            >
+              <Bot className="h-4 w-4" />
+            </button>
+          </>
+        )}
+        {/* 浮球：未聚焦收缩微旋（scale-90 -rotate-12），聚焦旋正放大（组 hover 驱动，
+            子按钮也被算进聚焦区）；点击展开菜单。 */}
+        <button
+          type="button"
+          onClick={() => {
+            setFabOpen((value) => !value);
+            if (open) setOpen(false);
+            if (wallOpen) setWallOpen(false);
+          }}
+          className="grid h-11 w-11 scale-90 place-items-center -rotate-12 rounded-full border border-edge/[0.08] bg-neutral-900/90 text-neutral-300 shadow-mac backdrop-blur transition-all duration-300 ease-out group-hover:scale-100 group-hover:rotate-0 group-hover:text-neutral-100"
+        >
+          <Sparkles className={`h-5 w-5 transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`} />
+        </button>
       </span>
+      {wallOpen && <DanmakuWallPanel onClose={() => setWallOpen(false)} />}
       {open &&
         createPortal(
           // 双锚（left/right）：zoom 下单锚定宽会左溢，双锚宽度自动求解永不出屏

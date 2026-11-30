@@ -229,6 +229,30 @@ CREATE TABLE IF NOT EXISTS uploads (
   dir        TEXT
 );
 
+-- 会话只读分享：id 即链接里的公开标识；密码 scrypt 落库（独立于 dashboard
+-- 口令——每条分享自己的密码，吊销不碰 dashboard 会话）。revoked = 吊销闸。
+CREATE TABLE IF NOT EXISTS session_shares (
+  id            TEXT PRIMARY KEY,
+  session_id    TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  revoked       INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_shares_session ON session_shares(session_id);
+
+-- 分享访客弹幕：访客在 /share/<id> 页发的短消息。session_title 是发时刻的
+-- 快照（会话改名/删除后墙上的来源还在）；dashboard 全局墙与访客页各自读。
+CREATE TABLE IF NOT EXISTS share_danmaku (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  share_id      TEXT NOT NULL,
+  session_title TEXT NOT NULL,
+  sender        TEXT NOT NULL,
+  text          TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_share_danmaku_share ON share_danmaku(share_id, id);
+
 -- 会话扩展点（L1 绑定域）：绑定 = 「哪个作用域的哪个扩展点 → 什么决策 →
 -- 扇出到哪些端点」的常驻接线。session_id NULL = 项目级（对全部会话生效）、
 -- 非空 = 会话级（叠加求值：项目级与会话级各自独立、互不抑制）。endpoints 是

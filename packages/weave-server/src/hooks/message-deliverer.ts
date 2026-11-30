@@ -722,13 +722,20 @@ export class MessageDeliverer {
     // 实测：布防拍撞上重启窗，正文进框后无人补 CR）。探针每拍自验状态，行若
     // 已终态会自然退出。
     for (const msg of this.memory.values()) {
-      if (
-        msg.via === 'terminal' &&
-        msg.acked !== true &&
-        (msg.status === 'delivered' || msg.status === 'delivering')
-      ) {
-        void this.rearmSubmitProbe(msg);
+      if (msg.via !== 'terminal' || (msg.status !== 'delivered' && msg.status !== 'delivering')) {
+        continue;
       }
+      // 已 acked 的 delivering 行不补 CR（正文已进会话），但要收尾成 delivered
+      //（探针/ack-gate 都够不着它的时序盲区：回执落在重启窗里，协程死了没人落定）。
+      if (msg.acked === true) {
+        if (msg.status === 'delivering') {
+          const done: PipeMessage = { ...msg, status: 'delivered', settledAt: new Date().toISOString() };
+          this.memory.set(msg.id, done);
+          this.armAckWatch(done);
+        }
+        continue;
+      }
+      void this.rearmSubmitProbe(msg);
     }
     this.queuedSessions = scanQueuedSessionIds(this.hooksDir);
     this.gate = new AckGate(

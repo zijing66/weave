@@ -31,6 +31,7 @@ import { ProjectList } from '@/components/ProjectList';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { TerminalPanesOverlay } from '@/components/tasks/term-panes/TerminalPanes';
 import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
+import { ShareView } from '@/components/share/ShareView';
 import { openPane } from '@/components/tasks/term-panes/term-pane-store';
 import { draftSessionIds, subscribeDraftChanges } from '@/components/tasks/draft-editor';
 import { CategoryBar, type MainCategory, type CategoryBarData } from '@/components/CategoryBar';
@@ -180,20 +181,28 @@ export default function App() {
   const stageLabel = t(`app.bootStage.${anonymous || auth === 'unknown' ? 'link' : stage}` as MessageKey);
   // 分屏框架页（独立路由 /pane-frame）：单独页面，不加载 dashboard 本体（分屏只拆
   // 终端/对话区域）；内容经 storage 队列传递，不进 URL。
-  const popoutMode = parseRoute(location.pathname).kind === 'pane-frame';
+  const route = parseRoute(location.pathname);
+  const popoutMode = route.kind === 'pane-frame';
+  // 只读分享访客页（/share/:id）：独立于 dashboard 登录门——凭据是 share cookie，
+  // 主应用的 anonymous 门不得盖它（访客输的是分享密码，不是 dashboard 口令）。
+  const shareMode = route.kind === 'share';
   return (
     <>
-      {anonymous && <LoginPage />}
-      {auth === 'authenticated' &&
+      {shareMode && <ShareView shareId={route.shareId} />}
+      {!shareMode && anonymous && <LoginPage />}
+      {!shareMode &&
+        auth === 'authenticated' &&
         (popoutMode ? <PaneFramePage /> : <Dashboard onBootReady={handleBootReady} />)}
-      {!popoutMode && <BackupOverlay />}
-      <BootSplash
-        ready={anonymous || dataReady || (popoutMode && auth === 'authenticated')}
-        progress={anonymous || popoutMode ? 1 : progress}
-        stageLabel={stageLabel}
-        done={anonymous ? total : done}
-        total={total}
-      />
+      {!shareMode && !popoutMode && <BackupOverlay />}
+      {!shareMode && (
+        <BootSplash
+          ready={anonymous || dataReady || (popoutMode && auth === 'authenticated')}
+          progress={anonymous || popoutMode ? 1 : progress}
+          stageLabel={stageLabel}
+          done={anonymous ? total : done}
+          total={total}
+        />
+      )}
     </>
   );
 }
@@ -223,6 +232,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const {
     sessions: allSessions,
     projectStats,
+    shareStats,
     statuses: sessionStatuses,
     questions: sessionQuestions,
     inflight: inflightCounts,
@@ -567,6 +577,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       setInitialSessionId(null);
       return;
     }
+    if (route.kind !== 'project') return;
     const target = projects.find((p: ProjectRow) => p.id === route.projectId);
     if (!target) {
       // 项目没了（归档/删除）的旧链接：落到全局，别留一个指不到项目的地址
@@ -1099,6 +1110,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       syncStateOf={syncActionStateOf}
       onSyncNow={(p) => void syncNowWithFeedback(p)}
       sessionStatsOf={(id) => projectStats.get(id)}
+      shareStatsOf={(id) => shareStats.get(id)}
       pendingQuestionsOf={(id) => pendingQuestionsByProject.get(id) ?? 0}
       messageSignalOf={(id) => messageSignalByProject.get(id) ?? null}
       terminalsOf={(id) => terminalCounts[id] ?? 0}

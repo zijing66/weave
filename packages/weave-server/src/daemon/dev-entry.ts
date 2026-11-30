@@ -92,9 +92,11 @@ import { pidAliveOf } from './claude-liveness.js';
 import { combinedLivenessOf } from './liveness.js';
 import { promptTerminalChannel, readTerminalWorld } from './opener.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
+import { SessionShareRepository } from '../repositories/session-shares.js';
 import { RuntimeSupervisor } from '../runtime/supervisor.js';
 import { TerminalGateway } from '../runtime/terminal/session-gateway.js';
 import { attachTerminalWebSocket } from '../runtime/terminal/ws-endpoint.js';
+import { shareAccessVerifierOf } from './server.js';
 import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
 import { DEFAULT_PORT, DAEMON_HOST, DEFAULT_BIND_HOST, isPortFree } from './port.js';
@@ -290,6 +292,7 @@ async function main(): Promise<void> {
   // prompt 层② 终端兜底（随 settings 取后端）。
   // Agent Runtime（B1，与 start.ts 同装配）：supervisor 懒连 + 对账异步。
   const agentInstances = new AgentInstanceRepository(db);
+  const sessionShares = new SessionShareRepository(db);
   const runtimeSup = new RuntimeSupervisor(agentInstances);
   // B3（与 start.ts 同装配）：终端流 Gateway。
   const terminalGateway = new TerminalGateway(runtimeSup);
@@ -932,6 +935,7 @@ async function main(): Promise<void> {
     pushSubscriptions,
     pushNotifier,
     notifyChannels,
+    sessionShares,
     rpgRoles,
     rpgGrowth,
     rpgScores,
@@ -961,8 +965,17 @@ async function main(): Promise<void> {
   beginDrain = requestHandler.beginDrain;
   // 唯一网络面 = 单端口 HTTPS（2026-11-23 裁决 HTTP 下线）。
   const server = await createDaemonServer(requestHandler);
-  // B3（与 start.ts 同装配）：终端流 WS。
-  attachTerminalWebSocket(server, { auth, runtimeSupervisor: runtimeSup }, terminalGateway);
+  // B3（与 start.ts 同装配）：终端流 WS（share 访客的只读观察通道同门）。
+  attachTerminalWebSocket(
+    server,
+    {
+      auth,
+      runtimeSupervisor: runtimeSup,
+      agentInstances,
+      shareAuth: shareAccessVerifierOf({ auth, sessionShares }),
+    },
+    terminalGateway,
+  );
 
   // mTCP 发现（E3，与 start.ts 同装配）：联邦/广播开关开着才播；只广播不接收
   // 执行，安全面不变。

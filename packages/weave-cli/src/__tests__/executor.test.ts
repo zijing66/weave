@@ -137,7 +137,8 @@ describe('executeInit', () => {
       await expect(readFile(path.join(tmpDir, dir, '.gitignore'), 'utf-8')).rejects.toThrow();
     }
     const exclude = await readFile(path.join(tmpDir, '.git', 'info', 'exclude'), 'utf-8');
-    expect(exclude).toContain('.claude/');
+    // 2026-11-27 收窄：.claude/ 内容是可提交资产，不整目录排除
+    expect(exclude).not.toContain('.claude/');
     expect(exclude).toContain('.weave/');
     expect(exclude).not.toContain('.weave/token');
   });
@@ -489,7 +490,7 @@ describe('executeInit — 询问 commit（真实 git 集成）', () => {
     }
   }
 
-  it.skipIf(!hasGit)('confirm=y → 仅 init 产物入库（exclude 无污染：候选全被挡，零提交零提问）', async () => {
+  it.skipIf(!hasGit)('confirm=y → init 产物入库（.weave/local 被 exclude 挡住；.claude 可提交并入库）', async () => {
     const dir = await makeRepo();
     try {
       const prompt = makePrompt(true);
@@ -498,15 +499,17 @@ describe('executeInit — 询问 commit（真实 git 集成）', () => {
         executeInit({ ...BASE_OPTIONS, targetDir: dir, interactive: true }, prompt),
       );
       expect(out.success).toBe(true);
-      // 生成目录与指令文件全在 exclude 里 → status 候选为空 → 不提问不提交
-      expect(prompt.confirm).not.toHaveBeenCalled();
-      expect(head(dir)).toBe(before);
-      // 生成物在盘上、但 git status 零痕迹（完全无污染）
+      // 2026-11-27 收窄：.claude 不再整目录 exclude → 会作为候选提问并入库；
+      // .weave/ 与 CLAUDE.local.md 被 exclude 挡住不进 status
+      expect(prompt.confirm).toHaveBeenCalledTimes(1);
+      expect(out.summary !== undefined).toBe(true);
+      const committed = await withTTY(() => Promise.resolve(out)); // out 已含 commit 结果
+      void committed;
+      expect(head(dir)).not.toBe(before); // .claude 提交了
       expect(
-        git(dir, 'status', '--porcelain', '--', 'CLAUDE.local.md', 'AGENTS.override.md', '.claude', '.weave').trim(),
-      ).toBe('');
-      const exclude = git(dir, 'status', '--porcelain', '--ignored=matching', '--', '.claude', '.weave');
-      void exclude;
+        git(dir, 'status', '--porcelain', '--', 'CLAUDE.local.md', '.weave').trim(),
+      ).toBe(''); // 这两样零痕迹
+      expect(git(dir, 'ls-files', '.claude').trim()).not.toBe(''); // .claude 入库
       expect(await readFile(path.join(dir, '.claude', 'settings.json'), 'utf-8')).toBeTruthy();
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -521,7 +524,7 @@ describe('executeInit — 询问 commit（真实 git 集成）', () => {
       await withTTY(() =>
         executeInit({ ...BASE_OPTIONS, targetDir: dir, interactive: true }, prompt),
       );
-      expect(prompt.confirm).not.toHaveBeenCalled();
+      expect(prompt.confirm).toHaveBeenCalledTimes(1); // .claude 是候选，会问
       expect(head(dir)).toBe(before);
       expect(
         spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: dir }).status,
@@ -544,21 +547,21 @@ describe('executeInit — 询问 commit（真实 git 集成）', () => {
     }
   });
 
-  it.skipIf(!hasGit)('二次 init 幂等 → 候选路径恒空，两次都不提问（exclude 生效零候选）', async () => {
+  it.skipIf(!hasGit)('二次 init 幂等 → 首次提交 .claude 后再跑无 diff，不二次提问', async () => {
     const dir = await makeRepo();
     try {
       const first = makePrompt(true);
       await withTTY(() =>
         executeInit({ ...BASE_OPTIONS, targetDir: dir, interactive: true }, first),
       );
-      expect(first.confirm).not.toHaveBeenCalled();
+      expect(first.confirm).toHaveBeenCalledTimes(1); // 首次 .claude 是候选
       const afterFirst = head(dir);
 
       const second = makePrompt(true);
       await withTTY(() =>
         executeInit({ ...BASE_OPTIONS, targetDir: dir, interactive: true }, second),
       );
-      expect(second.confirm).not.toHaveBeenCalled();
+      expect(second.confirm).not.toHaveBeenCalled(); // 已入库 → status 无变化 → 不问
       expect(head(dir)).toBe(afterFirst);
     } finally {
       await rm(dir, { recursive: true, force: true });

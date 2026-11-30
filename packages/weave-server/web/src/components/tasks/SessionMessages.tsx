@@ -22,6 +22,7 @@ import { useToast } from '@/components/Toast';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { QuestionAnswer } from './QuestionAnswer';
+import { ShareDialog } from './ShareDialog';
 import { SessionChainPanel } from './SessionChainPanel';
 import { TerminalPanes } from './term-panes/TerminalPanes';
 import { TerminalView } from '@/components/TerminalView';
@@ -230,6 +231,8 @@ export function SessionMessages({
   const [extExecOpen, setExtExecOpen] = useState(false);
   /** pane 形态的事件链弹窗（SessionChainPanel 数据自持，挂上即用）。 */
   const [paneChainOpen, setPaneChainOpen] = useState(false);
+  /** 只读分享弹窗（创建链接 + 管理本会话分享）。 */
+  const [shareOpen, setShareOpen] = useState(false);
   /** 回退选择器（输入框敲 `/rewind` 开）：宿主面板由服务端驱动，这扇只做选择。 */
   const [rewindOpen, setRewindOpen] = useState(false);
   const { sessions, statuses, refresh, modelCatalog: globalModelCatalog, questions } = useSessionStatus();
@@ -919,24 +922,48 @@ export function SessionMessages({
               </p>
             </div>
           </div>
-          {/* 弹出：右上角独立格（与功能按钮排同列右对齐、跨行同右缘） */}
-          {onPopout && (
-            <div className="col-start-3 row-start-1 flex shrink-0 items-center justify-self-end">
+          {/* 弹出：右上角独立格（与功能按钮排同列右对齐、跨行同右缘）。
+              只读分享贴在它左侧——分享是「对外」动作，不混进功能按钮排。
+              pane 形态不渲染此格：窗控组占同一格，分享按钮并入那边（见下）。 */}
+          {!pane && (onPopout || embedded) && (
+            <div className="col-start-3 row-start-1 flex shrink-0 items-center gap-0.5 justify-self-end">
               <button
                 type="button"
-                aria-label={t('tasks.panePopout')}
-                onClick={onPopout}
+                aria-label={t('share.dialogTitle')}
+                onClick={() => setShareOpen(true)}
                 className="inline-flex shrink-0 items-center rounded p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
+                <Share2 className="h-3.5 w-3.5" />
               </button>
+              {onPopout && (
+                <button
+                  type="button"
+                  aria-label={t('tasks.panePopout')}
+                  onClick={onPopout}
+                  className="inline-flex shrink-0 items-center rounded p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
           {/* 框架页窗控（pane 形态）：头部右上角独立格——切回（留主窗占位）在
-              关闭（释放 pane）左侧，样式与「弹出」同款镜像（图标反向、桌面带文字、
-              移动端纯图标），语义不同不并进功能按钮排。 */}
+              关闭（释放 pane）左侧，分享贴最左（对外动作，不混功能按钮排），
+              样式与「弹出」同款镜像（图标反向、桌面带文字、移动端纯图标），
+              语义不同不并进功能按钮排。pane 与 embedded 同真时只此一格渲染
+              （弹出独立格已让位，防两格同位重叠）。 */}
           {pane && (onFrameReclaim || onFrameClose) && (
             <div className="col-start-3 row-start-1 flex shrink-0 items-center gap-1 justify-self-end">
+              {embedded && (
+                <button
+                  type="button"
+                  aria-label={t('share.dialogTitle')}
+                  onClick={() => setShareOpen(true)}
+                  className="inline-flex shrink-0 items-center rounded p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
+              )}
               {onFrameReclaim && (
                 <button
                   type="button"
@@ -2866,6 +2893,9 @@ export function SessionMessages({
           open={extExecOpen}
           onClose={() => setExtExecOpen(false)}
         />
+
+        {/* 只读分享：创建链接 + 一次性密码 / 管理已有分享 */}
+        {shareOpen && <ShareDialog sessionId={sessionId} onClose={() => setShareOpen(false)} />}
 
         {/* 回退选择器（`/rewind`）：列表与范围都在这里选，服务端读屏驱动宿主面板 */}
         {rewindOpen && (

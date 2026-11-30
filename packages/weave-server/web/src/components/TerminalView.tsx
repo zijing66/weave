@@ -257,6 +257,55 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
       term.onData((data) => client.stdin(data));
     }
 
+    // 移动端触摸滚动：xterm 6 内建 Gesture 的 targets 从未被填充（上游 addTarget
+    // 无调用方），touchmove 不被消费也不放行默认滚动 ⇒ 触屏滑不动。自接手势：
+    // 普通屏滚 scrollLines；备用屏（TUI fullscreen）没有回滚缓冲，按行距换算成
+    // 方向键注入（与桌面滚轮在 alt buffer 下的行为一致）。
+    let touchLastY = 0;
+    let touchAccLines = 0;
+    let touchMoved = false;
+    const cellHeight = () => {
+      const h = holder.current?.clientHeight ?? 0;
+      return term.rows > 0 && h > 0 ? h / term.rows : 16;
+    };
+    const onTouchStart = (e: TouchEvent): void => {
+      if (e.touches.length !== 1) return;
+      touchLastY = e.touches[0].clientY;
+      touchAccLines = 0;
+      touchMoved = false;
+    };
+    const onTouchMove = (e: TouchEvent): void => {
+      if (e.touches.length !== 1) return;
+      const y = e.touches[0].clientY;
+      const dy = touchLastY - y;
+      touchLastY = y;
+      touchAccLines += dy / cellHeight();
+      if (!touchMoved) {
+        if (Math.abs(touchAccLines) < 0.6) return;
+        touchMoved = true;
+      }
+      // 手势已认定为滚动：拦下默认行为（页面滚/手势被外层吞），逐行消费。
+      e.preventDefault();
+      const lines = Math.trunc(touchAccLines);
+      if (lines === 0) return;
+      touchAccLines -= lines;
+      const down = lines > 0;
+      const n = Math.min(Math.abs(lines), 12);
+      if (term.buffer.active.type === 'alternate') {
+        const key = down ? '\x1b[B' : '\x1b[A';
+        for (let i = 0; i < n; i++) client.stdin(key);
+      } else {
+        term.scrollLines(down ? n : -n);
+      }
+    };
+    const onTouchEnd = (): void => {
+      touchMoved = false;
+    };
+    const el = holder.current;
+    el?.addEventListener('touchstart', onTouchStart, { passive: true });
+    el?.addEventListener('touchmove', onTouchMove, { passive: false });
+    el?.addEventListener('touchend', onTouchEnd, { passive: true });
+
     const onResize = () => {
       fit.fit();
       client.setDimensions(term.cols, term.rows);
@@ -278,6 +327,9 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     if (holder.current) ro.observe(holder.current);
     return () => {
       window.removeEventListener('resize', onResize);
+      el?.removeEventListener('touchstart', onTouchStart);
+      el?.removeEventListener('touchmove', onTouchMove);
+      el?.removeEventListener('touchend', onTouchEnd);
       ro.disconnect();
       if (outTimer !== null) window.clearTimeout(outTimer);
       client.close();

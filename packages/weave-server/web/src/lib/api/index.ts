@@ -23,6 +23,7 @@ import { searchApi } from './search';
 import { visualizationApi } from './visualizations';
 import { petApi } from './pets';
 import { notifyApi } from './notify';
+import { shareApi } from './shares';
 import { extensionApi } from './extensions';
 import { rpgApi } from './rpg';
 import { federationApi } from './federation';
@@ -45,6 +46,7 @@ export const api = {
   ...visualizationApi,
   ...petApi,
   ...notifyApi,
+  ...shareApi,
   ...extensionApi,
   ...rpgApi,
   ...federationApi,
@@ -223,6 +225,7 @@ export type {
   NotifySendResult,
 } from './notify';
 export type { ProjectHarness, ProjectRow, TerminalTarget, TerminalPane, AgentInstanceRow, SessionTerminal, HarnessCheck, ProjectStorage, ProjectStorageResult, MoveProgress, MoveStatus } from './projects';
+export type { ShareRow, ShareCreateResult, ShareDanmakuRow } from './shares';
 export type { Harness } from '@weavecode/core/harness';
 export type {
   ExtensionEndpointKind,

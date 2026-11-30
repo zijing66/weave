@@ -29,6 +29,7 @@ import {
   defaultWorktreeGitExec,
 } from './worktree.js';
 import { hooksRoot } from '../hooks/mirror.js';
+import { activeViewers } from './share-auth.js';
 import { handleOrchestrationRoutes } from './routes/orchestration.js';
 import { handleExtensionRoutes } from './routes/extension.js';
 import { handleHookAdminRoutes } from './routes/hooks-admin.js';
@@ -240,6 +241,15 @@ export async function handleHooksRoutes(
       : undefined;
     const hookSessions = deps.hookSessions;
     const sessions = hookSessions.listWithCounts(projectId, sessionIds);
+    // 分享角标（会话卡分享图标 + 观看数；项目卡聚合同一批）：一次全表，不逐行查。
+    const shareCounts = new Map<string, number>();
+    const shareViewers = new Map<string, number>();
+    for (const share of deps.sessionShares?.listAll() ?? []) {
+      if (share.revoked) continue;
+      shareCounts.set(share.sessionId, (shareCounts.get(share.sessionId) ?? 0) + 1);
+      const v = activeViewers().get(share.id) ?? 0;
+      if (v > 0) shareViewers.set(share.sessionId, (shareViewers.get(share.sessionId) ?? 0) + v);
+    }
     // 判活随返回（claude 注册表 + codex 锁探针缓存）：true/false=判得动，
     // null=判不动（新鲜会话）不猜
     // （在途消息角标不在这里：走 SSE push 'inflightCounts'，见 InflightCountsRefresher）
@@ -300,6 +310,9 @@ export async function handleHooksRoutes(
           canOpenTerminal: !!(resume?.supported && resume.openArgs),
           /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。 */
           webInstanceId: liveHeadless.get(s.sessionId) ?? null,
+          /** 只读分享角标：未吊销的分享数 / 正被观看的访客数。 */
+          shareCount: shareCounts.get(s.sessionId) ?? 0,
+          shareViewers: shareViewers.get(s.sessionId) ?? 0,
           terminal: screens[s.sessionId] ?? null,
           // 会话 worktree（隔离域 + 并回状态）：见上方 worktree 取值。
           worktree: worktree && {

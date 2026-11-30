@@ -43,6 +43,8 @@ interface SessionStatusValue {
   statuses: Map<string, SessionStatus>;
   /** projectId → 该项目按 harness 的「运行中/打开」计数（项目行徽标）。 */
   projectStats: Map<number, HarnessSessionCounts[]>;
+  /** projectId → 分享数 / 观看数求和（项目行分享徽标；会话行字段派生）。 */
+  shareStats: Map<number, { shares: number; viewers: number }>;
   /** 最近一次拉取失败的原因（成功即清空）；派发拉取失败不算错（状态降级即可）。 */
   error: string | null;
   /** sessionId → 在途消息条数（服务端 push 'inflightCounts' 的绝对值快照）。 */
@@ -562,12 +564,27 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     return out;
   }, [sessions, statuses]);
 
+  /** 分享角标（项目卡）：该项目下会话的分享数 / 观看数求和（行字段服务端派生）。 */
+  const shareStats = useMemo(() => {
+    const out = new Map<number, { shares: number; viewers: number }>();
+    for (const s of sessions ?? []) {
+      if (s.projectId == null) continue;
+      const shares = s.shareCount ?? 0;
+      const viewers = s.shareViewers ?? 0;
+      if (shares === 0 && viewers === 0) continue;
+      const cur = out.get(s.projectId) ?? { shares: 0, viewers: 0 };
+      out.set(s.projectId, { shares: cur.shares + shares, viewers: cur.viewers + viewers });
+    }
+    return out;
+  }, [sessions]);
+
   const value = useMemo<SessionStatusValue>(
     () => ({
       sessions,
       dispatches,
       statuses,
       projectStats,
+      shareStats,
       error,
       inflight,
       failedDeliveries,
@@ -577,7 +594,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       refresh: refreshWithToast,
       terminalVisibility,
     }),
-    [sessions, dispatches, statuses, projectStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, refreshWithToast, terminalVisibility],
+    [sessions, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, refreshWithToast, terminalVisibility],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

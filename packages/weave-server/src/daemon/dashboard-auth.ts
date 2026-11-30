@@ -213,6 +213,11 @@ export class AuthService {
     return this.file.localToken;
   }
 
+  /** 会话签名密钥（分享访客 cookie 的签发方，见 share-auth.ts）。 */
+  sessionSecret(): string {
+    return this.file.sessionSecret;
+  }
+
   verifyLocalToken(provided: string | undefined): boolean {
     return (
       typeof provided === 'string' && provided !== '' && safeEqual(provided, this.file.localToken)

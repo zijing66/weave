@@ -70,6 +70,9 @@ import type { ProjectOpener } from './opener.js';
 import type { WorktreeGitExec } from './worktree.js';
 import { DAEMON_HOST } from './port.js';
 import { handleAuthRoutes } from './auth-routes.js';
+import { handleShareAdminRoutes, handleShareGuestRoutes } from './share-routes.js';
+import { shareAccessOf } from './share-auth.js';
+import type { ShareAccessVerifier } from '../runtime/terminal/ws-endpoint.js';
 import { handleAiRoutes } from './ai-routes.js';
 import type { AuthService } from './dashboard-auth.js';
 
@@ -185,6 +188,10 @@ export interface WeaveServerDeps {
   pushNotifier?: Pick<PushNotifier, 'publicKey'>;
   /** 外发提醒通道（企微/飞书/钉钉/邮件/Server酱/PushPlus）；/notify/channels 依赖它。 */
   notifyChannels?: NotifyChannelRepository;
+  /** 会话只读分享存储；/shares 与 /share/:id/* 依赖它。 */
+  sessionShares?: import('../repositories/session-shares.js').SessionShareRepository;
+  /** 弹幕/观看数变更时推 dashboard 刷新（SSE invalidate）。 */
+  invalidate?: (key: string) => void;
   /** 通道测试发送（测试注入）；缺省 hooks/notify-channels 的 sendToChannel。 */
   notifySend?: typeof sendToChannel;
   /** 空闲订阅引擎（批 2）；创建即空闲段的 fire 依赖它。 */
@@ -290,7 +297,13 @@ export function weaveRequestHandler(
   // 中枢与 fingerprint 缓存同口径：一处建、两个监听共用——每个连接各自订阅会让
   // 序号与缓冲随连接数翻倍（同一帧被记 N 次）。
   const sseHub = deps.sseHub ?? new SseHub(deps);
-  const serverDeps: WeaveServerDeps = { ...deps, fingerprintCache, apiLog, sseHub };
+  const serverDeps: WeaveServerDeps = {
+    ...deps,
+    fingerprintCache,
+    apiLog,
+    sseHub,
+    invalidate: (key) => sseHub.push({ type: 'invalidate', key }),
+  };
   // 排空标记（MCP 客户端韧性）：shutdown 先置位再 server.close()——排空窗与停机
   // 后到达的请求拿到 503 + Retry-After 而不是挂到进程退出被硬杀（socket 层半开 /
   // RST 客户端不可辨识）；客户端收到 Retry-After 会退避重试，daemon 回来即自愈。
@@ -328,9 +341,22 @@ export function createWeaveServer(deps: WeaveServerDeps): Server {
   const server = http.createServer(weaveRequestHandler(deps));
   // B3：终端流 WebSocket（upgrade 事件不进 handler——HTTP 与 WS 是两条路）。
   if (deps.terminalGateway && deps.runtimeSupervisor) {
-    attachTerminalWebSocket(server, deps, deps.terminalGateway);
+    attachTerminalWebSocket(server, { ...deps, shareAuth: shareAccessVerifierOf(deps) }, deps.terminalGateway);
   }
   return server;
+}
+
+/** share cookie → 分享会话归属（WS 只读观察通道的凭据缝；无效 = null）。 */
+export function shareAccessVerifierOf(deps: Pick<WeaveServerDeps, 'auth' | 'sessionShares'>): ShareAccessVerifier | undefined {
+  if (!deps.auth || !deps.sessionShares) return undefined;
+  const shares = deps.sessionShares;
+  return (headers) => {
+    const access = shareAccessOf(deps.auth!.sessionSecret(), headers);
+    if (!access) return null;
+    const share = shares.get(access.shareId);
+    if (!share || share.revoked) return null;
+    return { shareId: share.id, sessionId: share.sessionId };
+  };
 }
 
 /**
@@ -402,15 +428,21 @@ async function handleRequest(
   // /auth/* —— 认证子系统自身（登录/登出/改密/状态），门豁免：登录页要用它。
   if (await handleAuthRoutes(req, res, deps, pathname)) return;
 
+  // /share/:id/* —— 会话只读分享的访客面：meta/login 免认证（isPublicRequest
+  // 豁免），数据面靠 share cookie（门处的 shareAccessOf 分支放行）。未命中返回
+  // false 交回主链（/share 前缀之外零开销）。
+  if (await handleShareGuestRoutes(req, res, deps, pathname)) return;
+
   // /ai/* —— AI 助手（OpenAI 兼容的服务端代理，见 daemon/ai-routes.ts）。
   // 不豁免：门内的路由，只有已登录用户能花机主的 key。
   if (await handleAiRoutes(req, res, deps, pathname)) return;
 
   // 认证门（装 auth 才生效）：公开端点与真实静态文件豁免（isPublicRequest）；
   // 未认证的浏览器导航回 SPA 外壳（外壳不含数据，应用加载后 API 401 进登录页），
-  // 其余一律要凭据——浏览器 fetch/SSE、CLI 全部走同一条判定。
+  // 其余一律要凭据——浏览器 fetch/SSE、CLI 全部走同一条判定。分享访客的
+  // /share/* 数据面走自己的门（share cookie，绑定 shareId）。
   if (deps.auth && !isPublicRequest(req, pathname, deps)) {
-    if (!deps.auth.isAuthenticated(req.headers)) {
+    if (!deps.auth.isAuthenticated(req.headers) && !isShareRequest(req, pathname, deps)) {
       if (deps.staticDir && isNavigationRequest(req, pathname)) {
         serveStatic(res, pathname, deps.staticDir);
         return;
@@ -459,6 +491,9 @@ async function handleRequest(
 
   // D3 hooks 子路由（规则/派发/会话）——未命中返回 false，主链继续。
   if (await handleHooksRoutes(req, res, deps, pathname, url)) return;
+
+  // 会话分享管理面（认证门内：创建/列出/吊销）——未命中返回 false，主链继续。
+  if (await handleShareAdminRoutes(req, res, deps, pathname)) return;
 
   // 批 10 工具包子路由（包清单/开关）——未命中返回 false，主链继续。
   if (await handleToolkitRoutes(req, res, deps, pathname, url)) return;
@@ -698,6 +733,9 @@ function isPublicRequest(
   deps: WeaveServerDeps,
 ): boolean {
   if (pathname === '/health') return true;
+  // 会话分享的访客入口：meta（登录页要显示会话名）与 login（凭据提交本身）。
+  // 数据面 /session 不豁免——它走 isShareRequest 的 share cookie 判定。
+  if (/^\/share\/[0-9a-f-]{36}\/(meta|login)$/.test(pathname)) return true;
   // 编排的公开触发端点：token 即凭证（外部 webhook 无法带 dashboard 凭据）。
   // 必须在 GET-only 早退之前——它是 POST。
   if (pathname.startsWith('/webhooks/orchestrate/')) return true;
@@ -728,6 +766,19 @@ function isNavigationRequest(req: IncomingMessage, pathname: string): boolean {
   if (req.method !== 'GET') return false;
   if (!(req.headers.accept ?? '').includes('text/html')) return false;
   return pathname === '/' || !path.extname(pathname);
+}
+
+/**
+ * 分享访客请求：/share/<id>/* 且该请求带了绑定此 shareId 的有效访客 cookie。
+ * 未认证但路径是 /share 深链时也放行到访客路由——由它自己回 401/404（导航回
+ * SPA 外壳让前端访客页处理，比裸 401 JSON 体验好）。
+ */
+function isShareRequest(req: IncomingMessage, pathname: string, deps: WeaveServerDeps): boolean {
+  if (!pathname.startsWith('/share/')) return false;
+  if (!deps.auth) return false;
+  // 无凭据的访客请求放行进访客路由（meta/login 免认证；数据面自会回 401）。
+  if (shareAccessOf(deps.auth.sessionSecret(), req.headers) !== null) return true;
+  return isNavigationRequest(req, pathname);
 }
 
 /**
