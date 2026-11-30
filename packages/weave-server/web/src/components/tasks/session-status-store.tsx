@@ -18,7 +18,7 @@ import {
 import type { ModelAliasTarget } from '@weavecode/harness';
 import { useAuthState } from '@/lib/auth';
 import { useToast } from '@/components/Toast';
-import { subscribeHook, subscribePush, paneSessionIds, type HookFrame } from '@/lib/sse';
+import { registerInvalidator, subscribeHook, subscribePush, paneSessionIds, type HookFrame } from '@/lib/sse';
 import {
   mergeSharedAccount,
   readSharedAccount,
@@ -494,8 +494,12 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     };
 
     const off = subscribeHook(onHook);
+    // 分享写操作（创建/重命名/吊销）→ shareCount/shareViewers 徽标过期：走
+    // invalidate 总线触发同一条 refetch（徽标随下一拍会话列表刷新）
+    const offShare = registerInvalidator('share.stats', refetch);
     return () => {
       off();
+      offShare();
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [patchRows, refresh]);

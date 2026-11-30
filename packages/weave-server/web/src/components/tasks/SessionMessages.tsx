@@ -1467,7 +1467,9 @@ export function SessionMessages({
                         送端不再按投递来源分深浅（原先 pipe 深一档、手敲浅一档）：递送行
                         送达即删，下一拍同一条就落到「没有 pipe」那一档——新发的那条会比
                         历史亮/暗一下，看着像换了一条消息（用户两次报「色差」）。来源
-                        改由 weave tag / 回执点交代，那两样才是「投递成功与否」 */}
+                        改由 weave tag / 回执点交代，那两样才是「投递成功与否」。
+                        会话间来的（别的会话 SendMessage / weave 投递）紫色调——与用户
+                        手敲的蓝分开（2026-11-28 用户裁决）；bash 回显品红不变。 */}
                     <div
                       className={cn(
                         'min-w-0 max-w-[85%] overflow-x-auto rounded-lg border px-2 py-1.5',
@@ -1475,7 +1477,9 @@ export function SessionMessages({
                         // 一眼看出这条是宿主本地执行的命令、不是发给模型的 prompt
                         m.commandSigil === '!'
                           ? BASH_ECHO_CLASS.bubble
-                          : 'border-blue-500/40 bg-blue-900',
+                          : m.fromWeave || isRemotePrompt(m)
+                            ? 'border-violet-500/40 bg-violet-950'
+                            : 'border-blue-500/40 bg-blue-900',
                         // 被回退的段落：红虚线框 + 保留展示（与回复气泡同口径，不降不透明度）
                         m.rewound === true && 'border-dashed border-red-500/70',
                       )}

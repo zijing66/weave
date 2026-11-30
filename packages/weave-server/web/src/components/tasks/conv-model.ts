@@ -15,70 +15,194 @@ import type { SessionStatus } from './session-status';
 const CLAIM_MS = 10 * 60_000;
 
 /**
- * 对话缓存（sessionStorage）：重开弹窗先拿缓存即时出画，再被服务端那一页对账
- * 续接/替换——省掉每次开弹窗都等服务端那一趟，服务端压力也随之降下来。**时序
- * 由条目自带的 eventId 定**（合并游标就是它），缓存只是同一批条目的提前副本，
- * 不引入第二事实源：过期条目按 eventId 被服务端页覆盖，投递行（pipe）恒现拉。
+ * 对话缓存（IndexedDB，分块）：重开弹窗先拿缓存即时出画，再被服务端那一页对账
+ * 续接/替换——省掉每次开弹窗都等服务端那一趟。**时序由条目自带的 eventId 定**
+ * （合并游标就是它），缓存只是同一批条目的提前副本，不引入第二事实源：过期条目
+ * 按 eventId 被服务端页覆盖，投递行（pipe）恒现拉。
+ *
+ * 存储 24h 窗（用户裁决 2026-11-28）：条目带 `cachedAt`（到达本地时刻——翻页
+ * 加载的历史也记到达，旧会话的历史一到就续窗，不会一刷新就丢翻过的数据）；
+ * 超窗的块自动清掉，更早历史只能向上翻重新加载。分块按 eventId 段切（块键 =
+ * 段尾 eventId）：写走单块增量（不再整包 stringify 上百条长正文），读按块拼回，
+ * 清理整块删——IDB 异步读写不占主线程，配额也远大于 sessionStorage（原来写满
+ * 即静默丢，翻阅历史攒多了就没了）。
  */
-const CONV_CACHE_TTL_MS = 10 * 60_000;
-/** 滑动窗口 100 条（用户裁决）：只留尾巴这么多，超出从头裁。 */
-const CONV_CACHE_MAX = 100;
+const CONV_CACHE_TTL_MS = 24 * 60 * 60_000;
+/** 每块多少条（对齐 CONV_PAGE 的一页多一点，写放大最小）。 */
+const CONV_CHUNK_MAX = 120;
 
-const CONV_KEY = (sessionId: string): string => `weave:conv:${sessionId}`;
+const CONV_DB = 'weave-conv-cache';
+const CONV_STORE = 'chunks';
 
-/** 命中且没过期才用；读不出/写满了都当没有——缓存是加速，不是功能。 */
-export function readConvCache(sessionId: string): ConvEntry[] | null {
+const chunkKey = (sessionId: string, tailEventId: number): string => `${sessionId}|${tailEventId}`;
+
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+function convDb(): Promise<IDBDatabase | null> {
+  dbPromise ??= new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
+      const req = indexedDB.open(CONV_DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(CONV_STORE)) req.result.createObjectStore(CONV_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return dbPromise;
+}
+
+function idbReq<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** 缓存里的一条块：entries（含 cachedAt）+ 首次到达时刻（清理判据）。 */
+interface ConvChunk {
+  entries: ConvEntry[];
+  firstCachedAt: number;
+}
+
+/** 到达时刻记账：进缓存前给没有 cachedAt 的条目盖上现在（pipe 行不进缓存）。 */
+function stampCached(entries: readonly ConvEntry[]): ConvEntry[] {
+  return stampArrived(entries);
+}
+
+/** 到达时刻记账（导出）：翻页加载的历史在并入 entries 前盖戳——旧会话的历史
+ *  一到就续 24h 窗，不会一刷新就丢翻过的数据。 */
+export function stampArrived(entries: readonly ConvEntry[]): ConvEntry[] {
+  const now = Date.now();
+  return entries.map(({ pipe: _pipe, ...entry }) => ({ ...entry, cachedAt: entry.cachedAt ?? now }));
+}
+
+async function withStore<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => Promise<T> | IDBRequest<T>,
+): Promise<T | null> {
+  const db = await convDb();
+  if (!db) return null;
   try {
-    const raw = sessionStorage.getItem(CONV_KEY(sessionId));
-    if (!raw) return null;
-    const cached = JSON.parse(raw) as { at?: number; entries?: ConvEntry[] };
-    if (typeof cached.at !== 'number' || Date.now() - cached.at > CONV_CACHE_TTL_MS) return null;
-    return cached.entries?.length ? cached.entries : null;
+    return await new Promise<T | null>((resolve, reject) => {
+      const tx = db.transaction(CONV_STORE, mode);
+      const store = tx.objectStore(CONV_STORE);
+      let out: T | null = null;
+      let innerError: unknown = null;
+      // run 的整条 await 链（含链中再发的请求）都跑在事务存活期内——IDB 事务
+      // 在微任务链走完且无 pending 请求才提交，回调链里续发请求是合法用法。
+      Promise.resolve()
+        .then((): T | Promise<T> | IDBRequest<T> => run(store))
+        .then((v) => {
+          out = ((v as T) ?? null) as T | null;
+        })
+        .catch((e) => {
+          innerError = e;
+        });
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(innerError ?? tx.error ?? new Error('idb aborted'));
+    });
   } catch {
-    return null;
+    return null; // 缓存是加速，不是功能
   }
 }
 
-export function writeConvCache(sessionId: string, entries: readonly ConvEntry[]): void {
-  const payload = JSON.stringify({
-    at: Date.now(),
-    // 只留尾巴若干条（够首屏用，别把长会话的翻页历史一直堆在会话存储里）；
-    // 投递行是瞬时状态，不进缓存
-    entries: entries
-      .slice(-CONV_CACHE_MAX)
-      .map(({ pipe: _pipe, ...entry }) => entry),
+/** 读：24h 内到达的块按 eventId 升序拼回（超窗块当作没有——下次写盘顺手清）。 */
+export async function readConvCache(sessionId: string): Promise<ConvEntry[] | null> {
+  const cutoff = Date.now() - CONV_CACHE_TTL_MS;
+  const chunks = await withStore<ConvChunk[]>('readonly', async (store) => {
+    const [all, keys] = await Promise.all([
+      idbReq(store.getAll() as IDBRequest<ConvChunk[]>),
+      idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>),
+    ]);
+    return all
+      .map((chunk, i) => ({ chunk, key: String(keys[i]) }))
+      .filter(({ key, chunk }) => key.startsWith(`${sessionId}|`) && chunk.firstCachedAt > cutoff)
+      .sort((a, b) => tailEventIdOf(a.key) - tailEventIdOf(b.key))
+      .map(({ chunk }) => chunk);
   });
-  try {
-    sessionStorage.setItem(CONV_KEY(sessionId), payload);
-    return;
-  } catch {
-    // 配额满：按缓存里的「最近写入时间」从旧到新逐出**别的会话**（自己不动，
-    // 删自己会连本会话刚看的窗口一起丢），删到写得进为止
-  }
-  const mine = CONV_KEY(sessionId);
-  const others: { key: string; at: number }[] = [];
-  for (let i = 0; i < sessionStorage.length; i += 1) {
-    const key = sessionStorage.key(i);
-    if (!key?.startsWith('weave:conv:') || key === mine) continue;
-    let at = Number.POSITIVE_INFINITY;
-    try {
-      at = (JSON.parse(sessionStorage.getItem(key) ?? '') as { at?: number }).at ?? at;
-    } catch {
-      // 写坏的视为最旧，优先逐出
-    }
-    others.push({ key, at });
-  }
-  others.sort((a, b) => a.at - b.at);
-  for (const { key } of others) {
-    try {
-      sessionStorage.removeItem(key);
-      sessionStorage.setItem(mine, payload);
-      return;
-    } catch {
-      // 还满：继续逐下一家
+  if (!chunks || chunks.length === 0) return null;
+  const seen = new Set<string>();
+  const out: ConvEntry[] = [];
+  for (const chunk of chunks) {
+    for (const e of chunk.entries) {
+      if (seen.has(e.key)) continue;
+      seen.add(e.key);
+      out.push(e);
     }
   }
-  // 只剩自己占着还是写不进（payload 超配额 / 隐私模式）：静默降级成每次都拉服务端
+  return out.length > 0 ? out : null;
+}
+
+function tailEventIdOf(key: string): number {
+  const n = Number(key.split('|')[1]);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * 写：条目按「连续同批到达段」切块（每段 ≤ CONV_CHUNK_MAX，键 = 段尾有事件的
+ * eventId；补采条目（无 eventId）跟着前面的事件段走），已到窗口外的块顺手删。
+ * 每块一个 put——重开窗口对账后重复写的块原值覆盖，无合并成本。
+ */
+export function writeConvCache(sessionId: string, entries: readonly ConvEntry[]): void {
+  const stamped = stampCached(entries);
+  const cutoff = Date.now() - CONV_CACHE_TTL_MS;
+  // 切块：以有 eventId 的条目为段界（它就是块键），无事件的补采条目并入当前段。
+  const chunks: Array<{ key: string; chunk: ConvChunk }> = [];
+  let cur: ConvEntry[] = [];
+  let curTail = 0;
+  let firstCachedAt = Number.POSITIVE_INFINITY;
+  const flush = (): void => {
+    if (cur.length === 0) return;
+    chunks.push({ key: chunkKey(sessionId, curTail), chunk: { entries: cur, firstCachedAt } });
+    cur = [];
+    firstCachedAt = Number.POSITIVE_INFINITY;
+  };
+  for (const e of stamped) {
+    cur.push(e);
+    firstCachedAt = Math.min(firstCachedAt, e.cachedAt ?? Date.now());
+    if (e.eventId !== undefined) {
+      curTail = e.eventId;
+      if (cur.length >= CONV_CHUNK_MAX) flush();
+    }
+  }
+  flush();
+  void withStore('readwrite', async (store) => {
+    // 顺手清：这个会话**超窗**的旧块整块删（翻页攒下的历史只要还在窗内就保留
+    // ——写最新一页绝不把用户翻过的历史一起清掉；重叠键被新块原值覆盖）。
+    const [all, keys] = await Promise.all([
+      idbReq(store.getAll() as IDBRequest<ConvChunk[]>),
+      idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>),
+    ]);
+    for (let i = 0; i < all.length; i++) {
+      const k = String(keys[i]);
+      if (!k.startsWith(`${sessionId}|`)) continue;
+      if ((all[i]!.firstCachedAt ?? 0) < cutoff) store.delete(keys[i]!);
+    }
+    for (const c of chunks) {
+      // 空的 firstCachedAt 兜底（理论不可达，防御 IDB 里残的旧形状）
+      if (!Number.isFinite(c.chunk.firstCachedAt) || c.chunk.firstCachedAt < cutoff) {
+        store.delete(c.key);
+        continue;
+      }
+      store.put(c.chunk, c.key);
+    }
+  });
+}
+
+/** 全量清理（启动页/设置页可调）：所有会话超窗的块整块删。 */
+export async function pruneConvCache(): Promise<void> {
+  const cutoff = Date.now() - CONV_CACHE_TTL_MS;
+  await withStore('readwrite', async (store) => {
+    const all = await idbReq(store.getAll() as IDBRequest<ConvChunk[]>);
+    const keys = await idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>);
+    for (let i = 0; i < all.length; i++) {
+      if ((all[i]!.firstCachedAt ?? 0) < cutoff) store.delete(keys[i]!);
+    }
+  });
 }
 
 /** 消息状态徽标（在途 = 冷色，终态 = 绿/红）。 */
@@ -177,6 +301,9 @@ export interface ConvEntry {
   commandSigil?: '/' | '!';
   /** 用户的作答回显（阻塞问答落定笔里解析的；hook 域没有 UPS，这段没有事件）。 */
   answer?: boolean;
+  /** 到达本地缓存的时刻（ms）：24h 清理窗口按它计——翻页加载的历史也记到达，
+   *  不按消息自身时刻（旧会话的历史一到就续 24h，不会一刷新就丢翻过的数据）。 */
+  cachedAt?: number;
 }
 
 /**

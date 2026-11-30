@@ -237,7 +237,10 @@ CREATE TABLE IF NOT EXISTS session_shares (
   password_salt TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   revoked       INTEGER NOT NULL DEFAULT 0,
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  note          TEXT,
+  -- 可见历史下限（创建时选的起始消息时间）；NULL = 不限
+  from_at       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_session_shares_session ON session_shares(session_id);
 
@@ -777,6 +780,7 @@ function openAndMigrate(dbPath: string): DatabaseSync {
     migrateSessionWatchesColumns(db);
     migrateUploadsColumns(db);
     migrateExtensionBindingsColumns(db);
+    migrateSessionSharesColumns(db);
     migrateRpgGoalsColumns(db);
     migrateRpgRolesColumns(db);
     migratePeersColumns(db);
@@ -832,6 +836,18 @@ function migrateSessionWatchesColumns(db: DatabaseSync): void {
     db.exec('ALTER TABLE session_watches ADD COLUMN remaining INTEGER');
     db.exec('UPDATE session_watches SET remaining = 1');
   }
+}
+
+function migrateSessionSharesColumns(db: DatabaseSync): void {
+  const cols = new Set(
+    db
+      .prepare('PRAGMA table_info(session_shares)')
+      .all()
+      .map((row) => String((row as { name: string }).name)),
+  );
+  if (cols.size === 0) return;
+  if (!cols.has('note')) db.exec('ALTER TABLE session_shares ADD COLUMN note TEXT');
+  if (!cols.has('from_at')) db.exec('ALTER TABLE session_shares ADD COLUMN from_at TEXT');
 }
 
 /**

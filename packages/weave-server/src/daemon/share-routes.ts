@@ -17,6 +17,7 @@ import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { isHarness } from '@weavecode/core';
 import { allRecentDanmaku, broadcastDanmaku, recentDanmaku } from './danmaku-bus.js';
+import { danmakuLimitGc, danmakuSendAllowed } from './danmaku-rate-limit.js';
 import type { WeaveServerDeps } from './server.js';
 
 function sessionTitleOf(deps: WeaveServerDeps, sessionId: string): string {
@@ -62,10 +63,21 @@ export async function handleShareAdminRoutes(
       sendJson(res, 404, { error: 'Session not found' });
       return true;
     }
+    let body: { note?: unknown; fromAt?: unknown };
+    try {
+      body = (await readJson(req)) as { note?: unknown; fromAt?: unknown };
+    } catch {
+      body = {};
+    }
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 40) || null : null;
+    // 起始消息时间（可见历史下限）：合法 ISO 串才收；空 = 不限
+    const fromAt =
+      typeof body.fromAt === 'string' && !Number.isNaN(Date.parse(body.fromAt)) ? body.fromAt : null;
     const password = generatePassword();
     const { salt, hash } = hashSharePassword(password);
-    const row = shares.create(sessionId, salt, hash);
-    sendJson(res, 200, { shareId: row.id, password, createdAt: row.createdAt });
+    const row = shares.create(sessionId, salt, hash, note ?? undefined, fromAt ?? undefined);
+    deps.invalidate?.('share.stats');
+    sendJson(res, 200, { shareId: row.id, password, createdAt: row.createdAt, note: row.note });
     return true;
   }
 
@@ -78,9 +90,32 @@ export async function handleShareAdminRoutes(
         title: deps.hookSessions?.getBySessionId(s.sessionId)?.title ?? s.sessionId.slice(0, 8),
         revoked: s.revoked,
         createdAt: s.createdAt,
+        note: s.note,
+        fromAt: s.fromAt,
         viewers: viewers.get(s.id) ?? 0,
       })),
     });
+    return true;
+  }
+
+  // PATCH /shares/:id —— 重命名（备注：分享给谁的）
+  const renameMatch = pathname.match(/^\/shares\/([^/]+)$/);
+  if (renameMatch && req.method === 'PATCH') {
+    let body: { note?: unknown };
+    try {
+      body = (await readJson(req)) as { note?: unknown };
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 40) : '';
+    if (!note) {
+      sendJson(res, 400, { error: 'Empty note' });
+      return true;
+    }
+    const ok = shares.rename(decodeURIComponent(renameMatch[1]!), note);
+    if (ok) deps.invalidate?.('share.stats');
+    sendJson(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'Share not found' });
     return true;
   }
 
@@ -93,6 +128,12 @@ export async function handleShareAdminRoutes(
   // POST /shares/danmaku —— 主框发弹幕：广播到全部有效分享（targetShareId
   // 指定 = 只推该会话），sender 缺省「主人」
   if (pathname === '/shares/danmaku' && req.method === 'POST') {
+    const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    danmakuLimitGc();
+    if (!danmakuSendAllowed(ip)) {
+      sendJson(res, 429, { error: 'Too many danmaku' });
+      return true;
+    }
     let body: { text?: unknown; sender?: unknown; targetShareId?: unknown };
     try {
       body = (await readJson(req)) as { text?: unknown; sender?: unknown; targetShareId?: unknown };
@@ -123,6 +164,7 @@ export async function handleShareAdminRoutes(
   if (revokeMatch && req.method === 'DELETE') {
     // 用户裁决：吊销 = 直接移除，不留 revoked 行
     const ok = shares.remove(decodeURIComponent(revokeMatch[1]!));
+    if (ok) deps.invalidate?.('share.stats');
     sendJson(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'Share not found' });
     return true;
   }
@@ -140,9 +182,9 @@ export async function handleShareGuestRoutes(
   deps: WeaveServerDeps,
   pathname: string,
 ): Promise<boolean> {
-  // 只认 /share/<id>/<action>；裸 /share/<id>（访客深链）放回主链——SPA 外壳兜底，
-  // 前端路由接管后向 meta 探状态。
-  if (!/^\/share\/[0-9a-f-]{36}\/[a-z]+$/.test(pathname)) return false;
+  // 只认 /share/<id>/<action>（events 除外——那条是 server.ts 的 SSE 分支）；
+  // 裸 /share/<id>（访客深链）放回主链——SPA 外壳兜底，前端路由接管后向 meta 探状态。
+  if (!/^\/share\/[0-9a-f-]{36}\/(?!events$)[a-z]+$/.test(pathname)) return false;
   const shareId = pathname.split('/')[2] ?? '';
   const shares = deps.sessionShares;
   if (!shares || !deps.auth) {
@@ -220,8 +262,33 @@ export async function handleShareGuestRoutes(
     const session = deps.hookSessions?.getBySessionId(share.sessionId) ?? null;
     const afterRaw = new URL(req.url ?? '/', 'http://localhost').searchParams.get('after');
     const after = afterRaw != null && Number.isFinite(Number(afterRaw)) ? Number(afterRaw) : undefined;
-    const events = deps.hookEvents?.listBySession(share.sessionId, after != null ? 500 : 300, undefined, undefined) ?? [];
-    const filtered = after != null ? events.filter((e) => e.id > after) : events;
+    // before = 向上翻页游标（拿更早的历史，每页 50）；缺省 = 首拍/增量拍
+    const beforeRaw = new URL(req.url ?? '/', 'http://localhost').searchParams.get('before');
+    const before = beforeRaw != null && Number.isFinite(Number(beforeRaw)) ? Number(beforeRaw) : undefined;
+    // 首拍只给近 10 条（用户滚动向上翻页到分享下限为止）；增量拍给 500 上限
+    const limit = before != null ? 50 : after != null ? 500 : 10;
+    const events =
+      deps.hookEvents?.listBySession(share.sessionId, limit, before, undefined) ?? [];
+    // 可见历史下限（创建分享时选的起始消息时间）：以分享时刻 + 快选/自定义日期
+    // 为准——裁掉下限之前的历史；增量拍事件时刻必然 ≥ 已见过的下限，不再裁
+    const fromAt = share.fromAt;
+    const filtered = (
+      after != null || before != null
+        ? events
+        : fromAt
+          ? events.filter((e) => e.createdAt >= fromAt)
+          : events
+    );
+    // hasMore：首拍 = 窗内还有更早的可翻历史；翻页批 = 最老一条仍在下限之上
+    // （或无下限）→ 还能继续向上翻
+    const hasMore =
+      before != null
+        ? filtered.length > 0 && (fromAt == null || (filtered[0]?.createdAt ?? '') >= fromAt)
+        : after == null
+          ? (deps.hookEvents
+              ?.listBySession(share.sessionId, 1, filtered[0]?.id, undefined)
+              .some((e) => fromAt == null || e.createdAt >= fromAt) ?? false)
+          : false;
     // 过程输出（旁白）：转录里认的模型中间输出，与对话同源（narration 面）。
     // 裁到 **tail 全窗口**（与 after 无关——按增量拍的 filtered 算 minAt 会把
     // 旁白窄成最新一两段，前端整体替换后旁白列表每拍横跳、气泡闪动）。
@@ -236,7 +303,10 @@ export async function handleShareGuestRoutes(
           sessionId: share.sessionId,
           transcriptPath: deps.sessionProbe?.transcriptPathOf(share.sessionId) ?? null,
         });
-        const minAt = deps.hookEvents?.listBySession(share.sessionId, 300)[0]?.createdAt;
+        const minAt = [fromAt, deps.hookEvents?.listBySession(share.sessionId, 300)[0]?.createdAt]
+          .filter((v): v is string => v != null)
+          .sort()
+          .pop();
         narration = segs && minAt ? segs.filter((s) => s.at != null && s.at >= minAt) : (segs ?? null);
       }
     }
@@ -257,6 +327,7 @@ export async function handleShareGuestRoutes(
           }
         : null,
       events: filtered,
+      hasMore,
       narration,
       total: deps.hookEvents?.listBySession(share.sessionId, 1).length ?? 0,
     });
@@ -276,8 +347,15 @@ export async function handleShareGuestRoutes(
     return true;
   }
 
-  // POST /share/:id/danmaku —— 访客发弹幕（进内存广播账；正文 200 字、名字 24 字）
+  // POST /share/:id/danmaku —— 访客发弹幕（进内存广播账；正文 200 字、名字 24 字）。
+  // 压测闸：按 IP 固定窗口限流，熔断期 429 快速失败（不做任何解析）。
   if (pathname === `/share/${shareId}/danmaku` && req.method === 'POST') {
+    const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    danmakuLimitGc();
+    if (!danmakuSendAllowed(ip)) {
+      sendJson(res, 429, { error: 'Too many danmaku' });
+      return true;
+    }
     if (shareAccessOf(deps.auth.sessionSecret(), req.headers)?.shareId !== shareId) {
       sendJson(res, 401, { error: 'Share session expired' });
       return true;

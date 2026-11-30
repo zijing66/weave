@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, MessageSquare, MonitorCog, Moon, SquareTerminal, Sun } from 'lucide-react';
+import { ChevronUp, Eraser, Eye, MessageSquare, MonitorCog, Moon, SquareTerminal, Sun } from 'lucide-react';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { TerminalView } from '@/components/TerminalView';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -50,8 +50,116 @@ interface ShareSessionPayload {
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
 }
 
-const POLL_MS = 5_000;
-const HEARTBEAT_MS = 60_000;
+/** 慢速刷新间隔：会话行/旁白是转录派生面（SSE hook 帧覆盖不了），顺带兜底
+ *  cookie 滑动续期；新事件本体由 SSE 即推即收。 */
+const REFRESH_MS = 60_000;
+
+// ---- 访客对话缓存（IndexedDB 分块，机制对齐主对话 conv-model 的缓存）----
+// 重开访客页先拿缓存即时出画，服务端那一拍按 eventId 对账续接——省掉每次
+// 进页都白等首轮拉取。**不自动清**：用户右上角点「清理消息历史」才整块删。
+// 访客形状简单（只有事件行），单独一份小实现，不引主对话的 ConvEntry 模型。
+
+const SHARE_CONV_CHUNK_MAX = 120;
+const SHARE_CONV_DB = 'weave-share-conv-cache';
+const SHARE_CONV_STORE = 'chunks';
+
+interface ShareConvChunk {
+  events: HookEventRow[];
+}
+
+let shareDbPromise: Promise<IDBDatabase | null> | null = null;
+function shareConvDb(): Promise<IDBDatabase | null> {
+  shareDbPromise ??= new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
+      const req = indexedDB.open(SHARE_CONV_DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(SHARE_CONV_STORE)) req.result.createObjectStore(SHARE_CONV_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return shareDbPromise;
+}
+
+function readShareConvCache(): Promise<HookEventRow[] | null> {
+  return shareConvDb().then((db) => {
+    if (!db) return null;
+    return new Promise<HookEventRow[] | null>((resolve) => {
+      try {
+        const tx = db.transaction(SHARE_CONV_STORE, 'readonly');
+        const req = tx.objectStore(SHARE_CONV_STORE).getAll() as IDBRequest<ShareConvChunk[]>;
+        req.onsuccess = () => {
+          const out: HookEventRow[] = [];
+          const seen = new Set<number>();
+          for (const chunk of req.result ?? []) {
+            for (const e of chunk.events ?? []) {
+              if (seen.has(e.id)) continue;
+              seen.add(e.id);
+              out.push(e);
+            }
+          }
+          resolve(out.length > 0 ? out : null);
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
+function writeShareConvCache(shareId: string, events: readonly HookEventRow[]): void {
+  void shareConvDb().then((db) => {
+    if (!db || events.length === 0) return;
+    try {
+      const tx = db.transaction(SHARE_CONV_STORE, 'readwrite');
+      const store = tx.objectStore(SHARE_CONV_STORE);
+      // 切块：以事件 id 为段界（块键 = 段尾 id）；不自动清——手动清理才删
+      let cur: HookEventRow[] = [];
+      let curTail = 0;
+      const flush = (): void => {
+        if (cur.length === 0) return;
+        store.put({ events: cur }, `${shareId}|${curTail}`);
+        cur = [];
+      };
+      for (const e of events) {
+        cur.push(e);
+        if (e.id > 0) {
+          curTail = e.id;
+          if (cur.length >= SHARE_CONV_CHUNK_MAX) flush();
+        }
+      }
+      flush();
+      tx.commit();
+    } catch {
+      // 缓存是加速，不是功能
+    }
+  });
+}
+
+/** 手动清理（访客页右上角）：该分享的全部缓存块整删。 */
+function clearShareConvCache(shareId: string): void {
+  void shareConvDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(SHARE_CONV_STORE, 'readwrite');
+      const store = tx.objectStore(SHARE_CONV_STORE);
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => {
+        for (const k of keys.result ?? []) {
+          if (String(k).startsWith(`${shareId}|`)) store.delete(k);
+        }
+      };
+      tx.commit();
+    } catch {
+      // 缓存是加速，不是功能
+    }
+  });
+}
 
 /** 访客面 fetch：不带 /api 前缀的 markUnauthorized 语义（401 = 访客凭据过期，
  *  回密码门而不是主应用登录页）。 */
@@ -101,6 +209,17 @@ export function ShareView({ shareId }: { shareId: string }) {
 
   useEffect(loadMeta, [loadMeta]);
 
+  // 主题与界面缩放的首拍兜底：index.html 的内联脚本同源规则只对 dashboard 生效
+  // 场景写死过（theme 内联有、fontScale 内联也在），但访客页直链进来若存储有值
+  // 而 React 侧没触发 apply（theme 内联已落 data-theme，zoom 内联也已落）——真正
+  // 缺的是 theme.ts/font-scale.ts 模块从未被 import 时的 apply 副作用。ShareView
+  // 引了 theme 模块（applyTheme 首拍只在 setThemePreference 时跑），auto 跟系统
+  // 的监听在模块 import 时即挂上，这里只需保证 zoom 落上（font-scale 模块 import
+  // 有副作用，直接引它即可）。
+  useEffect(() => {
+    void import('@/lib/font-scale');
+  }, []);
+
   // 窗口标题带会话名（访客多开几个分享 tab 时分得清）；卸载恢复默认。
   useEffect(() => {
     const prev = document.title;
@@ -136,15 +255,54 @@ export function ShareView({ shareId }: { shareId: string }) {
     setLoggingIn(false);
   }, [shareId, password]);
 
-  // 数据面：增量轮询（拉取即续期观看 + cookie 滑动续期）；401 回密码门。
+  // 数据面：**访客单开 SSE**（/share/:id/events，服务端按该分享会话过滤 hook
+  // 帧，凭据 = share cookie）推新事件，断线浏览器自带重连 + since 补发；再挂
+  // 一条 60s 慢速刷新拉会话行/旁白（转录派生面 hook 帧覆盖不了，顺带兜底判活
+  // 与 cookie 滑动续期——观众账由服务端 SSE 连接自己摸）。401 回密码门。
+  // 缓存：进页先读 IndexedDB 即时出画，SSE/刷新按 id 去重并入；落盘 2s 节流。
+  // 翻页：首拍只有近 10 条，滚动到顶向上取更早（?before=<最老 id>），到分享
+  // 下限为止（hasMore=false 停）。
+  const cacheTimer = useRef<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const absorbEvents = useCallback(
+    (events: readonly HookEventRow[], opts: { replace?: boolean } = {}): void => {
+      if (events.length === 0 && !opts.replace) return;
+      setPayload((prev) => {
+        if (prev === null || opts.replace) {
+          return { ...(prev ?? { session: null, narration: null }), events: [...events] };
+        }
+        const seen = new Set(prev.events.map((e) => e.id));
+        const fresh = events.filter((e) => !seen.has(e.id));
+        if (fresh.length === 0) return prev;
+        return { ...prev, events: [...prev.events, ...fresh] };
+      });
+      const fresh = events.filter((e) => e.id > lastId.current);
+      for (const e of fresh) lastId.current = Math.max(lastId.current, e.id);
+      if (fresh.length > 0 && cacheTimer.current === null) {
+        cacheTimer.current = window.setTimeout(() => {
+          cacheTimer.current = null;
+          setPayload((cur) => {
+            if (cur && cur.events.length > 0) writeShareConvCache(shareId, cur.events);
+            return cur;
+          });
+        }, 2_000);
+      }
+    },
+    [shareId],
+  );
   useEffect(() => {
     if (meta === null || !meta.authenticated) return;
+    let alive = true;
     let stopped = false;
-    const pull = async (): Promise<void> => {
+    // 首拍拉取：近 10 条 + 会话行 + 旁白（SSE 只推 hook 事件，覆盖不了这些）
+    const refresh = async (): Promise<void> => {
       try {
         const after = lastId.current > 0 ? `?after=${lastId.current}` : '';
-        const data = await guestFetch<ShareSessionPayload>(`/api/share/${shareId}/session${after}`);
+        const data = await guestFetch<ShareSessionPayload & { hasMore?: boolean }>(`/api/share/${shareId}/session${after}`);
         if (stopped) return;
+        // 首拍（无 after）带翻页判据：10 条之外还有历史 → 可向上翻
+        if (after === '') setHasMore(data.hasMore === true);
         setPayload((prev) => {
           // narration 内容没变就不换引用（旁白每拍重算会触发全链重渲染 → 气泡闪动）
           const nextNarration =
@@ -153,15 +311,24 @@ export function ShareView({ shareId }: { shareId: string }) {
             data.narration.length === prev.narration.length
               ? prev.narration
               : data.narration;
-          return after === ''
+          return prev === null || prev.events.length === 0
             ? { ...data, narration: nextNarration }
             : {
-                session: data.session ?? prev?.session ?? null,
-                events: [...(prev?.events ?? []), ...data.events],
+                session: data.session ?? prev.session,
+                events: [...prev.events, ...data.events.filter((e) => !prev.events.some((p) => p.id === e.id))],
                 narration: nextNarration,
               };
         });
         for (const e of data.events) lastId.current = Math.max(lastId.current, e.id);
+        if (data.events.length > 0 && cacheTimer.current === null) {
+          cacheTimer.current = window.setTimeout(() => {
+            cacheTimer.current = null;
+            setPayload((cur) => {
+              if (cur && cur.events.length > 0) writeShareConvCache(shareId, cur.events);
+              return cur;
+            });
+          }, 2_000);
+        }
       } catch (e) {
         if (e instanceof GuestError && e.status === 401) {
           setMeta((m) => (m ? { ...m, authenticated: false } : m));
@@ -170,23 +337,83 @@ export function ShareView({ shareId }: { shareId: string }) {
         }
       }
     };
-    void pull();
-    const timer = setInterval(() => void pull(), POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
+    void refresh();
+    const refreshTimer = setInterval(() => void refresh(), REFRESH_MS);
+    // 访客 SSE：hook 事件帧（带 eventId）即推即收；401 顶掉 → 回密码门
+    let source: EventSource | null = null;
+    let since: string | null = null;
+    const connect = (): void => {
+      source = new EventSource(`/api/share/${shareId}/events${since ? `?since=${encodeURIComponent(since)}` : ''}`);
+      source.onmessage = (ev) => {
+        if (ev.lastEventId) since = ev.lastEventId;
+        try {
+          const frame = JSON.parse(ev.data) as { type?: string; kind?: string; eventId?: number };
+          if (frame.type !== 'hook' || typeof frame.eventId !== 'number') return;
+          // 只补事件行本体（narration/session 由慢速刷新管）
+          void guestFetch<{ events: HookEventRow[] }>(`/api/share/${shareId}/session?after=${frame.eventId - 1}`)
+            .then((d) => {
+              if (!stopped && d.events.length > 0) absorbEvents(d.events);
+            })
+            .catch(() => {});
+        } catch {
+          // 坏帧丢掉
+        }
+      };
+      source.onerror = () => {
+        // EventSource 自带重连；401（凭据过期）时复核一次拉取，翻回密码门
+        void refresh();
+      };
     };
+    connect();
+    // 进页先读缓存即时出画（服务端那拍已在路上对账）
+    void readShareConvCache().then((cached) => {
+      if (!alive || !cached) return;
+      setPayload((prev) => {
+        if (prev && prev.events.length > 0) {
+          const seen = new Set(prev.events.map((e) => e.id));
+          return { ...prev, events: [...cached.filter((e) => !seen.has(e.id)), ...prev.events] };
+        }
+        return { session: null, narration: null, events: cached };
+      });
+    });
+    return () => {
+      alive = false;
+      stopped = true;
+      clearInterval(refreshTimer);
+      if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
+      source?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta?.authenticated, shareId]);
 
-  // 心跳：对话与终端都不动弹时也续期（数据轮询只在对话 tab 有效负载变化时也照跑，
-  // 但切走终端 tab 依旧轮询着——本定时器是兜底，正常情况下与轮询重叠无害）。
-  useEffect(() => {
-    if (meta === null || !meta.authenticated) return;
-    const timer = setInterval(() => {
-      void guestFetch(`/api/share/${shareId}/heartbeat`, { method: 'POST' }).catch(() => {});
-    }, HEARTBEAT_MS);
-    return () => clearInterval(timer);
-  }, [meta?.authenticated, meta, shareId]);
+  // 向上翻页：拿最老一条之前的 50 条；滚回原位置由调用方持有锚点
+  const loadEarlier = useCallback(async (): Promise<void> => {
+    const oldest = payload?.events[0]?.id;
+    if (oldest == null || loadingEarlier || !hasMore) return;
+    setLoadingEarlier(true);
+    try {
+      const data = await guestFetch<ShareSessionPayload & { hasMore?: boolean }>(
+        `/api/share/${shareId}/session?before=${oldest}`,
+      );
+      setPayload((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.events.map((e) => e.id));
+        return { ...prev, events: [...data.events.filter((e) => !seen.has(e.id)), ...prev.events] };
+      });
+      setHasMore(data.hasMore === true);
+      // 翻页批次也进缓存
+      if (data.events.length > 0) writeShareConvCache(shareId, data.events);
+    } catch {
+      // 翻页失败静默，下一拍轮询照常
+    }
+    setLoadingEarlier(false);
+  }, [payload, shareId, loadingEarlier, hasMore]);
+
+  // 清理消息历史（右上角手动）：缓存整删 + 当前 payload 只留最近 10 条
+  const clearHistory = useCallback((): void => {
+    clearShareConvCache(shareId);
+    setPayload((prev) => (prev ? { ...prev, events: prev.events.slice(-10) } : prev));
+  }, [shareId]);
 
   if (notFound) {
     return (
@@ -248,8 +475,10 @@ export function ShareView({ shareId }: { shareId: string }) {
   }
 
   const session = payload?.session ?? null;
+  // h-full 不用 h-dvh：根 zoom 下视口单位被二次放大（125% 时整页溢出 25%，
+  // 终端屏下被截）——html/body/#root 已钉 100%（index.css），百分比链不溢出。
   return (
-    <div className="flex h-dvh flex-col bg-neutral-950 text-neutral-200">
+    <div className="flex h-full flex-col bg-neutral-950 text-neutral-200">
       <header className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-2">
         <Eye className="h-4 w-4 shrink-0 text-sky-400" />
         <span className="min-w-0 truncate text-sm font-medium">{meta.title}</span>
@@ -267,7 +496,7 @@ export function ShareView({ shareId }: { shareId: string }) {
           </button>
         </Tooltip>
       </header>
-      <div className="flex shrink-0 gap-1 border-b border-edge/[0.08] px-3 py-1.5">
+      <div className="flex shrink-0 items-center gap-1 border-b border-edge/[0.08] px-3 py-1.5">
         <TabButton active={tab === 'chat'} onClick={() => setTab('chat')} icon={<MessageSquare className="h-3 w-3" />}>
           {t('share.tabChat')}
         </TabButton>
@@ -279,8 +508,25 @@ export function ShareView({ shareId }: { shareId: string }) {
         >
           {t('share.tabTerminal')}
         </TabButton>
+        {/* 手动清理消息历史（IndexedDB 缓存不自动清——用户裁决）：只清本分享 */}
+        <button
+          type="button"
+          onClick={clearHistory}
+          className="ml-auto rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-200"
+          aria-label={t('share.clearHistory')}
+          title={t('share.clearHistory')}
+        >
+          <Eraser className="h-3.5 w-3.5" />
+        </button>
       </div>
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      <main
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(e) => {
+          // 滚到顶且还有更早历史 → 向上翻页（翻到分享指定的消息范围为止）
+          const el = e.currentTarget;
+          if (tab === 'chat' && el.scrollTop < 24 && hasMore && !loadingEarlier) void loadEarlier();
+        }}
+      >
         {tab === 'chat' ? (
           <ConversationView
             events={payload?.events ?? []}
@@ -306,7 +552,15 @@ const danmakuKey = (shareId: string): string => `weave:share-danmaku:${shareId}`
 function readHistory(shareId: string): ShareDanmakuRow[] {
   try {
     const raw = sessionStorage.getItem(danmakuKey(shareId));
-    return raw ? (JSON.parse(raw) as ShareDanmakuRow[]) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    // 形状闸：旧版（落库时代）存的行是 {id, createdAt}，没有 seq/at——读进来
+    // 会把游标污染成 NaN（after=NaN → 服务端全量重发 → 死循环）。不合法即弃。
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (d): d is ShareDanmakuRow =>
+        d != null && typeof d === 'object' && Number.isFinite((d as ShareDanmakuRow).seq) && typeof (d as ShareDanmakuRow).at === 'string',
+    );
   } catch {
     return [];
   }
@@ -323,7 +577,8 @@ function writeHistory(shareId: string, rows: ShareDanmakuRow[]): void {
 
 function readCursor(shareId: string): number {
   try {
-    return Number(sessionStorage.getItem(`${danmakuKey(shareId)}:cursor`) ?? 0) || 0;
+    const n = Number(sessionStorage.getItem(`${danmakuKey(shareId)}:cursor`) ?? 0);
+    return Number.isFinite(n) && n > 0 ? n : 0;
   } catch {
     return 0;
   }
@@ -351,12 +606,38 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   const [history, setHistory] = useState<ShareDanmakuRow[]>(() => readHistory(shareId));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  // 抽屉高度（px，拖顶边调）：默认 160、最小 120、最大半个视口
+  const [drawerH, setDrawerH] = useState(160);
   const lastSeq = useRef(readCursor(shareId));
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  // 抽屉开着时新弹幕进来 → 钉底（最新在下方可见）
+  useEffect(() => {
+    if (drawerOpen) drawerRef.current?.scrollTo({ top: drawerRef.current.scrollHeight });
+  }, [drawerOpen, history.length]);
+
+  // 拖顶边改抽屉高度：向下拖 = 变高，收尾一次性算好（拖动中只改 state）
+  const startResize = useCallback((e: React.PointerEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = drawerRef.current?.clientHeight ?? 160;
+    const maxH = Math.floor(window.innerHeight / 2);
+    const onMove = (ev: PointerEvent): void => {
+      setDrawerH(Math.max(120, Math.min(maxH, startH + (startY - ev.clientY))));
+    };
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
 
   const absorb = useCallback(
     (rows: ShareDanmakuRow[]): void => {
       if (rows.length === 0) return;
-      lastSeq.current = Math.max(lastSeq.current, ...rows.map((d) => d.seq));
+      const seqs = rows.map((d) => d.seq).filter((n) => Number.isFinite(n));
+      if (seqs.length === 0) return;
+      lastSeq.current = Math.max(lastSeq.current, ...seqs);
       setFlying((prev) => [...prev, ...rows].slice(-20));
       setHistory((prev) => {
         const next = [...prev, ...rows].slice(-100);
@@ -423,33 +704,56 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   };
 
   return (
-    <div className="relative shrink-0 border-t border-edge/[0.08] bg-neutral-950/95 px-3 py-1.5">
-      {/* 横飞层：新弹幕从右侧进场、匀速左移飞出（子弹幕流）。飞行 12s 后由
-          key 帧动画自然结束，容器定期裁旧防堆积。 */}
+    <div className="relative shrink-0 border-t border-edge/[0.08] bg-neutral-950/95 px-3 pb-1.5 pt-1">
+      {/* 横飞层：新弹幕从右侧进场、匀速左移飞出（子弹幕流）。轨道 = seq 哈希
+          （数组增减不引起别的条跳道）；动画一结束（完整飞出视口）即摘。 */}
       <div className="pointer-events-none absolute inset-x-0 bottom-full h-24 overflow-hidden" aria-hidden>
-        {flying.slice(-6).map((d, i) => (
+        {flying.slice(-6).map((d) => (
           <div
             key={d.seq}
             className="share-danmaku-fly absolute whitespace-nowrap rounded-full bg-neutral-900/80 px-2.5 py-1 text-xs text-neutral-200 shadow-mac"
-            style={{ top: `${(i % 4) * 22}px`, animationDuration: '12s', animationDelay: `${(d.seq % 5) * 0.3}s` }}
+            style={{ top: `${(d.seq % 4) * 22}px`, animationDuration: '12s' }}
+            onAnimationEnd={() => setFlying((prev) => prev.filter((x) => x.seq !== d.seq))}
           >
             <span className="mr-1.5 rounded bg-sky-500/25 px-1 py-px text-10 font-medium text-sky-300">{d.sender}</span>
             {d.text}
           </div>
         ))}
       </div>
-      {/* 历史抽屉：上滑面板（本窗口收过的弹幕，sessionStorage 持久，新→旧） */}
+      {/* 历史收纳条：回到文档流（贴输入框上沿、不盖对话文字），高度只比图标
+          上下各多 1px；整条可点，矮梯形拉手，点击展开历史抽屉（本窗口收过的
+          弹幕，sessionStorage 持久；升序钉底 = 最新） */}
+      <button
+        type="button"
+        onClick={() => setDrawerOpen((v) => !v)}
+        className="relative z-10 mx-auto -mb-px flex w-full items-center justify-center py-px text-neutral-500 transition-colors hover:bg-neutral-900/80 hover:text-neutral-200"
+        style={{ clipPath: 'polygon(0 100%, 6px 0, calc(100% - 6px) 0, 100% 100%)' }}
+        title={`${t('share.danmakuHistory')}${history.length > 0 ? ` (${history.length})` : ''}`}
+        aria-label={t('share.danmakuWall')}
+      >
+        <ChevronUp className={`h-3 w-3 transition-transform duration-200 ${drawerOpen ? 'rotate-180' : ''}`} />
+      </button>
       {drawerOpen && (
-        <div className="absolute inset-x-0 bottom-full max-h-64 overflow-y-auto rounded-t-xl border border-b-0 border-edge/[0.08] bg-neutral-950/95 shadow-mac">
-          <div className="flex items-center justify-between px-3 py-1.5 text-10 text-neutral-500">
+        <div
+          className="absolute inset-x-0 bottom-full flex min-h-[120px] flex-col overflow-hidden rounded-t-xl border border-b-0 border-edge/[0.08] bg-neutral-950/95 shadow-mac"
+          style={{ height: drawerH }}
+          ref={drawerRef}
+        >
+          {/* 顶边拖拽把手：贴住抽屉上沿，光标 ns-resize */}
+          <div
+            onPointerDown={startResize}
+            className="h-1.5 shrink-0 cursor-ns-resize"
+            aria-hidden
+          />
+          <div className="flex shrink-0 items-center justify-between px-3 py-1.5 text-10 text-neutral-500">
             <span>{t('share.danmakuWall')}</span>
             <button type="button" onClick={() => setDrawerOpen(false)} className="text-neutral-500 hover:text-neutral-200">
               ×
             </button>
           </div>
-          <div className="space-y-1 px-3 pb-2">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-2">
             {history.length === 0 && <p className="py-2 text-xs text-neutral-600">—</p>}
-            {[...history].reverse().map((d) => (
+            {history.map((d) => (
               <p key={d.seq} className="flex min-w-0 items-baseline gap-1.5 text-xs">
                 <span className="shrink-0 text-10 text-neutral-600">{formatStamp(d.at)}</span>
                 <span className="shrink-0 rounded bg-sky-500/15 px-1 py-px text-10 font-medium text-sky-300">{d.sender}</span>
@@ -488,14 +792,6 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
           placeholder={t('share.danmakuPlaceholder')}
           className="min-w-0 flex-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 placeholder:text-neutral-600 outline-none focus:border-neutral-600"
         />
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="shrink-0 rounded border border-edge/[0.08] px-2 py-1 text-xs text-neutral-400 transition-colors hover:text-neutral-200"
-          aria-label={t('share.danmakuWall')}
-        >
-          {t('share.danmakuHistory')}
-        </button>
         <button
           type="button"
           disabled={sending || !text.trim()}
@@ -595,10 +891,21 @@ function ConversationView({
         if (m.role === 'user') {
           return (
             <div key={m.key} className="flex items-end justify-end gap-1">
-              <div className="min-w-0 max-w-[85%] rounded-lg border border-blue-500/40 bg-blue-900 px-2 py-1.5">
+              {/* 三分色对齐（b00b110c）：蓝=用户手敲，紫=其他会话发来（weave 投递或宿主 SendMessage） */}
+              <div
+                className={`min-w-0 max-w-[85%] rounded-lg border px-2 py-1.5 ${
+                  m.fromWeave === true || m.fromName != null
+                    ? 'border-violet-500/40 bg-violet-950'
+                    : 'border-blue-500/40 bg-blue-900'
+                }`}
+              >
                 <div className="mb-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   {m.fromWeave && (
                     <span className="shrink-0 rounded bg-blue-500/15 px-1 py-px text-10 font-medium text-blue-300">weave</span>
+                  )}
+                  {/* 其他会话发来的（宿主 SendMessage）：挂发送方会话名，与主对话同款 */}
+                  {m.fromName != null && m.fromWeave !== true && (
+                    <span className="shrink-0 rounded border border-edge/[0.12] px-1 py-px text-10 text-neutral-400">{m.fromName}</span>
                   )}
                   <span className="ml-auto shrink-0 text-10 text-neutral-400">{formatStamp(m.at)}</span>
                 </div>
@@ -653,7 +960,7 @@ function ConversationView({
 function GuestShell({ children, card }: { children: React.ReactNode; card?: boolean }) {
   const t = useT();
   return (
-    <div className="flex h-dvh items-center justify-center bg-neutral-950 p-4 text-neutral-200">
+    <div className="flex h-full items-center justify-center bg-neutral-950 p-4 text-neutral-200">
       {card ? (
         <div className="w-full max-w-xs rounded-2xl border border-neutral-800 bg-neutral-900/60 p-6">
           <div className="mb-4 flex items-center gap-2 text-neutral-300">
