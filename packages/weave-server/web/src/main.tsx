@@ -24,6 +24,9 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   });
 }
 
+// 对话 IndexedDB 缓存的全量清理挂在 session-status-store 的全量落账拍（那里才有
+// 会话账，能判「不活跃超 24h」）；main.tsx 无会话账，不在此触发。
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
