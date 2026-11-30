@@ -8,6 +8,12 @@ import type { TerminalGateway } from './terminal/session-gateway.js';
 export const STDIN_CHUNK_BYTES = 512;
 /** 块间让拍：pty 消化输入（ConPTY 环形缓冲翻转窗口）。 */
 export const STDIN_CHUNK_GAP_MS = 25;
+/** CR 前回显自验的正文尾片段长度（剥空白比对；太长易被折叠摘要吃掉）。 */
+export const ECHO_PROBE_TAIL_CHARS = 40;
+/** 回显自验窗口（实测回显 ~750ms；窗给足宿主慢拍，超窗按旧口径盲发）。 */
+export const ECHO_PROBE_WINDOW_MS = 4_000;
+/** 回显轮询间隔。 */
+export const ECHO_PROBE_POLL_MS = 150;
 
 /** 按 UTF-8 字节切（不劈代理对/多字节序列；与 wezterm 后端 chunkByUtf8Bytes 同语义）。 */
 export function chunkByUtf8Bytes(text: string, maxBytes: number): string[] {
@@ -83,8 +89,14 @@ export class HeadlessTerminal implements PromptTerminal {
    * （ConPTY）会截头——bswmanager 1083 字符的正文只剩尾部 251 字节 ×2（两截断点
    * 都在词中：`Resu|lt;`），ConPTY 输入缓冲翻丢前段。与外部 wezterm 后端的
    * 16KB 分块同款：按 UTF-8 字节切块、每块间让一拍（pty 消化输入），paste 标记
-   * 各自成枪——宿主看到的仍是一次粘贴。 */
+   * 各自成枪——宿主看到的仍是一次粘贴。
+   *
+   * **CR 前回显自验**（2026-11-29 根治，取代盲等 25ms）：宿主消化 paste 会把正文
+   * 回显进输出流（实测 ~750ms）——轮询 ring 找正文尾片段（剥空白比对，折行/装饰
+   * 无差），找到 = 宿主已把 paste 收进输入框，此刻发 CR 才不会被吞；超窗（回显
+   * 形态未知/通道关了）按旧口径盲发一次，交给未回执闸兜底。 */
   async sendText(paneId: string, text: string): Promise<void> {
+    const tail = text.replace(/\s+/g, '').slice(-ECHO_PROBE_TAIL_CHARS);
     if (text) {
       await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_START);
       for (const chunk of chunkByUtf8Bytes(text, STDIN_CHUNK_BYTES)) {
@@ -92,11 +104,22 @@ export class HeadlessTerminal implements PromptTerminal {
         await sleep(STDIN_CHUNK_GAP_MS);
       }
       await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_END);
-      // END 与 CR 之间必须让一拍：ConPTY 还在消化 paste 结束序列时 CR 已到，
-      // 会被宿主当粘贴态的换行卷进正文尾（2026-11-26 实测「消息尾部多一个换行」）。
-      await sleep(STDIN_CHUNK_GAP_MS);
+      await this.awaitPasteEcho(paneId, tail);
     }
     await this.supervisor.sendStdin(paneId, '\r');
+  }
+
+  /** 轮询输出流等宿主回显 paste 正文尾（剥空白包含比对）；找到即返回。
+   *  不阻塞主流程：超窗只意味着「看不到证据」，CR 照发（与旧行为等价）。 */
+  private async awaitPasteEcho(paneId: string, tail: string): Promise<void> {
+    if (!tail) return;
+    const deadline = Date.now() + ECHO_PROBE_WINDOW_MS;
+    await sleep(STDIN_CHUNK_GAP_MS);
+    while (Date.now() < deadline) {
+      const raw = this.gateway?.tailText(paneId);
+      if (raw && raw.replace(/\s+/g, '').includes(tail)) return;
+      await sleep(ECHO_PROBE_POLL_MS);
+    }
   }
 
   /** 裸键序（中断 ESC / 作答键原子）——不经粘贴语义，原样进 stdin。 */

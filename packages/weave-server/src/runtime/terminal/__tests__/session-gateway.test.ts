@@ -145,12 +145,29 @@ describe('TerminalGateway 实例终态（恢复向导的判据面）', () => {
     const sup = { sendStdin: async (_id: string, data: string) => { written.push(data); } };
     const term = new HeadlessTerminal(sup as never, { get: () => null } as never);
     await term.sendText('wvi-test', '看这张图\nD:\\x\\image-1.png');
-    // 小文本一枪进（分块只在超 512 字节时展开）；paste 标记独立成枪
+    // 小文本一枪进（分块只在超 512 字节时展开）；paste 标记独立成枪。
+    // 无 gateway（回显自验不可用）→ 超窗后按旧口径盲发 CR。
     expect(written).toEqual(['\x1b[200~', '看这张图\nD:\\x\\image-1.png', '\x1b[201~', '\r']);
     // 空正文仍只补提交键
     written.length = 0;
     await term.sendText('wvi-test', '');
     expect(written).toEqual(['\r']);
+  });
+
+  it('sendText 回显自验：宿主回显正文尾后才发 CR（根治 CR 被吞，2026-11-29 实测）', async () => {
+    const written: string[] = [];
+    const sup = { sendStdin: async (_id: string, data: string) => { written.push(data); } };
+    const { sup: fakeSup, emit } = fakeSupervisor([]);
+    const gateway = new TerminalGateway(fakeSup as never);
+    gateway.start();
+    // 回显延迟落一拍：CR 必须等它
+    setTimeout(() => emit({ type: 'terminal.output', instanceId: 'wvi-test', sequence: 1, data: '❯ 正文结尾片段\r\n' }), 120);
+    const term = new HeadlessTerminal(sup as never, { get: () => null } as never, gateway);
+    const body = '开头……正文结尾片段';
+    const t0 = Date.now();
+    await term.sendText('wvi-test', body);
+    expect(written.indexOf('\r')).toBeGreaterThan(written.indexOf('\x1b[201~'));
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(100); // 等到了回显，不是盲发
   });
   it('sendText 超长分块：512 字节/块（UTF-8 边界切，不劈中文），块间让拍；ConPTY 截头回归（2026-11-25 实测）', async () => {
     const written: string[] = [];

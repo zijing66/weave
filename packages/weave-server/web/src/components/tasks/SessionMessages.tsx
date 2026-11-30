@@ -1675,6 +1675,11 @@ export function SessionMessages({
                             {t('tasks.msgStalled')}
                           </span>
                         )}
+                        {pipe?.stale === true && pipe.stalled !== true && (
+                          <span className="shrink-0 text-10 text-amber-400">
+                            {t('tasks.msgStale')}
+                          </span>
+                        )}
                         {/* 蓝底上 600 太暗（深色主题几乎看不见时间）；400 两套主题都读得出来 */}
                         <span className="ml-auto shrink-0 text-10 text-neutral-400">
                           {formatStamp(m.at)}
@@ -1835,9 +1840,9 @@ export function SessionMessages({
                           行要删去队列尾巴上删，这里的删除会留一条删不掉的气泡） */}
                       {!selecting &&
                         pipe &&
-                        (pipe.status === 'failed' || pipe.status === 'pending' || pipe.stalled === true) && (
+                        (pipe.status === 'failed' || pipe.status === 'pending' || pipe.stalled === true || pipe.stale === true) && (
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {(pipe.status === 'failed' || pipe.stalled === true) && (
+                          {(pipe.status === 'failed' || pipe.stalled === true || pipe.stale === true) && (
                             <button
                               type="button"
                               disabled={fb.stateOf(`resend:${pipe.id}`) === 'loading'}
@@ -1950,6 +1955,11 @@ export function SessionMessages({
                                 {m.stalled === true && (
                                   <span className="shrink-0 text-10 text-amber-400">
                                     {t('tasks.msgStalled')}
+                                  </span>
+                                )}
+                                {m.stale === true && m.stalled !== true && (
+                                  <span className="shrink-0 text-10 text-amber-400">
+                                    {t('tasks.msgStale')}
                                   </span>
                                 )}
                                 {/* 闸会自己放掉这条（服务端时刻），倒计时是给人看清还剩多久的 */}

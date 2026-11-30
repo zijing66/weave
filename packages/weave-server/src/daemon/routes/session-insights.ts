@@ -13,8 +13,9 @@ import type { ProjectRow } from '../../repositories/projects.js';
 import { imageTypeOf, iframeTypeOf, BINARY_SNIFF_BYTES, PREVIEW_MAX_BYTES, PREVIEW_MAX_TEXT_BYTES } from './project-files.js';
 
 /**
- * 会话维度文件预览（气泡富预览的字节面）。定基与 resolve-path 同一套（相对按
- * 会话 cwd、`~` 展开家目录）；权限两档：
+ * 会话维度文件预览（气泡富预览的字节面）。定基与 resolve-path 同一套
+ * （`resolveSessionPath`：`~` 展开家目录，相对路径按存在性在多档基准里取首个命中）；
+ * 权限两档：
  * - 项目内 → 直接放行（与 /projects/:id/file 同一预览分派）。
  * - 项目外 → 证据闸：路径原文（及正反斜杠变体）必须在该会话对话正文里出现过
  *   才读字节——模型产物文本不能变成任意文件读取口，泄露面收敛到对话已暴露
@@ -145,18 +146,7 @@ async function handleSessionFilePreview(
     return;
   }
   const events = deps.hookEvents!;
-  const cwd = events
-    .listBySession(sessionId, 8)
-    .map((row) => {
-      try {
-        const p = JSON.parse(row.payload) as { cwd?: unknown };
-        return typeof p.cwd === 'string' && p.cwd.trim() ? p.cwd : null;
-      } catch {
-        return null;
-      }
-    })
-    .find((c): c is string => c != null);
-  const abs = expandHome(path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel));
+  const abs = resolveSessionPath(rel, sessionCwdOf(deps, sessionId, project), project.path);
   const inside = project.path.endsWith(path.sep)
     ? abs.startsWith(project.path)
     : abs.startsWith(project.path + path.sep) || abs === project.path;
@@ -219,6 +209,48 @@ function expandHome(p: string): string {
   if (p === '~') return os.homedir();
   if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(os.homedir(), p.slice(2));
   return p;
+}
+
+/** 会话 cwd：最近事件的 payload.cwd（模型报相对路径时它正站在那里），缺失回落项目根。 */
+function sessionCwdOf(deps: WeaveServerDeps, sessionId: string, project: ProjectRow): string {
+  for (const row of deps.hookEvents?.listBySession(sessionId, 8) ?? []) {
+    try {
+      const p = JSON.parse(row.payload) as { cwd?: unknown };
+      if (typeof p.cwd === 'string' && p.cwd.trim()) return p.cwd;
+    } catch {
+      // 坏行跳过
+    }
+  }
+  return project.path;
+}
+
+/**
+ * 相对路径定基：会话 cwd 起逐级上溯祖先，最后项目根，**取第一个 stat 存在
+ * 的**（模型写的相对路径常相对更上层的仓库根——只按 cwd 一处定基会 404，2026-11-30
+ * 实测 `temp/ota-...` 正是此类）；绝对路径与 `~` 按自身，不猜。全都不存在时回落
+ * cwd 基准，由调用方如实 404。
+ */
+function resolveSessionPath(raw: string, cwd: string, projectPath: string): string {
+  const rel = expandHome(raw.trim());
+  if (path.isAbsolute(rel)) return path.normalize(rel);
+  const bases: string[] = [];
+  for (let dir = cwd, i = 0; i < 12; i++) {
+    bases.push(dir);
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  bases.push(projectPath);
+  for (const base of new Set(bases)) {
+    const abs = path.resolve(base, rel);
+    try {
+      statSync(abs);
+      return abs;
+    } catch {
+      // 候选不存在，继续
+    }
+  }
+  return path.resolve(cwd, rel);
 }
 
 /** 计划扫描窗口（最近的提交/写盘调用条数；一次计划模式只留最近的一两份）。 */
@@ -424,9 +456,8 @@ export async function handleSessionInsightRoutes(
     });
   }
 
-  // ---- 路径解析（对话气泡里识别出的文件/目录路径，点击时验证）：相对路径按
-  //  会话 cwd 基准解析（最近一条事件的 payload.cwd——模型报相对路径时它正站在
-  //  那里；缺失回落项目根），stat 后回绝对路径与形态。路径来自前端正则识别的
+  // ---- 路径解析（对话气泡里识别出的文件/目录路径，点击时验证）：定基见
+  //  `resolveSessionPath`，stat 后回绝对路径与形态。路径来自前端正则识别的
   //  纯文本片段，server 只做存在性验证——不存在的如实 404，不猜。
   const resolvePathMatch = pathname.match(/^\/sessions\/([^/]+)\/resolve-path$/);
   if (resolvePathMatch && req.method === 'GET') {
@@ -438,19 +469,7 @@ export async function handleSessionInsightRoutes(
       sendJson(res, 400, { error: 'Missing "rel" query' });
       return true;
     }
-    const events = deps.hookEvents!;
-    const cwd = events
-      .listBySession(sessionId, 8)
-      .map((row) => {
-        try {
-          const p = JSON.parse(row.payload) as { cwd?: unknown };
-          return typeof p.cwd === 'string' && p.cwd.trim() ? p.cwd : null;
-        } catch {
-          return null;
-        }
-      })
-      .find((c): c is string => c != null);
-    const abs = expandHome(path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel));
+    const abs = resolveSessionPath(rel, sessionCwdOf(deps, sessionId, project), project.path);
     try {
       const st = statSync(abs);
       sendJson(res, 200, { path: abs, kind: st.isDirectory() ? 'dir' : 'file' });
@@ -487,19 +506,7 @@ export async function handleSessionInsightRoutes(
       sendJson(res, 400, { error: 'Missing "path"' });
       return true;
     }
-    const events = deps.hookEvents!;
-    const cwd = events
-      .listBySession(sessionId, 8)
-      .map((row) => {
-        try {
-          const p = JSON.parse(row.payload) as { cwd?: unknown };
-          return typeof p.cwd === 'string' && p.cwd.trim() ? p.cwd : null;
-        } catch {
-          return null;
-        }
-      })
-      .find((c): c is string => c != null);
-    const abs = expandHome(path.isAbsolute(rel) ? path.normalize(rel) : join(cwd ?? project.path, rel));
+    const abs = resolveSessionPath(rel, sessionCwdOf(deps, sessionId, project), project.path);
     let st: import('node:fs').Stats;
     try {
       st = statSync(abs);

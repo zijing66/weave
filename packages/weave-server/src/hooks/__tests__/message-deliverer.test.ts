@@ -2763,7 +2763,7 @@ describe('MessageDeliverer 裁决表', () => {
     expect(deliverer.getMessage(firstId)!.acked).toBe(true);
   });
 
-  it('闸到点自解：回执一直不来 → 成因行直接从队列清除（带倒计时），积压自己续排', async () => {
+  it('闸到点自解：回执一直不来 → 成因行保留标 stale（可重发），积压自己续排', async () => {
     const fake = createFakeSpawn();
     let registered = true;
     const { surface } = relaySurface(() => (registered ? { name: PEER_NAME } : null));
@@ -2801,11 +2801,13 @@ describe('MessageDeliverer 裁决表', () => {
     await vi.waitFor(() => expect(deliverer.getMessage(firstId)!.stalled).toBe(true));
     expect(Date.parse(deliverer.getMessage(firstId)!.releaseAt!)).toBeGreaterThan(Date.now());
 
-    // 到点：这一行整个消失（正文随之丢——窗口期就是给人看清与重发），闸解、积压续排
+    // 到点：行保留（不清除——2026-11-29 实测：回执迟到数分钟时删行导致气泡孤悬、
+    // 对话查无此信），标 stale 呈「疑似未送达、可重发」；闸解、积压续排
     registered = true;
-    await vi.waitFor(() => expect(deliverer.getMessage(firstId)).toBeNull());
+    await vi.waitFor(() => expect(deliverer.getMessage(firstId)!.stale).toBe(true));
+    expect(deliverer.getMessage(firstId)!.stalled).toBe(false);
     expect(busEvents).toContainEqual(
-      expect.objectContaining({ kind: 'message.dismissed', messageId: firstId }),
+      expect.objectContaining({ kind: 'message.stale', messageId: firstId }),
     );
     await vi.waitFor(() => expect(fake.calls).toHaveLength(2));
     expect(readPromptbox(hooksDir, TOKEN)).toHaveLength(0);
