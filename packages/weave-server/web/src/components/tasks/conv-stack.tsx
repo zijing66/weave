@@ -141,6 +141,7 @@ export function NarrationStack({
   segPickedKeys,
   onToggleSeg,
   onToggleGroup,
+  bubbleGestures,
 }: {
   group: NarrationGroup;
   selecting: boolean;
@@ -157,6 +158,9 @@ export function NarrationStack({
   segPickedKeys?: ReadonlySet<string>;
   onToggleSeg?: (key: string) => void;
   onToggleGroup?: () => void;
+  /** 普通气泡同款手势面（桌面右键 / 触屏双击开菜单，菜单里进多选并勾上顶卡）。
+   *  顶卡翻页换段，手势跟着顶卡 key 走。 */
+  bubbleGestures?: React.HTMLAttributes<HTMLDivElement>;
 }) {
   const t = useT();
   /** 只读面（ShareView）不传勾选面 props——勾选 UI 只在多选态出现。 */
@@ -272,6 +276,7 @@ export function NarrationStack({
               （2026-11-28 用户裁决）；点框只勾选，不触发翻页/展开。 */}
           <div
             key={seg.key}
+            {...bubbleGestures}
             className={cn(
               'relative rounded-lg border border-edge/[0.1] bg-neutral-900 px-2 py-1.5 weave-card-in',
               seg.rewound === true && 'border-dashed border-red-500/70',

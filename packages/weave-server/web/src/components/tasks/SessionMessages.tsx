@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { Combobox } from '@/components/ui/combobox';
 import { EnumSlider } from '@/components/ui/enum-slider';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
+import { hasPathLike } from '@/components/ui/path-links';
 import { useToast } from '@/components/Toast';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -132,6 +133,23 @@ const sendKeyOf = (): SendKeyMode =>
 const fmtTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}m` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
 
+/**
+ * 气泡级富预览开关：独立小组件持有 useState（列表 map 里直接调 hooks 会在
+ * 翻页增减条目时破坏 hooks 次序），右上角绝对定位一枚图标，开态把 `on` 经
+ * render-prop 传回正文（markdown 据此内嵌文件卡片）。切换只重渲染这一条
+ * 气泡，其余气泡的 memo 不破。
+ */
+function PathRichFrame({
+  richable,
+  children,
+}: {
+  /** 识别到路径的气泡才可开（false 不出图标也不许切）。 */
+  richable: boolean;
+  children: (api: { on: boolean; toggle: () => void }) => void;
+}) {
+  const [on, setOn] = useState(false);
+  return <>{children({ on: on && richable, toggle: () => richable && setOn((v) => !v) })}</>;
+}
 
 /**
  * 会话对话：双向时间线 = 用户投递的消息 + 每轮 Stop 的最终总结，外加还
@@ -1323,6 +1341,7 @@ export function SessionMessages({
                         segPickedKeys={picked}
                         onToggleSeg={togglePick}
                         onToggleGroup={() => toggleGroup(g.segs)}
+                        bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
                       />
                     </div>
                   );
@@ -1344,6 +1363,8 @@ export function SessionMessages({
                   // 渲染块引用行只在最终回复出现；无引用行时 null（走原路渲染，零开销）
                   const vizSegs = m.failed ? null : hasVisualizeRef(m.text) ? visualizeSegments(m.text) : null;
                   const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
+                  // 富预览（气泡级开关）：只在识别到路径的气泡出图标，默认关。
+                  const pathRichable = !m.failed && hasPathLike(m.text);
                   return (
                     <div
                       key={m.key}
@@ -1355,6 +1376,9 @@ export function SessionMessages({
                         selecting && 'select-none',
                       )}
                     >
+                      <PathRichFrame richable={pathRichable}>
+                      {({ on: pathRich, toggle: togglePathRich }) => (
+                      <>
                       {/* 长内容（markdown 里没得换行的长串）在气泡自己里面横滚，
                           不把整块对话撑出横向滚动条。过程输出单段（未成叠）与叠层
                           顶卡同款右侧滑入——实时进场的第一段也有方向感。 */}
@@ -1411,6 +1435,23 @@ export function SessionMessages({
                               ↑{fmtTokens(m.tokens.in)} ↓{fmtTokens(m.tokens.out)}
                             </span>
                           )}
+                          {pathRichable && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                togglePathRich();
+                              }}
+                              title={t('tasks.convPathRich')}
+                              className={cn(
+                                'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
+                                pathRich ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
+                                !(m.tokens && (m.tokens.in > 0 || m.tokens.out > 0)) && 'ml-auto',
+                              )}
+                            >
+                              <FileCode className="h-3 w-3" />
+                            </button>
+                          )}
                         </span>
                         {/* 宿主报的错不是回答：不排 markdown（原文就是一行技术串），
                             一律红字——系统错误得和正文一眼分得开 */}
@@ -1434,17 +1475,20 @@ export function SessionMessages({
                               <VizSegments
                                 segments={vizSegs}
                                 markdown={(text) => (
-                                  <AssistantMarkdown text={text} pathSessionId={sessionId} />
+                                  <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={pathRich} />
                                 )}
                               />
                             ) : (
                               <div className="[&_p]:whitespace-pre-wrap">
-                                <AssistantMarkdown text={m.text} pathSessionId={sessionId} />
+                                <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={pathRich} />
                               </div>
                             )}
                           </Collapsible>
                         )}
                       </div>
+                      </>
+                      )}
+                      </PathRichFrame>
                       {selecting && <CheckBox on={picked.has(m.key)} className="ml-1.5 mt-1" />}
                     </div>
                   );
@@ -1468,7 +1512,13 @@ export function SessionMessages({
                 const previewAtts = (m.attachments ?? []).filter(
                   (a) => !isImageUpload(a) || !inlinedIds.has(a.id),
                 );
+                // 用户气泡同享富预览开关（路径在发送正文里同样常见——上传图路径、
+                // 粘贴的报错路径）；只在识别到路径的气泡出图标。
+                const userPathRichable = !cmdTokens && hasPathLike(m.text);
                 return (
+                  <PathRichFrame richable={userPathRichable}>
+                  {({ on: userPathRich }) => (
+                  <>
                   <div
                     key={m.key}
                     data-conv-anchor={m.key}
@@ -1617,7 +1667,7 @@ export function SessionMessages({
                                 </button>
                               </Tooltip>
                             ) : seg.text.trim() ? (
-                              <AssistantMarkdown key={i} text={seg.text} />
+                              <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userPathRich} />
                             ) : null,
                           )}
                         </div>
@@ -1653,7 +1703,7 @@ export function SessionMessages({
                           disabled={selecting}
                         >
                           <div className="[&_p]:whitespace-pre-wrap">
-                            <AssistantMarkdown text={m.text} />
+                            <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={userPathRich} />
                           </div>
                         </Collapsible>
                       )}
@@ -1726,6 +1776,9 @@ export function SessionMessages({
                       )}
                     </div>
                   </div>
+                  </>
+                  )}
+                  </PathRichFrame>
                 );
               })}
               {/* 发送队列 = 尾巴上的「最新几条」：还没落进事件流的行（排队/在飞/已发出
