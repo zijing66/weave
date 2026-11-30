@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, Keyboard } from 'lucide-react';
 import { TerminalClient, type TerminalFrame } from '@/lib/terminal';
@@ -111,6 +112,15 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     term.unicode.activeVersion = '11';
     if (holder.current) {
       term.open(holder.current);
+      // WebGL renderer（官方推荐，6.0 canvas 已移除）：光标画在独立 cursor layer、
+      // 与行内容解耦——DOM renderer 光标是行内容一部分、每次重画行都现读当下光标
+      // 坐标，宿主高频整屏重画时光标随「刚被重画的行」乱跳（用户实测：哪里渲染
+      // 文字光标跳哪里）。拿不到 WebGL context（老设备/驱动禁用）抛错则留在 DOM。
+      try {
+        term.loadAddon(new WebglAddon());
+      } catch {
+        /* 回退 DOM renderer */
+      }
       patchImeAnchor(term);
       fit.fit();
     }
@@ -153,25 +163,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
       const atBottom = trackedYdisp + term.rows >= term.buffer.active.length;
       term.write(data, () => {
         if (atBottom) term.scrollToBottom();
-        clearStaleCursor();
       });
-    };
-    // 陈旧光标行清理：合帧/scrollToBottom 组合可能把 DOM renderer 的 xterm-cursor
-    // class 定格在旧光标行（该行滚出渲染批次后不重建）——写完按上拍光标行定向
-    // refresh，残留 class 与瞬时双光标即清（双光标链路的渲染面收尾）。
-    let lastCursorRow = -1;
-    const clearStaleCursor = (): void => {
-      try {
-        const b = term.buffer.active;
-        const row = b.cursorY + b.baseY;
-        if (lastCursorRow >= 0 && lastCursorRow !== row) {
-          const viewportRow = lastCursorRow - b.baseY;
-          term.refresh(viewportRow < 0 ? 0 : Math.min(viewportRow, term.rows - 1), term.rows - 1);
-        }
-        lastCursorRow = row;
-      } catch {
-        /* buffer 尚未就绪：跳过 */
-      }
     };
     const queueOut = (data: string): void => {
       pendingOut += data;

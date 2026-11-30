@@ -108,12 +108,22 @@ export function AiAssistant() {
     <>
       {/* 定位挂在外层：Tooltip 的 wrapper 是参与文档流的 inline-flex，
           直接包 fixed 按钮会在 #root 尾部多出一个空行 box（页面多一条滚动条） */}
-      <span className="group fixed bottom-4 right-4 z-50 flex flex-col items-center gap-2">
-        {/* 展开组：主浮球点开后竖排两枚子按钮（AI 助手 / 弹幕记录） */}
-        {fabOpen && (
-          <>
+      <span
+        className="group fixed bottom-4 right-4 z-50 flex flex-col items-center gap-2"
+        onMouseLeave={() => setFabOpen(false)}
+      >
+        {/* 展开组：两枚子按钮**常挂载**，开合走 opacity/scale/translate 过渡
+            （收纳/展开都有动画）；组外失焦自动收（菜单只有展开态可点）。 */}
+        <div
+          className={`flex flex-col items-center gap-2 transition-all duration-300 ease-out ${
+            fabOpen ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
+          }`}
+          aria-hidden={!fabOpen}
+        >
+          <Tooltip label={t('share.danmakuWall')} side="top" align="end">
             <button
               type="button"
+              tabIndex={fabOpen ? 0 : -1}
               onClick={() => {
                 setWallOpen(true);
                 setFabOpen(false);
@@ -122,8 +132,11 @@ export function AiAssistant() {
             >
               <MessagesSquare className="h-4 w-4" />
             </button>
+          </Tooltip>
+          <Tooltip label={t('ai.title')} side="top" align="end">
             <button
               type="button"
+              tabIndex={fabOpen ? 0 : -1}
               onClick={() => {
                 setOpen(true);
                 setFabOpen(false);
@@ -132,10 +145,10 @@ export function AiAssistant() {
             >
               <Bot className="h-4 w-4" />
             </button>
-          </>
-        )}
+          </Tooltip>
+        </div>
         {/* 浮球：未聚焦收缩微旋（scale-90 -rotate-12），聚焦旋正放大（组 hover 驱动，
-            子按钮也被算进聚焦区）；点击展开菜单。 */}
+            子按钮也被算进聚焦区）；点击展开菜单，再点收纳。 */}
         <button
           type="button"
           onClick={() => {

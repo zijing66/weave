@@ -19,6 +19,7 @@ import {
   withRewinds,
   readConvCache,
   writeConvCache,
+  pruneConvCache,
   type ConvEntry,
 } from '../conv-model';
 import {
@@ -1428,8 +1429,81 @@ describe('attachedFilesFrom（剪贴板 / 拖放取文件）', () => {
   });
 });
 
-describe('对话缓存（sessionStorage）', () => {
-  const store = new Map<string, string>();
+describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
+  /** 内存 IDB stub：只实现 conv-model 用到的面（单 store、get/put/delete/getAll/AllKeys、事务完成即 resolve）。 */
+  type ChunkRec = { entries: ConvEntry[]; firstCachedAt: number };
+  let store: Map<string, ChunkRec>;
+  const openDb = (): IDBDatabase =>
+    ({
+      transaction: (_names: string, _mode: IDBTransactionMode) => {
+        const writes: Array<() => void> = [];
+        const tx = {
+          objectStore: () => ({
+            get: (k: IDBValidKey) => ({
+              result: store.get(String(k)),
+              set onsuccess(fn: () => void) {
+                queueMicrotask(fn);
+              },
+            }),
+            put: (v: ChunkRec, k: IDBValidKey) => {
+              writes.push(() => void store.set(String(k), v));
+              return {
+                set onsuccess(fn: () => void) {
+                  queueMicrotask(fn);
+                },
+              };
+            },
+            delete: (k: IDBValidKey) => {
+              writes.push(() => void store.delete(String(k)));
+              return {
+                set onsuccess(fn: () => void) {
+                  queueMicrotask(fn);
+                },
+              };
+            },
+            getAll: () => {
+              const all = [...store.values()];
+              return {
+                result: all,
+                set onsuccess(fn: () => void) {
+                  queueMicrotask(fn);
+                },
+              };
+            },
+            getAllKeys: () => {
+              const keys = [...store.keys()];
+              return {
+                result: keys,
+                set onsuccess(fn: () => void) {
+                  queueMicrotask(fn);
+                },
+              };
+            },
+          }),
+          oncomplete: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onabort: null as (() => void) | null,
+          get error() {
+            return null;
+          },
+          get aborted() {
+            return false;
+          },
+          abort() {},
+        } as unknown as IDBTransaction;
+        // stub 提交时机：真实 IDB 事务在微任务链耗尽且无 pending 请求后提交——
+        // 这里给足几拍微任务，让 withStore 的 run 链（getAllKeys→put/delete）先跑完。
+        let ticks = 0;
+        const commit = (): void => {
+          ticks += 1;
+          if (ticks < 8) return queueMicrotask(commit);
+          for (const w of writes) w();
+          (tx.oncomplete as (() => void) | null)?.();
+        };
+        queueMicrotask(commit);
+        return tx;
+      },
+    }) as unknown as IDBDatabase;
   const conv = (id: number, over: Partial<ConvEntry> = {}): ConvEntry => ({
     key: `e${id}`,
     eventId: id,
@@ -1440,93 +1514,70 @@ describe('对话缓存（sessionStorage）', () => {
   });
 
   beforeEach(() => {
-    store.clear();
-    vi.stubGlobal('sessionStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-      removeItem: (k: string) => void store.delete(k),
-      key: (i: number) => [...store.keys()][i] ?? null,
-      get length() {
-        return store.size;
-      },
-    });
+    store = new Map();
+    vi.stubGlobal('indexedDB', { open: () => {
+      const req = {
+        onupgradeneeded: null as (() => void) | null,
+        onsuccess: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+        result: openDb(),
+      };
+      queueMicrotask(() => req.onsuccess?.());
+      return req as unknown as IDBOpenDBRequest;
+    } });
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('写进去读回来：条目与时序原样，投递行不进缓存', () => {
+  it('写进去读回来：条目与时序原样，投递行不进缓存，cachedAt 盖上到达时刻', async () => {
     const entries = [conv(1), conv(2), conv(3, { role: 'assistant', pipe: delivery({ id: 'm9' }) })];
     writeConvCache('s1', entries);
-    expect(readConvCache('s1')).toEqual([conv(1), conv(2), conv(3, { role: 'assistant' })]);
-    expect(readConvCache('别的会话')).toBeNull();
+    await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
+    const cached = await readConvCache('s1');
+    expect(cached?.map((e) => e.key)).toEqual(['e1', 'e2', 'e3']);
+    expect(cached?.every((e) => typeof e.cachedAt === 'number' && !('pipe' in e))).toBe(true);
+    expect(await readConvCache('别的会话')).toBeNull();
   });
 
-  it('只留尾巴若干条（滑动窗口 100 条；长会话的翻页历史不一直堆在会话存储里）', () => {
-    writeConvCache(
-      's1',
-      Array.from({ length: 120 }, (_, i) => conv(i + 1)),
-    );
-    const cached = readConvCache('s1')!;
-    expect(cached).toHaveLength(100);
-    expect(cached[0]!.eventId).toBe(21);
-    expect(cached[99]!.eventId).toBe(120);
-  });
-
-  it('过期的、写坏的、没写过的都当没有（缓存是加速不是功能）', () => {
-    store.set('weave:conv:s1', JSON.stringify({ at: 0, entries: [conv(1)] }));
-    expect(readConvCache('s1')).toBeNull();
-    store.set('weave:conv:s1', '{ 这不是 json');
-    expect(readConvCache('s1')).toBeNull();
-    expect(readConvCache('从没写过')).toBeNull();
-  });
-
-  it('配额满：按最近写入时间从旧到新逐出别的会话，删到写得进为止（自己的不逐）', () => {
-    store.set('weave:conv:old', JSON.stringify({ at: 100, entries: [conv(1)] }));
-    store.set('weave:conv:mid', JSON.stringify({ at: 200, entries: [conv(2)] }));
-    store.set('weave:conv:new', JSON.stringify({ at: 300, entries: [conv(3)] }));
-    let fail = true;
-    vi.stubGlobal('sessionStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      removeItem: (k: string) => void store.delete(k),
-      key: (i: number) => [...store.keys()][i] ?? null,
-      get length() {
-        return store.size;
-      },
-      setItem: (k: string, v: string) => {
-        // 配额模型：额度 3 条，满后再写一律抛（逐出一条腾出位置后就能写进）
-        if (fail && store.size >= 3) throw new DOMException('quota', 'QuotaExceededError');
-        store.set(k, v);
-      },
+  it('翻页到达的历史（带 cachedAt）保留并按原到达时刻计窗，不被新写覆盖', async () => {
+    writeConvCache('s1', [conv(1), conv(2)]);
+    await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
+    await readConvCache('s1');
+    // 模拟 23h 前到达的翻页历史（单独块，firstCachedAt 由块内最早 cachedAt 决定）
+    const arrivedAt = Date.now() - 23 * 60 * 60_000;
+    store.set('s1|0', {
+      entries: [conv(0, { cachedAt: arrivedAt })],
+      firstCachedAt: arrivedAt,
     });
-    writeConvCache('me', [conv(9)]);
-    expect(store.has('weave:conv:me')).toBe(true);
-    expect(store.has('weave:conv:old')).toBe(false);
-    expect(store.has('weave:conv:mid')).toBe(true);
-    expect(store.has('weave:conv:new')).toBe(true);
-    fail = false;
-    writeConvCache('me', [conv(10)]);
-    expect(readConvCache('me')![0]!.eventId).toBe(10);
+    writeConvCache('s1', [conv(3)]);
+    await vi.waitFor(() => expect(store.has('s1|3')).toBe(true));
+    const cached = await readConvCache('s1');
+    expect(cached?.some((e) => e.eventId === 0)).toBe(true);
+    expect(cached?.some((e) => e.eventId === 3)).toBe(true);
   });
 
-  it('配额满且没有别的会话可逐：删自己后重试一次，再失败就静默放弃', () => {
-    let fail = true;
-    vi.stubGlobal('sessionStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      removeItem: (k: string) => void store.delete(k),
-      key: (i: number) => [...store.keys()][i] ?? null,
-      get length() {
-        return store.size;
-      },
-      setItem: (k: string, v: string) => {
-        // 配额模型：额度 1 条，满后再写一律抛；逐出唯一那条（自己）腾出位置后就能写进
-        if (fail && store.size >= 1) throw new DOMException('quota', 'QuotaExceededError');
-        store.set(k, v);
-      },
-    });
-    writeConvCache('me', [conv(1)]);
-    expect(readConvCache('me')![0]!.eventId).toBe(1);
-    fail = false;
-    writeConvCache('me', [conv(2)]);
-    expect(readConvCache('me')![0]!.eventId).toBe(2);
+  it('超 24h 到达的块当没有（read 过滤），下次写盘顺手整块删', async () => {
+    const staleAt = Date.now() - 25 * 60 * 60_000;
+    store.set('s1|1', { entries: [conv(1)], firstCachedAt: staleAt });
+    expect(await readConvCache('s1')).toBeNull();
+    writeConvCache('s1', [conv(2)]);
+    await vi.waitFor(() => expect([...store.keys()].some((k) => k.endsWith('|2'))));
+    await vi.waitFor(() => expect(store.has('s1|1')).toBe(false));
+  });
+
+  it('pruneConvCache：跨会话清理超窗块，窗内的不动', async () => {
+    const staleAt = Date.now() - 25 * 60 * 60_000;
+    store.set('a|1', { entries: [conv(1)], firstCachedAt: staleAt });
+    store.set('b|1', { entries: [conv(1)], firstCachedAt: Date.now() });
+    await pruneConvCache();
+    expect(store.has('a|1')).toBe(false);
+    expect(store.has('b|1')).toBe(true);
+  });
+
+  it('无事件 id 的补采条目跟着当前段走，不单独成块键', async () => {
+    writeConvCache('s1', [conv(1), { key: 'n1', role: 'assistant', at: at(1), text: 'x', narration: true }, conv(2)]);
+    await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
+    const cached = await readConvCache('s1');
+    expect(cached?.map((e) => e.key)).toEqual(['e1', 'n1', 'e2']);
   });
 });
 

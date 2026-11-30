@@ -9,6 +9,10 @@ export interface ShareRow {
   title: string;
   revoked: boolean;
   createdAt: string;
+  /** 备注名（分享给谁的），弹窗里可改。 */
+  note: string | null;
+  /** 可见历史下限（创建时选的起始消息时间）；null = 不限。 */
+  fromAt: string | null;
   /** 正被观看的访客数（90s 内有观看动作）。 */
   viewers: number;
 }
@@ -18,6 +22,7 @@ export interface ShareCreateResult {
   /** 明文只此一次（创建回执）；之后只有吊销重建。 */
   password: string;
   createdAt: string;
+  note: string | null;
 }
 
 export interface ShareDanmakuRow {
@@ -30,9 +35,15 @@ export interface ShareDanmakuRow {
 }
 
 export const shareApi = {
-  createShare: (sessionId: string): Promise<ShareCreateResult> =>
-    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/share`, { method: 'POST' }),
+  createShare: (sessionId: string, note?: string, fromAt?: string): Promise<ShareCreateResult> =>
+    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/share`, {
+      method: 'POST',
+      body: JSON.stringify({ note, fromAt }),
+    }),
   listShares: (): Promise<{ shares: ShareRow[] }> => apiFetch('/shares'),
+  /** 重命名（备注：分享给谁的）。 */
+  renameShare: (id: string, note: string): Promise<{ ok: boolean }> =>
+    apiFetch(`/shares/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ note }) }),
   revokeShare: (id: string): Promise<{ ok: boolean }> =>
     apiFetch(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** 全局弹幕流（新→旧）。 */

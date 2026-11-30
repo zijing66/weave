@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 /**
  * 会话只读分享：id 即链接公开标识，密码 scrypt 独立落库。访客凭据是无状态
  * HMAC cookie（见 daemon/share-auth.ts），表里只存口令材料与吊销闸。
+ * note = 备注名（分享给谁的），弹窗里可改。
  */
 
 export interface SessionShareRow {
@@ -13,19 +14,28 @@ export interface SessionShareRow {
   passwordHash: string;
   revoked: boolean;
   createdAt: string;
+  note: string | null;
+  /** 可见历史下限（创建时选的起始消息时间）；null = 不限。 */
+  fromAt: string | null;
 }
 
 export class SessionShareRepository {
   constructor(private readonly db: DatabaseSync) {}
 
-  create(sessionId: string, passwordSalt: string, passwordHash: string): SessionShareRow {
+  create(
+    sessionId: string,
+    passwordSalt: string,
+    passwordHash: string,
+    note?: string,
+    fromAt?: string,
+  ): SessionShareRow {
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO session_shares (id, session_id, password_salt, password_hash, revoked, created_at)
-         VALUES (?, ?, ?, ?, 0, ?)`,
+        `INSERT INTO session_shares (id, session_id, password_salt, password_hash, revoked, created_at, note, from_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
       )
-      .run(id, sessionId, passwordSalt, passwordHash, new Date().toISOString());
+      .run(id, sessionId, passwordSalt, passwordHash, new Date().toISOString(), note ?? null, fromAt ?? null);
     return this.get(id)!;
   }
 
@@ -60,6 +70,10 @@ export class SessionShareRepository {
     );
   }
 
+  rename(id: string, note: string): boolean {
+    return Number(this.db.prepare('UPDATE session_shares SET note = ? WHERE id = ?').run(note, id).changes) === 1;
+  }
+
   remove(id: string): boolean {
     return Number(this.db.prepare('DELETE FROM session_shares WHERE id = ?').run(id).changes) === 1;
   }
@@ -73,5 +87,7 @@ function toRow(row: Record<string, unknown>): SessionShareRow {
     passwordHash: String(row.password_hash),
     revoked: Number(row.revoked) === 1,
     createdAt: String(row.created_at),
+    note: row.note == null ? null : String(row.note),
+    fromAt: row.from_at == null ? null : String(row.from_at),
   };
 }

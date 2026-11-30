@@ -83,9 +83,10 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
               className="min-w-0 flex-1 rounded border border-neutral-800 bg-neutral-950 px-1.5 py-1 text-10 text-neutral-300 outline-none focus:border-neutral-600"
             >
               <option value="">{t('share.danmakuTargetAll')}</option>
+              {/* 同名分享靠随机 id 短码区分；创建时间帮助确认是分享给谁的 */}
               {shares.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.title}
+                  {`${s.title} · #${s.id.slice(0, 6)} · ${s.createdAt.slice(0, 16)}`}
                 </option>
               ))}
             </select>

@@ -29,6 +29,7 @@ import {
   withRewinds,
   readConvCache,
   writeConvCache,
+  stampArrived,
   type ConvEntry,
   type ConvFilter,
 } from './conv-model';
@@ -74,8 +75,27 @@ export function useConvThread(deps: {
     [harness, lifecycle],
   );
 
-  // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账
-  const [entries, setEntries] = useState<ConvEntry[] | null>(() => readConvCache(sessionId));
+  // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
+  // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
+  const [entries, setEntries] = useState<ConvEntry[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setEntries(null);
+    void readConvCache(sessionId).then((cached) => {
+      if (!alive || !cached) return;
+      setEntries((prev) => {
+        if (prev && prev.length > 0) {
+          // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
+          const seen = new Set(prev.map((e) => e.key));
+          return [...cached.filter((e) => !seen.has(e.key)), ...prev];
+        }
+        return cached;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sessionId]);
   /** 更早的那头翻到底了（事件保留期的起点）。 */
   const [headDone, setHeadDone] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -427,7 +447,7 @@ export function useConvThread(deps: {
         // 不去重就是「历史里冒出重复气泡、中间还夹着断档」的观感。
         setEntries((prev) => {
           const seen = new Set((prev ?? []).map((e) => e.key));
-          const fresh = older.filter((e) => !seen.has(e.key));
+          const fresh = stampArrived(older).filter((e) => !seen.has(e.key));
           return fresh.length > 0 ? [...fresh, ...(prev ?? [])] : (prev ?? []);
         });
       }

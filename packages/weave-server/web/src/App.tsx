@@ -41,6 +41,7 @@ import { Badge } from '@/components/ui/badge';
 // 拉独立 chunk（验收 = 主 chunk 不含 rpg 符号）。
 const RpgView = lazy(() => import('@/rpg/RpgView').then((m) => ({ default: m.RpgView })));
 import { DashboardOverview } from '@/components/DashboardOverview';
+import { DanmakuOverlay } from '@/components/share/DanmakuOverlay';
 import { SkillDetailDrawer } from '@/components/SkillDetailDrawer';
 import { MarketModal } from '@/components/MarketModal';
 import { FileViewer } from '@/components/FileViewer';
@@ -1658,6 +1659,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       <TerminalPanesOverlay open={overlayOpen} onClose={() => setOverlayOpen(false)} />
       {/* 右下角 AI 助手（配置齐才显示按钮；系统上下文由服务端注入） */}
       <AiAssistant />
+      {/* 全屏弹幕层（B 站式氛围件）：分享弹幕全网可见，随机轨道横飞不挡操作 */}
+      <DanmakuOverlay />
 
       {/* 添加项目：目录选择器 → harness 勾选 → 静默跑 `weave init`（子进程，与
           「立即同步」同一链路；不再开终端敲命令）。已注册项目跳过勾选直接重跑

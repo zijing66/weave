@@ -71,7 +71,7 @@ import type { WorktreeGitExec } from './worktree.js';
 import { DAEMON_HOST } from './port.js';
 import { handleAuthRoutes } from './auth-routes.js';
 import { handleShareAdminRoutes, handleShareGuestRoutes } from './share-routes.js';
-import { shareAccessOf } from './share-auth.js';
+import { shareAccessOf, touchViewer, viewerIdOf } from './share-auth.js';
 import type { ShareAccessVerifier } from '../runtime/terminal/ws-endpoint.js';
 import { handleAiRoutes } from './ai-routes.js';
 import type { AuthService } from './dashboard-auth.js';
@@ -590,6 +590,32 @@ async function handleRequest(
 
   // --- 项目文件数据面 → routes/project-files.ts（索引浏览/搜索 + 根内只读预览）---
   if (await handleProjectFileRoutes(req, res, deps, pathname, url)) return;
+
+  // /share/:id/events — 访客单开 SSE 通道：只发该分享会话的 hook 帧
+  // （push/invalidate 全局帧照发——弹幕广播与失效信号靠它们），凭据 = share
+  // cookie 绑定该 shareId。喂同一份 SseHub，不新开第二条源订阅。
+  const shareEventsMatch = pathname.match(/^\/share\/([0-9a-f-]{36})\/events$/);
+  if (shareEventsMatch && req.method === 'GET') {
+    const access = deps.auth ? shareAccessOf(deps.auth.sessionSecret(), req.headers) : null;
+    const share = access && deps.sessionShares?.get(access.shareId);
+    if (!share || share.revoked || access?.shareId !== shareEventsMatch[1]) {
+      sendJson(res, 401, { error: 'Share session expired' });
+      return;
+    }
+    // 观众账：连接即在看，之后每 30s 摸一次（SSE 本身没有「还在」的拍子，
+    // 观看数是 90s 时间窗口径）；连接断 = 停摸，窗过了自然出账。
+    touchViewer(share.id, viewerIdOf(req.headers) ?? 'anon');
+    const viewerBeat = setInterval(() => {
+      touchViewer(share.id, viewerIdOf(req.headers) ?? 'anon');
+    }, 30_000);
+    viewerBeat.unref?.();
+    req.on('close', () => clearInterval(viewerBeat));
+    handleSse(req, res, deps, url, {
+      skipOnAttach: true,
+      sessionIds: [share.sessionId],
+    });
+    return;
+  }
 
   // /events — Server-Sent Events stream of asset change events.
   // `?sessionId=`（可重复）：逐会话订阅——该连接只发这些会话的 hook 帧（对话
