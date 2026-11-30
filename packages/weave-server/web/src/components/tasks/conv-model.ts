@@ -110,6 +110,12 @@ async function withStore<T>(
   }
 }
 
+/** 预取（会话行按下时调）：只热连接与块账，结果丢弃——use-conv-thread 打开时会
+ *  正经读一遍。IDB open 首次最贵（~几十 ms），预取把它挪到点击装配之前。 */
+export function prefetchConvCache(sessionId: string): void {
+  void readConvCache(sessionId).catch(() => undefined);
+}
+
 /** 读：24h 内到达的块按 eventId 升序拼回（超窗块当作没有——下次写盘顺手清）。 */
 export async function readConvCache(sessionId: string): Promise<ConvEntry[] | null> {
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
@@ -193,14 +199,30 @@ export function writeConvCache(sessionId: string, entries: readonly ConvEntry[])
   });
 }
 
-/** 全量清理（启动页/设置页可调）：所有会话超窗的块整块删。 */
-export async function pruneConvCache(): Promise<void> {
+/**
+ * 全量清理（会话全量落账时调）：**不活跃超 24h 的会话**（lastSeenAt 早于 cutoff）
+ * 连对话内容整批删；活跃会话只删超到达窗的块。列表里没有的会话（已删）同批清。
+ * 传 `null` = 拿不到会话账（理论不达，防御）时退回只按到达窗清。
+ */
+export async function pruneConvCache(aliveSessions: ReadonlyArray<{ sessionId: string; lastSeenAt: string }> | null): Promise<void> {
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
   await withStore('readwrite', async (store) => {
-    const all = await idbReq(store.getAll() as IDBRequest<ConvChunk[]>);
-    const keys = await idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>);
+    const [all, keys] = await Promise.all([
+      idbReq(store.getAll() as IDBRequest<ConvChunk[]>),
+      idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>),
+    ]);
+    const idle = new Set(
+      (aliveSessions ?? [])
+        .filter((s) => Date.parse(s.lastSeenAt) < cutoff)
+        .map((s) => s.sessionId),
+    );
+    const alive = aliveSessions ? new Set(aliveSessions.map((s) => s.sessionId)) : null;
     for (let i = 0; i < all.length; i++) {
-      if ((all[i]!.firstCachedAt ?? 0) < cutoff) store.delete(keys[i]!);
+      const sid = String(keys[i]).split('|')[0] ?? '';
+      const staleArrival = (all[i]!.firstCachedAt ?? 0) < cutoff;
+      if (staleArrival || (alive !== null && (!alive.has(sid) || idle.has(sid)))) {
+        store.delete(keys[i]!);
+      }
     }
   });
 }

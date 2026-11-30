@@ -1564,13 +1564,26 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     await vi.waitFor(() => expect(store.has('s1|1')).toBe(false));
   });
 
-  it('pruneConvCache：跨会话清理超窗块，窗内的不动', async () => {
+  it('pruneConvCache：超窗块整删；不活跃超 24h 会话整批清、活跃会话窗内不动', async () => {
     const staleAt = Date.now() - 25 * 60 * 60_000;
     store.set('a|1', { entries: [conv(1)], firstCachedAt: staleAt });
     store.set('b|1', { entries: [conv(1)], firstCachedAt: Date.now() });
-    await pruneConvCache();
+    // c 活跃但窗内新写；d 不在会话账里（已删）；e 不活跃超 24h
+    store.set('c|1', { entries: [conv(1)], firstCachedAt: Date.now() });
+    store.set('d|1', { entries: [conv(1)], firstCachedAt: Date.now() });
+    store.set('e|1', { entries: [conv(1)], firstCachedAt: Date.now() });
+    await pruneConvCache([
+      { sessionId: 'a', lastSeenAt: new Date().toISOString() },
+      { sessionId: 'b', lastSeenAt: new Date().toISOString() },
+      { sessionId: 'c', lastSeenAt: new Date().toISOString() },
+      { sessionId: 'e', lastSeenAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() },
+    ]);
+    // a：活跃但块超到达窗 → 删；b/c：活跃且窗内 → 留；d：不在账 → 删；e：不活跃 → 整批删
     expect(store.has('a|1')).toBe(false);
     expect(store.has('b|1')).toBe(true);
+    expect(store.has('c|1')).toBe(true);
+    expect(store.has('d|1')).toBe(false);
+    expect(store.has('e|1')).toBe(false);
   });
 
   it('无事件 id 的补采条目跟着当前段走，不单独成块键', async () => {

@@ -23,7 +23,7 @@ import { copyText } from '@/lib/clipboard';
 import type { ActionState } from '@/lib/feedback-core';
 import { errorText } from '@/lib/action-feedback';
 import { STATUS_BADGE, STATUS_KEY, type SessionStatus } from './session-status';
-import { webTerminalAvailabilityOf } from './conv-model';
+import { prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
 import { WatchPicker } from './WatchPicker';
 import { QuestionAnswer } from './QuestionAnswer';
 import { SessionStatusIcon } from './SessionStatusIcon';
@@ -557,6 +557,8 @@ export function SessionList({
         <div
           role="button"
           tabIndex={0}
+          // 按下即预取 IndexedDB 对话缓存：点击装配对话时缓存已在飞，冷启动少一拍
+          onPointerDown={() => void prefetchConvCache(s.sessionId)}
           onClick={() => onSelect(s.sessionId)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {

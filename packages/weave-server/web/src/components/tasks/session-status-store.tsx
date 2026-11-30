@@ -26,6 +26,7 @@ import {
   writeSharedAccount,
 } from './shared-account';
 import { reconcileWebInstances } from './term-panes/term-pane-store';
+import { pruneConvCache } from './conv-model';
 import {
   countSessionsByHarness,
   deriveSessionStatus,
@@ -224,6 +225,9 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       const full = s.value;
       setSessions(() => applyRowPush(full.sessions, rowPush.current));
       setModelCatalog(full.modelCatalog ?? {});
+      // 对话 IndexedDB 缓存的全量清理（幂等，getAll + 批量 delete）：全量会话账
+      // 到手的那拍——不活跃超 24h 的会话整批清，列表里没有的（已删）同批。
+      void pruneConvCache(full.sessions.map((row) => ({ sessionId: row.sessionId, lastSeenAt: row.lastSeenAt })));
       lastFullAt.current = Date.now();
       // 行里就带着活实例 id：全量落账即对账一次（push 'webInstance' 只在变化时推，
       // 后开页面/新订阅者靠这里拿到当前值）
