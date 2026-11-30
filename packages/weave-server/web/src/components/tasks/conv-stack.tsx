@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { CheckCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileCode } from 'lucide-react';
+import { hasPathLike } from '@/components/ui/path-links';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
@@ -132,6 +133,8 @@ function segKeyOf(group: NarrationGroup, idx: number): string {
  */
 export function NarrationStack({
   group,
+  sessionId,
+  active,
   selecting,
   coarse,
   isOpen,
@@ -144,6 +147,10 @@ export function NarrationStack({
   bubbleGestures,
 }: {
   group: NarrationGroup;
+  /** 会话 id（富预览字节面 `/sessions/:id/file` 的定基与证据闸按它走）。 */
+  sessionId: string;
+  /** 视口稳定后才 true：此前只摆纯文本、不解析 markdown、不识别路径。 */
+  active: boolean;
   selecting: boolean;
   /** 指针类型分流（用户裁决）：移动端 = 滑动卡片翻页，桌面 = 只认箭头
    *  （鼠标拖拽不翻页——拖选复制不该有副作用）。 */
@@ -229,8 +236,12 @@ export function NarrationStack({
   };
 
   const seg = group.segs[Math.min(idx, n - 1)]!;
-  const vizSegs = hasVisualizeRef(seg.text) ? visualizeSegments(seg.text) : null;
+  // 只在激活后切引用行/识别路径（滚动期不做）
+  const vizSegs = !active ? null : hasVisualizeRef(seg.text) ? visualizeSegments(seg.text) : null;
   const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
+  // 富预览开关只管**当前顶卡**这一段（翻页换段即按新段重判；不全局切整叠）
+  const [segRich, setSegRich] = useState(false);
+  const segRichable = active && hasPathLike(seg.text);
   /** 顶卡（当前看到这段）的勾选态：翻到哪张框跟到哪张。 */
   const segOn = segPickedKeys?.has(seg.key) ?? false;
   return (
@@ -393,7 +404,24 @@ export function NarrationStack({
                   ))}
                 </span>
               )}
+              {segRichable && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSegRich((v) => !v);
+                  }}
+                  title={t('tasks.convPathRich')}
+                  className={cn(
+                    'ml-auto inline-flex shrink-0 items-center rounded p-px transition-colors',
+                    segRich ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
+                  )}
+                >
+                  <FileCode className="h-3 w-3" />
+                </button>
+              )}
             </span>
+            {active ? (
             <Collapsible
               text={seg.text}
               open={isOpen(seg.key)}
@@ -404,14 +432,17 @@ export function NarrationStack({
               {vizSegs ? (
                 <VizSegments
                   segments={vizSegs}
-                  markdown={(text) => <AssistantMarkdown text={text} />}
+                  markdown={(text) => <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={segRich} />}
                 />
               ) : (
                 <div className="[&_p]:whitespace-pre-wrap">
-                  <AssistantMarkdown text={seg.text} />
+                  <AssistantMarkdown text={seg.text} pathSessionId={sessionId} richPaths={segRich} />
                 </div>
               )}
             </Collapsible>
+            ) : (
+              <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-200">{seg.text}</p>
+            )}
           </div>
         </div>
       </div>

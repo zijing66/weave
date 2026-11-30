@@ -1,8 +1,8 @@
 import { memo } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markdownPre } from '@/components/ui/mermaid-block';
-import { PathLinkAnchor, remarkPaths } from '@/components/ui/path-links';
+import { PathLinkAnchor, remarkPaths, WEAVE_PATH_SCHEME } from '@/components/ui/path-links';
 
 /**
  * 会话正文的 Markdown 预览（对话气泡、旁路问答、AI 助手共用一套）：标题 / 粗斜体 /
@@ -27,10 +27,13 @@ import { PathLinkAnchor, remarkPaths } from '@/components/ui/path-links';
 export const AssistantMarkdown = memo(function AssistantMarkdown({
   text,
   pathSessionId,
+  richPaths,
 }: {
   text: string;
   /** 传了才启用路径识别（点击按该会话 cwd 定基验证）；不传 = 纯文本渲染。 */
   pathSessionId?: string;
+  /** 富预览（气泡级开关）：识别到的路径下方内嵌文件卡片。默认关。 */
+  richPaths?: boolean;
 }) {
   return (
     <div
@@ -55,11 +58,15 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     >
       <ReactMarkdown
         remarkPlugins={pathSessionId ? [remarkGfm, remarkPaths(pathSessionId)] : [remarkGfm]}
+        // weave-path: 是自造伪协议，默认 urlTransform 会把它剥成空串（未知协议
+        // 视为不安全）——必须原样放行，否则 a 组件拿不到 scheme 认不出路径。
+        urlTransform={(url) => (url.startsWith(WEAVE_PATH_SCHEME) ? url : defaultUrlTransform(url))}
         components={{
           a: ({ node: _node, ...props }) =>
-            // 路径伪协议走 PathLinkAnchor（点击验证打开），普通链接照常新页签。
-            typeof props.href === 'string' && props.href.startsWith('weave-path:') ? (
-              <PathLinkAnchor {...props} />
+            // 路径伪协议走 PathLinkAnchor（点击验证打开；rich 时带内嵌卡片），
+            // 普通链接照常新页签。
+            typeof props.href === 'string' && props.href.startsWith(WEAVE_PATH_SCHEME) ? (
+              <PathLinkAnchor {...props} rich={richPaths} />
             ) : (
               <a {...props} target="_blank" rel="noreferrer" />
             ),

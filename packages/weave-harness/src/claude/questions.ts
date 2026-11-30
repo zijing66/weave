@@ -150,13 +150,22 @@ const OPAQUE_QUESTION: BlockingQuestion = {
  * 故按 prompt_cache_warm && to ≠ from 认——不成立就不给问题面，否则面板有问、
  * 终端无框，键序会打进输入框。残余缺口（同一批输出里连切两次、第二次宿主不再弹）
  * 由 PostModelSwitch 落定压掉。
+ *
+ * `to_model` 与 `from_model` 的「不等」按**大小写不敏感**比：宿主一次切换会连发
+ * 两条 PreModelSwitch（同一毫秒），第二条是把当前模型换个壳写回来（实测
+ * `ftm-flash[1m]` → `ftm-flash[1M]`），真目标只有第一条带（PostModelSwitch 佐证）。
+ * 严格比较会放过这条空转事件，问题面被它顶掉——提问问的是甲、实际切成乙。
  */
+function sameModel(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 function switchQuestion(raw: unknown): BlockingQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
   const fields = raw as Record<string, unknown>;
   const to = str(fields['to_model']);
   const from = str(fields['from_model']);
-  if (!to || !from || to === from) return null;
+  if (!to || !from || sameModel(to, from)) return null;
   if (fields['prompt_cache_warm'] !== true) return null;
   return {
     key: 'model:switch',

@@ -24,7 +24,7 @@ import type { HookEventBus } from './bus.js';
 import { HeadlessRunner, type SpawnLike } from './headless-runner.js';
 import { hooksRoot } from './mirror.js';
 import { INBOX_TARGETS_FILE, InboxSocketRegistry, deliverViaInboxSocket } from './inbox-socket.js';
-import { AckGate } from './delivery/ack-gate.js';
+import { AckGate, stripSpace } from './delivery/ack-gate.js';
 import {
   ANSWER_ATOM,
   ANSWER_ATOM_GAP_MS,
@@ -397,13 +397,17 @@ export function promptTailOf(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(-SUBMIT_PROBE_TAIL_CHARS);
 }
 
-/** 输入行判据：`❯` 行起至屏底拼接、归一空白后认结尾——片段贴着输入行才算挂着。 */
+/** 输入行判据：`❯` 行起、剥尽全部空白后认包含——`endsWith` 会被输入行下方的
+ *  分隔线/状态栏顶掉（2026-11-29 实测：正文明明挂着、结尾永远轮不到它，探针
+ *  永不补 CR）；折行断口归一后也无差。已提交态（正文在 ❯ 上方、❯ 行为空）
+ *  依旧不含片段、不误命中。 */
 export function screenTailMatches(screen: string, tail: string): boolean {
+  if (!tail) return false;
   const lines = screen.split('\n');
   const start = lines.findIndex((l) => l.includes(SUBMIT_PROMPT_PREFIX));
   if (start < 0) return false;
-  const joined = lines.slice(start).join(' ').replace(/\s+/g, ' ').trimEnd();
-  return joined.endsWith(tail);
+  const squashed = stripSpace(lines.slice(start).join(' '));
+  return squashed.includes(stripSpace(tail));
 }
 
 /** 宿主把超长粘贴折叠成摘要块的屏上特征（折叠后全文尾巴不在屏上，
