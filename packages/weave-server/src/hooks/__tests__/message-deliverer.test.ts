@@ -3588,19 +3588,44 @@ describe('MessageDeliverer 裁决表', () => {
       return { terminal, sendKeys };
     };
 
-    it('屏上没有任何「已停」证据也只打这一记——不再补裸 ESC / Ctrl+B（那两记会打进主线程）', async () => {
+    it('屏上没有任何「已停」证据也只打 Kitty Esc——不补裸 ESC / Ctrl+B（那两记会打进主线程）', async () => {
       db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
       const { terminal, sendKeys } = paneFixture([
         { id: 'pane-1', title: '✻ msg-target', cwd: PROJECT_PATH },
       ]);
+      // 屏恒不变（面板不响应）：两枪后如实 confirmed:false，不再补别的键。
       const getPaneText = vi.fn(async () => '╭─ Side from main thread ─╮');
       const deliverer = new MessageDeliverer(
         makeDeps({ terminal: { ...terminal, getPaneText }, interruptVerifyMs: 0 }),
       );
 
-      await expect(deliverer.closeSidePanel(SESSION_ID)).resolves.toEqual({ ok: true });
+      await expect(deliverer.closeSidePanel(SESSION_ID)).resolves.toEqual({
+        ok: true,
+        confirmed: false,
+      });
+      expect(sendKeys.mock.calls).toEqual([
+        ['pane-1', '\x1b[27u'],
+        ['pane-1', '\x1b[27u'],
+      ]);
+    });
+
+    it('打键后屏变了 = 面板已收：一枪即停（confirmed:true，不补第二记）', async () => {
+      db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+      const { terminal, sendKeys } = paneFixture([
+        { id: 'pane-1', title: '✻ msg-target', cwd: PROJECT_PATH },
+      ]);
+      let reads = 0;
+      // 打键前读到面板屏、打键后面板消失（屏变）＝ 收到键。
+      const getPaneText = vi.fn(async () => (reads++ === 0 ? '╭─ Side from main thread ─╮' : '❯'));
+      const deliverer = new MessageDeliverer(
+        makeDeps({ terminal: { ...terminal, getPaneText }, interruptVerifyMs: 0 }),
+      );
+
+      await expect(deliverer.closeSidePanel(SESSION_ID)).resolves.toEqual({
+        ok: true,
+        confirmed: true,
+      });
       expect(sendKeys.mock.calls).toEqual([['pane-1', '\x1b[27u']]);
-      expect(getPaneText).not.toHaveBeenCalled();
     });
 
     it('落点判定与中断同一套：会话没有 404 / 无终端通道 409', async () => {

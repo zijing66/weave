@@ -11,7 +11,7 @@ import { summarizeEvent } from '@/lib/hook-payload';
 import { usePullLoad } from '@/lib/pull-load';
 import { subscribeHook, subscribePush, type HookFrame } from '@/lib/sse';
 import { HARNESS_COMPACTION, isCompactionEnd } from './lifecycle';
-import { useSessionStatus } from './session-status-store';
+import type { SessionStatus } from './session-status';
 import {
   attachDeliveries,
   conversationOf,
@@ -51,13 +51,15 @@ export function useConvThread(deps: {
   projectId: number;
   lifecycle: HarnessLifecycle;
   harness: string;
+  /** 本会话的派生状态（调用方从对应域取：嵌入态=状态总线，pane=会话域）——
+   *  hook 不再依赖全局 store，数据源由调用方定。 */
+  sessionStatus?: SessionStatus;
   /** 会话被阻塞问答挂起：尾部签名要带上它（那行也是「尾部进了新内容」）。 */
   answerPending: boolean;
   /** 挂起中不贴底（藏起来的扇子不抢滚动）。 */
   minimized: boolean;
 }) {
-  const { sessionId, projectId, lifecycle, harness, answerPending, minimized } = deps;
-  const { statuses } = useSessionStatus();
+  const { sessionId, projectId, lifecycle, harness, sessionStatus, answerPending, minimized } = deps;
 
   const fail = useCallback((e: unknown): void => {
     setError(e instanceof Error ? e.message : String(e));
@@ -263,6 +265,19 @@ export function useConvThread(deps: {
       void loadAnswers();
     }
   }, [answerPending, loadAnswers]);
+
+  // 回前台补拍（2026-11-27 实测）：弹出窗后台时浏览器节流定时器/SSE 心跳判活，
+  // 静默掐流后帧不到、防抖不跑，队列行停在旧状态（切回主窗正常——主窗流活着）。
+  // visibilitychange 回前台时补一轮对话与消息行，与失活窗内落下的状态对齐。
+  useEffect(() => {
+    const onVisible = (): void => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshMessages();
+      void loadNewest();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refreshMessages, loadNewest]);
 
   // 缓存写盘节流：entries 随 SSE 500ms 一拍刷新，逐拍 JSON.stringify 上百条长
   // 正文再同步写 sessionStorage 会卡主线程（会话越长越明显）。攒到 2s 写一次，
@@ -630,6 +645,10 @@ export function useConvThread(deps: {
    *  布局抖动顺带触发 scroll，把 stick 误记成非贴底，视口从此停在半空。用户
    *  滚动前的所有布局变化都维持贴底，不给误记机会。 */
   const userScrolled = useRef(false);
+  /** 手指还在屏上（touch start → end）：滑动进行中贴底跟随不抢视口——滑经底部
+   *  40px 内那几拍 stick=true，迟渲染一撑高就 scrollTop=scrollHeight，与手指
+   *  滚动对抗 = 偶发闪动（2026-11-26 用户实测）。抬起后恢复跟随。 */
+  const touching = useRef(false);
   const atBottom = (): boolean => {
     const el = threadRef.current;
     return !!el && el.scrollHeight - el.scrollTop - el.clientHeight <= 40;
@@ -655,7 +674,7 @@ export function useConvThread(deps: {
     return () => ro.disconnect();
   }, []);
   const tailKey = thread[thread.length - 1]?.key;
-  const status = statuses.get(sessionId);
+  const status = sessionStatus;
   /** 尾上的在途提示：压缩中（状态总线同一判据；压缩与尾条是谁无关，照挂）显
    *  「压缩会话中…」，否则会话正在跑这一轮（含 5min 静默兜底）而尾条仍是用户
    *  那条 → 回复还在路上，显「生成中…」；中断态压在这两者之上（ESC 打断后宿主
@@ -695,7 +714,7 @@ export function useConvThread(deps: {
   const lastTail = useRef<string | undefined>(undefined);
   // 布局阶段就贴底（不是渲染完再补）：首屏那一页回来时先画在顶部再跳一下很难看
   useLayoutEffect(() => {
-    if (minimized || entries === null || tailSig === lastTail.current) return;
+    if (minimized || touching.current || entries === null || tailSig === lastTail.current) return;
     lastTail.current = tailSig;
     if (!stick.current) return;
     const el = threadRef.current;
@@ -710,7 +729,7 @@ export function useConvThread(deps: {
     const inner = contentRef.current;
     if (!inner) return;
     const ro = new ResizeObserver(() => {
-      if (minimized || !stick.current) return;
+      if (minimized || touching.current || !stick.current) return;
       const el = threadRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     });
@@ -734,7 +753,7 @@ export function useConvThread(deps: {
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error, setError,
     threadRef, contentRef,
-    stick, atBottom, lastScroll, lastAnchor, restoreAnchor, anchorAtTop, userScrolled,
+    stick, atBottom, lastScroll, lastAnchor, restoreAnchor, anchorAtTop, userScrolled, touching,
     compacting, interrupted, generating, failed, liveText,
     pull,
     refreshMessages,

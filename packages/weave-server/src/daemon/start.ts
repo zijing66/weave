@@ -43,7 +43,7 @@ import { tokenFileOf } from '../repositories/peers.js';
 import { QuestionTracker } from '../hooks/question-tracker.js';
 import { ActivityTracker } from '../hooks/activity-tracker.js';
 import { SideQuestionRepository } from '../repositories/side-questions.js';
-import { claimSideAnswer, type SideQuestionDeps } from '../hooks/side-questions.js';
+import { claimSideAnswer, rearmSideSettles, type SideQuestionDeps } from '../hooks/side-questions.js';
 import { DashboardRateCache } from '../hooks/dashboard-rate.js';
 import { startDashboardPusher } from './dashboard-pusher.js';
 import { MetricsSampler } from './metrics-sampler.js';
@@ -459,6 +459,9 @@ export async function startDaemon(): Promise<void> {
     // 梯子会把后面的裸 ESC / Ctrl+B 打进主线程（Ctrl+B 转后台 = 收尾杀掉当前回合）。
     settle: (row) => void messageDeliverer.closeSidePanel(row.sessionId),
   };
+  // 重启恢复稳定窗：内存计时器随进程走了，answered 未落定的行重挂收尾（btw 面板滞留的
+  // 缺口之一；窗已闭的不补发——补一记 ESC 可能打断主回合）。
+  rearmSideSettles(sideQuestionDeps);
   const watch = new WatchService(projects);
   watch.start();
   // 数据变更帧总线：SSE 的载荷推送源（各隐藏刷新器共用一条）。
@@ -531,6 +534,22 @@ export async function startDaemon(): Promise<void> {
     { key: 'sessionLiveness', shouldRun: () => dataBus.hasSubscribers() },
   );
   livenessRefresher.start();
+  // Web 终端实例锚点快照（sessionId → 活 headless 实例 id）：实例退出/换绑没有
+  // hook 事件，前端 pane 账里的旧实例 id 不清就常驻死黑——这条帧驱动前端及时清。
+  const webInstanceRefresher = new SnapshotRefresher(
+    () => {
+      const bySession: Record<string, string> = {};
+      for (const inst of agentInstances.listHeadless()) {
+        if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
+          bySession[inst.harnessSessionId] = inst.id;
+        }
+      }
+      return { bySession };
+    },
+    dataBus,
+    { key: 'webInstance', shouldRun: () => dataBus.hasSubscribers() },
+  );
+  webInstanceRefresher.start();
   // 会话中断态同理，且更极端：按 ESC 打断后多数连 Stop 都不发（实测 45 次里 41 次），
   // 会话会永远停在「生成中」。只探「看着还在跑」的会话（turnOpen），周期比判活短
   // ——零子进程，就一次 statSync（文件没长过连读都省）。
@@ -1009,6 +1028,7 @@ export async function startDaemon(): Promise<void> {
     runtimeSup.stop();
     terminalRefresher.stop();
     livenessRefresher.stop();
+    webInstanceRefresher.stop();
     interruptRefresher.stop();
     effortRefresher.stop();
     syncScheduler.stop();

@@ -84,15 +84,20 @@ export class SideQuestionRepository {
    * 待答超窗落定（时间窗过了宿主不会再作答：面板可能被 Esc 关掉、主回合可能
    * 已经收尾）。惰性执行——在列表读取前跑一次，不另起定时器。
    */
-  expirePending(before: string): number {
-    return Number(
-      this.db
-        .prepare(
-          `UPDATE side_questions SET status = 'timeout'
-           WHERE status = 'pending' AND asked_at < ?`,
-        )
-        .run(before).changes,
-    );
+  expirePending(before: string): SideQuestionRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM side_questions WHERE status = 'pending' AND asked_at < ?`,
+      )
+      .all(before);
+    if (rows.length === 0) return [];
+    this.db
+      .prepare(
+        `UPDATE side_questions SET status = 'timeout'
+         WHERE status = 'pending' AND asked_at < ?`,
+      )
+      .run(before);
+    return rows.map(toRow);
   }
 
   /**
@@ -131,6 +136,19 @@ export class SideQuestionRepository {
       : this.db
           .prepare('SELECT * FROM side_questions WHERE session_id = ? ORDER BY id DESC LIMIT ?')
           .all(sessionId, limit);
+    return rows.map(toRow);
+  }
+
+  /** 已答且 answeredAt 落在窗内的行（重启恢复稳定窗收尾计时用；时间序升序）。 */
+  listAnsweredBetween(from: string, to: string): SideQuestionRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM side_questions
+         WHERE status = 'answered' AND answered_at IS NOT NULL
+               AND answered_at >= ? AND answered_at < ?
+         ORDER BY answered_at`,
+      )
+      .all(from, to);
     return rows.map(toRow);
   }
 

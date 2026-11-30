@@ -792,7 +792,11 @@ export function withPlan(entries: readonly ConvEntry[], plan: SessionPlan | null
     text: plan.text,
     plan: true,
   };
-  const at = entries.findIndex((e) => (e.eventId ?? 0) > plan.eventId);
+  // 插入锚按**时刻**（与 withPreQuestion 同一条时间线）：plan.eventId 是
+  // ExitPlanMode 工具调用的事件 id，它不在对话条目里（对话只收开轮/闭轮），而
+  // 旁白段（withNarration 先跑）没有 eventId——按 eventId 比较会跳过所有时刻
+  // 更晚的旁白，计划被插到后来的消息下方（2026-11-27 用户实测）。
+  const at = entries.findIndex((e) => Date.parse(e.at) > Date.parse(plan.at));
   return at < 0 ? [...entries, entry] : [...entries.slice(0, at), entry, ...entries.slice(at)];
 }
 

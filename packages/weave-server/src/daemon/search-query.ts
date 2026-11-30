@@ -1,8 +1,8 @@
 /**
  * 全局搜索的查询语法解析（GitHub Search Syntax 风格，纯函数零 IO）：
- * 裸词（AND 隐含）、`"引号短语"`、`-排除`、`:chat` 分类限定、
- * `project:<名或id>`、`session:<id或标题>`。分类限定符用「冒号起头 /
- * 空格后冒号」——`in` 这类普通词不会误触发。
+ * 裸词（AND 隐含）、`"引号短语"`、`-排除`；限定词**统一冒号起头**——
+ * `:chat` 分类、`:project:<名或id>`、`:session:<id或标题>`（冒号是限定
+ * 触发符，`in`/`project:` 这类普通词不误触发）。
  * 解析只此一处——`/search` 与联邦 call `search` 共用；无语法 token 的纯文本
  * 解析后 terms=[q]、scopes 全 true（联邦兼容基线）。未知 key/value 按
  * 普通词落 terms（容错：打错字仍能搜，只是不命中限定）。
@@ -98,47 +98,54 @@ export function parseSearchQuery(q: string): ParsedQuery {
     }
     if (token.startsWith('-') && token.length > 1) {
       const rest = token.slice(1);
-      // -:chat = 排除分类（只关掉该路，其余 scope 不动）
-      const negScope = rest.startsWith(':') ? scopeOf(rest.slice(1)) : null;
-      if (negScope) {
-        scopes[negScope] = false;
-        excludedScopes.add(negScope);
-        continue;
+      // -:chat / -:project:3 = 排除限定（分类只关该路；项目/会话排除值暂不进
+      // ParsedQuery，回落为普通排除词）
+      if (rest.startsWith(':')) {
+        const body = rest.slice(1);
+        const scope = scopeOf(body);
+        if (scope) {
+          scopes[scope] = false;
+          excludedScopes.add(scope);
+          continue;
+        }
       }
       excludes.push(rest);
       continue;
     }
     const lower = token.toLowerCase();
-    // 分类限定 = 冒号起头（:chat / :file / :content / :session）
-    if (lower.startsWith(':')) {
-      const value = lower.slice(1);
-      const scope = value ? scopeOf(value) : null;
+    // 限定词统一冒号起头（:chat / :project: / :session:）；空值（光标停在冒号
+    // 上）忽略，不当搜索词；未知值容错落 terms（打错字仍能搜）。
+    const qualified = (body: string): boolean => {
+      const scope = scopeOf(body);
       if (scope) {
         scopes[scope] = true;
         anyScope = true;
-        continue;
+        return true;
       }
-      if (!value) continue; // 空值（光标停在冒号上）：忽略，不当搜索词
-      terms.push(token);
-      continue;
-    }
-    if (lower.startsWith('project:')) {
-      const value = token.slice(8);
-      if (value) {
-        if (/^\d+$/.test(value)) projectId = Number(value);
-        else projectName = value;
-        continue;
+      const pm = /^project:(.*)$/.exec(body);
+      if (pm) {
+        const value = pm[1]!;
+        if (value) {
+          if (/^\d+$/.test(value)) projectId = Number(value);
+          else projectName = value;
+        }
+        return true;
       }
-      terms.push(token);
-      continue;
-    }
-    if (lower.startsWith('session:')) {
-      const value = token.slice(8);
-      if (value) {
-        if (ID_LIKE.test(value)) sessionId = value;
-        else sessionTitle = value;
-        continue;
+      const sm = /^session:(.*)$/.exec(body);
+      if (sm) {
+        const value = sm[1]!;
+        if (value) {
+          if (ID_LIKE.test(value)) sessionId = value;
+          else sessionTitle = value;
+        }
+        return true;
       }
+      return false;
+    };
+    if (lower.startsWith(':')) {
+      const body = lower.slice(1);
+      if (!body) continue; // 裸冒号：忽略
+      if (qualified(body)) continue;
       terms.push(token);
       continue;
     }

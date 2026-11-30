@@ -22,6 +22,7 @@ export type DataKey =
   | 'sessionLiveness'
   | 'sessionInterrupt'
   | 'sessionEffort'
+  | 'webInstance'
   | 'sessionActivity'
   | 'sessionQuestions'
   | 'inflightCounts'

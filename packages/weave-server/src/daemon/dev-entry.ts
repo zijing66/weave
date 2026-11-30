@@ -36,7 +36,7 @@ import { MessageDeliverer } from '../hooks/message-deliverer.js';
 import { QuestionTracker } from '../hooks/question-tracker.js';
 import { ActivityTracker } from '../hooks/activity-tracker.js';
 import { SideQuestionRepository } from '../repositories/side-questions.js';
-import { claimSideAnswer, type SideQuestionDeps } from '../hooks/side-questions.js';
+import { claimSideAnswer, rearmSideSettles, type SideQuestionDeps } from '../hooks/side-questions.js';
 import { DashboardRateCache } from '../hooks/dashboard-rate.js';
 import { startDashboardPusher } from './dashboard-pusher.js';
 import { MetricsSampler } from './metrics-sampler.js';
@@ -468,6 +468,8 @@ async function main(): Promise<void> {
     // 梯子会把后面的裸 ESC / Ctrl+B 打进主线程（Ctrl+B 转后台 = 收尾杀掉当前回合）。
     settle: (row) => void messageDeliverer.closeSidePanel(row.sessionId),
   };
+  // 重启恢复稳定窗（同 start.ts 口径）：answered 未落定的行重挂收尾计时。
+  rearmSideSettles(sideQuestionDeps);
   const watch = new WatchService(projects);
   watch.start();
   const terminalRefresher = new TerminalTopologyRefresher(
@@ -515,6 +517,21 @@ async function main(): Promise<void> {
     { key: 'sessionLiveness', shouldRun: () => dataBus.hasSubscribers() },
   );
   livenessRefresher.start();
+  // Web 终端实例锚点快照（与生产入口同一装配）：驱动前端 pane 账清陈旧实例 id。
+  const webInstanceRefresher = new SnapshotRefresher(
+    () => {
+      const bySession: Record<string, string> = {};
+      for (const inst of agentInstances.listHeadless()) {
+        if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
+          bySession[inst.harnessSessionId] = inst.id;
+        }
+      }
+      return { bySession };
+    },
+    dataBus,
+    { key: 'webInstance', shouldRun: () => dataBus.hasSubscribers() },
+  );
+  webInstanceRefresher.start();
   // 会话中断态（同上）：ESC 打断后多数连 Stop 都不发，只探看着还在跑的会话。
   const interruptRefresher = new SnapshotRefresher(
     () => {
@@ -973,6 +990,7 @@ async function main(): Promise<void> {
     runtimeSup.stop();
     terminalRefresher.stop();
     livenessRefresher.stop();
+    webInstanceRefresher.stop();
     interruptRefresher.stop();
     effortRefresher.stop();
     shutdownPetWindow();

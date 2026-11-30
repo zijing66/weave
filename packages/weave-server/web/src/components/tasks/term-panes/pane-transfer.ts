@@ -338,10 +338,24 @@ export function adjustFrameWeights(frameId: string, path: number[], index: numbe
   writeFrame({ ...frame, layout: encodeLayout(adjustWeightsTree(layout, path, index, delta)) });
 }
 
-export function reclaimPaneFrame(frameId: string): void {
+/** 切回（逐视图）：视图元信息带回主窗（弹窗摘完最后一扇即自关）。
+ *  不带视图 = 整页切回（单 pane 页时代语义，逐扇时代的整页收尾）。 */
+export function reclaimPaneFrame(frameId: string, view?: { sessionId: string; kind: 'conversation' | 'terminal' }): void {
   const frame = readPaneTransfer(frameId);
   if (!frame) return;
-  localStorage.setItem(PREFIX + frameId, JSON.stringify({ ...frame, state: 'returning' }));
+  if (!view) {
+    localStorage.setItem(PREFIX + frameId, JSON.stringify({ ...frame, state: 'returning' }));
+    changed();
+    return;
+  }
+  // key 形有历史两样（spawn 路径 terminal:terminal:<instanceId>），按内容认领不按 key
+  const hit = Object.entries(frame.views).find(([, v]) => v.kind === view.kind && v.sessionId === view.sessionId);
+  if (!hit) return;
+  const [viewId] = hit;
+  const views = { ...frame.views };
+  delete views[viewId];
+  const layout = removePane(frameLayoutOf(frame) ?? ({ kind: 'pane', paneId: viewId } as LayoutNode), viewId);
+  localStorage.setItem(PREFIX + frameId, JSON.stringify({ ...frame, views, layout: layout ? encodeLayout(layout) : null }));
   changed();
 }
 

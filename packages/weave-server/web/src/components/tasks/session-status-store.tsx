@@ -18,13 +18,14 @@ import {
 import type { ModelAliasTarget } from '@weavecode/harness';
 import { useAuthState } from '@/lib/auth';
 import { useToast } from '@/components/Toast';
-import { subscribeHook, subscribePush, paneSessionId, type HookFrame } from '@/lib/sse';
+import { subscribeHook, subscribePush, paneSessionIds, type HookFrame } from '@/lib/sse';
 import {
   mergeSharedAccount,
   readSharedAccount,
   subscribeSharedAccount,
   writeSharedAccount,
 } from './shared-account';
+import { reconcileWebInstances } from './term-panes/term-pane-store';
 import {
   countSessionsByHarness,
   deriveSessionStatus,
@@ -71,7 +72,7 @@ function shareSnapshot(
   questions: PendingQuestionEntry[],
   modelCatalog: Record<string, ModelAliasTarget[]>,
 ): void {
-  if (paneSessionId()) {
+  if (paneSessionIds().length > 0) {
     mergeSharedAccount({ dispatches, questions, modelCatalog });
     return;
   }
@@ -189,7 +190,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           }
         }
         // 主窗生产者：行补丁落账即同步共享快照（消费窗靠它对齐）
-        if (changed && !paneSessionId()) {
+        if (changed && paneSessionIds().length === 0) {
           shareSnapshot(next, dispatchesRef.current, [...questionsRef.current.values()], r.modelCatalog ?? {});
         }
         return changed ? next : prev;
@@ -205,7 +206,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async (): Promise<string | null> => {
     // pane 窗不拉全量 sessions（账本是共享的，主窗管）——只拉派发与待答面。
-    const pane = paneSessionId() != null;
+    const pane = paneSessionIds().length > 0;
     const [s, d, q] = await Promise.allSettled([
       pane ? Promise.resolve(null) : api.listSessions(),
       api.listHookDispatches({ limit: 200 }),
@@ -222,6 +223,13 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       setSessions(() => applyRowPush(full.sessions, rowPush.current));
       setModelCatalog(full.modelCatalog ?? {});
       lastFullAt.current = Date.now();
+      // 行里就带着活实例 id：全量落账即对账一次（push 'webInstance' 只在变化时推，
+      // 后开页面/新订阅者靠这里拿到当前值）
+      const bySession: Record<string, string> = {};
+      for (const row of full.sessions) {
+        if (row.webInstanceId) bySession[row.sessionId] = row.webInstanceId;
+      }
+      reconcileWebInstances(bySession);
     }
     shareSnapshot(
       s.status === 'fulfilled' && s.value ? s.value.sessions : sessionsRef.current,
@@ -264,8 +272,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   // 行补丁保持实时（见下方 hook 订阅——pane 分支照常 patchRows）。
   useEffect(() => {
     if (auth !== 'authenticated') return;
-    const paneSid = paneSessionId();
-    if (paneSid) {
+    const paneMode = paneSessionIds().length > 0;
+    if (paneMode) {
       const snap = readSharedAccount();
       if (snap?.sessions) {
         setSessions(applyRowPush(snap.sessions, rowPush.current));
@@ -274,20 +282,33 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         setModelCatalog(snap.modelCatalog);
         setSettled({ sessions: true, dispatches: true, questions: true });
       }
-      void patchRows([paneSid]);
+      void patchRows(paneSessionIds());
       return;
     }
     void refreshWithToast();
   }, [auth, refreshWithToast, patchRows]);
 
   // 消费者对齐：主窗广播「账本变了」即重读快照（pane 窗不开全局流，账本变化全靠它）。
+  // 会话行**按新鲜度合并**（lastSeenAt 新者胜），不整份替换——本窗帧驱动的 patchRows
+  // 常比主窗对同一会话的整拉快半拍，无脑覆盖会把刚 patch 到的 turnOpen/lastSeenAt
+  // 盖回旧值，「生成中」间歇闪灭（2026-11-27 用户实测，主窗越忙越频发）。
   useEffect(() => {
-    if (!paneSessionId()) return;
+    if (paneSessionIds().length === 0) return;
     return subscribeSharedAccount(() => {
       const snap = readSharedAccount();
-      if (!snap?.sessions) return;
-      // 本窗 push 行补丁（帧驱动的 pidAlive/effort 等）并上快照后整份替换
-      setSessions(applyRowPush(snap.sessions, rowPush.current));
+      const snapSessions = snap?.sessions;
+      if (!snapSessions) return;
+      setSessions((prev) => {
+        const merged = new Map(prev?.map((s) => [s.sessionId, s]) ?? []);
+        for (const row of snapSessions) {
+          const cur = merged.get(row.sessionId);
+          merged.set(
+            row.sessionId,
+            cur && Date.parse(cur.lastSeenAt) > Date.parse(row.lastSeenAt) ? cur : row,
+          );
+        }
+        return applyRowPush([...merged.values()], rowPush.current);
+      });
       setDispatches(snap.dispatches);
       setQuestions(new Map(snap.questions.map((entry) => [entry.sessionId, entry])));
       setModelCatalog(snap.modelCatalog);
@@ -344,6 +365,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       subscribePush<PendingQuestionEntry[]>('sessionQuestions', (entries) => {
         setQuestions(new Map(entries.map((entry) => [entry.sessionId, entry])));
       }),
+      // Web 终端实例锚点快照：pane 账里的陈旧实例 id 就此闭环（清死 pane / 换绑）。
+      subscribePush<{ bySession?: Record<string, string> }>('webInstance', (p) => {
+        if (p.bySession) reconcileWebInstances(p.bySession);
+      }),
     ];
     return () => {
       for (const off of offs) off();
@@ -365,7 +390,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       const full = wantFull;
       wantFull = false;
       // pane 窗口只关心自己那条会话：整拍都收敛成一次行补丁，全量清单不在窄窗职责里。
-      if (paneSessionId()) {
+      if (paneSessionIds().length > 0) {
         if (ids.length > 0) void patchRows(ids);
         return;
       }
@@ -564,3 +589,4 @@ export function useSessionStatus(): SessionStatusValue {
   if (!v) throw new Error('useSessionStatus must be used within SessionStatusProvider');
   return v;
 }
+

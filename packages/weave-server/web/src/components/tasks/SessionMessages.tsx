@@ -24,6 +24,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { QuestionAnswer } from './QuestionAnswer';
 import { SessionChainPanel } from './SessionChainPanel';
 import { TerminalPanes } from './term-panes/TerminalPanes';
+import { TerminalView } from '@/components/TerminalView';
 import { useTermPanes } from './term-panes/term-pane-store';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -46,9 +47,8 @@ import { SessionStatusIcon } from './SessionStatusIcon';
 import { errorText, useActionFeedback, type ActionState } from '@/lib/action-feedback';
 import { formatStamp } from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from './lifecycle';
-import { subscribeHook, subscribePush } from '@/lib/sse';
 import { useSessionStatus } from './session-status-store';
-import type { PendingQuestionEntry } from '@/lib/api/messages';
+import { useSessionScopeOrNull } from './session-scope';
 import { useConvThread } from './use-conv-thread';
 import { useDraftEditor } from './use-draft-editor';
 import { useConvSelect } from './use-conv-select';
@@ -163,6 +163,8 @@ export function SessionMessages({
   pane,
   onFrameReclaim,
   onFrameClose,
+  headerCursor,
+  paneTerminal,
 }: {
   sessionId: string;
   /** 会话所属项目（路由锚点；会话可能采集到跨项目事件，过滤只按 sessionId）。 */
@@ -211,6 +213,12 @@ export function SessionMessages({
   onFrameReclaim?: () => void;
   /** 框架页窗控·关闭（头部右上角最右）：释放这扇 pane（主窗占位一并撤）。 */
   onFrameClose?: () => void;
+  /** 框架页 pane 头部 = 拖拽把手：'grab'（悬停提示可拖）/'grabbing'（拖拽中）/
+   *  缺省（主窗/浮窗）不带拖拽语义。 */
+  headerCursor?: 'grab' | 'grabbing';
+  /** 框架页 pane 的就地 Web 终端（ConversationPane 自持实例 id）：非空时终端
+   *  覆盖「过滤行+气泡区+输入区」整块、只留标题行——与主窗 panel 覆盖同形。 */
+  paneTerminal?: { instanceId: string; onClose: () => void } | null;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -224,39 +232,27 @@ export function SessionMessages({
   const [paneChainOpen, setPaneChainOpen] = useState(false);
   /** 回退选择器（输入框敲 `/rewind` 开）：宿主面板由服务端驱动，这扇只做选择。 */
   const [rewindOpen, setRewindOpen] = useState(false);
-  const { sessions, statuses, refresh, modelCatalog, questions } = useSessionStatus();
+  const { sessions, statuses, refresh, modelCatalog: globalModelCatalog, questions } = useSessionStatus();
+  /** 会话域缝：pane 形态走单会话域（结构隔离，pane 互不影响——见 session-scope.tsx），
+   *  嵌入态走全局状态总线。两 hook 都调用再择值（不条件调用 hooks）。 */
+  const scope = useSessionScopeOrNull();
+  const sessionRow = pane
+    ? (scope?.sessionRow ?? null)
+    : (sessions?.find((s) => s.sessionId === sessionId) ?? null);
+  const status = pane ? scope?.status : statuses.get(sessionId);
+  const modelCatalog = pane ? (scope?.modelCatalog ?? globalModelCatalog) : globalModelCatalog;
+  /** pane 形态的「重拉」：会话域 refreshRow（行+目录），包成全局 refresh 的签名。 */
+  const paneRefresh = useCallback(async (): Promise<string | null> => {
+    await scope?.refreshRow();
+    return null;
+  }, [scope?.refreshRow]);
   /** 挂着待答问题时宿主在等键盘（模态框），此刻发的消息既送不进去也容易打乱作答
-   *  ⇒ 整个输入面（输入框与同排按钮）置灰。pane 形态的状态总线不带问题清单——
-   *  就地拉一次挂起态（条目整份留存，作答弹窗要用）。 */
-  const [paneQuestionEntries, setPaneQuestionEntries] = useState<PendingQuestionEntry[]>([]);
-  useEffect(() => {
-    if (!pane) return;
-    let alive = true;
-    const load = (): void => {
-      api
-        .listQuestions()
-        .then((entries) => {
-          if (alive) setPaneQuestionEntries(entries);
-        })
-        .catch(() => {});
-    };
-    load();
-    // 待答面变化走 sessionQuestions 快照帧（tracker 变化即推，无需帧到重拉）；
-    // 老 daemon 无此帧时由 event.ingested 兜底重拉一拍。
-    const offPush = subscribePush<PendingQuestionEntry[]>('sessionQuestions', (entries) => {
-      setPaneQuestionEntries(entries);
-    });
-    const off = subscribeHook(load, ['event.ingested']);
-    return () => {
-      alive = false;
-      offPush();
-      off();
-    };
-  }, [pane, sessionId]);
+   *  ⇒ 整个输入面（输入框与同排按钮）置灰。pane 形态的问题清单在会话域
+   *  （session-scope 的 sessionQuestions 订阅），嵌入态走全局状态总线。 */
+  const paneEntry = pane ? scope?.question ?? null : null;
   /** pane 形态的就地作答：与主窗同一枚 QuestionAnswer 弹窗（数据全走独立 API，
    *  不依赖 TasksPanel 回调链）。 */
   const [paneAnswerOpen, setPaneAnswerOpen] = useState(false);
-  const paneEntry = paneQuestionEntries.find((e) => e.sessionId === sessionId) ?? null;
   // 本会话的 panel 终端 pane（Web 终端盖在气泡区的账；pane 与会话同生命周期）
   const termPanes = useTermPanes();
   const panelPaneIds = useMemo(
@@ -274,8 +270,7 @@ export function SessionMessages({
     error,
     threadRef,
     contentRef,
-    stick, atBottom, lastScroll, lastAnchor, anchorAtTop, userScrolled,
-    status,
+    stick, atBottom, lastScroll, lastAnchor, anchorAtTop, userScrolled, touching,
     compacting, interrupted, generating, failed, liveText,
     pull,
     refreshMessages,
@@ -286,6 +281,7 @@ export function SessionMessages({
     projectId,
     lifecycle,
     harness: capability.harness,
+    sessionStatus: pane ? scope?.status : statuses.get(sessionId),
     answerPending: answerPending === true,
     minimized,
   });
@@ -460,10 +456,7 @@ export function SessionMessages({
   );
   const federatedPeers = pane ? shuttle.federatedPeers : federatedMain;
   const shuttleProjects = useMemo(() => projects ?? [], [projects]);
-  const shuttleProjectId = useMemo(
-    () => sessions?.find((s) => s.sessionId === sessionId)?.projectId ?? null,
-    [sessions, sessionId],
-  );
+  const shuttleProjectId = projectId;
   const handleShuttlePick = useCallback(
     (picked: string, name: string) => {
       insertSessionTarget(picked, name);
@@ -497,10 +490,10 @@ export function SessionMessages({
   );
   /** 标题换 superagent 版（「引用项目/会话」）：当前会话属于内建超级代理仓才换。 */
   const superagentTitle = useMemo(
-    () => sessions?.find((s) => s.sessionId === sessionId) != null
+    () => sessionRow != null
       ? (projects ?? []).some((p) => p.superagent && p.id === shuttleProjectId)
       : false,
-    [sessions, sessionId, projects, shuttleProjectId],
+    [sessionRow, projects, shuttleProjectId],
   );
 
   /** placeholder 上的引用块触发符：只摆这个 harness 真能敲出来的（`@` 看
@@ -590,18 +583,18 @@ export function SessionMessages({
 
   // 会话控制面（执行模式/模型/effort）：显示恒为「最后已知」，切换只标本地乐观态
   const {
-    sessionRow, modeNames, modelNames, effortLevels,
+    sessionRow: controlsRow, modeNames, modelNames, effortLevels,
     currentMode, contextLabel, contextPercent, modePending, modeTint,
     cycleMode, applyModel, applyEffort, modelOptions, modelValue, modelDisplay,
   } = useSessionControls({
     sessionId,
     harness: capability.harness,
-    sessionRow: sessions?.find((s) => s.sessionId === sessionId),
+    sessionRow: sessionRow ?? undefined,
     modelCatalog,
     fb,
     t,
     show,
-    refresh,
+    refresh: pane ? paneRefresh : refresh,
   });
 
   // 浮窗几何域：尺寸/位移记忆、拖角缩放、标题栏拖动、全屏快照
@@ -887,7 +880,13 @@ export function SessionMessages({
             'contents',
           )}
         >
-          <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
+          <div
+            className={cn(
+              'col-start-1 row-start-1 flex min-w-0 items-center gap-1.5',
+              headerCursor === 'grabbing' && 'cursor-grabbing select-none',
+              headerCursor === 'grab' && 'cursor-grab',
+            )}
+          >
             {/* 与会话列表同一枚状态图标（SessionStatusIcon 唯一渲染点）：跑马灯/静态
                 形/状态点三种形态都跟列表一致，不再自画 */}
             <SessionStatusIcon status={status ?? 'open'} harness={capability.harness} />
@@ -897,23 +896,23 @@ export function SessionMessages({
               </p>
               <p className="truncate text-10 text-neutral-500">
                 {projectLabel}
-                {sessionRow?.worktree && (
+                {controlsRow?.worktree && (
                   <span
                     className={cn(
                       'ml-1.5 inline-block rounded px-1 align-[1px] text-10 leading-tight',
-                      sessionRow.worktree.status === 'active' && 'bg-sky-500/15 text-sky-300',
-                      sessionRow.worktree.status === 'merged' && 'bg-emerald-500/15 text-emerald-300',
-                      sessionRow.worktree.status === 'conflict' && 'bg-amber-500/15 text-amber-300',
-                      sessionRow.worktree.status === 'error' && 'bg-red-500/15 text-red-300',
+                      controlsRow.worktree.status === 'active' && 'bg-sky-500/15 text-sky-300',
+                      controlsRow.worktree.status === 'merged' && 'bg-emerald-500/15 text-emerald-300',
+                      controlsRow.worktree.status === 'conflict' && 'bg-amber-500/15 text-amber-300',
+                      controlsRow.worktree.status === 'error' && 'bg-red-500/15 text-red-300',
                     )}
                     title={
-                      sessionRow.worktree.status === 'conflict' || sessionRow.worktree.status === 'error'
-                        ? sessionRow.worktree.message ?? undefined
-                        : sessionRow.worktree.branch
+                      controlsRow.worktree.status === 'conflict' || controlsRow.worktree.status === 'error'
+                        ? controlsRow.worktree.message ?? undefined
+                        : controlsRow.worktree.branch
                     }
                   >
                     {t(
-                      `tasks.worktreeStatus.${sessionRow.worktree.status}` as Parameters<typeof t>[0],
+                      `tasks.worktreeStatus.${controlsRow.worktree.status}` as Parameters<typeof t>[0],
                     )}
                   </span>
                 )}
@@ -970,13 +969,29 @@ export function SessionMessages({
 
         {/* Web 终端要盖住的区域（过滤行 + 气泡区 + 分界条 + 输入区）的壳：
             panel 面覆盖层铺满这里，头部标题行与状态行照常可见；「收起 Web 终端」
-            X 关 pane 后自然回落对话。pane 形态（弹出窗）不渲染——弹出窗的终端
-            走 attachFrameView（PaneFramePage 布局树），term-pane-store 是跨窗
-            共享账，这里再渲染一层会出现第二份终端与「弹出到新窗口」误弹。 */}
+            X 关 pane 后自然回落对话。pane 形态（弹出窗）走 paneTerminal 就地覆盖
+            （ConversationPane 自持实例，不进 term-pane-store——跨窗共享账会在
+            主窗再渲染一份）。 */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {embedded && !pane && panelPaneIds.length > 0 && (
           <div className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded bg-neutral-900">
             <TerminalPanes slot="panel" projectId={projectId} />
+          </div>
+        )}
+        {pane && paneTerminal && (
+          <div className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded bg-neutral-900">
+            <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.06] bg-neutral-900/80 px-2 py-1 text-10 text-neutral-500">
+              <span className="min-w-0 truncate">{label}</span>
+              <button
+                type="button"
+                aria-label={t('tasks.webTerminalClose')}
+                onClick={paneTerminal.onClose}
+                className="ml-auto shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+            <TerminalView instanceId={paneTerminal.instanceId} />
           </div>
         )}
 
@@ -1056,8 +1071,8 @@ export function SessionMessages({
             )}
             {/* B5 并回冲突/失败卡的两枚 AI 通道（冲突闭环恒走 AI）：重试恒在，
                 修补只在冲突态摆（error 多为环境问题，改派修补不解决问题）。 */}
-            {sessionRow?.worktree &&
-              (sessionRow.worktree.status === 'conflict' || sessionRow.worktree.status === 'error') && (
+            {controlsRow?.worktree &&
+              (controlsRow.worktree.status === 'conflict' || controlsRow.worktree.status === 'error') && (
                 <>
                   <button
                     type="button"
@@ -1073,7 +1088,7 @@ export function SessionMessages({
                     />
                     <span className="max-lg:hidden">{t('tasks.worktreeRetry')}</span>
                   </button>
-                  {sessionRow.worktree.status === 'conflict' && (
+                  {controlsRow.worktree.status === 'conflict' && (
                     <button
                       type="button"
                       aria-label={t('tasks.worktreeRepair')}
@@ -1168,14 +1183,21 @@ export function SessionMessages({
           }}
           onTouchStart={(e) => {
             userScrolled.current = true;
+            touching.current = true;
             pull.touchStart(e.touches[0]?.clientY ?? 0);
           }}
           onTouchMove={(e) => {
             userScrolled.current = true;
             pull.touchMove(e.touches[0]?.clientY ?? 0);
           }}
-          onTouchEnd={pull.touchEnd}
-          onTouchCancel={pull.touchEnd}
+          onTouchEnd={() => {
+            touching.current = false;
+            pull.touchEnd();
+          }}
+          onTouchCancel={() => {
+            touching.current = false;
+            pull.touchEnd();
+          }}
           // 嵌入右栏时右栏本身没有卡片壳（见上面的面板类），气泡区就成了「白底上
           // 一片没有边的对话」——给滚动区自己描一圈（用户报「气泡显示区域没有边框」）。
           // 浮窗/全屏那份外层已经有一圈边框，这里不再叠。
@@ -2065,7 +2087,7 @@ export function SessionMessages({
                 </button>
                 {/* 会话活动（子 agent/任务/后台 shell）：与图片/文件同排；无活动时
                     disabled，点开 portal popover 向上弹（不占布局）。 */}
-                <ActivityButton sessionId={sessionId} busy={statuses.get(sessionId) === 'running'} />
+                <ActivityButton sessionId={sessionId} busy={status === 'running'} />
                 {/* 两个预览区：<lg 各占一行（basis-full），lg 起同行自适应折行。
                     没有暂存件时整块不渲染——空的 `basis-full` 照样占满一行，
                     会把右侧「模式/模型」挤到下一行去（移动端每多一行都是从气泡区挤的）。 */}
@@ -2168,8 +2190,8 @@ export function SessionMessages({
                       </span>
                       <EnumSlider
                         levels={effortLevels}
-                        value={sessionRow?.effort ?? null}
-                        disabled={sessionRow?.pidAlive === false}
+                        value={controlsRow?.effort ?? null}
+                        disabled={controlsRow?.pidAlive === false}
                         title={t('tasks.effortLastKnown')}
                         onCommit={applyEffort}
                       />
@@ -2544,10 +2566,10 @@ export function SessionMessages({
             一块都渲染不出（配置里的块都要宿主 stdin 字段）就不摆（见 StatuslineBar）。 */}
         <StatuslineBar
           projectId={projectId}
-          sessionName={sessionRow?.title ?? label}
+          sessionName={controlsRow?.title ?? label}
           model={modelDisplay}
-          effort={sessionRow?.effort ?? null}
-          contextTokens={sessionRow?.contextTokens ?? null}
+          effort={controlsRow?.effort ?? null}
+          contextTokens={controlsRow?.contextTokens ?? null}
           contextPercent={contextPercent}
           inset={embedded}
         />
@@ -2750,7 +2772,7 @@ export function SessionMessages({
                 `answer:${sessionId}`,
                 async () => {
                   await api.answerQuestion(sessionId, answers);
-                  setPaneQuestionEntries(await api.listQuestions());
+                  await scope?.refreshRow();
                 },
                 { fail: (e) => t('tasks.answerFailed', { error: errorText(e) }) },
               );
@@ -2855,15 +2877,22 @@ export function SessionMessages({
         )}
 
         {/* 旁路会话（claude = /btw）：问句只有 weave 自己记，回答由采集事件认领回来。
-            关弹窗即知会服务端发一记 Esc 收掉 TUI 里的 btw 面板（fire-and-forget，
-            不挡关窗；失败静默—— settle 通道还会兜一次）。 */}
+            关弹窗即知会服务端发 Esc 收掉 TUI 里的 btw 面板（读屏验证；没关掉/失败都
+            明说——静默会让面板滞留无解）。 */}
         {sideOpen && (
           <SideQuestionDialog
             sessionId={sessionId}
             label={label}
             onClose={() => {
               setSideOpen(false);
-              void api.closeSideQuestion(sessionId).catch(() => {});
+              void api
+                .closeSideQuestion(sessionId)
+                .then((r) => {
+                  if (r.confirmed === false) show('info', t('tasks.sideCloseUnconfirmed'));
+                })
+                .catch((err: unknown) => {
+                  show('error', t('tasks.sideCloseFailed', { error: errorText(err) }));
+                });
             }}
           />
         )}
