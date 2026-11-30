@@ -146,7 +146,7 @@ async function handleSessionFilePreview(
     return;
   }
   const events = deps.hookEvents!;
-  const abs = resolveSessionPath(rel, sessionCwdOf(deps, sessionId, project), project.path);
+  const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
   const inside = project.path.endsWith(path.sep)
     ? abs.startsWith(project.path)
     : abs.startsWith(project.path + path.sep) || abs === project.path;
@@ -225,23 +225,35 @@ function sessionCwdOf(deps: WeaveServerDeps, sessionId: string, project: Project
 }
 
 /**
- * 相对路径定基：会话 cwd 起逐级上溯祖先，最后项目根，**取第一个 stat 存在
- * 的**（模型写的相对路径常相对更上层的仓库根——只按 cwd 一处定基会 404，2026-11-30
- * 实测 `temp/ota-...` 正是此类）；绝对路径与 `~` 按自身，不猜。全都不存在时回落
- * cwd 基准，由调用方如实 404。
+ * 相对路径定基候选（按优先级）：本会话 cwd 祖先链 → 本项目根 → 其他已登记项目的
+ * 根及其祖先。气泡里的路径可能引自别的工作区（2026-11-30 实测 `temp/ota-...` 的
+ * 相对基准是另一项目的上级目录，本会话自己的祖先链够不着）；同一目录只留第一次
+ * 出现的位置。
  */
-function resolveSessionPath(raw: string, cwd: string, projectPath: string): string {
+function pathBases(deps: WeaveServerDeps, sessionId: string, project: ProjectRow): string[] {
+  const roots = [sessionCwdOf(deps, sessionId, project), project.path];
+  for (const p of deps.projects.list()) if (p.id !== project.id) roots.push(p.path);
+  const out: string[] = [];
+  for (const root of roots) {
+    for (let dir = root, i = 0; i < 12; i++) {
+      if (!out.includes(dir)) out.push(dir);
+      const up = path.dirname(dir);
+      if (up === dir) break;
+      dir = up;
+    }
+  }
+  return out;
+}
+
+/**
+ * 相对路径逐档 stat，**第一个存在的**为准（只按 cwd 一处定基会 404——模型/引用
+ * 常把相对路径写在更上层的仓库根上）；绝对路径与 `~` 按自身，不猜。全都不存在
+ * 时回落第一档，由调用方如实 404。
+ */
+function resolveSessionPath(raw: string, bases: string[]): string {
   const rel = expandHome(raw.trim());
   if (path.isAbsolute(rel)) return path.normalize(rel);
-  const bases: string[] = [];
-  for (let dir = cwd, i = 0; i < 12; i++) {
-    bases.push(dir);
-    const up = path.dirname(dir);
-    if (up === dir) break;
-    dir = up;
-  }
-  bases.push(projectPath);
-  for (const base of new Set(bases)) {
+  for (const base of bases) {
     const abs = path.resolve(base, rel);
     try {
       statSync(abs);
@@ -250,7 +262,7 @@ function resolveSessionPath(raw: string, cwd: string, projectPath: string): stri
       // 候选不存在，继续
     }
   }
-  return path.resolve(cwd, rel);
+  return path.resolve(bases[0] ?? os.homedir(), rel);
 }
 
 /** 计划扫描窗口（最近的提交/写盘调用条数；一次计划模式只留最近的一两份）。 */
@@ -469,7 +481,7 @@ export async function handleSessionInsightRoutes(
       sendJson(res, 400, { error: 'Missing "rel" query' });
       return true;
     }
-    const abs = resolveSessionPath(rel, sessionCwdOf(deps, sessionId, project), project.path);
+    const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
     try {
       const st = statSync(abs);
       sendJson(res, 200, { path: abs, kind: st.isDirectory() ? 'dir' : 'file' });
@@ -506,7 +518,7 @@ export async function handleSessionInsightRoutes(
       sendJson(res, 400, { error: 'Missing "path"' });
       return true;
     }
-    const abs = resolveSessionPath(rel, sessionCwdOf(deps, sessionId, project), project.path);
+    const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
     let st: import('node:fs').Stats;
     try {
       st = statSync(abs);
