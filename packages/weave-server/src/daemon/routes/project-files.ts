@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
-import { sendJson } from '../http.js';
+import { readBody, sendJson } from '../http.js';
 import {
   attachIgnoreMarks,
   listDirLayer,
@@ -13,6 +13,7 @@ import {
 
 import { resolveWithinProject } from '../../install/reader.js';
 import { projectInScope } from '../caller-scope.js';
+import { copyFileToSystemClipboard, isLoopbackRemote } from '../system-clipboard.js';
 
 /** 项目文件面共用的 scope 闸：范围外统一口径（403，不泄露项目存在性）。 */
 function scopeGuard(
@@ -316,6 +317,60 @@ export async function handleProjectFileRoutes(
       'cache-control': 'private, max-age=60',
     });
     res.end(bytes);
+    return true;
+  }
+
+  // ---- 复制文件进系统剪贴板：POST /projects/:id/file/copy { path }。本机访问
+  //  专属（来源 loopback 才写，异机 409 回落浏览器剪贴板）；scope 闸同 GET 面。----
+  const fileCopyMatch = pathname.match(/^\/projects\/(\d+)\/file\/copy$/);
+  if (fileCopyMatch && req.method === 'POST') {
+    const project = deps.projects.getById(Number(fileCopyMatch[1]));
+    if (!project) {
+      sendJson(res, 404, { error: 'Project not found' });
+      return true;
+    }
+    if (!scopeGuard(res, project)) return true;
+    if (!isLoopbackRemote(req)) {
+      sendJson(res, 409, { error: 'Not local: clipboard write must happen on the machine running the browser', local: false });
+      return true;
+    }
+    let body: { path?: unknown };
+    try {
+      body = JSON.parse(await readBody(req)) as { path?: unknown };
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const relPath = typeof body.path === 'string' ? body.path.trim() : '';
+    if (!relPath) {
+      sendJson(res, 400, { error: 'Missing "path"' });
+      return true;
+    }
+    let abs: string;
+    try {
+      abs = resolveWithinProject(project.path, relPath);
+    } catch {
+      sendJson(res, 403, { error: 'Path escapes the project' });
+      return true;
+    }
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      sendJson(res, 404, { error: 'File not found' });
+      return true;
+    }
+    if (!info.isFile()) {
+      sendJson(res, 404, { error: 'Not a file' });
+      return true;
+    }
+    try {
+      await copyFileToSystemClipboard(abs);
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : 'Clipboard write failed' });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, local: true });
     return true;
   }
 

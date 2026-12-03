@@ -110,26 +110,32 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
       .finally(() => setLoading(false));
   };
 
-  /** 右键「复制文件」：浏览器剪贴板没有 OS 文件格式，按内容类型直写——
-   *  图片写 image/png（聊天框 Ctrl+V 出图），其余如实说明不支持。 */
+  /** 右键「复制文件」：本机访问 = daemon 直写系统剪贴板文件格式（粘贴即文件
+   *  本体，任意类型）；异机回落浏览器剪贴板（只有图片能直写位图），其余如实
+   *  提示拖拽。 */
   const copyFile = (): void => {
     setMenu(null);
     if (isDir) return;
-    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
-      void fetch(sessionFileDragUrl(sessionId, path))
-        .then((r) => {
-          if (!r.ok) throw new Error(String(r.status));
-          return r.blob();
-        })
-        .then((blob) => copyImage(() => Promise.resolve(blob)))
-        .then((r) => {
-          if (r !== 'ok') show('error', '浏览器剪贴板不支持复制该文件，请改用拖拽');
-        })
-        .catch(() => show('error', '读取失败'));
-      return;
-    }
-    show('error', '浏览器剪贴板只支持复制图片文件，其余请拖拽到目标应用');
+    void api
+      .copySessionFile(sessionId, path)
+      .then((r) => {
+        if ('ok' in r) return;
+        const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+        if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+          show('error', '当前是远程访问，浏览器剪贴板只支持复制图片文件，其余请拖拽');
+          return;
+        }
+        return fetch(sessionFileDragUrl(sessionId, path))
+          .then((res) => {
+            if (!res.ok) throw new Error(String(res.status));
+            return res.blob();
+          })
+          .then((blob) => copyImage(() => Promise.resolve(blob)))
+          .then((r2) => {
+            if (r2 !== 'ok') show('error', '浏览器剪贴板复制失败，请改用拖拽');
+          });
+      })
+      .catch(() => show('error', '复制失败'));
   };
 
   // 文件夹 chip：直接资源管理器（无 modal）

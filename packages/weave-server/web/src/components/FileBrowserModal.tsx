@@ -2000,14 +2000,17 @@ export function FileBrowserModal({
                       void fb.run(
                         'copy-file',
                         async () => {
+                          const r = await api.copyProjectFile(activeProjectId, rowMenu.entry.path);
+                          if ('ok' in r) return;
+                          // 异机回落：浏览器剪贴板只有图片能直写
                           const ext = rowMenu.entry.name.slice(rowMenu.entry.name.lastIndexOf('.') + 1).toLowerCase();
                           if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
                             throw new Error(t('tasks.fileCopyNotImage'));
                           }
                           const res = await fetch(projectFileDragUrl(activeProjectId, rowMenu.entry.path));
                           if (!res.ok) throw new Error(String(res.status));
-                          const r = await copyImage(() => res.blob());
-                          if (r !== 'ok') throw new Error(t('tasks.fileCopyNotImage'));
+                          const r2 = await copyImage(() => res.blob());
+                          if (r2 !== 'ok') throw new Error(t('tasks.fileCopyNotImage'));
                         },
                         { fail: () => t('common.copyFailed') },
                       );

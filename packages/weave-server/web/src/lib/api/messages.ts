@@ -1,7 +1,7 @@
 /** 消息域：投递管道视图、能力矩阵、阻塞问答、空闲订阅与 Web Push。 */
 
 import type { Harness } from '@weavecode/core/harness';
-import { apiFetch } from './client';
+import { API_BASE, apiFetch, errorText } from './client';
 import type { UploadFile } from './uploads';
 import type { NarrationSeg } from '@/components/tasks/conv-model';
 
@@ -253,6 +253,18 @@ export const messageApi = {
       method: 'POST',
       body: JSON.stringify({ path: rel }),
     }),
+  /** 复制文件进系统剪贴板（本机访问时 daemon 代笔写 OS 文件格式，粘贴即文件
+   *  本体）；异机访问 409 {local:false}——浏览器剪贴板协议写不进文件格式。 */
+  copySessionFile: async (sessionId: string, path: string): Promise<{ ok: true; local: true } | { local: false }> => {
+    const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/file/copy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path }),
+    });
+    if (res.status === 409) return { local: false };
+    if (!res.ok) throw new Error(await errorText(res));
+    return { ok: true, local: true };
+  },
   /** 旁白：模型在一轮里的全部 assistant 正文（转录里认的；无该面 / 读不到 = null）。 */
   sessionNarration: (sessionId: string): Promise<NarrationSeg[] | null> =>
     apiFetch<{ supported: boolean; narration: NarrationSeg[] | null }>(

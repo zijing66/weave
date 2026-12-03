@@ -398,5 +398,18 @@ export const projectApi = {
     if (!res.ok) throw new Error(await errorText(res));
     return { text: await res.text(), truncated: res.headers.get('x-weave-truncated') === '1' };
   },
+  /** 复制文件进系统剪贴板（本机访问时 daemon 代笔写 OS 文件格式）；异机 409
+   *  {local:false}——浏览器剪贴板协议写不进文件格式，调用方回落。 */
+  copyProjectFile: async (projectId: number, relPath: string): Promise<{ ok: true; local: true } | { local: false }> => {
+    const res = await fetch(`${API_BASE}/projects/${projectId}/file/copy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: relPath }),
+    });
+    if (res.status === 409) return { local: false };
+    if (res.status === 401) markUnauthorized();
+    if (!res.ok) throw new Error(await errorText(res));
+    return { ok: true, local: true };
+  },
 };
 
