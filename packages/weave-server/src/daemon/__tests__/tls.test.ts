@@ -69,6 +69,27 @@ describe('ensureDaemonCert', () => {
     const x509 = new X509Certificate(cert.cert);
     expect(x509.ca).toBe(true);
     expect(x509.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.1'])); // serverAuth
+    // Windows 双击导入向导按用途预检：EKU 缺 clientAuth 的 CA 件被拒「无效的安全证书」
+    expect(x509.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.2'])); // clientAuth
+  });
+
+  it('存量 EKU 缺 clientAuth 的 CA 证书 → 重签', async () => {
+    const dir = tmpDir();
+    const legacy = await generate([{ name: 'commonName', value: 'weave-daemon' }], {
+      keySize: 2048,
+      algorithm: 'sha256',
+      extensions: [
+        { name: 'basicConstraints', cA: true, critical: true },
+        { name: 'extKeyUsage', serverAuth: true },
+        { name: 'subjectAltName', altNames: [{ type: 7, ip: '127.0.0.1' }] },
+      ],
+    });
+    expect(new X509Certificate(legacy.cert).keyUsage).not.toContain('1.3.6.1.5.5.7.3.2');
+    writeFileSync(path.join(dir, 'host.key'), legacy.private);
+    writeFileSync(path.join(dir, 'host.crt'), legacy.cert);
+    const renewed = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
+    expect(renewed.cert).not.toBe(legacy.cert);
+    expect(new X509Certificate(renewed.cert).keyUsage).toContain('1.3.6.1.5.5.7.3.2');
   });
 
   it('存量 CA:false 的叶子证书 → 重签成 CA 证书', async () => {

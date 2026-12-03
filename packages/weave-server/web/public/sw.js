@@ -21,8 +21,8 @@ const SHELL_TIMEOUT_MS = 1800;
 /** 首装的预铺：字体与 favicon 体积小、且 index.html 已经 preload，顺手垫上。
  *  `/` 单独处理——离线时它就是那屏启动页，但它可能 302 到登录页，不能进 addAll。 */
 const PRECACHE = [
-  '/fonts/WeaveNerdMono-Regular.woff?v=2',
-  '/fonts/WeaveNerdMono-Bold.woff?v=2',
+  '/fonts/WeaveMono-Regular.woff2',
+  '/fonts/WeaveMono-Bold.woff2',
 ];
 
 self.addEventListener('install', (event) => {
@@ -126,6 +126,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
+    // 下载型导航（<a download> 的 dest=document）不走壳超时：弱网下 1.8s 掐断
+    // 会让浏览器下载直接失败（实测 /cert 在手机上下载失败）；这类请求没有
+    // HTML 壳可回落，直通网络。
+    if (url.pathname === '/cert') return;
     event.respondWith(navigateWithShell(request));
     return;
   }
