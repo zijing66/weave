@@ -78,14 +78,24 @@ export function useConvThread(deps: {
   // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
-  // 蒙版揭走 = 气泡**真的画完**，不是数据到手：entries 首次落位（缓存或网络页，
-  // 谁先到都算）后连等两帧 rAF——第一帧 commit、第二帧 paint，屏幕上已有这一批
-  // 气泡才揭。数据到手就揭会露出半渲染的空档（重会话首帧渲染本身有耗时）。
+  // 蒙版揭走 = **存量气泡全部到齐并画完**，不是数据到手。对话流的形状由七个
+  // 独立异步源拼成（entries / 旁白叠层 / 计划 / 提问前说明 / 作答回显 / 命令
+  // 回显 / 在途投递行），只等 entries 会在旁白叠层插进来之前就揭走——用户看到
+  // 的正是「蒙版没了、过程输出气泡才陆续出现」。七个源各有首次落位（成功或
+  // 失败都置值，见各 loader 的 catch），全部非 null 才开始连等两帧 rAF——第一
+  // 帧 commit、第二帧 paint，屏幕上已有这一批气泡才揭。之后的实时增量（SSE /
+  // 翻页 / 补采）照常渲染，不再进揭幕判据。
   const [renderReady, setRenderReady] = useState(false);
   useEffect(() => {
     let alive = true;
     setEntries(null);
     setRenderReady(false);
+    setMessages(null);
+    setNarration(null);
+    setPlan(null);
+    setPreQuestion(null);
+    setAnswers(null);
+    setExecutions(null);
     void readConvCache(sessionId).then((cached) => {
       if (!alive || !cached) return;
       setEntries((prev) => {
@@ -101,17 +111,6 @@ export function useConvThread(deps: {
       alive = false;
     };
   }, [sessionId]);
-  useEffect(() => {
-    if (entries === null || renderReady) return;
-    let id2 = 0;
-    const id1 = requestAnimationFrame(() => {
-      id2 = requestAnimationFrame(() => setRenderReady(true));
-    });
-    return () => {
-      cancelAnimationFrame(id1);
-      cancelAnimationFrame(id2);
-    };
-  }, [entries, renderReady]);
   /** 更早的那头翻到底了（事件保留期的起点）。 */
   const [headDone, setHeadDone] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -133,6 +132,28 @@ export function useConvThread(deps: {
   const [error, setError] = useState<string | null>(null);
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
+
+  // 揭幕闸：七个数据源各有首次落位（成功或失败都置值），全部非 null 才开始
+  // 连等两帧 rAF 揭蒙版（定义与判据在上方的 entries 声明旁）。
+  const bubbleSourcesReady =
+    entries !== null &&
+    messages !== null &&
+    narration !== null &&
+    plan !== null &&
+    preQuestion !== null &&
+    answers !== null &&
+    executions !== null;
+  useEffect(() => {
+    if (!bubbleSourcesReady || renderReady) return;
+    let id2 = 0;
+    const id1 = requestAnimationFrame(() => {
+      id2 = requestAnimationFrame(() => setRenderReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(id1);
+      cancelAnimationFrame(id2);
+    };
+  }, [bubbleSourcesReady, renderReady]);
 
   /** 最新一页：与手上这批重叠就续接（保留翻过的旧页），不重叠整批换成新页
    *  ——宁可重翻，也不留一段看不见的空档。首屏窗口按渲染单元计：页尾落在
@@ -202,7 +223,7 @@ export function useConvThread(deps: {
       const r = await api.listCommandExecutions(sessionId);
       setExecutions(r.executions);
     } catch {
-      setExecutions(null);
+      setExecutions((prev) => prev ?? []);
     }
   }, [sessionId]);
 
@@ -214,6 +235,8 @@ export function useConvThread(deps: {
       setMessages((prev) => withLocalOptimistic(prev, rows, sessionId));
       setError(null);
     } catch (e) {
+      // 首次落位失败也置空（揭幕判据等它非 null），已有账时保留旧值
+      setMessages((prev) => prev ?? []);
       fail(e);
     }
   }, [fail, sessionId]);
@@ -258,12 +281,13 @@ export function useConvThread(deps: {
 
 
   /** 旁白（转录里认的）：取不到就当没有——没有该面的 harness / 读不到转录是常态。
-   *  失败保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走。 */
+   *  失败保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走（首次落位除外
+   *  ——揭幕判据等它非 null，失败也置空数组，否则蒙版永远不揭）。 */
   const loadNarration = useCallback(async (): Promise<void> => {
     try {
       setNarration(await api.sessionNarration(sessionId));
     } catch {
-      // 保留旧值：narration 是补采面，读崩多半是转录正被写，下一拍还会再来
+      setNarration((prev) => prev ?? []);
     }
   }, [sessionId]);
 
