@@ -75,7 +75,7 @@ JSON 数组，每元素（`id`/`projectId` 由加载器生成）：
 }
 ```
 
-**事件九选一**：`PreToolUse / PostToolUse / UserPromptSubmit / SessionStart / Stop / SubagentStop / Notification / PreCompact / SessionEnd`。
+**事件值域**：以 `HARNESS_EVENT_UNION`（weave-core `src/harness.ts`，各 harness 采集事件清单的并集）为准，未知事件名 → 整插件 rejected；不在此手抄清单。
 
 **handler 五型**：
 
@@ -115,7 +115,7 @@ export default {
 
 ### 校验红线（任一不过 → 整插件 rejected，不影响其他插件）
 
-- manifest 过 schema；`requires.events` ⊆ 九事件；inject 挂白名单事件
+- manifest 过 schema；`requires.events` ⊆ `HARNESS_EVENT_UNION`；inject 挂白名单事件
 - 规则文件存在、为数组、逐条过 schema；`@file:` 模板存在且不越界
 - handler `entry` 不越界、动态 import 成功、default 导出 `type` 与 manifest 一致
 - 同 id 与已加载插件重复 → 后者 rejected（先到先得）
@@ -138,7 +138,7 @@ CC 插件形态的包（有 `.claude-plugin`）启用时走「Claude 全局安�
 
 | 位置 | 作用域 | 备注 |
 |---|---|---|
-| `<数据目录>/plugins/<id>/` | 全局 | Windows 即 `%APPDATA%\weave\plugins\`；dashboard 插件区「安装」支持本地目录 / git URL，落在这里 |
+| `<数据目录>/data/plugins/<id>/` | 全局 | Windows 即 `%APPDATA%\weave\data\plugins\`；安装走 MCP `install_plugin` 或 REST `POST /hooks/plugins`（dashboard 安装入口 = 内置仓 + 资源市场），落在这里 |
 | `<project>/.weave/plugins/<id>/` | 单项目 | 随 git 分发，规则只对该项目生效 |
 | 内置 / 市场包 | — | 无需手放：daemon 启动时把内置仓落到 `<数据目录>/market/weave/`，市场导入的包落 `<数据目录>/market/<市场id>/` |
 
@@ -150,7 +150,7 @@ CC 包注册键形 `<name>@<市场>`；内置市场身份 = `weave`（如 `weave
 2. **看状态**：dashboard 插件面——`active` 即通过 smoke；`rejected` 的 error 字段给出具体失败项。
 3. **启用**：直接放扫描位置的包默认生效；**工具包（市场/内置仓形态）的 weave 规则成分首见默认停用**，需在市场里按项目启用，再到 Hooks 规则面开具体规则。
 4. **联调**：触发对应事件（如编辑 `.md` 文件）→ 看指令池 / 注入效果。
-5. **分发**：dashboard 插件区「导出」产可分发目录（自动剔除 node_modules/.git），对方安装或直接放扫描位置即用。
+5. **分发**：dashboard 插件行「导出」链接下载 zip（`GET /hooks/plugins/:id/export`，自动剔除 node_modules/.git），或 REST 脚本化；marketplace 搜索仅 REST（`GET /hooks/plugins/search?term=`）。
 
 ## 五、超时与防递归（无豁免）
 

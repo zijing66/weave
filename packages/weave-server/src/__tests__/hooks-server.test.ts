@@ -581,4 +581,23 @@ describe('daemon server /hooks/plugins API', () => {
     const restored = (await (await get('/hooks/rules')).json()) as { rules: Array<{ enabled: boolean }> };
     expect(restored.rules.every((r) => r.enabled === true)).toBe(true);
   });
+
+  it('GET /hooks/plugins/:id/export → zip 字节流（按 loader 记录的 dir 定位）', async () => {
+    const res = await get('/hooks/plugins/demo-plugin/export');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="demo-plugin.zip"');
+    const buf = Buffer.from(await res.arrayBuffer());
+    expect(buf.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+    const missing = await get('/hooks/plugins/nope/export');
+    expect(missing.status).toBe(404);
+  });
+
+  it('GET /hooks/plugins/search → results（无 sources.json 时零 fetch 返回空）', async () => {
+    const res = await get('/hooks/plugins/search?term=demo');
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { results: unknown[] };
+    expect(data.results).toEqual([]);
+  });
 });

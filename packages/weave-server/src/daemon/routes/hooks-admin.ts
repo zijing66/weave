@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
 import {
   HandlerConfigSchema,
   HookDispatchStatusSchema,
@@ -9,7 +10,7 @@ import {
 } from '@weavecode/core';
 import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
-import { installPlugin, uninstallPlugin } from '../../hooks/plugin-installer.js';
+import { exportPluginZip, installPlugin, searchPlugins, uninstallPlugin } from '../../hooks/plugin-installer.js';
 import { effective, setProjectEnabled } from '../../hooks/plugin-project-state.js';
 
 const CreateRuleBody = z.object({
@@ -205,6 +206,39 @@ export async function handleHookAdminRoutes(
       sendJson(res, 200, { ok: true, plugins: deps.hookPlugins.list().length });
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : 'Rescan failed' });
+    }
+    return true;
+  }
+
+  // 插件 zip 导出（PLUGIN-SPEC 承诺的分发面）：按 loader 记录的 dir 定位
+  // （market/project 来源不在全局根，按 id 猜会 404），全局根条目退回 id 直查。
+  const pluginExportMatch = pathname.match(/^\/hooks\/plugins\/([^/]+)\/export$/);
+  if (pluginExportMatch && req.method === 'GET') {
+    const id = decodeURIComponent(pluginExportMatch[1]!);
+    const info = deps.hookPlugins?.list().find((p) => p.id === id && p.status !== 'rejected');
+    const root = info ? path.dirname(info.dir) : undefined;
+    try {
+      const buf = await exportPluginZip(id, { root });
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename="${id}.zip"`,
+        'content-length': buf.length,
+      });
+      res.end(buf);
+    } catch (err) {
+      sendJson(res, 404, { error: err instanceof Error ? err.message : 'Export failed' });
+    }
+    return true;
+  }
+
+  // marketplace 搜索（sources.json 的 index 源逐个拉取过滤）：仅 REST，
+  // 结果 url 可直接喂 POST /hooks/plugins 的 git 通道。
+  if (pathname === '/hooks/plugins/search' && req.method === 'GET') {
+    const term = url.searchParams.get('term') ?? '';
+    try {
+      sendJson(res, 200, { results: await searchPlugins(term) });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : 'Search failed' });
     }
     return true;
   }

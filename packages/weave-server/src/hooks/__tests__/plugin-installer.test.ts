@@ -11,7 +11,8 @@ vi.mock('../../db/paths.js', async (importOriginal) => ({
   getTmpDir: () => tmpRoot.dir,
 }));
 
-import { installPlugin, uninstallPlugin, exportPlugin, isGitSource, pruneInstallTmp } from '../plugin-installer.js';
+import { installPlugin, uninstallPlugin, exportPlugin, exportPluginZip, isGitSource, pruneInstallTmp } from '../plugin-installer.js';
+import { extractZipForPreview, readZipEntry, zipPreviewRoot } from '../../daemon/zip-preview.js';
 
 async function writeSourcePlugin(root: string, id: string, extra: Record<string, unknown> = {}): Promise<string> {
   const dir = path.join(root, id);
@@ -132,6 +133,35 @@ describe('plugin-installer', () => {
     // 覆盖导出不报错
     await exportPlugin('share-me', out, { root: destRoot });
     await expect(exportPlugin('missing', out, { root: destRoot })).rejects.toThrow(/不存在/);
+  });
+
+  it('exportPluginZip：store 法 zip 字节流，回程经仓内读侧 extractZipForPreview 逐条目验内容', async () => {
+    const src = await writeSourcePlugin(srcRoot, 'zip-me');
+    await installPlugin(src, { root: destRoot });
+
+    const buf = await exportPluginZip('zip-me', { root: destRoot });
+    expect(buf.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+    // 回程：写盘 → 既有 zip 读侧解包（写读双向闭环，不是自写自读）
+    const zipPath = path.join(srcRoot, 'zip-me.zip');
+    await writeFile(zipPath, buf);
+    const entries = extractZipForPreview(zipPath);
+    const names = entries.map((e) => e.name).sort();
+    expect(names).toContain('weave-plugin.json');
+    expect(names).toContain('rules.json');
+    expect(names).toContain('README.md');
+    expect(names.some((n) => n.startsWith('node_modules'))).toBe(false);
+
+    // 逐字节内容比对：走 readZipEntry（destKey = zipPath sha256 前 16 位）
+    const { createHash } = await import('node:crypto');
+    const key = createHash('sha256').update(zipPath).digest('hex').slice(0, 16);
+    const manifestViaReader = readZipEntry(key, 'weave-plugin.json');
+    expect(manifestViaReader.equals(await readFile(path.join(destRoot, 'zip-me', 'weave-plugin.json')))).toBe(true);
+
+    await expect(exportPluginZip('missing', { root: destRoot })).rejects.toThrow(/不存在/);
+    const noManifest = path.join(destRoot, 'bare');
+    await mkdir(noManifest);
+    await expect(exportPluginZip('bare', { root: destRoot })).rejects.toThrow(/weave-plugin/);
   });
 
   it('pruneInstallTmp：只清 install-* 残留，别的 tmp 内容不动', () => {
