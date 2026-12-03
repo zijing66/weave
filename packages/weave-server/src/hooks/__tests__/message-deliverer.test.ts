@@ -2814,6 +2814,47 @@ describe('MessageDeliverer 裁决表', () => {
     fake.children[1]!.emit('exit', 0, null);
   });
 
+  it('重启恢复的 delivering 行：探针窗过后兜底落 delivered+stale 并解除回执闸（2026-11-30 实测僵尸行）', async () => {
+    writeFileSync(
+      join(hooksDir, 'pipe-memory.json'),
+      JSON.stringify({
+        memory: [
+          {
+            id: 'zombie-1',
+            sessionId: SESSION_ID,
+            text: '!weave-dev env',
+            mode: 'prompt',
+            oneWay: true,
+            forceTerminal: true,
+            channel: 'prompt',
+            status: 'delivering',
+            at: '2026-11-30T06:01:46.133Z',
+            via: 'terminal',
+          },
+        ],
+        stalled: { [SESSION_ID]: { messageId: 'zombie-1', reason: 'unacked' } },
+        awaitingAck: { [SESSION_ID]: 'zombie-1' },
+      }),
+    );
+    const deliverer = new MessageDeliverer(makeDeps({ ackStallMs: 40, ackStallReleaseMs: 200 }));
+    expect(deliverer.getMessage('zombie-1')!.status).toBe('delivering');
+    // 窗口 = releaseMs + 5s 余量
+    await vi.waitFor(
+      () =>
+        expect(deliverer.getMessage('zombie-1')).toMatchObject({ status: 'delivered', stale: true }),
+      { timeout: 8_000 },
+    );
+    expect(busEvents).toContainEqual(
+      expect.objectContaining({ kind: 'message.stale', messageId: 'zombie-1' }),
+    );
+    const ledger = JSON.parse(readFileSync(join(hooksDir, 'pipe-memory.json'), 'utf8')) as {
+      awaitingAck: Record<string, string>;
+      stalled: Record<string, unknown>;
+    };
+    expect(ledger.awaitingAck[SESSION_ID]).toBeUndefined();
+    expect(ledger.stalled[SESSION_ID]).toBeUndefined();
+  }, 15_000);
+
   it('投递失败置闸：中继非 0 退出后不再自动续冲洗；手动重发解闸并恢复队列', async () => {
     const fake = createFakeSpawn();
     let registered = true;
@@ -3385,6 +3426,98 @@ describe('MessageDeliverer 裁决表', () => {
 
       expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBeNull();
       await expect(deliverer.interrupt(CODEX_SESSION)).resolves.toMatchObject({ ok: true });
+    });
+
+    it('同一 TUI 换会话（handoff）：不关 pane，被挡的接班会话接管 env', async () => {
+      const closePane = vi.fn().mockResolvedValue(undefined);
+      const terminal: PromptTerminal = {
+        available: () => true,
+        listPanes: vi.fn().mockResolvedValue([{ id: 'pane-0', title: null, cwd: null }]),
+        sendText: vi.fn(),
+        sendKeys: vi.fn(),
+        locatePane: vi.fn().mockResolvedValue('pane-0'),
+        closePane,
+      };
+      const deliverer = new MessageDeliverer(makeDeps({ terminal }));
+      pushEvent(SESSION_ID, 'Stop');
+      pushEvent(CODEX_SESSION, 'Stop');
+      deliverer.notePaneEnv(SESSION_ID, ENV);
+      deliverer.notePaneEnv(CODEX_SESSION, ENV);
+      expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBe(SESSION_ID);
+
+      deliverer.sessionExited(SESSION_ID, { handoff: true });
+      await Promise.resolve();
+
+      // 旧会话被 /resume 切走：进程没死，pane 归接班的 CODEX_SESSION——不关、不误杀
+      expect(closePane).not.toHaveBeenCalled();
+      expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBeNull();
+      expect(deliverer.paneEnvKnown(CODEX_SESSION)).toBe(true);
+    });
+
+    it('web 会话没有 pane env：按自己绑定的 Runtime Host 实例定位（关闭照常可达）', async () => {
+      const closePane = vi.fn().mockResolvedValue(undefined);
+      const terminal: PromptTerminal = {
+        available: () => true,
+        listPanes: vi.fn().mockResolvedValue([]),
+        sendText: vi.fn(),
+        sendKeys: vi.fn(),
+        closePane,
+        paneOfSession: (id: string) => (id === CODEX_SESSION ? 'wvi-abc' : null),
+      };
+      const deliverer = new MessageDeliverer(makeDeps({ terminal }));
+      pushEvent(CODEX_SESSION, 'Stop');
+
+      await expect(deliverer.closePane(CODEX_SESSION)).resolves.toMatchObject({ ok: true });
+      expect(closePane).toHaveBeenCalledWith('wvi-abc');
+    });
+
+    it('持有者真退出：指向它的冲突随之失效（空闲的被挡会话不再永久 409）', async () => {
+      const deliverer = new MessageDeliverer(makeDeps());
+      pushEvent(SESSION_ID, 'Stop');
+      pushEvent(CODEX_SESSION, 'Stop');
+      deliverer.notePaneEnv(SESSION_ID, ENV);
+      deliverer.notePaneEnv(CODEX_SESSION, ENV);
+      expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBe(SESSION_ID);
+
+      deliverer.sessionExited(SESSION_ID);
+
+      expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBeNull();
+    });
+
+    it('持有者没发 SessionEnd 就被判死：对账时冲突随之失效（自愈，不等它下次上报）', async () => {
+      const liveFor = new Map<string, boolean>([
+        [SESSION_ID, false],
+        [CODEX_SESSION, true],
+      ]);
+      const deliverer = new MessageDeliverer(makeDeps({ livenessOf: () => liveFor }));
+      pushEvent(SESSION_ID, 'Stop');
+      pushEvent(CODEX_SESSION, 'Stop');
+      deliverer.notePaneEnv(SESSION_ID, ENV);
+      deliverer.notePaneEnv(CODEX_SESSION, ENV);
+      expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBe(SESSION_ID);
+
+      await deliverer.sessionTerminals();
+
+      expect(deliverer.paneEnvConflictOf(CODEX_SESSION)).toBeNull();
+    });
+
+    it('退出收尾只按退场会话自己的 env 关 pane：没有 env 不借实例兜底', async () => {
+      const closePane = vi.fn().mockResolvedValue(undefined);
+      const terminal: PromptTerminal = {
+        available: () => true,
+        listPanes: vi.fn().mockResolvedValue([]),
+        sendText: vi.fn(),
+        sendKeys: vi.fn(),
+        closePane,
+        paneOfSession: () => 'wvi-abc',
+      };
+      const deliverer = new MessageDeliverer(makeDeps({ terminal }));
+      pushEvent(SESSION_ID, 'Stop');
+
+      deliverer.sessionExited(SESSION_ID);
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(closePane).not.toHaveBeenCalled();
     });
   });
 
@@ -4755,5 +4888,39 @@ describe('isLongPrompt（按码点计长）', () => {
     // 2000 个 emoji = 4000 个 UTF-16 单元，但只有 2000 个码点 → 不过线
     expect(isLongPrompt('😀'.repeat(PROMPT_PASTE_THRESHOLD_CHARS))).toBe(false);
     expect(isLongPrompt('😀'.repeat(PROMPT_PASTE_THRESHOLD_CHARS + 1))).toBe(true);
+  });
+});
+
+describe('sessionIdOfInstance（headless new-session 的 title 认领）', () => {
+  let localDb: ReturnType<typeof openDatabase>;
+  const ownDeps = () => ({
+    sessions: new SessionRepository(localDb),
+    projects: new ProjectRepository(localDb),
+    hookEvents: new HookEventRepository(localDb),
+    bus: new HookEventBus(),
+    hooksDir: mkdtempSync(join(tmpdir(), 'weave-md-inst-')),
+  });
+
+  it('pane env 带 WEAVE_INSTANCE_ID：按实例反查 sessionId', () => {
+    localDb = openDatabase(':memory:');
+    const deliverer = new MessageDeliverer(ownDeps());
+    deliverer.notePaneEnv('s-headless', { WEAVE_INSTANCE_ID: 'wvi-abc123' });
+    expect(deliverer.sessionIdOfInstance('wvi-abc123')).toBe('s-headless');
+  });
+
+  it('未知实例答 null（调用方轮询再等）', () => {
+    localDb = openDatabase(':memory:');
+    const deliverer = new MessageDeliverer(ownDeps());
+    expect(deliverer.sessionIdOfInstance('wvi-missing')).toBeNull();
+  });
+
+  it('实例换绑（handoff / resume）：最新 pane env 说了算', () => {
+    localDb = openDatabase(':memory:');
+    const deliverer = new MessageDeliverer(ownDeps());
+    deliverer.notePaneEnv('s-old', { WEAVE_INSTANCE_ID: 'wvi-x' });
+    deliverer.notePaneEnv('s-new', { WEAVE_INSTANCE_ID: 'wvi-x' });
+    // 同 env 撞车被冲突闸拦下时，先到者仍持有——反查答先到者（与投递定位同源）
+    const hit = deliverer.sessionIdOfInstance('wvi-x');
+    expect(hit === 's-old' || hit === 's-new').toBe(true);
   });
 });

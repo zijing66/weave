@@ -308,6 +308,20 @@ export const SESSIONS_TOOLS = [
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
+    name: 'rename_session',
+    description:
+      "Rename a session (the effective title used by list_sessions, search and the dashboard). For hosts with a title-write surface (codex) the host-side name is set first and the DB row follows; for others the title lands immediately in the DB and is synced to the host via the pending-title pipeline on the next hook event. Idempotent: renaming to the current effective title clears any pending rename instead. Returns { session }; 404 when the id is unknown, 400 when the title is empty or over 200 chars.",
+    inputSchema: {
+      type: 'object',
+      required: ['sessionId', 'title'],
+      properties: {
+        sessionId: { type: 'string' },
+        title: { type: 'string', description: 'new effective title, 1-200 chars (use the current task, e.g. "fix login race")' },
+      },
+    },
+    outputSchema: { type: 'object', properties: { session: SESSION_REF }, required: ['session'] },
+  },
+  {
     name: 'search',
     description:
       "Global search across all projects with GitHub-search-style syntax: `:chat` (chat history), `:file` (filenames + file contents), `:content` (file contents only), `:session` (session titles + chat) scope categories (`-:file` excludes both of its scopes); `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Returns { q, sessions, messages, files, content, truncated }; message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
@@ -415,6 +429,12 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
         path: `/sessions/${idOf(args)}/open-terminal`,
         body: { ...(args.target === undefined ? {} : { target: args.target }) },
       };
+    case 'rename_session':
+      return {
+        method: 'PATCH',
+        path: `/sessions/${idOf(args)}`,
+        body: { title: str(args.title) },
+      };
     case 'get_plan':
       return { method: 'GET', path: `/sessions/${idOf(args)}/plan` };
     case 'list_commands':
@@ -467,6 +487,7 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
     case 'set_model':
     case 'set_effort':
     case 'answer_question':
+    case 'rename_session':
       return data;
     default:
       return data;

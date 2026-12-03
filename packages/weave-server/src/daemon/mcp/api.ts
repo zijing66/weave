@@ -9,7 +9,7 @@ import type { McpHttpContext } from './registry.js';
  */
 export async function api<T>(
   ctx: McpHttpContext,
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<T> {

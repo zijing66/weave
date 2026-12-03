@@ -101,21 +101,25 @@ export function scheduleHideWindow(
 /**
  * 按任务重命名（new-session 可选 title）：spawn 时 sessionId 未定（宿主自己生成）
  * ——等首条 hook 事件把 pane env 报上来（或 codex 认领起点候选），按 env 与 spawn
- * 回执相等反查 sessionId，命中即挂 setPendingTitle。走 pending 而非 setTitle：
- * 宿主派生名（derived）会随后续事件经 diff 通道把 title 冲回——pending 在场时
- * diff 臂忽略外部值，且名字经 hook 下发宿主同步（终端 tab 名也跟着变）。
+ * 回执相等反查 sessionId，命中即挂 setPendingTitle。headless 分支没有 env 回执，
+ * 按 spawn 回执的 instanceId 反查（hook 旁路 env 带 WEAVE_INSTANCE_ID）。走 pending
+ * 而非 setTitle：宿主派生名（derived）会随后续事件经 diff 通道把 title 冲回——
+ * pending 在场时 diff 臂忽略外部值，且名字经 hook 下发宿主同步（终端 tab 名也跟着变）。
  * 限时 30s 放弃；轮询 fire-and-forget。
  */
 function scheduleSessionTitle(
   deps: WeaveServerDeps,
   origin: { env: Record<string, string> } | null,
   title: string,
+  instanceId?: string,
 ): void {
-  if (!origin || !deps.messageDeliverer) return;
+  if ((!origin && !instanceId) || !deps.messageDeliverer) return;
   const deadline = Date.now() + 30_000;
   const poll = (): void => {
     setTimeout(() => {
-      const sessionId = deps.messageDeliverer!.sessionIdOfPaneEnv(origin.env);
+      const sessionId = instanceId
+        ? deps.messageDeliverer!.sessionIdOfInstance(instanceId)
+        : deps.messageDeliverer!.sessionIdOfPaneEnv(origin!.env);
       if (sessionId) {
         deps.hookSessions?.setPendingTitle(sessionId, title);
         return;
@@ -204,6 +208,11 @@ export async function startSessionInProject(
         { command: spec.bin, args: spec.launchArgs ?? [], cwd },
       );
       if (!spawned.ok) return spawned;
+      // headless 的 title 认领：按 spawn 回执的 instanceId 反查（hook 旁路 env 带
+      // WEAVE_INSTANCE_ID），origin 恒 null（无外部终端回执）。
+      if (typeof opts.title === 'string' && opts.title.trim()) {
+        scheduleSessionTitle(deps, null, opts.title.trim(), spawned.instanceId);
+      }
       return { ok: true, command: argv.join(' '), cwd, instanceId: spawned.instanceId };
     }
     // 定点落子（可选 target = list_terminals 的 targetId）：能力归后端——enumerable
@@ -236,6 +245,7 @@ export async function startSessionInProject(
     scheduleHideWindow(deps, project.id, cwd, 2500, opts.viaMcp === true);
     // 按任务重命名（可选 title）：spawn 时 sessionId 未定（宿主自己生成）——
     // 等首个会话事件把行建出来（inbox touch）再落 setTitle，限时放弃。
+    // headless 分叉已在上面按 instanceId 认领并提前 return，这里只剩外部终端。
     if (typeof opts.title === 'string' && opts.title.trim()) {
       scheduleSessionTitle(deps, origin, opts.title.trim());
     }

@@ -6,7 +6,8 @@ import { generateToken } from '../daemon/auth.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { OrchestrationRepository } from '../repositories/orchestrations.js';
 import { projectKey } from '../repositories/projects.js';
-import { getAuthPath, getRpgHandbookRoot, getRpgRolesRoot, getSuperagentRoot } from '../db/paths.js';
+import { getAuthPath, getRpgHandbookRoot, getRpgRolesRoot, getSuperagentRoot, dataRoots } from '../db/paths.js';
+import { backupHandbook, hasHandbookBackup, handbookBackupRoot, restoreHandbook } from './handbook-survival.js';
 import { WEAVE_VERSION } from '../version.js';
 import { readDaemonState } from '../daemon/state.js';
 import type { McpServerConfig } from '@weavecode/harness';
@@ -480,6 +481,21 @@ export async function scaffoldCoordinator(
   // SessionStart ⇒ 无会话行——用户在列表里找不到自己刚开的会话）。装法与
   // `weave init` 同源（组形/命令表示法/脚本正文都出自 harness 单源）。
   await ensureProjectCapture(dir).catch(() => {});
+  // 手法库跨重装存活：首装检测到备份快照（local/handbook-backup/）即合并恢复
+  // （同名巩固新者胜、createdAt 保留原值）；随后把当前态重新快照（首装前手动
+  // learn 的零星条目也进快照）。恢复/备份失败不挡脚手架。
+  await (async () => {
+    const handbookRoot = getRpgHandbookRoot();
+    const backupRoot = handbookBackupRoot(dataRoots().local);
+    try {
+      if (firstInstall && (await hasHandbookBackup(backupRoot))) {
+        await restoreHandbook(handbookRoot, backupRoot);
+      }
+      await backupHandbook(handbookRoot, backupRoot);
+    } catch {
+      /* 存活机制尽力而为 */
+    }
+  })();
   await writeFile(
     path.join(dir, 'CLAUDE.md'),
     COORDINATOR_PERSONA + handbookPersonaSection(getRpgHandbookRoot()),
