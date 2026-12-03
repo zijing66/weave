@@ -265,16 +265,18 @@ export function ToolkitSection({
         />
         {/* 名称即注册键（name@marketplace，@后 = 所属市场 = 插件 namespace）——
             身份只此一处，不再另排 id / 键徽标造成三重重复。 */}
-        <span
-          className="min-w-0 max-w-full truncate text-xs font-medium text-neutral-200"
-          title={
+        <Tooltip
+          label={
             p.key
               ? t('toolkit.keyTip', { scopes: p.scopes?.join('+') || t('toolkit.scopesNone') })
               : undefined
           }
+          className="min-w-0 max-w-full"
         >
-          {p.key ?? p.name}
-        </span>
+          <span className="block truncate text-xs font-medium text-neutral-200">
+            {p.key ?? p.name}
+          </span>
+        </Tooltip>
         {p.id !== p.name && (
           <span className="shrink-0 font-mono text-10 text-neutral-500">{p.id}</span>
         )}

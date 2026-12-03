@@ -326,7 +326,7 @@ function ColorPicker({
                 value={toHexInput(value)}
                 onChange={(e) => onChange(e.target.value.toLowerCase() as StatuslineColor)}
                 className="h-6 w-8 bg-transparent"
-                title={t('statusline.pickTruecolor')}
+                aria-label={t('statusline.pickTruecolor')}
               />
               <Input
                 value={draft}
@@ -627,12 +627,11 @@ export function StatuslinePanel({
             )}
             <CardTitle>{t('statusline.title')}</CardTitle>
             <AgentBadge agent="claude" />
-            <span
-              className="rounded-full bg-emerald-900/40 px-1.5 py-0.5 text-10 text-emerald-300"
-              title={t('statusline.tuiHint')}
-            >
-              {t('statusline.tuiBadge')}
-            </span>
+            <Tooltip label={t('statusline.tuiHint')}>
+              <span className="rounded-full bg-emerald-900/40 px-1.5 py-0.5 text-10 text-emerald-300">
+                {t('statusline.tuiBadge')}
+              </span>
+            </Tooltip>
           </button>
         </Tooltip>
         <div className="ml-auto flex items-center gap-2 text-xs">
@@ -908,13 +907,14 @@ export function StatuslinePanel({
             </label>
             <label className="flex items-center gap-2">
               {t('statusline.labelSep')}
-              <Input
-                value={config.labelSeparator}
-                disabled={!editable}
-                onChange={(e) => patch({ labelSeparator: e.target.value })}
-                className="bg-neutral-900 rounded px-2 py-0.5 font-mono w-14 disabled:opacity-40"
-                title={t('statusline.labelSepHint')}
-              />
+              <Tooltip label={t('statusline.labelSepHint')}>
+                <Input
+                  value={config.labelSeparator}
+                  disabled={!editable}
+                  onChange={(e) => patch({ labelSeparator: e.target.value })}
+                  className="bg-neutral-900 rounded px-2 py-0.5 font-mono w-14 disabled:opacity-40"
+                />
+              </Tooltip>
             </label>
           </div>
 
@@ -1379,13 +1379,14 @@ function SegmentModal({
                   {t('statusline.merge')}
                 </label>
               </Tooltip>
-              <Input
-                value={seg.icon}
-                onChange={(e) => onPatch(key, { icon: e.target.value })}
-                placeholder={t('statusline.iconPlaceholder')}
-                className="ml-auto w-14 rounded bg-neutral-800 px-1.5 py-0.5 text-center font-mono text-xs"
-                title={t('statusline.iconHint')}
-              />
+              <Tooltip label={t('statusline.iconHint')} className="ml-auto">
+                <Input
+                  value={seg.icon}
+                  onChange={(e) => onPatch(key, { icon: e.target.value })}
+                  placeholder={t('statusline.iconPlaceholder')}
+                  className="w-14 rounded bg-neutral-800 px-1.5 py-0.5 text-center font-mono text-xs"
+                />
+              </Tooltip>
             </div>
 
             {key === 'context' && (
@@ -1469,23 +1470,28 @@ function SegmentModal({
 
             <div className="flex items-center gap-2 text-xs">
               <span className="w-10 text-neutral-600">{t('statusline.fieldLabel')}</span>
-              <Input
-                value={seg.label ?? ''}
-                onChange={(e) => onPatch(key, { label: e.target.value })}
-                placeholder={t('statusline.labelPlaceholder')}
-                className="w-24 rounded bg-neutral-800 px-1.5 py-0.5 font-mono"
-                title={t('statusline.labelInputHint')}
-              />
+              <Tooltip label={t('statusline.labelInputHint')}>
+                <Input
+                  value={seg.label ?? ''}
+                  onChange={(e) => onPatch(key, { label: e.target.value })}
+                  placeholder={t('statusline.labelPlaceholder')}
+                  className="w-24 rounded bg-neutral-800 px-1.5 py-0.5 font-mono"
+                />
+              </Tooltip>
               <span className="text-neutral-600">{t('statusline.fieldFormat')}</span>
-              <Input
-                value={seg.format ?? ''}
-                onChange={(e) => onPatch(key, { format: e.target.value })}
-                placeholder={SEGMENT_DEFAULT_FORMAT[key]}
-                className="min-w-0 flex-1 rounded bg-neutral-800 px-1.5 py-0.5 font-mono"
-                title={t('statusline.tokensTitle', {
+              <Tooltip
+                label={t('statusline.tokensTitle', {
                   tokens: SEGMENT_TOKENS[key].map((tok) => '{' + tok + '}').join(' '),
                 })}
-              />
+                className="min-w-0 flex-1"
+              >
+                <Input
+                  value={seg.format ?? ''}
+                  onChange={(e) => onPatch(key, { format: e.target.value })}
+                  placeholder={SEGMENT_DEFAULT_FORMAT[key]}
+                  className="w-full rounded bg-neutral-800 px-1.5 py-0.5 font-mono"
+                />
+              </Tooltip>
             </div>
 
             <div className="flex items-center justify-between border-t border-edge/[0.06] pt-2">

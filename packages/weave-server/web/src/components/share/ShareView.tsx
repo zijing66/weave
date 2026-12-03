@@ -510,15 +510,16 @@ export function ShareView({ shareId }: { shareId: string }) {
           {t('share.tabTerminal')}
         </TabButton>
         {/* 手动清理消息历史（IndexedDB 缓存不自动清——用户裁决）：只清本分享 */}
-        <button
-          type="button"
-          onClick={clearHistory}
-          className="ml-auto rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-200"
-          aria-label={t('share.clearHistory')}
-          title={t('share.clearHistory')}
-        >
-          <Eraser className="h-3.5 w-3.5" />
-        </button>
+        <Tooltip label={t('share.clearHistory')} className="ml-auto">
+          <button
+            type="button"
+            onClick={clearHistory}
+            className="rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-200"
+            aria-label={t('share.clearHistory')}
+          >
+            <Eraser className="h-3.5 w-3.5" />
+          </button>
+        </Tooltip>
       </div>
       <main
         className="min-h-0 flex-1 overflow-y-auto"
@@ -789,16 +790,20 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
       {/* 历史收纳条：回到文档流（贴输入框上沿、不盖对话文字），高度只比图标
           上下各多 1px；整条可点，矮梯形拉手，点击展开历史抽屉（本窗口收过的
           弹幕，sessionStorage 持久；升序钉底 = 最新） */}
-      <button
-        type="button"
-        onClick={() => setDrawerOpen((v) => !v)}
-        className="relative z-10 mx-auto -mb-px flex w-full items-center justify-center py-px text-neutral-500 transition-colors hover:bg-neutral-900/80 hover:text-neutral-200"
-        style={{ clipPath: 'polygon(0 100%, 6px 0, calc(100% - 6px) 0, 100% 100%)' }}
-        title={`${t('share.danmakuHistory')}${history.length > 0 ? ` (${history.length})` : ''}`}
-        aria-label={t('share.danmakuWall')}
+      <Tooltip
+        label={`${t('share.danmakuHistory')}${history.length > 0 ? ` (${history.length})` : ''}`}
+        className="relative z-10 mx-auto -mb-px flex w-full"
       >
-        <ChevronUp className={`h-3 w-3 transition-transform duration-200 ${drawerOpen ? 'rotate-180' : ''}`} />
-      </button>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen((v) => !v)}
+          className="flex w-full items-center justify-center py-px text-neutral-500 transition-colors hover:bg-neutral-900/80 hover:text-neutral-200"
+          style={{ clipPath: 'polygon(0 100%, 6px 0, calc(100% - 6px) 0, 100% 100%)' }}
+          aria-label={t('share.danmakuWall')}
+        >
+          <ChevronUp className={`h-3 w-3 transition-transform duration-200 ${drawerOpen ? 'rotate-180' : ''}`} />
+        </button>
+      </Tooltip>
       {drawerOpen && (
         <div
           className="absolute inset-x-0 bottom-full flex min-h-[120px] flex-col overflow-hidden rounded-t-xl border border-b-0 border-edge/[0.08] bg-neutral-950/95 shadow-mac"
@@ -841,14 +846,15 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
             className="w-28 shrink-0 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-neutral-500"
           />
         ) : (
-          <button
-            type="button"
-            onClick={() => setEditingName(true)}
-            className="shrink-0 rounded bg-sky-500/15 px-1.5 py-1 text-10 font-medium text-sky-300 transition-colors hover:bg-sky-500/25"
-            title={t('share.danmakuRename')}
-          >
-            {name || '…'}
-          </button>
+          <Tooltip label={t('share.danmakuRename')}>
+            <button
+              type="button"
+              onClick={() => setEditingName(true)}
+              className="shrink-0 rounded bg-sky-500/15 px-1.5 py-1 text-10 font-medium text-sky-300 transition-colors hover:bg-sky-500/25"
+            >
+              {name || '…'}
+            </button>
+          </Tooltip>
         )}
         <input
           value={text}

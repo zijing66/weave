@@ -610,12 +610,11 @@ function tagCls(base: string): string {
 function ModelTag({ model }: { model: string }) {
   const short = model.replace(/\[.*$/, '');
   return (
-    <span
-      className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1 py-px text-10 font-medium leading-tight text-indigo-200"
-      title={model}
-    >
-      {short}
-    </span>
+    <Tooltip label={model}>
+      <span className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1 py-px text-10 font-medium leading-tight text-indigo-200">
+        {short}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -650,9 +649,9 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
     const startedAt = g.events[0]?.createdAt;
     body = (
       <>
-        <span className="block truncate text-xs text-neutral-100" title={g.prompt ?? head}>
-          {head}
-        </span>
+        <Tooltip label={g.prompt ?? head} className="block min-w-0">
+          <span className="block truncate text-xs text-neutral-100">{head}</span>
+        </Tooltip>
         <span className="mt-1 flex flex-wrap items-center gap-1">
           {g.preSession ? (
             <span className={tagCls('bg-neutral-800 text-neutral-300')}>{head}</span>
@@ -749,15 +748,16 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
           <span className="text-10 text-neutral-500">{formatTime(e.createdAt)}</span>
         </span>
         {summary && (
-          <span
-            className={cn(
-              'mt-0.5 block text-11 text-neutral-400',
-              isSub ? 'line-clamp-2 text-orange-100/70' : 'truncate',
-            )}
-            title={summary}
-          >
-            {summary}
-          </span>
+          <Tooltip label={summary} className="mt-0.5 block min-w-0">
+            <span
+              className={cn(
+                'block text-11 text-neutral-400',
+                isSub ? 'line-clamp-2 text-orange-100/70' : 'truncate',
+              )}
+            >
+              {summary}
+            </span>
+          </Tooltip>
         )}
       </>
     );
@@ -783,10 +783,12 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
           <span className="text-10 text-neutral-400">×{evs.length}</span>
           <span className="text-10 text-neutral-500">{formatTime(evs[0]!.createdAt)}</span>
         </span>
-        <span className="mt-0.5 block truncate text-11 text-neutral-400" title={all}>
-          {top}
-          {ranked.length > 3 ? ` · +${ranked.length - 3}` : ''}
-        </span>
+        <Tooltip label={all} className="mt-0.5 block min-w-0">
+          <span className="block truncate text-11 text-neutral-400">
+            {top}
+            {ranked.length > 3 ? ` · +${ranked.length - 3}` : ''}
+          </span>
+        </Tooltip>
       </>
     );
   } else if (node.kind === 'subagent' && !node.event) {
@@ -817,12 +819,11 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
     body = (
       <span className="flex items-center gap-1">
         <span className={tagCls('bg-blue-900/40 text-blue-300')}>rule</span>
-        <span
-          className="truncate text-xs text-blue-200"
-          title={node.ruleName ?? node.ruleId ?? ''}
-        >
-          {node.ruleName ?? (node.ruleId ? `#${node.ruleId.slice(0, 12)}` : '')}
-        </span>
+        <Tooltip label={node.ruleName ?? node.ruleId ?? ''} className="min-w-0">
+          <span className="block truncate text-xs text-blue-200">
+            {node.ruleName ?? (node.ruleId ? `#${node.ruleId.slice(0, 12)}` : '')}
+          </span>
+        </Tooltip>
       </span>
     );
   } else if (node.kind === 'handler') {
@@ -840,14 +841,14 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
           <span className={tagCls('bg-emerald-900/40 text-emerald-300')}>
             {t('hooks.mindmap.dispatchTag')}
           </span>
-          <span className="truncate text-10 text-neutral-400" title={data.ruleName ?? d.ruleId}>
-            {data.ruleName ?? d.ruleId}
-          </span>
+          <Tooltip label={data.ruleName ?? d.ruleId} className="min-w-0">
+            <span className="block truncate text-10 text-neutral-400">{data.ruleName ?? d.ruleId}</span>
+          </Tooltip>
           <StatusDot status={d.status} />
         </span>
-        <span className="mt-0.5 block truncate text-11 text-neutral-400" title={d.prompt}>
-          {d.prompt}
-        </span>
+        <Tooltip label={d.prompt} className="mt-0.5 block min-w-0">
+          <span className="block truncate text-11 text-neutral-400">{d.prompt}</span>
+        </Tooltip>
       </>
     );
   }
@@ -859,7 +860,6 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
         node.highlight && 'ring-1 ring-amber-400/70',
         flash && 'weave-node-flash',
       )}
-      title={node.highlight ? t('hooks.mindmap.pendingTip') : undefined}
       onClick={(e) => {
         e.stopPropagation(); // 阻止冒泡到画布的「关闭明细」
         onOpenDetail(node);
@@ -880,7 +880,15 @@ function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
       <Handle type="source" id="b" position={Position.Bottom} style={{ visibility: 'hidden' }} />
       <Handle type="source" id="c" position={Position.Left} style={{ visibility: 'hidden' }} />
       {chevron}
-      <div className="min-w-0 flex-1">{body}</div>
+      <div className="min-w-0 flex-1">
+        {node.highlight ? (
+          <Tooltip label={t('hooks.mindmap.pendingTip')} className="block min-w-0">
+            <div className="min-w-0">{body}</div>
+          </Tooltip>
+        ) : (
+          body
+        )}
+      </div>
     </div>
   );
 }
@@ -1322,10 +1330,12 @@ export function LifecycleMindmap({
           </p>
           <ul className="space-y-1">
             {evs.map((e) => (
-              <li key={e.id} className="truncate text-neutral-300" title={summarizeEvent(e)}>
-                <span className="text-neutral-600">{formatTime(e.createdAt)}</span>{' '}
-                {summarizeEvent(e) || e.eventType}
-              </li>
+              <Tooltip key={e.id} label={summarizeEvent(e)} className="block min-w-0">
+                <li className="truncate text-neutral-300">
+                  <span className="text-neutral-600">{formatTime(e.createdAt)}</span>{' '}
+                  {summarizeEvent(e) || e.eventType}
+                </li>
+              </Tooltip>
             ))}
           </ul>
         </>

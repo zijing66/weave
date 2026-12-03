@@ -5,6 +5,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { useSessionStatus } from './session-status-store';
 import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Tooltip } from '@/components/ui/tooltip';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 
@@ -63,14 +64,15 @@ function ShareItem({
             className="min-w-0 flex-1 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-0.5 text-neutral-200 outline-none focus:border-neutral-500"
           />
         ) : (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="min-w-0 flex-1 truncate text-left text-neutral-200"
-            title={t('share.rename')}
-          >
-            {row.note || <span className="text-neutral-500">{t('share.notePlaceholder')}</span>}
-          </button>
+          <Tooltip label={t('share.rename')} className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="block w-full truncate text-left text-neutral-200"
+            >
+              {row.note || <span className="text-neutral-500">{t('share.notePlaceholder')}</span>}
+            </button>
+          </Tooltip>
         )}
         <span className="shrink-0 text-10 text-neutral-600">{row.createdAt.slice(0, 16).replace('T', ' ')}</span>
         {row.viewers > 0 && (
@@ -320,7 +322,7 @@ export function ShareDialog({
             value={fromDraft}
             onChange={(e) => setFromDraft(e.target.value)}
             className="shrink-0 rounded border border-neutral-800 bg-neutral-950 px-1.5 py-1.5 text-xs text-neutral-300 outline-none focus:border-neutral-600"
-            title={t('share.fromAt')}
+            aria-label={t('share.fromAt')}
           >
             {FROM_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

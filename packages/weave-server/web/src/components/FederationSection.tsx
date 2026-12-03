@@ -7,6 +7,7 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { FieldHint } from '@/components/ui/field-hint';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Tooltip } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/action-feedback';
 
 /** 在线态派生（与 server 的 peerLiveness 同判据）：90s 内有心跳 = online。 */
@@ -352,10 +353,13 @@ export function FederationSection(props: {
                   className="rounded-lg bg-neutral-800/60 px-2.5 py-1.5 text-11 text-neutral-300"
                 >
                   <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${state === 'online' ? 'bg-blue-400' : 'bg-neutral-600'}`}
-                      title={t(state === 'online' ? 'settings.fedOnline' : state === 'offline' ? 'settings.fedOffline' : 'settings.fedNeverSeen')}
-                    />
+                    <Tooltip
+                      label={t(state === 'online' ? 'settings.fedOnline' : state === 'offline' ? 'settings.fedOffline' : 'settings.fedNeverSeen')}
+                    >
+                      <span
+                        className={`block h-2 w-2 shrink-0 rounded-full ${state === 'online' ? 'bg-blue-400' : 'bg-neutral-600'}`}
+                      />
+                    </Tooltip>
                     <span className="truncate">{p.name}</span>
                     <span className="text-neutral-500">
                       {p.host}

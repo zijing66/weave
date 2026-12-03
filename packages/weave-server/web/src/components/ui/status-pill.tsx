@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { Tooltip } from '@/components/ui/tooltip';
 
 /**
  * 状态 pill（SkillGrid「已生效 x/y」那款的通用版）：**绿 = 全部生效 / 琥珀 = 部分 /
@@ -29,15 +30,19 @@ export function StatusPill({
   title?: string;
   children: ReactNode;
 }) {
-  return (
+  const pill = (
     <span
       className={cn(
         'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-10 font-medium tabular-nums',
         TONE[tone],
       )}
-      title={title}
     >
       {children}
     </span>
+  );
+  return title ? (
+    <Tooltip label={title}>{pill}</Tooltip>
+  ) : (
+    pill
   );
 }

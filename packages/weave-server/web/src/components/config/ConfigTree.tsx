@@ -100,12 +100,13 @@ export function ConfigTree({
               key={node.path}
               style={{ paddingLeft: depth * TREE_INDENT }}
               className="flex items-start gap-1.5 rounded-md px-1 py-1"
-              title={t('cfg.extraHint')}
             >
               <span className="w-4 shrink-0" />
-              <span className="shrink-0 truncate font-mono text-11 leading-6 text-neutral-500">
-                {node.segment}
-              </span>
+              <Tooltip label={t('cfg.extraHint')} className="min-w-0 shrink-0">
+                <span className="block truncate font-mono text-11 leading-6 text-neutral-500">
+                  {node.segment}
+                </span>
+              </Tooltip>
               <span className="shrink-0 pt-1 text-11 text-neutral-600">=</span>
               <span className="min-w-0 flex-1 truncate font-mono text-11 leading-6 text-neutral-600">
                 {textOf(handlers.valueOf(node.path))}

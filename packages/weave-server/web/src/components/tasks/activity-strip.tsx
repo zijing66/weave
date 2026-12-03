@@ -14,6 +14,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { cssPx, fontScale } from '@/lib/font-scale';
 import { formatStamp } from '@/lib/hook-payload';
+import { Tooltip } from '@/components/ui/tooltip';
 import { MarqueeText } from './conv-widgets';
 
 /**
@@ -322,15 +323,15 @@ export function ActivityButton({ sessionId, busy }: { sessionId: string; busy: b
 
   return (
     <>
-      <button
-        ref={btnRef}
-        type="button"
-        disabled={!hasActivity}
-        title={hasActivity ? t('tasks.activityTitle') : t('tasks.activityNone')}
-        aria-label={t('tasks.activityTitle')}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={cn(
+      <Tooltip label={hasActivity ? t('tasks.activityTitle') : t('tasks.activityNone')} className="shrink-0">
+        <button
+          ref={btnRef}
+          type="button"
+          disabled={!hasActivity}
+          aria-label={t('tasks.activityTitle')}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className={cn(
           // 图标与图片/文件那两个同尺寸（12px、gap-1）；宽度恒按内容长（窄屏也
           // 不压成方钮——这枚按钮后面还挂着运行中的计数）
           'inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:px-1',
@@ -355,7 +356,8 @@ export function ActivityButton({ sessionId, busy }: { sessionId: string; busy: b
             )}
           </span>
         )}
-      </button>
+        </button>
+      </Tooltip>
 
       {open &&
         pos &&
@@ -457,19 +459,21 @@ export function ActivityButton({ sessionId, busy }: { sessionId: string; busy: b
                   )}
                   {section === 'tasks' &&
                     taskRows.map((row: ActivityTaskRow) => (
-                      <div key={row.id} className="flex items-center gap-1.5 px-1.5 py-1 text-11" title={row.subject}>
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            row.status === 'completed'
-                              ? 'bg-green-500'
-                              : row.status === 'in_progress'
-                                ? 'animate-pulse bg-blue-400'
-                                : 'bg-neutral-600',
-                          )}
-                        />
-                        <MarqueeText text={row.activeForm ?? row.subject} className="text-neutral-300" />
-                      </div>
+                      <Tooltip key={row.id} label={row.subject} className="block px-1.5 py-1">
+                        <div className="flex items-center gap-1.5 text-11">
+                          <span
+                            className={cn(
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
+                              row.status === 'completed'
+                                ? 'bg-green-500'
+                                : row.status === 'in_progress'
+                                  ? 'animate-pulse bg-blue-400'
+                                  : 'bg-neutral-600',
+                            )}
+                          />
+                          <MarqueeText text={row.activeForm ?? row.subject} className="text-neutral-300" />
+                        </div>
+                      </Tooltip>
                     ))}
                   {section === 'shells' && (
                     <>

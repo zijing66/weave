@@ -92,42 +92,45 @@ export function TerminalPicker({
       <ul className="max-h-72 space-y-1 overflow-y-auto">
         {targets.map((target) => (
           <li key={target.id}>
-            <button
-              type="button"
-              disabled={busy || target.full}
-              onClick={() => onPick(target.id)}
-              title={target.full ? t('tasks.terminalTargetFullTip') : undefined}
-              className={cn(
-                'w-full rounded-lg border border-edge/[0.06] bg-edge/[0.02] px-2.5 py-2 text-left transition-colors hover:border-edge/[0.16] hover:bg-edge/[0.06] disabled:opacity-50',
-                // 与会话列表终端分块同一套显隐语言：隐藏窗 = 网格透明背景
-                projectId != null && terminalVisibility.get(`${projectId}|${target.id}`) === 'hidden' && 'terminal-block-hidden',
-              )}
-            >
-              <span className="flex items-center gap-1.5">
-                <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
-                  {target.title ??
-                    t('tasks.terminalTargetFallback', { w: target.windowId, t: target.tabId })}
+            <Tooltip label={target.full ? t('tasks.terminalTargetFullTip') : undefined} className="block">
+              <button
+                type="button"
+                disabled={busy || target.full}
+                onClick={() => onPick(target.id)}
+                className={cn(
+                  'w-full rounded-lg border border-edge/[0.06] bg-edge/[0.02] px-2.5 py-2 text-left transition-colors hover:border-edge/[0.16] hover:bg-edge/[0.06] disabled:opacity-50',
+                  // 与会话列表终端分块同一套显隐语言：隐藏窗 = 网格透明背景
+                  projectId != null &&
+                    terminalVisibility.get(`${projectId}|${target.id}`) === 'hidden' &&
+                    'terminal-block-hidden',
+                )}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
+                    {target.title ??
+                      t('tasks.terminalTargetFallback', { w: target.windowId, t: target.tabId })}
+                  </span>
+                  {target.full && (
+                    <span className="shrink-0 rounded bg-amber-900/40 px-1 text-10 text-amber-300">
+                      {t('tasks.terminalTargetFull', { n: target.paneCount })}
+                    </span>
+                  )}
+                  {target.active && (
+                    <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">
+                      {t('tasks.terminalTargetActive')}
+                    </span>
+                  )}
                 </span>
-                {target.full && (
-                  <span className="shrink-0 rounded bg-amber-900/40 px-1 text-10 text-amber-300">
-                    {t('tasks.terminalTargetFull', { n: target.paneCount })}
-                  </span>
-                )}
-                {target.active && (
-                  <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">
-                    {t('tasks.terminalTargetActive')}
-                  </span>
-                )}
-              </span>
-              <span className="mt-0.5 block text-10 text-neutral-500">
-                {t('tasks.terminalTargetDetail', {
-                  match: target.matchCount,
-                  total: target.paneCount,
-                })}
-                {' · '}
-                {t('tasks.terminalTargetFallback', { w: target.windowId, t: target.tabId })}
-              </span>
-            </button>
+                <span className="mt-0.5 block text-10 text-neutral-500">
+                  {t('tasks.terminalTargetDetail', {
+                    match: target.matchCount,
+                    total: target.paneCount,
+                  })}
+                  {' · '}
+                  {t('tasks.terminalTargetFallback', { w: target.windowId, t: target.tabId })}
+                </span>
+              </button>
+            </Tooltip>
           </li>
         ))}
       </ul>

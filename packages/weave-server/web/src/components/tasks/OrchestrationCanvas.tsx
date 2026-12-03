@@ -1011,20 +1011,24 @@ export function OrchestrationCanvas({
                       className="min-w-[10rem] flex-1 rounded border border-edge/[0.1] bg-neutral-950 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-blue-500/40 focus:outline-none"
                     />
                     {dirty && <span className="text-11 text-amber-400/80">{t('orch.unsaved')}</span>}
-                    <button
-                      type="button"
-                      disabled={!canSave}
-                      onClick={save}
-                      title={check && !check.ok ? check.error : undefined}
-                      className="inline-flex items-center gap-1 rounded-md border border-edge/[0.1] bg-neutral-900/90 px-2 py-1 text-11 text-neutral-200 transition-colors hover:bg-neutral-800 disabled:opacity-40"
+                    <Tooltip
+                      label={check && !check.ok ? check.error : undefined}
+                      className="shrink-0"
                     >
-                      <FeedbackIcon
-                        state={fb.stateOf('orch:save')}
-                        className="h-3 w-3"
-                        icon={<Save className="h-3 w-3" />}
-                      />
-                      {t('orch.save')}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={!canSave}
+                        onClick={save}
+                        className="inline-flex items-center gap-1 rounded-md border border-edge/[0.1] bg-neutral-900/90 px-2 py-1 text-11 text-neutral-200 transition-colors hover:bg-neutral-800 disabled:opacity-40"
+                      >
+                        <FeedbackIcon
+                          state={fb.stateOf('orch:save')}
+                          className="h-3 w-3"
+                          icon={<Save className="h-3 w-3" />}
+                        />
+                        {t('orch.save')}
+                      </button>
+                    </Tooltip>
                     <Tooltip label={t('orch.deleteOrch')}>
                     <button
                       type="button"
@@ -1294,6 +1298,34 @@ export function OrchestrationCanvas({
                         draft.nodes.find((n) => n.id === selNode)?.autoFire
                           ? 'orch.autoFireOn'
                           : 'orch.autoFireOff',
+                      )}
+                    </button>
+                  </Tooltip>
+                )}
+                {/* 挂起等人触发下游（入口也勾）：任何有出边的 session 节点可开。 */}
+                {draft.nodes.find((n) => n.id === selNode)?.kind === 'session' && selNodeOut.length > 0 && (
+                  <Tooltip label={t('orch.onBlockedHint')}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patch((d) => ({
+                          ...d,
+                          nodes: d.nodes.map((n) =>
+                            n.id === selNode ? { ...n, onBlocked: !n.onBlocked } : n,
+                          ),
+                        }))
+                      }
+                      className={cn(
+                        'w-full rounded border px-1.5 py-1 text-11 transition-colors',
+                        draft.nodes.find((n) => n.id === selNode)?.onBlocked
+                          ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                          : 'border-edge/[0.1] text-neutral-400 hover:bg-edge/[0.06]',
+                      )}
+                    >
+                      {t(
+                        draft.nodes.find((n) => n.id === selNode)?.onBlocked
+                          ? 'orch.onBlockedOn'
+                          : 'orch.onBlockedOff',
                       )}
                     </button>
                   </Tooltip>

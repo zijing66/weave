@@ -39,6 +39,7 @@ export const TRIGGER_KEY: Record<OrchestrationTrigger, MessageKey> = {
   manual: 'orch.triggerManual',
   webhook: 'orch.triggerWebhook',
   cron: 'orch.triggerCron',
+  blocked: 'orch.triggerBlocked',
 };
 
 export const emptyDraft = (): OrchDraft => ({
@@ -62,7 +63,7 @@ export const serialize = (draft: OrchDraft): string =>
   JSON.stringify([
     draft.name,
     draft.startText,
-    draft.nodes.map((n) => [n.id, n.kind, n.webhookToken ?? '', n.url ?? '', n.secret ?? '', n.autoFire ?? false]),
+    draft.nodes.map((n) => [n.id, n.kind, n.webhookToken ?? '', n.url ?? '', n.secret ?? '', n.autoFire ?? false, n.onBlocked ?? false]),
     draft.edges.map((e) => [e.id, e.from, e.to, e.text, e.extract ?? '', e.condition ?? '', e.when ?? '']),
     draft.cron,
   ]);
@@ -227,18 +228,18 @@ export function SessionNode({ data }: NodeProps<SessionFlowNode>) {
     onOpen,
   } = data;
   return (
-    <div
-      style={{ width: ORCH_NODE_W, height: ORCH_NODE_H }}
-      title={missing ? t('orch.unknownSession') : label}
-      className={cn(
-        'group flex rounded-lg border bg-neutral-900/95 shadow-mac transition-colors',
-        hot ? 'border-teal-400/70 ring-1 ring-teal-400/40' : 'border-edge/[0.08]',
-        selected && 'border-sky-400/70 ring-2 ring-sky-500/40',
-        running && 'orch-node-running',
-        pickable && 'cursor-pointer',
-        missing ? 'opacity-50' : 'hover:border-blue-500/40',
-      )}
-    >
+    <Tooltip label={missing ? t('orch.unknownSession') : label}>
+      <div
+        style={{ width: ORCH_NODE_W, height: ORCH_NODE_H }}
+        className={cn(
+          'group flex rounded-lg border bg-neutral-900/95 shadow-mac transition-colors',
+          hot ? 'border-teal-400/70 ring-1 ring-teal-400/40' : 'border-edge/[0.08]',
+          selected && 'border-sky-400/70 ring-2 ring-sky-500/40',
+          running && 'orch-node-running',
+          pickable && 'cursor-pointer',
+          missing ? 'opacity-50' : 'hover:border-blue-500/40',
+        )}
+      >
       <PortRail ports={inPorts} side="in" />
       <PortRail ports={outPorts} side="out" />
       <PortColumn ports={inPorts} side="in" onPick={onPickPort} />
@@ -278,7 +279,8 @@ export function SessionNode({ data }: NodeProps<SessionFlowNode>) {
         </Tooltip>
       </div>
       <PortColumn ports={outPorts} side="out" onPick={onPickPort} />
-    </div>
+      </div>
+    </Tooltip>
   );
 }
 
@@ -341,18 +343,18 @@ export function WebhookNode({ data }: NodeProps<WebhookFlowNode>) {
   const t = useT();
   const { direction, hot, running, selected, missing, pickable, inPorts, outPorts } = data;
   return (
-    <div
-      style={{ width: ORCH_NODE_W, height: ORCH_NODE_H }}
-      title={missing ? t('orch.webhookUnconnected') : undefined}
-      className={cn(
-        'flex rounded-lg border bg-neutral-900/95 shadow-mac transition-colors',
-        hot ? 'border-teal-400/70 ring-1 ring-teal-400/40' : 'border-edge/[0.08]',
-        selected && 'border-sky-400/70 ring-2 ring-sky-500/40',
-        running && 'orch-node-running',
-        pickable && 'cursor-pointer',
-        missing ? 'opacity-50' : 'hover:border-blue-500/40',
-      )}
-    >
+    <Tooltip label={missing ? t('orch.webhookUnconnected') : undefined}>
+      <div
+        style={{ width: ORCH_NODE_W, height: ORCH_NODE_H }}
+        className={cn(
+          'flex rounded-lg border bg-neutral-900/95 shadow-mac transition-colors',
+          hot ? 'border-teal-400/70 ring-1 ring-teal-400/40' : 'border-edge/[0.08]',
+          selected && 'border-sky-400/70 ring-2 ring-sky-500/40',
+          running && 'orch-node-running',
+          pickable && 'cursor-pointer',
+          missing ? 'opacity-50' : 'hover:border-blue-500/40',
+        )}
+      >
       <PortRail ports={inPorts} side="in" />
       <PortRail ports={outPorts} side="out" />
       <PortColumn ports={inPorts} side="in" />
@@ -373,7 +375,8 @@ export function WebhookNode({ data }: NodeProps<WebhookFlowNode>) {
         </Badge>
       </div>
       <PortColumn ports={outPorts} side="out" />
-    </div>
+      </div>
+    </Tooltip>
   );
 }
 

@@ -314,9 +314,9 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
               const target = assign[d.id] ?? sessions?.[0]?.sessionId ?? '';
               return (
                 <li key={d.id} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-11 text-neutral-300" title={d.prompt}>
-                    {d.prompt}
-                  </span>
+                  <Tooltip label={d.prompt} className="min-w-0 flex-1">
+                    <span className="block truncate text-11 text-neutral-300">{d.prompt}</span>
+                  </Tooltip>
                   <Combobox
                     value={target}
                     onChange={(v) => setAssign((prev) => ({ ...prev, [d.id]: v }))}
@@ -423,12 +423,11 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
                       ) : (
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
                       )}
-                      <span
-                        className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-200"
-                        title={title ?? undefined}
-                      >
-                        {title ?? ''}
-                      </span>
+                      <Tooltip label={title ?? undefined} className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium text-neutral-200">
+                          {title ?? ''}
+                        </span>
+                      </Tooltip>
                       {g.preSession && (
                         <Badge className="shrink-0 bg-sky-900/40 text-sky-300">
                           {t('tasks.groupPreSession')}

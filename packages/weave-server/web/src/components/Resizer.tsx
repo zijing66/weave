@@ -1,5 +1,6 @@
 import { useRef, useCallback } from 'react';
 import { cn } from '@/lib/utils';
+import { Tooltip } from '@/components/ui/tooltip';
 
 /**
  * Drag handle that resizes an adjacent region. The owning component tracks the
@@ -50,11 +51,10 @@ export function Resizer({
     start.current = null;
   }, []);
 
-  return (
+  const handle = (
     <div
       role="separator"
       aria-orientation={isVertical ? 'horizontal' : 'vertical'}
-      title={title}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -67,4 +67,5 @@ export function Resizer({
       )}
     />
   );
+  return title ? <Tooltip label={title} className="shrink-0">{handle}</Tooltip> : handle;
 }
