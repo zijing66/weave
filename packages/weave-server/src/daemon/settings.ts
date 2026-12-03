@@ -676,9 +676,13 @@ let settingsDb: DatabaseSync | null = null;
 /** hooks.enabled 热路径缓存（ingest 每事件读）：键 = 注入库实例，写入即失效。 */
 let hooksEnabledCache: { db: DatabaseSync | null; value: boolean } | null = null;
 
+/** sessions.archiveDays 热路径缓存（/sessions 每次列表读）：同上，写入即失效。 */
+let archiveDaysCache: { db: DatabaseSync | null; value: number } | null = null;
+
 export function setDaemonSettingsDb(db: DatabaseSync | null): void {
   settingsDb = db;
   hooksEnabledCache = null;
+  archiveDaysCache = null;
 }
 
 /**
@@ -880,10 +884,23 @@ export function readHooksEnabled(): boolean {
   return value;
 }
 
+/**
+ * sessions.archiveDays 快速读（/sessions 每次列表调用）：进程内唯一写点是
+ * writeDaemonSettings（写即失效），故缓存与全量读等值，省一次 SELECT+merge。
+ */
+export function readSessionArchiveDays(): number {
+  const cached = archiveDaysCache;
+  if (cached && cached.db === settingsDb) return cached.value;
+  const value = read().sessions?.archiveDays ?? 0;
+  archiveDaysCache = { db: settingsDb, value };
+  return value;
+}
+
 /** Persist daemon settings (defaults merged over the input). */
 export async function writeDaemonSettings(settings: DaemonSettings): Promise<DaemonSettings> {
   const normalized = mergeDefaults(settings);
   withDb((db) => writeMap(db, toEntries(normalized)));
   hooksEnabledCache = null;
+  archiveDaysCache = null;
   return normalized;
 }

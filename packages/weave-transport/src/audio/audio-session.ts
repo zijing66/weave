@@ -21,12 +21,6 @@ function withTypeByte(type: number, payload: Uint8Array): Uint8Array {
  * STREAM_HEADER 帧用于接收侧自检（两端 codec 配置须一致，v1 无握手续约）。
  */
 
-export interface AudioSessionStats {
-  decoded: number;
-  decodeErrors: number;
-  concealedMs: number;
-}
-
 export interface AudioSessionConfig {
   codec: AudioCodec;
   receiver?: ReceiverConfig;

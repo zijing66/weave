@@ -1,24 +1,15 @@
 import path from 'node:path';
-import { readFile, access } from 'node:fs/promises';
-import { constants } from 'node:fs';
-import { DEFAULT_PORT, DAEMON_HOST, readDaemonState } from '@weavecode/server';
+import { readFile } from 'node:fs/promises';
+import { fileExists } from '@weavecode/harness';
+import { DEFAULT_PORT, readDaemonState } from '@weavecode/server';
+import { dashboardUrl } from './dashboard.js';
 import type { Command } from '../parser.js';
-
-/** 存在即通过（不抛）。 */
-async function exists(p: string): Promise<boolean> {
-  try {
-    await access(p, constants.F_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** 从 start 逐级上溯，返回首个含 `.weave` 目录的祖先（agent 的 cwd 可能是子目录）。 */
 async function findManagedRoot(start: string): Promise<string | null> {
   let dir = path.resolve(start);
   for (;;) {
-    if (await exists(path.join(dir, '.weave'))) return dir;
+    if (await fileExists(path.join(dir, '.weave'))) return dir;
     const parent = path.dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -58,7 +49,7 @@ export const envCommand: Command = {
     const start = String(ctx.flags.dir ?? process.cwd());
     const root = await findManagedRoot(start);
     const port = readDaemonState()?.port ?? DEFAULT_PORT;
-    const daemonUrl = `https://${DAEMON_HOST}:${port}/`;
+    const daemonUrl = dashboardUrl(port);
 
     if (!root) {
       console.log(JSON.stringify({ managed: false, daemon: { url: daemonUrl } }, null, 2));
@@ -68,14 +59,14 @@ export const envCommand: Command = {
     const weaveDir = path.join(root, '.weave');
     const configPath = path.join(weaveDir, 'config.yaml');
     const tokenPath = path.join(weaveDir, 'token');
-    const managed = (await exists(tokenPath)) || (await exists(configPath));
+    const managed = (await fileExists(tokenPath)) || (await fileExists(configPath));
     console.log(
       JSON.stringify(
         {
           managed,
           projectRoot: root,
-          configPath: (await exists(configPath)) ? configPath : null,
-          tokenPath: (await exists(tokenPath)) ? tokenPath : null,
+          configPath: (await fileExists(configPath)) ? configPath : null,
+          tokenPath: (await fileExists(tokenPath)) ? tokenPath : null,
           initVersion: await readInitVersion(configPath),
           daemon: { url: daemonUrl },
         },

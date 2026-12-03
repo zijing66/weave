@@ -22,7 +22,8 @@ export class TransportSession {
   async start(): Promise<void> {
     await this.transport.open();
     this.unsubscribe = this.transport.onFrame((frame) => this.receiver.push(frame));
-    this.ticker = setInterval(() => this.receiver.tick(), 10);
+    // tick 只服务乱序重排超时（reorderTimeoutMs 缺省 40ms）：10ms 一拍是纯空转唤醒。
+    this.ticker = setInterval(() => this.receiver.tick(), 20);
   }
 
   async stop(): Promise<void> {

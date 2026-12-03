@@ -33,6 +33,7 @@ import { readTerminalWorld } from './opener.js';
 import { hooksRoot } from '../hooks/mirror.js';
 import { readStatuslineFacts } from '../statusline/manager.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
+import { wireDaemonPeriodics } from './periodics.js';
 import { ensureBuiltinMarket, builtinMarketDir } from '../market/builtin.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
 import { HookDispatcher } from '../hooks/dispatcher.js';
@@ -85,7 +86,7 @@ import {
 } from '../repositories/extension-bindings.js';
 import { createDecisionConditionJudge, createDecisionModelTier } from '../hooks/decision-judge.js';
 import { readDecisionKey } from './decision-config.js';
-import { createEnsureOpen, sweepDisplacedWebInstances } from './session-open.js';
+import { createEnsureOpen } from './session-open.js';
 import { loadAllPlugins, type PluginHost, type PluginManager, type WeavePluginLoader } from '../hooks/plugin-loader.js';
 import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ToolkitService } from '../hooks/toolkit.js';
@@ -775,18 +776,7 @@ export async function startDaemon(): Promise<void> {
     supportsExtract: (sessionId) => extensionEdgeExtract.supports(sessionId),
     staleMs: readDaemonSettingsSync().extensions?.staleMs,
   });
-  // 定时触发：30s 一枪（同分钟只 fire 一次、跑着的跳过）。
-  const cronTimer = setInterval(() => orchestrationEngine.cronTick(), 30_000);
-  cronTimer.unref();
-  // 反向挤掉：用户手动在外部终端 --resume（宿主注册表登记了 pid）时，同一会话
-  // 的 web PTY 实例让位——手动起的赢，不必等用户从 UI 关。
-  const displaceTimer = setInterval(
-    () => sweepDisplacedWebInstances({ agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer }),
-    15_000,
-  );
-  displaceTimer.unref();
-  // goal 驱动循环（G6 批4b）：回合账归 ingest 落库（重启可续），推进节拍随 cron
-  // 同 30s 一枪（引擎内 90s 冷却自限频率；目标忙/判死不投，v1 不自动拉起）。
+  // 周期任务（编排 cron / 反向挤掉 / goal 驱动）——装配归 wireDaemonPeriodics 单点
   const rpgGoalEngine = new RpgGoalEngine({
     goals: new RpgGoalRepository(db),
     roles: rpgRoles,
@@ -798,8 +788,11 @@ export async function startDaemon(): Promise<void> {
     livenessOf: combinedLivenessOf,
     profile: new RpgProfileRepository(db),
   });
-  const goalTimer = setInterval(() => rpgGoalEngine.tick(), 30_000);
-  goalTimer.unref();
+  const periodics = wireDaemonPeriodics({
+    orchestrationEngine,
+    goalEngine: rpgGoalEngine,
+    displace: { agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer },
+  });
   // 空会话自动清理：只残留一条 SessionStart 的会话（开了就 /resume 走掉的那种）
   // 延迟清掉——真实场景里它们只是噪音，且父会话已经 /resume 到别处。
   startSessionSweeper({
@@ -1077,9 +1070,7 @@ export async function startDaemon(): Promise<void> {
     stopShutdownSentinel();
     // 在飞子进程（中继 / headless 回合）随 daemon 一起收：不留孤儿占资源
     headlessRunner.killAll();
-    clearInterval(cronTimer);
-    clearInterval(goalTimer);
-    clearInterval(displaceTimer);
+    periodics.stop();
     narrationWatcher.stop();
     dashboardPusher.stop();
     metricsSampler.stop();

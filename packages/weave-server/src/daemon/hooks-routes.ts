@@ -22,7 +22,7 @@ import { readJson, sendJson } from './http.js';
 import { purgeSession } from '../hooks/session-purge.js';
 import { isArchivedSession } from '../hooks/session-sweeper.js';
 import { referencedSessionIds } from '../hooks/session-refs.js';
-import { readDaemonSettingsSync, readHooksEnabled } from './settings.js';
+import { readDaemonSettingsSync, readHooksEnabled, readSessionArchiveDays } from './settings.js';
 import {
   readWorktreeRegistry,
   sweepWorktreeMerges,
@@ -288,7 +288,7 @@ export async function handleHooksRoutes(
     /** projectId（'' = 无项目）→ 已收纳条数：列表是按项目渲染的，折叠头的计数要分项目。 */
     const archivedByProject: Record<string, number> = {};
     if (!sessionIds) {
-      const days = readDaemonSettingsSync().sessions?.archiveDays ?? 0;
+      const days = readSessionArchiveDays();
       if (days > 0) {
         const now = Date.now();
         const pending = new Set((deps.questionTracker?.snapshot() ?? []).map((q) => q.sessionId));

@@ -372,8 +372,10 @@ export class MetricsSampler {
       });
     }
     // 外部会话条目（headless 条目之外，按合成 id 去重）。
+    const seen = new Set(samples.map((s) => s.instanceId));
     for (const target of byPid.values()) {
-      if (samples.some((s) => s.instanceId === target.id)) continue;
+      if (seen.has(target.id)) continue;
+      seen.add(target.id);
       samples.push({
         instanceId: target.id,
         projectId: target.projectId,
