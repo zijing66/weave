@@ -36,8 +36,15 @@ import {
 } from './session-status';
 
 interface SessionStatusValue {
-  /** 全量会话（daemon 侧最近 200，created_at 倒序）；null = 首次加载中。 */
+  /** 全量会话（daemon 侧最近 200，created_at 倒序）；null = 首次加载中。
+   *  默认查询不含「已收纳」区——那批行只在列表展开时经 `loadArchived` 进账。 */
   sessions: SessionRow[] | null;
+  /** 「已收纳」分区成员（服务端判据 `?archive=only` 拉回来的那批）：列表据此折叠。 */
+  archivedIds: ReadonlySet<string>;
+  /** projectId（'' = 无项目）→ 已收纳条数（服务端计数，折叠头文案用）。 */
+  archivedByProject: Record<string, number>;
+  /** 拉已收纳区（列表折叠头点开时调；每次展开都重拉，拿此刻事实）。 */
+  loadArchived: () => Promise<void>;
   /** 全量派发窗口（最近 200）——任务视图分组/待派发区复用同一份。 */
   dispatches: HookDispatch[];
   /** sessionId → 状态。 */
@@ -126,6 +133,14 @@ export function applyRowPush(rows: SessionRow[], patch: RowPushPatch): SessionRo
 export function SessionStatusProvider({ children }: { children: ReactNode }) {
   const auth = useAuthState();
   const [sessions, setSessions] = useState<SessionRow[] | null>(null);
+  /** 「已收纳」分区成员：默认查询不含这批行（`?archive=omit`），展开时才拉进来
+   *  （`?archive=only`）——旧会话的标题反查/转录探测不该每次刷新都白算。 */
+  const [archivedIds, setArchivedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const archivedIdsRef = useRef<ReadonlySet<string>>(archivedIds);
+  archivedIdsRef.current = archivedIds;
+  /** projectId（'' = 无项目）→ 已收纳条数（服务端计数）：折叠头显示它——未展开时
+   *  行根本不在账上。 */
+  const [archivedByProject, setArchivedByProject] = useState<Record<string, number>>({});
   const [dispatches, setDispatches] = useState<HookDispatch[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** 帧处理里要判「这个会话在不在列表上」（新会话第一笔事件得整套重拉一次）。 */
@@ -211,7 +226,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     // pane 窗不拉全量 sessions（账本是共享的，主窗管）——只拉派发与待答面。
     const pane = paneSessionIds().length > 0;
     const [s, d, q] = await Promise.allSettled([
-      pane ? Promise.resolve(null) : api.listSessions(),
+      pane ? Promise.resolve(null) : api.listSessions(undefined, undefined, 'omit'),
       api.listHookDispatches({ limit: 200 }),
       api.listQuestions(),
     ]);
@@ -223,7 +238,22 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     }
     if (s.status === 'fulfilled' && s.value) {
       const full = s.value;
-      setSessions(() => applyRowPush(full.sessions, rowPush.current));
+      // 默认查询不含「已收纳」区：已拉回来的收纳行原样留在账上（选中/补丁照走），
+      // 但重新长进活动列表的那批要退出分区（有事件 = 不再是收纳态）。
+      const activeIds = new Set(full.sessions.map((row) => row.sessionId));
+      setArchivedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set([...prev].filter((id) => !activeIds.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+      setSessions((prev) => {
+        const active = applyRowPush(full.sessions, rowPush.current);
+        const keep = (prev ?? []).filter(
+          (row) => archivedIdsRef.current.has(row.sessionId) && !activeIds.has(row.sessionId),
+        );
+        return keep.length === 0 ? active : [...active, ...keep];
+      });
+      setArchivedByProject(full.archivedByProject ?? {});
       setModelCatalog(full.modelCatalog ?? {});
       // 对话 IndexedDB 缓存的全量清理（幂等，getAll + 批量 delete）：全量会话账
       // 到手的那拍——不活跃超 24h 的会话整批清，列表里没有的（已删）同批。
@@ -271,6 +301,27 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     }
     return message;
   }, [refresh, toast]);
+
+  /** 拉「已收纳」区（列表折叠头点开时调）：分区判据（进程/回合/待答/派发）只有
+   *  服务端有，默认查询不下发这批行——点开才取，取回并进账本（选中/补丁照走）。
+   *  每次展开都重拉（新鲜度优先）；失败静默，再点一次就是重试。 */
+  const loadArchived = useCallback(async (): Promise<void> => {
+    try {
+      const r = await api.listSessions(undefined, undefined, 'only');
+      const fresh = applyRowPush(r.sessions, rowPush.current);
+      const freshIds = new Set(fresh.map((row) => row.sessionId));
+      setSessions((prev) => {
+        const rest = (prev ?? []).filter(
+          (row) => !archivedIdsRef.current.has(row.sessionId) && !freshIds.has(row.sessionId),
+        );
+        return [...rest, ...fresh];
+      });
+      setArchivedIds(freshIds);
+      setArchivedByProject(r.archivedByProject ?? {});
+    } catch {
+      // 展开失败不打扰：折叠头还在，再点一次重试
+    }
+  }, []);
 
   // 认证前不拉：Provider 挂在认证门之上，登录页阶段发请求必 401，而错误会一直
   // 留到登录后（Provider 不重挂载）被全局总览渲染成红条。pane 窗不开全局流、不拉
@@ -589,6 +640,9 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionStatusValue>(
     () => ({
       sessions,
+      archivedIds,
+      archivedByProject,
+      loadArchived,
       dispatches,
       statuses,
       projectStats,
@@ -602,7 +656,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       refresh: refreshWithToast,
       terminalVisibility,
     }),
-    [sessions, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, refreshWithToast, terminalVisibility],
+    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, refreshWithToast, terminalVisibility],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -10,7 +10,7 @@ import { ProjectRepository } from '../../repositories/projects.js';
 import { SessionRepository } from '../../repositories/sessions.js';
 import { HookEventRepository } from '../../repositories/hook-events.js';
 import { HookDispatchRepository } from '../../repositories/hook-dispatches.js';
-import { SessionSweeper } from '../session-sweeper.js';
+import { SessionSweeper, isArchivedSession } from '../session-sweeper.js';
 import { PROMPTLESS_GRACE_MS } from '../../repositories/sessions.js';
 import { CLAUDE_REG_GRACE_MS } from '../../daemon/claude-liveness.js';
 import { HARNESS_SHELL_DISCARD_GRACE_MS } from '@weavecode/core';
@@ -251,5 +251,40 @@ describe('归档自动关 pane', () => {
     expect(a.closePane).not.toHaveBeenCalled();
     const b = sweepArchive([], 5);
     expect(b.closePane).not.toHaveBeenCalled();
+  });
+});
+
+/** 列表「已收纳」分区判据（`/sessions?archive=omit|only` 共用的唯一实现）：
+ *  超阈值天数、回合没开、进程不在、无待答、无未收尾的派发——全满足才收纳。 */
+describe('isArchivedSession（列表收纳分区）', () => {
+  const NOW = Date.parse('2026-11-30T00:00:00.000Z');
+  const row = (over: Partial<{ lastSeenAt: string; turnOpen: boolean }> = {}) => ({
+    sessionId: 's1',
+    lastSeenAt: new Date(NOW - 30 * 86_400_000).toISOString(),
+    turnOpen: false,
+    ...over,
+  });
+  const input = (over: Partial<Parameters<typeof isArchivedSession>[1]> = {}) => ({
+    days: 5,
+    now: NOW,
+    pidAlive: false as boolean | null,
+    pendingIds: new Set<string>(),
+    busyIds: new Set<string>(),
+    ...over,
+  });
+
+  it('超阈值且安静 → 收纳；阈值内 / 关闭收纳（days=0）→ 不收纳', () => {
+    expect(isArchivedSession(row(), input())).toBe(true);
+    expect(isArchivedSession(row(), input({ days: 0 }))).toBe(false);
+    expect(
+      isArchivedSession(row({ lastSeenAt: new Date(NOW - 2 * 86_400_000).toISOString() }), input()),
+    ).toBe(false);
+  });
+
+  it('豁免：回合开着 / 进程在 / 有待答 / 派发未收尾 → 不收纳', () => {
+    expect(isArchivedSession(row({ turnOpen: true }), input())).toBe(false);
+    expect(isArchivedSession(row(), input({ pidAlive: true }))).toBe(false);
+    expect(isArchivedSession(row(), input({ pendingIds: new Set(['s1']) }))).toBe(false);
+    expect(isArchivedSession(row(), input({ busyIds: new Set(['s1']) }))).toBe(false);
   });
 });

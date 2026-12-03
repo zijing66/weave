@@ -74,8 +74,15 @@ export interface SessionRow {
 /** GET /sessions 载荷：会话行 + 各 harness 的模型别名表（别名 → 真名）。 */
 export interface SessionListResult {
   sessions: SessionRow[];
+  /** projectId（'' = 无项目）→ 已收纳条数（列表折叠头计数）；`?ids=` 增量补丁
+   *  不算分区，不下发该字段。 */
+  archivedByProject?: Record<string, number>;
   modelCatalog: Record<string, ModelAliasTarget[]>;
 }
+
+/** 已收纳分区（「已收纳」折叠区）：`omit` = 不含收纳区（默认列表查询）、
+ *  `only` = 只要收纳区（点开展开时才拉）。缺省 = 全部（兼容旧调用方）。 */
+export type SessionArchiveMode = 'omit' | 'only';
 
 /** `/` 提示里的一条命令（mirror of harness `HarnessCommand`）。 */
 export interface HarnessCommandRow {
@@ -228,11 +235,17 @@ export interface ActivityTranscriptSeg {
 
 export const sessionApi = {
   /** 不带 projectId 返回全部会话（最近活跃在前，最多 200 条）。`ids` = 只取这几行
-   *  （事件增量补丁：一条事件只改它自己那条会话，不必把整张表重算一遍）。 */
-  listSessions: (projectId?: number, ids?: readonly string[]): Promise<SessionListResult> => {
+   *  （事件增量补丁：一条事件只改它自己那条会话，不必把整张表重算一遍）。
+   *  `archive` 的分区见 `SessionArchiveMode`。 */
+  listSessions: (
+    projectId?: number,
+    ids?: readonly string[],
+    archive?: SessionArchiveMode,
+  ): Promise<SessionListResult> => {
     const q = new URLSearchParams();
     if (projectId !== undefined) q.set('projectId', String(projectId));
     if (ids && ids.length > 0) q.set('ids', ids.join(','));
+    if (archive) q.set('archive', archive);
     const qs = q.toString();
     return apiFetch<SessionListResult>(`/sessions${qs ? `?${qs}` : ''}`);
   },
