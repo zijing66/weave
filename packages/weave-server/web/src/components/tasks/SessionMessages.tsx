@@ -112,6 +112,7 @@ import {
   CheckBox,
   Collapsible,
   EventTicker,
+  ImageLightbox,
   LightboxBackPop,
   MENU_H,
   MENU_W,
@@ -3149,30 +3150,15 @@ export function SessionMessages({
             document.body,
           )}
 
-        {/* 大图（缩略图点击）：点空白/关钮即收；拖角/菜单同在 z-60 之上，别被压住 */}
-        {lightbox &&
-          createPortal(
-            <div
-              className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-6"
-              onClick={() => setLightbox(null)}
-            >
-              <button
-                type="button"
-                aria-label={t('tasks.msgImagePreview')}
-                onClick={() => setLightbox(null)}
-                className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full border border-edge/[0.15] bg-neutral-900 text-neutral-300 hover:text-neutral-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-              <img
-                src={`${API_BASE}/images/${lightbox.id}`}
-                alt={lightbox.name}
-                onClick={(e) => e.stopPropagation()}
-                className="max-h-full max-w-full rounded-lg border border-edge/[0.12] object-contain"
-              />
-            </div>,
-            document.body,
-          )}
+        {/* 大图（缩略图点击）：滚轮/双指缩放 + 拖拽平移 + 重置按钮（ImageLightbox）；
+            点空白/关钮即收；拖角/菜单同在 z-60 之上，别被压住 */}
+        {lightbox && (
+          <ImageLightbox
+            src={`${API_BASE}/images/${lightbox.id}`}
+            alt={lightbox.name}
+            onClose={() => setLightbox(null)}
+          />
+        )}
         {/* 大图也是一层：返回键先收它（z-70 在一切之上，后挂的先退） */}
         <LightboxBackPop open={lightbox != null} onClose={() => setLightbox(null)} />
 
