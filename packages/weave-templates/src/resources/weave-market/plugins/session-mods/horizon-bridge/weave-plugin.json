@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "id": "horizon-bridge",
+  "name": "Horizon Bridge",
+  "version": "0.1.0",
+  "description": "VMware Horizon 传输介质：guestinfo VMX 摆渡（宿主↔VDI 桌面双向数据通道，无需共享文件夹/HGFS）",
+  "author": "weave",
+  "transferMediums": [
+    {
+      "id": "guestinfo",
+      "label": "Horizon guestinfo（VMX 摆渡）",
+      "entry": "medium.mjs"
+    }
+  ]
+}

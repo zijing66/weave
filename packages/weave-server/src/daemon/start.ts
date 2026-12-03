@@ -87,6 +87,7 @@ import { createDecisionConditionJudge, createDecisionModelTier } from '../hooks/
 import { readDecisionKey } from './decision-config.js';
 import { createEnsureOpen, sweepDisplacedWebInstances } from './session-open.js';
 import { loadAllPlugins, type PluginHost, type PluginManager, type WeavePluginLoader } from '../hooks/plugin-loader.js';
+import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { WatchService } from '../watch/watch-service.js';
 import { SyncScheduler } from '../watch/sync-scheduler.js';
@@ -108,7 +109,7 @@ import { NarrationWatcher } from './narration-watcher.js';
 import { InflightCountsRefresher } from './inflight-counts-refresher.js';
 import { ProjectUpdatesRefresher } from './project-updates-refresher.js';
 import { pidAliveOf } from './claude-liveness.js';
-import { combinedLivenessOf } from './liveness.js';
+import { combinedInstancesWithHarness, combinedLivenessOf } from './liveness.js';
 import { promptTerminalChannel } from './opener.js';
 import { DEFAULT_BIND_HOST } from './port.js';
 import { readDaemonState, writeDaemonState } from './state.js';
@@ -258,6 +259,8 @@ export async function startDaemon(): Promise<void> {
       pluginLoaderRef = loader;
       pluginHostHolder.getHandler = (id, type) => loader.getHandler(id, type);
       pluginHostHolder.getConfig = (id) => loader.getConfig(id);
+      // 扩展点⑧：插件声明的传输介质挂进「发送接收」服务（装载完成后一次性装配）
+      registerPluginTransferMediums(loader.listTransferMediums());
       loader.watchRoots();
     })
     .catch((err) => {
@@ -404,6 +407,13 @@ export async function startDaemon(): Promise<void> {
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
   narrationWatcher.start();
+  // 阻塞触发源（herdr agent-wait 参考）：编排引擎在下方才建，这里先留引用占位
+  // （与 classifyRef 同手法），引擎就位后接管——会话挂起等人时触发 onBlocked 节点。
+  const questionBlockedRef: {
+    notify:
+      | ((input: { sessionId: string; kind: 'question' | 'permission' | 'switch'; text: string }) => void)
+      | null;
+  } = { notify: null };
   // 阻塞问答跟踪（AskUserQuestion / 计划与权限确认）：内存状态机挂 ingest
   // 事件流（inbox-worker 消费线程驱动），重启恢复走落盘账 + seedFromDb 重放。
   const questionTracker = new QuestionTracker(
@@ -418,6 +428,11 @@ export async function startDaemon(): Promise<void> {
           harness: entry.harness,
           count: entry.questions.length,
           at: entry.at,
+        });
+        questionBlockedRef.notify?.({
+          sessionId: entry.sessionId,
+          kind: entry.kind,
+          text: entry.questions.map((q) => q.question).join('\n\n').trim(),
         });
       },
       // 待答面变化 → 绝对值快照直推 SSE（web 不再帧到后重拉 GET /messaging/questions）。
@@ -518,6 +533,13 @@ export async function startDaemon(): Promise<void> {
     supervisor: runtimeSup,
     instances: agentInstances,
     shouldSampleAgents: () => dataBus.hasSubscribers(),
+    // 外部终端会话（无 headless 实例行）：liveness instances 面的活 pid 并进采样，
+    // 会话卡资源芯片对外部 TUI 会话同样有数（项目归属查 sessions 表）。
+    externalSessions: () =>
+      combinedInstancesWithHarness().map((e) => ({
+        ...e,
+        projectId: hookSessions.getBySessionId(e.sessionId)?.projectId ?? null,
+      })),
   });
   metricsSampler.start();
   // 会话存活（终端按钮图标）同理：claude 进程被杀无 hook 事件，GET 的 pidAlive
@@ -719,6 +741,8 @@ export async function startDaemon(): Promise<void> {
     channelById: (id) => notifyChannels.getById(id),
   });
   orchestrationEngine.rearm();
+  // 阻塞触发源接线：会话挂起等人 → 引擎按 onBlocked 节点触发下游（问题原文作 {upstream}）。
+  questionBlockedRef.notify = (input) => orchestrationEngine.onQuestionBlocked(input);
   // 会话扩展点引擎（L1 绑定域）：turn-end/idle 两点 × session/webhook 两端点。
   // fork 池独立实例（同样 4 槽）——与编排的 edgeExtract / classify 互不挤占。
   const extensionBindings = new ExtensionBindingRepository(db);
@@ -756,7 +780,10 @@ export async function startDaemon(): Promise<void> {
   cronTimer.unref();
   // 反向挤掉：用户手动在外部终端 --resume（宿主注册表登记了 pid）时，同一会话
   // 的 web PTY 实例让位——手动起的赢，不必等用户从 UI 关。
-  const displaceTimer = setInterval(() => sweepDisplacedWebInstances({ agentInstances, runtimeSupervisor: runtimeSup }), 15_000);
+  const displaceTimer = setInterval(
+    () => sweepDisplacedWebInstances({ agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer }),
+    15_000,
+  );
   displaceTimer.unref();
   // goal 驱动循环（G6 批4b）：回合账归 ingest 落库（重启可续），推进节拍随 cron
   // 同 30s 一枪（引擎内 90s 冷却自限频率；目标忙/判死不投，v1 不自动拉起）。

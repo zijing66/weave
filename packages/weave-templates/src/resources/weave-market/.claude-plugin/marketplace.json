@@ -40,6 +40,12 @@
       "description": "Hatch a weave desktop pet: generate spritesheet rows, assemble the codex-compatible v2 atlas, validate, and install into the weave pets data dir",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-pet-hatcher"
+    },
+    {
+      "name": "horizon-bridge",
+      "description": "VMware Horizon transfer medium: guestinfo VMX ferry (host-to-VDI bidirectional data channel via VMware Tools, no shared folders/HGFS needed)",
+      "version": "0.1.0",
+      "source": "./plugins/session-mods/horizon-bridge"
     }
   ]
 }

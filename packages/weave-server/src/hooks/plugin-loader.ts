@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, type Dirent } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -70,6 +70,24 @@ export interface PluginSubscriber {
   }): void | Promise<void>;
 }
 
+/** 传输介质工厂（扩展点⑧）default 导出形状：create 返回 SCP 介质板。 */
+export interface PluginTransferMedium {
+  create(options?: { dir?: string }): unknown;
+}
+
+/** 已装载的传输介质登记（daemon 消费面：转成 TransferMedium 注册进服务）。 */
+export interface LoadedTransferMedium {
+  /** 注册键 = `<pluginId>:<mediumId>`（插件命名空间，防跨插件撞名）。 */
+  key: string;
+  pluginId: string;
+  mediumId: string;
+  label: string;
+  pluginDir: string;
+  entry: string;
+  /** 合并 config（manifest 缺省 + plugin_states 覆写）。 */
+  config: Record<string, unknown>;
+}
+
 /** dispatcher 侧的插件宿主接口（解耦 loader 具体实现，便于测试注入）。 */
 export interface PluginHost {
   getHandler(pluginId: string, handlerType: string): PluginHandler | undefined;
@@ -117,6 +135,8 @@ export class WeavePluginLoader implements PluginHost {
   private readonly handlers = new Map<string, PluginHandler>();
   private readonly configs = new Map<string, Record<string, unknown>>();
   private readonly plugins = new Map<string, LoadedPluginInfo>();
+  /** ⑧ 传输介质：pluginId → 登记（daemon 启动装配与重载时转成 TransferMedium）。 */
+  private readonly transferMediums = new Map<string, LoadedTransferMedium[]>();
   /** ⑦ 事件订阅者：pluginId → {events, subscriber}（disabled/删除时摘除）。 */
   private readonly subscribers = new Map<string, { events: Set<string>; sub: PluginSubscriber }>();
   /** 已登记的扫描根 → 作用域（热重载时按根重扫用；deep = 批 10 工具包深度根）。 */
@@ -148,6 +168,11 @@ export class WeavePluginLoader implements PluginHost {
     return this.configs.get(pluginId) ?? {};
   }
 
+  /** ⑧ 传输介质读面：全部已装载插件声明的介质登记（daemon 装配 TransferMedium 用）。 */
+  listTransferMediums(): LoadedTransferMedium[] {
+    return [...this.transferMediums.values()].flat();
+  }
+
   /**
    * 扫描一个插件根目录（其一级子目录各为一个插件包）并加载全部插件。
    * 单个插件失败（校验/重复/handler 加载）只标记 rejected，不影响其他插件。
@@ -162,9 +187,9 @@ export class WeavePluginLoader implements PluginHost {
     const normalizedRoot = path.resolve(root);
     this.roots.set(normalizedRoot, { scope, projectId });
 
-    let entries: string[];
+    let entries: Dirent[];
     try {
-      entries = await readdir(normalizedRoot);
+      entries = await readdir(normalizedRoot, { withFileTypes: true });
     } catch {
       return []; // 目录不存在 = 无插件，正常
     }
@@ -172,14 +197,17 @@ export class WeavePluginLoader implements PluginHost {
     const priorIds = this.priorIdsUnder(normalizedRoot);
 
     const loaded: LoadedPluginInfo[] = [];
-    for (const name of entries) {
-      const dir = path.join(normalizedRoot, name);
+    for (const entry of entries) {
+      // 扫描根里混着的文件（installer 的 installed.json/sources.json 与插件同根）
+      // 不作包位，否则 loadOne 读 <file>/weave-plugin.json 必 ENOENT → 幽灵 rejected。
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const dir = path.join(normalizedRoot, entry.name);
       // 已登记的更深扫描根（批 10：工具包深度根）不作包位，
       // 否则会生成幽灵 rejected 条目并误删深度根注册的插件。
       if (this.roots.has(path.resolve(dir)) || path.resolve(dir) === builtinToolkitRootResolved()) {
         continue;
       }
-      const info = await this.loadOne(dir, scope, projectId, name);
+      const info = await this.loadOne(dir, scope, projectId, entry.name);
       this.plugins.set(info.id, info);
       loaded.push(info);
     }
@@ -376,6 +404,7 @@ export class WeavePluginLoader implements PluginHost {
       if (key.startsWith(`${pluginId}:`)) this.handlers.delete(key);
     }
     this.subscribers.delete(pluginId);
+    this.transferMediums.delete(pluginId);
   }
 
   /**
@@ -440,6 +469,7 @@ export class WeavePluginLoader implements PluginHost {
     }
 
     // 2. 内置命名空间保留 + 重复 id
+    const state = this.deps.states.get(manifest.id);
     if (scope !== 'builtin' && manifest.id.startsWith('weave-')) {
       return reject(manifest.id, 'id 以 weave- 开头为内置预设命名空间保留', manifest.name, manifest.version);
     }
@@ -513,6 +543,26 @@ export class WeavePluginLoader implements PluginHost {
       }
     }
 
+    // 5c. 传输介质入口（扩展点⑧）：entry 存在性校验，装载留待 daemon 消费（动态 import 在注册时做）
+    const pendingMediums: LoadedTransferMedium[] = [];
+    for (const m of manifest.transferMediums ?? []) {
+      try {
+        const entryAbs = this.resolveWithin(dir, m.entry);
+        if (!existsSync(entryAbs)) throw new Error(`入口文件不存在: ${m.entry}`);
+        pendingMediums.push({
+          key: `${manifest.id}:${m.id}`,
+          pluginId: manifest.id,
+          mediumId: m.id,
+          label: m.label,
+          pluginDir: dir,
+          entry: entryAbs,
+          config: { ...(m.config ?? {}), ...(state?.config ?? {}) },
+        });
+      } catch (err) {
+        return reject(manifest.id, `transferMedium ${m.id}: ${err instanceof Error ? err.message : String(err)}`, manifest.name, manifest.version);
+      }
+    }
+
     // 6. 规则条目校验 + @file: 模板内联 + handler 交叉引用检查
     const rules: HookRule[] = [];
     for (let i = 0; i < entries.length; i++) {
@@ -572,7 +622,6 @@ export class WeavePluginLoader implements PluginHost {
     }
 
     // 7. 落库：先 upsert 全部规则（失败回滚该插件规则），再应用插件级开关
-    const state = this.deps.states.get(manifest.id);
     try {
       for (const rule of rules) this.deps.rules.upsertPluginRule(rule);
     } catch (err) {
@@ -592,6 +641,7 @@ export class WeavePluginLoader implements PluginHost {
     if (pendingSubscriber && !(state && !state.enabled)) {
       this.subscribers.set(manifest.id, pendingSubscriber);
     }
+    this.transferMediums.set(manifest.id, pendingMediums);
 
     return {
       id: manifest.id,
