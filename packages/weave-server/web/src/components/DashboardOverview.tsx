@@ -4,9 +4,12 @@ import { api, type SessionRow } from '@/lib/api';
 import { subscribeHook } from '@/lib/sse';
 import { useMetrics, type MetricsSnapshot } from '@/hooks/use-metrics';
 import { useT } from '@/i18n/I18nProvider';
-import { Activity, Database, FolderKanban, HelpCircle, MessagesSquare } from 'lucide-react';
+import { Activity, Database, FolderKanban, HelpCircle, MessagesSquare, Play, RotateCw, Square } from 'lucide-react';
 import type { SessionStatus } from '@/components/tasks/session-status';
 import { Tooltip } from '@/components/ui/tooltip';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { errorText, useActionFeedback } from '@/lib/action-feedback';
+import { cn } from '@/lib/utils';
 
 /** 图窗：1 小时 × 10 秒一格。 */
 const WINDOW_MS = 3_600_000;
@@ -342,6 +345,7 @@ export function DashboardOverview({
                 cpuPercent={metrics.host?.cpuPercent}
                 memRssBytes={metrics.host?.memRssBytes}
                 series={metrics.history.map((h) => h.hostCpuPercent).filter((v): v is number => v !== undefined)}
+                actions={<HostActions hostOnline={metrics.host !== null} t={t} />}
                 t={t}
               />
               <ResourceCard
@@ -540,19 +544,25 @@ function ResourceCard({
   cpuPercent,
   memRssBytes,
   series,
+  actions,
   t,
 }: {
   label: string;
   cpuPercent: number | undefined;
   memRssBytes: number | undefined;
   series: number[];
+  /** 标题行右上角的操作槽（Host 卡的启/停按钮；其它卡不传）。 */
+  actions?: React.ReactNode;
   t: ReturnType<typeof useT>;
 }) {
   const tail = series.slice(-12);
   const max = Math.max(10, ...tail);
   return (
     <div className="rounded-lg border border-edge/[0.06] bg-neutral-900/60 p-2.5">
-      <div className="text-11 text-neutral-500">{label}</div>
+      <div className="flex items-center gap-2">
+        <div className="text-11 text-neutral-500">{label}</div>
+        {actions && <div className="ml-auto flex items-center gap-1">{actions}</div>}
+      </div>
       <div className="mt-0.5 flex items-baseline gap-3">
         <span className="text-lg font-semibold tabular-nums text-neutral-200">
           {cpuPercent === undefined ? '—' : `${cpuPercent}%`}
@@ -576,5 +586,89 @@ function ResourceCard({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Host 卡右上角的启/停 + 重启（资源监控唯一的 Host 生命周期入口）。状态源 =
+ * metrics.host 是否在场（host 卡 CPU 缺席即离线/失联），动作后由下一拍快照回正。
+ * 停止与重启杀掉 Host 上全部 headless 实例（Host 退出即杀）——破坏性，走确认弹窗；
+ * 启动是纯拉起，不打断任何东西，直接执行。
+ */
+function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typeof useT> }) {
+  const fb = useActionFeedback();
+  const [confirmKind, setConfirmKind] = useState<'stop' | 'restart' | null>(null);
+  const iconCls = 'h-3 w-3';
+
+  const runAction = (action: 'stop' | 'start' | 'restart'): (() => Promise<void>) => async () => {
+    await api.runtimeHostAction(action);
+  };
+
+  const stopBtn = (
+    <Tooltip label={t('dashboard.hostStop')} side="top">
+      <button
+        type="button"
+        disabled={fb.stateOf('host-stop') === 'loading' || fb.stateOf('host-restart') === 'loading'}
+        onClick={() => setConfirmKind('stop')}
+        className={cn(
+          'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200',
+          fb.stateOf('host-stop') === 'loading' && 'animate-pulse',
+        )}
+      >
+        <Square className={iconCls} />
+      </button>
+    </Tooltip>
+  );
+  const startBtn = (
+    <Tooltip label={t('dashboard.hostStart')} side="top">
+      <button
+        type="button"
+        disabled={fb.stateOf('host-start') === 'loading' || fb.stateOf('host-restart') === 'loading'}
+        onClick={() => void fb.run('host-start', runAction('start'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) })}
+        className={cn(
+          'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-emerald-300',
+          fb.stateOf('host-start') === 'loading' && 'animate-pulse',
+        )}
+      >
+        <Play className={iconCls} />
+      </button>
+    </Tooltip>
+  );
+
+  return (
+    <>
+      {hostOnline ? stopBtn : startBtn}
+      <Tooltip label={t('dashboard.hostRestart')} side="top">
+        <button
+          type="button"
+          disabled={fb.stateOf('host-stop') === 'loading' || fb.stateOf('host-start') === 'loading' || fb.stateOf('host-restart') === 'loading'}
+          onClick={() => setConfirmKind('restart')}
+          className={cn(
+            'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200',
+            fb.stateOf('host-restart') === 'loading' && 'animate-pulse',
+          )}
+        >
+          <RotateCw className={iconCls} />
+        </button>
+      </Tooltip>
+      <ConfirmDialog
+        open={confirmKind !== null}
+        title={confirmKind === 'stop' ? t('dashboard.hostStop') : t('dashboard.hostRestart')}
+        message={
+          confirmKind === 'stop'
+            ? t('dashboard.hostStopConfirm')
+            : t('dashboard.hostRestartConfirm')
+        }
+        confirmLabel={confirmKind === 'stop' ? t('dashboard.hostStop') : t('dashboard.hostRestart')}
+        onConfirm={() => {
+          if (confirmKind === 'stop') {
+            void fb.run('host-stop', runAction('stop'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) });
+          } else {
+            void fb.run('host-restart', runAction('restart'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) });
+          }
+        }}
+        onClose={() => setConfirmKind(null)}
+      />
+    </>
   );
 }

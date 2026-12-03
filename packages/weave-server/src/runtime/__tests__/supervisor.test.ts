@@ -53,6 +53,12 @@ describe('RuntimeSupervisor 守护', () => {
                 : msg.type === 'instances.list'
                   ? { instances: fakeInstances }
                   : {};
+            // 假 Host 模拟真 Host 的优雅退出：回 ack 后毁连接（真 Host shutdown 是 destroy）
+            if (msg.type === 'shutdown.graceful') {
+              socket.write(JSON.stringify({ id: msg.id, success: true, payload: {} }) + '\n');
+              socket.destroy();
+              return;
+            }
             socket.write(JSON.stringify({ id: msg.id, success: true, payload }) + '\n');
           }
         });
@@ -193,5 +199,51 @@ describe('RuntimeSupervisor 守护', () => {
     fakeInstances = [{ id: 'wvt-orphan-1', status: 'running' }];
     await sup.reconcile();
     expect(logs.filter((m) => m.includes('wvt-orphan-1'))).toHaveLength(2);
+  });
+
+  it('stopHost 置手停闸：断线不自愈、对账停摆；ensureHost/startHost 解除并拉起', async () => {
+    const sup = makeSupervisor();
+    await sup.ensureHost();
+    expect(sup.connected).toBe(true);
+    await sup.stopHost();
+    await waitUntil(() => !sup.connected);
+    const before = connections;
+    await vi.advanceTimersByTimeAsync(120_000);
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    expect(sup.connected).toBe(false);
+    expect(connections).toBe(before); // 手停闸压住自愈
+    // 用户点启动：闸解除 + 重连（假 Host 还在 pipe 上，不需 spawn）
+    await sup.startHost();
+    await waitUntil(() => sup.connected);
+    expect(connections).toBe(before + 1);
+    // 解除后断线照常自愈
+    for (const s of [...sockets]) s.destroy();
+    await waitUntil(() => !sup.connected);
+    await vi.advanceTimersByTimeAsync(30_000 + 5_000);
+    await waitUntil(() => sup.connected);
+  });
+
+  it('restartHost：断开旧连接后拉起新连接', async () => {
+    const sup = makeSupervisor();
+    await sup.ensureHost();
+    const firstConnections = connections;
+    await sup.restartHost();
+    await waitUntil(() => sup.connected);
+    expect(connections).toBeGreaterThanOrEqual(firstConnections + 1);
+    expect(sup.connected).toBe(true);
+  });
+
+  it('spawn 失败仍如实报错，但挂自愈重试——Host 回到 pipe 后自动连上', async () => {
+    // 假 Host 停掉 → spawn 完仍连不上（桩只计数不真起进程）
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const sup = makeSupervisor();
+    await expect(sup.ensureHost()).rejects.toThrow('cannot reach or spawn the runtime host');
+    expect(spawnCalls).toBe(1);
+    expect(sup.connected).toBe(false);
+    // Host 恢复监听 → 下一拍自愈重试连上（无需任何用户动作）
+    await startFakeHost();
+    await vi.advanceTimersByTimeAsync(30_000 + 5_000);
+    await waitUntil(() => sup.connected);
+    expect(sup.connected).toBe(true);
   });
 });
