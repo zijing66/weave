@@ -78,33 +78,27 @@ export function useConvThread(deps: {
   // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
-  // 蒙版揭走 = **存量气泡全部到齐并画完**，不是数据到手。对话流的形状由七个
-  // 独立异步源拼成（entries / 旁白叠层 / 计划 / 提问前说明 / 作答回显 / 命令
-  // 回显 / 在途投递行），只等 entries 会在旁白叠层插进来之前就揭走——用户看到
-  // 的正是「蒙版没了、过程输出气泡才陆续出现」。七个源各有首次落位（成功或
-  // 失败都置值，见各 loader 的 catch），全部非 null 才开始连等两帧 rAF——第一
-  // 帧 commit、第二帧 paint，屏幕上已有这一批气泡才揭。之后的实时增量（SSE /
-  // 翻页 / 补采）照常渲染，不再进揭幕判据。
+  // 蒙版揭走 = 缓存批次画完：entries 首次落位（缓存读到，无缓存时网络页到也算）
+  // 后连等两帧 rAF——第一帧 commit、第二帧 paint。旁白（过程输出气泡）已进同一份
+  // IndexedDB 缓存、随缓存批次一起出画；实时增量（网络页对账/SSE/补采）不进揭幕
+  // 判据，到货照常渲染（2026-12-03 用户裁决：加载中只覆盖本地缓存加载）。
   const [renderReady, setRenderReady] = useState(false);
   useEffect(() => {
     let alive = true;
     setEntries(null);
     setRenderReady(false);
-    setMessages(null);
     setNarration(null);
-    setPlan(null);
-    setPreQuestion(null);
-    setAnswers(null);
-    setExecutions(null);
     void readConvCache(sessionId).then((cached) => {
       if (!alive || !cached) return;
+      // 旁白段随缓存回填（缓存里没存过 = null，等实时接口落账；有就先出画）
+      if (cached.narration != null) setNarration((prev) => prev ?? cached.narration);
       setEntries((prev) => {
         if (prev && prev.length > 0) {
           // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
           const seen = new Set(prev.map((e) => e.key));
-          return [...cached.filter((e) => !seen.has(e.key)), ...prev];
+          return [...cached.entries.filter((e) => !seen.has(e.key)), ...prev];
         }
-        return cached;
+        return cached.entries;
       });
     });
     return () => {
@@ -133,18 +127,9 @@ export function useConvThread(deps: {
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
 
-  // 揭幕闸：七个数据源各有首次落位（成功或失败都置值），全部非 null 才开始
-  // 连等两帧 rAF 揭蒙版（定义与判据在上方的 entries 声明旁）。
-  const bubbleSourcesReady =
-    entries !== null &&
-    messages !== null &&
-    narration !== null &&
-    plan !== null &&
-    preQuestion !== null &&
-    answers !== null &&
-    executions !== null;
+  // 揭幕闸：缓存批次落位（null → 数组）即开始连等两帧 rAF 揭蒙版。
   useEffect(() => {
-    if (!bubbleSourcesReady || renderReady) return;
+    if (entries === null || renderReady) return;
     let id2 = 0;
     const id1 = requestAnimationFrame(() => {
       id2 = requestAnimationFrame(() => setRenderReady(true));
@@ -153,7 +138,7 @@ export function useConvThread(deps: {
       cancelAnimationFrame(id1);
       cancelAnimationFrame(id2);
     };
-  }, [bubbleSourcesReady, renderReady]);
+  }, [entries, renderReady]);
 
   /** 最新一页：与手上这批重叠就续接（保留翻过的旧页），不重叠整批换成新页
    *  ——宁可重翻，也不留一段看不见的空档。首屏窗口按渲染单元计：页尾落在
@@ -223,7 +208,7 @@ export function useConvThread(deps: {
       const r = await api.listCommandExecutions(sessionId);
       setExecutions(r.executions);
     } catch {
-      setExecutions((prev) => prev ?? []);
+      setExecutions(null);
     }
   }, [sessionId]);
 
@@ -235,8 +220,6 @@ export function useConvThread(deps: {
       setMessages((prev) => withLocalOptimistic(prev, rows, sessionId));
       setError(null);
     } catch (e) {
-      // 首次落位失败也置空（揭幕判据等它非 null），已有账时保留旧值
-      setMessages((prev) => prev ?? []);
       fail(e);
     }
   }, [fail, sessionId]);
@@ -281,13 +264,12 @@ export function useConvThread(deps: {
 
 
   /** 旁白（转录里认的）：取不到就当没有——没有该面的 harness / 读不到转录是常态。
-   *  失败保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走（首次落位除外
-   *  ——揭幕判据等它非 null，失败也置空数组，否则蒙版永远不揭）。 */
+   *  失败保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走。 */
   const loadNarration = useCallback(async (): Promise<void> => {
     try {
       setNarration(await api.sessionNarration(sessionId));
     } catch {
-      setNarration((prev) => prev ?? []);
+      // 保留旧值：narration 是补采面，读崩多半是转录正被写，下一拍还会再来
     }
   }, [sessionId]);
 
@@ -341,9 +323,12 @@ export function useConvThread(deps: {
 
   // 缓存写盘节流：entries 随 SSE 500ms 一拍刷新，逐拍 JSON.stringify 上百条长
   // 正文再同步写 sessionStorage 会卡主线程（会话越长越明显）。攒到 2s 写一次，
-  // 切会话/卸载时补写最后一版——缓存只是加速，晚两秒不影响正确性。
+  // 切会话/卸载时补写最后一版——缓存只是加速，晚两秒不影响正确性。旁白段整份
+  // 随最后一块落盘（过程输出气泡进缓存，重开先出画——2026-12-03 用户裁决）。
   const latestEntries = useRef(entries);
   latestEntries.current = entries;
+  const latestNarration = useRef(narration);
+  latestNarration.current = narration;
   const cacheTimer = useRef<number | null>(null);
   const lastCacheWrite = useRef(0);
   useEffect(() => {
@@ -354,7 +339,7 @@ export function useConvThread(deps: {
       cacheTimer.current = null;
       lastCacheWrite.current = Date.now();
       const cur = latestEntries.current;
-      if (cur && cur.length > 0) writeConvCache(sessionId, cur);
+      if (cur && cur.length > 0) writeConvCache(sessionId, cur, latestNarration.current);
     }, wait);
   }, [entries, sessionId]);
   useEffect(
@@ -362,7 +347,7 @@ export function useConvThread(deps: {
       if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
       cacheTimer.current = null;
       const cur = latestEntries.current;
-      if (cur && cur.length > 0) writeConvCache(sessionId, cur);
+      if (cur && cur.length > 0) writeConvCache(sessionId, cur, latestNarration.current);
     },
     [sessionId],
   );
