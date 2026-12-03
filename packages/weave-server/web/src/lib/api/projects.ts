@@ -151,8 +151,11 @@ export interface ProjectFileEntry {
   mtime?: string;
   /** 条目本体是符号链接（lstat 判定；搜索模式同样不带）。 */
   symlink?: boolean;
-  /** 嵌套 git 仓（子模块）目录：建索引那一拍的实际 HEAD 短 hash。 */
+  /** 嵌套 git 仓（子模块）目录：实际 HEAD 短 hash。 */
   head?: string;
+  /** git 忽略着色（浏览模式才有；无 git / 查不动 = 不带）：`.gitignore` 命中
+   *  与 `.git/info/exclude`（及全局 excludesFile）命中两种来源色值稍作区分。 */
+  ignored?: 'gitignore' | 'exclude';
 }
 
 export interface ProjectFileListing {
