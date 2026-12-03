@@ -22,12 +22,13 @@ import { settingsApi } from './settings';
 import { searchApi } from './search';
 import { visualizationApi } from './visualizations';
 import { petApi } from './pets';
+import { clipboardTransferApi } from './clipboard-transfer';
 import { notifyApi } from './notify';
 import { shareApi } from './shares';
 import { extensionApi } from './extensions';
 import { rpgApi } from './rpg';
 import { federationApi } from './federation';
-import { refreshDashboard, eventsUrl } from './client';
+import { refreshDashboard, eventsUrl, getRuntimeHostStatus, runtimeHostAction } from './client';
 
 export const api = {
   ...projectApi,
@@ -45,6 +46,7 @@ export const api = {
   ...searchApi,
   ...visualizationApi,
   ...petApi,
+  ...clipboardTransferApi,
   ...notifyApi,
   ...shareApi,
   ...extensionApi,
@@ -52,6 +54,8 @@ export const api = {
   ...federationApi,
   refreshDashboard,
   eventsUrl,
+  getRuntimeHostStatus,
+  runtimeHostAction,
 };
 
 export { API_BASE } from './client';
@@ -257,3 +261,9 @@ export type {
   RpgLadderRowView,
 } from './rpg';
 export type { PeerRow, DiscoveredPeer, PairingOfferResult, RpgInvitationView, PeerSessionsView } from './federation';
+export type {
+  ClipboardTransferStatus,
+  TransferProgress,
+  ReceivedFileInfo,
+  TransferMediumInfo,
+} from './clipboard-transfer';
