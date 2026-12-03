@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useBackPop } from '@/lib/back-pop';
-import { cssPx } from '@/lib/font-scale';
+import { cssRect } from '@/lib/font-scale';
 import { commitOf, indexOf } from './enum-slider-core';
 
 /** 当前档文字色 = 宿主状态栏 thinking 块的紫（claude statusline 的 `#bb9af7`），
@@ -87,7 +87,8 @@ export function EnumSlider({
     return true;
   });
 
-  const anchor = btnRef.current?.getBoundingClientRect();
+  // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）：锚点先回 CSS 域再进定位算式。
+  const anchor = btnRef.current ? cssRect(btnRef.current.getBoundingClientRect()) : null;
   return (
     <span className="relative inline-flex min-w-0 items-center">
       <Tooltip label={title}>
@@ -121,17 +122,14 @@ export function EnumSlider({
               //（右贴边夹 8px；控件折到屏幕左侧时右对齐会把左半截推出屏——
               // 2026-11-08 用户实测——左沿也要钳到 ≥8px）。
               // 下方放得下就向下弹，贴底放不下再向上弹（bottom 钳回视口内）。
-              // 锚点矩形是视觉 px，落 style 前经 cssPx 除回 CSS 值（根 zoom 会把
-              // fixed 的 CSS 值再乘一次）。
-              right: cssPx(
-                Math.min(
-                  Math.max(8, window.innerWidth - anchor.right),
-                  Math.max(8, window.innerWidth - 8 - 232),
-                ),
+              // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+              right: Math.min(
+                Math.max(8, window.innerWidth - anchor.right),
+                Math.max(8, window.innerWidth - 8 - 232),
               ),
               ...(anchor.bottom + 6 + 140 <= window.innerHeight
-                ? { top: cssPx(anchor.bottom + 6) }
-                : { bottom: cssPx(Math.max(8, window.innerHeight - anchor.top + 6)) }),
+                ? { top: anchor.bottom + 6 }
+                : { bottom: Math.max(8, window.innerHeight - anchor.top + 6) }),
             }}
             onClick={(e) => e.stopPropagation()}
           >

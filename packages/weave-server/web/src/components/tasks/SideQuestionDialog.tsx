@@ -30,7 +30,7 @@ import {
 import { subscribeHook } from '@/lib/sse';
 import { usePullLoad } from '@/lib/pull-load';
 import { useBackPop } from '@/lib/back-pop';
-import { cssPx } from '@/lib/font-scale';
+import { cssRect, menuPos } from '@/lib/font-scale';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useTheme } from '@/lib/theme';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
@@ -423,18 +423,18 @@ export function SideQuestionDialog({
   };
 
   /** 分享菜单与对话面板同款择向：下方放得下就向下弹，否则向上弹；右沿对齐按钮
-      （旁路弹窗底栏在下沿，窄窗时向上是常态，但择向不用猜）。 */
+      （旁路弹窗底栏在下沿，窄窗时向上是常态，但择向不用猜）。全程 CSS 域
+      （量纲纪律见 lib/font-scale.ts）。 */
   const openShareMenu = (e: React.MouseEvent<HTMLButtonElement>): void => {
-    const r = e.currentTarget.getBoundingClientRect();
+    const r = cssRect(e.currentTarget.getBoundingClientRect());
     const roomBelow = window.innerHeight - r.bottom;
     const up = roomBelow < MENU_H + 8;
     setMenu({
       kind: 'share',
-      // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-      right: cssPx(Math.max(8, window.innerWidth - r.right)),
+      right: Math.max(8, window.innerWidth - r.right),
       ...(up
-        ? { bottom: cssPx(window.innerHeight - r.top + 4) }
-        : { top: cssPx(r.bottom + 4) }),
+        ? { bottom: window.innerHeight - r.top + 4 }
+        : { top: r.bottom + 4 }),
       up,
     });
   };
@@ -740,14 +740,12 @@ export function SideQuestionDialog({
             style={
               menu.kind === 'share'
                 ? {
-                    // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
                     right: menu.right,
                     ...(menu.up ? { bottom: menu.bottom } : { top: menu.top }),
                   }
                 : {
-                    // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-                    left: cssPx(Math.max(8, Math.min(menu.x, window.innerWidth - MENU_W - 8))),
-                    top: cssPx(Math.max(8, Math.min(menu.y, window.innerHeight - MENU_H))),
+                    // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+                    ...menuPos(menu.x, menu.y, MENU_W, MENU_H),
                   }
             }
             onClick={(e) => e.stopPropagation()}

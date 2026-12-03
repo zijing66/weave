@@ -19,7 +19,7 @@ import { api, type HarnessCheck, type ProjectRow, type TerminalTarget, type Agen
 import { AgentBadge } from '@/components/AgentBadge';
 import { Badge } from '@/components/ui/badge';
 import { useMediaQuery } from '@/lib/use-media-query';
-import { cssPx } from '@/lib/font-scale';
+import { menuPos } from '@/lib/font-scale';
 import { useBackPop } from '@/lib/back-pop';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
@@ -1246,10 +1246,8 @@ export function ProjectList({
           <div
             ref={menuRef}
             style={{
-              // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值
-              // 再乘一次）——与 termMenu 同一口径，缺了这层缩放下菜单飘到别处。
-              left: cssPx(Math.min(menu.x, window.innerWidth - 208)),
-              top: cssPx(Math.min(menu.y, window.innerHeight - 132)),
+              // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）——与 termMenu 同一口径。
+              ...menuPos(menu.x, menu.y, 208, 132),
             }}
             className="fixed z-50 w-48 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac py-1"
             onContextMenu={(e) => e.preventDefault()}
@@ -1295,9 +1293,8 @@ export function ProjectList({
           <div
             ref={termMenuRef}
             style={{
-              // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-              left: cssPx(Math.min(termMenu.x, window.innerWidth - 288)),
-              top: cssPx(Math.min(termMenu.y, window.innerHeight - 260)),
+              // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+              ...menuPos(termMenu.x, termMenu.y, 288, 260),
             }}
             className="fixed z-50 w-72 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac p-1"
           >

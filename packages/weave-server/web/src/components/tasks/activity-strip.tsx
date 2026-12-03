@@ -12,7 +12,7 @@ import {
 import { registerInvalidator, subscribeHook, type HookFrame } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { cssPx, fontScale } from '@/lib/font-scale';
+import { cssRect, fontScale } from '@/lib/font-scale';
 import { formatStamp } from '@/lib/hook-payload';
 import { Tooltip } from '@/components/ui/tooltip';
 import { MarqueeText } from './conv-widgets';
@@ -166,12 +166,13 @@ export function ActivityButton({ sessionId, busy }: { sessionId: string; busy: b
    *  只夹 left 会算出负数、弹层溢出到屏幕外（缩放时还要乘上界面缩放）。 */
   useLayoutEffect(() => {
     if (!open || !btnRef.current) return;
-    const r = btnRef.current.getBoundingClientRect();
+    // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）：测量值先回 CSS 域再算，落 style 直接用。
+    const r = cssRect(btnRef.current.getBoundingClientRect());
     const box = popoverBox(r.left, window.innerWidth, fontScale());
     setPos({
-      left: cssPx(box.left),
-      bottom: cssPx(window.innerHeight - r.top + GAP),
-      width: cssPx(box.width),
+      left: box.left,
+      bottom: window.innerHeight - r.top + GAP,
+      width: box.width,
     });
   }, [open]);
 

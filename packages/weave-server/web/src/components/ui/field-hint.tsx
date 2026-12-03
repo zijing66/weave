@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { HelpCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { cssPx } from '@/lib/font-scale';
+import { cssRect } from '@/lib/font-scale';
 import { useMediaQuery } from '@/lib/use-media-query';
 
 /**
@@ -24,19 +24,23 @@ export function FieldHint(props: { children: ReactNode; className?: string }) {
   // 触屏没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave，tooltip 会挂着
   // 关不掉——coarse 指针只走点击切换（下方 onClick 的盖章逻辑）。
   const coarse = useMediaQuery('(pointer: coarse)');
+  // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）：测量值先回 CSS 域再算，落 style 直接用。
+  const place = (): void => {
+    const rect = ref.current?.getBoundingClientRect();
+    if (!rect) return;
+    const r = cssRect(rect);
+    const width = Math.min(280, window.innerWidth - 24);
+    const half = width / 2 + 12;
+    setBox({
+      left: Math.min(Math.max(r.left + r.width / 2, half), window.innerWidth - half),
+      top: r.bottom + 6,
+      width,
+    });
+  };
   const show = (): void => {
     if (coarse) return;
     shownAt.current = Date.now();
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    const width = Math.min(280, window.innerWidth - 24);
-    const half = width / 2 + 12;
-    // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-    setBox({
-      left: cssPx(Math.min(Math.max(r.left + r.width / 2, half), window.innerWidth - half)),
-      top: cssPx(r.bottom + 6),
-      width: cssPx(width),
-    });
+    place();
   };
   const hide = (): void => setBox(null);
   // 滚动/缩放后 fixed 坐标就错了：一滚就收，下一次悬停再算
@@ -67,16 +71,7 @@ export function FieldHint(props: { children: ReactNode; className?: string }) {
             if (box) hide();
             else {
               shownAt.current = Date.now();
-              const r = ref.current?.getBoundingClientRect();
-              if (r) {
-                const width = Math.min(280, window.innerWidth - 24);
-                const half = width / 2 + 12;
-                setBox({
-                  left: cssPx(Math.min(Math.max(r.left + r.width / 2, half), window.innerWidth - half)),
-                  top: cssPx(r.bottom + 6),
-                  width: cssPx(width),
-                });
-              }
+              place();
             }
             return;
           }

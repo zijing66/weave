@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { cssPx } from '@/lib/font-scale';
+import { cssRect } from '@/lib/font-scale';
 import { Input } from '../ui/input';
 import { type SessionRow, type SessionTerminal, type SessionWatchRow, type MessagingCapability, type AnswerPick, type PendingQuestionEntry, type WatchOn } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
@@ -1104,8 +1104,7 @@ export function SessionList({
 /** 分享徽标小菜单：管理分享（开 ShareDialog）/ 取消全部（二次确认后清该会话
  *  所有分享）。**portal + fixed 贴锚**（锚 = 触发按钮矩形，右缘对齐、下侧偏移）
  *  ——徽标在 overflow/滚动容器里，文档流 absolute 会被裁、坐标不随根 zoom 校正
- *  （与 Tooltip 同一套两步定位：渲染后量实际尺寸，越界夹回视口，落 style 过
- *  cssPx 除回 zoom）。点外面收起。 */
+ *  （与 Tooltip 同一套两步定位：渲染后量实际尺寸，越界夹回视口）。点外面收起。 */
 function ShareBadgeMenu({
   sessionId,
   shareCount,
@@ -1130,13 +1129,15 @@ function ShareBadgeMenu({
   };
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
-    const r = anchorRect();
-    if (!r) return;
+    const rect = anchorRect();
+    if (!rect) return;
+    // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+    const r = cssRect(rect);
     const w = 160;
     const h = 76; // 两行菜单的毛估；越界夹回已按视口算
     const left = Math.min(Math.max(r.right - w, 8), window.innerWidth - w - 8);
     const top = r.bottom + 6 + h <= window.innerHeight - 8 ? r.bottom + 6 : r.top - 6 - h;
-    setPos({ left: cssPx(left), top: cssPx(top) });
+    setPos({ left, top });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // 点外面收起（弹确认框期间不收——ConfirmDialog 在 portal，会误判在外面）。

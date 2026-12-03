@@ -9,7 +9,7 @@ import { conversationHtml, htmlFileName } from '@/lib/conv-html';
 import { parseMarkdown } from '@/lib/conv-markdown';
 import { renderMermaidSvg } from '@/lib/mermaid';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
-import { cssPx } from '@/lib/font-scale';
+import { cssRect } from '@/lib/font-scale';
 import {
   exportConversationMarkdown,
   exportConversationText,
@@ -194,18 +194,17 @@ const exportMarkdown = (entries: readonly ConvEntry[]): void => {
 /** 分享菜单像 select 一样择向：下方放得下（视口底边距按钮底 ≥ 菜单上限）就向下弹，
  *  否则向上弹。右沿对齐按钮右沿（箭头在按钮右端，菜单跟着它走）、留 4px 缝；
  *  右边贴住视口时夹回 8px。按 right 定位与菜单实际宽度无关（菜单是内容自适应宽，
- *  硬编码宽度夹逼会把菜单从按钮边上推开）。 */
+ *  硬编码宽度夹逼会把菜单从按钮边上推开）。全程 CSS 域（量纲纪律见 lib/font-scale.ts）。 */
 const openShareMenu = (e: React.MouseEvent<HTMLButtonElement>): void => {
-  const r = e.currentTarget.getBoundingClientRect();
+  const r = cssRect(e.currentTarget.getBoundingClientRect());
   const roomBelow = window.innerHeight - r.bottom;
   const up = roomBelow < MENU_H + 8;
   setMenu({
     kind: 'share',
-    // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-    right: cssPx(Math.max(8, window.innerWidth - r.right)),
+    right: Math.max(8, window.innerWidth - r.right),
     ...(up
-      ? { bottom: cssPx(window.innerHeight - r.top + 4) }
-      : { top: cssPx(r.bottom + 4) }),
+      ? { bottom: window.innerHeight - r.top + 4 }
+      : { top: r.bottom + 4 }),
     up,
   });
 };

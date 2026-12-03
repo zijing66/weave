@@ -34,7 +34,7 @@ import { useTermPanes } from './term-panes/term-pane-store';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useBackPop } from '@/lib/back-pop';
-import { cssPx } from '@/lib/font-scale';
+import { menuPos } from '@/lib/font-scale';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { useShuttleData } from './use-shuttle-data';
 import { useTheme } from '@/lib/theme';
@@ -3044,9 +3044,8 @@ export function SessionMessages({
                       ...(menu.up ? { bottom: menu.bottom } : { top: menu.top }),
                     }
                   : {
-                      // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-                      left: cssPx(Math.max(8, Math.min(menu.x, window.innerWidth - MENU_W - 8))),
-                      top: cssPx(Math.max(8, Math.min(menu.y, window.innerHeight - MENU_H))),
+                      // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+                      ...menuPos(menu.x, menu.y, MENU_W, MENU_H),
                     }
               }
               onClick={(e) => e.stopPropagation()}

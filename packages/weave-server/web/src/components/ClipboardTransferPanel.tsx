@@ -30,6 +30,8 @@ import { useToast } from '@/components/Toast';
 export function ClipboardTransferPanel({ onClose }: { onClose: () => void }) {
   const t = useT();
   const [status, setStatus] = useState<ClipboardTransferStatus | null>(null);
+  const statusRef = useRef<ClipboardTransferStatus | null>(null);
+  statusRef.current = status;
   const [expanded, setExpanded] = useState<string | null>(null);
   const claimedRef = useRef(new Set<string>());
 
@@ -45,15 +47,31 @@ export function ClipboardTransferPanel({ onClose }: { onClose: () => void }) {
           const blob = new Blob([b64ToUint8Array(file.dataBase64)], { type: file.mimeType || 'application/octet-stream' });
           downloadBlob(blob, file.filename);
         }
+        scheduleRef.current?.();
       })
-      .catch(() => {});
+      .catch(() => {
+        scheduleRef.current?.();
+      });
   }, []);
 
-  // 页面开着才轮询（引擎在服务端，面板只看账）
+  // 页面开着才轮询（引擎在服务端，面板只看账）：空闲 2s 退避，收发中保持 500ms。
+  // 间隔在每拍响应落地后按最新账重排（setTimeout 链，不读陈旧 state）。
+  const scheduleRef = useRef<(() => void) | null>(null);
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    scheduleRef.current = () => {
+      if (timer) clearTimeout(timer);
+      const busy =
+        statusRef.current?.mediums.some((m) => m.sending || m.sendProgress) ||
+        statusRef.current?.files.some((f) => f.status === 'receiving') ||
+        false;
+      timer = setTimeout(refresh, busy ? 500 : 2000);
+    };
     refresh();
-    const timer = setInterval(refresh, 500);
-    return () => clearInterval(timer);
+    return () => {
+      scheduleRef.current = null;
+      if (timer) clearTimeout(timer);
+    };
   }, [refresh]);
 
   return createPortal(

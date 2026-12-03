@@ -5,7 +5,7 @@ import { Check, ChevronDown, Search } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useBackPop } from '@/lib/back-pop';
-import { cssPx } from '@/lib/font-scale';
+import { cssRect } from '@/lib/font-scale';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 
@@ -116,9 +116,8 @@ export function Combobox({
     }
     const anchor = anchorRef.current;
     if (!anchor) return;
-    const r = anchor.getBoundingClientRect();
-    // 全程视觉 px（锚点矩形 + 视口），只在落 style 前经 cssPx 除回 CSS 值——
-    // 根 zoom 会把 fixed 的 CSS 值再乘一次，不换算弹层会飞离锚点。
+    // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）：测量值先回 CSS 域再算，落 style 直接用。
+    const r = cssRect(anchor.getBoundingClientRect());
     // 上限跟着视口收：窄屏（手机）上锚点可能比视口还宽，不收就溢出屏幕。
     const width = Math.min(Math.max(r.width, 220), window.innerWidth - 16);
     const left = align === 'end' ? r.right - width : r.left;
@@ -127,11 +126,11 @@ export function Combobox({
     // 向下弹至少要露出一段可用的列表（120px 首屏）；不够且上方更宽裕才向上弹。
     const openUp = below < 120 && above > below;
     setRect({
-      left: cssPx(Math.max(8, Math.min(left, window.innerWidth - width - 8))),
+      left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
       ...(openUp
-        ? { bottom: cssPx(window.innerHeight - r.top + 4), maxH: cssPx(Math.min(320, above - 8)) }
-        : { top: cssPx(r.bottom + 4), maxH: cssPx(Math.min(320, below - 8)) }),
-      width: cssPx(width),
+        ? { bottom: window.innerHeight - r.top + 4, maxH: Math.min(320, above - 8) }
+        : { top: r.bottom + 4, maxH: Math.min(320, below - 8) }),
+      width,
     });
   }, [align, open]);
 
