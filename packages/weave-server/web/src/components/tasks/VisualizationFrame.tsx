@@ -115,9 +115,37 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
   }, [expanded]);
 
   const doc = html ? materialize(html, { theme, vars: themeVarsOf() }) : null;
+  const label = viz.title ?? viz.path;
 
   return (
     <div ref={wrapRef} className="overflow-hidden rounded-md border border-edge/[0.12] bg-neutral-950/40">
+      {/* header（mermaid 块同款）：fragment 文件名 + 路径，右侧全屏/刷新两枚按钮
+          并排——原先浮在 iframe 右上角的悬浮按钮挪进 header，不再盖住块内容。 */}
+      <div className="flex items-center gap-2 border-b border-edge/[0.06] px-2 py-1">
+        <Tooltip label={viz.path} className="min-w-0">
+          <span className="block truncate text-10 font-medium text-neutral-500">{label}</span>
+        </Tooltip>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Tooltip label={t('tasks.vizExpand')}>
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="rounded border border-edge/[0.1] p-1 text-neutral-500 hover:text-neutral-200"
+            >
+              <Maximize2 className="h-3 w-3" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t('tasks.vizRefresh')}>
+            <button
+              type="button"
+              onClick={refresh}
+              className="rounded border border-edge/[0.1] p-1 text-neutral-500 hover:text-neutral-200"
+            >
+              <RefreshCw className="h-3 w-3" />
+            </button>
+          </Tooltip>
+        </div>
+      </div>
       {!doc && !error && (
         <div className="flex items-center gap-2 px-3 py-4 text-11 text-neutral-500">
           <RefreshCw className="h-3 w-3 animate-spin" />
@@ -141,39 +169,15 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
         </div>
       ) : null}
       {doc && (
-        <div className="relative">
-          <iframe
-            ref={frameRef}
-            key={`${nonce}-${theme}`}
-            title={viz.title ?? viz.path}
-            sandbox="allow-scripts"
-            srcDoc={doc}
-            className="block w-full border-0"
-            style={{ height: Math.min(Math.max(height ?? 160, VIZ_MIN_HEIGHT), cap) }}
-          />
-          <div className="absolute right-1.5 top-1.5 flex gap-1">
-            {viz.mode === 'wide' && (
-              <Tooltip label={t('tasks.vizExpand')}>
-                <button
-                  type="button"
-                  onClick={() => setExpanded(true)}
-                  className="rounded border border-edge/[0.12] bg-neutral-950/80 p-1 text-neutral-500 hover:text-neutral-200"
-                >
-                  <Maximize2 className="h-3 w-3" />
-                </button>
-              </Tooltip>
-            )}
-            <Tooltip label={t('tasks.vizRefresh')}>
-              <button
-                type="button"
-                onClick={refresh}
-                className="rounded border border-edge/[0.12] bg-neutral-950/80 p-1 text-neutral-500 hover:text-neutral-200"
-              >
-                <RefreshCw className="h-3 w-3" />
-              </button>
-            </Tooltip>
-          </div>
-        </div>
+        <iframe
+          ref={frameRef}
+          key={`${nonce}-${theme}`}
+          title={viz.title ?? viz.path}
+          sandbox="allow-scripts"
+          srcDoc={doc}
+          className="block w-full border-0"
+          style={{ height: Math.min(Math.max(height ?? 160, VIZ_MIN_HEIGHT), cap) }}
+        />
       )}
       {expanded && doc
         ? createPortal(
@@ -186,7 +190,7 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-edge/[0.06] px-3">
-                  <span className="truncate text-11 text-neutral-400">{viz.title ?? viz.path}</span>
+                  <span className="truncate text-11 text-neutral-400">{label}</span>
                   <Tooltip label={t('tasks.vizClose')}>
                     <button
                       type="button"
