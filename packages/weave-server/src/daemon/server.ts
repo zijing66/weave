@@ -419,6 +419,7 @@ async function handleRequest(
     res.writeHead(200, {
       'content-type': 'application/x-x509-ca-cert',
       'content-disposition': 'attachment; filename="weave-daemon.crt"',
+      'content-length': String(Buffer.byteLength(deps.ownCertPem)),
       'cache-control': 'no-store',
     });
     res.end(deps.ownCertPem);

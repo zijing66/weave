@@ -80,8 +80,12 @@ export async function ensureDaemonCert(
       const coversIps = ips.every((ip) => sanIps(x509).has(ip));
       // `x509.ca`：老版本签的是 CA:false 的叶子件，手机端装不进「CA 证书」槽位
       // （Android 直接拒收）——见到就重签一次，让存量机器也换成可装锚。
+      // EKU 缺 clientAuth：Windows 双击导入向导按用途预检会把只有 serverAuth
+      // 的 CA 件判成「无效的安全证书」（2026-12-02 用户实测）——同样重签。
+      const hasClientAuth = (x509.keyUsage ?? []).includes('1.3.6.1.5.5.7.3.2');
       if (
         x509.ca &&
+        hasClientAuth &&
         x509.checkPrivateKey(createPrivateKey(key)) &&
         Date.parse(x509.validTo) > now.getTime() + 7 * 86400_000 &&
         coversIps
@@ -112,7 +116,7 @@ export async function ensureDaemonCert(
         cRLSign: true,
         critical: true,
       },
-      { name: 'extKeyUsage', serverAuth: true },
+      { name: 'extKeyUsage', serverAuth: true, clientAuth: true },
       {
         name: 'subjectAltName',
         altNames: [
