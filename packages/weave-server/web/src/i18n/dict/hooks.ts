@@ -143,6 +143,7 @@ export const hooksZh = {
   'hooks.plugins.toggleFail': '插件开关失败：{error}',
   'hooks.plugins.uninstallOk': '已卸载：{id}',
   'hooks.plugins.uninstallFail': '卸载失败：{error}',
+  'hooks.plugins.exportTip': '导出插件为 zip（可分发）',
 
   // —— user 档采集（§6-2d） ——
   'hooks.capture.title': '事件采集（user 档）',
@@ -302,6 +303,7 @@ export const hooksEn: Record<keyof typeof hooksZh, string> = {
   'hooks.plugins.toggleFail': 'Failed to toggle plugin: {error}',
   'hooks.plugins.uninstallOk': 'Uninstalled: {id}',
   'hooks.plugins.uninstallFail': 'Uninstall failed: {error}',
+  'hooks.plugins.exportTip': 'Export plugin as zip (distributable)',
 
   // —— User-scope capture (§6-2d) ——
   'hooks.capture.title': 'Event capture (user scope)',

@@ -81,13 +81,14 @@ JSON 数组，每个元素 = `HookRule` 去掉 `id`/`projectId`（加载器生�
     "crossProjectOnly": true              // 只在路径命中其他已注册项目根时触发
   },
   "handler": { … },                 // 必需，见下
-  "timeoutMs": 10000,               // 可选，handler 执行超时（plugin 分支竞速强杀）
+  "timeoutMs": 10000,               // 可选，handler 执行超时（默认 5000，plugin 分支竞速强杀）
   "record": true                    // 可选，是否落 hook_dispatches（log 默认 false）
 }
 ```
 
-`source.event` 必须是采集面 9 事件之一：
-`PreToolUse / PostToolUse / UserPromptSubmit / SessionStart / Stop / SubagentStop / Notification / PreCompact / SessionEnd`。
+`source.event` 必须是采集面事件之一——权威词表 = `HARNESS_EVENT_UNION`
+（`weave-core/src/harness.ts`，各 harness 事件清单的并集；未知事件名 → 加载 rejected），
+不在本文档手抄清单，以词表为准。
 
 ### 四种内置 handler + 插件 handler
 
@@ -146,7 +147,7 @@ export default {
 };
 ```
 
-- 超时：`rule.timeoutMs`（默认 10s）竞速，超时即放弃本次结果。
+- 超时：`rule.timeoutMs`（默认 5s）竞速，超时即放弃本次结果。
 - handler 的 `entry` 路径必须留在插件目录内（路径穿越 → 加载 rejected）。
 - 模块加载带缓存破除查询串，改文件后热重载生效（无需重启 daemon）。
 
@@ -155,7 +156,7 @@ export default {
 | 位置 | 作用域 | 规则 projectId |
 |---|---|---|
 | 内置 `presets/`（随 dist 发货） | builtin | null（全局） |
-| `<configDir>/weave/plugins/<id>/` | global | null（全局） |
+| `<configDir>/weave/data/plugins/<id>/`（Windows 即 `%APPDATA%\weave\data\plugins\`） | global | null（全局） |
 | `<project>/.weave/plugins/<id>/` | project | 该项目 id |
 
 生命周期：`discovered → validated → active | rejected（校验失败，记原因） | disabled（用户关闭）`。
@@ -237,7 +238,7 @@ export default {
 
 1. `weave-plugin.json` 存在、JSON 合法、过 manifest schema；
 2. `id` 合法且非保留前缀（用户插件）、不与已加载插件重复；
-3. `requires.events` ⊆ 采集面 9 事件；
+3. `requires.events` ⊆ 采集面事件并集（`HARNESS_EVENT_UNION`，同 §2）；
 4. 每个规则文件存在、为数组、逐条过规则 schema；inject 挂白名单事件；
 5. `@file:` 模板存在且路径不越界；
 6. handler `entry` 存在、路径不越界、动态 import 成功、default 导出含
@@ -256,13 +257,14 @@ export default {
    > 阅读 `docs/PLUGIN-SPEC.md`，按规范生成一个插件目录 `<id>`，需求：……
    > 输出全部文件内容（weave-plugin.json / rules.json / prompts/ / handler.mjs）。
 2. **落盘**：把生成的目录放进任一扫描位置
-   （`<configDir>/weave/plugins/`、项目 `.weave/plugins//`）。
+   （`<configDir>/weave/data/plugins/`、项目 `.weave/plugins/`）。
 3. **验证**：daemon 1 秒内热重载（或 dashboard 插件区段查看状态）——
    `active` 即通过 smoke；`rejected` 的 error 字段会给出具体失败项。
 4. **联调**：dashboard Hooks 面板启用插件规则 → 触发对应事件 →
    看指令池/注入效果；改文件即热重载，无需重启。
-5. **分发**：server `exportPlugin` 导出插件目录打包给他人，
-   对方经 `POST /hooks/plugins` 安装（或直接放入扫描位置）即用。
+5. **分发**：`GET /hooks/plugins/:id/export` 导出 zip（dashboard 插件行导出链接同源），
+   对方经 `POST /hooks/plugins` 安装（或直接放入扫描位置）即用；
+   marketplace 搜索仅 REST：`GET /hooks/plugins/search?term=`（结果 url 可直接喂安装的 git 通道）。
 
 **回归基准**：仓库内 `packages/weave-server/src/hooks/__tests__/fixtures/changelog-reminder/`
 即「AI 按本文档生成」的验收样本（规则 + `@file:` 模板 + 事件订阅组合），

@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import zlib from 'node:zlib';
 import { WEAVE_PLUGIN_MANIFEST, WeavePluginManifestSchema } from '@weavecode/core';
 import { getPluginsDir, getTmpDir } from '../db/paths.js';
 
@@ -219,6 +220,97 @@ export async function exportPlugin(pluginId: string, outDir: string, opts?: { ro
     filter: (p) => !p.includes('node_modules') && !p.includes(`${path.sep}.git`),
   });
   return dest;
+}
+
+/** zip 单包保险闸（插件目录 KB 级，防手滑塞进巨型目录）。 */
+const MAX_ZIP_BYTES = 20 * 1024 * 1024;
+
+function isExcludedSegment(rel: string): boolean {
+  return rel === 'node_modules' || rel === '.git' || rel.startsWith(`node_modules${path.sep}`) || rel.startsWith(`.git${path.sep}`);
+}
+
+/** store 法 zip 单条目（无压缩：local header + data + 署名，CRC32 zlib 现成）。 */
+function zipEntry(name: string, data: Buffer, crc: number): Buffer {
+  const nameBytes = Buffer.from(name, 'utf8');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32LE(crc >>> 0);
+  const sizeBuf = Buffer.alloc(4);
+  sizeBuf.writeUInt32LE(data.length);
+  const local = Buffer.concat([
+    Buffer.from([0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    crcBuf,
+    sizeBuf,
+    sizeBuf,
+    Buffer.from([nameBytes.length & 0xff, (nameBytes.length >> 8) & 0xff]),
+    Buffer.from([0, 0]),
+    nameBytes,
+  ]);
+  return Buffer.concat([local, data]);
+}
+
+function zipCentral(name: string, offset: number, crc: number, size: number): Buffer {
+  const nameBytes = Buffer.from(name, 'utf8');
+  const buf = Buffer.alloc(46);
+  buf.writeUInt32LE(0x02014b50, 0);
+  buf.writeUInt16LE(20, 4); // version made by
+  buf.writeUInt16LE(20, 6); // version needed
+  buf.writeUInt32LE(crc >>> 0, 16);
+  buf.writeUInt32LE(size, 20);
+  buf.writeUInt32LE(size, 24);
+  buf.writeUInt16LE(nameBytes.length, 28);
+  buf.writeUInt32LE(offset, 42);
+  return Buffer.concat([buf, Buffer.from(name, 'utf8')]);
+}
+
+/**
+ * 导出插件为 zip 字节流（store 法，剔除 node_modules/.git）——HTTP 面用：
+ * dashboard 是远程访问面，本机目录路径对远程用户无意义，回字节流。
+ * 既有 exportPlugin（产本机目录）签名与行为不动。
+ */
+export async function exportPluginZip(pluginId: string, opts?: { root?: string }): Promise<Buffer> {
+  const src = path.join(opts?.root ?? globalPluginRoot(), pluginId);
+  if (!existsSync(src)) throw new Error(`插件目录不存在: ${src}`);
+  const manifest = await readManifest(src);
+  if (!manifest) throw new Error(`插件缺少合法 ${WEAVE_PLUGIN_MANIFEST}: ${pluginId}`);
+
+  type File = { name: string; data: Buffer };
+  const files: File[] = [];
+  let total = 0;
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (isExcludedSegment(childRel)) continue;
+      const child = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(child, childRel);
+      } else if (entry.isFile()) {
+        const data = await readFile(child);
+        total += data.length;
+        if (total > MAX_ZIP_BYTES) throw new Error(`插件体积超过 ${MAX_ZIP_BYTES} 字节上限`);
+        files.push({ name: childRel, data });
+      }
+    }
+  };
+  await walk(src, '');
+
+  const { crc32 } = zlib;
+  const chunks: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const crc = crc32(f.data);
+    chunks.push(zipEntry(f.name, f.data, crc));
+    centrals.push(zipCentral(f.name, offset, crc, f.data.length));
+    offset += chunks[chunks.length - 1]!.length;
+  }
+  const centralBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, centralBuf, eocd]);
 }
 
 export interface PluginIndexEntry {
