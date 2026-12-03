@@ -59,7 +59,7 @@ import {
 } from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from './lifecycle';
 import { useSessionStatus } from './session-status-store';
-import { setConvOverlayOpen } from '@/lib/conv-screen';
+import { setConvScreenOpen } from '@/lib/conv-screen';
 import { useSessionScopeOrNull } from './session-scope';
 import { useConvThread } from './use-conv-thread';
 import { useDraftEditor } from './use-draft-editor';
@@ -820,8 +820,8 @@ export function SessionMessages({
   const convOverlay = !minimized;
   useEffect(() => {
     if (!convOverlay) return;
-    setConvOverlayOpen(true);
-    return () => setConvOverlayOpen(false);
+    setConvScreenOpen(true);
+    return () => setConvScreenOpen(false);
   }, [convOverlay]);
 
   // 多选 + 气泡手势域：勾选账、右键/双击开菜单
@@ -2572,7 +2572,7 @@ export function SessionMessages({
                       <Tooltip
                         label={
                           modePending !== null
-                            ? t('tasks.modeSwitchingHint')
+                            ? t('tasks.modeSwitching')
                             : (currentMode ?? t('tasks.modeLastKnown'))
                         }
                         className="min-w-0"

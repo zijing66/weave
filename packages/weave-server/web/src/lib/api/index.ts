@@ -28,7 +28,7 @@ import { shareApi } from './shares';
 import { extensionApi } from './extensions';
 import { rpgApi } from './rpg';
 import { federationApi } from './federation';
-import { refreshDashboard, eventsUrl, getRuntimeHostStatus, runtimeHostAction } from './client';
+import { refreshDashboard, eventsUrl, runtimeHostAction } from './client';
 
 export const api = {
   ...projectApi,
@@ -54,7 +54,6 @@ export const api = {
   ...federationApi,
   refreshDashboard,
   eventsUrl,
-  getRuntimeHostStatus,
   runtimeHostAction,
 };
 
@@ -261,9 +260,4 @@ export type {
   RpgLadderRowView,
 } from './rpg';
 export type { PeerRow, DiscoveredPeer, PairingOfferResult, RpgInvitationView, PeerSessionsView } from './federation';
-export type {
-  ClipboardTransferStatus,
-  TransferProgress,
-  ReceivedFileInfo,
-  TransferMediumInfo,
-} from './clipboard-transfer';
+export type { ClipboardTransferStatus, TransferProgress, ReceivedFileInfo } from './clipboard-transfer';

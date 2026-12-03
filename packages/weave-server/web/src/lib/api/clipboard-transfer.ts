@@ -2,11 +2,6 @@
 
 import { apiFetch } from './client';
 
-export interface TransferMediumInfo {
-  id: string;
-  label: string;
-}
-
 /** mirror of `GET /clipboard-transfer/status`（daemon/routes/clipboard-transfer.ts）。 */
 export interface ClipboardTransferStatus {
   mediums: Array<{
@@ -63,8 +58,6 @@ export interface ReceivedFileInfo {
 export const clipboardTransferApi = {
   clipboardTransferStatus: (): Promise<ClipboardTransferStatus> =>
     apiFetch<ClipboardTransferStatus>('/clipboard-transfer/status'),
-  clipboardTransferMediums: (): Promise<{ mediums: TransferMediumInfo[] }> =>
-    apiFetch<{ mediums: TransferMediumInfo[] }>('/clipboard-transfer/mediums'),
   clipboardTransferSend: (body: {
     mediumId: string;
     filename: string;

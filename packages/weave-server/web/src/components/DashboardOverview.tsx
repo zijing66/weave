@@ -600,19 +600,19 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
   const [confirmKind, setConfirmKind] = useState<'stop' | 'restart' | null>(null);
   const iconCls = 'h-3 w-3';
 
-  const runAction = (action: 'stop' | 'start' | 'restart'): (() => Promise<void>) => async () => {
-    await api.runtimeHostAction(action);
-  };
+  const runAction = (action: 'stop' | 'start' | 'restart'): Promise<void> => api.runtimeHostAction(action).then(() => undefined);
+  const busy = (key: string) => fb.stateOf(key) === 'loading';
+  const anyBusy = busy('host-stop') || busy('host-start') || busy('host-restart');
 
   const stopBtn = (
     <Tooltip label={t('dashboard.hostStop')} side="top">
       <button
         type="button"
-        disabled={fb.stateOf('host-stop') === 'loading' || fb.stateOf('host-restart') === 'loading'}
+        disabled={busy('host-stop') || busy('host-restart')}
         onClick={() => setConfirmKind('stop')}
         className={cn(
           'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200',
-          fb.stateOf('host-stop') === 'loading' && 'animate-pulse',
+          busy('host-stop') && 'animate-pulse',
         )}
       >
         <Square className={iconCls} />
@@ -623,11 +623,11 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
     <Tooltip label={t('dashboard.hostStart')} side="top">
       <button
         type="button"
-        disabled={fb.stateOf('host-start') === 'loading' || fb.stateOf('host-restart') === 'loading'}
-        onClick={() => void fb.run('host-start', runAction('start'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) })}
+        disabled={busy('host-start') || busy('host-restart')}
+        onClick={() => void fb.run('host-start', () => runAction('start'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) })}
         className={cn(
           'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-emerald-300',
-          fb.stateOf('host-start') === 'loading' && 'animate-pulse',
+          busy('host-start') && 'animate-pulse',
         )}
       >
         <Play className={iconCls} />
@@ -641,11 +641,11 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
       <Tooltip label={t('dashboard.hostRestart')} side="top">
         <button
           type="button"
-          disabled={fb.stateOf('host-stop') === 'loading' || fb.stateOf('host-start') === 'loading' || fb.stateOf('host-restart') === 'loading'}
+          disabled={anyBusy}
           onClick={() => setConfirmKind('restart')}
           className={cn(
             'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200',
-            fb.stateOf('host-restart') === 'loading' && 'animate-pulse',
+            busy('host-restart') && 'animate-pulse',
           )}
         >
           <RotateCw className={iconCls} />
@@ -661,11 +661,9 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
         }
         confirmLabel={confirmKind === 'stop' ? t('dashboard.hostStop') : t('dashboard.hostRestart')}
         onConfirm={() => {
-          if (confirmKind === 'stop') {
-            void fb.run('host-stop', runAction('stop'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) });
-          } else {
-            void fb.run('host-restart', runAction('restart'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) });
-          }
+          void fb.run(confirmKind === 'stop' ? 'host-stop' : 'host-restart', () => runAction(confirmKind === 'stop' ? 'stop' : 'restart'), {
+            fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }),
+          });
         }}
         onClose={() => setConfirmKind(null)}
       />

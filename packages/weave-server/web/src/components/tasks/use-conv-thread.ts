@@ -736,17 +736,7 @@ export function useConvThread(deps: {
     () => [...thread].reverse().find((e) => e.role === 'user')?.eventId ?? 0,
     [thread],
   );
-  const liveText = useMemo(() => {
-    for (let i = liveEvents.length - 1; i >= 0; i--) {
-      const e = liveEvents[i]!;
-      if (e.id <= liveAnchor) break;
-      if (e.eventType === 'UserPromptSubmit' && !taskNotificationOf(e)) continue;
-      const text = summarizeEvent(e).trim();
-      if (text) return text;
-    }
-    return null;
-  }, [liveEvents, liveAnchor]);
-  /** 滚动带当前那条事件（状态条展开的明细对象：与 liveText 同一条）。 */
+  /** 滚动带当前那条事件（状态条展开的明细对象），liveText 即它的摘要。 */
   const liveEvent = useMemo(() => {
     for (let i = liveEvents.length - 1; i >= 0; i--) {
       const e = liveEvents[i]!;
@@ -756,6 +746,7 @@ export function useConvThread(deps: {
     }
     return null;
   }, [liveEvents, liveAnchor]);
+  const liveText = liveEvent ? summarizeEvent(liveEvent).trim() : null;
   /** 尾部签名 = 尾条 + 队列尾行 + 在途尾行：「生成中…」那行一出现也是尾部进了新内容，
    *  只认尾条键会让刚发送时气泡滚到了底、提示行却留在视口外（下次打开才对）；刚发出的
    *  消息先以队列气泡露面，那一行也是尾部。 */

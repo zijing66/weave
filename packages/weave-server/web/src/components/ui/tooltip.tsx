@@ -73,8 +73,9 @@ export function Tooltip(props: {
     if (!tip) return;
     const z = fontScale() / 100;
     const { anchor } = box;
-    const width = tip.getBoundingClientRect().width / z;
-    const height = tip.getBoundingClientRect().height / z;
+    const rect = tip.getBoundingClientRect();
+    const width = rect.width / z;
+    const height = rect.height / z;
     const a = anchor;
     const clampMid = (mid: number, span: number, max: number): number =>
       Math.min(Math.max(mid, span / 2 + MARGIN), max - span / 2 - MARGIN);
