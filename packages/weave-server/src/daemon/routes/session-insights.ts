@@ -12,6 +12,10 @@ import type { HookEventRow } from '../../repositories/hook-events.js';
 import type { ProjectRow } from '../../repositories/projects.js';
 import { imageTypeOf, iframeTypeOf, BINARY_SNIFF_BYTES, PREVIEW_MAX_BYTES, PREVIEW_MAX_TEXT_BYTES } from './project-files.js';
 
+/** 拖出/复制的单文件字节上限（dl=1）：预览 4MB 的上限是给渲染器的；OS 级
+ *  文件拖走的是原样整份，64MB 覆盖构建产物与压缩包的真实体量。 */
+const DRAG_FILE_MAX_BYTES = 64 * 1024 * 1024;
+
 /**
  * 会话维度文件预览（气泡富预览的字节面）。定基与 resolve-path 同一套
  * （`resolveSessionPath`：`~` 展开家目录，相对路径按存在性在多档基准里取首个命中）；
@@ -54,6 +58,8 @@ async function readSessionDirListing(
 async function readSessionPreviewFile(
   res: ServerResponse,
   abs: string,
+  /** dl=1 时的原样字节面：传 rel 路径（拼 Content-Disposition 用），缺省 = 预览分派。 */
+  dlRel?: string,
 ): Promise<boolean> {
   let info;
   try {
@@ -78,6 +84,22 @@ async function readSessionPreviewFile(
     } catch {
       sendJson(res, 415, { error: 'Not a readable zip' });
     }
+    return true;
+  }
+  // 拖出/复制的字节面：不嗅探二进制、不截断；只拦「超出拖得动的体量」。
+  if (dlRel !== undefined) {
+    if (info.size > DRAG_FILE_MAX_BYTES) {
+      sendJson(res, 413, { error: 'File too large to drag out' });
+      return true;
+    }
+    const bytes = await readFile(abs);
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'content-length': String(bytes.length),
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURI(path.basename(dlRel))}`,
+      'cache-control': 'private, max-age=60',
+    });
+    res.end(bytes);
     return true;
   }
   const image = imageTypeOf(abs);
@@ -145,13 +167,16 @@ async function handleSessionFilePreview(
     sendJson(res, 400, { error: 'Missing "path" query' });
     return;
   }
+  // dl=1 = 拖出/复制的字节面：跳过预览分派（截断/二进制 415），原样整份回 +
+  // Content-Disposition（浏览器 DownloadURL 拖出靠它认文件名）。权限闸同一套。
+  const dl = url.searchParams.get('dl') === '1';
   const events = deps.hookEvents!;
   const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
   const inside = project.path.endsWith(path.sep)
     ? abs.startsWith(project.path)
     : abs.startsWith(project.path + path.sep) || abs === project.path;
   if (inside) {
-    await readSessionPreviewFile(res, abs);
+    await readSessionPreviewFile(res, abs, dl ? rel : undefined);
     return;
   }
   // 项目外：证据闸——该会话对话正文里出现过这个路径（原文或变体）才放行
@@ -160,7 +185,7 @@ async function handleSessionFilePreview(
     sendJson(res, 403, { error: 'Path not mentioned in this conversation; inline preview denied' });
     return;
   }
-  await readSessionPreviewFile(res, abs);
+  await readSessionPreviewFile(res, abs, dl ? rel : undefined);
 }
 
 /**

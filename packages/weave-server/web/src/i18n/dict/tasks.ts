@@ -281,6 +281,8 @@ export const tasksZh = {
   'tasks.fileVisibilityHint':
     '未跟踪的文件与 .git/info/exclude（个人排除）里的文件都在列表中；.gitignore 与全局排除的不在。',
   'tasks.fileCopyAbsPath': '复制绝对路径',
+  'tasks.fileCopyFile': '复制文件（图片）',
+  'tasks.fileCopyNotImage': '浏览器剪贴板只支持复制图片文件，其余请拖拽到目标应用',
   'tasks.fileHistoryTitle': '最近打开',
   'tasks.fileHistoryEmpty': '还没有打开过文件',
   'tasks.fileHistoryDead': '已失效',
@@ -1045,6 +1047,8 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.fileVisibilityHint':
     'Untracked files and files in .git/info/exclude (personal excludes) are listed; .gitignore and global excludes are not.',
   'tasks.fileCopyAbsPath': 'Copy absolute path',
+  'tasks.fileCopyFile': 'Copy file (images)',
+  'tasks.fileCopyNotImage': 'Browser clipboard only supports image files — drag others to the target app',
   'tasks.fileHistoryTitle': 'Recent files',
   'tasks.fileHistoryEmpty': 'No files opened yet',
   'tasks.fileHistoryDead': 'Missing',

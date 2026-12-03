@@ -36,6 +36,10 @@ export const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
 /** 文本预览上限：编辑器扛得动更大的，但一次预览不需要整份大文件。 */
 export const PREVIEW_MAX_TEXT_BYTES = 1024 * 1024;
 
+/** 拖出/复制的单文件字节上限（dl=1）：预览 4MB 的上限是给渲染器的；OS 级
+ *  文件拖走的是原样整份，64MB 覆盖构建产物与压缩包的真实体量。 */
+export const DRAG_FILE_MAX_BYTES = 64 * 1024 * 1024;
+
 /** 二进制嗅探窗：前这么多字节里出现 NUL 就当二进制（编辑器渲不出它，别塞乱码）。 */
 export const BINARY_SNIFF_BYTES = 8192;
 
@@ -261,6 +265,23 @@ export async function handleProjectFileRoutes(
     }
     if (!info.isFile()) {
       sendJson(res, 404, { error: 'Not a file' });
+      return true;
+    }
+    // dl=1 = 拖出/复制的字节面：跳过预览分派（截断/二进制 415），原样整份回 +
+    // Content-Disposition（浏览器 DownloadURL 拖出靠它认文件名）。权限闸同一套。
+    if (url.searchParams.get('dl') === '1') {
+      if (info.size > DRAG_FILE_MAX_BYTES) {
+        sendJson(res, 413, { error: 'File too large to drag out' });
+        return true;
+      }
+      const bytes = await readFile(abs);
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-length': String(bytes.length),
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURI(path.basename(relPath))}`,
+        'cache-control': 'private, max-age=60',
+      });
+      res.end(bytes);
       return true;
     }
     if (info.size > PREVIEW_MAX_BYTES) {
