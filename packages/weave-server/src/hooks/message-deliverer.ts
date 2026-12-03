@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
-import { isHarness, type Harness } from '@weavecode/core';
+import { isHarness, type Harness, RUNTIME_INSTANCE_ENV } from '@weavecode/core';
 import {
   commandModeAt,
   turnOutputOf,
@@ -776,21 +776,14 @@ export class MessageDeliverer {
       { emit: (m) => this.bus(m as Parameters<HookEventBus['emit']>[0]) },
       (sessionId, text) => this.commandModeOf(sessionId, text) !== null,
     );
-    this.gate.onAutoRelease = (sessionId) => {
+    this.gate.onAutoRelease = (sessionId, messageId) => {
       // 层② 行到点落 stale（回执没来 = 很可能那记 CR 被吞、正文还压在输入框里）：
       // 探针窗结束时曾认「读不到证据就不补」——这里给最后一记兜底：正文若在框，
       // 一记 CR 直接救活（UPS 核销）；不在框，空框 CR 无副作用。与提交确认探针
       // 同源（等价于人手重发按钮那一下），不是新的自动补打场景。
-      for (const msg of this.memory.values()) {
-        if (
-          msg.sessionId === sessionId &&
-          msg.via === 'terminal' &&
-          msg.status === 'delivered' &&
-          msg.acked !== true &&
-          msg.mode === 'prompt'
-        ) {
-          void this.rearmSubmitProbe(msg);
-        }
+      const msg = this.memory.get(messageId);
+      if (msg && msg.via === 'terminal' && msg.status === 'delivered' && msg.acked !== true && msg.mode === 'prompt') {
+        void this.rearmSubmitProbe(msg);
       }
       this.scheduleFlushContinuation(sessionId);
     };
@@ -1179,7 +1172,7 @@ export class MessageDeliverer {
    */
   notePaneEnv(sessionId: string, env: Record<string, string>): void {
     const sig = JSON.stringify(env);
-    const instanceId = env['WEAVE_INSTANCE_ID'];
+    const instanceId = env[RUNTIME_INSTANCE_ENV];
     const claudePid = Number(env['CLAUDE_PID']);
     if (instanceId && Number.isInteger(claudePid) && claudePid > 0) {
       this.instanceClaudePids.set(instanceId, claudePid);
@@ -1226,7 +1219,7 @@ export class MessageDeliverer {
       if (remembered !== undefined) out.add(remembered);
     }
     const env = this.paneEnvs.get(sessionId);
-    const envInstanceId = env?.['WEAVE_INSTANCE_ID'];
+    const envInstanceId = env?.[RUNTIME_INSTANCE_ENV];
     const pid = Number(env?.['CLAUDE_PID']);
     if (envInstanceId && instanceIds.includes(envInstanceId) && Number.isInteger(pid) && pid > 0) {
       out.add(pid);
@@ -1241,7 +1234,7 @@ export class MessageDeliverer {
    */
   sessionIdOfInstance(instanceId: string): string | null {
     for (const [sessionId, env] of this.paneEnvs) {
-      if (env['WEAVE_INSTANCE_ID'] === instanceId) return sessionId;
+      if (env[RUNTIME_INSTANCE_ENV] === instanceId) return sessionId;
     }
     return null;
   }

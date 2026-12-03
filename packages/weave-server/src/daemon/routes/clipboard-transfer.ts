@@ -26,6 +26,8 @@ const ListenBody = z.object({
   dir: z.string().min(1).max(1024).optional(),
 });
 
+const MediumIdBody = z.object({ mediumId: z.string().min(1).max(64) });
+
 const ResendBody = z.object({
   mediumId: z.string().min(1).max(64),
   transferId: z.string().min(1).max(128),
@@ -45,11 +47,6 @@ export async function handleClipboardTransferRoutes(
     return true;
   }
 
-  if (pathname === '/clipboard-transfer/mediums' && req.method === 'GET') {
-    sendJson(res, 200, { mediums: clipboardTransferService.mediumList() });
-    return true;
-  }
-
   if (pathname === '/clipboard-transfer/send' && req.method === 'POST') {
     try {
       const body = SendBody.parse(await readJson(req));
@@ -64,7 +61,7 @@ export async function handleClipboardTransferRoutes(
 
   if (pathname === '/clipboard-transfer/cancel' && req.method === 'POST') {
     try {
-      const body = z.object({ mediumId: z.string().min(1).max(64) }).parse(await readJson(req));
+      const body = MediumIdBody.parse(await readJson(req));
       clipboardTransferService.cancelSend(body.mediumId);
       sendJson(res, 200, { ok: true });
     } catch (err) {
@@ -86,7 +83,7 @@ export async function handleClipboardTransferRoutes(
 
   if (pathname === '/clipboard-transfer/stop' && req.method === 'POST') {
     try {
-      const body = z.object({ mediumId: z.string().min(1).max(64) }).parse(await readJson(req));
+      const body = MediumIdBody.parse(await readJson(req));
       clipboardTransferService.stopListening(body.mediumId);
       sendJson(res, 200, { ok: true });
     } catch (err) {

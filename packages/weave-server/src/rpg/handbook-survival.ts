@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseEntry, renderEntry, type HandbookEntry } from './handbook.js';
 
@@ -137,8 +137,4 @@ export async function importHandbook(
   const report = await restoreHandbook(sourceDir, tmp);
   await rm(tmp, { recursive: true, force: true }).catch(() => {});
   return report;
-}
-
-export async function dirExists(p: string): Promise<boolean> {
-  return stat(p).then(() => true, () => false);
 }
