@@ -25,7 +25,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PACKAGES = ['weave-core', 'weave-harness', 'weave-templates', 'weave-server', 'weave-cli', 'weave'];
+const PACKAGES = ['weave-core', 'weave-harness', 'weave-templates', 'weave-server', 'weave-cli', 'weave-transport', 'weave'];
 const TARGETS = ['package.json', ...PACKAGES.map((p) => `packages/${p}/package.json`)];
 
 function die(message) {

@@ -1,6 +1,6 @@
 {
   "name": "@weavecode/transport",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "private": true,
   "description": "Transport protocol abstraction with audio as first protocol (wa-frame + codecs)",
   "type": "module",
