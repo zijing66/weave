@@ -14,36 +14,41 @@ const COL_DIVIDER = 'border-edge/[0.18]';
 // 列内容与行交互全部由引用方自定义渲染（FileItem / filePreview 各页面自理），
 // 本组件只管分栏几何、拖动分隔条与宽度记忆——框架层一份，多处复用。
 
-/** 分栏宽度范围（px）与 sessionStorage 键前缀（会话级记忆：重开弹窗还在）。 */
-export const COLS_LEFT_MIN = 120;
-export const COLS_LEFT_MAX = 360;
-export const COLS_PREVIEW_MIN = 200;
-export const COLS_PREVIEW_MAX = 720;
+/** 分栏宽度范围（比例 0–1，相对容器宽）与 localStorage 键前缀（跨会话持久：
+ *  重开浏览器也在；存比例不存像素——窗口尺寸变了拖出来的布局照样成立）。 */
+export const COLS_LEFT_MIN = 0.06;
+export const COLS_LEFT_MAX = 0.3;
+export const COLS_PREVIEW_MIN = 0.12;
+export const COLS_PREVIEW_MAX = 0.55;
 
-/** 两条分栏宽度的会话级记忆：键前缀各页面自取（同页共享、跨页隔离）。 */
+/** 比例 → px（下限保底：极窄窗口下比例算出的像素太小就回到可读宽度）。 */
+const ratioToPx = (r: number, minPx: number): number => Math.max(minPx, r * window.innerWidth);
+
+/** 两条分栏宽度的持久记忆（比例形态）：键前缀各页面自取（同页共享、跨页隔离）。 */
 export function useColumnWidths(key: string): {
   leftW: number;
   setLeftW: (w: number) => void;
   previewW: number;
   setPreviewW: (w: number) => void;
 } {
-  const [leftW, setLeftWState] = useState<number>(() => {
-    const v = Number(sessionStorage.getItem(`${key}:left`));
-    return Number.isFinite(v) && v > 0 ? Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, v)) : 160;
+  const [leftR, setLeftRState] = useState<number>(() => {
+    const v = Number(localStorage.getItem(`${key}:left`));
+    return Number.isFinite(v) && v > 0 ? Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, v)) : 0.14;
   });
-  const [previewW, setPreviewWState] = useState<number>(() => {
-    const v = Number(sessionStorage.getItem(`${key}:preview`));
-    return Number.isFinite(v) && v > 0 ? Math.min(COLS_PREVIEW_MAX, Math.max(COLS_PREVIEW_MIN, v)) : 384;
+  const [previewR, setPreviewRState] = useState<number>(() => {
+    const v = Number(localStorage.getItem(`${key}:preview`));
+    return Number.isFinite(v) && v > 0 ? Math.min(COLS_PREVIEW_MAX, Math.max(COLS_PREVIEW_MIN, v)) : 0.28;
   });
   useEffect(() => {
-    sessionStorage.setItem(`${key}:left`, String(leftW));
-    sessionStorage.setItem(`${key}:preview`, String(previewW));
-  }, [key, leftW, previewW]);
+    localStorage.setItem(`${key}:left`, String(leftR));
+    localStorage.setItem(`${key}:preview`, String(previewR));
+  }, [key, leftR, previewR]);
   return {
-    leftW,
-    setLeftW: (w) => setLeftWState(Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, w))),
-    previewW,
-    setPreviewW: (w) => setPreviewWState(Math.min(COLS_PREVIEW_MAX, Math.max(COLS_PREVIEW_MIN, w))),
+    leftW: ratioToPx(leftR, 120),
+    setLeftW: (px) => setLeftRState(Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, px / window.innerWidth))),
+    previewW: ratioToPx(previewR, 200),
+    setPreviewW: (px) =>
+      setPreviewRState(Math.min(COLS_PREVIEW_MAX, Math.max(COLS_PREVIEW_MIN, px / window.innerWidth))),
   };
 }
 

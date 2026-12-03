@@ -1,10 +1,11 @@
+import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, type Harness } from '@weavecode/core';
 import type { PathRefSpec } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
 import { messagingSurfaceFor } from '../../surfaces.js';
-import { projectFileIndex } from '../project-files.js';
+import { resolveWithinProject } from '../../install/reader.js';
 import type { ProjectRow } from '../../repositories/projects.js';
 
 /**
@@ -73,20 +74,6 @@ function lineOf(raw: string | null): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-/** 升序数组里二分查一条路径（索引几万到几十万条，Set 化一遍就是白占一份内存）。 */
-function hasPath(sorted: readonly string[], target: string): boolean {
-  let lo = 0;
-  let hi = sorted.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const v = sorted[mid]!;
-    if (v === target) return true;
-    if (v < target) lo = mid + 1;
-    else hi = mid - 1;
-  }
-  return false;
-}
-
 /**
  * 路径引用域路由。返回 true = 本路由认领；false = 未命中，主链继续。
  */
@@ -153,7 +140,6 @@ export async function handlePathRefRoutes(
       sendJson(res, 400, { error: 'Body must be JSON' });
       return true;
     }
-    const index = await projectFileIndex(project.id, project.path);
     const refs: {
       start: number;
       end: number;
@@ -163,13 +149,15 @@ export async function handlePathRefRoutes(
       lines?: { start: number; end: number };
     }[] = [];
     for (const hit of refSpec.recognize(text)) {
-      // 索引里真有这条路径才算引用（否则 `@types/node` 这类字样也会变胶囊）
-      const kind =
-        hit.kind === 'dir' && hasPath(index.dirs, hit.path)
-          ? 'dir'
-          : hasPath(index.files, hit.path)
-            ? 'file'
-            : null;
+      // 盘上真有这条路径才算引用（否则 `@types/node` 这类字样也会变胶囊）——
+      // 存在性判定逐路径 stat 就够，不为它背全树索引（冷项目粘贴不再触发重建）
+      let kind: 'file' | 'dir' | null = null;
+      try {
+        const s = await stat(resolveWithinProject(project.path, hit.path));
+        kind = s.isDirectory() ? 'dir' : 'file';
+      } catch {
+        kind = null;
+      }
       if (!kind || !refSpec.kinds.includes(kind)) continue;
       const lines = hit.lines && refSpec.lines ? hit.lines : undefined;
       refs.push({

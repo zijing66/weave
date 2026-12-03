@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -754,10 +754,11 @@ function rebuild(
  * 走的路径）。
  *
  * `fresh`（打开选择器那一拍）**不阻塞在重建上**：手里有任何旧账（内存或盘上快照，
- * 指纹变了也算——旧账好过白等）就先端出去，同时在后台发起重建；重建已在飞的
- * fresh 请求（前端打开后静默补的那一发）搭车等新账。只有手里真没有（daemon 首启
- * 且从未建过）才同步重建。这样「每次打开」都是毫秒级出画面，刚建的文件由后台
- * 那一拍补上。
+ * 指纹变了也算——旧账好过白等）就先端出去；指纹变了才在后台发起重建，没变就
+ * 什么都不做（不再每次打开都付一次增量重建）。重建已在飞的 fresh 请求搭车等新账。
+ * 只有手里真没有（daemon 首启且从未建过）才同步重建。这样「每次打开」都是毫秒级
+ * 出画面，刚建的文件由后台那一拍补上（文件浏览器的浏览面已不依赖本索引，见
+ * `listDirLayer`）。
  */
 export async function projectFileIndex(
   projectId: number,
@@ -775,9 +776,10 @@ export async function projectFileIndex(
   const mem = hit && hit.root === root ? hit : null;
 
   if (mem && opts.fresh) {
-    // 旧账先出（毫秒级），重建在后台跑；指纹变了也一样——旧账好过白等，
-    // 跟进的请求拿新账。重建拿这份旧账当基准做增量。
-    void rebuild(projectId, root, mem).catch(() => {});
+    // 旧账先出（毫秒级）；指纹变了才值得后台重建（增量基准 = 这份旧账）——
+    // 指纹没变就什么都不做：TTL 只服务「未跟踪新建文件」的兜底，浏览/搜索
+    // 面等下一拍自然兜（不再每次打开都付一次全量增量重建的常态税）。
+    if ((await gitStamp(root)) !== mem.stamp) void rebuild(projectId, root, mem).catch(() => {});
     return mem;
   }
   let prev: PrevIndex | null = null;
@@ -804,7 +806,10 @@ export async function projectFileIndex(
       const index = hydrateIndex(snap);
       if (opts.fresh) {
         remember(projectId, index);
-        void rebuild(projectId, root, index).catch(() => {});
+        // 与内存命中同口径：指纹变了才后台重建，没变就省掉这次
+        if ((await gitStamp(root)) !== index.stamp) {
+          void rebuild(projectId, root, index).catch(() => {});
+        }
         return index;
       }
       if ((await gitStamp(root)) === snap.stamp) {
@@ -948,6 +953,190 @@ export function listDirOf(
   }
   for (const f of kids.files) out.push({ path: f, kind: 'file' });
   return out;
+}
+
+/* ---- 逐层浏览（不递归、不依赖 git） ---- */
+
+/** 忽略来源（决定前端着色）：`.gitignore` 命中 / `.git/info/exclude` 命中 /
+ *  全局 excludesFile（也归 exclude 档——用户配置的个人排除，与 info/exclude
+ *  同属「个人收纳」语义）。 */
+export type IgnoreSource = 'gitignore' | 'exclude';
+
+/** 单层枚举的一行（纯文件系统事实，git 只以 `ignored`/`head` 参与渲染）。 */
+export interface DirLayerEntry {
+  path: string;
+  kind: 'file' | 'dir';
+  /** 条目本体是符号链接（lstat 判定）。 */
+  symlink?: boolean;
+  /** 忽略着色；无 git / 查不动 = 不带（条目照常显示）。 */
+  ignored?: IgnoreSource;
+  /** 目录自己是个 git 仓（嵌套仓/子模块）：实际 HEAD 短 hash（零子进程读 .git）。 */
+  head?: string;
+}
+
+/** 层级着色的 mtime 缓存：目录 mtime 没变就复用上一次 check-ignore 的结论
+ *  （重量级目录 node_modules 每次展开都重查一遍是浪费）。 */
+const layerStampCache = new Map<string, number>();
+
+/** 层级着色缓存（与 mtime 缓存同键）。 */
+const layerMarksCache = new Map<string, Map<string, IgnoreSource>>();
+
+/**
+ * `check-ignore -v -z --stdin` 批量判一层路径的忽略状态：一次子进程查整层。
+ * **-z 下 verbose 的字段分隔也是 NUL**（`source NUL linenum NUL pattern NUL path NUL`
+ * 四段一组，官方文档口径）——不是非 -z 的 `source:line:pattern\tpath`。source 字段
+ * 区分 `.gitignore` 与 info/exclude / 全局 excludesFile。退出码 1 = 无命中（正常）；
+ * 其他失败（非 git 目录、没装 git）= 全部不着色。
+ */
+async function ignoreMarksOf(
+  root: string,
+  relPaths: readonly string[],
+): Promise<Map<string, IgnoreSource>> {
+  const marks = new Map<string, IgnoreSource>();
+  if (relPaths.length === 0) return marks;
+  await new Promise<void>((resolve) => {
+    const child = spawn('git', ['-C', root, 'check-ignore', '-v', '-z', '--stdin'], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    let out = '';
+    child.stdout?.setEncoding('utf-8');
+    child.stdout?.on('data', (chunk: string) => {
+      out += chunk;
+    });
+    const onDone = (): void => {
+      const parts = out.split('\0').filter(Boolean);
+      // 四段一组：source / linenum / pattern / path
+      for (let i = 0; i + 3 < parts.length; i += 4) {
+        const source = parts[i]!.replaceAll('\\', '/').split('/').pop()!;
+        marks.set(parts[i + 3]!, source === '.gitignore' ? 'gitignore' : 'exclude');
+      }
+      resolve();
+    };
+    child.on('error', () => resolve());
+    child.on('close', onDone);
+    child.stdin?.end(relPaths.map((p) => `${p}\0`).join(''));
+  });
+  return marks;
+}
+
+/**
+ * 浏览面的单层枚举：一次 `readdir(withFileTypes)` 列当前目录的直接子项——
+ * 不递归、不看 git、不做 ignore 过滤（node_modules 照常列出来，着色交给
+ * `ignored`），跨平台行为一致。**这一层不碰索引**：文件浏览器的浏览路径
+ * 不再为冷项目背整棵全树构建。目录名后缀照索引口径不带斜杠（kind 已区分）。
+ */
+export async function listDirLayer(root: string, dir: string): Promise<DirLayerEntry[]> {
+  const clean = dir.replace(/^\/+|\/+$/g, '');
+  const abs = clean ? path.join(root, clean) : root;
+  let kids: import('node:fs').Dirent[];
+  try {
+    kids = await readdir(abs, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  // symlink 穿透判型：目标是目录才算 dir（文件链接 / 失效链接落成 file 叶子）
+  const typeOf = async (e: import('node:fs').Dirent): Promise<'file' | 'dir'> => {
+    if (e.isDirectory()) return 'dir';
+    if (!e.isSymbolicLink()) return 'file';
+    try {
+      return (await stat(path.join(abs, e.name))).isDirectory() ? 'dir' : 'file';
+    } catch {
+      return 'file';
+    }
+  };
+  type LayerItem = Omit<DirLayerEntry, 'path'> & { name: string };
+  const entries = kids
+    .filter((e) => e.name !== '.git')
+    .map(async (e): Promise<LayerItem> => ({
+      name: e.name,
+      kind: await typeOf(e),
+      symlink: e.isSymbolicLink() || undefined,
+    }));
+  const resolved = await Promise.all(entries);
+  // 目录里的 `.git` 一眼认嵌套仓（零子进程读 HEAD 拿短 hash，读不到只少徽标）
+  const withHeads: LayerItem[] = await Promise.all(
+    resolved.map(async (e): Promise<LayerItem> => {
+      if (e.kind !== 'dir') return e;
+      const head = await nestedHeadOf(path.join(abs, e.name));
+      return head ? { ...e, head } : e;
+    }),
+  );
+  withHeads.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+    return BY_NAME.compare(a.name, b.name);
+  });
+  return withHeads.map((e) => ({
+    path: clean ? `${clean}/${e.name}` : e.name,
+    kind: e.kind,
+    ...(e.symlink ? { symlink: true } : {}),
+    ...(e.head ? { head: e.head } : {}),
+  }));
+}
+
+/**
+ * 给一层浏览结果补忽略着色。探针跑在 **`dir` 所在的最近 git 仓根**：普通子目录
+ * 的规则由 check-ignore 沿查询路径逐级读各级 `.gitignore` 天然生效；嵌套仓（子
+ * 仓库）内部则必须 `git -C 子仓` 跑——外层 git 把子仓当单个 gitlink，子仓自己的
+ * `.gitignore`/`info/exclude` 语义只有子仓的 check-ignore 认（向上找 `.git`，
+ * 不越过项目根）。查不到仓根 = 不着色。命中层带 mtime 缓存：目录 mtime 没变就
+ * 复用上一次结论（node_modules 这类重量级目录反复展开不重查）。
+ */
+export async function attachIgnoreMarks(
+  root: string,
+  dir: string,
+  entries: DirLayerEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const clean = dir.replace(/^\/+|\/+$/g, '');
+  // 从当前目录向上找最近 `.git`（目录 = 普通仓，文件 = worktree/子模块同判），
+  // 不越过项目根——根外不是 weave 的浏览范围
+  let repoRoot: string | null = null;
+  let relBase = clean;
+  for (let at = clean; ; ) {
+    try {
+      const dotGit = path.join(root, at, '.git');
+      if ((await lstat(dotGit)).isDirectory()) {
+        repoRoot = path.join(root, at);
+        break;
+      }
+      if (/^gitdir:\s*(.+)$/m.test(await readFile(dotGit, 'utf8'))) {
+        repoRoot = path.join(root, at);
+        break;
+      }
+    } catch {
+      // 这层没有 .git：继续向上
+    }
+    if (at === '') break;
+    const slash = at.lastIndexOf('/');
+    at = slash >= 0 ? at.slice(0, slash) : '';
+  }
+  if (!repoRoot) return;
+  // 查询路径相对仓根：嵌套仓内部时 = dir 去掉仓根前缀
+  const repoPrefix = path.relative(root, repoRoot).replaceAll('\\', '/');
+  const relOf = (p: string): string =>
+    repoPrefix && p.startsWith(`${repoPrefix}/`) ? p.slice(repoPrefix.length + 1) : p;
+  const relBaseInRepo = relOf(relBase);
+  const cacheKey = `${repoRoot}\u0000${relBaseInRepo}`;
+  const st = await stat(path.join(root, relBase || '.')).catch(() => null);
+  const mtime = st?.mtimeMs ?? -1;
+  const cached = layerStampCache.get(cacheKey);
+  let marks: Map<string, IgnoreSource>;
+  if (cached !== undefined && cached === mtime) {
+    marks = layerMarksCache.get(cacheKey) ?? new Map();
+  } else {
+    marks = await ignoreMarksOf(repoRoot, entries.map((e) => relOf(e.path)));
+    layerMarksCache.set(cacheKey, marks);
+    if (layerStampCache.size > 4096) layerStampCache.clear();
+    layerStampCache.set(cacheKey, mtime);
+    if (layerMarksCache.size > 4096) layerMarksCache.clear();
+    layerMarksCache.set(cacheKey, marks);
+  }
+  if (marks.size === 0) return;
+  for (const e of entries) {
+    const mark = marks.get(relOf(e.path));
+    if (mark) e.ignored = mark;
+  }
 }
 
 /** 三档排序：名字前缀 > 名字包含 > 名字子序列；同档短的靠前。

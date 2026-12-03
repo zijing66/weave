@@ -1,9 +1,16 @@
-import { lstat, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
-import { listDirOf, matchPaths, projectFileIndex, refreshDir } from '../project-files.js';
+import {
+  attachIgnoreMarks,
+  listDirLayer,
+  matchPaths,
+  projectFileIndex,
+  refreshDir,
+} from '../project-files.js';
+
 import { resolveWithinProject } from '../../install/reader.js';
 import { projectInScope } from '../caller-scope.js';
 
@@ -132,62 +139,69 @@ export async function handleProjectFileRoutes(
     }
     if (!scopeGuard(res, project)) return true;
 
-    // 打开浏览器那一拍带 `fresh=1`：旧账先出（毫秒级）、后台重建，跟进请求拿新账
-    const index = await projectFileIndex(project.id, project.path, {
-      fresh: url.searchParams.get('fresh') === '1',
-    });
+    // 打开浏览器那一拍带 `fresh=1`：旧账先出（毫秒级）、指纹变了才后台重建，跟进请求拿新账
+    const fresh = url.searchParams.get('fresh') === '1';
     const q = url.searchParams.get('q') ?? '';
     const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
     const limit = clampLimit(url.searchParams.get('limit'));
 
-    // 搜索模式：`dir` 子树内按名字模糊匹配，不带 size/mtime（100 条 stat 每键一次太贵）
-    if (q.trim()) {
-      const { hits, total, capped } = await matchPaths(index, q, limit, dir);
+    // 浏览模式（无 q）：**纯文件系统单层枚举**——一次 readdir 列当前目录直接
+    // 子项，不递归、不依赖 git、不做 ignore 过滤（着色见 `ignored` 字段）。
+    // 这一层不碰全树索引：冷项目首屏不再背整棵构建（业界同款分面——浏览惰性
+    // 逐层，全量索引只服务搜索）。顺手让索引在后台预热（有旧账走增量、真冷
+    // 才全扫），搜索框用的时候就有账了。
+    if (!q.trim()) {
+      const entries = await listDirLayer(project.path, dir);
+      // 着色是叠加信息：check-ignore 拿不到（非 git 目录 / 没装 git）就不着色
+      await attachIgnoreMarks(project.path, dir, entries);
+      void (fresh
+        ? projectFileIndex(project.id, project.path, { fresh: true })
+        : Promise.resolve()
+      ).catch(() => {});
+      const abs = (rel: string): string => path.join(project.path, rel);
+      const enriched = await Promise.all(
+        entries.slice(0, limit).map(async (e) => {
+          const ss = e.kind === 'file' ? await stat(abs(e.path)).catch(() => null) : null;
+          return {
+            path: e.path,
+            name: e.path.slice(e.path.lastIndexOf('/') + 1),
+            kind: e.kind,
+            ...(e.ignored ? { ignored: e.ignored } : {}),
+            ...(e.head ? { head: e.head } : {}),
+            ...(e.symlink ? { symlink: true } : {}),
+            ...(ss ? { size: ss.size, mtime: ss.mtime.toISOString() } : {}),
+          };
+        }),
+      );
       sendJson(res, 200, {
         root: project.path,
         dir,
-        total,
-        capped,
-        truncated: index.truncated,
-        entries: hits.map((h) => ({
-          path: h.path,
-          name: h.path.slice(h.path.lastIndexOf('/') + 1),
-          kind: h.kind,
-          ranges: h.ranges,
-          ...(index.submodules[h.path] ? { head: index.submodules[h.path] } : {}),
-        })),
+        total: entries.length,
+        capped: false,
+        // 搜索面才用得上的索引状态：冷项目没建时如实说（前端搜索提示可据此置灰）
+        truncated: false,
+        entries: enriched,
       });
       return true;
     }
 
-    // 目录浏览模式：直接子项，文件补 size/mtime（≤200 条，一次并行 stat）；
-    // 符号链接补 `symlink`（lstat 判条目本体，stat 会穿到目标身上）
-    const children = listDirOf(index, dir);
-    const entries = await Promise.all(
-      children.slice(0, limit).map(async (c) => {
-        const base = {
-          path: c.path,
-          name: c.path.slice(c.path.lastIndexOf('/') + 1),
-          kind: c.kind,
-          ...(c.head ? { head: c.head } : {}),
-        };
-        const abs = path.join(project.path, c.path);
-        const [ls, ss] = await Promise.all([
-          lstat(abs).catch(() => null),
-          c.kind === 'file' ? stat(abs).catch(() => null) : Promise.resolve(null),
-        ]);
-        const sym = ls?.isSymbolicLink() ? { symlink: true } : null;
-        if (!ss) return sym ? { ...base, ...sym } : base;
-        return { ...base, ...sym, size: ss.size, mtime: ss.mtime.toISOString() };
-      }),
-    );
+    // 搜索模式：全树索引（有旧账先端、指纹变了后台重建——`projectFileIndex`
+    // 自己管），`dir` 子树内按名字模糊匹配，不带 size/mtime（100 条 stat 每键一次太贵）
+    const index = await projectFileIndex(project.id, project.path, { fresh });
+    const { hits, total, capped } = await matchPaths(index, q, limit, dir);
     sendJson(res, 200, {
       root: project.path,
       dir,
-      total: children.length,
-      capped: false,
+      total,
+      capped,
       truncated: index.truncated,
-      entries,
+      entries: hits.map((h) => ({
+        path: h.path,
+        name: h.path.slice(h.path.lastIndexOf('/') + 1),
+        kind: h.kind,
+        ranges: h.ranges,
+        ...(index.submodules[h.path] ? { head: index.submodules[h.path] } : {}),
+      })),
     });
     return true;
   }

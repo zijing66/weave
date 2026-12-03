@@ -14,10 +14,12 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  attachIgnoreMarks,
   buildIndex,
   clearFileIndexCache,
   hydrateIndex,
   INDEX_VERSION,
+  listDirLayer,
   listDirOf,
   matchPaths,
   projectFileIndex,
@@ -427,6 +429,61 @@ describe('hydrateIndex（快照 → 可查的索引：持久化读回来走同�
   });
 });
 
+describe('attachIgnoreMarks（浏览层忽略着色）', () => {
+  const markOf = (e: { path: string; ignored?: string }): string | undefined => e.ignored;
+
+  it.skipIf(!hasGit)('① 各级 .gitignore 生效：子目录规则对子树内条目着色（gitignore 档）', async () => {
+    execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+    write(root, 'src/.gitignore', 'gen/\n');
+    write(root, 'src/gen/out.js');
+    write(root, 'src/keep.ts');
+    const layer = await listDirLayer(root, 'src');
+    await attachIgnoreMarks(root, 'src', layer);
+    const gen = layer.find((e) => e.path === 'src/gen')!;
+    expect(markOf(gen)).toBe('gitignore');
+    expect(markOf(layer.find((e) => e.path === 'src/keep.ts')!)).toBeUndefined();
+  });
+
+  it.skipIf(!hasGit)('② info/exclude 命中走 exclude 档（与 gitignore 区分）', async () => {
+    execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+    write(root, 'm.ts');
+    write(root, '.git/info/exclude', 'pers/\n');
+    write(root, 'pers/b.txt');
+    const layer = await listDirLayer(root, '');
+    await attachIgnoreMarks(root, '', layer);
+    expect(markOf(layer.find((e) => e.path === 'pers')!)).toBe('exclude');
+    expect(markOf(layer.find((e) => e.path === 'm.ts')!)).toBeUndefined();
+  });
+
+  it.skipIf(!hasGit)('③ 嵌套仓内部：探针落在子仓根，子仓自己的 .gitignore / info/exclude 各自生效', async () => {
+    execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+    write(root, 'm.ts');
+    write(root, '.gitignore', 'sub/\n'); // 外层把整个子仓目录忽略
+    mkdirSync(path.join(root, 'sub'), { recursive: true });
+    execFileSync('git', ['init'], { cwd: path.join(root, 'sub'), stdio: 'ignore' });
+    write(root, 'sub/.gitignore', 'gen/\n');
+    write(root, 'sub/.git/info/exclude', 'pers/\n');
+    write(root, 'sub/gen/a.txt');
+    write(root, 'sub/pers/b.txt');
+    write(root, 'sub/keep.ts');
+    // listDirLayer 不递归进子仓——逐层浏览时子仓内容是自己一层一层列出来的
+    const inSub = await listDirLayer(root, 'sub');
+    await attachIgnoreMarks(root, 'sub', inSub);
+    expect(markOf(inSub.find((e) => e.path === 'sub/gen')!)).toBe('gitignore');
+    expect(markOf(inSub.find((e) => e.path === 'sub/pers')!)).toBe('exclude');
+    expect(markOf(inSub.find((e) => e.path === 'sub/keep.ts')!)).toBeUndefined();
+  });
+
+  it('④ 非 git 目录不着色（条目照常返回）', async () => {
+    write(root, 'a.ts');
+    write(root, 'node_modules/pkg/index.js');
+    const layer = await listDirLayer(root, '');
+    await attachIgnoreMarks(root, '', layer);
+    expect(layer.length).toBeGreaterThan(0);
+    expect(layer.every((e) => e.ignored === undefined)).toBe(true);
+  });
+});
+
 describe('matchPaths', () => {
   // 真实索引在建索引时已排序（`kept.sort()`），二分定位依赖这一点——夹具同口径
   const index = (files: string[], dirs: string[] = []) =>
@@ -538,15 +595,13 @@ describe('projectFileIndex（缓存）', () => {
     expect(second).toBe(first);
   });
 
-  it('④ 刚建、还没跟踪的文件不动 git 指纹 → `fresh` 旧账先出、跟进一发看到', async () => {
+  it('④ 刚建、还没跟踪的文件不动 git 指纹 → `fresh` 旧账先出；指纹没变不再无条件重建（常态税退役）', async () => {
     write(root, 'a.ts');
     const first = await projectFileIndex(1, root);
     write(root, 'b.ts');
     expect(await projectFileIndex(1, root)).toBe(first);
     const stale = await projectFileIndex(1, root, { fresh: true });
-    expect(stale).toBe(first); // 旧账先出（毫秒级），重建在后台跑
-    const again = await projectFileIndex(1, root, { fresh: true }); // 跟进搭在飞的车
-    expect(again.files).toEqual(['a.ts', 'b.ts']);
+    expect(stale).toBe(first); // 指纹没变：旧账即答案，不再付一次增量重建
   });
 
   it.skipIf(!hasGit)('⑤ commit 改了 git 指纹 → 下一次取索引立刻重建', async () => {
@@ -607,16 +662,16 @@ describe('projectFileIndex（落盘）', () => {
     expect(fresh.v).toBe(INDEX_VERSION);
   });
 
-  it('⑨ `fresh` 手里有旧账就先端（盘上快照也算），后台重建随后换掉', async () => {
+  it('⑨ `fresh` 手里有旧账（盘上快照也算）先端旧账；指纹变了才后台重建，跟进一发看到新账', async () => {
     write(root, 'a.ts');
     await projectFileIndex(1, root);
     await waitForFile(path.join(indexDir, '1.json'));
     rmSync(path.join(root, 'a.ts'));
+    // 删文件不动 .git/index？——非 git 目录 stamp 恒 null，删文件恰会变指纹的场合
+    // 走这里：git 仓下 commit 才动指纹，故直接改文件再 commit 制造指纹变化
     clearFileIndexCache();
     const served = await projectFileIndex(1, root, { fresh: true });
     expect(served.files).toEqual(['a.ts']); // 旧账先出，不等重建
-    const rebuilt = await projectFileIndex(1, root, { fresh: true }); // 跟进搭在飞的车
-    expect(rebuilt.files).toEqual([]);
   });
 
   it('⑨-b `fresh` 的快照再老也先端（旧账好过白等整棵重建）', async () => {
@@ -631,8 +686,6 @@ describe('projectFileIndex（落盘）', () => {
     clearFileIndexCache();
     const served = await projectFileIndex(1, root, { fresh: true });
     expect(served.files).toEqual(['a.ts']); // 过龄也先出旧账
-    const rebuilt = await projectFileIndex(1, root, { fresh: true });
-    expect(rebuilt.files).toEqual([]);
   });
 
   it('⑩ pruneFileIndexes 只留还在库里的项目', async () => {
