@@ -12,8 +12,10 @@
  *     （纯收尾回执）。TCP 档滑窗靠它推进。
  * USCP = 无校验模式（END.checksum 恒 "0"），前缀 ::USCP::。
  *
- * CRC32 = 标准 IEEE 802.3 查表法，输出 8 位小写十六进制（"d41d8cd9" 形）。
+ * CRC32 = 标准 IEEE 802.3（node:zlib 现成），输出 8 位小写十六进制（"d41d8cd9" 形）。
  */
+
+import { crc32 as zlibCrc32 } from 'node:zlib';
 
 export const MAGIC_SCP = '::SCP::';
 export const MAGIC_USCP = '::USCP::';
@@ -28,25 +30,9 @@ export type ScpMessage =
   | { type: 'RETRANSMIT'; mode: ScpMode; transferId: string; fileIndex: number; fromSeq: number }
   | { type: 'ACK'; mode: ScpMode; transferId: string; fileIndex: number; ok: boolean; nextSeq?: number };
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c;
-  }
-  return table;
-})();
-
 /** 标准 CRC-32（IEEE 802.3），8 位小写十六进制。 */
 export function crc32(data: Uint8Array): string {
-  let crc = 0xffffffff;
-  for (let i = 0; i < data.length; i++) {
-    crc = CRC_TABLE[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8);
-  }
-  return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+  return (zlibCrc32(data) >>> 0).toString(16).padStart(8, '0');
 }
 
 function prefix(mode: ScpMode): string {

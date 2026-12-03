@@ -282,6 +282,9 @@ export function sweepDisplacedWebInstances(
 ): void {
   if (!deps.agentInstances || !deps.runtimeSupervisor) return;
   for (const [sessionId, pids] of combinedInstancesOf()) {
+    // displacedWebInstances 首条判据就要求 livePids.length >= 2：单实例会话
+    // 无动作，先守卫再查库，省掉每会话两次查询。
+    if (pids.length < 2) continue;
     const rows = deps.agentInstances.liveBySession(sessionId);
     const own = deps.messageDeliverer?.claudePidsOfSession(sessionId, rows.map((r) => r.id)) ?? [];
     for (const id of displacedWebInstances(pids, rows, own)) {

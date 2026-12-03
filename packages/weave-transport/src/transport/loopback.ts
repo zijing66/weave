@@ -29,13 +29,20 @@ export class LoopbackTransport implements FrameTransport {
   ) {}
 
   async open(): Promise<void> {
-    this.timer = setInterval(() => this.pump(), 1);
+    // 零延迟帧同步直达（send 里 delay===0 即 deliver），timer 只为延迟帧存在：
+    // 队列空不空转（1ms 一拍 = 1000Hz 纯唤醒），push 第一枚延迟帧才起。
+    if (!this.timer && this.queue.length > 0) this.timer = setInterval(() => this.pump(), 1);
   }
 
   async close(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.queue = [];
+  }
+
+  /** 测试钩子：直注延迟帧后没有 send 路径可起 timer，补一拍起泵。 */
+  armTimer(): void {
+    if (!this.timer && this.queue.length > 0) this.timer = setInterval(() => this.pump(), 1);
   }
 
   send(frame: MediaFrame): void {
@@ -49,12 +56,17 @@ export class LoopbackTransport implements FrameTransport {
       return;
     }
     this.queue.push({ frame, at: Date.now() + delay });
+    if (!this.timer) this.timer = setInterval(() => this.pump(), 1);
   }
 
   private pump(): void {
     const now = Date.now();
     const due = this.queue.filter((q) => q.at <= now);
     this.queue = this.queue.filter((q) => q.at > now);
+    if (this.queue.length === 0 && this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
     for (const q of due) this.deliver(q.frame);
   }
 

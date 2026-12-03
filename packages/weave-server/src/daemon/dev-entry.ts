@@ -62,7 +62,7 @@ import {
 import { createDecisionConditionJudge, createDecisionModelTier } from '../hooks/decision-judge.js';
 import { createMemoryExit } from '../hooks/memory-exit.js';
 import { readDecisionKey } from './decision-config.js';
-import { createEnsureOpen, sweepDisplacedWebInstances } from './session-open.js';
+import { createEnsureOpen } from './session-open.js';
 import { loadAllPlugins, type PluginManager } from '../hooks/plugin-loader.js';
 import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ensureBuiltinMarket, builtinMarketDir } from '../market/builtin.js';
@@ -102,6 +102,7 @@ import { attachTerminalWebSocket } from '../runtime/terminal/ws-endpoint.js';
 import { shareAccessVerifierOf } from './server.js';
 import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
+import { wireDaemonPeriodics } from './periodics.js';
 import { DEFAULT_PORT, DAEMON_HOST, DEFAULT_BIND_HOST, isPortFree } from './port.js';
 import { writeDaemonState } from './state.js';
 import { ensureDataLayout } from '../db/layout.js';
@@ -743,15 +744,6 @@ async function main(): Promise<void> {
   orchestrationEngine.rearm();
   // 阻塞触发源接线：会话挂起等人 → 引擎按 onBlocked 节点触发下游（问题原文作 {upstream}）。
   questionBlockedRef.notify = (input) => orchestrationEngine.onQuestionBlocked(input);
-  const cronTimer = setInterval(() => orchestrationEngine.cronTick(), 30_000);
-  cronTimer.unref();
-  // 反向挤掉：用户手动在外部终端 --resume（宿主注册表登记了 pid）时，同一会话
-  // 的 web PTY 实例让位——手动起的赢，不必等用户从 UI 关。
-  const displaceTimer = setInterval(
-    () => sweepDisplacedWebInstances({ agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer }),
-    15_000,
-  );
-  displaceTimer.unref();
   // goal 驱动循环（G6 批4b，与 start.ts 同装配）：回合账归 ingest 落库，节拍 30s。
   const rpgGoalEngine = new RpgGoalEngine({
     goals: new RpgGoalRepository(db),
@@ -764,8 +756,12 @@ async function main(): Promise<void> {
     livenessOf: combinedLivenessOf,
     profile: new RpgProfileRepository(db),
   });
-  const goalTimer = setInterval(() => rpgGoalEngine.tick(), 30_000);
-  goalTimer.unref();
+  // 周期任务（编排 cron / 反向挤掉 / goal 驱动）——装配归 wireDaemonPeriodics 单点
+  wireDaemonPeriodics({
+    orchestrationEngine,
+    goalEngine: rpgGoalEngine,
+    displace: { agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer },
+  });
   // 会话扩展点引擎（与 start.ts 同装配）：turn-end/idle 两点 × session/webhook 两端点。
   const extensionBindings = new ExtensionBindingRepository(db);
   const extensionExecutions = new ExtensionExecutionRepository(db);
@@ -1056,9 +1052,6 @@ async function main(): Promise<void> {
     stopShutdownSentinel();
     // 在飞子进程（中继 / headless 回合）随 daemon 一起收：不留孤儿占资源
     headlessRunner.killAll();
-    clearInterval(cronTimer);
-    clearInterval(goalTimer);
-    clearInterval(displaceTimer);
     narrationWatcher.stop();
     dashboardPusher.stop();
     metricsSampler.stop();
