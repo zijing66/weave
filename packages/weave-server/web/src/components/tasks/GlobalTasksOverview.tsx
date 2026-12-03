@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { Combobox } from '@/components/ui/combobox';
@@ -11,6 +11,7 @@ import { STATUS_BADGE, STATUS_KEY } from './session-status';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { useSessionStatus } from './session-status-store';
 import { AgentBadge } from '@/components/AgentBadge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { RefreshIconButton } from '@/components/RefreshIconButton';
 import { Globe, Loader2 } from 'lucide-react';
 import { Input } from '../ui/input';
@@ -68,7 +69,13 @@ export function GlobalTasksOverview({
 }) {
   const t = useT();
   const { show } = useToast();
-  const { sessions, statuses, refresh } = useSessionStatus();
+  const { sessions, statuses, refresh, loadArchived } = useSessionStatus();
+  // 总览是跨项目的历史视图（默认「全部」时间档、含「30 天以上」）：已收纳行不在
+  // 默认查询账上（会话列表那边收起时不拉），进页补拉一拍——它们仍按 archivedIds
+  // 归收纳分区，不会漏进会话列表的活动区。
+  useEffect(() => {
+    void loadArchived();
+  }, [loadArchived]);
   const [projectFilter, setProjectFilter] = useState<number | 'all'>('all');
   const [range, setRange] = useState<RangeKey>('all');
   const [fromDate, setFromDate] = useState('');
@@ -254,7 +261,6 @@ export function GlobalTasksOverview({
                           }
                         : undefined
                     }
-                    title={clickable ? sessionLabel(s.title, s.sessionId) : undefined}
                     className={cn(
                       'flex flex-wrap lg:flex-nowrap items-center gap-3 rounded-md border px-2 py-1.5',
                       clickable
@@ -262,17 +268,21 @@ export function GlobalTasksOverview({
                         : 'border-edge/[0.04] opacity-60',
                     )}
                   >
-                    <span
-                      className="w-32 max-lg:w-24 shrink-0 truncate rounded bg-neutral-800/80 px-1.5 py-0.5 text-10 text-neutral-300"
-                      title={projectName}
+                    <Tooltip label={projectName} className="w-32 max-lg:w-24 shrink-0">
+                      <span className="block w-full truncate rounded bg-neutral-800/80 px-1.5 py-0.5 text-10 text-neutral-300">
+                        {projectName}
+                      </span>
+                    </Tooltip>
+                    {/* 标题按文字撑开、16rem 封顶（与任务视图会话行同口径）：
+                        摆不下时是后面那组徽标整体折行，不是标题被挤成几个字 */}
+                    <Tooltip
+                      label={clickable ? sessionLabel(s.title, s.sessionId) : undefined}
+                      className="min-w-[8rem] max-w-[16rem]"
                     >
-                      {projectName}
-                    </span>
-                    {/* 标题给最低宽度（与任务视图会话行同口径）：项目列占掉小半屏后
-                        仍有可读宽度，摆不下时是后面那组徽标整体折行，不是标题被挤成几个字 */}
-                    <span className="min-w-[8rem] flex-1 truncate text-xs font-medium text-neutral-200">
-                      {sessionLabel(s.title, s.sessionId)}
-                    </span>
+                      <span className="block w-full truncate text-xs font-medium text-neutral-200">
+                        {sessionLabel(s.title, s.sessionId)}
+                      </span>
+                    </Tooltip>
                     {/* 徽标组整体折行：逐枚折会把一行拆得七零八落 */}
                     <span className="flex shrink-0 items-center gap-3">
                       {s.harness && (

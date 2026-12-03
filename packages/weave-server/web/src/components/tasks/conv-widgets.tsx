@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, MessageSquareText } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
+import { Tooltip } from '@/components/ui/tooltip';
 import type { ConvEntry } from './conv-model';
 import { isRemotePrompt, stripVisualizeRefs } from './conv-model';
 import { api, API_BASE } from '@/lib/api';
@@ -290,4 +291,39 @@ export function LightboxBackPop({ open, onClose }: { open: boolean; onClose: () 
     return true;
   });
   return null;
+}
+
+/**
+ * 气泡头部的「原始文本」切换：点它在**原气泡里**切到原样正文（不排 markdown、
+ * 不出 chip、不切渲染块——渲染块引用行/图记号都按原文显示）。与富预览同属
+ * 气泡正文形态，三态互斥（md / raw / rich，状态机在 ConvRowGate）。
+ * `mlAuto` = 右侧没有别的按钮兜 ml-auto 时由它把按钮组推到行尾。
+ */
+export function RawTextButton({
+  active,
+  onToggle,
+  mlAuto = false,
+}: {
+  active: boolean;
+  onToggle: () => void;
+  mlAuto?: boolean;
+}) {
+  const t = useT();
+  return (
+    <Tooltip label={t('tasks.convRaw')} className={cn(mlAuto && 'ml-auto')}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle();
+        }}
+        className={cn(
+          'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
+          active ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
+        )}
+      >
+        <MessageSquareText className="h-3 w-3" />
+      </button>
+    </Tooltip>
+  );
 }

@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, MessagesSquare, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { Bot, ClipboardList, MessagesSquare, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { aiStatus, streamChat, type AiChatMessage, type AiStatus } from '@/lib/ai';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 import { registerInvalidator } from '@/lib/sse';
-import { useConvScreenOpen } from '@/lib/conv-screen';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
+import { ClipboardTransferPanel } from '@/components/ClipboardTransferPanel';
 
 /**
  * 右下角 AI 助手浮层：**配置齐（地址 + 模型 + key）才出现按钮**，点开是与 weave
@@ -23,11 +23,11 @@ import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
 export function AiAssistant() {
   const t = useT();
   const { show } = useToast();
-  const convScreen = useConvScreenOpen();
   const [status, setStatus] = useState<AiStatus | null>(null);
-  // fabOpen = 浮球展开组（AI 助手 / 弹幕记录两枚子按钮）；open = AI 面板本体
+  // fabOpen = 浮球展开组（AI 助手 / 弹幕记录 / 剪贴板传输三枚子按钮）；open = AI 面板本体
   const [fabOpen, setFabOpen] = useState(false);
   const [wallOpen, setWallOpen] = useState(false);
+  const [clipOpen, setClipOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -35,6 +35,7 @@ export function AiAssistant() {
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLSpanElement>(null);
 
   const refreshStatus = useCallback(() => {
     aiStatus()
@@ -49,6 +50,19 @@ export function AiAssistant() {
   }, [refreshStatus]);
   // 设置保存后重探（服务端推 invalidate('settings') 帧）
   useEffect(() => registerInvalidator('settings', refreshStatus), [refreshStatus]);
+  // 点外部收起（移动端没有 hover，onMouseLeave 永不触发——菜单点开就常开，
+  // 展开组会压住页面底部的按钮）：pointerdown 在浮球组外即收；收起先行，
+  // 该次 pointerdown 的 click 仍照常落到页面元素上。
+  useEffect(() => {
+    if (!fabOpen) return;
+    const onPointerDown = (e: PointerEvent): void => {
+      const host = hostRef.current;
+      if (host && e.target instanceof Node && host.contains(e.target)) return;
+      setFabOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, [fabOpen]);
   // 新内容自动贴底
   useEffect(() => {
     const list = listRef.current;
@@ -101,26 +115,41 @@ export function AiAssistant() {
   });
 
   if (status?.configured !== true) return null;
-  // `<lg` 的整屏对话把右下角占满：浮球与它那块弹窗都退场（会话历史留在内存，回来照旧）
-  if (convScreen) return null;
 
   return (
     <>
       {/* 定位挂在外层：Tooltip 的 wrapper 是参与文档流的 inline-flex，
-          直接包 fixed 按钮会在 #root 尾部多出一个空行 box（页面多一条滚动条） */}
+          直接包 fixed 按钮会在 #root 尾部多出一个空行 box（页面多一条滚动条）。
+          恒贴视口右下角（fixed right/bottom，无让位计算——根 zoom 自会缩放）。 */}
       <span
-        className="group fixed bottom-4 right-4 z-50 flex flex-col items-center gap-2"
+        ref={hostRef}
+        className="group fixed bottom-2 right-2 z-50 flex flex-col items-center gap-1.5"
         onMouseLeave={() => setFabOpen(false)}
       >
-        {/* 展开组：两枚子按钮**常挂载**，开合走 opacity/scale/translate 过渡
-            （收纳/展开都有动画）；组外失焦自动收（菜单只有展开态可点）。 */}
+        {/* 展开组**真收纳**：收起时容器高度归零（子按钮不再悬在原位挡页面底部的
+            按钮），展开时从浮球后面长出来——外层 overflow-hidden 裁剪 + max-height
+            过渡，子按钮贴浮球一侧（列尾）先露、逐枚滑出；透明度/位移同步过渡。
+            移动端无 hover：开关只靠点浮球与点外部收起（onMouseLeave 只是桌面加成）。 */}
         <div
-          className={`flex flex-col items-center gap-2 transition-all duration-300 ease-out ${
-            fabOpen ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
+          className={`flex flex-col items-center gap-1.5 overflow-hidden transition-[max-height,opacity] duration-300 ease-out ${
+            fabOpen ? 'max-h-32 opacity-100' : 'max-h-0 opacity-0'
           }`}
           aria-hidden={!fabOpen}
         >
-          <Tooltip label={t('share.danmakuWall')} side="top" align="end">
+          <Tooltip label={t('clipTransfer.title')} side="left">
+            <button
+              type="button"
+              tabIndex={fabOpen ? 0 : -1}
+              onClick={() => {
+                setClipOpen(true);
+                setFabOpen(false);
+              }}
+              className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-emerald-300 transition-colors hover:bg-neutral-800"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t('share.danmakuWall')} side="left">
             <button
               type="button"
               tabIndex={fabOpen ? 0 : -1}
@@ -128,12 +157,12 @@ export function AiAssistant() {
                 setWallOpen(true);
                 setFabOpen(false);
               }}
-              className="grid h-9 w-9 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-sky-300 shadow-mac backdrop-blur transition-colors hover:bg-neutral-800"
+              className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-sky-300 transition-colors hover:bg-neutral-800"
             >
-              <MessagesSquare className="h-4 w-4" />
+              <MessagesSquare className="h-3.5 w-3.5" />
             </button>
           </Tooltip>
-          <Tooltip label={t('ai.title')} side="top" align="end">
+          <Tooltip label={t('ai.title')} side="left">
             <button
               type="button"
               tabIndex={fabOpen ? 0 : -1}
@@ -141,31 +170,34 @@ export function AiAssistant() {
                 setOpen(true);
                 setFabOpen(false);
               }}
-              className="grid h-9 w-9 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-violet-300 shadow-mac backdrop-blur transition-colors hover:bg-neutral-800"
+              className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-violet-300 transition-colors hover:bg-neutral-800"
             >
-              <Bot className="h-4 w-4" />
+              <Bot className="h-3.5 w-3.5" />
             </button>
           </Tooltip>
         </div>
         {/* 浮球：未聚焦收缩微旋（scale-90 -rotate-12），聚焦旋正放大（组 hover 驱动，
-            子按钮也被算进聚焦区）；点击展开菜单，再点收纳。 */}
+            子按钮也被算进聚焦区）；点击展开菜单，再点收纳。shrink-0 = 高度过渡时
+            不被压缩（展开组 max-h 归零不牵连浮球自身）。 */}
         <button
           type="button"
           onClick={() => {
             setFabOpen((value) => !value);
             if (open) setOpen(false);
             if (wallOpen) setWallOpen(false);
+            if (clipOpen) setClipOpen(false);
           }}
-          className="grid h-11 w-11 scale-90 place-items-center -rotate-12 rounded-full border border-edge/[0.08] bg-neutral-900/90 text-neutral-300 shadow-mac backdrop-blur transition-all duration-300 ease-out group-hover:scale-100 group-hover:rotate-0 group-hover:text-neutral-100"
+          className="grid h-8 w-8 shrink-0 scale-90 place-items-center -rotate-12 rounded-full border border-edge/[0.08] bg-neutral-900/90 text-neutral-300 shadow-mac-sm transition-all duration-300 ease-out group-hover:scale-100 group-hover:rotate-0 group-hover:text-neutral-100"
         >
-          <Sparkles className={`h-5 w-5 transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`} />
+          <Sparkles className={`h-4 w-4 transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`} />
         </button>
       </span>
       {wallOpen && <DanmakuWallPanel onClose={() => setWallOpen(false)} />}
+      {clipOpen && <ClipboardTransferPanel onClose={() => setClipOpen(false)} />}
       {open &&
         createPortal(
           // 双锚（left/right）：zoom 下单锚定宽会左溢，双锚宽度自动求解永不出屏
-          <div className="fixed bottom-20 left-4 right-4 z-[55] flex justify-end">
+          <div className="fixed bottom-16 left-4 right-4 z-[55] flex justify-end">
             {/* max-h-[70%] 不用 70dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
             <div className="flex h-[520px] max-h-[70%] w-[380px] max-w-full flex-col overflow-hidden rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
             <header className="h-11 shrink-0 flex items-center gap-2 border-b border-edge/[0.06] px-4 frosted">

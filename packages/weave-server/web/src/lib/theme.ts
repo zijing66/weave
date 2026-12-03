@@ -94,5 +94,17 @@ if (typeof globalThis.matchMedia === 'function') {
   else mql.addListener?.(onSystemChange);
 }
 
+// 别的窗口改了主题（分屏框架页随主窗实时变）：storage 事件在**同源其他窗口**
+// 触发（本窗口自己写不触发，不会与 setThemePreference 打架）——重读偏好重解析。
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY || e.storageArea !== localStorage) return;
+    preference = stored();
+    current = resolveTheme(preference);
+    applyTheme(current);
+    for (const listener of listeners) listener();
+  });
+}
+
 /** 单测（node）里没有 document：那里只 import 类型，不落主题。 */
 if (typeof document !== 'undefined') applyTheme(current);

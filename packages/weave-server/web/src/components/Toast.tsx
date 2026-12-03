@@ -62,7 +62,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {/* bottom-20：让开右下角的 AI 助手悬浮按钮（bottom-4），两者同在右下角。
           left/right 双锚让宽度自动 = 视口−两侧偏移（zoom 下 vw/max-w 百分比
           基准都会错乱，双锚几何上不可能出屏）；items-end 保持右对齐。 */}
-      <div className="pointer-events-none fixed bottom-20 left-4 right-4 z-[60] flex flex-col items-end gap-2">
+      <div className="pointer-events-none fixed bottom-16 left-4 right-4 z-[60] flex flex-col items-end gap-2">
         {items.map((item) => (
           <div
             key={item.id}

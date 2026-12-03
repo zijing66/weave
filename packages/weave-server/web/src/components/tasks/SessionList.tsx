@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cssPx } from '@/lib/font-scale';
 import { Input } from '../ui/input';
@@ -129,36 +129,6 @@ export interface TerminalBlock {
 
 /** 渲染项：终端块 或 未分组的散行。 */
 export type SessionListEntry = TerminalBlock | { kind: 'row'; row: SessionRow };
-
-/**
- * 收纳例外（这些会话永不进「已收纳」区，无论多旧）：活着/在跑/压缩中/失败、
- * 选中、有待答、有未读消息信号（在途/失败/草稿）、pid 存活——「还值得看一眼」
- * 的状态压过「旧」。
- */
-export function archiveExempt(
-  row: SessionRow,
-  status: SessionStatus,
-  selected: boolean,
-  signals: { question: boolean; inflight: number; failed: number; draft: boolean },
-): boolean {
-  return (
-    status === 'running' ||
-    status === 'compacting' ||
-    status === 'failed' ||
-    selected ||
-    !!row.pidAlive ||
-    signals.question ||
-    signals.inflight > 0 ||
-    signals.failed > 0 ||
-    signals.draft
-  );
-}
-
-/** lastSeenAt 距今超过 n 天（收纳阈值判定；n=0 关闭收纳）。 */
-export function olderThanDays(row: SessionRow, days: number, now: number): boolean {
-  if (days <= 0) return false;
-  return now - Date.parse(row.lastSeenAt) > days * 86_400_000;
-}
 
 /**
  * 终端分块（窗口管理）：**同一块可见屏幕**上的会话聚成一块，块的位置 = 首成员
@@ -315,7 +285,9 @@ export function SessionList({
   onUnwatch,
   onDelete,
   deleteStateOf,
-  archiveDays = 5,
+  archivedIds,
+  archivedCount,
+  onLoadArchived,
   webMode = false,
 }: {
   sessions: SessionRow[];
@@ -363,9 +335,13 @@ export function SessionList({
   onDelete: (sessionId: string) => void;
   /** 删除按钮的反馈态（loading → ✅ → 还原）。 */
   deleteStateOf?: (sessionId: string) => ActionState;
-  /** 收纳阈值（天）：lastSeenAt 超过它且无豁免信号的旧会话折进底部「已收纳」区；
-   *  0 = 关闭收纳。全局设置 sessions.archiveDays 下发（默认 5）。 */
-  archiveDays?: number;
+  /** 「已收纳」分区成员（服务端判据；`?archive=only` 拉回来的那批）：列表据此把行
+   *  折进底部收纳区——默认查询不含这批行，收起时它们根本不在账上。 */
+  archivedIds: ReadonlySet<string>;
+  /** 已收纳会话数（服务端按项目计数）：折叠头显示它（未展开时行不在账上）。 */
+  archivedCount: number;
+  /** 拉已收纳区（折叠头点开时调；每次展开都重拉）。 */
+  onLoadArchived: () => Promise<void>;
   /** 终端预设 = Web 终端：按钮语义换成「进右栏 Web 终端」——有活实例就恒可点
    *  （再点是回到终端视图，不是再 spawn 一个），没实例置灰并说明。 */
   webMode?: boolean;
@@ -453,9 +429,10 @@ export function SessionList({
     return [...unseen, ...ordered];
   }, [sessions, appliedIds]);
 
-  // ---- 收纳分区：超龄且无豁免的旧会话沉到列表底部「已收纳」区（默认收起，
-  // 展开状态记忆在 sessionStorage）；收起时不渲染行 DOM（懒挂载——数据在内存，
-  // 展开才渲染）。
+  // ---- 收纳分区：服务端判出的「已收纳」行沉到列表底部（默认收起，展开状态记忆
+  // 在 sessionStorage）。**数据也是懒的**：默认查询不含这批行（老会话的标题反查/
+  // 转录探测不该每拍白算），点开展开才经 onLoadArchived 拉——收起时连 DOM 带数据
+  // 都没有。
   const [archivedOpen, setArchivedOpen] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('weave:sessions-archived-open') === '1';
@@ -470,6 +447,18 @@ export function SessionList({
       /* 隐私模式：内存态即可 */
     }
   }, [archivedOpen]);
+  /** 展开拉取的进行态（折叠头转圈）：只在展开时可能为真。 */
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const loadArchived = useCallback((): void => {
+    setArchivedLoading(true);
+    void onLoadArchived().finally(() => setArchivedLoading(false));
+  }, [onLoadArchived]);
+  // 记忆里是展开态（上次展开后没收起）：挂载就拉一拍——否则「已收纳」是空的。
+  useEffect(() => {
+    if (archivedOpen) loadArchived();
+    // 只认挂载那拍（记忆态）；之后的展开由折叠头点击触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const rowEls = useRef(new Map<string, HTMLLIElement>());
   useFlipRows(rowEls);
@@ -484,21 +473,16 @@ export function SessionList({
     return () => window.clearInterval(timer);
   }, [hasDeadline]);
 
+  // 分区按服务端下发的成员表（archivedIds）：账上只有已拉回来的收纳行，
+  // 未展开时这个集合为空、账上也没有那批行。
   const { activeRows, archivedRows } = useMemo(() => {
     const active: SessionRow[] = [];
     const archived: SessionRow[] = [];
     for (const s of rows) {
-      const status = statuses.get(s.sessionId) ?? 'open';
-      const exempt = archiveExempt(s, status, s.sessionId === selectedId, {
-        question: questionOf?.(s.sessionId) != null,
-        inflight: inflightOf(s.sessionId),
-        failed: failedOf(s.sessionId),
-        draft: draftIds.has(s.sessionId),
-      });
-      (exempt || !olderThanDays(s, archiveDays, now) ? active : archived).push(s);
+      (archivedIds.has(s.sessionId) ? archived : active).push(s);
     }
     return { activeRows: active, archivedRows: archived };
-  }, [rows, statuses, selectedId, questionOf, inflightOf, failedOf, draftIds, archiveDays, now]);
+  }, [rows, archivedIds]);
 
   useEffect(() => {
     if (editingId) inputRef.current?.focus();
@@ -616,10 +600,10 @@ export function SessionList({
         ) : (
           <>
             {/* 第 1 行：名称 + 悬停操作（basis-full 徽标组强制换到第 2 行）。
-                名称有最小宽度底线：卡片窄（窄侧栏/窄屏）到摆不下时按钮组整组
-                折到下一行右对齐（ml-auto）——名称独占首行，不被七枚按钮挤瘪；
-                折行跟卡片实际宽度走，与视口断点无关。 */}
-            <span className="min-w-[8rem] flex-1 truncate text-xs font-medium text-neutral-200">
+                名称按文字撑开（不 flex-1 吃整行）、16rem 封顶截断——所有卡片
+                的截断点一致；卡片窄到摆不下时按钮组整组折到下一行右对齐
+                （ml-auto），折行跟卡片实际宽度走，与视口断点无关。 */}
+            <span className="min-w-0 max-w-[16rem] truncate text-xs font-medium text-neutral-200">
               {sessionLabel(s.title, s.sessionId)}
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-1 [&_svg]:pointer-events-none">
@@ -1033,21 +1017,31 @@ export function SessionList({
           })()
         ),
       )}
-      {/* 已收纳区：超龄旧会话沉底（运行中/失败/选中/有待答/有未读信号的永不收纳）。
-          分隔条 = 细线夹折叠头（与回退点分隔同视觉语言），展开/收起；收起时行 DOM
-          不渲染（懒挂载）。行样式淡化、hover 恢复——「还在，但不常看」。 */}
-      {archivedRows.length > 0 && (
+      {/* 已收纳区：服务端判出的旧会话沉底（运行中/待答/进程在等状态永不收纳）——
+          计数走服务端下发的 archivedCount（未展开时这批行根本不在账上、也不查询），
+          点开展开才拉一拍。收起时连行 DOM 一起没有。行样式淡化、hover 恢复。 */}
+      {(archivedCount > 0 || archivedRows.length > 0) && (
         <li>
           <button
             type="button"
             aria-expanded={archivedOpen}
-            onClick={() => setArchivedOpen((v) => !v)}
+            onClick={() => {
+              const next = !archivedOpen;
+              setArchivedOpen(next);
+              if (next) loadArchived();
+            }}
             className="flex w-full items-center gap-2 py-1 text-10 text-neutral-500 transition-colors hover:text-neutral-300"
           >
             <span className="h-px flex-1 border-t border-dashed border-edge/[0.12]" />
-            <Archive className="h-3 w-3 shrink-0" />
+            {archivedLoading ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+            ) : (
+              <Archive className="h-3 w-3 shrink-0" />
+            )}
             <span className="shrink-0">
-              {t('tasks.archivedCount', { n: archivedRows.length })}
+              {t('tasks.archivedCount', {
+                n: archivedOpen && !archivedLoading ? archivedRows.length : archivedCount,
+              })}
             </span>
             <ChevronDown className={cn('h-3 w-3 shrink-0 transition-transform', !archivedOpen && '-rotate-90')} />
             <span className="h-px flex-1 border-t border-dashed border-edge/[0.12]" />
@@ -1126,6 +1120,7 @@ function ShareBadgeMenu({
   const t = useT();
   const { show } = useToast();
   const ref = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   // 锚 = 触发它的按钮（菜单挂进按钮相邻位置，向前找兄弟拿不到就退回父行）
@@ -1144,11 +1139,16 @@ function ShareBadgeMenu({
     setPos({ left: cssPx(left), top: cssPx(top) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // 点外面收起（弹确认框期间不收——ConfirmDialog 在 portal，会误判在外面）
+  // 点外面收起（弹确认框期间不收——ConfirmDialog 在 portal，会误判在外面）。
+  // contains 必须连 **portal 菜单本体**一起判：它挂在 document.body，不在 ref
+  // 的子树里——只查 ref 的话点菜单第一下就被当「点外面」收起，按钮永远点不到。
   useEffect(() => {
     if (confirming) return;
     const onDown = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onCleared();
+      const target = e.target as Node;
+      const inMenu = menuRef.current?.contains(target) ?? false;
+      const inAnchor = ref.current?.parentElement?.contains(target) ?? false;
+      if (!inMenu && !inAnchor) onCleared();
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
@@ -1166,9 +1166,10 @@ function ShareBadgeMenu({
   };
   return (
     <>
-      <div ref={ref}>
-        {createPortal(
+      <div ref={ref} />
+      {createPortal(
           <div
+            ref={menuRef}
             style={{ position: 'fixed', left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: 160 }}
             className="z-30 overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900 shadow-mac"
           >
@@ -1192,7 +1193,6 @@ function ShareBadgeMenu({
           </div>,
           document.body,
         )}
-      </div>
       {confirming && (
         <ConfirmDialog
           open

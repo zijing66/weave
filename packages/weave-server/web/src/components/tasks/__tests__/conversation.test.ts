@@ -909,20 +909,29 @@ describe('serializeDraft（composer DOM → 要发出去的原文）', () => {
     expect(pickerIntent(before(glued as unknown as Node, glued, 2), '@')).toBe('ignore');
   });
 
-  it('⑦ 胶囊不是空白：紧跟胶囊的 `@` 不弹，胶囊后面留了空格才弹', () => {
+  it('⑦ 胶囊按词边界算：胶囊后紧跟的 `@` 照样弹（胶囊折成空格），粘在普通字后不弹', () => {
     const chip = el('SPAN', [text('@src/a.ts')], { 'data-ref': '@src/a.ts' });
-    const tail = text('@');
-    const tight = textBeforeCaret(draft([chip, tail]), {
-      startContainer: tail,
+    const tight = text('@');
+    const tightBefore = textBeforeCaret(draft([chip, tight]), {
+      startContainer: tight,
       startOffset: 1,
     } as unknown as Range);
-    expect(pickerIntent(tight, '@')).toBe('ignore');
+    // 胶囊折算成一个空格——不折的话内部文本（`@src/a.ts`）会把紧随的 `@`
+    // 误判成粘着字，选择器不弹、孤立 `@` 留在正文（引用路径尾巴接 @ 的真因）
+    expect(tightBefore).toBe(' @');
+    expect(pickerIntent(tightBefore, '@')).toBe('open');
     const spaced = text('@');
     const before = textBeforeCaret(draft([chip, text(' '), spaced]), {
       startContainer: spaced,
       startOffset: 1,
     } as unknown as Range);
     expect(pickerIntent(before, '@')).toBe('open');
+    // 普通字（非胶囊）照旧当字：粘着的不弹
+    const glued = text('看@');
+    expect(pickerIntent(textBeforeCaret(draft([text('看'), glued]), {
+      startContainer: glued,
+      startOffset: 2,
+    } as unknown as Range), '@')).toBe('ignore');
   });
 
   it('⑧ `#` 会话引用同判据：前面必须空白，`\\#` 是转义', () => {

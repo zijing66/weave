@@ -47,7 +47,7 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
 
   return createPortal(
     // 双锚同 AiAssistant 面板：zoom 下单锚定宽会左溢
-    <div className="fixed bottom-20 left-4 right-4 z-[55] flex justify-end">
+    <div className="fixed bottom-16 left-4 right-4 z-[55] flex justify-end">
       <div className="flex h-[480px] max-h-[70%] w-[380px] max-w-full flex-col overflow-hidden rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge/[0.06] px-4 frosted">
           <MessagesSquare className="h-4 w-4 text-sky-400" />

@@ -40,8 +40,9 @@
     <title>Weave Dashboard</title>
     <!-- favicon：public/ 下的 SVG，不经 JS、首屏即生效（换图就抬 ?v，缓存口令） -->
     <link rel="icon" type="image/svg+xml" href="/weave-logo.svg?v=4" />
-    <!-- 全局等宽字体首屏即用（终端/代码块/statusline）：Latin 主档 preload，Nerd 图标子集保留兜底 -->
+    <!-- 全局等宽字体首屏即用（终端/代码块/statusline）：两字重都 preload（Bold 晚一拍会闪换），Nerd 图标子集保留兜底 -->
     <link rel="preload" href="/fonts/WeaveMono-Regular.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/WeaveMono-Bold.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body class="bg-neutral-950 text-neutral-100">
     <div id="root"></div>

@@ -82,8 +82,9 @@ const SEARCH_DEBOUNCE_MS = 120;
 /** 三栏拖宽记忆的会话键（与全局文件浏览器分开，两处互不干扰）。 */
 const SPLIT_KEY = 'weave:file-picker-split';
 
-/** 换一条选中之后的防抖窗：箭头连滑过十行不该打十次预览 / 十次子目录。 */
-const SELECT_DEBOUNCE_MS = 150;
+/** 未命中缓存的预览请求驻留窗：选中即时跟手（高亮与缓存内容同拍换），重活
+ *  （发请求）驻留到点这条仍是选中才做——划过跳过、停下即加载。键盘/鼠标同窗。 */
+const HOVER_LOAD_MS = 80;
 
 /** 本地缓存条数（目录列表 / 预览正文各一份，纯省往返）：来回看同一批文件不重取。 */
 const DIR_CACHE_MAX = 30;
@@ -231,6 +232,16 @@ export function iconFor(entry: ProjectFileEntry) {
   if (CODE_EXT.test(entry.name)) return <FileCode className="h-3.5 w-3.5 shrink-0 text-amber-300/80" />;
   if (TEXT_EXT.test(entry.name)) return <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-400" />;
   return <FileIcon className="h-3.5 w-3.5 shrink-0 text-neutral-500" />;
+}
+
+/** 忽略着色（用户裁决 2026-12-01 定稿）：`.gitignore` = 暖黄整行底 + 琥珀字色，
+ *  `info/exclude`/全局 excludes = 浅黄整行底、字色字形都不动（同色相按来源分
+ *  浓淡 + 有无字色差）。色值走语义令牌（amber 随 themeTokens 深浅翻转），深浅
+ *  主题自适应；都不改字形，选中态的蓝底照旧压在上面（底色只是未选中时的行底）。 */
+export function ignoredRowClass(entry: ProjectFileEntry): string {
+  if (entry.ignored === 'gitignore') return 'bg-amber-500/15 text-amber-400';
+  if (entry.ignored === 'exclude') return 'bg-amber-500/[0.07]';
+  return '';
 }
 
 export function sizeText(bytes: number | undefined): string | null {
@@ -466,6 +477,9 @@ export function FilePicker({
   const [capped, setCapped] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [selected, setSelected] = useState(0);
+  /** 驻留到点比对用（effect 闭包里看不到新拍 state）：当前选中是否已换人。 */
+  const selectedRef = useRef<ProjectFileEntry | null>(null);
+  selectedRef.current = entries[selected] ?? null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ path: string; text: string | null; truncated: boolean } | null>(null);
@@ -564,8 +578,9 @@ export function FilePicker({
   /** Finder 父级列（桌面分栏 + 窄屏左栏，进入子目录后才有内容）。 */
   const finderCols = useFinderColumns(projectId, dir, true, visited);
 
-  // 输入防抖：只有搜索框会连打，方向键与点击一律不打请求。搜索范围 = 当前目录
-  // 的子树（dir 照传，服务端按它收窄）——换目录时搜索结果跟着换范围。
+  // 输入防抖只服务搜索框（连打合并）；目录切换的延迟由驻留承担（行 hover/↑↓
+  // 落定后才到这里），这里 delay=0——再叠一道防抖就是两层延迟。搜索范围 =
+  // 当前目录的子树（dir 照传，服务端按它收窄）——换目录时搜索结果跟着换范围。
   useEffect(() => {
     const timer = setTimeout(() => {
       // 同参跳过（同 FileBrowserModal）：父组件重渲换引用导致 effect 同参重跑，
@@ -577,23 +592,15 @@ export function FilePicker({
       ctrlRef.current = ctrl;
       const fresh = firstLoad.current;
       firstLoad.current = false;
-      // fresh 拍端的是旧账（服务端后台重建中）：等它回来再静默补一发（此刻重建
-      // 必然已在飞，搭车拿新账）；用户已输入/换目录（seq 前进了）就让位
+      // fresh 拍后补一发带 fresh 的浏览请求（预热索引：浏览走 readdir 不建账，
+      // 第一次打搜索框才要等重建）；重建已在飞时这发直接搭车，不在飞时后台增量。
       void load(query.trim(), dir, ctrl.signal, fresh).then(() => {
         if (!fresh || ctrl.signal.aborted) return;
-        const mine = seq.current;
         return api
-          .listProjectFiles(projectId, { q: query.trim(), dir, signal: ctrl.signal, fresh: true })
-          .then((listing) => {
-            if (mine !== seq.current || ctrl.signal.aborted) return;
-            setEntries(listing.entries);
-            setTotal(listing.total);
-            setCapped(listing.capped ?? false);
-            setTruncated(listing.truncated);
-          })
+          .listProjectFiles(projectId, { dir, signal: ctrl.signal, fresh: true })
           .catch(() => {});
       });
-    }, SEARCH_DEBOUNCE_MS);
+    }, query.trim() !== '' ? SEARCH_DEBOUNCE_MS : 0);
     return () => clearTimeout(timer);
   }, [query, dir, load, projectId]);
 
@@ -607,23 +614,35 @@ export function FilePicker({
   /** 第三栏要读的东西：目录 → 子项列表，文本文件 → 正文，图片 → 什么也不读（<img> 自己取）。
    *  防抖 + 缓存：hover 换行与箭头连滑是高频动作，逐行打请求既慢又白烧。 */
   const current = entries[selected];
+  /** 第三栏内容按「已落定条目」渲染（FileBrowserModal 同款）：缓存命中/直取型立即
+   *  落定，未命中驻留到点仍是选中才落定并发请求——驻留期间第三栏保留上一条内容。 */
+  const [settled, setSettled] = useState<ProjectFileEntry | null>(null);
   useEffect(() => {
     const cur = current;
-    // 一律先清：上一份的东西不能挂在新选中的头上（同一拍里再填，不会闪）
-    setPreview(null);
-    setSub(null);
-    if (!cur) return;
+    if (!cur) {
+      setSettled(null);
+      setPreview(null);
+      setSub(null);
+      return;
+    }
     const mine = ++previewSeq.current;
     const image = cur.kind === 'file' && IMAGE_EXT.test(cur.name);
     const cachedDir = cur.kind === 'dir' ? dirCache.current.get(cur.path) : undefined;
     const cachedText = cur.kind === 'file' && !image ? textCache.current.get(cur.path) : undefined;
-    if (cachedDir) setSub({ dir: cur.path, ...cachedDir });
-    if (cachedText) setPreview({ path: cur.path, ...cachedText });
-    // 图片走 <img> 自己取字节；目录与文本命中缓存就不用再问
-    if (image || cachedDir || cachedText) return;
+    if (image || cachedDir || cachedText) {
+      // 内容同拍可得：立即落定（高亮与第三栏内容同步换）
+      if (cachedText) setPreview({ path: cur.path, ...cachedText });
+      if (cachedDir) setSub({ dir: cur.path, ...cachedDir });
+      setSettled(cur);
+      return;
+    }
 
+    // 未命中：驻留到点这条仍是选中才落定（清旧内容 + 发请求）
     let alive = true;
     const timer = setTimeout(() => {
+      // 驻留到点：这拍选中已换人（换行/换目录）就不动第三栏了
+      if (mine !== previewSeq.current || cur !== selectedRef.current) return;
+      setSettled(cur);
       if (cur.kind === 'dir') {
         void api
           .listProjectFiles(projectId, { dir: cur.path, limit: 100 })
@@ -655,7 +674,7 @@ export function FilePicker({
             ...cacheSet(textCache.current, cur.path, { text: null, truncated: false }, TEXT_CACHE_MAX),
           });
         });
-    }, SELECT_DEBOUNCE_MS);
+    }, HOVER_LOAD_MS);
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -1079,7 +1098,9 @@ export function FilePicker({
               onDoubleClick={() => isDesktop && enter(entry)}
               className={cn(
                 'flex w-full items-center gap-2 px-2.5 py-1 text-left text-xs transition-colors',
-                i === selected ? 'bg-blue-500/15 text-neutral-100' : 'text-neutral-300 hover:bg-edge/[0.04]',
+                i === selected
+                  ? 'bg-blue-500/15 text-neutral-100'
+                  : cn('hover:bg-edge/[0.04]', ignoredRowClass(entry)),
               )}
             >
               {/* 勾选框常显（触屏没有 hover，藏起来的钮等于没有）：点它只改「已选」，不改变光标 */}
@@ -1174,11 +1195,14 @@ export function FilePicker({
         )}
         <span
           className="min-w-0 flex-1 truncate font-mono text-11 text-neutral-300"
-          title={searching ? current?.path : undefined}
+          title={searching ? settled?.path : undefined}
         >
-          {(searching ? current?.path : current?.name) ?? ''}
+          {(searching ? settled?.path : settled?.name) ?? ''}
         </span>
-        {current?.kind === 'file' && !IMAGE_EXT.test(current.name) && preview?.text != null && (
+        {settled?.kind === 'file' &&
+          !IMAGE_EXT.test(settled.name) &&
+          preview?.path === settled.path &&
+          preview.text != null && (
           <>
             <Tooltip label={t('tasks.fileFind')}>
               <button
@@ -1301,11 +1325,11 @@ export function FilePicker({
           </Tooltip>
         </div>
       )}
-      {current?.kind === 'dir' ? (
+      {settled?.kind === 'dir' ? (
         // 第三栏选中目录时列它的直接子项：**只读**，进入仍归第二栏（双击 / →），
         // 两栏都能下钻会打架。列不下就明说还有多少（不假装列全了）。
         <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
-          {sub?.dir === current.path ? (
+          {sub?.dir === settled.path ? (
             sub.entries.length === 0 ? (
               <li className="px-2.5 py-3 text-11 text-neutral-600">{t('tasks.fileEmpty')}</li>
             ) : (
@@ -1334,20 +1358,20 @@ export function FilePicker({
             </li>
           )}
         </ul>
-      ) : current && IMAGE_EXT.test(current.name) ? (
+      ) : settled && IMAGE_EXT.test(settled.name) ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-3">
           <img
-            src={api.projectFileUrl(projectId, current.path)}
-            alt={current.name}
+            src={api.projectFileUrl(projectId, settled.path)}
+            alt={settled.name}
             className="max-h-full max-w-full object-contain"
           />
         </div>
-      ) : current?.kind === 'file' ? (
-        preview?.path === current.path && preview.text != null ? (
+      ) : settled?.kind === 'file' ? (
+        preview?.path === settled.path && preview.text != null ? (
           <CodePreview text={preview.text} lines={lines} viewRef={viewRef} onGutterClick={onGutterClick} />
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center p-3 text-11 text-neutral-500">
-            {preview?.path === current.path ? t('tasks.fileNoPreview') : t('tasks.fileLoading')}
+            {preview?.path === settled.path ? t('tasks.fileNoPreview') : t('tasks.fileLoading')}
           </div>
         )
       ) : (

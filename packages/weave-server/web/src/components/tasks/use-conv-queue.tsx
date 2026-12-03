@@ -325,7 +325,7 @@ const queueActions = (m: SessionMessageRow) => (
       </button>
       </Tooltip>
     )}
-    {(m.status === 'failed' || m.stalled === true) && (
+    {(m.status === 'failed' || m.stalled === true || m.stale === true) && (
       <Tooltip label={t('tasks.msgResend')}>
       <button
         type="button"

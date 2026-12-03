@@ -7,10 +7,13 @@ import {
   api,
   type CommandInputModeRow,
   type HarnessCommandRow,
+  type HookEventRow,
   type MessagingCapability,
   type PromptLimits,
   type UploadFile,
 } from '@/lib/api';
+import { collapseDiff, diffLines } from '@/lib/text-diff';
+import { DiffRows } from '@/components/ui/diff-rows';
 import { useT } from '@/i18n/I18nProvider';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
@@ -47,9 +50,16 @@ import { StatuslineBar } from './StatuslineBar';
 import { ActivityButton } from './activity-strip';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { errorText, useActionFeedback, type ActionState } from '@/lib/action-feedback';
-import { formatStamp } from '@/lib/hook-payload';
+import {
+  EVENT_TYPE_STYLES,
+  formatStamp,
+  formatTime,
+  parseDetail,
+  summarizeEvent,
+} from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from './lifecycle';
 import { useSessionStatus } from './session-status-store';
+import { setConvOverlayOpen } from '@/lib/conv-screen';
 import { useSessionScopeOrNull } from './session-scope';
 import { useConvThread } from './use-conv-thread';
 import { useDraftEditor } from './use-draft-editor';
@@ -58,7 +68,6 @@ import { useConvShare } from './use-conv-share';
 import { useConvQueue } from './use-conv-queue';
 import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
-import { setConvOverlayOpen } from '@/lib/conv-screen';
 import {
   ATTACH_MAX_COUNT,
   IMAGE_TYPES,
@@ -106,6 +115,7 @@ import {
   LightboxBackPop,
   MENU_H,
   MENU_W,
+  RawTextButton,
 } from './conv-widgets';
 import { convUnits, NarrationStack, type RewindUnit, type StackUnit } from './conv-stack';
 
@@ -163,7 +173,9 @@ function approxUnitHeight(unit: StackUnit | RewindUnit): number {
  *  - 其余行进入 `PRELOAD_PX` 预取带（视口上下各扩一圈）→ **立即**激活，不再
  *    走空闲延迟判断。
  *
- * 还顺带持有气泡级富预览开关（`on`）；`richable` 也只在激活后才扫。
+ * 还顺带持有气泡正文的形态状态机（`mode`）：md（markdown 渲染，缺省）/
+ * raw（原样文本）/ rich（markdown + 路径 chip）三态互斥——文本与富预览都是
+ * markdown 基础上的展示，不允许混合，同时只处一个状态；`richable` 只在激活后扫。
  */
 function ConvRowGate({
   bodyText,
@@ -181,14 +193,14 @@ function ConvRowGate({
     active: boolean;
     /** active 且正文里有路径——决定出不出预览图标。 */
     richable: boolean;
-    /** 富预览开关态（且 richable）。 */
-    on: boolean;
-    toggle: () => void;
+    /** 正文形态（md / raw / rich）。 */
+    mode: 'md' | 'raw' | 'rich';
+    setMode: (m: 'md' | 'raw' | 'rich') => void;
   }) => ReactNode;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const [active, setActive] = useState(eager);
-  const [on, setOn] = useState(false);
+  const [mode, setMode] = useState<'md' | 'raw' | 'rich'>('md');
   const rowRef = useCallback((el: HTMLDivElement | null) => {
     elRef.current = el;
   }, []);
@@ -212,8 +224,89 @@ function ConvRowGate({
   const richable = useMemo(() => active && bodyText !== null && hasPathLike(bodyText), [active, bodyText]);
   return (
     <>
-      {children({ rowRef, active, richable, on: on && richable, toggle: () => richable && setOn((v) => !v) })}
+      {children({
+        rowRef,
+        active,
+        richable,
+        // rich 态只在真有 chip 时成立；切走（richable 翻 false）回落 md
+        mode: mode === 'rich' && !richable ? 'md' : mode,
+        setMode,
+      })}
     </>
+  );
+}
+
+/** tool_input 里抓 diff 对：Edit/MultiEdit 的 old_string/new_string、Write 的
+ *  旧内容（toolResponse.prepend）与新 content。抓得到才出 diff 块。 */
+function diffPairOf(e: HookEventRow): { before: string; after: string } | null {
+  const d = parseDetail(e.payload);
+  const input = (d.toolInput ?? {}) as Record<string, unknown>;
+  const response = (d.toolResponse ?? {}) as Record<string, unknown>;
+  const s = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  if (d.toolName === 'Edit' || d.toolName === 'MultiEdit') {
+    const before = s(input.old_string);
+    const after = s(input.new_string);
+    if (before != null || after != null) return { before: before ?? '', after: after ?? '' };
+  }
+  if (d.toolName === 'Write') {
+    const after = s(input.content);
+    if (after != null) return { before: s(response.prepend) ?? '', after };
+  }
+  return null;
+}
+
+/** 展开面里的一条事件：类型徽标 + 时刻 + 具体内容。tool 事件摆命令/文件路径/
+ *  工具参数；Edit/Write 摆 diff（增行绿、删行红）；无正文的给类型名。 */
+function LiveEventItem({ event: e }: { event: HookEventRow }) {
+  const d = parseDetail(e.payload);
+  const diff = diffPairOf(e);
+  const arg =
+    d.toolName != null
+      ? ((): string | null => {
+          const input = (d.toolInput ?? {}) as Record<string, unknown>;
+          const s = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+          return (
+            s(input.file_path) ??
+            s(input.path) ??
+            s(input.notebook_path) ??
+            s(input.command) ??
+            s(input.pattern) ??
+            s(input.url) ??
+            null
+          );
+        })()
+      : null;
+  return (
+    <li className="min-w-0 px-3 py-1.5 text-11">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={cn(
+            'shrink-0 rounded px-1 py-0.5 text-10',
+            EVENT_TYPE_STYLES[e.eventType] ?? 'bg-neutral-800 text-neutral-400',
+          )}
+        >
+          {d.toolName ?? e.eventType}
+        </span>
+        <span className="shrink-0 text-10 text-neutral-600">{formatTime(e.createdAt)}</span>
+        {arg && (
+          <span className="min-w-0 truncate text-neutral-400" title={arg}>
+            {arg}
+          </span>
+        )}
+      </div>
+      {/* 具体内容：diff 对（Edit/Write）整块摆出；其余给 prompt/通知/结束消息等正文 */}
+      {diff ? (
+        <div className="mt-1 overflow-hidden rounded border border-edge/[0.08] font-mono text-10">
+          <DiffRows rows={collapseDiff(diffLines(diff.before, diff.after), 2)} />
+        </div>
+      ) : (
+        (() => {
+          const text = summarizeEvent(e).trim();
+          if (!text) return null;
+          return <p className="mt-0.5 whitespace-pre-wrap break-words text-neutral-300">{text}</p>;
+        })()
+      )}
+    </li>
   );
 }
 
@@ -282,11 +375,9 @@ export function SessionMessages({
   embedded?: boolean;
   /** 右上角「事件链」：把事件链开成弹窗（嵌入形态下才有这一枚）。 */
   onOpenChain?: () => void;
-  /** 终端预设 = Web 终端时才给：头部那枚切到右栏终端视图（没有活实例置灰）。 */
+  /** 有活 Web 终端实例时才给：头部那枚切到右栏终端视图（busy/resume/gone 都不摆）。 */
   webTerminal?: {
     available: boolean;
-    /** 不可用的原因（'busy' = 正跑在外部终端；'gone' = 没有可恢复的转录）。 */
-    reason?: 'busy' | 'gone';
     onOpen: () => void;
   } | null;
   /** 嵌入形态才给：把这扇对话弹出到独立框架页（右栏留占位 + 切回）。 */
@@ -353,13 +444,13 @@ export function SessionMessages({
   // 对话数据域：翻页/SSE 增量/投递认领/贴底跟随（数据形状与刷新节奏都在 hook 里）
   const {
     filter, setFilter,
-    entries, loadingEarlier,
+    entries, cacheReady, loadingEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error,
     threadRef,
     contentRef,
     stick, atBottom, lastScroll, lastAnchor, anchorAtTop, userScrolled, touching,
-    compacting, interrupted, generating, failed, liveText,
+    compacting, interrupted, generating, failed, liveText, liveEvent,
     pull,
     refreshMessages,
     setMessages,
@@ -396,6 +487,11 @@ export function SessionMessages({
   const [staged, setStaged] = useState<StagedFile[]>([]);
   /** 点开的大图（缩略图点击）；null = 没开。 */
   const [lightbox, setLightbox] = useState<UploadFile | null>(null);
+  /** 生成中状态条点开的「本轮在跑什么」展开面；null = 收起。回合收尾自动关。 */
+  const [liveOpen, setLiveOpen] = useState(false);
+  useEffect(() => {
+    if (liveOpen && !generating) setLiveOpen(false);
+  }, [liveOpen, generating]);
   /** 「滚到最下」按钮：距底超过一屏小半（240px）才显——上翻阅读时的回底入口，
    *  贴底跟随在场时它没有存在意义。onScroll 里同步置态（滚动高频，不进 render）。 */
   const [showJump, setShowJump] = useState(false);
@@ -719,10 +815,8 @@ export function SessionMessages({
     threadRef,
   });
 
-  // 对话 composer 贴着视口右下角（浮窗/全屏/桌面嵌入右栏都算——右栏底沿就在
-  // 视口底部，AI 浮球 fixed right-4 bottom-4 会盖住 ESC/Enter/发送键——2026-11-29
-  // 用户实测）。挂载期间通知浮球退场（conv-screen 总线）；pane 弹出窗是独立
-  // 窗口无浮球，置位无害。
+  // 对话 composer 贴右下角：浮球虽不再让位（恒贴角 fixed），布尔口照旧置位
+  // （总线保留给后续「整屏对话退场」类需求；pane 弹出窗独立窗口置位无害）。
   const convOverlay = !minimized;
   useEffect(() => {
     if (!convOverlay) return;
@@ -896,6 +990,26 @@ export function SessionMessages({
     };
   }, [menu]);
 
+  // 展开面外点一下就收（与菜单同一范式：pointerdown capture 吞掉这一击，滚轮/
+  // 缩放也收）——面板自身 onClick stopPropagation，内部滚动不误关。
+  useEffect(() => {
+    if (!liveOpen) return;
+    const dismiss = (e: Event): void => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-live-panel]')) return;
+      e.stopPropagation();
+      setLiveOpen(false);
+    };
+    const close = (): void => setLiveOpen(false);
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('wheel', close, { capture: true, passive: true });
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('wheel', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [liveOpen]);
+
 
 
   /** 分界线拖拽（调对话区大小，等价于反向调输入框行数）：向上拖 = 输入框变高、
@@ -1010,24 +1124,29 @@ export function SessionMessages({
               <p className="truncate text-10 text-neutral-500">
                 {projectLabel}
                 {controlsRow?.worktree && (
-                  <span
-                    className={cn(
-                      'ml-1.5 inline-block rounded px-1 align-[1px] text-10 leading-tight',
-                      controlsRow.worktree.status === 'active' && 'bg-sky-500/15 text-sky-300',
-                      controlsRow.worktree.status === 'merged' && 'bg-emerald-500/15 text-emerald-300',
-                      controlsRow.worktree.status === 'conflict' && 'bg-amber-500/15 text-amber-300',
-                      controlsRow.worktree.status === 'error' && 'bg-red-500/15 text-red-300',
-                    )}
-                    title={
+                  <Tooltip
+                    label={
                       controlsRow.worktree.status === 'conflict' || controlsRow.worktree.status === 'error'
-                        ? controlsRow.worktree.message ?? undefined
+                        ? controlsRow.worktree.message ??
+                          t(`tasks.worktreeStatus.${controlsRow.worktree.status}` as Parameters<typeof t>[0])
                         : controlsRow.worktree.branch
                     }
+                    className="ml-1.5"
                   >
-                    {t(
-                      `tasks.worktreeStatus.${controlsRow.worktree.status}` as Parameters<typeof t>[0],
-                    )}
-                  </span>
+                    <span
+                      className={cn(
+                        'inline-block rounded px-1 align-[1px] text-10 leading-tight',
+                        controlsRow.worktree.status === 'active' && 'bg-sky-500/15 text-sky-300',
+                        controlsRow.worktree.status === 'merged' && 'bg-emerald-500/15 text-emerald-300',
+                        controlsRow.worktree.status === 'conflict' && 'bg-amber-500/15 text-amber-300',
+                        controlsRow.worktree.status === 'error' && 'bg-red-500/15 text-red-300',
+                      )}
+                    >
+                      {t(
+                        `tasks.worktreeStatus.${controlsRow.worktree.status}` as Parameters<typeof t>[0],
+                      )}
+                    </span>
+                  </Tooltip>
                 )}
               </p>
             </div>
@@ -1045,7 +1164,18 @@ export function SessionMessages({
               >
                 <Share2 className="h-3.5 w-3.5" />
               </button>
-              {onPopout && (
+              {/* 全屏：两种形态都能用（嵌入右栏被挤窄时尤其有用）；ESC 也能退。
+                  与分享同行（用户裁决：右上角、分享右侧），图标四角括线（放大 = 往外、缩小 = 往里）。 */}
+              <button
+                type="button"
+                aria-label={fullscreen ? t('tasks.convExitFullscreen') : t('tasks.convFullscreen')}
+                onClick={toggleFullscreen}
+                className="inline-flex shrink-0 items-center rounded p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+              >
+                {fullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
+              </button>
+              {/* 全屏态不摆弹出：整块已是视口铺满，再弹独立窗没有意义 */}
+              {onPopout && !fullscreen && (
                 <button
                   type="button"
                   aria-label={t('tasks.panePopout')}
@@ -1075,16 +1205,17 @@ export function SessionMessages({
                 </button>
               )}
               {onFrameReclaim && (
-                <button
-                  type="button"
-                  aria-label={t('tasks.paneReclaim')}
-                  title={t('tasks.paneReclaim')}
-                  onClick={onFrameReclaim}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
-                >
-                  <Undo2 className="h-3 w-3 text-sky-400" />
-                  <span className="max-lg:hidden">{t('tasks.paneReclaimShort')}</span>
-                </button>
+                <Tooltip label={t('tasks.paneReclaim')} className="shrink-0">
+                  <button
+                    type="button"
+                    aria-label={t('tasks.paneReclaim')}
+                    onClick={onFrameReclaim}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  >
+                    <Undo2 className="h-3 w-3 text-sky-400" />
+                    <span className="max-lg:hidden">{t('tasks.paneReclaimShort')}</span>
+                  </button>
+                </Tooltip>
               )}
               {onFrameClose && (
                 <button
@@ -1243,19 +1374,6 @@ export function SessionMessages({
                   )}
                 </>
               )}
-            {/* 全屏：两种形态都能用（嵌入右栏被挤窄时尤其有用）；ESC 也能退。
-                样式与「事件链」同款按钮，图标用四角括线（放大 = 往外、缩小 = 往里）。 */}
-            <button
-              type="button"
-              aria-label={fullscreen ? t('tasks.convExitFullscreen') : t('tasks.convFullscreen')}
-              onClick={toggleFullscreen}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
-            >
-              {fullscreen ? <Minimize className="h-3 w-3" /> : <Maximize className="h-3 w-3" />}
-              <span className="max-lg:hidden">
-                {fullscreen ? t('tasks.convExitFullscreen') : t('tasks.convFullscreen')}
-              </span>
-            </button>
             {/* 嵌入形态没有挂起/关闭：右栏就是这扇对话，关掉等于把这块地方空出来 */}
             {!embedded && (
               <>
@@ -1291,6 +1409,19 @@ export function SessionMessages({
             embedded && 'overflow-hidden rounded border border-edge/[0.1]',
           )}
         >
+        {/* 加载态蒙版：半透明盖在气泡区上、不拦手势——下方气泡的渲染过程透出来
+            可见，居中胶囊提示加载中；renderReady（双 rAF 确认气泡真画完）揭走。
+            之后的实时数据（网络补旧/SSE）照常渲染。 */}
+        {!cacheReady && (
+          <div className="pointer-events-none absolute inset-0 z-10 bg-neutral-950/10">
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="flex items-center gap-1.5 rounded-full border border-edge/[0.12] bg-neutral-900/90 px-3 py-1.5 text-xs text-neutral-400 shadow-mac">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t('hooks.loading')}
+              </div>
+            </div>
+          </div>
+        )}
         <div
           ref={threadRef}
           onScroll={() => {
@@ -1373,12 +1504,9 @@ export function SessionMessages({
               ...(pull.px > 0 ? { transform: `translateY(${pull.px}px)` } : {}),
             }}
           >
-          {entries === null ? (
-            <p className="flex items-center justify-center gap-1.5 pt-6 text-xs text-neutral-600">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {t('hooks.loading')}
-            </p>
-          ) : thread.length === 0 && outbox.length === 0 ? (
+          {/* 加载中不摆文字行：蒙版（半透明层 + 居中胶囊）已经提示了，这里再放
+              一行只会落在顶部挤开气泡（用户裁决：只留蒙版） */}
+          {entries === null ? null : thread.length === 0 && outbox.length === 0 ? (
             <p className="pt-6 text-center text-xs text-neutral-600">
               {t('tasks.messagesEmpty')}
             </p>
@@ -1449,7 +1577,7 @@ export function SessionMessages({
                 if (m.role === 'assistant') {
                   return (
                     <ConvRowGate key={m.key} bodyText={m.failed ? null : m.text} eager={eager}>
-                      {({ rowRef, active, richable, on: pathRich, toggle: togglePathRich }) => {
+                      {({ rowRef, active, richable, mode, setMode }) => {
                         // 渲染块引用行只在**激活后**才切（滚动期不扫）；无引用行 null。
                         const vizSegs = !active || m.failed ? null : hasVisualizeRef(m.text) ? visualizeSegments(m.text) : null;
                         const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
@@ -1513,29 +1641,37 @@ export function SessionMessages({
                             </span>
                           )}
                           {m.tokens && (m.tokens.in > 0 || m.tokens.out > 0) && (
-                            <span
-                              className="ml-auto inline-flex shrink-0 items-center self-center rounded bg-neutral-500/10 px-1 leading-none text-9 tabular-nums text-neutral-500"
-                              title={t('tasks.convTokens')}
-                            >
-                              ↑{fmtTokens(m.tokens.in)} ↓{fmtTokens(m.tokens.out)}
-                            </span>
+                            <Tooltip label={t('tasks.convTokens')} className="ml-auto shrink-0">
+                              <span className="inline-flex shrink-0 items-center self-center rounded bg-neutral-500/10 px-1 leading-none text-9 tabular-nums text-neutral-500">
+                                ↑{fmtTokens(m.tokens.in)} ↓{fmtTokens(m.tokens.out)}
+                              </span>
+                            </Tooltip>
+                          )}
+                          {/* raw 在富预览左侧：正文形态三态互斥（md/raw/rich），
+                              无 tokens 徽标时由 raw 接手 ml-auto（按钮组第一个） */}
+                          {active && (
+                            <RawTextButton
+                              active={mode === 'raw'}
+                              onToggle={() => setMode(mode === 'raw' ? 'md' : 'raw')}
+                              mlAuto={!(m.tokens && (m.tokens.in > 0 || m.tokens.out > 0))}
+                            />
                           )}
                           {richable && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                togglePathRich();
-                              }}
-                              title={t('tasks.convPathRich')}
-                              className={cn(
-                                'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
-                                pathRich ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
-                                !(m.tokens && (m.tokens.in > 0 || m.tokens.out > 0)) && 'ml-auto',
-                              )}
-                            >
-                              <FileCode className="h-3 w-3" />
-                            </button>
+                            <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMode(mode === 'rich' ? 'md' : 'rich');
+                                }}
+                                className={cn(
+                                  'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
+                                  mode === 'rich' ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
+                                )}
+                              >
+                                <FileCode className="h-3 w-3" />
+                              </button>
+                            </Tooltip>
                           )}
                         </span>
                         {/* 宿主报的错不是回答：不排 markdown（原文就是一行技术串），
@@ -1554,18 +1690,21 @@ export function SessionMessages({
                           >
                             {/* markdown 段落里的单 \n（软换行）要显示成换行：
                                 不加 pre-wrap 会被 HTML 空白折叠并成空格（与
-                                user 气泡同款包装）。带渲染块引用行时按段切：
-                                引用行整行换成 sandbox iframe，其余照常 markdown。 */}
-                            {vizSegs ? (
+                                user 气泡同款包装）。形态三态互斥：raw = 原样
+                                文本（引用行/记号都按原文，不切段不排 md）；
+                                md/rich 才按渲染块切段——rich 时路径出 chip。 */}
+                            {mode === 'raw' ? (
+                              <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{m.text}</p>
+                            ) : vizSegs ? (
                               <VizSegments
                                 segments={vizSegs}
                                 markdown={(text) => (
-                                  <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={pathRich} />
+                                  <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={mode === 'rich'} />
                                 )}
                               />
                             ) : (
                               <div className="[&_p]:whitespace-pre-wrap">
-                                <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={pathRich} />
+                                <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={mode === 'rich'} />
                               </div>
                             )}
                           </Collapsible>
@@ -1606,7 +1745,7 @@ export function SessionMessages({
                 const userBodyText = cmdTokens.some((tok) => 'cmd' in tok) ? null : m.text;
                 return (
                   <ConvRowGate key={m.key} bodyText={userBodyText} eager={eager}>
-                  {({ rowRef, active, richable: userRichable, on: userPathRich, toggle: toggleUserPathRich }) => (
+                  {({ rowRef, active, richable: userRichable, mode: userMode, setMode: setUserMode }) => (
                   <>
                   <div
                     ref={rowRef}
@@ -1684,21 +1823,28 @@ export function SessionMessages({
                         <span className="ml-auto shrink-0 text-10 text-neutral-400">
                           {formatStamp(m.at)}
                         </span>
+                        {active && (
+                          <RawTextButton
+                            active={userMode === 'raw'}
+                            onToggle={() => setUserMode(userMode === 'raw' ? 'md' : 'raw')}
+                          />
+                        )}
                         {userRichable && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleUserPathRich();
-                            }}
-                            title={t('tasks.convPathRich')}
-                            className={cn(
-                              'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
-                              userPathRich ? 'text-sky-400' : 'text-neutral-500 hover:text-neutral-300',
-                            )}
-                          >
-                            <FileCode className="h-3 w-3" />
-                          </button>
+                          <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setUserMode(userMode === 'rich' ? 'md' : 'rich');
+                              }}
+                              className={cn(
+                                'inline-flex shrink-0 items-center self-center rounded p-px transition-colors',
+                                userMode === 'rich' ? 'text-sky-400' : 'text-neutral-500 hover:text-neutral-300',
+                              )}
+                            >
+                              <FileCode className="h-3 w-3" />
+                            </button>
+                          </Tooltip>
                         )}
                       </div>
                       {/* 随附文件：图出缩略图（点开大图），其余出可下载的文件行。
@@ -1778,7 +1924,11 @@ export function SessionMessages({
                               </Tooltip>
                             ) : seg.text.trim() ? (
                               active ? (
-                                <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userPathRich} />
+                                userMode === 'raw' ? (
+                                  <p key={i} className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{seg.text}</p>
+                                ) : (
+                                  <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userMode === 'rich'} />
+                                )
                               ) : (
                                 <p key={i} className="whitespace-pre-wrap break-words text-xs leading-relaxed">{seg.text}</p>
                               )
@@ -1817,9 +1967,13 @@ export function SessionMessages({
                           onToggle={() => toggleOpen(m.key)}
                           disabled={selecting}
                         >
-                          <div className="[&_p]:whitespace-pre-wrap">
-                            <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={userPathRich} />
-                          </div>
+                          {userMode === 'raw' ? (
+                            <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{m.text}</p>
+                          ) : (
+                            <div className="[&_p]:whitespace-pre-wrap">
+                              <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={userMode === 'rich'} />
+                            </div>
+                          )}
                         </Collapsible>
                         ) : (
                           <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{m.text}</p>
@@ -2076,6 +2230,7 @@ export function SessionMessages({
             （2026-11-24 用户裁决：就悬浮在气泡区域贴底）。 */}
         {(answerPending || generating || interrupted) && (
             <div className={cn(
+              // absolute 自身就是展开面（bottom-full）的定位基准：从状态条顶边向上长出
               'absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-start gap-1.5 bg-gradient-to-t from-neutral-950/85 via-neutral-950/60 to-transparent pb-1.5 pt-3',
               // 边框与气泡框区域对齐：嵌入右栏时滚动区自身描边（rounded border），
               // 状态条贴着它的底边线——左右同进退（inset 由外层 px 决定）；非嵌入
@@ -2094,9 +2249,25 @@ export function SessionMessages({
               )}
               {(generating || interrupted || failed) && (
                 <div
+                  data-live-panel
+                  role={liveText ? 'button' : undefined}
+                  tabIndex={liveText ? 0 : undefined}
+                  onClick={liveText ? () => setLiveOpen((v) => !v) : undefined}
+                  onKeyDown={
+                    liveText
+                      ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setLiveOpen((v) => !v);
+                          }
+                        }
+                      : undefined
+                  }
                   className={cn(
                     // 边框/圆角随气泡框区域：嵌入态气泡区有描边圆角，状态条同款对齐
-                    'flex min-w-0 grow basis-48 items-center gap-1.5 rounded-lg px-2 py-1.5 text-10 shadow-sm',
+                    // relative = 展开面（bottom-full）的定位基准：贴着胶囊顶边向上长
+                    'relative flex min-w-0 grow basis-48 items-center gap-1.5 rounded-lg px-2 py-1.5 text-10 shadow-sm',
+                    liveText && 'cursor-pointer hover:text-neutral-300',
                     failed
                       ? 'border border-red-500/30 bg-red-950/30 text-red-300'
                       : embedded
@@ -2120,9 +2291,32 @@ export function SessionMessages({
                   ) : compacting ? (
                     t('tasks.msgCompacting')
                   ) : liveText ? (
-                    <EventTicker text={liveText} />
+                    <>
+                      <EventTicker text={liveText} />
+                      <ChevronUp
+                        className={cn('h-3 w-3 shrink-0 text-neutral-600', liveOpen && 'rotate-180')}
+                      />
+                    </>
                   ) : (
                     t('tasks.msgGenerating')
+                  )}
+                  {/* 展开面：状态条胶囊原位向上长出（定位基准 = 胶囊自身）——**只摆
+                      状态条当前那条 hook 事件的明细**（与滚动带同一句内容，展开看
+                      命令/文件路径/Edit·Write 的 diff 等具体内容）。底边与胶囊零
+                      间隙（inset-x-0 bottom-full 无 margin），限高走像素上限（vh
+                      在根 zoom 下被二次放大，全站口径不用；px 随 zoom 等比、视觉
+                      一致），内容区可滚；再点状态条即收；回合收尾自动关（见
+                      liveOpen 的 effect）。点面板内部不冒泡关面。 */}
+                  {liveOpen && liveEvent && (
+                    <div
+                      data-live-panel
+                      className="absolute inset-x-0 bottom-full z-30 flex max-h-[420px] max-lg:max-h-[320px] flex-col overflow-hidden rounded-lg border border-edge/[0.12] bg-neutral-900/95 shadow-mac"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+                        <LiveEventItem event={liveEvent} />
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
@@ -2258,57 +2452,69 @@ export function SessionMessages({
                     e.target.value = '';
                   }}
                 />
-                <button
-                  type="button"
-                  disabled={!attachKinds.includes('image') || staged.length >= ATTACH_MAX_COUNT}
-                  title={
+                <Tooltip
+                  label={
                     attachKinds.includes('image')
                       ? undefined
                       : (capability.unsupportedReasons?.prompt ?? t('tasks.msgAttachUnsupported'))
                   }
-                  aria-label={t('tasks.msgAttachImage')}
-                  onClick={() => imageFileRef.current?.click()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  className="shrink-0"
                 >
-                  <ImageIcon className="h-3 w-3" />
-                  <span className="max-lg:hidden">{t('tasks.msgAttachImage')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!attachKinds.includes('file') || staged.length >= ATTACH_MAX_COUNT}
-                  title={
+                  <button
+                    type="button"
+                    disabled={!attachKinds.includes('image') || staged.length >= ATTACH_MAX_COUNT}
+                    aria-label={t('tasks.msgAttachImage')}
+                    onClick={() => imageFileRef.current?.click()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  >
+                    <ImageIcon className="h-3 w-3" />
+                    <span className="max-lg:hidden">{t('tasks.msgAttachImage')}</span>
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  label={
                     attachKinds.includes('file')
                       ? undefined
                       : (capability.unsupportedReasons?.prompt ?? t('tasks.msgAttachUnsupported'))
                   }
-                  aria-label={t('tasks.msgAttachFile')}
-                  onClick={() => fileRef.current?.click()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  className="shrink-0"
                 >
-                  {staged.some((s) => !isImageUpload(s) && s.state === 'uploading') ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Paperclip className="h-3 w-3" />
-                  )}
-                  <span className="max-lg:hidden">{t('tasks.msgAttachFile')}</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={!attachKinds.includes('file') || staged.length >= ATTACH_MAX_COUNT}
+                    aria-label={t('tasks.msgAttachFile')}
+                    onClick={() => fileRef.current?.click()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  >
+                    {staged.some((s) => !isImageUpload(s) && s.state === 'uploading') ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Paperclip className="h-3 w-3" />
+                    )}
+                    <span className="max-lg:hidden">{t('tasks.msgAttachFile')}</span>
+                  </button>
+                </Tooltip>
                 {/* 引用文件（@ 路径引用选择器）：与上传是两扇门——它插的是项目内
                     文件的引用胶囊，不占附件格。 */}
-                <button
-                  type="button"
-                  disabled={!capability.pathRefs}
-                  title={
+                <Tooltip
+                  label={
                     capability.pathRefs
                       ? undefined
                       : (capability.unsupportedReasons?.pathRefs ?? t('tasks.fileUnsupported'))
                   }
-                  aria-label={t('tasks.fileAttach')}
-                  onClick={() => setPicker({ chip: null })}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  className="shrink-0"
                 >
-                  <FileCode className="h-3 w-3" />
-                  <span className="max-lg:hidden">{t('tasks.fileAttach')}</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={!capability.pathRefs}
+                    aria-label={t('tasks.fileAttach')}
+                    onClick={() => setPicker({ chip: null })}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  >
+                    <FileCode className="h-3 w-3" />
+                    <span className="max-lg:hidden">{t('tasks.fileAttach')}</span>
+                  </button>
+                </Tooltip>
                 {/* 会话活动（子 agent/任务/后台 shell）：与图片/文件同排；无活动时
                     disabled，点开 portal popover 向上弹（不占布局）。 */}
                 <ActivityButton sessionId={sessionId} busy={status === 'running'} />
@@ -2363,22 +2569,26 @@ export function SessionMessages({
                       <span className="shrink-0 text-10 text-neutral-500">
                         {t('tasks.modeLabel')}
                       </span>
-                      <span
-                        title={
+                      <Tooltip
+                        label={
                           modePending !== null
                             ? t('tasks.modeSwitchingHint')
                             : (currentMode ?? t('tasks.modeLastKnown'))
                         }
-                        style={{ color: modeTint ?? undefined }}
-                        className={cn(
-                          'truncate font-mono text-11 max-lg:max-w-[6rem]',
-                          !modeTint && 'text-neutral-400',
-                        )}
+                        className="min-w-0"
                       >
-                        {modePending !== null
-                          ? t('tasks.modeSwitching')
-                          : (currentMode ?? t('tasks.modeUnknown'))}
-                      </span>
+                        <span
+                          style={{ color: modeTint ?? undefined }}
+                          className={cn(
+                            'block truncate font-mono text-11 max-lg:max-w-[6rem]',
+                            !modeTint && 'text-neutral-400',
+                          )}
+                        >
+                          {modePending !== null
+                            ? t('tasks.modeSwitching')
+                            : (currentMode ?? t('tasks.modeUnknown'))}
+                        </span>
+                      </Tooltip>
                     </button>
                   )}
                   {modelNames.length > 0 && (
@@ -2422,10 +2632,8 @@ export function SessionMessages({
                     </div>
                   )}
                   {contextLabel !== null && (
-                    <span
-                      title={t('tasks.contextLastKnown')}
-                      className="flex shrink-0 items-center gap-1.5 font-mono text-11 text-neutral-400 max-lg:ml-auto"
-                    >
+                    <Tooltip label={t('tasks.contextLastKnown')} className="shrink-0 max-lg:ml-auto">
+                      <span className="flex shrink-0 items-center gap-1.5 font-mono text-11 text-neutral-400">
                       {contextLabel}
                       {/* 迷你进度条：同一读数按窗口档位折成的百分比（200k/1M 两档） */}
                       <span className="h-1 w-10 overflow-hidden rounded-full bg-neutral-800">
@@ -2441,6 +2649,7 @@ export function SessionMessages({
                         />
                       </span>
                     </span>
+                    </Tooltip>
                   )}
                 </div>
               )}
@@ -2708,30 +2917,34 @@ export function SessionMessages({
                     （发送/换行键序切换，全局偏好 localStorage 记住，placeholder 文案
                     跟着走）。移动端只有发送钮本体——换行有专门的键帽，键序无从谈起。 */}
                 <div className="flex shrink-0 items-stretch">
-                  <button
-                    type="button"
-                    disabled={
-                      !capability.prompt ||
-                      (!draft.trim() && staged.length === 0) ||
-                      // 附件还在传：此刻发出去等于把它悄悄丢掉
-                      staged.some((s) => s.state === 'uploading') ||
-                      fb.stateOf(`sendMsg:${sessionId}`) === 'loading'
-                    }
-                    title={
+                  <Tooltip
+                    label={
                       capability.prompt
                         ? undefined
                         : (capability.unsupportedReasons?.prompt ?? t('tasks.msgUnsupported'))
                     }
-                    aria-label={t('tasks.messagesSend')}
-                    onClick={submit}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-l bg-blue-600/80 text-white transition-colors hover:bg-blue-500 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:rounded-r"
+                    className="shrink-0"
                   >
-                    <FeedbackIcon
-                      state={fb.stateOf(`sendMsg:${sessionId}`)}
-                      className="h-3 w-3"
-                      icon={<Send className="h-3 w-3" />}
-                    />
-                  </button>
+                    <button
+                      type="button"
+                      disabled={
+                        !capability.prompt ||
+                        (!draft.trim() && staged.length === 0) ||
+                        // 附件还在传：此刻发出去等于把它悄悄丢掉
+                        staged.some((s) => s.state === 'uploading') ||
+                        fb.stateOf(`sendMsg:${sessionId}`) === 'loading'
+                      }
+                      aria-label={t('tasks.messagesSend')}
+                      onClick={submit}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-l bg-blue-600/80 text-white transition-colors hover:bg-blue-500 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:rounded-r"
+                    >
+                      <FeedbackIcon
+                        state={fb.stateOf(`sendMsg:${sessionId}`)}
+                        className="h-3 w-3"
+                        icon={<Send className="h-3 w-3" />}
+                      />
+                    </button>
+                  </Tooltip>
                   {isDesktop && (
                     /* flex：这层若是 block，inline-flex 按钮落在文本行盒里，descender
                        会把层撑高 1px——整组随之错位（主钮上浮、与键帽不齐）。 */
