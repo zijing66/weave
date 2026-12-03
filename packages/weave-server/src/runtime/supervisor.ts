@@ -49,6 +49,8 @@ export class RuntimeSupervisor {
   private readonly knownOrphans = new Set<string>();
   /** daemon 停机后不再拉起 Host（手动停止不复活）。 */
   private stopped = false;
+  /** 用户手停 Host：抑制断线自愈与周期对账（ensureHost 即解除——用户动作优先于手停闸）。 */
+  private manuallyStopped = false;
   /** 并发 ensureHost 共享一次连接/拉起（后台重连与用户开终端同时到达不双跑）。 */
   private inflight: Promise<void> | null = null;
 
@@ -92,9 +94,11 @@ export class RuntimeSupervisor {
     return this.client?.connected ?? false;
   }
 
-  /** 幂等确保 Host 在线（已连即复用；断线即重连/重拉）。并发调用共享同一次。 */
+  /** 幂等确保 Host 在线（已连即复用；断线即重连/重拉）。并发调用共享同一次。
+   *  用户动作优先于手停闸：手停后用户开终端/点启动都走这里，闸即解除。 */
   async ensureHost(): Promise<void> {
     if (this.stopped) throw new Error('runtime supervisor stopped');
+    this.manuallyStopped = false;
     if (this.client?.connected) return;
     if (this.inflight) return this.inflight;
     this.inflight = this.connect().finally(() => (this.inflight = null));
@@ -121,10 +125,17 @@ export class RuntimeSupervisor {
         this.statusHandler?.(true);
         this.log(`connected (hostId ${ack.hostId}, ${ack.instances.length} instances)`);
         return;
-      } catch {
+      } catch (err) {
         client.disconnect();
         if (this.stopped) throw new Error('runtime supervisor stopped');
-        if (attempt >= 1) throw new Error('cannot reach or spawn the runtime host');
+        if (attempt >= 1) {
+          // spawn 完仍连不上：把错误如实抛给调用方，但不让「一次 spawn 失败」
+          // 变成永久离线——挂自愈重试（Host 可能只是那一拍起慢/起败）。
+          this.scheduleRetry();
+          throw err instanceof Error && err.message !== 'runtime host disconnected'
+            ? new Error(`cannot reach or spawn the runtime host (${err.message})`)
+            : new Error('cannot reach or spawn the runtime host');
+        }
         await (this.spawnImpl ? this.spawnImpl() : this.spawnHost());
       }
     }
@@ -211,9 +222,9 @@ export class RuntimeSupervisor {
     };
   }
 
-  /** 启动重连失败后的周期自愈（ensureHost 幂等；连上即停）。 */
+  /** 启动重连失败后的周期自愈（ensureHost 幂等；连上即停）。手停后不再自愈。 */
   scheduleRetry(): void {
-    if (this.stopped || this.retryTimer) return;
+    if (this.stopped || this.manuallyStopped || this.retryTimer) return;
     this.retryTimer = setTimeout(
       () => {
         this.retryTimer = null;
@@ -226,9 +237,9 @@ export class RuntimeSupervisor {
     this.retryTimer.unref();
   }
 
-  /** 周期对账：daemon 起来后常跑（事件泵只覆盖在线窗口，对账收离线窗口的尾巴）。 */
+  /** 周期对账：daemon 起来后常跑（事件泵只覆盖在线窗口，对账收离线窗口的尾巴）。手停后不再对账。 */
   scheduleReconcile(): void {
-    if (this.stopped || this.reconcileTimer) return;
+    if (this.stopped || this.manuallyStopped || this.reconcileTimer) return;
     this.reconcileTimer = setInterval(() => {
       if (!this.client?.connected) return;
       this.reconcile().catch(() => {});
@@ -302,6 +313,37 @@ export class RuntimeSupervisor {
       entries?: import('./instance-manager.js').RingEntry[];
     };
     return raw.entries ?? [];
+  }
+
+  /** 手停 Host（资源监控卡片「停止」）：请求优雅退出 + 置手停闸抑制自愈。
+   *  Host 不在 = 已经死了，静默（闸照置）。请求落地后主动断开 daemon 侧连接
+   *  （不等 Host 的 close 事件——restart 紧跟 ensureHost 时它可能还没到，
+   *  ensureHost 会误判仍在线而复用半死的连接）。 */
+  async stopHost(): Promise<void> {
+    this.manuallyStopped = true;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (!this.client?.connected) return;
+    try {
+      await this.client.request('shutdown.graceful', undefined, undefined, 5_000);
+    } catch {
+      /* Host 已死：无所谓 */
+    }
+    this.client.disconnect();
+  }
+
+  /** 手启 Host（资源监控卡片「启动」）：解除手停闸 + ensureHost 拉起。 */
+  async startHost(): Promise<void> {
+    await this.ensureHost();
+  }
+
+  /** 手重启 Host（资源监控卡片「重启」）：停 → ensureHost（会拉起新进程）。 */
+  async restartHost(): Promise<void> {
+    await this.stopHost();
+    this.manuallyStopped = false;
+    await this.ensureHost();
   }
 
   /** daemon 停机时收 Host（实例全杀 + 进程退出）：Host 是 daemon 的守护进程，
