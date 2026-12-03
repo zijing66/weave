@@ -174,13 +174,7 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
           }}
           onDragStart={(e) => {
             if (!dragUrl) return;
-            // 文本兜底先写 rel 路径，绝对路径异步补写（resolve 落后于 dragstart
-            // 也无妨：DownloadURL 才是主通道，文本 MIME 只是不支持平台的回退）
             setFileDrag(e.dataTransfer, name, dragUrl, path);
-            void api
-              .resolveSessionPath(sessionId, path)
-              .then((r) => e.dataTransfer.setData('text/plain', r.path))
-              .catch(() => {});
           }}
           draggable
           className={`mx-0.5 inline-flex h-[1.4em] max-w-full cursor-grab items-center gap-0.5 rounded border border-edge/[0.15] ${bg} px-1 align-middle text-[1em] leading-none ${tint} hover:border-edge/[0.3] hover:brightness-125 active:cursor-grabbing`}
