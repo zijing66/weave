@@ -11,7 +11,7 @@ import { blockingPromptFor, commandsSurfaceFor, editSurfaceFor, narrationSurface
 import type { HookEventRow } from '../../repositories/hook-events.js';
 import type { ProjectRow } from '../../repositories/projects.js';
 import { imageTypeOf, iframeTypeOf, BINARY_SNIFF_BYTES, PREVIEW_MAX_BYTES, PREVIEW_MAX_TEXT_BYTES } from './project-files.js';
-import { copyFileToSystemClipboard, isLoopbackRemote } from '../system-clipboard.js';
+import { handleFileCopyRoute } from '../system-clipboard.js';
 
 /** 拖出/复制的单文件字节上限（dl=1）：预览 4MB 的上限是给渲染器的；OS 级
  *  文件拖走的是原样整份，64MB 覆盖构建产物与压缩包的真实体量。 */
@@ -524,50 +524,26 @@ export async function handleSessionInsightRoutes(
     return true;
   }
 
-  // ---- 复制文件进系统剪贴板：POST { path }（本机访问专属——请求来源 loopback
-  //  才写，异机访问写到的不是用户手边的剪贴板，409 让前端回落浏览器剪贴板）。
-  //  定基与证据闸同 GET 面（路径是模型产物文本片段）。----
+  // ---- 复制文件进系统剪贴板：POST { path }（本机访问专属，公共实现见
+  //  system-clipboard.handleFileCopyRoute；本路由只出各自治闸：会话归属 +
+  //  与 GET 面同一套定基/证据闸——路径是模型产物文本片段）。----
   const sessionCopyMatch = pathname.match(/^\/sessions\/([^/]+)\/file\/copy$/);
   if (sessionCopyMatch && req.method === 'POST') {
     const sessionId = decodeURIComponent(sessionCopyMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    if (!isLoopbackRemote(req)) {
-      sendJson(res, 409, { error: 'Not local: clipboard write must happen on the machine running the browser', local: false });
-      return true;
-    }
-    let body: { path?: unknown };
-    try {
-      body = JSON.parse(await readBody(req)) as { path?: unknown };
-    } catch {
-      sendJson(res, 400, { error: 'Invalid JSON body' });
-      return true;
-    }
-    const rel = typeof body.path === 'string' ? body.path.trim() : '';
-    if (!rel) {
-      sendJson(res, 400, { error: 'Missing "path"' });
-      return true;
-    }
-    const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
-    let st: import('node:fs').Stats;
-    try {
-      st = statSync(abs);
-    } catch {
-      sendJson(res, 404, { error: 'Path not found' });
-      return true;
-    }
-    if (!st.isFile()) {
-      sendJson(res, 404, { error: 'Not a file' });
-      return true;
-    }
-    try {
-      await copyFileToSystemClipboard(abs);
-    } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : 'Clipboard write failed' });
-      return true;
-    }
-    sendJson(res, 200, { ok: true, local: true });
-    return true;
+    const bases = pathBases(deps, sessionId, project);
+    const events = deps.hookEvents!;
+    return handleFileCopyRoute(req, res, (rel) => {
+      const abs = resolveSessionPath(rel, bases);
+      const inside = project.path.endsWith(path.sep)
+        ? abs.startsWith(project.path)
+        : abs.startsWith(project.path + path.sep) || abs === project.path;
+      if (inside) return { abs };
+      // 项目外走证据闸：路径（原文或变体）在该会话对话正文里出现过才放行
+      const hit = sessionPathVariants(rel, abs).some((v) => events.sessionTextContains(sessionId, v));
+      return hit ? { abs } : { status: 403, error: 'Path not mentioned in this conversation; inline preview denied' };
+    });
   }
 
   // ---- 打开气泡里识别出的路径：POST { path }（前端渲染时识别的那段原文）。
