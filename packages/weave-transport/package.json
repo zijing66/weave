@@ -1,0 +1,36 @@
+{
+  "name": "@weavecode/transport",
+  "version": "0.1.14",
+  "private": true,
+  "description": "Transport protocol abstraction with audio as first protocol (wa-frame + codecs)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "tsc && node ../../scripts/minify-dist.mjs dist",
+    "prepack": "pnpm build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

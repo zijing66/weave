@@ -239,6 +239,19 @@ export const WeavePluginManifestSchema = z.object({
     .optional(),
   /** ⑥ statusline 组件入口（后期）。 */
   statusline: z.object({ entry: z.string().min(1) }).optional(),
+  /** ⑧ 传输介质扩展点：插件向「发送接收」面板注册自定义通路（entry 导出 factory）。 */
+  transferMediums: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+        label: z.string().min(1),
+        /** 相对插件根目录的入口模块（default 导出 (options) => ScpClipboard 形）。 */
+        entry: z.string().min(1),
+        /** 介质配置（plugin_states.config 覆写后传给 factory options）。 */
+        config: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .default([]),
   /** 插件默认配置；用户经 plugin_states.config 覆写，合并后进 handler ctx.config。 */
   config: z.record(z.string(), z.unknown()).optional(),
 });

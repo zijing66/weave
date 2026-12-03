@@ -64,6 +64,7 @@ import { createMemoryExit } from '../hooks/memory-exit.js';
 import { readDecisionKey } from './decision-config.js';
 import { createEnsureOpen, sweepDisplacedWebInstances } from './session-open.js';
 import { loadAllPlugins, type PluginManager } from '../hooks/plugin-loader.js';
+import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ensureBuiltinMarket, builtinMarketDir } from '../market/builtin.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
@@ -91,7 +92,7 @@ import { ProjectUpdatesRefresher } from './project-updates-refresher.js';
 import { FingerprintCache } from '../install/fingerprint.js';
 import { detectProjectUpdateCounts } from '../install/updates.js';
 import { pidAliveOf } from './claude-liveness.js';
-import { combinedLivenessOf } from './liveness.js';
+import { combinedInstancesWithHarness, combinedLivenessOf } from './liveness.js';
 import { promptTerminalChannel, readTerminalWorld } from './opener.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { SessionShareRepository } from '../repositories/session-shares.js';
@@ -241,6 +242,8 @@ async function main(): Promise<void> {
     const rejected = hookPlugins.list().filter((p) => p.status === 'rejected');
     console.log(`[dev] plugins loaded: ${hookPlugins.list().length} (rejected: ${rejected.length})`);
     for (const r of rejected) console.log(`[dev]   rejected ${r.id}: ${r.error}`);
+    // 扩展点⑧：插件声明的传输介质挂进「发送接收」服务
+    registerPluginTransferMediums(hookPlugins.listTransferMediums());
   }
   hookPlugins.watchRoots(); // 热重载（dev 下改插件文件即时生效）
   // 「重新扫描」与 start.ts 同口径（dev 下也要能纳管运行期新建的根）
@@ -435,6 +438,12 @@ async function main(): Promise<void> {
   // 绑 SSE 客户端数。
   // （提前建：questionTracker 的 onChange 回调在 seedFromDb 那一拍就会 emit。）
   const dataBus = new DataBus();
+  // 阻塞触发源（与生产入口同一装配）：编排引擎在下方才建，先留引用占位。
+  const questionBlockedRef: {
+    notify:
+      | ((input: { sessionId: string; kind: 'question' | 'permission' | 'switch'; text: string }) => void)
+      | null;
+  } = { notify: null };
   // 阻塞问答跟踪（与生产入口同一装配）：内存状态机 + 重启恢复（落盘账 + seedFromDb）。
   const questionTracker = new QuestionTracker(
     {
@@ -448,6 +457,11 @@ async function main(): Promise<void> {
           harness: entry.harness,
           count: entry.questions.length,
           at: entry.at,
+        });
+        questionBlockedRef.notify?.({
+          sessionId: entry.sessionId,
+          kind: entry.kind,
+          text: entry.questions.map((q) => q.question).join('\n\n').trim(),
         });
       },
       // 待答面变化 → 绝对值快照直推 SSE（web 不再帧到后重拉 GET /messaging/questions）。
@@ -522,6 +536,13 @@ async function main(): Promise<void> {
     supervisor: runtimeSup,
     instances: agentInstances,
     shouldSampleAgents: () => dataBus.hasSubscribers(),
+    // 外部终端会话（无 headless 实例行）：liveness instances 面的活 pid 并进采样，
+    // 会话卡资源芯片对外部 TUI 会话同样有数（项目归属查 sessions 表）。
+    externalSessions: () =>
+      combinedInstancesWithHarness().map((e) => ({
+        ...e,
+        projectId: hookSessions.getBySessionId(e.sessionId)?.projectId ?? null,
+      })),
   });
   metricsSampler.start();
   // 会话存活（终端按钮图标）：与生产入口同一装配——被杀进程无 hook 事件，
@@ -720,11 +741,16 @@ async function main(): Promise<void> {
     channelById: (id) => notifyChannels.getById(id),
   });
   orchestrationEngine.rearm();
+  // 阻塞触发源接线：会话挂起等人 → 引擎按 onBlocked 节点触发下游（问题原文作 {upstream}）。
+  questionBlockedRef.notify = (input) => orchestrationEngine.onQuestionBlocked(input);
   const cronTimer = setInterval(() => orchestrationEngine.cronTick(), 30_000);
   cronTimer.unref();
   // 反向挤掉：用户手动在外部终端 --resume（宿主注册表登记了 pid）时，同一会话
   // 的 web PTY 实例让位——手动起的赢，不必等用户从 UI 关。
-  const displaceTimer = setInterval(() => sweepDisplacedWebInstances({ agentInstances, runtimeSupervisor: runtimeSup }), 15_000);
+  const displaceTimer = setInterval(
+    () => sweepDisplacedWebInstances({ agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer }),
+    15_000,
+  );
   displaceTimer.unref();
   // goal 驱动循环（G6 批4b，与 start.ts 同装配）：回合账归 ingest 落库，节拍 30s。
   const rpgGoalEngine = new RpgGoalEngine({

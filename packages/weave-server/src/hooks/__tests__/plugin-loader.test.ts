@@ -171,6 +171,35 @@ describe('WeavePluginLoader', () => {
     expect(loaded[0].error).toContain('命名空间');
   });
 
+  it('传输介质扩展点⑧：合法 entry 进读面（键带插件命名空间），坏 entry 整插件 rejected', async () => {
+    const MEDIUM = `export default { create(options) { return { readText: async () => '', writeText: async () => {} }; } };`;
+    await writePlugin(root, 'with-medium', {
+      ...BASE_MANIFEST,
+      id: 'with-medium',
+      rules: [],
+      transferMediums: [{ id: 'guestinfo', label: '测试介质', entry: 'medium.mjs' }],
+    }, { 'medium.mjs': MEDIUM });
+    await writePlugin(root, 'bad-medium', {
+      ...BASE_MANIFEST,
+      id: 'bad-medium',
+      rules: [],
+      transferMediums: [{ id: 'ghost', label: '缺文件', entry: 'missing.mjs' }],
+    });
+    await loader.loadRoot(root, 'user', null);
+    const mediums = loader.listTransferMediums();
+    const mine = mediums.find((m) => m.pluginId === 'with-medium');
+    expect(mine).toBeDefined();
+    expect(mine).toMatchObject({ key: 'with-medium:guestinfo', mediumId: 'guestinfo', label: '测试介质' });
+    // 动态 import 真能产出板（create 走通）
+    const { pathToFileURL } = await import('node:url');
+    const mod = await import(pathToFileURL(mine!.entry).href);
+    const board = mod.default.create({});
+    expect(typeof board.readText).toBe('function');
+    // 坏 entry → 整插件 rejected 且不进介质读面
+    expect(loader.list().find((p) => p.id === 'bad-medium')?.status).toBe('rejected');
+    expect(mediums.find((m) => m.pluginId === 'bad-medium')).toBeUndefined();
+  });
+
   it('重复 id（两个不同目录同 id）：后者 rejected', async () => {
     await writePlugin(root, 'a', { ...BASE_MANIFEST, id: 'same-id' }, {
       'rules.json': JSON.stringify(BASE_RULES),
@@ -280,6 +309,38 @@ describe('WeavePluginLoader', () => {
     expect(rules.list()[0]!.enabled).toBe(true);
 
     expect(loader.setPluginEnabled('nonexistent', true)).toBe(false);
+  });
+
+  it('扫描根里混文件条目（installed.json/sources.json）不产幽灵 rejected', async () => {
+    await writePlugin(root, 'doc-update-check', BASE_MANIFEST, {
+      'rules.json': JSON.stringify(BASE_RULES),
+      'prompts/check.md': 'x {file}',
+    });
+    // installer 与插件同根写清单（globalPluginRoot() = getPluginsDir()）
+    await writeFile(path.join(root, 'installed.json'), '[]');
+    await writeFile(path.join(root, 'sources.json'), '{"indexes":[]}');
+
+    const loaded = await loader.loadRoot(root, 'user', null);
+    expect(loaded.map((p) => p.id)).toEqual(['doc-update-check']);
+    expect(loader.list().find((p) => p.id === 'installed.json')).toBeUndefined();
+    expect(loader.list().every((p) => p.status === 'active')).toBe(true);
+    expect(rules.list()).toHaveLength(1);
+  });
+
+  it('文件条目在先、多轮重扫（installer 写清单触发 reloadAll）不误删已注册插件', async () => {
+    await writeFile(path.join(root, 'installed.json'), '[]');
+    await writePlugin(root, 'doc-update-check', BASE_MANIFEST, {
+      'rules.json': JSON.stringify(BASE_RULES),
+      'prompts/check.md': 'x {file}',
+    });
+    await loader.loadRoot(root, 'user', null);
+    // 第二轮：installer 覆写清单 → 热重载路径重扫同根
+    await writeFile(path.join(root, 'installed.json'), '[{"id":"doc-update-check"}]');
+    await loader.loadRoot(root, 'user', null);
+
+    const info = loader.list().find((p) => p.id === 'doc-update-check');
+    expect(info?.status).toBe('active');
+    expect(rules.listByPlugin('doc-update-check')).toHaveLength(1);
   });
 });
 
