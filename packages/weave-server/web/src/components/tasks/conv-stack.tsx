@@ -4,7 +4,7 @@ import { hasPathLike } from '@/components/ui/path-links';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
-import { CheckBox, Collapsible } from './conv-widgets';
+import { CheckBox, Collapsible, RawTextButton } from './conv-widgets';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
@@ -240,9 +240,11 @@ export function NarrationStack({
   // 只在激活后切引用行/识别路径（滚动期不做）
   const vizSegs = !active ? null : hasVisualizeRef(seg.text) ? visualizeSegments(seg.text) : null;
   const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
-  // 富预览开关只管**当前顶卡**这一段（翻页换段即按新段重判；不全局切整叠）
-  const [segRich, setSegRich] = useState(false);
+  // 正文形态只管**当前顶卡**这一段（翻页换段即回落 md；不全局切整叠）。
+  // 三态互斥与普通气泡同口径：md（markdown，缺省）/ raw（原样文本）/ rich（chip）。
+  const [segMode, setSegMode] = useState<'md' | 'raw' | 'rich'>('md');
   const segRichable = active && hasPathLike(seg.text);
+  const segModeOf = segMode === 'rich' && !segRichable ? 'md' : segMode;
   /** 顶卡（当前看到这段）的勾选态：翻到哪张框跟到哪张。 */
   const segOn = segPickedKeys?.has(seg.key) ?? false;
   return (
@@ -405,17 +407,25 @@ export function NarrationStack({
                   ))}
                 </span>
               )}
+              {/* raw 在富预览左侧：与普通气泡同一组形态按钮（三态互斥） */}
+              {active && (
+                <RawTextButton
+                  active={segModeOf === 'raw'}
+                  onToggle={() => setSegMode(segModeOf === 'raw' ? 'md' : 'raw')}
+                  mlAuto
+                />
+              )}
               {segRichable && (
-                <Tooltip label={t('tasks.convPathRich')} className="ml-auto shrink-0">
+                <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSegRich((v) => !v);
+                      setSegMode(segModeOf === 'rich' ? 'md' : 'rich');
                     }}
                     className={cn(
                       'inline-flex shrink-0 items-center rounded p-px transition-colors',
-                      segRich ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
+                      segModeOf === 'rich' ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
                     )}
                   >
                     <FileCode className="h-3 w-3" />
@@ -430,15 +440,18 @@ export function NarrationStack({
               onToggle={() => toggleOpen(seg.key)}
               disabled={selecting}
             >
-              {/* 渲染块引用行整行换成 sandbox iframe（与 assistant 气泡同口径） */}
-              {vizSegs ? (
+              {/* raw = 原样文本（引用行/记号按原文，不切段不排 md）；
+                  md/rich 才按渲染块切段，rich 时路径出 chip——与 assistant 气泡同口径 */}
+              {segModeOf === 'raw' ? (
+                <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{seg.text}</p>
+              ) : vizSegs ? (
                 <VizSegments
                   segments={vizSegs}
-                  markdown={(text) => <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={segRich} />}
+                  markdown={(text) => <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={segModeOf === 'rich'} />}
                 />
               ) : (
                 <div className="[&_p]:whitespace-pre-wrap">
-                  <AssistantMarkdown text={seg.text} pathSessionId={sessionId} richPaths={segRich} />
+                  <AssistantMarkdown text={seg.text} pathSessionId={sessionId} richPaths={segModeOf === 'rich'} />
                 </div>
               )}
             </Collapsible>
