@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
-import { cssPx } from '@/lib/font-scale';
+import { menuPos } from '@/lib/font-scale';
 import { harnessUiOf } from '@/lib/harness-meta';
 import type { ProjectHarness } from '@/lib/api';
 import { Switch } from '@/components/ui/switch';
@@ -78,9 +78,8 @@ export function HarnessPicker({
     <div
       ref={panelRef}
       style={{
-        // 视觉 px 落 style 前经 cssPx 除回 CSS 值（根 zoom 会把 fixed 的 CSS 值再乘一次）。
-        left: cssPx(Math.min(x, window.innerWidth - 272)),
-        top: cssPx(Math.min(y, window.innerHeight - 168)),
+        // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+        ...menuPos(x, y, 272, 168),
       }}
       className="fixed z-50 w-64 rounded-lg border border-edge/[0.08] bg-neutral-900 p-1 shadow-mac"
     >

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
-import { fontScale } from '@/lib/font-scale';
+import { cssRect } from '@/lib/font-scale';
 import { useMediaQuery } from '@/lib/use-media-query';
 
 /**
@@ -15,7 +15,7 @@ const GAP = 10;
 const MARGIN = 8;
 
 interface TipBox {
-  anchor: DOMRect;
+  anchor: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>;
   side: 'top' | 'bottom' | 'left' | 'right';
   align: 'center' | 'end';
   /** 量宽后算出的最终位置（首次渲染前 null → 摆屏外防闪）。 */
@@ -46,36 +46,21 @@ export function Tooltip(props: {
     if (coarse) return;
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
-    // getBoundingClientRect 是视觉 px（被根 zoom 放大）：先除回 CSS 域存账，
-    // 定位计算全在 CSS 域做（见下方 useLayoutEffect 的量纲纪律）。
-    const z = fontScale() / 100;
-    const anchor = {
-      left: r.left / z, right: r.right / z,
-      top: r.top / z, bottom: r.bottom / z,
-      width: r.width / z, height: r.height / z,
-    } as DOMRect;
+    // 测量值先回 CSS 域存账，定位计算全在 CSS 域做（量纲纪律见 lib/font-scale.ts）。
+    const anchor = cssRect(r);
     setBox({ anchor, side: props.side ?? 'bottom', align: props.align ?? 'center', pos: null });
   };
   const hide = (): void => setBox(null);
 
   // 弹层渲染后量实际尺寸定最终位置（pos 落状态，重渲不会被打回 -9999）：
   // 上下侧先夹水平，再判垂直放不放得下、放不下翻侧；左右侧同理竖向夹取+横向翻侧
-  // （翻侧重进本 effect 再量一次）。
-  // 量纲纪律（zoom≠100% 时混用即系统性偏移，实测 18.5 视觉 px）：getBoundingClientRect
-  // 与 CSS zoom 相乘——是视觉 px；window.innerWidth/innerHeight 是 CSS px（CSS zoom
-  // 不改视口尺寸，只改 fixed CSS 值的放大倍率）。故全程单域：测量值先除以当前 zoom
-  // 回 CSS 域，夹取/翻转/对齐都在 CSS 域算（MARGIN/GAP 天然 CSS 域），落盘直接用
-  // CSS 值——fixed 的 CSS 值会被根 zoom 再乘一次，恰好还原到目标视觉位置。
-  // zoom=100% 时与旧算法逐字节等价。
+  // （翻侧重进本 effect 再量一次）。全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
   useLayoutEffect(() => {
     if (!box || box.pos) return;
     const tip = tipRef.current;
     if (!tip) return;
-    const z = fontScale() / 100;
     const { anchor } = box;
-    const rect = tip.getBoundingClientRect();
-    const width = rect.width / z;
-    const height = rect.height / z;
+    const { width, height } = cssRect(tip.getBoundingClientRect());
     const a = anchor;
     const clampMid = (mid: number, span: number, max: number): number =>
       Math.min(Math.max(mid, span / 2 + MARGIN), max - span / 2 - MARGIN);

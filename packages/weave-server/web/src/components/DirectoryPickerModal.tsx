@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type BrowseChild, type BrowseRoot } from '@/lib/api';
 import { cn } from '@/lib/utils';
-import { cssPx } from '@/lib/font-scale';
+import { menuPos } from '@/lib/font-scale';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { useMediaQuery, useIsCoarsePointer } from '@/lib/use-media-query';
@@ -872,8 +872,8 @@ export function DirectoryPickerModal({
             data-quick-menu
             className="fixed z-[66] w-44 rounded-lg border border-edge/[0.1] bg-neutral-900 py-1 shadow-mac"
             style={{
-              left: cssPx(Math.max(8, Math.min(quickMenu.x, window.innerWidth - 176 - 8))),
-              top: cssPx(Math.max(8, Math.min(quickMenu.y, window.innerHeight - 96))),
+              // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+              ...menuPos(quickMenu.x, quickMenu.y, 176, 96),
             }}
             onClick={(e) => e.stopPropagation()}
           >

@@ -38,6 +38,7 @@ import { Input } from '@/components/ui/input';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useActionFeedback } from '@/lib/action-feedback';
 import { copyText } from '@/lib/clipboard';
+import { menuPos } from '@/lib/font-scale';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useBackPop } from '@/lib/back-pop';
@@ -1948,8 +1949,8 @@ export function FileBrowserModal({
             <div
               ref={rowMenuRef}
               style={{
-                left: Math.min(rowMenu.x, window.innerWidth - 220),
-                top: Math.min(rowMenu.y, window.innerHeight - 96),
+                // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
+                ...menuPos(rowMenu.x, rowMenu.y, 220, 96),
               }}
               className="fixed z-[65] w-52 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac py-1"
               onContextMenu={(e) => e.preventDefault()}

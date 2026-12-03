@@ -55,15 +55,53 @@ export function useFontScale(): number {
 }
 
 /**
- * fixed 弹层坐标换算（全站唯一换算点）：`getBoundingClientRect` 给的是**视觉 px**，
- * 而根 zoom 会把 fixed 元素的 CSS 值再乘一次——写进 style 前一律除回来，
- * 否则缩放 ≠100% 时弹层整体飞离锚点（左定位偏 left×25%、右定位偏得少但同样错）。
- * 锚点矩形、视口宽高（innerWidth/innerHeight 本就是视觉 px）全程用视觉值算，
- * 只在最终落 style 那一步过这里。
+ * fixed 弹层定位量纲纪律（全站唯一换算点）。CSS zoom 下三套坐标各归各位：
+ * - `getBoundingClientRect` / `clientX·Y` 是**视觉 px**（被根 zoom 放大）；
+ * - `window.innerWidth/innerHeight` 是 **CSS px**（zoom 不改视口 CSS 尺寸）；
+ * - fixed 元素的 CSS 定位值渲染时被根 zoom **再乘一次**。
+ * ⇒ 定位计算全程在 CSS 域做：测量值先除以 zoom 回 CSS 域（cssRect / menuPos），
+ * 夹取/翻转/对齐都在 CSS 域算，落 style 直接用 CSS 值——渲染时恰好还原到目标
+ * 视觉位置。混用两域即系统性偏移（缩放 ≠100% 时弹层飞离锚点，实测 18.5 视觉 px）。
+ * zoom=100% 时一切换算恒等。
  */
+
+/** 视觉 px → CSS px（cssRect/menuPos 的内核；未迁移完的散写点仍直接用它）。 */
 export function cssPx(visual: number): number {
   const z = current / 100;
   return z === 1 ? visual : visual / z;
+}
+
+interface RectLike {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+/** 测量矩形（视觉 px）→ CSS 域：配合 window.innerWidth/innerHeight 直接比较。 */
+export function cssRect(r: RectLike): RectLike {
+  const z = current / 100;
+  if (z === 1) return r;
+  return {
+    left: r.left / z,
+    top: r.top / z,
+    right: r.right / z,
+    bottom: r.bottom / z,
+    width: r.width / z,
+    height: r.height / z,
+  };
+}
+
+/** 指点菜单落点（x/y = clientX/Y 视觉 px；w/h = 菜单 CSS 尺寸）：CSS 域夹回
+ *  视口内（四边留 8px），返回值即 style 的 left/top。 */
+export function menuPos(x: number, y: number, w: number, h: number): { left: number; top: number } {
+  const p = cssRect({ left: x, top: y, right: x, bottom: y, width: 0, height: 0 });
+  return {
+    left: Math.max(8, Math.min(p.left, window.innerWidth - w - 8)),
+    top: Math.max(8, Math.min(p.top, window.innerHeight - h - 8)),
+  };
 }
 
 /** 单测（node）里没有 document：那里只 import 类型，不落缩放。 */
