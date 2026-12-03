@@ -23,7 +23,7 @@ import { packWeaveTgz } from './pack-weave.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGISTRY = 'https://registry.npmjs.org/';
 const REGISTRY_HOST = 'registry.npmjs.org';
-const COMPONENTS = ['weave-core', 'weave-harness', 'weave-templates', 'weave-server', 'weave-cli'];
+const COMPONENTS = ['weave-core', 'weave-harness', 'weave-templates', 'weave-server', 'weave-cli', 'weave-transport'];
 const UMBRELLA_DIR = 'weave';
 const ALL_PACKAGES = [...COMPONENTS, UMBRELLA_DIR];
 // 与 scripts/bump-version.mjs 的 TARGETS 同一份清单：根也算一处，漏了它
