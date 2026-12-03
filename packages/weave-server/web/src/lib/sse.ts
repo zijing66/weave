@@ -78,7 +78,7 @@ export interface HookFrame {
   error?: string;
   deliveries?: number;
   pendingCounts?: Record<string, number>;
-  trigger?: 'manual' | 'webhook' | 'cron';
+  trigger?: 'manual' | 'webhook' | 'cron' | 'blocked';
   /** 两条编排帧都带的时刻（终态落定时刻也用它）。 */
   at?: string;
 }

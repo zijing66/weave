@@ -33,6 +33,7 @@ export const zh = {
   'cmd.chpass.desc': '修改 dashboard 登录密码（指定新密码；本机执行不需要旧密码）',
   'cmd.scan.desc': '扫描已初始化 weave 的项目并注册',
   'cmd.doctor.desc': '诊断本机接线：这条检出是否已注册进本机 weave server',
+  'cmd.env.desc': '环境自证（JSON）：当前目录是否 weave 托管项目、怎么连本机 daemon（agent 守门用，未托管退出码 1）',
   'cmd.agent.description': 'Agent 实例操作（attach 到 headless 实例的终端）',
   'cmd.agentAttach.description': '把会话的 Web 终端桥进当前终端（同一实例、不重复起 Agent）',
   'cmd.agentAttach.readonly': '只读接入（不申请输入权）',

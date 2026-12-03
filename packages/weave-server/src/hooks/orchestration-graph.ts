@@ -82,6 +82,9 @@ export function validateOrchestration(graph: OrchestrationGraph): ValidateResult
     if (node.kind === 'memory' && node.autoFire) {
       return { ok: false, error: `Memory node ${node.id} cannot have autoFire` };
     }
+    if (node.kind !== 'session' && node.onBlocked) {
+      return { ok: false, error: `Only session nodes can have onBlocked: ${node.id}` };
+    }
   }
   for (const node of nodes) {
     if (node.kind !== 'webhook') continue;

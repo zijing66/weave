@@ -34,6 +34,14 @@ Windows `%APPDATA%\weave\`，macOS/Linux `~/.config/weave/`：
 | `weave dashboard` | 起 daemon + 打开浏览器 dashboard |
 | `weave chpass <新密码>` | 改 dashboard 密码（只认本机令牌，改密即全签发会话失效） |
 | `weave doctor` | 诊断本机与 weave server 的接线（hook 落位/认证/连通逐项查） |
+| `weave env` | 环境自证（JSON）：当前目录是否 weave 托管项目、怎么连本机 daemon；未托管退出码 1 |
+
+### agent 守门（环境自证）
+
+要让 agent 去调 weave daemon（发消息、开终端、读会话）之前，先让它自证身在被托管项目里——不要盲试端口：
+
+- 跑 `weave env`（或等价地 `test -f .weave/token`）：`managed` 为 false / 退出码非 0 就说明「当前不在 weave 托管项目里」，停下并如实说明，不要操作不属于自己的会话。
+- `managed` 为 true 时输出里有 `projectRoot`、`daemon.url`、`tokenPath`，据此构造请求（本机令牌走 `x-weave-local`，令牌在 `auth.json`）。
 
 ## daemon 与 dashboard
 

@@ -26,6 +26,8 @@ const OrchestrationNodeBody = z.object({
   channelId: z.string().min(1).max(128).optional(),
   /** session 中间节点也参与自然回合触发（入口恒可；webhook 节点设了无效）。 */
   autoFire: z.boolean().optional(),
+  /** session 节点挂起等人（问答/权限）时触发下游（非 session 节点设了拒）。 */
+  onBlocked: z.boolean().optional(),
 });
 
 const OrchestrationBody = z.object({
