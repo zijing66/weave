@@ -1410,11 +1410,12 @@ export function SessionMessages({
             embedded && 'overflow-hidden rounded border border-edge/[0.1]',
           )}
         >
-        {/* 加载态蒙版：半透明盖在气泡区上、不拦手势——下方气泡的渲染过程透出来
-            可见，居中胶囊提示加载中；renderReady（双 rAF 确认气泡真画完）揭走。
-            之后的实时数据（网络补旧/SSE）照常渲染。 */}
+        {/* 加载态蒙版：半透明盖在气泡区上、不拦手势——下方缓存气泡的渲染过程
+            透出来可见，居中胶囊提示加载中；缓存批次画完（双 rAF）揭走。只覆盖
+            本地缓存加载，实时接口的增量（网络页对账/旁白补采/SSE）不蒙、到了
+            照常渲染。 */}
         {!cacheReady && (
-          <div className="pointer-events-none absolute inset-0 z-10 bg-neutral-950/10">
+          <div className="pointer-events-none absolute inset-0 z-10 bg-neutral-950/40">
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="flex items-center gap-1.5 rounded-full border border-edge/[0.12] bg-neutral-900/90 px-3 py-1.5 text-xs text-neutral-400 shadow-mac">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

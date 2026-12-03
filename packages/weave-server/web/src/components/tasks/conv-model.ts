@@ -61,11 +61,18 @@ function idbReq<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** 缓存里的一条块：entries（含 cachedAt）+ 首次到达时刻（清理判据）。 */
+/** 缓存里的一条块：entries（含 cachedAt）+ 首次到达时刻（清理判据）。
+ *  `narration` = 旁白段（过程输出气泡的原始数据，无 eventId 不进 entries）——
+ *  只挂在**最后一个块**上（读的时候合并回来；写的时候每次整份覆盖，段账与
+ *  entries 同窗）。旧块无此字段 = 没存过旁白，按空处理。 */
 interface ConvChunk {
   entries: ConvEntry[];
   firstCachedAt: number;
+  narration?: NarrationSeg[];
 }
+
+/** 旁白段的缓存形状（与 use-conv-thread 的 state 同形）。 */
+export type NarrationSeg = { at: string | null; text: string; uuid?: string };
 
 /** 到达时刻记账：进缓存前给没有 cachedAt 的条目盖上现在（pipe 行不进缓存）。 */
 function stampCached(entries: readonly ConvEntry[]): ConvEntry[] {
@@ -116,8 +123,12 @@ export function prefetchConvCache(sessionId: string): void {
   void readConvCache(sessionId).catch(() => undefined);
 }
 
-/** 读：24h 内到达的块按 eventId 升序拼回（超窗块当作没有——下次写盘顺手清）。 */
-export async function readConvCache(sessionId: string): Promise<ConvEntry[] | null> {
+/** 读：24h 内到达的块按 eventId 升序拼回（超窗块当作没有——下次写盘顺手清）。
+ *  旁白段挂在最后一个块上，读出来随 entries 一并返回（`narration` null = 缓存里
+ *  没存过旁白，调用方维持 null 不当空账）。 */
+export async function readConvCache(
+  sessionId: string,
+): Promise<{ entries: ConvEntry[]; narration: NarrationSeg[] | null } | null> {
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
   const chunks = await withStore<ConvChunk[]>('readonly', async (store) => {
     const [all, keys] = await Promise.all([
@@ -140,7 +151,9 @@ export async function readConvCache(sessionId: string): Promise<ConvEntry[] | nu
       out.push(e);
     }
   }
-  return out.length > 0 ? out : null;
+  if (out.length === 0) return null;
+  const narration = [...chunks].reverse().find((c) => c.narration != null)?.narration ?? null;
+  return { entries: out, narration };
 }
 
 function tailEventIdOf(key: string): number {
@@ -151,9 +164,14 @@ function tailEventIdOf(key: string): number {
 /**
  * 写：条目按「连续同批到达段」切块（每段 ≤ CONV_CHUNK_MAX，键 = 段尾有事件的
  * eventId；补采条目（无 eventId）跟着前面的事件段走），已到窗口外的块顺手删。
- * 每块一个 put——重开窗口对账后重复写的块原值覆盖，无合并成本。
+ * 每块一个 put——重开窗口对账后重复写的块原值覆盖，无合并成本。旁白段整份挂
+ * 最后一个块（无 eventId 不参与切块；段账与 entries 同一份 24h 到达窗）。
  */
-export function writeConvCache(sessionId: string, entries: readonly ConvEntry[]): void {
+export function writeConvCache(
+  sessionId: string,
+  entries: readonly ConvEntry[],
+  narration: readonly NarrationSeg[] | null = null,
+): void {
   const stamped = stampCached(entries);
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
   // 切块：以有 eventId 的条目为段界（它就是块键），无事件的补采条目并入当前段。
@@ -176,6 +194,9 @@ export function writeConvCache(sessionId: string, entries: readonly ConvEntry[])
     }
   }
   flush();
+  if (chunks.length > 0 && narration != null) {
+    chunks[chunks.length - 1]!.chunk.narration = [...narration];
+  }
   void withStore('readwrite', async (store) => {
     // 顺手清：这个会话**超窗**的旧块整块删（翻页攒下的历史只要还在窗内就保留
     // ——写最新一页绝不把用户翻过的历史一起清掉；重叠键被新块原值覆盖）。
