@@ -20,6 +20,7 @@ import type { MessageAttachment, SessionDeliveryDiagnosis } from '../hooks/messa
 import { MessageDeliverer } from '../hooks/message-deliverer.js';
 import { readJson, sendJson } from './http.js';
 import { purgeSession } from '../hooks/session-purge.js';
+import { isArchivedSession } from '../hooks/session-sweeper.js';
 import { referencedSessionIds } from '../hooks/session-refs.js';
 import { readDaemonSettingsSync, readHooksEnabled } from './settings.js';
 import {
@@ -38,6 +39,7 @@ import { handleSessionControlRoutes } from './routes/session-control.js';
 import { handlePathRefRoutes } from './routes/path-refs.js';
 import { handleVisualizationRoutes } from './routes/visualizations.js';
 import { handlePetRoutes } from './routes/pets.js';
+import { handleClipboardTransferRoutes } from './routes/clipboard-transfer.js';
 import { handleSessionInsightRoutes } from './routes/session-insights.js';
 import { handleWatchRoutes } from './routes/watches.js';
 import { openSessionTerminal, transcriptState } from './session-open.js';
@@ -143,8 +145,11 @@ export async function handleHooksRoutes(
     pathname.startsWith('/visualizations/') ||
     pathname.startsWith('/extensions/') ||
     pathname === '/daemon/shutdown' ||
+    pathname === '/runtime/host' ||
+    pathname.startsWith('/runtime/host/') ||
     pathname === '/pets' ||
-    pathname.startsWith('/pets/');
+    pathname.startsWith('/pets/') ||
+    pathname.startsWith('/clipboard-transfer');
   if (!isOwnedPath) return false;
 
   // ---- hooks 管理域 → routes/hooks-admin.ts（规则 CRUD/插件面/派发/指令池）----
@@ -196,6 +201,36 @@ export async function handleHooksRoutes(
     return true;
   }
 
+  // ---- Runtime Host 生命周期（资源监控 Host 卡右上角启/停/重启）----
+  // GET /runtime/host — 在线状态（连接真值 + 手停闸，前端按它切「停止/启动」）。
+  // POST /runtime/host/{stop,start,restart} — 手停置闸抑制断线自愈；启动/重启
+  // 经 ensureHost（WMI 断链拉起，几秒）；手停后任何用户动作即解除闸。
+  if (pathname === '/runtime/host' && req.method === 'GET') {
+    if (!deps.runtimeSupervisor) {
+      sendJson(res, 501, { error: 'Runtime host is not available (daemon too old or disabled)' });
+      return true;
+    }
+    sendJson(res, 200, { connected: deps.runtimeSupervisor.connected });
+    return true;
+  }
+  const hostActionMatch = pathname.match(/^\/runtime\/host\/(stop|start|restart)$/);
+  if (hostActionMatch && req.method === 'POST') {
+    if (!deps.runtimeSupervisor) {
+      sendJson(res, 501, { error: 'Runtime host is not available (daemon too old or disabled)' });
+      return true;
+    }
+    const action = hostActionMatch[1] as 'stop' | 'start' | 'restart';
+    try {
+      if (action === 'stop') await deps.runtimeSupervisor.stopHost();
+      else if (action === 'start') await deps.runtimeSupervisor.startHost();
+      else await deps.runtimeSupervisor.restartHost();
+      sendJson(res, 200, { ok: true, action, connected: deps.runtimeSupervisor.connected });
+    } catch (e) {
+      sendJson(res, 409, { error: e instanceof Error ? e.message : 'Runtime host action failed' });
+    }
+    return true;
+  }
+
   // GET /dashboard — 总量 + 速率快照的一次性 REST 读（MCP weave-events 与调试用；
   // 前端不用它——仪表盘数据仍走 /events 的 dashboard.* 帧，绝不按请求扫库）。
   if (pathname === '/dashboard' && req.method === 'GET') {
@@ -240,7 +275,51 @@ export async function handleHooksRoutes(
           .slice(0, 100)
       : undefined;
     const hookSessions = deps.hookSessions;
-    const sessions = hookSessions.listWithCounts(projectId, sessionIds);
+    const rows = hookSessions.listWithCounts(projectId, sessionIds);
+    // 判活随返回（claude 注册表 + codex 锁探针缓存）：true/false=判得动，
+    // null=判不动（新鲜会话）不猜
+    const liveness = combinedLivenessOf();
+    // 已收纳分区（判据唯一实现 = isArchivedSession）：默认列表不含收纳区
+    // （`?archive=omit`），展开才单独取（`?archive=only`）——下游的重字段
+    // （宿主标题反查、转录/模型探测）只对真正发出的一批算。`?ids=` 增量补丁
+    // 按 id 取，不分区。
+    const archiveMode = url.searchParams.get('archive');
+    const archivedIds = new Set<string>();
+    /** projectId（'' = 无项目）→ 已收纳条数：列表是按项目渲染的，折叠头的计数要分项目。 */
+    const archivedByProject: Record<string, number> = {};
+    if (!sessionIds) {
+      const days = readDaemonSettingsSync().sessions?.archiveDays ?? 0;
+      if (days > 0) {
+        const now = Date.now();
+        const pending = new Set((deps.questionTracker?.snapshot() ?? []).map((q) => q.sessionId));
+        const busy = new Set(
+          (deps.hookDispatches?.list({ limit: 200 }) ?? [])
+            .filter((d) => d.status !== 'succeeded' && d.sessionId)
+            .map((d) => d.sessionId as string),
+        );
+        for (const s of rows) {
+          if (
+            isArchivedSession(s, {
+              days,
+              now,
+              pidAlive: pidAliveOf(s, liveness),
+              pendingIds: pending,
+              busyIds: busy,
+            })
+          ) {
+            archivedIds.add(s.sessionId);
+            const key = String(s.projectId ?? '');
+            archivedByProject[key] = (archivedByProject[key] ?? 0) + 1;
+          }
+        }
+      }
+    }
+    const sessions =
+      archiveMode === 'omit'
+        ? rows.filter((s) => !archivedIds.has(s.sessionId))
+        : archiveMode === 'only'
+          ? rows.filter((s) => archivedIds.has(s.sessionId))
+          : rows;
     // 分享角标（会话卡分享图标 + 观看数；项目卡聚合同一批）：一次全表，不逐行查。
     const shareCounts = new Map<string, number>();
     const shareViewers = new Map<string, number>();
@@ -250,10 +329,7 @@ export async function handleHooksRoutes(
       const v = activeViewers().get(share.id) ?? 0;
       if (v > 0) shareViewers.set(share.sessionId, (shareViewers.get(share.sessionId) ?? 0) + v);
     }
-    // 判活随返回（claude 注册表 + codex 锁探针缓存）：true/false=判得动，
-    // null=判不动（新鲜会话）不猜
     // （在途消息角标不在这里：走 SSE push 'inflightCounts'，见 InflightCountsRefresher）
-    const liveness = combinedLivenessOf();
     // 同会话活实例清单（claude 注册表）：>1 = Web 终端与外部终端双开，
     // 两份进程写同一份转录——前端据此亮告警、入口据此拒绝再开一个。
     const instancesById = combinedInstancesOf();
@@ -350,6 +426,9 @@ export async function handleHooksRoutes(
           transcriptPresent: transcriptState(present, s.hasRun),
         };
       }),
+      /** projectId（'' = 无项目）→ 已收纳条数（与 `sessions` 是否含收纳区无关）：
+       *  列表按项目渲染，折叠头的计数分项目给。`?ids=` 增量补丁不算分区，不给。 */
+      archivedByProject: sessionIds ? undefined : archivedByProject,
       modelCatalog: catalog,
     });
     return true;
@@ -704,6 +783,9 @@ export async function handleHooksRoutes(
 
   // ---- 宠物域 → routes/pets.ts（桌面宠物资产列举与 spritesheet 回吐）----
   if (await handlePetRoutes(req, res, deps, pathname, url)) return true;
+
+  // ---- 剪贴板传输域 → routes/clipboard-transfer.ts（浮球「发送接收」页引擎）----
+  if (await handleClipboardTransferRoutes(req, res, deps, pathname)) return true;
 
   // ---- 单条状态现查（「确认执行」缺口的消息面）：pending/delivering/delivered/
   //      acked/completed/failed 的投递管道全事实 + 时刻戳。pending 只活在队列文件里
