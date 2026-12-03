@@ -3,6 +3,7 @@
 import type { Harness } from '@weavecode/core/harness';
 import { apiFetch } from './client';
 import type { UploadFile } from './uploads';
+import type { NarrationSeg } from '@/components/tasks/conv-model';
 
 /** mirror of `PipeMessage` in packages/weave-server/src/hooks/message-deliverer.ts——
  *  在途视图（GET /sessions/:id/messages = listVisible：promptbox 队列行 ∪ 内存态）。
@@ -253,8 +254,8 @@ export const messageApi = {
       body: JSON.stringify({ path: rel }),
     }),
   /** 旁白：模型在一轮里的全部 assistant 正文（转录里认的；无该面 / 读不到 = null）。 */
-  sessionNarration: (sessionId: string): Promise<Array<{ at: string | null; text: string }> | null> =>
-    apiFetch<{ supported: boolean; narration: Array<{ at: string | null; text: string }> | null }>(
+  sessionNarration: (sessionId: string): Promise<NarrationSeg[] | null> =>
+    apiFetch<{ supported: boolean; narration: NarrationSeg[] | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/narration`,
     ).then((r) => r.narration),
   /** 对话回退锚点（宿主 rewind 在转录里留的；无该面 / 读不到 = null）。 */
