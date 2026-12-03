@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { HARNESS_LIFECYCLE, INJECTABLE_EVENTS } from '@weavecode/core';
-import { CLAUDE_MESSAGING } from '../claude/messaging.js';
+import { CLAUDE_MESSAGING, sessionHandoffOf } from '../claude/messaging.js';
 import { CLAUDE_PROMPT_INBOX } from '../claude/prompt-inbox.js';
 import { CLAUDE_PROMPT_RELAY } from '../claude/prompt.js';
 import { CLAUDE_RESUME } from '../claude/resume.js';
@@ -201,5 +201,24 @@ describe('MessagingSurface 契约', () => {
     expect(queueArgs.slice(0, -1).every((a) => !a.includes('&'))).toBe(true);
     expect(typeof bin).toBe('string');
     expect(bin.length).toBeGreaterThan(0);
+  });
+});
+
+describe('同一 TUI 里 /resume 换会话（sessionHandoffOf）', () => {
+  it('SessionEnd{reason:resume} = 被切走的旧会话；SessionStart{source:resume} = 接班的', () => {
+    expect(sessionHandoffOf('SessionEnd', { reason: 'resume' })).toBe('exit');
+    expect(sessionHandoffOf('SessionStart', { source: 'resume' })).toBe('successor');
+    // 两个方向不串：SessionEnd 的 source / SessionStart 的 reason 不参与判断
+    expect(sessionHandoffOf('SessionEnd', { source: 'resume' })).toBeNull();
+    expect(sessionHandoffOf('SessionStart', { reason: 'resume' })).toBeNull();
+  });
+
+  it('普通退出/启动与空载荷都不是换会话', () => {
+    expect(sessionHandoffOf('SessionEnd', { reason: 'other' })).toBeNull();
+    expect(sessionHandoffOf('SessionEnd', { reason: 'prompt_input_exit' })).toBeNull();
+    expect(sessionHandoffOf('SessionStart', { source: 'startup' })).toBeNull();
+    expect(sessionHandoffOf('Stop', { reason: 'resume' })).toBeNull();
+    expect(sessionHandoffOf('SessionEnd', null)).toBeNull();
+    expect(sessionHandoffOf('SessionEnd', undefined)).toBeNull();
   });
 });

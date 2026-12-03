@@ -81,6 +81,8 @@ export type HookBusMessage =
   /** 活动解闸：目标会话来了 hook 事件（宿主活着）→ unacked 暂停闸提前解除、
    *  队列续排；行保持「已发出未回执」等人重发（不发此帧则 web 倒计时挂到行消失）。 */
   | { kind: 'message.stallReleased'; messageId: string; sessionId: string; at: string }
+  /** 超窗未回执 / 投递中断：行保留标 stale（疑似未送达、可重发），不再清除。 */
+  | { kind: 'message.stale'; messageId: string; sessionId: string; at: string }
   | {
       kind: 'message.finished';
       messageId: string;
@@ -144,7 +146,7 @@ export type HookBusMessage =
       orchestrationId: number;
       runId: number;
       status: 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
-      trigger: 'manual' | 'webhook' | 'cron';
+      trigger: 'manual' | 'webhook' | 'cron' | 'blocked';
       deliveries: number;
       pendingCounts: Record<string, number>;
       at: string;

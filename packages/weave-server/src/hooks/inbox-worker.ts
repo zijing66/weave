@@ -6,6 +6,7 @@ import {
   effortLevelOf,
   frameFacts,
   permissionModeOf,
+  sessionHandoffOf,
   startedModelOf,
   switchedModelOf,
   type EventSource,
@@ -430,8 +431,11 @@ export interface IngestedHandlerDeps {
     /** 活动旁证：内建命令没有 UPS，宿主后续任何 hook 事件即「命令已执行」的证据，
      *  及时翻牌该会话「已发出未回执」的命令行（5s 短窗口只是兜底）。 */
     noteActivity?(sessionId: string): void;
-    /** 会话退出事件（`HARNESS_LIFECYCLE[<harness>].sessionExit`）= 旁路事实作废点。 */
-    sessionExited?(sessionId: string): void;
+    /**
+     * 会话退出事件（`HARNESS_LIFECYCLE[<harness>].sessionExit`）= 旁路事实作废点。
+     * `handoff` = 同一 TUI 里 `/resume` 换会话（进程没死）：pane 归接班会话，不关。
+     */
+    sessionExited?(sessionId: string, opts?: { handoff?: boolean }): void;
   };
   /** 终端拓扑即时对账（会话退出摘出分组 / 新会话 env 记上立刻进分组，不等 30s 周期）；缺省跳过。 */
   terminalTopologyKick?: () => void;
@@ -464,7 +468,7 @@ export interface IngestedHandlerDeps {
   /** 上传件落库面：回执命中时把该消息的随附图挂到开轮事件上（气泡缩略图）。 */
   uploads?: { linkToEvent(eventId: number, uploadIds: readonly string[]): void };
   /** headless 实例绑定（B4）：terminal 旁路带 Runtime 实例身份时回写会话 ↔ 实例。 */
-  agentInstances?: { bindSession(id: string, harnessSessionId: string): void };
+  agentInstances?: { bindSession(id: string, harnessSessionId: string, force?: boolean): void };
   /** 会话退出连带：杀掉绑定该会话的活 headless 实例（会话关了 TUI 不该再挂）。 */
   killInstancesOfSession?: (harnessSessionId: string) => void;
   /** 仪表盘速率快照：每条入库事件往当前 10 秒桶 +1（读侧不再扫时间窗口）。 */
@@ -478,9 +482,25 @@ export interface IngestedHandlerDeps {
  */
 export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxRecord[]): void {
   for (const record of records) {
-    const project = deps.projects.getById(record.projectId);
-    if (!project) continue;
-    deps.dashboardRate?.record();
+    // 兜底闸（口径同 server.ts 请求体闸）：单条后段异常（如 bindSession 的主线程
+    // 写撞上 worker 入库事务的瞬时 SQLITE_BUSY）只弃这一条、绝不炸 daemon——
+    // 这里是 message 端口回调，抛出即 uncaughtException。丢一拍无害：实例绑定、
+    // 回执认领这些挂点随下一条同类事件自然重试。
+    try {
+      handleIngestedRecord(deps, record);
+    } catch (e) {
+      console.error(
+        `[weave] inbox record handling failed (${record.input.eventType}, session ${record.input.sessionId ?? '-'}):`,
+        e,
+      );
+    }
+  }
+}
+
+function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): void {
+  const project = deps.projects.getById(record.projectId);
+  if (!project) return;
+  deps.dashboardRate?.record();
     let payload: NormalizedHookPayload | null = null;
     try {
       payload = JSON.parse(record.input.payload) as NormalizedHookPayload;
@@ -589,7 +609,12 @@ export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxR
       // headless 实例身份（spawn 注入、hook 旁路上报）同乘这班车：首个事件到达
       // 即把该会话绑到 agent_instances 行——会话行 → Web 终端 的入口全靠这条链。
       const runtimeInstance = record.terminalEnv?.[RUNTIME_INSTANCE_ENV];
-      if (runtimeInstance) deps.agentInstances?.bindSession(runtimeInstance, record.input.sessionId);
+      // 同一 TUI 里 `/resume` 换会话：接班会话的 SessionStart 要改绑（force），
+      // 否则实例永远挂在被切走的旧会话名下。
+      const handoff = sessionHandoffOf(record.input.eventType, payload?.raw);
+      if (runtimeInstance) {
+        deps.agentInstances?.bindSession(runtimeInstance, record.input.sessionId, handoff === 'successor');
+      }
       if (record.terminalEnv || isHarness(record.input.source)) {
         const src = record.input.source;
         if (isHarness(src) && deps.paneEnvSource?.(src) === 'launch') {
@@ -622,13 +647,18 @@ export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxR
         ? HARNESS_LIFECYCLE[record.input.source].sessionExit
         : null;
       if (exitEvent !== null && record.input.eventType === exitEvent) {
-        deps.messagePipe?.sessionExited?.(record.input.sessionId);
+        // 换会话（`SessionEnd{reason:'resume'}`）= 这条会话被切走，**进程没死**：
+        // pane、实例都归接班会话，照着退出收尾会把它一并打死。
+        const handoffExit = handoff === 'exit';
+        deps.messagePipe?.sessionExited?.(record.input.sessionId, { handoff: handoffExit });
         // 会话关了，绑定它的 headless 实例（Runtime Host 里的 TUI）一并退出——
         // 宿主进程没了，壳里跑着的 agent 不该继续占资源。
-        try {
-          deps.killInstancesOfSession?.(record.input.sessionId);
-        } catch {
-          /* 杀失败不拦 ingest（对账周期会兜底） */
+        if (!handoffExit) {
+          try {
+            deps.killInstancesOfSession?.(record.input.sessionId);
+          } catch {
+            /* 杀失败不拦 ingest（对账周期会兜底） */
+          }
         }
         // 退出即对账终端拓扑：撤销的定位要趁热报出去（显式 null 摘出分组），
         // 等 30s 周期的话会话行会一直挂在已关的终端块下。
@@ -645,7 +675,7 @@ export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxR
       const text = typeof raw?.last_assistant_message === 'string' ? raw.last_assistant_message : '';
       if (text && visualizeRefsIn(text).length > 0) deps.onVisualization?.(project.id);
     }
-    if (!deps.dispatcher) continue;
+    if (!deps.dispatcher) return;
     void deps.dispatcher
       .onIngest({
         eventId: record.eventId,
@@ -671,7 +701,6 @@ export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxR
         }
       })
       .catch(() => {}); // 分发失败永不影响采集
-  }
 }
 
 /** UPS 的 prompt 原文（raw.prompt）；非 UPS/缺字段 = null。 */

@@ -133,7 +133,7 @@ export function sideQuestionSurfaceOf(
   return surfaceFor?.(src) ?? null;
 }
 
-/** pane 定位（层② 共用）：locator 优先、标题+cwd 回落。 */
+/** pane 定位（层② 共用）：locator 优先 → 会话自己的 Runtime Host 实例 → 标题+cwd 回落。 */
 export async function locateTerminalPane(
   terminal: PromptTerminal | null,
   paneEnvs: ReadonlyMap<string, Record<string, string>>,
@@ -146,6 +146,9 @@ export async function locateTerminalPane(
     const located = await terminal.locatePane?.(env).catch(() => null);
     if (located) return { id: located };
   }
+  // web 会话的 pane = 绑定的活实例：没有 env 也能精确找到（不靠标题猜）。
+  const own = terminal.paneOfSession?.(session.sessionId) ?? null;
+  if (own) return { id: own };
   if (!session.title) return null;
   const want = session.title.replace(/^[✻✽✶✳✢⋅◦✦✧∘◐◑◒◓*]+\s*/, '');
   const pathKey = normalizeDirKey(project.path, process.platform);

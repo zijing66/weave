@@ -29,7 +29,7 @@ export type { PluginExecutor, PluginExecResult } from './plugins.js';
 export { CLAUDE_PLUGIN_STATE } from './plugin-state.js';
 export { CLAUDE_RESUME, CLAUDE_MIN_HOST_VERSION } from './resume.js';
 export { CLAUDE_DETECTOR } from './detect.js';
-export { CLAUDE_MESSAGING } from './messaging.js';
+export { CLAUDE_MESSAGING, sessionHandoffOf } from './messaging.js';
 export { CLAUDE_BLOCKING_PROMPT } from './questions.js';
 export { CLAUDE_PROMPT_RELAY } from './prompt.js';
 export { CLAUDE_PROMPT_INBOX } from './prompt-inbox.js';

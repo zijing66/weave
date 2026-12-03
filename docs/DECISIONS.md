@@ -2,6 +2,16 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-01
+
+- **TUI 内 `/resume` 换会话 = 不是退出（用户报告「关闭部署会话提示终端定位被 2c154e35 占着」+「定位根因」）**：本机实证时间线——09:54:26 对项目 868 `new-session` 起一只裸 `claude`（新会话 `bswmanager-src-36`），用户在该 TUI 里 `/resume` 回旧会话「部署」：`SessionStart{source:'resume'}` 与 `SessionEnd{reason:'resume'}` 相隔 1ms 同进程发出（同一份 pane env）。weave 把这条 SessionEnd 当进程退出处理——`killInstancesOfSession` + `closePaneBestEffort` 用旧会话的 env 快照把**正在跑接班会话的 pane** 关掉（实例 3s 后以 `0xC000013A` 退出，正是刚 resume 出来的「部署」）；同时 `notePaneEnv` 先到先得把接班会话记成冲突，`sessionExited` 只清 paneEnvs、不清 `paneEnvConflicts` ⇒ 29 分钟后 `close-pane` 仍 409（被挡会话空闲、冲突永不重判）。定案：① 判据归 claude adapter `sessionHandoffOf(eventType, raw)`（`SessionEnd{reason:'resume'}`='exit'、`SessionStart{source:'resume'}`='successor'），server 不自拼 `reason` 键形；② handoff 的 SessionEnd 不杀实例、不关 pane，`bindSession(id, sessionId, force)` 让接班会话把实例改绑过来（原先首绑即定 ⇒ 实例永远挂在被切走的会话名下）；③ `sessionExited` 清掉以退出者为持有人的冲突，handoff 时把被挡的接班会话认作正主（同一份 env）。教训：`HARNESS_LIFECYCLE.sessionExit` 注释「只覆盖正常退出」不完整——`reason:'resume'` 是**换会话**，进程仍在。
+
+- **pane 定位补第三源：会话自己的 Runtime Host 实例（同日续报「关闭会话失败：找不到会话所在的终端窗口」的后手）**：上一个 bug 已把「部署」的 pane env 删掉、会话又空闲不再上报 ⇒ 修好冲突后关闭仍 409——`locateTerminalPane` 只有「env → 标题+cwd」两源，而 web 会话的 pane 不在外部终端 pane 列表里、标题回落命不中。新增 `PromptTerminal.paneOfSession(sessionId)`（可选能力位）：合并通道按 `agent_instances.liveBySession` 取该会话绑定的活 headless 实例（多开取 startedAt 最晚者，同「后到者赢」裁决），pane id = instanceId 直连 headless 后端。插在 env 之后、标题之前；冲突闸仍先于它（不绕过「别打进别人终端」）。收益覆盖关闭/停止/作答全部层② 动作，不止 close。另一个背景事实：该会话本就同会话双开（11-30 起的 web 实例 `cmd /c claude --resume` 至今活着，09:54 又被新终端 resume 了一次）。
+
+## 2026-11-30
+
+- **「已收纳」会话默认不查询、展开才懒加载（用户原话「已收纳会话应当默认收起，不要查询。只有点击展开时，才查询，懒加载」）**：旧实现是纯前端分区——`GET /sessions` 恒带全部 200 行（含收纳区），web 拿 `archiveExempt` + `olderThanDays` 在内存里分流，收起只是不渲染 DOM。代价 = 每次刷新（15s 兜底 + 事件驱动）都替一批没人看的旧会话白算重字段（宿主标题反查 `sessionTitleOf`、转录/模型/上下文探测、终端/实例/分享角标全表聚合）。新口径：判据下沉服务端（唯一实现 = `isArchivedSession`：超 `sessions.archiveDays` 天且回合没开、进程不在、无待答、无未收尾派发），`GET /sessions?archive=omit` 默认列表排除收纳区并回 `archivedByProject` 计数、`?archive=only` 只回收纳区（展开时才拉）；web 折叠头显示服务端计数，点开才 `loadArchived()` 把那批行并进账本。**放弃的两条旧豁免**：`selected`/`draft`（纯客户端态，服务端不可知）——收纳行被选中时不再自动上浮到活动列表，展开后在收纳区里高亮；判断依据是收纳 = 旧且安静，选中/草稿不改变这个事实。联邦与 SettingsModal/RpgView 等旧调用方走缺省（全部），行为不变。
+
 ## 2026-11-23
 
 - **skill 同步覆盖抹手工文件：不改产品，只文档（用户裁决选「3 不改，只文档说明」）**：起因 = `~/.claude/skills/zj-code-ui-arch-model/engine/`（从 archify 手工拷的增量，11MB）一天内被资源管理「同步全部」删两次——接口日志钉死 17:37/17:52 两笔 `POST /projects/146/sync-all`（origin=user、Edge UA），`applyUpdate` 的语义就是 rm 安装副本整目录 + 从库源 cp 回来，副本里库源之外的文件必被抹；`custom` 只按「`findSkillSource` 找不到 skill 名」判，不按内容差异放宽（刻意的：手改过 SKILL.md 的副本仍可被库源拉回）。修复路径归 skill 维护方：engine 已提交进库源 zj-skills 仓（ff64e84），同步即照抄；peer 会话核对安装副本与库源 diff 零差异闭环。曾给用户三个候选（本地增量判 custom / 同步前弹 diff / 文档说明），用户选 3——产品行为维持现状，文档口径见 CLAUDE.md §14 与 ARCHITECTURE-DETAIL §14（含「目录被删先查 sync-all/update 接口日志」的排查口诀）。

@@ -65,7 +65,7 @@ export interface HookPipelineDeps {
   /** 终端拓扑即时对账（会话退出后立刻摘出终端分组，不等 30s 周期）。 */
   terminalTopologyKick?: () => void;
   /** headless 实例绑定（B4）：ingest 见 Runtime 实例身份时回写会话 ↔ 实例。 */
-  agentInstances?: { bindSession(id: string, harnessSessionId: string): void };
+  agentInstances?: { bindSession(id: string, harnessSessionId: string, force?: boolean): void };
   /** 会话退出连带杀实例（会话关了 TUI 不该再挂）；缺省不杀。 */
   killInstancesOfSession?: (harnessSessionId: string) => void;
 }

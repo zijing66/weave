@@ -32,6 +32,21 @@ describe('AgentInstanceRepository live counting', () => {
     expect(repo.liveHeadlessCounts()).toEqual({ 1: 2, 2: 2 });
   });
 
+  it('bindSession：首绑即定；force = 同一 TUI 换会话时改绑（不能老挂在被切走的会话名下）', () => {
+    create('b1', 1, 'running');
+    const sessionOf = (id: string) =>
+      (db.prepare('select harness_session_id from agent_instances where id = ?').get(id) as {
+        harness_session_id: string | null;
+      }).harness_session_id;
+
+    repo.bindSession('b1', 'sess-a');
+    repo.bindSession('b1', 'sess-b');
+    expect(sessionOf('b1')).toBe('sess-a');
+
+    repo.bindSession('b1', 'sess-b', true);
+    expect(sessionOf('b1')).toBe('sess-b');
+  });
+
   it('liveShellOf returns the newest live shell instance only', () => {
     create('s1', 1, 'exited', 'shell');
     create('s2', 1, 'running', 'shell');

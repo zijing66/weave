@@ -89,6 +89,23 @@ export function combinedInstancesOf(): Map<string, number[]> {
   return map;
 }
 
+/** 「会话 → 活进程 pid 清单 + 归属 harness」合并（只答声明了 instances 探测的面）。 */
+export function combinedInstancesWithHarness(): Array<{
+  sessionId: string;
+  pids: number[];
+  harness: string;
+}> {
+  const out: Array<{ sessionId: string; pids: number[]; harness: string }> = [];
+  for (const { harness, surface } of livenessSurfaces()) {
+    if (!surface.instances) continue;
+    for (const [sessionId, pids] of surface.instances()) {
+      if (pids.length === 0) continue;
+      out.push({ sessionId, pids, harness });
+    }
+  }
+  return out;
+}
+
 /** 测试用：清缓存与刷新循环状态（primed 一并复位，重启后首拍语义复原）。 */
 export function resetCombinedLivenessForTest(): void {
   if (refreshTimer) {

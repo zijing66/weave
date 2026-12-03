@@ -119,8 +119,18 @@ export class AgentInstanceRepository {
       .run(errorMessage, new Date().toISOString(), id);
   }
 
-  /** headless 实例 ↔ 会话绑定（hook 旁路上报的 instanceId 归因）：首绑即定，不覆盖。 */
-  bindSession(id: string, harnessSessionId: string): void {
+  /**
+   * headless 实例 ↔ 会话绑定（hook 旁路上报的 instanceId 归因）：首绑即定，不覆盖。
+   * `force` = 同一 TUI 里 `/resume` 换会话（接班会话的 SessionStart）：进程没换、
+   * 绑的会话换了——不覆盖的话实例永远挂在被切走的旧会话名下（它的退出会把实例杀错）。
+   */
+  bindSession(id: string, harnessSessionId: string, force = false): void {
+    if (force) {
+      this.db
+        .prepare(`UPDATE agent_instances SET harness_session_id = ? WHERE id = ?`)
+        .run(harnessSessionId, id);
+      return;
+    }
     this.db
       .prepare(`UPDATE agent_instances SET harness_session_id = ? WHERE id = ? AND harness_session_id IS NULL`)
       .run(harnessSessionId, id);

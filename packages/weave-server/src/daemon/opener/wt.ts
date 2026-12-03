@@ -97,6 +97,14 @@ const WT_SHELL_EXES = new Set([
 ]);
 
 /**
+ * agent TUI（claude/codex，裸名或 node 包装）：启动即 chdir 到会话项目根——
+ * 它的 PEB cwd 才是这个 pane「用户视角的工作目录」。shell 链尾（尤其 PowerShell）
+ * 的 PEB cwd 会停在启动目录：PowerShell 的 Set-Location 只动 provider 层，
+ * 不更新进程当前目录（实测 pwsh 里 cd 后起 claude，shell PEB 仍指 home）。
+ */
+const WT_AGENT_EXES = new Set(['claude.exe', 'codex.exe', 'node.exe']);
+
+/**
  * pane 反查（纯函数）：pane 根 = WindowsTerminal 直接子进程里非 OpenConsole
  * 的那些（shell 启动器 / cmd 包装 / claude 直跑……）。cwd 取「最深 shell 链
  * 尾」：Git Bash 的 bin/bash 只是启动器（cwd 停在启动目录），真正交互的
@@ -125,6 +133,21 @@ export function wtPanes(rows: readonly WtProcRow[]): { pid: number; cwd: string 
       node = shells.reduce((a, b) =>
         b.created > a.created || (b.created === a.created && b.pid > a.pid) ? b : a,
       );
+    }
+    // 链尾 shell 下挂 agent TUI（用户在 shell 里起 claude/codex）：pane 归属跟
+    // agent 的 cwd 走（见 WT_AGENT_EXES 注）——shell 自己的 PEB cwd 在
+    // PowerShell 下与用户视角脱钩，链尾 cwd 会把 pane 错归到启动目录。
+    if (WT_SHELL_EXES.has(node.name)) {
+      const agents = (byParent.get(node.pid) ?? []).filter((k) => WT_AGENT_EXES.has(k.name));
+      const agent = agents.length > 0
+        ? agents.reduce((a, b) =>
+            b.created > a.created || (b.created === a.created && b.pid > a.pid) ? b : a,
+          )
+        : null;
+      if (agent?.cwd) {
+        panes.push({ pid: r.pid, cwd: agent.cwd });
+        continue;
+      }
     }
     panes.push({ pid: r.pid, cwd: node.cwd });
   }
