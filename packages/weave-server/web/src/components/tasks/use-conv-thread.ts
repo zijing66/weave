@@ -90,15 +90,20 @@ export function useConvThread(deps: {
     setNarration(null);
     void readConvCache(sessionId).then((cached) => {
       if (!alive || !cached) return;
-      // 旁白段随缓存回填（缓存里没存过 = null，等实时接口落账；有就先出画）
-      if (cached.narration != null) setNarration((prev) => prev ?? cached.narration);
+      // 旁白条目（narration: true 类型标记）按类型拆回旁白账，随缓存先出画；
+      // 事件条目照旧进 entries
+      const cachedNarration = cached
+        .filter((e) => e.narration === true)
+        .map(({ narration: _n, cachedAt: _c, ...seg }) => seg);
+      if (cachedNarration.length > 0) setNarration((prev) => prev ?? cachedNarration);
       setEntries((prev) => {
+        const events = cached.filter((e) => e.narration !== true);
         if (prev && prev.length > 0) {
           // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
           const seen = new Set(prev.map((e) => e.key));
-          return [...cached.entries.filter((e) => !seen.has(e.key)), ...prev];
+          return [...events.filter((e) => !seen.has(e.key)), ...prev];
         }
-        return cached.entries;
+        return events;
       });
     });
     return () => {
@@ -323,34 +328,8 @@ export function useConvThread(deps: {
 
   // 缓存写盘节流：entries 随 SSE 500ms 一拍刷新，逐拍 JSON.stringify 上百条长
   // 正文再同步写 sessionStorage 会卡主线程（会话越长越明显）。攒到 2s 写一次，
-  // 切会话/卸载时补写最后一版——缓存只是加速，晚两秒不影响正确性。旁白段整份
-  // 随最后一块落盘（过程输出气泡进缓存，重开先出画——2026-12-03 用户裁决）。
-  const latestEntries = useRef(entries);
-  latestEntries.current = entries;
-  const latestNarration = useRef(narration);
-  latestNarration.current = narration;
-  const cacheTimer = useRef<number | null>(null);
-  const lastCacheWrite = useRef(0);
-  useEffect(() => {
-    if (!entries || entries.length === 0) return;
-    if (cacheTimer.current !== null) return;
-    const wait = Math.max(0, 2_000 - (Date.now() - lastCacheWrite.current));
-    cacheTimer.current = window.setTimeout(() => {
-      cacheTimer.current = null;
-      lastCacheWrite.current = Date.now();
-      const cur = latestEntries.current;
-      if (cur && cur.length > 0) writeConvCache(sessionId, cur, latestNarration.current);
-    }, wait);
-  }, [entries, sessionId]);
-  useEffect(
-    () => () => {
-      if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
-      cacheTimer.current = null;
-      const cur = latestEntries.current;
-      if (cur && cur.length > 0) writeConvCache(sessionId, cur, latestNarration.current);
-    },
-    [sessionId],
-  );
+  // 切会话/卸载时补写最后一版——缓存只是加速，晚两秒不影响正确性。（写盘在
+  // thread 拼装之后，见下方「缓存写盘」——旁白条目随 thread 同窗落盘。）
 
   // SSE：开/闭轮事件帧补对话尾部，其余事件帧刷生成中的滚动带，message.* 帧刷
   // 在途投递行（三路共用一次防抖）。**防抖窗内的事件只累加、不互相覆盖**：
@@ -647,6 +626,34 @@ export function useConvThread(deps: {
     });
     return () => cancelAnimationFrame(id);
   }, [thread, minimized]);
+  // 缓存写盘节流（entries 随 SSE 500ms 一拍刷新，逐拍 stringify 上百条长正文会卡
+  // 主线程）：攒到 2s 写一次，切会话/卸载时补写最后一版。写的是拼装后的 thread
+  // ——旁白条目（narration: true 类型标记）与事件条目同列表同窗落盘，读回来按
+  // 类型拆账（过程输出气泡进缓存，重开先出画——2026-12-03 用户裁决）。
+  const latestThread = useRef(thread);
+  latestThread.current = thread;
+  const cacheTimer = useRef<number | null>(null);
+  const lastCacheWrite = useRef(0);
+  useEffect(() => {
+    if (!entries || entries.length === 0) return;
+    if (cacheTimer.current !== null) return;
+    const wait = Math.max(0, 2_000 - (Date.now() - lastCacheWrite.current));
+    cacheTimer.current = window.setTimeout(() => {
+      cacheTimer.current = null;
+      lastCacheWrite.current = Date.now();
+      const cur = latestThread.current;
+      if (cur.length > 0) writeConvCache(sessionId, cur);
+    }, wait);
+  }, [entries, sessionId]);
+  useEffect(
+    () => () => {
+      if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
+      cacheTimer.current = null;
+      const cur = latestThread.current;
+      if (cur.length > 0) writeConvCache(sessionId, cur);
+    },
+    [sessionId],
+  );
   /** 最新那条回复（计划也算一条）：缺省只展开它，更早的回复在气泡里收成三行。 */
   const newestAssistantKey = useMemo(() => {
     for (let i = thread.length - 1; i >= 0; i--) {
