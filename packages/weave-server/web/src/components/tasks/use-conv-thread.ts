@@ -19,10 +19,12 @@ import {
   isGenerating,
   isNarrating,
   failedTail,
+  insertNarrationSegs,
+  promoteNarration,
+  reconcileNarrationSegs,
   removableOf,
   withCommands,
   withLocalOptimistic,
-  withNarration,
   withPlan,
   withPreQuestion,
   withAnswers,
@@ -32,6 +34,7 @@ import {
   stampArrived,
   type ConvEntry,
   type ConvFilter,
+  type NarrationSeg,
 } from './conv-model';
 /** 一页对话条目（默认首屏窗口 = 最新这一页；向上翻页同宽）。 */
 const CONV_PAGE = 10;
@@ -77,6 +80,7 @@ export function useConvThread(deps: {
 
   // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
+  // 旁白段住在这同一份列表里（narration: true 条目），缓存只有一份数据。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
   // 蒙版揭走 = 缓存批次画完：entries 首次落位（缓存读到，无缓存时网络页到也算）
   // 后连等两帧 rAF——第一帧 commit、第二帧 paint。旁白（过程输出气泡）已进同一份
@@ -87,23 +91,15 @@ export function useConvThread(deps: {
     let alive = true;
     setEntries(null);
     setRenderReady(false);
-    setNarration(null);
     void readConvCache(sessionId).then((cached) => {
       if (!alive || !cached) return;
-      // 旁白条目（narration: true 类型标记）按类型拆回旁白账，随缓存先出画；
-      // 事件条目照旧进 entries
-      const cachedNarration = cached
-        .filter((e) => e.narration === true)
-        .map(({ narration: _n, cachedAt: _c, ...seg }) => seg);
-      if (cachedNarration.length > 0) setNarration((prev) => prev ?? cachedNarration);
       setEntries((prev) => {
-        const events = cached.filter((e) => e.narration !== true);
         if (prev && prev.length > 0) {
           // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
           const seen = new Set(prev.map((e) => e.key));
-          return [...events.filter((e) => !seen.has(e.key)), ...prev];
+          return [...cached.filter((e) => !seen.has(e.key)), ...prev];
         }
-        return events;
+        return cached;
       });
     });
     return () => {
@@ -122,8 +118,17 @@ export function useConvThread(deps: {
   const [preQuestion, setPreQuestion] = useState<{ at: string; text: string } | null>(null);
   /** 作答回显（落定笔里解析的；没答过 / 无该面 = null，不摆）。 */
   const [answers, setAnswers] = useState<ReadonlyArray<{ at: string; question: string; answer: string }> | null>(null);
-  /** 旁白：转录补采的中间 assistant 输出（无该面 / 读不到 = null，不摆）。 */
-  const [narration, setNarration] = useState<ReadonlyArray<{ at: string | null; text: string }> | null>(null);
+  /** 旁白：转录补采的中间 assistant 输出——并进 entries（narration 条目），
+   *  这里只留全量对账的合并入口（SSE 增量与缓存同走 entries）。 */
+  const mergeNarration = useCallback(
+    (segs: readonly NarrationSeg[], reconcile: boolean): void => {
+      if (segs.length === 0) return;
+      setEntries((prev) =>
+        reconcile ? reconcileNarrationSegs(prev ?? [], segs) : insertNarrationSegs(prev ?? [], segs),
+      );
+    },
+    [],
+  );
   /** 回退锚点（宿主 rewind 在转录里留的；无该面 / 读不到 = null，不标）。 */
   const [rewinds, setRewinds] = useState<ReadonlyArray<{ at: string; boundaryAt: string | null }> | null>(null);
   /** 内建命令的执行回显（转录里认出来的；null = 这个 harness 不记）。 */
@@ -268,15 +273,17 @@ export function useConvThread(deps: {
   }, [sessionId]);
 
 
-  /** 旁白（转录里认的）：取不到就当没有——没有该面的 harness / 读不到转录是常态。
-   *  失败保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走。 */
+  /** 旁白全量对账（转录里认的）：整份重并（摘旧段再插新段）——转录被压缩重写
+   *  / 换文件后旧段随 daemon 全量重解析自然退场，append 永不删会留孤儿。读崩
+   *  保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走。 */
   const loadNarration = useCallback(async (): Promise<void> => {
     try {
-      setNarration(await api.sessionNarration(sessionId));
+      const segs = await api.sessionNarration(sessionId);
+      if (segs) mergeNarration(segs, true);
     } catch {
       // 保留旧值：narration 是补采面，读崩多半是转录正被写，下一拍还会再来
     }
-  }, [sessionId]);
+  }, [mergeNarration, sessionId]);
 
   /** 回退锚点（转录里认的）：取不到就当没有——没 rewind 过 / 无该面是常态。 */
   const loadRewinds = useCallback(async (): Promise<void> => {
@@ -404,18 +411,18 @@ export function useConvThread(deps: {
     };
   }, [lifecycle, loadExecutions, loadLive, loadNarration, loadNewest, loadPlan, loadPreQuestion, loadRewinds, refreshMessages, sessionId, setMessages]);
 
-  // 旁白增量帧：daemon 的监视器从转录新字节里认出新段即推过来，直接 append
-  // （亚秒进场，不重拉不轮询）。与全量拉的对账由 withNarration 的同文案去重兜底
-  // ——帧先到、全量拉后到也不会摆出重复段。
+  // 旁白增量帧：daemon 的监视器从转录新字节里认出新段即推过来，按稳定键并进
+  // entries（亚秒进场，不重拉不轮询；同键覆盖 = 同一段，帧先到、全量拉后到
+  // 也不会摆出重复段）。
   useEffect(() => {
     const off = subscribeHook((f) => {
       if (f.kind !== 'narration.updated' || f.sessionId !== sessionId) return;
       const segs = f.segs;
       if (!segs?.length) return;
-      setNarration((prev) => [...(prev ?? []), ...segs]);
+      mergeNarration(segs, false);
     }, ['narration.updated']);
     return off;
-  }, [sessionId]);
+  }, [mergeNarration, sessionId]);
 
   // 档位快照帧（`/effort` 在 hook 域零事件，SSE 开闭轮那两条路全不通）：本会话的
   // 档位变了 = 转录里落了新的命令执行行（命令回显读的就是转录）——补一拍
@@ -605,12 +612,12 @@ export function useConvThread(deps: {
     () =>
       attachDeliveries(
         withCommands(
-          withRewinds(withPlan(withNarration(withPreQuestion(withAnswers(entries ?? [], answers), preQuestion), narration), plan), rewinds),
+          withRewinds(withPlan(promoteNarration(withPreQuestion(withAnswers(entries ?? [], answers), preQuestion)), plan), rewinds),
           executions,
         ),
         manualDeliveries,
       ),
-    [answers, entries, executions, manualDeliveries, narration, plan, preQuestion, rewinds],
+    [answers, entries, executions, manualDeliveries, plan, preQuestion, rewinds],
   );
   // 过程输出迟加载 / 图片解码把内容撑高：恢复后头几拍里视口被顶走就重放锚原位
   // （限恢复后 3 拍，之后交给用户——不能终身抢滚动）。**stick 在场不重放**：
@@ -627,11 +634,12 @@ export function useConvThread(deps: {
     return () => cancelAnimationFrame(id);
   }, [thread, minimized]);
   // 缓存写盘节流（entries 随 SSE 500ms 一拍刷新，逐拍 stringify 上百条长正文会卡
-  // 主线程）：攒到 2s 写一次，切会话/卸载时补写最后一版。写的是拼装后的 thread
-  // ——旁白条目（narration: true 类型标记）与事件条目同列表同窗落盘，读回来按
-  // 类型拆账（过程输出气泡进缓存，重开先出画——2026-12-03 用户裁决）。
-  const latestThread = useRef(thread);
-  latestThread.current = thread;
+  // 主线程）：攒到 2s 写一次，切会话/卸载时补写最后一版。写数据层 entries 本体
+  // ——旁白条目（narration: true）与事件条目同列表同窗落盘，读回来直接出画
+  // （缓存只有这一份数据——2026-12-03 用户裁决；pipe/升格本来就不在数据层，
+  // 拼装派生不进缓存）。
+  const latestEntries = useRef(entries);
+  latestEntries.current = entries;
   const cacheTimer = useRef<number | null>(null);
   const lastCacheWrite = useRef(0);
   useEffect(() => {
@@ -641,16 +649,16 @@ export function useConvThread(deps: {
     cacheTimer.current = window.setTimeout(() => {
       cacheTimer.current = null;
       lastCacheWrite.current = Date.now();
-      const cur = latestThread.current;
-      if (cur.length > 0) writeConvCache(sessionId, cur);
+      const cur = latestEntries.current;
+      if (cur && cur.length > 0) writeConvCache(sessionId, cur);
     }, wait);
   }, [entries, sessionId]);
   useEffect(
     () => () => {
       if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
       cacheTimer.current = null;
-      const cur = latestThread.current;
-      if (cur.length > 0) writeConvCache(sessionId, cur);
+      const cur = latestEntries.current;
+      if (cur && cur.length > 0) writeConvCache(sessionId, cur);
     },
     [sessionId],
   );

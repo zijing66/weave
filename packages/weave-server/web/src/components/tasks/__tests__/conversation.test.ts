@@ -8,6 +8,10 @@ import {
   filterThread,
   isGenerating,
   isNarrating,
+  insertNarrationSegs,
+  narrationKeyOf,
+  promoteNarration,
+  reconcileNarrationSegs,
   openTerminalStateOf,
   queueStatusKey,
   removableOf,
@@ -538,7 +542,7 @@ describe('withNarration（转录补采的中间输出当对话气泡）', () => 
     const out = withNarration(thread, [{ at: at(5), text: '先说结论：改三处。' }]);
     expect(out.map((e) => [e.key, e.role, e.narration])).toEqual([
       ['e1', 'user', undefined],
-      ['n' + at(5) + ':0', 'assistant', true],
+      ['n' + at(5) + ':先说结论：改三处。', 'assistant', true],
       ['e9', 'assistant', undefined],
     ]);
   });
@@ -575,15 +579,15 @@ describe('withNarration（转录补采的中间输出当对话气泡）', () => 
     ]);
     expect(out.map((e) => [e.key, e.narration])).toEqual([
       ['e1', undefined],
-      ['n' + at(3) + ':0', true],
-      ['n' + at(5) + ':1', undefined],
+      ['n' + at(3) + ':过程碎语', true],
+      ['n' + at(5) + ':改完并提交了', undefined],
       ['e9', undefined],
     ]);
   });
 
   it('⑦ 有 Stop 收尾的轮不升格（闭轮气泡挡在中间）——只有单段旁白也一样', () => {
     const out = withNarration(thread, [{ at: at(5), text: '过程碎语' }]);
-    expect(out.every((e) => e.narration === undefined || e.key === 'n' + at(5) + ':0')).toBe(true);
+    expect(out.find((e) => e.text === '过程碎语')!.key).toBe('n' + at(5) + ':过程碎语');
     expect(out.find((e) => e.text === '过程碎语')!.narration).toBe(true);
   });
 
@@ -665,6 +669,80 @@ describe('withNarration（转录补采的中间输出当对话气泡）', () => 
     const units = stackUnitsOf(out);
     const userCount = units.filter((u) => u.kind === 'entry' && u.entry.role === 'user').length;
     expect(userCount).toBe(2);
+  });
+});
+
+describe('insertNarrationSegs（旁白段并进 entries——主对话并档后的唯一收口）', () => {
+  const base: ConvEntry[] = [
+    { key: 'e1', eventId: 1, role: 'user', at: at(1), text: '问' },
+    { key: 'e9', eventId: 9, role: 'assistant', at: at(9), text: '收尾' },
+  ];
+
+  it('稳定键：uuid 优先；无 uuid = 时刻 + 归一文案（跨来路可重合）', () => {
+    expect(narrationKeyOf({ at: at(5), text: ' 一段 话 ', uuid: 'u1' })).toBe('u1');
+    expect(narrationKeyOf({ at: at(5), text: ' 一段 话 ' })).toBe(`n${at(5)}:一段 话`);
+    expect(narrationKeyOf({ at: null, text: 'x' })).toBeNull();
+  });
+
+  it('键相同 = 同一段，后到覆盖（全量拉字段更全），不重复插入', () => {
+    const once = insertNarrationSegs(base, [{ at: at(5), text: '先查一下', uuid: 'u1' }]);
+    expect(once.map((e) => e.key)).toEqual(['e1', 'u1', 'e9']);
+    // SSE 先到（只有 at/text），全量拉后到（带 tokens）：键相同 → 覆盖而非并存
+    const twice = insertNarrationSegs(once, [
+      { at: at(5), text: '先查一下', uuid: 'u1', tokens: { in: 10, out: 5 } },
+    ]);
+    expect(twice.filter((e) => e.narration === true)).toHaveLength(1);
+    expect(twice.find((e) => e.key === 'u1')?.tokens).toEqual({ in: 10, out: 5 });
+  });
+
+  it('无 uuid 的段按兜底键去重：同刻同文案（空白差异不算）两路各到一份只落一条', () => {
+    const once = insertNarrationSegs(base, [{ at: at(5), text: '过程输出' }]);
+    const twice = insertNarrationSegs(once, [{ at: at(5), text: ' 过程输出 ' }]);
+    expect(twice.filter((e) => e.narration === true)).toHaveLength(1);
+  });
+
+  it('与收尾气泡同文案的跳过（Stop.lam 本来就在）；同刻 tie 规则照旧（user 算更晚）', () => {
+    const dup = insertNarrationSegs(base, [{ at: at(9), text: '收尾' }]);
+    expect(dup.filter((e) => e.narration === true)).toHaveLength(0);
+    const tie = insertNarrationSegs(
+      [{ key: 'e1', eventId: 1, role: 'user', at: at(1), text: '问' }],
+      [{ at: at(1), text: '同刻旁白' }],
+    );
+    expect(tie.map((e) => e.role)).toEqual(['assistant', 'user']);
+  });
+
+  it('promoteNarration：显式轮次末段升格（narrated），前面的段留叠层', () => {
+    const merged = insertNarrationSegs(base, [
+      { at: at(3), text: '先查', uuid: 'u-a', promptIndex: 0, turnIndex: 0 },
+      { at: at(5), text: '答完了', uuid: 'u-b', promptIndex: 0, turnIndex: 0 },
+    ]);
+    const out = promoteNarration(merged);
+    expect(out.find((e) => e.key === 'u-a')?.narration).toBe(true);
+    expect(out.find((e) => e.key === 'u-b')?.narrated).toBe(true);
+  });
+
+  it('reconcileNarrationSegs：摘掉全部旧旁白条目再并新段（转录重写自愈），事件条目原样', () => {
+    const withStale = insertNarrationSegs(base, [{ at: at(5), text: '旧段', uuid: 'stale' }]);
+    const out = reconcileNarrationSegs(withStale, [{ at: at(6), text: '新段', uuid: 'fresh' }]);
+    expect(out.some((e) => e.key === 'stale')).toBe(false);
+    expect(out.some((e) => e.key === 'fresh')).toBe(true);
+    expect(out.filter((e) => e.narration !== true).map((e) => e.key)).toEqual(['e1', 'e9']);
+  });
+
+  it('reconcile + promote 组合：升格只发生在派生层，再对账不残留 narrated', () => {
+    const merged = reconcileNarrationSegs(base, [
+      { at: at(3), text: '先查', uuid: 'u-a', promptIndex: 0, turnIndex: 0 },
+      { at: at(5), text: '答完了', uuid: 'u-b', promptIndex: 0, turnIndex: 0 },
+    ]);
+    const promoted = promoteNarration(merged);
+    expect(promoted.find((e) => e.key === 'u-b')?.narrated).toBe(true);
+    // 下一拍全量对账（数据层还是平铺段）：升格重派生，不因上次升格丢段
+    const again = promoteNarration(reconcileNarrationSegs(promoted, [
+      { at: at(3), text: '先查', uuid: 'u-a', promptIndex: 0, turnIndex: 0 },
+      { at: at(5), text: '答完了', uuid: 'u-b', promptIndex: 0, turnIndex: 0 },
+    ]));
+    expect(again.find((e) => e.key === 'u-b')?.narrated).toBe(true);
+    expect(again.find((e) => e.key === 'u-a')?.narration).toBe(true);
   });
 });
 

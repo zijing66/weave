@@ -142,6 +142,9 @@ export async function readConvCache(sessionId: string): Promise<ConvEntry[] | nu
       out.push(e);
     }
   }
+  // 旁白条目（无 eventId 的补采段）不按事件序、按时刻归位：块序拼回只保证
+  // 事件段单调，旁白夹在中间，读回来重排一次才与写盘前的 entries 同序。
+  out.sort((a, b) => (a.eventId !== undefined && b.eventId !== undefined ? 0 : Date.parse(a.at) - Date.parse(b.at)));
   return out.length > 0 ? out : null;
 }
 
@@ -1004,6 +1007,84 @@ function sameNarration(a: string, b: string): boolean {
   return a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
 }
 
+/** 旁白段的线形（镜像 harness 的 NarrationText）：SSE 帧、全量拉、缓存三路同形。 */
+export interface NarrationSeg {
+  /** 该条 assistant 消息的时刻（ISO UTC，转录 timestamp）；宿主没带 → null。 */
+  at: string | null;
+  text: string;
+  /** 转录行标识（claude = 行 uuid）；宿主没带 → 缺省，按时刻兜底。 */
+  uuid?: string;
+  promptIndex?: number;
+  turnIndex?: number;
+  tokens?: { in: number; out: number };
+}
+
+/** 旁白段稳定键：uuid 优先；无 uuid（codex）按「时刻 + 归一文案」兜底——
+ *  到达序数（n0/n1…）跨来路不稳定（SSE 先到拿 0、全量拉重拼拿 2），同一
+ *  段两路各拿一个键就把去重打穿。时刻缺失 = null（插哪儿都是猜，不收）。 */
+export function narrationKeyOf(seg: { at: string | null; text: string; uuid?: string }): string | null {
+  if (!seg.at) return null;
+  return seg.uuid ?? `n${seg.at}:${seg.text.replace(/\s+/g, ' ').trim()}`;
+}
+
+/**
+ * 旁白段并进条目列（主对话的 entries 直接收纳旁白，不再走独立 state）：按时刻
+ * 插入，**同刻的 user/compaction 算更晚**——转录 timestamp 与事件 createdAt
+ * 同秒时伪严格，旁白插到同刻用户条目之后会把 user 夹进前后两段旁白中间；
+ * 键相同（uuid / 兜底键）= 同一段，后到覆盖（全量拉的字段更全，保留旧条目上
+ * 的 cachedAt 等本地记账）。
+ */
+export function insertNarrationSegs(
+  entries: readonly ConvEntry[],
+  segs: readonly NarrationSeg[],
+): ConvEntry[] {
+  const out = [...entries];
+  // 与既有收尾气泡同文案的跳过：Stop.lam 本来就在（close 气泡先落时）。
+  const closeTexts = out
+    .filter((e) => e.role === 'assistant' && e.narration !== true && e.preQuestion !== true)
+    .map((e) => e.text);
+  for (const seg of segs) {
+    const key = narrationKeyOf(seg);
+    if (!key || !seg.text.trim()) continue;
+    if (closeTexts.some((t) => sameNarration(t, seg.text))) continue;
+    const at0 = seg.at!;
+    const entry: ConvEntry = {
+      key,
+      role: 'assistant',
+      at: at0,
+      text: seg.text,
+      narration: true,
+      ...(seg.turnIndex !== undefined ? { turnIndex: seg.turnIndex } : {}),
+      ...(seg.promptIndex !== undefined ? { promptIndex: seg.promptIndex } : {}),
+      ...(seg.tokens ? { tokens: seg.tokens } : {}),
+    };
+    const i = out.findIndex((e) => e.key === key);
+    if (i >= 0) {
+      out[i] = { ...out[i]!, ...entry };
+      continue;
+    }
+    const idx = out.findIndex((e) => e.at > at0 || (e.at === at0 && e.role !== 'assistant'));
+    if (idx < 0) out.push(entry);
+    else out.splice(idx, 0, entry);
+  }
+  return out;
+}
+
+/**
+ * 全量对账：旁白账以最新全量集为准——append 永不删的话，转录被压缩重写/换
+ * 文件后旧段成孤儿（daemon 全量解析是整份重来的，前端也整份对齐）。摘掉全部
+ * 旧旁白条目再并新段，事件条目原样保留。
+ */
+export function reconcileNarrationSegs(
+  entries: readonly ConvEntry[],
+  segs: readonly NarrationSeg[],
+): ConvEntry[] {
+  return insertNarrationSegs(
+    entries.filter((e) => e.narration !== true && e.narrated !== true),
+    segs,
+  );
+}
+
 /**
  * 旁白插进对话流（位置 = 按时刻）：hook 域只有 Stop.lam 一个文本载体，一轮里
  * 多次输出只有最后一句能进对话气泡——转录里的其余段落（写工具后又补的收尾、
@@ -1015,38 +1096,31 @@ function sameNarration(a: string, b: string): boolean {
  * 根源就是「轮尾 = 紧跟 user」这条不可靠信号）；缺轮次的段（codex / 旧帧）才
  * 走「无 Stop 收尾的轮升格末段」的猜测降级路径。
  */
+/**
+ * 旁白插进对话流（ShareView 只读面用）：= 并段 + 升格派生一次做完。主对话
+ * （use-conv-thread）不走它——entries 直接收纳旁白段，升格在那边按 memo 派生。
+ */
 export function withNarration(
   entries: readonly ConvEntry[],
-  narration: ReadonlyArray<{ at: string | null; text: string; uuid?: string; promptIndex?: number; turnIndex?: number; tokens?: { in: number; out: number } }> | null,
+  narration: ReadonlyArray<NarrationSeg> | null,
 ): ConvEntry[] {
   if (!narration?.length) return [...entries];
-  const closeTexts = entries.filter((e) => e.role === 'assistant' && !e.preQuestion).map((e) => e.text);
+  return promoteNarration(insertNarrationSegs(entries, narration));
+}
+
+/**
+ * 升格派生（纯函数，不写回数据层）：旁白段在渲染前按轮归属升出「回答气泡」。
+ * 两路：
+ * - 显式轮次：同 (promptIndex, turnIndex) 的**相邻**旁白段（任何非旁白条目断 run
+ *   ——与 stackUnitsOf 的相邻性分组同判据），末段升格为回答气泡。全表分组会把
+ *   被用户气泡隔开的两段错连成同轮，升格落错位。
+ * - 降级路径（缺轮次的段）：无 Stop 收尾的轮（被打断 / 连续追问顶掉）——转录里
+ *   这串旁白的最后一段是事实上的收尾回复，后面紧跟下一条用户提问、中间没有闭轮
+ *   事件。升格为普通气泡；有 Stop 的轮被闭轮气泡挡住不升。
+ */
+export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
   const out = [...entries];
-  let n = 0;
-  for (const seg of narration) {
-    const at0 = seg.at;
-    if (!at0 || !seg.text.trim()) continue;
-    if (closeTexts.some((t) => sameNarration(t, seg.text))) continue;
-    const entry: ConvEntry = {
-      key: seg.uuid ?? `n${at0}:${n++}`,
-      role: 'assistant',
-      at: at0,
-      text: seg.text,
-      narration: true,
-      ...(seg.turnIndex !== undefined ? { turnIndex: seg.turnIndex } : {}),
-      ...(seg.promptIndex !== undefined ? { promptIndex: seg.promptIndex } : {}),
-      ...(seg.tokens ? { tokens: seg.tokens } : {}),
-    };
-    // 插入锚：第一条「时刻更晚」的条目前；**同刻的 user/compaction 也算更晚**——
-    // 转录 timestamp 与事件 createdAt 字符串比较同秒时伪严格，旁白会被插到同刻
-    // 用户条目之后，把 user 夹进前后两段旁白中间（视觉上被叠层吞掉）。
-    const idx = out.findIndex((e) => e.at > at0 || (e.at === at0 && e.role !== 'assistant'));
-    if (idx < 0) out.push(entry);
-    else out.splice(idx, 0, entry);
-  }
-  // 显式轮次：同 (promptIndex, turnIndex) 的**相邻**旁白段（任何非旁白条目断 run
-  // ——与 stackUnitsOf 的相邻性分组同判据），末段升格为回答气泡。全表分组会把
-  // 被用户气泡隔开的两段错连成同轮，升格落错位。
+  // 显式轮次
   let i = 0;
   while (i < out.length) {
     const e = out[i]!;
@@ -1070,9 +1144,7 @@ export function withNarration(
     out[j] = promoted;
     i = j + 1;
   }
-  // 降级路径（缺轮次的段）：无 Stop 收尾的轮（被打断 / 连续追问顶掉）——转录里
-  // 这串旁白的最后一段是事实上的收尾回复，后面紧跟下一条用户提问、中间没有闭轮
-  // 事件。升格为普通气泡；有 Stop 的轮被闭轮气泡挡住不升。
+  // 降级路径
   for (let i = 0; i < out.length; i += 1) {
     if (out[i]!.role !== 'assistant' || out[i]!.narration !== true || out[i]!.turnIndex !== undefined)
       continue;

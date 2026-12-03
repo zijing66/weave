@@ -1,6 +1,7 @@
 import { api } from './api';
 import { authState, recheckAuth, subscribeAuth } from './auth';
 import { subscribePaneFrames } from '../components/tasks/term-panes/pane-transfer';
+import type { NarrationSeg } from '../components/tasks/conv-model';
 
 /**
  * 全站唯一的 /events 客户端 + 发布订阅总线。
@@ -60,8 +61,9 @@ export interface HookFrame {
   count?: number;
   /** watch.fired 帧的命中类型（idle / turnEnd / messageFailed——提醒正文按它措辞）。 */
   reason?: string;
-  /** narration.updated 帧：增量监视从转录新字节里认出的段（时间序，直接 append）。 */
-  segs?: Array<{ at: string | null; text: string }>;
+  /** narration.updated 帧：增量监视从转录新字节里认出的段（按稳定键并进对话
+   *  entries；claude 带 uuid/turnIndex/tokens，codex 只有 at/text）。 */
+  segs?: NarrationSeg[];
   /** message.* 帧：投递行的管道 id（就地改那一行，不等全量重拉）。 */
   messageId?: string;
   /** message.opening 帧：这一步要拉起的判死会话（目标会话 + 正文引用的会话）。 */
