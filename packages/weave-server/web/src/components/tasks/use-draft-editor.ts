@@ -518,17 +518,17 @@ const insertRefs = (items: PickItem[]): void => {
     setDraft(serializeDraft(draftRef.current));
     return;
   }
-  let lead = false;
+  const el = draftRef.current;
   let trail = true;
   const saved = atRange.current;
   if (saved?.startContainer.nodeType === TEXT_NODE) {
     const value = saved.startContainer.nodeValue ?? '';
     const at = saved.startOffset;
-    lead = at > 0 && !/\s/.test(value[at - 1] ?? '');
     if (at < value.length) trail = !/\s/.test(value[at] ?? '');
   }
-  const nodes: Node[] = [];
-  if (lead) nodes.push(document.createTextNode(' '));
+  const anchor = saved && el?.contains(saved.startContainer) ? saved.startContainer : null;
+  const [lead] = chipPad(saved, anchor?.previousSibling ?? null);
+  const nodes: Node[] = [...lead];
   items.forEach((it, i) => {
     nodes.push(buildChip(it.ref, it.target));
     // 胶囊之间的空格恒补（背靠背两枚胶囊序列化会连串）；尾部按光标右侧判据

@@ -7,7 +7,7 @@ import {
   type SessionMessageRow,
   type SessionPlan,
 } from '@/lib/api';
-import { summarizeEvent } from '@/lib/hook-payload';
+import { summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { usePullLoad } from '@/lib/pull-load';
 import { subscribeHook, subscribePush, type HookFrame } from '@/lib/sse';
 import { HARNESS_COMPACTION, isCompactionEnd } from './lifecycle';
@@ -78,9 +78,14 @@ export function useConvThread(deps: {
   // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
+  // 蒙版揭走 = 气泡**真的画完**，不是数据到手：entries 首次落位（缓存或网络页，
+  // 谁先到都算）后连等两帧 rAF——第一帧 commit、第二帧 paint，屏幕上已有这一批
+  // 气泡才揭。数据到手就揭会露出半渲染的空档（重会话首帧渲染本身有耗时）。
+  const [renderReady, setRenderReady] = useState(false);
   useEffect(() => {
     let alive = true;
     setEntries(null);
+    setRenderReady(false);
     void readConvCache(sessionId).then((cached) => {
       if (!alive || !cached) return;
       setEntries((prev) => {
@@ -96,6 +101,17 @@ export function useConvThread(deps: {
       alive = false;
     };
   }, [sessionId]);
+  useEffect(() => {
+    if (entries === null || renderReady) return;
+    let id2 = 0;
+    const id1 = requestAnimationFrame(() => {
+      id2 = requestAnimationFrame(() => setRenderReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(id1);
+      cancelAnimationFrame(id2);
+    };
+  }, [entries, renderReady]);
   /** 更早的那头翻到底了（事件保留期的起点）。 */
   const [headDone, setHeadDone] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -713,17 +729,33 @@ export function useConvThread(deps: {
   const failed = interrupted ? null : failedTail(thread, outbox.length > 0);
   /** 滚动带只认**本轮**的事（晚到事件里混着上一轮的尾巴，同一份素材还要跨轮）：
    *  锚 = 最后一条用户条目的那个开轮事件，只取它之后；从新往旧找第一条有正文的
-   *  （SessionStart 这类没有正文，不能让它把上一句顶成空白）。 */
+   *  （SessionStart 这类没有正文，不能让它把上一句顶成空白）。UserPromptSubmit
+   *  不进滚动带——prompt 全文已是气泡内容，状态条再滚一遍是重复（task-notification
+   *  例外：它是子代理返回通知，不是用户说的话）。 */
+  const liveAnchor = useMemo(
+    () => [...thread].reverse().find((e) => e.role === 'user')?.eventId ?? 0,
+    [thread],
+  );
   const liveText = useMemo(() => {
-    const from = [...thread].reverse().find((e) => e.role === 'user')?.eventId ?? 0;
     for (let i = liveEvents.length - 1; i >= 0; i--) {
       const e = liveEvents[i]!;
-      if (e.id <= from) break;
+      if (e.id <= liveAnchor) break;
+      if (e.eventType === 'UserPromptSubmit' && !taskNotificationOf(e)) continue;
       const text = summarizeEvent(e).trim();
       if (text) return text;
     }
     return null;
-  }, [liveEvents, thread]);
+  }, [liveEvents, liveAnchor]);
+  /** 滚动带当前那条事件（状态条展开的明细对象：与 liveText 同一条）。 */
+  const liveEvent = useMemo(() => {
+    for (let i = liveEvents.length - 1; i >= 0; i--) {
+      const e = liveEvents[i]!;
+      if (e.id <= liveAnchor) break;
+      if (e.eventType === 'UserPromptSubmit' && !taskNotificationOf(e)) continue;
+      if (summarizeEvent(e).trim()) return e;
+    }
+    return null;
+  }, [liveEvents, liveAnchor]);
   /** 尾部签名 = 尾条 + 队列尾行 + 在途尾行：「生成中…」那行一出现也是尾部进了新内容，
    *  只认尾条键会让刚发送时气泡滚到了底、提示行却留在视口外（下次打开才对）；刚发出的
    *  消息先以队列气泡露面，那一行也是尾部。 */
@@ -769,12 +801,12 @@ export function useConvThread(deps: {
   return {
     status,
     filter, setFilter,
-    entries, setEntries, headDone, loadingEarlier, loadEarlier,
+    entries, setEntries, cacheReady: renderReady, headDone, loadingEarlier, loadEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error, setError,
     threadRef, contentRef,
     stick, atBottom, lastScroll, lastAnchor, restoreAnchor, anchorAtTop, userScrolled, touching,
-    compacting, interrupted, generating, failed, liveText,
+    compacting, interrupted, generating, failed, liveText, liveEvent,
     pull,
     refreshMessages,
     setMessages,

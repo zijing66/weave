@@ -4,19 +4,23 @@
    JetBrainsMonoNerdFontMono ttf 经 pyftsubset 子集化：拉丁 + Powerline/
    Material/Octicons/FA 常用图标区，~240KB/字重）。dashboard 的 font-mono 与
    Web 终端（TerminalView fontFamily 首选同族）渲染同一份字形。 */
+/* font-display 用 block 不用 swap：首屏文字由 React 渲染（JS 包解析是 FCP 的闸），
+   字体 preload 并行发起、几乎总在 React 画出前就位——block 下首绘即终态零跳跃；
+   swap 会先画回落字再整屏换字形（移动端弱网首访实测明显跳跃）。block 的不可见
+   窗口与「React 未渲染」窗口重叠，用户无感；极慢网 >3s 才退化为回落字。 */
 @font-face {
   font-family: 'Weave Mono';
   src: url('/fonts/WeaveMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
 }
 @font-face {
   font-family: 'Weave Mono';
   src: url('/fonts/WeaveMono-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
 }
 
 /* Unlayered on purpose: outranks Tailwind's font-mono utility so the preview

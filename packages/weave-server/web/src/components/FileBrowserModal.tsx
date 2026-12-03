@@ -51,6 +51,7 @@ import {
   HeadBadge,
   dirBadge,
   iconFor,
+  ignoredRowClass,
   segmentsOf,
   setFindRanges,
   sizeText,
@@ -81,7 +82,7 @@ import { Resizer } from '@/components/Resizer';
 /** 搜索输入的防抖窗（FilePicker 同款）。 */
 const SEARCH_DEBOUNCE_MS = 120;
 
-/** 三栏宽度的 sessionStorage 键（会话级记忆：重开弹窗还在，重开浏览器归位）。 */
+/** 三栏宽度的 localStorage 键（比例持久：重开浏览器还在，随窗口缩放跟着走）。 */
 const SPLIT_KEY = 'weave:file-browser-split';
 
 /** 触屏长按 = 右键的等价动作（ProjectList 同款参数）。 */
@@ -102,8 +103,9 @@ const joinAbsPath = (root: string, rel: string, quoted = true): string => {
   return quoted && full.includes(' ') ? `"${full}"` : full;
 };
 
-/** 换一条选中之后的防抖窗：箭头连滑过十行不该打十次预览。 */
-const SELECT_DEBOUNCE_MS = 150;
+/** 未命中缓存的预览请求驻留窗：选中即时跟手（高亮与缓存内容同拍换），重活
+ *  （清旧栏 + 发请求）驻留到点仍是选中才做——划过跳过、停下即加载。 */
+const HOVER_LOAD_MS = 80;
 
 /** 本地缓存条数（目录列表 / 预览正文各一份，纯省往返）。 */
 const DIR_CACHE_MAX = 30;
@@ -187,6 +189,9 @@ export function FileBrowserModal({
   const [capped, setCapped] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [selected, setSelected] = useState(0);
+  /** 驻留到点比对用（effect 闭包里看不到新拍 state）：当前选中是否已换人。 */
+  const selectedRef = useRef<ProjectFileEntry | null>(null);
+  selectedRef.current = entries[selected] ?? null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ path: string; text: string | null; truncated: boolean } | null>(null);
@@ -211,15 +216,16 @@ export function FileBrowserModal({
   const [hits, setHits] = useState<number | null>(null);
   /** 全屏（SessionMessages 先例）：面板类切换，ESC 链里优先于关闭。 */
   const [fullscreen, setFullscreen] = useState(false);
-  /** 三栏拖宽（只桌面）：sessionStorage 会话级记忆，重开弹窗还在。 */
+  /** 三栏拖宽（只桌面）：useColumnWidths 的比例持久记忆（localStorage）。 */
   const { leftW, setLeftW, previewW, setPreviewW } = useColumnWidths(SPLIT_KEY);
-  /** 首屏两栏分界：记比例（0.1–0.9，随窗口缩放跟着走），null = 未拖过 = 居中。 */
+  /** 首屏两栏分界：记比例（0.1–0.9，随窗口缩放跟着走）到 localStorage（跨会话
+   *  持久），null = 未拖过 = 居中。 */
   const [homeSplit, setHomeSplit] = useState<number | null>(() => {
-    const v = Number(sessionStorage.getItem(`${SPLIT_KEY}:home`));
+    const v = Number(localStorage.getItem(`${SPLIT_KEY}:home`));
     return Number.isFinite(v) && v >= 0.1 && v <= 0.9 ? v : null;
   });
   useEffect(() => {
-    if (homeSplit != null) sessionStorage.setItem(`${SPLIT_KEY}:home`, String(homeSplit));
+    if (homeSplit != null) localStorage.setItem(`${SPLIT_KEY}:home`, String(homeSplit));
   }, [homeSplit]);
   const homeBodyRef = useRef<HTMLDivElement>(null);
   /** 拖动：增量换算成比例落库（容器宽实时读，比例不写死像素）。 */
@@ -271,6 +277,23 @@ export function FileBrowserModal({
   /** 首屏聚焦的项目（未进项目时）：聚焦即在中栏渲染它的根目录列表、右栏预览
    *  跟随选中行——与进项目后「聚焦渲染、点击进入」同构。 */
   const [focused, setFocused] = useState<ProjectRow | null>(null);
+  /** 首屏项目驻留表（hover 与键盘 ↑↓ 共用）：高亮（projSelected）实时跟手，
+   *  focused（驱动标题 + 加载）驻留到点才变——扫过项目列表时右栏整体不动。 */
+  const focusTimer = useRef<number | null>(null);
+  const clearFocusTimer = (): void => {
+    if (focusTimer.current != null) {
+      window.clearTimeout(focusTimer.current);
+      focusTimer.current = null;
+    }
+  };
+  const dwellFocus = (p: ProjectRow): void => {
+    clearFocusTimer();
+    focusTimer.current = window.setTimeout(() => {
+      focusTimer.current = null;
+      setFocused(p);
+    }, HOVER_LOAD_MS);
+  };
+  useEffect(() => () => clearFocusTimer(), []);
   /** 数据面生效的 projectId/projectName：进项目跟 picked，首屏跟 focused。 */
   const activeProjectId = picked?.id ?? focused?.id ?? projectId;
   const activeProjectName = picked?.name ?? focused?.name ?? projectName;
@@ -384,8 +407,9 @@ export function FileBrowserModal({
     [activeProjectId, visited],
   );
 
-  // 输入防抖：只有搜索框会连打，方向键与点击一律不打请求。搜索范围 = 当前目录
-  // 的子树（dir 照传，服务端按它收窄）——换目录时搜索结果跟着换范围。
+  // 输入防抖只服务搜索框（连打合并）；项目/目录切换的延迟由驻留表承担（首屏
+  // 项目 hover/↑↓ 落定后才到这里），这里 delay=0——再叠一道防抖就是两层延迟。
+  // 搜索范围 = 当前目录的子树（dir 照传，服务端按它收窄）——换目录时搜索结果跟着换范围。
   /** 上一波 load 的 (project, dir, q)：同参重复 load 不重置选中（见 load 内）。 */
   const lastLoadKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -400,23 +424,15 @@ export function FileBrowserModal({
       ctrlRef.current = ctrl;
       const fresh = firstLoad.current;
       firstLoad.current = false;
-      // fresh 拍端的是旧账（服务端后台重建中）：等它回来再静默补一发（此刻重建
-      // 必然已在飞，搭车拿新账）；用户已输入/换目录（seq 前进了）就让位
+      // fresh 拍后补一发带 fresh 的浏览请求（预热索引：浏览走 readdir 不建账，
+      // 第一次打搜索框才要等重建）；重建已在飞时这发直接搭车，不在飞时后台增量。
       void load(query.trim(), dir, ctrl.signal, fresh).then(() => {
         if (!fresh || ctrl.signal.aborted) return;
-        const mine = seq.current;
         return api
-          .listProjectFiles(activeProjectId, { q: query.trim(), dir, signal: ctrl.signal, fresh: true })
-          .then((listing) => {
-            if (mine !== seq.current || ctrl.signal.aborted) return;
-            setEntries(listing.entries);
-            setTotal(listing.total);
-            setCapped(listing.capped ?? false);
-            setTruncated(listing.truncated);
-          })
+          .listProjectFiles(activeProjectId, { dir, signal: ctrl.signal, fresh: true })
           .catch(() => {});
       });
-    }, SEARCH_DEBOUNCE_MS);
+    }, query.trim() !== '' ? SEARCH_DEBOUNCE_MS : 0);
     return () => clearTimeout(timer);
     // picked 必须在依赖里：pickProject 改 picked 时其余参数往往原样（聚焦项目的
     // 根目录 = 同参），不进依赖 effect 不重跑、进项目就永远不拉数据。同参闪现
@@ -456,24 +472,41 @@ export function FileBrowserModal({
    *  什么也不读（<img>/<iframe>/<a download> 自己取字节）。
    *  防抖 + 缓存：hover 换行与箭头连滑是高频动作，逐行打请求既慢又白烧。 */
   const current = entries[selected];
+  /** 第三栏内容按「已落定条目」渲染（VS Code 同款）：缓存命中/直取型立即落定，
+   *  未命中驻留到点仍是选中才落定并发请求——驻留期间第三栏保留上一条内容，
+   *  「读取中」只在真发请求的那拍出现，扫过行不闪加载。 */
+  const [settled, setSettled] = useState<ProjectFileEntry | null>(null);
 
   useEffect(() => {
     const cur = current;
-    // 一律先清：上一份的东西不能挂在新选中的头上（同一拍里再填，不会闪）
-    setPreview(null);
-    setSub(null);
-    if (!cur) return;
+    if (!cur) {
+      // 列表空/换目录清场：旧目录的内容不许挂在第三栏上
+      setSettled(null);
+      setPreview(null);
+      setSub(null);
+      return;
+    }
     const mine = ++previewSeq.current;
     const passthrough = cur.kind === 'file' && previewKindOf(cur.name) !== 'text';
     const cachedDir = cur.kind === 'dir' ? dirCache.current.get(cur.path) : undefined;
     const cachedText = cur.kind === 'file' && !passthrough ? textCache.current.get(cur.path) : undefined;
-    if (cachedDir) setSub({ dir: cur.path, ...cachedDir });
-    if (cachedText) setPreview({ path: cur.path, ...cachedText });
-    // 图片/iframe/下载型自己取字节；目录与文本命中缓存就不用再问
-    if (passthrough || cachedDir || cachedText) return;
+    if (passthrough || cachedDir || cachedText) {
+      // 内容同拍可得：立即落定（高亮与第三栏内容同步换）
+      if (cachedText) setPreview({ path: cur.path, ...cachedText });
+      if (cachedDir) setSub({ dir: cur.path, ...cachedDir });
+      setSettled(cur);
+      return;
+    }
 
+    // 未命中：驻留到点这条仍是选中才落定（清旧内容 + 发请求）
     let alive = true;
     const timer = setTimeout(() => {
+      if (mine !== previewSeq.current) return;
+      // 驻留到点：这拍选中已换人（换行/换目录）就不动第三栏了
+      if (cur !== selectedRef.current) return;
+      setSettled(cur);
+      setPreview(null);
+      setSub(null);
       if (cur.kind === 'dir') {
         void api
           .listProjectFiles(activeProjectId, { dir: cur.path, limit: 100 })
@@ -505,7 +538,7 @@ export function FileBrowserModal({
             ...cacheSet(textCache.current, cur.path, { text: null, truncated: false }, TEXT_CACHE_MAX),
           });
         });
-    }, SELECT_DEBOUNCE_MS);
+    }, HOVER_LOAD_MS);
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -874,9 +907,9 @@ export function FileBrowserModal({
           const step = e.key === 'ArrowDown' ? 1 : -1;
           const at = Math.min(list.length - 1, Math.max(0, projSelected + step));
           setProjSelected(at);
-          // 聚焦即在中栏渲染它的根目录列表（不进入——进入是 Enter/点击）
+          // 键盘与 hover 同窗：高亮即时，内容落定后才换（↑↓ 连按只加载停下那条）
           const proj: ProjectRow | undefined = list[at];
-          if (proj && focused !== proj) setFocused(proj);
+          if (proj && focused !== proj) dwellFocus(proj);
           return;
         }
         if (e.key === 'Enter') {
@@ -1028,6 +1061,7 @@ export function FileBrowserModal({
       onMouseMove={() => {
         kbdNav.current = false;
       }}
+      onMouseLeave={clearFocusTimer}
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1"
     >
       {fileHits ? (
@@ -1101,9 +1135,10 @@ export function FileBrowserModal({
                   onMouseEnter={() => {
                     // 悬停 = 只聚焦（中栏渲染该项目根列表、右栏预览跟随），不进入；
                     // 进入（切三栏文件树态）只有点击。窄屏不悬停——tap 扫过行会抢屏。
+                    // 高亮实时；focused（标题 + 加载）驻留落定，扫过时右栏整体不动。
                     if (!isDesktop || kbdNav.current) return;
                     setProjSelected(i);
-                    setFocused(p);
+                    if (p !== focused) dwellFocus(p);
                   }}
                   onClick={() => {
                     // 长按刚开的菜单：这一击是抬手补的，不当点选
@@ -1112,6 +1147,7 @@ export function FileBrowserModal({
                       return;
                     }
                     userTouched.current = true;
+                    clearFocusTimer();
                     setProjSelected(i);
                     setFocused(p);
                     pickProject(p);
@@ -1209,7 +1245,9 @@ export function FileBrowserModal({
               onDoubleClick={() => isDesktop && enter(entry)}
               className={cn(
                 'flex w-full items-center gap-2 px-2.5 py-1 text-left text-xs transition-colors select-none',
-                i === selected ? 'bg-blue-500/15 text-neutral-100' : 'text-neutral-300 hover:bg-edge/[0.04]',
+                i === selected
+                  ? 'bg-blue-500/15 text-neutral-100'
+                  : cn('hover:bg-edge/[0.04]', ignoredRowClass(entry)),
               )}
             >
               {iconFor(entry)}
@@ -1276,14 +1314,14 @@ export function FileBrowserModal({
             首屏右栏摆的是聚焦项目根子目录，这里跟着显示项目根（不跟随中栏选中下探）。 */}
         <span
           className="scrollbar-thin min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-11 text-neutral-300"
-          title={!picked && focused ? focused.path : current ? joinAbsPath(root, current.path) : root || undefined}
+          title={!picked && focused ? focused.path : settled ? joinAbsPath(root, settled.path) : root || undefined}
         >
-          {!picked && focused ? focused.path : current ? joinAbsPath(root, current.path, false) : ''}
+          {!picked && focused ? focused.path : settled ? joinAbsPath(root, settled.path, false) : ''}
         </span>
-        {current?.kind === 'file' && previewKindOf(current.name) === 'text' && preview?.text != null && (
+        {settled?.kind === 'file' && previewKindOf(settled.name) === 'text' && preview?.text != null && (
           <>
             {/* markdown 专有：渲染 ⇄ 原始切换（渲染态 CodeMirror 不在，查找无落点） */}
-            {MARKDOWN_EXT.test(current.name) && (
+            {MARKDOWN_EXT.test(settled.name) && (
               <Tooltip label={rawView ? t('tasks.fileRenderedView') : t('tasks.fileRawView')}>
                 <button
                   type="button"
@@ -1302,7 +1340,7 @@ export function FileBrowserModal({
               </Tooltip>
             )}
             {/* 查找/跳行只在原始视图可用：渲染态点了等于无处高亮，不如不摆 */}
-            {(!MARKDOWN_EXT.test(current.name) || rawView) && (
+            {(!MARKDOWN_EXT.test(settled.name) || rawView) && (
               <>
                 <Tooltip label={t('tasks.fileWrapToggle')}>
                   <button
@@ -1456,7 +1494,10 @@ export function FileBrowserModal({
             entries.map((child) => (
               <li
                 key={child.path}
-                className="flex items-center gap-2 px-2.5 py-0.5 text-11 text-neutral-400"
+                className={cn(
+                  'flex items-center gap-2 px-2.5 py-0.5 text-11',
+                  child.ignored ? ignoredRowClass(child) : 'text-neutral-400',
+                )}
               >
                 {iconFor(child)}
                 <span className="min-w-0 flex-1 truncate font-mono">
@@ -1467,18 +1508,21 @@ export function FileBrowserModal({
             ))
           )}
         </ul>
-      ) : current?.kind === 'dir' ? (
+      ) : settled?.kind === 'dir' ? (
         // 第三栏选中目录时列它的直接子项：**只读**，进入仍归第二栏（双击 / →），
         // 两栏都能下钻会打架。列不下就明说还有多少（不假装列全了）。
         <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
-          {sub?.dir === current.path ? (
+          {sub?.dir === settled.path ? (
             sub.entries.length === 0 ? (
               <li className="px-2.5 py-3 text-11 text-neutral-600">{t('tasks.fileEmpty')}</li>
             ) : (
               sub.entries.map((child) => (
                 <li
                   key={child.path}
-                  className="flex items-center gap-2 px-2.5 py-0.5 text-11 text-neutral-400"
+                  className={cn(
+                    'flex items-center gap-2 px-2.5 py-0.5 text-11',
+                    child.ignored ? ignoredRowClass(child) : 'text-neutral-400',
+                  )}
                 >
                   {iconFor(child)}
                   <span className="min-w-0 flex-1 truncate font-mono">
@@ -1500,54 +1544,54 @@ export function FileBrowserModal({
             </li>
           )}
         </ul>
-      ) : current && previewKindOf(current.name) === 'image' ? (
+      ) : settled && previewKindOf(settled.name) === 'image' ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-3">
           <img
-            src={api.projectFileUrl(activeProjectId, current.path)}
-            alt={current.name}
+            src={api.projectFileUrl(activeProjectId, settled.path)}
+            alt={settled.name}
             className="max-h-full max-w-full object-contain"
           />
         </div>
-      ) : current && previewKindOf(current.name) === 'iframe' ? (
+      ) : settled && previewKindOf(settled.name) === 'iframe' ? (
         // html/svg/pdf：服务端给真实 content-type + 纯 sandbox 响应头（JS 不执行、
         // opaque origin），iframe 只管渲染——sandbox 由响应头负责，元素上不重复
         // 叠（双层 sandbox 会让 contentDocument 都读不到）。key 换文件强制重载。
         <iframe
-          key={current.path}
-          src={api.projectFileUrl(activeProjectId, current.path)}
-          title={current.name}
+          key={settled.path}
+          src={api.projectFileUrl(activeProjectId, settled.path)}
+          title={settled.name}
           className="min-h-0 flex-1 border-0 bg-white"
         />
-      ) : current && previewKindOf(current.name) === 'download' ? (
+      ) : settled && previewKindOf(settled.name) === 'download' ? (
         // docx 这类浏览器渲不了的：给一枚下载按钮，转交本地应用打开。
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-3">
           <p className="text-11 text-neutral-500">{t('tasks.fileDownloadHint')}</p>
           <a
-            href={api.projectFileUrl(activeProjectId, current.path)}
-            download={current.name}
+            href={api.projectFileUrl(activeProjectId, settled.path)}
+            download={settled.name}
             className="flex items-center gap-1.5 rounded border border-edge/[0.14] px-3 py-1.5 text-xs text-neutral-200 hover:bg-edge/[0.06]"
           >
             <Download className="h-3.5 w-3.5" />
             {t('tasks.fileDownload')}
           </a>
         </div>
-      ) : current?.kind === 'file' ? (
-        current && MARKDOWN_EXT.test(current.name) && !rawView && preview?.path === current.path && preview.text != null ? (
+      ) : settled?.kind === 'file' ? (
+        settled && MARKDOWN_EXT.test(settled.name) && !rawView && preview?.path === settled.path && preview.text != null ? (
           // markdown 复用全局渲染管线（FileViewer 同款：frontmatter 卡 + prose）。
           // 原始视图（rawView）才走 CodeMirror——查找/跳行只在那里有落点。
           <MarkdownPreview text={preview.text} />
-        ) : preview?.path === current.path && preview.text != null ? (
+        ) : preview?.path === settled.path && preview.text != null ? (
           <CodePreview text={preview.text} lines={null} viewRef={viewRef} onGutterClick={() => {}} wrap={wrapText} />
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center p-3 text-11 text-neutral-500">
-            {preview?.path === current.path ? t('tasks.fileNoPreview') : t('tasks.fileLoading')}
+            {preview?.path === settled.path ? t('tasks.fileNoPreview') : t('tasks.fileLoading')}
           </div>
         )
       ) : (
         <div className="min-h-0 flex-1" />
       )}
       {/* 底条：截断提示（只有文本编辑器预览有截断概念） */}
-      {current?.kind === 'file' && previewKindOf(current.name) === 'text' && (
+      {settled?.kind === 'file' && previewKindOf(settled.name) === 'text' && (
         <div className="flex shrink-0 items-center gap-2 border-t border-edge/[0.06] px-2 py-1.5">
           <span className="min-w-0 flex-1 truncate text-10 text-neutral-500">
             {preview?.truncated && <span className="text-amber-500/80">{t('tasks.fileTruncatedNote')}</span>}

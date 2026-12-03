@@ -338,11 +338,20 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const [mobilePanel, setMobilePanel] = useState<'projects' | null>(null);
 
+  // 焦点在 Web 终端里时不抢键：xterm 把 Ctrl+字母原样进 PTY（claude 的
+  // Ctrl+K/Ctrl+B/Ctrl+P 是 TUI 快捷键），全局 capture 监听先于 xterm 触发，
+  // 不让路宿主永远收不到（实测 Ctrl+B 被截走弹文件浏览器）。
+  const inTerminalFocus = (e: KeyboardEvent): boolean => {
+    const el = e.target as HTMLElement | null;
+    return !!el?.closest?.('.xterm');
+  };
+
   // 全局 Ctrl/Cmd+K 开搜索：capture 阶段拦（输入框里的 Ctrl+K 也要归我们——
   // 浏览器默认没有占用它，preventDefault 只是防未来冲突）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (inTerminalFocus(e)) return;
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
@@ -356,6 +365,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        if (inTerminalFocus(e)) return;
         e.preventDefault();
         setBrowserPickerOpen((v) => !v);
       }
@@ -371,6 +381,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        if (inTerminalFocus(e)) return;
         e.preventDefault();
         if (parseRoute(path).kind === 'market') navigate({ kind: 'global', category: mainCategory });
         else navigate({ kind: 'market' });
@@ -913,6 +924,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     [fb, show, t, refreshProjects],
   );
   const restoreActionStateOf = useCallback((id: number) => fb.stateOf(`restore:${id}`), [fb]);
+  const archiveActionStateOf = useCallback((id: number) => fb.stateOf(`archive:${id}`), [fb]);
   const handleDeleteProject = useCallback(
     (p: ProjectRow) =>
       void fb.run(
@@ -1119,6 +1131,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       onReorder={reorderProjects}
       archivedProjects={archivedProjects}
       onArchive={handleArchiveProject}
+      archiveStateOf={archiveActionStateOf}
       onMigrate={handleMigrateProject}
       onRestore={handleRestoreProject}
       onDelete={handleDeleteProject}

@@ -442,8 +442,15 @@ export function buildSegments(text: string, refs: readonly RecognizedRef[]): Dra
   return out;
 }
 
+/** 原子胶囊（引用/命令/附件/会话/项目）：触发判据里的词边界单位。胶囊内部文本
+ *  是表达式（引用自带 `@`）——照吐出来会把「胶囊后敲 `@`」误判成粘着字（前一个
+ *  字符是路径的 `/`），孤立 `@` 静默留在正文；折算成一个空格才是「词边界」本意。 */
+const CHIP_ATTRS = [REF_ATTR, CMD_ATTR, ATTACH_ATTR, SESSION_ATTR, PROJECT_ATTR];
+
+const isChipEl = (el: HTMLElement): boolean => CHIP_ATTRS.some((a) => el.getAttribute(a) != null);
+
 /** 光标之前那截文字。`Range.toString()` 不吐 `<br>` 的换行，而行首那枚 `@` 正靠
- *  「前面是空白」才成立——所以自己走一遍，`<br>` 折成 `\n`。 */
+ *  「前面是空白」才成立——所以自己走一遍，`<br>` 折成 `\n`、胶囊折成空格。 */
 export function textBeforeCaret(root: Node, range: Range): string {
   let out = '';
   let hit = false;
@@ -466,6 +473,10 @@ export function textBeforeCaret(root: Node, range: Range): string {
     if (node.nodeType !== ELEMENT_NODE) return;
     if ((node as HTMLElement).tagName === 'BR') {
       out += '\n';
+      return;
+    }
+    if (isChipEl(node as HTMLElement)) {
+      out += ' ';
       return;
     }
     for (const child of Array.from(node.childNodes)) {

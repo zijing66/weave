@@ -111,6 +111,8 @@ interface ProjectListProps {
   archivedProjects?: ProjectRow[];
   /** 右键菜单「归档项目」：确认在组件内，动作（API + 刷新）归 App。 */
   onArchive?: (p: ProjectRow) => void;
+  /** 归档在途反馈态（同源 useActionFeedback，键 `archive:<id>`）：卡片禁用 loading。 */
+  archiveStateOf?: (projectId: number) => ActionState;
   /** 右键菜单「迁移目录」：确认在组件内（复制语义 + 旧目录保留说明），动作归 App。 */
   onMigrate?: (p: ProjectRow) => void;
   /** 归档面「恢复」按钮动作。 */
@@ -250,6 +252,7 @@ export function ProjectList({
   onReorder,
   archivedProjects = [],
   onArchive,
+  archiveStateOf,
   onMigrate,
   onRestore,
   onDelete,
@@ -723,6 +726,8 @@ export function ProjectList({
           const terminalsVisible = Math.max(0, terminals - terminalsHidden);
           // 有待答问题 → 边框换成与会话行问答图标同一档 amber（扫一眼就知道哪张卡要人答）
           const pendingQuestions = pendingQuestionsOf?.(p.id) ?? 0;
+          // 归档在途：整卡禁用（点选/右键/拖拽/行内按钮全关），右上角转圈
+          const archiving = archiveStateOf?.(p.id) === 'loading';
           // 该项目下的消息信号（App 汇总；null = 无信号）
           const messageSignal = messageSignalOf?.(p.id) ?? null;
           // G6 角色可见桥：出征徽章数（active 出征指向本项目）+ 该 house 成员折叠行。
@@ -752,22 +757,14 @@ export function ProjectList({
             <li
               ref={setNodeRef}
               style={style}
-              title={
-                pendingQuestions > 0
-                  ? t('project.questionsPending', { n: pendingQuestions })
-                  : messageSignal?.kind === 'failed'
-                    ? t('tasks.messageFailed', { n: messageSignal.n })
-                    : messageSignal?.kind === 'inflight'
-                      ? t('tasks.messageInflight', { n: messageSignal.n })
-                      : messageSignal?.kind === 'draft'
-                        ? t('tasks.draftUnsent')
-                        : undefined
-              }
               className={cn(
                 'group relative rounded-xl border transition-colors duration-200',
                 !globalActive && selectedId === p.id
                   ? 'border-edge/[0.14] bg-neutral-800/60'
                   : 'border-edge/[0.06] bg-neutral-900/50 hover:border-edge/[0.10]',
+                // 归档在途：整卡置灰 + 手势全关（加载态蒙版同款「看得见拦不住」口径，
+                // 不拦就不算禁用）；转圈盖角标列右上，不挪动既有布局
+                archiving && 'pointer-events-none opacity-50',
                 // 待答：静态 amber 打底 + 呼吸动效（只闪边框与光晕，内容不跟着闪）
                 pendingQuestions > 0 && 'border-amber-400/60 hover:border-amber-400/70 weave-question-breath',
                 // 消息信号（会话行消息图标同款三态提到项目维度，一次只亮一档）：
@@ -828,9 +825,22 @@ export function ProjectList({
                 {/* 第一行：名字占满可伸缩宽度，统计徽标贴右不收缩 */}
                 <span className="flex w-full min-w-0 items-center gap-2">
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="min-w-0 truncate text-12" title={p.name}>
-                      {p.name}
-                    </span>
+                    <Tooltip
+                      label={
+                        pendingQuestions > 0
+                          ? t('project.questionsPending', { n: pendingQuestions })
+                          : messageSignal?.kind === 'failed'
+                            ? t('tasks.messageFailed', { n: messageSignal.n })
+                            : messageSignal?.kind === 'inflight'
+                              ? t('tasks.messageInflight', { n: messageSignal.n })
+                              : messageSignal?.kind === 'draft'
+                                ? t('tasks.draftUnsent')
+                                : p.name
+                      }
+                      className="min-w-0 flex-1"
+                    >
+                      <span className="block min-w-0 truncate text-12">{p.name}</span>
+                    </Tooltip>
                     {p.superagent && <Badge variant="superagent">superagent</Badge>}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -864,14 +874,21 @@ export function ProjectList({
                         </span>
                       </Tooltip>
                     )}
+                    {archiving && (
+                      <Tooltip label={t('project.archive')}>
+                        <span className="inline-flex shrink-0 items-center">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-300" />
+                        </span>
+                      </Tooltip>
+                    )}
                   </span>
                 </span>
                 {/* 路径与 harness 徽标各占整卡宽度：挤在文字列里会被右侧统计列
                     压窄——路径过度截断、两枚徽标还没满行就折行 */}
                 <span className="flex w-full min-w-0 items-center gap-0.5">
-                  <span className="min-w-0 truncate text-11 text-neutral-500" title={p.path}>
-                    {p.path}
-                  </span>
+                  <Tooltip label={p.path} className="min-w-0 flex-1">
+                    <span className="block min-w-0 truncate text-11 text-neutral-500">{p.path}</span>
+                  </Tooltip>
                   <CopyPathButton path={p.path} asSpan />
                 </span>
                 {/* 已接入 harness（init 选择结果，服务端派生）：起会话的 harness
@@ -1112,13 +1129,13 @@ export function ProjectList({
                         >
                           {checkedIds.has(p.id) && <Check className="h-2.5 w-2.5" />}
                         </span>
-                        <span className="truncate text-sm text-neutral-200" title={p.name}>
-                          {p.name}
-                        </span>
+                        <Tooltip label={p.name} className="min-w-0">
+                          <span className="block truncate text-sm text-neutral-200">{p.name}</span>
+                        </Tooltip>
                       </div>
-                      <p className="text-11 text-neutral-500 truncate" title={p.path}>
-                        {p.path}
-                      </p>
+                      <Tooltip label={p.path} className="min-w-0">
+                        <p className="truncate text-11 text-neutral-500">{p.path}</p>
+                      </Tooltip>
                       {p.archivedAt && (
                         <p className="text-11 text-neutral-600">
                           {t('project.archivedOn', { date: new Date(p.archivedAt).toLocaleString() })}
@@ -1237,9 +1254,9 @@ export function ProjectList({
             className="fixed z-50 w-48 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac py-1"
             onContextMenu={(e) => e.preventDefault()}
           >
-            <p className="px-3 pb-1 pt-0.5 text-10 text-neutral-500 truncate" title={menu.project.path}>
-              {menu.project.name}
-            </p>
+            <Tooltip label={menu.project.path} className="block px-3 pb-1 pt-0.5">
+              <p className="truncate text-10 text-neutral-500">{menu.project.name}</p>
+            </Tooltip>
             {/* 右键只留归档：开目录/开终端与行内按钮簇重复，行内是快捷路径。
                 破坏性动作（历史会话即清空）：应用内 ConfirmDialog 确认再交 App 执行。
                 超级代理项目（上帝）不参与归档（server 409，入口同步收掉）。 */}
@@ -1285,12 +1302,9 @@ export function ProjectList({
             className="fixed z-50 w-72 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac p-1"
           >
             <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5">
-              <p
-                className="min-w-0 flex-1 truncate text-10 text-neutral-500"
-                title={termMenu.project.path}
-              >
-                {termMenu.project.name}
-              </p>
+              <Tooltip label={termMenu.project.path} className="min-w-0 flex-1">
+                <p className="truncate text-10 text-neutral-500">{termMenu.project.name}</p>
+              </Tooltip>
               {pickedPaneCount > 0 && onCloseTerminal && (
                 <button
                   type="button"
@@ -1386,37 +1400,41 @@ export function ProjectList({
                             'hidden' && 'terminal-block-hidden',
                         )}
                       >
-                        <button
-                          type="button"
-                          disabled={!closable}
-                          onClick={() => toggleTarget(target.id)}
-                          title={closable ? undefined : t('tasks.terminalTargetNoClose')}
-                          className={cn(
-                            'min-w-0 flex-1 rounded px-1.5 py-1 text-left transition-colors',
-                            closable && 'hover:bg-edge/[0.06]',
-                          )}
+                        <Tooltip
+                          label={closable ? undefined : t('tasks.terminalTargetNoClose')}
+                          className="min-w-0 flex-1"
                         >
-                          <span className="flex items-center gap-1.5">
-                            <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
-                              {target.title ??
-                                t('tasks.terminalTargetFallback', {
-                                  w: target.windowId,
-                                  t: target.tabId,
-                                })}
-                            </span>
-                            {target.active && (
-                              <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">
-                                {t('tasks.terminalTargetActive')}
-                              </span>
+                          <button
+                            type="button"
+                            disabled={!closable}
+                            onClick={() => toggleTarget(target.id)}
+                            className={cn(
+                              'w-full rounded px-1.5 py-1 text-left transition-colors',
+                              closable && 'hover:bg-edge/[0.06]',
                             )}
-                          </span>
-                          <span className="mt-0.5 block truncate text-10 text-neutral-500">
-                            {t('tasks.terminalTargetDetail', {
-                              match: target.matchCount,
-                              total: target.paneCount,
-                            })}
-                          </span>
-                        </button>
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
+                                {target.title ??
+                                  t('tasks.terminalTargetFallback', {
+                                    w: target.windowId,
+                                    t: target.tabId,
+                                  })}
+                              </span>
+                              {target.active && (
+                                <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">
+                                  {t('tasks.terminalTargetActive')}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block truncate text-10 text-neutral-500">
+                              {t('tasks.terminalTargetDetail', {
+                                match: target.matchCount,
+                                total: target.paneCount,
+                              })}
+                            </span>
+                          </button>
+                        </Tooltip>
                         <span className="flex shrink-0 items-center gap-1 pt-1">
                           {(() => {
                             const vis = termMenu.visibility[target.id];
