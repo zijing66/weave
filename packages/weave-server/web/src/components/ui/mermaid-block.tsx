@@ -64,9 +64,11 @@ export function MermaidBlock({ code }: { code: string }) {
       <div className="flex items-center gap-2 border-b border-edge/[0.06] px-2 py-1">
         <span className="text-10 font-medium text-neutral-500">mermaid</span>
         {error && (
-          <span title={error} className="truncate text-10 text-red-400">
-            {t('common.mermaidFailed')}
-          </span>
+          <Tooltip label={error} className="min-w-0">
+            <span className="block truncate text-10 text-red-400">
+              {t('common.mermaidFailed')}
+            </span>
+          </Tooltip>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {(['svg', 'png'] as const).map((ext) => (

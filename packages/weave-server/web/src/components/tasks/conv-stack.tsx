@@ -6,6 +6,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
 import { CheckBox, Collapsible } from './conv-widgets';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
+import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
 import { VizSegments } from './VisualizationFrame';
 
@@ -405,20 +406,21 @@ export function NarrationStack({
                 </span>
               )}
               {segRichable && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSegRich((v) => !v);
-                  }}
-                  title={t('tasks.convPathRich')}
-                  className={cn(
-                    'ml-auto inline-flex shrink-0 items-center rounded p-px transition-colors',
-                    segRich ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
-                  )}
-                >
-                  <FileCode className="h-3 w-3" />
-                </button>
+                <Tooltip label={t('tasks.convPathRich')} className="ml-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSegRich((v) => !v);
+                    }}
+                    className={cn(
+                      'inline-flex shrink-0 items-center rounded p-px transition-colors',
+                      segRich ? 'text-sky-400' : 'text-neutral-600 hover:text-neutral-400',
+                    )}
+                  >
+                    <FileCode className="h-3 w-3" />
+                  </button>
+                </Tooltip>
               )}
             </span>
             {active ? (

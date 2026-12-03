@@ -502,9 +502,11 @@ export function HarnessConfigPanel({
             </button>
           ))}
         </div>
-        <span className="font-mono text-10 text-neutral-600 break-all" title={t('cfg.fileHint')}>
-          {view.path || '—'}
-        </span>
+        <Tooltip label={t('cfg.fileHint')} className="min-w-0">
+          <span className="block break-all font-mono text-10 text-neutral-600">
+            {view.path || '—'}
+          </span>
+        </Tooltip>
         {!view.exists && <span className="text-10 text-amber-400/80">{t('cfg.notExists')}</span>}
         <div className="ml-auto flex items-center gap-2">
           {dirty && (

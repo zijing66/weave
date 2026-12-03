@@ -93,10 +93,12 @@ export function ConfigValueRow({
   const scalar = (() => {
     if (managed) {
       return (
-        <span className="flex items-center gap-1.5 text-11 text-neutral-500" title={t('cfg.managedHint')}>
-          <Lock className="h-3 w-3" />
-          {t('cfg.managed')}
-        </span>
+        <Tooltip label={t('cfg.managedHint')} className="shrink-0">
+          <span className="flex items-center gap-1.5 text-11 text-neutral-500">
+            <Lock className="h-3 w-3" />
+            {t('cfg.managed')}
+          </span>
+        </Tooltip>
       );
     }
     if (controlOf(spec.type, spec.options) === 'switch') {
@@ -197,15 +199,16 @@ export function ConfigValueRow({
             </Tooltip>
           ) : null}
         </span>
-        <span
-          className={cn(
-            'shrink-0 truncate font-mono text-11 leading-6',
-            set ? 'text-neutral-200' : 'text-neutral-500',
-          )}
-          title={spec.key}
-        >
-          {label}
-        </span>
+        <Tooltip label={spec.key} className="min-w-0 shrink-0">
+          <span
+            className={cn(
+              'block truncate font-mono text-11 leading-6',
+              set ? 'text-neutral-200' : 'text-neutral-500',
+            )}
+          >
+            {label}
+          </span>
+        </Tooltip>
         {container ? (
           !open && (
             <>
@@ -479,12 +482,11 @@ function ValueNode({
             className={cn(INPUT_CLS, 'w-40 font-mono')}
           />
         ) : (
-          <span
-            className="shrink-0 truncate font-mono text-11 leading-6 text-neutral-500"
-            title={spec.description || name}
-          >
-            {name}
-          </span>
+          <Tooltip label={spec.description || name} className="min-w-0 shrink-0">
+            <span className="block truncate font-mono text-11 leading-6 text-neutral-500">
+              {name}
+            </span>
+          </Tooltip>
         )}
         {container ? (
           !open && <span className="pt-1 text-10 text-neutral-600">{t('cfg.entryCount', { count })}</span>
@@ -502,9 +504,11 @@ function ValueNode({
         )}
         <div className="flex shrink-0 items-center gap-0.5 pt-1">
           {locked ? (
-            <span className="text-neutral-500" title={t('cfg.managedEntry')}>
-              <Lock className="h-3 w-3" />
-            </span>
+            <Tooltip label={t('cfg.managedEntry')}>
+              <span className="text-neutral-500">
+                <Lock className="h-3 w-3" />
+              </span>
+            </Tooltip>
           ) : (
             <>
               {container && (
@@ -702,15 +706,17 @@ function ModelControl({
         onChange={(next) => onChange({ value: joinModelValue(next, oneM) })}
         className="w-40"
       />
-      <label className="flex cursor-pointer select-none items-center gap-1" title={t('cfg.modelGroup')}>
-        <input
-          type="checkbox"
-          checked={oneM}
-          onChange={(e) => onChange({ value: joinModelValue(model, e.target.checked) })}
-          className="h-3 w-3 accent-[var(--w-mac-accent)]"
-        />
-        <span className="font-mono text-11 text-neutral-500">[1m]</span>
-      </label>
+      <Tooltip label={t('cfg.modelGroup')}>
+        <label className="flex cursor-pointer select-none items-center gap-1">
+          <input
+            type="checkbox"
+            checked={oneM}
+            onChange={(e) => onChange({ value: joinModelValue(model, e.target.checked) })}
+            className="h-3 w-3 accent-[var(--w-mac-accent)]"
+          />
+          <span className="font-mono text-11 text-neutral-500">[1m]</span>
+        </label>
+      </Tooltip>
     </div>
   );
 }

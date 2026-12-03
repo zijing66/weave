@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Switch } from '@/components/ui/switch';
 import { useT } from '@/i18n/I18nProvider';
-import { ChevronDown, ChevronRight, Package, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Package, RotateCw } from 'lucide-react';
 import { useToast } from '@/components/Toast';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
@@ -182,12 +182,11 @@ export function HooksPluginsSection({
               )}
               <span className="ml-auto flex shrink-0 items-center gap-1.5">
                 {projectId !== undefined && p.status !== 'rejected' && globalStatus !== undefined && (
-                  <Badge
-                    variant={override ? 'warning' : 'default'}
-                    title={t('hooks.plugins.projectHint')}
-                  >
-                    {override ? t('hooks.plugins.projectOverride') : t('hooks.plugins.followGlobal')}
-                  </Badge>
+                  <Tooltip label={t('hooks.plugins.projectHint')}>
+                    <Badge variant={override ? 'warning' : 'default'}>
+                      {override ? t('hooks.plugins.projectOverride') : t('hooks.plugins.followGlobal')}
+                    </Badge>
+                  </Tooltip>
                 )}
                 {projectId === undefined && (
                   <Tooltip label={t('hooks.plugins.uninstallTip')}>
@@ -202,6 +201,18 @@ export function HooksPluginsSection({
                         icon={<span className="text-11">✕</span>}
                       />
                     </button>
+                  </Tooltip>
+                )}
+                {p.status !== 'rejected' && (
+                  <Tooltip label={t('hooks.plugins.exportTip')}>
+                    {/* 同源 <a download> 自动带会话 cookie（零 apiFetch 依赖），端点回 zip 字节流 */}
+                    <a
+                      href={`/api/hooks/plugins/${encodeURIComponent(p.id)}/export`}
+                      download
+                      className="rounded px-1 text-11 text-neutral-600 hover:text-neutral-200 [&_svg]:pointer-events-none"
+                    >
+                      <Download className="h-3 w-3" />
+                    </a>
                   </Tooltip>
                 )}
                 <Tooltip

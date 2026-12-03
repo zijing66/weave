@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
+import { Tooltip } from '@/components/ui/tooltip';
 
 /**
  * 路径 chip（行内）：与文本同行高的「类型图标+文件名」，悬停 tooltip 显示原始
@@ -31,15 +32,18 @@ function failText(f: Fail): string {
   return f.message || '读取失败';
 }
 
-/** 文件名（尾段）与类型图标。 */
-function chipParts(path: string): { name: string; Icon: typeof FileCode; tint: string } {
+/** 文件名（尾段）与类型外观：图标 + 文字色 + 底色——同色系让同类一眼认出
+ *  （文件夹黄 / Word 蓝 / PDF 红 / 图片绿 / 网页紫 / 压缩包橙 / 数据文件天蓝）。 */
+function chipParts(path: string): { name: string; Icon: typeof FileCode; tint: string; bg: string } {
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
   const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) return { name, Icon: ImageIcon, tint: 'text-emerald-400' };
-  if (['html', 'htm', 'pdf'].includes(ext)) return { name, Icon: Globe, tint: 'text-violet-400' };
-  if (ext === 'zip') return { name, Icon: Package, tint: 'text-amber-400' };
-  if (['md', 'txt', 'log', 'json', 'yaml', 'yml', 'toml'].includes(ext)) return { name, Icon: FileText, tint: 'text-sky-400' };
-  return { name, Icon: FileCode, tint: 'text-neutral-400' };
+  if (['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) return { name, Icon: FileText, tint: 'text-blue-400', bg: 'bg-blue-500/10' };
+  if (ext === 'pdf') return { name, Icon: FileText, tint: 'text-red-400', bg: 'bg-red-500/10' };
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) return { name, Icon: ImageIcon, tint: 'text-emerald-400', bg: 'bg-emerald-500/10' };
+  if (['html', 'htm', 'xml'].includes(ext)) return { name, Icon: Globe, tint: 'text-violet-400', bg: 'bg-violet-500/10' };
+  if (['zip', 'gz', 'tar', 'rar', '7z'].includes(ext)) return { name, Icon: Package, tint: 'text-orange-400', bg: 'bg-orange-500/10' };
+  if (['md', 'txt', 'log', 'json', 'yaml', 'yml', 'toml', 'csv'].includes(ext)) return { name, Icon: FileText, tint: 'text-sky-400', bg: 'bg-sky-500/10' };
+  return { name, Icon: FileCode, tint: 'text-neutral-300', bg: 'bg-neutral-500/10' };
 }
 
 /** 拉预览（403 证据闸 / 404 / 413 / 415 原样带码上抛）。 */
@@ -70,7 +74,7 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
   const [fail, setFail] = useState<Fail | null>(null);
   const [loading, setLoading] = useState(false);
   const isDir = /[\\/]$/.test(path) || !/\.[A-Za-z0-9]+$/.test(path.split(/[\\/]/).pop() ?? '');
-  const { name, Icon, tint } = chipParts(path.replace(/[\\/]+$/, ''));
+  const { name, Icon, tint, bg } = chipParts(path.replace(/[\\/]+$/, ''));
 
   const openModal = (): void => {
     setOpen(true);
@@ -86,40 +90,42 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
   // 文件夹 chip：直接资源管理器（无 modal）
   if (isDir) {
     return (
-      <button
-        type="button"
-        title={path}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)));
-        }}
-        className="mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-edge/[0.1] bg-neutral-950/50 px-1 align-middle text-[1em] leading-none text-neutral-300 hover:border-edge/[0.2] hover:text-neutral-100"
-      >
-        <Folder className={`h-[1em] w-[1em] shrink-0 ${tint}`} />
-        <span className="truncate">{name}</span>
-      </button>
+      <Tooltip label={path} className="max-w-full align-middle">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)));
+          }}
+          className="mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-amber-500/25 bg-amber-500/10 px-1 align-middle text-[1em] leading-none text-amber-300 hover:border-amber-500/40 hover:brightness-125"
+        >
+          <Folder className="h-[1em] w-[1em] shrink-0 text-amber-400" />
+          <span className="truncate">{name}</span>
+        </button>
+      </Tooltip>
     );
   }
 
   return (
     <>
-      <button
-        type="button"
-        title={path}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openModal();
-        }}
-        className="mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-edge/[0.1] bg-neutral-950/50 px-1 align-middle text-[1em] leading-none text-neutral-300 hover:border-edge/[0.2] hover:text-neutral-100"
-      >
-        <Icon className={`h-[1em] w-[1em] shrink-0 ${tint}`} />
-        <span className="truncate">
-          {name}
-          {line != null ? `:${line}` : ''}
-        </span>
-      </button>
+      <Tooltip label={path} className="max-w-full align-middle">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openModal();
+          }}
+          className={`mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-edge/[0.15] ${bg} px-1 align-middle text-[1em] leading-none ${tint} hover:border-edge/[0.3] hover:brightness-125`}
+        >
+          <Icon className="h-[1em] w-[1em] shrink-0" />
+          <span className="truncate">
+            {name}
+            {line != null ? `:${line}` : ''}
+          </span>
+        </button>
+      </Tooltip>
       {open &&
         createPortal(
           <PathPreviewModal
@@ -195,25 +201,29 @@ function PathPreviewModal({
         {/* 标题条：原始路径（tooltip 之外的长文落点）+ 全屏 + 关 */}
         <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-1.5">
           <span className="min-w-0 flex-1 truncate text-11 text-neutral-400">{path}</span>
-          <button
-            type="button"
-            onClick={onToggleFull}
-            title="全屏切换"
-            className="rounded p-1 text-neutral-500 hover:text-neutral-200"
-          >
-            {full ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)))}
-            title="在资源管理器中显示"
-            className="rounded p-1 text-neutral-500 hover:text-neutral-200"
-          >
-            <Folder className="h-3.5 w-3.5" />
-          </button>
-          <button type="button" onClick={onClose} title="关闭" className="rounded p-1 text-neutral-500 hover:text-neutral-200">
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <Tooltip label="全屏切换">
+            <button
+              type="button"
+              onClick={onToggleFull}
+              className="rounded p-1 text-neutral-500 hover:text-neutral-200"
+            >
+              {full ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
+            </button>
+          </Tooltip>
+          <Tooltip label="在资源管理器中显示">
+            <button
+              type="button"
+              onClick={() => void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)))}
+              className="rounded p-1 text-neutral-500 hover:text-neutral-200"
+            >
+              <Folder className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label="关闭">
+            <button type="button" onClick={onClose} className="rounded p-1 text-neutral-500 hover:text-neutral-200">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-3">
           {loading && <p className="text-11 text-neutral-500">读取中…</p>}

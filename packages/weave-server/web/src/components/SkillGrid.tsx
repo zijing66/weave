@@ -461,12 +461,11 @@ function PackBlock({
         <span className="text-xs font-semibold text-neutral-300 truncate">{group.label}</span>
         {/* 注册键 name@marketplace——@后 = 所属市场 = 插件的 namespace（同工具箱行） */}
         {group.pluginKey && (
-          <span
-            className="shrink-0 font-mono text-10 text-neutral-500"
-            title={t('skillGrid.keyTip')}
-          >
-            {group.pluginKey}
-          </span>
+          <Tooltip label={t('skillGrid.keyTip')} className="shrink-0 min-w-0">
+            <span className="block max-w-full truncate font-mono text-10 text-neutral-500">
+              {group.pluginKey}
+            </span>
+          </Tooltip>
         )}
         {/* prominent source tag: 插件 / 本地 + runtime */}
         <Badge variant={isPlugin ? 'mcp' : 'skill'} className="ml-1">
@@ -482,38 +481,42 @@ function PackBlock({
             {group.scopeStates!.map((s) => {
               const stateKey = `plugin-state:${runtime}:${group.pluginKey}:${s.scope}`;
               return (
-                <button
+                <Tooltip
                   key={s.scope}
-                  type="button"
-                  disabled={fb.stateOf(stateKey) === 'loading'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void fb.run(
-                      stateKey,
-                      async () => {
-                        await onCyclePluginState!(runtime!, group.pluginKey!, s.scope, nextStateOf(s));
-                      },
-                      { fail: (err) => t('errors.pluginToggleFailed', { error: errorText(err) }) },
-                    );
-                  }}
-                  title={t('skillGrid.enableTip', {
+                  label={t('skillGrid.enableTip', {
                     scope: t(SCOPE_LABEL[s.scope]),
                     state: t(STATE_LABEL[s.enable]),
                   })}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-10 font-medium disabled:cursor-not-allowed [&_svg]:pointer-events-none',
-                    s.enable === 'on'
-                      ? 'bg-emerald-900/40 text-emerald-300'
-                      : 'bg-neutral-800 text-neutral-500',
-                  )}
+                  className="shrink-0"
                 >
-                  <FeedbackIcon
-                    state={fb.stateOf(stateKey)}
-                    className="h-3 w-3"
-                    icon={<Power className="h-3 w-3" />}
-                  />
-                  {t(SCOPE_LABEL[s.scope])}·{t(STATE_LABEL[s.enable])}
-                </button>
+                  <button
+                    type="button"
+                    disabled={fb.stateOf(stateKey) === 'loading'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void fb.run(
+                        stateKey,
+                        async () => {
+                          await onCyclePluginState!(runtime!, group.pluginKey!, s.scope, nextStateOf(s));
+                        },
+                        { fail: (err) => t('errors.pluginToggleFailed', { error: errorText(err) }) },
+                      );
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-10 font-medium disabled:cursor-not-allowed [&_svg]:pointer-events-none',
+                      s.enable === 'on'
+                        ? 'bg-emerald-900/40 text-emerald-300'
+                        : 'bg-neutral-800 text-neutral-500',
+                    )}
+                  >
+                    <FeedbackIcon
+                      state={fb.stateOf(stateKey)}
+                      className="h-3 w-3"
+                      icon={<Power className="h-3 w-3" />}
+                    />
+                    {t(SCOPE_LABEL[s.scope])}·{t(STATE_LABEL[s.enable])}
+                  </button>
+                </Tooltip>
               );
             })}
           </span>
@@ -521,25 +524,23 @@ function PackBlock({
         {/* pack uninstall — harness 注册表级，市场副本保留、可重装。市场源被删后
          * ToolkitSection 不再列出该包，这里是唯一卸载口。 */}
         {canUninstallPack && (
-          <button
-            type="button"
-            disabled={packUninstallState === 'loading'}
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirming(true);
-            }}
-            className={cn(
-              'shrink-0 text-neutral-500 hover:text-red-400 disabled:cursor-not-allowed [&_svg]:pointer-events-none',
-              !canCycle && 'ml-auto',
-            )}
-            title={t('skillGrid.uninstallPackTitle')}
-          >
-            <FeedbackIcon
-              state={packUninstallState}
-              className="h-3.5 w-3.5"
-              icon={<Trash2 className="h-3.5 w-3.5" />}
-            />
-          </button>
+          <Tooltip label={t('skillGrid.uninstallPackTitle')} className={cn('shrink-0', !canCycle && 'ml-auto')}>
+            <button
+              type="button"
+              disabled={packUninstallState === 'loading'}
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirming(true);
+              }}
+              className="text-neutral-500 hover:text-red-400 disabled:cursor-not-allowed [&_svg]:pointer-events-none"
+            >
+              <FeedbackIcon
+                state={packUninstallState}
+                className="h-3.5 w-3.5"
+                icon={<Trash2 className="h-3.5 w-3.5" />}
+              />
+            </button>
+          </Tooltip>
         )}
       </div>
       {group.description && (
