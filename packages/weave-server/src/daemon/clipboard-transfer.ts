@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   buildAckMessage,
+  buildRetransmitMessage,
   parseMessage,
   ScpReceiver,
   ScpTransport,
@@ -152,7 +153,6 @@ interface SendState {
   tx: ScpTransport;
   progress: TransferProgress;
   record: SendRecord;
-  resendRounds: number;
   readerTimer: ReturnType<typeof setInterval>;
   /** 对端 ACK（收尾回执）：undefined = 确认窗未落定；true/false = 已确认/被拒。 */
   ack?: boolean;
@@ -210,10 +210,6 @@ export class ClipboardTransferService {
     } catch {
       return undefined;
     }
-  }
-
-  mediumList(): Array<{ id: string; label: string }> {
-    return this.mediums.map((m) => ({ id: m.id, label: m.label }));
   }
 
   /** 介质注册表原项读面（插件重载全量替换时保留内置项用）。 */
@@ -299,7 +295,7 @@ export class ClipboardTransferService {
     const tx = new ScpTransport({ clipboard: clip, mode: record.mode });
     // 发送期间挂只读旁听：RETRANSMIT → 自动补发；ACK → TCP 档推进滑窗 / UDP 档记收尾确认。
     const readerTx = new ScpTransport({ clipboard: clip, mode: record.mode });
-    const state: SendState = { tx, progress, record, resendRounds: 0, readerTimer: setInterval(() => void readerTx.tick().catch(() => {}), 300) };
+    const state: SendState = { tx, progress, record, readerTimer: setInterval(() => void readerTx.tick().catch(() => {}), 300) };
     session.send = state;
     this.remember(record);
     this.notify();
@@ -365,38 +361,21 @@ export class ClipboardTransferService {
       tx.sendDone(transferId, 1);
       await this.pause();
       tx.sendDone(transferId, 1);
-      if (tcp) {
-        // TCP 档：滑窗全程确认过 = done（confirmed）；收尾回执仍等窗
-        const ackDeadline = Date.now() + this.ackWindowMs;
-        while (state.ack === undefined && Date.now() < ackDeadline) {
-          if (session.send !== state) throw new Error('发送已取消');
-          await this.pause();
-        }
-        if (state.ack === false) {
-          progress.status = 'failed';
-          progress.error = '对端校验失败（收到 failed 回执）';
-          record.status = 'failed';
-        } else {
-          progress.acknowledged = state.ack === true;
-          progress.status = 'done';
-          record.status = 'done';
-        }
+      // 收尾回执等窗：TCP 档滑窗全程确认过 = done（confirmed）；UDP 档广播语义发完即
+      // done——两档收尾判定同一套，回执等到就标记，等不到不降级。
+      const ackDeadline = Date.now() + this.ackWindowMs;
+      while (state.ack === undefined && Date.now() < ackDeadline) {
+        if (session.send !== state) throw new Error('发送已取消');
+        await this.pause();
+      }
+      if (state.ack === false) {
+        progress.status = 'failed';
+        progress.error = '对端校验失败（收到 failed 回执）';
+        record.status = 'failed';
       } else {
-        // UDP 档：广播语义，发完即 done；收尾回执等到就标记，等不到不降级
-        const ackDeadline = Date.now() + this.ackWindowMs;
-        while (state.ack === undefined && Date.now() < ackDeadline) {
-          if (session.send !== state) throw new Error('发送已取消');
-          await this.pause();
-        }
-        if (state.ack === false) {
-          progress.status = 'failed';
-          progress.error = '对端校验失败（收到 failed 回执）';
-          record.status = 'failed';
-        } else {
-          progress.acknowledged = state.ack === true;
-          progress.status = 'done';
-          record.status = 'done';
-        }
+        progress.acknowledged = state.ack === true;
+        progress.status = 'done';
+        record.status = 'done';
       }
     } catch (err) {
       progress.status = 'failed';
@@ -436,10 +415,6 @@ export class ClipboardTransferService {
   private async resendInternal(session: MediumSession, record: SendRecord, fromSeq: number): Promise<void> {
     if (record.status === 'sending') return; // 主发送循环还在跑，自动重发只认收尾后的请求
     if (session.send) return; // 通路忙（另一轮重发在跑）
-    if (record === (this.sessions.get(record.mediumId)?.send?.record ?? null)) return;
-    const active = this.sessions.get(record.mediumId)?.send;
-    if (active && active.resendRounds >= MAX_RESEND_ROUNDS) return;
-    if (active) active.resendRounds++;
     const clip = await session.medium.create({ dir: session.dir });
     const tx = new ScpTransport({ clipboard: clip, mode: record.mode });
     record.status = 'sending';
@@ -495,9 +470,7 @@ export class ClipboardTransferService {
           this.notify();
         },
         onRetransmitNeeded: (transferId, fileIndex, missing) => {
-          void board
-            .writeText(`::${mode}::RETRANSMIT::${transferId}::${fileIndex}::${missing[0] ?? 0}`)
-            .catch(() => {});
+          void board.writeText(buildRetransmitMessage(transferId, fileIndex, missing[0] ?? 0, mode)).catch(() => {});
         },
         onAckSend: (transferId, fileIndex, ok) => {
           void board.writeText(buildAckMessage(transferId, fileIndex, ok, mode)).catch(() => {});

@@ -237,7 +237,7 @@ export class AckGate {
     }
     this.store.stalled.delete(sessionId);
     this.release(sessionId, messageId);
-    this.onAutoRelease?.(sessionId);
+    this.onAutoRelease?.(sessionId, messageId);
   }
 
   /** 手动删除的收尾：摘行 + 解闸 + 撤防 + dismissed 帧 + 续排回调。 */
@@ -251,11 +251,11 @@ export class AckGate {
       sessionId,
       at: new Date().toISOString(),
     });
-    this.onAutoRelease?.(sessionId);
+    this.onAutoRelease?.(sessionId, messageId);
   }
 
   /** 闸解除后的续排钩子（宿主接 `scheduleFlushContinuation`）。 */
-  onAutoRelease?: (sessionId: string) => void;
+  onAutoRelease?: (sessionId: string, messageId: string) => void;
 
   /** 最近一次 `acknowledge` 是否命中（宿主据此决定要不要续排排空）。 */
   hitLast = false;
