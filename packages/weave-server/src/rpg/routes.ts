@@ -30,7 +30,8 @@ import { assertGoalTerminal, GOAL_STATUSES, RpgGoalRepository, type GoalStatus, 
 import { RpgProfileRepository, type RoutingProfileParams } from './profile.js';
 import { reviewSignalsOf, proposalGatedOf } from './review.js';
 import { RpgHandbookRepository } from './handbook.js';
-import { getRpgHandbookRoot } from '../db/paths.js';
+import { getRpgHandbookRoot, dataRoots } from '../db/paths.js';
+import { backupHandbook, exportHandbook, handbookBackupRoot, importHandbook } from './handbook-survival.js';
 import { provisionRole, readFactoryStamp, scaffoldCoordinator } from './provisioning.js';
 import { WEAVE_VERSION } from '../version.js';
 import { readPlaybookFile, renderPlaybook, type PlaybookBindings } from './playbook.js';
@@ -1307,6 +1308,9 @@ export async function handleRpgRoutes(
   // ---- 手法库（G6 批6）：协调者本体跨 house 记忆，文件层即事实 ----
 
   const handbook = new RpgHandbookRepository(deps.rpgHandbookRoot ?? getRpgHandbookRoot());
+  /** learn/prune/import 后把手法库最新态刷进 local 快照（重装存活机制）。 */
+  const snapshotHandbookBackup = (): Promise<unknown> =>
+    backupHandbook(deps.rpgHandbookRoot ?? getRpgHandbookRoot(), handbookBackupRoot(dataRoots().local));
 
   // GET /rpg/handbook — 清点（分身直读目录也行；这是 web 观察面 + 端点外壳）。
   if (pathname === '/rpg/handbook' && req.method === 'GET') {
@@ -1328,7 +1332,38 @@ export async function handleRpgRoutes(
       sendJson(res, 400, { error: learned.error });
       return true;
     }
+    await snapshotHandbookBackup().catch(() => {});
     sendJson(res, 200, { entry: learned.entry });
+    return true;
+  }
+
+  // GET /rpg/handbook/export — 导出全部条目（人工兜底：重装前带走/重装后回灌）。
+  if (pathname === '/rpg/handbook/export' && req.method === 'GET') {
+    sendJson(res, 200, { entries: await exportHandbook(deps.rpgHandbookRoot ?? getRpgHandbookRoot()) });
+    return true;
+  }
+
+  // POST /rpg/handbook/import — 导入恢复（补缺 + 同名新者胜，不删现存）。
+  if (pathname === '/rpg/handbook/import' && req.method === 'POST') {
+    let body: { entries?: unknown };
+    try {
+      body = (await readJson(req)) as typeof body;
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    if (!Array.isArray(body.entries)) {
+      sendJson(res, 400, { error: '"entries" must be an array of { name, raw }' });
+      return true;
+    }
+    const report = await importHandbook(
+      deps.rpgHandbookRoot ?? getRpgHandbookRoot(),
+      body.entries as { name: string; raw: string }[],
+    );
+    const listed = await handbook.list();
+    await handbook['regenIndex'](listed.entries).catch(() => {});
+    await snapshotHandbookBackup().catch(() => {});
+    sendJson(res, 200, report);
     return true;
   }
 
@@ -1350,6 +1385,7 @@ export async function handleRpgRoutes(
       sendJson(res, 404, { error: 'Entry not found' });
       return true;
     }
+    await snapshotHandbookBackup().catch(() => {});
     sendJson(res, 200, { ok: true });
     return true;
   }

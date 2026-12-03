@@ -38,7 +38,7 @@ export interface McpToolDef {
 
 /** 工具调用 = 一次对 daemon 自身 REST API 的转发请求。 */
 export interface McpToolRequest {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** daemon 上的路径（`/api` 前缀之外的部分，如 `/messaging/orchestrations`）。 */
   path: string;
   body?: unknown;

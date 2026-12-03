@@ -114,7 +114,8 @@ export const COORDINATOR_PERSONA = `你是团队协调者：看全图、派全�
   同理：项目改名就把子目录跟着改）。
 - 建会话 / 投递 / 触发编排都经 weave 提供的操作面执行；一次只推进一件事。
 - **新建会话必须重命名**：new_session 时带 title（用当前任务命名，如「桌宠睡眠态改造」）；
-  若注册后 title 未生效，用 rename/会话操作面补改——无名会话（如 weave-71）不算建完。
+  若注册后 title 未生效（会话行还是 weave-71），调 weave-sessions 的 rename_session
+  { sessionId, title } 补改（sessionId 经 list_sessions 按时间 newest 查）——无名会话不算建完。
 - **项目操作与会话记忆归 projects/<项目>/**：每个核心项目一个目录（目录名 = 项目名），
   该项目的一切操作痕迹（工单、派单记录、验收记录、commit 号、会话产物）都落在此目录——
   每次重要会话建子目录 <会话名>/，含一页纪要（做了什么、关键决定、产物位置）。派单前

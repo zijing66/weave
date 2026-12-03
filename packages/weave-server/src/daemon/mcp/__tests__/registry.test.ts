@@ -58,6 +58,7 @@ const SESSION_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   get_plan: { sessionId: 's1' },
   list_commands: { sessionId: 's1' },
   open_terminal: { sessionId: 's1' },
+  rename_session: { sessionId: 's1', title: 'fix login race' },
   search: { q: 'probe' },
 };
 
@@ -97,6 +98,7 @@ describe('MCP 注册表', () => {
       'get_plan',
       'list_commands',
       'open_terminal',
+      'rename_session',
       'search',
     ]);
     for (const tool of SESSIONS_TOOLS) {
@@ -159,6 +161,40 @@ describe('MCP 注册表', () => {
 
       const questions = await call('tools/call', { name: 'list_questions', arguments: {} });
       expect(questions.body.result.structuredContent).toMatchObject({ questions: [] });
+
+      // rename_session：写回 effectiveTitle（title 落 sessions.title + pending_title）
+      const renamed = await call('tools/call', {
+        name: 'rename_session',
+        arguments: { sessionId: 's1', title: 'fix login race' },
+      });
+      const renamedSession = renamed.body.result.structuredContent?.session;
+      expect(
+        renamedSession ?? `isError: ${(renamed.body.result.content as Array<{ text: string }>)[0]?.text}`,
+      ).toMatchObject({ sessionId: 's1', title: 'fix login race', pendingTitle: 'fix login race' });
+
+      // rename_session：幂等——同名重复改名维持 pending（等 hook 确认才清，既有语义）
+      const again = await call('tools/call', {
+        name: 'rename_session',
+        arguments: { sessionId: 's1', title: 'fix login race' },
+      });
+      expect(again.body.result.structuredContent?.session).toMatchObject({
+        title: 'fix login race',
+        pendingTitle: 'fix login race',
+      });
+
+      // rename_session：无效 title 拒绝（空串 400）
+      const bad = await call('tools/call', {
+        name: 'rename_session',
+        arguments: { sessionId: 's1', title: '' },
+      });
+      expect(bad.body.result.isError).toBe(true);
+
+      // rename_session：未知会话 404 → isError
+      const unknown = await call('tools/call', {
+        name: 'rename_session',
+        arguments: { sessionId: 'nope', title: 'x' },
+      });
+      expect(unknown.body.result.isError).toBe(true);
     } finally {
       httpServer.close();
       db.close();

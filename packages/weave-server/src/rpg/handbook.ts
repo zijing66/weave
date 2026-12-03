@@ -33,7 +33,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const HANDBOOK_BODY_MAX = 8_000;
 export const HANDBOOK_DESCRIPTION_MAX = 200;
 
-function parseEntry(raw: string): { ok: true; entry: HandbookEntry } | { ok: false } {
+export function parseEntry(raw: string): { ok: true; entry: HandbookEntry } | { ok: false } {
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw);
   if (!m) return { ok: false };
   let meta: Record<string, unknown>;
@@ -60,7 +60,7 @@ function parseEntry(raw: string): { ok: true; entry: HandbookEntry } | { ok: fal
   };
 }
 
-function renderEntry(entry: HandbookEntry): string {
+export function renderEntry(entry: HandbookEntry): string {
   const meta: Record<string, unknown> = {
     name: entry.name,
     description: entry.description,
