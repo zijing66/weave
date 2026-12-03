@@ -1542,8 +1542,8 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     writeConvCache('s1', entries);
     await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
     const cached = await readConvCache('s1');
-    expect(cached?.entries.map((e) => e.key)).toEqual(['e1', 'e2', 'e3']);
-    expect(cached?.entries.every((e) => typeof e.cachedAt === 'number' && !('pipe' in e))).toBe(true);
+    expect(cached?.map((e) => e.key)).toEqual(['e1', 'e2', 'e3']);
+    expect(cached?.every((e) => typeof e.cachedAt === 'number' && !('pipe' in e))).toBe(true);
     expect(await readConvCache('别的会话')).toBeNull();
   });
 
@@ -1560,8 +1560,8 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     writeConvCache('s1', [conv(3)]);
     await vi.waitFor(() => expect(store.has('s1|3')).toBe(true));
     const cached = await readConvCache('s1');
-    expect(cached?.entries.some((e) => e.eventId === 0)).toBe(true);
-    expect(cached?.entries.some((e) => e.eventId === 3)).toBe(true);
+    expect(cached?.some((e) => e.eventId === 0)).toBe(true);
+    expect(cached?.some((e) => e.eventId === 3)).toBe(true);
   });
 
   it('超 24h 到达的块当没有（read 过滤），下次写盘顺手整块删', async () => {
@@ -1595,28 +1595,14 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     expect(store.has('e|1')).toBe(false);
   });
 
-  it('无事件 id 的补采条目跟着当前段走，不单独成块键', async () => {
+  it('无事件 id 的补采条目跟着当前段走，不单独成块键；旁白条目同列表同窗', async () => {
     writeConvCache('s1', [conv(1), { key: 'n1', role: 'assistant', at: at(1), text: 'x', narration: true }, conv(2)]);
     await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
     const cached = await readConvCache('s1');
-    expect(cached?.entries.map((e) => e.key)).toEqual(['e1', 'n1', 'e2']);
-  });
-
-  it('旁白段整份挂最后一个块，读回来随 entries 一并返回；没存过 = null', async () => {
-    writeConvCache('s1', [conv(1), conv(2)], [{ at: at(1), text: '过程输出', uuid: 'u1' }]);
-    await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
-    const cached = await readConvCache('s1');
-    expect(cached?.narration).toEqual([{ at: at(1), text: '过程输出', uuid: 'u1' }]);
-    // 再次写盘（不传旁白）不抹掉已存的段账（写的是整份覆盖，调用方恒带最新账）
-    writeConvCache('s1', [conv(3)], []);
-    await vi.waitFor(() => expect(store.has('s1|3')).toBe(true));
-    const again = await readConvCache('s1');
-    expect(again?.narration).toEqual([]);
-    // 没存过旁白的旧块读出来 narration 为 null
-    writeConvCache('s2', [conv(1)]);
-    await vi.waitFor(() => expect(store.has('s2|1')).toBe(true));
-    const bare = await readConvCache('s2');
-    expect(bare?.narration).toBeNull();
+    expect(cached?.map((e) => e.key)).toEqual(['e1', 'n1', 'e2']);
+    expect(cached?.filter((e) => e.narration === true).map((e) => e.key)).toEqual(['n1']);
+    // 旁白条目也记到达时刻（同一条 24h 窗），超窗与事件条目同批清
+    expect(cached?.find((e) => e.narration === true)?.cachedAt).toBeTypeOf('number');
   });
 });
 
