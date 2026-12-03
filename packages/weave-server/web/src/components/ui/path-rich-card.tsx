@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileCode, FileText, Folder, Image as ImageIcon, Globe, Maximize, Minimize, Package, X } from 'lucide-react';
+import { Copy, FileCode, FileText, Folder, Image as ImageIcon, Globe, Maximize, Minimize, Package, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
+import { copyImage } from '@/lib/clipboard';
+import { sessionFileDragUrl, setFileDrag } from '@/lib/file-drag';
+import { menuPos } from '@/lib/font-scale';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 
@@ -65,7 +68,8 @@ async function fetchPreview(sessionId: string, path: string, entry?: { key: stri
   return { kind: 'text', text: await res.text(), truncated: res.headers.get('x-weave-truncated') === '1' };
 }
 
-/** 行内 chip：与文本同行高（h-[1.25em]，随正文 text-xs），图标+文件名。 */
+/** 行内 chip：与文本同行高（h-[1.25em]，随正文 text-xs），图标+文件名。
+ *  可拖出（OS 级文件拖，落 Explorer/聊天发送框都收）+ 右键菜单（复制文件）。 */
 export function PathChip({ sessionId, path, line }: { sessionId: string; path: string; line: number | null }) {
   const { show } = useToast();
   const [open, setOpen] = useState(false);
@@ -73,8 +77,27 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
   const [preview, setPreview] = useState<Preview | null>(null);
   const [fail, setFail] = useState<Fail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const isDir = /[\\/]$/.test(path) || !/\.[A-Za-z0-9]+$/.test(path.split(/[\\/]/).pop() ?? '');
   const { name, Icon, tint, bg } = chipParts(path.replace(/[\\/]+$/, ''));
+  const dragUrl = isDir ? null : sessionFileDragUrl(sessionId, path);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: PointerEvent): void => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setMenu(null);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
 
   const openModal = (): void => {
     setOpen(true);
@@ -87,6 +110,28 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
       .finally(() => setLoading(false));
   };
 
+  /** 右键「复制文件」：浏览器剪贴板没有 OS 文件格式，按内容类型直写——
+   *  图片写 image/png（聊天框 Ctrl+V 出图），其余如实说明不支持。 */
+  const copyFile = (): void => {
+    setMenu(null);
+    if (isDir) return;
+    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+      void fetch(sessionFileDragUrl(sessionId, path))
+        .then((r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          return r.blob();
+        })
+        .then((blob) => copyImage(() => Promise.resolve(blob)))
+        .then((r) => {
+          if (r !== 'ok') show('error', '浏览器剪贴板不支持复制该文件，请改用拖拽');
+        })
+        .catch(() => show('error', '读取失败'));
+      return;
+    }
+    show('error', '浏览器剪贴板只支持复制图片文件，其余请拖拽到目标应用');
+  };
+
   // 文件夹 chip：直接资源管理器（无 modal）
   if (isDir) {
     return (
@@ -94,6 +139,11 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
         <button
           type="button"
           onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)));
+          }}
+          onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
             void api.openSessionPath(sessionId, path).catch((err: unknown) => show('error', errorText(err)));
@@ -117,7 +167,23 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
             e.stopPropagation();
             openModal();
           }}
-          className={`mx-0.5 inline-flex h-[1.4em] max-w-full items-center gap-0.5 rounded border border-edge/[0.15] ${bg} px-1 align-middle text-[1em] leading-none ${tint} hover:border-edge/[0.3] hover:brightness-125`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenu({ x: e.clientX, y: e.clientY });
+          }}
+          onDragStart={(e) => {
+            if (!dragUrl) return;
+            // 文本兜底先写 rel 路径，绝对路径异步补写（resolve 落后于 dragstart
+            // 也无妨：DownloadURL 才是主通道，文本 MIME 只是不支持平台的回退）
+            setFileDrag(e.dataTransfer, name, dragUrl, path);
+            void api
+              .resolveSessionPath(sessionId, path)
+              .then((r) => e.dataTransfer.setData('text/plain', r.path))
+              .catch(() => {});
+          }}
+          draggable
+          className={`mx-0.5 inline-flex h-[1.4em] max-w-full cursor-grab items-center gap-0.5 rounded border border-edge/[0.15] ${bg} px-1 align-middle text-[1em] leading-none ${tint} hover:border-edge/[0.3] hover:brightness-125 active:cursor-grabbing`}
         >
           <Icon className="h-[1em] w-[1em] shrink-0" />
           <span className="truncate">
@@ -126,6 +192,34 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
           </span>
         </button>
       </Tooltip>
+      {menu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{ position: 'fixed', ...menuPos(menu.x, menu.y, 176, 96) }}
+            className="z-[70] w-44 rounded-lg border border-edge/[0.08] bg-neutral-900 py-1 shadow-mac"
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <button
+              type="button"
+              onClick={copyFile}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+            >
+              <Copy className="h-3 w-3 text-neutral-500" />
+              复制文件
+            </button>
+            <a
+              href={dragUrl ?? '#'}
+              download={name}
+              onClick={() => setMenu(null)}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+            >
+              <X className="h-3 w-3 rotate-45 text-neutral-500" />
+              下载文件
+            </a>
+          </div>,
+          document.body,
+        )}
       {open &&
         createPortal(
           <PathPreviewModal

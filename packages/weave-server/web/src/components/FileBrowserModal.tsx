@@ -37,7 +37,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useActionFeedback } from '@/lib/action-feedback';
-import { copyText } from '@/lib/clipboard';
+import { copyImage, copyText } from '@/lib/clipboard';
+import { projectFileDragUrl, setFileDrag } from '@/lib/file-drag';
 import { menuPos } from '@/lib/font-scale';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -1243,6 +1244,17 @@ export function FileBrowserModal({
                 if (!finePointer) return;
                 openRowMenu(entry, e.clientX, e.clientY);
               }}
+              // 文件行可拖出（OS 级文件拖，落资源管理器/聊天发送框）；目录行不拖
+              draggable={entry.kind === 'file'}
+              onDragStart={(e) => {
+                if (entry.kind !== 'file') return;
+                setFileDrag(
+                  e.dataTransfer,
+                  entry.name,
+                  projectFileDragUrl(activeProjectId, entry.path),
+                  joinAbsPath(root, entry.path, false),
+                );
+              }}
               onDoubleClick={() => isDesktop && enter(entry)}
               className={cn(
                 'flex w-full items-center gap-2 px-2.5 py-1 text-left text-xs transition-colors select-none',
@@ -1950,7 +1962,7 @@ export function FileBrowserModal({
               ref={rowMenuRef}
               style={{
                 // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
-                ...menuPos(rowMenu.x, rowMenu.y, 220, 96),
+                ...menuPos(rowMenu.x, rowMenu.y, 220, 128),
               }}
               className="fixed z-[65] w-52 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac py-1"
               onContextMenu={(e) => e.preventDefault()}
@@ -1981,14 +1993,44 @@ export function FileBrowserModal({
                 />
               </button>
               {rowMenu.entry.kind === 'file' && (
-                <a
-                  href={api.projectFileUrl(activeProjectId, rowMenu.entry.path)}
-                  download={rowMenu.entry.name}
-                  onClick={() => setRowMenu(null)}
-                  className="flex w-full items-center px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
-                >
-                  {t('tasks.fileDownload')}
-                </a>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void fb.run(
+                        'copy-file',
+                        async () => {
+                          const ext = rowMenu.entry.name.slice(rowMenu.entry.name.lastIndexOf('.') + 1).toLowerCase();
+                          if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+                            throw new Error(t('tasks.fileCopyNotImage'));
+                          }
+                          const res = await fetch(projectFileDragUrl(activeProjectId, rowMenu.entry.path));
+                          if (!res.ok) throw new Error(String(res.status));
+                          const r = await copyImage(() => res.blob());
+                          if (r !== 'ok') throw new Error(t('tasks.fileCopyNotImage'));
+                        },
+                        { fail: () => t('common.copyFailed') },
+                      );
+                      setRowMenu(null);
+                    }}
+                    className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+                  >
+                    {t('tasks.fileCopyFile')}
+                    <FeedbackIcon
+                      state={fb.stateOf('copy-file')}
+                      className="h-3 w-3"
+                      icon={<Copy className="h-3 w-3" />}
+                    />
+                  </button>
+                  <a
+                    href={api.projectFileUrl(activeProjectId, rowMenu.entry.path)}
+                    download={rowMenu.entry.name}
+                    onClick={() => setRowMenu(null)}
+                    className="flex w-full items-center px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+                  >
+                    {t('tasks.fileDownload')}
+                  </a>
+                </>
               )}
             </div>,
             document.body,
