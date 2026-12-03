@@ -240,6 +240,7 @@ export const tasksZh = {
   'tasks.msgImageTooLarge': '图片超过 10MB',
   'tasks.msgImageBadType': '只支持 PNG / JPEG / GIF / WebP',
   'tasks.msgImagePreview': '关闭大图',
+  'tasks.msgImageReset': '重置大小与位置',
   'tasks.msgAttach': '附件',
   'tasks.msgAttachHint': '随消息发送文件，单件最大 512MB（图片由宿主直接识别；其他文件发给会话的是绝对路径，由模型自己读）',
   'tasks.msgAttachRemove': '移除这个附件（连正文里的占位一起）',
@@ -1002,6 +1003,7 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.msgImageTooLarge': 'Image exceeds 10MB',
   'tasks.msgImageBadType': 'Only PNG / JPEG / GIF / WebP',
   'tasks.msgImagePreview': 'Close preview',
+  'tasks.msgImageReset': 'Reset zoom & position',
   'tasks.msgAttach': 'Attach',
   'tasks.msgAttachHint':
     'Send files with the message, up to 512MB each (images are recognized by the host; other files reach the session as an absolute path the model reads itself)',

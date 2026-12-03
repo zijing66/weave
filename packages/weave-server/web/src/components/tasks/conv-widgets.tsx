@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useEffect, useCallback } from 'react';
 import type React from 'react';
-import { Check, ChevronDown, MessageSquareText } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Check, ChevronDown, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
@@ -325,5 +326,170 @@ export function RawTextButton({
         <MessageSquareText className="h-3 w-3" />
       </button>
     </Tooltip>
+  );
+}
+
+/** 缩放档：滚轮每档 ×1.2，夹在 [1, 8]。回到 1 = 重置（位移一并归零）。 */
+const ZOOM_STEP = 1.2;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 8;
+
+/**
+ * 大图预览（对话气泡缩略图/附件点击的全屏查看）：桌面滚轮缩放 + 拖拽平移 +
+ * 双击放大/复位，移动端双指捏合缩放 + 单指拖拽，右上「重置」按钮一键回原位。
+ * 缩放以图片中心为锚（transform-origin 缺省 center），平移用 translate——
+ * 两者叠加在同一个 transform 里，任意顺序操作不打架。点遮罩/Esc/返回键收。
+ */
+export function ImageLightbox({
+  src,
+  alt,
+  onClose,
+}: {
+  src: string;
+  alt: string;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  /** 拖拽进行中的手势账（不进 render）：pointerId + 起点偏移。 */
+  const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  /** 双指捏合的起始距离与起始倍率。 */
+  const pinch = useRef<{ dist: number; zoom: number } | null>(null);
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+
+  const reset = useCallback((): void => {
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const zoomAt = (next: number): void => {
+    const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+    setZoom(clamped);
+    // 缩回 1 时位移一并归零（原位即完整图，位移无意义）
+    if (clamped <= ZOOM_MIN) setOffset({ x: 0, y: 0 });
+  };
+
+  const onWheel = (e: React.WheelEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    zoomAt(zoom * (e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP));
+  };
+
+  const onPointerDown = (e: React.PointerEvent): void => {
+    if (zoom <= 1) return;
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+    drag.current = { pointerId: e.pointerId, x: e.clientX - offset.x, y: e.clientY - offset.y };
+  };
+  const onPointerMove = (e: React.PointerEvent): void => {
+    const d = drag.current;
+    if (d?.pointerId !== e.pointerId) return;
+    setOffset({ x: e.clientX - d.x, y: e.clientY - d.y });
+  };
+  const onPointerUp = (e: React.PointerEvent): void => {
+    if (drag.current?.pointerId === e.pointerId) drag.current = null;
+  };
+
+  // 触屏双指捏合：两指位记 Map，距离比 = 倍率比（pointer events 在部分安卓
+  // WebView 上双指只发一指，touch events 全平台稳）。
+  const onTouchStart = (e: React.TouchEvent): void => {
+    const list = e.touches;
+    if (list.length !== 2) return;
+    touches.current.clear();
+    for (let i = 0; i < 2; i++)
+      touches.current.set(list[i]!.identifier, { x: list[i]!.clientX, y: list[i]!.clientY });
+    const [a, b] = [...touches.current.values()];
+    pinch.current = { dist: Math.hypot(a!.x - b!.x, a!.y - b!.y), zoom };
+    drag.current = null;
+  };
+  const onTouchMove = (e: React.TouchEvent): void => {
+    const p = pinch.current;
+    if (!p || e.touches.length !== 2) return;
+    for (let i = 0; i < 2; i++) {
+      const t2 = e.touches[i]!;
+      if (touches.current.has(t2.identifier))
+        touches.current.set(t2.identifier, { x: t2.clientX, y: t2.clientY });
+    }
+    const [a, b] = [...touches.current.values()];
+    if (!a || !b) return;
+    zoomAt(p.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / p.dist));
+  };
+  const onTouchEnd = (): void => {
+    pinch.current = null;
+    touches.current.clear();
+  };
+
+  const onDoubleClick = (): void => {
+    if (zoom > 1) reset();
+    else zoomAt(2.5);
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-6"
+      onClick={onClose}
+      onWheel={onWheel}
+    >
+      <div className="absolute right-4 top-4 flex items-center gap-1.5">
+        {zoom > 1.001 && (
+          <Tooltip label={t('tasks.msgImageReset')}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                reset();
+              }}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-edge/[0.15] bg-neutral-900 text-neutral-300 hover:text-neutral-100"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          </Tooltip>
+        )}
+        <Tooltip label={t('tasks.msgImagePreview')}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-edge/[0.15] bg-neutral-900 text-neutral-300 hover:text-neutral-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </Tooltip>
+      </div>
+      <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-neutral-900/80 px-2 py-0.5 text-10 tabular-nums text-neutral-400">
+        {Math.round(zoom * 100)}%
+      </div>
+      <img
+        src={src}
+        alt={alt}
+        draggable={false}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={onDoubleClick}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        style={{
+          transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
+          transition: drag.current == null && pinch.current == null ? 'transform 120ms ease-out' : 'none',
+          touchAction: 'none',
+        }}
+        className="max-h-full max-w-full select-none rounded-lg border border-edge/[0.12] object-contain"
+      />
+    </div>,
+    document.body,
   );
 }
