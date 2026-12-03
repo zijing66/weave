@@ -19,7 +19,7 @@ const DEAD_MEMO_TTL_MS = 10 * 60_000;
 let pushDeadUntil = 0;
 
 /** base64url（VAPID 公钥原样）→ pushManager.subscribe 要的 Uint8Array。 */
-function b64ToUint8Array(b64: string): Uint8Array {
+export function b64ToUint8Array(b64: string): Uint8Array {
   const padding = '='.repeat((4 - (b64.length % 4)) % 4);
   const raw = atob((b64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
   const bytes = new Uint8Array(raw.length);
@@ -27,7 +27,7 @@ function b64ToUint8Array(b64: string): Uint8Array {
   return bytes;
 }
 
-function bufferToB64(buf: ArrayBuffer | null | undefined): string | null {
+export function bufferToB64(buf: ArrayBuffer | null | undefined): string | null {
   if (buf == null) return null;
   const bytes = new Uint8Array(buf);
   let raw = '';

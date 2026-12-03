@@ -15,6 +15,10 @@ import { api, type ClipboardTransferStatus, type ReceivedFileInfo } from '@/lib/
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/action-feedback';
+import { copyText } from '@/lib/clipboard';
+import { b64ToUint8Array, bufferToB64 } from '@/lib/push';
+import { downloadBlob } from '@/lib/conv-image';
+import { sizeText } from '@/components/tasks/FilePicker';
 import { useToast } from '@/components/Toast';
 
 /**
@@ -38,15 +42,8 @@ export function ClipboardTransferPanel({ onClose }: { onClose: () => void }) {
         for (const file of s.completed) {
           if (claimedRef.current.has(file.key)) continue;
           claimedRef.current.add(file.key);
-          const bin = atob(file.dataBase64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType || 'application/octet-stream' }));
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = file.filename;
-          a.click();
-          URL.revokeObjectURL(url);
+          const blob = new Blob([b64ToUint8Array(file.dataBase64)], { type: file.mimeType || 'application/octet-stream' });
+          downloadBlob(blob, file.filename);
         }
       })
       .catch(() => {});
@@ -120,10 +117,8 @@ function MediumCard({
 
   const copyMissing = useCallback(
     (f: ReceivedFileInfo) => {
-      const text = f.missingSeqs.join(', ');
-      void navigator.clipboard?.writeText(text).then(
-        () => show('success', t('clipTransfer.missingCopied')),
-        () => show('error', t('clipTransfer.copyFailed')),
+      void copyText(f.missingSeqs.join(', ')).then((ok) =>
+        show(ok ? 'success' : 'error', t(ok ? 'clipTransfer.missingCopied' : 'common.copyFailed')),
       );
     },
     [show, t],
@@ -208,7 +203,7 @@ function MediumCard({
                         <span>
                           {f.receivedChunks}/{f.totalChunks} · {fpct}%
                         </span>
-                        <span>{formatSize(f.fileSize)}</span>
+                        <span>{sizeText(f.fileSize)}</span>
                       </div>
                       {f.status === 'receiving' && (
                         <div className="mt-1 h-1 overflow-hidden rounded bg-neutral-800">
@@ -279,18 +274,13 @@ function SendBox({
   const sendFile = useCallback(
     async (file: File): Promise<void> => {
       try {
-        const buf = await file.arrayBuffer();
-        let binary = '';
-        const bytes = new Uint8Array(buf);
-        const CH = 0x8000;
-        for (let i = 0; i < bytes.length; i += CH) {
-          binary += String.fromCharCode(...bytes.subarray(i, i + CH));
-        }
+        const dataBase64 = bufferToB64(await file.arrayBuffer());
+        if (dataBase64 === null) return;
         await api.clipboardTransferSend({
           mediumId,
           filename: file.name,
           mimeType: file.type || 'application/octet-stream',
-          dataBase64: btoa(binary),
+          dataBase64,
           reliability,
         });
         show('success', t('clipTransfer.sendStarted', { name: file.name }));
@@ -370,7 +360,7 @@ function SendBox({
             />
           </div>
           <div className="mt-1.5 flex items-center justify-between text-10">
-            <span className="text-neutral-500">{sp.bytesPerSecond ? `${formatSize(sp.bytesPerSecond)}/s` : ''}</span>
+            <span className="text-neutral-500">{sp.bytesPerSecond ? `${sizeText(sp.bytesPerSecond)}/s` : ''}</span>
             {sp.status === 'sending' ? (
               <button
                 type="button"
@@ -412,15 +402,16 @@ function SendBox({
                 >
                   {t(`clipTransfer.send_${h.status}`)}
                 </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={Math.max(0, h.totalChunks - 1)}
-                  value={from}
-                  onChange={(e) => setResendFrom((m) => ({ ...m, [h.transferId]: Math.max(0, Number(e.target.value) || 0) }))}
-                  className="w-12 rounded border border-edge/[0.08] bg-neutral-950 px-1 py-px text-10 text-neutral-300"
-                  title={t('clipTransfer.resendFrom')}
-                />
+                <Tooltip label={t('clipTransfer.resendFrom')} side="top">
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.max(0, h.totalChunks - 1)}
+                    value={from}
+                    onChange={(e) => setResendFrom((m) => ({ ...m, [h.transferId]: Math.max(0, Number(e.target.value) || 0) }))}
+                    className="w-12 rounded border border-edge/[0.08] bg-neutral-950 px-1 py-px text-10 text-neutral-300"
+                  />
+                </Tooltip>
                 <button
                   type="button"
                   disabled={sending}
@@ -436,10 +427,4 @@ function SendBox({
       )}
     </div>
   );
-}
-
-function formatSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }

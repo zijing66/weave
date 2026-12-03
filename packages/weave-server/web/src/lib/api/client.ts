@@ -51,10 +51,6 @@ export async function errorText(res: Response): Promise<string> {
 export const refreshDashboard = (): Promise<{ ok: boolean }> =>
   apiFetch('/dashboard/refresh', { method: 'POST' });
 
-/** Runtime Host 在线状态（资源监控 Host 卡启/停按钮的状态源）。 */
-export const getRuntimeHostStatus = (): Promise<{ connected: boolean }> =>
-  apiFetch('/runtime/host');
-
 /** Runtime Host 生命周期动作（stop 置手停闸抑制自愈；start/restart 走 ensureHost）。 */
 export const runtimeHostAction = (action: 'stop' | 'start' | 'restart'): Promise<{ ok: boolean; action: string; connected: boolean }> =>
   apiFetch(`/runtime/host/${action}`, { method: 'POST' });
