@@ -6,6 +6,32 @@ import { combinedLivenessOf } from '../daemon/liveness.js';
 
 export const SWEEP_INTERVAL_MS = 5 * 60_000;
 
+/**
+ * 列表「已收纳」分区判据（唯一实现）：超收纳天数、回合没开、进程不在、无待答、
+ * 无未收尾的派发——全满足才算收纳。已收纳的行默认不进 `/sessions` 查询
+ * （`?archive=omit`），点开展开才单独取（`?archive=only`）——旧会话的标题反查、
+ * 转录探测这些重字段不该在每次刷新时白算。
+ */
+export function isArchivedSession(
+  row: { sessionId: string; lastSeenAt: string; turnOpen?: boolean },
+  input: {
+    days: number;
+    now: number;
+    pidAlive: boolean | null;
+    pendingIds: ReadonlySet<string>;
+    busyIds: ReadonlySet<string>;
+  },
+): boolean {
+  return (
+    input.days > 0 &&
+    input.now - Date.parse(row.lastSeenAt) > input.days * 86_400_000 &&
+    row.turnOpen !== true &&
+    input.pidAlive !== true &&
+    !input.pendingIds.has(row.sessionId) &&
+    !input.busyIds.has(row.sessionId)
+  );
+}
+
 /** 归档关闭的静默窗：回合跑着时宿主不发事件（长工具/长思考），最近事件太近
  *  说明可能正在干活——关 pane 就是打断工作。5 分钟与前端 STALE_TURN_MS 同口径。 */
 const ARCHIVE_CLOSE_QUIET_MS = 5 * 60_000;
