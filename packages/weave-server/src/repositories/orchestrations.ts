@@ -53,6 +53,12 @@ export interface OrchestrationNode {
    * 编排投出来的回合不算自然回合（消费前 pending 快照判），enabled 闸全局管。
    */
   autoFire?: boolean;
+  /**
+   * session 节点：本会话**挂起等人**（问答/权限确认）时也触发下游（herdr agent-wait
+   * 参考）。显式勾选才生效（入口 session 同样要领这个标记）；`{upstream}` = 待答问题
+   * 原文。switch（模型切换）态不算「等人干活」，不触发。
+   */
+  onBlocked?: boolean;
 }
 
 /** nodes JSON 的解析（只认新形；坏项丢弃——写入口已 zod 拦，这里只兜磁盘）。 */
@@ -85,6 +91,7 @@ function parseNodes(raw: unknown): OrchestrationNode[] {
     if (typeof o.secret === 'string' && o.secret) node.secret = o.secret;
     if (typeof o.channelId === 'string' && o.channelId) node.channelId = o.channelId;
     if (o.autoFire === true) node.autoFire = true;
+    if (o.onBlocked === true) node.onBlocked = true;
     out.push(node);
   }
   return out;
@@ -120,7 +127,7 @@ export interface OrchestrationRow {
   updatedAt: string;
 }
 
-export type OrchestrationTrigger = 'manual' | 'webhook' | 'cron';
+export type OrchestrationTrigger = 'manual' | 'webhook' | 'cron' | 'blocked';
 export type OrchestrationRunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
 export interface RunPending {

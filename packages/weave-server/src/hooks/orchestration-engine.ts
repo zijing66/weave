@@ -391,20 +391,20 @@ export class OrchestrationEngine {
     projectId: number;
     nodes: OrchestrationNode[];
     edges: OrchestrationEdge[];
-  }, entryId: string): Promise<void> {
+  }, entryId: string, payload = '', payloadEntry = false, trigger: OrchestrationTrigger = 'manual'): Promise<void> {
     const valid = validateOrchestration(orch);
     if (!valid.ok) return;
     const row = this.deps.runs.insert({
       orchestrationId: orch.id,
       orchestrationName: orch.name,
       projectId: orch.projectId,
-      trigger: 'manual',
+      trigger,
     });
     const rt: Runtime = {
       id: row.id,
       orchestrationId: orch.id,
       projectId: orch.projectId,
-      trigger: 'manual',
+      trigger,
       name: orch.name,
       nodes: orch.nodes,
       edges: orch.edges,
@@ -417,23 +417,59 @@ export class OrchestrationEngine {
     };
     this.runtime.set(rt.id, rt);
     this.emitRun(rt, 'running');
-    await this.fireEdges(rt, entryId);
+    await this.fireEdges(rt, entryId, payload, payloadEntry);
     this.maybeDone(rt);
   }
 
-  /** 可自然触发的节点 → 编排索引（TTL 缓存：定义变更 10s 内生效，别每个 idle 全表扫）。 */
-  private entryIndexCache: { at: number; map: Map<string, OrchestrationRow[]> } | null = null;
+  /**
+   * 阻塞触发源（herdr `agent wait` 参考）：会话挂起等人（问答/权限确认）时触发
+   * 勾了 `onBlocked` 的节点。`{upstream}` = 待答问题原文（下游可据此裁决/代答）。
+   * 只认 question/permission——switch 只锁输入框不锁 agent（sticky），不算等人干活。
+   */
+  onQuestionBlocked(input: {
+    sessionId: string;
+    kind: 'question' | 'permission' | 'switch';
+    text: string;
+  }): void {
+    try {
+      if (input.kind === 'switch') return;
+      const now = Date.now();
+      for (const orch of this.blockedIndex().get(input.sessionId) ?? []) {
+        if (!orch.enabled || this.activeOf(orch.id)) continue;
+        const key = `blocked:${orch.id}:${input.sessionId}`;
+        if (now - (this.lastAutoFireAt.get(key) ?? 0) < AUTO_FIRE_COOLDOWN_MS) continue;
+        const node = orch.nodes.find(
+          (n) => n.id === input.sessionId && n.kind === 'session' && n.onBlocked,
+        );
+        if (!node || !orch.edges.some((edge) => edge.from === node.id)) continue;
+        this.lastAutoFireAt.set(key, now);
+        // payloadEntry=false：走判断链（condition/extract 对问题原文仍生效），
+        // 但 {upstream} 取问题原文而非上一轮陈旧输出。
+        void this.fireFromEntry(orch, node.id, input.text, false, 'blocked');
+      }
+    } catch {
+      // 面缺席/库错误都不影响采集
+    }
+  }
+
+  /** 可自然触发/阻塞触发的节点 → 编排索引（TTL 缓存：定义变更 10s 内生效）。 */
+  private entryIndexCache: {
+    at: number;
+    autoFire: Map<string, OrchestrationRow[]>;
+    blocked: Map<string, OrchestrationRow[]>;
+  } | null = null;
   private lastAutoFireAt = new Map<string, number>();
 
-  /**
-   * 自然触发的节点资格：入口 session 恒可；中间 session 节点显式 `autoFire`
-   * 才可（画布节点检查器开关）。webhook 节点永远不在列。
-   */
-  private entryIndex(): Map<string, OrchestrationRow[]> {
+  private nodeIndex(): {
+    at: number;
+    autoFire: Map<string, OrchestrationRow[]>;
+    blocked: Map<string, OrchestrationRow[]>;
+  } {
     if (this.entryIndexCache && Date.now() - this.entryIndexCache.at < ENTRY_INDEX_TTL_MS) {
-      return this.entryIndexCache.map;
+      return this.entryIndexCache;
     }
-    const map = new Map<string, OrchestrationRow[]>();
+    const autoFire = new Map<string, OrchestrationRow[]>();
+    const blocked = new Map<string, OrchestrationRow[]>();
     for (const orch of this.deps.orchestrations.list()) {
       if (!orch.enabled) continue;
       const entries = new Set(
@@ -441,14 +477,33 @@ export class OrchestrationEngine {
       );
       for (const node of orch.nodes) {
         if (node.kind !== 'session') continue;
-        if (!entries.has(node.id) && !node.autoFire) continue;
-        const list = map.get(node.id) ?? [];
-        list.push(orch);
-        map.set(node.id, list);
+        if (entries.has(node.id) || node.autoFire) {
+          const list = autoFire.get(node.id) ?? [];
+          list.push(orch);
+          autoFire.set(node.id, list);
+        }
+        if (node.onBlocked) {
+          const list = blocked.get(node.id) ?? [];
+          list.push(orch);
+          blocked.set(node.id, list);
+        }
       }
     }
-    this.entryIndexCache = { at: Date.now(), map };
-    return map;
+    this.entryIndexCache = { at: Date.now(), autoFire, blocked };
+    return this.entryIndexCache;
+  }
+
+  /**
+   * 自然触发的节点资格：入口 session 恒可；中间 session 节点显式 `autoFire`
+   * 才可（画布节点检查器开关）。webhook 节点永远不在列。
+   */
+  private entryIndex(): Map<string, OrchestrationRow[]> {
+    return this.nodeIndex().autoFire;
+  }
+
+  /** 阻塞触发的节点资格：session 节点显式 `onBlocked`（入口也要领这个标记）。 */
+  private blockedIndex(): Map<string, OrchestrationRow[]> {
+    return this.nodeIndex().blocked;
   }
 
   /** 定时触发（装配侧 30s 一枪）：同一编排同分钟只 fire 一次、跑着的跳过。 */
@@ -588,7 +643,12 @@ export class OrchestrationEngine {
    * `{session}` = 上游会话名。webhook 入口的载荷直接拼在正文后（不渲染）。
    * 条件边先整批判定（一次 fork 出全边路由，token ÷N），再按判定结果投递。
    */
-  private async fireEdges(rt: Runtime, from: string, payload = ''): Promise<void> {
+  private async fireEdges(
+    rt: Runtime,
+    from: string,
+    payload = '',
+    payloadEntry = payload !== '',
+  ): Promise<void> {
     const edges = rt.edges.filter((edge) => edge.from === from);
     if (edges.length === 0) {
       this.maybeDone(rt);
@@ -627,7 +687,7 @@ export class OrchestrationEngine {
     // 进内核（每次实际烧 fork 前过闸），不再逐边领名额。
     // 载荷路径（webhook/trigger 入口）没有会话可问，只有纯直投语义。
     const items: EvalBatchItem[] = [];
-    if (!payload) {
+    if (!payloadEntry) {
       for (const edge of edges) {
         const fast = whenFastPathOf(edge, judgeUpstream.text);
         if (!fast && !edge.condition?.trim() && edge.when?.trim()) continue; // 纯 when 未命中：拦下，不烧 fork
@@ -654,7 +714,7 @@ export class OrchestrationEngine {
 
     await Promise.allSettled(
       edges.map(async (edge) => {
-        if (payload) {
+        if (payloadEntry) {
           // webhook 入口：{upstream} = 触发载荷；模板没引用它就把载荷拼在正文后
           // （载荷不静默丢弃），正文空 = 只转发载荷。
           const rendered = renderEdgeText(edge.text, {

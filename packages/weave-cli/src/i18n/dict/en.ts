@@ -34,6 +34,7 @@ export const en: Record<keyof typeof zh, string> = {
   'cmd.chpass.desc': 'Change the dashboard login password (new password given; no old password needed locally)',
   'cmd.scan.desc': 'Scan for weave-initialized projects and register them',
   'cmd.doctor.desc': 'Diagnose local wiring: is this checkout registered with the local weave server',
+  'cmd.env.desc': 'Environment self-check (JSON): is this dir a weave-managed project and how to reach the local daemon (agent guard; exit 1 when unmanaged)',
   'cmd.agent.description': 'Agent instance operations (attach to a headless instance terminal)',
   'cmd.agentAttach.description': 'Bridge a session web terminal into this terminal (same instance, no agent restart)',
   'cmd.agentAttach.readonly': 'Attach read-only (do not request input lease)',

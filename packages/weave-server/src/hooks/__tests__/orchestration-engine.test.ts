@@ -1239,6 +1239,44 @@ describe('when 预筛 + 中间节点自然触发', () => {
     expect(d.send.mock.calls.length).toBe(before);
   });
 
+  it('onBlocked：会话挂起等人触发下游，{upstream} = 问题原文；switch 与未勾不触发', async () => {
+    const { d, engine } = setup({});
+    for (const id of ['a', 'b']) sessions.touch(id, projectId);
+    const id = orchestrations.insert({
+      name: 'blocked',
+      projectId,
+      startText: 'go',
+      nodes: [{ ...sNode('a'), onBlocked: true }, sNode('b')],
+      edges: [{ id: 'a-b', from: 'a', to: 'b', text: 'Q: {upstream}' }],
+    }).id;
+    // switch（模型切换确认）只锁输入框、不算等人干活
+    engine.onQuestionBlocked({ sessionId: 'a', kind: 'switch', text: 'Switch model?' });
+    await flush();
+    expect(d.send).not.toHaveBeenCalled();
+    // question → 触发下游，问题原文作 {upstream} 下发
+    engine.onQuestionBlocked({ sessionId: 'a', kind: 'question', text: '要发布吗？' });
+    await flush();
+    expect(d.send).toHaveBeenCalledTimes(1);
+    expect(d.send.mock.calls[0]![0].toSessionId).toBe('b');
+    expect(d.send.mock.calls[0]![0].text).toContain('要发布吗？');
+    expect(runs.query({ orchestrationId: id }).runs[0]!.trigger).toBe('blocked');
+  });
+
+  it('onBlocked 未标记的 session 节点：挂起不触发', async () => {
+    const { d, engine } = setup({});
+    for (const id of ['a', 'b']) sessions.touch(id, projectId);
+    orchestrations.insert({
+      name: 'noblock',
+      projectId,
+      startText: 'go',
+      nodes: [sNode('a'), sNode('b')],
+      edges: [edge('a', 'b')],
+    });
+    engine.onQuestionBlocked({ sessionId: 'a', kind: 'permission', text: 'Approve?' });
+    await flush();
+    expect(d.send).not.toHaveBeenCalled();
+  });
+
   it('matchWhen：任一关键词命中即可，大小写不敏感', () => {
     expect(matchWhen('MODE=', '输出 MODE=pack')).toBe(true);
     expect(matchWhen('mode=', '输出 MODE=pack')).toBe(true);

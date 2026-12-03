@@ -227,5 +227,12 @@ describe('validateOrchestration', () => {
         edges: [edge('a', 'm:1')],
       }),
     ).toMatchObject({ error: expect.stringContaining('cannot have autoFire') });
+    // onBlocked 只归 session 节点
+    expect(
+      validateOrchestration({
+        nodes: [sessionNode('a'), { id: 'm:1', kind: 'memory', onBlocked: true }],
+        edges: [edge('a', 'm:1')],
+      }),
+    ).toMatchObject({ error: expect.stringContaining('Only session nodes can have onBlocked') });
   });
 });

@@ -32,9 +32,11 @@ export interface OrchestrationNode {
   channelId?: string;
   /** session 中间节点也参与自然回合触发（入口恒可；enabled 闸全局管）。 */
   autoFire?: boolean;
+  /** session 节点挂起等人（问答/权限）时触发下游；{upstream} = 待答问题原文。 */
+  onBlocked?: boolean;
 }
 
-export type OrchestrationTrigger = 'manual' | 'webhook' | 'cron';
+export type OrchestrationTrigger = 'manual' | 'webhook' | 'cron' | 'blocked';
 export type OrchestrationRunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
 /** mirror of `OrchestrationRow` + 服务端现算的 `nextRunAt`。 */
