@@ -91,8 +91,10 @@
   width: 8px;
   height: 8px;
 }
+/* 轨道给一层极淡的底：滚动条占位（8px）从「看不见的空白」变成可辨认的轨道，
+   右缘那条空隙不再被读成多余边距（对话气泡区反馈）。 */
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgb(var(--w-edge) / 0.06);
 }
 ::-webkit-scrollbar-thumb {
   background: rgb(var(--w-edge) / 0.12);
