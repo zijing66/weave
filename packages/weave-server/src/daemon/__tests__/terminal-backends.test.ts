@@ -449,6 +449,35 @@ describe('终端后端 — Windows Terminal 通道（进程表反查 + 命名窗
     expect(panes).toEqual([{ pid: 500, cwd: 'D:\\proj' }]);
   });
 
+  it('shell 链尾下挂 agent TUI：pane cwd 跟 agent 走（PowerShell 的 cd 不落 PEB，实测 pane 错归启动目录的根因）', () => {
+    const panes = wtPanes([
+      row(100, 1, 'WindowsTerminal.exe', '20240101110000', null),
+      row(200, 100, 'pwsh.exe', '20240101120000', 'D:\\home'), // pwsh PEB cwd 停在启动目录
+      row(300, 200, 'claude.exe', '20240101120010', 'D:\\proj\\weave'), // 用户 cd 后起的 claude
+      row(310, 300, 'cmd.exe', '20240101120020', 'D:\\proj\\weave'), // claude 的 MCP 包装子进程
+    ]);
+    expect(panes).toEqual([{ pid: 200, cwd: 'D:\\proj\\weave' }]);
+  });
+
+  it('agent 无 cwd（PEB 读失败）回落 shell 链尾 cwd，不空挂', () => {
+    const panes = wtPanes([
+      row(100, 1, 'WindowsTerminal.exe', '20240101110000', null),
+      row(200, 100, 'pwsh.exe', '20240101120000', 'D:\\home'),
+      row(300, 200, 'claude.exe', '20240101120010', null),
+    ]);
+    expect(panes).toEqual([{ pid: 200, cwd: 'D:\\home' }]);
+  });
+
+  it('shell 下多个 agent 子进程跟最年轻的（与 shell 链同一决胜）；node 包装的 agent 同样认', () => {
+    const panes = wtPanes([
+      row(100, 1, 'WindowsTerminal.exe', '20240101110000', null),
+      row(200, 100, 'pwsh.exe', '20240101120000', 'D:\\home'),
+      row(301, 200, 'node.exe', '20240101120010', 'D:\\old'),
+      row(302, 200, 'claude.exe', '20240101120020', 'D:\\new'),
+    ]);
+    expect(panes).toEqual([{ pid: 200, cwd: 'D:\\new' }]);
+  });
+
   it('命名窗口名：同路径稳定、大小写不敏感路径同名、不同路径必不同', () => {
     const slug = wtWindowSlug('C:\\work\\weave');
     expect(slug).toBe(wtWindowSlug('C:\\work\\weave'));

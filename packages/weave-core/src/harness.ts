@@ -207,6 +207,10 @@ export interface HarnessLifecycle {
    * 会话退出事件（旁路事实——inbox 凭据 / pane 定位——随进程作废的信号）；
    * null = 该 harness 没有这个概念。与 `close` 不同义：`close` 是一轮对话结束，
    * 这个是一整个会话结束。**只覆盖正常退出**（kill / 关窗口不发）。
+   *
+   * 注意这个事件**不等于进程死亡**：claude 在同一 TUI 里 `/resume` 换会话也会发
+   * `SessionEnd{reason:'resume'}`（进程、pane、实例归接班会话）。是不是真退出由
+   * harness adapter 判（claude `sessionHandoffOf`），server 不得据此直接杀实例/关 pane。
    */
   sessionExit: string | null;
 }

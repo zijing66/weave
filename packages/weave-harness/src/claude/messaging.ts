@@ -132,6 +132,24 @@ const CLAUDE_PATH_REF: PathRefSpec = {
  * - attach：附件按 claude 自己的「粘贴路径」文法对齐（见上）；
  * - pathRefs：路径按 `@<相对路径>`（目录带尾斜杠）的 mention 文法对齐（见上）。
  */
+/**
+ * 同一 TUI 里 `/resume` 换会话的痕迹（**不是**进程退出）：旧会话
+ * `SessionEnd{reason:'resume'}`、接班会话 `SessionStart{source:'resume'}`。
+ * 两条事件同一进程、同一份 pane env——把 SessionEnd 当进程退出去关 pane / 杀实例，
+ * 打死的正是刚 resume 出来的接班会话。
+ *
+ * 返回 `'exit'` = 被切走的旧会话；`'successor'` = 接班的会话；null = 无关。
+ */
+export function sessionHandoffOf(
+  eventType: string,
+  raw: unknown,
+): 'exit' | 'successor' | null {
+  const record = raw as { reason?: unknown; source?: unknown } | null;
+  if (eventType === 'SessionEnd') return record?.reason === 'resume' ? 'exit' : null;
+  if (eventType === 'SessionStart') return record?.source === 'resume' ? 'successor' : null;
+  return null;
+}
+
 export const CLAUDE_MESSAGING: MessagingSurface = {
   harness: 'claude',
   discovery: true,

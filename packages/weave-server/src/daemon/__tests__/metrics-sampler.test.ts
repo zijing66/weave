@@ -188,6 +188,57 @@ describe('MetricsSampler', () => {
     sampler.stop();
   });
 
+  it('外部终端会话（externalSessions）并进 agents 帧：合成 ext: id、按 pid 采样、与 headless 同 pid 去重', async () => {
+    const sup = stubSupervisor();
+    let cpuSeconds = 20;
+    const tree = (): Promise<Map<number, ProcessTreeReading>> =>
+      Promise.resolve(
+        new Map<number, ProcessTreeReading>(
+          [
+            { pid: 500, parentPid: 90, processKey: 'E', cpuSeconds, memRssBytes: 150 * 1024 * 1024 },
+            { pid: 600, parentPid: 90, processKey: 'F', cpuSeconds, memRssBytes: 120 * 1024 * 1024 },
+          ].map((p) => [p.pid, p]),
+        ),
+      );
+    const sampler = new MetricsSampler({
+      bus: { emit: () => {} },
+      supervisor: sup,
+      instances: {
+        listHeadless: () => [
+          // headless 行占同一个 pid 600：外部清单不得重复出第二条
+          {
+            id: 'wvt-1', projectId: 2, harness: 'claude', status: 'running',
+            executionMode: 'headless', workingDirectory: '/x', command: 'claude',
+            osPid: 600, harnessSessionId: 'sess-head', createdAt: new Date().toISOString(),
+          },
+        ],
+      },
+      externalSessions: () => [
+        { sessionId: 'sess-ext', pids: [500, 600], harness: 'claude', projectId: 7 },
+      ],
+      processTree: tree,
+      shouldSampleAgents: () => true,
+      systemReader: () => Promise.resolve(stubSystemReading()),
+      systemCacheDir: newSystemCache(),
+    });
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const agents = sampler.snapshot().agents;
+    const ext = agents.find((a) => a.instanceId === 'ext:sess-ext')!;
+    expect(ext).toBeDefined();
+    expect(ext.projectId).toBe(7);
+    expect(ext.harnessSessionId).toBe('sess-ext');
+    expect(ext.memRssBytes).toBe(150 * 1024 * 1024);
+    // pid 600 已被 headless 行占用：不重复出 ext 条目
+    expect(agents.filter((a) => a.instanceId === 'ext:sess-ext')).toHaveLength(1);
+    expect(agents.find((a) => a.instanceId === 'wvt-1')).toBeDefined();
+    cpuSeconds = 80;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const ext2 = sampler.snapshot().agents.find((a) => a.instanceId === 'ext:sess-ext')!;
+    expect(ext2.cpuPercent).toBeCloseTo(100, 0);
+    sampler.stop();
+  });
+
   it('同 pid 换进程（重启/复用）或累计倒退 → CPU 缺席重建基线，绝不为负', async () => {
     const sup = stubSupervisor();
     const rows = [

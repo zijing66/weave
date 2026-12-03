@@ -127,6 +127,9 @@ export function TasksPanel({
     inflight: inflightCounts,
     failedDeliveries,
     questions,
+    archivedIds,
+    archivedByProject,
+    loadArchived,
     refresh: refreshStatus,
   } = useSessionStatus();
   // <lg 两屏走查：列表态 ⇄ 右栏全屏态（点会话进、收起回），桌面恒双栏 inline。
@@ -193,6 +196,19 @@ export function TasksPanel({
   /** 会话行的同步影子：等「转绿」时要现读最新行，拿不到下一次 render 的闭包。 */
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+
+  /** 选中的会话不在默认账上（已收纳——默认查询不含那批行）：补拉一拍收纳区。
+   *  搜索/深链跳进来的旧会话靠它把行带回账上，`openConv` 才解得出 harness。 */
+  const archivedPullTried = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!selectedId || allSessions === null) return;
+    if (allSessions.some((s) => s.sessionId === selectedId)) return;
+    if (archivedPullTried.current.has(selectedId)) return;
+    archivedPullTried.current.add(selectedId);
+    void loadArchived();
+  }, [selectedId, allSessions, loadArchived]);
+  /** 选中行的 harness（行后到 = 补拉完成/行补丁）：变了才重试挂对话。 */
+  const selectedHarness = sessions?.find((s) => s.sessionId === selectedId)?.harness;
 
   /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前对判死目标走
    *  `ensureOpen`，最长 15s）：会话行的终端按钮这期间必须转圈并禁用，否则再点一次
@@ -331,21 +347,6 @@ export function TasksPanel({
       .catch(() => {});
   }, []);
 
-  // 会话列表收纳阈值（全局设置 sessions.archiveDays；0 = 关闭收纳）：设置保存推
-  // invalidate('settings')，这里也挂同一失效器。
-  const [archiveDays, setArchiveDays] = useState(5);
-  useEffect(() => {
-    api
-      .getDaemonSettings()
-      .then((r) => setArchiveDays(r.settings.sessions?.archiveDays ?? 5))
-      .catch(() => {});
-    return registerInvalidator('settings', () =>
-      api
-        .getDaemonSettings()
-        .then((r) => setArchiveDays(r.settings.sessions?.archiveDays ?? 5))
-        .catch(() => {}),
-    );
-  }, []);
   useEffect(() => {
     refreshMessagingCaps();
   }, [refreshMessagingCaps]);
@@ -539,17 +540,18 @@ export function TasksPanel({
   /** 打开中的 Web 终端：右栏 pane 集合（分屏），窗口级 store、跨会话/刷新保活。 */
   useTermPanes();
 
-  /** 对话头部的终端入口：Web 预设恒在（没实例则置灰说明）；其他预设只给真有
-      headless 实例的会话摆，免得每个对话都多一枚用不上的按钮。 */
+  /** 对话头部的终端入口：只认「活着的 Web 终端」（avail === live）——正跑在外部
+      终端（busy）或已停（resume/gone）的会话不摆这枚按钮，按钮状态与会话当前
+      的活 TUI 一致；恢复入口在会话列表卡片的终端按钮上（不受此影响）。 */
   const webTerminalEntry = (
     sessionId: string,
   ): { available: boolean; reason?: 'busy' | 'gone'; onOpen: () => void } | null => {
     const row = projectSessions?.find((x) => x.sessionId === sessionId);
-    if (!webMode && !row?.webInstanceId) return null;
-    const avail = webTerminalAvailabilityOf(row ?? {});
+    if (!row?.webInstanceId) return null;
+    const avail = webTerminalAvailabilityOf(row);
+    if (avail !== 'live') return null;
     return {
-      available: avail === 'live' || avail === 'resume',
-      reason: avail === 'busy' ? ('busy' as const) : avail === 'gone' ? ('gone' as const) : undefined,
+      available: true,
       onOpen: () => runOpenTerminal(sessionId),
     };
   };
@@ -681,7 +683,8 @@ export function TasksPanel({
   );
   useEffect(() => {
     if (selectedId) openConv(selectedId);
-  }, [selectedId, openConv]);
+    // 行后到（补拉收纳区 / 行补丁）也要补挂一次：openConv 已挂载时恒早退
+  }, [selectedId, openConv, selectedHarness]);
 
   /** 对话弹出（分屏第三批）：弹到独立框架页（独立路由 /pane-frame，不加载
    *  dashboard）；一个框架页 = 一个项目（同项目会话都贴进这一页，wezterm 贴
@@ -1168,7 +1171,9 @@ export function TasksPanel({
             onUnwatch={onUnwatch}
             onDelete={handleDeleteSession}
             deleteStateOf={deleteStateOf}
-            archiveDays={archiveDays}
+            archivedIds={archivedIds}
+            archivedCount={archivedByProject[String(projectId)] ?? 0}
+            onLoadArchived={loadArchived}
             webMode={webMode}
           />
         )}

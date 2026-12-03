@@ -101,6 +101,15 @@ export interface MetricsSamplerDeps {
   bus: Pick<HookEventBus, 'emit'>;
   supervisor: Pick<RuntimeSupervisor, 'onEvent'>;
   instances: Pick<AgentInstanceRepository, 'listHeadless'>;
+  /** 外部终端会话的活进程清单（liveness instances 面：claude 注册表 / codex 锁）。
+   *  headless 实例行之外唯一有真 pid 的来源——资源采样按它把跑在外部终端里的
+   *  会话也并进 agents 帧（同一份采样链，前端芯片按 harnessSessionId 认）。 */
+  externalSessions?: () => Array<{
+    sessionId: string;
+    pids: number[];
+    harness: string;
+    projectId: number | null;
+  }>;
   /** 有人看才采 Agent 进程（Windows 一枪要起 PowerShell 子进程）。 */
   shouldSampleAgents?: () => boolean;
   /** 平台注入（测试）；缺省 = 真平台。 */
@@ -326,8 +335,17 @@ export class MetricsSampler {
     const rows = this.deps.instances
       .listHeadless()
       .filter((r) => r.status === 'running' || r.status === 'starting');
-    const byPid = new Map<number, typeof rows[number]>();
-    for (const r of rows) if (r.osPid) byPid.set(r.osPid, r);
+    const byPid = new Map<number, { id: string; projectId: number; sessionId?: string; harness: string }>();
+    for (const r of rows) if (r.osPid) byPid.set(r.osPid, { id: r.id, projectId: r.projectId, ...(r.harnessSessionId ? { sessionId: r.harnessSessionId } : {}), harness: r.harness });
+    // 外部终端会话（无 headless 实例行）：liveness instances 面给的活 pid 并进同
+    // 一份采样账；instanceId 合成 `ext:<sessionId>`（无实例行可指）。
+    for (const ext of this.deps.externalSessions?.() ?? []) {
+      for (const pid of ext.pids) {
+        if (!byPid.has(pid)) {
+          byPid.set(pid, { id: `ext:${ext.sessionId}`, projectId: ext.projectId ?? 0, sessionId: ext.sessionId, harness: ext.harness });
+        }
+      }
+    }
     const now = Date.now();
 
     // 吞吐速率（Host 自报差分，10s 粒度内的最近一拍）
@@ -351,6 +369,16 @@ export class MetricsSampler {
         ...(r.harnessSessionId ? { harnessSessionId: r.harnessSessionId } : {}),
         harness: r.harness,
         ...(throughput.has(r.id) ? { outputBytesPerSec: round1(throughput.get(r.id)!) } : {}),
+      });
+    }
+    // 外部会话条目（headless 条目之外，按合成 id 去重）。
+    for (const target of byPid.values()) {
+      if (samples.some((s) => s.instanceId === target.id)) continue;
+      samples.push({
+        instanceId: target.id,
+        projectId: target.projectId,
+        ...(target.sessionId ? { harnessSessionId: target.sessionId } : {}),
+        harness: target.harness,
       });
     }
 

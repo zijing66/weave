@@ -39,6 +39,15 @@ export function mergedTerminalChannel(
       const own = headless ? await headless.locatePane(env) : null;
       return own ?? (external.locatePane ? await external.locatePane(env) : null);
     },
+    paneOfSession: (sessionId) => {
+      if (!headless) return null;
+      let newest: { id: string; at: number } | null = null;
+      for (const row of repo.liveBySession(sessionId)) {
+        const at = row.startedAt ? Date.parse(row.startedAt) : 0;
+        if (!newest || at >= newest.at) newest = { id: row.id, at };
+      }
+      return newest?.id ?? null;
+    },
     ...(external.locateScreens
       ? {
           locateScreens: async (envs: Record<string, Record<string, string>>) => {

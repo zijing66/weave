@@ -200,6 +200,12 @@ export interface PromptTerminal {
    */
   locatePane?(env: Record<string, string>): Promise<string | null>;
   /**
+   * 会话自己名下的 Runtime Host pane（web 实例绑定）：pane env 缺席时的定位兜底
+   * ——daemon 刚重启（env 表空）或 env 被旧冲突清掉的 web 会话仍能关闭/击键。
+   * 可缺省（无 headless 宿主的装配 = 恒 null）。多开取后到者（与挤掉闸同一裁决）。
+   */
+  paneOfSession?(sessionId: string): string | null;
+  /**
    * 会话 → 所在可见屏幕（会话列表分块的数据面）。可缺省（无枚举能力的终端 =
    * 恒空表，那些会话不分组）；env 表批量进出（后端一次枚举摊平全部会话）。
    */
@@ -638,6 +644,12 @@ export class MessageDeliverer {
    * 只在内存：重启后由下一个事件重新裁决（窗口内可能漏一次，可接受）。
    */
   private readonly paneEnvConflicts = new Map<string, string>();
+  /**
+   * 实例 id → 它名下 claude 进程的 pid（hook env 的 `CLAUDE_PID`，与宿主注册表
+   * 同源）。双开挤掉闸认「哪个活 pid 是自己的」只有这一个信源：实例的 osPid 是
+   * PTY 子进程，与注册表 pid 永远不等。env 翻到外部终端后仍按实例记住。
+   */
+  private readonly instanceClaudePids = new Map<string, number>();
   /** 上次落盘的 pane env（hook 每次事件都上报，值没变就不重写盘）。 */
   private persistedPaneEnvs: string;
   /**
@@ -728,7 +740,16 @@ export class MessageDeliverer {
     // delivering 也纳入：投递后 2s 内就重启的话行还没落成 delivered（2026-11-26
     // 实测：布防拍撞上重启窗，正文进框后无人补 CR）。探针每拍自验状态，行若
     // 已终态会自然退出。
+    const releaseMs = deps.ackStallReleaseMs ?? ACK_STALL_RELEASE_MS;
     for (const msg of this.memory.values()) {
+      // 恢复的 delivering 行 = 投递协程随旧进程死了（2026-11-30 实测：投递拍撞上
+      // tsx watch 重启窗，行永远停在「投递中」、还占着 awaitingAck 闸把该会话
+      // 队列永久冻住）。探针窗口（能认出框中正文并补 CR）过后仍未回执 → 落
+      // delivered + stale（疑似未送达、可重发），并释放回执闸。
+      if (msg.status === 'delivering' && msg.acked !== true) {
+        const timer = setTimeout(() => this.settleRestoredDelivery(msg.id), releaseMs + 5_000);
+        timer.unref?.();
+      }
       if (msg.via !== 'terminal' || (msg.status !== 'delivered' && msg.status !== 'delivering')) {
         continue;
       }
@@ -755,7 +776,24 @@ export class MessageDeliverer {
       { emit: (m) => this.bus(m as Parameters<HookEventBus['emit']>[0]) },
       (sessionId, text) => this.commandModeOf(sessionId, text) !== null,
     );
-    this.gate.onAutoRelease = (sessionId) => this.scheduleFlushContinuation(sessionId);
+    this.gate.onAutoRelease = (sessionId) => {
+      // 层② 行到点落 stale（回执没来 = 很可能那记 CR 被吞、正文还压在输入框里）：
+      // 探针窗结束时曾认「读不到证据就不补」——这里给最后一记兜底：正文若在框，
+      // 一记 CR 直接救活（UPS 核销）；不在框，空框 CR 无副作用。与提交确认探针
+      // 同源（等价于人手重发按钮那一下），不是新的自动补打场景。
+      for (const msg of this.memory.values()) {
+        if (
+          msg.sessionId === sessionId &&
+          msg.via === 'terminal' &&
+          msg.status === 'delivered' &&
+          msg.acked !== true &&
+          msg.mode === 'prompt'
+        ) {
+          void this.rearmSubmitProbe(msg);
+        }
+      }
+      this.scheduleFlushContinuation(sessionId);
+    };
   }
 
   /**
@@ -1141,6 +1179,11 @@ export class MessageDeliverer {
    */
   notePaneEnv(sessionId: string, env: Record<string, string>): void {
     const sig = JSON.stringify(env);
+    const instanceId = env['WEAVE_INSTANCE_ID'];
+    const claudePid = Number(env['CLAUDE_PID']);
+    if (instanceId && Number.isInteger(claudePid) && claudePid > 0) {
+      this.instanceClaudePids.set(instanceId, claudePid);
+    }
     for (const [other, otherEnv] of this.paneEnvs) {
       if (other === sessionId || JSON.stringify(otherEnv) !== sig) continue;
       const otherSeen = this.deps.sessions.getBySessionId(other)?.lastSeenAt;
@@ -1169,6 +1212,38 @@ export class MessageDeliverer {
   /** 该会话是否已有定位 env（false = 新会话，拓扑该即时对账一次）。 */
   paneEnvKnown(sessionId: string): boolean {
     return this.paneEnvs.has(sessionId);
+  }
+
+  /**
+   * 该会话名下 web 实例自己的 claude 进程 pid（双开挤掉闸认「自己」用）：按实例
+   * 记住的 CLAUDE_PID 为准，再用当前 pane env 补一份（重启后由首个事件恢复）。
+   * 认不出 = 空表，调用方据此一律不下手。
+   */
+  claudePidsOfSession(sessionId: string, instanceIds: readonly string[]): number[] {
+    const out = new Set<number>();
+    for (const id of instanceIds) {
+      const remembered = this.instanceClaudePids.get(id);
+      if (remembered !== undefined) out.add(remembered);
+    }
+    const env = this.paneEnvs.get(sessionId);
+    const envInstanceId = env?.['WEAVE_INSTANCE_ID'];
+    const pid = Number(env?.['CLAUDE_PID']);
+    if (envInstanceId && instanceIds.includes(envInstanceId) && Number.isInteger(pid) && pid > 0) {
+      out.add(pid);
+    }
+    return [...out];
+  }
+
+  /**
+   * 按 Runtime 实例 id 反查 sessionId（headless new-session 的 title 认领用）：
+   * hook 旁路上报的 env 带 WEAVE_INSTANCE_ID（spawn 注入），paneEnvs 里首个匹配
+   * 即该实例的会话。找不到 = 还没上报（null，调用方再等）。
+   */
+  sessionIdOfInstance(instanceId: string): string | null {
+    for (const [sessionId, env] of this.paneEnvs) {
+      if (env['WEAVE_INSTANCE_ID'] === instanceId) return sessionId;
+    }
+    return null;
   }
 
   /**
@@ -1289,12 +1364,30 @@ export class MessageDeliverer {
    * 已死，留着只会让下一次投递白试一轮）、pane 定位清（窗口随会话关）。**会话行与
    * 它的对话照常保留**（那是历史，不是旁路事实），所以不走 `forgetSession` 的删会话
    * 级联；压队的行此刻也已成死信 → 一并按 offline 落定（同 A 的口径）。
+   *
+   * `handoff` = 同一 TUI 里 `/resume` 换会话（`SessionEnd{reason:'resume'}`）：
+   * 进程没死，pane 归接班会话——不关 pane（关掉就是杀掉刚 resume 出来的会话），
+   * 并把此前被旧会话挡住的那个会话认作正主（同一份 env）。
    */
-  sessionExited(sessionId: string): void {
+  sessionExited(sessionId: string, opts: { handoff?: boolean } = {}): void {
     this.inboxSockets.forget(sessionId);
     const env = this.paneEnvs.get(sessionId);
     this.paneEnvs.delete(sessionId);
-    this.closePaneBestEffort(sessionId, env);
+    const blocked = [...this.paneEnvConflicts].filter(([, holder]) => holder === sessionId);
+    if (opts.handoff) {
+      // 被挡住的最新那个会话就是接班的（同一进程同一份 env）；旧会话退场不关窗。
+      for (const [id] of blocked) this.paneEnvConflicts.delete(id);
+      const successor = blocked[blocked.length - 1]?.[0];
+      if (successor && env) {
+        this.paneEnvs.set(successor, env);
+        this.revokedPaneEnvs.delete(successor);
+      }
+    } else {
+      // 持有者真退出：指向它的冲突随之失效——冲突只在被挡会话下一次上报 env 时
+      // 重判，空闲会话可能永远没有下一次，留着就是永久 409。
+      for (const [id] of blocked) this.paneEnvConflicts.delete(id);
+      this.closePaneBestEffort(sessionId, env);
+    }
     // 定位撤销要显式报给拓扑快照（sessionTerminals 回 null 摘出终端分组）：
     // 只删 env 的话，快照里上次扫到的分块按「缺席 = 保留」契约永远留着。
     this.revokedPaneEnvs.add(sessionId);
@@ -1322,6 +1415,9 @@ export class MessageDeliverer {
     sessionId: string,
     env: Record<string, string> | undefined,
   ): void {
+    // 只按退场会话自己的 env 快照关：没有 env 就是「不知道它原来在哪」，不关。
+    // （别借 locator 的实例兜底——绑定实例的收尾走 killInstancesOfSession。）
+    if (!env) return;
     void (async () => {
       try {
         const terminal = this.terminalChannel();
@@ -1329,7 +1425,7 @@ export class MessageDeliverer {
         const session = this.deps.sessions.getBySessionId(sessionId);
         const project =
           session?.projectId == null ? null : this.deps.projects.getById(session.projectId);
-        if (!session || !project || !env) return;
+        if (!session || !project) return;
         // env 用快照喂定位（不写回共享 paneEnvs——那是「活着的世界」的账，退出
         // 的会话不能再冒头；sessionTerminals 的撤销报 null 会被重新报到的分块盖掉）
         const pane = await locateTerminalPane(terminal, new Map([[sessionId, env]]), session, project);
@@ -1346,13 +1442,23 @@ export class MessageDeliverer {
    * 会话的 env：那是上一次见到它时的快照，它不会再来报一次，留着只会让死会话常占块头。
    */
   async sessionTerminals(): Promise<Record<string, SessionTerminal | null>> {
-    return sessionTerminalsIn(
+    const screens = await sessionTerminalsIn(
       this.deps,
       this.terminalChannel(),
       this.paneEnvs,
       () => this.persistPaneEnvs(),
       this.revokedPaneEnvs,
     );
+    // 同上口径再加一条：持有者已被判死却没发 SessionEnd（被 kill）时，指向它的
+    // 冲突一并失效——冲突只在被挡会话下一次上报 env 时重判，空闲会话可能永远
+    // 没有下一次。判不动（查不到）的持有者不动，宁留冲突也不误放。
+    const live = this.deps.livenessOf?.();
+    if (live) {
+      for (const [blocked, holder] of this.paneEnvConflicts) {
+        if (live.get(holder) === false) this.paneEnvConflicts.delete(blocked);
+      }
+    }
+    return screens;
   }
 
   /**
@@ -2586,6 +2692,24 @@ export class MessageDeliverer {
    * 「消息还在 TUI 输入框里」这个状态守不住就绝不盲打。总窗与未回执闸的自动
    * 清除窗（ackStallReleaseMs）对齐：行都没了还补什么。
    */
+  /** 重启恢复的 delivering 行兜底落定（见构造函数布防）：探针窗过后仍未回执 =
+   *  投递协程确已死透，落 delivered + stale 并解除该会话的回执闸（否则永久冻队）。 */
+  private settleRestoredDelivery(messageId: string): void {
+    const current = this.memory.get(messageId);
+    if (!current || current.acked === true || current.status !== 'delivering') return;
+    this.memory.set(messageId, {
+      ...current,
+      status: 'delivered',
+      settledAt: new Date().toISOString(),
+      stale: true,
+      stalled: false,
+    });
+    this.gate.clearStall(current.sessionId, messageId);
+    this.gate.release(current.sessionId, messageId);
+    this.bus({ kind: 'message.stale', messageId, sessionId: current.sessionId, at: new Date().toISOString() });
+    if (this.queuedSessions.has(current.sessionId)) this.scheduleFlushContinuation(current.sessionId);
+  }
+
   /** 重启后对恢复的「已发出未回执」层② 行重新布防探针：pane 重定位（env 账已
    *  恢复，同投递口径）；定位不到就放弃——未回执闸照常接手，绝不盲打。 */
   private async rearmSubmitProbe(msg: PipeMessage): Promise<void> {

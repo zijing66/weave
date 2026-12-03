@@ -423,6 +423,59 @@ describe('handleIngestedRecords：SSE + 规则分发 + outbox 顺延', () => {
     expect(kicks).toEqual([1, 1]);
   });
 
+  it('同一 TUI 换会话（SessionEnd reason=resume）：不杀实例，收尾带 handoff，接班会话改绑实例', () => {
+    const projects = new ProjectRepository(db);
+    const project = projects.register({ path: '/proj', name: 'p', token: TOKEN, source: 'init' });
+    const hookEvents = new HookEventRepository(db);
+    const exited: Array<{ id: string; handoff: boolean }> = [];
+    const killed: string[] = [];
+    const binds: Array<[string, string, boolean]> = [];
+    const deps = {
+      projects,
+      hooksDir,
+      bus,
+      killInstancesOfSession: (id: string) => killed.push(id),
+      agentInstances: {
+        bindSession: (id: string, sessionId: string, force?: boolean) =>
+          binds.push([id, sessionId, force === true]),
+      },
+      messagePipe: {
+        hasQueued: () => false,
+        flushSession: async () => {},
+        sessionExited: (id: string, opts?: { handoff?: boolean }) =>
+          exited.push({ id, handoff: opts?.handoff === true }),
+      },
+    };
+
+    const record = (eventType: string, sessionId: string, raw: Record<string, unknown>) => {
+      const payload = JSON.stringify({ eventType, raw });
+      return {
+        eventId: hookEvents.insert({ projectId: project.id, source: 'claude', eventType, sessionId, payload }),
+        projectId: project.id,
+        input: { projectId: project.id, source: 'claude' as const, eventType, sessionId, payload },
+        terminalEnv: { WEAVE_INSTANCE_ID: 'wvi-x' },
+      };
+    };
+
+    // 接班会话先到（实测顺序）：改绑实例；随后旧会话的 SessionEnd{reason:resume} 不杀实例
+    handleIngestedRecords(deps, [record('SessionStart', 's-new', { source: 'resume' })]);
+    handleIngestedRecords(deps, [record('SessionEnd', 's-old', { reason: 'resume' })]);
+    expect(binds).toEqual([
+      ['wvi-x', 's-new', true],
+      ['wvi-x', 's-old', false], // 退出事件不 force，免得把实例又绑回被切走的会话
+    ]);
+    expect(exited).toEqual([{ id: 's-old', handoff: true }]);
+    expect(killed).toEqual([]);
+
+    // 真退出照旧杀实例
+    handleIngestedRecords(deps, [record('SessionEnd', 's-old', { reason: 'other' })]);
+    expect(exited).toEqual([
+      { id: 's-old', handoff: true },
+      { id: 's-old', handoff: false },
+    ]);
+    expect(killed).toEqual(['s-old']);
+  });
+
   it('pane env 信源闸：launch 的 harness 忽略上报改认领起点；hook（缺省）照采', () => {
     const projects = new ProjectRepository(db);
     const project = projects.register({ path: '/proj', name: 'p', token: TOKEN, source: 'init' });

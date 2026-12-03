@@ -348,9 +348,12 @@ claude SendMessage：`claude -p --no-session-persistence --tools SendMessage,Lis
 3. 随每次 hook 事件旁路上报（与 inbox 凭据同口径：**逐行**字段、只放内存、不落库——inbox shard 按**项目 token** 分片，同一 claim 里常混着同项目多个会话 ⇒ 会话级事实一律逐行取，按组聚合会把 A 的 socket 记到 B 头上、消息直投进别的会话）。
 4. **信源闸（能力面 `MessagingSurface.paneEnvSource`）**：`'hook'`（claude，缺省）= 旁路上报可信，照采；`'launch'`（codex：hook 由共享 app-server daemon 代跑、env 冻结在 daemon 启动地，系统性失真）= **忽略上报**，改信 weave 起会话的 spawn 回执起点——`TerminalBackend.run/runAt` 返回 `LaunchOrigin`（env 形状同上报、键形归后端出 core 表；候选路径与 wt/osascript 无回执 = null 不产出）。sessionId 事后才知道（宿主自己生成）：new-session 走**起点候选队列**（`MessageDeliverer.notePendingOrigin` → `pending-origins.json`，FIFO + TTL 15min，ingest 侧 `claimPendingOrigin` 按 (harness, projectId) 认领）；open-terminal / 编排判死拉起（sessionId 已知）直接 `notePaneEnv`。手动开的会话没有起点，不分组（不猜）。
 5. `MessageDeliverer.notePaneEnv` 存本会话的 env → `TerminalBackend.locatePane` 用「pane 号 + 同实例 socket」反查（`weztermPaneFromEnv` 纯函数，枚举到的活 mux 里比对；`WEZTERM_*` 键缺或实例对不上即 null；wt 走 `wtPanePidFromEnv` 纯函数，pid 须仍存活）→ 命中即用、**不做任何猜测**。
-6. 未上报或定位失效（pane 已关 / 换 mux / 换窗口）才回落标题剥 ✳ spinner 前缀 + cwd 匹配、歧义拒绝不打。
+6. **web 会话（Runtime Host 里的 PTY）多一源**：env 之后、标题回落之前问 `PromptTerminal.paneOfSession(sessionId)`——合并通道按 `agent_instances.liveBySession` 找该会话绑定的活 headless 实例（多开取 startedAt 最晚者，与挤掉闸「后到者赢」同一裁决），pane id = instanceId 直接认领 headless 后端。没有 headless 宿主 / 没有绑定 = null，不猜。用途：daemon 刚重启（pane env 表空）或 env 被旧冲突清掉的会话，关闭/停止/作答仍可达。
+7. 未上报或定位失效（pane 已关 / 换 mux / 换窗口）才回落标题剥 ✳ spinner 前缀 + cwd 匹配、歧义拒绝不打。
 
 因此**手动调整 pane 位置天然被跟上**（'hook' 信源）：会话下一次 hook 事件就带着新 pane 重报，旧值随 `forgetSession`/`forgetProject` 清；'launch' 信源（codex）的起点是 spawn 时刻快照、不随移动自愈——失效时 locator 存在性校验回 null，回落标题+cwd（宁可 409 也不误注入），resume 到新 pane 则由下一次 open-terminal 的起点覆盖。
+
+**同一份 env 只归一个会话**（claude fork / TUI 内 `/resume` 都会让两条会话上报同一 pane）：裁决 = 先到先得，前持有者静默超 `PANE_CLAIM_HANDOVER_MS`（120s）才让位；后到者记「冲突」、击键/关 pane 如实 409，绝不打进别人的终端。**换会话不是退出**（`sessionHandoffOf`，2026-12-01）：同一 TUI 里 `/resume` 切走时旧会话发 `SessionEnd{reason:'resume'}`、接班会话发 `SessionStart{source:'resume'}`，进程没死——此时不关 pane、不杀 headless 实例（关/杀打死的正是刚 resume 出来的会话），实例改绑接班会话（`bindSession(force)`），被旧会话挡住的接班会话直接接管 env。**持有者真退出**（SessionEnd 非 resume）时指向它的冲突随之失效——冲突只在被挡会话下一次上报 env 时重判，空闲会话可能永远没有下一次，留着就是永久 409。
 
 ### 4.11 inject / headless / auto
 
@@ -509,6 +512,7 @@ Web Push 细节：
 - **全局总览同口径**——`GlobalTasksOverview` 同一份冻结活动序逐行渲染（**跨项目混排、不按项目分组**），共用同一套门控（`useActivityOrder`）与 FLIP（`useFlipRows`），过滤条件换批则立即采用新序、不做增量合并。
 - **会话行随首个事件即建**——含仅一条 SessionStart 的新会话，建档侧不按事件类型挑拣（「新建会话马上出现在列表」靠它）。
 - **保留策略两档**：没等到用户 prompt 的新会话 1 小时快速过期（`PROMPTLESS_GRACE_MS`）；收到过 prompt 的会话 = 无操作 n 天后自动移除（n = settings `sessions.idleDays`，缺省 90，设置页可调并标出两条策略）——判据与期限唯一实现 = `listWithCounts` 的 `autoDeleteAt`（= lastSeenAt + 该档窗），`SessionSweeper` 过期即 purge（复用手动删会话级联）、web 行内剩余存活倒计时 tag（天/时/分三档）。
+- **「已收纳」区 = 服务端分区、默认不查询**（2026-11-30 用户裁决「已收纳会话应当默认收起，不要查询。只有点击展开时，才查询，懒加载」）：判据唯一实现 = `weave-server/src/hooks/session-sweeper.ts` 的 `isArchivedSession`（超 settings `sessions.archiveDays` 天 **且** 回合没开、进程不在、无待答、无未收尾派发）——`GET /sessions?archive=omit`（默认列表，不含收纳区，宿主标题反查/转录模型探测这些重字段只对发出的一批算）/ `?archive=only`（展开时才拉）/ 缺省 = 全部（兼容旧调用方与联邦口径），响应恒带 `archivedByProject`（projectId → 条数，'' = 无项目）。web 侧 `SessionStatusProvider` 默认查询用 `omit`，折叠头点开才 `loadArchived()`（`only`）并把那批行并进账本（选中/行补丁照走）；`sessions-archived-open` 记忆为展开态时挂载即拉一拍。收纳区收起时行连数据一起不在。
 - **宿主丢弃的空壳提前清**（不等上面那 1 小时）：claude 开出来一句没说就退出时会把 session id 连转录一起删——**不发 SessionEnd、写 0 条转录、注册表自清**；codex 桌面应用 / 外部终端起的会话关掉后 thread 锁也一起没——weave 这边只剩一条 SessionStart，用户看到的就是「宿主里没了，会话列表还在、会话计数也还算它」。判据唯一实现 = `weave-harness/src/shell.ts` 的 `shellDiscardedByHost`（**查表不认 harness 名**）：`HARNESS_SHELL_DISCARD_GRACE_MS[row.harness]` 给出豁免窗（null = 该 harness 没有可信存活登记面 ⇒ 不提前清）‖ 仅一条 SessionStart ‖ 存活图 `liveness.get(id) !== true` ‖ 已过该窗，由 `SessionSweeper` 同 tick 清走；**`pidAliveOf` 的「空壳不判」不动**（那是状态/投递面不猜），存活图里为 `true` 的一律照旧走保活期。
   窗长 = 各自存活判据的竞态窗（只防「刚起就被清」）：claude 90s（注册表落盘晚于事件）；**codex 5 分钟**——它的存活面是 15s 一拍的异步探针缓存、探针失败回空图，窗太短会把「这拍没探到」读成「宿主已丢弃」。存活图由 `startSessionSweeper` 这个共用装配点注入（`livenessOf`，缺省 `combinedLivenessOf`），入口不自接线。`/continue`、compact 留下的幽灵行（注册表里也没有）同样会被清——照 2026-11-05 前的裁决接受（它们是同一 pid 下的废行，事件跟在新 id 后面流）。
 

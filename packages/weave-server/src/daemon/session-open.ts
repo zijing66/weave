@@ -92,6 +92,14 @@ export async function spawnHeadlessInstance(
   // scrollback 堆重复帧（上游 claude-code#37076/#61106）。NO_FLICKER=1 让宿主
   // 发 DEC 2026 同步块（xterm 6 原子提交，中间态不再画出）；fullscreen 引导
   // 切备用屏渲染器（官方 flicker-free），重复帧整根消失。注入只对 claude。
+  // ALT_SCREEN_FULL_REPAINT：fullscreen 走增量差分帧，ConPTY 一拍吃坏其中一段
+  // 就永久留残字（用户实测：左缘残留 `d:hi` 一类上帧片段）；全量重绘每帧重写
+  // 整屏，差分失配不再累积。上游对 Windows 后台会话本来就默认开这一档。
+  // DISABLE_VIRTUAL_SCROLL：fullscreen 的虚拟滚动只保留视口附近的行，滚远/
+  // 滚快时被虚拟化丢弃的行再现为空白（web 终端「滚上去的消息丢了」的宿主侧
+  // 真因——滚轮事件本身经 SGR 鼠标上报正常送达）；关掉虚拟化让 transcript
+  // 全量渲染，方向键/滚轮能滚到任意久远的历史。与全量重绘配套（每帧整屏，
+  // 帧体积不再随视口附近内容多少波动）。
   const isClaude = meta.harness === 'claude';
   if (isClaude) await ensureClaudeTuiFullscreen();
   try {
@@ -107,12 +115,17 @@ export async function spawnHeadlessInstance(
           ...process.env,
           WEAVE_INSTANCE_ID: instanceId,
           ...(payload.headlessEnv === false ? {} : { WEAVE_RUNTIME_HEADLESS: '1' }),
-          ...(isClaude ? { CLAUDE_CODE_NO_FLICKER: '1' } : {}),
+          ...(isClaude
+            ? {
+                CLAUDE_CODE_NO_FLICKER: '1',
+                CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT: '1',
+                CLAUDE_CODE_DISABLE_VIRTUAL_SCROLL: '1',
+              }
+            : {}),
         },
       },
       meta,
     );
-    if (isClaude) await ensureClaudeTuiFullscreen();
     return { ok: true, instanceId };
   } catch (e) {
     return { ok: false, status: 503, error: `Runtime host spawn failed: ${e instanceof Error ? e.message : e}` };
@@ -245,27 +258,33 @@ export function duplicateInstanceVerdict(
  * 里有它的 pid，不经 daemon 的开门闸），此刻该会话若还有 daemon 名下的 web
  * PTY 实例，就该由 web 让位——后到的赢。pid 清单按起进程时刻升序（先来在前），
  * 故只看最新那个：是外部的话 web 全让位；最新是 web 自己（外部更老、daemon
- * 杀不了）就不动手。web 实例 osPid 一个都认不出时一律不下手，绝不误杀自己。
+ * 杀不了）就不动手。
+ *
+ * **「自己」只认 `ownPids`**（hook env 旁路上报的 CLAUDE_PID，与注册表同源）：
+ * 实例的 osPid 是 PTY 子进程（claude 启动器），永远不等于注册表里的 claude
+ * 进程 pid——拿它比对等于把自己当外人，一旦出现第二个活 pid 就误杀活实例。
+ * `ownPids` 空 = 认不出自己，一律不下手，绝不误杀。
  */
 export function displacedWebInstances(
   livePids: readonly number[],
-  webRows: ReadonlyArray<{ id: string; osPid?: number }>,
+  webRows: ReadonlyArray<{ id: string }>,
+  ownPids: readonly number[] = [],
 ): string[] {
   if (webRows.length === 0 || livePids.length < 2) return [];
-  const own = new Set(webRows.map((r) => r.osPid).filter((p): p is number => typeof p === 'number'));
-  if (own.size === 0) return [];
-  if (own.has(livePids[livePids.length - 1])) return [];
+  if (ownPids.length === 0) return [];
+  if (ownPids.includes(livePids[livePids.length - 1]!)) return [];
   return webRows.map((r) => r.id);
 }
 
 /** 反向挤掉的后台一拍（boot 装配 15s 定时器；判据全在 displacedWebInstances）。 */
 export function sweepDisplacedWebInstances(
-  deps: Pick<SessionOpenDeps, 'agentInstances' | 'runtimeSupervisor'>,
+  deps: Pick<SessionOpenDeps, 'agentInstances' | 'runtimeSupervisor' | 'messageDeliverer'>,
 ): void {
   if (!deps.agentInstances || !deps.runtimeSupervisor) return;
   for (const [sessionId, pids] of combinedInstancesOf()) {
     const rows = deps.agentInstances.liveBySession(sessionId);
-    for (const id of displacedWebInstances(pids, rows)) {
+    const own = deps.messageDeliverer?.claudePidsOfSession(sessionId, rows.map((r) => r.id)) ?? [];
+    for (const id of displacedWebInstances(pids, rows, own)) {
       void deps.runtimeSupervisor.killInstance(id).catch(() => {});
     }
   }
