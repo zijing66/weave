@@ -164,10 +164,15 @@ export function EventTicker({ text }: { text: string }) {
   );
 }
 
+/** 跑马灯恒定线速度（px/s）+ 最短时长兜底（短超出也有一拍可读的节奏）。 */
+const MARQUEE_SPEED = 24;
+const MARQUEE_MIN_S = 4;
+
 /**
  * 活动行跑马灯：文字超宽时横向来回滚动（像子弹条）、放得下就静止。
  * 量一次 `scrollWidth` 得出超出量，塞进 `--marquee-dist`——动画只滚超出那截，
- * 不做整屏空滚；超宽与否随文本与容器宽变（活动名是活文本），ResizeObserver 跟重算。
+ * 不做整屏空滚；**时长按超出量算**（恒定速度，长命令不加速）；超宽与否随文本
+ * 与容器宽变（活动名是活文本），ResizeObserver 跟重算。
  */
 export function MarqueeText({
   text,
@@ -198,7 +203,14 @@ export function MarqueeText({
       <span
         ref={textRef}
         className={cn('block whitespace-nowrap', dist > 0 && 'weave-marquee-run')}
-        style={dist > 0 ? ({ '--marquee-dist': `${dist + 8}px` } as React.CSSProperties) : undefined}
+        style={
+          dist > 0
+            ? ({
+                '--marquee-dist': `${dist + 8}px`,
+                animationDuration: `${Math.max(MARQUEE_MIN_S, (dist + 8) / MARQUEE_SPEED)}s`,
+              } as React.CSSProperties)
+            : undefined
+        }
       >
         {text}
       </span>

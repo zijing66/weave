@@ -432,9 +432,9 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
   for (const th of messageThreads) {
     // 已完成（replied/failed 闭环）的过驻留窗即收纳；sent/received 还在等回信，
     // 驻留窗不收纳（等回信的状态本身就是活跃信息）。
-    // 已闭环（replied/failed/received——接收是即时完成态）的过驻留窗即收纳；
-    // sent 还在等对端回信，不自动归档（「还没回」这个事实要一直可见）。
-    if (th.retireAt <= nowTick && th.state !== 'sent') {
+    // 归档 = 收进「历史」折叠段（懒加载可展开看），不是消失：全部轮次过驻留窗
+    // 即收纳——sent 也不例外（「还没回」在历史段里照样可见）。
+    if (th.retireAt <= nowTick) {
       historyThreads.push(th);
     } else if (th.state === 'failed') failedThreads.push(th);
     else if (th.state === 'received') receivedThreads.push(th);
@@ -477,7 +477,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
     return (
       <div
         key={`th:${th.startedAt}:${th.peer}:${idx}`}
-        className="ml-[22px] overflow-hidden rounded border border-edge/[0.08] bg-edge/[0.03]"
+        className="ml-[38px] overflow-hidden rounded border border-edge/[0.08] bg-edge/[0.03]"
       >
         <button
           type="button"
