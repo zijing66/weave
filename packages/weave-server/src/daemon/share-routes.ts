@@ -16,6 +16,7 @@ import {
 import { generatePassword } from './dashboard-auth.js';
 import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
+import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
 import { HARNESS_LIFECYCLE, isHarness } from '@weavecode/core';
 import { allRecentDanmaku, broadcastDanmaku, danmakuEpoch, recentDanmaku } from './danmaku-bus.js';
 import { danmakuLimitGc, danmakuSendAllowed } from './danmaku-rate-limit.js';
@@ -335,6 +336,31 @@ export async function handleShareGuestRoutes(
         narration = segs && minAt ? segs.filter((s) => s.at != null && s.at >= minAt) : (segs ?? null);
       }
     }
+    // 消息随附图（气泡缩略图/内联）：与主对话同源（uploads + event_images）。
+    // 缺图先被动补采一次（终端粘的图只在转录里）——访客点开分享就该看见图，
+    // 不等下一拍。图的内容仍走认证门内的 /images/:id（下方访客分支）。
+    let images = deps.uploads?.imagesBySession(share.sessionId);
+    if (deps.uploads && needsImageImport(filtered, images)) {
+      const projectId = session?.projectId;
+      const meta = projectId != null ? (deps.projects.getMeta(projectId) as { storage?: { images?: string | null } } | null) : null;
+      const imported = await importPromptImagesOnce(
+        {
+          hookEvents: deps.hookEvents,
+          uploads: deps.uploads,
+          sessionProbe: deps.sessionProbe,
+          uploadDir: meta?.storage?.images ?? null,
+        },
+        share.sessionId,
+        latestHarness != null && isHarness(latestHarness) ? latestHarness : null,
+      );
+      if (imported) images = deps.uploads.imagesBySession(share.sessionId);
+    }
+    const withImages = filtered.map((e) => {
+      const rows = images?.get(e.id);
+      return rows?.length
+        ? { ...e, images: rows.map((r) => ({ id: r.id, name: r.name, mediaType: r.mediaType, size: r.size })) }
+        : e;
+    });
     sendJson(res, 200, {
       session: session
         ? {
@@ -353,7 +379,7 @@ export async function handleShareGuestRoutes(
             webInstanceId: liveInstanceIdOf(deps, share.sessionId),
           }
         : null,
-      events: filtered,
+      events: withImages,
       hasMore,
       narration,
       total: deps.hookEvents?.listBySession(share.sessionId, 1).length ?? 0,

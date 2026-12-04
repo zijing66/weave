@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Link2, Pencil, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Link2, SquarePen, Trash2 } from 'lucide-react';
 import { api, type ShareRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useSessionStatus } from './session-status-store';
@@ -80,27 +80,29 @@ function ShareItem({
             {t('share.viewing', { n: row.viewers })}
           </span>
         )}
-        {!editing && (
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {!editing && (
+            <button
+              type="button"
+              aria-label={t('share.rename')}
+              onClick={() => setEditing(true)}
+              className="text-neutral-500 hover:text-neutral-200"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
-            aria-label={t('share.rename')}
-            onClick={() => setEditing(true)}
-            className="shrink-0 text-neutral-500 hover:text-neutral-200"
+            aria-label={t('common.copy')}
+            onClick={() => copy(link, `share-copy-${row.id}`)}
+            className="text-neutral-400 hover:text-neutral-100"
           >
-            <Pencil className="h-3 w-3" />
+            <FeedbackIcon state={fb.stateOf(`share-copy-${row.id}`)} className="h-3.5 w-3.5" icon={<Copy className="h-3.5 w-3.5" />} />
           </button>
-        )}
-        <button
-          type="button"
-          aria-label={t('common.copy')}
-          onClick={() => copy(link, `share-copy-${row.id}`)}
-          className="shrink-0 text-neutral-400 hover:text-neutral-100"
-        >
-          <FeedbackIcon state={fb.stateOf(`share-copy-${row.id}`)} className="h-3.5 w-3.5" icon={<Copy className="h-3.5 w-3.5" />} />
-        </button>
-        <button type="button" aria-label={t('share.revoke')} onClick={onRevoke} className="shrink-0 text-neutral-400 hover:text-rose-300">
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+          <button type="button" aria-label={t('share.revoke')} onClick={onRevoke} className="text-neutral-400 hover:text-rose-300">
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </span>
       </div>
       {/* 展开区：链接 + （密码只在新建展开时有一次） */}
       {expanded && (
