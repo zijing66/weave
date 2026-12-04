@@ -111,7 +111,7 @@ describe('POST /projects/:id/new-session', () => {
       cwd: projectPath,
     });
     expect(runCalls).toEqual([
-      { dir: projectPath, argv: ['claude'], terminal: { preset: 'auto', customCommand: '' } },
+      { dir: projectPath, argv: ['claude'], terminal: { preset: 'auto', customCommand: '', webShell: '' } },
     ]);
   });
 

@@ -418,16 +418,25 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
     );
   };
 
-  /** 跨会话消息按轮次分组（发送+回应 / 接收+回复 各算一轮）；驻留 10 分钟后
-   *  收进「历史」折叠段（懒加载：折叠态不渲染行，展开才渲染）。 */
+  /** 跨会话消息按轮次分组（发送+回应 / 接收+回复 各算一轮）；三分模块（用户裁决
+   *  2026-12-04）：发送（等回信）/ 接收（待回信）/ 失败，各桶内新→旧；已闭环
+   *  （replied）且过驻留窗的及时收进「历史」折叠段（懒加载）。 */
   const messageThreads = useMemo(
     () => groupMessageThreads(messages, nowTick),
     [messages, nowTick],
   );
-  const residentThreads: typeof messageThreads = [];
+  const sentThreads: typeof messageThreads = [];
+  const receivedThreads: typeof messageThreads = [];
+  const failedThreads: typeof messageThreads = [];
   const historyThreads: typeof messageThreads = [];
   for (const th of messageThreads) {
-    (th.retireAt > nowTick ? residentThreads : historyThreads).push(th);
+    // 已完成（replied/failed 闭环）的过驻留窗即收纳；sent/received 还在等回信，
+    // 驻留窗不收纳（等回信的状态本身就是活跃信息）。
+    if (th.retireAt <= nowTick && th.state !== 'sent' && th.state !== 'received') {
+      historyThreads.push(th);
+    } else if (th.state === 'failed') failedThreads.push(th);
+    else if (th.state === 'received') receivedThreads.push(th);
+    else sentThreads.push(th); // sent 与 replied 都算「发送」桶（replied = 已收到回信的发送轮）
   }
   /** 「历史」折叠段（默认收起；懒加载——折叠态不渲染行）。 */
   const [msgHistoryOpen, setMsgHistoryOpen] = useState(false);
@@ -441,9 +450,16 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
       return { text: t('tasks.activityMsgAwaiting'), tone: 'amber' };
     return null;
   };
+  /** 跑马灯文字色跟轮次状态走：等回信琥珀、失败红、其余常态。 */
+  const threadMarqueeTone = (th: MessageThread): string =>
+    th.state === 'failed'
+      ? 'text-red-300'
+      : th.state === 'sent' && nowTick - Date.parse(th.lastAt) > THREAD_AWAIT_MS
+        ? 'text-amber-300'
+        : 'text-neutral-300';
 
-  /** 轮次行（卡片式）：头行 = 对端 + 状态 + 末时刻；消息行收在卡内（左侧缩进
-   *  挂方向轴），与轮次头的层级一眼可分。 */
+  /** 轮次行（卡片式）：头行 = 对端（跑马灯色跟状态走）+ 状态 + 末时刻；消息行收
+   *  在卡内（左侧缩进挂方向轴），与轮次头的层级一眼可分。 */
   const threadRow = (th: MessageThread, idx: number) => {
     const tag = threadTag(th);
     return (
@@ -453,7 +469,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
       >
         <div className="flex items-center gap-2 px-1 py-0.5 text-10">
           <ActivityDotView state={threadDot(th)} />
-          <span className="min-w-0 flex-1 truncate font-medium text-neutral-300">{th.peer}</span>
+          <MarqueeText text={th.peer} className={cn('min-w-0 flex-1 font-medium', threadMarqueeTone(th))} />
           {tag && <StateTag text={tag.text} tone={tag.tone} />}
           <span className="shrink-0 font-mono tabular-nums text-neutral-600">{formatStamp(th.lastAt)}</span>
         </div>
@@ -464,11 +480,45 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
     );
   };
 
-  /** 消息组内容：驻留轮次在前（新→旧），「历史」收纳条在后（懒加载——折叠态
-   *  不渲染行）。 */
+  /** 三分模块小节头（发送/接收/失败）：与组头同文法、缩进一档，空桶不渲染。 */
+  const msgSectionHeader = (label: string, count: number, tone: 'default' | 'amber' | 'red') => (
+    <div className="ml-[22px] mt-1 flex items-center gap-1.5 px-1 text-10 font-semibold">
+      <span
+        className={cn(
+          'inline-block h-1.5 w-1.5 rounded-full',
+          tone === 'red' ? 'bg-red-400' : tone === 'amber' ? 'bg-amber-400' : 'bg-blue-400',
+        )}
+      />
+      <span className={cn(tone === 'red' ? 'text-red-300' : tone === 'amber' ? 'text-amber-300' : 'text-neutral-400')}>{label}</span>
+      <span className="shrink-0 font-mono tabular-nums text-neutral-600">{count}</span>
+    </div>
+  );
+
+  /** 消息组内容：发送 / 接收 / 失败 三分（各桶内新→旧），「历史」收纳条在后
+   *  （懒加载——折叠态不渲染行）。 */
   const messageThreadsList = (
     <>
-      {residentThreads.map((th, i) => threadRow(th, i))}
+      {sentThreads.length > 0 && (
+        <div>
+          {msgSectionHeader(t('tasks.activityMsgOut'), sentThreads.length, 'default')}
+          {sentThreads.map((th, i) => threadRow(th, i))}
+        </div>
+      )}
+      {receivedThreads.length > 0 && (
+        <div>
+          {msgSectionHeader(t('tasks.activityMsgIn'), receivedThreads.length, 'amber')}
+          {receivedThreads.map((th, i) => threadRow(th, sentThreads.length + i))}
+        </div>
+      )}
+      {failedThreads.length > 0 && (
+        <div>
+          {msgSectionHeader(t('tasks.activityMsgFailed'), failedThreads.length, 'red')}
+          {failedThreads.map((th, i) => threadRow(th, sentThreads.length + receivedThreads.length + i))}
+        </div>
+      )}
+      {sentThreads.length + receivedThreads.length + failedThreads.length === 0 && historyThreads.length > 0 && (
+        <p className="ml-[22px] px-1 py-0.5 text-10 text-neutral-600">{t('tasks.activityMsgHistory')}</p>
+      )}
       {historyThreads.length > 0 && (
         <button
           type="button"
@@ -483,7 +533,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         </button>
       )}
       {msgHistoryOpen &&
-        historyThreads.map((th, i) => threadRow(th, residentThreads.length + i))}
+        historyThreads.map((th, i) => threadRow(th, i))}
     </>
   );
 
