@@ -38,7 +38,7 @@ import { Input } from '@/components/ui/input';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useActionFeedback } from '@/lib/action-feedback';
 import { copyImage, copyText } from '@/lib/clipboard';
-import { projectFileDragUrl, setFileDrag } from '@/lib/file-drag';
+import { projectFileDragUrl, setFileDrag, warmFileDrag } from '@/lib/file-drag';
 import { menuPos } from '@/lib/font-scale';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -699,6 +699,8 @@ export function FileBrowserModal({
   };
   const onRowPointerDown = (entry: ProjectFileEntry) => (e: React.PointerEvent): void => {
     suppressRowClick.current = false;
+    // 拖出预热（dragstart 后 DataTransfer 只读，字节必须提前在手）
+    if (entry.kind === 'file') warmFileDrag(projectFileDragUrl(activeProjectId, entry.path));
     if (finePointer || e.button !== 0) return;
     const { clientX: x, clientY: y } = e;
     const timer = window.setTimeout(() => {
