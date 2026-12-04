@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import type { PromptTerminal } from '../hooks/message-deliverer.js';
 import { BRACKETED_PASTE_END, BRACKETED_PASTE_START } from '../daemon/opener/shared.js';
 import type { RuntimeSupervisor } from './supervisor.js';
@@ -14,6 +15,12 @@ export const ECHO_PROBE_TAIL_CHARS = 40;
 export const ECHO_PROBE_WINDOW_MS = 4_000;
 /** 回显轮询间隔。 */
 export const ECHO_PROBE_POLL_MS = 150;
+/** 带图粘贴键（legacy alt+v；claude terminalImagePaste 声明同值）。 */
+export const IMAGE_PASTE_KEY_SEQUENCE = '\x1bv';
+/** 占位符落位等待窗（宿主粘贴 job 实测 1–3s；超窗照发，交给提交探针兜底）。 */
+export const IMAGE_PASTE_WINDOW_MS = 8_000;
+/** 占位符轮询间隔。 */
+export const IMAGE_PASTE_POLL_MS = 200;
 
 /** 按 UTF-8 字节切（不劈代理对/多字节序列；与 wezterm 后端 chunkByUtf8Bytes 同语义）。 */
 export function chunkByUtf8Bytes(text: string, maxBytes: number): string[] {
@@ -128,6 +135,55 @@ export class HeadlessTerminal implements PromptTerminal {
   }
 
   /**
+   * 带图投递（attach.terminalImagePaste 声明的通道，2026-12-04 实测定案）：宿主
+   * 只认「剪贴板 + 粘贴键」进图片——alt+v 后宿主读剪贴板、把图写进自己的临时
+   * images/N.png、输入框变 `[Image #N]` 占位；路径文本无论 bracketed paste 还是
+   * 逐字敲入都只是普通文本，转换管线不跑（probe-2/3/4 三路实证）。逐张
+   * 「Set-Clipboard → 粘贴键」后**轮询屏面等占位符落位**（宿主消化是异步 job，
+   * 固定 sleep 撞不上它的节奏——20:47 实测 1s 后发正文，正文先被提交、占位符
+   * 滞留输入框成了下一条的开头）；正文与 CR 走既有粘贴链（echo 自验照用）。
+   */
+  async pasteImages(
+    paneId: string,
+    images: readonly { path: string; mediaType: string; name: string }[],
+    text: string,
+  ): Promise<void> {
+    const base = this.countPlaceholders(paneId);
+    for (let i = 0; i < images.length; i++) {
+      await setClipboard(images[i]!.path);
+      await this.supervisor.sendStdin(paneId, IMAGE_PASTE_KEY_SEQUENCE);
+      await this.awaitPlaceholder(paneId, base + i + 1);
+    }
+    if (text) {
+      const tail = text.replace(/\s+/g, '').slice(-ECHO_PROBE_TAIL_CHARS);
+      await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_START);
+      for (const chunk of chunkByUtf8Bytes(text, STDIN_CHUNK_BYTES)) {
+        await this.supervisor.sendStdin(paneId, chunk);
+        await sleep(STDIN_CHUNK_GAP_MS);
+      }
+      await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_END);
+      await this.awaitPasteEcho(paneId, tail);
+    }
+    await this.supervisor.sendStdin(paneId, '\r');
+  }
+
+  /** 屏面上现有 `[Image #N]` 记号数（剥 ANSI 纯文本；ring 空 = 0）。 */
+  private countPlaceholders(paneId: string): number {
+    const raw = this.gateway?.tailText(paneId);
+    if (!raw) return 0;
+    return (stripAnsi(raw).match(/\[Image #\d+\]/g) ?? []).length;
+  }
+
+  /** 等屏面占位符数涨到 want（宿主粘贴 job 落位的正面证据）；超窗照发正文。 */
+  private async awaitPlaceholder(paneId: string, want: number): Promise<void> {
+    const deadline = Date.now() + IMAGE_PASTE_WINDOW_MS;
+    while (Date.now() < deadline) {
+      if (this.countPlaceholders(paneId) >= want) return;
+      await sleep(IMAGE_PASTE_POLL_MS);
+    }
+  }
+
+  /**
    * 读屏（中断确认 / 提交探针 / rewind 面板判据用）= Gateway ring 尾部原始输出
    * 剥 ANSI 后的纯文本（外部后端 capture-pane 同口径）。ring 空（daemon 刚重启 /
    * 无输出）→ null——读不到 ≠ 事实，判据侧自会「不动作」，绝不猜。
@@ -150,4 +206,11 @@ export class HeadlessTerminal implements PromptTerminal {
 function stripAnsi(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f\x7f]/g, '');
+}
+
+/** 剪贴板=文本（PowerShell；headless 实例与 daemon 同机才有意义，失败即抛）。 */
+function setClipboard(text: string): void {
+  // 单引号内容把 ' 翻倍即转义（PowerShell 字面量规则；路径不含它，防御即可）
+  const value = `'${text.replace(/'/g, "''")}'`;
+  execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -Value ${value}`], { timeout: 5_000 });
 }

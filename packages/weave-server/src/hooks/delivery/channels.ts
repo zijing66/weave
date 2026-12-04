@@ -44,6 +44,11 @@ export function wireTextOf(
   return surfaceOfSession(entry.sessionId)?.attach?.composePrompt(entry.text, files) ?? entry.text;
 }
 
+/** 终端图片粘贴键序（能力面声明；缺席 = 无剪贴板通道）。 */
+export function terminalImagePasteOf(surface: MessagingSurface | null | undefined): string | null {
+  return surface?.attach?.terminalImagePaste?.keySequence ?? null;
+}
+
 /** 有没有图（**不是**有没有附件）：宿主队列拒收图，只有图才逼着走终端。 */
 export function hasImages(entry: PipeMessage): boolean {
   return (entry.attachments ?? []).some((a) => isImageMediaType(a.mediaType));

@@ -437,6 +437,14 @@ export interface AttachSpec {
     text: string,
     files: readonly { path: string; mediaType: string; name: string }[],
   ): string;
+  /**
+   * 终端注入的图片通道声明（缺席 = 无此通道，带图投递回落路径行粘贴）：
+   * 宿主只认「剪贴板 + 粘贴键」进图片（写临时 images/N.png → 输入框变
+   * `[Image #N]` 占位 + 提交出真 image block）；路径文本无论怎么注入都只是
+   * 普通文本（2026-12-04 实测定案，headless 与外部终端同判）。keySequence 是
+   * 触发宿主粘贴的裸键序（headless stdin 逐字节直达）。
+   */
+  readonly terminalImagePaste?: { readonly keySequence: string };
 }
 
 /** 一条项目内路径的类型（`PathRefSpec.kinds` 的取值）。 */
