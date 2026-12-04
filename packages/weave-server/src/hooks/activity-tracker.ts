@@ -80,6 +80,9 @@ export interface ActivityEventInput {
   bgShell?: { taskId: string };
   /** Stop/SubagentStop 的 session_crons 快照（声明性全集，整账替换）。 */
   sessionCrons?: SessionCronFact[];
+  /** 事件真实时刻（seed 重放传 created_at——重放用墙钟会把历史消息时间全刷成
+   *  重启时刻；缺省 = ingest 当下）。 */
+  at?: string;
 }
 
 export interface ActivityTrackerDeps {
@@ -118,7 +121,7 @@ export class ActivityTracker {
     const sessionId = input.sessionId;
     const eventType = payload.eventType;
     const toolName = typeof payload.toolName === 'string' ? payload.toolName : null;
-    const now = new Date().toISOString();
+    const now = input.at ?? new Date().toISOString();
 
     // 子 agent 出生（Agent 工具异步返回）。
     if (eventType === 'PostToolUse' && toolName === 'Agent') {
@@ -488,7 +491,13 @@ export class ActivityTracker {
                 typeof x.prompt === 'string',
             )
           : undefined;
-        this.onEvent({ sessionId: session.sessionId, payload, backgroundTasks, sessionCrons });
+        this.onEvent({
+          sessionId: session.sessionId,
+          payload,
+          backgroundTasks,
+          sessionCrons,
+          at: row.createdAt,
+        });
       }
     }
   }

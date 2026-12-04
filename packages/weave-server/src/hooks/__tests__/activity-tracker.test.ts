@@ -327,6 +327,26 @@ describe('ActivityTracker 状态机', () => {
     expect(tracker.messagesOf(SESSION)).toHaveLength(0);
   });
 
+  it('seed 重放传 created_at：消息 at 是事件真实时刻而非重放墙钟', () => {
+    const events = new HookEventRepository(db);
+    const old = '2026-12-01T02:03:04.000Z';
+    events.insert({
+      projectId: 1,
+      source: 'claude',
+      eventType: 'PostToolUse',
+      sessionId: SESSION,
+      createdAt: old,
+      payload: JSON.stringify(
+        payload({ toolName: 'SendMessage', toolInput: { to: 'peer', message: 'hi' }, toolResponse: { success: true } }),
+      ),
+    });
+    const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
+    fresh.seedFromDb();
+    const rows = fresh.messagesOf(SESSION);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.at).toBe(old);
+  });
+
   it('ensureWorkflowAliases：回执落库后（哪怕滑出 seed 窗口）按需补出别名', () => {
     const events = new HookEventRepository(db);
     events.insert({
