@@ -33,7 +33,7 @@ interface InstanceState {
   /** 重放短窗：[{sequence, text}]。 */
   ring: Array<{ sequence: number; text: string }>;
   lastSequence: number;
-  /** 最近已知的 PTY 几何（attach 对齐与去重判据；null = 还没人报过）。 */
+  /** 最近已知/采纳的 PTY 几何（attach 对齐判据；null = 尚无 attach 也没人报过）。 */
   cols: number | null;
   rows: number | null;
   lease: InputLease | null;
@@ -136,12 +136,13 @@ export class TerminalGateway {
     } catch {
       /* Host 暂不可达：照常重放 */
     }
-    // 几何对齐（§13.3 稳定性规范：PTY 与 xterm 恒同 cols/rows）：知道 PTY 现状
-    // （Host 报过 terminal.resize）且与 attach 视口不一致时，代为 resize 一次——
-    // readonly 观察者（拿不到 Lease、永远发不了 resize）会把 PTY 的整屏重绘写进
-    // 几何不符的 xterm，旧帧覆盖不到边界外，状态栏残影/双光标即由此来。
-    // PTY 现状未知时不动（盲 resize 会把 PTY 缩到 80×24）；失败不拦。
-    if (s.cols !== null && s.rows !== null && req.cols > 0 && req.rows > 0 && (req.cols !== s.cols || req.rows !== s.rows)) {
+    // 几何对齐（§13.3 稳定性规范：PTY 与 xterm 恒同 cols/rows）：attach 视口与
+    // PTY 现状不一致时，代为 resize 一次——readonly 观察者（拿不到 Lease、永远
+    // 发不了 resize）会把 PTY 的整屏重绘写进几何不符的 xterm，旧帧覆盖不到边界
+    // 外，状态栏残影/双光标即由此来。daemon 重启后网关没见过 Host 的 resize 帧
+    // （s.cols=null），同样采纳 attach 带来的真实视口（客户端 fit 过才连）——
+    // 不对齐就停在旧几何，TUI 挤在 xterm 左侧一窄条。
+    if (req.cols > 0 && req.rows > 0 && (s.cols !== req.cols || s.rows !== req.rows)) {
       s.cols = req.cols;
       s.rows = req.rows;
       this.supervisor.resize(req.instanceId, req.cols, req.rows).catch(() => {});

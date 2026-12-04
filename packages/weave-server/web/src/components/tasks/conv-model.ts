@@ -74,10 +74,16 @@ function stampCached(entries: readonly ConvEntry[]): ConvEntry[] {
 }
 
 /** 到达时刻记账（导出）：翻页加载的历史在并入 entries 前盖戳——旧会话的历史
- *  一到就续 24h 窗，不会一刷新就丢翻过的数据。 */
+ *  一到就续 24h 窗，不会一刷新就丢翻过的数据。已盖戳且无 pipe 的条目原引用
+ *  返回（写盘每拍都过这里，全量克隆是纯浪费；引用同一性也利于下游 memo）。 */
 export function stampArrived(entries: readonly ConvEntry[]): ConvEntry[] {
+  if (!entries.some((e) => e.cachedAt === undefined || 'pipe' in e)) return entries as ConvEntry[];
   const now = Date.now();
-  return entries.map(({ pipe: _pipe, ...entry }) => ({ ...entry, cachedAt: entry.cachedAt ?? now }));
+  return entries.map((e) => {
+    if (e.cachedAt !== undefined && !('pipe' in e)) return e;
+    const { pipe: _pipe, ...rest } = e;
+    return { ...rest, cachedAt: e.cachedAt ?? now };
+  });
 }
 
 async function withStore<T>(
@@ -118,24 +124,32 @@ export function prefetchConvCache(sessionId: string): void {
 }
 
 /** 读：24h 内到达的块按 eventId 升序拼回（超窗块当作没有——下次写盘顺手清）。
- *  旁白条目（narration: true）与事件条目同列表拼回，调用方按类型标记拆账。 */
+ *  旁白条目（narration: true）与事件条目同列表拼回，调用方按类型标记拆账。
+ *  键范围查询只拉本会话的块——全库 getAll 会把其他会话的块也反序列化一遍，
+ *  会话越多开面板的读放大越重。 */
 export async function readConvCache(sessionId: string): Promise<ConvEntry[] | null> {
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
-  const chunks = await withStore<ConvChunk[]>('readonly', async (store) => {
+  const range = sessionKeyRange(sessionId);
+  const chunks = await withStore<Array<{ key: string; chunk: ConvChunk }>>('readonly', async (store) => {
     const [all, keys] = await Promise.all([
-      idbReq(store.getAll() as IDBRequest<ConvChunk[]>),
-      idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>),
+      idbReq(store.getAll(range) as IDBRequest<ConvChunk[]>),
+      idbReq(store.getAllKeys(range) as IDBRequest<IDBValidKey[]>),
     ]);
     return all
       .map((chunk, i) => ({ chunk, key: String(keys[i]) }))
+      // range 命中时前缀过滤是幂等冗余；IDBKeyRange 缺席回退全量时它兜底
       .filter(({ key, chunk }) => key.startsWith(`${sessionId}|`) && chunk.firstCachedAt > cutoff)
-      .sort((a, b) => tailEventIdOf(a.key) - tailEventIdOf(b.key))
-      .map(({ chunk }) => chunk);
+      .sort((a, b) => tailEventIdOf(a.key) - tailEventIdOf(b.key));
   });
   if (!chunks || chunks.length === 0) return null;
+  // 播种签名账：读回时记下盘上现存块的签名——重载后的首写才能按签名对账、
+  // 并删掉上一版页面留下的陈旧键（签名账是模块态，重载即空）。
+  const sigs = new Map<string, string>();
+  for (const c of chunks) sigs.set(c.key, chunkSigOf(c.chunk.entries));
+  chunkSigs.set(sessionId, sigs);
   const seen = new Set<string>();
   const out: ConvEntry[] = [];
-  for (const chunk of chunks) {
+  for (const { chunk } of chunks) {
     for (const e of chunk.entries) {
       if (seen.has(e.key)) continue;
       seen.add(e.key);
@@ -153,23 +167,58 @@ function tailEventIdOf(key: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** 本会话的块键范围（`sid|` 前缀闭区间）：读/写/清都只碰本会话的块。
+ *  `IDBKeyRange` 缺席（非浏览器环境/测试 stub）回退 null = getAll 全量。 */
+function sessionKeyRange(sessionId: string): IDBKeyRange | null {
+  if (typeof IDBKeyRange === 'undefined') return null;
+  return IDBKeyRange.bound(`${sessionId}|`, `${sessionId}|￿`, false, false);
+}
+
 /**
  * 写：条目按「连续同批到达段」切块（每段 ≤ CONV_CHUNK_MAX，键 = 段尾有事件的
- * eventId；补采条目（无 eventId）跟着前面的事件段走），已到窗口外的块顺手删。
- * 每块一个 put——重开窗口对账后重复写的块原值覆盖，无合并成本。旁白条目
+ * eventId；补采条目（无 eventId）跟着前面的事件段走），每拍立即落盘。
+ * 脏块签名：上一版签名相同的块不重 put（写放大从全量降到尾部脏块）；
+ * 本会话签名账里没有的键 = 陈旧块（尾部键被新块取代/对账摘除的段）删掉。
+ * 超窗块清理归 pruneConvCache（写路径不做全库扫描）。旁白条目
  * （narration: true 类型标记）与其他补采条目同一条路，不另设字段。
  */
+/** 每会话上一版写盘的块签名（块键 → 内容签名）。模块级：跨写拍比对增量；
+ *  重载即空（readConvCache 读回时播种），测试用 resetConvCacheSigs 清。 */
+const chunkSigs = new Map<string, Map<string, string>>();
+
+/** 测试口：清空签名账（模块级 Map 跨用例残留会让签名比对读到上一用例的账）。 */
+export function resetConvCacheSigs(): void {
+  chunkSigs.clear();
+}
+
+/** 块内容签名：条数 + 首尾键 + 正文长度和。同键条目被原地合并成更全版本时
+ *  长度几乎必变；极端同长漏判只让旧版本多活一轮，下个键变化自愈。 */
+function chunkSigOf(entries: readonly ConvEntry[]): string {
+  let chars = 0;
+  for (const e of entries) chars += e.text.length + (e.commandOutput?.length ?? 0);
+  return `${entries.length}|${entries[0]?.key ?? ''}|${entries[entries.length - 1]?.key ?? ''}|${chars}`;
+}
+
 export function writeConvCache(sessionId: string, entries: readonly ConvEntry[]): void {
   const stamped = stampCached(entries);
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
   // 切块：以有 eventId 的条目为段界（它就是块键），无事件的补采条目并入当前段。
   const chunks: Array<{ key: string; chunk: ConvChunk }> = [];
+  const seenKeys = new Set<string>();
   let cur: ConvEntry[] = [];
   let curTail = 0;
   let firstCachedAt = Number.POSITIVE_INFINITY;
   const flush = (): void => {
     if (cur.length === 0) return;
-    chunks.push({ key: chunkKey(sessionId, curTail), chunk: { entries: cur, firstCachedAt } });
+    const key = chunkKey(sessionId, curTail);
+    if (seenKeys.has(key)) {
+      // 段满断块后 curTail 未推进，后续纯补采段（无事件）会撞同一个键——
+      // 并回同键块，绝不能整块覆盖（那会把刚写的整块顶掉）。
+      chunks.find((c) => c.key === key)!.chunk.entries.push(...cur);
+    } else {
+      seenKeys.add(key);
+      chunks.push({ key, chunk: { entries: cur, firstCachedAt } });
+    }
     cur = [];
     firstCachedAt = Number.POSITIVE_INFINITY;
   };
@@ -182,26 +231,23 @@ export function writeConvCache(sessionId: string, entries: readonly ConvEntry[])
     }
   }
   flush();
+  const prevSigs = chunkSigs.get(sessionId);
+  const nextSigs = new Map<string, string>();
   void withStore('readwrite', async (store) => {
-    // 顺手清：这个会话**超窗**的旧块整块删（翻页攒下的历史只要还在窗内就保留
-    // ——写最新一页绝不把用户翻过的历史一起清掉；重叠键被新块原值覆盖）。
-    const [all, keys] = await Promise.all([
-      idbReq(store.getAll() as IDBRequest<ConvChunk[]>),
-      idbReq(store.getAllKeys() as IDBRequest<IDBValidKey[]>),
-    ]);
-    for (let i = 0; i < all.length; i++) {
-      const k = String(keys[i]);
-      if (!k.startsWith(`${sessionId}|`)) continue;
-      if ((all[i]!.firstCachedAt ?? 0) < cutoff) store.delete(keys[i]!);
-    }
     for (const c of chunks) {
       // 空的 firstCachedAt 兜底（理论不可达，防御 IDB 里残的旧形状）
       if (!Number.isFinite(c.chunk.firstCachedAt) || c.chunk.firstCachedAt < cutoff) {
         store.delete(c.key);
         continue;
       }
+      const sig = chunkSigOf(c.chunk.entries);
+      nextSigs.set(c.key, sig);
+      if (prevSigs?.get(c.key) === sig) continue; // 未变的块不重写
       store.put(c.chunk, c.key);
     }
+    // 上一版写过、这版没有的键 = 陈旧块（尾部键被新块取代/旁白被对账摘除）
+    if (prevSigs) for (const k of prevSigs.keys()) if (!nextSigs.has(k)) store.delete(k);
+    chunkSigs.set(sessionId, nextSigs);
   });
 }
 
@@ -427,6 +473,18 @@ export function editsWindowOf(
  */
 function normalizeText(text: string): string {
   return stripPromptDecor(text).text.replace(/\s+/g, ' ').trim();
+}
+
+/** 归一结果记账（WeakMap 按 entry 引用）：attachDeliveries 每拍对每条 user 正文
+ *  跑两个正则全文扫描，entries 各拍间引用本就保持同一性——同一 entry 只算一次。 */
+const normalizedTexts = new WeakMap<ConvEntry, string>();
+function normalizedTextOf(entry: ConvEntry): string {
+  let hit = normalizedTexts.get(entry);
+  if (hit === undefined) {
+    hit = normalizeText(entry.text);
+    normalizedTexts.set(entry, hit);
+  }
+  return hit;
 }
 
 /** 会话那侧把随图的路径换成这个占位（与服务端回执比对剥的是同一个记号）。 */
@@ -666,13 +724,14 @@ export function stripVisualizeRefs(text: string): string {
     .trim();
 }
 
-/** 投递行与事件条目是不是同一条消息（归一后全等）。带图的放宽一档：claude 的
+/** 投递行与事件条目是不是同一条消息（归一后全等）。`entryNormalized` 已由调用方
+ *  归一（WeakMap 记账，同一 entry 只算一次）。带图的放宽一档：claude 的
  *  粘贴处理会把多行文本的 chunk 用空串连起来，且正文里的图会变成 `[Image #N]`
  *  占位——不剥占位就永远认领不到，同一条消息会显示两遍（一遍真气泡、一遍停在
  *  投递样式上）。占位胶囊原地展开的图片路径行（`rowPaths` 里那些）在会话那侧
  *  同样被换成占位记号，归一时一并剥掉。 */
-function claims(entryText: string, rowText: string, rowPaths: readonly string[] = []): boolean {
-  const a = normalizeText(entryText);
+function claims(entryNormalized: string, rowText: string, rowPaths: readonly string[] = []): boolean {
+  const a = entryNormalized;
   const b = normalizeText(rowText);
   if (a === b) return true;
   if (rowPaths.length === 0) return false;
@@ -721,10 +780,14 @@ export function attachDeliveries(
     }
     let best: SessionMessageRow | undefined;
     let bestGap = CLAIM_MS;
+    const entryAt = Date.parse(entry.at);
     for (const m of deliveries) {
       if (taken.has(m.id)) continue;
-      if (!claims(entry.text, m.text, (m.attachments ?? []).map((a) => a.path ?? ''))) continue;
-      const gap = Math.abs(Date.parse(m.at) - Date.parse(entry.at));
+      // 时刻预滤提到文案比对之前：正则全文扫描是链里最贵的一笔，时刻窗外的
+      // 候选（通常把候选降到 0–1 条）不必比。
+      if (Math.abs(Date.parse(m.at) - entryAt) >= CLAIM_MS) continue;
+      if (!claims(normalizedTextOf(entry), m.text, (m.attachments ?? []).map((a) => a.path ?? ''))) continue;
+      const gap = Math.abs(Date.parse(m.at) - entryAt);
       if (gap < bestGap) {
         best = m;
         bestGap = gap;
@@ -1083,6 +1146,44 @@ export function reconcileNarrationSegs(
     entries.filter((e) => e.narration !== true && e.narrated !== true),
     segs,
   );
+}
+
+/**
+ * 最新一页续接（loadNewest 的对账合并）：事件条目按 eventId 裁——
+ * `>= pageOldest` 的由 page 取代（页内是权威版），空档靠拉历史补；
+ * **补采条目（旁白/命令回显，无 eventId）不比事件键**——`(eventId ?? 0)` 恒 0
+ * 会把它们全体当成「最旧」搬到队首（2026-12-03 用户实测：新消息一落账，
+ * 页中间的系统气泡集体消失）。按时刻归位：早于页首的留队首，页内的插回 page。
+ */
+export function mergeNewestPage(
+  prev: readonly ConvEntry[],
+  page: readonly ConvEntry[],
+): ConvEntry[] {
+  const pageOldest = page[0]?.eventId;
+  if (prev.length === 0 || pageOldest === undefined) return [...page];
+  const pageHeadAt = page[0]?.at;
+  const kept: ConvEntry[] = [];
+  const inbound: ConvEntry[] = [];
+  for (const e of prev) {
+    if (e.eventId !== undefined) {
+      if (e.eventId < pageOldest) kept.push(e);
+    } else if (pageHeadAt !== undefined && e.at >= pageHeadAt) {
+      inbound.push(e);
+    } else {
+      kept.push(e);
+    }
+  }
+  const merged: ConvEntry[] = [...kept, ...page];
+  if (inbound.length > 0) {
+    const inPage = new Set(page.map((e) => e.key));
+    for (const e of inbound) {
+      if (inPage.has(e.key)) continue; // page 已带权威版，不重插
+      const idx = merged.findIndex((x) => x.at > e.at || (x.at === e.at && x.role !== 'assistant'));
+      if (idx < 0) merged.push(e);
+      else merged.splice(idx, 0, e);
+    }
+  }
+  return merged;
 }
 
 /**

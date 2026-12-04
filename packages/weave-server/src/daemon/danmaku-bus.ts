@@ -10,6 +10,16 @@
 
 import { randomBytes } from 'node:crypto';
 
+/** 弹幕外观（后端广播时一次随机、各端统一渲染）：c=色板索引（前端按主题映射
+ *  真值）、s=字号档、y=纵向位置（视口高度百分比 8–92）、o=透明度、v=速度档。 */
+export interface DanmakuStyle {
+  c: number;
+  s: number;
+  y: number;
+  o: number;
+  v: number;
+}
+
 export interface ShareDanmaku {
   seq: number;
   /** 游标纪元（daemon 进程标识）：重启即换，旧纪元的 seq 不再有意义。 */
@@ -20,6 +30,7 @@ export interface ShareDanmaku {
   sender: string;
   text: string;
   at: string;
+  style: DanmakuStyle;
 }
 
 const WINDOW = 200;
@@ -33,8 +44,22 @@ export function danmakuEpoch(): string {
   return epoch;
 }
 
+/** 外观随机档位：6 色 / 6 字号 / 纵向 8–92% / 透明度 0.55–0.8 / 速度 4 档。 */
+function randomStyle(): DanmakuStyle {
+  return {
+    c: randomInt(6),
+    s: randomInt(6),
+    y: 8 + randomInt(85),
+    o: 55 + randomInt(26),
+    v: randomInt(4),
+  };
+}
+function randomInt(n: number): number {
+  return randomBytes(1)[0]! % n;
+}
+
 export function broadcastDanmaku(shareId: string, sessionTitle: string, sender: string, text: string, now: string = new Date().toISOString()): ShareDanmaku {
-  const row: ShareDanmaku = { seq: nextSeq++, epoch, shareId, sessionTitle, sender, text, at: now };
+  const row: ShareDanmaku = { seq: nextSeq++, epoch, shareId, sessionTitle, sender, text, at: now, style: randomStyle() };
   rows.push(row);
   const cutoff = Date.now() - TTL_MS;
   while (rows.length > WINDOW || (rows.length > 0 && Date.parse(rows[0]!.at) < cutoff)) rows.shift();

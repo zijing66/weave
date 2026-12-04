@@ -3,6 +3,10 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import type {
   ActivityAgentRow,
+  ActivityBackgroundSessionRow,
+  ActivityCronRow,
+  ActivityWorkflowPhase,
+  ActivityWorkflowRow,
   ActivitySurface,
   ActivityTaskRow,
   NarrationText,
@@ -25,6 +29,7 @@ import { assistantTextOf } from './narration.js';
 
 const AGENT_FILE = /^agent-([A-Za-z0-9-]+)\.jsonl$/;
 const TASK_FILE = /^\d+\.json$/;
+const WORKFLOW_DIR = /^wf_[A-Za-z0-9-]+$/;
 
 /** 会话 cwd → 宿主 tmp 目录名：**每个**非 `[A-Za-z0-9.-]` 字符各换一个 `-`
  *  （`D:\GitRepo\AIRepo\weave` → `D--GitRepo-AIRepo-weave`，盘符后是两个横线）。 */
@@ -64,7 +69,7 @@ function mtimeOf(path: string): string | null {
 }
 
 function tasksDirOf(sessionId: string): string | null {
-  const home = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
+  const home = homeDirOf();
   if (!home) return null;
   return join(home, '.claude', 'tasks', sessionId);
 }
@@ -98,8 +103,222 @@ function readTasks(tasksDir: string): ActivityTaskRow[] | null {
   return rows;
 }
 
+/** `~/.claude/jobs/<8hex>` 后台会话 state.json 的字段形状（未文档化内部格式，
+ *  只取用到的键、其余防御性忽略——宿主自己都在做严格校验，字段随版本演进）。 */
+interface JobState {
+  state?: unknown;
+  detail?: unknown;
+  tempo?: unknown;
+  inFlight?: { tasks?: unknown; queued?: unknown } | null;
+  name?: unknown;
+  sessionId?: unknown;
+  cwd?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+/** durable 定时任务条目（`.claude/scheduled_tasks.json` 的 tasks[]，实测键形）。 */
+interface DurableCron {
+  id?: unknown;
+  cron?: unknown;
+  prompt?: unknown;
+  recurring?: unknown;
+  createdBySessionId?: unknown;
+}
+
+const JOB_DIR = /^[0-9a-f]{8}$/;
+
+/** 主目录解析（tasks 目录与 jobs 目录共用；win32 = USERPROFILE）。 */
+function homeDirOf(): string | null {
+  return process.platform === 'win32' ? process.env.USERPROFILE ?? null : process.env.HOME ?? null;
+}
+
+/**
+ * 后台会话（`claude --bg`）状态面：扫 `~/.claude/jobs/`，按项目归属过滤。
+ * 归属键 = sessionId 精确匹配优先（state.json 带 claude 会话 UUID，与入参同源），
+ * 匹配不上按 cwd 前缀判项目（jobs 目录全局共享，无过滤会把别项目的 bg 会话
+ * 摆进本会话面板）。目录在但 state.json 缺 = 出生竞态，跳过。
+ */
+function readBackgroundSessions(projectPath: string, sessionId: string): ActivityBackgroundSessionRow[] {
+  const home = homeDirOf();
+  if (!home) return [];
+  let names: string[];
+  try {
+    names = readdirSync(join(home, '.claude', 'jobs'));
+  } catch {
+    return [];
+  }
+  const rows: ActivityBackgroundSessionRow[] = [];
+  for (const name of names) {
+    if (!JOB_DIR.test(name)) continue;
+    const dir = join(home, '.claude', 'jobs', name);
+    let stat: ReturnType<typeof statSync>;
+    try {
+      stat = statSync(join(dir, 'state.json'));
+    } catch {
+      continue; // state.json 缺 = 出生竞态或已清，不是空行也不是错误
+    }
+    let j: JobState;
+    try {
+      j = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as JobState;
+    } catch {
+      continue; // 半行/坏文件跳过
+    }
+    const cwd = str(j.cwd);
+    const jobSessionId = str(j.sessionId);
+    const inProject =
+      jobSessionId === sessionId ||
+      (cwd !== null && projectPath !== '' && (cwd === projectPath || cwd.startsWith(projectPath + sep)));
+    if (!inProject) continue;
+    const state = str(j.state);
+    if (!state) continue;
+    const inFlight = j.inFlight && typeof j.inFlight === 'object' ? j.inFlight : null;
+    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    rows.push({
+      jobId: name,
+      name: str(j.name),
+      state,
+      detail: str(j.detail),
+      tempo: str(j.tempo),
+      pending: { tasks: num(inFlight?.tasks), queued: num(inFlight?.queued) },
+      sessionId: jobSessionId,
+      cwd,
+      startedAt: typeof j.createdAt === 'number' ? new Date(j.createdAt).toISOString() : null,
+      updatedAt: typeof j.updatedAt === 'number' ? new Date(j.updatedAt).toISOString() : stat.mtime.toISOString(),
+    });
+  }
+  return rows;
+}
+
+/**
+ * durable 定时任务（项目 `.claude/scheduled_tasks.json`）：只认本会话创建的行
+ * （createdBySessionId 过滤——宿主自己都防「从别的 checkout 拷来的文件」串行）。
+ * 文件缺席/坏 JSON = 无 durable cron，静默回空。
+ */
+function readDurableCrons(projectPath: string, sessionId: string): ActivityCronRow[] {
+  if (!projectPath) return [];
+  let raw: string;
+  try {
+    raw = readFileSync(join(projectPath, '.claude', 'scheduled_tasks.json'), 'utf8');
+  } catch {
+    return [];
+  }
+  let parsed: { tasks?: unknown };
+  try {
+    parsed = JSON.parse(raw) as { tasks?: unknown };
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed.tasks)) return [];
+  const rows: ActivityCronRow[] = [];
+  for (const t of parsed.tasks) {
+    if (!t || typeof t !== 'object') continue;
+    const j = t as DurableCron;
+    if (j.createdBySessionId !== sessionId) continue;
+    const id = str(j.id);
+    const cron = str(j.cron);
+    const prompt = str(j.prompt);
+    if (!id || !cron || !prompt) continue;
+    rows.push({
+      id,
+      schedule: cron,
+      recurring: j.recurring === true,
+      prompt,
+      source: 'durable',
+    });
+  }
+  return rows;
+}
+
+/**
+ * Workflow 工具编排运行的阶段结构：journal.jsonl 事件流（launched / started
+ * {key, agentId, label, phase} / result {key, agentId}）——phase 宿主权威。
+ * started 建 agent 行（status running），result 按 key 配对翻 completed；
+ * 阶段按 journal 首现排序。journal 坏行跳过不断账。
+ */
+function readWorkflowPhases(subagentsDir: string): ActivityWorkflowRow[] {
+  let wfNames: string[];
+  try {
+    wfNames = readdirSync(join(subagentsDir, 'workflows'));
+  } catch {
+    return [];
+  }
+  const rows: ActivityWorkflowRow[] = [];
+  for (const runId of wfNames) {
+    if (!WORKFLOW_DIR.test(runId)) continue;
+    const dir = join(subagentsDir, 'workflows', runId);
+    let raw: string;
+    try {
+      raw = readFileSync(join(dir, 'journal.jsonl'), 'utf8');
+    } catch {
+      continue; // journal 缺 = 只有目录壳，不出行
+    }
+    // 起止时刻：目录内文件 mtime 的最早/最晚（journal 事件无时间戳；mtime 秒级
+    // 精度够 elapsed 展示）。
+    let startedAt: string | undefined;
+    let updatedAt: string | undefined;
+    try {
+      let min = Number.POSITIVE_INFINITY;
+      let max = 0;
+      for (const f of readdirSync(dir)) {
+        const st = statSync(join(dir, f));
+        min = Math.min(min, st.mtimeMs);
+        max = Math.max(max, st.mtimeMs);
+      }
+      if (Number.isFinite(min)) {
+        startedAt = new Date(min).toISOString();
+        updatedAt = new Date(max).toISOString();
+      }
+    } catch {
+      // 目录读不到就不带时刻
+    }
+    const byKey = new Map<
+      string,
+      { agentId: string; label: string; status: 'running' | 'completed'; phaseIndex: number }
+    >();
+    const phaseNames: string[] = [];
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      let e: Record<string, unknown>;
+      try {
+        e = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue; // 半行/坏行跳过
+      }
+      const type = str(e.type);
+      const key = str(e.key);
+      if (!key) continue;
+      if (type === 'started') {
+        const agentId = str(e.agentId);
+        if (!agentId) continue;
+        const phase = str(e.phase) ?? '';
+        let phaseIndex = phaseNames.indexOf(phase);
+        if (phaseIndex < 0) {
+          phaseNames.push(phase);
+          phaseIndex = phaseNames.length - 1;
+        }
+        byKey.set(key, { agentId, label: str(e.label) ?? agentId, status: 'running', phaseIndex });
+      } else if (type === 'result') {
+        const row = byKey.get(key);
+        if (row) row.status = 'completed';
+      }
+    }
+    if (byKey.size === 0) continue;
+    const phases: ActivityWorkflowPhase[] = phaseNames.map((name) => ({ name, agents: [] }));
+    let completed = 0;
+    for (const row of byKey.values()) {
+      const { phaseIndex, ...agent } = row;
+      phases[phaseIndex]?.agents.push(agent);
+      if (row.status === 'completed') completed++;
+    }
+    const status = completed === byKey.size ? 'completed' : 'running';
+    rows.push({ runId, status, phases, ...(startedAt ? { startedAt, updatedAt } : {}) });
+  }
+  return rows;
+}
+
 export const CLAUDE_ACTIVITY: ActivitySurface = {
-  async sessionActivity({ sessionId, transcriptPath }) {
+  async sessionActivity({ sessionId, transcriptPath, projectPath }) {
     const agents: ActivityAgentRow[] = [];
     const dir = this.subagentsDirOf(transcriptPath);
     if (dir) {
@@ -138,7 +357,13 @@ export const CLAUDE_ACTIVITY: ActivitySurface = {
     }
     const tasksDir = tasksDirOf(sessionId);
     const rows = tasksDir ? readTasks(tasksDir) : null;
-    return { agents, tasks: rows && rows.length > 0 ? rows : null };
+    return {
+      agents,
+      tasks: rows && rows.length > 0 ? rows : null,
+      crons: readDurableCrons(projectPath ?? '', sessionId),
+      backgroundSessions: readBackgroundSessions(projectPath ?? '', sessionId),
+      workflows: dir ? readWorkflowPhases(dir) : [],
+    };
   },
 
   async agentTranscript({ transcriptPath, offset }) {

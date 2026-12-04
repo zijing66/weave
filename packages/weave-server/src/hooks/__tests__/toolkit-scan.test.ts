@@ -219,7 +219,7 @@ describe('toolkit-scan 识别与发现', () => {
     }
   });
 
-  it('内置真实树冒烟：15 个包、scope/类型齐全、md-lint 命中 weave 成分', async () => {
+  it('内置真实树冒烟：16 个包、scope/类型齐全、md-lint 命中 weave 成分', async () => {
     const packs = await discoverToolkitPacks({ root: BUILTIN_ROOT, provenance: 'builtin' });
     const ids = packs.map((p) => p.id).sort();
     expect(ids).toEqual([
@@ -228,6 +228,7 @@ describe('toolkit-scan 识别与发现', () => {
       'escalate-on-ambiguity',
       'extract-commonality',
       'file-guard',
+      'horizon-bridge',
       'md-lint',
       'mission-control',
       'plan-then-execute',

@@ -20,17 +20,23 @@ export const COLS_LEFT_MIN = 0.06;
 export const COLS_LEFT_MAX = 0.3;
 export const COLS_PREVIEW_MIN = 0.12;
 export const COLS_PREVIEW_MAX = 0.55;
+/** 中栏最小宽（px）：左右两栏拖到上限时中栏也不可压没（选中/双击主操作区）。 */
+export const COLS_MIDDLE_MIN_PX = 260;
 
-/** 比例 → px（下限保底：极窄窗口下比例算出的像素太小就回到可读宽度）。 */
-const ratioToPx = (r: number, minPx: number): number => Math.max(minPx, r * window.innerWidth);
+/** 比例 → px（按容器宽算；下限保底：极窄容器下比例算出的像素太小就回到可读宽度）。 */
+const ratioToPx = (r: number, minPx: number, base: number): number =>
+  Math.max(minPx, Math.round(r * base));
 
-/** 两条分栏宽度的持久记忆（比例形态）：键前缀各页面自取（同页共享、跨页隔离）。 */
-export function useColumnWidths(key: string): {
+/** 两条分栏宽度的持久记忆（比例形态）：键前缀各页面自取（同页共享、跨页隔离）。
+ *  `baseW` = 比例基准（调用方容器的实宽 px，缺省视口宽）——弹窗类容器的分栏
+ *  比例须相对弹窗算，相对视口会在「弹窗宽 ≠ 视口宽」时整体错位。 */
+export function useColumnWidths(key: string, baseW?: number): {
   leftW: number;
   setLeftW: (w: number) => void;
   previewW: number;
   setPreviewW: (w: number) => void;
 } {
+  const base = baseW ?? (typeof window === 'undefined' ? 1280 : window.innerWidth);
   const [leftR, setLeftRState] = useState<number>(() => {
     const v = Number(localStorage.getItem(`${key}:left`));
     return Number.isFinite(v) && v > 0 ? Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, v)) : 0.14;
@@ -44,11 +50,10 @@ export function useColumnWidths(key: string): {
     localStorage.setItem(`${key}:preview`, String(previewR));
   }, [key, leftR, previewR]);
   return {
-    leftW: ratioToPx(leftR, 120),
-    setLeftW: (px) => setLeftRState(Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, px / window.innerWidth))),
-    previewW: ratioToPx(previewR, 200),
-    setPreviewW: (px) =>
-      setPreviewRState(Math.min(COLS_PREVIEW_MAX, Math.max(COLS_PREVIEW_MIN, px / window.innerWidth))),
+    leftW: ratioToPx(leftR, 120, base),
+    setLeftW: (px) => setLeftRState(Math.min(COLS_LEFT_MAX, Math.max(COLS_LEFT_MIN, px / base))),
+    previewW: ratioToPx(previewR, 200, base),
+    setPreviewW: (px) => setPreviewRState(Math.min(COLS_PREVIEW_MAX, Math.max(COLS_PREVIEW_MIN, px / base))),
   };
 }
 
@@ -171,7 +176,8 @@ export function FileColumnsBrowser({
         {parentCol ?? <RootPlaceholderCol label={parentRootLabel} />}
       </div>
       <Resizer onResize={onLeftResize} title={t('app.resizeLeft')} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{middleCol}</div>
+      {/* min-w 保底：左右栏比例拖满/窗口收窄时中栏不可压没（主操作区）。 */}
+      <div className="flex min-h-0 flex-1 flex-col" style={{ minWidth: COLS_MIDDLE_MIN_PX }}>{middleCol}</div>
       {previewW === undefined ? (
         <div
           className={cn(

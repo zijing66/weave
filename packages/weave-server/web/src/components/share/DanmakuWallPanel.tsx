@@ -67,9 +67,11 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
           {rows.map((d) => (
             <p key={d.seq} className="flex min-w-0 items-baseline gap-1.5 text-xs">
               <span className="shrink-0 text-10 text-neutral-600">{d.at.slice(11, 16)}</span>
+              {d.sessionTitle && (
+                <span className="shrink-0 rounded bg-indigo-500/15 px-1 py-px text-10 font-medium text-indigo-300">{d.sessionTitle}</span>
+              )}
               <span className="shrink-0 rounded bg-sky-500/15 px-1 py-px text-10 font-medium text-sky-300">{d.sender}</span>
               <span className="min-w-0 break-words text-neutral-200">{d.text}</span>
-              <span className="ml-auto shrink-0 text-10 text-neutral-600">{d.sessionTitle}</span>
             </p>
           ))}
         </div>

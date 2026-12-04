@@ -146,6 +146,7 @@ export function NarrationStack({
   onToggleSeg,
   onToggleGroup,
   bubbleGestures,
+  previewable = true,
 }: {
   group: NarrationGroup;
   /** 会话 id（富预览字节面 `/sessions/:id/file` 的定基与证据闸按它走）。 */
@@ -169,6 +170,9 @@ export function NarrationStack({
   /** 普通气泡同款手势面（桌面右键 / 触屏双击开菜单，菜单里进多选并勾上顶卡）。
    *  顶卡翻页换段，手势跟着顶卡 key 走。 */
   bubbleGestures?: React.HTMLAttributes<HTMLDivElement>;
+  /** 路径识别与富预览（`/sessions/:id/file` 通道）开不开：只读分享页没有该
+   *  认证通道，传 false——不出富预览按钮、路径按纯文本渲染（2026-12-04）。 */
+  previewable?: boolean;
 }) {
   const t = useT();
   /** 只读面（ShareView）不传勾选面 props——勾选 UI 只在多选态出现。 */
@@ -243,7 +247,7 @@ export function NarrationStack({
   // 正文形态只管**当前顶卡**这一段（翻页换段即回落 md；不全局切整叠）。
   // 三态互斥与普通气泡同口径：md（markdown，缺省）/ raw（原样文本）/ rich（chip）。
   const [segMode, setSegMode] = useState<'md' | 'raw' | 'rich'>('md');
-  const segRichable = active && hasPathLike(seg.text);
+  const segRichable = active && previewable && hasPathLike(seg.text);
   const segModeOf = segMode === 'rich' && !segRichable ? 'md' : segMode;
   /** 顶卡（当前看到这段）的勾选态：翻到哪张框跟到哪张。 */
   const segOn = segPickedKeys?.has(seg.key) ?? false;
@@ -447,11 +451,13 @@ export function NarrationStack({
               ) : vizSegs ? (
                 <VizSegments
                   segments={vizSegs}
-                  markdown={(text) => <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={segModeOf === 'rich'} />}
+                  markdown={(text) => (
+                    <AssistantMarkdown text={text} pathSessionId={previewable ? sessionId : undefined} richPaths={segModeOf === 'rich'} />
+                  )}
                 />
               ) : (
                 <div className="[&_p]:whitespace-pre-wrap">
-                  <AssistantMarkdown text={seg.text} pathSessionId={sessionId} richPaths={segModeOf === 'rich'} />
+                  <AssistantMarkdown text={seg.text} pathSessionId={previewable ? sessionId : undefined} richPaths={segModeOf === 'rich'} />
                 </div>
               )}
             </Collapsible>

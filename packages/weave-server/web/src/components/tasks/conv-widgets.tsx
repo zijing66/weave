@@ -247,7 +247,10 @@ export function Collapsible({
     const el = ref.current;
     if (!el) return;
     const check = (): void => {
-      if (el.scrollHeight > CLAMP_MIN_PX) setTall(true);
+      // 双向跟真：scrollHeight 在收起态（maxHeight 裁剪）下照报整段高度，
+      // 所以量小了就摘箭头是安全的。旧版只涨不落——首帧/流式中途/宽度变化
+      // 的任何一拍瞬时超高，都把短气泡的箭头永久锁死（2026-12-04 用户实测）。
+      setTall(el.scrollHeight > CLAMP_MIN_PX);
     };
     check();
     const ro = new ResizeObserver(check);
@@ -438,7 +441,9 @@ export function ImageLightbox({
       onClick={onClose}
       onWheel={onWheel}
     >
-      <div className="absolute right-4 top-4 flex items-center gap-1.5">
+      {/* 按钮行/倍率读数必须压在图上方：img 在 DOM 序后到，放大（transform 合成
+          层）后会把不带 z-index 的先到兄弟盖住。 */}
+      <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5">
         {zoom > 1.001 && (
           <Tooltip label={t('tasks.msgImageReset')}>
             <button
@@ -466,7 +471,7 @@ export function ImageLightbox({
           </button>
         </Tooltip>
       </div>
-      <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-neutral-900/80 px-2 py-0.5 text-10 tabular-nums text-neutral-400">
+      <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-neutral-900/80 px-2 py-0.5 text-10 tabular-nums text-neutral-400">
         {Math.round(zoom * 100)}%
       </div>
       <img

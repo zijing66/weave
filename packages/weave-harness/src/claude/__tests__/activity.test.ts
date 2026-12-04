@@ -6,12 +6,21 @@ import { CLAUDE_ACTIVITY } from '../activity.js';
 import { frameFacts } from '../event-source.js';
 
 let dir: string;
+let savedHome: { HOME?: string; USERPROFILE?: string };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'weave-activity-'));
+  // jobs/scheduled_tasks 的真落点在 home / 项目档下：home 指临时目录（绝不读本机真 ~/.claude）。
+  savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = dir;
+  process.env.USERPROFILE = dir;
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
+  if (savedHome.HOME === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome.HOME;
+  if (savedHome.USERPROFILE === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = savedHome.USERPROFILE;
 });
 
 const assistantEntry = (text: string, ts: string) => ({
@@ -136,5 +145,147 @@ describe('frameFacts：backgroundTasks 元数据与 bgShell', () => {
       raw: null,
     });
     expect(facts.bgShell).toEqual({ taskId: 'sh9' });
+  });
+
+  it('Stop 的 session_crons 快照（坏条目滤除；非数组不入）与 SendMessage 出生标记', () => {
+    const facts = frameFacts({
+      eventType: 'Stop',
+      toolName: null,
+      toolResponse: null,
+      raw: {
+        session_crons: [
+          { id: 'c1', schedule: '6 10 * * *', recurring: false, prompt: 'check' },
+          { id: 'bad' },
+        ],
+      },
+    });
+    expect(facts.sessionCrons).toEqual([{ id: 'c1', schedule: '6 10 * * *', recurring: false, prompt: 'check' }]);
+    expect(
+      frameFacts({ eventType: 'Stop', toolName: null, toolResponse: null, raw: { session_crons: 'nope' } })
+        .sessionCrons,
+    ).toBeUndefined();
+    expect(
+      frameFacts({ eventType: 'PostToolUse', toolName: 'SendMessage', toolResponse: null, raw: null }).sentMessage,
+    ).toBe(true);
+    expect(frameFacts({ eventType: 'PostToolUse', toolName: 'Bash', toolResponse: null, raw: null }).sentMessage).toBeUndefined();
+  });
+});
+
+describe('CLAUDE_ACTIVITY：jobs 后台会话与 durable crons', () => {
+  const PROJ = () => join(dir, 'proj');
+  const SESS = 'sess-jobs';
+
+  it('jobs 扫描：sessionId 精确匹配优先、cwd 前缀归属、8hex 白名单、state.json 缺失跳过', async () => {
+    const jobs = join(dir, '.claude', 'jobs');
+    const mk = (id: string, state: Record<string, unknown>): void => {
+      mkdirSync(join(jobs, id), { recursive: true });
+      writeFileSync(join(jobs, id, 'state.json'), JSON.stringify(state));
+    };
+    mk('aaaaaaaa', { state: 'working', name: '本会话的', sessionId: SESS, cwd: 'D:\\elsewhere', inFlight: { tasks: 2, queued: 1 } });
+    mk('bbbbbbbb', { state: 'idle', cwd: `${PROJ()}\\sub`, tempo: 'active' });
+    mk('cccccccc', { state: 'done', cwd: 'D:\\other-proj' });
+    mk('nothex!!', { state: 'working', sessionId: SESS });
+    mkdirSync(join(jobs, 'dddddddd'), { recursive: true }); // 目录在、state.json 缺 = 出生竞态
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: SESS,
+      transcriptPath: null,
+      projectPath: PROJ(),
+    });
+    const rows = snap?.backgroundSessions ?? [];
+    expect(rows.map((r) => r.jobId).sort()).toEqual(['aaaaaaaa', 'bbbbbbbb']);
+    expect(rows.find((r) => r.jobId === 'aaaaaaaa')).toMatchObject({
+      state: 'working',
+      name: '本会话的',
+      pending: { tasks: 2, queued: 1 },
+    });
+    expect(rows.find((r) => r.jobId === 'bbbbbbbb')!.sessionId).toBeNull();
+  });
+
+  it('durable crons：createdBySessionId 过滤（别的会话创建的行不认）', async () => {
+    const proj = PROJ();
+    mkdirSync(join(proj, '.claude'), { recursive: true });
+    writeFileSync(
+      join(proj, '.claude', 'scheduled_tasks.json'),
+      JSON.stringify({
+        tasks: [
+          { id: 'mine', cron: '37 9 30 11 *', prompt: 'my job', recurring: false, createdBySessionId: SESS },
+          { id: 'theirs', cron: '0 9 * * *', prompt: 'other job', recurring: true, createdBySessionId: 'another' },
+        ],
+      }),
+    );
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: SESS,
+      transcriptPath: null,
+      projectPath: proj,
+    });
+    expect(snap?.crons).toEqual([
+      { id: 'mine', schedule: '37 9 30 11 *', prompt: 'my job', recurring: false, source: 'durable' },
+    ]);
+  });
+
+  it('文件缺席/无 projectPath → crons 空数组、backgroundSessions 空数组（静默回空）', async () => {
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: SESS,
+      transcriptPath: null,
+      projectPath: PROJ(),
+    });
+    expect(snap?.crons).toEqual([]);
+    expect(snap?.backgroundSessions).toEqual([]);
+  });
+});
+
+describe('CLAUDE_ACTIVITY：workflow journal 阶段解析', () => {
+  it('journal started/result 按 key 配对：phase 首现排序、result 翻 completed、全配对即 completed', async () => {
+    const subagents = join(dir, 'sess', 'subagents');
+    const wfDir = join(subagents, 'workflows', 'wf_abc123-x');
+    mkdirSync(wfDir, { recursive: true });
+    const journal = [
+      JSON.stringify({ type: 'launched' }),
+      JSON.stringify({ type: 'started', key: 'k1', agentId: 'a1', label: 'scope', phase: 'Scope' }),
+      JSON.stringify({ type: 'started', key: 'k2', agentId: 'a2', label: 'search:a', phase: 'Search' }),
+      JSON.stringify({ type: 'started', key: 'k3', agentId: 'a3', label: 'search:b', phase: 'Search' }),
+      JSON.stringify({ type: 'result', key: 'k2', agentId: 'a2' }),
+      'not-json', // 坏行跳过
+      '',
+    ].join('\n');
+    writeFileSync(join(wfDir, 'journal.jsonl'), journal);
+
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: 'x',
+      transcriptPath: join(dir, 'sess.jsonl'),
+    });
+    const rows = snap?.workflows ?? [];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ runId: 'wf_abc123-x', status: 'running' });
+    expect(rows[0]?.phases?.map((p) => p.name)).toEqual(['Scope', 'Search']);
+    expect(rows[0]?.phases?.[0]?.agents).toEqual([
+      { agentId: 'a1', label: 'scope', status: 'running' },
+    ]);
+    expect(rows[0]?.phases?.[1]?.agents).toEqual([
+      { agentId: 'a2', label: 'search:a', status: 'completed' },
+      { agentId: 'a3', label: 'search:b', status: 'running' },
+    ]);
+  });
+
+  it('journal 缺失/无 started 行不出行；result 全配对 → status completed', async () => {
+    const subagents = join(dir, 'sess', 'subagents');
+    mkdirSync(join(subagents, 'workflows', 'wf_empty-1'), { recursive: true }); // 无 journal
+    const wfDir = join(subagents, 'workflows', 'wf_done-2');
+    mkdirSync(wfDir, { recursive: true });
+    writeFileSync(
+      join(wfDir, 'journal.jsonl'),
+      [
+        JSON.stringify({ type: 'started', key: 'k1', agentId: 'a1', label: 'x', phase: 'P1' }),
+        JSON.stringify({ type: 'result', key: 'k1', agentId: 'a1' }),
+      ].join('\n'),
+    );
+
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: 'x',
+      transcriptPath: join(dir, 'sess.jsonl'),
+    });
+    const rows = snap?.workflows ?? [];
+    expect(rows).toHaveLength(1); // wf_empty-1 无 journal 不出行
+    expect(rows[0]).toMatchObject({ runId: 'wf_done-2', status: 'completed' });
   });
 });

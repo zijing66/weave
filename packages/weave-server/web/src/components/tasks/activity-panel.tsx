@@ -1,0 +1,898 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import {
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FolderGit2,
+  ListChecks,
+  Mail,
+  RefreshCw,
+  Terminal,
+  Workflow,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  api,
+  type ActivityAgentRow,
+  type ActivityBackgroundSessionRow,
+  type ActivityCronRow,
+  type ActivityMessageRow,
+  type ActivityShellRow,
+  type ActivityTaskRow,
+  type ActivityTranscriptSeg,
+  type ActivityWorkflowPhase,
+  type ActivityWorkflowRow,
+  type SessionActivity,
+} from '@/lib/api';
+import { useT } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
+import { formatStamp } from '@/lib/hook-payload';
+import { Tooltip } from '@/components/ui/tooltip';
+import { copyText } from '@/lib/clipboard';
+import { Check, Copy } from 'lucide-react';
+import { MarqueeText } from './conv-widgets';
+import {
+  groupMessageThreads,
+  recentFirst,
+  THREAD_AWAIT_MS,
+  timeOf,
+  type MessageThread,
+} from './activity-strip';
+import type { ActivityPhase } from './use-session-activity';
+
+/**
+ * 活动面板（Agent Activity Inspector）：七组 collapse 分组侧栏——子 agent / 任务 /
+ * Shell / 定时任务 / 后台会话 / Workflow / 跨会话消息。桌面 = 对话区右侧同屏 flex 列，
+ * 移动 = 近全屏 modal（两种宿主共用同一份 JSX，`variant` 分流）。
+ * 状态语义（spec §5）：活动实体蓝脉动（running）/灰（finished/stopped）/琥珀（waiting）/
+ * 红（failed）；任务独立三态（完成绿/进行中蓝/待办灰）——不要混用。
+ */
+
+type Detail =
+  | { kind: 'agent'; agent: ActivityAgentRow }
+  | { kind: 'shell'; shell: ActivityShellRow }
+  | { kind: 'workflow'; workflow: ActivityWorkflowRow };
+
+/** 组 key（固定顺序见 spec §3.2；messages 排最后——流水类）。 */
+type GroupKey = 'agents' | 'tasks' | 'shells' | 'crons' | 'backgroundSessions' | 'workflows' | 'messages';
+
+/**
+ * 活动实体的统一五态（spec §5.1；由各类行数据映射）：
+ * running 蓝（脉动）/ finished·stopped 灰 / waiting 琥珀 / failed 红。
+ */
+type ActivityDot = 'running' | 'done' | 'failed' | 'waiting';
+
+const DOT_CLASS: Record<ActivityDot, string> = {
+  running: 'bg-blue-400 activity-dot-run',
+  done: 'bg-neutral-600',
+  failed: 'bg-red-400',
+  waiting: 'bg-amber-400',
+};
+
+/** 活动状态点（脉动光环在 index.css：低频 1.8s 一轮；状态转灰走 transition）。 */
+function ActivityDotView({ state }: { state: ActivityDot }) {
+  return (
+    <span
+      className={cn(
+        'h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-500',
+        DOT_CLASS[state],
+      )}
+    />
+  );
+}
+
+/** 任务行三态点（独立语义：完成绿/进行中蓝/待办灰——完成≠活动结束，spec §5.2）。 */
+function TaskDotView({ status }: { status: string }) {
+  return (
+    <span
+      className={cn(
+        'h-1.5 w-1.5 shrink-0 rounded-full',
+        status === 'completed' ? 'bg-green-500' : status === 'in_progress' ? 'bg-blue-400 activity-dot-run' : 'bg-neutral-600',
+      )}
+    />
+  );
+}
+
+/** 组头右侧徽标：运行中>0 时「运行 n / 总 m」（运行数蓝），否则灰「总 m」；0 不隐藏。 */
+function CountBadge({ running, total }: { running: number; total: number }) {
+  return (
+    <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">
+      {running > 0 ? (
+        <>
+          <span className="text-blue-400">{running}</span>/{total}
+        </>
+      ) : (
+        total
+      )}
+    </span>
+  );
+}
+
+/** 轻量状态标签（bg 会话五态文字 / workflow 进度 / durable 标记共用）。 */
+function StateTag({ text, tone = 'default' }: { text: string; tone?: 'default' | 'amber' | 'red' | 'purple' }) {
+  return (
+    <span
+      className={cn(
+        'shrink-0 rounded border px-1 py-px text-9 leading-tight',
+        tone === 'default' && 'border-blue-500/30 text-blue-300',
+        tone === 'amber' && 'border-amber-500/30 text-amber-300',
+        tone === 'red' && 'border-red-500/30 text-red-300',
+        tone === 'purple' && 'border-purple-500/30 text-purple-300',
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
+/** 入场动画的已见行 id 集（首拍灌满不播；已见集只增不减防 SSE 全量替换重播）。 */
+function useArrivalTracker(rows: string[], enabled: boolean): Set<string> {
+  const seenRef = useRef<Set<string> | null>(null);
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!enabled) return;
+    const seen = seenRef.current;
+    if (!seen) {
+      seenRef.current = new Set(rows);
+      setFresh(new Set());
+      return;
+    }
+    const added = rows.filter((k) => !seen.has(k));
+    if (added.length === 0) return;
+    for (const k of added) seen.add(k);
+    setFresh(new Set(added));
+  }, [rows, enabled]);
+  return fresh;
+}
+
+export interface ActivityPanelProps {
+  sessionId: string;
+  activity: SessionActivity | null;
+  phase: ActivityPhase;
+  /** 桌面同屏列 / 移动近全屏 modal（互斥渲染，JSX 共用）。 */
+  variant: 'desktop' | 'mobile';
+  onClose: () => void;
+  /**
+   * 移动端返回层级登记（spec §2.3）：详情态面板把「退回列表」函数填进 ref（返回 true =
+   * 本层消费了返回）；列表态清空 ref → 宿主返回键走关面板。
+   */
+  mobileBackRef?: MutableRefObject<(() => boolean) | null>;
+}
+
+export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackRef }: ActivityPanelProps) {
+  const t = useT();
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({
+    agents: true,
+    tasks: true,
+    shells: true,
+    crons: true,
+    backgroundSessions: true,
+    workflows: true,
+    messages: true,
+  });
+  /** 列表滚动位置（下钻返回保留——spec §7.1）。 */
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  /** 「已停止」组内收纳（默认折叠）。 */
+  const [showStopped, setShowStopped] = useState({ agents: false, shells: false, backgroundSessions: false });
+  const offsetRef = useRef<number | undefined>(undefined);
+  const [agentSegs, setAgentSegs] = useState<ActivityTranscriptSeg[]>([]);
+  const [agentLoading, setAgentLoading] = useState(false);
+  const [agentDone, setAgentDone] = useState(false);
+  const [shellText, setShellText] = useState<{ text: string; truncated: boolean } | null>(null);
+  /** 复制成功的一闪（✓ 驻留 1.2s）：shell 命令与 agent 正文两个详情共用。 */
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+  const copyDetail = (text: string): void => {
+    void copyText(text).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (copyTimer.current) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1200);
+    });
+  };
+  useEffect(
+    () => () => {
+      if (copyTimer.current) window.clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+  /** workflow 下钻的选中阶段（左栏 tab；切 workflow 行时回 0）。 */
+  const [wfPhase, setWfPhase] = useState(0);
+  /** 首次渲染非详情列表前记住滚动高度（unmount 不丢——ref 存值）。 */
+  const savedListScroll = useRef(0);
+
+  const agents = activity?.agents ?? [];
+  const shells = activity?.shells ?? [];
+  const taskRows = activity?.tasks ?? [];
+  const crons = activity?.crons ?? [];
+  const bgSessions = activity?.backgroundSessions ?? [];
+  const workflows = activity?.workflows ?? [];
+  const messages = activity?.messages ?? [];
+
+  const running = {
+    agents: agents.filter((a) => a.status === 'running').length,
+    tasks: taskRows.filter((r) => r.status === 'in_progress').length,
+    shells: shells.filter((s) => s.status === 'running').length,
+    bgs: bgSessions.filter((s) => s.state === 'working' || s.state === 'idle').length,
+    workflows: workflows.filter((w) => w.status === 'running').length,
+  };
+
+  // 消息新行 diff（发出/收到方向动画）。
+  const freshMessages = useArrivalTracker(
+    messages.map((m, i) => `${m.at}:${m.direction}:${m.peer}:${i}`),
+    messages.length > 0,
+  );
+  /** 轮次驻留/待回应的时钟（30s 一拍——到期判定不需要秒级）。 */
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (messages.length === 0) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [messages.length]);
+
+  const openAgent = (agent: ActivityAgentRow): void => {
+    offsetRef.current = undefined;
+    setAgentSegs([]);
+    setAgentDone(false);
+    setDetail({ kind: 'agent', agent });
+    setAgentLoading(true);
+    api
+      .agentTranscript(sessionId, agent.agentId)
+      .then((r) => {
+        setAgentSegs(r.segs);
+        offsetRef.current = r.nextOffset ?? undefined;
+        setAgentDone(r.nextOffset === null);
+      })
+      .catch(() => setAgentDone(true))
+      .finally(() => setAgentLoading(false));
+  };
+
+  const moreAgent = (): void => {
+    if (detail?.kind !== 'agent' || offsetRef.current === undefined) return;
+    setAgentLoading(true);
+    api
+      .agentTranscript(sessionId, detail.agent.agentId, offsetRef.current)
+      .then((r) => {
+        setAgentSegs((prev) => [...prev, ...r.segs]);
+        offsetRef.current = r.nextOffset ?? undefined;
+        setAgentDone(r.nextOffset === null);
+      })
+      .catch(() => setAgentDone(true))
+      .finally(() => setAgentLoading(false));
+  };
+
+  const openShell = (shell: ActivityShellRow): void => {
+    setDetail({ kind: 'shell', shell });
+    setShellText(null);
+    api.shellOutput(sessionId, shell.taskId).then(setShellText).catch(() => setShellText(null));
+  };
+
+  const refreshShell = (): void => {
+    if (detail?.kind !== 'shell') return;
+    api.shellOutput(sessionId, detail.shell.taskId).then(setShellText).catch(() => setShellText(null));
+  };
+
+  // 下钻时记列表滚动、返回时还原（spec §7.1「返回列表后保留折叠状态与滚动位置」）。
+  const enterDetail = (): void => {
+    savedListScroll.current = listScrollRef.current?.scrollTop ?? 0;
+  };
+  const backToList = useCallback(() => {
+    setDetail(null);
+  }, []);
+  // 移动端返回层级登记：详情态 = 返回回列表；列表态 = ref 置空（宿主关面板）。
+  useEffect(() => {
+    if (!mobileBackRef) return;
+    mobileBackRef.current = detail ? () => (setDetail(null), true) : null;
+    return () => {
+      if (mobileBackRef.current) mobileBackRef.current = null;
+    };
+  }, [detail, mobileBackRef]);
+  useEffect(() => {
+    if (!detail && listScrollRef.current && savedListScroll.current > 0) {
+      listScrollRef.current.scrollTop = savedListScroll.current;
+      savedListScroll.current = 0;
+    }
+  }, [detail]);
+
+  const agentRow = (a: ActivityAgentRow) => (
+    <button
+      key={a.agentId}
+      type="button"
+      onClick={() => {
+        enterDetail();
+        openAgent(a);
+      }}
+      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11 hover:bg-edge/[0.06]"
+    >
+      <ActivityDotView state={a.status === 'running' ? 'running' : 'done'} />
+      <span className="shrink-0 text-neutral-500">{a.agentType ?? 'agent'}</span>
+      <MarqueeText text={a.description ?? a.agentId} className="min-w-0 flex-1 text-neutral-300" />
+      {stampOf(a) && <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{stampOf(a)}</span>}
+    </button>
+  );
+
+  const shellRow = (s: ActivityShellRow) => (
+    <button
+      key={s.taskId}
+      type="button"
+      onClick={() => {
+        enterDetail();
+        openShell(s);
+      }}
+      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11 hover:bg-edge/[0.06]"
+    >
+      <ActivityDotView state={s.status === 'running' ? 'running' : 'done'} />
+      <Terminal className="h-3 w-3 shrink-0 text-purple-400/80" />
+      <MarqueeText text={s.command ?? s.description ?? s.taskId} className="min-w-0 flex-1 font-mono text-neutral-300" />
+      {stampOf(s) && <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{stampOf(s)}</span>}
+    </button>
+  );
+
+  /** bg 会话五态 → 统一状态点（failed 红 / working·idle 算活跃 / 其余灰）。 */
+  const bgDot = (s: ActivityBackgroundSessionRow): ActivityDot =>
+    s.state === 'failed' ? 'failed' : s.state === 'working' ? 'running' : s.state === 'idle' ? 'waiting' : 'done';
+
+  const bgSessionRow = (s: ActivityBackgroundSessionRow) => (
+    <div key={s.jobId} className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11">
+      <ActivityDotView state={bgDot(s)} />
+      <FolderGit2 className="h-3 w-3 shrink-0 text-neutral-500" />
+      <MarqueeText text={s.name ?? s.detail ?? s.jobId} className="min-w-0 flex-1 text-neutral-300" />
+      <StateTag
+        text={s.state}
+        tone={s.state === 'failed' ? 'red' : s.state === 'working' ? 'default' : 'default'}
+      />
+    </div>
+  );
+
+  const workflowRow = (w: ActivityWorkflowRow) => {
+    const clickable = (w.phases?.length ?? 0) > 0;
+    return (
+      <button
+        key={w.runId}
+        type="button"
+        onClick={
+          clickable
+            ? () => {
+                enterDetail();
+                setWfPhase(0);
+                setDetail({ kind: 'workflow', workflow: w });
+              }
+            : undefined
+        }
+        className={cn('flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11', clickable && 'hover:bg-edge/[0.06]')}
+      >
+        <ActivityDotView state={w.status === 'running' ? 'running' : w.status === 'failed' ? 'failed' : 'done'} />
+        <Workflow className="h-3 w-3 shrink-0 text-neutral-500" />
+        <MarqueeText text={w.name ?? w.description ?? w.runId} className="min-w-0 flex-1 text-neutral-300" />
+        <span className="shrink-0 text-10 text-neutral-500">{w.status}</span>
+      </button>
+    );
+  };
+
+  const cronRow = (c: ActivityCronRow) => (
+    <Tooltip key={`${c.source}:${c.id}`} label={c.prompt} className="block px-1.5 py-1">
+      <div className="flex w-full items-center gap-2 text-11">
+        <ActivityDotView state="waiting" />
+        <span className="shrink-0 font-mono text-neutral-400">{c.schedule}</span>
+        <MarqueeText text={c.prompt} className="min-w-0 flex-1 text-neutral-300" />
+        {c.source === 'durable' && <StateTag text="durable" tone="purple" />}
+      </div>
+    </Tooltip>
+  );
+
+  /** 消息行（用户裁决简化：不摆内容——正文气泡里已有；只留方向 + 对端 + 时刻）。
+   *  方向 = Mail 信封 + 出/入小箭头（发出的向右上、收到的向左下），新行播一次
+   *  方向滑入（index.css activity-msg-out/in）。 */
+  const messageRow = (m: ActivityMessageRow, i: number) => {
+    const key = `${m.at}:${m.direction}:${m.peer}:${i}`;
+    const fresh = freshMessages.has(key);
+    return (
+      <div
+        key={key}
+        data-arrive={fresh ? (m.direction === 'out' ? 'out' : 'in') : undefined}
+        className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-11"
+      >
+        <span className="relative grid h-3 w-3 shrink-0 place-items-center">
+          <Mail
+            className={cn(
+              'h-3 w-3',
+              m.direction === 'out' ? 'text-blue-400' : 'text-emerald-400',
+            )}
+          />
+          <span
+            aria-hidden
+            className={cn(
+              'absolute -bottom-0.5 -right-0.5 font-mono text-[8px] leading-none',
+              m.direction === 'out' ? 'text-blue-400' : 'text-emerald-400',
+            )}
+          >
+            {m.direction === 'out' ? '↗' : '↙'}
+          </span>
+        </span>
+        <MarqueeText text={m.peer} className="min-w-0 flex-1 text-neutral-300" />
+        {m.ok === false && <StateTag text="✕" tone="red" />}
+        <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{formatStamp(m.at)}</span>
+      </div>
+    );
+  };
+
+  /** 跨会话消息按轮次分组（发送+回应 / 接收+回复 各算一轮）；驻留 10 分钟后
+   *  收进「历史」折叠段（懒加载：折叠态不渲染行，展开才渲染）。 */
+  const messageThreads = useMemo(
+    () => groupMessageThreads(messages, nowTick),
+    [messages, nowTick],
+  );
+  const residentThreads: typeof messageThreads = [];
+  const historyThreads: typeof messageThreads = [];
+  for (const th of messageThreads) {
+    (th.retireAt > nowTick ? residentThreads : historyThreads).push(th);
+  }
+  /** 「历史」折叠段（默认收起；懒加载——折叠态不渲染行）。 */
+  const [msgHistoryOpen, setMsgHistoryOpen] = useState(false);
+
+  /** 轮次状态点与文案：replied 绿 / sent 琥珀（超时待回应）/ failed 红 / received 蓝。 */
+  const threadDot = (th: MessageThread): ActivityDot =>
+    th.state === 'failed' ? 'failed' : th.state === 'sent' ? 'waiting' : th.state === 'replied' ? 'done' : 'waiting';
+  const threadTag = (th: MessageThread): { text: string; tone: 'default' | 'amber' | 'red' } | null => {
+    if (th.state === 'failed') return { text: t('tasks.activityMsgFailed'), tone: 'red' };
+    if (th.state === 'sent' && nowTick - Date.parse(th.lastAt) > THREAD_AWAIT_MS)
+      return { text: t('tasks.activityMsgAwaiting'), tone: 'amber' };
+    return null;
+  };
+
+  /** 轮次行（卡片式）：头行 = 对端 + 状态 + 末时刻；消息行收在卡内（左侧缩进
+   *  挂方向轴），与轮次头的层级一眼可分。 */
+  const threadRow = (th: MessageThread, idx: number) => {
+    const tag = threadTag(th);
+    return (
+      <div
+        key={`th:${th.startedAt}:${th.peer}:${idx}`}
+        className="ml-[22px] rounded border border-edge/[0.08] bg-edge/[0.03] px-1 py-0.5"
+      >
+        <div className="flex items-center gap-2 px-1 py-0.5 text-10">
+          <ActivityDotView state={threadDot(th)} />
+          <span className="min-w-0 flex-1 truncate font-medium text-neutral-300">{th.peer}</span>
+          {tag && <StateTag text={tag.text} tone={tag.tone} />}
+          <span className="shrink-0 font-mono tabular-nums text-neutral-600">{formatStamp(th.lastAt)}</span>
+        </div>
+        <div className="ml-[10px] border-l border-edge/[0.08] pl-1">
+          {th.rows.map((m, i) => messageRow(m, i))}
+        </div>
+      </div>
+    );
+  };
+
+  /** 消息组内容：驻留轮次在前（新→旧），「历史」收纳条在后（懒加载——折叠态
+   *  不渲染行）。 */
+  const messageThreadsList = (
+    <>
+      {residentThreads.map((th, i) => threadRow(th, i))}
+      {historyThreads.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setMsgHistoryOpen((v) => !v)}
+          className="ml-[22px] mt-0.5 flex w-[calc(100%-22px)] items-center gap-1 rounded px-1.5 py-1 text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
+        >
+          <ChevronRight
+            className={cn('h-3 w-3 shrink-0 transition-transform duration-150', msgHistoryOpen && 'rotate-90')}
+          />
+          <span className="min-w-0 flex-1 truncate">{t('tasks.activityMsgHistory')}</span>
+          <span className="shrink-0 font-mono tabular-nums">{historyThreads.length}</span>
+        </button>
+      )}
+      {msgHistoryOpen &&
+        historyThreads.map((th, i) => threadRow(th, residentThreads.length + i))}
+    </>
+  );
+
+  const taskRow = (row: ActivityTaskRow) => (
+    <Tooltip key={row.id} label={row.subject} className="block px-1.5 py-1.5">
+      <div className="flex items-center gap-2 text-11">
+        <TaskDotView status={row.status} />
+        <MarqueeText text={row.activeForm ?? row.subject} className="min-w-0 flex-1 text-neutral-300" />
+        {row.status === 'in_progress' && <StateTag text={t('tasks.activityInProgress')} tone="amber" />}
+      </div>
+    </Tooltip>
+  );
+
+  /** 组头：折叠箭头 + 图标座 + 名称 + 计数徽标。高度 ~32px；sticky——长列表滚动
+   *  时组名恒可见（市场侧栏标准做法）。 */
+  const groupHeader = (key: GroupKey, icon: LucideIcon, label: string, runningN: number, total: number) => {
+    const open = openGroups[key];
+    const Icon = icon;
+    return (
+      <button
+        type="button"
+        onClick={() => setOpenGroups((v) => ({ ...v, [key]: !v[key] }))}
+        className="sticky top-0 z-[1] flex h-8 w-full items-center gap-2 rounded bg-neutral-900/95 px-1.5 text-left text-11 font-semibold text-neutral-300 backdrop-blur-sm transition-colors hover:bg-edge/[0.04]"
+      >
+        <ChevronRight
+          className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')}
+        />
+        <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded bg-edge/[0.08] text-neutral-400">
+          <Icon className="h-2.5 w-2.5" />
+        </span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <CountBadge running={runningN} total={total} />
+      </button>
+    );
+  };
+
+  const emptyHint = (text: string) => <p className="px-1.5 pb-1.5 pl-[34px] text-10 text-neutral-600">{text}</p>;
+
+  /** 已停止收纳条（组内二级折叠；bg 停态 = done/failed/stopped——idle 算活跃）。 */
+  const stoppedToggle = (key: 'agents' | 'shells' | 'backgroundSessions', n: number) => (
+    <button
+      type="button"
+      onClick={() => setShowStopped((v) => ({ ...v, [key]: !v[key] }))}
+      className="flex w-full items-center gap-1 rounded px-1.5 py-1 pl-[34px] text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
+    >
+      <ChevronRight className={cn('h-3 w-3 shrink-0 transition-transform duration-150', showStopped[key] && 'rotate-90')} />
+      <span className="min-w-0 flex-1 truncate">{t('tasks.activityStopped')}</span>
+      <span className="shrink-0 font-mono tabular-nums">{n}</span>
+    </button>
+  );
+
+  const runningBgs = bgSessions.filter((s) => s.state === 'working' || s.state === 'idle');
+  const stoppedBgs = recentFirst(bgSessions.filter((s) => s.state !== 'working' && s.state !== 'idle'));
+
+  /** 七组列表（恒渲染，空组给占位——spec §3.2/§6）。 */
+  const list = (
+    <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1">
+      {phase === 'loading' && (
+        <div className="space-y-2 p-1.5">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-5 animate-pulse rounded bg-edge/[0.06]" style={{ width: `${88 - i * 9}%` }} />
+          ))}
+        </div>
+      )}
+      {phase === 'unsupported' && (
+        <p className="p-2 text-11 leading-relaxed text-neutral-500">{t('tasks.activityUnsupported')}</p>
+      )}
+      {phase === 'ready' && (
+        <>
+          <section className="pb-1.5">
+            {groupHeader('agents', Bot, t('tasks.activityAgents'), running.agents, agents.length)}
+            {openGroups.agents && (
+              <div>
+                {recentFirst(agents.filter((a) => a.status === 'running')).map(agentRow)}
+                {(() => {
+                  const stopped = recentFirst(agents.filter((a) => a.status !== 'running'));
+                  return stopped.length > 0 ? (
+                    <>
+                      {stoppedToggle('agents', stopped.length)}
+                      {showStopped.agents && stopped.map(agentRow)}
+                    </>
+                  ) : null;
+                })()}
+                {agents.length === 0 && emptyHint(t('tasks.activityAgentsEmpty'))}
+              </div>
+            )}
+          </section>
+          <section className="pb-1.5">
+            {groupHeader('tasks', ListChecks, t('tasks.activityTasks'), running.tasks, taskRows.length)}
+            {openGroups.tasks && (
+              <div>
+                {taskRows.map(taskRow)}
+                {taskRows.length === 0 && emptyHint(t('tasks.activityTasksEmpty'))}
+              </div>
+            )}
+          </section>
+          <section className="pb-1.5">
+            {groupHeader('shells', Terminal, t('tasks.activityShells'), running.shells, shells.length)}
+            {openGroups.shells && (
+              <div>
+                {recentFirst(shells.filter((s) => s.status === 'running')).map(shellRow)}
+                {(() => {
+                  const stopped = recentFirst(shells.filter((s) => s.status !== 'running'));
+                  return stopped.length > 0 ? (
+                    <>
+                      {stoppedToggle('shells', stopped.length)}
+                      {showStopped.shells && stopped.map(shellRow)}
+                    </>
+                  ) : null;
+                })()}
+                {shells.length === 0 && emptyHint(t('tasks.activityShellsEmpty'))}
+              </div>
+            )}
+          </section>
+          <section className="pb-1.5">
+            {groupHeader('crons', Clock, t('tasks.activityCrons'), 0, crons.length)}
+            {openGroups.crons && (
+              <div>
+                {crons.map(cronRow)}
+                {crons.length === 0 && emptyHint(t('tasks.activityCronsEmpty'))}
+              </div>
+            )}
+          </section>
+          <section className="pb-1.5">
+            {groupHeader(
+              'backgroundSessions',
+              FolderGit2,
+              t('tasks.activityBgSessions'),
+              running.bgs,
+              bgSessions.length,
+            )}
+            {openGroups.backgroundSessions && (
+              <div>
+                {recentFirst(runningBgs).map(bgSessionRow)}
+                {stoppedBgs.length > 0 && (
+                  <>
+                    {stoppedToggle('backgroundSessions', stoppedBgs.length)}
+                    {showStopped.backgroundSessions && stoppedBgs.map(bgSessionRow)}
+                  </>
+                )}
+                {bgSessions.length === 0 && emptyHint(t('tasks.activityBgsEmpty'))}
+              </div>
+            )}
+          </section>
+          <section className="pb-1.5">
+            {groupHeader('workflows', Workflow, t('tasks.activityWorkflows'), running.workflows, workflows.length)}
+            {openGroups.workflows && (
+              <div>
+                {workflows.map(workflowRow)}
+                {workflows.length === 0 && emptyHint(t('tasks.activityWorkflowsEmpty'))}
+              </div>
+            )}
+          </section>
+          <section className="pb-1">
+            {groupHeader('messages', Mail, t('tasks.activityMessages'), 0, messages.length)}
+            {openGroups.messages && (
+              <div>
+                {messageThreadsList}
+                {messages.length === 0 && emptyHint(t('tasks.activityMessagesEmpty'))}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Header（固定 ~44px）：返回键（仅详情）· 标题 + 范围提示 · 刷新（仅 shell 详情）· 关闭 */}
+      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-edge/[0.08] px-2">
+        {detail && (
+          <button
+            type="button"
+            aria-label={t('tasks.activityBack')}
+            onClick={backToList}
+            className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        )}
+        <span
+          className="min-w-0 truncate text-12 font-semibold text-neutral-200"
+          title={
+            detail
+              ? detail.kind === 'workflow'
+                ? (detail.workflow.name ?? detail.workflow.description ?? detail.workflow.runId)
+                : detail.kind === 'agent'
+                  ? `${detail.agent.agentType ?? 'agent'} · ${detail.agent.description ?? detail.agent.agentId}`
+                  : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId)
+              : undefined
+          }
+        >
+          {detail
+            ? detail.kind === 'workflow'
+              ? (detail.workflow.name ?? detail.workflow.description ?? detail.workflow.runId)
+              : detail.kind === 'agent'
+                ? `${detail.agent.agentType ?? 'agent'} · ${detail.agent.description ?? detail.agent.agentId}`
+                : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId)
+            : t('tasks.activityTitle')}
+        </span>
+        {!detail && <span className="shrink-0 text-10 text-neutral-600">{t('tasks.activityScope')}</span>}
+        {detail?.kind === 'shell' && (
+          <button
+            type="button"
+            aria-label={t('tasks.activityRefresh')}
+            onClick={refreshShell}
+            className="ml-auto rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={t('tasks.activityClose')}
+          onClick={onClose}
+          className={cn('rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200', !detail?.kind || detail.kind !== 'shell' ? 'ml-auto' : '')}
+        >
+          <span className="text-12 leading-none">✕</span>
+        </button>
+      </div>
+      {phase === 'ready' && detail ? (
+        detail.kind === 'workflow' ? (
+          <WorkflowDetail workflow={detail.workflow} selected={wfPhase} onSelect={setWfPhase} />
+        ) : detail.kind === 'agent' ? (
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            {agentSegs.length > 0 && (
+              <div className="mb-1">
+                <button
+                  type="button"
+                  aria-label={t('tasks.activityCopy')}
+                  onClick={() => copyDetail(agentSegs.map((s) => s.text).join('\n'))}
+                  className="flex items-center gap-1 rounded px-1 py-0.5 text-10 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+                >
+                  {copied ? (
+                    <Check className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  {t('tasks.activityCopy')}
+                </button>
+              </div>
+            )}
+            {agentSegs.length === 0 && !agentLoading && (
+              <p className="text-11 text-neutral-500">{t('tasks.activityAgentEmpty')}</p>
+            )}
+            {agentSegs.map((seg, i) => (
+              <p key={i} className="whitespace-pre-wrap break-words px-0.5 text-11 leading-relaxed text-neutral-300">
+                {seg.text}
+              </p>
+            ))}
+            {!agentDone && (
+              <button
+                type="button"
+                onClick={moreAgent}
+                disabled={agentLoading}
+                className="mt-1 px-0.5 text-11 text-blue-400 hover:text-blue-300 disabled:text-neutral-600"
+              >
+                {t('tasks.activityMore')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            {shellText?.truncated && (
+              <p className="pb-1 text-10 text-neutral-500">{t('tasks.activityShellClamp')}</p>
+            )}
+            {/* 横向可滚（超长命令不折断，拖底条看全）+ 复制（只有内容才摆）。 */}
+            {shellText?.text && (
+              <div className="mb-1 flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={t('tasks.activityCopy')}
+                  onClick={() => copyDetail(shellText.text)}
+                  className="flex items-center gap-1 rounded px-1 py-0.5 text-10 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+                >
+                  {copied ? (
+                    <Check className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  {t('tasks.activityCopy')}
+                </button>
+              </div>
+            )}
+            <pre className="overflow-x-auto whitespace-pre font-mono text-11 leading-relaxed text-neutral-300">
+              {shellText?.text ?? t('tasks.activityShellEmpty')}
+            </pre>
+          </div>
+        )
+      ) : (
+        list
+      )}
+    </div>
+  );
+}
+
+/** 时刻文案（本文件内共用；解析不出就不摆）。 */
+function stampOf(row: { startedAt?: string | null; updatedAt?: string | null; lastSeenAt?: string | null }): string | null {
+  const iso = timeOf(row);
+  return iso && Number.isFinite(Date.parse(iso)) ? formatStamp(iso) : null;
+}
+
+/**
+ * Workflow 下钻（TUI 式）：左栏阶段 tabs（进行中的阶段底部跑跑马灯光带）+
+ * 右栏该阶段的子 agent 列表。子 agent 状态只认 journal 配对证据（running/
+ * completed），不进转录详情（workflow 子 agent 的转录在 workflows/ 目录下，
+ * 现有 agentTranscript 白名单不含——需要时再扩）。
+ */
+function WorkflowDetail({
+  workflow,
+  selected,
+  onSelect,
+}: {
+  workflow: ActivityWorkflowRow;
+  selected: number;
+  onSelect: (i: number) => void;
+}) {
+  const t = useT();
+  const phases: ActivityWorkflowPhase[] = workflow.phases ?? [];
+  const idx = Math.min(selected, phases.length - 1);
+  const current = phases[idx];
+  const phaseRunning = (p: ActivityWorkflowPhase) => p.agents.filter((a) => a.status === 'running').length;
+  // 头部 n/m：全阶段 agent 总数与完成数（journal 配对）。耗时 = updatedAt - startedAt
+  //（磁盘 mtime，运行中 = 至今）。
+  const total = phases.reduce((n, p) => n + p.agents.length, 0);
+  const done = phases.reduce((n, p) => n + p.agents.filter((a) => a.status === 'completed').length, 0);
+  const elapsedSec =
+    workflow.startedAt && Number.isFinite(Date.parse(workflow.startedAt))
+      ? Math.max(
+          1,
+          Math.round(
+            ((workflow.updatedAt ? Date.parse(workflow.updatedAt) : Date.now()) - Date.parse(workflow.startedAt)) / 1000,
+          ),
+        )
+      : null;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* 头部：名 + 描述（TUI 首行）+ n/m agents · 耗时（TUI 右上角） */}
+      <div className="shrink-0 border-b border-edge/[0.06] px-2 py-1.5">
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0 truncate text-11 font-medium text-neutral-100">
+            {workflow.name ?? workflow.runId}
+          </span>
+          <span className="ml-auto shrink-0 font-mono text-10 tabular-nums text-neutral-500">
+            {t('tasks.activityWfAgents', { done, total })}
+            {elapsedSec !== null && (
+              <span className="text-neutral-600"> · {t('tasks.activityWfElapsed', { sec: elapsedSec })}</span>
+            )}
+          </span>
+        </div>
+        {workflow.description && (
+          <p className="mt-0.5 line-clamp-2 text-10 leading-snug text-neutral-500" title={workflow.description}>
+            {workflow.description}
+          </p>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-32 shrink-0 flex-col overflow-y-auto border-r border-edge/[0.06] p-1">
+          {phases.map((p, i) => {
+            const active = i === idx;
+            const running = phaseRunning(p);
+            const phaseDone = p.agents.length > 0 && running === 0;
+            return (
+              <button
+                key={p.name}
+                type="button"
+                onClick={() => onSelect(i)}
+                className={cn(
+                  'relative rounded px-1.5 py-1.5 text-left text-11 transition-colors',
+                  active ? 'bg-edge/[0.08] text-neutral-100' : 'text-neutral-400 hover:bg-edge/[0.04]',
+                )}
+              >
+                {/* TUI 行形：❯ 指针（选中）+ ✓（全完成）+ 编号 + 名 + done/total */}
+                <span className="flex items-center gap-1">
+                  <span className={cn('w-2 shrink-0 text-10', active ? 'text-neutral-200' : 'text-transparent')}>
+                    {active ? '❯' : '·'}
+                  </span>
+                  <span className={cn('w-3 shrink-0 text-10', phaseDone ? 'text-emerald-400' : 'text-neutral-600')}>
+                    {phaseDone ? '✓' : i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">
+                    {p.agents.length - running}/{p.agents.length}
+                  </span>
+                </span>
+                {running > 0 && <span className="activity-phase-bar absolute inset-x-1.5 bottom-0.5 block" />}
+              </button>
+            );
+          })}
+        </div>
+        {current && (
+          <div key={`${workflow.runId}:${idx}`} className="activity-phase-pane min-h-0 flex-1 overflow-y-auto p-1.5">
+            {current.agents.map((a) => (
+              <div key={a.agentId} className="flex items-center gap-2 rounded px-1 py-1.5 text-11">
+                {/* TUI 右栏行形：✓（完成，绿）或 running 点 + label 全文（长 label 换行不截断） */}
+                {a.status === 'completed' ? (
+                  <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                ) : (
+                  <ActivityDotView state="running" />
+                )}
+                <span className="min-w-0 flex-1 break-words text-neutral-300">{a.label}</span>
+                <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{a.agentId.slice(0, 8)}</span>
+              </div>
+            ))}
+            {current.agents.length === 0 && <p className="px-1 py-1.5 text-10 text-neutral-600">{t('tasks.activityWfPhaseEmpty')}</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

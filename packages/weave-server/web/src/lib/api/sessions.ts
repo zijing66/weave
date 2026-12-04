@@ -218,13 +218,68 @@ export interface ActivityShellRow {
   lastSeenAt: string;
 }
 
-/** 会话活动快照（GET /sessions/:id/activity）。三类都只含**当前还在的**
- *  （子 agent 转录、tasks 目录、host 后台任务快照），已移除的不下发。 */
+/** mirror of `ActivityCronRow` in packages/weave-harness/src/driver.ts。 */
+export interface ActivityCronRow {
+  id: string;
+  schedule: string;
+  recurring: boolean;
+  prompt: string;
+  source: 'session' | 'durable';
+}
+
+/** mirror of `ActivityBackgroundSessionRow`。 */
+export interface ActivityBackgroundSessionRow {
+  jobId: string;
+  name: string | null;
+  state: string;
+  detail: string | null;
+  tempo: string | null;
+  pending: { tasks: number; queued: number };
+  sessionId: string | null;
+  cwd: string | null;
+  startedAt: string | null;
+  updatedAt: string | null;
+}
+
+/** mirror of `ActivityWorkflowPhase`。 */
+export interface ActivityWorkflowPhase {
+  name: string;
+  agents: Array<{ agentId: string; label: string; status: 'running' | 'completed' }>;
+}
+
+/** mirror of `ActivityWorkflowRow`。 */
+export interface ActivityWorkflowRow {
+  runId: string;
+  name?: string;
+  status: string;
+  description?: string;
+  phases?: ActivityWorkflowPhase[];
+  startedAt?: string;
+  updatedAt?: string;
+}
+
+/** mirror of `ActivityMessageRow`。 */
+export interface ActivityMessageRow {
+  direction: 'out' | 'in';
+  peer: string;
+  summary?: string;
+  preview?: string;
+  ok: boolean | null;
+  at: string;
+}
+
+/** 会话活动快照（GET /sessions/:id/activity）。三类基础只含**当前还在的**
+ *  （子 agent 转录、tasks 目录、host 后台任务快照），已移除的不下发；
+ *  四类扩展全部可空：null = 该 harness 不报/本会话没有（不摆空壳）。 */
 export interface SessionActivity {
   supported: boolean;
   agents: ActivityAgentRow[] | null;
   tasks: ActivityTaskRow[] | null;
   shells: ActivityShellRow[] | null;
+  crons: ActivityCronRow[] | null;
+  backgroundSessions: ActivityBackgroundSessionRow[] | null;
+  workflows: ActivityWorkflowRow[] | null;
+  messages: ActivityMessageRow[] | null;
 }
 
 /** 子 agent 转录的一段 assistant 正文（narration 文法）。 */

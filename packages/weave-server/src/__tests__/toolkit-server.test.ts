@@ -107,6 +107,7 @@ describe('daemon /toolkit routes', () => {
       'escalate-on-ambiguity',
       'extract-commonality',
       'file-guard',
+      'horizon-bridge',
       'md-lint',
       'mission-control',
       'plan-then-execute',

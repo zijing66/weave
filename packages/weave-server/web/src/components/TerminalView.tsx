@@ -161,6 +161,9 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
 
     /** 重放有过缺口（旧 Host / ring 截断）⇒ 屏上是残片，拿到写权后清屏重绘。 */
     let replayGap = false;
+    // attached 之前都在回放：此间的 terminal.resize 是「旧几何帧 → 新几何帧」
+    // 的分界（attach 时网关把宽 PTY 对齐到窄视口），不是客户端自己发起的那把。
+    let replaying = true;
     // 视口滚动偏移跟踪（xterm 6 IBuffer 不暴露 ydisp）：钉底判据的数据面。
     let trackedYdisp = 0;
     term.onScroll((ydisp) => {
@@ -204,10 +207,20 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
       onFrame: (frame: TerminalFrame) => {
         switch (frame.type) {
           case 'attached':
+            replaying = false;
             setStatus('live');
             break;
           case 'terminal.output':
             queueOut(frame.data);
+            break;
+          case 'terminal.resize':
+            // 回放流里的 resize 边界：旧几何排版的屏残留在 buffer 里，宿主
+            // 重绘只覆盖自己认得的行 ⇒ 窄屏上留宽屏残影（状态条叠行实测）。
+            // 边界处清屏，让新几何的整屏重绘从干净 buffer 画起。
+            if (replaying) {
+              flushOut();
+              term.write('\x1b[2J\x1b[3J\x1b[H');
+            }
             break;
           case 'terminal.gap':
             replayGap = true;

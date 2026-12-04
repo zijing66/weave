@@ -48,6 +48,8 @@ import { SideQuestionDialog } from './SideQuestionDialog';
 import { RewindPicker } from './RewindPicker';
 import { StatuslineBar } from './StatuslineBar';
 import { ActivityButton } from './activity-strip';
+import { ActivityPanel } from './activity-panel';
+import { useSessionActivity } from './use-session-activity';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { errorText, useActionFeedback, type ActionState } from '@/lib/action-feedback';
 import {
@@ -466,6 +468,24 @@ export function SessionMessages({
     minimized,
   });
 
+  /** 会话活动右栏（lg+ 同屏列 / 窄窗 flex 到对话框下方 / 触屏 modal，同一份数据与 JSX）。
+   *  桌面（lg+ 与窄窗）默认打开（用户裁决 2026-12-04：常驻）；触屏默认不激活，
+   *  手动点开才弹 modal（用户裁决 2026-12-04）。 */
+  const { activity: sessionActivity, phase: activityPhase } = useSessionActivity(sessionId);
+  const [activityOpen, setActivityOpen] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(min-width: 1024px)').matches &&
+      !window.matchMedia('(pointer: coarse)').matches,
+  );
+  /** 移动端返回层级（spec §2.3）：面板处于详情下钻时第一次返回回列表、第二次才关面板
+   *  ——面板内部把「退回列表」函数填进这个 ref，返回键处理读它判层级。 */
+  const activityMobileBackRef = useRef<(() => boolean) | null>(null);
+  // 终端覆盖层与活动列同开时宽度打架：终端 open 时活动列让位——只把让位记进
+  // 活动列的显隐条件（activityOpen 状态不动），终端关掉后列自动回来（保持展开）。
+  const terminalOpen = embedded && !pane && panelPaneIds.length > 0;
+  const activityShown = activityOpen && !terminalOpen;
+
   /** 对话渲染单元（含回退节点）+ 首屏预渲染起点：从尾部往前累计估算高度到
    *  EAGER_BUDGET_PX，这一段首帧即渲染（最新几条不做纯文本占位、不二次渲染）。 */
   const convUnitsList = useMemo(() => convUnits(visible), [visible]);
@@ -816,6 +836,74 @@ export function SessionMessages({
     threadRef,
   });
 
+  /** 对话面板自身宽度（ResizeObserver 观测 panelRef）：活动列横纵的判据——
+   *  浮窗拖窄 / 嵌入右栏不宽时视口再宽也该落底部，按视口判会挤占对话区
+   *  （2026-12-04 用户截图实测）。640px = 右列 320px + 对话可读下限。 */
+  const [panelWide, setPanelWide] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      setPanelWide((prev) => prev ?? true);
+      return;
+    }
+    // 只认 clientWidth 一把尺（CSS px，根 zoom 不改布局值）：gBCR 是视觉 px、
+    // contentRect 不含 padding——两把尺对 640 各判各的，正是首帧「先纵后横」闪动。
+    const apply = (): void => setPanelWide(el.clientWidth >= 640);
+    // 首帧 paint 前同步量一次：初值不猜方向。
+    apply();
+    const ro = new ResizeObserver(() => apply());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [panelRef]);
+
+  /** 活动分界的拖拽域（百分比记忆，横纵各一份）：右侧列记宽占比、底部块记高
+   *  占比——面板 resized 后占比仍成立。钳制：对话区保底（MIN_CONV_PX / 40%）。 */
+  const ACT_W_KEY = 'weave:conv-activity-w';
+  const ACT_H_KEY = 'weave:conv-activity-h';
+  const pctOf = (v: string | null, dflt: number): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 15 && n <= 70 ? n : dflt;
+  };
+  const [actW, setActW] = useState<number>(() => pctOf(localStorage.getItem(ACT_W_KEY), 32));
+  const [actH, setActH] = useState<number>(() => pctOf(localStorage.getItem(ACT_H_KEY), 35));
+  const actGrip = useRef<{ x: number; y: number; w: number; h: number; pw: number; ph: number } | null>(null);
+  const onActGripDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const panel = panelRef.current?.getBoundingClientRect();
+    const aside = (e.currentTarget.parentElement as HTMLElement | null)?.getBoundingClientRect();
+    actGrip.current = {
+      x: e.clientX,
+      y: e.clientY,
+      w: aside?.width ?? 0,
+      h: aside?.height ?? 0,
+      pw: panel?.width ?? 1,
+      ph: panel?.height ?? 1,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onActGripMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const g = actGrip.current;
+    if (!g) return;
+    if (panelWide) {
+      // 右侧列：手柄拖左 = 变宽。占面板宽的百分比，钳 [15, 55]。
+      const wPct = ((g.w - (e.clientX - g.x)) / g.pw) * 100;
+      setActW(Math.min(55, Math.max(15, Math.round(wPct * 10) / 10)));
+    } else {
+      // 底部块：手柄拖上 = 变高。占面板高的百分比，钳 [15, 60]。
+      const hPct = ((g.h - (e.clientY - g.y)) / g.ph) * 100;
+      setActH(Math.min(60, Math.max(15, Math.round(hPct * 10) / 10)));
+    }
+  };
+  const onActGripUp = (): void => {
+    if (!actGrip.current) return;
+    actGrip.current = null;
+    try {
+      localStorage.setItem(ACT_W_KEY, String(actW));
+      localStorage.setItem(ACT_H_KEY, String(actH));
+    } catch {
+      // 隐私模式禁写：本次会话有效
+    }
+  };
+
   // 对话 composer 贴右下角：浮球虽不再让位（恒贴角 fixed），布尔口照旧置位
   // （总线保留给后续「整屏对话退场」类需求；pane 弹出窗独立窗口置位无害）。
   const convOverlay = !minimized;
@@ -913,6 +1001,15 @@ export function SessionMessages({
       return true;
     }
     onMinimize?.();
+    return true;
+  });
+
+  // 活动面板（触屏 modal）：单独挂层——后挂的先退。返回层级（spec §2.3）：
+  // 详情下钻时第一次返回回列表（面板通过 mobileBackRef 登记），列表态返回才关面板。
+  // 窄窗桌面走 inline 块（不占返回层）。
+  useBackPop(coarse && activityOpen, () => {
+    if (activityMobileBackRef.current?.()) return true;
+    setActivityOpen(false);
     return true;
   });
 
@@ -1062,6 +1159,10 @@ export function SessionMessages({
         // 浮窗：桌面宽高跟屏幕走、拖角可改（记住）、拖标题栏可挪位；<lg 铺满可视宽。
         // 缺省高走 h-[70%]（父容器 inset-0 蒙版有确定高），size.h 拖过后行内覆盖。
         style={{
+          // 活动列拖拽记忆走 CSS 变量（容器查询规则引用）——inline width/height
+          // 会压过 @container 规则，故几何只从这里下发。
+          ['--act-w' as string]: `${actW}%`,
+          ['--act-h' as string]: `${actH}%`,
           ...(!embedded && isDesktop && !fullscreen
             ? {
                 width: size.w,
@@ -1071,7 +1172,7 @@ export function SessionMessages({
             : {}),
         }}
         className={cn(
-          'relative min-h-0 w-full flex-col overflow-hidden p-3 max-lg:pt-2',
+          'conv-activity-host relative min-h-0 w-full flex-col overflow-hidden p-3 max-lg:pt-2',
           fullscreen
             ? // 全屏：自己铺满视口（不复用右栏/浮窗那套尺寸），z-55 在右栏之上、
               // 菜单(60)/弹窗(60-70) 之下——开菜单或看大图不会被它挡住。
@@ -1236,12 +1337,15 @@ export function SessionMessages({
           </div>
           </div>
 
-        {/* Web 终端要盖住的区域（过滤行 + 气泡区 + 分界条 + 输入区）的壳：
-            panel 面覆盖层铺满这里，头部标题行与状态行照常可见；「收起 Web 终端」
-            X 关 pane 后自然回落对话。pane 形态（弹出窗）走 paneTerminal 就地覆盖
-            （ConversationPane 自持实例，不进 term-pane-store——跨窗共享账会在
-            主窗再渲染一份）。 */}
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Web 终端要盖住的区域（过滤行 + 气泡区 + 分界条 + 输入区）的壳 + 活动右列：
+            外层 flex 方向跟容器判据走（panelWide：行 = 壳 + 右列；窄 = 列，活动块
+            flex 到对话框**下方**，会话区 flex-1 保底）。终端覆盖层与活动列同开时
+            宽度打架：终端 open 时活动列让位（显隐走 activityShown，activityOpen
+            不被终端改动，终端关掉列即回来）。pane 形态（弹出窗）走 paneTerminal
+            就地覆盖（ConversationPane 自持实例，不进 term-pane-store——跨窗共享
+            账会在主窗再渲染一份）。 */}
+        <div className={cn('conv-activity-split flex min-h-0 flex-1', panelWide ? 'flex-row' : 'flex-col')}>
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {embedded && !pane && panelPaneIds.length > 0 && (
           <div className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded bg-neutral-900">
             <TerminalPanes slot="panel" projectId={projectId} />
@@ -1375,6 +1479,14 @@ export function SessionMessages({
                   )}
                 </>
               )}
+            {/* 会话活动开关（各形态都要——桌面列默认开后得有关得上的入口）：
+                紧跟 worktree 通道之后、窗控之前。 */}
+            <ActivityButton
+              sessionId={sessionId}
+              open={activityShown}
+              onToggle={() => setActivityOpen((v) => !v)}
+              activity={sessionActivity}
+            />
             {/* 嵌入形态没有挂起/关闭：右栏就是这扇对话，关掉等于把这块地方空出来 */}
             {!embedded && (
               <>
@@ -2517,9 +2629,6 @@ export function SessionMessages({
                     <span className="max-lg:hidden">{t('tasks.fileAttach')}</span>
                   </button>
                 </Tooltip>
-                {/* 会话活动（子 agent/任务/后台 shell）：与图片/文件同排；无活动时
-                    disabled，点开 portal popover 向上弹（不占布局）。 */}
-                <ActivityButton sessionId={sessionId} busy={status === 'running'} />
                 {/* 两个预览区：<lg 各占一行（basis-full），lg 起同行自适应折行。
                     没有暂存件时整块不渲染——空的 `basis-full` 照样占满一行，
                     会把右侧「模式/模型」挤到下一行去（移动端每多一行都是从气泡区挤的）。 */}
@@ -3013,6 +3122,72 @@ export function SessionMessages({
           inset={embedded}
         />
         </div>
+
+        {/* 活动右列：横向 = 面板自身够宽（容器查询，非视口——浮窗拖窄即落底部）
+            且非触屏，右侧（宽 = actW% 可拖，见分界手柄）；不够宽 = 底部块（高 =
+            actH% 可拖）。分界线可拖 + 百分比记忆（横纵各一份，面板 resized 后
+            占比仍成立）。触屏走下方 modal。终端开时让位（显隐走 activityShown
+            ——activityOpen 不被终端改动，终端关掉列即回来）。 */}
+        {!coarse && activityShown && activityPhase !== 'unsupported' && (
+          <aside
+            aria-label={t('tasks.activityTitle')}
+            className="conv-activity-aside relative flex shrink-0 flex-col overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900/60"
+          >
+            {/* 方向（横竖手柄显隐）由容器查询类接管——CSS 里定死，首帧无闪。
+                panelWide 只剩拖拽轴向判据（RO 同步值，mount 一拍后恒可用）。 */}
+            <div
+              role="separator"
+              aria-label={t('tasks.activityResize')}
+              onPointerDown={onActGripDown}
+              onPointerMove={onActGripMove}
+              onPointerUp={onActGripUp}
+              onPointerCancel={onActGripUp}
+              className="conv-activity-grip-v group absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-ew-resize touch-none items-center justify-center"
+            >
+              <span className="h-8 w-0.5 rounded-full bg-edge/[0.12] transition-colors group-hover:bg-blue-500/50" />
+            </div>
+            <div
+              role="separator"
+              aria-label={t('tasks.activityResize')}
+              onPointerDown={onActGripDown}
+              onPointerMove={onActGripMove}
+              onPointerUp={onActGripUp}
+              onPointerCancel={onActGripUp}
+              className="conv-activity-grip-h group absolute inset-x-0 top-0 z-10 hidden h-1.5 cursor-ns-resize touch-none items-center justify-center"
+            >
+              <span className="h-0.5 w-8 rounded-full bg-edge/[0.12] transition-colors group-hover:bg-blue-500/50" />
+            </div>
+            <ActivityPanel
+              sessionId={sessionId}
+              activity={sessionActivity}
+              phase={activityPhase}
+              variant="desktop"
+              onClose={() => setActivityOpen(false)}
+            />
+          </aside>
+        )}
+        </div>
+
+        {/* 活动面板（触屏）：全屏 modal，portal + 蒙层 + useBackPop（返回键先退它）；
+            窄容器桌面走上方底部块、不弹 modal。 */}
+        {coarse &&
+          activityShown &&
+          createPortal(
+            <div className="fixed inset-0 z-[56] flex flex-col">
+              <div className="absolute inset-0 bg-black/60" onClick={() => setActivityOpen(false)} />
+              <div className="relative m-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
+                <ActivityPanel
+                  sessionId={sessionId}
+                  activity={sessionActivity}
+                  phase={activityPhase}
+                  variant="mobile"
+                  onClose={() => setActivityOpen(false)}
+                  mobileBackRef={activityMobileBackRef}
+                />
+              </div>
+            </div>,
+            document.body,
+          )}
 
         {/* 拖角改大小（浮窗限定：嵌入右栏时尺寸归布局；全屏时尺寸归视口。
             触屏同样可用——pointer capture + touch-none，grip 自身不吃滚动） */}

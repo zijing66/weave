@@ -298,8 +298,13 @@ const dequeue = (row: SessionMessageRow): void => {
 const queueActions = (m: SessionMessageRow) => (
   <>
     {/* 已发出（层② 终端）却没回执 = 文本多半已贴进输入框、只欠那记被吞掉的回车：
-        补一记 Enter（提交的是整个输入框，与重发的「只补回车」同一语义）。 */}
-    {m.status === 'delivered' && m.acked !== true && m.via === 'terminal' && (
+        补一记 Enter（提交的是整个输入框，与重发的「只补回车」同一语义）。
+        delivering 超 10s 也给：正常贴正文几秒内完成，仍「投递中」多半是正文
+        已贴完、CR 被吞而行状态没刷新（SSE 断流/页面刷新中断了在飞请求）——
+        此时补键与 delivered 未回执同语义；刚发出的 delivering 不给（正文
+        可能还在分块贴，半截提交）。 */}
+    {((m.status === 'delivered' && m.acked !== true && m.via === 'terminal') ||
+      (m.status === 'delivering' && m.via === 'terminal' && Date.now() - Date.parse(m.at) > 10_000)) && (
       <Tooltip label={t('tasks.msgEnterHint')}>
       <button
         type="button"

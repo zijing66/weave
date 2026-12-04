@@ -2,6 +2,15 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-03
+
+- **活动面板六类扩展（批 1-3 落地）的两条宿主二进制 schema 实测**（claude 2.1.319/2.1.333，`claude.exe` 内嵌 zod schema + 活库/转录交叉取证）：
+  ① **`session_crons` 是正式 schema 不是未文档化字段**：`Stop` 与 `SubagentStop` 的 hook 输入 schema 均带 `session_crons: nR[].optional()`，官方 describe 原文「Session-scoped cron tasks (CronCreate, ScheduleWakeup, /loop) that will wake this session later. Empty array when none are scheduled.」；条目恒 4 键 `{id, schedule, recurring, prompt}`，prompt ≤1000 字符宿主自截（超长加 `[+N chars]` 尾标）。活库验证：Stop 4835/4850 行带该键（缺的 15 行 = 早期宿主），非空样本 37 条键集无一漂移。weave 消费语义 = **整账替换**（声明性快照，不吃 background_tasks 的逐条翻转——错用会留僵尸行或永不消失的已删 cron）。固有延迟：快照只在收尾族到达，回合中 CronDelete 面板滞后一拍。
+  ② **`background_tasks` 快照原生携带 `type:'workflow'` + `name` 字段**（describe 原文 "Friendly task-type label (e.g. 'shell', 'subagent', 'monitor', 'workflow')"，`name` = "Workflow name. Only present for 'workflow' tasks."）——**Workflow 运行态白捡**：原方案「无 hook 无状态文件只能转录认」被推翻，走 reconcile 第三支（照 shell 模式）近乎零成本；顺带发现 `monitor`（MCP task）型也在 schema 词表里，本轮未做。
+  ③ **SendMessage 双向 hook 通道全通**（活库实测）：发出 = `PostToolUse(SendMessage)` 4133 条，tool_input 三种键形变体 `{to, summary?, message}` / `+notify_when_idle`，tool_response = `{success, message?, pin?}`；收到 = 宿主把跨会话消息作为 user turn 注入、走 `UserPromptSubmit` 完整 hook 链 534 条（`raw.prompt` 以 `<cross-session-message from=… from-name="名字" from-mode=…>` 开头）——收件向不需要转录扫描，「收到动画实时成帧」成立。
+  ④ **`~/.claude/jobs/<8hex>/state.json`**（`claude --bg` 后台会话账，宿主自维护）实测字段远超所需（state 五态 working/idle/done/failed/stopped、tempo、inFlight、name、sessionId、cwd、providerEnv、respawnFlags…），**目录只增不删**（宿主不清 done/stopped）；存在「目录在但 state.json 缺」的出生竞态（f85d6e3b 只有 tmp/）。未文档化内部格式，weave 只取所需键、字段缺失即降级。
+  ⑤ **UI 形态裁决（用户）**：活动面板桌面端 = 对话区右侧**同屏 flex 列**（非滑出抽屉——用户原话「只是对于移动端这样，桌面端 flex 布局即可（同屏显示）」），移动端 = 全屏 modal；SendMessage 纳入活动面板且**对话气泡保持原状**；消息行带发件/收件方向入场动画。旧「portal popover 向上弹不占布局」形态随之退役。
+
 ## 2026-12-01
 
 - **TUI 内 `/resume` 换会话 = 不是退出（用户报告「关闭部署会话提示终端定位被 2c154e35 占着」+「定位根因」）**：本机实证时间线——09:54:26 对项目 868 `new-session` 起一只裸 `claude`（新会话 `bswmanager-src-36`），用户在该 TUI 里 `/resume` 回旧会话「部署」：`SessionStart{source:'resume'}` 与 `SessionEnd{reason:'resume'}` 相隔 1ms 同进程发出（同一份 pane env）。weave 把这条 SessionEnd 当进程退出处理——`killInstancesOfSession` + `closePaneBestEffort` 用旧会话的 env 快照把**正在跑接班会话的 pane** 关掉（实例 3s 后以 `0xC000013A` 退出，正是刚 resume 出来的「部署」）；同时 `notePaneEnv` 先到先得把接班会话记成冲突，`sessionExited` 只清 paneEnvs、不清 `paneEnvConflicts` ⇒ 29 分钟后 `close-pane` 仍 409（被挡会话空闲、冲突永不重判）。定案：① 判据归 claude adapter `sessionHandoffOf(eventType, raw)`（`SessionEnd{reason:'resume'}`='exit'、`SessionStart{source:'resume'}`='successor'），server 不自拼 `reason` 键形；② handoff 的 SessionEnd 不杀实例、不关 pane，`bindSession(id, sessionId, force)` 让接班会话把实例改绑过来（原先首绑即定 ⇒ 实例永远挂在被切走的会话名下）；③ `sessionExited` 清掉以退出者为持有人的冲突，handoff 时把被挡的接班会话认作正主（同一份 env）。教训：`HARNESS_LIFECYCLE.sessionExit` 注释「只覆盖正常退出」不完整——`reason:'resume'` 是**换会话**，进程仍在。

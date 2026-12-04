@@ -738,16 +738,27 @@ export async function handleSessionInsightRoutes(
   const activityMatch = pathname.match(/^\/sessions\/([^/]+)\/activity$/);
   if (activityMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(activityMatch[1]!);
-    if (!projectOfSession(res, deps, sessionId)) return true;
+    const project = projectOfSession(res, deps, sessionId);
+    if (!project) return true;
     const src = latestHarnessOf(deps, sessionId);
     const surface = src ? activitySurfaceFor(src) : null;
     if (!surface) {
-      sendJson(res, 200, { supported: false, agents: null, tasks: null, shells: null });
+      sendJson(res, 200, {
+        supported: false,
+        agents: null,
+        tasks: null,
+        shells: null,
+        crons: null,
+        backgroundSessions: null,
+        workflows: null,
+        messages: null,
+      });
       return true;
     }
     const fileFace = await surface.sessionActivity({
       sessionId,
       transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
+      projectPath: project.path,
     });
     const agents = deps.activityTracker?.agentsOf(sessionId);
     const shells = deps.activityTracker?.shellsOf(sessionId);
@@ -764,6 +775,31 @@ export async function handleSessionInsightRoutes(
     });
     // 任务清单：只认文件面（宿主清空目录 = 清单没了，事件账不再重建）。
     const tasks = fileFace?.tasks ?? null;
+    // crons 合账：事件账（hook 快照，整账替换语义）为主，文件面 durable 行兜底
+    // ——同 id 快照让位（快照更新）。durable 行的 source 已在 surface 标好。
+    const snapshotCrons = deps.activityTracker?.cronsOf(sessionId) ?? [];
+    const snapshotIds = new Set(snapshotCrons.map((c) => c.cron.id));
+    const durableCrons = (fileFace?.crons ?? []).filter((c) => !snapshotIds.has(c.id));
+    // workflows 合账：磁盘面（journal 解析出 phases）∪ 快照面（name/status 权威），
+    // 同 runId 快照行补名与状态、磁盘行出阶段结构。合账前补采别名（回执滑出
+    // seed 窗口的长会话——重启后taskId↔runId 映射靠这里补全，双行才合得拢）。
+    deps.activityTracker?.ensureWorkflowAliases(sessionId);
+    const trackedWorkflows = deps.activityTracker?.workflowsOf(sessionId);
+    const diskWorkflows = fileFace?.workflows ?? [];
+    const mergedWorkflows = [
+      ...(trackedWorkflows ?? new Map()).values(),
+      ...diskWorkflows.filter((w) => !trackedWorkflows?.has(w.runId)),
+    ].map((w) => {
+      const disk = diskWorkflows.find((d) => d.runId === w.runId);
+      return {
+        runId: w.runId,
+        ...(w.name ? { name: w.name } : {}),
+        ...(w.description ? { description: w.description } : {}),
+        status: w.status,
+        ...(disk?.phases?.length ? { phases: disk.phases } : {}),
+        ...(disk?.startedAt ? { startedAt: disk.startedAt, updatedAt: disk.updatedAt } : {}),
+      };
+    });
     sendJson(res, 200, {
       supported: true,
       agents: mergedAgents,
@@ -775,6 +811,13 @@ export async function handleSessionInsightRoutes(
         status: s.status,
         lastSeenAt: s.lastSeenAt,
       })),
+      crons: [
+        ...snapshotCrons.map((c) => ({ ...c.cron, source: 'session' as const })),
+        ...durableCrons,
+      ],
+      backgroundSessions: fileFace?.backgroundSessions ?? null,
+      workflows: mergedWorkflows.length > 0 ? mergedWorkflows : null,
+      messages: deps.activityTracker?.messagesOf(sessionId) ?? null,
     });
     return true;
   }

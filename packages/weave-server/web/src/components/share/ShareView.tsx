@@ -4,9 +4,11 @@ import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { TerminalView } from '@/components/TerminalView';
 import { Tooltip } from '@/components/ui/tooltip';
 import { WeaveMark } from '@/components/WeaveLogo';
-import { setThemePreference, useThemePreference } from '@/lib/theme';
+import { setThemePreference, useTheme, useThemePreference } from '@/lib/theme';
+import { useIsCoarsePointer } from '@/lib/use-media-query';
 import { promptOf, turnSummaryOf, formatStamp } from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from '@weavecode/core/harness';
+import { danmakuStyleOf } from '@/components/share/DanmakuOverlay';
 import { conversationOf, withNarration } from '@/components/tasks/conv-model';
 import { convUnits, NarrationStack } from '@/components/tasks/conv-stack';
 import { Collapsible } from '@/components/tasks/conv-widgets';
@@ -45,6 +47,8 @@ interface ShareSessionPayload {
     projectName: string | null;
     lastSeenAt: string;
     createdAt: string;
+    /** 回合开合服务端基线（主对话同源）；null = 判不动（旧 daemon），回事件推断。 */
+    turnOpen: boolean | null;
     webInstanceId: string | null;
   } | null;
   events: HookEventRow[];
@@ -189,13 +193,23 @@ export function ShareView({ shareId }: { shareId: string }) {
   const t = useT();
   const [meta, setMeta] = useState<ShareMeta | null>(null);
   const [notFound, setNotFound] = useState<null | 'not-found' | 'revoked'>(null);
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState(() => {
+    // 本机记住的口令预填（验证成功过才落账）：进页即可直接点「进入」。
+    try {
+      return localStorage.getItem(PASS_KEY_PREFIX + shareId) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [payload, setPayload] = useState<ShareSessionPayload | null>(null);
   const [tab, setTab] = useState<'chat' | 'terminal'>('chat');
   const lastId = useRef(0);
   const themePref = useThemePreference();
+  // 弹幕配色看**解析后的实际主题**——themePref 是偏好（auto 跟系统），auto +
+  // 系统浅色时按偏好判会算成深色页、胶囊发白（实测）。
+  const themeActual = useTheme();
   const [name, setName] = useState(storedName);
 
   const loadMeta = useCallback(() => {
@@ -238,6 +252,12 @@ export function ShareView({ shareId }: { shareId: string }) {
         method: 'POST',
         body: JSON.stringify({ password }),
       });
+      // 本机记住口令（写失败不影响登录）：下次进页预填。
+      try {
+        localStorage.setItem(PASS_KEY_PREFIX + shareId, password);
+      } catch {
+        // 隐私模式写不进
+      }
       setPassword('');
       // 名字登记：没存过就随机分配一枚并落盘（可改名）
       if (!storedName()) {
@@ -273,10 +293,15 @@ export function ShareView({ shareId }: { shareId: string }) {
         if (prev === null || opts.replace) {
           return { ...(prev ?? { session: null, narration: null }), events: [...events] };
         }
+        // 按 id 排序合并：SSE 补帧与慢轮询批可能带着**中间缺口**的行
+        //（after 游标各头各拉），追加到尾部会把缺的永远留在缺口里
         const seen = new Set(prev.events.map((e) => e.id));
         const fresh = events.filter((e) => !seen.has(e.id));
         if (fresh.length === 0) return prev;
-        return { ...prev, events: [...prev.events, ...fresh] };
+        return {
+          ...prev,
+          events: [...prev.events, ...fresh].sort((a, b) => a.id - b.id),
+        };
       });
       const fresh = events.filter((e) => e.id > lastId.current);
       for (const e of fresh) lastId.current = Math.max(lastId.current, e.id);
@@ -350,10 +375,16 @@ export function ShareView({ shareId }: { shareId: string }) {
         try {
           const frame = JSON.parse(ev.data) as { type?: string; kind?: string; eventId?: number };
           if (frame.type !== 'hook' || typeof frame.eventId !== 'number') return;
-          // 只补事件行本体（narration/session 由慢速刷新管）
-          void guestFetch<{ events: HookEventRow[] }>(`/api/share/${shareId}/session?after=${frame.eventId - 1}`)
+          // 补事件行 + 回合开合基线（Stop 帧一到「生成中」即退，不等 60s 慢刷）
+          void guestFetch<ShareSessionPayload & { hasMore?: boolean }>(
+            `/api/share/${shareId}/session?after=${frame.eventId - 1}`,
+          )
             .then((d) => {
-              if (!stopped && d.events.length > 0) absorbEvents(d.events);
+              if (stopped) return;
+              if (d.events.length > 0) absorbEvents(d.events);
+              if (d.session) {
+                setPayload((prev) => (prev ? { ...prev, session: d.session } : prev));
+              }
             })
             .catch(() => {});
         } catch {
@@ -453,11 +484,16 @@ export function ShareView({ shareId }: { shareId: string }) {
             </div>
             {meta.projectName && <span className="text-xs text-neutral-500">{meta.projectName}</span>}
           </div>
+          {/* 凭据身份标记：hidden username（固定值）让浏览器把分享口令存成 origin 下
+              与 dashboard 登录密码并行的第二条凭据（同 origin 消歧键 = username）；
+              name 独立命名空间，不与登录页共用。 */}
+          <input type="text" hidden readOnly value={`share:${shareId}`} autoComplete="username" />
           <input
             type="password"
+            name="weaveSharePassphrase"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && password && void login()}
             placeholder={t('share.guestPasswordPlaceholder')}
             className="w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-center text-sm text-neutral-200 placeholder:text-neutral-600 outline-none focus:border-neutral-600"
             autoFocus
@@ -533,14 +569,14 @@ export function ShareView({ shareId }: { shareId: string }) {
           <ConversationView
             events={payload?.events ?? []}
             narration={payload?.narration ?? null}
-            running={turnRunning(payload?.events ?? [])}
+            running={payload?.session?.turnOpen != null ? payload.session.turnOpen : turnRunning(payload?.events ?? [])}
             sessionId={session?.sessionId ?? ''}
           />
         ) : session?.webInstanceId ? (
           <TerminalView instanceId={session.webInstanceId} interactive={false} />
         ) : null}
       </main>
-      <DanmakuBar shareId={shareId} name={name} onName={setName} />
+      <DanmakuBar shareId={shareId} name={name} onName={setName} light={themeActual === 'light'} />
     </div>
   );
 }
@@ -548,7 +584,14 @@ export function ShareView({ shareId }: { shareId: string }) {
 // ---- 弹幕（访客可发；名字登记 localStorage 持久，随机分配可改） ----
 
 const DANMAKU_POLL_MS = 3_000;
+/** 弹幕飞行时长（与 .share-danmaku-fly 的 animationDuration 一致）：超时强摘兜底——
+ *  条目被挤出渲染窗时 DOM 卸载、animationend 永不触发，没有超时就会滞留 state、
+ *  之后又滑回渲染窗动画重播（「循环乱飞」）。 */
+const DANMAKU_FLY_MS = 12_000;
 const NAME_KEY = 'weave:share-name';
+/** 分享口令的本机记住（按 shareId 分存，验证成功才写）：访客重进免输。
+ *  浏览器密码管理器照常可存（表单已语义化标记），两层记忆互不依赖。 */
+const PASS_KEY_PREFIX = 'weave:share-pass:';
 /** 弹幕历史与拉取游标落 IndexedDB（刷新不丢）：一行一分享（rows + 游标）。
  *  服务端账 10 分钟滚动，本地历史比它长——刷新只拉 after=游标 的增量，历史
  *  全部来自本地。 */
@@ -633,17 +676,23 @@ function storedName(): string {
   }
 }
 
-function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; onName: (n: string) => void }) {
+function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: string; onName: (n: string) => void; light: boolean }) {
   const t = useT();
   const [editingName, setEditingName] = useState(false);
   const [text, setText] = useState('');
   // flying：待发射的弹幕（横飞动画进行中）；history：本地历史（IndexedDB，
   // 刷新不丢——服务端账 10 分钟滚动，本地是长账）。游标 = 本地最大 seq，
   // 服务端只发增量。
-  const [flying, setFlying] = useState<ShareDanmakuRow[]>([]);
+  const [flying, setFlying] = useState<Array<{ row: ShareDanmakuRow; at: number }>>([]);
   const [history, setHistory] = useState<ShareDanmakuRow[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  // 已吸收的 seq（同步更新）：并发拉拍重叠、进页游标回卷都靠它挡重——
+  // 同一行无论被几拍带回，飞层与历史都只进一次
+  const seenRef = useRef<Set<number>>(new Set());
+  // 本地历史读完才开拉：否则首拍带着空纪元回全量窗、随后又被本地历史
+  // 回卷游标，下一拍整批重拉重飞
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   // 抽屉高度（px，拖顶边调）：默认 160、最小 120、最大半个视口
   const [drawerH, setDrawerH] = useState(160);
   const lastSeq = useRef(0);
@@ -655,10 +704,14 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   useEffect(() => {
     let alive = true;
     void readHistory(shareId).then((saved) => {
-      if (!alive || !saved || saved.rows.length === 0) return;
-      epochRef.current = saved.epoch;
-      lastSeq.current = Math.max(...saved.rows.map((d) => d.seq));
-      setHistory(saved.rows);
+      if (!alive) return;
+      if (saved && saved.rows.length > 0) {
+        epochRef.current = saved.epoch;
+        lastSeq.current = Math.max(...saved.rows.map((d) => d.seq));
+        seenRef.current = new Set(saved.rows.map((d) => d.seq));
+        setHistory(saved.rows);
+      }
+      setHistoryLoaded(true);
     });
     return () => {
       alive = false;
@@ -687,26 +740,49 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   }, []);
 
   const absorb = useCallback(
-    (rows: ShareDanmakuRow[], opts: { reset?: boolean } = {}): void => {
-      // 纪元变化（或 reset）= 旧账作废：飞层清掉、历史从这份重记
+    (rows: ShareDanmakuRow[], opts: { reset?: boolean; src?: string } = {}): void => {
+      // 纪元变化（或 reset）= 旧账作废：飞层清掉、历史从这份重记。**不带
+      // epochRef 非空前置**——daemon 重启后 seq 归零，新账 seq=1 会被旧纪元的
+      // seen/lastSeq 当已见丢弃（实测自己发的弹幕消失）；服务端回了行就是
+      // 权威纪元，对不上本地记的一律换账。
       const incomingEpoch = rows[0]?.epoch ?? '';
-      const reset = opts.reset === true || (epochRef.current !== '' && incomingEpoch !== '' && incomingEpoch !== epochRef.current);
+      const reset = opts.reset === true || (incomingEpoch !== '' && incomingEpoch !== epochRef.current);
       if (reset) {
         epochRef.current = incomingEpoch;
-        setFlying(rows.slice(-6));
+        seenRef.current = new Set();
+        const fresh = rows.slice(-6);
+        for (const d of fresh) seenRef.current.add(d.seq);
+        console.debug('[danmaku] reset', { src: opts.src, epoch: incomingEpoch, n: rows.length });
+        setFlying(fresh.map((row) => ({ row, at: Date.now() })));
         setHistory(rows.slice(-200));
         writeHistory(shareId, rows.slice(-200), incomingEpoch);
         lastSeq.current = rows.length > 0 ? Math.max(...rows.map((d) => d.seq)) : 0;
         return;
       }
       if (rows.length === 0) return;
-      const seqs = rows.map((d) => d.seq).filter((n) => Number.isFinite(n));
-      if (seqs.length === 0) return;
-      lastSeq.current = Math.max(lastSeq.current, ...seqs);
-      setFlying((prev) => [...prev, ...rows].slice(-20));
+      const fresh = rows.filter((r) => Number.isFinite(r.seq) && !seenRef.current.has(r.seq));
+      console.debug('[danmaku] absorb', {
+        src: opts.src ?? 'poll',
+        n: rows.length,
+        fresh: fresh.length,
+        seen: seenRef.current.size,
+        lastSeq: lastSeq.current,
+        seqs: rows.map((d) => d.seq),
+      });
+      if (fresh.length === 0) return;
+      for (const d of fresh) seenRef.current.add(d.seq);
+      lastSeq.current = Math.max(lastSeq.current, ...fresh.map((d) => d.seq));
+      // 进飞层前再按 seq 挡一道（flying 里已有 = 还在飞，不重发）。每条带
+      // 入队时刻，渲染时超时强摘（见渲染段）——不靠 animationend 兜底。
+      const nowMs = Date.now();
+      setFlying((prev) => {
+        const inFlight = new Set(prev.map((e) => e.row.seq));
+        const add = fresh.filter((d) => !inFlight.has(d.seq));
+        if (add.length !== fresh.length) console.debug('[danmaku] in-flight dedupe', { drop: fresh.length - add.length });
+        return [...prev, ...add.map((d) => ({ row: d, at: nowMs }))].slice(-6);
+      });
       setHistory((prev) => {
-        const seen = new Set(prev.map((d) => d.seq));
-        const next = [...prev, ...rows.filter((r) => !seen.has(r.seq))].slice(-200);
+        const next = [...prev, ...fresh].slice(-200);
         writeHistory(shareId, next, epochRef.current);
         return next;
       });
@@ -718,6 +794,7 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
   // （延迟 ≤3s，不发弹幕的窗口也靠这拍看到，零新通道）。带 epoch：服务端纪元
   // 变了回全量，本地按 reset 重记。
   useEffect(() => {
+    if (!historyLoaded) return;
     let stopped = false;
     const pull = async (): Promise<void> => {
       try {
@@ -736,28 +813,26 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
       stopped = true;
       clearInterval(timer);
     };
-  }, [shareId, absorb]);
+  }, [shareId, absorb, historyLoaded]);
 
   const send = useCallback(async () => {
     const body = text.trim();
-    if (!body || sending) return;
+    if (!body || sending || !historyLoaded) return;
     setSending(true);
     try {
-      await guestFetch(`/api/share/${shareId}/danmaku`, {
+      // POST 响应自带本条 row：就地发射（零延迟），不再另发 GET——那一路与 3s
+      // 轮询并发时同批重叠，是重复弹幕的源头之一。其他窗口靠轮询跟上。
+      const r = await guestFetch<{ danmaku: ShareDanmakuRow }>(`/api/share/${shareId}/danmaku`, {
         method: 'POST',
         body: JSON.stringify({ text: body, sender: name.trim() || undefined }),
       });
       setText('');
-      // 发完立刻拉一拍：本窗口零延迟发射（其他窗口 ≤3s 跟上）
-      const data = await guestFetch<{ danmaku: ShareDanmakuRow[] }>(
-        `/api/share/${shareId}/danmaku?after=${lastSeq.current}&epoch=${encodeURIComponent(epochRef.current)}`,
-      );
-      absorb(data.danmaku);
+      absorb([r.danmaku], { src: 'send' });
     } catch {
       // 发送失败静默（下一条再试）
     }
     setSending(false);
-  }, [shareId, text, name, sending, absorb]);
+  }, [shareId, text, name, sending, absorb, historyLoaded]);
 
   const commitName = (): void => {
     const next = name.trim().slice(0, 24) || randomGuestName();
@@ -772,20 +847,58 @@ function DanmakuBar({ shareId, name, onName }: { shareId: string; name: string; 
 
   return (
     <div className="relative shrink-0 border-t border-edge/[0.08] bg-neutral-950/95 px-3 pb-1.5 pt-1">
-      {/* 横飞层：新弹幕从右侧进场、匀速左移飞出（子弹幕流）。轨道 = seq 哈希
-          （数组增减不引起别的条跳道）；动画一结束（完整飞出视口）即摘。 */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-full h-24 overflow-hidden" aria-hidden>
-        {flying.slice(-6).map((d) => (
-          <div
-            key={d.seq}
-            className="share-danmaku-fly absolute whitespace-nowrap rounded-full bg-neutral-900/80 px-2.5 py-1 text-xs text-neutral-200 shadow-mac"
-            style={{ top: `${(d.seq % 4) * 22}px`, animationDuration: '12s' }}
-            onAnimationEnd={() => setFlying((prev) => prev.filter((x) => x.seq !== d.seq))}
-          >
-            <span className="mr-1.5 rounded bg-sky-500/25 px-1 py-px text-10 font-medium text-sky-300">{d.sender}</span>
-            {d.text}
-          </div>
-        ))}
+      {/* 横飞层：新弹幕从右侧进场、匀速左移飞出（子弹幕流）。**fixed 全视口**——
+          纵向落点 = style.y 视口高度百分比（全屏随机，与主框飞层同布局）；外观
+          （颜色/字号/透明度/速度）= 后端广播时随机的 style（各端统一）。动画
+          结束即摘，超时强摘兜底（被挤出渲染窗的条目收不到 animationend）。 */}
+      <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden>
+        {(() => {
+          const nowMs = Date.now();
+          // 渲染前按 seq 去重（最后防线）+ 超时强摘：飞完的、收不到动画结束
+          // 事件的，到点一律出列——state 里不留残影，不会滑回重播
+          const seenFly = new Set<number>();
+          const flyRows = flying.filter(({ row, at }) => {
+            if (nowMs - at > DANMAKU_FLY_MS + 500) return false;
+            if (seenFly.has(row.seq)) return false;
+            seenFly.add(row.seq);
+            return true;
+          });
+          if (flyRows.length !== flying.length) {
+            const expired = flying.length - flyRows.length;
+            window.setTimeout(() => {
+              const keepAt = Date.now() - DANMAKU_FLY_MS - 500;
+              setFlying((prev) => prev.filter((e) => e.at > keepAt));
+            }, 0);
+            if (expired > 0) console.debug('[danmaku] render expire/dedupe', { expired });
+          }
+          return flyRows.map(({ row: d }) => {
+            const st = danmakuStyleOf(d, light);
+            return (
+              <div
+                key={d.seq}
+                className="share-danmaku-fly absolute whitespace-nowrap rounded-full px-2.5 py-1 shadow-mac"
+                style={{
+                  top: `${st.topPct}vh`,
+                  animationDuration: `${(12 + st.speedIdx * 2)}s`,
+                  color: st.color,
+                  fontSize: `${st.fontSize}px`,
+                  opacity: st.opacity,
+                  background: st.pillBg,
+                  border: st.pillBorder,
+                }}
+                onAnimationEnd={() => setFlying((prev) => prev.filter((x) => x.row.seq !== d.seq))}
+              >
+                <span
+                  className="mr-1.5 rounded px-1 py-px text-10 font-medium"
+                  style={{ background: light ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)' }}
+                >
+                  {d.sender}
+                </span>
+                {d.text}
+              </div>
+            );
+          });
+        })()}
       </div>
       {/* 历史收纳条：回到文档流（贴输入框上沿、不盖对话文字），高度只比图标
           上下各多 1px；整条可点，矮梯形拉手，点击展开历史抽屉（本窗口收过的
@@ -935,9 +1048,8 @@ function ConversationView({
 }) {
   const t = useT();
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [events.length]);
+  // 触屏翻页手势挂 coarse 指针（与主对话同判据）；写死 false = 移动端滑动失效。
+  const coarse = useIsCoarsePointer();
 
   // 与主对话同一渲染链：events → conversationOf → withNarration（过程输出并入）
   // → convUnits（连续旁白折叠层）。只读面 selecting 恒 false。
@@ -946,6 +1058,20 @@ function ConversationView({
     [events, narration],
   );
   const units = useMemo(() => convUnits(entries), [entries]);
+  // 新消息钉底：仅当**渲染单元数**增加且用户已在底部附近才滚——events.length
+  // 每拍微变（旁白键合并/翻页批注入）都触发 scrollIntoView 会表现为反复从头滚
+  //（重排时视口先到顶、smooth 钉底再来一遍）。
+  const unitCount = units.length;
+  const prevUnitCount = useRef(unitCount);
+  useEffect(() => {
+    if (unitCount === prevUnitCount.current) return;
+    prevUnitCount.current = unitCount;
+    const scroller = bottomRef.current?.closest('main');
+    const nearBottom =
+      scroller == null ||
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
+    if (nearBottom) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [unitCount]);
   // 折叠态机（对齐 SessionMessages）：手动账优先，没记过账 = 最新那条展开
   // （回复与发送各认各的最新；旁白段不认——它们收纳在叠层里）
   const [expanded, setExpanded] = useState<Map<string, boolean>>(new Map());
@@ -980,7 +1106,7 @@ function ConversationView({
           // group/stack：桌面翻页箭头挂 hover 在这层（opacity-0 → group-hover 显）
           return (
             <div key={unit.group.key} className="flex justify-start group/stack">
-              <NarrationStack group={unit.group} sessionId={sessionId} active selecting={false} coarse={false} isOpen={isOpen} toggleOpen={toggleOpen} />
+              <NarrationStack group={unit.group} sessionId={sessionId} active selecting={false} coarse={coarse} previewable={false} isOpen={isOpen} toggleOpen={toggleOpen} />
             </div>
           );
         }

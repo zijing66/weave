@@ -9,6 +9,7 @@ import {
   isGenerating,
   isNarrating,
   insertNarrationSegs,
+  mergeNewestPage,
   narrationKeyOf,
   promoteNarration,
   reconcileNarrationSegs,
@@ -24,6 +25,7 @@ import {
   readConvCache,
   writeConvCache,
   pruneConvCache,
+  resetConvCacheSigs,
   type ConvEntry,
 } from '../conv-model';
 import {
@@ -743,6 +745,35 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
     ]));
     expect(again.find((e) => e.key === 'u-b')?.narrated).toBe(true);
     expect(again.find((e) => e.key === 'u-a')?.narration).toBe(true);
+  });
+});
+
+describe('mergeNewestPage（最新一页续接对账）', () => {
+  it('补采条目（无 eventId 的旁白）不因 (eventId ?? 0) 恒 0 被搬到队首——页内的按时刻插回', () => {
+    const prev: ConvEntry[] = [
+      { key: 'e1', eventId: 1, role: 'user', at: at(1), text: '旧问' },
+      { key: 'n3', role: 'assistant', at: at(3), text: '过程输出', narration: true },
+      { key: 'e5', eventId: 5, role: 'assistant', at: at(5), text: '旧答' },
+      { key: 'n6', role: 'assistant', at: at(6), text: '页内旁白', narration: true },
+    ];
+    const page: ConvEntry[] = [
+      { key: 'e5', eventId: 5, role: 'assistant', at: at(5), text: '旧答' },
+      { key: 'n6', role: 'assistant', at: at(6), text: '页内旁白', narration: true },
+      { key: 'e9', eventId: 9, role: 'user', at: at(9), text: '新问' },
+    ];
+    const out = mergeNewestPage(prev, page);
+    expect(out.map((e) => e.key)).toEqual(['e1', 'n3', 'e5', 'n6', 'e9']);
+  });
+  it('页首之前的补采条目留队首；空档里的事件条目保留（靠拉历史补）', () => {
+    const prev: ConvEntry[] = [
+      { key: 'n0', role: 'assistant', at: at(0), text: '开头旁白', narration: true },
+      { key: 'e5', eventId: 5, role: 'assistant', at: at(5), text: '空档旧答' },
+    ];
+    const page: ConvEntry[] = [
+      { key: 'e8', eventId: 8, role: 'user', at: at(8), text: '新问' },
+    ];
+    const out = mergeNewestPage(prev, page);
+    expect(out.map((e) => e.key)).toEqual(['n0', 'e5', 'e8']);
   });
 });
 
@@ -1602,6 +1633,7 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
 
   beforeEach(() => {
     store = new Map();
+    resetConvCacheSigs();
     vi.stubGlobal('indexedDB', { open: () => {
       const req = {
         onupgradeneeded: null as (() => void) | null,
@@ -1625,6 +1657,39 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     expect(await readConvCache('别的会话')).toBeNull();
   });
 
+  it('脏块签名：未变的块不重写；陈旧键（上一版有这版没有）删除；MAX 断块后纯旁白段并回同键块', async () => {
+    const putKeys: string[] = [];
+    const origSet = store.set.bind(store);
+    store.set = ((k: string, v: ChunkRec) => {
+      putKeys.push(k);
+      return origSet(k, v);
+    }) as typeof store.set;
+    writeConvCache('s1', [conv(1), conv(2)]);
+    await vi.waitFor(() => expect(store.size).toBe(1));
+    putKeys.length = 0;
+    // 同一版重写：签名相同 → 无 put
+    writeConvCache('s1', [conv(1), conv(2)]);
+    await vi.waitFor(() => expect(putKeys.every((k) => !k.startsWith('s1|')) || putKeys.length === 0).toBe(true));
+    // 键变化：旧键（s1|2）成陈旧块被删，新键（s1|3）写入
+    putKeys.length = 0;
+    writeConvCache('s1', [conv(3)]);
+    await vi.waitFor(() => expect(store.has('s1|3')).toBe(true));
+    await vi.waitFor(() => expect(store.has('s1|2')).toBe(false));
+    // 断块：120 条事件后跟纯旁白段——并回同键块而不是覆盖（独立会话防签名账串味）。
+    // waitFor 带内容断言：stub 事务 8 拍微任务后才批量应用 writes，waitFor 命中
+    // 键存在只说明 put 已生效，直接读才不会抢在 commit 前。
+    const many = Array.from({ length: 120 }, (_, i) => conv(i + 10));
+    const tailNarration: ConvEntry = { key: 'n9', role: 'assistant', at: at(9), text: 'nx', narration: true };
+    writeConvCache('s2', [...many, tailNarration]);
+    await vi.waitFor(() => {
+      const all = [...store.values()].flatMap((c) => c.entries);
+      expect(all.some((e) => e.key === 'n9')).toBe(true);
+    });
+    const cached2 = await readConvCache('s2');
+    expect(cached2?.some((e) => e.key === 'n9')).toBe(true);
+    expect(cached2?.some((e) => e.key === 'e10')).toBe(true);
+  });
+
   it('翻页到达的历史（带 cachedAt）保留并按原到达时刻计窗，不被新写覆盖', async () => {
     writeConvCache('s1', [conv(1), conv(2)]);
     await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
@@ -1642,13 +1707,17 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     expect(cached?.some((e) => e.eventId === 3)).toBe(true);
   });
 
-  it('超 24h 到达的块当没有（read 过滤），下次写盘顺手整块删', async () => {
+  it('超 24h 到达的块当没有（read 过滤）；写盘不再做超窗清理，归 pruneConvCache', async () => {
     const staleAt = Date.now() - 25 * 60 * 60_000;
     store.set('s1|1', { entries: [conv(1)], firstCachedAt: staleAt });
     expect(await readConvCache('s1')).toBeNull();
     writeConvCache('s1', [conv(2)]);
     await vi.waitFor(() => expect([...store.keys()].some((k) => k.endsWith('|2'))));
-    await vi.waitFor(() => expect(store.has('s1|1')).toBe(false));
+    // 写路径只按签名增量写本会话块：签名列没有的超窗旧块留在盘上，由
+    // pruneConvCache（全量落账时跑）清——写盘绝不承担全库扫描。
+    expect(store.has('s1|1')).toBe(true);
+    await pruneConvCache(null);
+    expect(store.has('s1|1')).toBe(false);
   });
 
   it('pruneConvCache：超窗块整删；不活跃超 24h 会话整批清、活跃会话窗内不动', async () => {

@@ -1,6 +1,8 @@
 import os from 'node:os';
 import path from 'node:path';
 import { readdir } from 'node:fs/promises';
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { openDatabase } from '../db/db.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { SessionShareRepository } from '../repositories/session-shares.js';
@@ -134,6 +136,23 @@ import { startFederationHeartbeat, type FederationHeartbeat } from './federation
 // 定位键，防污染派生物（后者留着会让新会话把自己报成活在别人的 pane 里）。
 delete process.env.CLAUDE_CODE_CHILD_SESSION;
 for (const key of TERMINAL_LOCATOR_ENV_KEYS) delete process.env[key];
+
+/**
+ * claude 后台会话目录（`~/.claude/jobs`）的轻指纹：根目录 mtime + 条目数拼接。
+ * bg 会话状态变化不产生父会话的 hook 事件，activityRefresher 靠它兜底失效；
+ * 目录读不到 = 空串（无 bg 会话面）。每 15s 一次 readdir，成本可忽略。
+ */
+function claudeJobsStamp(): string {
+  const home = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
+  if (!home) return '';
+  try {
+    const dir = join(home, '.claude', 'jobs');
+    const stat = statSync(dir);
+    return `${stat.mtimeMs}:${readdirSync(dir).length}`;
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Start the daemon in the current process. Reads port from the daemon state
@@ -612,17 +631,31 @@ export async function startDaemon(): Promise<void> {
     { key: 'sessionEffort', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
   );
   effortRefresher.start();
-  // 会话活动（子 agent/shell/任务）：事件账已在 ingest 时就地更新，这里只兜「SubagentStop
-  // 没到但文件面变了」的尾巴——失效帧让前端重拉 /activity 合账，不带快照。
+  // 会话活动（子 agent/shell/任务/crons/workflows/messages/后台会话）：事件账已在
+  // ingest 时就地更新，这里只兜「SubagentStop 没到但文件面变了」的尾巴——失效帧让
+  // 前端重拉 /activity 合账，不带快照。jobs 目录的 mtime 指纹并入：bg 会话状态变化
+  // （working→done）不产生父会话事件，是唯一的失效兜底。
   const activityRefresher = new SnapshotRefresher(
     () => {
       const out: Record<string, string> = {};
+      const jobsStamp = claudeJobsStamp();
       for (const s of hookSessions.listWithCounts()) {
         if (s.turnOpen !== true) continue;
         const agentIds = [...activityTracker.agentsOf(s.sessionId).keys()];
         const taskIds = [...activityTracker.shellsOf(s.sessionId).keys()];
-        if (agentIds.length === 0 && taskIds.length === 0) continue;
-        out[s.sessionId] = `${agentIds.length}:${taskIds.length}`;
+        const workflowIds = [...activityTracker.workflowsOf(s.sessionId).keys()];
+        const cronN = activityTracker.cronsOf(s.sessionId).length;
+        const msgN = activityTracker.messagesOf(s.sessionId).length;
+        if (
+          agentIds.length === 0 &&
+          taskIds.length === 0 &&
+          workflowIds.length === 0 &&
+          cronN === 0 &&
+          msgN === 0 &&
+          jobsStamp === ''
+        )
+          continue;
+        out[s.sessionId] = `${agentIds.length}:${taskIds.length}:${workflowIds.length}:${cronN}:${msgN}:${jobsStamp}`;
       }
       return out;
     },
