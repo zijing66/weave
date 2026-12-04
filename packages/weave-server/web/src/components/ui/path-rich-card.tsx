@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 import { copyImage } from '@/lib/clipboard';
-import { sessionFileDragUrl, setFileDrag } from '@/lib/file-drag';
+import { sessionFileDragUrl, setFileDrag, warmFileDrag } from '@/lib/file-drag';
 import { menuPos } from '@/lib/font-scale';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -177,6 +177,9 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
             e.preventDefault();
             e.stopPropagation();
             setMenu({ x: e.clientX, y: e.clientY });
+          }}
+          onPointerDown={() => {
+            if (dragUrl) warmFileDrag(dragUrl);
           }}
           onDragStart={(e) => {
             if (!dragUrl) return;

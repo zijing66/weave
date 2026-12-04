@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import {
   Bot,
   ChevronLeft,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ChevronRight,
   Clock,
   FolderGit2,
@@ -468,6 +470,35 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         ? 'text-amber-300'
         : 'text-neutral-300';
 
+  /** 全部展开/折叠双按钮（父折叠条右侧一对）：展开钮执行全展开、折叠钮执行全
+   *  折叠，两钮恒可用；stopPropagation 防触发本条自身的开合。 */
+  const bulkToggle = (applyExpand: () => void, applyCollapse: () => void) => (
+    <span className="flex shrink-0 items-center">
+      <button
+        type="button"
+        aria-label={t('tasks.activityExpandAll')}
+        onClick={(e) => {
+          e.stopPropagation();
+          applyExpand();
+        }}
+        className="rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.08] hover:text-neutral-200"
+      >
+        <ChevronsUpDown className="h-3 w-3" />
+      </button>
+      <button
+        type="button"
+        aria-label={t('tasks.activityCollapseAll')}
+        onClick={(e) => {
+          e.stopPropagation();
+          applyCollapse();
+        }}
+        className="rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.08] hover:text-neutral-200"
+      >
+        <ChevronsDownUp className="h-3 w-3" />
+      </button>
+    </span>
+  );
+
   /** 轮次行（折叠条）：头行 = 箭头 + 状态点 + 对端（跑马灯色跟状态走）+ 条数统计
    *  + 状态 tag + 末时刻；展开才渲染消息行。树状展开换多层折叠（用户裁决
    *  2026-12-04）——默认收起，一行一轮一眼扫完。 */
@@ -540,6 +571,26 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
           <span className="shrink-0 font-mono tabular-nums text-neutral-600">
             {threads.length}轮/{msgN}条
           </span>
+          {open && bulkToggle(
+            () =>
+              setOpenThreads((v) => {
+                const next = new Set(v);
+                for (let i = 0; i < threads.length; i++) {
+                  const th = threads[i]!;
+                  next.add(`${baseIdx + i}:${th.startedAt}:${th.peer}`);
+                }
+                return next;
+              }),
+            () =>
+              setOpenThreads((v) => {
+                const next = new Set(v);
+                for (let i = 0; i < threads.length; i++) {
+                  const th = threads[i]!;
+                  next.delete(`${baseIdx + i}:${th.startedAt}:${th.peer}`);
+                }
+                return next;
+              }),
+          )}
         </button>
         {open && threads.map((th, i) => threadRow(th, baseIdx + i))}
       </div>
@@ -567,6 +618,30 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
           />
           <span className="min-w-0 flex-1 truncate">{t('tasks.activityMsgHistory')}</span>
           <span className="shrink-0 font-mono tabular-nums">{historyThreads.length}</span>
+          {msgHistoryOpen && bulkToggle(
+            () => {
+              setMsgHistoryOpen(true);
+              setOpenThreads((v) => {
+                const next = new Set(v);
+                for (let i = 0; i < historyThreads.length; i++) {
+                  const th = historyThreads[i]!;
+                  next.add(`${i}:${th.startedAt}:${th.peer}`);
+                }
+                return next;
+              });
+            },
+            () => {
+              setMsgHistoryOpen(false);
+              setOpenThreads((v) => {
+                const next = new Set(v);
+                for (let i = 0; i < historyThreads.length; i++) {
+                  const th = historyThreads[i]!;
+                  next.delete(`${i}:${th.startedAt}:${th.peer}`);
+                }
+                return next;
+              });
+            },
+          )}
         </button>
       )}
       {msgHistoryOpen &&
@@ -585,8 +660,9 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
   );
 
   /** 组头：折叠箭头 + 图标座 + 名称 + 计数徽标。高度 ~32px；sticky——长列表滚动
-   *  时组名恒可见（市场侧栏标准做法）。 */
-  const groupHeader = (key: GroupKey, icon: LucideIcon, label: string, runningN: number, total: number) => {
+   *  时组名恒可见（市场侧栏标准做法）。extra = 组头右侧追加槽（如消息组的
+   *  全部展开/折叠）。 */
+  const groupHeader = (key: GroupKey, icon: LucideIcon, label: string, runningN: number, total: number, extra?: ReactNode) => {
     const open = openGroups[key];
     const Icon = icon;
     return (
@@ -603,6 +679,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         </span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <CountBadge running={runningN} total={total} />
+        {open && extra}
       </button>
     );
   };
@@ -641,7 +718,17 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
       {phase === 'ready' && (
         <>
           <section className="pb-1.5">
-            {groupHeader('agents', Bot, t('tasks.activityAgents'), running.agents, agents.length)}
+            {groupHeader(
+              'agents',
+              Bot,
+              t('tasks.activityAgents'),
+              running.agents,
+              agents.length,
+              bulkToggle(
+                () => setShowStopped((v) => ({ ...v, agents: true })),
+                () => setShowStopped((v) => ({ ...v, agents: false })),
+              ),
+            )}
             {openGroups.agents && (
               <div>
                 {recentFirst(agents.filter((a) => a.status === 'running')).map(agentRow)}
@@ -668,7 +755,17 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
             )}
           </section>
           <section className="pb-1.5">
-            {groupHeader('shells', Terminal, t('tasks.activityShells'), running.shells, shells.length)}
+            {groupHeader(
+              'shells',
+              Terminal,
+              t('tasks.activityShells'),
+              running.shells,
+              shells.length,
+              bulkToggle(
+                () => setShowStopped((v) => ({ ...v, shells: true })),
+                () => setShowStopped((v) => ({ ...v, shells: false })),
+              ),
+            )}
             {openGroups.shells && (
               <div>
                 {recentFirst(shells.filter((s) => s.status === 'running')).map(shellRow)}
@@ -701,6 +798,10 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
               t('tasks.activityBgSessions'),
               running.bgs,
               bgSessions.length,
+              bulkToggle(
+                () => setShowStopped((v) => ({ ...v, backgroundSessions: true })),
+                () => setShowStopped((v) => ({ ...v, backgroundSessions: false })),
+              ),
             )}
             {openGroups.backgroundSessions && (
               <div>
@@ -725,7 +826,25 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
             )}
           </section>
           <section className="pb-1">
-            {groupHeader('messages', Mail, t('tasks.activityMessages'), 0, messages.length)}
+            {groupHeader(
+              'messages',
+              Mail,
+              t('tasks.activityMessages'),
+              0,
+              messages.length,
+              bulkToggle(
+                () => {
+                  setOpenMsgSections({ msgOut: true, msgIn: true, msgFail: true });
+                  setMsgHistoryOpen(true);
+                  setOpenThreads(new Set(messageThreads.map((th, i) => `${i}:${th.startedAt}:${th.peer}`)));
+                },
+                () => {
+                  setOpenMsgSections({ msgOut: false, msgIn: false, msgFail: false });
+                  setMsgHistoryOpen(false);
+                  setOpenThreads(new Set());
+                },
+              ),
+            )}
             {openGroups.messages && (
               <div>
                 {messageThreadsList}
