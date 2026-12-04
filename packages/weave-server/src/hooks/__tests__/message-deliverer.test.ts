@@ -3988,6 +3988,7 @@ describe('MessageDeliverer 裁决表', () => {
   /** 与 claude 同形态：附件引用 = 裸绝对路径，每个一行，落在用户原文之后。 */
   const CLAUDE_ATTACH = {
     kinds: ['image', 'file'] as const,
+    terminalImagePaste: { keySequence: '\x1bv' },
     composePrompt: (text: string, files: readonly { path: string }[]) =>
       text ? `${text}\n\n${files.map((i) => i.path).join('\n')}` : files.map((i) => i.path).join('\n'),
   };
@@ -4165,6 +4166,70 @@ describe('MessageDeliverer 裁决表', () => {
     expect(got).toContain('纯文本仍走 socket');
     expect(got).not.toContain('D:/up/aa.png');
     inbox.close();
+  });
+
+  it('带图剪贴板通道：面声明 terminalImagePaste 且终端实现 pasteImages → 走它，正文不带图片路径行', async () => {
+    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    const pasteImages = vi.fn().mockResolvedValue(undefined);
+    const { surface } = surfaceWithImages();
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        surfaceFor: () => surface,
+        terminal: {
+          available: () => true,
+          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
+          sendText,
+          pasteImages,
+          sendKeys: vi.fn(),
+          closePane: vi.fn(),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop');
+    await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: '看看这个',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+      attachments: oneImage(),
+    });
+    expect(pasteImages).toHaveBeenCalledWith('pane-1', [expect.objectContaining({ path: 'D:/up/aa.png' })], '看看这个');
+    expect(sendText).not.toHaveBeenCalled();
+  });
+
+  it('带图回落：面没声明 terminalImagePaste（或终端无 pasteImages）→ 照旧路径行粘贴', async () => {
+    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    const pasteImages = vi.fn().mockResolvedValue(undefined);
+    const base = surfaceWithImages();
+    // 面声明被抹掉：attach 无 terminalImagePaste
+    const noDeclare = { ...base, surface: { ...base.surface, attach: { ...base.surface.attach, terminalImagePaste: undefined } } };
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        surfaceFor: () => noDeclare.surface,
+        terminal: {
+          available: () => true,
+          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
+          sendText,
+          pasteImages,
+          sendKeys: vi.fn(),
+          closePane: vi.fn(),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop');
+    await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: '看看这个',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+      attachments: oneImage(),
+    });
+    expect(sendText).toHaveBeenCalledWith('pane-1', '看看这个\n\nD:/up/aa.png');
+    expect(pasteImages).not.toHaveBeenCalled();
   });
 
   it('超长 prompt 层② 优先：socket 在场也走终端整块粘贴（宿主折叠成 paste 块）', async () => {

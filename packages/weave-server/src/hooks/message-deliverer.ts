@@ -42,7 +42,7 @@ import {
   modelCommand,
   sessionKeysTarget,
 } from './delivery/keys.js';
-import { hasImages, isLongPrompt, settleDelivered, spawnOnce, wireTextOf } from './delivery/channels.js';
+import { hasImages, isLongPrompt, settleDelivered, spawnOnce, terminalImagePasteOf, wireTextOf } from './delivery/channels.js';
 import {
   deliverHeadless as deliverHeadlessIn,
   deliverInject as deliverInjectIn,
@@ -214,6 +214,17 @@ export interface PromptTerminal {
   ): Promise<Record<string, SessionTerminal | null>>;
   /** 往 pane 注入一段 prompt（原文 + 提交键）。 */
   sendText(paneId: string, text: string): Promise<void>;
+  /**
+   * 带图投递的剪贴板通道（可缺省；`attach.terminalImagePaste` 声明了键序的
+   * harness 才有实现方）：逐张「剪贴板=图片路径 → 粘贴键」让宿主把图吃进
+   * 临时 images 目录（输入框变 `[Image #N]` 占位），正文走 text（不含路径行），
+   * 收尾提交。缺席 = 回落 sendText 的路径行粘贴（外部终端通道，宿主同样认）。
+   */
+  pasteImages?(
+    paneId: string,
+    images: readonly { path: string; mediaType: string; name: string }[],
+    text: string,
+  ): Promise<void>;
   /** 裸键序注入（作答的选项键 / 中断的 ESC：模态框只吃键盘，不吃粘贴文本）。 */
   sendKeys(paneId: string, keys: string): Promise<void>;
   /**
@@ -2586,7 +2597,24 @@ export class MessageDeliverer {
   /** 层② 终端注入终态（语义同中继：成功 delivered / 失败 failed 可见）。 */
   private async runTerminalPrompt(messageId: string, paneId: string, text: string): Promise<void> {
     const entry = this.memory.get(messageId);
-    await this.runTerminal(messageId, (terminal) => terminal.sendText(paneId, text), paneId);
+    const surface = entry ? this.surfaceOfSession(entry.sessionId) : null;
+    const images = entry?.attachments?.filter((a) => isImageMediaType(a.mediaType)) ?? [];
+    // 剪贴板通道：面声明了键序（claude）且终端有实现（headless）才走——宿主只认
+    // 「剪贴板 + 粘贴键」进图片，路径文本粘贴转换管线不跑（2026-12-04 实测定案）。
+    // 正文用原文（不带图片路径行），文件附件照旧走 composePrompt 的路径行。
+    const clipboardPaste =
+      entry && images.length > 0 && terminalImagePasteOf(surface) !== null;
+    await this.runTerminal(messageId, (terminal) => {
+      if (clipboardPaste && terminal.pasteImages && entry) {
+        const files = (entry.attachments ?? []).filter((a) => !isImageMediaType(a.mediaType));
+        const body =
+          files.length > 0 && surface?.attach
+            ? surface.attach.composePrompt(entry.text, files)
+            : entry.text;
+        return terminal.pasteImages(paneId, images, body);
+      }
+      return terminal.sendText(paneId, text);
+    }, paneId);
     // 带图补一记提交：paste 与末尾 CR 同拍写入时，claude 宿主消化附件块常把 CR 吞掉
     // （2026-11-11 实测：贴图消息全数要人工 enter；读屏探针认不出附件占位形态、
     // 永远失明）。隔一拍补打对已提交的空框是无操作、对被吞的那记是提交——两侧都安全。

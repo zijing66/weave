@@ -68,6 +68,21 @@ export function mergedTerminalChannel(
       : { locateScreens: webScreens }),
     sendText: async (paneId, text) =>
       viaHeadless(paneId) && headless ? headless.sendText(paneId, text) : external.sendText(paneId, text),
+    // 剪贴板图片通道（headless 独有实现）：外部终端的粘贴法不同（wezterm
+    // send-text 包装，无剪贴板语义），wrapper 只透传 headless 的——pane 落在
+    // 外部终端时 pasteImages 缺席，调用方自然回落 sendText 路径行粘贴。
+    ...(headless
+      ? {
+          pasteImages: async (paneId, images, text) => {
+            if (!viaHeadless(paneId)) {
+              return external.pasteImages
+                ? external.pasteImages(paneId, images, text)
+                : external.sendText(paneId, text);
+            }
+            return headless.pasteImages(paneId, images, text);
+          },
+        }
+      : {}),
     sendKeys: async (paneId, keys) =>
       viaHeadless(paneId) && headless ? headless.sendKeys(paneId, keys) : external.sendKeys(paneId, keys),
     getPaneText: async (paneId) => {

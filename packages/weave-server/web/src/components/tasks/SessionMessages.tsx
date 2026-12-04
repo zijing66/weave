@@ -1847,6 +1847,10 @@ export function SessionMessages({
                 const inlineSegs =
                   m.role === 'user' && m.attachments?.some(isImageUpload)
                     ? (pipe && pipePathSegments(pipe.text, m.attachments.filter(isImageUpload))) ??
+                      // 投递行已被回执销账（pipe 没了）且宿主没转记号（注入的路径
+                      // 文本宿主不转换）：正文本身按路径匹配切段，路径位置内联成图
+                      // ——气泡不再裸显路径（用户裁决 2026-12-04）。
+                      pipePathSegments(m.text, m.attachments.filter(isImageUpload)) ??
                       imageMarkerSegments(m.text, m.attachments.filter(isImageUpload))
                     : null;
                 const inlinedIds = new Set<string>();

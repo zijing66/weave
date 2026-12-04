@@ -17,6 +17,9 @@ import { CLAUDE_SIDE_QUESTION } from './side-question.js';
  */
 export const CLAUDE_ATTACH: AttachSpec = {
   kinds: ['image', 'file'],
+  // legacy alt+v（裸 ESC+v）。Kitty 形态 `ESC[118;3u` 实测无效——宿主没为
+  // alt 组合键开 kitty 编码，裸 0x1b+v 才到达粘贴键（与中断键梯子同一教训）。
+  terminalImagePaste: { keySequence: '\x1bv' },
   composePrompt(text, files) {
     // 原文里已含某附件路径（web 的占位胶囊序列化进来的）＝用户已亲手摆了位置，
     // 不再末尾追加——删掉胶囊路径就从原文消失，追加自动恢复（自愈）。
