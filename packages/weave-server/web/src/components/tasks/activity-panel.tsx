@@ -432,7 +432,9 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
   for (const th of messageThreads) {
     // 已完成（replied/failed 闭环）的过驻留窗即收纳；sent/received 还在等回信，
     // 驻留窗不收纳（等回信的状态本身就是活跃信息）。
-    if (th.retireAt <= nowTick && th.state !== 'sent' && th.state !== 'received') {
+    // 已闭环（replied/failed/received——接收是即时完成态）的过驻留窗即收纳；
+    // sent 还在等对端回信，不自动归档（「还没回」这个事实要一直可见）。
+    if (th.retireAt <= nowTick && th.state !== 'sent') {
       historyThreads.push(th);
     } else if (th.state === 'failed') failedThreads.push(th);
     else if (th.state === 'received') receivedThreads.push(th);
@@ -440,6 +442,14 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
   }
   /** 「历史」折叠段（默认收起；懒加载——折叠态不渲染行）。 */
   const [msgHistoryOpen, setMsgHistoryOpen] = useState(false);
+  /** 三分模块折叠条（发送/接收/失败）：默认展开——有新消息的桶一眼可见。 */
+  const [openMsgSections, setOpenMsgSections] = useState<Record<'msgOut' | 'msgIn' | 'msgFail', boolean>>({
+    msgOut: true,
+    msgIn: true,
+    msgFail: true,
+  });
+  /** 展开的轮次（key = idx:startedAt:peer——默认收起，点开看往返明细）。 */
+  const [openThreads, setOpenThreads] = useState<Set<string>>(new Set());
 
   /** 轮次状态点与文案：replied 绿 / sent 琥珀（超时待回应）/ failed 红 / received 蓝。 */
   const threadDot = (th: MessageThread): ActivityDot =>
@@ -458,64 +468,91 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         ? 'text-amber-300'
         : 'text-neutral-300';
 
-  /** 轮次行（卡片式）：头行 = 对端（跑马灯色跟状态走）+ 状态 + 末时刻；消息行收
-   *  在卡内（左侧缩进挂方向轴），与轮次头的层级一眼可分。 */
+  /** 轮次行（折叠条）：头行 = 箭头 + 状态点 + 对端（跑马灯色跟状态走）+ 条数统计
+   *  + 状态 tag + 末时刻；展开才渲染消息行。树状展开换多层折叠（用户裁决
+   *  2026-12-04）——默认收起，一行一轮一眼扫完。 */
   const threadRow = (th: MessageThread, idx: number) => {
     const tag = threadTag(th);
+    const open = openThreads.has(`${idx}:${th.startedAt}:${th.peer}`);
     return (
       <div
         key={`th:${th.startedAt}:${th.peer}:${idx}`}
-        className="ml-[22px] rounded border border-edge/[0.08] bg-edge/[0.03] px-1 py-0.5"
+        className="ml-[22px] overflow-hidden rounded border border-edge/[0.08] bg-edge/[0.03]"
       >
-        <div className="flex items-center gap-2 px-1 py-0.5 text-10">
+        <button
+          type="button"
+          onClick={() =>
+            setOpenThreads((v) => {
+              const k = `${idx}:${th.startedAt}:${th.peer}`;
+              const next = new Set(v);
+              if (next.has(k)) next.delete(k);
+              else next.add(k);
+              return next;
+            })
+          }
+          className="flex w-full items-center gap-2 px-1 py-0.5 text-left text-10 transition-colors hover:bg-edge/[0.04]"
+        >
+          <ChevronRight className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')} />
           <ActivityDotView state={threadDot(th)} />
-          <MarqueeText text={th.peer} className={cn('min-w-0 flex-1 font-medium', threadMarqueeTone(th))} />
+          <MarqueeText text={th.peer} grow={false} className={cn('min-w-0 flex-1 font-medium', threadMarqueeTone(th))} />
+          <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{th.rows.length}条</span>
           {tag && <StateTag text={tag.text} tone={tag.tone} />}
           <span className="shrink-0 font-mono tabular-nums text-neutral-600">{formatStamp(th.lastAt)}</span>
-        </div>
-        <div className="ml-[10px] border-l border-edge/[0.08] pl-1">
-          {th.rows.map((m, i) => messageRow(m, i))}
-        </div>
+        </button>
+        {open && (
+          <div className="ml-[10px] border-l border-edge/[0.08] pl-1">
+            {th.rows.map((m, i) => messageRow(m, i))}
+          </div>
+        )}
       </div>
     );
   };
 
-  /** 三分模块小节头（发送/接收/失败）：与组头同文法、缩进一档，空桶不渲染。 */
-  const msgSectionHeader = (label: string, count: number, tone: 'default' | 'amber' | 'red') => (
-    <div className="ml-[22px] mt-1 flex items-center gap-1.5 px-1 text-10 font-semibold">
-      <span
-        className={cn(
-          'inline-block h-1.5 w-1.5 rounded-full',
-          tone === 'red' ? 'bg-red-400' : tone === 'amber' ? 'bg-amber-400' : 'bg-blue-400',
-        )}
-      />
-      <span className={cn(tone === 'red' ? 'text-red-300' : tone === 'amber' ? 'text-amber-300' : 'text-neutral-400')}>{label}</span>
-      <span className="shrink-0 font-mono tabular-nums text-neutral-600">{count}</span>
-    </div>
-  );
+  /** 三分模块折叠条（发送/接收/失败）：箭头 + 色点 + 名 + 统计（轮数/条数），
+   *  与组头同文法、缩进一档；空桶不渲染。 */
+  const msgSection = (
+    key: 'msgOut' | 'msgIn' | 'msgFail',
+    label: string,
+    threads: MessageThread[],
+    tone: 'default' | 'amber' | 'red',
+    baseIdx: number,
+  ) => {
+    if (threads.length === 0) return null;
+    const open = openMsgSections[key];
+    const msgN = threads.reduce((n, th) => n + th.rows.length, 0);
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => setOpenMsgSections((v) => ({ ...v, [key]: !v[key] }))}
+          className="ml-[22px] mt-1 flex w-[calc(100%-22px)] items-center gap-1.5 rounded px-1 py-1 text-left text-10 font-semibold transition-colors hover:bg-edge/[0.04]"
+        >
+          <ChevronRight className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')} />
+          <span
+            className={cn(
+              'inline-block h-1.5 w-1.5 shrink-0 rounded-full',
+              tone === 'red' ? 'bg-red-400' : tone === 'amber' ? 'bg-amber-400' : 'bg-blue-400',
+            )}
+          />
+          <span className={cn('min-w-0 flex-1 truncate', tone === 'red' ? 'text-red-300' : tone === 'amber' ? 'text-amber-300' : 'text-neutral-400')}>
+            {label}
+          </span>
+          <span className="shrink-0 font-mono tabular-nums text-neutral-600">
+            {threads.length}轮/{msgN}条
+          </span>
+        </button>
+        {open && threads.map((th, i) => threadRow(th, baseIdx + i))}
+      </div>
+    );
+  };
 
-  /** 消息组内容：发送 / 接收 / 失败 三分（各桶内新→旧），「历史」收纳条在后
-   *  （懒加载——折叠态不渲染行）。 */
+  /** 消息组内容：发送 / 接收 / 失败 三条折叠条（各桶内新→旧），「历史」收纳条
+   *  在后（懒加载——折叠态不渲染行）。 */
   const messageThreadsList = (
     <>
-      {sentThreads.length > 0 && (
-        <div>
-          {msgSectionHeader(t('tasks.activityMsgOut'), sentThreads.length, 'default')}
-          {sentThreads.map((th, i) => threadRow(th, i))}
-        </div>
-      )}
-      {receivedThreads.length > 0 && (
-        <div>
-          {msgSectionHeader(t('tasks.activityMsgIn'), receivedThreads.length, 'amber')}
-          {receivedThreads.map((th, i) => threadRow(th, sentThreads.length + i))}
-        </div>
-      )}
-      {failedThreads.length > 0 && (
-        <div>
-          {msgSectionHeader(t('tasks.activityMsgFailed'), failedThreads.length, 'red')}
-          {failedThreads.map((th, i) => threadRow(th, sentThreads.length + receivedThreads.length + i))}
-        </div>
-      )}
+      {msgSection('msgOut', t('tasks.activityMsgOut'), sentThreads, 'default', 0)}
+      {msgSection('msgIn', t('tasks.activityMsgIn'), receivedThreads, 'amber', sentThreads.length)}
+      {msgSection('msgFail', t('tasks.activityMsgFailed'), failedThreads, 'red', sentThreads.length + receivedThreads.length)}
       {sentThreads.length + receivedThreads.length + failedThreads.length === 0 && historyThreads.length > 0 && (
         <p className="ml-[22px] px-1 py-0.5 text-10 text-neutral-600">{t('tasks.activityMsgHistory')}</p>
       )}
