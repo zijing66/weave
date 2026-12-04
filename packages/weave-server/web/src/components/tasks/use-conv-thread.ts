@@ -9,7 +9,7 @@ import {
 } from '@/lib/api';
 import { summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { usePullLoad } from '@/lib/pull-load';
-import { subscribeHook, subscribePush, type HookFrame } from '@/lib/sse';
+import { subscribeHook, subscribePush, subscribeSseConnection, sseConnected, type HookFrame } from '@/lib/sse';
 import { HARNESS_COMPACTION, isCompactionEnd } from './lifecycle';
 import type { SessionStatus } from './session-status';
 import {
@@ -20,6 +20,7 @@ import {
   isNarrating,
   failedTail,
   insertNarrationSegs,
+  mergeNewestPage,
   promoteNarration,
   reconcileNarrationSegs,
   removableOf,
@@ -82,25 +83,33 @@ export function useConvThread(deps: {
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   // 旁白段住在这同一份列表里（narration: true 条目），缓存只有一份数据。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
-  // 蒙版揭走 = 缓存批次画完：entries 首次落位（缓存读到，无缓存时网络页到也算）
-  // 后连等两帧 rAF——第一帧 commit、第二帧 paint。旁白（过程输出气泡）已进同一份
-  // IndexedDB 缓存、随缓存批次一起出画；实时增量（网络页对账/SSE/补采）不进揭幕
-  // 判据，到货照常渲染（2026-12-03 用户裁决：加载中只覆盖本地缓存加载）。
+  // 蒙版揭走 = 首屏气泡源到齐并画完：缓存读完结案 + 旁白首次落位 + entries 首次
+  // 落位（缓存读到或无缓存时网络页到）后连等两帧 rAF——第一帧 commit、第二帧
+  // paint。旁白（过程输出气泡）的对账接口与缓存是两条路：缓存里没有（24h 窗外
+  // /写盘前清过）时旁白比缓存晚到，不等它蒙版揭走后叠层才插进流中部（2026-12-04
+  // 用户实测）。之后的实时增量（SSE/轮边界补采）不进揭幕判据，到货照常渲染。
   const [renderReady, setRenderReady] = useState(false);
+  const [cacheSettled, setCacheSettled] = useState(false);
+  const [narrationReady, setNarrationReady] = useState(false);
   useEffect(() => {
     let alive = true;
     setEntries(null);
     setRenderReady(false);
+    setCacheSettled(false);
+    setNarrationReady(false);
     void readConvCache(sessionId).then((cached) => {
-      if (!alive || !cached) return;
-      setEntries((prev) => {
-        if (prev && prev.length > 0) {
-          // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
-          const seen = new Set(prev.map((e) => e.key));
-          return [...cached.filter((e) => !seen.has(e.key)), ...prev];
-        }
-        return cached;
-      });
+      if (!alive) return;
+      if (cached) {
+        setEntries((prev) => {
+          if (prev && prev.length > 0) {
+            // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
+            const seen = new Set(prev.map((e) => e.key));
+            return [...cached.filter((e) => !seen.has(e.key)), ...prev];
+          }
+          return cached;
+        });
+      }
+      setCacheSettled(true);
     });
     return () => {
       alive = false;
@@ -119,13 +128,40 @@ export function useConvThread(deps: {
   /** 作答回显（落定笔里解析的；没答过 / 无该面 = null，不摆）。 */
   const [answers, setAnswers] = useState<ReadonlyArray<{ at: string; question: string; answer: string }> | null>(null);
   /** 旁白：转录补采的中间 assistant 输出——并进 entries（narration 条目），
-   *  这里只留全量对账的合并入口（SSE 增量与缓存同走 entries）。 */
+   *  这里只留全量对账的合并入口（SSE 增量与缓存同走 entries）。
+   *  增量帧微节流：流式期间 daemon 每认出一段就推一帧，每帧全量重建 entries
+   *  + 整条派生链 + 全量 re-render（事件帧有 500ms 防抖、旁白帧没有——手机
+   *  流式掉帧的首要出处）。窗内 segs 累加，一拍并入。 */
+  const narrationThrottle = useRef<{ segs: NarrationSeg[]; timer: number | null }>({ segs: [], timer: null });
   const mergeNarration = useCallback(
     (segs: readonly NarrationSeg[], reconcile: boolean): void => {
       if (segs.length === 0) return;
-      setEntries((prev) =>
-        reconcile ? reconcileNarrationSegs(prev ?? [], segs) : insertNarrationSegs(prev ?? [], segs),
-      );
+      if (reconcile) {
+        // 全量对账不经节流（失败重试/轮边界拍是稀疏事件），且要盖掉窗内在途段
+        const t = narrationThrottle.current;
+        if (t.timer !== null) {
+          window.clearTimeout(t.timer);
+          t.timer = null;
+          t.segs = [];
+        }
+        setEntries((prev) => reconcileNarrationSegs(prev ?? [], segs));
+        return;
+      }
+      const t = narrationThrottle.current;
+      t.segs.push(...segs);
+      if (t.timer !== null) return;
+      t.timer = window.setTimeout(() => {
+        t.timer = null;
+        const pending = t.segs;
+        t.segs = [];
+        setEntries((prev) => insertNarrationSegs(prev ?? [], pending));
+      }, 250);
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      if (narrationThrottle.current.timer !== null) window.clearTimeout(narrationThrottle.current.timer);
     },
     [],
   );
@@ -137,9 +173,10 @@ export function useConvThread(deps: {
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
 
-  // 揭幕闸：缓存批次落位（null → 数组）即开始连等两帧 rAF 揭蒙版。
+  // 揭幕闸：缓存读完结案 + 旁白首次落位 + entries 首次落位，三闸齐才开始连等
+  // 两帧 rAF 揭蒙版。
   useEffect(() => {
-    if (entries === null || renderReady) return;
+    if (entries === null || !cacheSettled || !narrationReady || renderReady) return;
     let id2 = 0;
     const id1 = requestAnimationFrame(() => {
       id2 = requestAnimationFrame(() => setRenderReady(true));
@@ -148,7 +185,7 @@ export function useConvThread(deps: {
       cancelAnimationFrame(id1);
       cancelAnimationFrame(id2);
     };
-  }, [entries, renderReady]);
+  }, [entries, cacheSettled, narrationReady, renderReady]);
 
   /** 最新一页：与手上这批重叠就续接（保留翻过的旧页），不重叠整批换成新页
    *  ——宁可重翻，也不留一段看不见的空档。首屏窗口按渲染单元计：页尾落在
@@ -198,14 +235,7 @@ export function useConvThread(deps: {
         headDone = older.length < CONV_PAGE;
       }
       setHeadDone(headDone);
-      setEntries((prev) => {
-        const pageOldest = page[0]?.eventId;
-        if (!prev?.length || pageOldest === undefined) return page;
-        // 恒续接：保留旧窗口、前接新页——整包替换会把缓存/翻页攒下的历史冲掉
-        // （旁白来自独立全量接口不受影响，于是「用户气泡没了、叠层还在」）。
-        // pageOldest > prevNewest（中间有空档）也只裁到 pageOldest，空档靠拉历史补。
-        return [...prev.filter((e) => (e.eventId ?? 0) < pageOldest), ...page];
-      });
+      setEntries((prev) => mergeNewestPage(prev ?? [], page));
       setError(null);
     } catch (e) {
       fail(e);
@@ -275,15 +305,40 @@ export function useConvThread(deps: {
 
   /** 旁白全量对账（转录里认的）：整份重并（摘旧段再插新段）——转录被压缩重写
    *  / 换文件后旧段随 daemon 全量重解析自然退场，append 永不删会留孤儿。读崩
-   *  保留旧值：高频补采下偶发读崩不该把已摆出的卡片闪收走。 */
+   *  保留旧值。**失败单次重试**（治本）：旁白的触发面只有挂载与轮边界帧——
+   *  刷新恰逢 daemon 热重启时首拉失败，此后会话若没有新 hook 事件就永远不再
+   *  拉，气泡永久缺失（2026-12-03 用户实测）。本失败段 5s 后补一记（窗口数秒
+   *  级；成功即复位，不指数、不无限），与事件侧的三条自愈路对齐。 */
+  const narrationBusy = useRef(false);
+  const narrationRetried = useRef(false);
+  const narrationRetryTimer = useRef<number | null>(null);
   const loadNarration = useCallback(async (): Promise<void> => {
+    if (narrationBusy.current) return;
+    narrationBusy.current = true;
     try {
       const segs = await api.sessionNarration(sessionId);
+      narrationRetried.current = false;
       if (segs) mergeNarration(segs, true);
+      setNarrationReady(true); // 首次落位（成功也算）：揭幕闸等它，失败重试同拍置值
     } catch {
-      // 保留旧值：narration 是补采面，读崩多半是转录正被写，下一拍还会再来
+      setNarrationReady(true); // 失败也置：蒙版不能等重试（否则 5s 窗口蒙到底）
+      if (!narrationRetried.current && narrationRetryTimer.current === null) {
+        narrationRetried.current = true;
+        narrationRetryTimer.current = window.setTimeout(() => {
+          narrationRetryTimer.current = null;
+          void loadNarration();
+        }, 5_000);
+      }
+    } finally {
+      narrationBusy.current = false;
     }
   }, [mergeNarration, sessionId]);
+  useEffect(
+    () => () => {
+      if (narrationRetryTimer.current !== null) window.clearTimeout(narrationRetryTimer.current);
+    },
+    [],
+  );
 
   /** 回退锚点（转录里认的）：取不到就当没有——没 rewind 过 / 无该面是常态。 */
   const loadRewinds = useCallback(async (): Promise<void> => {
@@ -328,15 +383,24 @@ export function useConvThread(deps: {
       if (document.visibilityState !== 'visible') return;
       void refreshMessages();
       void loadNewest();
+      void loadNarration();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [refreshMessages, loadNewest]);
+  }, [refreshMessages, loadNewest, loadNarration]);
 
-  // 缓存写盘节流：entries 随 SSE 500ms 一拍刷新，逐拍 JSON.stringify 上百条长
-  // 正文再同步写 sessionStorage 会卡主线程（会话越长越明显）。攒到 2s 写一次，
-  // 切会话/卸载时补写最后一版——缓存只是加速，晚两秒不影响正确性。（写盘在
-  // thread 拼装之后，见下方「缓存写盘」——旁白条目随 thread 同窗落盘。）
+  // SSE 断→通补拍：daemon 热重启窗口（tsx watch 数秒）里 EventSource 自带重连，
+  // 但 connected 未翻转时订阅者收不到「恢复」——sse.ts 在每次 onopen（含重连）
+  // 都广播一次后，这里在恢复沿补拍旁白与对话（快速重启后旁白首拉失败的那条
+  // 自愈路，与失败重试互补）。loadNarration 自带在途闸，抖动期不叠发。
+  useEffect(
+    () =>
+      subscribeSseConnection(() => {
+        if (!sseConnected()) return;
+        void loadNarration();
+      }),
+    [loadNarration],
+  );
 
   // SSE：开/闭轮事件帧补对话尾部，其余事件帧刷生成中的滚动带，message.* 帧刷
   // 在途投递行（三路共用一次防抖）。**防抖窗内的事件只累加、不互相覆盖**：
@@ -633,35 +697,15 @@ export function useConvThread(deps: {
     });
     return () => cancelAnimationFrame(id);
   }, [thread, minimized]);
-  // 缓存写盘节流（entries 随 SSE 500ms 一拍刷新，逐拍 stringify 上百条长正文会卡
-  // 主线程）：攒到 2s 写一次，切会话/卸载时补写最后一版。写数据层 entries 本体
-  // ——旁白条目（narration: true）与事件条目同列表同窗落盘，读回来直接出画
-  // （缓存只有这一份数据——2026-12-03 用户裁决；pipe/升格本来就不在数据层，
-  // 拼装派生不进缓存）。
-  const latestEntries = useRef(entries);
-  latestEntries.current = entries;
-  const cacheTimer = useRef<number | null>(null);
-  const lastCacheWrite = useRef(0);
+  // 缓存写盘：entries 每拍立即落盘（写侧脏块签名只重写变化的块，单拍成本
+  // 压在尾部一块；无节流也无卸载补写——每拍已在盘上，刷新/崩溃不依赖浏览器
+  // 善举）。写数据层 entries 本体——旁白条目（narration: true）与事件条目
+  // 同列表同窗落盘，读回来直接出画（缓存只有这一份数据——2026-12-03 用户
+  // 裁决；pipe/升格本来就不在数据层，拼装派生不进缓存）。
   useEffect(() => {
     if (!entries || entries.length === 0) return;
-    if (cacheTimer.current !== null) return;
-    const wait = Math.max(0, 2_000 - (Date.now() - lastCacheWrite.current));
-    cacheTimer.current = window.setTimeout(() => {
-      cacheTimer.current = null;
-      lastCacheWrite.current = Date.now();
-      const cur = latestEntries.current;
-      if (cur && cur.length > 0) writeConvCache(sessionId, cur);
-    }, wait);
+    writeConvCache(sessionId, entries);
   }, [entries, sessionId]);
-  useEffect(
-    () => () => {
-      if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
-      cacheTimer.current = null;
-      const cur = latestEntries.current;
-      if (cur && cur.length > 0) writeConvCache(sessionId, cur);
-    },
-    [sessionId],
-  );
   /** 最新那条回复（计划也算一条）：缺省只展开它，更早的回复在气泡里收成三行。 */
   const newestAssistantKey = useMemo(() => {
     for (let i = thread.length - 1; i >= 0; i--) {

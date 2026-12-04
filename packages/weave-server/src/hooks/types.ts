@@ -20,6 +20,9 @@ export interface HookReport {
   /** 改名交付回执：本事件随 hook 响应实际下发的 sessionTitle（未下发 = null）。
    *  daemon 据此落定 pending_title——徽标在生效当拍清除，不待下一次上报。 */
   deliveredTitle?: string | null;
+  /** 采集时刻（hook-handler 落 inbox 那一拍盖章）：事件真实时刻。缺席（旧脚本）
+   *  = 入库时刻兜底——入库要排队，落库时刻可比真实时刻晚几十秒。 */
+  ts?: string | null;
 }
 
 /**

@@ -164,8 +164,24 @@ export function DirectoryPickerModal({
   /** 用户自加的快访项（行右键添加、右键移除；内置根不可移除）。 */
   const [quickAccess, setQuickAccess] = useState<string[]>([]);
   const [quickMenu, setQuickMenu] = useState<QuickMenu | null>(null);
-  /** 中栏|预览列两道分栏宽（文件浏览器同款 hook，会话级记忆）。 */
-  const { leftW, setLeftW, previewW, setPreviewW } = useColumnWidths('weave:picker-columns');
+  /** 中栏|预览列两道分栏宽（文件浏览器同款 hook）：比例基准 = 弹窗实宽（百分比
+   *  弹窗 ≠ 视口宽，相对视口算会在弹窗里整体错位），拖动落账也按弹窗宽回比例。 */
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const [dialogW, setDialogW] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const el = dialogRef.current;
+    if (!el) return;
+    const measure = () => setDialogW(el.getBoundingClientRect().width);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open]);
+  const { leftW, setLeftW, previewW, setPreviewW } = useColumnWidths(
+    'weave:picker-columns',
+    dialogW > 0 ? dialogW : undefined,
+  );
   /** 键盘导航接管标记（悬停不许抢回选中）。 */
   const kbdNav = useRef(false);
   const isDesktop = useMediaQuery('(min-width: 1024px)');
@@ -593,7 +609,11 @@ export function DirectoryPickerModal({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <div className="relative w-[720px] max-w-full h-[560px] max-h-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col max-lg:h-[100dvh] max-lg:max-h-none max-lg:max-w-none max-lg:w-full max-lg:rounded-none max-lg:border-0">
+      {/* 桌面按屏幕百分比（76%×78%，窄屏百分比会太小 → min-w/min-h 兜底）；<lg 全屏。 */}
+      <div
+        ref={dialogRef}
+        className="relative w-[76%] h-[78%] min-w-[560px] min-h-[440px] max-w-[1600px] rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col max-lg:h-[100dvh] max-lg:max-h-none max-lg:max-w-none max-lg:w-full max-lg:rounded-none max-lg:border-0"
+      >
         <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted max-lg:px-3">
           <Tooltip label={t('picker.up')} side="top">
             <button

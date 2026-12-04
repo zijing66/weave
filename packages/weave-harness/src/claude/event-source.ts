@@ -171,8 +171,18 @@ export interface BackgroundTaskFact {
   status: string;
   type?: string;
   description?: string;
+  /** Workflow 名（仅 type:'workflow' 条目携带）。 */
+  name?: string;
   agentType?: string;
   command?: string;
+}
+
+/** session_crons 快照条目（宿主 2.1.319 schema 实测恒 4 键，无其他键）。 */
+export interface SessionCronFact {
+  id: string;
+  schedule: string;
+  recurring: boolean;
+  prompt: string;
 }
 
 /** SSE event.ingested 帧的 Claude 协议扩展字段（web 任务面板子 agent 对账消费）。 */
@@ -182,6 +192,14 @@ export interface ClaudeFrameFacts {
   backgroundTasks?: BackgroundTaskFact[];
   /** 后台 shell 出生信号：PostToolUse(Bash) 异步返回的 backgroundTaskId。 */
   bgShell?: { taskId: string };
+  /** Stop/SubagentStop 的 session_crons 快照（声明性全集，crons 账整账替换的输入）。 */
+  sessionCrons?: SessionCronFact[];
+  /** PostToolUse(SendMessage) 出生标记（messages 流水的补拉触发位）。 */
+  sentMessage?: boolean;
+  /** 收到向跨会话消息标记（UserPromptSubmit 包裹——收件向流水的补拉触发位）。 */
+  crossSessionMessage?: boolean;
+  /** 任务清单工具（TaskCreate/TaskUpdate/TaskGet/TaskList/TodoWrite）触发位。 */
+  taskTools?: boolean;
   /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
   rawSource?: string;
 }
@@ -227,9 +245,46 @@ export function frameFacts(payload: FramePayloadLike | null): ClaudeFrameFacts {
         if (typeof x.description === 'string' && x.description) fact.description = x.description;
         if (typeof x.agent_type === 'string' && x.agent_type) fact.agentType = x.agent_type;
         if (typeof x.command === 'string' && x.command) fact.command = x.command;
+        if (typeof x.name === 'string' && x.name) fact.name = x.name;
         return fact;
       });
   }
+  // Stop/SubagentStop 帧透出 session_crons 快照（会话内定时任务声明性全集；
+  // 字段缺席 = 老版本宿主不发，不动账）。
+  let sessionCrons: SessionCronFact[] | undefined;
+  const cronsRaw = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).session_crons : undefined;
+  if (Array.isArray(cronsRaw)) {
+    sessionCrons = (cronsRaw as Array<Record<string, unknown>>)
+      .filter(
+        (x) =>
+          x &&
+          typeof x === 'object' &&
+          typeof x.id === 'string' &&
+          typeof x.schedule === 'string' &&
+          typeof x.prompt === 'string',
+      )
+      .map((x) => ({
+        id: x.id as string,
+        schedule: x.schedule as string,
+        recurring: x.recurring === true,
+        prompt: x.prompt as string,
+      }));
+  }
+  // SendMessage 出生标记：messages 流水的记账靠 tracker 读 toolInput/toolResponse，
+  // 帧上只要一个触发位（前端据此补拉）。
+  const sentMessage = payload?.eventType === 'PostToolUse' && payload.toolName === 'SendMessage';
+  // 收到向跨会话消息：宿主注入的 user turn 以 <cross-session-message 开头（tracker
+  // 同判据），帧上只要一个触发位。
+  const crossSessionMessage =
+    payload?.eventType === 'UserPromptSubmit' &&
+    typeof (payload.raw as { prompt?: unknown } | null)?.prompt === 'string' &&
+    ((payload.raw as { prompt: string }).prompt as string).startsWith('<cross-session-message');
+  // 任务清单是纯文件面（事件账不跟踪），TaskCreate/TaskUpdate 落盘后前端靠这条
+  // 触发位补拉——否则要等 15s refresher。
+  const taskTools =
+    payload?.eventType === 'PostToolUse' &&
+    typeof payload.toolName === 'string' &&
+    ['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TodoWrite'].includes(payload.toolName);
   // 后台 shell 出生信号：Bash 异步返回的 backgroundTaskId（command 就在本次
   // toolInput 侧的 tool_response 同帧拿不到——tracker 从 PostToolUse 的
   // toolInput.command 取，这里只报 id）。
@@ -245,6 +300,10 @@ export function frameFacts(payload: FramePayloadLike | null): ClaudeFrameFacts {
   if (spawnAgentId) facts.spawnAgentId = spawnAgentId;
   if (backgroundTasks) facts.backgroundTasks = backgroundTasks;
   if (bgShell) facts.bgShell = bgShell;
+  if (sessionCrons) facts.sessionCrons = sessionCrons;
+  if (sentMessage) facts.sentMessage = true;
+  if (crossSessionMessage) facts.crossSessionMessage = true;
+  if (taskTools) facts.taskTools = true;
   const rawSource =
     raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).source === 'string'
       ? ((raw as Record<string, unknown>).source as string)

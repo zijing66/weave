@@ -179,6 +179,12 @@ function drainClaim(deps: InboxDrainDeps, claimPath: string, attempts: Map<strin
     if (!adapter || !parsed.report.eventType) continue; // 不可归一化 → 丢此行
     try {
       const input = adapter.normalize(parsed.report, group.project.id) as HookEventInput;
+      // 采集时刻优先（hook 进程被宿主同步调用的那一拍 = 事件真实时刻）；
+      // 旧脚本没盖 ts = 入库时刻兜底（insert 自会盖章）。落库要排队（inbox
+      // tick/批量），入库时刻可比真实时刻晚几十秒——气泡按它排序会乱序。
+      if (typeof parsed.report.ts === 'string' && parsed.report.ts) {
+        input.createdAt = parsed.report.ts;
+      }
       // 合成会话（编排 fork 提取）不落库：行即焚，同归档口径。
       if (isSyntheticSession(input.sessionId)) continue;
       group.inputs.push(input);
@@ -524,7 +530,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
         source: record.input.source,
         payload,
       });
-      // 会话活动账：同挂点口径（解析后的 payload + frameFacts 已提的 agent/shell 事实）。
+      // 会话活动账：同挂点口径（解析后的 payload + frameFacts 已提的 agent/shell/cron 事实）。
       {
         const facts = frameFacts(payload);
         deps.activityTracker?.onEvent({
@@ -532,6 +538,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
           payload,
           ...(facts.backgroundTasks ? { backgroundTasks: facts.backgroundTasks } : {}),
           ...(facts.bgShell ? { bgShell: facts.bgShell } : {}),
+          ...(facts.sessionCrons ? { sessionCrons: facts.sessionCrons } : {}),
         });
       }
       // 旁路会话（/btw）：宿主不给这类 fork 留转录，判据归 harness 能力面；

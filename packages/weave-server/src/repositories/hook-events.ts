@@ -211,18 +211,24 @@ export class HookEventRepository {
     return rows.map((row) => toHookEvent(row));
   }
 
-  /** `types` 非空只取这些事件类型（对话视图按开/闭轮类型翻页，不拉整条事件链）。 */
+  /** `types` 非空只取这些事件类型（对话视图按开/闭轮类型翻页，不拉整条事件链）；
+   *  afterId = 增量游标（只取该 id 之后——访客增量拍按游标取，不整窗重发）。 */
   listBySession(
     sessionId: string,
     limit = 300,
     beforeId?: number,
     types?: readonly string[],
+    afterId?: number,
   ): HookEventRow[] {
     const conds = ['session_id = ?'];
     const params: (string | number)[] = [sessionId];
     if (beforeId != null) {
       conds.push('id < ?');
       params.push(beforeId);
+    }
+    if (afterId != null) {
+      conds.push('id > ?');
+      params.push(afterId);
     }
     if (types?.length) {
       conds.push(`event_type IN (${types.map(() => '?').join(',')})`);

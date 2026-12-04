@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { activityCountsOf, popoverBox, recentFirst, runningCountsOf } from '../activity-strip';
+import {
+  activityCountsOf,
+  groupMessageThreads,
+  recentFirst,
+  runningCountsOf,
+  THREAD_RETIRE_MS,
+} from '../activity-strip';
 import type { SessionActivity } from '@/lib/api';
 
 const base = (partial: Partial<SessionActivity>): SessionActivity => ({
@@ -7,6 +13,10 @@ const base = (partial: Partial<SessionActivity>): SessionActivity => ({
   agents: [],
   tasks: null,
   shells: [],
+  crons: null,
+  backgroundSessions: null,
+  workflows: null,
+  messages: null,
   ...partial,
 });
 
@@ -17,7 +27,18 @@ describe('activityCountsOf', () => {
   });
 
   it('codex 的 supported:false（全 null）同样 has:false', () => {
-    expect(activityCountsOf({ supported: false, agents: null, tasks: null, shells: null }).has).toBe(false);
+    expect(
+      activityCountsOf({
+        supported: false,
+        agents: null,
+        tasks: null,
+        shells: null,
+        crons: null,
+        backgroundSessions: null,
+        workflows: null,
+        messages: null,
+      }).has,
+    ).toBe(false);
   });
 
   it('任务进度 n/m 只数 completed', () => {
@@ -62,10 +83,24 @@ describe('activityCountsOf', () => {
       ),
     ).toMatchObject({ agents: 2, has: true });
   });
+
+  it('四类扩展也在 has 判据里：只有 workflow / 消息的会话按钮不置灰，total 含七类', () => {
+    expect(
+      activityCountsOf(base({ workflows: [{ runId: 'wf_1', status: 'completed' }] })).has,
+    ).toBe(true);
+    expect(
+      activityCountsOf(
+        base({
+          messages: [{ direction: 'out', peer: 'other', ok: true, at: '2026-12-04T00:00:00Z' }],
+          crons: [{ id: 'c', schedule: '* * * * *', recurring: true, prompt: 'p', source: 'durable' }],
+        }),
+      ),
+    ).toMatchObject({ has: true, total: 2 });
+  });
 });
 
 describe('runningCountsOf（图标上的分色计数）', () => {
-  it('只数正在活动的：agent/shell = running、任务 = in_progress', () => {
+  it('只数正在活动的：agent/shell/workflow = running、任务 = in_progress', () => {
     expect(
       runningCountsOf(
         base({
@@ -78,32 +113,14 @@ describe('runningCountsOf（图标上的分色计数）', () => {
             { id: '2', subject: 'b', status: 'completed', blocks: [], blockedBy: [] },
           ],
           shells: [{ taskId: 's', status: 'running', lastSeenAt: '2026-11-04T00:00:00Z' }],
+          workflows: [{ runId: 'wf_1', status: 'running' }],
         }),
       ),
-    ).toEqual({ agents: 1, tasks: 1, shells: 1 });
+    ).toEqual({ agents: 1, tasks: 1, shells: 1, workflows: 1 });
   });
 
-  it('全停了 → 三个都是 0（按钮退回总数）', () => {
-    expect(runningCountsOf(null)).toEqual({ agents: 0, tasks: 0, shells: 0 });
-  });
-});
-
-describe('popoverBox', () => {
-  it('宽屏：按设计宽 440 摆，left 跟着锚点', () => {
-    expect(popoverBox(300, 1440)).toEqual({ left: 300, width: 440 });
-  });
-
-  it('窄屏（手机 390）：宽度收到视口内，弹层不越界', () => {
-    const { left, width } = popoverBox(300, 390);
-    expect(width).toBe(374);
-    expect(left).toBeGreaterThanOrEqual(8);
-    expect(left + width).toBeLessThanOrEqual(390 - 8);
-  });
-
-  it('界面缩放 125%：设计宽按缩放放大后再收，不会甩出屏幕', () => {
-    const { left, width } = popoverBox(10, 390, 125);
-    expect(width).toBe(374);
-    expect(left).toBe(8);
+  it('全停了 → 四个都是 0（按钮退回总数）', () => {
+    expect(runningCountsOf(null)).toEqual({ agents: 0, tasks: 0, shells: 0, workflows: 0 });
   });
 });
 
@@ -124,5 +141,55 @@ describe('recentFirst', () => {
       { taskId: 'b', lastSeenAt: '2026-11-04T03:00:00Z' },
     ]);
     expect(rows.map((r) => r.taskId)).toEqual(['b', 'a', 'none']);
+  });
+});
+
+describe('groupMessageThreads（跨会话消息轮次分组）', () => {
+  const msg = (direction: 'out' | 'in', peer: string, at: string, ok: boolean | null = true) => ({
+    direction,
+    peer,
+    ok,
+    at,
+  });
+
+  it('发送+收到回应 = 一轮 replied；换对端即换轮', () => {
+    const threads = groupMessageThreads([
+      msg('out', 'alpha', '2026-12-04T00:00:00Z'),
+      msg('in', 'alpha', '2026-12-04T00:01:00Z'),
+      msg('out', 'beta', '2026-12-04T00:02:00Z'),
+    ]);
+    expect(threads).toHaveLength(2);
+    expect(threads[0]).toMatchObject({ peer: 'alpha', state: 'replied' });
+    expect(threads[0]?.rows).toHaveLength(2);
+    expect(threads[1]).toMatchObject({ peer: 'beta', state: 'sent' });
+  });
+
+  it('收到+随后回复 = 一轮（in 开轮、out 并入）；纯接收自成轮 received', () => {
+    const threads = groupMessageThreads([
+      msg('in', 'gamma', '2026-12-04T00:00:00Z', null),
+      msg('out', 'gamma', '2026-12-04T00:03:00Z'),
+      msg('in', 'delta', '2026-12-04T00:05:00Z', null),
+    ]);
+    expect(threads).toHaveLength(2);
+    expect(threads[0]).toMatchObject({ peer: 'gamma', state: 'replied' });
+    expect(threads[1]).toMatchObject({ peer: 'delta', state: 'received' });
+  });
+
+  it('发送失败（ok:false）→ 轮次 failed；已闭环轮次后再发起 = 新一轮', () => {
+    const threads = groupMessageThreads([
+      msg('out', 'eps', '2026-12-04T00:00:00Z', false),
+      msg('out', 'zeta', '2026-12-04T00:01:00Z'),
+      msg('in', 'zeta', '2026-12-04T00:02:00Z', null),
+      msg('out', 'zeta', '2026-12-04T00:03:00Z', false),
+    ]);
+    expect(threads[0]).toMatchObject({ peer: 'eps', state: 'failed' });
+    // zeta 第一轮 out→in 已闭环（replied）；随后的 out 是新一轮，失败标 failed。
+    expect(threads[1]).toMatchObject({ peer: 'zeta', state: 'replied' });
+    expect(threads[2]).toMatchObject({ peer: 'zeta', state: 'failed' });
+  });
+
+  it('驻留截止 = 组末 + 10 分钟', () => {
+    const threads = groupMessageThreads([msg('out', 'eta', '2026-12-04T00:00:00Z')]);
+    expect(threads[0]?.retireAt).toBe(Date.parse('2026-12-04T00:00:00Z') + THREAD_RETIRE_MS);
   });
 });

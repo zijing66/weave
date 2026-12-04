@@ -43,9 +43,18 @@ export interface HookFrame {
     description?: string;
     agentType?: string;
     command?: string;
+    name?: string;
   }>;
   /** 后台 shell 出生信号（PostToolUse(Bash) 的 tool_response.backgroundTaskId）。 */
   bgShell?: { taskId: string };
+  /** Stop/SubagentStop 的 session_crons 快照（定时任务声明性全集）。 */
+  sessionCrons?: Array<{ id: string; schedule: string; recurring: boolean; prompt: string }>;
+  /** PostToolUse(SendMessage) 出生标记（跨会话消息流水的补拉触发位）。 */
+  sentMessage?: boolean;
+  /** 收到向跨会话消息标记（UserPromptSubmit 包裹的补拉触发位）。 */
+  crossSessionMessage?: boolean;
+  /** 任务清单工具触发位（文件面账的补拉触发）。 */
+  taskTools?: boolean;
   /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
   rawSource?: string;
   ruleId?: string;
@@ -174,6 +183,9 @@ function ensureSource(): EventSource | null {
   source.onopen = () => {
     lastFrameAt = Date.now();
     setConnected(true);
+    // 重连（快速重启，connected 未翻转）也广播：只靠 setConnected 去重，
+    // 订阅者收不到「恢复」沿——对话页靠它在 daemon 回来后补拍旁白。
+    for (const listener of connectionListeners) listener();
   };
   source.onmessage = (ev) => {
     lastFrameAt = Date.now();

@@ -187,6 +187,9 @@ export const messageApi = {
     apiFetch(`/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: 'POST',
       body: JSON.stringify(body),
+      // 层② 投递正常 1–3s、分块长文也就十来秒；30s 不返回 = 请求被打断/挂起
+      //（页面刷新、代理断连）——明确失败走重发/restore，行不再无限「投递中」。
+      signal: AbortSignal.timeout(30_000),
     }),
   /** 单条状态现查（投递管道全事实）：acked = 目标宿主已受理（自己回了 UPS）；
    *  executed = 该消息驱动的回合已收尾（编排消费 idle 那拍回写，手动发送恒 null）。

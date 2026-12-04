@@ -92,6 +92,9 @@ describe('会话活动路由', () => {
       activityTracker: {
         agentsOf: () => new Map([['ag1', { status: 'completed', lastSeenAt: '2026-11-04T10:01:00.000Z' }]]),
         shellsOf: () => new Map(),
+        cronsOf: () => [],
+        workflowsOf: () => new Map(),
+        messagesOf: () => [],
       },
     } as unknown as WeaveServerDeps;
   });

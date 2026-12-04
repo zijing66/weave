@@ -167,4 +167,188 @@ describe('ActivityTracker 状态机', () => {
     expect(tracker.agentsOf(SESSION).size).toBe(0);
     expect(tracker.shellsOf(SESSION).size).toBe(0);
   });
+
+  it('session_crons 快照 → 整账替换；空数组清空；字段缺席不动账', () => {
+    const cron = { id: 'c1', schedule: '6 10 * * *', recurring: false, prompt: 'check' };
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }), sessionCrons: [cron] });
+    expect(tracker.cronsOf(SESSION)).toHaveLength(1);
+    // 下一条快照整账替换（声明性全集：新快照即新账）
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }), sessionCrons: [] });
+    expect(tracker.cronsOf(SESSION)).toHaveLength(0);
+    // 字段缺席（老版本宿主）不动账——上一条快照仍是权威
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }) });
+    expect(tracker.cronsOf(SESSION)).toHaveLength(0);
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }), sessionCrons: [cron] });
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }) });
+    expect(tracker.cronsOf(SESSION)).toHaveLength(1);
+  });
+
+  it('PostToolUse(SendMessage) → 发出向流水；toolResponse.success 落 ok；message 对象不炸', () => {
+    feed({
+      payload: payload({
+        toolName: 'SendMessage',
+        toolInput: { to: 'peer-a', summary: 'hi', message: '第一行\n第二行' },
+        toolResponse: { success: true },
+      }),
+    });
+    feed({
+      payload: payload({
+        toolName: 'SendMessage',
+        toolInput: { to: 'peer-b', message: { type: 'shutdown_response' } },
+        toolResponse: null,
+      }),
+    });
+    const rows = tracker.messagesOf(SESSION);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ direction: 'out', peer: 'peer-a', summary: 'hi', preview: '第一行', ok: true });
+    expect(rows[1]).toMatchObject({ direction: 'out', peer: 'peer-b', ok: null });
+    expect(rows[1]!.preview).toBeUndefined();
+  });
+
+  it('UserPromptSubmit 的 cross-session-message 包裹 → 收到向流水（peer 取 from-name，剥包裹取首行）', () => {
+    feed({
+      payload: payload({
+        eventType: 'UserPromptSubmit',
+        raw: {
+          prompt:
+            '<cross-session-message from="uds:\\\\.\\pipe\\LOCAL\\cc-msg-x" from-name="打包集成" from-mode="bypass">\n正文第一行\n正文第二行\n</cross-session-message>',
+        },
+      }),
+    });
+    feed({
+      payload: payload({
+        eventType: 'UserPromptSubmit',
+        raw: { prompt: '普通用户输入，不是跨会话消息' },
+      }),
+    });
+    const rows = tracker.messagesOf(SESSION);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ direction: 'in', peer: '打包集成', preview: '正文第一行 正文第二行', ok: null });
+  });
+
+  it('background_tasks 的 workflow 型 → workflow 账 upsert；缺席快照翻 completed', () => {
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wf1', status: 'running', type: 'workflow', name: 'review-changes' }],
+    });
+    expect(tracker.workflowsOf(SESSION).get('wf1')).toMatchObject({ status: 'running', name: 'review-changes' });
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wf2', status: 'running', type: 'workflow' }],
+    });
+    // 下一轮快照 wf1 不在 → completed
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wf2', status: 'completed', type: 'workflow' }],
+    });
+    expect(tracker.workflowsOf(SESSION).get('wf1')!.status).toBe('completed');
+    expect(tracker.workflowsOf(SESSION).get('wf2')!.status).toBe('completed');
+  });
+
+  it('Workflow 回执建 taskId→runId 别名：快照按 taskId 对账落到 runId 真账（不双行）', () => {
+    // 磁盘面先见：journal 目录 id 的账（由 phases/磁盘行先建，这里用快照模拟）
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wf_abc', status: 'running', type: 'workflow' }],
+    });
+    // 启动回执：宿主 taskId 与 runId 同时到手
+    feed({
+      payload: payload({ toolName: 'Workflow', toolResponse: { status: 'async_launched', taskId: 'wx1', runId: 'wf_abc', workflowName: 'deep-research' } }),
+    });
+    // 之后快照恒发 taskId——必须落到 wf_abc 真账，不另立 wx1 行
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wx1', status: 'running', type: 'workflow', name: 'deep-research' }],
+    });
+    const map = tracker.workflowsOf(SESSION);
+    expect(map.size).toBe(1);
+    expect(map.get('wf_abc')).toMatchObject({ status: 'running', name: 'deep-research' });
+    // taskId 不在快照 → runId 真账翻 completed
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }), backgroundTasks: [] });
+    expect(map.get('wf_abc')!.status).toBe('completed');
+  });
+
+  it('无别名兜底：快照 id 直接是账键时行为不变', () => {
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wf_plain', status: 'running', type: 'workflow' }],
+    });
+    expect(tracker.workflowsOf(SESSION).get('wf_plain')).toMatchObject({ status: 'running' });
+  });
+
+  it('seedFromDb 重放 session_crons 与 messages', () => {
+    const events = new HookEventRepository(db);
+    events.insert({
+      projectId: 1,
+      source: 'claude',
+      eventType: 'Stop',
+      sessionId: SESSION,
+      payload: JSON.stringify(
+        payload({
+          eventType: 'Stop',
+          raw: { session_crons: [{ id: 'c9', schedule: '0 9 * * 1-5', recurring: true, prompt: 'daily' }] },
+        }),
+      ),
+    });
+    events.insert({
+      projectId: 1,
+      source: 'claude',
+      eventType: 'PostToolUse',
+      sessionId: SESSION,
+      payload: JSON.stringify(
+        payload({
+          toolName: 'SendMessage',
+          toolInput: { to: 'peer-x', message: 'hello' },
+          toolResponse: { success: false },
+        }),
+      ),
+    });
+    const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
+    fresh.seedFromDb();
+    expect(fresh.cronsOf(SESSION)).toHaveLength(1);
+    expect(fresh.messagesOf(SESSION)).toMatchObject([{ direction: 'out', peer: 'peer-x', ok: false }]);
+  });
+
+  it('forgetSession 清五账', () => {
+    feed({
+      payload: payload({ toolName: 'SendMessage', toolInput: { to: 'p', message: 'x' }, toolResponse: { success: true } }),
+    });
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      sessionCrons: [{ id: 'c1', schedule: '* * * * *', recurring: false, prompt: 'p' }],
+    });
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wf1', status: 'running', type: 'workflow' }],
+    });
+    tracker.forgetSession(SESSION);
+    expect(tracker.cronsOf(SESSION)).toHaveLength(0);
+    expect(tracker.workflowsOf(SESSION).size).toBe(0);
+    expect(tracker.messagesOf(SESSION)).toHaveLength(0);
+  });
+
+  it('ensureWorkflowAliases：回执落库后（哪怕滑出 seed 窗口）按需补出别名', () => {
+    const events = new HookEventRepository(db);
+    events.insert({
+      projectId: 1,
+      source: 'claude',
+      eventType: 'PostToolUse',
+      sessionId: SESSION,
+      payload: JSON.stringify(
+        payload({ toolName: 'Workflow', toolResponse: { status: 'async_launched', taskId: 'wx9', runId: 'wf_r9', workflowName: 'deep-research' } }),
+      ),
+    });
+    // 新 tracker（未喂过任何事件）直接补采：别名与名字都到手
+    const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
+    fresh.ensureWorkflowAliases(SESSION);
+    // 快照按 taskId 对账 → 落到 runId 真账且带名
+    fresh.onEvent({
+      sessionId: SESSION,
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'wx9', status: 'running', type: 'workflow', name: 'deep-research' }],
+    });
+    const map = fresh.workflowsOf(SESSION);
+    expect(map.size).toBe(1);
+    expect(map.get('wf_r9')).toMatchObject({ status: 'running', name: 'deep-research' });
+  });
 });

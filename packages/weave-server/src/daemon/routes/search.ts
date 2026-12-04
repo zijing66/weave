@@ -114,6 +114,9 @@ export async function handleSearchRoutes(
   pathname: string,
   url: URL,
 ): Promise<boolean> {
+  const owned =
+    (pathname === '/search' || pathname === '/search/context') && req.method === 'GET';
+  if (!owned) return false;
   if (!deps.hookEvents || !deps.hookSessions) {
     sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
     return true;

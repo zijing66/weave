@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { userInfo } from 'node:os';
 import {
   activeViewers,
   clearedShareCookie,
@@ -15,7 +16,7 @@ import {
 import { generatePassword } from './dashboard-auth.js';
 import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
-import { isHarness } from '@weavecode/core';
+import { HARNESS_LIFECYCLE, isHarness } from '@weavecode/core';
 import { allRecentDanmaku, broadcastDanmaku, danmakuEpoch, recentDanmaku } from './danmaku-bus.js';
 import { danmakuLimitGc, danmakuSendAllowed } from './danmaku-rate-limit.js';
 import type { WeaveServerDeps } from './server.js';
@@ -37,6 +38,16 @@ const FAILED_LOGIN_DELAY_MS = 300;
 const VIEWER_WINDOW_MS = 90_000;
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 主人侧缺省发送者：系统用户名（userdomain\user 截到 user 段；取不到回落「主人」）。 */
+const OWNER_NAME = (() => {
+  try {
+    const name = userInfo().username;
+    return typeof name === 'string' && name.trim() ? name.trim() : '主人';
+  } catch {
+    return '主人';
+  }
+})();
 
 /** 管理面路由（认证门内）：未命中返回 false 交回主链。 */
 export async function handleShareAdminRoutes(
@@ -147,7 +158,7 @@ export async function handleShareAdminRoutes(
       sendJson(res, 400, { error: 'Empty text' });
       return true;
     }
-    const sender = (typeof body.sender === 'string' ? body.sender : '').trim().slice(0, 24) || '主人';
+    const sender = (typeof body.sender === 'string' ? body.sender : '').trim().slice(0, 24) || OWNER_NAME;
     const row = broadcastDanmaku('', '', sender, text);
     deps.invalidate?.('share.danmaku');
     sendJson(res, 200, { danmaku: [row] });
@@ -269,10 +280,20 @@ export async function handleShareGuestRoutes(
     // before = 向上翻页游标（拿更早的历史，每页 50）；缺省 = 首拍/增量拍
     const beforeRaw = new URL(req.url ?? '/', 'http://localhost').searchParams.get('before');
     const before = beforeRaw != null && Number.isFinite(Number(beforeRaw)) ? Number(beforeRaw) : undefined;
-    // 首拍只给近 10 条（用户滚动向上翻页到分享下限为止）；增量拍给 500 上限
+    // 首拍只给近 10 条（用户滚动向上翻页到分享下限为止）；增量拍给 500 上限。
+    // 取数恒按**对话事件类型**过滤（与主对话 convTypes 同判据）：不过滤时最近
+    // 的活动全是工具调用（PostToolUse/PreToolUse），首拍 10 条里一条对话事件
+    // 都没有 → 访客页用户气泡全空、「生成中」判据（末条 prompt 后无 Stop）也不亮
+    // （2026-12-04 用户实测）。会话 harness 缺席时退回 claude 表（分享会话必有
+    // 事件行，latest[0] 即其 source）。
+    const latestHarness = deps.hookEvents?.listBySession(share.sessionId, 1)[0]?.source;
+    const lifecycle = HARNESS_LIFECYCLE[latestHarness != null && isHarness(latestHarness) ? latestHarness : 'claude'];
+    const convTypes = [lifecycle.open, ...lifecycle.close];
     const limit = before != null ? 50 : after != null ? 500 : 10;
+    // 增量拍带 after 游标：只取游标之后（客户端缺哪段补哪段——整窗重发会把
+    // 「中间缺失的消息」永远留在缺口里）
     const events =
-      deps.hookEvents?.listBySession(share.sessionId, limit, before, undefined) ?? [];
+      deps.hookEvents?.listBySession(share.sessionId, limit, before, convTypes, after) ?? [];
     // 可见历史下限（创建分享时选的起始消息时间）：以分享时刻 + 快选/自定义日期
     // 为准——裁掉下限之前的历史；增量拍事件时刻必然 ≥ 已见过的下限，不再裁
     const fromAt = share.fromAt;
@@ -283,14 +304,15 @@ export async function handleShareGuestRoutes(
           ? events.filter((e) => e.createdAt >= fromAt)
           : events
     );
-    // hasMore：首拍 = 窗内还有更早的可翻历史；翻页批 = 最老一条仍在下限之上
-    // （或无下限）→ 还能继续向上翻
+    // hasMore：首拍 = 窗内还有更早的可翻历史（同 convTypes 过滤——事件全表比对
+    // 会把「更早但全是工具调用」的窗口误判成还有对话历史可翻）；翻页批 = 最老
+    // 一条仍在下限之上（或无下限）→ 还能继续向上翻
     const hasMore =
       before != null
         ? filtered.length > 0 && (fromAt == null || (filtered[0]?.createdAt ?? '') >= fromAt)
         : after == null
           ? (deps.hookEvents
-              ?.listBySession(share.sessionId, 1, filtered[0]?.id, undefined)
+              ?.listBySession(share.sessionId, 1, filtered[0]?.id, convTypes)
               .some((e) => fromAt == null || e.createdAt >= fromAt) ?? false)
           : false;
     // 过程输出（旁白）：转录里认的模型中间输出，与对话同源（narration 面）。
@@ -298,8 +320,7 @@ export async function handleShareGuestRoutes(
     // 旁白窄成最新一两段，前端整体替换后旁白列表每拍横跳、气泡闪动）。
     // narration 面是全转录，首条旁白可能远早于 tail 窗口——不裁会整屏堆头部。
     let narration: Array<{ at: string | null; text: string }> | null = null;
-    const latest = deps.hookEvents?.listBySession(share.sessionId, 1);
-    const src = latest?.[latest.length - 1]?.source;
+    const src = latestHarness;
     if (src && isHarness(src)) {
       const surface = narrationSurfaceFor(src);
       if (surface) {
@@ -326,6 +347,8 @@ export async function handleShareGuestRoutes(
                 : null,
             lastSeenAt: session.lastSeenAt,
             createdAt: session.createdAt,
+            // 回合开合服务端基线（主对话同源）：前端「生成中」优先认它，不再纯靠事件推断
+            turnOpen: deps.hookSessions?.turnOpenOf(share.sessionId) ?? null,
             // Web 终端锚点：该会话活着的 headless 实例（无 = 终端 tab 置灰）
             webInstanceId: liveInstanceIdOf(deps, share.sessionId),
           }

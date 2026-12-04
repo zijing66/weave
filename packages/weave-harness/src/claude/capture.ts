@@ -351,7 +351,11 @@ async function main() {
     sessionId: sessionId,
     cwd: parsed.cwd || projectDir,
     payload: raw,
-    deliveredTitle: deliveredTitle
+    deliveredTitle: deliveredTitle,
+    // 采集时刻（宿主同步调用 hook 的这一拍 = 事件真实时刻）。daemon 入库要排队
+    // （inbox tick/批量），落库时刻可比真实时刻晚几十秒——对话气泡按它排序会把
+    // 用户消息排到应答旁白后面（双时钟混排，2026-12-04 用户实测）。
+    ts: new Date().toISOString()
   });
 
   if (silenced) { process.exit(0); }

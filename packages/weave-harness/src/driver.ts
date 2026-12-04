@@ -1495,11 +1495,83 @@ export interface ActivityShellRow {
   outputPath: string | null;
 }
 
+/** 会话内定时任务（hook `session_crons` 快照；宿主 2.1.319 schema 实测恒 4 键）。 */
+export interface ActivityCronRow {
+  id: string;
+  /** cron 表达式原样（5 段）。 */
+  schedule: string;
+  recurring: boolean;
+  /** 到点投给会话的正文（宿主已截到 1000 字符）。 */
+  prompt: string;
+  /** durable = 项目 `.claude/scheduled_tasks.json` 文件面；session = 会话内存（hook 快照）。 */
+  source: 'session' | 'durable';
+}
+
+/** `claude --bg` 后台会话（`~/.claude/jobs/<8hex>/state.json`，宿主自维护全状态）。 */
+export interface ActivityBackgroundSessionRow {
+  jobId: string;
+  name: string | null;
+  /** 实测五态：working/idle/done/failed/stopped——原样透传不译。 */
+  state: string;
+  detail: string | null;
+  tempo: string | null;
+  /** inFlight 折叠。 */
+  pending: { tasks: number; queued: number };
+  /** claude 会话 UUID：与 weave 会话行同源，关联钩子。 */
+  sessionId: string | null;
+  /** 归属过滤键（cwd 前缀判项目）。 */
+  cwd: string | null;
+  startedAt: string | null;
+  updatedAt: string | null;
+}
+
+/** Workflow 单个阶段（journal.jsonl 的 started/result 事件归组；phase 宿主权威）。 */
+export interface ActivityWorkflowPhase {
+  name: string;
+  /** 该阶段的子 agent（label = journal started 的 label，截断；status 按 result 事件配对）。 */
+  agents: Array<{
+    agentId: string;
+    label: string;
+    status: 'running' | 'completed';
+  }>;
+}
+
+/** Workflow 工具编排运行：磁盘面 = `<subagents>/workflows/<runId>/`（journal + agent metas，
+ *  phase 结构宿主权威）；快照面 = background_tasks 的 type:'workflow' 条目（status 权威）。 */
+export interface ActivityWorkflowRow {
+  runId: string;
+  name?: string;
+  status: string;
+  description?: string;
+  /** 磁盘面解析出的阶段结构（快照-only 行没有——如实缺席）。 */
+  phases?: ActivityWorkflowPhase[];
+  /** 起止时刻（磁盘面：journal 目录首/末文件 mtime——journal 事件本身无时间戳）。 */
+  startedAt?: string;
+  updatedAt?: string;
+}
+
+/** 宿主原生 SendMessage 工具调用（跨会话消息流水；append-only）。 */
+export interface ActivityMessageRow {
+  direction: 'out' | 'in';
+  /** out = 收件人；in = 发送方名字（cross-session-message 的 from-name）。 */
+  peer: string;
+  summary?: string;
+  /** 正文首行预览（out 的 message 首行 / in 的包裹内正文首行）。 */
+  preview?: string;
+  ok: boolean | null;
+  at: string;
+}
+
 export interface ActivitySnapshot {
   agents: ActivityAgentRow[];
   /** 当前存在的任务清单（宿主清空目录后文件没了 ⇒ null，不再从事件账重建）。 */
   tasks: ActivityTaskRow[] | null;
   shells: ActivityShellRow[];
+  /** 四类扩展全部可空：null = 该 harness 不报/本会话没有（不摆空壳）。 */
+  crons?: ActivityCronRow[] | null;
+  backgroundSessions?: ActivityBackgroundSessionRow[] | null;
+  workflows?: ActivityWorkflowRow[] | null;
+  messages?: ActivityMessageRow[] | null;
 }
 
 export interface ActivitySurface {
@@ -1508,7 +1580,11 @@ export interface ActivitySurface {
     sessionId: string;
     /** 主转录路径（server 的探针答，宿主不自己拼目录）；null = 不知道在哪。 */
     transcriptPath: string | null;
-  }): Promise<Pick<ActivitySnapshot, 'agents' | 'tasks'> | null>;
+    /** 项目根（scheduled_tasks.json 等项目级文件的定位源；server 查库得出，绝不收前端路径）。 */
+    projectPath?: string;
+  }): Promise<
+    Pick<ActivitySnapshot, 'agents' | 'tasks' | 'crons' | 'backgroundSessions' | 'workflows'> | null
+  >;
   /**
    * 子 agent 独立转录的 assistant 正文段（增量）：offset = 上次读到的字节位，
    * 返回 nextOffset 供续读。transcriptPath 必须是 subagents/ 下的文件（调用方

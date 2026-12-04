@@ -22,7 +22,7 @@ import { CLAUDE_ACTIVITY } from './activity.js';
 import { CLAUDE_USAGE } from './usage.js';
 
 export { ClaudeEventSource, CLAUDE_EVENT_SOURCE, frameFacts, expandPayloadRefs } from './event-source.js';
-export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact } from './event-source.js';
+export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact, SessionCronFact } from './event-source.js';
 export { CLAUDE_ASSETS, ClaudeJsonCorruptError, readClaudeJson } from './assets.js';
 export { CLAUDE_PLUGINS, createClaudePluginSurface, WEAVE_MARKETPLACE } from './plugins.js';
 export type { PluginExecutor, PluginExecResult } from './plugins.js';

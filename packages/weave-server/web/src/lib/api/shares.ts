@@ -25,6 +25,20 @@ export interface ShareCreateResult {
   note: string | null;
 }
 
+/** 弹幕外观（后端广播时一次随机、各端统一渲染）；旧 daemon 行可能缺——前端哈希兜底。 */
+export interface DanmakuStyle {
+  /** 色板索引（前端按主题映射真值）。 */
+  c: number;
+  /** 字号档。 */
+  s: number;
+  /** 纵向位置（视口高度百分比）。 */
+  y: number;
+  /** 透明度（百分数 55–80）。 */
+  o: number;
+  /** 速度档。 */
+  v: number;
+}
+
 export interface ShareDanmakuRow {
   seq: number;
   /** 游标纪元（daemon 进程标识）：重启即换——本地历史绑纪元，换了整账重拉。 */
@@ -34,6 +48,7 @@ export interface ShareDanmakuRow {
   sender: string;
   text: string;
   at: string;
+  style?: DanmakuStyle;
 }
 
 export const shareApi = {

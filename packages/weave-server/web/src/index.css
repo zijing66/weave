@@ -338,17 +338,21 @@
   animation: weave-ticker-in 220ms ease-out;
 }
 
-/* 活动行跑马灯：文字超宽时横向来回滚动（像子弹条），只滚超出那截的量。 */
+/* 活动行跑马灯：文字超宽时**单向**轮播（滚完一轮回起点再滚，不来回弹），
+   只滚超出那截的量；末尾留白一拍（25% 处停）再重来，节奏更易读。 */
 @keyframes weave-marquee {
-  from {
+  0% {
     transform: translateX(0);
   }
-  to {
+  75% {
+    transform: translateX(calc(-1 * var(--marquee-dist, 0px)));
+  }
+  100% {
     transform: translateX(calc(-1 * var(--marquee-dist, 0px)));
   }
 }
 .weave-marquee-run {
-  animation: weave-marquee 6s linear infinite alternate;
+  animation: weave-marquee 8s linear infinite;
   animation-delay: 1s;
 }
 
@@ -396,6 +400,113 @@
 }
 .drawer-right {
   animation: drawer-slide-right 200ms ease-out;
+}
+
+/* ---- 活动面板运行态点：低频脉动光环（box-shadow 扩散，1.8s 一轮——spec §8）。
+   transition-colors 让状态蓝转灰平滑过渡（Running→Finished 动效）。 ---- */
+@keyframes activity-dot-pulse {
+  50% {
+    box-shadow: 0 0 0 4px rgb(96 165 250 / 0.08);
+  }
+}
+.activity-dot-run {
+  animation: activity-dot-pulse 1.8s ease-in-out infinite;
+}
+
+/* ---- 活动面板跨会话消息的入场（一次性的方向滑入；新行落位那一拍播） ---- */
+/* 发出：左→右滑入（往会话外去）。 */
+@keyframes activity-msg-out {
+  from {
+    transform: translateX(-14px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+/* 收到：右→左滑入 + 一次淡色闪烁（从会话外来；opacity 起点低一档就是闪烁）。 */
+@keyframes activity-msg-in {
+  0% {
+    transform: translateX(14px);
+    opacity: 0;
+    background-color: rgb(59 130 246 / 0.14);
+  }
+  60% {
+    background-color: rgb(59 130 246 / 0.14);
+  }
+  100% {
+    transform: translateX(0);
+    opacity: 1;
+    background-color: transparent;
+  }
+}
+[data-arrive='out'] {
+  animation: activity-msg-out 360ms ease-out;
+}
+[data-arrive='in'] {
+  animation: activity-msg-in 620ms ease-out;
+}
+
+/* ---- Workflow 下钻：阶段 tab 的进度跑马灯（光带循环扫过，仅该阶段还有
+   running 子 agent 时播；全部完成不播）+ 阶段切换右栏一次性淡入。 ---- */
+@keyframes activity-phase-marquee {
+  from {
+    transform: translateX(-130%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+.activity-phase-bar {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+}
+.activity-phase-bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, rgb(96 165 250 / 0.85), transparent);
+  animation: activity-phase-marquee 1.6s linear infinite;
+}
+@keyframes activity-phase-swap {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.activity-phase-pane {
+  animation: activity-phase-swap 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-dot-run {
+    animation: none;
+  }
+  [data-arrive='out'],
+  [data-arrive='in'] {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .activity-phase-bar::before {
+    animation: none;
+    left: 35%;
+  }
+  .activity-phase-pane {
+    animation: none;
+  }
+  .weave-marquee-run {
+    animation: none;
+  }
 }
 
 @keyframes drawer-backdrop-fade {
@@ -1050,4 +1161,47 @@
    这层不需要自己接事件。 */
 .xterm .xterm-link-layer {
   pointer-events: none;
+}
+
+/* ---- 会话活动列横纵：CSS 容器查询（首帧样式解析期定向，零 JS 时序参与） ----
+   panelWide 的 JS 测量（RO 回调 setState 晚于当帧 paint）怎么修都有首帧闪动，
+   方向判据整体移交给容器查询。640px = 右列 320px + 对话可读下限。
+   面板本体（.conv-activity-host）打 inline-size 容器；fixed 后代全走 portal、
+   子树内只有 absolute，layout containment 无副作用。 */
+.conv-activity-host {
+  container-type: inline-size;
+}
+@container (min-width: 640px) {
+  .conv-activity-split {
+    flex-direction: row;
+  }
+  .conv-activity-aside {
+    margin-left: 0.5rem;
+    width: var(--act-w, 32%);
+    height: auto;
+    min-height: 0;
+  }
+  .conv-activity-grip-v {
+    display: flex;
+  }
+  .conv-activity-grip-h {
+    display: none;
+  }
+}
+@container (max-width: 639.9px) {
+  .conv-activity-split {
+    flex-direction: column;
+  }
+  .conv-activity-aside {
+    margin-top: 0.5rem;
+    width: 100%;
+    height: var(--act-h, 35%);
+    min-height: 140px;
+  }
+  .conv-activity-grip-v {
+    display: none;
+  }
+  .conv-activity-grip-h {
+    display: flex;
+  }
 }

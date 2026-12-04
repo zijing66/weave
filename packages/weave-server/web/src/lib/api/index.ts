@@ -97,6 +97,11 @@ export type {
   ActivityAgentRow,
   ActivityTaskRow,
   ActivityShellRow,
+  ActivityCronRow,
+  ActivityBackgroundSessionRow,
+  ActivityWorkflowPhase,
+  ActivityWorkflowRow,
+  ActivityMessageRow,
   SessionActivity,
   ActivityTranscriptSeg,
 } from './sessions';

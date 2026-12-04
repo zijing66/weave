@@ -18,6 +18,14 @@ export type HookBusMessage =
       spawnAgentId?: string;
       /** Stop/SubagentStop 携带的后台任务快照（status 全为 running）——存活集权威对账源。 */
       backgroundTasks?: Array<{ id: string; status: string }>;
+      /** Stop/SubagentStop 的 session_crons 快照（定时任务声明性全集）。 */
+      sessionCrons?: Array<{ id: string; schedule: string; recurring: boolean; prompt: string }>;
+      /** PostToolUse(SendMessage) 出生标记（跨会话消息流水的补拉触发位）。 */
+      sentMessage?: boolean;
+      /** 收到向跨会话消息标记（UserPromptSubmit 包裹的补拉触发位）。 */
+      crossSessionMessage?: boolean;
+      /** 任务清单工具触发位（文件面账的补拉触发）。 */
+      taskTools?: boolean;
       /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
       rawSource?: string;
       at: string;
