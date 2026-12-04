@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createReadStream } from 'node:fs';
 import { WEAVE_VERSION } from '../version.js';
 import type { Harness } from '@weavecode/core';
 import { isHarness } from '@weavecode/core';
@@ -557,7 +558,16 @@ async function handleRequest(
           return rows?.length
             ? {
                 ...e,
-                images: rows.map((r) => ({ id: r.id, name: r.name, mediaType: r.mediaType, size: r.size })),
+                // path：气泡内联要用（pipePathSegments 靠它在投递行原文里找路径
+                // 位置把图内联回原位；缺席时手打路径的消息没有 [Image #N] 记号
+                // 可认，图全挤预览行、气泡只剩裸路径——2026-12-04 用户实测）。
+                images: rows.map((r) => ({
+                  id: r.id,
+                  name: r.name,
+                  mediaType: r.mediaType,
+                  size: r.size,
+                  path: deps.uploads!.pathOf(r),
+                })),
               }
             : e;
         }),
@@ -595,9 +605,48 @@ async function handleRequest(
   // --- 项目文件数据面 → routes/project-files.ts（索引浏览/搜索 + 根内只读预览）---
   if (await handleProjectFileRoutes(req, res, deps, pathname, url)) return;
 
-  // /share/:id/events — 访客单开 SSE 通道：只发该分享会话的 hook 帧
-  // （push/invalidate 全局帧照发——弹幕广播与失效信号靠它们），凭据 = share
-  // cookie 绑定该 shareId。喂同一份 SseHub，不新开第二条源订阅。
+  // /share/:id/images/:imageId — 访客取气泡图：凭据 = share cookie 绑定该
+  // shareId，且**该图必须挂在本分享会话的事件上**（event_images ⋈ hook_events
+  // 归属校验——内容寻址无会话信息，不校验就是任意图读取口）。回显复用
+  // /images/:id 的流式管道（内容寻址不可变，长缓存同款）。
+  const shareImageMatch = pathname.match(/^\/share\/([0-9a-f-]{36})\/images\/([a-f0-9]{64})$/);
+  if (shareImageMatch && req.method === 'GET') {
+    const access = deps.auth ? shareAccessOf(deps.auth.sessionSecret(), req.headers) : null;
+    const share = access && deps.sessionShares?.get(access.shareId);
+    if (!share || share.revoked || access?.shareId !== shareImageMatch[1]) {
+      sendJson(res, 401, { error: 'Share session expired' });
+      return;
+    }
+    const imageId = shareImageMatch[2]!;
+    if (!deps.uploads) {
+      sendJson(res, 503, { error: 'Upload subsystem unavailable' });
+      return;
+    }
+    // 归属：该图 id 必须出现在本会话任一事件的挂图清单里（imagesBySession 按
+    // eventId 分桶，摊平查 id）。不归属 = 404（不泄露「图存在」）。
+    const rows = [...deps.uploads.imagesBySession(share.sessionId).values()].flat();
+    if (!rows.some((r) => r.id === imageId)) {
+      sendJson(res, 404, { error: 'Image not found' });
+      return;
+    }
+    const file = deps.uploads.fileStatOf(imageId);
+    if (!file) {
+      sendJson(res, 404, { error: 'Image not found' });
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': file.row.mediaType,
+      'content-length': String(file.size),
+      'cache-control': 'private, max-age=31536000, immutable',
+    });
+    const stream = createReadStream(file.file);
+    stream.on('error', () => {
+      if (typeof (res as { destroy?: unknown }).destroy === 'function') res.destroy();
+    });
+    stream.pipe(res);
+    return;
+  }
+
   const shareEventsMatch = pathname.match(/^\/share\/([0-9a-f-]{36})\/events$/);
   if (shareEventsMatch && req.method === 'GET') {
     const access = deps.auth ? shareAccessOf(deps.auth.sessionSecret(), req.headers) : null;
