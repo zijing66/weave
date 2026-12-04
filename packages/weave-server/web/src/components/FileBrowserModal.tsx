@@ -994,10 +994,16 @@ export function FileBrowserModal({
     dialogRef.current?.focus();
   }, []);
 
-  // 首屏默认聚焦第一个项目（projects 一到就补账）：中栏从第一拍起就有内容可看
+  // 首屏默认聚焦：打开时所在的项目（projectId 命中 projects 里那行）优先——
+  // 从哪个项目页面进就聚焦谁；全局视图无命中回落第一个。projects 一到就补账，
+  // 中栏从第一拍起就有内容可看。高亮（projSelected）与聚焦同行——聚焦谁就亮谁。
   useEffect(() => {
-    if (!picked && !focused && projectRows.length > 0) setFocused(projectRows[0]!);
-  }, [picked, focused, projectRows]);
+    if (!picked && !focused && projectRows.length > 0) {
+      const idx = Math.max(0, projectRows.findIndex((p) => p.id === projectId));
+      setProjSelected(idx);
+      setFocused(projectRows[idx]!);
+    }
+  }, [picked, focused, projectRows, projectId]);
 
   const crumb = dir ? dir.split('/') : [];
   /** 搜索是当前目录子树的（带 q 时 `dir` 照传）：行与预览头都按这个口径换展示。 */

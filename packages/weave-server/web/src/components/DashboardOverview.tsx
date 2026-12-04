@@ -4,7 +4,7 @@ import { api, type SessionRow } from '@/lib/api';
 import { subscribeHook } from '@/lib/sse';
 import { useMetrics, type MetricsSnapshot } from '@/hooks/use-metrics';
 import { useT } from '@/i18n/I18nProvider';
-import { Activity, Database, FolderKanban, HelpCircle, MessagesSquare, Play, RotateCw, Square } from 'lucide-react';
+import { Activity, Database, FolderKanban, HelpCircle, MessagesSquare, Play, Power, Square } from 'lucide-react';
 import type { SessionStatus } from '@/components/tasks/session-status';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -611,7 +611,7 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
         disabled={busy('host-stop') || busy('host-restart')}
         onClick={() => setConfirmKind('stop')}
         className={cn(
-          'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200',
+          'rounded p-1 text-rose-400/80 transition-colors hover:bg-neutral-800 hover:text-rose-300',
           busy('host-stop') && 'animate-pulse',
         )}
       >
@@ -626,7 +626,7 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
         disabled={busy('host-start') || busy('host-restart')}
         onClick={() => void fb.run('host-start', () => runAction('start'), { fail: (e) => t('dashboard.hostActionFail', { err: errorText(e) }) })}
         className={cn(
-          'rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-emerald-300',
+          'rounded p-1 text-emerald-400/80 transition-colors hover:bg-neutral-800 hover:text-emerald-300',
           busy('host-start') && 'animate-pulse',
         )}
       >
@@ -648,7 +648,7 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
             busy('host-restart') && 'animate-pulse',
           )}
         >
-          <RotateCw className={iconCls} />
+          <Power className={iconCls} />
         </button>
       </Tooltip>
       <ConfirmDialog

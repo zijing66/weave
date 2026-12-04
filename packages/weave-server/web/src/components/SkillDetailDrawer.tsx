@@ -33,12 +33,18 @@ import { useBackPop } from '@/lib/back-pop';
 import { subscribeFrame } from '@/lib/sse';
 import { FrontmatterCard } from '@/components/FrontmatterCard';
 import { MobileFadePanels } from '@/components/FileColumnsBrowser';
+import { Resizer } from '@/components/Resizer';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { harnessUiOf } from '@/lib/harness-meta';
 
 type FileNode = { type: 'file'; file: AssetEntry };
 type DirNode = { type: 'dir'; name: string; path: string; children: TreeNode[] };
 type TreeNode = FileNode | DirNode;
+
+/** 抽屉宽比例（0–1，相对视口宽）的持久记忆：存比例不存 px——窗口尺寸变了
+ *  拖出的布局照样成立；px 按比例现算，不设范围限制。 */
+const DRAWER_W_KEY = 'weave:skill-drawer-w';
+const DRAWER_W_DEFAULT_RATIO = 720 / 1280;
 
 /** 项目级 skill 文件的 `<harness-root>/skills/<name>/` 前缀（首段 = harness 落面根，
  *  不写死具体 harness 目录）。 */
@@ -227,6 +233,13 @@ export function SkillDetailDrawer({
 }) {
   const t = useT();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
+  // 抽屉宽（比例 × 视口宽，localStorage 存比例）：拖左缘分隔条调整；<lg 恒全宽。
+  const [drawerRatio, setDrawerRatio] = useState<number>(() => {
+    const v = Number(localStorage.getItem(DRAWER_W_KEY));
+    return Number.isFinite(v) && v > 0 && v < 1 ? v : DRAWER_W_DEFAULT_RATIO;
+  });
+  const drawerW = Math.round(drawerRatio * window.innerWidth);
+  useEffect(() => localStorage.setItem(DRAWER_W_KEY, String(drawerRatio)), [drawerRatio]);
   const isGlobal = scope === 'user' && !!source;
   const isMarket = !!market;
   // Global rows start with no files and fetch them (follows symlinks).
@@ -385,7 +398,18 @@ export function SkillDetailDrawer({
   const skillRoot = files[0]?.relPath.split('/')[0] ?? '';
 
   return (
-    <div className="absolute right-0 top-0 h-full w-full lg:w-[min(720px,88%)] z-30 flex flex-col frosted-strong border-l border-edge/[0.08] shadow-mac">
+    <div
+      className="absolute right-0 top-0 h-full w-full lg:w-[min(720px,88%)] z-30 flex flex-col frosted-strong border-l border-edge/[0.08] shadow-mac"
+      style={isDesktop ? { width: drawerW } : undefined}
+    >
+      {/* 左缘拖动（仅桌面）：右锚定抽屉——鼠标向左（delta 负）= 变宽，取负号 */}
+      {isDesktop && (
+        <Resizer
+          onResize={(d) => setDrawerRatio((r) => Math.min(0.95, Math.max(0.02, r - d / window.innerWidth)))}
+          className="absolute left-0 top-0 h-full"
+          title={t('app.resizeDrawer')}
+        />
+      )}
       {/* Header */}
       <div className="flex items-center gap-2 p-3 border-b border-edge/[0.06] max-lg:flex-wrap">
         <FileCode className="h-4 w-4 shrink-0 text-blue-400" />

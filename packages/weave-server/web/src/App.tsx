@@ -75,9 +75,9 @@ import { WeaveLogo } from '@/components/WeaveLogo';
 import { AiAssistant } from '@/components/AiAssistant';
 import { SkeletonMain, SkeletonRows } from '@/components/ui/skeleton';
 
-const LEFT_MIN = 176;
-const LEFT_MAX = 320;
-const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+/** 左栏宽比例（0–1，相对视口宽）：localStorage 存比例不存 px——窗口尺寸变了
+ *  布局照样成立；px 按比例现算，不设范围限制（拖多少是多少）。 */
+const LEFT_DEFAULT_RATIO = 224 / 1280;
 
 /**
  * RPG chunk 下载期的全屏装载面（G2.6 收尾 + 参考首屏 BootSplash 口径）：此前
@@ -404,11 +404,12 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     agent?: AssetAgent;
   } | null>(null);
 
-  const [leftW, setLeftW] = useState<number>(() => {
+  const [leftRatio, setLeftRatio] = useState<number>(() => {
     const v = Number(localStorage.getItem('weave:col-left'));
-    return Number.isFinite(v) && v > 0 ? clamp(v, LEFT_MIN, LEFT_MAX) : 224;
+    return Number.isFinite(v) && v > 0 && v < 1 ? v : LEFT_DEFAULT_RATIO;
   });
-  useEffect(() => localStorage.setItem('weave:col-left', String(leftW)), [leftW]);
+  const leftW = Math.round(leftRatio * window.innerWidth);
+  useEffect(() => localStorage.setItem('weave:col-left', String(leftRatio)), [leftRatio]);
 
   // 安装属性矩阵（静态）：启动拉一次，下发市场弹层（目标选择器 canInstall 用）。
   const [installCaps, setInstallCaps] = useState<InstallCapabilities | null>(null);
@@ -1291,7 +1292,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                 >
                   {projectListEl}
                 </aside>
-                <Resizer onResize={(d) => setLeftW((w) => clamp(w + d, LEFT_MIN, LEFT_MAX))} title={t('app.resizeLeft')} />
+                <Resizer onResize={(d) => setLeftRatio((r) => Math.min(0.95, Math.max(0.02, r + d / window.innerWidth)))} title={t('app.resizeLeft')} />
               </>
             )}
 
@@ -1658,11 +1659,13 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         />
       )}
       {/* 全项目文件浏览器：FileBrowserModal 的全项目模式——中栏第一屏列项目
-          （顺序与左栏一致），点项目就地切进；归档的不列（浏览的是工作区文件）。 */}
+          （顺序与左栏一致），点项目就地切进；归档的不列（浏览的是工作区文件）。
+          初始聚焦 = 打开时所在的项目页面（从哪进聚焦谁），全局视图无选中才回落
+          第一个活跃项目。 */}
       {browserPickerOpen && (
         <FileBrowserModal
-          projectId={projects.find((p) => !p.archivedAt)?.id ?? 0}
-          projectName={projects.find((p) => !p.archivedAt)?.name ?? ''}
+          projectId={selected?.id ?? projects.find((p) => !p.archivedAt)?.id ?? 0}
+          projectName={selected?.name ?? projects.find((p) => !p.archivedAt)?.name ?? ''}
           projects={projects.filter((p) => !p.archivedAt)}
           onClose={() => setBrowserPickerOpen(false)}
         />
