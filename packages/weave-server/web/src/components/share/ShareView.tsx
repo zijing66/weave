@@ -9,10 +9,12 @@ import { useIsCoarsePointer } from '@/lib/use-media-query';
 import { promptOf, turnSummaryOf, formatStamp } from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from '@weavecode/core/harness';
 import { danmakuStyleOf } from '@/components/share/DanmakuOverlay';
-import { conversationOf, withNarration } from '@/components/tasks/conv-model';
+import { API_BASE } from '@/lib/api';
+import { conversationOf, imageMarkerSegments, withNarration } from '@/components/tasks/conv-model';
 import { convUnits, NarrationStack } from '@/components/tasks/conv-stack';
-import { Collapsible } from '@/components/tasks/conv-widgets';
-import type { HookEventRow, ShareDanmakuRow } from '@/lib/api';
+import { Collapsible, ImageLightbox } from '@/components/tasks/conv-widgets';
+import { isImageUpload } from '@/components/tasks/attach';
+import type { HookEventRow, ShareDanmakuRow, UploadFile } from '@/lib/api';
 import { errorText } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 
@@ -571,6 +573,7 @@ export function ShareView({ shareId }: { shareId: string }) {
             narration={payload?.narration ?? null}
             running={payload?.session?.turnOpen != null ? payload.session.turnOpen : turnRunning(payload?.events ?? [])}
             sessionId={session?.sessionId ?? ''}
+            shareId={shareId}
           />
         ) : session?.webInstanceId ? (
           <TerminalView instanceId={session.webInstanceId} interactive={false} />
@@ -1040,14 +1043,18 @@ function ConversationView({
   narration,
   running,
   sessionId,
+  shareId,
 }: {
   events: HookEventRow[];
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
   running: boolean;
   sessionId: string;
+  shareId: string;
 }) {
   const t = useT();
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  // 图片大图预览（用户气泡缩略图点开；src 恒走访客端点 /share/:id/images/:imageId）
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   // 触屏翻页手势挂 coarse 指针（与主对话同判据）；写死 false = 移动端滑动失效。
   const coarse = useIsCoarsePointer();
 
@@ -1060,13 +1067,21 @@ function ConversationView({
   const units = useMemo(() => convUnits(entries), [entries]);
   // 新消息钉底：仅当**渲染单元数**增加且用户已在底部附近才滚——events.length
   // 每拍微变（旁白键合并/翻页批注入）都触发 scrollIntoView 会表现为反复从头滚
-  //（重排时视口先到顶、smooth 钉底再来一遍）。
+  //（重排时视口先到顶、smooth 钉底再来一遍）。首拍（prev=-1）无条件即时钉底：
+  // 进页就落在最新消息上，smooth 会从顶部滚一路、观感是「进页在顶部」。
   const unitCount = units.length;
-  const prevUnitCount = useRef(unitCount);
+  const prevUnitCount = useRef(-1);
   useEffect(() => {
-    if (unitCount === prevUnitCount.current) return;
+    // 空态不记账：首拍 effect 跑在数据到达前（units=0，scrollTo 无内容可滚），
+    // 数据到达后 prev 已不是 -1、又不在底部附近就不滚了——首次有内容仍算首拍。
+    if (unitCount === 0 || unitCount === prevUnitCount.current) return;
+    const first = prevUnitCount.current === -1;
     prevUnitCount.current = unitCount;
     const scroller = bottomRef.current?.closest('main');
+    if (first) {
+      scroller?.scrollTo({ top: scroller.scrollHeight });
+      return;
+    }
     const nearBottom =
       scroller == null ||
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
@@ -1112,6 +1127,14 @@ function ConversationView({
         }
         const m = unit.entry;
         if (m.role === 'user') {
+          // 带图条目按 `[Image #N]` 记号把图内联回正文（主对话同款切段）；图
+          // 源走访客端点（share cookie 认可 + 会话归属校验），不是主站 /images。
+          const images = (m.attachments ?? []).filter(isImageUpload);
+          const inlineSegs = images.length > 0 ? imageMarkerSegments(m.text, images) : null;
+          const inlinedIds = new Set<string>();
+          for (const s of inlineSegs ?? []) if (s.kind === 'image') inlinedIds.add(s.image.id);
+          const previewAtts = images.filter((a) => !inlinedIds.has(a.id));
+          const imgSrc = (a: UploadFile): string => `${API_BASE}/share/${shareId}/images/${a.id}`;
           return (
             <div key={m.key} className="flex items-end justify-end gap-1">
               {/* 三分色对齐（b00b110c）：蓝=用户手敲，紫=其他会话发来（weave 投递或宿主 SendMessage） */}
@@ -1132,10 +1155,49 @@ function ConversationView({
                   )}
                   <span className="ml-auto shrink-0 text-10 text-neutral-400">{formatStamp(m.at)}</span>
                 </div>
-                {/* 长发送气泡同规收纳：超六行收三行 + 底部渐隐（与主对话同款） */}
-                <Collapsible text={m.text} open={isOpen(m.key)} onToggle={() => toggleOpen(m.key)} disabled={false}>
-                  <div className="[&_p]:whitespace-pre-wrap break-words text-sm">{m.text}</div>
-                </Collapsible>
+                {/* 未内联的图（老消息无记号）出缩略图行 */}
+                {previewAtts.length > 0 && (
+                  <div className="mb-1 flex flex-wrap gap-1.5">
+                    {previewAtts.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => setLightbox({ src: imgSrc(a), alt: a.name })}
+                        className="block h-14 w-14 overflow-hidden rounded border border-edge/[0.12] bg-neutral-950"
+                      >
+                        <img src={imgSrc(a)} alt={a.name} className="h-full w-full object-cover" loading="lazy" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {/* 长发送气泡同规收纳：超六行收三行 + 底部渐隐（与主对话同款）。
+                    带图分段不收（收了会把图藏进渐隐，主对话同判据）。 */}
+                {inlineSegs ? (
+                  <div className="flex flex-col gap-1 [&_p]:whitespace-pre-wrap">
+                    {inlineSegs.map((seg, i) =>
+                      seg.kind === 'image' ? (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setLightbox({ src: imgSrc(seg.image), alt: seg.image.name })}
+                          className="block h-20 w-20 overflow-hidden rounded border border-edge/[0.12] bg-neutral-950"
+                        >
+                          <img src={imgSrc(seg.image)} alt={seg.image.name} className="h-full w-full object-cover" loading="lazy" />
+                        </button>
+                      ) : seg.text.trim() ? (
+                        <div key={i} className="[&_p]:whitespace-pre-wrap break-words text-xs leading-relaxed">
+                          <AssistantMarkdown text={seg.text} />
+                        </div>
+                      ) : null,
+                    )}
+                  </div>
+                ) : (
+                  <Collapsible text={m.text} open={isOpen(m.key)} onToggle={() => toggleOpen(m.key)} disabled={false}>
+                    <div className="[&_p]:whitespace-pre-wrap break-words text-xs leading-relaxed">
+                      <AssistantMarkdown text={m.text} />
+                    </div>
+                  </Collapsible>
+                )}
               </div>
             </div>
           );
@@ -1180,6 +1242,7 @@ function ConversationView({
         </div>
       )}
       <div ref={bottomRef} />
+      {lightbox && <ImageLightbox src={lightbox.src} alt={lightbox.alt} onClose={() => setLightbox(null)} />}
     </div>
   );
 }
