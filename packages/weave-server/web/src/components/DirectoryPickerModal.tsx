@@ -612,7 +612,7 @@ export function DirectoryPickerModal({
       {/* 桌面按屏幕百分比（76%×78%，窄屏百分比会太小 → min-w/min-h 兜底）；<lg 全屏。 */}
       <div
         ref={dialogRef}
-        className="relative w-[76%] h-[78%] min-w-[560px] min-h-[440px] max-w-[1600px] rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col max-lg:h-[100dvh] max-lg:max-h-none max-lg:max-w-none max-lg:w-full max-lg:rounded-none max-lg:border-0"
+        className="relative w-[76%] h-[78%] min-w-[560px] min-h-[440px] max-w-[1600px] rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col max-lg:h-[100dvh] max-lg:max-h-none max-lg:max-w-none max-lg:max-w-[100vw] max-lg:w-full max-lg:min-w-0 max-lg:min-h-0 max-lg:rounded-none max-lg:border-0"
       >
         <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted max-lg:px-3">
           <Tooltip label={t('picker.up')} side="top">
