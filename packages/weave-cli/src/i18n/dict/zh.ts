@@ -245,6 +245,7 @@ export const zh = {
   'init.install.verifyFailed': '  {harness} 安装后仍未检测到，可稍后手动运行：{command}',
   'init.install.declined': '  已跳过安装。稍后可手动运行：{command}',
   'init.install.npmMissing': '  未找到 npm，无法自动安装。请手动执行：{command}',
+  'init.install.agyAuthRequired': '  agy 尚未认证——运行 `agy` 按提示登录（Google OAuth / API key / ADC），或在 ~/.gemini/antigravity-cli/settings.json 配置网关（modelProvider + customModels + env.GEMINI_API_KEY）。',
   'init.trust.prewritten': '  已预写 {harness} 的文件夹信任（首次打开不再询问）',
   'init.trust.failed': '  预写 {harness} 信任状态失败（不影响 init）：{error}',
   // --- init 安装形态冲突检查（provision 槽）---

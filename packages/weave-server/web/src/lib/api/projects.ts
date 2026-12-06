@@ -182,10 +182,21 @@ export const projectApi = {
     }),
   /** 机器级 harness 安装态（引导卡）：与项目行内 600s 版本缓存分开的短 TTL 探测。 */
   harnessInstallStatus: (): Promise<
-    Array<{ harness: string; installed: boolean; version: string | null }>
-  > => apiFetch<{ status: Array<{ harness: string; installed: boolean; version: string | null }> }>(
-    '/harness-install-status',
-  ).then((r) => r.status),
+    Array<{
+      harness: string;
+      installed: boolean;
+      version: string | null;
+      /** 认证态（authProbe 槽缺席 = null；state 三档 + harness 细分 detail）。 */
+      auth: { state: 'ok' | 'none' | 'unknown'; detail?: string; reason?: string } | null;
+    }>
+  > => apiFetch<{
+    status: Array<{
+      harness: string;
+      installed: boolean;
+      version: string | null;
+      auth: { state: 'ok' | 'none' | 'unknown'; detail?: string; reason?: string } | null;
+    }>;
+  }>('/harness-install-status').then((r) => r.status),
   /** 归档项目面（仅基础信息；历史会话已在归档时清空）。 */
   listArchivedProjects: (): Promise<ProjectRow[]> =>
     apiFetch<{ projects: ProjectRow[] }>('/projects/archived').then((r) => r.projects),

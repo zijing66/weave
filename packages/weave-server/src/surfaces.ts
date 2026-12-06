@@ -14,6 +14,7 @@ import {
   type NarrationSurface,
   type PluginStateSurface,
   type PluginSurface,
+  type PromptOriginsSurface,
   type RewindSurface,
   type SessionTitleSurface,
   type StatuslineSurface,
@@ -160,6 +161,11 @@ export function editSurfaceFor(harness: Harness): EditsSurface | null {
 /** 按 harness 取入站图面；null = 该 harness 的粘贴图无处可取（对话里只剩 `[Image #N]` 占位）。 */
 export function imagesSurfaceFor(harness: Harness): ImagesSurface | null {
   return registry.get(harness)?.images ?? null;
+}
+
+/** 按 harness 取 prompt 来源面；null = 该 harness 的开轮无来源信息（气泡区分如实缺席）。 */
+export function promptOriginsSurfaceFor(harness: Harness): PromptOriginsSurface | null {
+  return registry.get(harness)?.promptOrigins ?? null;
 }
 
 /** 按 harness 取旁白面；null = 该 harness 的中间输出无处可取（对话里只有每轮收尾那句）。 */

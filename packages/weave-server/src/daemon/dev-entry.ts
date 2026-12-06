@@ -73,6 +73,7 @@ import { defaultWorktreeGitExec, startWorktreeMergeSweeper, type SessionWorktree
 import { join } from 'node:path';
 import { hooksRoot } from '../hooks/mirror.js';
 import { readStatuslineFacts } from '../statusline/manager.js';
+import { projectHarnessIdsSync } from './project-harnesses.js';
 import { WatchService } from '../watch/watch-service.js';
 import { drainServerConnections, weaveRequestHandler } from './server.js';
 import { createDaemonServer, ensureDaemonCert, installCertTrust } from './tls.js';
@@ -635,7 +636,10 @@ async function main(): Promise<void> {
   const statuslineRefresher = new SnapshotRefresher(
     () => {
       const facts: Record<number, unknown> = {};
-      for (const p of projects.list()) facts[p.id] = readStatuslineFacts(p.path);
+      for (const p of projects.list()) {
+        // 面归项目已接入 harness（agy 无 facts = null，底条 git 块不摆）。
+        facts[p.id] = readStatuslineFacts(p.path, projectHarnessIdsSync(p.path));
+      }
       return facts;
     },
     dataBus,

@@ -253,6 +253,7 @@ export {
   applyStatuslineConfig,
   ensureSettingsStatusLine,
   readStatuslineScript,
+  statuslineScriptRelPath,
 } from './statusline/manager.js';
 
 /**

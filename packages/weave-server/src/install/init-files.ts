@@ -22,7 +22,8 @@ import {
 } from '@weavecode/harness';
 import { gitClassify, type SyncClass } from './git-classify.js';
 import { generateStatuslineScript } from '../statusline/generator.js';
-import { readStatuslineConfig, statuslineScriptRelPath } from '../statusline/manager.js';
+import { readStatuslineConfig } from '../statusline/manager.js';
+import { statuslineSurfaceFor } from '../surfaces.js';
 import { WEAVE_VERSION } from '../version.js';
 
 /**
@@ -162,19 +163,26 @@ function contextFor(projectPath: string, runtime: InitRuntime): InitFileContext 
 }
 
 /**
- * statusline 那条不归 harness：生成器与落点都在 statusline 模块（它按项目的
- * 生效配置渲染，配置源见 manager 的 global/custom 二分）。
+ * statusline 那条：脚本落点与渲染器归项目已接入 harness 的 statusline 面
+ * （claude = `.claude/helpers/`、agy = `.agents/helpers/`；无面的 harness 不产条目）。
+ * 渲染器是同一份 claude 平移脚本（agy 载荷同构），配置源见 manager 的 global/custom 二分。
  */
 async function statuslineEntry(projectPath: string, runtime: InitRuntime): Promise<InitGeneratedFile[]> {
   if (!runtime.components.helpers) return [];
   const config = await readStatuslineConfig(projectPath);
-  return [
-    {
-      relPath: statuslineScriptRelPath(),
+  const harnesses: Harness[] =
+    runtime.harnesses.length > 0 ? runtime.harnesses : [HARNESS_KEYS[0]!];
+  const entries: InitGeneratedFile[] = [];
+  for (const h of harnesses) {
+    const surface = statuslineSurfaceFor(h);
+    if (!surface) continue;
+    entries.push({
+      relPath: surface.scriptRelPath,
       weaveMarker: WEAVE_CONTENT_MARKER,
       content: generateStatuslineScript(config),
-    },
-  ];
+    });
+  }
+  return entries;
 }
 
 /** 盘上原文；缺失 = null。 */

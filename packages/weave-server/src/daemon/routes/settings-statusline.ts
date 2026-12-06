@@ -19,6 +19,7 @@ import { applyLaunchOnLogin } from '../auto-start.js';
 import { closePetWindow, openPetWindow } from '../pet-window.js';
 import { WEAVE_VERSION } from '../../version.js';
 import { readProjectConfig, writeProjectConfig } from '../../install/project-config.js';
+import { projectHarnessIds } from '../project-harnesses.js';
 import { skillDescriptionOf } from '../../install/skill-desc.js';
 import type { ProjectConfig } from '../../install/project-config.js';
 import {
@@ -255,9 +256,11 @@ export async function handleSettingsRoutes(
       return true;
     }
     if (req.method === 'GET') {
+      // 项目已接入 harness 决定面（脚本落点与 settings 键形归 harness）。
+      const harnesses = await projectHarnessIds(project.path);
       const [config, script, globalConfig] = await Promise.all([
         readStatuslineConfig(project.path),
-        readStatuslineScript(project.path),
+        readStatuslineScript(project.path, harnesses),
         readGlobalStatuslineConfig(),
       ]);
       // 渲染脚本已算好的块事实（git 三块）：对话页底条摆同款块，前端不另算。
@@ -266,7 +269,7 @@ export async function handleSettingsRoutes(
         config,
         script,
         globalConfig,
-        facts: readStatuslineFacts(project.path),
+        facts: readStatuslineFacts(project.path, harnesses),
       });
       return true;
     }
@@ -279,7 +282,7 @@ export async function handleSettingsRoutes(
         return true;
       }
       try {
-        await applyStatuslineConfig(project.path, body);
+        await applyStatuslineConfig(project.path, body, await projectHarnessIds(project.path));
         deps.dataBus?.emit({ key: 'statusline', projectPath: project.path });
         sendJson(res, 200, { ok: true });
       } catch (e) {

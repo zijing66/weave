@@ -607,6 +607,7 @@ function segmentTokens(key, seg) {
     }
     case 'thinking': {
       var level = (input.effort && input.effort.level)
+        || (input.model && input.model.effort)
         || (input.thinking && input.thinking.enabled && 'thinking');
       return level ? { level: level } : null;
     }
@@ -826,6 +827,7 @@ function alignLine(rendered) {
   if (CONFIG.align === 'left') return rendered.line;
   var cols =
     (input.terminal && (input.terminal.columns || input.terminal.width)) ||
+    (typeof input.terminal_width === 'number' && input.terminal_width) ||
     (process.stdout && process.stdout.columns) ||
     80;
   var usable = Math.max(20, cols - 6);

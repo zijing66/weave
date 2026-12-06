@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { HARNESS_KEYS, isHarness, type Harness } from '@weavecode/core';
@@ -26,6 +27,22 @@ export async function projectHarnessIds(projectPath: string): Promise<Harness[]>
   } catch {
     return fallback;
   }
+  return harnessIdsFromConfig(raw, fallback);
+}
+
+/** 同步形（SnapshotRefresher 的探测是同步钩子）；解析规则与异步形同一处。 */
+export function projectHarnessIdsSync(projectPath: string): Harness[] {
+  const fallback: Harness[] = [HARNESS_KEYS[0]!];
+  let raw: string;
+  try {
+    raw = readFileSync(path.join(projectPath, '.weave', 'config.yaml'), 'utf-8');
+  } catch {
+    return fallback;
+  }
+  return harnessIdsFromConfig(raw, fallback);
+}
+
+function harnessIdsFromConfig(raw: string, fallback: Harness[]): Harness[] {
   const line = raw.split('\n').find((l) => l.startsWith('harnesses:'));
   if (!line) return fallback;
   try {
