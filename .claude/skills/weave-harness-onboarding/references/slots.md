@@ -1,0 +1,136 @@
+# weave 22 槽逐槽接入规则
+
+新 harness 接入时逐槽判定：这个槽**要不要实现、实现到什么深度、坑在哪**。
+每槽给三样：**判定**（什么事实决定做不做）/ **实现要点**（照哪个参照、接口形状关键项）/ **坑**（实测踩过的）。
+接口权威 = `packages/weave-harness/src/driver.ts`，本文只写「怎么判定与怎么避坑」，
+不复制接口定义——**动手前先读 driver.ts 里该槽的 interface 原文**。
+
+阶段归属（§3 走查清单）：第 1 阶段 = 八件套（★）；其余按槽编入第 2/3 阶段。
+
+---
+
+## 第 1 阶段：最小闭环八件套
+
+### resume ★
+
+- **判定**：宿主有无「续着会话 id 再跑一回合」的 CLI 形。有 → `supported: true`；无 → 槽声明但 501 语义（`supported: false`）。
+- **要点**：`args(sessionId, prompt)` + `promptStdin: true`（win32 下命令行不含用户内容，runner 才能安全经 shell 解析 npm shim——prompt 能走 stdin 就走 stdin）；`openArgs` 给交互打开；`launchArgs` 只加在交互侧；`minVersion` 实测过 resume 语义稳定的版本才设。
+- **坑**：bin 名不等于 npm 包名（WindowsApps shim / 独立安装包都可能让 PATH 上的名字与真身不符）——`bin` 填「PATH 上敲得到的名字」，spawn 兜底归 runner。
+
+### detect ★
+
+- **判定**：宿主在项目里留什么标记。目录 > 文件；**生态共用文件不认**（`AGENTS.md` 被 codex/agy 等多家认，当 marker 会假阳性）。
+- **要点**：markers 选宿主**独有**的目录（如 `.agents/`）；`present()` 与 `detect()` 同一判据。
+- **坑**：marker 撞名时优先独有目录；若宿主只有共用文件可认，detect 结果只作参考并记 DECISIONS.md。
+
+### events ★（EventSource）
+
+- **判定**：宿主有 hook 引擎（声明文件 → 触发 stdin JSON 载荷）？有 → hook 为主源；没有 → 转录尾读独挑（logs 槽兼任主源）。
+- **要点**：`normalize(report, projectId)` 双形态——`report.payload` 是 string = hook 上报（归一 hook 载荷），是 object = 日志源兜底（归一转录行）。产出恒为 `HARNESS_EVENTS.<harness>` 规范名。载荷与 claude **逐字同构**才可复用 claude 归一器（codex 先例），否则独立写（agy 先例）。
+- **坑**：
+  - 事件词表（core 表）只登记**实测真支持**的事件——TUI 口径与 headless 口径分别实测，headless 不发的照登记但注释如实写。`INJECTABLE_EVENTS` 同理：payload 同构 ≠ 宿主应用 `additionalContext`（codex 先例：同构但 Stop 不可注入）——未实测注入就给空表，冒充登记会被 `generateHookHandler` 烤进脚本真发。
+  - 归一器复用的前提是**载荷类型分流**：logs 路径的 `report.payload` 是 object、hook 路径是 string——照 codex 先例按类型分流（`codex/event-source.ts`），别把 object 直塞假定 string 的归一器（JSON.parse 失败被吞成 `{}`，对话正文全丢且无报错）。
+  - 转录行的信封包裹（agy 的 `<USER_REQUEST>`）要在归一器里剥，别把信封当正文入库。
+  - 4KB 封顶裁剪（`capFields`）只用于 tool_input/toolResponse——对话正文载体（prompt / last_assistant_message）不裁，渲染块引用行挂在回复末尾会被截断。
+
+### capture ★（hook 声明安装）
+
+- **判定**：宿主 hooks 声明文件在哪、什么形状。**形状必须实测**——claude 三层 `hooks.<Event>=[{matcher,hooks}]`、codex nested `{"hooks":{...}}`+trust 哈希、agy nested 三面共享、orbit（评测虚构）顶层数组。猜形状 = 宿主报 unmarshal 错。
+- **要点**：幂等写、只动 weave 组（`groupIsWeave` 判据 = 命令含 marker 路径段）、清扫带标记删脚本。helper 脚本 = `generateHookHandler(version, harness)` 单源（`claude/capture.ts`），harness 只决定编码进去的表。
+- **坑**：
+  - 声明文件被多面共享（IDE/GUI）时，写入绝不能整文件重写用户组。
+  - `stripProjectCapture` 没有项目档面就给空实现（agy 先例）——不许返回假成功，注释写明。
+  - hook 命令里 `node` 用绝对路径（hook 经 cmd.exe 跑，PATH 不可靠）；脚本后缀 `.cjs`（仓根 `"type":"module"`）。
+
+### logs ★（LogSource 拉取兜底）
+
+- **判定**：宿主自己落转录/会话文件？有 → 转录尾读兜底；没有 → 槽可缺席（capability 清单不列）。
+- **要点**：字节游标逐行推进（一次跳到文件尾 = 静默丢事件）；游标落 `stateDir`；`cwdWhitelist` 按原文等值匹配（win32 大小写不敏感键）；预算到顶即返回。**cwd 判据必须实测**——转录行未必带 cwd，真源可能在会话库 blob（agy = executor_metadata 的 `file:///` 段）或独立 log（`workspaceDirs=[...]`）。
+- **坑**：
+  - hooks 主供后兜底让位的口径按宿主定：codex 留 `session_meta`（懒触发窗口），agy 整面让位——**看宿主懒不懒触发 SessionStart**。
+  - 巨型行（>512KB）跳过不重读同一处；半行竞态（首行未写完）登记 pending 下一拍重试。
+
+### liveness ★
+
+- **判定**：宿主有什么可判据。三层优先：pid 注册表/锁文件（claude `sessions/<pid>.json`、orbit 的 `sessions/<uuid>.json`、codex 独占锁）> weave spawn 自记 pid（kill 0）> 无判据（恒空图）。
+- **要点**：`alive(ids)` 只输出**判得动**的条目；查无登记 = 未知（不进 map），**绝不误判死**。`aliveSync` 只给零 spawn 面（kill 0 级），spawn 探针（PowerShell 锁探测）走异步由装配层缓存。
+- **坑**：`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期——判据不可信时宁可慢清扫，不许借「查无登记」提前判死。
+
+### messaging ★（显式不支持面）
+
+- **判定**：恒注册。第 1 阶段全 null + `unsupportedReasons`；通道逐个实测后逐个点亮（第 3 阶段）。
+- **要点**：`unsupportedReasons` 键受 `MessagingChannel` 联合约束（discovery/prompt/inject/headless/watch/sideQuestion/pathRefs——**没有 promptInbox/queuedPrompt 键**，那两个是 spec 字段不是原因键）；`headless` 引用 resume 的 spec 对象不复制；`idleSignals` 从 HARNESS_LIFECYCLE close 派生；`paneEnvSource` 按「谁跑 hook」判：hook 生在**会话自己的进程树**（独立 CLI，继承终端 env）→ 'hook'；hook 由共享 daemon 代跑（codex）或 env 冻结在 daemon 启动地 → 'launch'。
+- **坑**：discovery 要「能枚举会话清单」才 true——有会话库可枚举（orbit）= true，无注册表（agy）= false。
+
+### home ★（约定文件，非槽）
+
+- **判定**：`<harness>/home.ts` 必有——家目录解析单点（env 覆盖 > 显式参数 > 默认）；`home` 参数供测试注入（绕开本机真配置）。
+- **要点**：参照 `codex/home.ts`：给了 `home` 就只认它（`path.join(home, '<dir>')`）。
+
+### LIFECYCLE（core 表行的跨面语义）
+
+- **判定**：生命周期表的每个字段都可能被**跨 harness 消费面**读走——`subagentStop` 参与 server `lastMainEventAtOf` 的全局 NOT IN 集合与 web 事件链等值分类，不是私有字段。
+- **坑**：没有子代理事件的 harness，`subagentStop` 给 `''`（永不命中）——**不要拿 `Stop` 占位**：那会把 Stop 混进全局「排除子代理收尾」集合，连带降级 claude/codex 的「已中断」时间基准，且自家每条 Stop 在 web 被计成子代理。同理检查其余字段有没有全局消费点再填。
+
+### 装配后测试催补（必做，不是可选）
+
+- **判定**：新 harness 行会让 registry 派生面多一行——至少两处测试断言会破：`daemon/__tests__/harness-wiring.test.ts`（adapters 派生列表）与 `src/__tests__/capture-server.test.ts`（capture 行数，若实现 capture 槽）。
+- **坑**：跑全量 server 套件、把这两处期望催补掉，不许只挑规避性子集——评测实测：漏掉的是「验证完备度」最重的失分点。
+
+---
+
+## 第 2 阶段：对话深度
+
+### narration
+
+- **判定**：转录里有 assistant 正文行？有 → 实现。`sessionNarration` 全量读 + `lineParser` 增量监视同一文法。
+- **坑**：没有 lineParser 的 harness 自动退回「轮边界补采」（narration-watcher 的非 claude 分支）——如实缺席不算失败。
+
+### commands
+
+- **判定**：宿主有 `/` 命令面（内建快照 + 自定义目录 + skill）？内建命令快照表要**从宿主二进制取证**（版本化，随升级复核）；自定义命令扫目录。
+- **要点**：`inputModes` 答触发符（`/`、`!` bash 模式、`$` skill）——归 harness 知识，web 只渲染。
+
+### config
+
+- **判定**：宿主有机器可读配置文件（JSON/TOML）？有 → 词表 + 读写 + raw 三件。
+- **要点**：v1 词表最小集即可（引导要写的键优先——agy 的 modelProvider/customModels/env 先例）；**未知键 write 原样保留**（§17）；`models()` 无匿名 HTTP 接口就回 `customModels`/本地 catalog 存在性（codex/agy 先例），诚实空优于猜。
+- **坑**：`shape: 'map'`（键名用户起，如模型名）与 `fields`（值的子字段）是 web 逐项编辑器的判据——模型表必标。
+
+### usage
+
+- **判定**：转录/输出里有每轮 token 计量条目？headless JSON 带 usage（agy）或转录 message.usage（claude）→ 实现；无 → 缺席。
+
+### statusline / edits / images / activity / rewind
+
+- **判定**：各自问「宿主有没有这个概念的文件面」——statusline（渲染脚本+指针键）、edits（转录里可提取的文件改动）、images（转录里 image block / 粘图机制）、activity（子 agent/tasks/shell 目录）、rewind（可观测的回退标记）。无概念 → 槽缺席（capability 不列），前端如实置灰。
+
+### interrupt（不经槽，`HARNESS_LIFECYCLE` + 键梯子）
+
+- **判定**：实测宿主对 Esc/Ctrl+C/后台化键的语义——**后台化键不是中断**（agy Ctrl+B 先例）。Kitty 协议开着的宿主要发 `ESC[27u` 而非裸 ESC。
+- **要点**：中断标记的转录格式归各 harness adapter（`interruptMarkerAt` 家族），无标记格式接受降级。
+
+---
+
+## 第 3 阶段：投递与编排
+
+### messaging 补全（queuedPrompt / inject / prompt / promptInbox / attach / pathRefs / forkExtract）
+
+- **判定**：逐通道实测——宿主队列 CLI（codex `queue --thread`）？同步注入通道？peer 消息中继（claude SendMessage）？会话本地收件箱（claude 专属）？
+- **要点**：`attach.composePrompt` 自带「原文已含路径不重复追加」自愈；`pathRefs.expression`/`recognize` 是同一文法的两侧；`forkExtract` 优先 app-server RPC（codex thread/fork），CLI 形退 `ResumeCommandSpec.extractArgs`。
+- **坑**：`delivered ≠ 已读`（中继 exit 0 只说明已交给对方）；1 送 1 回执。
+
+### provision / questions / titles / memorySink / pluginState / plugins / assets
+
+- **判定**：provision（安装形态检查，桌面端/CLI 双面孔宿主才需要——codex 先例）；questions（阻塞式问答：有审批框/AskUserQuestion 对等物才做，键序过白名单——作答面不能变注入通道）；titles（宿主侧改名通道）；memorySink（编排记忆出口的认领区块文法）；pluginState/plugins（启用态与安装市场面）；assets（技能/命令落盘目录文法）。
+- **坑**：questionTools 与 blockingTools 只登记实测的；codex 审批框只发**行集无关稳定键**（y/n/d/1）——行集可变的数字映射不可知。
+
+---
+
+## 横切规则（每槽都要过一遍）
+
+1. **纯类型与词表进 core**（`HARNESS_*` 注册表），实现进 harness，server/cli/web 只装配——任何槽都不许在 server 写 harness 名分支。
+2. **「不支持也是面」**：messaging/questions 这类置灰语义槽，null 必须配 `unsupportedReasons`（web 要答「为什么」）。
+3. **实测过才写死**：表取值、hooks 形状、cwd 判据、中断键——没实测就空着并注释，不冒充。
+4. **测试注入**：每个面的 home/路径参数都要可注入（测试隔离本机真配置）。
+5. **漂移闸**：core 表补行后，web 镜像（`web/src/components/tasks/lifecycle.ts` 三表 + `harness-meta.tsx`）同步补，`lifecycle-mirror.test.ts` 盯着。

@@ -1,0 +1,207 @@
+---
+name: weave-harness-onboarding
+description: "给 weave 接入一个新 coding-agent harness 的通用操作手册。核心是「两条注册表铁律 + 编译器催补」：core 的 HARNESS_NAMES 是全仓唯一名单来源，11 张 satisfies 表编译期逐表催补；harness 包按 23 槽能力面实现（不支持也是面，逐槽判定与实现规则见 references/slots.md），server/cli/web 只装配不写 harness 分支。附完整走查清单（core → harness driver → init 模板 → 首装引导 → 验证纪律）与一个已落地的完整案例（antigravity CLI，含全部实测坑：hooks 形状、判活缺口、撞车点）。当任务涉及接入新 harness / 给 weave 加新 coding-agent 支持 / 评估某 CLI 工具能否接入 / 实现或补全某个能力槽（capture、logs、messaging、liveness、narration、config……）时使用。"
+metadata:
+  version: "0.3"
+  author: weave
+---
+
+# weave 接入新 harness（通用手册）
+
+把一个新的 coding-agent CLI（claude / codex / antigravity / 未来的任何工具）接入 weave。本 skill 是接入工作的通用操作手册：先读 §1 架构铁律（接什么都要守），再按 §3 走查清单执行，§4 是一个完整落地案例（antigravity，2026-12-05）。
+
+**动手写任何槽之前，先读 [`references/slots.md`](references/slots.md) 里该槽的接入规则**（判定 / 实现要点 / 坑）——逐槽的「做不做、怎么做、参照谁、坑在哪」都在那里；接口字段权威 = `packages/weave-harness/src/driver.ts` 的 interface 原文。
+
+## 1. 架构铁律（接入任何 harness 都不变）
+
+### 1.1 名单单源 + 编译器催补
+
+- **`packages/weave-core/src/harness.ts` 的 `HARNESS_NAMES` 是全仓唯一名单来源**。加 harness = 这里加一项，`type Harness` 从它派生（不手写 union）。
+- 读侧判据全仓统一用 `isHarness(value)`——**不得写 `x === 'claude' || x === 'codex'`**（加 harness 必漏改）。
+- 同文件的约 11 张 `satisfies Record<Harness, …>` 表**编译期逐表催补**：`HARNESS_EVENTS`（事件词表）/ `HARNESS_TOOL_EVENTS`（回合在跑信号）/ `INJECTABLE_EVENTS`（可注入事件）/ `TITLE_EFFECTIVE_EVENTS` / `HARNESS_DIRS`（项目目录）/ `HARNESS_INSTRUCTION_FILES` / `HARNESS_LOCAL_INSTRUCTION_FILES` / `HARNESS_LIFECYCLE`（open/close/sessionMarkers/sessionExit）/ `HARNESS_SHELL_DISCARD_GRACE_MS`（空壳豁免窗，判不动给 null）/ `HARNESS_COMPACTION` / `HARNESS_SESSION_CONTROL`（mode/model/effort 词表）。漏加即编译失败，照着编译错误逐表填。
+- 表取值原则：**实测过才写死，没实测就如实空**（`closeFailed: []`、`TITLE_EFFECTIVE_EVENTS: []`、grace `null`）——不冒充分类，缺行比错行好。
+
+### 1.2 23 槽能力面（driver.ts 是槽清单唯一权威）
+
+- `packages/weave-harness/src/driver.ts` 的 `HarnessCapability` 是槽清单唯一权威（init/events/assets/resume/detect/plugins/pluginState/messaging/questions/capture/statusline/logs/config/edits/images/narration/commands/provision/liveness/rewind/activity/usage）。
+- **逐槽判定与实现规则见 [`references/slots.md`](references/slots.md)**——每槽三样：判定（什么事实决定做不做）/ 实现要点（接口关键项 + 参照谁）/ 坑（实测踩过的）。接口形状以 driver.ts 的 interface 原文为准，规则文件不复制定义。
+- **「不支持也是面」**：messaging 全 null + `unsupportedReasons`（前端才答得出「为什么置灰」）；null 同时给 reason 的槽不许留白。
+- `HARNESS_DRIVERS satisfies Record<Harness, HarnessDriver>`（`registry-wiring.ts`）编译期催补——driver 不实现全部槽，capabilities 按实现清单声明。
+- server/cli/web 只做装配编排、不写 harness 硬编码：`HARNESS_INSTALL`（install.ts）、`HARNESS_INIT_FILES`（init/generated.ts）、cli 的 `HARNESS_INIT_TEMPLATES`（weave-cli/src/init/wiring.ts）各加一行。
+- 新建 `packages/weave-harness/src/<harness>/` 目录：home.ts（家目录解析，测试注入用）+ detect + resume + liveness + events + capture + logs + messaging 是第 1 阶段最小闭环的八件套。
+
+### 1.3 验证纪律
+
+- 改 core 导出后先 `npx tsc`（weave-core），harness 的 tsc 读 core dist——次序错了满屏假错误。
+- **tsc 有多个**：core/harness/cli/server 各自包内跑；web 另跑（包根 tsc 不查 web/）。
+- 测试高负载加 `--maxWorkers=1`，用 PowerShell 通道（bash 会挂死）。
+- **每完成一部分立即路径限定提交**（`git commit -- <路径>`），不攒大提交。
+- 实机验证优先 headless 单发：`<bin> -p "<prompt>" --output-format json`——hooks 触发集、payload 形状、落盘结构全从它取证。
+
+## 2. 五个必查的坑（新 harness 常见撞车点）
+
+1. **hooks 形状**：各宿主 hooks 声明文件形状不同（claude 三层 `hooks.<Event>=[{matcher,hooks}]`；codex `{"hooks":{"<Event>":[…]}}` nested + trust 哈希；其它可能顶层事件名）。**先跑一次实测**再写 capture——形状错了宿主报 unmarshal 错。
+2. **hooks 共享面**：宿主配置可能被 IDE/GUI 等多面共享——capture 写入必须幂等、只动自己的组（marker 判据 = 命令路径段）、清扫严格带标记删除。
+3. **判活缺口**：没有 pid 注册表/锁文件的宿主，判据分层——weave spawn 自记 pid（kill 0）+ 查无登记当未知**绝不误判死**；`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期。
+4. **指令文件撞名**：`AGENTS.md` 这类生态共用文件会被多个 harness 认——detect 的 markers 不认撞名文件（防假阳性），instruction 链归属记 DECISIONS.md 裁决。
+5. **cwd 判据**：日志源（拉取式兜底）要按 cwd 白名单过滤，但转录/库文件未必带 cwd——先探宿主落盘里 cwd 藏在哪（executor metadata / log 文件 / 会话库 blob），实测到「跨库恒成立」的提取法再写。
+
+## 3. 走查清单（按序执行）
+
+### 第 0 阶段：装机与摸底
+
+1. 装机（公司网络下载走 Clashmi 代理：node 起 TCP listener 顶替 GUI 握手拉起 clashmiService.exe）；headless 单发跑通最小回合。
+2. **认证摸底**：官方支持哪些认证路（OAuth / API key / ADC / 企业网关）；免登录路径的配置文件键形与 env 名逐字实测（写错值仍走 OAuth 是常见坑）。
+3. hooks 实测：写最小 hook 脚本（`.cjs`——仓根 `"type":"module"`）配进宿主，跑 headless 看触发集与 stdin payload 全字段；TUI 事件集另测。
+4. 落盘结构：会话库 / 转录 / 锁文件 / 日志的路径与行形全记下；cwd 判据实测。
+5. 命令面：resume / headless / 中断键（Esc/Ctrl+C/后台化键是哪个——**后台化键不是中断**）/ 模型与 effort 旗标。
+6. 全部定案写进本 skill 的案例节（§4）或 DECISIONS.md。
+7. **接入可行性评分（要不要接的判定关，给出结论再进第 1 阶段）**——先过四道阻断闸（决定能否接入），再按评分模板打逐槽总分。第 0 阶段摸底 1–6 步就是评分的取证过程，先跑通关键路径再打分。**评分模板见 [`references/scoring-template.md`](references/scoring-template.md)**（槽 × harness 矩阵 + 关键路径阻断性表，直接复制开评）。
+
+**锚定**：评分对象 = weave 的 harness 抽象面（`driver.ts` 槽清单 + core `HARNESS_*` 表）——每槽回答的都是「**weave 的这个面能不能接住这个宿主**」，不是泛评宿主优劣。**评分只有一份：逐槽打分**（未接入的 harness 也要全表评完，靠调研取证）；关键路径是从这份表里**抽取的子集**，不是另一套分。逐槽的判定与实现规则在 [`references/slots.md`](references/slots.md)。「不支持也是面」的槽（messaging 等，全 null 可接入）如实打低分但不拦——它们无阻断性，恰是抽象面的设计本意。
+
+**第一层：阻断闸（不计分、一票拦截，决定能否接入）**——闸的判定压在关键路径槽上，逐条给「过 / 不过」+ 证据：
+
+- **闸 1 装机/分发**：`HARNESS_INSTALL` 必须有可自动安装对象（公开发布的 CLI 包 / 可下载产物）。只有私有 npm、企业内网 CI 产物、桌面应用内嵌脚本等不可自动安装形态 → 暂缓/复议，等官方渠道可装机再评（zcode 实测踩中：npm private + GitLab CI SEA + 桌面内嵌 `zcode.cjs`）。
+- **闸 2 运行时依赖**：宿主 `engines`/最低运行时高于 weave 伞包 floor（`packages/weave/package.json` 的 engines）且无法按版本门控 → 拦；可门控则放行，但须显式裁决（抬 weave floor / 按宿主版本门控）并写进落地条件（dsh 触及：0.2.2-rc.5 锁 node ≥24.9 vs floor 22.5）。
+- **闸 3 关键路径完整**：`装机 → 认证 → 无头单发 → 会话标识 → 续跑` 会话主干五环逐环确认对应槽 ≥1 分——任一环 0 分 = 主干断裂，接不了（起不了会话、认不了会话或续不了会话，其余槽全满分也无意义）。
+- **闸 4 事件回流**：events 槽与落盘面（narration/logs）至少一条 ≥1——两条全 0 = weave 看不见会话（事件采不到、转录读不了），接不了。
+
+**第二层：逐槽评分（唯一评分表）**——槽清单以 `driver.ts` 的 `HarnessCapability` 为唯一权威（**现 23 槽**——CLAUDE.md「二十二槽」口径外已新增 promptOrigins），逐槽打分，每槽 0/1/2（2=实测可用、1=有替代路径/未实测、0=缺失或不可达；非 2 分必附证据与分级），满分 46。**未接入的 harness 也全表评**：装上试跑过的槽记实测证据，装不上的槽按调研取证记【计】/【未】分。**调研取证优先级 = 官方文档 > 安装文件（二进制/包内 schema、changelog、README）> 网络搜索**——高优来源与低优来源冲突时以高优为准，冲突本身记进证据。评分示例（节选）：resume 槽判据 = `--resume` 类语义存在且续跑不重置模型/模式；messaging 槽判据 = 程序化输入通道存在（全 null = 1 分显式缺席，不是 0）。
+
+**关键路径抽取（从上表抽子集、不加新分，重点 = 阻断性）**——关键路径无独立分：从逐槽总分里抽取关键槽位，逐格答「阻断 / 不阻断」，**重点强调的是阻断性事项（决定能否接入）**，不是再算一次分。抽法 = 会话主干四槽（resume 无头单发形态 / 会话标识 / 续跑 / provision 认证）+ 回流两槽（events / 落盘面）+ 生态两槽（detect / init 指令链）——闸 3/4 就押在这八个槽上。
+
+**第三层：总分档位**（闸全过才看）：逐槽总分 ≥23 接入；18–22 建议接入（附条件写明）；12–17 记档待宿主补能力后复议；≤11 明确不接并写明理由。档位线 = 总分的 50%/38%/25% 三档（23/18/12 ≈ 46 的 50%/39%/26%——过半即可议接入，越线越严）。
+
+**版本稳定性风险项**（不拦、写进复议条件）：宿主处于 rc/pre-release 且版本漂移快（数月内十余版、deps 增减），实探基线易过期——评分注明基线版本与漂移量，接入前重核。
+
+- 评分示例（历史八维制口径，换算逐槽制待重评）：agy = 13/16 → 接入；dsh = 12/16 → 建议接入；zcode = 11/16 但闸 1 不过 → 暂缓/复议档。逐槽制（/46）首评随下次重评切换。评分表随定案落 DECISIONS.md，复议条件写明（如「宿主发布 pid 注册表即重评」）。
+- **评分不是走形式**：某项给 0 必须附实测证据（哪个命令、什么报错）——「可能可以」当 2 分是本关最常见失真；闸的判定同样要证据，不许「应该能装」当「过」。
+
+**槽位成熟度（逐槽分数的接入后重测）**
+
+抽象面共 **23 槽**（`driver.ts` 的 `HarnessCapability` 唯一清单）。接入前的逐槽评分（0/1/2）答「能不能接」；接进去之后同一张表逐槽重建成 0–4 深度段——规划下一阶段（哪些槽从 2 提到 3）与覆盖度汇报用它，**不作接入门**（未接入的 harness 无成熟度可言）：
+
+| 分段 | 含义 |
+|------|------|
+| **0 未注册** | 违规态——接入了却没声明面，编译期 `satisfies` 催补兜住，正常不应出现 |
+| **1 显式缺席** | **仅限宿主真不支持**——null / 不挂 capabilities + `unsupportedReasons` 说清「宿主侧无此概念」；宿主支持却未建 = 违规待办（见上「接入后的槽位义务」），不是合法态 |
+| **2 基础面** | 最小实现跑通，未过实测走查（接入口径 1 分的槽至多到此） |
+| **3 实测面** | 第 0 阶段摸底取证过、坑已记 slots.md / DECISIONS（接入口径 2 分的槽应至少到此） |
+| **4 深度面** | 可选接口项齐 + 生产校验 / 边缘覆盖（如 claude 的 rewind 双信号、questions 预览形态） |
+
+满分 23×4 = **92**，合法下限 23（全缺席面）。**成熟度与接入前评分是同一张槽表的两次测量**：接入前靠调研打 0/1/2（档位线 /46），接入后逐槽重建成 0–4 深度段（/92）——换算关系：接入评 2 分的槽成熟度应 ≥3、1 分的槽 ≤2，对不上即「闸说能接、面还没建」或「评高了」，逐槽对账即是第 1 阶段开工依据。
+
+**面清单变更时评分法联动维护（跟随代码自动升级）**：`HarnessCapability` 槽清单是唯一权威，增删/改面时同步三处——① 评分表分母（槽数 × 2，现 23 × 2 = 46）与成熟度分母（槽数 × 4，现 92），已接入各席两账重算；② 关键路径抽取清单（新面若属会话主干/回流/生态三组则纳入抽取）；③ `references/slots.md` 与评分模板（`references/scoring-template.md`）的逐槽行。**四道闸不随槽清单自动变**——只有新面改变了「能不能接住会话主干」的答案时才动（如新增某槽成为无头单发的硬前置）。评分文档（docs/HARNESS-ONBOARDING-SCORE.md）的总表与成熟度列随之刷新。
+
+**「怎么评才算能接入」——判据一句话**：四道闸全过，且逐槽总分 ≥18（满分 46）。≥23 = 直接进第 1 阶段；18–22 = 也能接，但落地条件必须先落档（闸 2 裁决 / 实测补位承诺）；闸任一不过或总分 <18 = 不接（≤11 或闸拦，写明理由与复议条件）。**判据的锚永远是闸 3 的会话主干**：总分只是全表汇总，主干才是「能接」的本体——总分再高但主干环塌 0 的组合被闸 3 拦下；反过来主干全 2 分（四计分环共 8 分满，「装机」环由闸 1 把守不计分）而总分 <18 是可能的（其余槽趋 0 → 落复议档，闸 4 只在 events+落盘双 0 时才拦）。
+
+**接入后的槽位义务（用户裁决：支持就应当接入）**——「显式缺席」只许给**宿主真不支持**的槽，不给「还没来得及建」的槽。判定：宿主侧有数据/有命令/有事件 = 支持（如 codex 的 rollout 里有文件改动、/rewind 类语义、subagents 落盘）→ 该槽**必须建**，缺席 = 违规待办，不是合法态；宿主侧无此概念（如 codex 无 statusline、dsh 无计量字段）→ 显式缺席合法。**接入不是终点而是义务起点**：第 1–3 阶段走完只算「接上」，逐槽义务以「宿主支持面」为界——评分表每席的 1 分格就是待建清单，建完一格总分涨一格。
+
+**成熟度 = 逐槽分数的接入后重测**：同一张槽表，未接入时靠调研打（0/1/2），接入后逐槽重建成 0–4 深度段（§下「槽位成熟度」）——不是两套账，是同一份表的两个时刻。
+
+### 第 1 阶段：最小闭环
+
+1. core：`HARNESS_NAMES` 加名 → 11 张表按编译错误逐表催补（§1.1）。
+2. harness：新建 `<harness>/` 八件套（§1.2）——messaging 必须注册（全 null + unsupportedReasons）。
+3. 装配三处加行：`registry-wiring.ts` / `install.ts`（HARNESS_INSTALL）/ `init/generated.ts`；cli 的 `init/wiring.ts` 加 InitTemplate（照最简 harness：ensureDirs + copySkills 真执行，其余 skipNoFace）。
+4. **首装引导对齐**（产品要求，接入即带）：web `OnboardingCard` 加该 harness 分支——未装→装命令（`HARNESS_INSTALL`）；已装未认证→认证引导按第 0 阶段摸底的认证路出表单（如自定义网关：base_url + key + 模型名三输入，写配置文件 + 提示设 env）；认证态探测归 provision 或 resume 槽，`canStartSession=false` 带原因下发。
+5. 编译与测试全绿后分部分提交：core / harness / cli 各一笔（路径限定）。
+6. server 侧装配应零改动（registry 派生）——复核消费点：session-probe 中断标记（无标记格式的 harness 接受降级）、narration-watcher（无 lineParser 的 harness 自动退回轮边界补采）。
+
+### 第 2 阶段：对话深度
+
+narration（转录行文法 + lineParser）/ commands（内建命令快照表 + 目录扫描）/ config（配置词表）/ usage / 模型与 effort 的层② 通道（`HARNESS_SESSION_CONTROL` 词表驱动）/ interrupt 键梯子（按实测的中断键组）。
+
+### 第 3 阶段：投递与编排
+
+messaging 补全（attach kinds / pathRefs / queuedPrompt 实测）/ forkExtract / statusline / 编排域接入。
+
+### 第 4 阶段（可选）
+
+宿主的一等程序化通道（如 ACP / stream-json 双向协议）——走通则 questions 槽可升级成程序化作答。
+
+## 4. 案例：antigravity CLI（agy，2026-12-05 落地）
+
+### 4.1 实测事实（1.5.24）
+
+**免登录网关配置**（`~/.gemini/antigravity-cli/settings.json`）：
+
+```json
+{
+  "modelProvider": "gemini",          // 只认 "gemini"；写别的值仍走 OAuth
+  "customModels": {
+    "<模型名>": {                      // key 就是模型名本身，不是任意别名
+      "modelName": "gemini-4-carbon",
+      "url": "gemini-api://<host>/models/<name>",
+      "thinkingLevel": "high",        // low|medium|high|xhigh|max
+      "modelFeatures": { "supportsThinking": true, "supportsToolCalls": true, "supportsImages": true }
+    }
+  }
+}
+env（进程环境变量，2026-12-05 持久化定案）:
+  GEMINI_API_KEY=<key>                // 只认这个名字；不认 GOOGLE_API_KEY、不读 .env
+  GOOGLE_GEMINI_BASE_URL=<网关地址>    // 不带 /v1beta，路径客户端自己拼
+```
+
+**env 持久化三落点实测**（agy 1.5.24）：① settings.json 嵌套 `env` 块 = **不认**（`--settings '{"env":...}'` 报 `unknown setting "env"`，settings 合法键只有 modelProvider/customModels/statusLine 等）；② `~/.gemini/.env` = **不读**（那是 gemini-cli 的落点）；③ **Windows 用户级环境变量（setx）= 唯一持久化路**，新进程（完全新起，不经旧 env 链）实测 `status: SUCCESS`。POSIX 对应 shell profile export。⚠️ 会话内验证持久化必须用注册表值构造干净环境跑，当前 shell 的 env 链不反映 setx 结果。**另一条原生通道（未采用）**：`AGY_LLM_GATEWAY_*` env 族（URL/API_KEY/WIRE_PROTOCOL/MODELS/HEADERS…）= enterprise model gateway，**要求 https://**（远端 http 被 changelog 载明拒绝；本机网关只有 http，故弃）；cc-switch 新版（agy_direct.rs）走的是 `~/.gemini/config/config.json` 顶层 `gateway{enabled,url,apiKey,wireProtocol}` + 私有目录投影——那是它自己的路由契约，headless 实测不直认。
+
+**hooks（实测定案）**：形状 `{"hooks": {"<Event>": [{"type": "command", "command": "...", "timeout": 15}]}}`——**顶层必须有 `hooks` 键**（claude 式顶层事件名报 `cannot unmarshal array into ... JSONHookSpec`）；落点 `~/.gemini/config/hooks.json`（全局，与 IDE/GUI 三面共享）；headless `-p` 只触发 SessionStart / PreInvocation / PostInvocation / Stop。Stop payload（camelCase）：`conversationId` / `cwd` / `transcriptPath` / `terminationReason` / `fullyIdle` / `lastUserInput` / `modelName` / `artifactDirectoryPath` / `continuationActive`。
+
+**落盘**：会话库 `~/.gemini/antigravity-cli/conversations/<uuid>.db`（SQLite）；转录 `brain/<uuid>/.system_generated/logs/transcript.jsonl`（行型 USER_INPUT/PLANNER_RESPONSE，USER_INPUT 被 `<USER_REQUEST>` 信封包裹要剥）；**cwd 判据 = 会话库 `executor_metadata` idx=0 blob 的 `file:///<cwd>` 段**；判活锁 `presence/<uuid>.lock`（只答存在不答身份）。headless `--output-format json` 自带 `conversation_id` / `usage` / `finished_reason`。
+
+**命令面**：交互 `agy`（Bubble Tea + Kitty 键盘协议）；resume `-r <id>`；headless `-p`（**`-p` 会吞掉紧随其后的参数**——其余 flag 全放它前面、`-p` 带值置尾，空串 `-p=''` = 读 stdin）；`--model --effort --mode`；中断语义 Esc=取消 turn、Ctrl+C=停工具、**Ctrl+B=后台化（不是中断）**。语言服务的 `ListSlashCommands` RPC（`/exa.language_server_pb.LanguageServerService/*`）被 CSRF 闸锁（token 走 stdin 由父进程喂，第三方拿不到）——命令枚举只能静态取证 + 目录扫描。
+
+**判活（最大缺口）**：官方无 pid 注册表。weave spawn 自记 pid（kill 0）+ 查无登记当未知；`HARNESS_SHELL_DISCARD_GRACE_MS.antigravity = null`。
+
+### 4.2 落地实现（第 1/2/3 阶段，d0001df0..ceda671c）
+
+- core：11 张表补行（事件词表 8 事件；TUI 口径登记 headless 不发的；closeFailed 恒空）。
+- 第 1 阶段七槽：resume（`-r <id> --output-format=json -p=''`，prompt 走 stdin，minVersion 1.5.20）/ detect（markers 只认 `.agents/`，不认撞名的 AGENTS.md）/ events（camelCase payload 独立归一 + transcript 兜底 USER_INPUT→UPS、PLANNER_RESPONSE→Stop）/ capture（nested 形幂等写，marker = `antigravity-cli/helpers/hook-handler.cjs`）/ logs（尾读 transcript.jsonl 字节游标，cwd 从 executor_metadata 提取，capture 装上整面让位）/ liveness（恒回空图）/ messaging（显式不支持面 + headless 通道）。
+- 第 2 阶段三槽：narration（PLANNER_RESPONSE 行 + lineParser）/ commands（内建快照 changelog 取证 + skill 目录三源扫描；executions 恒 null）/ interrupt 梯子归面（`MessagingSurface.interruptKeys`，agy 两档无 Ctrl+B）。**usage 缺席**（转录行无计量字段，headless JSON 只对无头回合存在）。
+- 第 3 阶段：forkExtract（ACP 四步 `initialize → session/load → session/fork → session/prompt`，收 `agent_message_chunk`；**load 是 fork 硬前置**——不 load 直接 fork，prompt 永久静默；protocolVersion 必须 int；chunk 按 `params.sessionId === forkId` 过滤；`MessagingSurface.forkExtract` 可选字段非独立槽，同 codex）。messaging 层① 通道全缺席定案（CLI 无 queue 子命令、ACP `session/prompt` 是唯一程序化输入，二进制字符串全扫取证）。**statusline 面存在**（意外收获：`/statusline <command>` 配自定义命令，settings.json `statusLine` 键 = `{command, enabled}` 裸形；stdin JSON 与 claude **同构**——node-pty 探针实测 `context_window.used_percentage` / `model.display_name` / `version` 全同名，特有 `agent_state`/`vcs.type`/`terminal_width`，effort 在 `model.effort`）⇒ 渲染器直接复用 claude 生成脚本（generator 加 `model.effort` 与 `terminal_width` 两处兜底），wire 写家目录 settings.json；**lessons：别急着判「tui: none」——二进制里 statusline_runner/`/statusline` 帮助文本先查一遍，宿主有自定义命令通道就活体探一次 stdin 契约**。`facts` 缺席（无 claude 式 git 缓存）——底条 git 块不摆。server 管理面按项目 harnesses 分流（init 漂移检测逐 harness 产条目）。**编排域零改动可用**（2026-12-05 核对）：autoFire/idle 消费（idleSignals 表驱动）、edge-extract 走 forkExtract、能力矩阵派生、层② 终端投递全按能力面分流，无需 server 改动；唯一补的面 = **memorySink**（AGENTS.md 认领区块，与 codex 同文法——HARNESS_INSTRUCTION_FILES 同名，双 harness 项目 instruction-link 同实体写一次两边都见；e3fb5884）。判活当未知不误拉起（aliveOf 只对 `=== false` 拉起，agy 恒 null 正确跳过）。
+- cli：AntigravityInitTemplate（ensureDirs + copySkills + writeHelpers 真执行——statusline.cjs 落 `.agents/helpers/`，其余 skipNoFace）。
+- 落地备注：`unsupportedReasons` 键受 `MessagingChannel` 联合约束；`stripProjectCapture` 空实现（hooks 只有全局一面）。
+- **home 助手参数语义（dbe3cbcd 教训）**：`<harness>Home()` 类助手的参数语义要与消费方约定对齐——server/cli 各槽 ctx 恒传 `os.homedir()`，助手若把参数当「配置根父目录」用就会整体少一段（实测 agyHome 曾把 homedir 当 `.gemini` 父，配置面/认证探针/skills 扫描全部读成 `~\antigravity-cli\`）。对齐 claude 面约定：**参数 = 家目录替身，版本段（`.gemini` 等）在函数内拼死**；测试隔离 env 同语义。
+
+### 4.5 23 槽对账（2026-12-06 逐槽实测后）
+
+**已接 11**（detect/resume/events/capture/logs/messaging/liveness/config/narration/commands/statusline）+ init（cli 侧模板）+ memorySink/authProbe（槽外字段）。**本轮逐槽实测补判**：
+
+| 槽 | 判定 | 证据要点 |
+|---|---|---|
+| edits | **2 可接** | 转录 `PLANNER_RESPONSE.tool_calls[] = {name,args}`，write_file 的 `args.Path/Content/Overwrite` 全（GENERIC 行只有「Created file.」无路径）；坑：args 值是字符串化 JSON 字面量须剥层、模型会幻觉路径（`/Users/ckp/...`）须按项目根过滤 |
+| plugins | **2 可接** | `agy plugin list --json` = `[{name,enabled,version,source,path}]`；全子命令 list/import/install/uninstall/enable/disable/validate/link；`plugin import` 支持 **claude/gemini 格式导入**（生态迁移加分）；免认证可跑 |
+| pluginState | **2 可接** | 启用态 = `~/.gemini/config/config.json` 顶层 `plugins:{<name>:{enabled:bool}}`——**与 Enterprise Gateway 的 gateway/models 键同文件**，写入须幂等只动自己的键 |
+| rewind | **1** | 面板文法双重复现（`Rewind Conversation` 标题 + 每用户消息一行带回复摘要/相对时间 + `> (current)` + `↑/↓ Navigate enter Select esc Cancel`——claude 面板三样同构）；**执行后转录标记未取到**（node-pty 注入 `\x1b[B` 疑被 Kitty 协议吞）——「确认只可信面板状态机」是待验证假设不是定案 |
+| questions | **1** | headless 权限拒绝 = 回执 `denied_actions:[{action,display_name}]`（事后回执非阻塞问答）；TUI 审批框键序与 rewind 同一 node-pty 瓶颈未取到 |
+| activity | **1** | `manage_subagents` 工具（list/kill/send_input，运行时账）；`brain/<cid>/.system_generated/steps/<N>/output.txt` = step 级工具输出落盘；子转录目录无证据 |
+| images | **1** | TUI alt+v 粘图（`PASTED_IMAGE`）+ `view_image` 工具名；headless 读图走 `read_file` 普通路径，**转录无 image block 无图本体**——投图 = 路径进正文（codex 同形），无 claude 式转录补采 |
+| usage | **0 缺席** | 转录三行型零计量字段（已定案） |
+| provision | **显式缺席** | CLI 单形态、无双面安装需求 |
+| promptOrigins | **倾向可接（待实测）** | 二进制有 `queued_message`/`queued_steps` 键族，排队机制存在 |
+
+**1.5.25 TUI onboarding 坑**（weave 起 TUI 自动化的前置）：首启必弹（选色 → 多页条款 → 演示卡）。破法：选色 Enter → 条款页 **Tab×2 到 [Done]**（Tab 一次只到 [Previous]，Enter 会按成回退一页 → 死循环）→ Confirm 页直 Enter；onboarding 状态持久、走完一次不再弹 ⇒ **weave 首装引导让用户手动跑一次 `agy` 比自动化硬敲可靠**。`jetski_state.pbtxt` 的 `post_onboarding` 注入无效（桌面版 state，TUI 不读）。
+
+**取证手法**：探宿主二进制用 python 全量读内存 + 正则（`grep -a` 对 130MB+ 的 Go 二进制会超时）；TUI 读屏用 node-pty（server 包内）+ ANSI 清洗；**面板键序注入被 Kitty 协议吞是通病**——真键序取证要 Kitty 编码方向键或真人手敲。
+
+### 4.3 待办
+
+- 撞车裁决：`.agents/` 与 codex 生态根的 classify 顺序、AGENTS.md instruction 链合一序——记 DECISIONS.md。
+
+### 4.4 第 4 阶段：首装引导对齐（cf1cade0 / c9b0c098 / bb85a6fd）
+
+- **安装通道**：接新 harness 先验 `HARNESS_INSTALL` 命令真装的是不是它——npm 上的 `antigravity-cli@0.0.1` 是占位假包（bin 叫 kirox）。官方独立分发找平台安装脚本（`<官网>/cli/install.ps1` → manifest 端点给 version/url/sha512）；`HARNESS_INSTALL` 的 `shell` 位答「装不依赖 npm」（false 跳过 provision 的 npm 前置闸）。
+- **认证态探针**：`AuthProbeSurface` 可选槽（driver 字段、不入 capabilities）——判据归 harness（落盘键/env/OS 凭据库三层轻判据），**探测必须零宿主进程**（引导卡每次挂载都问，ACP 活体探针 8s 付不起）；探不到 = unknown 不猜（同 liveness 纪律）。server `/harness-install-status` 合并下发、web 引导卡按行显隐。**活体定案先做**：agy 认证是 session/new 硬前置（未认证 -32000），key 认证不落盘、OAuth 才进凭据库——判据分层靠这个。
+- **init 认证引导**：provision 已装分支挂专属 warn（判 none 才提示四选一），探测失败静默。
+
+## 5. 验证纪律（案例专用）
+
+- agy 二进制在 `.agy-setup/tools/antigravity.exe`（本机 PATH 无 agy）。
+- 实机验证：`antigravity.exe -p "<prompt>" --model <名> --output-format json`。
+- 改 core 后次序：core tsc → harness tsc（读 core dist）→ cli/server tsc → web tsc。
+- hook 脚本放 weave 仓内必须 `.cjs`；hook 命令里 `node` 用绝对路径。
+
+## 6. 外部参考
+
+- **[cc-switch](https://github.com/farion1231/cc-switch)**（API/供应商切换器，Tauri）：**仅**提供 harness **全局 API 配置**的参考——各宿主「供应商配置写在哪个文件、键形长什么样（endpoint/key/model）、env 与 OAuth 凭据文件名」。**仅此一域**：hooks、转录/落盘、判活、命令面、事件域等其余部分在它那里零参考价值（它是配置切换器，不碰这些）。用途收窄到两处：① 第 0 阶段认证摸底（§3 第 0 阶段第 2 步）——它覆盖的宿主即有免交互 API 配置路；② provision/config 槽的全局配置键形交叉核对。**新版已支持 antigravity**（`src-tauri/src/services/provider/agy_direct.rs` + `agy_config.rs`）：企业网关走 `~/.gemini/config/config.json` 顶层 `gateway{enabled,url,apiKey,wireProtocol}` + 每卡私有目录（symlink 链回共享面）+ 启动时清 `AGY_LLM_GATEWAY_*`/`GEMINI_API_KEY` env——**注意它是「切换器」的写法（启动前换环境），weave 的免登录配置走 settings.json + 持久 env，两路并存不冲突**；其内嵌的 agy 知识（`agy_config.rs`：配置目录解析、0600 纪律、`key_profile_patch` 只撤 `modelProvider` 不碰其余键）可当 agy 配置面的旁证字典。本机既有事实：cc-switch 整文件替换 `config.toml` 会抹 codex hooks trust（见 memory codex-cli-auth-cc-switch）——参考其键形知识，**不照搬其整文件替换的写盘方式**（weave capture 写入纪律是幂等只动自己的组）。
