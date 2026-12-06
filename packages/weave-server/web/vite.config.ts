@@ -68,6 +68,13 @@ export default defineConfig(({ command }) => ({
         ws: true,
         secure: false,
       },
+      // 证书下载（登录页链接是相对 /cert）：dev 面没有这条路由，不转发就会
+      // 落进 SPA fallback 返回 index.html——装证书装到手的却是一份 HTML。
+      '/cert': {
+        target: 'https://127.0.0.1:6420',
+        changeOrigin: true,
+        secure: false,
+      },
       '/api': {
         target: 'https://127.0.0.1:6420',
         changeOrigin: true,

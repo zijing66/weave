@@ -64,7 +64,8 @@ import { useToast } from '@/components/Toast';
 import { CopyPathButton } from '@/components/ui/copy-button';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
-import { InitHarnessDialog } from '@/components/InitHarnessDialog';
+import { InitHarnessDialog, pendingHarnessesOf } from '@/components/InitHarnessDialog';
+import { HARNESS_ORDER } from '@/lib/harness-meta';
 import { logout, refreshAuth, useAuthState } from '@/lib/auth';
 import { WEAVE_REPO_URL, formatStars, useRepoStars } from '@/lib/github';
 import { LoginPage } from '@/components/LoginPage';
@@ -75,9 +76,12 @@ import { WeaveLogo } from '@/components/WeaveLogo';
 import { AiAssistant } from '@/components/AiAssistant';
 import { SkeletonMain, SkeletonRows } from '@/components/ui/skeleton';
 
-/** 左栏宽比例（0–1，相对视口宽）：localStorage 存比例不存 px——窗口尺寸变了
- *  布局照样成立；px 按比例现算，不设范围限制（拖多少是多少）。 */
-const LEFT_DEFAULT_RATIO = 224 / 1280;
+/** 左栏宽（px 绝对值记忆）：项目卡是卡片不是文本流——窗口缩放时卡片栏宽度
+ *  不跟变，语义同桌面应用导航栏。160–640 只是防拖没/拖飞的护栏（非旧钳制带
+ *  复活，拖多少是多少）；读入带同时天然挡掉旧 ratio 遗留值。 */
+const LEFT_DEFAULT_W = 224;
+const LEFT_MIN_W = 160;
+const LEFT_MAX_W = 640;
 
 /**
  * RPG chunk 下载期的全屏装载面（G2.6 收尾 + 参考首屏 BootSplash 口径）：此前
@@ -312,8 +316,21 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const [fileBrowser, setFileBrowser] = useState<{ projectId: number; path?: string } | null>(null);
   /** 添加项目（左栏「+」）：目录选择器 → POST /projects 注册（与引导卡同一链路）。 */
   const [addProjectPickerOpen, setAddProjectPickerOpen] = useState(false);
-  /** 添加项目流程中待勾 harness 的新注册项目行（弹 InitHarnessDialog）。 */
+  /** 添加项目流程中待勾 harness 的新注册项目行（弹 InitHarnessDialog）。
+   *  右键「初始化 harness」复用同一 state：existing 非空 = 补装形态。 */
   const [initHarnessFor, setInitHarnessFor] = useState<ProjectRow | null>(null);
+  const openInitHarness = useCallback(
+    (p: ProjectRow) => {
+      const existing = p.harnesses?.map((h) => h.id) ?? [];
+      const pending = pendingHarnessesOf(HARNESS_ORDER, existing);
+      if (pending.length === 0) {
+        show('info', t('project.initHarnessNone'));
+        return;
+      }
+      setInitHarnessFor(p);
+    },
+    [show, t],
+  );
 
   // 添加项目 / 首接的静默 init（子进程跑 CLI，与「立即同步」的重跑同一端点）；
   // 跑完刷新 updates 拿真账。
@@ -404,12 +421,11 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     agent?: AssetAgent;
   } | null>(null);
 
-  const [leftRatio, setLeftRatio] = useState<number>(() => {
+  const [leftW, setLeftW] = useState<number>(() => {
     const v = Number(localStorage.getItem('weave:col-left'));
-    return Number.isFinite(v) && v > 0 && v < 1 ? v : LEFT_DEFAULT_RATIO;
+    return Number.isFinite(v) && v >= LEFT_MIN_W && v <= LEFT_MAX_W ? v : LEFT_DEFAULT_W;
   });
-  const leftW = Math.round(leftRatio * window.innerWidth);
-  useEffect(() => localStorage.setItem('weave:col-left', String(leftRatio)), [leftRatio]);
+  useEffect(() => localStorage.setItem('weave:col-left', String(leftW)), [leftW]);
 
   // 安装属性矩阵（静态）：启动拉一次，下发市场弹层（目标选择器 canInstall 用）。
   const [installCaps, setInstallCaps] = useState<InstallCapabilities | null>(null);
@@ -1134,6 +1150,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       onArchive={handleArchiveProject}
       archiveStateOf={archiveActionStateOf}
       onMigrate={handleMigrateProject}
+      onInitHarness={openInitHarness}
       onRestore={handleRestoreProject}
       onDelete={handleDeleteProject}
       onDeleteMany={handleDeleteProjects}
@@ -1292,7 +1309,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                 >
                   {projectListEl}
                 </aside>
-                <Resizer onResize={(d) => setLeftRatio((r) => Math.min(0.95, Math.max(0.02, r + d / window.innerWidth)))} title={t('app.resizeLeft')} />
+                <Resizer onResize={(d) => setLeftW((w) => Math.min(LEFT_MAX_W, Math.max(LEFT_MIN_W, w + d)))} title={t('app.resizeLeft')} />
               </>
             )}
 
@@ -1711,8 +1728,15 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       {initHarnessFor && (
         <InitHarnessDialog
           projectName={initHarnessFor.name}
+          existing={initHarnessFor.harnesses?.map((h) => h.id) ?? []}
+          initial={pendingHarnessesOf(HARNESS_ORDER, initHarnessFor.harnesses?.map((h) => h.id) ?? [])}
           onClose={() => setInitHarnessFor(null)}
-          onConfirm={(harnesses) => void runInitFor(initHarnessFor, harnesses)}
+          onConfirm={(harnesses) => {
+            // 服务端 body.harnesses 是整份替换清单（executor 重写 config.yaml）——
+            // 补装须传「已接入 ∪ 新增」并集，只传新项会把已接入的从落档挤掉。
+            const merged = [...new Set([...(initHarnessFor.harnesses?.map((h) => h.id) ?? []), ...harnesses])];
+            void runInitFor(initHarnessFor, merged);
+          }}
         />
       )}
 
