@@ -3035,16 +3035,17 @@ export function SessionMessages({
                 {t('tasks.convClearDraft')}
               </button>
               {/* 换行：只在窄屏露面（桌面有 Shift+Enter）；触屏没有修饰键这一说。
-                  用文字不用图标——Enter 键帽已占了 CornerDownLeft，再摆一枚同形的
-                  就是两个一样的箭头。`pointerdown` 压掉默认 = 不把焦点从输入框抢走
-                  （抢了软键盘会收）。 */}
+                  图标用文本换入形（CornerDownLeft 与发送箭头同形——键序上它就是
+                  那记 Enter，同形是事实不是混淆）。`pointerdown` 压掉默认 = 不把
+                  焦点从输入框抢走（抢了软键盘会收）。 */}
               <button
                 type="button"
                 aria-label={t('tasks.msgNewline')}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={insertNewline}
-                className="hidden shrink-0 items-center justify-center rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-blue-500/40 hover:text-blue-300 max-lg:inline-flex max-lg:h-6"
+                className="inline-flex shrink-0 items-center justify-center rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-blue-500/40 hover:text-blue-300 max-lg:h-6"
               >
+                <CornerDownLeft className="h-3 w-3" />
                 {t('tasks.msgNewline')}
               </button>
               {/* 停止 / 发送（+ 通道下拉）：靠右；桌面 2 行网格、列自动增长
