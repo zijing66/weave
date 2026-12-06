@@ -12,7 +12,7 @@
  * 加 harness = 这里加一项（下面四表由 `satisfies Record<Harness, …>` 催补，
  * 漏加即编译失败）。
  */
-export const HARNESS_NAMES = ['claude', 'codex'] as const;
+export const HARNESS_NAMES = ['claude', 'codex', 'antigravity'] as const;
 
 /** 一期闭合联合；从名单表派生（不手写 union，防与名单脱节）。 */
 export type Harness = (typeof HARNESS_NAMES)[number];
@@ -92,6 +92,32 @@ export const HARNESS_EVENTS = {
      *  不落 rollout，hook 是唯一采集口。weave 只采集不裁决（不回 decision）。 */
     'PermissionRequest',
   ] as const,
+  /**
+   * Antigravity 采集（主源 = agy hooks，兜底尾读 brain transcript JSONL）——
+   * 事件名是规范名，agy 线名由 adapter 归一。headless `-p` 实测只触发
+   * SessionStart / PreInvocation / PostInvocation / Stop；TUI 全事件可用，
+   * UserPromptSubmit / PreToolUse / PostToolUse 按 TUI 口径登记（capture 装
+   * 的是 TUI 会话）。SessionEnd 线名存在（`HARNESS_EVENTS` 词表校验过），何时
+   * 发未实测——先登记，捕获不到即如实缺行。
+   */
+  antigravity: [
+    /** 会话开始：hook 的 `SessionStart`，或 transcript 首行 `USER_INPUT`（兜底）。 */
+    'SessionStart',
+    /** 用户输入：hook 的 `UserPromptSubmit`（TUI），或 transcript `USER_INPUT` 行（兜底）。 */
+    'UserPromptSubmit',
+    /** 一次 LLM 调用开始（agy 线名 `PreInvocation` 同名直译——无 claude 对应行，独占登记）。 */
+    'PreInvocation',
+    /** 一次 LLM 调用收尾（agy 线名 `PostInvocation`）。 */
+    'PostInvocation',
+    /** 工具调用前（agy 线名 `PreToolUse`，支持 matcher；headless 不发）。 */
+    'PreToolUse',
+    /** 工具执行收尾（hook 的 `PostToolUse`；transcript 兜底读 `PLANNER_RESPONSE` 轮次）。 */
+    'PostToolUse',
+    /** 回合收尾（hook 的 `Stop`，带 terminationReason / fullyIdle / lastUserInput）。 */
+    'Stop',
+    /** 会话退出（agy 线名 `SessionEnd`；只覆盖正常退出）。 */
+    'SessionEnd',
+  ] as const,
 } satisfies Record<Harness, readonly string[]>;
 
 /**
@@ -105,6 +131,8 @@ export const HARNESS_EVENTS = {
 export const HARNESS_TOOL_EVENTS = {
   claude: ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'] as const,
   codex: ['PostToolUse'] as const,
+  /** agy：PreToolUse 在 headless 不发（实测），TUI 口径算回合在跑。 */
+  antigravity: ['PreToolUse', 'PostToolUse'] as const,
 } satisfies Record<Harness, readonly string[]>;
 
 /**
@@ -120,6 +148,12 @@ export const INJECTABLE_EVENTS = {
    * SubagentStop 的 schema 没有该字段，故不登记。
    */
   codex: ['UserPromptSubmit', 'SessionStart', 'PostToolUse'] as const,
+  /**
+   * agy 的 hooks 输出 `additionalContext`（1.5.21+）在哪些事件真被应用未逐一
+   * 实测——先只登记 TUI 实测有触发且语义上吃上下文注入的事件；注入通道接通
+   * 前该表只影响规则面板的选项，不出错。
+   */
+  antigravity: ['UserPromptSubmit', 'SessionStart', 'PostToolUse'] as const,
 } satisfies Record<Harness, readonly string[]>;
 
 /**
@@ -133,6 +167,8 @@ export const TITLE_EFFECTIVE_EVENTS = {
   claude: ['SessionStart', 'UserPromptSubmit'] as const,
   /** Codex 无标题通道；空值占位，类型完整。 */
   codex: [] as const,
+  /** agy 无 sessionTitle 通道（hookSpecificOutput.sessionTitle 是 claude 专属）。 */
+  antigravity: [] as const,
 } satisfies Record<Harness, readonly string[]>;
 
 /**
@@ -148,6 +184,8 @@ export const HARNESS_EVENT_UNION: readonly string[] = [
 export const HARNESS_DIRS = {
   claude: { projectDir: '.claude', userDir: '.claude' },
   codex: { projectDir: '.codex', userDir: '.codex' },
+  /** agy 的工作区目录（hooks.json / skills / rules 都在 `.agents/` 下）。 */
+  antigravity: { projectDir: '.agents', userDir: '.agents' },
 } satisfies Record<Harness, { projectDir: string; userDir: string }>;
 
 /**
@@ -159,6 +197,12 @@ export const HARNESS_DIRS = {
 export const HARNESS_INSTRUCTION_FILES = {
   claude: ['CLAUDE.md'] as const,
   codex: ['AGENTS.md'] as const,
+  /**
+   * agy 兼容双支持（`.agents/` 与 `.gemini/`；`AGENTS.md` 与 codex 撞名）——
+   * instruction-link 合一序里 AGENTS.md 已由 codex 持有（首项主名），agy 次名
+   * 链到同一主名不产生第二个实体。`.agents/rules/` 是 agy 独有读面，v1 不进表。
+   */
+  antigravity: ['AGENTS.md'] as const,
 } satisfies Record<Harness, readonly string[]>;
 
 /** 指令文件名（由注册表派生，不手写 union）。 */
@@ -179,6 +223,8 @@ export type InstructionFile = (typeof HARNESS_INSTRUCTION_FILES)[Harness][number
 export const HARNESS_LOCAL_INSTRUCTION_FILES = {
   claude: { file: 'CLAUDE.local.md', semantics: 'append' },
   codex: { file: 'AGENTS.override.md', semantics: 'override' },
+  /** agy 的 local 指令面未实测出对等物（`.agents/rules/` 是目录不是单文件）——v1 给 AGENTS.md 同款占位，语义 override。 */
+  antigravity: { file: 'AGENTS.override.md', semantics: 'override' },
 } as const satisfies Record<
   Harness,
   { file: string; semantics: 'append' | 'override' }
@@ -244,6 +290,21 @@ export const HARNESS_LIFECYCLE = {
     questionTools: [],
     sessionExit: 'SessionEnd',
   },
+  /**
+   * agy（headless 实测：Stop 带 terminationReason/fullyIdle；SessionStart 在
+   * 会话首条 prompt 时发）。closeFailed 恒空：Stop 的 terminationReason 何时
+   * 表「失败收尾」未实测，不冒充分类。headless 没有 UserPromptSubmit——兜底
+   * 路径（transcript USER_INPUT 行）由 adapter 归一出该事件名。
+   */
+  antigravity: {
+    open: 'UserPromptSubmit',
+    close: ['Stop'],
+    closeFailed: [],
+    sessionMarkers: ['SessionStart', 'SessionEnd'],
+    subagentStop: 'SubagentStop',
+    questionTools: [],
+    sessionExit: 'SessionEnd',
+  },
 } satisfies Record<Harness, HarnessLifecycle>;
 
 /**
@@ -257,6 +318,8 @@ export const HARNESS_LIFECYCLE = {
 export const HARNESS_SHELL_DISCARD_GRACE_MS: Record<Harness, number | null> = {
   claude: 90_000,
   codex: 5 * 60_000,
+  /** agy 判活面弱（无锁/注册表）——不提前清，走保活期。 */
+  antigravity: null,
 };
 
 /** 压缩信号表的条目形状（谁在压缩、哪些事件是压缩）——压缩差异是 harness 知识。 */
@@ -281,6 +344,8 @@ export const HARNESS_COMPACTION = {
   claude: { start: 'PreCompact', end: 'SessionStart', endSource: 'compact' },
   /** Codex 待调研；空值占位，类型完整。 */
   codex: { start: null, end: null, endSource: null },
+  /** agy 有 /compact 命令但压缩的 hook 信号未实测；空值占位。 */
+  antigravity: { start: null, end: null, endSource: null },
 } satisfies Record<Harness, HarnessCompaction>;
 
 /** 会话控制面的条目形状（执行模式切换 / 模型切换）——差异是 harness 知识。 */
@@ -325,6 +390,18 @@ export const HARNESS_SESSION_CONTROL = {
   },
   /** Codex 待调研；空值占位，类型完整。 */
   codex: { modeNames: [], modelNames: [], modelFactEvents: [], effortLevels: [] },
+  /**
+   * agy：`--mode accept-edits|auto|plan` 与 `/model` `/effort` 均为一等命令
+   * （changelog 实证）。modeNames 缺 default（agy 的默认 auto 由宿主自己管，
+   * 表只收显式旗标值）；modelNames 留空按 `/model <名>` 自填口径（模型 ID 随
+   * 网关变，不进封闭枚举）；effortLevels 五档 changelog 实证。
+   */
+  antigravity: {
+    modeNames: ['accept-edits', 'plan', 'auto'],
+    modelNames: [],
+    modelFactEvents: [],
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
 } satisfies Record<Harness, HarnessSessionControl>;
 
 /**

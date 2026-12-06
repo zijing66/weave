@@ -3,6 +3,20 @@ import { Asterisk, Loader2 } from 'lucide-react';
 import type { Harness } from '@weavecode/core/harness';
 
 /**
+ * Antigravity 官方标记（antigravity.google/favicon.svg 的主形，蓝 #3186FF）：
+ * 「行星弧轨」剪影。fill=currentColor 跟随运行/静默两态配色，官方蓝只做静态参考。
+ */
+function AntigravityMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 136 136" fill="currentColor" aria-hidden="true" className={className}>
+      <g transform="translate(12 10)">
+        <path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" />
+      </g>
+    </svg>
+  );
+}
+
+/**
  * Codex 标记：OpenAI 官方结花印（Simple Icons 的 openai path，CC0），
  * fill=currentColor 跟随运行/静默两态配色。
  */
@@ -70,6 +84,18 @@ export const HARNESS_UI = {
     runAnimation: 'harness-run-codex',
     breatheAnimation: 'harness-breathe',
     dotDir: '.codex',
+  },
+  antigravity: {
+    label: 'Antigravity',
+    tooltip: 'Google Antigravity CLI',
+    badge: 'border-blue-800/50 bg-blue-900/40 text-blue-300',
+    source: 'bg-blue-900/40 text-blue-300',
+    icon: AntigravityMark,
+    iconRunning: 'text-blue-400',
+    iconIdle: 'text-blue-400/45',
+    runAnimation: 'harness-run-codex',
+    breatheAnimation: 'harness-breathe',
+    dotDir: '.agents',
   },
 } satisfies Record<Harness, HarnessUi>;
 

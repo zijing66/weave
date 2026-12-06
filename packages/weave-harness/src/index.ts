@@ -12,3 +12,4 @@ export * from './shell.js';
 export * from './harness-checks.js';
 export * from './claude/index.js';
 export * from './codex/index.js';
+export * from './antigravity/index.js';
