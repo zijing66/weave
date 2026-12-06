@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CLAUDE_MEMORY } from '../../claude/memory.js';
 import { CODEX_MEMORY } from '../../codex/memory.js';
+import { ANTIGRAVITY_MEMORY } from '../../antigravity/memory.js';
 
 /**
  * 项目记忆文件认领区块（claude = CLAUDE.local.md / codex = AGENTS.md 同一机械）：
@@ -80,5 +81,20 @@ describe('记忆文件认领区块', () => {
     const result = await CLAUDE_MEMORY.appendVerdict({ projectPath: dir, text: '   ' });
     expect(result).toMatchObject({ ok: false });
     expect(result.ok === false && result.error).toContain('empty');
+  });
+
+  it('agy 面：文件身份 = AGENTS.md，与 codex 同文法同机械', async () => {
+    const dir = await project();
+    const result = await ANTIGRAVITY_MEMORY.appendVerdict({ projectPath: dir, text: 'agy 判决' });
+    expect(result).toMatchObject({ ok: true, file: path.join(dir, 'AGENTS.md') });
+    const text = await readFile(path.join(dir, 'AGENTS.md'), 'utf-8');
+    expect(text).toContain('<!-- weave:verdicts:start -->');
+    expect(text).toContain('agy 判决');
+    // 与 codex 同文法：codex 面写同一文件能续进同一区块
+    await CODEX_MEMORY.appendVerdict({ projectPath: dir, text: 'codex 判决' });
+    const after = await readFile(path.join(dir, 'AGENTS.md'), 'utf-8');
+    expect(after).toContain('agy 判决');
+    expect(after).toContain('codex 判决');
+    expect((after.match(/weave:verdicts:start/g) ?? []).length).toBe(1);
   });
 });
