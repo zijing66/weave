@@ -52,8 +52,11 @@ import { sweepConvCacheOrphans } from './conv-anchor-cleanup';
 import { createAwaitGate } from '@/lib/await-gate';
 import type { MessageKey } from '@/i18n/dict';
 
-/** 会话列表宽度：比例记忆（0–1，相对视口宽），px 按比例现算，不设范围限制。 */
-const LIST_DEFAULT_RATIO = 288 / 1280;
+/** 会话列表宽（px 绝对值记忆）：会话行是卡片不是文本流——窗口缩放时列表栏
+ *  宽度不跟变。160–640 只是防拖没/拖飞的护栏（非旧钳制带复活，拖多少是多少）。 */
+const LIST_DEFAULT_W = 288;
+const LIST_MIN_W = 160;
+const LIST_MAX_W = 640;
 
 /** 权限失败态 → toast 文案键：成因不同口径不同（手机 HTTP 访问是 insecure 不是 denied）。 */
 const NOTIFY_TOAST_KEY: Record<Exclude<NotifyPermission, 'granted'>, MessageKey> = {
@@ -133,13 +136,12 @@ export function TasksPanel({
   } = useSessionStatus();
   // <lg 两屏走查：列表态 ⇄ 右栏全屏态（点会话进、收起回），桌面恒双栏 inline。
   const isDesktop = useMediaQuery('(min-width: 1024px)');
-  // 会话列表宽度：桌面可拖（比例记忆：localStorage 存 ratio，px 现算 + clamp）
-  const [listRatio, setListRatio] = useState<number>(() => {
+  // 会话列表宽度：桌面可拖（px 绝对值记忆——卡片栏不随窗口缩放）
+  const [listW, setListW] = useState<number>(() => {
     const v = Number(localStorage.getItem('weave:tasks-list'));
-    return Number.isFinite(v) && v > 0 && v < 1 ? v : LIST_DEFAULT_RATIO;
+    return Number.isFinite(v) && v >= LIST_MIN_W && v <= LIST_MAX_W ? v : LIST_DEFAULT_W;
   });
-  const listW = Math.round(listRatio * window.innerWidth);
-  useEffect(() => localStorage.setItem('weave:tasks-list', String(listRatio)), [listRatio]);
+  useEffect(() => localStorage.setItem('weave:tasks-list', String(listW)), [listW]);
   const [paneOpen, setPaneOpen] = useState(false);
   // 移动端返回键/侧滑 = 收起会话抽屉（`<lg` 点会话滑出的那块全屏右栏）
   useBackPop(paneOpen, () => {
@@ -1183,7 +1185,7 @@ export function TasksPanel({
       {isDesktop && (
         <>
           <Resizer
-            onResize={(d) => setListRatio((r) => Math.min(0.95, Math.max(0.02, r + d / window.innerWidth)))}
+            onResize={(d) => setListW((w) => Math.min(LIST_MAX_W, Math.max(LIST_MIN_W, w + d)))}
             title={t('tasks.resizeList')}
           />
           {paneEl}

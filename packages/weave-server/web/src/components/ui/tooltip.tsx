@@ -130,7 +130,7 @@ export function Tooltip(props: {
               // CJK 逐字换行成竖排（浮球组实测）——钉死 max-content 保住测量宽。
               width: 'max-content',
             }}
-            className="pointer-events-none z-[70] max-w-64 rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac [overflow-wrap:anywhere] break-words"
+            className="pointer-events-none z-[90] max-w-64 rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac [overflow-wrap:anywhere] break-words"
           >
             {props.label}
           </div>,

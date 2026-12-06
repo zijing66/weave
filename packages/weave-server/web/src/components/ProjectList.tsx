@@ -55,6 +55,7 @@ import {
   Power,
   RefreshCw,
   Share2,
+  Sparkles,
   Wrench,
   Settings,
   Terminal,
@@ -115,6 +116,8 @@ interface ProjectListProps {
   archiveStateOf?: (projectId: number) => ActionState;
   /** 右键菜单「迁移目录」：确认在组件内（复制语义 + 旧目录保留说明），动作归 App。 */
   onMigrate?: (p: ProjectRow) => void;
+  /** 右键菜单「初始化 harness」：补装未接入的 harness（勾选弹窗即确认面，动作归 App）。 */
+  onInitHarness?: (p: ProjectRow) => void;
   /** 归档面「恢复」按钮动作。 */
   onRestore?: (p: ProjectRow) => void;
   /** 归档面「永久删除」按钮动作（确认在组件内，动作归 App）。 */
@@ -254,6 +257,7 @@ export function ProjectList({
   onArchive,
   archiveStateOf,
   onMigrate,
+  onInitHarness,
   onRestore,
   onDelete,
   onDeleteMany,
@@ -1247,7 +1251,7 @@ export function ProjectList({
             ref={menuRef}
             style={{
               // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）——与 termMenu 同一口径。
-              ...menuPos(menu.x, menu.y, 208, 132),
+              ...menuPos(menu.x, menu.y, 208, 168),
             }}
             className="fixed z-50 w-48 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac py-1"
             onContextMenu={(e) => e.preventDefault()}
@@ -1257,7 +1261,8 @@ export function ProjectList({
             </Tooltip>
             {/* 右键只留归档：开目录/开终端与行内按钮簇重复，行内是快捷路径。
                 破坏性动作（历史会话即清空）：应用内 ConfirmDialog 确认再交 App 执行。
-                超级代理项目（上帝）不参与归档（server 409，入口同步收掉）。 */}
+                超级代理项目（上帝）不参与归档（server 409，入口同步收掉）。
+                「初始化 harness」是配置/装接类中性动作，垫底不改变既有两项的序。 */}
             {!menu.project.superagent && (
               <MenuButton
                 icon={<Archive className="h-3.5 w-3.5" />}
@@ -1273,6 +1278,14 @@ export function ProjectList({
               label={t('project.move')}
               onClick={() => {
                 setMigrateTarget(menu.project);
+                setMenu(null);
+              }}
+            />
+            <MenuButton
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              label={t('project.initHarnessMenu')}
+              onClick={() => {
+                onInitHarness?.(menu.project);
                 setMenu(null);
               }}
             />

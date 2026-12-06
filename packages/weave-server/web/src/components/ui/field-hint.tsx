@@ -96,7 +96,7 @@ export function FieldHint(props: { children: ReactNode; className?: string }) {
               width: box.width,
               transform: 'translateX(-50%)',
             }}
-            className="pointer-events-none z-[70] rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac"
+            className="pointer-events-none z-[90] rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac"
           >
             {props.children}
           </div>,
