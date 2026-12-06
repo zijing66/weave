@@ -139,6 +139,8 @@ const HARNESS_INIT_FILES: Record<Harness, (ctx: InitFileContext) => Promise<Init
   claude: claudeInitFiles,
   // codex 的 init 只物化模板（writeFileIfAbsent），没有可漂移的生成文件。
   codex: async () => [],
+  // agy 同 codex：init 只物化 `.agents/skills` 模板，没有可漂移的生成文件。
+  antigravity: async () => [],
 };
 
 /**

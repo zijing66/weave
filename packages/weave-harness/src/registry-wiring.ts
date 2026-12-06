@@ -1,4 +1,5 @@
 import type { Harness } from '@weavecode/core';
+import { ANTIGRAVITY_DRIVER } from './antigravity/index.js';
 import { CLAUDE_DRIVER } from './claude/index.js';
 import { CODEX_DRIVER } from './codex/index.js';
 import { HarnessRegistry, type HarnessDriver } from './driver.js';
@@ -15,6 +16,7 @@ import { HarnessRegistry, type HarnessDriver } from './driver.js';
 export const HARNESS_DRIVERS = {
   claude: CLAUDE_DRIVER,
   codex: CODEX_DRIVER,
+  antigravity: ANTIGRAVITY_DRIVER,
 } satisfies Record<Harness, HarnessDriver>;
 
 /** 注册表全量注册点：遍历驱动表（唯一装配样板出处）。 */

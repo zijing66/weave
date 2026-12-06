@@ -61,7 +61,7 @@ describe('批 4b：registry 派生 adapters 与旧构造等价', () => {
     expect(derived[0]!.source).toBe('claude');
     // 事件表来自批 1 下沉 core 的 HARNESS_EVENTS（旧 HookAdapter 无此字段）
     expect(derived[0]!.events).toEqual(HARNESS_EVENTS.claude);
-    expect(derived.map((a) => a.source)).toEqual(['claude', 'codex']);
+    expect(derived.map((a) => a.source)).toEqual(['claude', 'codex', 'antigravity']);
     expect(derived[1]!.events).toEqual(HARNESS_EVENTS.codex);
   });
 

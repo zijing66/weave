@@ -29,12 +29,22 @@ export const HARNESS_LIFECYCLE = {
     questionTools: [],
     sessionExit: 'SessionEnd',
   },
+  antigravity: {
+    open: 'UserPromptSubmit',
+    close: ['Stop'],
+    closeFailed: [],
+    sessionMarkers: ['SessionStart', 'SessionEnd'],
+    subagentStop: 'SubagentStop',
+    questionTools: [],
+    sessionExit: 'SessionEnd',
+  },
 } satisfies Record<Harness, HarnessLifecycle>;
 
 /** mirror @weavecode/core/harness.ts HARNESS_COMPACTION，改那边同步这里。 */
 export const HARNESS_COMPACTION = {
   claude: { start: 'PreCompact', end: 'SessionStart', endSource: 'compact' },
   codex: { start: null, end: null, endSource: null },
+  antigravity: { start: null, end: null, endSource: null },
 } satisfies Record<Harness, HarnessCompaction>;
 
 /** mirror @weavecode/core/harness.ts HARNESS_SESSION_CONTROL，改那边同步这里。 */
@@ -46,6 +56,12 @@ export const HARNESS_SESSION_CONTROL = {
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   codex: { modeNames: [], modelNames: [], modelFactEvents: [], effortLevels: [] },
+  antigravity: {
+    modeNames: ['accept-edits', 'plan', 'auto'],
+    modelNames: [],
+    modelFactEvents: [],
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
 } satisfies Record<Harness, HarnessSessionControl>;
 
 /** 该 harness 的执行模式词表（宿主自己的名字，展示原样）；空 = 无此概念。 */

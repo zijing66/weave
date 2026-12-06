@@ -9,6 +9,7 @@ import {
 import type { Harness } from '@weavecode/core';
 import { ClaudeInitTemplate } from './harnesses/claude.js';
 import { CodexInitTemplate } from './harnesses/codex.js';
+import { AntigravityInitTemplate } from './harnesses/antigravity.js';
 
 /** init 槽名（与 HarnessCapability 联合成员同源，字面只此一处且类型钉死）。 */
 const INIT_CAPABILITY = 'init' satisfies HarnessCapability;
@@ -20,6 +21,7 @@ const INIT_CAPABILITY = 'init' satisfies HarnessCapability;
 const HARNESS_INIT_TEMPLATES = {
   claude: ClaudeInitTemplate,
   codex: CodexInitTemplate,
+  antigravity: AntigravityInitTemplate,
 } satisfies Record<Harness, InitTemplateClass>;
 
 /**
