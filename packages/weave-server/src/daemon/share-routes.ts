@@ -14,6 +14,7 @@ import {
   viewerIdOf,
 } from './share-auth.js';
 import { generatePassword } from './dashboard-auth.js';
+import { LoginThrottle } from './login-throttle.js';
 import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
@@ -39,6 +40,9 @@ const FAILED_LOGIN_DELAY_MS = 300;
 const VIEWER_WINDOW_MS = 90_000;
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 访客登录失败节流：按 shareId+IP 复合计账（同一 IP 打多个分享互不牵连），与 dashboard 登录共用同一实现。 */
+const shareLoginThrottle = new LoginThrottle();
 
 /** 主人侧缺省发送者：系统用户名（userdomain\user 截到 user 段；取不到回落「主人」）。 */
 const OWNER_NAME = (() => {
@@ -240,11 +244,14 @@ export async function handleShareGuestRoutes(
       return true;
     }
     const password = typeof body.password === 'string' ? body.password : '';
+    const throttleKey = `${shareId}:${req.socket.remoteAddress ?? 'unknown'}`;
     if (!password || !verifySharePassword(password, share.passwordSalt, share.passwordHash)) {
-      await delay(FAILED_LOGIN_DELAY_MS);
+      await delay(Math.max(shareLoginThrottle.penaltyMs(throttleKey), FAILED_LOGIN_DELAY_MS));
+      shareLoginThrottle.record(throttleKey, false);
       sendJson(res, 401, { error: 'Invalid password' });
       return true;
     }
+    shareLoginThrottle.record(throttleKey, true);
     res.setHeader('set-cookie', shareCookie(issueShareSession(deps.auth.sessionSecret(), shareId)));
     // 观看者标识：已有就沿用（换密码重进不换人），没有就签发
     const vid = viewerIdOf(req.headers) ?? newViewerId();

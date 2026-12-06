@@ -37,6 +37,22 @@ export function AiAssistant() {
   const listRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLSpanElement>(null);
 
+  // 浮球位置：右下角缺省，拖动后 localStorage 记忆（right/bottom 像素，CSS px
+  // 量纲——与 fixed 定位同尺，zoom 换算不掺和）。读入越界按缺省，视口变化 clamp。
+  const [fabPos, setFabPos] = useState<{ right: number; bottom: number }>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem('weave:fab-pos') ?? '');
+      if (
+        Number.isFinite(v?.right) && v.right >= 0 && v.right <= 640 &&
+        Number.isFinite(v?.bottom) && v.bottom >= 0 && v.bottom <= 640
+      ) return { right: v.right, bottom: v.bottom };
+    } catch { /* 缺省右下角 */ }
+    return { right: 8, bottom: 8 };
+  });
+  const dragRef = useRef<{ startX: number; startY: number; origRight: number; origBottom: number; moved: boolean; pointerId: number } | null>(null);
+  // pointerup 与其后到达的合成 click 之间 dragRef 已清空——moved 标志经它过桥
+  const fabMovedClickRef = useRef(false);
+
   const refreshStatus = useCallback(() => {
     aiStatus()
       .then(setStatus)
@@ -68,6 +84,23 @@ export function AiAssistant() {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [messages, streaming, open]);
+
+  // 视口缩/转屏时把浮球 clamp 回屏内；位置记忆持久化。
+  useEffect(() => {
+    try {
+      localStorage.setItem('weave:fab-pos', JSON.stringify(fabPos));
+    } catch { /* 存不进去就只活这一局 */ }
+  }, [fabPos]);
+  useEffect(() => {
+    const clamp = (): void => {
+      setFabPos((p) => ({
+        right: Math.min(p.right, Math.max(0, window.innerWidth - 48)),
+        bottom: Math.min(p.bottom, Math.max(0, window.innerHeight - 48)),
+      }));
+    };
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
+  }, []);
 
   const send = useCallback(async (): Promise<void> => {
     const text = input.trim();
@@ -120,20 +153,59 @@ export function AiAssistant() {
     <>
       {/* 定位挂在外层：Tooltip 的 wrapper 是参与文档流的 inline-flex，
           直接包 fixed 按钮会在 #root 尾部多出一个空行 box（页面多一条滚动条）。
-          恒贴视口右下角（fixed right/bottom，无让位计算——根 zoom 自会缩放）。 */}
+          位置可拖（右下角缺省，localStorage 记忆）——fixed right/bottom 动态值，
+          CSS px 量纲，根 zoom 自会缩放。展开组方向随贴边自适应：贴顶时翻到下方。 */}
       <span
         ref={hostRef}
-        className="group fixed bottom-2 right-2 z-50 flex flex-col items-center gap-1.5"
+        className="group fixed z-50 flex touch-none select-none flex-col items-center gap-1.5"
+        style={{ right: fabPos.right, bottom: fabPos.bottom }}
         onMouseLeave={() => setFabOpen(false)}
+        onPointerDown={(e) => {
+          if (dragRef.current) return;
+          dragRef.current = {
+            startX: e.clientX, startY: e.clientY,
+            origRight: fabPos.right, origBottom: fabPos.bottom, moved: false,
+            pointerId: e.pointerId,
+          };
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current;
+          if (!d) return;
+          const dx = e.clientX - d.startX;
+          const dy = e.clientY - d.startY;
+          if (!d.moved && Math.hypot(dx, dy) < 5) return; // 阈值内算点击不算拖
+          if (!d.moved) {
+            // 过阈值才 capture：原地点击不劫持 hit-test，合成 click 仍落到浮球按钮
+            d.moved = true;
+            try { e.currentTarget.setPointerCapture(d.pointerId); } catch { /* 指针已走 */ }
+          }
+          // 位移→right/bottom（CSS px 量纲，clientX 即 CSS px）
+          setFabPos({
+            right: Math.min(Math.max(0, d.origRight - dx), Math.max(0, window.innerWidth - 48)),
+            bottom: Math.min(Math.max(0, d.origBottom - dy), Math.max(0, window.innerHeight - 48)),
+          });
+        }}
+        onPointerUp={(e) => {
+          const d = dragRef.current;
+          dragRef.current = null;
+          try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* 已释放 */ }
+          if (d?.moved) {
+            // 拖完收起展开组：位置变了，旧方向不合适；moved 标志过桥给合成 click
+            fabMovedClickRef.current = true;
+            setFabOpen(false);
+            e.preventDefault();
+          }
+        }}
       >
         {/* 展开组**真收纳**：收起时容器高度归零（子按钮不再悬在原位挡页面底部的
             按钮），展开时从浮球后面长出来——外层 overflow-hidden 裁剪 + max-height
             过渡，子按钮贴浮球一侧（列尾）先露、逐枚滑出；透明度/位移同步过渡。
-            移动端无 hover：开关只靠点浮球与点外部收起（onMouseLeave 只是桌面加成）。 */}
+            移动端无 hover：开关只靠点浮球与点外部收起（onMouseLeave 只是桌面加成）。
+            贴顶时 flex-col-reverse 翻转，子按钮改从浮球下方长出（不出屏顶）。 */}
         <div
           className={`flex flex-col items-center gap-1.5 overflow-hidden transition-[max-height,opacity] duration-300 ease-out ${
             fabOpen ? 'max-h-32 opacity-100' : 'max-h-0 opacity-0'
-          }`}
+          } ${fabPos.bottom > window.innerHeight - 160 ? 'flex-col-reverse' : ''}`}
           aria-hidden={!fabOpen}
         >
           <Tooltip label={t('clipTransfer.title')} side="left">
@@ -177,11 +249,16 @@ export function AiAssistant() {
           </Tooltip>
         </div>
         {/* 浮球：未聚焦收缩微旋（scale-90 -rotate-12），聚焦旋正放大（组 hover 驱动，
-            子按钮也被算进聚焦区）；点击展开菜单，再点收纳。shrink-0 = 高度过渡时
+            子按钮也被算进聚焦区）；点击展开菜单，再点收纳；按住可拖到任意角落
+            （外层 pointer 拖动，位移 <5px 判为点击落到这里）。shrink-0 = 高度过渡时
             不被压缩（展开组 max-h 归零不牵连浮球自身）。 */}
         <button
           type="button"
           onClick={() => {
+            if (fabMovedClickRef.current) {
+              fabMovedClickRef.current = false;
+              return; // 拖动收尾的合成 click 不当点击
+            }
             setFabOpen((value) => !value);
             if (open) setOpen(false);
             if (wallOpen) setWallOpen(false);
