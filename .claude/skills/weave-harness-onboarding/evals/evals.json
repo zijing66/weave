@@ -1,0 +1,79 @@
+{
+  "skill_name": "weave-harness-onboarding",
+  "evals": [
+    {
+      "id": 0,
+      "name": "orbit-phase1",
+      "prompt": "把虚构的 coding-agent CLI「orbit」接入 weave 的第 1 阶段最小闭环。orbit 的实测事实（已替你摸底，全部可信，不要再去验证）：\n- 可执行名 `orbit`，无版本下限问题（1.0.0 起 resume 语义稳定）\n- 家目录 `~/.orbit/`，会话库 `~/.orbit/sessions/<uuid>.json`（JSON，含 sessionId/cwd/pid/startedAt），转录 `~/.orbit/transcripts/<uuid>.jsonl`（行形 `{ts, kind: 'user'|'assistant'|'tool', text, model}`，无信封包裹）\n- hooks：`~/.orbit/hooks.json`，形状 `[{\"event\": \"<EventName>\", \"command\": \"...\", \"timeout_sec\": 10}]`（顶层数组、事件名在条目内）；支持事件：SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop / SessionEnd，payload 与 claude hook JSON 同构（snake_case 字段 session_id/cwd/hook_event_name 等）\n- 项目目录标记 `.orbit/`；指令文件 `ORBIT.md`（不与 claude/codex 撞名）\n- resume：`orbit --resume <id> -p`（prompt 走 stdin）；headless：`orbit -p \"<prompt>\"`；中断：Esc 有效（Kitty 协议未开）\n- 判活：`sessions/<uuid>.json` 里的 pid + 进程在即活（无注册表 TTL）\n- 模型控制：`--model <名>`，effort 无概念\n- 网关认证：`~/.orbit/auth.json` 写 `{\"baseUrl\": \"...\", \"apiKey\": \"...\"}`；无 customModels 概念，模型名直接传 --model\n任务：只做第 1 阶段——core 注册表补行 + harness 包新建 orbit/ 目录八件套（home/detect/resume/liveness/events/capture/logs/messaging）+ registry-wiring/install/init-generated 三处装配 + cli InitTemplate。不需要 web 引导分支（那是后续阶段），不需要真实跑通 orbit 二进制（它不存在）。完成后包内 tsc 必须通过。把改动文件清单写进输出目录的 CHANGES.md。",
+      "expected_output": "weave 仓内新增 orbit harness 接入代码：core harness.ts 的 HARNESS_NAMES 加 'orbit' 且 11 张表补行；packages/weave-harness/src/orbit/ 八件套；registry-wiring/install/init-generated 装配；cli init wiring + InitTemplate；包内 tsc 通过；CHANGES.md 列出改动文件",
+      "files": [],
+      "assertions": [
+        {
+          "text": "core HARNESS_NAMES 加 'orbit' 且 harness.ts 无 tsc 错误",
+          "kind": "script",
+          "script": "grep -q \"'orbit'\" packages/weave-core/src/harness.ts"
+        },
+        {
+          "text": "11 张 satisfies 表（EVENTS/TOOL_EVENTS/INJECTABLE/TITLE/DIRS/INSTRUCTION_FILES/LOCAL_INSTRUCTION/LIFECYCLE/SHELL_DISCARD/COMPACTION/SESSION_CONTROL）全部有 orbit 行",
+          "kind": "script",
+          "script": "grep -c 'orbit:' packages/weave-core/src/harness.ts ≥ 11（含 HARNESS_NAMES）"
+        },
+        {
+          "text": "orbit 事件词表只登记 orbit 真支持的事件（无 claude 独有事件如 Notification/StopFailure/SubagentStart 混入）",
+          "kind": "script",
+          "script": "grep HARNESS_EVENTS.orbit 段内不含 Notification|StopFailure|PreCompact|PostModelSwitch"
+        },
+        {
+          "text": "SESSION_CONTROL.orbit 的 effortLevels 为空数组（orbit 无 effort 概念）",
+          "kind": "script",
+          "script": "grep SESSION_CONTROL.orbit effortLevels: \\[\\]"
+        },
+        {
+          "text": "packages/weave-harness/src/orbit/ 目录存在 home/detect/resume/liveness/events(或 event-source)/capture/logs(或 rollout)/messaging 八件套",
+          "kind": "script",
+          "script": "ls 八文件存在性"
+        },
+        {
+          "text": "resume spec 用 `--resume <id> -p` 且 prompt 走 stdin（promptStdin: true）",
+          "kind": "script",
+          "script": "grep orbit/resume.ts 含 --resume 与 promptStdin"
+        },
+        {
+          "text": "capture 的 hooks 写入形状是顶层数组、事件名在条目内（不是 claude/codex 的嵌套形状——按 orbit 实测事实写）",
+          "kind": "script",
+          "script": "grep orbit/capture.ts 数组条目形状 event 字段"
+        },
+        {
+          "text": "messaging 槽显式注册（全 null + unsupportedReasons），discovery 可为 true（有会话库可枚举）",
+          "kind": "script",
+          "script": "grep orbit/messaging.ts 含 unsupportedReasons"
+        },
+        {
+          "text": "liveness 按 sessions/<uuid>.json 的 pid 探活（不是恒空图——orbit 有注册表可判）",
+          "kind": "script",
+          "script": "grep orbit/liveness.ts 含 sessions 目录或 kill(0) 探测"
+        },
+        {
+          "text": "registry-wiring.ts / install.ts / init/generated.ts 三处装配都含 orbit 行",
+          "kind": "script",
+          "script": "grep 三文件 'orbit'"
+        },
+        {
+          "text": "cli 侧 init/wiring.ts 注册 OrbitInitTemplate 且 harnesses/ 下有实现文件",
+          "kind": "script",
+          "script": "grep cli wiring orbit + ls harnesses/orbit.ts"
+        },
+        {
+          "text": "harness 包 tsc --noEmit 退出码 0（TSC.md 里记录）",
+          "kind": "manual",
+          "script": "读 TSC.md + 在其 worktree 复跑验证"
+        },
+        {
+          "text": "CHANGES.md 存在且列出了改动文件",
+          "kind": "script",
+          "script": "test -f orbit-eval-outputs/CHANGES.md 且非空"
+        }
+      ]
+    }
+  ]
+}

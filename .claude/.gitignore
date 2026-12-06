@@ -1,3 +1,5 @@
 # weave — generated; do not commit
 *
 !.gitignore
+!skills/
+!skills/**
