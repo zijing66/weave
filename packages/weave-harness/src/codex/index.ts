@@ -2,9 +2,12 @@ import type { HarnessDriver } from '../driver.js';
 import { CODEX_ASSETS } from './assets.js';
 import { CODEX_CAPTURE } from './capture.js';
 import { CODEX_CONFIG } from './config.js';
+import { CODEX_AUTH_PROBE } from './auth.js';
 import { CODEX_DETECTOR } from './detect.js';
 import { CODEX_EVENT_SOURCE } from './event-source.js';
 import { CODEX_IMAGES } from './images.js';
+import { CODEX_EDITS } from './edits.js';
+import { CODEX_REWIND } from './rewind.js';
 import { CODEX_NARRATION } from './narration.js';
 import { CODEX_MESSAGING } from './messaging.js';
 import { CODEX_PLUGINS } from './plugins.js';
@@ -22,6 +25,8 @@ import { CODEX_MEMORY } from './memory.js';
 export { CODEX_DETECTOR } from './detect.js';
 export { CODEX_PLUGIN_STATE } from './plugin-state.js';
 export { CODEX_IMAGES } from './images.js';
+export { CODEX_EDITS } from './edits.js';
+export { CODEX_REWIND } from './rewind.js';
 export { CODEX_NARRATION } from './narration.js';
 export { CODEX_USAGE } from './usage.js';
 export { CODEX_MESSAGING } from './messaging.js';
@@ -75,6 +80,8 @@ export const CODEX_DRIVER: HarnessDriver = {
     'resume',
     'events',
     'capture',
+    'edits',
+    'rewind',
     'logs',
     'config',
     'commands',
@@ -95,10 +102,13 @@ export const CODEX_DRIVER: HarnessDriver = {
   capture: CODEX_CAPTURE,
   logs: CODEX_LOG_SOURCE,
   config: CODEX_CONFIG,
+  authProbe: CODEX_AUTH_PROBE,
   commands: CODEX_COMMANDS,
   provision: CODEX_PROVISION,
   liveness: CODEX_LIVENESS,
   images: CODEX_IMAGES,
+  edits: CODEX_EDITS,
+  rewind: CODEX_REWIND,
   narration: CODEX_NARRATION,
   questions: CODEX_QUESTIONS,
   usage: CODEX_USAGE,

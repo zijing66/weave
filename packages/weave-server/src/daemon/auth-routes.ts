@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { clearedSessionCookie, sessionCookie } from './dashboard-auth.js';
+import { LoginThrottle, LOGIN_THROTTLE_BASE_MS } from './login-throttle.js';
 import { readJson, sendJson } from './http.js';
 import type { WeaveServerDeps } from './server.js';
 
@@ -8,12 +9,15 @@ import type { WeaveServerDeps } from './server.js';
  * 未装配 auth（存量测试口径）→ 503；非 /auth 路径 → false 交回主链。
  */
 
-/** 登录失败的人为延迟：LAN 暴露面下拖慢暴力尝试（不做计数状态，够用即可）。 */
-const FAILED_LOGIN_DELAY_MS = 300;
 /** 密码最短长度（仅防呆，不做强度策略）。 */
 const MIN_PASSWORD_LENGTH = 6;
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 登录失败节流：按来源 IP 记账，指数退避拖慢爆破（与 share 登录共用同一实现）。 */
+const loginThrottle = new LoginThrottle();
+
+const loginKeyOf = (req: IncomingMessage): string => req.socket.remoteAddress ?? 'unknown';
 
 export async function handleAuthRoutes(
   req: IncomingMessage,
@@ -45,11 +49,14 @@ export async function handleAuthRoutes(
       return true;
     }
     const password = typeof body.password === 'string' ? body.password : '';
+    const key = loginKeyOf(req);
     if (!password || !auth.verifyPassword(password)) {
-      await delay(FAILED_LOGIN_DELAY_MS);
+      await delay(Math.max(loginThrottle.penaltyMs(key), LOGIN_THROTTLE_BASE_MS));
+      loginThrottle.record(key, false);
       sendJson(res, 401, { error: 'Invalid password' });
       return true;
     }
+    loginThrottle.record(key, true);
     res.setHeader('set-cookie', sessionCookie(auth.issueSession()));
     sendJson(res, 200, { ok: true });
     return true;

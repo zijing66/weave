@@ -4,10 +4,13 @@ import { api, type ProjectRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { errorText } from '@/lib/action-feedback';
+import { applyGatewayConfig } from '@/lib/gateway-config';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
 import { DirectoryPickerModal } from '@/components/DirectoryPickerModal';
 import { HARNESS_UI, HARNESS_ORDER } from '@/lib/harness-meta';
+import type { MessageKey } from '@/i18n/dict';
+import type { Params } from '@/i18n/t';
 import type { Harness } from '@weavecode/core/harness';
 
 /**
@@ -39,6 +42,17 @@ interface InstallStatusRow {
   harness: string;
   installed: boolean;
   version: string | null;
+  auth: { state: 'ok' | 'none' | 'unknown'; detail?: string; reason?: string } | null;
+}
+
+/** 步骤二的 harness 认证态文案：网关细分态给专属词；auth null = 该 harness 无认证闸不显示。 */
+function authText(status: InstallStatusRow | undefined, t: (k: MessageKey, v?: Params) => string): string | null {
+  const auth = status?.auth;
+  if (!auth) return null;
+  if (auth.state === 'ok')
+    return auth.detail === 'gateway' ? t('onboard.harnessAuthGateway') : t('onboard.harnessAuthOk');
+  if (auth.state === 'unknown') return t('onboard.harnessAuthUnknown');
+  return t('onboard.harnessAuthNone', { bin: status?.harness === 'antigravity' ? 'agy' : status?.harness });
 }
 
 export function OnboardingCard({
@@ -74,6 +88,8 @@ export function OnboardingCard({
   const project = projects.find((p) => p.id === projectId) ?? null;
   const harnesses = project?.harnesses ?? [];
   const allReady = harnesses.length > 0 && harnesses.every((h) => h.canStartSession);
+  /** 步骤三的网关写进哪个 harness：项目接的第一个 harness；没接项目先按 claude。 */
+  const gatewayHarness = (harnesses[0]?.id ?? 'claude') as 'claude' | 'antigravity';
 
   useEffect(() => {
     api
@@ -104,17 +120,19 @@ export function OnboardingCard({
     }
   };
 
-  /** 步骤三·测一下：凭当前表单值直接调宿主模型接口（不落盘）。 */
+  /** 步骤三·测一下：凭当前表单值直接调宿主模型接口（不落盘）。antigravity 无
+   * 匿名模型接口——用 config 槽的 models（customModels 存在性）代替连通测试。 */
   const testGateway = async (): Promise<void> => {
     setTestState('testing');
     setTestNote(null);
     try {
       const r = await api.postConfigModels({
-        harness: 'claude',
+        harness: gatewayHarness,
         file: 'user',
         projectId: null,
         baseUrl: gateway.baseUrl || undefined,
         authToken: gateway.authToken || undefined,
+        apiKey: gatewayHarness === 'antigravity' ? gateway.authToken || undefined : undefined,
       });
       setTestState('ok');
       setTestNote(t('onboard.testOk', { n: r.models.length }));
@@ -124,23 +142,20 @@ export function OnboardingCard({
     }
   };
 
-  /** 步骤三·保存：读现值 → 合并 env 三键 → 整份写盘（走既有备份+基线链路）。 */
+  /** 步骤三·保存：读现值 → applyGatewayConfig 合并 → 整份写盘（走既有备份+基线链路）。 */
   const saveGateway = async (): Promise<void> => {
     setSaveState('saving');
     try {
-      const view = await api.getHarnessConfig('claude', 'user', null);
-      const env = { ...((view.values.env as Record<string, unknown> | undefined) ?? {}) };
-      if (gateway.baseUrl) env.ANTHROPIC_BASE_URL = gateway.baseUrl;
-      if (gateway.authToken) env.ANTHROPIC_AUTH_TOKEN = gateway.authToken;
-      if (gateway.model) env.ANTHROPIC_MODEL = gateway.model;
+      const view = await api.getHarnessConfig(gatewayHarness, 'user', null);
+      const values = applyGatewayConfig(gatewayHarness, view.values, gateway);
       await api.putConfigValues({
-        harness: 'claude',
+        harness: gatewayHarness,
         file: 'user',
         projectId: null,
-        values: { ...view.values, env },
+        values,
       });
       setSaveState('ok');
-      show('success', t('onboard.saveOk'));
+      show('success', t(gatewayHarness === 'antigravity' ? 'onboard.saveOkAgy' : 'onboard.saveOk'));
     } catch (e) {
       setSaveState('fail');
       show('error', t('onboard.saveFailed', { error: errorText(e) }));
@@ -216,6 +231,7 @@ export function OnboardingCard({
                 const ui = HARNESS_UI[h];
                 const machine = installStatus?.find((s) => s.harness === h);
                 const integrated = harnesses.find((x) => x.id === (h as Harness));
+                const auth = authText(machine, t);
                 return (
                   <span key={h} className="inline-flex items-center gap-1 text-11">
                     <ui.icon className={`size-3 ${machine?.installed || integrated ? ui.iconIdle : 'text-neutral-600'}`} />
@@ -231,6 +247,7 @@ export function OnboardingCard({
                           ? t('onboard.harnessInstalled')
                           : t('onboard.harnessMissing')}
                     </span>
+                    {auth && <span className="text-10 text-neutral-600">· {auth}</span>}
                   </span>
                 );
               })}
@@ -246,7 +263,9 @@ export function OnboardingCard({
           })()}
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium">{t('onboard.step3Title')}</p>
-            <p className="pt-0.5 text-11 leading-relaxed text-neutral-500">{t('onboard.step3Desc')}</p>
+            <p className="pt-0.5 text-11 leading-relaxed text-neutral-500">
+              {gatewayHarness === 'antigravity' ? t('onboard.step3DescAgy') : t('onboard.step3Desc')}
+            </p>
             <div className="grid gap-1.5 pt-1.5 sm:grid-cols-3">
               <Input
                 value={gateway.baseUrl}

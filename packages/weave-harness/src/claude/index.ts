@@ -10,8 +10,10 @@ import { CLAUDE_RESUME } from './resume.js';
 import { CLAUDE_DETECTOR } from './detect.js';
 import { CLAUDE_STATUSLINE } from './statusline/surface.js';
 import { CLAUDE_CONFIG } from './config.js';
+import { CLAUDE_AUTH_PROBE } from './auth.js';
 import { CLAUDE_EDITS } from './edits.js';
 import { CLAUDE_IMAGES } from './images.js';
+import { CLAUDE_PROMPT_ORIGINS } from './prompt-origins.js';
 import { CLAUDE_NARRATION } from './narration.js';
 import { CLAUDE_COMMANDS } from './commands.js';
 import { CLAUDE_LIVENESS } from './liveness.js';
@@ -45,6 +47,7 @@ export {
 } from './transcript.js';
 export { CLAUDE_EDITS } from './edits.js';
 export { CLAUDE_IMAGES } from './images.js';
+export { CLAUDE_PROMPT_ORIGINS } from './prompt-origins.js';
 export { CLAUDE_NARRATION, turnAwareParser } from './narration.js';
 export { CLAUDE_USAGE } from './usage.js';
 export { CLAUDE_REWIND, stepRewind, type RewindState } from './rewind.js';
@@ -129,6 +132,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
     'config',
     'edits',
     'images',
+    'promptOrigins',
     'narration',
     'commands',
     'liveness',
@@ -147,8 +151,10 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   capture: CLAUDE_CAPTURE,
   statusline: CLAUDE_STATUSLINE,
   config: CLAUDE_CONFIG,
+  authProbe: CLAUDE_AUTH_PROBE,
   edits: CLAUDE_EDITS,
   images: CLAUDE_IMAGES,
+  promptOrigins: CLAUDE_PROMPT_ORIGINS,
   narration: CLAUDE_NARRATION,
   commands: CLAUDE_COMMANDS,
   liveness: CLAUDE_LIVENESS,
