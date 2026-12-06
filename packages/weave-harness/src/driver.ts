@@ -25,6 +25,7 @@ export type HarnessCapability =
   | 'config'
   | 'edits'
   | 'images'
+  | 'promptOrigins'
   | 'narration'
   | 'commands'
   | 'provision'
@@ -758,6 +759,13 @@ export interface MessagingSurface {
   readonly pathRefs: PathRefSpec | null;
   /** 旁路会话（侧问）；null = 该 harness 没有这种机制（web 据此不渲染入口）。 */
   readonly sideQuestion: SideQuestionSpec | null;
+  /**
+   * 中断键梯子（按序试，每记之后读屏）。缺省 = `[ESC_KITTY, 裸ESC, Ctrl+B]`
+   * （claude 口径：Kitty 协议 Esc → 裸 ESC → Ctrl+B 兜底）。键语义是 harness
+   * 知识——agy 的 Ctrl+B 是后台化不是中断，梯子少一档（`ESC_KITTY → 裸 ESC`）。
+   * 空表 = 无键梯子（不该发生：中断总得有键）。
+   */
+  readonly interruptKeys?: readonly string[];
   /** 不支持通道的语义原因（409 文案与 UI tooltip 直用）。 */
   readonly unsupportedReasons?: Partial<Record<MessagingChannel, string>>;
 }
@@ -1146,6 +1154,27 @@ export interface ImagesSurface {
   }): Promise<PromptImageSet[] | null>;
 }
 
+/** 开轮 prompt 的来源（转录 user 行顶层 turnOrigin，宿主权威）：human = 用户手敲
+ *  （缺省），scheduled = 定时任务触发，peer = 跨会话注入……按宿主词表如实透传。 */
+export interface PromptOriginSet {
+  /** 转录行 promptId（= hook UPS 载荷的 `raw.prompt_id`，对齐键实测同形）。 */
+  promptId: string;
+  origin: string;
+}
+
+/**
+ * prompt 来源面：定时任务/跨会话注入的开轮在 hook 载荷里**没有**来源标记
+ * （`source` 恒 harness 名），只在转录 user 行顶层（`turnOrigin`）——server 在
+ * events 响应侧问这里，按 promptId 对齐后给对话气泡区分展示（用户裁决
+ * 2026-12-05：定时任务气泡换色 + tag）。缺这个槽 = 该 harness 无来源信息（如实缺席）。
+ */
+export interface PromptOriginsSurface {
+  sessionPromptOrigins(req: {
+    sessionId: string;
+    transcriptPath: string | null;
+  }): Promise<PromptOriginSet[] | null>;
+}
+
 /** 转录里的一段 assistant 正文（时间序）。 */
 export interface NarrationText {
   /** 该条 assistant 消息的时刻（ISO UTC，转录 timestamp）；宿主没带 → null。 */
@@ -1421,6 +1450,13 @@ export interface RewindSurface {
     sessionId: string;
     transcriptPath: string | null;
   }): Promise<RewindPoint[] | null>;
+  /**
+   * 执行回退（无面板通道：回退点带执行键时 server 直接调，不走读屏打键）。
+   * codex = app-server `thread/revert`（只裁持久对话历史、不回退本地文件）。
+   * 缺位 = 该 harness 只能走 `picker` 面板驱动。失败抛错（调用方如实回报，
+   * 回退不可逆、绝不静默半途）。
+   */
+  revert?(req: { sessionId: string; point: RewindPoint }): Promise<void>;
 }
 
 /** 一个可回退点（面板里的一行消息）。 */
@@ -1431,6 +1467,11 @@ export interface RewindPoint {
   text: string;
   /** 转录时刻（ISO）。 */
   at: string;
+  /**
+   * 执行键（`revert` 直退通道的入参；claude 走面板驱动无此键）。形状归 harness
+   * ——codex = rollout 的 turn_id，server/web 当不透明字符串、从不反解。
+   */
+  turnId?: string;
 }
 
 /**
@@ -1470,6 +1511,25 @@ export interface MemorySinkSurface {
     projectPath: string;
     text: string;
   }): Promise<{ ok: true; file: string } | { ok: false; error: string }>;
+}
+
+/**
+ * 认证态探测面（首装引导消费）：答「这台机器上该 harness 的宿主认证好没有」。
+ * 判据是 harness 专属知识（落盘键 / 凭据库 / env），server 不自拼；探测必须
+ * 轻量（引导卡每次挂载都问），不许起宿主进程。`state` 只有三档——`'ok'` =
+ * 已认证可起会话、`'none'` = 未认证（`reason` 给引导文案的依据）、`'unknown'`
+ * = 探不到（不猜）。harness 专属细分态（如 agy 的网关/key/OAuth）走 `detail`
+ * 自由字符串，web 只透传展示不解析。
+ */
+export interface AuthProbeSurface {
+  readonly harness: Harness;
+  probe(ctx: { homedir: string }): Promise<{
+    state: 'ok' | 'none' | 'unknown';
+    /** 细分态（harness 自由词表，web 只透传）。 */
+    detail?: string;
+    /** 未认证时的引导依据（英文原文，i18n 由调用方包一层）。 */
+    reason?: string;
+  }>;
 }
 
 
@@ -1637,6 +1697,7 @@ export interface HarnessDriver {
   config?: ConfigSurface;
   edits?: EditsSurface;
   images?: ImagesSurface;
+  promptOrigins?: PromptOriginsSurface;
   narration?: NarrationSurface;
   commands?: CommandsSurface;
   provision?: ProvisionSurface;
@@ -1648,6 +1709,8 @@ export interface HarnessDriver {
   titles?: SessionTitleSurface;
   /** 不入 capabilities 清单——无 web 面，消费点仅编排引擎的记忆出口（memory-exit 分发）。 */
   memorySink?: MemorySinkSurface;
+  /** 认证态探测（首装引导消费）；缺席 = 该 harness 无认证闸（引导卡不显示认证行）。 */
+  authProbe?: AuthProbeSurface;
 }
 
 /**

@@ -24,6 +24,7 @@ import type { SnapshotRefresher } from './snapshot-refresher.js';
 import type { SessionProbe } from './session-probe.js';
 import type { EnsureOpenResult } from './session-open.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
+import { promptOriginsSurfaceFor } from '../surfaces.js';
 import type { ProjectUpdatesRefresher } from './project-updates-refresher.js';
 import type { ResumeRunner } from '../hooks/resume-runner.js';
 import type { MessageDeliverer, PromptTerminal } from '../hooks/message-deliverer.js';
@@ -552,12 +553,37 @@ async function handleRequest(
         );
         if (imported) images = deps.uploads?.imagesBySession(sessionId);
       }
+      // 开轮 prompt 的来源（定时任务/跨会话注入）：hook 载荷没带，转录 user 行顶层
+      // 才有（turnOrigin）——按 promptId 对齐（hook `raw.prompt_id` = 转录行
+      // `promptId`，同形同值实测）。只在对话视图拉事件时读，passive 不进 ingest。
+      let origins: Map<string, string> | null = null;
+      const src = harnessOf(events);
+      const originsSurface = src ? promptOriginsSurfaceFor(src) : null;
+      if (originsSurface) {
+        const rows = await originsSurface.sessionPromptOrigins({
+          sessionId,
+          transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
+        });
+        // 转录读不了（被清/占用）= 无来源标记，气泡照常（不猜）
+        origins = rows?.length ? new Map(rows.map((r) => [r.promptId, r.origin])) : null;
+      }
       sendJson(res, 200, {
         events: events.map((e) => {
           const rows = images?.get(e.id);
+          // 开轮事件按 prompt_id 对齐带来源（scheduled/peer…；human 不带 = 缺省形态）
+          let turnOrigin: string | undefined;
+          if (origins && e.eventType === 'UserPromptSubmit') {
+            try {
+              const pid = (JSON.parse(e.payload) as { raw?: { prompt_id?: unknown } }).raw?.prompt_id;
+              if (typeof pid === 'string') turnOrigin = origins.get(pid);
+            } catch {
+              // 坏载荷无来源，照常
+            }
+          }
+          const based = { ...e, ...(turnOrigin ? { turnOrigin } : {}) };
           return rows?.length
             ? {
-                ...e,
+                ...based,
                 // path：气泡内联要用（pipePathSegments 靠它在投递行原文里找路径
                 // 位置把图内联回原位；缺席时手打路径的消息没有 [Image #N] 记号
                 // 可认，图全挤预览行、气泡只剩裸路径——2026-12-04 用户实测）。
@@ -569,7 +595,7 @@ async function handleRequest(
                   path: deps.uploads!.pathOf(r),
                 })),
               }
-            : e;
+            : based;
         }),
       });
       return;
