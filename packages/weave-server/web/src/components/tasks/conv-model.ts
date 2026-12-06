@@ -344,6 +344,9 @@ export interface ConvEntry {
   fromWeave?: boolean;
   /** 中继壳里的发送方名（非 weave = 别的会话自己发的 CC 会话间消息）。 */
   fromName?: string | null;
+  /** 开轮来源（转录 turnOrigin）：scheduled = 定时任务触发——气泡换色 + tag
+   *  （与跨会话消息气泡同文法）；human/缺席 = 用户手敲（缺省形态）。 */
+  origin?: string;
   /** 认领到的投递行：状态/回执/重发挂在气泡上，不另起一条。 */
   pipe?: SessionMessageRow;
   /** 随附文件（挂在开轮事件上；图出缩略图，其余出文件行）。 */
@@ -414,6 +417,8 @@ export function conversationOf(
         text,
         fromWeave,
         fromName,
+        // 定时任务/跨会话注入等非人类来源（转录 turnOrigin 对齐）：气泡换色 + tag。
+        ...(e.turnOrigin && e.turnOrigin !== 'human' ? { origin: e.turnOrigin } : {}),
         ...(e.images?.length ? { attachments: e.images } : {}),
       });
     } else if (lifecycle.close.includes(e.eventType)) {

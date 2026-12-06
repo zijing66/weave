@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, Square, SquareTerminal, Trash2, Undo2, Workflow, X } from 'lucide-react';
+import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, Eraser, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, Square, SquareTerminal, TextQuote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import type { HarnessLifecycle } from '@weavecode/core/harness';
 import {
   API_BASE,
@@ -118,6 +118,8 @@ import {
   LightboxBackPop,
   MENU_H,
   MENU_W,
+  quoteIsBlock,
+  quoteWrap,
   RawTextButton,
 } from './conv-widgets';
 import { convUnits, NarrationStack, type RewindUnit, type StackUnit } from './conv-stack';
@@ -921,6 +923,63 @@ export function SessionMessages({
     rowProps, cancelTap,
   } = useConvSelect({ thread, coarse });
 
+  // 划选引用：选区快照（selectionchange 防抖）+ 常驻「引用」按钮 + 空格快捷。
+  // 快照在事件里取好（click/keydown 里 selection 可能已被那一击收掉）；多扇
+  // 同开时按 anchorNode 归属本扇气泡区，别的扇选的字本扇不接。
+  const [quoteSel, setQuoteSel] = useState<string | null>(null);
+  useEffect(() => {
+    if (selecting) return;
+    let timer = 0;
+    const read = (): void => {
+      const sel = window.getSelection();
+      const text = sel?.toString() ?? '';
+      const host = threadRef.current;
+      if (!sel || sel.isCollapsed || !text.trim() || !host) {
+        setQuoteSel(null);
+        return;
+      }
+      const anchor = sel.anchorNode;
+      if (!anchor || !host.contains(anchor.nodeType === 1 ? anchor : anchor.parentNode)) {
+        setQuoteSel(null);
+        return;
+      }
+      setQuoteSel(text);
+    };
+    const onChange = (): void => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(read, 200);
+    };
+    document.addEventListener('selectionchange', onChange);
+    return () => {
+      document.removeEventListener('selectionchange', onChange);
+      window.clearTimeout(timer);
+    };
+  }, [selecting, threadRef]);
+
+  /** 引用快照文本进输入框（智能格式），收快照。常驻按钮与空格快捷共用。 */
+  const quoteSelection = useCallback((): void => {
+    if (!quoteSel) return;
+    insertText(quoteWrap(quoteSel, quoteIsBlock(quoteSel)));
+    setQuoteSel(null);
+  }, [quoteSel, insertText]);
+
+  // 空格快捷：气泡区有选区时，Space = 引用（输入框内的正常打字不受影响——
+  // 那时选区已不在气泡区，快照已清）。
+  useEffect(() => {
+    if (!quoteSel) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== ' ' || e.ctrlKey || e.altKey || e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      // 焦点在输入控件里时空格归打字（选区在气泡区的判据已保证快照非空，但
+      // 焦点可能已经在按钮上——按钮空格是「按下它」，也放行引用）
+      if (target && target !== document.body && !(target instanceof HTMLButtonElement)) return;
+      e.preventDefault();
+      quoteSelection();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [quoteSel, quoteSelection]);
+
   // 多选切换的视口补偿：进/出多选会把过程输出叠层整叠摊平（或收回成叠），
   // 对话中部布局剧变而滚动位置不动 → 视口跳到错误的气泡。摊平后的首拍把
   // 切换前记的锚（视口顶那条气泡）滚回原位——锚不在已加载窗口（清空勾选等）
@@ -1522,12 +1581,19 @@ export function SessionMessages({
             embedded && 'overflow-hidden rounded border border-edge/[0.1]',
           )}
         >
-        {/* 加载态蒙版：半透明盖在气泡区上、不拦手势——下方缓存气泡的渲染过程
-            透出来可见，居中胶囊提示加载中；缓存批次画完（双 rAF）揭走。只覆盖
-            本地缓存加载，实时接口的增量（网络页对账/旁白补采/SSE）不蒙、到了
-            照常渲染。 */}
+        {/* 加载态蒙版：半透明盖在气泡区上、拦下滚动与点击（下方缓存气泡的渲染
+            过程透出来可见，居中胶囊提示加载中）；缓存批次画完（双 rAF）揭走。
+            只覆盖本地缓存加载，实时接口的增量（网络页对账/旁白补采/SSE）不蒙、
+            到了照常渲染。 */}
         {!cacheReady && (
-          <div className="pointer-events-none absolute inset-0 z-10 bg-neutral-950/40">
+          <div
+            className="absolute inset-0 z-10 bg-neutral-950/40"
+            onWheel={(e) => e.preventDefault()}
+            onTouchMove={(e) => e.preventDefault()}
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+          >
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="flex items-center gap-1.5 rounded-full border border-edge/[0.12] bg-neutral-900/90 px-3 py-1.5 text-xs text-neutral-400 shadow-mac">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1890,9 +1956,13 @@ export function SessionMessages({
                         // 一眼看出这条是宿主本地执行的命令、不是发给模型的 prompt
                         m.commandSigil === '!'
                           ? BASH_ECHO_CLASS.bubble
-                          : m.fromWeave || isRemotePrompt(m)
-                            ? 'border-violet-500/40 bg-violet-950'
-                            : 'border-blue-500/40 bg-blue-900',
+                          // 定时任务触发的（turnOrigin=scheduled）：琥珀——自动来的
+                          // prompt 与人发的（蓝）和会话间消息（紫）三色分清（2026-12-05）
+                          : m.origin === 'scheduled'
+                            ? 'border-amber-500/40 bg-amber-950'
+                            : m.fromWeave || isRemotePrompt(m)
+                              ? 'border-violet-500/40 bg-violet-950'
+                              : 'border-blue-500/40 bg-blue-900',
                         // 被回退的段落：红虚线框 + 保留展示（与回复气泡同口径，不降不透明度）
                         m.rewound === true && 'border-dashed border-red-500/70',
                       )}
@@ -1913,6 +1983,12 @@ export function SessionMessages({
                         {m.fromWeave && (
                           <span className="shrink-0 rounded bg-blue-500/15 px-1 py-px text-10 font-medium text-blue-300">
                             weave
+                          </span>
+                        )}
+                        {/* 定时任务触发的开轮（转录 turnOrigin 对齐）：琥珀 tag 与气泡同色系 */}
+                        {m.origin === 'scheduled' && (
+                          <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-10 font-medium text-amber-300">
+                            {t('tasks.convScheduled')}
                           </span>
                         )}
                         {/* 不是 weave 发的会话间消息（别的会话用 CC 自己的 SendMessage）：
@@ -2927,6 +3003,37 @@ export function SessionMessages({
                   )}
                 />
               </div>
+              {/* 引用：气泡区有划选文字时点亮（点它 = 智能格式进输入框）；
+                  pointerdown 压默认保选区不塌（同换行钮纪律）。无选区置灰。 */}
+              <button
+                type="button"
+                aria-label={t('tasks.convQuote')}
+                disabled={!quoteSel}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={quoteSelection}
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6"
+              >
+                <TextQuote className="h-3 w-3" />
+                {t('tasks.convQuote')}
+              </button>
+              {/* 清空输入框：引用钮右边一枚（有草稿才点亮）。draft 镜像只给按钮
+                  置灰/占位读（真源是 DOM），发送链路同源判据。 */}
+              <button
+                type="button"
+                aria-label={t('tasks.convClearDraft')}
+                disabled={draft === ''}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const el = draftRef.current;
+                  if (el) el.textContent = '';
+                  setDraft('');
+                  setCmdMenu(null);
+                }}
+                className="inline-flex shrink-0 items-center justify-center rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-red-500/40 hover:text-red-300 disabled:opacity-40 max-lg:h-6"
+              >
+                <Eraser className="h-3 w-3" />
+                {t('tasks.convClearDraft')}
+              </button>
               {/* 换行：只在窄屏露面（桌面有 Shift+Enter）；触屏没有修饰键这一说。
                   用文字不用图标——Enter 键帽已占了 CornerDownLeft，再摆一枚同形的
                   就是两个一样的箭头。`pointerdown` 压掉默认 = 不把焦点从输入框抢走

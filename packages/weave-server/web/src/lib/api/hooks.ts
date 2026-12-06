@@ -15,6 +15,9 @@ export interface HookEventRow {
   createdAt: string;
   /** 消息随附文件（挂在开轮事件上；图片出缩略图）。取档走 `API_BASE + /images/<id>`。 */
   images?: UploadFile[];
+  /** 开轮 prompt 的来源（转录 turnOrigin 对齐，scheduled = 定时任务触发）；
+   *  human/缺席 = 用户手敲（缺省形态，不带）。 */
+  turnOrigin?: string;
 }
 
 /**
