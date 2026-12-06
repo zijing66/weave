@@ -28,6 +28,19 @@ export type ConvMenu =
    *  多一项都不会错位。箭头按 `up` 指向菜单。 */
   | { kind: 'share'; right: number; top?: number; bottom?: number; up: boolean };
 
+/** 引用格式智能判据：多行或长文 = 代码块，单行短文 = 行内代码。浮动按钮
+ *  （桌面+移动共用一枚）按它替用户选格式；右键菜单两项分开摆不判这个。 */
+export function quoteIsBlock(text: string): boolean {
+  return text.includes('\n') || text.length > 40;
+}
+
+/** 把选中文字包成引用文本：行内 = 反引号一对 + 尾随空格；代码块 = ``` 围栏
+ *  独立成行 + 尾随换行（宿主 markdown 渲染器认这个）。 */
+export function quoteWrap(text: string, block: boolean): string {
+  if (!block) return `\`${text}\` `;
+  return `\`\`\`\n${text}\n\`\`\`\n`;
+}
+
 export const MENU_W = 168;
 /** 菜单高度上限（分享菜单至多五项，有 Web Share 才加「分享」）：只用于向上定位
  *  与下沿夹取，略大无害。 */
