@@ -1,6 +1,6 @@
 /** 会话域：会话行、命令返显、计划、改动汇总、文件选择器与旁路会话。 */
 
-import type { ModelAliasTarget, RewindPickerOption, RewindPickerView } from '@weavecode/harness';
+import type { ModelAliasTarget, RewindPickerOption, RewindPickerView, RewindPoint } from '@weavecode/harness';
 import type { Harness } from '@weavecode/core/harness';
 import { apiFetch } from './client';
 import type { SessionTerminal } from './projects';
@@ -474,6 +474,17 @@ export const sessionApi = {
   /** 关掉宿主里的回退面板（Esc）。 */
   rewindCancel: (sessionId: string): Promise<{ ok: boolean }> =>
     apiFetch(`/sessions/${encodeURIComponent(sessionId)}/rewind/cancel`, { method: 'POST' }),
+  /** 回退点清单：当前分支上的用户 prompt（转录驱动；无面板 harness 的列表源）。 */
+  rewindPoints: (
+    sessionId: string,
+  ): Promise<{ supported: boolean; points: RewindPoint[] | null }> =>
+    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/rewind/points`),
+  /** 直接回退（无面板通道）：执行键原样送回 harness 的 revert 面。 */
+  rewindRevert: (sessionId: string, turnId: string): Promise<{ ok: boolean }> =>
+    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/rewind/revert`, {
+      method: 'POST',
+      body: JSON.stringify({ turnId }),
+    }),
   /** 旁路会话（claude = /btw）：问句经层② 终端打进会话 pane，服务端落一条历史行。 */
   askSideQuestion: (
     sessionId: string,

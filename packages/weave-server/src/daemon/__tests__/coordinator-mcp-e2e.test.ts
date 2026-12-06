@@ -21,6 +21,7 @@ import { readPromptbox } from '../../hooks/promptbox.js';
 import { createWeaveServer } from '../../daemon/server.js';
 import { setDaemonSettingsDb, writeDaemonSettings } from '../../daemon/settings.js';
 import { RpgRoleRepository, RpgGrowthRepository } from '../../rpg/roles.js';
+import { COORDINATOR_DIRS } from '../../rpg/provisioning.js';
 import type { ProjectOpener } from '../../daemon/opener.js';
 
 /**
@@ -138,7 +139,7 @@ describe('协调者 MCP 全链（weave-projects → rpg → weave-sessions）', 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; created: string[]; rolesSeeded: number };
     expect(body.ok).toBe(true);
-    expect(body.created).toEqual(['teams', 'roles', 'playbooks', 'state']);
+    expect(body.created).toEqual([...COORDINATOR_DIRS]);
     // 幂等：再敲一次不炸
     const again = await rest('POST', '/rpg/coordinator');
     expect(again.status).toBe(200);

@@ -95,6 +95,7 @@ describe('会话活动路由', () => {
         cronsOf: () => [],
         workflowsOf: () => new Map(),
         messagesOf: () => [],
+        ensureWorkflowAliases: () => {},
       },
     } as unknown as WeaveServerDeps;
   });

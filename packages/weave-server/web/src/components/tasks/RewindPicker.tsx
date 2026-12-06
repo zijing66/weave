@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Loader2, RotateCcw, X } from 'lucide-react';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/Toast';
-import type { RewindPickerOption, RewindPickerView } from '@weavecode/harness';
+import type { RewindPickerOption, RewindPickerView, RewindPoint } from '@weavecode/harness';
 import { api } from '@/lib/api';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
@@ -15,6 +15,8 @@ type Phase =
   | { kind: 'ready'; view: RewindPickerView; preparing: boolean }
   /** 确认屏：选项是宿主自己渲染的那几项，原样摆出来。 */
   | { kind: 'options'; view: RewindPickerView; prompt: string; options: RewindPickerOption[] }
+  /** 无面板通道（codex）：转录驱动的回退点清单，选中直接 revert。 */
+  | { kind: 'direct'; points: RewindPoint[] }
   | { kind: 'error'; message: string };
 
 /**
@@ -52,8 +54,21 @@ export function RewindPicker({
       (view) => {
         if (alive) setPhase({ kind: 'ready', view, preparing: false });
       },
-      (e: unknown) => {
-        if (alive) setPhase({ kind: 'error', message: errorText(e) });
+      async (e: unknown) => {
+        // 面板开不了（无面板 harness：codex 走 app-server RPC，无 TUI 面板）
+        // → 回落转录驱动的回退点清单，选中直接 revert。
+        const msg = errorText(e);
+        try {
+          const r = await api.rewindPoints(sessionId);
+          if (!alive) return;
+          if (r.supported && r.points && r.points.length > 0) {
+            setPhase({ kind: 'direct', points: r.points });
+            return;
+          }
+        } catch {
+          /* points 也拿不到：报 open 的原始错误 */
+        }
+        if (alive) setPhase({ kind: 'error', message: msg });
       },
     );
     return () => {
@@ -81,7 +96,8 @@ export function RewindPicker({
   const busy =
     phase.kind === 'opening' ||
     (phase.kind === 'ready' && phase.preparing) ||
-    fb.stateOf('rewindCommit') === 'loading';
+    fb.stateOf('rewindCommit') === 'loading' ||
+    fb.stateOf('rewindRevert') === 'loading';
 
   /** 选中一条 → 进确认屏，读回宿主给的选项。 */
   const pick = (index: number): void => {
@@ -109,6 +125,22 @@ export function RewindPicker({
         // 回退那一刻转录零写入，气泡的「已回退」标记要等下一条消息落盘才读得到
         show('info', t('tasks.rewindNotice'));
         onDone(res.prompt, res.cleared);
+      },
+      { fail: (e) => t('tasks.rewindFailed', { error: errorText(e) }) },
+    );
+  };
+
+  /** 直接回退（无面板通道）：执行键原样送回，宿主裁持久对话历史。 */
+  const revert = (point: RewindPoint): void => {
+    if (!point.turnId || busy) return;
+    void fb.run(
+      'rewindRevert',
+      async () => {
+        await api.rewindRevert(sessionId, point.turnId!);
+        settled.current = true;
+        show('success', t('tasks.rewindDone'));
+        show('info', t('tasks.rewindNotice'));
+        onDone(point.text, false);
       },
       { fail: (e) => t('tasks.rewindFailed', { error: errorText(e) }) },
     );
@@ -154,6 +186,42 @@ export function RewindPicker({
           <p className="rounded border border-amber-500/20 bg-amber-950/20 px-2 py-2 text-11 leading-relaxed text-amber-300">
             {phase.message}
           </p>
+        )}
+
+        {phase.kind === 'direct' && (
+          <>
+            <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1">
+              {phase.points.map((p) => (
+                <li key={p.index}>
+                  <button
+                    type="button"
+                    disabled={!p.turnId || busy}
+                    onClick={() => revert(p)}
+                    className={cn(
+                      'flex w-full items-baseline gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors',
+                      'text-neutral-300 hover:bg-edge/[0.06]',
+                      !p.turnId && 'cursor-default text-neutral-600',
+                    )}
+                  >
+                    <span className="shrink-0 text-10 text-neutral-600">{p.index + 1}</span>
+                    <span className="min-w-0 flex-1 truncate">{p.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="pt-2 text-10 leading-relaxed text-neutral-500">
+              {t('tasks.rewindDirectHint')}
+            </p>
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={close}
+                className="rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200"
+              >
+                {t('tasks.convCancel')}
+              </button>
+            </div>
+          </>
         )}
 
         {view && (

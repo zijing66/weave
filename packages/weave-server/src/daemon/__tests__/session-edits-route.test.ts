@@ -125,11 +125,11 @@ describe('会话改动汇总路由', () => {
     expect(hit.body).toMatchObject({ files: null, reason: 'unreadable' });
   });
 
-  it('没有改动提取面的 harness → files:null + unsupported', async () => {
+  it('codex 面读 claude 形转录解不出 FileChange → 空账（面在、账为空，不是 unsupported）', async () => {
     source = 'codex';
     transcript([use('t1', 'Edit', { file_path: join(dir, 'a.ts'), old_string: 'a', new_string: 'b' })]);
     const hit = await call();
-    expect(hit.body).toMatchObject({ files: null, reason: 'unsupported' });
+    expect(hit.body).toMatchObject({ files: [] });
   });
 
   // ---- 按轮取数（?since=&until=，语义 (since, until]）----

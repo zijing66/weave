@@ -87,6 +87,8 @@ describe('TerminalGateway attach 重放', () => {
     });
     const sup = {
       onEvent: (cb: typeof onEvent) => { onEvent = cb; },
+      listInstances: async () => [{ id: 'wvi-test', status: 'running' as const, lastSequence: 0 }],
+      resize: async () => {},
       replayAfter: () => replay,
     } as unknown as RuntimeSupervisor;
     const gateway = new TerminalGateway(sup);
