@@ -3708,6 +3708,26 @@ describe('MessageDeliverer 裁决表', () => {
       });
       expect(sendKeys).not.toHaveBeenCalled();
     });
+
+    it('antigravity 的梯子少一档（面声明 interruptKeys）：Kitty Esc → 裸 ESC，无 Ctrl+B', async () => {
+      db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+      events.insert({ projectId, source: 'antigravity', eventType: 'Stop', sessionId: SESSION_ID, payload: '{}' });
+      const { terminal, sendKeys } = paneFixture([
+        { id: 'pane-1', title: '✻ msg-target', cwd: PROJECT_PATH },
+      ]);
+      const deliverer = new MessageDeliverer(
+        makeDeps({
+          terminal: { ...terminal, getPaneText: vi.fn(async () => '✻ Discombobulating… · esc to interrupt') },
+          interruptVerifyMs: 0,
+        }),
+      );
+
+      await expect(deliverer.interrupt(SESSION_ID)).resolves.toMatchObject({ ok: true, sent: true });
+      expect(sendKeys.mock.calls).toEqual([
+        ['pane-1', '\x1b[27u'],
+        ['pane-1', '\x1b'],
+      ]);
+    });
   });
 
   describe('closeSidePanel（旁路收尾 → 只发一记 Kitty Esc）', () => {

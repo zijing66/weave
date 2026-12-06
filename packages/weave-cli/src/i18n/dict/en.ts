@@ -264,6 +264,7 @@ export const en: Record<keyof typeof zh, string> = {
   'init.install.verifyFailed': '  {harness} still not detected after install — run manually later: {command}',
   'init.install.declined': '  Skipped install. Run manually later: {command}',
   'init.install.npmMissing': '  npm not found — cannot auto-install. Run manually: {command}',
+  'init.install.agyAuthRequired': '  agy is not authenticated — run `agy` and pick a login method (Google OAuth / API key / ADC), or configure a gateway in ~/.gemini/antigravity-cli/settings.json (modelProvider + customModels + env.GEMINI_API_KEY).',
   'init.trust.prewritten': '  Prewrote {harness} folder trust (first open won\'t ask)',
   'init.trust.failed': '  Failed to prewrite {harness} trust state (init continues): {error}',
   // --- init install-shape conflict check (provision slot) ---

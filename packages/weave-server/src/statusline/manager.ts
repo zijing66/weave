@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import type { Harness } from '@weavecode/core';
 import {
   DEFAULT_STATUSLINE_CONFIG,
   LEGACY_IDENTITY_LINE,
@@ -14,8 +15,9 @@ import {
   type SegmentKey,
 } from './config.js';
 import { generateStatuslineScript, statuslineCacheDir } from './generator.js';
-import { statuslineSurfaceFor } from '../surfaces.js';
-import type { StatuslineFacts } from '@weavecode/harness';
+import { statuslineSurfaces, statuslineSurfaceFor } from '../surfaces.js';
+import type { StatuslineFacts, StatuslineSurface } from '@weavecode/harness';
+
 
 /**
  * Statusline manager — persists the config (project-local or global default),
@@ -36,12 +38,23 @@ const WEAVE_DIR = '.weave';
 const STATUSLINE_FILE = 'statusline.json';
 const GLOBAL_STATUSLINE_FILE = 'statusline.json';
 
-/** 脚本落点是 claude 的 statusline 表示法（`scriptRelPath`），不在此自拼。 */
-const STATUSLINE_SURFACE = statuslineSurfaceFor('claude');
+/**
+ * 项目生效的 statusline 面：有声明该槽的 harness 就用它的（多 harness 项目按
+ * 传入序首个有面的）；一个都没有回落注册序首个有面的（现网行为 = claude）。
+ */
+function surfaceFor(harnesses: readonly Harness[] = []): StatuslineSurface {
+  for (const h of harnesses) {
+    const s = statuslineSurfaceFor(h);
+    if (s) return s;
+  }
+  const first = statuslineSurfaces()[0];
+  if (!first) throw new Error('no statusline surface registered');
+  return first.surface;
+}
 
 /** 生成脚本的项目根相对落点（posix）——init 文件漂移检测的比对面。 */
-export function statuslineScriptRelPath(): string {
-  return STATUSLINE_SURFACE!.scriptRelPath;
+export function statuslineScriptRelPath(harnesses: readonly Harness[] = []): string {
+  return surfaceFor(harnesses).scriptRelPath;
 }
 
 /** Directory for the global template; overridable for tests (defaults to ~/.weave). */
@@ -126,17 +139,24 @@ export async function writeStatuslineConfig(
 }
 
 /** Write the generated statusline script, creating the helpers dir if needed. */
-export async function writeStatuslineScript(projectPath: string, script: string): Promise<string> {
-  const file = path.join(projectPath, STATUSLINE_SURFACE!.scriptRelPath);
+export async function writeStatuslineScript(
+  projectPath: string,
+  script: string,
+  harnesses: readonly Harness[] = [],
+): Promise<string> {
+  const file = path.join(projectPath, surfaceFor(harnesses).scriptRelPath);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, script, 'utf-8');
   return file;
 }
 
 /** Read the generated statusline script (empty string if absent). */
-export async function readStatuslineScript(projectPath: string): Promise<string> {
+export async function readStatuslineScript(
+  projectPath: string,
+  harnesses: readonly Harness[] = [],
+): Promise<string> {
   try {
-    return await readFile(path.join(projectPath, STATUSLINE_SURFACE!.scriptRelPath), 'utf-8');
+    return await readFile(path.join(projectPath, surfaceFor(harnesses).scriptRelPath), 'utf-8');
   } catch {
     return '';
   }
@@ -145,18 +165,24 @@ export async function readStatuslineScript(projectPath: string): Promise<string>
 /**
  * 渲染脚本算好留在缓存里的块事实（今天 = git 三块），供对话页底条摆同款块。
  * 缓存文件名/键形归 harness（surface.facts），这里只递缓存目录与目录路径。
+ * 面没声明 facts（agy）= null——底条该 harness 的 git 块不摆，不摆空壳。
  */
-export function readStatuslineFacts(projectPath: string): StatuslineFacts | null {
-  return STATUSLINE_SURFACE!.facts?.(statuslineCacheDir(), projectPath) ?? null;
+export function readStatuslineFacts(
+  projectPath: string,
+  harnesses: readonly Harness[] = [],
+): StatuslineFacts | null {
+  return surfaceFor(harnesses).facts?.(statuslineCacheDir(), projectPath) ?? null;
 }
 
-/** settings.json 的 statusLine 键形归 claude（surface.wire），此处只转发。 */
+/** settings.json 的 statusLine 键形归各 harness（surface.wire），此处只转发。 */
 export async function ensureSettingsStatusLine(
   projectPath: string,
   refreshInterval = 30,
+  harnesses: readonly Harness[] = [],
 ): Promise<void> {
-  await STATUSLINE_SURFACE!.wire(projectPath, {
-    scriptPath: path.join(projectPath, STATUSLINE_SURFACE!.scriptRelPath),
+  const surface = surfaceFor(harnesses);
+  await surface.wire(projectPath, {
+    scriptPath: path.join(projectPath, surface.scriptRelPath),
     refreshInterval,
   });
 }
@@ -164,11 +190,13 @@ export async function ensureSettingsStatusLine(
 /**
  * Apply a statusline config to a project: persist it, regenerate the script
  * (from the project's effective config), and keep `settings.json` pointed at
- * the script. The watch service picks up the writes.
+ * the script. The watch service picks up the writes. `harnesses` = 项目的已接入
+ * harness（决定脚本落点与 settings 键形）；缺省 = 注册序首个有面的。
  */
 export async function applyStatuslineConfig(
   projectPath: string,
   config: StatuslineConfig,
+  harnesses: readonly Harness[] = [],
 ): Promise<void> {
   await writeStatuslineConfig(projectPath, config);
   const effective =
@@ -176,8 +204,8 @@ export async function applyStatuslineConfig(
       ? await readGlobalStatuslineConfig()
       : mergeDefaults(config as Partial<StatuslineConfig>);
   const script = generateStatuslineScript(effective);
-  await writeStatuslineScript(projectPath, script);
-  await ensureSettingsStatusLine(projectPath, effective.refreshInterval);
+  await writeStatuslineScript(projectPath, script, harnesses);
+  await ensureSettingsStatusLine(projectPath, effective.refreshInterval, harnesses);
 }
 
 /**

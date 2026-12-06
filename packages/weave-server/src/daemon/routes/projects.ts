@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -595,14 +596,19 @@ export async function handleProjectRoutes(
 
   // GET /harness-install-status — 机器级 harness 安装态（首启引导卡展示
   // 「这台机器装没装 claude/codex」）。与项目行内的 600s 版本 promise 缓存
-  // 分开：这里短 TTL（装完 init 后回卡上能很快看到已装）。
+  // 分开：这里短 TTL（装完 init 后回卡上能很快看到已装）。authProbe 槽缺席
+  // 的 harness auth 恒 null（该 harness 无认证闸，引导卡不显示认证行）。
   if (pathname === '/harness-install-status' && req.method === 'GET') {
     if (!installStatusCache || Date.now() - installStatusCache.at >= INSTALL_STATUS_TTL_MS) {
       const value = Promise.all(
         HARNESS_KEYS.map(async (h) => {
           const bin = HARNESS_DRIVERS[h].resume?.bin;
           const version = bin ? await probeBinVersion(bin) : null;
-          return { harness: h, installed: version !== null, version };
+          const probe = HARNESS_DRIVERS[h].authProbe;
+          const auth = probe
+            ? await probe.probe({ homedir: os.homedir() }).catch(() => ({ state: 'unknown' as const }))
+            : null;
+          return { harness: h, installed: version !== null, version, auth };
         }),
       );
       installStatusCache = { at: Date.now(), value };

@@ -533,7 +533,10 @@ export function CategoryDetail({
       )}
 
       {/* 无 statusline 面的页签（codex / 全部 / 未来 harness）显示「无对等个性化」占位。 */}
-      {category === 'personalization' && runtimeTab !== 'claude' && (
+      {category === 'personalization' &&
+        !installCaps?.statusline.some(
+          (s) => s.harness === runtimeTab && s.tui === 'injectable',
+        ) && (
         <RuntimePlaceholder
           harness={runtimeTab === 'all' ? 'codex' : runtimeTab}
           text={

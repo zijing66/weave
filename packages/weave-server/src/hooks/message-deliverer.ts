@@ -392,9 +392,10 @@ const DONE_SCREEN = /· done/;
 /** 证据只认屏**尾部**这几行：`get-text` 会把回滚一起带出来，历史轮次的
  *  `Interrupted` 挂在上面——整屏匹配会让梯子第一记就被旧文案骗停。 */
 const SCREEN_TAIL_LINES = 12;
-/** 中断键梯子（按序试，每记之后读屏）：Kitty 协议的 Esc（真实按键形态）→ 裸
- *  ESC（没开该协议的宿主）→ Ctrl+B（工具执行窗口里也能直接落 Interrupted，
- *  纯控制字节、任何协议下无歧义）。详见 `interrupt` 的注释。 */
+/** 中断键梯子缺省档（claude 口径，`interruptKeys` 未声明的 harness 用它）：
+ *  Kitty 协议的 Esc（真实按键形态）→ 裸 ESC（没开该协议的宿主）→ Ctrl+B
+ *  （工具执行窗口里也能直接落 Interrupted，纯控制字节、任何协议下无歧义）。
+ *  详见 `interrupt` 的注释；声明了 `interruptKeys` 的 harness 以面为准。 */
 const INTERRUPT_KEYS: readonly string[] = [ESC_KITTY, ESC, CTRL_B];
 /** 兜底那几记的读屏等待（首记用 `interruptVerifyMs`）：它们只是补刀，快一点试。 */
 const INTERRUPT_FALLBACK_VERIFY_MS = 600;
@@ -1608,6 +1609,28 @@ export class MessageDeliverer {
   }
 
   /**
+   * 直接回退（无面板通道）：回退点的执行键原样送回 harness 的 `revert` 面。
+   * 服务端不重验键与转录的对应（rollout 是唯一真源）；键形归 harness，这里
+   * 只做归属解析与透传。缺该面 = 409（claude 走面板驱动，不认这个键）。
+   */
+  async rewindRevert(sessionId: string, turnId: string): Promise<AnswerResult> {
+    const surface = this.rewindSurfaceOf(sessionId);
+    if (!surface?.revert) {
+      return { ok: false, status: 409, error: '这个 harness 的回退没有直接执行通道，请在终端里操作' };
+    }
+    try {
+      await surface.revert({ sessionId, point: { index: 0, text: '', at: '', turnId } });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 409,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
    * 远程作答（阻塞式交互）：向目标会话所在 pane 发裸键序——模态框只吃键盘，
    * inbox/中继投递答不了。键序经白名单（`ANSWER_KEYS`）；pane 匹配复用层② 的
    * 标题 + cwd 判定（歧义/找不到 pane = 409，不去别的终端乱打）。成功由调用
@@ -1637,8 +1660,9 @@ export class MessageDeliverer {
   }
 
   /**
-   * 中断目标会话正在跑的回合（dashboard 停止按钮）：按 `INTERRUPT_KEYS` 的梯子
-   * 逐记试，每记之后读屏，看到「已停」就收手。
+   * 中断目标会话正在跑的回合（dashboard 停止按钮）：按该 harness 的键梯子
+   * （`MessagingSurface.interruptKeys`，缺省 claude 口径三档）逐记试，每记之后
+   * 读屏，看到「已停」就收手。
    *
    * **为什么梯子第一记是 Kitty 编码的 Esc**（2026-10-30 活体实测定案）：claude 的
    * TUI 开着 Kitty 键盘协议，手按 Esc 送出的其实是 `ESC[27u`，而裸 `0x1b` 会被
@@ -1646,10 +1670,10 @@ export class MessageDeliverer {
    * 真因。同一个正在跑的工具上逐键单测：裸 ESC 观察 8 秒无效、裸 Ctrl+C 观察
    * 12 秒无效，`ESC[27u` 与 `ESC[99;5u` 各自 1 秒内落 `Interrupted`。
    *
-   * 后续两记是兜底：裸 ESC（没开该协议的宿主）、Ctrl+B（实测在工具执行窗口里
-   * 也能直接落 `Interrupted`，纯控制字节，任何协议下都无歧义）。不再发第二记
-   * 裸 ESC——claude 里两记 Esc 是历史回退菜单。读屏拿不到（无读屏能力的后端）
-   * 就不往下打，不凭猜继续注入。键序固定死在服务端，不当参数收。
+   * 后续各记是兜底：裸 ESC（没开该协议的宿主）、Ctrl+B（实测在工具执行窗口里
+   * 也能直接落 `Interrupted`，纯控制字节，任何协议下都无歧义）。键序归 harness
+   * 能力面（agy 的 Ctrl+B 是后台化不是中断，梯子少一档），调用方不自拼。读屏
+   * 拿不到（无读屏能力的后端）就不往下打，不凭猜继续注入。键序不当参数收。
    *
    * 结果**只认正面证据**：屏上写着 `Interrupted` 或状态行落到 `· done` 才算停；
    * 否则 `confirmed:false`，UI 把「没停」如实说出来。「没挂 esc to interrupt」
@@ -1663,6 +1687,7 @@ export class MessageDeliverer {
   > {
     const target = await this.sessionKeysTarget(sessionId, '击键');
     if (!target.ok) return target;
+    const keys = this.interruptKeysOf(sessionId);
     const readScreen = async (): Promise<string | null> => {
       try {
         return (await target.terminal.getPaneText?.(target.paneId)) ?? null;
@@ -1676,7 +1701,7 @@ export class MessageDeliverer {
     };
     const verifyMs = this.deps.interruptVerifyMs ?? INTERRUPT_VERIFY_MS;
     let confirmed = false;
-    for (const [i, key] of INTERRUPT_KEYS.entries()) {
+    for (const [i, key] of keys.entries()) {
       try {
         await target.terminal.sendKeys(target.paneId, key);
       } catch (err) {
@@ -2352,6 +2377,14 @@ export class MessageDeliverer {
     const src = latest[latest.length - 1]?.source;
     if (!isHarness(src)) return null;
     return this.deps.surfaceFor?.(src) ?? messagingSurfaceFor(src);
+  }
+
+  /** 该会话 harness 的中断键梯子（面声明了就用它的；判不出 harness = 缺省档）。 */
+  private interruptKeysOf(sessionId: string): readonly string[] {
+    const latest = this.deps.hookEvents.listBySession(sessionId, 1);
+    const src = latest[latest.length - 1]?.source;
+    if (!isHarness(src)) return INTERRUPT_KEYS;
+    return this.deps.surfaceFor?.(src)?.interruptKeys ?? messagingSurfaceFor(src)?.interruptKeys ?? INTERRUPT_KEYS;
   }
 
   /** 该会话的回退面（与 surfaceOfSession 同一条 harness 归属解析）。 */

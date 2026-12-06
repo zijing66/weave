@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import {
   HARNESS_DRIVERS,
   HARNESS_INSTALL,
+  agyAuthStateOf,
   ensureClaudeTrustAccepted,
   ensureCodexTrustAccepted,
 } from '@weavecode/harness';
@@ -63,6 +64,7 @@ export async function ensureHarnessInstalled(
         logger.dim(t('init.install.installed', { harness: h, version }));
       }
       await warnProvisionConflicts(h, spec.bin);
+      await warnAgyAuth(h);
       continue;
     }
     logger.info(t('init.install.notFound', { harness: h }));
@@ -70,7 +72,7 @@ export async function ensureHarnessInstalled(
       logger.warn(t('init.install.declined', { command }));
       continue;
     }
-    const npm = await io.versionOf('npm');
+    const npm = HARNESS_INSTALL[h].shell ? await io.versionOf('npm') : 'ok';
     if (npm === null) {
       logger.warn(t('init.install.npmMissing', { command }));
       continue;
@@ -89,6 +91,21 @@ export async function ensureHarnessInstalled(
     const after = await io.versionOf(spec.bin);
     if (after !== null) logger.success(t('init.install.done', { harness: h, version: after }));
     else logger.warn(t('init.install.verifyFailed', { harness: h, command }));
+  }
+}
+
+/**
+ * agy 专属：装好后提示认证（认证是 session/new 硬前置，weave 起的会话首轮就会
+ * 撞 `-32000 Authentication required`）。三层轻判据探（网关配置 / env key /
+ * 凭据管理器），未认证才提示、探不到不提示——init 不因认证探测变慢或报错。
+ */
+async function warnAgyAuth(h: Harness): Promise<void> {
+  if (h !== 'antigravity') return;
+  try {
+    const state = await agyAuthStateOf();
+    if (state === 'none') logger.warn(t('init.install.agyAuthRequired'));
+  } catch {
+    // 探测失败不提示（init 不因认证探测报错）
   }
 }
 
