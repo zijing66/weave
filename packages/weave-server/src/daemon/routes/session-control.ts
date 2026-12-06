@@ -16,6 +16,9 @@ const RewindPrepareBody = z.object({ index: z.number().int().min(0).max(10_000) 
 /** 回退提交：确认屏上原样的选项文案（档位由宿主决定，weave 不自己编）。 */
 const RewindCommitBody = z.object({ option: z.string().min(1).max(120) });
 
+/** 直接回退（无面板通道）：回退点执行键（harness 的不透明字符串，原文送回）。 */
+const RewindRevertBody = z.object({ turnId: z.string().min(1).max(128) });
+
 /** 阻塞问答作答：整 call 一次提交（含收尾屏的 Submit/Cancel 选项）——每问送选项
  *  下标（多选 = 勾选集，空 = 未作答）、输入行另带文本；键序由 harness 规格拼装，
  *  服务端白名单逐个原子校验后经终端通道打进 pane。 */
@@ -192,7 +195,7 @@ export async function handleSessionControlRoutes(
   }
 
   // ---- 对话回退（/rewind 面板）：开面板 → 选条目 → 读回宿主选项 → 按选项提交 ----
-  const rewindMatch = pathname.match(/^\/sessions\/([^/]+)\/rewind\/(open|prepare|commit|cancel)$/);
+  const rewindMatch = pathname.match(/^\/sessions\/([^/]+)\/rewind\/(open|prepare|commit|cancel|revert)$/);
   if (rewindMatch && req.method === 'POST') {
     if (!deps.messageDeliverer) {
       sendJson(res, 503, { error: 'Messaging subsystem unavailable' });
@@ -212,6 +215,20 @@ export async function handleSessionControlRoutes(
     if (step === 'cancel') {
       const result = await deps.messageDeliverer.rewindCancel(sessionId);
       sendJson(res, result.ok ? 200 : result.status, result.ok ? { ok: true } : { error: result.error });
+      return true;
+    }
+    if (step === 'revert') {
+      const body = RewindRevertBody.safeParse(await readJson(req));
+      if (!body.success) {
+        sendJson(res, 400, { error: 'Invalid rewind request' });
+        return true;
+      }
+      const result = await deps.messageDeliverer.rewindRevert(sessionId, body.data.turnId);
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      sendJson(res, 200, { ok: true });
       return true;
     }
     if (step === 'prepare') {

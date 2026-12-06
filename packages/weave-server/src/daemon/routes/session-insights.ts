@@ -673,6 +673,25 @@ export async function handleSessionInsightRoutes(
     return true;
   }
 
+  // ---- 回退点清单：当前分支上的用户 prompt（转录驱动，revert 直退通道的列表源）----
+  const rewindPointsMatch = pathname.match(/^\/sessions\/([^/]+)\/rewind\/points$/);
+  if (rewindPointsMatch && req.method === 'GET') {
+    const sessionId = decodeURIComponent(rewindPointsMatch[1]!);
+    if (!projectOfSession(res, deps, sessionId)) return true;
+    const src = latestHarnessOf(deps, sessionId);
+    const surface = src ? rewindSurfaceFor(src) : null;
+    if (!surface?.sessionRewindPoints) {
+      sendJson(res, 200, { supported: false, points: null });
+      return true;
+    }
+    const points = await surface.sessionRewindPoints({
+      sessionId,
+      transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
+    });
+    sendJson(res, 200, { supported: points !== null, points });
+    return true;
+  }
+
   // ---- 会话用量：各轮 token 计量（只活在转录/rollout，读取恒被动、不落库）----
   const usageMatch = pathname.match(/^\/sessions\/([^/]+)\/usage$/);
   if (usageMatch && req.method === 'GET') {

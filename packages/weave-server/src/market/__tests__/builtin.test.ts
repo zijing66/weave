@@ -53,16 +53,25 @@ describe('内置仓落地（market/builtin）', () => {
     expect(await readdir(builtinRulesDir(dataDir))).toHaveLength(3);
   });
 
-  it('7 个内置工具包仍从落地仓发现，scope 不变', async () => {
+  it('内置工具包仍从落地仓发现，scope 不变', async () => {
     await ensureBuiltinMarket({ libraries });
     const packs = await discoverToolkitPacks({
       root: builtinPacksDir(dataDir),
       provenance: 'builtin',
     });
     expect(packs.map((p) => p.id).sort()).toEqual([
+      'diagnose-before-fix',
+      'done-means-verified',
+      'escalate-on-ambiguity',
+      'extract-commonality',
       'file-guard',
+      'horizon-bridge',
       'md-lint',
       'mission-control',
+      'plan-then-execute',
+      'residue-sweep',
+      'scope-discipline',
+      'state-accuracy',
       'weave-orchestration',
       'weave-pet-hatcher',
       'weave-plugin-creator',
