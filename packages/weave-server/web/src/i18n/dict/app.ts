@@ -40,9 +40,11 @@ export const appZh = {
   'app.bootStage.sessions': '正在同步会话',
   'app.bootStage.live': '正在建立实时通道',
 
-  // —— 首启引导卡 ——
+  // —— 首启引导（一行直达版；三步卡退役，初始化收进资源管理页配置视图） ——
   'onboard.title': '开始使用 weave',
   'onboard.subtitle': '三步接入：注册项目 → 初始化 harness → 配置模型网关',
+  'onboard.goSetup': '完成初始化配置：接入项目、安装 harness、配置网关',
+  'onboard.goSetupCta': '去初始化',
   'onboard.dismiss': '关闭引导（之后可在设置里重新打开）',
   'onboard.step1Title': '接入一个项目',
   'onboard.step1Desc': '选择项目目录，weave 会注册它并在 Web 终端里自动开始初始化。',
@@ -320,6 +322,8 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'app.booting': 'Loading workspace',
   'onboard.title': 'Get started with weave',
   'onboard.subtitle': 'Three steps: register a project → init harnesses → configure the model gateway',
+  'onboard.goSetup': 'Finish setup: connect a project, install harnesses, configure the gateway',
+  'onboard.goSetupCta': 'Set up',
   'onboard.dismiss': 'Dismiss onboarding',
   'onboard.step1Title': 'Connect a project',
   'onboard.step1Desc': 'Pick the project directory — weave registers it and starts `weave init` in the web terminal automatically.',

@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
+import { agyHome } from './home.js';
 
 /**
  * agy 网关凭据的 spawn 时注入（进程级 env，等价 cc-switch 的 wrapper 语义，绝不
@@ -92,8 +93,29 @@ export async function agyLaunchEnv(): Promise<Record<string, string>> {
   return out;
 }
 
-/** 网关默认模型名（config.json gateway.defaultModel；供 launchArgs 拼 `--model`）。 */
+/**
+ * 网关默认模型名（供 launchFlags 拼 `--model`）：config.json gateway.defaultModel
+ * → settings.json customModels 首键兜底。兜底必要：cc-switch apply 会整档重写
+ * config.json、抹掉非它管的键（2026-12-07 实测 14:43 抹掉 defaultModel），而
+ * settings 的 customModels 不被它动——用户配的模型清单就是「网关里有的模型」。
+ * agy 内置默认 gemini-3.1-pro-preview 多数网关不认（400），宁传错用户模型也
+ * 不传必错的内置默认。
+ */
 export async function agyGatewayModelOf(): Promise<string | null> {
   const gw = await readGatewayFromSharedConfig();
-  return gw?.enabled && gw.defaultModel ? gw.defaultModel : null;
+  if (gw?.enabled && gw.defaultModel) return gw.defaultModel;
+  try {
+    const raw = JSON.parse(await readFile(path.join(agyHome(), 'settings.json'), 'utf-8')) as Record<
+      string,
+      unknown
+    >;
+    const custom = raw['customModels'];
+    if (raw['modelProvider'] === 'gemini' && custom && typeof custom === 'object' && !Array.isArray(custom)) {
+      const first = Object.keys(custom)[0];
+      if (first) return first;
+    }
+  } catch {
+    // settings 读不到就到这为止
+  }
+  return null;
 }

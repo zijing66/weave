@@ -201,6 +201,9 @@ export type {
   ConfigModelsResponse,
   ConfigPreviewResponse,
   ConfigCompareResponse,
+  SetupStep,
+  SetupStepsResponse,
+  GatewayApplyResponse,
 } from './config';
 export type {
   ProjectConfig,

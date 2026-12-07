@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, HARNESS_KEYS, type Harness } from '@weavecode/core';
 import { HARNESS_DRIVERS } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
-import { messagingSurfaceFor } from '../../surfaces.js';
+import { configSurfaceFor, messagingSurfaceFor } from '../../surfaces.js';
 import { readBody, sendJson } from '../http.js';
 import { generateToken } from '../auth.js';
 import { handleProjectInit } from './project-init.js';
@@ -623,6 +623,68 @@ export async function handleProjectRoutes(
       installStatusCache = { at: Date.now(), value };
     }
     sendJson(res, 200, { status: await installStatusCache.value });
+    return true;
+  }
+
+  // GET /harness-setup-steps — 配置页初始化进度条（安装→认证→网关→模型连通）。
+  // 步骤清单与状态全按能力面派生（authProbe/config.gateway 缺席的步不出），
+  // 状态即时探测、不落进度账（重启/换机天然正确）。web 是一份通用步骤条，
+  // 不写 harness 名。
+  if (pathname === '/harness-setup-steps' && req.method === 'GET') {
+    const url = new URL(req.url ?? '', 'http://x');
+    const harness = url.searchParams.get('harness');
+    if (!isHarness(harness)) {
+      sendJson(res, 400, { error: 'Unknown harness' });
+      return true;
+    }
+    const spec = HARNESS_DRIVERS[harness].resume;
+    const bin = (spec?.resolveBin?.() ?? spec?.bin) || null;
+    const version = bin ? await probeBinVersion(bin) : null;
+    const installed = version !== null;
+    const steps: Array<Record<string, unknown>> = [];
+    steps.push({
+      id: 'install',
+      state: installed ? 'ok' : 'pending',
+      version,
+    });
+    const probe = HARNESS_DRIVERS[harness].authProbe;
+    if (probe) {
+      const auth = await probe
+        .probe({ homedir: os.homedir() })
+        .catch(() => ({ state: 'unknown' as const, detail: undefined, reason: undefined }));
+      steps.push({
+        id: 'auth',
+        state: auth.state === 'ok' ? 'ok' : 'pending',
+        detail: auth.detail ?? null,
+        reason: auth.reason ?? null,
+      });
+    }
+    const surface = configSurfaceFor(harness);
+    if (surface?.gateway) {
+      const gwFile = surface.gateway.file;
+      let gwState: 'ok' | 'pending' = 'pending';
+      let gwDetail: string | null = null;
+      try {
+        const values = await surface.read(gwFile, { projectPath: null, homedir: os.homedir() });
+        const judged = surface.gateway.configured(values);
+        gwState = judged.state;
+        gwDetail = judged.detail ?? null;
+      } catch {
+        gwState = 'pending';
+      }
+      steps.push({
+        id: 'gateway',
+        state: gwState,
+        detail: gwDetail,
+        file: gwFile,
+        wireFormats: surface.gateway.wireFormats,
+        defaultWireFormat: surface.gateway.defaultWireFormat,
+      });
+    }
+    if (surface) {
+      steps.push({ id: 'models', state: 'pending', detail: null });
+    }
+    sendJson(res, 200, { harness, steps });
     return true;
   }
 

@@ -213,6 +213,7 @@ env（进程环境变量，2026-12-05 持久化定案）:
 - **init 认证引导**：provision 已装分支挂专属 warn（判 none 才提示四选一），探测失败静默。
 - **bin 探测必须走 resolveBin 面**（2026-12-07 定案）：`/harness-install-status` 等一切「装没装」探测取 bin 一律 `spec.resolveBin?.() ?? spec.bin`，与起会话同一闸——daemon 冻结 PATH，后装宿主裸名 spawn 探不到会误判「还未安装」（agy 实测踩中）。别散写第二份路径解析。
 - **「测一下」文案不谎报连通**：宿主无可匿名调的模型 HTTP 接口时（agy = 网关私有），config 面的 models 是读本地键存在性（设计如此），但 UI 文案按 `credential` 区分——none 时说「按本地配置列出 N 个模型（未测连通）」，绝不写「连接成功/连通」（用户没配 key 也显示连通是假测）。文案只说功能不说原理（2026-12-01 裁决）。
+- **首装引导 = 进度条 + 抽屉，全走抽象面**（2026-12-07 用户裁决）：配置页顶部由 server 按能力面派生 setup 步骤条（安装→认证→网关→模型连通，即时探测不落进度账，每步可手动重检测/重放配置）；「查看配置与编辑」（配置树 + raw）单独迁入右锚定抽屉，**档位切换/快照备份/模型卡/搜索过滤/漂移提示留主页面**；抽屉有未保存草稿时关闭须二次确认（应用内 ConfirmDialog）。各 harness 的步骤有无与顺序由 capabilities 推导——新 harness 只实现面（authProbe / config.gateway / config.models），页面零改动（slots.md 横切规则 8/9）。网关键形（含 agy 双文件编排、codex provider、claude env 三键）全部归各 harness 的 `ConfigSurface.gateway` 子面，web 的 `gateway-config.ts` 退役。
 
 ## 5. 验证纪律（案例专用）
 

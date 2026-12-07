@@ -115,6 +115,48 @@ describe('CODEX_CONFIG managedKeys', () => {
   });
 });
 
+describe('CODEX_CONFIG gateway（网关子面）', () => {
+  it('apply：model_providers[weave-gateway] 条目 + model_provider 指针 + model', () => {
+    const gw = CODEX_CONFIG.gateway!;
+    expect(gw.file).toBe('user');
+    expect(gw.wireFormats.map((w) => w.id)).toEqual(['responses', 'chat']);
+    const out = gw.apply({
+      view: { model_provider: 'openai', model_providers: { openai: { name: 'o' } } },
+      baseUrl: 'https://gw',
+      authToken: 'tok',
+      model: 'gpt-5.5',
+      wireFormat: 'responses',
+    });
+    expect(out.values.model_providers['weave-gateway']).toEqual({
+      name: 'weave gateway',
+      base_url: 'https://gw',
+      wire_api: 'responses',
+      requires_openai_auth: false,
+      experimental_bearer_token: 'tok',
+    });
+    expect(out.values.model_provider).toBe('weave-gateway');
+    expect(out.values.model).toBe('gpt-5.5');
+    expect(out.values.model_providers.openai).toEqual({ name: 'o' });
+  });
+
+  it('configured：条目 + 指针齐给 ok；缺指针 pending', () => {
+    const gw = CODEX_CONFIG.gateway!;
+    expect(
+      gw.configured({ model_provider: 'weave-gateway', model_providers: { 'weave-gateway': { base_url: 'u' } } }).state,
+    ).toBe('ok');
+    const partial = gw.configured({ model_providers: { 'weave-gateway': { base_url: 'u' } } });
+    expect(partial.state).toBe('pending');
+  });
+
+  it('wireFormat 表外值回落 responses；缺 baseUrl 原样返回', () => {
+    const gw = CODEX_CONFIG.gateway!;
+    const out = gw.apply({ view: {}, baseUrl: 'u', authToken: '', wireFormat: 'bogus' });
+    expect(out.values.model_providers['weave-gateway'].wire_api).toBe('responses');
+    const unchanged = gw.apply({ view: { keep: 1 }, baseUrl: '', authToken: 'k', wireFormat: 'responses' });
+    expect(unchanged.values).toEqual({ keep: 1 });
+  });
+});
+
 describe('CODEX_CONFIG models', () => {
   it('没配 model_catalog_json → 诚实回空', async () => {
     const r = await CODEX_CONFIG.models({ values: {} });

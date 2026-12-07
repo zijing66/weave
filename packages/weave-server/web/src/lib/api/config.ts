@@ -104,6 +104,31 @@ export interface ConfigModelsResponse {
   credential: string;
 }
 
+/** 初始化进度条的一步（server 按能力面派生；缺席的步不下发）。 */
+export interface SetupStep {
+  id: 'install' | 'auth' | 'gateway' | 'models';
+  state: 'ok' | 'pending' | 'fail' | 'unsupported';
+  version?: string | null;
+  detail?: string | null;
+  reason?: string | null;
+  /** 网关步：落档与线格式词表（表单数据随行下发，web 不猜）。 */
+  file?: ConfigFileId;
+  wireFormats?: { id: string; label: string }[];
+  defaultWireFormat?: string;
+}
+
+export interface SetupStepsResponse {
+  harness: Harness;
+  steps: SetupStep[];
+}
+
+export interface GatewayApplyResponse {
+  ok: true;
+  file: ConfigFileId;
+  values: Record<string, unknown>;
+  configured: { state: 'ok' | 'pending'; detail?: string };
+}
+
 /** 待保存预览：updates 应用在活配置上的前后两份原文（格式归 harness，web 只摆）。 */
 export interface ConfigPreviewResponse {
   before: string;
@@ -162,6 +187,21 @@ export const configApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  /** 网关配置写盘（读档 → gateway 子面 apply → 主档+sideEffects 落盘，走备份链）。 */
+  postConfigGateway: (body: {
+    harness: Harness;
+    baseUrl: string;
+    authToken: string;
+    model?: string;
+    wireFormat: string;
+  }): Promise<GatewayApplyResponse> =>
+    apiFetch<GatewayApplyResponse>('/harness-config/gateway', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** 初始化进度条步骤（server 按能力面派生；状态即时探测）。 */
+  getSetupSteps: (harness: Harness): Promise<SetupStepsResponse> =>
+    apiFetch<SetupStepsResponse>(`/harness-setup-steps?harness=${harness}`),
   /** 对比页取目标原文：target = live（磁盘）/ backup（backupId）/ profile（id）。 */
   postConfigCompare: (body: {
     harness: Harness;

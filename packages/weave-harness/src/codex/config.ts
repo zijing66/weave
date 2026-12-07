@@ -6,6 +6,7 @@ import type {
   ConfigCatalog,
   ConfigFileId,
   ConfigFileSpec,
+  ConfigGatewaySurface,
   ConfigKeySpec,
   ConfigModelOption,
   ConfigSurface,
@@ -45,6 +46,9 @@ function topKeysOf(file: ConfigFileId): Set<string> {
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
+
+/** codex 自定义 provider 的条目 id（与既有 id 冲突时覆盖同条）。 */
+export const CODEX_GATEWAY_PROVIDER_ID = 'weave-gateway';
 
 /**
  * weave 写进 config.toml 的键（按当前值判）。codex 的写入有两扇门——weave 的
@@ -156,6 +160,43 @@ function codexProjectKey(dir: string): string {
   return process.platform === 'win32' ? dir.toLowerCase() : dir;
 }
 
+/** 网关子面：`model_providers['weave-gateway']` 条目 + `model_provider` 指针，
+ * user 档（config.toml）。线格式词表 = codex-rs 的 wire_api 两值。 */
+const GATEWAY: ConfigGatewaySurface = {
+  file: 'user',
+  wireFormats: [
+    { id: 'responses', label: 'Responses API' },
+    { id: 'chat', label: 'Chat Completions' },
+  ],
+  defaultWireFormat: 'responses',
+
+  configured(values) {
+    const providers = isPlainObject(values['model_providers']) ? (values['model_providers'] as Record<string, unknown>) : {};
+    const entry = isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : null;
+    const url = entry && typeof entry['base_url'] === 'string' && entry['base_url'] ? entry['base_url'] : null;
+    if (url && values['model_provider'] === CODEX_GATEWAY_PROVIDER_ID) return { state: 'ok' };
+    return { state: 'pending', detail: url ? 'model_provider not pointed' : undefined };
+  },
+
+  apply({ view, baseUrl, authToken, model, wireFormat }) {
+    if (!baseUrl) return { values: view };
+    const providers = {
+      ...(isPlainObject(view['model_providers']) ? (view['model_providers'] as Record<string, unknown>) : {}),
+    };
+    providers[CODEX_GATEWAY_PROVIDER_ID] = {
+      ...(isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : {}),
+      name: 'weave gateway',
+      base_url: baseUrl,
+      wire_api: wireFormat === 'responses' || wireFormat === 'chat' ? wireFormat : 'responses',
+      requires_openai_auth: false,
+      ...(authToken ? { experimental_bearer_token: authToken } : {}),
+    };
+    const values: Record<string, unknown> = { ...view, model_providers: providers, model_provider: CODEX_GATEWAY_PROVIDER_ID };
+    if (model) values['model'] = model;
+    return { values };
+  },
+};
+
 export const CODEX_CONFIG: ConfigSurface = {
   harness: 'codex',
 
@@ -237,6 +278,8 @@ export const CODEX_CONFIG: ConfigSurface = {
   models: modelsOf,
 
   rawFormat: 'toml',
+
+  gateway: GATEWAY,
 
   parseRaw(text) {
     const parsed = parse(text) as unknown;

@@ -75,6 +75,44 @@ describe('ANTIGRAVITY_CONFIG 两档读写', () => {
   });
 });
 
+describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
+  it('落 global 档；apply 合并 gateway 键 + sideEffects 补 modelProvider', () => {
+    const gw = ANTIGRAVITY_CONFIG.gateway!;
+    expect(gw.file).toBe('global');
+    expect(gw.wireFormats.map((w) => w.id)).toEqual(['genai', 'openai']);
+    const out = gw.apply({
+      view: { gateway: { enabled: false, url: 'old' }, unknownKey: 1 },
+      baseUrl: 'http://gw:80',
+      authToken: 'sk',
+      model: 'm1',
+      wireFormat: 'genai',
+    });
+    expect(out.values.gateway).toEqual({
+      enabled: true,
+      url: 'http://gw:80',
+      apiKey: 'sk',
+      defaultModel: 'm1',
+      wireProtocol: 'genai',
+    });
+    expect(out.values.unknownKey).toBe(1);
+    expect(out.sideEffects).toEqual([{ file: 'user', values: { modelProvider: 'gemini' } }]);
+  });
+
+  it('configured：url+apiKey 齐给 ok，缺一 pending 带 detail', () => {
+    const gw = ANTIGRAVITY_CONFIG.gateway!;
+    expect(gw.configured({ gateway: { url: 'u', apiKey: 'k' } }).state).toBe('ok');
+    const partial = gw.configured({ gateway: { url: 'u' } });
+    expect(partial.state).toBe('pending');
+    expect(partial.detail).toContain('apiKey');
+  });
+
+  it('wireFormat 表外值回落 defaultWireFormat', () => {
+    const gw = ANTIGRAVITY_CONFIG.gateway!;
+    const out = gw.apply({ view: {}, baseUrl: 'u', authToken: 'k', wireFormat: 'bogus' });
+    expect(out.values.gateway.wireProtocol).toBe('genai');
+  });
+});
+
 describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {
   it('缺 baseUrl/key/模型 → 不发起请求，credential 如实', async () => {
     const r = await ANTIGRAVITY_CONFIG.models({ values: {} });

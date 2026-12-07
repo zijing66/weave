@@ -5,6 +5,7 @@ import type {
   ConfigCatalog,
   ConfigFileId,
   ConfigFileSpec,
+  ConfigGatewaySurface,
   ConfigKeySpec,
   ConfigModelOption,
   ConfigSurface,
@@ -214,6 +215,43 @@ async function modelsOf(input: {
   return { models, baseUrl, credential: 'ok' };
 }
 
+/** 网关子面（首装引导/配置页网关步骤）：落 global 档（config.json gateway 键），
+ * settings.json 只补 modelProvider=gemini（spawn 注入硬闸的前提，双文件编排归面）。 */
+const GATEWAY: ConfigGatewaySurface = {
+  file: 'global',
+  wireFormats: [
+    { id: 'genai', label: 'GenAI (generateContent)' },
+    { id: 'openai', label: 'OpenAI (chat/completions)' },
+  ],
+  defaultWireFormat: 'genai',
+
+  configured(values) {
+    const gw = isPlainObject(values['gateway']) ? (values['gateway'] as Record<string, unknown>) : {};
+    const url = typeof gw['url'] === 'string' && gw['url'] ? gw['url'] : null;
+    const key = typeof gw['apiKey'] === 'string' && gw['apiKey'] ? gw['apiKey'] : null;
+    if (url && key) return { state: 'ok' };
+    return { state: 'pending', detail: url ? 'missing apiKey' : key ? 'missing url' : undefined };
+  },
+
+  apply({ view, baseUrl, authToken, model, wireFormat }) {
+    const gw: Record<string, unknown> = {
+      ...(isPlainObject(view['gateway']) ? (view['gateway'] as Record<string, unknown>) : {}),
+    };
+    if (baseUrl) gw['url'] = baseUrl;
+    if (authToken) gw['apiKey'] = authToken;
+    if (model) gw['defaultModel'] = model;
+    gw['enabled'] = true;
+    gw['wireProtocol'] =
+      wireFormat === 'genai' || wireFormat === 'openai' ? wireFormat : this.defaultWireFormat;
+    const values: Record<string, unknown> = { ...view, gateway: gw };
+    const userValues: Record<string, unknown> = { modelProvider: 'gemini' };
+    return {
+      values,
+      sideEffects: [{ file: 'user', values: userValues }],
+    };
+  },
+};
+
 export const ANTIGRAVITY_CONFIG: ConfigSurface = {
   harness: 'antigravity',
 
@@ -265,6 +303,8 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
   models: modelsOf,
 
   rawFormat: 'json',
+
+  gateway: GATEWAY,
 
   parseRaw(text) {
     const parsed: unknown = JSON.parse(text);

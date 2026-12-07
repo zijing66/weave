@@ -73,11 +73,39 @@ describe('agyGatewayModelOf（launchArgs 的 --model 来源）', () => {
     expect(await agyGatewayModelOf()).toBe('gemini-4-carbon');
   });
 
-  it('未配 / enabled=false → null（launchFlags 不加 --model）', async () => {
+  it('未配 gateway 但 settings 有 customModels → 兜底首键（cc-switch 抹 defaultModel 不空转）', async () => {
     await writeConfig({});
-    expect(await agyGatewayModelOf()).toBeNull();
-    await writeConfig({ gateway: { enabled: false, defaultModel: 'm' } });
-    expect(await agyGatewayModelOf()).toBeNull();
+    // settings.json 落 AGY_HOME（测试隔离）：写 customModels + modelProvider
+    const home2 = process.env.AGY_SHARED_HOME!;
+    await mkdir(path.join(home2, '.gemini', 'antigravity-cli'), { recursive: true });
+    await writeFile(
+      path.join(home2, '.gemini', 'antigravity-cli', 'settings.json'),
+      JSON.stringify({ modelProvider: 'gemini', customModels: { 'm-custom': { modelName: 'm-custom' } } }),
+      'utf-8',
+    );
+    // AGY_HOME 未设时 agyHome() 走真家目录——测试进程设 AGY_HOME 同指隔离目录
+    const savedHome = process.env.AGY_HOME;
+    process.env.AGY_HOME = home2;
+    try {
+      expect(await agyGatewayModelOf()).toBe('m-custom');
+    } finally {
+      if (savedHome === undefined) delete process.env.AGY_HOME;
+      else process.env.AGY_HOME = savedHome;
+    }
+  });
+
+  it('全空档 → null（launchFlags 不加 --model）', async () => {
+    const home2 = process.env.AGY_SHARED_HOME!;
+    await mkdir(path.join(home2, '.gemini', 'antigravity-cli'), { recursive: true });
+    await writeFile(path.join(home2, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({}), 'utf-8');
+    const savedHome = process.env.AGY_HOME;
+    process.env.AGY_HOME = home2;
+    try {
+      expect(await agyGatewayModelOf()).toBeNull();
+    } finally {
+      if (savedHome === undefined) delete process.env.AGY_HOME;
+      else process.env.AGY_HOME = savedHome;
+    }
   });
 
   it('写盘后即刻可读（与 config 槽 write 同一文件）', async () => {
