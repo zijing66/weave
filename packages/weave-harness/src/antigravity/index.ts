@@ -24,7 +24,7 @@ export {
   agyBrainDirOf,
   agyTranscriptMtimeOf,
 } from './liveness.js';
-export { ANTIGRAVITY_EVENT_SOURCE, AgyEventSource, stripUserRequest } from './event-source.js';
+export { ANTIGRAVITY_EVENT_SOURCE, AgyEventSource, stripUserRequest, agyEffortOfModelName } from './event-source.js';
 export { ANTIGRAVITY_LOG_SOURCE, AgyLogSource } from './rollout.js';
 export { ANTIGRAVITY_NARRATION, narrationOfLine } from './narration.js';
 export { ANTIGRAVITY_COMMANDS } from './commands.js';

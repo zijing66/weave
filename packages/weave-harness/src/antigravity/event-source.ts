@@ -1,4 +1,4 @@
-import { HARNESS_EVENTS, type Harness } from '@weavecode/core';
+import { HARNESS_EVENTS, HARNESS_SESSION_CONTROL, type Harness } from '@weavecode/core';
 import { statSync as statFileSync, openSync as openFileSync, readSync, closeSync } from 'node:fs';
 import type { EventSource } from '../driver.js';
 import { capFields } from '../shared/json-cap.js';
@@ -114,6 +114,8 @@ function hookInput(report: AgyHookReport, projectId: number): AgyHookEventInput 
   } else if (canonical === 'PreInvocation' || canonical === 'PostInvocation') {
     raw.model = payload.modelName ?? null;
   }
+  const effort = agyEffortOfModelName(raw.model);
+  if (effort) raw.effort = { level: effort };
   const normalized = {
     eventType: canonical,
     toolName: payload.toolCall?.name ?? null,
@@ -148,6 +150,8 @@ function transcriptInput(r: AgyReport, projectId: number): AgyHookEventInput {
   } else if (eventType === 'Stop') {
     raw.last_assistant_message = r.payload?.lastPlannerResponse ?? null;
     raw.model = line.model ?? null;
+    const effort = agyEffortOfModelName(line.model);
+    if (effort) raw.effort = { level: effort };
   } else if (eventType === 'ErrorMessage') {
     raw.error = typeof line.error === 'string' ? line.error : null;
   } else if (eventType === 'SessionStart') {
@@ -178,6 +182,21 @@ export function stripUserRequest(content: unknown): string | null {
   if (typeof content !== 'string' || !content) return null;
   const m = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(content);
   return (m ? m[1] : content).trim() || null;
+}
+
+/**
+ * agy 的档位事实嵌在模型 slug 尾段（`gemini-4-carbon-medium` / `gemini-3.1-pro-low`，
+ * 另见 `-low-thinking` 变体形），不像 claude 那样带独立 `effort.level`——事件与
+ * 转录（PLANNER_RESPONSE 行的 `model` 字段）全靠它照会。归一层析出成 claude
+ * 同形键（`raw.effort.level`），server 管道（noteEffort / dbEffortResolver）零改动
+ * 自然命中。词表从 core 表取不硬编码；slug 无档位后缀或后缀不在词表 = null（不猜）。
+ */
+export function agyEffortOfModelName(model: unknown): string | null {
+  if (typeof model !== 'string' || !model) return null;
+  for (const level of HARNESS_SESSION_CONTROL.antigravity.effortLevels) {
+    if (model.endsWith(`-${level}`) || model.endsWith(`-${level}-thinking`)) return level;
+  }
+  return null;
 }
 
 /**
