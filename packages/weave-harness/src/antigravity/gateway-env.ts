@@ -24,6 +24,16 @@ import { agyHome } from './home.js';
 
 const execFileAsync = promisify(execFile);
 
+/** 旧版网关 env 族（AGY_LLM_GATEWAY_*，要求 https、已被 config.json gateway 取代）。 */
+const LEGACY_GATEWAY_ENV_KEYS = [
+  'AGY_LLM_GATEWAY_URL',
+  'AGY_LLM_GATEWAY_API_KEY',
+  'AGY_LLM_GATEWAY_WIRE_PROTOCOL',
+  'AGY_LLM_GATEWAY_MODELS',
+  'AGY_LLM_GATEWAY_HEADERS',
+  'AGY_LLM_GATEWAY_CA_CERT',
+] as const;
+
 /** 共享配置面（`~/.gemini/config/config.json`，与 hooks/permissions 同目录）。 */
 function sharedConfigFile(homedir?: string): string {
   const base = homedir ?? process.env.AGY_SHARED_HOME ?? os.homedir();
@@ -79,16 +89,26 @@ async function fallbackUserEnv(keys: readonly string[]): Promise<Record<string, 
 export async function agyLaunchEnv(): Promise<Record<string, string>> {
   const gw = await readGatewayFromSharedConfig();
   if (!gw?.enabled || !gw.url) {
-    // 未配网关：只兜 GEMINI_API_KEY 硬闸（modelProvider=gemini 缺它秒退）
-    return fallbackUserEnv(['GEMINI_API_KEY']);
+    // 未配网关：只兜 GEMINI_API_KEY 硬闸（modelProvider=gemini 缺它秒退），
+    // 并显式清掉 AGY_LLM_GATEWAY_* 旧族（daemon 冻结 env 的残留会引 agy 走
+    // 旧路由——cc-switch apply 同款清理）。
+    const clear: Record<string, string> = {};
+    for (const k of LEGACY_GATEWAY_ENV_KEYS) {
+      if (process.env[k] !== undefined) clear[k] = '';
+    }
+    return { ...clear, ...(await fallbackUserEnv(['GEMINI_API_KEY'])) };
   }
   const out: Record<string, string> = {
+    // 旧 env 族显式清零（daemon 冻结 env 的 https 旧值会引 agy 走死路由——
+    // config.json gateway 才是唯一事实源，cc-switch apply 同款清理）
+    ...Object.fromEntries(LEGACY_GATEWAY_ENV_KEYS.filter((k) => process.env[k] !== undefined).map((k) => [k, ''])),
     GOOGLE_GEMINI_BASE_URL: gw.url,
     ...(gw.apiKey ? { GEMINI_API_KEY: gw.apiKey } : {}),
   };
-  // 进程 env 已有的不覆盖（用户显式 export 过的优先）
-  for (const k of Object.keys(out)) {
-    if (process.env[k]) delete out[k];
+  // 值相同的键不重复注入；不同的覆盖——daemon 冻结 env 里的旧值（12-02 的注册表
+  // 快照）不等于用户此刻在 config.json 里配的真值，gateway 键才是唯一事实源。
+  for (const k of ['GOOGLE_GEMINI_BASE_URL', 'GEMINI_API_KEY']) {
+    if (process.env[k] === out[k]) delete out[k];
   }
   return out;
 }

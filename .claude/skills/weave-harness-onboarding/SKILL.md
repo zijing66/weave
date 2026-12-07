@@ -139,12 +139,14 @@ messaging 补全（attach kinds / pathRefs / queuedPrompt 实测）/ forkExtract
     }
   }
 }
-env（进程环境变量，2026-12-05 持久化定案）:
+env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json gateway 键，见下）:
   GEMINI_API_KEY=<key>                // 只认这个名字；不认 GOOGLE_API_KEY、不读 .env
   GOOGLE_GEMINI_BASE_URL=<网关地址>    // 不带 /v1beta，路径客户端自己拼
 ```
 
-**env 持久化三落点实测**（agy 1.5.24）：① settings.json 嵌套 `env` 块 = **不认**（`--settings '{"env":...}'` 报 `unknown setting "env"`，settings 合法键只有 modelProvider/customModels/statusLine 等）；② `~/.gemini/.env` = **不读**（那是 gemini-cli 的落点）；③ **Windows 用户级环境变量（setx）= 唯一持久化路**，新进程（完全新起，不经旧 env 链）实测 `status: SUCCESS`。POSIX 对应 shell profile export。⚠️ 会话内验证持久化必须用注册表值构造干净环境跑，当前 shell 的 env 链不反映 setx 结果。**另一条原生通道（未采用）**：`AGY_LLM_GATEWAY_*` env 族（URL/API_KEY/WIRE_PROTOCOL/MODELS/HEADERS…）= enterprise model gateway，**要求 https://**（远端 http 被 changelog 载明拒绝；本机网关只有 http，故弃）；cc-switch 新版（agy_direct.rs）走的是 `~/.gemini/config/config.json` 顶层 `gateway{enabled,url,apiKey,wireProtocol}` + 私有目录投影——那是它自己的路由契约，headless 实测不直认。
+**env 持久化三落点实测**（agy 1.5.24，2026-12-07 活体推翻重写）：① settings.json 嵌套 `env` 块 = **不认**（`--settings '{"env":...}'` 报 `unknown setting "env"`，settings 合法键只有 modelProvider/customModels/statusLine 等——写入是死数据，结论保留）；② `~/.gemini/.env` = **不读**（那是 gemini-cli 的落点）；③ ~~Windows setx = 唯一持久化路~~（已退役）⇒ **唯一持久化落点 = `~/.gemini/config/config.json` 顶层 `gateway` 键**（cc-switch 同一落点，serde 字段族 enabled/url/apiKey/wireProtocol/customHeaders/models/modelOptions/defaultModel/caCertPath，`wireProtocol ∈ {genai, openai}`）。**认证层 https 闸**：远程 http url 被明拒（日志 `Ignoring admin settings: gateway URL ... uses plain http to a non-loopback host; use https`），例外 = 环回（localhost/127.0.0.0/8/::1 允许 http）——cc-switch 写的 http config.json 实际被 agy 忽略回落官方直连，它只对了一半。**生成路由不受该闸管**：`GOOGLE_GEMINI_BASE_URL` env（spawn 进程级注入，见 gateway-env.ts）指 http 内网网关直接 SUCCESS（终验 7.5s 出活、网关 TCP 10.203.7.21:80 实测）——这是 weave 的选路：零系统 env、零常驻转发器。**`GEMINI_API_KEY` env 硬闸仍在**：modelProvider=gemini 缺它 exit 1 秒退（launchEnv spawn 时从 `HKCU\Environment` 补读）。`AGY_LLM_GATEWAY_*` env 族（enterprise model gateway，要求 https）不采用——旧 env 残留会把 agy 引去 https 死路由，spawn 注入时须显式清零（见 §4.7 spawn env 注入纪律）。
+
+**默认模型无可改键**（2026-12-07 实测）：agy 内置默认 `gemini-3.1-pro-preview`，实测 settings 顶层 `model` / `lastSelectedCascadeModel` / `lastSelectedCascadeModelOrAlias`（alias/model/串三形）/ `gateway.defaultModel` / `AGY_LLM_GATEWAY_TIER_*` env **全不顶**——网关模型必须 `--model` 显式传入。且 cc-switch apply 整档重写 config.json 会抹掉非它管的键（defaultModel 被抹实测 14:43）⇒ 模型来源要兜底 settings customModels 首键。网关认哪些模型名要真发一发才知道（LiteLLM 网关拒 gemini-3.1-pro-preview/gemini-3.1-pro、认 gemini-4-carbon/ftm-flash）。
 
 **hooks（实测定案）**：形状 `{"hooks": {"<Event>": [{"type": "command", "command": "...", "timeout": 15}]}}`——**顶层必须有 `hooks` 键**（claude 式顶层事件名报 `cannot unmarshal array into ... JSONHookSpec`）；落点 `~/.gemini/config/hooks.json`（全局，与 IDE/GUI 三面共享）。**触发集按宿主形态分账**（同一宿主两套账，capture 订阅集取并集、归一层按形态容错）：headless `-p` = SessionStart / PreInvocation / PostInvocation / Stop；**TUI = SessionStart / PreInvocation / Stop——没有 UserPromptSubmit**（2026-12-07 实测：用户输入只在 Stop 载荷的 `lastUserInput` 里），工具事件待测。**TUI 无 UPS 是生命周期级坑**：`HARNESS_LIFECYCLE.open` 各表都是 'UserPromptSubmit'，`listWithCounts` 的 `last_ups` 判据查不到 ⇒ agy 会话恒 promptless、落 1h 快过期档被自动清除（详见 §4.6 生命周期档位）。Stop payload（camelCase）：`conversationId` / `cwd` / `transcriptPath` / `terminationReason` / `fullyIdle` / `lastUserInput` / `modelName` / `artifactDirectoryPath` / `continuationActive` / `error`。
 
@@ -152,7 +154,7 @@ env（进程环境变量，2026-12-05 持久化定案）:
 
 **命令面**：交互 `agy`（Bubble Tea + Kitty 键盘协议）；resume `-r <id>`；headless `-p`（**`-p` 会吞掉紧随其后的参数**——其余 flag 全放它前面、`-p` 带值置尾，空串 `-p=''` = 读 stdin）；`--model --effort --mode`；中断语义 Esc=取消 turn、Ctrl+C=停工具、**Ctrl+B=后台化（不是中断）**。语言服务的 `ListSlashCommands` RPC（`/exa.language_server_pb.LanguageServerService/*`）被 CSRF 闸锁（token 走 stdin 由父进程喂，第三方拿不到）——命令枚举只能静态取证 + 目录扫描。
 
-**判活（最大缺口）**：官方无 pid 注册表。weave spawn 自记 pid（kill 0）+ 查无登记当未知；`HARNESS_SHELL_DISCARD_GRACE_MS.antigravity = null`。
+**判活（最大缺口）**：官方无 pid 注册表。weave spawn 自记 pid（kill 0）+ 查无登记当未知；`HARNESS_SHELL_DISCARD_GRACE_MS.antigravity = null`。**并账教训（2026-12-07）**：liveness 面恒回空图时，server 装配层要并上 headless 实例账（supervisor 的 started/exited 事件 = server 持有的权威存活账，`pidAliveOf ?? 有活 headless 实例`）——否则「关 pane 按钮/终端绿标」永不渲染（pidAlive=null → 前端「有活进程才出现」判据不成立）；占位行另需 liveInstanceIds 判（sessionId=instanceId 查不到 harnessSessionId）。新 harness 无注册表时照此并账，**别只写「恒未知」**。
 
 ### 4.2 落地实现（第 1/2/3 阶段，d0001df0..ceda671c）
 
@@ -215,6 +217,10 @@ env（进程环境变量，2026-12-05 持久化定案）:
 - **「测一下」文案不谎报连通**：宿主无可匿名调的模型 HTTP 接口时（agy = 网关私有），config 面的 models 是读本地键存在性（设计如此），但 UI 文案按 `credential` 区分——none 时说「按本地配置列出 N 个模型（未测连通）」，绝不写「连接成功/连通」（用户没配 key 也显示连通是假测）。文案只说功能不说原理（2026-12-01 裁决）。
 - **首装引导 = 进度条 + 抽屉，全走抽象面**（2026-12-07 用户裁决）：配置页顶部由 server 按能力面派生 setup 步骤条（安装→认证→网关→模型连通，即时探测不落进度账，每步可手动重检测/重放配置）；「查看配置与编辑」（配置树 + raw）单独迁入右锚定抽屉，**档位切换/快照备份/模型卡/搜索过滤/漂移提示留主页面**；抽屉有未保存草稿时关闭须二次确认（应用内 ConfirmDialog）。各 harness 的步骤有无与顺序由 capabilities 推导——新 harness 只实现面（authProbe / config.gateway / config.models），页面零改动（slots.md 横切规则 8/9）。网关键形（含 agy 双文件编排、codex provider、claude env 三键）全部归各 harness 的 `ConfigSurface.gateway` 子面，web 的 `gateway-config.ts` 退役。
 
+### 4.7 spawn env 注入纪律（2026-12-07 通用教训）
+
+daemon 是长驻主进程、env 冻结在启动时刻——**「进程 env 已有的不覆盖」策略在 daemon 长驻场景是错的**：冻结的旧值会压配置文件真值（实测 `AGY_LLM_GATEWAY_*` 旧残留把 agy 引去 https 死路由；cc-switch 的 apply 则整档重写、把被取代的旧 env 族显式清零）。harness 的 `launchEnv()` 注入两条路任选：**异值覆盖**（url/key 变了就写新值进 spawn env）或**显式清零**（被新通道取代的旧 env 族 delete 掉，`AGY_LLM_GATEWAY_*` 先例）。验证手法：注册表值/临时目录构造干净 env 跑，别信当前 shell 的 env 链（同 §4.1 老坑）。
+
 ## 5. 验证纪律（案例专用）
 
 - agy 二进制在 `%LOCALAPPDATA%\agy\bin\agy.exe`（官方安装器落点，用户级 PATH 已注册；本机 1.5.25）。
@@ -224,4 +230,4 @@ env（进程环境变量，2026-12-05 持久化定案）:
 
 ## 6. 外部参考
 
-- **[cc-switch](https://github.com/farion1231/cc-switch)**（API/供应商切换器，Tauri）：**仅**提供 harness **全局 API 配置**的参考——各宿主「供应商配置写在哪个文件、键形长什么样（endpoint/key/model）、env 与 OAuth 凭据文件名」。**仅此一域**：hooks、转录/落盘、判活、命令面、事件域等其余部分在它那里零参考价值（它是配置切换器，不碰这些）。用途收窄到两处：① 第 0 阶段认证摸底（§3 第 0 阶段第 2 步）——它覆盖的宿主即有免交互 API 配置路；② provision/config 槽的全局配置键形交叉核对。**新版已支持 antigravity**（`src-tauri/src/services/provider/agy_direct.rs` + `agy_config.rs`）：企业网关走 `~/.gemini/config/config.json` 顶层 `gateway{enabled,url,apiKey,wireProtocol}` + 每卡私有目录（symlink 链回共享面）+ 启动时清 `AGY_LLM_GATEWAY_*`/`GEMINI_API_KEY` env——**注意它是「切换器」的写法（启动前换环境），weave 的免登录配置走 settings.json + 持久 env，两路并存不冲突**；其内嵌的 agy 知识（`agy_config.rs`：配置目录解析、0600 纪律、`key_profile_patch` 只撤 `modelProvider` 不碰其余键）可当 agy 配置面的旁证字典。本机既有事实：cc-switch 整文件替换 `config.toml` 会抹 codex hooks trust（见 memory codex-cli-auth-cc-switch）——参考其键形知识，**不照搬其整文件替换的写盘方式**（weave capture 写入纪律是幂等只动自己的组）。
+- **[cc-switch](https://github.com/farion1231/cc-switch)**（API/供应商切换器，Tauri）：**仅**提供 harness **全局 API 配置**的参考——各宿主「供应商配置写在哪个文件、键形长什么样（endpoint/key/model）、env 与 OAuth 凭据文件名」。**仅此一域**：hooks、转录/落盘、判活、命令面、事件域等其余部分在它那里零参考价值（它是配置切换器，不碰这些）。用途收窄到两处：① 第 0 阶段认证摸底（§3 第 0 阶段第 2 步）——它覆盖的宿主即有免交互 API 配置路；② provision/config 槽的全局配置键形交叉核对。**新版已支持 antigravity**（`src-tauri/src/services/provider/agy_direct.rs` + `agy_config.rs`）：企业网关走 `~/.gemini/config/config.json` 顶层 `gateway{enabled,url,apiKey,wireProtocol}` + 每卡私有目录（symlink 链回共享面）+ 启动时清 `AGY_LLM_GATEWAY_*`/`GEMINI_API_KEY` env——**config.json gateway 键被 agy 认证层认（2026-12-07 活体勘误，推翻「headless 不直认」旧结论），但远程 http url 被认证层 https 闸拒：认证层与生成路由是两条管**（生成路由不受闸管，靠 spawn env 指路，见 §4.1）。weave 的免登录配置走 config.json gateway 键 + spawn 进程级 env 注入（launchEnv），零系统 env。其内嵌的 agy 知识（`agy_config.rs`：配置目录解析、0600 纪律、`key_profile_patch` 只撤 `modelProvider` 不碰其余键）可当 agy 配置面的旁证字典。本机既有事实：cc-switch 整文件替换 `config.toml` 会抹 codex hooks trust（见 memory codex-cli-auth-cc-switch）、apply 整档重写 config.json 会抹非它管的键——参考其键形知识，**不照搬其整文件替换的写盘方式**（weave capture 写入纪律是幂等只动自己的组）。

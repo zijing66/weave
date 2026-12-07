@@ -339,9 +339,14 @@ export async function handleHooksRoutes(
     // Web 终端可打开性（B4）：只认「活着的 headless 实例 + 已首绑会话」——
     // 外部终端里的会话没有可 attach 的 PTY，前端据此置灰而不是开一条必 409 的路。
     const liveHeadless = new Map<string, string>();
+    // 活实例 id 集（占位行的 pidAlive 判据：sessionId=instanceId，查不到 harnessSessionId）
+    const liveInstanceIds = new Set<string>();
     for (const inst of deps.agentInstances?.listHeadless() ?? []) {
       if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
         liveHeadless.set(inst.harnessSessionId, inst.id);
+      }
+      if (inst.status === 'running' || inst.status === 'starting') {
+        liveInstanceIds.add(inst.id);
       }
     }
     // 未建档会话的占位行（agy：TUI 裸起是空闲态、首条用户消息才有 conversation 与
@@ -408,7 +413,15 @@ export async function handleHooksRoutes(
           ...s,
           /** 宿主当前生效名（`#` 引用序列化用它；null = 读不到，前端回落 title）。 */
           effectiveTitle: effectiveTitles.get(s.sessionId) ?? s.title,
-          pidAlive: pidAliveOf(s, liveness),
+          // 判活三态（harness liveness 图）并 headless 实例账：实例账是 supervisor
+          // 的 started/exited 事件驱动的权威账（agy 无宿主注册表，TUI 进程判不动，
+          // 但 weave spawn 的 web PTY 实例有 status=running）——「有活实例」= 活，
+          // 关 pane 按钮与终端绿标由此点亮；liveness 图与实例账都不判的仍是 null。
+          pidAlive:
+            pidAliveOf(s, liveness) ??
+            (liveHeadless.has(s.sessionId) || (s.placeholder && liveInstanceIds.has(s.sessionId))
+              ? true
+              : null),
           /** 该会话当前的活实例数（0/1/2+）：>1 = 双开，写入会交错。 */
           liveInstances: (instancesById.get(s.sessionId) ?? []).length,
           canOpenTerminal: !!(resume?.supported && resume.openArgs),
