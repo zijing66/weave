@@ -152,32 +152,47 @@ const fmtTokens = (n: number): string =>
 
 /** 加载蒙版中央的毛玻璃文字区：加载中 + tips 两行。挂载即取一条（切会话
  *  逐次换条），揭幕即卸载。neutral-800 底（与回复气泡 neutral-900、蒙版都
- *  差一档）+ backdrop-blur，四边 none → 边缘半透渐隐（radial 遮罩），无描边
- *  自然融入蒙版。文字区自身 pointer-events-none，手势落回蒙版拦截层。 */
+ *  差一档）+ backdrop-blur。内外双层渐隐（用户裁决 2026-12-07）：内层 radial
+ *  mask 衰减到零；外层 halo 渐到**蒙版同色**（neutral-950/40）——过渡带与蒙版
+ *  无色差即无环（首稿 halo 用自定深色比背景深，自身成环，2026-12-08 实测撤）。
+ *  文字区自身 pointer-events-none，手势落回蒙版拦截层。 */
 function ConvLoadingTip() {
   const t = useT();
   const tip = useMemo(() => pickTip('conv'), []);
   return (
     <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-      <div
-        className="max-w-[min(90%,480px)] rounded-lg px-5 py-4 text-center"
-        style={{
-          background: 'rgb(var(--w-neutral-800) / 0.82)',
-          backdropFilter: 'blur(14px)',
-          WebkitBackdropFilter: 'blur(14px)',
-          maskImage:
-            'radial-gradient(ellipse 75% 75% at center, black 45%, transparent 100%)',
-          WebkitMaskImage:
-            'radial-gradient(ellipse 75% 75% at center, black 45%, transparent 100%)',
-        }}
-      >
-        <div className="flex items-center justify-center gap-1.5 text-xs text-neutral-300">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {t('hooks.loading')}
+      <div className="relative max-w-[min(90%,480px)]">
+        {/* 外渐变：同轴 halo，渐到蒙版色本身（neutral-950/40）——与蒙版在
+            过渡带同色相融，接住内层边缘、无环 */}
+        <div
+          aria-hidden
+          className="absolute -inset-10"
+          style={{
+            background:
+              'radial-gradient(ellipse 50% 50% at center, rgb(var(--w-neutral-950) / 0.4) 55%, rgb(var(--w-neutral-950) / 0.4) 62%, rgb(var(--w-neutral-950) / 0) 100%)',
+          }}
+        />
+        {/* 内渐变：文字区本体，radial mask 四边渐隐（盒边前衰减到零） */}
+        <div
+          className="relative rounded-lg px-5 py-4 text-center"
+          style={{
+            background: 'rgb(var(--w-neutral-800) / 0.82)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            maskImage:
+              'radial-gradient(ellipse 62% 62% at center, black 38%, transparent 92%)',
+            WebkitMaskImage:
+              'radial-gradient(ellipse 62% 62% at center, black 38%, transparent 92%)',
+          }}
+        >
+          <div className="flex items-center justify-center gap-1.5 text-xs text-neutral-300">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {t('hooks.loading')}
+          </div>
+          <p className="mt-2 text-11 leading-4 text-neutral-400">
+            {t('tips.prefix')}：{t(tip.key)}
+          </p>
         </div>
-        <p className="mt-2 text-11 leading-4 text-neutral-400">
-          {t('tips.prefix')}：{t(tip.key)}
-        </p>
       </div>
     </div>
   );
