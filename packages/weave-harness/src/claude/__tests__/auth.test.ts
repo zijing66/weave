@@ -63,6 +63,6 @@ describe('claudeAuthStateOf（三层轻判据）', () => {
     expect(none.reason).toContain('claude');
     await writeSettings({ ANTHROPIC_BASE_URL: 'https://gw', ANTHROPIC_API_KEY: 'k' });
     const ok = await CLAUDE_AUTH_PROBE.probe({ homedir: home });
-    expect(ok).toEqual({ state: 'ok', detail: 'gateway' });
+    expect(ok).toEqual({ state: 'ok', detail: 'gateway', viaGateway: true });
   });
 });

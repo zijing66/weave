@@ -37,8 +37,11 @@ export const ANTIGRAVITY_MESSAGING: MessagingSurface = {
   // idle 判据同 codex 口径：Stop（正常收尾）+ SessionEnd（退出）；错误收尾不发
   // Stop 的盲区未实测，先按同构登记。
   idleSignals: [...HARNESS_LIFECYCLE.antigravity.close, 'SessionEnd'],
-  // weave 起会话的 spawn 回执起点（hook 由共享 daemon 代跑 env 失真——同 codex）。
-  paneEnvSource: 'launch',
+  // hook env 可信：hook 进程生在 weave spawn 的 agy 进程树内，WEAVE_INSTANCE_ID
+  // 随树遗传（2026-12-08 本机实测：多实例各报各的 id，与 conversationId 一一对应；
+  // 推翻此前照抄 codex 的「共享 daemon 代跑 env 失真」未实测假设——hook 旁路
+  // env 直接采，headless title 认领链因此可用）。
+  paneEnvSource: 'hook',
   attach: AGY_ATTACH,
   pathRefs: null,
   sideQuestion: null,

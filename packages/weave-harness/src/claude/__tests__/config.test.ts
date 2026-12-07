@@ -275,7 +275,8 @@ describe('claude 配置面', () => {
       ANTHROPIC_AUTH_TOKEN: 'tk',
       ANTHROPIC_MODEL: 'claude-sonnet-5-5',
     });
-    expect(out.sideEffects).toBeUndefined();
+    // 网关落盘同时跳过首开 onboarding（global 档浅合并写 hasCompletedOnboarding）
+    expect(out.sideEffects).toEqual([{ file: 'global', values: { hasCompletedOnboarding: true } }]);
     expect(gw.configured({ env: { ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k' } }).state).toBe('ok');
     expect(gw.configured({}).state).toBe('pending');
   });

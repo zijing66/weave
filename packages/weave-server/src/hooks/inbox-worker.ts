@@ -615,11 +615,18 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       // 上报不可信，改认领 weave 起会话的起点候选（没有候选 = 手动开的会话，不分组）。
       // headless 实例身份（spawn 注入、hook 旁路上报）同乘这班车：首个事件到达
       // 即把该会话绑到 agent_instances 行——会话行 → Web 终端 的入口全靠这条链。
+      // 与 pane env 同一道信源闸：paneEnvSource='launch'（hook 由共享进程代跑、
+      // env 冻结在代跑进程，如 codex 的共享 app-server）时上报不可信——非空也
+      // 可能是别的实例的旧值，不采（防串绑；绑定走 spawn 前预建/resume 起手绑）。
       const runtimeInstance = record.terminalEnv?.[RUNTIME_INSTANCE_ENV];
       // 同一 TUI 里 `/resume` 换会话：接班会话的 SessionStart 要改绑（force），
       // 否则实例永远挂在被切走的旧会话名下。
       const handoff = sessionHandoffOf(record.input.eventType, payload?.raw);
-      if (runtimeInstance) {
+      const hookEnvTrusted = !(
+        isHarness(record.input.source) &&
+        deps.paneEnvSource?.(record.input.source) === 'launch'
+      );
+      if (runtimeInstance && hookEnvTrusted) {
         deps.agentInstances?.bindSession(runtimeInstance, record.input.sessionId, handoff === 'successor');
       }
       if (record.terminalEnv || isHarness(record.input.source)) {
