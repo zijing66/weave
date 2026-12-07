@@ -193,7 +193,8 @@ export async function startSessionInProject(
       }
     }
     const settings = await readDaemonSettings();
-    const argv = [spec.bin, ...(spec.launchArgs ?? [])];
+    const launchFlags = spec.launchFlags ? await spec.launchFlags() : [];
+    const argv = [spec.bin, ...(spec.launchArgs ?? []), ...launchFlags];
     // headless 分叉（B4）：Runtime Host 持 PTY，不开外部终端窗——argv 同一份
     // （能力面取的 resume 规格），后续投递走 supervisor 的 stdin 通道。会话行
     // 照常由 hook 事件建档（env 带 WEAVE_INSTANCE_ID，宿主侧 hook 采集归因）。
@@ -208,7 +209,7 @@ export async function startSessionInProject(
         { projectId: project.id, harness: picked!.id },
         {
           command: spec.bin,
-          args: spec.launchArgs ?? [],
+          args: [...(spec.launchArgs ?? []), ...launchFlags],
           cwd,
           launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
           resolvedCommand: spec.resolveBin?.() ?? undefined,

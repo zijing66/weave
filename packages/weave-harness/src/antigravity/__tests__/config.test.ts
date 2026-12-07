@@ -1,0 +1,93 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { ANTIGRAVITY_CONFIG } from '../config.js';
+
+/**
+ * agy 配置面两档：user = settings.json（modelProvider/customModels）、
+ * global = 共享面 config.json（gateway 键族，cc-switch 同一落点）。
+ * 写盘只动词表键、未知键原样保留（§17）。
+ */
+
+let savedShared: string | undefined;
+let home: string;
+
+beforeEach(async () => {
+  savedShared = process.env.AGY_SHARED_HOME;
+  home = await mkdtemp(path.join(tmpdir(), 'agy-cfg-'));
+  process.env.AGY_SHARED_HOME = home;
+});
+
+afterEach(() => {
+  if (savedShared === undefined) delete process.env.AGY_SHARED_HOME;
+  else process.env.AGY_SHARED_HOME = savedShared;
+});
+
+const ctx = () => ({ projectPath: null, homedir: path.join(home, 'userhome') });
+
+describe('ANTIGRAVITY_CONFIG 两档读写', () => {
+  it('global 档落 ~/.gemini/config/config.json；gateway 键写读往返', async () => {
+    expect(ANTIGRAVITY_CONFIG.files(ctx()).map((f) => f.id)).toContain('global');
+    const file = ANTIGRAVITY_CONFIG.files(ctx()).find((f) => f.id === 'global')!;
+    const target = file.path(ctx());
+    expect(target).toBe(path.join(home, 'userhome', '.gemini', 'config', 'config.json'));
+    await ANTIGRAVITY_CONFIG.write('global', ctx(), {
+      gateway: { enabled: true, url: 'http://gw:80', apiKey: 'sk', wireProtocol: 'genai', defaultModel: 'm1' },
+    });
+    const raw = JSON.parse(await readFile(target, 'utf-8'));
+    expect(raw.gateway.enabled).toBe(true);
+    expect(raw.gateway.defaultModel).toBe('m1');
+    const read = await ANTIGRAVITY_CONFIG.read('global', ctx());
+    expect(read['gateway']).toBeTruthy();
+  });
+
+  it('global 档写盘保留未知键（plugins 等用户/其他工具的键不抹）', async () => {
+    const file = ANTIGRAVITY_CONFIG.files(ctx()).find((f) => f.id === 'global')!;
+    const target = file.path(ctx());
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, JSON.stringify({ plugins: { swarm: { enabled: true } }, gateway: { enabled: false } }));
+    await ANTIGRAVITY_CONFIG.write('global', ctx(), {
+      gateway: { enabled: true, url: 'u', apiKey: 'k' },
+    });
+    const raw = JSON.parse(await readFile(target, 'utf-8'));
+    expect(raw.plugins).toEqual({ swarm: { enabled: true } });
+    expect(raw.gateway.enabled).toBe(true);
+  });
+
+  it('user 档词表不含 gateway；global 档词表只有 gateway', () => {
+    const user = ANTIGRAVITY_CONFIG.catalog('user');
+    expect(user.keys.some((k) => k.key.startsWith('gateway.'))).toBe(false);
+    expect(user.keys.some((k) => k.key === 'modelProvider')).toBe(true);
+    const global = ANTIGRAVITY_CONFIG.catalog('global');
+    expect(global.keys.every((k) => k.key.startsWith('gateway.'))).toBe(true);
+  });
+
+  it('user 档写盘保留 statusLine / trustedWorkspaces 等未知键', async () => {
+    const file = ANTIGRAVITY_CONFIG.files(ctx()).find((f) => f.id === 'user')!;
+    const target = file.path(ctx());
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, JSON.stringify({ statusLine: { command: 'x' }, modelProvider: 'gemini' }));
+    await ANTIGRAVITY_CONFIG.write('user', ctx(), { modelProvider: 'gemini', customModels: { m1: { modelName: 'm1' } } });
+    const raw = JSON.parse(await readFile(target, 'utf-8'));
+    expect(raw.statusLine).toEqual({ command: 'x' });
+    expect(raw.customModels).toBeTruthy();
+  });
+});
+
+describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {
+  it('缺 baseUrl/key/模型 → 不发起请求，credential 如实', async () => {
+    const r = await ANTIGRAVITY_CONFIG.models({ values: {} });
+    expect(r.credential).toBe('none');
+    expect(r.models).toEqual([]);
+  });
+
+  it('表单值优先（保存前可测未落盘的值）；打不通抛错', async () => {
+    await expect(
+      ANTIGRAVITY_CONFIG.models({
+        values: { gateway: { enabled: true, url: 'http://127.0.0.1:1', apiKey: 'k', defaultModel: 'm1' } },
+        timeoutMs: 2000,
+      }),
+    ).rejects.toThrow(/Gateway unreachable|responded/i);
+  });
+});

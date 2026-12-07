@@ -1,18 +1,51 @@
+import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import path from 'node:path';
+import os from 'node:os';
 
 /**
- * agy 网关 env 的 spawn 时兜底：`modelProvider=gemini` 时宿主硬性要求
- * `GEMINI_API_KEY`（缺它 exit 1 秒退，实测 1.5.25）。持久化走 Windows 用户级
- * env（setx），但 setx 后已运行进程链不刷新——daemon 冻结的 env 里可能没有。
- * win32 从 `HKCU\Environment` 补读（仅当进程 env 缺该键）；POSIX env 由
- * shell profile 提供，不兜底。
+ * agy 网关凭据的 spawn 时注入（进程级 env，等价 cc-switch 的 wrapper 语义，绝不
+ * 写系统环境变量）。**唯一持久化落点 = `~/.gemini/config/config.json` 顶层
+ * `gateway` 键**（cc-switch 同一落点，两工具共存互认；serde 字段族
+ * apiKey/enabled/url/wireProtocol/customHeaders/defaultModel）。注意三条实测
+ * 纪律（1.5.25，2026-12-07 活体）：
+ *  - settings.json 的 env 块 agy 不读（写进去是死数据）；
+ *  - config.json gateway 的远程 http url 被 https 闸明拒（`Ignoring admin
+ *    settings: ... uses plain http to a non-loopback host`）——**生成路由不受该
+ *    闸管，靠 `GOOGLE_GEMINI_BASE_URL` env 指路**（http 内网网关由此可行）；
+ *  - `modelProvider=gemini` 时宿主硬性要求 `GEMINI_API_KEY` env（缺它 exit 1
+ *    秒退）。
+ * 默认模型恒为宿主内置 `gemini-3.1-pro-preview`（无可改键，实测 settings 顶层
+ * model / lastSelectedCascadeModel / gateway.defaultModel / TIER_* env 全不顶），
+ * 网关模型必须显式 `--model` 传入——`agyGatewayModelOf` 供 launchArgs 拼。
  */
 
 const execFileAsync = promisify(execFile);
 
-/** agy 起会话必需的网关 env 键（进程 env 缺了才从注册表补）。 */
-const GATEWAY_ENV_KEYS = ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL'] as const;
+/** 共享配置面（`~/.gemini/config/config.json`，与 hooks/permissions 同目录）。 */
+function sharedConfigFile(homedir?: string): string {
+  const base = homedir ?? process.env.AGY_SHARED_HOME ?? os.homedir();
+  return path.join(base, '.gemini', 'config', 'config.json');
+}
+
+interface AgyGateway {
+  enabled?: boolean;
+  url?: string;
+  apiKey?: string;
+  defaultModel?: string;
+}
+
+async function readGatewayFromSharedConfig(): Promise<AgyGateway | null> {
+  try {
+    const parsed = JSON.parse(await readFile(sharedConfigFile(), 'utf-8')) as Record<string, unknown>;
+    const gw = parsed['gateway'];
+    if (gw && typeof gw === 'object' && !Array.isArray(gw)) return gw as AgyGateway;
+  } catch {
+    // 无文件 / 坏 JSON = 未配网关
+  }
+  return null;
+}
 
 async function readUserEnvWin32(): Promise<Record<string, string>> {
   try {
@@ -28,10 +61,10 @@ async function readUserEnvWin32(): Promise<Record<string, string>> {
   }
 }
 
-/** 产出 agy launchEnv：进程 env 缺的网关键从用户级补（win32），齐了返回空对象。 */
-export async function agyLaunchEnv(): Promise<Record<string, string>> {
+/** 进程 env 缺的网关键从用户级注册表补（win32；POSIX 由 shell profile 提供）。 */
+async function fallbackUserEnv(keys: readonly string[]): Promise<Record<string, string>> {
   if (process.platform !== 'win32') return {};
-  const missing = GATEWAY_ENV_KEYS.filter((k) => !process.env[k]);
+  const missing = keys.filter((k) => !process.env[k]);
   if (missing.length === 0) return {};
   const userEnv = await readUserEnvWin32();
   const out: Record<string, string> = {};
@@ -39,4 +72,28 @@ export async function agyLaunchEnv(): Promise<Record<string, string>> {
     if (userEnv[k]) out[k] = userEnv[k];
   }
   return out;
+}
+
+/** 产出 agy spawn 注入 env：config.json gateway 优先，缺的键回落用户级注册表。 */
+export async function agyLaunchEnv(): Promise<Record<string, string>> {
+  const gw = await readGatewayFromSharedConfig();
+  if (!gw?.enabled || !gw.url) {
+    // 未配网关：只兜 GEMINI_API_KEY 硬闸（modelProvider=gemini 缺它秒退）
+    return fallbackUserEnv(['GEMINI_API_KEY']);
+  }
+  const out: Record<string, string> = {
+    GOOGLE_GEMINI_BASE_URL: gw.url,
+    ...(gw.apiKey ? { GEMINI_API_KEY: gw.apiKey } : {}),
+  };
+  // 进程 env 已有的不覆盖（用户显式 export 过的优先）
+  for (const k of Object.keys(out)) {
+    if (process.env[k]) delete out[k];
+  }
+  return out;
+}
+
+/** 网关默认模型名（config.json gateway.defaultModel；供 launchArgs 拼 `--model`）。 */
+export async function agyGatewayModelOf(): Promise<string | null> {
+  const gw = await readGatewayFromSharedConfig();
+  return gw?.enabled && gw.defaultModel ? gw.defaultModel : null;
 }

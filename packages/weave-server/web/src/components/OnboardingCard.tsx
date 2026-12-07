@@ -120,19 +120,21 @@ export function OnboardingCard({
     }
   };
 
-  /** 步骤三·测一下：凭当前表单值直接调宿主模型接口（不落盘）。antigravity 无
-   * 匿名模型接口——用 config 槽的 models（customModels 存在性）代替连通测试。 */
+  /** 步骤三·测一下：凭当前表单值直接调宿主模型接口（不落盘）。antigravity 走
+   * genai generateContent 真连通（config 槽 models），凭表单值优先。 */
   const testGateway = async (): Promise<void> => {
     setTestState('testing');
     setTestNote(null);
+    // agy 的网关凭据落 global 档（config.json gateway 键）；连通测试也读它
+    const file = gatewayHarness === 'antigravity' ? ('global' as const) : ('user' as const);
     try {
       const r = await api.postConfigModels({
         harness: gatewayHarness,
-        file: 'user',
+        file,
         projectId: null,
         baseUrl: gateway.baseUrl || undefined,
         authToken: gateway.authToken || undefined,
-        apiKey: gatewayHarness === 'antigravity' ? gateway.authToken || undefined : undefined,
+        apiKey: gateway.authToken || undefined,
       });
       setTestState('ok');
       setTestNote(
@@ -146,18 +148,32 @@ export function OnboardingCard({
     }
   };
 
-  /** 步骤三·保存：读现值 → applyGatewayConfig 合并 → 整份写盘（走既有备份+基线链路）。 */
+  /** 步骤三·保存：读现值 → applyGatewayConfig 合并 → 整份写盘（走既有备份+基线链路）。
+   * agy 写 global 档（config.json gateway 键），settings.json 只补 modelProvider。 */
   const saveGateway = async (): Promise<void> => {
     setSaveState('saving');
+    const file = gatewayHarness === 'antigravity' ? ('global' as const) : ('user' as const);
     try {
-      const view = await api.getHarnessConfig(gatewayHarness, 'user', null);
+      const view = await api.getHarnessConfig(gatewayHarness, file, null);
       const values = applyGatewayConfig(gatewayHarness, view.values, gateway);
       await api.putConfigValues({
         harness: gatewayHarness,
-        file: 'user',
+        file,
         projectId: null,
         values,
       });
+      if (gatewayHarness === 'antigravity') {
+        // settings.json 只补 modelProvider=gemini（spawn 注入硬闸的前提）
+        const userView = await api.getHarnessConfig(gatewayHarness, 'user', null);
+        if (userView.values['modelProvider'] !== 'gemini') {
+          await api.putConfigValues({
+            harness: gatewayHarness,
+            file: 'user',
+            projectId: null,
+            values: { ...userView.values, modelProvider: 'gemini' },
+          });
+        }
+      }
       setSaveState('ok');
       show('success', t(gatewayHarness === 'antigravity' ? 'onboard.saveOkAgy' : 'onboard.saveOk'));
     } catch (e) {

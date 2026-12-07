@@ -1,6 +1,6 @@
 import type { ResumeCommandSpec } from '../driver.js';
 import { agyBinPath } from './bin-path.js';
-import { agyLaunchEnv } from './gateway-env.js';
+import { agyLaunchEnv, agyGatewayModelOf } from './gateway-env.js';
 
 /**
  * Antigravity resume 命令规格：裸 bin `agy` 起新会话（无参数即进交互 TUI），
@@ -20,6 +20,16 @@ export const ANTIGRAVITY_RESUME: ResumeCommandSpec = {
   args: (sessionId) => ['-r', sessionId, '--output-format=json', '-p='],
   promptStdin: true,
   openArgs: (sessionId) => ['-r', sessionId],
+  // 网关默认模型必须显式传入（agy 内置默认 gemini-3.1-pro-preview 打网关 400，
+  // 且无可改默认键——gateway.defaultModel / settings.model / TIER_* env 实测全不顶）
+  launchFlags: async () => {
+    const model = await agyGatewayModelOf();
+    return model ? ['--model', model] : [];
+  },
+  openFlags: async () => {
+    const model = await agyGatewayModelOf();
+    return model ? ['--model', model] : [];
+  },
   // 1.5.20 起 `-r` 未知 ID 报错而非静默新开；早版行为不可信
   minVersion: '1.5.20',
   launchEnv: () => agyLaunchEnv(),

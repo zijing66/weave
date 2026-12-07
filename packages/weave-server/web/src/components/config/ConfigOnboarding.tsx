@@ -90,14 +90,16 @@ export function ConfigOnboarding({
     }
   };
 
-  /** 测一下：凭表单值调宿主模型接口，不落盘（agy 走 config 槽 models）。 */
+  /** 测一下：凭表单值调宿主模型接口，不落盘（agy 走 config 槽 models）。
+   * agy 的网关凭据落 global 档（config.json gateway 键），连通测试也读它。 */
   const testGateway = async (): Promise<void> => {
     setTestState('testing');
     setTestNote(null);
+    const file = harness === 'antigravity' ? ('global' as const) : ('user' as const);
     try {
       const r = await api.postConfigModels({
         harness,
-        file: 'user',
+        file,
         projectId: null,
         baseUrl: baseUrl || undefined,
         authToken: authToken || undefined,
@@ -115,13 +117,26 @@ export function ConfigOnboarding({
     }
   };
 
-  /** 保存：读现值 → applyGatewayConfig 合并 → 整份写盘（同 OnboardingCard 链路）。 */
+  /** 保存：读现值 → applyGatewayConfig 合并 → 整份写盘（同 OnboardingCard 链路）。
+   * agy 写 global 档（config.json gateway 键），settings.json 只补 modelProvider。 */
   const saveGateway = async (): Promise<void> => {
     setSaveState('saving');
+    const file = harness === 'antigravity' ? ('global' as const) : ('user' as const);
     try {
-      const view = await api.getHarnessConfig(harness, 'user', null);
+      const view = await api.getHarnessConfig(harness, file, null);
       const values = applyGatewayConfig(harness, view.values, { baseUrl, authToken, model: model || undefined });
-      await api.putConfigValues({ harness, file: 'user', projectId: null, values });
+      await api.putConfigValues({ harness, file, projectId: null, values });
+      if (harness === 'antigravity') {
+        const userView = await api.getHarnessConfig(harness, 'user', null);
+        if (userView.values['modelProvider'] !== 'gemini') {
+          await api.putConfigValues({
+            harness,
+            file: 'user',
+            projectId: null,
+            values: { ...userView.values, modelProvider: 'gemini' },
+          });
+        }
+      }
       setSaveState('ok');
       show('success', t('cfg.onboard.saveOk'));
       // 写盘即网关就位 → 重拉一拍，就绪则收起引导卡

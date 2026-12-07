@@ -62,9 +62,9 @@ export const appZh = {
   'onboard.testLocal': '按本地配置列出 {n} 个模型（未测连通）',
   'onboard.save': '保存',
   'onboard.saveOk': '已写入 ~/.claude/settings.json 的 env 块',
-  'onboard.saveOkAgy': '已写入 ~/.gemini/antigravity-cli/settings.json（modelProvider + customModels + env）',
+  'onboard.saveOkAgy': '已写入 ~/.gemini/config/config.json（gateway 键），settings.json 已补 modelProvider',
   'onboard.step3DescAgy':
-    '填入网关地址、API key 与模型名，agy 的请求会走你的网关（写入 settings.json 的 modelProvider/customModels/env）。留空的项不改动。',
+    '填入网关地址、API key 与模型名，agy 的请求会走你的网关（写入 ~/.gemini/config/config.json 的 gateway 键，与 cc-switch 共用；daemon 起会话时自动注入，无需系统环境变量）。留空的项不改动。',
   'onboard.saveFailed': '保存失败：{error}',
   'onboard.step3Footnote': '令牌只写入本机配置文件、不回显；保存前自动留备份，可在资源管理 → 配置里回滚。',
   'onboard.runInitManually': '已注册项目——请在终端里运行 weave init 完成初始化',
@@ -339,9 +339,9 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'onboard.testLocal': 'Listed {n} models from local config (connectivity not tested)',
   'onboard.save': 'Save',
   'onboard.saveOk': 'Written to the env block of ~/.claude/settings.json',
-  'onboard.saveOkAgy': 'Written to ~/.gemini/antigravity-cli/settings.json (modelProvider + customModels + env)',
+  'onboard.saveOkAgy': 'Written to ~/.gemini/config/config.json (gateway key), modelProvider added to settings.json',
   'onboard.step3DescAgy':
-    'Enter gateway URL, API key and model name; agy requests go through your gateway (written to settings.json modelProvider/customModels/env). Blank fields are left unchanged.',
+    'Enter gateway URL, API key and model name; agy requests go through your gateway (written to the gateway key in ~/.gemini/config/config.json, shared with cc-switch; injected automatically at session start — no system env vars). Blank fields are left unchanged.',
   'onboard.saveFailed': 'Failed to save: {error}',
   'onboard.step3Footnote': 'The token is written to your local config only, never echoed; a backup is kept before saving (rollback in Resources → Config).',
   'onboard.runInitManually': 'Project registered — run `weave init` in a terminal to finish setup',
