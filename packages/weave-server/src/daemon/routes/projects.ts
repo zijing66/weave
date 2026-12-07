@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, HARNESS_KEYS, type Harness } from '@weavecode/core';
-import { HARNESS_DRIVERS } from '@weavecode/harness';
+import { HARNESS_DRIVERS, HARNESS_INSTALL } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { configSurfaceFor, messagingSurfaceFor } from '../../surfaces.js';
 import { listGateways } from '../../config/gateways.js';
@@ -627,10 +627,10 @@ export async function handleProjectRoutes(
     return true;
   }
 
-  // GET /harness-setup-steps — 配置页初始化进度条（安装→认证→网关→模型连通）。
-  // 步骤清单与状态全按能力面派生（authProbe/config.gateway 缺席的步不出），
-  // 状态即时探测、不落进度账（重启/换机天然正确）。web 是一份通用步骤条，
-  // 不写 harness 名。
+  // GET /harness-setup-steps — 配置页四步（安装 → 登录与网关 → 模型 → 通用配置）。
+  // 步骤清单与状态全按能力面派生（安装命令/官网归 HARNESS_INSTALL、认证态归
+  // authProbe、网关键形归 config.gateway、模型键位归 config.modelSetting），状态
+  // 即时探测、不落进度账（重启/换机天然正确）。web 是一份通用步骤条，不写 harness 名。
   if (pathname === '/harness-setup-steps' && req.method === 'GET') {
     const url = new URL(req.url ?? '', 'http://x');
     const harness = url.searchParams.get('harness');
@@ -643,25 +643,35 @@ export async function handleProjectRoutes(
     const version = bin ? await probeBinVersion(bin) : null;
     const installed = version !== null;
     const root = getHarnessConfigDir();
+    const surface = configSurfaceFor(harness);
+    const install = HARNESS_INSTALL[harness];
     const steps: Array<Record<string, unknown>> = [];
+
+    // ① 安装：装没装 + 官方安装命令与官网（安装知识归 harness 包，web 零分支）。
     steps.push({
       id: 'install',
       state: installed ? 'ok' : 'pending',
       version,
+      install: { command: install.command, website: install.website },
     });
+
+    // ② 登录与网关：官方认证（authProbe）与自定义网关（config.gateway）合一步。
     const probe = HARNESS_DRIVERS[harness].authProbe;
-    if (probe) {
-      const auth = await probe
-        .probe({ homedir: os.homedir() })
-        .catch(() => ({ state: 'unknown' as const, detail: undefined, reason: undefined }));
-      steps.push({
-        id: 'auth',
-        state: auth.state === 'ok' ? 'ok' : 'pending',
-        detail: auth.detail ?? null,
-        reason: auth.reason ?? null,
-      });
-    }
-    const surface = configSurfaceFor(harness);
+    const auth = probe
+      ? await probe
+          .probe({ homedir: os.homedir() })
+          .catch(() => ({ state: 'unknown' as const, detail: undefined, reason: undefined }))
+      : null;
+    const authPart = probe
+      ? {
+          // probe 三态里 unknown = 探不到（如实 unsupported，不猜）；none = 待完成
+          state: auth!.state === 'ok' ? 'ok' : auth!.state === 'none' ? 'pending' : 'unsupported',
+          detail: auth?.detail ?? null,
+          reason: auth?.reason ?? null,
+          loginCommand: probe.loginCommand ?? null,
+        }
+      : null;
+    let gatewayPart: Record<string, unknown> | null = null;
     if (surface?.gateway) {
       const gwFile = surface.gateway.file;
       let gwState: 'ok' | 'pending' = 'pending';
@@ -677,19 +687,60 @@ export async function handleProjectRoutes(
       } catch {
         gwState = 'pending';
       }
-      steps.push({
-        id: 'gateway',
+      gatewayPart = {
         state: gwState,
         detail: gwDetail,
         file: gwFile,
         wireFormats: surface.gateway.wireFormats,
         defaultWireFormat: surface.gateway.defaultWireFormat,
         gateways,
+      };
+    }
+    steps.push({
+      id: 'authGateway',
+      // 两条认证路任一通 = 该步完成；两面都缺 = 该 harness 无此概念。
+      state:
+        (authPart?.state === 'ok' || gatewayPart?.state === 'ok') ? 'ok'
+        : (!probe && !surface?.gateway) ? 'unsupported'
+        : 'pending',
+      auth: authPart,
+      gateway: gatewayPart,
+    });
+
+    // ③ 模型：配置文件里模型键已设 = 完成；键位（档+点号路径+清单档）归面，不自拼。
+    if (surface?.modelSetting) {
+      const ms = surface.modelSetting;
+      let current: string | null = null;
+      try {
+        const values = await surface.read(ms.file, { projectPath: null, homedir: os.homedir() });
+        const segments = ms.key.split('.');
+        let v: unknown = values;
+        for (const seg of segments) {
+          v =
+            typeof v === 'object' && v !== null && !Array.isArray(v)
+              ? (v as Record<string, unknown>)[seg]
+              : undefined;
+          if (v === undefined) break;
+        }
+        if (typeof v === 'string' && v) current = v;
+      } catch {
+        /* 文件读不到 = 未设置 */
+      }
+      steps.push({
+        id: 'models',
+        state: current ? 'ok' : 'pending',
+        file: ms.file,
+        modelKey: ms.key,
+        listFile: ms.listFile ?? ms.file,
+        current,
       });
+    } else {
+      steps.push({ id: 'models', state: 'unsupported', detail: null });
     }
-    if (surface) {
-      steps.push({ id: 'models', state: 'pending', detail: null });
-    }
+
+    // ④ 通用配置：有 config 面 = 可管理（管理落点，不是里程碑）。
+    steps.push({ id: 'general', state: surface ? 'ok' : 'unsupported' });
+
     sendJson(res, 200, { harness, steps });
     return true;
   }

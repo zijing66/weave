@@ -124,6 +124,8 @@ export interface SetupStep {
   wireFormats?: { id: string; label: string }[];
   defaultWireFormat?: string;
   gateways?: GatewayEntryRow[];
+  /** 该步看向的配置档（web 的配置区块随步切到它；缺省 user）。 */
+  scope?: ConfigFileId;
 }
 
 export interface SetupStepsResponse {

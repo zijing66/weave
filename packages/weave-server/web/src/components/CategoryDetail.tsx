@@ -37,7 +37,6 @@ import { StatuslinePanel } from '@/components/StatuslinePanel';
 import { HooksPanel } from '@/components/HooksPanel';
 import { ExtensionBindingsPanel } from '@/components/extensions/ExtensionBindingsPanel';
 import { ToolkitSection } from '@/components/ToolkitSection';
-import { HarnessConfigPanel } from '@/components/config/HarnessConfigPanel';
 import { ConfigSetupSteps } from '@/components/config/ConfigSetupSteps';
 import { TasksPanel } from '@/components/tasks/TasksPanel';
 import { GlobalTasksOverview } from '@/components/tasks/GlobalTasksOverview';
@@ -385,16 +384,13 @@ export function CategoryDetail({
           />
         ))}
 
-      {/* 配置视图：初始化进度条（server 按能力面派生）+ 配置管理（查看/编辑在抽屉里） */}
+      {/* 配置视图：步骤条 = 页面骨架（四步通用 + 档位随步切换），下方配置区块整体随步变动 */}
       {category === 'files' && resourceView === 'config' && runtimeTab !== 'all' && (
-        <div className="relative">
-          <ConfigSetupSteps harness={runtimeTab} projectId={isGlobal ? null : projectId} />
-          <HarnessConfigPanel
-            harness={runtimeTab}
-            projectId={isGlobal ? null : projectId}
-            key={`${projectId}-${isGlobal ? 'global' : 'project'}-${runtimeTab}`}
-          />
-        </div>
+        <ConfigSetupSteps
+          harness={runtimeTab}
+          projectId={isGlobal ? null : projectId}
+          key={`${projectId}-${isGlobal ? 'global' : 'project'}-${runtimeTab}`}
+        />
       )}
 
       {category === 'files' && resourceView === 'packs' && (

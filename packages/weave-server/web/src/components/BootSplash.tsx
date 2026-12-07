@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useT } from '@/i18n/I18nProvider';
 import { WeaveLogo } from '@/components/WeaveLogo';
-import { pickTip } from '@/lib/tips';
+import { nextTip } from '@/lib/tips';
 
 /** 至少亮两秒（用户裁决 2026-12-06：避免一闪而过，tips 也得来得及读）——
  *  `ready` 来得再快也亮满这段；四段动效一遍约 1.3s，第二遍走到一半淡出。 */
@@ -12,6 +12,8 @@ const MIN_SHOW_MS = 2000;
 const MIN_SHOW_REDUCED_MS = 250;
 /** 淡出时长，须与 index.css 的 `boot-fade-out` 一致。 */
 const EXIT_MS = 320;
+/** tips 轮播间隔：与登录页同节奏（长加载时能多看几条）。 */
+const TIP_ROTATE_MS = 6000;
 
 /**
  * 首屏启动页：认证探测 + 首份数据就位之前铺满整屏，只演化那个四段动效标
@@ -41,8 +43,13 @@ export function BootSplash({
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [phase, setPhase] = useState<'show' | 'exit' | 'gone'>('show');
   const mountedAt = useRef(performance.now());
-  // 挂载时定格一条：re-render 不换文案，每次冷启动随机
-  const tip = useMemo(() => pickTip('boot'), []);
+  // 轮播 tips（登录页同款 nextTip）：挂载取一条，6s 换一条——快速加载只看到
+  // 首条（同旧行为），卡住久时能多看几条不干等
+  const [tip, setTip] = useState(() => nextTip('boot'));
+  useEffect(() => {
+    const timer = setInterval(() => setTip(nextTip('boot')), TIP_ROTATE_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!ready || phase !== 'show') return;
@@ -81,7 +88,11 @@ export function BootSplash({
       <p key={stageLabel} className="boot-stage-label mt-2 text-11 text-neutral-500">
         {stageLabel} · {done}/{total}
       </p>
-      <p className="mt-3 max-w-[92%] px-4 text-center text-11 text-neutral-500">
+      {/* key = 文案：换条时重放淡入（登录页同款节奏） */}
+      <p
+        key={tip.key}
+        className="boot-stage-label mt-3 max-w-[92%] px-4 text-center text-11 text-neutral-500"
+      >
         {t('tips.prefix')}：{t(tip.key)}
       </p>
     </div>

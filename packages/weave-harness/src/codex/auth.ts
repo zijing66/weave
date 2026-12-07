@@ -58,6 +58,7 @@ export async function codexAuthStateOf(home?: string): Promise<CodexAuthState> {
 
 export const CODEX_AUTH_PROBE: AuthProbeSurface = {
   harness: 'codex',
+  loginCommand: 'codex login',
   async probe(ctx) {
     let state: CodexAuthState;
     try {

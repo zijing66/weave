@@ -281,6 +281,8 @@ export const CODEX_CONFIG: ConfigSurface = {
 
   gateway: GATEWAY,
 
+  modelSetting: { file: 'user', key: 'model' },
+
   parseRaw(text) {
     const parsed = parse(text) as unknown;
     if (!isPlainObject(parsed)) throw new Error('顶层必须是表');

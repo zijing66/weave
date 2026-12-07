@@ -335,6 +335,8 @@ export const CLAUDE_CONFIG: ConfigSurface = {
 
   gateway: GATEWAY,
 
+  modelSetting: { file: 'user', key: 'model' },
+
   parseRaw(text) {
     const parsed = JSON.parse(text) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {

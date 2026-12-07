@@ -306,6 +306,10 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
 
   gateway: GATEWAY,
 
+  // 模型清单读 user 档 customModels；默认模型写 global 档 gateway 键（spawn 时
+  // 经 --model 下发——agy 内置默认模型多数网关不认）。
+  modelSetting: { file: 'global', key: 'gateway.defaultModel', listFile: 'user' },
+
   parseRaw(text) {
     const parsed: unknown = JSON.parse(text);
     return isPlainObject(parsed) ? parsed : {};
