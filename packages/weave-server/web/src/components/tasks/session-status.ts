@@ -39,7 +39,8 @@ export type SessionStatus =
   | 'closed'
   | 'terminated'
   | 'interrupted'
-  | 'gone';
+  | 'gone'
+  | 'placeholder';
 
 export interface StatusInput {
   /** sessions.last_seen_at（ingest touch，可信）。 */
@@ -70,6 +71,8 @@ export interface StatusInput {
   /** 转录没了（服务端 transcriptPresent === false）：--resume 接不回来。
    *  null/undefined（判不动/没跑过）不猜。 */
   transcriptGone?: boolean;
+  /** 占位行（活 headless 实例但宿主未建档，agy 等首条消息）：恒判 placeholder 态。 */
+  placeholder?: boolean;
   /** 注入时间（默认 Date.now()，测试可注入）。 */
   now?: number;
 }
@@ -83,6 +86,7 @@ const COMPACTING_STALE_MS = 10 * 60_000;
 export const STALE_SUBAGENT_MS = 10 * 60_000;
 
 export function deriveSessionStatus(input: StatusInput): SessionStatus {
+  if (input.placeholder) return 'placeholder';
   if (input.overlay) return input.overlay;
   if (input.hasRunningDispatch) return 'running';
   if (input.hasRunningSubagent) return 'running';
@@ -176,6 +180,7 @@ export const STATUS_KEY: Record<
   | 'tasks.statusTerminated'
   | 'tasks.statusInterrupted'
   | 'tasks.statusGone'
+  | 'tasks.statusPlaceholder'
 > = {
   running: 'tasks.statusRunning',
   compacting: 'tasks.statusCompacting',
@@ -185,6 +190,7 @@ export const STATUS_KEY: Record<
   terminated: 'tasks.statusTerminated',
   interrupted: 'tasks.statusInterrupted',
   gone: 'tasks.statusGone',
+  placeholder: 'tasks.statusPlaceholder',
 };
 
 /** 状态 → 圆点颜色（运行中/压缩中由渲染层用 HarnessIcon 动效，打开用其静态形）。
@@ -198,6 +204,7 @@ export const STATUS_DOT: Record<SessionStatus, string> = {
   terminated: 'bg-rose-800',
   interrupted: 'bg-slate-400',
   gone: 'bg-neutral-800',
+  placeholder: 'bg-blue-400',
 };
 
 /** 状态 → 文字徽标配色（运行中/压缩中/失败彩色醒目，打开/关闭收敛；终止取暗红示「被杀」）。
@@ -211,6 +218,7 @@ export const STATUS_BADGE: Record<SessionStatus, string> = {
   terminated: 'bg-rose-950/60 text-rose-400',
   interrupted: 'bg-slate-800 text-slate-300',
   gone: 'bg-neutral-900 text-neutral-600',
+  placeholder: 'bg-blue-900/50 text-blue-300',
 };
 
 /** 会话归属 harness——直接引 core 名表（类型层，无运行时依赖）。 */

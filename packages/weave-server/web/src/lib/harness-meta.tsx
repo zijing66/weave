@@ -93,7 +93,7 @@ export const HARNESS_UI = {
     icon: AntigravityMark,
     iconRunning: 'text-blue-400',
     iconIdle: 'text-blue-400/45',
-    runAnimation: 'harness-run-codex',
+    runAnimation: 'harness-run-antigravity',
     breatheAnimation: 'harness-breathe',
     dotDir: '.agents',
   },

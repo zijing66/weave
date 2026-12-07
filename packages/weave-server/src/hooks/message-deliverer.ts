@@ -306,6 +306,14 @@ export interface MessageDelivererDeps {
   } | null;
   /** 联邦出站实现（测试注入）；缺省 daemon/federation-client 的 https+TOFU 通道。 */
   peerRequestImpl?: PeerRequestLike;
+  /**
+   * 未建档实例解析（懒建档宿主，agy 先例）：sessionId 是 instanceId 的占位会话
+   * 尚无库行与 hook 事件，send() 的三道闸（行 / harness 面 / pane）按库行查全会
+   * 落空 → 404「Session not found」。解析到活实例（running/starting、未绑
+   * harnessSessionId）= 会话存在，harness 归属与 pane 定位从实例账取事实。
+   * 返回 projectId + harness；缺省 = 不解析（会话只存在于库行）。
+   */
+  unboundInstanceOf?: (sessionId: string) => { projectId: number; harness: Harness } | null;
 }
 
 /** send() 入参（路由层已做 zod 形状校验）。 */
@@ -813,10 +821,15 @@ export class MessageDeliverer {
     if (input.toSessionId.startsWith('peer:')) {
       return this.sendToPeer(input);
     }
+    // 未建档实例（懒建档宿主占位会话，sessionId = instanceId）：无库行无事件，
+    // harness 归属从实例账取；projectId 同源。有实例行就继续走通道裁决。
+    const unbound = this.deps.unboundInstanceOf?.(input.toSessionId) ?? null;
     const session = this.deps.sessions.getBySessionId(input.toSessionId);
-    if (!session) return { ok: false, status: 404, error: 'Session not found' };
+    if (!session && !unbound) return { ok: false, status: 404, error: 'Session not found' };
 
-    const surface = this.surfaceOfSession(input.toSessionId);
+    const surface = unbound
+      ? this.deps.surfaceFor?.(unbound.harness) ?? messagingSurfaceFor(unbound.harness)
+      : this.surfaceOfSession(input.toSessionId);
     if (!surface) {
       return { ok: false, status: 400, error: 'Session has no hook events to determine its harness' };
     }
@@ -838,10 +851,11 @@ export class MessageDeliverer {
 
     // 所有通道都需要项目：inject 用 token 分片 outbox，headless 用 path 做 cwd，
     // prompt 用 token 分片 promptbox + 层② 的 pane cwd 匹配。
-    if (session.projectId == null) {
+    const projectId = session?.projectId ?? unbound?.projectId ?? null;
+    if (projectId == null) {
       return { ok: false, status: 400, error: 'Session is not bound to a project' };
     }
-    const project = this.deps.projects.getById(session.projectId);
+    const project = this.deps.projects.getById(projectId);
     if (!project) return { ok: false, status: 404, error: 'Project not found' };
 
     if (channel === 'headless' && this.headless.isBusy(input.toSessionId)) {
@@ -878,7 +892,14 @@ export class MessageDeliverer {
         ? this.deliverInject(entry, project.token, meta, surface)
         : channel === 'headless'
           ? this.deliverHeadless(entry, project.path, meta, surface)
-          : await this.deliverPrompt(entry, session, project, surface);
+          : await this.deliverPrompt(
+              entry,
+              // 占位会话无库行：pane 定位只用到 id/title 两字段，合成之
+              //（title null = 跳过标题启发式，直接走 paneOfSession 实例锚）。
+              session ?? { sessionId: input.toSessionId, title: null },
+              project,
+              surface,
+            );
     // 诱导登记（outbox 写入单点，唯一咽喉）：非 manual 来源的成功投递都会让
     // 目标会话出一个回合——登记它，天然回合判定据此豁免（一次性核销）。
     if (result.ok && (input.origin ?? 'manual') !== 'manual') {
@@ -2059,13 +2080,17 @@ export class MessageDeliverer {
       (msg.status === 'failed' || (msg.status === 'delivered' && !msg.acked));
     if (!resendable) return { ok: false, status: 409, error: 'Message is not resendable' };
     const session = this.deps.sessions.getBySessionId(msg.sessionId);
-    if (!session) return { ok: false, status: 404, error: 'Session not found' };
-    if (session.projectId == null) {
+    const unbound = session ? null : this.deps.unboundInstanceOf?.(msg.sessionId) ?? null;
+    if (!session && !unbound) return { ok: false, status: 404, error: 'Session not found' };
+    const projectId = session?.projectId ?? unbound?.projectId ?? null;
+    if (projectId == null) {
       return { ok: false, status: 400, error: 'Session is not bound to a project' };
     }
-    const project = this.deps.projects.getById(session.projectId);
+    const project = this.deps.projects.getById(projectId);
     if (!project) return { ok: false, status: 404, error: 'Project not found' };
-    const surface = this.surfaceOfSession(msg.sessionId);
+    const surface = unbound
+      ? this.deps.surfaceFor?.(unbound.harness) ?? messagingSurfaceFor(unbound.harness)
+      : this.surfaceOfSession(msg.sessionId);
     if (!surface) {
       return { ok: false, status: 400, error: 'Session has no hook events to determine its harness' };
     }
@@ -2074,7 +2099,10 @@ export class MessageDeliverer {
     // 文本连贴两次都没提交，第三次才连前三份一起提交）。此时重发**只补回车**：
     // 重贴一份会让用户收到两遍正文与两遍图。
     if (msg.status === 'delivered' && msg.via === 'terminal' && this.terminalChannel()) {
-      const pane = await this.terminalPaneFor(session, project);
+      const pane = await this.terminalPaneFor(
+        session ?? { sessionId: msg.sessionId, title: null },
+        project,
+      );
       if (pane) {
         this.memory.set(messageId, { ...msg, status: 'delivering', stalled: false, settledAt: null });
         void this.runTerminalSubmit(messageId, pane.id);
@@ -2102,7 +2130,12 @@ export class MessageDeliverer {
       reason: undefined,
       error: null,
     };
-    const result = await this.deliverPrompt(entry, session, project, surface);
+    const result = await this.deliverPrompt(
+      entry,
+      session ?? { sessionId: msg.sessionId, title: null },
+      project,
+      surface,
+    );
     // created 放在在途状态建立之后（与 send() 同口径：它是在途角标重算的依据）
     this.bus({
       kind: 'message.created',

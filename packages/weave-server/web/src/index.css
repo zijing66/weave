@@ -284,6 +284,23 @@
   animation: harness-run-codex 3s linear infinite;
 }
 
+/* antigravity「行星弧轨」：匀速旋转会把弧轨剪影转成看不清方向的糊影——
+   改沿轨道摆动（弧轨来回扫，像行星在轨道上运行）。只动 transform，
+   辉光官方蓝常量化。 */
+@keyframes harness-run-antigravity {
+  0%,
+  100% {
+    transform: rotate(-14deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+.harness-run-antigravity {
+  filter: drop-shadow(0 0 3px rgba(49, 134, 255, 0.8));
+  animation: harness-run-antigravity 2.2s ease-in-out infinite;
+}
+
 @keyframes harness-breathe {
   0%,
   100% {

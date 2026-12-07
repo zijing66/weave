@@ -603,6 +603,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           interruptedAt: s.interruptedAt ?? undefined,
           harness: s.harness,
           transcriptGone: s.transcriptPresent === false,
+          placeholder: s.placeholder === true,
           now,
         }),
       );

@@ -100,7 +100,8 @@ export interface ConfigModelOption {
 export interface ConfigModelsResponse {
   models: ConfigModelOption[];
   baseUrl: string;
-  credential: 'apiKey' | 'authToken' | 'none';
+  /** 凭据形态（harness 自答：claude apiKey/authToken/none；agy set/none——本地键存在性）。 */
+  credential: string;
 }
 
 /** 待保存预览：updates 应用在活配置上的前后两份原文（格式归 harness，web 只摆）。 */

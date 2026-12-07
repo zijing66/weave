@@ -184,6 +184,23 @@ describe('MessageDeliverer 裁决表', () => {
     expect(deliverer.listVisible('sess-unknown')).toHaveLength(0);
   });
 
+  it('未建档实例（占位会话）→ harness/项目从实例账取，prompt 可投（不再 404）', async () => {
+    // codex 面带宿主队列（层①-q）：占位会话零事件零库行，面从 unboundInstanceOf 来。
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        unboundInstanceOf: (id) =>
+          id === 'wvi-unbound' ? { projectId, harness: 'codex' } : null,
+      }),
+    );
+    const result = await send(deliverer, { toSessionId: 'wvi-unbound', mode: 'prompt' });
+    // codex 的 prompt 通道 = 宿主队列（queuedPrompt），无实例 spawn 也可落定或入队
+    expect(result.ok).toBe(true);
+    expect(result.status !== 404).toBe(true);
+    // 未解析到实例的 id 照旧 404
+    const miss = await send(deliverer, { toSessionId: 'wvi-nobody' });
+    expect(miss).toMatchObject({ ok: false, status: 404 });
+  });
+
   it('harness 无法判定（零事件）→ 400', async () => {
     const deliverer = new MessageDeliverer(makeDeps());
     const result = await send(deliverer, { toSessionId: CODEX_SESSION });

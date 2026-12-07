@@ -65,6 +65,10 @@ export interface SessionRow {
     | null;
   /** 还没等到用户 prompt（1 小时快速过期档）：编排的会话选择器按它排除。 */
   promptless?: boolean;
+  /** 占位行（服务端由活 headless 实例合成，sessionId = instanceId）：宿主还没建档
+   *  （agy 等首条用户消息），真行出现后占位自行退场——web 据此渲染「启动中」样式、
+   *  排除出 known 差集与归档判据。 */
+  placeholder?: boolean;
   /** 只读分享数（未吊销；服务端派生）：>0 会话卡亮分享图标。 */
   shareCount?: number;
   /** 正被观看的访客数（服务端派生）：>0 亮观看角标。 */

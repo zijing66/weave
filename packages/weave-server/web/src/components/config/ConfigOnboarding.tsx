@@ -104,7 +104,11 @@ export function ConfigOnboarding({
         apiKey: harness === 'antigravity' ? authToken || undefined : undefined,
       });
       setTestState('ok');
-      setTestNote(t('cfg.onboard.testOk', { n: r.models.length }));
+      setTestNote(
+        r.credential === 'none'
+          ? t('cfg.onboard.testLocal', { n: r.models.length })
+          : t('cfg.onboard.testOk', { n: r.models.length }),
+      );
     } catch (e) {
       setTestState('fail');
       setTestNote(errorText(e));

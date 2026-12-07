@@ -26,8 +26,11 @@ export const AGY_HOOK_HANDLER_MARKER = 'antigravity-cli/helpers/hook-handler.cjs
 /** hook 窗口：脚本自带 2s 自杀守卫且恒 exit 0，15s 只是宿主侧兜底（agy 官方示例值）。 */
 const HOOK_TIMEOUT_SEC = 15;
 
-/** 订阅集：`HARNESS_EVENTS.antigravity` 全事件（headless 只触发四个是宿主行为，声明无害）。 */
-export const AGY_HOOK_EVENTS: readonly string[] = HARNESS_EVENTS.antigravity;
+/** 订阅集：`HARNESS_EVENTS.antigravity` 全事件（headless 只触发四个是宿主行为，声明无害）。
+ *  ErrorMessage 只在 transcript 兜底源出（hooks 无此事件），订阅了白装——排除。 */
+export const AGY_HOOK_EVENTS: readonly string[] = HARNESS_EVENTS.antigravity.filter(
+  (event) => event !== 'ErrorMessage',
+);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

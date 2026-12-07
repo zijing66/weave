@@ -115,6 +115,10 @@ export const HARNESS_EVENTS = {
     'PostToolUse',
     /** 回合收尾（hook 的 `Stop`，带 terminationReason / fullyIdle / lastUserInput）。 */
     'Stop',
+    /** 转录 `ERROR_MESSAGE` 行（transcript-only——agy hooks 无此事件，capture 订阅集
+     *  要排除；重试逐条落行、弃回合连 Stop 都没有，错误行是唯一证据）。
+     *  不是回合开/关信号、不是工具事件——只进事件链展示（raw.error）。 */
+    'ErrorMessage',
     /** 会话退出（agy 线名 `SessionEnd`；只覆盖正常退出）。 */
     'SessionEnd',
   ] as const,

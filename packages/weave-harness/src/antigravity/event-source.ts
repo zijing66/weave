@@ -21,6 +21,8 @@ export interface AgyTranscriptLine {
   created_at?: string;
   content?: string;
   model?: string;
+  /** ERROR_MESSAGE 行的错文（API error / 网关超时…）。 */
+  error?: string;
 }
 
 /** hook 上报体（结构对齐 server `hooks/types.ts` 的 HookReport；本包仅依赖 core，按结构自持）。 */
@@ -90,6 +92,9 @@ function hookInput(report: AgyHookReport, projectId: number): AgyHookEventInput 
     raw.model = payload.modelName ?? null;
     const error = payload.error;
     if (typeof error === 'string' && error) raw.error = error;
+  } else if (canonical === 'ErrorMessage') {
+    // hook 域无此事件（transcript-only）；保险起见同键归一，载荷缺 error = null。
+    raw.error = typeof payload.error === 'string' ? payload.error : null;
   } else if (canonical === 'UserPromptSubmit') {
     raw.prompt = payload.lastUserInput ?? '';
   } else if (canonical === 'SessionStart') {
@@ -120,7 +125,8 @@ function hookInput(report: AgyHookReport, projectId: number): AgyHookEventInput 
   };
 }
 
-/** transcript 兜底路径的归一：`USER_INPUT` → UserPromptSubmit、`PLANNER_RESPONSE` → Stop。 */
+/** transcript 兜底路径的归一：`USER_INPUT` → UserPromptSubmit、`PLANNER_RESPONSE` → Stop、
+ *  `ERROR_MESSAGE` → ErrorMessage。 */
 function transcriptInput(r: AgyReport, projectId: number): AgyHookEventInput {
   const line = r.payload?.line ?? {};
   const eventType = r.eventType || 'unknown';
@@ -131,6 +137,8 @@ function transcriptInput(r: AgyReport, projectId: number): AgyHookEventInput {
   } else if (eventType === 'Stop') {
     raw.last_assistant_message = r.payload?.lastPlannerResponse ?? null;
     raw.model = line.model ?? null;
+  } else if (eventType === 'ErrorMessage') {
+    raw.error = typeof line.error === 'string' ? line.error : null;
   } else if (eventType === 'SessionStart') {
     // 'transcript' 而非宿主照会：会话启动信号来自兜底源（同 codex 的 'rollout' 口径），
     // server 的模型闩只认宿主启动源，别把网关模型错标上去。
