@@ -42,7 +42,8 @@ metadata:
 
 1. **hooks 形状**：各宿主 hooks 声明文件形状不同（claude 三层 `hooks.<Event>=[{matcher,hooks}]`；codex `{"hooks":{"<Event>":[…]}}` nested + trust 哈希；其它可能顶层事件名）。**先跑一次实测**再写 capture——形状错了宿主报 unmarshal 错。
 2. **hooks 共享面**：宿主配置可能被 IDE/GUI 等多面共享——capture 写入必须幂等、只动自己的组（marker 判据 = 命令路径段）、清扫严格带标记删除。
-3. **判活缺口**：没有 pid 注册表/锁文件的宿主，判据分层——weave spawn 自记 pid（kill 0）+ 查无登记当未知**绝不误判死**；`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期。
+3. **判活缺口**：没有 pid 注册表/锁文件的宿主，判据分层——weave spawn 自记 pid（kill 0）+ 查无登记当未知**绝不误判死**；`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期。**判活闭环铁律（2026-12-07 用户点名）**：liveness 槽不许交付「恒空图/恒未知」降级实现——交付前必须找到宿主自己的存活判据并实现它（agy = `presence/<id>.lock` 独占探针 + 90s 宽限三态 ce902582、codex = thread-writer-locks、claude = pid 注册表；**全都没有**才准「恒未知」，且要在 unsupportedReasons 里说清找过什么）。自查问句：**liveness 面真的能输出 true/false 吗？恒空图 = 关 pane 按钮/虚线框/绿标全部失明，不是「如实」是「没做完」**。server 装配层再并上 headless 实例账（见 §4.1 判活段）。
+3b. **占位会话（懒建档宿主）全链核查（2026-12-07 用户点名）**：sessionId = instanceId 的占位行会撞上所有「按库行查」的路径——keysTarget（关闭/中断/作答 404，2ea2958a）、消息域 send()、hooks 闸。自查问句：**懒建档宿主首条消息前，列表行、判活、关 pane、投递四条链都通吗？**修一处（如 send 的 unboundInstanceOf）时其余同坑点要一起对账——键序注入域（keysTarget）的 404 落点与消息域是同一个占位行坑，两处都经实例账解析身份。
 4. **指令文件撞名**：`AGENTS.md` 这类生态共用文件会被多个 harness 认——detect 的 markers 不认撞名文件（防假阳性），instruction 链归属记 DECISIONS.md 裁决。
 5. **cwd 判据**：日志源（拉取式兜底）要按 cwd 白名单过滤，但转录/库文件未必带 cwd——先探宿主落盘里 cwd 藏在哪（executor metadata / log 文件 / 会话库 blob），实测到「跨库恒成立」的提取法再写。
 

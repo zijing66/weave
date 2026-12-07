@@ -1070,11 +1070,6 @@ export function withAnswers(
   return out;
 }
 
-/** 旁白文本与既有气泡同文案的归一比对（空白折叠后相等 = 同一句话）。 */
-function sameNarration(a: string, b: string): boolean {
-  return a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
-}
-
 /** 旁白段的线形（镜像 harness 的 NarrationText）：SSE 帧、全量拉、缓存三路同形。 */
 export interface NarrationSeg {
   /** 该条 assistant 消息的时刻（ISO UTC，转录 timestamp）；宿主没带 → null。 */
@@ -1107,14 +1102,9 @@ export function insertNarrationSegs(
   segs: readonly NarrationSeg[],
 ): ConvEntry[] {
   const out = [...entries];
-  // 与既有收尾气泡同文案的跳过：Stop.lam 本来就在（close 气泡先落时）。
-  const closeTexts = out
-    .filter((e) => e.role === 'assistant' && e.narration !== true && e.preQuestion !== true)
-    .map((e) => e.text);
   for (const seg of segs) {
     const key = narrationKeyOf(seg);
     if (!key || !seg.text.trim()) continue;
-    if (closeTexts.some((t) => sameNarration(t, seg.text))) continue;
     const at0 = seg.at!;
     const entry: ConvEntry = {
       key,
@@ -1272,28 +1262,39 @@ export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
   return dedupeNarrationClose(out);
 }
 
-/** 与收尾气泡同文案的旁白/升格段摘掉（派生层持续判据）：insert 侧的同文案跳过
- *  （insertNarrationSegs 的 closeTexts）只在旁白段插入那一刻对比——旁白帧先到、
- *  Stop 事件后落时检查放行，重复气泡一直挂到刷新（2026-12-07 用户实测）。这里
- *  每次派生都对账一遍，两个来路谁先到都不重复。幸存者恒为事件气泡（有 eventId，
- *  翻页游标锚，与刷新后行为一致）；升格段带的 tokens 并过去（usage 读数不丢）。 */
+/** 与收尾气泡同文案的旁白/升格段**按条对账**（派生层持续判据）：insert 侧的同文
+ *  案跳过（insertNarrationSegs 的 closeTexts）只在旁白段插入那一刻对比——旁白帧
+ *  先到、Stop 事件后落时检查放行，重复气泡一直挂到刷新（2026-12-07 用户实测）。
+ *  这里每次派生都对账：每枚收尾气泡只认领它**前面最近的一枚**同文案旁白（那才是
+ *  同一条消息的转录行）；更早的同文案旁白是模型真说了两遍，如实保留；旁白时刻
+ *  晚于收尾的不认领（那是下一轮的同文案消息，等它自己的 Stop）。幸存者恒为事件
+ *  气泡（有 eventId，翻页游标锚）；升格段带的 tokens 并过去（usage 读数不丢）。 */
 function dedupeNarrationClose(entries: ConvEntry[]): ConvEntry[] {
-  const closeAt = new Map<string, number>();
-  entries.forEach((e, i) => {
-    if (e.role === 'assistant' && e.narration !== true && e.narrated !== true && e.preQuestion !== true)
-      closeAt.set(e.text.replace(/\s+/g, ' ').trim(), i);
-  });
-  if (closeAt.size === 0) return entries;
-  let changed = false;
   const out = [...entries];
-  for (let i = out.length - 1; i >= 0; i--) {
-    const e = out[i]!;
-    if (e.role !== 'assistant' || (e.narration !== true && e.narrated !== true)) continue;
-    const hit = closeAt.get(e.text.replace(/\s+/g, ' ').trim());
-    if (hit === undefined) continue;
-    if (e.tokens && out[hit]!.tokens === undefined) out[hit] = { ...out[hit]!, tokens: e.tokens };
-    out.splice(i, 1);
-    changed = true;
+  let changed = false;
+  // 认领过的旁白摘除后下标移位，外层改顺序 + 认领计数同步：每枚收尾气泡只在
+  // 认领方向上前进一枚（i -= claimed），否则同一枚收尾把更早的同文案旁白也摘掉。
+  let i = out.length - 1;
+  while (i >= 0) {
+    const close = out[i]!;
+    if (close.role !== 'assistant' || close.narration === true || close.narrated === true || close.preQuestion === true) {
+      i -= 1;
+      continue;
+    }
+    const key = close.text.replace(/\s+/g, ' ').trim();
+    // 向前找最近一枚同文案旁白（不限 narrated/narration——升格两态都是转录段）
+    let claimed = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const e = out[j]!;
+      if (e.role !== 'assistant' || (e.narration !== true && e.narrated !== true)) continue;
+      if (e.text.replace(/\s+/g, ' ').trim() !== key) continue;
+      if (e.tokens && close.tokens === undefined) out[i] = { ...close, tokens: e.tokens };
+      out.splice(j, 1);
+      changed = true;
+      claimed = 1;
+      break;
+    }
+    i -= 1 + claimed;
   }
   return changed ? out : entries;
 }

@@ -204,6 +204,7 @@ export type {
   SetupStep,
   SetupStepsResponse,
   GatewayApplyResponse,
+  GatewayEntryRow,
 } from './config';
 export type {
   ProjectConfig,

@@ -1672,34 +1672,39 @@ function QuickButton({
 }
 
 /**
- * 项目行会话徽标（跑马灯）：按 harness 分桶——运行中 = 该 harness 图标动效 + 数量
- * （橙），打开 = 同形静态图标 + 数量（暗）。同一 harness 两种状态同时存在则两枚并排
- * （一静一动），不同 harness 各自一枚。计数与状态由全局状态总线统一推导。
+ * 项目行会话徽标：按 harness 分桶合并**一枚**——图标（有运行中带动效，否则
+ * 静态形）+ 「运行中/已打开总数」（分母含运行中）。计数与状态由全局状态总线
+ * 统一推导。
  */
 function SessionBadges({ counts }: { counts: HarnessSessionCounts[] }) {
   const t = useT();
   return (
     <>
-      {counts.map((c) => (
-        <span key={c.harness ?? 'unknown'} className="flex shrink-0 items-center gap-1">
-          {c.running > 0 && (
-            <Tooltip label={t('project.sessionsRunning', { n: c.running })}>
-              <span className="flex items-center gap-0.5">
-                <HarnessIcon harness={c.harness} running />
-                <span className="text-10 font-medium text-orange-300">{c.running}</span>
+      {counts.map((c) => {
+        const opened = c.running + c.open;
+        return (
+          <Tooltip
+            key={c.harness ?? 'unknown'}
+            label={
+              c.running > 0
+                ? t('project.sessionsRunning', { n: c.running, total: opened })
+                : t('project.sessionsOpen', { n: opened })
+            }
+          >
+            <span className="flex shrink-0 items-center gap-0.5">
+              <HarnessIcon harness={c.harness} running={c.running > 0} />
+              <span
+                className={cn(
+                  'text-10 font-medium',
+                  c.running > 0 ? 'text-orange-300' : 'text-neutral-400',
+                )}
+              >
+                {c.running}/{opened}
               </span>
-            </Tooltip>
-          )}
-          {c.open > 0 && (
-            <Tooltip label={t('project.sessionsOpen', { n: c.open })}>
-              <span className="flex items-center gap-0.5">
-                <HarnessIcon harness={c.harness} />
-                <span className="text-10 font-medium text-neutral-400">{c.open}</span>
-              </span>
-            </Tooltip>
-          )}
-        </span>
-      ))}
+            </span>
+          </Tooltip>
+        );
+      })}
     </>
   );
 }

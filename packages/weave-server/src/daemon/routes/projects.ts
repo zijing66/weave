@@ -7,6 +7,7 @@ import { isHarness, HARNESS_KEYS, type Harness } from '@weavecode/core';
 import { HARNESS_DRIVERS } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { configSurfaceFor, messagingSurfaceFor } from '../../surfaces.js';
+import { listGateways } from '../../config/gateways.js';
 import { readBody, sendJson } from '../http.js';
 import { generateToken } from '../auth.js';
 import { handleProjectInit } from './project-init.js';
@@ -22,7 +23,7 @@ import { purgeProjectPipeline } from '../hook-pipeline.js';
 import { hooksRoot } from '../../hooks/mirror.js';
 import { projectHarnesses, probeBinVersion, withProjectHarnesses } from '../project-harnesses.js';
 import { scheduleBootstrapInjection, spawnHeadlessInstance } from '../session-open.js';
-import { getUploadsDir } from '../../db/paths.js';
+import { getUploadsDir, getHarnessConfigDir } from '../../db/paths.js';
 import { PENDING_WT_PREFIX, createSessionWorktree, upsertWorktreeEntry } from '../worktree.js';
 
 /** GET /terminals/visibility 的短 TTL 缓存（桌宠菜单频繁开关不打爆逐窗探测）。 */
@@ -641,6 +642,7 @@ export async function handleProjectRoutes(
     const bin = (spec?.resolveBin?.() ?? spec?.bin) || null;
     const version = bin ? await probeBinVersion(bin) : null;
     const installed = version !== null;
+    const root = getHarnessConfigDir();
     const steps: Array<Record<string, unknown>> = [];
     steps.push({
       id: 'install',
@@ -664,11 +666,14 @@ export async function handleProjectRoutes(
       const gwFile = surface.gateway.file;
       let gwState: 'ok' | 'pending' = 'pending';
       let gwDetail: string | null = null;
+      let gateways: Array<{ id: string; name: string; baseUrl: string; active: boolean }> = [];
       try {
         const values = await surface.read(gwFile, { projectPath: null, homedir: os.homedir() });
         const judged = surface.gateway.configured(values);
         gwState = judged.state;
         gwDetail = judged.detail ?? null;
+        const store = await listGateways(root, harness);
+        gateways = store.gateways.map((g) => ({ id: g.id, name: g.name, baseUrl: g.baseUrl, active: g.id === store.activeId }));
       } catch {
         gwState = 'pending';
       }
@@ -679,6 +684,7 @@ export async function handleProjectRoutes(
         file: gwFile,
         wireFormats: surface.gateway.wireFormats,
         defaultWireFormat: surface.gateway.defaultWireFormat,
+        gateways,
       });
     }
     if (surface) {

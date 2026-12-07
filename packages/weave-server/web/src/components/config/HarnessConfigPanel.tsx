@@ -35,7 +35,6 @@ import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { RowEdit } from './ConfigValueRow';
 import { ConfigVault } from './ConfigVault';
-import { ConfigModelCard } from './ConfigModelCard';
 import { DiffDialog } from './DiffDialog';
 
 const FILE_LABEL: Record<ConfigFileId, MessageKey> = {
@@ -148,19 +147,8 @@ export function HarnessConfigPanel({
   const values = draft ?? view?.values ?? {};
   const managed = view?.managedKeys ?? [];
 
-  // 已拉到的模型候选：模型卡拉取后上提，配置树 `model` 键的下拉数据源（空 = 手敲）
-  const [modelOptions, setModelOptions] = useState<ConfigModelOption[]>([]);
-
-  // 配置里已存的凭据值（模型卡回显用）：ANTHROPIC_API_KEY 优先、AUTH_TOKEN 回退
-  // （与 harness config.ts 的 credential 优先序一致）。
-  const configuredCredentialValue = (() => {
-    const env = valueAt(values, 'env');
-    const read = (name: string): string => {
-      const got = typeof env === 'object' && env !== null ? valueAt(env as Record<string, unknown>, name) : '';
-      return typeof got === 'string' ? got.trim() : '';
-    };
-    return read('ANTHROPIC_API_KEY') || read('ANTHROPIC_AUTH_TOKEN');
-  })();
+  // 模型候选恒空（模型卡已退役——拉取与配置收进步骤条模型步）；配置树下拉退化为手敲
+  const modelOptions: ConfigModelOption[] = [];
 
   const currentValue = useCallback(
     (dotted: string): unknown => valueAt(values, dotted),
@@ -610,26 +598,6 @@ export function HarnessConfigPanel({
         onDuplicate={(id) => void profileAction({ action: 'duplicate', id }, `cfg-dup:${id}`)}
         onRemove={(id) => void profileAction({ action: 'remove', id }, `cfg-remove:${id}`)}
       />
-
-      {/* 该档词表里有 model 键才摆模型卡（global 档写不进去 model） */}
-      {catalog.keys.some((k) => k.key === 'model') && (
-        <ConfigModelCard
-          key={`${target}:${file}:${view.activeId ?? ''}`}
-          harness={target}
-          file={file}
-          projectId={projectId}
-          currentModel={currentValue('model')}
-          configuredBaseUrl={(() => {
-            const env = valueAt(values, 'env');
-            const url = typeof env === 'object' && env !== null ? valueAt(env as Record<string, unknown>, 'ANTHROPIC_BASE_URL') : undefined;
-            return typeof url === 'string' ? url : '';
-          })()}
-          configuredCredential={configuredCredentialValue !== ''}
-          configuredCredentialValue={configuredCredentialValue}
-          onModels={setModelOptions}
-          onApply={(modelId) => setEdit('model', { value: modelId })}
-        />
-      )}
 
       {/* 搜索 / 过滤 / 原始视图 */}
       <div className="flex flex-wrap items-center gap-2">

@@ -21,6 +21,7 @@ import {
   syncBaseline,
   writeSnapshot,
 } from '../config/profiles.js';
+import { listGateways, upsertGateway, removeGateway } from '../config/gateways.js';
 import { readBody, sendJson } from './http.js';
 import { getHarnessConfigDir } from '../db/paths.js';
 import type { WeaveServerDeps } from './server.js';
@@ -494,7 +495,9 @@ export async function handleConfigRoutes(
     }
   }
 
-  // --- 网关配置（读档 → gateway 子面 apply → 主档 + sideEffects 落盘，走备份链） ---
+  // --- 网关配置（读档 → gateway 子面 apply → 主档 + sideEffects 落盘，走备份链）。
+  // action 缺省 = 直接 apply（首配/重放）；save/switch/remove = 具名网关档案管理
+  //（cc-switch 同款多份来回切换；switch 只 apply 条目、不传 model——模型保持原状）。
   if (pathname === '/harness-config/gateway' && req.method === 'POST') {
     const body = await readBodyJson(req);
     if (!body) {
@@ -526,15 +529,76 @@ export async function handleConfigRoutes(
       sendJson(res, 400, { error: ctx });
       return true;
     }
-    const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
-    const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
-    const model = typeof body['model'] === 'string' ? body['model'].trim() : '';
-    const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
-    if (!baseUrl && !authToken && !model) {
-      sendJson(res, 400, { error: 'Missing baseUrl/authToken/model' });
-      return true;
-    }
+    const action = typeof body['action'] === 'string' ? body['action'] : 'apply';
     try {
+      if (action === 'list') {
+        sendJson(res, 200, await listGateways(root, harness));
+        return true;
+      }
+      if (action === 'remove') {
+        const id = typeof body['id'] === 'string' ? body['id'] : '';
+        if (!id) {
+          sendJson(res, 400, { error: 'Missing id' });
+          return true;
+        }
+        sendJson(res, 200, await removeGateway(root, harness, id));
+        return true;
+      }
+      if (action === 'save' || action === 'switch') {
+        const applyEntry = async (entry: { baseUrl: string; authToken: string; wireFormat: string }): Promise<void> => {
+          const view = await surface.read(file, ctx);
+          const applied = gw.apply({ view, ...entry, wireFormat: entry.wireFormat || gw.defaultWireFormat });
+          const current = await surface.read(file, ctx);
+          await pushBackup(root, harness, scopeOf(file, ctx), current);
+          await surface.write(file, ctx, applied.values);
+          const state = await listProfiles(root, harness, scopeOf(file, ctx));
+          await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
+          for (const side of applied.sideEffects ?? []) {
+            // sideEffects 的 values 是要并进该档现值顶层的键（浅合并后整档写）
+            const sideView = await surface.read(side.file, ctx);
+            const merged = { ...sideView, ...side.values };
+            await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);
+            await surface.write(side.file, ctx, merged);
+            const sideState = await listProfiles(root, harness, scopeOf(side.file, ctx));
+            await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
+          }
+        };
+        if (action === 'save') {
+          const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
+          const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
+          const name = typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : '';
+          const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
+          if (!baseUrl || !authToken || !name) {
+            sendJson(res, 400, { error: 'Missing baseUrl/authToken/name' });
+            return true;
+          }
+          const meta = await upsertGateway(root, harness, { name, baseUrl, authToken, wireFormat });
+          await applyEntry({ baseUrl, authToken, wireFormat });
+          sendJson(res, 200, { ok: true, gateway: meta, ...(await listGateways(root, harness)) });
+          return true;
+        }
+        // switch：按 id 取档案 apply（model 不传——除模型之外的配置保持条目原状，
+        // 模型名是每 harness 配置段自己的事，不随切换走）
+        const id = typeof body['id'] === 'string' ? body['id'] : '';
+        const store = await listGateways(root, harness);
+        const entry = store.gateways.find((g) => g.id === id);
+        if (!entry) {
+          sendJson(res, 404, { error: '网关档案不存在' });
+          return true;
+        }
+        await applyEntry({ baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat });
+        sendJson(res, 200, { ok: true, gateway: entry, ...store });
+        return true;
+      }
+      // action = apply（首配/重放：三参直接落盘，可带 model）
+      const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
+      const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
+      const model = typeof body['model'] === 'string' ? body['model'].trim() : '';
+      const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
+      if (!baseUrl && !authToken && !model) {
+        sendJson(res, 400, { error: 'Missing baseUrl/authToken/model' });
+        return true;
+      }
       const view = await surface.read(file, ctx);
       const applied = gw.apply({ view, baseUrl, authToken, model: model || undefined, wireFormat });
       const current = await surface.read(file, ctx);
@@ -543,7 +607,6 @@ export async function handleConfigRoutes(
       const state = await listProfiles(root, harness, scopeOf(file, ctx));
       await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
       for (const side of applied.sideEffects ?? []) {
-        // sideEffects 的 values 是要并进该档现值顶层的键（浅合并后整档写）
         const sideView = await surface.read(side.file, ctx);
         const merged = { ...sideView, ...side.values };
         await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);

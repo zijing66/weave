@@ -46,7 +46,8 @@ export const ANTIGRAVITY_MESSAGING: MessagingSurface = {
   interruptKeys: ['\x1b[27u', '\x1b'],
   forkExtract: ANTIGRAVITY_FORK_EXTRACT,
   unsupportedReasons: {
-    discovery: 'Antigravity has no session registry to enumerate; liveness of externally-started sessions is unknowable',
+    discovery:
+      'Antigravity has no session registry to enumerate; liveness comes from presence-lock probes (<agyHome>/presence/<id>.lock exclusive hold, 2026-12-07), which only cover sessions with a lock file',
     prompt: 'Antigravity has no native peer-messaging channel; prompts reach it via terminal text injection or headless rounds',
     inject: 'Antigravity has no injection channel; ACP session/prompt is the only programmatic input and it is a full turn',
     pathRefs: 'Antigravity has no path-reference grammar (v1)',

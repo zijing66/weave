@@ -290,7 +290,7 @@ describe('countSessionsByHarness', () => {
     ['d', 'failed'],
   ]);
 
-  it('按 harness 分桶，只计运行中/打开，失败/关闭不入桶', () => {
+  it('按 harness 分桶合并一枚：运行中/已打开未运行，关闭/失败不入桶', () => {
     expect(countSessionsByHarness(rows, statuses)).toEqual([
       { harness: 'claude', running: 1, open: 1 },
     ]);
@@ -310,7 +310,7 @@ describe('countSessionsByHarness', () => {
     ]);
   });
 
-  it('压缩中算运行中（会话正忙，项目行不掉成「打开」）', () => {
+  it('压缩中算运行中（会话正忙）', () => {
     const compacting = new Map<string, SessionStatus>([
       ['a', 'compacting'],
       ['b', 'open'],
@@ -322,10 +322,10 @@ describe('countSessionsByHarness', () => {
     ]);
   });
 
-  it('已中断算「打开」— 同在等输入，只是这一轮被 ESC 收的场', () => {
+  it('已中断算「已打开未运行」— 同在等输入，占位（启动中）同算', () => {
     const interrupted = new Map<string, SessionStatus>([
       ['a', 'interrupted'],
-      ['b', 'open'],
+      ['b', 'placeholder'],
       ['c', 'closed'],
       ['d', 'failed'],
     ]);
@@ -335,13 +335,13 @@ describe('countSessionsByHarness', () => {
   });
 
   it('已丢弃（转录没了）不入桶——提示它只会误导成「有会话可用」', () => {
-    const statuses = new Map<string, SessionStatus>([
+    const gone = new Map<string, SessionStatus>([
       ['a', 'gone'],
       ['b', 'gone'],
       ['c', 'gone'],
       ['d', 'gone'],
     ]);
-    expect(countSessionsByHarness(rows, statuses)).toEqual([]);
+    expect(countSessionsByHarness(rows, gone)).toEqual([]);
   });
 
   it('状态缺失按打开计；无会话则无桶', () => {
