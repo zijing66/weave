@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { HelpCircle } from 'lucide-react';
 import { AuthError, login } from '@/lib/auth';
 import { useT } from '@/i18n/I18nProvider';
@@ -7,6 +7,10 @@ import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
 import { WeaveMark } from '@/components/WeaveLogo';
+import { nextTip } from '@/lib/tips';
+
+/** 轮播间隔：一条读得完的最短节奏（用户裁决 2026-12-06：登录框下方轮播 tips）。 */
+const LOGIN_TIP_ROTATE_MS = 6000;
 
 /**
  * 仅密码登录页（无用户名、**无改密入口**——改密只走 CLI `weave chpass <新密码>`）。
@@ -17,6 +21,12 @@ export function LoginPage() {
   const fb = useActionFeedback();
   const [password, setPassword] = useState('');
   const state = fb.stateOf('login');
+  // 轮播 tips：挂载取一条，6s 换一条（顺序圈转：圈内全覆盖、圈间重洗不接同条）
+  const [tip, setTip] = useState(() => nextTip('login'));
+  useEffect(() => {
+    const timer = setInterval(() => setTip(nextTip('login')), LOGIN_TIP_ROTATE_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   const submit = (): void => {
     if (!password) return;
@@ -98,6 +108,13 @@ export function LoginPage() {
           </a>
         </Tooltip>
       </form>
+      {/* 轮播 tips：登录框下方一行小字（框外），6s 一换；key = 文案，换条时重放淡入 */}
+      <p
+        key={tip.key}
+        className="login-tip-fade fixed inset-x-0 bottom-6 px-4 text-center text-11 text-neutral-500"
+      >
+        {t('tips.prefix')}：{t(tip.key)}
+      </p>
     </div>
   );
 }

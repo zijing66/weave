@@ -28,14 +28,30 @@ const BLOCK = [
 
 const WARN = [
   ['email', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b/g],
-  ['home-path', /(?:[A-Za-z]:\\{1,2}Users\\{1,2}|(?:\/home|\/Users)\/)[A-Za-z0-9._-]+/gi],
+  ['home-path', /(?:[A-Za-z]:[\\/]{1,2}(?:Users|home)[\\/][A-Za-z0-9._-]+|(?:\/home|\/Users)\/[A-Za-z0-9._-]+)/g],
   ['ipv4', /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/g],
 ];
+
+/** 本机真实用户名：出现在家目录路径里 = 高置信度身份泄漏，升级为拦截。
+ *  恒等号右边的正则**不含**用户名原文；用户名只进编译出的 RegExp（运行期数据，
+ *  不落打印——脱敏纪律对扫描器自身输出同样适用）。 */
+const REAL_USER =
+  process.env.USERNAME || process.env.USER ||
+  (process.env.USERPROFILE || process.env.HOME || '').split(/[\\/]/).pop() || '';
+const HOME_PREFIX_SRC = String.raw`(?:[A-Za-z]:[\\/]{1,2}(?:Users|home)[\\/]|(?:/home|/Users)/)`;
+const BLOCK_DYNAMIC =
+  REAL_USER.length >= 3
+    ? [['home-path-real-user', new RegExp(HOME_PREFIX_SRC + escapeRegExp(REAL_USER), 'g')]]
+    : [];
 
 /** 占位符不是凭据：模板串、示例值、全同字符一律放过。 */
 const PLACEHOLDER = /(?:<[^>]*>|\.\.\.|\*\*\*|x{4,}|X{4,}|example|placeholder|redacted|dummy|changeme|your[-_]?|test)/i;
 
 const mask = (s) => (s.length <= 6 ? '***' : `${s.slice(0, 3)}…${s.slice(-2)}(${s.length})`);
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function git(args, input) {
   return execFileSync('git', args, {
@@ -85,13 +101,20 @@ function scan(diff) {
     const added = line.slice(1);
     const at = lineNo++;
     if (/privacy-scan:\s*ignore/.test(added)) continue;
-    for (const [kind, rule] of BLOCK) {
+    for (const [kind, rule] of [...BLOCK, ...BLOCK_DYNAMIC]) {
       rule.lastIndex = 0;
       let m;
       while ((m = rule.exec(added))) {
         const value = m[1] ?? m[0];
         if (PLACEHOLDER.test(value)) continue;
-        findings.block.push({ kind, file, at, masked: mask(value) });
+        // 身份类发现（真实用户名路径）打印也走「只出长度」形——mask 的首尾字符
+        // 会漏出用户名碎片（如 Zijing.YAO → …AO），对该类别等于没脱敏。
+        findings.block.push({
+          kind,
+          file,
+          at,
+          masked: kind === 'home-path-real-user' ? `***(${value.length})` : mask(value),
+        });
       }
     }
     for (const [kind, rule] of WARN) {
@@ -101,6 +124,7 @@ function scan(diff) {
         const value = m[0];
         if (kind === 'ipv4' && /^(?:127\.|0\.0\.0\.0)/.test(value)) continue;
         if (PLACEHOLDER.test(value)) continue;
+        if (kind === 'home-path' && REAL_USER.length >= 3 && value.includes(REAL_USER)) continue;
         findings.warn.push({ kind, file, at, masked: mask(value) });
       }
     }

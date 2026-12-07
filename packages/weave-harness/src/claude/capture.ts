@@ -317,8 +317,8 @@ async function main() {
   // No token = project not registered — nothing to attribute the event to.
   if (!token) { process.exit(0); }
 
-  var eventType = parsed.hook_event_name || parsed.event || 'unknown';
-  var sessionId = parsed.session_id || parsed.sessionId || null;
+  var eventType = parsed.hook_event_name || parsed.event || parsed.hookEventName || 'unknown';
+  var sessionId = parsed.session_id || parsed.sessionId || parsed.conversationId || null;
 
   // Stop/SubagentStop 续跑守卫：宿主在「上一枪已经让 agent 继续了」之后，会带着
   // stop_hook_active=true 再问一次；此时必须闭嘴返回成功，否则会把"停止"一直判成

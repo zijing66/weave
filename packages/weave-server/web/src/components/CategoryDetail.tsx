@@ -528,6 +528,7 @@ export function CategoryDetail({
             key={`${projectId}-${isGlobal ? 'global' : 'project'}-${statuslineNonce}`}
             projectId={projectId}
             initialTab={isGlobal ? 'global' : 'project'}
+            harness={runtimeTab === 'all' ? 'claude' : runtimeTab}
           />
         </div>
       )}

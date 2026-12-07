@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useT } from '@/i18n/I18nProvider';
 import { WeaveLogo } from '@/components/WeaveLogo';
+import { pickTip } from '@/lib/tips';
 
-/** 至少亮满一遍四段动效（约 1.3s）——`ready` 来得比动效还快时不把动画吞掉。 */
-const MIN_SHOW_MS = 1500;
+/** 至少亮两秒（用户裁决 2026-12-06：避免一闪而过，tips 也得来得及读）——
+ *  `ready` 来得再快也亮满这段；四段动效一遍约 1.3s，第二遍走到一半淡出。 */
+const MIN_SHOW_MS = 2000;
 /** 减少动效偏好下没有动画可看，别让人白等。 */
 const MIN_SHOW_REDUCED_MS = 250;
 /** 淡出时长，须与 index.css 的 `boot-fade-out` 一致。 */
@@ -39,6 +41,8 @@ export function BootSplash({
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [phase, setPhase] = useState<'show' | 'exit' | 'gone'>('show');
   const mountedAt = useRef(performance.now());
+  // 挂载时定格一条：re-render 不换文案，每次冷启动随机
+  const tip = useMemo(() => pickTip('boot'), []);
 
   useEffect(() => {
     if (!ready || phase !== 'show') return;
@@ -76,6 +80,9 @@ export function BootSplash({
       {/* key = 文案：阶段切换时重挂载，淡入动效重放一拍；右侧 = 已响应接口数 / 总数 */}
       <p key={stageLabel} className="boot-stage-label mt-2 text-11 text-neutral-500">
         {stageLabel} · {done}/{total}
+      </p>
+      <p className="mt-3 max-w-[92%] px-4 text-center text-11 text-neutral-500">
+        {t('tips.prefix')}：{t(tip.key)}
       </p>
     </div>
   );
