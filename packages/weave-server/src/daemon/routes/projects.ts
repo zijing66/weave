@@ -660,7 +660,7 @@ export async function handleProjectRoutes(
     const auth = probe
       ? await probe
           .probe({ homedir: os.homedir() })
-          .catch(() => ({ state: 'unknown' as const, detail: undefined, reason: undefined }))
+          .catch(() => ({ state: 'unknown' as const, detail: undefined, reason: undefined, viaGateway: undefined }))
       : null;
     const authPart = probe
       ? {
@@ -669,6 +669,7 @@ export async function handleProjectRoutes(
           detail: auth?.detail ?? null,
           reason: auth?.reason ?? null,
           loginCommand: probe.loginCommand ?? null,
+          viaGateway: auth?.viaGateway ?? null,
         }
       : null;
     let gatewayPart: Record<string, unknown> | null = null;

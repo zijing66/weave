@@ -128,6 +128,8 @@ export interface SetupStep {
     reason: string | null;
     /** 官方登录命令（如 codex login）；null = 起宿主按提示登录。 */
     loginCommand: string | null;
+    /** ok 走的是自定义网关而非官方登录（显示区分）。 */
+    viaGateway: boolean | null;
   } | null;
   /** 登录与网关步：自定义网关（null = 无网关面）。 */
   gateway?: {

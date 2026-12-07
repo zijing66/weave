@@ -68,6 +68,6 @@ export const CLAUDE_AUTH_PROBE: AuthProbeSurface = {
         reason:
           'Run `claude` and sign in, or set env.ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN in ~/.claude/settings.json.',
       };
-    return { state: 'ok', detail: state };
+    return { state: 'ok', detail: state, viaGateway: state === 'gateway' };
   },
 };

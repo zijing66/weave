@@ -1603,6 +1603,8 @@ export interface AuthProbeSurface {
     detail?: string;
     /** 未认证时的引导依据（英文原文，i18n 由调用方包一层）。 */
     reason?: string;
+    /** ok 走的是自定义网关而非官方登录（web 据此区分「已登录」与「网关认证」）。 */
+    viaGateway?: boolean;
   }>;
 }
 

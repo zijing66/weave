@@ -78,6 +78,6 @@ export const ANTIGRAVITY_AUTH_PROBE: AuthProbeSurface = {
         state: 'none',
         reason: 'Run `agy` and pick a login method (Google OAuth / API key / ADC), or configure a gateway in settings.json.',
       };
-    return { state: 'ok', detail: state };
+    return { state: 'ok', detail: state, viaGateway: state === 'gateway' };
   },
 };
