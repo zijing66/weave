@@ -38,7 +38,7 @@ metadata:
 - **每完成一部分立即路径限定提交**（`git commit -- <路径>`），不攒大提交。
 - 实机验证优先 headless 单发：`<bin> -p "<prompt>" --output-format json`——hooks 触发集、payload 形状、落盘结构全从它取证。
 
-## 2. 五个必查的坑（新 harness 常见撞车点）
+## 2. 六个必查的坑（新 harness 常见撞车点）
 
 1. **hooks 形状**：各宿主 hooks 声明文件形状不同（claude 三层 `hooks.<Event>=[{matcher,hooks}]`；codex `{"hooks":{"<Event>":[…]}}` nested + trust 哈希；其它可能顶层事件名）。**先跑一次实测**再写 capture——形状错了宿主报 unmarshal 错。
 2. **hooks 共享面**：宿主配置可能被 IDE/GUI 等多面共享——capture 写入必须幂等、只动自己的组（marker 判据 = 命令路径段）、清扫严格带标记删除。
@@ -47,6 +47,7 @@ metadata:
 3c. **Stop 载荷必须带收尾正文（lam，4bea69d9）**：claude/codex 的 Stop hook 原生带 `last_assistant_message`，别的宿主未必（agy 载荷只有 termination_reason/last_user_input/model）——对话面板的收尾气泡靠它出，旁白面补采的最终回答段也靠它归位。自查问句：**归一后的 Stop 事件 `raw.last_assistant_message` 有正文吗？没有 = 对话面板每轮的回答气泡缺失，旁白段全部降级为「过程输出」灰泡——普通回答被当中间输出，用户读感就是「回复丢了」**。修法范式 = 归一时尾读转录补正文（narration 同一文法、有界尾读、worker 线程、读不到不猜），别去动 capture 订阅集或兜底让位规则。
 4. **指令文件撞名**：`AGENTS.md` 这类生态共用文件会被多个 harness 认——detect 的 markers 不认撞名文件（防假阳性），instruction 链归属记 DECISIONS.md 裁决。
 5. **cwd 判据**：日志源（拉取式兜底）要按 cwd 白名单过滤，但转录/库文件未必带 cwd——先探宿主落盘里 cwd 藏在哪（executor metadata / log 文件 / 会话库 blob），实测到「跨库恒成立」的提取法再写。
+6. **实例身份绑定断链（2026-12-08 codex 双卡定案）**：宿主会话 id ≠ 进程号 ≠ 终端实例 id——hook env 的 `WEAVE_INSTANCE_ID` 只在「hook 生在会话自己进程树内」时可信（实测判据，不照抄同类宿主结论——agy 曾照抄 codex 的「共享 daemon 失真」被推翻）；hook 由共享进程代跑的宿主要另走确定性身份通道（`ResumeCommandSpec.precreate` 预建 / resume 起手绑），否则占位卡永不退场。自查问句：**新建会话发首条消息后，列表是单卡且终端按钮转绿吗？出现「真会话 + 永久占位」双卡 = 身份通道不成立**。详见 slots.md 横切规则 11。
 
 ## 3. 走查清单（按序执行）
 
@@ -198,9 +199,12 @@ env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json ga
 
 **取证手法**：探宿主二进制用 python 全量读内存 + 正则（`grep -a` 对 130MB+ 的 Go 二进制会超时）；TUI 读屏用 node-pty（server 包内）+ ANSI 清洗；**面板键序注入被 Kitty 协议吞是通病**——真键序取证要 Kitty 编码方向键或真人手敲。
 
+**hook env 信源纠偏（2026-12-08 实测推翻录入假设）**：agy 的 `paneEnvSource` 初录为 `'launch'`（照抄 codex 的「hook 由共享 daemon 代跑 env 失真」）——本机运行时取证（挂在 Stop 上的 dump 脚本）证明 agy hook 进程 env 里 `WEAVE_INSTANCE_ID` 逐条在场（多实例各报各的 id、与 conversationId 一一对应）：**hook 生在 weave spawn 的 agy 进程树内，env 不失真**，已纠偏为 `'hook'`（连带修复 headless title 认领链）。教训：**「谁跑 hook」必须实测，不能照抄同类宿主的结论**——codex 的失真根因是它自己的共享 app-server 架构，不迁移。
+
 ### 4.3 待办
 
 - 撞车裁决：`.agents/` 与 codex 生态根的 classify 顺序、AGENTS.md instruction 链合一序——记 DECISIONS.md。
+- agy TUI 内换会话的 handoff：`sessionHandoffOf` 不映射 `raw.reason`/`raw.source`，force 改绑大概率不生效（SessionEnd 时点未实测，DECISIONS 2026-12-08 登记）。
 
 ### 4.6 生命周期档位与懒建档配套面（2026-12-07 定案）
 

@@ -14,6 +14,7 @@ import { MessageDeliverer } from '../hooks/message-deliverer.js';
 import { SessionRepository } from '../repositories/sessions.js';
 import { HookEventRepository } from '../repositories/hook-events.js';
 import { readWorktreeRegistry } from '../daemon/worktree.js';
+import { startSessionInProject } from '../daemon/routes/projects.js';
 import type { ProjectOpener } from '../daemon/opener.js';
 
 describe('POST /projects/:id/new-session', () => {
@@ -390,6 +391,78 @@ describe('POST /projects/:id/new-session', () => {
     it('worktree 非布尔值 → 400', async () => {
       const id = await makeProject('wt-bad', ['claude']);
       expect((await post(`/projects/${id}/new-session`, { worktree: 'yes' })).status).toBe(400);
+    });
+  });
+
+  // headless 预建分支：直接调执行核（假 registry 覆盖真 codex，不真起 app-server；
+  // executionMode 强制 headless，绕开终端 preset）。
+  describe('startSessionInProject headless 预建（precreate）', () => {
+    const fakeSpec = (precreate?: (cwd: string) => Promise<string | null>) => ({
+      supported: true,
+      bin: 'fake-bin',
+      args: (id: string) => ['exec', 'resume', id, '-'],
+      promptStdin: true,
+      openArgs: (id: string) => ['resume', id],
+      ...(precreate ? { precreate } : {}),
+    });
+
+    const run = async (spec: ReturnType<typeof fakeSpec>, title?: string) => {
+      const id = await makeProject(`pre-${Math.random().toString(36).slice(2, 7)}`, ['codex']);
+      const project = projects.getById(id)!;
+      const binds: Array<[string, string]> = [];
+      const titled: Array<[string, string]> = [];
+      const spawns: Array<{ instanceId: string; args: string[]; env: Record<string, string>; cwd: string }> = [];
+      const deps = {
+        projects,
+        harnesses: { get: (h: string) => (h === 'codex' ? { resume: spec } : undefined) },
+        runtimeSupervisor: {
+          spawnInstance: async (payload: { instanceId: string; args: string[]; env: Record<string, string>; cwd: string }) => {
+            spawns.push({ instanceId: payload.instanceId, args: payload.args, env: payload.env, cwd: payload.cwd });
+          },
+        },
+        agentInstances: {
+          bindSession: (instanceId: string, sessionId: string) => binds.push([instanceId, sessionId]),
+        },
+        hookSessions: {
+          getBySessionId: (sessionId: string) => ({ sessionId }),
+          setPendingTitle: (sessionId: string, t: string) => titled.push([sessionId, t]),
+        },
+      };
+      const res = await startSessionInProject(deps as never, project, {
+        harness: 'codex',
+        executionMode: 'headless',
+        ...(title ? { title } : {}),
+      });
+      // title 认领是 500ms 一拍的限时轮询（行落库后挂 pending）——等一拍再收账。
+      await new Promise((r) => setTimeout(r, 650));
+      return { res, binds, titled, spawns };
+    };
+
+    it('预建成功：openArgs resume 形起、实例起手即绑、title 直挂已知 id', async () => {
+      const { res, binds, titled, spawns } = await run(fakeSpec(async () => 'pre-0001'), '任务一');
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.command).toBe('fake-bin resume pre-0001');
+      expect(spawns).toHaveLength(1);
+      expect(spawns[0]!.args).toEqual(['resume', 'pre-0001']);
+      expect(spawns[0]!.env['WEAVE_INSTANCE_ID']).toBe(spawns[0]!.instanceId);
+      expect(binds).toEqual([[spawns[0]!.instanceId, 'pre-0001']]);
+      expect(titled).toEqual([['pre-0001', '任务一']]);
+    });
+
+    it('预建失败（null）→ 回落裸起：不绑实例、title 走 instanceId 轮询分支', async () => {
+      const { res, binds, titled, spawns } = await run(fakeSpec(async () => null));
+      expect(res.ok).toBe(true);
+      expect(spawns[0]!.args).toEqual([]);
+      expect(binds).toEqual([]);
+      expect(titled).toEqual([]);
+    });
+
+    it('无 precreate 能力面（claude 形）→ 裸起不绑，spawn env 照带实例 id', async () => {
+      const { res, binds, spawns } = await run(fakeSpec());
+      expect(res.ok).toBe(true);
+      expect(spawns[0]!.args).toEqual([]);
+      expect(binds).toEqual([]);
     });
   });
 });

@@ -514,6 +514,44 @@ describe('handleIngestedRecords：SSE + 规则分发 + outbox 顺延', () => {
     expect(claimed).toEqual([['s-codex', 'codex', project.id]]);
   });
 
+  it('实例绑定信源闸：launch 的 harness 不采 hook env 的 WEAVE_INSTANCE_ID（含非空错值）；hook 照绑', () => {
+    const projects = new ProjectRepository(db);
+    const project = projects.register({ path: '/proj', name: 'p', token: TOKEN, source: 'init' });
+    const hookEvents = new HookEventRepository(db);
+    const binds: Array<[string, string, boolean]> = [];
+    const deps = {
+      projects,
+      hooksDir,
+      bus,
+      paneEnvSource: (h: string) => (h === 'codex' ? 'launch' : 'hook') as 'launch' | 'hook',
+      agentInstances: {
+        bindSession: (id: string, sessionId: string, force?: boolean) =>
+          binds.push([id, sessionId, force === true]),
+      },
+      messagePipe: {
+        hasQueued: () => false,
+        flushSession: async () => {},
+      },
+    };
+
+    const record = (source: 'claude' | 'codex', sessionId: string) => {
+      const eventType = 'Stop';
+      const payload = JSON.stringify({ eventType, raw: {} });
+      return {
+        eventId: hookEvents.insert({ projectId: project.id, source, eventType, sessionId, payload }),
+        projectId: project.id,
+        input: { projectId: project.id, source, eventType, sessionId, payload },
+        // 共享 daemon 冻结 env：codex 的上报带着别的实例的旧值（2026-12-07 活体
+        // 双卡根因）——不许采。
+        terminalEnv: { WEAVE_INSTANCE_ID: 'wvi-frozen-old' },
+      };
+    };
+
+    handleIngestedRecords(deps, [record('claude', 's-claude')]);
+    handleIngestedRecords(deps, [record('codex', 's-codex')]);
+    expect(binds).toEqual([['wvi-frozen-old', 's-claude', false]]);
+  });
+
   it('PostModelSwitch 的 to_model 交给会话探测（切完标签立刻变，不等下一轮）', () => {
     const projects = new ProjectRepository(db);
     const project = projects.register({ path: '/proj', name: 'p', token: TOKEN, source: 'init' });

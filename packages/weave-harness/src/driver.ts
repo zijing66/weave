@@ -380,6 +380,13 @@ export interface ResumeCommandSpec {
    * harness 无需引导（claude 启动即发 SessionStart）。
    */
   bootstrapText?(projectName: string): string;
+  /**
+   * 新会话的确定性身份预建（可选）：spawn 前先从宿主拿到会话 id，调用方以
+   * `openArgs(id)` 交互 resume 形起 TUI 并起手绑定实例——宿主自己生成 id 且
+   * hook env 不归当前会话进程的 harness（codex：hook 由共享 app-server 代跑）
+   * 靠它消除「占位卡永不退场」。null = 预建失败，调用方回落裸起（照常可用）。
+   */
+  precreate?(cwd: string): Promise<string | null>;
 }
 
 /**

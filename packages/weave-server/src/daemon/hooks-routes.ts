@@ -358,7 +358,10 @@ export async function handleHooksRoutes(
     const knownSessionIds = new Set(sessions.map((s) => s.sessionId));
     const placeholders: Array<(typeof rows)[number]> = [];
     for (const inst of deps.agentInstances?.listHeadless() ?? []) {
-      if (inst.harnessSessionId) continue;
+      // 已绑且真行已入库 → 退场。已绑但真行尚未入库（预建/resume 起手绑定后、
+      // rollout session_meta 或首个 hook 事件落地前）照合成占位——绑定的会话行
+      // 出现（knownSessionIds 命中）即退场，消除「绑定已知却一张卡都没有」的窗口。
+      if (inst.harnessSessionId && knownSessionIds.has(inst.harnessSessionId)) continue;
       if (inst.status !== 'running' && inst.status !== 'starting') continue;
       if (projectId !== undefined && inst.projectId !== projectId) continue;
       if (knownSessionIds.has(inst.id)) continue;

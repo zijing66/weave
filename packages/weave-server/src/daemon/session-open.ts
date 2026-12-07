@@ -416,6 +416,10 @@ export async function openSessionTerminal(
         missingSupervisorStatus: 503,
       });
       if (!spawned.ok) return spawned;
+      // 起手绑定：resume 的 sessionId 已知（宿主会话 id），实例行在 spawnInstance
+      // 内已落库——立即绑上，不等懒触发的首个 hook 事件（恢复场景的占位双卡
+      // 窗口归零；后续 TUI 内 /resume 换会话仍由 inbox handoff 的 force 分支管）。
+      deps.agentInstances?.bindSession(spawned.instanceId, sessionId);
       return { ok: true, sessionId, command: argv.join(' '), cwd: runCwd, instanceId: spawned.instanceId };
     }
     if (target) {

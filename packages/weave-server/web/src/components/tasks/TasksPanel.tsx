@@ -212,19 +212,17 @@ export function TasksPanel({
   /** 选中行的 harness（行后到 = 补拉完成/行补丁）：变了才重试挂对话。 */
   const selectedHarness = sessions?.find((s) => s.sessionId === selectedId)?.harness;
 
-  /** 占位行退场跟移：选中是占位行（sessionId = instanceId，agy 建档前的合成卡）且
-   *  真行已出现（同项目、更新建）→ 选中切到真行。真行 = 非 placeholder 且晚于占位
-   *  行建卡时刻——同项目多开时按「最近创建」取，错切回占位行自身被 placeholder
-   *  过滤挡住。 */
+  /** 占位行退场跟移：选中是占位行（sessionId = instanceId，建档前的合成卡）且
+   *  真行已出现 → 选中切到真行。真行 = `webInstanceId` 与占位行的 instanceId
+   *  **精确相等**（服务端从实例绑定派生的锚）——同项目多开各绑各的，绝不按
+   *  项目/harness/时间猜（猜会切到别人的会话）。 */
   const placeholderSelected = sessions?.find((s) => s.sessionId === selectedId && s.placeholder);
   const promotedId = useMemo(() => {
     if (!placeholderSelected) return null;
-    const t = new Date(placeholderSelected.createdAt).getTime();
-    const real = (sessions ?? [])
-      .filter((s) => !s.placeholder && s.projectId === placeholderSelected.projectId && s.harness === placeholderSelected.harness)
-      .filter((s) => new Date(s.createdAt).getTime() >= t)
-      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-    return real[0]?.sessionId ?? null;
+    const anchor = placeholderSelected.sessionId;
+    return (
+      (sessions ?? []).find((s) => !s.placeholder && s.webInstanceId === anchor)?.sessionId ?? null
+    );
   }, [placeholderSelected, sessions]);
   useEffect(() => {
     if (promotedId && promotedId !== selectedId) setSelectedId(promotedId);
@@ -589,15 +587,23 @@ export function TasksPanel({
         async () => {
           if (headlessNewSession || webMode) {
             // headless（B4）：Runtime Host 持 PTY。**停在对话面**——会话行绑定
-            // 落地后终端按钮转绿，再点那一下才进 TUI。
-            const known = new Set((sessionsRef.current ?? []).map((s) => s.sessionId));
-            await api.startHeadlessSession(projectId, harness);
-            if (harness && HARNESS_LIFECYCLE[harness].sessionMarkers.length === 0) return;
-            await waitNewSession(known);
-            // 落在新会话的对话面（选中即挂对话；终端等用户再点那一下）。
-            const created = sessionsRef.current?.find((s) => !known.has(s.sessionId));
-            if (created) {
-              setSelectedId(created.sessionId);
+            // 落地后终端按钮转绿，再点那一下才进 TUI。等待按**实例锚**：占位行
+            // `sessionId === instanceId`、真行 `webInstanceId === instanceId` 精确
+            // 命中（服务端回执带 instanceId）——不扫「列表里多出来的行」，同项目
+            // 并发新建也不会选到别人的会话。
+            const res = await api.startHeadlessSession(projectId, harness);
+            await gate.current.wait(`new:${projectId}:${res.instanceId}`, () => {
+              const rows = sessionsRef.current ?? [];
+              return (
+                rows.some((s) => s.sessionId === res.instanceId || s.webInstanceId === res.instanceId) ===
+                true
+              );
+            });
+            const hit = (sessionsRef.current ?? []).find(
+              (s) => s.sessionId === res.instanceId || s.webInstanceId === res.instanceId,
+            );
+            if (hit) {
+              setSelectedId(hit.sessionId);
               if (!isDesktop) setPaneOpen(true);
             }
             return;

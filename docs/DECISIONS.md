@@ -2,6 +2,11 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-08
+
+- **Codex 新会话双卡根因与确定性预建链定案**（起因 = 用户报「创建 Codex 对话、发一条消息后多出一张卡」+ 身份裁决原话「如果是共享进程，那你完全可以通过别的ID进行关联，并不一定非要对齐是这个进程ID」「抽象面只是定义这个会话的唯一标识，并没有说一定是具体的某一个进程号」）：根因 = 实例 `wvi-*` 永不绑定——hook env 的 `WEAVE_INSTANCE_ID` 由共享 app-server 代跑（env 冻结在 daemon 启动地）到不了 codex 的 hook 进程，占位卡永不退场（与真会话卡并存）。预建链探针（隔离 CODEX_HOME）推翻两版设计后定案：① `thread/start` 新线程 rollout **懒物化**（首回合才落盘），同进程/跨进程 `thread/fork` 都报 `no rollout found` ⇒ 「start → fork」链对空线程不可行；② `thread/read {includeTurns:true}` 对活加载线程先跑 `persist_thread` 再做 turns 水化（0.174 水化报 -32601 但物化已完成，副作用先于报错）——这是唯一免模型调用的物化通道（`thread/archive` 也物化但会归档）；③ 终形 = start → read(includeTurns) → read 取 `thread.path` + existsSync 自验 → 直接 `codex resume <startId>`（fork 弃用，无源线程残留问题）。**信源闸补**：inbox 的实例绑定消费乘 `paneEnvSource` 同一道闸（'launch' 不采，含非空错值——防共享进程冻结 env 串绑）。**web 跟移删猜测**：TasksPanel 原「同项目/同 harness/更新创建挑最新」接替被否——按 `webInstanceId === instanceId` 精确锚（新建等待同锚，不再扫「列表里多出来的行」）。
+- **agy `paneEnvSource: 'launch'` 是未实测误判（本机运行时证据推翻）**：录入时照抄 codex 的「hook 由共享 daemon 代跑 env 失真」假设（459178d3，2026-12-06）；实测（`%TEMP%/agy-dump3.log`，挂在 Stop 上的取证脚本）hook 进程 env 里 `WEAVE_INSTANCE_ID` 逐条在场（五个实例各报各的 id、与 conversationId 一一对应）⇒ agy hook 生在 weave spawn 的进程树内，env 不失真。纠偏为 `'hook'`，连带修复 headless 新起带 title 的认领链（`scheduleSessionTitle` → `sessionIdOfInstance` 扫 paneEnvs，原 'launch' 下恒 30s 超时）。教训入 onboarding skill：**「共享 daemon env 失真」的判定必须实测，不能照抄同类宿主结论**。遗留登记不修：agy `sessionHandoffOf` 不映射 `raw.reason`/`raw.source`，TUI 内换会话的 force 改绑大概率不生效（SessionEnd 时点未实测）。
+
 ## 2026-12-07
 
 - **weave-relay 内置 skill：跨 harness 会话转发定案**（起因 = 用户问「weave init 插入的块是否支持跨 harness 的发送消息方式指引」+ 两点澄清原话「codex应当是有消息投递的，agy不确定，你需要从官网获取」「对于此类轻量常用api，你是否可加入weave内置skill，默认用户级安装，避免全量mcp进入上下文」）：

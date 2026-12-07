@@ -134,6 +134,26 @@ function scheduleSessionTitle(
 }
 
 /**
+ * 按已知 sessionId 挂 pending title（预建成功的 new-session）：id 在 spawn 前就
+ * 拿到了，但会话行要等宿主侧落账（rollout session_meta / 首个 hook 事件）才存在
+ * ——setPendingTitle 只对已存在的行生效，限时轮询行落库再挂。超时放弃：会话照常
+ * 跑，只是没改名。
+ */
+function scheduleSessionTitleByKnownId(deps: WeaveServerDeps, sessionId: string, title: string): void {
+  const deadline = Date.now() + 30_000;
+  const poll = (): void => {
+    setTimeout(() => {
+      if (deps.hookSessions?.getBySessionId(sessionId)) {
+        deps.hookSessions.setPendingTitle(sessionId, title);
+        return;
+      }
+      if (Date.now() < deadline) poll();
+    }, 500);
+  };
+  poll();
+}
+
+/**
  * 在项目里起一个新会话（new-session 路由与联邦 sessions.create 共用的执行核）。
  * harness 校验（integrated/canStartSession/501）在这里；调用方先做完自己的门
  * （存在性 404、请求体校验、caller 范围闸）。
@@ -205,24 +225,40 @@ export async function startSessionInProject(
       opts.executionMode === 'headless' ||
       terminalBackendFor(settings.terminal).hostsSessions === 'headless'
     ) {
+      // 确定性身份预建（能力面可选）：宿主在 spawn 前给出会话 id（codex：短命
+      // app-server 物化 rollout），TUI 以 openArgs(id) resume 形起、实例起手即绑
+      // ——hook env 不归当前会话进程的 harness 靠它消除「占位卡永不退场」。
+      // 失败（null）回落裸起：会话照常可用，绑定回到旧态（不更糟）。
+      let preId: string | null = null;
+      if (spec.precreate && spec.openArgs) {
+        preId = await spec.precreate(cwd).catch(() => null);
+      }
       const spawned = await spawnHeadlessInstance(
         deps,
         { projectId: project.id, harness: picked!.id },
         {
           command: spec.bin,
-          args: [...(spec.launchArgs ?? []), ...launchFlags],
+          args: preId
+            ? [...(spec.launchArgs ?? []), ...launchFlags, ...spec.openArgs!(preId)]
+            : [...(spec.launchArgs ?? []), ...launchFlags],
           cwd,
           launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
           resolvedCommand: spec.resolveBin?.() ?? undefined,
         },
       );
       if (!spawned.ok) return spawned;
+      if (preId) deps.agentInstances?.bindSession(spawned.instanceId, preId);
       // headless 的 title 认领：按 spawn 回执的 instanceId 反查（hook 旁路 env 带
-      // WEAVE_INSTANCE_ID），origin 恒 null（无外部终端回执）。
+      // WEAVE_INSTANCE_ID），origin 恒 null（无外部终端回执）。预建成功时 sessionId
+      // 已知——等会话行落库（rollout session_meta / 首个 hook 事件）后直接挂 pending。
       if (typeof opts.title === 'string' && opts.title.trim()) {
-        scheduleSessionTitle(deps, null, opts.title.trim(), spawned.instanceId);
+        if (preId) scheduleSessionTitleByKnownId(deps, preId, opts.title.trim());
+        else scheduleSessionTitle(deps, null, opts.title.trim(), spawned.instanceId);
       }
-      return { ok: true, command: argv.join(' '), cwd, instanceId: spawned.instanceId };
+      const spawnedArgv = preId
+        ? [spec.bin, ...(spec.launchArgs ?? []), ...launchFlags, ...spec.openArgs!(preId)]
+        : argv;
+      return { ok: true, command: spawnedArgv.join(' '), cwd, instanceId: spawned.instanceId };
     }
     // 定点落子（可选 target = list_terminals 的 targetId）：能力归后端——enumerable
     // preset 才有定点通道，其余明确报因；目标没了 / 长满了 throw 转前端报因，
