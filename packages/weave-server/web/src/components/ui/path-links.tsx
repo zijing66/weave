@@ -240,12 +240,28 @@ export function remarkPaths(sessionId: string): () => (tree: unknown) => void {
         }
       }
       // 行内 code **整体就是一个路径**时（模型写路径习惯加反引号）也换 chip；
-      // 带空格/不像路径的照旧原样。code 块内部仍不碰。
+      // 带空格/不像路径的照旧原样。
       if (child.type === 'inlineCode' && typeof child.value === 'string' && isWholePathLike(child.value)) {
         out.push({
           type: 'link',
           url: `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(child.value)}`,
           children: [{ type: 'text', value: child.value }],
+        });
+        changed = true;
+        continue;
+      }
+      // 围栏 code **整块就是一个纯路径**时整块换 chip（用户 2026-12-07 裁决）：
+      // 块里只有路径一个内容，换掉不丢信息（路径原文在 chip 上）。非纯路径的
+      // 代码块照旧原样——代码内部不识别。
+      if (child.type === 'code' && typeof child.value === 'string' && isWholePathLike(child.value.trim())) {
+        const p = child.value.trim();
+        out.push({
+          type: 'paragraph',
+          children: [{
+            type: 'link',
+            url: `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(p)}`,
+            children: [{ type: 'text', value: p }],
+          }],
         });
         changed = true;
         continue;

@@ -746,6 +746,27 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
     expect(again.find((e) => e.key === 'u-b')?.narrated).toBe(true);
     expect(again.find((e) => e.key === 'u-a')?.narration).toBe(true);
   });
+
+  it('旁白帧先到、Stop 后落（2026-12-07 用户实测的重复气泡竞态）：升格段与事后落地的收尾气泡同文案时摘旁白、留事件气泡，tokens 并过去', () => {
+    // 先到：旁白段（升格后 narrated、带 tokens），此刻收尾气泡还没落
+    const first = promoteNarration(
+      insertNarrationSegs(
+        [{ key: 'e1', eventId: 1, role: 'user', at: at(1), text: '问' }],
+        [{ at: at(5), text: '答完了', uuid: 'u-b', promptIndex: 0, turnIndex: 0, tokens: { in: 10, out: 5 } }],
+      ),
+    );
+    expect(first.filter((e) => e.role === 'assistant')).toHaveLength(1);
+    // 后落：Stop 收尾气泡（无 tokens）——再派生一拍，重复的升格段摘掉
+    const withClose = first
+      .map((e) => (e.key === 'u-b' ? { ...e, narrated: true } : e))
+      .concat([{ key: 'e9', eventId: 9, role: 'assistant', at: at(9), text: '答完了' }]);
+    const second = promoteNarration(
+      insertNarrationSegs(withClose, [{ at: at(5), text: '答完了', uuid: 'u-b', promptIndex: 0, turnIndex: 0 }]),
+    );
+    const assistants = second.filter((e) => e.role === 'assistant');
+    expect(assistants.map((e) => e.key)).toEqual(['e9']);
+    expect(assistants[0]!.tokens).toEqual({ in: 10, out: 5 });
+  });
 });
 
 describe('mergeNewestPage（最新一页续接对账）', () => {
