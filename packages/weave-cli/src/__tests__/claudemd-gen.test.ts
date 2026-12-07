@@ -85,7 +85,7 @@ describe('generateClaudeMdSection', () => {
     expect(section).not.toContain('# p\n');
   });
 
-  it('每个模板都带会话引用写法（#<id>「<名>」 + 名字才是地址）', () => {
+  it('每个模板都带会话引用写法（#<id>「<名>」 + 名字才是地址 + 跨 harness 走 weave-relay）', () => {
     setLocale('zh-CN');
     for (const template of ['minimal', 'standard', 'full'] as const) {
       const section = generateClaudeMdSection({ template, projectName: 'p' });
@@ -93,6 +93,8 @@ describe('generateClaudeMdSection', () => {
       expect(section).toContain('#<会话 id>「<会话名>」');
       expect(section).toContain('SendMessage');
       expect(section).toContain('ListAgents');
+      expect(section).toContain('send_message_to_thread');
+      expect(section).toContain('weave-relay');
     }
     setLocale('en');
   });

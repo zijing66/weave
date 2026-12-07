@@ -14,7 +14,7 @@ export const tipsZh = {
   // —— conv 首批 ——
   'tips.conv.1': '在气泡里划选文字后按空格，直接引用进输入框',
   'tips.conv.2': '输入 @ 唤出文件引用选择器，可一次勾选多个文件',
-  'tips.conv.3': '输入 # 唤出会话选择器，把消息转发给另一个会话',
+  'tips.conv.3': '输入 # 唤出会话选择器，标注后的内容由目标会话转发（跨 harness 走 weave-relay）',
   'tips.conv.4': '回退（/rewind）：选一条消息退到它之前，原消息回到输入框可改后再发',
   'tips.conv.5': '旁路提问不占主对话上下文（claude 的 /btw），回答只回到旁路面板',
   'tips.conv.6': '会话卡在提问时，可以直接在网页上远程作答',
@@ -82,7 +82,7 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.boot.8': 'Status line config feeds the harness TUI; without a channel it shows on the conversation footer',
   'tips.conv.1': 'Select text in a bubble and press Space to quote it into the input',
   'tips.conv.2': 'Type @ to open the file reference picker; multiple files can be checked at once',
-  'tips.conv.3': 'Type # to pick another session and forward the message to it',
+  'tips.conv.3': 'Type # to pick another session; the target relays it (cross-harness via weave-relay)',
   'tips.conv.4': 'Rewind: pick a message to roll back; the original returns to the input for editing',
   'tips.conv.5': "Side questions stay out of the main context (claude's /btw); answers land in the side panel",
   'tips.conv.6': 'When a session is blocked on a question, answer it right from the dashboard',

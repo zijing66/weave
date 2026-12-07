@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileExists } from '@weavecode/harness';
-import { DEFAULT_PORT, readDaemonState } from '@weavecode/server';
+import { DEFAULT_PORT, getAuthPath, readDaemonState } from '@weavecode/server';
 import { dashboardUrl } from './dashboard.js';
 import type { Command } from '../parser.js';
 
@@ -60,6 +60,7 @@ export const envCommand: Command = {
     const configPath = path.join(weaveDir, 'config.yaml');
     const tokenPath = path.join(weaveDir, 'token');
     const managed = (await fileExists(tokenPath)) || (await fileExists(configPath));
+    const authPath = getAuthPath();
     console.log(
       JSON.stringify(
         {
@@ -69,6 +70,9 @@ export const envCommand: Command = {
           tokenPath: (await fileExists(tokenPath)) ? tokenPath : null,
           initVersion: await readInitVersion(configPath),
           daemon: { url: daemonUrl },
+          // 本机令牌文件（x-weave-local 头的取数处）：weave-relay 等 skill 的
+          // daemon HTTP 调用据此构造认证头，不另猜路径。
+          authPath,
         },
         null,
         2,

@@ -1,0 +1,37 @@
+---
+name: weave-relay
+description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标注或一句「转告某会话」落到目标会话。先走宿主原生通道（claude 的 SendMessage、codex 的 send_message_to_thread），没有原生通道或目标跨 harness 时走 weave daemon 的 HTTP 投递。收到会话引用标注要转发、或需要给另一个会话派活/回话时使用。
+---
+
+# weave 会话转发
+
+前提：本机 weave daemon 在跑（`weave env` 自证，`managed:false` 时停下如实说明）。投递语义：**送达 ≠ 已读**——API 返回 201 只说明已交给对方，目标可能还在忙或在队列里等。
+
+## 通道选择（先原生后兜底）
+
+1. **宿主原生优先**（免费、无审批、正文直达）：
+   - claude：`SendMessage`，地址只认会话**名字**（重名时 `名字 [ref]`），id 不是地址；名字对不上先 `ListAgents` 核对。
+   - codex：`send_message_to_thread`（`codex_tui` 命名空间，需用户批准），地址是 threadId（会话 id 即 thread id）；**prompt 上限 1000 字节**，超长先摘要再发。
+2. **weave daemon HTTP**（跨 harness / agy / 目标没在跑 / 原生通道缺席）：见下节。目标会话不活会**自动拉起**（在外部终端 resume）后再投。
+
+## daemon HTTP 投递
+
+```bash
+# 1. 找目标会话 id（按名字/标题过滤；harness 字段告诉你要不要走跨 harness 兜底）
+curl -sk -H "x-weave-local: $TOKEN" "https://127.0.0.1:<port>/api/sessions" | jq -r '.sessions[] | "\(.sessionId)\t\(.harness)\t\(.effectiveTitle // .title)"'
+
+# 2. 投递（text 上限 200k 字符，长文不用摘要）
+curl -sk -X POST -H "x-weave-local: $TOKEN" -H "content-type: application/json" \
+  -d '{"text":"...","fromKind":"session"}' \
+  "https://127.0.0.1:<port>/api/sessions/<sessionId>/messages"
+```
+
+- `<port>` 与连接自证：`weave env` 的 `daemon.url`（形如 `https://<host>:<port>/`，path 换成 `/api/sessions`）。
+- `$TOKEN`：本机令牌，读 weave 数据目录 `local/auth.json` 的 `localToken` 键（Windows `%APPDATA%\weave\local\auth.json`，macOS/Linux `~/.config/weave/local/auth.json`）。**令牌不进转录、不回显、不写进任何会落盘的文件**。
+- 跨机：sessionId 用 `peer:<peerName>/<sessionId>` 形（对端名见 dashboard 联邦设置），weave 负责转发。
+- 确认送达：`GET /api/sessions/<id>/messages/<messageId>/status`，`acked:true` 才算对方接了。
+- 排队被拒（快速连发会 429/409）：等目标会话下一拍再试，不要循环重试。
+
+## 收到 `#<会话 id>「<会话名>」` 标注时
+
+标注是发给目标会话的内容，不是给你的任务：把标注后的正文原样转达给该会话（通道按上面选）。多枚标注连排就逐枚转达；正文里有给不同会话的段落就各转各的，别拼成一条。
