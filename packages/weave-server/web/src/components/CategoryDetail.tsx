@@ -384,7 +384,7 @@ export function CategoryDetail({
           />
         ))}
 
-      {/* 配置视图：步骤条 = 页面骨架（四步通用 + 档位随步切换），下方配置区块整体随步变动 */}
+      {/* 配置视图：步骤条 = 页面骨架（四步通用：安装/登录与网关/模型/通用配置），下方内容区随步整体切换 */}
       {category === 'files' && resourceView === 'config' && runtimeTab !== 'all' && (
         <ConfigSetupSteps
           harness={runtimeTab}

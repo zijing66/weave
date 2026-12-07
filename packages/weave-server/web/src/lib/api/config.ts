@@ -112,20 +112,37 @@ export interface GatewayEntryRow {
   active: boolean;
 }
 
-/** 初始化进度条的一步（server 按能力面派生；缺席的步不下发）。 */
+/** 初始化四步的一条（server 按能力面派生；表单数据随行下发，web 不猜）。 */
 export interface SetupStep {
-  id: 'install' | 'auth' | 'gateway' | 'models';
+  id: 'install' | 'authGateway' | 'models' | 'general';
   state: 'ok' | 'pending' | 'fail' | 'unsupported';
   version?: string | null;
   detail?: string | null;
   reason?: string | null;
-  /** 网关步：落档、线格式词表与已存档案清单（表单数据随行下发，web 不猜）。 */
+  /** 安装步：官方安装命令与官网（安装知识归 harness 包，web 零分支）。 */
+  install?: { command: string; website: string };
+  /** 登录与网关步：官方认证态（null = 该 harness 无认证闸）。 */
+  auth?: {
+    state: 'ok' | 'pending' | 'unsupported';
+    detail: string | null;
+    reason: string | null;
+    /** 官方登录命令（如 codex login）；null = 起宿主按提示登录。 */
+    loginCommand: string | null;
+  } | null;
+  /** 登录与网关步：自定义网关（null = 无网关面）。 */
+  gateway?: {
+    state: 'ok' | 'pending';
+    detail: string | null;
+    file: ConfigFileId;
+    wireFormats: { id: string; label: string }[];
+    defaultWireFormat: string;
+    gateways: GatewayEntryRow[];
+  } | null;
+  /** 模型步：写哪个档、键位（点号路径）、当前值、清单读哪个档。 */
   file?: ConfigFileId;
-  wireFormats?: { id: string; label: string }[];
-  defaultWireFormat?: string;
-  gateways?: GatewayEntryRow[];
-  /** 该步看向的配置档（web 的配置区块随步切到它；缺省 user）。 */
-  scope?: ConfigFileId;
+  modelKey?: string;
+  listFile?: ConfigFileId;
+  current?: string | null;
 }
 
 export interface SetupStepsResponse {

@@ -44,6 +44,7 @@ metadata:
 2. **hooks 共享面**：宿主配置可能被 IDE/GUI 等多面共享——capture 写入必须幂等、只动自己的组（marker 判据 = 命令路径段）、清扫严格带标记删除。
 3. **判活缺口**：没有 pid 注册表/锁文件的宿主，判据分层——weave spawn 自记 pid（kill 0）+ 查无登记当未知**绝不误判死**；`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期。**判活闭环铁律（2026-12-07 用户点名）**：liveness 槽不许交付「恒空图/恒未知」降级实现——交付前必须找到宿主自己的存活判据并实现它（agy = `presence/<id>.lock` 独占探针 + 90s 宽限三态 ce902582、codex = thread-writer-locks、claude = pid 注册表；**全都没有**才准「恒未知」，且要在 unsupportedReasons 里说清找过什么）。自查问句：**liveness 面真的能输出 true/false 吗？恒空图 = 关 pane 按钮/虚线框/绿标全部失明，不是「如实」是「没做完」**。server 装配层再并上 headless 实例账（见 §4.1 判活段）。
 3b. **占位会话（懒建档宿主）全链核查（2026-12-07 用户点名）**：sessionId = instanceId 的占位行会撞上所有「按库行查」的路径——keysTarget（关闭/中断/作答 404，2ea2958a）、消息域 send()、hooks 闸。自查问句：**懒建档宿主首条消息前，列表行、判活、关 pane、投递四条链都通吗？**修一处（如 send 的 unboundInstanceOf）时其余同坑点要一起对账——键序注入域（keysTarget）的 404 落点与消息域是同一个占位行坑，两处都经实例账解析身份。
+3c. **Stop 载荷必须带收尾正文（lam，4bea69d9）**：claude/codex 的 Stop hook 原生带 `last_assistant_message`，别的宿主未必（agy 载荷只有 termination_reason/last_user_input/model）——对话面板的收尾气泡靠它出，旁白面补采的最终回答段也靠它归位。自查问句：**归一后的 Stop 事件 `raw.last_assistant_message` 有正文吗？没有 = 对话面板每轮的回答气泡缺失，旁白段全部降级为「过程输出」灰泡——普通回答被当中间输出，用户读感就是「回复丢了」**。修法范式 = 归一时尾读转录补正文（narration 同一文法、有界尾读、worker 线程、读不到不猜），别去动 capture 订阅集或兜底让位规则。
 4. **指令文件撞名**：`AGENTS.md` 这类生态共用文件会被多个 harness 认——detect 的 markers 不认撞名文件（防假阳性），instruction 链归属记 DECISIONS.md 裁决。
 5. **cwd 判据**：日志源（拉取式兜底）要按 cwd 白名单过滤，但转录/库文件未必带 cwd——先探宿主落盘里 cwd 藏在哪（executor metadata / log 文件 / 会话库 blob），实测到「跨库恒成立」的提取法再写。
 
@@ -216,7 +217,7 @@ env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json ga
 - **init 认证引导**：provision 已装分支挂专属 warn（判 none 才提示四选一），探测失败静默。
 - **bin 探测必须走 resolveBin 面**（2026-12-07 定案）：`/harness-install-status` 等一切「装没装」探测取 bin 一律 `spec.resolveBin?.() ?? spec.bin`，与起会话同一闸——daemon 冻结 PATH，后装宿主裸名 spawn 探不到会误判「还未安装」（agy 实测踩中）。别散写第二份路径解析。
 - **「测一下」文案不谎报连通**：宿主无可匿名调的模型 HTTP 接口时（agy = 网关私有），config 面的 models 是读本地键存在性（设计如此），但 UI 文案按 `credential` 区分——none 时说「按本地配置列出 N 个模型（未测连通）」，绝不写「连接成功/连通」（用户没配 key 也显示连通是假测）。文案只说功能不说原理（2026-12-01 裁决）。
-- **首装引导 = 进度条 + 抽屉，全走抽象面**（2026-12-07 用户裁决）：配置页顶部由 server 按能力面派生 setup 步骤条（安装→认证→网关→模型连通，即时探测不落进度账，每步可手动重检测/重放配置）；「查看配置与编辑」（配置树 + raw）单独迁入右锚定抽屉，**档位切换/快照备份/模型卡/搜索过滤/漂移提示留主页面**；抽屉有未保存草稿时关闭须二次确认（应用内 ConfirmDialog）。各 harness 的步骤有无与顺序由 capabilities 推导——新 harness 只实现面（authProbe / config.gateway / config.models），页面零改动（slots.md 横切规则 8/9）。网关键形（含 agy 双文件编排、codex provider、claude env 三键）全部归各 harness 的 `ConfigSurface.gateway` 子面，web 的 `gateway-config.ts` 退役。
+- **首装引导 = 四步 + 抽屉，全走抽象面**（2026-12-07 用户裁决，同日重定义四步）：配置页顶部由 server 按能力面派生四步恒在——**安装**（`HARNESS_INSTALL` 的命令 + `website` 官网，web 零 harness 分支）/ **登录与网关**（authProbe 的 `loginCommand` + `config.gateway` 子面合并，任一通即 ok）/ **模型配置**（键位归 `ConfigSurface.modelSetting`，选模型即写盘、当前值从配置文件读出——「实时映射」）/ **通用配置**（主页面只管档位/漂移/快照备份，配置树与 raw 编辑走右锚定抽屉，未保存关闭二次确认）。即时探测不落进度账，每步可手动重检测/重放；默认选中 = 前三步全 ok 落通用配置、否则最后一个完成的里程碑（通用配置是管理落点不算里程碑）。新 harness 只实现面（`HARNESS_INSTALL` / authProbe / config.gateway / modelSetting），页面零改动（slots.md 横切规则 8/9）。
 
 ### 4.7 spawn env 注入纪律（2026-12-07 通用教训）
 
