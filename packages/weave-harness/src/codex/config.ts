@@ -202,6 +202,25 @@ const GATEWAY: ConfigGatewaySurface = {
     if (model) values['model'] = model;
     return { values };
   },
+
+  current(values) {
+    const providers = isPlainObject(values['model_providers']) ? (values['model_providers'] as Record<string, unknown>) : {};
+    const id = typeof values['model_provider'] === 'string' ? values['model_provider'] : '';
+    const entry = id && id !== 'openai' && isPlainObject(providers[id]) ? (providers[id] as Record<string, unknown>) : null;
+    if (!entry || typeof entry['base_url'] !== 'string' || !entry['base_url']) return null;
+    const token = typeof entry['experimental_bearer_token'] === 'string' ? entry['experimental_bearer_token'] : '';
+    return {
+      baseUrl: entry['base_url'],
+      authToken: token,
+      wireFormat: entry['wire_api'] === 'chat' ? 'chat' : 'responses',
+    };
+  },
+
+  /** 切回官方：model_provider 指回 openai（ChatGPT 官方登录继续；weave-gateway
+   * 条目留着不指向即无效，不删——下次切回自定义网关免重录）。 */
+  reset(view) {
+    return { values: { ...view, model_provider: 'openai' } };
+  },
 };
 
 export const CODEX_CONFIG: ConfigSurface = {

@@ -21,7 +21,7 @@ import {
   syncBaseline,
   writeSnapshot,
 } from '../config/profiles.js';
-import { listGateways, upsertGateway, removeGateway } from '../config/gateways.js';
+import { listGateways, upsertGateway, removeGateway, setActiveGateway } from '../config/gateways.js';
 import { readBody, sendJson } from './http.js';
 import { getHarnessConfigDir } from '../db/paths.js';
 import type { WeaveServerDeps } from './server.js';
@@ -495,9 +495,10 @@ export async function handleConfigRoutes(
     }
   }
 
-  // --- 网关配置（读档 → gateway 子面 apply → 主档 + sideEffects 落盘，走备份链）。
-  // action 缺省 = 直接 apply（首配/重放）；save/switch/remove = 具名网关档案管理
-  //（cc-switch 同款多份来回切换；switch 只 apply 条目、不传 model——模型保持原状）。
+  // --- 网关配置（读档 → gateway 子面 apply/reset → 主档 + sideEffects 落盘，走备份链）。
+  // action：缺省 apply = 表单直配；save = 只存档案不激活；activate = 按档案一键激活
+  //（带档案绑定的 model——网关与模型绑定，2026-12-07 裁决；带 projectId 落项目档 =
+  // 项目级独立激活，不改全局 activeId）；reset = 切回官方默认（清网关键）。
   if (pathname === '/harness-config/gateway' && req.method === 'POST') {
     const body = await readBodyJson(req);
     if (!body) {
@@ -519,9 +520,16 @@ export async function handleConfigRoutes(
       sendJson(res, 400, { error: '该 harness 无网关配置面' });
       return true;
     }
-    const file = asFileId(body['file']) ?? gw.file;
-    if (file !== gw.file) {
-      sendJson(res, 400, { error: `网关配置落 ${gw.file} 档` });
+    // 目标档：缺省用户级；带 projectId 且面有 projectFile = 项目级覆盖（仅 claude）。
+    const wantFile = asFileId(body['file']);
+    const hasProject = body['projectId'] != null && body['projectId'] !== '';
+    const file = wantFile ?? (hasProject ? (gw.projectFile ?? gw.file) : gw.file);
+    if (file !== gw.file && file !== gw.projectFile) {
+      sendJson(res, 400, { error: `网关配置落 ${gw.file} 档${gw.projectFile ? ` 或项目 ${gw.projectFile} 档` : ''}` });
+      return true;
+    }
+    if (file === 'project' && !gw.projectFile) {
+      sendJson(res, 400, { error: '该 harness 不支持项目级网关配置' });
       return true;
     }
     const ctx = resolveTarget(deps, file, body['projectId']);
@@ -544,41 +552,48 @@ export async function handleConfigRoutes(
         sendJson(res, 200, await removeGateway(root, harness, id));
         return true;
       }
-      if (action === 'save' || action === 'switch') {
-        const applyEntry = async (entry: { baseUrl: string; authToken: string; wireFormat: string }): Promise<void> => {
-          const view = await surface.read(file, ctx);
-          const applied = gw.apply({ view, ...entry, wireFormat: entry.wireFormat || gw.defaultWireFormat });
-          const current = await surface.read(file, ctx);
-          await pushBackup(root, harness, scopeOf(file, ctx), current);
-          await surface.write(file, ctx, applied.values);
-          const state = await listProfiles(root, harness, scopeOf(file, ctx));
-          await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
-          for (const side of applied.sideEffects ?? []) {
-            // sideEffects 的 values 是要并进该档现值顶层的键（浅合并后整档写）
-            const sideView = await surface.read(side.file, ctx);
-            const merged = { ...sideView, ...side.values };
-            await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);
-            await surface.write(side.file, ctx, merged);
-            const sideState = await listProfiles(root, harness, scopeOf(side.file, ctx));
-            await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
-          }
-        };
-        if (action === 'save') {
-          const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
-          const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
-          const name = typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : '';
-          const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
-          if (!baseUrl || !authToken || !name) {
-            sendJson(res, 400, { error: 'Missing baseUrl/authToken/name' });
-            return true;
-          }
-          const meta = await upsertGateway(root, harness, { name, baseUrl, authToken, wireFormat });
-          await applyEntry({ baseUrl, authToken, wireFormat });
-          sendJson(res, 200, { ok: true, gateway: meta, ...(await listGateways(root, harness)) });
+      /** 落盘一条网关（apply 结果写目标档 + sideEffects，走备份与基线链）。 */
+      const applyEntry = async (entry: {
+        baseUrl: string;
+        authToken: string;
+        wireFormat: string;
+        model?: string;
+      }): Promise<void> => {
+        const view = await surface.read(file, ctx);
+        const applied = gw.apply({ view, ...entry, wireFormat: entry.wireFormat || gw.defaultWireFormat });
+        const current = await surface.read(file, ctx);
+        await pushBackup(root, harness, scopeOf(file, ctx), current);
+        await surface.write(file, ctx, applied.values);
+        const state = await listProfiles(root, harness, scopeOf(file, ctx));
+        await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
+        for (const side of applied.sideEffects ?? []) {
+          // sideEffects 的 values 是要并进该档现值顶层的键（浅合并后整档写）
+          const sideView = await surface.read(side.file, ctx);
+          const merged = { ...sideView, ...side.values };
+          await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);
+          await surface.write(side.file, ctx, merged);
+          const sideState = await listProfiles(root, harness, scopeOf(side.file, ctx));
+          await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
+        }
+      };
+      if (action === 'save') {
+        // 只存档案不激活（配置文件不动；名字/地址/Key/线格式/绑定模型）。
+        const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
+        const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
+        const name = typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : '';
+        const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
+        const model = typeof body['model'] === 'string' ? body['model'].trim() : '';
+        if (!baseUrl || !authToken || !name) {
+          sendJson(res, 400, { error: 'Missing baseUrl/authToken/name' });
           return true;
         }
-        // switch：按 id 取档案 apply（model 不传——除模型之外的配置保持条目原状，
-        // 模型名是每 harness 配置段自己的事，不随切换走）
+        const meta = await upsertGateway(root, harness, { name, baseUrl, authToken, wireFormat, model: model || null });
+        sendJson(res, 200, { ok: true, gateway: meta, ...(await listGateways(root, harness)) });
+        return true;
+      }
+      if (action === 'activate') {
+        // 按档案一键激活：网关 + 档案绑定的模型一起切；项目上下文落项目档
+        //（项目级独立激活，不改全局 activeId）。
         const id = typeof body['id'] === 'string' ? body['id'] : '';
         const store = await listGateways(root, harness);
         const entry = store.gateways.find((g) => g.id === id);
@@ -586,8 +601,46 @@ export async function handleConfigRoutes(
           sendJson(res, 404, { error: '网关档案不存在' });
           return true;
         }
-        await applyEntry({ baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat });
-        sendJson(res, 200, { ok: true, gateway: entry, ...store });
+        await applyEntry({
+          baseUrl: entry.baseUrl,
+          authToken: entry.authToken,
+          wireFormat: entry.wireFormat,
+          ...(entry.model ? { model: entry.model } : {}),
+        });
+        if (!hasProject) await setActiveGateway(root, harness, entry.id);
+        sendJson(res, 200, {
+          ok: true,
+          gateway: entry,
+          ...(await listGateways(root, harness)),
+          file,
+          values: await surface.read(file, ctx),
+          configured: gw.configured(await surface.read(file, ctx)),
+        });
+        return true;
+      }
+      if (action === 'reset') {
+        // 切回官方默认：清网关键（OAuth/官方登录态不动）；项目上下文 = 清项目覆盖。
+        const view = await surface.read(file, ctx);
+        const reset = gw.reset(view);
+        await pushBackup(root, harness, scopeOf(file, ctx), view);
+        await surface.write(file, ctx, reset.values);
+        const state = await listProfiles(root, harness, scopeOf(file, ctx));
+        await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
+        for (const side of reset.sideEffects ?? []) {
+          const sideView = await surface.read(side.file, ctx);
+          const merged = { ...sideView, ...side.values };
+          await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);
+          await surface.write(side.file, ctx, merged);
+          const sideState = await listProfiles(root, harness, scopeOf(side.file, ctx));
+          await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
+        }
+        if (!hasProject) await setActiveGateway(root, harness, null);
+        sendJson(res, 200, {
+          ok: true,
+          file,
+          values: await surface.read(file, ctx),
+          configured: gw.configured(await surface.read(file, ctx)),
+        });
         return true;
       }
       // action = apply（首配/重放：三参直接落盘，可带 model）

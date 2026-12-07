@@ -78,6 +78,8 @@ export const TIPS: readonly Tip[] = [
   { key: 'tips.login.12', surfaces: ['login', 'boot'] },
   { key: 'tips.login.13', surfaces: ['login'] },
   { key: 'tips.login.14', surfaces: ['login', 'boot'] },
+  // 网关档案批（2026-12-07）
+  { key: 'tips.boot.25', surfaces: ['boot', 'login'] },
 ];
 
 const poolOf = (surface: TipSurface): Tip[] => TIPS.filter((tip) => tip.surfaces.includes(surface));

@@ -250,6 +250,24 @@ const GATEWAY: ConfigGatewaySurface = {
       sideEffects: [{ file: 'user', values: userValues }],
     };
   },
+
+  current(values) {
+    const gw = isPlainObject(values['gateway']) ? (values['gateway'] as Record<string, unknown>) : {};
+    const url = typeof gw['url'] === 'string' ? gw['url'] : '';
+    if (!url) return null;
+    const key = typeof gw['apiKey'] === 'string' ? gw['apiKey'] : '';
+    const wf = gw['wireProtocol'] === 'openai' ? 'openai' : 'genai';
+    return { baseUrl: url, authToken: key, wireFormat: wf };
+  },
+
+  /** 切回官方：关 gateway.enabled（回 OAuth/官方通道；条目键留着，切回免重录）。 */
+  reset(view) {
+    const gw: Record<string, unknown> = {
+      ...(isPlainObject(view['gateway']) ? (view['gateway'] as Record<string, unknown>) : {}),
+    };
+    gw['enabled'] = false;
+    return { values: { ...view, gateway: gw } };
+  },
 };
 
 export const ANTIGRAVITY_CONFIG: ConfigSurface = {

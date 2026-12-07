@@ -1,4 +1,5 @@
 import type { HarnessDriver } from '../driver.js';
+import { ANTIGRAVITY_ASSETS } from './assets.js';
 import { ANTIGRAVITY_CAPTURE } from './capture.js';
 import { ANTIGRAVITY_CONFIG } from './config.js';
 import { ANTIGRAVITY_DETECTOR } from './detect.js';
@@ -36,6 +37,7 @@ export { ANTIGRAVITY_MESSAGING } from './messaging.js';
 export { ANTIGRAVITY_MEMORY } from './memory.js';
 export { ANTIGRAVITY_AUTH_PROBE, agyAuthStateOf, type AgyAuthState } from './auth.js';
 export { ANTIGRAVITY_CONFIG } from './config.js';
+export { ANTIGRAVITY_ASSETS } from './assets.js';
 export { ANTIGRAVITY_STATUSLINE } from './statusline.js';
 export { agyHome, agySharedConfigDir } from './home.js';
 
@@ -64,6 +66,7 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver = {
     'narration',
     'commands',
     'statusline',
+    'assets',
   ],
   detect: ANTIGRAVITY_DETECTOR,
   resume: ANTIGRAVITY_RESUME,
@@ -78,4 +81,5 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver = {
   statusline: ANTIGRAVITY_STATUSLINE,
   memorySink: ANTIGRAVITY_MEMORY,
   authProbe: ANTIGRAVITY_AUTH_PROBE,
+  assets: ANTIGRAVITY_ASSETS,
 };

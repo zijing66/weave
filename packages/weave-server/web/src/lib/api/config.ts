@@ -109,6 +109,8 @@ export interface GatewayEntryRow {
   id: string;
   name: string;
   baseUrl: string;
+  /** 档案绑定的默认模型（null = 未绑定）。 */
+  model: string | null;
   active: boolean;
 }
 
@@ -136,9 +138,15 @@ export interface SetupStep {
     state: 'ok' | 'pending';
     detail: string | null;
     file: ConfigFileId;
+    /** 支持项目级覆盖的档位（null = 该 harness 网关为全局配置）。 */
+    projectFile: ConfigFileId | null;
     wireFormats: { id: string; label: string }[];
     defaultWireFormat: string;
     gateways: GatewayEntryRow[];
+    /** 反向识别的现行网关（表单预填；null = 没配）。 */
+    current: { baseUrl: string; authToken: string; wireFormat?: string } | null;
+    /** 项目视图才有：用户级档的全局网关态（只读展示）。 */
+    user?: { state: 'ok' | 'pending'; current: { baseUrl: string; authToken: string; wireFormat?: string } | null } | null;
   } | null;
   /** 模型步：写哪个档、键位（点号路径）、当前值、清单读哪个档。 */
   file?: ConfigFileId;
@@ -161,8 +169,21 @@ export interface GatewayApplyResponse {
 
 export interface GatewayStoreResponse {
   activeId: string | null;
-  gateways: Array<{ id: string; name: string; baseUrl: string; authToken: string; wireFormat: string; createdAt: string }>;
+  gateways: Array<{
+    id: string;
+    name: string;
+    baseUrl: string;
+    authToken: string;
+    wireFormat: string;
+    model?: string | null;
+    createdAt: string;
+  }>;
 }
+
+/** 网关动作回执：save 回 gateway（upsert 后的条目），activate/reset/apply 回落盘结果。 */
+export type GatewayActionResponse = { ok: true; gateway?: GatewayStoreResponse['gateways'][number] } &
+  Partial<GatewayApplyResponse> &
+  Partial<GatewayStoreResponse>;
 
 /** 待保存预览：updates 应用在活配置上的前后两份原文（格式归 harness，web 只摆）。 */
 export interface ConfigPreviewResponse {
@@ -222,26 +243,32 @@ export const configApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  /** 网关配置写盘（读档 → gateway 子面 apply → 主档+sideEffects 落盘，走备份链）。
-   * action：缺省 apply = 首配/重放；save = 存为具名档案并启用；switch = 按档案一键切换
-   * （除模型之外的配置保持条目原状）；list / remove = 档案管理。 */
+  /** 网关配置写盘（读档 → gateway 子面 apply/reset → 主档+sideEffects 落盘，走备份链）。
+   * action：缺省 apply = 表单直配；save = 只存档案不激活；activate = 按档案一键激活
+   * （档案绑定的模型一起切）；reset = 切回官方默认；list / remove = 档案管理。
+   * 带 projectId = 项目级上下文（仅支持项目级覆盖的 harness）。 */
   postConfigGateway: (body: {
     harness: Harness;
-    action?: 'apply' | 'save' | 'switch' | 'list' | 'remove';
+    action?: 'apply' | 'save' | 'activate' | 'reset' | 'list' | 'remove';
+    file?: ConfigFileId;
+    projectId?: number | null;
     id?: string;
     name?: string;
     baseUrl?: string;
     authToken?: string;
     model?: string;
     wireFormat?: string;
-  }): Promise<GatewayApplyResponse & Partial<GatewayStoreResponse>> =>
-    apiFetch<GatewayApplyResponse & Partial<GatewayStoreResponse>>('/harness-config/gateway', {
+  }): Promise<GatewayActionResponse> =>
+    apiFetch<GatewayActionResponse>('/harness-config/gateway', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   /** 初始化进度条步骤（server 按能力面派生；状态即时探测）。 */
-  getSetupSteps: (harness: Harness): Promise<SetupStepsResponse> =>
-    apiFetch<SetupStepsResponse>(`/harness-setup-steps?harness=${harness}`),
+  getSetupSteps: (harness: Harness, projectId: number | null): Promise<SetupStepsResponse> => {
+    const params = new URLSearchParams({ harness });
+    if (projectId != null) params.set('projectId', String(projectId));
+    return apiFetch<SetupStepsResponse>(`/harness-setup-steps?${params}`);
+  },
   /** 对比页取目标原文：target = live（磁盘）/ backup（backupId）/ profile（id）。 */
   postConfigCompare: (body: {
     harness: Harness;

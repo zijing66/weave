@@ -170,11 +170,12 @@ env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json ga
 
 ### 4.5 23 槽对账（2026-12-06 逐槽实测后）
 
-**已接 11**（detect/resume/events/capture/logs/messaging/liveness/config/narration/commands/statusline）+ init（cli 侧模板）+ memorySink/authProbe（槽外字段）。**本轮逐槽实测补判**：
+**已接 12**（detect/resume/events/capture/logs/messaging/liveness/config/narration/commands/statusline/assets）+ init（cli 侧模板）+ memorySink/authProbe（槽外字段）。**本轮逐槽实测补判**：
 
 | 槽 | 判定 | 证据要点 |
 |---|---|---|
 | edits | **2 可接** | 转录 `PLANNER_RESPONSE.tool_calls[] = {name,args}`，write_file 的 `args.Path/Content/Overwrite` 全（GENERIC 行只有「Created file.」无路径）；坑：args 值是字符串化 JSON 字面量须剥层、模型会幻觉路径（`/Users/ckp/...`）须按项目根过滤 |
+| assets | **2 已接**（2026-12-07 补建） | skills 落点与 commands 槽三源同款：项目 `.agents/skills` + 用户 `~/.gemini/antigravity-cli/skills`（`builtin/skills` 是出厂只读根不入安装目标）；单文件资产无此概念恒抛错、MCP 未探明恒空面。**教训：有 skill 落点就必须建 assets 槽**——此前面缺席使 toolkit 清单对 targets 含 antigravity 的包整面 400（`buildFilePlan` 按 targets 逐 harness 取面） |
 | plugins | **2 可接** | `agy plugin list --json` = `[{name,enabled,version,source,path}]`；全子命令 list/import/install/uninstall/enable/disable/validate/link；`plugin import` 支持 **claude/gemini 格式导入**（生态迁移加分）；免认证可跑 |
 | pluginState | **2 可接** | 启用态 = `~/.gemini/config/config.json` 顶层 `plugins:{<name>:{enabled:bool}}`——**与 Enterprise Gateway 的 gateway/models 键同文件**，写入须幂等只动自己的键 |
 | rewind | **1** | 面板文法双重复现（`Rewind Conversation` 标题 + 每用户消息一行带回复摘要/相对时间 + `> (current)` + `↑/↓ Navigate enter Select esc Cancel`——claude 面板三样同构）；**执行后转录标记未取到**（node-pty 注入 `\x1b[B` 疑被 Kitty 协议吞）——「确认只可信面板状态机」是待验证假设不是定案 |
@@ -217,7 +218,7 @@ env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json ga
 - **init 认证引导**：provision 已装分支挂专属 warn（判 none 才提示四选一），探测失败静默。
 - **bin 探测必须走 resolveBin 面**（2026-12-07 定案）：`/harness-install-status` 等一切「装没装」探测取 bin 一律 `spec.resolveBin?.() ?? spec.bin`，与起会话同一闸——daemon 冻结 PATH，后装宿主裸名 spawn 探不到会误判「还未安装」（agy 实测踩中）。别散写第二份路径解析。
 - **「测一下」文案不谎报连通**：宿主无可匿名调的模型 HTTP 接口时（agy = 网关私有），config 面的 models 是读本地键存在性（设计如此），但 UI 文案按 `credential` 区分——none 时说「按本地配置列出 N 个模型（未测连通）」，绝不写「连接成功/连通」（用户没配 key 也显示连通是假测）。文案只说功能不说原理（2026-12-01 裁决）。
-- **首装引导 = 四步 + 抽屉，全走抽象面**（2026-12-07 用户裁决，同日重定义四步）：配置页顶部由 server 按能力面派生四步恒在——**安装**（`HARNESS_INSTALL` 的命令 + `website` 官网，web 零 harness 分支）/ **登录与网关**（authProbe 的 `loginCommand` + `config.gateway` 子面合并，任一通即 ok）/ **模型配置**（键位归 `ConfigSurface.modelSetting`，选模型即写盘、当前值从配置文件读出——「实时映射」）/ **通用配置**（主页面只管档位/漂移/快照备份，配置树与 raw 编辑走右锚定抽屉，未保存关闭二次确认）。即时探测不落进度账，每步可手动重检测/重放；默认选中 = 前三步全 ok 落通用配置、否则最后一个完成的里程碑（通用配置是管理落点不算里程碑）。新 harness 只实现面（`HARNESS_INSTALL` / authProbe / config.gateway / modelSetting），页面零改动（slots.md 横切规则 8/9）。
+- **首装引导 = 四步 + 抽屉，全走抽象面**（2026-12-07 用户裁决，同日重定义四步）：配置页顶部由 server 按能力面派生四步恒在——**安装**（`HARNESS_INSTALL` 的命令 + `website` 官网，web 零 harness 分支）/ **登录与网关**（authProbe 的 `loginCommand` + `config.gateway` 子面合并，任一通即 ok）/ **模型配置**（键位归 `ConfigSurface.modelSetting`，选模型即写盘、当前值从配置文件读出——「实时映射」；`projectFile?` 答「项目视图读写哪个档」，claude 支持、codex/agy 缺席）/ **通用配置**（主页面只管档位/漂移/快照备份，配置树与 raw 编辑走右锚定抽屉，未保存关闭二次确认）。即时探测不落进度账，每步可手动重检测/重放；默认选中 = 前三步全 ok 落通用配置、否则最后一个完成的里程碑（通用配置是管理落点不算里程碑）。新 harness 只实现面（`HARNESS_INSTALL` / authProbe / config.gateway / modelSetting），页面零改动（slots.md 横切规则 8/9）。
 
 ### 4.7 spawn env 注入纪律（2026-12-07 通用教训）
 

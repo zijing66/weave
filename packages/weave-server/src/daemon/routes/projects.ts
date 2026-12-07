@@ -638,6 +638,17 @@ export async function handleProjectRoutes(
       sendJson(res, 400, { error: 'Unknown harness' });
       return true;
     }
+    // 项目视图带 projectId：网关/模型步的落档与读取切到项目上下文（仅支持
+    // 项目级覆盖的 harness 生效，见 gateway.projectFile / modelSetting.projectFile）。
+    const projectIdRaw = url.searchParams.get('projectId');
+    const projectIdNum = projectIdRaw != null && Number.isInteger(Number(projectIdRaw)) && Number(projectIdRaw) > 0
+      ? Number(projectIdRaw)
+      : null;
+    const projectRow = projectIdNum != null ? deps.projects.getById(projectIdNum) : null;
+    const projectCtx =
+      projectRow != null
+        ? { projectPath: projectRow.path, projectId: projectRow.id, homedir: os.homedir() }
+        : null;
     const spec = HARNESS_DRIVERS[harness].resume;
     const bin = (spec?.resolveBin?.() ?? spec?.bin) || null;
     const version = bin ? await probeBinVersion(bin) : null;
@@ -674,17 +685,43 @@ export async function handleProjectRoutes(
       : null;
     let gatewayPart: Record<string, unknown> | null = null;
     if (surface?.gateway) {
+      // 网关步读档：项目视图且面支持项目级 → 读项目档（claude 项目覆盖优先），
+      // 否则读用户级档；`user` 段恒给全局态（项目视图只读展示）。
       const gwFile = surface.gateway.file;
+      const projGwFile = surface.gateway.projectFile ?? null;
+      const readGwFile =
+        projectCtx != null && projGwFile != null ? projGwFile : gwFile;
+      const readCtx: { projectPath: string | null; homedir: string } =
+        readGwFile === gwFile
+          ? { projectPath: null, homedir: os.homedir() }
+          : { projectPath: projectCtx!.projectPath, homedir: os.homedir() };
       let gwState: 'ok' | 'pending' = 'pending';
       let gwDetail: string | null = null;
-      let gateways: Array<{ id: string; name: string; baseUrl: string; active: boolean }> = [];
+      let gateways: Array<{ id: string; name: string; baseUrl: string; model: string | null; active: boolean }> = [];
+      // 反向识别：现行自定义网关（表单预填；键形归面）
+      let gwCurrent: Record<string, unknown> | null = null;
+      let userGw: Record<string, unknown> | null = null;
       try {
-        const values = await surface.read(gwFile, { projectPath: null, homedir: os.homedir() });
+        const values = await surface.read(readGwFile, readCtx);
         const judged = surface.gateway.configured(values);
         gwState = judged.state;
         gwDetail = judged.detail ?? null;
+        gwCurrent = surface.gateway.current?.(values) ?? null;
+        if (readGwFile !== gwFile) {
+          const userValues = await surface.read(gwFile, { projectPath: null, homedir: os.homedir() });
+          userGw = {
+            state: surface.gateway.configured(userValues).state,
+            current: surface.gateway.current?.(userValues) ?? null,
+          };
+        }
         const store = await listGateways(root, harness);
-        gateways = store.gateways.map((g) => ({ id: g.id, name: g.name, baseUrl: g.baseUrl, active: g.id === store.activeId }));
+        gateways = store.gateways.map((g) => ({
+          id: g.id,
+          name: g.name,
+          baseUrl: g.baseUrl,
+          model: g.model ?? null,
+          active: g.id === store.activeId,
+        }));
       } catch {
         gwState = 'pending';
       }
@@ -692,9 +729,12 @@ export async function handleProjectRoutes(
         state: gwState,
         detail: gwDetail,
         file: gwFile,
+        projectFile: projGwFile,
         wireFormats: surface.gateway.wireFormats,
         defaultWireFormat: surface.gateway.defaultWireFormat,
         gateways,
+        current: gwCurrent,
+        ...(userGw != null ? { user: userGw } : {}),
       };
     }
     steps.push({
@@ -709,11 +749,17 @@ export async function handleProjectRoutes(
     });
 
     // ③ 模型：配置文件里模型键已设 = 完成；键位（档+点号路径+清单档）归面，不自拼。
+    // 项目视图且面有 projectFile → 读写项目档（项目级覆盖全局）。
     if (surface?.modelSetting) {
       const ms = surface.modelSetting;
+      const msFile = projectCtx != null && ms.projectFile != null ? ms.projectFile : ms.file;
+      const msCtx: { projectPath: string | null; homedir: string } =
+        msFile !== ms.file
+          ? { projectPath: projectCtx!.projectPath, homedir: os.homedir() }
+          : { projectPath: null, homedir: os.homedir() };
       let current: string | null = null;
       try {
-        const values = await surface.read(ms.file, { projectPath: null, homedir: os.homedir() });
+        const values = await surface.read(msFile, msCtx);
         const segments = ms.key.split('.');
         let v: unknown = values;
         for (const seg of segments) {
@@ -730,7 +776,7 @@ export async function handleProjectRoutes(
       steps.push({
         id: 'models',
         state: current ? 'ok' : 'pending',
-        file: ms.file,
+        file: msFile,
         modelKey: ms.key,
         listFile: ms.listFile ?? ms.file,
         current,

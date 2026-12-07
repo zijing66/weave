@@ -1041,6 +1041,13 @@ export interface ConfigGatewayWireFormat {
 export interface ConfigGatewaySurface {
   /** 表单落哪个档（agy = global / claude、codex = user）。 */
   readonly file: ConfigFileId;
+  /**
+   * 项目级覆盖落点（可选）：支持「项目档独立激活网关」的 harness 才给
+   * （claude = 'project'，env 键 scope any、项目档覆盖全局）。缺席 = 不支持
+   * 项目级（codex 的 PROJECT_LOCAL_CONFIG_DENYLIST 剥 model_provider——仓库
+   * 内容不许决定凭据去向，官方安全裁决；agy 无项目配置面）。
+   */
+  readonly projectFile?: ConfigFileId;
   /** 线格式候选；>1 个 web 才出选择器。 */
   readonly wireFormats: readonly ConfigGatewayWireFormat[];
   readonly defaultWireFormat: string;
@@ -1055,8 +1062,28 @@ export interface ConfigGatewaySurface {
     wireFormat: string;
   }): {
     values: Record<string, unknown>;
-    /** 主档之外的副产物（agy 的 settings.json `modelProvider=gemini` 补写）：
+    /** 主档之外的副产物（agy 的 settings.json `modelProvider=gemini` 补写、claude
+     * 的 `.claude.json` `hasCompletedOnboarding` 置位）：
      * `values` 是要并进该档现值**顶层的键**（浅合并后整档写），不是整档替身。 */
+    sideEffects?: ReadonlyArray<{ file: ConfigFileId; values: Record<string, unknown> }>;
+  };
+  /**
+   * 反向识别：从该档现值里读出正在用的自定义网关（网关表单预填/展示用——各
+   * harness 落点不同，键形归本面）；null = 没配自定义网关。authToken 是用户自己
+   * 配置文件里的值，回填到本人界面的表单不算泄露。
+   */
+  current?(values: Record<string, unknown>): {
+    baseUrl: string;
+    authToken: string;
+    wireFormat?: string;
+  } | null;
+  /**
+   * 切回官方默认：清掉网关键后的整档值（纯函数，键形归面——claude 删 env 四键、
+   * codex 把 model_provider 指回 openai、agy 关 gateway.enabled）。官方凭据
+   * （OAuth/登录态）不动，清完官方通道即恢复。
+   */
+  reset(view: Record<string, unknown>): {
+    values: Record<string, unknown>;
     sideEffects?: ReadonlyArray<{ file: ConfigFileId; values: Record<string, unknown> }>;
   };
 }
@@ -1127,6 +1154,8 @@ export interface ConfigSurface {
     file: ConfigFileId;
     key: string;
     listFile?: ConfigFileId;
+    /** 项目视图落哪个档（支持项目级网关覆盖的 harness 才给；缺省 = 无项目级）。 */
+    projectFile?: ConfigFileId;
   };
   /** 活文件原文 → 值对象（解析失败抛错，调用方给 400）。 */
   parseRaw(text: string): Record<string, unknown>;
