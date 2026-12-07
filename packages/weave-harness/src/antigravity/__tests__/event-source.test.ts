@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { HARNESS_EVENTS } from '@weavecode/core';
 import { ANTIGRAVITY_EVENT_SOURCE } from '../event-source.js';
 import { AGY_HOOK_EVENTS } from '../capture.js';
@@ -80,5 +83,67 @@ describe('agy 事件归一', () => {
     );
     const norm = JSON.parse(out.payload) as { transcriptPath?: unknown };
     expect(norm.transcriptPath).toBe('D:/agy/brain/s1/logs/transcript.jsonl');
+  });
+
+  it('Stop 载荷带 transcriptPath → 尾读转录补 last_assistant_message（收尾气泡的唯一文本载体）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agy-stop-summary-'));
+    try {
+      const transcript = join(dir, 'transcript.jsonl');
+      writeFileSync(
+        transcript,
+        [
+          JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-07T09:44:39Z', content: 'x' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: '2026-12-07T09:44:40Z', content: '中间段' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: '2026-12-07T09:44:41Z', content: '最终回答' }),
+        ].join('\n') + '\n',
+      );
+      const out = ANTIGRAVITY_EVENT_SOURCE.normalize(
+        {
+          source: 'antigravity',
+          eventType: 'Stop',
+          sessionId: 's1',
+          payload: JSON.stringify({
+            hookEventName: 'Stop',
+            conversationId: 's1',
+            terminationReason: 'NO_TOOL_CALL',
+            transcriptPath: transcript,
+          }),
+        },
+        1,
+      );
+      const raw = (JSON.parse(out.payload) as { raw: Record<string, unknown> }).raw;
+      expect(raw.last_assistant_message).toBe('最终回答');
+      expect(raw.termination_reason).toBe('NO_TOOL_CALL');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Stop 载荷无路径 / 转录读不到 → 不补 last_assistant_message（不猜）', () => {
+    const noPath = ANTIGRAVITY_EVENT_SOURCE.normalize(
+      {
+        source: 'antigravity',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: JSON.stringify({ hookEventName: 'Stop', conversationId: 's1' }),
+      },
+      1,
+    );
+    expect(
+      (JSON.parse(noPath.payload) as { raw: Record<string, unknown> }).raw.last_assistant_message,
+    ).toBeUndefined();
+
+    const missing = ANTIGRAVITY_EVENT_SOURCE.normalize(
+      {
+        source: 'antigravity',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: JSON.stringify({ hookEventName: 'Stop', transcriptPath: 'Z:/nope/x.jsonl' }),
+      },
+      1,
+    );
+    expect(
+      (JSON.parse(missing.payload) as { raw: Record<string, unknown> }).raw.last_assistant_message,
+    ).toBeUndefined();
   });
 });

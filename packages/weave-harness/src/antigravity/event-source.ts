@@ -1,6 +1,8 @@
 import { HARNESS_EVENTS, type Harness } from '@weavecode/core';
+import { statSync as statFileSync, openSync as openFileSync, readSync, closeSync } from 'node:fs';
 import type { EventSource } from '../driver.js';
 import { capFields } from '../shared/json-cap.js';
+import { narrationOfLine } from './narration.js';
 
 /**
  * Antigravity 事件接入。**主源 = agy hooks**（`antigravity/capture.ts` 装
@@ -90,6 +92,12 @@ function hookInput(report: AgyHookReport, projectId: number): AgyHookEventInput 
     raw.fully_idle = payload.fullyIdle ?? null;
     raw.last_user_input = payload.lastUserInput ?? null;
     raw.model = payload.modelName ?? null;
+    // agy 的 Stop 载荷**不带**assistant 正文（claude/codex 原生带
+    // last_assistant_message）——对话气泡的唯一文本载体在 transcript 的
+    // PLANNER_RESPONSE 行。带路径就尾读一笔（normalize 跑在 inbox worker 线程，
+    // 有界尾读毫秒级），兜底 Stop 照旧让位、同一事件不入库两份。
+    const summary = tailPlannerResponseOf(payload.transcriptPath);
+    if (summary) raw.last_assistant_message = summary;
     const error = payload.error;
     if (typeof error === 'string' && error) raw.error = error;
   } else if (canonical === 'ErrorMessage') {
@@ -170,6 +178,42 @@ export function stripUserRequest(content: unknown): string | null {
   if (typeof content !== 'string' || !content) return null;
   const m = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(content);
   return (m ? m[1] : content).trim() || null;
+}
+
+/**
+ * Stop 收尾正文：转录尾窗里**最后一段** PLANNER_RESPONSE（narration 同一文法）。
+ * 只读尾部 256KB（单行上限的量级，整轮回复远够）；读不动/没有 = null（不猜）。
+ * 同步读——normalize 在 inbox worker 线程跑，不在请求/事件路径上。
+ */
+const SUMMARY_TAIL_BYTES = 256 * 1024;
+
+export function tailPlannerResponseOf(transcriptPath: unknown): string | null {
+  if (typeof transcriptPath !== 'string' || !transcriptPath) return null;
+  let text: string;
+  let start: number;
+  try {
+    const stat = statFileSync(transcriptPath);
+    start = Math.max(0, stat.size - SUMMARY_TAIL_BYTES);
+    const fd = openFileSync(transcriptPath, 'r');
+    try {
+      const buf = Buffer.alloc(stat.size - start);
+      const bytesRead = readSync(fd, buf, 0, buf.length, start);
+      text = buf.subarray(0, bytesRead).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  // 半行起点（尾窗切进行中）：剥掉首段不完整行再认
+  const nl = text.indexOf('\n');
+  if (start > 0 && nl >= 0) text = text.slice(nl + 1);
+  let out: string | null = null;
+  for (const line of text.split('\n')) {
+    const seg = narrationOfLine(line);
+    if (seg) out = seg.text;
+  }
+  return out;
 }
 
 export class AgyEventSource implements EventSource {
