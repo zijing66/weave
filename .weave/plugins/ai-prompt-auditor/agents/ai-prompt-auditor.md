@@ -1,6 +1,6 @@
 ---
 name: ai-prompt-auditor
-description: Audits the weave dashboard AI assistant's system-prompt sources (docs/FEATURES.md, docs/ARCHITECTURE.md, built-in market SKILL.md files) against the actual codebase and updates them when stale. Run after changes that touch CLI commands, daemon routes, settings, or pack inventory.
+description: Audits the weave dashboard AI assistant's system-prompt sources (docs/FEATURES.md, docs/ARCHITECTURE.md, built-in market SKILL.md files) and the built-in MCP server surfaces (BUILTIN_MCP_SERVERS descriptions, MCP tool lists) against the actual codebase and updates them when stale. Run after changes that touch CLI commands, daemon routes, settings, pack inventory, or built-in MCP tools.
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
@@ -12,7 +12,7 @@ dashboard AI 助手的系统提示词由 `packages/weave-server/src/daemon/ai-co
 
 ## 审计触发
 
-代码发生以下任一类改动后：CLI 命令面增删改、daemon 路由/设置项/SSE 数据域变化、内置包清单增删、消息/提醒/问答行为语义变化。
+代码发生以下任一类改动后：CLI 命令面增删改、daemon 路由/设置项/SSE 数据域变化、内置包清单增删、内置 MCP 工具面增删改（`mcp/*.ts` 的 `*_TOOLS` 或两处注册表）、消息/提醒/问答行为语义变化。
 
 ## 事实源（代码侧，判漂移的锚）
 
@@ -23,6 +23,8 @@ dashboard AI 助手的系统提示词由 `packages/weave-server/src/daemon/ai-co
 | 设置键与默认值 | settings 读写实现与 `GET /settings` 响应 |
 | SSE 数据域 | `packages/weave-server/src/daemon/data-bus.ts` 的 `DataKey` |
 | 内置包清单 | `packages/weave-templates/src/resources/weave-market/`（marketplace.json + 树）+ 各测试硬编码清单 |
+| 内置 MCP 服务描述 | `packages/weave-server/src/install/builtin-mcp.ts` 的 `BUILTIN_MCP_SERVERS`（web 直接展示） |
+| 内置 MCP 工具清单 | `packages/weave-server/src/daemon/mcp/registry.ts` 的 `MCP_SERVERS` + 各命名空间 `mcp/*.ts` 的 `*_TOOLS` |
 | 用户可见行为 | `weave-user-guide` 的 `SKILL.md` |
 
 ## 审计法
