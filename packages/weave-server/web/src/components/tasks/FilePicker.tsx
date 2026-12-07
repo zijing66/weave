@@ -1014,8 +1014,11 @@ export function FilePicker({
       return;
     }
     // 打进搜索框的字：默认焦点不在输入框（不然空格就成了打字），故可打印字符
-    // 一律转过去——打开选择器直接敲就是了，跟从搜索框里打一样。
+    // 一律转过去——打开选择器直接敲就是了，跟从搜索框里打一样。触发符除外：
+    // '@'/'#' 不是文件名检索词，转进去只会 0 命中、Enter 哑火（2026-12-07 实测
+    // 双敲 @ 后列表 0 行回车无反馈）——开着时再敲它就是想选文件。
     if (!inInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === '@' || e.key === '#') return;
       e.preventDefault();
       setQuery((q) => q + e.key);
       searchRef.current?.focus();

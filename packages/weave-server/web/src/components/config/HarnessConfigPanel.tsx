@@ -224,14 +224,18 @@ export function HarnessConfigPanel({
     return rawText !== textOf(values);
   }, [rawMode, rawText, values]);
 
-  const save = async (): Promise<void> => {
-    if (!dirty || !catalog || !view) return;
+  // pending：raw 视图的保存按钮在 commitRawToDraft 同一拍调用 save——那时刚 set 的
+  // draft 还没落进本轮闭包（dirty 仍是旧值 false），必须把解析结果显式带过来。
+  const save = async (pending?: Record<string, unknown>): Promise<void> => {
+    const next = pending ?? draft;
+    if (!catalog || !view) return;
+    if (!pending && (!dirty || !next)) return;
     await fb.run(
       'cfg-save',
       async () => {
         const drifted = view.drifted;
-        const next = await api.putConfigValues({ harness: target, file, projectId, values: draft ?? {} });
-        setView(next);
+        const res = await api.putConfigValues({ harness: target, file, projectId, values: next ?? {} });
+        setView(res);
         setDraft(null);
         // 漂移下保存 = 外部改动连同本次编辑一起进了存档，得说一声
         if (drifted) showToast('info', t('cfg.driftAbsorbed'));
@@ -240,29 +244,31 @@ export function HarnessConfigPanel({
     );
   };
 
-  /** raw 编辑落回草稿（切回树视图 / 保存前）。 */
-  const commitRawToDraft = (): boolean => {
-    if (!view) return false;
-    if (rawText === textOf(values)) return true;
-    if (rawInvalid) return false;
+  /** raw 编辑落回草稿（切回树视图 / 保存前）；返回解析结果（保存按钮要显式传给 save）。 */
+  const commitRawToDraft = (): Record<string, unknown> | null => {
+    if (!view) return null;
+    if (rawText === textOf(values)) return values;
+    if (rawInvalid) return null;
     try {
       const parsed = catalog?.rawFormat === 'toml' ? parseToml(rawText) : JSON.parse(rawText);
       setDraft(parsed as Record<string, unknown>);
-      return true;
+      return parsed as Record<string, unknown>;
     } catch {
-      return false;
+      return null;
     }
   };
 
   const showPendingDiff = async (): Promise<void> => {
     setError(null);
-    if (rawMode && !commitRawToDraft()) return;
+    // raw 模式先把编辑落草稿；commit 的返回值直接用（刚 set 的 draft 还没进闭包）
+    const committed = rawMode ? commitRawToDraft() : null;
+    if (rawMode && !committed) return;
     try {
       const preview = await api.postConfigPreview({
         harness: target,
         file,
         projectId,
-        values: draft ?? view?.values ?? {},
+        values: committed ?? draft ?? view?.values ?? {},
       });
       setDiffState({
         title: t('cfg.pendingDiffTitle'),
@@ -708,9 +714,10 @@ export function HarnessConfigPanel({
             <button
               disabled={fb.stateOf('cfg-save') === 'loading' || !rawDirty || rawInvalid}
               onClick={() => {
-                if (!commitRawToDraft()) return;
+                const pending = commitRawToDraft();
+                if (!pending) return;
                 setRawMode(false);
-                void save();
+                void save(pending);
               }}
               className="rounded-md bg-mac-accent px-3 py-1 text-11 font-medium text-white hover:opacity-90 disabled:opacity-40"
             >
