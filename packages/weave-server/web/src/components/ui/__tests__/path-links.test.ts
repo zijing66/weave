@@ -126,14 +126,18 @@ describe('hasPathLike', () => {
       return f(tree as never);
     };
     const cases = [
-      // 图标亮但 chip 为 0 的旧空转（路径只在围栏 code / 含空格行内 code 里）
-      ['```bash\nclaude --resume src/lib/api/client.ts\n```', false],
+      // 图标亮但 chip 为 0 的旧空转（路径只在含空格行内 code 里）
       ['改了 `src/a.ts src/b.ts`。', false],
       // 真有 chip
       ['入口是 `src/lib/api/client.ts`。', true],
       ['入口是 src/lib/api/client.ts。', true],
       ['**src/lib/api/client.ts** 是入口。', true],
       ['见 docs/RULES.md 与 ~/.claude/skills/x/SKILL.md。', true],
+      // 围栏整块纯路径：整块换 chip（2026-12-07 裁决）；带语言标/多行代码不换
+      ['```\nsrc/lib/api/client.ts\n```', true],
+      ['```\nD:\\GitRepo\\AIRepo\\weave\\src\\db\\db.ts\n```', true],
+      ['```bash\nclaude --resume src/lib/api/client.ts\n```', false],
+      ['```\nconst x = 1;\n```', false],
       // 散文/比例不亮
       ['凭据不进库/日志/UI。', false],
       ['7/7 通过', false],

@@ -46,18 +46,23 @@ export function warmFileDrag(url: string): void {
     });
 }
 
-/** dragstart 装真 File 条目（缓存没到手 = 不装，调用方仍有 DownloadURL 兜着）。 */
-export function addFileItem(dt: DataTransfer, url: string, name: string): void {
+/** dragstart 装真 File 条目；装上返回 true（调用方据此跳过 DownloadURL——
+ *  真文件与虚拟文件**互斥**：两组文件描述并存时部分应用解析歧义，退化成
+ *  URL 文本落进输入框（企微实测）。字节已在手，虚拟通道本就多余）。 */
+function addFileItem(dt: DataTransfer, url: string, name: string): boolean {
   const blob = warmCache.get(url)?.blob;
-  if (!blob) return;
+  if (!blob) return false;
   try {
     dt.items.add(new File([blob], name));
+    return true;
   } catch {
-    // 装不上不拦拖拽：DownloadURL 通道还在
+    return false;
   }
 }
 
-/** dragstart 装料：Chromium 装文件拖（DownloadURL [+ 已预热的真 File]）；Firefox 只装路径文本。 */
+/** dragstart 装料：Chromium 二选一——预热已到手的装真 File（即时 CF_HDROP，
+ *  dragover 阶段应用就问得到），没到手走 DownloadURL（延迟渲染，Explorer 兜底）；
+ *  Firefox 只装路径文本。 */
 export function setFileDrag(dt: DataTransfer, name: string, url: string, absPath: string): void {
   dt.effectAllowed = 'copy';
   if (/firefox/i.test(navigator.userAgent)) {
@@ -65,7 +70,7 @@ export function setFileDrag(dt: DataTransfer, name: string, url: string, absPath
     dt.setData('text/plain', absPath);
     return;
   }
-  addFileItem(dt, url, name);
+  if (addFileItem(dt, url, name)) return;
   // DownloadURL 形如 `mime:filename:url`——文件名不编码冒号/分号即可（浏览器
   // 只认第一处冒号与首个换行前的 URL 段）。
   dt.setData('DownloadURL', `application/octet-stream:${name}:${location.origin}${url}`);

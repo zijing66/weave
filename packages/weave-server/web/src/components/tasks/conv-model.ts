@@ -1269,7 +1269,33 @@ export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
     }
     i = j;
   }
-  return out;
+  return dedupeNarrationClose(out);
+}
+
+/** 与收尾气泡同文案的旁白/升格段摘掉（派生层持续判据）：insert 侧的同文案跳过
+ *  （insertNarrationSegs 的 closeTexts）只在旁白段插入那一刻对比——旁白帧先到、
+ *  Stop 事件后落时检查放行，重复气泡一直挂到刷新（2026-12-07 用户实测）。这里
+ *  每次派生都对账一遍，两个来路谁先到都不重复。幸存者恒为事件气泡（有 eventId，
+ *  翻页游标锚，与刷新后行为一致）；升格段带的 tokens 并过去（usage 读数不丢）。 */
+function dedupeNarrationClose(entries: ConvEntry[]): ConvEntry[] {
+  const closeAt = new Map<string, number>();
+  entries.forEach((e, i) => {
+    if (e.role === 'assistant' && e.narration !== true && e.narrated !== true && e.preQuestion !== true)
+      closeAt.set(e.text.replace(/\s+/g, ' ').trim(), i);
+  });
+  if (closeAt.size === 0) return entries;
+  let changed = false;
+  const out = [...entries];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const e = out[i]!;
+    if (e.role !== 'assistant' || (e.narration !== true && e.narrated !== true)) continue;
+    const hit = closeAt.get(e.text.replace(/\s+/g, ' ').trim());
+    if (hit === undefined) continue;
+    if (e.tokens && out[hit]!.tokens === undefined) out[hit] = { ...out[hit]!, tokens: e.tokens };
+    out.splice(i, 1);
+    changed = true;
+  }
+  return changed ? out : entries;
 }
 
 /**
