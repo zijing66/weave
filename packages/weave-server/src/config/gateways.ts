@@ -5,8 +5,9 @@ import { randomUUID } from 'node:crypto';
 /**
  * 具名网关档案（cc-switch 同款「多份自定义网关来回切换」）：每 harness 一份清单，
  * 落 `local/harness-config/<harness>/gateways.json`——凭据明文本机专属，0600 同
- * profiles 纪律。条目只存语义参数（baseUrl/authToken/wireFormat + 名字）；写盘
- * 键形归 harness 的 gateway 子面（switch = apply 条目、model 不传保持原状）。
+ * profiles 纪律。条目只存语义参数（baseUrl/authToken/wireFormat + 名字 + 绑定
+ * 模型）；写盘键形归 harness 的 gateway 子面（activate = apply 条目、带绑定的
+ * 模型一起切——2026-12-07 裁决「网关与模型绑定」取代旧「切换时模型保持原状」）。
  */
 
 export interface GatewayEntry {
@@ -15,6 +16,8 @@ export interface GatewayEntry {
   baseUrl: string;
   authToken: string;
   wireFormat: string;
+  /** 绑定的默认模型（可空 = 不绑定；激活时一起切）。 */
+  model?: string | null;
   createdAt: string;
 }
 
@@ -54,21 +57,22 @@ export async function listGateways(root: string, harness: string): Promise<Gatew
   return readStore(root, harness);
 }
 
-/** 按名字 upsert：同名替换（保留 id 与创建时刻），新名追加。 */
+/** 按名字 upsert：同名替换（保留 id 与创建时刻），新名追加。**只存档案不激活**
+ * ——activeId 由激活动作显式设（save 解耦激活，2026-12-07 裁决）。 */
 export async function upsertGateway(
   root: string,
   harness: string,
-  entry: { name: string; baseUrl: string; authToken: string; wireFormat: string },
+  entry: { name: string; baseUrl: string; authToken: string; wireFormat: string; model?: string | null },
 ): Promise<GatewayEntry> {
   const store = await readStore(root, harness);
   const existing = store.gateways.find((g) => g.name === entry.name);
+  const model = entry.model ?? null;
   const meta: GatewayEntry = existing
-    ? { ...existing, baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat }
-    : { id: randomUUID().slice(0, 8), ...entry, createdAt: new Date().toISOString() };
+    ? { ...existing, baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat, model }
+    : { id: randomUUID().slice(0, 8), ...entry, model, createdAt: new Date().toISOString() };
   store.gateways = existing
     ? store.gateways.map((g) => (g.id === meta.id ? meta : g))
     : [...store.gateways, meta];
-  store.activeId = meta.id;
   await writeStore(root, harness, store);
   return meta;
 }

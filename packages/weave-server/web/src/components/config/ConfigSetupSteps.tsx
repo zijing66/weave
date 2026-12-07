@@ -8,8 +8,9 @@ import {
   Check,
   ExternalLink,
   Copy,
+  Trash2,
 } from 'lucide-react';
-import { api, type ConfigFileId, type ConfigModelOption, type SetupStep, type SetupStepsResponse } from '@/lib/api';
+import { api, type ConfigFileId, type ConfigModelOption, type GatewayEntryRow, type SetupStep, type SetupStepsResponse } from '@/lib/api';
 
 import type { Harness } from '@weavecode/core/harness';
 import { cn } from '@/lib/utils';
@@ -105,7 +106,7 @@ export function ConfigSetupSteps({
 
   const load = useCallback(async (): Promise<void> => {
     try {
-      const r: SetupStepsResponse = await api.getSetupSteps(harness);
+      const r: SetupStepsResponse = await api.getSetupSteps(harness, projectId);
       setSteps(r.steps);
       setSelected((prev) => {
         if (prev && r.steps.some((s) => s.id === prev)) return prev;
@@ -114,7 +115,7 @@ export function ConfigSetupSteps({
     } catch {
       setSteps([]);
     }
-  }, [harness]);
+  }, [harness, projectId]);
 
   useEffect(() => {
     void load();
@@ -136,6 +137,8 @@ export function ConfigSetupSteps({
 
   const bin = BIN_OF[harness] ?? harness;
   const current = steps?.find((s) => s.id === selected) ?? null;
+  // 网关表单「绑定模型」的预填（模型步当前值）
+  const presetModel = steps?.find((s) => s.id === 'models')?.current ?? null;
 
   return (
     <div className="w-full min-w-0 space-y-3">
@@ -144,18 +147,19 @@ export function ConfigSetupSteps({
           <span className="text-xs font-semibold text-neutral-300">{t('cfg.setup.title')}</span>
         </div>
 
-        {/* 步骤条：窄屏 2×2 网格（标签不截断、状态文字换行到下一行）；≥sm 单行等分 + 连接线 */}
-        <div className="grid w-full grid-cols-2 gap-1 pt-2 sm:flex sm:items-stretch">
+        {/* 步骤条：恒单行等分（步骤条只许一行）；chip 内图标+标签、状态文字在其下，
+            标签过长换行不截断——窄屏文字也全可见 */}
+        <div className="flex w-full items-stretch gap-1 pt-2">
           {(steps ?? []).map((step, i) => {
             const Icon = stateIcon(step.state, busy[step.id] === true);
             const active = selected === step.id;
             return (
-              <div key={step.id} className="flex min-w-0 items-center gap-1 sm:flex-1">
-                {i > 0 && <span className="hidden h-px w-3 shrink-0 bg-edge/[0.14] sm:block" aria-hidden />}
+              <div key={step.id} className="flex min-w-0 flex-1 items-center gap-1">
+                {i > 0 && <span className="h-px w-3 shrink-0 bg-edge/[0.14]" aria-hidden />}
                 <button
                   onClick={() => setSelected(step.id)}
                   className={cn(
-                    'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1.5 text-center text-xs transition-colors sm:flex-row sm:gap-1.5',
+                    'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1.5 text-center text-xs transition-colors sm:flex-row sm:gap-1.5',
                     active
                       ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
                       : 'text-neutral-500 hover:bg-neutral-900/60 hover:text-neutral-300',
@@ -183,7 +187,7 @@ export function ConfigSetupSteps({
         {/* 选中步骤的功能操作区（通用配置步的操作区 = manage 配置面板，在步骤条外渲染） */}
         {current && current.id !== 'general' && (
           <div className="mt-2 rounded-lg border border-edge/[0.06] bg-neutral-900/60 p-3">
-            <StepActions step={current} busy={busy[current.id] === true} bin={bin} harness={harness} onDone={() => void recheck(current.id)} onRecheck={() => void recheck(current.id)} />
+            <StepActions step={current} busy={busy[current.id] === true} bin={bin} harness={harness} projectId={projectId} presetModel={presetModel} onDone={() => void recheck(current.id)} onRecheck={() => void recheck(current.id)} />
           </div>
         )}
       </section>
@@ -233,6 +237,8 @@ function StepActions({
   busy,
   bin,
   harness,
+  projectId,
+  presetModel,
   onDone,
   onRecheck,
 }: {
@@ -240,6 +246,8 @@ function StepActions({
   busy: boolean;
   bin: string;
   harness: Harness;
+  projectId: number | null;
+  presetModel: string | null;
   /** 本步动作落定后上提（父层重拉步骤状态）。 */
   onDone: () => void;
   onRecheck: () => void;
@@ -266,8 +274,10 @@ function StepActions({
       </div>
 
       {step.id === 'install' && <InstallActions step={step} />}
-      {step.id === 'authGateway' && <AuthGatewayActions step={step} harness={harness} bin={bin} onDone={onDone} />}
-      {step.id === 'models' && <ModelActions step={step} harness={harness} onDone={onDone} />}
+      {step.id === 'authGateway' && (
+        <AuthGatewayActions step={step} harness={harness} bin={bin} projectId={projectId} presetModel={presetModel} onDone={onDone} />
+      )}
+      {step.id === 'models' && <ModelActions step={step} harness={harness} projectId={projectId} onDone={onDone} />}
     </div>
   );
 }
@@ -316,16 +326,20 @@ function InstallActions({ step }: { step: SetupStep }) {
   );
 }
 
-/** 步二 · 登录与网关：官方认证态 + 自定义网关（两段合一；网关段 = 档案切换/表单/测试）。 */
+/** 步二 · 登录与网关：官方认证态 + 自定义网关（两段合一；网关段 = 档案行/表单/测试）。 */
 function AuthGatewayActions({
   step,
   harness,
   bin,
+  projectId,
+  presetModel,
   onDone,
 }: {
   step: SetupStep;
   harness: Harness;
   bin: string;
+  projectId: number | null;
+  presetModel: string | null;
   onDone: () => void;
 }) {
   const t = useT();
@@ -369,37 +383,59 @@ function AuthGatewayActions({
           )}
         </div>
       )}
-      {gw && <GatewayForm gateway={gw} harness={harness} onDone={onDone} />}
+      {gw && <GatewayForm gateway={gw} harness={harness} projectId={projectId} presetModel={presetModel} onDone={onDone} />}
       {!auth && !gw && step.reason && <p className="text-10 text-neutral-600">{step.reason}</p>}
     </div>
   );
 }
 
-/** 网关表单：已存档案一键切换（cc-switch 同款）+ 地址/Key/线格式 + 测试连通。 */
+/** 网关表单：档案行（一键激活/删除）+ 表单（名字/地址/Key/线格式/绑定模型）+ 恢复官方
+ * 默认；项目视图（支持项目级的 harness）= 全局只读 + 此项目覆盖两段式，激活只经档案行。 */
 function GatewayForm({
   gateway,
   harness,
+  projectId,
+  presetModel,
   onDone,
 }: {
   gateway: NonNullable<SetupStep['gateway']>;
   harness: Harness;
+  projectId: number | null;
+  /** 绑定模型预填（模型步当前值）。 */
+  presetModel: string | null;
   onDone: () => void;
 }) {
   const t = useT();
   const { show } = useToast();
-  const [baseUrl, setBaseUrl] = useState('');
-  const [authToken, setAuthToken] = useState('');
-  const [wireFormat, setWireFormat] = useState(gateway.defaultWireFormat);
+  // 项目级上下文：项目视图且面支持项目级覆盖才带，其余操作都按全局
+  const projectView = projectId != null && gateway.projectFile != null;
+  const scope = projectView ? projectId : null;
+  // 反向识别预填：现行网关从配置文件读出（server 随步下发）；用户改过表单即停跟随
+  const [name, setName] = useState('');
+  const [baseUrl, setBaseUrl] = useState(gateway.current?.baseUrl ?? '');
+  const [authToken, setAuthToken] = useState(gateway.current?.authToken ?? '');
+  const [wireFormat, setWireFormat] = useState(gateway.current?.wireFormat ?? gateway.defaultWireFormat);
+  const [model, setModel] = useState(presetModel ?? '');
+  const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
   const [testNote, setTestNote] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<GatewayEntryRow | null>(null);
 
-  /** 切档案：按 id 一键切换（除模型之外的配置保持条目原状）。 */
-  const switchTo = async (id: string): Promise<void> => {
+  const cur = gateway.current;
+  useEffect(() => {
+    if (touched) return;
+    setBaseUrl(cur?.baseUrl ?? '');
+    setAuthToken(cur?.authToken ?? '');
+    setWireFormat(cur?.wireFormat ?? gateway.defaultWireFormat);
+  }, [cur, gateway.defaultWireFormat, touched]);
+
+  /** 按档案一键激活（绑定的模型一起切；项目上下文 = 项目级独立激活）。 */
+  const activate = async (id: string): Promise<void> => {
     setSaving(true);
     try {
-      await api.postConfigGateway({ harness, action: 'switch', id });
-      show('success', t('cfg.setup.switchOk'));
+      await api.postConfigGateway({ harness, action: 'activate', id, projectId: scope });
+      show('success', t('cfg.setup.activateOk'));
       onDone();
     } catch (e) {
       show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
@@ -408,19 +444,82 @@ function GatewayForm({
     }
   };
 
-  const save = async (): Promise<void> => {
+  const remove = async (id: string): Promise<void> => {
+    setSaving(true);
+    try {
+      await api.postConfigGateway({ harness, action: 'remove', id, projectId: null });
+      show('success', t('cfg.setup.removeOk'));
+      onDone();
+    } catch (e) {
+      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+    } finally {
+      setSaving(false);
+      setRemoveTarget(null);
+    }
+  };
+
+  /** 保存并激活：有名字 = 存档案再激活（绑定模型一起切）；没名字 = 表单直配。 */
+  const saveAndActivate = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      const wire = wireFormat || gateway.defaultWireFormat;
+      if (name.trim()) {
+        const r = await api.postConfigGateway({
+          harness,
+          action: 'save',
+          name: name.trim(),
+          baseUrl,
+          authToken,
+          model,
+          wireFormat: wire,
+          projectId: null,
+        });
+        if (r.gateway) {
+          await api.postConfigGateway({ harness, action: 'activate', id: r.gateway.id, projectId: scope });
+        }
+      } else {
+        await api.postConfigGateway({ harness, action: 'apply', baseUrl, authToken, model, wireFormat: wire, projectId: scope });
+      }
+      show('success', t('cfg.onboard.saveOk'));
+      setTestState('ok');
+      setTestNote(null);
+      onDone();
+    } catch (e) {
+      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 仅保存：只进档案库不激活（配置文件不动）。 */
+  const saveOnly = async (): Promise<void> => {
     setSaving(true);
     try {
       await api.postConfigGateway({
         harness,
-        action: 'apply',
+        action: 'save',
+        name: name.trim(),
         baseUrl,
         authToken,
+        model,
         wireFormat: wireFormat || gateway.defaultWireFormat,
+        projectId: null,
       });
-      show('success', t('cfg.onboard.saveOk'));
-      setTestState('ok');
-      setTestNote(null);
+      show('success', t('cfg.setup.saveOnlyOk'));
+      onDone();
+    } catch (e) {
+      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 切回官方默认（清网关键，登录态不动）；项目上下文 = 清项目覆盖回落全局。 */
+  const reset = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      await api.postConfigGateway({ harness, action: 'reset', projectId: scope });
+      show('success', t('cfg.setup.resetOk'));
       onDone();
     } catch (e) {
       show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
@@ -458,97 +557,216 @@ function GatewayForm({
       <span className="block text-10 font-semibold uppercase tracking-wide text-neutral-500">
         {t('cfg.setup.gatewaySection')}
       </span>
-      {gateway.gateways.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {gateway.gateways.map((g) => (
-            <button
-              key={g.id}
-              disabled={saving}
-              onClick={() => void switchTo(g.id)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md px-2 py-1 text-11 transition-colors disabled:opacity-40',
-                g.active
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700',
-              )}
-            >
-              {g.active && <Check className="size-3" />}
-              <span className="max-w-40 truncate font-medium">{g.name}</span>
-              <span className="max-w-48 truncate text-10 opacity-60">{g.baseUrl}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="grid gap-1.5 sm:grid-cols-2">
-        <Input
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value.trim())}
-          placeholder={t('cfg.onboard.fieldBaseUrl')}
-          name="weaveSetupGatewayBaseUrl"
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <Input
-          value={authToken}
-          onChange={(e) => setAuthToken(e.target.value.trim())}
-          placeholder={t('cfg.onboard.fieldToken')}
-          name="weaveSetupGatewayToken"
-          autoComplete="one-time-code"
-          spellCheck={false}
-          autoCorrect="off"
-          autoCapitalize="off"
-          data-1p-ignore
-          data-lpignore="true"
-          data-bwignore
-          className={maskedInputCls}
-        />
-      </div>
-      {(gateway.wireFormats?.length ?? 0) > 1 && (
-        <div className="flex items-center gap-1.5">
-          <span className="text-10 text-neutral-600">{t('cfg.setup.wireFormat')}</span>
-          {gateway.wireFormats?.map((wf) => (
-            <button
-              key={wf.id}
-              onClick={() => setWireFormat(wf.id)}
-              className={cn(
-                'rounded-md px-2 py-0.5 text-10',
-                wireFormat === wf.id
-                  ? 'bg-neutral-800 text-neutral-100'
-                  : 'text-neutral-500 hover:text-neutral-300',
-              )}
-            >
-              {wf.label}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          disabled={saving || (!baseUrl && !authToken)}
-          onClick={() => void save()}
-          className="rounded-md bg-mac-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
-          {gateway.state === 'ok' ? t('cfg.setup.reapply') : t('cfg.onboard.save')}
-        </button>
-        <button
-          disabled={testState === 'testing'}
-          onClick={() => void test()}
-          className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
-        >
-          {t('cfg.setup.testModel')}
-        </button>
-        {testNote && (
-          <span
-            className={cn(
-              'min-w-0 truncate text-10',
-              testState === 'ok' ? 'text-emerald-400' : testState === 'fail' ? 'text-red-400' : 'text-neutral-500',
+
+      {/* 项目视图（支持项目级）：全局只读态 + 此项目覆盖态两段式 */}
+      {projectView && gateway.user && (
+        <div className="space-y-1 rounded-lg border border-edge/[0.06] bg-neutral-900/40 p-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="shrink-0 text-10 text-neutral-600">{t('cfg.setup.gatewayUserSection')}</span>
+            {gateway.user.state === 'ok' ? (
+              <span className="min-w-0 break-all text-11 text-neutral-300">{gateway.user.current?.baseUrl}</span>
+            ) : (
+              <span className="text-11 text-neutral-600">{t('cfg.setup.statePending')}</span>
             )}
-          >
-            {testNote}
-          </span>
-        )}
-      </div>
-      <p className="text-10 text-neutral-600">{t('cfg.onboard.gatewayFootnote')}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="shrink-0 text-10 text-neutral-600">{t('cfg.setup.gatewayProjectSection')}</span>
+            {gateway.state === 'ok' ? (
+              <>
+                <span className="min-w-0 break-all text-11 font-medium text-emerald-400">{cur?.baseUrl}</span>
+                <button
+                  disabled={saving}
+                  onClick={() => void reset()}
+                  className="shrink-0 rounded-md border border-edge/[0.12] bg-neutral-800 px-2 py-0.5 text-11 text-neutral-300 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+                >
+                  {t('cfg.setup.clearOverride')}
+                </button>
+              </>
+            ) : (
+              <span className="text-11 text-neutral-500">{t('cfg.setup.projectFollowGlobal')}</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 项目视图但不支持项目级：网关为全局配置 */}
+      {projectId != null && !projectView && (
+        <p className="text-10 text-neutral-600">{t('cfg.setup.gatewayGlobalOnly')}</p>
+      )}
+
+      {/* 档案行（一键激活；全局视图 ✓ = 当前激活档案） */}
+      {gateway.gateways.length > 0 && (
+        <div className="space-y-1">
+          {gateway.gateways.map((g) => (
+            <div
+              key={g.id}
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-edge/[0.06] px-2 py-1"
+            >
+              {scope == null && g.active && <Check className="size-3 shrink-0 text-emerald-400" />}
+              <span className="max-w-40 truncate text-11 font-medium text-neutral-200">{g.name}</span>
+              <span className="min-w-0 max-w-48 truncate text-10 text-neutral-500">{g.baseUrl}</span>
+              {g.model && (
+                <span className="max-w-40 truncate rounded bg-neutral-800 px-1.5 py-0.5 font-mono text-10 text-neutral-400">
+                  {g.model}
+                </span>
+              )}
+              <button
+                disabled={saving}
+                onClick={() => void activate(g.id)}
+                className="ml-auto shrink-0 rounded-md bg-neutral-800 px-2 py-0.5 text-11 text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+              >
+                {projectView ? t('cfg.setup.activateInProject') : t('cfg.setup.activate')}
+              </button>
+              <Tooltip label={t('cfg.setup.removeGateway')}>
+                <button
+                  disabled={saving}
+                  onClick={() => setRemoveTarget(g)}
+                  className="shrink-0 rounded-md p-1 text-neutral-600 transition-colors hover:bg-neutral-800 hover:text-red-400 disabled:opacity-40"
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              </Tooltip>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 表单（项目视图且支持项目级 = 激活只经档案行，无表单） */}
+      {!projectView && (
+        <>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            <Input
+              value={name}
+              onChange={(e) => {
+                setTouched(true);
+                setName(e.target.value);
+              }}
+              placeholder={t('cfg.setup.fieldName')}
+              name="weaveSetupGatewayName"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Input
+              value={model}
+              onChange={(e) => {
+                setTouched(true);
+                setModel(e.target.value.trim());
+              }}
+              placeholder={t('cfg.setup.fieldBindModel')}
+              name="weaveSetupGatewayModel"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            <Input
+              value={baseUrl}
+              onChange={(e) => {
+                setTouched(true);
+                setBaseUrl(e.target.value.trim());
+              }}
+              placeholder={t('cfg.onboard.fieldBaseUrl')}
+              name="weaveSetupGatewayBaseUrl"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Input
+              value={authToken}
+              onChange={(e) => {
+                setTouched(true);
+                setAuthToken(e.target.value.trim());
+              }}
+              placeholder={t('cfg.onboard.fieldToken')}
+              name="weaveSetupGatewayToken"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="off"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
+              className={maskedInputCls}
+            />
+          </div>
+          {(gateway.wireFormats?.length ?? 0) > 1 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-10 text-neutral-600">{t('cfg.setup.wireFormat')}</span>
+              {gateway.wireFormats?.map((wf) => (
+                <button
+                  key={wf.id}
+                  onClick={() => {
+                    setTouched(true);
+                    setWireFormat(wf.id);
+                  }}
+                  className={cn(
+                    'rounded-md px-2 py-0.5 text-10',
+                    wireFormat === wf.id
+                      ? 'bg-neutral-800 text-neutral-100'
+                      : 'text-neutral-500 hover:text-neutral-300',
+                  )}
+                >
+                  {wf.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              disabled={saving || (!baseUrl && !authToken)}
+              onClick={() => void saveAndActivate()}
+              className="rounded-md bg-mac-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              {t('cfg.setup.saveActivate')}
+            </button>
+            <button
+              disabled={saving || !name.trim() || !baseUrl || !authToken}
+              onClick={() => void saveOnly()}
+              className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+            >
+              {t('cfg.setup.saveOnly')}
+            </button>
+            <button
+              disabled={testState === 'testing'}
+              onClick={() => void test()}
+              className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+            >
+              {t('cfg.setup.testModel')}
+            </button>
+            {testNote && (
+              <span
+                className={cn(
+                  'min-w-0 truncate text-10',
+                  testState === 'ok' ? 'text-emerald-400' : testState === 'fail' ? 'text-red-400' : 'text-neutral-500',
+                )}
+              >
+                {testNote}
+              </span>
+            )}
+          </div>
+          {/* 当前在用自定义网关 → 可切回官方默认 */}
+          {gateway.state === 'ok' && (
+            <button
+              disabled={saving}
+              onClick={() => void reset()}
+              className="rounded-md border border-edge/[0.12] px-2.5 py-1 text-xs font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
+            >
+              {t('cfg.setup.resetOfficial')}
+            </button>
+          )}
+          <p className="text-10 text-neutral-600">{t('cfg.onboard.gatewayFootnote')}</p>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={removeTarget != null}
+        title={t('cfg.setup.removeGateway')}
+        message={t('cfg.setup.removeConfirm', { name: removeTarget?.name ?? '' })}
+        confirmLabel={t('cfg.setup.removeGateway')}
+        onConfirm={() => {
+          if (removeTarget) void remove(removeTarget.id);
+        }}
+        onClose={() => setRemoveTarget(null)}
+      />
     </div>
   );
 }
@@ -557,10 +775,12 @@ function GatewayForm({
 function ModelActions({
   step,
   harness,
+  projectId,
   onDone,
 }: {
   step: SetupStep;
   harness: Harness;
+  projectId: number | null;
   onDone: () => void;
 }) {
   const t = useT();
@@ -578,7 +798,7 @@ function ModelActions({
     setFetching(true);
     setNote(null);
     try {
-      const r = await api.postConfigModels({ harness, file: listFile, projectId: null });
+      const r = await api.postConfigModels({ harness, file: listFile, projectId });
       setModels(r.models);
       setNote(
         r.credential === 'none'
@@ -598,9 +818,9 @@ function ModelActions({
   /** 选中模型 → 读现档 → withEdit 写模型键 → 整份写盘 → 重拉步骤（当前模型跟一拍）。 */
   const applyModel = async (modelId: string): Promise<void> => {
     try {
-      const view = await api.getHarnessConfig(harness, file, null);
+      const view = await api.getHarnessConfig(harness, file, projectId);
       const values = withEdit(view.values, modelKey, { value: modelId });
-      await api.putConfigValues({ harness, file, projectId: null, values });
+      await api.putConfigValues({ harness, file, projectId, values });
       show('success', t('cfg.setup.modelApplied', { model: modelId }));
       onDone();
     } catch (e) {

@@ -195,6 +195,9 @@ export async function ensureTrustAccepted(projectPath: string): Promise<void> {
  * anthropic 一种（url 收 `/v1` 尾的口径归 models()），词表单值不渲染选择器。 */
 const GATEWAY: ConfigGatewaySurface = {
   file: 'user',
+  // env 键官方词表 scope any——项目档 .claude/settings.json 的 env 网关四键覆盖
+  // 全局（设置层级 user < project），项目级独立激活走这里。
+  projectFile: 'project',
   wireFormats: [{ id: 'anthropic', label: 'Anthropic (/v1/messages)' }],
   defaultWireFormat: 'anthropic',
 
@@ -216,7 +219,35 @@ const GATEWAY: ConfigGatewaySurface = {
     if (baseUrl) env.ANTHROPIC_BASE_URL = baseUrl;
     if (authToken) env.ANTHROPIC_AUTH_TOKEN = authToken;
     if (model) env.ANTHROPIC_MODEL = model;
-    return { values: { ...view, env } };
+    return {
+      values: { ...view, env },
+      // 走自定义网关须跳过 claude 首开 onboarding（`~/.claude.json` 顶层，global
+      // 档浅合并写），否则首启仍卡引导页（2026-12-07 用户裁决：第 2 步落盘时到位）。
+      sideEffects: [{ file: 'global', values: { hasCompletedOnboarding: true } }],
+    };
+  },
+
+  current(values) {
+    const env = isPlainObject(values['env']) ? (values['env'] as Record<string, unknown>) : {};
+    const baseUrl = typeof env['ANTHROPIC_BASE_URL'] === 'string' ? env['ANTHROPIC_BASE_URL'] : '';
+    const authToken =
+      (typeof env['ANTHROPIC_AUTH_TOKEN'] === 'string' && env['ANTHROPIC_AUTH_TOKEN']) ||
+      (typeof env['ANTHROPIC_API_KEY'] === 'string' && env['ANTHROPIC_API_KEY']) ||
+      '';
+    return baseUrl ? { baseUrl, authToken } : null;
+  },
+
+  /** 切回官方：删 env 网关四键（OAuth 凭据照常生效）。 */
+  reset(view) {
+    const env = isPlainObject(view['env']) ? { ...(view['env'] as Record<string, unknown>) } : {};
+    delete env['ANTHROPIC_BASE_URL'];
+    delete env['ANTHROPIC_AUTH_TOKEN'];
+    delete env['ANTHROPIC_API_KEY'];
+    delete env['ANTHROPIC_MODEL'];
+    const values = { ...view };
+    if (Object.keys(env).length > 0) values['env'] = env;
+    else delete values['env'];
+    return { values };
   },
 };
 
@@ -335,7 +366,7 @@ export const CLAUDE_CONFIG: ConfigSurface = {
 
   gateway: GATEWAY,
 
-  modelSetting: { file: 'user', key: 'model' },
+  modelSetting: { file: 'user', key: 'model', projectFile: 'project' },
 
   parseRaw(text) {
     const parsed = JSON.parse(text) as unknown;
