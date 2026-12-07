@@ -349,6 +349,13 @@ export interface ResumeCommandSpec {
    */
   minVersion?: string;
   /**
+   * spawn 时现算的额外 env（headless 臂合并进进程 env）：宿主要求某 env 存在才肯
+   * 起（agy：`modelProvider=gemini` 硬性要求 `GEMINI_API_KEY`，实测缺它 exit 1
+   * 秒退），而 daemon 冻结的 env 可能没有（setx 写用户级后进程链未刷新）。函数形
+   * = 每次起会话现读，daemon 不必重启。缺省 = 不注入。
+   */
+  launchEnv?(): Promise<Record<string, string>>;
+  /**
    * 起会话后的引导注入文本（weave new-session spawn 成功后延时打进 pane 并提交）。
    * 使命：懒建会话档案的宿主（codex 的 rollout 首条消息才落盘）靠一条**零模型调用**
    * 的本地命令（如 `/rename <项目名>`）强制建档，会话行即刻进列表。缺省 = 该

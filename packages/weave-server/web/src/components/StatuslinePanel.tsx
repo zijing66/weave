@@ -27,6 +27,7 @@ import {
   type StatuslineAlign,
   type StatuslineSegment,
   type SegmentKey,
+  type AssetAgent,
 } from '@/lib/api';
 import {
   ANSI256_GRID,
@@ -380,12 +381,16 @@ function moveAcrossLines(
 export function StatuslinePanel({
   projectId,
   initialTab = 'project',
+  harness = 'claude',
 }: {
   projectId: number;
   /** Which config this panel edits: the project's own, or the global template.
    * Fixed at mount — the Level-1 nav (project vs global pseudo-project) already
    * owns this choice and remounts the panel via key, so no in-panel switch. */
   initialTab?: 'project' | 'global';
+  /** Whose statusline this panel edits (the resource tab that mounted it) —
+   * header badge only; the server already derives the editable config per harness. */
+  harness?: AssetAgent;
 }) {
   const isGlobal = initialTab === 'global';
   const t = useT();
@@ -626,7 +631,7 @@ export function StatuslinePanel({
               <ChevronRight className="h-4 w-4 text-neutral-500" />
             )}
             <CardTitle>{t('statusline.title')}</CardTitle>
-            <AgentBadge agent="claude" />
+            <AgentBadge agent={harness} />
             <Tooltip label={t('statusline.tuiHint')}>
               <span className="rounded-full bg-emerald-900/40 px-1.5 py-0.5 text-10 text-emerald-300">
                 {t('statusline.tuiBadge')}

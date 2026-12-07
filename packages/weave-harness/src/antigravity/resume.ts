@@ -1,4 +1,5 @@
 import type { ResumeCommandSpec } from '../driver.js';
+import { agyLaunchEnv } from './gateway-env.js';
 
 /**
  * Antigravity resume 命令规格：裸 bin `agy` 起新会话（无参数即进交互 TUI），
@@ -20,4 +21,5 @@ export const ANTIGRAVITY_RESUME: ResumeCommandSpec = {
   openArgs: (sessionId) => ['-r', sessionId],
   // 1.5.20 起 `-r` 未知 ID 报错而非静默新开；早版行为不可信
   minVersion: '1.5.20',
+  launchEnv: () => agyLaunchEnv(),
 };

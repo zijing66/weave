@@ -123,6 +123,7 @@ import {
   RawTextButton,
 } from './conv-widgets';
 import { convUnits, NarrationStack, type RewindUnit, type StackUnit } from './conv-stack';
+import { pickTip } from '@/lib/tips';
 
 /** ESC 键帽点完歇几秒：连点会连发好几记（宿主的 ESC 后面接 rewind，连发会把
  *  刚开的那层菜单也退掉）。冷却只为防连发，与「能不能点」无关。 */
@@ -147,6 +148,39 @@ const sendKeyOf = (): SendKeyMode =>
 /** token 读数的紧凑形（1.2k / 3.4m）：气泡头一行的空间只够短串。 */
 const fmtTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}m` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
+
+/** 加载蒙版中央的毛玻璃文字区：加载中 + tips 两行。挂载即取一条（切会话
+ *  逐次换条），揭幕即卸载。neutral-800 底（与回复气泡 neutral-900、蒙版都
+ *  差一档）+ backdrop-blur，四边 none → 边缘半透渐隐（radial 遮罩），无描边
+ *  自然融入蒙版。文字区自身 pointer-events-none，手势落回蒙版拦截层。 */
+function ConvLoadingTip() {
+  const t = useT();
+  const tip = useMemo(() => pickTip('conv'), []);
+  return (
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <div
+        className="max-w-[min(90%,480px)] rounded-lg px-5 py-4 text-center"
+        style={{
+          background: 'rgb(var(--w-neutral-800) / 0.82)',
+          backdropFilter: 'blur(14px)',
+          WebkitBackdropFilter: 'blur(14px)',
+          maskImage:
+            'radial-gradient(ellipse 75% 75% at center, black 45%, transparent 100%)',
+          WebkitMaskImage:
+            'radial-gradient(ellipse 75% 75% at center, black 45%, transparent 100%)',
+        }}
+      >
+        <div className="flex items-center justify-center gap-1.5 text-xs text-neutral-300">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t('hooks.loading')}
+        </div>
+        <p className="mt-2 text-11 leading-4 text-neutral-400">
+          {t('tips.prefix')}：{t(tip.key)}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 /** 预加载带：视口上下各扩这么远先渲染，滚到时已就绪（虚拟列表的 overscan /
  *  `IntersectionObserver.rootMargin` 预取的同一思路，市面通行的「渲染一带」）。 */
@@ -1582,9 +1616,9 @@ export function SessionMessages({
           )}
         >
         {/* 加载态蒙版：半透明盖在气泡区上、拦下滚动与点击（下方缓存气泡的渲染
-            过程透出来可见，居中胶囊提示加载中）；缓存批次画完（双 rAF）揭走。
-            只覆盖本地缓存加载，实时接口的增量（网络页对账/旁白补采/SSE）不蒙、
-            到了照常渲染。 */}
+            过程透出来可见，中央不透明文字区提示加载中 + tips）；缓存批次画完
+            （双 rAF）揭走。只覆盖本地缓存加载，实时接口的增量（网络页对账/
+            旁白补采/SSE）不蒙、到了照常渲染。 */}
         {!cacheReady && (
           <div
             className="absolute inset-0 z-10 bg-neutral-950/40"
@@ -1594,12 +1628,7 @@ export function SessionMessages({
             onMouseDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
           >
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="flex items-center gap-1.5 rounded-full border border-edge/[0.12] bg-neutral-900/90 px-3 py-1.5 text-xs text-neutral-400 shadow-mac">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {t('hooks.loading')}
-              </div>
-            </div>
+            <ConvLoadingTip />
           </div>
         )}
         <div

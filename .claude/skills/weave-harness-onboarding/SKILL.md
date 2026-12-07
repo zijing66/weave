@@ -183,6 +183,14 @@ env（进程环境变量，2026-12-05 持久化定案）:
 
 **1.5.25 TUI onboarding 坑**（weave 起 TUI 自动化的前置）：首启必弹（选色 → 多页条款 → 演示卡）。破法：选色 Enter → 条款页 **Tab×2 到 [Done]**（Tab 一次只到 [Previous]，Enter 会按成回退一页 → 死循环）→ Confirm 页直 Enter；onboarding 状态持久、走完一次不再弹 ⇒ **weave 首装引导让用户手动跑一次 `agy` 比自动化硬敲可靠**。`jetski_state.pbtxt` 的 `post_onboarding` 注入无效（桌面版 state，TUI 不读）。
 
+**起会话三闸（2026-12-07 排「新增会话不出卡片」实测定案）**——症状链：spawn 200 但实例 exit 1 秒退 → 无 SessionStart → 无会话行。逐闸：
+
+1. **env 闸**：`modelProvider=gemini` 时 agy **硬性要求 `GEMINI_API_KEY`**（缺它 exit 1 秒退，stderr 才有话，PTY 输出可取证）。setx 写的用户级 env 对已运行进程链不可见（daemon 冻结 env）⇒ `ResumeCommandSpec.launchEnv()` spawn 时从 `HKCU\Environment` 补读（`agyLaunchEnv`，仅 win32、仅缺时）。
+2. **bin 闸**：裸 bin 名靠**进程 PATH** 解析，PTY 的 CreateProcess 不走 shell、env.PATH 补丁无效——后装宿主的目录（`%LOCALAPPDATA%\agy\bin`）不在 daemon 冻结 PATH 里时裸名 spawn 秒退 ⇒ `ResumeCommandSpec.resolveBin()` 返回绝对路径（`agyBinPath` 现查 fs）。
+3. **建档闸**：TUI 裸起是**空闲态、无 conversation**，SessionStart「run only when a conversation starts」（二进制文档原话）——**用户发首条消息前会话行不落**。引导注入 `/rename <名>` 在空闲态即可建档（实测 `Conversation renamed to:`），但**仍不发 SessionStart**（rename 建的档不算 start）；hook 事件（UPS/Stop 等）要等真实回合。trust 屏可用 `settings.json` 的 `trustedWorkspaces` 预置项目路径跳过。
+
+**agy hook stdin 载荷键形**（官方文档嵌在二进制里，`Lifecycle Hooks (hooks.json)` 段）：全 **camelCase**（protojson）——`hookEventName` / `conversationId` / `cwd` / `transcriptPath` / `lastUserInput`。共享 handler 的 eventType/sessionId 解析要带 camelCase 候选（claude/codex 无此键不受影响）。hooks.json 官方形 = **命名 hook 顶层键**（`{"<name>": {"<Event>": [{matcher?, hooks:[{type,command,timeout}]}]}}`）；weave 的 `{"hooks": {...}}` 形 agy 也认（算一个叫 "hooks" 的命名 hook），flat 条目（无 matcher 包装）对非工具事件合法。**hook 工作目录 = hooks.json 所在目录**、win32 经 `cmd /c` 跑。事件触发前置：**UPS hook 有 workspace infos 依赖**、Stop 只在回合正常走完时发——probe 回合死在模型网络（默认模型直连官方超时）时 hook 全体哑火，别误判成 hook 配置错。
+
 **取证手法**：探宿主二进制用 python 全量读内存 + 正则（`grep -a` 对 130MB+ 的 Go 二进制会超时）；TUI 读屏用 node-pty（server 包内）+ ANSI 清洗；**面板键序注入被 Kitty 协议吞是通病**——真键序取证要 Kitty 编码方向键或真人手敲。
 
 ### 4.3 待办

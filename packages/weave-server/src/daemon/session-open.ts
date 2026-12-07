@@ -76,6 +76,8 @@ export async function spawnHeadlessInstance(
     /** 已知 sessionId（resume 路径）：`/tui fullscreen` 引导按会话去重。 */
     sessionId?: string;
     headlessEnv?: boolean;
+    /** 能力面 launchEnv()：spawn 时现算的宿主必需 env（agy 网关键兜底）。 */
+    launchEnv?: Record<string, string>;
     /** runtimeSupervisor 缺席的错误码：resume 链历史口径 503，new-session 501。 */
     missingSupervisorStatus?: 501 | 503;
   },
@@ -113,6 +115,7 @@ export async function spawnHeadlessInstance(
         rows: 30,
         env: {
           ...process.env,
+          ...(payload.launchEnv ?? {}),
           WEAVE_INSTANCE_ID: instanceId,
           ...(payload.headlessEnv === false ? {} : { WEAVE_RUNTIME_HEADLESS: '1' }),
           ...(isClaude
@@ -405,6 +408,7 @@ export async function openSessionTerminal(
         args,
         cwd: runCwd,
         sessionId,
+        launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
         missingSupervisorStatus: 503,
       });
       if (!spawned.ok) return spawned;

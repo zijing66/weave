@@ -600,6 +600,11 @@
     transform: none;
   }
 }
+/* 登录页轮播 tips：换条时淡入一拍（key 重挂载重放）；reduced-motion 由全局
+   media 块兜（动画时长短到不可感知也不闪）。 */
+.login-tip-fade {
+  animation: boot-stage-in 600ms ease-out;
+}
 /* 启动页进度条填充：品牌渐变（紫→蓝→青，同 WeaveMark 光带）+ 一道往返流光 */
 .boot-bar-fill {
   background: linear-gradient(90deg, #b8a0ff, #237dff 48%, #00d7ff);

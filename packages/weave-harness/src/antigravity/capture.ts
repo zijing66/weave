@@ -49,14 +49,11 @@ function scriptFile(home?: string): string {
   return path.join(helpersDir(home), 'hook-handler.cjs');
 }
 
-/** 一个 group（`{hooks:[{type,command,timeout}]}`）是 weave 的，当其命令指向 hook-handler 脚本。 */
+/** 一个 hook 条目（`{type,command,timeout}`，captureHookGroup 的输出形）是 weave 的，当其命令指向 hook-handler 脚本。 */
 export function groupIsWeave(group: unknown): boolean {
   if (!isPlainObject(group)) return false;
-  const inner = group['hooks'];
-  if (!Array.isArray(inner)) return false;
-  return inner.some(
-    (h) => isPlainObject(h) && typeof h['command'] === 'string' && toPosix(h['command']).includes(AGY_HOOK_HANDLER_MARKER),
-  );
+  const command = group['command'];
+  return typeof command === 'string' && toPosix(command).includes(AGY_HOOK_HANDLER_MARKER);
 }
 
 /**

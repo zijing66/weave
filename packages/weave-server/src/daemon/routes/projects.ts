@@ -206,7 +206,12 @@ export async function startSessionInProject(
       const spawned = await spawnHeadlessInstance(
         deps,
         { projectId: project.id, harness: picked!.id },
-        { command: spec.bin, args: spec.launchArgs ?? [], cwd },
+        {
+          command: spec.bin,
+          args: spec.launchArgs ?? [],
+          cwd,
+          launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
+        },
       );
       if (!spawned.ok) return spawned;
       // headless 的 title 认领：按 spawn 回执的 instanceId 反查（hook 旁路 env 带
