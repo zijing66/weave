@@ -1026,6 +1026,41 @@ export interface ConfigCatalog {
   envVars: readonly ConfigEnvVarSpec[];
 }
 
+/** 网关配置子面的一个线格式（wireProtocol / wire_api 类键的候选；词表与 catalog 同源）。 */
+export interface ConfigGatewayWireFormat {
+  id: string;
+  label: string;
+}
+
+/**
+ * 网关配置子面（首装引导/配置页网关步骤消费）：自定义网关的落档、键形、线格式
+ * 词表与默认值、多文件副产物编排全是 harness 知识，归本面；server 只传语义参数
+ * （baseUrl/key/model/wireFormat），web 只渲染表单——不写任何 harness 键形。
+ * 缺席（undefined）= 该 harness 无网关引导（web 不出表单/步骤）。
+ */
+export interface ConfigGatewaySurface {
+  /** 表单落哪个档（agy = global / claude、codex = user）。 */
+  readonly file: ConfigFileId;
+  /** 线格式候选；>1 个 web 才出选择器。 */
+  readonly wireFormats: readonly ConfigGatewayWireFormat[];
+  readonly defaultWireFormat: string;
+  /** 该档现值里网关配置好没有（进度条步骤判读；不猜——探不到给 pending）。 */
+  configured(values: Record<string, unknown>): { state: 'ok' | 'pending'; detail?: string };
+  /** 三参 + 线格式 → 合并后的整档值（纯函数，写盘归调用方；幂等，未知键原样保留）。 */
+  apply(input: {
+    view: Record<string, unknown>;
+    baseUrl: string;
+    authToken: string;
+    model?: string;
+    wireFormat: string;
+  }): {
+    values: Record<string, unknown>;
+    /** 主档之外的副产物（agy 的 settings.json `modelProvider=gemini` 补写）：
+     * `values` 是要并进该档现值**顶层的键**（浅合并后整档写），不是整档替身。 */
+    sideEffects?: ReadonlyArray<{ file: ConfigFileId; values: Record<string, unknown> }>;
+  };
+}
+
 /** 模型列表接口返回的一条（字段名归 harness，web 只认 id/name）。 */
 export interface ConfigModelOption {
   id: string;
@@ -1081,6 +1116,8 @@ export interface ConfigSurface {
   }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }>;
   /** 活文件的表示格式（raw 视图的编辑语言；快照/漂移 diff 也按它渲染）。 */
   readonly rawFormat: 'json' | 'toml';
+  /** 网关配置子面（可选）：缺席 = 该 harness 无网关引导。 */
+  readonly gateway?: ConfigGatewaySurface;
   /** 活文件原文 → 值对象（解析失败抛错，调用方给 400）。 */
   parseRaw(text: string): Record<string, unknown>;
   /** 值对象 → 活文件原文（write 落盘前的最后一跳，格式归 harness）。 */

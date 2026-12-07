@@ -258,6 +258,27 @@ describe('claude 配置面', () => {
     expect(entries).toEqual([{ path: 'enabledPlugins', entry: 'weave-plugin-creator@weave' }]);
     expect(CLAUDE_CONFIG.managedKeys({ enabledPlugins: { 'figma@claude-plugins-official': true } })).toEqual([]);
   });
+
+  it('gateway 子面：env 三键合并、user 档、configured 判读', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    expect(gw.file).toBe('user');
+    const out = gw.apply({
+      view: { env: { OTHER: '1' }, model: 'keep' },
+      baseUrl: 'https://gw',
+      authToken: 'tk',
+      model: 'claude-sonnet-5-5',
+      wireFormat: 'anthropic',
+    });
+    expect(out.values.env).toEqual({
+      OTHER: '1',
+      ANTHROPIC_BASE_URL: 'https://gw',
+      ANTHROPIC_AUTH_TOKEN: 'tk',
+      ANTHROPIC_MODEL: 'claude-sonnet-5-5',
+    });
+    expect(out.sideEffects).toBeUndefined();
+    expect(gw.configured({ env: { ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k' } }).state).toBe('ok');
+    expect(gw.configured({}).state).toBe('pending');
+  });
 });
 
 describe('ensureTrustAccepted（信任预写）', () => {

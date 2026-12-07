@@ -494,6 +494,75 @@ export async function handleConfigRoutes(
     }
   }
 
+  // --- 网关配置（读档 → gateway 子面 apply → 主档 + sideEffects 落盘，走备份链） ---
+  if (pathname === '/harness-config/gateway' && req.method === 'POST') {
+    const body = await readBodyJson(req);
+    if (!body) {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const harness = body['harness'];
+    if (!isHarness(harness)) {
+      sendJson(res, 400, { error: 'Unknown harness' });
+      return true;
+    }
+    const surface = configSurfaceFor(harness);
+    if (!surface) {
+      sendJson(res, 400, { error: '配置面未实现' });
+      return true;
+    }
+    const gw = surface.gateway;
+    if (!gw) {
+      sendJson(res, 400, { error: '该 harness 无网关配置面' });
+      return true;
+    }
+    const file = asFileId(body['file']) ?? gw.file;
+    if (file !== gw.file) {
+      sendJson(res, 400, { error: `网关配置落 ${gw.file} 档` });
+      return true;
+    }
+    const ctx = resolveTarget(deps, file, body['projectId']);
+    if (typeof ctx === 'string') {
+      sendJson(res, 400, { error: ctx });
+      return true;
+    }
+    const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
+    const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
+    const model = typeof body['model'] === 'string' ? body['model'].trim() : '';
+    const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
+    if (!baseUrl && !authToken && !model) {
+      sendJson(res, 400, { error: 'Missing baseUrl/authToken/model' });
+      return true;
+    }
+    try {
+      const view = await surface.read(file, ctx);
+      const applied = gw.apply({ view, baseUrl, authToken, model: model || undefined, wireFormat });
+      const current = await surface.read(file, ctx);
+      await pushBackup(root, harness, scopeOf(file, ctx), current);
+      await surface.write(file, ctx, applied.values);
+      const state = await listProfiles(root, harness, scopeOf(file, ctx));
+      await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
+      for (const side of applied.sideEffects ?? []) {
+        // sideEffects 的 values 是要并进该档现值顶层的键（浅合并后整档写）
+        const sideView = await surface.read(side.file, ctx);
+        const merged = { ...sideView, ...side.values };
+        await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);
+        await surface.write(side.file, ctx, merged);
+        const sideState = await listProfiles(root, harness, scopeOf(side.file, ctx));
+        await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
+      }
+      sendJson(res, 200, {
+        ok: true,
+        file,
+        values: await surface.read(file, ctx),
+        configured: gw.configured(await surface.read(file, ctx)),
+      });
+    } catch (err) {
+      sendJson(res, 400, { error: (err as Error).message });
+    }
+    return true;
+  }
+
   // --- 模型列表（凭配置里的 baseUrl + key 调宿主接口） ---
   if (pathname === '/harness-config/models' && req.method === 'POST') {
     const body = await readBodyJson(req);

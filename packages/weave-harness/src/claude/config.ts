@@ -5,6 +5,7 @@ import type {
   ConfigCatalog,
   ConfigFileId,
   ConfigFileSpec,
+  ConfigGatewaySurface,
   ConfigKeySpec,
   ConfigManagedEntry,
   ConfigModelOption,
@@ -190,6 +191,35 @@ export async function ensureTrustAccepted(projectPath: string): Promise<void> {
   await writeRawObject(file, raw);
 }
 
+/** 网关子面：env 三键（ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL），user 档。线格式只有
+ * anthropic 一种（url 收 `/v1` 尾的口径归 models()），词表单值不渲染选择器。 */
+const GATEWAY: ConfigGatewaySurface = {
+  file: 'user',
+  wireFormats: [{ id: 'anthropic', label: 'Anthropic (/v1/messages)' }],
+  defaultWireFormat: 'anthropic',
+
+  configured(values) {
+    const env = isPlainObject(values['env']) ? (values['env'] as Record<string, unknown>) : {};
+    const url = typeof env['ANTHROPIC_BASE_URL'] === 'string' && env['ANTHROPIC_BASE_URL'] ? env['ANTHROPIC_BASE_URL'] : null;
+    const key =
+      (typeof env['ANTHROPIC_API_KEY'] === 'string' && env['ANTHROPIC_API_KEY']) ||
+      (typeof env['ANTHROPIC_AUTH_TOKEN'] === 'string' && env['ANTHROPIC_AUTH_TOKEN']) ||
+      null;
+    if (url && key) return { state: 'ok' };
+    return { state: 'pending', detail: url ? 'missing credentials' : key ? 'missing url' : undefined };
+  },
+
+  apply({ view, baseUrl, authToken, model }) {
+    const env: Record<string, unknown> = {
+      ...(isPlainObject(view['env']) ? (view['env'] as Record<string, unknown>) : {}),
+    };
+    if (baseUrl) env.ANTHROPIC_BASE_URL = baseUrl;
+    if (authToken) env.ANTHROPIC_AUTH_TOKEN = authToken;
+    if (model) env.ANTHROPIC_MODEL = model;
+    return { values: { ...view, env } };
+  },
+};
+
 export const CLAUDE_CONFIG: ConfigSurface = {
   harness: 'claude',
 
@@ -302,6 +332,8 @@ export const CLAUDE_CONFIG: ConfigSurface = {
   },
 
   rawFormat: 'json',
+
+  gateway: GATEWAY,
 
   parseRaw(text) {
     const parsed = JSON.parse(text) as unknown;

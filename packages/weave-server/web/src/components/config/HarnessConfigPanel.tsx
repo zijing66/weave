@@ -36,7 +36,6 @@ import { Tooltip } from '@/components/ui/tooltip';
 import type { RowEdit } from './ConfigValueRow';
 import { ConfigVault } from './ConfigVault';
 import { ConfigModelCard } from './ConfigModelCard';
-import { ConfigOnboarding } from './ConfigOnboarding';
 import { DiffDialog } from './DiffDialog';
 
 const FILE_LABEL: Record<ConfigFileId, MessageKey> = {
@@ -73,11 +72,14 @@ const FILTERS: { key: Filter; label: MessageKey }[] = [
 export function HarnessConfigPanel({
   harness,
   projectId,
+  onDirtyCount,
 }: {
   /** 资源管理页的 harness 页签（'all' 时取第一个有配置面的）。 */
   harness: Harness | 'all';
   /** global 视图没有项目（project 档不出现）。 */
   projectId: number | null;
+  /** 未保存草稿处数上提（抽屉头徽标与关闭确认用）；null = 无未保存改动。 */
+  onDirtyCount?: (n: number | null) => void;
 }) {
   const t = useT();
   const { show: showToast } = useToast();
@@ -93,22 +95,6 @@ export function HarnessConfigPanel({
   }, []);
   const target: Harness =
     harness !== 'all' ? harness : (configHarnesses?.[0] ?? HARNESS_ORDER[0]);
-
-  // 引导态（未安装 ∨ 未认证）时顶部插引导卡；auth null = 无探针 = 视作就绪。
-  const [installStatus, setInstallStatus] = useState<
-    Awaited<ReturnType<typeof api.harnessInstallStatus>> | null
-  >(null);
-  useEffect(() => {
-    void api
-      .harnessInstallStatus()
-      .then(setInstallStatus)
-      .catch(() => {});
-  }, []);
-  const statusRow = installStatus?.find((r) => r.harness === target) ?? null;
-  const onboarding =
-    statusRow && (!statusRow.installed || statusRow.auth?.state !== 'ok')
-      ? { installed: statusRow.installed }
-      : null;
 
   const [file, setFile] = useState<ConfigFileId>(projectId != null ? 'project' : 'user');
   const [catalog, setCatalog] = useState<ConfigCatalogResponse | null>(null);
@@ -202,6 +188,11 @@ export function HarnessConfigPanel({
     if (!draft || !view) return false;
     return textOf(draft) !== textOf(view.values);
   }, [draft, view]);
+
+  // dirty 变化上提一拍（抽屉头的徽标与关闭确认消费）
+  useEffect(() => {
+    onDirtyCount?.(dirty ? 1 : null);
+  }, [dirty, onDirtyCount]);
 
   // raw 视图的即时校验：语言随活文件（claude=JSON / codex=TOML），空文本 = 清空不算错
   const rawInvalid = useMemo(() => {
@@ -507,13 +498,6 @@ export function HarnessConfigPanel({
 
   return (
     <div className="space-y-3">
-      {onboarding && (
-        <ConfigOnboarding
-          harness={target}
-          installed={onboarding.installed}
-          onReady={() => setInstallStatus(null)}
-        />
-      )}
       {/* 档位 + 落点 + 保存 */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
