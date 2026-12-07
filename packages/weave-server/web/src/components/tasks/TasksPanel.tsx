@@ -558,7 +558,7 @@ export function TasksPanel({
   /** headless（B4 Agent Runtime）：起在 Runtime Host、不开外部终端窗，Web 终端交互。 */
   const [headlessNewSession, setHeadlessNewSession] = useState(false);
   /** 打开中的 Web 终端：右栏 pane 集合（分屏），窗口级 store、跨会话/刷新保活。 */
-  useTermPanes();
+  const termPanes = useTermPanes();
 
   /** 对话头部的终端入口：只认「活着的 Web 终端」（avail === live）——正跑在外部
       终端（busy）或已停（resume/gone）的会话不摆这枚按钮，按钮状态与会话当前
@@ -807,12 +807,20 @@ export function TasksPanel({
     [isDesktop, projectId, onSelectSession, openConv],
   );
 
-  /** 进 Web 终端视图：本项目的框架页已弹出 → 终端贴进那一页（wezterm 贴 pane，
-     幂等）并聚焦持窗；否则开主窗 pane（同实例已开即聚焦；满/跨窗重复 toast
-     说明）。<lg 时同上——选中会话并展开滑出层，终端才看得见。 */
+  /** 进 Web 终端视图：主窗正显示这个会话的对话面（未弹出、终端也不在独立页）
+     → 就地覆盖对话区（此刻看的是对话框，终端贴进弹出页 = 用户实测「跑丢」）；
+     否则本项目的框架页已弹出 → 终端贴进那一页（wezterm 贴 pane，幂等）并聚焦
+     持窗；再否则开主窗 pane（同实例已开即聚焦；满/跨窗重复 toast 说明）。
+     <lg 时同上——选中会话并展开滑出层，终端才看得见。 */
   const showWebTerminal = useCallback(
     (sessionId: string, instanceId: string, label: string): void => {
-      const frame = paneFrames.find((f) => f.projectId === projectId && f.state === 'active');
+      const terminalPopped = Object.values(termPanes.panes).some(
+        (p) => p.sessionId === sessionId && p.poppedOut,
+      );
+      const watchingHere = selectedId === sessionId && poppedConvs[sessionId] == null && !terminalPopped;
+      const frame = watchingHere
+        ? null
+        : paneFrames.find((f) => f.projectId === projectId && f.state === 'active');
       if (frame) {
         const res = attachFrameView(frame.frameId, { kind: 'terminal', instanceId, label, sessionId });
         if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
@@ -824,7 +832,7 @@ export function TasksPanel({
       if (!res.ok && res.reason === 'other-window') show('error', t('tasks.paneOtherWindow'));
       focusOnMobile(sessionId);
     },
-    [paneFrames, projectId, focusOnMobile, show, t],
+    [termPanes.panes, selectedId, poppedConvs, paneFrames, projectId, focusOnMobile, show, t],
   );
 
   /** 在默认终端打开会话：服务端 detached spawn（`claude --resume <id>`），
