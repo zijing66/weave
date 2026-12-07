@@ -356,6 +356,13 @@ export interface ResumeCommandSpec {
    */
   launchEnv?(): Promise<Record<string, string>>;
   /**
+   * `bin` 的可执行绝对路径（spawn 时现查）：裸 bin 名靠**进程 PATH** 解析，而
+   * daemon 的 PATH 冻结自启动——宿主后装进用户 PATH 时老进程链解析不到（agy：
+   * `%LOCALAPPDATA%\agy\bin`，PTY CreateProcess 不走 shell、env.PATH 补丁无效，
+   * 裸名 spawn 直接 exit 1）。返回 null = 沿用裸名。缺省 = 不解析。
+   */
+  resolveBin?(): string | null;
+  /**
    * 起会话后的引导注入文本（weave new-session spawn 成功后延时打进 pane 并提交）。
    * 使命：懒建会话档案的宿主（codex 的 rollout 首条消息才落盘）靠一条**零模型调用**
    * 的本地命令（如 `/rename <项目名>`）强制建档，会话行即刻进列表。缺省 = 该

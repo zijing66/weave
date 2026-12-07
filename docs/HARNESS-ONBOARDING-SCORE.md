@@ -133,7 +133,7 @@ harness: zcode（0.17.1 桌面内嵌，实机 + 安装文件）
 - **cc-switch**：`https://github.com/farion1231/cc-switch` README（2026-12-05 经本机代理拉取全文，skill §6 外部参考）——十二工具供应商管理 / Switch vs Coexist / 键形只换 endpoint-key-model / Codex 需重启 daemon / Routing 写 `127.0.0.1:15721`+`PROXY_MANAGED` / OAuth 凭据三文件。本机事实（memory codex-cli-auth-cc-switch）：其整文件替换会抹 codex hooks trust——参考键形、不照搬写盘。
 - **dsh**：npm `@deepseek-ai/dsh`（registry 直查 latest 0.2.2-rc.5，2026-11-18 发布）；源码快照 `D:\GitRepo\AIRepo\deepseek-harness-master`；官方 README `apps/cli/reference/README.md`（认证三层）。历史实探基线 0.2.1-rc.2（2026-10-17）。
 - **zcode**：本机桌面 3.15.3（`%LOCALAPPDATA%\Programs\ZCode`，内嵌 `resources/glm/zcode.cjs` 0.17.1）；`~/.zcode/cli/db/db.sqlite` + `~/.zcode/v2/`；headless 实测记录（裸跑报 provider config 缺路径 → env 覆盖后报「Select a model before sending a message」）；源码锚 packages/provider-node/src/model-selection-config-repository.ts。weave 侧接入代码在 `feat/zcode` 分支（引 weave 侧行号以该分支为出处）。
-- **agy**：本机二进制 `.agy-setup/tools/antigravity.exe`（1.5.24）；实测全录 skill §4 案例。
+- **agy**：本机二进制 `%LOCALAPPDATA%gyingy.exe`（官方安装器落点，1.5.25）；实测全录 skill §4 案例。
 - **claude/codex**：本机安装物（claude.exe 2.1.x / codex 0.164）+ 生产 registry 声明（18/16 槽）。
 - 本仓 CLAUDE.md / DECISIONS.md / skill §4 案例 = 以上各项的实测记录索引，非判据本身。
 

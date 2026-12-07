@@ -205,7 +205,7 @@ env（进程环境变量，2026-12-05 持久化定案）:
 
 ## 5. 验证纪律（案例专用）
 
-- agy 二进制在 `.agy-setup/tools/antigravity.exe`（本机 PATH 无 agy）。
+- agy 二进制在 `%LOCALAPPDATA%\agy\bin\agy.exe`（官方安装器落点，用户级 PATH 已注册；本机 1.5.25）。
 - 实机验证：`antigravity.exe -p "<prompt>" --model <名> --output-format json`。
 - 改 core 后次序：core tsc → harness tsc（读 core dist）→ cli/server tsc → web tsc。
 - hook 脚本放 weave 仓内必须 `.cjs`；hook 命令里 `node` 用绝对路径。
