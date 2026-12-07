@@ -112,6 +112,9 @@ function hookInput(report: AgyHookReport, projectId: number): AgyHookEventInput 
     toolInput: canonical === 'PostToolUse' ? capFields(payload.toolCall?.args) : null,
     toolResponse: null,
     cwd: report.cwd ?? payload.cwd ?? null,
+    // 顶层 transcriptPath（claude 归一器同形）：SessionProbe 内存表与 db 兜底都读
+    // 这个键——旁白/改动汇总/图片等全部转录面靠它拿路径，漏了整链拿 null。
+    transcriptPath: payload.transcriptPath ?? null,
     // raw 只装标量 + 对话正文载体（prompt / last_user_input），与 claude 路径一致不裁：
     // 4KB 封顶会把挂在回复末尾的渲染块引用行截掉。
     raw,

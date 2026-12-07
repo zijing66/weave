@@ -42,12 +42,29 @@ describe('SessionProbe', () => {
     );
     const probe = new SessionProbe(
       dbTranscriptPathResolver({
-        listBySession: (_id, limit) => (limit === 1 ? [{ payload: JSON.stringify({ transcriptPath: file }) }] : []),
+        listBySession: (_id, limit) => (limit === 20 ? [{ payload: JSON.stringify({ transcriptPath: file }) }] : []),
       }),
     );
     // 没有 noteTranscript（= daemon 刚重启、这个会话还没有新事件）
     expect(probe.currentModel('s1')).toBe('opus');
     expect(probe.currentMode('s1')).toBe('plan');
+  });
+
+  it('存量行顶层无 transcriptPath：从 raw.transcript_path 兜底（agy 2026-12-07 前的事件全这形）', () => {
+    const file = tmpFile();
+    const probe = new SessionProbe(
+      dbTranscriptPathResolver({
+        // 升序回行（最新在尾）：最新一条 Stop 无路径，路径在更早的 SessionStart 行上
+        listBySession: (_id, limit) =>
+          limit === 20
+            ? [
+                { payload: JSON.stringify({ eventType: 'SessionStart', transcriptPath: null, raw: { transcript_path: file } }) },
+                { payload: JSON.stringify({ eventType: 'Stop', transcriptPath: null, raw: {} }) },
+              ]
+            : [],
+      }),
+    );
+    expect(probe.transcriptPathOf('s1')).toBe(file);
   });
 
   it('标记晚于最后一条事件才算中断（自愈：之后任何事件都盖过它）', () => {
@@ -103,7 +120,7 @@ describe('SessionProbe', () => {
     const probe = new SessionProbe(
       dbTranscriptPathResolver({
         listBySession: (id, limit) =>
-          id === 's1' && limit === 1 ? [{ payload: JSON.stringify({ transcriptPath: file }) }] : [],
+          id === 's1' && limit === 20 ? [{ payload: JSON.stringify({ transcriptPath: file }) }] : [],
       }),
     );
     expect(probe.transcriptPresent('nope')).toBeNull();
