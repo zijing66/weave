@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import {
+  agyEffortOfModelName,
   bareModelName,
   codexInterruptMarkerAt,
   currentContextTokensAt,
@@ -124,7 +125,10 @@ export function dbModelFactResolver(
  * 每个会话在 daemon 生命周期里最多查一次（`probedEffort` / `probedMode`）。
  */
 export function dbEffortResolver(events: {
-  listBySession(sessionId: string, limit?: number): Array<{ payload: string }>;
+  listBySession(
+    sessionId: string,
+    limit?: number,
+  ): Array<{ payload: string; source?: string }>;
 }): (sessionId: string) => { level: string; at: string | null } | null {
   return (sessionId) => {
     const rows = events.listBySession(sessionId, 1);
@@ -132,7 +136,13 @@ export function dbEffortResolver(events: {
     if (!latest) return null;
     try {
       const raw = (JSON.parse(latest.payload) as { raw?: unknown }).raw;
-      const level = effortLevelOf(raw);
+      // agy 存量事件没有 effort 键（归一 2026-12-07 前入库），档位事实从模型 slug
+      // 尾段析出（harness 取行自带 source——getBySessionId 不填 harness 计算字段）
+      const level =
+        effortLevelOf(raw) ??
+        (latest.source === 'antigravity'
+          ? agyEffortOfModelName((raw as { model?: unknown } | null)?.model)
+          : null);
       if (!level) return null;
       const ts = (raw as { timestamp?: unknown } | null)?.timestamp;
       return { level, at: typeof ts === 'string' && ts ? ts : null };

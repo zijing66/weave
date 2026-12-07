@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dbModelFactResolver, dbTranscriptPathResolver, readTail, SessionProbe } from '../session-probe';
+import { dbEffortResolver, dbModelFactResolver, dbTranscriptPathResolver, readTail, SessionProbe } from '../session-probe';
 
 const dirs: string[] = [];
 const tmpFile = (): string => {
@@ -359,5 +359,33 @@ describe('dbModelFactResolver', () => {
     expect(dbModelFactResolver(events, () => 'codex')('s1')).toBeNull();
     expect(dbModelFactResolver(events, () => 'nope')('s1')).toBeNull();
     expect(queried).toBe(false);
+  });
+});
+
+describe('dbEffortResolver', () => {
+  it('agy 存量事件没有 effort 键：从模型 slug 尾段析出（harness 取行自带 source）', () => {
+    const events = {
+      listBySession: () => [
+        { payload: JSON.stringify({ raw: { model: 'gemini-4-carbon-medium' } }), source: 'antigravity' },
+      ],
+    };
+    expect(dbEffortResolver(events)('s1')).toEqual({ level: 'medium', at: null });
+  });
+
+  it('非 agy 不走 slug 析出（claude 模型名带 -low 不算档位）', () => {
+    const events = {
+      listBySession: () => [{ payload: JSON.stringify({ raw: { model: 'ftm-low' } }), source: 'claude' }],
+    };
+    expect(dbEffortResolver(events)('s1')).toBeNull();
+    // claude 同形键照旧命中
+    const withEffort = {
+      listBySession: () => [
+        {
+          payload: JSON.stringify({ raw: { effort: { level: 'high' }, timestamp: '2026-01-02T03:00:00.000Z' } }),
+          source: 'claude',
+        },
+      ],
+    };
+    expect(dbEffortResolver(withEffort)('s1')).toEqual({ level: 'high', at: '2026-01-02T03:00:00.000Z' });
   });
 });

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HARNESS_EVENTS } from '@weavecode/core';
-import { ANTIGRAVITY_EVENT_SOURCE } from '../event-source.js';
+import { ANTIGRAVITY_EVENT_SOURCE, agyEffortOfModelName } from '../event-source.js';
 import { AGY_HOOK_EVENTS } from '../capture.js';
 
 /**
@@ -117,6 +117,29 @@ describe('agy 事件归一', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('模型 slug 尾段析出档位 → raw.effort.level（server 管道认 claude 同形键，零改动命中）', () => {
+    expect(agyEffortOfModelName('gemini-4-carbon-medium')).toBe('medium');
+    expect(agyEffortOfModelName('gemini-3.1-pro-low')).toBe('low');
+    expect(agyEffortOfModelName('gemini-3.1-pro-low-thinking')).toBe('low');
+    expect(agyEffortOfModelName('gemini-3.1-pro-high')).toBe('high');
+    // 无档位后缀 / 不在词表 = null（不猜）
+    expect(agyEffortOfModelName('gemini-3.1-pro')).toBeNull();
+    expect(agyEffortOfModelName('gemini-3.1-pro-minimal')).toBeNull();
+    expect(agyEffortOfModelName(null)).toBeNull();
+
+    const out = ANTIGRAVITY_EVENT_SOURCE.normalize(
+      {
+        source: 'antigravity',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: JSON.stringify({ hookEventName: 'Stop', conversationId: 's1', modelName: 'gemini-4-carbon-medium' }),
+      },
+      1,
+    );
+    const raw = (JSON.parse(out.payload) as { raw: { effort?: { level?: string } } }).raw;
+    expect(raw.effort?.level).toBe('medium');
   });
 
   it('Stop 载荷无路径 / 转录读不到 → 不补 last_assistant_message（不猜）', () => {
