@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { FileWarning, RefreshCw } from 'lucide-react';
+import { FileWarning, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { parse as parseToml } from 'smol-toml';
 import {
   api,
@@ -73,6 +73,9 @@ export function HarnessConfigPanel({
   projectId,
   onDirtyCount,
   controlledFile,
+  variant = 'full',
+  onOpenEditor,
+  onFileChange,
 }: {
   /** 资源管理页的 harness 页签（'all' 时取第一个有配置面的）。 */
   harness: Harness | 'all';
@@ -80,8 +83,17 @@ export function HarnessConfigPanel({
   projectId: number | null;
   /** 未保存草稿处数上提（抽屉头徽标与关闭确认用）；null = 无未保存改动。 */
   onDirtyCount?: (n: number | null) => void;
-  /** 受控档位（步骤条切换档位时下发；undefined = 组件自管，照旧默认）。 */
+  /** 受控档位（抽屉跟随主页面档位时下发；undefined = 组件自管，照旧默认）。 */
   controlledFile?: ConfigFileId;
+  /**
+   * 面板形态：full = 完整编辑（配置树/raw/保存——抽屉用）；manage = 主页面形态，
+   * 只管档位、漂移与快照备份，编辑入口收进「查看与编辑」按钮（编辑走抽屉）。
+   */
+  variant?: 'full' | 'manage';
+  /** manage 形态的「查看与编辑」按钮回调。 */
+  onOpenEditor?: () => void;
+  /** manage 形态受控档位的切换回调（与 controlledFile 配对）。 */
+  onFileChange?: (file: ConfigFileId) => void;
 }) {
   const t = useT();
   const { show: showToast } = useToast();
@@ -99,8 +111,9 @@ export function HarnessConfigPanel({
     harness !== 'all' ? harness : (configHarnesses?.[0] ?? HARNESS_ORDER[0]);
 
   const [fileSelf, setFile] = useState<ConfigFileId>(projectId != null ? 'project' : 'user');
-  // 受控档位（步骤条驱动）：给了就跟随；没给组件自管
+  // 受控档位：给了就跟随；没给组件自管
   const file = controlledFile ?? fileSelf;
+  const manage = variant === 'manage';
   const [catalog, setCatalog] = useState<ConfigCatalogResponse | null>(null);
   const [view, setView] = useState<ConfigView | null>(null);
   /** 表单草稿（临时）：树与原始视图都改它，保存才写盘。null = 与 view.values 一致。 */
@@ -491,14 +504,14 @@ export function HarnessConfigPanel({
 
   return (
     <div className="space-y-3">
-      {/* 档位 + 落点 + 保存（受控档位 = 步骤条驱动，手动档位栏隐藏——切档走步骤 chips） */}
+      {/* 档位 + 落点 + 保存（受控档位的抽屉形态隐藏手动档位栏；manage 形态恒显示并绑定受控切换） */}
       <div className="flex flex-wrap items-center gap-2">
-        {!controlledFile && (
+        {(!controlledFile || manage) && (
           <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
             {files.map((f) => (
               <button
                 key={f.id}
-                onClick={() => setFile(f.id)}
+                onClick={() => (onFileChange ?? setFile)(f.id)}
                 className={cn(
                   'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150',
                   file === f.id
@@ -518,30 +531,44 @@ export function HarnessConfigPanel({
         </Tooltip>
         {!view.exists && <span className="text-10 text-amber-400/80">{t('cfg.notExists')}</span>}
         <div className="ml-auto flex items-center gap-2">
-          {dirty && (
-            <button
-              onClick={() => void showPendingDiff()}
-              className="text-11 text-amber-300 underline decoration-dotted decoration-amber-300/40 underline-offset-2 hover:text-amber-200"
-            >
-              {t('cfg.dirtyBadge')}
-            </button>
+          {manage ? (
+            onOpenEditor && (
+              <button
+                onClick={onOpenEditor}
+                className="inline-flex items-center gap-1.5 rounded-md bg-mac-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              >
+                <SlidersHorizontal className="size-3.5" />
+                {t('cfg.setup.openEditor')}
+              </button>
+            )
+          ) : (
+            <>
+              {dirty && (
+                <button
+                  onClick={() => void showPendingDiff()}
+                  className="text-11 text-amber-300 underline decoration-dotted decoration-amber-300/40 underline-offset-2 hover:text-amber-200"
+                >
+                  {t('cfg.dirtyBadge')}
+                </button>
+              )}
+              {dirty && (
+                <button
+                  onClick={() => setDraft(null)}
+                  className="rounded-md bg-neutral-800 px-2 py-1 text-11 text-neutral-300 hover:bg-neutral-700"
+                >
+                  {t('cfg.reset')}
+                </button>
+              )}
+              <button
+                disabled={fb.stateOf('cfg-save') === 'loading' || !dirty}
+                onClick={() => void save()}
+                className="rounded-md bg-mac-accent px-3 py-1 text-11 font-medium text-white hover:opacity-90 disabled:opacity-40"
+              >
+                <FeedbackIcon state={fb.stateOf('cfg-save')} className="h-3 w-3" />
+                {t('cfg.save')}
+              </button>
+            </>
           )}
-          {dirty && (
-            <button
-              onClick={() => setDraft(null)}
-              className="rounded-md bg-neutral-800 px-2 py-1 text-11 text-neutral-300 hover:bg-neutral-700"
-            >
-              {t('cfg.reset')}
-            </button>
-          )}
-          <button
-            disabled={fb.stateOf('cfg-save') === 'loading' || !dirty}
-            onClick={() => void save()}
-            className="rounded-md bg-mac-accent px-3 py-1 text-11 font-medium text-white hover:opacity-90 disabled:opacity-40"
-          >
-            <FeedbackIcon state={fb.stateOf('cfg-save')} className="h-3 w-3" />
-            {t('cfg.save')}
-          </button>
           <Tooltip label={t('cfg.reload')} side="top">
             <button
               onClick={() => void load()}
@@ -606,6 +633,9 @@ export function HarnessConfigPanel({
         onRemove={(id) => void profileAction({ action: 'remove', id }, `cfg-remove:${id}`)}
       />
 
+      {/* 编辑区（配置树/raw）只在 full 形态出现——manage 主页面只管档位/漂移/快照备份 */}
+      {!manage && (
+      <>
       {/* 搜索 / 过滤 / 原始视图 */}
       <div className="flex flex-wrap items-center gap-2">
         <Input
@@ -705,6 +735,8 @@ export function HarnessConfigPanel({
             </section>
           )}
         </>
+      )}
+      </>
       )}
 
       {diffState && (

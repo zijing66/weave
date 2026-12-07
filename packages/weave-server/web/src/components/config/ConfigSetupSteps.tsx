@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CircleCheck, CircleDashed, CircleAlert, RefreshCw, SlidersHorizontal, Check } from 'lucide-react';
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleAlert,
+  RefreshCw,
+  SlidersHorizontal,
+  Check,
+  ExternalLink,
+  Copy,
+} from 'lucide-react';
 import { api, type ConfigFileId, type ConfigModelOption, type SetupStep, type SetupStepsResponse } from '@/lib/api';
 
 import type { Harness } from '@weavecode/core/harness';
@@ -10,22 +19,23 @@ import { useToast } from '@/components/Toast';
 import { errorText } from '@/lib/action-feedback';import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { copyText } from '@/lib/clipboard';
 import { withEdit } from '@/lib/config-form';
 import { HarnessConfigPanel } from './HarnessConfigPanel';
 
 /**
  * 配置页骨架（server 按能力面派生步骤，web 是一份通用步骤条——不写 harness 名）。
- * 横向步骤 chips 等分自适应、可点击；四步通用（所有 harness 同一骨架，能力面缺席
- * 的步标 unsupported）；**下方整个配置区块随步切换**——档位由步骤的 scope 驱动
- * （安装/认证 = user、网关 = gateway 子面落档、模型 = 词表有 model 键的档），
- * 步操作区嵌在档位栏与配置树之间。首次载入默认落在「当前已完成的最后一步」。
+ * 四步通用（安装 / 登录与网关 / 模型 / 通用配置，能力面缺席的步标 unsupported），
+ * 横向步骤 chips 等分自适应、可点击，下方内容区随步整体切换：前三步是该步自己的
+ * 操作区，通用配置步 = manage 形态的配置面板（主页面只管档位/漂移/快照备份，
+ * 编辑收进右侧抽屉）。首次载入默认落在「当前已完成的最后一步」。
  */
 
 const STEP_LABEL: Record<SetupStep['id'], MessageKey> = {
   install: 'cfg.setup.stepInstall',
-  auth: 'cfg.setup.stepAuth',
-  gateway: 'cfg.setup.stepGateway',
+  authGateway: 'cfg.setup.stepAuthGateway',
   models: 'cfg.setup.stepModels',
+  general: 'cfg.setup.stepGeneral',
 };
 
 /** bin 名（引导句用）：antigravity 的命令是 agy。 */
@@ -59,13 +69,20 @@ function stateLabel(state: SetupStep['state']): MessageKey {
         : 'cfg.setup.stateUnsupported';
 }
 
-/** 默认选中：当前已完成的最后一步（全 ok = 最后一步；第一步都没完成 = 第一步）。 */
+/**
+ * 默认选中：前三步（里程碑）全 ok → 通用配置（管理落点）；否则最后一个完成的
+ * 里程碑；一个都没完成 = 第一步。通用配置自身不算里程碑。
+ */
 function defaultSelected(steps: SetupStep[]): number {
   let last = 0;
+  let allOk = true;
   for (let i = 0; i < steps.length; i++) {
-    if (steps[i]!.state === 'ok') last = i;
+    const step = steps[i]!;
+    if (step.id === 'general') continue;
+    if (step.state === 'ok') last = i;
+    else allOk = false;
   }
-  return last;
+  return allOk ? steps.length - 1 : last;
 }
 
 export function ConfigSetupSteps({
@@ -80,11 +97,11 @@ export function ConfigSetupSteps({
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<SetupStep['id'] | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  // 通用配置步的当前档位（manage 面板与抽屉共用——抽屉跟随主页面切档）
+  const [generalFile, setGeneralFile] = useState<ConfigFileId>(projectId != null ? 'project' : 'user');
   // 抽屉的未保存草稿计数（HarnessConfigPanel 上提；null = 无未保存改动）
   const [dirtyCount, setDirtyCount] = useState<number | null>(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
-  /** 数据变了一拍（操作区写盘后重拉，动作区各自消费做后续刷新）。 */
-  const [dataNonce, setDataNonce] = useState(0);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -107,7 +124,6 @@ export function ConfigSetupSteps({
     setBusy((c) => ({ ...c, [id]: true }));
     try {
       await load();
-      setDataNonce((n) => n + 1);
     } finally {
       setBusy((c) => ({ ...c, [id]: false }));
     }
@@ -120,25 +136,12 @@ export function ConfigSetupSteps({
 
   const bin = BIN_OF[harness] ?? harness;
   const current = steps?.find((s) => s.id === selected) ?? null;
-  // 配置区块档位随步切换（scope 由 server 按面派生；缺省 user）
-  const scopeFile = (current?.scope ?? 'user') as ConfigFileId;
 
   return (
     <div className="w-full min-w-0 space-y-3">
       <section className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-3">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-neutral-300">{t('cfg.setup.title')}</span>
-          <div className="ml-auto flex items-center gap-2">
-            <Tooltip label={t('cfg.setup.openEditor')}>
-              <button
-                onClick={() => setEditorOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700"
-              >
-                <SlidersHorizontal className="size-3.5" />
-                {t('cfg.setup.openEditor')}
-              </button>
-            </Tooltip>
-          </div>
         </div>
 
         {/* 横向步骤条：等分自适应宽度（flex-1 + min-w-0 + 居中），chips 可点击 */}
@@ -175,30 +178,32 @@ export function ConfigSetupSteps({
           {!steps && <span className="py-1 text-11 text-neutral-500">…</span>}
         </div>
 
-        {/* 选中步骤的功能操作区 */}
-        {current && (
+        {/* 选中步骤的功能操作区（通用配置步的操作区 = manage 配置面板，在步骤条外渲染） */}
+        {current && current.id !== 'general' && (
           <div className="mt-2 rounded-lg border border-edge/[0.06] bg-neutral-900/60 p-3">
-            <StepActions
-              step={current}
-              busy={busy[current.id] === true}
-              bin={bin}
-              harness={harness}
-              dataNonce={dataNonce}
-              onDone={() => void recheck(current.id)}
-              onRecheck={() => void recheck(current.id)}
-            />
+            <StepActions step={current} busy={busy[current.id] === true} bin={bin} harness={harness} onDone={() => void recheck(current.id)} onRecheck={() => void recheck(current.id)} />
           </div>
         )}
       </section>
 
-      {/* 配置区块：档位随步切换（scope 驱动），整块随步变动 */}
-      <HarnessConfigPanel harness={harness} projectId={projectId} controlledFile={scopeFile} />
+      {/* 通用配置步：主页面只管档位/漂移/快照备份，编辑走抽屉 */}
+      {current?.id === 'general' && (
+        <HarnessConfigPanel
+          harness={harness}
+          projectId={projectId}
+          variant="manage"
+          controlledFile={generalFile}
+          onFileChange={setGeneralFile}
+          onOpenEditor={() => setEditorOpen(true)}
+        />
+      )}
 
-      {/* 配置查看与编辑抽屉（右锚定；只有配置树与 raw 编辑） */}
+      {/* 配置查看与编辑抽屉（右锚定；档位跟随主页面） */}
       {editorOpen && (
         <ConfigEditorDrawer
           harness={harness}
           projectId={projectId}
+          file={generalFile}
           dirtyCount={dirtyCount}
           onDirty={setDirtyCount}
           onClose={requestClose}
@@ -226,7 +231,6 @@ function StepActions({
   busy,
   bin,
   harness,
-  dataNonce,
   onDone,
   onRecheck,
 }: {
@@ -234,8 +238,6 @@ function StepActions({
   busy: boolean;
   bin: string;
   harness: Harness;
-  /** 数据变了一拍：写盘成功后让测试态/档案清单跟一拍。 */
-  dataNonce: number;
   /** 本步动作落定后上提（父层重拉步骤状态）。 */
   onDone: () => void;
   onRecheck: () => void;
@@ -261,39 +263,132 @@ function StepActions({
         </Tooltip>
       </div>
 
-      {step.id === 'install' && step.state !== 'ok' && (
-        <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.installHint')}</p>
-      )}
-      {step.id === 'auth' && step.state !== 'ok' && (
-        <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.authHint', { bin })}</p>
-      )}
-      {step.id === 'gateway' && <GatewayActions step={step} harness={harness} dataNonce={dataNonce} onDone={onDone} />}
-      {step.id === 'models' && <ModelActions step={step} harness={harness} dataNonce={dataNonce} />}
+      {step.id === 'install' && <InstallActions step={step} />}
+      {step.id === 'authGateway' && <AuthGatewayActions step={step} harness={harness} bin={bin} onDone={onDone} />}
+      {step.id === 'models' && <ModelActions step={step} harness={harness} onDone={onDone} />}
     </div>
   );
 }
 
-/** 步三：网关配置 + 测试连通 + 具名档案一键切换（cc-switch 同款）。 */
-function GatewayActions({
+/** 步一 · 安装：官网链接 + 官方安装命令（安装知识归 harness 包，server 随步下发）。 */
+function InstallActions({ step }: { step: SetupStep }) {
+  const t = useT();
+  const { show } = useToast();
+  const install = step.install;
+
+  const copy = async (): Promise<void> => {
+    if (!install) return;
+    const ok = await copyText(install.command);
+    if (ok) show('success', t('cfg.setup.copied'));
+  };
+
+  if (!install) return null;
+  return (
+    <div className="space-y-2">
+      <a
+        href={install.website}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 text-11 text-mac-accent hover:underline"
+      >
+        <ExternalLink className="size-3" />
+        <span className="break-all">{install.website}</span>
+      </a>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 break-all rounded-lg border border-edge/[0.08] bg-neutral-950/60 px-2.5 py-1.5 font-mono text-11 text-neutral-200">
+          {install.command}
+        </code>
+        <Tooltip label={t('cfg.setup.copy')}>
+          <button
+            onClick={() => void copy()}
+            className="shrink-0 rounded-md border border-edge/[0.12] bg-neutral-800 p-1.5 text-neutral-300 transition-colors hover:bg-neutral-700"
+          >
+            <Copy className="size-3.5" />
+          </button>
+        </Tooltip>
+      </div>
+      {step.state !== 'ok' && (
+        <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.installPendingHint')}</p>
+      )}
+    </div>
+  );
+}
+
+/** 步二 · 登录与网关：官方认证态 + 自定义网关（两段合一；网关段 = 档案切换/表单/测试）。 */
+function AuthGatewayActions({
   step,
   harness,
-  dataNonce,
+  bin,
   onDone,
 }: {
   step: SetupStep;
   harness: Harness;
-  dataNonce: number;
+  bin: string;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const auth = step.auth;
+  const gw = step.gateway;
+  return (
+    <div className="space-y-3">
+      {auth && (
+        <div className="space-y-1">
+          <span className="text-10 font-semibold uppercase tracking-wide text-neutral-500">
+            {t('cfg.setup.authSection')}
+          </span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {auth.state === 'ok' && <CircleCheck className="size-3.5 shrink-0 text-emerald-400" />}
+            {auth.state === 'pending' && <CircleDashed className="size-3.5 shrink-0 text-neutral-500" />}
+            <span
+              className={cn(
+                'text-11 font-medium',
+                auth.state === 'ok' ? 'text-emerald-400' : 'text-neutral-300',
+              )}
+            >
+              {auth.state === 'ok'
+                ? t('cfg.setup.authOk')
+                : auth.state === 'pending'
+                  ? t('cfg.setup.authPending')
+                  : t('cfg.setup.authUnknown')}
+            </span>
+            {auth.detail && <span className="text-10 text-neutral-600">{auth.detail}</span>}
+          </div>
+          {auth.state === 'pending' && (
+            <p className="text-10 leading-relaxed text-neutral-600">
+              {auth.loginCommand
+                ? t('cfg.setup.loginHintCmd', { command: auth.loginCommand })
+                : t('cfg.setup.authHint', { bin })}
+            </p>
+          )}
+          {auth.state !== 'ok' && auth.reason && (
+            <p className="text-10 leading-relaxed text-neutral-600">{auth.reason}</p>
+          )}
+        </div>
+      )}
+      {gw && <GatewayForm gateway={gw} harness={harness} onDone={onDone} />}
+      {!auth && !gw && step.reason && <p className="text-10 text-neutral-600">{step.reason}</p>}
+    </div>
+  );
+}
+
+/** 网关表单：已存档案一键切换（cc-switch 同款）+ 地址/Key/线格式 + 测试连通。 */
+function GatewayForm({
+  gateway,
+  harness,
+  onDone,
+}: {
+  gateway: NonNullable<SetupStep['gateway']>;
+  harness: Harness;
   onDone: () => void;
 }) {
   const t = useT();
   const { show } = useToast();
   const [baseUrl, setBaseUrl] = useState('');
   const [authToken, setAuthToken] = useState('');
-  const [wireFormat, setWireFormat] = useState(step.defaultWireFormat ?? '');
+  const [wireFormat, setWireFormat] = useState(gateway.defaultWireFormat);
   const [saving, setSaving] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
   const [testNote, setTestNote] = useState<string | null>(null);
-  const gateways = step.gateways ?? [];
 
   /** 切档案：按 id 一键切换（除模型之外的配置保持条目原状）。 */
   const switchTo = async (id: string): Promise<void> => {
@@ -317,7 +412,7 @@ function GatewayActions({
         action: 'apply',
         baseUrl,
         authToken,
-        wireFormat: wireFormat || step.defaultWireFormat,
+        wireFormat: wireFormat || gateway.defaultWireFormat,
       });
       show('success', t('cfg.onboard.saveOk'));
       setTestState('ok');
@@ -330,14 +425,14 @@ function GatewayActions({
     }
   };
 
-  /** 测连通：凭表单值（不落盘）；通过才轮到步四拉模型。 */
+  /** 测连通：凭表单值（不落盘）。 */
   const test = async (): Promise<void> => {
     setTestState('testing');
     setTestNote(null);
     try {
       const r = await api.postConfigModels({
         harness,
-        file: step.file ?? 'user',
+        file: gateway.file,
         projectId: null,
         ...(baseUrl ? { baseUrl } : {}),
         ...(authToken ? { authToken, apiKey: authToken } : {}),
@@ -356,10 +451,12 @@ function GatewayActions({
 
   return (
     <div className="space-y-2">
-      {/* 已存档案：一键切换 chips（词表随行下发，web 不拼键形） */}
-      {gateways.length > 0 && (
+      <span className="block text-10 font-semibold uppercase tracking-wide text-neutral-500">
+        {t('cfg.setup.gatewaySection')}
+      </span>
+      {gateway.gateways.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {gateways.map((g) => (
+          {gateway.gateways.map((g) => (
             <button
               key={g.id}
               disabled={saving}
@@ -378,7 +475,6 @@ function GatewayActions({
           ))}
         </div>
       )}
-
       <div className="grid gap-1.5 sm:grid-cols-2">
         <Input
           value={baseUrl}
@@ -403,10 +499,10 @@ function GatewayActions({
           className={maskedInputCls}
         />
       </div>
-      {(step.wireFormats?.length ?? 0) > 1 && (
+      {(gateway.wireFormats?.length ?? 0) > 1 && (
         <div className="flex items-center gap-1.5">
           <span className="text-10 text-neutral-600">{t('cfg.setup.wireFormat')}</span>
-          {step.wireFormats?.map((wf) => (
+          {gateway.wireFormats?.map((wf) => (
             <button
               key={wf.id}
               onClick={() => setWireFormat(wf.id)}
@@ -428,7 +524,7 @@ function GatewayActions({
           onClick={() => void save()}
           className="rounded-md bg-mac-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
         >
-          {step.state === 'ok' ? t('cfg.setup.reapply') : t('cfg.onboard.save')}
+          {gateway.state === 'ok' ? t('cfg.setup.reapply') : t('cfg.onboard.save')}
         </button>
         <button
           disabled={testState === 'testing'}
@@ -449,20 +545,19 @@ function GatewayActions({
         )}
       </div>
       <p className="text-10 text-neutral-600">{t('cfg.onboard.gatewayFootnote')}</p>
-      {/* dataNonce 消费位：步骤重拉后测试态保持（不闪掉） */}
-      <span className="hidden">{dataNonce}</span>
     </div>
   );
 }
 
-/** 步四：模型列表拉取与写配置（步三网关就绪后才有意义；写进配置的 model 键）。 */
+/** 步三 · 模型配置：当前模型实时映射配置文件；选模型即写盘（走既有备份链）。 */
 function ModelActions({
+  step,
   harness,
-  dataNonce,
+  onDone,
 }: {
   step: SetupStep;
   harness: Harness;
-  dataNonce: number;
+  onDone: () => void;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -470,14 +565,16 @@ function ModelActions({
   const [fetching, setFetching] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [noteOk, setNoteOk] = useState(false);
-  // 当前 model 键值（读现档，apply 即写盘）
-  const [applied, setApplied] = useState<string | null>(null);
+  const current = step.current ?? null;
+  const file = step.file ?? 'user';
+  const listFile = step.listFile ?? 'user';
+  const modelKey = step.modelKey ?? 'model';
 
   const fetchModels = async (): Promise<void> => {
     setFetching(true);
     setNote(null);
     try {
-      const r = await api.postConfigModels({ harness, file: 'user', projectId: null });
+      const r = await api.postConfigModels({ harness, file: listFile, projectId: null });
       setModels(r.models);
       setNote(
         r.credential === 'none'
@@ -494,26 +591,43 @@ function ModelActions({
     }
   };
 
-  /** 选中模型 → 读现档 → withEdit 写 model 键 → 整份写盘（走既有备份链）。 */
-  const applyModel = async (file: ConfigFileId, modelId: string): Promise<void> => {
+  /** 选中模型 → 读现档 → withEdit 写模型键 → 整份写盘 → 重拉步骤（当前模型跟一拍）。 */
+  const applyModel = async (modelId: string): Promise<void> => {
     try {
       const view = await api.getHarnessConfig(harness, file, null);
-      const values = withEdit(view.values, file === 'global' ? 'gateway.defaultModel' : 'model', { value: modelId });
+      const values = withEdit(view.values, modelKey, { value: modelId });
       await api.putConfigValues({ harness, file, projectId: null, values });
-      setApplied(modelId);
       show('success', t('cfg.setup.modelApplied', { model: modelId }));
+      onDone();
     } catch (e) {
       show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
     }
   };
 
+  if (step.state === 'unsupported') {
+    return (
+      <p className="text-10 text-neutral-600">
+        {step.reason ?? step.detail ?? t('cfg.setup.stateUnsupported')}
+      </p>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
+        <span className="text-10 text-neutral-600">{t('cfg.setup.currentModel')}</span>
+        {current ? (
+          <span className="inline-flex items-center gap-1 font-mono text-11 text-emerald-400">
+            <Check className="size-3" />
+            <span className="break-all">{current}</span>
+          </span>
+        ) : (
+          <span className="text-11 text-neutral-500">—</span>
+        )}
         <button
           disabled={fetching}
           onClick={() => void fetchModels()}
-          className="inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
         >
           <RefreshCw className={cn('size-3', fetching && 'animate-spin')} />
           {fetching ? t('cfg.modelsFetching') : t('cfg.modelsFetch')}
@@ -523,7 +637,6 @@ function ModelActions({
             {note}
           </span>
         )}
-        {applied && <span className="text-10 text-neutral-500">{t('cfg.modelsCurrent')}：{applied}</span>}
       </div>
       {models && models.length > 0 && (
         <ul className="max-h-56 overflow-auto rounded-lg border border-edge/[0.06]">
@@ -532,10 +645,15 @@ function ModelActions({
               key={model.id}
               className="flex items-center gap-2 border-b border-edge/[0.04] px-2 py-1 last:border-0"
             >
+              {current === model.id ? (
+                <Check className="size-3 shrink-0 text-emerald-400" />
+              ) : (
+                <span className="size-3 shrink-0" aria-hidden />
+              )}
               <span className="break-all font-mono text-11 text-neutral-200">{model.id}</span>
               {model.name && <span className="text-11 text-neutral-500">{model.name}</span>}
               <button
-                onClick={() => void applyModel('user', model.id)}
+                onClick={() => void applyModel(model.id)}
                 className="ml-auto shrink-0 rounded-md bg-neutral-800 px-2 py-0.5 text-11 text-neutral-200 hover:bg-neutral-700"
               >
                 {t('cfg.modelsApply')}
@@ -545,24 +663,25 @@ function ModelActions({
         </ul>
       )}
       {models && models.length === 0 && <p className="text-11 text-neutral-500">{t('cfg.modelsEmpty')}</p>}
-      <span className="hidden">{dataNonce}</span>
     </div>
   );
 }
 
 /**
- * 配置查看与编辑抽屉（右锚定，形态同 SkillDetailDrawer）：只有配置树与 raw 编辑。
- * 未保存草稿时关闭走二次确认（ConfirmDialog）。
+ * 配置查看与编辑抽屉（右锚定，形态同 SkillDetailDrawer）：只有配置树与 raw 编辑，
+ * 档位跟随主页面（不出现第二套档位切换）。未保存草稿时关闭走二次确认。
  */
 function ConfigEditorDrawer({
   harness,
   projectId,
+  file,
   dirtyCount,
   onDirty,
   onClose,
 }: {
   harness: Harness;
   projectId: number | null;
+  file: ConfigFileId;
   dirtyCount: number | null;
   onDirty: (n: number | null) => void;
   onClose: () => void;
@@ -580,6 +699,7 @@ function ConfigEditorDrawer({
   return (
     <div className="absolute right-0 top-0 h-full w-full lg:w-[min(720px,88%)] z-30 flex flex-col frosted-strong border-l border-edge/[0.08] shadow-mac">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge/[0.06] px-3">
+        <SlidersHorizontal className="size-3.5 text-neutral-500" />
         <span className="text-sm font-semibold text-neutral-200">{t('cfg.setup.drawerTitle')}</span>
         {dirtyCount !== null && dirtyCount > 0 && (
           <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-10 text-amber-300">
@@ -596,7 +716,7 @@ function ConfigEditorDrawer({
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <HarnessConfigPanel harness={harness} projectId={projectId} onDirtyCount={onDirty} />
+        <HarnessConfigPanel harness={harness} projectId={projectId} controlledFile={file} onDirtyCount={onDirty} />
       </div>
     </div>
   );
