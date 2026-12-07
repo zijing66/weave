@@ -72,6 +72,6 @@ export const CODEX_AUTH_PROBE: AuthProbeSurface = {
         reason:
           'Run `codex` and sign in, or configure model_provider + model_providers.<id> with credentials in ~/.codex/config.toml.',
       };
-    return { state: 'ok', detail: state };
+    return { state: 'ok', detail: state, viaGateway: state === 'provider' };
   },
 };

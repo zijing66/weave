@@ -172,9 +172,16 @@ const GATEWAY: ConfigGatewaySurface = {
 
   configured(values) {
     const providers = isPlainObject(values['model_providers']) ? (values['model_providers'] as Record<string, unknown>) : {};
-    const entry = isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : null;
-    const url = entry && typeof entry['base_url'] === 'string' && entry['base_url'] ? entry['base_url'] : null;
-    if (url && values['model_provider'] === CODEX_GATEWAY_PROVIDER_ID) return { state: 'ok' };
+    // 判据 = 「在用任意自定义 provider」（含用户手写/cc-switch 写的——网关步答
+    // 网关用没用，不是「是不是 weave 写的那条」）：指针非 openai 且指向条目带地址。
+    const id = typeof values['model_provider'] === 'string' ? values['model_provider'] : '';
+    const active = id && id !== 'openai' && isPlainObject(providers[id]) ? (providers[id] as Record<string, unknown>) : null;
+    if (active && typeof active['base_url'] === 'string' && active['base_url']) {
+      return { state: 'ok', detail: id };
+    }
+    // 不在用自定义 provider 时：weave 条目还在但指针没指上 → 提示
+    const weaveEntry = isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : null;
+    const url = weaveEntry && typeof weaveEntry['base_url'] === 'string' && weaveEntry['base_url'] ? weaveEntry['base_url'] : null;
     return { state: 'pending', detail: url ? 'model_provider not pointed' : undefined };
   },
 

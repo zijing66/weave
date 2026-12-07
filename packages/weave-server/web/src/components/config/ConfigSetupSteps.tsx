@@ -144,28 +144,30 @@ export function ConfigSetupSteps({
           <span className="text-xs font-semibold text-neutral-300">{t('cfg.setup.title')}</span>
         </div>
 
-        {/* 横向步骤条：等分自适应宽度（flex-1 + min-w-0 + 居中），chips 可点击 */}
-        <div className="flex w-full items-stretch gap-1 pt-2">
+        {/* 步骤条：窄屏 2×2 网格（标签不截断、状态文字换行到下一行）；≥sm 单行等分 + 连接线 */}
+        <div className="grid w-full grid-cols-2 gap-1 pt-2 sm:flex sm:items-stretch">
           {(steps ?? []).map((step, i) => {
             const Icon = stateIcon(step.state, busy[step.id] === true);
             const active = selected === step.id;
             return (
-              <div key={step.id} className="flex min-w-0 flex-1 items-center gap-1">
-                {i > 0 && <span className="h-px w-3 shrink-0 bg-edge/[0.14]" aria-hidden />}
+              <div key={step.id} className="flex min-w-0 items-center gap-1 sm:flex-1">
+                {i > 0 && <span className="hidden h-px w-3 shrink-0 bg-edge/[0.14] sm:block" aria-hidden />}
                 <button
                   onClick={() => setSelected(step.id)}
                   className={cn(
-                    'flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors',
+                    'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1.5 text-center text-xs transition-colors sm:flex-row sm:gap-1.5',
                     active
                       ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
                       : 'text-neutral-500 hover:bg-neutral-900/60 hover:text-neutral-300',
                   )}
                 >
-                  <Icon className={cn('size-3.5 shrink-0', stateColor(step.state, busy[step.id] === true))} />
-                  <span className="truncate font-medium">{t(STEP_LABEL[step.id])}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Icon className={cn('size-3.5 shrink-0', stateColor(step.state, busy[step.id] === true))} />
+                    <span className="font-medium leading-tight">{t(STEP_LABEL[step.id])}</span>
+                  </span>
                   <span
                     className={cn(
-                      'shrink-0 text-10',
+                      'text-10',
                       step.state === 'ok' ? 'text-emerald-400/80' : active ? 'text-neutral-400' : 'text-neutral-600',
                     )}
                   >
@@ -346,7 +348,9 @@ function AuthGatewayActions({
               )}
             >
               {auth.state === 'ok'
-                ? t('cfg.setup.authOk')
+                ? auth.viaGateway
+                  ? t('cfg.setup.authViaGateway')
+                  : t('cfg.setup.authOk')
                 : auth.state === 'pending'
                   ? t('cfg.setup.authPending')
                   : t('cfg.setup.authUnknown')}
