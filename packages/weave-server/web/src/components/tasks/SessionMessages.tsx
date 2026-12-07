@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, Eraser, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, Square, SquareTerminal, TextQuote, Trash2, Undo2, Workflow, X } from 'lucide-react';
+import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, Eraser, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, SquareTerminal, TextQuote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import type { HarnessLifecycle } from '@weavecode/core/harness';
 import {
   API_BASE,
@@ -18,6 +18,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { EnumSlider } from '@/components/ui/enum-slider';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
@@ -2877,7 +2878,7 @@ export function SessionMessages({
             {/* 顶边拖拽手柄：贴在两行之间，负边距吃掉 gap，免得常显多出一条空隙。
                 触屏同样可用（pointer capture + touch-none；手柄自身不吃滚动，
                 旁边的对话区照常滚）。 */}
-            <div className="flex flex-wrap items-end gap-1.5">
+            <div className="flex items-end gap-1.5">
               {/* 输入框是 contenteditable 而非 textarea：内联引用胶囊必须是
                   `contenteditable=false` 的原子块（退格整枚删、光标进不去），
                   textarea 里塞不了元素。高度仍按行数算（顶边可拖），换行靠自己
@@ -3032,22 +3033,31 @@ export function SessionMessages({
                   )}
                 />
               </div>
+            </div>
+            {/* 操作行（输入框下方，桌面与移动统一——2026-12-07 用户裁决）：引用 / 清空 /
+                换行靠左，停止组与发送（+ 通道下拉）靠右。换行仍只在窄屏露面（桌面有
+                Shift+Enter）；发送组不再 2×2（单独一行放得下，恒横排）。全部走
+                ui/Button（不裸写原生 button），高度统一 h-6。 */}
+            <div className="flex flex-wrap items-center gap-1.5">
               {/* 引用：气泡区有划选文字时点亮（点它 = 智能格式进输入框）；
-                  pointerdown 压默认保选区不塌（同换行钮纪律）。无选区置灰。 */}
-              <button
-                type="button"
-                aria-label={t('tasks.convQuote')}
-                disabled={!quoteSel}
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={quoteSelection}
-                className="inline-flex shrink-0 items-center justify-center gap-1 rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6"
-              >
-                <TextQuote className="h-3 w-3" />
-                {t('tasks.convQuote')}
-              </button>
+                  pointerdown 压默认保选区不塌（同换行钮纪律）。无选区置灰。
+                  Tooltip 提示带空格快捷（操作要领可以留）。 */}
+              <Tooltip label={t('tasks.convQuoteHint')} side="top">
+                <Button
+                  type="button"
+                  aria-label={t('tasks.convQuote')}
+                  disabled={!quoteSel}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={quoteSelection}
+                  className="h-6 shrink-0 gap-1 rounded border border-edge/[0.1] bg-transparent px-2 text-10 text-neutral-400 hover:border-blue-500/40 hover:bg-transparent hover:text-blue-300 disabled:opacity-40"
+                >
+                  <TextQuote className="h-3 w-3" />
+                  {t('tasks.convQuote')}
+                </Button>
+              </Tooltip>
               {/* 清空输入框：引用钮右边一枚（有草稿才点亮）。draft 镜像只给按钮
                   置灰/占位读（真源是 DOM），发送链路同源判据。 */}
-              <button
+              <Button
                 type="button"
                 aria-label={t('tasks.convClearDraft')}
                 disabled={draft === ''}
@@ -3058,46 +3068,46 @@ export function SessionMessages({
                   setDraft('');
                   setCmdMenu(null);
                 }}
-                className="inline-flex shrink-0 items-center justify-center rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-red-500/40 hover:text-red-300 disabled:opacity-40 max-lg:h-6"
+                className="h-6 shrink-0 rounded border border-edge/[0.1] bg-transparent px-2 text-10 text-neutral-400 hover:border-red-500/40 hover:bg-transparent hover:text-red-300 disabled:opacity-40"
               >
                 <Eraser className="h-3 w-3" />
                 {t('tasks.convClearDraft')}
-              </button>
+              </Button>
               {/* 换行：只在窄屏露面（桌面有 Shift+Enter）；触屏没有修饰键这一说。
                   图标用文本换入形（CornerDownLeft 与发送箭头同形——键序上它就是
                   那记 Enter，同形是事实不是混淆）。`pointerdown` 压掉默认 = 不把
                   焦点从输入框抢走（抢了软键盘会收）。 */}
-              <button
+              <Button
                 type="button"
                 aria-label={t('tasks.msgNewline')}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={insertNewline}
-                className="inline-flex shrink-0 items-center justify-center rounded border border-edge/[0.1] px-2 text-10 text-neutral-400 transition-colors hover:border-blue-500/40 hover:text-blue-300 max-lg:h-6"
+                className="h-6 shrink-0 rounded border border-edge/[0.1] bg-transparent px-2 text-10 text-neutral-400 hover:border-blue-500/40 hover:bg-transparent hover:text-blue-300"
               >
                 <CornerDownLeft className="h-3 w-3" />
                 {t('tasks.msgNewline')}
-              </button>
-              {/* 停止 / 发送（+ 通道下拉）：靠右；桌面 2 行网格、列自动增长
-                  （4 枚钮 = 2×2，纵排太高——2026-11-11 用户圈注「适当换行，可以
-                  2列」）；移动端横排一行不动（max-lg:flex 还原）。停止与事件链
-                  组头同一判据与 fb 键。通道下拉贴着发送键。 */}
+              </Button>
+              {/* 停止 / 发送（+ 通道下拉）：靠右（操作行右端）；单行横排——独立
+                  一行放得下，桌面 2×2 网格退役（2026-12-07 随操作行下移统一）。
+                  停止与事件链组头同一判据与 fb 键。通道下拉贴着发送键。 */}
               <div
                 ref={sendGroupRef}
-                className="grid shrink-0 grid-flow-col grid-rows-2 items-center justify-items-center gap-1 max-lg:flex max-lg:flex-row max-lg:items-center max-lg:ml-auto"
+                className="ml-auto flex shrink-0 flex-row items-center gap-1"
               >
                 {/* 停止 = 一枚 ESC 键帽：位置恒在（进出会拉动旁边的发送键），尺寸恒方
                     （`h-6 w-6`、窄屏 `h-8 w-8`，与发送键和换行键同高）；**恒可点**
                     （宿主里 ESC 后面还要接 rewind，这一枚就是那记键），只在点完之后
                     冷却几秒——连发会把刚开的那层菜单也退掉。 */}
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
                   aria-label={t('tasks.stopTooltip')}
                   disabled={escCooldown > 0}
                   onClick={() => {
                     onInterrupt(sessionId);
                     setEscCooldown(ESC_COOLDOWN_S);
                   }}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-edge/[0.1] text-neutral-400 transition-colors hover:border-red-500/40 hover:text-red-300 disabled:opacity-30 disabled:hover:border-edge/[0.1] disabled:hover:text-neutral-400 max-lg:h-6 max-lg:w-6"
+                  className="h-6 w-6 shrink-0 rounded border border-edge/[0.1] text-neutral-400 hover:border-red-500/40 hover:bg-transparent hover:text-red-300 disabled:opacity-30 disabled:hover:border-edge/[0.1] disabled:hover:text-neutral-400"
                 >
                   <FeedbackIcon
                     state={interruptStateOf(sessionId)}
@@ -3108,11 +3118,12 @@ export function SessionMessages({
                       </span>
                     }
                   />
-                </button>
+                </Button>
                 {/* 硬中断 = 一枚 Ctrl+C 键帽：与 ESC 同格同冷却口径（连发没有意义）。
                     不落转录标记，「停没停」判不了，只报送出。 */}
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
                   aria-label={t('tasks.ctrlCTooltip')}
                   disabled={ctrlCCooldown > 0}
                   onClick={() => {
@@ -3125,27 +3136,24 @@ export function SessionMessages({
                     );
                     setCtrlCCooldown(ESC_COOLDOWN_S);
                   }}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-edge/[0.1] text-neutral-400 transition-colors hover:border-red-500/40 hover:text-red-300 disabled:opacity-30 disabled:hover:border-edge/[0.1] disabled:hover:text-neutral-400 max-lg:h-6 max-lg:w-6"
+                  className="h-6 shrink-0 rounded border border-edge/[0.1] px-2 text-neutral-400 hover:border-red-500/40 hover:bg-transparent hover:text-red-300 disabled:opacity-30 disabled:hover:border-edge/[0.1] disabled:hover:text-neutral-400"
                 >
                   <FeedbackIcon
                     state={fb.stateOf(`ctrlC:${sessionId}`)}
                     className="h-3 w-3"
                     icon={
-                      ctrlCCooldown > 0 ? (
-                        <span className="text-9 font-medium tracking-tight max-lg:text-10">
-                          {ctrlCCooldown}
-                        </span>
-                      ) : (
-                        <Square className="h-2.5 w-2.5 fill-current max-lg:h-3 max-lg:w-3" />
-                      )
+                      <span className="text-9 font-medium tracking-tight max-lg:text-10">
+                        {ctrlCCooldown > 0 ? ctrlCCooldown : t('tasks.ctrlCKey')}
+                      </span>
                     }
                   />
-                </button>
+                </Button>
                 {/* 手动提交 = 一枚 Enter 键帽：提交宿主输入框里现成的内容（层② 自动
                     补打的手动版）。盲打回车提交的是整个输入框——框里若有别的东西会
                     一起出去，tooltip 如实说明。 */}
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
                   aria-label={t('tasks.enterTooltip')}
                   disabled={!capability.prompt || fb.stateOf(`pressEnter:${sessionId}`) === 'loading'}
                   onClick={() => {
@@ -3157,14 +3165,18 @@ export function SessionMessages({
                       { fail: (e) => t('tasks.enterFailed', { error: errorText(e) }) },
                     );
                   }}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-edge/[0.1] text-neutral-400 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-30 disabled:hover:border-edge/[0.1] disabled:hover:text-neutral-400 max-lg:h-6 max-lg:w-6"
+                  className="h-6 shrink-0 rounded border border-edge/[0.1] px-2 text-neutral-400 hover:border-blue-500/40 hover:bg-transparent hover:text-blue-300 disabled:opacity-30 disabled:hover:border-edge/[0.1] disabled:hover:text-neutral-400"
                 >
                   <FeedbackIcon
                     state={fb.stateOf(`pressEnter:${sessionId}`)}
                     className="h-3 w-3"
-                    icon={<CornerDownLeft className="h-3 w-3" />}
+                    icon={
+                      <span className="text-9 font-medium tracking-tight max-lg:text-10">
+                        {t('tasks.enterKey')}
+                      </span>
+                    }
                   />
-                </button>
+                </Button>
                 {/* 发送 = split button：主体发送；桌面端贴一枚下拉箭头展开键序菜单
                     （发送/换行键序切换，全局偏好 localStorage 记住，placeholder 文案
                     跟着走）。移动端只有发送钮本体——换行有专门的键帽，键序无从谈起。 */}
@@ -3177,7 +3189,7 @@ export function SessionMessages({
                     }
                     className="shrink-0"
                   >
-                    <button
+                    <Button
                       type="button"
                       disabled={
                         !capability.prompt ||
@@ -3188,28 +3200,28 @@ export function SessionMessages({
                       }
                       aria-label={t('tasks.messagesSend')}
                       onClick={submit}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-l bg-blue-600/80 text-white transition-colors hover:bg-blue-500 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:rounded-r"
+                      className="h-6 w-6 shrink-0 rounded rounded-r-none bg-blue-600/80 px-0 text-white hover:bg-blue-500 disabled:opacity-40"
                     >
                       <FeedbackIcon
                         state={fb.stateOf(`sendMsg:${sessionId}`)}
                         className="h-3 w-3"
                         icon={<Send className="h-3 w-3" />}
                       />
-                    </button>
+                    </Button>
                   </Tooltip>
                   {isDesktop && (
                     /* flex：这层若是 block，inline-flex 按钮落在文本行盒里，descender
                        会把层撑高 1px——整组随之错位（主钮上浮、与键帽不齐）。 */
                     <div className="relative flex" ref={sendKeyMenuRef}>
-                      <button
+                      <Button
                         type="button"
                         aria-label={t('tasks.msgSendKeyToggle', { combo: sendCombo, other: newlineCombo })}
                         aria-expanded={sendKeyMenu}
                         onClick={() => setSendKeyMenu((v) => !v)}
-                        className="inline-flex h-6 w-4 shrink-0 items-center justify-center rounded-r border-l border-blue-400/40 bg-blue-600/80 text-white transition-colors hover:bg-blue-500"
+                        className="h-6 w-4 shrink-0 rounded rounded-l-none border-l border-blue-400/40 bg-blue-600/80 px-0 text-white hover:bg-blue-500"
                       >
-                        <ChevronDown className={cn('h-2.5 w-2.5', sendKeyMenu && 'rotate-180')} />
-                      </button>
+                        <ChevronDown className={cn('h-2.5 w-2.5', sendKeyMenu)} />
+                      </Button>
                       {sendKeyMenu && (
                         <div
                           data-send-key-menu

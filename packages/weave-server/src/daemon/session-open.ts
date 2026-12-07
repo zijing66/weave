@@ -78,6 +78,8 @@ export async function spawnHeadlessInstance(
     headlessEnv?: boolean;
     /** 能力面 launchEnv()：spawn 时现算的宿主必需 env（agy 网关键兜底）。 */
     launchEnv?: Record<string, string>;
+    /** 能力面 resolveBin()：bin 的绝对路径（daemon PATH 冻结，后装宿主裸名解析不到）。 */
+    resolvedCommand?: string;
     /** runtimeSupervisor 缺席的错误码：resume 链历史口径 503，new-session 501。 */
     missingSupervisorStatus?: 501 | 503;
   },
@@ -108,7 +110,7 @@ export async function spawnHeadlessInstance(
     await deps.runtimeSupervisor.spawnInstance(
       {
         instanceId,
-        command: payload.command,
+        command: payload.resolvedCommand ?? payload.command,
         args: payload.args,
         cwd: payload.cwd,
         cols: 100,
@@ -409,6 +411,7 @@ export async function openSessionTerminal(
         cwd: runCwd,
         sessionId,
         launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
+        resolvedCommand: spec.resolveBin?.() ?? undefined,
         missingSupervisorStatus: 503,
       });
       if (!spawned.ok) return spawned;

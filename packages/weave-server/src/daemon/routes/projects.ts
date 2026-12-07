@@ -211,6 +211,7 @@ export async function startSessionInProject(
           args: spec.launchArgs ?? [],
           cwd,
           launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
+          resolvedCommand: spec.resolveBin?.() ?? undefined,
         },
       );
       if (!spawned.ok) return spawned;
