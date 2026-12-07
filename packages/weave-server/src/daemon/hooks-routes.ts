@@ -580,7 +580,9 @@ export async function handleHooksRoutes(
         sendJson(res, 503, { error: 'Messaging subsystem unavailable' });
         return true;
       }
-      if (!deps.hookSessions?.getBySessionId(sessionId)) {
+      // 占位会话（懒建档宿主，sessionId = instanceId）无库行——经 unboundInstanceOf
+      // 同源解析（与投递器 send() 同一闸），否则对话面板挂载即 404。
+      if (!deps.hookSessions?.getBySessionId(sessionId) && !deps.unboundInstanceOf?.(sessionId)) {
         sendJson(res, 404, { error: 'Session not found' });
         return true;
       }

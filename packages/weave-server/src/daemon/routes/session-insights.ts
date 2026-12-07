@@ -195,7 +195,10 @@ async function handleSessionFilePreview(
  * hook 事件，server 只做按轮过滤与限额。
  */
 
-/** 会话 → 项目：判定不过就写好响应并返回 null。 */
+/** 会话 → 项目：判定不过就写好响应并返回 null。
+ *  未建档占位会话（懒建档宿主，sessionId = instanceId）库行查不到——经
+ *  `unboundInstanceOf` 解析（与投递器同一闸）：活实例即会话，projectId 从实例账取。
+ *  此闸是全部 `/sessions/:id/*` 读端点的唯一会话归属判定，改这里一处即全修。 */
 function projectOfSession(
   res: ServerResponse,
   deps: WeaveServerDeps,
@@ -206,15 +209,20 @@ function projectOfSession(
     return null;
   }
   const session = deps.hookSessions.getBySessionId(sessionId);
+  let projectId = session?.projectId ?? null;
   if (!session) {
-    sendJson(res, 404, { error: 'Session not found' });
-    return null;
+    const unbound = deps.unboundInstanceOf?.(sessionId) ?? null;
+    if (!unbound) {
+      sendJson(res, 404, { error: 'Session not found' });
+      return null;
+    }
+    projectId = unbound.projectId;
   }
-  if (session.projectId == null) {
+  if (projectId == null) {
     sendJson(res, 400, { error: 'Session is not bound to a project' });
     return null;
   }
-  const project = deps.projects.getById(session.projectId);
+  const project = deps.projects.getById(projectId);
   if (!project) {
     sendJson(res, 404, { error: 'Project not found' });
     return null;
@@ -222,12 +230,13 @@ function projectOfSession(
   return project;
 }
 
-/** harness 归属 = 最新事件的 source（与 open-terminal / 投递器同口径）。 */
+/** harness 归属 = 最新事件的 source（与 open-terminal / 投递器同口径）；
+ *  占位会话无事件——从实例账取（与 projectOfSession 的 unbound 同源）。 */
 function latestHarnessOf(deps: WeaveServerDeps, sessionId: string): Harness | null {
-  if (!deps.hookEvents) return null;
-  const latest = deps.hookEvents.listBySession(sessionId, 1);
-  const src = latest[latest.length - 1]?.source;
-  return isHarness(src) ? src : null;
+  const latest = deps.hookEvents?.listBySession(sessionId, 1);
+  const src = latest?.[latest.length - 1]?.source;
+  if (isHarness(src)) return src;
+  return deps.unboundInstanceOf?.(sessionId)?.harness ?? null;
 }
 
 /** `~/` 前缀按本机家目录展开（气泡里模型常写 `~/.codex/...`；跨平台 homedir）。 */

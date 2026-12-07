@@ -24,10 +24,12 @@ interface MdNode {
  */
 
 /** 路径命中：`path` 进伪协议 url，`tail` 是路径后残留的原文（保证渲染不改字），
- *  `line` 是行号后缀（chip 显示 `:行`，富预览滚到该行）。 */
+ *  `lead` 是路径前的宿主引用符（`@`——渲染时在 link 之前原位输出，进了 tail
+ *  就会跑到路径后面去），`line` 是行号后缀（chip 显示 `:行`，富预览滚到该行）。 */
 export interface PathHit {
   path: string;
   tail: string;
+  lead: string;
   line: number | null;
 }
 
@@ -85,7 +87,7 @@ function isUrlShaped(seg: string): boolean {
 
 /** 剥尾部标点 → 剥行号后缀 → 截掉残余冒号（非盘符）。`tail` 不含行号后缀
  *  （chip 自己显示 `:行`），其余原文一字不丢（由调用方补上被右截的部分）。 */
-function trimEdge(s: string): PathHit {
+function trimEdge(s: string): Omit<PathHit, 'lead'> {
   const stripped = s.replace(PUNCT_RE, '');
   let body = stripped;
   let line: number | null = null;
@@ -114,13 +116,15 @@ export function pathInToken(tok: string): PathHit | null {
   const cut = sanitizeCut(tok);
   const t = trimEdge(tok.slice(0, cut));
   let p = t.path;
-  let tail = t.tail + tok.slice(cut);
-  if (!p) return null;
-  // `@路径` 是宿主的路径引用表达式，chip 只认路径本体
+  const tail = t.tail + tok.slice(cut);
+  // `@路径` 是宿主的路径引用表达式，chip 只认路径本体；`@` 是**前缀**残留，
+  // 回 lead 原位输出（进 tail 会跑到路径后面——`@a/b` 渲染成 `a/b@`）
+  let lead = '';
   if (p.startsWith('@') && p.length > 1) {
+    lead = '@';
     p = p.slice(1);
-    tail = '@' + tail;
   }
+  if (!p) return null;
   const strong = STRONG_RE.test(p);
   const segs = p.split(/[\\/]/).filter((s) => s.length > 0);
   if (segs.length === 0) return null;
@@ -144,7 +148,7 @@ export function pathInToken(tok: string): PathHit | null {
     const last = segs[segs.length - 1]!;
     if (last.length < 2 && !/[\\/]$/.test(p)) return null;
   }
-  const hit = { path: p, tail, line: t.line };
+  const hit = { path: p, tail, lead, line: t.line };
   if (strong && segs.length === 1) return hit;
   if (segs.length === 1) {
     // 单段目录（`.claude/`）：非前导、以 `/` 收尾、词到此为止
@@ -219,6 +223,7 @@ export function remarkPaths(sessionId: string): () => (tree: unknown) => void {
           if (!hit) continue;
           const idx = m.index ?? 0;
           if (idx > last) out.push({ type: 'text', value: value.slice(last, idx) });
+          if (hit.lead) out.push({ type: 'text', value: hit.lead });
           out.push({
             type: 'link',
             url: `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(hit.path)}${hit.line != null ? `&line=${hit.line}` : ''}`,
