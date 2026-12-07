@@ -233,15 +233,14 @@ export interface SessionLike {
 export interface HarnessSessionCounts {
   harness: HarnessKey | null;
   running: number;
+  /** 已打开未运行（打开/已中断/占位「启动中」——列表里活着等输入的行）。 */
   open: number;
 }
 
 /**
- * 项目维度会话计数（项目行徽标用）：按 harness 分桶，只计「运行中」与「打开」
- * 两类（失败/关闭/已丢弃 不在项目行提示——失败由任务视图承载，关闭无需提醒，
- * 已丢弃连转录都没了，提示只会误导成「有会话可用」）；
- * 压缩中也算运行中——会话正忙，不该在项目行掉成「打开」；已中断算「打开」
- * ——它同样是在等输入，只是这一轮被 ESC 收的场。
+ * 项目维度会话计数（项目行徽标用）：按 harness 分桶，**一枚徽标**显示
+ * 「运行中/已打开未运行」（2026-12-07 用户裁决）；关闭/失败/终止/已丢弃
+ * 不入桶。压缩中同算运行中；已中断算「已打开未运行」——同在等输入。
  * 桶序 = 名表序（claude → codex）→ 未知，同项目徽标顺序稳定。
  */
 export function countSessionsByHarness(
@@ -251,14 +250,10 @@ export function countSessionsByHarness(
   const buckets = new Map<HarnessKey | null, HarnessSessionCounts>();
   for (const s of sessions) {
     const status = statuses.get(s.sessionId) ?? 'open';
-    if (
-      status !== 'running' &&
-      status !== 'compacting' &&
-      status !== 'open' &&
-      status !== 'interrupted'
-    ) {
-      continue;
-    }
+    const running = status === 'running' || status === 'compacting';
+    const open =
+      status === 'open' || status === 'interrupted' || status === 'placeholder';
+    if (!running && !open) continue;
     const key: HarnessKey | null =
       s.harness != null && HARNESS_ORDER.includes(s.harness) ? s.harness : null;
     let bucket = buckets.get(key);
@@ -266,8 +261,8 @@ export function countSessionsByHarness(
       bucket = { harness: key, running: 0, open: 0 };
       buckets.set(key, bucket);
     }
-    if (status === 'open' || status === 'interrupted') bucket.open += 1;
-    else bucket.running += 1;
+    if (running) bucket.running += 1;
+    else bucket.open += 1;
   }
   const rank = (h: HarnessKey | null): number =>
     h === null ? HARNESS_ORDER.length : HARNESS_ORDER.indexOf(h);

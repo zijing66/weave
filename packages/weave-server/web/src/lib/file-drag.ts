@@ -62,7 +62,8 @@ function addFileItem(dt: DataTransfer, url: string, name: string): boolean {
 
 /** dragstart 装料：Chromium 二选一——预热已到手的装真 File（即时 CF_HDROP，
  *  dragover 阶段应用就问得到），没到手走 DownloadURL（延迟渲染，Explorer 兜底）；
- *  Firefox 只装路径文本。 */
+ *  Firefox 只装路径文本。真 File 时**不再**带 text/plain——Chromium 会把拖拽
+ *  同时当成文本拖（落文本框优先收文本味），文件味必须独占才被当文件收。 */
 export function setFileDrag(dt: DataTransfer, name: string, url: string, absPath: string): void {
   dt.effectAllowed = 'copy';
   if (/firefox/i.test(navigator.userAgent)) {

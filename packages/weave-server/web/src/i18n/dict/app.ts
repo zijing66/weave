@@ -149,9 +149,9 @@ export const appZh = {
   'project.initVersionLag': 'init 落后',
   'project.initVersionLagTip': '上次 weave init 的版本落后于当前 weave——请在终端对该项目执行 weave init',
   'project.initVersionLagDetail': '上次 init 是 {from}，当前 weave 是 {to}——请在终端执行 weave init',
-  // 项目行会话徽标（跑马灯）：动态图标 = 运行中，静态图标 = 打开
-  'project.sessionsRunning': '{n} 个会话运行中',
-  'project.sessionsOpen': '{n} 个会话就绪',
+  // 项目行会话徽标：一枚 harness 图标 + 运行中/已打开总数
+  'project.sessionsRunning': '运行中 {n} / 已打开 {total} 个会话',
+  'project.sessionsOpen': '已打开 {n} 个会话',
   'project.questionsPending': '本项目的会话有 {n} 个待答问题',
   // 已接入 harness 标签（init 选择结果）
   'project.harnessesTip': '本项目 init 时选择接入的 harness',
@@ -432,9 +432,9 @@ export const appEn: Record<keyof typeof appZh, string> = {
     'The recorded weave init version predates the current weave — run `weave init` for this project in a terminal.',
   'project.initVersionLagDetail':
     'Last init was {from}, current weave is {to} — run `weave init` in a terminal.',
-  // Project-row session badges (marquee): animated icon = running, static = open
-  'project.sessionsRunning': '{n} session(s) running',
-  'project.sessionsOpen': '{n} session(s) ready',
+  // Project-row session badge: one icon per harness + running/opened total
+  'project.sessionsRunning': '{n} running / {total} opened session(s)',
+  'project.sessionsOpen': '{n} opened session(s)',
   'project.questionsPending': '{n} pending question(s) in this project',
   'project.harnessesTip': 'Harness integrated for this project at init',
   // —— Archive (context-menu archive + archived view/restore) ——

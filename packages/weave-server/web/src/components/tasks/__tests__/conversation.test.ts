@@ -549,12 +549,13 @@ describe('withNarration（转录补采的中间输出当对话气泡）', () => 
     ]);
   });
 
-  it('③ 与 close 气泡同文案（首尾空白差异不算）的跳过——Stop.lam 本来就在', () => {
+  it('③ 与 close 气泡同文案（首尾空白差异不算）：最近一枚被收尾认领摘掉，更早的是真消息如实保留', () => {
     const out = withNarration(thread, [
       { at: at(3), text: '收尾那句' },
       { at: at(3.5), text: ' 收尾那句 ' },
     ]);
-    expect(out.map((e) => e.key)).toEqual(['e1', 'e9']);
+    // 竞态_dup 旧形状已退役（2026-12-07 用户裁决：真说了两遍不能靠刷新丢一条）
+    expect(out.filter((e) => e.text.replace(/\s+/g, ' ').trim() === '收尾那句')).toHaveLength(2);
   });
 
   it('④ 时刻缺失的旁白不摆（插哪儿都是猜）', () => {
@@ -703,9 +704,9 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
     expect(twice.filter((e) => e.narration === true)).toHaveLength(1);
   });
 
-  it('与收尾气泡同文案的跳过（Stop.lam 本来就在）；同刻 tie 规则照旧（user 算更晚）', () => {
+  it('与收尾气泡同文案的旁白照插（对账归 promoteNarration 的按条认领）；同刻 tie 规则照旧（user 算更晚）', () => {
     const dup = insertNarrationSegs(base, [{ at: at(9), text: '收尾' }]);
-    expect(dup.filter((e) => e.narration === true)).toHaveLength(0);
+    expect(dup.filter((e) => e.narration === true)).toHaveLength(1);
     const tie = insertNarrationSegs(
       [{ key: 'e1', eventId: 1, role: 'user', at: at(1), text: '问' }],
       [{ at: at(1), text: '同刻旁白' }],
@@ -756,7 +757,7 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
       ),
     );
     expect(first.filter((e) => e.role === 'assistant')).toHaveLength(1);
-    // 后落：Stop 收尾气泡（无 tokens）——再派生一拍，重复的升格段摘掉
+    // 后落：Stop 收尾气泡（无 tokens）——再派生一拍，收尾认领前面的同文案旁白，收敛为一条
     const withClose = first
       .map((e) => (e.key === 'u-b' ? { ...e, narrated: true } : e))
       .concat([{ key: 'e9', eventId: 9, role: 'assistant', at: at(9), text: '答完了' }]);
@@ -766,6 +767,24 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
     const assistants = second.filter((e) => e.role === 'assistant');
     expect(assistants.map((e) => e.key)).toEqual(['e9']);
     expect(assistants[0]!.tokens).toEqual({ in: 10, out: 5 });
+  });
+
+  it('同文案两条是模型真说了两遍：Stop 认领最近一枚（=同一条消息的转录行），更早一枚如实保留（不靠刷新丢消息）', () => {
+    const merged = insertNarrationSegs(base, [
+      { at: at(3), text: '收尾', uuid: 'u-a' },
+      { at: at(5), text: '收尾', uuid: 'u-b' },
+    ]);
+    const out = promoteNarration(merged);
+    const says = out.filter((e) => e.role === 'assistant' && e.text.replace(/\s+/g, ' ').trim() === '收尾');
+    expect(says.map((e) => e.key)).toEqual(['u-a', 'e9']); // u-b 被 e9 认领（同一条消息），u-a 是真说的另一条
+    // 下一轮的同文案旁白（还没有自己的 Stop）：派生输入恒为 insert 原始输出，u-c 排尾且不被认领
+    const after = promoteNarration(insertNarrationSegs(merged, [{ at: at(12), text: ' 收尾 ', uuid: 'u-c' }]));
+    expect(after.filter((e) => e.key === 'u-c')).toHaveLength(1);
+    expect(after.filter((e) => e.role === 'assistant' && e.text.replace(/\s+/g, ' ').trim() === '收尾').map((e) => e.key)).toEqual([
+      'u-a',
+      'e9',
+      'u-c',
+    ]);
   });
 });
 

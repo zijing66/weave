@@ -15,7 +15,14 @@ import { ANTIGRAVITY_STATUSLINE } from './statusline.js';
 
 export { ANTIGRAVITY_DETECTOR } from './detect.js';
 export { ANTIGRAVITY_RESUME } from './resume.js';
-export { ANTIGRAVITY_LIVENESS, agyBrainDirOf, agyTranscriptMtimeOf } from './liveness.js';
+export {
+  ANTIGRAVITY_LIVENESS,
+  agyLivenessById,
+  agyPresenceLockDir,
+  AGY_LOCK_GRACE_MS,
+  agyBrainDirOf,
+  agyTranscriptMtimeOf,
+} from './liveness.js';
 export { ANTIGRAVITY_EVENT_SOURCE, AgyEventSource, stripUserRequest } from './event-source.js';
 export { ANTIGRAVITY_LOG_SOURCE, AgyLogSource } from './rollout.js';
 export { ANTIGRAVITY_NARRATION, narrationOfLine } from './narration.js';
@@ -39,6 +46,7 @@ export { agyHome, agySharedConfigDir } from './home.js';
  * 未知，不误判死）、messaging（显式不支持面 + headless 通道）、narration
  * （PLANNER_RESPONSE 行 + lineParser）、statusline（settings.json statusLine 键，
  * claude 渲染器平移复用）、memorySink（AGENTS.md 认领区块，与 codex 同文法）。
+ * liveness = presence 锁独占探针（codex 同构，宽限三态）。
  * init 槽不在此（由 cli init/wiring 携带）。
  */
 export const ANTIGRAVITY_DRIVER: HarnessDriver = {

@@ -104,6 +104,14 @@ export interface ConfigModelsResponse {
   credential: string;
 }
 
+/** 具名网关档案（多份来回切换；凭据不出——只给名字与地址）。 */
+export interface GatewayEntryRow {
+  id: string;
+  name: string;
+  baseUrl: string;
+  active: boolean;
+}
+
 /** 初始化进度条的一步（server 按能力面派生；缺席的步不下发）。 */
 export interface SetupStep {
   id: 'install' | 'auth' | 'gateway' | 'models';
@@ -111,10 +119,11 @@ export interface SetupStep {
   version?: string | null;
   detail?: string | null;
   reason?: string | null;
-  /** 网关步：落档与线格式词表（表单数据随行下发，web 不猜）。 */
+  /** 网关步：落档、线格式词表与已存档案清单（表单数据随行下发，web 不猜）。 */
   file?: ConfigFileId;
   wireFormats?: { id: string; label: string }[];
   defaultWireFormat?: string;
+  gateways?: GatewayEntryRow[];
 }
 
 export interface SetupStepsResponse {
@@ -127,6 +136,11 @@ export interface GatewayApplyResponse {
   file: ConfigFileId;
   values: Record<string, unknown>;
   configured: { state: 'ok' | 'pending'; detail?: string };
+}
+
+export interface GatewayStoreResponse {
+  activeId: string | null;
+  gateways: Array<{ id: string; name: string; baseUrl: string; authToken: string; wireFormat: string; createdAt: string }>;
 }
 
 /** 待保存预览：updates 应用在活配置上的前后两份原文（格式归 harness，web 只摆）。 */
@@ -187,15 +201,20 @@ export const configApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  /** 网关配置写盘（读档 → gateway 子面 apply → 主档+sideEffects 落盘，走备份链）。 */
+  /** 网关配置写盘（读档 → gateway 子面 apply → 主档+sideEffects 落盘，走备份链）。
+   * action：缺省 apply = 首配/重放；save = 存为具名档案并启用；switch = 按档案一键切换
+   * （除模型之外的配置保持条目原状）；list / remove = 档案管理。 */
   postConfigGateway: (body: {
     harness: Harness;
-    baseUrl: string;
-    authToken: string;
+    action?: 'apply' | 'save' | 'switch' | 'list' | 'remove';
+    id?: string;
+    name?: string;
+    baseUrl?: string;
+    authToken?: string;
     model?: string;
-    wireFormat: string;
-  }): Promise<GatewayApplyResponse> =>
-    apiFetch<GatewayApplyResponse>('/harness-config/gateway', {
+    wireFormat?: string;
+  }): Promise<GatewayApplyResponse & Partial<GatewayStoreResponse>> =>
+    apiFetch<GatewayApplyResponse & Partial<GatewayStoreResponse>>('/harness-config/gateway', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
