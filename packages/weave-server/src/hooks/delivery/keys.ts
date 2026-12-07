@@ -67,6 +67,12 @@ export interface KeysTargetDeps {
   ): Promise<{ id: string } | null>;
   /** 该会话的 pane 定位是否被另一个会话占着（fork 继承同一 env）；有值 = 不可击键。 */
   paneEnvConflictOf?(sessionId: string): string | null;
+  /**
+   * 未建档实例解析（占位会话，sessionId = instanceId，懒建档宿主首条消息前无库行
+   * ）：库行查不到时从这里取 projectId——与 send()/hooks 闸同一工厂，不复制第二
+   * 份实例账查法。命中后 title 视为 null（pane 定位走 paneOfSession 实例锚）。
+   */
+  unboundInstanceOf?(sessionId: string): { projectId: number } | null;
 }
 
 /**
@@ -82,12 +88,16 @@ export async function sessionKeysTarget(
   { ok: true; terminal: PromptTerminal; paneId: string } | Extract<AnswerResult, { ok: false }>
 > {
   const session = deps.sessions.getBySessionId(sessionId);
-  if (!session) return { ok: false, status: 404, error: 'Session not found' };
-  if (session.projectId == null) {
+  const unbound = session ? null : (deps.unboundInstanceOf?.(sessionId) ?? null);
+  if (!session && !unbound) return { ok: false, status: 404, error: 'Session not found' };
+  const projectId = session?.projectId ?? unbound?.projectId ?? null;
+  if (projectId == null) {
     return { ok: false, status: 400, error: 'Session is not bound to a project' };
   }
-  const project = deps.projects.getById(session.projectId);
+  const project = deps.projects.getById(projectId);
   if (!project) return { ok: false, status: 404, error: 'Project not found' };
+  // 占位会话 title 恒 null（locateTerminalPane 里跳过标题启发式，直接走
+  // paneOfSession 实例锚——sessionKeysTarget 之前已支持 sessionId = instanceId）。
   const terminal = deps.terminalChannel();
   if (!terminal) {
     return { ok: false, status: 409, error: `终端通道未装配，无法远程${action}` };
@@ -100,7 +110,7 @@ export async function sessionKeysTarget(
       error: `这个会话的终端定位被另一个会话（${conflict.slice(0, 8)}）占着（fork 继承了同一个 pane），为避免把${action}打进别人的终端已拒绝`,
     };
   }
-  const pane = await deps.terminalPaneFor(session, project);
+  const pane = await deps.terminalPaneFor(session ?? { sessionId, title: null }, project);
   if (!pane) {
     return {
       ok: false,

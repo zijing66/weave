@@ -58,12 +58,16 @@ describe('agyLaunchEnv（config.json gateway → spawn 注入）', () => {
     expect(await agyLaunchEnv()).toEqual({});
   });
 
-  it('进程 env 已有的键不覆盖', async () => {
-    process.env.GEMINI_API_KEY = 'from-process';
+  it('进程 env 同值的键不重复注入；异值覆盖（daemon 冻结旧值不压 config.json 真值）', async () => {
+    process.env.GEMINI_API_KEY = 'sk-1';
     await writeConfig({ gateway: { enabled: true, url: 'http://gw:80', apiKey: 'sk-1' } });
     const out = await agyLaunchEnv();
     expect(out['GEMINI_API_KEY']).toBeUndefined();
     expect(out['GOOGLE_GEMINI_BASE_URL']).toBe('http://gw:80');
+    // 异值：gateway 键赢
+    process.env.GEMINI_API_KEY = 'stale';
+    const out2 = await agyLaunchEnv();
+    expect(out2['GEMINI_API_KEY']).toBe('sk-1');
   });
 });
 

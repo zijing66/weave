@@ -2072,6 +2072,7 @@ export class MessageDeliverer {
       terminalPaneFor: (session: { sessionId: string; title: string | null }, project: { path: string }) =>
         this.terminalPaneFor(session, project),
       paneEnvConflictOf: (sessionId: string) => this.paneEnvConflictOf(sessionId),
+      unboundInstanceOf: (sessionId: string) => this.deps.unboundInstanceOf?.(sessionId) ?? null,
     };
   }
 

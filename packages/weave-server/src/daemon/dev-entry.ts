@@ -561,9 +561,18 @@ async function main(): Promise<void> {
   const livenessRefresher = new SnapshotRefresher(
     () => {
       const liveness = combinedLivenessOf();
+      // headless 实例账并进判活（同 hooks-routes 的行级合成）：agy 无宿主注册表，
+      // web PTY 实例的 running 态是 supervisor 事件账的权威——不并则 agy 会话的
+      // 终端绿标与关 pane 按钮永不亮。
+      const liveInstances = new Set(
+        agentInstances
+          .listHeadless()
+          .filter((i) => i.harnessSessionId && (i.status === 'running' || i.status === 'starting'))
+          .map((i) => i.harnessSessionId!),
+      );
       const alive: Record<string, boolean> = {};
       for (const s of hookSessions.listWithCounts()) {
-        const v = pidAliveOf(s, liveness);
+        const v = pidAliveOf(s, liveness) ?? (liveInstances.has(s.sessionId) ? true : null);
         if (v !== null) alive[s.sessionId] = v;
       }
       return { alive };

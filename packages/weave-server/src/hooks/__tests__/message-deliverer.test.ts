@@ -3847,6 +3847,33 @@ describe('MessageDeliverer 裁决表', () => {
       ).toMatchObject({ n: 1 });
     });
 
+    it('占位会话（懒建档，无库行）→ 身份从实例账取，paneOfSession 实例锚落点（不再 404）', async () => {
+      const closePane = vi.fn().mockResolvedValue(undefined);
+      const terminal: PromptTerminal = {
+        available: () => true,
+        listPanes: vi.fn().mockResolvedValue([]),
+        sendText: vi.fn(),
+        sendKeys: vi.fn(),
+        closePane,
+        // 占位行 sessionId = instanceId：实例锚直接命中（无 env、无 title 可猜）。
+        paneOfSession: vi.fn((id: string) => (id === 'wvi-unbound' ? 'wvi-unbound' : null)),
+      };
+      const deliverer = new MessageDeliverer(
+        makeDeps({
+          terminal,
+          unboundInstanceOf: (id) => (id === 'wvi-unbound' ? { projectId, harness: 'agy' } : null),
+        }),
+      );
+
+      await expect(deliverer.closePane('wvi-unbound')).resolves.toEqual({ ok: true });
+      expect(closePane.mock.calls).toEqual([['wvi-unbound']]);
+      // 解析不到实例的 id 照旧 404
+      await expect(deliverer.closePane('wvi-nobody')).resolves.toMatchObject({
+        ok: false,
+        status: 404,
+      });
+    });
+
     it('与中断同一套落点判定：会话没有 404 / 无终端通道 409 / pane 找不到 409', async () => {
       const { terminal, closePane } = paneFixture([]);
       const deliverer = new MessageDeliverer(makeDeps({ terminal }));
