@@ -60,14 +60,26 @@ export function dbTranscriptPathResolver(events: {
   listBySession(sessionId: string, limit?: number): Array<{ payload: string }>;
 }): (sessionId: string) => string | null {
   return (sessionId) => {
-    try {
-      const raw = JSON.parse(events.listBySession(sessionId, 1)[0]?.payload ?? '') as {
-        transcriptPath?: unknown;
-      };
-      return typeof raw.transcriptPath === 'string' && raw.transcriptPath ? raw.transcriptPath : null;
-    } catch {
-      return null;
+    // 最新一条往往不带路径（claude 的 Stop / agy 的收尾行都没有）——向前扫一个小
+    // 窗口取最近带路径的那条（agy 只有 SessionStart 带）。窗口内全无 = null。
+    // listBySession 升序回行（最新在尾），从尾往头翻。
+    const rows = events.listBySession(sessionId, 20);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      try {
+        const raw = JSON.parse(rows[i]!.payload) as {
+          transcriptPath?: unknown;
+          raw?: { transcript_path?: unknown };
+        };
+        if (typeof raw.transcriptPath === 'string' && raw.transcriptPath) return raw.transcriptPath;
+        // 存量行兜底：旧归一器只把路径装进 raw.transcript_path（agy 2026-12-07 前的
+        // 全部事件）——顶层没有时翻一翻，新行都有顶层键、这一步通常不命中。
+        const fromRaw = raw.raw?.transcript_path;
+        if (typeof fromRaw === 'string' && fromRaw) return fromRaw;
+      } catch {
+        // 坏行跳过，继续往前翻
+      }
     }
+    return null;
   };
 }
 

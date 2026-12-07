@@ -63,4 +63,22 @@ describe('agy 事件归一', () => {
     expect(raw.error).toBe('API error (attempt 5): dial tcp: i/o timeout');
     expect(raw.last_user_input).toBe('帮我看下');
   });
+
+  it('hook 载荷的 transcriptPath 提升到顶层（SessionProbe/旁白面读这个键，漏了整链 null）', () => {
+    const out = ANTIGRAVITY_EVENT_SOURCE.normalize(
+      {
+        source: 'antigravity',
+        eventType: 'SessionStart',
+        sessionId: 's1',
+        payload: JSON.stringify({
+          hookEventName: 'SessionStart',
+          conversationId: 's1',
+          transcriptPath: 'D:/agy/brain/s1/logs/transcript.jsonl',
+        }),
+      },
+      1,
+    );
+    const norm = JSON.parse(out.payload) as { transcriptPath?: unknown };
+    expect(norm.transcriptPath).toBe('D:/agy/brain/s1/logs/transcript.jsonl');
+  });
 });
