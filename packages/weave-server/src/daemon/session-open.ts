@@ -375,6 +375,7 @@ async function resolveResume(
   } catch (e) {
     return { ok: false, status: 400, error: e instanceof Error ? e.message : 'Open failed' };
   }
+  const openFlags = spec.openFlags ? await spec.openFlags() : [];
   return {
     ok: true,
     target: {
@@ -382,7 +383,7 @@ async function resolveResume(
       spec,
       projectId: session.projectId,
       cwd: cwd ?? project.path,
-      args: [...(spec.launchArgs ?? []), ...spec.openArgs(sessionId)],
+      args: [...(spec.launchArgs ?? []), ...openFlags, ...spec.openArgs(sessionId)],
     },
   };
 }

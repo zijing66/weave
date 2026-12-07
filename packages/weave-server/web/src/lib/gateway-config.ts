@@ -9,7 +9,7 @@ import type { Harness } from '@weavecode/core/harness';
 export interface GatewayInput {
   baseUrl: string;
   authToken: string;
-  /** 模型名（可空；claude → env.ANTHROPIC_MODEL，agy → customModels 键）。 */
+  /** 模型名（可空；claude → env.ANTHROPIC_MODEL，agy → gateway.defaultModel）。 */
   model?: string;
 }
 
@@ -31,23 +31,21 @@ export function applyGatewayConfig(
 ): Record<string, unknown> {
   const values: Record<string, unknown> = { ...view };
   if (harness === 'antigravity') {
-    const env = envOf(values);
-    if (input.baseUrl) env.GOOGLE_GEMINI_BASE_URL = input.baseUrl;
-    if (input.authToken) env.GEMINI_API_KEY = input.authToken;
-    values.env = env;
-    if (input.model) {
-      const custom = {
-        ...(isPlainObject(values['customModels']) ? (values['customModels'] as Record<string, unknown>) : {}),
-      };
-      const host = input.baseUrl.replace(/^https?:\/\//, '');
-      custom[input.model] = {
-        modelName: input.model,
-        url: `gemini-api://${host}/models/${input.model}`,
-        displayName: `${input.model} (gateway)`,
-      };
-      values.customModels = custom;
-      values.modelProvider = 'gemini';
-    }
+    // 落点 = config.json（global 档）顶层 gateway 键（cc-switch 同一落点）。
+    // settings.json 的 env 块 agy 不读（实测死数据）；生成路由的
+    // GOOGLE_GEMINI_BASE_URL / GEMINI_API_KEY 由 daemon spawn 时从 gateway 键
+    // 注入进程 env（gateway-env.ts），不落任何文件。settings 侧只保
+    // modelProvider=gemini（customModels 由用户在配置面自管）。
+    const gw: Record<string, unknown> = {
+      ...(isPlainObject(values['gateway']) ? (values['gateway'] as Record<string, unknown>) : {}),
+    };
+    if (input.baseUrl) gw['url'] = input.baseUrl;
+    if (input.authToken) gw['apiKey'] = input.authToken;
+    if (input.model) gw['defaultModel'] = input.model;
+    gw['enabled'] = true;
+    if (!gw['wireProtocol']) gw['wireProtocol'] = 'genai';
+    values.gateway = gw;
+    values.modelProvider = 'gemini';
     return values;
   }
   if (harness === 'codex') {

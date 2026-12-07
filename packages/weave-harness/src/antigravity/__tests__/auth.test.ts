@@ -11,20 +11,26 @@ import { agyAuthStateOf, ANTIGRAVITY_AUTH_PROBE } from '../auth.js';
  */
 
 let savedHome: string | undefined;
+let savedSharedHome: string | undefined;
 let savedKey: string | undefined;
 let home: string;
 
 beforeEach(async () => {
   savedHome = process.env.AGY_HOME;
+  savedSharedHome = process.env.AGY_SHARED_HOME;
   savedKey = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   home = await mkdtemp(path.join(tmpdir(), 'agy-auth-'));
   process.env.AGY_HOME = home;
+  // 共享面（config.json gateway）同样隔离——真机档可能有 cc-switch 写的 gateway 键
+  process.env.AGY_SHARED_HOME = home;
 });
 
 afterEach(() => {
   if (savedHome === undefined) delete process.env.AGY_HOME;
   else process.env.AGY_HOME = savedHome;
+  if (savedSharedHome === undefined) delete process.env.AGY_SHARED_HOME;
+  else process.env.AGY_SHARED_HOME = savedSharedHome;
   if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
   else process.env.GEMINI_API_KEY = savedKey;
 });
@@ -34,8 +40,18 @@ const writeSettings = async (values: Record<string, unknown>): Promise<void> => 
   await writeFile(path.join(home, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify(values), 'utf-8');
 };
 
-describe('agyAuthStateOf（认证态三层轻判据）', () => {
-  it('settings.json 网关已配（modelProvider=gemini + customModels）→ gateway（最高优先）', async () => {
+describe('agyAuthStateOf（认证态四层轻判据）', () => {
+  it('共享面 config.json gateway.enabled → gateway（最高优先）', async () => {
+    await mkdir(path.join(home, '.gemini', 'config'), { recursive: true });
+    await writeFile(
+      path.join(home, '.gemini', 'config', 'config.json'),
+      JSON.stringify({ gateway: { enabled: true, url: 'http://gw', apiKey: 'k' } }),
+      'utf-8',
+    );
+    expect(await agyAuthStateOf()).toBe('gateway');
+  });
+
+  it('settings.json 网关已配（modelProvider=gemini + customModels）→ gateway', async () => {
     await writeSettings({ modelProvider: 'gemini', customModels: { 'm1': { modelName: 'm1' } } });
     process.env.GEMINI_API_KEY = 'k';
     expect(await agyAuthStateOf()).toBe('gateway');

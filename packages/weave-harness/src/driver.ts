@@ -331,10 +331,21 @@ export interface ResumeCommandSpec {
    */
   openArgs?(sessionId: string): string[];
   /**
+   * 交互式终端打开的**现算**旗标（与 openArgs 同位合并）：同 launchFlags——
+   * openArgs 静态、运行时配置里的旗标走这里（agy 网关 `--model`）。
+   */
+  openFlags?(): Promise<string[]>;
+  /**
    * 交互式启动的固定旗标（置于 openArgs 之前）：只加在「终端里起交互会话」
    * 这一侧（new-session / open-terminal），无头 `args` 不带。
    */
   launchArgs?: string[];
+  /**
+   * 交互式启动的**现算**旗标（与 launchArgs 同位合并，每次起会话现读）：宿主的
+   * 会话级旗标依赖运行时配置（agy：网关默认模型必须显式 `--model`——内置默认
+   * `gemini-3.1-pro-preview` 打网关 400）。缺省 = 不加。
+   */
+  launchFlags?(): Promise<string[]>;
   /**
    * 编排边级提取的无头 fork 参数：从上游会话派生一个**一次性 fork 回合**提炼
    * 信息（`['--resume', sessionId, '--fork-session', '--no-session-persistence',

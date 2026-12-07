@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import type {
   ConfigCatalog,
   ConfigFileId,
@@ -13,23 +14,35 @@ import { agyHome } from './home.js';
 type FileCtx = { projectPath: string | null; homedir: string };
 
 /**
- * agy 配置面（第 2 阶段提前的最小切片——首装引导的网关表单要有写盘通道）：
- * settings.json 的词表只收引导要写的五键（modelProvider / customModels /
- * GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL env 两键）。全量词表（per-model
- * modelFeatures / sandbox 等）待第 2 阶段补全，未知键 write 原样保留（§17）。
+ * agy 配置面：两份 JSON 档。
+ *  - `user` = `~/.gemini/antigravity-cli/settings.json`（modelProvider /
+ *    customModels / statusLine 等宿主自有键）；
+ *  - `global` = `~/.gemini/config/config.json`——共享配置面（hooks/permissions
+ *    同目录），**网关凭据的持久化落点**（顶层 `gateway` 键，cc-switch 同一落点，
+ *    两工具共存互认；serde 字段族 apiKey/enabled/url/wireProtocol/customHeaders/
+ *    models/modelOptions/defaultModel/caCertPath）。
+ * 实测纪律（1.5.25，2026-12-07）：settings.json 的 env 块 agy 不读（写进去是死
+ * 数据）；gateway 的远程 http url 被 https 闸拒——生成路由靠
+ * `GOOGLE_GEMINI_BASE_URL` env（spawn 注入，见 gateway-env.ts）指路。未知键
+ * write 原样保留（§17）。
  */
 
 const FILES: ReadonlyArray<{ id: ConfigFileId; profiles: boolean }> = [
   { id: 'user', profiles: true },
+  { id: 'global', profiles: false },
 ];
 
 function pathOf(id: ConfigFileId, ctx: FileCtx): string {
   if (id === 'user') return path.join(agyHome(ctx.homedir), 'settings.json');
+  if (id === 'global') {
+    const base = ctx.homedir || process.env.AGY_SHARED_HOME || os.homedir();
+    return path.join(base, '.gemini', 'config', 'config.json');
+  }
   return '';
 }
 
-/** 词表（v1 最小集；customModels 的 shape:map + fields 供 web 逐项编辑器）。 */
-const KEYS: readonly ConfigKeySpec[] = [
+/** settings.json 词表（v1 最小集；customModels 的 shape:map + fields 供 web 逐项编辑器）。 */
+const USER_KEYS: readonly ConfigKeySpec[] = [
   {
     key: 'modelProvider',
     group: 'model',
@@ -58,24 +71,66 @@ const KEYS: readonly ConfigKeySpec[] = [
       'Custom models keyed by model name. The key IS the model name (not an arbitrary alias).',
     scope: 'user',
   },
+] as const;
+
+/** config.json（global 档）词表：gateway 键族（cc-switch 同形）。 */
+const GLOBAL_KEYS: readonly ConfigKeySpec[] = [
   {
-    key: 'env.GEMINI_API_KEY',
-    group: 'auth',
-    type: 'string',
-    description: 'API key for gateway auth (the only key name agy recognizes).',
-    scope: 'user',
+    key: 'gateway.enabled',
+    group: 'gateway',
+    type: 'boolean',
+    description: 'Enable the enterprise model gateway.',
+    scope: 'global',
   },
   {
-    key: 'env.GOOGLE_GEMINI_BASE_URL',
-    group: 'auth',
+    key: 'gateway.url',
+    group: 'gateway',
     type: 'string',
-    description: 'Gateway base URL (without /v1beta — the client appends paths).',
-    scope: 'user',
+    description:
+      'Gateway endpoint. genai wire protocol appends /v1beta/models/<model>:streamGenerateContent.',
+    scope: 'global',
+  },
+  {
+    key: 'gateway.apiKey',
+    group: 'gateway',
+    type: 'string',
+    description: 'Gateway credential (sent via customHeaders, e.g. x-goog-api-key).',
+    scope: 'global',
+  },
+  {
+    key: 'gateway.wireProtocol',
+    group: 'gateway',
+    type: 'string',
+    options: ['genai', 'openai'],
+    description: 'Gateway wire protocol. "the OpenAI protocol needs an endpoint URL".',
+    scope: 'global',
+  },
+  {
+    key: 'gateway.defaultModel',
+    group: 'gateway',
+    type: 'string',
+    description:
+      'Model weave passes via --model at launch (agy built-in default gemini-3.1-pro-preview is not recognized by most gateways).',
+    scope: 'global',
+  },
+  {
+    key: 'gateway.customHeaders',
+    group: 'gateway',
+    type: 'object',
+    shape: 'map',
+    valueType: 'string',
+    description: 'Extra HTTP headers for gateway requests (e.g. x-goog-api-key).',
+    scope: 'global',
   },
 ] as const;
 
-function topKeysOf(): Set<string> {
-  return new Set(KEYS.map((k) => k.key.split('.')[0]));
+const KEYS_BY_FILE: Record<'user' | 'global', readonly ConfigKeySpec[]> = {
+  user: USER_KEYS,
+  global: GLOBAL_KEYS,
+};
+
+function topKeysOf(keys: readonly ConfigKeySpec[]): Set<string> {
+  return new Set(keys.map((k) => k.key.split('.')[0]));
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -99,15 +154,20 @@ async function readJson(file: string): Promise<Record<string, unknown>> {
 }
 
 /**
- * 模型列表：agy 无可匿名调的 HTTP 模型接口（网关私有）——`customModels` 配了
- * 什么列什么，没配诚实回空（同 codex 的 model_catalog_json 口径）。「测一下」
- * 按钮对 agy 用 customModels 键的存在性代替连通性测试。
+ * 模型列表 + 连通性测试（genai 协议直打网关 `generateContent`）。表单给了
+ * baseUrl/凭据就用表单值（保存前可测），否则从 global 档 gateway 键取。网关
+ * 私有的模型清单接口不通用（`/v1beta/models` 多数网关 404）——模型列表按
+ * `customModels`（user 档）+ `gateway.defaultModel`（global 档）列；连通性按
+ * 清单第一个模型真发一发，打不通抛错（「测一下」按失败显示）。
  */
 async function modelsOf(input: {
   values: Record<string, unknown>;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  timeoutMs?: number;
 }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }> {
-  const custom = input.values['customModels'];
   const models: ConfigModelOption[] = [];
+  const custom = input.values['customModels'];
   if (isPlainObject(custom)) {
     for (const [name, spec] of Object.entries(custom)) {
       const displayName = isPlainObject(spec) ? spec['displayName'] : null;
@@ -117,12 +177,41 @@ async function modelsOf(input: {
       });
     }
   }
-  const env = isPlainObject(input.values['env']) ? input.values['env'] : {};
-  return {
-    models,
-    baseUrl: typeof env['GOOGLE_GEMINI_BASE_URL'] === 'string' ? env['GOOGLE_GEMINI_BASE_URL'] : '',
-    credential: typeof env['GEMINI_API_KEY'] === 'string' && env['GEMINI_API_KEY'] ? 'set' : 'none',
-  };
+  const gw = isPlainObject(input.values['gateway']) ? (input.values['gateway'] as Record<string, unknown>) : {};
+  const defaultModel = typeof gw['defaultModel'] === 'string' && gw['defaultModel'] ? gw['defaultModel'] : null;
+  if (defaultModel && !models.some((m) => m.id === defaultModel)) {
+    models.unshift({ id: defaultModel });
+  }
+  const baseUrl = input.baseUrl || (typeof gw['url'] === 'string' ? gw['url'] : '');
+  const apiKey = input.apiKey || (typeof gw['apiKey'] === 'string' && gw['apiKey'] ? gw['apiKey'] : '');
+  if (!baseUrl || !apiKey || models.length === 0) {
+    return { models, baseUrl, credential: apiKey ? 'set' : 'none' };
+  }
+  const model = models[0]!.id;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
+  const customHeaders = isPlainObject(gw['customHeaders']) ? gw['customHeaders'] : {};
+  for (const [k, v] of Object.entries(customHeaders)) {
+    if (typeof v === 'string') headers[k] = v;
+  }
+  let res: Response;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 15000);
+    res = await fetch(`${baseUrl.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
+    });
+    clearTimeout(timer);
+  } catch (e) {
+    throw new Error(`Gateway unreachable (${e instanceof Error ? e.message : e})`);
+  }
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`Gateway responded ${res.status} for model "${model}"${text ? `: ${text}` : ''}`);
+  }
+  return { models, baseUrl, credential: 'ok' };
 }
 
 export const ANTIGRAVITY_CONFIG: ConfigSurface = {
@@ -132,15 +221,16 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
     return FILES.map((f) => ({ id: f.id, profiles: f.profiles, path: (c) => pathOf(f.id, c) }));
   },
 
-  catalog(_file): ConfigCatalog {
-    return { groups: ['model', 'auth'], keys: KEYS, envVars: [] };
+  catalog(file): ConfigCatalog {
+    const keys = file === 'global' ? GLOBAL_KEYS : USER_KEYS;
+    return { groups: [...new Set(keys.map((k) => k.group))], keys, envVars: [] };
   },
 
   async read(file, ctx) {
     const target = pathOf(file, ctx);
     if (!target) return {};
     const parsed = await readJson(target);
-    const tops = topKeysOf();
+    const tops = topKeysOf(KEYS_BY_FILE[file as 'user' | 'global'] ?? USER_KEYS);
     const out: Record<string, unknown> = {};
     for (const k of tops) if (k in parsed) out[k] = parsed[k];
     return out;
@@ -149,8 +239,9 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
   async write(file, ctx, values) {
     const target = pathOf(file, ctx);
     if (!target) return;
+    const keys = KEYS_BY_FILE[file as 'user' | 'global'] ?? USER_KEYS;
     const current = await readJson(target);
-    const tops = topKeysOf();
+    const tops = topKeysOf(keys);
     const next: Record<string, unknown> = { ...current };
     for (const key of Object.keys(current)) {
       if (tops.has(key) && !(key in values)) delete next[key];
