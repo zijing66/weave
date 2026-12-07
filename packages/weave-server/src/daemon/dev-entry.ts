@@ -350,6 +350,15 @@ async function main(): Promise<void> {
       if (!token) return null;
       return { peerId: row.id, host: row.host, port: row.port, fingerprint: row.fingerprint, token };
     },
+    // 未建档实例（占位会话，sessionId = instanceId）：活 headless 实例即会话，
+    // harness/projectId 从实例账取（消息域三道闸按库行查全会落空）。
+    unboundInstanceOf: (sessionId) => {
+      const inst = agentInstances.get(sessionId);
+      if (!inst || inst.harnessSessionId) return null;
+      if (inst.status !== 'running' && inst.status !== 'starting') return null;
+      if (!isHarness(inst.harness)) return null;
+      return { projectId: inst.projectId, harness: inst.harness };
+    },
   });
   startPromptFlusher(messageDeliverer);
   // session-orchestration 批 2（与 start.ts 同装配）：空闲订阅引擎。

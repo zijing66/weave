@@ -74,17 +74,19 @@ export class AgentInstanceRepository {
   }
 
   /** 已首绑会话且仍活的 headless 实例（sessionId → projectId）：Web 终端会话
-   *  并进终端分组的查询面（分组键 = 项目维度的 `web:<projectId>`，见 views.ts）。 */
+   *  并进终端分组的查询面（分组键 = 项目维度的 `web:<projectId>`，见 views.ts）。
+   *  未建档实例（harness_session_id 为空，agy 首条消息前）按占位约定取
+   *  instanceId 当 sessionId——占位行与真行同进项目的 Runtime Host 组。 */
   liveGroupedSessions(): Map<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT harness_session_id, project_id FROM agent_instances
-         WHERE execution_mode = 'headless' AND harness_session_id IS NOT NULL
+        `SELECT COALESCE(harness_session_id, id) AS session_key, project_id FROM agent_instances
+         WHERE execution_mode = 'headless'
            AND status IN ('running', 'starting')`,
       )
-      .all() as Array<{ harness_session_id: string; project_id: number }>;
+      .all() as Array<{ session_key: string; project_id: number }>;
     const out = new Map<string, number>();
-    for (const r of rows) out.set(r.harness_session_id, Number(r.project_id));
+    for (const r of rows) out.set(r.session_key, Number(r.project_id));
     return out;
   }
 

@@ -344,6 +344,34 @@ export async function handleHooksRoutes(
         liveHeadless.set(inst.harnessSessionId, inst.id);
       }
     }
+    // 未建档会话的占位行（agy：TUI 裸起是空闲态、首条用户消息才有 conversation 与
+    // 首个 hook 事件——期间列表无行，用户「点了新建看不见卡」）。活实例 + 无
+    // harnessSessionId = 档未建：以 instanceId 为 sessionId 合成占位行（placeholder
+    // 标记，web 知它不是真行）；首个 hook 事件绑实例后真行出现，占位条件不再成立
+    // 自行退场。sessionId 取 instanceId 是**有意的错**：web 选中态/终端锚点都用它，
+    // 真行出现时前端把选中切过去（TasksPanel 的 known 差集天然排除占位行）。
+    const knownSessionIds = new Set(sessions.map((s) => s.sessionId));
+    const placeholders: Array<(typeof rows)[number]> = [];
+    for (const inst of deps.agentInstances?.listHeadless() ?? []) {
+      if (inst.harnessSessionId) continue;
+      if (inst.status !== 'running' && inst.status !== 'starting') continue;
+      if (projectId !== undefined && inst.projectId !== projectId) continue;
+      if (knownSessionIds.has(inst.id)) continue;
+      placeholders.push({
+        sessionId: inst.id,
+        projectId: inst.projectId,
+        title: null,
+        pendingTitle: null,
+        lastSeenAt: inst.startedAt ?? inst.createdAt,
+        createdAt: inst.createdAt,
+        harness: isHarness(inst.harness) ? inst.harness : null,
+        eventCount: 0,
+        turnOpen: false,
+        lastEventType: null,
+        placeholder: true,
+      } as (typeof rows)[number]);
+    }
+    if (placeholders.length > 0) sessions.push(...placeholders);
     // 模型别名 → 真名（claude 的 `ANTHROPIC_DEFAULT_<别名>_MODEL` 约定）：下拉要两个
     // 都摆，转录里照会的真名也得认回别名那档。按 harness 分面，各问各的词表。
     const catalog: Record<string, ModelAliasTarget[]> = {};
@@ -384,8 +412,9 @@ export async function handleHooksRoutes(
           /** 该会话当前的活实例数（0/1/2+）：>1 = 双开，写入会交错。 */
           liveInstances: (instancesById.get(s.sessionId) ?? []).length,
           canOpenTerminal: !!(resume?.supported && resume.openArgs),
-          /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。 */
-          webInstanceId: liveHeadless.get(s.sessionId) ?? null,
+          /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。
+           *  占位行锚自己（sessionId = instanceId，见上方合成段）。 */
+          webInstanceId: liveHeadless.get(s.sessionId) ?? (s.placeholder ? s.sessionId : null),
           /** 只读分享角标：未吊销的分享数 / 正被观看的访客数。 */
           shareCount: shareCounts.get(s.sessionId) ?? 0,
           shareViewers: shareViewers.get(s.sessionId) ?? 0,

@@ -608,7 +608,9 @@ export async function handleProjectRoutes(
     if (!installStatusCache || Date.now() - installStatusCache.at >= INSTALL_STATUS_TTL_MS) {
       const value = Promise.all(
         HARNESS_KEYS.map(async (h) => {
-          const bin = HARNESS_DRIVERS[h].resume?.bin;
+          // bin 走 resolveBin 面（daemon 冻结 PATH，后装宿主裸名探不到会误判未安装）
+          const spec = HARNESS_DRIVERS[h].resume;
+          const bin = (spec?.resolveBin?.() ?? spec?.bin) || null;
           const version = bin ? await probeBinVersion(bin) : null;
           const probe = HARNESS_DRIVERS[h].authProbe;
           const auth = probe

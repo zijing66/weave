@@ -32,8 +32,8 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 /** 单拍预算缺省值。 */
 const DEFAULT_MAX_RECORDS = 400;
 const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
-/** 会话库 cwd 探测窗（idx=0 行实测 ~12KB）。 */
-const META_BYTES = 128 * 1024;
+/** 会话库 cwd 探测窗上限（防御异常巨型库；实测库 425–524KB）。 */
+const META_BYTES = 2 * 1024 * 1024;
 
 const CURSOR_FILE = 'cursors.json';
 
@@ -87,8 +87,11 @@ async function listTranscripts(): Promise<TranscriptFile[]> {
 }
 
 /**
- * 会话库 blob 里抽 cwd：`file:///<路径>` 的第一处（Active Workspaces 首行 = 命令
- * 工作目录）。读不出（库不存在 / 坏库 / 头窗没有）= null，当未知（不猜）。
+ * 会话库 blob 里抽 cwd：`file:///<路径>` 的第一处（Active Workspaces 段，命令
+ * 工作目录）。**blob 位置随库而变**（12 库实测首偏移 156,676–163,796、库
+ * 425–524KB——旧 128KB 头窗一个都覆盖不到，兜底轮询全落空），故整文件扫到
+ * 上限为止：库量级几百 KB，全读成本可接受；纯文件读不碰 SQLite 锁（TUI 占锁
+ * 照常读）。读不出（库不存在 / 坏库 / 窗内没有）= null，当未知（不猜）。
  */
 async function cwdOfSession(sessionId: string): Promise<string | null> {
   const db = path.join(conversationsRoot(), `${sessionId}.db`);
@@ -99,9 +102,18 @@ async function cwdOfSession(sessionId: string): Promise<string | null> {
     const { bytesRead } = await handle.read(buf, 0, META_BYTES, 0);
     const m = /file:\/\/\/([^\x00-\x1f"']{3,200})/.exec(buf.subarray(0, bytesRead).toString('latin1'));
     if (!m) return null;
-    // 路径在 blob 里可能紧贴后续字节；截到最后一个合法路径字符（去尾部协议噪声）
+    // 路径在 blob 里可能紧贴后续字节：高位噪声先按字符类截掉；ASCII 合法字符
+    // （protobuf 字段标记等）截不掉——从最长候选逐字回缩，第一个真实存在的
+    // 目录即 cwd（真路径存在时最长候选即命中；回缩错误也不冒险，白名单等值
+    // 闸兜住）。返回 null 当未知（不猜）。
     const raw = m[1]!.replace(/[^\w\s./:\\-]+$/, '').trim();
-    return raw || null;
+    for (let end = raw.length; end >= 3; end--) {
+      const slice = raw.slice(0, end).trim();
+      if (slice.length < 3) break;
+      const st = await stat(slice).catch(() => null);
+      if (st?.isDirectory()) return slice;
+    }
+    return null;
   } finally {
     await handle.close();
   }
@@ -146,6 +158,8 @@ interface ParsedLine {
   created_at?: string;
   content?: string;
   model?: string;
+  /** ERROR_MESSAGE 行的错文。 */
+  error?: string;
 }
 
 function parseJsonLine(text: string): ParsedLine | null {
@@ -170,13 +184,18 @@ function atOfLine(line: ParsedLine, mtimeMs: number): string {
 /**
  * transcript 行 → 规范事件。`USER_INPUT` → UserPromptSubmit（开轮）、
  * `PLANNER_RESPONSE` → Stop（收尾，正文进 `last_planner_response` 供归一器挂
- * `last_assistant_message`）；其余行型（heartbeats / 工具 detail）不产出。
- * capture 已装时**全部让位**（hooks 主供；agy 的懒触发窗口由 capture 装 SessionStart
- * 自行覆盖——用户一说话 SessionStart 就到，与 codex 不同不需要留 session_meta）。
+ * `last_assistant_message`）、`ERROR_MESSAGE` → ErrorMessage（错误行，重试逐条
+ * 落行、弃回合连 Stop 都没有——它是失败回合的唯一证据）；其余行型（heartbeats /
+ * 工具 detail）不产出。
+ * capture 已装时**收尾行让位**（hooks 主供，同一事件不入库两份）；**UPS 与错误行
+ * 不让位**——TUI 的 hook 域没有 UserPromptSubmit（用户输入只在 Stop 载荷里）与
+ * ErrorMessage（hooks 无此事件），它们只有兜底这一条路，且 UPS 是生命周期关键
+ * 事件（last_ups 判据挂它，让位 = 会话落 promptless 1h 快过期档被误清）。
  */
 function reportOfLine(line: ParsedLine): { eventType: string } | null {
   if (line.type === 'USER_INPUT') return { eventType: 'UserPromptSubmit' };
   if (line.type === 'PLANNER_RESPONSE') return { eventType: 'Stop' };
+  if (line.type === 'ERROR_MESSAGE') return { eventType: 'ErrorMessage' };
   return null;
 }
 
@@ -192,8 +211,18 @@ export class AgyLogSource implements LogSource {
     } catch {
       captureOn = false;
     }
-    if (captureOn) return []; // hooks 主供，兜底让位（同 codex 但整面让位）
+    // hooks 主供但**部分让位**：Stop（hook 域有，同一事件不入库两份）让位；
+    // UPS / ErrorMessage 是 hook 域没有的生命周期与错误事件，兜底是唯一来源，
+    // 让位 = agy 会话落 promptless 1h 快过期档被误清 + 失败回合隐形（见 reportOfLine 注）。
+    if (captureOn) {
+      const records = await this.pollAll(options);
+      return records.filter((record) => record.report.eventType !== 'Stop');
+    }
 
+    return this.pollAll(options);
+  }
+
+  private async pollAll(options: LogPollOptions): Promise<LogRecord[]> {
     const files = (await listTranscripts()).sort((a, b) => a.mtimeMs - b.mtimeMs);
     if (files.length === 0) return [];
     const state = await readState(options.stateDir);
@@ -220,6 +249,12 @@ export class AgyLogSource implements LogSource {
           entry.offset = Math.max(0, file.size - TAIL_WINDOW_BYTES);
           partial = true;
         }
+      } else if (entry.cwd == null) {
+        // 存量条目 cwd 提取失败过（旧版头窗摸不到 blob 的 111 条 null 账）：
+        // offset 已推进到文件尾、白名单永远不中——不重算这些文件就永远沉默。
+        // 只补 cwd 不动 offset（读过的行不重采），重算仍失败保持 null 下拍再试。
+        entry.cwd = await cwdOfSession(file.sessionId);
+        if (entry.cwd) dirty = true;
       }
       const projectCwd = entry.cwd ? whitelist.get(dirKey(entry.cwd)) : undefined;
       if (!projectCwd) {

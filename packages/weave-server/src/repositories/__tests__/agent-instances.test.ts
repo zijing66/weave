@@ -55,4 +55,15 @@ describe('AgentInstanceRepository live counting', () => {
     expect(shell?.id).toBe('s2');
     expect(repo.liveShellOf(4)).toBeNull();
   });
+
+  it('liveGroupedSessions：已绑按 harness_session_id、未绑按 instanceId（占位行同进 web 组）', () => {
+    create('g1', 1, 'running');
+    repo.bindSession('g1', 'sess-g1');
+    create('g2', 1, 'running'); // 未建档（agy 首条消息前）
+    create('g3', 2, 'exited'); // 不活，不入组
+    const grouped = repo.liveGroupedSessions();
+    expect(grouped.get('sess-g1')).toBe(1);
+    expect(grouped.get('g2')).toBe(1);
+    expect(grouped.has('g3')).toBe(false);
+  });
 });

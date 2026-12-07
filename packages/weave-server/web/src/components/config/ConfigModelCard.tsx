@@ -159,10 +159,12 @@ export function ConfigModelCard({
         </button>
         {result && (
           <span className="text-11 text-neutral-500">
-            {t('cfg.modelsCount', {
-              count: result.models.length,
-              credential: credentialLabel(result.credential),
-            })}
+            {result.credential === 'none'
+              ? t('cfg.modelsLocalOnly', { count: result.models.length })
+              : t('cfg.modelsCount', {
+                  count: result.models.length,
+                  credential: credentialLabel(result.credential),
+                })}
           </span>
         )}
         {error && <span className="text-11 text-red-400">{t('cfg.modelsFailed', { error })}</span>}

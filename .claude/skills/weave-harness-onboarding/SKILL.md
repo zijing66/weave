@@ -146,9 +146,9 @@ env（进程环境变量，2026-12-05 持久化定案）:
 
 **env 持久化三落点实测**（agy 1.5.24）：① settings.json 嵌套 `env` 块 = **不认**（`--settings '{"env":...}'` 报 `unknown setting "env"`，settings 合法键只有 modelProvider/customModels/statusLine 等）；② `~/.gemini/.env` = **不读**（那是 gemini-cli 的落点）；③ **Windows 用户级环境变量（setx）= 唯一持久化路**，新进程（完全新起，不经旧 env 链）实测 `status: SUCCESS`。POSIX 对应 shell profile export。⚠️ 会话内验证持久化必须用注册表值构造干净环境跑，当前 shell 的 env 链不反映 setx 结果。**另一条原生通道（未采用）**：`AGY_LLM_GATEWAY_*` env 族（URL/API_KEY/WIRE_PROTOCOL/MODELS/HEADERS…）= enterprise model gateway，**要求 https://**（远端 http 被 changelog 载明拒绝；本机网关只有 http，故弃）；cc-switch 新版（agy_direct.rs）走的是 `~/.gemini/config/config.json` 顶层 `gateway{enabled,url,apiKey,wireProtocol}` + 私有目录投影——那是它自己的路由契约，headless 实测不直认。
 
-**hooks（实测定案）**：形状 `{"hooks": {"<Event>": [{"type": "command", "command": "...", "timeout": 15}]}}`——**顶层必须有 `hooks` 键**（claude 式顶层事件名报 `cannot unmarshal array into ... JSONHookSpec`）；落点 `~/.gemini/config/hooks.json`（全局，与 IDE/GUI 三面共享）；headless `-p` 只触发 SessionStart / PreInvocation / PostInvocation / Stop。Stop payload（camelCase）：`conversationId` / `cwd` / `transcriptPath` / `terminationReason` / `fullyIdle` / `lastUserInput` / `modelName` / `artifactDirectoryPath` / `continuationActive`。
+**hooks（实测定案）**：形状 `{"hooks": {"<Event>": [{"type": "command", "command": "...", "timeout": 15}]}}`——**顶层必须有 `hooks` 键**（claude 式顶层事件名报 `cannot unmarshal array into ... JSONHookSpec`）；落点 `~/.gemini/config/hooks.json`（全局，与 IDE/GUI 三面共享）。**触发集按宿主形态分账**（同一宿主两套账，capture 订阅集取并集、归一层按形态容错）：headless `-p` = SessionStart / PreInvocation / PostInvocation / Stop；**TUI = SessionStart / PreInvocation / Stop——没有 UserPromptSubmit**（2026-12-07 实测：用户输入只在 Stop 载荷的 `lastUserInput` 里），工具事件待测。**TUI 无 UPS 是生命周期级坑**：`HARNESS_LIFECYCLE.open` 各表都是 'UserPromptSubmit'，`listWithCounts` 的 `last_ups` 判据查不到 ⇒ agy 会话恒 promptless、落 1h 快过期档被自动清除（详见 §4.6 生命周期档位）。Stop payload（camelCase）：`conversationId` / `cwd` / `transcriptPath` / `terminationReason` / `fullyIdle` / `lastUserInput` / `modelName` / `artifactDirectoryPath` / `continuationActive` / `error`。
 
-**落盘**：会话库 `~/.gemini/antigravity-cli/conversations/<uuid>.db`（SQLite）；转录 `brain/<uuid>/.system_generated/logs/transcript.jsonl`（行型 USER_INPUT/PLANNER_RESPONSE，USER_INPUT 被 `<USER_REQUEST>` 信封包裹要剥）；**cwd 判据 = 会话库 `executor_metadata` idx=0 blob 的 `file:///<cwd>` 段**；判活锁 `presence/<uuid>.lock`（只答存在不答身份）。headless `--output-format json` 自带 `conversation_id` / `usage` / `finished_reason`。
+**落盘**：会话库 `~/.gemini/antigravity-cli/conversations/<uuid>.db`（SQLite）；转录 `brain/<uuid>/.system_generated/logs/transcript.jsonl`（行型 USER_INPUT/PLANNER_RESPONSE/**ERROR_MESSAGE**，USER_INPUT 被 `<USER_REQUEST>` 信封包裹要剥；ERROR_MESSAGE = `{"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","error":"API error (attempt N)…","created_at"}`，重试逐条落行、无 PLANNER_RESPONSE 的弃回合里它是唯一证据——**行型清单必须含错误行**，漏了错误回合在对话与事件链里全隐形）；**cwd 判据 = 会话库 `executor_metadata` idx=0 blob 的 `file:///<cwd>` 段**；判活锁 `presence/<uuid>.lock`（只答存在不答身份）。headless `--output-format json` 自带 `conversation_id` / `usage` / `finished_reason`。
 
 **命令面**：交互 `agy`（Bubble Tea + Kitty 键盘协议）；resume `-r <id>`；headless `-p`（**`-p` 会吞掉紧随其后的参数**——其余 flag 全放它前面、`-p` 带值置尾，空串 `-p=''` = 读 stdin）；`--model --effort --mode`；中断语义 Esc=取消 turn、Ctrl+C=停工具、**Ctrl+B=后台化（不是中断）**。语言服务的 `ListSlashCommands` RPC（`/exa.language_server_pb.LanguageServerService/*`）被 CSRF 闸锁（token 走 stdin 由父进程喂，第三方拿不到）——命令枚举只能静态取证 + 目录扫描。
 
@@ -197,11 +197,22 @@ env（进程环境变量，2026-12-05 持久化定案）:
 
 - 撞车裁决：`.agents/` 与 codex 生态根的 classify 顺序、AGENTS.md instruction 链合一序——记 DECISIONS.md。
 
+### 4.6 生命周期档位与懒建档配套面（2026-12-07 定案）
+
+**接入时必须核对新 harness 的 open 事件名在其每一宿主形态下真实会发**——`HARNESS_LIFECYCLE.open` 参与 `listWithCounts` 的 `last_ups` SQL 判据，派生面全体挂它：`autoDeleteAt` 两档保留窗（无 ups = 1h 快过期）、`promptless`、`hasRun`、`turnOpen`。TUI 无 UPS 的宿主（agy）会话恒 promptless ⇒ **有真实对话也会被 1 小时自动清除**。修法按槽纪律分层（agy 定案）：
+
+1. **兜底源让位给生命周期事件开例外**：logs 面被 capture 让位是「同一事件不入库两份」的口径，但 UPS 是生命周期关键事件——兜底源的 UPS 行**不让位**（capture 不发 UPS 就没有重复问题），其余行型照旧让位。
+2. **hook 归一层补开轮信号**：宿主把用户输入装进收尾载荷时（agy Stop 的 `lastUserInput`），归一层可将其落进 `raw`，开轮信号仍以兜底源 UPS 为准——不冒充第二个 open 事件（同 prompt 两行 UPS 会破坏分组与 turnOpen 判据）。
+
+**懒建档宿主（首条用户消息才落会话行）必须配占位行**：spawn 成功但宿主未建档期间，会话列表合成 placeholder 行（`sessionId = instanceId`、`placeholder: true` 标记），liveGroupedSessions 合图 COALESCE——否则「新建会话不出卡片」，用户以为失败重开，session 堆积。真行出现后占位条件不再成立自行退场（判据写进行合成处，不在列表端散写）。bd1151a1 是 agy 先例。**web 呈现**：占位行的状态图标 = harness 静态形（占位行自带 harness——spawn 时已知），不摆状态点（指示灯颜色与 harness 无关，2026-12-07 用户裁决）；「启动中」文案照摆，跑动效逻辑与 open 态同路（`SessionStatusIcon`）。
+
 ### 4.4 第 4 阶段：首装引导对齐（cf1cade0 / c9b0c098 / bb85a6fd）
 
 - **安装通道**：接新 harness 先验 `HARNESS_INSTALL` 命令真装的是不是它——npm 上的 `antigravity-cli@0.0.1` 是占位假包（bin 叫 kirox）。官方独立分发找平台安装脚本（`<官网>/cli/install.ps1` → manifest 端点给 version/url/sha512）；`HARNESS_INSTALL` 的 `shell` 位答「装不依赖 npm」（false 跳过 provision 的 npm 前置闸）。
 - **认证态探针**：`AuthProbeSurface` 可选槽（driver 字段、不入 capabilities）——判据归 harness（落盘键/env/OS 凭据库三层轻判据），**探测必须零宿主进程**（引导卡每次挂载都问，ACP 活体探针 8s 付不起）；探不到 = unknown 不猜（同 liveness 纪律）。server `/harness-install-status` 合并下发、web 引导卡按行显隐。**活体定案先做**：agy 认证是 session/new 硬前置（未认证 -32000），key 认证不落盘、OAuth 才进凭据库——判据分层靠这个。
 - **init 认证引导**：provision 已装分支挂专属 warn（判 none 才提示四选一），探测失败静默。
+- **bin 探测必须走 resolveBin 面**（2026-12-07 定案）：`/harness-install-status` 等一切「装没装」探测取 bin 一律 `spec.resolveBin?.() ?? spec.bin`，与起会话同一闸——daemon 冻结 PATH，后装宿主裸名 spawn 探不到会误判「还未安装」（agy 实测踩中）。别散写第二份路径解析。
+- **「测一下」文案不谎报连通**：宿主无可匿名调的模型 HTTP 接口时（agy = 网关私有），config 面的 models 是读本地键存在性（设计如此），但 UI 文案按 `credential` 区分——none 时说「按本地配置列出 N 个模型（未测连通）」，绝不写「连接成功/连通」（用户没配 key 也显示连通是假测）。文案只说功能不说原理（2026-12-01 裁决）。
 
 ## 5. 验证纪律（案例专用）
 

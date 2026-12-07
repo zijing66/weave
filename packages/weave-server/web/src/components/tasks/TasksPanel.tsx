@@ -212,6 +212,24 @@ export function TasksPanel({
   /** 选中行的 harness（行后到 = 补拉完成/行补丁）：变了才重试挂对话。 */
   const selectedHarness = sessions?.find((s) => s.sessionId === selectedId)?.harness;
 
+  /** 占位行退场跟移：选中是占位行（sessionId = instanceId，agy 建档前的合成卡）且
+   *  真行已出现（同项目、更新建）→ 选中切到真行。真行 = 非 placeholder 且晚于占位
+   *  行建卡时刻——同项目多开时按「最近创建」取，错切回占位行自身被 placeholder
+   *  过滤挡住。 */
+  const placeholderSelected = sessions?.find((s) => s.sessionId === selectedId && s.placeholder);
+  const promotedId = useMemo(() => {
+    if (!placeholderSelected) return null;
+    const t = new Date(placeholderSelected.createdAt).getTime();
+    const real = (sessions ?? [])
+      .filter((s) => !s.placeholder && s.projectId === placeholderSelected.projectId && s.harness === placeholderSelected.harness)
+      .filter((s) => new Date(s.createdAt).getTime() >= t)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    return real[0]?.sessionId ?? null;
+  }, [placeholderSelected, sessions]);
+  useEffect(() => {
+    if (promotedId && promotedId !== selectedId) setSelectedId(promotedId);
+  }, [promotedId, selectedId]);
+
   /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前对判死目标走
    *  `ensureOpen`，最长 15s）：会话行的终端按钮这期间必须转圈并禁用，否则再点一次
    *  会 spawn 第二个 resume 抢同一会话。失败不收绿也要收圈，故挂兜底超时。 */

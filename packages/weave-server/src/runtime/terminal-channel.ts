@@ -46,7 +46,11 @@ export function mergedTerminalChannel(
         const at = row.startedAt ? Date.parse(row.startedAt) : 0;
         if (!newest || at >= newest.at) newest = { id: row.id, at };
       }
-      return newest?.id ?? null;
+      if (newest) return newest.id;
+      // 未绑实例（占位会话 sessionId = instanceId，懒建档宿主首条消息前）：
+      // get(id) 命中活实例即锚自己——pane 定位不再依赖 harnessSessionId 已绑。
+      const self = repo.get(sessionId);
+      return self && (self.status === 'running' || self.status === 'starting') ? self.id : null;
     },
     ...(external.locateScreens
       ? {

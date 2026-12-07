@@ -31,6 +31,8 @@
   - 事件词表（core 表）只登记**实测真支持**的事件——TUI 口径与 headless 口径分别实测，headless 不发的照登记但注释如实写。`INJECTABLE_EVENTS` 同理：payload 同构 ≠ 宿主应用 `additionalContext`（codex 先例：同构但 Stop 不可注入）——未实测注入就给空表，冒充登记会被 `generateHookHandler` 烤进脚本真发。
   - 归一器复用的前提是**载荷类型分流**：logs 路径的 `report.payload` 是 object、hook 路径是 string——照 codex 先例按类型分流（`codex/event-source.ts`），别把 object 直塞假定 string 的归一器（JSON.parse 失败被吞成 `{}`，对话正文全丢且无报错）。
   - 转录行的信封包裹（agy 的 `<USER_REQUEST>`）要在归一器里剥，别把信封当正文入库。
+  - **行型清单必须含错误行**：转录/rollout 里的 error 类行型（agy 的 `ERROR_MESSAGE`）要归一成独立事件入词表——漏了它，失败回合在对话与事件链里全隐形（弃回合连 Stop 都没有，错误行是唯一证据）。错误行不是回合开/关信号、不是工具事件，别挂进 `HARNESS_TOOL_EVENTS` 与 lifecycle。
+  - **hook 触发集按宿主形态分账**：headless 与 TUI 的触发集分别实测，capture 订阅集取并集、归一层按形态容错。宿主把用户输入装进收尾载荷（agy Stop 的 `lastUserInput`）时，`HARNESS_LIFECYCLE.open` 在该形态下不发的坑会传导到 `last_ups` SQL 判据 ⇒ autoDelete/promptless/turnOpen 全体失真（见 SKILL.md §4.6）。
   - 4KB 封顶裁剪（`capFields`）只用于 tool_input/toolResponse——对话正文载体（prompt / last_assistant_message）不裁，渲染块引用行挂在回复末尾会被截断。
 
 ### capture ★（hook 声明安装）
@@ -134,3 +136,6 @@
 3. **实测过才写死**：表取值、hooks 形状、cwd 判据、中断键——没实测就空着并注释，不冒充。
 4. **测试注入**：每个面的 home/路径参数都要可注入（测试隔离本机真配置）。
 5. **漂移闸**：core 表补行后，web 镜像（`web/src/components/tasks/lifecycle.ts` 三表 + `harness-meta.tsx`）同步补，`lifecycle-mirror.test.ts` 盯着。
+6. **bin 探测走 resolveBin 面**：一切「装没装 / 版本」探测取 bin 用 `spec.resolveBin?.() ?? spec.bin`——daemon 冻结 PATH，裸名探测误判未安装。
+7. **「测一下」类按钮文案不谎报连通**：宿主无匿名模型接口时 models 是本地键存在性检查，UI 按 `credential` 区分文案（none = 「按本地配置列出，未测连通」）。
+8. **web 图标动效规格**（`harness-meta.tsx` HARNESS_UI 行必须齐）：专属 SVG 标记（官方 favicon 主形，fill=currentColor）、`iconRunning`/`iconIdle` 官方主色两档、**专属 `runAnimation` 动效类**——不许复用别家的 `harness-run-*`。动效纪律（index.css 既有注释）：只动 transform，filter 辉光常量化移出 keyframes；外层壳转（`harness-run-<harness>` + `@keyframes harness-run-<harness>`）+ 图标本体呼吸（`harness-breathe`）两层分离。运行态 = 官方彩色图标 + 专属动效；静默态 = 同形低透明度。

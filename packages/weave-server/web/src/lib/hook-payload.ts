@@ -43,6 +43,7 @@ export const EVENT_TYPE_STYLES: Record<string, string> = {
   PostToolUseFailure: 'bg-red-900/40 text-red-300',
   PermissionRequest: 'bg-amber-900/40 text-amber-300',
   PermissionDenied: 'bg-red-900/40 text-red-300',
+  ErrorMessage: 'bg-red-900/40 text-red-300',
 };
 
 /** 采集来源 → Badge 配色。由 harness-meta 单点表派生（加 harness 自动跟随）。 */
@@ -251,6 +252,8 @@ export function summarizeEvent(event: HookEventRow): string {
     }
     case 'SubagentStop':
       return flat(str(raw.last_assistant_message) ?? '');
+    case 'ErrorMessage':
+      return flat(str(raw.error) ?? '');
     case 'SessionStart':
     case 'SessionEnd': {
       const title = str(raw.session_title) ?? '';

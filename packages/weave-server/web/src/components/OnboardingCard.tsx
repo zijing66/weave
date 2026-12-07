@@ -135,7 +135,11 @@ export function OnboardingCard({
         apiKey: gatewayHarness === 'antigravity' ? gateway.authToken || undefined : undefined,
       });
       setTestState('ok');
-      setTestNote(t('onboard.testOk', { n: r.models.length }));
+      setTestNote(
+        r.credential === 'none'
+          ? t('onboard.testLocal', { n: r.models.length })
+          : t('onboard.testOk', { n: r.models.length }),
+      );
     } catch (e) {
       setTestState('fail');
       setTestNote(errorText(e));
