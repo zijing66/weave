@@ -72,6 +72,7 @@ export function HarnessConfigPanel({
   harness,
   projectId,
   onDirtyCount,
+  controlledFile,
 }: {
   /** 资源管理页的 harness 页签（'all' 时取第一个有配置面的）。 */
   harness: Harness | 'all';
@@ -79,6 +80,8 @@ export function HarnessConfigPanel({
   projectId: number | null;
   /** 未保存草稿处数上提（抽屉头徽标与关闭确认用）；null = 无未保存改动。 */
   onDirtyCount?: (n: number | null) => void;
+  /** 受控档位（步骤条切换档位时下发；undefined = 组件自管，照旧默认）。 */
+  controlledFile?: ConfigFileId;
 }) {
   const t = useT();
   const { show: showToast } = useToast();
@@ -95,7 +98,9 @@ export function HarnessConfigPanel({
   const target: Harness =
     harness !== 'all' ? harness : (configHarnesses?.[0] ?? HARNESS_ORDER[0]);
 
-  const [file, setFile] = useState<ConfigFileId>(projectId != null ? 'project' : 'user');
+  const [fileSelf, setFile] = useState<ConfigFileId>(projectId != null ? 'project' : 'user');
+  // 受控档位（步骤条驱动）：给了就跟随；没给组件自管
+  const file = controlledFile ?? fileSelf;
   const [catalog, setCatalog] = useState<ConfigCatalogResponse | null>(null);
   const [view, setView] = useState<ConfigView | null>(null);
   /** 表单草稿（临时）：树与原始视图都改它，保存才写盘。null = 与 view.values 一致。 */
@@ -486,24 +491,26 @@ export function HarnessConfigPanel({
 
   return (
     <div className="space-y-3">
-      {/* 档位 + 落点 + 保存 */}
+      {/* 档位 + 落点 + 保存（受控档位 = 步骤条驱动，手动档位栏隐藏——切档走步骤 chips） */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
-          {files.map((f) => (
-            <button
-              key={f.id}
-              onClick={() => setFile(f.id)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150',
-                file === f.id
-                  ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
-                  : 'text-neutral-500 hover:text-neutral-300',
-              )}
-            >
-              {t(FILE_LABEL[f.id])}
-            </button>
-          ))}
-        </div>
+        {!controlledFile && (
+          <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
+            {files.map((f) => (
+              <button
+                key={f.id}
+                onClick={() => setFile(f.id)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+                  file === f.id
+                    ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
+                    : 'text-neutral-500 hover:text-neutral-300',
+                )}
+              >
+                {t(FILE_LABEL[f.id])}
+              </button>
+            ))}
+          </div>
+        )}
         <Tooltip label={t('cfg.fileHint')} className="min-w-0">
           <span className="block break-all font-mono text-10 text-neutral-600">
             {view.path || '—'}

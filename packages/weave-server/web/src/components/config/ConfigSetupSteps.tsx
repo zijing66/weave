@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CircleCheck, CircleDashed, CircleAlert, RefreshCw, SlidersHorizontal, Check } from 'lucide-react';
 import { api, type ConfigFileId, type ConfigModelOption, type SetupStep, type SetupStepsResponse } from '@/lib/api';
+
 import type { Harness } from '@weavecode/core/harness';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
@@ -13,12 +14,11 @@ import { withEdit } from '@/lib/config-form';
 import { HarnessConfigPanel } from './HarnessConfigPanel';
 
 /**
- * 配置页 · 初始化步骤条（server 按能力面派生步骤，web 是一份通用步骤条——
- * 不写 harness 名）。横向步骤 chips 自适应宽度、可点击，下方渲染选中步骤的
- * 功能操作区；首次载入默认落在「当前已完成的最后一步」。
- * 步三 = 网关配置（地址+key+线格式+测试连通+具名档案一键切换，cc-switch 同款）；
- * 步四 = 模型（列表拉取与写配置——只有前三步就绪才亮）。
- * 「查看配置与编辑」在右锚定抽屉。
+ * 配置页骨架（server 按能力面派生步骤，web 是一份通用步骤条——不写 harness 名）。
+ * 横向步骤 chips 等分自适应、可点击；四步通用（所有 harness 同一骨架，能力面缺席
+ * 的步标 unsupported）；**下方整个配置区块随步切换**——档位由步骤的 scope 驱动
+ * （安装/认证 = user、网关 = gateway 子面落档、模型 = 词表有 model 键的档），
+ * 步操作区嵌在档位栏与配置树之间。首次载入默认落在「当前已完成的最后一步」。
  */
 
 const STEP_LABEL: Record<SetupStep['id'], MessageKey> = {
@@ -120,72 +120,79 @@ export function ConfigSetupSteps({
 
   const bin = BIN_OF[harness] ?? harness;
   const current = steps?.find((s) => s.id === selected) ?? null;
+  // 配置区块档位随步切换（scope 由 server 按面派生；缺省 user）
+  const scopeFile = (current?.scope ?? 'user') as ConfigFileId;
 
   return (
-    <section className="w-full min-w-0 rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-3">
-      <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold text-neutral-300">{t('cfg.setup.title')}</span>
-        <div className="ml-auto flex items-center gap-2">
-          <Tooltip label={t('cfg.setup.openEditor')}>
-            <button
-              onClick={() => setEditorOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700"
-            >
-              <SlidersHorizontal className="size-3.5" />
-              {t('cfg.setup.openEditor')}
-            </button>
-          </Tooltip>
-        </div>
-      </div>
-
-      {/* 横向步骤条：等分自适应宽度（flex-1 + min-w-0 + 居中），chips 可点击 */}
-      <div className="flex w-full items-stretch gap-1 pt-2">
-        {(steps ?? []).map((step, i) => {
-          const Icon = stateIcon(step.state, busy[step.id] === true);
-          const active = selected === step.id;
-          return (
-            <div key={step.id} className="flex min-w-0 flex-1 items-center gap-1">
-              {i > 0 && <span className="h-px w-3 shrink-0 bg-edge/[0.14]" aria-hidden />}
+    <div className="w-full min-w-0 space-y-3">
+      <section className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-neutral-300">{t('cfg.setup.title')}</span>
+          <div className="ml-auto flex items-center gap-2">
+            <Tooltip label={t('cfg.setup.openEditor')}>
               <button
-                onClick={() => setSelected(step.id)}
-                className={cn(
-                  'flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors',
-                  active
-                    ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
-                    : 'text-neutral-500 hover:bg-neutral-900/60 hover:text-neutral-300',
-                )}
+                onClick={() => setEditorOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700"
               >
-                <Icon className={cn('size-3.5 shrink-0', stateColor(step.state, busy[step.id] === true))} />
-                <span className="truncate font-medium">{t(STEP_LABEL[step.id])}</span>
-                <span
+                <SlidersHorizontal className="size-3.5" />
+                {t('cfg.setup.openEditor')}
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+
+        {/* 横向步骤条：等分自适应宽度（flex-1 + min-w-0 + 居中），chips 可点击 */}
+        <div className="flex w-full items-stretch gap-1 pt-2">
+          {(steps ?? []).map((step, i) => {
+            const Icon = stateIcon(step.state, busy[step.id] === true);
+            const active = selected === step.id;
+            return (
+              <div key={step.id} className="flex min-w-0 flex-1 items-center gap-1">
+                {i > 0 && <span className="h-px w-3 shrink-0 bg-edge/[0.14]" aria-hidden />}
+                <button
+                  onClick={() => setSelected(step.id)}
                   className={cn(
-                    'shrink-0 text-10',
-                    step.state === 'ok' ? 'text-emerald-400/80' : active ? 'text-neutral-400' : 'text-neutral-600',
+                    'flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors',
+                    active
+                      ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
+                      : 'text-neutral-500 hover:bg-neutral-900/60 hover:text-neutral-300',
                   )}
                 >
-                  {t(stateLabel(step.state))}
-                </span>
-              </button>
-            </div>
-          );
-        })}
-        {!steps && <span className="py-1 text-11 text-neutral-500">…</span>}
-      </div>
-
-      {/* 选中步骤的功能操作区 */}
-      {current && (
-        <div className="mt-2 rounded-lg border border-edge/[0.06] bg-neutral-900/60 p-3">
-          <StepActions
-            step={current}
-            busy={busy[current.id] === true}
-            bin={bin}
-            harness={harness}
-            dataNonce={dataNonce}
-            onDone={() => void recheck(current.id)}
-            onRecheck={() => void recheck(current.id)}
-          />
+                  <Icon className={cn('size-3.5 shrink-0', stateColor(step.state, busy[step.id] === true))} />
+                  <span className="truncate font-medium">{t(STEP_LABEL[step.id])}</span>
+                  <span
+                    className={cn(
+                      'shrink-0 text-10',
+                      step.state === 'ok' ? 'text-emerald-400/80' : active ? 'text-neutral-400' : 'text-neutral-600',
+                    )}
+                  >
+                    {t(stateLabel(step.state))}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+          {!steps && <span className="py-1 text-11 text-neutral-500">…</span>}
         </div>
-      )}
+
+        {/* 选中步骤的功能操作区 */}
+        {current && (
+          <div className="mt-2 rounded-lg border border-edge/[0.06] bg-neutral-900/60 p-3">
+            <StepActions
+              step={current}
+              busy={busy[current.id] === true}
+              bin={bin}
+              harness={harness}
+              dataNonce={dataNonce}
+              onDone={() => void recheck(current.id)}
+              onRecheck={() => void recheck(current.id)}
+            />
+          </div>
+        )}
+      </section>
+
+      {/* 配置区块：档位随步切换（scope 驱动），整块随步变动 */}
+      <HarnessConfigPanel harness={harness} projectId={projectId} controlledFile={scopeFile} />
 
       {/* 配置查看与编辑抽屉（右锚定；只有配置树与 raw 编辑） */}
       {editorOpen && (
@@ -209,7 +216,7 @@ export function ConfigSetupSteps({
         }}
         onClose={() => setCloseConfirm(false)}
       />
-    </section>
+    </div>
   );
 }
 

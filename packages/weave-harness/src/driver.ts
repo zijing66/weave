@@ -1118,6 +1118,16 @@ export interface ConfigSurface {
   readonly rawFormat: 'json' | 'toml';
   /** 网关配置子面（可选）：缺席 = 该 harness 无网关引导。 */
   readonly gateway?: ConfigGatewaySurface;
+  /**
+   * 默认模型键位（可选）：模型配置步「写进配置」落在哪个档的哪个键（点号路径）。
+   * `listFile` = 拉模型清单读哪个档（缺省同 `file`；agy 清单在 user 档、写入落
+   * global 档）。缺席 = 该 harness 无程序化模型键（模型步 unsupported）。
+   */
+  readonly modelSetting?: {
+    file: ConfigFileId;
+    key: string;
+    listFile?: ConfigFileId;
+  };
   /** 活文件原文 → 值对象（解析失败抛错，调用方给 400）。 */
   parseRaw(text: string): Record<string, unknown>;
   /** 值对象 → 活文件原文（write 落盘前的最后一跳，格式归 harness）。 */
@@ -1585,6 +1595,8 @@ export interface MemorySinkSurface {
  */
 export interface AuthProbeSurface {
   readonly harness: Harness;
+  /** 官方登录命令（如 codex 的 `codex login`）；缺省 = 起宿主按提示登录。 */
+  readonly loginCommand?: string;
   probe(ctx: { homedir: string }): Promise<{
     state: 'ok' | 'none' | 'unknown';
     /** 细分态（harness 自由词表，web 只透传）。 */
