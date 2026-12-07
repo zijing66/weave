@@ -53,8 +53,15 @@ describe('pathInToken 正例', () => {
     });
   });
 
-  it('宿主路径引用 @ 前缀只取路径本体，@ 留在 tail', () => {
-    expect(pathInToken('@aadl-adapter/docs/a.xlsx')).toMatchObject({ path: 'aadl-adapter/docs/a.xlsx', tail: '@' });
+  it('宿主路径引用 @ 前缀只取路径本体，@ 回 lead 原位输出', () => {
+    const r = pathInToken('@aadl-adapter/docs/a.xlsx');
+    expect(r).toMatchObject({ path: 'aadl-adapter/docs/a.xlsx', tail: '', lead: '@' });
+    // 2026-12-07 用户实测：`@` 进过 tail，渲染成「路径…@」——@ 从开头搬到了中间
+    expect(pathInToken('@Notes/02-private/2-work/formal/工作项目/'), 'lead 不进 tail').toMatchObject({
+      path: 'Notes/02-private/2-work/formal/工作项目/',
+      lead: '@',
+      tail: '',
+    });
   });
 });
 

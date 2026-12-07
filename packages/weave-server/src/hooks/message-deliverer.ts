@@ -728,9 +728,16 @@ export class MessageDeliverer {
     },
   });
 
+  /** 未建档实例解析面（读端点会话归属闸与 send() 共用同一工厂——start.ts 装配
+   *  经它把闸挂到 WeaveServerDeps，不再复制第二份实例账查法）。 */
+  get unboundInstanceOf(): MessageDelivererDeps['unboundInstanceOf'] {
+    return this.deps.unboundInstanceOf;
+  }
+
   constructor(private readonly deps: MessageDelivererDeps) {
     this.headless =
       deps.headless ?? new HeadlessRunner({ spawnImpl: deps.spawnImpl, killImpl: deps.killImpl });
+
     this.hooksDir = deps.hooksDir ?? hooksRoot();
     this.sideAnswerStore = deps.sideAnswerStore;
     // 直投凭据落盘：**只解 daemon 自己的重启**（凭据活在会话进程里，重启不动它），

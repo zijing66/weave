@@ -287,6 +287,10 @@ export interface WeaveServerDeps {
   backupEngine?: import('./backup.js').BackupEngine;
   /** 项目迁移引擎（POST /projects/:id/move 等）；缺省不挂 = 503。 */
   moveEngine?: import('./move.js').MoveEngine;
+  /** 未建档实例解析（懒建档宿主占位会话，sessionId = instanceId）：读端点的
+   *  会话归属闸与投递器 send() 共用同一工厂——生产由 start/dev-entry 装配
+   *  （活实例即会话，projectId/harness 从实例账取）；缺省 = 无占位会话。 */
+  unboundInstanceOf?: (sessionId: string) => { projectId: number; harness: Harness } | null;
 }
 
 /**

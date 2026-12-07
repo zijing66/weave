@@ -1016,6 +1016,8 @@ async function main(): Promise<void> {
     moveEngine,
     auth,
     requestShutdown: () => shutdownRef.fn?.(),
+    // 未建档实例（占位会话）解析：读端点会话归属闸与投递器同一份（活实例即会话）。
+    unboundInstanceOf: messageDeliverer.unboundInstanceOf,
   });
   beginDrain = requestHandler.beginDrain;
   // 唯一网络面 = 单端口 HTTPS（2026-11-23 裁决 HTTP 下线）。

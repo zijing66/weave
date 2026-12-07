@@ -1623,6 +1623,13 @@ export function SessionMessages({
         {!cacheReady && (
           <div
             className="absolute inset-0 z-10 bg-neutral-950/40"
+            style={{
+              // 边缘平滑过渡：径向遮罩让四周渐隐（中心不透明、靠边淡出），
+              // 拦截面仍是整块 inset-0——遮罩只管视觉，手势不受影响
+              maskImage: 'radial-gradient(ellipse 80% 80% at center, black 55%, transparent 100%)',
+              WebkitMaskImage:
+                'radial-gradient(ellipse 80% 80% at center, black 55%, transparent 100%)',
+            }}
             onWheel={(e) => e.preventDefault()}
             onTouchMove={(e) => e.preventDefault()}
             onClick={(e) => e.stopPropagation()}
