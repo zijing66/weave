@@ -535,7 +535,9 @@ export function SessionMessages({
   const activityMobileBackRef = useRef<(() => boolean) | null>(null);
   // 终端覆盖层与活动列同开时宽度打架：终端 open 时活动列让位——只把让位记进
   // 活动列的显隐条件（activityOpen 状态不动），终端关掉后列自动回来（保持展开）。
-  const terminalOpen = embedded && !pane && panelPaneIds.length > 0;
+  // pane 形态（弹出窗）的 paneTerminal 覆盖同样让位：终端该与对话主窗一致，盖住
+  // 活动列所在整块。
+  const terminalOpen = (embedded && !pane && panelPaneIds.length > 0) || (!!pane && !!paneTerminal);
   const activityShown = activityOpen && !terminalOpen;
 
   /** 对话渲染单元（含回退节点）+ 首屏预渲染起点：从尾部往前累计估算高度到
