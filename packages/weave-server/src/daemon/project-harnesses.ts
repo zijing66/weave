@@ -20,37 +20,44 @@ import { isVersionAtLeast } from '../hooks/toolkit.js';
  * 「这个项目该不该采某个 harness 的日志」也走它（拉取式采集的 cwd 白名单来源）。
  */
 export async function projectHarnessIds(projectPath: string): Promise<Harness[]> {
-  const fallback: Harness[] = [HARNESS_KEYS[0]!];
-  let raw: string;
-  try {
-    raw = await readFile(path.join(projectPath, '.weave', 'config.yaml'), 'utf-8');
-  } catch {
-    return fallback;
-  }
-  return harnessIdsFromConfig(raw, fallback);
+  return (await readRecordedHarnessIds(projectPath)) ?? [HARNESS_KEYS[0]!];
 }
 
 /** 同步形（SnapshotRefresher 的探测是同步钩子）；解析规则与异步形同一处。 */
 export function projectHarnessIdsSync(projectPath: string): Harness[] {
-  const fallback: Harness[] = [HARNESS_KEYS[0]!];
+  return readRecordedHarnessIdsSync(projectPath) ?? [HARNESS_KEYS[0]!];
+}
+
+async function readRecordedHarnessIds(projectPath: string): Promise<Harness[] | null> {
+  let raw: string;
+  try {
+    raw = await readFile(path.join(projectPath, '.weave', 'config.yaml'), 'utf-8');
+  } catch {
+    return null;
+  }
+  return recordedHarnessIdsOf(raw);
+}
+
+function readRecordedHarnessIdsSync(projectPath: string): Harness[] | null {
   let raw: string;
   try {
     raw = readFileSync(path.join(projectPath, '.weave', 'config.yaml'), 'utf-8');
   } catch {
-    return fallback;
+    return null;
   }
-  return harnessIdsFromConfig(raw, fallback);
+  return recordedHarnessIdsOf(raw);
 }
 
-function harnessIdsFromConfig(raw: string, fallback: Harness[]): Harness[] {
+/** config.yaml 里 init 落档的清单（缺档 / 无该字段 / 值非法 = null，调用方自决回落）。 */
+function recordedHarnessIdsOf(raw: string): Harness[] | null {
   const line = raw.split('\n').find((l) => l.startsWith('harnesses:'));
-  if (!line) return fallback;
+  if (!line) return null;
   try {
     const parsed = JSON.parse(line.slice(line.indexOf(':') + 1).trim()) as unknown;
     const ids = Array.isArray(parsed) ? parsed.filter(isHarness) : [];
-    return ids.length > 0 ? ids : fallback;
+    return ids.length > 0 ? ids : null;
   } catch {
-    return fallback;
+    return null;
   }
 }
 
@@ -64,6 +71,9 @@ export interface ProjectHarness {
   version?: string | null;
   /** resume 槽的版本下限（UI 据此说明为什么置灰）。 */
   minVersion?: string;
+  /** true = 项目无 init 落档，本行来自注册表回落（起会话可用，但不是「已接入」事实，
+   *  初始化弹窗与项目卡标签不当作已接入展示）。 */
+  inferred?: boolean;
 }
 
 const VERSION_TTL_MS = 600_000;
@@ -114,8 +124,9 @@ export async function projectHarnesses(
   /** 版本探测（测试注入；缺省真跑 `<bin> --version`）。 */
   versionOf: (bin: string) => Promise<string | null> = detectBinVersion,
 ): Promise<ProjectHarness[]> {
-  const ids = await projectHarnessIds(projectPath);
-  return Promise.all(
+  const recorded = await readRecordedHarnessIds(projectPath);
+  const ids = recorded ?? [HARNESS_KEYS[0]!];
+  const rows = await Promise.all(
     ids.map(async (id) => {
       const spec = registry?.get(id)?.resume;
       if (!spec?.bin) return { id, canStartSession: false };
@@ -127,6 +138,7 @@ export async function projectHarnesses(
       return { id, canStartSession: ok, version, minVersion: spec.minVersion };
     }),
   );
+  return recorded === null ? rows.map((r) => ({ ...r, inferred: true })) : rows;
 }
 
 /** 项目行补上 `harnesses` 字段（项目列表 / 归档面）——项目卡标签与新建会话的

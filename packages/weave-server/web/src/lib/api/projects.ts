@@ -17,6 +17,8 @@ export interface ProjectHarness {
   version?: string | null;
   /** resume 槽的版本下限（置灰行据此说明原因）。 */
   minVersion?: string;
+  /** true = 项目无 init 落档、行来自服务端回落默认（可起会话，但不是「已接入」事实）。 */
+  inferred?: boolean;
 }
 
 export interface ProjectRow {

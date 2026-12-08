@@ -6,6 +6,17 @@ describe('open-terminal 防双开判据（pid 时间序挤掉）', () => {
     expect(duplicateInstanceVerdict([], [])).toEqual({ ok: true, displacedIds: [] });
   });
 
+  it('pid 账空但有活 web 实例（codex：liveness 无 instances 探测）= 照样挤掉放行', () => {
+    expect(duplicateInstanceVerdict([], ['wvi-abc'])).toEqual({
+      ok: true,
+      displacedIds: ['wvi-abc'],
+    });
+    expect(duplicateInstanceVerdict([], ['wvi-abc', 'wvi-def'])).toEqual({
+      ok: true,
+      displacedIds: ['wvi-abc', 'wvi-def'],
+    });
+  });
+
   it('旧实例里有 web PTY（daemon 可杀）= 挤掉全部 web 实例放行（新挤旧）', () => {
     expect(duplicateInstanceVerdict([4242], ['wvi-abc'])).toEqual({
       ok: true,

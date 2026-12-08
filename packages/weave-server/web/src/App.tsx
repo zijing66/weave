@@ -83,6 +83,10 @@ const LEFT_DEFAULT_W = 224;
 const LEFT_MIN_W = 160;
 const LEFT_MAX_W = 640;
 
+/** init 真落档的 harness（「已接入」事实；inferred 回落行不算）。 */
+const integratedIdsOf = (p: ProjectRow): Harness[] =>
+  p.harnesses?.filter((h) => !h.inferred).map((h) => h.id) ?? [];
+
 /**
  * RPG chunk 下载期的全屏装载面（G2.6 收尾 + 参考首屏 BootSplash 口径）：此前
  * Suspense fallback 为 null——首次进 /rpg 那拍世界模块在下载、主区整屏空白，
@@ -321,7 +325,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const [initHarnessFor, setInitHarnessFor] = useState<ProjectRow | null>(null);
   const openInitHarness = useCallback(
     (p: ProjectRow) => {
-      const existing = p.harnesses?.map((h) => h.id) ?? [];
+      const existing = integratedIdsOf(p);
       const pending = pendingHarnessesOf(HARNESS_ORDER, existing);
       if (pending.length === 0) {
         show('info', t('project.initHarnessNone'));
@@ -1745,13 +1749,13 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       {initHarnessFor && (
         <InitHarnessDialog
           projectName={initHarnessFor.name}
-          existing={initHarnessFor.harnesses?.map((h) => h.id) ?? []}
-          initial={pendingHarnessesOf(HARNESS_ORDER, initHarnessFor.harnesses?.map((h) => h.id) ?? [])}
+          existing={integratedIdsOf(initHarnessFor)}
+          initial={pendingHarnessesOf(HARNESS_ORDER, integratedIdsOf(initHarnessFor))}
           onClose={() => setInitHarnessFor(null)}
           onConfirm={(harnesses) => {
             // 服务端 body.harnesses 是整份替换清单（executor 重写 config.yaml）——
             // 补装须传「已接入 ∪ 新增」并集，只传新项会把已接入的从落档挤掉。
-            const merged = [...new Set([...(initHarnessFor.harnesses?.map((h) => h.id) ?? []), ...harnesses])];
+            const merged = [...new Set([...integratedIdsOf(initHarnessFor), ...harnesses])];
             void runInitFor(initHarnessFor, merged);
           }}
         />
