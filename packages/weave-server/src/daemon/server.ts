@@ -189,6 +189,8 @@ export interface WeaveServerDeps {
   sessionWatches?: SessionWatchRepository;
   /** Web Push 订阅存储；POST /messaging/push/(un)subscribe 依赖它。 */
   pushSubscriptions?: PushSubscriptionRepository;
+  /** widget 会话级数据存储（SEP-1865 state 读写）；/sessions/:id/widgets/state 依赖它。 */
+  widgetStates?: import('../repositories/widget-states.js').WidgetStateRepository;
   /** Web Push 发送器（提醒第三条腿）；GET /messaging/push/key 依赖它。 */
   pushNotifier?: Pick<PushNotifier, 'publicKey'>;
   /** 外发提醒通道（企微/飞书/钉钉/邮件/Server酱/PushPlus）；/notify/channels 依赖它。 */

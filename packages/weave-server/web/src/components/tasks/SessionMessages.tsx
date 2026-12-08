@@ -96,6 +96,7 @@ import {
   isRemotePrompt,
 } from './conv-model';
 import { VizSegments } from './VisualizationFrame';
+import { WidgetBubbles } from './WidgetFrame';
 import { CONV_SCROLLER_ATTR } from '@/lib/visualization';
 import {
   applyDraftSnapshot,
@@ -507,6 +508,7 @@ export function SessionMessages({
     entries, cacheReady, loadingEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error,
+    widgets,
     threadRef,
     contentRef,
     stick, atBottom, lastScroll, lastAnchor, anchorAtTop, userScrolled, touching,
@@ -710,6 +712,16 @@ export function SessionMessages({
   const federatedMain = useFederatedPeerBuckets(!pane && sessionPickerOpen);
   const projectsMainQuery = useQuery({ ...PROJECTS_QUERY, enabled: !pane });
   const projects = pane ? shuttle.projects : projectsMainQuery.data;
+  /** widget HTML 回显的 project 参数（服务端按项目档读 MCP 配置）。 */
+  const widgetProjectPath = useMemo(
+    () => (projects ?? []).find((p) => p.id === projectId)?.path ?? '',
+    [projects, projectId],
+  );
+  /** 绑定成功的 widget 调用（绑定不出 = 降级占位，也进列表由 WidgetBubbles 摆）。 */
+  const widgetBindings = useMemo(
+    () => (widgets?.supported && widgets.bindings ? widgets.bindings : []),
+    [widgets],
+  );
 
   /** 草稿此刻的命令形态（`!` bash 模式 / `/` 命令）：输入框据此换色——这些形态
    *  宿主自己执行、不当作 prompt 提交，发出去之前就该看得出来（claude 同款）。 */
@@ -1962,7 +1974,9 @@ export function SessionMessages({
                             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                             {m.text}
                           </p>
-                        ) : active ? (
+                        ) : (
+                          <>
+                            {active ? (
                           <Collapsible
                             text={m.text}
                             open={isOpen(m.key)}
@@ -1989,11 +2003,25 @@ export function SessionMessages({
                               </div>
                             )}
                           </Collapsible>
-                        ) : (
-                          // 未激活（滚动中/未进视口）：纯文本占位，可选中可搜索，
-                          // 不解析 markdown、不识别路径——重活等视口稳定再做。
-                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-200">{m.text}</p>
+                            ) : (
+                              // 未激活（滚动中/未进视口）：纯文本占位，可选中可搜索，
+                              // 不解析 markdown、不识别路径——重活等视口稳定再做。
+                              <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-200">{m.text}</p>
+                            )}
+                          </>
                         )}
+                        {/* MCP App widget 附着区：该轮 MCP 工具调用带 widget 声明的
+                            直接内嵌（绑定不出的降级占位）——这轮是最新回复才摆。 */}
+                        {m.role === 'assistant' && !m.failed && m.key === newestAssistantKey && widgetBindings.length > 0 && widgetProjectPath ? (
+                          <div className="mt-1.5">
+                            <WidgetBubbles
+                              bindings={widgetBindings}
+                              sessionId={sessionId}
+                              harness={capability.harness}
+                              projectPath={widgetProjectPath}
+                            />
+                          </div>
+                        ) : null}
                           </div>
                           {selecting && <CheckBox on={picked.has(m.key)} className="ml-1.5 mt-1" />}
                           </div>

@@ -6,6 +6,7 @@ import {
   type HookEventRow,
   type SessionMessageRow,
   type SessionPlan,
+  type SessionWidgets,
 } from '@/lib/api';
 import { summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { usePullLoad } from '@/lib/pull-load';
@@ -169,6 +170,8 @@ export function useConvThread(deps: {
   const [rewinds, setRewinds] = useState<ReadonlyArray<{ at: string; boundaryAt: string | null }> | null>(null);
   /** 内建命令的执行回显（转录里认出来的；null = 这个 harness 不记）。 */
   const [executions, setExecutions] = useState<CommandExecutionRow[] | null>(null);
+  /** MCP App widget：载体调用 + 绑定（supported=false / 绑定不出 = 不摆）。 */
+  const [widgets, setWidgets] = useState<SessionWidgets | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
@@ -249,6 +252,15 @@ export function useConvThread(deps: {
       setExecutions(r.executions);
     } catch {
       setExecutions(null);
+    }
+  }, [sessionId]);
+
+  /** MCP App widget 载体调用 + 绑定（supported=false / 请求失败 = 不摆）。 */
+  const loadWidgets = useCallback(async (): Promise<void> => {
+    try {
+      setWidgets(await api.sessionWidgets(sessionId));
+    } catch {
+      setWidgets({ supported: false, calls: null });
     }
   }, [sessionId]);
 
@@ -358,7 +370,8 @@ export function useConvThread(deps: {
     void loadNarration();
     void loadRewinds();
     void loadExecutions();
-  }, [loadAnswers, loadExecutions, loadNewest, loadNarration, loadPlan, loadPreQuestion, loadRewinds, refreshMessages]);
+    void loadWidgets();
+  }, [loadAnswers, loadExecutions, loadNewest, loadNarration, loadPlan, loadPreQuestion, loadRewinds, loadWidgets, refreshMessages]);
 
   // 作答落定即回显：作答不发 UPS、PostToolUse 也没有自己的对话帧（Stop 要等
   // 整轮跑完）——待答面从有到无（作答送达或被摘）就补一拍，用户答完立刻能看到
@@ -457,6 +470,7 @@ export function useConvThread(deps: {
         wantConv = wantMessages = wantLive = wantPlan = wantPreQ = false;
         if (conv) void loadNewest();
         if (conv) void loadExecutions();
+        if (conv) void loadWidgets();
         // 轮边界无条件补采（兜底压缩换文件等游标作废的场景）；轮中间的增量
         // 已由 narration.updated 帧推送（见下方订阅），不再节流重拉。
         if (conv) void loadNarration();
@@ -473,7 +487,7 @@ export function useConvThread(deps: {
       off();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [lifecycle, loadExecutions, loadLive, loadNarration, loadNewest, loadPlan, loadPreQuestion, loadRewinds, refreshMessages, sessionId, setMessages]);
+  }, [lifecycle, loadExecutions, loadLive, loadNarration, loadNewest, loadPlan, loadPreQuestion, loadRewinds, loadWidgets, refreshMessages, sessionId, setMessages]);
 
   // 旁白增量帧：daemon 的监视器从转录新字节里认出新段即推过来，按稳定键并进
   // entries（亚秒进场，不重拉不轮询；同键覆盖 = 同一段，帧先到、全量拉后到
@@ -863,6 +877,7 @@ export function useConvThread(deps: {
     entries, setEntries, cacheReady: renderReady, headDone, loadingEarlier, loadEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error, setError,
+    widgets,
     threadRef, contentRef,
     stick, atBottom, lastScroll, lastAnchor, restoreAnchor, anchorAtTop, userScrolled, touching,
     compacting, interrupted, generating, failed, liveText, liveEvent,

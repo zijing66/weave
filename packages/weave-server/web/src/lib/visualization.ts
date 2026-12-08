@@ -20,7 +20,7 @@ const CSP_META =
  * 映射：先按主题选出各别名的 weave 令牌名，materialize 时再把令牌名解析成
  * 实际色值写进 iframe 文档（srcdoc 是独立文档树，`var(--w-*)` 引用过去解析不到）。
  */
-const THEME_ALIAS_TOKENS: Record<'dark' | 'light', Record<string, string>> = {
+export const THEME_ALIAS_TOKENS_SHARED: Record<'dark' | 'light', Record<string, string>> = {
   dark: {
     '--background': '--w-neutral-950',
     '--foreground': '--w-neutral-50',
@@ -136,7 +136,7 @@ export function themeVarsOf(): Record<string, string> {
  * 主题别名解析成实际色值注入 `:root`（`--w-*` 值是 RGB triple，包一层 `rgb()`）。
  */
 export function materialize(fragmentHtml: string, options: MaterializeOptions): string {
-  const aliasTokens = THEME_ALIAS_TOKENS[options.theme];
+  const aliasTokens = THEME_ALIAS_TOKENS_SHARED[options.theme];
   const varLines = Object.entries(aliasTokens)
     .map(([name, token]) => {
       const triple = options.vars[token];

@@ -38,6 +38,7 @@ import { handleUploadRoutes } from './routes/uploads.js';
 import { handleSessionControlRoutes } from './routes/session-control.js';
 import { handlePathRefRoutes } from './routes/path-refs.js';
 import { handleVisualizationRoutes } from './routes/visualizations.js';
+import { handleWidgetRoutes } from './routes/widgets.js';
 import { handlePetRoutes } from './routes/pets.js';
 import { handleClipboardTransferRoutes } from './routes/clipboard-transfer.js';
 import { handleSessionInsightRoutes } from './routes/session-insights.js';
@@ -793,6 +794,9 @@ export async function handleHooksRoutes(
 
   // ---- 渲染块域 → routes/visualizations.ts（对话内嵌可视化 fragment 只读回显）----
   if (await handleVisualizationRoutes(req, res, deps, pathname, url)) return true;
+
+  // ---- widget 域 → routes/widgets.ts（MCP App widget HTML 只读回显，ui:// 缓存键）----
+  if (await handleWidgetRoutes(req, res, deps, pathname, url)) return true;
 
   // ---- 宠物域 → routes/pets.ts（桌面宠物资产列举与 spritesheet 回吐）----
   if (await handlePetRoutes(req, res, deps, pathname, url)) return true;
