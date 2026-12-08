@@ -31,11 +31,12 @@ const MAX_MODELS = 500;
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_CHARS = 20_000;
 /**
- * 发给模型的 payload 字符预算：超了从最旧一侧整轮截掉（滑动窗口）。会话文件存
- * 全量，这里只裁「模型视野」；被截的前缀由后台压缩兜成摘要（COMPRESS_MIN_CHARS）。
+ * 发给模型的近期消息字符预算（summary-buffer 压缩，同 LangChain
+ * ConversationSummaryBufferMemory / Claude Code /compact 一族）：超预算的最旧
+ * 若干轮**在构建请求时同步压缩**成摘要（随会话持久化、只压一次），payload =
+ * 摘要前缀 + 预算内近期轮。会话文件永远存全量；没有任何内容被「丢」。
  */
 const MAX_PROMPT_CHARS = 120_000;
-const COMPRESS_MIN_CHARS = 8_000;
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -59,8 +60,9 @@ export function normalizeMessages(raw: unknown): ChatMessage[] | null {
 }
 
 /**
- * 滑动窗口：总长超预算时从最旧一侧丢整轮（user+assistant 成对，保持轮完整；
- * 奇数头单条也算一轮——旧数据可能删过）。返回 [截掉的条数, 留下的消息]。
+ * 摘要切分点：总长超预算时从最旧一侧找整轮边界（user+assistant 成对；奇数头
+ * 单条也算一轮——旧数据可能删过），留下预算内的近期轮。返回 [切分条数, 近期轮]；
+ * 切分点之前的部分交压缩（已有摘要覆盖则跳过），不丢。
  */
 export function windowMessages(
   messages: readonly ChatMessage[],
@@ -357,35 +359,33 @@ async function streamChat(args: {
     }
   }
 
-  // 滑动窗口 + 摘要前缀：超预算从最旧一侧丢整轮；被截且未覆盖的部分后台压缩成摘要，
-  // 下次请求把它作为历史首条注入（远期上下文由摘要兜住，近期的完整在场）。
-  const [trimmedCount, windowed] = windowMessages(history);
+  // summary-buffer 压缩：超预算的最旧若干轮在构建请求时**同步**压成摘要（无裸奔
+  // 期、无内容丢失）；已持久化摘要覆盖到的部分跳过不重压。payload = 摘要前缀 +
+  // 预算内近期轮完整保留。压缩失败降级 = 只注入旧摘要，当前轮照答（下次再试）。
+  const [cutCount, windowed] = windowMessages(history);
   let summaryPrefix: string | null = null;
   if (conversationId) {
     const conversation = loadConversation(conversationId);
     const summary = conversation?.summary ?? null;
-    if (summary && summary.seq > 0) {
-      summaryPrefix = summary.text;
-    }
-    if (trimmedCount > 0) {
-      const cutSeq = conversation?.messages[trimmedCount - 1]?.seq ?? 0;
-      const alreadyCovered = summary ? summary.seq >= cutSeq : false;
-      const cutChars = history
-        .slice(0, trimmedCount)
-        .reduce((sum, m) => sum + m.content.length, 0);
-      if (!alreadyCovered && cutChars >= COMPRESS_MIN_CHARS) {
-        void compressInBackground({
+    if (summary && summary.seq > 0) summaryPrefix = summary.text;
+    if (cutCount > 0) {
+      const cutSeq = conversation?.messages[cutCount - 1]?.seq ?? 0;
+      const alreadyCovered = summary !== null && summary.seq >= cutSeq;
+      if (!alreadyCovered) {
+        const compressed = await compressSummary({
           baseUrl,
           model,
           apiKey,
-          conversationId,
-          cutSeq,
           cutText: history
-            .slice(0, trimmedCount)
+            .slice(0, cutCount)
             .map((m) => `${m.role}: ${m.content}`)
             .join('\n\n'),
           previousSummary: summary?.text ?? null,
         });
+        if (compressed !== null) {
+          summaryPrefix = compressed;
+          saveSummary(conversationId, cutSeq, compressed);
+        }
       }
     }
   }
@@ -508,19 +508,16 @@ async function streamChat(args: {
 }
 
 /**
- * 后台压缩：被滑动窗口截掉的前缀总结成摘要落盘（fire-and-forget，不阻塞当前
- * 请求——响应早在流式跑着，压缩超时/失败静默，下次超窗再试）。旧摘要一并喂进
- * 总结，摘要随截取范围单调增长。
+ * 压缩一次：被截前缀（+旧摘要）总结成新摘要正文。旧摘要一并喂进，摘要随截取
+ * 范围单调增长。返回 null = 压缩失败（降级：只注入旧摘要照答，下次超窗再试）。
  */
-async function compressInBackground(args: {
+async function compressSummary(args: {
   baseUrl: string;
   model: string;
   apiKey: string;
-  conversationId: string;
-  cutSeq: number;
   cutText: string;
   previousSummary: string | null;
-}): Promise<void> {
+}): Promise<string | null> {
   try {
     const prompt = [
       '把以下对话片段压缩成一份要点摘要（保留：用户目标与关键决定、给出的结论/命令/路径、未完成事项）。',
@@ -535,10 +532,8 @@ async function compressInBackground(args: {
       messages: [{ role: 'user', content: prompt.slice(0, MAX_PROMPT_CHARS) }],
       signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
-    if (result.ok && result.content.trim() !== '') {
-      saveSummary(args.conversationId, args.cutSeq, result.content.trim());
-    }
+    return result.ok && result.content.trim() !== '' ? result.content.trim() : null;
   } catch {
-    // 静默：压缩是增强信号，失败退「摘要缺失」，下次超窗重试
+    return null; // 压缩失败降级：不拦对话，下次超窗重试
   }
 }

@@ -106,7 +106,23 @@
 
 ### statusline / edits / images / activity / rewind / widgets
 
-- **判定**：各自问「宿主有没有这个概念的文件面」——statusline（渲染脚本+指针键）、edits（转录里可提取的文件改动）、images（转录里 image block / 粘图机制）、activity（子 agent/tasks/shell 目录）、rewind（可观测的回退标记）、widgets（转录/rollout 有没有带 widget 声明的 MCP 工具调用载体，SEP-1865）。无概念 → 槽缺席（capability 不列），前端如实置灰。
+- **判定**：各自问「宿主有没有这个概念的文件面」——statusline（渲染脚本+指针键）、edits（转录里可提取的文件改动）、images（转录里 image block / 粘图机制）、rewind（可观测的回退标记）、widgets（转录/rollout 有没有带 widget 声明的 MCP 工具调用载体，SEP-1865）。无概念 → 槽缺席（capability 不列），前端如实置灰。**activity 判定单列于下节**（两半架构，判定面不同）。
+
+### activity（两半架构，缺一半就是半成品）
+
+- **判定**：活动面 = **文件面 + 事件面两半，建了才算接入**——
+  - **文件面** = `ActivitySurface`（`sessionActivity` 扫目录/文件出 agents/tasks 行；`agentTranscript` 子转录增量读；`shellOutput` 输出尾部；`subagentsDirOf` 白名单）。判定 = 宿主有没有子 agent / 后台任务的**落盘痕迹**（subagents 目录、任务清单文件、输出文件、step 输出）。
+  - **事件面** = server `ActivityTracker`（`hooks/activity-tracker.ts` 状态机）管 running/completed 翻转，输入 = ingest 事件流的 **frameFacts 协议扩展**——**每个 harness 的 event-source 必须提供自己的 `frameFacts` 等价物**（claude 的字段族：`agentId` 子 agent 活性续期 / `spawnAgentId` 后台出生 / `backgroundTasks` Stop 快照整集对账 / `bgShell` 后台 shell 出生 / `sessionCrons` 定时任务快照 / `taskTools` 任务清单补拉触发位）。**只建文件面不建 frameFacts = 状态永远 running、半成品**；转录里没有子 agent 结构化信号的 harness，事件面如实降级（server 合账时按 `updatedAt` 静默期兜底判 completed，claude 先例）。
+  - server 合账点 = `routes/session-insights.ts` 的 `/sessions/:id/activity`（文件面 ∪ 事件账；**存量只认「当前还在的」**——宿主清空的目录不再从事件账重建，用户裁决）。新 harness 接入后此处应零改动可用，破 here 即架构回归。
+- **claude 实测坑**（建面前先读）：
+  - 子 agent 目录挂在**去掉 .jsonl 的同名目录**下（`<projects>/<slug>/<会话id>/subagents/`），不在转录文件旁边；meta = `agent-<id>.meta.json`。
+  - 后台 shell 输出路径**只从盘上扫**（`<tmp>/claude/<cwdSlug>/<raw会话id>/tasks/<taskId>.output`）——resume 换过会话 id 后目录段 ≠ 现会话 id（实测 84ac7ff3 vs 6e3e6094），由 id 拼路径必错；cwdSlug = 每个**非** `[A-Za-z0-9.-]` 字符各换一个 `-`。
+  - 任务清单目录（`~/.claude/tasks/<id>/`）**宿主会清空**（收尾后整目录空，2026-11-04 实测）⇒ 文件面 null = 清单没了，**不从事件账重建**。
+  - 后台会话（`~/.claude/jobs/<8hex>/state.json`）全局共享目录，归属按 sessionId 精确匹配优先、cwd 前缀兜底——不过滤会把别项目的 bg 会话摆进本会话面板。
+  - durable cron（项目 `.claude/scheduled_tasks.json`）按 `createdBySessionId` 过滤（宿主自己都防串行）；hook 快照与 durable 行合账、同 id 快照让位。
+  - workflow journal（`subagents/workflows/wf_*/journal.jsonl`）事件流无时间戳，起止时刻取目录内文件 mtime 的 min/max。
+- **codex 取证（2026-12-08，schema 定案）**：官方 `app-server generate-json-schema` 证得 `subAgentActivity` TurnItem（`kind` = started/interacted/interrupted/completed，带 `agentThreadId`/`agentPath`/`model`）+ `collabAgentToolCall` + `CollabAgentStatus` 六态（pendingInit/running/interrupted/completed/errored/shutdown/notFound）+ 来源枚举（review/compact/memory_consolidation/thread_spawn）——**宿主支持面存在 ⇒ 待建不是合法缺席**（槽位义务）；本机 rollout 存量零实例行（collab 模式未用过），建面前先真实跑一轮 collab 取证落盘形状。
+- **agy 取证（2026-12-08，二进制串定案）**：`manage_subagents` 动作枚举 = **list / kill / kill_all**（另有 `list_peers`、`send_input` 走 send_message）；子 agent = **独立完整会话**（各有自己的 `conversations/<uuid>.db` + `brain/<uuid>/`，父会话以 `ConversationIds` 引用）⇒ 文件面判据 = 父会话转录 `PLANNER_RESPONSE.tool_calls[]`（`args` 值是**字符串化 JSON 字面量**要剥层）里的 subagent 引用 + 按 `brain/<子uuid>` 目录存活判。本机唯一实测回合 subagent 清单空、`steps/<N>/output.txt` 目录空——建面前需真实 spawn 一轮 subagent 取证关联键。
 - **widgets 槽要点（组合式模板，不是抽象类）**：公共扫描管线 `shared/widget-scan.ts` 一份（`scanWidgetCalls`：行流 → 预筛 → 展开去重 → 结果配对，半路断了不交半份），各 harness 只填三张表 `WidgetScanShapes { lineProbe, callOf, resultOf? }`——capture 槽「一份生成器 + 各家几张表」同构。**差异只在键形、无流程骨架分歧时选组合式而非抽象类继承**。实现 = `claude/widgets.ts`（CLAUDE_WIDGETS，tool_use/tool_result 配对）+ `codex/widgets.ts`（CODEX_WIDGETS，rollout `item_completed` 的 McpToolCall）；antigravity 如实缺席（无 MCP 面）。
 - **widgets 槽坑（2026-12-08 实测定案）**：
   - claude 转录**不落 `_meta`**（2.1.337 binary + 全机转录扫描定案）→ 载体扫描恒 null，widget 声明由 server 侧 daemon MCP client 对 MCP server 做 tools/list 补齐（`daemon/mcp/widget-meta.ts` 三形态解析：`_meta.ui.resourceUri` canonical / `ui/resourceUri` 旧扁平键 / `openai/ui.preferredModelDisplayMode` displayMode 伴随键——**displayMode 只在 canonical 形读**；resourceUri 必须 `ui://` 前缀 ≤4096 字符，visibility 非法值过滤、空数组回全量）。`CLAUDE_CODE_MCP_APPS_HOST` 只闸宿主自身渲染，与外部宿主无关。

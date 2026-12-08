@@ -6,7 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **AI 助手会话保持**：历史落 `<data>/ai-conversations/` JSONL（零 DB 表，跨设备接续），会话列表/新建/删除；超上下文滑动窗口 + 被截前缀后台压缩成摘要注入（不终止会话）。
+- **AI 助手会话保持**：历史落 `<data>/ai-conversations/` JSONL（零 DB 表，跨设备接续），会话列表/新建/删除；超上下文 summary-buffer 压缩（超预算最旧轮同步压成持久化摘要，payload = 摘要前缀 + 近期轮，无内容丢失）。
 - **antigravity（agy）harness 接入**：第 1~4 阶段全量——22 槽能力面、narration/commands/forkExtract/statusline/memorySink、认证探针与首装引导、网关凭据 config.json 通道、presence 锁判活闭环、专属图标动效、未建档实例占位卡。
 - **配置页首装引导四步重写**：安装（命令+官网）/ 登录与网关合并 / 模型键位与现值 / 通用配置；步骤条横向 chips、scope 驱动档位切换；网关子面（ConfigSurface.gateway）+ 具名网关档案（多份一键切换、save 与激活解耦、写前预览 DiffDialog 确认、多模型清单三形态编辑器、跨 harness 网关一键代入）。
 - **气泡划选引用**：常驻「引用」钮 + 空格快捷键，划选文字直接引用进输入框；引用/清空/换行操作钮统一移到输入框下方一行。
