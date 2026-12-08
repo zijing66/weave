@@ -322,7 +322,12 @@ export const HARNESS_LIFECYCLE = {
 export const HARNESS_SHELL_DISCARD_GRACE_MS: Record<Harness, number | null> = {
   claude: 90_000,
   codex: 5 * 60_000,
-  /** agy 判活面弱（无锁/注册表）——不提前清，走保活期。 */
+  /**
+   * agy 有判活面（presence 锁探针）但事件稀疏：SessionStart 首条 prompt 才发，
+   * 「仅一条 SessionStart」的行可能是首回合死在网络里的活会话（probe 回合死在
+   * 模型网络时 hook 全体哑火，锁 mtime 仍新鲜）——锁探针失败拍提前清会误读，
+   * 不提前清，走保活期。
+   */
   antigravity: null,
 };
 

@@ -10,6 +10,7 @@ import { ANTIGRAVITY_LOG_SOURCE } from './rollout.js';
 import { ANTIGRAVITY_MESSAGING } from './messaging.js';
 import { ANTIGRAVITY_MEMORY } from './memory.js';
 import { ANTIGRAVITY_NARRATION } from './narration.js';
+import { ANTIGRAVITY_ACTIVITY } from './activity.js';
 import { ANTIGRAVITY_AUTH_PROBE } from './auth.js';
 import { ANTIGRAVITY_RESUME } from './resume.js';
 import { ANTIGRAVITY_STATUSLINE } from './statusline.js';
@@ -27,6 +28,7 @@ export {
 export { ANTIGRAVITY_EVENT_SOURCE, AgyEventSource, stripUserRequest, agyEffortOfModelName } from './event-source.js';
 export { ANTIGRAVITY_LOG_SOURCE, AgyLogSource } from './rollout.js';
 export { ANTIGRAVITY_NARRATION, narrationOfLine } from './narration.js';
+export { ANTIGRAVITY_ACTIVITY } from './activity.js';
 export { ANTIGRAVITY_COMMANDS } from './commands.js';
 export {
   ANTIGRAVITY_CAPTURE,
@@ -49,6 +51,8 @@ export { agyHome, agySharedConfigDir } from './home.js';
  * （PLANNER_RESPONSE 行 + lineParser）、statusline（settings.json statusLine 键，
  * claude 渲染器平移复用）、memorySink（AGENTS.md 认领区块，与 codex 同文法）。
  * liveness = presence 锁独占探针（codex 同构，宽限三态）。
+ * activity = 子 agent 文件面（invoke_subagent 出生回执扫 + 子转录增量读；
+ * tasks/shell/crons 等四类如事实缺——2026-12-08 活体取证定案）。
  * init 槽不在此（由 cli init/wiring 携带）。
  */
 export const ANTIGRAVITY_DRIVER: HarnessDriver = {
@@ -66,6 +70,7 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver = {
     'narration',
     'commands',
     'statusline',
+    'activity',
     'assets',
   ],
   detect: ANTIGRAVITY_DETECTOR,
@@ -79,6 +84,7 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver = {
   narration: ANTIGRAVITY_NARRATION,
   commands: ANTIGRAVITY_COMMANDS,
   statusline: ANTIGRAVITY_STATUSLINE,
+  activity: ANTIGRAVITY_ACTIVITY,
   memorySink: ANTIGRAVITY_MEMORY,
   authProbe: ANTIGRAVITY_AUTH_PROBE,
   assets: ANTIGRAVITY_ASSETS,

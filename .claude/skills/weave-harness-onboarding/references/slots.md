@@ -56,7 +56,9 @@
 
 - **判定**：宿主有什么可判据。三层优先：pid 注册表/锁文件（claude `sessions/<pid>.json`、orbit 的 `sessions/<uuid>.json`、codex 独占锁）> weave spawn 自记 pid（kill 0）> 无判据（恒空图）。
 - **要点**：`alive(ids)` 只输出**判得动**的条目；查无登记 = 未知（不进 map），**绝不误判死**。`aliveSync` 只给零 spawn 面（kill 0 级），spawn 探针（PowerShell 锁探测）走异步由装配层缓存。
-- **坑**：`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期——判据不可信时宁可慢清扫，不许借「查无登记」提前判死。
+- **生命周期状态机正确性（接入后必验，2026-12-08 定案）**：判活图是 web 状态机「已终止」判据的输入——图恒空 ≠ 保守正确，而是**状态机整体失效**：`pidAlive` 恒 null 时全部会话永远显示「打开（就绪）」，headless 跑完的会话不落「已终止」。接入后必须拿真会话验一次三态闭环：活进程 → `pidAlive:true`（状态「运行中/打开」）；headless 回合跑完进程退 → 过宽限窗 `false`（「已终止」）；正常退出且宿主发 sessionExit → 「已关闭」（**不依赖判活**，web 判据只认规范名 `'SessionEnd'`，见 LIFECYCLE 坑 2）。**宿主不发可靠退出事件的（agy SessionEnd 何时发未实测）⇒「已终止」是唯一终态路径，判活更不可缺**。**探针恒败 = 图恒空 = 三态闭环静默断一臂**，且无任何报错——要主动验，不能只验「不误判死」。
+- **坑 1（spawn ENAMETOOLONG，2026-12-08 实测）**：锁目录会积残留（每会话/每回合一把，宿主不清），锁名拼一条 PowerShell 命令超 win32 32K argv 上限 → spawn 失败 → 探针回空集 → 判活恒未知（agy 148 把锁踩中）。探针机制收口在 `shared/lock-probe.ts`（分枪扫，每枪 ~40 把）——新 harness 的锁探针**直接用它**，不自拼 spawn 脚本。验证手法：直接跑 `agyLivenessById()`/`codexLivenessById()` 看 true+false 总数 ≠ 0。
+- **坑 2**：`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期——判据不可信时宁可慢清扫，不许借「查无登记」提前判死。
 
 ### messaging ★（显式不支持面）
 
@@ -72,7 +74,8 @@
 ### LIFECYCLE（core 表行的跨面语义）
 
 - **判定**：生命周期表的每个字段都可能被**跨 harness 消费面**读走——`subagentStop` 参与 server `lastMainEventAtOf` 的全局 NOT IN 集合与 web 事件链等值分类，不是私有字段。
-- **坑**：没有子代理事件的 harness，`subagentStop` 给 `''`（永不命中）——**不要拿 `Stop` 占位**：那会把 Stop 混进全局「排除子代理收尾」集合，连带降级 claude/codex 的「已中断」时间基准，且自家每条 Stop 在 web 被计成子代理。同理检查其余字段有没有全局消费点再填。
+- **坑 1**：没有子代理事件的 harness，`subagentStop` 给 `''`（永不命中）——**不要拿 `Stop` 占位**：那会把 Stop 混进全局「排除子代理收尾」集合，连带降级 claude/codex 的「已中断」时间基准，且自家每条 Stop 在 web 被计成子代理。同理检查其余字段有没有全局消费点再填。
+- **坑 2（sessionExit 的两条全局链，2026-12-08 审计定案）**：`sessionExit` 也不是私有字段——① server inbox-worker 拿它判退出收尾（`sessionExited` 落定压队行 + `killInstancesOfSession` 杀实例），而「换会话 vs 真退出」由 **claude 的 `sessionHandoffOf`（读 `raw.reason==='resume'` / `raw.source==='resume'`）全 harness 共用**：新 harness 归一层若产出同名 SessionEnd 但载荷键形对不上（agy 是 camelCase `terminationReason`），handoff 判据静默失效——TUI 内换会话会被当真退出、误杀接班实例；接入时**实测自家 SessionEnd 载荷的换会话痕迹键形**并给 adapter 配判据（无该概念才准空）。② web「已关闭」判据**硬编码规范名 `'SessionEnd'` 字面量、不读 lifecycle 镜像**（session-status.ts:95）——新 harness 退出事件归一不出这个规范名，会话永不落「已关闭」、永远「打开」。归一层必须把退出事件归一到 `'SessionEnd'`。
 
 ### 装配后测试催补（必做，不是可选）
 
