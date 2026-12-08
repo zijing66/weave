@@ -25,7 +25,7 @@ import {
   useTermPanes,
 } from './term-pane-store';
 import { paneSync, type RemoteDrag } from './pane-sync';
-import { openPaneFrame, reclaimPaneFrame, windows as paneFrameWindows } from './pane-transfer';
+import { focusFrameWindow, openPaneFrame, reclaimPaneFrame } from './pane-transfer';
 import { getTermPaneState } from './term-pane-store';
 
 interface LocalDrag {
@@ -331,9 +331,9 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
                     type="button"
                     aria-label={t('tasks.paneFocus')}
                     onClick={() => {
-                      // 聚焦持窗（引用还在就直调 focus）+ 广播闪烁（引用丢失的
-                      // 持窗靠各窗按视图自认领；目标窗认领后同时把自己调前台）
-                      paneFrameWindows.get(pane.poppedWinId ?? '')?.focus();
+                      // 借 window.name 锚直聚焦 + 恒发闪烁广播（目标 pane 定位
+                      // 反馈，与聚焦成败无关——活账不命中时它兼任认领通道）
+                      focusFrameWindow(pane.poppedWinId ?? '');
                       paneSync.flashPane(`terminal:${pane.sessionId ?? pane.paneId}`);
                     }}
                     className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/30"

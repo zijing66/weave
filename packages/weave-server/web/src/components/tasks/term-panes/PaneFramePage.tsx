@@ -26,6 +26,8 @@ import {
   detachFrameView,
   finishPaneFrame,
   frameLayoutOf,
+  markFrameWindowAlive,
+  markFrameWindowDead,
   moveFrameView,
   readPaneTransfer,
   reclaimPaneFrame,
@@ -125,6 +127,15 @@ export function PaneFramePage() {
   // 初始就认领不到（手开 /pane-frame）：直接关；关不掉就留一句可读的空态
   useEffect(() => {
     if (!claim) window.close();
+  }, [claim]);
+
+  // 持窗存活账（跨窗聚焦用）：挂载登记、卸载注销——主窗经 window.name 锚借
+  // localStorage 判活直聚焦，内存引用跨窗刷新即丢（死映射以「框架记录已删」
+  // 复核摘除，见 pane-transfer.focusFrameWindow）。
+  useEffect(() => {
+    if (!claim) return;
+    markFrameWindowAlive(claim.frameId);
+    return () => markFrameWindowDead(claim.frameId);
   }, [claim]);
 
   const geo = useMemo(() => (frame ? layoutGeometry(frameLayoutOf(frame) ?? { kind: 'pane', paneId: Object.keys(frame.views)[0] ?? '' }) : null), [frame]);
