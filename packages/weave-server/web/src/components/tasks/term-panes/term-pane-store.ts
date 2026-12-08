@@ -12,6 +12,7 @@ import {
   type LayoutNode,
   decodeLayout,
   encodeLayout,
+  gridFill,
   paneIdsOf,
   placePane,
   removePane,
@@ -170,9 +171,12 @@ export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean }): O
   const paneId = newPaneId();
   const pane: PaneRecord = { paneId, ...input };
   const layout = state.layouts[input.slot];
-  const nextLayout = layout
+  // 落位（用户裁决 2026-12-08「以现状为准、按顺序补齐缺失 pane 的位置」）：
+  // 标准网格形 → 行优先补第一个空格（1 2 / 3 4 …；半行如 1 2 / 3 补成 1 2 / 4 3，
+  // 已有 pane 不动）；手排过的树（拖拽换位/调权）不碰，沿用原「末位右侧」落位。
+  const nextLayout = gridFill(layout, paneId) ?? (layout
     ? placePane(layout, paneIdsOf(layout).at(-1)!, null, 'right', paneId)
-    : ({ kind: 'pane', paneId } as LayoutNode);
+    : ({ kind: 'pane', paneId } as LayoutNode));
   if (!nextLayout) return { ok: false, reason: 'limit' };
   set({
     ...state,

@@ -76,6 +76,7 @@ import {
   IMAGE_TYPES,
   attachedFilesFrom,
   isImageUpload,
+  settledUploads,
   sizeLabel,
   StagedRow,
   StagedTile,
@@ -97,15 +98,19 @@ import {
 import { VizSegments } from './VisualizationFrame';
 import { CONV_SCROLLER_ATTR } from '@/lib/visualization';
 import {
+  applyDraftSnapshot,
   BASH_ECHO_CLASS,
   cmdChipClass,
   commandModeClass,
   commandModeOf,
   commandTokensOf,
+  draftSnapshotOf,
   refSigilsOf,
   SIGIL_KEY,
   isRewindCommand,
   serializeDraft,
+  handoffDraft,
+  takeHandoffDraft,
   ATTACH_ATTR,
   REF_ATTR,
   type CmdSigil,
@@ -686,7 +691,7 @@ export function SessionMessages({
     insertRefs, insertRichText,
     closePicker, openChip, maybeOpenPicker,
     buildSessionChip, insertSessionTarget, maybeOpenSessionPicker, closeSessionPicker,
-    insertProjectTarget,
+    buildProjectChip, insertProjectTarget,
     onChipDragOver, onChipDrop, onChipDragEnd, onChipDragStart,
     setDraftText,
   } = useDraftEditor({
@@ -966,6 +971,42 @@ export function SessionMessages({
     setConvScreenOpen(true);
     return () => setConvScreenOpen(false);
   }, [convOverlay]);
+
+  // 跨窗草稿交接（主窗 ↔ 弹出框架页）：草稿真源在本窗 sessionStorage，跨窗不通
+  // ——弹出/切回时这扇把草稿快照经 localStorage 递一次（handoffDraft），对方
+  // 「变为可见」的那一拍读走并落回它自己的账。读走即删、键带 sessionId 防串；
+  // 本窗已有草稿时不覆盖（交接只补空窗）。
+  useEffect(() => {
+    if (minimized) return;
+    if ((draftRef.current?.textContent ?? '').length > 0) return;
+    const snap = takeHandoffDraft(sessionId);
+    if (!snap) return;
+    const el = draftRef.current;
+    if (!el) return;
+    applyDraftSnapshot(el, snap, buildChip, buildCmdChip, buildAttachChip, buildSessionChip, buildProjectChip);
+    setDraft(serializeDraft(el));
+    if (snap.staged.length > 0)
+      setStaged(
+        snap.staged.map((u) => ({
+          key: `d:${u.id}`,
+          name: u.name,
+          mediaType: u.mediaType,
+          size: u.size ?? 0,
+          progress: 1,
+          state: 'done' as const,
+          upload: u,
+        })),
+      );
+    // 只在「变为可见」这一拍跑；build* 每渲染新引用，不进依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minimized, sessionId]);
+  /** 弹出/切回按钮共用：把当前草稿递给对方窗（空草稿也递 = 清掉对方旧账）。 */
+  const handoffCurrentDraft = (): void => {
+    handoffDraft(
+      sessionId,
+      draftSnapshotOf(draftRef.current, settledUploads(staged)),
+    );
+  };
 
   // 多选 + 气泡手势域：勾选账、右键/双击开菜单
   const {
@@ -1392,7 +1433,10 @@ export function SessionMessages({
                 <button
                   type="button"
                   aria-label={t('tasks.panePopout')}
-                  onClick={onPopout}
+                  onClick={() => {
+                    handoffCurrentDraft();
+                    onPopout();
+                  }}
                   className="inline-flex shrink-0 items-center rounded p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -1422,7 +1466,10 @@ export function SessionMessages({
                   <button
                     type="button"
                     aria-label={t('tasks.paneReclaim')}
-                    onClick={onFrameReclaim}
+                    onClick={() => {
+                      handoffCurrentDraft();
+                      onFrameReclaim();
+                    }}
                     className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
                   >
                     <Undo2 className="h-3 w-3 text-sky-400" />

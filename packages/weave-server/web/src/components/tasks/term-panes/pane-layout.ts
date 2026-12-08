@@ -133,6 +133,83 @@ export function normalizeWeights(weights: number[]): number[] {
   return normalize(weights);
 }
 
+/** 网格行账：一行 = 1–2 个 leaf + 行内权重 + 行在 col 里的总权重。 */
+interface GridRow {
+  ids: string[];
+  weights: number[];
+  total: number;
+}
+
+/** 树 → 网格行账（每行 ≤2 格）。只认标准网格形：全 leaf 单行（按每 2 个切行，
+ *  权重原样带进各行——存量六连折行 pane 顺序与列宽都不变）、col of
+ *  （leaf | row{leaf,leaf}，行高与行内权重都原样保留）、单 pane；
+ *  其余形状（嵌套 split，手排过）返回 null——调用方沿用原落位。 */
+function gridRowsOf(node: LayoutNode): GridRow[] | null {
+  if (node.kind === 'pane') return [{ ids: [node.paneId], weights: [1], total: 1 }];
+  if (node.dir === 'row') {
+    if (node.children.some((c) => c.kind !== 'pane')) return null;
+    const rows: GridRow[] = [];
+    for (let i = 0; i < node.children.length; i += 2) {
+      const ids: string[] = [];
+      const weights: number[] = [];
+      for (let k = 0; k < 2 && i + k < node.children.length; k++) {
+        ids.push((node.children[i + k] as { paneId: string }).paneId);
+        weights.push(node.weights[i + k] ?? 1);
+      }
+      rows.push({ ids, weights, total: weights.reduce((a, b) => a + b, 0) });
+    }
+    return rows;
+  }
+  if (node.dir !== 'col') return null;
+  const rows: GridRow[] = [];
+  for (let i = 0; i < node.children.length; i++) {
+    const c = node.children[i]!;
+    const total = node.weights[i] ?? 1;
+    if (c.kind === 'pane') {
+      rows.push({ ids: [c.paneId], weights: [1], total });
+    } else if (c.dir === 'row' && c.children.length === 2 && c.children.every((g) => g.kind === 'pane')) {
+      rows.push({
+        ids: c.children.map((g) => (g as { paneId: string }).paneId),
+        weights: c.weights,
+        total,
+      });
+    } else return null;
+  }
+  return rows;
+}
+
+/** 网格补缺（openPane 落位，用户裁决 2026-12-08「以现状为准、按顺序补齐缺失
+ *  pane 的位置」）：已有 pane 与既有宽度一概不动，新 pane 按行优先填第一个
+ *  空格（半行如 1 2 / 3 补成 1 2 / 4 3，新格与原格对半），全满才开新行——
+ *  正常序产出 1 2 / 3 4 / 5 6。非标准网格形返回 null（调用方 fallback 原右侧
+ *  插入）。 */
+export function gridFill(node: LayoutNode | null, newPaneId: string): LayoutNode | null {
+  if (!node) return { kind: 'pane', paneId: newPaneId };
+  const rows = gridRowsOf(node);
+  if (!rows) return null;
+  const half = rows.find((r) => r.ids.length === 1);
+  if (half) {
+    half.ids = [half.ids[0]!, newPaneId];
+    half.weights = [0.5, 0.5];
+  } else {
+    rows.push({ ids: [newPaneId], weights: [1], total: 1 });
+  }
+  const nodes: LayoutNode[] = rows.map((r) =>
+    r.ids.length === 2
+      ? {
+          kind: 'split',
+          dir: 'row',
+          children: r.ids.map((id) => ({ kind: 'pane', paneId: id })),
+          weights: r.weights,
+        }
+      : { kind: 'pane', paneId: r.ids[0]! },
+  );
+  const colWeights = rows.map((r) => r.total);
+  return nodes.length === 1
+    ? nodes[0]!
+    : { kind: 'split', dir: 'col', children: nodes, weights: normalize(colWeights) };
+}
+
 function normalize(values: number[]): number[] {
   const total = values.reduce((a, b) => a + b, 0);
   if (total <= 0) return values.map(() => 1 / values.length);
