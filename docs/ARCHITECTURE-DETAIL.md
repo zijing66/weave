@@ -991,6 +991,15 @@ web 分块唯一实现 = `SessionList` 的 `groupByTerminal`（同屏会话聚�
 
 `POST /harness-config/models`：baseUrl 取 入参 → 当前档 `env.ANTHROPIC_BASE_URL` → **user 档同键**（项目档没配时继承 `~/.claude/settings.json` 的 env——网关部署的常态是只在 user 档配一次）→ `https://api.anthropic.com`（尾部 `/v1` 收齐后再拼 `/v1/models?limit=1000`，因为有人会把 `/v1` 一起填）；凭据取 入参 → 当前档 `env.ANTHROPIC_API_KEY`（`x-api-key`）→ 当前档 `env.ANTHROPIC_AUTH_TOKEN`（`Authorization: Bearer`）→ **user 档同键**。凭据**整组取、不逐键混配**：当前档自己有凭据就用当前档的（凭据跟 baseUrl 配套，跨档混搭会把 user 档的 key 发去项目档的网关），整档都没有才继承。响应只回 `{ models, baseUrl, credential }`——**key 永不回显**，`credential` 只是个「用的哪一种」的标签。10s 超时，非 2xx 带状态码与 200 字正文。
 
+### 网关档案多模型清单（2026-12-08）
+
+具名网关档案（`gateways.json`，§17 快照同目录）从「单绑定模型」升级为「**多模型清单**」（对齐 cc-switch 供应商档案的整组切换）：
+
+- **中立形状归面**（`driver.ts` 的 `ConfigGatewayModel {id, name?, tier?}`）：`GatewayEntry.models` 只存清单，键形投影归各 harness 的 gateway 子面——`ConfigGatewaySurface.apply` 新收 `models?` 与 `sideViews?`（side 档现值，面按 `sideFiles` 静态声明、server 预读，保持 apply 纯函数）。`model` 字段降级为派生缓存（models 里 `tier:'default'` 那条），`gateways.ts` 的 `readStore` 归一化兜住存量旧格式（只有 model → 派生单条 default 清单）。
+- **三形态词表随步②下发**（web 逐面渲染、零 harness 名）：槽位制 `modelSlots`（claude 五档 `ANTHROPIC_MODEL` + 四个 `ANTHROPIC_DEFAULT_*_MODEL` 别名键——**整组替换**，未填槽 = 删键，残留的旧档位键会指向别家网关；claude `reset` 同步补删五个别名键——存量缺口）、逐项制 `modelFields`（agy `customModels`，投影进 sideEffect 的 user 档值、**合并不删**——用户手配的 url/thinkingLevel 条目保留；`gateway.defaultModel` 取 tier='default'）、单值制 `singleModelField`（codex 无多模型键组，清单只作候选，激活写一个 `model` 键）。`[1m]` 上下文组后缀是 web 侧值变换（`splitModelValue`/`joinModelValue`），server/harness 不感知。
+- **写前预览**：`POST /harness-config/gateway action=preview`（档案 id 或表单草稿二选一）→ `computeApply` dry-run（apply 纯计算不落盘不走备份链）→ `{sections: [{file, before, after}]}`（serializeRaw 同口径、before===after 的段剔除）；web `DiffDialog` 加 `sections` 多档逐段（单段形态与原 before/after 一致，既有调用零改动）。「保存并激活」与档案行激活两段式（preview → 确认才落盘）；「仅保存」不预览。
+- **步③档案清单优先**：setup-steps models 步带 `gatewayId` / `gatewayModels` / `source`（'gateway'|'fetch'）——全局视图 + active 档案有清单 → web 首屏即列不发请求，选模型走 `action=selectModel`（档案默认位重排，active 档案重放激活）；现场拉取降为「刷新」。项目视图恒 fetch（activeId 全局单值，per-project active 不做）。
+
 ### web 侧
 
 `资源管理` 页第三枚视图 tab「配置」→ `HarnessConfigPanel`（harness 页签即 `GET /capabilities` 的 `config` 列表）：档位选择、**配置库区（双 tab：手动配置/自动备份）**、搜索/过滤、**配置树**、模型卡、原始文件视图（编辑语言随 `rawFormat`：claude=JSON / codex=TOML，即时校验同语言）、漂移横幅。**档位按视图分工**：项目页只摆 `project`（+ claude 的 `projectLocal`），全局页只摆 `user`（+ claude 的 `global`）——在项目语境里顺手改到全机配置是最容易出事的一类误操作。裁的是「怎么摆」不是「能不能读」。

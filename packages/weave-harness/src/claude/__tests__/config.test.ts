@@ -280,6 +280,70 @@ describe('claude 配置面', () => {
     expect(gw.configured({ env: { ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k' } }).state).toBe('ok');
     expect(gw.configured({}).state).toBe('pending');
   });
+
+  it('gateway apply 带 models 清单：五档槽位整组投影', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    const out = gw.apply({
+      view: { env: { ANTHROPIC_MODEL: 'old-default', ANTHROPIC_DEFAULT_SONNET_MODEL: 'old-sonnet' } },
+      baseUrl: 'https://gw',
+      authToken: 'tk',
+      models: [
+        { id: 'gw-a', tier: 'default' },
+        { id: 'gw-o', tier: 'opus' },
+      ],
+      wireFormat: 'anthropic',
+    });
+    const env = out.values.env as Record<string, string>;
+    expect(env.ANTHROPIC_MODEL).toBe('gw-a');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('gw-o');
+    // 整组替换：未填槽 = 删键（sonnet 原有键被清，haiku/fable 不出现）
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined();
+  });
+
+  it('gateway apply 带 models：无 tier 成员回落 default 槽', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    const out = gw.apply({
+      view: {},
+      baseUrl: 'https://gw',
+      authToken: 'tk',
+      models: [{ id: 'plain-model' }],
+      wireFormat: 'anthropic',
+    });
+    const env = out.values.env as Record<string, string>;
+    expect(env.ANTHROPIC_MODEL).toBe('plain-model');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined();
+  });
+
+  it('gateway apply 无 models（只 model 单值）：旧行为不变，别名键原样保留', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    const out = gw.apply({
+      view: { env: { ANTHROPIC_DEFAULT_SONNET_MODEL: 'keep-me' } },
+      baseUrl: 'https://gw',
+      authToken: 'tk',
+      model: 'only-model',
+      wireFormat: 'anthropic',
+    });
+    const env = out.values.env as Record<string, string>;
+    expect(env.ANTHROPIC_MODEL).toBe('only-model');
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('keep-me');
+  });
+
+  it('gateway reset：网关四键 + 五档别名键全清', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    const out = gw.reset({
+      env: {
+        ANTHROPIC_BASE_URL: 'u',
+        ANTHROPIC_AUTH_TOKEN: 't',
+        ANTHROPIC_MODEL: 'm',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'o',
+        ANTHROPIC_DEFAULT_FABLE_MODEL: 'f',
+        OTHER: 'keep',
+      },
+    });
+    expect(out.values.env).toEqual({ OTHER: 'keep' });
+  });
 });
 
 describe('ensureTrustAccepted（信任预写）', () => {

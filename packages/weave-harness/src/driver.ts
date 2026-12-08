@@ -1045,6 +1045,19 @@ export interface ConfigGatewayWireFormat {
  * （baseUrl/key/model/wireFormat），web 只渲染表单——不写任何 harness 键形。
  * 缺席（undefined）= 该 harness 无网关引导（web 不出表单/步骤）。
  */
+/** 网关档案的模型清单一条（harness 无关的中立形状；键形投影归 gateway 子面）。 */
+export interface ConfigGatewayModel {
+  /** 模型真名（落到各 harness 配置里的值）。 */
+  id: string;
+  /** 展示名（缺省 = 同 id）。 */
+  name?: string;
+  /**
+   * 档位/角色标记（可缺席）：claude 的别名档（default/opus/sonnet/haiku/fable）、
+   * agy 的默认模型位（'default'）。缺席 = 清单里的普通成员。
+   */
+  tier?: string;
+}
+
 export interface ConfigGatewaySurface {
   /** 表单落哪个档（agy = global / claude、codex = user）。 */
   readonly file: ConfigFileId;
@@ -1058,6 +1071,20 @@ export interface ConfigGatewaySurface {
   /** 线格式候选；>1 个 web 才出选择器。 */
   readonly wireFormats: readonly ConfigGatewayWireFormat[];
   readonly defaultWireFormat: string;
+  /**
+   * 模型槽位词表（可选，缺席 = 无槽位制）：档案清单逐档位落的键组（claude 的
+   * 五档能力映射）。web 按它渲染槽位行，不写 harness 名。
+   */
+  readonly modelSlots?: ReadonlyArray<{ id: string; label: string; optional?: boolean }>;
+  /** 逐模型字段 spec（可选，缺席 = 无逐项制）：喂 web 的逐项编辑器（agy）。 */
+  readonly modelFields?: readonly ConfigFieldSpec[];
+  /** 单值制标记（可选）：清单只作候选，激活只写一个模型键（codex）。 */
+  readonly singleModelField?: boolean;
+  /**
+   * apply 的 sideEffects 会写哪些档（静态已知）：server 预读这些档现值作
+   * `sideViews` 传入，供面在纯函数里做 side 档的合并投影（agy 的 customModels）。
+   */
+  readonly sideFiles?: readonly ConfigFileId[];
   /** 该档现值里网关配置好没有（进度条步骤判读；不猜——探不到给 pending）。 */
   configured(values: Record<string, unknown>): { state: 'ok' | 'pending'; detail?: string };
   /** 三参 + 线格式 → 合并后的整档值（纯函数，写盘归调用方；幂等，未知键原样保留）。 */
@@ -1066,6 +1093,10 @@ export interface ConfigGatewaySurface {
     baseUrl: string;
     authToken: string;
     model?: string;
+    /** 模型清单整组投影（激活带清单的档案时给；缺席 = 只按 model 单值，旧行为）。 */
+    models?: readonly ConfigGatewayModel[];
+    /** side 档现值（只读输入；`sideFiles` 声明的档，server 预读）。 */
+    sideViews?: Partial<Record<ConfigFileId, Record<string, unknown>>>;
     wireFormat: string;
   }): {
     values: Record<string, unknown>;

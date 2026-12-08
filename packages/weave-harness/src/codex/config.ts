@@ -169,6 +169,8 @@ const GATEWAY: ConfigGatewaySurface = {
     { id: 'chat', label: 'Chat Completions' },
   ],
   defaultWireFormat: 'responses',
+  // codex 无多模型键组（model_catalog_json 是读侧文件）——清单只作候选，激活写一个 model 键。
+  singleModelField: true,
 
   configured(values) {
     const providers = isPlainObject(values['model_providers']) ? (values['model_providers'] as Record<string, unknown>) : {};
@@ -185,7 +187,7 @@ const GATEWAY: ConfigGatewaySurface = {
     return { state: 'pending', detail: url ? 'model_provider not pointed' : undefined };
   },
 
-  apply({ view, baseUrl, authToken, model, wireFormat }) {
+  apply({ view, baseUrl, authToken, model, models, wireFormat }) {
     if (!baseUrl) return { values: view };
     const providers = {
       ...(isPlainObject(view['model_providers']) ? (view['model_providers'] as Record<string, unknown>) : {}),
@@ -199,7 +201,8 @@ const GATEWAY: ConfigGatewaySurface = {
       ...(authToken ? { experimental_bearer_token: authToken } : {}),
     };
     const values: Record<string, unknown> = { ...view, model_providers: providers, model_provider: CODEX_GATEWAY_PROVIDER_ID };
-    if (model) values['model'] = model;
+    const chosen = model ?? models?.find((m) => m.tier === 'default' && m.id)?.id ?? models?.find((m) => m.id)?.id;
+    if (chosen) values['model'] = chosen;
     return { values };
   },
 

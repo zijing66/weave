@@ -68,7 +68,7 @@ export const tipsZh = {
   'tips.login.12': '分享页的访客可以发弹幕互动；你在浮球「弹幕记录」发的是全局一条',
   'tips.login.13': '手机把本站加到主屏幕，页面关掉也能收到推送提醒（需 HTTPS）',
   'tips.login.14': '开机自启后台服务：登录系统 weave 就已就绪，不用手动启动',
-  'tips.boot.25': '自定义网关可存多份档案，一键切换；档案还能绑定默认模型，切换时一起换',
+  'tips.boot.25': '自定义网关可存多份档案，一键切换；档案可带整组模型清单，切换时一起换（切换前有预览）',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -133,5 +133,5 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.login.12': 'Guests on a share page can send danmaku; yours from the ball goes globally',
   'tips.login.13': 'Add this site to your phone home screen to get push alerts even with the page closed (HTTPS required)',
   'tips.login.14': 'Launch on login: weave is ready when you sign in to the system, no manual start',
-  'tips.boot.25': 'Save multiple custom gateway profiles and switch with one click; a profile can bind a default model that switches along',
+  'tips.boot.25': 'Save multiple custom gateway profiles and switch with one click; a profile can carry a model list that switches along (with a preview before switching)',
 };

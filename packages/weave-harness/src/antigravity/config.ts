@@ -74,6 +74,9 @@ const USER_KEYS: readonly ConfigKeySpec[] = [
   },
 ] as const;
 
+/** customModels 的逐模型字段表（词表条目与 gateway 子面 modelFields 共用同一份）。 */
+const CUSTOM_MODEL_FIELDS = USER_KEYS.find((k) => k.key === 'customModels')!.fields!;
+
 /** config.json（global 档）词表：gateway 键族（cc-switch 同形）。 */
 const GLOBAL_KEYS: readonly ConfigKeySpec[] = [
   {
@@ -224,6 +227,9 @@ const GATEWAY: ConfigGatewaySurface = {
     { id: 'openai', label: 'OpenAI (chat/completions)' },
   ],
   defaultWireFormat: 'genai',
+  // 档案清单按 customModels 逐项投影（字段表与词表共用同一份）；defaultModel 取 tier='default'。
+  modelFields: CUSTOM_MODEL_FIELDS,
+  sideFiles: ['user'],
 
   configured(values) {
     const gw = isPlainObject(values['gateway']) ? (values['gateway'] as Record<string, unknown>) : {};
@@ -233,18 +239,37 @@ const GATEWAY: ConfigGatewaySurface = {
     return { state: 'pending', detail: url ? 'missing apiKey' : key ? 'missing url' : undefined };
   },
 
-  apply({ view, baseUrl, authToken, model, wireFormat }) {
+  apply({ view, baseUrl, authToken, model, models, sideViews, wireFormat }) {
     const gw: Record<string, unknown> = {
       ...(isPlainObject(view['gateway']) ? (view['gateway'] as Record<string, unknown>) : {}),
     };
     if (baseUrl) gw['url'] = baseUrl;
     if (authToken) gw['apiKey'] = authToken;
-    if (model) gw['defaultModel'] = model;
+    const dflt = model ?? models?.find((m) => m.tier === 'default' && m.id)?.id;
+    if (dflt) gw['defaultModel'] = dflt;
     gw['enabled'] = true;
     gw['wireProtocol'] =
       wireFormat === 'genai' || wireFormat === 'openai' ? wireFormat : this.defaultWireFormat;
     const values: Record<string, unknown> = { ...view, gateway: gw };
     const userValues: Record<string, unknown> = { modelProvider: 'gemini' };
+    if (models && models.length > 0) {
+      // 档案清单 → customModels 逐项投影（合并不删：用户手配的 url/thinkingLevel
+      // 条目保留；customModels 落 user 档——global 档词表不含它，写主档会被滤）。
+      const base = isPlainObject(sideViews?.['user']?.['customModels'])
+        ? (sideViews!['user']!['customModels'] as Record<string, unknown>)
+        : {};
+      const custom: Record<string, unknown> = { ...base };
+      for (const m of models) {
+        if (!m.id) continue;
+        const prev = isPlainObject(custom[m.id]) ? (custom[m.id] as Record<string, unknown>) : {};
+        custom[m.id] = {
+          modelName: m.id,
+          ...prev,
+          ...(m.name && m.name !== m.id && !prev['displayName'] ? { displayName: m.name } : {}),
+        };
+      }
+      userValues['customModels'] = custom;
+    }
     return {
       values,
       sideEffects: [{ file: 'user', values: userValues }],
