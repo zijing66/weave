@@ -34,6 +34,7 @@ import {
   webTerminalAvailabilityOf,
 } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
+import { startupEntriesOf } from './startup-entry';
 import { useSessionStatus } from './session-status-store';
 import { AlertTriangle, ExternalLink, Loader2, Plus, X } from 'lucide-react';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -132,6 +133,7 @@ export function TasksPanel({
     archivedIds,
     archivedByProject,
     loadArchived,
+    startupInstances,
     refresh: refreshStatus,
   } = useSessionStatus();
   // <lg 两屏走查：列表态 ⇄ 右栏全屏态（点会话进、收起回），桌面恒双栏 inline。
@@ -187,43 +189,54 @@ export function TasksPanel({
 
   /** harness 筛选（'' = 全部）：只作用于列表与计数，不动选中态与右栏。 */
   const [harnessFilter, setHarnessFilter] = useState<Harness | ''>('');
-  const sessions = useMemo(
+  /** 启动条目（仅渲染，不进状态总线账本）：本项目未绑活实例派生——server /sessions
+   *  不再合成占位行（2026-12-08 用户裁决），启动反馈/首条消息/进终端/关闭的入口
+   *  长在这些条目上。计数/收纳/归档判据全不受它们影响（计数 = 列表长 − 条目数）。 */
+  const startupEntries = useMemo(
     () =>
-      projectSessions === null || harnessFilter === ''
-        ? projectSessions
-        : projectSessions.filter((s) => s.harness === harnessFilter),
-    [projectSessions, harnessFilter],
+      startupEntriesOf(startupInstances, allSessions ?? []).filter(
+        (s) => s.projectId === projectId && (harnessFilter === '' || s.harness === harnessFilter),
+      ),
+    [startupInstances, allSessions, projectId, harnessFilter],
   );
+  const sessions = useMemo(() => {
+    if (projectSessions === null) return null;
+    const real =
+      harnessFilter === ''
+        ? projectSessions
+        : projectSessions.filter((s) => s.harness === harnessFilter);
+    return [...real, ...startupEntries];
+  }, [projectSessions, startupEntries, harnessFilter]);
 
   /** 会话行的同步影子：等「转绿」时要现读最新行，拿不到下一次 render 的闭包。 */
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
 
   /** 选中的会话不在默认账上（已收纳——默认查询不含那批行）：补拉一拍收纳区。
-   *  搜索/深链跳进来的旧会话靠它把行带回账上，`openConv` 才解得出 harness。 */
+   *  搜索/深链跳进来的旧会话靠它把行带回账上，`openConv` 才解得出 harness。
+   *  启动条目不触发（那是实例 id，不是收纳成员——白拉一拍）。 */
   const archivedPullTried = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!selectedId || allSessions === null) return;
     if (allSessions.some((s) => s.sessionId === selectedId)) return;
+    if (startupEntries.some((s) => s.sessionId === selectedId)) return;
     if (archivedPullTried.current.has(selectedId)) return;
     archivedPullTried.current.add(selectedId);
     void loadArchived();
-  }, [selectedId, allSessions, loadArchived]);
+  }, [selectedId, allSessions, startupEntries, loadArchived]);
   /** 选中行的 harness（行后到 = 补拉完成/行补丁）：变了才重试挂对话。 */
   const selectedHarness = sessions?.find((s) => s.sessionId === selectedId)?.harness;
 
-  /** 占位行退场跟移：选中是占位行（sessionId = instanceId，建档前的合成卡）且
-   *  真行已出现 → 选中切到真行。真行 = `webInstanceId` 与占位行的 instanceId
+  /** 启动条目退场跟移：选中是启动条目（sessionId = instanceId，未建档实例）且
+   *  真行已出现 → 选中切到真行。真行 = `webInstanceId` 与条目的 instanceId
    *  **精确相等**（服务端从实例绑定派生的锚）——同项目多开各绑各的，绝不按
    *  项目/harness/时间猜（猜会切到别人的会话）。 */
-  const placeholderSelected = sessions?.find((s) => s.sessionId === selectedId && s.placeholder);
+  const startupSelected = startupEntries.find((s) => s.sessionId === selectedId);
   const promotedId = useMemo(() => {
-    if (!placeholderSelected) return null;
-    const anchor = placeholderSelected.sessionId;
-    return (
-      (sessions ?? []).find((s) => !s.placeholder && s.webInstanceId === anchor)?.sessionId ?? null
-    );
-  }, [placeholderSelected, sessions]);
+    if (!startupSelected) return null;
+    const anchor = startupSelected.sessionId;
+    return (allSessions ?? []).find((s) => s.webInstanceId === anchor)?.sessionId ?? null;
+  }, [startupSelected, allSessions]);
   useEffect(() => {
     if (promotedId && promotedId !== selectedId) setSelectedId(promotedId);
   }, [promotedId, selectedId]);
@@ -564,6 +577,14 @@ export function TasksPanel({
   const webTerminalEntry = (
     sessionId: string,
   ): { available: boolean; reason?: 'busy' | 'gone'; onOpen: () => void } | null => {
+    // 启动条目（未绑实例）恒 live——实例就是终端本体，直接进 TUI。
+    const startup = startupEntries.find((s) => s.sessionId === sessionId);
+    if (startup) {
+      return {
+        available: true,
+        onOpen: () => showWebTerminal(sessionId, sessionId, harnessUiOf(startup.harness as Harness).label),
+      };
+    }
     const row = projectSessions?.find((x) => x.sessionId === sessionId);
     if (!row?.webInstanceId) return null;
     const avail = webTerminalAvailabilityOf(row);
@@ -577,35 +598,23 @@ export function TasksPanel({
   /** 新建会话：在项目**已打开的终端**里起一个新会话（服务端把 harness 裸 bin
       打进该项目既有 pane 的分屏；没有已开终端时 409——按钮也据此置灰）。
       fb 键按项目隔离：loading 在途吞连点，防重复 spawn。
-      **loading 挂到新会话行进列表为止**（同开终端口径——「已 spawn、行还没到」的
-      空窗里按钮还在转圈、点不动，不会多起一个 claude）；不落会话行的 harness
-      （生命周期表里没有会话标记事件，如 codex）没有新行可等，POST 回即收圈。 */
+      headless 分支：POST 返回（instanceId 到手）即收圈并选中启动条目、直接挂对话
+      （harness 来自弹层的选择，不需要等任何行）——会话列表不再合成占位行
+      （2026-12-08 用户裁决），绑定落地由 agentInstances 快照帧驱动退场跟移。
+      外部终端分支**loading 挂到新会话行进列表为止**（同开终端口径）；不落会话行的
+      harness（生命周期表里没有会话标记事件，如 codex）没有新行可等，POST 回即收圈。 */
   const runNewSession = useCallback(
     (harness?: Harness): void => {
       void fb.run(
         `newSession:${projectId}`,
         async () => {
           if (headlessNewSession || webMode) {
-            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——会话行绑定
-            // 落地后终端按钮转绿，再点那一下才进 TUI。等待按**实例锚**：占位行
-            // `sessionId === instanceId`、真行 `webInstanceId === instanceId` 精确
-            // 命中（服务端回执带 instanceId）——不扫「列表里多出来的行」，同项目
-            // 并发新建也不会选到别人的会话。
+            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话
+            // （发送链经 unboundInstanceOf 认 instanceId），会话行绑定落地后终端
+            // 按钮转绿，再点那一下才进 TUI。
             const res = await api.startHeadlessSession(projectId, harness);
-            await gate.current.wait(`new:${projectId}:${res.instanceId}`, () => {
-              const rows = sessionsRef.current ?? [];
-              return (
-                rows.some((s) => s.sessionId === res.instanceId || s.webInstanceId === res.instanceId) ===
-                true
-              );
-            });
-            const hit = (sessionsRef.current ?? []).find(
-              (s) => s.sessionId === res.instanceId || s.webInstanceId === res.instanceId,
-            );
-            if (hit) {
-              setSelectedId(hit.sessionId);
-              if (!isDesktop) setPaneOpen(true);
-            }
+            setSelectedId(res.instanceId);
+            if (!isDesktop) setPaneOpen(true);
             return;
           }
           const known = new Set((sessionsRef.current ?? []).map((s) => s.sessionId));
@@ -684,14 +693,18 @@ export function TasksPanel({
   );
 
   /** 已挂载的对话：选中哪个会话就挂哪个（能力矩阵按 harness 解不出能力的不挂，
-   *  右栏留在事件链）。挂上就不再卸——切走只是藏起来，草稿与已选图片都还在。 */
+   *  右栏留在事件链）。挂上就不再卸——切走只是藏起来，草稿与已选图片都还在。
+   *  启动条目（未建档实例）没有真行可查：harness 从条目上取（spawn 时已知），
+   *  发送链在服务端经 unboundInstanceOf 认 instanceId。 */
   const [convs, setConvs] = useState<ReadonlyMap<string, ConvTarget>>(new Map());
   const openConv = useCallback(
     (sessionId: string): void => {
       // 现读影子，不把 sessions 放进依赖：否则每条 SSE 事件都换一次身份，
       // 关掉的对话会被下一次列表刷新自动重挂回来。
       const row = sessionsRef.current?.find((s) => s.sessionId === sessionId);
-      const capability = row?.harness ? capabilityMap.get(row.harness) : undefined;
+      const capability = row?.harness
+        ? capabilityMap.get(row.harness)
+        : capabilityMap.get((startupEntries.find((s) => s.sessionId === sessionId)?.harness ?? '') as Harness);
       if (!capability) return;
       setConvs((prev) => {
         if (prev.has(sessionId)) return prev;
@@ -705,7 +718,7 @@ export function TasksPanel({
         return next;
       });
     },
-    [capabilityMap, projectId],
+    [capabilityMap, projectId, startupEntries],
   );
   useEffect(() => {
     if (selectedId) openConv(selectedId);
@@ -1115,7 +1128,9 @@ export function TasksPanel({
             {t('tasks.listTitle')}
           </h3>
           <span className="new-session-count shrink-0 text-11 text-neutral-500">
-            {sessions === null ? t('hooks.loading') : String(sessions.length)}
+            {sessions === null
+              ? t('hooks.loading')
+              : String(sessions.length - startupEntries.length)}
           </span>
           {/* 新建会话：不依赖已开终端——落点由终端后端自决（复用本项目的 pane
               分屏，没有就新开一个；连实例都没开时服务端报因，前端 toast 转达）。

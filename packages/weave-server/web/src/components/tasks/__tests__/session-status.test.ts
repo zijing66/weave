@@ -17,7 +17,7 @@ const base: StatusInput = {
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
 
 describe('deriveSessionStatus', () => {
-  it('placeholder 恒判占位态（压过一切——宿主未建档的合成行无事实可判）', () => {
+  it('placeholder 恒判占位态（压过一切——启动实例条目无事实可判）', () => {
     expect(
       deriveSessionStatus({ ...base, placeholder: true, latestEventType: 'SessionEnd' }),
     ).toBe('placeholder');
