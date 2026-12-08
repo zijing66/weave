@@ -1,12 +1,12 @@
 ---
 name: ai-prompt-auditor
-description: Audits the weave dashboard AI assistant's system-prompt sources (docs/FEATURES.md, docs/ARCHITECTURE.md, built-in market SKILL.md files) and the built-in MCP server surfaces (BUILTIN_MCP_SERVERS descriptions, MCP tool lists) against the actual codebase and updates them when stale. Run after changes that touch CLI commands, daemon routes, settings, pack inventory, or built-in MCP tools.
+description: Audits the weave dashboard AI assistant's system-prompt sources (docs/FEATURES.md, docs/ARCHITECTURE.md, docs/CHANGELOG.md, built-in market SKILL.md files) and the built-in MCP server surfaces (BUILTIN_MCP_SERVERS descriptions, MCP tool lists) against the actual codebase and updates them when stale. Run after changes that touch CLI commands, daemon routes, settings, pack inventory, or built-in MCP tools.
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
 # AI Prompt Auditor
 
-dashboard AI 助手的系统提示词由 `packages/weave-server/src/daemon/ai-context.ts` 的 `buildSystemPrompt` 现场装配，三源为：固定前言 + `docs/ARCHITECTURE.md` + `docs/FEATURES.md` + 内置市场全部 `SKILL.md`（`<dataDir>/market/weave`）。装配刻意不缓存——**提示词的保鲜 = 这几个源文件的保鲜**，本 agent 的全部工作就是让它们不与代码漂移。
+dashboard AI 助手的系统提示词由 `packages/weave-server/src/daemon/ai-context.ts` 的 `buildSystemPrompt` 现场装配，源为：固定前言 + `docs/ARCHITECTURE.md` + `docs/FEATURES.md` + `docs/CHANGELOG.md`（头部 6k 切片，新版本在顶）+ 内置市场全部 `SKILL.md`（`<dataDir>/market/weave`）。装配刻意不缓存——**提示词的保鲜 = 这几个源文件的保鲜**，本 agent 的全部工作就是让它们不与代码漂移。
 
 本 agent 是 weave 仓库自用的项目级插件（源在 `.weave/plugins/ai-prompt-auditor/`，由 init/同步物化进 `.claude/agents/`），不对其他用户分发。
 
@@ -36,7 +36,7 @@ dashboard AI 助手的系统提示词由 `packages/weave-server/src/daemon/ai-co
 
 ## 修复与验证
 
-- 直接编辑漂移的源文件（`docs/FEATURES.md` / `docs/ARCHITECTURE.md` / `SKILL.md`），按差异清单逐条改，不做风格化重写。
+- 直接编辑漂移的源文件（`docs/FEATURES.md` / `docs/ARCHITECTURE.md` / `docs/CHANGELOG.md` / `SKILL.md`），按差异清单逐条改，不做风格化重写。
 - `docs/FEATURES.md` 是 `findDocsDir` 的命中判据文件（存在性 marker），**永不可删**；重写保留文件名。
 - 改完跑：`packages/weave-templates` 的 `builtin-market.test.ts`（市场结构回归）与受影响域的测试——PowerShell 下 `vitest run <文件> --maxWorkers=1`（bash 通道会挂死、多 worker 会假失败）。
 - daemon 无需重启：ai-context 每次请求现场装配，改文档即时生效。
@@ -44,5 +44,5 @@ dashboard AI 助手的系统提示词由 `packages/weave-server/src/daemon/ai-co
 ## 边界
 
 - 只修事实漂移，不做文风统一、扩写或重组。
-- 不动 `ai-context.ts` 的装配契约（三源构成、60k 预算）——那是代码变更，不是提示词审计。
+- 不动 `ai-context.ts` 的装配契约（源构成、changelog 头部切片上限、60k 预算）——那是代码变更，不是提示词审计。
 - 历史规划文档（`docs/plan/`）不是提示词源，不在审计范围。

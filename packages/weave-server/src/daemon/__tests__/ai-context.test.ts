@@ -46,6 +46,25 @@ describe('ai-context', () => {
     expect(ctx.prompt).toContain('越界');
   });
 
+  it('changelog：注入头部切片（最近版本），旧内容截掉', () => {
+    const root = temp('changelog');
+    mkdirSync(path.join(root, 'docs'), { recursive: true });
+    writeFileSync(path.join(root, 'docs', 'FEATURES.md'), '# f', 'utf8');
+    const tail = '旧版本内容。'.repeat(1000);
+    writeFileSync(
+      path.join(root, 'docs', 'CHANGELOG.md'),
+      `## v9.9.9\n- 最新变更要点\n${tail}\n<!-- tail-marker -->`,
+      'utf8',
+    );
+    const dataRoot = path.join(root, 'data');
+
+    const ctx = buildSystemPrompt({ dataRoot, cwd: root });
+
+    expect(ctx.labels).toContain('docs/CHANGELOG.md(最近变更)');
+    expect(ctx.prompt).toContain('最新变更要点');
+    expect(ctx.prompt).not.toContain('tail-marker');
+  });
+
   it('docs 缺失（安装态 cwd 不落仓库）→ 降级只注入技能，不报错', () => {
     const root = temp('nodocs');
     const dataRoot = path.join(root, 'data');

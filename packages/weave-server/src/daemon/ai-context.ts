@@ -3,7 +3,8 @@ import path from 'node:path';
 import { builtinMarketDir } from '../market/builtin.js';
 
 /**
- * AI 助手的系统上下文装配——精选三源：`docs/ARCHITECTURE.md` + `docs/FEATURES.md`
+ * AI 助手的系统上下文装配——精选四源：`docs/ARCHITECTURE.md` + `docs/FEATURES.md`
+ * + `docs/CHANGELOG.md`（只取头部——新版本在顶，头切即最近变更）
  * + 内置技能的 `SKILL.md`（经 `<dataRoot>/market/weave` 运行时可达，不硬编码包路径）。
  *
  * 刻意**不做进程内缓存**：装配是几毫秒级的文件读，而一次 LLM 调用是秒级；
@@ -17,6 +18,8 @@ const MAX_CONTEXT_CHARS = 60_000;
 const MAX_SKILL_FILES = 40;
 /** docs 向上查找的层数上限。 */
 const DOCS_SEARCH_DEPTH = 6;
+/** changelog 注入的头部切片上限（追加型文件，头切即最近版本；旧版本越排越后自然退役）。 */
+const CHANGELOG_HEAD_CHARS = 6_000;
 
 export interface AiContextResult {
   /** 可直接作 system message 的全文。 */
@@ -70,7 +73,7 @@ function readText(file: string): string | null {
   }
 }
 
-/** 装配系统提示词（三源 + 固定前言）。 */
+/** 装配系统提示词（docs 三件 + 技能 + 固定前言）。 */
 export function buildSystemPrompt(deps: { dataRoot: string; cwd?: string }): AiContextResult {
   const sources: Array<{ label: string; text: string }> = [];
 
@@ -81,6 +84,10 @@ export function buildSystemPrompt(deps: { dataRoot: string; cwd?: string }): AiC
       if (!existsSync(file)) continue;
       const text = readText(file);
       if (text) sources.push({ label: `docs/${name}`, text });
+    }
+    const changelog = readText(path.join(docsDir, 'CHANGELOG.md'));
+    if (changelog) {
+      sources.push({ label: 'docs/CHANGELOG.md(最近变更)', text: changelog.slice(0, CHANGELOG_HEAD_CHARS) });
     }
   }
 

@@ -1059,6 +1059,26 @@ export interface ConfigGatewayModel {
   tier?: string;
 }
 
+/**
+ * 默认权限子面：把「模型默认权限档」写进 harness 自己的配置文件（配置页向导的
+ * 可选步，推荐档 = 全部权限）。档位词表、键形、投影全归 harness；`current`
+ * 对不上词表（用户手配了别的组合）答 null，不猜档。
+ */
+export interface ConfigPermissionsSurface {
+  /** 落哪个档（三家恒 'user'）。 */
+  readonly file: ConfigFileId;
+  /** 档位词表（label/description 用英文原文，同配置面约定）。 */
+  readonly modes: ReadonlyArray<{ id: string; label: string; description?: string }>;
+  /** 推荐档 id（= 全部权限档）。 */
+  readonly recommended: string;
+  /** 现配置落在哪个档；未配置或组合对不上词表 = null。 */
+  current(values: Record<string, unknown>): string | null;
+  /** 纯函数投影：现值 + 档位 → 整档新值（未知键原样保留）。 */
+  apply(values: Record<string, unknown>, mode: string): Record<string, unknown>;
+  /** 清除：删本面写过的键，回宿主默认语义（纯函数）。 */
+  reset(values: Record<string, unknown>): Record<string, unknown>;
+}
+
 export interface ConfigGatewaySurface {
   /** 表单落哪个档（agy = global / claude、codex = user）。 */
   readonly file: ConfigFileId;
@@ -1196,6 +1216,11 @@ export interface ConfigSurface {
     /** 项目视图落哪个档（支持项目级网关覆盖的 harness 才给；缺省 = 无项目级）。 */
     projectFile?: ConfigFileId;
   };
+  /**
+   * 默认权限子面（可选）：缺席 = 该 harness 无持久化权限键（向导不出该步）。
+   * 档位 = 键值组合，投影全归面（apply 纯函数），server/web 零键形。恒用户级档。
+   */
+  readonly permissions?: ConfigPermissionsSurface;
   /** 活文件原文 → 值对象（解析失败抛错，调用方给 400）。 */
   parseRaw(text: string): Record<string, unknown>;
   /** 值对象 → 活文件原文（write 落盘前的最后一跳，格式归 harness）。 */

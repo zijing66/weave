@@ -664,10 +664,10 @@ export async function handleProjectRoutes(
     return true;
   }
 
-  // GET /harness-setup-steps — 配置页三步（安装 → 登录与网关 → 通用配置）。
+  // GET /harness-setup-steps — 配置页三/四步（安装 → 登录与网关 → 默认权限[可选] → 通用配置）。
   // 步骤清单与状态全按能力面派生（安装命令/官网归 HARNESS_INSTALL、认证态归
-  // authProbe、网关键形归 config.gateway），状态即时探测、不落进度账（重启/换机
-  // 天然正确）。web 是一份通用步骤条，不写 harness 名。
+  // authProbe、网关键形归 config.gateway、权限档位归 config.permissions），状态即时
+  // 探测、不落进度账（重启/换机天然正确）。web 是一份通用步骤条，不写 harness 名。
   if (pathname === '/harness-setup-steps' && req.method === 'GET') {
     const url = new URL(req.url ?? '', 'http://x');
     const harness = url.searchParams.get('harness');
@@ -792,7 +792,27 @@ export async function handleProjectRoutes(
       gateway: gatewayPart,
     });
 
-    // ③ 通用配置：有 config 面 = 可管理（管理落点，不是里程碑）。模型配置已并入
+    // ③ 默认权限（可选增强，面缺席 = 不出步）：档位词表随步下发，state 按
+    // 反向识别判（已配档 = ok，未配 = pending；可选步不挡后续）。
+    if (surface?.permissions) {
+      let permCurrent: string | null = null;
+      try {
+        permCurrent = surface.permissions.current(await surface.read(surface.permissions.file, { projectPath: null, homedir: os.homedir() }));
+      } catch {
+        permCurrent = null;
+      }
+      steps.push({
+        id: 'permissions',
+        state: permCurrent != null ? 'ok' : 'pending',
+        optional: true,
+        file: surface.permissions.file,
+        modes: surface.permissions.modes,
+        recommended: surface.permissions.recommended,
+        current: permCurrent,
+      });
+    }
+
+    // ④ 通用配置：有 config 面 = 可管理（管理落点，不是里程碑）。模型配置已并入
     // 步②网关表单（2026-12-08 用户裁决：步②已含步③内容，删独立模型步）。
     steps.push({ id: 'general', state: surface ? 'ok' : 'unsupported' });
 
