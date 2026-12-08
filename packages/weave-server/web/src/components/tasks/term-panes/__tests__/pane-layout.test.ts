@@ -4,6 +4,7 @@ import {
   adjustWeights,
   decodeLayout,
   encodeLayout,
+  gridFill,
   layoutGeometry,
   paneCount,
   paneIdsOf,
@@ -135,5 +136,84 @@ describe('序列化', () => {
     expect(decodeLayout('not json')).toBeNull();
     expect(decodeLayout('{"v":99,"node":{"kind":"pane","paneId":"a"}}')).toBeNull();
     expect(decodeLayout('{"v":1,"node":{"kind":"split","dir":"row","children":[]}}')).toBeNull();
+  });
+});
+
+describe('gridFill（网格补缺落位）', () => {
+  it('空树 → 单 pane', () => {
+    expect(gridFill(null, 'a')).toEqual(leaf('a'));
+  });
+
+  it('按行填充：1 → 1 2 → 1 2 / 3 → 1 2 / 3 4', () => {
+    let node = gridFill(null, '1')!;
+    node = gridFill(node, '2')!;
+    expect(node).toEqual({
+      kind: 'split', dir: 'row',
+      children: [leaf('1'), leaf('2')], weights: [0.5, 0.5],
+    });
+    node = gridFill(node, '3')!;
+    expect(node).toEqual({
+      kind: 'split', dir: 'col',
+      children: [{
+        kind: 'split', dir: 'row', children: [leaf('1'), leaf('2')], weights: [0.5, 0.5],
+      }, leaf('3')], weights: [0.5, 0.5],
+    });
+    node = gridFill(node, '4')!;
+    expect(node).toEqual({
+      kind: 'split', dir: 'col',
+      children: [
+        { kind: 'split', dir: 'row', children: [leaf('1'), leaf('2')], weights: [0.5, 0.5] },
+        { kind: 'split', dir: 'row', children: [leaf('3'), leaf('4')], weights: [0.5, 0.5] },
+      ], weights: [0.5, 0.5],
+    });
+  });
+
+  it('半行补缺：1 2 / 3 → 1 2 / 4 3（已有 pane 不动）', () => {
+    const before: LayoutNode = {
+      kind: 'split', dir: 'col',
+      children: [
+        { kind: 'split', dir: 'row', children: [leaf('1'), leaf('2')], weights: [0.5, 0.5] },
+        leaf('3'),
+      ], weights: [0.5, 0.5],
+    };
+    expect(gridFill(before, '4')!).toEqual({
+      kind: 'split', dir: 'col',
+      children: [
+        { kind: 'split', dir: 'row', children: [leaf('1'), leaf('2')], weights: [0.5, 0.5] },
+        { kind: 'split', dir: 'row', children: [leaf('3'), leaf('4')], weights: [0.5, 0.5] },
+      ], weights: [0.5, 0.5],
+    });
+  });
+
+  it('存量六连单行折行：顺序不变', () => {
+    let node: LayoutNode = leaf('p0');
+    for (let i = 1; i < 6; i++) node = placePane(node, paneIdsOf(node).at(-1)!, null, 'right', `p${i}`)!;
+    const filled = gridFill(node, 'x')!;
+    expect(paneIdsOf(filled)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'x']);
+    expect(filled.kind).toBe('split');
+    expect((filled as { dir: string }).dir).toBe('col');
+  });
+
+  it('非均权（拖过分隔条）：折行时权重原样保留', () => {
+    const two = placePane(leaf('a'), 'a', null, 'right', 'b')!;
+    const uneven = adjustWeights(two, [], 0, 0.2);
+    const filled = gridFill(uneven, 'c')!;
+    expect(paneIdsOf(filled)).toEqual(['a', 'b', 'c']);
+    const rows = (filled as { children: LayoutNode[] }).children;
+    expect((rows[0] as { weights: number[] }).weights[0]).toBeGreaterThan(0.5);
+  });
+
+  it('嵌套 split（手排过）→ null（fallback 原落位）', () => {
+    let node: LayoutNode = leaf('a');
+    node = placePane(node, 'a', null, 'right', 'b')!;
+    node = placePane(node, 'a', null, 'bottom', 'c')!;
+    expect(gridFill(node, 'd')).toBeNull();
+  });
+
+  it('roundtrip：gridFill 产物可序列化还原', () => {
+    let node = gridFill(null, '1')!;
+    node = gridFill(node, '2')!;
+    node = gridFill(node, '3')!;
+    expect(decodeLayout(encodeLayout(node))).toEqual(node);
   });
 });

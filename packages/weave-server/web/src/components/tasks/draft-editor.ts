@@ -364,6 +364,36 @@ export function writeDraftSnapshot(sessionId: string, snap: DraftSnapshot | null
   }
 }
 
+/** 跨窗交接（主窗 ↔ 弹出框架页）：本窗草稿经 localStorage 递给别的窗——
+ *  sessionStorage 每窗各一份、跨窗不通；切换（弹出/切回）时各写一次，接收窗
+ *  挂载时读走即删。键不带 sessionId：一次只交接一扇（当前切换的那扇）。 */
+const HANDOFF_KEY = 'weave:draft-handoff';
+const HANDOFF_TTL_MS = 30_000;
+
+export function handoffDraft(sessionId: string, snap: DraftSnapshot | null): void {
+  try {
+    if (snap) localStorage.setItem(HANDOFF_KEY, JSON.stringify({ sessionId, snap, at: Date.now() }));
+    else localStorage.removeItem(HANDOFF_KEY);
+  } catch {
+    /* 写不进就算了：退化为不交接 */
+  }
+}
+
+/** 读走交接账（有就删）：只收属于 sessionId 的；过期（30s 无窗认领）即弃。 */
+export function takeHandoffDraft(sessionId: string): DraftSnapshot | null {
+  try {
+    const raw = localStorage.getItem(HANDOFF_KEY);
+    if (!raw) return null;
+    localStorage.removeItem(HANDOFF_KEY);
+    const parsed = JSON.parse(raw) as { sessionId?: string; snap?: DraftSnapshot; at?: number };
+    if (parsed.sessionId !== sessionId || !parsed.snap || !Array.isArray(parsed.snap.parts)) return null;
+    if (!parsed.at || Date.now() - parsed.at > HANDOFF_TTL_MS) return null;
+    return parsed.snap;
+  } catch {
+    return null;
+  }
+}
+
 /** 一段文本里**有没有可能**含引用表达式（`@` 前面是空白或行首）。
  *  粘贴走这条快路：整段连一个候选都没有，就不必往服务端问一趟认引用——
  *  纯文本粘贴卡顿的主因就是那一趟网络来回。 */
