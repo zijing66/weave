@@ -22,6 +22,7 @@ import {
   withNarration,
   withPreQuestion,
   withRewinds,
+  withWidgets,
   readConvCache,
   writeConvCache,
   pruneConvCache,
@@ -2167,5 +2168,46 @@ describe('openTerminalStateOf（终端按钮：本地反馈优先，其次服务
 
   it('两边都没有 → idle', () => {
     expect(openTerminalStateOf('idle', false)).toBe('idle');
+  });
+});
+
+describe('withWidgets（widget 附着按时刻落轮）', () => {
+  const conv = (id: number, over: Partial<ConvEntry> = {}): ConvEntry => ({
+    key: `e${id}`,
+    eventId: id,
+    role: 'user',
+    at: at(id),
+    text: `msg ${id}`,
+    ...over,
+  });
+  const widget = { resourceUri: 'ui://x/y.html', visibility: ['model' as const], displayMode: null };
+  const widgets = (callId: string, callAtMin: number) => ({
+    supported: true,
+    calls: [{ callId, at: at(callAtMin), toolKey: 'srv/tool', server: 'srv', tool: 'tool', input: {}, status: 'ok' as const, output: null, widget }],
+    bindings: [{ callId, server: 'srv', tool: 'tool', widget }],
+  });
+
+  it('调用落到所属轮的收尾气泡（时刻 ≤ 收尾的第一枚 assistant）', () => {
+    const entries = [conv(1), conv(5, { role: 'assistant' }), conv(9, { role: 'assistant' })];
+    const out = withWidgets(entries, widgets('c1', 3));
+    expect(out[1]?.widgets).toHaveLength(1);
+    expect(out[1]?.widgets?.[0]).toMatchObject({ callId: 'c1', server: 'srv' });
+    expect(out[2]?.widgets).toBeUndefined();
+  });
+
+  it('widget=null 的绑定不摆；旁白段不算收尾气泡', () => {
+    const entries = [conv(1), conv(5, { role: 'assistant', narration: true }), conv(9, { role: 'assistant' })];
+    const out = withWidgets(entries, {
+      supported: true,
+      calls: [{ callId: 'c1', at: at(3), toolKey: 's/t', server: 's', tool: 't', input: {}, status: null, output: null, widget: null }],
+      bindings: [{ callId: 'c1', server: 's', tool: 't', widget: null }],
+    });
+    expect(out.every((e) => e.widgets === undefined)).toBe(true);
+  });
+
+  it('调用轮还没有收尾（生成中）→ 暂不挂，等下一拍重并', () => {
+    const entries = [conv(1)];
+    const out = withWidgets(entries, widgets('c1', 3));
+    expect(out.every((e) => e.widgets === undefined)).toBe(true);
   });
 });

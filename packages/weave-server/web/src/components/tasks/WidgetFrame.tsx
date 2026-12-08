@@ -278,31 +278,27 @@ export function WidgetFrame({ binding, sessionId, harness, projectPath }: Widget
   );
 }
 
-/** 气泡附着区：绑定成功的调用渲染 WidgetFrame，绑定不出的一行降级占位。 */
+/** 气泡附着区：只摆声明了 widget 的绑定（widget:null = 该工具本就没有 App
+ *  界面，不是异常，不摆——占位是「声明了但 server 掉线」的场景，归 Frame 内部）。 */
 export function WidgetBubbles({ bindings, sessionId, harness, projectPath }: {
   bindings: readonly WidgetBinding[];
   sessionId: string;
   harness: string;
   projectPath: string;
 }) {
+  const rendered = bindings.filter((b) => b.widget != null);
+  if (rendered.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5">
-      {bindings.map((b) =>
-        b.widget ? (
-          <WidgetFrame
-            key={b.callId}
-            binding={b}
-            sessionId={sessionId}
-            harness={harness}
-            projectPath={projectPath}
-          />
-        ) : (
-          <div key={b.callId} className="rounded-md border border-edge/[0.12] bg-neutral-950/40 px-3 py-2 text-11 text-neutral-500">
-            {`${b.server}/${b.tool} — `}
-            <span className="text-neutral-600">{`MCP App widget`}</span>
-          </div>
-        ),
-      )}
+      {rendered.map((b) => (
+        <WidgetFrame
+          key={b.callId}
+          binding={b}
+          sessionId={sessionId}
+          harness={harness}
+          projectPath={projectPath}
+        />
+      ))}
     </div>
   );
 }

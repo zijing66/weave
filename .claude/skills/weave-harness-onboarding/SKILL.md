@@ -1,6 +1,6 @@
 ---
 name: weave-harness-onboarding
-description: "给 weave 接入一个新 coding-agent harness 的通用操作手册。核心是「两条注册表铁律 + 编译器催补」：core 的 HARNESS_NAMES 是全仓唯一名单来源，11 张 satisfies 表编译期逐表催补；harness 包按 23 槽能力面实现（不支持也是面，逐槽判定与实现规则见 references/slots.md），server/cli/web 只装配不写 harness 分支。附完整走查清单（core → harness driver → init 模板 → 首装引导 → 验证纪律）与一个已落地的完整案例（antigravity CLI，含全部实测坑：hooks 形状、判活缺口、撞车点）。当任务涉及接入新 harness / 给 weave 加新 coding-agent 支持 / 评估某 CLI 工具能否接入 / 实现或补全某个能力槽（capture、logs、messaging、liveness、narration、config……）时使用。"
+description: "给 weave 接入一个新 coding-agent harness 的通用操作手册。核心是「两条注册表铁律 + 编译器催补」：core 的 HARNESS_NAMES 是全仓唯一名单来源，11 张 satisfies 表编译期逐表催补；harness 包按 24 槽能力面实现（不支持也是面，逐槽判定与实现规则见 references/slots.md），server/cli/web 只装配不写 harness 分支。附完整走查清单（core → harness driver → init 模板 → 首装引导 → 验证纪律）与一个已落地的完整案例（antigravity CLI，含全部实测坑：hooks 形状、判活缺口、撞车点）。当任务涉及接入新 harness / 给 weave 加新 coding-agent 支持 / 评估某 CLI 工具能否接入 / 实现或补全某个能力槽（capture、logs、messaging、liveness、narration、config……）时使用。"
 metadata:
   version: "0.3"
   author: weave
@@ -21,9 +21,9 @@ metadata:
 - 同文件的约 11 张 `satisfies Record<Harness, …>` 表**编译期逐表催补**：`HARNESS_EVENTS`（事件词表）/ `HARNESS_TOOL_EVENTS`（回合在跑信号）/ `INJECTABLE_EVENTS`（可注入事件）/ `TITLE_EFFECTIVE_EVENTS` / `HARNESS_DIRS`（项目目录）/ `HARNESS_INSTRUCTION_FILES` / `HARNESS_LOCAL_INSTRUCTION_FILES` / `HARNESS_LIFECYCLE`（open/close/sessionMarkers/sessionExit）/ `HARNESS_SHELL_DISCARD_GRACE_MS`（空壳豁免窗，判不动给 null）/ `HARNESS_COMPACTION` / `HARNESS_SESSION_CONTROL`（mode/model/effort 词表）。漏加即编译失败，照着编译错误逐表填。
 - 表取值原则：**实测过才写死，没实测就如实空**（`closeFailed: []`、`TITLE_EFFECTIVE_EVENTS: []`、grace `null`）——不冒充分类，缺行比错行好。
 
-### 1.2 23 槽能力面（driver.ts 是槽清单唯一权威）
+### 1.2 24 槽能力面（driver.ts 是槽清单唯一权威）
 
-- `packages/weave-harness/src/driver.ts` 的 `HarnessCapability` 是槽清单唯一权威（init/events/assets/resume/detect/plugins/pluginState/messaging/questions/capture/statusline/logs/config/edits/images/narration/commands/provision/liveness/rewind/activity/usage）。
+- `packages/weave-harness/src/driver.ts` 的 `HarnessCapability` 是槽清单唯一权威（init/events/assets/resume/detect/plugins/pluginState/messaging/questions/capture/statusline/logs/config/edits/images/promptOrigins/narration/commands/provision/liveness/rewind/activity/usage/widgets）。
 - **逐槽判定与实现规则见 [`references/slots.md`](references/slots.md)**——每槽三样：判定（什么事实决定做不做）/ 实现要点（接口关键项 + 参照谁）/ 坑（实测踩过的）。接口形状以 driver.ts 的 interface 原文为准，规则文件不复制定义。
 - **「不支持也是面」**：messaging 全 null + `unsupportedReasons`（前端才答得出「为什么置灰」）；null 同时给 reason 的槽不许留白。
 - `HARNESS_DRIVERS satisfies Record<Harness, HarnessDriver>`（`registry-wiring.ts`）编译期催补——driver 不实现全部槽，capabilities 按实现清单声明。
@@ -70,20 +70,20 @@ metadata:
 - **闸 3 关键路径完整**：`装机 → 认证 → 无头单发 → 会话标识 → 续跑` 会话主干五环逐环确认对应槽 ≥1 分——任一环 0 分 = 主干断裂，接不了（起不了会话、认不了会话或续不了会话，其余槽全满分也无意义）。
 - **闸 4 事件回流**：events 槽与落盘面（narration/logs）至少一条 ≥1——两条全 0 = weave 看不见会话（事件采不到、转录读不了），接不了。
 
-**第二层：逐槽评分（唯一评分表）**——槽清单以 `driver.ts` 的 `HarnessCapability` 为唯一权威（**现 23 槽**——CLAUDE.md「二十二槽」口径外已新增 promptOrigins），逐槽打分，每槽 0/1/2（2=实测可用、1=有替代路径/未实测、0=缺失或不可达；非 2 分必附证据与分级），满分 46。**未接入的 harness 也全表评**：装上试跑过的槽记实测证据，装不上的槽按调研取证记【计】/【未】分。**调研取证优先级 = 官方文档 > 安装文件（二进制/包内 schema、changelog、README）> 网络搜索**——高优来源与低优来源冲突时以高优为准，冲突本身记进证据。评分示例（节选）：resume 槽判据 = `--resume` 类语义存在且续跑不重置模型/模式；messaging 槽判据 = 程序化输入通道存在（全 null = 1 分显式缺席，不是 0）。
+**第二层：逐槽评分（唯一评分表）**——槽清单以 `driver.ts` 的 `HarnessCapability` 为唯一权威（**现 24 槽**——CLAUDE.md「二十二槽」口径外已新增 promptOrigins 与 widgets），逐槽打分，每槽 0/1/2（2=实测可用、1=有替代路径/未实测、0=缺失或不可达；非 2 分必附证据与分级），满分 48。**未接入的 harness 也全表评**：装上试跑过的槽记实测证据，装不上的槽按调研取证记【计】/【未】分。**调研取证优先级 = 官方文档 > 安装文件（二进制/包内 schema、changelog、README）> 网络搜索**——高优来源与低优来源冲突时以高优为准，冲突本身记进证据。评分示例（节选）：resume 槽判据 = `--resume` 类语义存在且续跑不重置模型/模式；messaging 槽判据 = 程序化输入通道存在（全 null = 1 分显式缺席，不是 0）。
 
 **关键路径抽取（从上表抽子集、不加新分，重点 = 阻断性）**——关键路径无独立分：从逐槽总分里抽取关键槽位，逐格答「阻断 / 不阻断」，**重点强调的是阻断性事项（决定能否接入）**，不是再算一次分。抽法 = 会话主干四槽（resume 无头单发形态 / 会话标识 / 续跑 / provision 认证）+ 回流两槽（events / 落盘面）+ 生态两槽（detect / init 指令链）——闸 3/4 就押在这八个槽上。
 
-**第三层：总分档位**（闸全过才看）：逐槽总分 ≥23 接入；18–22 建议接入（附条件写明）；12–17 记档待宿主补能力后复议；≤11 明确不接并写明理由。档位线 = 总分的 50%/38%/25% 三档（23/18/12 ≈ 46 的 50%/39%/26%——过半即可议接入，越线越严）。
+**第三层：总分档位**（闸全过才看）：逐槽总分 ≥24 接入；18–23 建议接入（附条件写明）；12–17 记档待宿主补能力后复议；≤11 明确不接并写明理由。档位线 = 总分的 50%/38%/25% 三档（24/18/12 ≈ 48 的 50%/38%/25%——过半即可议接入，越线越严）。
 
 **版本稳定性风险项**（不拦、写进复议条件）：宿主处于 rc/pre-release 且版本漂移快（数月内十余版、deps 增减），实探基线易过期——评分注明基线版本与漂移量，接入前重核。
 
-- 评分示例（历史八维制口径，换算逐槽制待重评）：agy = 13/16 → 接入；dsh = 12/16 → 建议接入；zcode = 11/16 但闸 1 不过 → 暂缓/复议档。逐槽制（/46）首评随下次重评切换。评分表随定案落 DECISIONS.md，复议条件写明（如「宿主发布 pid 注册表即重评」）。
+- 评分示例（历史八维制口径，换算逐槽制待重评）：agy = 13/16 → 接入；dsh = 12/16 → 建议接入；zcode = 11/16 但闸 1 不过 → 暂缓/复议档。逐槽制（/48）首评随下次重评切换。评分表随定案落 DECISIONS.md，复议条件写明（如「宿主发布 pid 注册表即重评」）。
 - **评分不是走形式**：某项给 0 必须附实测证据（哪个命令、什么报错）——「可能可以」当 2 分是本关最常见失真；闸的判定同样要证据，不许「应该能装」当「过」。
 
 **槽位成熟度（逐槽分数的接入后重测）**
 
-抽象面共 **23 槽**（`driver.ts` 的 `HarnessCapability` 唯一清单）。接入前的逐槽评分（0/1/2）答「能不能接」；接进去之后同一张表逐槽重建成 0–4 深度段——规划下一阶段（哪些槽从 2 提到 3）与覆盖度汇报用它，**不作接入门**（未接入的 harness 无成熟度可言）：
+抽象面共 **24 槽**（`driver.ts` 的 `HarnessCapability` 唯一清单）。接入前的逐槽评分（0/1/2）答「能不能接」；接进去之后同一张表逐槽重建成 0–4 深度段——规划下一阶段（哪些槽从 2 提到 3）与覆盖度汇报用它，**不作接入门**（未接入的 harness 无成熟度可言）：
 
 | 分段 | 含义 |
 |------|------|
@@ -93,11 +93,11 @@ metadata:
 | **3 实测面** | 第 0 阶段摸底取证过、坑已记 slots.md / DECISIONS（接入口径 2 分的槽应至少到此） |
 | **4 深度面** | 可选接口项齐 + 生产校验 / 边缘覆盖（如 claude 的 rewind 双信号、questions 预览形态） |
 
-满分 23×4 = **92**，合法下限 23（全缺席面）。**成熟度与接入前评分是同一张槽表的两次测量**：接入前靠调研打 0/1/2（档位线 /46），接入后逐槽重建成 0–4 深度段（/92）——换算关系：接入评 2 分的槽成熟度应 ≥3、1 分的槽 ≤2，对不上即「闸说能接、面还没建」或「评高了」，逐槽对账即是第 1 阶段开工依据。
+满分 24×4 = **96**，合法下限 24（全缺席面）。**成熟度与接入前评分是同一张槽表的两次测量**：接入前靠调研打 0/1/2（档位线 /48），接入后逐槽重建成 0–4 深度段（/96）——换算关系：接入评 2 分的槽成熟度应 ≥3、1 分的槽 ≤2，对不上即「闸说能接、面还没建」或「评高了」，逐槽对账即是第 1 阶段开工依据。
 
-**面清单变更时评分法联动维护（跟随代码自动升级）**：`HarnessCapability` 槽清单是唯一权威，增删/改面时同步三处——① 评分表分母（槽数 × 2，现 23 × 2 = 46）与成熟度分母（槽数 × 4，现 92），已接入各席两账重算；② 关键路径抽取清单（新面若属会话主干/回流/生态三组则纳入抽取）；③ `references/slots.md` 与评分模板（`references/scoring-template.md`）的逐槽行。**四道闸不随槽清单自动变**——只有新面改变了「能不能接住会话主干」的答案时才动（如新增某槽成为无头单发的硬前置）。评分文档（docs/HARNESS-ONBOARDING-SCORE.md）的总表与成熟度列随之刷新。
+**面清单变更时评分法联动维护（跟随代码自动升级）**：`HarnessCapability` 槽清单是唯一权威，增删/改面时同步三处——① 评分表分母（槽数 × 2，现 24 × 2 = 48）与成熟度分母（槽数 × 4，现 96），已接入各席两账重算；② 关键路径抽取清单（新面若属会话主干/回流/生态三组则纳入抽取）；③ `references/slots.md` 与评分模板（`references/scoring-template.md`）的逐槽行。**四道闸不随槽清单自动变**——只有新面改变了「能不能接住会话主干」的答案时才动（如新增某槽成为无头单发的硬前置）。评分文档（docs/HARNESS-ONBOARDING-SCORE.md）的总表与成熟度列随之刷新。
 
-**「怎么评才算能接入」——判据一句话**：四道闸全过，且逐槽总分 ≥18（满分 46）。≥23 = 直接进第 1 阶段；18–22 = 也能接，但落地条件必须先落档（闸 2 裁决 / 实测补位承诺）；闸任一不过或总分 <18 = 不接（≤11 或闸拦，写明理由与复议条件）。**判据的锚永远是闸 3 的会话主干**：总分只是全表汇总，主干才是「能接」的本体——总分再高但主干环塌 0 的组合被闸 3 拦下；反过来主干全 2 分（四计分环共 8 分满，「装机」环由闸 1 把守不计分）而总分 <18 是可能的（其余槽趋 0 → 落复议档，闸 4 只在 events+落盘双 0 时才拦）。
+**「怎么评才算能接入」——判据一句话**：四道闸全过，且逐槽总分 ≥18（满分 48）。≥24 = 直接进第 1 阶段；18–23 = 也能接，但落地条件必须先落档（闸 2 裁决 / 实测补位承诺）；闸任一不过或总分 <18 = 不接（≤11 或闸拦，写明理由与复议条件）。**判据的锚永远是闸 3 的会话主干**：总分只是全表汇总，主干才是「能接」的本体——总分再高但主干环塌 0 的组合被闸 3 拦下；反过来主干全 2 分（四计分环共 8 分满，「装机」环由闸 1 把守不计分）而总分 <18 是可能的（其余槽趋 0 → 落复议档，闸 4 只在 events+落盘双 0 时才拦）。
 
 **接入后的槽位义务（用户裁决：支持就应当接入）**——「显式缺席」只许给**宿主真不支持**的槽，不给「还没来得及建」的槽。判定：宿主侧有数据/有命令/有事件 = 支持（如 codex 的 rollout 里有文件改动、/rewind 类语义、subagents 落盘）→ 该槽**必须建**，缺席 = 违规待办，不是合法态；宿主侧无此概念（如 codex 无 statusline、dsh 无计量字段）→ 显式缺席合法。**接入不是终点而是义务起点**：第 1–3 阶段走完只算「接上」，逐槽义务以「宿主支持面」为界——评分表每席的 1 分格就是待建清单，建完一格总分涨一格。
 
@@ -169,7 +169,7 @@ env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json ga
 - 落地备注：`unsupportedReasons` 键受 `MessagingChannel` 联合约束；`stripProjectCapture` 空实现（hooks 只有全局一面）。
 - **home 助手参数语义（dbe3cbcd 教训）**：`<harness>Home()` 类助手的参数语义要与消费方约定对齐——server/cli 各槽 ctx 恒传 `os.homedir()`，助手若把参数当「配置根父目录」用就会整体少一段（实测 agyHome 曾把 homedir 当 `.gemini` 父，配置面/认证探针/skills 扫描全部读成 `~\antigravity-cli\`）。对齐 claude 面约定：**参数 = 家目录替身，版本段（`.gemini` 等）在函数内拼死**；测试隔离 env 同语义。
 
-### 4.5 23 槽对账（2026-12-06 逐槽实测后）
+### 4.5 24 槽对账（2026-12-06 逐槽实测后）
 
 **已接 12**（detect/resume/events/capture/logs/messaging/liveness/config/narration/commands/statusline/assets）+ init（cli 侧模板）+ memorySink/authProbe（槽外字段）。**本轮逐槽实测补判**：
 
