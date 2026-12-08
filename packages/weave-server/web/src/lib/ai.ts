@@ -22,6 +22,49 @@ export interface AiChatMessage {
   content: string;
 }
 
+/** AI 助手会话（服务端文件域保持，跨设备接续）。 */
+export interface AiConversationMeta {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiConversationMessage {
+  seq: number;
+  role: string;
+  content: string;
+  at: string;
+}
+
+export interface AiConversationFull {
+  meta: AiConversationMeta;
+  messages: AiConversationMessage[];
+}
+
+export async function listAiConversations(): Promise<{ conversations: AiConversationMeta[] }> {
+  const res = await fetch(`${API_BASE}/ai/conversations`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { conversations: AiConversationMeta[] };
+}
+
+export async function createAiConversation(): Promise<AiConversationMeta> {
+  const res = await fetch(`${API_BASE}/ai/conversations`, { method: 'POST' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as AiConversationMeta;
+}
+
+export async function getAiConversation(id: string): Promise<AiConversationFull> {
+  const res = await fetch(`${API_BASE}/ai/conversations/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as AiConversationFull;
+}
+
+export async function deleteAiConversation(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
 export async function aiStatus(): Promise<AiStatus> {
   const res = await fetch(`${API_BASE}/ai/status`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -58,16 +101,20 @@ export async function fetchAiModels(args?: {
 
 /**
  * 发一轮对话并把增量交给 `onDelta`；返回即本轮结束（`{done}` 帧或流自然结束）。
+ * `conversationId` 给了 = 服务端把本轮 user/assistant 双侧落库（会话保持）；
  * `signal` 用于「停止生成」（前端 AbortController）；错误帧与 HTTP 错误都 throw。
  */
 export async function streamChat(
   messages: readonly AiChatMessage[],
-  handlers: { onDelta: (text: string) => void; signal?: AbortSignal },
+  handlers: { onDelta: (text: string) => void; signal?: AbortSignal; conversationId?: string },
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/ai/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({
+      messages,
+      ...(handlers.conversationId ? { conversationId: handlers.conversationId } : {}),
+    }),
     ...(handlers.signal ? { signal: handlers.signal } : {}),
   });
   if (!res.ok || !res.body) {

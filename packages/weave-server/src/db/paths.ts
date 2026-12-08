@@ -76,6 +76,11 @@ export function getVisualizationsDir(dir?: string): string {
   return path.join(dataRoots(dir).data, 'visualizations');
 }
 
+/** AI 助手会话 JSONL（`<data>/ai-conversations/<id>.jsonl`；用户数据不入库、随迁移）。 */
+export function getAiConversationsDir(dir?: string): string {
+  return path.join(dataRoots(dir).data, 'ai-conversations');
+}
+
 /**
  * 超级代理项目（上帝 = coordinator 仓）落点：`<data>/superagent/weave/`
  * （2026-11-11 用户裁决：不挂 rpg 域——它是 weave 自带的出厂项目，不是游戏资产）。
