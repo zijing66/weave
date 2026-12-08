@@ -1859,7 +1859,24 @@ export interface ActivitySnapshot {
   messages?: ActivityMessageRow[] | null;
 }
 
+/** 会话活动的七个类（面板分组固定序）。 */
+export type ActivityKind =
+  | 'agents'
+  | 'tasks'
+  | 'shells'
+  | 'crons'
+  | 'backgroundSessions'
+  | 'workflows'
+  | 'messages';
+
 export interface ActivitySurface {
+  /**
+   * 本 harness 声明支持的活动类（面板分组与端点合账按它过滤——**不同 harness
+   * 支持范围不一样，不与 claude 对齐**）：未声明的类 server 不合账不下发、web
+   * 不摆分组。claude = 全七类；shells/messages 两类是 server 事件账
+   * （frameFacts 协议扩展）喂的，声明它们的前提是事件面也建了。
+   */
+  kinds: readonly ActivityKind[];
   /** 文件面快照：subagents 目录 + tasks 目录（shell 归 server 账本合入）。 */
   sessionActivity(req: {
     sessionId: string;

@@ -116,6 +116,9 @@ function spawnReceiptsOf(transcriptPath: string): Array<{ agentId: string; trans
 }
 
 export const ANTIGRAVITY_ACTIVITY: ActivitySurface = {
+  // agy 只报子 agent（2026-12-08 取证定案：tasks/shell/crons/bgSessions/
+  // workflows/messages 无对应落盘或事件面概念）。
+  kinds: ['agents'],
   async sessionActivity({ transcriptPath }) {
     const agents: ActivityAgentRow[] = [];
     if (transcriptPath) {
@@ -167,7 +170,9 @@ export const ANTIGRAVITY_ACTIVITY: ActivitySurface = {
     }
     const nl = text.lastIndexOf('\n');
     const complete = nl >= 0 ? text.slice(0, nl) : '';
-    const nextOffset = nl >= 0 ? cur + nl + 1 : null;
+    // nextOffset 是字节位（readSync position / statSync size 同量纲）——中文行
+    // 的字符位 ≠ 字节位，按完整段（含换行）的字节数推进。
+    const nextOffset = nl >= 0 ? cur + Buffer.byteLength(text.slice(0, nl + 1), 'utf8') : null;
     const segs: NarrationText[] = [];
     for (const line of complete.split('\n')) {
       if (!line.includes('"PLANNER_RESPONSE"')) continue;

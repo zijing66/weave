@@ -14,7 +14,8 @@ import { Tooltip } from '@/components/ui/tooltip';
  * codex（无 activity 槽）supported=false → 按钮恒 disabled。
  */
 
-/** 按钮与面板的计数判据：`total` = 七类全量，`has` = 摆不摆（无活动时按钮 disabled、不摆空壳）。 */
+/** 按钮与面板的计数判据：`total` = 声明类的全量，`has` = 摆不摆（无活动时按钮 disabled、不摆空壳）。
+ *  只数 `kinds` 声明的类（未声明 = 该 harness 无此概念，null 不计）；kinds 缺席（旧 daemon）= 全类照旧。 */
 export function activityCountsOf(activity: SessionActivity | null): {
   agents: number;
   shells: number;
@@ -23,17 +24,20 @@ export function activityCountsOf(activity: SessionActivity | null): {
   total: number;
   has: boolean;
 } {
+  const declared = activity?.kinds ? new Set(activity.kinds) : null;
+  const count = (kind: string, rows: { length: number } | null | undefined): number =>
+    declared && !declared.has(kind) ? 0 : (rows?.length ?? 0);
   // 只数「当前还在的」——server 已按存量过滤（已移除的不下发），状态照实展示。
-  const agents = activity?.agents?.length ?? 0;
-  const shells = activity?.shells?.length ?? 0;
-  const rows = activity?.tasks ?? [];
+  const agents = count('agents', activity?.agents);
+  const shells = count('shells', activity?.shells);
+  const rows = declared && !declared.has('tasks') ? [] : (activity?.tasks ?? []);
   const tasksDone = rows.filter((r) => r.status === 'completed').length;
   // 四类扩展也在「有没有活动」的判据里（只有 workflow / 消息的会话按钮不能置灰）。
   const ext =
-    (activity?.crons?.length ?? 0) +
-    (activity?.backgroundSessions?.length ?? 0) +
-    (activity?.workflows?.length ?? 0) +
-    (activity?.messages?.length ?? 0);
+    count('crons', activity?.crons) +
+    count('backgroundSessions', activity?.backgroundSessions) +
+    count('workflows', activity?.workflows) +
+    count('messages', activity?.messages);
   const total = agents + shells + rows.length + ext;
   return { agents, shells, tasksDone, tasksTotal: rows.length, total, has: total > 0 };
 }

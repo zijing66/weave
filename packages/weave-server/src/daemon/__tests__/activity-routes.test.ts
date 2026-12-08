@@ -139,6 +139,40 @@ describe('会话活动路由', () => {
     expect(hit.body).toMatchObject({ supported: false, agents: null, tasks: null, shells: null });
   });
 
+  it('kinds 未声明的类不下发（agy 只声明 agents）——shells/messages 恒 null', async () => {
+    agent('ag1');
+    // 把 deps 换成 agy surface（kinds = ['agents']）与 claude 的 tracker 账并存，
+    // 验证合账按面声明过滤，不按 claude 形状全集喂。
+    const { ANTIGRAVITY_ACTIVITY } = await import('@weavecode/harness');
+    const origGet = (deps as { sessionProbe: { transcriptPathOf: (id: string) => string | null } }).sessionProbe;
+    void origGet;
+    (deps as Record<string, unknown>).activityTracker = {
+      ...deps.activityTracker,
+      agentsOf: () => new Map(),
+      shellsOf: () => new Map([['sh1', { taskId: 'sh1', status: 'running', lastSeenAt: '2026-11-04T10:00:00.000Z' }]]),
+      cronsOf: () => [],
+      workflowsOf: () => new Map(),
+      messagesOf: () => [
+        { direction: 'out', peer: 'x', ok: true, at: '2026-11-04T10:00:00.000Z' },
+      ],
+      ensureWorkflowAliases: () => {},
+    };
+    // monkey-patch surface 查询：latestHarnessOf 按事件 source 取 harness——
+    // 这里走 registry 直取的 activitySurfaceFor，改法 = 让 hookEvents 返回 antigravity。
+    (deps as { hookEvents: { listBySession: () => Array<{ source: string }> } }).hookEvents = {
+      listBySession: () => [{ source: 'antigravity' }],
+    };
+    void ANTIGRAVITY_ACTIVITY;
+    const hit = await call('/sessions/sess/activity');
+    const body = hit.body as { supported: boolean; kinds: string[]; agents: unknown[]; shells: unknown[] | null; messages: unknown[] | null; tasks: unknown };
+    expect(body.supported).toBe(true);
+    expect(body.kinds).toEqual(['agents']);
+    expect(body.agents).toEqual([]);
+    expect(body.shells).toBeNull();
+    expect(body.messages).toBeNull();
+    expect(body.tasks).toBeNull();
+  });
+
   it('子 agent 转录：读到 offset 增量', async () => {
     agent('ag1', '第一段');
     const hit = await call('/sessions/sess/agents/ag1/transcript');
