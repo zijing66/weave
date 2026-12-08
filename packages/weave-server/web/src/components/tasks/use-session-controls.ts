@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { ModelAliasTarget } from '@weavecode/harness';
-import { effortLevelsFor, modeNamesFor, modeTintFor, modelNamesFor } from './lifecycle';
+import { effortLevelsFor, effortLevelsForModel, modeNamesFor, modeTintFor, modelNamesFor } from './lifecycle';
 import type { TFunc } from '@/i18n/t';
 
 /** 上下文占用读数（「上一轮完成时」）：humanize 到 k/M；没跑过一轮 = 不摆。 */
@@ -61,10 +61,12 @@ export function useSessionControls(deps: {
   const { sessionId, harness, sessionRow, modelCatalog, fb, t, show, refresh } = deps;
 const modeNames = modeNamesFor(harness);
 const modelNames = modelNamesFor(harness);
-const effortLevels = effortLevelsFor(harness);
 const modelTargets = modelCatalog[harness] ?? [];
 const currentMode = sessionRow?.mode ?? null;
 const currentModel = sessionRow?.model ?? null;
+/** 档位全梯子（展示）与当前模型可用的子集（模型×档位关联，未知模型 = 全梯子）：滑条按子集置灰。 */
+const effortLevels = effortLevelsFor(harness);
+const availableEffortLevels = effortLevelsForModel(harness, currentModel);
 /** 上下文占用读数（「上一轮完成时」）：humanize 到 k/M；没跑过一轮 = 不摆。 */
 const contextLabel = humanizeTokens(sessionRow?.contextTokens ?? null);
 /** 刚打出 Shift+Tab、新模式还没被任何事件回报：记下切换前的值，变了即收。 */
@@ -151,7 +153,7 @@ const modelDisplay =
       : null;
 
   return {
-    sessionRow, modeNames, modelNames, effortLevels, modelTargets,
+    sessionRow, modeNames, modelNames, effortLevels, availableEffortLevels, modelTargets,
     currentMode, currentModel, contextLabel, contextPercent, modePending, modeTint,
     cycleMode, applyModel, applyEffort, modelOptions, modelValue, modelDisplay,
   };

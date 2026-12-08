@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commitOf, indexOf, labelVisible } from '../enum-slider-core';
+import { commitOf, disabledMask, indexOf, labelVisible, nearestEnabled } from '../enum-slider-core';
 
 /**
  * 离散档位 slider 的纯逻辑回归（web 侧没有 jsdom/RTL，组件不测、逻辑抽出来——
@@ -47,5 +47,29 @@ describe('labelVisible（刻度文字可见性）', () => {
     // 边界档：只有一侧有邻居
     expect(labelVisible(0, 1)).toBe(true);
     expect(labelVisible(0, 2)).toBe(false);
+  });
+});
+
+describe('disabledMask（置灰掩码）', () => {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+  it('available 为空/缺省 = 全可用；词表外的档不可用', () => {
+    expect(disabledMask(levels, undefined)).toEqual(levels.map(() => false));
+    expect(disabledMask(levels, [])).toEqual(levels.map(() => false));
+    expect(disabledMask(levels, ['low', 'medium', 'high'])).toEqual([false, false, false, true, true]);
+  });
+});
+
+describe('nearestEnabled（置灰档钳回）', () => {
+  const mask = [false, false, false, true, true];
+
+  it('就近取可用档（同分取低档）', () => {
+    expect(nearestEnabled(mask, 3)).toBe(2);
+    expect(nearestEnabled(mask, 4)).toBe(2);
+    expect(nearestEnabled(mask, 1)).toBe(1);
+  });
+
+  it('全置灰 = null', () => {
+    expect(nearestEnabled([true, true], 0)).toBeNull();
   });
 });
