@@ -10,6 +10,7 @@ import type { SessionActivity } from '@/lib/api';
 
 const base = (partial: Partial<SessionActivity>): SessionActivity => ({
   supported: true,
+  kinds: ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages'],
   agents: [],
   tasks: null,
   shells: [],
@@ -30,6 +31,7 @@ describe('activityCountsOf', () => {
     expect(
       activityCountsOf({
         supported: false,
+        kinds: [],
         agents: null,
         tasks: null,
         shells: null,
@@ -38,6 +40,22 @@ describe('activityCountsOf', () => {
         workflows: null,
         messages: null,
       }).has,
+    ).toBe(false);
+  });
+
+  it('kinds 未声明的类不计（agy 只声明 agents）', () => {
+    expect(
+      activityCountsOf(base({ kinds: ['agents'], agents: [{ agentId: 'a', status: 'running', transcriptPath: null, startedAt: null }] })),
+    ).toMatchObject({ agents: 1, total: 1, has: true });
+    // 未声明类给了行也不计——server 本不该下发，前端防御。
+    expect(
+      activityCountsOf(
+        base({
+          kinds: ['agents'],
+          agents: [],
+          shells: [{ taskId: 't', status: 'running', lastSeenAt: '2026-11-04T00:00:00Z' }],
+        }),
+      ).has,
     ).toBe(false);
   });
 

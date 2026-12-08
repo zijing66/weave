@@ -274,9 +274,12 @@ export interface ActivityMessageRow {
 
 /** 会话活动快照（GET /sessions/:id/activity）。三类基础只含**当前还在的**
  *  （子 agent 转录、tasks 目录、host 后台任务快照），已移除的不下发；
- *  四类扩展全部可空：null = 该 harness 不报/本会话没有（不摆空壳）。 */
+ *  四类扩展全部可空：null = 该 harness 不报/本会话没有（不摆空壳）。
+ *  `kinds` = 本 harness 声明支持的活动类（harness 面的声明属性随行下发）——
+ *  web 只渲染这些分组，未声明的类不摆（无对应概念，不是「空」）。 */
 export interface SessionActivity {
   supported: boolean;
+  kinds: string[];
   agents: ActivityAgentRow[] | null;
   tasks: ActivityTaskRow[] | null;
   shells: ActivityShellRow[] | null;

@@ -805,8 +805,12 @@ export async function handleSessionInsightRoutes(
       transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
       projectPath: project.path,
     });
-    const agents = deps.activityTracker?.agentsOf(sessionId);
-    const shells = deps.activityTracker?.shellsOf(sessionId);
+    // 支持范围归面（`surface.kinds`）：不同 harness 报的活动类不一样，不与 claude
+    // 对齐——未声明的类不合账不下发（web 据此不摆分组）；声明 shells/messages
+    // 的前提是事件面也建了（这两类的账全靠 server frameFacts 喂）。
+    const kinds = new Set(surface.kinds);
+    const agents = kinds.has('agents') ? deps.activityTracker?.agentsOf(sessionId) : undefined;
+    const shells = kinds.has('shells') ? deps.activityTracker?.shellsOf(sessionId) : undefined;
     // 账上没有的子 agent（daemon 重启后窗口外、或 spawn/stop 帧都没采到）：子 agent
     // 必在父会话某一轮内活着 ⇒ 父会话不忙时一律 completed；忙时再看转录静默期
     // （超过 AGENT_STALE_MS 没写 = 已结束，避免历史转录永远挂着 running）。
@@ -819,17 +823,17 @@ export async function handleSessionInsightRoutes(
       return { ...a, status };
     });
     // 任务清单：只认文件面（宿主清空目录 = 清单没了，事件账不再重建）。
-    const tasks = fileFace?.tasks ?? null;
+    const tasks = kinds.has('tasks') ? (fileFace?.tasks ?? null) : null;
     // crons 合账：事件账（hook 快照，整账替换语义）为主，文件面 durable 行兜底
     // ——同 id 快照让位（快照更新）。durable 行的 source 已在 surface 标好。
-    const snapshotCrons = deps.activityTracker?.cronsOf(sessionId) ?? [];
+    const snapshotCrons = kinds.has('crons') ? (deps.activityTracker?.cronsOf(sessionId) ?? []) : [];
     const snapshotIds = new Set(snapshotCrons.map((c) => c.cron.id));
     const durableCrons = (fileFace?.crons ?? []).filter((c) => !snapshotIds.has(c.id));
     // workflows 合账：磁盘面（journal 解析出 phases）∪ 快照面（name/status 权威），
     // 同 runId 快照行补名与状态、磁盘行出阶段结构。合账前补采别名（回执滑出
     // seed 窗口的长会话——重启后taskId↔runId 映射靠这里补全，双行才合得拢）。
-    deps.activityTracker?.ensureWorkflowAliases(sessionId);
-    const trackedWorkflows = deps.activityTracker?.workflowsOf(sessionId);
+    if (kinds.has('workflows')) deps.activityTracker?.ensureWorkflowAliases(sessionId);
+    const trackedWorkflows = kinds.has('workflows') ? deps.activityTracker?.workflowsOf(sessionId) : undefined;
     const diskWorkflows = fileFace?.workflows ?? [];
     const mergedWorkflows = [
       ...(trackedWorkflows ?? new Map()).values(),
@@ -847,22 +851,24 @@ export async function handleSessionInsightRoutes(
     });
     sendJson(res, 200, {
       supported: true,
-      agents: mergedAgents,
+      kinds: [...surface.kinds],
+      agents: kinds.has('agents') ? mergedAgents : null,
       tasks,
-      shells: [...(shells?.values() ?? [])].map((s) => ({
-        taskId: s.taskId,
-        ...(s.command ? { command: s.command } : {}),
-        ...(s.description ? { description: s.description } : {}),
-        status: s.status,
-        lastSeenAt: s.lastSeenAt,
-      })),
-      crons: [
-        ...snapshotCrons.map((c) => ({ ...c.cron, source: 'session' as const })),
-        ...durableCrons,
-      ],
-      backgroundSessions: fileFace?.backgroundSessions ?? null,
-      workflows: mergedWorkflows.length > 0 ? mergedWorkflows : null,
-      messages: deps.activityTracker?.messagesOf(sessionId) ?? null,
+      shells: kinds.has('shells')
+        ? [...(shells?.values() ?? [])].map((s) => ({
+            taskId: s.taskId,
+            ...(s.command ? { command: s.command } : {}),
+            ...(s.description ? { description: s.description } : {}),
+            status: s.status,
+            lastSeenAt: s.lastSeenAt,
+          }))
+        : null,
+      crons: kinds.has('crons')
+        ? [...snapshotCrons.map((c) => ({ ...c.cron, source: 'session' as const })), ...durableCrons]
+        : null,
+      backgroundSessions: kinds.has('backgroundSessions') ? (fileFace?.backgroundSessions ?? null) : null,
+      workflows: kinds.has('workflows') && mergedWorkflows.length > 0 ? mergedWorkflows : null,
+      messages: kinds.has('messages') ? (deps.activityTracker?.messagesOf(sessionId) ?? null) : null,
     });
     return true;
   }

@@ -212,6 +212,9 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
   const bgSessions = activity?.backgroundSessions ?? [];
   const workflows = activity?.workflows ?? [];
   const messages = activity?.messages ?? [];
+  /** 本 harness 声明支持的活动类：未声明的组不渲染（无对应概念，不摆空组）。
+   *  kinds 缺席（旧 daemon）= 全组照旧（向后兼容）。 */
+  const declared = new Set(activity?.kinds ?? ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages']);
 
   const running = {
     agents: agents.filter((a) => a.status === 'running').length,
@@ -717,141 +720,155 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
       )}
       {phase === 'ready' && (
         <>
-          <section className="pb-1.5">
-            {groupHeader(
-              'agents',
-              Bot,
-              t('tasks.activityAgents'),
-              running.agents,
-              agents.length,
-              bulkToggle(
-                () => setShowStopped((v) => ({ ...v, agents: true })),
-                () => setShowStopped((v) => ({ ...v, agents: false })),
-              ),
-            )}
-            {openGroups.agents && (
-              <div>
-                {recentFirst(agents.filter((a) => a.status === 'running')).map(agentRow)}
-                {(() => {
-                  const stopped = recentFirst(agents.filter((a) => a.status !== 'running'));
-                  return stopped.length > 0 ? (
+          {declared.has('agents') && (
+            <section className="pb-1.5">
+              {groupHeader(
+                'agents',
+                Bot,
+                t('tasks.activityAgents'),
+                running.agents,
+                agents.length,
+                bulkToggle(
+                  () => setShowStopped((v) => ({ ...v, agents: true })),
+                  () => setShowStopped((v) => ({ ...v, agents: false })),
+                ),
+              )}
+              {openGroups.agents && (
+                <div>
+                  {recentFirst(agents.filter((a) => a.status === 'running')).map(agentRow)}
+                  {(() => {
+                    const stopped = recentFirst(agents.filter((a) => a.status !== 'running'));
+                    return stopped.length > 0 ? (
+                      <>
+                        {stoppedToggle('agents', stopped.length)}
+                        {showStopped.agents && stopped.map(agentRow)}
+                      </>
+                    ) : null;
+                  })()}
+                  {agents.length === 0 && emptyHint(t('tasks.activityAgentsEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('tasks') && (
+            <section className="pb-1.5">
+              {groupHeader('tasks', ListChecks, t('tasks.activityTasks'), running.tasks, taskRows.length)}
+              {openGroups.tasks && (
+                <div>
+                  {taskRows.map(taskRow)}
+                  {taskRows.length === 0 && emptyHint(t('tasks.activityTasksEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('shells') && (
+            <section className="pb-1.5">
+              {groupHeader(
+                'shells',
+                Terminal,
+                t('tasks.activityShells'),
+                running.shells,
+                shells.length,
+                bulkToggle(
+                  () => setShowStopped((v) => ({ ...v, shells: true })),
+                  () => setShowStopped((v) => ({ ...v, shells: false })),
+                ),
+              )}
+              {openGroups.shells && (
+                <div>
+                  {recentFirst(shells.filter((s) => s.status === 'running')).map(shellRow)}
+                  {(() => {
+                    const stopped = recentFirst(shells.filter((s) => s.status !== 'running'));
+                    return stopped.length > 0 ? (
+                      <>
+                        {stoppedToggle('shells', stopped.length)}
+                        {showStopped.shells && stopped.map(shellRow)}
+                      </>
+                    ) : null;
+                  })()}
+                  {shells.length === 0 && emptyHint(t('tasks.activityShellsEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('crons') && (
+            <section className="pb-1.5">
+              {groupHeader('crons', Clock, t('tasks.activityCrons'), 0, crons.length)}
+              {openGroups.crons && (
+                <div>
+                  {crons.map(cronRow)}
+                  {crons.length === 0 && emptyHint(t('tasks.activityCronsEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('backgroundSessions') && (
+            <section className="pb-1.5">
+              {groupHeader(
+                'backgroundSessions',
+                FolderGit2,
+                t('tasks.activityBgSessions'),
+                running.bgs,
+                bgSessions.length,
+                bulkToggle(
+                  () => setShowStopped((v) => ({ ...v, backgroundSessions: true })),
+                  () => setShowStopped((v) => ({ ...v, backgroundSessions: false })),
+                ),
+              )}
+              {openGroups.backgroundSessions && (
+                <div>
+                  {recentFirst(runningBgs).map(bgSessionRow)}
+                  {stoppedBgs.length > 0 && (
                     <>
-                      {stoppedToggle('agents', stopped.length)}
-                      {showStopped.agents && stopped.map(agentRow)}
+                      {stoppedToggle('backgroundSessions', stoppedBgs.length)}
+                      {showStopped.backgroundSessions && stoppedBgs.map(bgSessionRow)}
                     </>
-                  ) : null;
-                })()}
-                {agents.length === 0 && emptyHint(t('tasks.activityAgentsEmpty'))}
-              </div>
-            )}
-          </section>
-          <section className="pb-1.5">
-            {groupHeader('tasks', ListChecks, t('tasks.activityTasks'), running.tasks, taskRows.length)}
-            {openGroups.tasks && (
-              <div>
-                {taskRows.map(taskRow)}
-                {taskRows.length === 0 && emptyHint(t('tasks.activityTasksEmpty'))}
-              </div>
-            )}
-          </section>
-          <section className="pb-1.5">
-            {groupHeader(
-              'shells',
-              Terminal,
-              t('tasks.activityShells'),
-              running.shells,
-              shells.length,
-              bulkToggle(
-                () => setShowStopped((v) => ({ ...v, shells: true })),
-                () => setShowStopped((v) => ({ ...v, shells: false })),
-              ),
-            )}
-            {openGroups.shells && (
-              <div>
-                {recentFirst(shells.filter((s) => s.status === 'running')).map(shellRow)}
-                {(() => {
-                  const stopped = recentFirst(shells.filter((s) => s.status !== 'running'));
-                  return stopped.length > 0 ? (
-                    <>
-                      {stoppedToggle('shells', stopped.length)}
-                      {showStopped.shells && stopped.map(shellRow)}
-                    </>
-                  ) : null;
-                })()}
-                {shells.length === 0 && emptyHint(t('tasks.activityShellsEmpty'))}
-              </div>
-            )}
-          </section>
-          <section className="pb-1.5">
-            {groupHeader('crons', Clock, t('tasks.activityCrons'), 0, crons.length)}
-            {openGroups.crons && (
-              <div>
-                {crons.map(cronRow)}
-                {crons.length === 0 && emptyHint(t('tasks.activityCronsEmpty'))}
-              </div>
-            )}
-          </section>
-          <section className="pb-1.5">
-            {groupHeader(
-              'backgroundSessions',
-              FolderGit2,
-              t('tasks.activityBgSessions'),
-              running.bgs,
-              bgSessions.length,
-              bulkToggle(
-                () => setShowStopped((v) => ({ ...v, backgroundSessions: true })),
-                () => setShowStopped((v) => ({ ...v, backgroundSessions: false })),
-              ),
-            )}
-            {openGroups.backgroundSessions && (
-              <div>
-                {recentFirst(runningBgs).map(bgSessionRow)}
-                {stoppedBgs.length > 0 && (
-                  <>
-                    {stoppedToggle('backgroundSessions', stoppedBgs.length)}
-                    {showStopped.backgroundSessions && stoppedBgs.map(bgSessionRow)}
-                  </>
-                )}
-                {bgSessions.length === 0 && emptyHint(t('tasks.activityBgsEmpty'))}
-              </div>
-            )}
-          </section>
-          <section className="pb-1.5">
-            {groupHeader('workflows', Workflow, t('tasks.activityWorkflows'), running.workflows, workflows.length)}
-            {openGroups.workflows && (
-              <div>
-                {workflows.map(workflowRow)}
-                {workflows.length === 0 && emptyHint(t('tasks.activityWorkflowsEmpty'))}
-              </div>
-            )}
-          </section>
-          <section className="pb-1">
-            {groupHeader(
-              'messages',
-              Mail,
-              t('tasks.activityMessages'),
-              0,
-              messages.length,
-              bulkToggle(
-                () => {
-                  setOpenMsgSections({ msgOut: true, msgIn: true, msgFail: true });
-                  setMsgHistoryOpen(true);
-                  setOpenThreads(new Set(messageThreads.map((th, i) => `${i}:${th.startedAt}:${th.peer}`)));
-                },
-                () => {
-                  setOpenMsgSections({ msgOut: false, msgIn: false, msgFail: false });
-                  setMsgHistoryOpen(false);
-                  setOpenThreads(new Set());
-                },
-              ),
-            )}
-            {openGroups.messages && (
-              <div>
-                {messageThreadsList}
-                {messages.length === 0 && emptyHint(t('tasks.activityMessagesEmpty'))}
-              </div>
-            )}
-          </section>
+                  )}
+                  {bgSessions.length === 0 && emptyHint(t('tasks.activityBgsEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('workflows') && (
+            <section className="pb-1.5">
+              {groupHeader('workflows', Workflow, t('tasks.activityWorkflows'), running.workflows, workflows.length)}
+              {openGroups.workflows && (
+                <div>
+                  {workflows.map(workflowRow)}
+                  {workflows.length === 0 && emptyHint(t('tasks.activityWorkflowsEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('messages') && (
+            <section className="pb-1">
+              {groupHeader(
+                'messages',
+                Mail,
+                t('tasks.activityMessages'),
+                0,
+                messages.length,
+                bulkToggle(
+                  () => {
+                    setOpenMsgSections({ msgOut: true, msgIn: true, msgFail: true });
+                    setMsgHistoryOpen(true);
+                    setOpenThreads(new Set(messageThreads.map((th, i) => `${i}:${th.startedAt}:${th.peer}`)));
+                  },
+                  () => {
+                    setOpenMsgSections({ msgOut: false, msgIn: false, msgFail: false });
+                    setMsgHistoryOpen(false);
+                    setOpenThreads(new Set());
+                  },
+                ),
+              )}
+              {openGroups.messages && (
+                <div>
+                  {messageThreadsList}
+                  {messages.length === 0 && emptyHint(t('tasks.activityMessagesEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
         </>
       )}
     </div>

@@ -318,6 +318,9 @@ function readWorkflowPhases(subagentsDir: string): ActivityWorkflowRow[] {
 }
 
 export const CLAUDE_ACTIVITY: ActivitySurface = {
+  // claude 全七类（agents/tasks/crons/backgroundSessions/workflows = 文件面；
+  // shells/messages = 事件面 frameFacts 喂的 server 账）。
+  kinds: ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages'],
   async sessionActivity({ sessionId, transcriptPath, projectPath }) {
     const agents: ActivityAgentRow[] = [];
     const dir = this.subagentsDirOf(transcriptPath);
