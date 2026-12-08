@@ -4,6 +4,7 @@ import type {
   HookEventRow,
   SessionMessageRow,
   SessionPlan,
+  SessionWidgets,
   UploadFile,
 } from '@/lib/api';
 import type { ActionState } from '@/lib/action-feedback';
@@ -373,6 +374,8 @@ export interface ConvEntry {
   rewound?: boolean;
   /** 命令执行回显（内建命令没有 hook 事件，正文来自转录）：气泡里摆成胶囊 + 输出。 */
   commandOutput?: string;
+  /** MCP App widget 附着（该轮 MCP 工具调用带 App 界面的；withWidgets 按时刻落轮）。 */
+  widgets?: WidgetAttach[];
   /** 命令回显的触发符（缺省 `/`）：bash 模式（`!`）的气泡染品红——与输入框的
    *  bash 形态同色，一眼看出这条是宿主本地执行的命令、不是发给模型的 prompt。 */
   commandSigil?: '/' | '!';
@@ -1066,6 +1069,48 @@ export function withAnswers(
     const idx = out.findIndex((e) => e.at > a.at);
     if (idx < 0) out.push(entry);
     else out.splice(idx, 0, entry);
+  }
+  return out;
+}
+
+/** 一枚内嵌 widget 的渲染绑定（server 派生；widget=null = 工具本无 App 界面，不摆）。 */
+export interface WidgetAttach {
+  callId: string;
+  server: string;
+  tool: string;
+  widget: SessionWidgets['bindings'] extends infer B
+    ? B extends ReadonlyArray<infer R>
+      ? R extends { widget: infer W }
+        ? W
+        : never
+      : never
+    : never;
+}
+
+/**
+ * widget 附着按时刻落轮（withCommands 同一条时间线）：MCP 工具调用发生在某一轮
+ * 中途，挂到**该轮的收尾气泡**（时刻 ≤ 收尾时刻的最后一枚 assistant 条目）——
+ * 调用轮还没有收尾（生成中）时暂挂它前面最近的一枚，收尾落地后随重并归位。
+ */
+export function withWidgets(
+  entries: readonly ConvEntry[],
+  widgets: SessionWidgets | null,
+): ConvEntry[] {
+  const bindings = widgets?.supported ? (widgets.bindings ?? []) : [];
+  const usable = bindings.filter((b) => b.widget != null);
+  if (usable.length === 0) return [...entries];
+  const out = [...entries];
+  for (const b of usable) {
+    const callAt = widgets?.calls?.find((c) => c.callId === b.callId)?.at ?? null;
+    // 落点 = 时刻晚于调用时刻的**第一枚 assistant 收尾气泡**（即所属轮的收尾）；
+    // 找不到（调用轮还在跑）挂到流尾。
+    const at = callAt
+      ? out.findIndex((e) => e.role === 'assistant' && !e.narration && Date.parse(e.at) >= Date.parse(callAt))
+      : -1;
+    if (at < 0) continue; // 生成中：等收尾落地后的下一拍重并
+    const target = out[at]!;
+    const attach: WidgetAttach = { callId: b.callId, server: b.server, tool: b.tool, widget: b.widget };
+    out[at] = { ...target, widgets: [...(target.widgets ?? []), attach] };
   }
   return out;
 }

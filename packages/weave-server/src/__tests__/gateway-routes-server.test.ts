@@ -113,7 +113,7 @@ describe('POST /harness-config/gateway（models 清单与写前预览）', () =>
     expect(pv.sections.some((s) => s.file === 'global')).toBe(true);
   });
 
-  it('activate 按档案整组投影落盘 + 步②③数据源（setup-steps）', async () => {
+  it('activate 按档案整组投影落盘 + 步②数据源（setup-steps 三步：无独立模型步）', async () => {
     const list = await post({ action: 'list' });
     const store = (await list.json()) as { gateways: Array<{ id: string; name: string }> };
     const entry = store.gateways.find((g) => g.name === '主档')!;
@@ -137,20 +137,14 @@ describe('POST /harness-config/gateway（models 清单与写前预览）', () =>
       steps: Array<{
         id: string;
         gateway?: { gateways: Array<{ id: string; models: Array<{ id: string }> | null }> };
-        gatewayId?: string | null;
-        gatewayModels?: Array<{ id: string }> | null;
-        source?: string;
       }>;
     };
+    expect(stepsBody.steps.map((s) => s.id)).toEqual(['install', 'authGateway', 'general']);
     const gwStep = stepsBody.steps.find((s) => s.id === 'authGateway')!;
     expect(gwStep.gateway!.gateways[0]!.models).toEqual([
       { id: 'gw-a', tier: 'default' },
       { id: 'gw-o', tier: 'opus' },
     ]);
-    const modelsStep = stepsBody.steps.find((s) => s.id === 'models')!;
-    expect(modelsStep.gatewayId).toBe(entry.id);
-    expect(modelsStep.gatewayModels!.map((m) => m.id)).toEqual(['gw-a', 'gw-o']);
-    expect(modelsStep.source).toBe('gateway');
   });
 
   it('selectModel：档案默认位重排 + active 档案重放激活（配置文件 model 跟切）', async () => {

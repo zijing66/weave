@@ -1,4 +1,4 @@
-# weave 22 槽逐槽接入规则
+# weave 24 槽逐槽接入规则
 
 新 harness 接入时逐槽判定：这个槽**要不要实现、实现到什么深度、坑在哪**。
 每槽给三样：**判定**（什么事实决定做不做）/ **实现要点**（照哪个参照、接口形状关键项）/ **坑**（实测踩过的）。
@@ -104,9 +104,15 @@
 
 - **判定**：转录/输出里有每轮 token 计量条目？headless JSON 带 usage（agy）或转录 message.usage（claude）→ 实现；无 → 缺席。
 
-### statusline / edits / images / activity / rewind
+### statusline / edits / images / activity / rewind / widgets
 
-- **判定**：各自问「宿主有没有这个概念的文件面」——statusline（渲染脚本+指针键）、edits（转录里可提取的文件改动）、images（转录里 image block / 粘图机制）、activity（子 agent/tasks/shell 目录）、rewind（可观测的回退标记）。无概念 → 槽缺席（capability 不列），前端如实置灰。
+- **判定**：各自问「宿主有没有这个概念的文件面」——statusline（渲染脚本+指针键）、edits（转录里可提取的文件改动）、images（转录里 image block / 粘图机制）、activity（子 agent/tasks/shell 目录）、rewind（可观测的回退标记）、widgets（转录/rollout 有没有带 widget 声明的 MCP 工具调用载体，SEP-1865）。无概念 → 槽缺席（capability 不列），前端如实置灰。
+- **widgets 槽要点（组合式模板，不是抽象类）**：公共扫描管线 `shared/widget-scan.ts` 一份（`scanWidgetCalls`：行流 → 预筛 → 展开去重 → 结果配对，半路断了不交半份），各 harness 只填三张表 `WidgetScanShapes { lineProbe, callOf, resultOf? }`——capture 槽「一份生成器 + 各家几张表」同构。**差异只在键形、无流程骨架分歧时选组合式而非抽象类继承**。实现 = `claude/widgets.ts`（CLAUDE_WIDGETS，tool_use/tool_result 配对）+ `codex/widgets.ts`（CODEX_WIDGETS，rollout `item_completed` 的 McpToolCall）；antigravity 如实缺席（无 MCP 面）。
+- **widgets 槽坑（2026-12-08 实测定案）**：
+  - claude 转录**不落 `_meta`**（2.1.337 binary + 全机转录扫描定案）→ 载体扫描恒 null，widget 声明由 server 侧 daemon MCP client 对 MCP server 做 tools/list 补齐（`daemon/mcp/widget-meta.ts` 三形态解析：`_meta.ui.resourceUri` canonical / `ui/resourceUri` 旧扁平键 / `openai/ui.preferredModelDisplayMode` displayMode 伴随键——**displayMode 只在 canonical 形读**；resourceUri 必须 `ui://` 前缀 ≤4096 字符，visibility 非法值过滤、空数组回全量）。`CLAUDE_CODE_MCP_APPS_HOST` 只闸宿主自身渲染，与外部宿主无关。
+  - codex rollout **原样持久化 `mcpAppUi`**（serde camelCase：`mcpAppUi.resourceUri` / `preferredModelDisplayMode`，枚举值 `Inline/Fullscreen` **大写**——与 meta 键的小写不同源，两套键形不混写、widgets.ts（harness 载体）与 widget-meta.ts（server 绑定）各自归各面）；旧形 `mcpAppResourceUri` 兜底。legacy rollout 无 McpToolCall item，如实缺席。
+  - 工具名切分对齐宿主 so()：**第一个 `__` 处切**，server 名不含 `__`（可含 `:`，如 `plugin:figma:figma`）。
+  - server 侧测试夹具：`daemon/__tests__/fixtures/widget-mcp-server.cjs`（零依赖 stdio，tools/list 带声明 + resources/read 回 HTML + echo 工具），client.test.ts 拿它跑真子进程全链。
 
 ### interrupt（不经槽，`HARNESS_LIFECYCLE` + 键梯子）
 

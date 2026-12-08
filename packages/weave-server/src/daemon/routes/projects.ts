@@ -664,10 +664,10 @@ export async function handleProjectRoutes(
     return true;
   }
 
-  // GET /harness-setup-steps — 配置页四步（安装 → 登录与网关 → 模型 → 通用配置）。
+  // GET /harness-setup-steps — 配置页三步（安装 → 登录与网关 → 通用配置）。
   // 步骤清单与状态全按能力面派生（安装命令/官网归 HARNESS_INSTALL、认证态归
-  // authProbe、网关键形归 config.gateway、模型键位归 config.modelSetting），状态
-  // 即时探测、不落进度账（重启/换机天然正确）。web 是一份通用步骤条，不写 harness 名。
+  // authProbe、网关键形归 config.gateway），状态即时探测、不落进度账（重启/换机
+  // 天然正确）。web 是一份通用步骤条，不写 harness 名。
   if (pathname === '/harness-setup-steps' && req.method === 'GET') {
     const url = new URL(req.url ?? '', 'http://x');
     const harness = url.searchParams.get('harness');
@@ -792,65 +792,8 @@ export async function handleProjectRoutes(
       gateway: gatewayPart,
     });
 
-    // ③ 模型：配置文件里模型键已设 = 完成；键位（档+点号路径+清单档）归面，不自拼。
-    // 项目视图且面有 projectFile → 读写项目档（项目级覆盖全局）。
-    if (surface?.modelSetting) {
-      const ms = surface.modelSetting;
-      const msFile = projectCtx != null && ms.projectFile != null ? ms.projectFile : ms.file;
-      const msCtx: { projectPath: string | null; homedir: string } =
-        msFile !== ms.file
-          ? { projectPath: projectCtx!.projectPath, homedir: os.homedir() }
-          : { projectPath: null, homedir: os.homedir() };
-      let current: string | null = null;
-      try {
-        const values = await surface.read(msFile, msCtx);
-        const segments = ms.key.split('.');
-        let v: unknown = values;
-        for (const seg of segments) {
-          v =
-            typeof v === 'object' && v !== null && !Array.isArray(v)
-              ? (v as Record<string, unknown>)[seg]
-              : undefined;
-          if (v === undefined) break;
-        }
-        if (typeof v === 'string' && v) current = v;
-      } catch {
-        /* 文件读不到 = 未设置 */
-      }
-      // 数据源优先级（2026-12-08 裁决「步③档案清单优先」）：全局视图 + active 档案
-      // 有清单 → 直接下发（web 不再每次现场拉）；项目视图不吃（activeId 全局单值）。
-      let gatewayId: string | null = null;
-      let gatewayModels: Array<{ id: string; name?: string; tier?: string }> | null = null;
-      let source: 'gateway' | 'fetch' = 'fetch';
-      if (projectCtx == null) {
-        try {
-          const store = await listGateways(root, harness);
-          const activeEntry = store.gateways.find((g) => g.id === store.activeId) ?? null;
-          if (activeEntry?.models && activeEntry.models.length > 0) {
-            gatewayId = activeEntry.id;
-            gatewayModels = activeEntry.models;
-            source = 'gateway';
-          }
-        } catch {
-          /* 档案读不到 = 回退现场拉取 */
-        }
-      }
-      steps.push({
-        id: 'models',
-        state: current ? 'ok' : 'pending',
-        file: msFile,
-        modelKey: ms.key,
-        listFile: ms.listFile ?? ms.file,
-        current,
-        gatewayId,
-        gatewayModels,
-        source,
-      });
-    } else {
-      steps.push({ id: 'models', state: 'unsupported', detail: null });
-    }
-
-    // ④ 通用配置：有 config 面 = 可管理（管理落点，不是里程碑）。
+    // ③ 通用配置：有 config 面 = 可管理（管理落点，不是里程碑）。模型配置已并入
+    // 步②网关表单（2026-12-08 用户裁决：步②已含步③内容，删独立模型步）。
     steps.push({ id: 'general', state: surface ? 'ok' : 'unsupported' });
 
     sendJson(res, 200, { harness, steps });

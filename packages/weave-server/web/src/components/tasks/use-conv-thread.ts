@@ -31,6 +31,7 @@ import {
   withPreQuestion,
   withAnswers,
   withRewinds,
+  withWidgets,
   readConvCache,
   writeConvCache,
   stampArrived,
@@ -689,13 +690,16 @@ export function useConvThread(deps: {
   const { thread, outbox } = useMemo(
     () =>
       attachDeliveries(
-        withCommands(
-          withRewinds(withPlan(promoteNarration(withPreQuestion(withAnswers(entries ?? [], answers), preQuestion)), plan), rewinds),
-          executions,
+        withWidgets(
+          withCommands(
+            withRewinds(withPlan(promoteNarration(withPreQuestion(withAnswers(entries ?? [], answers), preQuestion)), plan), rewinds),
+            executions,
+          ),
+          widgets,
         ),
         manualDeliveries,
       ),
-    [answers, entries, executions, manualDeliveries, plan, preQuestion, rewinds],
+    [answers, entries, executions, manualDeliveries, plan, preQuestion, rewinds, widgets],
   );
   // 过程输出迟加载 / 图片解码把内容撑高：恢复后头几拍里视口被顶走就重放锚原位
   // （限恢复后 3 拍，之后交给用户——不能终身抢滚动）。**stick 在场不重放**：

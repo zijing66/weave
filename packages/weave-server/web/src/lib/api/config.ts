@@ -123,9 +123,9 @@ export interface GatewayEntryRow {
   active: boolean;
 }
 
-/** 初始化四步的一条（server 按能力面派生；表单数据随行下发，web 不猜）。 */
+/** 初始化三步的一条（server 按能力面派生；表单数据随行下发，web 不猜）。 */
 export interface SetupStep {
-  id: 'install' | 'authGateway' | 'models' | 'general';
+  id: 'install' | 'authGateway' | 'general';
   state: 'ok' | 'pending' | 'fail' | 'unsupported';
   version?: string | null;
   detail?: string | null;
@@ -163,15 +163,6 @@ export interface SetupStep {
     /** 项目视图才有：用户级档的全局网关态（只读展示）。 */
     user?: { state: 'ok' | 'pending'; current: { baseUrl: string; authToken: string; wireFormat?: string } | null } | null;
   } | null;
-  /** 模型步：写哪个档、键位（点号路径）、当前值、清单读哪个档。 */
-  file?: ConfigFileId;
-  modelKey?: string;
-  listFile?: ConfigFileId;
-  current?: string | null;
-  /** 步③数据源（2026-12-08 档案清单优先）：active 档案 id 与其清单；source=fetch 时 web 现场拉。 */
-  gatewayId?: string | null;
-  gatewayModels?: GatewayModelRow[] | null;
-  source?: 'gateway' | 'fetch';
 }
 
 export interface SetupStepsResponse {

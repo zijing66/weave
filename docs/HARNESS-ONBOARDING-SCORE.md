@@ -1,6 +1,6 @@
 # harness 接入可行性评分（五席，逐槽制）
 
-> 2026-12-05 定档。口径 = `weave-harness-onboarding` skill §3 第 7 步逐槽制：表 A 逐槽评分（23 槽 × 0/1/2，满分 46）+ 表 B 关键路径阻断性（决定能否接入）；闸优先于数字分。
+> 2026-12-05 定档。口径 = `weave-harness-onboarding` skill §3 第 7 步逐槽制：表 A 逐槽评分（24 槽 × 0/1/2，满分 48）+ 表 B 关键路径阻断性（决定能否接入）；闸优先于数字分。2026-12-08 widgets 槽入表（driver.ts `HarnessCapability` 增至 24），已接入两席补评并重算合计。
 >
 > **判据来源纪律（本版核心修正）**：每格分数的依据 = **按调研优先级取证**——① 官方文档 > ② 安装文件（二进制/包内 schema、changelog、README、config 模板）> ③ 网络搜索，另认 **cc-switch**（farion1231/cc-switch，skill §6 外部参考）为第三方配置键形参照；**本仓落档（CLAUDE.md / DECISIONS / 生产状态）只作证据索引、不作判据**。证据分级：【实】实机/源码实测 ·【计】调研推定（①②③ 级来源）·【未】未取证。
 >
@@ -20,7 +20,7 @@
 
 > 本仓落档的角色：CLAUDE.md / DECISIONS.md / skill 案例 = **证据索引**（指向实测记录），评分格子里写的是来源判据本身。
 
-## 表 A：逐槽评分（23 槽 × 0/1/2，满分 46）
+## 表 A：逐槽评分（24 槽 × 0/1/2，满分 48）
 
 > 分 | 依据（判据来源见台账行号级标注）。非 2 分必附证据与分级；0 分必附「哪个命令、什么报错 / 哪级来源说没有」。
 
@@ -49,7 +49,8 @@
 | 21 | rewind | 回退标记 | 2【实】双信号三闸 | 2【实】`CODEX_REWIND` 已落地（68918e8c）：app-server `thread/revert` RPC 面 + 落盘痕迹实测（续写 rollout `history_base` 截断点，隔离探针 + 桌面实档双证）；TUI 无 /rewind 面板 ⇒ picker 如实缺席；**执行通道已建（42aa89dd）**——`revert` 执行位 + `sessionRewindPoints` 带 turnId（rollout `item_completed` 自带）+ `POST /sessions/:id/rewind/revert`，web 面板开不了时回落 points 清单直退 | 1【实】/rewind 面板文法三样同构 claude（标题+每消息行+(current)+❯ 焦点，双重复现）、键序 ↑/↓+enter+esc 全实证；执行链 11 轮探针未走通（node-pty 注入方向键疑被 Kitty 协议吞）——「执行后转录有无标记行」未取到，不判 2 也不断言无 | 1【计】显式缺席 | 1【未】显式缺席 |
 | 22 | activity | 会话活动 | 2【实】七类全链 | 1【实】显式缺席 | 1【实】manage_subagents 运行时账在（list/kill/send_input）+ steps/<N>/output.txt step 级输出落盘；但子转录目录与 tasks/shell 独立账无证据——上 2 需真实 subagent 回合落盘取证 | 1【计】缺席 | 1【未】缺席 |
 | 23 | usage | 用量 | 2【实】 | 2【实】 | 0【实】转录三行型（USER_INPUT/PLANNER_RESPONSE/GENERIC）均无计量字段，headless JSON 只对无头回合存在——缺席定案 | 1【未】未验 | 1【未】未验 |
-| | **合计** | | **44/46** | **45/46** | **37/46** | **25/46** | **23/46** |
+| 24 | widgets | MCP App widget 载体（SEP-1865） | 2【实】CLAUDE_WIDGETS 落地（830a64f9）：转录不落 _meta 定案、server 侧 tools/list 补齐（widget-meta.ts 三形态）+ 桌面 WidgetFrame 桥（31a51fa5） | 2【实】CODEX_WIDGETS 落地：rollout `item_completed` McpToolCall 持久化 `mcpAppUi` 原样带出（camelCase，枚举大写与 meta 小写不同源） | 0【实】无 MCP 面（二进制方法面穷举定案）——显式缺席 | 1【未】未验 | 1【未】未验 |
+| | **合计** | | **46/48** | **47/48** | **37/48** | **27/48** | **25/48** |
 
 > claude #12 记 1 = 显式缺席合法态非缺陷；#4 扣 1 = 实测宿主行为，weave 以 modelFactEvents 闩补偿。codex #4 扣 1 = 未实测空白——同一个 1 分两种成色。
 
@@ -81,52 +82,52 @@
 
 ```
 harness: claude（2.1.x，本机安装文件 ②级）
-表 A 合计: 44/46
+表 A 合计: 46/48
 表 B: 前置闸过×2，八环全不阻断
 档位: 生产基线（回溯补评，不作接入门复判）
-落地条件: #4 续跑 modelFactEvents 补偿维持
+落地条件: #4 续跑 modelFactEvents 补偿维持；#24 widgets 已落地（830a64f9 + 31a51fa5）
 版本稳定性风险: 无
 
 harness: codex（0.164，本机安装文件 ②级）
-表 A 合计: 45/46
+表 A 合计: 47/48
 表 B: 前置闸过×2，八环全不阻断
 档位: 生产基线（回溯补评，不作接入门复判）
-落地条件: hook trust 手动点击维持（weave 绝不代签）；#14 edits（b2640cde）、#21 rewind（68918e8c 痕迹面 + 42aa89dd 执行通道）已落地
+落地条件: hook trust 手动点击维持（weave 绝不代签）；#14 edits（b2640cde）、#21 rewind（68918e8c 痕迹面 + 42aa89dd 执行通道）、#24 widgets（830a64f9）已落地
 版本稳定性风险: 无
 
 harness: antigravity/agy（1.5.24，实机实测）
-表 A 合计: 35/46
+表 A 合计: 35/48
 表 B: 前置闸过×2，八环全不阻断
-档位: 接入（已落地：11 槽 + forkExtract；12 未接槽全部显式判定完毕——edits/plugins/pluginState=2、activity/images/questions/rewind=1、usage=0、provision/promptOrigins=显式缺席待实测）
-落地条件: usage 如实缺席（转录零计量字段，headless JSON 才有）；interrupt Ctrl+B=后台化不进梯子；pluginState 写入须与 config.json 的 gateway/models 键互不踩；投图 = 路径进正文（codex 同形）；1.5.25 TUI 首启必弹 onboarding（键序：选色 Enter → Tab×2+Enter 过条款 → Confirm 页 Enter；onboarding 态持久、走完不再弹——OnboardingCard 引导手动跑一次优于自动化硬敲）；rewind/questions 拿 2 需 Kitty 编码注入或真人终端（node-pty 裸 \x1b[B 疑被协议吞）
+档位: 接入（已落地：11 槽 + forkExtract；未接槽全部显式判定完毕——edits/plugins/pluginState=2、activity/images/questions/rewind=1、usage/widgets=0、provision/promptOrigins=显式缺席待实测）
+落地条件: usage 如实缺席（转录零计量字段，headless JSON 才有）；widgets 显式缺席（无 MCP 面）；interrupt Ctrl+B=后台化不进梯子；pluginState 写入须与 config.json 的 gateway/models 键互不踩；投图 = 路径进正文（codex 同形）；1.5.25 TUI 首启必弹 onboarding（键序：选色 Enter → Tab×2+Enter 过条款 → Confirm 页 Enter；onboarding 态持久、走完不再弹——OnboardingCard 引导手动跑一次优于自动化硬敲）；rewind/questions 拿 2 需 Kitty 编码注入或真人终端（node-pty 裸 \x1b[B 疑被协议吞）
 版本稳定性风险: 无
 
 harness: dsh/DeepSeek（0.2.2-rc.5，官方 README ①级 + npm 安装文件 ②级）
-表 A 合计: 25/46
+表 A 合计: 27/48
 表 B: 前置闸过×1、闸2过但须显式裁决，八环全不阻断（③④⑦⑧为【计】级）
 档位: 复议（12–17 线）——表 B 主干全通，表 A 差距集中在非关键槽【计】【未】级
 落地条件（复议通过即接）: ① engines 显式裁决（抬 floor/版本门控/钉 0.2.1-rc.2）；② 无 TUI → messaging 全 null + headless 通道（同 agy 范式）；③ zstd 分帧处理（Node ≥22.15）或引导配 compression:'none'；④ hook 残面接入（7 事件、transcript_path 恒空走落盘兜底）；⑤ 第 0 阶段实测定案：把 resume/config/questions/commands 等【计】级槽坐实成【实】——坐实后总分预计上探 35+，档位自动升建议接入
 版本稳定性风险: rc 期 12 版漂移、deps 86→91，实探基线 0.2.1-rc.2 接入前重核
 
 harness: zcode（0.17.1 桌面内嵌，实机 + 安装文件）
-表 A 合计: 23/46
+表 A 合计: 25/48
 表 B: 闸1 阻断；八环 ①最薄（模型闸未解，解不开转阻断）
-档位: 不接（闸 1 拦）——恰压 23 线但闸优先于数字分，照拦
+档位: 不接（闸 1 拦）——闸优先于数字分，照拦
 复议条件: ① 官方 CLI 可公开装机（判据 = npm 包转公开或官方发布可下载 CLI）；② 模型闸写入形状验证（config.defaultModelSelection 写 {provider,model} 或桌面选模 diff）
 版本稳定性风险: 桌面内嵌形态随桌面升级漂移（0.17.1 无 --model 旗标）
 ```
 
-## 档位判读（满分 46：≥23 接入 / 18–22 建议接入 / 12–17 复议 / ≤11 不接；闸优先）
+## 档位判读（满分 48：≥24 接入 / 18–23 建议接入 / 12–17 复议 / ≤11 不接；闸优先）
 
 | harness | 表 A | 表 B | 档位 |
 |---------|------|------|------|
-| claude | 44/46 | 全不阻断 | 生产基线 |
-| codex | 45/46 | 全不阻断 | 生产基线 |
-| agy | 35/46 | 全不阻断 | **接入**（已落地） |
-| dsh | 25/46 | 闸 2 须显式裁决 | **复议**（表 B 全通；【计】级槽坐实后预计上探 35+） |
-| zcode | 23/46 | **闸 1 阻断** | **不接（暂缓/复议）**——压线但闸优先 |
+| claude | 46/48 | 全不阻断 | 生产基线 |
+| codex | 47/48 | 全不阻断 | 生产基线 |
+| agy | 35/48 | 全不阻断 | **接入**（已落地） |
+| dsh | 27/48 | 闸 2 须显式裁决 | **复议**（表 B 全通；【计】级槽坐实后预计上探 35+） |
+| zcode | 25/48 | **闸 1 阻断** | **不接（暂缓/复议）**——闸优先 |
 
-**榜读法**：① 生产两席霸榜、agy 居中、候选两席居下——排序与历史八维制（15/15/13/12/11）同构，尺子方向稳定；② **逐槽制暴露八维制看不见的差距**：dsh 关键槽不弱（resume/narration/provision 全过）故八维制 12/16 压线过，逐槽制把 15 个非关键槽的【计】【未】缺席全部入账 → 25/46 落复议档——**能接但先别动手**，先按第 0 阶段实测把【计】坐实成【实】；③ zcode 恰压 23 线但闸 1 阻断照拦——闸优先于数字分的活例；④ 生产两席 #4 续跑同扣 1（claude 实测缺陷 / codex 未测空白），#21 rewind 建到 2 的有 claude 与 codex（两形态：claude 面板文法 / codex RPC 直退）——深度差异逐槽可查。
+**榜读法**：① 生产两席霸榜、agy 居中、候选两席居下——排序与历史八维制（15/15/13/12/11）同构，尺子方向稳定；② **逐槽制暴露八维制看不见的差距**：dsh 关键槽不弱（resume/narration/provision 全过）故八维制 12/16 压线过，逐槽制把非关键槽的【计】【未】缺席全部入账 → 落复议档——**能接但先别动手**，先按第 0 阶段实测把【计】坐实成【实】；③ zcode 闸 1 阻断照拦——闸优先于数字分的活例；④ 生产两席 #4 续跑同扣 1（claude 实测缺陷 / codex 未测空白），#21 rewind 建到 2 的有 claude 与 codex（两形态：claude 面板文法 / codex RPC 直退）——深度差异逐槽可查。
 
 ## 证据索引（本仓落档 = 索引，非判据）
 
@@ -143,7 +144,7 @@ harness: zcode（0.17.1 桌面内嵌，实机 + 安装文件）
 2. **加两道门槛闸**（用户追问「判分依据是否有问题」）：装机/分发 + 运行时依赖；zcode 降暂缓档。
 3. **升格三层判定**（用户裁决「关键路径与阻断性是高优先级」）：闸优先于数字分，新增闸 3/4。
 4. **锚定 + 成熟度**（用户确认「针对抽象面评分」+「每面要有分段」）：锚定 `driver.ts` 抽象面；22 槽成熟度 0–4。
-5. **收敛为唯一逐槽评分表**（用户裁决「评分只有一份、关键路径从已有评分中抽、未接入者也全表评、调研官方文档>安装文件>网络搜索」）：23 槽 × 0/1/2 = 46（driver.ts 实为 23 槽，promptOrigins 入表），成熟度 = 同表接入后重测（/92），评分模板 `references/scoring-template.md` 落地。
+5. **收敛为唯一逐槽评分表**（用户裁决「评分只有一份、关键路径从已有评分中抽、未接入者也全表评、调研官方文档>安装文件>网络搜索」）：23 槽 × 0/1/2 = 46（driver.ts 实为 23 槽，promptOrigins 入表），成熟度 = 同表接入后重测（/92），评分模板 `references/scoring-template.md` 落地。（2026-12-08 增补：widgets 槽入表，24 槽 /48、成熟度 /96，两席重算。）
 6. **判据来源纪律**（用户裁决「判据是提供的参考资料与调研优先级，不是本地落档」）：本版重生成——新增「判据来源台账」，每格依据标注来源级别（①官方文档/②安装文件/③网络搜索 + cc-switch 第三方参照 +【实】实机），本仓落档降为证据索引；cc-switch README 经本机代理全文拉取入台账。
 7. **槽位义务**（用户裁决 2026-12-06「支持就应当接入」）：「显式缺席」只许给宿主真不支持的槽；宿主支持却未建 = 违规待办——见「槽位义务审计」节。
 
@@ -158,4 +159,4 @@ harness: zcode（0.17.1 桌面内嵌，实机 + 安装文件）
 | agy | #20 liveness（spawn 自记兜底在）、#22 activity（manage_subagents + steps 落盘在） | **activity = 违规待办**（运行时账已证存在）；liveness 补真实探针即闭 |
 | dsh / zcode | 未接入，无槽位义务 | — |
 
-**待建清单（优先级排序）**：agy activity。全清后各席总分上探：codex 45/46（仅 #22 activity 无证据待取证）、agy 37+/46。
+**待建清单（优先级排序）**：agy activity。全清后各席总分上探：codex 47/48（仅 #22 activity 无证据待取证）、agy 37+/48。
