@@ -71,7 +71,7 @@ export interface StatusInput {
   /** 转录没了（服务端 transcriptPresent === false）：--resume 接不回来。
    *  null/undefined（判不动/没跑过）不猜。 */
   transcriptGone?: boolean;
-  /** 占位行（活 headless 实例但宿主未建档，agy 等首条消息）：恒判 placeholder 态。 */
+  /** 启动实例（未绑定，客户端从 agentInstances 快照派生）：恒判 placeholder 态。 */
   placeholder?: boolean;
   /** 注入时间（默认 Date.now()，测试可注入）。 */
   now?: number;

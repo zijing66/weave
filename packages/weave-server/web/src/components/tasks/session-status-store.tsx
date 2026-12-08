@@ -27,6 +27,7 @@ import {
 } from './shared-account';
 import { reconcileWebInstances } from './term-panes/term-pane-store';
 import { pruneConvCache } from './conv-model';
+import type { AgentInstancesSnapshot } from './startup-entry';
 import {
   countSessionsByHarness,
   deriveSessionStatus,
@@ -68,6 +69,9 @@ interface SessionStatusValue {
   terminalVisibility: Map<string, 'visible' | 'hidden'>;
   /** 首屏三路（sessions/dispatches/questions）各自是否已响应过至少一拍（含失败）。 */
   settled: { sessions: boolean; dispatches: boolean; questions: boolean };
+  /** 活 headless 实例精简清单（agentInstances 快照帧）：TasksPanel 派生启动条目用，
+   *  不进会话账本（不冒充会话卡、不进计数/收纳——2026-12-08 用户裁决）。 */
+  startupInstances: AgentInstancesSnapshot['instances'];
   /** 手动重拉（刷新按钮；SSE 之外兜底）。resolve = 会话列表拉取失败的原因，成功为 null。 */
   refresh: () => Promise<string | null>;
 }
@@ -180,6 +184,12 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   /** 窗口可见性：terminalTopology 帧整包替换（30s 对账的绝对值快照，无合并语义）。 */
   const [terminalVisibility, setTerminalVisibility] = useState(
     () => new Map<string, 'visible' | 'hidden'>(),
+  );
+  /** 活 headless 实例精简清单（agentInstances 快照帧，值变才推）：启动条目的
+   *  唯一数据源——server /sessions 不再合成占位行（2026-12-08 用户裁决），未建档
+   *  实例的可见性全靠这条帧。 */
+  const [startupInstances, setStartupInstances] = useState<AgentInstancesSnapshot['instances']>(
+    [],
   );
 
   /** 行级补丁：只重算这几行的判据并就地换行（其余行保持原引用，不重渲染）。
@@ -426,6 +436,11 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       subscribePush<{ bySession?: Record<string, string> }>('webInstance', (p) => {
         if (p.bySession) reconcileWebInstances(p.bySession);
       }),
+      // 活 headless 实例清单（值变才推）：启动条目随之出现/接替/退场——实例
+      // 起/停、绑定落定都没有 hook 事件，这条帧是唯一信号。
+      subscribePush<AgentInstancesSnapshot>('agentInstances', (p) => {
+        setStartupInstances(p.instances ?? []);
+      }),
     ];
     return () => {
       for (const off of offs) off();
@@ -552,9 +567,13 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     // 分享写操作（创建/重命名/吊销）→ shareCount/shareViewers 徽标过期：走
     // invalidate 总线触发同一条 refetch（徽标随下一拍会话列表刷新）
     const offShare = registerInvalidator('share.stats', refetch);
+    // 实例起/停/绑定落定（server onStatusChange）→ 会话域失效：列表与归档判据
+    // 即时刷新（活实例不判收纳、真行 webInstance 锚随行下发）。
+    const offSessions = registerInvalidator('sessions', refetch);
     return () => {
       off();
       offShare();
+      offSessions();
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [patchRows, refresh]);
@@ -654,10 +673,11 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       questions,
       modelCatalog,
       settled,
+      startupInstances,
       refresh: refreshWithToast,
       terminalVisibility,
     }),
-    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, refreshWithToast, terminalVisibility],
+    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupInstances, refreshWithToast, terminalVisibility],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

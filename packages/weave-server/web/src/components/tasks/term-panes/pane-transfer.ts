@@ -5,6 +5,7 @@ import {
   type LayoutNode,
   decodeLayout,
   encodeLayout,
+  gridFill,
   paneIdsOf,
   placePane,
   removePane,
@@ -274,9 +275,10 @@ export function openPaneFrame(pane: PaneInput, features: string): string {
   return spawnPaneFrame(pane, features);
 }
 
-/** 往框架页贴一个视图（wezterm 贴 pane）：挂在锚视图旁（缺省 = 最后一个叶子）。
- *  会话已有同 kind 视图 = 幂等（聚焦不重挂）；满上限拒绝（调用方决定是否另开窗）。
- *  上限与落点按设备形态现取（桌面 6 右插 / 移动端 2 上下叠）。 */
+/** 往框架页贴一个视图（wezterm 贴 pane）：显式指定锚与落侧的走原插入；
+ *  未指定（主窗终端按钮等「顺序贴」路径）走网格补缺（gridFill，1 2 / 3 4 …
+ *  行优先填空格，用户裁决 2026-12-08）——拖拽投放带锚/侧的照旧精确落位。
+ *  会话已有同 kind 视图 = 幂等（聚焦不重挂）；满上限拒绝（调用方决定是否另开窗）。 */
 export function attachFrameView(
   frameId: string,
   view: FrameView,
@@ -290,18 +292,23 @@ export function attachFrameView(
   if (Object.keys(frame.views).length >= frameMaxPanes()) return { ok: false, reason: 'limit' };
   const views = { ...frame.views, [viewId]: view };
   const layout = frameLayoutOf(frame);
-  // 锚 = 已有 pane 的最后一个叶子；layout 为 null（单 pane 页）时兜底树也必须是
-  // **已有视图**而非新视图——拿新视图当锚（或直接把布局写成只有新视图）会把旧
-  // pane 挤出布局（新 pane「覆盖」旧 pane）。
-  const anchor = anchorPaneId ?? paneIdsOf(layout ?? { kind: 'pane', paneId: Object.keys(frame.views)[0] ?? viewId }).at(-1)!;
-  const nextLayout = placePane(
-    layout ?? { kind: 'pane', paneId: anchor },
-    anchor,
-    null,
-    side ?? frameInsertSide(),
-    viewId,
-    frameMaxPanes(),
-  );
+  const nextLayout =
+    anchorPaneId == null && side == null
+      ? gridFill(layout, viewId)
+      : (() => {
+          // 锚 = 已有 pane 的最后一个叶子；layout 为 null（单 pane 页）时兜底树也
+          // 必须是**已有视图**而非新视图——拿新视图当锚（或直接把布局写成只有
+          // 新视图）会把旧 pane 挤出布局（新 pane「覆盖」旧 pane）。
+          const anchor = anchorPaneId ?? paneIdsOf(layout ?? { kind: 'pane', paneId: Object.keys(frame.views)[0] ?? viewId }).at(-1)!;
+          return placePane(
+            layout ?? { kind: 'pane', paneId: anchor },
+            anchor,
+            null,
+            side ?? frameInsertSide(),
+            viewId,
+            frameMaxPanes(),
+          );
+        })();
   if (!nextLayout) return { ok: false };
   writeFrame({ ...frame, views, layout: encodeLayout(nextLayout) });
   return { ok: true };

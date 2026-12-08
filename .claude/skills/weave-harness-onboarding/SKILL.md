@@ -43,7 +43,7 @@ metadata:
 1. **hooks 形状**：各宿主 hooks 声明文件形状不同（claude 三层 `hooks.<Event>=[{matcher,hooks}]`；codex `{"hooks":{"<Event>":[…]}}` nested + trust 哈希；其它可能顶层事件名）。**先跑一次实测**再写 capture——形状错了宿主报 unmarshal 错。
 2. **hooks 共享面**：宿主配置可能被 IDE/GUI 等多面共享——capture 写入必须幂等、只动自己的组（marker 判据 = 命令路径段）、清扫严格带标记删除。
 3. **判活缺口**：没有 pid 注册表/锁文件的宿主，判据分层——weave spawn 自记 pid（kill 0）+ 查无登记当未知**绝不误判死**；`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期。**判活闭环铁律（2026-12-07 用户点名）**：liveness 槽不许交付「恒空图/恒未知」降级实现——交付前必须找到宿主自己的存活判据并实现它（agy = `presence/<id>.lock` 独占探针 + 90s 宽限三态 ce902582、codex = thread-writer-locks、claude = pid 注册表；**全都没有**才准「恒未知」，且要在 unsupportedReasons 里说清找过什么）。自查问句：**liveness 面真的能输出 true/false 吗？恒空图 = 关 pane 按钮/虚线框/绿标全部失明，不是「如实」是「没做完」**。server 装配层再并上 headless 实例账（见 §4.1 判活段）。
-3b. **占位会话（懒建档宿主）全链核查（2026-12-07 用户点名）**：sessionId = instanceId 的占位行会撞上所有「按库行查」的路径——keysTarget（关闭/中断/作答 404，2ea2958a）、消息域 send()、hooks 闸。自查问句：**懒建档宿主首条消息前，列表行、判活、关 pane、投递四条链都通吗？**修一处（如 send 的 unboundInstanceOf）时其余同坑点要一起对账——键序注入域（keysTarget）的 404 落点与消息域是同一个占位行坑，两处都经实例账解析身份。
+3b. **未建档实例（懒建档宿主）全链核查（2026-12-07 用户点名；2026-12-08 随占位合成退役改口径）**：sessionId = instanceId（未建档实例被当发送/操作目标）会撞上所有「按库行查」的路径——keysTarget（关闭/中断/作答 404，2ea2958a）、消息域 send()、hooks 闸。自查问句：**懒建档宿主首条消息前，启动条目可见、判活、关 pane、投递四条链都通吗？**修一处（如 send 的 unboundInstanceOf）时其余同坑点要一起对账——键序注入域（keysTarget）的 404 落点与消息域是同一个未建档实例坑，两处都经实例账解析身份。
 3c. **Stop 载荷必须带收尾正文（lam，4bea69d9）**：claude/codex 的 Stop hook 原生带 `last_assistant_message`，别的宿主未必（agy 载荷只有 termination_reason/last_user_input/model）——对话面板的收尾气泡靠它出，旁白面补采的最终回答段也靠它归位。自查问句：**归一后的 Stop 事件 `raw.last_assistant_message` 有正文吗？没有 = 对话面板每轮的回答气泡缺失，旁白段全部降级为「过程输出」灰泡——普通回答被当中间输出，用户读感就是「回复丢了」**。修法范式 = 归一时尾读转录补正文（narration 同一文法、有界尾读、worker 线程、读不到不猜），别去动 capture 订阅集或兜底让位规则。
 4. **指令文件撞名**：`AGENTS.md` 这类生态共用文件会被多个 harness 认——detect 的 markers 不认撞名文件（防假阳性），instruction 链归属记 DECISIONS.md 裁决。
 5. **cwd 判据**：日志源（拉取式兜底）要按 cwd 白名单过滤，但转录/库文件未必带 cwd——先探宿主落盘里 cwd 藏在哪（executor metadata / log 文件 / 会话库 blob），实测到「跨库恒成立」的提取法再写。
@@ -213,7 +213,7 @@ env（spawn 进程级注入，launchEnv；2026-12-07 定案改走 config.json ga
 1. **兜底源让位给生命周期事件开例外**：logs 面被 capture 让位是「同一事件不入库两份」的口径，但 UPS 是生命周期关键事件——兜底源的 UPS 行**不让位**（capture 不发 UPS 就没有重复问题），其余行型照旧让位。
 2. **hook 归一层补开轮信号**：宿主把用户输入装进收尾载荷时（agy Stop 的 `lastUserInput`），归一层可将其落进 `raw`，开轮信号仍以兜底源 UPS 为准——不冒充第二个 open 事件（同 prompt 两行 UPS 会破坏分组与 turnOpen 判据）。
 
-**懒建档宿主（首条用户消息才落会话行）必须配占位行**：spawn 成功但宿主未建档期间，会话列表合成 placeholder 行（`sessionId = instanceId`、`placeholder: true` 标记），liveGroupedSessions 合图 COALESCE——否则「新建会话不出卡片」，用户以为失败重开，session 堆积。真行出现后占位条件不再成立自行退场（判据写进行合成处，不在列表端散写）。bd1151a1 是 agy 先例。**web 呈现**：占位行的状态图标 = harness 静态形（占位行自带 harness——spawn 时已知），不摆状态点（指示灯颜色与 harness 无关，2026-12-07 用户裁决）；「启动中」文案照摆，跑动效逻辑与 open 态同路（`SessionStatusIcon`）。
+**懒建档宿主（首条用户消息才落会话行）必须配启动实例入口（2026-12-08 用户裁决：会话列表只放真实会话，占位行合成已退役）**：server /sessions **不合成** placeholder 行；未建档实例的可见性 = 前端从 `agentInstances` 快照帧派生启动条目（`web/src/components/tasks/startup-entry.ts` 的 `startupEntriesOf`，仅渲染——不进账本、不进计数/收纳），退场跟移按**实例锚**（真行 `webInstanceId === instanceId` 精确相等）。新接入的懒建档宿主无须在 server 侧做任何行合成，只要：① 发送/关闭/中断链经 `unboundInstanceOf` 认 instanceId（见 3b）；② `agentInstances` 快照帧自动带上它（server 通用，零改动）。agy 先例：bd1151a1 的占位合成已由 98f1ddb3 + 7c5bb07b 取代。**web 呈现**：启动条目的状态图标 = harness 静态形（条目自带 harness——spawn 时已知），不摆状态点（指示灯颜色与 harness 无关，2026-12-07 用户裁决）；「启动中」文案照摆，跑动效逻辑与 open 态同路（`SessionStatusIcon`）。
 
 ### 4.4 第 4 阶段：首装引导对齐（cf1cade0 / c9b0c098 / bb85a6fd）
 

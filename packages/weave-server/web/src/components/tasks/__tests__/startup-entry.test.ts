@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { startupEntriesOf, type StartupInstance } from '../startup-entry';
+import type { SessionRow } from '@/lib/api';
+
+const inst = (id: string, over: Partial<StartupInstance> = {}): StartupInstance => ({
+  id,
+  projectId: 1,
+  harness: 'claude',
+  status: 'running',
+  harnessSessionId: null,
+  createdAt: '2026-12-08T00:00:00.000Z',
+  ...over,
+});
+
+const row = (sessionId: string, over: Partial<SessionRow> = {}): SessionRow => ({
+  sessionId,
+  projectId: 1,
+  title: null,
+  pendingTitle: null,
+  createdAt: '2026-12-08T00:00:00.000Z',
+  lastSeenAt: '2026-12-08T00:00:00.000Z',
+  ...over,
+});
+
+describe('startupEntriesOf — 启动实例派生仅渲染条目（会话列表只放真实会话）', () => {
+  it('未绑活实例派生启动条目：sessionId = instanceId、placeholder 标记、harness 随行', () => {
+    const out = startupEntriesOf([inst('wvi-1')], []);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      sessionId: 'wvi-1',
+      projectId: 1,
+      harness: 'claude',
+      webInstanceId: 'wvi-1',
+      placeholder: true,
+      pidAlive: true,
+    });
+  });
+
+  it('已绑实例（harnessSessionId 非空）不派生——会话由真行承担', () => {
+    expect(startupEntriesOf([inst('wvi-1', { harnessSessionId: 'sess-a' })], [])).toEqual([]);
+  });
+
+  it('同 instanceId 的真行已在账上（webInstanceId 精确相等）→ 剔除，防绑定落定一拍的双显', () => {
+    const sessions = [row('sess-a', { webInstanceId: 'wvi-1' })];
+    expect(startupEntriesOf([inst('wvi-1')], sessions)).toEqual([]);
+    // 锚不匹配（别的实例）不剔除
+    expect(startupEntriesOf([inst('wvi-2')], sessions)).toHaveLength(1);
+  });
+
+  it('多实例各派各的；无实例 = 空表', () => {
+    const out = startupEntriesOf([inst('wvi-1'), inst('wvi-2', { harness: 'codex', projectId: 2 })], []);
+    expect(out.map((r) => r.sessionId)).toEqual(['wvi-1', 'wvi-2']);
+    expect(out[1].harness).toBe('codex');
+    expect(startupEntriesOf([], [row('sess-a')])).toEqual([]);
+  });
+});
