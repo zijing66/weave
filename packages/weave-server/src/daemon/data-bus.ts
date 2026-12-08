@@ -23,6 +23,7 @@ export type DataKey =
   | 'sessionInterrupt'
   | 'sessionEffort'
   | 'webInstance'
+  | 'agentInstances'
   | 'sessionActivity'
   | 'sessionQuestions'
   | 'inflightCounts'

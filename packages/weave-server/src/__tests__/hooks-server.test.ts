@@ -11,6 +11,7 @@ import { HookRuleRepository } from '../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../repositories/hook-dispatches.js';
 import { PluginStateRepository } from '../repositories/plugin-states.js';
 import { SessionRepository } from '../repositories/sessions.js';
+import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { ClaudeCodeAdapter } from '../hooks/adapter.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
 import { HookDispatcher } from '../hooks/dispatcher.js';
@@ -112,6 +113,7 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
       hookSessions: sessions,
       hookBus: bus,
       hookDispatcher: dispatcher,
+      agentInstances: new AgentInstanceRepository(db),
       terminalRefresher,
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -474,6 +476,68 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
     };
     expect(after.sessions.some((s) => s.sessionId === 'sess-del')).toBe(false);
     expect((await del()).status).toBe(404);
+  });
+
+  it('未建档活实例不进会话列表：响应恒纯库行，archive/ids 过滤不合成占位', async () => {
+    const instances = new AgentInstanceRepository(db);
+    const mkRunning = (id: string): void => {
+      instances.create({ id, projectId, harness: 'claude', executionMode: 'headless', workingDirectory: '/x', command: 'claude' });
+      instances.markStatus(id, 'running');
+    };
+    // 已绑实例：真行在库（sess-bound）——任何查询形态都不再冒占位卡。
+    mkRunning('wvi-bound');
+    instances.bindSession('wvi-bound', 'sess-bound');
+    seed('sess-bound', 'SessionStart');
+    // 未绑实例（agy 起手）：同样不进列表（启动入口由前端从实例快照派生）。
+    mkRunning('wvi-unbound');
+
+    const read = async (q: string) =>
+      (await (await get(`/sessions${q}`)).json()) as {
+        sessions: Array<{ sessionId: string; placeholder?: boolean }>;
+      };
+
+    // 默认 / omit / ids 补丁：三种形态都不含 placeholder 行（截图双卡回归）。
+    for (const q of ['', '?archive=omit', '?ids=sess-bound']) {
+      const { sessions: rows } = await read(q);
+      expect(rows.some((s) => s.placeholder === true)).toBe(false);
+    }
+    expect((await read('')).sessions.some((s) => s.sessionId === 'wvi-unbound')).toBe(false);
+
+    // 绑定落定后真行照常返回（发送链 unboundInstanceOf 是另一条账，不受影响）。
+    expect((await read('')).sessions.some((s) => s.sessionId === 'sess-bound')).toBe(true);
+  });
+
+  it('有活 headless 实例的会话不判收纳（真卡恒留主列表）', async () => {
+    const instances = new AgentInstanceRepository(db);
+    instances.create({ id: 'wvi-live', projectId, harness: 'agy', executionMode: 'headless', workingDirectory: '/x', command: 'agy' });
+    instances.markStatus('wvi-live', 'running');
+    instances.bindSession('wvi-live', 'sess-old');
+    // 造一条远超收纳阈值的老会话（last_seen_at 拨老；archiveDays 默认 0 = 关，先开）。
+    await writeDaemonSettings({
+      terminal: { preset: 'auto', customCommand: '' },
+      locale: 'zh-CN',
+      hooks: { enabled: true },
+      sessions: { archiveDays: 1 },
+    });
+    sessions.touch('sess-old', projectId);
+    db.prepare(`UPDATE sessions SET last_seen_at = ? WHERE session_id = 'sess-old'`).run(
+      new Date(Date.now() - 5 * 86_400_000).toISOString(),
+    );
+
+    const omit = (await (await get('/sessions?archive=omit')).json()) as {
+      sessions: Array<{ sessionId: string }>;
+    };
+    expect(omit.sessions.some((s) => s.sessionId === 'sess-old')).toBe(true);
+    const only = (await (await get('/sessions?archive=only')).json()) as {
+      sessions: Array<{ sessionId: string; placeholder?: boolean }>;
+    };
+    expect(only.sessions.some((s) => s.sessionId === 'sess-old')).toBe(false);
+    expect(only.sessions.some((s) => s.placeholder === true)).toBe(false);
+    await writeDaemonSettings({
+      terminal: { preset: 'auto', customCommand: '' },
+      locale: 'zh-CN',
+      hooks: { enabled: true },
+    });
   });
 });
 

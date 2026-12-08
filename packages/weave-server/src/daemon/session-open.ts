@@ -235,6 +235,8 @@ type ResumeGate =
  * 挤掉先起的（instances 清单升序、最老在前）。挤掉通道只有 web PTY
  * （agent_instances 有账、daemon 经 supervisor 杀）；旧实例若在外部终端
  * （daemon 杀不了），web 侧让位 409 请用户先关，绝不去 kill 别人家的进程。
+ * 无 pid 账的宿主（codex 的 liveness 只有锁探针、无 instances）以 web 实例账
+ * 顶上——同样的挤掉语义，只是「旧实例」的可见范围只剩 daemon 自己 spawn 的。
  */
 export type DuplicateVerdict =
   | { ok: true; displacedIds: string[] }
@@ -244,6 +246,12 @@ export function duplicateInstanceVerdict(
   pids: readonly number[],
   webInstanceIds: readonly string[],
 ): DuplicateVerdict {
+  // pid 账没有活实例时，web 实例账独挑（codex：binding 即时化后唯一可判的旧
+  // 实例面）——挤掉语义不变。外部终端里的 codex 依旧不可见（判不动就不拦，
+  // 与「绝无误判死」同纪律）。
+  if (pids.length === 0 && webInstanceIds.length > 0) {
+    return { ok: true, displacedIds: [...webInstanceIds] };
+  }
   if (pids.length === 0) return { ok: true, displacedIds: [] };
   // 旧实例一个都杀不了（全在外部终端 / 账过期）：新开只能让位。
   if (webInstanceIds.length === 0) {

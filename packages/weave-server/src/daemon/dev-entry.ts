@@ -540,7 +540,12 @@ async function main(): Promise<void> {
     { shouldRun: () => dataBus.hasSubscribers(), graceMs: 10_000 },
   );
   terminalRefresher.start();
-  runtimeSup.onStatusChange = () => void terminalRefresher.refreshNow();
+  runtimeSup.onStatusChange = () => {
+    void terminalRefresher.refreshNow();
+    // 实例起/停即时驱动会话域（与 start.ts 同装配）
+    dataBus.emit({ key: 'sessions' });
+    agentInstancesRefresher.tick();
+  };
   // 资源监控（§13.3）：与生产入口同一装配（见 start.ts 的说明）。
   const metricsSampler = new MetricsSampler({
     bus: hookBus,
@@ -596,6 +601,25 @@ async function main(): Promise<void> {
     { key: 'webInstance', shouldRun: () => dataBus.hasSubscribers() },
   );
   webInstanceRefresher.start();
+  // 活 headless 实例快照（与生产入口同一装配）：未建档启动实例的可见性来源。
+  const agentInstancesRefresher = new SnapshotRefresher(
+    () => ({
+      instances: agentInstances
+        .listHeadless()
+        .filter((inst) => inst.status === 'running' || inst.status === 'starting')
+        .map((inst) => ({
+          id: inst.id,
+          projectId: inst.projectId,
+          harness: inst.harness,
+          status: inst.status,
+          harnessSessionId: inst.harnessSessionId ?? null,
+          createdAt: inst.createdAt,
+        })),
+    }),
+    dataBus,
+    { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
+  );
+  agentInstancesRefresher.start();
   // 会话中断态（同上）：ESC 打断后多数连 Stop 都不发，只探看着还在跑的会话。
   const interruptRefresher = new SnapshotRefresher(
     () => {

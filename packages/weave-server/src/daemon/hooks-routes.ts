@@ -279,10 +279,20 @@ export async function handleHooksRoutes(
     // 判活随返回（claude 注册表 + codex 锁探针缓存）：true/false=判得动，
     // null=判不动（新鲜会话）不猜
     const liveness = combinedLivenessOf();
+    // Web 终端可打开性（B4）：只认「活着的 headless 实例 + 已首绑会话」——
+    // 外部终端里的会话没有可 attach 的 PTY，前端据此置灰而不是开一条必 409 的路。
+    const liveHeadless = new Map<string, string>();
+    for (const inst of deps.agentInstances?.listHeadless() ?? []) {
+      if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
+        liveHeadless.set(inst.harnessSessionId, inst.id);
+      }
+    }
     // 已收纳分区（判据唯一实现 = isArchivedSession）：默认列表不含收纳区
     // （`?archive=omit`），展开才单独取（`?archive=only`）——下游的重字段
     // （宿主标题反查、转录/模型探测）只对真正发出的一批算。`?ids=` 增量补丁
-    // 按 id 取，不分区。
+    // 按 id 取，不分区。实例账（supervisor 事件驱动的权威账）盖过注册表兜底：
+    // 有活 headless 实例的会话不判收纳——活实例在跑的会话沉进收纳区 = 反向
+    // 双卡的成因（claude 的注册表兜底在进程真死时判 false，实例账优先）。
     const archiveMode = url.searchParams.get('archive');
     const archivedIds = new Set<string>();
     /** projectId（'' = 无项目）→ 已收纳条数：列表是按项目渲染的，折叠头的计数要分项目。 */
@@ -302,7 +312,9 @@ export async function handleHooksRoutes(
             isArchivedSession(s, {
               days,
               now,
-              pidAlive: pidAliveOf(s, liveness),
+              pidAlive: liveHeadless.has(s.sessionId) || pidAliveOf(s, liveness) === true
+                ? true
+                : pidAliveOf(s, liveness),
               pendingIds: pending,
               busyIds: busy,
             })
@@ -336,50 +348,9 @@ export async function handleHooksRoutes(
     // 会话所在可见屏幕（列表分块）：探测要吃子进程，只能回隐藏刷新器的**上次快照**
     // （null = 反查不到，不分组），增量经 push 'terminalTopology' 到达——同角标口径。
     const screens = deps.terminalRefresher?.lastSnapshot?.terminals ?? {};
-    // Web 终端可打开性（B4）：只认「活着的 headless 实例 + 已首绑会话」——
-    // 外部终端里的会话没有可 attach 的 PTY，前端据此置灰而不是开一条必 409 的路。
-    const liveHeadless = new Map<string, string>();
-    // 活实例 id 集（占位行的 pidAlive 判据：sessionId=instanceId，查不到 harnessSessionId）
-    const liveInstanceIds = new Set<string>();
-    for (const inst of deps.agentInstances?.listHeadless() ?? []) {
-      if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
-        liveHeadless.set(inst.harnessSessionId, inst.id);
-      }
-      if (inst.status === 'running' || inst.status === 'starting') {
-        liveInstanceIds.add(inst.id);
-      }
-    }
-    // 未建档会话的占位行（agy：TUI 裸起是空闲态、首条用户消息才有 conversation 与
-    // 首个 hook 事件——期间列表无行，用户「点了新建看不见卡」）。活实例 + 无
-    // harnessSessionId = 档未建：以 instanceId 为 sessionId 合成占位行（placeholder
-    // 标记，web 知它不是真行）；首个 hook 事件绑实例后真行出现，占位条件不再成立
-    // 自行退场。sessionId 取 instanceId 是**有意的错**：web 选中态/终端锚点都用它，
-    // 真行出现时前端把选中切过去（TasksPanel 的 known 差集天然排除占位行）。
-    const knownSessionIds = new Set(sessions.map((s) => s.sessionId));
-    const placeholders: Array<(typeof rows)[number]> = [];
-    for (const inst of deps.agentInstances?.listHeadless() ?? []) {
-      // 已绑且真行已入库 → 退场。已绑但真行尚未入库（预建/resume 起手绑定后、
-      // rollout session_meta 或首个 hook 事件落地前）照合成占位——绑定的会话行
-      // 出现（knownSessionIds 命中）即退场，消除「绑定已知却一张卡都没有」的窗口。
-      if (inst.harnessSessionId && knownSessionIds.has(inst.harnessSessionId)) continue;
-      if (inst.status !== 'running' && inst.status !== 'starting') continue;
-      if (projectId !== undefined && inst.projectId !== projectId) continue;
-      if (knownSessionIds.has(inst.id)) continue;
-      placeholders.push({
-        sessionId: inst.id,
-        projectId: inst.projectId,
-        title: null,
-        pendingTitle: null,
-        lastSeenAt: inst.startedAt ?? inst.createdAt,
-        createdAt: inst.createdAt,
-        harness: isHarness(inst.harness) ? inst.harness : null,
-        eventCount: 0,
-        turnOpen: false,
-        lastEventType: null,
-        placeholder: true,
-      } as (typeof rows)[number]);
-    }
-    if (placeholders.length > 0) sessions.push(...placeholders);
+    // 未建档的活实例不进会话列表（会话列表只放真实会话，2026-12-08 用户裁决）：
+    // 启动反馈/首条消息/终端/关闭的入口由前端从 agent-instances 快照帧派生
+    // （web startupEntries）。发送链照旧经 unboundInstanceOf 认 instanceId。
     // 模型别名 → 真名（claude 的 `ANTHROPIC_DEFAULT_<别名>_MODEL` 约定）：下拉要两个
     // 都摆，转录里照会的真名也得认回别名那档。按 harness 分面，各问各的词表。
     const catalog: Record<string, ModelAliasTarget[]> = {};
@@ -420,17 +391,12 @@ export async function handleHooksRoutes(
           // 的 started/exited 事件驱动的权威账（agy 无宿主注册表，TUI 进程判不动，
           // 但 weave spawn 的 web PTY 实例有 status=running）——「有活实例」= 活，
           // 关 pane 按钮与终端绿标由此点亮；liveness 图与实例账都不判的仍是 null。
-          pidAlive:
-            pidAliveOf(s, liveness) ??
-            (liveHeadless.has(s.sessionId) || (s.placeholder && liveInstanceIds.has(s.sessionId))
-              ? true
-              : null),
+          pidAlive: pidAliveOf(s, liveness) ?? (liveHeadless.has(s.sessionId) ? true : null),
           /** 该会话当前的活实例数（0/1/2+）：>1 = 双开，写入会交错。 */
           liveInstances: (instancesById.get(s.sessionId) ?? []).length,
           canOpenTerminal: !!(resume?.supported && resume.openArgs),
-          /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。
-           *  占位行锚自己（sessionId = instanceId，见上方合成段）。 */
-          webInstanceId: liveHeadless.get(s.sessionId) ?? (s.placeholder ? s.sessionId : null),
+          /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。 */
+          webInstanceId: liveHeadless.get(s.sessionId) ?? null,
           /** 只读分享角标：未吊销的分享数 / 正被观看的访客数。 */
           shareCount: shareCounts.get(s.sessionId) ?? 0,
           shareViewers: shareViewers.get(s.sessionId) ?? 0,

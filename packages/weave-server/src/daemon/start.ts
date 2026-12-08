@@ -555,7 +555,12 @@ export async function startDaemon(): Promise<void> {
     { shouldRun: () => dataBus.hasSubscribers(), graceMs: 10_000 },
   );
   terminalRefresher.start();
-  runtimeSup.onStatusChange = () => void terminalRefresher.refreshNow();
+  runtimeSup.onStatusChange = () => {
+    void terminalRefresher.refreshNow();
+    // 实例起/停即时驱动会话域（启动实例的出现/退场不等 5s 周期帧）
+    dataBus.emit({ key: 'sessions' });
+    agentInstancesRefresher.tick();
+  };
   // 资源监控（§13.3）：daemon/Host 零开销常采（10s），Agent 进程 60s 一枪、
   // 只在有人看时才起 PowerShell（没人看不起子进程）；帧走 hookBus metrics.snapshot。
   const metricsSampler = new MetricsSampler({
@@ -605,6 +610,27 @@ export async function startDaemon(): Promise<void> {
     { key: 'webInstance', shouldRun: () => dataBus.hasSubscribers() },
   );
   webInstanceRefresher.start();
+  // 活 headless 实例快照（未建档启动实例的可见性来源，2026-12-08 用户裁决：会话
+  // 列表只放真实会话）：实例起/停、绑定落定都没有 hook 事件，完全安静的 daemon
+  // 上前端只能靠这条帧看到启动实例出现/接替/退场。只带活实例的精简行，变化才推。
+  const agentInstancesRefresher = new SnapshotRefresher(
+    () => ({
+      instances: agentInstances
+        .listHeadless()
+        .filter((inst) => inst.status === 'running' || inst.status === 'starting')
+        .map((inst) => ({
+          id: inst.id,
+          projectId: inst.projectId,
+          harness: inst.harness,
+          status: inst.status,
+          harnessSessionId: inst.harnessSessionId ?? null,
+          createdAt: inst.createdAt,
+        })),
+    }),
+    dataBus,
+    { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
+  );
+  agentInstancesRefresher.start();
   // 会话中断态同理，且更极端：按 ESC 打断后多数连 Stop 都不发（实测 45 次里 41 次），
   // 会话会永远停在「生成中」。只探「看着还在跑」的会话（turnOpen），周期比判活短
   // ——零子进程，就一次 statSync（文件没长过连读都省）。

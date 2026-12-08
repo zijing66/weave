@@ -897,10 +897,10 @@ export function ProjectList({
                 </span>
                 {/* 已接入 harness（init 选择结果，服务端派生）：起会话的 harness
                     选项同一份事实。 */}
-                {(p.harnesses?.length ?? 0) > 0 && (
+                {(p.harnesses?.some((h) => !h.inferred) ?? false) && (
                   <Tooltip label={t('project.harnessesTip')} className="w-full">
                     <span className="flex w-full flex-wrap items-center gap-1">
-                      {p.harnesses!.map((h) => (
+                      {p.harnesses!.filter((h) => !h.inferred).map((h) => (
                         <AgentBadge key={h.id} agent={h.id} />
                       ))}
                     </span>

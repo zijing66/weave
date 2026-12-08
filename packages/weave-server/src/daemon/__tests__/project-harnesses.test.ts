@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRuntimeRegistry } from '@weavecode/harness';
-import { projectHarnesses, withProjectHarnesses } from '../project-harnesses.js';
+import { projectHarnesses, projectHarnessIds, withProjectHarnesses } from '../project-harnesses.js';
 
 /**
  * 「已接入 harness」= init 选择结果（`.weave/config.yaml` 的 `harnesses`），
@@ -73,7 +73,7 @@ describe('projectHarnesses', () => {
     ]);
   });
 
-  it('无 config.yaml（未 weave 化）/ 无该字段 / 值非法 → 回落注册表首个', async () => {
+  it('无 config.yaml（未 weave 化）/ 无该字段 / 值非法 → 回落注册表首个，且行带 inferred（不是「已接入」事实）', async () => {
     const bare = path.join(root, 'bare');
     mkdirSync(bare, { recursive: true });
     const noField = path.join(root, 'no-field');
@@ -83,9 +83,26 @@ describe('projectHarnesses', () => {
     writeConfig(junk, 'not-json');
     for (const dir of [bare, noField, junk]) {
       expect(await projectHarnesses(dir, registry, NEW_ENOUGH)).toEqual([
-        { id: 'claude', canStartSession: true, version: '2.1.300', minVersion: '2.1.287' },
+        { id: 'claude', canStartSession: true, version: '2.1.300', minVersion: '2.1.287', inferred: true },
       ]);
     }
+  });
+
+  it('回落判定按整行携带：init 落档的行不带 inferred', async () => {
+    const dir = path.join(root, 'recorded');
+    writeConfig(dir, '["codex"]');
+    expect(await projectHarnesses(dir, registry, NEW_ENOUGH)).toEqual([
+      { id: 'codex', canStartSession: true },
+    ]);
+  });
+
+  it('projectHarnessIds 维持回落口径（起会话默认/statusline 等消费方不认 inferred）', async () => {
+    const bare = path.join(root, 'bare-ids');
+    mkdirSync(bare, { recursive: true });
+    expect(await projectHarnessIds(bare)).toEqual(['claude']);
+    const recorded = path.join(root, 'recorded-ids');
+    writeConfig(recorded, '["codex","antigravity"]');
+    expect(await projectHarnessIds(recorded)).toEqual(['codex', 'antigravity']);
   });
 
   it('withProjectHarnesses 保留行原字段并逐行补 harnesses', async () => {

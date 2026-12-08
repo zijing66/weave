@@ -39,9 +39,6 @@ export interface SessionRow {
   /** 还没等到用户 prompt（listWithCounts 派生）——编排的会话选择器按它排除短
    *  有效期会话，与 autoDeleteAt 的档位同一判据。 */
   promptless?: boolean;
-  /** 占位行（/sessions 合图派生，非库行）：活 headless 实例但宿主未建档（agy 等
-   *  首条用户消息），sessionId = instanceId。真行出现后占位条件不再成立自行退场。 */
-  placeholder?: boolean;
 }
 
 /** 没等到用户 prompt 的新会话快过期窗（ms）= 1 小时：新建会话要看得见，但无 prompt
