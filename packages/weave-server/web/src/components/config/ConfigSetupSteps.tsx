@@ -40,6 +40,7 @@ import { HarnessConfigPanel } from './HarnessConfigPanel';
 const STEP_LABEL: Record<SetupStep['id'], MessageKey> = {
   install: 'cfg.setup.stepInstall',
   authGateway: 'cfg.setup.stepAuthGateway',
+  permissions: 'cfg.setup.stepPermissions',
   general: 'cfg.setup.stepGeneral',
 };
 
@@ -299,6 +300,9 @@ function StepActions({
 
       {step.id === 'install' && <InstallActions step={step} />}
       {step.id === 'authGateway' && <AuthGatewayActions step={step} harness={harness} bin={bin} projectId={projectId} onDone={onDone} />}
+      {step.id === 'permissions' && step.permissions && (
+        <PermissionForm step={step} harness={harness} projectId={projectId} onDone={onDone} />
+      )}
 
       <div className="flex items-center justify-end gap-2 pt-1">
         <button
@@ -360,6 +364,189 @@ function InstallActions({ step }: { step: SetupStep }) {
       {step.state !== 'ok' && (
         <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.installPendingHint')}</p>
       )}
+    </div>
+  );
+}
+
+/** 步 · 默认权限（可选）：档位单选（推荐档默认选中带徽标）+ 写入两拍确认 +
+ * 清除回宿主默认；可选步不挡 next，写入与否随用户。档位词表随步下发（web 零键形）。 */
+function PermissionForm({
+  step,
+  harness,
+  projectId,
+  onDone,
+}: {
+  step: SetupStep;
+  harness: Harness;
+  projectId: number | null;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const { show } = useToast();
+  const perms = step.permissions!;
+  // 已配置 = 跟随现值；未配置 = 预选推荐档
+  const [mode, setMode] = useState<string>(perms.current ?? perms.recommended);
+  const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<{ before: string; after: string } | null>(null);
+  const [pendingRun, setPendingRun] = useState<(() => Promise<void>) | null>(null);
+  const [clearConfirm, setClearConfirm] = useState(false);
+
+  /** 两拍公共路径：先探 before/after，无变化直接执行，有变化弹 diff。 */
+  const previewThen = async (run: () => Promise<void>, body: Record<string, unknown>): Promise<void> => {
+    setSaving(true);
+    try {
+      const r = await api.postConfigPermissions({ harness, projectId, ...body });
+      if (!r.requiresConfirm) {
+        await run();
+        return;
+      }
+      setPendingRun(() => run);
+      setPreview({ before: r.before ?? '', after: r.after ?? '' });
+    } catch (e) {
+      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const apply = (modeId: string): void => {
+    void previewThen(
+      async () => {
+        setSaving(true);
+        try {
+          await api.postConfigPermissions({ harness, projectId, mode: modeId, confirm: true });
+          show('success', t('cfg.setup.permissionsApplied'));
+          onDone();
+        } catch (e) {
+          show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+        } finally {
+          setSaving(false);
+        }
+      },
+      { mode: modeId },
+    );
+  };
+
+  const clear = (): void => {
+    void previewThen(
+      async () => {
+        setSaving(true);
+        try {
+          await api.postConfigPermissions({ harness, projectId, action: 'reset', confirm: true });
+          show('success', t('cfg.setup.permissionsCleared'));
+          onDone();
+        } catch (e) {
+          show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+        } finally {
+          setSaving(false);
+        }
+      },
+      { action: 'reset' },
+    );
+  };
+
+  return (
+    <div className="space-y-2">
+      <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.permissionsHint')}</p>
+      <div className="space-y-1.5">
+        {perms.modes.map((m) => (
+          <button
+            key={m.id}
+            onClick={() => setMode(m.id)}
+            className={cn(
+              'flex w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors',
+              mode === m.id
+                ? 'border-mac-accent/60 bg-mac-accent/10'
+                : 'border-edge/[0.08] bg-neutral-950/40 hover:bg-neutral-900/60',
+            )}
+          >
+            <Check
+              className={cn('mt-0.5 size-3.5 shrink-0', mode === m.id ? 'text-mac-accent' : 'text-transparent')}
+            />
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-x-1.5">
+                <span className={cn('text-11 font-medium', mode === m.id ? 'text-neutral-100' : 'text-neutral-300')}>
+                  {m.label}
+                </span>
+                {m.id === perms.recommended && (
+                  <span className="rounded bg-emerald-500/15 px-1 py-px text-10 text-emerald-400">
+                    {t('cfg.setup.permissionsRecommended')}
+                  </span>
+                )}
+                {m.id === perms.current && (
+                  <span className="text-10 text-neutral-500">{t('cfg.setup.permissionsCurrent')}</span>
+                )}
+              </span>
+              {m.description && <span className="mt-0.5 block text-10 leading-relaxed text-neutral-500">{m.description}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-2 pt-0.5">
+        <button
+          disabled={saving}
+          onClick={() => apply(mode)}
+          className="rounded-md bg-mac-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+        >
+          {t('cfg.setup.permissionsApply')}
+        </button>
+        {perms.current != null && (
+          <button
+            disabled={saving}
+            onClick={() => setClearConfirm(true)}
+            className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+          >
+            {t('cfg.setup.permissionsClear')}
+          </button>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={clearConfirm}
+        title={t('cfg.setup.permissionsClear')}
+        message={t('cfg.setup.permissionsClearConfirm')}
+        confirmLabel={t('cfg.setup.permissionsClear')}
+        onConfirm={() => {
+          setClearConfirm(false);
+          clear();
+        }}
+        onClose={() => setClearConfirm(false)}
+      />
+      <DiffDialog
+        open={preview != null}
+        title={t('cfg.setup.previewTitle')}
+        beforeLabel={t('cfg.setup.previewBefore')}
+        afterLabel={t('cfg.setup.previewAfter')}
+        before=""
+        after=""
+        split
+        footer={
+          <>
+            <button
+              onClick={() => {
+                setPreview(null);
+                setPendingRun(null);
+              }}
+              className="rounded-md border border-edge/[0.12] bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-700"
+            >
+              {t('cfg.setup.previewCancel')}
+            </button>
+            <button
+              onClick={() => {
+                setPreview(null);
+                void pendingRun?.();
+              }}
+              className="rounded-md bg-mac-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+            >
+              {t('cfg.setup.previewConfirm')}
+            </button>
+          </>
+        }
+        onClose={() => {
+          setPreview(null);
+          setPendingRun(null);
+        }}
+      />
     </div>
   );
 }

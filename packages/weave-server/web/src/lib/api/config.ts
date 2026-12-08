@@ -123,9 +123,9 @@ export interface GatewayEntryRow {
   active: boolean;
 }
 
-/** 初始化三步的一条（server 按能力面派生；表单数据随行下发，web 不猜）。 */
+/** 初始化三/四步的一条（server 按能力面派生；表单数据随行下发，web 不猜）。 */
 export interface SetupStep {
-  id: 'install' | 'authGateway' | 'general';
+  id: 'install' | 'authGateway' | 'permissions' | 'general';
   state: 'ok' | 'pending' | 'fail' | 'unsupported';
   version?: string | null;
   detail?: string | null;
@@ -163,11 +163,34 @@ export interface SetupStep {
     /** 项目视图才有：用户级档的全局网关态（只读展示）。 */
     user?: { state: 'ok' | 'pending'; current: { baseUrl: string; authToken: string; wireFormat?: string } | null } | null;
   } | null;
+  /** 默认权限步（可选；null = 该 harness 无权限面，步不出现在 steps 里）。 */
+  permissions?: {
+    state: 'ok' | 'pending';
+    /** 可选步标记（不挡 next）。 */
+    optional: boolean;
+    file: ConfigFileId;
+    /** 档位词表（label/description 英文原文，web 只渲染）。 */
+    modes: { id: string; label: string; description?: string }[];
+    recommended: string;
+    /** 现配置落在哪个档（null = 未配置或对不上词表）。 */
+    current: string | null;
+  } | null;
 }
 
 export interface SetupStepsResponse {
   harness: Harness;
   steps: SetupStep[];
+}
+
+/** 权限子面动作回执：apply/reset 两拍。 */
+export interface PermissionsActionResponse {
+  requiresConfirm?: boolean;
+  file?: ConfigFileId;
+  before?: string;
+  after?: string;
+  ok?: boolean;
+  current?: string | null;
+  values?: Record<string, unknown>;
 }
 
 export interface GatewayApplyResponse {
@@ -280,6 +303,18 @@ export const configApi = {
     wireFormat?: string;
   }): Promise<GatewayActionResponse> =>
     apiFetch<GatewayActionResponse>('/harness-config/gateway', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** 权限子面动作（档位 apply / action:reset 清键；两拍确认，走备份链）。 */
+  postConfigPermissions: (body: {
+    harness: Harness;
+    action?: 'apply' | 'reset';
+    mode?: string;
+    confirm?: boolean;
+    projectId?: number | null;
+  }): Promise<PermissionsActionResponse> =>
+    apiFetch<PermissionsActionResponse>('/harness-config/permissions', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

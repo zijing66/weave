@@ -1105,8 +1105,9 @@ export function TasksPanel({
         />
       ))}
       {/* 能力矩阵在途时不摆事件链（openConv 还挂不上对话，摆了必闪一拍）；
-          就绪后解不出能力的会话才真回落到事件链。 */}
-      {!hasConv &&
+          就绪后解不出能力的会话才真回落到事件链。对话已弹出（占位条在）不摆
+          ——对话存在，只是不在主窗，加载/事件链与占位条并列会把右栏劈成两半。 */}
+      {!hasConv && !(selectedId && poppedConvs[selectedId]) &&
         (messagingCaps === null ? (
           <p className="flex min-h-0 flex-1 items-center justify-center gap-1.5 text-xs text-neutral-600">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />

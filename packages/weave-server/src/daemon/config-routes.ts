@@ -862,6 +862,69 @@ export async function handleConfigRoutes(
     return true;
   }
 
+  // --- 默认权限（权限子面：档位 apply/reset 落用户级档，走备份链；两拍确认）。
+  // mode = modes 词表内的档位 id；reset = 清除回宿主默认语义。confirm !== true
+  // 只回 before/after 文本，web 弹 diff 后带 confirm:true 重发才落盘。
+  if (pathname === '/harness-config/permissions' && req.method === 'POST') {
+    const body = await readBodyJson(req);
+    if (!body) {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const harness = body['harness'];
+    if (!isHarness(harness)) {
+      sendJson(res, 400, { error: 'Unknown harness' });
+      return true;
+    }
+    const surface = configSurfaceFor(harness);
+    if (!surface) {
+      sendJson(res, 400, { error: '配置面未实现' });
+      return true;
+    }
+    const perms = surface.permissions;
+    if (!perms) {
+      sendJson(res, 400, { error: '该 harness 无权限配置面' });
+      return true;
+    }
+    const ctx = resolveTarget(deps, perms.file, body['projectId']);
+    if (typeof ctx === 'string') {
+      sendJson(res, 400, { error: ctx });
+      return true;
+    }
+    const action = typeof body['action'] === 'string' && body['action'] === 'reset' ? 'reset' : 'apply';
+    const mode = typeof body['mode'] === 'string' ? body['mode'] : '';
+    if (action === 'apply' && !perms.modes.some((m) => m.id === mode)) {
+      sendJson(res, 400, { error: `未知权限档：${mode}` });
+      return true;
+    }
+    try {
+      const current = await surface.read(perms.file, ctx);
+      const next = action === 'reset' ? perms.reset(current) : perms.apply(current, mode);
+      if (body['confirm'] !== true) {
+        sendJson(res, 200, {
+          requiresConfirm: true,
+          file: perms.file,
+          before: textOf(surface, current),
+          after: textOf(surface, next),
+        });
+        return true;
+      }
+      await pushBackup(root, harness, scopeOf(perms.file, ctx), current);
+      await surface.write(perms.file, ctx, next);
+      const state = await listProfiles(root, harness, scopeOf(perms.file, ctx));
+      await syncBaseline(root, harness, scopeOf(perms.file, ctx), state, await surface.read(perms.file, ctx));
+      sendJson(res, 200, {
+        ok: true,
+        file: perms.file,
+        current: perms.current(await surface.read(perms.file, ctx)),
+        values: await surface.read(perms.file, ctx),
+      });
+    } catch (err) {
+      sendJson(res, 400, { error: (err as Error).message });
+    }
+    return true;
+  }
+
   // --- 模型列表（凭配置里的 baseUrl + key 调宿主接口） ---
   if (pathname === '/harness-config/models' && req.method === 'POST') {
     const body = await readBodyJson(req);

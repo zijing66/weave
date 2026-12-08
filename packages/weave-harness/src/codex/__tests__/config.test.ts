@@ -156,8 +156,7 @@ describe('CODEX_CONFIG gateway（网关子面）', () => {
     expect(unchanged.values).toEqual({ keep: 1 });
   });
 
-  it('apply 带 models 清单（单值制）：tier=default 优先、否则首条；model 单值优先', () => {
-    const gw = CODEX_CONFIG.gateway!;
+  it('apply 带 models 清单（单值制）：tier=default 优先、否则首条；model 单值优先', () => {    const gw = CODEX_CONFIG.gateway!;
     const byTier = gw.apply({
       view: {},
       baseUrl: 'u',
@@ -186,6 +185,37 @@ describe('CODEX_CONFIG gateway（网关子面）', () => {
       wireFormat: 'responses',
     });
     expect(byModel.values.model).toBe('explicit');
+  });
+});
+
+describe('CODEX_CONFIG permissions（权限子面）', () => {
+  const perms = CODEX_CONFIG.permissions!;
+
+  it('档位 = approval_policy × sandbox_mode 键值对，推荐档 = 全部权限', () => {
+    expect(perms.file).toBe('user');
+    expect(perms.recommended).toBe('fullAccess');
+    const full = perms.apply({ model: 'keep' }, 'fullAccess');
+    expect(full.approval_policy).toBe('never');
+    expect(full.sandbox_mode).toBe('danger-full-access');
+    expect(full.model).toBe('keep');
+
+    const sandboxed = perms.apply({}, 'sandboxedAuto');
+    expect(sandboxed.approval_policy).toBe('never');
+    expect(sandboxed.sandbox_mode).toBe('workspace-write');
+    expect(() => perms.apply({}, 'nope')).toThrow(/未知权限档/);
+  });
+
+  it('current 双键联合判：对不上词表给 null', () => {
+    expect(perms.current({ approval_policy: 'never', sandbox_mode: 'danger-full-access' })).toBe('fullAccess');
+    expect(perms.current({ approval_policy: 'never', sandbox_mode: 'read-only' })).toBe('readOnly');
+    expect(perms.current({ approval_policy: 'on-request', sandbox_mode: 'workspace-write' })).toBeNull();
+    expect(perms.current({ approval_policy: 'never' })).toBeNull();
+    expect(perms.current({})).toBeNull();
+  });
+
+  it('reset 删两键，其余键保留', () => {
+    const out = perms.reset({ approval_policy: 'never', sandbox_mode: 'read-only', model: 'gpt-5' });
+    expect(out).toEqual({ model: 'gpt-5' });
   });
 });
 

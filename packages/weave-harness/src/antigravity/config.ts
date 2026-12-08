@@ -7,6 +7,7 @@ import type {
   ConfigFileSpec,
   ConfigGatewaySurface,
   ConfigKeySpec,
+  ConfigPermissionsSurface,
   ConfigModelOption,
   ConfigSurface,
 } from '../driver.js';
@@ -70,6 +71,14 @@ const USER_KEYS: readonly ConfigKeySpec[] = [
     ],
     description:
       'Custom models keyed by model name. The key IS the model name (not an arbitrary alias).',
+    scope: 'user',
+  },
+  {
+    key: 'toolPermission',
+    group: 'permissions',
+    type: 'string',
+    options: ['always-proceed', 'request-review', 'strict', 'proceed-in-sandbox'],
+    description: 'Default tool permission policy (--settings enumerated, 1.5.25).',
     scope: 'user',
   },
 ] as const;
@@ -295,6 +304,39 @@ const GATEWAY: ConfigGatewaySurface = {
   },
 };
 
+/** 权限子面：单键 `toolPermission`（`--settings` 实测枚举，1.5.25），user 档。
+ * CLI 旗标 --dangerously-skip-permissions 是会话级，持久化键只有这一个。 */
+const PERMISSIONS: ConfigPermissionsSurface = {
+  file: 'user',
+  recommended: 'always-proceed',
+  modes: [
+    {
+      id: 'always-proceed',
+      label: 'Always proceed (full access)',
+      description: 'Proceed without asking (recommended).',
+    },
+    { id: 'request-review', label: 'Request review', description: 'Ask before applying changes.' },
+    { id: 'strict', label: 'Strict', description: 'Ask for every tool use.' },
+    { id: 'proceed-in-sandbox', label: 'Proceed in sandbox', description: 'Proceed; sandboxed tool use.' },
+  ],
+
+  current(values) {
+    const mode = values['toolPermission'];
+    return typeof mode === 'string' && this.modes.some((m) => m.id === mode) ? mode : null;
+  },
+
+  apply(values, mode) {
+    if (!this.modes.some((m) => m.id === mode)) throw new Error(`未知权限档：${mode}`);
+    return { ...values, toolPermission: mode };
+  },
+
+  reset(values) {
+    const next = { ...values };
+    delete next['toolPermission'];
+    return next;
+  },
+};
+
 export const ANTIGRAVITY_CONFIG: ConfigSurface = {
   harness: 'antigravity',
 
@@ -348,6 +390,8 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
   rawFormat: 'json',
 
   gateway: GATEWAY,
+
+  permissions: PERMISSIONS,
 
   // 模型清单读 user 档 customModels；默认模型写 global 档 gateway 键（spawn 时
   // 经 --model 下发——agy 内置默认模型多数网关不认）。

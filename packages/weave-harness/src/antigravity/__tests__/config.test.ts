@@ -73,6 +73,21 @@ describe('ANTIGRAVITY_CONFIG 两档读写', () => {
     expect(raw.statusLine).toEqual({ command: 'x' });
     expect(raw.customModels).toBeTruthy();
   });
+
+  it('toolPermission 收进 user 档词表，写盘不过滤丢失', async () => {
+    const permsApply = (v: Record<string, unknown>) => ANTIGRAVITY_CONFIG.permissions!.apply(v, 'always-proceed');
+    expect(ANTIGRAVITY_CONFIG.catalog('user').keys.some((k) => k.key === 'toolPermission')).toBe(true);
+    const file = ANTIGRAVITY_CONFIG.files(ctx()).find((f) => f.id === 'user')!;
+    const target = file.path(ctx());
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, JSON.stringify({ customModels: { m1: { modelName: 'm1' } } }));
+    // 真实链路：读现值 → apply → 写回（write 是全量语义，缺的词表键会被删）
+    const current = await ANTIGRAVITY_CONFIG.read('user', ctx());
+    await ANTIGRAVITY_CONFIG.write('user', ctx(), permsApply(current));
+    const raw = JSON.parse(await readFile(target, 'utf-8'));
+    expect(raw.toolPermission).toBe('always-proceed');
+    expect(raw.customModels).toEqual({ m1: { modelName: 'm1' } });
+  });
 });
 
 describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
@@ -149,6 +164,35 @@ describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
       wireFormat: 'genai',
     });
     expect(out.values.gateway.defaultModel).toBe('existing');
+  });
+});
+
+describe('ANTIGRAVITY_CONFIG.permissions（权限子面）', () => {
+  const perms = ANTIGRAVITY_CONFIG.permissions!;
+
+  it('单键 toolPermission 四档，推荐档 = always-proceed', () => {
+    expect(perms.file).toBe('user');
+    expect(perms.recommended).toBe('always-proceed');
+    expect(perms.modes.map((m) => m.id)).toEqual([
+      'always-proceed',
+      'request-review',
+      'strict',
+      'proceed-in-sandbox',
+    ]);
+    const out = perms.apply({ modelProvider: 'gemini', customModels: { m1: {} } }, 'always-proceed');
+    expect(out.toolPermission).toBe('always-proceed');
+    expect(out.modelProvider).toBe('gemini');
+    expect(() => perms.apply({}, 'nope')).toThrow(/未知权限档/);
+  });
+
+  it('current 对词表；表外值给 null', () => {
+    expect(perms.current({ toolPermission: 'strict' })).toBe('strict');
+    expect(perms.current({ toolPermission: 'whatever' })).toBeNull();
+    expect(perms.current({})).toBeNull();
+  });
+
+  it('reset 删键', () => {
+    expect(perms.reset({ toolPermission: 'strict', modelProvider: 'gemini' })).toEqual({ modelProvider: 'gemini' });
   });
 });
 

@@ -7,6 +7,7 @@ import type {
   ConfigFileSpec,
   ConfigGatewaySurface,
   ConfigKeySpec,
+  ConfigPermissionsSurface,
   ConfigManagedEntry,
   ConfigModelOption,
   ConfigSurface,
@@ -278,6 +279,53 @@ const GATEWAY: ConfigGatewaySurface = {
   },
 };
 
+/** 权限子面：`permissions.defaultMode`（bypassPermissions 档附带
+ * `skipDangerousModePermissionPrompt: true` 免确认弹窗），user 档。档位词表
+ * 对齐 settings-catalog.generated 的 options（auto/manual 是 CLI 会话级档，
+ * 不进持久化默认档词表）。 */
+const PERMISSIONS: ConfigPermissionsSurface = {
+  file: 'user',
+  recommended: 'bypassPermissions',
+  modes: [
+    { id: 'default', label: 'Default', description: 'Built-in default: prompt for each tool use.' },
+    { id: 'acceptEdits', label: 'Accept edits', description: 'Auto-accept file edits, prompt for the rest.' },
+    { id: 'plan', label: 'Plan mode', description: 'Read-only until the plan is approved.' },
+    { id: 'dontAsk', label: "Don't ask", description: 'Allow rules auto-approve; the rest prompts.' },
+    {
+      id: 'bypassPermissions',
+      label: 'Bypass permissions (full access)',
+      description: 'Skip all permission prompts (recommended).',
+    },
+  ],
+
+  current(values) {
+    const perms = isPlainObject(values['permissions']) ? (values['permissions'] as Record<string, unknown>) : {};
+    const mode = perms['defaultMode'];
+    return typeof mode === 'string' && this.modes.some((m) => m.id === mode) ? mode : null;
+  },
+
+  apply(values, mode) {
+    if (!this.modes.some((m) => m.id === mode)) throw new Error(`未知权限档：${mode}`);
+    const perms: Record<string, unknown> = {
+      ...(isPlainObject(values['permissions']) ? (values['permissions'] as Record<string, unknown>) : {}),
+      defaultMode: mode,
+    };
+    const next: Record<string, unknown> = { ...values, permissions: perms };
+    if (mode === 'bypassPermissions') next['skipDangerousModePermissionPrompt'] = true;
+    return next;
+  },
+
+  reset(values) {
+    const perms = isPlainObject(values['permissions']) ? { ...(values['permissions'] as Record<string, unknown>) } : {};
+    delete perms['defaultMode'];
+    const next: Record<string, unknown> = { ...values };
+    if (Object.keys(perms).length > 0) next['permissions'] = perms;
+    else delete next['permissions'];
+    delete next['skipDangerousModePermissionPrompt'];
+    return next;
+  },
+};
+
 export const CLAUDE_CONFIG: ConfigSurface = {
   harness: 'claude',
 
@@ -392,6 +440,8 @@ export const CLAUDE_CONFIG: ConfigSurface = {
   rawFormat: 'json',
 
   gateway: GATEWAY,
+
+  permissions: PERMISSIONS,
 
   modelSetting: { file: 'user', key: 'model', projectFile: 'project' },
 

@@ -1,6 +1,6 @@
 ---
 name: weave-ai-context
-description: weave 两个「面向 AI 的门面」的保鲜手册——① dashboard AI 助手的提示上下文（docs/ARCHITECTURE.md + docs/FEATURES.md + 内置市场 SKILL.md 三源装配），② 内置 MCP 服务的用户可见面（服务描述与工具清单）。功能更新触到 CLI 命令、daemon 路由、设置项、内置包清单、内置 MCP 工具面、提醒/问答行为语义后都要过一遍；用户说「更新 AI 助手提示 / 检查 MCP 描述 / 审计提示词」时同样使用。纯内部重构（无用户可见面变化）不需要。
+description: weave 两个「面向 AI 的门面」的保鲜手册——① dashboard AI 助手的提示上下文（docs/ARCHITECTURE.md + docs/FEATURES.md + docs/CHANGELOG.md 头部切片 + 内置市场 SKILL.md 装配），② 内置 MCP 服务的用户可见面（服务描述与工具清单）。功能更新触到 CLI 命令、daemon 路由、设置项、内置包清单、内置 MCP 工具面、提醒/问答行为语义后都要过一遍；版本号 bump / 发版时查 CHANGELOG.md 是否有对应版本节；用户说「更新 AI 助手提示 / 检查 MCP 描述 / 审计提示词」时同样使用。纯内部重构（无用户可见面变化）不需要。
 ---
 
 # weave AI 门面保鲜（AI 助手提示上下文 + 内置 MCP 面）
@@ -14,10 +14,19 @@ description: weave 两个「面向 AI 的门面」的保鲜手册——① dashb
 ### 装配事实（改什么生效）
 
 - 装配单点 = `packages/weave-server/src/daemon/ai-context.ts` 的 `buildSystemPrompt`：
-  固定前言 + `docs/ARCHITECTURE.md` + `docs/FEATURES.md` + 内置市场全部 `SKILL.md`
-  （`<dataRoot>/market/weave` 运行时可达），合计 60k 字符安全网。
+  固定前言 + `docs/ARCHITECTURE.md` + `docs/FEATURES.md` + `docs/CHANGELOG.md`
+  （**只注头部 6k 字符切片**——文件新版本在顶，头切即最近变更，旧版本排越后越先退役）
+  + 内置市场全部 `SKILL.md`（`<dataRoot>/market/weave` 运行时可达），合计 60k 字符安全网。
 - **无进程内缓存**：每次请求现场装配——改源文件即时生效，daemon 不用重启。
 - `docs/FEATURES.md` 是 `findDocsDir` 的命中判据（存在性 marker），**永不可删**。
+
+### changelog（CHANGELOG.md 保鲜）
+
+- `docs/CHANGELOG.md` 按「版本节 + 精炼要点」写，**新版本在顶**；「未发布」节随开发滚动补。
+- **版本号 bump / 发版时**：把「未发布」节改名成对应版本节（补日期），新建空「未发布」节——
+  否则 AI 助手拿到的永远是「未发布」，版本事实漂移。
+- 节内条目从当版 git log（`git log <上版 tag>..<本版 tag>`）提炼，按「新功能 / 修复」分组，
+  面向用户能感知的能力写，不抄提交原文；文件头部 6k 字符内应覆盖最近 2~3 个版本。
 
 ### 触发后查什么
 
@@ -27,6 +36,8 @@ description: weave 两个「面向 AI 的门面」的保鲜手册——① dashb
 | daemon 路由/设置项/SSE 域 | FEATURES.md 对应能力节（设置键名与默认值逐字对） |
 | 内置包/插件清单 | FEATURES.md 清单节 + 内置市场各 SKILL.md |
 | 行为语义变化（投递/提醒/问答/编排） | FEATURES.md 行为描述 + user-guide |
+| 用户可见的新功能/修复（收尾时） | CHANGELOG.md「未发布」节补一行精炼要点 |
+| 版本号 bump / 发版 | CHANGELOG.md「未发布」节改名成版本节 |
 
 核对法：抽文档里的**可验证主张**（命令名、默认值、端口、路径、包名）逐条对代码权威；
 反向看代码里新出的**用户可感知**能力文档只字未提的补上。出处记 file:line，改文档不做

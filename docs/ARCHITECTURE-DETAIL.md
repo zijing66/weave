@@ -1000,6 +1000,14 @@ web 分块唯一实现 = `SessionList` 的 `groupByTerminal`（同屏会话聚�
 - **写前预览**：`POST /harness-config/gateway action=preview`（档案 id 或表单草稿二选一）→ `computeApply` dry-run（apply 纯计算不落盘不走备份链）→ `{sections: [{file, before, after}]}`（serializeRaw 同口径、before===after 的段剔除）；web `DiffDialog` 加 `sections` 多档逐段（单段形态与原 before/after 一致，既有调用零改动）。「保存并激活」与档案行激活两段式（preview → 确认才落盘）；「仅保存」不预览。
 - **步②③合并（2026-12-08 用户裁决「步②已含步③内容，直接移除第三步」）**：setup-steps 改三步（install / authGateway / general），独立 models 步整段退役——模型配置全在步②网关表单内（三分区按流程排序：① 网关连接 → ② 模型清单 → ③ 保存；测连通即拉候选，候选进三形态编辑器的 Combobox 下拉，creatable 候选外值手输两用）。步③原「档案清单优先」派生（`gatewayId`/`gatewayModels`/`source`）与 web `ModelActions` 随之退役；`action=selectModel` 保留（改默认位的通道仍在）。每步底部带上一步/下一步按钮。
 
+### 默认权限子面（2026-12-08）
+
+配置页向导在 authGateway 与 general 之间派生**可选**「默认权限」步（`ConfigPermissionsSurface`，面缺席 = 步不出——可选增强，不是 unsupported）：
+
+- **键形归面**（照 gateway 子面模式）：`{file, modes, recommended, current, apply, reset}`——档位 = 键值组合，`apply` 是纯函数投影（现值 + mode → 整档新值），server/web 零键形。三家：claude = `permissions.defaultMode`（bypassPermissions 档附带 `skipDangerousModePermissionPrompt: true`，其他档不动该键）；codex = `approval_policy` × `sandbox_mode` 键值对档位（PERMISSION_PAIRS 表，推荐 fullAccess = never + danger-full-access，`current` 双键联合判）；agy = `toolPermission` 单键（`--settings` 实测枚举 always-proceed/request-review/strict/proceed-in-sandbox，收进 USER_KEYS 词表防 write 过滤丢失；CLI 旗标 `--dangerously-skip-permissions` 是会话级，持久化键只有这一个）。
+- **写入** = `POST /harness-config/permissions`（mode 过 modes 词表白名单、action:reset 清本面写过的键）——两拍确认（confirm !== true 只回 before/after 文本，web 弹 DiffDialog），落盘走 `pushBackup → surface.write → syncBaseline` 既有备份基线链，恒用户级档。
+- **web** = PermissionForm：档位单选卡（推荐档默认选中带「推荐」徽标、已配置档标「当前」）、可选步不挡 next。
+
 ### web 侧
 
 `资源管理` 页第三枚视图 tab「配置」→ `HarnessConfigPanel`（harness 页签即 `GET /capabilities` 的 `config` 列表）：档位选择、**配置库区（双 tab：手动配置/自动备份）**、搜索/过滤、**配置树**、模型卡、原始文件视图（编辑语言随 `rawFormat`：claude=JSON / codex=TOML，即时校验同语言）、漂移横幅。**档位按视图分工**：项目页只摆 `project`（+ claude 的 `projectLocal`），全局页只摆 `user`（+ claude 的 `global`）——在项目语境里顺手改到全机配置是最容易出事的一类误操作。裁的是「怎么摆」不是「能不能读」。

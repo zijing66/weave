@@ -8,6 +8,7 @@ import type {
   ConfigFileSpec,
   ConfigGatewaySurface,
   ConfigKeySpec,
+  ConfigPermissionsSurface,
   ConfigModelOption,
   ConfigSurface,
 } from '../driver.js';
@@ -226,6 +227,60 @@ const GATEWAY: ConfigGatewaySurface = {
   },
 };
 
+/** 权限子面：档位 = `approval_policy` × `sandbox_mode` 键值对（枚举出自
+ * config-catalog.generated），user 档。推荐档 = 全部权限（never + danger-full-access）。 */
+const PERMISSION_PAIRS: Record<string, { approval_policy: string; sandbox_mode: string }> = {
+  fullAccess: { approval_policy: 'never', sandbox_mode: 'danger-full-access' },
+  sandboxedAuto: { approval_policy: 'never', sandbox_mode: 'workspace-write' },
+  readOnly: { approval_policy: 'never', sandbox_mode: 'read-only' },
+};
+
+const PERMISSIONS: ConfigPermissionsSurface = {
+  file: 'user',
+  recommended: 'fullAccess',
+  modes: [
+    {
+      id: 'fullAccess',
+      label: 'Full access (no sandbox)',
+      description: 'approval_policy=never + sandbox_mode=danger-full-access.',
+    },
+    {
+      id: 'sandboxedAuto',
+      label: 'Auto-approve in workspace sandbox',
+      description: 'approval_policy=never + sandbox_mode=workspace-write.',
+    },
+    {
+      id: 'readOnly',
+      label: 'Auto-approve, read-only sandbox',
+      description: 'approval_policy=never + sandbox_mode=read-only.',
+    },
+  ],
+
+  current(values) {
+    const policy = values['approval_policy'];
+    const sandbox = values['sandbox_mode'];
+    if (typeof policy !== 'string' || typeof sandbox !== 'string') return null;
+    return (
+      Object.keys(PERMISSION_PAIRS).find(
+        (id) => PERMISSION_PAIRS[id]!.approval_policy === policy && PERMISSION_PAIRS[id]!.sandbox_mode === sandbox,
+      ) ?? null
+    );
+  },
+
+  apply(values, mode) {
+    const pair = PERMISSION_PAIRS[mode];
+    if (!pair) throw new Error(`未知权限档：${mode}`);
+    return { ...values, approval_policy: pair.approval_policy, sandbox_mode: pair.sandbox_mode };
+  },
+
+  reset(values) {
+    const next = { ...values };
+    delete next['approval_policy'];
+    delete next['sandbox_mode'];
+    return next;
+  },
+};
+
 export const CODEX_CONFIG: ConfigSurface = {
   harness: 'codex',
 
@@ -309,6 +364,8 @@ export const CODEX_CONFIG: ConfigSurface = {
   rawFormat: 'toml',
 
   gateway: GATEWAY,
+
+  permissions: PERMISSIONS,
 
   modelSetting: { file: 'user', key: 'model' },
 

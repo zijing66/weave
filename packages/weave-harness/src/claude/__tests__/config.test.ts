@@ -344,6 +344,41 @@ describe('claude 配置面', () => {
     });
     expect(out.values.env).toEqual({ OTHER: 'keep' });
   });
+
+  it('permissions 子面：bypassPermissions 附带 skip 键，其他档不动它', () => {
+    const perms = CLAUDE_CONFIG.permissions!;
+    expect(perms.file).toBe('user');
+    expect(perms.recommended).toBe('bypassPermissions');
+
+    const full = perms.apply({ permissions: { allow: ['Bash(git:*)'] }, model: 'opus' }, 'bypassPermissions');
+    expect(full.permissions).toEqual({ allow: ['Bash(git:*)'], defaultMode: 'bypassPermissions' });
+    expect(full.skipDangerousModePermissionPrompt).toBe(true);
+
+    const plain = perms.apply({ skipDangerousModePermissionPrompt: true }, 'acceptEdits');
+    expect(plain.permissions).toEqual({ defaultMode: 'acceptEdits' });
+    expect(plain.skipDangerousModePermissionPrompt).toBe(true);
+
+    expect(perms.current(full)).toBe('bypassPermissions');
+    expect(perms.current({ permissions: { defaultMode: 'weird' } })).toBeNull();
+    expect(perms.current({})).toBeNull();
+    expect(() => perms.apply({}, 'nope')).toThrow(/未知权限档/);
+  });
+
+  it('permissions reset：defaultMode + skip 键删净，用户 allow/deny 规则保留', () => {
+    const perms = CLAUDE_CONFIG.permissions!;
+    const out = perms.reset({
+      permissions: { defaultMode: 'plan', allow: ['Bash(git:*)'], deny: ['Read(.env)'] },
+      skipDangerousModePermissionPrompt: true,
+      model: 'opus',
+    });
+    expect(out.permissions).toEqual({ allow: ['Bash(git:*)'], deny: ['Read(.env)'] });
+    expect(out.skipDangerousModePermissionPrompt).toBeUndefined();
+    expect(out.model).toBe('opus');
+
+    const bare = perms.reset({ permissions: { defaultMode: 'plan' }, skipDangerousModePermissionPrompt: true });
+    expect('permissions' in bare).toBe(false);
+    expect('skipDangerousModePermissionPrompt' in bare).toBe(false);
+  });
 });
 
 describe('ensureTrustAccepted（信任预写）', () => {
