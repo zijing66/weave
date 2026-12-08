@@ -756,6 +756,9 @@ export async function handleProjectRoutes(
           id: g.id,
           name: g.name,
           baseUrl: g.baseUrl,
+          // 凭据回填本人界面（同 gateway.current 口径：用户自己配置文件里的值不算泄露）
+          authToken: g.authToken,
+          wireFormat: g.wireFormat,
           model: g.model ?? null,
           models: g.models ?? null,
           active: g.id === store.activeId,
@@ -792,8 +795,8 @@ export async function handleProjectRoutes(
       gateway: gatewayPart,
     });
 
-    // ③ 默认权限（可选增强，面缺席 = 不出步）：档位词表随步下发，state 按
-    // 反向识别判（已配档 = ok，未配 = pending；可选步不挡后续）。
+    // ③ 默认权限（可选增强，面缺席 = 不出步）：档位词表随步下发（嵌套 permissions
+    // 段，与 gateway 段同形），state 按反向识别判（已配档 = ok，未配 = pending）。
     if (surface?.permissions) {
       let permCurrent: string | null = null;
       try {
@@ -805,10 +808,14 @@ export async function handleProjectRoutes(
         id: 'permissions',
         state: permCurrent != null ? 'ok' : 'pending',
         optional: true,
-        file: surface.permissions.file,
-        modes: surface.permissions.modes,
-        recommended: surface.permissions.recommended,
-        current: permCurrent,
+        permissions: {
+          state: permCurrent != null ? 'ok' : 'pending',
+          optional: true,
+          file: surface.permissions.file,
+          modes: surface.permissions.modes,
+          recommended: surface.permissions.recommended,
+          current: permCurrent,
+        },
       });
     }
 
