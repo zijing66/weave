@@ -47,7 +47,7 @@
 | 19 | provision | 首装引导/认证探测 | 2【实】多路认证（cc-switch 佐证键形：endpoint/key/model） | 2【实】auth.json + OAuth（cc-switch 佐证：codex_oauth_auth.json 管理在册） | 1【实】认证路已实测（GEMINI_API_KEY 逐字）但 CLI 单形态、`agy install` 只管 PATH——无双面探测需求，显式缺席可 null + reason | 2【实】三层免交互（官方 README apps/cli/reference） | 1【实】login 浏览器授权 + keyring，headless 全链未闭环（实机） |
 | 20 | liveness | 判活 | 2【实】sessions/<pid>.json 注册表 | 2【实】thread-writer-locks 独占锁（安装文件源码级） | 1【实】presence 锁只答存在；spawn 自记兜底 | 1【实】session.lock flock/命名信号量（README:168），探针未实机 | 1【实】session_runtime_presence 表有 process_id 行，探针语义未验 |
 | 21 | rewind | 回退标记 | 2【实】双信号三闸 | 2【实】`CODEX_REWIND` 已落地（68918e8c）：app-server `thread/revert` RPC 面 + 落盘痕迹实测（续写 rollout `history_base` 截断点，隔离探针 + 桌面实档双证）；TUI 无 /rewind 面板 ⇒ picker 如实缺席；**执行通道已建（42aa89dd）**——`revert` 执行位 + `sessionRewindPoints` 带 turnId（rollout `item_completed` 自带）+ `POST /sessions/:id/rewind/revert`，web 面板开不了时回落 points 清单直退 | 1【实】/rewind 面板文法三样同构 claude（标题+每消息行+(current)+❯ 焦点，双重复现）、键序 ↑/↓+enter+esc 全实证；执行链 11 轮探针未走通（node-pty 注入方向键疑被 Kitty 协议吞）——「执行后转录有无标记行」未取到，不判 2 也不断言无 | 1【计】显式缺席 | 1【未】显式缺席 |
-| 22 | activity | 会话活动 | 2【实】七类全链 | 1【实】显式缺席 | 1【实】manage_subagents 运行时账在（list/kill/send_input）+ steps/<N>/output.txt step 级输出落盘；但子转录目录与 tasks/shell 独立账无证据——上 2 需真实 subagent 回合落盘取证 | 1【计】缺席 | 1【未】缺席 |
+| 22 | activity | 会话活动 | 2【实】七类全链 | 1【实】**宿主支持面存在（2026-12-08 schema 定案）：`subAgentActivity` TurnItem（kind=started/interacted/interrupted/completed，带 agentThreadId/agentPath/model）+ `collabAgentToolCall` + CollabAgentStatus 六态 + review/compact/memory_consolidation/thread_spawn 四源；本机 rollout 存量零实例行（collab 未用过）——待建非合法缺席，建面前先真实跑一轮 collab 取证落盘形状 | 1【实】manage_subagents 动作枚举定案（二进制串 2026-12-08）= list/kill/kill_all（另有 list_peers、send_input 走 send_message）；子 agent = 独立完整会话（各有 conversations/<uuid>.db + brain/<uuid>/，父会话以 ConversationIds 引用）；本机唯一实测回合清单空、steps 目录空——上 2 需真实 spawn subagent 取证关联键 | 1【计】缺席 | 1【未】缺席 |
 | 23 | usage | 用量 | 2【实】 | 2【实】 | 0【实】转录三行型（USER_INPUT/PLANNER_RESPONSE/GENERIC）均无计量字段，headless JSON 只对无头回合存在——缺席定案 | 1【未】未验 | 1【未】未验 |
 | 24 | widgets | MCP App widget 载体（SEP-1865） | 2【实】CLAUDE_WIDGETS 落地（830a64f9）：转录不落 _meta 定案、server 侧 tools/list 补齐（widget-meta.ts 三形态）+ 桌面 WidgetFrame 桥（31a51fa5） | 2【实】CODEX_WIDGETS 落地：rollout `item_completed` McpToolCall 持久化 `mcpAppUi` 原样带出（camelCase，枚举大写与 meta 小写不同源） | 0【实】无 MCP 面（二进制方法面穷举定案）——显式缺席 | 1【未】未验 | 1【未】未验 |
 | | **合计** | | **46/48** | **47/48** | **37/48** | **27/48** | **25/48** |
@@ -154,9 +154,9 @@ harness: zcode（0.17.1 桌面内嵌，实机 + 安装文件）
 
 | harness | 1 分格分类 | 结论 |
 |---------|-----------|------|
-| claude | #4 resume（宿主行为缺陷，modelFactEvents 补偿在） | 合法——补偿机制即「建了」的形态 |
-| codex | #14 edits（b2640cde）、#21 rewind（68918e8c）、#4 resume（exec resume 实测） | **三项均已闭格 1→2**；#22 activity（codex 侧无 subagents/tasks 落盘证据）、#16 promptOrigins（无证据）——先取证宿主支持面再定性 |
-| agy | #20 liveness（spawn 自记兜底在）、#22 activity（manage_subagents + steps 落盘在） | **activity = 违规待办**（运行时账已证存在）；liveness 补真实探针即闭 |
+| claude | #4 resume（宿主行为缺陷，modelFactEvents 补偿在）、#12 logs（事件源足够故未建） | 合法——补偿机制即「建了」的形态；缺席有显式理由 |
+| codex | #14 edits（b2640cde）、#21 rewind（68918e8c）、#4 resume（exec resume 实测） | **三项均已闭格 1→2**；#22 activity 已定性（2026-12-08 schema 取证：宿主支持面存在 ⇒ **违规待办**）；#16 promptOrigins（无证据）——先取证宿主支持面再定性 |
+| agy | #20 liveness（spawn 自记兜底在）、#22 activity（manage_subagents 枚举 + 子 agent 独立会话定案） | **activity = 违规待办**（运行时账已证存在）；liveness 补真实探针即闭 |
 | dsh / zcode | 未接入，无槽位义务 | — |
 
-**待建清单（优先级排序）**：agy activity。全清后各席总分上探：codex 47/48（仅 #22 activity 无证据待取证）、agy 37+/48。
+**待建清单（优先级排序）**：① agy activity（子 agent = 独立会话，文件面判据已有形状，差真实 spawn 取证）；② codex activity（schema 证 `subAgentActivity` TurnItem 在，差真实 collab 回合取证落盘形状后建面——两半：surface + frameFacts）。全清后各席总分上探：codex 47→48、agy 37→38。

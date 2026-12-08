@@ -464,7 +464,7 @@ describe('daemon ai routes', () => {
     expect(full.meta.title).toBe(question.slice(0, 30));
   });
 
-  it('滑动窗口：超预算从最旧一侧丢整轮，摘要前缀注入 + 后台压缩落盘', async () => {
+  it('summary-buffer 压缩：超预算最旧轮同步压缩成摘要，摘要前缀注入并持久化，全量存储不丢', async () => {
     await writeDaemonSettings(withAi('https://llm.example/v1', 'test-model'));
     writeAiKey('sk-test-key', keyPath);
     const seenBodies: Array<{ stream: unknown; messages: Array<{ role: string; content: string }> }> = [];
@@ -512,14 +512,12 @@ describe('daemon ai routes', () => {
 
     const last = seenBodies.at(-1)!;
     const nonSystem = last.messages.filter((m) => m.role !== 'system');
-    expect(nonSystem[0]!.content).toContain('[早期对话摘要]'); // 摘要前缀注入
-    // 非流式出口（压缩用）恰好一次，产物落盘成摘要行
-    await vi.waitFor(async () => {
-      const reloaded = (await (await realFetch(url(`/ai/conversations/${meta.id}`))).json()) as {
-        summary: { text: string } | null;
-      };
-      expect(reloaded.summary?.text ?? null).toBe('压缩后摘要');
-    });
+    expect(nonSystem[0]!.content).toContain('[早期对话摘要]'); // 压缩产物即时注入
+    // 同步压缩的产物已持久化成摘要行（响应返回前完成，无需等后台）
+    const reloaded = (await (await realFetch(url(`/ai/conversations/${meta.id}`))).json()) as {
+      summary: { text: string } | null;
+    };
+    expect(reloaded.summary?.text ?? null).toBe('压缩后摘要');
   });
 
   it('conversationId 形状非法 → 按无状态直通处理（不 400、不落盘）', async () => {
