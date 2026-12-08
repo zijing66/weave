@@ -35,7 +35,24 @@ export function agyPresenceLockDir(home?: string): string {
  */
 export type LockProbe = (lockNames: readonly string[]) => Promise<Set<string>>;
 
+/**
+ * 单枪锁数上限：锁目录会积残留（每会话一把、宿主不清），148 把时整条命令
+ * 超 win32 32K argv 上限（spawn ENAMETOOLONG）→ 探针恒败回空集 → 判活恒未知、
+ * 会话卡死「就绪」（2026-12-08 实测）。分枪扫，每枪远低于上限。
+ */
+const PROBE_BATCH_LOCKS = 40;
+
 async function probeHeldLocksWin32(lockNames: readonly string[], dir: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < lockNames.length; i += PROBE_BATCH_LOCKS) {
+    for (const name of await probeBatchHeldLocks(lockNames.slice(i, i + PROBE_BATCH_LOCKS), dir)) {
+      out.add(name);
+    }
+  }
+  return out;
+}
+
+async function probeBatchHeldLocks(lockNames: readonly string[], dir: string): Promise<Set<string>> {
   const { spawn } = await import('node:child_process');
   const psQuote = (p: string) => p.replace(/'/g, "''");
   const script = [

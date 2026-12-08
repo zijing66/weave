@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
+import { formatStamp } from '@/lib/hook-payload';
 
 /**
  * 会话只读分享弹窗：创建（备注 + 密码明文只此一次展示）+ 本会话已有分享的
@@ -74,7 +75,7 @@ function ShareItem({
             </button>
           </Tooltip>
         )}
-        <span className="shrink-0 text-10 text-neutral-600">{row.createdAt.slice(0, 16).replace('T', ' ')}</span>
+        <span className="shrink-0 text-10 text-neutral-600">{formatStamp(row.createdAt)}</span>
         {row.viewers > 0 && (
           <span className="shrink-0 rounded-full bg-sky-900/40 px-1.5 text-10 text-sky-300">
             {t('share.viewing', { n: row.viewers })}

@@ -37,7 +37,24 @@ export function codexThreadLockDir(home?: string): string {
  */
 export type LockProbe = (lockNames: readonly string[]) => Promise<Set<string>>;
 
+/**
+ * 单枪锁数上限：锁目录会积残留（thread 锁每回合一把、宿主不清），积多时整条
+ * 命令超 win32 32K argv 上限（spawn ENAMETOOLONG）→ 探针恒败回空集 → 判活恒
+ * 未知（2026-12-08 实测 agy 同构探针踩中）。分枪扫，每枪远低于上限。
+ */
+const PROBE_BATCH_LOCKS = 40;
+
 async function probeHeldLocksWin32(lockNames: readonly string[], dir: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < lockNames.length; i += PROBE_BATCH_LOCKS) {
+    for (const name of await probeBatchHeldLocks(lockNames.slice(i, i + PROBE_BATCH_LOCKS), dir)) {
+      out.add(name);
+    }
+  }
+  return out;
+}
+
+async function probeBatchHeldLocks(lockNames: readonly string[], dir: string): Promise<Set<string>> {
   const { spawn } = await import('node:child_process');
   // 单引号 here-string 传路径（PS 单引号内无插值；路径不含单引号——Windows 文件名禁之）
   const psQuote = (p: string) => p.replace(/'/g, "''");
