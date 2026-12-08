@@ -1,13 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type { ConfigGatewayModel } from '@weavecode/harness';
 
 /**
  * 具名网关档案（cc-switch 同款「多份自定义网关来回切换」）：每 harness 一份清单，
  * 落 `local/harness-config/<harness>/gateways.json`——凭据明文本机专属，0600 同
  * profiles 纪律。条目只存语义参数（baseUrl/authToken/wireFormat + 名字 + 绑定
- * 模型）；写盘键形归 harness 的 gateway 子面（activate = apply 条目、带绑定的
- * 模型一起切——2026-12-07 裁决「网关与模型绑定」取代旧「切换时模型保持原状」）。
+ * 模型清单）；写盘键形归 harness 的 gateway 子面（activate = apply 条目、清单
+ * 整组投影——2026-12-07 裁决「网关与模型绑定」、2026-12-08 裁决「档案带多模型
+ * 清单」，取代旧「切换时模型保持原状」）。
  */
 
 export interface GatewayEntry {
@@ -16,7 +18,9 @@ export interface GatewayEntry {
   baseUrl: string;
   authToken: string;
   wireFormat: string;
-  /** 绑定的默认模型（可空 = 不绑定；激活时一起切）。 */
+  /** 模型清单（激活时整组投影；null = 未录清单，激活退回单 model 值路径）。 */
+  models?: ConfigGatewayModel[] | null;
+  /** 绑定的默认模型 = models 里 tier==='default' 那条的派生缓存（旧 reader 兼容）。 */
   model?: string | null;
   createdAt: string;
 }
@@ -37,11 +41,26 @@ async function readStore(root: string, harness: string): Promise<GatewayStore> {
     const store = parsed as Partial<GatewayStore>;
     return {
       activeId: typeof store.activeId === 'string' ? store.activeId : null,
-      gateways: Array.isArray(store.gateways) ? store.gateways : [],
+      gateways: Array.isArray(store.gateways)
+        ? store.gateways.map(normalizeEntry).filter((e): e is GatewayEntry => e !== null)
+        : [],
     };
   } catch {
     return { activeId: null, gateways: [] };
   }
+}
+
+/** 存量归一化（唯一读口）：旧格式只有 model → 派生单条清单；新格式 model 恒从
+ * models 派生（tier='default' 优先、否则首条），不信任存量值。缺 id/name 的残条剔除。 */
+function normalizeEntry(raw: Partial<GatewayEntry>): GatewayEntry | null {
+  if (typeof raw.id !== 'string' || !raw.id || typeof raw.name !== 'string' || !raw.name) return null;
+  if (!Array.isArray(raw.models)) {
+    const m = typeof raw.model === 'string' && raw.model ? raw.model : null;
+    return { ...(raw as GatewayEntry), models: m ? [{ id: m, tier: 'default' }] : null };
+  }
+  const models = raw.models.filter((m): m is ConfigGatewayModel => !!m && typeof (m as ConfigGatewayModel).id === 'string');
+  const dflt = models.find((x) => x.tier === 'default') ?? models[0];
+  return { ...(raw as GatewayEntry), models, model: dflt?.id ?? null };
 }
 
 async function writeStore(root: string, harness: string, store: GatewayStore): Promise<void> {
@@ -58,18 +77,28 @@ export async function listGateways(root: string, harness: string): Promise<Gatew
 }
 
 /** 按名字 upsert：同名替换（保留 id 与创建时刻），新名追加。**只存档案不激活**
- * ——activeId 由激活动作显式设（save 解耦激活，2026-12-07 裁决）。 */
+ * ——activeId 由激活动作显式设（save 解耦激活，2026-12-07 裁决）。`models` 带
+ * 了整体覆盖、缺席保留既有清单（部分更新不抹）；`model` 恒从 models 派生。 */
 export async function upsertGateway(
   root: string,
   harness: string,
-  entry: { name: string; baseUrl: string; authToken: string; wireFormat: string; model?: string | null },
+  entry: { name: string; baseUrl: string; authToken: string; wireFormat: string; model?: string | null; models?: ConfigGatewayModel[] | null },
 ): Promise<GatewayEntry> {
   const store = await readStore(root, harness);
   const existing = store.gateways.find((g) => g.name === entry.name);
-  const model = entry.model ?? null;
+  const models =
+    entry.models !== undefined
+      ? entry.models
+      : existing
+        ? (existing.models ?? null)
+        : typeof entry.model === 'string' && entry.model
+          ? [{ id: entry.model, tier: 'default' as const }]
+          : null;
+  const dflt = models?.find((m) => m.tier === 'default') ?? models?.[0];
+  const model = dflt?.id ?? null;
   const meta: GatewayEntry = existing
-    ? { ...existing, baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat, model }
-    : { id: randomUUID().slice(0, 8), ...entry, model, createdAt: new Date().toISOString() };
+    ? { ...existing, baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat, models, model }
+    : { id: randomUUID().slice(0, 8), ...entry, models, model, createdAt: new Date().toISOString() };
   store.gateways = existing
     ? store.gateways.map((g) => (g.id === meta.id ? meta : g))
     : [...store.gateways, meta];

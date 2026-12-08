@@ -155,6 +155,38 @@ describe('CODEX_CONFIG gateway（网关子面）', () => {
     const unchanged = gw.apply({ view: { keep: 1 }, baseUrl: '', authToken: 'k', wireFormat: 'responses' });
     expect(unchanged.values).toEqual({ keep: 1 });
   });
+
+  it('apply 带 models 清单（单值制）：tier=default 优先、否则首条；model 单值优先', () => {
+    const gw = CODEX_CONFIG.gateway!;
+    const byTier = gw.apply({
+      view: {},
+      baseUrl: 'u',
+      authToken: '',
+      models: [
+        { id: 'first' },
+        { id: 'dflt', tier: 'default' },
+      ],
+      wireFormat: 'responses',
+    });
+    expect(byTier.values.model).toBe('dflt');
+    const byFirst = gw.apply({
+      view: {},
+      baseUrl: 'u',
+      authToken: '',
+      models: [{ id: 'first' }],
+      wireFormat: 'responses',
+    });
+    expect(byFirst.values.model).toBe('first');
+    const byModel = gw.apply({
+      view: {},
+      baseUrl: 'u',
+      authToken: '',
+      model: 'explicit',
+      models: [{ id: 'first' }],
+      wireFormat: 'responses',
+    });
+    expect(byModel.values.model).toBe('explicit');
+  });
 });
 
 describe('CODEX_CONFIG models', () => {

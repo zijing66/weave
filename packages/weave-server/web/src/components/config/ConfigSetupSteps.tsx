@@ -10,7 +10,7 @@ import {
   Copy,
   Trash2,
 } from 'lucide-react';
-import { api, type ConfigFileId, type ConfigModelOption, type GatewayEntryRow, type SetupStep, type SetupStepsResponse } from '@/lib/api';
+import { api, type ConfigFileId, type ConfigModelOption, type GatewayEntryRow, type GatewayModelRow, type GatewayPreviewResponse, type SetupStep, type SetupStepsResponse } from '@/lib/api';
 
 import type { Harness } from '@weavecode/core/harness';
 import { cn } from '@/lib/utils';
@@ -21,7 +21,8 @@ import { errorText } from '@/lib/action-feedback';import { Input } from '@/compo
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { copyText } from '@/lib/clipboard';
-import { withEdit } from '@/lib/config-form';
+import { joinModelValue, splitModelValue, withEdit } from '@/lib/config-form';
+import { DiffDialog } from './DiffDialog';
 import { HarnessConfigPanel } from './HarnessConfigPanel';
 
 /**
@@ -389,8 +390,16 @@ function AuthGatewayActions({
   );
 }
 
-/** 网关表单：档案行（一键激活/删除）+ 表单（名字/地址/Key/线格式/绑定模型）+ 恢复官方
- * 默认；项目视图（支持项目级的 harness）= 全局只读 + 此项目覆盖两段式，激活只经档案行。 */
+/** 网关表单：档案行（一键激活/删除）+ 表单（名字/地址/Key/线格式/模型清单）+ 恢复官方
+ * 默认；项目视图（支持项目级的 harness）= 全局只读 + 此项目覆盖两段式，激活只经档案行。
+ * 模型清单三形态按面下发词表分流（槽位制/逐项制/单值制，web 零 harness 名）；
+ * 保存并激活与档案行激活走两段式（preview → DiffDialog 确认 → 才落盘）。 */
+const FILE_LABEL: Record<ConfigFileId, MessageKey> = {
+  user: 'cfg.file.user',
+  project: 'cfg.file.project',
+  projectLocal: 'cfg.file.projectLocal',
+  global: 'cfg.file.global',
+};
 function GatewayForm({
   gateway,
   harness,
@@ -415,12 +424,21 @@ function GatewayForm({
   const [baseUrl, setBaseUrl] = useState(gateway.current?.baseUrl ?? '');
   const [authToken, setAuthToken] = useState(gateway.current?.authToken ?? '');
   const [wireFormat, setWireFormat] = useState(gateway.current?.wireFormat ?? gateway.defaultWireFormat);
-  const [model, setModel] = useState(presetModel ?? '');
+  /** 模型清单草稿（slot/tier 语义随形态；空 = 未录，激活退回单 model 值路径）。 */
+  const [models, setModels] = useState<GatewayModelRow[]>(() =>
+    presetModel ? [{ id: presetModel, tier: gateway.modelSlots ? 'default' : undefined }] : [],
+  );
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
   const [testNote, setTestNote] = useState<string | null>(null);
+  /** 测连通拉到的候选（清单「回填」与单值制「从清单选」的数据源）。 */
+  const [candidates, setCandidates] = useState<ConfigModelOption[] | null>(null);
   const [removeTarget, setRemoveTarget] = useState<GatewayEntryRow | null>(null);
+  /** 写前预览弹层（确认后才真正落盘）。 */
+  const [preview, setPreview] = useState<GatewayPreviewResponse['sections'] | null>(null);
+  /** 预览确认后要执行的动作（id 激活 / 草稿保存并激活）。 */
+  const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
 
   const cur = gateway.current;
   useEffect(() => {
@@ -430,18 +448,42 @@ function GatewayForm({
     setWireFormat(cur?.wireFormat ?? gateway.defaultWireFormat);
   }, [cur, gateway.defaultWireFormat, touched]);
 
-  /** 按档案一键激活（绑定的模型一起切；项目上下文 = 项目级独立激活）。 */
-  const activate = async (id: string): Promise<void> => {
+  /** preview → DiffDialog；确认后执行 pendingAction（两段式的公共路径）。 */
+  const previewThen = async (run: () => Promise<void>, previewBody: Record<string, unknown>): Promise<void> => {
     setSaving(true);
     try {
-      await api.postConfigGateway({ harness, action: 'activate', id, projectId: scope });
-      show('success', t('cfg.setup.activateOk'));
-      onDone();
+      const r = await api.postConfigGateway({ harness, action: 'preview', projectId: scope, ...previewBody });
+      if ((r.sections ?? []).length === 0) {
+        // 无变化 = 直接执行（落盘幂等，不弹空 diff）
+        await run();
+        return;
+      }
+      setPendingAction(() => run);
+      setPreview(r.sections!);
     } catch (e) {
       show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
     } finally {
       setSaving(false);
     }
+  };
+
+  /** 按档案一键激活（模型清单整组切；项目上下文 = 项目级独立激活）。 */
+  const activate = async (id: string): Promise<void> => {
+    await previewThen(
+      async () => {
+        setSaving(true);
+        try {
+          await api.postConfigGateway({ harness, action: 'activate', id, projectId: scope });
+          show('success', t('cfg.setup.activateOk'));
+          onDone();
+        } catch (e) {
+          show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+        } finally {
+          setSaving(false);
+        }
+      },
+      { id },
+    );
   };
 
   const remove = async (id: string): Promise<void> => {
@@ -458,40 +500,56 @@ function GatewayForm({
     }
   };
 
-  /** 保存并激活：有名字 = 存档案再激活（绑定模型一起切）；没名字 = 表单直配。 */
+  /** 保存并激活：有名字 = 存档案再激活（清单一起存）；没名字 = 表单直配。 */
   const saveAndActivate = async (): Promise<void> => {
-    setSaving(true);
-    try {
-      const wire = wireFormat || gateway.defaultWireFormat;
-      if (name.trim()) {
-        const r = await api.postConfigGateway({
-          harness,
-          action: 'save',
-          name: name.trim(),
-          baseUrl,
-          authToken,
-          model,
-          wireFormat: wire,
-          projectId: null,
-        });
-        if (r.gateway) {
-          await api.postConfigGateway({ harness, action: 'activate', id: r.gateway.id, projectId: scope });
+    const wire = wireFormat || gateway.defaultWireFormat;
+    const entryModels = models.length > 0 ? models : undefined;
+    await previewThen(
+      async () => {
+        setSaving(true);
+        try {
+          if (name.trim()) {
+            const r = await api.postConfigGateway({
+              harness,
+              action: 'save',
+              name: name.trim(),
+              baseUrl,
+              authToken,
+              models: entryModels,
+              wireFormat: wire,
+              projectId: null,
+            });
+            if (r.gateway) {
+              await api.postConfigGateway({ harness, action: 'activate', id: r.gateway.id, projectId: scope });
+            }
+          } else {
+            await api.postConfigGateway({
+              harness,
+              action: 'apply',
+              baseUrl,
+              authToken,
+              models: entryModels,
+              wireFormat: wire,
+              projectId: scope,
+            });
+          }
+          show('success', t('cfg.onboard.saveOk'));
+          setTestState('ok');
+          setTestNote(null);
+          onDone();
+        } catch (e) {
+          show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+        } finally {
+          setSaving(false);
         }
-      } else {
-        await api.postConfigGateway({ harness, action: 'apply', baseUrl, authToken, model, wireFormat: wire, projectId: scope });
-      }
-      show('success', t('cfg.onboard.saveOk'));
-      setTestState('ok');
-      setTestNote(null);
-      onDone();
-    } catch (e) {
-      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
-    } finally {
-      setSaving(false);
-    }
+      },
+      name.trim()
+        ? { baseUrl, authToken, models: entryModels, wireFormat: wire }
+        : { baseUrl, authToken, models: entryModels, wireFormat: wire },
+    );
   };
 
-  /** 仅保存：只进档案库不激活（配置文件不动）。 */
+  /** 仅保存：只进档案库不激活（配置文件不动，不预览）。 */
   const saveOnly = async (): Promise<void> => {
     setSaving(true);
     try {
@@ -501,7 +559,7 @@ function GatewayForm({
         name: name.trim(),
         baseUrl,
         authToken,
-        model,
+        ...(models.length > 0 ? { models } : {}),
         wireFormat: wireFormat || gateway.defaultWireFormat,
         projectId: null,
       });
@@ -528,7 +586,7 @@ function GatewayForm({
     }
   };
 
-  /** 测连通：凭表单值（不落盘）。 */
+  /** 测连通：凭表单值（不落盘）；拉到的候选存下供清单回填/单值制下拉。 */
   const test = async (): Promise<void> => {
     setTestState('testing');
     setTestNote(null);
@@ -540,6 +598,7 @@ function GatewayForm({
         ...(baseUrl ? { baseUrl } : {}),
         ...(authToken ? { authToken, apiKey: authToken } : {}),
       });
+      setCandidates(r.models.length > 0 ? r.models : null);
       setTestState(r.models.length > 0 || r.credential !== 'none' ? 'ok' : 'fail');
       setTestNote(
         r.credential === 'none'
@@ -610,6 +669,13 @@ function GatewayForm({
                   {g.model}
                 </span>
               )}
+              {(g.models?.length ?? 0) > 1 && (
+                <Tooltip label={(g.models ?? []).map((m) => m.id).join('、')}>
+                  <span className="max-w-32 truncate rounded bg-neutral-800/60 px-1.5 py-0.5 text-10 text-neutral-500">
+                    +{g.models!.length - 1}
+                  </span>
+                </Tooltip>
+              )}
               <button
                 disabled={saving}
                 onClick={() => void activate(g.id)}
@@ -646,18 +712,175 @@ function GatewayForm({
               autoComplete="off"
               spellCheck={false}
             />
+            {!gateway.singleModelField && (
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTouched(true);
+                    // 非单值制补一条空清单行（槽位制给 default 槽；逐项制普通成员）
+                    setModels((prev) => [...prev, { id: '', ...(gateway.modelSlots ? { tier: 'default' } : {}) }]);
+                  }}
+                  className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700"
+                >
+                  {t('cfg.setup.modelsAddRow')}
+                </button>
+              </div>
+            )}
+          </div>
+          {/* 模型清单编辑器：单值制 = 一格输入；槽位制 = 每槽一行；逐项制 = 简易键值行 */}
+          {gateway.singleModelField ? (
             <Input
-              value={model}
+              value={models[0]?.id ?? ''}
               onChange={(e) => {
                 setTouched(true);
-                setModel(e.target.value.trim());
+                const v = e.target.value.trim();
+                setModels(v ? [{ id: v }] : []);
               }}
               placeholder={t('cfg.setup.fieldBindModel')}
               name="weaveSetupGatewayModel"
               autoComplete="off"
               spellCheck={false}
             />
-          </div>
+          ) : gateway.modelSlots ? (
+            <div className="space-y-1">
+              {gateway.modelSlots.map((slot) => {
+                const hit = models.find((m) => m.tier === slot.id);
+                return (
+                  <div key={slot.id} className="flex items-center gap-1.5">
+                    <span className="w-28 shrink-0 truncate text-10 text-neutral-500" title={slot.label}>
+                      {slot.label}
+                    </span>
+                    <Input
+                      value={hit?.id ?? ''}
+                      onChange={(e) => {
+                        setTouched(true);
+                        const v = e.target.value;
+                        setModels((prev) => {
+                          const without = prev.filter((m) => m.tier !== slot.id);
+                          return v.trim() ? [...without, { id: v.trim(), tier: slot.id }] : without;
+                        });
+                      }}
+                      placeholder={slot.optional ? t('cfg.setup.modelsSlotOptional') : ''}
+                      name={`weaveSetupGatewaySlot_${slot.id}`}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="flex-1"
+                    />
+                    {/* 1m 上下文组后缀勾选（web 侧值变换，server/harness 不感知） */}
+                    {hit && (
+                      <label className="flex shrink-0 items-center gap-1 text-10 text-neutral-500">
+                        <input
+                          type="checkbox"
+                          checked={splitModelValue(hit.id).oneM}
+                          onChange={(e) => {
+                            setTouched(true);
+                            const { model: bare } = splitModelValue(hit!.id);
+                            setModels((prev) => prev.map((m) => (m.tier === slot.id ? { ...m, id: joinModelValue(bare, e.target.checked) } : m)));
+                          }}
+                        />
+                        1m
+                      </label>
+                    )}
+                    {candidates && candidates.length > 0 && (
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          setTouched(true);
+                          setModels((prev) => {
+                            const without = prev.filter((m) => m.tier !== slot.id);
+                            return [...without, { id: e.target.value, tier: slot.id }];
+                          });
+                        }}
+                        className="shrink-0 rounded-md border border-edge/[0.12] bg-neutral-800 px-1 py-0.5 text-10 text-neutral-300"
+                      >
+                        <option value="">{t('cfg.setup.modelsPick')}</option>
+                        {candidates.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.id}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {models.map((m, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <Input
+                    value={m.id}
+                    onChange={(e) => {
+                      setTouched(true);
+                      const v = e.target.value;
+                      setModels((prev) => prev.map((row, i) => (i === idx ? { ...row, id: v } : row)));
+                    }}
+                    placeholder={t('cfg.setup.fieldBindModel')}
+                    name={`weaveSetupGatewayModel_${idx}`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="flex-1"
+                  />
+                  <label className="flex shrink-0 items-center gap-1 text-10 text-neutral-500">
+                    <input
+                      type="radio"
+                      name="weaveSetupGatewayDefault"
+                      checked={m.tier === 'default'}
+                      onChange={() => {
+                        setTouched(true);
+                        setModels((prev) => prev.map((row, i) => (i === idx ? { ...row, tier: 'default' } : { ...row, tier: undefined })));
+                      }}
+                    />
+                    {t('cfg.setup.modelsDefault')}
+                  </label>
+                  {candidates && candidates.length > 0 && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        setTouched(true);
+                        setModels((prev) => prev.map((row, i) => (i === idx ? { ...row, id: e.target.value } : row)));
+                      }}
+                      className="shrink-0 rounded-md border border-edge/[0.12] bg-neutral-800 px-1 py-0.5 text-10 text-neutral-300"
+                    >
+                      <option value="">{t('cfg.setup.modelsPick')}</option>
+                      {candidates.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <Tooltip label={t('common.delete')}>
+                    <button
+                      onClick={() => {
+                        setTouched(true);
+                        setModels((prev) => prev.filter((_, i) => i !== idx));
+                      }}
+                      className="shrink-0 rounded-md p-1 text-neutral-600 transition-colors hover:bg-neutral-800 hover:text-red-400"
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  </Tooltip>
+                </div>
+              ))}
+            </div>
+          )}
+          {candidates && candidates.length > 0 && !gateway.singleModelField && models.length === 0 && (
+            <button
+              onClick={() => {
+                setTouched(true);
+                // 回填清单：拉到的候选一键进草稿（首条标默认位，其余普通成员）
+                setModels(candidates.map((c, i) => ({ id: c.id, ...(i === 0 ? { tier: 'default' } : {}) })));
+              }}
+              className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2 py-0.5 text-10 text-neutral-300 transition-colors hover:bg-neutral-700"
+            >
+              {t('cfg.setup.modelsBackfill')}
+            </button>
+          )}
           <div className="grid gap-1.5 sm:grid-cols-2">
             <Input
               value={baseUrl}
@@ -767,11 +990,51 @@ function GatewayForm({
         }}
         onClose={() => setRemoveTarget(null)}
       />
+
+      {/* 写前预览（两段式的确认拍：确认才落盘） */}
+      <DiffDialog
+        open={preview != null}
+        title={t('cfg.setup.previewTitle')}
+        beforeLabel={t('cfg.setup.previewBefore')}
+        afterLabel={t('cfg.setup.previewAfter')}
+        before=""
+        after=""
+        split
+        sections={preview?.map((s) => ({ label: t(FILE_LABEL[s.file]), before: s.before, after: s.after }))}
+        footer={
+          <>
+            <button
+              onClick={() => {
+                setPreview(null);
+                setPendingAction(null);
+              }}
+              className="rounded-md border border-edge/[0.12] bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-700"
+            >
+              {t('cfg.setup.previewCancel')}
+            </button>
+            <button
+              onClick={() => {
+                setPreview(null);
+                void pendingAction?.();
+              }}
+              className="rounded-md bg-mac-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+            >
+              {t('cfg.setup.previewConfirm')}
+            </button>
+          </>
+        }
+        onClose={() => {
+          setPreview(null);
+          setPendingAction(null);
+        }}
+      />
     </div>
   );
 }
 
-/** 步三 · 模型配置：当前模型实时映射配置文件；选模型即写盘（走既有备份链）。 */
+/** 步三 · 模型配置：当前模型实时映射配置文件；选模型即写盘。
+ * 数据源两路（2026-12-08 档案清单优先）：active 档案带清单 → 首屏即列（不发请求，
+ * 选模型走 selectModel 档案默认位）；否则「刷新」现场拉（选模型走 withEdit 旧路径）。 */
 function ModelActions({
   step,
   harness,
@@ -785,7 +1048,8 @@ function ModelActions({
 }) {
   const t = useT();
   const { show } = useToast();
-  const [models, setModels] = useState<ConfigModelOption[] | null>(null);
+  const fromGateway = step.source === 'gateway' && step.gatewayId != null && (step.gatewayModels?.length ?? 0) > 0;
+  const [models, setModels] = useState<ConfigModelOption[] | null>(fromGateway ? (step.gatewayModels ?? []) : null);
   const [fetching, setFetching] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [noteOk, setNoteOk] = useState(false);
@@ -815,12 +1079,18 @@ function ModelActions({
     }
   };
 
-  /** 选中模型 → 读现档 → withEdit 写模型键 → 整份写盘 → 重拉步骤（当前模型跟一拍）。 */
+  /** 选中模型：档案清单在列 → selectModel（档案默认位重排，active 档案重放激活）；
+   * 否则读现档 → withEdit 写模型键 → 整份写盘。 */
   const applyModel = async (modelId: string): Promise<void> => {
     try {
-      const view = await api.getHarnessConfig(harness, file, projectId);
-      const values = withEdit(view.values, modelKey, { value: modelId });
-      await api.putConfigValues({ harness, file, projectId, values });
+      if (fromGateway) {
+        // 档案域操作（activeId 全局）：重放激活由 server 按「该档案是 active」自判
+        await api.postConfigGateway({ harness, action: 'selectModel', id: step.gatewayId!, model: modelId });
+      } else {
+        const view = await api.getHarnessConfig(harness, file, projectId);
+        const values = withEdit(view.values, modelKey, { value: modelId });
+        await api.putConfigValues({ harness, file, projectId, values });
+      }
       show('success', t('cfg.setup.modelApplied', { model: modelId }));
       onDone();
     } catch (e) {
@@ -847,6 +1117,11 @@ function ModelActions({
           </span>
         ) : (
           <span className="text-11 text-neutral-500">—</span>
+        )}
+        {fromGateway && (
+          <span className="rounded-full bg-neutral-800/60 px-2 py-0.5 text-10 text-neutral-500">
+            {t('cfg.setup.modelsFromGateway')}
+          </span>
         )}
         <button
           disabled={fetching}

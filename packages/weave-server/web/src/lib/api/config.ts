@@ -104,6 +104,13 @@ export interface ConfigModelsResponse {
   credential: string;
 }
 
+/** 网关档案的模型清单一条（harness 无关中立形状；id 可含 `[1m]` 组后缀）。 */
+export interface GatewayModelRow {
+  id: string;
+  name?: string;
+  tier?: string;
+}
+
 /** 具名网关档案（多份来回切换；凭据不出——只给名字与地址）。 */
 export interface GatewayEntryRow {
   id: string;
@@ -111,6 +118,8 @@ export interface GatewayEntryRow {
   baseUrl: string;
   /** 档案绑定的默认模型（null = 未绑定）。 */
   model: string | null;
+  /** 模型清单（激活时整组投影；null = 未录清单）。 */
+  models: GatewayModelRow[] | null;
   active: boolean;
 }
 
@@ -142,6 +151,10 @@ export interface SetupStep {
     projectFile: ConfigFileId | null;
     wireFormats: { id: string; label: string }[];
     defaultWireFormat: string;
+    /** 档案清单的多模型词表（槽位制 / 逐项制 / 单值制三形态；web 逐面渲染零 harness 名）。 */
+    modelSlots: { id: string; label: string; optional?: boolean }[] | null;
+    modelFields: ConfigFieldSpec[] | null;
+    singleModelField: boolean;
     gateways: GatewayEntryRow[];
     /** 反向识别的现行网关（表单预填；null = 没配）。 */
     current: { baseUrl: string; authToken: string; wireFormat?: string } | null;
@@ -153,6 +166,10 @@ export interface SetupStep {
   modelKey?: string;
   listFile?: ConfigFileId;
   current?: string | null;
+  /** 步③数据源（2026-12-08 档案清单优先）：active 档案 id 与其清单；source=fetch 时 web 现场拉。 */
+  gatewayId?: string | null;
+  gatewayModels?: GatewayModelRow[] | null;
+  source?: 'gateway' | 'fetch';
 }
 
 export interface SetupStepsResponse {
@@ -176,14 +193,22 @@ export interface GatewayStoreResponse {
     authToken: string;
     wireFormat: string;
     model?: string | null;
+    models?: GatewayModelRow[] | null;
     createdAt: string;
   }>;
 }
 
-/** 网关动作回执：save 回 gateway（upsert 后的条目），activate/reset/apply 回落盘结果。 */
+/** 写前预览：apply dry-run 的逐档 before/after 文本段（before===after 的段被剔除）。 */
+export interface GatewayPreviewResponse {
+  sections: Array<{ file: ConfigFileId; before: string; after: string }>;
+}
+
+/** 网关动作回执：save 回 gateway（upsert 后的条目），activate/reset/apply 回落盘结果，
+ * preview 回 sections。 */
 export type GatewayActionResponse = { ok: true; gateway?: GatewayStoreResponse['gateways'][number] } &
   Partial<GatewayApplyResponse> &
-  Partial<GatewayStoreResponse>;
+  Partial<GatewayStoreResponse> &
+  Partial<GatewayPreviewResponse>;
 
 /** 待保存预览：updates 应用在活配置上的前后两份原文（格式归 harness，web 只摆）。 */
 export interface ConfigPreviewResponse {
@@ -244,12 +269,13 @@ export const configApi = {
       body: JSON.stringify(body),
     }),
   /** 网关配置写盘（读档 → gateway 子面 apply/reset → 主档+sideEffects 落盘，走备份链）。
-   * action：缺省 apply = 表单直配；save = 只存档案不激活；activate = 按档案一键激活
-   * （档案绑定的模型一起切）；reset = 切回官方默认；list / remove = 档案管理。
+   * action：缺省 apply = 表单直配；save = 只存档案不激活；preview = 写前预览（不落盘）；
+   * activate = 按档案一键激活（模型清单整组投影）；selectModel = 档案清单改默认位
+   * （active 档案重放激活）；reset = 切回官方默认；list / remove = 档案管理。
    * 带 projectId = 项目级上下文（仅支持项目级覆盖的 harness）。 */
   postConfigGateway: (body: {
     harness: Harness;
-    action?: 'apply' | 'save' | 'activate' | 'reset' | 'list' | 'remove';
+    action?: 'apply' | 'save' | 'activate' | 'reset' | 'list' | 'remove' | 'preview' | 'selectModel';
     file?: ConfigFileId;
     projectId?: number | null;
     id?: string;
@@ -257,6 +283,7 @@ export const configApi = {
     baseUrl?: string;
     authToken?: string;
     model?: string;
+    models?: GatewayModelRow[];
     wireFormat?: string;
   }): Promise<GatewayActionResponse> =>
     apiFetch<GatewayActionResponse>('/harness-config/gateway', {

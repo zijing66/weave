@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { access } from 'node:fs/promises';
 import { isHarness, type Harness } from '@weavecode/core';
-import type { ConfigFileId, ConfigSurface } from '@weavecode/harness';
+import type { ConfigFileId, ConfigGatewayModel, ConfigSurface } from '@weavecode/harness';
 import { configSurfaceFor } from '../surfaces.js';
 import {
   baselineSnapshot,
@@ -496,9 +496,11 @@ export async function handleConfigRoutes(
   }
 
   // --- 网关配置（读档 → gateway 子面 apply/reset → 主档 + sideEffects 落盘，走备份链）。
-  // action：缺省 apply = 表单直配；save = 只存档案不激活；activate = 按档案一键激活
-  //（带档案绑定的 model——网关与模型绑定，2026-12-07 裁决；带 projectId 落项目档 =
-  // 项目级独立激活，不改全局 activeId）；reset = 切回官方默认（清网关键）。
+  // action：缺省 apply = 表单直配；save = 只存档案不激活；preview = 写前预览
+  //（apply dry-run 出 before/after 文本段，不落盘）；activate = 按档案一键激活
+  //（模型清单整组投影——2026-12-08 裁决；带 projectId 落项目档 = 项目级独立激活，
+  // 不改全局 activeId）；selectModel = 档案清单改默认位（active 档案重放激活）；
+  // reset = 切回官方默认（清网关键）。
   if (pathname === '/harness-config/gateway' && req.method === 'POST') {
     const body = await readBodyJson(req);
     if (!body) {
@@ -552,21 +554,38 @@ export async function handleConfigRoutes(
         sendJson(res, 200, await removeGateway(root, harness, id));
         return true;
       }
-      /** 落盘一条网关（apply 结果写目标档 + sideEffects，走备份与基线链）。 */
-      const applyEntry = async (entry: {
+      /** 表单/档案条目 → apply 纯计算半（不落盘）：读主档 + sideFiles 档现值 → gw.apply。 */
+      const computeApply = async (entry: {
         baseUrl: string;
         authToken: string;
         wireFormat: string;
         model?: string;
-      }): Promise<void> => {
+        models?: ConfigGatewayModel[];
+      }): Promise<{
+        values: Record<string, unknown>;
+        sideEffects: NonNullable<ReturnType<typeof gw.apply>['sideEffects']>;
+      }> => {
         const view = await surface.read(file, ctx);
-        const applied = gw.apply({ view, ...entry, wireFormat: entry.wireFormat || gw.defaultWireFormat });
+        const sideViews: Partial<Record<ConfigFileId, Record<string, unknown>>> = {};
+        for (const f of gw.sideFiles ?? []) {
+          if (f === file) continue;
+          sideViews[f] = await surface.read(f, ctx);
+        }
+        const applied = gw.apply({ view, sideViews, ...entry, wireFormat: entry.wireFormat || gw.defaultWireFormat });
+        return { values: applied.values, sideEffects: applied.sideEffects ?? [] };
+      };
+
+      /** 落盘半：computeApply 结果写主档 + sideEffects（走备份与基线链）。 */
+      const writeApply = async (computed: {
+        values: Record<string, unknown>;
+        sideEffects: NonNullable<ReturnType<typeof gw.apply>['sideEffects']>;
+      }): Promise<void> => {
         const current = await surface.read(file, ctx);
         await pushBackup(root, harness, scopeOf(file, ctx), current);
-        await surface.write(file, ctx, applied.values);
+        await surface.write(file, ctx, computed.values);
         const state = await listProfiles(root, harness, scopeOf(file, ctx));
         await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
-        for (const side of applied.sideEffects ?? []) {
+        for (const side of computed.sideEffects) {
           // sideEffects 的 values 是要并进该档现值顶层的键（浅合并后整档写）
           const sideView = await surface.read(side.file, ctx);
           const merged = { ...sideView, ...side.values };
@@ -576,8 +595,30 @@ export async function handleConfigRoutes(
           await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
         }
       };
+
+      /** body 的 models 字段 → 校验过的清单（非数组给 undefined；过滤空 id；≤32 条防滥）。 */
+      const parseModels = (): ConfigGatewayModel[] | undefined => {
+        const raw = body['models'];
+        if (!Array.isArray(raw)) return undefined;
+        const models = raw
+          .filter((m): m is { id: string; name?: string; tier?: string } => {
+            if (typeof m !== 'object' || m === null) return false;
+            const rec = m as Record<string, unknown>;
+            return typeof rec['id'] === 'string' && rec['id'].trim() !== '';
+          })
+          .slice(0, 32)
+          .map((m) => {
+            const rec = m as Record<string, unknown>;
+            return {
+              id: rec['id'] as string,
+              ...(typeof rec['name'] === 'string' && rec['name'] ? { name: rec['name'] } : {}),
+              ...(typeof rec['tier'] === 'string' && rec['tier'] ? { tier: rec['tier'] } : {}),
+            };
+          });
+        return models;
+      };
       if (action === 'save') {
-        // 只存档案不激活（配置文件不动；名字/地址/Key/线格式/绑定模型）。
+        // 只存档案不激活（配置文件不动；名字/地址/Key/线格式/模型清单）。
         const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
         const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
         const name = typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : '';
@@ -587,12 +628,125 @@ export async function handleConfigRoutes(
           sendJson(res, 400, { error: 'Missing baseUrl/authToken/name' });
           return true;
         }
-        const meta = await upsertGateway(root, harness, { name, baseUrl, authToken, wireFormat, model: model || null });
+        const models = parseModels();
+        const meta = await upsertGateway(root, harness, {
+          name,
+          baseUrl,
+          authToken,
+          wireFormat,
+          model: model || null,
+          ...(models !== undefined ? { models } : {}),
+        });
         sendJson(res, 200, { ok: true, gateway: meta, ...(await listGateways(root, harness)) });
         return true;
       }
+      if (action === 'preview') {
+        // 写前预览（不落盘不走备份链）：档案 id 或表单草稿 → apply dry-run →
+        // 主档 + sideEffects 档逐段 before/after 文本（before===after 的段剔除）。
+        const id = typeof body['id'] === 'string' ? body['id'] : '';
+        let entry: {
+          baseUrl: string;
+          authToken: string;
+          wireFormat: string;
+          model?: string;
+          models?: ConfigGatewayModel[];
+        } | null = null;
+        if (id) {
+          const store = await listGateways(root, harness);
+          const found = store.gateways.find((g) => g.id === id);
+          if (found) {
+            entry = {
+              baseUrl: found.baseUrl,
+              authToken: found.authToken,
+              wireFormat: found.wireFormat,
+              ...(found.model ? { model: found.model } : {}),
+              ...(found.models ? { models: found.models } : {}),
+            };
+          }
+        } else {
+          const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
+          const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
+          if (baseUrl || authToken) {
+            const models = parseModels();
+            entry = {
+              baseUrl,
+              authToken,
+              wireFormat: typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat,
+              ...(typeof body['model'] === 'string' && body['model'].trim() ? { model: body['model'].trim() } : {}),
+              ...(models && models.length > 0 ? { models } : {}),
+            };
+          }
+        }
+        if (!entry) {
+          sendJson(res, body['id'] != null ? 404 : 400, { error: body['id'] != null ? '网关档案不存在' : 'Missing baseUrl/authToken' });
+          return true;
+        }
+        const computed = await computeApply(entry);
+        const sections: Array<{ file: ConfigFileId; before: string; after: string }> = [];
+        const before = textOf(surface, await surface.read(file, ctx));
+        const after = textOf(surface, computed.values);
+        if (before !== after) sections.push({ file, before, after });
+        for (const side of computed.sideEffects) {
+          const sideView = await surface.read(side.file, ctx);
+          const sideAfter = textOf(surface, { ...sideView, ...side.values });
+          const sideBefore = textOf(surface, sideView);
+          if (sideBefore !== sideAfter) sections.push({ file: side.file, before: sideBefore, after: sideAfter });
+        }
+        sendJson(res, 200, { sections });
+        return true;
+      }
+      if (action === 'selectModel') {
+        // 步③档案清单选模型：档案 models 重排 tier='default'；该档案正是 active
+        //（非项目上下文）→ 重放激活（网关与模型绑定语义：默认位变了就落盘）。
+        const id = typeof body['id'] === 'string' ? body['id'] : '';
+        const modelId = typeof body['model'] === 'string' ? body['model'].trim() : '';
+        if (!id || !modelId) {
+          sendJson(res, 400, { error: 'Missing id/model' });
+          return true;
+        }
+        const store = await listGateways(root, harness);
+        const found = store.gateways.find((g) => g.id === id);
+        if (!found) {
+          sendJson(res, 404, { error: '网关档案不存在' });
+          return true;
+        }
+        const models = (found.models ?? []).map((m) =>
+          m.id === modelId
+            ? { ...m, tier: 'default' }
+            : m.tier === 'default'
+              ? { ...m, tier: undefined }
+              : m,
+        );
+        const updated = await upsertGateway(root, harness, {
+          name: found.name,
+          baseUrl: found.baseUrl,
+          authToken: found.authToken,
+          wireFormat: found.wireFormat,
+          models,
+        });
+        if (store.activeId === id && !hasProject) {
+          await writeApply(
+            await computeApply({
+              baseUrl: updated.baseUrl,
+              authToken: updated.authToken,
+              wireFormat: updated.wireFormat,
+              model: updated.model ?? undefined,
+              ...(updated.models ? { models: updated.models } : {}),
+            }),
+          );
+        }
+        sendJson(res, 200, {
+          ok: true,
+          gateway: updated,
+          ...(await listGateways(root, harness)),
+          file,
+          values: await surface.read(file, ctx),
+          configured: gw.configured(await surface.read(file, ctx)),
+        });
+        return true;
+      }
       if (action === 'activate') {
-        // 按档案一键激活：网关 + 档案绑定的模型一起切；项目上下文落项目档
+        // 按档案一键激活：网关 + 档案绑定的模型清单整组切；项目上下文落项目档
         //（项目级独立激活，不改全局 activeId）。
         const id = typeof body['id'] === 'string' ? body['id'] : '';
         const store = await listGateways(root, harness);
@@ -601,12 +755,15 @@ export async function handleConfigRoutes(
           sendJson(res, 404, { error: '网关档案不存在' });
           return true;
         }
-        await applyEntry({
-          baseUrl: entry.baseUrl,
-          authToken: entry.authToken,
-          wireFormat: entry.wireFormat,
-          ...(entry.model ? { model: entry.model } : {}),
-        });
+        await writeApply(
+          await computeApply({
+            baseUrl: entry.baseUrl,
+            authToken: entry.authToken,
+            wireFormat: entry.wireFormat,
+            ...(entry.model ? { model: entry.model } : {}),
+            ...(entry.models ? { models: entry.models } : {}),
+          }),
+        );
         if (!hasProject) await setActiveGateway(root, harness, entry.id);
         sendJson(res, 200, {
           ok: true,
@@ -643,30 +800,25 @@ export async function handleConfigRoutes(
         });
         return true;
       }
-      // action = apply（首配/重放：三参直接落盘，可带 model）
+      // action = apply（首配/重放：三参直接落盘，可带 model / models 清单）
       const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
       const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
       const model = typeof body['model'] === 'string' ? body['model'].trim() : '';
       const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
+      const models = parseModels();
       if (!baseUrl && !authToken && !model) {
         sendJson(res, 400, { error: 'Missing baseUrl/authToken/model' });
         return true;
       }
-      const view = await surface.read(file, ctx);
-      const applied = gw.apply({ view, baseUrl, authToken, model: model || undefined, wireFormat });
-      const current = await surface.read(file, ctx);
-      await pushBackup(root, harness, scopeOf(file, ctx), current);
-      await surface.write(file, ctx, applied.values);
-      const state = await listProfiles(root, harness, scopeOf(file, ctx));
-      await syncBaseline(root, harness, scopeOf(file, ctx), state, await surface.read(file, ctx));
-      for (const side of applied.sideEffects ?? []) {
-        const sideView = await surface.read(side.file, ctx);
-        const merged = { ...sideView, ...side.values };
-        await pushBackup(root, harness, scopeOf(side.file, ctx), sideView);
-        await surface.write(side.file, ctx, merged);
-        const sideState = await listProfiles(root, harness, scopeOf(side.file, ctx));
-        await syncBaseline(root, harness, scopeOf(side.file, ctx), sideState, await surface.read(side.file, ctx));
-      }
+      await writeApply(
+        await computeApply({
+          baseUrl,
+          authToken,
+          ...(model ? { model } : {}),
+          ...(models && models.length > 0 ? { models } : {}),
+          wireFormat,
+        }),
+      );
       sendJson(res, 200, {
         ok: true,
         file,

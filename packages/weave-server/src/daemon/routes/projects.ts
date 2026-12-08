@@ -733,7 +733,7 @@ export async function handleProjectRoutes(
           : { projectPath: projectCtx!.projectPath, homedir: os.homedir() };
       let gwState: 'ok' | 'pending' = 'pending';
       let gwDetail: string | null = null;
-      let gateways: Array<{ id: string; name: string; baseUrl: string; model: string | null; active: boolean }> = [];
+      let gateways: Array<{ id: string; name: string; baseUrl: string; model: string | null; models: Array<{ id: string; name?: string; tier?: string }> | null; active: boolean }> = [];
       // 反向识别：现行自定义网关（表单预填；键形归面）
       let gwCurrent: Record<string, unknown> | null = null;
       let userGw: Record<string, unknown> | null = null;
@@ -756,6 +756,7 @@ export async function handleProjectRoutes(
           name: g.name,
           baseUrl: g.baseUrl,
           model: g.model ?? null,
+          models: g.models ?? null,
           active: g.id === store.activeId,
         }));
       } catch {
@@ -768,6 +769,10 @@ export async function handleProjectRoutes(
         projectFile: projGwFile,
         wireFormats: surface.gateway.wireFormats,
         defaultWireFormat: surface.gateway.defaultWireFormat,
+        // 档案清单的多模型词表随步下发（web 逐面渲染，不写 harness 名）
+        modelSlots: surface.gateway.modelSlots ?? null,
+        modelFields: surface.gateway.modelFields ?? null,
+        singleModelField: surface.gateway.singleModelField ?? false,
         gateways,
         current: gwCurrent,
         ...(userGw != null ? { user: userGw } : {}),
@@ -809,6 +814,24 @@ export async function handleProjectRoutes(
       } catch {
         /* 文件读不到 = 未设置 */
       }
+      // 数据源优先级（2026-12-08 裁决「步③档案清单优先」）：全局视图 + active 档案
+      // 有清单 → 直接下发（web 不再每次现场拉）；项目视图不吃（activeId 全局单值）。
+      let gatewayId: string | null = null;
+      let gatewayModels: Array<{ id: string; name?: string; tier?: string }> | null = null;
+      let source: 'gateway' | 'fetch' = 'fetch';
+      if (projectCtx == null) {
+        try {
+          const store = await listGateways(root, harness);
+          const activeEntry = store.gateways.find((g) => g.id === store.activeId) ?? null;
+          if (activeEntry?.models && activeEntry.models.length > 0) {
+            gatewayId = activeEntry.id;
+            gatewayModels = activeEntry.models;
+            source = 'gateway';
+          }
+        } catch {
+          /* 档案读不到 = 回退现场拉取 */
+        }
+      }
       steps.push({
         id: 'models',
         state: current ? 'ok' : 'pending',
@@ -816,6 +839,9 @@ export async function handleProjectRoutes(
         modelKey: ms.key,
         listFile: ms.listFile ?? ms.file,
         current,
+        gatewayId,
+        gatewayModels,
+        source,
       });
     } else {
       steps.push({ id: 'models', state: 'unsupported', detail: null });

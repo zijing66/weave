@@ -200,6 +200,15 @@ const GATEWAY: ConfigGatewaySurface = {
   projectFile: 'project',
   wireFormats: [{ id: 'anthropic', label: 'Anthropic (/v1/messages)' }],
   defaultWireFormat: 'anthropic',
+  // 档案清单的五档槽位（default = ANTHROPIC_MODEL，其余 = 别名档）；fable 可缺席。
+  modelSlots: [
+    { id: 'default', label: 'Default (ANTHROPIC_MODEL)' },
+    { id: 'opus', label: 'Opus (ANTHROPIC_DEFAULT_OPUS_MODEL)' },
+    { id: 'sonnet', label: 'Sonnet (ANTHROPIC_DEFAULT_SONNET_MODEL)' },
+    { id: 'haiku', label: 'Haiku (ANTHROPIC_DEFAULT_HAIKU_MODEL)' },
+    { id: 'fable', label: 'Fable (ANTHROPIC_DEFAULT_FABLE_MODEL)', optional: true },
+  ],
+  sideFiles: ['global'],
 
   configured(values) {
     const env = isPlainObject(values['env']) ? (values['env'] as Record<string, unknown>) : {};
@@ -212,13 +221,28 @@ const GATEWAY: ConfigGatewaySurface = {
     return { state: 'pending', detail: url ? 'missing credentials' : key ? 'missing url' : undefined };
   },
 
-  apply({ view, baseUrl, authToken, model }) {
+  apply({ view, baseUrl, authToken, model, models }) {
     const env: Record<string, unknown> = {
       ...(isPlainObject(view['env']) ? (view['env'] as Record<string, unknown>) : {}),
     };
     if (baseUrl) env.ANTHROPIC_BASE_URL = baseUrl;
     if (authToken) env.ANTHROPIC_AUTH_TOKEN = authToken;
     if (model) env.ANTHROPIC_MODEL = model;
+    if (models) {
+      // 清单整组投影（槽位 → env 键；键名拼装表唯一出处 = 本处）。
+      // 整组替换语义：未填槽 = 删键（残留的旧档位键会指向别家网关的模型）。
+      const slots = this.modelSlots ?? [];
+      const byTier = new Map(models.filter((m) => m.tier && m.id).map((m) => [m.tier, m.id]));
+      const plain = models.find((m) => !m.tier && m.id);
+      const dflt = byTier.get('default') ?? plain?.id;
+      if (dflt) byTier.set('default', dflt);
+      for (const slot of slots) {
+        const key = slot.id === 'default' ? 'ANTHROPIC_MODEL' : `ANTHROPIC_DEFAULT_${slot.id.toUpperCase()}_MODEL`;
+        const hit = byTier.get(slot.id);
+        if (hit) env[key] = hit;
+        else delete env[key];
+      }
+    }
     return {
       values: { ...view, env },
       // 走自定义网关须跳过 claude 首开 onboarding（`~/.claude.json` 顶层，global
@@ -237,13 +261,16 @@ const GATEWAY: ConfigGatewaySurface = {
     return baseUrl ? { baseUrl, authToken } : null;
   },
 
-  /** 切回官方：删 env 网关四键（OAuth 凭据照常生效）。 */
+  /** 切回官方：删 env 网关键 + 五档别名键（OAuth 凭据照常生效）。 */
   reset(view) {
     const env = isPlainObject(view['env']) ? { ...(view['env'] as Record<string, unknown>) } : {};
     delete env['ANTHROPIC_BASE_URL'];
     delete env['ANTHROPIC_AUTH_TOKEN'];
     delete env['ANTHROPIC_API_KEY'];
     delete env['ANTHROPIC_MODEL'];
+    for (const slot of this.modelSlots ?? []) {
+      if (slot.id !== 'default') delete env[`ANTHROPIC_DEFAULT_${slot.id.toUpperCase()}_MODEL`];
+    }
     const values = { ...view };
     if (Object.keys(env).length > 0) values['env'] = env;
     else delete values['env'];

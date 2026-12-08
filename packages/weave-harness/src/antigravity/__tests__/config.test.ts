@@ -111,6 +111,45 @@ describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
     const out = gw.apply({ view: {}, baseUrl: 'u', authToken: 'k', wireFormat: 'bogus' });
     expect(out.values.gateway.wireProtocol).toBe('genai');
   });
+
+  it('apply 带 models 清单：customModels 合并进 sideEffect user 值（手配条目保留）、defaultModel 取 tier', () => {
+    const gw = ANTIGRAVITY_CONFIG.gateway!;
+    const out = gw.apply({
+      view: { gateway: { url: 'old' } },
+      baseUrl: 'u',
+      authToken: 'k',
+      models: [
+        { id: 'm1', tier: 'default', name: 'Model One' },
+        { id: 'm2' },
+      ],
+      sideViews: {
+        user: { modelProvider: 'gemini', customModels: { keep: { modelName: 'keep', url: 'http://x', thinkingLevel: 'high' } } },
+      },
+      wireFormat: 'genai',
+    });
+    expect(out.values.gateway.defaultModel).toBe('m1');
+    const side = out.sideEffects![0]!;
+    expect(side.file).toBe('user');
+    expect(side.values['modelProvider']).toBe('gemini');
+    // 档案清单条目 upsert；用户手配的 keep 条目原样保留
+    expect(side.values['customModels']).toEqual({
+      keep: { modelName: 'keep', url: 'http://x', thinkingLevel: 'high' },
+      m1: { modelName: 'm1', displayName: 'Model One' },
+      m2: { modelName: 'm2' },
+    });
+  });
+
+  it('apply 带 models 但无 tier=default：defaultModel 不动（档案不带默认位）', () => {
+    const gw = ANTIGRAVITY_CONFIG.gateway!;
+    const out = gw.apply({
+      view: { gateway: { defaultModel: 'existing' } },
+      baseUrl: 'u',
+      authToken: 'k',
+      models: [{ id: 'm1' }],
+      wireFormat: 'genai',
+    });
+    expect(out.values.gateway.defaultModel).toBe('existing');
+  });
 });
 
 describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {

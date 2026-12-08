@@ -43,6 +43,8 @@ function SplitRows({ rows }: { rows: readonly SplitDiffRow[] }) {
  * 配置差异弹窗：切换快照 / 漂移确认前把两侧逐行摆出来。
  * 只读——确认动作由调用方在这层之外给按钮（这里只负责「看清楚再决定」）。
  * `split` = Beyond Compare 式左右分栏（待保存预览用）；缺省上下堆叠。
+ * `sections` = 多档逐段（写前预览：主档 + sideEffects 档各一段，header 行 = 段标签）；
+ * 单段形态与 before/after 完全一致，既有调用零改动。
  */
 export function DiffDialog({
   open,
@@ -52,6 +54,7 @@ export function DiffDialog({
   before,
   after,
   split = false,
+  sections,
   footer,
   onClose,
 }: {
@@ -63,16 +66,25 @@ export function DiffDialog({
   after: string;
   /** 左右分栏（左=前 右=后）；缺省上下堆叠。 */
   split?: boolean;
+  /** 多档逐段（给了则以它为准，before/after 不再参与渲染）。 */
+  sections?: Array<{ label: string; before: string; after: string }>;
   footer: ReactNode;
   onClose: () => void;
 }) {
   const t = useT();
-  const { rows, splitRows, added, removed } = useMemo(() => {
-    const lines = diffLines(before, after);
-    const counts = countChanges(lines);
-    const collapsed = collapseDiff(lines, 3);
-    return { rows: collapsed, splitRows: pairSplitRows(collapsed), ...counts };
-  }, [before, after]);
+  const items = useMemo(
+    () =>
+      sections
+        ? sections.map((s) => ({ label: s.label, lines: diffLines(s.before, s.after), splitRows: pairSplitRows(collapseDiff(diffLines(s.before, s.after), 3)) }))
+        : [{ label: null, lines: diffLines(before, after), splitRows: pairSplitRows(collapseDiff(diffLines(before, after), 3)) }],
+    [sections, before, after],
+  );
+  const counts = useMemo(
+    () => (sections ? sections.map((s) => countChanges(diffLines(s.before, s.after))) : [countChanges(diffLines(before, after))]),
+    [sections, before, after],
+  );
+  const added = counts.reduce((sum, c) => sum + c.added, 0);
+  const removed = counts.reduce((sum, c) => sum + c.removed, 0);
 
   // 移动端返回键/侧滑 = 关闭弹窗（确认动作仍由 footer 的按钮做，返回只是退出）
   useBackPop(open, () => {
@@ -108,12 +120,25 @@ export function DiffDialog({
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto font-mono text-11 leading-5">
-          {rows.length === 0 ? (
+          {items.every((item) => item.lines.length === 0) ? (
             <p className="p-4 text-neutral-500">{t('cfg.diffNoChanges')}</p>
-          ) : split ? (
-            <SplitRows rows={splitRows} />
           ) : (
-            <DiffRows rows={rows} />
+            items.map((item, idx) => (
+              <div key={idx}>
+                {item.label != null && (
+                  <div className="sticky top-0 z-10 bg-neutral-900/95 px-4 py-1 text-11 font-medium text-neutral-400 border-b border-edge/[0.06]">
+                    {item.label}
+                  </div>
+                )}
+                {item.lines.length === 0 ? (
+                  <p className="px-4 py-2 text-neutral-600">{t('cfg.diffNoChanges')}</p>
+                ) : split ? (
+                  <SplitRows rows={item.splitRows} />
+                ) : (
+                  <DiffRows rows={item.lines} />
+                )}
+              </div>
+            ))
           )}
         </div>
 
