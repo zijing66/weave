@@ -95,14 +95,61 @@ type PaneInput = {
 const PREFIX = 'weave:pane-frame:';
 const WINDOW_PREFIX = 'weave-pane:';
 const CHANGE = 'weave:pane-frames-changed';
-const windowRefs = new Map<string, Window>();
-/** 主窗聚焦弹出窗用（只读视图；持有引用由 openPaneFrame 维护）。 */
-export const windows: ReadonlyMap<string, Window> = windowRefs;
+const ALIVE_PREFIX = 'weave:pane-win:';
 
 /** crypto.randomUUID 只在安全上下文有——HTTP 局域网访问没有。 */
 function uuid(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// —— 持窗存活账（跨窗聚焦用）——
+// 内存 Window 引用跨窗刷新即丢（主窗刷新后 focus 静默无效），改走 localStorage
+// 存活账：弹出窗挂载登记、卸载注销，主窗经 `window.open('', name)` 借 **window.name
+// 锚**（open 第二参命中已存在的同名窗不新开、只聚焦）前台化。键 = frameId。
+
+/** 弹出窗登记自己活着（PaneFramePage 挂载即调）。 */
+export function markFrameWindowAlive(frameId: string): void {
+  try {
+    localStorage.setItem(ALIVE_PREFIX + frameId, '1');
+  } catch {
+    /* 写不进退化为无直聚焦（flashPane 广播兜底还在） */
+  }
+}
+
+/** 弹出窗注销（卸载即调）。 */
+export function markFrameWindowDead(frameId: string): void {
+  try {
+    localStorage.removeItem(ALIVE_PREFIX + frameId);
+  } catch {
+    /* 同上 */
+  }
+}
+
+/** 前台化持窗：存活账命中且记录还在才试（借 window.name 锚聚焦，不新开窗）；
+ *  命不中或借锚失败回 false——调用方回落 flashPane 广播认领。顺手摘死映射
+ *  （记录已删 = 窗必死，键是残留）。 */
+export function focusFrameWindow(frameId: string): boolean {
+  let alive = false;
+  let frameLive = false;
+  try {
+    alive = localStorage.getItem(ALIVE_PREFIX + frameId) !== null;
+    frameLive = localStorage.getItem(PREFIX + frameId) !== null;
+  } catch {
+    return false;
+  }
+  if (!frameLive) {
+    if (alive) markFrameWindowDead(frameId);
+    return false;
+  }
+  if (!alive) return false;
+  try {
+    const win = window.open('', WINDOW_PREFIX + frameId);
+    win?.focus();
+    return win != null;
+  } catch {
+    return false;
+  }
 }
 
 export function frameLayoutOf(frame: PaneTransfer): LayoutNode | null {
@@ -240,13 +287,12 @@ function spawnPaneFrame(pane: PaneInput, features: string): string {
     finishPaneFrame(frameId);
     throw new Error('浏览器阻止了弹出窗口，请允许本站弹窗后重试。');
   }
-  windowRefs.set(frameId, popup);
   changed();
   // 只探浏览器窗口是否关闭，不把后台标签页的节流误判成失联。
+  // 持窗存活账由弹出窗自报（挂载登记/卸载注销）——这里不代管引用。
   const timer = window.setInterval(() => {
     if (!popup.closed) return;
     window.clearInterval(timer);
-    windowRefs.delete(frameId);
     finishPaneFrame(frameId);
   }, 1000);
   return frameId;
@@ -267,7 +313,7 @@ export function openPaneFrame(pane: PaneInput, features: string): string {
         sessionId: pane.sessionId,
       });
     }
-    windowRefs.get(existing.frameId)?.focus();
+    focusFrameWindow(existing.frameId);
     // 满 6（移动端 2）：贴不进 = 另开一页容纳（一个项目的框架页可以有多扇）。
     if (!res.ok) return spawnPaneFrame(pane, features);
     return existing.frameId;

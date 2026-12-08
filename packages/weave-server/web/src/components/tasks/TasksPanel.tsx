@@ -27,7 +27,7 @@ import { SessionChainPanel } from './SessionChainPanel';
 import { TerminalPicker } from './TerminalPicker';
 import { HarnessPicker } from './HarnessPicker';
 import { focusSessionPanes, openPane, useTermPanes } from './term-panes/term-pane-store';
-import { attachFrameView, openPaneFrame, reclaimPaneFrame, usePaneFrames, windows as paneFrameWindows } from './term-panes/pane-transfer';
+import { attachFrameView, focusFrameWindow, openPaneFrame, reclaimPaneFrame, usePaneFrames } from './term-panes/pane-transfer';
 import { paneSync } from './term-panes/pane-sync';
 import {
   openTerminalStateOf as openTerminalButtonState,
@@ -570,6 +570,10 @@ export function TasksPanel({
   const [headlessNewSession, setHeadlessNewSession] = useState(false);
   /** 打开中的 Web 终端：右栏 pane 集合（分屏），窗口级 store、跨会话/刷新保活。 */
   const termPanes = useTermPanes();
+  // 跨窗通道主窗恒起：paneSync.start 只在 TerminalPanes 挂载时跑过——纯对话弹出
+  // （右栏占位条、无 panel pane）时 channel 是 null，「聚焦窗口」的 flashPane
+  // 静默不发，弹出窗收不到闪烁认领（window.focus 也到不了）。
+  useEffect(() => paneSync.start(), []);
 
   /** 对话头部的终端入口：只认「活着的 Web 终端」（avail === live）——正跑在外部
       终端（busy）或已停（resume/gone）的会话不摆这枚按钮，按钮状态与会话当前
@@ -843,7 +847,8 @@ export function TasksPanel({
       if (frame) {
         const res = attachFrameView(frame.frameId, { kind: 'terminal', instanceId, label, sessionId });
         if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
-        paneFrameWindows.get(frame.frameId)?.focus();
+        focusFrameWindow(frame.frameId);
+        paneSync.flashPane(`terminal:${sessionId}`);
         return;
       }
       const res = openPane({ instanceId, label, slot: 'panel', sessionId, projectId });
@@ -1060,8 +1065,9 @@ export function TasksPanel({
             <button
               type="button"
               onClick={() => {
-                // 持窗引用还在就直调 focus；引用丢失靠各窗按视图自认领（顺带前台化）
-                paneFrameWindows.get(poppedConvs[selectedId]!.frameId)?.focus();
+                // 借 window.name 锚直聚焦 + 恒发闪烁广播（目标 pane 定位反馈，
+                // 与聚焦成败无关——活账不命中时它兼任认领通道）
+                focusFrameWindow(poppedConvs[selectedId]!.frameId);
                 paneSync.flashPane(`conversation:${selectedId}`);
               }}
               className="shrink-0 rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/30"
