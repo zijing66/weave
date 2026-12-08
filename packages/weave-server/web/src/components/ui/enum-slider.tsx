@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useBackPop } from '@/lib/back-pop';
 import { cssRect } from '@/lib/font-scale';
-import { commitOf, indexOf } from './enum-slider-core';
+import { commitOf, disabledMask, indexOf, nearestEnabled } from './enum-slider-core';
 
 /** 当前档文字色 = 宿主状态栏 thinking 块的紫（claude statusline 的 `#bb9af7`），
  *  与底条 🧩 块同色相——同一个事实在两处长得像。 */
@@ -23,6 +23,7 @@ const CURRENT_TINT = '#bb9af7';
 export function EnumSlider({
   levels,
   value,
+  available,
   disabled,
   onCommit,
   title,
@@ -31,6 +32,8 @@ export function EnumSlider({
   levels: readonly string[];
   /** 当前档位（最后已知）；不在词表内 = 没有选中态，滑块停第一档。 */
   value: string | null;
+  /** 当前模型可用的档位子集；缺省/空 = 全可用（不置灰）。置灰档就近钳回。 */
+  available?: readonly string[];
   disabled?: boolean;
   /** 关闭浮层时提交（拖动过程不触发）。 */
   onCommit: (level: string) => void;
@@ -43,6 +46,7 @@ export function EnumSlider({
   const btnRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => setDraft(null), [value, levels, open]);
 
+  const mask = disabledMask(levels, available);
   const shown = draft ?? indexOf(levels, value);
   const last = Math.max(0, levels.length - 1);
   const pct = last === 0 ? 0 : (shown / last) * 100;
@@ -50,7 +54,9 @@ export function EnumSlider({
   const close = (commitDraft: boolean): void => {
     setOpen(false);
     if (commitDraft && draft !== null) {
-      const level = commitOf(levels, value, draft);
+      // 预览落在置灰档：就近钳回可用档再裁决（拖动中已钳，这里是兜底）
+      const clamped = nearestEnabled(mask, draft) ?? draft;
+      const level = commitOf(levels, value, clamped);
       if (level !== null) onCommit(level);
     }
     setDraft(null);
@@ -161,7 +167,7 @@ export function EnumSlider({
                     style={{ left: `${last === 0 ? 0 : (i / last) * 100}%` }}
                     className={cn(
                       'absolute top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full',
-                      i <= shown ? 'bg-white/80' : 'bg-neutral-600',
+                      mask[i] ? 'bg-neutral-700' : i <= shown ? 'bg-white/80' : 'bg-neutral-600',
                     )}
                   />
                 ))}
@@ -170,13 +176,16 @@ export function EnumSlider({
                   className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-violet-300 bg-neutral-200 shadow-[0_0_8px_rgba(139,92,246,0.5)]"
                 />
               </span>
-              {/* 档名行：浮层里放得下，全显示；当前档紫色高亮 */}
+              {/* 档名行：浮层里放得下，全显示；当前档紫色高亮；置灰档更暗且划线 */}
               <span className="mt-1.5 flex items-start justify-between">
                 {levels.map((level, i) => (
                   <span
                     key={level}
                     style={i === shown ? { color: CURRENT_TINT } : undefined}
-                    className={cn('text-10 leading-none', i !== shown && 'text-neutral-500')}
+                    className={cn(
+                      'text-10 leading-none',
+                      i !== shown && (mask[i] ? 'text-neutral-600 line-through' : 'text-neutral-500'),
+                    )}
                   >
                     {level}
                   </span>
@@ -189,7 +198,10 @@ export function EnumSlider({
                 step={1}
                 value={shown}
                 aria-label={title}
-                onChange={(e) => setDraft(Number(e.target.value))}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  setDraft(mask[next] ? (nearestEnabled(mask, next) ?? next) : next);
+                }}
                 className="absolute inset-x-0 -top-1 bottom-[-6px] w-full cursor-pointer appearance-none bg-transparent opacity-0 [&::-webkit-slider-thumb]:h-6 [&::-webkit-slider-thumb]:w-6 [&::-webkit-slider-thumb]:appearance-none"
               />
             </span>

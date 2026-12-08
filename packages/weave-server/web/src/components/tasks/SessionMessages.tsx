@@ -860,7 +860,7 @@ export function SessionMessages({
 
   // 会话控制面（执行模式/模型/effort）：显示恒为「最后已知」，切换只标本地乐观态
   const {
-    sessionRow: controlsRow, modeNames, modelNames, effortLevels,
+    sessionRow: controlsRow, modeNames, modelNames, effortLevels, availableEffortLevels,
     currentMode, contextLabel, contextPercent, modePending, modeTint,
     cycleMode, applyModel, applyEffort, modelOptions, modelValue, modelDisplay,
   } = useSessionControls({
@@ -2916,6 +2916,7 @@ export function SessionMessages({
                       </span>
                       <EnumSlider
                         levels={effortLevels}
+                        available={availableEffortLevels}
                         value={controlsRow?.effort ?? null}
                         disabled={controlsRow?.pidAlive === false}
                         title={t('tasks.effortLastKnown')}

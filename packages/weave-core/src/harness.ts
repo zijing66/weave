@@ -378,6 +378,33 @@ export interface HarnessSessionControl {
    * 各模型的支持档位不同，宿主自己降档并回报，表只给全梯子供白名单与展示。
    */
   effortLevels: readonly string[];
+  /**
+   * 模型×档位关联：基模型名前缀 → 该模型可用的档位子集（effortLevels 的子集，
+   * 保持全梯子顺序）。最长的命中前缀生效；都不命中 = 全梯子可用（未知模型不
+   * 置灰）。缺省 = 无关联、全梯子。宿主自己按模型家族出档位变体（agy 实证：
+   * `variantForEffort` 出 slug 变体、选不到精确档落 `nearestEffortModel`）——
+   * 前端置灰是提示不是闸，打过去宿主自己落最近档。
+   */
+  modelEffortLevels?: readonly { prefix: string; levels: readonly string[] }[];
+}
+
+/**
+ * 当前模型可用的档位子集：`modelEffortLevels` 里**最长命中前缀**的 levels；都没
+ * 命中（或表未声明关联）= 全梯子。模型名未知 = 全梯子（不猜）。
+ */
+export function effortLevelsForModel(
+  control: HarnessSessionControl,
+  modelName: string | null | undefined,
+): readonly string[] {
+  const all = control.effortLevels;
+  if (!control.modelEffortLevels?.length || !modelName) return all;
+  let best: { prefix: string; levels: readonly string[] } | null = null;
+  for (const e of control.modelEffortLevels) {
+    if (modelName.startsWith(e.prefix) && (!best || e.prefix.length > best.prefix.length)) {
+      best = e;
+    }
+  }
+  return best?.levels ?? all;
 }
 
 /**
@@ -405,6 +432,16 @@ export const HARNESS_SESSION_CONTROL = {
     modelNames: [],
     modelFactEvents: [],
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    // 内置模型家族的 slug 变体只有 low/medium/high（二进制 2026-12-08 实测：
+    // gemini-4-carbon-{low,medium,high} / gemini-3.1-pro-{low,high}）；xhigh|max
+    // 只在 customModels.thinkingLevel 与会话级 /effort 可达。宿主选不到精确档
+    // 会落 nearestEffortModel，前端置灰只是提示。
+    modelEffortLevels: [
+      { prefix: 'gemini-4-carbon', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-3.1-pro', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-4-argon', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-4-hydrogen', levels: ['low', 'medium', 'high'] },
+    ],
   },
 } satisfies Record<Harness, HarnessSessionControl>;
 

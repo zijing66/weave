@@ -61,6 +61,12 @@ export const HARNESS_SESSION_CONTROL = {
     modelNames: [],
     modelFactEvents: [],
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    modelEffortLevels: [
+      { prefix: 'gemini-4-carbon', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-3.1-pro', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-4-argon', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-4-hydrogen', levels: ['low', 'medium', 'high'] },
+    ],
   },
 } satisfies Record<Harness, HarnessSessionControl>;
 
@@ -80,6 +86,26 @@ export function modelNamesFor(harness: string | null | undefined): readonly stri
 export function effortLevelsFor(harness: string | null | undefined): readonly string[] {
   if (harness == null) return [];
   return HARNESS_SESSION_CONTROL[harness as Harness]?.effortLevels ?? [];
+}
+
+/** 当前模型可用的档位子集（模型×档位关联，未知模型 = 全梯子）；mirror core 同名函数。 */
+export function effortLevelsForModel(
+  harness: string | null | undefined,
+  modelName: string | null | undefined,
+): readonly string[] {
+  if (harness == null) return [];
+  const control: HarnessSessionControl | undefined = HARNESS_SESSION_CONTROL[harness as Harness];
+  if (!control) return [];
+  const all = control.effortLevels;
+  const entries = control.modelEffortLevels;
+  if (!entries?.length || !modelName) return all;
+  let best: { prefix: string; levels: readonly string[] } | null = null;
+  for (const e of entries) {
+    if (modelName.startsWith(e.prefix) && (!best || e.prefix.length > best.prefix.length)) {
+      best = e;
+    }
+  }
+  return best?.levels ?? all;
 }
 
 /**

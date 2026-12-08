@@ -5,6 +5,7 @@ import {
   HARNESS_LIFECYCLE,
   INJECTABLE_EVENTS,
   TITLE_EFFECTIVE_EVENTS,
+  effortLevelsForModel,
 } from '../harness';
 
 describe('TITLE_EFFECTIVE_EVENTS', () => {
@@ -80,5 +81,33 @@ describe('HARNESS_LIFECYCLE', () => {
       const names = [spec.open, ...spec.close, ...spec.closeFailed, ...spec.sessionMarkers];
       for (const name of names) expect(HARNESS_EVENTS[harness]).toContain(name);
     }
+  });
+});
+
+describe('effortLevelsForModel', () => {
+  const control = {
+    modeNames: [],
+    modelNames: [],
+    modelFactEvents: [],
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    modelEffortLevels: [
+      { prefix: 'gemini-4-carbon', levels: ['low', 'medium', 'high'] },
+      { prefix: 'gemini-4-carbon-pro', levels: ['low', 'medium', 'high', 'xhigh'] },
+    ],
+  };
+
+  it('最长命中前缀生效（gemini-4-carbon-pro 命中四档，不被三档前缀盖住）', () => {
+    expect(effortLevelsForModel(control, 'gemini-4-carbon-pro-medium')).toEqual([
+      'low', 'medium', 'high', 'xhigh',
+    ]);
+    expect(effortLevelsForModel(control, 'gemini-4-carbon-medium')).toEqual(['low', 'medium', 'high']);
+  });
+
+  it('都不命中 / 表未声明关联 / 模型名未知 = 全梯子', () => {
+    expect(effortLevelsForModel(control, 'ftm-flash')).toEqual(control.effortLevels);
+    expect(effortLevelsForModel({ ...control, modelEffortLevels: undefined }, 'gemini-4-carbon-low')).toEqual(
+      control.effortLevels,
+    );
+    expect(effortLevelsForModel(control, null)).toEqual(control.effortLevels);
   });
 });
