@@ -22,6 +22,7 @@ import {
   writeSnapshot,
 } from '../config/profiles.js';
 import { listGateways, upsertGateway, removeGateway, setActiveGateway } from '../config/gateways.js';
+import { listSharedGateways, upsertSharedGateway, removeSharedGateway } from '../config/shared-gateways.js';
 import { readBody, sendJson } from './http.js';
 import { getHarnessConfigDir } from '../db/paths.js';
 import type { WeaveServerDeps } from './server.js';
@@ -545,6 +546,33 @@ export async function handleConfigRoutes(
         sendJson(res, 200, await listGateways(root, harness));
         return true;
       }
+      // 通用网关表（跨 harness 共享的代入候选源）：list / collect（采集或更新一条）/ removeShared。
+      if (action === 'listShared') {
+        sendJson(res, 200, { shared: await listSharedGateways(root) });
+        return true;
+      }
+      if (action === 'collectShared') {
+        const name = typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : '';
+        const baseUrl = typeof body['baseUrl'] === 'string' ? body['baseUrl'].trim() : '';
+        const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
+        if (!name || !baseUrl || !authToken) {
+          sendJson(res, 400, { error: 'Missing name/baseUrl/authToken' });
+          return true;
+        }
+        const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : undefined;
+        const meta = await upsertSharedGateway(root, { name, baseUrl, authToken, wireFormat });
+        sendJson(res, 200, { ok: true, shared: meta, gateways: await listSharedGateways(root) });
+        return true;
+      }
+      if (action === 'removeShared') {
+        const id = typeof body['id'] === 'string' ? body['id'] : '';
+        if (!id) {
+          sendJson(res, 400, { error: 'Missing id' });
+          return true;
+        }
+        sendJson(res, 200, { shared: await removeSharedGateway(root, id) });
+        return true;
+      }
       if (action === 'remove') {
         const id = typeof body['id'] === 'string' ? body['id'] : '';
         if (!id) {
@@ -637,6 +665,9 @@ export async function handleConfigRoutes(
           model: model || null,
           ...(models !== undefined ? { models } : {}),
         });
+        // 配置即采集（2026-12-08 裁决）：存档案的同时把网关收进通用表（跨 harness
+        // 代入候选）；按名字 upsert，重复保存同一名只更新不重复。
+        await upsertSharedGateway(root, { name, baseUrl, authToken, wireFormat });
         sendJson(res, 200, { ok: true, gateway: meta, ...(await listGateways(root, harness)) });
         return true;
       }

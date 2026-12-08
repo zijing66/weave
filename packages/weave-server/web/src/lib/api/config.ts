@@ -158,6 +158,8 @@ export interface SetupStep {
     gateways: GatewayEntryRow[];
     /** 反向识别的现行网关（表单预填；null = 没配）。 */
     current: { baseUrl: string; authToken: string; wireFormat?: string } | null;
+    /** 通用网关表（跨 harness 共享，保存档案时采集）：小下拉框一键代入。 */
+    shared: Array<{ id: string; name: string; baseUrl: string; authToken: string; wireFormat?: string }>;
     /** 项目视图才有：用户级档的全局网关态（只读展示）。 */
     user?: { state: 'ok' | 'pending'; current: { baseUrl: string; authToken: string; wireFormat?: string } | null } | null;
   } | null;

@@ -23,6 +23,8 @@ export function LoginPage() {
   const state = fb.stateOf('login');
   // 轮播 tips：挂载取一条，6s 换一条（顺序圈转：圈内全覆盖、圈间重洗不接同条）
   const [tip, setTip] = useState(() => nextTip('login'));
+  // 下载成功后显示的安装命令（Windows：显式落 Root 档，向导「自动选择」会落中间机构档）
+  const [certCmd, setCertCmd] = useState<string | null>(null);
   useEffect(() => {
     const timer = setInterval(() => setTip(nextTip('login')), LOGIN_TIP_ROTATE_MS);
     return () => clearInterval(timer);
@@ -97,16 +99,46 @@ export function LoginPage() {
           {t('auth.login')}
         </button>
         {/* 证书下载（/cert 免认证）：手机首访还卡在证书告警页时，点穿一次即可拿到
-            这份锚，装成受信任的 CA 后重载就不再告警。说明走自绘 Tooltip（不叠原生 title）。 */}
+            这份锚，装成受信任的 CA 后重载就不再告警。fetch→Blob 下载：系统下载器
+            对自签站点会**重新发请求**再走一次系统信任校验（页内豁免不传给它），
+            Android Edge 下载任务由此卡死（2026-12-08 用户实测）——Blob 由浏览器
+            进程内完成、复用页内豁免，多端全通。失败不静默（feedback 三态）。 */}
         <Tooltip label={t('auth.certHint')} side="bottom" className="mt-3 w-full justify-center">
-          <a
-            href="/cert"
-            download="weave-daemon.crt"
-            className="text-11 text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-300 hover:underline"
+          <button
+            type="button"
+            onClick={() =>
+              void fb.run(
+                'cert',
+                async () => {
+                  const res = await fetch('/cert');
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const blob = await res.blob();
+                  const url = URL.createObjectURL(blob);
+                  try {
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'weave-daemon.crt';
+                    a.click();
+                  } finally {
+                    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+                  }
+                  setCertCmd(`certutil -user -addstore Root "%USERPROFILE%\\Downloads\\weave-daemon.crt"`);
+                },
+                { fail: () => t('auth.certDownloadFailed') },
+              )
+            }
+            className="inline-flex items-center justify-center gap-1 text-11 text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-300 hover:underline disabled:opacity-50"
           >
+            <FeedbackIcon state={fb.stateOf('cert')} className="h-3 w-3" />
             {t('auth.certDownload')}
-          </a>
+          </button>
         </Tooltip>
+        {certCmd && (
+          <div className="mt-2 rounded-md bg-neutral-950 px-2 py-1.5 text-left">
+            <p className="text-10 text-neutral-500">{t('auth.certInstallCmd')}</p>
+            <code className="mt-0.5 block break-all font-mono text-10 text-neutral-300">{certCmd}</code>
+          </div>
+        )}
       </form>
       {/* 轮播 tips：登录框下方一行小字（框外），6s 一换；key = 文案，换条时重放淡入 */}
       <p
