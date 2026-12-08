@@ -22,6 +22,7 @@ import { CLAUDE_MEMORY } from './memory.js';
 import { CLAUDE_REWIND } from './rewind.js';
 import { CLAUDE_ACTIVITY } from './activity.js';
 import { CLAUDE_USAGE } from './usage.js';
+import { CLAUDE_WIDGETS } from './widgets.js';
 
 export { ClaudeEventSource, CLAUDE_EVENT_SOURCE, frameFacts, expandPayloadRefs } from './event-source.js';
 export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact, SessionCronFact } from './event-source.js';
@@ -50,6 +51,7 @@ export { CLAUDE_IMAGES } from './images.js';
 export { CLAUDE_PROMPT_ORIGINS } from './prompt-origins.js';
 export { CLAUDE_NARRATION, turnAwareParser } from './narration.js';
 export { CLAUDE_USAGE } from './usage.js';
+export { CLAUDE_WIDGETS, splitMcpToolName } from './widgets.js';
 export { CLAUDE_REWIND, stepRewind, type RewindState } from './rewind.js';
 export {
   CLAUDE_REWIND_PICKER,
@@ -139,6 +141,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
     'rewind',
     'activity',
     'usage',
+    'widgets',
   ],
   assets: CLAUDE_ASSETS,
   events: CLAUDE_EVENT_SOURCE,
@@ -161,6 +164,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   rewind: CLAUDE_REWIND,
   activity: CLAUDE_ACTIVITY,
   usage: CLAUDE_USAGE,
+  widgets: CLAUDE_WIDGETS,
   titles: CLAUDE_TITLES,
   memorySink: CLAUDE_MEMORY,
 };

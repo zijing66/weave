@@ -69,6 +69,7 @@ export const tipsZh = {
   'tips.login.13': '手机把本站加到主屏幕，页面关掉也能收到推送提醒（需 HTTPS）',
   'tips.login.14': '开机自启后台服务：登录系统 weave 就已就绪，不用手动启动',
   'tips.boot.25': '自定义网关可存多份档案，一键切换；档案可带整组模型清单，切换时一起换（切换前有预览）',
+  'tips.boot.26': 'MCP 工具可以自带 App 界面：调用后直接在对话里显示、操作、回传数据',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -134,4 +135,5 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.login.13': 'Add this site to your phone home screen to get push alerts even with the page closed (HTTPS required)',
   'tips.login.14': 'Launch on login: weave is ready when you sign in to the system, no manual start',
   'tips.boot.25': 'Save multiple custom gateway profiles and switch with one click; a profile can carry a model list that switches along (with a preview before switching)',
+  'tips.boot.26': 'MCP tools can ship their own App UI: rendered right in the conversation, operable, with data flowing back',
 };

@@ -1,0 +1,105 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { McpServerConfig } from '@weavecode/harness';
+
+/**
+ * daemon 作为 MCP 客户端的通道（widget 绑定解析与 HTML 拉取的唯一入口）：
+ * 按需短连接——握手 → 一发一收 → 即拆，照 codex app-server 短命进程先例
+ * （低频读不值得常驻池的崩溃恢复成本，靠调用方缓存摊薄）。server 配置本体
+ * （stdio/http 连接形）来自各 harness 的 AssetSurface.mcpRead，本模块只消费
+ * 通用形，不认识任何落盘表示法。
+ */
+
+const CONNECT_TIMEOUT_MS = 10_000;
+
+export interface McpToolListEntry {
+  name: string;
+  /** tools/list 原样 _meta（widget 声明解析归 widget-meta.ts）。 */
+  meta: unknown;
+}
+
+export class McpClientError extends Error {}
+
+function bearerHeaders(cfg: McpServerConfig): Record<string, string> {
+  if ('command' in cfg) return {};
+  const headers = { ...cfg.headers };
+  if (cfg.bearerTokenEnvVar) {
+    const token = process.env[cfg.bearerTokenEnvVar];
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function connectTimeout(name: string): Promise<never> {
+  return new Promise((_, reject) => {
+    setTimeout(
+      () => reject(new McpClientError(`MCP server "${name}" timed out`)),
+      CONNECT_TIMEOUT_MS,
+    ).unref();
+  });
+}
+
+/** 握手 → 执行 → 关闭的模板：传输差异全部收在 build 里。 */
+async function withClient<T>(
+  name: string,
+  cfg: McpServerConfig,
+  run: (client: Client) => Promise<T>,
+): Promise<T> {
+  const timeout = connectTimeout(name);
+  const client = new Client({ name: 'weave', version: '1.0.0' });
+  const transport =
+    'command' in cfg
+      ? new StdioClientTransport({
+          command: cfg.command,
+          args: cfg.args ?? [],
+          env: { ...process.env, ...cfg.env } as Record<string, string>,
+          stderr: 'ignore',
+        })
+      : new StreamableHTTPClientTransport(new URL(cfg.url), {
+          requestInit: { headers: bearerHeaders(cfg) },
+        });
+  try {
+    await Promise.race([client.connect(transport), timeout]);
+    return await Promise.race([run(client), timeout]);
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+/** 该 server 的工具清单（带原样 _meta）；失败抛 McpClientError。 */
+export async function listMcpTools(name: string, cfg: McpServerConfig): Promise<McpToolListEntry[]> {
+  return withClient(name, cfg, async (client) => {
+    const res = await client.listTools();
+    return (res.tools ?? []).map((t) => ({ name: t.name, meta: (t as { _meta?: unknown })._meta ?? null }));
+  });
+}
+
+/** 读 ui:// 资源正文（text）；失败抛 McpClientError。 */
+export async function readMcpResource(
+  name: string,
+  cfg: McpServerConfig,
+  uri: string,
+): Promise<string> {
+  return withClient(name, cfg, async (client) => {
+    const res = await client.readResource({ uri });
+    const text = res.contents
+      .map((c) => (typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
+      .join('\n');
+    if (!text) throw new McpClientError(`resource "${uri}" has no text content`);
+    return text;
+  });
+}
+
+/** 调一次工具；结构化与文本内容拼成中立形状返回。 */
+export async function callMcpTool(
+  name: string,
+  cfg: McpServerConfig,
+  tool: string,
+  args: unknown,
+): Promise<unknown> {
+  return withClient(name, cfg, async (client) => {
+    const res = await client.callTool({ name: tool, arguments: (args ?? {}) as Record<string, unknown> });
+    return res;
+  });
+}

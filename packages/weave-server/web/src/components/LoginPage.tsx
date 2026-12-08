@@ -23,8 +23,8 @@ export function LoginPage() {
   const state = fb.stateOf('login');
   // 轮播 tips：挂载取一条，6s 换一条（顺序圈转：圈内全覆盖、圈间重洗不接同条）
   const [tip, setTip] = useState(() => nextTip('login'));
-  // 下载成功后显示的安装命令（Windows：显式落 Root 档，向导「自动选择」会落中间机构档）
-  const [certCmd, setCertCmd] = useState<string | null>(null);
+  // 下载成功后显示的安装指引（按 OS：GUI 指引为主、命令为次）
+  const [certInfo, setCertInfo] = useState<ReturnType<typeof certInstallInfo>>(null);
   useEffect(() => {
     const timer = setInterval(() => setTip(nextTip('login')), LOGIN_TIP_ROTATE_MS);
     return () => clearInterval(timer);
@@ -122,7 +122,7 @@ export function LoginPage() {
                   } finally {
                     setTimeout(() => URL.revokeObjectURL(url), 10_000);
                   }
-                  setCertCmd(`certutil -user -addstore Root "%USERPROFILE%\\Downloads\\weave-daemon.crt"`);
+                  setCertInfo(certInstallInfo());
                 },
                 { fail: () => t('auth.certDownloadFailed') },
               )
@@ -133,10 +133,15 @@ export function LoginPage() {
             {t('auth.certDownload')}
           </button>
         </Tooltip>
-        {certCmd && (
+        {certInfo && (
           <div className="mt-2 rounded-md bg-neutral-950 px-2 py-1.5 text-left">
-            <p className="text-10 text-neutral-500">{t('auth.certInstallCmd')}</p>
-            <code className="mt-0.5 block break-all font-mono text-10 text-neutral-300">{certCmd}</code>
+            <p className="text-10 leading-4 text-neutral-400">{t(certInfo.guide)}</p>
+            {certInfo.cmd && (
+              <>
+                <p className="mt-1 text-10 text-neutral-500">{t('auth.certInstallCmd')}</p>
+                <code className="mt-0.5 block break-all font-mono text-10 text-neutral-300">{certInfo.cmd}</code>
+              </>
+            )}
           </div>
         )}
       </form>
@@ -163,4 +168,34 @@ function renderCodeHint(text: string): ReactNode {
       part
     ),
   );
+}
+
+/** 按当前 OS 给「把下载的证书装进受信任根」的指引（前端 UA 识别）：主指引用
+ *  系统 GUI 安装器点明应当存放的档位（Windows「自动选择」实测落中间机构档，
+ *  是装了不生效的真凶），命令行作为次选（mac/linux GUI 路径弱）。未知平台
+ *  null（不摆块）。 */
+function certInstallInfo(): { guide: 'auth.certGuideWin' | 'auth.certGuideMac' | 'auth.certGuideLinux' | 'auth.certGuideMobile'; cmd: string | null } | null {
+  const ua = navigator.userAgent;
+  if (/Windows/i.test(ua)) {
+    return {
+      guide: 'auth.certGuideWin',
+      cmd: 'certutil -user -addstore Root "%USERPROFILE%\\Downloads\\weave-daemon.crt"',
+    };
+  }
+  if (/Macintosh/i.test(ua)) {
+    return {
+      guide: 'auth.certGuideMac',
+      cmd: 'sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/weave-daemon.crt',
+    };
+  }
+  if (/Android|iPhone|iPad|Mobile/i.test(ua)) {
+    return { guide: 'auth.certGuideMobile', cmd: null };
+  }
+  if (/Linux/i.test(ua)) {
+    return {
+      guide: 'auth.certGuideLinux',
+      cmd: 'sudo cp ~/Downloads/weave-daemon.crt /usr/local/share/ca-certificates/weave-daemon.crt && sudo update-ca-certificates',
+    };
+  }
+  return null;
 }

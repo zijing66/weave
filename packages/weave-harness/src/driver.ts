@@ -32,7 +32,8 @@ export type HarnessCapability =
   | 'liveness'
   | 'rewind'
   | 'activity'
-  | 'usage';
+  | 'usage'
+  | 'widgets';
 
 /**
  * 采集集成的 user 档状态（tool-object-model §2.6 基石）。
@@ -1263,6 +1264,54 @@ export interface UsageSurface {
   }): Promise<UsageTurn[] | null>;
 }
 
+/** 一枚 MCP App widget 的宿主中立声明（SEP-1865 io.modelcontextprotocol/ui）。 */
+export interface WidgetRef {
+  /** ui:// scheme 的资源 URI。 */
+  resourceUri: string;
+  /** 宿主透传的可见域；weave 是 host，'app' 与否 v1 不门控，字段保真。 */
+  visibility: readonly ('model' | 'app')[];
+  /** 宿主偏好的展示形态；宿主没给（claude 无此键）→ null（缺省 inline）。 */
+  displayMode: 'inline' | 'fullscreen' | null;
+}
+
+/**
+ * 转录/rollout 里一次「带 widget 面」的 MCP 工具调用（时间序）。
+ * 载体自带 widget 声明的（codex rollout 的 mcpAppUi）直接带出；转录不落
+ * _meta 的（claude 实测定案）恒 null，由 server 侧对 MCP server 做 tools/list 补齐。
+ */
+export interface WidgetCallRow {
+  /** 调用标识（claude = tool_use id；codex = item id）——与结果段配对用。 */
+  callId: string;
+  /** 调用时刻（ISO）；载体没带 → null。 */
+  at: string | null;
+  /** 中立工具键：claude = `mcp__<server>__<tool>` 全名；codex = `<server>/<tool>`。 */
+  toolKey: string;
+  server: string;
+  tool: string;
+  /** 调用入参（capFields 同源裁剪）。 */
+  input: unknown;
+  /** 结果态（与结果段配对后填；配不上 → null）。 */
+  status: 'ok' | 'error' | null;
+  /** 结果摘要（capFields 裁剪；渲染态用，不承担全量）。 */
+  output: unknown;
+  widget: WidgetRef | null;
+}
+
+/**
+ * 会话 widget 面：SEP-1865 widget 载体调用的只读扫描，恒被动（打开会话时
+ * 按需读一遍转录/rollout），不落库、不在 ingest 里扫。widget 声明本体
+ * （resourceUri → HTML）归 server 侧 daemon MCP client，本槽只答载体事实。
+ */
+export interface WidgetsSurface {
+  readonly harness: Harness;
+  /** 该会话全部 widget 载体调用（时间序）；读不到 → null（不猜）。 */
+  sessionWidgets(req: {
+    sessionId: string;
+    /** 转录路径（server 的探针答，宿主不自己拼目录）；null = 不知道在哪。 */
+    transcriptPath: string | null;
+  }): Promise<WidgetCallRow[] | null>;
+}
+
 /** 一张粘贴进宿主输入框的图（转录里的 image block 解出来的原始字节）。 */
 export interface PromptImage {
   /** MIME（`image/png` 这类）；认不出的类型上游就该丢掉。 */
@@ -1848,6 +1897,7 @@ export interface HarnessDriver {
   rewind?: RewindSurface;
   activity?: ActivitySurface;
   usage?: UsageSurface;
+  widgets?: WidgetsSurface;
   /** 不入 capabilities 清单——无 web 面，消费点仅 server 两处（dispatcher diff 采纳 / PATCH rename RPC）。 */
   titles?: SessionTitleSurface;
   /** 不入 capabilities 清单——无 web 面，消费点仅编排引擎的记忆出口（memory-exit 分发）。 */

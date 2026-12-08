@@ -57,6 +57,7 @@ import { startPromptFlusher } from '../hooks/prompt-flusher.js';
 import { SessionWatchRepository } from '../repositories/session-watches.js';
 import { PushSubscriptionRepository } from '../repositories/push-subscriptions.js';
 import { UploadRepository } from '../repositories/uploads.js';
+import { WidgetStateRepository } from '../repositories/widget-states.js';
 import { defaultUploadSessions } from './upload-sessions.js';
 import { PushNotifier } from '../hooks/push-notify.js';
 import { NotifyFanout } from '../hooks/notify-fanout.js';
@@ -385,6 +386,7 @@ export async function startDaemon(): Promise<void> {
   // 推送——页面关着本地通知路径全死，只有厂商推送服务能唤起 SW。
   const pushSubscriptions = new PushSubscriptionRepository(db);
   const uploads = new UploadRepository(db);
+  const widgetStates = new WidgetStateRepository(db);
   const pushNotifier = new PushNotifier({
     subscriptions: pushSubscriptions,
     sessions: hookSessions,
@@ -1064,6 +1066,7 @@ export async function startDaemon(): Promise<void> {
     ownFingerprint: ownFingerprint ?? undefined,
     pushSubscriptions,
     pushNotifier,
+    widgetStates,
     notifyChannels,
     sessionShares,
     rpgRoles,

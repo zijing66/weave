@@ -21,6 +21,7 @@ import { configApi } from './config';
 import { settingsApi } from './settings';
 import { searchApi } from './search';
 import { visualizationApi } from './visualizations';
+import { widgetApi } from './widgets';
 import { petApi } from './pets';
 import { clipboardTransferApi } from './clipboard-transfer';
 import { notifyApi } from './notify';
@@ -45,6 +46,7 @@ export const api = {
   ...settingsApi,
   ...searchApi,
   ...visualizationApi,
+  ...widgetApi,
   ...petApi,
   ...clipboardTransferApi,
   ...notifyApi,
@@ -231,6 +233,7 @@ export type {
 } from './settings';
 export type { SearchMessageHit, SearchFileHit, SearchContentHit, SearchResult, MessageContextResult } from './search';
 export type { VisualizationFragment } from './visualizations';
+export type { WidgetRef, WidgetBinding, WidgetCallRow, SessionWidgets, WidgetFragment } from './widgets';
 export type { PetRow } from './pets';
 export type {
   NotifyChannelKind,

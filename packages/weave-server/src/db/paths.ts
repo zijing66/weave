@@ -196,6 +196,15 @@ export function getIndexDir(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'index');
 }
 
+/**
+ * MCP App widget HTML 缓存（`sha256(resourceUri).html`；daemon MCP client 从
+ * server 现拉后落盘）：确定性可重取产物（同 uri 重 read 即得），非模型一次性
+ * 创作 → cache 档可弃，server 被删后历史气泡走降级占位。
+ */
+export function getWidgetsCacheDir(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'widgets');
+}
+
 /** runtime Host IPC 的 POSIX socket 目录（`<data>/cache/`，stale socket Host 启动时清）。 */
 export function getRuntimeSocketDir(dir?: string): string {
   return dataRoots(dir).cache;

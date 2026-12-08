@@ -45,9 +45,6 @@ const STEP_LABEL: Record<SetupStep['id'], MessageKey> = {
 /** bin 名（引导句用）：antigravity 的命令是 agy。 */
 const BIN_OF: Partial<Record<Harness, string>> = { antigravity: 'agy' };
 
-/** key 框掩码（CSS 而非 type=password：后者会触发浏览器「保存凭据」与自动填充）。 */
-const maskedInputCls = 'masked-input';
-
 function stateIcon(state: SetupStep['state'], busy: boolean): typeof CircleCheck {
   if (busy) return RefreshCw;
   if (state === 'ok') return CircleCheck;
@@ -897,48 +894,50 @@ function GatewayForm({
               autoComplete="off"
               spellCheck={false}
             />
-            <Input
-              value={authToken}
-              onChange={(e) => {
-                setTouched(true);
-                setAuthToken(e.target.value.trim());
-              }}
-              placeholder={t('cfg.onboard.fieldToken')}
-              name="weaveSetupGatewayToken"
-              autoComplete="one-time-code"
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="off"
-              data-1p-ignore
-              data-lpignore="true"
-              data-bwignore
-              className={cn(maskedInputCls, !showToken && 'masked-input')}
-            />
-          </div>
-          {/* key 行工具：眼睛切明文 + 复制原文（掩码态复制也拿全文） */}
-          <div className="flex items-center gap-1.5">
-            <Tooltip label={showToken ? t('cfg.setup.tokenHide') : t('cfg.setup.tokenShow')}>
-              <button
-                type="button"
-                onClick={() => setShowToken((v) => !v)}
-                className="shrink-0 rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
-              >
-                {showToken ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
-              </button>
-            </Tooltip>
-            <Tooltip label={t('cfg.setup.tokenCopy')}>
-              <button
-                type="button"
-                disabled={!authToken}
-                onClick={() => {
-                  void copyText(authToken);
-                  show('success', t('cfg.setup.tokenCopied'));
+            {/* key 框：掩码 + 框内右侧眼睛（切明文）与复制钮（掩码态复制也拿全文） */}
+            <div className="relative">
+              <Input
+                value={authToken}
+                onChange={(e) => {
+                  setTouched(true);
+                  setAuthToken(e.target.value.trim());
                 }}
-                className="shrink-0 rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
-              >
-                <Copy className="size-3" />
-              </button>
-            </Tooltip>
+                placeholder={t('cfg.onboard.fieldToken')}
+                name="weaveSetupGatewayToken"
+                autoComplete="one-time-code"
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="off"
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
+                className={cn('pr-14', !showToken && 'masked-input')}
+              />
+              <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center">
+                <Tooltip label={showToken ? t('cfg.setup.tokenHide') : t('cfg.setup.tokenShow')}>
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    className="rounded p-0.5 text-neutral-500 transition-colors hover:text-neutral-200"
+                  >
+                    {showToken ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                  </button>
+                </Tooltip>
+                <Tooltip label={t('cfg.setup.tokenCopy')}>
+                  <button
+                    type="button"
+                    disabled={!authToken}
+                    onClick={() => {
+                      void copyText(authToken);
+                      show('success', t('cfg.setup.tokenCopied'));
+                    }}
+                    className="rounded p-0.5 text-neutral-500 transition-colors hover:text-neutral-200 disabled:opacity-40"
+                  >
+                    <Copy className="size-3" />
+                  </button>
+                </Tooltip>
+              </div>
+            </div>
           </div>
           {/* 通用网关表（保存档案时采集）：小下拉框一键代入（地址与 key 同填） */}
           {gateway.shared.length > 0 && (

@@ -577,6 +577,16 @@ CREATE TABLE IF NOT EXISTS peers (
   scope_projects TEXT,                   -- 会话共享范围：JSON 项目 id 数组；NULL = 全部项目
   created_at   TEXT NOT NULL
 );
+
+-- MCP App widget 的会话级数据读写（SEP-1865 setWidgetState/getWidgetState 的
+-- 宿主侧落点）：state 是 widget 自己写的 JSON blob，resource_uri 是缓存键同源。
+CREATE TABLE IF NOT EXISTS widget_states (
+  session_id    TEXT NOT NULL,
+  resource_uri  TEXT NOT NULL,
+  state         TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (session_id, resource_uri)
+);
 `;
 
 /** schema 版本（写进 PRAGMA user_version）：结构有变就递增，迁移前据此备份。 */

@@ -19,6 +19,7 @@ import {
   type SessionTitleSurface,
   type StatuslineSurface,
   type UsageSurface,
+  type WidgetsSurface,
 } from '@weavecode/harness';
 
 /**
@@ -181,6 +182,11 @@ export function activitySurfaceFor(harness: Harness): ActivitySurface | null {
 /** 按 harness 取会话用量面；null = 该 harness 的转录里没有可认的计量条目（前端如实置灰）。 */
 export function usageSurfaceFor(harness: Harness): UsageSurface | null {
   return registry.get(harness)?.usage ?? null;
+}
+
+/** 按 harness 取 widget 面；null = 该 harness 无 widget 载体（前端如实缺席）。 */
+export function widgetSurfaceFor(harness: Harness): WidgetsSurface | null {
+  return registry.get(harness)?.widgets ?? null;
 }
 
 /** 按 harness 取回退面；null = 该 harness 的 rewind 不可观测（前端不摆「已回退」标记）。 */
