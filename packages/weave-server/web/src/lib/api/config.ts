@@ -111,11 +111,15 @@ export interface GatewayModelRow {
   tier?: string;
 }
 
-/** 具名网关档案（多份来回切换；凭据不出——只给名字与地址）。 */
+/** 具名网关档案（多份来回切换；凭据回填本人界面，同 gateway.current 口径）。 */
 export interface GatewayEntryRow {
   id: string;
   name: string;
   baseUrl: string;
+  /** 档案存的 key（回填本人界面编辑器；掩码显示）。 */
+  authToken: string;
+  /** 档案存的线格式。 */
+  wireFormat: string;
   /** 档案绑定的默认模型（null = 未绑定）。 */
   model: string | null;
   /** 模型清单（激活时整组投影；null = 未录清单）。 */

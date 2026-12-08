@@ -88,12 +88,12 @@ describe('POST /harness-config/permissions + setup-steps 权限步', () => {
 
     const steps = await fetch(`http://127.0.0.1:${port}/harness-setup-steps?harness=claude`);
     const stepsBody = (await steps.json()) as {
-      steps: Array<{ id: string; state: string; current?: string | null; modes?: unknown }>;
+      steps: Array<{ id: string; state: string; permissions?: { current: string | null; modes: unknown } | null }>;
     };
     const permStep = stepsBody.steps.find((s) => s.id === 'permissions')!;
     expect(permStep.state).toBe('ok');
-    expect(permStep.current).toBe('bypassPermissions');
-    expect(Array.isArray(permStep.modes)).toBe(true);
+    expect(permStep.permissions?.current).toBe('bypassPermissions');
+    expect(Array.isArray(permStep.permissions?.modes)).toBe(true);
   });
 
   it('codex：TOML 落 approval_policy/sandbox_mode；mode 白名单 400', async () => {
