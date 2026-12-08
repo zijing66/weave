@@ -8,6 +8,7 @@ import { HARNESS_DRIVERS, HARNESS_INSTALL } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { configSurfaceFor, messagingSurfaceFor } from '../../surfaces.js';
 import { listGateways } from '../../config/gateways.js';
+import { listSharedGateways } from '../../config/shared-gateways.js';
 import { readBody, sendJson } from '../http.js';
 import { generateToken } from '../auth.js';
 import { handleProjectInit } from './project-init.js';
@@ -775,6 +776,8 @@ export async function handleProjectRoutes(
         singleModelField: surface.gateway.singleModelField ?? false,
         gateways,
         current: gwCurrent,
+        // 通用网关表（跨 harness 共享，配置时采集——不运行时抽取）：小下拉框代入候选
+        shared: await listSharedGateways(root),
         ...(userGw != null ? { user: userGw } : {}),
       };
     }

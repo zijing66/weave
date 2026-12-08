@@ -8,6 +8,8 @@ import {
   Check,
   ExternalLink,
   Copy,
+  Eye,
+  EyeOff,
   Trash2,
 } from 'lucide-react';
 import { api, type ConfigFileId, type ConfigModelOption, type GatewayEntryRow, type GatewayModelRow, type GatewayPreviewResponse, type SetupStep, type SetupStepsResponse } from '@/lib/api';
@@ -432,6 +434,8 @@ function GatewayForm({
   const [saving, setSaving] = useState(false);
   const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
   const [testNote, setTestNote] = useState<string | null>(null);
+  /** key 掩码的眼睛（同 SettingsModal SecretKeyInput：CSS 掩码防浏览器存凭据弹窗）。 */
+  const [showToken, setShowToken] = useState(false);
   /** 测连通拉到的候选（清单「回填」与单值制「从清单选」的数据源）。 */
   const [candidates, setCandidates] = useState<ConfigModelOption[] | null>(null);
   const [removeTarget, setRemoveTarget] = useState<GatewayEntryRow | null>(null);
@@ -908,9 +912,61 @@ function GatewayForm({
               data-1p-ignore
               data-lpignore="true"
               data-bwignore
-              className={maskedInputCls}
+              className={cn(maskedInputCls, !showToken && 'masked-input')}
             />
           </div>
+          {/* key 行工具：眼睛切明文 + 复制原文（掩码态复制也拿全文） */}
+          <div className="flex items-center gap-1.5">
+            <Tooltip label={showToken ? t('cfg.setup.tokenHide') : t('cfg.setup.tokenShow')}>
+              <button
+                type="button"
+                onClick={() => setShowToken((v) => !v)}
+                className="shrink-0 rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+              >
+                {showToken ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+              </button>
+            </Tooltip>
+            <Tooltip label={t('cfg.setup.tokenCopy')}>
+              <button
+                type="button"
+                disabled={!authToken}
+                onClick={() => {
+                  void copyText(authToken);
+                  show('success', t('cfg.setup.tokenCopied'));
+                }}
+                className="shrink-0 rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
+              >
+                <Copy className="size-3" />
+              </button>
+            </Tooltip>
+          </div>
+          {/* 通用网关表（保存档案时采集）：小下拉框一键代入（地址与 key 同填） */}
+          {gateway.shared.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 text-10 text-neutral-600">{t('cfg.setup.reusedLabel')}</span>
+              <select
+                value=""
+                onChange={(e) => {
+                  const hit = gateway.shared.find((g) => g.id === e.target.value);
+                  if (!hit) return;
+                  setTouched(true);
+                  setBaseUrl(hit.baseUrl);
+                  setAuthToken(hit.authToken);
+                  if (hit.wireFormat && gateway.wireFormats.some((wf) => wf.id === hit.wireFormat)) {
+                    setWireFormat(hit.wireFormat);
+                  }
+                }}
+                className="min-w-0 max-w-56 rounded-md border border-edge/[0.12] bg-neutral-800 px-1.5 py-0.5 text-10 text-neutral-300"
+              >
+                <option value="">{t('cfg.setup.reusedPick')}</option>
+                {gateway.shared.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {(gateway.wireFormats?.length ?? 0) > 1 && (
             <div className="flex items-center gap-1.5">
               <span className="text-10 text-neutral-600">{t('cfg.setup.wireFormat')}</span>
