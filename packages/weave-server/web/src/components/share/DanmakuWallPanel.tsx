@@ -6,6 +6,7 @@ import { registerInvalidator } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/action-feedback';
+import { formatTime } from '@/lib/hook-payload';
 import { useToast } from '@/components/Toast';
 
 /**
@@ -66,7 +67,7 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
           {rows.length === 0 && <p className="py-4 text-center text-xs text-neutral-500">{t('share.danmakuEmpty')}</p>}
           {rows.map((d) => (
             <p key={d.seq} className="flex min-w-0 items-baseline gap-1.5 text-xs">
-              <span className="shrink-0 text-10 text-neutral-600">{d.at.slice(11, 16)}</span>
+              <span className="shrink-0 text-10 text-neutral-600">{formatTime(d.at)}</span>
               {d.sessionTitle && (
                 <span className="shrink-0 rounded bg-indigo-500/15 px-1 py-px text-10 font-medium text-indigo-300">{d.sessionTitle}</span>
               )}

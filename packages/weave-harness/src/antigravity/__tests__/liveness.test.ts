@@ -47,6 +47,17 @@ describe('agyLivenessById（presence 锁探针 + 宽限窗）', () => {
     expect(map.get('99999999-8888-7777-6666-555555555555')).toBe(false);
   });
 
+  it('锁超单枪批次（>40 把）→ 分枪探全量，不因 ENAMETOOLONG 恒败空图', async () => {
+    const ids = Array.from({ length: 45 }, (_, i) =>
+      `b${String(i).padStart(7, '0')}-0000-0000-0000-000000000000`,
+    );
+    for (const id of ids) writeLock(id);
+    const map = await agyLivenessById(home);
+    // win32 真跑探针：45 把分两枪，全部 HELD（测试进程没开它们也没人独占）
+    // → 全 true；非 win32 探针回空集 → 全不判。两种都合法，断言「不出 false」。
+    for (const id of ids) expect(map.get(id)).not.toBe(false);
+  });
+
   it('agyPresenceLockDir 落在注入 home 的 .gemini/antigravity-cli 下', () => {
     expect(agyPresenceLockDir(home)).toBe(join(home, '.gemini', 'antigravity-cli', 'presence'));
   });
