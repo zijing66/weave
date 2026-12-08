@@ -13,6 +13,7 @@ import {
   resetStreamMemory,
   streamMemoKey,
   streamSupported,
+  windowMessages,
 } from '../daemon/ai-routes.js';
 import { setDaemonSettingsDb, writeDaemonSettings, type DaemonSettings } from '../daemon/settings.js';
 import { createWeaveServer } from '../daemon/server.js';
@@ -65,6 +66,8 @@ describe('daemon ai routes', () => {
     });
 
   beforeAll(async () => {
+    // 会话文件域走 getAiConversationsDir()（读 WEAVE_DATA_DIR）：先隔离再开服务
+    process.env.WEAVE_DATA_DIR = mkdtempSync(path.join(tmpdir(), 'weave-ai-conv-'));
     db = openDatabase(':memory:');
     setDaemonSettingsDb(db);
     dir = mkdtempSync(path.join(tmpdir(), 'weave-ai-srv-'));
@@ -85,6 +88,8 @@ describe('daemon ai routes', () => {
     server.close();
     db.close();
     rmSync(dir, { recursive: true, force: true });
+    rmSync(process.env.WEAVE_DATA_DIR!, { recursive: true, force: true });
+    delete process.env.WEAVE_DATA_DIR;
   });
 
   it('未配置：status 报 false，chat 409', async () => {
@@ -399,5 +404,132 @@ describe('daemon ai routes', () => {
       }),
     });
     expect(((await cleared.json()) as { ai: { apiKeySet: boolean } }).ai.apiKeySet).toBe(false);
+  });
+
+  // --- 会话保持（文件域，不入库）：CRUD + 滑动窗口 + 写盘时序 + 摘要注入 ---
+
+  it('会话 CRUD：新建/读取为空/列表/删除', async () => {
+    const create = await realFetch(url('/ai/conversations'), { method: 'POST' });
+    expect(create.status).toBe(200);
+    const meta = (await create.json()) as { id: string; title: string };
+    expect(meta.title).toBe('新对话');
+
+    const full = (await (await realFetch(url(`/ai/conversations/${meta.id}`))).json()) as {
+      meta: { id: string };
+      summary: unknown;
+      messages: unknown[];
+    };
+    expect(full.meta.id).toBe(meta.id);
+    expect(full.summary).toBeNull();
+    expect(full.messages).toEqual([]);
+
+    const list = (await (await realFetch(url('/ai/conversations'))).json()) as {
+      conversations: Array<{ id: string }>;
+    };
+    expect(list.conversations.some((c) => c.id === meta.id)).toBe(true);
+
+    const del = await realFetch(url(`/ai/conversations/${meta.id}`), { method: 'DELETE' });
+    expect(del.status).toBe(200);
+    expect((await (await realFetch(url(`/ai/conversations/${meta.id}`))).status)).toBe(404);
+  });
+
+  it('chat 带 conversationId：user 先落、回答 done 前补落；标题取首条提问截断', async () => {
+    await writeDaemonSettings(withAi('https://llm.example/v1', 'test-model'));
+    writeAiKey('sk-test-key', keyPath);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          'data: {"choices":[{"delta":{"content":"回"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"答"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+
+    const meta = (await (
+      await realFetch(url('/ai/conversations'), { method: 'POST' })
+    ).json()) as { id: string };
+    const question = '这是一条用来起标题的提问';
+    await chat({ messages: [{ role: 'user', content: question }], conversationId: meta.id });
+
+    const full = (await (await realFetch(url(`/ai/conversations/${meta.id}`))).json()) as {
+      meta: { title: string };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(full.messages.map((m) => `${m.role}:${m.content}`)).toEqual([
+      `user:${question}`,
+      'assistant:回答',
+    ]);
+    expect(full.meta.title).toBe(question.slice(0, 30));
+  });
+
+  it('滑动窗口：超预算从最旧一侧丢整轮，摘要前缀注入 + 后台压缩落盘', async () => {
+    await writeDaemonSettings(withAi('https://llm.example/v1', 'test-model'));
+    writeAiKey('sk-test-key', keyPath);
+    const seenBodies: Array<{ stream: unknown; messages: Array<{ role: string; content: string }> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: unknown, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as {
+          stream?: unknown;
+          messages: Array<{ role: string; content: string }>;
+        };
+        seenBodies.push({ stream: body.stream, messages: body.messages });
+        // 流式建链即被拒 → 全部走非流式（也覆盖非流式出口的写盘）
+        if (body.stream === true) return new Response('{"error":{"message":"no"}}', { status: 500 });
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: body.messages.at(-1)!.content.includes('压缩成一份要点摘要')
+                    ? '压缩后摘要'
+                    : '好',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
+
+    const meta = (await (
+      await realFetch(url('/ai/conversations'), { method: 'POST' })
+    ).json()) as { id: string };
+    // 每条 18k（≤单条 20k 上限）× 8 轮 ≈ 144k+回答 > 120k 预算 → 最旧几轮被截
+    for (let i = 1; i <= 8; i++) {
+      await chat({
+        messages: [{ role: 'user', content: `旧问题${'x'.repeat(18_000)}第${i}轮` }],
+        conversationId: meta.id,
+      });
+    }
+    const full = (await (await realFetch(url(`/ai/conversations/${meta.id}`))).json()) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(full.messages).toHaveLength(16); // 全量存储，八对都在
+
+    const last = seenBodies.at(-1)!;
+    const nonSystem = last.messages.filter((m) => m.role !== 'system');
+    expect(nonSystem[0]!.content).toContain('[早期对话摘要]'); // 摘要前缀注入
+    // 非流式出口（压缩用）恰好一次，产物落盘成摘要行
+    await vi.waitFor(async () => {
+      const reloaded = (await (await realFetch(url(`/ai/conversations/${meta.id}`))).json()) as {
+        summary: { text: string } | null;
+      };
+      expect(reloaded.summary?.text ?? null).toBe('压缩后摘要');
+    });
+  });
+
+  it('conversationId 形状非法 → 按无状态直通处理（不 400、不落盘）', async () => {
+    await writeDaemonSettings(withAi('https://llm.example/v1', 'test-model'));
+    writeAiKey('sk-test-key', keyPath);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n'])),
+    );
+    const res = await chat({ messages: [{ role: 'user', content: 'hi' }], conversationId: '../evil' });
+    expect(res.status).toBe(200);
   });
 });

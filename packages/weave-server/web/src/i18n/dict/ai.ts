@@ -13,6 +13,11 @@ export const aiZh = {
   'ai.thinking': '正在生成…',
   'ai.emptyAnswer': '（没有返回内容——请检查模型名与接口地址）',
   'ai.failed': 'AI 请求失败：{error}',
+  'ai.conversations': '历史会话',
+  'ai.newChat': '新对话',
+  'ai.noConversations': '还没有历史会话',
+  'ai.deleteChat': '删除会话',
+  'ai.deleteChatConfirm': '删除当前会话及其全部历史？删除后不可恢复。',
 
   'settings.ai': 'AI 助手',
   'settings.aiHint':
@@ -49,6 +54,11 @@ export const aiEn: Record<keyof typeof aiZh, string> = {
   'ai.thinking': 'Generating…',
   'ai.emptyAnswer': '(No content returned — check the model name and base URL.)',
   'ai.failed': 'AI request failed: {error}',
+  'ai.conversations': 'Conversation history',
+  'ai.newChat': 'New chat',
+  'ai.noConversations': 'No conversations yet',
+  'ai.deleteChat': 'Delete conversation',
+  'ai.deleteChatConfirm': 'Delete this conversation and all its history? This cannot be undone.',
 
   'settings.ai': 'AI assistant',
   'settings.aiHint':

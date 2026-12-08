@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ClipboardList, MessagesSquare, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
-import { aiStatus, streamChat, type AiChatMessage, type AiStatus } from '@/lib/ai';
+import { Bot, ClipboardList, History, MessagesSquare, Plus, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
+import {
+  aiStatus,
+  createAiConversation,
+  deleteAiConversation,
+  getAiConversation,
+  listAiConversations,
+  streamChat,
+  type AiChatMessage,
+  type AiConversationMeta,
+  type AiStatus,
+} from '@/lib/ai';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 import { registerInvalidator } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
 import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
 import { ClipboardTransferPanel } from '@/components/ClipboardTransferPanel';
@@ -33,6 +44,11 @@ export function AiAssistant() {
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState('');
   const [busy, setBusy] = useState(false);
+  // 会话保持：当前会话 id（服务端文件域，跨设备接续）；列表与删除确认。
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<AiConversationMeta[]>([]);
+  const [convMenuOpen, setConvMenuOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLSpanElement>(null);
@@ -66,6 +82,42 @@ export function AiAssistant() {
   }, [refreshStatus]);
   // 设置保存后重探（服务端推 invalidate('settings') 帧）
   useEffect(() => registerInvalidator('settings', refreshStatus), [refreshStatus]);
+
+  // 会话恢复：localStorage 记上次会话 id，命中则拉全量恢复；不命中新建。
+  // 首次打开面板那一拍才拉（组件常驻，不抢挂载时的请求窗）。
+  useEffect(() => {
+    if (!open || conversationId !== null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const remembered = localStorage.getItem('weave:ai-conv');
+        if (remembered) {
+          const full = await getAiConversation(remembered);
+          if (cancelled) return;
+          setConversationId(full.meta.id);
+          setMessages(
+            full.messages
+              .filter((m) => m.role === 'user' || m.role === 'assistant')
+              .map((m) => ({ role: m.role as AiChatMessage['role'], content: m.content })),
+          );
+          return;
+        }
+      } catch {
+        // 记录的会话没了（他端删除/服务端换数据目录）：落新建
+      }
+      try {
+        const created = await createAiConversation();
+        if (cancelled) return;
+        setConversationId(created.id);
+        localStorage.setItem('weave:ai-conv', created.id);
+      } catch {
+        // 服务端不可用：无会话态照旧可用（chat 不带 id 走无状态直通）
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, conversationId]);
   // 点外部收起（移动端没有 hover，onMouseLeave 永不触发——菜单点开就常开，
   // 展开组会压住页面底部的按钮）：pointerdown 在浮球组外即收；收起先行，
   // 该次 pointerdown 的 click 仍照常落到页面元素上。
@@ -116,6 +168,7 @@ export function AiAssistant() {
     try {
       await streamChat(history, {
         signal: controller.signal,
+        conversationId: conversationId ?? undefined,
         onDelta: (delta) => {
           answer += delta;
           setStreaming(answer);
@@ -139,7 +192,61 @@ export function AiAssistant() {
       abortRef.current = null;
       setBusy(false);
     }
-  }, [busy, input, messages, show, t]);
+  }, [busy, conversationId, input, messages, show, t]);
+
+  // 切会话：拉全量恢复 messages；顺手刷新列表（updatedAt 变了排序会动）。
+  const switchConversation = useCallback(async (id: string): Promise<void> => {
+    setConvMenuOpen(false);
+    if (id === conversationId) return;
+    try {
+      const full = await getAiConversation(id);
+      setConversationId(full.meta.id);
+      localStorage.setItem('weave:ai-conv', full.meta.id);
+      setMessages(
+        full.messages
+          .filter((m) => m.role === 'user' || m.role === 'assistant')
+          .map((m) => ({ role: m.role as AiChatMessage['role'], content: m.content })),
+      );
+    } catch {
+      show('error', t('ai.failed', { error: 'HTTP' }));
+    }
+  }, [conversationId, show, t]);
+
+  const newConversation = useCallback(async (): Promise<void> => {
+    setConvMenuOpen(false);
+    try {
+      const created = await createAiConversation();
+      setConversationId(created.id);
+      localStorage.setItem('weave:ai-conv', created.id);
+      setMessages([]);
+    } catch {
+      show('error', t('ai.failed', { error: 'HTTP' }));
+    }
+  }, [show, t]);
+
+  const removeConversation = useCallback(async (): Promise<void> => {
+    if (!conversationId) return;
+    setDeleteConfirm(false);
+    try {
+      await deleteAiConversation(conversationId);
+      localStorage.removeItem('weave:ai-conv');
+      setConversationId(null);
+      setMessages([]);
+      listAiConversations()
+        .then((r) => setConversations(r.conversations))
+        .catch(() => {});
+    } catch {
+      show('error', t('ai.failed', { error: 'HTTP' }));
+    }
+  }, [conversationId, show, t]);
+
+  // 菜单展开那一拍拉列表（不常驻订阅——低频入口，拉一次够用）
+  useEffect(() => {
+    if (!convMenuOpen) return;
+    listAiConversations()
+      .then((r) => setConversations(r.conversations))
+      .catch(() => {});
+  }, [convMenuOpen]);
 
   // 移动端返回键/侧滑 = 收起助手弹窗（必须在下面的条件 return 之前——Rules of Hooks）
   useBackPop(open, () => {
@@ -280,11 +387,30 @@ export function AiAssistant() {
             <header className="h-11 shrink-0 flex items-center gap-2 border-b border-edge/[0.06] px-4 frosted">
               <Bot className="h-4 w-4 text-violet-400" />
               <span className="text-sm font-semibold text-neutral-200">{t('ai.title')}</span>
-              <Tooltip label={t('ai.clear')} side="top" className="ml-auto">
+              <Tooltip label={t('ai.conversations')} side="top" className="ml-auto">
                 <button
                   type="button"
-                  onClick={() => setMessages([])}
+                  onClick={() => setConvMenuOpen((v) => !v)}
                   className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                >
+                  <History className="h-4 w-4" />
+                </button>
+              </Tooltip>
+              <Tooltip label={t('ai.newChat')} side="top">
+                <button
+                  type="button"
+                  onClick={() => void newConversation()}
+                  className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </Tooltip>
+              <Tooltip label={t('ai.deleteChat')} side="top">
+                <button
+                  type="button"
+                  disabled={conversationId === null}
+                  onClick={() => setDeleteConfirm(true)}
+                  className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -299,6 +425,25 @@ export function AiAssistant() {
                 </button>
               </Tooltip>
             </header>
+            {convMenuOpen && (
+              <div className="max-h-56 shrink-0 overflow-y-auto border-b border-edge/[0.06] bg-neutral-950/60">
+                {conversations.length === 0 && (
+                  <p className="px-4 py-2 text-11 text-neutral-600">{t('ai.noConversations')}</p>
+                )}
+                {conversations.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => void switchConversation(c.id)}
+                    className={`block w-full truncate px-4 py-1.5 text-left text-xs transition-colors hover:bg-neutral-800 ${
+                      c.id === conversationId ? 'text-violet-300' : 'text-neutral-400'
+                    }`}
+                  >
+                    {c.title}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
               {messages.length === 0 && streaming === '' && (
@@ -388,6 +533,16 @@ export function AiAssistant() {
           </div>,
           document.body,
         )}
+      {deleteConfirm && (
+        <ConfirmDialog
+          open
+          title={t('ai.deleteChat')}
+          message={t('ai.deleteChatConfirm')}
+          confirmLabel={t('ai.deleteChat')}
+          onConfirm={() => void removeConversation()}
+          onClose={() => setDeleteConfirm(false)}
+        />
+      )}
     </>
   );
 }

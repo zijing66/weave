@@ -3,6 +3,15 @@ import { getDataRoot } from '../db/paths.js';
 import { DEFAULT_AI_SETTINGS, readDaemonSettings } from './settings.js';
 import { hasAiKey, readAiKey } from './ai-config.js';
 import { buildSystemPrompt, findDocsDir } from './ai-context.js';
+import {
+  appendMessage,
+  createConversation,
+  deleteConversation,
+  isConversationId,
+  listConversations,
+  loadConversation,
+  saveSummary,
+} from './ai-conversation-store.js';
 import { readJson, sendJson } from './http.js';
 import type { WeaveServerDeps } from './server.js';
 
@@ -19,8 +28,14 @@ const MODELS_TIMEOUT_MS = 15_000;
 /** 模型列表上限（有的网关会返回几百条，UI 侧够用即可）。 */
 const MAX_MODELS = 500;
 /** 会话条数与单条长度上限：防误用把整个仓库塞进请求。 */
-const MAX_MESSAGES = 40;
+const MAX_MESSAGES = 200;
 const MAX_MESSAGE_CHARS = 20_000;
+/**
+ * 发给模型的 payload 字符预算：超了从最旧一侧整轮截掉（滑动窗口）。会话文件存
+ * 全量，这里只裁「模型视野」；被截的前缀由后台压缩兜成摘要（COMPRESS_MIN_CHARS）。
+ */
+const MAX_PROMPT_CHARS = 120_000;
+const COMPRESS_MIN_CHARS = 8_000;
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -41,6 +56,27 @@ export function normalizeMessages(raw: unknown): ChatMessage[] | null {
     out.push({ role: message.role, content });
   }
   return out;
+}
+
+/**
+ * 滑动窗口：总长超预算时从最旧一侧丢整轮（user+assistant 成对，保持轮完整；
+ * 奇数头单条也算一轮——旧数据可能删过）。返回 [截掉的条数, 留下的消息]。
+ */
+export function windowMessages(
+  messages: readonly ChatMessage[],
+  budget: number = MAX_PROMPT_CHARS,
+): [number, ChatMessage[]] {
+  let total = messages.reduce((sum, m) => sum + m.content.length, 0);
+  if (total <= budget) return [0, [...messages]];
+  let start = 0;
+  while (start < messages.length && total > budget) {
+    const step = messages[start]?.role === 'user' && start + 1 < messages.length ? 2 : 1;
+    for (let i = start; i < Math.min(start + step, messages.length); i++) {
+      total -= messages[i]!.content.length;
+    }
+    start += step;
+  }
+  return [start, messages.slice(start)];
 }
 
 /** 配置齐（地址 + 模型 + key）= 助手可用；dashboard 的按钮可见性也用它。 */
@@ -103,15 +139,42 @@ export async function handleAiRoutes(
     return true;
   }
 
+  // --- AI 助手会话保持（文件域，零 DB）：CRUD 四端点，见 ai-conversation-store.ts ---
+  if (pathname === '/ai/conversations' && req.method === 'GET') {
+    sendJson(res, 200, { conversations: listConversations() });
+    return true;
+  }
+  if (pathname === '/ai/conversations' && req.method === 'POST') {
+    sendJson(res, 200, createConversation());
+    return true;
+  }
+  const convMatch = pathname.match(/^\/ai\/conversations\/([^/]+)$/);
+  if (convMatch) {
+    const id = decodeURIComponent(convMatch[1]!);
+    if (req.method === 'GET') {
+      const conversation = loadConversation(id);
+      if (!conversation) {
+        sendJson(res, 404, { error: 'Conversation not found' });
+        return true;
+      }
+      sendJson(res, 200, conversation);
+      return true;
+    }
+    if (req.method === 'DELETE') {
+      sendJson(res, 200, { ok: deleteConversation(id) });
+      return true;
+    }
+  }
+
   if (pathname === '/ai/chat' && req.method === 'POST') {
     const apiKey = readAiKey(deps.aiKeyPath);
     if (!aiConfigured(ai.baseUrl, ai.model, keySet) || apiKey === null) {
       sendJson(res, 409, { error: 'AI assistant is not configured' });
       return true;
     }
-    let body: { messages?: unknown };
+    let body: { messages?: unknown; conversationId?: unknown };
     try {
-      body = (await readJson(req)) as { messages?: unknown };
+      body = (await readJson(req)) as { messages?: unknown; conversationId?: unknown };
     } catch {
       sendJson(res, 400, { error: 'Invalid JSON body' });
       return true;
@@ -121,11 +184,26 @@ export async function handleAiRoutes(
       sendJson(res, 400, { error: 'Invalid messages' });
       return true;
     }
+    // 会话保持：带 conversationId = 服务端写盘（user 先落、回答 done 前补落）；
+    // 不带 = 无状态直通（兼容旧客户端）。id 形状不对按无状态处理（不 400——旧前端从不带它）。
+    const conversationId =
+      typeof body.conversationId === 'string' && isConversationId(body.conversationId)
+        ? body.conversationId
+        : null;
 
     const context = buildSystemPrompt({
       dataRoot: deps.libraries?.dataRoot ?? getDataRoot(),
     });
-    await streamChat({ req, res, baseUrl: ai.baseUrl, model: ai.model, apiKey, messages, system: context.prompt });
+    await streamChat({
+      req,
+      res,
+      baseUrl: ai.baseUrl,
+      model: ai.model,
+      apiKey,
+      messages,
+      system: context.prompt,
+      conversationId,
+    });
     return true;
   }
 
@@ -260,10 +338,62 @@ async function streamChat(args: {
   apiKey: string;
   messages: ChatMessage[];
   system: string;
+  /** 会话保持：非 null = 本轮写进 JSONL（user 先落、回答 done 前补落）+ 滑动窗口 + 后台压缩。 */
+  conversationId: string | null;
 }): Promise<void> {
-  const { req, res, baseUrl, model, apiKey, messages, system } = args;
+  const { req, res, baseUrl, model, apiKey, system, conversationId } = args;
   const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
-  const payloadMessages = [{ role: 'system', content: system }, ...messages];
+
+  // 会话写盘：本轮 user 消息先落（回答失败也已落，重发即续），再取全量历史做窗口。
+  let history: ChatMessage[] = args.messages;
+  if (conversationId) {
+    const last = args.messages.at(-1);
+    if (last) appendMessage(conversationId, last.role, last.content);
+    const loaded = loadConversation(conversationId);
+    if (loaded) {
+      history = loaded.messages
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({ role: m.role as ChatMessage['role'], content: m.content }));
+    }
+  }
+
+  // 滑动窗口 + 摘要前缀：超预算从最旧一侧丢整轮；被截且未覆盖的部分后台压缩成摘要，
+  // 下次请求把它作为历史首条注入（远期上下文由摘要兜住，近期的完整在场）。
+  const [trimmedCount, windowed] = windowMessages(history);
+  let summaryPrefix: string | null = null;
+  if (conversationId) {
+    const conversation = loadConversation(conversationId);
+    const summary = conversation?.summary ?? null;
+    if (summary && summary.seq > 0) {
+      summaryPrefix = summary.text;
+    }
+    if (trimmedCount > 0) {
+      const cutSeq = conversation?.messages[trimmedCount - 1]?.seq ?? 0;
+      const alreadyCovered = summary ? summary.seq >= cutSeq : false;
+      const cutChars = history
+        .slice(0, trimmedCount)
+        .reduce((sum, m) => sum + m.content.length, 0);
+      if (!alreadyCovered && cutChars >= COMPRESS_MIN_CHARS) {
+        void compressInBackground({
+          baseUrl,
+          model,
+          apiKey,
+          conversationId,
+          cutSeq,
+          cutText: history
+            .slice(0, trimmedCount)
+            .map((m) => `${m.role}: ${m.content}`)
+            .join('\n\n'),
+          previousSummary: summary?.text ?? null,
+        });
+      }
+    }
+  }
+  const historyForModel: ChatMessage[] = summaryPrefix
+    ? [{ role: 'user', content: `[早期对话摘要]\n${summaryPrefix}` }, ...windowed]
+    : windowed;
+
+  const payloadMessages = [{ role: 'system', content: system }, ...historyForModel];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
   // 客户端断开 → 一并中止上游（花的是机主的钱，不能白烧）。
@@ -276,6 +406,16 @@ async function streamChat(args: {
     'x-accel-buffering': 'no',
   });
   let finished = false;
+  // 会话保持：回答全文在此累积（各出口经 emitDelta 统一过账），done 前一次落盘；
+  // 错误帧不计入（user 已落盘，重发即续）。
+  let answer = '';
+  const emitDelta = (text: string): void => {
+    answer += text;
+    frame({ delta: text });
+  };
+  const settleAnswer = (): void => {
+    if (conversationId && answer !== '') appendMessage(conversationId, 'assistant', answer);
+  };
   const frame = (payload: unknown): void => {
     if (finished) return;
     try {
@@ -287,6 +427,7 @@ async function streamChat(args: {
   const finish = (): void => {
     if (finished) return;
     finished = true;
+    settleAnswer();
     try {
       res.write('data: {"done":true}\n\n');
       res.end();
@@ -302,7 +443,7 @@ async function streamChat(args: {
     if (!streamSupported(memoKey)) {
       // 短期记忆：这个网关/模型吃不下流式 → 直接整段，省掉每次白试的失败往返。
       const direct = await completeOnce(upstreamArgs);
-      if (direct.ok) frame({ delta: direct.content });
+      if (direct.ok) emitDelta(direct.content);
       else frame({ error: direct.error });
       return;
     }
@@ -319,7 +460,7 @@ async function streamChat(args: {
       const retry = await completeOnce(upstreamArgs);
       if (retry.ok) {
         rememberStreamSupport(memoKey, false); // 记：流式不行，TTL 内直接走非流式
-        frame({ delta: retry.content });
+        emitDelta(retry.content);
       } else {
         frame({ error: `upstream ${upstream.status}${detail ? `: ${detail.slice(0, 300)}` : ''}` });
       }
@@ -331,7 +472,7 @@ async function streamChat(args: {
       const content = completionText(await upstream.json().catch(() => null));
       rememberStreamSupport(memoKey, false);
       if (content === null) frame({ error: 'upstream returned no content' });
-      else frame({ delta: content });
+      else emitDelta(content);
       return;
     }
 
@@ -352,7 +493,7 @@ async function streamChat(args: {
         if (payload === '[DONE]') return; // done 帧由 finish() 统一发
         try {
           const delta = completionText(JSON.parse(payload));
-          if (delta !== null) frame({ delta });
+          if (delta !== null) emitDelta(delta);
         } catch {
           // 坏行忽略（供应商偶发非 JSON 行不该中断整条回答）
         }
@@ -363,5 +504,41 @@ async function streamChat(args: {
   } finally {
     clearTimeout(timer);
     finish();
+  }
+}
+
+/**
+ * 后台压缩：被滑动窗口截掉的前缀总结成摘要落盘（fire-and-forget，不阻塞当前
+ * 请求——响应早在流式跑着，压缩超时/失败静默，下次超窗再试）。旧摘要一并喂进
+ * 总结，摘要随截取范围单调增长。
+ */
+async function compressInBackground(args: {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  conversationId: string;
+  cutSeq: number;
+  cutText: string;
+  previousSummary: string | null;
+}): Promise<void> {
+  try {
+    const prompt = [
+      '把以下对话片段压缩成一份要点摘要（保留：用户目标与关键决定、给出的结论/命令/路径、未完成事项）。',
+      '直接输出摘要正文，不要开场白。',
+      args.previousSummary ? `\n[已有更早的摘要（与下面片段拼接总结）]\n${args.previousSummary}` : '',
+      `\n[对话片段]\n${args.cutText}`,
+    ].join('');
+    const result = await completeOnce({
+      url: `${args.baseUrl.replace(/\/+$/, '')}/chat/completions`,
+      apiKey: args.apiKey,
+      model: args.model,
+      messages: [{ role: 'user', content: prompt.slice(0, MAX_PROMPT_CHARS) }],
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    });
+    if (result.ok && result.content.trim() !== '') {
+      saveSummary(args.conversationId, args.cutSeq, result.content.trim());
+    }
+  } catch {
+    // 静默：压缩是增强信号，失败退「摘要缺失」，下次超窗重试
   }
 }
