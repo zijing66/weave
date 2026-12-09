@@ -458,10 +458,14 @@ export async function scaffoldCoordinator(
   }
   // superagent 注册/升格：新注册走 hidden:false + superagent:true；存量行
   // （旧库 hidden:1）由 register 的 MAX + markSuperagent 翻正——升格是幂等的。
+  // token 复用本库既有值（与 dashboard 注册同款语义）：另一台 daemon 对着同一个
+  // 超级代理仓跑 scaffold（测试/双机）时，各自 generate 的值一旦落盘就把活实例
+  // 的采集凭据拐走——hook 全断（2026-12-09 实测：E2E 测试 daemon 三轮 scaffold
+  // 把 .weave/token 换成测试库的新值，超级代理会话从 11:04Z 起事件全丢）。
   const row = deps.projects.register({
     path: dir,
     name: 'weave',
-    token: generateToken(),
+    token: existing?.token ?? generateToken(),
     source: 'init',
     superagent: true,
   });
@@ -511,12 +515,16 @@ export async function scaffoldCoordinator(
     /* 写不进不挡脚手架 */
   });
   await mkdir(path.join(dir, '.weave'), { recursive: true });
-  // hook-handler 靠 `.weave/token` 定位采集落点（缺它 = 事件全丢，会话不可见）；可重放凭据 0600
-  await writeFile(path.join(dir, '.weave', 'token'), `${row.token}\n`, { encoding: 'utf-8', mode: 0o600 }).catch(
-    () => {
+  // hook-handler 靠 `.weave/token` 定位采集落点（缺它 = 事件全丢，会话不可见）；
+  // 可重放凭据 0600。盘上已有就绝不重写——token 是注册身份不是出厂内容，
+  // 谁都不能靠重跑 scaffold 换掉它（换了 = 别的 weave 实例的 hook 全断）。
+  const tokenPath = path.join(dir, '.weave', 'token');
+  const tokenOnDisk = await readFile(tokenPath, 'utf-8').then((t) => t.trim() !== '', () => false);
+  if (!tokenOnDisk) {
+    await writeFile(tokenPath, `${row.token}\n`, { encoding: 'utf-8', mode: 0o600 }).catch(() => {
       /* 写不进不挡脚手架 */
-    },
-  );
+    });
+  }
   await writeFile(
     path.join(dir, '.weave', SCAFFOLD_STAMP_FILE),
     `initVersion: ${WEAVE_VERSION}\n`,

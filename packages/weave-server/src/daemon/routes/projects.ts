@@ -243,12 +243,14 @@ export async function startSessionInProject(
             ? [...(spec.launchArgs ?? []), ...launchFlags, ...spec.openArgs!(preId)]
             : [...(spec.launchArgs ?? []), ...launchFlags],
           cwd,
+          // 预建成功时 sessionId 已知：spawn 建行即绑、先绑再推快照（绑定落在
+          // 推帧后会让前端拿到未绑行，占位卡凭空多一张）。
+          harnessSessionId: preId,
           launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
           resolvedCommand: spec.resolveBin?.() ?? undefined,
         },
       );
       if (!spawned.ok) return spawned;
-      if (preId) deps.agentInstances?.bindSession(spawned.instanceId, preId);
       // headless 的 title 认领：按 spawn 回执的 instanceId 反查（hook 旁路 env 带
       // WEAVE_INSTANCE_ID），origin 恒 null（无外部终端回执）。预建成功时 sessionId
       // 已知——等会话行落库（rollout session_meta / 首个 hook 事件）后直接挂 pending。

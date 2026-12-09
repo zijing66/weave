@@ -47,7 +47,7 @@ metadata:
 3c. **Stop 载荷必须带收尾正文（lam，4bea69d9）**：claude/codex 的 Stop hook 原生带 `last_assistant_message`，别的宿主未必（agy 载荷只有 termination_reason/last_user_input/model）——对话面板的收尾气泡靠它出，旁白面补采的最终回答段也靠它归位。自查问句：**归一后的 Stop 事件 `raw.last_assistant_message` 有正文吗？没有 = 对话面板每轮的回答气泡缺失，旁白段全部降级为「过程输出」灰泡——普通回答被当中间输出，用户读感就是「回复丢了」**。修法范式 = 归一时尾读转录补正文（narration 同一文法、有界尾读、worker 线程、读不到不猜），别去动 capture 订阅集或兜底让位规则。
 4. **指令文件撞名**：`AGENTS.md` 这类生态共用文件会被多个 harness 认——detect 的 markers 不认撞名文件（防假阳性），instruction 链归属记 DECISIONS.md 裁决。
 5. **cwd 判据**：日志源（拉取式兜底）要按 cwd 白名单过滤，但转录/库文件未必带 cwd——先探宿主落盘里 cwd 藏在哪（executor metadata / log 文件 / 会话库 blob），实测到「跨库恒成立」的提取法再写。
-6. **实例身份绑定断链（2026-12-08 codex 双卡定案）**：宿主会话 id ≠ 进程号 ≠ 终端实例 id——hook env 的 `WEAVE_INSTANCE_ID` 只在「hook 生在会话自己进程树内」时可信（实测判据，不照抄同类宿主结论——agy 曾照抄 codex 的「共享 daemon 失真」被推翻）；hook 由共享进程代跑的宿主要另走确定性身份通道（`ResumeCommandSpec.precreate` 预建 / resume 起手绑），否则占位卡永不退场。自查问句：**新建会话发首条消息后，列表是单卡且终端按钮转绿吗？出现「真会话 + 永久占位」双卡 = 身份通道不成立**。详见 slots.md 横切规则 11。
+6. **实例身份绑定断链（2026-12-08 codex 双卡定案）**：宿主会话 id ≠ 进程号 ≠ 终端实例 id——hook env 的 `WEAVE_INSTANCE_ID` 只在「hook 生在会话自己进程树内」时可信（实测判据，不照抄同类宿主结论——agy 曾照抄 codex 的「共享 daemon 失真」被推翻）；hook 由共享进程代跑的宿主要另走确定性身份通道（`ResumeCommandSpec.precreate` 预建；spawn 时 id 已知一律经 `spawnInstance` 的 `opts.harnessSessionId` 建行即绑、先绑再推快照——2026-12-09 统一收口，绑定晚一拍 = 占位卡），否则占位卡永不退场。自查问句：**新建会话发首条消息后，列表是单卡且终端按钮转绿吗？出现「真会话 + 永久占位」双卡 = 身份通道不成立**。详见 slots.md 横切规则 11。
 
 ## 3. 走查清单（按序执行）
 

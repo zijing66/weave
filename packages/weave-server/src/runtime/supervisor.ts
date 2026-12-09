@@ -251,8 +251,14 @@ export class RuntimeSupervisor {
    *  可选——daemon 装配时注入，测试缺省不通知）。 */
   onStatusChange?: () => void;
 
-  /** headless 起会话：先落 created 行 → spawn → started 事件把行推到 running。 */
-  async spawnInstance(payload: InstanceSpawnPayload, meta: { projectId: number; harness: string }): Promise<void> {
+  /** headless 起会话：先落 created 行 → spawn → started 事件把行推到 running。
+   *  opts.harnessSessionId 给了就在推帧前绑上——resume/预建场景 sessionId 已知，
+     绑定晚于 onStatusChange 会让前端快照带未绑行，占位卡凭空多一张。 */
+  async spawnInstance(
+    payload: InstanceSpawnPayload,
+    meta: { projectId: number; harness: string },
+    opts?: { harnessSessionId?: string | null },
+  ): Promise<void> {
     await this.ensureHost();
     this.repo.create({
       id: payload.instanceId,
@@ -262,6 +268,7 @@ export class RuntimeSupervisor {
       workingDirectory: payload.cwd,
       command: [payload.command, ...payload.args].join(' '),
     });
+    if (opts?.harnessSessionId) this.repo.bindSession(payload.instanceId, opts.harnessSessionId);
     const { osPid } = await this.client!.spawnInstance(payload);
     this.repo.markStarting(payload.instanceId, this.hostId ?? '', osPid);
     this.onStatusChange?.();
