@@ -82,7 +82,7 @@ export const appZh = {
 
   // —— 仪表盘（首页） ——
   'dashboard.sessions': '接管会话',
-  'dashboard.sessionsHint': '运行中 {n}',
+  'dashboard.sessionsHint': '运行中 {n} · 已打开 {open}',
   'dashboard.events': '事件总数',
   'dashboard.eventsHint': '今日 {n}',
   'dashboard.projects': '项目',
@@ -365,7 +365,7 @@ export const appEn: Record<keyof typeof appZh, string> = {
 
   // —— Dashboard (home) ——
   'dashboard.sessions': 'Sessions',
-  'dashboard.sessionsHint': '{n} running',
+  'dashboard.sessionsHint': '{n} running · {open} open',
   'dashboard.events': 'Events',
   'dashboard.eventsHint': '{n} today',
   'dashboard.projects': 'Projects',

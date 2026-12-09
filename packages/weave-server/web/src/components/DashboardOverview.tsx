@@ -107,6 +107,10 @@ export function DashboardOverview({
   const metrics = useMetrics();
 
   const running = [...statuses.values()].filter((s) => s === 'running' || s === 'compacting').length;
+  // 已打开 = 活着等输入的行（口径同项目徽标的 open 桶：open/中断/占位）。
+  const openCount = [...statuses.values()].filter(
+    (s) => s === 'open' || s === 'interrupted' || s === 'placeholder',
+  ).length;
 
   /** 当前窗口的图数据 + 卡片；顺手裁剪和落缓存。 */
   const render = useCallback(() => {
@@ -266,7 +270,7 @@ export function DashboardOverview({
       icon: MessagesSquare,
       label: t('dashboard.sessions'),
       value: totals?.sessions ?? sessions?.length ?? null,
-      hint: t('dashboard.sessionsHint', { n: running }),
+      hint: t('dashboard.sessionsHint', { n: running, open: openCount }),
       tone: 'text-blue-400',
     },
     {

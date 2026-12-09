@@ -232,16 +232,26 @@ const GATEWAY: ConfigGatewaySurface = {
     if (models) {
       // 清单整组投影（槽位 → env 键；键名拼装表唯一出处 = 本处）。
       // 整组替换语义：未填槽 = 删键（残留的旧档位键会指向别家网关的模型）。
+      // 展示名随档落 `*_MODEL_NAME`（/model picker 行名，官方词表只有四别名档有
+      // 此变体；name 缺省或与 id 同名 = 宿主本就显示 id，不写键）。
       const slots = this.modelSlots ?? [];
-      const byTier = new Map(models.filter((m) => m.tier && m.id).map((m) => [m.tier, m.id]));
+      const byTier = new Map(models.filter((m) => m.tier && m.id).map((m) => [m.tier, m]));
       const plain = models.find((m) => !m.tier && m.id);
-      const dflt = byTier.get('default') ?? plain?.id;
-      if (dflt) byTier.set('default', dflt);
+      if (plain && !byTier.has('default')) byTier.set('default', plain);
       for (const slot of slots) {
-        const key = slot.id === 'default' ? 'ANTHROPIC_MODEL' : `ANTHROPIC_DEFAULT_${slot.id.toUpperCase()}_MODEL`;
+        const upper = slot.id === 'default' ? null : slot.id.toUpperCase();
         const hit = byTier.get(slot.id);
-        if (hit) env[key] = hit;
+        if (upper === null) {
+          if (hit) env.ANTHROPIC_MODEL = hit.id;
+          else delete env.ANTHROPIC_MODEL;
+          continue;
+        }
+        const key = `ANTHROPIC_DEFAULT_${upper}_MODEL`;
+        if (hit) env[key] = hit.id;
         else delete env[key];
+        const nameKey = `ANTHROPIC_DEFAULT_${upper}_MODEL_NAME`;
+        if (hit && hit.name && hit.name !== hit.id) env[nameKey] = hit.name;
+        else delete env[nameKey];
       }
     }
     return {
@@ -270,7 +280,11 @@ const GATEWAY: ConfigGatewaySurface = {
     delete env['ANTHROPIC_API_KEY'];
     delete env['ANTHROPIC_MODEL'];
     for (const slot of this.modelSlots ?? []) {
-      if (slot.id !== 'default') delete env[`ANTHROPIC_DEFAULT_${slot.id.toUpperCase()}_MODEL`];
+      if (slot.id !== 'default') {
+        const upper = slot.id.toUpperCase();
+        delete env[`ANTHROPIC_DEFAULT_${upper}_MODEL`];
+        delete env[`ANTHROPIC_DEFAULT_${upper}_MODEL_NAME`];
+      }
     }
     const values = { ...view };
     if (Object.keys(env).length > 0) values['env'] = env;

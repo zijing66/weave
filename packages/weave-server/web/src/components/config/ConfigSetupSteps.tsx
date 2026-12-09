@@ -886,8 +886,13 @@ function ModelNameInput({
  * 模型清单编辑器（三形态随面下发词表分流，web 零 harness 名）：单值制 = 一格输入；
  * 槽位制 = 每槽一行；逐项制 = 键值行（radio 默认位 + 删除）。测过连通（有候选）=
  * Combobox 下拉（候选外值 creatable 落 = 手输两用）；没测过 = 纯手输 Input。
- * 新建表单与档案折叠条展开态共用。
+ * 新建表单与档案折叠条展开态共用。候选选入时 display_name（label）随行落 name
+ * ——档案没存过 name 的话激活投影就出不了 _MODEL_NAME 行。
  */
+function candidateNameOf(options: ComboboxOption[] | null, value: string): string | undefined {
+  const label = options?.find((o) => o.value === value)?.label;
+  return label && label !== value ? label : undefined;
+}
 function ModelListEditor({
   gateway,
   models,
@@ -946,14 +951,14 @@ function ModelListEditor({
         {gateway.modelSlots.map((slot) => {
           const hit = models.find((m) => m.tier === slot.id);
           const { model: bareId, oneM } = hit ? splitModelValue(hit.id) : { model: '', oneM: false };
-          const put = (nextBare: string, nextOneM: boolean): void => {
+          const put = (nextBare: string, nextOneM: boolean, candName?: string): void => {
             const without = models.filter((m) => m.tier !== slot.id);
             const id = joinModelValue(nextBare, nextOneM);
             if (!id) {
               touch(without);
               return;
             }
-            const keptName = hit?.name && hit.name !== bareId ? hit.name : undefined;
+            const keptName = candName ?? (hit?.name && hit.name !== bareId ? hit.name : undefined);
             touch([...without, { id, tier: slot.id, ...(keptName ? { name: keptName } : {}) }]);
           };
           return (
@@ -966,7 +971,7 @@ function ModelListEditor({
                   value={bareId}
                   options={candidateOptions}
                   creatable
-                  onChange={(v) => put(v, oneM)}
+                  onChange={(v) => put(v, oneM, candidateNameOf(candidateOptions, v))}
                   placeholder={slot.optional ? t('cfg.setup.modelsSlotOptional') : t('cfg.setup.modelsPick')}
                   searchPlaceholder={t('cfg.setup.modelsPick')}
                   className="flex-1"
@@ -995,9 +1000,9 @@ function ModelListEditor({
     <div className="space-y-1">
       {models.map((m, idx) => {
         const { model: bareId, oneM } = splitModelValue(m.id);
-        const put = (nextBare: string, nextOneM: boolean): void => {
+        const put = (nextBare: string, nextOneM: boolean, candName?: string): void => {
           const id = joinModelValue(nextBare, nextOneM);
-          const keptName = m.name && m.name !== bareId ? m.name : undefined;
+          const keptName = candName ?? (m.name && m.name !== bareId ? m.name : undefined);
           touch(
             models.map((row, i) =>
               i === idx ? { ...row, id, ...(keptName ? { name: keptName } : { name: undefined }) } : row,
@@ -1011,7 +1016,7 @@ function ModelListEditor({
               value={bareId}
               options={candidateOptions}
               creatable
-              onChange={(v) => put(v, oneM)}
+              onChange={(v) => put(v, oneM, candidateNameOf(candidateOptions, v))}
               placeholder={t('cfg.setup.fieldBindModel')}
               searchPlaceholder={t('cfg.setup.modelsPick')}
               className="flex-1"
@@ -1758,7 +1763,11 @@ function GatewayForm({
                         profileCandidates[g.id] && profileCandidates[g.id]!.length > 0 && !gateway.singleModelField && draftModels.length === 0
                           ? () =>
                               patchProfileDraft(g.id, {
-                                models: (profileCandidates[g.id] ?? []).map((c, i) => ({ id: c.id, ...(i === 0 ? { tier: 'default' } : {}) })),
+                                models: (profileCandidates[g.id] ?? []).map((c, i) => ({
+                                  id: c.id,
+                                  ...(c.name && c.name !== c.id ? { name: c.name } : {}),
+                                  ...(i === 0 ? { tier: 'default' } : {}),
+                                })),
                               })
                           : null
                       }
@@ -1874,7 +1883,14 @@ function GatewayForm({
                   ? () =>
                       setNewProfileDraft((d) =>
                         d
-                          ? { ...d, models: (profileCandidates[NEW_PROFILE_ID] ?? []).map((c, i) => ({ id: c.id, ...(i === 0 ? { tier: 'default' } : {}) })) }
+                          ? {
+                              ...d,
+                              models: (profileCandidates[NEW_PROFILE_ID] ?? []).map((c, i) => ({
+                                id: c.id,
+                                ...(c.name && c.name !== c.id ? { name: c.name } : {}),
+                                ...(i === 0 ? { tier: 'default' } : {}),
+                              })),
+                            }
                           : d,
                       )
                   : null

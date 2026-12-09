@@ -289,17 +289,38 @@ describe('claude 配置面', () => {
       authToken: 'tk',
       models: [
         { id: 'gw-a', tier: 'default' },
-        { id: 'gw-o', tier: 'opus' },
+        { id: 'gw-o', tier: 'opus', name: 'Opus 5.5 via GW' },
       ],
       wireFormat: 'anthropic',
     });
     const env = out.values.env as Record<string, string>;
     expect(env.ANTHROPIC_MODEL).toBe('gw-a');
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('gw-o');
+    // 展示名随档落 _MODEL_NAME（/model picker 行名）
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME).toBe('Opus 5.5 via GW');
     // 整组替换：未填槽 = 删键（sonnet 原有键被清，haiku/fable 不出现）
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME).toBeUndefined();
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined();
     expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined();
+  });
+
+  it('gateway apply 带 models：展示名与 id 相同/缺省不落 _MODEL_NAME 键，残留旧名清掉', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    const out = gw.apply({
+      view: { env: { ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: 'stale-name' } },
+      baseUrl: 'https://gw',
+      authToken: 'tk',
+      models: [
+        { id: 'gw-o', tier: 'opus', name: 'gw-o' },
+        { id: 'gw-s', tier: 'sonnet', name: 'Sonnet via GW' },
+      ],
+      wireFormat: 'anthropic',
+    });
+    const env = out.values.env as Record<string, string>;
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('gw-o');
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME).toBeUndefined();
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME).toBe('Sonnet via GW');
   });
 
   it('gateway apply 带 models：无 tier 成员回落 default 槽', () => {
@@ -330,7 +351,7 @@ describe('claude 配置面', () => {
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('keep-me');
   });
 
-  it('gateway reset：网关四键 + 五档别名键全清', () => {
+  it('gateway reset：网关四键 + 五档别名键（含 _MODEL_NAME 展示名）全清', () => {
     const gw = CLAUDE_CONFIG.gateway!;
     const out = gw.reset({
       env: {
@@ -338,6 +359,7 @@ describe('claude 配置面', () => {
         ANTHROPIC_AUTH_TOKEN: 't',
         ANTHROPIC_MODEL: 'm',
         ANTHROPIC_DEFAULT_OPUS_MODEL: 'o',
+        ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: 'Opus via GW',
         ANTHROPIC_DEFAULT_FABLE_MODEL: 'f',
         OTHER: 'keep',
       },
