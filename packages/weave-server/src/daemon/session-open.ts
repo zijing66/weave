@@ -75,6 +75,10 @@ export async function spawnHeadlessInstance(
     instanceId?: string;
     /** 已知 sessionId（resume 路径）：`/tui fullscreen` 引导按会话去重。 */
     sessionId?: string;
+    /** 已知 sessionId（resume / precreate 预建）：建行即绑，先绑再推快照——
+     *  resume 的会话已有真卡片，绑定落在 onStatusChange 推帧之后会让前端拿到
+     *  未绑行出占位卡（且 bindSession 不触发推帧，占位卡悬到下一拍才有机会退场）。 */
+    harnessSessionId?: string | null;
     headlessEnv?: boolean;
     /** 能力面 launchEnv()：spawn 时现算的宿主必需 env（agy 网关键兜底）。 */
     launchEnv?: Record<string, string>;
@@ -130,6 +134,7 @@ export async function spawnHeadlessInstance(
         },
       },
       meta,
+      { harnessSessionId: payload.harnessSessionId ?? payload.sessionId ?? null },
     );
     return { ok: true, instanceId };
   } catch (e) {
@@ -419,15 +424,15 @@ export async function openSessionTerminal(
         args,
         cwd: runCwd,
         sessionId,
+        // 起手绑定：resume 的 sessionId 已知（宿主会话 id）——spawn 建行即绑、
+        // 先绑再推快照，不等懒触发的首个 hook 事件（恢复场景的占位双卡窗口归零；
+        // 后续 TUI 内 /resume 换会话仍由 inbox handoff 的 force 分支管）。
+        harnessSessionId: sessionId,
         launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
         resolvedCommand: spec.resolveBin?.() ?? undefined,
         missingSupervisorStatus: 503,
       });
       if (!spawned.ok) return spawned;
-      // 起手绑定：resume 的 sessionId 已知（宿主会话 id），实例行在 spawnInstance
-      // 内已落库——立即绑上，不等懒触发的首个 hook 事件（恢复场景的占位双卡
-      // 窗口归零；后续 TUI 内 /resume 换会话仍由 inbox handoff 的 force 分支管）。
-      deps.agentInstances?.bindSession(spawned.instanceId, sessionId);
       return { ok: true, sessionId, command: argv.join(' '), cwd: runCwd, instanceId: spawned.instanceId };
     }
     if (target) {

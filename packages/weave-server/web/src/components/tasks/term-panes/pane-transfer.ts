@@ -104,16 +104,19 @@ function uuid(): string {
 }
 
 // —— 持窗存活账（跨窗聚焦用）——
-// 内存 Window 引用跨窗刷新即丢（主窗刷新后 focus 静默无效），改走 localStorage
-// 存活账：弹出窗挂载登记、卸载注销，主窗经 `window.open('', name)` 借 **window.name
-// 锚**（open 第二参命中已存在的同名窗不新开、只聚焦）前台化。键 = frameId。
+// 弹出窗挂载登记、卸载注销（键 = frameId）。**聚焦不再借 window.name 锚**
+// （`window.open('', name)` 名字命不中已开窗时本就会开一枚新 about:blank——
+// 重启/杀进程后 unload 没跑、存活键成幽灵，主窗误判「活着」→ 每次点卡片
+// 都弹空窗；PWA standalone 连 named-window 复用登记都没有，恒开空窗）。
+// 全平台统一走 flashPane 广播：弹出窗收到后自己 focus + 亮边框（无跨窗句柄、
+// 无开窗副作用）。存活账只剩一个消费者：下方的死键清扫。
 
 /** 弹出窗登记自己活着（PaneFramePage 挂载即调）。 */
 export function markFrameWindowAlive(frameId: string): void {
   try {
     localStorage.setItem(ALIVE_PREFIX + frameId, '1');
   } catch {
-    /* 写不进退化为无直聚焦（flashPane 广播兜底还在） */
+    /* 写不进只是清扫账缺一行，无功能影响 */
   }
 }
 
@@ -126,23 +129,9 @@ export function markFrameWindowDead(frameId: string): void {
   }
 }
 
-/** 独立 App 窗（Edge「生成 APP」等 PWA standalone 形态）：app 窗之间没有
- *  named-window 复用登记，`window.open('', name)` 恒新开一枚 about:blank 空窗
- *  ——「借 window.name 锚聚焦」在此形态原理上不成立，一律不走（回落 flashPane）。 */
-function isStandaloneApp(): boolean {
-  try {
-    return (
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as { standalone?: boolean }).standalone === true
-    );
-  } catch {
-    return false;
-  }
-}
-
-/** 前台化持窗：存活账命中且记录还在才试（借 window.name 锚聚焦，不新开窗）；
- *  命不中或借锚失败回 false——调用方回落 flashPane 广播认领。顺手摘死映射
- *  （记录已删 = 窗必死，键是残留）。 */
+/** 前台化持窗：恒走 flashPane 广播（见上——window.name 锚聚焦已退役）。
+ *  顺手摘死映射（记录已删 = 窗必死，键是残留）。恒回 false：调用方本就
+ *  把它当「尽力而为」，flashPane 是唯一认领通道。 */
 export function focusFrameWindow(frameId: string): boolean {
   let alive = false;
   let frameLive = false;
@@ -152,19 +141,8 @@ export function focusFrameWindow(frameId: string): boolean {
   } catch {
     return false;
   }
-  if (!frameLive) {
-    if (alive) markFrameWindowDead(frameId);
-    return false;
-  }
-  if (!alive) return false;
-  if (isStandaloneApp()) return false;
-  try {
-    const win = window.open('', WINDOW_PREFIX + frameId);
-    win?.focus();
-    return win != null;
-  } catch {
-    return false;
-  }
+  if (!frameLive && alive) markFrameWindowDead(frameId);
+  return false;
 }
 
 export function frameLayoutOf(frame: PaneTransfer): LayoutNode | null {

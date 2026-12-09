@@ -289,6 +289,35 @@ describe('scaffoldCoordinator', () => {
     }
   });
 
+  it('token 不拐带：已注册项目复用库值；盘上已有 token 绝不重写（另一实例跑 scaffold 不能断活实例的 hook）', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord6-'));
+    try {
+      // 场景 1：库已注册（reused）→ token 用库值，与盘上一致。
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      const first = await scaffoldCoordinator({ projects, roles }, root);
+      if (!first.ok) throw new Error('scaffold failed');
+      const registered = projects.getByPath(path.resolve(root))!;
+      const dbToken = registered.token;
+      const diskToken = readFileSync(path.join(root, '.weave', 'token'), 'utf-8').trim();
+      expect(diskToken).toBe(dbToken);
+      // 场景 2：另一个空库的 daemon（如测试实例）对同一仓再跑 scaffold——
+      // 它自己的库会生成新 token，但**盘上已有的 token 绝不重写**（否则活实例
+      // 的 hook 采集凭据被拐走，2026-12-09 实测事件全丢）。
+      const db2 = openDatabase(':memory:');
+      const projects2 = new ProjectRepository(db2);
+      const roles2 = new RpgRoleRepository(db2);
+      const second = await scaffoldCoordinator({ projects: projects2, roles: roles2 }, root);
+      if (!second.ok) throw new Error('scaffold failed');
+      expect(readFileSync(path.join(root, '.weave', 'token'), 'utf-8').trim()).toBe(diskToken);
+      db.close();
+      db2.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('出厂 skill 不覆盖用户同名（改后的 SKILL.md 幂等跳过）', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord3-'));
     try {
