@@ -145,6 +145,10 @@ export interface SetupStep {
     loginCommand: string | null;
     /** ok 走的是自定义网关而非官方登录（显示区分）。 */
     viaGateway: boolean | null;
+    /** 官方路活检测能力位（真探针在 /harness-config/auth-check）。 */
+    canCheckOfficial: boolean;
+    /** 网关路活检测能力位。 */
+    canCheckGateway: boolean;
   } | null;
   /** 登录与网关步：自定义网关（null = 无网关面）。 */
   gateway?: {
@@ -295,7 +299,7 @@ export const configApi = {
    * 带 projectId = 项目级上下文（仅支持项目级覆盖的 harness）。 */
   postConfigGateway: (body: {
     harness: Harness;
-    action?: 'apply' | 'save' | 'activate' | 'reset' | 'list' | 'remove' | 'preview' | 'selectModel';
+    action?: 'apply' | 'save' | 'activate' | 'reset' | 'list' | 'remove' | 'rename' | 'preview' | 'selectModel';
     file?: ConfigFileId;
     projectId?: number | null;
     id?: string;
@@ -319,6 +323,15 @@ export const configApi = {
     projectId?: number | null;
   }): Promise<PermissionsActionResponse> =>
     apiFetch<PermissionsActionResponse>('/harness-config/permissions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** 认证/连通活检测（步二折叠条展开时真跑一枪）：target = official / gateway。 */
+  postConfigAuthCheck: (body: {
+    harness: Harness;
+    target: 'official' | 'gateway';
+  }): Promise<{ reachable: boolean; authenticated: boolean }> =>
+    apiFetch<{ reachable: boolean; authenticated: boolean }>('/harness-config/auth-check', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

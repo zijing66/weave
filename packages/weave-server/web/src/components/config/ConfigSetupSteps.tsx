@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CircleCheck,
   CircleDashed,
@@ -27,7 +27,9 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { Switch } from '@/components/ui/switch';
+import { Skeleton } from '@/components/ui/skeleton';
 import { copyText } from '@/lib/clipboard';
+import { formatStamp } from '@/lib/hook-payload';
 import { joinModelValue, splitModelValue } from '@/lib/config-form';
 import { DiffDialog } from './DiffDialog';
 import { HarnessConfigPanel } from './HarnessConfigPanel';
@@ -157,8 +159,19 @@ export function ConfigSetupSteps({
         </div>
 
         {/* 步骤条：恒单行等分（步骤条只许一行）；chip 内图标+标签、状态文字在其下，
-            标签过长换行不截断——窄屏文字也全可见 */}
+            标签过长换行不截断——窄屏文字也全可见。首拉未回 = 同形状骨架（四 chip
+            + 内容块），不用「…」文本（形状跳变刺眼）。 */}
         <div className="flex w-full items-stretch gap-1 pt-2">
+          {!steps &&
+            [0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex min-w-0 flex-1 items-center gap-1">
+                {i > 0 && <span className="h-px w-3 shrink-0 bg-edge/[0.14]" aria-hidden />}
+                <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-2 sm:flex-row sm:gap-1.5">
+                  <Skeleton className="h-3.5 w-3.5 shrink-0 rounded" />
+                  <Skeleton className="h-3 w-14" />
+                </div>
+              </div>
+            ))}
           {(steps ?? []).map((step, i) => {
             const Icon = stateIcon(step.state, busy[step.id] === true);
             const active = selected === step.id;
@@ -190,8 +203,8 @@ export function ConfigSetupSteps({
               </div>
             );
           })}
-          {!steps && <span className="py-1 text-11 text-neutral-500">…</span>}
         </div>
+        {!steps && <Skeleton className="mt-2 h-24 w-full rounded-lg" />}
 
         {/* 选中步骤的功能操作区：四步同一容器（标题行 + 步内容 + 上下步导航）——
             通用配置步的内容 = manage 配置面板（档位/漂移/快照备份），其余步 = StepActions */}
@@ -372,9 +385,10 @@ function PermissionForm({
   const t = useT();
   const { show } = useToast();
   const perms = step.permissions!;
-  // 已配置 = 跟随现值；未配置 = 预选推荐档。setMode 只在确认落定后调——
+  // 已配置 = 跟随现值；未配置 = 空选项（''，预选推荐档但未落盘——预选值直接
+  // 点选会被同值短路，永远写不进去，2026-12-08 实测）。setMode 只在确认落定后调——
   // 确认弹层取消时受控下拉自动回显旧值。
-  const [mode, setMode] = useState<string>(perms.current ?? perms.recommended);
+  const [mode, setMode] = useState<string>(perms.current ?? '');
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ before: string; after: string } | null>(null);
   const [pendingRun, setPendingRun] = useState<(() => Promise<void>) | null>(null);
@@ -398,9 +412,11 @@ function PermissionForm({
     }
   };
 
-  /** 下拉切档即触发：两拍确认后才改受控值（取消 = 下拉回显旧档）。 */
+  /** 下拉切档即触发：两拍确认后才改受控值（取消 = 下拉回显旧档）。空选项 = 仅
+   * 展示推荐档，选定即写（未配置态也一条路落盘）。 */
   const switchTo = (modeId: string): void => {
-    if (modeId === mode) return;
+    if (modeId !== '' && modeId === mode) return;
+    if (modeId === '') return;
     void previewThen(
       async () => {
         setSaving(true);
@@ -426,7 +442,7 @@ function PermissionForm({
         try {
           await api.postConfigPermissions({ harness, projectId, action: 'reset', confirm: true });
           show('success', t('cfg.setup.permissionsCleared'));
-          setMode(perms.recommended);
+          setMode('');
           onDone();
         } catch (e) {
           show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
@@ -441,15 +457,20 @@ function PermissionForm({
   return (
     <div className="space-y-2">
       <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.permissionsHint')}</p>
-      {/* 恒下拉（未配置默认预选推荐档）：切换即两拍确认，视图两态一致 */}
+      {/* 恒下拉（未配置 = 空选项显示推荐档占位；选定即两拍确认落盘） */}
       <div className="flex flex-wrap items-center gap-2">
         <Combobox
           value={mode}
-          options={perms.modes.map((m) => ({
-            value: m.id,
-            label: m.id === perms.recommended ? `${m.label} (${t('cfg.setup.permissionsRecommended')})` : m.label,
-            hint: m.description,
-          }))}
+          options={[
+            ...(perms.current == null
+              ? [{ value: '', label: t('cfg.setup.permissionsUnset'), hint: t('cfg.setup.permissionsUnsetHint') }]
+              : []),
+            ...perms.modes.map((m) => ({
+              value: m.id,
+              label: m.id === perms.recommended ? `${m.label} (${t('cfg.setup.permissionsRecommended')})` : m.label,
+              hint: m.description,
+            })),
+          ]}
           onChange={switchTo}
           searchPlaceholder={t('cfg.setup.permissionsPick')}
           className="max-w-md min-w-56"
@@ -484,8 +505,8 @@ function PermissionForm({
         title={t('cfg.setup.previewTitle')}
         beforeLabel={t('cfg.setup.previewBefore')}
         afterLabel={t('cfg.setup.previewAfter')}
-        before=""
-        after=""
+        before={preview?.before ?? ''}
+        after={preview?.after ?? ''}
         split
         footer={
           <>
@@ -518,7 +539,69 @@ function PermissionForm({
   );
 }
 
-/** 步二 · 登录与网关：官方认证态 + 自定义网关（两段合一；网关段 = 档案折叠条/表单/测试）。 */
+/** 活检测结果两行（连通 / 认证——各一行，标题下方）：running = 转圈占位，
+ * idle = 未检测（不自动跑，摆「未检测」占位 + 手动检测钮——探针要真发网络请求，
+ * 展开即跑拖慢打开速度；结果+检测时刻缓存在浏览器本地，下一次打开直接显示）。 */
+function AuthCheckRows({
+  state,
+  checkedAt,
+  onRerun,
+}: {
+  state: 'idle' | 'running' | { reachable: boolean; authenticated: boolean };
+  /** 上次真跑完成时刻（epoch ms；缓存命中时随结果一起回显）。 */
+  checkedAt: number | null;
+  onRerun: () => void;
+}) {
+  const t = useT();
+  const row = (ok: boolean | null, label: string): React.ReactNode => (
+    <div className="flex items-center gap-1.5">
+      {ok === null ? (
+        <RefreshCw className="size-3 shrink-0 animate-spin text-neutral-500" />
+      ) : ok ? (
+        <CircleCheck className="size-3 shrink-0 text-emerald-400" />
+      ) : (
+        <CircleDashed className="size-3 shrink-0 text-neutral-600" />
+      )}
+      <span className={cn('text-11', ok === true ? 'text-emerald-400' : ok === false ? 'text-neutral-500' : 'text-neutral-400')}>
+        {label}
+      </span>
+    </div>
+  );
+  const at = checkedAt ? formatStamp(new Date(checkedAt).toISOString()) : null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      {state === 'running'
+        ? row(null, t('cfg.setup.checkRunning'))
+        : state === 'idle'
+          ? row(false, t('cfg.setup.checkNotRun'))
+          : (
+            <>
+              {row(state.reachable, t('cfg.setup.checkReachable'))}
+              {row(state.authenticated, t('cfg.setup.checkAuthenticated'))}
+            </>
+          )}
+      {at && state !== 'running' && (
+        <Tooltip label={t('cfg.setup.checkAt')}>
+          <span className="text-10 text-neutral-600">{t('cfg.setup.checkAtShort', { time: at })}</span>
+        </Tooltip>
+      )}
+      {state !== 'running' && (
+        <Tooltip label={t('cfg.setup.recheck')}>
+          <button
+            onClick={onRerun}
+            className="rounded p-0.5 text-neutral-600 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
+          >
+            <RefreshCw className="size-3" />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+/** 步二 · 登录与网关：两条认证路（官方登录 / 自定义网关）折叠条互切（单选，同
+ * 档案折叠条形态——头行带认证态摘要与 switch，展开各自的操作区）。状态行恒在
+ * 标题下方（当前生效路 = 官方认证态 / 网关连通+认证态，各一行）。 */
 function AuthGatewayActions({
   step,
   harness,
@@ -535,46 +618,173 @@ function AuthGatewayActions({
   const t = useT();
   const auth = step.auth;
   const gw = step.gateway;
+  // 展开路（单选）：缺省 = 官方已走网关或网关已配 → 网关；否则官方登录
+  const [route, setRoute] = useState<'official' | 'gateway'>(
+    (auth?.viaGateway || (gw?.state === 'ok' && !auth?.state)) ? 'gateway' : 'official',
+  );
+  // 展开路的活检测（连通 / 认证各一行，标题下方）：**不自动跑**——探针要真发网络
+  // 请求，展开即跑拖慢打开；结果缓存在浏览器本地（按 harness+target 分键），展开时
+  // 直接显示上次缓存，点「重新检测」才真跑一次。
+  type CheckResult = { reachable: boolean; authenticated: boolean };
+  type CheckState = 'idle' | 'running' | CheckResult;
+  const checkCacheKey = (target: 'official' | 'gateway'): string => `weave:authcheck:${harness}:${target}`;
+  const readCheckCacheAt = (target: 'official' | 'gateway'): number | null => {
+    try {
+      const raw = localStorage.getItem(checkCacheKey(target));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { checkedAt?: unknown };
+      return typeof parsed.checkedAt === 'number' ? parsed.checkedAt : null;
+    } catch {
+      return null;
+    }
+  };
+  const [checkState, setCheckState] = useState<{ official: CheckState; gateway: CheckState }>(() => {
+    const read = (target: 'official' | 'gateway'): CheckState => {
+      try {
+        const raw = localStorage.getItem(checkCacheKey(target));
+        if (!raw) return 'idle';
+        const parsed = JSON.parse(raw) as CheckResult;
+        if (typeof parsed.reachable !== 'boolean' || typeof parsed.authenticated !== 'boolean') return 'idle';
+        return parsed;
+      } catch {
+        return 'idle';
+      }
+    };
+    return { official: read('official'), gateway: read('gateway') };
+  });
+  // 检测完成时刻（随缓存持久化，结果旁展示「检测于 hh:mm:ss」）
+  const [checkedAt, setCheckedAt] = useState<{ official: number | null; gateway: number | null }>(() => ({
+    official: readCheckCacheAt('official'),
+    gateway: readCheckCacheAt('gateway'),
+  }));
+  const runCheck = useCallback(
+    (target: 'official' | 'gateway'): void => {
+      const can = target === 'official' ? (auth?.canCheckOfficial ?? false) : (auth?.canCheckGateway ?? false) && (gw?.state === 'ok');
+      if (!can) return;
+      setCheckState((c) => ({ ...c, [target]: 'running' }));
+      api
+        .postConfigAuthCheck({ harness, target })
+        .then((r) => {
+          const stamp = { ...r, checkedAt: Date.now() };
+          try {
+            localStorage.setItem(checkCacheKey(target), JSON.stringify(stamp));
+          } catch {
+            // 存不下（隐私模式等）= 只当次会话有效，不拦展示
+          }
+          setCheckState((c) => ({ ...c, [target]: r }));
+          setCheckedAt((c) => ({ ...c, [target]: stamp.checkedAt }));
+        })
+        .catch(() => {
+          setCheckState((c) => ({ ...c, [target]: { reachable: false, authenticated: false } }));
+          setCheckedAt((c) => ({ ...c, [target]: Date.now() }));
+        });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [harness, auth?.canCheckOfficial, auth?.canCheckGateway, gw?.state],
+  );
+  if (!auth && !gw) {
+    return step.reason ? <p className="text-10 text-neutral-600">{step.reason}</p> : null;
+  }
+  // 当前生效路 = 官方（网关没在生效：未配置或只存了档案没激活）
+  const officialActive = !(gw?.state === 'ok' && gw?.current);
+  const { show } = useToast();
+  const [switchingOfficial, setSwitchingOfficial] = useState(false);
+  /** 切回官方 = 清网关生效键（reset，只删网关键不动凭据；成功后 onDone 重拉步骤态）。 */
+  const switchToOfficial = async (): Promise<void> => {
+    setSwitchingOfficial(true);
+    try {
+      await api.postConfigGateway({ harness, action: 'reset', projectId: projectId ?? null });
+      onDone();
+    } catch (e) {
+      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+    } finally {
+      setSwitchingOfficial(false);
+    }
+  };
   return (
-    <div className="space-y-3">
+    <div className="space-y-1">
       {auth && (
-        <div className="space-y-1">
-          <span className="text-10 font-semibold uppercase tracking-wide text-neutral-500">
-            {t('cfg.setup.authSection')}
-          </span>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            {auth.state === 'ok' && <CircleCheck className="size-3.5 shrink-0 text-emerald-400" />}
-            {auth.state === 'pending' && <CircleDashed className="size-3.5 shrink-0 text-neutral-500" />}
+        <div className={cn('rounded-lg border', route === 'official' ? 'border-edge/[0.14]' : 'border-edge/[0.06]')}>
+          <button
+            type="button"
+            onClick={() => setRoute('official')}
+            aria-expanded={route === 'official'}
+            className="flex min-w-0 w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-left"
+          >
+            {route === 'official' ? <ChevronDown className="size-3 shrink-0 text-neutral-600" /> : <ChevronRight className="size-3 shrink-0 text-neutral-600" />}
+            <span className="text-11 font-medium text-neutral-200">{t('cfg.setup.authSection')}</span>
             <span
               className={cn(
-                'text-11 font-medium',
-                auth.state === 'ok' ? 'text-emerald-400' : 'text-neutral-300',
+                'text-10',
+                auth.state === 'ok' && !auth.viaGateway ? 'text-emerald-400' : 'text-neutral-600',
               )}
             >
               {auth.state === 'ok'
                 ? auth.viaGateway
-                  ? t('cfg.setup.authViaGateway')
+                  ? t('cfg.setup.authInactiveRoute')
                   : t('cfg.setup.authOk')
                 : auth.state === 'pending'
                   ? t('cfg.setup.authPending')
                   : t('cfg.setup.authUnknown')}
             </span>
-            {auth.detail && <span className="text-10 text-neutral-600">{auth.detail}</span>}
-          </div>
-          {auth.state === 'pending' && (
-            <p className="text-10 leading-relaxed text-neutral-600">
-              {auth.loginCommand
-                ? t('cfg.setup.loginHintCmd', { command: auth.loginCommand })
-                : t('cfg.setup.authHint', { bin })}
-            </p>
-          )}
-          {auth.state !== 'ok' && auth.reason && (
-            <p className="text-10 leading-relaxed text-neutral-600">{auth.reason}</p>
+            {/* 切换开关（与网关档案行同款互斥语义）：开 = 当前走官方；点开 = 清网关键切回官方 */}
+            <Switch
+              checked={officialActive}
+              disabled={switchingOfficial}
+              title={officialActive ? t('cfg.setup.authActiveSwitch') : t('cfg.setup.authSwitchTo')}
+              onChange={(on) => {
+                if (on) void switchToOfficial();
+              }}
+            />
+          </button>
+          {route === 'official' && (
+            <div className="space-y-1 border-t border-edge/[0.06] px-2 py-2">
+              {/* 活检测两行（标题下方）：官方可连通 / 官方已认证——缓存优先，点钮才真跑。
+                  登录态摘要已折叠条头行，这里不再重复摆状态行。 */}
+              {auth.canCheckOfficial && (
+                <AuthCheckRows state={checkState.official} checkedAt={checkedAt.official} onRerun={() => runCheck('official')} />
+              )}
+              {auth.detail && <p className="text-10 text-neutral-600">{auth.detail}</p>}
+              {auth.state === 'pending' && (
+                <p className="text-10 leading-relaxed text-neutral-600">
+                  {auth.loginCommand
+                    ? t('cfg.setup.loginHintCmd', { command: auth.loginCommand })
+                    : t('cfg.setup.authHint', { bin })}
+                </p>
+              )}
+              {auth.state !== 'ok' && auth.reason && (
+                <p className="text-10 leading-relaxed text-neutral-600">{auth.reason}</p>
+              )}
+            </div>
           )}
         </div>
       )}
-      {gw && <GatewayForm gateway={gw} harness={harness} projectId={projectId} onDone={onDone} />}
-      {!auth && !gw && step.reason && <p className="text-10 text-neutral-600">{step.reason}</p>}
+      {gw && (
+        <div className={cn('rounded-lg border', route === 'gateway' ? 'border-edge/[0.14]' : 'border-edge/[0.06]')}>
+          <button
+            type="button"
+            onClick={() => setRoute('gateway')}
+            aria-expanded={route === 'gateway'}
+            className="flex min-w-0 w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-left"
+          >
+            {route === 'gateway' ? <ChevronDown className="size-3 shrink-0 text-neutral-600" /> : <ChevronRight className="size-3 shrink-0 text-neutral-600" />}
+            <span className="text-11 font-medium text-neutral-200">{t('cfg.setup.gatewaySection')}</span>
+            <span className={cn('text-10', gw.state === 'ok' ? 'text-emerald-400' : 'text-neutral-600')}>
+              {gw.state === 'ok' ? t('cfg.setup.gatewayOk') : t('cfg.setup.gatewayPending')}
+            </span>
+          </button>
+          {route === 'gateway' && (
+            <div className="space-y-1 border-t border-edge/[0.06] px-2 py-2">
+              {/* 活检测两行（标题下方）：网关可连通 / 网关认证通过（能拉模型列表）——
+                  前提 = 当前已激活；缓存优先，点钮才真跑 */}
+              {auth?.canCheckGateway && gw.state === 'ok' && (
+                <AuthCheckRows state={checkState.gateway} checkedAt={checkedAt.gateway} onRerun={() => runCheck('gateway')} />
+              )}
+              <GatewayForm gateway={gw} harness={harness} projectId={projectId} onDone={onDone} />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -589,6 +799,39 @@ const FILE_LABEL: Record<ConfigFileId, MessageKey> = {
   projectLocal: 'cfg.file.projectLocal',
   global: 'cfg.file.global',
 };
+/**
+ * 模型展示名输入（默认与模型名相同——留空即同 id）：窄格贴在模型选择器后；
+ * 值等于裸名时视为「未自定义」，落 undefined（server/harness 缺省 = 同 id）。
+ */
+function ModelNameInput({
+  row,
+  bareId,
+  onChange,
+}: {
+  row: GatewayModelRow | undefined;
+  bareId: string;
+  onChange: (name: string | undefined) => void;
+}) {
+  const t = useT();
+  const custom = row?.name && row.name !== bareId ? row.name : '';
+  return (
+    <Tooltip label={t('cfg.setup.modelNameHint')}>
+      <Input
+        value={custom}
+        onChange={(e) => {
+          const v = e.target.value.trim();
+          onChange(v && v !== bareId ? v : undefined);
+        }}
+        placeholder={bareId || t('cfg.setup.modelNamePlaceholder')}
+        name={`weaveSetupModelName_${bareId}`}
+        autoComplete="off"
+        spellCheck={false}
+        className="w-36 shrink-0"
+      />
+    </Tooltip>
+  );
+}
+
 /**
  * 模型清单编辑器（三形态随面下发词表分流，web 零 harness 名）：单值制 = 一格输入；
  * 槽位制 = 每槽一行；逐项制 = 键值行（radio 默认位 + 删除）。测过连通（有候选）=
@@ -613,28 +856,37 @@ function ModelListEditor({
   const touch = (next: GatewayModelRow[]): void => onChange(next);
 
   if (gateway.singleModelField) {
-    return candidateOptions ? (
-      <Combobox
-        value={models[0]?.id ?? ''}
-        options={candidateOptions}
-        creatable
-        onChange={(v) => touch(v ? [{ id: v }] : [])}
-        placeholder={t('cfg.setup.fieldBindModel')}
-        searchPlaceholder={t('cfg.setup.modelsPick')}
-        className="max-w-md"
-      />
-    ) : (
-      <Input
-        value={models[0]?.id ?? ''}
-        onChange={(e) => {
-          const v = e.target.value.trim();
-          touch(v ? [{ id: v }] : []);
-        }}
-        placeholder={t('cfg.setup.fieldBindModel')}
-        name="weaveSetupGatewayModel"
-        autoComplete="off"
-        spellCheck={false}
-      />
+    const row = models[0];
+    const { model: bareId, oneM } = row ? splitModelValue(row.id) : { model: '', oneM: false };
+    const setOneM = (on: boolean): void => touch(models.map((m) => ({ ...m, id: joinModelValue(splitModelValue(m.id).model, on) })));
+    return (
+      <div className="flex items-center gap-1.5">
+        {candidateOptions ? (
+          <Combobox
+            value={bareId}
+            options={candidateOptions}
+            creatable
+            onChange={(v) => touch(v ? [{ id: joinModelValue(v, oneM) }] : [])}
+            placeholder={t('cfg.setup.fieldBindModel')}
+            searchPlaceholder={t('cfg.setup.modelsPick')}
+            className="max-w-md flex-1"
+          />
+        ) : (
+          <Input
+            value={bareId}
+            onChange={(e) => {
+              const v = e.target.value.trim();
+              touch(v ? [{ id: joinModelValue(v, oneM) }] : []);
+            }}
+            placeholder={t('cfg.setup.fieldBindModel')}
+            name="weaveSetupGatewayModel"
+            autoComplete="off"
+            spellCheck={false}
+            className="max-w-md flex-1"
+          />
+        )}
+        <OneMToggle disabled={!row} checked={oneM} onChecked={setOneM} />
+      </div>
     );
   }
 
@@ -643,32 +895,36 @@ function ModelListEditor({
       <div className="space-y-1">
         {gateway.modelSlots.map((slot) => {
           const hit = models.find((m) => m.tier === slot.id);
+          const { model: bareId, oneM } = hit ? splitModelValue(hit.id) : { model: '', oneM: false };
+          const put = (nextBare: string, nextOneM: boolean): void => {
+            const without = models.filter((m) => m.tier !== slot.id);
+            const id = joinModelValue(nextBare, nextOneM);
+            if (!id) {
+              touch(without);
+              return;
+            }
+            const keptName = hit?.name && hit.name !== bareId ? hit.name : undefined;
+            touch([...without, { id, tier: slot.id, ...(keptName ? { name: keptName } : {}) }]);
+          };
           return (
             <div key={slot.id} className="flex items-center gap-1.5">
-              <span className="w-28 shrink-0 truncate text-10 text-neutral-500" title={slot.label}>
+              <span className="w-48 shrink-0 truncate text-10 text-neutral-500" title={slot.label}>
                 {slot.label}
               </span>
               {candidateOptions ? (
                 <Combobox
-                  value={hit?.id ?? ''}
+                  value={bareId}
                   options={candidateOptions}
                   creatable
-                  onChange={(v) => {
-                    const without = models.filter((m) => m.tier !== slot.id);
-                    touch(v ? [...without, { id: v, tier: slot.id }] : without);
-                  }}
+                  onChange={(v) => put(v, oneM)}
                   placeholder={slot.optional ? t('cfg.setup.modelsSlotOptional') : t('cfg.setup.modelsPick')}
                   searchPlaceholder={t('cfg.setup.modelsPick')}
                   className="flex-1"
                 />
               ) : (
                 <Input
-                  value={hit?.id ?? ''}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    const without = models.filter((m) => m.tier !== slot.id);
-                    touch(v.trim() ? [...without, { id: v.trim(), tier: slot.id }] : without);
-                  }}
+                  value={bareId}
+                  onChange={(e) => put(e.target.value.trim(), oneM)}
                   placeholder={slot.optional ? t('cfg.setup.modelsSlotOptional') : ''}
                   name={`weaveSetupGatewaySlot_${slot.id}`}
                   autoComplete="off"
@@ -676,19 +932,8 @@ function ModelListEditor({
                   className="flex-1"
                 />
               )}
-              {/* 1m 上下文组后缀勾选（web 侧值变换，server/harness 不感知）；空行置灰 */}
-              <label className={cn('flex shrink-0 items-center gap-1 text-10 text-neutral-500', !hit && 'opacity-40')}>
-                <input
-                  type="checkbox"
-                  disabled={!hit}
-                  checked={hit ? splitModelValue(hit.id).oneM : false}
-                  onChange={(e) => {
-                    const { model: bare } = splitModelValue(hit!.id);
-                    touch(models.map((m) => (m.tier === slot.id ? { ...m, id: joinModelValue(bare, e.target.checked) } : m)));
-                  }}
-                />
-                1m
-              </label>
+              <ModelNameInput row={hit} bareId={bareId} onChange={(name) => touch(models.map((mm) => (mm.tier === slot.id ? { ...mm, name } : mm)))} />
+              <OneMToggle disabled={!hit} checked={oneM} onChecked={(v) => put(bareId, v)} />
             </div>
           );
         })}
@@ -698,25 +943,33 @@ function ModelListEditor({
 
   return (
     <div className="space-y-1">
-      {models.map((m, idx) => (
+      {models.map((m, idx) => {
+        const { model: bareId, oneM } = splitModelValue(m.id);
+        const put = (nextBare: string, nextOneM: boolean): void => {
+          const id = joinModelValue(nextBare, nextOneM);
+          const keptName = m.name && m.name !== bareId ? m.name : undefined;
+          touch(
+            models.map((row, i) =>
+              i === idx ? { ...row, id, ...(keptName ? { name: keptName } : { name: undefined }) } : row,
+            ),
+          );
+        };
+        return (
         <div key={idx} className="flex items-center gap-1.5">
           {candidateOptions ? (
             <Combobox
-              value={m.id}
+              value={bareId}
               options={candidateOptions}
               creatable
-              onChange={(v) => touch(models.map((row, i) => (i === idx ? { ...row, id: v } : row)))}
+              onChange={(v) => put(v, oneM)}
               placeholder={t('cfg.setup.fieldBindModel')}
               searchPlaceholder={t('cfg.setup.modelsPick')}
               className="flex-1"
             />
           ) : (
             <Input
-              value={m.id}
-              onChange={(e) => {
-                const v = e.target.value;
-                touch(models.map((row, i) => (i === idx ? { ...row, id: v } : row)));
-              }}
+              value={bareId}
+              onChange={(e) => put(e.target.value, oneM)}
               placeholder={t('cfg.setup.fieldBindModel')}
               name={`weaveSetupGatewayModel_${idx}`}
               autoComplete="off"
@@ -724,6 +977,8 @@ function ModelListEditor({
               className="flex-1"
             />
           )}
+          <ModelNameInput row={m} bareId={bareId} onChange={(name) => touch(models.map((row, i) => (i === idx ? { ...row, name } : row)))} />
+          <OneMToggle checked={oneM} onChecked={(v) => put(bareId, v)} />
           <label className="flex shrink-0 items-center gap-1 text-10 text-neutral-500">
             <input
               type="radio"
@@ -742,7 +997,8 @@ function ModelListEditor({
             </button>
           </Tooltip>
         </div>
-      ))}
+        );
+      })}
       {onBackfill && (
         <button
           onClick={onBackfill}
@@ -752,6 +1008,30 @@ function ModelListEditor({
         </button>
       )}
     </div>
+  );
+}
+
+/** 1m 勾选（小格 checkbox；模型值变体组后缀的 web 侧变换，server/harness 不感知）。 */
+function OneMToggle({
+  checked,
+  disabled,
+  onChecked,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChecked: (v: boolean) => void;
+}) {
+  return (
+    <label className={cn('flex shrink-0 items-center gap-1 text-10 text-neutral-500', disabled && 'opacity-40')}>
+      <input
+        type="checkbox"
+        disabled={disabled}
+        checked={checked}
+        onChange={(e) => onChecked(e.target.checked)}
+        className="h-3 w-3 accent-[var(--w-mac-accent)]"
+      />
+      1m
+    </label>
   );
 }
 
@@ -789,20 +1069,26 @@ function ProfileDraftFields({
   const t = useT();
   return (
     <>
-      <div className="grid gap-1.5 sm:grid-cols-2">
-        <Input
-          value={draft.baseUrl}
-          onChange={(e) => onPatch({ baseUrl: e.target.value.trim() })}
-          placeholder={t('cfg.onboard.fieldBaseUrl')}
-          name={`weaveProfileBaseUrl_${id}`}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <div className="relative">
+      {/* 地址与 Key 各占一行（label 在上、输入框在下；掩码眼睛钮钉在框内右侧） */}
+      <div className="space-y-1.5">
+        <label className="block space-y-0.5">
+          <span className="text-10 text-neutral-500">{t('cfg.onboard.fieldBaseUrl')}</span>
           <Input
+            value={draft.baseUrl}
+            onChange={(e) => onPatch({ baseUrl: e.target.value.trim() })}
+            placeholder={t('cfg.onboard.fieldBaseUrlPlaceholder')}
+            name={`weaveProfileBaseUrl_${id}`}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <label className="relative block space-y-0.5">
+          <span className="text-10 text-neutral-500">{t('cfg.onboard.fieldToken')}</span>
+          <Input
+            type={showToken ? 'text' : 'password'}
             value={draft.authToken}
             onChange={(e) => onPatch({ authToken: e.target.value.trim() })}
-            placeholder={t('cfg.onboard.fieldToken')}
+            placeholder={t('cfg.onboard.fieldTokenPlaceholder')}
             name={`weaveProfileToken_${id}`}
             autoComplete="one-time-code"
             spellCheck={false}
@@ -811,9 +1097,9 @@ function ProfileDraftFields({
             data-1p-ignore
             data-lpignore="true"
             data-bwignore
-            className="masked-input"
+            className="pr-7"
           />
-          <Tooltip label={t('cfg.setup.tokenShow')} className="absolute right-1.5 top-1/2 -translate-y-1/2">
+          <Tooltip label={showToken ? t('cfg.setup.tokenHide') : t('cfg.setup.tokenShow')} className="absolute right-1.5 top-[calc(50%+7px)] -translate-y-1/2">
             <button
               type="button"
               onClick={() => onShowToken(!showToken)}
@@ -822,7 +1108,7 @@ function ProfileDraftFields({
               {showToken ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
             </button>
           </Tooltip>
-        </div>
+        </label>
       </div>
       {(gateway.wireFormats?.length ?? 0) > 1 && (
         <div className="flex items-center gap-1.5">
@@ -1056,6 +1342,18 @@ function GatewayForm({
     );
   };
 
+  /** 档案改名（id/激活态/清单保留；重名 409 → 行上红字，输入框不落值）。 */
+  const renameProfile = async (id: string, name: string, input: HTMLInputElement): Promise<void> => {
+    try {
+      await api.postConfigGateway({ harness, action: 'rename', id, name, projectId: null });
+      show('success', t('cfg.setup.profileRenamed'));
+      onDone();
+    } catch (e) {
+      input.value = gateway.gateways.find((g) => g.id === id)?.name ?? input.value;
+      show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
+    }
+  };
+
   /** 按档案一键激活（模型清单整组切；项目上下文 = 项目级独立激活）。 */
   const activate = async (id: string): Promise<void> => {
     await previewThen(
@@ -1110,15 +1408,18 @@ function GatewayForm({
     }
   };
 
-  // --- 新建虚拟档案条：打开即空白草稿（名字 + 地址/Key 起步为空） ---
+  // --- 新建虚拟档案条：打开即空白草稿；现行网关在而档案清单空（如 agy 直配过
+  // 配置文件从没存过档案）= 预填现行值并拉候选，一拍存档不重录 ---
   const openNewProfile = (): void => {
     setExpandedProfiles((prev) => new Set(prev).add(NEW_PROFILE_ID));
+    const seed = gateway.gateways.length === 0 && cur?.baseUrl ? cur : null;
     setNewProfileDraft({
-      baseUrl: '',
-      authToken: '',
-      wireFormat: gateway.defaultWireFormat,
+      baseUrl: seed?.baseUrl ?? '',
+      authToken: seed?.authToken ?? '',
+      wireFormat: seed?.wireFormat || gateway.defaultWireFormat,
       models: [],
     });
+    if (seed?.baseUrl && seed.authToken) void fetchProfileCandidates(NEW_PROFILE_ID, seed.baseUrl, seed.authToken);
   };
 
   /** 新建草稿保存为具名档案（同名 upsert；保存后收起虚拟条、清草稿）。 */
@@ -1279,7 +1580,7 @@ function GatewayForm({
             onClick={openNewProfile}
             className="shrink-0 rounded-md border border-edge/[0.12] bg-neutral-800 px-2 py-0.5 text-11 text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
           >
-            {t('cfg.setup.profileNew')}
+            {gateway.gateways.length === 0 && cur?.baseUrl ? t('cfg.setup.profileFromLive') : t('cfg.setup.profileNew')}
           </button>
         )}
       </div>
@@ -1354,6 +1655,22 @@ function GatewayForm({
                 {/* 展开态：该档案专属编辑器（草稿预填自档案；未改动收起不落盘） */}
                 {expanded && draft && (
                   <div className="space-y-1.5 border-t border-edge/[0.06] px-2 py-2">
+                    {/* 档案名（可改；rename 保留 id/激活态/清单，重名 409 行上提示） */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 text-10 text-neutral-500">{t('cfg.setup.fieldName')}</span>
+                      <Input
+                        defaultValue={g.name}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim();
+                          if (!v || v === g.name) return;
+                          void renameProfile(g.id, v, e.target);
+                        }}
+                        name={`weaveProfileName_${g.id}`}
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="h-6 max-w-52 flex-1 py-0.5 text-11"
+                      />
+                    </div>
                     <ProfileDraftFields
                       draft={draft}
                       gateway={gateway}
@@ -1379,18 +1696,6 @@ function GatewayForm({
                       >
                         {t('cfg.setup.testModel')}
                       </button>
-                      {profileTestNote && (
-                        <span
-                          className={cn(
-                            'min-w-0 truncate text-10',
-                            profileTest === 'ok' ? 'text-emerald-400' : profileTest === 'fail' ? 'text-red-400' : 'text-neutral-500',
-                          )}
-                        >
-                          {profileTestNote}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         disabled={profileSaving || !draft.baseUrl || !draft.authToken}
                         onClick={() => void saveProfile(g)}
@@ -1405,6 +1710,16 @@ function GatewayForm({
                       >
                         {t('cfg.setup.saveActivate')}
                       </button>
+                      {profileTestNote && (
+                        <span
+                          className={cn(
+                            'min-w-0 flex-1 truncate text-10',
+                            profileTest === 'ok' ? 'text-emerald-400' : profileTest === 'fail' ? 'text-red-400' : 'text-neutral-500',
+                          )}
+                        >
+                          {profileTestNote}
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1498,18 +1813,6 @@ function GatewayForm({
               >
                 {t('cfg.setup.testModel')}
               </button>
-              {profileTestNotes[NEW_PROFILE_ID] && (
-                <span
-                  className={cn(
-                    'min-w-0 truncate text-10',
-                    profileTestState[NEW_PROFILE_ID] === 'ok' ? 'text-emerald-400' : profileTestState[NEW_PROFILE_ID] === 'fail' ? 'text-red-400' : 'text-neutral-500',
-                  )}
-                >
-                  {profileTestNotes[NEW_PROFILE_ID]}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
               <button
                 disabled={profileBusy[NEW_PROFILE_ID] === true || !newProfileName.trim() || !newProfileDraft.baseUrl || !newProfileDraft.authToken}
                 onClick={() => void saveNewProfile()}
@@ -1524,6 +1827,16 @@ function GatewayForm({
               >
                 {t('cfg.setup.saveActivate')}
               </button>
+              {profileTestNotes[NEW_PROFILE_ID] && (
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-10',
+                    profileTestState[NEW_PROFILE_ID] === 'ok' ? 'text-emerald-400' : profileTestState[NEW_PROFILE_ID] === 'fail' ? 'text-red-400' : 'text-neutral-500',
+                  )}
+                >
+                  {profileTestNotes[NEW_PROFILE_ID]}
+                </span>
+              )}
               {/* 当前在用自定义网关 → 可切回官方默认 */}
               {gateway.state === 'ok' && (
                 <button
@@ -1593,8 +1906,11 @@ function GatewayForm({
 
 /**
  * 配置查看与编辑抽屉（右锚定，形态同 SkillDetailDrawer）：只有配置树与 raw 编辑，
- * 档位跟随主页面（不出现第二套档位切换）。未保存草稿时关闭走二次确认。
+ * 档位跟随主页面（不出现第二套档位切换）。左缘可拖拽调宽（百分比记忆进
+ * localStorage，缺省 720px 上限 88%）。未保存草稿时关闭走二次确认。
  */
+const DRAWER_WIDTH_KEY = 'weave:cfg-drawer-w';
+
 function ConfigEditorDrawer({
   harness,
   projectId,
@@ -1611,6 +1927,12 @@ function ConfigEditorDrawer({
   onClose: () => void;
 }) {
   const t = useT();
+  // 宽度 = 容器宽的百分比（记忆值；缺省 720px 折算）。拖拽只改本地 state，松手落 localStorage。
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [widthPct, setWidthPct] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(DRAWER_WIDTH_KEY));
+    return saved >= 20 && saved <= 88 ? saved : 0;
+  });
   // Esc 关闭（有草稿走确认）；关闭键在头部
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -1620,8 +1942,38 @@ function ConfigEditorDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const startDrag = (e: React.PointerEvent): void => {
+    e.preventDefault();
+    const host = hostRef.current;
+    if (!host) return;
+    const hostWidth = host.parentElement?.clientWidth ?? window.innerWidth;
+    const move = (ev: PointerEvent): void => {
+      const pct = Math.min(88, Math.max(20, ((hostWidth - ev.clientX) / hostWidth) * 100));
+      setWidthPct(pct);
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setWidthPct((p) => {
+        localStorage.setItem(DRAWER_WIDTH_KEY, String(Math.round(p * 10) / 10));
+        return p;
+      });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   return (
-    <div className="absolute right-0 top-0 h-full w-full lg:w-[min(720px,88%)] z-30 flex flex-col frosted-strong border-l border-edge/[0.08] shadow-mac">
+    <div
+      ref={hostRef}
+      className="absolute right-0 top-0 z-30 flex h-full w-full flex-col frosted-strong border-l border-edge/[0.08] shadow-mac lg:w-[min(720px,88%)]"
+      style={widthPct > 0 ? { width: `${widthPct}%` } : undefined}
+    >
+      {/* 左缘拖拽手柄（窄屏 <lg 恒全宽不出现） */}
+      <div
+        onPointerDown={startDrag}
+        className="absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-mac-accent/30 lg:block"
+      />
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge/[0.06] px-3">
         <SlidersHorizontal className="size-3.5 text-neutral-500" />
         <span className="text-sm font-semibold text-neutral-200">{t('cfg.setup.drawerTitle')}</span>

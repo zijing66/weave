@@ -112,6 +112,16 @@ export async function setActiveGateway(root: string, harness: string, id: string
   await writeStore(root, harness, store);
 }
 
+export async function renameGateway(root: string, harness: string, id: string, name: string): Promise<GatewayStore> {
+  const store = await readStore(root, harness);
+  if (store.gateways.some((g) => g.name === name && g.id !== id)) {
+    throw new Error(`同名档案已存在：${name}`);
+  }
+  store.gateways = store.gateways.map((g) => (g.id === id ? { ...g, name } : g));
+  await writeStore(root, harness, store);
+  return store;
+}
+
 export async function removeGateway(root: string, harness: string, id: string): Promise<GatewayStore> {
   const store = await readStore(root, harness);
   store.gateways = store.gateways.filter((g) => g.id !== id);

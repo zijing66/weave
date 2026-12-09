@@ -32,6 +32,7 @@ import type { MessageKey } from '@/i18n/dict';
 import { ConfigTree, type ConfigTreeHandlers } from './ConfigTree';
 import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { RowEdit } from './ConfigValueRow';
 import { ConfigVault } from './ConfigVault';
@@ -124,6 +125,8 @@ export function HarnessConfigPanel({
   const [filter, setFilter] = useState<Filter>('set');
   /** 每个对象节点的展/收（没记过就看默认：里面有已配置的值就展开）。 */
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  /** 「全部展开/收起」广播（行内 map/array 编辑器的展开态不受 expanded 表管，见 ConfigValueRow）。 */
+  const [collapseSignal, setCollapseSignal] = useState<{ value: boolean; nonce: number }>({ value: true, nonce: 0 });
   const [rawMode, setRawMode] = useState(false);
   const [rawText, setRawText] = useState('');
   const [diffState, setDiffState] = useState<{
@@ -474,6 +477,7 @@ export function HarnessConfigPanel({
     const next: Record<string, boolean> = {};
     for (const node of tree.byPath.values()) if (node.children.length > 0) next[node.path] = open;
     setExpanded(next);
+    setCollapseSignal((s) => ({ value: open, nonce: s.nonce + 1 }));
   };
 
   if (catalog && !catalog.supported) {
@@ -489,9 +493,25 @@ export function HarnessConfigPanel({
   }
 
   if (!catalog || !view) {
+    if (error) {
+      return (
+        <div className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-6 text-center text-xs text-neutral-500">
+          {error}
+        </div>
+      );
+    }
+    // 首拉未回 = 同形状骨架：档位 chip 行 + 落点行 + 内容块（不用「…」，形状跳变刺眼）
     return (
-      <div className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-6 text-center text-xs text-neutral-500">
-        {error ?? '…'}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <div className="flex gap-1">
+            {[0, 1].map((i) => (
+              <Skeleton key={i} className="h-7 w-16 rounded-lg" />
+            ))}
+          </div>
+          <Skeleton className="h-3 w-64" />
+        </div>
+        <Skeleton className="h-40 w-full rounded-xl" />
       </div>
     );
   }
@@ -731,7 +751,7 @@ export function HarnessConfigPanel({
           {tree.nodes.length === 0 && <p className="text-11 text-neutral-500">{t('cfg.empty')}</p>}
           {tree.nodes.length > 0 && (
             <section className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-1.5">
-              <ConfigTree nodes={tree.nodes} handlers={treeHandlers} modelOptions={modelOptions} footer={envFooter} />
+              <ConfigTree nodes={tree.nodes} handlers={treeHandlers} modelOptions={modelOptions} collapseSignal={collapseSignal} footer={envFooter} />
             </section>
           )}
         </>

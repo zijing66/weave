@@ -74,4 +74,53 @@ export const CODEX_AUTH_PROBE: AuthProbeSurface = {
       };
     return { state: 'ok', detail: state, viaGateway: state === 'provider' };
   },
+
+  // 官方路活检测：ChatGPT 登录态落盘判据（认证）；官方端点可达性探 auth.openai.com
+  // 一枪（401/4xx 也算活着——端点应答即网络通）。
+  async checkOfficial(ctx) {
+    let reachable = false;
+    try {
+      const res = await fetch('https://auth.openai.com/.well-known/openid-configuration', {
+        signal: AbortSignal.timeout(8000),
+      });
+      reachable = res.status < 500;
+    } catch {
+      reachable = false;
+    }
+    const authenticated = await oauthConfigured(ctx.homedir);
+    return { reachable, authenticated };
+  },
+
+  // 网关路活检测：活配置指向的 provider 真发一枪——reachable = base_url 应答；
+  // authenticated = 走 model_catalog_json 能列出模型（拉清单能成即认证通过）。
+  async checkGateway(ctx) {
+    try {
+      const raw = parseToml(await readFile(path.join(codexHome(ctx.homedir), 'config.toml'), 'utf-8')) as Record<string, unknown>;
+      const id = raw['model_provider'];
+      if (typeof id !== 'string' || id === 'openai') return { reachable: false, authenticated: false };
+      const providers = raw['model_providers'];
+      const entry = isPlainObject(providers) && isPlainObject(providers[id]) ? providers[id] : null;
+      const baseUrl = entry && typeof entry['base_url'] === 'string' ? entry['base_url'].replace(/\/+$/, '') : '';
+      if (!baseUrl) return { reachable: false, authenticated: false };
+      let reachable = false;
+      try {
+        const res = await fetch(baseUrl, { signal: AbortSignal.timeout(8000) });
+        reachable = res.status < 500;
+      } catch {
+        reachable = false;
+      }
+      // 认证判据借 modelsOf（本地 catalog 或网关清单能列出来 = 链路通到凭据）
+      let authenticated = false;
+      try {
+        const { modelsOf } = await import('./config.js');
+        const r = await modelsOf({ values: raw, homedir: ctx.homedir });
+        authenticated = r.models.length > 0;
+      } catch {
+        authenticated = false;
+      }
+      return { reachable, authenticated };
+    } catch {
+      return { reachable: false, authenticated: false };
+    }
+  },
 };

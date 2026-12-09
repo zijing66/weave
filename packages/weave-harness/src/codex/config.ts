@@ -82,7 +82,7 @@ function resolveCatalogPath(raw: string, home: string): string {
  * 自定义 provider 场景下唯一可靠的词表源；没配就诚实回空（宿主自己有内置
  * 目录，weave 不猜）。
  */
-async function modelsOf(input: {
+export async function modelsOf(input: {
   values: Record<string, unknown>;
   homedir?: string;
 }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }> {

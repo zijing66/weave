@@ -80,4 +80,66 @@ export const ANTIGRAVITY_AUTH_PROBE: AuthProbeSurface = {
       };
     return { state: 'ok', detail: state, viaGateway: state === 'gateway' };
   },
+
+  // 官方路活检测：Google OAuth 端点应答一枪（可达性）；官方认证 = 凭据管理器
+  // OAuth 条目（win32；POSIX 探不到如实 false）。
+  async checkOfficial() {
+    let reachable = false;
+    try {
+      const res = await fetch('https://oauth2.googleapis.com/.well-known/openid-configuration', {
+        signal: AbortSignal.timeout(8000),
+      });
+      reachable = res.status < 500;
+    } catch {
+      reachable = false;
+    }
+    const oauth = await cmdkeyHasAgyEntry();
+    return { reachable, authenticated: oauth === true };
+  },
+
+  // 网关路活检测：活配置 gateway 真发 generateContent 一枪（连通），HTTP 2xx =
+  // 认证通过（key 有效、能真跑模型——比拉清单更强，agy 的清单接口本就不通用）。
+  async checkGateway(ctx) {
+    try {
+      const base = ctx.homedir ?? process.env.AGY_SHARED_HOME ?? os.homedir();
+      const gwRaw = JSON.parse(
+        await readFile(path.join(base, '.gemini', 'config', 'config.json'), 'utf-8'),
+      ) as Record<string, unknown>;
+      const gw = isPlain(gwRaw['gateway']) ? (gwRaw['gateway'] as Record<string, unknown>) : {};
+      const url = typeof gw['url'] === 'string' ? gw['url'].replace(/\/$/, '') : '';
+      const key = typeof gw['apiKey'] === 'string' ? gw['apiKey'] : '';
+      // 模型名：gateway.defaultModel 优先；直配过没存档案的常态是没这键，从
+      // settings.json customModels 兜底取（首个条目）
+      let model = typeof gw['defaultModel'] === 'string' ? gw['defaultModel'] : '';
+      if (!model) {
+        try {
+          const settings = JSON.parse(
+            await readFile(path.join(base, '.gemini', 'antigravity-cli', 'settings.json'), 'utf-8'),
+          ) as Record<string, unknown>;
+          const custom = isPlain(settings['customModels']) ? settings['customModels'] : {};
+          const first = Object.values(custom)[0];
+          if (isPlain(first) && typeof first['modelName'] === 'string') model = first['modelName'];
+        } catch {
+          // 没有可用模型 = 网关探测做不了
+        }
+      }
+      if (!url || !key || !model) return { reachable: false, authenticated: false };
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-goog-api-key': key };
+      const customHeaders = isPlain(gw['customHeaders']) ? gw['customHeaders'] : {};
+      for (const [k, v] of Object.entries(customHeaders)) if (typeof v === 'string') headers[k] = v;
+      const res = await fetch(`${url}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(30_000),
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
+      });
+      return { reachable: res.status < 500, authenticated: res.ok };
+    } catch {
+      return { reachable: false, authenticated: false };
+    }
+  },
 };
+
+function isPlain(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
