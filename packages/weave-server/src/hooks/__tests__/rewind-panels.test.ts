@@ -102,6 +102,9 @@ interface TerminalOpts {
   ignoreUp?: boolean;
   /** 模拟「Down 键没打进去」。 */
   ignoreDown?: boolean;
+  /** 模拟重绘半更新屏：焦点移动后列表窗口跟着滚（above+1），`↑ N more` 计数
+   *  与条目两拍更新——焦点核对读到错位 index（误报源），回车后照常进确认屏。 */
+  driftOnDown?: boolean;
   /** 提交后面板关闭时，宿主回填进输入框的原文（省略 = 输入框保持空）。 */
   refillOnAccept?: string;
 }
@@ -173,6 +176,10 @@ function makeTerminal(opts: TerminalOpts) {
         }
         if (key === K.down) {
           if (!opts.ignoreDown) p.focus = Math.min(last, p.focus + 1);
+          if (opts.driftOnDown && p.below > 0) {
+            p.above += 1;
+            p.below -= 1;
+          }
           repaint();
           return;
         }
@@ -411,6 +418,17 @@ describe('RewindPanels.prepare', () => {
     });
     await expect(panels.prepare('s1', 1)).resolves.toMatchObject({ ok: false, status: 409 });
     expect(fake.keys).toEqual([K.up, K.cancel]);
+  });
+
+  it('焦点落错位（重绘半更新屏误报）但确认屏已弹出 → 探针救回，不误杀', async () => {
+    // total = 2 + below 1（ more），焦点 (current) → Down 落到目标但窗口滚动，
+    // 焦点核对按错位 above 算出错误 index；回车后确认屏弹出（prompt 是目标条目）。
+    const { panels } = await opened({
+      open: list(['改一下登录页'], { above: 1, below: 1 }),
+      driftOnDown: true,
+      confirm: convConfirm('改一下登录页'),
+    });
+    await expect(panels.prepare('s1', 1)).resolves.toMatchObject({ ok: true, prompt: '改一下登录页' });
   });
 
   it('面板内容变了（期间有消息打进来）→ 409 并 Esc，不按回车', async () => {
