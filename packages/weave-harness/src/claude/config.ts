@@ -285,6 +285,8 @@ const GATEWAY: ConfigGatewaySurface = {
  * 不进持久化默认档词表）。 */
 const PERMISSIONS: ConfigPermissionsSurface = {
   file: 'user',
+  // permissions.defaultMode 官方词表 scope any——项目档 .claude/settings.json 覆盖全局。
+  projectFile: 'project',
   recommended: 'bypassPermissions',
   modes: [
     { id: 'default', label: 'Default', description: 'Built-in default: prompt for each tool use.' },

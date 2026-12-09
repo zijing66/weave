@@ -522,6 +522,15 @@ export function HarnessConfigPanel({
     inProject ? f.id === 'project' || f.id === 'projectLocal' : f.id === 'user' || f.id === 'global',
   );
 
+  // 该 harness 无项目级配置文件（如 agy 只有 user/global）：占位说明，不摆空面板
+  if (inProject && files.length === 0) {
+    return (
+      <div className="rounded-lg border border-edge/[0.06] bg-neutral-900/40 px-3 py-4 text-center text-xs text-neutral-500">
+        {t('cfg.noProjectFiles')}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
       {/* 档位 + 落点 + 保存（受控档位的抽屉形态隐藏手动档位栏；manage 形态恒显示并绑定受控切换） */}

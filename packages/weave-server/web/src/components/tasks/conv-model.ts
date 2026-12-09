@@ -480,7 +480,12 @@ export function editsWindowOf(
  * 因为那边是包含匹配）。
  */
 function normalizeText(text: string): string {
-  return stripPromptDecor(text).text.replace(/\s+/g, ' ').trim();
+  return stripPromptDecor(text).text
+    // 宿主把超长 paste 段折成 `<pasted_content id>` 标记（两侧各塞一个换行）——
+    // 不剥它，长粘贴消息的气泡永远认领不到自己的投递行（2026-12-09 实测）。
+    .replace(/<\/?pasted_content[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** 归一结果记账（WeakMap 按 entry 引用）：attachDeliveries 每拍对每条 user 正文

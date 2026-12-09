@@ -1696,6 +1696,30 @@ describe('MessageDeliverer 裁决表', () => {
     expect(other.getMessage(secondId)?.acked).toBeUndefined();
   });
 
+  it('回执比对：宿主把超长 paste 段折成 <pasted_content id> 标记（2026-12-09 实测形态）→ 剥标记再比', async () => {
+    pushEvent(SESSION_ID, 'Stop');
+    const { surface } = relaySurface();
+    const deliverer = new MessageDeliverer(
+      makeDeps({ spawnImpl: createFakeSpawn().spawnImpl, surfaceFor: () => surface, bin: 'fake-relay' }),
+    );
+    const body = 'ref={{...}} style={{--act-w:"3..."}} className="conv-activ..." '.repeat(30);
+    const result = await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: body,
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+    });
+    const id = (result as { messageId: string }).messageId;
+    // 宿主 UPS 原文：paste 段前断行、塞折叠标记、原属性值原样跟随（a291f1d3 实取形态）
+    deliverer.onSessionPrompt(
+      SESSION_ID,
+      `... <div ref=\n\n<pasted_content id="05ec">\n${body}`,
+      890,
+    );
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true, ackedEventId: 890 });
+  });
+
   it('一条 UPS 核销多条在途：宿主把连着发的两次合成一次提交，不能只认第一条', async () => {
     db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
     const sendText = vi.fn().mockResolvedValue(undefined);

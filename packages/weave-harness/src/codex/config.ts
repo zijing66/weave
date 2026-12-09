@@ -237,6 +237,9 @@ const PERMISSION_PAIRS: Record<string, { approval_policy: string; sandbox_mode: 
 
 const PERMISSIONS: ConfigPermissionsSurface = {
   file: 'user',
+  // approval_policy/sandbox_mode 官方词表 scope any——项目档 .codex/config.toml 覆盖
+  // 全局（project 档词表只剥 DENYLIST 的凭据键，这两键不在其中）。
+  projectFile: 'project',
   recommended: 'fullAccess',
   modes: [
     {

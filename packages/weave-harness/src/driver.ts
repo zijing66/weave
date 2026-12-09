@@ -1065,8 +1065,14 @@ export interface ConfigGatewayModel {
  * 对不上词表（用户手配了别的组合）答 null，不猜档。
  */
 export interface ConfigPermissionsSurface {
-  /** 落哪个档（三家恒 'user'）。 */
+  /** 落哪个档（缺省态恒 'user'）。 */
   readonly file: ConfigFileId;
+  /**
+   * 项目级覆盖落点（可选）：项目档的权限键官方词表 scope any、项目档覆盖全局的
+   * harness 才给（claude = 'project'、codex = 'project'；agy 无项目配置面缺席）。
+   * 缺席 = 项目视图该步只读展示全局态。
+   */
+  readonly projectFile?: ConfigFileId;
   /** 档位词表（label/description 用英文原文，同配置面约定）。 */
   readonly modes: ReadonlyArray<{ id: string; label: string; description?: string }>;
   /** 推荐档 id（= 全部权限档）。 */
