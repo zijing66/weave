@@ -177,6 +177,8 @@ export interface SetupStep {
     /** 可选步标记（不挡 next）。 */
     optional: boolean;
     file: ConfigFileId;
+    /** 支持项目级覆盖的档位（null = 该 harness 权限为全局配置，项目视图只读）。 */
+    projectFile: ConfigFileId | null;
     /** 档位词表（label/description 英文原文，web 只渲染）。 */
     modes: { id: string; label: string; description?: string }[];
     recommended: string;

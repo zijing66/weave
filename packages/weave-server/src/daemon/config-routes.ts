@@ -904,7 +904,10 @@ export async function handleConfigRoutes(
       sendJson(res, 400, { error: '该 harness 无权限配置面' });
       return true;
     }
-    const ctx = resolveTarget(deps, perms.file, body['projectId']);
+    // 项目级覆盖：带 projectId 且面支持项目档 → 落项目档；否则恒全局档。
+    const hasProject = body['projectId'] != null && body['projectId'] !== '';
+    const permFile = hasProject ? (perms.projectFile ?? perms.file) : perms.file;
+    const ctx = resolveTarget(deps, permFile, body['projectId']);
     if (typeof ctx === 'string') {
       sendJson(res, 400, { error: ctx });
       return true;
@@ -916,26 +919,26 @@ export async function handleConfigRoutes(
       return true;
     }
     try {
-      const current = await surface.read(perms.file, ctx);
+      const current = await surface.read(permFile, ctx);
       const next = action === 'reset' ? perms.reset(current) : perms.apply(current, mode);
       if (body['confirm'] !== true) {
         sendJson(res, 200, {
           requiresConfirm: true,
-          file: perms.file,
+          file: permFile,
           before: textOf(surface, current),
           after: textOf(surface, next),
         });
         return true;
       }
-      await pushBackup(root, harness, scopeOf(perms.file, ctx), current);
-      await surface.write(perms.file, ctx, next);
-      const state = await listProfiles(root, harness, scopeOf(perms.file, ctx));
-      await syncBaseline(root, harness, scopeOf(perms.file, ctx), state, await surface.read(perms.file, ctx));
+      await pushBackup(root, harness, scopeOf(permFile, ctx), current);
+      await surface.write(permFile, ctx, next);
+      const state = await listProfiles(root, harness, scopeOf(permFile, ctx));
+      await syncBaseline(root, harness, scopeOf(permFile, ctx), state, await surface.read(permFile, ctx));
       sendJson(res, 200, {
         ok: true,
-        file: perms.file,
-        current: perms.current(await surface.read(perms.file, ctx)),
-        values: await surface.read(perms.file, ctx),
+        file: permFile,
+        current: perms.current(await surface.read(permFile, ctx)),
+        values: await surface.read(permFile, ctx),
       });
     } catch (err) {
       sendJson(res, 400, { error: (err as Error).message });

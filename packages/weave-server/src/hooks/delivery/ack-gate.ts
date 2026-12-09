@@ -342,10 +342,14 @@ export class AckGate {
   static sleep = sleep;
 }
 
-/** 回执比对归一：剥掉 Claude Code 给会话间消息裹的外壳再折叠空白。 */
+/** 回执比对归一：剥掉 Claude Code 给会话间消息裹的外壳再折叠空白。宿主还会把
+ *  超 long paste 段折成 `<pasted_content id="…">…</pasted_content>`（折叠标记
+ *  两侧各塞一个换行，原属性值全保留）——不剥它，长粘贴消息的回执永远比不中
+ *  （2026-12-09 实测：a291f1d3 的 2.3k 层② 消息滞留「已发出」不退场）。 */
 export function normalizePromptText(text: string): string {
   return text
     .replace(/<\/?cross-session-message[^>]*>/g, '')
+    .replace(/<\/?pasted_content[^>]*>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }

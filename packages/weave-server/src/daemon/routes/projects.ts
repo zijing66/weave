@@ -800,10 +800,17 @@ export async function handleProjectRoutes(
 
     // ③ 默认权限（可选增强，面缺席 = 不出步）：档位词表随步下发（嵌套 permissions
     // 段，与 gateway 段同形），state 按反向识别判（已配档 = ok，未配 = pending）。
+    // 项目视图且面支持项目级覆盖 → 读项目档（项目覆盖优先）；否则读全局档（只读展示）。
     if (surface?.permissions) {
+      const permFile = surface.permissions.projectFile != null && projectCtx != null
+        ? surface.permissions.projectFile
+        : surface.permissions.file;
+      const permCtx = permFile === surface.permissions.file
+        ? { projectPath: null, homedir: os.homedir() }
+        : { projectPath: projectCtx!.projectPath, homedir: os.homedir() };
       let permCurrent: string | null = null;
       try {
-        permCurrent = surface.permissions.current(await surface.read(surface.permissions.file, { projectPath: null, homedir: os.homedir() }));
+        permCurrent = surface.permissions.current(await surface.read(permFile, permCtx));
       } catch {
         permCurrent = null;
       }
@@ -814,7 +821,8 @@ export async function handleProjectRoutes(
         permissions: {
           state: permCurrent != null ? 'ok' : 'pending',
           optional: true,
-          file: surface.permissions.file,
+          file: permFile,
+          projectFile: surface.permissions.projectFile ?? null,
           modes: surface.permissions.modes,
           recommended: surface.permissions.recommended,
           current: permCurrent,

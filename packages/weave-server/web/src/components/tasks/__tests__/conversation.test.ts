@@ -264,6 +264,20 @@ describe('attachDeliveries', () => {
     expect(outbox.map((m) => m.id)).toEqual(['m-old']);
   });
 
+  it('③b 宿主把超长 paste 段折成 <pasted_content id> 标记（2026-12-09 实测）→ 剥标记后认领', () => {
+    const body = 'ref={{...}} style={{--act-w:"3..."}} className="conv-activ..." '.repeat(30);
+    // 事件侧原文：paste 段前断行、塞折叠标记、原属性值原样跟随（a291f1d3 实取形态）
+    const ups = event(9, 'UserPromptSubmit', {
+      prompt: `... <div ref=\n\n<pasted_content id="05ec">\n${body}`,
+    });
+    const { thread, outbox } = attachDeliveries(
+      conversationOf([ups], claude),
+      [delivery({ id: 'm9', text: body, at: at(10), status: 'delivered', acked: true, ackedEventId: 9, settledAt: at(10) })],
+    );
+    expect(thread.map((e) => e.pipe?.id ?? e.key)).toEqual(['m9']);
+    expect(outbox).toEqual([]);
+  });
+
   it('⑦ 已执行的内建命令（无认领事件）：后继 prompt 一来就退场，还没有后继时保留', () => {
     const cmd = delivery({
       id: 'm-cmd',

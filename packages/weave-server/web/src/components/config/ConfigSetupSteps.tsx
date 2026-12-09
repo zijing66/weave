@@ -370,7 +370,8 @@ function InstallActions({ step }: { step: SetupStep }) {
 
 /** 步 · 默认权限（可选）：下拉切档（默认 = 当前值 ?? 推荐档，推荐档标徽），
  * 切换即走两拍确认（写前 diff 弹层，取消不落盘）；清除回宿主默认；可选步不挡
- * next。档位词表随步下发（web 零键形）。 */
+ * next。档位词表随步下发（web 零键形）。项目视图：面支持项目级覆盖 = 独立设档
+ *（落项目档），否则只读展示全局态（操作去全局视图）。 */
 function PermissionForm({
   step,
   harness,
@@ -385,6 +386,8 @@ function PermissionForm({
   const t = useT();
   const { show } = useToast();
   const perms = step.permissions!;
+  const projectView = projectId != null && perms.projectFile != null;
+  const globalOnly = projectId != null && perms.projectFile == null;
   // 已配置 = 跟随现值；未配置 = 空选项（''，预选推荐档但未落盘——预选值直接
   // 点选会被同值短路，永远写不进去，2026-12-08 实测）。setMode 只在确认落定后调——
   // 确认弹层取消时受控下拉自动回显旧值。
@@ -398,7 +401,7 @@ function PermissionForm({
   const previewThen = async (run: () => Promise<void>, body: Record<string, unknown>): Promise<void> => {
     setSaving(true);
     try {
-      const r = await api.postConfigPermissions({ harness, projectId, ...body });
+      const r = await api.postConfigPermissions({ harness, projectId: projectView ? projectId : null, ...body });
       if (!r.requiresConfirm) {
         await run();
         return;
@@ -456,8 +459,23 @@ function PermissionForm({
 
   return (
     <div className="space-y-2">
-      <p className="text-10 leading-relaxed text-neutral-600">{t('cfg.setup.permissionsHint')}</p>
-      {/* 恒下拉（未配置 = 空选项显示推荐档占位；选定即两拍确认落盘） */}
+      <p className="text-10 leading-relaxed text-neutral-600">
+        {projectView ? t('cfg.setup.permissionsHintProject') : t('cfg.setup.permissionsHint')}
+      </p>
+      {/* 全局配置面（项目视图且不支持项目级）：只读展示全局态，操作去全局视图 */}
+      {globalOnly && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-edge/[0.06] bg-neutral-900/40 px-2 py-1.5">
+          <span className="shrink-0 text-10 text-neutral-600">{t('cfg.setup.globalConfigTag')}</span>
+          {perms.current != null ? (
+            <span className="text-11 text-neutral-300">{perms.modes.find((m) => m.id === perms.current)?.label ?? perms.current}</span>
+          ) : (
+            <span className="text-11 text-neutral-500">{t('cfg.setup.permissionsUnset')}</span>
+          )}
+          <span className="text-10 text-neutral-600">{t('cfg.setup.globalOnlyHint')}</span>
+        </div>
+      )}
+      {/* 恒下拉（未配置 = 空选项显示推荐档占位；选定即两拍确认落盘；全局配置面只读不出现） */}
+      {!globalOnly && (
       <div className="flex flex-wrap items-center gap-2">
         <Combobox
           value={mode}
@@ -479,7 +497,8 @@ function PermissionForm({
           <span className="text-10 text-neutral-500">{t('cfg.setup.permissionsCurrent')}</span>
         )}
       </div>
-      {perms.current != null && (
+      )}
+      {perms.current != null && !globalOnly && (
         <button
           disabled={saving}
           onClick={() => setClearConfirm(true)}
@@ -685,15 +704,23 @@ function AuthGatewayActions({
   if (!auth && !gw) {
     return step.reason ? <p className="text-10 text-neutral-600">{step.reason}</p> : null;
   }
-  // 当前生效路 = 官方（网关没在生效：未配置或只存了档案没激活）
-  const officialActive = !(gw?.state === 'ok' && gw?.current);
+  // 项目视图三分：支持项目级覆盖（claude）/ 网关为全局配置（codex/agy，只读）/ 全局视图。
+  const projSupported = projectId != null && gw?.projectFile != null;
+  // 当前生效网关：支持覆盖的项目视图 = 项目覆盖优先、回落全局；其余 = 本档网关。
+  const effectiveGw = projSupported ? (gw?.current ?? gw?.user?.current ?? null) : (gw?.current ?? null);
+  // 当前生效路 = 官方（生效网关缺席：未配置或只存了档案没激活——项目视图按生效口径判，
+  // 不按项目档孤证，全局走网关时不再误亮官方开关）
+  const officialActive = !effectiveGw;
+  // 继承态（仅支持覆盖的项目视图）：项目没覆盖、全局网关在生效 → 网关条打「继承自全局」tag
+  const inheritsGlobal = projSupported && gw?.current == null && (gw?.user?.current != null);
   const { show } = useToast();
   const [switchingOfficial, setSwitchingOfficial] = useState(false);
-  /** 切回官方 = 清网关生效键（reset，只删网关键不动凭据；成功后 onDone 重拉步骤态）。 */
+  /** 切回官方 = 清网关生效键（reset，只删网关键不动凭据；成功后 onDone 重拉步骤态）。
+   * 只在全局视图出现（项目视图的清覆盖走网关区「清除项目覆盖」）。 */
   const switchToOfficial = async (): Promise<void> => {
     setSwitchingOfficial(true);
     try {
-      await api.postConfigGateway({ harness, action: 'reset', projectId: projectId ?? null });
+      await api.postConfigGateway({ harness, action: 'reset', projectId: null });
       onDone();
     } catch (e) {
       show('error', t('cfg.onboard.saveFailed', { error: errorText(e) }));
@@ -704,7 +731,7 @@ function AuthGatewayActions({
   return (
     <div className="space-y-1">
       {auth && (
-        <div className={cn('rounded-lg border', route === 'official' ? 'border-edge/[0.14]' : 'border-edge/[0.06]')}>
+        <div className={cn('rounded-lg border', officialActive ? 'border-emerald-500/40' : route === 'official' ? 'border-edge/[0.14]' : 'border-edge/[0.06]')}>
           <button
             type="button"
             onClick={() => setRoute('official')}
@@ -727,11 +754,22 @@ function AuthGatewayActions({
                   ? t('cfg.setup.authPending')
                   : t('cfg.setup.authUnknown')}
             </span>
-            {/* 切换开关（与网关档案行同款互斥语义）：开 = 当前走官方；点开 = 清网关键切回官方 */}
+            {/* 生效标记：哪条路真在生效（官方条/网关条二选一亮绿边，头行再补一枚 tag） */}
+            {officialActive && (
+              <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-10 text-emerald-300">
+                {t('cfg.setup.effectiveTag')}
+              </span>
+            )}
+            {/* 切换开关（与网关档案行同款互斥语义）：开 = 当前走官方；点开 = 清网关键切回官方。
+                项目视图 = 展示口径（官方/网关的切换走网关区的清除覆盖/档案激活），只读。 */}
             <Switch
               checked={officialActive}
-              disabled={switchingOfficial}
-              title={officialActive ? t('cfg.setup.authActiveSwitch') : t('cfg.setup.authSwitchTo')}
+              disabled={switchingOfficial || projectId != null}
+              title={officialActive
+                ? t('cfg.setup.authActiveSwitch')
+                : projectId != null
+                  ? t('cfg.setup.projectViewSwitchHint')
+                  : t('cfg.setup.authSwitchTo')}
               onChange={(on) => {
                 if (on) void switchToOfficial();
               }}
@@ -760,7 +798,7 @@ function AuthGatewayActions({
         </div>
       )}
       {gw && (
-        <div className={cn('rounded-lg border', route === 'gateway' ? 'border-edge/[0.14]' : 'border-edge/[0.06]')}>
+        <div className={cn('rounded-lg border', !officialActive ? 'border-emerald-500/40' : route === 'gateway' ? 'border-edge/[0.14]' : 'border-edge/[0.06]')}>
           <button
             type="button"
             onClick={() => setRoute('gateway')}
@@ -772,6 +810,18 @@ function AuthGatewayActions({
             <span className={cn('text-10', gw.state === 'ok' ? 'text-emerald-400' : 'text-neutral-600')}>
               {gw.state === 'ok' ? t('cfg.setup.gatewayOk') : t('cfg.setup.gatewayPending')}
             </span>
+            {/* 生效标记：哪条路真在生效（官方条/网关条二选一亮绿边，头行再补一枚 tag） */}
+            {!officialActive && (
+              <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-10 text-emerald-300">
+                {t('cfg.setup.effectiveTag')}
+              </span>
+            )}
+            {/* 继承态（支持覆盖的项目视图：项目没覆盖、全局网关在生效） */}
+            {inheritsGlobal && (
+              <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-10 text-neutral-400">
+                {t('cfg.setup.inheritGlobalTag')}
+              </span>
+            )}
           </button>
           {route === 'gateway' && (
             <div className="space-y-1 border-t border-edge/[0.06] px-2 py-2">
@@ -1153,8 +1203,9 @@ function GatewayForm({
 }) {
   const t = useT();
   const { show } = useToast();
-  // 项目级上下文：项目视图且面支持项目级覆盖才带，其余操作都按全局
+  // 项目视图三分：支持项目级覆盖（操作只留档案行激活）/ 网关为全局配置（整体只读）/ 全局视图。
   const projectView = projectId != null && gateway.projectFile != null;
+  const globalOnlyView = projectId != null && gateway.projectFile == null;
   const scope = projectView ? projectId : null;
   const [saving, setSaving] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<GatewayEntryRow | null>(null);
@@ -1557,21 +1608,39 @@ function GatewayForm({
                 </button>
               </>
             ) : (
-              <span className="text-11 text-neutral-500">{t('cfg.setup.projectFollowGlobal')}</span>
+              <>
+                <span className="text-11 text-neutral-500">{t('cfg.setup.projectFollowGlobal')}</span>
+                {gateway.user.current != null && (
+                  <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-10 text-neutral-400">
+                    {t('cfg.setup.inheritGlobalTag')}
+                  </span>
+                )}
+              </>
             )}
           </div>
         </div>
       )}
 
-      {/* 项目视图但不支持项目级：网关为全局配置 */}
-      {projectId != null && !projectView && (
-        <p className="text-10 text-neutral-600">{t('cfg.setup.gatewayGlobalOnly')}</p>
+      {/* 项目视图但不支持项目级（codex/agy）：网关为全局配置——整体只读，操作去全局视图 */}
+      {globalOnlyView && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-edge/[0.06] bg-neutral-900/40 px-2 py-1.5">
+          <span className="shrink-0 text-10 text-neutral-600">{t('cfg.setup.globalConfigTag')}</span>
+          {gateway.state === 'ok' && cur?.baseUrl ? (
+            <span className="min-w-0 break-all text-11 text-neutral-300">{cur.baseUrl}</span>
+          ) : (
+            <span className="text-11 text-neutral-500">{t('cfg.setup.gatewayPending')}</span>
+          )}
+          <span className="text-10 text-neutral-600">{t('cfg.setup.globalOnlyHint')}</span>
+        </div>
       )}
 
       {/* 档案折叠条 = 唯一视图（radio 单选）：switch 开 = 该档案激活（互斥，走两段式
           确认），chevron 展开 = 该档案专属编辑器（地址/Key/线格式/模型清单，单独测
           连通与保存——save 按名字 upsert，只存不解激活）。新建 = 尾部虚拟展开条。
-          项目视图：switch 只读（激活只经档案行），展开编辑随全局表单不出现。 */}
+          项目视图（支持覆盖）：switch 可点 = 项目级激活，chevron/删除/新建不出现。
+          全局配置面（codex/agy 项目视图）：档案区整体只读不出现。 */}
+      {!globalOnlyView && (
+      <>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-10 text-neutral-600">{t('cfg.onboard.gatewayFootnote')}</span>
         {editable && (
@@ -1598,15 +1667,19 @@ function GatewayForm({
             <div key={g.id} className={cn('rounded-lg border', g.active ? 'border-emerald-500/30' : 'border-edge/[0.06]')}>
               {/* 收起头：chevron + 概览 + 单选 switch + 删除 */}
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
+                {editable ? (
                 <button
                   type="button"
                   onClick={() => toggleProfile(g)}
-                  className={cn('shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:text-neutral-200', !editable && 'cursor-default')}
+                  className="shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:text-neutral-200"
                   aria-label={t('cfg.setup.profileEdit')}
                   aria-expanded={expanded}
                 >
                   {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                 </button>
+                ) : (
+                  <span className="w-4 shrink-0" aria-hidden />
+                )}
                 <span className="max-w-40 truncate text-11 font-medium text-neutral-200">{g.name}</span>
                 <span className="min-w-0 max-w-48 truncate text-10 text-neutral-500">{g.baseUrl}</span>
                 {g.model && (
@@ -1642,15 +1715,17 @@ function GatewayForm({
                     if (on) void activate(g.id);
                   }}
                 />
-                <Tooltip label={t('cfg.setup.removeGateway')}>
-                  <button
-                    disabled={saving}
-                    onClick={() => setRemoveTarget(g)}
-                    className="shrink-0 rounded-md p-1 text-neutral-600 transition-colors hover:bg-neutral-800 hover:text-red-400 disabled:opacity-40"
-                  >
-                    <Trash2 className="size-3" />
-                  </button>
-                </Tooltip>
+                {editable && (
+                  <Tooltip label={t('cfg.setup.removeGateway')}>
+                    <button
+                      disabled={saving}
+                      onClick={() => setRemoveTarget(g)}
+                      className="shrink-0 rounded-md p-1 text-neutral-600 transition-colors hover:bg-neutral-800 hover:text-red-400 disabled:opacity-40"
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  </Tooltip>
+                )}
               </div>
                 {/* 展开态：该档案专属编辑器（草稿预填自档案；未改动收起不落盘） */}
                 {expanded && draft && (
@@ -1850,6 +1925,8 @@ function GatewayForm({
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
 
       <ConfirmDialog
