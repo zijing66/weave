@@ -47,6 +47,14 @@ export function RewindPicker({
   const [option, setOption] = useState<string | null>(null);
   /** 已提交成功：卸载时不再补 Esc（面板已被宿主自己关掉）。 */
   const settled = useRef(false);
+  /** 列表滚到最新（底部）：面板打开时焦点通常停在最新的 (current) 上，不滚动
+   *  用户看见的是最旧几条，点「最新的消息」没反应——它根本不在视口里。 */
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const itemCount = phase.kind === 'ready' || phase.kind === 'options' ? phase.view.items.length : 0;
+  useEffect(() => {
+    if (itemCount === 0) return;
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [itemCount]);
 
   useEffect(() => {
     let alive = true;
@@ -95,22 +103,29 @@ export function RewindPicker({
   const view = phase.kind === 'ready' || phase.kind === 'options' ? phase.view : null;
   const busy =
     phase.kind === 'opening' ||
-    (phase.kind === 'ready' && phase.preparing) ||
     fb.stateOf('rewindCommit') === 'loading' ||
     fb.stateOf('rewindRevert') === 'loading';
 
-  /** 选中一条 → 进确认屏，读回宿主给的选项。 */
+  /** 选中一条 → 进确认屏，读回宿主给的选项。preparing 期间再点 = 改选另一条：
+   *  前一次 prepare 打的键已把面板焦点移走，服务端 prepare 重读屏会按「内容变了」
+   *  409——点新条目前先取消上一次在飞，落定后才发这一次（跟手，不吞点击）。 */
+  const pickRef = useRef(0);
   const pick = (index: number): void => {
-    if (busy || !view) return;
-    setPhase({ kind: 'ready', view, preparing: true });
+    if (phase.kind !== 'ready' || fb.stateOf('rewindCommit') === 'loading') return;
+    const seq = ++pickRef.current;
+    setPhase({ kind: 'ready', view: phase.view, preparing: true });
     setPicked(index);
     setOption(null);
     api.rewindPrepare(sessionId, index).then(
       (res) => {
-        setPhase({ kind: 'options', view, ...res });
+        if (pickRef.current !== seq) return; // 已被更新的点击取代（孤儿回包丢弃）
+        setPhase({ kind: 'options', view: phase.view, ...res });
         setOption(res.options.find((o) => o.selected && !o.cancel)?.label ?? null);
       },
-      (e: unknown) => setPhase({ kind: 'error', message: errorText(e) }),
+      (e: unknown) => {
+        if (pickRef.current !== seq) return;
+        setPhase({ kind: 'error', message: errorText(e) });
+      },
     );
   };
 
@@ -147,6 +162,13 @@ export function RewindPicker({
   };
 
   const picks = phase.kind === 'options' ? phase.options.filter((o) => !o.cancel) : [];
+
+  /** 确认屏退回列表（Esc 一层只退一屏——服务端在终端那侧同样留着列表屏）。 */
+  const backToList = (): void => {
+    if (phase.kind !== 'options') return;
+    setPhase({ kind: 'ready', view: phase.view, preparing: false });
+    setOption(null);
+  };
 
   return createPortal(
     <div
@@ -231,15 +253,19 @@ export function RewindPicker({
                 {t('tasks.rewindMoreAbove', { n: view.moreAbove })}
               </p>
             )}
-            <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1">
+            <ul
+              ref={listRef}
+              className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1"
+            >
               {view.items.map((item) => {
                 const selectable = item.text !== null;
                 const on = picked === item.index;
+                const committing = fb.stateOf('rewindCommit') === 'loading';
                 return (
                   <li key={item.index}>
                     <button
                       type="button"
-                      disabled={!selectable || busy || phase.kind === 'options'}
+                      disabled={!selectable || committing}
                       aria-pressed={on}
                       onClick={() => pick(item.index)}
                       className={cn(
@@ -294,6 +320,14 @@ export function RewindPicker({
                       {o.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={backToList}
+                    className="rounded border border-edge/[0.1] px-2 py-0.5 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-40"
+                  >
+                    {t('tasks.rewindBackToList')}
+                  </button>
                 </div>
               </>
             )}

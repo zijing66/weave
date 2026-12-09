@@ -33,10 +33,3 @@ tools/packages/
 packages/weave-server/res/pet-window/*.xml
 packages/weave-server/res/pet-window/*.pdb
 packages/weave-server/res/pet-window/*.new
-
-# 本机 skill/工作台产物（不入库）
-.agents/
-.archify/
-.claude/skills/archify/
-.claude/skills/zj-code-arch-review-repair/
-.claude/skills/zj-code-architecture-reporter/
