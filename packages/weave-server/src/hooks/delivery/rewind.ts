@@ -320,7 +320,15 @@ export class RewindPanels {
       await cancel();
       return fail(409, err instanceof Error ? err.message : String(err));
     }
-    // ②b 回车前核对焦点确实落在选中的那条上（已在该条则不重新核对：没有键可验）
+    // ②b 回车前核对焦点确实落在选中的那条上（已在该条则不重新核对：没有键可验）。
+    //  核对读的是 TUI 重绘中间态（焦点移到屏缘时宿主滚动列表，`↑ N more` 与条目
+    //  两拍更新），index 换算在半更新屏上会错位误报——故核对失败**不当场判死**：
+    //  回车照发，确认屏（权威落点核对在 samePrompt）出现即成功，没出现才按旧
+    //  文案报错退出（2026-12-09 用户实测：焦点已落对、确认屏已弹出仍报「没有落上」）。
+    //  「焦点没动」的场合不探针（回车会选中焦点所在的那条——落在非 current 行上
+    //  就是进错条目的确认屏），维持旧判死；探针只留给「动了但落错位」的误报窗口。
+    let focusUnverified: string | null = null;
+    let focusStuck = false;
     if (steps !== 0) {
       const moved = await this.waitFor(
         read,
@@ -332,20 +340,27 @@ export class RewindPanels {
         this.timing.confirmTimeoutMs,
       );
       const landed = moved ? spec.parseList(moved.screen)?.items.find((it) => it.focused) : null;
-      if (!landed) {
-        await cancel();
-        return fail(409, '焦点没有离开当前点，键可能没打进去（已退出，未做任何回退）');
-      }
-      if (landed.index !== index) {
-        await cancel();
-        return fail(409, '焦点没有落在选中的那条消息上，已退出（未做任何回退）');
-      }
+      if (!landed) focusStuck = true; // 焦点没动：不回车探针（会选中焦点所在那条），判死
+      else if (landed.index !== index) focusUnverified = '焦点没有落在选中的那条消息上';
+    }
+    if (focusStuck) {
+      await cancel();
+      return fail(409, '焦点没有离开当前点，键可能没打进去（已退出，未做任何回退）');
     }
     try {
       await terminal.sendKeys(panel.paneId, spec.keys.accept);
     } catch (err) {
       await cancel();
       return fail(409, err instanceof Error ? err.message : String(err));
+    }
+    // 焦点动了但落错位（多为重绘半更新屏的误报）：给确认屏一个短窗——出现了就
+    // 是打进去了（落点由 ③ 核对），没出现才把焦点误报当真报错。
+    if (focusUnverified) {
+      const early = await this.waitFor(read, spec, (s) => spec.parseConfirm(s), this.timing.keyGapMs * 10);
+      if (!early) {
+        await cancel();
+        return fail(409, `${focusUnverified}，已退出（未做任何回退）`);
+      }
     }
 
     // ③ 等确认屏；没出现 = 落点仍在 (current)（键没打进去/面板已关）——不硬来

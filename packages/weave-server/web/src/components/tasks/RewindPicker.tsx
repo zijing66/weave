@@ -84,11 +84,19 @@ export function RewindPicker({
     };
   }, [sessionId]);
 
-  /** 关窗：撤掉宿主面板（已提交则不用管）。 */
+  /** 关窗：撤掉宿主面板（已提交则不用管）。服务端 cancel 会读屏打 Esc、一直打
+   *  到屏上面板消失——等它落定再拆弹窗，按钮 loading 兜住这段（最长几秒）。 */
+  const [closing, setClosing] = useState(false);
   const close = useCallback((): void => {
-    if (!settled.current) void api.rewindCancel(sessionId).catch(() => {});
-    onClose();
-  }, [onClose, sessionId]);
+    if (settled.current || closing) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    api.rewindCancel(sessionId)
+      .catch(() => {})
+      .finally(() => onClose());
+  }, [onClose, sessionId, closing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -189,9 +197,10 @@ export function RewindPicker({
               type="button"
               aria-label={t('tasks.messagesClose')}
               onClick={close}
-              className="shrink-0 rounded p-0.5 text-neutral-500 hover:text-neutral-200"
+              disabled={closing}
+              className="shrink-0 rounded p-0.5 text-neutral-500 hover:text-neutral-200 disabled:opacity-50"
             >
-              <X className="h-3.5 w-3.5" />
+              {closing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
             </button>
           </Tooltip>
         </div>
@@ -237,9 +246,11 @@ export function RewindPicker({
             <div className="mt-2 flex justify-end">
               <button
                 type="button"
+                disabled={closing}
                 onClick={close}
-                className="rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200"
+                className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
               >
+                {closing && <Loader2 className="h-3 w-3 animate-spin" />}
                 {t('tasks.convCancel')}
               </button>
             </div>
@@ -335,9 +346,11 @@ export function RewindPicker({
             <div className="mt-2 flex items-center justify-end gap-1.5">
               <button
                 type="button"
+                disabled={closing}
                 onClick={close}
-                className="rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200"
+                className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
               >
+                {closing && <Loader2 className="h-3 w-3 animate-spin" />}
                 {t('tasks.convCancel')}
               </button>
               <button

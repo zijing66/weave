@@ -126,6 +126,20 @@ export function markFrameWindowDead(frameId: string): void {
   }
 }
 
+/** 独立 App 窗（Edge「生成 APP」等 PWA standalone 形态）：app 窗之间没有
+ *  named-window 复用登记，`window.open('', name)` 恒新开一枚 about:blank 空窗
+ *  ——「借 window.name 锚聚焦」在此形态原理上不成立，一律不走（回落 flashPane）。 */
+function isStandaloneApp(): boolean {
+  try {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as { standalone?: boolean }).standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** 前台化持窗：存活账命中且记录还在才试（借 window.name 锚聚焦，不新开窗）；
  *  命不中或借锚失败回 false——调用方回落 flashPane 广播认领。顺手摘死映射
  *  （记录已删 = 窗必死，键是残留）。 */
@@ -143,6 +157,7 @@ export function focusFrameWindow(frameId: string): boolean {
     return false;
   }
   if (!alive) return false;
+  if (isStandaloneApp()) return false;
   try {
     const win = window.open('', WINDOW_PREFIX + frameId);
     win?.focus();

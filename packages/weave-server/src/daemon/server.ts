@@ -1,9 +1,9 @@
 import http from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { WEAVE_VERSION } from '../version.js';
 import type { Harness } from '@weavecode/core';
 import { isHarness } from '@weavecode/core';
-import type { EventSource, HarnessRegistry, PluginSurface } from '@weavecode/harness';
+import type { EventSource, HarnessRegistry, PluginSurface, PromptOriginSet } from '@weavecode/harness';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -79,6 +79,42 @@ import { handleAiRoutes } from './ai-routes.js';
 import type { AuthService } from './dashboard-auth.js';
 
 export const DAEMON_VERSION = WEAVE_VERSION;
+
+/**
+ * prompt 来源（turnOrigin）的进程内缓存，键 = 转录路径 + mtimeMs：对话页每个
+ * 请求都要它，而 claude 的实现是**全量流读转录**（大会话 59MB 实测 0.6s+）——
+ * AI 会话跑得越起劲帧越多、重拉越密，每请求重扫就是自己人打自己人的固定大头。
+ * 转录 mtime 没变 = 内容没变（append-only），直接复用上一份；读失败（被清/占用）
+ * 不缓存，下一拍重扫。字号随会话数有界（每会话一条小账）。
+ */
+const promptOriginsCache = new Map<string, { path: string; mtimeMs: number; rows: Map<string, string> }>();
+
+async function cachedPromptOrigins(
+  sessionId: string,
+  transcriptPath: string | null,
+  scan: () => Promise<PromptOriginSet[] | null>,
+): Promise<Map<string, string> | null> {
+  const hit = transcriptPath ? promptOriginsCache.get(sessionId) : undefined;
+  if (hit && hit.path === transcriptPath) {
+    try {
+      const mtimeMs = statSync(transcriptPath).mtimeMs;
+      if (mtimeMs === hit.mtimeMs) return hit.rows;
+    } catch {
+      // 转录暂不可 stat（被清/占用）：不缓存失败，走重扫
+    }
+  }
+  const rows = await scan();
+  if (rows && transcriptPath) {
+    try {
+      promptOriginsCache.set(sessionId, { path: transcriptPath, mtimeMs: statSync(transcriptPath).mtimeMs, rows: new Map(rows.map((r) => [r.promptId, r.origin])) });
+    } catch {
+      // stat 失败就不记缓存，结果照常返回
+    }
+  } else if (rows === null && transcriptPath === null) {
+    promptOriginsCache.delete(sessionId);
+  }
+  return rows?.length ? new Map(rows.map((r) => [r.promptId, r.origin])) : null;
+}
 
 export interface WeaveServerDeps {
   projects: ProjectRepository;
@@ -566,12 +602,14 @@ async function handleRequest(
       const src = harnessOf(events);
       const originsSurface = src ? promptOriginsSurfaceFor(src) : null;
       if (originsSurface) {
-        const rows = await originsSurface.sessionPromptOrigins({
+        origins = await cachedPromptOrigins(
           sessionId,
-          transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-        });
-        // 转录读不了（被清/占用）= 无来源标记，气泡照常（不猜）
-        origins = rows?.length ? new Map(rows.map((r) => [r.promptId, r.origin])) : null;
+          deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
+          () => originsSurface.sessionPromptOrigins({
+            sessionId,
+            transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
+          }),
+        );
       }
       sendJson(res, 200, {
         events: events.map((e) => {
