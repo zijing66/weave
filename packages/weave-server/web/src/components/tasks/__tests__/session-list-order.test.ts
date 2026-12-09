@@ -80,6 +80,15 @@ describe('mergeNewRows（成员增删时的顺序快照合并）', () => {
     expect(mergeNewRows(['a', 'b'], ['d', 'c', 'a'])).toEqual(['d', 'c', 'a']);
   });
 
+  it('新行按活动序插位：排序居中的新成员不置顶（旧实例派生的启动条目，2026-12-09 实测）', () => {
+    // sorted 是活动序：新行 x 居中（比 b 新、比 a 旧）→ 插在最后一枚既有前驱 b 之后
+    expect(mergeNewRows(['a', 'b'], ['a', 'x', 'b'])).toEqual(['a', 'x', 'b']);
+    // 多枚新行成批进场：彼此保持 sorted 先后，同锚时后插的落得更深
+    expect(mergeNewRows(['a', 'b', 'c'], ['b', 'y', 'x', 'a', 'c'])).toEqual(['a', 'b', 'y', 'x', 'c']);
+    // 新行比全部既有行都旧 → 紧贴活动序上的最近前驱（a 冻结在 b 前时，z 的最优位 = a、b 之间）
+    expect(mergeNewRows(['a', 'b'], ['b', 'a', 'z'])).toEqual(['a', 'z', 'b']);
+  });
+
   it('消失行即时移除，其余相对序不变', () => {
     expect(mergeNewRows(['a', 'b', 'c'], ['a', 'c'])).toEqual(['a', 'c']);
   });

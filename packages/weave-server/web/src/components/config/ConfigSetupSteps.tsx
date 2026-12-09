@@ -876,7 +876,7 @@ function ModelNameInput({
         name={`weaveSetupModelName_${bareId}`}
         autoComplete="off"
         spellCheck={false}
-        className="w-36 shrink-0"
+        className="w-24 shrink-0 sm:w-36"
       />
     </Tooltip>
   );
@@ -957,8 +957,8 @@ function ModelListEditor({
             touch([...without, { id, tier: slot.id, ...(keptName ? { name: keptName } : {}) }]);
           };
           return (
-            <div key={slot.id} className="flex items-center gap-1.5">
-              <span className="w-48 shrink-0 truncate text-10 text-neutral-500" title={slot.label}>
+            <div key={slot.id} className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+              <span className="w-full truncate text-10 text-neutral-500 sm:w-48 sm:shrink-0" title={slot.label}>
                 {slot.label}
               </span>
               {candidateOptions ? (
@@ -1731,8 +1731,8 @@ function GatewayForm({
                 {expanded && draft && (
                   <div className="space-y-1.5 border-t border-edge/[0.06] px-2 py-2">
                     {/* 档案名（可改；rename 保留 id/激活态/清单，重名 409 行上提示） */}
-                    <div className="flex items-center gap-1.5">
-                      <span className="shrink-0 text-10 text-neutral-500">{t('cfg.setup.fieldName')}</span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <span className="w-full shrink-0 text-10 text-neutral-500 sm:w-auto">{t('cfg.setup.fieldName')}</span>
                       <Input
                         defaultValue={g.name}
                         onBlur={(e) => {
@@ -1743,7 +1743,7 @@ function GatewayForm({
                         name={`weaveProfileName_${g.id}`}
                         autoComplete="off"
                         spellCheck={false}
-                        className="h-6 max-w-52 flex-1 py-0.5 text-11"
+                        className="h-6 min-w-40 flex-1 py-0.5 text-11"
                       />
                     </div>
                     <ProfileDraftFields
@@ -1815,7 +1815,7 @@ function GatewayForm({
               name="weaveNewProfileName"
               autoComplete="off"
               spellCheck={false}
-              className="h-6 max-w-48 flex-1 py-0.5 text-11"
+              className="h-6 min-w-40 flex-1 py-0.5 text-11"
             />
             {gateway.shared.length > 0 && (
               <Combobox
@@ -1837,7 +1837,7 @@ function GatewayForm({
                 }}
                 placeholder={t('cfg.setup.reusedPick')}
                 searchPlaceholder={t('cfg.setup.reusedPick')}
-                className="max-w-52"
+                className="min-w-40 flex-1 sm:max-w-52"
               />
             )}
             <Tooltip label={t('cfg.setup.profileDismiss')}>

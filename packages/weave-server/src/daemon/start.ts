@@ -446,6 +446,10 @@ export async function startDaemon(): Promise<void> {
       | ((input: { sessionId: string; kind: 'question' | 'permission' | 'switch'; text: string }) => void)
       | null;
   } = { notify: null };
+  // 数据变更帧总线：SSE 的载荷推送源（各隐藏刷新器共用一条）。必须先于
+  // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
+  // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
+  const dataBus = new DataBus();
   // 阻塞问答跟踪（AskUserQuestion / 计划与权限确认）：内存状态机挂 ingest
   // 事件流（inbox-worker 消费线程驱动），重启恢复走落盘账 + seedFromDb 重放。
   const questionTracker = new QuestionTracker(
@@ -514,9 +518,6 @@ export async function startDaemon(): Promise<void> {
   rearmSideSettles(sideQuestionDeps);
   const watch = new WatchService(projects);
   watch.start();
-  // 数据变更帧总线：SSE 的载荷推送源（各隐藏刷新器共用一条）。
-  // （提前建：questionTracker 的 onChange 回调在 seedFromDb 那一拍就会 emit。）
-  const dataBus = new DataBus();
   const fingerprintCache = new FingerprintCache();
   // 项目行「有更新待同步」角标：项目插件源（`.weave/plugins` 的模板）变更 →
   // 重算全项目漂移、值变才推绝对值快照（含 0）。
