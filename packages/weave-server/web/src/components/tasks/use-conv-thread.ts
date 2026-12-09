@@ -416,39 +416,83 @@ export function useConvThread(deps: {
     [loadNarration],
   );
 
-  // SSE：开/闭轮事件帧补对话尾部，其余事件帧刷生成中的滚动带，message.* 帧刷
-  // 在途投递行（三路共用一次防抖）。**防抖窗内的事件只累加、不互相覆盖**：
-  // 开轮帧后面紧跟着一票工具事件（500ms 内），按「最后一个帧说了算」排拍会把
-  // 开轮那一拍顶掉——气泡要刷新页面才出来，正是这么来的。
+  // SSE：对话帧（开/闭轮、压缩收尾、回执）**即到即拉**——回合中每条工具事件帧
+  // 都走 event.ingested，若与对话路共用一把被它们重置的防抖计时器，气泡的刷新要
+  // 等到整轮跑完的安静窗（「已执行的用户气泡等下一条系统气泡才转正常」的根因）。
+  // 对话帧本身稀疏（每轮几条），不需要防抖；在飞闸 + 脏标记尾随合并同拍连到的
+  // 两帧（UPS 的 event.ingested 与紧随的 message.acknowledged）。工具事件帧只喂
+  // 生成中滚动带（装饰面，延迟无谓）；message.*/question.pending 仍走防抖合并突发。
   useEffect(() => {
     let timer: number | null = null;
-    let wantConv = false;
+    let convBusy = false;
+    let convDirty = false;
     let wantMessages = false;
     let wantLive = false;
     let wantPlan = false;
     let wantPreQ = false;
+    // 对话五路（气泡页/命令回显/widgets/rewind/旁白）一拍拉齐：在飞时不重置任何
+    // 东西、只记脏——飞完那一拍再补一拍（尾随），同拍连帧不丢也不叠发。busy 落
+    // 位后再查一次脏：脏标记与 busy 翻转之间落进来的帧只记了脏，不补这一查就丢拍。
+    const loadConvNow = (): void => {
+      if (convBusy) {
+        convDirty = true;
+        return;
+      }
+      convBusy = true;
+      void (async () => {
+        for (;;) {
+          convDirty = false;
+          await Promise.all([loadNewest(), loadExecutions(), loadWidgets(), loadRewinds()]);
+          // 轮边界无条件补采（兜底压缩换文件等游标作废的场景）；轮中间的增量
+          // 已由 narration.updated 帧推送（见下方订阅），不再节流重拉。
+          void loadNarration();
+          if (!convDirty) break;
+        }
+        convBusy = false;
+        if (convDirty) loadConvNow();
+      })();
+    };
+    const schedule = (): void => {
+      if (timer !== null) window.clearTimeout(timer);
+      // 防抖窗内的事件只累加、不互相覆盖（want* 各自累积，尾沿一拍全发）。
+      timer = window.setTimeout(() => {
+        timer = null;
+        const messages = wantMessages;
+        const live = wantLive;
+        const planWanted = wantPlan;
+        const preQWanted = wantPreQ;
+        wantMessages = wantLive = wantPlan = wantPreQ = false;
+        if (messages) void refreshMessages();
+        if (live) void loadLive();
+        if (planWanted) void loadPlan();
+        if (preQWanted) void loadPreQuestion();
+      }, 500);
+    };
     const onHook = (f: HookFrame): void => {
       if (f.sessionId !== sessionId) return;
       const ingested = f.kind === 'event.ingested';
       if (!ingested && !f.kind?.startsWith('message.') && f.kind !== 'question.pending') return;
       if (ingested) {
         wantLive = true;
-        if (f.eventType === lifecycle.open || lifecycle.close.includes(f.eventType ?? '')) {
-          wantConv = true;
+        if (
+          f.eventType === lifecycle.open ||
+          lifecycle.close.includes(f.eventType ?? '') ||
+          // 压缩收尾笔（claude = SessionStart[source=compact]）落成一条分隔气泡：
+          // 它不是 open/close，不认它就要刷新页面才看得到压缩发生过。
+          isCompactionEnd(harness, f.eventType ?? '', f.rawSource)
+        ) {
+          loadConvNow();
         }
-        // 压缩收尾笔（claude = SessionStart[source=compact]）落成一条分隔气泡：
-        // 它不是 open/close，不认它就要刷新页面才看得到压缩发生过。
-        if (isCompactionEnd(harness, f.eventType ?? '', f.rawSource)) {
-          wantConv = true;
-        }
+        schedule();
       } else if (f.kind === 'question.pending') {
         // 计划待批阅也走问答那条路（问句/选项归 harness，这边不认工具名）
         wantPlan = true;
         wantPreQ = true;
+        schedule();
       } else {
         // 回执帧带上了它命中的开轮事件：先把这一行就地标成已被该事件认领
-        // （attachDeliveries 立刻按 ackedEventId 精确归位），再补一拍对话尾部
-        // ——「队列行退场」与「气泡出现」成为同一拍的两半，中间不空窗。
+        // （attachDeliveries 立刻按 ackedEventId 精确归位），对话页即拉——
+        // 「队列行退场」与「气泡出现」成为同一拍的两半，中间不空窗。
         if (f.kind === 'message.acknowledged' && f.eventId !== undefined && f.messageId) {
           const { messageId, eventId } = f;
           setMessages((prev) =>
@@ -456,32 +500,11 @@ export function useConvThread(deps: {
               m.id === messageId ? { ...m, acked: true, ackedEventId: eventId } : m,
             ),
           );
-          wantConv = true;
+          loadConvNow();
         }
         wantMessages = true;
+        schedule();
       }
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        timer = null;
-        const conv = wantConv;
-        const messages = wantMessages;
-        const live = wantLive;
-        const planWanted = wantPlan;
-        const preQWanted = wantPreQ;
-        wantConv = wantMessages = wantLive = wantPlan = wantPreQ = false;
-        if (conv) void loadNewest();
-        if (conv) void loadExecutions();
-        if (conv) void loadWidgets();
-        // 轮边界无条件补采（兜底压缩换文件等游标作废的场景）；轮中间的增量
-        // 已由 narration.updated 帧推送（见下方订阅），不再节流重拉。
-        if (conv) void loadNarration();
-        // rewind 锚点同源转录：回退后用户重发消息（conv 帧）即补拍
-        if (conv) void loadRewinds();
-        if (messages) void refreshMessages();
-        if (live) void loadLive();
-        if (planWanted) void loadPlan();
-        if (preQWanted) void loadPreQuestion();
-      }, 500);
     };
     const off = subscribeHook(onHook);
     return () => {

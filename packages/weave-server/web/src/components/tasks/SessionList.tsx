@@ -164,15 +164,37 @@ export function groupByTerminal(
 
 /**
  * 顺序快照合并（成员增删路径）：既有行的相对序**冻结**——会话更新不重排它们；
- * 只做两件即时的事：新行插到最前（它们是刚创建的，活动序必在顶）、消失行移除。
- * 真正的活动序重排交给周期 tick。`sorted` 提供成员集与新行先后。
+ * 只做两件即时的事：新行**按活动序插位**、消失行移除。真正的活动序重排交给
+ * 周期 tick。`sorted` 提供成员集与新行先后（已按活动序排好）。
+ *
+ * 新行插到「sorted 里在它前面的最后一枚既有行」之后——真实新会话 lastSeenAt
+ * 最新、居 sorted 首位、前面无既有行 ⇒ 照样即时置顶（行为不变）；但「新成员 =
+ * 刚创建」对启动条目不成立：它可能派生自一枚跑了几天仍未绑会话的旧实例，无脑
+ * 置顶会让它压住一排活跃会话直到下一个重排 tick（2026-12-09 实测）。倒序插入
+ * 保证多枚新行之间保持 sorted 先后。
  */
 export function mergeNewRows(prev: readonly string[], sorted: readonly string[]): string[] {
   const live = new Set(sorted);
   const kept = prev.filter((id) => live.has(id));
   const known = new Set(kept);
   const fresh = sorted.filter((id) => !known.has(id));
-  return [...fresh, ...kept];
+  if (fresh.length === 0) return kept;
+  const posOf = new Map(sorted.map((id, i) => [id, i] as const));
+  const keptPos = new Map(kept.map((id, i) => [id, i] as const));
+  const out = [...kept];
+  for (let f = fresh.length - 1; f >= 0; f--) {
+    const id = fresh[f]!;
+    let after = -1;
+    for (let i = (posOf.get(id) ?? 0) - 1; i >= 0; i--) {
+      const p = keptPos.get(sorted[i]!);
+      if (p !== undefined) {
+        after = p;
+        break;
+      }
+    }
+    out.splice(after + 1, 0, id);
+  }
+  return out;
 }
 
 /** 逐位相等（顺序快照比较；同一引用直接相等）。 */
