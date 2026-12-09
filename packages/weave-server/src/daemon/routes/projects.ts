@@ -718,6 +718,9 @@ export async function handleProjectRoutes(
           reason: auth?.reason ?? null,
           loginCommand: probe.loginCommand ?? null,
           viaGateway: auth?.viaGateway ?? null,
+          // 活检测能力位（web 展开对应折叠条时才真跑，见 /harness-config/auth-check）
+          canCheckOfficial: probe.checkOfficial != null,
+          canCheckGateway: probe.checkGateway != null,
         }
       : null;
     let gatewayPart: Record<string, unknown> | null = null;

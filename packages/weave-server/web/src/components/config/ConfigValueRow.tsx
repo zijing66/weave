@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Info, Lock, Plus, RotateCcw, X } from 'lucide-react';
 import type { ConfigFieldSpec, TreeNodeSpec } from '@/lib/config-form';
 import {
@@ -49,6 +49,7 @@ export function ConfigValueRow({
   managed,
   locked,
   modelOptions,
+  collapseSignal,
   onChange,
 }: {
   spec: TreeNodeSpec;
@@ -61,6 +62,9 @@ export function ConfigValueRow({
   locked?: readonly string[];
   /** 已拉到的模型候选（`model` 键的下拉数据源；空 = 退化为可输入下拉）。 */
   modelOptions?: readonly { id: string; name?: string }[];
+  /** 树层「全部展开/收起」的广播（nonce 变化即生效）——map/array 叶子行的展开态
+   * 是行内 useState，树层的 expanded 表管不到它，靠这条信号对齐。 */
+  collapseSignal?: { value: boolean; nonce: number };
   onChange: (edit: RowEdit) => void;
 }) {
   const t = useT();
@@ -68,6 +72,11 @@ export function ConfigValueRow({
   const shape = shapeOf(spec);
   const container = set && !managed ? containerOf(value) : null;
   const [open, setOpen] = useState((container?.count ?? 99) <= 3);
+  useEffect(() => {
+    if (collapseSignal) setOpen(collapseSignal.value);
+    // 只随广播 nonce 变化生效；value/managed 变化不回头覆盖用户手动开关
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collapseSignal?.nonce]);
   const [descOpen, setDescOpen] = useState(false);
 
   const write = (): void => {

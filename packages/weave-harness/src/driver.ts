@@ -1747,6 +1747,16 @@ export interface AuthProbeSurface {
     /** ok 走的是自定义网关而非官方登录（web 据此区分「已登录」与「网关认证」）。 */
     viaGateway?: boolean;
   }>;
+  /**
+   * 官方路活检测（配置页展开「官方登录」时消费）：官方端点真发一枪（可达性）
+   * + 官方凭据落盘判据（认证）。缺席 = web 不出这两行。
+   */
+  checkOfficial?(ctx: { homedir: string }): Promise<{ reachable: boolean; authenticated: boolean }>;
+  /**
+   * 网关路活检测（配置页展开「自定义网关」且已激活时消费）：网关真发一枪
+   * （可达性）+ 凭该网关拉模型列表能成（认证通过）。缺席 = web 不出这两行。
+   */
+  checkGateway?(ctx: { homedir: string }): Promise<{ reachable: boolean; authenticated: boolean }>;
 }
 
 

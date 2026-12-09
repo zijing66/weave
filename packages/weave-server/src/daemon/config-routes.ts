@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { access } from 'node:fs/promises';
 import { isHarness, type Harness } from '@weavecode/core';
 import type { ConfigFileId, ConfigGatewayModel, ConfigSurface } from '@weavecode/harness';
+import { HARNESS_DRIVERS } from '@weavecode/harness';
 import { configSurfaceFor } from '../surfaces.js';
 import {
   baselineSnapshot,
@@ -21,7 +22,7 @@ import {
   syncBaseline,
   writeSnapshot,
 } from '../config/profiles.js';
-import { listGateways, upsertGateway, removeGateway, setActiveGateway } from '../config/gateways.js';
+import { listGateways, upsertGateway, removeGateway, renameGateway, setActiveGateway } from '../config/gateways.js';
 import { listSharedGateways, upsertSharedGateway, removeSharedGateway } from '../config/shared-gateways.js';
 import { readBody, sendJson } from './http.js';
 import { getHarnessConfigDir } from '../db/paths.js';
@@ -582,6 +583,23 @@ export async function handleConfigRoutes(
         sendJson(res, 200, await removeGateway(root, harness, id));
         return true;
       }
+      if (action === 'rename') {
+        // 档案改名（id/激活态/清单全保留；重名 409）。
+        const id = typeof body['id'] === 'string' ? body['id'] : '';
+        const name = typeof body['name'] === 'string' ? body['name'].trim() : '';
+        if (!id || !name) {
+          sendJson(res, 400, { error: 'Missing id/name' });
+          return true;
+        }
+        try {
+          await renameGateway(root, harness, id, name);
+        } catch (err) {
+          sendJson(res, 409, { error: (err as Error).message });
+          return true;
+        }
+        sendJson(res, 200, { ok: true, ...(await listGateways(root, harness)) });
+        return true;
+      }
       /** 表单/档案条目 → apply 纯计算半（不落盘）：读主档 + sideFiles 档现值 → gw.apply。 */
       const computeApply = async (entry: {
         baseUrl: string;
@@ -921,6 +939,35 @@ export async function handleConfigRoutes(
       });
     } catch (err) {
       sendJson(res, 400, { error: (err as Error).message });
+    }
+    return true;
+  }
+
+  // --- 认证/连通活检测（配置页步二折叠条展开时消费）：target = official / gateway。
+  // 真探针归 harness authProbe 的 checkOfficial/checkGateway（真发一枪 + 落盘判据），
+  // server 只转发；面缺席或能力位关 = 404（web 按声明位不渲染检测行）。
+  if (pathname === '/harness-config/auth-check' && req.method === 'POST') {
+    const body = await readBodyJson(req);
+    if (!body) {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const harness = body['harness'];
+    if (!isHarness(harness)) {
+      sendJson(res, 400, { error: 'Unknown harness' });
+      return true;
+    }
+    const probe = HARNESS_DRIVERS[harness].authProbe;
+    const target = body['target'] === 'gateway' ? 'gateway' : 'official';
+    const check = target === 'gateway' ? probe?.checkGateway : probe?.checkOfficial;
+    if (!check) {
+      sendJson(res, 404, { error: '该 harness 无此检测面' });
+      return true;
+    }
+    try {
+      sendJson(res, 200, await check({ homedir: homedir() }));
+    } catch (err) {
+      sendJson(res, 502, { error: (err as Error).message });
     }
     return true;
   }

@@ -70,4 +70,45 @@ export const CLAUDE_AUTH_PROBE: AuthProbeSurface = {
       };
     return { state: 'ok', detail: state, viaGateway: state === 'gateway' };
   },
+
+  // 官方路活检测：api.anthropic.com 真发一枪（可达性）；官方凭据 = OAuth 落盘或 env。
+  async checkOfficial(ctx) {
+    let reachable = false;
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+        headers: { 'anthropic-version': '2023-06-01' },
+        signal: AbortSignal.timeout(8000),
+      });
+      // 401 也算「官方可达」——端点活着，只是没带凭据
+      reachable = res.status < 500 || res.status === 429;
+    } catch {
+      reachable = false;
+    }
+    const authenticated = (await oauthConfigured(ctx.homedir)) || Boolean(process.env['ANTHROPIC_AUTH_TOKEN'] || process.env['ANTHROPIC_API_KEY']);
+    return { reachable, authenticated };
+  },
+
+  // 网关路活检测：活配置的 baseUrl+凭据真发 /v1/models——能列出模型 = 连通且认证通过。
+  async checkGateway(ctx) {
+    try {
+      const raw = JSON.parse(await readFile(path.join(ctx.homedir, '.claude', 'settings.json'), 'utf-8')) as Record<string, unknown>;
+      const env = isPlainObject(raw['env']) ? raw['env'] : {};
+      const baseUrl = typeof env['ANTHROPIC_BASE_URL'] === 'string' ? env['ANTHROPIC_BASE_URL'].replace(/\/+$/, '').replace(/\/v1$/, '') : '';
+      const token =
+        (typeof env['ANTHROPIC_AUTH_TOKEN'] === 'string' && env['ANTHROPIC_AUTH_TOKEN']) ||
+        (typeof env['ANTHROPIC_API_KEY'] === 'string' && env['ANTHROPIC_API_KEY']) ||
+        '';
+      if (!baseUrl || !token) return { reachable: false, authenticated: false };
+      const headers: Record<string, string> = { 'anthropic-version': '2023-06-01' };
+      if (typeof env['ANTHROPIC_API_KEY'] === 'string' && env['ANTHROPIC_API_KEY']) headers['x-api-key'] = env['ANTHROPIC_API_KEY'];
+      else headers['authorization'] = `Bearer ${token}`;
+      const res = await fetch(`${baseUrl}/v1/models?limit=1`, {
+        headers,
+        signal: AbortSignal.timeout(8000),
+      });
+      return { reachable: res.status < 500, authenticated: res.ok };
+    } catch {
+      return { reachable: false, authenticated: false };
+    }
+  },
 };

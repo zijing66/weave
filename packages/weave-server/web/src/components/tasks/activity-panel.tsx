@@ -556,10 +556,17 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
     const msgN = threads.reduce((n, th) => n + th.rows.length, 0);
     return (
       <div>
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => setOpenMsgSections((v) => ({ ...v, [key]: !v[key] }))}
-          className="ml-[22px] mt-1 flex w-[calc(100%-22px)] items-center gap-1.5 rounded px-1 py-1 text-left text-10 font-semibold transition-colors hover:bg-edge/[0.04]"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setOpenMsgSections((v) => ({ ...v, [key]: !v[key] }));
+            }
+          }}
+          className="ml-[22px] mt-1 flex w-[calc(100%-22px)] cursor-pointer select-none items-center gap-1.5 rounded px-1 py-1 text-left text-10 font-semibold transition-colors hover:bg-edge/[0.04]"
         >
           <ChevronRight className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')} />
           <span
@@ -594,7 +601,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
                 return next;
               }),
           )}
-        </button>
+        </div>
         {open && threads.map((th, i) => threadRow(th, baseIdx + i))}
       </div>
     );
@@ -611,10 +618,17 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         <p className="ml-[22px] px-1 py-0.5 text-10 text-neutral-600">{t('tasks.activityMsgHistory')}</p>
       )}
       {historyThreads.length > 0 && (
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => setMsgHistoryOpen((v) => !v)}
-          className="ml-[22px] mt-0.5 flex w-[calc(100%-22px)] items-center gap-1 rounded px-1.5 py-1 text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setMsgHistoryOpen((v) => !v);
+            }
+          }}
+          className="ml-[22px] mt-0.5 flex w-[calc(100%-22px)] cursor-pointer select-none items-center gap-1 rounded px-1.5 py-1 text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
         >
           <ChevronRight
             className={cn('h-3 w-3 shrink-0 transition-transform duration-150', msgHistoryOpen && 'rotate-90')}
@@ -645,7 +659,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
               });
             },
           )}
-        </button>
+        </div>
       )}
       {msgHistoryOpen &&
         historyThreads.map((th, i) => threadRow(th, i))}
@@ -664,15 +678,23 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
 
   /** 组头：折叠箭头 + 图标座 + 名称 + 计数徽标。高度 ~32px；sticky——长列表滚动
    *  时组名恒可见（市场侧栏标准做法）。extra = 组头右侧追加槽（如消息组的
-   *  全部展开/折叠）。 */
+   *  全部展开/折叠）。宿主用 div[role=button]——HTML 不许 button 嵌 button，
+   *  extra 里的批量展开/折叠是真按钮。 */
   const groupHeader = (key: GroupKey, icon: LucideIcon, label: string, runningN: number, total: number, extra?: ReactNode) => {
     const open = openGroups[key];
     const Icon = icon;
     return (
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={() => setOpenGroups((v) => ({ ...v, [key]: !v[key] }))}
-        className="sticky top-0 z-[1] flex h-8 w-full items-center gap-2 rounded bg-neutral-900/95 px-1.5 text-left text-11 font-semibold text-neutral-300 backdrop-blur-sm transition-colors hover:bg-edge/[0.04]"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpenGroups((v) => ({ ...v, [key]: !v[key] }));
+          }
+        }}
+        className="sticky top-0 z-[1] flex h-8 w-full cursor-pointer select-none items-center gap-2 rounded bg-neutral-900/95 px-1.5 text-left text-11 font-semibold text-neutral-300 backdrop-blur-sm transition-colors hover:bg-edge/[0.04]"
       >
         <ChevronRight
           className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')}
@@ -683,7 +705,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <CountBadge running={runningN} total={total} />
         {open && extra}
-      </button>
+      </div>
     );
   };
 

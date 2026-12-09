@@ -33,6 +33,7 @@ export function ConfigTree({
   depth = 0,
   handlers,
   modelOptions,
+  collapseSignal,
   footer,
 }: {
   nodes: readonly ConfigTreeNode[];
@@ -40,6 +41,8 @@ export function ConfigTree({
   handlers: ConfigTreeHandlers;
   /** 已拉到的模型候选（`model` 键的下拉数据源，透传给行控件）。 */
   modelOptions?: readonly { id: string; name?: string }[];
+  /** 「全部展开/收起」广播（透传给行内 map/array 编辑器，见 ConfigValueRow）。 */
+  collapseSignal?: { value: boolean; nonce: number };
   /** 展开对象节点后、子节点下面追加的一行（env 的「加一个变量」就在这儿）。 */
   footer?: (node: ConfigTreeNode, depth: number) => ReactNode;
 }) {
@@ -88,7 +91,7 @@ export function ConfigTree({
                 </button>
               </Tooltip>
               {open && (
-                <ConfigTree nodes={node.children} depth={depth + 1} handlers={handlers} modelOptions={modelOptions} footer={footer} />
+                <ConfigTree nodes={node.children} depth={depth + 1} handlers={handlers} modelOptions={modelOptions} collapseSignal={collapseSignal} footer={footer} />
               )}
               {open && footer?.(node, depth + 1)}
             </div>
@@ -127,6 +130,7 @@ export function ConfigTree({
             managed={handlers.isManaged(node.path)}
             locked={handlers.lockedEntriesOf(node.path)}
             modelOptions={modelOptions}
+            collapseSignal={collapseSignal}
             onChange={(edit) => handlers.onChange(node.path, edit)}
           />
         );
