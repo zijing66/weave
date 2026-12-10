@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_REWIND, stepRewind, type RewindState } from '../rewind.js';
+import { CLAUDE_REWIND, createClaudeRevert, stepRewind, type RewindState } from '../rewind.js';
 
 let dir: string;
 
@@ -310,7 +310,7 @@ describe('stepRewind · 链 fork 判据（2.1.319+）', () => {
     expect(s.turns.every((t) => t !== null)).toBe(true);
   });
 
-  it('sessionRewindPoints：fork 后列表 = 当前分支（不落读屏降级）', async () => {
+  it('sessionRewindPoints：fork 后列表 = 当前分支，执行键 = 链行消息 uuid', async () => {
     const c = chainy();
     c.newPrompt('a', turnAt(1), 1);
     c.newTurn(turnAt(1));
@@ -320,8 +320,8 @@ describe('stepRewind · 链 fork 判据（2.1.319+）', () => {
     c.forkPrompt(forkTarget as string, 'b2', turnAt(5), 3);
     const path = write(c.rows);
     expect(await CLAUDE_REWIND.sessionRewindPoints!({ sessionId: 's', transcriptPath: path })).toEqual([
-      { index: 0, text: 'a', at: turnAt(1) },
-      { index: 1, text: 'b2', at: turnAt(5) },
+      { index: 0, text: 'a', at: turnAt(1), turnId: c.rows[0]!.uuid },
+      { index: 1, text: 'b2', at: turnAt(5), turnId: c.tailOf() },
     ]);
   });
 
@@ -482,5 +482,52 @@ describe('CLAUDE_REWIND.sessionRewindPoints', () => {
     expect(
       await CLAUDE_REWIND.sessionRewindPoints!({ sessionId: 's', transcriptPath: join(dir, 'nope.jsonl') }),
     ).toBeNull();
+  });
+});
+
+describe('CLAUDE_REWIND.revert（--bg 原地回退，保原 id）', () => {
+  const ok = {
+    stdout:
+      'backgrounded · 16f282a9 (idle — send a prompt to start)\n  claude attach 16f282a9    open in this terminal\n',
+    stderr: '',
+  };
+
+  it('点带执行键 → --bg --resume <id> --resume-session-at <uuid>', async () => {
+    const calls: string[][] = [];
+    const revert = createClaudeRevert({
+      exec: async (args) => {
+        calls.push(args);
+        return ok;
+      },
+    });
+    await revert({ sessionId: 's1', point: { index: 0, text: '', at: '', turnId: 'uuid-1' } });
+    expect(calls).toEqual([['--bg', '--resume', 's1', '--resume-session-at', 'uuid-1']]);
+  });
+
+  it('已有活实例（宿主另起副本）→ 拒绝（副本 = fork 新 id）', async () => {
+    const revert = createClaudeRevert({
+      exec: async () => ({
+        stdout: 'backgrounded · 73c80d07 (idle)\n',
+        stderr:
+          'note: session s1 is already running in the background, so this started a copy as 73c80d07.\n',
+      }),
+    });
+    await expect(
+      revert({ sessionId: 's1', point: { index: 0, text: '', at: '', turnId: 'uuid-1' } }),
+    ).rejects.toThrow('会话正在运行');
+  });
+
+  it('无执行键 → 拒绝', async () => {
+    const revert = createClaudeRevert({ exec: async () => ok });
+    await expect(
+      revert({ sessionId: 's1', point: { index: 0, text: '', at: '' } }),
+    ).rejects.toThrow('执行键');
+  });
+
+  it('宿主输出没有 backgrounded → 拒绝（不假成功）', async () => {
+    const revert = createClaudeRevert({ exec: async () => ({ stdout: '', stderr: '' }) });
+    await expect(
+      revert({ sessionId: 's1', point: { index: 0, text: '', at: '', turnId: 'uuid-1' } }),
+    ).rejects.toThrow('回退没有生效');
   });
 });

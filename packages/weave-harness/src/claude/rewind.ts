@@ -1,6 +1,7 @@
 import type { RewindSurface, RewindMark, RewindPoint } from '../driver.js';
 import { readNewLines, transcriptSize, type LineCursor } from './transcript-cursor.js';
 import { CLAUDE_REWIND_PICKER } from './rewind-ui.js';
+import { execCli, type PluginExecutor } from './plugins.js';
 
 /**
  * 回退（claude）：用户在宿主里 Esc Esc / `/rewind` 把对话退回历史某条消息后，
@@ -95,7 +96,7 @@ export function stepRewind(state: RewindState, line: string): void {
       state.turns = state.turns.slice(0, cut.t);
       state.messages = state.messages.slice(0, cut.m);
       state.forkRewound = true;
-      const turn = { at: ts, text: promptTextOf(entry) };
+      const turn = { at: ts, text: promptTextOf(entry), ...(idOf(entry) ? { uuid: idOf(entry)! } : {}) };
       state.messages.push(turn);
       state.turns.push(turn);
       state.prevP = p;
@@ -121,7 +122,7 @@ export function stepRewind(state: RewindState, line: string): void {
     const cutAt = cut === null ? Infinity : Date.parse(cut);
     state.messages = state.messages.filter((m) => Date.parse(m.at) < cutAt);
   }
-  const turn = { at: ts, text: promptTextOf(entry) };
+  const turn = { at: ts, text: promptTextOf(entry), ...(idOf(entry) ? { uuid: idOf(entry)! } : {}) };
   state.messages.push(turn);
   if (state.forkRewound) state.turns.push(turn);
   else if (state.turns.length === p - 1) state.turns.push(turn);
@@ -176,7 +177,8 @@ function stepQueued(state: RewindState, line: string): Record<string, unknown> |
   const ts = entry.timestamp;
   if (typeof ts !== 'string') return entry;
   if (isSyntheticText(att.prompt)) return entry;
-  state.messages.push({ at: ts, text: att.prompt });
+  const uuid = idOf(entry);
+  state.messages.push({ at: ts, text: att.prompt, ...(uuid ? { uuid } : {}) });
   return entry;
 }
 
@@ -221,6 +223,8 @@ interface Turn {
   at: string;
   /** 该条消息的正文（回退面板的列表内容从这来，不读屏）。 */
   text: string;
+  /** 该条链行的 uuid（revert 直退通道的执行键；排队行/未 parse 行可能缺）。 */
+  uuid?: string;
 }
 
 export interface RewindState {
@@ -307,7 +311,42 @@ export const CLAUDE_REWIND: RewindSurface = {
     if (!state) return null;
     // 有补位空档 = 这段历史的轮次不可知，整份不可信（调用方回落读屏）
     if (state.turns.some((t) => t === null)) return null;
-    return state.messages.map((m, i) => ({ index: i, text: m.text, at: m.at }));
+    return state.messages.map((m, i) => ({
+      index: i,
+      text: m.text,
+      at: m.at,
+      ...(m.uuid ? { turnId: m.uuid } : {}),
+    }));
   },
   picker: CLAUDE_REWIND_PICKER,
+  revert: createClaudeRevert(),
 };
+
+/** revert 的 bg 启动输出里的成功标记（2.1.337 实测：`backgrounded · <短id> (idle …)`）。 */
+const BG_OK_RE = /backgrounded\s+·/;
+
+/** 已有活实例时宿主「另起副本」的告示行——出现即拒绝执行（副本 = fork 新 id，
+ *  与「保原 id」的回退语义直接冲突）。 */
+const BG_COPY_MARK = 'started a copy';
+
+const REVERT_TIMEOUT_MS = 30_000;
+
+/** revert 的 CLI 执行体（exec 可注入，测试用）。 */
+export function createClaudeRevert(deps: { exec?: PluginExecutor } = {}) {
+  const exec = deps.exec ?? execCli;
+  return async (req: { sessionId: string; point: RewindPoint }): Promise<void> => {
+    const uuid = req.point.turnId;
+    if (!uuid) throw new Error('回退点没有执行键（旧转录缺消息 uuid），请在终端里回退');
+    const { stdout, stderr } = await exec(
+      ['--bg', '--resume', req.sessionId, '--resume-session-at', uuid],
+      { timeoutMs: REVERT_TIMEOUT_MS },
+    );
+    // copy 告示在 stderr（2.1.337 实测），成功标记在 stdout——两流合看
+    if (`${stdout}\n${stderr}`.includes(BG_COPY_MARK)) {
+      throw new Error('会话正在运行——请先停掉正在跑的实例再回退');
+    }
+    if (!BG_OK_RE.test(stdout)) {
+      throw new Error(`回退没有生效：${stdout.trim().slice(0, 200) || '宿主无输出'}`);
+    }
+  };
+}

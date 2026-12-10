@@ -56,19 +56,17 @@ export function RewindPicker({
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [itemCount]);
 
-  useEffect(() => {
-    let alive = true;
+  /** 面板路径（读屏打键）：direct 不可用时的兜底，也是代码档（claude）唯一入口。 */
+  const openPanel = useCallback((): void => {
     api.rewindOpen(sessionId).then(
       (view) => {
-        if (alive) setPhase({ kind: 'ready', view, preparing: false });
+        setPhase({ kind: 'ready', view, preparing: false });
       },
       async (e: unknown) => {
-        // 面板开不了（无面板 harness：codex 走 app-server RPC，无 TUI 面板）
-        // → 回落转录驱动的回退点清单，选中直接 revert。
+        // 面板开不了 → 回落转录驱动的回退点清单，选中直接 revert。
         const msg = errorText(e);
         try {
           const r = await api.rewindPoints(sessionId);
-          if (!alive) return;
           if (r.supported && r.points && r.points.length > 0) {
             setPhase({ kind: 'direct', points: r.points });
             return;
@@ -76,13 +74,32 @@ export function RewindPicker({
         } catch {
           /* points 也拿不到：报 open 的原始错误 */
         }
-        if (alive) setPhase({ kind: 'error', message: msg });
+        setPhase({ kind: 'error', message: msg });
+      },
+    );
+  }, [sessionId]);
+
+  useEffect(() => {
+    let alive = true;
+    // direct 优先：回退点清单转录驱动、执行键在手（结构化通道，零读屏）。
+    // points 拿不到 / 为空 → 回落宿主面板。
+    api.rewindPoints(sessionId).then(
+      (r) => {
+        if (!alive) return;
+        if (r.supported && r.points && r.points.length > 0) {
+          setPhase({ kind: 'direct', points: r.points });
+          return;
+        }
+        openPanel();
+      },
+      () => {
+        if (alive) openPanel();
       },
     );
     return () => {
       alive = false;
     };
-  }, [sessionId]);
+  }, [sessionId, openPanel]);
 
   /** 关窗：撤掉宿主面板（已提交则不用管）。服务端 cancel 会读屏打 Esc、一直打
    *  到屏上面板消失——等它落定再拆弹窗，按钮 loading 兜住这段（最长几秒）。 */
@@ -243,7 +260,18 @@ export function RewindPicker({
             <p className="pt-2 text-10 leading-relaxed text-neutral-500">
               {t('tasks.rewindDirectHint')}
             </p>
-            <div className="mt-2 flex justify-end">
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                disabled={closing}
+                onClick={() => {
+                  setPhase({ kind: 'opening' });
+                  openPanel();
+                }}
+                className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
+              >
+                {t('tasks.rewindPanelEntry')}
+              </button>
               <button
                 type="button"
                 disabled={closing}

@@ -1671,7 +1671,10 @@ export interface RewindSurface {
   }): Promise<RewindPoint[] | null>;
   /**
    * 执行回退（无面板通道：回退点带执行键时 server 直接调，不走读屏打键）。
-   * codex = app-server `thread/revert`（只裁持久对话历史、不回退本地文件）。
+   * codex = app-server `thread/revert`（只裁持久对话历史、不回退本地文件）；
+   * claude = `claude --bg --resume <id> --resume-session-at <uuid>`（原地回退保
+   * 原 id、上下文回退不裁转录，新回合的 parentUuid 链回指 = TUI rewind 同构痕迹；
+   * 只做会话回退，无 code 档——文件回退仍走 `picker` 面板）。
    * 缺位 = 该 harness 只能走 `picker` 面板驱动。失败抛错（调用方如实回报，
    * 回退不可逆、绝不静默半途）。
    */
@@ -1687,8 +1690,9 @@ export interface RewindPoint {
   /** 转录时刻（ISO）。 */
   at: string;
   /**
-   * 执行键（`revert` 直退通道的入参；claude 走面板驱动无此键）。形状归 harness
-   * ——codex = rollout 的 turn_id，server/web 当不透明字符串、从不反解。
+   * 执行键（`revert` 直退通道的入参）。形状归 harness——codex = rollout 的
+   * turn_id，claude = 转录链行的消息 uuid（宿主 `--resume-session-at` 吃它）；
+   * server/web 当不透明字符串、从不反解。
    */
   turnId?: string;
 }
