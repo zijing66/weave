@@ -201,12 +201,12 @@ export function TasksPanel({
   );
   const sessions = useMemo(() => {
     if (projectSessions === null) return null;
-    const real =
-      harnessFilter === ''
-        ? projectSessions
-        : projectSessions.filter((s) => s.harness === harnessFilter);
-    return [...real, ...startupEntries];
-  }, [projectSessions, startupEntries, harnessFilter]);
+    // 列表只放真实会话（2026-12-08 裁决贯彻到渲染层）：启动条目不进列表——
+    // 新建会话的启动反馈 = 新建按钮 loading（挂到绑定落地），右栏对话已在飞。
+    return harnessFilter === ''
+      ? projectSessions
+      : projectSessions.filter((s) => s.harness === harnessFilter);
+  }, [projectSessions, harnessFilter]);
 
   /** 会话行的同步影子：等「转绿」时要现读最新行，拿不到下一次 render 的闭包。 */
   const sessionsRef = useRef(sessions);
@@ -602,23 +602,27 @@ export function TasksPanel({
   /** 新建会话：在项目**已打开的终端**里起一个新会话（服务端把 harness 裸 bin
       打进该项目既有 pane 的分屏；没有已开终端时 409——按钮也据此置灰）。
       fb 键按项目隔离：loading 在途吞连点，防重复 spawn。
-      headless 分支：POST 返回（instanceId 到手）即收圈并选中启动条目、直接挂对话
-      （harness 来自弹层的选择，不需要等任何行）——会话列表不再合成占位行
-      （2026-12-08 用户裁决），绑定落地由 agentInstances 快照帧驱动退场跟移。
-      外部终端分支**loading 挂到新会话行进列表为止**（同开终端口径）；不落会话行的
-      harness（生命周期表里没有会话标记事件，如 codex）没有新行可等，POST 回即收圈。 */
+      headless 分支：**loading 挂到实例绑定落地为止**（2026-12-10 用户裁决：起来前
+      就是新建按钮的 loading，身份拿到真卡进列表才收圈）——POST 回先选中实例 id
+      挂对话（发送链经 unboundInstanceOf 认 instanceId，右栏即刻可用），绑定落地由
+      agentInstances 快照帧驱动退场跟移。外部终端分支 loading 挂到新会话行进列表
+      为止（同开终端口径）；不落会话行的 harness（生命周期表里没有会话标记事件，
+      如 codex）没有新行可等，POST 回即收圈。 */
   const runNewSession = useCallback(
     (harness?: Harness): void => {
       void fb.run(
         `newSession:${projectId}`,
         async () => {
           if (headlessNewSession || webMode) {
-            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话
-            // （发送链经 unboundInstanceOf 认 instanceId），会话行绑定落地后终端
-            // 按钮转绿，再点那一下才进 TUI。
+            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话。
             const res = await api.startHeadlessSession(projectId, harness);
             setSelectedId(res.instanceId);
             if (!isDesktop) setPaneOpen(true);
+            // claude 无 precreate：绑定要等首个 hook SessionStart（实测 ~5.7s）——
+            // 闸挂在 sessions 变化的 poke 上，真行（webInstanceId 锚）出现即放行。
+            await gate.current.wait(`newHeadless:${projectId}`, () =>
+              sessionsRef.current?.some((s) => s.webInstanceId === res.instanceId) === true,
+            );
             return;
           }
           const known = new Set((sessionsRef.current ?? []).map((s) => s.sessionId));
@@ -698,17 +702,16 @@ export function TasksPanel({
 
   /** 已挂载的对话：选中哪个会话就挂哪个（能力矩阵按 harness 解不出能力的不挂，
    *  右栏留在事件链）。挂上就不再卸——切走只是藏起来，草稿与已选图片都还在。
-   *  启动条目（未建档实例）没有真行可查：harness 从条目上取（spawn 时已知），
-   *  发送链在服务端经 unboundInstanceOf 认 instanceId。 */
+   *  **只认真行**：未绑实例（新建会话绑定落地前）解不出 harness，不挂对话——
+   *  右栏不出 wvi-* 窗口（2026-12-10 用户裁决）；绑定落地真行进 sessions，
+   *  selectedHarness 变化触发下面的补挂 effect，对话那时才出现。 */
   const [convs, setConvs] = useState<ReadonlyMap<string, ConvTarget>>(new Map());
   const openConv = useCallback(
     (sessionId: string): void => {
       // 现读影子，不把 sessions 放进依赖：否则每条 SSE 事件都换一次身份，
       // 关掉的对话会被下一次列表刷新自动重挂回来。
       const row = sessionsRef.current?.find((s) => s.sessionId === sessionId);
-      const capability = row?.harness
-        ? capabilityMap.get(row.harness)
-        : capabilityMap.get((startupEntries.find((s) => s.sessionId === sessionId)?.harness ?? '') as Harness);
+      const capability = row?.harness ? capabilityMap.get(row.harness) : undefined;
       if (!capability) return;
       setConvs((prev) => {
         if (prev.has(sessionId)) return prev;
@@ -722,7 +725,7 @@ export function TasksPanel({
         return next;
       });
     },
-    [capabilityMap, projectId, startupEntries],
+    [capabilityMap, projectId],
   );
   useEffect(() => {
     if (selectedId) openConv(selectedId);
@@ -1106,9 +1109,11 @@ export function TasksPanel({
       ))}
       {/* 能力矩阵在途时不摆事件链（openConv 还挂不上对话，摆了必闪一拍）；
           就绪后解不出能力的会话才真回落到事件链。对话已弹出（占位条在）不摆
-          ——对话存在，只是不在主窗，加载/事件链与占位条并列会把右栏劈成两半。 */}
+          ——对话存在，只是不在主窗，加载/事件链与占位条并列会把右栏劈成两半。
+          新建会话绑定落地前（选中还是未跟移的启动条目）同样不摆——事件链对
+          instanceId 恒空，那个空态是残留（2026-12-10 用户裁决），loading 等对话。 */}
       {!hasConv && !(selectedId && poppedConvs[selectedId]) &&
-        (messagingCaps === null ? (
+        (messagingCaps === null || (startupSelected !== null && promotedId === null) ? (
           <p className="flex min-h-0 flex-1 items-center justify-center gap-1.5 text-xs text-neutral-600">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             {t('hooks.loading')}
@@ -1135,9 +1140,7 @@ export function TasksPanel({
             {t('tasks.listTitle')}
           </h3>
           <span className="new-session-count shrink-0 text-11 text-neutral-500">
-            {sessions === null
-              ? t('hooks.loading')
-              : String(sessions.length - startupEntries.length)}
+            {sessions === null ? t('hooks.loading') : String(sessions.length)}
           </span>
           {/* 新建会话：不依赖已开终端——落点由终端后端自决（复用本项目的 pane
               分屏，没有就新开一个；连实例都没开时服务端报因，前端 toast 转达）。

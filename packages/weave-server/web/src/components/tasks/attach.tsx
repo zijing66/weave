@@ -11,10 +11,13 @@ export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_MAX_BYTES = 512 * 1024 * 1024;
 export const ATTACH_MAX_COUNT = 8;
 
-/** 图片判据：MIME 或扩展名（移动浏览器的剪贴板项偶尔不带 type）。 */
+/** 图片判据：四种支持图（MIME 精确命中，或无 type 时的扩展名兜底——移动浏览器
+ *  的剪贴板项偶尔不带 type）。**不收其它 image/***（svg 等）：服务端只把这四种
+ *  当图（缩略图/内联进上下文），其余 image/* 硬判成图会被类型白名单拒掉——
+ *  当「文件」走文件通道才是正路（2026-12-10 svg 拖拽报错实测）。 */
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
 export const isImageFile = (f: File): boolean =>
-  f.type.startsWith('image/') || (!f.type && IMAGE_EXT.test(f.name));
+  (IMAGE_TYPES as readonly string[]).includes(f.type) || (!f.type && IMAGE_EXT.test(f.name));
 
 /**
  * 剪贴板/拖放里的文件（图与普通文件都收，类型是否可发由 `stageFiles` 判）。
