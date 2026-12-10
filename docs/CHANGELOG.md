@@ -2,6 +2,21 @@
 
 weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头部（越靠前越新）。条目按「新功能 / 修复」分主题精炼，不逐笔罗列提交。
 
+## v0.1.17（2026-12-10）
+
+### 新功能
+
+- **claude 回退点结构化直退通道**：`sessionRewindPoints` 带执行键（turnId = 链行消息 uuid），revert = `claude --bg --resume <id> --resume-session-at <uuid>` 原地回退保原 id（2.1.337 实测：转录 append-only 零裁剪、parentUuid 链回指 = TUI rewind 同构痕迹）；web 通道 direct 优先（先探 points 零读屏，缺档回落宿主面板 + 留面板入口）。
+
+### 修复
+
+- **rewind 读屏可判定纪律**：焦点核对误报不误杀（回车探针）、探针宽窗、dismiss 过渡帧防抖、焦点判死线拆除——读屏在 fullscreen 重绘帧上不可靠的三症状同根；活实例 revert 前置闸（判死才放行，防孤儿副本「多出会话」）+ 测试孤儿泄漏根治（注入缝替真 spawn）。
+- **实例↔会话绑定两案**：resume/预建绑定挪进 spawn 统一通道（建行即绑、先绑再推快照，占位卡根治）；sessionHandoffOf 认 compact 续跑为接班（绑定漂移到已删会话后 compact SessionStart 纠不回，头部终端按钮失踪根因）。
+- **新建会话启动条目全链重做**：「正在启动…」spinner 替代 wvi-* 假名、启动反馈从会话列表退场归新建按钮、绑定落地前右栏不挂 wvi-* 对话与事件链空态（列表只放真实会话，用户裁决）。
+- **性能**：prompt 来源按转录 mtime 进程内缓存，hooks 端点 2.2s→0.23s（每请求全量流读转录是自己人打自己人）；workflow 别名补采从启动 eager 挪到首见惰性（178 会话 9 万行全量 parse 阻塞冷启动 6s），dev-entry 加 [dev-timing] 冷启动打点。
+- **图标三笔**：应用图标右笔端点写反成「挂钩球」（换回近端配对）、PWA 四张位图从修复版 SVG 重导、codex 图标视觉尺寸对齐；rewind 弹窗列表滚到最新 + 确认屏可「重选消息」。
+- 网关模型展示名链：claude `_MODEL_NAME` 键投影 + web 候选选入落 display_name；接管会话卡「已打开 m」副行；附件图片判据收窄四种支持图（svg 等落文件通道）；对话导出 HTML 收窄留白 + 列宽跟随视口。
+
 ## v0.1.16（2026-12-09）
 
 ### 新功能
