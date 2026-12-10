@@ -209,11 +209,16 @@ export class RewindPanels {
       return fail(409, err instanceof Error ? err.message : String(err));
     }
     const deadline = Date.now() + this.timing.openTimeoutMs;
+    let stable: RewindPickerView | null = null;
     while (Date.now() < deadline) {
       await sleep(this.timing.pollMs);
       const screen = await read();
       const view = screen ? spec.parseList(screen) : null;
-      if (view) {
+      if (!view) continue;
+      // 面板刚开的几拍全是重绘中间态：条目逐段画、`↑N more` 两拍更新——第一拍
+      // 的 view 常残缺（2026-12-10 用户实测「没滚动到最新 + 点击没反应」），与
+      // 上一拍比对稳定一致才交给前端。
+      if (stable && sameView(stable, view)) {
         const resolved = await this.resolveView(sessionId, view);
         this.panels.set(sessionId, {
           paneId: target.paneId,
@@ -223,6 +228,7 @@ export class RewindPanels {
         });
         return { ok: true, view: resolved.view };
       }
+      stable = view;
     }
     // 空面板：开是开出来了，但一条能退的都没有（退过一次 = 历史已 fork 走）。如实报，关掉。
     const now = await read();
@@ -291,9 +297,12 @@ export class RewindPanels {
       await this.dismiss(terminal, panel.paneId, spec);
     };
 
-    // ① 重读屏：面板内容必须和打开时一致（期间可能有消息投进来把键打进了面板）
-    const screen = await read();
-    const view = screen ? spec.parseList(screen) : null;
+    // ① 重读屏：面板内容必须和打开时一致（期间可能有消息投进来把键打进了面板）。
+    //  读屏常赶上 fullscreen 重绘半更新帧（parseList 认不出）——**认不出 ≠ 内容
+    //  变了**，等面板可判定再比（宽窗）；真变了才 409（2026-12-10 用户实测：点击
+    //  条目秒回 409「内容变了」，实际面板还好好的）。
+    const settled = await this.waitFor(read, spec, (s) => spec.parseList(s), this.timing.confirmTimeoutMs);
+    const view = settled ? spec.parseList(settled.screen) : null;
     if (!view || !sameView(view, panel.view)) {
       await cancel();
       return fail(409, '回退面板内容变了，请重新敲 /rewind');
@@ -320,15 +329,12 @@ export class RewindPanels {
       await cancel();
       return fail(409, err instanceof Error ? err.message : String(err));
     }
-    // ②b 回车前核对焦点确实落在选中的那条上（已在该条则不重新核对：没有键可验）。
-    //  核对读的是 TUI 重绘中间态（焦点移到屏缘时宿主滚动列表，`↑ N more` 与条目
-    //  两拍更新），index 换算在半更新屏上会错位误报——故核对失败**不当场判死**：
-    //  回车照发，确认屏（权威落点核对在 samePrompt）出现即成功，没出现才按旧
-    //  文案报错退出（2026-12-09 用户实测：焦点已落对、确认屏已弹出仍报「没有落上」）。
-    //  「焦点没动」的场合不探针（回车会选中焦点所在的那条——落在非 current 行上
-    //  就是进错条目的确认屏），维持旧判死；探针只留给「动了但落错位」的误报窗口。
-    let focusUnverified: string | null = null;
-    let focusStuck = false;
+    // ②b 回车前观察焦点落点，但**观察只写文案、不判生死**（2026-12-10 用户实测：
+    //  「焦点没离开当前点」判死线误杀——焦点实际已落对，3s 观察窗内每拍读屏都赶上
+    //  fullscreen 重绘半更新屏，parseList 认不出就被当成「焦点没动」）。权威落点
+    //  核对本来就在 ③ 的 samePrompt（确认屏显示的原文比对）：焦点真没动时回车进
+    //  的是 current 的确认屏，samePrompt 拦下后照样干净退出——比读屏观察可信。
+    let focusNote: string | null = null;
     if (steps !== 0) {
       const moved = await this.waitFor(
         read,
@@ -340,12 +346,8 @@ export class RewindPanels {
         this.timing.confirmTimeoutMs,
       );
       const landed = moved ? spec.parseList(moved.screen)?.items.find((it) => it.focused) : null;
-      if (!landed) focusStuck = true; // 焦点没动：不回车探针（会选中焦点所在那条），判死
-      else if (landed.index !== index) focusUnverified = '焦点没有落在选中的那条消息上';
-    }
-    if (focusStuck) {
-      await cancel();
-      return fail(409, '焦点没有离开当前点，键可能没打进去（已退出，未做任何回退）');
+      if (!landed) focusNote = '键打进去后读屏没观察到焦点移动';
+      else if (landed.index !== index) focusNote = '焦点没有落在选中的那条消息上';
     }
     try {
       await terminal.sendKeys(panel.paneId, spec.keys.accept);
@@ -353,22 +355,19 @@ export class RewindPanels {
       await cancel();
       return fail(409, err instanceof Error ? err.message : String(err));
     }
-    // 焦点动了但落错位（多为重绘半更新屏的误报）：给确认屏一个短窗——出现了就
-    // 是打进去了（落点由 ③ 核对），没出现才把焦点误报当真报错。
-    if (focusUnverified) {
-      const early = await this.waitFor(read, spec, (s) => spec.parseConfirm(s), this.timing.keyGapMs * 10);
-      if (!early) {
-        await cancel();
-        return fail(409, `${focusUnverified}，已退出（未做任何回退）`);
-      }
-    }
 
-    // ③ 等确认屏；没出现 = 落点仍在 (current)（键没打进去/面板已关）——不硬来
+    // ③ 等确认屏（宽窗，fullscreen 重绘一帧可达数百 ms）；没出现 = 键没打进去/
+    //  面板已关——不硬来。错误文案带上 ②b 的观察备注（是辅助信息不是判据）。
     const confirm = await this.waitFor(read, spec, (s) => spec.parseConfirm(s), this.timing.confirmTimeoutMs);
     if (!confirm) {
       this.panels.delete(sessionId);
       await this.dismiss(terminal, panel.paneId, spec);
-      return fail(409, '回退面板没有进入确认屏，键可能没打进去（已退出，未做任何回退）');
+      return fail(
+        409,
+        focusNote
+          ? `${focusNote}，确认屏也没有出现，已退出（未做任何回退）`
+          : '回退面板没有进入确认屏，键可能没打进去（已退出，未做任何回退）',
+      );
     }
     // 核对落点：确认屏会显示被选中的原文（长文按宽度截断），前 24 字对不上就是选错了条
     if (!this.samePrompt(confirm.prompt, target0)) {
@@ -539,18 +538,51 @@ export class RewindPanels {
 
   /**
    * 把面板收干净。**确认屏上的一记 Esc 只退回列表屏**（活体实测），所以按屏面
-   * 决定打几记：一直打到屏上没有面板为止，最多两记（列表 → 关）。
+   * 决定打几记：一直打到屏上没有面板为止。
+   * 「读屏认不出面板」三种含义要分清：① 主屏（面板真关了）→ 停；② 半更新/交错
+   * 重绘帧 → **不许当面板已关**（一记 Esc 都不打就收手 = 残留，2026-12-10 用户
+   * 实测），等下一拍再判；超窗仍认不出 → cancel 只在面板刚被操作过时调用，
+   * 保守打一记 Esc（Esc 打在面板上无害，打在主屏才有害——而主屏是认得出的）。
    */
   private async dismiss(terminal: PromptTerminal, paneId: string, spec: RewindPickerSpec): Promise<void> {
     if (typeof terminal.getPaneText !== 'function') {
       await terminal.sendKeys(paneId, spec.keys.cancel).catch(() => {});
       return;
     }
-    for (let i = 0; i < 2; i++) {
-      const screen = await terminal.getPaneText(paneId).catch(() => null);
-      if (screen === null || !this.panelOn(spec, screen)) return;
+    const read = async (): Promise<string | null> => {
+      try {
+        return (await terminal.getPaneText?.(paneId)) ?? null;
+      } catch {
+        return null;
+      }
+    };
+    const deadline = Date.now() + this.timing.confirmTimeoutMs;
+    let sawPanel = false;
+    let undecidableStreak = 0;
+    while (Date.now() < deadline) {
+      const screen = await read();
+      const on = screen ? this.panelOn(spec, screen) : false;
+      if (on) {
+        sawPanel = true;
+        undecidableStreak = 0;
+        await terminal.sendKeys(paneId, spec.keys.cancel).catch(() => {});
+        await sleep(this.timing.keyGapMs);
+        continue;
+      }
+      if (screen !== null) {
+        // 面板锚不在——分「可判定的主屏/busy 屏」（面板真关了：主屏认输入行文法、
+        // busy 屏是回合在跑，Esc 会中断，都停）与「认不出的过渡帧」（等下一拍）。
+        const decidable = !!spec.busyOf?.(screen) || spec.pendingInputOf?.(screen) != null;
+        if (decidable) return;
+      }
+      // 认不出（半更新/交错帧）：等一拍再判
+      undecidableStreak++;
+      await sleep(this.timing.pollMs);
+    }
+    // 超窗仍不可判定：cancel 的调用场景面板刚被服务端开/操作过，残留概率远高于
+    // 「面板早已不在」，补一记 Esc 收尾（主屏认得出时早返回了，不会误中断回合）。
+    if (!sawPanel && undecidableStreak > 0) {
       await terminal.sendKeys(paneId, spec.keys.cancel).catch(() => {});
-      await sleep(this.timing.keyGapMs);
     }
   }
 

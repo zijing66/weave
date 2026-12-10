@@ -264,12 +264,13 @@ export function HeadBadge({ head }: { head: string }) {
 }
 
 /** 搜索行尾的目录标注：搜索范围是当前目录的子树，命中条目摆出**相对当前目录**
- *  的所在路径——同名文件只有它能区分。太长的只留最深两级（`…/` 收头）。 */
+ *  的所在路径——同名文件只有它能区分。太长的只留最深三级（`…/` 收头，完整
+ *  路径由行上的 Tooltip 揭示）。 */
 export function dirBadge(dir: string): string | null {
   const trimmed = dir.endsWith('/') ? dir.slice(0, -1) : dir;
   if (!trimmed) return null;
   const segs = trimmed.split('/');
-  return segs.length <= 2 ? trimmed : `…/${segs.slice(-2).join('/')}`;
+  return segs.length <= 3 ? trimmed : `…/${segs.slice(-3).join('/')}`;
 }
 
 /** 把命中区间切成「亮 / 暗」交替的片段（区间来自服务端，已按路径下标给好）。 */
@@ -1144,11 +1145,21 @@ export function FilePicker({
                 (() => {
                   const full = entry.path.slice(0, entry.path.length - entry.name.length);
                   const rel = dir && full.startsWith(`${dir}/`) ? full.slice(dir.length + 1) : full;
+                  const trimmed = rel.endsWith('/') ? rel.slice(0, -1) : rel;
                   const badge = dirBadge(rel);
+                  const mark = badge ? <span className="font-mono text-10 text-neutral-600">{badge}</span> : null;
                   return (
                     <>
                       {entry.head && <HeadBadge head={entry.head} />}
-                      {badge && <span className="shrink-0 font-mono text-10 text-neutral-600">{badge}</span>}
+                      {/* 被收头的徽标悬停揭示完整相对路径（组件 tooltip，overflow 裁不掉） */}
+                      {mark &&
+                        (badge !== trimmed ? (
+                          <Tooltip label={trimmed} className="shrink-0">
+                            {mark}
+                          </Tooltip>
+                        ) : (
+                          <span className="shrink-0">{mark}</span>
+                        ))}
                     </>
                   );
                 })()
