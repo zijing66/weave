@@ -149,7 +149,12 @@ export function sessionHandoffOf(
 ): 'exit' | 'successor' | null {
   const record = raw as { reason?: unknown; source?: unknown } | null;
   if (eventType === 'SessionEnd') return record?.reason === 'resume' ? 'exit' : null;
-  if (eventType === 'SessionStart') return record?.source === 'resume' ? 'successor' : null;
+  // compact（压缩续跑）也是同进程换续会话：TUI 进程没换、绑的会话换了——不改绑的
+  // 话实例永远挂在被切走的旧会话名下（2026-12-10 实测：绑定漂移后 compact 续跑
+  // 纠不回来，头部终端按钮失踪）。
+  if (eventType === 'SessionStart' && (record?.source === 'resume' || record?.source === 'compact')) {
+    return 'successor';
+  }
   return null;
 }
 

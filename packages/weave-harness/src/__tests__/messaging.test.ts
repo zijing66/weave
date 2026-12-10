@@ -217,6 +217,8 @@ describe('同一 TUI 里 /resume 换会话（sessionHandoffOf）', () => {
     expect(sessionHandoffOf('SessionEnd', { reason: 'other' })).toBeNull();
     expect(sessionHandoffOf('SessionEnd', { reason: 'prompt_input_exit' })).toBeNull();
     expect(sessionHandoffOf('SessionStart', { source: 'startup' })).toBeNull();
+    // compact（压缩续跑）同进程换续会话，也算接班（2026-12-10 绑定漂移实测）
+    expect(sessionHandoffOf('SessionStart', { source: 'compact' })).toBe('successor');
     expect(sessionHandoffOf('Stop', { reason: 'resume' })).toBeNull();
     expect(sessionHandoffOf('SessionEnd', null)).toBeNull();
     expect(sessionHandoffOf('SessionEnd', undefined)).toBeNull();
