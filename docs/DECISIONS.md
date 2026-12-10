@@ -2,6 +2,21 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-10
+
+- **claude rewind 根治迁移：读屏面板降级为兜底，结构化 `--bg` 直退通道上线（用户裁决「要保原 id」「所有 harness 同步评估」「尽量以精确的结构化数据为数据来源支持，而不是读屏」）**（0634857d / 38d5c7ea / ac0c3d98）：
+  - **执行通道实测（claude 2.1.337）**：`claude --bg --resume <id> --resume-session-at <消息uuid>` = **原地回退保原 id**（session_id 实测不变）+ 立即返回（会话变宿主后台 idle 实例，`claude attach` 可续）；**转录 append-only 零裁剪**——回退态活在 bg 进程内存（实测 8→52 行只增、新 prompt 行 `parentUuid` 回指回退点 = 与 TUI rewind 2.1.319+ 同构的链 fork 痕），marks / 回退点列表判据**零适配**。对照：`--fork-session` = fork 新 id + 物理裁剪到新转录（f073eafb 实测），不符保 id 裁决。
+  - **`-p ''` 不可行**：headless resume 恒要求 prompt（报 `No deferred tool marker`），空 prompt 跑真模型回合（183s 实测）——回退不该跑模型，`--bg` 不带 prompt 正合适。
+  - **判据三条实测**：exit 恒 0（连「No message found」都不非零）⇒ 成功 = 解析 **stdout** `backgrounded ·`；活实例闸 = 解析 **stderr** `started a copy`（**note 行在 stderr、stdout 只有 backgrounded 行**——首轮只查 stdout 闸恒假、活会话 revert 假成功，38d5c7ea 修）；copy 语义 = 宿主明文 `The original conversation is unchanged`（副本 fork 新 id、不动原会话）⇒ 如实拒绝而非带偏执行。
+  - **回退点取法**：`sessionRewindPoints` 已产当前分支消息序列（链账），本轮给每条带上 `turnId` = 链行消息 uuid（`--resume-session-at` 只认**活跃分支**上的 uuid——被退掉的点报 No message found，与列表 = 当前分支天然一致）；`RewindPoint.turnId` doc 同步改写（claude 不再「走面板驱动无此键」）。
+  - **web 通道选择改 direct 优先**：先探 `/rewind/points`，拿到点直接 revert（零读屏）；points 缺档/为空/拿不到才回落面板。direct 屏留「宿主面板回退（含代码档）」入口——**面板不退役**：claude 直退只回退对话（无 code 档），文件回退仍由面板承担；面板路径同时是旧宿主（无 `--resume-session-at`）与 points 缺档的兜底。
+  - **端到端验证**：死会话 revert 4s `ok:true`（bg 实例 idle、同 id）；活会话 revert 正确拒绝（38d5c7ea 后）。**验证代价自省**：对活会话 acedddb7 的早期假成功调用留下 4 个 copy 副本（各发 SessionStart → weave 建会话行 → 用户截图报「多余会话」）——已全停 + DELETE 清行；教训 = 对活会话的写路径验证必须先在死会话上打满，活会话只验拒绝路径。
+- **agy rewind 评估：部分可行，外部通道为零，本轮不接（用户裁决「所有 harness 同步评估」的 agy 结论）**（子 agent 全链取证，agy 1.5.25 本机）：
+  - **引擎侧证据链完整**：Go 符号表 `store.(*Manager).RewindConversation` / `ForkConversation` / `dropStaleSteps`，执行日志格式串 `Rewinding conversation %s to step %d (conversationOnly=%v)`——回退键 = `conversations/<uuid>.db` 的 `steps.idx`（整数，实测 0..N 连续），双档（chat only / 连 workspace 快照，后者挂 git 快照提交链重放）。TUI 双入口：`/rewind` 面板 + Esc Esc 转录模式（`rewindFromTranscript`）。
+  - **外部通道侧为零**：`--help` 全量 flag 无任何 `--resume-session-at` 类旗标；ACP 方法面穷举只有 `session/{cancel,fork,list,load,prompt,resume,set_config_option,set_mode,set_model,update}`——**无 session/revert|rewind|rollback|truncate**；`session/fork` = 全量分支新 session id（不符保原 id 裁决）；`history_base` 零命中。
+  - **裁决：本轮不接**。理由三条：① 唯一可行路径是 TUI picker 读屏打键——恰是用户点名避免的「低效与低准确度」方式，且 claude 直退已证明结构化通道才是正解；② picker 文法只能从二进制字符串固化（`Rewind Conversation (chat only)` / `y/enter confirm · n/esc cancel` / `not_rewindable` 等），**未经活体实测**，违背「实测过才写死」纪律；③ 不直写 `conversations/<uuid>.db` 裁 `steps` 行——绕过 workspace 快照回退链（changelog 实证回退要前扫快照提交），留下「对话退了代码没退」半态。rewind 槽维持如实缺席。
+  - **复议信号**：ACP 补 `session/rewind`（session/fork 的自然兄弟位）或 CLI 加定点回退旗标即接入；`agy changelog` 作版本巡检入口。
+
 ## 2026-12-08
 
 - **活动面支持范围归 kinds 声明（用户裁决「不同 harness 会话活动支持范围不一样，不要完全与 claude 一样，各 harness 通过抽象面属性表达」）**：`ActivitySurface` 加必填 `kinds`（七类枚举 agents/tasks/shells/crons/backgroundSessions/workflows/messages，编译期催补）——claude = 全七类、agy = 只 agents（tasks/shell/crons/bgSessions/workflows/messages 六类无对应落盘或事件面概念，如实不声明）。server `/sessions/:id/activity` 合账按 kinds 过滤（未声明的类不合账不下发——agy 的 shells/messages 不再被 claude frameFacts 账喂出空壳组），`kinds` 随响应下发；web 面板按 kinds 渲染分组（未声明的组不摆）、按钮计数判据同步收；kinds 缺席（旧 daemon）全组照旧向后兼容。**声明 shells/messages 的前提 = 事件面也建了**（两类的账全靠 server frameFacts 喂）。落地：d11bd329（harness）/ cda68c34（server + agy activity 面测试，顺修增量读 nextOffset 字符位/字节位混用——中文行下一拍错位读起）/ bde344c6（web）。
