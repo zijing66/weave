@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { SpawnOptions } from 'node:child_process';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { CLAUDE_PROMPT_INBOX, type MessagingSurface, type PromptRelaySpec } from '@weavecode/harness';
+import { CLAUDE_PROMPT_INBOX, type MessagingSurface, type PromptRelaySpec, type RewindSurface } from '@weavecode/harness';
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { HookEventRepository } from '../../repositories/hook-events.js';
@@ -5075,5 +5075,88 @@ describe('sessionIdOfInstance（headless new-session 的 title 认领）', () =>
     // 同 env 撞车被冲突闸拦下时，先到者仍持有——反查答先到者（与投递定位同源）
     const hit = deliverer.sessionIdOfInstance('wvi-x');
     expect(hit === 's-old' || hit === 's-new').toBe(true);
+  });
+});
+
+describe('rewindRevert 判活前置闸（claude --bg 的 copy 副作用发生在判失败之前）', () => {
+  const revertSurface = (calls: string[]): MessagingSurface & { revert: RewindSurface['revert'] } => ({
+    harness: 'claude',
+    discovery: true,
+    prompt: null,
+    inject: { rideEvents: [] },
+    headless: null,
+    idleSignals: ['Stop'],
+    revert: async (req) => {
+      calls.push(req.sessionId);
+    },
+  });
+
+  const ownDb = (): ReturnType<typeof openDatabase> => openDatabase(':memory:');
+  const ownDeps = (
+    db: ReturnType<typeof openDatabase>,
+    extra: Partial<MessageDelivererDeps>,
+  ): MessageDelivererDeps => {
+    const projects = new ProjectRepository(db);
+    const project = projects.register({ path: PROJECT_PATH, name: 'rw', token: TOKEN, source: 'init' });
+    const sessions = new SessionRepository(db);
+    const events = new HookEventRepository(db);
+    sessions.touch(SESSION_ID, project.id);
+    events.insert({ projectId: project.id, source: 'claude', eventType: 'UserPromptSubmit', sessionId: SESSION_ID, payload: '{}' });
+    return {
+      sessions,
+      projects,
+      hookEvents: events,
+      bus: new HookEventBus(),
+      hooksDir: mkdtempSync(join(tmpdir(), 'weave-rw-')),
+      ...extra,
+    };
+  };
+
+  it('判死（false）→ 放行调面（注入假面；真面会真 spawn claude——2026-12-10 孤儿泄漏案）', async () => {
+    const calls: string[] = [];
+    const db = ownDb();
+    const deliverer = new MessageDeliverer(
+      ownDeps(db, {
+        surfaceFor: () => revertSurface(calls),
+        rewindSurfaceFor: () => revertSurface(calls),
+        livenessOf: () => new Map([[SESSION_ID, false]]) as Map<string, boolean>,
+      }),
+    );
+    const res = await deliverer.rewindRevert(SESSION_ID, 'turn-1');
+    expect(res).toEqual({ ok: true });
+    expect(calls).toEqual([SESSION_ID]);
+    db.close();
+  });
+
+  it('判活（true）→ 409 拒绝、不调面（copy 孤儿闸）', async () => {
+    const calls: string[] = [];
+    const db = ownDb();
+    const deliverer = new MessageDeliverer(
+      ownDeps(db, {
+        surfaceFor: () => revertSurface(calls),
+        livenessOf: () => new Map([[SESSION_ID, true]]) as Map<string, boolean>,
+      }),
+    );
+    const res = await deliverer.rewindRevert(SESSION_ID, 'turn-1');
+    expect(res).toMatchObject({ ok: false, status: 409 });
+    expect((res as { error: string }).error).toContain('会话正在运行');
+    expect(calls).toEqual([]);
+    db.close();
+  });
+
+  it('判不动（null）→ 409 从严拒绝（可能活着，赌它会吃 copy 副本）', async () => {
+    const calls: string[] = [];
+    const db = ownDb();
+    const deliverer = new MessageDeliverer(
+      ownDeps(db, {
+        surfaceFor: () => revertSurface(calls),
+        livenessOf: () => new Map() as Map<string, boolean>,
+      }),
+    );
+    const res = await deliverer.rewindRevert(SESSION_ID, 'turn-1');
+    expect(res).toMatchObject({ ok: false, status: 409 });
+    expect((res as { error: string }).error).toContain('状态未知');
+    expect(calls).toEqual([]);
+    db.close();
   });
 });
