@@ -16,6 +16,7 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
   - **外部通道侧为零**：`--help` 全量 flag 无任何 `--resume-session-at` 类旗标；ACP 方法面穷举只有 `session/{cancel,fork,list,load,prompt,resume,set_config_option,set_mode,set_model,update}`——**无 session/revert|rewind|rollback|truncate**；`session/fork` = 全量分支新 session id（不符保原 id 裁决）；`history_base` 零命中。
   - **裁决：本轮不接**。理由三条：① 唯一可行路径是 TUI picker 读屏打键——恰是用户点名避免的「低效与低准确度」方式，且 claude 直退已证明结构化通道才是正解；② picker 文法只能从二进制字符串固化（`Rewind Conversation (chat only)` / `y/enter confirm · n/esc cancel` / `not_rewindable` 等），**未经活体实测**，违背「实测过才写死」纪律；③ 不直写 `conversations/<uuid>.db` 裁 `steps` 行——绕过 workspace 快照回退链（changelog 实证回退要前扫快照提交），留下「对话退了代码没退」半态。rewind 槽维持如实缺席。
   - **复议信号**：ACP 补 `session/rewind`（session/fork 的自然兄弟位）或 CLI 加定点回退旗标即接入；`agy changelog` 作版本巡检入口。
+- **revert 判活前置闸（copy 孤儿第二案，85a0ce73）**：`--bg` 的 copy 是 **spawn 副作用**——发生在我们解析输出判失败**之前**，故活会话上每次 revert 尝试（即使被面闸拒绝、409）都留一个孤儿副本（用户两度截图报「多出会话」同根：第一案 = 面闸只查 stdout 恒假 38d5c7ea，本案 = 闸后置）。修 = `rewindRevert` 调面**之前**按 `pidAliveOf` 判活：判死才放行；判不动（null）也从严拒（claude 的「查无登记→false」兜底只对超豁免窗的旧会话成立，途中会话判不动 = 很可能活着，赌它会吃副本）。**附带实测**：对不存在的 id 宿主也 `started a copy`（resume 短 id 歧义时复制会话再提示用全 id）——判活前置同时挡住这类意外复制。验证三态全实证：true→409 零副本（registry before=after）、false→放行（harness 面测试 + 死会话 200）、null→409（测试）。
 
 ## 2026-12-08
 

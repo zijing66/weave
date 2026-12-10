@@ -10,6 +10,7 @@ import {
   type MessagingSurface,
   type MessageMeta,
   type PromptRelaySpec,
+  type RewindSurface,
   type SideQuestionSpec,
 } from '@weavecode/harness';
 import type { HookEventRepository } from '../repositories/hook-events.js';
@@ -259,6 +260,8 @@ export interface MessageDelivererDeps {
   hooksDir?: string;
   /** 能力面访问器（测试注入）；缺省 surfaces.ts 模块级 registry。 */
   surfaceFor?: (harness: Harness) => MessagingSurface;
+  /** 回退面访问器（测试注入）；缺省 surfaces.ts 模块级 registry。 */
+  rewindSurfaceFor?: (harness: Harness) => RewindSurface | null;
   /** 命令面访问器（测试注入）；缺省 surfaces.ts 模块级 registry——命令形态的
    *  触发符表由它答（`/` 斜杠命令、`!` bash 模式），投递闸按它分流回执窗口。 */
   commandsFor?: (harness: Harness) => CommandsSurface | null;
@@ -1646,6 +1649,22 @@ export class MessageDeliverer {
     if (!surface?.revert) {
       return { ok: false, status: 409, error: '这个 harness 的回退没有直接执行通道，请在终端里操作' };
     }
+    // 判活前置闸（claude --bg 的 copy 是 spawn 副作用、发生在我们解析输出判失败
+    // 之前——活会话上每次尝试都留一个孤儿副本，2026-12-10 用户两度实测）：判死才
+    // 放行；判不动（null）也拒——claude 的「查无登记」兜底只对超过豁免窗的旧会话
+    // 答 false，途中会话判不动 = 很可能活着，赌它会吃 copy 副本。
+    const row = this.deps.sessions.livenessRowOf(sessionId);
+    const alive = row ? pidAliveOf(row, this.deps.livenessOf?.() ?? combinedLivenessOf()) : null;
+    if (alive !== false) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          alive === true
+            ? '会话正在运行——请先停掉正在跑的实例再回退'
+            : '会话状态未知（可能正在运行）——请在终端确认已停止后再回退',
+      };
+    }
     try {
       await surface.revert({ sessionId, point: { index: 0, text: '', at: '', turnId } });
       return { ok: true };
@@ -2428,12 +2447,13 @@ export class MessageDeliverer {
     return this.deps.surfaceFor?.(src)?.interruptKeys ?? messagingSurfaceFor(src)?.interruptKeys ?? INTERRUPT_KEYS;
   }
 
-  /** 该会话的回退面（与 surfaceOfSession 同一条 harness 归属解析）。 */
+  /** 该会话的回退面（与 surfaceOfSession 同一条 harness 归属解析；测试注入缝与
+   *  surfaceFor 同款——放行用例不真 spawn claude，2026-12-10 测试孤儿泄漏案）。 */
   private rewindSurfaceOf(sessionId: string) {
     const latest = this.deps.hookEvents.listBySession(sessionId, 1);
     const src = latest[latest.length - 1]?.source;
     if (!isHarness(src)) return null;
-    return rewindSurfaceFor(src);
+    return this.deps.rewindSurfaceFor?.(src) ?? rewindSurfaceFor(src);
   }
 
   /** 这段输入命中哪种命令形态（触发符表归能力面）；null = 普通 prompt。 */
