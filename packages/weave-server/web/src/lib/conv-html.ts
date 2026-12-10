@@ -217,14 +217,14 @@ const STYLE = `
 }
 * { box-sizing: border-box; }
 body {
-  margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
+  margin: 0; padding: 16px 12px 40px; background: var(--bg); color: var(--fg);
   font: 14px/1.65 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
 }
-main { max-width: 880px; margin: 0 auto; }
+main { max-width: min(96vw, 1600px); margin: 0 auto; }
 .doc { margin: 0 0 20px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .doc h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
 .doc .meta { margin: 0; color: var(--muted); font-size: 12px; }
-.msg { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); max-width: 88%; }
+.msg { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); max-width: 92%; }
 .msg.from-user { margin-left: auto; background: var(--user); }
 .msg.failed { border-color: #7f1d1d; }
 .msg header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
