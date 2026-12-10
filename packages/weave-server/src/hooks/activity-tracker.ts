@@ -330,7 +330,10 @@ export class ActivityTracker {
       } else if (task.type === 'workflow') {
         // 与 shell 同属运行态：upsert + 不在快照翻 completed（照 shell 模式）。
         // 快照 id 可能是宿主 taskId——先解别名落到 runId 真账，避免同一 workflow
-        // 在账上双行（taskId 行 + runId 行）。
+        // 在账上双行（taskId 行 + runId 行）。别名补采挪到首见 workflow 才做
+        // （曾放 seedFromDb 逐会话 eager：2000 行/会话 × 全部会话 = 36 万行 360MB
+        // payload parse，冷启动独占 6s——而全库 Workflow 回执只有 1 条）。
+        this.ensureWorkflowAliases(sessionId);
         const map = this.workflowMap(sessionId);
         const id = this.wfAliasMap(sessionId).get(task.id) ?? task.id;
         const hit = map.get(id);
@@ -466,8 +469,6 @@ export class ActivityTracker {
   /** daemon 重启重建：每会话重放最近事件窗口。 */
   seedFromDb(): void {
     for (const session of this.deps.sessions.list()) {
-      // workflow 别名定向补采（回执常滑出 SEED_WINDOW——长会话工具事件多）。
-      this.ensureWorkflowAliases(session.sessionId);
       for (const row of this.deps.hookEvents.listBySession(session.sessionId, SEED_WINDOW)) {
         let payload: NormalizedHookPayload | null = null;
         try {
