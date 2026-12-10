@@ -154,6 +154,15 @@ delete process.env.CLAUDE_CODE_CHILD_SESSION;
 // 从不在任何 pane 里（wezterm 后端新 pane 的 WEZTERM_* 由 wezterm 自己注入）。
 for (const key of TERMINAL_LOCATOR_ENV_KEYS) delete process.env[key];
 
+// 冷启动耗时打点（诊断用）：main() 各装配段之间的墙钟差，重启一次日志即出真凶。
+const T0 = Date.now();
+let lastStep = T0;
+function step(label: string): void {
+  const now = Date.now();
+  console.log(`[dev-timing] +${now - lastStep}ms (累计 ${((now - T0) / 1000).toFixed(1)}s) ${label}`);
+  lastStep = now;
+}
+
 /**
  * 端口语义（dev）：6420 被占不静默漂到 6421——漂走会与占着 6420 的 daemon
  * 开同一个 SQLite（双写者）。占用多半是 tsx watch 热重载窗口里旧进程还在收尾
@@ -179,6 +188,7 @@ async function acquirePort(): Promise<number> {
 async function main(): Promise<void> {
   // 三档目录搬迁（data/ local/ cache/）必须先于写状态与开库：库文件自己也在搬。
   ensureDataLayout();
+  step('ensureDataLayout');
   // 待还原单（设置页备份还原约下的）：开库前吞掉——换上包里的库再开。
   try {
     if (applyPendingRestore()) console.log('[dev] backup restore applied');
@@ -193,10 +203,12 @@ async function main(): Promise<void> {
   });
 
   const db = openDatabase();
+  step('openDatabase');
   setDaemonSettingsDb(db); // 配置统一落库：settings 表直连本库（测试可注入覆盖）
   const bindHost = readDaemonSettingsSync().server?.bindHost ?? DEFAULT_BIND_HOST;
   // 单端口 HTTPS（2026-11-23 裁决）：证书是监听的前提，缺失/过期/IP 变了会重签。
   const { cert: ownCertPem } = await ensureDaemonCert();
+  step('ensureDaemonCert');
   // 本机用户级受信任根（跨平台）：同证书只装一次（指纹标记），失败不拦启动。
   const certPath = path.join(getCertsDir(), 'host.crt');
   void installCertTrust(certPath);
@@ -241,6 +253,7 @@ async function main(): Promise<void> {
     },
     projects.list(),
   );
+  step('loadAllPlugins');
   {
     const rejected = hookPlugins.list().filter((p) => p.status === 'rejected');
     console.log(`[dev] plugins loaded: ${hookPlugins.list().length} (rejected: ${rejected.length})`);
@@ -318,6 +331,7 @@ async function main(): Promise<void> {
       runtimeSup.scheduleRetry(); // 30s 周期自愈，连上即停
     });
   runtimeSup.scheduleReconcile(); // 60s 周期对账（事件泵只覆盖在线窗口）
+  step('supervisor kick');
   const messageDeliverer = new MessageDeliverer({
     sessions: hookSessions,
     projects,
@@ -362,6 +376,7 @@ async function main(): Promise<void> {
     },
   });
   startPromptFlusher(messageDeliverer);
+  step('deliverer wired');
   // session-orchestration 批 2（与 start.ts 同装配）：空闲订阅引擎。
   const sessionWatches = new SessionWatchRepository(db);
   const watchEngine = new WatchEngine({
@@ -408,6 +423,7 @@ async function main(): Promise<void> {
   const rpgInvitations = new RpgInvitationRepository(db);
   // 联邦 peer 注册表（E3）：与 start.ts 同装配；call 转发是 F1 的门。
   const peers = new PeerRepository(db);
+  step('repos + scaffold kick');
   // 会话转录探测（中断态）：与生产入口同一装配——见 start.ts 的说明。
   const sessionProbe = new SessionProbe(
     dbTranscriptPathResolver(hookEvents),
@@ -428,6 +444,7 @@ async function main(): Promise<void> {
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
   narrationWatcher.start();
+  step('narration watcher');
   // claude 命令面的内置 skill 探针：落盘账回灌（重启后首拍免 9s 重探），空账
   // 后台探一次。探到新账经 persist 口落盘——cache 档账面，丢了回落快照清单。
   {
@@ -494,9 +511,11 @@ async function main(): Promise<void> {
     join(hooksRoot(), 'question-pending.json'),
   );
   questionTracker.seedFromDb();
+  step('questionTracker seed');
   // 会话活动跟踪（子 agent/后台 shell/任务清单的事件账；文件面在 activity 槽）。
   const activityTracker = new ActivityTracker({ sessions: hookSessions, hookEvents });
   activityTracker.seedFromDb();
+  step('activityTracker seed');
   // 旁路会话历史（claude = /btw）：与生产入口同一装配——见 start.ts 的说明。
   const sideQuestions = new SideQuestionRepository(db);
   // 仪表盘速率快照：ingest 时累加、读侧 O(点数)；daemon 重启后首次读回填一次库。
@@ -522,6 +541,7 @@ async function main(): Promise<void> {
   rearmSideSettles(sideQuestionDeps);
   const watch = new WatchService(projects);
   watch.start();
+  step('watch.start');
   const terminalRefresher = new TerminalTopologyRefresher(
     async () => {
       const world = await readTerminalWorld(projects.list());
@@ -622,6 +642,7 @@ async function main(): Promise<void> {
     { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
   );
   agentInstancesRefresher.start();
+  step('refreshers start');
   // 会话中断态（同上）：ESC 打断后多数连 Stop 都不发，只探看着还在跑的会话。
   const interruptRefresher = new SnapshotRefresher(
     () => {
@@ -829,6 +850,7 @@ async function main(): Promise<void> {
     supportsExtract: (sessionId) => extensionEdgeExtract.supports(sessionId),
     staleMs: readDaemonSettingsSync().extensions?.staleMs,
   });
+  step('engines wired');
   // 项目行「有更新待同步」角标：项目插件根变更（plugin.reloaded）重算、值变才推。
   // dev 入口没有 SyncScheduler（自动同步不在此跑），故只有事件与新客户端两个触发源。
   const updatesFingerprints = new FingerprintCache();
@@ -892,6 +914,7 @@ async function main(): Promise<void> {
       ),
     mergeViaLadder: worktreeMergeViaLadder,
   });
+  step('sweepers start');
   // hook 文件管道（mirror 镜像 + inbox 消费线程）：与 start.ts 共用同一装配
   const hookPipeline = wireHookFilePipeline({
     projects,
@@ -924,6 +947,7 @@ async function main(): Promise<void> {
     },
   });
   hookPipelineRef = hookPipeline;
+  step('hook pipeline wired');
   const staticDir = resolveStaticDir();
   // shutdown 定义在下方（要等各子系统都建好）：路由经这个容器拿到它
   const shutdownRef: { fn?: () => void } = {};
@@ -1058,6 +1082,7 @@ async function main(): Promise<void> {
   beginDrain = requestHandler.beginDrain;
   // 唯一网络面 = 单端口 HTTPS（2026-11-23 裁决 HTTP 下线）。
   const server = await createDaemonServer(requestHandler);
+  step('https server created');
   // B3（与 start.ts 同装配）：终端流 WS（share 访客的只读观察通道同门）。
   attachTerminalWebSocket(
     server,
@@ -1143,6 +1168,7 @@ async function main(): Promise<void> {
   startShutdownSentinel(shutdown);
 
   server.listen(port, bindHost, () => {
+    step('listening');
     writeDaemonState({ pid: process.pid, port, startedAt: new Date().toISOString(), host: bindHost });
     console.log(`[dev] weave daemon listening on https://${bindHost}:${port}`);
     console.log(`[dev] cli/dashboard local url: https://${DAEMON_HOST}:${port}`);
