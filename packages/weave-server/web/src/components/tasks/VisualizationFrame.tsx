@@ -186,7 +186,7 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
               onClick={() => setExpanded(false)}
             >
               <div
-                className="relative flex h-[88vh] w-[min(1024px,92vw)] flex-col overflow-hidden rounded-xl border border-edge/[0.12] bg-neutral-900 shadow-mac"
+                className="relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-edge/[0.12] bg-neutral-900 shadow-mac"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-edge/[0.06] px-3">

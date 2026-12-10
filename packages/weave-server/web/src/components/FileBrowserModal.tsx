@@ -1290,11 +1290,21 @@ export function FileBrowserModal({
                 (() => {
                   const full = entry.path.slice(0, entry.path.length - entry.name.length);
                   const rel = dir && full.startsWith(`${dir}/`) ? full.slice(dir.length + 1) : full;
+                  const trimmed = rel.endsWith('/') ? rel.slice(0, -1) : rel;
                   const badge = dirBadge(rel);
+                  const mark = badge ? <span className="font-mono text-10 text-neutral-600">{badge}</span> : null;
                   return (
                     <>
                       {entry.head && <HeadBadge head={entry.head} />}
-                      {badge && <span className="shrink-0 font-mono text-10 text-neutral-600">{badge}</span>}
+                      {/* 被收头的徽标悬停揭示完整相对路径（组件 tooltip，overflow 裁不掉） */}
+                      {mark &&
+                        (badge !== trimmed ? (
+                          <Tooltip label={trimmed} className="shrink-0">
+                            {mark}
+                          </Tooltip>
+                        ) : (
+                          <span className="shrink-0">{mark}</span>
+                        ))}
                     </>
                   );
                 })()

@@ -107,6 +107,9 @@ interface TerminalOpts {
   driftOnDown?: boolean;
   /** 提交后面板关闭时，宿主回填进输入框的原文（省略 = 输入框保持空）。 */
   refillOnAccept?: string;
+  /** Esc 后下一拍读屏返回的「过渡帧」（认不出面板的半更新屏）——防 dismiss
+   *  在过渡帧上误判面板已关提前收手（2026-12-10 用户实测：关窗停在列表屏）。 */
+  escGhost?: string;
 }
 
 /** 会「应键变屏」的假终端：开面板 → 列表（焦点随上下键走）；列表回车 → 确认屏（选项随上下键走）。 */
@@ -129,8 +132,15 @@ function makeTerminal(opts: TerminalOpts) {
     fake.confirm = null;
     fake.screen = '❯ ';
   };
+  let ghostLeft = opts.escGhost ? 1 : 0; // 过渡帧只在每次 Esc 后的第一拍出现
   const terminal = {
-    getPaneText: async () => fake.screen,
+    getPaneText: async () => {
+      if (ghostLeft > 0 && fake.keys[fake.keys.length - 1] === K.cancel) {
+        ghostLeft--;
+        return opts.escGhost!;
+      }
+      return fake.screen;
+    },
     sendText: async (_pane: string, text: string) => {
       fake.sent.push(text);
       fake.list = opts.open ? { ...opts.open, items: [...opts.open.items] } : null;
@@ -410,14 +420,15 @@ describe('RewindPanels.prepare', () => {
     expect(result.options.map((o) => o.label)).toEqual(WITH_CODE);
   });
 
-  it('焦点没落到选中的那条（Up 没打进去）→ 409 并 Esc，绝不回车', async () => {
+  it('焦点没落到选中的那条（Up 没打进去）→ 回车探针后确认屏没出现 → 409；回车已把 current 关掉则不补 Esc', async () => {
     const { panels, fake } = await opened({
       open: list(['改一下登录页', '加个测试']),
       ignoreUp: true,
       confirm: convConfirm('加个测试'),
     });
     await expect(panels.prepare('s1', 1)).resolves.toMatchObject({ ok: false, status: 409 });
-    expect(fake.keys).toEqual([K.up, K.cancel]);
+    // 回车落在 current 上（fake 直接关面板回主屏）：dismiss 读屏见面板已关，不再补 Esc
+    expect(fake.keys).toEqual([K.up, K.accept]);
   });
 
   it('焦点落错位（重绘半更新屏误报）但确认屏已弹出 → 探针救回，不误杀', async () => {
@@ -606,6 +617,24 @@ describe('RewindPanels.cancel', () => {
     const panels = new RewindPanels(deps(CLAUDE_REWIND_PICKER, terminal), TIMING);
     await expect(panels.cancel('s1')).resolves.toEqual({ ok: true });
     expect(fake.confirm).toBeNull();
+  });
+
+  it('Esc 后的重绘过渡帧（认不出面板）不提前收手——两连假才停，面板真关（2026-12-10 实测关窗停在列表屏）', async () => {
+    const { terminal, fake } = makeTerminal({
+      open: list(['改一下登录页']),
+      confirm: convConfirm(''),
+      escGhost: '半更新屏：面板文法认不出的过渡帧',
+    });
+    const panels = new RewindPanels(deps(CLAUDE_REWIND_PICKER, terminal), TIMING);
+    await panels.open('s1');
+    await panels.prepare('s1', 0);
+    fake.keys.length = 0;
+    await expect(panels.cancel('s1')).resolves.toEqual({ ok: true });
+    // 确认屏两层 Esc 都打出去（过渡帧不给 panelOn 假阳性），面板真关
+    expect(fake.keys.filter((k) => k === K.cancel)).toEqual([K.cancel, K.cancel]);
+    expect(fake.list).toBeNull();
+    expect(fake.confirm).toBeNull();
+    expect(fake.screen).toBe('❯ ');
   });
 });
 
