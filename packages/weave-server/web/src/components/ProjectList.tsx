@@ -1739,17 +1739,26 @@ function SessionBadges({ counts }: { counts: HarnessSessionCounts[] }) {
           <Tooltip
             key={c.harness ?? 'unknown'}
             label={
-              c.running > 0
-                ? t('project.sessionsRunning', { n: c.running, total: opened })
-                : t('project.sessionsOpen', { n: opened })
+              c.failed > 0
+                ? t('project.sessionsFailed', { n: c.failed })
+                : c.running > 0
+                  ? t('project.sessionsRunning', { n: c.running, total: opened })
+                  : t('project.sessionsOpen', { n: opened })
             }
           >
-            <span className="flex shrink-0 items-center gap-0.5">
+            <span className="relative flex shrink-0 items-center gap-0.5">
               <HarnessIcon harness={c.harness} running={c.running > 0} />
+              {c.failed > 0 && (
+                <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-red-400" />
+              )}
               <span
                 className={cn(
                   'text-10 font-medium',
-                  c.running > 0 ? 'text-orange-300' : 'text-neutral-400',
+                  c.failed > 0
+                    ? 'text-red-300'
+                    : c.running > 0
+                      ? 'text-orange-300'
+                      : 'text-neutral-400',
                 )}
               >
                 {c.running}/{opened}

@@ -290,9 +290,10 @@ describe('countSessionsByHarness', () => {
     ['d', 'failed'],
   ]);
 
-  it('按 harness 分桶合并一枚：运行中/已打开未运行，关闭/失败不入桶', () => {
+  it('按 harness 分桶合并一枚：运行中/已打开未运行，失败独立计数', () => {
     expect(countSessionsByHarness(rows, statuses)).toEqual([
-      { harness: 'claude', running: 1, open: 1 },
+      { harness: 'claude', running: 1, open: 1, failed: 0 },
+      { harness: null, running: 0, open: 0, failed: 1 },
     ]);
   });
 
@@ -318,7 +319,8 @@ describe('countSessionsByHarness', () => {
       ['d', 'failed'],
     ]);
     expect(countSessionsByHarness(rows, compacting)).toEqual([
-      { harness: 'claude', running: 1, open: 1 },
+      { harness: 'claude', running: 1, open: 1, failed: 0 },
+      { harness: null, running: 0, open: 0, failed: 1 },
     ]);
   });
 
@@ -330,7 +332,8 @@ describe('countSessionsByHarness', () => {
       ['d', 'failed'],
     ]);
     expect(countSessionsByHarness(rows, interrupted)).toEqual([
-      { harness: 'claude', running: 0, open: 2 },
+      { harness: 'claude', running: 0, open: 2, failed: 0 },
+      { harness: null, running: 0, open: 0, failed: 1 },
     ]);
   });
 
@@ -347,7 +350,7 @@ describe('countSessionsByHarness', () => {
   it('状态缺失按打开计；无会话则无桶', () => {
     const first = rows[0]!;
     expect(countSessionsByHarness([first], new Map())).toEqual([
-      { harness: 'claude', running: 0, open: 1 },
+      { harness: 'claude', running: 0, open: 1, failed: 0 },
     ]);
     expect(countSessionsByHarness([], new Map())).toEqual([]);
   });

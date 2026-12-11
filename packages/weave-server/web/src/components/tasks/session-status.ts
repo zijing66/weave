@@ -90,6 +90,14 @@ export function deriveSessionStatus(input: StatusInput): SessionStatus {
   if (input.overlay) return input.overlay;
   if (input.hasRunningDispatch) return 'running';
   if (input.hasRunningSubagent) return 'running';
+  // 最新事件是失败收尾（StopFailure 一类，对话最末气泡报错）：与 dispatch 失败同
+  // 判 failed——这是用户看得见的那个错（2026-12-11 裁决：卡片红框提示，优先级最高）。
+  // 收尾后回合已结束，下一轮任何事件到达即自然顶掉。
+  const closeFailed =
+    input.harness != null
+      ? HARNESS_LIFECYCLE[input.harness as HarnessKey]?.closeFailed ?? []
+      : [];
+  if (input.latestEventType != null && closeFailed.includes(input.latestEventType)) return 'failed';
   if (input.latestDispatchFailed) return 'failed';
   if (input.transcriptGone) return 'gone';
   if (input.latestEventType === 'SessionEnd') return 'closed';
@@ -235,6 +243,8 @@ export interface HarnessSessionCounts {
   running: number;
   /** 已打开未运行（打开/已中断/占位「启动中」——列表里活着等输入的行）。 */
   open: number;
+  /** 最新事件是失败收尾（对话最末气泡报错）：项目卡红点计数。 */
+  failed: number;
 }
 
 /**
@@ -251,17 +261,19 @@ export function countSessionsByHarness(
   for (const s of sessions) {
     const status = statuses.get(s.sessionId) ?? 'open';
     const running = status === 'running' || status === 'compacting';
+    const failed = status === 'failed';
     const open =
       status === 'open' || status === 'interrupted' || status === 'placeholder';
-    if (!running && !open) continue;
+    if (!running && !open && !failed) continue;
     const key: HarnessKey | null =
       s.harness != null && HARNESS_ORDER.includes(s.harness) ? s.harness : null;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { harness: key, running: 0, open: 0 };
+      bucket = { harness: key, running: 0, open: 0, failed: 0 };
       buckets.set(key, bucket);
     }
     if (running) bucket.running += 1;
+    else if (failed) bucket.failed += 1;
     else bucket.open += 1;
   }
   const rank = (h: HarnessKey | null): number =>

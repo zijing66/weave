@@ -157,6 +157,7 @@ export const appZh = {
   // 项目行会话徽标：一枚 harness 图标 + 运行中/已打开总数
   'project.sessionsRunning': '运行中 {n} / 已打开 {total} 个会话',
   'project.sessionsOpen': '已打开 {n} 个会话',
+  'project.sessionsFailed': '{n} 个会话最新回合报错',
   'project.questionsPending': '本项目的会话有 {n} 个待答问题',
   // 已接入 harness 标签（init 选择结果）
   'project.harnessesTip': '本项目 init 时选择接入的 harness',
@@ -484,6 +485,7 @@ export const appEn: Record<keyof typeof appZh, string> = {
   // Project-row session badge: one icon per harness + running/opened total
   'project.sessionsRunning': '{n} running / {total} opened session(s)',
   'project.sessionsOpen': '{n} opened session(s)',
+  'project.sessionsFailed': '{n} session(s) with latest turn failed',
   'project.questionsPending': '{n} pending question(s) in this project',
   'project.harnessesTip': 'Harness integrated for this project at init',
   // —— Archive (context-menu archive + archived view/restore) ——
