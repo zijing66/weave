@@ -24,6 +24,7 @@ export type DataKey =
   | 'sessionEffort'
   | 'webInstance'
   | 'agentInstances'
+  | 'launchLive'
   | 'sessionActivity'
   | 'sessionQuestions'
   | 'inflightCounts'
