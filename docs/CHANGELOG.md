@@ -2,15 +2,26 @@
 
 weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头部（越靠前越新）。条目按「新功能 / 修复」分主题精炼，不逐笔罗列提交。
 
-## 未发布
+## v0.1.18（2026-12-12）
 
 ### 新功能
 
-- **项目启动条目（launch entries）**：项目卡「启动进程」弹层——条目（启动命令）可增删改查、一键运行/停止、并行多实例切换进终端；落 `.weave/launch.json`（本机档案），双门 API（dashboard 面 + 项目 token 的 `/launch/*` 面）共用执行核；可随 Runtime Host 自启（autostart）；内置 MCP 新增第五枚服务 `weave-launch`（superagent 专属）、内置 skill `weave-launch` 教各项目会话用自家 token 管理启动条目；sandbox 资源限制档（light=低优先级 / strict=内存+CPU 硬限数值可配——CPU 按全机总容量百分比、机器规格随能力面下发供 AI 会话评估；Windows Job Object / Linux systemd-run，资源限制非安全隔离，能力探测不可用档自动置灰）。
+- **项目启动条目（launch entries）**：项目卡「启动进程」弹层——条目（启动命令）可增删改查、一键运行/停止、并行多实例切换进终端；落 `.weave/launch.json`（本机档案），双门 API（dashboard 面 + 项目 token 的 `/launch/*` 面）共用执行核；可随 Runtime Host 自启（autostart）；内置 MCP 新增第五枚服务 `weave-launch`（superagent 专属）、内置 skill `weave-launch` 教各项目会话用自家 token 管理启动条目；sandbox 资源限制档（light=低优先级 / strict=内存+CPU 硬限数值可配——CPU 按全机总容量百分比、机器规格随能力面下发供 AI 会话评估；Windows Job Object / Linux systemd-run，资源限制非安全隔离，能力探测不可用档自动置灰）；弹层实例列表只留活实例。
+- **报错可见性**：最新回合报错（尾气泡红框）→ 会话卡红框 + 项目卡红点，优先级压过一切状态色（2026-12-11 用户裁决）。
+- **轮询收敛 SSE 化**：弹幕两处（dashboard 弹幕层 + 访客分享页）零轮询——只接失效帧拉增量；live 滚动带数据进帧（`event.ingested` 帧带裁剪 payload），免每条回查 GET。
+- **跨会话消息**：行 hover 弹层查看完整正文（延迟收起 + 复制路径钮）；对端身份色——同对端跨模块串线可辨。
+- **Host 卡**：启/停/重启本地三态状态机（乐观转换、超时兜底、失败撤回、转换期三钮全锁）；运行实例数徽标（Host 卡 + Agent 进程合计卡）。
+- **share 分享页**：骨架屏替换「…」加载态 + 生成中停滞等待计时 + 复制动效补齐。
+- **终端右上角关闭统一改最小化**：账与布局位保留、实例照跑，真正关闭只在终端卡片列表（2026-12-12 用户裁决）。
+- 项目卡火箭按钮运行角标 + 失败变红；launch 弹层外点关闭 + 编辑关闭二次确认。
 
 ### 修复
 
 - **模型档案保存并激活**：补齐 claude 子代理模型独立配置；切换模型 ID 时清掉旧显示名、仅切换 1M 上下文保留自定义名；默认/子代理槽不再提供无效的显示名输入；清空模型清单的预览与实际激活一致。
+- **访客分享两案**：凭据滑动续期真落地（数据面拉取即换发 cookie，修「一会就要重新登录」）；访客 SSE 定时换发 cookie 抛 ERR_HTTP_HEADERS_SENT 打死 daemon。
+- Linux CPUQuota 换算按核数放大——对齐 Windows CpuRate 的「占全机」语义；新增/编辑启动条目弹窗改 portal 到 body（左栏 zoom 容器劫持 fixed 定位）；内置仓物化时作废扫描缓存（包升级后资源市场仍列旧包清单）；补齐 launch 执行与热更新闭环。
+
+## 未发布
 
 ## v0.1.17（2026-12-10）
 
