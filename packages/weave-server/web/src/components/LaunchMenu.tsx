@@ -408,7 +408,8 @@ function LaunchEntryEditor({
     call.then(onSaved).catch(() => {}).finally(() => setBusy(false));
   };
 
-  return (
+  // portal 到 body：左栏容器带 zoom/transform，原地渲染的 fixed 会被劫持成相对该容器定位
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
         <p className="mb-3 text-sm font-medium text-neutral-100">
@@ -532,7 +533,8 @@ function LaunchEntryEditor({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
