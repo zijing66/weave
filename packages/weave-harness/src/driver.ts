@@ -1863,6 +1863,8 @@ export interface ActivityMessageRow {
   summary?: string;
   /** 正文首行预览（out 的 message 首行 / in 的包裹内正文首行）。 */
   preview?: string;
+  /** 完整正文（popup 查看用；4k 上限裁尾）。 */
+  body?: string;
   ok: boolean | null;
   at: string;
 }

@@ -63,12 +63,17 @@ export interface TrackedMessage {
   peer: string;
   summary?: string;
   preview?: string;
+  /** 完整正文（popup 查看用；4k 上限裁尾，与 capFields 口径对齐）。 */
+  body?: string;
   ok: boolean | null;
   at: string;
 }
 
 /** messages 流水封顶（滑窗，超出裁最旧）。 */
 const MESSAGES_CAP = 50;
+
+/** 完整正文落账上限（对齐 capFields 4k：popup 里够看，账面不吞内存）。 */
+const MESSAGE_BODY_CAP = 4096;
 
 /** 状态机输入（handleIngestedRecords 逐条喂给；seedFromDb 重放同形）。 */
 export interface ActivityEventInput {
@@ -270,9 +275,18 @@ export class ActivityTracker {
     const ok = resp && typeof resp.success === 'boolean' ? resp.success : null;
     const message = input.message;
     const preview = typeof message === 'string' ? firstLineOf(message) : undefined;
+    const body = typeof message === 'string' && message.trim() ? message.slice(0, MESSAGE_BODY_CAP) : undefined;
     const summary = typeof input.summary === 'string' && input.summary ? input.summary : undefined;
     const peer = this.peerDisplayOf(to);
-    this.appendMessage(sessionId, { direction: 'out', peer, ok, at: now, ...(summary ? { summary } : {}), ...(preview ? { preview } : {}) });
+    this.appendMessage(sessionId, {
+      direction: 'out',
+      peer,
+      ok,
+      at: now,
+      ...(summary ? { summary } : {}),
+      ...(preview ? { preview } : {}),
+      ...(body ? { body } : {}),
+    });
   }
 
   /** 对端显示名：像会话 id（uuid / 8+ 位 hex 串）才反查库取名，其余（已是名字、
@@ -297,7 +311,16 @@ export class ActivityTracker {
         ? rawPrompt.slice(bodyStart + 1, closing)
         : rawPrompt;
     const preview = firstLineOf(body.replace(/\s+/g, ' ').trim());
-    this.appendMessage(sessionId, { direction: 'in', peer, ok: null, at: now, ...(preview ? { preview } : {}) });
+    const trimmed = body.trim();
+    const full = trimmed ? trimmed.slice(0, MESSAGE_BODY_CAP) : undefined;
+    this.appendMessage(sessionId, {
+      direction: 'in',
+      peer,
+      ok: null,
+      at: now,
+      ...(preview ? { preview } : {}),
+      ...(full ? { body: full } : {}),
+    });
   }
 
   private appendMessage(sessionId: string, row: TrackedMessage): void {
