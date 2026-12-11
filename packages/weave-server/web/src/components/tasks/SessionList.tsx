@@ -590,13 +590,17 @@ export function SessionList({
           }}
           className={cn(
             'group flex min-w-0 flex-wrap cursor-pointer items-center gap-x-2 gap-y-1 rounded-xl border p-2 transition-colors',
-            selected
-              ? 'border-blue-500/50 bg-blue-500/10'
-              : archived
-                ? 'border-edge/[0.06] bg-neutral-950/70 opacity-60 transition-opacity hover:opacity-100'
-                : offline
-                  ? 'border-dashed border-edge/30 bg-neutral-900/60 hover:border-edge/40 hover:bg-edge/[0.04]'
-                  : 'border-edge/20 bg-neutral-900/50 hover:border-edge/30 hover:bg-edge/[0.04]',
+            // 最新回合报错（尾气泡红框）→ 行红框，优先级最高（2026-12-11 裁决）——
+            // 盖过选中蓝边与离线虚线，一眼挑出要处理的会话。
+            status === 'failed'
+              ? 'border-red-500/50 bg-red-500/[0.06]'
+              : selected
+                ? 'border-blue-500/50 bg-blue-500/10'
+                : archived
+                  ? 'border-edge/[0.06] bg-neutral-950/70 opacity-60 transition-opacity hover:opacity-100'
+                  : offline
+                    ? 'border-dashed border-edge/30 bg-neutral-900/60 hover:border-edge/40 hover:bg-edge/[0.04]'
+                    : 'border-edge/20 bg-neutral-900/50 hover:border-edge/30 hover:bg-edge/[0.04]',
             highlightId === s.sessionId && 'border-rose-400/70',
             droppingId === s.sessionId && 'border-dashed border-blue-400/70 bg-blue-500/10',
           )}
