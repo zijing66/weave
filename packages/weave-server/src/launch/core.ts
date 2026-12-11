@@ -257,19 +257,47 @@ export async function launchState(
   });
 }
 
+/**
+ * per-entry 串行闸（repo/project/entry 作用域）：手动 run 与 autostart sweep
+ * 并发时同链排队，autostart 的查活因此落在串行段内——先跑手动则不重复 spawn，
+ * 先跑 autostart 手动仍可显式多开。失败/跳过都释放队尾，不悬挂后继。
+ */
+const runChains = new Map<string, Promise<unknown>>();
+
 export async function runEntry(
   deps: LaunchCoreDeps,
   projectId: number,
   entryId: string,
   overrides: { target?: unknown; sandbox?: unknown } = {},
-): Promise<{ entry: LaunchEntry; instanceId: string }> {
+  /** 内部 option：autostart 专用，不进 REST 面（路由只传 target/sandbox overrides）。 */
+  opts: { onlyIfNotLive?: boolean } = {},
+): Promise<{ entry: LaunchEntry; instanceId: string | null }> {
+  const key = `${projectId}/${entryId}`;
+  const prev = runChains.get(key) ?? Promise.resolve();
+  const task = prev.then(() => runOnce(deps, projectId, entryId, overrides, opts));
+  const tail = task.catch(() => {});
+  runChains.set(key, tail);
+  void tail.then(() => {
+    if (runChains.get(key) === tail) runChains.delete(key);
+  });
+  return task;
+}
+
+/** instanceId 为 null = onlyIfNotLive 重验后跳过（未 spawn）。 */
+async function runOnce(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  entryId: string,
+  overrides: { target?: unknown; sandbox?: unknown },
+  opts: { onlyIfNotLive?: boolean },
+): Promise<{ entry: LaunchEntry; instanceId: string | null }> {
   const project = deps.projects.getById(projectId);
   if (!project) throw new LaunchError(404, 'Project not found');
+  // 串行段内重读档（一致性以 DB 实例行 launch_entry_id 为准的另一半：档案可能
+  // 被手编改走），覆盖参数只允许 target/sandbox。
   const file = await readLaunchFile(project.path);
   const entry = file.entries.find((e) => e.id === entryId);
   if (!entry) throw new LaunchError(404, 'Entry not found');
-  // spawn 前重读档（一致性以 DB 实例行 launch_entry_id 为准的另一半：档案可能
-  // 被手编改走），覆盖参数只允许 target/sandbox。
   const effective: LaunchEntry = {
     ...entry,
     target: overrides.target === 'external' || overrides.target === 'web' ? overrides.target : entry.target,
@@ -279,6 +307,16 @@ export async function runEntry(
         : entry.sandbox,
   };
   checkCwd(project.path, effective.cwd);
+  // autostart 专用闸：查活已在串行段内，手动 run 抢先 spawn 的行即时可认。
+  // autostart 等队期间条目可能被删/改（autostart 关、target 切 external）——
+  // 按 effective 重验跳过，不启动旧快照。
+  if (opts.onlyIfNotLive) {
+    if (!entry.autostart || effective.target !== 'web') {
+      return { entry: effective, instanceId: null };
+    }
+    const live = liveInstancesOf(deps, projectId, entryId);
+    if (live.length > 0) return { entry: effective, instanceId: null };
+  }
   const cwdAbs = resolveWithinProject(project.path, effective.cwd);
   const command = effective.command.trim();
   const instanceId = `wlp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

@@ -160,7 +160,7 @@ export interface SetupStep {
     wireFormats: { id: string; label: string }[];
     defaultWireFormat: string;
     /** 档案清单的多模型词表（槽位制 / 逐项制 / 单值制三形态；web 逐面渲染零 harness 名）。 */
-    modelSlots: { id: string; label: string; optional?: boolean }[] | null;
+    modelSlots: { id: string; label: string; optional?: boolean; supportsName?: boolean }[] | null;
     modelFields: ConfigFieldSpec[] | null;
     singleModelField: boolean;
     gateways: GatewayEntryRow[];

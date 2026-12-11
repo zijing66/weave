@@ -305,6 +305,29 @@ describe('claude 配置面', () => {
     expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined();
   });
 
+  it('gateway apply：默认与子代理模型独立写入，清单缺子代理时删除旧值', () => {
+    const gw = CLAUDE_CONFIG.gateway!;
+    const view = { env: { CLAUDE_CODE_SUBAGENT_MODEL: 'old-subagent' } };
+    const models = [
+      { id: 'gw-default', tier: 'default' },
+      { id: 'gw-subagent', tier: 'subagent' },
+      { id: 'gw-sonnet', tier: 'sonnet', name: 'Sonnet via GW' },
+    ];
+    const applied = gw.apply({ view, baseUrl: 'https://gw', authToken: 'tk', models, wireFormat: 'anthropic' });
+    const env = applied.values.env as Record<string, string>;
+    expect(env.ANTHROPIC_MODEL).toBe('gw-default');
+    expect(env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('gw-subagent');
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME).toBe('Sonnet via GW');
+    expect(Object.keys(env)).not.toContain('ANTHROPIC_DEFAULT_SUBAGENT_MODEL');
+    expect(Object.keys(env)).not.toContain('ANTHROPIC_DEFAULT_SUBAGENT_MODEL_NAME');
+
+    const cleared = gw.apply({ view: applied.values, baseUrl: 'https://gw', authToken: 'tk', models: [], wireFormat: 'anthropic' });
+    const clearedEnv = cleared.values.env as Record<string, string>;
+    expect(clearedEnv.ANTHROPIC_MODEL).toBeUndefined();
+    expect(clearedEnv.CLAUDE_CODE_SUBAGENT_MODEL).toBeUndefined();
+    expect(clearedEnv.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME).toBeUndefined();
+  });
+
   it('gateway apply 带 models：展示名与 id 相同/缺省不落 _MODEL_NAME 键，残留旧名清掉', () => {
     const gw = CLAUDE_CONFIG.gateway!;
     const out = gw.apply({
@@ -358,6 +381,7 @@ describe('claude 配置面', () => {
         ANTHROPIC_BASE_URL: 'u',
         ANTHROPIC_AUTH_TOKEN: 't',
         ANTHROPIC_MODEL: 'm',
+        CLAUDE_CODE_SUBAGENT_MODEL: 's',
         ANTHROPIC_DEFAULT_OPUS_MODEL: 'o',
         ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: 'Opus via GW',
         ANTHROPIC_DEFAULT_FABLE_MODEL: 'f',

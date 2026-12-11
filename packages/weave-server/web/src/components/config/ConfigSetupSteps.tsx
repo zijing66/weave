@@ -30,7 +30,7 @@ import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { copyText } from '@/lib/clipboard';
 import { formatStamp } from '@/lib/hook-payload';
-import { joinModelValue, splitModelValue } from '@/lib/config-form';
+import { joinModelValue, splitModelValue, modelNameAfterChange } from '@/lib/config-form';
 import { DiffDialog } from './DiffDialog';
 import { HarnessConfigPanel } from './HarnessConfigPanel';
 
@@ -958,7 +958,7 @@ function ModelListEditor({
               touch(without);
               return;
             }
-            const keptName = candName ?? (hit?.name && hit.name !== bareId ? hit.name : undefined);
+            const keptName = modelNameAfterChange(hit, id, candName);
             touch([...without, { id, tier: slot.id, ...(keptName ? { name: keptName } : {}) }]);
           };
           return (
@@ -987,7 +987,9 @@ function ModelListEditor({
                   className="flex-1"
                 />
               )}
-              <ModelNameInput row={hit} bareId={bareId} onChange={(name) => touch(models.map((mm) => (mm.tier === slot.id ? { ...mm, name } : mm)))} />
+              {slot.supportsName !== false && (
+                <ModelNameInput row={hit} bareId={bareId} onChange={(name) => touch(models.map((mm) => (mm.tier === slot.id ? { ...mm, name } : mm)))} />
+              )}
               <OneMToggle disabled={!hit} checked={oneM} onChecked={(v) => put(bareId, v)} />
             </div>
           );
@@ -1002,7 +1004,7 @@ function ModelListEditor({
         const { model: bareId, oneM } = splitModelValue(m.id);
         const put = (nextBare: string, nextOneM: boolean, candName?: string): void => {
           const id = joinModelValue(nextBare, nextOneM);
-          const keptName = candName ?? (m.name && m.name !== bareId ? m.name : undefined);
+          const keptName = modelNameAfterChange(m, id, candName);
           touch(
             models.map((row, i) =>
               i === idx ? { ...row, id, ...(keptName ? { name: keptName } : { name: undefined }) } : row,
@@ -1394,7 +1396,7 @@ function GatewayForm({
           setProfileBusy((c) => ({ ...c, [g.id]: false }));
         }
       },
-      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models.length > 0 ? draft.models : undefined, wireFormat: wire },
+      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models, wireFormat: wire },
     );
   };
 
@@ -1549,7 +1551,7 @@ function GatewayForm({
           setProfileBusy((c) => ({ ...c, [NEW_PROFILE_ID]: false }));
         }
       },
-      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models.length > 0 ? draft.models : undefined, wireFormat: wire },
+      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models, wireFormat: wire },
     );
   };
 

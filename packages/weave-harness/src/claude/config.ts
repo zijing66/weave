@@ -201,9 +201,10 @@ const GATEWAY: ConfigGatewaySurface = {
   projectFile: 'project',
   wireFormats: [{ id: 'anthropic', label: 'Anthropic (/v1/messages)' }],
   defaultWireFormat: 'anthropic',
-  // 档案清单的五档槽位（default = ANTHROPIC_MODEL，其余 = 别名档）；fable 可缺席。
+  // 默认模型、子代理模型与四个别名档分别配置；子代理空值回落宿主默认。
   modelSlots: [
-    { id: 'default', label: 'Default (ANTHROPIC_MODEL)' },
+    { id: 'default', label: 'Default (ANTHROPIC_MODEL)', supportsName: false },
+    { id: 'subagent', label: 'Subagent (CLAUDE_CODE_SUBAGENT_MODEL)', optional: true, supportsName: false },
     { id: 'opus', label: 'Opus (ANTHROPIC_DEFAULT_OPUS_MODEL)' },
     { id: 'sonnet', label: 'Sonnet (ANTHROPIC_DEFAULT_SONNET_MODEL)' },
     { id: 'haiku', label: 'Haiku (ANTHROPIC_DEFAULT_HAIKU_MODEL)' },
@@ -239,13 +240,14 @@ const GATEWAY: ConfigGatewaySurface = {
       const plain = models.find((m) => !m.tier && m.id);
       if (plain && !byTier.has('default')) byTier.set('default', plain);
       for (const slot of slots) {
-        const upper = slot.id === 'default' ? null : slot.id.toUpperCase();
         const hit = byTier.get(slot.id);
-        if (upper === null) {
-          if (hit) env.ANTHROPIC_MODEL = hit.id;
-          else delete env.ANTHROPIC_MODEL;
+        if (slot.id === 'default' || slot.id === 'subagent') {
+          const key = slot.id === 'default' ? 'ANTHROPIC_MODEL' : 'CLAUDE_CODE_SUBAGENT_MODEL';
+          if (hit) env[key] = hit.id;
+          else delete env[key];
           continue;
         }
+        const upper = slot.id.toUpperCase();
         const key = `ANTHROPIC_DEFAULT_${upper}_MODEL`;
         if (hit) env[key] = hit.id;
         else delete env[key];
@@ -279,8 +281,9 @@ const GATEWAY: ConfigGatewaySurface = {
     delete env['ANTHROPIC_AUTH_TOKEN'];
     delete env['ANTHROPIC_API_KEY'];
     delete env['ANTHROPIC_MODEL'];
+    delete env['CLAUDE_CODE_SUBAGENT_MODEL'];
     for (const slot of this.modelSlots ?? []) {
-      if (slot.id !== 'default') {
+      if (slot.id !== 'default' && slot.id !== 'subagent') {
         const upper = slot.id.toUpperCase();
         delete env[`ANTHROPIC_DEFAULT_${upper}_MODEL`];
         delete env[`ANTHROPIC_DEFAULT_${upper}_MODEL_NAME`];

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { readLaunchFile, writeLaunchFile, newEntryId } from '../store.js';
 import { createEntry, updateEntry, deleteEntry, listEntries, runEntry, LaunchError } from '../core.js';
+import { startLaunchAutostart } from '../autostart.js';
 import type { LaunchCoreDeps } from '../core.js';
 import { AgentInstanceRepository } from '../../repositories/agent-instances.js';
 import { ProjectRepository } from '../../repositories/projects.js';
@@ -247,5 +248,178 @@ describe('launch core（执行核：CRUD + 状态 + run 闸）', () => {
     const caps = await sandboxCapabilities();
     expect(caps.totalMemoryBytes).toBeGreaterThan(0);
     expect(caps.logicalCores).toBeGreaterThan(0);
+  });
+});
+
+describe('launch run 并发闸（per-entry 串行 + onlyIfNotLive）', () => {
+  let dir: string;
+  let ctx: ReturnType<typeof makeDeps>;
+
+  beforeEach(() => {
+    dir = makeProjectDir();
+    ctx = makeDeps(dir);
+  });
+
+  function attachSpawner(deps: LaunchCoreDeps, holdUntilRelease: boolean): { spawned: string[]; release: () => void } {
+    const spawned: string[] = [];
+    let release: () => void = () => {};
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async (payload: { instanceId: string }) => {
+        spawned.push(payload.instanceId);
+        if (holdUntilRelease) await new Promise<void>((r) => (release = r));
+      },
+    };
+    return { spawned, release: () => release() };
+  }
+
+  function markStarting(repo: AgentInstanceRepository, entryId: string, instanceId: string): void {
+    repo.create({
+      id: instanceId,
+      projectId: 1,
+      harness: 'process',
+      executionMode: 'headless',
+      workingDirectory: dir,
+      command: 'a',
+      launchEntryId: entryId,
+    });
+    repo.markStarting(instanceId, 'host', 1);
+  }
+
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  async function until(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+  }
+
+  it('autostart 等待期间手动 run 抢先：查活在串行段内重验，只 spawn 一次', async () => {
+    const { deps, repo } = ctx;
+    const { spawned, release } = attachSpawner(deps, true);
+    const entry = await createEntry(deps, 1, { name: 'a', command: 'echo hi', autostart: true });
+    const manual = runEntry(deps, 1, entry.id);
+    const auto = runEntry(deps, 1, entry.id, {}, { onlyIfNotLive: true });
+    await until(() => spawned.length === 1); // 手动 spawn 已到闸内
+    expect(spawned).toHaveLength(1);
+    release();
+    await manual;
+    markStarting(repo, entry.id, spawned[0]!);
+    const autoResult = await auto;
+    expect(spawned).toHaveLength(1);
+    expect(autoResult.instanceId).toBeNull();
+  });
+
+  it('先 autostart 后手动：手动显式多开放行，不 409 不去重', async () => {
+    const { deps, repo } = ctx;
+    const { spawned } = attachSpawner(deps, false);
+    const entry = await createEntry(deps, 1, { name: 'a', command: 'echo hi', autostart: true });
+    await runEntry(deps, 1, entry.id, {}, { onlyIfNotLive: true });
+    markStarting(repo, entry.id, spawned[0]!);
+    const manual = await runEntry(deps, 1, entry.id);
+    expect(spawned).toHaveLength(2);
+    expect(manual.instanceId).not.toBeNull();
+  });
+
+  it('spawn 失败释放闸：后继 run 正常排队执行', async () => {
+    const { deps } = ctx;
+    const entry = await createEntry(deps, 1, { name: 'a', command: 'echo hi' });
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async () => {
+        throw new Error('boom');
+      },
+    };
+    await expect(runEntry(deps, 1, entry.id)).rejects.toMatchObject({ status: 503 });
+    const spawned: string[] = [];
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async (payload: { instanceId: string }) => {
+        spawned.push(payload.instanceId);
+      },
+    };
+    const ok = await runEntry(deps, 1, entry.id);
+    expect(ok.instanceId).toBe(spawned[0]!);
+  });
+
+  it('autostart 等待期间条目改动：autostart 关 / target 切 external / 删除，按现值重验', async () => {
+    const { deps } = ctx;
+    const { spawned, release } = attachSpawner(deps, true);
+    // autostart 关掉：等待中的 autostart 按现档跳过
+    const a = await createEntry(deps, 1, { name: 'a', command: 'echo hi', autostart: true });
+    const holdA = runEntry(deps, 1, a.id);
+    const autoA = runEntry(deps, 1, a.id, {}, { onlyIfNotLive: true });
+    await updateEntry(deps, 1, a.id, { autostart: false });
+    release();
+    await holdA;
+    expect((await autoA).instanceId).toBeNull();
+    expect(spawned).toHaveLength(1);
+
+    // target 切 external：autostart 闸同样跳过
+    const gateB = { open: false };
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async (payload: { instanceId: string }) => {
+        spawned.push(payload.instanceId);
+        await new Promise<void>((r) => {
+          const t = setInterval(() => {
+            if (gateB.open) {
+              clearInterval(t);
+              r();
+            }
+          }, 5);
+        });
+      },
+    };
+    const b = await createEntry(deps, 1, { name: 'b', command: 'echo hi', autostart: true });
+    const holdB = runEntry(deps, 1, b.id);
+    await until(() => spawned.length === 2);
+    const autoB = runEntry(deps, 1, b.id, {}, { onlyIfNotLive: true });
+    await updateEntry(deps, 1, b.id, { target: 'external' });
+    gateB.open = true;
+    await holdB;
+    expect((await autoB).instanceId).toBeNull();
+
+    // 条目被删：404 如实抛（sweep 侧 catch 吞掉）
+    const gateC = { open: false };
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async (payload: { instanceId: string }) => {
+        spawned.push(payload.instanceId);
+        await new Promise<void>((r) => {
+          const t = setInterval(() => {
+            if (gateC.open) {
+              clearInterval(t);
+              r();
+            }
+          }, 5);
+        });
+      },
+    };
+    const c = await createEntry(deps, 1, { name: 'c', command: 'echo hi', autostart: true });
+    const holdC = runEntry(deps, 1, c.id);
+    await until(() => spawned.length === 3);
+    const autoC = runEntry(deps, 1, c.id, {}, { onlyIfNotLive: true });
+    await deleteEntry(deps, 1, c.id);
+    gateC.open = true;
+    await holdC;
+    await expect(autoC).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('startLaunchAutostart：sweep 交给 runEntry 闸，活实例在场不重复 spawn；开关随档现读', async () => {
+    const { deps, repo } = ctx;
+    const { spawned } = attachSpawner(deps, false);
+    const entryA = await createEntry(deps, 1, { name: 'a', command: 'echo hi', autostart: true });
+    // B 在 A 之后：第二次 sweep 推进到 B 即证明已越过 A 且未重 spawn A
+    const entryB = await createEntry(deps, 1, { name: 'b', command: 'echo hi2', autostart: true });
+    const readyCbs: Array<() => void> = [];
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async (payload: { instanceId: string }) => {
+        spawned.push(payload.instanceId);
+      },
+      onHostReady: (cb: () => void) => readyCbs.push(cb),
+    };
+    startLaunchAutostart(deps as never);
+    expect(readyCbs).toHaveLength(1);
+    readyCbs[0]!();
+    await until(() => spawned.length === 2);
+    markStarting(repo, entryA.id, spawned[0]!);
+    // Host 重连再 sweep：A 活实例在场幂等跳过（只推进到 B）
+    readyCbs[0]!();
+    await until(() => spawned.length === 3);
+    expect(spawned.filter((id) => id === spawned[0])).toHaveLength(1);
+    void entryB;
   });
 });

@@ -16,6 +16,9 @@ import { menuPos } from '@/lib/font-scale';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { api, type LaunchStateEntry, type ProjectRow, type SandboxCapabilities } from '@/lib/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 
@@ -30,6 +33,9 @@ export interface LaunchMenuState {
   project: ProjectRow;
   x: number;
   y: number;
+  /** 火箭按钮本体：外点收起的豁免项——点在它上面时收起交给按钮自己的
+   *  onClick 做开合切换（termMenu 同款：收窄先关后开的竞态）。 */
+  anchor: HTMLElement;
 }
 
 /** 进入终端的回调（App 侧 openOverlayPane 链；instanceId 即 pane 去重键）。 */
@@ -55,25 +61,24 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
   const expanded = entries.find((e) => e.entry.id === expandedId) ?? null;
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  useBackPop(!!editing, () => {
-    setEditing(null);
-    return true;
-  });
-  useBackPop(!!expanded, () => {
-    setExpandedId(null);
-    return true;
-  });
-  useBackPop(true, () => {
-    onClose();
+  useBackPop(!editing && !deleteTarget, () => {
+    if (expanded) setExpandedId(null);
+    else onClose();
     return true;
   });
 
-  // 点外面 / Esc / 滚动都收（termMenu 同款）——编辑器开着时不收（全屏遮罩有自己的确认流）。
+  // 点外面 / Esc / 滚动都收（termMenu 同款）——编辑器 / 删除确认开着时只消费
+  // 不收（编辑器全屏遮罩有自己的确认流；确认框后面的 pointerdown 不收父菜单，
+  // 要收由编辑器遮罩的 requestClose 一并结算）。
   useEffect(() => {
-    if (!editing) {
+    if (!editing && !deleteTarget) {
       const close = (e: Event): void => {
+        if (e instanceof KeyboardEvent) {
+          if (e.key === 'Escape') onClose();
+          return;
+        }
         const target = e.target as Node;
-        if (panelRef.current?.contains(target)) return;
+        if (panelRef.current?.contains(target) || menu.anchor.contains(target)) return;
         onClose();
       };
       window.addEventListener('pointerdown', close, true);
@@ -85,7 +90,7 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
         window.removeEventListener('keydown', close);
       };
     }
-  }, [editing, onClose]);
+  }, [editing, deleteTarget, onClose, menu.anchor]);
 
   const run = (state: LaunchStateEntry, overrides: { target?: 'web' | 'external' } = {}): void => {
     if (busyId) return;
@@ -357,9 +362,18 @@ function InstanceList({
   );
 }
 
-/** 新增/编辑表单（弹窗形；autostart 只对 web target 生效——external 条目置灰）。
- *  sandbox 档位随能力面渲染（探测不可用的档 disabled + 原因）。 */
-function LaunchEntryEditor({
+/** strict 数值表单初值（编辑器用 GiB / % 全机两个友好单位；存盘换算回字节/万分比）。 */
+function memOf(base: LaunchStateEntry['entry'] | null): string {
+  return base?.sandboxLimits?.memoryBytes
+    ? String(Math.round((base.sandboxLimits.memoryBytes / (1024 ** 3)) * 10) / 10)
+    : '1';
+}
+
+function cpuOf(base: LaunchStateEntry['entry'] | null): string {
+  return base?.sandboxLimits?.cpuRate ? String(base.sandboxLimits.cpuRate / 100) : '25';
+}
+
+export function LaunchEntryEditor({
   projectId,
   base,
   onClose,
@@ -378,31 +392,33 @@ function LaunchEntryEditor({
   const [autostart, setAutostart] = useState(base?.autostart ?? false);
   const [sandbox, setSandbox] = useState<'none' | 'light' | 'strict'>(base?.sandbox ?? 'none');
   // strict 数值（编辑器用 GiB / % 全机两个友好单位；存盘换算回字节 / 万分比）
-  const [memGiB, setMemGiB] = useState(
-    base?.sandboxLimits?.memoryBytes ? String(Math.round(base.sandboxLimits.memoryBytes / (1024 ** 3) * 10) / 10) : '1',
-  );
-  const [cpuPercent, setCpuPercent] = useState(
-    base?.sandboxLimits?.cpuRate ? String(base.sandboxLimits.cpuRate / 100) : '25',
-  );
+  const [memGiB, setMemGiB] = useState(memOf(base));
+  const [cpuPercent, setCpuPercent] = useState(cpuOf(base));
   const [sandboxCaps, setSandboxCaps] = useState<SandboxCapabilities | null>(null);
   const [busy, setBusy] = useState(false);
   const valid = name.trim() !== '' && command.trim() !== '';
-  // 有未存改动时关闭需确认（ConfirmDialog，原生 confirm 禁用）：外点遮罩 / 取消键 /
-  // Esc（back-pop）三条关闭路径都过这一道。
   const [closeConfirm, setCloseConfirm] = useState(false);
-  const dirty =
-    base != null
-      ? name !== base.name ||
-        command !== base.command ||
-        cwd !== (base.cwd || '.') ||
-        target !== base.target ||
-        autostart !== (base.autostart ?? false) ||
-        sandbox !== (base.sandbox ?? 'none')
-      : name.trim() !== '' || command.trim() !== '';
   const requestClose = (): void => {
-    if (dirty && !busy) setCloseConfirm(true);
-    else onClose();
+    if (!busy) setCloseConfirm(true);
   };
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  useBackPop(!closeConfirm, () => {
+    requestClose();
+    return false;
+  });
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // 下拉列表优先消费 Esc；关闭确认显示时只取消确认，不丢表单。
+      if (editorRef.current?.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (closeConfirm) setCloseConfirm(false);
+      else if (!busy) setCloseConfirm(true);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [busy, closeConfirm]);
 
   useEffect(() => {
     let alive = true;
@@ -416,6 +432,22 @@ function LaunchEntryEditor({
       alive = false;
     };
   }, [projectId]);
+
+  // 探测不可用的档照常列出（hint 摆原因、选中不落）——原生 select 的 disabled
+  // option 同义，用户看得到「这档为什么点不了」。
+  const targetOptions: ComboboxOption[] = [
+    { value: 'web', label: t('launch.targetWeb') },
+    { value: 'external', label: t('launch.targetExternal') },
+  ];
+  const sandboxOptions: ComboboxOption[] = [
+    { value: 'none', label: t('launch.sandboxNone') },
+    ...(sandboxCaps == null || sandboxCaps.light
+      ? [{ value: 'light', label: t('launch.sandboxLight') }]
+      : [{ value: 'light', label: t('launch.sandboxLight'), hint: sandboxCaps.reasons.light ?? '' }]),
+    ...(sandboxCaps == null || sandboxCaps.strict
+      ? [{ value: 'strict', label: t('launch.sandboxStrict') }]
+      : [{ value: 'strict', label: t('launch.sandboxStrict'), hint: sandboxCaps.reasons.strict ?? '' }]),
+  ];
 
   const save = (): void => {
     if (!valid || busy) return;
@@ -444,127 +476,123 @@ function LaunchEntryEditor({
 
   // portal 到 body：左栏容器带 zoom/transform，原地渲染的 fixed 会被劫持成相对该容器定位
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && requestClose()}>
-      <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
-        <p className="mb-3 text-sm font-medium text-neutral-100">
-          {base ? t('launch.editTitle', { name: base.name }) : t('launch.newTitle')}
-        </p>
-        <div className="space-y-2.5">
-          <label className="block">
-            <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldName')}</span>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCommand')}</span>
-            <input
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              placeholder="pnpm dev"
-              className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 font-mono text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-            />
-          </label>
-          <div className="flex gap-2">
-            <label className="block flex-1">
-              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldTarget')}</span>
-              <select
-                value={target}
-                onChange={(e) => setTarget(e.target.value as 'web' | 'external')}
-                className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-              >
-                <option value="web">{t('launch.targetWeb')}</option>
-                <option value="external">{t('launch.targetExternal')}</option>
-              </select>
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && requestClose()}>
+        <div ref={editorRef} className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
+          <p className="mb-3 text-sm font-medium text-neutral-100">
+            {base ? t('launch.editTitle', { name: base.name }) : t('launch.newTitle')}
+          </p>
+          <div className="space-y-2.5">
+            <label className="block">
+              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldName')}</span>
+              <Input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full bg-neutral-800 px-2.5 py-1.5"
+              />
             </label>
-            <label className="block flex-1">
-              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldSandbox')}</span>
-              <select
-                value={sandbox}
-                onChange={(e) => setSandbox(e.target.value as 'none' | 'light' | 'strict')}
-                className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-              >
-                <option value="none">{t('launch.sandboxNone')}</option>
-                <option value="light" disabled={sandboxCaps != null && !sandboxCaps.light}>
-                  {t('launch.sandboxLight')}
-                  {sandboxCaps != null && !sandboxCaps.light ? ` (${sandboxCaps.reasons.light ?? ''})` : ''}
-                </option>
-                <option value="strict" disabled={sandboxCaps != null && !sandboxCaps.strict}>
-                  {t('launch.sandboxStrict')}
-                  {sandboxCaps != null && !sandboxCaps.strict ? ` (${sandboxCaps.reasons.strict ?? ''})` : ''}
-                </option>
-              </select>
+            <label className="block">
+              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCommand')}</span>
+              <Input
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                placeholder="pnpm dev"
+                className="w-full bg-neutral-800 px-2.5 py-1.5 font-mono"
+              />
             </label>
-          </div>
-          <label className="block">
-            <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCwd')}</span>
-            <input
-              value={cwd}
-              onChange={(e) => setCwd(e.target.value)}
-              className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 font-mono text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-            />
-          </label>
-          {sandbox === 'strict' && (
             <div className="flex gap-2">
               <label className="block flex-1">
-                <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldMemCap')}</span>
-                <div className="flex items-center gap-1">
-                  <input
-                    value={memGiB}
-                    onChange={(e) => setMemGiB(e.target.value)}
-                    inputMode="decimal"
-                    className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-                  />
-                  <span className="shrink-0 text-10 text-neutral-500">GiB</span>
-                </div>
+                <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldTarget')}</span>
+                <Combobox
+                  value={target}
+                  onChange={(v) => setTarget(v as 'web' | 'external')}
+                  options={targetOptions}
+                  className="w-full bg-neutral-800"
+                  align="end"
+                />
               </label>
               <label className="block flex-1">
-                <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCpuCap')}</span>
-                <div className="flex items-center gap-1">
-                  <input
-                    value={cpuPercent}
-                    onChange={(e) => setCpuPercent(e.target.value)}
-                    inputMode="decimal"
-                    className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
-                  />
-                  <span className="shrink-0 text-10 text-neutral-500">%</span>
-                </div>
+                <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldSandbox')}</span>
+                <Combobox
+                  value={sandbox}
+                  onChange={(v) => {
+                    if (v === 'light' && sandboxCaps != null && !sandboxCaps.light) return;
+                    if (v === 'strict' && sandboxCaps != null && !sandboxCaps.strict) return;
+                    setSandbox(v as 'none' | 'light' | 'strict');
+                  }}
+                  options={sandboxOptions}
+                  className="w-full bg-neutral-800"
+                  align="end"
+                />
               </label>
             </div>
-          )}
-          <label className={cn('flex items-center gap-2', target === 'external' && 'opacity-50')}>
-            <input
-              type="checkbox"
-              checked={autostart && target === 'web'}
-              disabled={target === 'external'}
-              onChange={(e) => setAutostart(e.target.checked)}
-              className="h-3.5 w-3.5 accent-blue-500"
-            />
-            <span className="text-11 text-neutral-300">
-              {t('launch.fieldAutostart')}
-              {target === 'external' && <span className="ml-1 text-neutral-500">({t('launch.autostartExternalHint')})</span>}
-            </span>
-          </label>
-          <p className="text-10 text-neutral-500">{t('launch.sandboxHint')}</p>
-        </div>
-        <div className="mt-4 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={requestClose}
-            className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-edge/[0.06]"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="button"
-            disabled={!valid || busy}
-            onClick={save}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
-          >
-            {t('common.save')}
-          </button>
+            <label className="block">
+              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCwd')}</span>
+              <Input
+                value={cwd}
+                onChange={(e) => setCwd(e.target.value)}
+                className="w-full bg-neutral-800 px-2.5 py-1.5 font-mono"
+              />
+            </label>
+            {sandbox === 'strict' && (
+              <div className="flex gap-2">
+                <label className="block flex-1">
+                  <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldMemCap')}</span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      value={memGiB}
+                      onChange={(e) => setMemGiB(e.target.value)}
+                      inputMode="decimal"
+                      className="w-full bg-neutral-800 px-2 py-1.5"
+                    />
+                    <span className="shrink-0 text-10 text-neutral-500">GiB</span>
+                  </div>
+                </label>
+                <label className="block flex-1">
+                  <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCpuCap')}</span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      value={cpuPercent}
+                      onChange={(e) => setCpuPercent(e.target.value)}
+                      inputMode="decimal"
+                      className="w-full bg-neutral-800 px-2 py-1.5"
+                    />
+                    <span className="shrink-0 text-10 text-neutral-500">%</span>
+                  </div>
+                </label>
+              </div>
+            )}
+            <label className={cn('flex items-center gap-2', target === 'external' && 'opacity-50')}>
+              <Switch
+                checked={autostart && target === 'web'}
+                disabled={target === 'external'}
+                onChange={setAutostart}
+              />
+              <span className="text-11 text-neutral-300">
+                {t('launch.fieldAutostart')}
+                {target === 'external' && <span className="ml-1 text-neutral-500">({t('launch.autostartExternalHint')})</span>}
+              </span>
+            </label>
+            <p className="text-10 text-neutral-500">{t('launch.sandboxHint')}</p>
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={requestClose}
+              className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-edge/[0.06]"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={!valid || busy}
+              onClick={save}
+              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
+            >
+              {t('common.save')}
+            </button>
+          </div>
         </div>
       </div>
       <ConfirmDialog
@@ -578,7 +606,7 @@ function LaunchEntryEditor({
         }}
         onClose={() => setCloseConfirm(false)}
       />
-    </div>,
+    </>,
     document.body,
   );
 }

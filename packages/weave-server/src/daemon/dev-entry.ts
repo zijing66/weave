@@ -66,7 +66,7 @@ import { readDecisionKey } from './decision-config.js';
 import { createEnsureOpen } from './session-open.js';
 import { loadAllPlugins, type PluginManager } from '../hooks/plugin-loader.js';
 import { registerPluginTransferMediums } from './clipboard-transfer.js';
-import { ensureBuiltinMarket, builtinMarketDir } from '../market/builtin.js';
+import { ensureBuiltinMarket, builtinMarketDir, startBuiltinMarketWatch } from '../market/builtin.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
 import { startLaunchAutostart } from '../launch/autostart.js';
@@ -469,6 +469,19 @@ async function main(): Promise<void> {
   // 绑 SSE 客户端数。
   // （提前建：questionTracker 的 onChange 回调在 seedFromDb 那一拍就会 emit。）
   const dataBus = new DataBus();
+  const builtinMarketWatch = startBuiltinMarketWatch({
+    libraries,
+    onChange: async () => {
+      dataBus.emit({ key: 'market' });
+      dataBus.emit({ key: 'libraries' });
+      await pluginManager.rescan();
+      dataBus.emit({ key: 'toolkit' });
+    },
+    onError: (err) => console.error('[dev] builtin market sync failed:', err),
+  }).catch((err) => {
+    console.error('[dev] builtin market watch failed:', err);
+    return null;
+  });
   // 阻塞触发源（与生产入口同一装配）：编排引擎在下方才建，先留引用占位。
   const questionBlockedRef: {
     notify:
@@ -568,6 +581,7 @@ async function main(): Promise<void> {
     // 实例起/停即时驱动会话域（与 start.ts 同装配）
     dataBus.emit({ key: 'sessions' });
     agentInstancesRefresher.tick();
+    launchLiveRefresher.tick();
   };
   // 资源监控（§13.3）：与生产入口同一装配（见 start.ts 的说明）。
   const metricsSampler = new MetricsSampler({
@@ -1144,6 +1158,7 @@ async function main(): Promise<void> {
     webInstanceRefresher.stop();
     interruptRefresher.stop();
     effortRefresher.stop();
+    launchLiveRefresher.stop();
     shutdownPetWindow();
     stopShutdownSentinel();
     // 在飞子进程（中继 / headless 回合）随 daemon 一起收：不留孤儿占资源
@@ -1171,10 +1186,10 @@ async function main(): Promise<void> {
       closeDb();
       process.exit(0);
     }, 3_000);
-    hookPipeline
-      .stop()
-      .catch(() => {})
-      .finally(() => {
+    Promise.all([
+      hookPipeline.stop().catch(() => {}),
+      builtinMarketWatch.then((watcher) => watcher?.close()).catch(() => {}),
+    ]).finally(() => {
         clearTimeout(forceExit);
         closeDb();
         process.exit(0);

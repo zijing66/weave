@@ -5,8 +5,35 @@ import { describe, expect, it } from 'vitest';
 import { ptySpawnOf, shimEntryOf } from '../windows-bin-resolver.js';
 import { resolvePosixCommand } from '../posix-bin-resolver.js';
 import { InstanceManager } from '../instance-manager.js';
+import { posixSandboxWrap } from '../host-server.js';
 import { ipcPathFor, runtimePipeName, runtimePipePath } from '../protocol.js';
 import type { PtyProcess } from '../adapters/windows-pty.js';
+
+describe('posixSandboxWrap', () => {
+  const file = '/bin/sh';
+  const args = ['-c', 'node "path with spaces/server.js"'];
+
+  it('Linux light 实际执行 systemd-run，保留原命令与参数边界', () => {
+    expect(posixSandboxWrap({ tier: 'light' }, file, args, 'linux', 8)).toEqual({
+      file: 'systemd-run',
+      args: ['--user', '--scope', '--', 'nice', '-n', '10', file, ...args],
+    });
+  });
+
+  it('Linux strict 按全机 CPU 容量换算并带内存限制', () => {
+    expect(posixSandboxWrap({ tier: 'strict', memoryBytes: 1024 ** 3, cpuRate: 2500 }, file, args, 'linux', 8)).toEqual({
+      file: 'systemd-run',
+      args: ['--user', '--scope', '-p', 'MemoryMax=1073741824', '-p', 'CPUQuota=200%', '--', 'nice', '-n', '10', file, ...args],
+    });
+  });
+
+  it('未启用 sandbox 与非 Linux 平台不改启动命令', () => {
+    expect(posixSandboxWrap(undefined, file, args, 'linux', 8)).toEqual({ file, args });
+    for (const platform of ['win32', 'darwin'] as const) {
+      expect(posixSandboxWrap({ tier: 'strict', cpuRate: 2500 }, file, args, platform, 8)).toEqual({ file, args });
+    }
+  });
+});
 
 describe('shimEntryOf', () => {
   it('从 .cmd shim 文本里解析出绝对 JS 入口', () => {

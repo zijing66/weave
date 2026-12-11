@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
+import { watch } from 'chokidar';
 import { builtinMarketRoot } from '@weavecode/templates';
 import { WEAVE_MARKETPLACE } from '@weavecode/harness';
 import { marketDir } from './manifest.js';
@@ -87,4 +89,75 @@ export async function ensureBuiltinMarket(deps: {
     // 不抛：内置仓缺失只应降级（工具包列表少几项），不该拦住 daemon 启动。
     return { changed: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+const WATCH_DEBOUNCE_MS = 500;
+
+/**
+ * 内置仓运行期热更新：watch 包内源（`builtinMarketRoot()` 已存在的真实目录），
+ * 增删改（含嵌套 SKILL.md / json，全树无 depth 限）防抖后串行同步——
+ * 链接模式落点即源、无需重拷；copy 模式全量重铺（复用 `ensureBuiltinMarket`）。
+ * 两种模式都先作废市场根的扫描缓存（`changed:false` 也作废——内容可能已变），
+ * 再回调 `onChange`（父层 emit + 重载插件）。
+ *
+ * 只 watch 源、不 watch 落点（链接模式两者同树，watch 落点 = watch 源的回声；
+ * copy 模式重铺写落点会触发自循环），也不扫用户项目/安装副本。源不存在不挂
+ * watcher（chokidar 对不存在的路径会改挂最近存在的祖先并反复整目录重列）。
+ * 错误经 `onError` 报告，绝不 unhandledRejection。
+ */
+export async function startBuiltinMarketWatch(deps: {
+  libraries: Pick<LibraryRepository, 'add' | 'dataRoot'>;
+  onChange: () => void | Promise<void>;
+  onError?: (e: unknown) => void;
+}): Promise<{ close: () => Promise<void> }> {
+  const source = builtinMarketRoot();
+  if (!existsSync(source)) return { close: async () => {} };
+
+  let timer: NodeJS.Timeout | undefined;
+  let chain: Promise<void> = Promise.resolve();
+  let closed = false;
+
+  const sync = (): void => {
+    chain = chain.then(async () => {
+      if (closed) return;
+      try {
+        await ensureBuiltinMarket({ libraries: deps.libraries });
+        await invalidateScan(builtinMarketDir(deps.libraries.dataRoot));
+        await deps.onChange();
+      } catch (e) {
+        deps.onError?.(e);
+      }
+    });
+  };
+
+  const watcher = watch(source, { ignoreInitial: true, ignorePermissionErrors: true });
+  watcher.on('all', () => {
+    if (closed) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      void sync();
+    }, WATCH_DEBOUNCE_MS);
+  });
+  watcher.on('error', (e) => deps.onError?.(e));
+  // 等 ready 再返回：初始扫描未完时发生的写入会被当初始事件吞掉（ignoreInitial
+  // 只放行 ready 之后的事件），返回后调用方的第一次变更必须可见。
+  await new Promise<void>((resolve) => {
+    if (closed) resolve();
+    else watcher.once('ready', () => resolve());
+  });
+  if (closed) {
+    await watcher.close().catch(() => {});
+    return { close: async () => {} };
+  }
+
+  return {
+    close: async () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      await watcher.close().catch(() => {});
+      await chain.catch(() => {});
+    },
+  };
 }

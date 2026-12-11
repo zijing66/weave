@@ -1,11 +1,17 @@
 ---
 name: weave-launch
-description: 项目启动条目管理——把项目的启动命令（dev server / 构建 / 守护脚本）登记成可反复运行的 launch 条目，并运行/停止/查状态。用户要「把启动命令登记下来」「帮我起 dev server」「管理启动项」或需要以项目身份起一个长驻进程时使用。凭项目自己的 .weave/token 调 weave daemon 的 /launch API，只能操作本项目。
+description: 启动、复用或停止本项目的 dev server、构建 watch 等常驻进程时使用。即使用户只说「把项目跑起来」，也先查 weave 的启动条目与活实例，而不是在 shell 里另起一份。也可登记和维护启动条目；一次性测试或构建不需要此技能。
 ---
 
 # weave 启动条目（launch entries）
 
-前提：本机 weave daemon 在跑（`weave env` 自证，`managed:false` 时停下如实说明）。连接自证同 `weave env` 的 `daemon.url`（形如 `https://<host>:<port>/`，path 换成 `/api/launch/...`）。
+先用 `weave env` 确认项目受管并取得 `daemon.url`，再请求 `/api/launch/state`。`managed:true` 仅表示项目已接入，不证明 daemon 在线。未受管、请求失败或认证被拒时说明原因，不擅自启动 daemon 或改用后台 shell。
+
+按本次请求的服务、工作目录和启动命令匹配条目：
+
+- 有匹配的 `running` 实例，直接复用并返回实例 ID；`starting` 表示已在启动，查状态而不重复运行。只有用户明确要并行实例才再 `run`。
+- 匹配条目没有活实例，运行已有条目并核实结果。外部终端的 `launched` 仅表示已开窗，不代表进程仍活着；先核实，不盲目重启。
+- 没有匹配条目，才按下文登记。启动失败时报告该实例的错误，不在后台另起相同命令。
 
 **认证只用本项目令牌**：`Authorization: Bearer $TOKEN`，`$TOKEN` 读项目根 `.weave/token`（weave init 生成）。它只能操作本项目——daemon 按 token 反查项目，**不要**传 projectId、也不要换用其它令牌（本机令牌是全 dashboard 凭据，越权面大）。
 
@@ -36,7 +42,7 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" ".../api/launch/instances/<in
 1. **先探查项目怎么起**：package.json `scripts`（dev/start/serve）、Makefile、README 的启动说明、既有脚本目录。
 2. **一个职责一个条目**：dev server、watch 构建、本地服务各一条；name 用人话（`dev server`），command 原样可执行。
 3. **默认 `target:"web"`**：跑在 weave Runtime Host 里，dashboard 可看可停；只有用户明确要外部终端窗口才用 `external`（不追踪退出、不能远程停止，autostart 无效）。
-4. **`autostart:true` 慎用**：它让条目随 Runtime Host 自动拉起（会话死后命令复活）——只给用户明确要求常驻的条目开。
+4. **`autostart:true` 慎用**：它让条目在 Runtime Host 就绪时自动启动，不是进程退出后的自动重启策略——只给用户明确要求自启的条目开。
 5. **sandbox 是资源限制不是安全隔离**（防失控不防恶意）。`strict` 档要给数值（`sandboxLimits`），**先调 `sandbox-capabilities` 看机器规格再定**（weave-launch MCP 走 `launch_sandbox_capabilities` 工具）：
    - `cpuRate` = 占**全机总容量**的万分比（2500 = 全部核的 25%，不是单核的 25%）；轻量 dev server 给 2500 左右，构建/批处理放宽到 5000+，常驻小服务可收到 1000。
    - `memoryBytes` = 每进程字节；node 系 dev server 1–2 GiB 起步，带构建链（webpack/turbopack）的给 4 GiB，纯静态服务 256 MiB 够。
@@ -44,8 +50,8 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" ".../api/launch/instances/<in
 
 ## 运行与失败语义
 
-- run 返回 200 只说明实例已排队（回 `instanceId`）；**真话在 state 里**——run 后再拉一次 state 看 `live`/`history` 的 status：`running` 才算起来了，`failed` 带 errorMessage。
-- 同条目可并行多实例（再点 run 就是再起一个，不 409）；停止要按 instanceId 停。
+- run 返回 `instanceId` 不代表进程已稳定运行；以 state 的 `live`/`history` 中 `running` 为准，`failed` 看 `errorMessage`。收到新实例还在 `starting` 时不要立刻重复 run。
+- 同条目每次 run 都会新起一份并行实例，**不是**复用已运行实例；停止要按 instanceId 停。
 - **退出码真相**：实例退出后 history 行带 exitCode，pane 里保留退出现场可查。
 - 条目改坏了直接 PUT 修正；删除被 409 挡住时先 stop 活实例。
 

@@ -136,11 +136,18 @@ describe('POST /harness-config/gateway（models 清单与写前预览）', () =>
     const stepsBody = (await steps.json()) as {
       steps: Array<{
         id: string;
-        gateway?: { gateways: Array<{ id: string; models: Array<{ id: string }> | null }> };
+        gateway?: {
+          gateways: Array<{ id: string; models: Array<{ id: string }> | null }>;
+          modelSlots: Array<{ id: string; supportsName?: boolean }>;
+        };
       }>;
     };
     expect(stepsBody.steps.map((s) => s.id)).toEqual(['install', 'authGateway', 'permissions', 'general']);
     const gwStep = stepsBody.steps.find((s) => s.id === 'authGateway')!;
+    expect(gwStep.gateway!.modelSlots).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'default', supportsName: false }),
+      expect.objectContaining({ id: 'subagent', supportsName: false }),
+    ]));
     expect(gwStep.gateway!.gateways[0]!.models).toEqual([
       { id: 'gw-a', tier: 'default' },
       { id: 'gw-o', tier: 'opus' },
@@ -166,6 +173,49 @@ describe('POST /harness-config/gateway（models 清单与写前预览）', () =>
     expect(body.values.env['ANTHROPIC_MODEL']).toBe('gw-o');
     // 整组替换：gw-o 现在是 default 槽；原 opus 槽被删
     expect(body.values.env['ANTHROPIC_DEFAULT_OPUS_MODEL']).toBeUndefined();
+  });
+
+  it('保存并激活：模型 ID/显示名/默认与子代理位的预览等于落盘', async () => {
+    const models = [
+      { id: 'default-v2[1m]', tier: 'default' },
+      { id: 'subagent-v2', tier: 'subagent' },
+      { id: 'sonnet-v2[1m]', tier: 'sonnet', name: 'Sonnet V2' },
+      { id: 'haiku-v2', tier: 'haiku', name: 'Haiku V2' },
+    ];
+    const draft = { name: '配对回归', baseUrl: 'https://gw.example', authToken: 'tk', wireFormat: 'anthropic', models };
+    const previewResponse = await post({ action: 'preview', ...draft });
+    expect(previewResponse.status).toBe(200);
+    const preview = await previewResponse.json() as { sections: Array<{ file: string; after: string }> };
+    const expected = JSON.parse(preview.sections.find((s) => s.file === 'user')!.after);
+    const savedResponse = await post({ action: 'save', ...draft });
+    expect(savedResponse.status).toBe(200);
+    const saved = await savedResponse.json() as { gateway: { id: string; models: unknown[] } };
+    expect(saved.gateway.models).toEqual(models);
+    const activatedResponse = await post({ action: 'activate', id: saved.gateway.id });
+    expect(activatedResponse.status).toBe(200);
+    const activated = await activatedResponse.json() as { values: { env: Record<string, string> } };
+    expect(activated.values).toEqual(expected);
+    expect(activated.values.env).toMatchObject({
+      ANTHROPIC_MODEL: 'default-v2[1m]',
+      CLAUDE_CODE_SUBAGENT_MODEL: 'subagent-v2',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'sonnet-v2[1m]',
+      ANTHROPIC_DEFAULT_SONNET_MODEL_NAME: 'Sonnet V2',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'haiku-v2',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME: 'Haiku V2',
+    });
+
+    const emptyDraft = { ...draft, models: [] };
+    const emptyPreviewResponse = await post({ action: 'preview', ...emptyDraft });
+    expect(emptyPreviewResponse.status).toBe(200);
+    const emptyPreview = await emptyPreviewResponse.json() as { sections: Array<{ file: string; after: string }> };
+    const emptyExpected = JSON.parse(emptyPreview.sections.find((s) => s.file === 'user')!.after);
+    expect(emptyExpected.env.CLAUDE_CODE_SUBAGENT_MODEL).toBeUndefined();
+    expect(emptyExpected.env.ANTHROPIC_MODEL).toBeUndefined();
+    const clearedSave = await post({ action: 'save', ...emptyDraft });
+    expect(clearedSave.status).toBe(200);
+    const clearedActivate = await post({ action: 'activate', id: saved.gateway.id });
+    expect(clearedActivate.status).toBe(200);
+    expect((await clearedActivate.json() as { values: unknown }).values).toEqual(emptyExpected);
   });
 
   it('preview 按 id 投影已存档案；不存在的 id 404', async () => {

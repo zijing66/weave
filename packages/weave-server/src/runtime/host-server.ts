@@ -227,10 +227,11 @@ export class RuntimeHostServer {
             ? resolveWindowsCommand(raw.command, raw.args)
             : resolvePosixCommand(raw.command, raw.args);
         const { file, args } = ptySpawnOf(resolved);
+        const spawn = posixSandboxWrap(raw.sandbox, file, args);
         return this.manager.spawn({
           ...raw,
-          command: file,
-          args: posixSandboxWrap(raw.sandbox, file, args),
+          command: spawn.file,
+          args: spawn.args,
         });
       }
       case 'instance.stdin':
@@ -336,32 +337,26 @@ export class RuntimeHostServer {
 
 export type { HostInstanceSummary };
 
-/**
- * Linux sandbox 臂（2026-12-10 计划 §9）：`systemd-run --user --scope` 包装——
- * cgroup 资源限制（MemoryMax/CPUQuota）委托给 systemd，别走裸 cgroupfs（委托
- * 门槛高）。**只包 file**（ptySpawnOf 解出来的真实 exe）；探测失败/非 Linux
- * 原样返回（该实例无 sandbox 运行——能力探测面已如实上报可用性）。
- */
-function posixSandboxWrap(
+/** Linux 的启动文件与 argv 一起包装；不能把 systemd 参数传给原命令。 */
+export function posixSandboxWrap(
   sandbox: InstanceSpawnPayload['sandbox'],
   file: string,
   args: string[],
-): string[] {
-  if (!sandbox || process.platform !== 'linux') return args;
+  platform: NodeJS.Platform = process.platform,
+  cores: number = availableParallelism(),
+): { file: string; args: string[] } {
+  if (!sandbox || platform !== 'linux') return { file, args };
   const props: string[] = [];
   if (sandbox.tier === 'strict') {
     if (sandbox.memoryBytes) props.push('-p', `MemoryMax=${sandbox.memoryBytes}`);
     if (sandbox.cpuRate) {
-      // cpuRate 语义 = 占全机总容量万分比（Windows Job 同一口径）；systemd
-      // CPUQuota 是**单核百分比**（200% = 2 核）——按核数放大换算，缺省核数
-      // 拿不到就退 100%（1 核），宁紧勿松。
-      const cores = availableParallelism();
+      // systemd CPUQuota 按单核百分比计，cpuRate 按全机万分比计。
       const quotaPercent = Math.max(1, Math.round((sandbox.cpuRate / 10_000) * cores * 100));
       props.push('-p', `CPUQuota=${quotaPercent}%`);
     }
-    props.push('-p', `Nice=10`);
-  } else {
-    props.push('-p', 'Nice=10');
   }
-  return ['--user', '--scope', ...props, file, ...args];
+  return {
+    file: 'systemd-run',
+    args: ['--user', '--scope', ...props, '--', 'nice', '-n', '10', file, ...args],
+  };
 }
