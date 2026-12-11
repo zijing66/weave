@@ -268,6 +268,7 @@ export interface ActivityMessageRow {
   peer: string;
   summary?: string;
   preview?: string;
+  body?: string;
   ok: boolean | null;
   at: string;
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bot,
   ChevronLeft,
@@ -29,8 +30,11 @@ import {
 } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
+import { cssRect } from '@/lib/font-scale';
+import { useMediaQuery } from '@/lib/use-media-query';
 import { formatStamp } from '@/lib/hook-payload';
 import { Tooltip } from '@/components/ui/tooltip';
+import { CopyPathButton } from '@/components/ui/copy-button';
 import { copyText } from '@/lib/clipboard';
 import { Check, Copy } from 'lucide-react';
 import { MarqueeText } from './conv-widgets';
@@ -125,6 +129,122 @@ function StateTag({ text, tone = 'default' }: { text: string; tone?: 'default' |
     >
       {text}
     </span>
+  );
+}
+
+/** 消息正文弹层（hover/focus 查看完整正文；与 Tooltip 同定位法——portal+fixed+
+ *  渲染后量尺寸夹回视口，量纲纪律 cssRect。与 Tooltip 三点不同：pointer-events
+ *  开着（弹层内可滚动/可选中/可点复制）；超长内容 max-h+overflow-y-auto 滚动看；
+ *  带复制钮。coarse 指针（触屏）不响应 hover——正文气泡里已有，不摆第二入口。 */
+const POP_W = 340;
+const POP_GAP = 8;
+const POP_MARGIN = 8;
+
+function MessageBodyPopup({ body, children }: { body: string; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  /** 弹层渲染后才量尺寸：锚点矩形先存 ref，量完算最终位置落 state。 */
+  const anchorRef = useRef<{ left: number; top: number; right: number; bottom: number } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  /** 收起走 150ms 延迟：触发行 → 弹层隔着 GAP，直接收会在路上断掉——
+   *  进弹层（或回到触发行）即取消，真离开才落定。 */
+  const hideTimer = useRef<number | null>(null);
+  // 触屏没有 hover（tap 合成的 mouseenter 不跟 mouseleave）：coarse 指针不响应。
+  const coarse = useMediaQuery('(pointer: coarse)');
+
+  useEffect(
+    () => () => {
+      if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    },
+    [],
+  );
+
+  const cancelHide = (): void => {
+    if (hideTimer.current) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  };
+
+  const show = (): void => {
+    if (coarse) return;
+    cancelHide();
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    anchorRef.current = cssRect(r);
+    setPos(null);
+    setOpen(true);
+  };
+  const hide = (): void => {
+    cancelHide();
+    hideTimer.current = window.setTimeout(() => setOpen(false), 150);
+  };
+
+  // 弹层渲染后量实际尺寸定最终位置（pos 落 state，重渲不打回屏外）：
+  // 先右后左翻侧、仍放不下贴右缘；垂直夹回视口。全程 CSS 域量纲。
+  useEffect(() => {
+    if (!open || pos || !anchorRef.current) return;
+    const el = boxRef.current;
+    if (!el) return;
+    const a = anchorRef.current;
+    const { width, height } = cssRect(el.getBoundingClientRect());
+    const W = Math.min(width, window.innerWidth - 2 * POP_MARGIN);
+    const H = Math.min(height, window.innerHeight - 2 * POP_MARGIN);
+    let left = a.right + POP_GAP;
+    if (left + W > window.innerWidth - POP_MARGIN) left = a.left - POP_GAP - W;
+    if (left < POP_MARGIN) left = window.innerWidth - POP_MARGIN - W;
+    const top = Math.min(Math.max(a.top, POP_MARGIN), window.innerHeight - POP_MARGIN - H);
+    setPos({ left, top });
+  }, [open, pos]);
+
+  // 滚动/缩放后 fixed 坐标就错了：立即收（不等延迟——坐标已失真）。
+  useEffect(() => {
+    if (!open) return;
+    const onHide = (): void => {
+      cancelHide();
+      setOpen(false);
+    };
+    window.addEventListener('scroll', onHide, true);
+    window.addEventListener('resize', onHide);
+    return () => {
+      window.removeEventListener('scroll', onHide, true);
+      window.removeEventListener('resize', onHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  return (
+    <>
+      <span
+        ref={ref}
+        onMouseEnter={show}
+        onFocus={show}
+        onMouseLeave={hide}
+        onBlur={hide}
+        className="inline-flex min-w-0"
+      >
+        {children}
+      </span>
+      {open &&
+        createPortal(
+          <div
+            ref={boxRef}
+            style={{ position: 'fixed', left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: POP_W }}
+            className="z-[90] rounded-lg border border-edge/[0.12] bg-neutral-900 shadow-mac"
+            onMouseEnter={cancelHide}
+            onMouseLeave={hide}
+          >
+            <div className="flex items-center justify-end border-b border-edge/[0.08] px-1.5 py-1">
+              <CopyPathButton path={body} label="tasks.activityCopy" />
+            </div>
+            <div className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words px-2 py-1.5 text-11 leading-relaxed text-neutral-300">
+              {body}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 
@@ -387,12 +507,14 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
     </Tooltip>
   );
 
-  /** 消息行（用户裁决简化：不摆内容——正文气泡里已有；只留方向 + 对端 + 时刻）。
+  /** 消息行：方向 + 对端 + 时刻；对端名挂正文弹层（hover/focus 查看完整正文，
+   *  超长滚动 + 复制——账上有 body 才挂，正文气泡里仍是最直接的看处）。
    *  方向 = Mail 信封 + 出/入小箭头（发出的向右上、收到的向左下），新行播一次
    *  方向滑入（index.css activity-msg-out/in）。 */
   const messageRow = (m: ActivityMessageRow, i: number) => {
     const key = `${m.at}:${m.direction}:${m.peer}:${i}`;
     const fresh = freshMessages.has(key);
+    const peerEl = <MarqueeText text={m.peer} className="min-w-0 flex-1 text-neutral-300" />;
     return (
       <div
         key={key}
@@ -416,7 +538,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
             {m.direction === 'out' ? '↗' : '↙'}
           </span>
         </span>
-        <MarqueeText text={m.peer} className="min-w-0 flex-1 text-neutral-300" />
+        {m.body ? <MessageBodyPopup body={m.body}>{peerEl}</MessageBodyPopup> : peerEl}
         {m.ok === false && <StateTag text="✕" tone="red" />}
         <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{formatStamp(m.at)}</span>
       </div>
