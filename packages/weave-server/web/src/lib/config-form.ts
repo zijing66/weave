@@ -155,6 +155,15 @@ export function joinModelValue(model: string, oneM: boolean): string {
   return oneM && model.trim() ? `${model.trim()}[1m]` : model.trim();
 }
 
+/** 换模型时不沿用旧模型显示名；只切换上下文窗口则保留自定义名。 */
+export function modelNameAfterChange(
+  previous: { id: string; name?: string } | undefined,
+  nextId: string,
+  candidateName?: string,
+): string | undefined {
+  return candidateName ?? (splitModelValue(previous?.id).model === splitModelValue(nextId).model ? previous?.name : undefined);
+}
+
 /** 配置树的一个节点：段名 + 完整点号路径；有 spec 的是词表里的键，`extra` 的是文件里多出来的。 */
 export interface ConfigTreeNode {
   segment: string;

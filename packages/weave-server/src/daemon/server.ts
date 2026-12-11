@@ -184,7 +184,7 @@ export interface WeaveServerDeps {
   inflightRefresher?: InflightCountsRefresher;
   /** 项目行「有更新待同步」角标（含项目插件模板漂移）：源变更/同步落地后对账。 */
   updatesRefresher?: ProjectUpdatesRefresher;
-  /** 项目卡 launch 角标快照（活数+失败标）：新 SSE 客户端接入时无条件补一帧。 */
+  /** 项目卡 launch 活实例角标：新 SSE 客户端接入时无条件补一帧。 */
   launchLiveSnapshotOf?: () => unknown;
   /** Event dispatcher; hook 文件化后由 inbox 消费线程（inbox-worker）驱动。 */
   hookDispatcher?: HookDispatcher;

@@ -39,6 +39,28 @@ describe('内置仓落地的装配守卫', () => {
     expect(builtin).toContain('removeInstalled(');
   });
 
+  it('两个入口都装配内置仓热更新与回收，变化后通知市场和工具箱', async () => {
+    for (const entry of ENTRIES) {
+      const src = await sourceOf(entry);
+      expect(src, entry).toContain('startBuiltinMarketWatch({');
+      expect(src, entry).toContain("dataBus.emit({ key: 'market' })");
+      expect(src, entry).toContain("dataBus.emit({ key: 'libraries' })");
+      expect(src, entry).toContain("dataBus.emit({ key: 'toolkit' })");
+      expect(src, entry).toContain('builtinMarketWatch.then((watcher) => watcher?.close())');
+    }
+  });
+
+  it('两个入口都有 launch 角标周期、事件更新、首帧快照和停止装配', async () => {
+    for (const entry of ENTRIES) {
+      const src = await sourceOf(entry);
+      expect(src, entry).toContain("key: 'launchLive'");
+      expect(src, entry).toContain('launchLiveRefresher.start()');
+      expect(src, entry).toContain('launchLiveRefresher.tick()');
+      expect(src, entry).toContain('launchLiveRefresher.stop()');
+      expect(src, entry).toMatch(/updatesRefresher,\s+launchLiveSnapshotOf,/);
+    }
+  });
+
   it('落点 id 与 harness 的缺省市场同名，不另抄字符串', async () => {
     const builtin = await sourceOf('../market/builtin.ts');
     expect(builtin).toContain('WEAVE_MARKETPLACE');

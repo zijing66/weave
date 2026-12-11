@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { weaveRequestHandler } from '../server.js';
+import { DataBus } from '../data-bus.js';
 import type { WeaveServerDeps } from '../server.js';
 import { AgentInstanceRepository } from '../../repositories/agent-instances.js';
 import { ProjectRepository } from '../../repositories/projects.js';
@@ -64,6 +65,8 @@ describe('launch 路由（token 门 + dashboard 门共用执行核）', () => {
     const deps = {
       projects,
       agentInstances: repo,
+      dataBus: new DataBus(),
+      launchLiveSnapshotOf: () => ({ live: repo.liveLaunchCountsByProject() }),
       runtimeSupervisor: { killInstance: async () => ({}) },
       port: 0,
     } as unknown as WeaveServerDeps;
@@ -136,6 +139,33 @@ describe('launch 路由（token 门 + dashboard 门共用执行核）', () => {
     const state = await request(port, 'GET', '/launch/state', 'projtok-123');
     expect(state.status).toBe(200);
     expect(state.json.entries[0].live.map((r: { id: string }) => r.id)).toEqual(['wvi-x1']);
+  });
+
+  it('新 SSE 连接收到 launch 绝对值首帧（先前已有活实例也有角标）', async () => {
+    await setup;
+    const created = await request(port, 'POST', '/launch/entries', 'projtok-123', {
+      name: 'launch badge', command: 'pnpm dev',
+    });
+    const id = created.json.entry.id as string;
+    repo.create({
+      id: 'wlp-badge', projectId: projectRowId(), harness: 'process',
+      executionMode: 'headless', workingDirectory: projectPath,
+      command: 'pnpm dev', launchEntryId: id,
+    });
+    repo.markRunning('wlp-badge');
+    const response = await fetch(`http://127.0.0.1:${port}/events`);
+    const reader = response.body!.getReader();
+    let chunk = '';
+    try {
+      while (!chunk.includes('"key":"launchLive"')) {
+        const next = await reader.read();
+        if (next.done) break;
+        chunk += new TextDecoder().decode(next.value);
+      }
+      expect(chunk).toContain(`"live":{"${projectRowId()}":`);
+    } finally {
+      await reader.cancel();
+    }
   });
 
   it('stop 归属闸：活实例放行、未知 404', async () => {

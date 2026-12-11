@@ -14,6 +14,7 @@ import {
   mapEntriesOf,
   mapOfEntries,
   matchesQuery,
+  modelNameAfterChange,
   pruneTree,
   shapeOf,
   splitModelValue,
@@ -23,6 +24,22 @@ import {
   valueOfText,
   withFieldValue,
 } from '../config-form';
+
+describe('模型 ID 与显示名配对', () => {
+  const previous = { id: 'old-model[1m]', name: 'Old display' };
+
+  it('换 ID 时取新候选名称；没有候选名称就清旧名', () => {
+    expect(modelNameAfterChange(previous, 'new-model[1m]', 'New display')).toBe('New display');
+    expect(modelNameAfterChange(previous, 'new-model[1m]')).toBeUndefined();
+    expect(modelNameAfterChange(previous, '')).toBeUndefined();
+  });
+
+  it('只切换 1m / 保持原 ID 时不丢自定义名', () => {
+    expect(modelNameAfterChange(previous, 'old-model')).toBe('Old display');
+    expect(modelNameAfterChange(previous, 'old-model[1m]')).toBe('Old display');
+    expect(modelNameAfterChange(undefined, 'new-model')).toBeUndefined();
+  });
+});
 
 describe('配置表单纯函数', () => {
   it('词表类型 → 控件', () => {

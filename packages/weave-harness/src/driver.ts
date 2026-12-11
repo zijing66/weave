@@ -1102,7 +1102,13 @@ export interface ConfigGatewaySurface {
    * 模型槽位词表（可选，缺席 = 无槽位制）：档案清单逐档位落的键组（claude 的
    * 五档能力映射）。web 按它渲染槽位行，不写 harness 名。
    */
-  readonly modelSlots?: ReadonlyArray<{ id: string; label: string; optional?: boolean }>;
+  readonly modelSlots?: ReadonlyArray<{
+    id: string;
+    label: string;
+    optional?: boolean;
+    /** false = 该槽没有独立显示名配置。 */
+    supportsName?: boolean;
+  }>;
   /** 逐模型字段 spec（可选，缺席 = 无逐项制）：喂 web 的逐项编辑器（agy）。 */
   readonly modelFields?: readonly ConfigFieldSpec[];
   /** 单值制标记（可选）：清单只作候选，激活只写一个模型键（codex）。 */

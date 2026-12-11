@@ -317,7 +317,7 @@ export function ProjectList({
       return;
     }
     const rect = anchor.getBoundingClientRect();
-    setLaunchMenu({ project: p, x: rect.left, y: rect.bottom + 4 });
+    setLaunchMenu({ project: p, x: rect.left, y: rect.bottom + 4, anchor });
   };
   // 恢复最后一个归档项目后列表空 → 自动收弹窗（不留死态）；弹窗开合顺手清勾选
   useEffect(() => {

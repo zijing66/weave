@@ -722,7 +722,7 @@ export async function handleConfigRoutes(
               authToken,
               wireFormat: typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat,
               ...(typeof body['model'] === 'string' && body['model'].trim() ? { model: body['model'].trim() } : {}),
-              ...(models && models.length > 0 ? { models } : {}),
+              ...(models !== undefined ? { models } : {}),
             };
           }
         }

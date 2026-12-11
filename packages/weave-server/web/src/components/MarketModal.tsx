@@ -243,8 +243,13 @@ export function MarketModal({
       .catch(() => setSharedMcp([]));
   }, [refreshMarket, reloadInstallations]);
 
+  const libraryGeneration = useRef(0);
   useEffect(
-    () => registerInvalidator('market', () => void refreshMarket()),
+    () => registerInvalidator('market', () => {
+      libraryGeneration.current += 1;
+      setLibCache(new Map());
+      void refreshMarket();
+    }),
     [refreshMarket],
   );
 
@@ -260,6 +265,7 @@ export function MarketModal({
     async (id: number): Promise<LibraryAssets> => {
       const cached = libCache.get(id);
       if (cached) return cached;
+      const generation = libraryGeneration.current;
       const r = await api.listLibraryAssets(id);
       // 包内 skill 不进清单（隶属插件，随包启停）——与市场侧栏同口径
       const roots = (r.plugins ?? []).map((p) => p.relPath);
@@ -271,7 +277,7 @@ export function MarketModal({
         files: r.files ?? [],
         plugins: r.plugins ?? [],
       };
-      setLibCache((prev) => new Map(prev).set(id, assets));
+      if (generation === libraryGeneration.current) setLibCache((prev) => new Map(prev).set(id, assets));
       return assets;
     },
     [libCache],
@@ -290,7 +296,9 @@ export function MarketModal({
     setLoadingLib(true);
     let alive = true;
     void loadLibrary(selectedId)
-      .catch(() => setLibCache((prev) => new Map(prev).set(selectedId, EMPTY_ASSETS)))
+      .catch(() => {
+        if (alive) setLibCache((prev) => new Map(prev).set(selectedId, EMPTY_ASSETS));
+      })
       .finally(() => {
         if (alive) setLoadingLib(false);
       });
@@ -306,6 +314,7 @@ export function MarketModal({
     const missing = market.filter((m) => !libCache.has(m.id));
     if (missing.length === 0) return;
     let alive = true;
+    const generation = libraryGeneration.current;
     void Promise.all(
       missing.map((m) =>
         api
@@ -314,7 +323,7 @@ export function MarketModal({
           .catch(() => ({ id: m.id, r: null })),
       ),
     ).then((results) => {
-      if (!alive) return;
+      if (!alive || generation !== libraryGeneration.current) return;
       setLibCache((prev) => {
         const next = new Map(prev);
         for (const { id, r } of results) {

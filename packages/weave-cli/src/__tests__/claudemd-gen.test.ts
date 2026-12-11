@@ -99,6 +99,20 @@ describe('generateClaudeMdSection', () => {
     setLocale('en');
   });
 
+  it('所有模板都先复用活 launch 实例，禁止失败时静默另起后台进程', () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      setLocale(locale);
+      for (const template of ['minimal', 'standard', 'full'] as const) {
+        const section = generateClaudeMdSection({ template, projectName: 'p' });
+        expect(section).toContain('/api/launch/state');
+        expect(section).toContain('weave-launch');
+        expect(section).toContain(locale === 'zh-CN' ? '不要再 run' : 'do not run it again');
+        expect(section).toContain(locale === 'zh-CN' ? '不得悄悄改用后台 shell' : 'rather than silently falling back to a background shell');
+      }
+    }
+    setLocale('en');
+  });
+
   it('按 locale 生成：zh-CN 出中文块，英文键不泄漏', () => {
     setLocale('zh-CN');
     const section = generateClaudeMdSection({ template: 'full', projectName: 'p' });

@@ -38,7 +38,7 @@ import { readStatuslineFacts } from '../statusline/manager.js';
 import { projectHarnessIdsSync } from './project-harnesses.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
 import { wireDaemonPeriodics } from './periodics.js';
-import { ensureBuiltinMarket, builtinMarketDir } from '../market/builtin.js';
+import { ensureBuiltinMarket, builtinMarketDir, startBuiltinMarketWatch } from '../market/builtin.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
 import { HookDispatcher } from '../hooks/dispatcher.js';
 import { HookEventBus } from '../hooks/bus.js';
@@ -258,7 +258,7 @@ export async function startDaemon(): Promise<void> {
     },
   });
   // 内置仓落地必须先于装载：内置规则包装载根与工具包扫描根都指向 <dataDir>/market/weave。
-  void ensureBuiltinMarket({ libraries })
+  const builtinMarketReady = ensureBuiltinMarket({ libraries })
     .then((result) => {
       if (result.error) {
         console.error(`[weave] builtin market unavailable: ${result.error}`);
@@ -451,6 +451,19 @@ export async function startDaemon(): Promise<void> {
   // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
+  const builtinMarketWatch = builtinMarketReady.then(() => startBuiltinMarketWatch({
+    libraries,
+    onChange: async () => {
+      dataBus.emit({ key: 'market' });
+      dataBus.emit({ key: 'libraries' });
+      await pluginManager.rescan();
+      dataBus.emit({ key: 'toolkit' });
+    },
+    onError: (err) => console.error('[weave] builtin market sync failed:', err),
+  })).catch((err) => {
+    console.error('[weave] builtin market watch failed:', err);
+    return null;
+  });
   // 阻塞问答跟踪（AskUserQuestion / 计划与权限确认）：内存状态机挂 ingest
   // 事件流（inbox-worker 消费线程驱动），重启恢复走落盘账 + seedFromDb 重放。
   const questionTracker = new QuestionTracker(
@@ -564,6 +577,7 @@ export async function startDaemon(): Promise<void> {
     // 实例起/停即时驱动会话域（启动实例的出现/退场不等 5s 周期帧）
     dataBus.emit({ key: 'sessions' });
     agentInstancesRefresher.tick();
+    launchLiveRefresher.tick();
   };
   // 资源监控（§13.3）：daemon/Host 零开销常采（10s），Agent 进程 60s 一枪、
   // 只在有人看时才起 PowerShell（没人看不起子进程）；帧走 hookBus metrics.snapshot。
@@ -637,6 +651,13 @@ export async function startDaemon(): Promise<void> {
     { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
   );
   agentInstancesRefresher.start();
+  const launchLiveSnapshotOf = () => ({ live: agentInstances.liveLaunchCountsByProject() });
+  const launchLiveRefresher = new SnapshotRefresher(
+    launchLiveSnapshotOf,
+    dataBus,
+    { key: 'launchLive', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
+  );
+  launchLiveRefresher.start();
   // 会话中断态同理，且更极端：按 ESC 打断后多数连 Stop 都不发（实测 45 次里 41 次），
   // 会话会永远停在「生成中」。只探「看着还在跑」的会话（turnOpen），周期比判活短
   // ——零子进程，就一次 statSync（文件没长过连读都省）。
@@ -1037,6 +1058,7 @@ export async function startDaemon(): Promise<void> {
     sessionProbe,
     inflightRefresher,
     updatesRefresher,
+    launchLiveSnapshotOf,
     hookDispatcher,
     hookRunner,
     messageDeliverer,
@@ -1147,6 +1169,7 @@ export async function startDaemon(): Promise<void> {
     webInstanceRefresher.stop();
     interruptRefresher.stop();
     effortRefresher.stop();
+    launchLiveRefresher.stop();
     syncScheduler.stop();
     watch.stop();
     shutdownPetWindow();
@@ -1182,10 +1205,10 @@ export async function startDaemon(): Promise<void> {
       closeDb();
       process.exit(0);
     }, 3_000);
-    hookPipeline
-      .stop()
-      .catch(() => {})
-      .finally(() => {
+    Promise.all([
+      hookPipeline.stop().catch(() => {}),
+      builtinMarketWatch.then((watcher) => watcher?.close()).catch(() => {}),
+    ]).finally(() => {
         clearTimeout(forceExit);
         closeDb();
         process.exit(0);
