@@ -281,6 +281,10 @@ export async function handleShareGuestRoutes(
       sendJson(res, 401, { error: 'Share session expired' });
       return true;
     }
+    // 滑动续期：拉数据即换发新 cookie（前端没接独立 heartbeat，60s 慢刷就是
+    // 心跳——只 touchViewer 不换发的话 cookie 是死的 10 分钟 TTL，看着看着
+    // 就 401 回密码门）
+    res.setHeader('set-cookie', shareCookie(issueShareSession(deps.auth.sessionSecret(), shareId)));
     touchViewer(shareId, viewerIdOf(req.headers) ?? 'anon');
     const session = deps.hookSessions?.getBySessionId(share.sessionId) ?? null;
     const afterRaw = new URL(req.url ?? '/', 'http://localhost').searchParams.get('after');
