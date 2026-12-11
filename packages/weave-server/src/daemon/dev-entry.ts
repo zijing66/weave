@@ -164,6 +164,9 @@ function step(label: string): void {
   lastStep = now;
 }
 
+/** launch 实例失败标的回看窗：窗口内的 failed 才把火箭图标点红（不常亮）。 */
+const LAUNCH_FAILED_WINDOW_MS = 10 * 60_000;
+
 /**
  * 端口语义（dev）：6420 被占不静默漂到 6421——漂走会与占着 6420 的 daemon
  * 开同一个 SQLite（双写者）。占用多半是 tsx watch 热重载窗口里旧进程还在收尾
@@ -646,7 +649,20 @@ async function main(): Promise<void> {
     { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
   );
   agentInstancesRefresher.start();
-  step('refreshers start');
+  // launch 实例的项目级角标（活数 + 近期失败标）：agentInstances 帧刻意排除
+  // launch 实例（会冒充会话占位卡），项目卡火箭按钮的角标走这条专用帧。
+  // 快照查询是内存 SQLite 毫秒级；新 SSE 客户端接入时 server 会无条件补一帧
+  //（launchLiveSnapshotOf），周期刷新器只管值变传播。
+  const launchLiveSnapshotOf = () => ({
+    live: agentInstances.liveLaunchCountsByProject(),
+    failed: agentInstances.recentFailedLaunchProjects(LAUNCH_FAILED_WINDOW_MS),
+  });
+  const launchLiveRefresher = new SnapshotRefresher(
+    launchLiveSnapshotOf,
+    dataBus,
+    { key: 'launchLive', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
+  );
+  launchLiveRefresher.start();
   // 会话中断态（同上）：ESC 打断后多数连 Stop 都不发，只探看着还在跑的会话。
   const interruptRefresher = new SnapshotRefresher(
     () => {
@@ -1021,6 +1037,7 @@ async function main(): Promise<void> {
     sessionProbe,
     inflightRefresher,
     updatesRefresher,
+    launchLiveSnapshotOf,
     hookDispatcher,
     hookRunner,
     messageDeliverer,

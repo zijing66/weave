@@ -249,9 +249,6 @@ function EntryRow({
               <Play className="h-3.5 w-3.5" />
             )}
           </QuickButton>
-          <QuickButton tooltip={t('launch.instances')} onClick={onExpand}>
-            <ChevronLeft className="h-3.5 w-3.5 rotate-180" />
-          </QuickButton>
           <QuickButton tooltip={t('common.edit')} onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />
           </QuickButton>

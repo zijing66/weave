@@ -184,6 +184,8 @@ export interface WeaveServerDeps {
   inflightRefresher?: InflightCountsRefresher;
   /** 项目行「有更新待同步」角标（含项目插件模板漂移）：源变更/同步落地后对账。 */
   updatesRefresher?: ProjectUpdatesRefresher;
+  /** 项目卡 launch 角标快照（活数+失败标）：新 SSE 客户端接入时无条件补一帧。 */
+  launchLiveSnapshotOf?: () => unknown;
   /** Event dispatcher; hook 文件化后由 inbox 消费线程（inbox-worker）驱动。 */
   hookDispatcher?: HookDispatcher;
   /** 指令池 resume 执行器；POST /hooks/dispatches/:id/run 依赖它。 */
@@ -867,6 +869,14 @@ function handleSse(
     deps.terminalRefresher?.onSubscriberJoin();
     // 项目行更新角标：补一份绝对值快照（含 0），页面一打开即准确，不必等 hover。
     deps.updatesRefresher?.onSubscriberJoin();
+    // launch 角标：快照查询毫秒级，直接现算一帧（值变传播归周期刷新器）。
+    if (deps.launchLiveSnapshotOf) {
+      try {
+        hub.push({ type: 'push', key: 'launchLive', payload: deps.launchLiveSnapshotOf() });
+      } catch {
+        // 快照失败不拦接入（下个周期自会补）
+      }
+    }
   }
 
   req.on('close', () => {

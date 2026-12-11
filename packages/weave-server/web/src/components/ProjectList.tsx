@@ -109,6 +109,10 @@ interface ProjectListProps {
   terminalsOf?: (projectId: number) => number;
   /** 该项目处于系统级隐藏态的终端窗数（角标的隐藏小标；0/探不到不摆）。 */
   terminalsHiddenOf?: (projectId: number) => number;
+  /** 该项目运行中的 launch 实例数（火箭按钮角标；0 = 不摆）。 */
+  launchLiveOf?: (projectId: number) => number;
+  /** 该项目近期（服务端窗口）有 launch 实例失败（火箭图标点红）。 */
+  launchFailedOf?: (projectId: number) => boolean;
   /** 拖拽落定后的目标顺序（id 全量列表）——持久化与失败回滚都归 App。 */
   onReorder?: (ids: number[]) => void;
   /** 归档项目（仅基础信息；非空时「项目」标题旁出现查看入口）。 */
@@ -257,6 +261,8 @@ export function ProjectList({
   messageSignalOf,
   terminalsOf,
   terminalsHiddenOf,
+  launchLiveOf,
+  launchFailedOf,
   onReorder,
   archivedProjects = [],
   onArchive,
@@ -750,6 +756,8 @@ export function ProjectList({
           const terminals = terminalsOf?.(p.id) ?? 0;
           const terminalsHidden = terminalsHiddenOf?.(p.id) ?? 0;
           const terminalsVisible = Math.max(0, terminals - terminalsHidden);
+          const launchLive = launchLiveOf?.(p.id) ?? 0;
+          const launchFailed = launchFailedOf?.(p.id) ?? false;
           // 有待答问题 → 边框换成与会话行问答图标同一档 amber（扫一眼就知道哪张卡要人答）
           const pendingQuestions = pendingQuestionsOf?.(p.id) ?? 0;
           // 归档在途：整卡禁用（点选/右键/拖拽/行内按钮全关），右上角转圈
@@ -1020,11 +1028,22 @@ export function ProjectList({
                     </span>
                   )}
                 </span>
-                {/* 启动进程（2026-12-10 计划）：点开条目列表弹层。 */}
+                {/* 启动进程（2026-12-10 计划）：点开条目列表弹层。角标 = 运行中
+                    实例数（绿，与终端按钮同形）；图标随状态变色（failed 红）。 */}
                 <span className="relative inline-flex">
                   <QuickButton tooltip={t('launch.menuButton')} onClick={(e) => openLaunchMenu(p, e.currentTarget)}>
-                    <Rocket className="h-3.5 w-3.5" />
+                    <Rocket
+                      className={cn(
+                        'h-3.5 w-3.5',
+                        launchFailed ? 'text-red-400' : launchLive > 0 ? 'text-emerald-400' : undefined,
+                      )}
+                    />
                   </QuickButton>
+                  {launchLive > 0 && (
+                    <span className="pointer-events-none absolute -top-1 -right-1.5 rounded-full bg-emerald-900/80 px-1 text-9 leading-3 text-emerald-300">
+                      {launchLive}
+                    </span>
+                  )}
                 </span>
                 <QuickButton
                   tooltip={t('project.storageButton')}

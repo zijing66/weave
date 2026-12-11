@@ -25,6 +25,7 @@ import { notifyBrowser } from '@/lib/browser-notify';
 import { useProjects } from '@/hooks/use-projects';
 import { useProjectUpdates } from '@/hooks/use-project-updates';
 import { useTerminalCounts } from '@/hooks/use-terminal-counts';
+import { useLaunchLive } from '@/hooks/use-launch-live';
 import { useCardCounts } from '@/hooks/use-card-counts';
 import { useAssetMutations, pluginEffective } from '@/hooks/use-asset-mutations';
 import { ProjectList } from '@/components/ProjectList';
@@ -441,6 +442,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
 
   // 项目卡终端角标 + 开终端放行闸（push 帧驱动），见 useTerminalCounts。
   const { terminalCounts, hiddenCounts, countsRef, terminalGate } = useTerminalCounts();
+  // 项目卡启动进程（火箭）角标：launch 实例活数 + 失败标（launchLive push 帧）。
+  const { liveCounts: launchLiveCounts, failed: launchFailedMap } = useLaunchLive();
 
   const refreshAssets = useCallback((p: ProjectRow) => {
     api.listAssets(p.path).then((r) => {
@@ -1150,6 +1153,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       messageSignalOf={(id) => messageSignalByProject.get(id) ?? null}
       terminalsOf={(id) => terminalCounts[id] ?? 0}
       terminalsHiddenOf={(id) => hiddenCounts[id] ?? 0}
+      launchLiveOf={(id) => launchLiveCounts[id] ?? 0}
+      launchFailedOf={(id) => launchFailedMap[id] ?? false}
       onReorder={reorderProjects}
       archivedProjects={archivedProjects}
       onArchive={handleArchiveProject}
