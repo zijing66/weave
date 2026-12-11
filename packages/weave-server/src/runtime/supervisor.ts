@@ -77,6 +77,14 @@ export class RuntimeSupervisor {
     this.statusHandler = cb;
   }
 
+  /** Host 连上（含断线重连）即触发的回调组（多路不挤占；autostart sweep 挂这里）。
+   *  不挂 onStatus——那是单槽 setter（后挂覆盖先挂），全仓已有消费者。 */
+  onHostReady(cb: () => void): void {
+    this.hostReadyHandlers.push(cb);
+  }
+
+  private hostReadyHandlers: Array<() => void> = [];
+
   private localToken(): string {
     const authPath = getAuthPath(this.dataDir);
     const auth = existsSync(authPath)
@@ -123,6 +131,7 @@ export class RuntimeSupervisor {
         client.onEvent((frame) => void this.handleEvent(frame));
         for (const h of this.eventHandlers) client.onEvent(h);
         this.statusHandler?.(true);
+        for (const cb of this.hostReadyHandlers) cb();
         this.log(`connected (hostId ${ack.hostId}, ${ack.instances.length} instances)`);
         return;
       } catch (err) {
@@ -257,7 +266,7 @@ export class RuntimeSupervisor {
   async spawnInstance(
     payload: InstanceSpawnPayload,
     meta: { projectId: number; harness: string },
-    opts?: { harnessSessionId?: string | null },
+    opts?: { harnessSessionId?: string | null; launchEntryId?: string; sandbox?: InstanceSpawnPayload['sandbox'] },
   ): Promise<void> {
     await this.ensureHost();
     this.repo.create({
@@ -267,9 +276,12 @@ export class RuntimeSupervisor {
       executionMode: 'headless',
       workingDirectory: payload.cwd,
       command: [payload.command, ...payload.args].join(' '),
+      launchEntryId: opts?.launchEntryId,
     });
     if (opts?.harnessSessionId) this.repo.bindSession(payload.instanceId, opts.harnessSessionId);
-    const { osPid } = await this.client!.spawnInstance(payload);
+    const { osPid } = await this.client!.spawnInstance(
+      opts?.sandbox ? { ...payload, sandbox: opts.sandbox } : payload,
+    );
     this.repo.markStarting(payload.instanceId, this.hostId ?? '', osPid);
     this.onStatusChange?.();
   }

@@ -31,6 +31,8 @@ import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
+import { LaunchMenu, type LaunchMenuState, type OpenLaunchTerminal } from '@/components/LaunchMenu';
+import { useLaunchState } from '@/hooks/use-launch-state';
 import { useToast } from '@/components/Toast';
 import { CopyPathButton } from '@/components/ui/copy-button';
 import { errorText, type ActionState } from '@/lib/action-feedback';
@@ -43,6 +45,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  Rocket,
   Cpu,
   HardDrive,
   MemoryStick,
@@ -118,6 +121,8 @@ interface ProjectListProps {
   onMigrate?: (p: ProjectRow) => void;
   /** 右键菜单「初始化 harness」：补装未接入的 harness（勾选弹窗即确认面，动作归 App）。 */
   onInitHarness?: (p: ProjectRow) => void;
+  /** 启动条目实例进终端（App 的 openOverlayPane 链——launch 实例无 sessionId 走 overlay 面）。 */
+  onOpenLaunchTerminal?: OpenLaunchTerminal;
   /** 归档面「恢复」按钮动作。 */
   onRestore?: (p: ProjectRow) => void;
   /** 归档面「永久删除」按钮动作（确认在组件内，动作归 App）。 */
@@ -258,6 +263,7 @@ export function ProjectList({
   archiveStateOf,
   onMigrate,
   onInitHarness,
+  onOpenLaunchTerminal,
   onRestore,
   onDelete,
   onDeleteMany,
@@ -298,6 +304,18 @@ export function ProjectList({
   const allChecked = archivedProjects.length > 0 && archivedProjects.every((p) => checkedIds.has(p.id));
   // 存储路径设置弹窗（项目卡设置按钮）：图片/文件落盘目录
   const [storageTarget, setStorageTarget] = useState<ProjectRow | null>(null);
+  // 启动进程弹层（2026-12-10 计划）：数据面 = useLaunchState（optimistic 账 +
+  // sessions 失效帧），动作面板 = LaunchMenu（portal popover）。
+  const [launchMenu, setLaunchMenu] = useState<LaunchMenuState | null>(null);
+  const launchState = useLaunchState(launchMenu?.project.id ?? null);
+  const openLaunchMenu = (p: ProjectRow, anchor: HTMLElement): void => {
+    if (launchMenu?.project.id === p.id) {
+      setLaunchMenu(null);
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    setLaunchMenu({ project: p, x: rect.left, y: rect.bottom + 4 });
+  };
   // 恢复最后一个归档项目后列表空 → 自动收弹窗（不留死态）；弹窗开合顺手清勾选
   useEffect(() => {
     if (archivedOpen && archivedProjects.length === 0) setArchivedOpen(false);
@@ -614,6 +632,10 @@ export function ProjectList({
   });
   useBackPop(!!storageTarget, () => {
     setStorageTarget(null);
+    return true;
+  });
+  useBackPop(!!launchMenu, () => {
+    setLaunchMenu(null);
     return true;
   });
 
@@ -998,6 +1020,12 @@ export function ProjectList({
                     </span>
                   )}
                 </span>
+                {/* 启动进程（2026-12-10 计划）：点开条目列表弹层。 */}
+                <span className="relative inline-flex">
+                  <QuickButton tooltip={t('launch.menuButton')} onClick={(e) => openLaunchMenu(p, e.currentTarget)}>
+                    <Rocket className="h-3.5 w-3.5" />
+                  </QuickButton>
+                </span>
                 <QuickButton
                   tooltip={t('project.storageButton')}
                   onClick={() => setStorageTarget(p)}
@@ -1242,6 +1270,21 @@ export function ProjectList({
 
       {/* 存储路径设置弹窗（项目卡设置按钮）：图片/文件落盘目录，空 = 全局默认 */}
       <StorageSettingsModal project={storageTarget} onClose={() => setStorageTarget(null)} />
+
+      {/* 启动进程弹层（portal popover）：数据面 useLaunchState；run/stop/CRUD 全在这里，
+          进终端经 onOpenLaunchTerminal 回调链（App 的 openOverlayPane）。 */}
+      {launchMenu && (
+        <LaunchMenu
+          menu={launchMenu}
+          entries={launchState.entries}
+          failedEntryIds={launchState.failedEntryIds}
+          onRefresh={launchState.refresh}
+          onRunLaunched={(instanceId, label, target) => {
+            if (target === 'web') onOpenLaunchTerminal?.(instanceId, `${launchMenu.project.name} · ${label}`);
+          }}
+          onClose={() => setLaunchMenu(null)}
+        />
+      )}
 
       {/* 右键菜单 — portal 到 body：侧栏的 .frosted（backdrop-filter）会成为
           fixed 后代的 containing block，留在组件树里会被裁剪在侧栏内。 */}

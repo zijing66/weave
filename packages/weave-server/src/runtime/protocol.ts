@@ -12,7 +12,9 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { getRuntimeSocketDir } from '../db/paths.js';
 
-/** 实例状态词表（封闭枚举；转场校验见 instance-registry.ts）。 */
+/** 实例状态词表（封闭枚举；转场校验见 instance-registry.ts）。
+ *  `launched` = launch 域 external 实例（daemon 经 TerminalBackend 拉起、进程归宿主
+ *  终端——不追踪退出，状态恒停留；isTerminalStatus 不认它，防对账误清）。 */
 export const AGENT_INSTANCE_STATUSES = [
   'created',
   'starting',
@@ -20,6 +22,7 @@ export const AGENT_INSTANCE_STATUSES = [
   'waiting_input',
   'waiting_approval',
   'paused',
+  'launched',
   'exited',
   'failed',
   'recovering',
@@ -42,6 +45,8 @@ export interface AgentInstanceRecord {
   harnessSessionId?: string;
   runtimeHostId?: string;
   errorMessage?: string;
+  /** launch 条目回指（launch 域实例带；harness 会话/shell 实例缺席）。 */
+  launchEntryId?: string;
   createdAt: string;
   startedAt?: string;
   exitedAt?: string;
@@ -158,6 +163,18 @@ export interface InstanceSpawnPayload {
   cols: number;
   rows: number;
   env: Record<string, string>;
+  /** launch 域的资源限制（2026-12-10 计划 §9）：Host 在 spawn 点当场 attach——
+   *  资源限制不是安全隔离，实现与平台可用性归 Host 侧。 */
+  sandbox?: SpawnSandbox;
+}
+
+/** sandbox 请求形（daemon 只传参；平台降级裁决在 Host，实际生效档随 instance.started 不可知——UI 不假装）。 */
+export interface SpawnSandbox {
+  tier: 'light' | 'strict';
+  /** 内存硬限字节（strict）；light 缺省不限内存。 */
+  memoryBytes?: number;
+  /** CPU HARD_CAP 占全机总容量万分比（strict；Windows Job CpuRate 语义）。 */
+  cpuRate?: number;
 }
 
 /** instance.stdin 的载荷（字节原文；层② sendText / 中断键序 / 作答键序同通道）。 */

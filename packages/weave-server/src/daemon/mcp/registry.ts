@@ -7,6 +7,7 @@ import { TOOLS, callTool } from './orchestration.js';
 import * as sessionsNs from './sessions.js';
 import * as projectsNs from './projects.js';
 import * as eventsNs from './events.js';
+import * as launchNs from './launch.js';
 import { WEAVE_VERSION } from '../../version.js';
 
 /**
@@ -84,6 +85,13 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     path: '/mcp/events',
     tools: eventsNs.EVENTS_TOOLS,
     callTool: eventsNs.callTool,
+  },
+  {
+    name: 'weave-launch',
+    version: WEAVE_VERSION,
+    path: '/mcp/launch',
+    tools: launchNs.LAUNCH_TOOLS,
+    callTool: launchNs.callTool,
   },
 ];
 export function mcpServerForPath(pathname: string): McpServerDef | null {

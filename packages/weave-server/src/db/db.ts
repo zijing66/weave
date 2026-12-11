@@ -554,6 +554,7 @@ CREATE TABLE IF NOT EXISTS agent_instances (
   harness_session_id TEXT,
   runtime_host_id   TEXT,
   error_message     TEXT,
+  launch_entry_id   TEXT,
   created_at        TEXT NOT NULL,
   started_at        TEXT,
   exited_at         TEXT,
@@ -794,6 +795,7 @@ function openAndMigrate(dbPath: string): DatabaseSync {
     migrateRpgGoalsColumns(db);
     migrateRpgRolesColumns(db);
     migratePeersColumns(db);
+    migrateAgentInstancesColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return db;
   } catch (err) {
@@ -873,6 +875,18 @@ function migratePeersColumns(db: DatabaseSync): void {
   );
   if (cols.size === 0) return;
   if (!cols.has('scope_projects')) db.exec('ALTER TABLE peers ADD COLUMN scope_projects TEXT');
+}
+
+/** launch 条目实例回指列（存量库幂等补列；launch 条目域见 launch/store.ts）。 */
+function migrateAgentInstancesColumns(db: DatabaseSync): void {
+  const cols = new Set(
+    db
+      .prepare('PRAGMA table_info(agent_instances)')
+      .all()
+      .map((row) => String((row as { name: string }).name)),
+  );
+  if (cols.size === 0) return;
+  if (!cols.has('launch_entry_id')) db.exec('ALTER TABLE agent_instances ADD COLUMN launch_entry_id TEXT');
 }
 
 /**

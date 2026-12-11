@@ -82,6 +82,8 @@ export const TIPS: readonly Tip[] = [
   { key: 'tips.boot.25', surfaces: ['boot', 'login'] },
   // MCP Apps widget 批（2026-12-08）
   { key: 'tips.boot.26', surfaces: ['boot', 'conv'] },
+  // launch 条目域批（2026-12-11）
+  { key: 'tips.boot.27', surfaces: ['boot', 'login'] },
 ];
 
 const poolOf = (surface: TipSurface): Tip[] => TIPS.filter((tip) => tip.surfaces.includes(surface));

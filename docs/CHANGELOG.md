@@ -2,6 +2,12 @@
 
 weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头部（越靠前越新）。条目按「新功能 / 修复」分主题精炼，不逐笔罗列提交。
 
+## 未发布
+
+### 新功能
+
+- **项目启动条目（launch entries）**：项目卡「启动进程」弹层——条目（启动命令）可增删改查、一键运行/停止、并行多实例切换进终端；落 `.weave/launch.json`（本机档案），双门 API（dashboard 面 + 项目 token 的 `/launch/*` 面）共用执行核；可随 Runtime Host 自启（autostart）；内置 MCP 新增第五枚服务 `weave-launch`（superagent 专属）、内置 skill `weave-launch` 教各项目会话用自家 token 管理启动条目；sandbox 资源限制档（light=低优先级 / strict=内存+CPU 硬限；Windows Job Object / Linux systemd-run，资源限制非安全隔离，能力探测不可用档自动置灰）。
+
 ## v0.1.17（2026-12-10）
 
 ### 新功能

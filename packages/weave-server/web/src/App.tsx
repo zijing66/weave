@@ -1136,6 +1136,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       onOpenExplorer={(p) => openProjectWithFeedback(p, 'explorer')}
       onOpenTerminal={(p) => openProjectWithFeedback(p, 'terminal')}
       onOpenWebTerminal={(p, instance) => openOverlayPane(instance.id, p.name)}
+      onOpenLaunchTerminal={(instanceId, label) => openOverlayPane(instanceId, label)}
       openExplorerStateOf={openExplorerStateOf}
       openTerminalStateOf={openTerminalProjectStateOf}
       onCloseTerminal={closeProjectTerminal}

@@ -6,6 +6,54 @@
   },
   "plugins": [
     {
+      "name": "diagnose-before-fix",
+      "description": "Universal working discipline: diagnose-before-fix — 现象→根因→修法的因果链，不拿表象当根因",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/diagnose-before-fix"
+    },
+    {
+      "name": "done-means-verified",
+      "description": "Universal working discipline: done-means-verified — 宣称完成前过实证与真值两道闸",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/done-means-verified"
+    },
+    {
+      "name": "escalate-on-ambiguity",
+      "description": "Universal working discipline: escalate-on-ambiguity — 歧义即上浮，不可逆/外发动作先问再动",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/escalate-on-ambiguity"
+    },
+    {
+      "name": "extract-commonality",
+      "description": "Universal working discipline: extract-commonality — 相似任务重复后把共性收口到唯一实现",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/extract-commonality"
+    },
+    {
+      "name": "plan-then-execute",
+      "description": "Universal working discipline: plan-then-execute — 动手前先出方案，事实变化后修订方案再继续",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/plan-then-execute"
+    },
+    {
+      "name": "residue-sweep",
+      "description": "Universal working discipline: residue-sweep — 改一处后清点同类处与链路，清点被废弃旧物",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/residue-sweep"
+    },
+    {
+      "name": "scope-discipline",
+      "description": "Universal working discipline: scope-discipline — 只做任务范围内的事，不越界重构",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/scope-discipline"
+    },
+    {
+      "name": "state-accuracy",
+      "description": "Universal working discipline: state-accuracy — 状态必须映射真实运行态，拿不到就如实说",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/state-accuracy"
+    },
+    {
       "name": "weave-plugin-creator",
       "description": "Weave plugin development guide: rule packs, CC plugins, mods and skill bundles — formats, manifests, and the load/verify loop",
       "version": "0.1.0",
@@ -42,16 +90,16 @@
       "source": "./plugins/core-skills/weave-relay"
     },
     {
+      "name": "weave-launch",
+      "description": "Project launch entries: manage and run a project's start commands via the weave daemon HTTP API using the project's own token",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/weave-launch"
+    },
+    {
       "name": "weave-pet-hatcher",
       "description": "Hatch a weave desktop pet: generate spritesheet rows, assemble the codex-compatible v2 atlas, validate, and install into the weave pets data dir",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-pet-hatcher"
-    },
-    {
-      "name": "horizon-bridge",
-      "description": "VMware Horizon transfer medium: guestinfo VMX ferry (host-to-VDI bidirectional data channel via VMware Tools, no shared folders/HGFS needed)",
-      "version": "0.1.0",
-      "source": "./plugins/session-mods/horizon-bridge"
     }
   ]
 }

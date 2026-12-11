@@ -1,4 +1,5 @@
 import type { PtyProcess } from './adapters/windows-pty.js';
+import { createJob, type JobHandle } from './adapters/windows-job.js';
 import type { HostInstanceSummary, InstanceSpawnPayload } from './protocol.js';
 
 /**
@@ -31,6 +32,8 @@ export interface ManagedInstance {
   ringBytes: number;
   /** 自 spawn 起累计输出字节（ring 会被裁，这个只增——资源监控的吞吐面）。 */
   outputBytes: number;
+  /** sandbox 的 Job（win32 strict/light 带；close = 整树终止）。 */
+  job?: JobHandle;
 }
 
 export type InstanceEvent =
@@ -85,12 +88,29 @@ export class InstanceManager {
     inst.osPid = pty.pid;
     inst.status = 'running';
     inst.startedAt = Date.now();
+    // sandbox 资源限制在 spawn 点当场 attach（race 窗口毫秒级；assign 失败按
+    // 「限制没生效」如实运行，不回滚不重试——kill 句柄还在，KILL_ON_JOB_CLOSE 兜底）。
+    if (payload.sandbox && process.platform === 'win32') {
+      try {
+        const job = createJob({
+          memoryBytes: payload.sandbox.memoryBytes,
+          cpuRate: payload.sandbox.cpuRate,
+          belowNormalPriority: true,
+        });
+        if (job.assign(pty.pid)) inst.job = job;
+        else job.close();
+      } catch {
+        /* koffi 缺席/装载失败 = 该实例无 sandbox 运行（能力探测面已如实上报） */
+      }
+    }
     pty.onData((data) => this.pushOutput(inst, data));
     pty.onExit(({ exitCode }) => {
       inst.status = 'exited';
       inst.exitedAt = Date.now();
       inst.exitCode = exitCode;
       inst.pty = null;
+      inst.job?.close();
+      inst.job = undefined;
       this.emit({ type: 'instance.exited', instanceId: inst.id, exitCode });
       // 短保留后从 Map 摘除（ring 是内存态）：终端面在 exited 帧已转终态停重连，
       // 重放窗一过即无人再拉——账不收就常驻（2026-11-23 用户裁决：生命周期一致）。
@@ -139,9 +159,15 @@ export class InstanceManager {
     this.emit({ type: 'terminal.resize', instanceId, sequence: entry.sequence, timestamp: entry.timestamp, cols, rows });
   }
 
-  /** 温和终止：先 kill，等 onExit（调用方再兜底硬清）。 */
+  /** 温和终止：先 kill，等 onExit（调用方再兜底硬清）。带 Job 的实例走
+   *  TerminateJobObject（整树收口——pty.kill 实测只关 stdin）。 */
   kill(instanceId: string): void {
-    this.instance(instanceId, 'kill').pty?.kill();
+    const inst = this.instance(instanceId, 'kill');
+    if (inst.job) {
+      inst.job.terminate();
+      return;
+    }
+    inst.pty?.kill();
   }
 
   /** 资源自报的吞吐快照（活实例的累计输出字节）。 */
@@ -193,12 +219,16 @@ export class InstanceManager {
         (inst) =>
           new Promise<void>((resolve) => {
             if (!inst.pty) return resolve();
-            const timer = setTimeout(() => {
+            const hardKill = (): void => {
               try {
-                inst.pty?.kill();
+                if (inst.job) inst.job.terminate();
+                else inst.pty?.kill();
               } catch {
                 /* 已死 */
               }
+            };
+            const timer = setTimeout(() => {
+              hardKill();
               resolve();
             }, timeoutMs);
             inst.pty.onExit(() => {
@@ -206,7 +236,7 @@ export class InstanceManager {
               resolve();
             });
             try {
-              inst.pty.kill();
+              hardKill();
             } catch {
               clearTimeout(timer);
               resolve();

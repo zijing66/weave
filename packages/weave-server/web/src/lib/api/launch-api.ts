@@ -1,0 +1,63 @@
+/** launch 面的方法（dashboard 门 /projects/:id/launch/*）。 */
+
+import { apiFetch } from './client';
+
+/** 单条启动条目（mirror of server launch/store.ts 的 LaunchEntry）。 */
+export interface LaunchEntryRow {
+  id: string;
+  name: string;
+  command: string;
+  cwd: string;
+  env: Record<string, string>;
+  target: 'web' | 'external';
+  autostart: boolean;
+  sandbox: 'none' | 'light' | 'strict';
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 条目状态面（/launch/state 的行形）。 */
+export interface LaunchStateEntry {
+  entry: LaunchEntryRow;
+  live: Array<{ id: string; status: string; createdAt: string; startedAt: string | null }>;
+  /** 全量实例（含 exited/failed）按 createdAt 升序——pane 序号 #rank 的账。 */
+  history: Array<{
+    id: string;
+    status: string;
+    exitCode: number | null;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
+}
+
+/** sandbox 能力面（/launch/sandbox-capabilities）。 */
+export interface SandboxCapabilities {
+  platform: string;
+  light: boolean;
+  strict: boolean;
+  reasons: { light?: string; strict?: string };
+}
+
+export const launchApi = {
+  launchState: (projectId: number): Promise<{ entries: LaunchStateEntry[] }> =>
+    apiFetch(`/projects/${projectId}/launch/state`),
+  launchCreate: (projectId: number, body: Partial<LaunchEntryRow>): Promise<{ entry: LaunchEntryRow }> =>
+    apiFetch(`/projects/${projectId}/launch/entries`, { method: 'POST', body: JSON.stringify(body) }),
+  launchUpdate: (projectId: number, entryId: string, body: Partial<LaunchEntryRow>): Promise<{ entry: LaunchEntryRow }> =>
+    apiFetch(`/projects/${projectId}/launch/entries/${entryId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  launchRemove: (projectId: number, entryId: string): Promise<{ ok: boolean }> =>
+    apiFetch(`/projects/${projectId}/launch/entries/${entryId}`, { method: 'DELETE' }),
+  launchRun: (
+    projectId: number,
+    entryId: string,
+    body: { target?: 'web' | 'external'; sandbox?: 'none' | 'light' | 'strict' } = {},
+  ): Promise<{ instanceId: string; target: 'web' | 'external' }> =>
+    apiFetch(`/projects/${projectId}/launch/entries/${entryId}/run`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  launchStop: (projectId: number, instanceId: string): Promise<{ ok: boolean }> =>
+    apiFetch(`/projects/${projectId}/launch/instances/${instanceId}/stop`, { method: 'POST' }),
+  launchSandboxCapabilities: (projectId: number): Promise<SandboxCapabilities> =>
+    apiFetch(`/projects/${projectId}/launch/sandbox-capabilities`),
+};

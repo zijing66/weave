@@ -29,6 +29,7 @@ import { memorySinkFor, messagingSurfaceFor, narrationSurfaceFor } from '../surf
 import { syntheticSessionIds } from '../hooks/synthetic-sessions.js';
 import { createEdgeExtract } from '../hooks/edge-extract.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
+import { startLaunchAutostart } from '../launch/autostart.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
 import { defaultWorktreeGitExec, startWorktreeMergeSweeper, type SessionWorktreeEntry } from './worktree.js';
 import { readTerminalWorld } from './opener.js';
@@ -616,11 +617,13 @@ export async function startDaemon(): Promise<void> {
   // 活 headless 实例快照（未建档启动实例的可见性来源，2026-12-08 用户裁决：会话
   // 列表只放真实会话）：实例起/停、绑定落定都没有 hook 事件，完全安静的 daemon
   // 上前端只能靠这条帧看到启动实例出现/接替/退场。只带活实例的精简行，变化才推。
+  // launch 域实例（harness='process'）不进这张帧——可见性归 /launch/state（B3）。
   const agentInstancesRefresher = new SnapshotRefresher(
     () => ({
       instances: agentInstances
         .listHeadless()
         .filter((inst) => inst.status === 'running' || inst.status === 'starting')
+        .filter((inst) => inst.harness !== 'process')
         .map((inst) => ({
           id: inst.id,
           projectId: inst.projectId,
@@ -897,6 +900,8 @@ export async function startDaemon(): Promise<void> {
   // statusline 渲染缓存（<dataDir>/statusline/）：由短命 helper 进程写，没有常驻
   // 进程知道它们何时作废 → 与空会话同处定期回收（含旧版散在系统临时目录的存量）。
   startStatuslineCacheSweeper();
+  // launch 条目 Host 自启（与 dev 入口同一装配点，2026-12-10 计划 §7）。
+  startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);
   // B5 并回走合并梯（G6 前置小批；2026-11-10 裁决「并回同梯同规」）：临时
   // merge worktree 里跑梯 + 主干普通 merge。sweeper 与冲突重试路由共用同一实现。
   const worktreeMergeViaLadder = (projectPath: string, entry: SessionWorktreeEntry) =>

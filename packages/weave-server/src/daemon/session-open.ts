@@ -86,6 +86,10 @@ export async function spawnHeadlessInstance(
     resolvedCommand?: string;
     /** runtimeSupervisor 缺席的错误码：resume 链历史口径 503，new-session 501。 */
     missingSupervisorStatus?: 501 | 503;
+    /** launch 条目回指（launch 域实例带，落 agent_instances.launch_entry_id）。 */
+    launchEntryId?: string;
+    /** launch 域资源限制（透传给 Host spawn 点 attach；平台可用性裁决在 Host）。 */
+    sandbox?: { tier: 'light' | 'strict'; memoryBytes?: number; cpuRate?: number };
   },
 ): Promise<{ ok: true; instanceId: string } | { ok: false; status: 501 | 503; error: string }> {
   if (!deps.runtimeSupervisor) {
@@ -134,7 +138,11 @@ export async function spawnHeadlessInstance(
         },
       },
       meta,
-      { harnessSessionId: payload.harnessSessionId ?? payload.sessionId ?? null },
+      {
+        harnessSessionId: payload.harnessSessionId ?? payload.sessionId ?? null,
+        launchEntryId: payload.launchEntryId,
+        sandbox: payload.sandbox,
+      },
     );
     return { ok: true, instanceId };
   } catch (e) {
