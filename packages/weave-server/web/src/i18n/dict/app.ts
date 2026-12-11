@@ -250,6 +250,9 @@ export const appZh = {
   'launch.autostartExternalHint': '仅 Web 终端目标可自启',
   'launch.deleteTitle': '删除「{name}」？',
   'launch.deleteMessage': '有运行中实例时无法删除；条目删除后已保存的命令不可恢复。',
+  'launch.closeDirtyTitle': '放弃未保存的修改？',
+  'launch.closeDirtyMessage': '运行配置有未保存的改动，关闭后将丢失。',
+  'launch.closeDirtyDiscard': '放弃修改',
   // —— G6 角色可见桥（项目行出征徽章 + 关联角色折叠区）——
   'project.expeditionsTip': '{n} 位角色正在为本项目出征',
   'project.bridgeTip': '关联角色 · {n} 位出征中',
@@ -576,6 +579,9 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'launch.autostartExternalHint': 'Web terminal targets only',
   'launch.deleteTitle': 'Delete "{name}"?',
   'launch.deleteMessage': 'Entries with running instances cannot be deleted; a deleted entry cannot be recovered.',
+  'launch.closeDirtyTitle': 'Discard unsaved changes?',
+  'launch.closeDirtyMessage': 'The run configuration has unsaved changes; closing will lose them.',
+  'launch.closeDirtyDiscard': 'Discard',
   // —— G6 role visibility bridge (project-row expedition badge + members fold) ——
   'project.expeditionsTip': '{n} roles on expedition for this project',
   'project.bridgeTip': 'House roles · {n} on expedition',

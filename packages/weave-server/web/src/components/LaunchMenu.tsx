@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
@@ -53,6 +53,7 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
   const [deleteTarget, setDeleteTarget] = useState<LaunchStateEntry | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const expanded = entries.find((e) => e.entry.id === expandedId) ?? null;
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   useBackPop(!!editing, () => {
     setEditing(null);
@@ -66,6 +67,25 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
     onClose();
     return true;
   });
+
+  // 点外面 / Esc / 滚动都收（termMenu 同款）——编辑器开着时不收（全屏遮罩有自己的确认流）。
+  useEffect(() => {
+    if (!editing) {
+      const close = (e: Event): void => {
+        const target = e.target as Node;
+        if (panelRef.current?.contains(target)) return;
+        onClose();
+      };
+      window.addEventListener('pointerdown', close, true);
+      window.addEventListener('scroll', close, { capture: true, passive: true });
+      window.addEventListener('keydown', close);
+      return () => {
+        window.removeEventListener('pointerdown', close, true);
+        window.removeEventListener('scroll', close, true);
+        window.removeEventListener('keydown', close);
+      };
+    }
+  }, [editing, onClose]);
 
   const run = (state: LaunchStateEntry, overrides: { target?: 'web' | 'external' } = {}): void => {
     if (busyId) return;
@@ -100,6 +120,7 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
     <>
       {createPortal(
         <div
+          ref={panelRef}
           style={menuPos(menu.x, menu.y, 288, 320)}
           className="fixed z-50 flex max-h-[70vh] w-72 flex-col rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac p-1"
         >
@@ -366,6 +387,22 @@ function LaunchEntryEditor({
   const [sandboxCaps, setSandboxCaps] = useState<SandboxCapabilities | null>(null);
   const [busy, setBusy] = useState(false);
   const valid = name.trim() !== '' && command.trim() !== '';
+  // 有未存改动时关闭需确认（ConfirmDialog，原生 confirm 禁用）：外点遮罩 / 取消键 /
+  // Esc（back-pop）三条关闭路径都过这一道。
+  const [closeConfirm, setCloseConfirm] = useState(false);
+  const dirty =
+    base != null
+      ? name !== base.name ||
+        command !== base.command ||
+        cwd !== (base.cwd || '.') ||
+        target !== base.target ||
+        autostart !== (base.autostart ?? false) ||
+        sandbox !== (base.sandbox ?? 'none')
+      : name.trim() !== '' || command.trim() !== '';
+  const requestClose = (): void => {
+    if (dirty && !busy) setCloseConfirm(true);
+    else onClose();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -407,7 +444,7 @@ function LaunchEntryEditor({
 
   // portal 到 body：左栏容器带 zoom/transform，原地渲染的 fixed 会被劫持成相对该容器定位
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && requestClose()}>
       <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
         <p className="mb-3 text-sm font-medium text-neutral-100">
           {base ? t('launch.editTitle', { name: base.name }) : t('launch.newTitle')}
@@ -515,7 +552,7 @@ function LaunchEntryEditor({
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-edge/[0.06]"
           >
             {t('common.cancel')}
@@ -530,6 +567,17 @@ function LaunchEntryEditor({
           </button>
         </div>
       </div>
+      <ConfirmDialog
+        open={closeConfirm}
+        title={t('launch.closeDirtyTitle')}
+        message={t('launch.closeDirtyMessage')}
+        confirmLabel={t('launch.closeDirtyDiscard')}
+        onConfirm={() => {
+          setCloseConfirm(false);
+          onClose();
+        }}
+        onClose={() => setCloseConfirm(false)}
+      />
     </div>,
     document.body,
   );

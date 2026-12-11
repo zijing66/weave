@@ -120,20 +120,6 @@ export class AgentInstanceRepository {
     return out;
   }
 
-  /** 近期失败的 launch 实例所属项目（exitedAt 在窗内才算——失败的红色提示不常亮）。 */
-  recentFailedLaunchProjects(withinMs: number): Record<number, boolean> {
-    const since = new Date(Date.now() - withinMs).toISOString();
-    const rows = this.db
-      .prepare(
-        `SELECT DISTINCT project_id FROM agent_instances
-         WHERE harness = 'process' AND status = 'failed' AND launch_entry_id IS NOT NULL AND exited_at >= ?`,
-      )
-      .all(since) as Array<{ project_id: number }>;
-    const out: Record<number, boolean> = {};
-    for (const r of rows) out[Number(r.project_id)] = true;
-    return out;
-  }
-
   /** 已首绑会话且仍活的 headless 实例（sessionId → projectId）：Web 终端会话
    *  并进终端分组的查询面（分组键 = 项目维度的 `web:<projectId>`，见 views.ts）。
    *  未建档实例（harness_session_id 为空，agy 首条消息前）按占位约定取
