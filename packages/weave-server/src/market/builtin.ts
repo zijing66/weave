@@ -4,6 +4,7 @@ import { builtinMarketRoot } from '@weavecode/templates';
 import { WEAVE_MARKETPLACE } from '@weavecode/harness';
 import { marketDir } from './manifest.js';
 import { linkOrCopy, removeInstalled, type InstallLinkMode } from './install-link.js';
+import { invalidateScan } from '../install/scan-cache.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 
 /**
@@ -65,6 +66,10 @@ export async function ensureBuiltinMarket(deps: {
 
   // 行先登记（INSERT OR IGNORE 幂等）：DB 重建/落点被清后，仓库仍能被列出。
   deps.libraries.add({ path: target, kind: 'both' });
+
+  // 链接落点指向不变时 changed:false 不动盘，但包内容随升级变了（旧扫描缓存
+  // 还列着旧包清单）——物化每次都作废扫描缓存，下次读账重扫（目录小，毫秒级）。
+  await invalidateScan(target);
 
   const want = await realpath(source);
   const stat = await lstat(target).catch(() => null);

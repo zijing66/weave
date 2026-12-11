@@ -72,9 +72,11 @@ describe('内置仓落地（market/builtin）', () => {
       'residue-sweep',
       'scope-discipline',
       'state-accuracy',
+      'weave-launch',
       'weave-orchestration',
       'weave-pet-hatcher',
       'weave-plugin-creator',
+      'weave-relay',
       'weave-user-guide',
     ]);
     expect([...new Set(packs.map((p) => p.scope))].sort()).toEqual([
