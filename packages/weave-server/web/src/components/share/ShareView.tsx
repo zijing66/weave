@@ -367,7 +367,9 @@ export function ShareView({ shareId }: { shareId: string }) {
     };
     void refresh();
     const refreshTimer = setInterval(() => void refresh(), REFRESH_MS);
-    // 访客 SSE：hook 事件帧（带 eventId）即推即收；401 顶掉 → 回密码门
+    // 访客 SSE：hook 事件帧（带 eventId）即推即收；invalidate 全局键照发（弹幕
+    // POST 落库即广播）——按 key 派发给本窗的失效订阅（DanmakuBar 的拉增量）。
+    // 401 顶掉 → 回密码门
     let source: EventSource | null = null;
     let since: string | null = null;
     const connect = (): void => {
@@ -375,7 +377,11 @@ export function ShareView({ shareId }: { shareId: string }) {
       source.onmessage = (ev) => {
         if (ev.lastEventId) since = ev.lastEventId;
         try {
-          const frame = JSON.parse(ev.data) as { type?: string; kind?: string; eventId?: number };
+          const frame = JSON.parse(ev.data) as { type?: string; kind?: string; eventId?: number; key?: string };
+          if (frame.type === 'invalidate' && typeof frame.key === 'string') {
+            window.dispatchEvent(new Event(SHARE_INVALIDATE_PREFIX + frame.key));
+            return;
+          }
           if (frame.type !== 'hook' || typeof frame.eventId !== 'number') return;
           // 补事件行 + 回合开合基线（Stop 帧一到「生成中」即退，不等 60s 慢刷）
           void guestFetch<ShareSessionPayload & { hasMore?: boolean }>(
@@ -586,11 +592,13 @@ export function ShareView({ shareId }: { shareId: string }) {
 
 // ---- 弹幕（访客可发；名字登记 localStorage 持久，随机分配可改） ----
 
-const DANMAKU_POLL_MS = 3_000;
 /** 弹幕飞行时长（与 .share-danmaku-fly 的 animationDuration 一致）：超时强摘兜底——
  *  条目被挤出渲染窗时 DOM 卸载、animationend 永不触发，没有超时就会滞留 state、
  *  之后又滑回渲染窗动画重播（「循环乱飞」）。 */
 const DANMAKU_FLY_MS = 12_000;
+/** 访客面 invalidate 桥：ShareView 的访客 SSE 收到失效帧后按 key 派发的 window
+ *  事件名（访客面不走 @/lib/sse 的全局客户端——那条连 /events、要 dashboard 凭据）。 */
+const SHARE_INVALIDATE_PREFIX = 'weave:share-invalidate:';
 const NAME_KEY = 'weave:share-name';
 /** 分享口令的本机记住（按 shareId 分存，验证成功才写）：访客重进免输。
  *  浏览器密码管理器照常可存（表单已语义化标记），两层记忆互不依赖。 */
@@ -793,9 +801,9 @@ function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: s
     [shareId],
   );
 
-  // 增量拉取：3s 快轮询——所有打开本分享的窗口都在拉同一端点，一发即广播
-  // （延迟 ≤3s，不发弹幕的窗口也靠这拍看到，零新通道）。带 epoch：服务端纪元
-  // 变了回全量，本地按 reset 重记。
+  // 增量拉取：零轮询——弹幕 POST 落库即广播 invalidate('share.danmaku')，访客
+  // SSE 把它桥成 window 事件（SHARE_INVALIDATE_PREFIX），这里接住拉增量；首拍
+  // 自拉，其余全靠帧。带 epoch：服务端纪元变了回全量，本地按 reset 重记。
   useEffect(() => {
     if (!historyLoaded) return;
     let stopped = false;
@@ -811,10 +819,11 @@ function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: s
       }
     };
     void pull();
-    const timer = setInterval(() => void pull(), DANMAKU_POLL_MS);
+    const onInvalidate = (): void => void pull();
+    window.addEventListener(SHARE_INVALIDATE_PREFIX + 'share.danmaku', onInvalidate);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      window.removeEventListener(SHARE_INVALIDATE_PREFIX + 'share.danmaku', onInvalidate);
     };
   }, [shareId, absorb, historyLoaded]);
 
@@ -823,8 +832,8 @@ function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: s
     if (!body || sending || !historyLoaded) return;
     setSending(true);
     try {
-      // POST 响应自带本条 row：就地发射（零延迟），不再另发 GET——那一路与 3s
-      // 轮询并发时同批重叠，是重复弹幕的源头之一。其他窗口靠轮询跟上。
+      // POST 响应自带本条 row：就地发射（零延迟），不再另发 GET——那一路与失效
+      // 帧拉增量并发时同批重叠，是重复弹幕的源头之一。其他窗口靠 invalidate 帧跟上。
       const r = await guestFetch<{ danmaku: ShareDanmakuRow }>(`/api/share/${shareId}/danmaku`, {
         method: 'POST',
         body: JSON.stringify({ text: body, sender: name.trim() || undefined }),

@@ -287,6 +287,29 @@ export function useConvThread(deps: {
     }
   }, [projectId, sessionId]);
 
+  /** 滚动带素材的帧直写（live band SSE 化）：event.ingested 帧自带裁过的入库
+   *  payload，拼成素材行并进窗口——不用回查 GET。按 eventId 幂等（补发重放同帧
+   *  不重复），窗口按 LIVE_FETCH 裁头（素材只从新往旧找第一条有内容的）。 */
+  const absorbLive = useCallback(
+    (eventId: number, eventType: string, payload: string): void => {
+      setLiveEvents((prev) => {
+        if (prev.some((e) => e.id === eventId)) return prev;
+        const row: HookEventRow = {
+          id: eventId,
+          projectId,
+          source: harness,
+          eventType,
+          sessionId,
+          payload,
+          createdAt: new Date().toISOString(),
+        };
+        const next = [...prev, row];
+        return next.length > LIVE_FETCH ? next.slice(next.length - LIVE_FETCH) : next;
+      });
+    },
+    [projectId, sessionId, harness],
+  );
+
   /** 计划正文（只读展示面）：取不到就当没有，不挡对话也不报错——多半是这轮没进
    *  计划模式，`plan: null` 才是常态。 */
   const loadPlan = useCallback(async (): Promise<void> => {
@@ -412,8 +435,11 @@ export function useConvThread(deps: {
       subscribeSseConnection(() => {
         if (!sseConnected()) return;
         void loadNarration();
+        // 重连沿对账滚动带素材：断流期间的 event.ingested 帧可能漏（素材窗口现
+        // 在靠帧直写增量维护），拉一页全量对齐——装饰面，一拍即回。
+        void loadLive();
       }),
-    [loadNarration],
+    [loadNarration, loadLive],
   );
 
   // SSE：对话帧（开/闭轮、压缩收尾、回执）**即到即拉**——回合中每条工具事件帧
@@ -473,7 +499,14 @@ export function useConvThread(deps: {
       const ingested = f.kind === 'event.ingested';
       if (!ingested && !f.kind?.startsWith('message.') && f.kind !== 'question.pending') return;
       if (ingested) {
-        wantLive = true;
+        if (f.eventId !== undefined && f.eventType && f.livePayload) {
+          // 滚动带数据进帧：当场并进素材窗（capFields 裁过的入库原文，直接出摘要），
+          // 免回查 GET——回查降为轮边界与重连沿的对账。
+          absorbLive(f.eventId, f.eventType, f.livePayload);
+        } else {
+          // 无素材帧（帧早于服务端升级 / 未带 payload 的事件型）：按旧路回查。
+          wantLive = true;
+        }
         if (
           f.eventType === lifecycle.open ||
           lifecycle.close.includes(f.eventType ?? '') ||
@@ -482,6 +515,8 @@ export function useConvThread(deps: {
           isCompactionEnd(harness, f.eventType ?? '', f.rawSource)
         ) {
           loadConvNow();
+          // 轮边界开新账：旧轮素材清掉，等本轮事件帧重新喂（liveAnchor 也翻新了）。
+          setLiveEvents([]);
         }
         schedule();
       } else if (f.kind === 'question.pending') {
@@ -511,7 +546,7 @@ export function useConvThread(deps: {
       off();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [lifecycle, loadExecutions, loadLive, loadNarration, loadNewest, loadPlan, loadPreQuestion, loadRewinds, loadWidgets, refreshMessages, sessionId, setMessages]);
+  }, [absorbLive, lifecycle, loadExecutions, loadLive, loadNarration, loadNewest, loadPlan, loadPreQuestion, loadRewinds, loadWidgets, refreshMessages, sessionId, setMessages]);
 
   // 旁白增量帧：daemon 的监视器从转录新字节里认出新段即推过来，按稳定键并进
   // entries（亚秒进场，不重拉不轮询；同键覆盖 = 同一段，帧先到、全量拉后到

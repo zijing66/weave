@@ -14,7 +14,6 @@ import { theme } from '@/lib/theme';
  * React 只负责「喂新弹幕进层」，不参与逐帧。
  */
 
-const POLL_MS = 3_000;
 const MAX_ON_SCREEN = 120;
 
 /** 随机幅度受限的外观档：字号 12–17px；字色两档随胶囊底反走（style.c 索引，
@@ -157,18 +156,16 @@ export function DanmakuOverlay() {
   );
 
   useEffect(() => {
+    // 零轮询：弹幕 POST 落库即广播 invalidate('share.danmaku')，这里只接失效帧
+    // 拉增量（in-flight 去重由 absorb 的 seenRef 兜）；本窗自己发的走 POST 响应
+    // 直出，不靠这拍。
     const pull = (): void => {
       void api
         .listDanmaku()
         .then((r) => absorb(r.danmaku.filter((d) => d.seq > seenRef.current)))
         .catch(() => {});
     };
-    const off = registerInvalidator('share.danmaku', pull);
-    const timer = setInterval(pull, POLL_MS);
-    return () => {
-      off();
-      clearInterval(timer);
-    };
+    return registerInvalidator('share.danmaku', pull);
   }, [absorb]);
 
   // 主题切换重涂：胶囊是命令式 DOM（生成后不走 React 渲染），主题变了已在飞的
