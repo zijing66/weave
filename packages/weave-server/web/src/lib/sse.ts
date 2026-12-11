@@ -57,6 +57,9 @@ export interface HookFrame {
   taskTools?: boolean;
   /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
   rawSource?: string;
+  /** live 滚动带素材：入库的归一化 payload 原文（capFields 已裁）——滚动带据它
+   *  现场摘出当前那句，免回查 GET。只随摘要非空的事件型带。 */
+  livePayload?: string;
   ruleId?: string;
   eventId?: number;
   dispatchId?: number;

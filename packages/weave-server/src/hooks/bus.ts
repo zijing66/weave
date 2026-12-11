@@ -28,6 +28,10 @@ export type HookBusMessage =
       taskTools?: boolean;
       /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
       rawSource?: string;
+      /** live 滚动带素材：入库的归一化 payload 原文（capFields 已裁，非明文/raw 大字段
+       *  已折叠）——前端据此免回查 GET 直出「生成中」滚动带。只随摘要非空的事件型走
+       *  （Stop 的收尾总结滚动带不消费，不带）。 */
+      livePayload?: string;
       at: string;
     }
   | { kind: 'rule.matched'; ruleId: string; eventId: number; sessionId: string | null; at: string }

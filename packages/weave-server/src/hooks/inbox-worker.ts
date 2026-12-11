@@ -486,6 +486,17 @@ export interface IngestedHandlerDeps {
  * 再进 dispatcher（manual/webhook/log/plugin、会话标题双向）与 watch 引擎
  * （空闲订阅触发，消息域与规则域平行），插件注入产出写 outbox 顺延给下一次 hook 事件。
  */
+
+/** live 滚动带消费的事件型（web summarizeEvent 摘要非空的那批；Stop 的收尾
+ *  总结走对话气泡、滚动带不认，不带——帧体积只为滚动带这一处买单）。 */
+const LIVE_EVENT_TYPES = new Set([
+  'UserPromptSubmit',
+  'PreToolUse',
+  'PostToolUse',
+  'Notification',
+  'SubagentStop',
+  'ErrorMessage',
+]);
 export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxRecord[]): void {
   for (const record of records) {
     // 兜底闸（口径同 server.ts 请求体闸）：单条后段异常（如 bindSession 的主线程
@@ -520,6 +531,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       sessionId: record.input.sessionId ?? null,
       eventType: record.input.eventType,
       ...frameFacts(payload),
+      ...(LIVE_EVENT_TYPES.has(record.input.eventType) ? { livePayload: record.input.payload } : {}),
       at: record.input.createdAt ?? new Date().toISOString(),
     });
     if (record.input.sessionId) {
