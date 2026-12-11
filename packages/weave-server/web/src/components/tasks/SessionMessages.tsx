@@ -496,7 +496,10 @@ export function SessionMessages({
   // 本会话的 panel 终端 pane（Web 终端盖在气泡区的账；pane 与会话同生命周期）
   const termPanes = useTermPanes();
   const panelPaneIds = useMemo(
-    () => Object.values(termPanes.panes).filter((p) => p.slot === 'panel' && p.sessionId === sessionId),
+    () =>
+      Object.values(termPanes.panes).filter(
+        (p) => p.slot === 'panel' && p.sessionId === sessionId && !p.minimized,
+      ),
     [termPanes.panes, sessionId],
   );
   const asking = pane ? paneEntry != null : questions.has(sessionId);

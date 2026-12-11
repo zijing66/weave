@@ -15,9 +15,9 @@ import { cn } from '@/lib/utils';
  * 骨架表达「这块内容还没到」，三态表达「这个动作正在跑」，两者语义不同。
  */
 
-/** 基础块：一块 shimmer。宽高由调用方给（className）。 */
-export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('animate-pulse rounded bg-neutral-800/70', className)} />;
+/** 基础块：一块 shimmer。宽高由调用方给（className，个别形状用 style 补）。 */
+export function Skeleton({ className, style }: { className?: string; style?: React.CSSProperties }) {
+  return <div className={cn('animate-pulse rounded bg-neutral-800/70', className)} style={style} />;
 }
 
 /** 列表骨架：每行一个「图标位 + 两段文字」的行块（项目列表 / 会话列表 / 市场源等）。 */

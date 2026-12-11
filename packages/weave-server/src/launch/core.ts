@@ -221,7 +221,8 @@ export interface LaunchStateEntry {
     createdAt: string;
     startedAt: string | null;
   }>;
-  /** 该条目全部实例（含 exited/failed）按 createdAt 升序——pane 序号 #rank 的账。 */
+  /** 该条目仍活着的实例按 createdAt 升序——pane 序号 #rank 的账。已结束的
+   *  （exited/failed）不回（用户裁决 2026-12-12：关了就算结束，不占列表）。 */
   history: Array<{
     id: string;
     status: string;
@@ -246,13 +247,15 @@ export async function launchState(
       live: mine
         .filter((r) => r.status === 'created' || r.status === 'running' || r.status === 'starting')
         .map((r) => ({ id: r.id, status: r.status, createdAt: r.createdAt, startedAt: r.startedAt ?? null })),
-      history: mine.map((r) => ({
-        id: r.id,
-        status: r.status,
-        exitCode: r.exitCode ?? null,
-        errorMessage: r.errorMessage ?? null,
-        createdAt: r.createdAt,
-      })),
+      history: mine
+        .filter((r) => !['exited', 'failed'].includes(r.status))
+        .map((r) => ({
+          id: r.id,
+          status: r.status,
+          exitCode: r.exitCode ?? null,
+          errorMessage: r.errorMessage ?? null,
+          createdAt: r.createdAt,
+        })),
     };
   });
 }

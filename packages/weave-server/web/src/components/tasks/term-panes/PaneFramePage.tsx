@@ -272,7 +272,8 @@ export function PaneFramePage() {
             >
               {view.kind === 'terminal' ? (
                 <>
-                  {/* 终端 pane 保留窄头：只有关闭（对话 pane 的关闭并进对话头部） */}
+                  {/* 终端 pane 保留窄头：X = 最小化（摘视图回主窗，实例照跑；
+                      对话 pane 的关闭并进对话头部） */}
                   <div
                     className={cn(
                       'flex shrink-0 items-center gap-2 border-b border-edge/[0.06] bg-neutral-900/80 px-2 py-1 text-10 text-neutral-500',
@@ -286,7 +287,7 @@ export function PaneFramePage() {
                     <span className="min-w-0 truncate">{view.label}</span>
                     <button
                       type="button"
-                      aria-label={t('tasks.paneClose')}
+                      aria-label={t('tasks.webTerminalMinimize')}
                       onClick={() => detachFrameView(frame.frameId, rect.paneId)}
                       className="ml-auto shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
                     >

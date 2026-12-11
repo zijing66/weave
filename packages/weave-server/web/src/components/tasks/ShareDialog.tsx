@@ -6,6 +6,7 @@ import { useSessionStatus } from './session-status-store';
 import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { formatStamp } from '@/lib/hook-payload';
@@ -119,7 +120,7 @@ function ShareItem({
                   onClick={() => copy(link, 'share-link')}
                   className="text-neutral-400 hover:text-neutral-100"
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  <FeedbackIcon state={fb.stateOf('share-link')} className="h-3.5 w-3.5" icon={<Copy className="h-3.5 w-3.5" />} />
                 </button>
               </div>
               <div className="flex items-center gap-2">
@@ -131,7 +132,7 @@ function ShareItem({
                   onClick={() => copy(row.password as string, 'share-pass')}
                   className="text-neutral-400 hover:text-neutral-100"
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  <FeedbackIcon state={fb.stateOf('share-pass')} className="h-3.5 w-3.5" icon={<Copy className="h-3.5 w-3.5" />} />
                 </button>
               </div>
               <button
@@ -159,7 +160,7 @@ function ShareItem({
                 onClick={() => copy(link, 'share-link-open')}
                 className="text-neutral-400 hover:text-neutral-100"
               >
-                <Copy className="h-3.5 w-3.5" />
+                <FeedbackIcon state={fb.stateOf('share-link-open')} className="h-3.5 w-3.5" icon={<Copy className="h-3.5 w-3.5" />} />
               </button>
             </div>
           )}
@@ -358,7 +359,7 @@ export function ShareDialog({
 
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
           {rows === null ? (
-            <p className="text-xs text-neutral-500">…</p>
+            <SkeletonRows rows={2} />
           ) : rows.length === 0 ? (
             <p className="text-xs text-neutral-500">{t('share.empty')}</p>
           ) : (
