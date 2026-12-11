@@ -100,6 +100,25 @@ function TaskDotView({ status }: { status: string }) {
   );
 }
 
+/** 对端身份色：名字哈希成稳定色相——同一对端在发送/接收/失败/历史四个模块里
+ *  恒挂同色小点，跨模块一眼串起同一条对话线（宿主 SendMessage 没有回信关联
+ *  id，不猜因果，只认身份）。 */
+function peerHueOf(peer: string): number {
+  let h = 0;
+  for (let i = 0; i < peer.length; i++) h = (h * 31 + peer.charCodeAt(i)) % 360;
+  return h;
+}
+
+function PeerDot({ peer }: { peer: string }) {
+  return (
+    <span
+      aria-hidden
+      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+      style={{ backgroundColor: `hsl(${peerHueOf(peer)} 55% 60%)` }}
+    />
+  );
+}
+
 /** 组头右侧徽标：运行中>0 时「运行 n / 总 m」（运行数蓝），否则灰「总 m」；0 不隐藏。 */
 function CountBadge({ running, total }: { running: number; total: number }) {
   return (
@@ -538,7 +557,19 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
             {m.direction === 'out' ? '↗' : '↙'}
           </span>
         </span>
-        {m.body ? <MessageBodyPopup body={m.body}>{peerEl}</MessageBodyPopup> : peerEl}
+        {m.body ? (
+          <MessageBodyPopup body={m.body}>
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+              <PeerDot peer={m.peer} />
+              {peerEl}
+            </span>
+          </MessageBodyPopup>
+        ) : (
+          <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+            <PeerDot peer={m.peer} />
+            {peerEl}
+          </span>
+        )}
         {m.ok === false && <StateTag text="✕" tone="red" />}
         <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{formatStamp(m.at)}</span>
       </div>
@@ -650,6 +681,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
         >
           <ChevronRight className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')} />
           <ActivityDotView state={threadDot(th)} />
+          <PeerDot peer={th.peer} />
           <MarqueeText text={th.peer} grow={false} className={cn('min-w-0 flex-1 font-medium', threadMarqueeTone(th))} />
           <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{th.rows.length}条</span>
           {tag && <StateTag text={tag.text} tone={tag.tone} />}
