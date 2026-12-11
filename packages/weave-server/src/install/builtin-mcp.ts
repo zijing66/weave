@@ -42,4 +42,10 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
       '事件流查询/仪表盘总量与速率/接口日志/会话用量（daemon 托管的 Streamable HTTP MCP；仅本机）',
     path: '/mcp/events',
   },
+  {
+    name: 'weave-launch',
+    description:
+      '项目启动条目的增删改查/运行/停止/状态全景（daemon 托管的 Streamable HTTP MCP；仅本机）',
+    path: '/mcp/launch',
+  },
 ];

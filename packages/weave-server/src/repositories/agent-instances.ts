@@ -13,6 +13,8 @@ export interface NewAgentInstance {
   executionMode: ExecutionMode;
   workingDirectory: string;
   command: string;
+  /** launch 条目回指（launch 域实例带；其余缺席）。 */
+  launchEntryId?: string;
 }
 
 export class AgentInstanceRepository {
@@ -21,10 +23,19 @@ export class AgentInstanceRepository {
   create(row: NewAgentInstance): void {
     this.db
       .prepare(
-        `INSERT INTO agent_instances (id, project_id, harness, status, execution_mode, working_directory, command, created_at)
-         VALUES (?, ?, ?, 'created', ?, ?, ?, ?)`,
+        `INSERT INTO agent_instances (id, project_id, harness, status, execution_mode, working_directory, command, launch_entry_id, created_at)
+         VALUES (?, ?, ?, 'created', ?, ?, ?, ?, ?)`,
       )
-      .run(row.id, row.projectId, row.harness, row.executionMode, row.workingDirectory, row.command, new Date().toISOString());
+      .run(
+        row.id,
+        row.projectId,
+        row.harness,
+        row.executionMode,
+        row.workingDirectory,
+        row.command,
+        row.launchEntryId ?? null,
+        new Date().toISOString(),
+      );
   }
 
   get(id: string): AgentInstanceRecord | null {
@@ -39,12 +50,13 @@ export class AgentInstanceRepository {
   }
 
   /** 活 headless 实例按项目计数（projectId → 条数；0 不进表）。
-   *  「哪些状态算一个开着终端」的判据单点在此——角标快照与 GET 共用这一份。 */
+   *  「哪些状态算一个开着终端」的判据单点在此——角标快照与 GET 共用这一份。
+   *  launch 域实例不计（它们不占终端角标，2026-12-10 计划 B3）。 */
   liveHeadlessCounts(): Record<number, number> {
     const rows = this.db
       .prepare(
         `SELECT project_id, COUNT(*) AS n FROM agent_instances
-         WHERE execution_mode = 'headless' AND status IN ('running', 'starting')
+         WHERE execution_mode = 'headless' AND status IN ('running', 'starting') AND harness != 'process'
          GROUP BY project_id`,
       )
       .all() as Array<{ project_id: number; n: number }>;
@@ -73,6 +85,27 @@ export class AgentInstanceRepository {
     ).map(fromRow);
   }
 
+  /** launch 域实例（harness='process' 字面量——非 harness 注册表成员，同 'shell' 先例）。 */
+  listLaunchByProject(projectId: number): AgentInstanceRecord[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM agent_instances WHERE project_id = ? AND harness = 'process' ORDER BY created_at ASC, id ASC`)
+        .all(projectId) as Array<Record<string, unknown>>
+    ).map(fromRow);
+  }
+
+  /** 活 launch 实例按条目计数（projectId+entryId → 条数；删除 409 闸与 state 面共用）。 */
+  liveLaunchCountsByEntry(): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT launch_entry_id AS entry, COUNT(*) AS n FROM agent_instances
+         WHERE harness = 'process' AND status IN ('running', 'starting') AND launch_entry_id IS NOT NULL
+         GROUP BY launch_entry_id`,
+      )
+      .all() as Array<{ entry: string; n: number }>;
+    return new Map(rows.map((r) => [r.entry, Number(r.n)]));
+  }
+
   /** 已首绑会话且仍活的 headless 实例（sessionId → projectId）：Web 终端会话
    *  并进终端分组的查询面（分组键 = 项目维度的 `web:<projectId>`，见 views.ts）。
    *  未建档实例（harness_session_id 为空，agy 首条消息前）按占位约定取
@@ -82,7 +115,8 @@ export class AgentInstanceRepository {
       .prepare(
         `SELECT COALESCE(harness_session_id, id) AS session_key, project_id FROM agent_instances
          WHERE execution_mode = 'headless'
-           AND status IN ('running', 'starting')`,
+           AND status IN ('running', 'starting')
+           AND harness != 'process'`,
       )
       .all() as Array<{ session_key: string; project_id: number }>;
     const out = new Map<string, number>();
@@ -172,6 +206,7 @@ function fromRow(row: Record<string, unknown>): AgentInstanceRecord {
     harnessSessionId: row.harness_session_id == null ? undefined : String(row.harness_session_id),
     runtimeHostId: row.runtime_host_id == null ? undefined : String(row.runtime_host_id),
     errorMessage: row.error_message == null ? undefined : String(row.error_message),
+    launchEntryId: row.launch_entry_id == null ? undefined : String(row.launch_entry_id),
     createdAt: String(row.created_at),
     startedAt: row.started_at == null ? undefined : String(row.started_at),
     exitedAt: row.exited_at == null ? undefined : String(row.exited_at),

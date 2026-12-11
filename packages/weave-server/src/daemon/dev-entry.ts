@@ -69,6 +69,7 @@ import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ensureBuiltinMarket, builtinMarketDir } from '../market/builtin.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
+import { startLaunchAutostart } from '../launch/autostart.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
 import { defaultWorktreeGitExec, startWorktreeMergeSweeper, type SessionWorktreeEntry } from './worktree.js';
 import { join } from 'node:path';
@@ -624,11 +625,14 @@ async function main(): Promise<void> {
   );
   webInstanceRefresher.start();
   // 活 headless 实例快照（与生产入口同一装配）：未建档启动实例的可见性来源。
+  // launch 域实例（harness='process'）不进这张帧——它们的可见性归 /launch/state
+  //（进帧会冒充会话占位卡，2026-12-10 计划 B3）。
   const agentInstancesRefresher = new SnapshotRefresher(
     () => ({
       instances: agentInstances
         .listHeadless()
         .filter((inst) => inst.status === 'running' || inst.status === 'starting')
+        .filter((inst) => inst.harness !== 'process')
         .map((inst) => ({
           id: inst.id,
           projectId: inst.projectId,
@@ -884,6 +888,9 @@ async function main(): Promise<void> {
   // statusline 渲染缓存（与生产入口同一装配点）：helper 是短命进程，缓存没人管
   // 就会只增不减（旧版散在系统临时目录，实测两天 1151 个文件）。
   startStatuslineCacheSweeper();
+  // launch 条目 Host 自启（与生产入口同一装配点，2026-12-10 计划 §7）：封装存在
+  // 的理由是入口漂移（SessionSweeper 同款）——挂 autostart 只许经 startLaunchAutostart。
+  startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);
   // B5 并回走合并梯（G6 前置小批，与生产入口同一装配）：临时 merge worktree 里
   // 跑梯 + 主干普通 merge。sweeper 与冲突重试路由共用同一实现。
   const worktreeMergeViaLadder = (projectPath: string, entry: SessionWorktreeEntry) =>

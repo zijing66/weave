@@ -60,6 +60,7 @@ import { handleConfigRoutes } from './config-routes.js';
 import { handleMarketRoutes } from './routes/market.js';
 import { handleInstallationRoutes, handleMcpSharedRoutes } from './routes/installations.js';
 import { handleProjectRoutes } from './routes/projects.js';
+import { handleLaunchRoutes } from './routes/launch.js';
 import { handleSettingsRoutes } from './routes/settings-statusline.js';
 import { handleBackupRoutes } from './routes/backup.js';
 import { handleNotifyChannelRoutes } from './routes/notify-channels.js';
@@ -754,6 +755,10 @@ async function handleRequest(
   // --- 项目域 → routes/projects.ts（开目录/终端、新会话、归档/恢复、排序、pane 枚举）---
   if (await handleProjectRoutes(req, res, deps, pathname)) return;
 
+  // --- launch 条目域（2026-12-10 计划）：/launch/*（项目 token 即凭证）与
+  // /projects/:id/launch/*（dashboard 门内）双门共用执行核 → routes/launch.ts ---
+  if (await handleLaunchRoutes(req, res, deps, pathname)) return;
+
   // --- RPG 域 → rpg/routes.ts（建角色/协调者脚手架/剧本渲染；缺省不装 = 恒 503）---
   if (await handleRpgRoutes(req, res, deps, pathname)) return;
 
@@ -888,6 +893,9 @@ function isPublicRequest(
   // 编排的公开触发端点：token 即凭证（外部 webhook 无法带 dashboard 凭据）。
   // 必须在 GET-only 早退之前——它是 POST。
   if (pathname.startsWith('/webhooks/orchestrate/')) return true;
+  // launch 条目域（2026-12-10 计划）：项目 token 即凭证（Bearer 头），门内
+  // routes/launch.ts 自建闸（恒时比对 + projectId 从 token 派生 + 归属校验）。
+  if (pathname === '/launch' || pathname.startsWith('/launch/')) return true;
   // 扩展点的外部 webhook 扇入（F1 复活）：同样 token 即凭证（§1.6 接线清单）。
   if (pathname.startsWith('/webhooks/extensions/')) return true;
   // 联邦的对端通道（pairing 交换 / 心跳 / caps 互报 / call 服务门）：per-peer

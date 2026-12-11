@@ -1,0 +1,430 @@
+import type { WeaveServerDeps } from '../daemon/server.js';
+import { readLaunchFile, writeLaunchFile, newEntryId, type LaunchEntry } from './store.js';
+import { resolveWithinProject } from '../install/reader.js';
+
+/**
+ * launch 执行核（双门共用：token 面 /launch/* 与 dashboard 面 /projects/:id/launch/*
+ * 都调这里；startSessionInProject 拆分先例）。projectId 只从门上解析，绝不收
+ * body/query 里的 projectId；路径解析以库里 project.path 为准。
+ */
+
+export type LaunchCoreDeps = Pick<
+  WeaveServerDeps,
+  'projects' | 'agentInstances' | 'runtimeSupervisor'
+>;
+
+export interface EntryInput {
+  name?: unknown;
+  command?: unknown;
+  cwd?: unknown;
+  env?: unknown;
+  target?: unknown;
+  autostart?: unknown;
+  sandbox?: unknown;
+}
+
+/** 表单/请求体的逐字段校验；非法字段报原文（400 的 error 走它）。 */
+export function validateEntryInput(body: EntryInput): string | null {
+  if (body.name !== undefined && (typeof body.name !== 'string' || body.name.trim() === '')) {
+    return 'name must be a non-empty string';
+  }
+  if (body.command !== undefined && (typeof body.command !== 'string' || body.command.trim() === '')) {
+    return 'command must be a non-empty string';
+  }
+  if (body.cwd !== undefined && (typeof body.cwd !== 'string' || body.cwd === '')) {
+    return 'cwd must be a non-empty string';
+  }
+  if (body.env !== undefined) {
+    if (!body.env || typeof body.env !== 'object' || Array.isArray(body.env)) {
+      return 'env must be an object of string values';
+    }
+    for (const [k, v] of Object.entries(body.env as Record<string, unknown>)) {
+      if (typeof v !== 'string') return 'env must be an object of string values';
+      void k;
+    }
+  }
+  if (body.target !== undefined && body.target !== 'web' && body.target !== 'external') {
+    return 'target must be "web" or "external"';
+  }
+  if (body.autostart !== undefined && typeof body.autostart !== 'boolean') {
+    return 'autostart must be a boolean';
+  }
+  if (
+    body.sandbox !== undefined &&
+    body.sandbox !== 'none' &&
+    body.sandbox !== 'light' &&
+    body.sandbox !== 'strict'
+  ) {
+    return 'sandbox must be "none" | "light" | "strict"';
+  }
+  return null;
+}
+
+function applyInput(entry: LaunchEntry, body: EntryInput, now: string): LaunchEntry {
+  return {
+    ...entry,
+    name: typeof body.name === 'string' ? body.name.trim() : entry.name,
+    command: typeof body.command === 'string' ? body.command.trim() : entry.command,
+    cwd: typeof body.cwd === 'string' && body.cwd !== '' ? body.cwd : entry.cwd,
+    env:
+      body.env && typeof body.env === 'object' && !Array.isArray(body.env)
+        ? (body.env as Record<string, string>)
+        : entry.env,
+    target: body.target === 'external' || body.target === 'web' ? body.target : entry.target,
+    autostart: typeof body.autostart === 'boolean' ? body.autostart : entry.autostart,
+    sandbox:
+      body.sandbox === 'none' || body.sandbox === 'light' || body.sandbox === 'strict'
+        ? body.sandbox
+        : entry.sandbox,
+    updatedAt: now,
+  };
+}
+
+export async function listEntries(deps: LaunchCoreDeps, projectId: number): Promise<LaunchEntry[]> {
+  const project = deps.projects.getById(projectId);
+  if (!project) throw new LaunchError(404, 'Project not found');
+  return (await readLaunchFile(project.path)).entries;
+}
+
+export async function createEntry(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  body: EntryInput,
+): Promise<LaunchEntry> {
+  const invalid = validateEntryInput(body);
+  if (invalid) throw new LaunchError(400, invalid);
+  if (typeof body.name !== 'string' || typeof body.command !== 'string') {
+    throw new LaunchError(400, 'name and command are required');
+  }
+  const project = deps.projects.getById(projectId);
+  if (!project) throw new LaunchError(404, 'Project not found');
+  const file = await readLaunchFile(project.path);
+  const now = new Date().toISOString();
+  const entry: LaunchEntry = applyInput(
+    {
+      id: newEntryId(),
+      name: '',
+      command: '',
+      cwd: '.',
+      env: {},
+      target: 'web',
+      autostart: false,
+      sandbox: 'none',
+      createdAt: now,
+      updatedAt: now,
+    },
+    body,
+    now,
+  );
+  checkCwd(project.path, entry.cwd);
+  file.entries.push(entry);
+  await writeLaunchFile(project.path, file);
+  return entry;
+}
+
+export async function updateEntry(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  entryId: string,
+  body: EntryInput,
+): Promise<LaunchEntry> {
+  const invalid = validateEntryInput(body);
+  if (invalid) throw new LaunchError(400, invalid);
+  const project = deps.projects.getById(projectId);
+  if (!project) throw new LaunchError(404, 'Project not found');
+  const file = await readLaunchFile(project.path);
+  const idx = file.entries.findIndex((e) => e.id === entryId);
+  if (idx < 0) throw new LaunchError(404, 'Entry not found');
+  const now = new Date().toISOString();
+  const updated = applyInput(file.entries[idx]!, body, now);
+  checkCwd(project.path, updated.cwd);
+  file.entries[idx] = updated;
+  await writeLaunchFile(project.path, file);
+  return updated;
+}
+
+export async function deleteEntry(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  entryId: string,
+): Promise<void> {
+  const project = deps.projects.getById(projectId);
+  if (!project) throw new LaunchError(404, 'Project not found');
+  const live = liveInstancesOf(deps, projectId, entryId);
+  if (live.length > 0) {
+    throw new LaunchError(409, `Entry has ${live.length} live instance(s); stop them first`);
+  }
+  const file = await readLaunchFile(project.path);
+  const next = file.entries.filter((e) => e.id !== entryId);
+  if (next.length === file.entries.length) throw new LaunchError(404, 'Entry not found');
+  await writeLaunchFile(project.path, { version: 1, entries: next });
+}
+
+/** 某条目名下的活实例（created 也算——刚建档还没 spawn ack，不能放删除）。 */
+function liveInstancesOf(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  entryId: string,
+): Array<{ id: string; status: string }> {
+  return (deps.agentInstances?.listByProject(projectId) ?? [])
+    .filter(
+      (r) =>
+        r.launchEntryId === entryId &&
+        (r.status === 'created' || r.status === 'running' || r.status === 'starting'),
+    )
+    .map((r) => ({ id: r.id, status: r.status }));
+}
+
+/** 条目 + 各自实例清单（含最近退出实例行——「pane 保留退出现场」的数据源）。 */
+export interface LaunchStateEntry {
+  entry: LaunchEntry;
+  live: Array<{
+    id: string;
+    status: string;
+    createdAt: string;
+    startedAt: string | null;
+  }>;
+  /** 该条目全部实例（含 exited/failed）按 createdAt 升序——pane 序号 #rank 的账。 */
+  history: Array<{
+    id: string;
+    status: string;
+    exitCode: number | null;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
+}
+
+export async function launchState(
+  deps: LaunchCoreDeps,
+  projectId: number,
+): Promise<LaunchStateEntry[]> {
+  const entries = await listEntries(deps, projectId);
+  const rows = deps.agentInstances?.listByProject(projectId) ?? [];
+  return entries.map((entry) => {
+    const mine = rows
+      .filter((r) => r.launchEntryId === entry.id)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    return {
+      entry,
+      live: mine
+        .filter((r) => r.status === 'created' || r.status === 'running' || r.status === 'starting')
+        .map((r) => ({ id: r.id, status: r.status, createdAt: r.createdAt, startedAt: r.startedAt ?? null })),
+      history: mine.map((r) => ({
+        id: r.id,
+        status: r.status,
+        exitCode: r.exitCode ?? null,
+        errorMessage: r.errorMessage ?? null,
+        createdAt: r.createdAt,
+      })),
+    };
+  });
+}
+
+export async function runEntry(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  entryId: string,
+  overrides: { target?: unknown; sandbox?: unknown } = {},
+): Promise<{ entry: LaunchEntry; instanceId: string }> {
+  const project = deps.projects.getById(projectId);
+  if (!project) throw new LaunchError(404, 'Project not found');
+  const file = await readLaunchFile(project.path);
+  const entry = file.entries.find((e) => e.id === entryId);
+  if (!entry) throw new LaunchError(404, 'Entry not found');
+  // spawn 前重读档（一致性以 DB 实例行 launch_entry_id 为准的另一半：档案可能
+  // 被手编改走），覆盖参数只允许 target/sandbox。
+  const effective: LaunchEntry = {
+    ...entry,
+    target: overrides.target === 'external' || overrides.target === 'web' ? overrides.target : entry.target,
+    sandbox:
+      overrides.sandbox === 'none' || overrides.sandbox === 'light' || overrides.sandbox === 'strict'
+        ? overrides.sandbox
+        : entry.sandbox,
+  };
+  checkCwd(project.path, effective.cwd);
+  const cwdAbs = resolveWithinProject(project.path, effective.cwd);
+  const command = effective.command.trim();
+  const instanceId = `wlp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  if (effective.target === 'external') {
+    return runExternal(deps, projectId, effective, cwdAbs, command, instanceId);
+  }
+  if (!deps.runtimeSupervisor) {
+    throw new LaunchError(501, 'Runtime host is not available (daemon too old or disabled)');
+  }
+  const { platformShell } = await import('./shell.js');
+  const { command: cmd, args } = platformShell(command);
+  const { spawnHeadlessInstance } = await import('../daemon/session-open.js');
+  const spawned = await spawnHeadlessInstance(
+    deps as unknown as Parameters<typeof spawnHeadlessInstance>[0],
+    { projectId, harness: 'process' },
+    {
+      command: cmd,
+      args,
+      cwd: cwdAbs,
+      instanceId,
+      headlessEnv: false,
+      launchEntryId: entryId,
+      sandbox: sandboxParamsOf(effective.sandbox),
+    },
+  );
+  if (!spawned.ok) throw new LaunchError(spawned.status, spawned.error);
+  return { entry: effective, instanceId: spawned.instanceId };
+}
+
+/**
+ * external 臂：TerminalBackend 开外部终端窗跑命令（daemon 拉起、进程归宿主终端）。
+ * 行落库 execution_mode='interactive'、状态恒 'launched'——**不追踪退出**（宿主
+ * 拥有进程，无句柄无事件），不进 metrics/WS 流；stop 不可用。
+ */
+async function runExternal(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  entry: LaunchEntry,
+  cwdAbs: string,
+  command: string,
+  instanceId: string,
+): Promise<{ entry: LaunchEntry; instanceId: string }> {
+  const repo = deps.agentInstances;
+  if (!repo) throw new LaunchError(503, 'agent instance store unavailable');
+  const { platformShell } = await import('./shell.js');
+  const { command: cmd, args } = platformShell(command);
+  const { runInTerminal } = await import('../daemon/opener/world.js');
+  const { readDaemonSettings } = await import('../daemon/settings.js');
+  const settings = await readDaemonSettings();
+  try {
+    await runInTerminal(cwdAbs, [cmd, ...args], settings.terminal);
+  } catch (e) {
+    throw new LaunchError(409, e instanceof Error ? e.message : 'external terminal launch failed');
+  }
+  repo.create({
+    id: instanceId,
+    projectId,
+    harness: 'process',
+    executionMode: 'interactive',
+    workingDirectory: cwdAbs,
+    command: `${cmd} ${args.join(' ')}`.trim(),
+    launchEntryId: entry.id,
+  });
+  repo.markStatus(instanceId, 'launched');
+  return { entry, instanceId };
+}
+
+export async function stopInstance(
+  deps: LaunchCoreDeps,
+  projectId: number,
+  instanceId: string,
+): Promise<void> {
+  if (!deps.runtimeSupervisor) {
+    throw new LaunchError(501, 'Runtime host is not available (daemon too old or disabled)');
+  }
+  const row = deps.agentInstances?.get(instanceId) ?? null;
+  // 归属闸：不匹配回 404（不泄露存在性）；本项目的退出行重杀 = 404 同口径。
+  if (!row || row.projectId !== projectId || row.launchEntryId === undefined) {
+    throw new LaunchError(404, 'Instance not found');
+  }
+  if (row.status !== 'running' && row.status !== 'starting') {
+    throw new LaunchError(409, `Instance is ${row.status}`);
+  }
+  try {
+    await deps.runtimeSupervisor.killInstance(instanceId);
+  } catch (e) {
+    throw new LaunchError(409, e instanceof Error ? e.message : 'kill failed');
+  }
+}
+
+export class LaunchError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * sandbox 档 → Host 侧参数（2026-12-10 计划 §9）：light = 优先级降级（无内存/CPU
+ * 硬限）；strict = 内存 1GB 硬限 + CPU 25% 全机 HARD_CAP（缺省档；正式分档 UI 在
+ * 能力面就绪后随批次 4 收尾接出）。Host 侧平台不支持时如实降级运行。
+ */
+function sandboxParamsOf(tier: 'none' | 'light' | 'strict'):
+  | { tier: 'light' | 'strict'; memoryBytes?: number; cpuRate?: number }
+  | undefined {
+  if (tier === 'none') return undefined;
+  if (tier === 'light') return { tier: 'light' };
+  return { tier: 'strict', memoryBytes: 1024 * 1024 * 1024, cpuRate: 2500 };
+}
+
+/**
+ * sandbox 能力探测（server 单点，2026-12-10 计划 §9）：平台 × koffi 可载性 ×
+ * systemd user 实例。前端只渲染这里答的档位，不自判平台。
+ */
+export async function sandboxCapabilities(): Promise<{
+  platform: string;
+  light: boolean;
+  strict: boolean;
+  reasons: { light?: string; strict?: string };
+}> {
+  const platform = process.platform;
+  if (platform === 'win32') {
+    try {
+      const { koffiAvailable } = await import('../runtime/adapters/windows-job.js');
+      if (koffiAvailable()) return { platform, light: true, strict: true, reasons: {} };
+      return {
+        platform,
+        light: false,
+        strict: false,
+        reasons: { light: 'koffi unavailable', strict: 'koffi unavailable' },
+      };
+    } catch {
+      return {
+        platform,
+        light: false,
+        strict: false,
+        reasons: { light: 'koffi unavailable', strict: 'koffi unavailable' },
+      };
+    }
+  }
+  if (platform === 'linux') {
+    const ok = await systemdUserAvailable();
+    return ok
+      ? { platform, light: true, strict: true, reasons: {} }
+      : {
+          platform,
+          light: false,
+          strict: false,
+          reasons: { light: 'systemd user session unavailable', strict: 'systemd user session unavailable' },
+        };
+  }
+  return {
+    platform,
+    light: false,
+    strict: false,
+    reasons: {
+      light: `sandbox is not supported on ${platform} yet`,
+      strict: `sandbox is not supported on ${platform} yet`,
+    },
+  };
+}
+
+/** systemd user 实例探测：`systemd-run --user --scope true` 一次跑通即在。 */
+async function systemdUserAvailable(): Promise<boolean> {
+  try {
+    const { execFile } = await import('node:child_process');
+    await new Promise<void>((resolve, reject) => {
+      execFile('systemd-run', ['--user', '--scope', 'true'], { timeout: 5_000 }, (err) =>
+        err ? reject(err) : resolve(),
+      );
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkCwd(projectPath: string, cwd: string): void {
+  try {
+    resolveWithinProject(projectPath, cwd);
+  } catch {
+    throw new LaunchError(400, `cwd escapes the project: "${cwd}"`);
+  }
+}

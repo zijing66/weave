@@ -226,7 +226,11 @@ export class RuntimeHostServer {
             ? resolveWindowsCommand(raw.command, raw.args)
             : resolvePosixCommand(raw.command, raw.args);
         const { file, args } = ptySpawnOf(resolved);
-        return this.manager.spawn({ ...raw, command: file, args });
+        return this.manager.spawn({
+          ...raw,
+          command: file,
+          args: posixSandboxWrap(raw.sandbox, file, args),
+        });
       }
       case 'instance.stdin':
         this.manager.stdin(msg.instanceId!, (msg.payload as { data: string }).data);
@@ -330,3 +334,26 @@ export class RuntimeHostServer {
 }
 
 export type { HostInstanceSummary };
+
+/**
+ * Linux sandbox 臂（2026-12-10 计划 §9）：`systemd-run --user --scope` 包装——
+ * cgroup 资源限制（MemoryMax/CPUQuota）委托给 systemd，别走裸 cgroupfs（委托
+ * 门槛高）。**只包 file**（ptySpawnOf 解出来的真实 exe）；探测失败/非 Linux
+ * 原样返回（该实例无 sandbox 运行——能力探测面已如实上报可用性）。
+ */
+function posixSandboxWrap(
+  sandbox: InstanceSpawnPayload['sandbox'],
+  file: string,
+  args: string[],
+): string[] {
+  if (!sandbox || process.platform !== 'linux') return args;
+  const props: string[] = [];
+  if (sandbox.tier === 'strict') {
+    if (sandbox.memoryBytes) props.push('-p', `MemoryMax=${sandbox.memoryBytes}`);
+    if (sandbox.cpuRate) props.push('-p', `CPUQuota=${sandbox.cpuRate / 100}%`);
+    props.push('-p', `Nice=10`);
+  } else {
+    props.push('-p', 'Nice=10');
+  }
+  return ['--user', '--scope', ...props, file, ...args];
+}

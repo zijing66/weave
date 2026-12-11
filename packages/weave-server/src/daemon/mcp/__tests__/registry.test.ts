@@ -10,6 +10,7 @@ import { toolRequest as orchestrationToolRequest } from '../orchestration.js';
 import { toolRequest as sessionsToolRequest, SESSIONS_TOOLS } from '../sessions.js';
 import { toolRequest as projectsToolRequest, PROJECTS_TOOLS } from '../projects.js';
 import { toolRequest as eventsToolRequest, EVENTS_TOOLS } from '../events.js';
+import { toolRequest as launchToolRequest, LAUNCH_TOOLS } from '../launch.js';
 
 /**
  * MCP-1 对账测试（「及时更新」的机器侧底线）：每个工具转发的 path 必须命中
@@ -387,12 +388,13 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('内置 MCP 目录 = 四枚内置服务（user 档）', () => {
+  it('内置 MCP 目录 = 五枚内置服务（user 档）', () => {
     expect(MCP_SERVERS.map((s) => s.path)).toEqual([
       '/mcp',
       '/mcp/sessions',
       '/mcp/projects',
       '/mcp/events',
+      '/mcp/launch',
     ]);
   });
 
@@ -537,7 +539,69 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('对账：weave-projects / weave-events 每个工具转发的请求都命中 daemon 路由（非 404）', { timeout: 30_000 }, async () => {
+  it('weave-launch e2e：tools/list 出全量工具、launch_create/launch_state 走通真返回', { timeout: 30_000 }, async () => {
+    const { openDatabase } = await import('../../../db/db.js');
+    const { ProjectRepository } = await import('../../../repositories/projects.js');
+    const { createWeaveServer } = await import('../../../daemon/server.js');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+
+    const projectDir = mkdtempSync(join(tmpdir(), 'weave-mcp-launch-'));
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const projectId = projects.register({ path: projectDir, name: 'e2e', token: 't', source: 'init' }).id;
+    const { createServer: netCreate } = await import('node:net');
+    const probe = netCreate();
+    const port = await new Promise<number>((resolve) => {
+      probe.listen(0, '127.0.0.1', () => resolve((probe.address() as { port: number }).port));
+    }).finally(() => new Promise<void>((resolve) => probe.close(() => resolve())));
+    const httpServer = createWeaveServer({ projects, port });
+    await new Promise<void>((resolve) => httpServer.listen(port, '127.0.0.1', resolve));
+    const call = async (method: string, params?: unknown): Promise<{ status: number; body: any }> => {
+      const res = await fetch(`http://127.0.0.1:${port}/mcp/launch`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    try {
+      const listed = await call('tools/list');
+      expect(listed.status).toBe(200);
+      const tools = listed.body.result.tools as Array<{ name: string; outputSchema: Record<string, unknown> }>;
+      expect(tools).toHaveLength(LAUNCH_TOOLS.length);
+      expect(tools.map((t) => t.name)).toEqual([
+        'launch_state',
+        'launch_create',
+        'launch_update',
+        'launch_delete',
+        'launch_run',
+        'launch_stop',
+      ]);
+      for (const t of tools) expect(t.outputSchema.type).toBeTruthy();
+
+      const created = await call('tools/call', {
+        name: 'launch_create',
+        arguments: { projectId, name: 'dev server', command: 'pnpm dev', target: 'web' },
+      });
+      const entry = created.body.result.structuredContent?.entry;
+      expect(entry ?? `isError: ${(created.body.result.content as Array<{ text: string }>)[0]?.text}`)
+        .toMatchObject({ name: 'dev server', command: 'pnpm dev', target: 'web', autostart: false, sandbox: 'none' });
+
+      const state = await call('tools/call', { name: 'launch_state', arguments: { projectId } });
+      const rows = state.body.result.structuredContent?.entries;
+      expect(rows ?? `isError: ${(state.body.result.content as Array<{ text: string }>)[0]?.text}`).toHaveLength(1);
+      expect(rows[0].entry.id).toBe(entry.id);
+      expect(rows[0].history).toEqual([]);
+    } finally {
+      httpServer.close();
+      db.close();
+      rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+
+  it('对账：weave-projects / weave-events / weave-launch 每个工具转发的请求都命中 daemon 路由（非 404）', { timeout: 30_000 }, async () => {
     const { openDatabase } = await import('../../../db/db.js');
     const { ProjectRepository } = await import('../../../repositories/projects.js');
     const { createWeaveServer } = await import('../../../daemon/server.js');
@@ -582,10 +646,33 @@ describe('MCP 注册表', () => {
       get_backup_status: {},
       run_backup: { includeHistory: false },
     };
+    const LAUNCH_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
+      launch_state: { projectId },
+      launch_create: { projectId, name: 'x', command: 'echo hi' },
+      launch_update: { projectId, entryId: 'le-x', name: 'y' },
+      launch_delete: { projectId, entryId: 'le-x' },
+      launch_run: { projectId, entryId: 'le-x' },
+      launch_stop: { projectId, instanceId: 'wlp-x' },
+    };
     try {
+      // launch 对账要真 entryId（业务 404 与死路由 404 不可分）：先落两条真条目
+      const entryIds: string[] = [];
+      for (const name of ['recon-a', 'recon-b']) {
+        const req = launchToolRequest('launch_create', { projectId, name, command: 'echo hi' });
+        const res = await fetch(`http://127.0.0.1:${port}/api${req.path}`, {
+          method: req.method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(req.body),
+        });
+        entryIds.push(((await res.json()) as { entry: { id: string } }).entry.id);
+      }
+      LAUNCH_SAMPLE_ARGS.launch_update = { projectId, entryId: entryIds[0], name: 'y' };
+      LAUNCH_SAMPLE_ARGS.launch_run = { projectId, entryId: entryIds[0] };
+      LAUNCH_SAMPLE_ARGS.launch_delete = { projectId, entryId: entryIds[1] };
       for (const [toolRequest, sample, tools] of [
         [projectsToolRequest, PROJECT_SAMPLE_ARGS, PROJECTS_TOOLS],
         [eventsToolRequest, EVENT_SAMPLE_ARGS, EVENTS_TOOLS],
+        [launchToolRequest, LAUNCH_SAMPLE_ARGS, LAUNCH_TOOLS],
       ] as const) {
         for (const tool of tools) {
           const req = toolRequest(tool.name, sample[tool.name] ?? {});

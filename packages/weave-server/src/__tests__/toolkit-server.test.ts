@@ -114,10 +114,11 @@ describe('daemon /toolkit routes', () => {
       'residue-sweep',
       'scope-discipline',
       'state-accuracy',
+      'weave-launch',
       'weave-orchestration',
-      'weave-relay',
       'weave-pet-hatcher',
       'weave-plugin-creator',
+      'weave-relay',
       'weave-user-guide',
     ]);
     expect(data.packs.every((p) => p.provenance === 'builtin')).toBe(true);

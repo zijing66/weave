@@ -1115,3 +1115,15 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 - **语义**：本机 caller（localToken/dashboard/内部）零感知恒全量；对端照原样调、服务端裁——**同一 API 不同 caller 不同返回**，对端看不到「被裁」的痕迹（清单缺行，不是标不可见）。
 - **服务表扩面（2026-11-14 裁决）**：`FEDERATION_SERVICES` 在四行基础上加三只读行 `projects.list` / `search`（复用 `routes/search.ts` 的 `globalSearch` 查询核）/ `projects.files`（复用 project-files 的索引浏览/搜索核）——对端可读清单、全局搜索与项目文件索引，全部天然过范围闸。**写面同日第二批**：加 `sessions.create`（复用 `startSessionInProject` 执行核）与 `orchestration.trigger`（复用 `triggerOrchestration` 执行核，闸按编排挂靠项目）两行 delivering——范围闸先于执行，联邦起的会话强制隐藏（viaMcp 同 MCP 口径）；`/projects/:id/hooks` 也补 403 闸。403 先于 404（范围外不暴露存在性）。
 - `listWithCounts` 的事件计数子查询不过滤项目（与跨项目事件语义一致的近似）；`countSince`/`seriesBySecond` 入参来自 `projects.list()`，裁上游即覆盖。
+
+## §24 项目启动条目（launch entries）
+
+项目卡「启动进程」弹层的完整机制（2026-12-11 五批落地，计划 `docs/plan/launch-entries.md`）：
+
+- **数据面**：`.weave/launch.json` 本机档案（不入 git——2026-11-13 exclude 裁决内自洽，statusline.json 先例）；temp+rename 原子写、坏档=空账、spawn 前重读档（AI 直改文件与 API 写 last-writer-wins）。`agent_instances.launch_entry_id` 可空列回指；harness 落 `'process'` 字面量（**不进 HARNESS_NAMES**，同 `'shell'` 裸 shell 先例）。
+- **双门共用执行核**（`launch/core.ts`）：token 面 `/launch/*`（Bearer 头恒时比对，projectId 只从 token 派生，isPublicRequest 豁免段）与 dashboard 面 `/projects/:id/launch/*` 都调它；归属闸 404 不泄露存在性、归档项目 409、删除有活实例 409（created 也算活）。
+- **两态执行**：`target=web` 走 `spawnHeadlessInstance`（Runtime Host PTY 全链复用）；`target=external` 走 `runInTerminal` 拉外部终端，状态恒 `'launched'`（`AGENT_INSTANCE_STATUSES` 成员，isTerminalStatus 不认它防对账误清）——不追踪退出、stop 不可用（daemon 无句柄）。三处共享 headless 查询面（startupEntriesOf / liveHeadlessCounts / liveGroupedSessions）都加 `harness != 'process'` 过滤。
+- **autostart**：`launch/autostart.ts` 封装（SessionSweeper 防入口漂移先例），挂 `supervisor.onHostReady` 回调组（**不挂 onStatus**——单槽 setter 后挂覆盖先挂）；仅 `target=web`，per-entry 查活幂等 + 模块级 single-flight；dev-entry/start 两入口同装。
+- **sandbox（资源限制非安全隔离）**：协议链 = `InstanceSpawnPayload.sandbox?`（tier/memoryBytes/cpuRate）→ supervisor opts → Host `instance.spawn` → `InstanceManager` 拿 `pty.pid` 当场 attach（race 毫秒级，assign 失败如实无限制运行）。Windows = koffi Job Object（`runtime/adapters/windows-job.ts`：内存 PROCESS_MEMORY 硬限 + CPU 独立 info class 15 的 HARD_CAP（**LimitFlags 0x4 实测是 PROCESS_TIME 不是 CPU**——恒 err；koffi 8 字节小结构值编组恒 false 走指针形；类型名注册进程级持久先查再注册）+ KILL_ON_JOB_CLOSE 整树收口，kill/killAll 带 Job 走 TerminateJobObject——pty.kill 实测只关 stdin）；Linux = Host 侧 `systemd-run --user --scope` 包装（MemoryMax/CPUQuota/Nice，探测可用才给选，别走裸 cgroupfs）；macOS 如实缺席。light = 优先级降级；strict = 1GB 内存 + 25% 全机 CPU。能力探测收 server 单点（`sandboxCapabilities()`，`GET /launch/sandbox-capabilities` 双门共用），web 只渲染不自判。
+- **MCP 与 skill**：内置 MCP 第五枚服务 `weave-launch`（`/mcp/launch`，六工具转发 `/projects/:id/launch/*`——本机令牌走 dashboard 门，项目 token 过不了它）只归 superagent；内置 skill `weave-launch`（core-skills，claude+codex）教项目会话用自家 `.weave/token` 调 `/launch/*`——两套认证语义（跨项目/仅本项目）skill 文档不混写。
+- **前端**：弹层 = portal popover（同终端弹层）；实例二级视图进退模式；optimistic 账挂 hook 层（弹层重挂不丢）+ TTL 兜底转 failed；SSE 无 instance.exited 帧域 → `registerInvalidator('sessions')` 失效帧拉 state 兜；进终端走 overlay 面（launch 实例无 sessionId 不进 panel 面），pane 去重判据 = instanceId。

@@ -1,0 +1,523 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ChevronLeft,
+  ExternalLink,
+  Pencil,
+  Play,
+  Plus,
+  Rocket,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useBackPop } from '@/lib/back-pop';
+import { menuPos } from '@/lib/font-scale';
+import { useT } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
+import { Tooltip } from '@/components/ui/tooltip';
+import { api, type LaunchStateEntry, type ProjectRow, type SandboxCapabilities } from '@/lib/api';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+
+/**
+ * 项目卡「启动进程」弹层（2026-12-10 计划 §5）：portal popover（同终端弹层形态）。
+ * 一级 = 条目列表；行内 ⌄ 进二级实例视图（进退模式，同 FilePicker——w-72 摆不下
+ * 行内展开，<lg 更稳）。进入终端走 onOpenTerminal 链（launch 实例无 sessionId，
+ * overlay 面）；行内按钮常显（触屏不可达——§11 硬约束 2）。
+ */
+
+export interface LaunchMenuState {
+  project: ProjectRow;
+  x: number;
+  y: number;
+}
+
+/** 进入终端的回调（App 侧 openOverlayPane 链；instanceId 即 pane 去重键）。 */
+export type OpenLaunchTerminal = (instanceId: string, label: string) => void;
+
+interface LaunchMenuProps {
+  menu: LaunchMenuState;
+  entries: LaunchStateEntry[];
+  failedEntryIds: Set<string>;
+  onRefresh: () => void;
+  /** run 成功（instanceId + 条目名）后回调：App 开 pane（web 臂）；external 臂只 toast。 */
+  onRunLaunched: (instanceId: string, label: string, target: 'web' | 'external') => void;
+  onClose: () => void;
+}
+
+export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaunched, onClose }: LaunchMenuProps) {
+  const t = useT();
+  // 二级视图：展开哪个条目的实例账（null = 一级列表）。
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<LaunchStateEntry | 'new' | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<LaunchStateEntry | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const expanded = entries.find((e) => e.entry.id === expandedId) ?? null;
+
+  useBackPop(!!editing, () => {
+    setEditing(null);
+    return true;
+  });
+  useBackPop(!!expanded, () => {
+    setExpandedId(null);
+    return true;
+  });
+  useBackPop(true, () => {
+    onClose();
+    return true;
+  });
+
+  const run = (state: LaunchStateEntry, overrides: { target?: 'web' | 'external' } = {}): void => {
+    if (busyId) return;
+    setBusyId(state.entry.id);
+    api
+      .launchRun(menu.project.id, state.entry.id, overrides)
+      .then((r) => {
+        onRunLaunched(r.instanceId, state.entry.name, r.target);
+        onRefresh();
+      })
+      .catch(() => {})
+      .finally(() => setBusyId(null));
+  };
+
+  const stop = (instanceId: string): void => {
+    api.launchStop(menu.project.id, instanceId).then(onRefresh).catch(() => {});
+  };
+
+  const remove = (state: LaunchStateEntry): void => {
+    setBusyId(state.entry.id);
+    api
+      .launchRemove(menu.project.id, state.entry.id)
+      .then(() => {
+        onRefresh();
+        setDeleteTarget(null);
+      })
+      .catch(() => {})
+      .finally(() => setBusyId(null));
+  };
+
+  return (
+    <>
+      {createPortal(
+        <div
+          style={menuPos(menu.x, menu.y, 288, 320)}
+          className="fixed z-50 flex max-h-[70vh] w-72 flex-col rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac p-1"
+        >
+          <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5">
+            {expanded ? (
+              <button
+                type="button"
+                aria-label={t('launch.back')}
+                onClick={() => setExpandedId(null)}
+                className="rounded p-0.5 text-neutral-400 hover:bg-edge/[0.06] hover:text-neutral-200"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <Rocket className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+            )}
+            <p className="min-w-0 flex-1 truncate text-10 text-neutral-500">
+              {expanded ? expanded.entry.name : menu.project.name}
+            </p>
+            <button
+              type="button"
+              aria-label={t('common.close')}
+              onClick={onClose}
+              className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {expanded ? (
+            <InstanceList state={expanded} onEnterTerminal={onRunLaunched} onStop={stop} />
+          ) : (
+            <>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {entries.length === 0 && (
+                  <p className="px-2 py-3 text-11 text-neutral-500">{t('launch.noEntries')}</p>
+                )}
+                <ul className="space-y-1 pb-1">
+                  {entries.map((state) => (
+                    <EntryRow
+                      key={state.entry.id}
+                      state={state}
+                      failed={failedEntryIds.has(state.entry.id)}
+                      busy={busyId === state.entry.id}
+                      onRun={() => run(state)}
+                      onExpand={() => setExpandedId(state.entry.id)}
+                      onEdit={() => setEditing(state)}
+                      onDelete={() => setDeleteTarget(state)}
+                    />
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditing('new')}
+                className="mt-1 flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('launch.addEntry')}
+              </button>
+            </>
+          )}
+        </div>,
+        document.body,
+      )}
+      {editing && (
+        <LaunchEntryEditor
+          projectId={menu.project.id}
+          base={editing === 'new' ? null : editing.entry}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            onRefresh();
+          }}
+        />
+      )}
+      {deleteTarget && (
+        <ConfirmDialog
+          open
+          title={t('launch.deleteTitle', { name: deleteTarget.entry.name })}
+          message={t('launch.deleteMessage')}
+          confirmLabel={t('common.delete')}
+          onConfirm={() => remove(deleteTarget)}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** 条目级状态点：idle 灰 / starting 蓝 / running 绿脉动 / failed 红。 */
+function entryTone(state: LaunchStateEntry): { live: number; tone: string } {
+  const live = state.live.length;
+  if (live > 0) {
+    const anyStarting = state.live.some((r) => r.status !== 'running');
+    return {
+      live,
+      tone: anyStarting
+        ? 'bg-blue-400'
+        : 'bg-emerald-400 animate-pulse',
+    };
+  }
+  return { live: 0, tone: 'bg-neutral-600' };
+}
+
+function EntryRow({
+  state,
+  failed,
+  busy,
+  onRun,
+  onExpand,
+  onEdit,
+  onDelete,
+}: {
+  state: LaunchStateEntry;
+  failed: boolean;
+  busy: boolean;
+  onRun: () => void;
+  onExpand: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const t = useT();
+  const { live, tone } = useMemo(() => entryTone(state), [state]);
+  return (
+    <li>
+      <div className="rounded-lg border border-edge/[0.08] bg-edge/[0.02] px-2 py-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', tone, failed && 'bg-red-400')} />
+          <button type="button" onClick={onExpand} className="min-w-0 flex-1 text-left">
+            <span className="block truncate text-xs text-neutral-200">{state.entry.name}</span>
+            <span className="block truncate text-10 text-neutral-500">{state.entry.command}</span>
+          </button>
+          {live > 0 && (
+            <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">{live}</span>
+          )}
+          {state.entry.autostart && (
+            <span className="shrink-0 rounded bg-amber-900/40 px-1 text-10 text-amber-300" title={t('launch.autostartBadge')}>
+              A
+            </span>
+          )}
+        </div>
+        <div className="mt-1 flex items-center gap-1">
+          <QuickButton tooltip={t('launch.run')} disabled={busy} onClick={onRun}>
+            {busy ? (
+              <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border border-neutral-400 border-t-transparent" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+          </QuickButton>
+          <QuickButton tooltip={t('launch.instances')} onClick={onExpand}>
+            <ChevronLeft className="h-3.5 w-3.5 rotate-180" />
+          </QuickButton>
+          <QuickButton tooltip={t('common.edit')} onClick={onEdit}>
+            <Pencil className="h-3.5 w-3.5" />
+          </QuickButton>
+          <span className="flex-1" />
+          <QuickButton danger tooltip={t('common.delete')} onClick={onDelete}>
+            <Trash2 className="h-3.5 w-3.5" />
+          </QuickButton>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function InstanceList({
+  state,
+  onEnterTerminal,
+  onStop,
+}: {
+  state: LaunchStateEntry;
+  onEnterTerminal: (instanceId: string, label: string, target: 'web' | 'external') => void;
+  onStop: (instanceId: string) => void;
+}) {
+  const t = useT();
+  if (state.history.length === 0) {
+    return <p className="px-2 py-3 text-11 text-neutral-500">{t('launch.noInstances')}</p>;
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <ul className="space-y-1 pb-1">
+        {state.history.map((inst, idx) => {
+          const live = inst.status === 'running' || inst.status === 'starting' || inst.status === 'created';
+          const external = inst.status === 'launched';
+          return (
+            <li key={inst.id}>
+              <div className="rounded-lg border border-edge/[0.08] bg-edge/[0.02] px-2 py-1.5">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                      live ? 'animate-pulse bg-emerald-400' : external ? 'bg-sky-400' : 'bg-neutral-600',
+                    )}
+                  />
+                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
+                    #{idx + 1} · {inst.id}
+                  </span>
+                  <span className="shrink-0 text-10 text-neutral-500">
+                    {external
+                      ? t('launch.statusLaunched')
+                      : live
+                        ? t('launch.statusRunning')
+                        : inst.status === 'exited'
+                          ? t('launch.statusExited', { code: inst.exitCode ?? 0 })
+                          : inst.status}
+                  </span>
+                </div>
+                {inst.errorMessage && (
+                  <p className="mt-0.5 truncate text-10 text-red-300">{inst.errorMessage}</p>
+                )}
+                <div className="mt-1 flex items-center gap-1">
+                  {external ? (
+                    <QuickButton tooltip={t('launch.openExternal')} onClick={() => onEnterTerminal(inst.id, `#${idx + 1}`, 'external')}>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </QuickButton>
+                  ) : (
+                    <QuickButton
+                      tooltip={live ? t('launch.enterTerminal') : t('launch.viewExit')}
+                      onClick={() => onEnterTerminal(inst.id, `#${idx + 1}`, 'web')}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </QuickButton>
+                  )}
+                  <span className="flex-1" />
+                  {live && (
+                    <QuickButton danger tooltip={t('launch.stop')} onClick={() => onStop(inst.id)}>
+                      <Square className="h-3.5 w-3.5" />
+                    </QuickButton>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** 新增/编辑表单（弹窗形；autostart 只对 web target 生效——external 条目置灰）。
+ *  sandbox 档位随能力面渲染（探测不可用的档 disabled + 原因）。 */
+function LaunchEntryEditor({
+  projectId,
+  base,
+  onClose,
+  onSaved,
+}: {
+  projectId: number;
+  base: LaunchStateEntry['entry'] | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(base?.name ?? '');
+  const [command, setCommand] = useState(base?.command ?? '');
+  const [cwd, setCwd] = useState(base?.cwd ?? '.');
+  const [target, setTarget] = useState<'web' | 'external'>(base?.target ?? 'web');
+  const [autostart, setAutostart] = useState(base?.autostart ?? false);
+  const [sandbox, setSandbox] = useState<'none' | 'light' | 'strict'>(base?.sandbox ?? 'none');
+  const [sandboxCaps, setSandboxCaps] = useState<SandboxCapabilities | null>(null);
+  const [busy, setBusy] = useState(false);
+  const valid = name.trim() !== '' && command.trim() !== '';
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .launchSandboxCapabilities(projectId)
+      .then((caps) => {
+        if (alive) setSandboxCaps(caps);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [projectId]);
+
+  const save = (): void => {
+    if (!valid || busy) return;
+    setBusy(true);
+    const body = { name: name.trim(), command: command.trim(), cwd: cwd.trim() || '.', target, autostart: target === 'web' && autostart, sandbox };
+    const call = base ? api.launchUpdate(projectId, base.id, body) : api.launchCreate(projectId, body);
+    call.then(onSaved).catch(() => {}).finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
+        <p className="mb-3 text-sm font-medium text-neutral-100">
+          {base ? t('launch.editTitle', { name: base.name }) : t('launch.newTitle')}
+        </p>
+        <div className="space-y-2.5">
+          <label className="block">
+            <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldName')}</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCommand')}</span>
+            <input
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              placeholder="pnpm dev"
+              className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 font-mono text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+            />
+          </label>
+          <div className="flex gap-2">
+            <label className="block flex-1">
+              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldTarget')}</span>
+              <select
+                value={target}
+                onChange={(e) => setTarget(e.target.value as 'web' | 'external')}
+                className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+              >
+                <option value="web">{t('launch.targetWeb')}</option>
+                <option value="external">{t('launch.targetExternal')}</option>
+              </select>
+            </label>
+            <label className="block flex-1">
+              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldSandbox')}</span>
+              <select
+                value={sandbox}
+                onChange={(e) => setSandbox(e.target.value as 'none' | 'light' | 'strict')}
+                className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+              >
+                <option value="none">{t('launch.sandboxNone')}</option>
+                <option value="light" disabled={sandboxCaps != null && !sandboxCaps.light}>
+                  {t('launch.sandboxLight')}
+                  {sandboxCaps != null && !sandboxCaps.light ? ` (${sandboxCaps.reasons.light ?? ''})` : ''}
+                </option>
+                <option value="strict" disabled={sandboxCaps != null && !sandboxCaps.strict}>
+                  {t('launch.sandboxStrict')}
+                  {sandboxCaps != null && !sandboxCaps.strict ? ` (${sandboxCaps.reasons.strict ?? ''})` : ''}
+                </option>
+              </select>
+            </label>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCwd')}</span>
+            <input
+              value={cwd}
+              onChange={(e) => setCwd(e.target.value)}
+              className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 font-mono text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+            />
+          </label>
+          <label className={cn('flex items-center gap-2', target === 'external' && 'opacity-50')}>
+            <input
+              type="checkbox"
+              checked={autostart && target === 'web'}
+              disabled={target === 'external'}
+              onChange={(e) => setAutostart(e.target.checked)}
+              className="h-3.5 w-3.5 accent-blue-500"
+            />
+            <span className="text-11 text-neutral-300">
+              {t('launch.fieldAutostart')}
+              {target === 'external' && <span className="ml-1 text-neutral-500">({t('launch.autostartExternalHint')})</span>}
+            </span>
+          </label>
+          <p className="text-10 text-neutral-500">{t('launch.sandboxHint')}</p>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-edge/[0.06]"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={!valid || busy}
+            onClick={save}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
+          >
+            {t('common.save')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 行内图标按钮（ProjectList 的 QuickButton 同形；不跨文件导出避免改动既有结构）。 */
+function QuickButton({
+  tooltip,
+  onClick,
+  danger,
+  disabled,
+  children,
+}: {
+  tooltip: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  danger?: boolean;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip label={tooltip}>
+      <button
+        type="button"
+        aria-label={tooltip}
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick(e);
+        }}
+        className={cn(
+          'pointer-events-auto [&_svg]:pointer-events-none inline-flex h-5 w-5 items-center justify-center rounded border border-edge/[0.08] bg-edge/[0.02] transition-colors hover:border-edge/[0.16] hover:bg-edge/[0.08]',
+          danger
+            ? 'text-red-400 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300'
+            : 'text-neutral-400 hover:text-neutral-100',
+          disabled && 'cursor-not-allowed opacity-60',
+        )}
+      >
+        {children}
+      </button>
+    </Tooltip>
+  );
+}

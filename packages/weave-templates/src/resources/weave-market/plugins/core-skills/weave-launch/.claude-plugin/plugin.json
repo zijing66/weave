@@ -1,0 +1,8 @@
+{
+  "name": "weave-launch",
+  "version": "0.1.0",
+  "description": "Project launch entries: manage and run a project's start commands via the weave daemon HTTP API using the project's own token",
+  "author": {
+    "name": "weave"
+  }
+}
