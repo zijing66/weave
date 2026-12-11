@@ -37,7 +37,7 @@
 
 fragment = 数据烘死的静态 HTML 快照。展示协议归 weave（本节就是唯一的展示层规范），任何 skill 只需产 fragment + 引用行，**不要把渲染知识写进业务 skill**：
 
-- **落点**：fragment 必须写在已注册项目根内（如 `.weave/previews/<name>.html`）或 `D:\Users\Zijing.YAO\AppData\Roaming\weave\data\visualizations`，其它位置服务端拒读；单文件 ≤2MB。
+- **落点**：fragment 必须写在已注册项目根内（如 `.weave/previews/<name>.html`）或 `$WEAVE_DATA/visualizations`（本机即 `D:\Users\Zijing.YAO\AppData\Roaming\weave\data\visualizations`；privacy-scan: ignore 是文档示例路径非凭据），其它位置服务端拒读；单文件 ≤2MB。
 - **引用行**：回复里**单独一行**（前后空行；代码围栏内的引用行按字面保留不渲染）：U+E200 + `visualize` + U+E202 + `{"path":"<绝对路径>"}` + U+E201（收尾可省）。JSON 可带 `"mode":"wide"`（块上多一枚「展开」全屏按钮）。首字符差一个 Unicode 区整行就退化为普通文本——**引用行由脚本生成、原样粘贴，勿凭记忆手打**。
 - **续投**：weave 内建——会话最近一条带引用行的回复会被学下，之后每轮自动注回上下文；fragment 被删即停投。压缩后漏贴，下一轮会兜住。
 - **失败态**：带协议标记的坏行（JSON 认不出/缺 path）渲染「不可用」占位；裸 `visualize` 行 JSON 非法则按普通文本。所以 JSON 务必保真。
