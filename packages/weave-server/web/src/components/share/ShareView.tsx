@@ -6,9 +6,10 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { WeaveMark } from '@/components/WeaveLogo';
 import { setThemePreference, useTheme, useThemePreference } from '@/lib/theme';
 import { useIsCoarsePointer } from '@/lib/use-media-query';
-import { promptOf, turnSummaryOf, formatStamp } from '@/lib/hook-payload';
+import { promptOf, turnSummaryOf, formatStamp, summarizeEvent } from '@/lib/hook-payload';
 import { HARNESS_LIFECYCLE } from '@weavecode/core/harness';
 import { danmakuStyleOf } from '@/components/share/DanmakuOverlay';
+import { Skeleton } from '@/components/ui/skeleton';
 import { API_BASE } from '@/lib/api';
 import { conversationOf, imageMarkerSegments, withNarration } from '@/components/tasks/conv-model';
 import { convUnits, NarrationStack } from '@/components/tasks/conv-stack';
@@ -47,6 +48,7 @@ interface ShareSessionPayload {
     sessionId: string;
     title: string | null;
     projectName: string | null;
+    projectId: number | null;
     lastSeenAt: string;
     createdAt: string;
     /** 回合开合服务端基线（主对话同源）；null = 判不动（旧 daemon），回事件推断。 */
@@ -55,11 +57,17 @@ interface ShareSessionPayload {
   } | null;
   events: HookEventRow[];
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
+  /** 生成中滚动带素材：最近的不分类型事件行（工具调用/通知都有）—— Stall 计时
+   *  与活动摘要的判据源。旧 daemon 缺席 = 退化纯脉动。 */
+  live?: HookEventRow[];
 }
 
 /** 慢速刷新间隔：会话行/旁白是转录派生面（SSE hook 帧覆盖不了），顺带兜底
  *  cookie 滑动续期；新事件本体由 SSE 即推即收。 */
 const REFRESH_MS = 60_000;
+/** 生成中停滞计时显示门槛：持续 15s 没有新活动才亮「已等待」（用户裁决，像
+ *  claude 的等待计数——频繁活动时不显，活动一停 15s 起算）。 */
+const STALL_SHOW_AFTER_S = 15;
 
 // ---- 访客对话缓存（IndexedDB 分块，机制对齐主对话 conv-model 的缓存）----
 // 重开访客页先拿缓存即时出画，服务端那一拍按 eventId 对账续接——省掉每次
@@ -580,6 +588,8 @@ export function ShareView({ shareId }: { shareId: string }) {
             running={payload?.session?.turnOpen != null ? payload.session.turnOpen : turnRunning(payload?.events ?? [])}
             sessionId={session?.sessionId ?? ''}
             shareId={shareId}
+            loading={payload === null ? null : (payload.events.length > 0 || !!payload.session)}
+            live={payload?.live}
           />
         ) : session?.webInstanceId ? (
           <TerminalView instanceId={session.webInstanceId} interactive={false} />
@@ -1053,12 +1063,18 @@ function ConversationView({
   running,
   sessionId,
   shareId,
+  loading,
+  live,
 }: {
   events: HookEventRow[];
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
   running: boolean;
   sessionId: string;
   shareId: string;
+  /** 三态：null = 首拉未回（出骨架）；false = 已回且无消息（出空态文案）。 */
+  loading: boolean | null;
+  /** 生成中滚动带素材（最近 40 条不分类型事件）：摘要与停滞计时的判据源。 */
+  live?: HookEventRow[];
 }) {
   const t = useT();
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -1121,9 +1137,53 @@ function ConversationView({
     [isOpen],
   );
 
+  // 生成中的活动证据：最近一条**有摘要**的事件（工具调用/通知都算——与主对话
+  // liveText 同判据）；SSE hook 帧不带 live 素材，活动证据只在慢刷时更新。
+  const liveText = useMemo(() => {
+    if (!running || !live) return null;
+    for (let i = live.length - 1; i >= 0; i--) {
+      const s = summarizeEvent(live[i]!).trim();
+      if (s) return { text: s, at: live[i]!.createdAt };
+    }
+    return null;
+  }, [running, live]);
+  // 停滞等待计时：生成中持续 15s 没有新活动才显示「已等待 Xs」（Clock 组件
+  // 每秒跳；证据时刻从 liveText.at 来）。
+  const [stalledSecs, setStalledSecs] = useState<number | null>(null);
+  useEffect(() => {
+    if (!running || !liveText) {
+      setStalledSecs(null);
+      return;
+    }
+    const base = Date.parse(liveText.at);
+    if (!Number.isFinite(base)) {
+      setStalledSecs(null);
+      return;
+    }
+    const tick = (): void => {
+      const idle = Math.floor((Date.now() - base) / 1000);
+      setStalledSecs(idle >= STALL_SHOW_AFTER_S ? idle : null);
+    };
+    tick();
+    const timer = setInterval(tick, 1_000);
+    return () => clearInterval(timer);
+  }, [running, liveText]);
+
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3 p-3">
-      {entries.length === 0 && !running && <p className="py-8 text-center text-xs text-neutral-600">…</p>}
+      {/* 首拉未回（左零右满的气泡形状，与对话同构）；数据到了但真没消息才出空态文案 */}
+      {entries.length === 0 && !running && loading === null && (
+        <div className="flex flex-col gap-3" aria-busy="true">
+          {[64, 80, 72, 56].map((w, i) => (
+            <div key={i} className={`flex ${i % 2 ? 'justify-end' : 'justify-start'}`}>
+              <Skeleton className={`${i % 2 ? 'h-9' : 'h-16 w-full'} rounded-lg`} style={{ maxWidth: `${w}%` }} />
+            </div>
+          ))}
+        </div>
+      )}
+      {entries.length === 0 && !running && loading === false && (
+        <p className="py-8 text-center text-xs text-neutral-600">{t('share.noMessages')}</p>
+      )}
       {units.map((unit) => {
         if (unit.kind === 'rewind') return null;
         if (unit.kind === 'group') {
@@ -1247,6 +1307,11 @@ function ConversationView({
               <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-neutral-500 [animation-delay:300ms]" />
             </span>
             {t('share.guestRunning')}
+            {stalledSecs != null && (
+              <span className="shrink-0 text-10 text-neutral-500 tabular-nums">
+                {t('share.guestStalled', { s: stalledSecs })}
+              </span>
+            )}
           </div>
         </div>
       )}

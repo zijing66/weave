@@ -131,7 +131,7 @@ describe('launch core（执行核：CRUD + 状态 + run 闸）', () => {
     await expect(runEntry(deps, 1, entry.id)).rejects.toMatchObject({ status: 501 });
   });
 
-  it('state 面回条目 + live + history（含退出行 exitCode）', async () => {
+  it('state 面回条目 + live + history（已退出的不回，用户裁决 2026-12-12）', async () => {
     const { deps, repo } = ctx;
     const entry = await createEntry(deps, 1, { name: 'a', command: 'a' });
     repo.create({
@@ -159,8 +159,8 @@ describe('launch core（执行核：CRUD + 状态 + run 闸）', () => {
     const state = await launchState(deps, 1);
     expect(state).toHaveLength(1);
     expect(state[0]!.live.map((r) => r.id)).toEqual(['wvi-e2']);
-    expect(state[0]!.history.map((r) => r.id)).toEqual(['wvi-e1', 'wvi-e2']);
-    expect(state[0]!.history[0]!.exitCode).toBe(0);
+    // exited 行不进 history（关了就算结束，不占列表）
+    expect(state[0]!.history.map((r) => r.id)).toEqual(['wvi-e2']);
   });
 
   it('LaunchError 是 Error 子类（500 兜底分支可判型）', () => {

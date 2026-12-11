@@ -1714,7 +1714,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         />
       )}
       {/* 项目级 Web 终端（Web 预设的「在终端中打开」）：全屏弹层 = overlay pane 面
-          （主窗内可分屏），X 只收起（detach），Runtime Host 里的 shell 进程照跑。 */}
+          （主窗内可分屏）；弹层 X 与 pane 头 X 都只最小化（账保留、shell 照跑），
+          再点终端按钮/占位卡即恢复。真正关闭只在终端卡片列表。 */}
       <TerminalPanesOverlay open={overlayOpen} onClose={() => setOverlayOpen(false)} />
       {/* 右下角 AI 助手（配置齐才显示按钮；系统上下文由服务端注入） */}
       <AiAssistant />

@@ -34,6 +34,9 @@ export interface PaneRecord {
   projectId?: number;
   /** 连上后一次性注入的命令（带 \r；转窗/恢复都不补发）。 */
   initialCommand?: string;
+  /** 已最小化（X = 收起不关，用户裁决 2026-12-12）：覆盖层不渲染、账与布局位
+   *  保留，点终端按钮（聚焦）即恢复。 */
+  minimized?: boolean;
   /** 已弹出到独立窗口：本窗只留占位卡（不挂 xterm/WS），点切回即恢复。 */
   poppedOut?: boolean;
   /** 弹到哪个窗口（reclaim 定向 + 持窗失联自动恢复的判据）。 */
@@ -161,7 +164,12 @@ export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean }): O
   }
   const dup = Object.values(state.panes).find((p) => p.instanceId === input.instanceId);
   if (dup) {
-    focusPane(dup.paneId);
+    // 重复开同实例 = 聚焦；最小化中的顺手恢复（X 收起后再点终端按钮回到原位）
+    set({
+      ...state,
+      panes: { ...state.panes, [dup.paneId]: { ...dup, minimized: false } },
+      active: { ...state.active, [dup.slot]: dup.paneId },
+    });
     return { ok: false, reason: 'duplicate', paneId: dup.paneId };
   }
   // 跨窗投放进来时来源窗还挂着该实例（ack 后马上下）——presence 闸此时必假，跳过
@@ -292,8 +300,25 @@ export function adjustPaneWeights(slot: PaneSlot, path: number[], index: number,
 
 export function focusPane(paneId: string): void {
   const pane = state.panes[paneId];
-  if (!pane || state.active[pane.slot] === paneId) return;
+  if (!pane) return;
+  if (pane.minimized) {
+    set({
+      ...state,
+      panes: { ...state.panes, [paneId]: { ...pane, minimized: false } },
+      active: { ...state.active, [pane.slot]: paneId },
+    });
+    return;
+  }
+  if (state.active[pane.slot] === paneId) return;
   set({ ...state, active: { ...state.active, [pane.slot]: paneId } });
+}
+
+/** 最小化（X 收起不关，用户裁决 2026-12-12）：账与布局位保留、TUI 照跑，
+ *  覆盖层不再渲染；恢复走 focusPane / openPane 的 duplicate 聚焦。 */
+export function minimizePane(paneId: string): void {
+  const pane = state.panes[paneId];
+  if (!pane || pane.minimized) return;
+  set({ ...state, panes: { ...state.panes, [paneId]: { ...pane, minimized: true } } });
 }
 
 /** 会话面板（panel）与对话同区：切到别的会话时，不属于它的 pane 让位（detach，

@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, RotateCcw, X } from 'lucide-react';
+import { ExternalLink, RotateCcw, Terminal, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { TerminalView } from '@/components/TerminalView';
@@ -17,6 +17,7 @@ import {
   adjustPaneWeights,
   closePane,
   focusPane,
+  minimizePane,
   movePane,
   openPane,
   type PaneRecord,
@@ -63,13 +64,25 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
     );
   }, [state.panes]);
 
-  // 弹出页关闭后 openPaneFrame 会删掉对应 storage 记录；主窗据此恢复原 pane。
+  // 弹出页收尾（整窗关 / 视图被摘）后主窗恢复原 pane：记录删除 = 整窗没了；
+  // 记录还在但本 pane 的终端视图已被摘（弹出窗窄头 X 收起 / 逐扇切回）= 终端
+  // 回主窗显示——占位卡的「切回」不再指向已被摘掉的视图（死链）。
   useEffect(() => {
     const sync = () => {
       for (const pane of Object.values(getTermPaneState().panes)) {
         if (!pane.poppedOut || !pane.poppedWinId) continue;
         try {
-          if (!localStorage.getItem(`weave:pane-frame:${pane.poppedWinId}`)) setPanePopped(pane.paneId, null);
+          const raw = localStorage.getItem(`weave:pane-frame:${pane.poppedWinId}`);
+          if (!raw) {
+            setPanePopped(pane.paneId, null);
+            continue;
+          }
+          const frame = JSON.parse(raw) as { views?: Record<string, { kind?: string; sessionId?: string }> };
+          const selfId = pane.sessionId ?? pane.paneId;
+          const still = Object.values(frame.views ?? {}).some(
+            (v) => v.kind === 'terminal' && v.sessionId === selfId,
+          );
+          if (!still) setPanePopped(pane.paneId, null);
         } catch {
           // storage 不可用时保留占位，不误挂回第二个 TerminalView。
         }
@@ -312,8 +325,8 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
                 )}
                 <button
                   type="button"
-                  aria-label={t('tasks.webTerminalClose')}
-                  onClick={() => closePane(rect.paneId)}
+                  aria-label={t('tasks.webTerminalMinimize')}
+                  onClick={() => minimizePane(rect.paneId)}
                   className="rounded p-0.5 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
                 >
                   <X className="size-4" />
@@ -350,6 +363,18 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
                   </button>
                 </span>
               </div>
+            ) : pane.minimized ? (
+              // 最小化占位（X 收起不关，用户裁决 2026-12-12）：账在、实例照跑，
+              // 点卡片即恢复；布局位保留（分屏不塌）。
+              <button
+                type="button"
+                aria-label={t('tasks.paneRestore')}
+                onClick={() => focusPane(pane.paneId)}
+                className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 border border-dashed border-edge/[0.12] text-neutral-600 transition-colors hover:bg-edge/[0.04] hover:text-neutral-400"
+              >
+                <Terminal className="size-4" />
+                <span className="text-xs">{t('tasks.webTerminalMinimized')}</span>
+              </button>
             ) : (
               <div className="relative min-h-0 flex-1">
                 <TerminalView instanceId={pane.instanceId} initialCommand={pane.initialCommand} />
@@ -439,10 +464,10 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
   );
 }
 
-/** overlay 全屏面（主窗弹层）：有 pane 才渲染。 */
+/** overlay 全屏面（主窗弹层）：有未收起的 pane 才渲染（全最小化 = 面退场，账保留）。 */
 export function TerminalPanesOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
   const state = useTermPanes();
-  const count = Object.values(state.panes).filter((p) => p.slot === 'overlay').length;
+  const count = Object.values(state.panes).filter((p) => p.slot === 'overlay' && !p.minimized).length;
   if (!open || count === 0) return null;
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-neutral-950/95 p-2 sm:p-4">
