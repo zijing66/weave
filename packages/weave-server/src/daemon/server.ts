@@ -74,7 +74,7 @@ import type { WorktreeGitExec } from './worktree.js';
 import { DAEMON_HOST } from './port.js';
 import { handleAuthRoutes } from './auth-routes.js';
 import { handleShareAdminRoutes, handleShareGuestRoutes } from './share-routes.js';
-import { shareAccessOf, touchViewer, viewerIdOf } from './share-auth.js';
+import { issueShareSession, shareAccessOf, shareCookie, touchViewer, viewerIdOf } from './share-auth.js';
 import type { ShareAccessVerifier } from '../runtime/terminal/ws-endpoint.js';
 import { handleAiRoutes } from './ai-routes.js';
 import type { AuthService } from './dashboard-auth.js';
@@ -731,8 +731,16 @@ async function handleRequest(
     // 观众账：连接即在看，之后每 30s 摸一次（SSE 本身没有「还在」的拍子，
     // 观看数是 90s 时间窗口径）；连接断 = 停摸，窗过了自然出账。
     touchViewer(share.id, viewerIdOf(req.headers) ?? 'anon');
+    // 凭据滑动续期：SSE 是常驻长连接、自己不发请求，30s 摸观看账时顺带换发
+    // cookie——否则访客开着页面不动，10 分钟后数据面 401 回密码门。
+    const reissue = (): void => {
+      if (!deps.auth) return;
+      res.setHeader('set-cookie', shareCookie(issueShareSession(deps.auth.sessionSecret(), share.id)));
+    };
+    reissue();
     const viewerBeat = setInterval(() => {
       touchViewer(share.id, viewerIdOf(req.headers) ?? 'anon');
+      reissue();
     }, 30_000);
     viewerBeat.unref?.();
     req.on('close', () => clearInterval(viewerBeat));
