@@ -19,6 +19,14 @@ const entryFields = {
   target: { type: 'string', enum: ['web', 'external'], description: 'web = Runtime Host PTY (viewable/stoppable in the dashboard); external = an external terminal window (no exit tracking, cannot be stopped remotely)' },
   autostart: { type: 'boolean', description: 'start automatically when the runtime host connects (web target only)' },
   sandbox: { type: 'string', enum: ['none', 'light', 'strict'], description: 'resource-limit tier — resource limits, NOT a security boundary' },
+  sandboxLimits: {
+    type: 'object',
+    properties: {
+      memoryBytes: { type: 'number', description: 'strict-tier per-process memory cap in bytes (default 1 GiB when unset)' },
+      cpuRate: { type: 'number', description: 'strict-tier CPU hard cap in 1/10000 of TOTAL machine capacity (2500 = 25% of all cores; 100..10000)' },
+    },
+    description: 'strict-tier numeric caps; only applied when sandbox=strict. Evaluate against the machine specs (totalMemoryBytes / logicalCores) before choosing — e.g. a dev server usually deserves more than the 1 GiB default; a CPU-bound batch job deserves a tighter cap.',
+  },
 } as const;
 
 export const LAUNCH_TOOLS = [
@@ -28,6 +36,13 @@ export const LAUNCH_TOOLS = [
       'Full launch picture of one project: every entry with its live instances and full instance history (status / exitCode / errorMessage). Read this before and after launch_run — the run call returning 200 only means the instance was queued; the truth is the status here. Returns { entries: [{ entry, live, history }] }.',
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
     outputSchema: { type: 'object', properties: { entries: { type: 'array', items: STATE_ENTRY_REF } }, required: ['entries'] },
+  },
+  {
+    name: 'launch_sandbox_capabilities',
+    description:
+      'Sandbox capability probe for this machine: which tiers are available (light/strict) with reasons when not, plus machine specs — totalMemoryBytes and logicalCores — to evaluate strict-tier caps against (cpuRate is 1/10000 of TOTAL capacity; memoryBytes is per-process bytes). Call before launch_create/launch_update with sandbox=strict. Returns { platform, light, strict, reasons, totalMemoryBytes, logicalCores }.',
+    inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
+    outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'launch_create',
@@ -99,6 +114,8 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
   switch (name) {
     case 'launch_state':
       return { method: 'GET', path: `${base(args)}/state` };
+    case 'launch_sandbox_capabilities':
+      return { method: 'GET', path: `${base(args)}/sandbox-capabilities` };
     case 'launch_create':
       return {
         method: 'POST',
@@ -111,6 +128,7 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           ...(args.target === undefined ? {} : { target: args.target }),
           ...(args.autostart === undefined ? {} : { autostart: args.autostart }),
           ...(args.sandbox === undefined ? {} : { sandbox: args.sandbox }),
+          ...(args.sandboxLimits === undefined ? {} : { sandboxLimits: args.sandboxLimits }),
         },
       };
     case 'launch_update':
@@ -125,6 +143,7 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           ...(args.target === undefined ? {} : { target: args.target }),
           ...(args.autostart === undefined ? {} : { autostart: args.autostart }),
           ...(args.sandbox === undefined ? {} : { sandbox: args.sandbox }),
+          ...(args.sandboxLimits === undefined ? {} : { sandboxLimits: args.sandboxLimits }),
         },
       };
     case 'launch_delete':

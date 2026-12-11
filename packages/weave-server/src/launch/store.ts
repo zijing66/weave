@@ -22,6 +22,8 @@ export interface LaunchEntry {
   /** 仅 target=web 生效；external 条目在表单置灰。 */
   autostart: boolean;
   sandbox: 'none' | 'light' | 'strict';
+  /** strict 档的硬限数值（缺省回落 1GB / 25% 全机）；light/none 忽略。 */
+  sandboxLimits?: { memoryBytes?: number; cpuRate?: number };
   createdAt: string;
   updatedAt: string;
 }
@@ -80,9 +82,24 @@ function normalizeEntry(raw: unknown): LaunchEntry | null {
     target: p.target === 'external' ? 'external' : 'web',
     autostart: p.autostart === true,
     sandbox: p.sandbox === 'light' || p.sandbox === 'strict' ? p.sandbox : 'none',
+    sandboxLimits: normalizeLimits(p.sandboxLimits),
     createdAt: typeof p.createdAt === 'string' ? p.createdAt : now,
     updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now,
   };
+}
+
+/** strict 硬限清洗：正数才收（0/负/非数 = 字段缺席）；cpuRate 收敛 [100,10000]（1%~100% 全机）。 */
+function normalizeLimits(raw: unknown): { memoryBytes?: number; cpuRate?: number } | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const p = raw as { memoryBytes?: unknown; cpuRate?: unknown };
+  const out: { memoryBytes?: number; cpuRate?: number } = {};
+  if (typeof p.memoryBytes === 'number' && Number.isFinite(p.memoryBytes) && p.memoryBytes > 0) {
+    out.memoryBytes = Math.floor(p.memoryBytes);
+  }
+  if (typeof p.cpuRate === 'number' && Number.isFinite(p.cpuRate) && p.cpuRate > 0) {
+    out.cpuRate = Math.min(10_000, Math.max(100, Math.floor(p.cpuRate)));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function newEntryId(): string {

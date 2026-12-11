@@ -12,6 +12,8 @@ export interface LaunchEntryRow {
   target: 'web' | 'external';
   autostart: boolean;
   sandbox: 'none' | 'light' | 'strict';
+  /** strict 档硬限数值（缺省 = server 侧 1 GiB / 25% 全机）。 */
+  sandboxLimits?: { memoryBytes?: number; cpuRate?: number };
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +38,9 @@ export interface SandboxCapabilities {
   light: boolean;
   strict: boolean;
   reasons: { light?: string; strict?: string };
+  /** 机器规格（strict 数值评估基准；拿不到 = 0 视为未知）。 */
+  totalMemoryBytes: number;
+  logicalCores: number;
 }
 
 export const launchApi = {

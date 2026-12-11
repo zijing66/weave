@@ -359,6 +359,13 @@ function LaunchEntryEditor({
   const [target, setTarget] = useState<'web' | 'external'>(base?.target ?? 'web');
   const [autostart, setAutostart] = useState(base?.autostart ?? false);
   const [sandbox, setSandbox] = useState<'none' | 'light' | 'strict'>(base?.sandbox ?? 'none');
+  // strict 数值（编辑器用 GiB / % 全机两个友好单位；存盘换算回字节 / 万分比）
+  const [memGiB, setMemGiB] = useState(
+    base?.sandboxLimits?.memoryBytes ? String(Math.round(base.sandboxLimits.memoryBytes / (1024 ** 3) * 10) / 10) : '1',
+  );
+  const [cpuPercent, setCpuPercent] = useState(
+    base?.sandboxLimits?.cpuRate ? String(base.sandboxLimits.cpuRate / 100) : '25',
+  );
   const [sandboxCaps, setSandboxCaps] = useState<SandboxCapabilities | null>(null);
   const [busy, setBusy] = useState(false);
   const valid = name.trim() !== '' && command.trim() !== '';
@@ -379,7 +386,24 @@ function LaunchEntryEditor({
   const save = (): void => {
     if (!valid || busy) return;
     setBusy(true);
-    const body = { name: name.trim(), command: command.trim(), cwd: cwd.trim() || '.', target, autostart: target === 'web' && autostart, sandbox };
+    const mem = Number.parseFloat(memGiB);
+    const cpu = Number.parseFloat(cpuPercent);
+    const body = {
+      name: name.trim(),
+      command: command.trim(),
+      cwd: cwd.trim() || '.',
+      target,
+      autostart: target === 'web' && autostart,
+      sandbox,
+      ...(sandbox === 'strict'
+        ? {
+            sandboxLimits: {
+              ...(Number.isFinite(mem) && mem > 0 ? { memoryBytes: Math.round(mem * 1024 ** 3) } : {}),
+              ...(Number.isFinite(cpu) && cpu > 0 ? { cpuRate: Math.round(cpu * 100) } : {}),
+            },
+          }
+        : {}),
+    };
     const call = base ? api.launchUpdate(projectId, base.id, body) : api.launchCreate(projectId, body);
     call.then(onSaved).catch(() => {}).finally(() => setBusy(false));
   };
@@ -447,6 +471,34 @@ function LaunchEntryEditor({
               className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2.5 py-1.5 font-mono text-xs text-neutral-100 outline-none focus:border-blue-500/60"
             />
           </label>
+          {sandbox === 'strict' && (
+            <div className="flex gap-2">
+              <label className="block flex-1">
+                <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldMemCap')}</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    value={memGiB}
+                    onChange={(e) => setMemGiB(e.target.value)}
+                    inputMode="decimal"
+                    className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+                  />
+                  <span className="shrink-0 text-10 text-neutral-500">GiB</span>
+                </div>
+              </label>
+              <label className="block flex-1">
+                <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldCpuCap')}</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    value={cpuPercent}
+                    onChange={(e) => setCpuPercent(e.target.value)}
+                    inputMode="decimal"
+                    className="w-full rounded-lg border border-edge/[0.1] bg-neutral-800 px-2 py-1.5 text-xs text-neutral-100 outline-none focus:border-blue-500/60"
+                  />
+                  <span className="shrink-0 text-10 text-neutral-500">%</span>
+                </div>
+              </label>
+            </div>
+          )}
           <label className={cn('flex items-center gap-2', target === 'external' && 'opacity-50')}>
             <input
               type="checkbox"

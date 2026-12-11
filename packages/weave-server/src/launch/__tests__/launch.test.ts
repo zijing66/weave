@@ -206,4 +206,46 @@ describe('launch core（执行核：CRUD + 状态 + run 闸）', () => {
     await runEntry(deps, 1, light.id);
     expect(spawned[2]!.sandbox).toEqual({ tier: 'light' });
   });
+
+  it('sandboxLimits：条目数值透传 run；非法数值 400；cpuRate 收敛 [100,10000]', async () => {
+    const { deps } = ctx;
+    const spawned: Array<{ sandbox?: { tier: string; memoryBytes?: number; cpuRate?: number } | undefined }> = [];
+    (deps as { runtimeSupervisor?: unknown }).runtimeSupervisor = {
+      spawnInstance: async (_payload: unknown, _meta: unknown, opts?: { sandbox?: { tier: string; memoryBytes?: number; cpuRate?: number } }) => {
+        spawned.push({ sandbox: opts?.sandbox });
+      },
+    };
+    await expect(
+      createEntry(deps, 1, { name: 'x', command: 'a', sandbox: 'strict', sandboxLimits: { memoryBytes: -5 } }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      createEntry(deps, 1, { name: 'x', command: 'a', sandbox: 'strict', sandboxLimits: { cpuRate: 50 } }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const entry = await createEntry(deps, 1, {
+      name: 's2',
+      command: 'echo hi',
+      sandbox: 'strict',
+      sandboxLimits: { memoryBytes: 4 * 1024 ** 3, cpuRate: 8000 },
+    });
+    await runEntry(deps, 1, entry.id);
+    expect(spawned[0]!.sandbox).toEqual({ tier: 'strict', memoryBytes: 4 * 1024 ** 3, cpuRate: 8000 });
+
+    // 只给内存不给 CPU：CPU 回落缺省 2500
+    const memOnly = await createEntry(deps, 1, {
+      name: 's3',
+      command: 'echo hi',
+      sandbox: 'strict',
+      sandboxLimits: { memoryBytes: 512 * 1024 ** 2 },
+    });
+    await runEntry(deps, 1, memOnly.id);
+    expect(spawned[1]!.sandbox).toEqual({ tier: 'strict', memoryBytes: 512 * 1024 ** 2, cpuRate: 2500 });
+  });
+
+  it('sandboxCapabilities 带机器规格（本机应为正数）', async () => {
+    const { sandboxCapabilities } = await import('../core.js');
+    const caps = await sandboxCapabilities();
+    expect(caps.totalMemoryBytes).toBeGreaterThan(0);
+    expect(caps.logicalCores).toBeGreaterThan(0);
+  });
 });

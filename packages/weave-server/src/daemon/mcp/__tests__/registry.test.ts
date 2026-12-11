@@ -573,6 +573,7 @@ describe('MCP 注册表', () => {
       expect(tools).toHaveLength(LAUNCH_TOOLS.length);
       expect(tools.map((t) => t.name)).toEqual([
         'launch_state',
+        'launch_sandbox_capabilities',
         'launch_create',
         'launch_update',
         'launch_delete',
@@ -648,6 +649,7 @@ describe('MCP 注册表', () => {
     };
     const LAUNCH_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
       launch_state: { projectId },
+      launch_sandbox_capabilities: { projectId },
       launch_create: { projectId, name: 'x', command: 'echo hi' },
       launch_update: { projectId, entryId: 'le-x', name: 'y' },
       launch_delete: { projectId, entryId: 'le-x' },

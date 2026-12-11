@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { connect, createServer, type Socket } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -350,7 +351,14 @@ function posixSandboxWrap(
   const props: string[] = [];
   if (sandbox.tier === 'strict') {
     if (sandbox.memoryBytes) props.push('-p', `MemoryMax=${sandbox.memoryBytes}`);
-    if (sandbox.cpuRate) props.push('-p', `CPUQuota=${sandbox.cpuRate / 100}%`);
+    if (sandbox.cpuRate) {
+      // cpuRate 语义 = 占全机总容量万分比（Windows Job 同一口径）；systemd
+      // CPUQuota 是**单核百分比**（200% = 2 核）——按核数放大换算，缺省核数
+      // 拿不到就退 100%（1 核），宁紧勿松。
+      const cores = availableParallelism();
+      const quotaPercent = Math.max(1, Math.round((sandbox.cpuRate / 10_000) * cores * 100));
+      props.push('-p', `CPUQuota=${quotaPercent}%`);
+    }
     props.push('-p', `Nice=10`);
   } else {
     props.push('-p', 'Nice=10');
