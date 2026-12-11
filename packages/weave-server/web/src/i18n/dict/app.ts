@@ -106,6 +106,11 @@ export const appZh = {
   'dashboard.hostStopConfirm': '将优雅退出 Runtime Host，其上全部 headless 实例会一并终止。停止后不再自动拉起（点「启动」恢复）。',
   'dashboard.hostRestartConfirm': '将重启 Runtime Host，其上全部 headless 实例会一并终止，随后自动拉起新的 Host 进程。',
   'dashboard.hostActionFail': 'Runtime Host 操作失败：{err}',
+  'dashboard.hostStarting': '启动中…',
+  'dashboard.hostStopping': '停止中…',
+  'dashboard.hostRestarting': '重启中…',
+  'dashboard.hostTransitionTimeout': 'Runtime Host 状态确认超时，以卡片显示为准。',
+  'dashboard.hostRunningInstances': '{n} 个运行中',
   'dashboard.sysTitle': '全局系统（整机）',
   'dashboard.sysUnavailable': '本机暂采不到系统读数',
   'dashboard.sysCpu': 'CPU',
@@ -394,6 +399,11 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'dashboard.hostStopConfirm': 'Gracefully exits the Runtime Host; all headless instances on it will be terminated. It stays down until you press Start.',
   'dashboard.hostRestartConfirm': 'Restarts the Runtime Host; all headless instances on it will be terminated, then a new Host process is started automatically.',
   'dashboard.hostActionFail': 'Runtime Host action failed: {err}',
+  'dashboard.hostStarting': 'Starting…',
+  'dashboard.hostStopping': 'Stopping…',
+  'dashboard.hostRestarting': 'Restarting…',
+  'dashboard.hostTransitionTimeout': 'Runtime Host state confirmation timed out; the card shows the current state.',
+  'dashboard.hostRunningInstances': '{n} running',
 
   // —— Project sidebar ——
   'project.globalConfig': 'Global config',

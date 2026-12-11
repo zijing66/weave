@@ -40,6 +40,8 @@ export interface SystemHistoryPoint {
 export interface MetricsSnapshot {
   daemon: { cpuPercent: number; memRssBytes: number };
   host: { cpuPercent: number; memRssBytes: number } | null;
+  /** Host 上活实例数（resource.updated 自报清单带 osPid 的条目）；Host 离线 = 0。 */
+  hostRunningInstances: number;
   agents: MetricsAgentSample[];
   history: Array<{ at: string; daemonCpuPercent: number; hostCpuPercent?: number }>;
   /** 全局系统读数（整机 CPU/内存/磁盘）；采不到 = null。 */

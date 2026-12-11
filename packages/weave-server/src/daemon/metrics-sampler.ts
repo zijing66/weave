@@ -87,6 +87,8 @@ export interface MetricsHistoryPoint {
 export interface MetricsSnapshot {
   daemon: { cpuPercent: number; memRssBytes: number };
   host: { cpuPercent: number; memRssBytes: number; at: number } | null;
+  /** Host 上活实例数（resource.updated 自报清单带 osPid 的条目）；Host 离线 = 0。 */
+  hostRunningInstances: number;
   agents: MetricsAgentSample[];
   history: MetricsHistoryPoint[];
   /** 全局系统读数（整机 CPU/内存/磁盘）；采不到 = null（macOS 暂缺席）。 */
@@ -229,6 +231,8 @@ export class MetricsSampler {
       host: stale || !this.hostReport
         ? null
         : { cpuPercent: this.hostReport.hostCpuPercent, memRssBytes: this.hostReport.hostMemRssBytes, at: this.hostSeenAt },
+      hostRunningInstances:
+        !stale && this.hostReport ? this.hostReport.instances.filter((i) => i.osPid !== undefined).length : 0,
       agents: [...this.agentSamples.values()],
       history: this.history,
       system: this.systemSample,
