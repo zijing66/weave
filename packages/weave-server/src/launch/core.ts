@@ -21,6 +21,7 @@ export interface EntryInput {
   target?: unknown;
   autostart?: unknown;
   sandbox?: unknown;
+  sandboxLimits?: unknown;
 }
 
 /** 表单/请求体的逐字段校验；非法字段报原文（400 的 error 走它）。 */
@@ -57,6 +58,24 @@ export function validateEntryInput(body: EntryInput): string | null {
   ) {
     return 'sandbox must be "none" | "light" | "strict"';
   }
+  if (body.sandboxLimits !== undefined && body.sandboxLimits !== null) {
+    if (typeof body.sandboxLimits !== 'object' || Array.isArray(body.sandboxLimits)) {
+      return 'sandboxLimits must be an object ({ memoryBytes?, cpuRate? })';
+    }
+    const limits = body.sandboxLimits as { memoryBytes?: unknown; cpuRate?: unknown };
+    if (
+      limits.memoryBytes !== undefined &&
+      (typeof limits.memoryBytes !== 'number' || !Number.isFinite(limits.memoryBytes) || limits.memoryBytes <= 0)
+    ) {
+      return 'sandboxLimits.memoryBytes must be a positive number (bytes)';
+    }
+    if (
+      limits.cpuRate !== undefined &&
+      (typeof limits.cpuRate !== 'number' || !Number.isFinite(limits.cpuRate) || limits.cpuRate < 100 || limits.cpuRate > 10_000)
+    ) {
+      return 'sandboxLimits.cpuRate must be 100..10000 (1%..100% of total machine capacity)';
+    }
+  }
   return null;
 }
 
@@ -76,8 +95,26 @@ function applyInput(entry: LaunchEntry, body: EntryInput, now: string): LaunchEn
       body.sandbox === 'none' || body.sandbox === 'light' || body.sandbox === 'strict'
         ? body.sandbox
         : entry.sandbox,
+    sandboxLimits:
+      body.sandboxLimits === undefined
+        ? entry.sandboxLimits
+        : sanitizeLimits(body.sandboxLimits),
     updatedAt: now,
   };
+}
+
+/** 校验后的落档清洗（与 store.normalizeLimits 同判据）：正数才收、cpuRate 收敛。 */
+function sanitizeLimits(raw: unknown): { memoryBytes?: number; cpuRate?: number } | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const p = raw as { memoryBytes?: unknown; cpuRate?: unknown };
+  const out: { memoryBytes?: number; cpuRate?: number } = {};
+  if (typeof p.memoryBytes === 'number' && Number.isFinite(p.memoryBytes) && p.memoryBytes > 0) {
+    out.memoryBytes = Math.floor(p.memoryBytes);
+  }
+  if (typeof p.cpuRate === 'number' && Number.isFinite(p.cpuRate) && p.cpuRate > 0) {
+    out.cpuRate = Math.min(10_000, Math.max(100, Math.floor(p.cpuRate)));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export async function listEntries(deps: LaunchCoreDeps, projectId: number): Promise<LaunchEntry[]> {
@@ -264,7 +301,7 @@ export async function runEntry(
       instanceId,
       headlessEnv: false,
       launchEntryId: entryId,
-      sandbox: sandboxParamsOf(effective.sandbox),
+      sandbox: sandboxParamsOf(effective.sandbox, effective.sandboxLimits),
     },
   );
   if (!spawned.ok) throw new LaunchError(spawned.status, spawned.error);
@@ -343,37 +380,48 @@ export class LaunchError extends Error {
 
 /**
  * sandbox 档 → Host 侧参数（2026-12-10 计划 §9）：light = 优先级降级（无内存/CPU
- * 硬限）；strict = 内存 1GB 硬限 + CPU 25% 全机 HARD_CAP（缺省档；正式分档 UI 在
- * 能力面就绪后随批次 4 收尾接出）。Host 侧平台不支持时如实降级运行。
+ * 硬限）；strict = 条目级数值（`sandboxLimits`），缺省回落 1GB 内存 + 25% 全机
+ * CPU HARD_CAP。Host 侧平台不支持时如实降级运行。
  */
-function sandboxParamsOf(tier: 'none' | 'light' | 'strict'):
-  | { tier: 'light' | 'strict'; memoryBytes?: number; cpuRate?: number }
-  | undefined {
+function sandboxParamsOf(
+  tier: 'none' | 'light' | 'strict',
+  limits?: { memoryBytes?: number; cpuRate?: number },
+): { tier: 'light' | 'strict'; memoryBytes?: number; cpuRate?: number } | undefined {
   if (tier === 'none') return undefined;
   if (tier === 'light') return { tier: 'light' };
-  return { tier: 'strict', memoryBytes: 1024 * 1024 * 1024, cpuRate: 2500 };
+  return {
+    tier: 'strict',
+    memoryBytes: limits?.memoryBytes ?? 1024 * 1024 * 1024,
+    cpuRate: limits?.cpuRate ?? 2500,
+  };
 }
 
 /**
  * sandbox 能力探测（server 单点，2026-12-10 计划 §9）：平台 × koffi 可载性 ×
- * systemd user 实例。前端只渲染这里答的档位，不自判平台。
+ * systemd user 实例 + 机器规格（总内存/逻辑核——agent 与 UI 据此评估 strict
+ * 数值：cpuRate 是占全机总容量的万分比，内存是绝对字节）。前端只渲染这里答
+ * 的档位，不自判平台。
  */
 export async function sandboxCapabilities(): Promise<{
   platform: string;
   light: boolean;
   strict: boolean;
   reasons: { light?: string; strict?: string };
+  totalMemoryBytes: number;
+  logicalCores: number;
 }> {
   const platform = process.platform;
+  const machine = await machineSpecs();
   if (platform === 'win32') {
     try {
       const { koffiAvailable } = await import('../runtime/adapters/windows-job.js');
-      if (koffiAvailable()) return { platform, light: true, strict: true, reasons: {} };
+      if (koffiAvailable()) return { platform, light: true, strict: true, reasons: {}, ...machine };
       return {
         platform,
         light: false,
         strict: false,
         reasons: { light: 'koffi unavailable', strict: 'koffi unavailable' },
+        ...machine,
       };
     } catch {
       return {
@@ -381,18 +429,20 @@ export async function sandboxCapabilities(): Promise<{
         light: false,
         strict: false,
         reasons: { light: 'koffi unavailable', strict: 'koffi unavailable' },
+        ...machine,
       };
     }
   }
   if (platform === 'linux') {
     const ok = await systemdUserAvailable();
     return ok
-      ? { platform, light: true, strict: true, reasons: {} }
+      ? { platform, light: true, strict: true, reasons: {}, ...machine }
       : {
           platform,
           light: false,
           strict: false,
           reasons: { light: 'systemd user session unavailable', strict: 'systemd user session unavailable' },
+          ...machine,
         };
   }
   return {
@@ -403,7 +453,19 @@ export async function sandboxCapabilities(): Promise<{
       light: `sandbox is not supported on ${platform} yet`,
       strict: `sandbox is not supported on ${platform} yet`,
     },
+    ...machine,
   };
+}
+
+/** 机器规格（评估 strict 数值的基准；拿不到回 0——调用方按「未知」渲染）。 */
+async function machineSpecs(): Promise<{ totalMemoryBytes: number; logicalCores: number }> {
+  try {
+    const si = (await import('systeminformation')).default;
+    const [mem, cpu] = await Promise.all([si.mem(), si.cpu()]);
+    return { totalMemoryBytes: mem.total, logicalCores: cpu.cores };
+  } catch {
+    return { totalMemoryBytes: 0, logicalCores: 0 };
+  }
 }
 
 /** systemd user 实例探测：`systemd-run --user --scope true` 一次跑通即在。 */
