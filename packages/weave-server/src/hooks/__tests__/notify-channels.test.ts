@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { sendToChannel, feishuSign, dingtalkSign } from '../notify-channels.js';
+import { sendToChannel, sendEmailDirect, emailRecipientAllowed, feishuSign, dingtalkSign } from '../notify-channels.js';
 import type { NotifyChannelRow } from '../../repositories/notify-channels.js';
 
 /**
@@ -105,6 +105,29 @@ describe('sendToChannel', () => {
     expect(result).toMatchObject({ ok: false, status: 'failed', error: 'HTTP 500' });
   });
 
+  it('HTTP 200 + 平台业务码非零 = failed（假成功根治）', async () => {
+    for (const [kind, config, text] of [
+      ['wecom', { url: 'https://qy' }, '{"errcode":45009,"errmsg":"api quota exceeded"}'],
+      ['feishu', { url: 'https://fs' }, '{"code":19021,"msg":"sign match fail"}'],
+      ['dingtalk', { url: 'https://dd' }, '{"errcode":310000,"errmsg":"sign not match"}'],
+      ['serverchan', { sendKey: 'SCT' }, '{"code":40001,"message":"invalid key"}'],
+      ['pushplus', { token: 't' }, '{"code":903,"msg":"token invalid"}'],
+    ] as const) {
+      const { fn } = fakeFetch(200, text);
+      const result = await sendToChannel(channel(kind, config), payload, fn);
+      expect(result.ok, `${kind} should be failed on ${text}`).toBe(false);
+      expect(result.error).toMatch(/platform error/);
+    }
+  });
+
+  it('业务码为 0 / 非 JSON / 无业务码 = 照常成功', async () => {
+    for (const text of ['{"errcode":0,"errmsg":"ok"}', 'not json', '{"html":"ok"}']) {
+      const { fn } = fakeFetch(200, text);
+      const result = await sendToChannel(channel('wecom', { url: 'https://qy' }), payload, fn);
+      expect(result.ok, text).toBe(true);
+    }
+  });
+
   it('邮件缺 host/to = failed 且不抛', async () => {
     const result = await sendToChannel(channel('email', {}), payload);
     expect(result.ok).toBe(false);
@@ -124,5 +147,46 @@ describe('sendToChannel', () => {
     expect(mockNodemailer.sendMail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'a@b.c', subject: 'Title', text: 'Body' }),
     );
+  });
+});
+
+describe('sendEmailDirect（通用邮件）', () => {
+  it('override 覆盖收件人 + 附件 + HTML（text 为剥标签降级）', async () => {
+    mockNodemailer.sendMail.mockClear();
+    const result = await sendEmailDirect(
+      { host: 'smtp.example', to: 'default@b.c', allowedToDomain: 'b.c' },
+      payload,
+      { to: 'x@b.c', cc: 'y@b.c', html: true, attachments: ['C:/tmp/report.pdf'] },
+    );
+    expect(result).toMatchObject({ ok: true });
+    expect(mockNodemailer.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'x@b.c',
+        cc: 'y@b.c',
+        html: 'Body',
+        text: 'Body',
+        attachments: [{ path: 'C:/tmp/report.pdf' }],
+      }),
+    );
+  });
+
+  it('收件人越 allowedToDomain 白名单 = failed 不发', async () => {
+    mockNodemailer.sendMail.mockClear();
+    const result = await sendEmailDirect(
+      { host: 'smtp.example', to: 'a@b.c', allowedToDomain: 'b.c' },
+      payload,
+      { to: 'x@other.com' },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('allowed domain');
+    expect(mockNodemailer.sendMail).not.toHaveBeenCalled();
+  });
+
+  it('白名单空 = 不限；分号/逗号多收件人逐个判', () => {
+    const cfg = { allowedToDomain: 'Company.COM' };
+    expect(emailRecipientAllowed(cfg, 'a@company.com')).toBe(true);
+    expect(emailRecipientAllowed(cfg, 'a@company.com; b@company.com')).toBe(true);
+    expect(emailRecipientAllowed(cfg, 'a@company.com,x@other.com')).toBe(false);
+    expect(emailRecipientAllowed({ to: 'a@b.c' }, 'anyone@anywhere.io')).toBe(true);
   });
 });

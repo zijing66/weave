@@ -16,6 +16,7 @@ export interface NotifyChannelConfig {
   to?: string;
   sendKey?: string;
   token?: string;
+  allowedToDomain?: string;
 }
 
 export interface NotifyChannelRow {
@@ -41,6 +42,28 @@ export interface NotifySendResult {
   error?: string;
 }
 
+export interface NotifyEmailInput {
+  channelId?: string;
+  config?: Partial<NotifyChannelConfig>;
+  to: string;
+  cc?: string;
+  bcc?: string;
+  subject: string;
+  body: string;
+  html?: boolean;
+  attachments?: string[];
+}
+
+/** 各通道的官方入口：表单 hint 给「去哪申请 key / 建机器人」的指引。 */
+export const NOTIFY_GUIDE_URL: Record<NotifyChannelKind, string> = {
+  wecom: 'https://developer.work.weixin.qq.com/document/path/91770',
+  feishu: 'https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot',
+  dingtalk: 'https://open.dingtalk.com/document/robots/custom-robot-access',
+  email: 'https://support.microsoft.com/zh-cn/office/outlook-%E7%9A%84-imap-%E8%AE%BE%E7%BD%AE',
+  serverchan: 'https://sct.ftqq.com/docs/getting-started/sendkey/',
+  pushplus: 'https://www.pushplus.plus/doc/',
+};
+
 export const notifyApi = {
   listNotifyChannels: () => apiFetch<{ channels: NotifyChannelRow[] }>('/notify/channels'),
   createNotifyChannel: (input: NotifyChannelInput) =>
@@ -58,5 +81,10 @@ export const notifyApi = {
   testNotifyChannel: (id: string) =>
     apiFetch<{ result: NotifySendResult }>(`/notify/channels/${encodeURIComponent(id)}/test`, {
       method: 'POST',
+    }),
+  sendEmail: (input: NotifyEmailInput) =>
+    apiFetch<{ result: NotifySendResult }>('/notify/email', {
+      method: 'POST',
+      body: JSON.stringify(input),
     }),
 };

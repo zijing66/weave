@@ -29,12 +29,14 @@ const RESPONSE_TRUNCATE = 4_096;
  * 出站 POST 的唯一 HTTP 边界（hook 规则与编排出口共用）：仅 http/https、5s 超时、
  * 响应体截断 4KB、可选 HMAC-SHA256 签名头 `X-Weave-Signature: sha256=<hex>`
  * （secret 即签名密钥）。body 为任意可序列化载荷（形状归调用方）。
+ * `codeProbe`：HTTP 2xx 后再探响应体的平台业务码（群机器人 200+errcode≠0 的拒收）。
  */
 export async function postJson(
   rawUrl: string,
   secret: string | undefined,
   body: unknown,
   fetchImpl: typeof fetch = fetch,
+  codeProbe?: (bodyText: string) => string | null,
 ): Promise<WebhookResult> {
   let url: URL;
   try {
@@ -64,6 +66,10 @@ export async function postJson(
     });
     const text = (await res.text()).slice(0, RESPONSE_TRUNCATE);
     if (res.ok) {
+      const probe = codeProbe?.(text);
+      if (probe) {
+        return { ok: false, status: 'failed', error: probe, output: text };
+      }
       return { ok: true, status: 'succeeded', output: text || `HTTP ${res.status}` };
     }
     return { ok: false, status: 'failed', error: `HTTP ${res.status}`, output: text };

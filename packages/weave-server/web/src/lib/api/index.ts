@@ -243,7 +243,9 @@ export type {
   NotifyChannelRow,
   NotifyChannelInput,
   NotifySendResult,
+  NotifyEmailInput,
 } from './notify';
+export { notifyApi, NOTIFY_GUIDE_URL } from './notify';
 export type { ProjectHarness, ProjectRow, TerminalTarget, TerminalPane, AgentInstanceRow, SessionTerminal, HarnessCheck, ProjectStorage, ProjectStorageResult, MoveProgress, MoveStatus } from './projects';
 export type { LaunchEntryRow, LaunchStateEntry, SandboxCapabilities } from './launch-api';
 export type { ShareRow, ShareCreateResult, ShareDanmakuRow } from './shares';

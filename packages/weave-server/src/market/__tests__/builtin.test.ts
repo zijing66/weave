@@ -103,6 +103,7 @@ describe('内置仓落地（market/builtin）', () => {
       'scope-discipline',
       'state-accuracy',
       'weave-launch',
+      'weave-notify',
       'weave-orchestration',
       'weave-pet-hatcher',
       'weave-plugin-creator',

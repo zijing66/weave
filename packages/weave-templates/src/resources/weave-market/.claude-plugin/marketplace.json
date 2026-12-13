@@ -96,6 +96,12 @@
       "source": "./plugins/core-skills/weave-launch"
     },
     {
+      "name": "weave-notify",
+      "description": "Outbound notifications and general-purpose email (attachments/HTML/CC) via the weave daemon HTTP API using the project's own token; also tests channel availability",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/weave-notify"
+    },
+    {
       "name": "weave-pet-hatcher",
       "description": "Hatch a weave desktop pet: generate spritesheet rows, assemble the codex-compatible v2 atlas, validate, and install into the weave pets data dir",
       "version": "0.1.0",

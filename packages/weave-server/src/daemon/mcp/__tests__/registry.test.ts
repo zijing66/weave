@@ -11,6 +11,7 @@ import { toolRequest as sessionsToolRequest, SESSIONS_TOOLS } from '../sessions.
 import { toolRequest as projectsToolRequest, PROJECTS_TOOLS } from '../projects.js';
 import { toolRequest as eventsToolRequest, EVENTS_TOOLS } from '../events.js';
 import { toolRequest as launchToolRequest, LAUNCH_TOOLS } from '../launch.js';
+import { toolRequest as notifyToolRequest, NOTIFY_TOOLS } from '../notify.js';
 
 /**
  * MCP-1 对账测试（「及时更新」的机器侧底线）：每个工具转发的 path 必须命中
@@ -388,13 +389,14 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('内置 MCP 目录 = 五枚内置服务（user 档）', () => {
+  it('内置 MCP 目录 = 六枚内置服务（user 档）', () => {
     expect(MCP_SERVERS.map((s) => s.path)).toEqual([
       '/mcp',
       '/mcp/sessions',
       '/mcp/projects',
       '/mcp/events',
       '/mcp/launch',
+      '/mcp/notify',
     ]);
   });
 
@@ -602,9 +604,10 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('对账：weave-projects / weave-events / weave-launch 每个工具转发的请求都命中 daemon 路由（非 404）', { timeout: 30_000 }, async () => {
+  it('对账：weave-projects / weave-events / weave-launch / weave-notify 每个工具转发的请求都命中 daemon 路由（非 404）', { timeout: 30_000 }, async () => {
     const { openDatabase } = await import('../../../db/db.js');
     const { ProjectRepository } = await import('../../../repositories/projects.js');
+    const { NotifyChannelRepository } = await import('../../../repositories/notify-channels.js');
     const { createWeaveServer } = await import('../../../daemon/server.js');
     const { mkdtempSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
@@ -656,6 +659,11 @@ describe('MCP 注册表', () => {
       launch_run: { projectId, entryId: 'le-x' },
       launch_stop: { projectId, instanceId: 'wlp-x' },
     };
+    const NOTIFY_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
+      notify_channels: {},
+      notify_test: { channelId: 'nc-x' },
+      notify_send_email: { to: 'a@example.com', subject: 's', body: 'b' },
+    };
     try {
       // launch 对账要真 entryId（业务 404 与死路由 404 不可分）：先落两条真条目
       const entryIds: string[] = [];
@@ -671,10 +679,14 @@ describe('MCP 注册表', () => {
       LAUNCH_SAMPLE_ARGS.launch_update = { projectId, entryId: entryIds[0], name: 'y' };
       LAUNCH_SAMPLE_ARGS.launch_run = { projectId, entryId: entryIds[0] };
       LAUNCH_SAMPLE_ARGS.launch_delete = { projectId, entryId: entryIds[1] };
+      // notify 对账要真 channelId（测试发送 404 与死路由 404 不可分）：先落一条真通道
+      const notifyChannels = new NotifyChannelRepository(db);
+      NOTIFY_SAMPLE_ARGS.notify_test = { channelId: notifyChannels.create({ kind: 'wecom', name: 'recon', config: { url: 'https://qy.example' } }).id };
       for (const [toolRequest, sample, tools] of [
         [projectsToolRequest, PROJECT_SAMPLE_ARGS, PROJECTS_TOOLS],
         [eventsToolRequest, EVENT_SAMPLE_ARGS, EVENTS_TOOLS],
         [launchToolRequest, LAUNCH_SAMPLE_ARGS, LAUNCH_TOOLS],
+        [notifyToolRequest, NOTIFY_SAMPLE_ARGS, NOTIFY_TOOLS],
       ] as const) {
         for (const tool of tools) {
           const req = toolRequest(tool.name, sample[tool.name] ?? {});

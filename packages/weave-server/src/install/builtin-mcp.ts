@@ -48,4 +48,10 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
       '项目启动条目的增删改查/运行/停止/状态全景（daemon 托管的 Streamable HTTP MCP；仅本机）',
     path: '/mcp/launch',
   },
+  {
+    name: 'weave-notify',
+    description:
+      '外发通知通道列表/测试发送/通用邮件（附件、HTML、CC，走已配置的邮件通道或内联 SMTP；daemon 托管的 Streamable HTTP MCP；仅本机）',
+    path: '/mcp/notify',
+  },
 ];

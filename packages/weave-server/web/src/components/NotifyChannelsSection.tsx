@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Pencil, Plus, Send, Trash2 } from 'lucide-react';
-import { api, type NotifyChannelConfig, type NotifyChannelKind, type NotifyChannelRow } from '@/lib/api';
+import { ExternalLink, Loader2, Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { api, NOTIFY_GUIDE_URL, type NotifyChannelConfig, type NotifyChannelKind, type NotifyChannelRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { Switch } from '@/components/ui/switch';
@@ -41,7 +41,7 @@ const emptyDraft = (): Draft => ({ kind: 'wecom', name: '', config: {} });
 function needs(kind: NotifyChannelKind): Array<keyof NotifyChannelConfig> {
   switch (kind) {
     case 'email':
-      return ['host', 'port', 'secure', 'user', 'pass', 'from', 'to'];
+      return ['host', 'port', 'secure', 'user', 'pass', 'from', 'to', 'allowedToDomain'];
     case 'serverchan':
       return ['sendKey'];
     case 'pushplus':
@@ -63,6 +63,21 @@ const FIELD_LABEL: Record<string, MessageKey> = {
   to: 'settings.notifyTo',
   sendKey: 'settings.notifySendKey',
   token: 'settings.notifyToken',
+  allowedToDomain: 'settings.notifyAllowedToDomain',
+};
+
+const FIELD_PLACEHOLDER: Partial<Record<keyof NotifyChannelConfig, MessageKey>> = {
+  secret: 'settings.notifySecretOptional', // privacy-scan: ignore（i18n key，不是凭据）
+  allowedToDomain: 'settings.notifyAllowedToDomainOptional',
+};
+
+const GUIDE_KEY: Record<NotifyChannelKind, MessageKey> = {
+  wecom: 'settings.notifyGuideWecom',
+  feishu: 'settings.notifyGuideFeishu',
+  dingtalk: 'settings.notifyGuideDingtalk',
+  email: 'settings.notifyGuideEmail',
+  serverchan: 'settings.notifyGuideServerchan',
+  pushplus: 'settings.notifyGuidePushplus',
 };
 
 export function NotifyChannelsSection() {
@@ -223,6 +238,15 @@ export function NotifyChannelsSection() {
                 }
                 options={KINDS.map((k) => ({ value: k, label: t(KIND_KEY[k]) }))}
               />
+              <a
+                href={NOTIFY_GUIDE_URL[draft.kind]}
+                target="_blank"
+                rel="noreferrer"
+                className="mb-0.5 inline-flex items-center gap-1 text-11 text-blue-300 hover:underline"
+              >
+                {t('settings.notifyGuide')}
+                <ExternalLink className="h-3 w-3" />
+              </a>
             </label>
             <label className="flex min-w-40 flex-1 flex-col gap-1 text-11 text-neutral-400">
               {t('settings.notifyName')}
@@ -233,6 +257,8 @@ export function NotifyChannelsSection() {
               />
             </label>
           </div>
+
+          <p className="text-11 text-neutral-500">{t(GUIDE_KEY[draft.kind])}</p>
 
           <div className="grid gap-2 sm:grid-cols-2">
             {needs(draft.kind).map((field) => (
@@ -264,7 +290,9 @@ export function NotifyChannelsSection() {
                           : d,
                       )
                     }
-                    placeholder={field === 'secret' ? t('settings.notifySecretOptional') : undefined}
+                    placeholder={
+                      FIELD_PLACEHOLDER[field] ? t(FIELD_PLACEHOLDER[field]!) : undefined
+                    }
                   />
                 )}
               </label>

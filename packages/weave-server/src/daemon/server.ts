@@ -37,7 +37,7 @@ import type { SessionWatchRepository } from '../repositories/session-watches.js'
 import type { PushSubscriptionRepository } from '../repositories/push-subscriptions.js';
 import type { PushNotifier } from '../hooks/push-notify.js';
 import type { NotifyChannelRepository } from '../repositories/notify-channels.js';
-import type { sendToChannel } from '../hooks/notify-channels.js';
+import type { sendToChannel, sendEmailDirect } from '../hooks/notify-channels.js';
 import type {
   OrchestrationRepository,
   OrchestrationRunRepository,
@@ -240,6 +240,8 @@ export interface WeaveServerDeps {
   invalidate?: (key: string) => void;
   /** 通道测试发送（测试注入）；缺省 hooks/notify-channels 的 sendToChannel。 */
   notifySend?: typeof sendToChannel;
+  /** 通用邮件发送（测试注入）；缺省 hooks/notify-channels 的 sendEmailDirect。 */
+  notifyEmailSend?: typeof sendEmailDirect;
   /** 空闲订阅引擎（批 2）；创建即空闲段的 fire 依赖它。 */
   watchEngine?: Pick<WatchEngine, 'created'>;
   /** 跨会话编排定义存储；/messaging/orchestrations 依赖它。 */
@@ -912,6 +914,9 @@ function isPublicRequest(
   // launch 条目域（2026-12-10 计划）：项目 token 即凭证（Bearer 头），门内
   // routes/launch.ts 自建闸（恒时比对 + projectId 从 token 派生 + 归属校验）。
   if (pathname === '/launch' || pathname.startsWith('/launch/')) return true;
+  // 通知域 token 面（2026-12-13 裁决）：项目 token 即凭证——发送类操作开放给
+  // 全部项目会话，通道增删改与内联 SMTP config 门内收口 superagent（路由自把闸）。
+  if (pathname === '/notify/email' || pathname.startsWith('/notify/channels')) return true;
   // 扩展点的外部 webhook 扇入（F1 复活）：同样 token 即凭证（§1.6 接线清单）。
   if (pathname.startsWith('/webhooks/extensions/')) return true;
   // 联邦的对端通道（pairing 交换 / 心跳 / caps 互报 / call 服务门）：per-peer

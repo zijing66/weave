@@ -1,0 +1,8 @@
+{
+  "name": "weave-notify",
+  "version": "0.1.0",
+  "description": "Send outbound notifications and general-purpose email (attachments/HTML/CC) via the weave daemon HTTP API using the project's own token",
+  "author": {
+    "name": "weave"
+  }
+}

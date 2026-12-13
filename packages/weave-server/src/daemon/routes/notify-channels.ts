@@ -6,7 +6,23 @@ import {
   isNotifyChannelKind,
   type NotifyChannelConfig,
 } from '../../repositories/notify-channels.js';
-import { sendToChannel } from '../../hooks/notify-channels.js';
+import { sendToChannel, sendEmailDirect } from '../../hooks/notify-channels.js';
+import type { ProjectRow } from '../../repositories/projects.js';
+
+/**
+ * 认证三分（launch token 面先例）：
+ * - Bearer 项目 token：会话（项目 .weave/token）——只读脱敏清单、测试发送、发邮件
+ *   （必须走已配置通道的 channelId）；**通道增删改与内联 SMTP config 仅 superagent
+ *   项目**（用户裁决 2026-12-13：其他会话只可以发送邮件，不能修改邮件配置）。
+ * - dashboard 凭据（cookie / x-weave-local）：全量读写。
+ * - 都没有：401（/notify/* 在 isPublicRequest 豁免段内，门由本路由自把）。
+ */
+function bearerOf(req: IncomingMessage): string | null {
+  const header = req.headers?.['authorization'];
+  if (typeof header !== 'string') return null;
+  const m = header.match(/^Bearer\s+(.+)$/i);
+  return m ? m[1]!.trim() : null;
+}
 
 /** config 是平台凭据的并集；按 kind 校验必填项（写入口直接拒，不让坏通道落库）。 */
 const ConfigBody = z
@@ -22,6 +38,22 @@ const ConfigBody = z
     to: z.string().max(1_000).optional(),
     sendKey: z.string().max(300).optional(),
     token: z.string().max(300).optional(),
+    allowedToDomain: z.string().max(300).optional(),
+  })
+  .strict();
+
+/** 通用邮件发送体（`POST /notify/email`）：收件人必填，其余走通道配置覆盖。 */
+const EmailBody = z
+  .object({
+    channelId: z.string().optional(),
+    config: ConfigBody.partial().optional(),
+    to: z.string().min(1).max(1_000),
+    cc: z.string().max(1_000).optional(),
+    bcc: z.string().max(1_000).optional(),
+    subject: z.string().min(1).max(500),
+    body: z.string().max(200_000),
+    html: z.boolean().optional(),
+    attachments: z.array(z.string().max(1_000)).max(20).optional(),
   })
   .strict();
 
@@ -51,6 +83,67 @@ export async function handleNotifyChannelRoutes(
   pathname: string,
   _url: URL,
 ): Promise<boolean> {
+  const token = bearerOf(req);
+  let tokenProject: ProjectRow | undefined;
+  if (token) {
+    tokenProject = deps.projects?.getByToken(token);
+    if (!tokenProject) {
+      sendJson(res, 401, { error: 'Invalid or missing project token' });
+      return true;
+    }
+    if (tokenProject.archivedAt) {
+      sendJson(res, 409, { error: 'Project is archived' });
+      return true;
+    }
+  } else if (deps.auth && !deps.auth.isAuthenticated(req.headers)) {
+    sendJson(res, 401, { error: 'Unauthorized' });
+    return true;
+  }
+  /** token 面调用方；undefined = dashboard 凭据（全量）。 */
+  const caller = tokenProject ? { superagent: tokenProject.superagent === true } : undefined;
+
+  if (pathname === '/notify/email' && req.method === 'POST') {
+    const parsed = await parseOr400(req, res, EmailBody);
+    if (!parsed) return true;
+    const repo = deps.notifyChannels;
+    // 内联 SMTP config 是管理面能力：普通项目会话只许走已配置通道的 channelId
+    if (caller && !caller.superagent && parsed.config && Object.keys(parsed.config).length > 0) {
+      sendJson(res, 403, {
+        error: 'inline SMTP config is limited to the dashboard / superagent project — pass channelId of a configured email channel',
+      });
+      return true;
+    }
+    let config: Partial<NotifyChannelConfig> = parsed.config ?? {};
+    if (parsed.channelId) {
+      const channel = repo?.getById(parsed.channelId);
+      if (!channel || channel.kind !== 'email') {
+        sendJson(res, 404, { error: 'email channel not found' });
+        return true;
+      }
+      // 通道凭据优先，内联 config 只补通道没存的键；白名单恒取通道的（管理决策，内联不得放宽）
+      config = { ...parsed.config, ...channel.config, allowedToDomain: channel.config.allowedToDomain };
+    } else if (!config.host) {
+      sendJson(res, 502, {
+        result: {
+          ok: false,
+          status: 'failed',
+          error: 'no email channel configured — configure one in dashboard settings or pass inline SMTP config (host/user/pass/from)',
+        },
+      });
+      return true;
+    }
+    const emailSend = deps.notifyEmailSend ?? sendEmailDirect;
+    const result = await emailSend(config, { title: parsed.subject, body: parsed.body }, {
+      to: parsed.to,
+      ...(parsed.cc ? { cc: parsed.cc } : {}),
+      ...(parsed.bcc ? { bcc: parsed.bcc } : {}),
+      ...(parsed.html ? { html: true } : {}),
+      ...(parsed.attachments ? { attachments: parsed.attachments } : {}),
+    });
+    sendJson(res, result.ok ? 200 : 502, { result });
+    return true;
+  }
+
   if (!pathname.startsWith('/notify/channels')) return false;
   const repo = deps.notifyChannels;
   if (!repo) {
@@ -61,10 +154,19 @@ export async function handleNotifyChannelRoutes(
 
   if (pathname === '/notify/channels') {
     if (req.method === 'GET') {
-      sendJson(res, 200, { channels: repo.list() });
+      // token 面的清单脱敏（凭据不出门；superagent 全量）：会话挑 channelId 只需要 id/kind/name/enabled
+      const rows =
+        caller && !caller.superagent
+          ? repo.list().map(({ id, kind, name, enabled, createdAt }) => ({ id, kind, name, enabled, createdAt }))
+          : repo.list();
+      sendJson(res, 200, { channels: rows });
       return true;
     }
     if (req.method === 'POST') {
+      if (caller && !caller.superagent) {
+        sendJson(res, 403, { error: 'channel management is limited to the dashboard / superagent project' });
+        return true;
+      }
       const parsed = await parseOr400(req, res, ChannelBody);
       if (!parsed) return true;
       const problem = configProblem(parsed.kind, parsed.config);
@@ -105,7 +207,16 @@ export async function handleNotifyChannelRoutes(
     return true;
   }
 
+  if (match[1] === 'email' && !isTest && req.method === 'POST') {
+    // `/notify/channels/email` 不再误入：通用邮件发送已上移到 `/notify/email`（前面处理）。
+    return false;
+  }
+
   if (req.method === 'PUT') {
+    if (caller && !caller.superagent) {
+      sendJson(res, 403, { error: 'channel management is limited to the dashboard / superagent project' });
+      return true;
+    }
     if (!repo.getById(id)) {
       sendJson(res, 404, { error: 'Notify channel not found' });
       return true;
@@ -123,6 +234,10 @@ export async function handleNotifyChannelRoutes(
   }
 
   if (req.method === 'DELETE') {
+    if (caller && !caller.superagent) {
+      sendJson(res, 403, { error: 'channel management is limited to the dashboard / superagent project' });
+      return true;
+    }
     if (!repo.delete(id)) {
       sendJson(res, 404, { error: 'Notify channel not found' });
       return true;

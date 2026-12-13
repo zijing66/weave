@@ -25,6 +25,8 @@ export interface NotifyChannelConfig {
   sendKey?: string;
   /** pushplus：token（pushplus.plus）。 */
   token?: string;
+  /** email：允许覆盖收件人的发件域（通道默认 to 之外的收件人只放行该域后缀；空 = 不限）。 */
+  allowedToDomain?: string;
 }
 
 export interface NotifyChannelRow {

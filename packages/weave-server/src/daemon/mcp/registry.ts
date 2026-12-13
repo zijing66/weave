@@ -8,6 +8,7 @@ import * as sessionsNs from './sessions.js';
 import * as projectsNs from './projects.js';
 import * as eventsNs from './events.js';
 import * as launchNs from './launch.js';
+import * as notifyNs from './notify.js';
 import { WEAVE_VERSION } from '../../version.js';
 
 /**
@@ -92,6 +93,13 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     path: '/mcp/launch',
     tools: launchNs.LAUNCH_TOOLS,
     callTool: launchNs.callTool,
+  },
+  {
+    name: 'weave-notify',
+    version: WEAVE_VERSION,
+    path: '/mcp/notify',
+    tools: notifyNs.NOTIFY_TOOLS,
+    callTool: notifyNs.callTool,
   },
 ];
 export function mcpServerForPath(pathname: string): McpServerDef | null {
