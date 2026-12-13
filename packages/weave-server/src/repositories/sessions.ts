@@ -29,6 +29,9 @@ export interface SessionRow {
   /** 最新一条 hook 事件类型（listWithCounts 查询填充）——web 状态总线判「关闭」
    *  （SessionEnd）不必再为每个会话拉事件。 */
   lastEventType?: string | null;
+  /** 最新回合以失败收尾且其后无实质活动（listWithCounts 派生）——web 状态机
+   *  判 failed（卡片/项目卡红框提示）。哑事件（Notification）不顶掉它。 */
+  lastTurnFailed?: boolean;
   /** 这个会话真跑过（有过 UserPromptSubmit 或收尾事件；listWithCounts 查询填充）。
    *  「有没有转录」的判据要用它：没跑过的会话本来就还没写过转录，没内容不是丢失。 */
   hasRun?: boolean;
@@ -50,6 +53,19 @@ function sessionIdleRetentionMs(): number {
   return (
     (readDaemonSettingsSync().sessions?.idleDays ?? DEFAULT_SESSION_IDLE_DAYS) * 86_400_000
   );
+}
+
+/**
+ * 「失败收尾」的 SQL 判据：各 harness 的 closeFailed 并集（claude = StopFailure）。
+ * lastTurnFailed 的比较键——失败收尾之后有开轮/工具事件或更新的正常收尾即不算。
+ */
+function failCloseSql(alias: string): string {
+  const types = new Set<string>();
+  for (const l of Object.values(HARNESS_LIFECYCLE)) {
+    for (const t of l.closeFailed) types.add(t);
+  }
+  const list = [...types].map((t) => `'${t}'`).join(',');
+  return `${alias}.event_type IN (${list})`;
 }
 
 /**
@@ -193,7 +209,8 @@ export class SessionRepository {
       `(SELECT MAX(e3.id) FROM hook_events e3 WHERE e3.session_id = s.session_id AND ${turnUpsSql('e3')}) AS last_ups, ` +
       `(SELECT MAX(e6.id) FROM hook_events e6 WHERE e6.session_id = s.session_id AND ${turnCloseSql('e6')}) AS last_close, ` +
       `(SELECT MAX(e7.id) FROM hook_events e7 WHERE e7.session_id = s.session_id AND ${turnToolSql('e7')}) AS last_tool, ` +
-      '(SELECT MAX(e4.id) FROM hook_events e4 WHERE e4.session_id = s.session_id AND e4.event_type IN (\'Stop\', \'StopFailure\', \'SessionEnd\')) AS last_stop ' +
+      '(SELECT MAX(e4.id) FROM hook_events e4 WHERE e4.session_id = s.session_id AND e4.event_type IN (\'Stop\', \'StopFailure\', \'SessionEnd\')) AS last_stop, ' +
+      `(SELECT MAX(e8.id) FROM hook_events e8 WHERE e8.session_id = s.session_id AND ${failCloseSql('e8')}) AS last_fail_close ` +
       'FROM sessions s';
     const where: string[] = [];
     const params: Array<number | string> = [];
@@ -223,6 +240,7 @@ export class SessionRepository {
       const lastClose = (row as { last_close?: number | null }).last_close;
       const lastTool = (row as { last_tool?: number | null }).last_tool;
       const lastStop = (row as { last_stop?: number | null }).last_stop;
+      const lastFailClose = (row as { last_fail_close?: number | null }).last_fail_close;
       const lastEventType = (row as { last_event_type?: string | null }).last_event_type;
       return {
         ...toSession(row),
@@ -235,6 +253,14 @@ export class SessionRepository {
         turnOpen:
           (lastUps != null && (lastClose == null || Number(lastUps) > Number(lastClose))) ||
           (lastTool != null && (lastClose == null || Number(lastTool) > Number(lastClose))),
+        // 最新回合以失败收尾（StopFailure 一类）且其后无实质活动：StopFailure 后
+        // 宿主会补 Notification（等输入提醒）等哑事件——「最新事件类型」判据会被
+        // 它顶掉（2026-12-13 实测），按事件 id 比较才稳。
+        lastTurnFailed:
+          lastFailClose != null &&
+          (lastUps == null || Number(lastFailClose) > Number(lastUps)) &&
+          (lastTool == null || Number(lastFailClose) > Number(lastTool)) &&
+          (lastClose == null || Number(lastFailClose) >= Number(lastClose)),
         lastEventType: lastEventType ?? null,
         hasRun: lastUps != null || lastStop != null,
         // 自动移除时刻（唯一判据/期限实现）两档：没等到用户 prompt（无 ups）的

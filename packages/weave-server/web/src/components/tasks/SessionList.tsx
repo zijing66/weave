@@ -545,7 +545,8 @@ export function SessionList({
     const cap = s.harness != null ? capabilities?.get(s.harness) : undefined;
     const watch = watchOf?.(s.sessionId);
     const inflight = inflightOf(s.sessionId);
-    const failed = failedOf(s.sessionId);
+    // 最新回合报错并入 failed 档（消息图标同一格、同一红框样式——2026-12-13 用户裁决）
+    const failed = failedOf(s.sessionId) + (s.lastTurnFailed === true ? 1 : 0);
     const openTermState = openTerminalStateOf?.(s.sessionId) ?? 'idle';
     const closePaneState = closePaneStateOf?.(s.sessionId) ?? 'idle';
     // 待答问题数不含收尾屏（那不是宿主的问题 tab，是整 call 的落定动作）
@@ -606,7 +607,8 @@ export function SessionList({
           )}
         >
         {/* 状态图标：运行中 = harness 跑马灯动效（claude 星芒旋 /
-            codex 六边形脉动），打开 = 同形静态，失败/关闭 = 状态点 */}
+            codex 六边形脉动），打开/失败 = 同形静态（失败走红框+消息图标，
+            不换状态点），关闭/终止 = 状态点 */}
         <SessionStatusIcon status={status} harness={s.harness} />
 
         {editingId === s.sessionId ? (
@@ -698,7 +700,9 @@ export function SessionList({
                 <Tooltip
                   label={
                     failed > 0
-                      ? t('tasks.messageFailed', { n: failed })
+                      ? s.lastTurnFailed === true && failedOf(s.sessionId) === 0
+                        ? t('tasks.turnFailed')
+                        : t('tasks.messageFailed', { n: failed })
                       : inflight > 0
                         ? t('tasks.messageInflight', { n: inflight })
                         : t('tasks.draftUnsent')

@@ -257,17 +257,29 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     return subscribeDraftChanges(sync);
   }, []);
   /** projectId → 会话级消息信号汇总（会话行消息图标同款三态，一次只亮一档：
-   *  失败红 > 在途 amber > 草稿 blue；按项目内各会话取最靠后的态）。 */
+   *  失败红 > 在途 amber > 草稿 blue——跨会话按优先级取，不按遍历序覆盖）。 */
   const messageSignalByProject = useMemo(() => {
     const map = new Map<number, { kind: 'failed' | 'inflight' | 'draft'; n: number }>();
+    const rank = { failed: 0, inflight: 1, draft: 2 } as const;
     for (const s of allSessions ?? []) {
       if (s.projectId == null) continue;
-      const failed = failedDeliveries.get(s.sessionId) ?? 0;
+      // 最新回合报错（服务端派生 lastTurnFailed）与投递失败同走 failed 档——
+      // 项目卡红框同一套样式、且压过待答/在途/草稿（2026-12-13 用户裁决）。
+      const failed =
+        (failedDeliveries.get(s.sessionId) ?? 0) + (s.lastTurnFailed === true ? 1 : 0);
       const inflight = inflightCounts.get(s.sessionId) ?? 0;
       const kind: 'failed' | 'inflight' | 'draft' | null =
         failed > 0 ? 'failed' : inflight > 0 ? 'inflight' : draftIds.has(s.sessionId) ? 'draft' : null;
       if (!kind) continue;
-      map.set(s.projectId, { kind, n: kind === 'draft' ? 1 : failed > 0 ? failed : inflight });
+      const n = kind === 'draft' ? 1 : failed > 0 ? failed : inflight;
+      const prev = map.get(s.projectId);
+      if (prev && rank[prev.kind] <= rank[kind]) {
+        // 同档累加计数（draft 恒 1 不加），低档不顶高档
+        if (prev.kind !== kind || kind === 'draft') continue;
+        map.set(s.projectId, { kind, n: prev.n + n });
+        continue;
+      }
+      map.set(s.projectId, { kind, n });
     }
     return map;
   }, [allSessions, failedDeliveries, inflightCounts, draftIds]);

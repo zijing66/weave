@@ -617,6 +617,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           hasRunningSubagent,
           latestDispatchFailed:
             latest !== undefined && (latest.status === 'failed' || latest.status === 'timeout'),
+          lastTurnFailed: s.lastTurnFailed === true,
           overlay: overlay.get(s.sessionId),
           turnOpen: s.turnOpen,
           interruptedAt: s.interruptedAt ?? undefined,

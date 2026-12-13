@@ -26,6 +26,9 @@ export interface SessionRow {
   turnOpen?: boolean;
   /** 最新一条 hook 事件类型（listWithCounts 填充）——状态总线判「关闭」用。 */
   lastEventType?: string | null;
+  /** 最新回合以失败收尾且其后无实质活动（listWithCounts 填充）——状态机判 failed
+   *  （卡片/项目卡红框提示）；StopFailure 后的 Notification 哑事件不顶掉它。 */
+  lastTurnFailed?: boolean;
   /** claude 注册表判活：false=进程确死（判 terminated）；null=查不到登记（codex 等）不猜。 */
   pidAlive?: boolean | null;
   /** 该会话所在的**可见屏幕**（终端里的一块屏）；null = 反查不到（没分组信息）。 */

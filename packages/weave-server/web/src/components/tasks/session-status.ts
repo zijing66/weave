@@ -57,6 +57,9 @@ export interface StatusInput {
   hasRunningSubagent?: boolean;
   /** 最新 dispatch 为 failed/timeout 且其后无 running/succeeded。 */
   latestDispatchFailed?: boolean;
+  /** 最新回合以失败收尾且其后无实质活动（服务端 listWithCounts 派生）：
+   *  对话最末气泡报错（卡片/项目卡红框提示的信号源）。 */
+  lastTurnFailed?: boolean;
   /** SSE 帧即时覆盖（dispatch.started/finished 已到，refetch 未回）。 */
   overlay?: SessionStatus;
   /** 当前 turn 是否开着（服务端基线）：最后 UPS 晚于最后 Stop/SessionEnd。
@@ -90,14 +93,10 @@ export function deriveSessionStatus(input: StatusInput): SessionStatus {
   if (input.overlay) return input.overlay;
   if (input.hasRunningDispatch) return 'running';
   if (input.hasRunningSubagent) return 'running';
-  // 最新事件是失败收尾（StopFailure 一类，对话最末气泡报错）：与 dispatch 失败同
-  // 判 failed——这是用户看得见的那个错（2026-12-11 裁决：卡片红框提示，优先级最高）。
-  // 收尾后回合已结束，下一轮任何事件到达即自然顶掉。
-  const closeFailed =
-    input.harness != null
-      ? HARNESS_LIFECYCLE[input.harness as HarnessKey]?.closeFailed ?? []
-      : [];
-  if (input.latestEventType != null && closeFailed.includes(input.latestEventType)) return 'failed';
+  // 最新回合以失败收尾（StopFailure 一类，对话最末气泡报错）：服务端按事件 id
+  // 比较（失败收尾晚于开轮/工具/正常收尾）——「最新事件类型」判据会被收尾后的
+  // Notification 等哑事件顶掉（2026-12-13 实测）。下一轮 UPS/收尾自然顶掉本态。
+  if (input.lastTurnFailed) return 'failed';
   if (input.latestDispatchFailed) return 'failed';
   if (input.transcriptGone) return 'gone';
   if (input.latestEventType === 'SessionEnd') return 'closed';
@@ -243,14 +242,13 @@ export interface HarnessSessionCounts {
   running: number;
   /** 已打开未运行（打开/已中断/占位「启动中」——列表里活着等输入的行）。 */
   open: number;
-  /** 最新事件是失败收尾（对话最末气泡报错）：项目卡红点计数。 */
-  failed: number;
 }
 
 /**
  * 项目维度会话计数（项目行徽标用）：按 harness 分桶，**一枚徽标**显示
  * 「运行中/已打开未运行」（2026-12-07 用户裁决）；关闭/失败/终止/已丢弃
- * 不入桶。压缩中同算运行中；已中断算「已打开未运行」——同在等输入。
+ * 不入桶（回合报错走 messageSignal 红框，2026-12-13 用户裁决撤徽标）。
+ * 压缩中同算运行中；已中断算「已打开未运行」——同在等输入。
  * 桶序 = 名表序（claude → codex）→ 未知，同项目徽标顺序稳定。
  */
 export function countSessionsByHarness(
@@ -261,19 +259,17 @@ export function countSessionsByHarness(
   for (const s of sessions) {
     const status = statuses.get(s.sessionId) ?? 'open';
     const running = status === 'running' || status === 'compacting';
-    const failed = status === 'failed';
     const open =
       status === 'open' || status === 'interrupted' || status === 'placeholder';
-    if (!running && !open && !failed) continue;
+    if (!running && !open) continue;
     const key: HarnessKey | null =
       s.harness != null && HARNESS_ORDER.includes(s.harness) ? s.harness : null;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { harness: key, running: 0, open: 0, failed: 0 };
+      bucket = { harness: key, running: 0, open: 0 };
       buckets.set(key, bucket);
     }
     if (running) bucket.running += 1;
-    else if (failed) bucket.failed += 1;
     else bucket.open += 1;
   }
   const rank = (h: HarnessKey | null): number =>

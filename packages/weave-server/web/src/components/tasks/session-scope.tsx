@@ -115,6 +115,7 @@ export function SessionScopeProvider({
       pidAlive: row.pidAlive ?? undefined,
       hasRunningDispatch: false,
       hasRunningSubagent,
+      lastTurnFailed: row.lastTurnFailed === true,
       overlay: overlay ?? undefined,
       turnOpen: row.turnOpen,
       interruptedAt: row.interruptedAt ?? undefined,
