@@ -111,8 +111,12 @@ export function BackupSection() {
   };
 
   return (
-    <section id="settings-section-backup" data-settings-section="backup" className="scroll-mt-2 space-y-3">
-      <div className="flex items-center gap-2">
+    <section
+      id="settings-section-backup"
+      data-settings-section="backup"
+      className="scroll-mt-2 space-y-3 rounded-xl border border-edge/[0.08] bg-neutral-950/50 p-3"
+    >
+      <div className="mb-1 flex items-center gap-1.5 pb-1.5 border-b border-edge/[0.06]">
         <DatabaseBackup className="h-3.5 w-3.5 text-neutral-500" />
         <h3 className="text-xs font-semibold text-neutral-200">{t('settings.backupTitle')}</h3>
       </div>

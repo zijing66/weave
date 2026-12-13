@@ -28,6 +28,7 @@ import {
   Clock,
   Copy,
   Database,
+  DatabaseBackup,
   Eye,
   EyeOff,
   FileCode,
@@ -133,11 +134,14 @@ const PUSH_PERMISSION_KEY: Record<Exclude<NotifyPermission, 'granted'>, MessageK
   insecure: 'tasks.notifyInsecure',
 };
 
-/** 设置分段：桌面端左栏导航 + 滚动跟随高亮的锚点清单（移动端只渲染分隔标题）。 */
+/** 设置分段：桌面端左栏导航 + 滚动跟随高亮的锚点清单（移动端只渲染分隔标题）。
+ *  backup 由 BackupSection 自带锚点壳（卡片化统一），这里进导航让它可点可高亮。 */
 const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
   { id: 'general', key: 'settings.sectionGeneral', icon: Settings },
   { id: 'service', key: 'settings.sectionService', icon: Server },
+  { id: 'sessions', key: 'settings.sectionSessions', icon: Clock },
   { id: 'data', key: 'settings.sectionData', icon: Database },
+  { id: 'backup', key: 'settings.backupTitle', icon: DatabaseBackup },
   { id: 'notify', key: 'settings.sectionNotify', icon: Bell },
   { id: 'pet', key: 'settings.sectionPet', icon: Cat },
   { id: 'federation', key: 'settings.sectionFederation', icon: Globe },
@@ -152,12 +156,17 @@ const ABOUT_SECTION: { id: string; key: MessageKey; icon: LucideIcon } = {
   icon: Info,
 };
 
-/** 分段容器：标题行 + 内容；id 供导航锚点与 IntersectionObserver 观察。 */
+/** 分段容器：卡片壳（比弹窗本体沉一档的内嵌卡，段边界一眼可辨）+ 标题行 +
+ *  内容；id 供导航锚点与滚动跟随观察。 */
 function SettingsSection(props: { id: string; icon: LucideIcon; title: string; children: ReactNode }) {
   const Icon = props.icon;
   return (
-    <section id={`settings-section-${props.id}`} data-settings-section={props.id} className="scroll-mt-2">
-      <div className="mb-2 flex items-center gap-1.5 pb-1.5 border-b border-edge/[0.06]">
+    <section
+      id={`settings-section-${props.id}`}
+      data-settings-section={props.id}
+      className="scroll-mt-2 rounded-xl border border-edge/[0.08] bg-neutral-950/50 p-3"
+    >
+      <div className="mb-3 flex items-center gap-1.5 pb-1.5 border-b border-edge/[0.06]">
         <Icon className="h-3.5 w-3.5 text-neutral-500" />
         <h3 className="text-xs font-semibold text-neutral-200">{props.title}</h3>
       </div>
@@ -841,6 +850,28 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           )}
 
+          {/* 终端开窗行为：与终端预设同属终端行为，紧随其后。 */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <Terminal className="h-3.5 w-3.5 text-neutral-500" />
+              <label className="flex items-center text-xs font-medium text-neutral-300">
+                {t('settings.focusOnOpen')}
+                <FieldHint>{t('settings.focusOnOpenHint')}</FieldHint>
+              </label>
+              <span className="ml-auto">
+                <Switch
+                  checked={settings?.terminalFocus?.focusOnOpen ?? true}
+                  onChange={(v) =>
+                    setSettings((s) =>
+                      s ? { ...s, terminalFocus: { focusOnOpen: v } } : s,
+                    )
+                  }
+                  title={t('settings.focusOnOpen')}
+                />
+              </span>
+            </div>
+          </div>
+
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5">
               <Zap className="h-3.5 w-3.5 text-neutral-500" />
@@ -879,51 +910,62 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Terminal className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.focusOnOpen')}
-                <FieldHint>{t('settings.focusOnOpenHint')}</FieldHint>
+          {/* 对外访问地址：服务网络面信息（全部 IP × 已开协议），只读展示 + 逐行复制。 */}
+          {urls.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+                <Globe className="h-3.5 w-3.5 text-neutral-500" />
+                {t('settings.accessUrls')}
+                <FieldHint>{t('settings.accessUrlsHint')}</FieldHint>
               </label>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.terminalFocus?.focusOnOpen ?? true}
-                  onChange={(v) =>
-                    setSettings((s) =>
-                      s ? { ...s, terminalFocus: { focusOnOpen: v } } : s,
-                    )
-                  }
-                  title={t('settings.focusOnOpen')}
-                />
-              </span>
+              <ul className="space-y-1">
+                {urls.map((u) => (
+                  <li key={u.url} className="flex items-center gap-1.5">
+                    <span
+                      className={
+                        u.protocol === 'https'
+                          ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-10 font-medium text-emerald-400'
+                          : 'rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 font-medium text-neutral-400'
+                      }
+                    >
+                      {u.scope === 'lan' ? t('settings.urlLan') : t('settings.urlLocal')} ·{' '}
+                      {u.protocol.toUpperCase()}
+                    </span>
+                    <code className="min-w-0 flex-1 truncate rounded bg-neutral-950 border border-edge/[0.06] px-2 py-1 text-11 text-neutral-300">
+                      {u.url}
+                    </code>
+                    <Tooltip label={t('common.copy')}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyText(u.url).then((ok) => {
+                            if (!ok) {
+                              show('error', t('common.copyFailed'));
+                              return;
+                            }
+                            setCopiedUrl(u.url);
+                            window.setTimeout(() => setCopiedUrl(null), 1500);
+                          });
+                        }}
+                        className="shrink-0 rounded p-1 text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
+                      >
+                        {copiedUrl === u.url ? (
+                          <span className="text-10 text-emerald-400">✓</span>
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                      </button>
+                    </Tooltip>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </div>
+          )}
           </SettingsSection>
 
-          <SettingsSection id="data" icon={Database} title={t('settings.sectionData')}>
+          {/* 会话策略（从数据段拆出）：保留/收纳/自动拉起都是会话行为，不是数据清理。 */}
+          <SettingsSection id="sessions" icon={Clock} title={t('settings.sectionSessions')}>
 
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Database className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.retentionDays')}
-              <FieldHint>{t('settings.retentionDaysHint')}</FieldHint>
-            </label>
-            <div className="flex items-center gap-2">
-              <NumberStepper
-                value={settings?.events?.retentionDays ?? DEFAULT_RETENTION_DAYS}
-                min={1}
-                max={3650}
-                onChange={(v) =>
-                  setSettings((s) => (s ? { ...s, events: { retentionDays: v } } : s))
-                }
-                title={t('settings.retentionDays')}
-              />
-              <span className="text-11 text-neutral-500">{t('settings.daysUnit')}</span>
-            </div>
-          </div>
-
-          {/* 会话保留策略：无操作 n 天后自动移除（期限随会话行的剩余存活倒计时下发）。 */}
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
               <Clock className="h-3.5 w-3.5 text-neutral-500" />
@@ -950,8 +992,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           </div>
 
-          {/* 会话列表收纳：超过 n 天没活动的旧会话折叠进列表底部「已收纳」区
-              （运行中/失败/选中等例外永不收纳；0 = 关闭）。纯展示层策略。 */}
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
               <Archive className="h-3.5 w-3.5 text-neutral-500" />
@@ -983,7 +1023,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               开 aborted 子项）。 */}
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Archive className="h-3.5 w-3.5 text-neutral-500" />
+              <Power className="h-3.5 w-3.5 text-neutral-500" />
               {t('settings.autoRevive')}
               <FieldHint>{t('settings.autoReviveHint')}</FieldHint>
             </label>
@@ -1031,6 +1071,29 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   {t(`settings.autoReviveReason.${reason}` as Parameters<typeof t>[0])}
                 </label>
               ))}
+            </div>
+          </div>
+          </SettingsSection>
+
+          <SettingsSection id="data" icon={Database} title={t('settings.sectionData')}>
+
+          <div className="space-y-1.5">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+              <Database className="h-3.5 w-3.5 text-neutral-500" />
+              {t('settings.retentionDays')}
+              <FieldHint>{t('settings.retentionDaysHint')}</FieldHint>
+            </label>
+            <div className="flex items-center gap-2">
+              <NumberStepper
+                value={settings?.events?.retentionDays ?? DEFAULT_RETENTION_DAYS}
+                min={1}
+                max={3650}
+                onChange={(v) =>
+                  setSettings((s) => (s ? { ...s, events: { retentionDays: v } } : s))
+                }
+                title={t('settings.retentionDays')}
+              />
+              <span className="text-11 text-neutral-500">{t('settings.daysUnit')}</span>
             </div>
           </div>
 
@@ -1348,58 +1411,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
           {/* 外发提醒通道（企微/飞书/钉钉/邮件/微信转发）：与 Web Push 并行的一条腿。 */}
           <NotifyChannelsSection />
-
-          {/* 对外访问地址：服务端派生（全部 IP × 已开协议），只读展示 + 逐行复制。 */}
-          {urls.length > 0 && (
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-                <Globe className="h-3.5 w-3.5 text-neutral-500" />
-                {t('settings.accessUrls')}
-                <FieldHint>{t('settings.accessUrlsHint')}</FieldHint>
-              </label>
-              <ul className="space-y-1">
-                {urls.map((u) => (
-                  <li key={u.url} className="flex items-center gap-1.5">
-                    <span
-                      className={
-                        u.protocol === 'https'
-                          ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-10 font-medium text-emerald-400'
-                          : 'rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 font-medium text-neutral-400'
-                      }
-                    >
-                      {u.scope === 'lan' ? t('settings.urlLan') : t('settings.urlLocal')} ·{' '}
-                      {u.protocol.toUpperCase()}
-                    </span>
-                    <code className="min-w-0 flex-1 truncate rounded bg-neutral-950 border border-edge/[0.06] px-2 py-1 text-11 text-neutral-300">
-                      {u.url}
-                    </code>
-                    <Tooltip label={t('common.copy')}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void copyText(u.url).then((ok) => {
-                            if (!ok) {
-                              show('error', t('common.copyFailed'));
-                              return;
-                            }
-                            setCopiedUrl(u.url);
-                            window.setTimeout(() => setCopiedUrl(null), 1500);
-                          });
-                        }}
-                        className="shrink-0 rounded p-1 text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
-                      >
-                        {copiedUrl === u.url ? (
-                          <span className="text-10 text-emerald-400">✓</span>
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                      </button>
-                    </Tooltip>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
           </SettingsSection>
 
           <SettingsSection id="pet" icon={Cat} title={t('settings.sectionPet')}>

@@ -4,6 +4,7 @@ export const settingsZh = {
   'settings.sectionGeneral': '通用',
   'settings.sectionService': '服务',
   'settings.sectionData': '数据',
+  'settings.sectionSessions': '会话',
   'settings.backupTitle': '每日自动备份',
   'settings.backupEnabled': '启用每日备份',
   'settings.backupEnabledHint':
@@ -228,6 +229,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.sectionGeneral': 'General',
   'settings.sectionService': 'Service',
   'settings.sectionData': 'Data',
+  'settings.sectionSessions': 'Sessions',
   'settings.backupTitle': 'Daily backup',
   'settings.backupEnabled': 'Enable daily backup',
   'settings.backupEnabledHint':
