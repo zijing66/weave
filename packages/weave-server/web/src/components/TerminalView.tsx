@@ -85,6 +85,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
   const holder = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const clientRef = useRef<TerminalClient | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const initialSentRef = useRef(false);
   const [status, setStatus] = useState<'connecting' | 'live' | 'disconnected' | 'exited'>('connecting');
   const [lease, setLease] = useState<'pending' | 'granted' | 'denied'>('pending');
@@ -98,20 +99,15 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
 
   // 界面缩放变化：字号跟 dashboard 同步重设，PTY 几何跟着重 fit（列行数随
   // 字号重算——缩放不是纯视觉放大，宿主拿到的 cols/rows 与屏上所见一致）。
-  // fit 触发的 renderer 尺寸变化会走 proposeDimensions→resize 链，PTY 同步
-  // 复用与 window resize 同一三连（setDimensions/resize/scrollToBottom 钉底）。
+  // 下发统一走 term.onResize（见挂载 effect），这里只负责重 fit。
   useEffect(() => {
     const term = termRef.current;
-    const client = clientRef.current;
-    if (!term || !client) return;
+    if (!term) return;
     const size = baseTermFontPx(fontScale);
     if (term.options.fontSize === size) return;
     term.options.fontSize = size;
     term.scrollToBottom();
-    requestAnimationFrame(() => {
-      client.setDimensions(term.cols, term.rows);
-      client.resize(term.cols, term.rows);
-    });
+    requestAnimationFrame(() => fitRef.current?.fit());
   }, [fontScale]);
 
   useEffect(() => {
@@ -129,6 +125,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     });
     termRef.current = term;
     const fit = new FitAddon();
+    fitRef.current = fit;
     term.loadAddon(fit);
     // emoji 等宽字符计宽（unicode 11 宽度表）：TUI 状态栏的 emoji 实占 2 列，
     // 缺它按 1 列算 → 状态条错位、字形落成方块。
@@ -151,12 +148,10 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     }
     // Weave Mono 是 font-display: swap 的异步 woff2：首拍 fit 用 fallback 字形量
     // cell，字体到位后 rows/cols 偏小 → 渲染区矮一截（屏下半黑）。字体就绪后重 fit
-    // 并把新几何同步给网关（PTY 跟着对齐，TUI 重绘铺满真视口）。
+    // （几何变化经 onResize 下发，PTY 跟着对齐）。
     void document.fonts?.ready.then(() => {
       if (termRef.current !== term || term.element?.isConnected !== true) return;
       fit.fit();
-      clientRef.current?.setDimensions(term.cols, term.rows);
-      clientRef.current?.resize(term.cols, term.rows);
     });
 
     /** 重放有过缺口（旧 Host / ring 截断）⇒ 屏上是残片，拿到写权后清屏重绘。 */
@@ -214,7 +209,13 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
             // 排版的屏残留在 buffer 里，宿主重绘只覆盖自己认得的行 ⇒ 宽窄两
             // 份帧叠印（状态条叠行、内容缩在左上角实测）。边界处清屏，让新
             // 几何的重绘从干净 buffer 画起；经合帧队列与紧随的重绘同批写入。
+            // **先回底再清**：清屏只作用于可见屏，而写入落在 buffer 末尾——
+            // 上翻时直接清，清的是历史视口、重绘全追加到末尾（实测连续
+            // resize 下同一行叠七份）；回底后清屏才与写入区重合。
+            // 行数变化同样要清：rows 缩小时 xterm 把旧屏行推入 scrollback，
+            // 宿主又按新 rows 重绘一份，不清就是两份并存。
             flushOut();
+            term.scrollToBottom();
             queueOut('\x1b[2J\x1b[3J\x1b[H');
             break;
           case 'terminal.gap':
@@ -242,7 +243,10 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
               term.write('\x1b[2J\x1b[3J\x1b[H');
             }
             fit.fit();
-            client.resize(term.cols, term.rows);
+            // 写权到手立即对齐一次（attach 到获批之间的几何变化，resize 请求
+            // 在无写权时被网关丢弃，只能在这里补）。
+            if (resizeTimer !== null) clearTimeout(resizeTimer);
+            pushResize();
             break;
           case 'lease.denied':
           case 'lease.released':
@@ -276,6 +280,19 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     // 发不了 resize，只有这条路能把真尺寸带过去）。
     client.setDimensions(term.cols, term.rows);
     client.connect();
+
+    // 几何变化统一出口：xterm 只在 cols/rows 真变时触发，天然去重；再叠一层
+    // 防抖把软键盘/地址栏动画期间的连续变化并成一拍——每帧 resize 服务端都会
+    // 回边界帧、前端清一次屏，连发就是多次清屏 + 多次宿主重绘互相叠印。
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const pushResize = (): void => {
+      client.setDimensions(term.cols, term.rows);
+      client.resize(term.cols, term.rows);
+    };
+    const resizeSub = term.onResize(() => {
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(pushResize, 120);
+    });
 
     if (interactive) {
       // TUI 的键序原样进 stdin；写权在 WebSocket open 后申请。
@@ -335,24 +352,11 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     el?.addEventListener('touchmove', onTouchMove, { passive: false });
     el?.addEventListener('touchend', onTouchEnd, { passive: true });
 
-    const onResize = () => {
-      fit.fit();
-      client.setDimensions(term.cols, term.rows);
-      client.resize(term.cols, term.rows);
-    };
+    const onResize = () => fit.fit();
     window.addEventListener('resize', onResize);
     // 容器级尺寸变化（分屏重排 / 弹窗首帧晚一拍）window resize 盖不到：
     // 没有它 PTY 几何停在挂载那拍的错值，屏下留空黑区。
-    let lastCols = term.cols;
-    let lastRows = term.rows;
-    const ro = new ResizeObserver(() => {
-      fit.fit();
-      if (term.cols === lastCols && term.rows === lastRows) return;
-      lastCols = term.cols;
-      lastRows = term.rows;
-      client.setDimensions(term.cols, term.rows);
-      client.resize(term.cols, term.rows);
-    });
+    const ro = new ResizeObserver(() => fit.fit());
     if (holder.current) ro.observe(holder.current);
     return () => {
       window.removeEventListener('resize', onResize);
@@ -360,6 +364,8 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
       el?.removeEventListener('touchmove', onTouchMove);
       el?.removeEventListener('touchend', onTouchEnd);
       ro.disconnect();
+      resizeSub.dispose();
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
       if (outTimer !== null) window.clearTimeout(outTimer);
       client.close();
       term.dispose();

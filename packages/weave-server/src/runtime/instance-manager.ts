@@ -150,6 +150,9 @@ export class InstanceManager {
 
   resize(instanceId: string, cols: number, rows: number): void {
     const inst = this.instance(instanceId, 'resize');
+    // 几何没变不发行（客户端 fit 抖动/重复请求都会打到这）：每帧 resize 前端
+    // 都要清屏一次，无变化帧白清一次 scrollback。
+    if (inst.cols === cols && inst.rows === rows) return;
     inst.cols = cols;
     inst.rows = rows;
     inst.sequence += 1;
