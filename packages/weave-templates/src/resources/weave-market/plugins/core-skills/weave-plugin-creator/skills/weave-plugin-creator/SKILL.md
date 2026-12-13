@@ -1,6 +1,6 @@
 ---
 name: weave-plugin-creator
-description: 开发 weave 插件——规则包（weave-plugin.json + rules.json + handler.mjs）、CC 插件、mod、skills 包的目录规范、manifest 字段、扫描位置与装载验证回路。要写、改或调试 weave 插件与 hook 规则时使用。
+description: 开发 weave 插件——规则包（weave-plugin.json + rules.json + handler.mjs）、CC 插件、mod、skills 包的目录规范、manifest 字段、扫描位置与装载验证回路。要写、改或调试 weave 插件与 hook 规则时使用。Develop weave plugins: rule packs, CC plugins, mods and skill bundles — directory layout, manifest fields, scan locations and the load/verify loop.
 ---
 
 # Weave 插件开发

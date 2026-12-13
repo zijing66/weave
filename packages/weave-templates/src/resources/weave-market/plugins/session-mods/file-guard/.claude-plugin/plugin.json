@@ -1,7 +1,7 @@
 {
   "name": "file-guard",
   "version": "0.1.0",
-  "description": "Deny writes to protected files (.env/secrets/keys) and dangerous Bash patterns, with a toast explaining why",
+  "description": "保护文件与危险命令守卫——拒写受保护文件（.env/密钥）与危险 Bash 模式，并用 toast 说明原因。File guard: deny writes to protected files (.env/secrets/keys) and dangerous Bash patterns, with a toast explaining why.",
   "author": {
     "name": "weave"
   }

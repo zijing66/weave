@@ -1,7 +1,7 @@
 {
   "name": "weave-launch",
   "version": "0.1.0",
-  "description": "Project launch entries: manage and run a project's start commands via the weave daemon HTTP API using the project's own token",
+  "description": "项目启动条目——用项目自己的 token 经 weave daemon API 管理与运行启动命令。Project launch entries: manage and run a project's start commands via the weave daemon HTTP API using the project's own token.",
   "author": {
     "name": "weave"
   }

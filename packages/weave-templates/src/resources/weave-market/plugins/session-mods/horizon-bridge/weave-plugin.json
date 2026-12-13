@@ -3,7 +3,7 @@
   "id": "horizon-bridge",
   "name": "Horizon Bridge",
   "version": "0.1.0",
-  "description": "VMware Horizon 传输介质：guestinfo VMX 摆渡（宿主↔VDI 桌面双向数据通道，无需共享文件夹/HGFS）",
+  "description": "VMware Horizon 传输介质：guestinfo VMX 摆渡（宿主↔VDI 桌面双向数据通道，无需共享文件夹/HGFS）。VMware Horizon transfer medium: guestinfo VMX ferry (bidirectional host↔VDI channel, no shared folders/HGFS needed).",
   "author": "weave",
   "transferMediums": [
     {

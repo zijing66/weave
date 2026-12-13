@@ -1,7 +1,7 @@
 {
   "name": "weave-relay",
   "version": "0.1.0",
-  "description": "Cross-session message relay: native per-harness channels (claude SendMessage, codex send_message_to_thread) with the weave daemon HTTP fallback for cross-harness delivery",
+  "description": "跨会话消息转发——先走宿主原生通道（claude SendMessage、codex send_message_to_thread），跨 harness 回落 weave daemon HTTP 投递。Cross-session message relay with native per-harness channels and the weave daemon HTTP fallback.",
   "author": {
     "name": "weave"
   }

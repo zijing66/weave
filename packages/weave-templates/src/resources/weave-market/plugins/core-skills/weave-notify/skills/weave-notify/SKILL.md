@@ -1,6 +1,6 @@
 ---
 name: weave-notify
-description: 发通知或带附件的邮件时使用——把消息推到企业微信/飞书/钉钉群、Server酱、PushPlus，或通过已配置的邮件通道发任意收件人（支持附件、HTML、抄送）。也用于测试某个通知通道是否可用。用户说「发邮件给…」「通知到群里」「测一下通知」即命中。
+description: 发通知或带附件的邮件时使用——把消息推到企业微信/飞书/钉钉群、Server酱、PushPlus，或通过已配置的邮件通道发任意收件人（支持附件、HTML、抄送）。也用于测试某个通知通道是否可用。用户说「发邮件给…」「通知到群里」「测一下通知」即命中。Send outbound notifications or email with attachments (WeCom/Lark/DingTalk groups, ServerChan, PushPlus, or any recipient via a configured email channel); also tests channel availability.
 ---
 
 # weave 外发通知（notify channels）

@@ -1,6 +1,6 @@
 ---
 name: escalate-on-ambiguity
-description: 歧义即上浮——需求有歧义、信息不足、或动作不可逆/外发时，先问裁决者或给出选项等定夺，不擅自定方向、不代做关键决定。任务描述模糊、两种理解都通、要做不可逆动作或对外发布时使用。
+description: 歧义即上浮——需求有歧义、信息不足、或动作不可逆/外发时，先问裁决者或给出选项等定夺，不擅自定方向、不代做关键决定。任务描述模糊、两种理解都通、要做不可逆动作或对外发布时使用。Escalate on ambiguity: ask the decision-maker when requirements are vague, info is missing, or the action is irreversible/outward-facing.
 ---
 
 # 歧义即上浮

@@ -1,6 +1,6 @@
 ---
 name: weave-launch
-description: 启动、复用或停止本项目的 dev server、构建 watch 等常驻进程时使用。即使用户只说「把项目跑起来」，也先查 weave 的启动条目与活实例，而不是在 shell 里另起一份。也可登记和维护启动条目；一次性测试或构建不需要此技能。
+description: 启动、复用或停止本项目的 dev server、构建 watch 等常驻进程时使用。即使用户只说「把项目跑起来」，也先查 weave 的启动条目与活实例，而不是在 shell 里另起一份。也可登记和维护启动条目；一次性测试或构建不需要此技能。Start, reuse or stop persistent project processes (dev server, build watch) via weave launch entries; also for registering and maintaining entries.
 ---
 
 # weave 启动条目（launch entries）

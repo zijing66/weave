@@ -1,6 +1,6 @@
 ---
 name: diagnose-before-fix
-description: 先定位再修——修复前先给出「现象→根因→修法」的因果链，不拿表象当根因修补。遇到故障、异常行为、结果不符预期，准备动手修时使用。
+description: 先定位再修——修复前先给出「现象→根因→修法」的因果链，不拿表象当根因修补。遇到故障、异常行为、结果不符预期，准备动手修时使用。Diagnose before fixing: trace phenomenon→root cause→fix before editing; use when something fails or behaves unexpectedly.
 ---
 
 # 先定位再修

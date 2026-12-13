@@ -1,6 +1,6 @@
 ---
 name: weave-user-guide
-description: weave 使用手册——CLI 命令、daemon 与 dashboard、认证与 HTTPS、数据目录落点、资源三层与包形态、消息/提醒/阻塞问答、AI 助手与排障。要回答「weave 怎么用 / 装在哪 / 怎么配 / 出问题怎么查」时使用。
+description: weave 使用手册——CLI 命令、daemon 与 dashboard、认证与 HTTPS、数据目录落点、资源三层与包形态、消息/提醒/阻塞问答、AI 助手与排障。要回答「weave 怎么用 / 装在哪 / 怎么配 / 出问题怎么查」时使用。Weave user manual: CLI commands, daemon/dashboard, auth and HTTPS, data layout, resource layers, messaging/reminders/questions, troubleshooting.
 ---
 
 # weave 使用手册

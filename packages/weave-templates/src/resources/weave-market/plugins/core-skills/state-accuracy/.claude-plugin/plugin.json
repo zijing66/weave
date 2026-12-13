@@ -1,7 +1,7 @@
 {
   "name": "state-accuracy",
   "version": "0.1.0",
-  "description": "Universal working discipline: state-accuracy",
+  "description": "通用工作法：状态如实呈现——状态必须映射真实运行态，拿不到就如实说。Universal discipline: state accuracy — reported status must map real runtime state; say so plainly when unavailable.",
   "author": {
     "name": "weave"
   }

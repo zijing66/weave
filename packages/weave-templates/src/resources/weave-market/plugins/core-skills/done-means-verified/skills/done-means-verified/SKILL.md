@@ -1,6 +1,6 @@
 ---
 name: done-means-verified
-description: 完成＝已验证——宣称「完成/修复/生效」前过两道闸：实证（有正面验证证据）与对账（对照当初目标逐条闭环）；验证失败如实报，不无限重试。要宣布任务完成、汇报修复结果、报告交付物时使用。
+description: 完成＝已验证——宣称「完成/修复/生效」前过两道闸：实证（有正面验证证据）与对账（对照当初目标逐条闭环）；验证失败如实报，不无限重试。要宣布任务完成、汇报修复结果、报告交付物时使用。Done means verified: claim done/fixed/works only with positive evidence and a goal-by-goal check; report failures honestly.
 ---
 
 # 完成＝已验证

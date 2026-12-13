@@ -1,6 +1,6 @@
 ---
 name: weave-pet-hatcher
-description: 孵化一只 weave 桌面宠物——生成精灵图各行、拼装 codex 兼容 v2 图集、校验并装进 weave 的 pets 数据目录。要创建新宠物、改现有宠物外观、把角色图做成桌面宠物时使用。
+description: 孵化一只 weave 桌面宠物——生成精灵图各行、拼装 codex 兼容 v2 图集、校验并装进 weave 的 pets 数据目录。要创建新宠物、改现有宠物外观、把角色图做成桌面宠物时使用。Hatch a weave desktop pet: generate sprite rows, assemble the codex-compatible v2 atlas, validate and install into the pets data dir.
 ---
 
 # Weave Pet Hatcher

@@ -7,103 +7,103 @@
   "plugins": [
     {
       "name": "diagnose-before-fix",
-      "description": "Universal working discipline: diagnose-before-fix — 现象→根因→修法的因果链，不拿表象当根因",
+      "description": "通用工作法：先定位再修——修复前先给出现象→根因→修法的因果链，不拿表象当根因。Universal discipline: diagnose before fixing — trace the phenomenon→root-cause→fix chain first, never patch on symptoms.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/diagnose-before-fix"
     },
     {
       "name": "done-means-verified",
-      "description": "Universal working discipline: done-means-verified — 宣称完成前过实证与真值两道闸",
+      "description": "通用工作法：完成＝已验证——宣称完成前过实证与真值两道闸。Universal discipline: done means verified — claim \"done\" only with positive verification evidence and a goal-by-goal check.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/done-means-verified"
     },
     {
       "name": "escalate-on-ambiguity",
-      "description": "Universal working discipline: escalate-on-ambiguity — 歧义即上浮，不可逆/外发动作先问再动",
+      "description": "通用工作法：歧义即上浮——不可逆/外发动作先问再动。Universal discipline: escalate on ambiguity — ask before irreversible or outward-facing actions; never decide key questions unilaterally.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/escalate-on-ambiguity"
     },
     {
       "name": "extract-commonality",
-      "description": "Universal working discipline: extract-commonality — 相似任务重复后把共性收口到唯一实现",
+      "description": "通用工作法：抽象共性——相似任务重复后把共性收口到唯一实现。Universal discipline: extract commonality — consolidate repeated work into a single implementation after it repeats, not before.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/extract-commonality"
     },
     {
       "name": "plan-then-execute",
-      "description": "Universal working discipline: plan-then-execute — 动手前先出方案，事实变化后修订方案再继续",
+      "description": "通用工作法：先计划再实施——动手前先出方案，事实变化后修订方案再继续。Universal discipline: plan then execute — draft a plan before acting and revise it when facts change.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/plan-then-execute"
     },
     {
       "name": "residue-sweep",
-      "description": "Universal working discipline: residue-sweep — 改一处后清点同类处与链路，清点被废弃旧物",
+      "description": "通用工作法：残留清点——改一处后清点同类处与链路，清点被废弃旧物。Universal discipline: residue sweep — after changing one spot, sweep all similar spots and the chain; clean up superseded leftovers.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/residue-sweep"
     },
     {
       "name": "scope-discipline",
-      "description": "Universal working discipline: scope-discipline — 只做任务范围内的事，不越界重构",
+      "description": "通用工作法：范围纪律——只做任务范围内的事，不越界重构。Universal discipline: scope discipline — do only what the task asks; no drive-by refactors or extra features.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/scope-discipline"
     },
     {
       "name": "state-accuracy",
-      "description": "Universal working discipline: state-accuracy — 状态必须映射真实运行态，拿不到就如实说",
+      "description": "通用工作法：状态如实呈现——状态必须映射真实运行态，拿不到就如实说。Universal discipline: state accuracy — reported status must map real runtime state; say so plainly when unavailable.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/state-accuracy"
     },
     {
       "name": "weave-plugin-creator",
-      "description": "Weave plugin development guide: rule packs, CC plugins, mods and skill bundles — formats, manifests, and the load/verify loop",
+      "description": "weave 插件开发指南——规则包、CC 插件、mod、skill 包的目录规范、manifest 字段与装载验证回路。Weave plugin development guide: rule packs, CC plugins, mods and skill bundles — formats, manifests, and the load/verify loop.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-plugin-creator"
     },
     {
       "name": "weave-user-guide",
-      "description": "Weave user manual: CLI commands, daemon/dashboard, auth and TLS, resource layers, messaging/reminders/questions, troubleshooting",
+      "description": "weave 使用手册——CLI 命令、daemon 与 dashboard、认证与 HTTPS、资源三层、消息/提醒/问答、排障。Weave user manual: CLI commands, daemon/dashboard, auth and TLS, resource layers, messaging/reminders/questions, troubleshooting.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-user-guide"
     },
     {
       "name": "file-guard",
-      "description": "Deny writes to protected files (.env/secrets/keys) and dangerous Bash patterns, with a toast explaining why",
+      "description": "保护文件与危险命令守卫——拒写受保护文件（.env/密钥）与危险 Bash 模式，并用 toast 说明原因。File guard: deny writes to protected files (.env/secrets/keys) and dangerous Bash patterns, with a toast explaining why.",
       "version": "0.1.0",
       "source": "./plugins/session-mods/file-guard"
     },
     {
       "name": "mission-control",
-      "description": "Mission control: session/turn tool-call counters in a Pane, an AbovePrompt band and a status entry",
+      "description": "任务管制面板——会话/回合的工具调用计数（面板、输入框上方横条与状态行）。Mission control: session/turn tool-call counters in a Pane, an AbovePrompt band and a status entry.",
       "version": "0.1.0",
       "source": "./plugins/session-mods/mission-control"
     },
     {
       "name": "weave-orchestration",
-      "description": "Weave orchestration via MCP: list/get/create/update/delete/trigger/runs — workflow, argument shapes, response formats and pitfalls",
+      "description": "经内置 MCP 管理 weave 编排——增删改查/触发/运行日志/逐条投递排查。Weave orchestration via MCP: list/get/create/update/delete/trigger/runs — workflow, argument shapes, response formats and pitfalls.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-orchestration"
     },
     {
       "name": "weave-relay",
-      "description": "Cross-session message relay: native per-harness channels (claude SendMessage, codex send_message_to_thread) with the weave daemon HTTP fallback for cross-harness delivery",
+      "description": "跨会话消息转发——先走宿主原生通道（claude SendMessage、codex send_message_to_thread），跨 harness 回落 weave daemon HTTP 投递。Cross-session message relay with native per-harness channels and the weave daemon HTTP fallback.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-relay"
     },
     {
       "name": "weave-launch",
-      "description": "Project launch entries: manage and run a project's start commands via the weave daemon HTTP API using the project's own token",
+      "description": "项目启动条目——用项目自己的 token 经 weave daemon API 管理与运行启动命令。Project launch entries: manage and run a project's start commands via the weave daemon HTTP API using the project's own token.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-launch"
     },
     {
       "name": "weave-notify",
-      "description": "Outbound notifications and general-purpose email (attachments/HTML/CC) via the weave daemon HTTP API using the project's own token; also tests channel availability",
+      "description": "外发通知与通用邮件（附件/HTML/CC）——用项目自己的 token 经 weave daemon API 发送与测试通道。Outbound notifications and general-purpose email (attachments/HTML/CC) via the weave daemon HTTP API; also tests channel availability.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-notify"
     },
     {
       "name": "weave-pet-hatcher",
-      "description": "Hatch a weave desktop pet: generate spritesheet rows, assemble the codex-compatible v2 atlas, validate, and install into the weave pets data dir",
+      "description": "孵化 weave 桌面宠物——生成精灵图、拼装 codex 兼容 v2 图集、校验并装进 pets 数据目录。Hatch a weave desktop pet: generate spritesheet rows, assemble the v2 atlas, validate, and install.",
       "version": "0.1.0",
       "source": "./plugins/core-skills/weave-pet-hatcher"
     }

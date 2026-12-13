@@ -1,7 +1,7 @@
 {
   "name": "mission-control",
   "version": "0.1.0",
-  "description": "Mission control: session/turn tool-call counters in a Pane, an AbovePrompt band and a status entry",
+  "description": "任务管制面板——会话/回合的工具调用计数（面板、输入框上方横条与状态行）。Mission control: session/turn tool-call counters in a Pane, an AbovePrompt band and a status entry.",
   "author": {
     "name": "weave"
   }

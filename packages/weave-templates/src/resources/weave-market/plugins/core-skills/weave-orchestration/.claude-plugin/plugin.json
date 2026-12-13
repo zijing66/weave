@@ -1,7 +1,7 @@
 {
   "name": "weave-orchestration",
   "version": "0.1.0",
-  "description": "Weave orchestration via MCP: list/get/create/update/delete/trigger/runs — workflow, argument shapes, response formats and pitfalls",
+  "description": "经内置 MCP 管理 weave 编排——增删改查/触发/运行日志/逐条投递排查。Weave orchestration via MCP: list/get/create/update/delete/trigger/runs — workflow, argument shapes, response formats and pitfalls.",
   "author": {
     "name": "weave"
   }

@@ -1,7 +1,7 @@
 {
   "name": "weave-pet-hatcher",
   "version": "0.1.0",
-  "description": "Hatch a weave desktop pet: generate spritesheet rows, assemble the codex-compatible v2 atlas, validate, and install into the weave pets data dir",
+  "description": "孵化 weave 桌面宠物——生成精灵图、拼装 codex 兼容 v2 图集、校验并装进 pets 数据目录。Hatch a weave desktop pet: generate spritesheet rows, assemble the v2 atlas, validate, and install.",
   "author": {
     "name": "weave"
   }

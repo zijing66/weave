@@ -1,7 +1,7 @@
 {
   "name": "weave-notify",
   "version": "0.1.0",
-  "description": "Send outbound notifications and general-purpose email (attachments/HTML/CC) via the weave daemon HTTP API using the project's own token",
+  "description": "外发通知与通用邮件（附件/HTML/CC）——用项目自己的 token 经 weave daemon API 发送与测试通道。Outbound notifications and general-purpose email (attachments/HTML/CC) via the weave daemon HTTP API; also tests channel availability.",
   "author": {
     "name": "weave"
   }

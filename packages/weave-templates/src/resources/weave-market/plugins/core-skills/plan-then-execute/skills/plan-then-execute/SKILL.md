@@ -1,6 +1,6 @@
 ---
 name: plan-then-execute
-description: 先计划再实施——动手前先出方案（步骤、关键对象、风险），经确认或对照后再执行；事实变化后方案须修订而不是沿用旧案。接到多步骤、改动面大或不可逆的任务时使用。
+description: 先计划再实施——动手前先出方案（步骤、关键对象、风险），经确认或对照后再执行；事实变化后方案须修订而不是沿用旧案。接到多步骤、改动面大或不可逆的任务时使用。Plan then execute: draft a plan (steps, key objects, risks) first and revise it when facts change; use for multi-step or wide-impact tasks.
 ---
 
 # 先计划再实施

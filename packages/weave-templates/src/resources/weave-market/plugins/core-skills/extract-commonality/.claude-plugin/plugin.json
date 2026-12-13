@@ -1,7 +1,7 @@
 {
   "name": "extract-commonality",
   "version": "0.1.0",
-  "description": "Universal working discipline: extract-commonality",
+  "description": "通用工作法：抽象共性——相似任务重复后把共性收口到唯一实现。Universal discipline: extract commonality — consolidate repeated work into a single implementation after it repeats, not before.",
   "author": {
     "name": "weave"
   }

@@ -1,6 +1,6 @@
 ---
 name: weave-orchestration
-description: 通过 weave 内置 MCP 管理编排——列出/查看/新建/修改/删除/触发编排，查看运行日志与逐条投递。要跨会话串流程（一个会话产出交给下一个会话继续）、排查「编排没跑/投递失败/运行中断」，或问「有哪些编排/某次编排跑到哪了」时使用。
+description: 通过 weave 内置 MCP 管理编排——列出/查看/新建/修改/删除/触发编排，查看运行日志与逐条投递。要跨会话串流程（一个会话产出交给下一个会话继续）、排查「编排没跑/投递失败/运行中断」，或问「有哪些编排/某次编排跑到哪了」时使用。Manage weave orchestrations via the builtin MCP: list/view/create/update/delete/trigger, inspect run logs and per-delivery status.
 ---
 
 # weave 编排（MCP）

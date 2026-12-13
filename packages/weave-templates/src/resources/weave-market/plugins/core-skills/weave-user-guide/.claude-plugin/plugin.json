@@ -1,7 +1,7 @@
 {
   "name": "weave-user-guide",
   "version": "0.1.0",
-  "description": "Weave user manual: CLI commands, daemon/dashboard, auth and TLS, resource layers, messaging/reminders/questions, troubleshooting",
+  "description": "weave 使用手册——CLI 命令、daemon 与 dashboard、认证与 HTTPS、资源三层、消息/提醒/问答、排障。Weave user manual: CLI commands, daemon/dashboard, auth and TLS, resource layers, messaging/reminders/questions, troubleshooting.",
   "author": {
     "name": "weave"
   }

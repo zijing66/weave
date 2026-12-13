@@ -1,6 +1,6 @@
 ---
 name: weave-relay
-description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标注或一句「转告某会话」落到目标会话。先走宿主原生通道（claude 的 SendMessage、codex 的 send_message_to_thread），没有原生通道或目标跨 harness 时走 weave daemon 的 HTTP 投递。收到会话引用标注要转发、或需要给另一个会话派活/回话时使用。
+description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标注或一句「转告某会话」落到目标会话。先走宿主原生通道（claude 的 SendMessage、codex 的 send_message_to_thread），没有原生通道或目标跨 harness 时走 weave daemon 的 HTTP 投递。收到会话引用标注要转发、或需要给另一个会话派活/回话时使用。Cross-session message relay: deliver #session references via the host's native channel, falling back to weave daemon HTTP for cross-harness delivery.
 ---
 
 # weave 会话转发
