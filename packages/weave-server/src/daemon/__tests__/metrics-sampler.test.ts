@@ -21,6 +21,7 @@ function stubSystemReading(over: Partial<SystemReading> = {}): SystemReading {
     memUsedBytes: 8 * 1024 ** 3,
     disks: [{ mount: 'C:', totalBytes: 512 * 1024 ** 3, usedBytes: 256 * 1024 ** 3 }],
     diskActivePercent: 7.5,
+    diskBytesPerSec: 1024 * 1024,
     ...over,
   };
 }
@@ -372,10 +373,11 @@ describe('MetricsSampler', () => {
     sampler.start();
     await vi.advanceTimersByTimeAsync(10_000); // 首拍：基线落定，CPU 0（无差分）
     let snap = sampler.snapshot();
-    expect(snap.system).toMatchObject({ cpuPercent: 0, memTotalBytes: 16 * 1024 ** 3, diskActivePercent: 7.5 });
+    expect(snap.system).toMatchObject({ cpuPercent: 0, memTotalBytes: 16 * 1024 ** 3, diskActivePercent: 7.5, diskBytesPerSec: 1024 * 1024 });
     expect(snap.system!.disks).toHaveLength(1);
     expect(snap.systemHistory).toHaveLength(1);
     expect(snap.systemHistory[0]!.diskTotalBytes).toBe(512 * 1024 ** 3);
+    expect(snap.systemHistory[0]!.diskBytesPerSec).toBe(1024 * 1024);
     reading.cpuIdle = 900; // 累计单调涨：total +300 内 idle +200 → busy 100/300 ≈ 33.3%
     reading.cpuTotal = 1300;
     await vi.advanceTimersByTimeAsync(10_000);

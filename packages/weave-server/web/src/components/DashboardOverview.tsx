@@ -419,7 +419,7 @@ function SystemResourceCard({
   const times = sampled.map((p) => new Date(`${p.at}Z`).toTimeString().slice(0, 5));
   const cpuData = sampled.map((p) => p.cpuPercent);
   const memData = sampled.map((p) => (p.memTotalBytes > 0 ? Math.round((p.memUsedBytes / p.memTotalBytes) * 1000) / 10 : 0));
-  const diskData = sampled.map((p) => (p.diskTotalBytes > 0 ? Math.round((p.diskUsedBytes / p.diskTotalBytes) * 1000) / 10 : 0));
+  const diskData = sampled.map((p) => p.diskBytesPerSec ?? null);
   const el = useRef<HTMLDivElement | null>(null);
   const chart = useRef<EChartsType | null>(null);
 
@@ -450,7 +450,21 @@ function SystemResourceCard({
           confine: true,
           backgroundColor: 'rgba(17, 24, 39, 0.92)',
           borderWidth: 0,
-          valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v}%` : '—'),
+          formatter: (raw: unknown) => {
+            const arr = (Array.isArray(raw) ? raw : [raw]) as Array<{
+              axisValueLabel?: string;
+              marker?: string;
+              seriesName?: string;
+              seriesIndex?: number;
+              value?: unknown;
+            }>;
+            if (arr.length === 0) return '';
+            const lines = arr.map((p) => {
+              const v = typeof p.value === 'number' ? (p.seriesIndex === 2 ? `${fmtBytes(p.value)}/s` : `${p.value}%`) : '—';
+              return `${p.marker ?? ''}${p.seriesName ?? ''} ${v}`;
+            });
+            return [arr[0]?.axisValueLabel ?? '', ...lines].join('<br/>');
+          },
           textStyle: { color: '#e5e7eb', fontSize: 0.6875 * remPx },
         },
         xAxis: {
@@ -461,16 +475,26 @@ function SystemResourceCard({
           axisTick: { show: false },
           axisLabel: { color: textColor, fontSize: 0.625 * remPx },
         },
-        yAxis: {
-          type: 'value',
-          max: 100,
-          axisLabel: { color: textColor, fontSize: 0.625 * remPx, formatter: '{value}%' },
-          splitLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.14)' } },
-        },
+        yAxis: [
+          {
+            type: 'value',
+            max: 100,
+            axisLabel: { color: textColor, fontSize: 0.625 * remPx, formatter: '{value}%' },
+            splitLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.14)' } },
+          },
+          {
+            // 磁盘吞吐独立纵轴（字节/秒，与 CPU/内存的百分比不同量纲）
+            type: 'value',
+            min: 0,
+            position: 'right',
+            axisLabel: { color: textColor, fontSize: 0.625 * remPx, formatter: (v: number) => `${fmtBytes(v)}/s` },
+            splitLine: { show: false },
+          },
+        ],
         series: [
-          { name: t('dashboard.sysCpu'), type: 'line', data: [] as number[], smooth: 0.25, showSymbol: false, lineStyle: { width: 1.5, color: '#60a5fa' } },
-          { name: t('dashboard.sysMem'), type: 'line', data: [] as number[], smooth: 0.25, showSymbol: false, lineStyle: { width: 1.5, color: '#34d399' } },
-          { name: t('dashboard.sysDisk'), type: 'line', data: [] as number[], smooth: 0.25, showSymbol: false, lineStyle: { width: 1.5, color: '#a78bfa' } },
+          { name: t('dashboard.sysCpu'), type: 'line', yAxisIndex: 0, data: [] as number[], smooth: 0.25, showSymbol: false, lineStyle: { width: 1.5, color: '#60a5fa' } },
+          { name: t('dashboard.sysMem'), type: 'line', yAxisIndex: 0, data: [] as number[], smooth: 0.25, showSymbol: false, lineStyle: { width: 1.5, color: '#34d399' } },
+          { name: t('dashboard.sysDisk'), type: 'line', yAxisIndex: 1, data: [] as Array<number | null>, smooth: 0.25, showSymbol: false, lineStyle: { width: 1.5, color: '#a78bfa' } },
         ],
       });
       chart.current = c;
@@ -516,6 +540,7 @@ function SystemResourceCard({
         <div ref={el} className="h-[140px] min-w-0 flex-[3] basis-64 text-neutral-400" />
         {system !== null && system.disks.length > 0 && (
           <div className="flex min-w-0 flex-[2] basis-56 flex-col justify-center gap-1.5">
+            <span className="text-10 text-neutral-600">{t('dashboard.sysDiskSpace')}</span>
             {system.disks.map((d) => {
               const pct = d.totalBytes > 0 ? Math.round((d.usedBytes / d.totalBytes) * 100) : 0;
               // 阈值变色：<80 正常蓝灰、80–94 琥珀、≥95 红

@@ -48,6 +48,8 @@ export interface SystemSample {
   disks: Array<{ mount: string; totalBytes: number; usedBytes: number }>;
   /** 机器整体磁盘繁忙度 %（性能占用，非空间）；采不到缺席。 */
   diskActivePercent?: number;
+  /** 机器整体磁盘吞吐（读+写字节/秒）；采不到缺席。 */
+  diskBytesPerSec?: number;
 }
 
 export interface SystemHistoryPoint {
@@ -58,6 +60,8 @@ export interface SystemHistoryPoint {
   /** 全部分区已用合计（时序只看总量，明细取即时值 disks）。 */
   diskUsedBytes: number;
   diskTotalBytes: number;
+  /** 磁盘吞吐（读+写字节/秒）；旧种子点/采不到缺席。 */
+  diskBytesPerSec?: number;
 }
 
 export interface MetricsAgentSample {
@@ -287,6 +291,7 @@ export class MetricsSampler {
         memUsedBytes: s.memUsedBytes,
         disks: s.disks,
         diskActivePercent: s.diskActivePercent,
+        diskBytesPerSec: s.diskBytesPerSec,
       };
       const diskUsed = s.disks.reduce((sum, d) => sum + d.usedBytes, 0);
       const diskTotal = s.disks.reduce((sum, d) => sum + d.totalBytes, 0);
@@ -297,6 +302,7 @@ export class MetricsSampler {
         memTotalBytes: s.memTotalBytes,
         diskUsedBytes: diskUsed,
         diskTotalBytes: diskTotal,
+        ...(s.diskBytesPerSec !== undefined ? { diskBytesPerSec: s.diskBytesPerSec } : {}),
       });
       if (this.systemHistory.length > SYSTEM_MAX) this.systemHistory.shift();
       this.systemDirty = true;
@@ -529,6 +535,8 @@ interface SystemReading {
   disks: Array<{ mount: string; totalBytes: number; usedBytes: number }>;
   /** 机器整体磁盘繁忙度 %（两次采样间 IO 活跃时间占比）；采不到 = undefined。 */
   diskActivePercent?: number;
+  /** 机器整体磁盘吞吐（读+写字节/秒）；采不到 = undefined。 */
+  diskBytesPerSec?: number;
 }
 
 /**
@@ -537,10 +545,10 @@ interface SystemReading {
  * 仍用 systeminformation（mem() / fsSize()）。
  */
 async function readSystemSi(): Promise<SystemReading> {
-  const [mem, disksSi, diskActive] = await Promise.all([
+  const [mem, disksSi, diskStats] = await Promise.all([
     si.mem(),
     si.fsSize(),
-    readDiskActive(),
+    readDiskStats(),
   ]);
   let idle = 0;
   let total = 0;
@@ -557,48 +565,68 @@ async function readSystemSi(): Promise<SystemReading> {
     disks: disksSi
       .filter((d) => d.size > 0)
       .map((d) => ({ mount: d.mount, totalBytes: d.size, usedBytes: d.used })),
-    diskActivePercent: diskActive,
+    diskActivePercent: diskStats.activePercent,
+    diskBytesPerSec: diskStats.bytesPerSec,
   };
 }
 
-/** 磁盘繁忙度读数（性能占用 %）：Windows = PerfCounter `PhysicalDisk(_Total)\% Disk Time`
+/** 磁盘性能读数：繁忙度 % + 吞吐（读+写字节/秒）。Windows = PerfCounter 一次三计数
  *  （单次采样即区间平均，与手按资源监视器同口径）；POSIX = /proc/diskstats 的
- *  io_ticks 差分（ms / 实际间隔 ms）。采不到 = undefined（disksIO 在 Windows 恒 null）。 */
-async function readDiskActive(): Promise<number | undefined> {
+ *  io_ticks 与扇区差分（扇区恒 512B 计）。采不到 = undefined。 */
+async function readDiskStats(): Promise<{ activePercent?: number; bytesPerSec?: number }> {
   try {
     if (process.platform === 'win32') {
       const out = await new Promise<string>((resolve, reject) => {
         execFile(
           'powershell.exe',
           ['-NoProfile', '-Command',
-            "(Get-Counter '\\PhysicalDisk(_Total)\\% Disk Time').CounterSamples[0].CookedValue"],
+            "(Get-Counter '\\PhysicalDisk(_Total)\\% Disk Time','\\PhysicalDisk(_Total)\\Disk Read Bytes/sec','\\PhysicalDisk(_Total)\\Disk Write Bytes/sec').CounterSamples | ForEach-Object { \"$($_.Path)|$($_.CookedValue)\" }"],
           { timeout: 5_000 },
           (err, stdout) => (err ? reject(err) : resolve(String(stdout))),
         );
       });
-      const v = Number(out.trim());
-      return Number.isFinite(v) ? Math.min(100, Math.max(0, round1(v))) : undefined;
+      let activePercent: number | undefined;
+      let bytesPerSec: number | undefined;
+      for (const line of out.trim().split(/\r?\n/)) {
+        const [p, v] = line.split('|');
+        const n = Number(v);
+        if (!Number.isFinite(n)) continue;
+        if (p?.includes('% disk time')) activePercent = clampPct(n);
+        else if (p?.includes('bytes/sec')) bytesPerSec = (bytesPerSec ?? 0) + Math.max(0, n);
+      }
+      return { activePercent, bytesPerSec };
     }
     const raw = await readFile('/proc/diskstats', 'utf8');
     let ioTicks = 0;
+    let sectors = 0;
     for (const line of raw.split('\n')) {
       const f = line.trim().split(/\s+/);
-      // 字段 9（0 起）= io_ticks_ms（该盘 IO 非常驻时间的累计）；跳过分区（有分区的盘字段全同结构，取全量即含重复——只取主盘 = 设备名不带数字）
-      if (f.length >= 13 && !/\d$/.test(f[2] ?? '')) ioTicks += Number(f[9] ?? 0);
+      // 字段 5/9 = 读/写扇区累计，字段 12 = io_ticks_ms；只取主盘（分区会重复计入）
+      if (f.length >= 13 && isWholeDisk(f[2] ?? '')) {
+        sectors += Number(f[5] ?? 0) + Number(f[9] ?? 0);
+        ioTicks += Number(f[12] ?? 0);
+      }
     }
     const now = Date.now();
-    if (prevDiskIoTicks !== null && now > prevDiskIoAt && ioTicks >= prevDiskIoTicks) {
-      const pct = ((ioTicks - prevDiskIoTicks) / (now - prevDiskIoAt)) * 100;
-      prevDiskIoTicks = ioTicks;
-      prevDiskIoAt = now;
-      return round1(Math.min(100, Math.max(0, pct)));
-    }
-    prevDiskIoTicks = ioTicks;
-    prevDiskIoAt = now;
-    return undefined;
+    const prev = prevDiskStats;
+    prevDiskStats = { ioTicks, sectors, at: now };
+    if (!prev || now <= prev.at || ioTicks < prev.ioTicks || sectors < prev.sectors) return {};
+    const elapsed = now - prev.at;
+    return {
+      activePercent: clampPct(((ioTicks - prev.ioTicks) / elapsed) * 100),
+      bytesPerSec: Math.round(((sectors - prev.sectors) * 512 * 1000) / elapsed),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
-let prevDiskIoTicks: number | null = null;
-let prevDiskIoAt = 0;
+
+/** 主盘设备名（排除分区：sda1 / nvme0n1p1 / mmcblk0p1 等）。 */
+function isWholeDisk(name: string): boolean {
+  return /^(sd[a-z]+|vd[a-z]+|hd[a-z]+|xvd[a-z]+|mmcblk\d+|nvme\d+n\d+|md\d+|dm-\d+)$/.test(name);
+}
+
+function clampPct(n: number): number {
+  return round1(Math.min(100, Math.max(0, n)));
+}
+let prevDiskStats: { ioTicks: number; sectors: number; at: number } | null = null;

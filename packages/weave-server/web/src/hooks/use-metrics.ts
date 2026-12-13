@@ -26,6 +26,8 @@ export interface SystemSample {
   disks: Array<{ mount: string; totalBytes: number; usedBytes: number }>;
   /** 机器整体磁盘繁忙度 %（性能占用，非空间）；采不到缺席。 */
   diskActivePercent?: number;
+  /** 机器整体磁盘吞吐（读+写字节/秒）；采不到缺席。 */
+  diskBytesPerSec?: number;
 }
 
 export interface SystemHistoryPoint {
@@ -35,6 +37,8 @@ export interface SystemHistoryPoint {
   memTotalBytes: number;
   diskUsedBytes: number;
   diskTotalBytes: number;
+  /** 磁盘吞吐（读+写字节/秒）；旧点缺席。 */
+  diskBytesPerSec?: number;
 }
 
 export interface MetricsSnapshot {
