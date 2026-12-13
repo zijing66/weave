@@ -230,13 +230,14 @@ export function TasksPanel({
   /** 启动条目退场跟移：选中是启动条目（sessionId = instanceId，未建档实例）且
    *  真行已出现 → 选中切到真行。真行 = `webInstanceId` 与条目的 instanceId
    *  **精确相等**（服务端从实例绑定派生的锚）——同项目多开各绑各的，绝不按
-   *  项目/harness/时间猜（猜会切到别人的会话）。 */
+   *  项目/harness/时间猜（猜会切到别人的会话）。**不拿条目在不在当闸**：绑定
+   *  落定那一拍条目恰被剔除（anchored / harnessSessionId 任一先到都摘条目），
+   *  拿它当闸跟移永不触发，移动端卡死在 wvi-* 抽屉（2026-12-12 用户实测）。 */
   const startupSelected = startupEntries.find((s) => s.sessionId === selectedId);
   const promotedId = useMemo(() => {
-    if (!startupSelected) return null;
-    const anchor = startupSelected.sessionId;
-    return (allSessions ?? []).find((s) => s.webInstanceId === anchor)?.sessionId ?? null;
-  }, [startupSelected, allSessions]);
+    if (!selectedId) return null;
+    return (allSessions ?? []).find((s) => s.webInstanceId === selectedId)?.sessionId ?? null;
+  }, [selectedId, allSessions]);
   useEffect(() => {
     if (promotedId && promotedId !== selectedId) setSelectedId(promotedId);
   }, [promotedId, selectedId]);
@@ -1113,7 +1114,8 @@ export function TasksPanel({
           新建会话绑定落地前（选中还是未跟移的启动条目）同样不摆——事件链对
           instanceId 恒空，那个空态是残留（2026-12-10 用户裁决），loading 等对话。 */}
       {!hasConv && !(selectedId && poppedConvs[selectedId]) &&
-        (messagingCaps === null || (startupSelected !== null && promotedId === null) ? (
+        (messagingCaps === null || (startupSelected !== null && promotedId === null) ||
+          (promotedId !== null && promotedId !== selectedId) ? (
           <p className="flex min-h-0 flex-1 items-center justify-center gap-1.5 text-xs text-neutral-600">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             {t('hooks.loading')}
@@ -1256,7 +1258,9 @@ export function TasksPanel({
           <div className="absolute inset-0 flex flex-col bg-neutral-950 drawer-right">
             <div className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
               <span className="truncate text-sm font-semibold text-neutral-200">
-                {sessionLabel(selectedRow?.title ?? null, selectedId)}
+                {startupSelected && promotedId === null
+                  ? t('tasks.statusPlaceholder')
+                  : sessionLabel(selectedRow?.title ?? null, selectedId)}
               </span>
               {selectedRow?.harness && (
                 <span className="shrink-0">
