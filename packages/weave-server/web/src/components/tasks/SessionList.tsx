@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect
 import { createPortal } from 'react-dom';
 import { cssRect } from '@/lib/font-scale';
 import { Input } from '../ui/input';
-import { type SessionRow, type SessionTerminal, type SessionWatchRow, type MessagingCapability, type AnswerPick, type PendingQuestionEntry, type WatchOn } from '@/lib/api';
+import { type SessionRow, type SessionTerminal, type SessionWatchRow, type MessagingCapability, type AnswerPick, type PendingQuestionEntry, type WatchOn, type NotifyChannelRow, type NotifyTargets } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
 import { cn } from '@/lib/utils';
 import { getDispatchDrag } from '@/lib/dnd';
@@ -417,6 +417,46 @@ export function SessionList({
   };
   /** 提醒订阅弹窗目标（null = 关）。 */
   const [watchPickerFor, setWatchPickerFor] = useState<string | null>(null);
+  // 弹窗里的外发通道一节：通道清单懒载 + 本会话当前选择（undefined = 未载）。
+  const [pickerChannels, setPickerChannels] = useState<NotifyChannelRow[] | null>(null);
+  const [pickerChannelIds, setPickerChannelIds] = useState<string[] | null | undefined>(undefined);
+  const [pickerChannelTargets, setPickerChannelTargets] = useState<NotifyTargets>(null);
+  const [pickerChannelSaving, setPickerChannelSaving] = useState(false);
+  const { show: showToast } = useToast();
+  useEffect(() => {
+    if (!watchPickerFor) return;
+    setPickerChannels(null);
+    setPickerChannelIds(undefined);
+    setPickerChannelTargets(null);
+    api
+      .listNotifyChannels()
+      .then((r) => setPickerChannels(r.channels.filter((c) => c.enabled)))
+      .catch(() => setPickerChannels([]));
+    api
+      .getSessionNotifyChannels(watchPickerFor)
+      .then((r) => {
+        setPickerChannelIds(r.channelIds);
+        setPickerChannelTargets(r.targets ?? null);
+      })
+      .catch(() => setPickerChannelIds(null));
+  }, [watchPickerFor]);
+  const savePickerChannels = async (ids: string[] | null, targets: NotifyTargets): Promise<void> => {
+    if (!watchPickerFor) return;
+    const prevIds = pickerChannelIds ?? null;
+    const prevTargets = pickerChannelTargets;
+    setPickerChannelIds(ids);
+    setPickerChannelTargets(targets);
+    setPickerChannelSaving(true);
+    try {
+      await api.putSessionNotifyChannels(watchPickerFor, { channelIds: ids, targets });
+    } catch (err) {
+      setPickerChannelIds(prevIds);
+      setPickerChannelTargets(prevTargets);
+      showToast('error', t('tasks.notifyChannelSaveFailed', { error: errorText(err) }));
+    } finally {
+      setPickerChannelSaving(false);
+    }
+  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1124,6 +1164,11 @@ export function SessionList({
             onUnwatch(watchPickerFor);
           }}
           onClose={() => setWatchPickerFor(null)}
+          channels={pickerChannels}
+          channelIds={pickerChannelIds}
+          channelTargets={pickerChannelTargets}
+          onSaveChannels={(ids, targets) => void savePickerChannels(ids, targets)}
+          channelSaveDisabled={pickerChannelSaving}
         />
       )}
       {manageShareId && <ShareDialog sessionId={manageShareId} onClose={() => setManageShareId(null)} />}

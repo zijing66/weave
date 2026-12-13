@@ -401,6 +401,8 @@ export async function startDaemon(): Promise<void> {
     channels: notifyChannels,
     bus: hookBus,
     labelOf: (sessionId) => hookSessions.getBySessionId(sessionId)?.title ?? sessionId.slice(0, 8),
+    sessions: hookSessions,
+    projects,
   });
   // 跨会话编排：定义 + 运行日志（统一视图），引擎的权威态在内存、日志落行。
   const orchestrations = new OrchestrationRepository(db);

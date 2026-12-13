@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
-import type { SessionWatchRow, WatchOn } from '@/lib/api';
+import type { NotifyChannelRow, NotifyTargets, SessionWatchRow, WatchOn } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useBackPop } from '@/lib/back-pop';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Tooltip } from '@/components/ui/tooltip';
+import { NotifyChannelSelect } from './notify-channel-select';
 
 /** 可选触发类型（顺序即展示序）；标签/说明全走 i18n 表。 */
 const KINDS: WatchOn[] = ['idle', 'turnEnd', 'messageFailed'];
@@ -36,6 +37,11 @@ export function WatchPicker({
   onSubscribe,
   onUnwatch,
   onClose,
+  channels,
+  channelIds,
+  channelTargets,
+  onSaveChannels,
+  channelSaveDisabled,
 }: {
   /** 会话显示名（标题回退 id 短前缀）。 */
   label: string;
@@ -47,6 +53,13 @@ export function WatchPicker({
   onSubscribe: (on: WatchOn[], times: number | null) => void;
   onUnwatch: () => void;
   onClose: () => void;
+  /** 外发通知通道选择：给了 onSaveChannels 才渲染该节（项目级在项目右键）。 */
+  channels?: NotifyChannelRow[] | null;
+  channelIds?: string[] | null;
+  /** 应用通道目标群覆盖（缺键 = 继承项目）。 */
+  channelTargets?: NotifyTargets;
+  onSaveChannels?: (ids: string[] | null, targets: NotifyTargets) => void;
+  channelSaveDisabled?: boolean;
 }) {
   const t = useT();
   // 无既有订阅 → 默认全选（用户少点两下）；已订阅 → 展示订阅现状。
@@ -191,6 +204,21 @@ export function WatchPicker({
             </button>
           )}
         </div>
+        {onSaveChannels && (
+          <div className="mt-3 space-y-1.5 border-t border-edge/[0.06] pt-2.5">
+            <p className="text-11 font-medium text-neutral-300">{t('tasks.notifyChannelsSection')}</p>
+            <p className="text-10 leading-relaxed text-neutral-500">{t('tasks.notifyChannelsSectionHint')}</p>
+            <NotifyChannelSelect
+              channels={channels ?? null}
+              value={channelIds ?? null}
+              onChange={(ids) => onSaveChannels(ids, channelTargets ?? null)}
+              targets={channelTargets ?? null}
+              onTargetsChange={(targets) => onSaveChannels(channelIds ?? null, targets)}
+              allowInherit
+              disabled={channelSaveDisabled}
+            />
+          </div>
+        )}
       </div>
     </div>,
     document.body,

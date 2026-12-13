@@ -51,7 +51,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-notify',
     description:
-      '外发通知通道列表/测试发送/通用邮件（附件、HTML、CC，走已配置的邮件通道或内联 SMTP；daemon 托管的 Streamable HTTP MCP；仅本机）。List/test outbound notify channels and send general email (attachments/HTML/CC; local only).',
+      '外发通知：发送组（任意内容发企微/飞书/钉钉群、飞书/钉钉应用、邮件，文本/Markdown/图片/文件/链接/卡片）+ 控制组（通道与三级通道选择/目标群增删改，仅 superagent 项目）；daemon 托管的 Streamable HTTP MCP；仅本机。Outbound notify: send group (any content to WeCom/Lark/DingTalk groups, Lark/DingTalk app bots, email as text/markdown/image/file/link/card) + control group (channel & scope/target management, superagent project only).',
     path: '/mcp/notify',
   },
 ];

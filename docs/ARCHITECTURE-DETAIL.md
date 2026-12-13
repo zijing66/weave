@@ -1092,18 +1092,20 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 
 提醒的第四腿起：**浏览器三腿之外，把同一份提醒外发到办公工具**。触发信号不变（bus 上 `watch.fired` / `question.pending`），载荷唯一真理源 = `hooks/push-notify.ts` 的 `notifyPayloadFor(message, labelOf)`——Web Push 与 `NotifyFanout` 都调它，措辞/tag 不会漂移。
 
-- **存储**：`notify_channels(id, kind, name, config JSON, enabled, created_at)`。`config` 含平台凭据，**GET 回显完整配置**（与编排 webhook 节点 `secret` 同口径：dashboard 在认证门后，管理面要能复制重验）；写入口 zod 按 kind 验必填（wecom/feishu/dingtalk 要 url、email 要 host+to、serverchan 要 sendKey、pushplus 要 token）。
-- **适配器**（`hooks/notify-channels.ts`，单模块）：`sendToChannel(channel, payload, fetchImpl?) → WebhookResult`。
-  - HTTP 类全走 `postJson` 唯一边界（协议白名单/5s 超时/响应截断）；
+- **存储**：`notify_channels(id, kind, name, config JSON, enabled, created_at)`。`config` 含平台凭据，**GET 回显完整配置**（与编排 webhook 节点 `secret` 同口径：dashboard 在认证门后，管理面要能复制重验）；写入口 zod 按 kind 验必填（wecom/feishu/dingtalk 要 url、email 要 host+to、feishu-app 要 appId+appSecret、dingtalk-app 另要 robotCode）。**应用通道的目标群不在通道里**：`projects/sessions.notify_targets`（JSON 对象 channelId→群 id），级联「会话覆盖 → 项目」，项目级选中应用通道必填；唯一解析 = `resolveNotifyTarget`。退役 kind（serverchan/pushplus）的存量行原值保留，发送如实报「不支持」。
+- **适配器**（`hooks/notify-channels.ts`，单模块）：`sendToChannel(channel, payload, fetchImpl?, target?) → WebhookResult`；通用内容面 `sendChannelContent(channel, content, fetchImpl?, target?)`（type 闸 = config.allowedTypes → 平台支持表 → 形状映射）。
+  - HTTP 类全走 `postJson`/`postMultipart` 唯一边界（协议白名单/5s 超时/响应截断；额外头参数承载 Bearer / access-token）；
   - **飞书**签名进 body：`timestamp`/`sign`，`sign = base64(HMAC-SHA256(key="${ts}\n${secret}", msg=""))`；
   - **钉钉**签名进 URL：`&timestamp=…&sign=<urlencode(base64(HMAC-SHA256(key=secret, msg="${ts}\n${secret}")))>`；
-  - 企微 = `{msgtype:'text',text:{content}}`；Server酱 = `title/desp`；PushPlus = `token/title/content`；
-  - **邮件是唯一不经 `postJson` 的路径**：nodemailer **动态导入**（v6 是 CJS，`(await import('nodemailer')).default`），daemon 启动不硬载、测试可 mock；缺 host/to 直接 `failed` 不抛。
+  - 企微 = `{msgtype:'text',text:{content}}`；
+  - **应用通道**：feishu-app = tenant_access_token → `im/v1/messages?receive_id_type=chat_id`（上传走 `im/v1/images` / `im/v1/files`）；dingtalk-app = accessToken → `robot/groupMessages/send`（上传走 `media/upload`）；媒体大小闸在读文件前按 `CHANNEL_TYPE_LIMITS` 拒；
+  - **卡片** `type:'card'`：企微 `template_card`（text_notice）/ 飞书 `interactive` / 钉钉 `actionCard` / 邮件 HTML，字段 = title/content/fields/buttons；
+  - **邮件是唯一不经 HTTP 边界的路径**：nodemailer **动态导入**（v6 是 CJS，`(await import('nodemailer')).default`），daemon 启动不硬载、测试可 mock；缺 host/to 直接 `failed` 不抛。
   - 两个签名函数导出为纯函数，固定向量测试钉死（两者同为 HMAC-SHA256 base64 但 key 构造相反，最容易写混）。
 - **扇出**（`hooks/notify-fanout.ts`）：镜像 `PushNotifier`——订阅 bus，`watch.fired` 的 watcher 非 null 不外发（那是会话对会话），`question.pending` 恒外发；每次事件读一次 `listEnabled()`，空列表零开销；**逐通道 try/catch**，失败只 `console.warn`，绝不抛回 emit；**不自动禁用**（禁用是管理决策，诊断交设置页「测试发送」）。
 - **编排出口**：webhook 出口节点增可选 `channelId`（与裸 `url` 二选一）。`validateOrchestration` 放宽为 `channelId || 合法 http(s) url`（服务端与 web 同判据）；**通道存在性归运行时**——`deliverOnce` 查 `channelById`，查无/已停用记 `notify channel not found or disabled` 并走既有「失败重试一次」，成功/失败都照常落 RunEvent。载荷 = `{title: "weave · <编排名>", body: <边正文>}`。
 - **设置面**：设置页「通知」区新增「外发通道」子块（`NotifyChannelsSection.tsx`）：通道列表（类型徽章 / 启用开关 / 测试发送 / 编辑 / 删除）、内联表单按 kind 出字段、删除走 `ConfirmDialog`。编排画布 webhook 出口检查器加「出口目标」下拉（自定义 URL + 通道列表），选通道时隐藏 url/secret 输入。
-- **端点**：`GET/POST /notify/channels`、`PUT/DELETE /notify/channels/:id`、`POST /notify/channels/:id/test`（`routes/notify-channels.ts`，走既有认证门）；测试发送直接调 `sendToChannel`，回 `WebhookResult`。
+- **端点**：`GET/POST /notify/channels`、`PUT/DELETE /notify/channels/:id`、`POST /notify/channels/:id/test`（可选 type/target）、通用发送 `POST /notify/send`（闸单点 `sendViaGate`）、`GET /notify/available`、`GET /notify/capabilities`、项目/会话选择 `GET/PUT /projects/:id|/sessions/:id/notify-channels`（`routes/notify-channels.ts`，token 面三分认证）；`/notify/*` 在 isPublicRequest 豁免段内、门由路由自把。
 
 ## §23 联邦 caller 级项目范围切面（ALS）
 

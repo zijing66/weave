@@ -27,7 +27,13 @@ CREATE TABLE IF NOT EXISTS projects (
   sort_order    INTEGER,
   archived_at   TEXT,
   hidden        INTEGER,
-  superagent    INTEGER NOT NULL DEFAULT 0
+  superagent    INTEGER NOT NULL DEFAULT 0,
+  -- 外发通知通道选择（JSON 数组）：NULL = 全部启用通道，[] = 不发外发通道，
+  -- [id…] = 只发这些（会话级 NULL 继承本值；级联解析单点 = notify-fanout.ts）
+  notify_channel_ids TEXT,
+  -- 应用通道（feishu-app/dingtalk-app）的目标群（JSON 对象 channelId→群 id；
+  -- 目标群只按项目/会话级指定，通道本身只存认证）
+  notify_targets TEXT
 );
 
 CREATE TABLE IF NOT EXISTS hook_events (
@@ -103,7 +109,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   title         TEXT,
   pending_title TEXT,
   last_seen_at  TEXT NOT NULL,
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  -- 外发通知通道选择（JSON 数组）：NULL = 继承项目，[] = 不发外发通道，
+  -- [id…] = 只发这些（级联解析单点 = notify-fanout.ts resolveNotifyChannelIds）
+  notify_channel_ids TEXT,
+  -- 应用通道目标群覆盖（JSON 对象 channelId→群 id）：缺键 = 继承项目
+  notify_targets TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, last_seen_at);
 -- 全局标题搜索的排序（searchByTitle 无 project 前缀，吃不上复合索引左前缀）。
@@ -204,9 +215,10 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at TEXT NOT NULL
 );
 
--- 外发提醒通道（企微/飞书/钉钉/邮件/Server酱/PushPlus）：config 是 JSON，
--- 含平台凭据（与编排 webhook 节点的 secret 同口径——dashboard 在认证门后，
--- 管理面要能回显重验）。enabled = 参与提醒扇出与可被编排选用。
+-- 外发提醒通道（企微/飞书/钉钉群机器人、飞书/钉钉应用、邮件；serverchan/
+-- pushplus 退役行原值保留）：config 是 JSON，含平台凭据（与编排 webhook 节点的
+-- secret 同口径——dashboard 在认证门后，管理面要能回显重验）。enabled = 参与
+-- 提醒扇出与可被编排选用。应用通道的目标群在项目/会话的 notify_targets。
 CREATE TABLE IF NOT EXISTS notify_channels (
   id         TEXT PRIMARY KEY,
   kind       TEXT NOT NULL,
@@ -787,6 +799,7 @@ function openAndMigrate(dbPath: string): DatabaseSync {
     db.exec('DROP TABLE IF EXISTS session_messages');
     migrateHookRulesColumns(db);
     migrateProjectsColumns(db);
+    migrateSessionsColumns(db);
     migrateProjectPaths(db);
     migrateSessionWatchesColumns(db);
     migrateUploadsColumns(db);
@@ -913,6 +926,29 @@ function migrateProjectsColumns(db: DatabaseSync): void {
   }
   if (!cols.has('superagent')) {
     db.exec('ALTER TABLE projects ADD COLUMN superagent INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!cols.has('notify_channel_ids')) {
+    db.exec('ALTER TABLE projects ADD COLUMN notify_channel_ids TEXT');
+  }
+  if (!cols.has('notify_targets')) {
+    db.exec('ALTER TABLE projects ADD COLUMN notify_targets TEXT');
+  }
+}
+
+/** 会话表列级兜底（同 migrateProjectsColumns 判式）：sessions.notify_channel_ids。 */
+function migrateSessionsColumns(db: DatabaseSync): void {
+  const cols = new Set(
+    db
+      .prepare('PRAGMA table_info(sessions)')
+      .all()
+      .map((row) => String((row as { name: string }).name)),
+  );
+  if (cols.size === 0) return;
+  if (!cols.has('notify_channel_ids')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN notify_channel_ids TEXT');
+  }
+  if (!cols.has('notify_targets')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN notify_targets TEXT');
   }
 }
 

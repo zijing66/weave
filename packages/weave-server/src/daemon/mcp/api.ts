@@ -27,6 +27,7 @@ export async function api<T>(
           headers: {
             'x-weave-origin': 'mcp',
             ...(ctx.token ? { 'x-weave-local': ctx.token } : {}),
+            ...(ctx.authorization ? { authorization: ctx.authorization } : {}),
             ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
           },
         },

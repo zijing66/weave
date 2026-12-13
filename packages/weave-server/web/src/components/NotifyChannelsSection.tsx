@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Loader2, Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { api, NOTIFY_GUIDE_URL, type NotifyChannelConfig, type NotifyChannelKind, type NotifyChannelRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
@@ -18,16 +19,32 @@ import type { MessageKey } from '@/i18n/dict';
  * （与编排 webhook 节点 secret 同口径），管理面回显以便重验。
  */
 
-const KINDS: NotifyChannelKind[] = ['wecom', 'feishu', 'dingtalk', 'email', 'serverchan', 'pushplus'];
+const KINDS: NotifyChannelKind[] = ['wecom', 'feishu', 'dingtalk', 'email', 'feishu-app', 'dingtalk-app'];
+
+/** 通用发送类型词表（与服务端 NotifySendType 同源；顺序即展示序）。 */
+const SEND_TYPES = ['text', 'markdown', 'image', 'file', 'link', 'card'] as const;
+type SendType = (typeof SEND_TYPES)[number];
+/** 平台实际支持的类型（与服务端 CHANNEL_TYPE_SUPPORT 同源；不支持的不出开关）。 */
+const KIND_SUPPORTED: Record<NotifyChannelKind, readonly SendType[]> = {
+  wecom: ['text', 'markdown', 'image', 'file', 'link', 'card'],
+  feishu: ['text', 'markdown', 'card'],
+  dingtalk: ['text', 'markdown', 'link', 'card'],
+  email: ['text', 'markdown', 'image', 'file', 'link', 'card'],
+  'feishu-app': ['text', 'markdown', 'image', 'file', 'link', 'card'],
+  'dingtalk-app': ['text', 'markdown', 'image', 'file', 'link', 'card'],
+};
 
 const KIND_KEY: Record<NotifyChannelKind, MessageKey> = {
   wecom: 'settings.notifyKindWecom',
   feishu: 'settings.notifyKindFeishu',
   dingtalk: 'settings.notifyKindDingtalk',
   email: 'settings.notifyKindEmail',
-  serverchan: 'settings.notifyKindServerchan',
-  pushplus: 'settings.notifyKindPushplus',
+  'feishu-app': 'settings.notifyKindFeishuApp',
+  'dingtalk-app': 'settings.notifyKindDingtalkApp',
 };
+
+/** 应用通道：目标群按项目/会话级指定，通道本身只存认证。 */
+const APP_KINDS: readonly NotifyChannelKind[] = ['feishu-app', 'dingtalk-app'];
 
 interface Draft {
   id?: string;
@@ -42,10 +59,10 @@ function needs(kind: NotifyChannelKind): Array<keyof NotifyChannelConfig> {
   switch (kind) {
     case 'email':
       return ['host', 'port', 'secure', 'user', 'pass', 'from', 'to', 'allowedToDomain'];
-    case 'serverchan':
-      return ['sendKey'];
-    case 'pushplus':
-      return ['token'];
+    case 'feishu-app':
+      return ['appId', 'appSecret'];
+    case 'dingtalk-app':
+      return ['appId', 'appSecret', 'robotCode'];
     default:
       return ['url', 'secret'];
   }
@@ -61,8 +78,9 @@ const FIELD_LABEL: Record<string, MessageKey> = {
   pass: 'settings.notifyPass',
   from: 'settings.notifyFrom',
   to: 'settings.notifyTo',
-  sendKey: 'settings.notifySendKey',
-  token: 'settings.notifyToken',
+  appId: 'settings.notifyAppId',
+  appSecret: 'settings.notifyAppSecret', // privacy-scan: ignore（i18n key，不是凭据）
+  robotCode: 'settings.notifyRobotCode',
   allowedToDomain: 'settings.notifyAllowedToDomain',
 };
 
@@ -76,8 +94,8 @@ const GUIDE_KEY: Record<NotifyChannelKind, MessageKey> = {
   feishu: 'settings.notifyGuideFeishu',
   dingtalk: 'settings.notifyGuideDingtalk',
   email: 'settings.notifyGuideEmail',
-  serverchan: 'settings.notifyGuideServerchan',
-  pushplus: 'settings.notifyGuidePushplus',
+  'feishu-app': 'settings.notifyGuideFeishuApp',
+  'dingtalk-app': 'settings.notifyGuideDingtalkApp',
 };
 
 export function NotifyChannelsSection() {
@@ -87,6 +105,7 @@ export function NotifyChannelsSection() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<NotifyChannelRow | null>(null);
+  const [testing, setTesting] = useState<{ channel: NotifyChannelRow; type: SendType; target: string } | null>(null);
 
   const load = useCallback(() => {
     api
@@ -127,9 +146,18 @@ export function NotifyChannelsSection() {
     }
   };
 
-  const test = async (channel: NotifyChannelRow) => {
+  const runTest = async () => {
+    if (!testing) return;
+    const app = APP_KINDS.includes(testing.channel.kind);
+    if (app && !testing.target.trim()) {
+      show('error', t('settings.notifyTestTargetRequired'));
+      return;
+    }
     try {
-      const { result } = await api.testNotifyChannel(channel.id);
+      const { result } = await api.testNotifyChannel(testing.channel.id, {
+        type: testing.type,
+        ...(app ? { target: testing.target.trim() } : {}),
+      });
       if (result.ok) show('success', t('settings.notifyTestOk'));
       else show('error', `${t('settings.notifyTestFail')}: ${result.error ?? result.status}`);
     } catch (err) {
@@ -172,44 +200,83 @@ export function NotifyChannelsSection() {
       {channels && channels.length > 0 && (
         <ul className="space-y-1">
           {channels.map((c) => (
-            <li
-              key={c.id}
-              className="flex items-center gap-2 rounded-md border border-edge/[0.06] bg-neutral-900/60 px-2 py-1"
-            >
-              <span className="rounded bg-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400">
-                {t(KIND_KEY[c.kind])}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{c.name}</span>
-              <Switch checked={c.enabled} onChange={(v) => void toggle(c, v)} title={t('settings.notifyEnabled')} />
-              <Tooltip label={t('settings.notifyTest')}>
-              <button
-                type="button"
-                onClick={() => void test(c)}
-                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
-              </Tooltip>
-              <Tooltip label={t('common.edit')}>
-              <button
-                type="button"
-                onClick={() =>
-                  setDraft({ id: c.id, kind: c.kind, name: c.name, config: { ...c.config } })
-                }
-                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-              </Tooltip>
-              <Tooltip label={t('common.delete')}>
-              <button
-                type="button"
-                onClick={() => setRemoving(c)}
-                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-red-300"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-              </Tooltip>
+            <li key={c.id} className="rounded-md border border-edge/[0.06] bg-neutral-900/60 px-2 py-1">
+              <div className="flex items-center gap-2">
+                <span className="rounded bg-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400">
+                  {KIND_KEY[c.kind] ? t(KIND_KEY[c.kind]) : c.kind}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{c.name}</span>
+                <Switch checked={c.enabled} onChange={(v) => void toggle(c, v)} title={t('settings.notifyEnabled')} />
+                <Tooltip label={t('settings.notifyTest')}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTesting((cur) =>
+                      cur?.channel.id === c.id ? null : { channel: c, type: 'text', target: '' },
+                    )
+                  }
+                  className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+                </Tooltip>
+                <Tooltip label={t('common.edit')}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft({ id: c.id, kind: c.kind, name: c.name, config: { ...c.config } })
+                  }
+                  className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                </Tooltip>
+                <Tooltip label={t('common.delete')}>
+                <button
+                  type="button"
+                  onClick={() => setRemoving(c)}
+                  className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-red-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+                </Tooltip>
+              </div>
+              {testing?.channel.id === c.id && (
+                <div className="mt-1.5 flex flex-wrap items-end gap-1.5 border-t border-edge/[0.06] pt-1.5">
+                  <label className="flex flex-col gap-1 text-10 text-neutral-500">
+                    {t('settings.notifyTestType')}
+                    <Combobox
+                      value={testing.type}
+                      onChange={(v) =>
+                        setTesting((cur) => (cur ? { ...cur, type: v as SendType } : cur))
+                      }
+                      options={(KIND_SUPPORTED[c.kind] ?? ['text']).map((type) => ({
+                        value: type,
+                        label: t(`settings.notifyType${type[0]!.toUpperCase()}${type.slice(1)}` as MessageKey),
+                      }))}
+                    />
+                  </label>
+                  {APP_KINDS.includes(c.kind) && (
+                    <label className="flex min-w-40 flex-1 flex-col gap-1 text-10 text-neutral-500">
+                      {t('settings.notifyTestTarget')}
+                      <Input
+                        value={testing.target}
+                        onChange={(e) =>
+                          setTesting((cur) => (cur ? { ...cur, target: e.target.value } : cur))
+                        }
+                        placeholder={t('settings.notifyTestTargetPlaceholder')}
+                      />
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void runTest()}
+                    className="rounded-md bg-mac-accent/20 px-2 py-1 text-11 text-mac-accent hover:bg-mac-accent/30"
+                  >
+                    {t('settings.notifyTest')}
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -259,6 +326,38 @@ export function NotifyChannelsSection() {
           </div>
 
           <p className="text-11 text-neutral-500">{t(GUIDE_KEY[draft.kind])}</p>
+
+          {/* 通用发送的类型开关（管理决策）：缺省 text+markdown；image/file 默认关。
+              平台不支持的类型不出开关。 */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-11 text-neutral-400">{t('settings.notifyAllowedTypes')}</span>
+            {KIND_SUPPORTED[draft.kind].map((type) => {
+              const selected = draft.config.allowedTypes ?? ['text', 'markdown'];
+              const on = selected.includes(type);
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() =>
+                    setDraft((d) => {
+                      if (!d) return d;
+                      const cur = d.config.allowedTypes ?? ['text', 'markdown'];
+                      const next = on ? cur.filter((v) => v !== type) : [...cur, type];
+                      return { ...d, config: { ...d.config, allowedTypes: next } };
+                    })
+                  }
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 text-10 transition-colors',
+                    on
+                      ? 'border-blue-400/50 bg-blue-500/10 text-neutral-100'
+                      : 'border-edge/[0.10] text-neutral-500 hover:border-edge/[0.20]',
+                  )}
+                >
+                  {t(`settings.notifyType${type[0]!.toUpperCase()}${type.slice(1)}` as MessageKey)}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="grid gap-2 sm:grid-cols-2">
             {needs(draft.kind).map((field) => (

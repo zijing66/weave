@@ -36,6 +36,8 @@ export interface SessionRow {
   /** 已中断时刻（ms）：转录最后一条「请求被用户中断」标记晚于最后一条 hook 事件
    *  ——ESC 打断后多数连 Stop 都不发，这是该状态的唯一来源；null = 没中断。 */
   interruptedAt?: number | null;
+  /** 外发通知通道选择：null = 继承项目，[] = 不发，[id…] = 只发这些。 */
+  notifyChannelIds?: string[] | null;
   /** 当前模型（转录最后一条真跑过的 `message.model`）：换模型不发 hook 事件，只有
    *  转录照会；null = 不知道（不猜）。 */
   model?: string | null;

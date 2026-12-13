@@ -20,6 +20,10 @@ export interface ProjectRow {
   /** 超级代理项目标记（上帝 = coordinator 仓，2026-11-11 用户裁决）：置顶常驻、
    *  禁归档/禁拖离首行，功能随 weave 版本更新（daemon 启动重物化 weave 出厂文件）。 */
   superagent: boolean;
+  /** 外发通知通道选择（JSON 数组）：NULL = 全部启用通道，[] = 不发，[id…] = 只发这些。 */
+  notifyChannelIds: string[] | null;
+  /** 应用通道目标群（channelId→群 id）：只对被选中的应用通道生效。 */
+  notifyTargets: Record<string, string> | null;
 }
 
 export interface RegisterProjectInput {
@@ -140,6 +144,22 @@ export class ProjectRepository {
     );
   }
 
+  /** 项目级通知通道选择：null = 继承全局（全部启用）。行不存在返回 undefined。 */
+  setNotifyChannelIds(id: number, ids: string[] | null): ProjectRow | undefined {
+    const result = this.db
+      .prepare('UPDATE projects SET notify_channel_ids = ? WHERE id = ?')
+      .run(ids == null ? null : JSON.stringify(ids), id);
+    return result.changes > 0 ? this.getById(id) : undefined;
+  }
+
+  /** 项目级应用通道目标群（channelId→群 id）：null = 无。行不存在返回 undefined。 */
+  setNotifyTargets(id: number, targets: Record<string, string> | null): ProjectRow | undefined {
+    const result = this.db
+      .prepare('UPDATE projects SET notify_targets = ? WHERE id = ?')
+      .run(targets == null ? null : JSON.stringify(targets), id);
+    return result.changes > 0 ? this.getById(id) : undefined;
+  }
+
   /**
    * 迁移目录落定：path 换新 + name 跟随新目录名。token 不动（hook 管道按 token
    * 分片，与路径无关）；历史数据全按 project_id 引用，只此一处。UNIQUE 冲突
@@ -224,5 +244,35 @@ function toProject(row: Record<string, unknown>): ProjectRow {
     archivedAt: row.archived_at == null ? null : String(row.archived_at),
     hidden: row.hidden === 1,
     superagent: row.superagent === 1,
+    notifyChannelIds: parseChannelIds(row.notify_channel_ids),
+    notifyTargets: parseTargets(row.notify_targets),
   };
+}
+
+/** 坏 JSON 当 NULL（继承上游）：行还在，解析失败不炸列表。 */
+function parseChannelIds(raw: unknown): string[] | null {
+  if (raw == null) return null;
+  try {
+    const parsed: unknown = JSON.parse(String(raw));
+    return Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')
+      ? (parsed as string[])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 目标群表：坏 JSON / 非字符串值当 NULL（发送时按缺目标报错）。 */
+function parseTargets(raw: unknown): Record<string, string> | null {
+  if (raw == null) return null;
+  try {
+    const parsed: unknown = JSON.parse(String(raw));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const entries = Object.entries(parsed as Record<string, unknown>).filter(
+      (e): e is [string, string] => typeof e[1] === 'string',
+    );
+    return entries.length > 0 ? Object.fromEntries(entries) : null;
+  } catch {
+    return null;
+  }
 }

@@ -2,7 +2,7 @@
 
 import { apiFetch } from './client';
 
-export type NotifyChannelKind = 'wecom' | 'feishu' | 'dingtalk' | 'email' | 'serverchan' | 'pushplus';
+export type NotifyChannelKind = 'wecom' | 'feishu' | 'dingtalk' | 'email' | 'feishu-app' | 'dingtalk-app';
 
 export interface NotifyChannelConfig {
   url?: string;
@@ -14,9 +14,13 @@ export interface NotifyChannelConfig {
   pass?: string;
   from?: string;
   to?: string;
-  sendKey?: string;
-  token?: string;
+  /** 应用通道认证（目标群按项目/会话级指定）。 */
+  appId?: string;
+  appSecret?: string;
+  robotCode?: string;
   allowedToDomain?: string;
+  /** 通用发送放行的类型（缺省 text/markdown；image/file/card 默认关）。 */
+  allowedTypes?: string[];
 }
 
 export interface NotifyChannelRow {
@@ -54,17 +58,42 @@ export interface NotifyEmailInput {
   attachments?: string[];
 }
 
-/** 各通道的官方入口：表单 hint 给「去哪申请 key / 建机器人」的指引。 */
+/** 各通道的官方入口：表单 hint 给「去哪申请 key / 建机器人 / 建应用」的指引。 */
 export const NOTIFY_GUIDE_URL: Record<NotifyChannelKind, string> = {
   wecom: 'https://developer.work.weixin.qq.com/document/path/91770',
   feishu: 'https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot',
   dingtalk: 'https://open.dingtalk.com/document/robots/custom-robot-access',
   email: 'https://support.microsoft.com/zh-cn/office/outlook-%E7%9A%84-imap-%E8%AE%BE%E7%BD%AE',
-  serverchan: 'https://sct.ftqq.com/docs/getting-started/sendkey/',
-  pushplus: 'https://www.pushplus.plus/doc/',
+  'feishu-app': 'https://open.feishu.cn/document/home/introduction-to-custom-app-development/self-built-application-development-process',
+  'dingtalk-app': 'https://open.dingtalk.com/document/orgapp/develop-org-robot',
 };
 
+/** 通道选择（项目级/会话级）：null = 继承上游（项目级 null = 全部启用），[] = 不发。 */
+export type NotifyChannelSelection = string[] | null;
+
+/** 应用通道目标群（channelId → 群 id）。 */
+export type NotifyTargets = Record<string, string> | null;
+
+export interface NotifySelection {
+  channelIds: NotifyChannelSelection;
+  targets?: NotifyTargets;
+}
+
 export const notifyApi = {
+  getSessionNotifyChannels: (sessionId: string): Promise<NotifySelection> =>
+    apiFetch<NotifySelection>(`/sessions/${encodeURIComponent(sessionId)}/notify-channels`),
+  putSessionNotifyChannels: (sessionId: string, selection: NotifySelection) =>
+    apiFetch<NotifySelection>(`/sessions/${encodeURIComponent(sessionId)}/notify-channels`, {
+      method: 'PUT',
+      body: JSON.stringify(selection),
+    }),
+  getProjectNotifyChannels: (projectId: number): Promise<NotifySelection> =>
+    apiFetch<NotifySelection>(`/projects/${projectId}/notify-channels`),
+  putProjectNotifyChannels: (projectId: number, selection: NotifySelection) =>
+    apiFetch<NotifySelection>(`/projects/${projectId}/notify-channels`, {
+      method: 'PUT',
+      body: JSON.stringify(selection),
+    }),
   listNotifyChannels: () => apiFetch<{ channels: NotifyChannelRow[] }>('/notify/channels'),
   createNotifyChannel: (input: NotifyChannelInput) =>
     apiFetch<{ channel: NotifyChannelRow }>('/notify/channels', {
@@ -78,9 +107,10 @@ export const notifyApi = {
     }),
   deleteNotifyChannel: (id: string) =>
     apiFetch<{ ok: true }>(`/notify/channels/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  testNotifyChannel: (id: string) =>
+  testNotifyChannel: (id: string, body?: { type?: string; target?: string }) =>
     apiFetch<{ result: NotifySendResult }>(`/notify/channels/${encodeURIComponent(id)}/test`, {
       method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
     }),
   sendEmail: (input: NotifyEmailInput) =>
     apiFetch<{ result: NotifySendResult }>('/notify/email', {

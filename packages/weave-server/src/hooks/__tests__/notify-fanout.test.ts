@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { HookEventBus } from '../bus.js';
-import { NotifyFanout } from '../notify-fanout.js';
+import { NotifyFanout, resolveNotifyChannelIds, resolveNotifyTarget } from '../notify-fanout.js';
 import type { NotifyChannelRow } from '../../repositories/notify-channels.js';
 
 /**
@@ -79,5 +79,114 @@ describe('NotifyFanout', () => {
     expect(() => fireWatch(bus, null)).not.toThrow();
     await flush();
     expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('通知通道级联选择', () => {
+  it('resolveNotifyChannelIds：会话级优先，否则项目级，两级 null = 全部', () => {
+    expect(resolveNotifyChannelIds(['a'], ['b'])).toEqual(['a']);
+    expect(resolveNotifyChannelIds([], ['b'])).toEqual([]);
+    expect(resolveNotifyChannelIds(null, ['b'])).toEqual(['b']);
+    expect(resolveNotifyChannelIds(null, null)).toBeNull();
+    expect(resolveNotifyChannelIds(undefined, undefined)).toBeNull();
+  });
+
+  /** 会话行（只含级联用字段）。 */
+  const session = (
+    id: string,
+    projectId: number | null,
+    notifyChannelIds: string[] | null,
+    notifyTargets: Record<string, string> | null = null,
+  ) => ({
+    sessionId: id,
+    projectId,
+    notifyChannelIds,
+    notifyTargets,
+  });
+
+  const makeCascadingFanout = (
+    sendImpl: (channel: NotifyChannelRow) => Promise<{ ok: boolean; status: string }>,
+    opts: {
+      sessions?: Map<string, ReturnType<typeof session>>;
+      projects?: Map<number, { notifyChannelIds: string[] | null; notifyTargets?: Record<string, string> | null }>;
+    },
+  ) => {
+    const bus = new HookEventBus();
+    const send = vi.fn(async (c: NotifyChannelRow) => sendImpl(c));
+    new NotifyFanout({
+      channels: { listEnabled: () => [channel('a'), channel('b'), channel('c')] },
+      bus,
+      labelOf: (id) => `name-${id}`,
+      sessions: { getBySessionId: (id) => opts.sessions?.get(id) } as never,
+      projects: { getById: (id) => opts.projects?.get(id) } as never,
+      sendImpl: send as never,
+    });
+    return { bus, send };
+  };
+
+  it('会话级选择生效：只发勾选通道，失效 id 静默剔除', async () => {
+    const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
+      sessions: new Map([['s1', session('s1', 1, ['a', 'gone'])]]),
+      projects: new Map([[1, { notifyChannelIds: ['b'] }]]),
+    });
+    fireWatch(bus, null);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].id).toBe('a');
+  });
+
+  it('会话级 [] = 本会话不发；继承时落项目级', async () => {
+    const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
+      sessions: new Map([
+        ['s-none', session('s-none', 1, [])],
+        ['s-inherit', session('s-inherit', 1, null)],
+      ]),
+      projects: new Map([[1, { notifyChannelIds: ['b'] }]]),
+    });
+    bus.emit({ kind: 'question.pending', sessionId: 's-none', harness: 'claude', count: 1, at: new Date().toISOString() });
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+
+    bus.emit({ kind: 'question.pending', sessionId: 's-inherit', harness: 'claude', count: 1, at: new Date().toISOString() });
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].id).toBe('b');
+  });
+
+  it('会话不在册（无行）= 全部启用通道', async () => {
+    const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
+      projects: new Map([[1, { notifyChannelIds: ['b'] }]]),
+    });
+    fireWatch(bus, null);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('两级都未配置 = 全部启用通道', async () => {
+    const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
+      sessions: new Map([['s1', session('s1', 2, null)]]),
+      projects: new Map([[2, { notifyChannelIds: null }]]),
+    });
+    fireWatch(bus, null);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('resolveNotifyTarget：会话覆盖 → 项目 → null', () => {
+    expect(resolveNotifyTarget('c', { c: 'sess' }, { c: 'proj' })).toBe('sess');
+    expect(resolveNotifyTarget('c', null, { c: 'proj' })).toBe('proj');
+    expect(resolveNotifyTarget('c', {}, { c: 'proj' })).toBe('proj');
+    expect(resolveNotifyTarget('c', null, null)).toBeNull();
+  });
+
+  it('目标群随帧解析并传给发送端（会话覆盖项目）', async () => {
+    const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
+      sessions: new Map([['s1', session('s1', 1, ['a'], { a: 'sess-g' })]]),
+      projects: new Map([[1, { notifyChannelIds: ['a', 'b'], notifyTargets: { a: 'proj-g', b: 'proj-b' } }]]),
+    });
+    fireWatch(bus, null);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![3]).toBe('sess-g');
   });
 });

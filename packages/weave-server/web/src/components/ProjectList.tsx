@@ -15,7 +15,7 @@ import {
   useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
-import { api, type HarnessCheck, type ProjectRow, type TerminalTarget, type AgentInstanceRow, type RpgExpeditionView, type RpgRoleView } from '@/lib/api';
+import { api, type HarnessCheck, type ProjectRow, type TerminalTarget, type AgentInstanceRow, type RpgExpeditionView, type RpgRoleView, type NotifyChannelRow, type NotifyTargets } from '@/lib/api';
 import { AgentBadge } from '@/components/AgentBadge';
 import { Badge } from '@/components/ui/badge';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -28,6 +28,7 @@ import { HarnessIcon } from '@/components/tasks/HarnessIcon';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { useMetrics } from '@/hooks/use-metrics';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
+import { NotifyChannelSelect } from '@/components/tasks/notify-channel-select';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
@@ -42,6 +43,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
+  Bell,
   Check,
   Eye,
   EyeOff,
@@ -125,6 +127,8 @@ interface ProjectListProps {
   onInitHarness?: (p: ProjectRow) => void;
   /** 启动条目实例进终端（App 的 openOverlayPane 链——launch 实例无 sessionId 走 overlay 面）。 */
   onOpenLaunchTerminal?: OpenLaunchTerminal;
+  /** 启动条目实例开实时预览（App 的 preview pane 链）。 */
+  onOpenLaunchPreview?: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg') => void;
   /** 归档面「恢复」按钮动作。 */
   onRestore?: (p: ProjectRow) => void;
   /** 归档面「永久删除」按钮动作（确认在组件内，动作归 App）。 */
@@ -267,6 +271,7 @@ export function ProjectList({
   onMigrate,
   onInitHarness,
   onOpenLaunchTerminal,
+  onOpenLaunchPreview,
   onRestore,
   onDelete,
   onDeleteMany,
@@ -307,6 +312,7 @@ export function ProjectList({
   const allChecked = archivedProjects.length > 0 && archivedProjects.every((p) => checkedIds.has(p.id));
   // 存储路径设置弹窗（项目卡设置按钮）：图片/文件落盘目录
   const [storageTarget, setStorageTarget] = useState<ProjectRow | null>(null);
+  const [notifyDialogFor, setNotifyDialogFor] = useState<ProjectRow | null>(null);
   // 启动进程弹层（2026-12-10 计划）：数据面 = useLaunchState（optimistic 账 +
   // sessions 失效帧），动作面板 = LaunchMenu（portal popover）。
   const [launchMenu, setLaunchMenu] = useState<LaunchMenuState | null>(null);
@@ -1281,6 +1287,11 @@ export function ProjectList({
       {/* 存储路径设置弹窗（项目卡设置按钮）：图片/文件落盘目录，空 = 全局默认 */}
       <StorageSettingsModal project={storageTarget} onClose={() => setStorageTarget(null)} />
 
+      {/* 项目级通知通道弹层（右键菜单）：null = 全部启用通道，[] = 不发，[id…] = 指定 */}
+      {notifyDialogFor && (
+        <NotifyChannelsDialog project={notifyDialogFor} onClose={() => setNotifyDialogFor(null)} />
+      )}
+
       {/* 启动进程弹层（portal popover）：数据面 useLaunchState；run/stop/CRUD 全在这里，
           进终端经 onOpenLaunchTerminal 回调链（App 的 openOverlayPane）。 */}
       {launchMenu && (
@@ -1292,6 +1303,9 @@ export function ProjectList({
           onRunLaunched={(instanceId, label, target) => {
             if (target === 'web') onOpenLaunchTerminal?.(instanceId, `${launchMenu.project.name} · ${label}`);
           }}
+          onPreview={(instanceId, label, transport) =>
+            onOpenLaunchPreview?.(instanceId, `${launchMenu.project.name} · ${label}`, transport)
+          }
           onClose={() => setLaunchMenu(null)}
         />
       )}
@@ -1326,6 +1340,14 @@ export function ProjectList({
                 }}
               />
             )}
+            <MenuButton
+              icon={<Bell className="h-3.5 w-3.5" />}
+              label={t('project.notifyChannelsMenu')}
+              onClick={() => {
+                setNotifyDialogFor(menu.project);
+                setMenu(null);
+              }}
+            />
             <MenuButton
               icon={<FolderInput className="h-3.5 w-3.5" />}
               label={t('project.move')}
@@ -1617,6 +1639,92 @@ function MenuButton({
       </span>
       {label}
     </button>
+  );
+}
+
+/** 项目级通知通道弹层：三态（全部启用 / 不接收 / 指定）+ 指定态勾选，保存一次 PUT。 */
+function NotifyChannelsDialog({
+  project,
+  onClose,
+}: {
+  project: ProjectRow;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { show } = useToast();
+  const [channels, setChannels] = useState<NotifyChannelRow[] | null>(null);
+  const [channelIds, setChannelIds] = useState<string[] | null>(null);
+  const [targets, setTargets] = useState<NotifyTargets>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api
+      .listNotifyChannels()
+      .then((r) => setChannels(r.channels.filter((c) => c.enabled)))
+      .catch(() => setChannels([]));
+    api
+      .getProjectNotifyChannels(project.id)
+      .then((r) => {
+        setChannelIds(r.channelIds);
+        setTargets(r.targets ?? null);
+      })
+      .catch(() => setChannelIds(null));
+  }, [project.id]);
+
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await api.putProjectNotifyChannels(project.id, { channelIds, targets });
+      show('success', t('project.notifyChannelsSaved'));
+      onClose();
+    } catch (err) {
+      show('error', t('project.notifyChannelsSaveFailed', { error: errorText(err) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="truncate pb-1 text-xs font-medium text-neutral-200">
+          {t('project.notifyChannelsTitle', { name: project.name })}
+        </p>
+        <p className="pb-2 text-11 leading-relaxed text-neutral-500">{t('project.notifyChannelsHint')}</p>
+        <NotifyChannelSelect
+          channels={channels}
+          value={channelIds}
+          onChange={setChannelIds}
+          targets={targets}
+          onTargetsChange={setTargets}
+          disabled={busy}
+        />
+        <div className="mt-3 flex gap-1.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 rounded border border-edge/[0.08] px-2.5 py-1 text-11 text-neutral-300 transition-colors hover:bg-edge/[0.05]"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void save()}
+            className="flex-1 rounded bg-blue-600/80 px-2.5 py-1 text-11 font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+          >
+            {busy && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
+            {t('common.save')}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

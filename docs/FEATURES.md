@@ -38,6 +38,8 @@ init 的写文件纪律：`.weave/` 内 weave 自有文件可刷新、用户文�
 
 **提醒订阅**：按会话订阅触发类型集（`idle` 空闲 / `turnEnd` 回合结束 / `messageFailed` 投递失败）+ 次数（NULL = 持久化）；命中经三通道通知——页面内 toast、浏览器系统通知（安全上下文 + SW）、Web Push（页面关掉仍可达，VAPID + aes128gcm，订阅撤销自愈）。触发即重新拉取目标会话状态。
 
+**外发提醒通道**：企微 / 飞书 / 钉钉群机器人、飞书 / 钉钉应用机器人（OAuth 应用凭据）、邮件（SMTP）；设置页逐通道按类型测试发送。**通道选择三级级联**：全局启用池 → 项目（项目卡右键「通知通道」）→ 会话（会话卡通知弹层），后级三态「跟随上一级 / 不接收 / 指定」；Hook 提醒只发解析集内的启用通道。应用通道的**目标群按项目/会话级指定**（通道本身只存认证，项目级必填、会话可覆盖），发送按「会话 → 项目」解析。**Agent 通用发送**：`POST /notify/send`（text / markdown / image / file / link / card；不带 channelId = 解析集广播、带 = 点名，越界 403）与 `GET /notify/available`（当前作用域可选通道与目标群）、`GET /notify/capabilities`（平台支持类型与大小上限）；通道可逐类型开闸（`allowedTypes`，图片/文件/卡片默认关）——企微可发图片（≤2MB JPG/PNG）与文件（≤20MB，upload_media 两段式），应用通道可发图片/文件（平台各自上限），邮件可带附件；卡片 = 标题 + 正文 + 键值行 + 跳转按钮，全平台原生渲染。内置 MCP `weave-notify` 暴露发送组，通道与级联/目标群配置的控制组仅 superagent 项目可用。
+
 **AI 助手**（dashboard 右下角浮层，配置齐才显示）：服务端代理转发到 OpenAI 兼容端点（`POST {baseUrl}/chat/completions`），流式增量转自家 `{delta}/{done}/{error}` 帧；网关不支持流式时自动记 24 小时并降级非流式；api key 只写不回显。
 
 **设置面**：`server.bindHost`（默认 `0.0.0.0`，可改回 `127.0.0.1`；daemon 恒单端口 HTTPS，HTTP 已下线）、`ai.baseUrl` / `ai.model` / `ai.apiKey`（只写，GET 只回 `apiKeySet`）、终端后端预设。

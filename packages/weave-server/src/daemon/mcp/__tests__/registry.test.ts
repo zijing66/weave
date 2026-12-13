@@ -663,6 +663,11 @@ describe('MCP 注册表', () => {
       notify_channels: {},
       notify_test: { channelId: 'nc-x' },
       notify_send_email: { to: 'a@example.com', subject: 's', body: 'b' },
+      notify_send: { content: 'probe' },
+      notify_channel_save: { kind: 'wecom', name: 'recon-save', config: { url: 'https://qy.example' } },
+      notify_scope_get: { projectId },
+      notify_scope_set: { projectId, channelIds: [] },
+      notify_capabilities: {},
     };
     try {
       // launch 对账要真 entryId（业务 404 与死路由 404 不可分）：先落两条真条目
@@ -679,9 +684,10 @@ describe('MCP 注册表', () => {
       LAUNCH_SAMPLE_ARGS.launch_update = { projectId, entryId: entryIds[0], name: 'y' };
       LAUNCH_SAMPLE_ARGS.launch_run = { projectId, entryId: entryIds[0] };
       LAUNCH_SAMPLE_ARGS.launch_delete = { projectId, entryId: entryIds[1] };
-      // notify 对账要真 channelId（测试发送 404 与死路由 404 不可分）：先落一条真通道
+      // notify 对账要真 channelId（测试发送/删除 404 与死路由 404 不可分）：先落真通道
       const notifyChannels = new NotifyChannelRepository(db);
       NOTIFY_SAMPLE_ARGS.notify_test = { channelId: notifyChannels.create({ kind: 'wecom', name: 'recon', config: { url: 'https://qy.example' } }).id };
+      NOTIFY_SAMPLE_ARGS.notify_channel_delete = { id: notifyChannels.create({ kind: 'wecom', name: 'recon-del', config: { url: 'https://qy.example' } }).id };
       for (const [toolRequest, sample, tools] of [
         [projectsToolRequest, PROJECT_SAMPLE_ARGS, PROJECTS_TOOLS],
         [eventsToolRequest, EVENT_SAMPLE_ARGS, EVENTS_TOOLS],

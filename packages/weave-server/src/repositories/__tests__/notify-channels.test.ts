@@ -46,7 +46,7 @@ describe('NotifyChannelRepository', () => {
   });
 
   it('删除；不存在返回 false', () => {
-    const c = repo.create({ kind: 'pushplus', name: 'p', config: { token: 't' } });
+    const c = repo.create({ kind: 'feishu-app', name: 'p', config: { appId: 'a', appSecret: 's' } });
     expect(repo.delete(c.id)).toBe(true);
     expect(repo.getById(c.id)).toBeUndefined();
     expect(repo.delete(c.id)).toBe(false);

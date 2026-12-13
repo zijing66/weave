@@ -25,7 +25,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **通知域升级**：外发通道六个平台（企微/飞书/钉钉/邮件/Server酱/PushPlus）补官方申请指引与各通道测试发送；平台业务码探测（HTTP 200 + errcode≠0 不再假成功）；邮件通用化——`POST /notify/email` 支持附件（daemon 本机路径）、HTML 正文、CC/BCC、收件域白名单（`allowedToDomain` 防通知通道被拿去发任意邮件）；内置 MCP 第六枚服务 `weave-notify`（通道列表/测试发送/通用邮件三工具）+ 内置 skill `weave-notify` 教 AI 会话发通知与带附件邮件；权限三分（2026-12-13 裁决）：项目 token 可测试发送与走 channelId 发邮件（清单脱敏），通道增删改与内联 SMTP config 收口 dashboard / superagent 项目。
+- **通知域升级**：外发通道收敛为企微 / 飞书 / 钉钉群机器人、飞书 / 钉钉应用机器人、邮件（Server酱 / PushPlus 退役，存量行保留并如实报不支持）；补官方申请指引与按类型测试发送；平台业务码探测（HTTP 200 + errcode≠0 不再假成功）；邮件通用化——`POST /notify/email` 支持附件（daemon 本机路径）、HTML 正文、CC/BCC、收件域白名单（`allowedToDomain` 防通知通道被拿去发任意邮件）；**通道选择四级级联**——全局启用池 → 项目 → 会话（会话卡通知弹层与项目卡右键菜单可配「跟随 / 不接收 / 指定」，三态继承），Hook 提醒与 Agent 发送同走解析集；应用通道只存认证、**目标群按项目/会话级指定**（项目必填、会话可覆盖）；**Agent 通用发送面** `POST /notify/send`（text/markdown/image/file/link/card，不带 channelId 广播、带则点名，越界 403）+ `GET /notify/available`（带解析后的目标群）/ `GET /notify/capabilities`；通道可按类型开闸（allowedTypes，image/file/card 默认关）——企微走 upload_media 两段式可发图片（≤2MB JPG/PNG）与文件（≤20MB），应用通道可发图片/文件，邮件发附件；**卡片消息**（标题 + 正文 + 键值行 + 跳转按钮）全平台原生渲染；内置 MCP 第六枚服务 `weave-notify` 扩展为八工具（发送组 + 仅 superagent 的通道/级联/目标群控制组）+ 内置 skill `weave-notify` 只教发送；权限三分（2026-12-13 裁决）：项目 token 可测试发送与走 channelId 发邮件（清单脱敏），通道增删改与内联 SMTP config 收口 dashboard / superagent 项目。
 - **会话自动拉起**：daemon 重启后自动 resume「非正常结束」（回合开着 + 进程已死）或「带定时任务」的会话——仅浏览器内终端（Runtime Host）形态，外部终端会话不拉；主动中断（转录有中断标记）默认不拉，设置页可开关并勾选触发范围（非正常结束 / 带定时任务 / 含手动中断）。拉起即止，不重发被打断的任务。
 - **移动端新建会话**：修复新会话卡死在 wvi-* 占位窗、必须手动关闭才能进对话的问题——绑定落地后自动跟移到真会话。
 - **内置 skill 与 MCP 描述双语化**：19 个内置包（工作法/weave 域/session-mods/doc-hooks）与六枚内置 MCP 服务的描述统一「中文。English.」双语——市场 UI 原样展示，中英文用户都可读，AI 双语意图都能命中。

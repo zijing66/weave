@@ -22,6 +22,10 @@ export interface SessionRow {
   eventCount?: number;
   /** 会话归属 harness = 最新一条 hook 事件的 source（listWithCounts 查询填充）。 */
   harness?: Harness | null;
+  /** 外发通知通道选择：NULL = 继承项目，[] = 不发外发通道，[id…] = 只发这些。 */
+  notifyChannelIds: string[] | null;
+  /** 应用通道目标群覆盖（channelId→群 id）：缺键 = 继承项目。 */
+  notifyTargets: Record<string, string> | null;
   /** 回合开合的服务端基线：最后一条 UserPromptSubmit 晚于最后一条回合收尾事件
    *  （Stop/StopFailure/SessionEnd，以及非压缩的 SessionStart——终端挂掉后 resume
    *  起来不会有 Stop；listWithCounts 查询填充）——前端帧态丢失/重挂载时的权威兜底。 */
@@ -451,6 +455,24 @@ export class SessionRepository {
     return this.getBySessionId(sessionId);
   }
 
+  /** 会话级通知通道选择：null = 继承项目（[] = 本会话不发外发通道）。行不存在返回 undefined。 */
+  setNotifyChannelIds(sessionId: string, ids: string[] | null): SessionRow | undefined {
+    if (!this.getBySessionId(sessionId)) return undefined;
+    this.db
+      .prepare('UPDATE sessions SET notify_channel_ids = ? WHERE session_id = ?')
+      .run(ids == null ? null : JSON.stringify(ids), sessionId);
+    return this.getBySessionId(sessionId);
+  }
+
+  /** 会话级应用通道目标群覆盖：null = 全部继承项目。行不存在返回 undefined。 */
+  setNotifyTargets(sessionId: string, targets: Record<string, string> | null): SessionRow | undefined {
+    if (!this.getBySessionId(sessionId)) return undefined;
+    this.db
+      .prepare('UPDATE sessions SET notify_targets = ? WHERE session_id = ?')
+      .run(targets == null ? null : JSON.stringify(targets), sessionId);
+    return this.getBySessionId(sessionId);
+  }
+
   remove(sessionId: string): void {
     this.db.prepare('DELETE FROM sessions WHERE session_id = ?').run(sessionId);
   }
@@ -464,6 +486,17 @@ export class SessionRepository {
 }
 
 function toSession(row: Record<string, unknown>): SessionRow {
+  let notifyChannelIds: string[] | null = null;
+  if (row.notify_channel_ids != null) {
+    try {
+      const parsed: unknown = JSON.parse(String(row.notify_channel_ids));
+      if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+        notifyChannelIds = parsed as string[];
+      }
+    } catch {
+      // 坏 JSON 当 NULL（继承项目）
+    }
+  }
   return {
     sessionId: String(row.session_id),
     projectId: row.project_id == null ? null : Number(row.project_id),
@@ -471,5 +504,22 @@ function toSession(row: Record<string, unknown>): SessionRow {
     pendingTitle: row.pending_title == null ? null : String(row.pending_title),
     lastSeenAt: String(row.last_seen_at),
     createdAt: String(row.created_at),
+    notifyChannelIds,
+    notifyTargets: parseTargets(row.notify_targets),
   };
+}
+
+/** 目标群表：坏 JSON / 非字符串值当 NULL（发送时按缺目标报错）。 */
+function parseTargets(raw: unknown): Record<string, string> | null {
+  if (raw == null) return null;
+  try {
+    const parsed: unknown = JSON.parse(String(raw));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const entries = Object.entries(parsed as Record<string, unknown>).filter(
+      (e): e is [string, string] => typeof e[1] === 'string',
+    );
+    return entries.length > 0 ? Object.fromEntries(entries) : null;
+  } catch {
+    return null;
+  }
 }

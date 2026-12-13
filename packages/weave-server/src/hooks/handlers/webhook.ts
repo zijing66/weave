@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { HookRule } from '@weavecode/core';
 
 /** 事件摘要——出站 webhook body 只带这些字段（不透传全量 toolResponse，收窄外泄面）。 */
@@ -37,6 +37,7 @@ export async function postJson(
   body: unknown,
   fetchImpl: typeof fetch = fetch,
   codeProbe?: (bodyText: string) => string | null,
+  extraHeaders?: Record<string, string>,
 ): Promise<WebhookResult> {
   let url: URL;
   try {
@@ -52,6 +53,7 @@ export async function postJson(
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'user-agent': 'weave-daemon',
+    ...extraHeaders,
   };
   if (secret) {
     headers['x-weave-signature'] = `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
@@ -97,4 +99,72 @@ export async function runWebhook(
     return { ok: false, status: 'failed', error: `rule ${rule.id} is not a webhook handler` };
   }
   return postJson(handler.url, handler.secret, summary, fetchImpl);
+}
+
+/**
+ * multipart/form-data 出站 POST：与 postJson 同边界（协议白名单/5s 超时/截断/
+ * 业务码探测），供需要二进制字段的平台接口（企微 upload_media）——postJson 是
+ * JSON 专用边界，不在它身上叠 multipart 分支。
+ */
+export async function postMultipart(
+  rawUrl: string,
+  fields: Record<string, string>,
+  file: { name: string; filename: string; contentType: string; data: Buffer },
+  fetchImpl: typeof fetch = fetch,
+  codeProbe?: (bodyText: string) => string | null,
+  extraHeaders?: Record<string, string>,
+): Promise<WebhookResult> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return { ok: false, status: 'failed', error: `invalid url: ${rawUrl}` };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, status: 'failed', error: `unsupported protocol: ${url.protocol}` };
+  }
+
+  const boundary = `----weave${randomUUID().replace(/-/g, '')}`;
+  const parts: Buffer[] = [];
+  for (const [name, value] of Object.entries(fields)) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+      ),
+    );
+  }
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\ncontent-disposition: form-data; name="${file.name}"; filename="${file.filename}"\r\ncontent-type: ${file.contentType}\r\n\r\n`,
+    ),
+    file.data,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  );
+
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+        'user-agent': 'weave-daemon',
+        ...extraHeaders,
+      },
+      body: Buffer.concat(parts),
+      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+    });
+    const text = (await res.text()).slice(0, RESPONSE_TRUNCATE);
+    if (res.ok) {
+      const probe = codeProbe?.(text);
+      if (probe) return { ok: false, status: 'failed', error: probe, output: text };
+      return { ok: true, status: 'succeeded', output: text || `HTTP ${res.status}` };
+    }
+    return { ok: false, status: 'failed', error: `HTTP ${res.status}`, output: text };
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    return {
+      ok: false,
+      status: isTimeout ? 'timeout' : 'failed',
+      error: isTimeout ? `webhook timed out after ${WEBHOOK_TIMEOUT_MS}ms` : String(err),
+    };
+  }
 }

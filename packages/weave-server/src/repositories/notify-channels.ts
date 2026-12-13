@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
  * 提醒扇出与可被编排 webhook 出口选用。凭据随 config JSON 落库——与编排
  * webhook 节点的 secret 同口径（dashboard 在认证门后，管理面要能回显重验）。
  */
-export type NotifyChannelKind = 'wecom' | 'feishu' | 'dingtalk' | 'email' | 'serverchan' | 'pushplus';
+export type NotifyChannelKind = 'wecom' | 'feishu' | 'dingtalk' | 'email' | 'feishu-app' | 'dingtalk-app';
 
 export interface NotifyChannelConfig {
   /** wecom / feishu / dingtalk：机器人 webhook URL（含 token/key 查询参数）。 */
@@ -21,12 +21,15 @@ export interface NotifyChannelConfig {
   pass?: string;
   from?: string;
   to?: string;
-  /** serverchan：SendKey（sct.ftqq.com）。 */
-  sendKey?: string;
-  /** pushplus：token（pushplus.plus）。 */
-  token?: string;
+  /** feishu-app / dingtalk-app：应用凭据（目标群不在这里，按项目/会话级指定）。 */
+  appId?: string;
+  appSecret?: string;
+  /** dingtalk-app：机器人编码（应用机器人）。 */
+  robotCode?: string;
   /** email：允许覆盖收件人的发件域（通道默认 to 之外的收件人只放行该域后缀；空 = 不限）。 */
   allowedToDomain?: string;
+  /** 通用发送放行的类型（缺省 text/markdown；image/file/card 是管理决策，默认关）。 */
+  allowedTypes?: string[];
 }
 
 export interface NotifyChannelRow {
@@ -43,8 +46,8 @@ const KINDS: readonly NotifyChannelKind[] = [
   'feishu',
   'dingtalk',
   'email',
-  'serverchan',
-  'pushplus',
+  'feishu-app',
+  'dingtalk-app',
 ];
 
 export function isNotifyChannelKind(value: unknown): value is NotifyChannelKind {
@@ -127,7 +130,8 @@ export class NotifyChannelRepository {
 function toRow(row: Record<string, unknown>): NotifyChannelRow {
   return {
     id: String(row.id),
-    kind: isNotifyChannelKind(row.kind) ? row.kind : 'wecom',
+    // 退役 kind（serverchan/pushplus）的原值保留：发送侧按「不支持」如实报错，不冒充别的平台
+    kind: isNotifyChannelKind(row.kind) ? row.kind : (String(row.kind) as NotifyChannelKind),
     name: String(row.name),
     config: parseConfig(row.config),
     enabled: Number(row.enabled) === 1,

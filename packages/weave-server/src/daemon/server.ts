@@ -28,7 +28,7 @@ import { promptOriginsSurfaceFor } from '../surfaces.js';
 import type { ProjectUpdatesRefresher } from './project-updates-refresher.js';
 import type { ResumeRunner } from '../hooks/resume-runner.js';
 import type { MessageDeliverer, PromptTerminal } from '../hooks/message-deliverer.js';
-import { attachTerminalWebSocket } from '../runtime/terminal/ws-endpoint.js';
+import { attachDaemonWebSockets } from './ws-router.js';
 import type { QuestionTracker } from '../hooks/question-tracker.js';
 import type { ActivityTracker } from '../hooks/activity-tracker.js';
 import type { SideQuestionDeps } from '../hooks/side-questions.js';
@@ -37,7 +37,7 @@ import type { SessionWatchRepository } from '../repositories/session-watches.js'
 import type { PushSubscriptionRepository } from '../repositories/push-subscriptions.js';
 import type { PushNotifier } from '../hooks/push-notify.js';
 import type { NotifyChannelRepository } from '../repositories/notify-channels.js';
-import type { sendToChannel, sendEmailDirect } from '../hooks/notify-channels.js';
+import type { sendToChannel, sendEmailDirect, sendChannelContent } from '../hooks/notify-channels.js';
 import type {
   OrchestrationRepository,
   OrchestrationRunRepository,
@@ -61,6 +61,7 @@ import { handleMarketRoutes } from './routes/market.js';
 import { handleInstallationRoutes, handleMcpSharedRoutes } from './routes/installations.js';
 import { handleProjectRoutes } from './routes/projects.js';
 import { handleLaunchRoutes } from './routes/launch.js';
+import { handlePreviewRoutes } from './routes/preview.js';
 import { handleSettingsRoutes } from './routes/settings-statusline.js';
 import { handleBackupRoutes } from './routes/backup.js';
 import { handleNotifyChannelRoutes } from './routes/notify-channels.js';
@@ -232,7 +233,7 @@ export interface WeaveServerDeps {
   widgetStates?: import('../repositories/widget-states.js').WidgetStateRepository;
   /** Web Push 发送器（提醒第三条腿）；GET /messaging/push/key 依赖它。 */
   pushNotifier?: Pick<PushNotifier, 'publicKey'>;
-  /** 外发提醒通道（企微/飞书/钉钉/邮件/Server酱/PushPlus）；/notify/channels 依赖它。 */
+  /** 外发提醒通道（企微/飞书/钉钉群机器人、飞书/钉钉应用、邮件）；/notify/* 依赖它。 */
   notifyChannels?: NotifyChannelRepository;
   /** 会话只读分享存储；/shares 与 /share/:id/* 依赖它。 */
   sessionShares?: import('../repositories/session-shares.js').SessionShareRepository;
@@ -240,6 +241,8 @@ export interface WeaveServerDeps {
   invalidate?: (key: string) => void;
   /** 通道测试发送（测试注入）；缺省 hooks/notify-channels 的 sendToChannel。 */
   notifySend?: typeof sendToChannel;
+  /** 通用发送执行端（测试注入）；缺省 sendChannelContent。 */
+  notifySendContent?: typeof sendChannelContent;
   /** 通用邮件发送（测试注入）；缺省 hooks/notify-channels 的 sendEmailDirect。 */
   notifyEmailSend?: typeof sendEmailDirect;
   /** 空闲订阅引擎（批 2）；创建即空闲段的 fire 依赖它。 */
@@ -391,10 +394,14 @@ export function weaveRequestHandler(
 /** Create the daemon HTTP server (no TLS; 绑定地址由调用方 listen 决定，认证经 deps.auth)。 */
 export function createWeaveServer(deps: WeaveServerDeps): Server {
   const server = http.createServer(weaveRequestHandler(deps));
-  // B3：终端流 WebSocket（upgrade 事件不进 handler——HTTP 与 WS 是两条路）。
-  if (deps.terminalGateway && deps.runtimeSupervisor) {
-    attachTerminalWebSocket(server, { ...deps, shareAuth: shareAccessVerifierOf(deps) }, deps.terminalGateway);
-  }
+  // WS upgrade 统一路由（终端流 + 画面流；upgrade 事件不进 handler）。
+  attachDaemonWebSockets(
+    server,
+    deps,
+    deps.terminalGateway && deps.runtimeSupervisor
+      ? { ...deps, shareAuth: shareAccessVerifierOf(deps), gateway: deps.terminalGateway }
+      : undefined,
+  );
   return server;
 }
 
@@ -517,6 +524,7 @@ async function handleRequest(
       port: deps.port,
       token: deps.auth?.getLocalToken() ?? null,
       ca: deps.ownCertPem,
+      authorization: typeof req.headers.authorization === 'string' ? req.headers.authorization : null,
     });
     return;
   }
@@ -769,6 +777,9 @@ async function handleRequest(
   // /projects/:id/launch/*（dashboard 门内）双门共用执行核 → routes/launch.ts ---
   if (await handleLaunchRoutes(req, res, deps, pathname)) return;
 
+  // --- 实时预览域 → routes/preview.ts（能力探测；信令/帧通道走 WS）---
+  if (await handlePreviewRoutes(req, res, deps, pathname, url)) return;
+
   // --- RPG 域 → rpg/routes.ts（建角色/协调者脚手架/剧本渲染；缺省不装 = 恒 503）---
   if (await handleRpgRoutes(req, res, deps, pathname)) return;
 
@@ -916,7 +927,15 @@ function isPublicRequest(
   if (pathname === '/launch' || pathname.startsWith('/launch/')) return true;
   // 通知域 token 面（2026-12-13 裁决）：项目 token 即凭证——发送类操作开放给
   // 全部项目会话，通道增删改与内联 SMTP config 门内收口 superagent（路由自把闸）。
-  if (pathname === '/notify/email' || pathname.startsWith('/notify/channels')) return true;
+  if (
+    pathname === '/notify/email' ||
+    pathname === '/notify/send' ||
+    pathname === '/notify/available' ||
+    pathname === '/notify/capabilities' ||
+    pathname.startsWith('/notify/channels')
+  ) {
+    return true;
+  }
   // 扩展点的外部 webhook 扇入（F1 复活）：同样 token 即凭证（§1.6 接线清单）。
   if (pathname.startsWith('/webhooks/extensions/')) return true;
   // 联邦的对端通道（pairing 交换 / 心跳 / caps 互报 / call 服务门）：per-peer

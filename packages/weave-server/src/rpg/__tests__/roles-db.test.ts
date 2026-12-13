@@ -221,6 +221,8 @@ describe('provisionRole', () => {
       ) as { mcpServers: Record<string, { type?: string; url?: string; headers?: Record<string, string> }> };
       expect(Object.keys(json.mcpServers).sort()).toEqual([
         'weave-events',
+        'weave-launch',
+        'weave-notify',
         'weave-orchestration',
         'weave-projects',
         'weave-sessions',
@@ -231,6 +233,12 @@ describe('provisionRole', () => {
       expect(orch.headers).toEqual({ 'x-weave-local': 'tok-1' });
       // 会话/事件等子服务走 /api/mcp/<server>（端口同源）
       expect(json.mcpServers['weave-sessions']!.url).toBe('https://127.0.0.1:6421/api/mcp/sessions');
+      // weave-notify 额外带项目 Bearer（发送组级联归属；控制组闸在 REST 三分）
+      const projectToken = projects.getById(r.role.projectId)?.token;
+      expect(json.mcpServers['weave-notify']!.headers).toEqual({
+        'x-weave-local': 'tok-1',
+        authorization: `Bearer ${projectToken}`,
+      });
 
       const ignore = readFileSync(path.join(root, 'e4-keeper', '.gitignore'), 'utf-8');
       expect(ignore.split(/\r?\n/)).toContain('.mcp.json');

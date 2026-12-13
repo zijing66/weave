@@ -403,6 +403,8 @@ async function main(): Promise<void> {
     channels: notifyChannels,
     bus: hookBus,
     labelOf: (sessionId) => hookSessions.getBySessionId(sessionId)?.title ?? sessionId.slice(0, 8),
+    sessions: hookSessions,
+    projects,
   });
   // 跨会话编排（与 start.ts 同装配）：定义 + 运行日志 + 引擎。
   const orchestrations = new OrchestrationRepository(db);

@@ -47,12 +47,18 @@ export interface ProvisionDeps {
 // ---- 内建仓库项目档 MCP + 托管 ignore（E4 验收⑥）----
 
 /**
- * 内建仓库的 `.mcp.json`：四枚内置服务按 Streamable HTTP 形态写进项目档——
+ * 内建仓库的 `.mcp.json`：内置服务按 Streamable HTTP 形态写进项目档——
  * url 用 daemon 当前端口（安装面 mcp-rows 同口径），令牌进 `x-weave-local` 头
  * （值读 `<local>/auth.json`，与 market 路由装 user 档时的既有取数一致）。
- * 幂等合并：已有的键不覆盖（用户的），只补缺的四键。
+ * `projectToken` 给定时，weave-notify 额外带 `authorization: Bearer <项目token>`
+ * ——发送组经它解析会话/项目级联归属（REST 三分闸判，控制组非 superagent 403）。
+ * 幂等合并：已有的键不覆盖（用户的），只补缺的服务键。
  */
-async function ensureBuiltinMcp(dir: string, endpoint?: ProvisionDeps['mcpEndpoint']): Promise<void> {
+async function ensureBuiltinMcp(
+  dir: string,
+  endpoint?: ProvisionDeps['mcpEndpoint'],
+  projectToken?: string,
+): Promise<void> {
   const port = endpoint?.port ?? readDaemonState()?.port ?? 6420;
   let token = endpoint?.token ?? null;
   if (token == null) {
@@ -78,6 +84,9 @@ async function ensureBuiltinMcp(dir: string, endpoint?: ProvisionDeps['mcpEndpoi
       type: 'http',
       url: `https://127.0.0.1:${port}/api${builtin.path}`,
       ...(token ? { headers: { 'x-weave-local': token } } : {}),
+      ...(builtin.name === 'weave-notify' && projectToken
+        ? { headers: { ...(token ? { 'x-weave-local': token } : {}), authorization: `Bearer ${projectToken}` } }
+        : {}),
     };
     servers[builtin.name] = config;
   }
@@ -241,11 +250,13 @@ export async function provisionRole(
   }
   // 内置 MCP 收口（E4 验收⑥）：编排/协调链的消费者只有角色仓库的会话——全集写
   // 项目档（token 不进版本历史），任意项目不再每会话背一万+ token 的 schema 税。
-  await ensureBuiltinMcp(dir, deps.mcpEndpoint).catch(() => {});
+  // 项目 token 先生成再写档：weave-notify 的 authorization 头要它（发送组级联归属）。
+  const projectToken = generateToken();
+  await ensureBuiltinMcp(dir, deps.mcpEndpoint, projectToken).catch(() => {});
   await ensureMcpJsonIgnored(dir).catch(() => {});
   // 项目注册 = 既有域唯一实现（与 weave init/scan 同一份 registerProject 的仓储层）；
   // hidden = 起源头标记内建仓库（GET /projects 原样带出，过滤在 web 消费点）。
-  const row = deps.projects.register({ path: dir, name, token: generateToken(), source: 'init', hidden: true });
+  const row = deps.projects.register({ path: dir, name, token: projectToken, source: 'init', hidden: true });
   const role = deps.roles.create({
     projectId: row.id,
     name,
@@ -479,7 +490,7 @@ export async function scaffoldCoordinator(
   if (deps.orchestrations) {
     await ensureExampleOrchestration(deps.orchestrations, row.id).catch(() => {});
   }
-  await ensureBuiltinMcp(dir, deps.mcpEndpoint).catch(() => {});
+  await ensureBuiltinMcp(dir, deps.mcpEndpoint, row.token).catch(() => {});
   await ensureMcpJsonIgnored(dir).catch(() => {});
   // 采集面：出厂仓不装 hooks 的话，里面起的会话对 weave 完全不可见（无
   // SessionStart ⇒ 无会话行——用户在列表里找不到自己刚开的会话）。装法与

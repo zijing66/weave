@@ -28,6 +28,9 @@ export interface McpHttpContext {
   token: string | null;
   /** 自调用用的 CA（本机证书 PEM）——daemon 是自签 HTTPS；缺省 = 明文 http（测试夹具）。 */
   ca?: string;
+  /** 调用方原始 Authorization 头（项目 Bearer token；MCP 配置带 `authorization` 头时
+   *  存在）——转发给 REST 路由后由各域的三分闸判项目身份/权限，MCP 层不自判。 */
+  authorization?: string | null;
 }
 
 /** 工具的 schema 定义（每个工具都带 outputSchema：宿主据此校验/展示返回）。 */

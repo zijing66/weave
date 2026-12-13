@@ -244,6 +244,9 @@ export type {
   NotifyChannelInput,
   NotifySendResult,
   NotifyEmailInput,
+  NotifyChannelSelection,
+  NotifyTargets,
+  NotifySelection,
 } from './notify';
 export { notifyApi, NOTIFY_GUIDE_URL } from './notify';
 export type { ProjectHarness, ProjectRow, TerminalTarget, TerminalPane, AgentInstanceRow, SessionTerminal, HarnessCheck, ProjectStorage, ProjectStorageResult, MoveProgress, MoveStatus } from './projects';

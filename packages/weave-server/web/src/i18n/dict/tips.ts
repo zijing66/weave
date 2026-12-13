@@ -72,6 +72,8 @@ export const tipsZh = {
   'tips.boot.26': 'MCP 工具可以自带 App 界面：调用后直接在对话里显示、操作、回传数据',
   'tips.boot.27': '项目卡上的火箭按钮登记启动命令：一键运行、并行多实例、可随启动自启，AI 会话也能调用管理',
   'tips.boot.28': '重启后没正常收尾的会话会被自动接回（浏览器内终端的会话；设置里可调范围）',
+  'tips.boot.29': '通知通道可按类型开闸：开启图片/文件/卡片后，会话里的 AI 能直接把结果发到对应群',
+  'tips.boot.30': '飞书/钉钉可接应用机器人：通道只填凭据，目标群在项目或会话里指定，能发文件',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -140,4 +142,6 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.boot.26': 'MCP tools can ship their own App UI: rendered right in the conversation, operable, with data flowing back',
   'tips.boot.27': 'The rocket button on a project card registers start commands: run with one click, parallel instances, optional autostart — and AI sessions can manage them too',
   'tips.boot.28': 'Sessions that never finished cleanly are resumed automatically after a restart (in-browser terminal sessions; scope adjustable in settings)',
+  'tips.boot.29': 'Notification channels can be opened per type: once images/files/cards are allowed, AI in a session can send results straight to the group',
+  'tips.boot.30': 'Lark/DingTalk app bots are supported: the channel holds only credentials, the target group is set per project or session, and files can be sent',
 };
