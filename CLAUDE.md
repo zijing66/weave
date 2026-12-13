@@ -33,11 +33,20 @@
 - **目标跨 harness（如 codex ↔ claude）、宿主没有原生通道、或目标不在跑**：走 `weave-relay` skill 的 daemon HTTP 投递（目标会自动拉起）。
 - 拉不起目标也送不到时如实说明，不要静默丢掉标注。
 
+## 启动进程（launch 条目）
+
+需要启动/复用本项目的进程（dev server、构建 watch、本地服务等）时，**先查 weave 的 launch 条目，不要自己起 shell 进程**：
+
+- 读项目根 `.weave/token`，`GET https://127.0.0.1:<port>/api/launch/state`（`Authorization: Bearer $TOKEN`，端口来自 `weave env` 的 `daemon.url`）看已登记的条目与活实例。
+- 匹配条目已有活实例 → 直接复用，**不要再 run**（run 每次都会新起一个实例）；已登记但未运行 → `POST /api/launch/entries/<entryId>/run`，再查 state 确认状态；external 的 launched 只表示已开窗，不证明进程仍活着，先核实再决定。
+- 没有合适条目 → 按 `weave-launch` skill 登记后再运行；已有条目启动失败或 daemon 不可用时先说明原因，不得悄悄改用后台 shell。仅用户明确要求绕开 launch 时例外；一次性测试/构建仍可正常用 shell。
+- 详尽 API 与 sandbox 数值评估范式见 `weave-launch` skill。
+
 ## 渲染块（对话内嵌可视化）
 
 fragment = 数据烘死的静态 HTML 快照。展示协议归 weave（本节就是唯一的展示层规范），任何 skill 只需产 fragment + 引用行，**不要把渲染知识写进业务 skill**：
 
-- **落点**：fragment 必须写在已注册项目根内（如 `.weave/previews/<name>.html`）或 `$WEAVE_DATA/visualizations`（本机即 `D:\Users\redacted__\AppData\Roaming\weave\data\visualizations`；privacy-scan: ignore 是文档示例路径非凭据），其它位置服务端拒读；单文件 ≤2MB。
+- **落点**：fragment 必须写在已注册项目根内（如 `.weave/previews/<name>.html`）或 `D:\Users\redacted__\AppData\Roaming\weave\data\visualizations`（privacy-scan: ignore——生成模板注 `$WEAVE_DATA` 真值后的文档示例路径，非凭据），其它位置服务端拒读；单文件 ≤2MB。
 - **引用行**：回复里**单独一行**（前后空行；代码围栏内的引用行按字面保留不渲染）：U+E200 + `visualize` + U+E202 + `{"path":"<绝对路径>"}` + U+E201（收尾可省）。JSON 可带 `"mode":"wide"`（块上多一枚「展开」全屏按钮）。首字符差一个 Unicode 区整行就退化为普通文本——**引用行由脚本生成、原样粘贴，勿凭记忆手打**。
 - **续投**：weave 内建——会话最近一条带引用行的回复会被学下，之后每轮自动注回上下文；fragment 被删即停投。压缩后漏贴，下一轮会兜住。
 - **失败态**：带协议标记的坏行（JSON 认不出/缺 path）渲染「不可用」占位；裸 `visualize` 行 JSON 非法则按普通文本。所以 JSON 务必保真。

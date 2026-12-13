@@ -123,6 +123,7 @@ export async function executeInit(
     const instruction = await writeInstructionFiles(targetDir, {
       claude: components.claudeMd && selected.includes('claude'),
       codex: components.agentsMd && selected.includes('codex'),
+      antigravity: components.agentsMd && selected.includes('antigravity'),
       template,
       projectName: path.basename(targetDir),
     });

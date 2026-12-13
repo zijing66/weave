@@ -62,7 +62,7 @@ export function generateClaudeMdSection(input: ClaudeMdGeneratorInput): string {
   content += t('claudemd.skills');
   content += t('claudemd.sessionRef');
   content += t('claudemd.launch');
-  content += t('claudemd.visualize', { dir: getVisualizationsDir() });
+  content += t('claudemd.visualize', { dir: visualizationsToken() });
   content += `${WEAVE_BLOCK_END}\n`;
   return content;
 }
@@ -70,6 +70,12 @@ export function generateClaudeMdSection(input: ClaudeMdGeneratorInput): string {
 /** A fresh, weave-generated CLAUDE.md: title header + the managed block. */
 export function generateClaudeMd(input: ClaudeMdGeneratorInput): string {
   return header(input.projectName) + generateClaudeMdSection(input);
+}
+
+/** 生成物里的数据目录写成占位符：init 产物进仓（用户项目 CLAUDE.md 的
+ *  weave 块可能被提交），真实路径含本机用户名（privacy-scan BLOCK 类）。 */
+function visualizationsToken(): string {
+  return '$WEAVE_DATA/visualizations';
 }
 
 /**

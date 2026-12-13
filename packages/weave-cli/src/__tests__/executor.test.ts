@@ -267,6 +267,35 @@ describe('executeInit', () => {
     expect(twice.match(/weave:start/g)).toHaveLength(1);
   });
 
+  it('is idempotent — unchanged block skips the write (no mtime churn on shared AGENTS.md)', async () => {
+    const agents = path.join(tmpDir, 'AGENTS.md');
+    await writeFile(agents, '# Project\n');
+    await executeInit({ ...BASE_OPTIONS, targetDir: tmpDir, harnesses: ['codex'] });
+    const once = await readFile(agents, 'utf-8');
+    const mtime1 = (await stat(agents)).mtimeMs;
+
+    await executeInit({ ...BASE_OPTIONS, targetDir: tmpDir, harnesses: ['codex'] });
+    expect(await readFile(agents, 'utf-8')).toBe(once);
+    expect((await stat(agents)).mtimeMs).toBe(mtime1);
+  });
+
+  it('antigravity gets the same AGENTS.md block as codex (shared file merged, no duplicate)', async () => {
+    const agents = path.join(tmpDir, 'AGENTS.md');
+    await writeFile(agents, '# Project\n\nNotes.\n');
+
+    const result = await executeInit({
+      ...BASE_OPTIONS,
+      targetDir: tmpDir,
+      harnesses: ['antigravity'],
+    });
+
+    const content = await readFile(agents, 'utf-8');
+    expect(content.startsWith('# Project\n\nNotes.\n')).toBe(true);
+    expect(content).toContain('weave:start');
+    expect(result.merged).toContain(agents);
+    await expect(stat(path.join(tmpDir, 'AGENTS.override.md'))).rejects.toThrow();
+  });
+
   // ---- settings.json merge (user file: append-only) ----
   it('merges weave settings into an existing settings.json, preserving user content', async () => {
     const settingsPath = path.join(tmpDir, '.claude', 'settings.json');

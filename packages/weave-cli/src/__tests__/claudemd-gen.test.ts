@@ -54,12 +54,12 @@ describe('generateClaudeMd', () => {
     expect(md).not.toContain('live in `skills/`');
   });
 
-  it('渲染块落点写进托管块（每条模板都有）：项目内或 weave 数据目录的 visualizations', () => {
-    const dest = getVisualizationsDir();
+  it('渲染块落点写进托管块（每条模板都有）：占位符形态，不写本机真实路径', () => {
     for (const t of ['minimal', 'standard', 'full'] as const) {
       const md = generateClaudeMd({ template: t, projectName: 'p' });
       expect(md).toContain('## Render Blocks');
-      expect(md).toContain(dest);
+      expect(md).toContain('$WEAVE_DATA/visualizations');
+      expect(md).not.toContain(getVisualizationsDir());
       expect(md).toContain('U+E200');
     }
   });
