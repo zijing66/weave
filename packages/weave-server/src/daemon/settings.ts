@@ -108,7 +108,24 @@ export interface EventsSettings {
 export interface SessionsSettings {
   idleDays: number;
   archiveDays: number;
+  /** daemon 重启后自动拉起（仅 Runtime Host 形态的会话；缺省开）。 */
+  autoRevive?: AutoReviveSettings;
 }
+
+/** 自动拉起的触发理由（用户裁决 2026-12-12：主动中断默认不拉——aborted 是
+ *  想要「中断的也续上」时才开的子项）。 */
+export type AutoReviveReason = 'abnormalEnd' | 'crons' | 'aborted';
+
+export interface AutoReviveSettings {
+  enabled: boolean;
+  /** 触发理由白名单。 */
+  reasons: AutoReviveReason[];
+}
+
+export const DEFAULT_AUTO_REVIVE_SETTINGS: AutoReviveSettings = {
+  enabled: true,
+  reasons: ['abnormalEnd', 'crons'],
+};
 
 /** 会话扩展点：陈旧闸窗（毫秒；回放中超龄事件记 skipped:stale 不执行）。 */
 export interface ExtensionsSettings {
@@ -555,6 +572,19 @@ function mergeDefaults(raw: unknown): DaemonSettings {
     Number.isInteger(sessions.archiveDays) && (sessions.archiveDays as number) >= 0
       ? (sessions.archiveDays as number)
       : DEFAULT_SESSION_ARCHIVE_DAYS;
+  const autoReviveRaw = (sessions.autoRevive ?? {}) as Partial<AutoReviveSettings>;
+  const autoRevive: AutoReviveSettings = {
+    enabled:
+      typeof autoReviveRaw.enabled === 'boolean'
+        ? autoReviveRaw.enabled
+        : DEFAULT_AUTO_REVIVE_SETTINGS.enabled,
+    reasons: Array.isArray(autoReviveRaw.reasons)
+      ? autoReviveRaw.reasons.filter(
+          (r): r is AutoReviveReason =>
+            r === 'abnormalEnd' || r === 'crons' || r === 'aborted',
+        )
+      : DEFAULT_AUTO_REVIVE_SETTINGS.reasons,
+  };
   return {
     terminal: {
       preset: ALL_TERMINAL_PRESETS.includes(term.preset as TerminalPreset)
@@ -568,7 +598,7 @@ function mergeDefaults(raw: unknown): DaemonSettings {
       enabled: typeof hooks.enabled === 'boolean' ? hooks.enabled : DEFAULT_HOOKS_SETTINGS.enabled,
     },
     events: { retentionDays: retention },
-    sessions: { idleDays, archiveDays },
+    sessions: { idleDays, archiveDays, autoRevive },
     extensions: {
       staleMs:
         Number.isFinite(extensions.staleMs) && (extensions.staleMs as number) > 0
@@ -668,6 +698,8 @@ const KEYS = {
   backup: 'backup.config',
   /** 整段 JSON：终端开窗行为（focusOnOpen）。 */
   terminalFocus: 'terminal.focusConfig',
+  /** 整段 JSON：会话自动拉起（enabled/reasons）。 */
+  autoRevive: 'sessions.autoRevive',
 } as const;
 
 /** 测试注入（内存库）；null = 未注入。 */
@@ -723,7 +755,7 @@ function fromMap(map: Map<string, string>): DaemonSettings {
     ...(map.has(KEYS.eventRetentionDays)
       ? { events: { retentionDays: Number(map.get(KEYS.eventRetentionDays)) } }
       : {}),
-    ...(map.has(KEYS.sessionIdleDays) || map.has(KEYS.sessionArchiveDays)
+    ...(map.has(KEYS.sessionIdleDays) || map.has(KEYS.sessionArchiveDays) || map.has(KEYS.autoRevive)
       ? {
           sessions: {
             ...(map.has(KEYS.sessionIdleDays)
@@ -731,6 +763,9 @@ function fromMap(map: Map<string, string>): DaemonSettings {
               : {}),
             ...(map.has(KEYS.sessionArchiveDays)
               ? { archiveDays: Number(map.get(KEYS.sessionArchiveDays)) }
+              : {}),
+            ...(jsonOf(map.get(KEYS.autoRevive)) != null
+              ? { autoRevive: jsonOf(map.get(KEYS.autoRevive)) as Partial<AutoReviveSettings> }
               : {}),
           },
         }
@@ -804,6 +839,10 @@ function toEntries(settings: DaemonSettings): [string, string][] {
     [
       KEYS.sessionArchiveDays,
       String(settings.sessions?.archiveDays ?? DEFAULT_SESSION_ARCHIVE_DAYS),
+    ],
+    [
+      KEYS.autoRevive,
+      JSON.stringify(settings.sessions?.autoRevive ?? DEFAULT_AUTO_REVIVE_SETTINGS),
     ],
     [
       KEYS.extensionStaleMs,

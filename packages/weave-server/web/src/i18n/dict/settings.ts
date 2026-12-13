@@ -122,6 +122,13 @@ export const settingsZh = {
   'settings.sessionArchiveDays': '会话收纳天数',
   'settings.sessionArchiveDaysHint':
     '超过 {n} 天没活动的会话折叠进会话列表底部「已收纳」区（运行中/失败/选中的不收纳）；0 = 关闭收纳。展开时才加载。',
+  'settings.autoRevive': '会话自动拉起',
+  'settings.autoReviveHint':
+    '重启后自动 resume 没正常收尾或带定时任务的会话（仅浏览器内终端的会话；不会重发被打断的任务）。',
+  'settings.autoReviveEnable': '重启后自动拉起',
+  'settings.autoReviveReason.abnormalEnd': '非正常结束',
+  'settings.autoReviveReason.crons': '带定时任务',
+  'settings.autoReviveReason.aborted': '含手动中断',
   'settings.daysUnit': '天',
   'settings.cleanStorage': '对话附件存储',
   'settings.cleanStorageHint':
@@ -347,6 +354,13 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.sessionArchiveDays': 'Session archive (days)',
   'settings.sessionArchiveDaysHint':
     'Sessions idle for over {n} days collapse into the "Archived" section at the bottom of the list (running/failed/selected stay visible); 0 disables archiving. Rows load on expand.',
+  'settings.autoRevive': 'Auto-resume sessions',
+  'settings.autoReviveHint':
+    'After a restart, resume sessions that ended abnormally or have scheduled tasks (in-browser terminal sessions only; interrupted work is not re-sent).',
+  'settings.autoReviveEnable': 'Auto-resume after restart',
+  'settings.autoReviveReason.abnormalEnd': 'Abnormal end',
+  'settings.autoReviveReason.crons': 'Has scheduled tasks',
+  'settings.autoReviveReason.aborted': 'Include manual interrupts',
   'settings.daysUnit': 'days',
   'settings.cleanStorage': 'Conversation attachments',
   'settings.cleanStorageHint':

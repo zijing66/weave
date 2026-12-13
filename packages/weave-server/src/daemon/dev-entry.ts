@@ -69,6 +69,7 @@ import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ensureBuiltinMarket, builtinMarketDir, startBuiltinMarketWatch } from '../market/builtin.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
+import { startSessionReviver } from '../hooks/session-reviver.js';
 import { startLaunchAutostart } from '../launch/autostart.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
 import { defaultWorktreeGitExec, startWorktreeMergeSweeper, type SessionWorktreeEntry } from './worktree.js';
@@ -909,6 +910,17 @@ async function main(): Promise<void> {
     probe: sessionProbe,
     uploads,
     uploadSessions: defaultUploadSessions,
+    livenessOf: combinedLivenessOf,
+  });
+  // 会话自动拉起（与生产入口同一装配点）：非正常结束 / 带定时任务的 Runtime
+  // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。
+  startSessionReviver({
+    sessions: hookSessions,
+    cronsOf: (id) => activityTracker.cronsOf(id),
+    interruptedAt: (id, at) => sessionProbe.interruptedAt(id, at),
+    lastMainEventAtOf: (id) => hookSessions.lastMainEventAtOf(id),
+    headlessBound: (id) => agentInstances.liveBySession(id).length > 0,
+    ensureOpen,
     livenessOf: combinedLivenessOf,
   });
   // statusline 渲染缓存（与生产入口同一装配点）：helper 是短命进程，缓存没人管

@@ -29,6 +29,7 @@ import { memorySinkFor, messagingSurfaceFor, narrationSurfaceFor } from '../surf
 import { syntheticSessionIds } from '../hooks/synthetic-sessions.js';
 import { createEdgeExtract } from '../hooks/edge-extract.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
+import { startSessionReviver } from '../hooks/session-reviver.js';
 import { startLaunchAutostart } from '../launch/autostart.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
 import { defaultWorktreeGitExec, startWorktreeMergeSweeper, type SessionWorktreeEntry } from './worktree.js';
@@ -917,6 +918,17 @@ export async function startDaemon(): Promise<void> {
     archiveCloser: messageDeliverer,
     archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
     terminalRefresher,
+  });
+  // 会话自动拉起（与 dev 入口同一装配点）：非正常结束 / 带定时任务的 Runtime
+  // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。
+  startSessionReviver({
+    sessions: hookSessions,
+    cronsOf: (id) => activityTracker.cronsOf(id),
+    interruptedAt: (id, at) => sessionProbe.interruptedAt(id, at),
+    lastMainEventAtOf: (id) => hookSessions.lastMainEventAtOf(id),
+    headlessBound: (id) => agentInstances.liveBySession(id).length > 0,
+    ensureOpen,
+    livenessOf: combinedLivenessOf,
   });
   // statusline 渲染缓存（<dataDir>/statusline/）：由短命 helper 进程写，没有常驻
   // 进程知道它们何时作废 → 与空会话同处定期回收（含旧版散在系统临时目录的存量）。

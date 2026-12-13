@@ -71,6 +71,7 @@ export const tipsZh = {
   'tips.boot.25': '自定义网关可存多份档案，一键切换；档案可带整组模型清单，切换时一起换（切换前有预览）',
   'tips.boot.26': 'MCP 工具可以自带 App 界面：调用后直接在对话里显示、操作、回传数据',
   'tips.boot.27': '项目卡上的火箭按钮登记启动命令：一键运行、并行多实例、可随启动自启，AI 会话也能调用管理',
+  'tips.boot.28': '重启后没正常收尾的会话会被自动接回（浏览器内终端的会话；设置里可调范围）',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -138,4 +139,5 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.boot.25': 'Save multiple custom gateway profiles and switch with one click; a profile can carry a model list that switches along (with a preview before switching)',
   'tips.boot.26': 'MCP tools can ship their own App UI: rendered right in the conversation, operable, with data flowing back',
   'tips.boot.27': 'The rocket button on a project card registers start commands: run with one click, parallel instances, optional autostart — and AI sessions can manage them too',
+  'tips.boot.28': 'Sessions that never finished cleanly are resumed automatically after a restart (in-browser terminal sessions; scope adjustable in settings)',
 };

@@ -89,7 +89,11 @@ import {
 /** api.ts 的 DaemonSettings mirror（外部批次维护）暂未含 events/sessions——本地扩展。 */
 type DaemonSettingsExt = Omit<DaemonSettings, 'events' | 'sessions'> & {
   events?: { retentionDays: number };
-  sessions?: { idleDays?: number; archiveDays?: number };
+  sessions?: {
+    idleDays?: number;
+    archiveDays?: number;
+    autoRevive?: { enabled?: boolean; reasons?: Array<'abnormalEnd' | 'crons' | 'aborted'> };
+  };
 };
 
 /** 与 server DEFAULT_EVENT_RETENTION_DAYS / DEFAULT_SESSION_IDLE_DAYS 一致的展示兜底。 */
@@ -971,6 +975,62 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 title={t('settings.sessionArchiveDays')}
               />
               <span className="text-11 text-neutral-500">{t('settings.daysUnit')}</span>
+            </div>
+          </div>
+
+          {/* 会话自动拉起：daemon 重启后把非正常结束 / 带定时任务的 Runtime Host
+              会话自动 resume 回来。仅 web 形态会话；主动中断默认不拉（想要的话
+              开 aborted 子项）。 */}
+          <div className="space-y-1.5">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+              <Archive className="h-3.5 w-3.5 text-neutral-500" />
+              {t('settings.autoRevive')}
+              <FieldHint>{t('settings.autoReviveHint')}</FieldHint>
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-11 text-neutral-500">{t('settings.autoReviveEnable')}</span>
+              <span className="ml-auto">
+                <Switch
+                  checked={settings?.sessions?.autoRevive?.enabled ?? true}
+                  onChange={(v) =>
+                    setSettings((s) =>
+                      s
+                        ? {
+                            ...s,
+                            sessions: {
+                              ...s.sessions,
+                              autoRevive: { enabled: v, reasons: s.sessions?.autoRevive?.reasons ?? ['abnormalEnd', 'crons'] },
+                            },
+                          }
+                        : s,
+                    )
+                  }
+                  title={t('settings.autoRevive')}
+                />
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {(['abnormalEnd', 'crons', 'aborted'] as const).map((reason) => (
+                <label key={reason} className="flex items-center gap-1 text-11 text-neutral-400">
+                  <input
+                    type="checkbox"
+                    className="accent-neutral-500"
+                    checked={(settings?.sessions?.autoRevive?.reasons ?? ['abnormalEnd', 'crons']).includes(reason)}
+                    onChange={(e) =>
+                      setSettings((s) => {
+                        if (!s) return s;
+                        const cur = s.sessions?.autoRevive?.reasons ?? ['abnormalEnd', 'crons'];
+                        const next = e.target.checked ? [...cur, reason] : cur.filter((r) => r !== reason);
+                        return {
+                          ...s,
+                          sessions: { ...s.sessions, autoRevive: { enabled: s.sessions?.autoRevive?.enabled ?? true, reasons: next } },
+                        };
+                      })
+                    }
+                  />
+                  {t(`settings.autoReviveReason.${reason}` as Parameters<typeof t>[0])}
+                </label>
+              ))}
             </div>
           </div>
 
