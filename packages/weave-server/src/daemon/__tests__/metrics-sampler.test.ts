@@ -239,6 +239,45 @@ describe('MetricsSampler', () => {
     sampler.stop();
   });
 
+  it('headless 行已绑会话 → 外部清单同 sessionId（pid 不同）不再合成第二条（防同会话双算）', async () => {
+    const sup = stubSupervisor();
+    const tree = (): Promise<Map<number, ProcessTreeReading>> =>
+      Promise.resolve(
+        new Map<number, ProcessTreeReading>(
+          [
+            { pid: 600, parentPid: 90, processKey: 'F', cpuSeconds: 10, memRssBytes: 100 },
+          ].map((p) => [p.pid, p]),
+        ),
+      );
+    const sampler = new MetricsSampler({
+      bus: { emit: () => {} },
+      supervisor: sup,
+      instances: {
+        listHeadless: () => [
+          // spawn 侧 os_pid=600 与宿主注册表 pid=700 不等（同会话两套 pid 的实况）
+          {
+            id: 'wvt-1', projectId: 2, harness: 'claude', status: 'running',
+            executionMode: 'headless', workingDirectory: '/x', command: 'claude',
+            osPid: 600, harnessSessionId: 'sess-head', createdAt: new Date().toISOString(),
+          },
+        ],
+      },
+      externalSessions: () => [
+        { sessionId: 'sess-head', pids: [700], harness: 'claude', projectId: 7 },
+      ],
+      processTree: tree,
+      shouldSampleAgents: () => true,
+      systemReader: () => Promise.resolve(stubSystemReading()),
+      systemCacheDir: newSystemCache(),
+    });
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const agents = sampler.snapshot().agents;
+    expect(agents.filter((a) => a.instanceId === 'wvt-1')).toHaveLength(1);
+    expect(agents.find((a) => a.instanceId === 'ext:sess-head')).toBeUndefined();
+    sampler.stop();
+  });
+
   it('同 pid 换进程（重启/复用）或累计倒退 → CPU 缺席重建基线，绝不为负', async () => {
     const sup = stubSupervisor();
     const rows = [

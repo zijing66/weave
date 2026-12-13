@@ -342,8 +342,12 @@ export class MetricsSampler {
     const byPid = new Map<number, { id: string; projectId: number; sessionId?: string; harness: string }>();
     for (const r of rows) if (r.osPid) byPid.set(r.osPid, { id: r.id, projectId: r.projectId, ...(r.harnessSessionId ? { sessionId: r.harnessSessionId } : {}), harness: r.harness });
     // 外部终端会话（无 headless 实例行）：liveness instances 面给的活 pid 并进同
-    // 一份采样账；instanceId 合成 `ext:<sessionId>`（无实例行可指）。
+    // 一份采样账；instanceId 合成 `ext:<sessionId>`（无实例行可指）。headless 行
+    // 已绑同会话的跳过——同一逻辑会话两个 pid 不等（spawn 侧 os_pid ≠ 宿主注册
+    // 表 pid），按 pid 去重挡不住，不跳就是一卡双算（2026-12-12 实测 49 vs 真实 26）。
+    const boundSessions = new Set(rows.filter((r) => r.harnessSessionId).map((r) => r.harnessSessionId!));
     for (const ext of this.deps.externalSessions?.() ?? []) {
+      if (boundSessions.has(ext.sessionId)) continue;
       for (const pid of ext.pids) {
         if (!byPid.has(pid)) {
           byPid.set(pid, { id: `ext:${ext.sessionId}`, projectId: ext.projectId ?? 0, sessionId: ext.sessionId, harness: ext.harness });
