@@ -4,6 +4,7 @@ import {
   downloadBlob,
   imageFileName,
   renderConversationImage,
+  renderFragmentPng,
 } from '@/lib/conv-image';
 import { conversationHtml, htmlFileName } from '@/lib/conv-html';
 import { parseMarkdown } from '@/lib/conv-markdown';
@@ -21,7 +22,7 @@ import {
 } from './conv-export';
 import { isImageUpload } from './attach';
 import { MENU_H, type ConvMenu } from './conv-widgets';
-import type { ConvEntry } from './conv-model';
+import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
 import type { Theme } from '@/lib/theme';
 import type { TFunc } from '@/i18n/t';
 
@@ -78,7 +79,12 @@ const shareImage = (to: 'clipboard' | 'share' | 'download'): void => {
         renderConversationImage(
           toImageEntries(chosen, t('tasks.convPlan')),
           { stamp: exportStamp, theme },
-          (path) => api.visualizationFragment(path).then((r) => r.html ?? ''),
+          (path) =>
+            api.visualizationFragment(path).then((r) => {
+              // 没取到正文就当这一块取不到（走占位行），不出一块空白的图
+              if (r.html == null) throw new Error('fragment unavailable');
+              return r.html;
+            }),
         );
       if (to === 'share') {
         let blob: Blob;
@@ -159,6 +165,21 @@ const exportHtml = (): void => {
         }
       }
 
+      // 渲染块：快照内联成 PNG（与分享图片同一份光栅化与主题注入）
+      const fragments = new Map<string, string>();
+      for (const entry of chosen) {
+        if (!hasVisualizeRef(entry.text)) continue;
+        for (const seg of visualizeSegments(entry.text)) {
+          if (seg.kind !== 'viz' || fragments.has(seg.ref.path)) continue;
+          try {
+            const res = await api.visualizationFragment(seg.ref.path);
+            if (res.html != null) fragments.set(seg.ref.path, await renderFragmentPng(res.html, theme));
+          } catch {
+            // 取不到/渲不出就不进表：导出里它是占位文字
+          }
+        }
+      }
+
       const html = conversationHtml(chosen, {
         title: label,
         labels: {
@@ -169,6 +190,7 @@ const exportHtml = (): void => {
         head,
         assets,
         diagrams,
+        fragments,
       });
       downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), htmlFileName(label));
       show('success', t('tasks.convHtmlSaved', { n: chosen.length }));

@@ -4,6 +4,8 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-14
 
+- **渲染块主题色取值实测：值必须取计算样式，不能读样式表声明**（用户截图：深色界面里的渲染块是浅灰卡片配白字）：`themeVarsOf` 原按声明序扫主题规则取值，而深浅两套规则都在样式表里、浅色在后 ⇒ 无论当前主题，读到的恒是浅色令牌；深色主题下 `--card` = `#f5f5f5`、`--card-foreground` = 白、`--muted-foreground` = `#404040`（在浅卡片上能看清、落到深色页面上几乎不可见）。**渲染块本身是按契约写的，坏的是注入侧**——推翻 ARCHITECTURE-DETAIL 原「从 stylesheet 读实际值」的描述，改为令牌名取自声明、值取根元素计算样式。同轮修正浅色映射：neutral 令牌在浅色下不镜像（100–600 是深色文字、700–950 是浅色底），`--muted` / `--border` / `--input` / `--secondary` / `--accent` 原取 100/200 档即近黑色（`--muted` 面配 `--muted-foreground` 字 = 深底深字），状态色原取 500 档在白底上没有文字对比度，改取 700–950 / 700 档。
+
 - **实时画面预览：桌面采集定案为 scap sidecar，显示器整屏弃用，桌面源 v1 只走 JPEG（用户裁决「监视器画面弃用，不实用没必要维护」「sidercar生命周期参考runtime host」）**：
   - **采集方式 = WGC，不是图形钩子**：Windows 走 `Windows.Graphics.Capture`（与 OBS「窗口采集」同一 API），macOS ScreenCaptureKit，Linux PipeWire·X11，统一封装在 scap（MIT）里，三平台一份代码；被否：gdigrab（窗口级要自算裁剪、取的是合成桌面）、PrintWindow（慢、GPU 内容常黑）、xcap（窗口视频路径弱）、libobs（GPL + 体积）、三平台各写原生（多套维护）。**不设采集降级链**，scap 起不来即置灰并说明。
   - **显示器整屏弃用**：只做窗口级，`ScreenSource` 只剩 page / window 两源。

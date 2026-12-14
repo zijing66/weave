@@ -8,6 +8,8 @@ import {
 import { useT } from '@/i18n/I18nProvider';
 import { useTheme } from '@/lib/theme';
 import { Tooltip } from '@/components/ui/tooltip';
+import { BLOCK_FRAME, BLOCK_HEADER, BLOCK_HEADER_BUTTON, BLOCK_HEADER_TITLE } from '@/components/ui/block-header';
+import { cn } from '@/lib/utils';
 import {
   mermaidFileName,
   mermaidPngFile,
@@ -60,9 +62,9 @@ export function MermaidBlock({ code }: { code: string }) {
   };
 
   return (
-    <div className="my-1.5 min-w-0 max-w-full overflow-hidden rounded border border-edge/[0.08] bg-neutral-950/40">
-      <div className="flex items-center gap-2 border-b border-edge/[0.06] px-2 py-1">
-        <span className="text-10 font-medium text-neutral-500">mermaid</span>
+    <div className={cn('my-1.5 min-w-0 max-w-full overflow-hidden', BLOCK_FRAME)}>
+      <div className={cn('flex items-center gap-2 px-2 py-1', BLOCK_HEADER)}>
+        <span className={cn('text-10 font-medium', BLOCK_HEADER_TITLE)}>mermaid</span>
         {error && (
           <Tooltip label={error} className="min-w-0">
             <span className="block truncate text-10 text-red-400">
@@ -77,7 +79,7 @@ export function MermaidBlock({ code }: { code: string }) {
                 type="button"
                 disabled={!svg || saving}
                 onClick={() => download(ext)}
-                className="rounded border border-edge/[0.1] px-1.5 py-px text-10 uppercase text-neutral-400 hover:text-neutral-200 disabled:opacity-40"
+                className={cn(BLOCK_HEADER_BUTTON, 'px-1.5 py-px text-10 uppercase disabled:opacity-40')}
               >
                 {ext}
               </button>
@@ -86,7 +88,7 @@ export function MermaidBlock({ code }: { code: string }) {
           <button
             type="button"
             onClick={() => setSource((v) => !v)}
-            className="rounded border border-edge/[0.1] px-1.5 py-px text-10 text-neutral-400 hover:text-neutral-200"
+            className={cn(BLOCK_HEADER_BUTTON, 'px-1.5 py-px text-10')}
           >
             {source ? t('common.mermaidShowChart') : t('common.mermaidShowSource')}
           </button>

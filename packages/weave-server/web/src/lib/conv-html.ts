@@ -11,7 +11,7 @@
  * 自己的样式/脚本」的口子，只在导出文件里生效，绝不进 dashboard 的渲染面。
  */
 import { parseMarkdown, type MdBlock, type MdItem, type MdSpan } from './conv-markdown';
-import { stripVisualizeRefs } from '../components/tasks/conv-model';
+import { stripVisualizeRefs, visualizeSegments } from '../components/tasks/conv-model';
 
 /** 导出需要的条目形状（`ConvEntry` 结构上满足它；纯函数不绑组件类型）。 */
 export interface ConvHtmlEntry {
@@ -37,6 +37,8 @@ export interface HtmlExportOpts {
   assets?: Map<string, string>;
   /** mermaid 源码 → 已渲染的 SVG（没给到的回落成代码块）。 */
   diagrams?: Map<string, string>;
+  /** 渲染块路径 → 快照 data URL（没给这张表 = 导出里不摆渲染块；表里缺的退回占位文字）。 */
+  fragments?: Map<string, string>;
   exportedAt?: Date;
 }
 
@@ -137,7 +139,9 @@ function blockHtml(block: MdBlock, diagrams?: Map<string, string>): string {
     case 'code': {
       const code = block.lines.join('\n');
       const svg = block.lang === 'mermaid' ? diagrams?.get(code) : undefined;
-      if (svg) return `<figure class="diagram">${svg}</figure>`;
+      if (svg) {
+        return `<figure class="diagram"><figcaption>mermaid</figcaption><div class="diagram-body">${svg}</div></figure>`;
+      }
       const cls = block.lang ? ` class="language-${escHtml(block.lang)}"` : '';
       return `<pre><code${cls}>${escHtml(code)}</code></pre>`;
     }
@@ -160,11 +164,34 @@ function blockHtml(block: MdBlock, diagrams?: Map<string, string>): string {
   }
 }
 
-function bodyHtml(text: string, diagrams?: Map<string, string>): string {
-  // 渲染块引用行在导出 HTML 里没有宿主可渲染（私有区字符是乱码），剥行保文
-  return parseMarkdown(stripVisualizeRefs(text))
-    .map((b) => blockHtml(b, diagrams))
-    .join('\n');
+/** 快照只认自家光栅化产出的 PNG data URL（它要进属性值，别的一律不放行）。 */
+const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+
+function bodyHtml(text: string, opts: HtmlExportOpts): string {
+  const blocks = (md: string): string => parseMarkdown(md).map((b) => blockHtml(b, opts.diagrams)).join('\n');
+  // 渲染块引用行在导出 HTML 里没有宿主可渲染（私有区字符是乱码）：没给快照表
+  // 就剥行保文；给了就按段摆快照（标题栏同 mermaid 块），取不到的退回占位文字
+  if (!opts.fragments) return blocks(stripVisualizeRefs(text));
+  const out: string[] = [];
+  for (const seg of visualizeSegments(text)) {
+    if (seg.kind === 'text') {
+      out.push(blocks(seg.text));
+      continue;
+    }
+    if (seg.kind === 'viz') {
+      const data = opts.fragments.get(seg.ref.path);
+      if (data && PNG_DATA_URL.test(data)) {
+        out.push(
+          `<figure class="diagram"><figcaption>${escHtml(seg.ref.path)}</figcaption><div class="diagram-body"><img src="${data}" alt=""></div></figure>`,
+        );
+      } else {
+        out.push(`<p class="image-missing">${escHtml(`[visualization] ${seg.ref.path}`)}</p>`);
+      }
+      continue;
+    }
+    out.push('<p class="image-missing">[visualization unavailable]</p>');
+  }
+  return out.filter(Boolean).join('\n');
 }
 
 function entryHtml(
@@ -194,7 +221,7 @@ function entryHtml(
   return [
     `<article class="msg ${entry.role === 'user' ? 'from-user' : 'from-assistant'}${entry.failed ? ' failed' : ''}">`,
     `  <header><span class="role">${escHtml(role)}</span><time>${escHtml(stamp(entry.at))}</time>${tags.join('')}</header>`,
-    `  <div class="body">${bodyHtml(entry.text, opts.diagrams)}</div>`,
+    `  <div class="body">${bodyHtml(entry.text, opts)}</div>`,
     images ? `  ${images}` : '',
     '</article>',
   ]
@@ -208,11 +235,15 @@ const STYLE = `
   color-scheme: dark light;
   --bg: #0b0b0c; --fg: #e6e6e6; --muted: #8b8b90; --line: #26262a;
   --card: #141416; --user: #17233a; --accent: #7aa2f7; --code: #0e0e10; --code-fg: #d5d5d8;
+  --block-line: rgba(96,165,250,0.25); --block-title: #bfdbfe; --block-body: rgba(255,255,255,0.03);
+  --block-shadow: 0 3px 10px rgba(0,0,0,0.4);
 }
 @media (prefers-color-scheme: light) {
   :root {
     --bg: #fafafa; --fg: #1f2328; --muted: #6b7076; --line: #e2e2e5;
     --card: #ffffff; --user: #eef3fb; --accent: #2563eb; --code: #f4f4f6; --code-fg: #24292f;
+    --block-line: rgba(29,78,216,0.25); --block-title: #1e3a8a; --block-body: rgba(0,0,0,0.02);
+    --block-shadow: 0 3px 10px rgba(0,0,0,0.12);
   }
 }
 * { box-sizing: border-box; }
@@ -249,8 +280,10 @@ main { max-width: min(96vw, 1600px); margin: 0 auto; }
 .body th { background: var(--code); font-weight: 600; }
 .body a { color: var(--accent); }
 .body hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
-.diagram { margin: 8px 0; padding: 8px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--code); }
-.diagram svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.diagram { margin: 8px 0; overflow: hidden; border: 1px solid var(--block-line); border-radius: 8px; background: linear-gradient(to bottom, var(--block-body), transparent); box-shadow: var(--block-shadow); }
+.diagram figcaption { padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--block-title); font: 500 11px/1.4 'Weave Mono', ui-monospace, Menlo, Consolas, monospace; background: linear-gradient(to bottom, rgba(59,130,246,0.25), rgba(59,130,246,0.10)); border-bottom: 1px solid var(--block-line); box-shadow: inset 0 1px 0 rgba(255,255,255,0.10), 0 1px 2px rgba(0,0,0,0.20); }
+.diagram-body { padding: 8px; overflow-x: auto; }
+.diagram svg, .diagram img { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 .image { margin: 8px 0; }
 .image img { display: block; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
 .image-missing { color: var(--muted); font-size: 12px; }

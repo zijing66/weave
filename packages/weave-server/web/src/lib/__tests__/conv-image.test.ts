@@ -255,6 +255,42 @@ describe('layoutConversation', () => {
   });
 });
 
+describe('嵌入块（渲染块 / mermaid 图）：卡片壳 + 标题栏，与面板里的块同款', () => {
+  const bitmap = { w: 200, h: 60, img: {} as HTMLImageElement };
+
+  it('渲染块位图：标题栏写 fragment 路径，高度 = 标题栏 + 位图 + 上下内衬', () => {
+    const ref = '\u{E200}visualize\u{E202}{"path":"D:/p/a.html"}\u{E201}';
+    const blocks = layoutConversation(measure, [{ role: 'assistant', at: AT, text: `看图\n\n${ref}\n\n完`, frags: [bitmap] }], opts)
+      .bubbles[0]!.blocks;
+    const box = blocks.find((b) => b.kind === 'box') as BoxBlock;
+    expect(box.header).toEqual({ label: 'D:/p/a.html' });
+    expect(box.h).toBe(22 + 60 + 16);
+    expect(box.image).toBe(bitmap);
+  });
+
+  it('mermaid 图：标题栏写 mermaid', () => {
+    const code = 'flowchart LR\n A-->B';
+    const blocks = layoutConversation(
+      measure,
+      [{ role: 'assistant', at: AT, text: '```mermaid\nflowchart LR\n A-->B\n```' }],
+      opts,
+      new Map([[code, bitmap]]),
+    ).bubbles[0]!.blocks;
+    const box = blocks.find((b) => b.kind === 'box') as BoxBlock;
+    expect(box.header).toEqual({ label: 'mermaid' });
+    expect(box.h).toBe(22 + 60 + 16);
+  });
+
+  it('两套主题都带得出嵌入块的配色（蓝调描边 / 渐变标题栏 / 标题字色）', () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const pal = paletteFor(theme);
+      expect(pal.blockBorder).toMatch(/^rgba\(/);
+      expect(pal.blockHeaderFrom).not.toBe(pal.blockHeaderTo);
+      expect(pal.blockHeaderText).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+});
+
 describe('drawConversation', () => {
   /** 只记落到画布上的填充与文字（几何细节不值得断言，能画完才是这层的下限）。 */
   const fakeCtx = (): { ctx: CanvasRenderingContext2D; calls: string[] } => {

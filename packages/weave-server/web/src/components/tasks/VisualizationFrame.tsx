@@ -13,6 +13,8 @@ import {
 import { useTheme } from '@/lib/theme';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { BLOCK_FRAME, BLOCK_HEADER, BLOCK_HEADER_BUTTON, BLOCK_HEADER_TITLE } from '@/components/ui/block-header';
+import { cn } from '@/lib/utils';
 import type { VisualizeRef, VizSeg } from './conv-model';
 
 /**
@@ -118,19 +120,20 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
   const label = viz.title ?? viz.path;
 
   return (
-    <div ref={wrapRef} className="overflow-hidden rounded-md border border-edge/[0.12] bg-neutral-950/40">
-      {/* header（mermaid 块同款）：fragment 文件名 + 路径，右侧全屏/刷新两枚按钮
-          并排——原先浮在 iframe 右上角的悬浮按钮挪进 header，不再盖住块内容。 */}
-      <div className="flex items-center gap-2 border-b border-edge/[0.06] px-2 py-1">
+    <div ref={wrapRef} className={cn('overflow-hidden', BLOCK_FRAME)}>
+      {/* header（配色与 mermaid 块同款，见 ui/block-header）：fragment 文件名 + 路径，
+          右侧全屏/刷新两枚按钮并排——原先浮在 iframe 右上角的悬浮按钮挪进 header，
+          不再盖住块内容。 */}
+      <div className={cn('flex items-center gap-2 px-2 py-1', BLOCK_HEADER)}>
         <Tooltip label={viz.path} className="min-w-0">
-          <span className="block truncate text-10 font-medium text-neutral-500">{label}</span>
+          <span className={cn('block truncate text-10 font-medium', BLOCK_HEADER_TITLE)}>{label}</span>
         </Tooltip>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <Tooltip label={t('tasks.vizExpand')}>
             <button
               type="button"
               onClick={() => setExpanded(true)}
-              className="rounded border border-edge/[0.1] p-1 text-neutral-500 hover:text-neutral-200"
+              className={cn(BLOCK_HEADER_BUTTON, 'p-1')}
             >
               <Maximize2 className="h-3 w-3" />
             </button>
@@ -139,7 +142,7 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
             <button
               type="button"
               onClick={refresh}
-              className="rounded border border-edge/[0.1] p-1 text-neutral-500 hover:text-neutral-200"
+              className={cn(BLOCK_HEADER_BUTTON, 'p-1')}
             >
               <RefreshCw className="h-3 w-3" />
             </button>
@@ -189,13 +192,13 @@ export function VisualizationFrame({ ref: viz }: { ref: VisualizeRef }) {
                 className="relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-edge/[0.12] bg-neutral-900 shadow-mac"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-edge/[0.06] px-3">
-                  <span className="truncate text-11 text-neutral-400">{label}</span>
+                <div className={cn('flex h-10 shrink-0 items-center justify-between gap-2 px-3', BLOCK_HEADER)}>
+                  <span className={cn('truncate text-11', BLOCK_HEADER_TITLE)}>{label}</span>
                   <Tooltip label={t('tasks.vizClose')}>
                     <button
                       type="button"
                       onClick={() => setExpanded(false)}
-                      className="shrink-0 rounded p-1 text-neutral-500 hover:text-neutral-200"
+                      className={cn('shrink-0 p-1', BLOCK_HEADER_BUTTON)}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>

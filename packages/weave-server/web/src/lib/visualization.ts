@@ -19,6 +19,9 @@ const CSP_META =
  * shadcn 风格语义变量（`--background` 等），weave 只有 `--w-*`——这里给两层
  * 映射：先按主题选出各别名的 weave 令牌名，materialize 时再把令牌名解析成
  * 实际色值写进 iframe 文档（srcdoc 是独立文档树，`var(--w-*)` 引用过去解析不到）。
+ * 浅色下 neutral 令牌不镜像（100–600 是深色文字、700–950 是浅色底，见
+ * tailwind.config.js），底色类别名须取 700–950 档；状态色取 700 档才有白底上的
+ * 文字对比度。
  */
 export const THEME_ALIAS_TOKENS_SHARED: Record<'dark' | 'light', Record<string, string>> = {
   dark: {
@@ -52,22 +55,22 @@ export const THEME_ALIAS_TOKENS_SHARED: Record<'dark' | 'light', Record<string, 
     '--card-foreground': '--w-neutral-100',
     '--popover': '--w-neutral-50',
     '--popover-foreground': '--w-neutral-100',
-    '--muted': '--w-neutral-200',
+    '--muted': '--w-neutral-900',
     '--muted-foreground': '--w-neutral-500',
-    '--border': '--w-neutral-200',
-    '--input': '--w-neutral-200',
+    '--border': '--w-neutral-800',
+    '--input': '--w-neutral-700',
     '--ring': '--w-blue-500',
     '--primary': '--w-blue-500',
     '--primary-foreground': '--w-neutral-50',
-    '--secondary': '--w-neutral-100',
-    '--secondary-foreground': '--w-neutral-900',
-    '--accent': '--w-neutral-100',
-    '--accent-foreground': '--w-neutral-900',
-    '--destructive': '--w-red-500',
-    '--danger': '--w-red-500',
-    '--success': '--w-emerald-500',
-    '--warning': '--w-amber-500',
-    '--info': '--w-sky-500',
+    '--secondary': '--w-neutral-900',
+    '--secondary-foreground': '--w-neutral-200',
+    '--accent': '--w-neutral-800',
+    '--accent-foreground': '--w-neutral-100',
+    '--destructive': '--w-red-700',
+    '--danger': '--w-red-700',
+    '--success': '--w-emerald-700',
+    '--warning': '--w-amber-700',
+    '--info': '--w-sky-700',
   },
 };
 
@@ -103,14 +106,10 @@ export interface MaterializeOptions {
   vars: Record<string, string>;
 }
 
-/**
- * 读当前文档里全部 `--w-*` 令牌的实际值（RGB triple 形如 `23 23 23`）。
- * 一次性读 188 个，主题翻转时由调用方重算。
- */
-export function themeVarsOf(): Record<string, string> {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return {};
-  const vars: Record<string, string> = {};
-  for (const sheet of Array.from(document.styleSheets)) {
+/** 主题令牌名清单：样式表里主题规则（`:root` / `[data-theme…]`）上声明的 `--w-*`。 */
+export function themeTokenNames(sheets: ArrayLike<Pick<CSSStyleSheet, 'cssRules'>>): string[] {
+  const names = new Set<string>();
+  for (const sheet of Array.from(sheets)) {
     let rules: CSSRuleList;
     try {
       rules = sheet.cssRules;
@@ -123,12 +122,38 @@ export function themeVarsOf(): Record<string, string> {
       if (!sel.includes('[data-theme') && sel !== ':root') continue;
       for (let i = 0; i < rule.style.length; i++) {
         const prop = rule.style.item(i)!;
-        if (prop.startsWith('--w-')) vars[prop] = rule.style.getPropertyValue(prop).trim();
+        if (prop.startsWith('--w-')) names.add(prop);
       }
       if (sel === ':root') break;
     }
   }
+  return [...names];
+}
+
+/**
+ * 读当前主题下全部 `--w-*` 令牌的实际值（RGB triple 形如 `23 23 23`）。
+ * 名字取自样式表声明，值取根元素的计算样式——深浅两套规则都在样式表里，直接读
+ * 声明拿到的是靠后的那套（浅色），深色主题下渲染块会被灌进浅色色板。
+ */
+export function themeVarsOf(): Record<string, string> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return {};
+  const computed = getComputedStyle(document.documentElement);
+  const vars: Record<string, string> = {};
+  for (const name of themeTokenNames(document.styleSheets)) {
+    vars[name] = computed.getPropertyValue(name).trim();
+  }
   return vars;
+}
+
+/** 主题别名 → CSS 声明串（`--background: rgb(…); …`），落在哪个元素上就由它的后代解析。
+ *  渲染块 iframe 与导出位图共用这一份解析。 */
+export function themeAliasCss(theme: 'dark' | 'light', vars: Record<string, string>): string {
+  return Object.entries(THEME_ALIAS_TOKENS_SHARED[theme])
+    .map(([name, token]) => {
+      const triple = vars[token];
+      return `${name}: ${triple ? `rgb(${triple})` : 'transparent'};`;
+    })
+    .join('\n    ');
 }
 
 /**
@@ -136,14 +161,6 @@ export function themeVarsOf(): Record<string, string> {
  * 主题别名解析成实际色值注入 `:root`（`--w-*` 值是 RGB triple，包一层 `rgb()`）。
  */
 export function materialize(fragmentHtml: string, options: MaterializeOptions): string {
-  const aliasTokens = THEME_ALIAS_TOKENS_SHARED[options.theme];
-  const varLines = Object.entries(aliasTokens)
-    .map(([name, token]) => {
-      const triple = options.vars[token];
-      const value = triple ? `rgb(${triple})` : 'transparent';
-      return `${name}: ${value};`;
-    })
-    .join('\n    ');
   return `<!doctype html>
 <html>
 <head>
@@ -152,7 +169,7 @@ ${CSP_META}
 <style>
   :root {
     color-scheme: ${options.theme};
-    ${varLines}
+    ${themeAliasCss(options.theme, options.vars)}
   }
   html, body { margin: 0; padding: 0; background: transparent; }
   body { color: var(--foreground); }

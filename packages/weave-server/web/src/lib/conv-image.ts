@@ -11,6 +11,7 @@
 import { parseMarkdown, type MdSpan, type MdStyle } from './conv-markdown';
 import { renderMermaidImage, type MermaidImage } from './mermaid';
 import { visualizeSegments, hasVisualizeRef, type VizSeg } from '../components/tasks/conv-model';
+import { themeAliasCss, themeVarsOf } from './visualization';
 import type { Theme } from './theme';
 
 export type ConvRole = 'user' | 'assistant';
@@ -54,6 +55,8 @@ const BLOCK_GAP = 8;
 const ITEM_GAP = 2;
 const INDENT_PX = 16;
 const CODE_PAD = 8;
+/** 嵌入块标题栏高度（面板里 ui/block-header 的同一档：py-1 + 10px 字）。 */
+const BLOCK_HEADER_H = 22;
 const QUOTE_PAD = 6;
 const QUOTE_BAR = 2;
 const TABLE_PAD = 6;
@@ -111,6 +114,14 @@ export interface Palette {
   quoteBar: string;
   tableBorder: string;
   tableHeadBg: string;
+  /** 嵌入块（渲染块 / mermaid 图）：与面板里 `ui/block-header` 同源的蓝调描边、渐变与标题字色。 */
+  blockBorder: string;
+  blockFrameFrom: string;
+  blockFrameTo: string;
+  blockHeaderFrom: string;
+  blockHeaderTo: string;
+  blockHeaderText: string;
+  blockShadow: string;
 }
 
 export type BubbleVariant = 'assistant' | 'user' | 'failed';
@@ -148,6 +159,13 @@ const TEXT: Record<Theme, Palette> = {
     quoteBar: '#404040', // neutral-700
     tableBorder: 'rgba(255,255,255,0.08)',
     tableHeadBg: 'rgba(10,10,10,0.4)', // neutral-950/40
+    blockBorder: 'rgba(96,165,250,0.25)', // blue-400/25
+    blockFrameFrom: 'rgba(23,23,23,0.4)', // neutral-900/40
+    blockFrameTo: 'rgba(10,10,10,0.6)', // neutral-950/60
+    blockHeaderFrom: 'rgba(59,130,246,0.25)', // blue-500/25
+    blockHeaderTo: 'rgba(59,130,246,0.10)',
+    blockHeaderText: '#bfdbfe', // blue-200
+    blockShadow: 'rgba(0,0,0,0.45)',
   },
   light: {
     fg: '#171717',
@@ -160,6 +178,13 @@ const TEXT: Record<Theme, Palette> = {
     quoteBar: '#d4d4d4',
     tableBorder: 'rgba(0,0,0,0.08)',
     tableHeadBg: 'rgba(250,250,250,0.4)',
+    blockBorder: 'rgba(29,78,216,0.25)', // blue-400 令牌（浅色 = blue-700）
+    blockFrameFrom: 'rgba(245,245,245,0.4)',
+    blockFrameTo: 'rgba(250,250,250,0.6)',
+    blockHeaderFrom: 'rgba(59,130,246,0.25)', // blue-500 浅色不翻转
+    blockHeaderTo: 'rgba(59,130,246,0.10)',
+    blockHeaderText: '#1e3a8a', // blue-200 令牌（浅色 = blue-900）
+    blockShadow: 'rgba(0,0,0,0.14)',
   },
 };
 
@@ -247,8 +272,10 @@ export interface BoxBlock extends BlockBase {
   /** 内容相对块顶的内边距（代码块 = 内衬、引用 = 上下留白的一半）。 */
   pad: number;
   lines: ConvImageLine[];
-  /** mermaid 围栏渲染成的位图（有它就画图、`lines` 为空）。 */
+  /** mermaid 围栏 / 渲染块渲染成的位图（有它就画图、`lines` 为空）。 */
   image?: MermaidImage;
+  /** 嵌入块的标题栏（蓝色条 + 标题文字）；有它 = 卡片壳 + 标题栏的画法。 */
+  header?: { label: string };
 }
 
 export interface TableBlock extends BlockBase {
@@ -484,13 +511,12 @@ function layoutBlocks(
         fragsConsumed += 1;
         add({
           kind: 'box',
-          h: frag.h + CODE_PAD * 2,
+          h: BLOCK_HEADER_H + frag.h + CODE_PAD * 2,
           w: Math.min(TEXT_MAX, frag.w + CODE_PAD * 2),
-          fill: pal.codeBg,
-          border: pal.codeBorder,
           pad: CODE_PAD,
           lines: [],
           image: frag,
+          header: { label: seg.kind === 'viz' ? seg.ref.path : '' },
         });
       } else {
         const label =
@@ -564,13 +590,12 @@ function layoutBlocks(
         if (diagram) {
           add({
             kind: 'box',
-            h: diagram.h + CODE_PAD * 2,
+            h: BLOCK_HEADER_H + diagram.h + CODE_PAD * 2,
             w: diagram.w + CODE_PAD * 2,
-            fill: pal.codeBg,
-            border: pal.codeBorder,
             pad: CODE_PAD,
             lines: [],
             image: diagram,
+            header: { label: 'mermaid' },
           });
           break;
         }
@@ -815,6 +840,10 @@ export function drawConversation(ctx: CanvasRenderingContext2D, layout: ConvImag
         continue;
       }
       if (blk.kind === 'box') {
+        if (blk.header) {
+          drawBlock(ctx, x0, by, blk, pal);
+          continue;
+        }
         if (blk.fill || blk.border) {
           roundRect(ctx, x0, by, blk.w, blk.h, 4);
           if (blk.fill) {
@@ -877,6 +906,58 @@ export function drawConversation(ctx: CanvasRenderingContext2D, layout: ConvImag
 }
 
 /**
+ * 嵌入块（渲染块 / mermaid 图）：与面板里的块同款——投影 + 纵向渐变的卡片壳，
+ * 顶上一条蓝色渐变标题栏（顶部内高光、压在内容上的投影），位图画在标题栏下方。
+ */
+function drawBlock(ctx: CanvasRenderingContext2D, x: number, y: number, blk: BoxBlock, pal: Palette): void {
+  const radius = 8;
+  ctx.save();
+  ctx.shadowColor = pal.blockShadow;
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  const frame = ctx.createLinearGradient(0, y, 0, y + blk.h);
+  frame.addColorStop(0, pal.blockFrameFrom);
+  frame.addColorStop(1, pal.blockFrameTo);
+  roundRect(ctx, x, y, blk.w, blk.h, radius);
+  ctx.fillStyle = frame;
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = pal.blockBorder;
+  roundRect(ctx, x, y, blk.w, blk.h, radius);
+  ctx.stroke();
+
+  ctx.save();
+  roundRect(ctx, x, y, blk.w, blk.h, radius);
+  ctx.clip();
+  const head = ctx.createLinearGradient(0, y, 0, y + BLOCK_HEADER_H);
+  head.addColorStop(0, pal.blockHeaderFrom);
+  head.addColorStop(1, pal.blockHeaderTo);
+  ctx.fillStyle = head;
+  ctx.fillRect(x, y, blk.w, BLOCK_HEADER_H);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.fillRect(x, y, blk.w, 1);
+  ctx.fillStyle = pal.blockBorder;
+  ctx.fillRect(x, y + BLOCK_HEADER_H - 1, blk.w, 1);
+  ctx.fillStyle = 'rgba(0,0,0,0.20)';
+  ctx.fillRect(x, y + BLOCK_HEADER_H, blk.w, 2);
+  ctx.restore();
+
+  // 标题文字超宽裁掉（与面板里 truncate 同义）
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + CODE_PAD, y, blk.w - CODE_PAD * 2, BLOCK_HEADER_H);
+  ctx.clip();
+  ctx.fillStyle = pal.blockHeaderText;
+  ctx.font = FONTS.mono;
+  ctx.fillText(blk.header?.label ?? '', x + CODE_PAD, y + Math.round((BLOCK_HEADER_H - SMALL_LH) / 2));
+  ctx.restore();
+
+  if (blk.image) {
+    ctx.drawImage(blk.image.img, x + blk.pad, y + BLOCK_HEADER_H + blk.pad, blk.image.w, blk.image.h);
+  }
+}
+
+/**
  * 先把消息里所有 ```mermaid 围栏渲染成位图（按图源去重；渲染失败的一块就不进表，
  * 排版时回落成普通代码块——出图宁可照抄源码，也不留个空框）。画布要的是实际
  * 尺寸，而排版必须**先知道**这块占多高，故必须排在 layout 之前。
@@ -910,6 +991,7 @@ export async function prepareDiagrams(
 export async function prepareFrags(
   entries: readonly ConvImageEntry[],
   fetchFragment: (path: string) => Promise<string>,
+  theme: Theme,
 ): Promise<MermaidImage[][]> {
   const out: MermaidImage[][] = [];
   for (const e of entries) {
@@ -919,7 +1001,7 @@ export async function prepareFrags(
         if (seg.kind !== 'viz') continue;
         try {
           const html = await fetchFragment(seg.ref.path);
-          frags.push(await renderFragmentImage(html));
+          frags.push(await renderFragmentImage(html, theme));
         } catch {
           // 取不到/渲不出：这一块按占位行出，不阻断整张图
         }
@@ -930,9 +1012,24 @@ export async function prepareFrags(
   return out;
 }
 
+/** fragment HTML → PNG data URL（导出 HTML 内联用）：与分享图片同一份光栅化与主题注入，2 倍出图。 */
+export async function renderFragmentPng(fragmentHtml: string, theme: Theme): Promise<string> {
+  const { img, w, h } = await renderFragmentImage(fragmentHtml, theme);
+  const scale = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2d context unavailable');
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/png');
+}
+
 /** fragment HTML → 位图（foreignObject SVG 光栅化；宽度压到气泡内宽）。
- *  fragment 自带主题 fallback 色，光栅化不再注入 weave 变量。 */
-async function renderFragmentImage(fragmentHtml: string): Promise<MermaidImage> {
+ *  fragment 契约只认 weave 的语义变量，主题色必须随主题注入到包裹层——不注入时
+ *  卡片底色全透明、字色回落到包裹层的默认色。 */
+async function renderFragmentImage(fragmentHtml: string, theme: Theme): Promise<MermaidImage> {
   const width = TEXT_MAX - CODE_PAD * 2;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10">` +
@@ -940,7 +1037,8 @@ async function renderFragmentImage(fragmentHtml: string): Promise<MermaidImage> 
     `<div xmlns="http://www.w3.org/1999/xhtml" id="viz-measure-root" style="width:${width}px;"></div>` +
     `</foreignObject></svg>`;
   // 先量高：把 fragment 塞进量高容器，借一次光栅化读 scrollHeight
-  const probeDiv = `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;font:12px sans-serif;color:#e5e5e5;">${fragmentHtml}</div>`;
+  const vars = themeAliasCss(theme, themeVarsOf()).replace(/\s+/g, ' ');
+  const probeDiv = `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;font:12px sans-serif;color:var(--foreground);${vars}">${fragmentHtml}</div>`;
   const probeSvg = svg.replace(
     `<div xmlns="http://www.w3.org/1999/xhtml" id="viz-measure-root" style="width:${width}px;"></div>`,
     probeDiv,
@@ -977,7 +1075,7 @@ export async function renderConversationImage(
   };
   const diagrams = await prepareDiagrams(entries, opts.theme);
   if (fetchFragment) {
-    const fragLists = await prepareFrags(entries, fetchFragment);
+    const fragLists = await prepareFrags(entries, fetchFragment, opts.theme);
     entries.forEach((e, i) => {
       if (fragLists[i]?.length) e.frags = fragLists[i];
     });

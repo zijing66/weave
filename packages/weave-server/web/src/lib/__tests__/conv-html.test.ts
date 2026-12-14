@@ -106,10 +106,53 @@ describe('conversationHtml', () => {
       labels,
       diagrams,
     });
-    expect(withSvg).toContain('<figure class="diagram"><svg id="x"></svg></figure>');
+    expect(withSvg).toContain(
+      '<figure class="diagram"><figcaption>mermaid</figcaption><div class="diagram-body"><svg id="x"></svg></div></figure>',
+    );
 
     const without = conversationHtml([{ role: 'assistant', at, text }], { title: 't', labels });
     expect(without).toContain('<pre><code class="language-mermaid">');
+  });
+
+  // 渲染块：面板里是 iframe，导出页只能摆快照（调用方光栅化成 PNG data URL）
+  describe('渲染块', () => {
+    const REF = '\u{E200}visualize\u{E202}{"path":"D:/p/a.html"}\u{E201}';
+    const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+
+    it('没给快照表：引用行剥掉（私有区字符在导出页是乱码），其余正文照常', () => {
+      const html = conversationHtml([{ role: 'assistant', at, text: `看图\n\n${REF}\n\n完` }], {
+        title: 't',
+        labels,
+      });
+      expect(html).not.toContain('visualize');
+      expect(html).not.toContain('\u{E200}');
+      expect(html).toContain('<p>看图</p>');
+      expect(html).toContain('<p>完</p>');
+    });
+
+    it('有快照：摆成带标题栏的块（标题 = fragment 路径，与 mermaid 块同款）', () => {
+      const html = conversationHtml([{ role: 'assistant', at, text: `看图\n\n${REF}` }], {
+        title: 't',
+        labels,
+        fragments: new Map([['D:/p/a.html', PNG]]),
+      });
+      expect(html).toContain(
+        `<figure class="diagram"><figcaption>D:/p/a.html</figcaption><div class="diagram-body"><img src="${PNG}" alt=""></div></figure>`,
+      );
+    });
+
+    it('表里没有 / 不是自家产出的 PNG data URL：退回占位文字，不放行进属性', () => {
+      const text = `图\n\n${REF}`;
+      const missing = conversationHtml([{ role: 'assistant', at, text }], { title: 't', labels, fragments: new Map() });
+      expect(missing).toContain('<p class="image-missing">[visualization] D:/p/a.html</p>');
+      const forged = conversationHtml([{ role: 'assistant', at, text }], {
+        title: 't',
+        labels,
+        fragments: new Map([['D:/p/a.html', 'x" onerror="alert(1)']]),
+      });
+      expect(forged).toContain('<p class="image-missing">');
+      expect(forged).not.toContain('onerror');
+    });
   });
 
   it('压缩分隔不进导出；角色、计划 tag 保留', () => {
