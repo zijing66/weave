@@ -25,6 +25,8 @@ const BASE = '/api';
 
 let state: AuthState = 'unknown';
 const listeners = new Set<() => void>();
+/** 探测失败的重试计时（daemon 重启空窗；成功即清）。 */
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function setState(next: AuthState): void {
   if (state === next) return;
@@ -58,10 +60,15 @@ async function errorText(res: Response): Promise<string> {
 }
 
 /** 探测会话态（GET /auth/status 免认证）。网络不可达时保持现状——daemon 没起来
- *  不该把用户甩到登录页，连接回来后自会再探。 */
+ *  不该把用户甩到登录页；未探测成功前每 2s 重试（daemon 重启中刷新页面会落在
+ *  空窗里，不重试就永远停在启动页）。 */
 export async function refreshAuth(): Promise<void> {
   try {
     const res = await fetch(`${BASE}/auth/status`);
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     if (!res.ok) {
       setState('anonymous');
       return;
@@ -69,7 +76,13 @@ export async function refreshAuth(): Promise<void> {
     const body = (await res.json()) as { authenticated?: unknown };
     setState(body.authenticated === true ? 'authenticated' : 'anonymous');
   } catch {
-    // 保持现状
+    // 保持现状；只在还没探测出结果时重试（已登录/已匿名各有自己的恢复路径）
+    if (state === 'unknown' && retryTimer === null) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void refreshAuth();
+      }, 2000);
+    }
   }
 }
 
