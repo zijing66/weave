@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { spawn } from 'node:child_process';
 import { createServer, type Server, type Socket } from 'node:net';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -231,6 +232,53 @@ describe('RuntimeSupervisor 守护', () => {
     await waitUntil(() => sup.connected);
     expect(connections).toBeGreaterThanOrEqual(firstConnections + 1);
     expect(sup.connected).toBe(true);
+  });
+
+  it('转换期互斥：starting 中再点启动直接拒，完成回 idle', async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const sup = new RuntimeSupervisor(
+      new AgentInstanceRepository(db),
+      dataDir,
+      () => {},
+      async () => {
+        await gate;
+      },
+    );
+    current = sup;
+    const first = sup.startHost();
+    await waitUntil(() => sup.status.phase === 'starting');
+    await expect(sup.startHost()).rejects.toThrow('runtime host is starting');
+    release();
+    await first.catch(() => {});
+    expect(sup.status.phase).toBe('idle');
+  });
+
+  it('stopHost 连不上时按落盘 pid 清僵尸 Host（shutdown 送不进去）', async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    mkdirSync(dataRoots(dataDir).data, { recursive: true });
+    writeFileSync(join(dataRoots(dataDir).data, 'runtime-host.json'), JSON.stringify({ hostId: 'x', pid: child.pid }));
+    const sup = makeSupervisor();
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    const stopping = sup.stopHost();
+    await vi.advanceTimersByTimeAsync(1_200);
+    await stopping;
+    // 进程退出是 OS 事件：靠 advance 的让拍轮询，别拿假定时器当真实等待
+    for (let i = 0; i < 50 && child.exitCode === null && child.signalCode === null; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await exited;
+    expect(sup.connected).toBe(false);
+  });
+
+  it('liveInstanceIds：不在线 = 空集，在线 = Host 实报集', async () => {
+    const sup = makeSupervisor();
+    expect(await sup.liveInstanceIds()).toEqual(new Set());
+    await sup.ensureHost();
+    fakeInstances = [{ id: 'wvi-live-1', status: 'running' }];
+    expect(await sup.liveInstanceIds()).toEqual(new Set(['wvi-live-1']));
   });
 
   it('spawn 失败仍如实报错，但挂自愈重试——Host 回到 pipe 后自动连上', async () => {

@@ -51,17 +51,21 @@ export class AgentInstanceRepository {
 
   /** 活 headless 实例按项目计数（projectId → 条数；0 不进表）。
    *  「哪些状态算一个开着终端」的判据单点在此——角标快照与 GET 共用这一份。
-   *  launch 域实例不计（它们不占终端角标，2026-12-10 计划 B3）。 */
-  liveHeadlessCounts(): Record<number, number> {
+   *  launch 域实例不计（它们不占终端角标，2026-12-10 计划 B3）。
+   *  `liveIds` 给了就只认 Host 实报的实例：Host 失联时 DB 状态会整批陈旧
+   *  （对账跑不动），空集 = 一个都不算。 */
+  liveHeadlessCounts(liveIds?: ReadonlySet<string>): Record<number, number> {
     const rows = this.db
       .prepare(
-        `SELECT project_id, COUNT(*) AS n FROM agent_instances
-         WHERE execution_mode = 'headless' AND status IN ('running', 'starting') AND harness != 'process'
-         GROUP BY project_id`,
+        `SELECT id, project_id FROM agent_instances
+         WHERE execution_mode = 'headless' AND status IN ('running', 'starting') AND harness != 'process'`,
       )
-      .all() as Array<{ project_id: number; n: number }>;
+      .all() as Array<{ id: string; project_id: number }>;
     const out: Record<number, number> = {};
-    for (const r of rows) out[Number(r.project_id)] = Number(r.n);
+    for (const r of rows) {
+      if (liveIds && !liveIds.has(r.id)) continue;
+      out[Number(r.project_id)] = (out[Number(r.project_id)] ?? 0) + 1;
+    }
     return out;
   }
 

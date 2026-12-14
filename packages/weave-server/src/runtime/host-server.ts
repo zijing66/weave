@@ -69,19 +69,43 @@ export class RuntimeHostServer {
     } catch {
       /* 坏文件重生成 */
     }
-    const hostId = randomBytes(4).toString('hex');
+    return randomBytes(4).toString('hex');
+  }
+
+  /** 落盘 pid + hostId：daemon 连不上时按 pid 清僵尸 Host。只在**绑上 pipe 之后**
+   *  写——绑不上的进程不覆盖在位者的记录（否则记录指向一个已退的 pid）。 */
+  private writeRecord(): void {
     try {
-      writeFileSync(file, JSON.stringify({ hostId, startedAt: new Date().toISOString() }, null, 2));
+      writeFileSync(
+        `${this.dataRootPath}/runtime-host.json`,
+        JSON.stringify({ hostId: this.hostId, pid: process.pid, startedAt: new Date().toISOString() }, null, 2),
+      );
     } catch {
-      /* 落不了盘也能跑（hostId 每次变，仅影响「同一个 Host」判定） */
+      /* 落不了盘也能跑 */
     }
-    return hostId;
   }
 
   async start(): Promise<void> {
     const listenPath = runtimePipePath(this.dataRootPath);
-    if (process.platform !== 'win32') await this.prepareUnixSocket(listenPath);
-    await new Promise<void>((resolve, reject) => {
+    // 重启竞态：旧 Host 还在退场时 pipe 未放开，等它再试（12s 覆盖优雅退出的尾巴）。
+    const deadline = Date.now() + 12_000;
+    for (;;) {
+      try {
+        if (process.platform !== 'win32') await this.prepareUnixSocket(listenPath);
+        await this.listenOnce(listenPath);
+        break;
+      } catch (e) {
+        if (Date.now() > deadline) throw e;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    this.writeRecord();
+    this.scheduleIdleExit();
+    this.startResourceReports();
+  }
+
+  private listenOnce(listenPath: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       const server = createServer((socket) => this.onConnection(socket));
       server.on('error', reject);
       // listen 吃完整路径（Win `\\.\pipe\...`；POSIX = socket 文件路径）
@@ -91,8 +115,6 @@ export class RuntimeHostServer {
       });
       this.server = server;
     });
-    this.scheduleIdleExit();
-    this.startResourceReports();
   }
 
   /** 资源自报（§13.3）：进程内 process API 零开销，daemon 侧聚合进 metrics 帧。 */

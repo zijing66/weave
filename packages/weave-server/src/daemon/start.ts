@@ -318,6 +318,8 @@ export async function startDaemon(): Promise<void> {
       runtimeSup.scheduleRetry(); // 30s 周期自愈，连上即停
     });
   runtimeSup.scheduleReconcile(); // 60s 周期对账（事件泵只覆盖在线窗口）
+  // 连接真值与转换态进 SSE（资源卡 loading 的唯一真源；刷新由 GET /runtime/host 兜）
+  runtimeSup.onState((s) => hookBus.emit({ kind: 'runtime.host', ...s, at: new Date().toISOString() }));
   const hookRunner = new ResumeRunner({
     dispatches: hookDispatches,
     sessions: hookSessions,
@@ -564,7 +566,8 @@ export async function startDaemon(): Promise<void> {
       // 活 headless 实例按项目并入 counts，与外部终端窗口求和。判据单点在
       // 仓库（liveHeadlessCounts），GET /terminals/counts 兜底路径同一份。
       const counts = { ...world.counts };
-      for (const [pid, n] of Object.entries(agentInstances.liveHeadlessCounts())) {
+      // Host 实报集做存活闸：Host 失联时 DB 的 running 行是旧账，不计数
+      for (const [pid, n] of Object.entries(agentInstances.liveHeadlessCounts(await runtimeSup.liveInstanceIds()))) {
         counts[Number(pid)] = (counts[Number(pid)] ?? 0) + n;
       }
       return {

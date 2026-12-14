@@ -3,6 +3,7 @@ import type { EChartsType } from 'echarts/core';
 import { api, type SessionRow } from '@/lib/api';
 import { subscribeHook } from '@/lib/sse';
 import { useMetrics, type MetricsSnapshot } from '@/hooks/use-metrics';
+import { useHostStatus, type HostStatus } from '@/hooks/use-host-status';
 import { useT } from '@/i18n/I18nProvider';
 import { Activity, Database, FolderKanban, HelpCircle, Loader2, MessagesSquare, Play, Power, Square } from 'lucide-react';
 import type { SessionStatus } from '@/components/tasks/session-status';
@@ -105,6 +106,7 @@ export function DashboardOverview({
   // 系统时序采集范围（1h–24h，标题旁选择器；只改显示窗口，服务端恒采 24h）
   const [systemRangeMs, setSystemRangeMs] = useState(3_600_000);
   const metrics = useMetrics();
+  const hostStatus = useHostStatus();
 
   const running = [...statuses.values()].filter((s) => s === 'running' || s === 'compacting').length;
   // 已打开 = 活着等输入的行（口径同项目徽标的 open 桶：open/中断/占位）。
@@ -332,56 +334,60 @@ export function DashboardOverview({
             <HelpCircle className="h-3 w-3 cursor-help text-neutral-500 hover:text-neutral-300" />
           </Tooltip>
         </div>
-        {metrics === null ? (
+        {metrics === null && (
           <div className="mt-2 text-11 text-neutral-600">{t('dashboard.resourcesWaiting')}</div>
-        ) : (
-          <>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <ResourceCard
-                label={t('dashboard.resDaemon')}
-                cpuPercent={Math.round(metrics.daemon.cpuPercent * 10) / 10}
-                memRssBytes={metrics.daemon.memRssBytes}
-                series={metrics.history.map((h) => h.daemonCpuPercent)}
-                t={t}
-              />
-              <ResourceCard
-                label={t('dashboard.resHost')}
-                badge={
-                  metrics.host !== null
-                    ? t('dashboard.hostRunningInstances', { n: metrics.hostRunningInstances })
-                    : null
-                }
-                cpuPercent={metrics.host?.cpuPercent}
-                memRssBytes={metrics.host?.memRssBytes}
-                series={metrics.history.map((h) => h.hostCpuPercent).filter((v): v is number => v !== undefined)}
-                actions={<HostActions hostOnline={metrics.host !== null} t={t} />}
-                t={t}
-              />
-              <ResourceCard
-                label={t('dashboard.resAgentsTotal')}
-                badge={metrics.agents.length > 0 ? t('dashboard.hostRunningInstances', { n: metrics.agents.length }) : null}
-                cpuPercent={
-                  metrics.agents.some((a) => a.cpuPercent !== undefined)
-                    ? Math.round(metrics.agents.reduce((s, a) => s + (a.cpuPercent ?? 0), 0) * 10) / 10
-                    : undefined
-                }
-                memRssBytes={metrics.agents.reduce((s, a) => s + (a.memRssBytes ?? 0), 0)}
-                series={[]}
-                t={t}
-              />
-            </div>
-            {metrics.agents.length === 0 && (
-              <div className="mt-2 text-11 text-neutral-600">{t('dashboard.resNoAgents')}</div>
-            )}
-            {/* 全局系统卡：整机 CPU/内存/磁盘时序（10s 一格，范围 1h–24h 可选）+ 磁盘明细 */}
-            <SystemResourceCard
-              system={metrics.system}
-              systemHistory={metrics.systemHistory}
-              rangeMs={systemRangeMs}
-              onRangeChange={setSystemRangeMs}
-              t={t}
-            />
-          </>
+        )}
+        {/* Host 卡不押在 metrics 上：状态与按钮来自 useHostStatus，刷新即拉、帧续推 */}
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <ResourceCard
+            label={t('dashboard.resDaemon')}
+            cpuPercent={metrics === null ? undefined : Math.round(metrics.daemon.cpuPercent * 10) / 10}
+            memRssBytes={metrics?.daemon.memRssBytes}
+            series={metrics?.history.map((h) => h.daemonCpuPercent) ?? []}
+            t={t}
+          />
+          <ResourceCard
+            label={t('dashboard.resHost')}
+            badge={
+              metrics?.host != null
+                ? t('dashboard.hostRunningInstances', { n: metrics.hostRunningInstances })
+                : null
+            }
+            cpuPercent={metrics?.host?.cpuPercent}
+            memRssBytes={metrics?.host?.memRssBytes}
+            series={metrics?.history.map((h) => h.hostCpuPercent).filter((v): v is number => v !== undefined) ?? []}
+            actions={<HostActions status={hostStatus} t={t} />}
+            t={t}
+          />
+          <ResourceCard
+            label={t('dashboard.resAgentsTotal')}
+            badge={
+              metrics && metrics.agents.length > 0
+                ? t('dashboard.hostRunningInstances', { n: metrics.agents.length })
+                : null
+            }
+            cpuPercent={
+              metrics?.agents.some((a) => a.cpuPercent !== undefined)
+                ? Math.round(metrics.agents.reduce((s, a) => s + (a.cpuPercent ?? 0), 0) * 10) / 10
+                : undefined
+            }
+            memRssBytes={metrics?.agents.reduce((s, a) => s + (a.memRssBytes ?? 0), 0)}
+            series={[]}
+            t={t}
+          />
+        </div>
+        {metrics !== null && metrics.agents.length === 0 && (
+          <div className="mt-2 text-11 text-neutral-600">{t('dashboard.resNoAgents')}</div>
+        )}
+        {metrics !== null && (
+          /* 全局系统卡：整机 CPU/内存/磁盘时序（10s 一格，范围 1h–24h 可选）+ 磁盘明细 */
+          <SystemResourceCard
+            system={metrics.system}
+            systemHistory={metrics.systemHistory}
+            rangeMs={systemRangeMs}
+            onRangeChange={setSystemRangeMs}
+            t={t}
+          />
         )}
       </div>
     </section>
@@ -630,69 +636,53 @@ function ResourceCard({
   );
 }
 
-/** Host 生命周期转换超时：30s 报告陈滞窗 + 采样节拍余量（用户裁决 60s）。 */
-const HOST_TRANSITION_TIMEOUT_MS = 60_000;
-
-/** Host 卡生命周期状态机：idle → 转换态（点按钮乐观进入）→ 目标态到达（hostOnline
- *  变化）才回 idle；POST 失败立即回 idle，60s 未到达超时兜底。转换期三钮全锁。 */
-type HostLifecycle =
-  | { phase: 'idle' }
-  | { phase: 'starting' }
-  | { phase: 'stopping' }
-  | { phase: 'restarting' };
-
 /**
- * Host 卡右上角的启/停 + 重启（资源监控唯一的 Host 生命周期入口）。在线真源 =
- * metrics.host 是否在场；转换态由本组件状态机表达，loading 挂在卡片角标
- * （「停止中…」等）——POST 返回 ≠ 完成，hostOnline 到达目标态才算。
- * 停止与重启杀掉 Host 上全部 headless 实例（Host 退出即杀）——破坏性，走确认弹窗；
- * 启动是纯拉起，不打断任何东西，直接执行。离线时重启钮置灰（语义混乱，拉起点启动）。
+ * Host 卡右上角的启/停 + 重启（资源监控唯一的 Host 生命周期入口）。在线真值与
+ * 转换态都来自服务端（useHostStatus：挂载拉取 + runtime.host 帧），组件不再自持
+ * 状态机——刷新、多标签页都不丢 loading。停止与重启杀掉 Host 上全部 headless
+ * 实例（Host 退出即杀）——破坏性，走确认弹窗；启动是纯拉起，直接执行。
+ * 离线时重启钮置灰（语义混乱，拉起点启动）；状态未到手时三钮全锁。
  */
-function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typeof useT> }) {
+function HostActions({ status, t }: { status: HostStatus | null; t: ReturnType<typeof useT> }) {
   const { show } = useToast();
-  const [lifecycle, setLifecycle] = useState<HostLifecycle>({ phase: 'idle' });
   const [confirmKind, setConfirmKind] = useState<'stop' | 'restart' | null>(null);
   const iconCls = 'h-3 w-3';
 
-  const busy = lifecycle.phase !== 'idle';
-  const online = hostOnline;
+  const phase = status?.phase ?? 'idle';
+  const busy = phase !== 'idle';
+  const online = status?.connected ?? false;
 
-  // 转换态的完成/超时收尾：hostOnline 到达目标态即回 idle；60s 未到达也回（toast
-  // 提示以卡片为准）。phase 在依赖里是为了超时路径读到最新值；目标态判定单独比。
-  const phase = lifecycle.phase;
-  useEffect(() => {
-    if (phase === 'idle') return;
-    const doneStopping = phase === 'stopping' && !online;
-    const doneStarting = (phase === 'starting' || phase === 'restarting') && online;
-    if (doneStopping || doneStarting) {
-      setLifecycle({ phase: 'idle' });
-      return;
-    }
-    const timer = setTimeout(() => {
-      setLifecycle({ phase: 'idle' });
-      show('error', t('dashboard.hostTransitionTimeout'));
-    }, HOST_TRANSITION_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [phase, online, show, t]);
-
-  const begin = (next: HostLifecycle, action: 'stop' | 'start' | 'restart'): void => {
-    setLifecycle(next);
+  const begin = (action: 'stop' | 'start' | 'restart'): void => {
     api.runtimeHostAction(action).catch((e: unknown) => {
-      // 动作没发成功：乐观转换撤回，如实报错
-      setLifecycle({ phase: 'idle' });
       show('error', t('dashboard.hostActionFail', { err: errorText(e) }));
     });
   };
+
+  const statusText = t(
+    phase === 'stopping'
+      ? 'dashboard.hostStopping'
+      : phase === 'starting'
+        ? 'dashboard.hostStarting'
+        : phase === 'restarting'
+          ? 'dashboard.hostRestarting'
+          : online
+            ? 'dashboard.hostRunning'
+            : 'dashboard.hostStopped',
+  );
+
+  // 转换中的那枚按钮保持原亮度（loading 要看得见），其余禁用钮照常压暗
+  const btnCls = (active: boolean, tone: string): string =>
+    `rounded p-1 transition-colors hover:bg-neutral-800 disabled:pointer-events-none ${tone} ${active ? '' : 'disabled:opacity-40'}`;
 
   const stopBtn = (
     <Tooltip label={t('dashboard.hostStop')} side="top">
       <button
         type="button"
-        disabled={busy || !online}
+        disabled={busy || !online || status === null}
         onClick={() => setConfirmKind('stop')}
-        className="rounded p-1 text-rose-400/80 transition-colors hover:bg-neutral-800 hover:text-rose-300 disabled:pointer-events-none disabled:opacity-40"
+        className={btnCls(phase === 'stopping', 'text-rose-400/80 hover:text-rose-300')}
       >
-        <Square className={iconCls} />
+        {phase === 'stopping' ? <Loader2 className={`${iconCls} animate-spin`} /> : <Square className={iconCls} />}
       </button>
     </Tooltip>
   );
@@ -700,40 +690,29 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
     <Tooltip label={t('dashboard.hostStart')} side="top">
       <button
         type="button"
-        disabled={busy || online}
-        onClick={() => begin({ phase: 'starting' }, 'start')}
-        className="rounded p-1 text-emerald-400/80 transition-colors hover:bg-neutral-800 hover:text-emerald-300 disabled:pointer-events-none disabled:opacity-40"
+        disabled={busy || online || status === null}
+        onClick={() => begin('start')}
+        className={btnCls(phase === 'starting', 'text-emerald-400/80 hover:text-emerald-300')}
       >
-        <Play className={iconCls} />
+        {phase === 'starting' ? <Loader2 className={`${iconCls} animate-spin`} /> : <Play className={iconCls} />}
       </button>
     </Tooltip>
   );
 
   return (
     <>
+      {status !== null && <span className="mr-1 text-10 text-neutral-500">{statusText}</span>}
       {online ? stopBtn : startBtn}
       <Tooltip label={t('dashboard.hostRestart')} side="top">
         <button
           type="button"
-          disabled={busy || !online}
+          disabled={busy || !online || status === null}
           onClick={() => setConfirmKind('restart')}
-          className="rounded p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 disabled:pointer-events-none disabled:opacity-40"
+          className={btnCls(phase === 'restarting', 'text-neutral-500 hover:text-neutral-200')}
         >
-          <Power className={iconCls} />
+          {phase === 'restarting' ? <Loader2 className={`${iconCls} animate-spin`} /> : <Power className={iconCls} />}
         </button>
       </Tooltip>
-      {busy && (
-        <span className="flex items-center gap-1 text-10 text-neutral-400" role="status">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          {t(
-            lifecycle.phase === 'stopping'
-              ? 'dashboard.hostStopping'
-              : lifecycle.phase === 'starting'
-                ? 'dashboard.hostStarting'
-                : 'dashboard.hostRestarting',
-          )}
-        </span>
-      )}
       <ConfirmDialog
         open={confirmKind !== null}
         title={confirmKind === 'stop' ? t('dashboard.hostStop') : t('dashboard.hostRestart')}
@@ -746,8 +725,8 @@ function HostActions({ hostOnline, t }: { hostOnline: boolean; t: ReturnType<typ
         onConfirm={() => {
           const kind = confirmKind;
           setConfirmKind(null);
-          if (kind === 'stop') begin({ phase: 'stopping' }, 'stop');
-          else if (kind === 'restart') begin({ phase: 'restarting' }, 'restart');
+          if (kind === 'stop') begin('stop');
+          else if (kind === 'restart') begin('restart');
         }}
         onClose={() => setConfirmKind(null)}
       />

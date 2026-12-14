@@ -1245,7 +1245,8 @@ export async function handleProjectRoutes(
       void deps.terminalRefresher.tick(true);
     } else {
       const projects = deps.projects.list();
-      const liveCounts = deps.agentInstances?.liveHeadlessCounts() ?? {};
+      const liveCounts =
+        deps.agentInstances?.liveHeadlessCounts(await deps.runtimeSupervisor?.liveInstanceIds()) ?? {};
       const counts: Record<number, number> = {};
       // 注入缝优先（测试/自定义 opener）：真实后端枚举是兜底，不能越过注入的
       // countTerminals 自己去探（测试机可能真跑着 wezterm）。

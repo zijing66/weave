@@ -63,7 +63,20 @@ export interface SandboxCapabilities {
   logicalCores: number;
 }
 
+/** 按进程发现的预览目标（会话/实例进程树下的 CDP 口、窗口、web 服务）。 */
+export interface PreviewCandidate {
+  kind: 'cdp' | 'pid' | 'url';
+  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>`；传输时整串再编码）。 */
+  key: string;
+  label: string;
+  pid?: number;
+  port?: number;
+  url?: string;
+}
+
 export const launchApi = {
+  previewTargets: (projectId: number): Promise<{ targets: PreviewCandidate[] }> =>
+    apiFetch(`/projects/${projectId}/preview-targets`),
   launchState: (projectId: number): Promise<{ entries: LaunchStateEntry[] }> =>
     apiFetch(`/projects/${projectId}/launch/state`),
   launchCreate: (projectId: number, body: Partial<LaunchEntryRow>): Promise<{ entry: LaunchEntryRow }> =>

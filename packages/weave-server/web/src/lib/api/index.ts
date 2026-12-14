@@ -30,7 +30,7 @@ import { extensionApi } from './extensions';
 import { rpgApi } from './rpg';
 import { federationApi } from './federation';
 import { launchApi } from './launch-api';
-import { refreshDashboard, eventsUrl, runtimeHostAction } from './client';
+import { refreshDashboard, eventsUrl, runtimeHostAction, runtimeHostStatus } from './client';
 
 export const api = {
   ...projectApi,
@@ -59,6 +59,7 @@ export const api = {
   refreshDashboard,
   eventsUrl,
   runtimeHostAction,
+  runtimeHostStatus,
 };
 
 export { API_BASE } from './client';
@@ -250,7 +251,7 @@ export type {
 } from './notify';
 export { notifyApi, NOTIFY_GUIDE_URL } from './notify';
 export type { ProjectHarness, ProjectRow, TerminalTarget, TerminalPane, AgentInstanceRow, SessionTerminal, HarnessCheck, ProjectStorage, ProjectStorageResult, MoveProgress, MoveStatus } from './projects';
-export type { LaunchEntryRow, LaunchStateEntry, SandboxCapabilities } from './launch-api';
+export type { LaunchEntryRow, LaunchStateEntry, SandboxCapabilities, PreviewCandidate } from './launch-api';
 export type { ShareRow, ShareCreateResult, ShareDanmakuRow } from './shares';
 export type { Harness } from '@weavecode/core/harness';
 export type {

@@ -203,15 +203,15 @@ export async function handleHooksRoutes(
   }
 
   // ---- Runtime Host 生命周期（资源监控 Host 卡右上角启/停/重启）----
-  // GET /runtime/host — 在线状态（连接真值 + 手停闸，前端按它切「停止/启动」）。
-  // POST /runtime/host/{stop,start,restart} — 手停置闸抑制断线自愈；启动/重启
-  // 经 ensureHost（WMI 断链拉起，几秒）；手停后任何用户动作即解除闸。
+  // GET /runtime/host — 连接真值 + 转换态（刷新时前端拉这一枪；实时变化走
+  // runtime.host 帧）。POST /runtime/host/{stop,start,restart} — 手停置闸抑制
+  // 断线自愈；启动/重启经 ensureHost（WMI 断链拉起，几秒）；转换期互斥（409）。
   if (pathname === '/runtime/host' && req.method === 'GET') {
     if (!deps.runtimeSupervisor) {
       sendJson(res, 501, { error: 'Runtime host is not available (daemon too old or disabled)' });
       return true;
     }
-    sendJson(res, 200, { connected: deps.runtimeSupervisor.connected });
+    sendJson(res, 200, deps.runtimeSupervisor.status);
     return true;
   }
   const hostActionMatch = pathname.match(/^\/runtime\/host\/(stop|start|restart)$/);

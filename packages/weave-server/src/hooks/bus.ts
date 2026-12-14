@@ -145,6 +145,13 @@ export type HookBusMessage =
       series: Array<{ at: string; n: number }>;
       totals: { projects: number; sessions: number; events: number; today: number };
     }
+  // ---- Runtime Host 生命周期：连接真值 + 转换态（资源卡状态机的唯一真源） ----
+  | {
+      kind: 'runtime.host';
+      connected: boolean;
+      phase: 'idle' | 'starting' | 'stopping' | 'restarting';
+      at: string;
+    }
   // ---- 资源监控域（§13.3）：daemon/Host/Agent 进程指标快照（metrics-sampler）----
   | {
       kind: 'metrics.snapshot';

@@ -55,6 +55,12 @@ export const refreshDashboard = (): Promise<{ ok: boolean }> =>
 export const runtimeHostAction = (action: 'stop' | 'start' | 'restart'): Promise<{ ok: boolean; action: string; connected: boolean }> =>
   apiFetch(`/runtime/host/${action}`, { method: 'POST' });
 
+/** Runtime Host 连接真值 + 转换态（卡片状态机的唯一真源；实时变化走 runtime.host 帧）。 */
+export const runtimeHostStatus = (): Promise<{
+  connected: boolean;
+  phase: 'idle' | 'starting' | 'stopping' | 'restarting';
+}> => apiFetch('/runtime/host');
+
 /** 事件流地址；`since` = 上次收到的帧 id，服务端据此补发断流期间漏掉的帧。
  *  `sessionIds` = 逐会话订阅（可多个）：该连接只发这些会话的 hook 帧。 */
 export const eventsUrl = (since: string | null = null, sessionIds?: string[]): string => {

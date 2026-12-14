@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dataRoots, getAuthPath, getDataDir } from '../db/paths.js';
 import { spawnOutsideJob } from '../daemon/spawn-outside-job.js';
@@ -24,6 +24,15 @@ const RECONCILE_INTERVAL_MS = 60_000;
  * WMI 断链 spawn Host → 握手 → 三向对账。daemon 崩溃/重启期间 Host 独立存活。
  */
 
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveHostEntry(): { path: string; isTs: boolean } {
   const js = fileURLToPath(new URL('./host-entry.js', import.meta.url));
   if (existsSync(js)) return { path: js, isTs: false };
@@ -36,6 +45,14 @@ export interface ReconcileResult {
   refreshed: string[];
   failed: string[];
   orphans: HostInstanceSummary[];
+}
+
+/** Host 生命周期转换态（资源卡 loading 的唯一真源；转换期互斥）。 */
+export type HostPhase = 'idle' | 'starting' | 'stopping' | 'restarting';
+
+export interface HostStatus {
+  connected: boolean;
+  phase: HostPhase;
 }
 
 export class RuntimeSupervisor {
@@ -53,6 +70,9 @@ export class RuntimeSupervisor {
   private manuallyStopped = false;
   /** 并发 ensureHost 共享一次连接/拉起（后台重连与用户开终端同时到达不双跑）。 */
   private inflight: Promise<void> | null = null;
+  /** 生命周期转换态：转换期互斥（第二个动作 409），完成即回 idle。 */
+  private phase: HostPhase = 'idle';
+  private readonly stateHandlers: Array<(s: HostStatus) => void> = [];
 
   constructor(
     private readonly repo: AgentInstanceRepository,
@@ -102,6 +122,30 @@ export class RuntimeSupervisor {
     return this.client?.connected ?? false;
   }
 
+  get status(): HostStatus {
+    return { connected: this.connected, phase: this.phase };
+  }
+
+  /** 状态订阅（连接真值变化与转换态变化都推；web 卡片经 SSE 帧消费）。 */
+  onState(cb: (s: HostStatus) => void): void {
+    this.stateHandlers.push(cb);
+  }
+
+  private emitState(): void {
+    const s = this.status;
+    for (const cb of this.stateHandlers) cb(s);
+  }
+
+  private setPhase(phase: HostPhase): void {
+    this.phase = phase;
+    this.emitState();
+  }
+
+  /** 转换期互斥：并发的第二个动作直接拒（动作本身不长，排队不如如实拒）。 */
+  private assertIdle(): void {
+    if (this.phase !== 'idle') throw new Error(`runtime host is ${this.phase}`);
+  }
+
   /** 幂等确保 Host 在线（已连即复用；断线即重连/重拉）。并发调用共享同一次。
    *  用户动作优先于手停闸：手停后用户开终端/点启动都走这里，闸即解除。 */
   async ensureHost(): Promise<void> {
@@ -119,6 +163,7 @@ export class RuntimeSupervisor {
       const client = new RuntimeHostClient(this.pipePath, token, () => {
         this.log('runtime host disconnected');
         this.statusHandler?.(false);
+        this.emitState();
         // 运行中断线也要自愈：不带这拍，断线后无新请求的窗口里 Host 永远离线
         //（reconcile interval 对 disconnected 直接 return）。
         this.scheduleRetry();
@@ -131,6 +176,7 @@ export class RuntimeSupervisor {
         client.onEvent((frame) => void this.handleEvent(frame));
         for (const h of this.eventHandlers) client.onEvent(h);
         this.statusHandler?.(true);
+        this.emitState();
         for (const cb of this.hostReadyHandlers) cb();
         this.log(`connected (hostId ${ack.hostId}, ${ack.instances.length} instances)`);
         return;
@@ -145,6 +191,9 @@ export class RuntimeSupervisor {
             ? new Error(`cannot reach or spawn the runtime host (${err.message})`)
             : new Error('cannot reach or spawn the runtime host');
         }
+        // 连不上但 pipe 还被占着 = 僵尸 Host（收不到 shutdown 也不会自退）：
+        // 按落盘 pid 清掉再起，否则新 Host 只会 EADDRINUSE。
+        await this.killStaleHost();
         await (this.spawnImpl ? this.spawnImpl() : this.spawnHost());
       }
     }
@@ -314,6 +363,17 @@ export class RuntimeSupervisor {
     return this.client.sendStdin(instanceId, data);
   }
 
+  /** Host 实报的活实例 id 集（角标等派生面的存活真源）。Host 不在线 = 空集：
+   *  此刻 DB 里的 running/starting 行是失联前的旧账，不能当数。 */
+  async liveInstanceIds(): Promise<Set<string>> {
+    if (!this.client?.connected) return new Set();
+    try {
+      return new Set((await this.listInstances()).map((i) => i.id));
+    } catch {
+      return new Set();
+    }
+  }
+
   /** Host 活实例清单（Gateway attach 前的存活校验）。 */
   listInstances(): Promise<HostInstanceSummary[]> {
     if (!this.client?.connected) return Promise.reject(new Error('runtime host not connected'));
@@ -339,12 +399,26 @@ export class RuntimeSupervisor {
    *  （不等 Host 的 close 事件——restart 紧跟 ensureHost 时它可能还没到，
    *  ensureHost 会误判仍在线而复用半死的连接）。 */
   async stopHost(): Promise<void> {
+    this.assertIdle();
+    this.setPhase('stopping');
+    try {
+      await this.stopHostInner();
+    } finally {
+      this.setPhase('idle');
+    }
+  }
+
+  private async stopHostInner(): Promise<void> {
     this.manuallyStopped = true;
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
-    if (!this.client?.connected) return;
+    if (!this.client?.connected) {
+      // 连不上但进程还在（僵尸 Host）：shutdown 送不进去，只能按 pid 清。
+      await this.killStaleHost();
+      return;
+    }
     try {
       await this.client.request('shutdown.graceful', undefined, undefined, 5_000);
     } catch {
@@ -353,16 +427,95 @@ export class RuntimeSupervisor {
     this.client.disconnect();
   }
 
+  /** 僵尸 Host 占着 pipe（收不到 shutdown、也不自退）时按 pid 清掉，新 Host 才绑得上。
+   *  pid 先信落盘记录；记录缺失（旧版 Host 不写 pid）就按命令行扫本数据目录的
+   *  host-entry 进程。一个都找不到 = 静默。 */
+  private async killStaleHost(): Promise<void> {
+    const recorded = this.recordedHostPid();
+    const pids = recorded !== null && pidAlive(recorded) ? [recorded] : this.scanHostPids();
+    if (pids.length === 0) return;
+    this.log(`killing unresponsive runtime host (pid ${pids.join(', ')})`);
+    for (const pid of pids) {
+      try {
+        process.kill(pid);
+      } catch {
+        /* 已退：无所谓 */
+      }
+    }
+    // 让内核放开 pipe 再起新进程
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+
+  private recordedHostPid(): number | null {
+    try {
+      const file = `${dataRoots(this.dataDir).data}/runtime-host.json`;
+      const rec = JSON.parse(readFileSync(file, 'utf8')) as { pid?: number };
+      return typeof rec.pid === 'number' && rec.pid > 0 ? rec.pid : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 命令行含 host-entry 且指向本数据目录的 node 进程（同步；只在恢复路径跑）。 */
+  private scanHostPids(): number[] {
+    const needle = 'host-entry';
+    const dir = this.dataDir;
+    try {
+      if (process.platform === 'win32') {
+        const out = execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            `Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*${needle}*' -and $_.CommandLine -like '*${dir}*' } | ForEach-Object { $_.ProcessId }`,
+          ],
+          { timeout: 10_000, windowsHide: true },
+        ).toString();
+        return out
+          .split(/\r?\n/)
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n > 0);
+      }
+      const pids: number[] = [];
+      for (const name of readdirSync('/proc')) {
+        if (!/^\d+$/.test(name)) continue;
+        const pid = Number(name);
+        if (pid === process.pid) continue;
+        try {
+          const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+          if (cmd.includes(needle) && cmd.includes(dir)) pids.push(pid);
+        } catch {
+          /* 进程没了 */
+        }
+      }
+      return pids;
+    } catch {
+      return [];
+    }
+  }
+
   /** 手启 Host（资源监控卡片「启动」）：解除手停闸 + ensureHost 拉起。 */
   async startHost(): Promise<void> {
-    await this.ensureHost();
+    this.assertIdle();
+    this.setPhase('starting');
+    try {
+      await this.ensureHost();
+    } finally {
+      this.setPhase('idle');
+    }
   }
 
   /** 手重启 Host（资源监控卡片「重启」）：停 → ensureHost（会拉起新进程）。 */
   async restartHost(): Promise<void> {
-    await this.stopHost();
-    this.manuallyStopped = false;
-    await this.ensureHost();
+    this.assertIdle();
+    this.setPhase('restarting');
+    try {
+      await this.stopHostInner();
+      this.manuallyStopped = false;
+      await this.ensureHost();
+    } finally {
+      this.setPhase('idle');
+    }
   }
 
   /** daemon 停机时收 Host（实例全杀 + 进程退出）：Host 是 daemon 的守护进程，
