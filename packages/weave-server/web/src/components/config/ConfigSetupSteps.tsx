@@ -1671,8 +1671,10 @@ function GatewayForm({
           const profileSaving = profileBusy[g.id] === true;
           const profileTest = profileTestState[g.id] ?? 'idle';
           const profileTestNote = profileTestNotes[g.id] ?? null;
+          // 项目视图里 g.active 是全局激活态；项目没覆盖时开关不能亮（否则读成项目已激活）
+          const rowActive = projectView ? gateway.state === 'ok' && !driftedFromLive(g) : g.active;
           return (
-            <div key={g.id} className={cn('rounded-lg border', g.active ? 'border-emerald-500/30' : 'border-edge/[0.06]')}>
+            <div key={g.id} className={cn('rounded-lg border', rowActive ? 'border-emerald-500/30' : 'border-edge/[0.06]')}>
               {/* 收起头：chevron + 概览 + 单选 switch + 删除 */}
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
                 {editable ? (
@@ -1696,7 +1698,7 @@ function GatewayForm({
                   </span>
                 )}
                 {/* 激活档案与活文件有差异（外部改过配置文件）→ 提示徽标，展开可对照重激活 */}
-                {g.active && driftedFromLive(g) && (
+                {rowActive && driftedFromLive(g) && (
                   <Tooltip label={t('cfg.setup.profileDrift')}>
                     <button
                       type="button"
@@ -1716,7 +1718,7 @@ function GatewayForm({
                 )}
                 {/* 单选 switch：开 = 激活该档案（互斥；关闭 = 无解激活语义，项目视图禁点） */}
                 <Switch
-                  checked={g.active}
+                  checked={rowActive}
                   disabled={saving || (projectView && !g.active)}
                   title={projectView ? t('cfg.setup.activateInProject') : t('cfg.setup.activate')}
                   onChange={(on) => {

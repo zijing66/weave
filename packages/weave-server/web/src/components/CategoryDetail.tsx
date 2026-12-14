@@ -58,8 +58,8 @@ export type ResourceView = 'packs' | 'files' | 'config';
 
 /** 视图按钮表（顺序即展示顺序）。 */
 const VIEWS: { key: ResourceView; label: MessageKey }[] = [
-  { key: 'packs', label: 'assetView.packs' },
   { key: 'config', label: 'assetView.config' },
+  { key: 'packs', label: 'assetView.packs' },
   { key: 'files', label: 'assetView.files' },
 ];
 
@@ -108,6 +108,8 @@ export function CategoryDetail({
   onOpenSession,
   onSelectSession,
   onOpenLaunchPreview,
+  onOpenLocalPreview,
+  onOpenPreviewTarget,
   initialSessionId,
   screen,
 }: {
@@ -161,6 +163,15 @@ export function CategoryDetail({
   onSelectSession: (sessionId: string | null) => void;
   /** 全局总览跳进项目任务视图时的初始选中会话。 */
   initialSessionId?: string;
+  /** 本机预览选择器入口（没有 launch 实例时）。 */
+  onOpenLocalPreview?: (projectId: number, label: string) => void;
+  /** 直接开一个发现到的预览目标（自动触发用）。 */
+  onOpenPreviewTarget?: (pick: {
+    projectId: number;
+    target: string;
+    label: string;
+    source: 'browser' | 'desktop' | 'cdp';
+  }) => void;
   /** 右栏内嵌的实时画面（与对话互斥；null = 不摆）。 */
   screen?: { target: ScreenTarget; onClose: () => void; onToggleFull: () => void } | null;
 }) {
@@ -503,6 +514,8 @@ export function CategoryDetail({
             initialSessionId={initialSessionId}
             onSelectSession={onSelectSession}
             onOpenLaunchPreview={onOpenLaunchPreview}
+            onOpenLocalPreview={onOpenLocalPreview}
+            onOpenPreviewTarget={onOpenPreviewTarget}
             screen={screen}
             projectLabel={projects.find((p) => p.id === projectId)?.name ?? ''}
             harnesses={projects.find((p) => p.id === projectId)?.harnesses ?? []}
