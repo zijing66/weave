@@ -1137,12 +1137,13 @@ function ProfileDraftFields({
             name={`weaveProfileBaseUrl_${id}`}
             autoComplete="off"
             spellCheck={false}
+            className="w-full"
           />
         </label>
         <label className="relative block space-y-0.5">
           <span className="text-10 text-neutral-500">{t('cfg.onboard.fieldToken')}</span>
           <Input
-            type={showToken ? 'text' : 'password'}
+            type="text"
             value={draft.authToken}
             onChange={(e) => onPatch({ authToken: e.target.value.trim() })}
             placeholder={t('cfg.onboard.fieldTokenPlaceholder')}
@@ -1154,7 +1155,7 @@ function ProfileDraftFields({
             data-1p-ignore
             data-lpignore="true"
             data-bwignore
-            className="pr-7"
+            className={cn('w-full pr-7', !showToken && 'masked-input')}
           />
           <Tooltip label={showToken ? t('cfg.setup.tokenHide') : t('cfg.setup.tokenShow')} className="absolute right-1.5 top-[calc(50%+7px)] -translate-y-1/2">
             <button

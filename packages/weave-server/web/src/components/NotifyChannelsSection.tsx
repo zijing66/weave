@@ -392,7 +392,11 @@ export function NotifyChannelsSection() {
                   </span>
                 ) : (
                   <Input
-                    type={field === 'port' ? 'number' : field === 'pass' ? 'password' : 'text'}
+                    type={field === 'port' ? 'number' : 'text'}
+                    autoComplete={field === 'pass' ? 'one-time-code' : 'off'}
+                    spellCheck={false}
+                    {...(field === 'pass' ? { 'data-1p-ignore': true, 'data-lpignore': 'true', 'data-bwignore': true } : {})}
+                    className={field === 'pass' ? 'masked-input' : undefined}
                     value={String(draft.config[field] ?? '')}
                     onChange={(e) =>
                       setDraft((d) =>
