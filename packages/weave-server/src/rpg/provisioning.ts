@@ -338,6 +338,19 @@ export async function readFactoryStamp(dir: string): Promise<string | null> {
 }
 
 /**
+ * 超级代理仓根的缺省落点（真实数据目录）。**测试进程里不带根调用一律拒绝**：往
+ * 真实仓跑脚手架会改写里面的文件——2026-12-09、2026-12-14 两度把活实例的
+ * `.weave/token` 换成了测试库的新值，该项目的 hook 事件从此整项目不入库
+ * （盘上令牌已有的保护没拦住第二次）。
+ */
+function defaultSuperagentRoot(): string {
+  if (process.env.VITEST) {
+    throw new Error('refusing to use the real superagent root inside vitest — pass an isolated root');
+  }
+  return getSuperagentRoot();
+}
+
+/**
  * 建/刷新「超级代理项目」（原协调者仓，2026-11-11 用户裁决升格：上帝 =
  * coordinator）：目录骨架 + 出厂文件物化 + 项目注册（superagent 置顶常驻）。
  * singleton（同根复用即刷新）。
@@ -357,7 +370,7 @@ export async function scaffoldCoordinator(
   root?: string,
   opts?: { force?: boolean },
 ): Promise<ScaffoldCoordinatorResult> {
-  const dir = root ?? getSuperagentRoot();
+  const dir = root ?? defaultSuperagentRoot();
   const created: string[] = [];
   const rolesSeeded: string[] = [];
   const skillsSeeded: string[] = [];
@@ -601,7 +614,7 @@ async function ensureGitRepo(dir: string, commitAll: boolean): Promise<void> {
  * （start.ts / dev-entry.ts），失败静默。
  */
 export async function syncProjectDirs(projects: ProjectRepository, root?: string): Promise<void> {
-  const saRoot = root ?? getSuperagentRoot();
+  const saRoot = root ?? defaultSuperagentRoot();
   const base = path.join(saRoot, 'projects');
   await mkdir(base, { recursive: true }).catch(() => {});
   // 旧名搬迁（2026-11-13 二轮：project/ → projects/）：rename 从不删、目标已在 =

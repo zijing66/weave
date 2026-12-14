@@ -167,11 +167,12 @@ async function readJson(file: string): Promise<Record<string, unknown>> {
 }
 
 /**
- * 模型列表 + 连通性测试（genai 协议直打网关 `generateContent`）。表单给了
- * baseUrl/凭据就用表单值（保存前可测），否则从 global 档 gateway 键取。网关
- * 私有的模型清单接口不通用（`/v1beta/models` 多数网关 404）——模型列表按
- * `customModels`（user 档）+ `gateway.defaultModel`（global 档）列；连通性按
- * 清单第一个模型真发一发，打不通抛错（「测一下」按失败显示）。
+ * 模型列表 + 连通性测试。表单给了 baseUrl/凭据就用表单值（保存前可测），否则
+ * 从 global 档 gateway 键取。清单优先问网关自己的接口（先 OpenAI 口径
+ * `/v1/models` 再 GenAI `/v1beta/models`，多数网关两个都没有），拿不到回落
+ * `customModels`（user 档）+ `gateway.defaultModel`（global 档）的本地清单；
+ * 连通性按 wireProtocol 真发一发（openai = chat/completions、genai =
+ * generateContent），test 模式打不通抛错、list 模式不丢清单。
  */
 async function modelsOf(input: {
   values: Record<string, unknown>;
@@ -202,10 +203,65 @@ async function modelsOf(input: {
   // test 模式用表单草稿里的模型探测（清单还没落盘时也能验通）
   const testOnly = input.mode === 'test';
   const model = input.probeModel || models[0]?.id;
+  const base = baseUrl.replace(/\/$/, '');
+
+  /** 网关自己的清单接口（多数网关没有，先 OpenAI 口径再 GenAI 口径，都拿不到回 null 落本地清单）。 */
+  const remoteList = async (): Promise<ConfigModelOption[] | null> => {
+    if (!baseUrl || !apiKey) return null;
+    try {
+      const res = await fetch(`${base}/v1/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(input.timeoutMs ?? 8000),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { data?: unknown };
+        if (Array.isArray(body.data)) {
+          const out: ConfigModelOption[] = [];
+          for (const item of body.data) {
+            if (!isPlainObject(item) || typeof item['id'] !== 'string') continue;
+            out.push({ id: item['id'], ...(typeof item['name'] === 'string' ? { name: item['name'] } : {}) });
+          }
+          if (out.length > 0) return out;
+        }
+      }
+    } catch {
+      // 落下一路
+    }
+    try {
+      const res = await fetch(`${base}/v1beta/models`, {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: AbortSignal.timeout(input.timeoutMs ?? 8000),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { models?: unknown };
+        if (Array.isArray(body.models)) {
+          const out: ConfigModelOption[] = [];
+          for (const item of body.models) {
+            if (!isPlainObject(item) || typeof item['name'] !== 'string') continue;
+            out.push({
+              id: item['name'].replace(/^models\//, ''),
+              ...(typeof item['displayName'] === 'string' ? { name: item['displayName'] } : {}),
+            });
+          }
+          if (out.length > 0) return out;
+        }
+      }
+    } catch {
+      // 回落本地清单
+    }
+    return null;
+  };
+
+  if (!testOnly) {
+    const remote = await remoteList();
+    if (remote) return { models: remote, baseUrl, credential: 'ok' };
+  }
   if (!baseUrl || !apiKey || !model) {
     return { models, baseUrl, credential: apiKey ? 'set' : 'none' };
   }
+  const wire = gw['wireProtocol'] === 'openai' ? 'openai' : 'genai';
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
+  if (wire === 'openai') headers['Authorization'] = `Bearer ${apiKey}`;
   const customHeaders = isPlainObject(gw['customHeaders']) ? gw['customHeaders'] : {};
   for (const [k, v] of Object.entries(customHeaders)) {
     if (typeof v === 'string') headers[k] = v;
@@ -215,12 +271,20 @@ async function modelsOf(input: {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 15000);
-      res = await fetch(`${baseUrl.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
-      });
+      res =
+        wire === 'openai'
+          ? await fetch(`${base}/v1/chat/completions`, {
+              method: 'POST',
+              headers,
+              signal: controller.signal,
+              body: JSON.stringify({ model, max_tokens: 8, messages: [{ role: 'user', content: 'reply: ok' }] }),
+            })
+          : await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+              method: 'POST',
+              headers,
+              signal: controller.signal,
+              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
+            });
       clearTimeout(timer);
     } catch (e) {
       throw new Error(`Gateway unreachable (${e instanceof Error ? e.message : e})`);

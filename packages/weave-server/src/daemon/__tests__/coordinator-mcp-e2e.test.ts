@@ -5,7 +5,7 @@ vi.mock('node:os', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:os')>()),
   homedir: () => paths.home,
 }));
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer as netCreate } from 'node:net';
@@ -38,6 +38,7 @@ describe('协调者 MCP 全链（weave-projects → rpg → weave-sessions）', 
   let server: Server;
   let port: number;
   let rolesRoot: string;
+  let saRoot: string;
   let hooksTmp: string;
   let runDirs: string[];
   const tmpDirs: string[] = [];
@@ -67,6 +68,11 @@ describe('协调者 MCP 全链（weave-projects → rpg → weave-sessions）', 
   beforeAll(async () => {
     paths.home = mkdtempSync(path.join(tmpdir(), 'weave-coord-mcp-home-'));
     tmpDirs.push(paths.home);
+    // 超级代理仓根必须隔离：不传就落回真实数据目录，脚手架会往真实的仓里写文件
+    // （2026-12-14 实测：本测试把真实仓的 .weave/token 换成了测试库的新值，活实例
+    // 的 hook 事件从此整项目不入库）。
+    saRoot = mkdtempSync(path.join(tmpdir(), 'weave-coord-mcp-sa-'));
+    tmpDirs.push(saRoot);
     db = openDatabase(':memory:');
     setDaemonSettingsDb(db);
     await writeDaemonSettings({
@@ -103,6 +109,7 @@ describe('协调者 MCP 全链（weave-projects → rpg → weave-sessions）', 
       rpgRoles: new RpgRoleRepository(db),
       rpgGrowth: new RpgGrowthRepository(db),
       rpgRolesRoot: rolesRoot,
+      superagentRoot: saRoot,
       messageDeliverer: new MessageDeliverer({
         sessions,
         projects,
@@ -140,6 +147,8 @@ describe('协调者 MCP 全链（weave-projects → rpg → weave-sessions）', 
     const body = (await res.json()) as { ok: boolean; created: string[]; rolesSeeded: number };
     expect(body.ok).toBe(true);
     expect(body.created).toEqual([...COORDINATOR_DIRS]);
+    // 落在隔离根里，而不是真实数据目录下的超级代理仓
+    expect(existsSync(path.join(saRoot, '.weave', 'token'))).toBe(true);
     // 幂等：再敲一次不炸
     const again = await rest('POST', '/rpg/coordinator');
     expect(again.status).toBe(200);

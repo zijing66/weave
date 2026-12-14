@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -211,5 +211,26 @@ describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {
     await expect(
       ANTIGRAVITY_CONFIG.models({ values, timeoutMs: 2000, mode: 'test' }),
     ).rejects.toThrow(/Gateway unreachable|responded/i);
+  });
+
+  it('拉清单优先问网关（OpenAI 口径 /v1/models），拿不到回落本地清单', async () => {
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      seen.push(url);
+      if (url.endsWith('/v1/models')) {
+        return { ok: true, json: async () => ({ data: [{ id: 'gpt-5.6-sol', name: 'Sol' }] }) };
+      }
+      return { ok: false, status: 404, text: async () => 'nf' };
+    });
+    try {
+      const out = await ANTIGRAVITY_CONFIG.models({
+        values: { gateway: { url: 'http://gw.example', apiKey: 'k', defaultModel: 'm1' } },
+      });
+      expect(seen[0]).toBe('http://gw.example/v1/models');
+      expect(out.models).toEqual([{ id: 'gpt-5.6-sol', name: 'Sol' }]);
+      expect(out.credential).toBe('ok');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

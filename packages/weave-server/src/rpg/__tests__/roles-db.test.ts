@@ -297,6 +297,17 @@ describe('scaffoldCoordinator', () => {
     }
   });
 
+  // 回归（2026-12-14 实测：测试没隔离仓根，脚手架跑进真实超级代理仓，把活实例的
+  // .weave/token 换成了测试库的新值，该项目 hook 事件整项目不入库）
+  it('测试进程里不带仓根调用直接拒绝——绝不往真实的超级代理仓写文件', async () => {
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const roles = new RpgRoleRepository(db);
+    await expect(scaffoldCoordinator({ projects, roles })).rejects.toThrow(/isolated root/);
+    expect(projects.list()).toHaveLength(0);
+    db.close();
+  });
+
   it('token 不拐带：已注册项目复用库值；盘上已有 token 绝不重写（另一实例跑 scaffold 不能断活实例的 hook）', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord6-'));
     try {
