@@ -96,7 +96,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_test',
     description:
-      "Send a fixed test message through one configured channel to verify it works. Optional type (default text) and target (required for app channels — the target group id). Returns { result } with ok=true only when the platform accepted the message (business error codes are detected); ok=false carries the platform error. 404 when the channel id is unknown.",
+      "Send a fixed test message through one configured channel to verify it works. Optional type (default text), target (required for app channels — the target group id) and attachments (required for image/file — one daemon-local absolute path). Returns { result } with ok=true only when the platform accepted the message (business error codes are detected); ok=false carries the platform error. 404 when the channel id is unknown.",
     inputSchema: {
       type: 'object',
       required: ['channelId'],
@@ -104,6 +104,12 @@ export const NOTIFY_TOOLS = [
         channelId: { type: 'string' },
         type: { type: 'string', enum: ['text', 'markdown', 'image', 'file', 'link', 'card'] },
         target: { type: 'string', description: 'target group id (app channels only)' },
+        attachments: {
+          type: 'array',
+          maxItems: 1,
+          items: { type: 'string' },
+          description: 'absolute file path on the daemon machine (required for image/file)',
+        },
       },
     },
     outputSchema: SEND_RESULT,
@@ -240,6 +246,7 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
         body: {
           ...(str(args.type) ? { type: str(args.type) } : {}),
           ...(str(args.target) ? { target: str(args.target) } : {}),
+          ...(Array.isArray(args.attachments) ? { attachments: args.attachments } : {}),
         },
       };
     case 'notify_capabilities':

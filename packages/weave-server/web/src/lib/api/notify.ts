@@ -107,7 +107,7 @@ export const notifyApi = {
     }),
   deleteNotifyChannel: (id: string) =>
     apiFetch<{ ok: true }>(`/notify/channels/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  testNotifyChannel: (id: string, body?: { type?: string; target?: string }) =>
+  testNotifyChannel: (id: string, body?: { type?: string; target?: string; attachments?: string[] }) =>
     apiFetch<{ result: NotifySendResult }>(`/notify/channels/${encodeURIComponent(id)}/test`, {
       method: 'POST',
       ...(body ? { body: JSON.stringify(body) } : {}),

@@ -331,6 +331,14 @@ describe('应用通道（认证在通道、目标群在项目/会话级）', () 
     expect(sendContent.mock.calls[0]![3]).toBe('g1');
   });
 
+  it('测试发送：image/file 缺附件 400，带附件透传', async () => {
+    const ch = await createApp();
+    expect((await call(`/notify/channels/${ch.id}/test`, 'POST', { type: 'file', target: 'g1' })).status).toBe(400);
+    const ok = await call(`/notify/channels/${ch.id}/test`, 'POST', { type: 'file', target: 'g1', attachments: ['C:/tmp/a.pdf'] });
+    expect(ok.status).toBe(200);
+    expect(sendContent.mock.calls[0]![1]).toMatchObject({ type: 'file', attachments: ['C:/tmp/a.pdf'] });
+  });
+
   it('卡片类型走同一类型闸（默认关 → 502）', async () => {
     repo.create({ kind: 'wecom', name: 'w', config: { url: 'https://qy' } });
     const res = await call('/notify/send', 'POST', { type: 'card', content: 'x' });

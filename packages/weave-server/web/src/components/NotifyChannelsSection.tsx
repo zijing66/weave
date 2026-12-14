@@ -105,7 +105,7 @@ export function NotifyChannelsSection() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<NotifyChannelRow | null>(null);
-  const [testing, setTesting] = useState<{ channel: NotifyChannelRow; type: SendType; target: string } | null>(null);
+  const [testing, setTesting] = useState<{ channel: NotifyChannelRow; type: SendType; target: string; path: string } | null>(null);
 
   const load = useCallback(() => {
     api
@@ -149,14 +149,20 @@ export function NotifyChannelsSection() {
   const runTest = async () => {
     if (!testing) return;
     const app = APP_KINDS.includes(testing.channel.kind);
+    const media = testing.type === 'image' || testing.type === 'file';
     if (app && !testing.target.trim()) {
       show('error', t('settings.notifyTestTargetRequired'));
+      return;
+    }
+    if (media && !testing.path.trim()) {
+      show('error', t('settings.notifyTestPathRequired'));
       return;
     }
     try {
       const { result } = await api.testNotifyChannel(testing.channel.id, {
         type: testing.type,
         ...(app ? { target: testing.target.trim() } : {}),
+        ...(media ? { attachments: [testing.path.trim()] } : {}),
       });
       if (result.ok) show('success', t('settings.notifyTestOk'));
       else show('error', `${t('settings.notifyTestFail')}: ${result.error ?? result.status}`);
@@ -212,7 +218,7 @@ export function NotifyChannelsSection() {
                   type="button"
                   onClick={() =>
                     setTesting((cur) =>
-                      cur?.channel.id === c.id ? null : { channel: c, type: 'text', target: '' },
+                      cur?.channel.id === c.id ? null : { channel: c, type: 'text', target: '', path: '' },
                     )
                   }
                   className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
@@ -256,6 +262,18 @@ export function NotifyChannelsSection() {
                       }))}
                     />
                   </label>
+                  {(testing.type === 'image' || testing.type === 'file') && (
+                    <label className="flex min-w-40 flex-1 flex-col gap-1 text-10 text-neutral-500">
+                      {t('settings.notifyTestPath')}
+                      <Input
+                        value={testing.path}
+                        onChange={(e) =>
+                          setTesting((cur) => (cur ? { ...cur, path: e.target.value } : cur))
+                        }
+                        placeholder={t('settings.notifyTestPathPlaceholder')}
+                      />
+                    </label>
+                  )}
                   {APP_KINDS.includes(c.kind) && (
                     <label className="flex min-w-40 flex-1 flex-col gap-1 text-10 text-neutral-500">
                       {t('settings.notifyTestTarget')}

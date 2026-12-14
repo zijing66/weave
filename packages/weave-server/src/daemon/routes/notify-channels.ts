@@ -454,7 +454,8 @@ export async function handleNotifyChannelRoutes(
       return true;
     }
     // 测试体可选：type（缺省 text）+ target（应用通道的目标群；webhook 类忽略）
-    let test: { type?: ChannelContent['type']; target?: string } = {};
+    // + attachments（image/file 的 daemon 本机路径）
+    let test: { type?: ChannelContent['type']; target?: string; attachments?: string[] } = {};
     try {
       const raw = await readJson(req);
       if (typeof raw === 'object' && raw !== null) test = raw as typeof test;
@@ -462,18 +463,25 @@ export async function handleNotifyChannelRoutes(
       // 空体/坏体按缺省
     }
     const type = test.type ?? 'text';
+    const attachments = (test.attachments ?? []).map((p) => p.trim()).filter(Boolean);
+    if ((type === 'image' || type === 'file') && attachments.length === 0) {
+      sendJson(res, 400, { error: `${type} test needs an attachment path` });
+      return true;
+    }
     const sendContent = deps.notifySendContent ?? sendChannelContent;
+    const content: ChannelContent = {
+      type,
+      title: 'weave',
+      content: 'Test notification from weave',
+      url: '/',
+      ...(attachments.length ? { attachments } : {}),
+    };
     if (channel.kind === 'feishu-app' || channel.kind === 'dingtalk-app') {
       if (!test.target) {
         sendJson(res, 400, { error: 'app channel test needs a target group id' });
         return true;
       }
-      const result = await sendContent(
-        channel,
-        { type, title: 'weave', content: 'Test notification from weave', url: '/' },
-        undefined,
-        test.target,
-      );
+      const result = await sendContent(channel, content, undefined, test.target);
       sendJson(res, result.ok ? 200 : 502, { result });
       return true;
     }
@@ -487,7 +495,7 @@ export async function handleNotifyChannelRoutes(
       sendJson(res, result.ok ? 200 : 502, { result });
       return true;
     }
-    const result = await sendContent(channel, { type, title: 'weave', content: 'Test notification from weave' });
+    const result = await sendContent(channel, content);
     sendJson(res, result.ok ? 200 : 502, { result });
     return true;
   }
