@@ -283,6 +283,10 @@ export interface MessageDelivererDeps {
   commandAckGraceMs?: number;
   /** 中断后读屏确认的等待（毫秒）；缺省 1.2s——没看到「已中断」就补一记 Ctrl+C。 */
   interruptVerifyMs?: number;
+  /** 最后一条 assistant 输出（时刻 + output tokens；effort 确认框判据用，缺省 = 判不出不摆面）。 */
+  lastAssistantOutput?: (sessionId: string) => { at: string; outputTokens: number } | null;
+  /** 会话当前档位（effort 确认框判据：档位没变不弹框）。 */
+  currentEffort?: (sessionId: string) => string | null;
   /** 该会话此刻是否挂着阻塞式模态框（questions 槽；QuestionTracker 是唯一实现）。
    *  模态框在场时层② 的文本与回车会被它吃掉：投出去只换来一条「已发出却没回执」
    *  的假送达，回车还可能替用户按下某个选项。缺省 = 不判（测试与无 tracker 装配）。 */
@@ -423,6 +427,8 @@ const SUBMIT_PROBE_TAIL_CHARS = 40;
 const SUBMIT_PROMPT_PREFIX = '❯';
 /** 旁路面板关闭验证：打 ESC 后等宿主消化一拍再复读屏（比照 SUBMIT_PROBE_VERIFY）。 */
 const SIDE_CLOSE_VERIFY_MS = 600;
+/** effort 确认框的缓存热窗（宿主 prompt cache TTL 5m；超出即视为冷、不弹框）。 */
+const EFFORT_CONFIRM_CACHE_TTL_MS = 5 * 60_000;
 
 /** 探针判据用尾片段：归一空白后取尾部（屏上折行/装饰只差空白，比对不受影响）。 */
 export function promptTailOf(text: string): string {
@@ -1907,8 +1913,19 @@ export class MessageDeliverer {
    * （high→max 弹过、xhigh→max 没弹，随宿主对会话缓存成本的内部判定），
    * 按方向预测会过发：无框时那记 `1` 落进输入框成字面字符。弹框场景留用户
    * 在 TUI 作答，返显由 5s 快照拍在 stdout 落地后跟上（不猜、不污染输入）。
+   *
+   * **弹框判据 = 宿主内部条件的确定性复刻**（2026-12-14，反编译
+   * `e4d`/`xme`）：宿主对 effort 确认框**不发任何 hook 事件**，也不读屏——弹框
+   * 条件全是可判的数据：缓存可能热（最后一条 assistant 输出在 5m TTL 内且有
+   * output tokens）、模型支持该档位、档位真的变化。命中返回 `confirmExpected`，
+   * 由调用方摆作答面（不按键，仍是用户作答）。唯一近似项是宿主的
+   * `ackedAtOutputTokens`（同一缓存段内确认过一次后不再弹），误摆由作答侧按
+   * 转录事实短路兜住。
    */
-  async setEffort(sessionId: string, level: string): Promise<AnswerResult> {
+  async setEffort(
+    sessionId: string,
+    level: string,
+  ): Promise<AnswerResult & { confirmExpected?: boolean }> {
     const trimmed = level.trim();
     // 落点判定在前（404/409 优先于 400）：会话都不存在时谈档位没有意义
     const target = await this.sessionKeysTarget(sessionId);
@@ -1917,12 +1934,21 @@ export class MessageDeliverer {
     if (!levels.includes(trimmed)) {
       return { ok: false, status: 400, error: `思考强度档位不合法（可选：${levels.join(' / ') || '无'}）` };
     }
+    const confirmExpected = this.effortConfirmExpected(sessionId, trimmed);
     try {
       await target.terminal.sendText(target.paneId, effortCommand(trimmed));
-      return { ok: true };
     } catch (err) {
       return { ok: false, status: 409, error: err instanceof Error ? err.message : String(err) };
     }
+    return confirmExpected ? { ok: true, confirmExpected } : { ok: true };
+  }
+
+  /** 宿主会弹 effort 确认框吗（判据见 {@link setEffort} 注释）。 */
+  private effortConfirmExpected(sessionId: string, target: string): boolean {
+    const last = this.deps.lastAssistantOutput?.(sessionId);
+    if (!last || last.outputTokens <= 0) return false;
+    if (Date.now() - Date.parse(last.at) > EFFORT_CONFIRM_CACHE_TTL_MS) return false;
+    return (this.deps.currentEffort?.(sessionId) ?? null) !== target;
   }
 
   /**

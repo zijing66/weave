@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isHarness } from '@weavecode/core';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
@@ -182,10 +183,35 @@ export async function handleSessionControlRoutes(
       sendJson(res, result.status, { error: result.error });
       return true;
     }
+    // 判据命中（宿主缓存热 + 有输出 + 档位变化）= 宿主会弹「Change effort level?」
+    // 确认框：摆作答面——该框不发任何 hook 事件，不摆的话用户只能回终端按 1。
+    if (result.confirmExpected && deps.questionTracker && deps.hookEvents) {
+      const latest = deps.hookEvents.listBySession(sessionId, 1);
+      const source = latest[latest.length - 1]?.source;
+      if (isHarness(source)) {
+        deps.questionTracker.setEventFace(
+          sessionId,
+          source,
+          {
+            key: `effort:switch:${body.level}`,
+            header: 'Change effort level?',
+            question:
+              'Your next response will be slower and use more tokens. This conversation is cached ' +
+              `for the current effort level. Switching to ${body.level} means the full history gets re-read.`,
+            multiSelect: false,
+            options: [
+              { keys: ['1'], label: `Yes, switch to ${body.level}` },
+              { keys: ['2'], label: 'No, go back' },
+            ],
+          },
+          { effortLevel: body.level },
+        );
+      }
+    }
     // `/effort` 是内建命令：hook 域零事件（无 UPS / 无 Stop），「已切换」的真相只在
-    // 转录 stdout 落地那一刻——**返显只认确认到的事实**（用户裁决：与真实情况尽量
-    // 一致，不做乐观帧）。忙会话命令排队、stdout 要等回合收尾才落，固定两拍可能
-    // 都落空——改成 1.5s 起步的短间隔重试窗（最多 20 拍 / 30s，命中即停由
+    // 转录（下一轮 assistant 行的 effort 字段）——**返显只认确认到的事实**（用户裁决：
+    // 与真实情况尽量一致，不做乐观帧）。忙会话命令排队、事实要等回合收尾才落，固定
+    // 两拍可能都落空——改成 1.5s 起步的短间隔重试窗（最多 20 拍 / 30s，命中即停由
     // SnapshotRefresher 的指纹闸兜着：没读到新值不推帧）。
     for (let i = 0; i < 20; i++) {
       setTimeout(() => deps.effortRefresher?.tick(), 1_500 + i * 1_500);
@@ -289,6 +315,15 @@ export async function handleSessionControlRoutes(
       sendJson(res, 409, { error: 'Session has no pending question' });
       return true;
     }
+    // effort 确认面：转录已出现目标档位 = 宿主已直切（框其实没弹，判据的近似项
+    // 误摆）——键打进去会落成输入框里的字面字符，故不发键，只摘面。
+    const level = entry.effortLevel;
+    if (level && deps.sessionProbe?.currentEffort(sessionId) === level) {
+      deps.questionTracker.markAnswered(sessionId);
+      deps.effortRefresher?.tick();
+      sendJson(res, 200, { ok: true, sessionId });
+      return true;
+    }
     const composed = composeAnswerAtoms(entry.questions, body.answers);
     if (!composed.ok) {
       sendJson(res, 400, { error: composed.error });
@@ -302,6 +337,9 @@ export async function handleSessionControlRoutes(
     // 乐观落位：作答成功即整条摘除（PostToolUse 到达照常再清一次）——防重复作答
     // 把键序打进已关的模态框、漏进输入框执行。
     deps.questionTracker.markAnswered(sessionId);
+    // effort 面答完：档位返显只认转录事实（下一轮 assistant 行的 effort 字段），
+    // 不落 stdout、也不做乐观帧——补一拍探针，事实到了自然跟上。
+    if (level) deps.effortRefresher?.tick();
     sendJson(res, 200, { ok: true, sessionId });
     return true;
   }

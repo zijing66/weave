@@ -6,6 +6,7 @@ import {
   currentContextTokensAt,
   currentEffortAt,
   currentModelAt,
+  lastAssistantOutputAt,
   currentModeAt,
   effortLevelOf,
   interruptMarkerAt,
@@ -173,6 +174,7 @@ interface TailFacts {
   mode: string | null;
   effort: EffortFact | null;
   contextTokens: number | null;
+  lastAssistant: { at: string; outputTokens: number } | null;
 }
 
 /**
@@ -303,6 +305,12 @@ export class SessionProbe {
    */
   currentContextTokens(sessionId: string): number | null {
     return this.latched(sessionId).contextTokens;
+  }
+
+  /** 最后一条 assistant 输出（时刻 + output tokens）：effort 确认框的缓存热窗判据。 */
+  lastAssistantOutput(sessionId: string): { at: string; outputTokens: number } | null {
+    const path = this.pathOf(sessionId);
+    return path ? this.factsOf(path).lastAssistant : null;
   }
 
   /** 宿主落定的换模型（`PostModelSwitch` 的 `to_model`）：立刻生效，见 `switched`。 */
@@ -447,7 +455,15 @@ export class SessionProbe {
     try {
       size = statSync(path).size;
     } catch {
-      return { size: -1, markerAt: null, model: null, mode: null, effort: null, contextTokens: null };
+      return {
+        size: -1,
+        markerAt: null,
+        model: null,
+        mode: null,
+        effort: null,
+        contextTokens: null,
+        lastAssistant: null,
+      };
     }
     const hit = this.marks.get(path);
     if (hit && hit.size === size) return hit;
@@ -459,6 +475,7 @@ export class SessionProbe {
       mode: tail === null ? null : currentModeAt(tail),
       effort: tail === null ? null : currentEffortAt(tail),
       contextTokens: tail === null ? null : currentContextTokensAt(tail),
+      lastAssistant: tail === null ? null : lastAssistantOutputAt(tail),
     };
     this.marks.set(path, facts);
     return facts;

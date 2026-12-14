@@ -41,6 +41,8 @@ export interface PendingQuestionEntry {
   /** switch 态的清除口径：true = 只阻塞输入框（回合事件不清，只认落定/UPS）。
    *  缺省 = 阻塞回合，任意后续事件即清。 */
   sticky?: boolean;
+  /** 思考强度确认框的目标档位（读屏置位的 effort 面；作答后据此补返显）。 */
+  effortLevel?: string;
   questions: BlockingQuestion[];
   at: string;
 }
@@ -324,6 +326,43 @@ export class QuestionTracker {
       this.persistPending();
       this.deps.onChange?.();
     }
+  }
+
+  /**
+   * 事件弹框面的读屏置位（宿主对 effort 确认框不发任何 hook 事件——2026-12-14
+   * 实证，唯一信号是屏上的框本身）。口径与 eventQuestion 同：switch 态、sticky
+   * （只阻塞输入框，回合事件不清）。
+   */
+  setEventFace(
+    sessionId: string,
+    harness: Harness,
+    face: BlockingQuestion,
+    opts?: { effortLevel?: string },
+  ): void {
+    const prev = this.pending.get(sessionId);
+    const entry: PendingQuestionEntry = {
+      sessionId,
+      harness,
+      kind: 'switch',
+      sticky: true,
+      questions: [face],
+      at: new Date().toISOString(),
+      ...(opts?.effortLevel ? { effortLevel: opts.effortLevel } : {}),
+    };
+    this.pending.set(sessionId, entry);
+    this.persistPending();
+    if (prev?.kind !== 'switch') this.deps.onPending?.(entry);
+    this.deps.onChange?.();
+  }
+
+  /** 目标档位已落定（effort 帧读到同值）：摘掉该 effort 确认面（用户在终端
+   *  自己按了 1 的场景——weave 作答路径已由 markAnswered 摘）。 */
+  clearEffortFace(sessionId: string, level: string): void {
+    const entry = this.pending.get(sessionId);
+    if (entry?.effortLevel !== level) return;
+    this.pending.delete(sessionId);
+    this.persistPending();
+    this.deps.onChange?.();
   }
 
   /** 会话删除级联。 */

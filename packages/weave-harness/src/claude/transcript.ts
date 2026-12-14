@@ -116,6 +116,13 @@ export function currentEffortAt(tail: string): EffortFact | null {
       continue;
     }
     if (entry.type === 'api-request-blob') continue;
+    // 请求行：宿主真正发给模型的档位（比响应行早一拍，切换生效后的第一枪就带）
+    if (entry.type === 'api-request') {
+      const eff = (entry as { params?: { output_config?: { effort?: unknown } } }).params?.output_config
+        ?.effort;
+      if (typeof eff === 'string' && eff) newest = { level: eff, at };
+      continue;
+    }
     // stdout 的两种落点（user 行的 message.content / system 行的顶层 content）
     const content =
       typeof entry.message?.content === 'string'
@@ -127,6 +134,30 @@ export function currentEffortAt(tail: string): EffortFact | null {
     if (level !== undefined) newest = { level, at };
   }
   return newest;
+}
+
+/**
+ * 转录尾部最后一条 assistant 输出的时刻与 output tokens（effort 确认框的缓存热
+ * 窗判据：宿主只在缓存可能热且本轮有输出时弹框）。
+ */
+export function lastAssistantOutputAt(tail: string): { at: string; outputTokens: number } | null {
+  const lines = tail.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes('"assistant"')) continue;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const entry = raw as { type?: unknown; timestamp?: unknown; usage?: { output_tokens?: unknown } };
+    if (entry.type !== 'assistant') continue;
+    if (typeof entry.timestamp !== 'string' || !entry.timestamp) return null;
+    const n = entry.usage?.output_tokens;
+    return { at: entry.timestamp, outputTokens: typeof n === 'number' ? n : 0 };
+  }
+  return null;
 }
 
 /**

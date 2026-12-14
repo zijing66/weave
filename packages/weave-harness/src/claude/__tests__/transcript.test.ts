@@ -5,6 +5,7 @@ import {
   currentModeAt,
   currentModelAt,
   interruptMarkerAt,
+  lastAssistantOutputAt,
   preQuestionTextAt,
 } from '../transcript.js';
 
@@ -160,6 +161,38 @@ describe('currentEffortAt', () => {
     expect(currentEffortAt(line({ type: 'assistant' }))).toBeNull();
     expect(currentEffortAt('{\"broken\":')).toBeNull();
     expect(currentEffortAt(line({ type: 'assistant', effort: { level: 'high' } }))).toBeNull();
+  });
+
+  it('请求行的 output_config.effort 是事实（切换生效后的第一枪就带，比响应行早）', () => {
+    const tail = [
+      line({ type: 'assistant', effort: 'high', timestamp: '2026-12-14T02:35:00.000Z' }),
+      line({
+        type: 'api-request',
+        timestamp: '2026-12-14T02:36:00.000Z',
+        params: { output_config: { effort: 'max' } },
+      }),
+    ].join('\n');
+    expect(currentEffortAt(tail)).toEqual({ level: 'max', at: '2026-12-14T02:36:00.000Z' });
+  });
+});
+
+describe('lastAssistantOutputAt', () => {
+  it('取最后一条 assistant 的时刻与 output tokens', () => {
+    const tail = [
+      line({ type: 'assistant', timestamp: '2026-12-14T02:30:00.000Z', usage: { output_tokens: 10 } }),
+      line({ type: 'user', timestamp: '2026-12-14T02:31:00.000Z' }),
+      line({ type: 'assistant', timestamp: '2026-12-14T02:32:00.000Z', usage: { output_tokens: 534 } }),
+    ].join('\n');
+    expect(lastAssistantOutputAt(tail)).toEqual({ at: '2026-12-14T02:32:00.000Z', outputTokens: 534 });
+  });
+
+  it('最后一条 assistant 缺 usage = 0 tokens；没有 assistant / 坏行 = null', () => {
+    expect(lastAssistantOutputAt(line({ type: 'assistant', timestamp: '2026-12-14T02:32:00.000Z' }))).toEqual({
+      at: '2026-12-14T02:32:00.000Z',
+      outputTokens: 0,
+    });
+    expect(lastAssistantOutputAt(line({ type: 'user', timestamp: '2026-12-14T02:32:00.000Z' }))).toBeNull();
+    expect(lastAssistantOutputAt('')).toBeNull();
   });
 });
 

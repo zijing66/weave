@@ -501,4 +501,35 @@ describe('QuestionTracker 状态机', () => {
     tracker.markAnswered(SESSION);
     expect(tracker.get(SESSION)).toBeNull();
   });
+
+  // ---- 读屏置位的 effort 确认面（宿主对 effort 确认框不发任何 hook 事件）----
+
+  const effortFace = {
+    key: 'effort:switch:max',
+    header: 'Change effort level?',
+    question: 'Switching to max means the full history gets re-read.',
+    multiSelect: false,
+    options: [
+      { keys: ['1'], label: 'Yes, switch to max' },
+      { keys: ['2'], label: 'No, go back' },
+    ],
+  };
+
+  it('setEventFace 置 switch 面（sticky + effortLevel），回合事件不清', () => {
+    tracker.setEventFace(SESSION, 'claude', effortFace, { effortLevel: 'max' });
+    const entry = tracker.get(SESSION)!;
+    expect(entry.kind).toBe('switch');
+    expect(entry.sticky).toBe(true);
+    expect(entry.effortLevel).toBe('max');
+    feed(SESSION, payload({ eventType: 'PostToolUse', toolName: 'Bash', raw: {} }));
+    expect(tracker.get(SESSION)).not.toBeNull();
+  });
+
+  it('clearEffortFace 只在档位对上时摘面（用户终端自己按 1 的场景）', () => {
+    tracker.setEventFace(SESSION, 'claude', effortFace, { effortLevel: 'max' });
+    tracker.clearEffortFace(SESSION, 'high');
+    expect(tracker.get(SESSION)).not.toBeNull();
+    tracker.clearEffortFace(SESSION, 'max');
+    expect(tracker.get(SESSION)).toBeNull();
+  });
 });

@@ -352,6 +352,9 @@ async function main(): Promise<void> {
     ),
     // 模态框在场时层② 不盲注（tracker 在下面构造，闭包惰性取）。
     blockedByQuestion: (sessionId) => questionTracker.get(sessionId) != null,
+    // effort 确认框判据（缓存热窗 + 档位变化）：转录尾读，零子进程。
+    lastAssistantOutput: (sessionId) => sessionProbe.lastAssistantOutput(sessionId),
+    currentEffort: (sessionId) => sessionProbe.currentEffort(sessionId),
     // 判活图（claude 注册表 + codex 锁探针缓存）：判死落定/诊断全消费它。
     livenessOf: combinedLivenessOf,
     // 读屏通道的回答落库（codex = /side；repo 在下面构造，闭包惰性取）。
@@ -705,7 +708,10 @@ async function main(): Promise<void> {
       const efforts: Record<string, string> = {};
       for (const s of hookSessions.listWithCounts()) {
         const effort = sessionProbe.currentEffort(s.sessionId);
-        if (effort !== null) efforts[s.sessionId] = effort;
+        if (effort === null) continue;
+        efforts[s.sessionId] = effort;
+        // 用户在终端自己按了 1（不经 weave 作答面）：档位落定即摘确认面
+        questionTracker.clearEffortFace(s.sessionId, effort);
       }
       return { efforts };
     },

@@ -4069,6 +4069,41 @@ describe('MessageDeliverer 裁决表', () => {
       expect(sendText.mock.calls.at(-1)).toEqual(['pane-1', '/effort max']);
       expect(sendKeys).not.toHaveBeenCalled();
     });
+
+    it('setEffort 判据命中（缓存热 + 有输出 + 档位变化）→ confirmExpected', async () => {
+      const { terminal } = paneFixture();
+      pushEvent(SESSION_ID, 'Stop');
+      const recent = { at: new Date(Date.now() - 60_000).toISOString(), outputTokens: 100 };
+      const deliverer = new MessageDeliverer(
+        makeDeps({
+          terminal,
+          lastAssistantOutput: () => recent,
+          currentEffort: () => 'high',
+        }),
+      );
+      await expect(deliverer.setEffort(SESSION_ID, 'max')).resolves.toEqual({
+        ok: true,
+        confirmExpected: true,
+      });
+    });
+
+    it('setEffort 判据不成立 → 不带 confirmExpected（缓存冷 / 无输出 / 档位没变）', async () => {
+      const { terminal } = paneFixture();
+      pushEvent(SESSION_ID, 'Stop');
+      const recent = { at: new Date(Date.now() - 60_000).toISOString(), outputTokens: 100 };
+      const stale = { at: new Date(Date.now() - 10 * 60_000).toISOString(), outputTokens: 100 };
+      const cases: Array<Parameters<typeof makeDeps>[0]> = [
+        { terminal, lastAssistantOutput: () => stale, currentEffort: () => 'high' },
+        { terminal, lastAssistantOutput: () => ({ ...recent, outputTokens: 0 }), currentEffort: () => 'high' },
+        { terminal, lastAssistantOutput: () => recent, currentEffort: () => 'max' },
+        { terminal, lastAssistantOutput: () => null, currentEffort: () => 'high' },
+        { terminal },
+      ];
+      for (const deps of cases) {
+        const deliverer = new MessageDeliverer(makeDeps(deps));
+        await expect(deliverer.setEffort(SESSION_ID, 'max')).resolves.toEqual({ ok: true });
+      }
+    });
   });
 
   // ---- 附件随 prompt（harness `attach` 对齐面）：投递文本现合成、回执放宽 ----

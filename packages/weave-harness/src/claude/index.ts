@@ -42,6 +42,7 @@ export {
   currentModelAt,
   currentModeAt,
   currentEffortAt,
+  lastAssistantOutputAt,
   type EffortFact,
   currentContextTokensAt,
   preQuestionTextAt,
