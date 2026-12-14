@@ -1007,6 +1007,8 @@ export async function handleConfigRoutes(
         baseUrl: typeof body['baseUrl'] === 'string' ? body['baseUrl'] : null,
         apiKey: typeof body['apiKey'] === 'string' ? body['apiKey'] : null,
         authToken: typeof body['authToken'] === 'string' ? body['authToken'] : null,
+        mode: body['mode'] === 'test' ? 'test' : 'list',
+        ...(typeof body['model'] === 'string' ? { probeModel: body['model'] } : {}),
       });
       sendJson(res, 200, result);
     } catch (err) {

@@ -68,7 +68,7 @@ export const NOTIFY_GUIDE_URL: Record<NotifyChannelKind, string> = {
   'dingtalk-app': 'https://open.dingtalk.com/document/orgapp/develop-org-robot',
 };
 
-/** 通道选择（项目级/会话级）：null = 继承上游（项目级 null = 全部启用），[] = 不发。 */
+/** 通道选择（项目级/会话级）：null = 会话级继承项目 / 项目级不发（默认），[] = 不发。 */
 export type NotifyChannelSelection = string[] | null;
 
 /** 应用通道目标群（channelId → 群 id）。 */

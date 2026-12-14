@@ -203,12 +203,13 @@ describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {
     expect(r.models).toEqual([]);
   });
 
-  it('表单值优先（保存前可测未落盘的值）；打不通抛错', async () => {
+  it('表单值优先（保存前可测未落盘的值）；测试模式打不通抛错，拉清单不丢清单', async () => {
+    const values = { gateway: { enabled: true, url: 'http://127.0.0.1:1', apiKey: 'k', defaultModel: 'm1' } };
+    const list = await ANTIGRAVITY_CONFIG.models({ values, timeoutMs: 2000 });
+    expect(list.models.map((m) => m.id)).toEqual(['m1']);
+    expect(list.credential).toBe('set');
     await expect(
-      ANTIGRAVITY_CONFIG.models({
-        values: { gateway: { enabled: true, url: 'http://127.0.0.1:1', apiKey: 'k', defaultModel: 'm1' } },
-        timeoutMs: 2000,
-      }),
+      ANTIGRAVITY_CONFIG.models({ values, timeoutMs: 2000, mode: 'test' }),
     ).rejects.toThrow(/Gateway unreachable|responded/i);
   });
 });

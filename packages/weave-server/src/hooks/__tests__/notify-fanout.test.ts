@@ -5,7 +5,7 @@ import type { NotifyChannelRow } from '../../repositories/notify-channels.js';
 
 /**
  * 外发扇出：与 Web Push 同一份载荷口径（watcher 非 null 的 watch 不外发），
- * 启用通道全收、逐通道失败隔离、绝不把异常带回总线。
+ * 解析集内全发、逐通道失败隔离、绝不把异常带回总线。
  */
 
 const channel = (id: string): NotifyChannelRow => ({
@@ -24,6 +24,11 @@ const makeFanout = (sendImpl: (channel: NotifyChannelRow) => Promise<{ ok: boole
     channels: { listEnabled: () => [channel('a'), channel('b')] },
     bus,
     labelOf: (id) => `name-${id}`,
+    // 目标会话所属项目接入了 a/b（默认不接收，需显式接入）
+    sessions: {
+      getBySessionId: () => ({ sessionId: 's1', projectId: 1, notifyChannelIds: null, notifyTargets: null }),
+    } as never,
+    projects: { getById: () => ({ notifyChannelIds: ['a', 'b'], notifyTargets: null }) } as never,
     sendImpl: send as never,
   });
   return { bus, send };
@@ -83,12 +88,12 @@ describe('NotifyFanout', () => {
 });
 
 describe('通知通道级联选择', () => {
-  it('resolveNotifyChannelIds：会话级优先，否则项目级，两级 null = 全部', () => {
+  it('resolveNotifyChannelIds：会话级优先，否则项目级，两级 null = 不发', () => {
     expect(resolveNotifyChannelIds(['a'], ['b'])).toEqual(['a']);
     expect(resolveNotifyChannelIds([], ['b'])).toEqual([]);
     expect(resolveNotifyChannelIds(null, ['b'])).toEqual(['b']);
-    expect(resolveNotifyChannelIds(null, null)).toBeNull();
-    expect(resolveNotifyChannelIds(undefined, undefined)).toBeNull();
+    expect(resolveNotifyChannelIds(null, null)).toEqual([]);
+    expect(resolveNotifyChannelIds(undefined, undefined)).toEqual([]);
   });
 
   /** 会话行（只含级联用字段）。 */
@@ -153,23 +158,23 @@ describe('通知通道级联选择', () => {
     expect(send.mock.calls[0]![0].id).toBe('b');
   });
 
-  it('会话不在册（无行）= 全部启用通道', async () => {
+  it('会话不在册（无行）= 不发', async () => {
     const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
       projects: new Map([[1, { notifyChannelIds: ['b'] }]]),
     });
     fireWatch(bus, null);
     await flush();
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).not.toHaveBeenCalled();
   });
 
-  it('两级都未配置 = 全部启用通道', async () => {
+  it('两级都未配置 = 不发（默认不接收）', async () => {
     const { bus, send } = makeCascadingFanout(async () => ({ ok: true, status: 'succeeded' }), {
       sessions: new Map([['s1', session('s1', 2, null)]]),
       projects: new Map([[2, { notifyChannelIds: null }]]),
     });
     fireWatch(bus, null);
     await flush();
-    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('resolveNotifyTarget：会话覆盖 → 项目 → null', () => {

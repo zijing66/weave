@@ -192,7 +192,7 @@ export const settingsZh = {
   'settings.pushFailed': '推送订阅未成功——提醒保持「页面开着才通知」。',
   'settings.notifyChannels': '外发通道',
   'settings.notifyChannelsHint':
-    '会话空闲或等待回答时，除浏览器提醒外推送到这里登记的全部启用通道（企微/飞书/钉钉群机器人、飞书/钉钉应用、邮件）。凭据随通道保存在本机数据库；应用通道的目标群在项目/会话的通知设置里指定。',
+    '会话空闲或等待回答时，除浏览器提醒外可推送到这里登记的通道（企微/飞书/钉钉群机器人、飞书/钉钉应用、邮件）。启用只是进池，项目/会话默认不接收——在项目右键「通知通道」或会话铃铛里手动接入。凭据随通道保存在本机数据库；应用通道的目标群在项目/会话的通知设置里指定。',
   'settings.notifyChannelsEmpty': '还没有外发通道。',
   'settings.notifyAdd': '添加通道',
   'settings.notifyKind': '类型',
@@ -462,7 +462,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.pushFailed': 'Push subscription failed — alerts stay page-open-only.',
   'settings.notifyChannels': 'Outbound channels',
   'settings.notifyChannelsHint':
-    'When a session goes idle or waits for an answer, forward the alert to every enabled channel below (WeCom/Lark/DingTalk bots, email, WeChat relays). Credentials are stored with the channel in the local database.',
+    'When a session goes idle or waits for an answer, alerts can be forwarded to channels below (WeCom/Lark/DingTalk bots, email, WeChat relays). Enabling only puts a channel in the pool — projects and sessions receive nothing by default; attach channels from the project context menu or the session bell. Credentials are stored with the channel in the local database.',
   'settings.notifyChannelsEmpty': 'No outbound channels yet.',
   'settings.notifyAdd': 'Add channel',
   'settings.notifyKind': 'Type',

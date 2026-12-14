@@ -10,8 +10,9 @@ const APP_KINDS: readonly string[] = ['feishu-app', 'dingtalk-app'];
 /**
  * 外发通知通道选择（级联：全局启用池 → 项目 → 会话）：单选态 + 指定态下的
  * 通道勾选；应用通道勾选后就地填目标群（会话级可空 = 继承项目）。
- * value 语义与服务端一致——null = 继承上游，[] = 不接收，[id…] = 只发。
- * allowInherit = 会话级（首档「跟随项目」）；项目级首档是「全部启用通道」（同为 null）。
+ * value 语义与服务端一致——null = 会话级继承项目 / 项目级不接收（默认），
+ * [] = 不接收，[id…] = 只发。allowInherit = 会话级（首档「跟随项目」）；
+ * 项目级的「全部启用通道」是显式存全量 id 的快捷态。
  */
 export function NotifyChannelSelect({
   channels,
@@ -33,14 +34,17 @@ export function NotifyChannelSelect({
   disabled?: boolean;
 }) {
   const t = useT();
-  const mode: 'inherit' | 'all' | 'off' | 'custom' =
-    value === null ? (allowInherit ? 'inherit' : 'all') : value.length === 0 ? 'off' : 'custom';
   const picked = new Set(value ?? []);
+  const allIds = channels?.map((c) => c.id) ?? null;
+  const isAll = value != null && value.length > 0 && allIds != null && allIds.every((id) => picked.has(id));
+  const mode: 'inherit' | 'all' | 'off' | 'custom' =
+    value === null ? (allowInherit ? 'inherit' : 'off') : value.length === 0 ? 'off' : !allowInherit && isAll ? 'all' : 'custom';
 
   const setMode = (next: 'inherit' | 'all' | 'off' | 'custom'): void => {
-    if (next === 'inherit' || next === 'all') onChange(null);
+    if (next === 'inherit') onChange(null);
+    else if (next === 'all') onChange(allIds ?? []);
     else if (next === 'off') onChange([]);
-    else onChange(channels?.map((c) => c.id) ?? []);
+    else onChange(allIds ?? []);
   };
 
   const toggle = (id: string): void => {

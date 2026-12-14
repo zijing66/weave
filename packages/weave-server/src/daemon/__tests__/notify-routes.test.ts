@@ -205,20 +205,27 @@ describe('/notify/send 发送闸（级联集 + 类型闸单点）', () => {
   });
 
   it('不带 channelId = 解析集内允许该类型的通道全发（广播）', async () => {
-    const res = await call('/notify/send', 'POST', { type: 'text', content: 'hello' });
+    sessions.touch('s-all', null);
+    sessions.setNotifyChannelIds('s-all', channelIds());
+    const res = await call('/notify/send', 'POST', { sessionId: 's-all', type: 'text', content: 'hello' });
     expect(res.status).toBe(200);
     expect(sendContent).toHaveBeenCalledTimes(2);
     expect((res.body.result as { output: string }).output).toBe('sent to 2/2 channel(s)');
   });
 
+  it('项目/会话都未接入通道 = 502（默认不接收）', async () => {
+    sessions.touch('s-bare', null);
+    const res = await call('/notify/send', 'POST', { sessionId: 's-bare', content: 'x' });
+    expect(res.status).toBe(502);
+    expect(String((res.body.result as { error: string }).error)).toContain('no outbound channel in scope');
+  });
+
   it('带 channelId 点名：集内放行、集外 403', async () => {
     const [a, b] = channelIds();
-    expect((await call('/notify/send', 'POST', { channelId: a, content: 'x' })).status).toBe(200);
-    expect(sendContent).toHaveBeenCalledTimes(1);
     sessions.touch('s1', null);
     sessions.setNotifyChannelIds('s1', [a]);
-    const ok = await call('/notify/send', 'POST', { sessionId: 's1', channelId: a, content: 'x' });
-    expect(ok.status).toBe(200);
+    expect((await call('/notify/send', 'POST', { sessionId: 's1', channelId: a, content: 'x' })).status).toBe(200);
+    expect(sendContent).toHaveBeenCalledTimes(1);
     const out = await call('/notify/send', 'POST', { sessionId: 's1', channelId: b, content: 'x' });
     expect(out.status).toBe(403);
     expect((out.body.result as { error: string }).error).toContain('not in this session/project notify scope');
@@ -230,7 +237,9 @@ describe('/notify/send 发送闸（级联集 + 类型闸单点）', () => {
     expect((await call('/notify/send', 'POST', { sessionId: 's-none', content: 'x' })).status).toBe(502);
     expect((await call('/notify/send', 'POST', { sessionId: 'ghost', content: 'x' })).status).toBe(404);
     repo.update(channelIds()[0]!, { config: { url: 'https://qy.example', allowedTypes: ['text'] } });
-    const res = await call('/notify/send', 'POST', { type: 'image', content: 'x' });
+    sessions.touch('s-type', null);
+    sessions.setNotifyChannelIds('s-type', channelIds().slice(0, 1));
+    const res = await call('/notify/send', 'POST', { sessionId: 's-type', type: 'image', content: 'x' });
     expect(res.status).toBe(502);
     expect((res.body.result as { error: string }).error).toContain('allows type');
   });
@@ -241,9 +250,10 @@ describe('/notify/send 发送闸（级联集 + 类型闸单点）', () => {
     const theirs = projects.register({ path: '/tmp/proj-their', name: 't', token: 'tok-t', source: 'init' });
     sessions.touch('s-mine', mine.id);
     sessions.touch('s-their', theirs.id);
+    await call(`/projects/${mine.id}/notify-channels`, 'PUT', { channelIds: channelIds() }, 'tok-m');
     expect((await call('/notify/send', 'POST', { sessionId: 's-their', content: 'x' }, 'tok-m')).status).toBe(403);
     expect((await call('/notify/send', 'POST', { sessionId: 's-mine', content: 'x' }, 'tok-m')).status).toBe(200);
-    // 不带 sessionId = 落到调用方项目级（项目未选择 = 全部启用通道）
+    // 不带 sessionId = 落到调用方项目级（项目已接入通道）
     expect((await call('/notify/send', 'POST', { content: 'x' }, 'tok-m')).status).toBe(200);
   });
 
@@ -253,8 +263,9 @@ describe('/notify/send 发送闸（级联集 + 类型闸单点）', () => {
     const scoped = await call('/notify/available?sessionId=s1', 'GET');
     expect((scoped.body.channels as unknown[]).length).toBe(1);
     expect((scoped.body.channels as Array<{ types: string[] }>)[0]!.types).toEqual(['text', 'markdown']);
+    // 不带会话/项目 = 未接入任何通道
     const all = await call('/notify/available', 'GET');
-    expect((all.body.channels as unknown[]).length).toBe(2);
+    expect((all.body.channels as unknown[]).length).toBe(0);
     const caps = await call('/notify/capabilities', 'GET');
     expect(caps.body.kinds).toMatchObject({ wecom: expect.anything() });
     expect(caps.body.limits).toMatchObject({ wecom: { fileBytes: expect.anything() } });
@@ -340,8 +351,10 @@ describe('应用通道（认证在通道、目标群在项目/会话级）', () 
   });
 
   it('卡片类型走同一类型闸（默认关 → 502）', async () => {
-    repo.create({ kind: 'wecom', name: 'w', config: { url: 'https://qy' } });
-    const res = await call('/notify/send', 'POST', { type: 'card', content: 'x' });
+    const w = repo.create({ kind: 'wecom', name: 'w', config: { url: 'https://qy' } });
+    sessions.touch('s-card', null);
+    sessions.setNotifyChannelIds('s-card', [w.id]);
+    const res = await call('/notify/send', 'POST', { sessionId: 's-card', type: 'card', content: 'x' });
     expect(res.status).toBe(502);
     expect(String((res.body.result as { error: string }).error)).toContain('allows type');
   });

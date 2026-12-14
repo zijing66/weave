@@ -433,7 +433,9 @@ export const CLAUDE_CONFIG: ConfigSurface = {
     // baseUrl 有人会把 `/v1` 一起填进来，按 SDK 的根口径收齐后再拼 `/v1/models`
     const baseUrl = (input.baseUrl || configured || inheritedUrl || DEFAULT_BASE_URL).replace(/\/+$/, '').replace(/\/v1$/, '');
     const { header, credential } = credentialOf(input.values, inherited, input);
-    const res = await fetch(`${baseUrl}/v1/models?limit=1000`, {
+    // test 模式只取一条：验通即可，清单不回（清单走 list 模式）
+    const testOnly = input.mode === 'test';
+    const res = await fetch(`${baseUrl}/v1/models?limit=${testOnly ? 1 : 1000}`, {
       headers: { 'anthropic-version': ANTHROPIC_VERSION, ...header },
       signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
     });
@@ -453,7 +455,7 @@ export const CLAUDE_CONFIG: ConfigSurface = {
         });
       }
     }
-    return { models, baseUrl, credential };
+    return { models: testOnly ? [] : models, baseUrl, credential };
   },
 
   rawFormat: 'json',

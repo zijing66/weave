@@ -412,7 +412,7 @@ export const tasksZh = {
   'tasks.watchPickerHint': '订阅该会话「下一条」符合所选条件的消息，命中即提醒并自动失效。',
   // —— 外发通知通道选择（会话铃铛弹层一节；项目级在项目右键）——
   'tasks.notifyChannelsSection': '外发通知通道',
-  'tasks.notifyChannelsSectionHint': '这些提醒同时推送到哪个外发通道（企微/飞书/钉钉/邮件等）；浏览器内的提醒不受影响。',
+  'tasks.notifyChannelsSectionHint': '这些提醒同时推送到哪个外发通道（企微/飞书/钉钉/邮件等）；默认跟随项目，项目未接入则不外发。浏览器内的提醒不受影响。',
   'tasks.notifyChannelInherit': '跟随项目',
   'tasks.notifyChannelAll': '全部启用通道',
   'tasks.notifyChannelOff': '不接收外发',
@@ -1234,7 +1234,7 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.watchPickerHint': 'Subscribe to the "next" message matching the selected conditions — fires once, then expires.',
   'tasks.notifyChannelsSection': 'Outbound notify channels',
   'tasks.notifyChannelsSectionHint':
-    'Which outbound channels (WeCom / Lark / DingTalk / email, …) also receive these alerts; in-browser alerts are unaffected.',
+    'Which outbound channels (WeCom / Lark / DingTalk / email, …) also receive these alerts; follows the project by default, nothing is sent if the project has none. In-browser alerts are unaffected.',
   'tasks.notifyChannelInherit': 'Follow project',
   'tasks.notifyChannelAll': 'All enabled channels',
   'tasks.notifyChannelOff': 'No outbound',

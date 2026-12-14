@@ -140,11 +140,10 @@ async function sendViaGate(
   const project = scopeProjectId != null ? deps.projects?.getById(scopeProjectId) : undefined;
   const sel = resolveNotifyChannelIds(session?.notifyChannelIds, project?.notifyChannelIds);
   const enabled = repo.listEnabled();
-  const inScope =
-    sel === null ? enabled : enabled.filter((c) => sel.includes(c.id));
+  const inScope = enabled.filter((c) => sel.includes(c.id));
   if (inScope.length === 0) {
     return {
-      result: { ok: false, status: 'failed', error: 'no outbound channel in scope (session/project selection or none enabled)' },
+      result: { ok: false, status: 'failed', error: 'no outbound channel in scope (attach channels to the project/session)' },
       status: 502,
     };
   }
@@ -207,7 +206,7 @@ function availableChannelsOf(
   const project =
     session?.projectId != null ? deps.projects?.getById(session.projectId) : undefined;
   const sel = resolveNotifyChannelIds(session?.notifyChannelIds, project?.notifyChannelIds);
-  const picked = sel === null ? enabled : enabled.filter((c) => sel.includes(c.id));
+  const picked = enabled.filter((c) => sel.includes(c.id));
   return picked.map((channel) => ({
     channel,
     target: resolveNotifyTarget(channel.id, session?.notifyTargets, project?.notifyTargets),

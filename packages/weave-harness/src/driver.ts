@@ -1211,6 +1211,10 @@ export interface ConfigSurface {
     apiKey?: string | null;
     authToken?: string | null;
     timeoutMs?: number;
+    /** 'test' = 只验连通/凭据、不回清单（models 恒空）；缺省 'list'。 */
+    mode?: 'test' | 'list';
+    /** test 模式的探测模型（表单草稿值；实现可忽略）。 */
+    probeModel?: string;
   }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }>;
   /** 活文件的表示格式（raw 视图的编辑语言；快照/漂移 diff 也按它渲染）。 */
   readonly rawFormat: 'json' | 'toml';

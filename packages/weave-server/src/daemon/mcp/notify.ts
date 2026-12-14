@@ -169,7 +169,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_scope_get',
     description:
-      'Read the notify-channel selection of a project or session (superagent project only; others get 403). Returns { channelIds, targets } — channelIds: null = inherit upstream, [] = none, [ids] = only these; targets maps app-channel id → target group id.',
+      'Read the notify-channel selection of a project or session (superagent project only; others get 403). Returns { channelIds, targets } — channelIds: at session level null = inherit project, at project level null = none; [] = none, [ids] = only these; targets maps app-channel id → target group id.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -189,7 +189,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_scope_set',
     description:
-      'Set the notify-channel selection of a project or session (superagent project only; others get 403). channelIds: null = inherit upstream (project level = all enabled), [] = send nothing outbound, [ids] = only these. targets: app-channel id → target group id (required at project level for every selected feishu-app / dingtalk-app channel; optional at session level = inherit project). Returns { channelIds, targets }.',
+      'Set the notify-channel selection of a project or session (superagent project only; others get 403). channelIds: null = inherit project at session level / none at project level, [] = send nothing outbound, [ids] = only these. targets: app-channel id → target group id (required at project level for every selected feishu-app / dingtalk-app channel; optional at session level = inherit project). Returns { channelIds, targets }.',
     inputSchema: {
       type: 'object',
       required: ['channelIds'],

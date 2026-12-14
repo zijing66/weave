@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS projects (
   archived_at   TEXT,
   hidden        INTEGER,
   superagent    INTEGER NOT NULL DEFAULT 0,
-  -- 外发通知通道选择（JSON 数组）：NULL = 全部启用通道，[] = 不发外发通道，
+  -- 外发通知通道选择（JSON 数组）：NULL = 不发（默认，需手动接入），[] = 不发外发通道，
   -- [id…] = 只发这些（会话级 NULL 继承本值；级联解析单点 = notify-fanout.ts）
   notify_channel_ids TEXT,
   -- 应用通道（feishu-app/dingtalk-app）的目标群（JSON 对象 channelId→群 id；

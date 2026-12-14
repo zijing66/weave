@@ -428,9 +428,9 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [path, mainCategory]);
   // Files-page asset tab: lifted here so it survives category switches
-  // (leaving files and coming back keeps the tab; starts on skills).
-  // 资源管理页视图（提升到此，切分类来回不丢）：'packs' = 以插件包为主；'files' = 只读文件视图
-  const [resourceView, setResourceView] = useState<ResourceView>('packs');
+  // (leaving files and coming back keeps the tab; starts on config).
+  // 资源管理页视图（提升到此，切分类来回不丢）：'config' = 配置；'packs' = 以插件包为主；'files' = 只读文件视图
+  const [resourceView, setResourceView] = useState<ResourceView>('config');
   const [statuslineNonce, setStatuslineNonce] = useState(0);
   const [statuslineSource, setStatuslineSource] = useState<StatuslineSource | null>(null);
   const [drawerSkill, setDrawerSkill] = useState<{

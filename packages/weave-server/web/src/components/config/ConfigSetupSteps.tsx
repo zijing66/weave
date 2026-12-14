@@ -1056,14 +1056,22 @@ function ModelListEditor({
         </div>
         );
       })}
-      {onBackfill && (
+      <div className="flex items-center gap-1.5">
         <button
-          onClick={onBackfill}
+          onClick={() => touch([...models, { id: '' }])}
           className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2 py-0.5 text-10 text-neutral-300 transition-colors hover:bg-neutral-700"
         >
-          {t('cfg.setup.modelsBackfill')}
+          {t('cfg.setup.modelsAddRow')}
         </button>
-      )}
+        {onBackfill && (
+          <button
+            onClick={onBackfill}
+            className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2 py-0.5 text-10 text-neutral-300 transition-colors hover:bg-neutral-700"
+          >
+            {t('cfg.setup.modelsBackfill')}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -1313,8 +1321,8 @@ function GatewayForm({
     setProfileDrafts((d) => (d[id] ? { ...d, [id]: { ...d[id], ...patch } } : d));
   };
 
-  /** 档案折叠条内测试连通（凭该档案草稿值；候选回填进草稿清单）。 */
-  const testProfile = async (g: GatewayEntryRow): Promise<void> => {
+  /** 档案折叠条内测试：list=false 只验连通，true 拉清单回填候选。 */
+  const testProfile = async (g: GatewayEntryRow, list: boolean): Promise<void> => {
     const draft = profileDrafts[g.id];
     if (!draft) return;
     setProfileTestState((c) => ({ ...c, [g.id]: 'testing' }));
@@ -1326,16 +1334,20 @@ function GatewayForm({
         projectId: null,
         ...(draft.baseUrl ? { baseUrl: draft.baseUrl } : {}),
         ...(draft.authToken ? { authToken: draft.authToken, apiKey: draft.authToken } : {}),
+        mode: list ? 'list' : 'test',
+        ...(draft.models[0]?.id ? { model: splitModelValue(draft.models[0].id).model } : {}),
       });
-      setProfileCandidates((c) => ({ ...c, [g.id]: r.models.length > 0 ? r.models : null }));
-      setProfileTestState((c) => ({ ...c, [g.id]: r.models.length > 0 || r.credential !== 'none' ? 'ok' : 'fail' }));
-      setProfileTestNotes((c) => ({
-        ...c,
-        [g.id]:
-          r.credential === 'none'
-            ? t('cfg.setup.testLocal', { n: r.models.length })
-            : t('cfg.setup.testOk', { n: r.models.length }),
-      }));
+      if (list) setProfileCandidates((c) => ({ ...c, [g.id]: r.models.length > 0 ? r.models : null }));
+      if (r.credential === 'ok') {
+        setProfileTestState((c) => ({ ...c, [g.id]: 'ok' }));
+        setProfileTestNotes((c) => ({ ...c, [g.id]: list ? t('cfg.setup.testOk', { n: r.models.length }) : t('cfg.setup.testConnected') }));
+      } else if (r.credential === 'set') {
+        setProfileTestState((c) => ({ ...c, [g.id]: list ? 'ok' : 'idle' }));
+        setProfileTestNotes((c) => ({ ...c, [g.id]: list ? t('cfg.setup.testLocal', { n: r.models.length }) : t('cfg.setup.testNeedModel') }));
+      } else {
+        setProfileTestState((c) => ({ ...c, [g.id]: list ? 'ok' : 'idle' }));
+        setProfileTestNotes((c) => ({ ...c, [g.id]: t('cfg.setup.testLocal', { n: r.models.length }) }));
+      }
     } catch (e) {
       setProfileTestState((c) => ({ ...c, [g.id]: 'fail' }));
       setProfileTestNotes((c) => ({ ...c, [g.id]: t('cfg.setup.testFail', { error: errorText(e) }) }));
@@ -1556,8 +1568,8 @@ function GatewayForm({
     );
   };
 
-  /** 新建条测试连通（凭草稿值；候选回填进草稿清单）。 */
-  const testNewProfile = async (): Promise<void> => {
+  /** 新建条测试：list=false 只验连通，true 拉清单回填候选。 */
+  const testNewProfile = async (list: boolean): Promise<void> => {
     const draft = newProfileDraft;
     if (!draft) return;
     setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: 'testing' }));
@@ -1569,16 +1581,20 @@ function GatewayForm({
         projectId: null,
         ...(draft.baseUrl ? { baseUrl: draft.baseUrl } : {}),
         ...(draft.authToken ? { authToken: draft.authToken, apiKey: draft.authToken } : {}),
+        mode: list ? 'list' : 'test',
+        ...(draft.models[0]?.id ? { model: splitModelValue(draft.models[0].id).model } : {}),
       });
-      setProfileCandidates((c) => ({ ...c, [NEW_PROFILE_ID]: r.models.length > 0 ? r.models : null }));
-      setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: r.models.length > 0 || r.credential !== 'none' ? 'ok' : 'fail' }));
-      setProfileTestNotes((c) => ({
-        ...c,
-        [NEW_PROFILE_ID]:
-          r.credential === 'none'
-            ? t('cfg.setup.testLocal', { n: r.models.length })
-            : t('cfg.setup.testOk', { n: r.models.length }),
-      }));
+      if (list) setProfileCandidates((c) => ({ ...c, [NEW_PROFILE_ID]: r.models.length > 0 ? r.models : null }));
+      if (r.credential === 'ok') {
+        setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: 'ok' }));
+        setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: list ? t('cfg.setup.testOk', { n: r.models.length }) : t('cfg.setup.testConnected') }));
+      } else if (r.credential === 'set') {
+        setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: list ? 'ok' : 'idle' }));
+        setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: list ? t('cfg.setup.testLocal', { n: r.models.length }) : t('cfg.setup.testNeedModel') }));
+      } else {
+        setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: list ? 'ok' : 'idle' }));
+        setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: t('cfg.setup.testLocal', { n: r.models.length }) }));
+      }
     } catch (e) {
       setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: 'fail' }));
       setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: t('cfg.setup.testFail', { error: errorText(e) }) }));
@@ -1657,7 +1673,7 @@ function GatewayForm({
             onClick={openNewProfile}
             className="shrink-0 rounded-md border border-edge/[0.12] bg-neutral-800 px-2 py-0.5 text-11 text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
           >
-            {gateway.gateways.length === 0 && cur?.baseUrl ? t('cfg.setup.profileFromLive') : t('cfg.setup.profileNew')}
+            {t('cfg.setup.profileNew')}
           </button>
         )}
       </div>
@@ -1780,10 +1796,17 @@ function GatewayForm({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         disabled={profileSaving || profileTest === 'testing'}
-                        onClick={() => void testProfile(g)}
+                        onClick={() => void testProfile(g, false)}
                         className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
                       >
                         {t('cfg.setup.testModel')}
+                      </button>
+                      <button
+                        disabled={profileSaving || profileTest === 'testing'}
+                        onClick={() => void testProfile(g, true)}
+                        className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+                      >
+                        {t('cfg.setup.fetchModels')}
                       </button>
                       <button
                         disabled={profileSaving || !draft.baseUrl || !draft.authToken}
@@ -1904,10 +1927,17 @@ function GatewayForm({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 disabled={profileBusy[NEW_PROFILE_ID] === true || profileTestState[NEW_PROFILE_ID] === 'testing'}
-                onClick={() => void testNewProfile()}
+                onClick={() => void testNewProfile(false)}
                 className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
               >
                 {t('cfg.setup.testModel')}
+              </button>
+              <button
+                disabled={profileBusy[NEW_PROFILE_ID] === true || profileTestState[NEW_PROFILE_ID] === 'testing'}
+                onClick={() => void testNewProfile(true)}
+                className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+              >
+                {t('cfg.setup.fetchModels')}
               </button>
               <button
                 disabled={profileBusy[NEW_PROFILE_ID] === true || !newProfileName.trim() || !newProfileDraft.baseUrl || !newProfileDraft.authToken}

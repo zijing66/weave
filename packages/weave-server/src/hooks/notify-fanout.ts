@@ -14,16 +14,17 @@ import type { ProjectRepository } from '../repositories/projects.js';
 
 /**
  * 通知通道选择的级联解析唯一单点：会话级选择非空（含 [] = 不发）直接生效，
- * 否则落项目级，两级都没有（null）= 全部启用通道。返回 null = 全部启用；
- * [] = 不发；[id…] = 只发这些。失效通道 id 由调用方对启用集取交集剔除。
+ * 否则落项目级；两级都没配（null）= 不发——通道要在项目/会话手动接入，
+ * 全局启用只是可选池。返回 [] = 不发；[id…] = 只发这些。失效通道 id 由
+ * 调用方对启用集取交集剔除。
  */
 export function resolveNotifyChannelIds(
   sessionSel: string[] | null | undefined,
   projectSel: string[] | null | undefined,
-): string[] | null {
+): string[] {
   if (sessionSel != null) return sessionSel;
   if (projectSel != null) return projectSel;
-  return null;
+  return [];
 }
 
 /**
@@ -90,7 +91,7 @@ export class NotifyFanout {
         ? this.deps.projects.getById(session.projectId)
         : undefined;
     const sel = resolveNotifyChannelIds(session?.notifyChannelIds, project?.notifyChannelIds);
-    const picked = sel === null ? enabled : sel.length === 0 ? [] : enabled.filter((c) => sel.includes(c.id));
+    const picked = enabled.filter((c) => sel.includes(c.id));
     return picked.map((channel) => ({
       channel,
       target: resolveNotifyTarget(channel.id, session?.notifyTargets, project?.notifyTargets),

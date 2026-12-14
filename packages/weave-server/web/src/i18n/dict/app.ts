@@ -168,7 +168,7 @@ export const appZh = {
   // —— 外发通知通道选择（右键菜单 + 弹层；级联：全局启用池 → 项目 → 会话）——
   'project.notifyChannelsMenu': '通知通道',
   'project.notifyChannelsTitle': '通知通道 · {name}',
-  'project.notifyChannelsHint': '项目级默认：该项目的提醒事件发到哪些通道；会话可用铃铛单独覆盖。应用通道需填目标群 ID。',
+  'project.notifyChannelsHint': '该项目默认不接收外发提醒，选「指定通道」接入；会话可用铃铛单独覆盖。应用通道需填目标群 ID。',
   'project.notifyChannelsSaved': '通知通道已保存',
   'project.notifyChannelsSaveFailed': '保存通知通道失败：{error}',
   'project.superagentProtected': '超级代理项目 · 置顶常驻，功能随 weave 版本更新',
@@ -544,7 +544,7 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'project.notifyChannelsMenu': 'Notify channels',
   'project.notifyChannelsTitle': 'Notify channels · {name}',
   'project.notifyChannelsHint':
-    'Project default: which channels receive this project\'s alert events; sessions can override via their bell. App channels need a target group ID.',
+    'This project receives no outbound alerts by default; pick "Pick channels" to attach. Sessions can override via their bell. App channels need a target group ID.',
   'project.notifyChannelsSaved': 'Notify channels saved',
   'project.notifyChannelsSaveFailed': 'Failed to save notify channels: {error}',
   'project.superagentProtected': 'Superagent project · pinned; features update with weave versions',

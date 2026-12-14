@@ -279,6 +279,10 @@ export const configApi = {
     baseUrl?: string;
     apiKey?: string;
     authToken?: string;
+    /** 'test' = 只验连通（不回清单）；缺省拉清单。 */
+    mode?: 'test' | 'list';
+    /** test 模式的探测模型。 */
+    model?: string;
   }): Promise<ConfigModelsResponse> =>
     apiFetch<ConfigModelsResponse>('/harness-config/models', {
       method: 'POST',

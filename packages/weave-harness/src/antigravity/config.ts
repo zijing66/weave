@@ -178,6 +178,8 @@ async function modelsOf(input: {
   baseUrl?: string | null;
   apiKey?: string | null;
   timeoutMs?: number;
+  mode?: 'test' | 'list';
+  probeModel?: string;
 }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }> {
   const models: ConfigModelOption[] = [];
   const custom = input.values['customModels'];
@@ -197,34 +199,45 @@ async function modelsOf(input: {
   }
   const baseUrl = input.baseUrl || (typeof gw['url'] === 'string' ? gw['url'] : '');
   const apiKey = input.apiKey || (typeof gw['apiKey'] === 'string' && gw['apiKey'] ? gw['apiKey'] : '');
-  if (!baseUrl || !apiKey || models.length === 0) {
+  // test 模式用表单草稿里的模型探测（清单还没落盘时也能验通）
+  const testOnly = input.mode === 'test';
+  const model = input.probeModel || models[0]?.id;
+  if (!baseUrl || !apiKey || !model) {
     return { models, baseUrl, credential: apiKey ? 'set' : 'none' };
   }
-  const model = models[0]!.id;
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
   const customHeaders = isPlainObject(gw['customHeaders']) ? gw['customHeaders'] : {};
   for (const [k, v] of Object.entries(customHeaders)) {
     if (typeof v === 'string') headers[k] = v;
   }
-  let res: Response;
+  const probe = async (): Promise<void> => {
+    let res: Response;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 15000);
+      res = await fetch(`${baseUrl.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
+      });
+      clearTimeout(timer);
+    } catch (e) {
+      throw new Error(`Gateway unreachable (${e instanceof Error ? e.message : e})`);
+    }
+    if (!res.ok) {
+      const text = (await res.text().catch(() => '')).slice(0, 200);
+      throw new Error(`Gateway responded ${res.status} for model "${model}"${text ? `: ${text}` : ''}`);
+    }
+  };
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 15000);
-    res = await fetch(`${baseUrl.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers,
-      signal: controller.signal,
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
-    });
-    clearTimeout(timer);
+    await probe();
   } catch (e) {
-    throw new Error(`Gateway unreachable (${e instanceof Error ? e.message : e})`);
+    // 拉清单不因探测失败丢清单；测试模式如实抛
+    if (testOnly) throw e;
+    return { models, baseUrl, credential: 'set' };
   }
-  if (!res.ok) {
-    const text = (await res.text().catch(() => '')).slice(0, 200);
-    throw new Error(`Gateway responded ${res.status} for model "${model}"${text ? `: ${text}` : ''}`);
-  }
-  return { models, baseUrl, credential: 'ok' };
+  return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
 }
 
 /** 网关子面（首装引导/配置页网关步骤）：落 global 档（config.json gateway 键），
