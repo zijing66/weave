@@ -1,0 +1,26 @@
+[package]
+name = "weave-screen"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "weave desktop window capture sidecar (scap + JPEG)"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+scap = "0.0.8"
+serde_json = "1.0.157"
+sysinfo = "0.38.4"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+# scap 0.0.8 的调用点只对得上 1.4.x（1.3 无 Context、1.5 改了签名），钉死
+windows-capture = "=1.4.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.9"
+core-graphics-helmer-fork = "0.24"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

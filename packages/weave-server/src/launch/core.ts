@@ -22,6 +22,7 @@ export interface EntryInput {
   autostart?: unknown;
   sandbox?: unknown;
   sandboxLimits?: unknown;
+  previewUrl?: unknown;
 }
 
 /** 表单/请求体的逐字段校验；非法字段报原文（400 的 error 走它）。 */
@@ -57,6 +58,17 @@ export function validateEntryInput(body: EntryInput): string | null {
     body.sandbox !== 'strict'
   ) {
     return 'sandbox must be "none" | "light" | "strict"';
+  }
+  if (body.previewUrl !== undefined && body.previewUrl !== null) {
+    if (typeof body.previewUrl !== 'string') return 'previewUrl must be a string';
+    if (body.previewUrl.trim() !== '') {
+      try {
+        const u = new URL(body.previewUrl.trim());
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'previewUrl must be http(s)';
+      } catch {
+        return 'previewUrl must be a valid absolute URL';
+      }
+    }
   }
   if (body.sandboxLimits !== undefined && body.sandboxLimits !== null) {
     if (typeof body.sandboxLimits !== 'object' || Array.isArray(body.sandboxLimits)) {
@@ -99,8 +111,23 @@ function applyInput(entry: LaunchEntry, body: EntryInput, now: string): LaunchEn
       body.sandboxLimits === undefined
         ? entry.sandboxLimits
         : sanitizeLimits(body.sandboxLimits),
+    previewUrl:
+      body.previewUrl === undefined
+        ? entry.previewUrl
+        : sanitizePreviewUrl(body.previewUrl),
     updatedAt: now,
   };
+}
+
+/** 预览地址清洗：空串 = 清除；坏值留空（校验已在 validateEntryInput 拦过）。 */
+function sanitizePreviewUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 校验后的落档清洗（与 store.normalizeLimits 同判据）：正数才收、cpuRate 收敛。 */
@@ -220,6 +247,15 @@ export interface LaunchStateEntry {
     status: string;
     createdAt: string;
     startedAt: string | null;
+    /** 绑定的宿主会话（对话头部预览入口按它认实例）。 */
+    harnessSessionId: string | null;
+    /** 预览入口态：不可用时 reason 供前端置灰说明。 */
+    preview: {
+      available: boolean;
+      reason?: 'no-browser' | 'no-window-capture' | 'no-process';
+      transport?: 'webrtc' | 'jpeg';
+      source?: 'browser' | 'desktop';
+    };
   }>;
   /** 该条目仍活着的实例按 createdAt 升序——pane 序号 #rank 的账。已结束的
    *  （exited/failed）不回（用户裁决 2026-12-12：关了就算结束，不占列表）。 */
@@ -229,6 +265,12 @@ export interface LaunchStateEntry {
     exitCode: number | null;
     errorMessage: string | null;
     createdAt: string;
+    preview: {
+      available: boolean;
+      reason?: 'no-browser' | 'no-window-capture' | 'no-process';
+      transport?: 'webrtc' | 'jpeg';
+      source?: 'browser' | 'desktop';
+    };
   }>;
 }
 
@@ -237,7 +279,27 @@ export async function launchState(
   projectId: number,
 ): Promise<LaunchStateEntry[]> {
   const entries = await listEntries(deps, projectId);
+  const project = deps.projects.getById(projectId);
   const rows = deps.agentInstances?.listByProject(projectId) ?? [];
+  const { findBrowser, cachedDisplayMedia } = await import('../runtime/screen/capabilities.js');
+  const browser = (await findBrowser()) !== null;
+  const { sidecarBinaryPath } = await import('../runtime/screen/binary.js');
+  const desktopReady =
+    (process.platform === 'win32' || process.platform === 'darwin' || Boolean(process.env.DISPLAY)) &&
+    sidecarBinaryPath() !== null;
+  const { previewSettingsFor } = await import('../runtime/screen/settings.js');
+  const transport = project ? (await previewSettingsFor(project.path)).browser.transport : 'webrtc';
+  const effectiveTransport = transport === 'webrtc' && cachedDisplayMedia() === 'unavailable' ? 'jpeg' : transport;
+  const previewOf = (entry: LaunchEntry, osPid: number | null | undefined): LaunchStateEntry['live'][number]['preview'] => {
+    if (entry.previewUrl) {
+      return browser
+        ? { available: true, transport: effectiveTransport, source: 'browser' as const }
+        : { available: false, reason: 'no-browser' as const };
+    }
+    if (!desktopReady) return { available: false, reason: 'no-window-capture' as const };
+    if (!osPid) return { available: false, reason: 'no-process' as const };
+    return { available: true, transport: 'jpeg' as const, source: 'desktop' as const };
+  };
   return entries.map((entry) => {
     const mine = rows
       .filter((r) => r.launchEntryId === entry.id)
@@ -246,7 +308,14 @@ export async function launchState(
       entry,
       live: mine
         .filter((r) => r.status === 'created' || r.status === 'running' || r.status === 'starting')
-        .map((r) => ({ id: r.id, status: r.status, createdAt: r.createdAt, startedAt: r.startedAt ?? null })),
+        .map((r) => ({
+          id: r.id,
+          status: r.status,
+          createdAt: r.createdAt,
+          startedAt: r.startedAt ?? null,
+          harnessSessionId: r.harnessSessionId ?? null,
+          preview: previewOf(entry, r.osPid),
+        })),
       history: mine
         .filter((r) => !['exited', 'failed'].includes(r.status))
         .map((r) => ({
@@ -255,6 +324,7 @@ export async function launchState(
           exitCode: r.exitCode ?? null,
           errorMessage: r.errorMessage ?? null,
           createdAt: r.createdAt,
+          preview: previewOf(entry, r.osPid),
         })),
     };
   });
@@ -408,6 +478,8 @@ export async function stopInstance(
   } catch (e) {
     throw new LaunchError(409, e instanceof Error ? e.message : 'kill failed');
   }
+  const { dropInstance } = await import('../runtime/screen/registry.js');
+  dropInstance(projectId, instanceId);
 }
 
 export class LaunchError extends Error {

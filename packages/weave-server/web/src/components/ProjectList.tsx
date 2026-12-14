@@ -128,7 +128,14 @@ interface ProjectListProps {
   /** 启动条目实例进终端（App 的 openOverlayPane 链——launch 实例无 sessionId 走 overlay 面）。 */
   onOpenLaunchTerminal?: OpenLaunchTerminal;
   /** 启动条目实例开实时预览（App 的 preview pane 链）。 */
-  onOpenLaunchPreview?: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg') => void;
+  onOpenLaunchPreview?: (
+    instanceId: string,
+    label: string,
+    transport?: 'webrtc' | 'jpeg',
+    source?: 'browser' | 'desktop',
+  ) => void;
+  /** 打开远程预览选择器（App 层）。 */
+  onOpenRemotePreview?: () => void;
   /** 归档面「恢复」按钮动作。 */
   onRestore?: (p: ProjectRow) => void;
   /** 归档面「永久删除」按钮动作（确认在组件内，动作归 App）。 */
@@ -272,6 +279,7 @@ export function ProjectList({
   onInitHarness,
   onOpenLaunchTerminal,
   onOpenLaunchPreview,
+  onOpenRemotePreview,
   onRestore,
   onDelete,
   onDeleteMany,
@@ -1303,9 +1311,13 @@ export function ProjectList({
           onRunLaunched={(instanceId, label, target) => {
             if (target === 'web') onOpenLaunchTerminal?.(instanceId, `${launchMenu.project.name} · ${label}`);
           }}
-          onPreview={(instanceId, label, transport) =>
-            onOpenLaunchPreview?.(instanceId, `${launchMenu.project.name} · ${label}`, transport)
+          onPreview={(instanceId, label, transport, source) =>
+            onOpenLaunchPreview?.(instanceId, `${launchMenu.project.name} · ${label}`, transport, source)
           }
+          onRemotePreview={() => {
+            setLaunchMenu(null);
+            onOpenRemotePreview?.();
+          }}
           onClose={() => setLaunchMenu(null)}
         />
       )}

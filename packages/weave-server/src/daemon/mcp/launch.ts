@@ -33,7 +33,7 @@ export const LAUNCH_TOOLS = [
   {
     name: 'launch_state',
     description:
-      'Full launch picture of one project: every entry with its live instances and full instance history (status / exitCode / errorMessage). Read this before and after launch_run — the run call returning 200 only means the instance was queued; the truth is the status here. Returns { entries: [{ entry, live, history }] }.',
+      'Full launch picture of one project: every entry with its live instances and full instance history (status / exitCode / errorMessage / preview availability with reason and transport). Read this before and after launch_run — the run call returning 200 only means the instance was queued; the truth is the status here. Returns { entries: [{ entry, live, history }] }.',
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
     outputSchema: { type: 'object', properties: { entries: { type: 'array', items: STATE_ENTRY_REF } }, required: ['entries'] },
   },

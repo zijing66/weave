@@ -416,7 +416,13 @@ describe('POST /projects/:id/new-session', () => {
         projects,
         harnesses: { get: (h: string) => (h === 'codex' ? { resume: spec } : undefined) },
         runtimeSupervisor: {
-          spawnInstance: async (payload: { instanceId: string; args: string[]; env: Record<string, string>; cwd: string }) => {
+          spawnInstance: async (
+            payload: { instanceId: string; args: string[]; env: Record<string, string>; cwd: string },
+            _meta: unknown,
+            opts?: { harnessSessionId?: string | null },
+          ) => {
+            // 真 supervisor 在推帧前按 opts.harnessSessionId 绑定；假件照做。
+            if (opts?.harnessSessionId) binds.push([payload.instanceId, opts.harnessSessionId]);
             spawns.push({ instanceId: payload.instanceId, args: payload.args, env: payload.env, cwd: payload.cwd });
           },
         },

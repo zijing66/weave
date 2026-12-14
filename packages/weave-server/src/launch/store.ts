@@ -24,6 +24,8 @@ export interface LaunchEntry {
   sandbox: 'none' | 'light' | 'strict';
   /** strict 档的硬限数值（缺省回落 1GB / 25% 全机）；light/none 忽略。 */
   sandboxLimits?: { memoryBytes?: number; cpuRate?: number };
+  /** 实时预览地址（http/https）；缺省 = 该条目不可预览。 */
+  previewUrl?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -83,6 +85,7 @@ function normalizeEntry(raw: unknown): LaunchEntry | null {
     autostart: p.autostart === true,
     sandbox: p.sandbox === 'light' || p.sandbox === 'strict' ? p.sandbox : 'none',
     sandboxLimits: normalizeLimits(p.sandboxLimits),
+    previewUrl: normalizePreviewUrl(p.previewUrl),
     createdAt: typeof p.createdAt === 'string' ? p.createdAt : now,
     updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now,
   };
@@ -100,6 +103,17 @@ function normalizeLimits(raw: unknown): { memoryBytes?: number; cpuRate?: number
     out.cpuRate = Math.min(10_000, Math.max(100, Math.floor(p.cpuRate)));
   }
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** 预览地址清洗：只收 http/https 绝对地址（坏值 = 字段缺席）。 */
+function normalizePreviewUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function newEntryId(): string {

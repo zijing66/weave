@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ExternalLink,
+  Globe,
+  Monitor,
   Pencil,
   Play,
   Plus,
@@ -48,10 +50,14 @@ interface LaunchMenuProps {
   onRefresh: () => void;
   /** run 成功（instanceId + 条目名）后回调：App 开 pane（web 臂）；external 臂只 toast。 */
   onRunLaunched: (instanceId: string, label: string, target: 'web' | 'external') => void;
+  /** 实例行「预览」：开实时画面 pane。 */
+  onPreview: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg', source?: 'browser' | 'desktop') => void;
+  /** 打开远程预览选择器。 */
+  onRemotePreview: () => void;
   onClose: () => void;
 }
 
-export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaunched, onClose }: LaunchMenuProps) {
+export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaunched, onPreview, onRemotePreview, onClose }: LaunchMenuProps) {
   const t = useT();
   // 二级视图：展开哪个条目的实例账（null = 一级列表）。
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -155,7 +161,7 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
             </button>
           </div>
           {expanded ? (
-            <InstanceList state={expanded} onEnterTerminal={onRunLaunched} onStop={stop} />
+            <InstanceList state={expanded} onEnterTerminal={onRunLaunched} onStop={stop} onPreview={onPreview} />
           ) : (
             <>
               <div className="min-h-0 flex-1 overflow-y-auto">
@@ -177,14 +183,24 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
                   ))}
                 </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditing('new')}
-                className="mt-1 flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t('launch.addEntry')}
-              </button>
+              <div className="mt-1 flex shrink-0 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditing('new')}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('launch.addEntry')}
+                </button>
+                <button
+                  type="button"
+                  onClick={onRemotePreview}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  {t('preview.remote')}
+                </button>
+              </div>
             </>
           )}
         </div>,
@@ -292,10 +308,12 @@ function InstanceList({
   state,
   onEnterTerminal,
   onStop,
+  onPreview,
 }: {
   state: LaunchStateEntry;
   onEnterTerminal: (instanceId: string, label: string, target: 'web' | 'external') => void;
   onStop: (instanceId: string) => void;
+  onPreview: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg', source?: 'browser' | 'desktop') => void;
 }) {
   const t = useT();
   if (state.history.length === 0) {
@@ -346,6 +364,23 @@ function InstanceList({
                       <ExternalLink className="h-3.5 w-3.5" />
                     </QuickButton>
                   )}
+                  {live && (
+                    <QuickButton
+                      tooltip={
+                        inst.preview.available
+                          ? t('launch.preview')
+                          : inst.preview.reason === 'no-process'
+                            ? t('launch.previewNoProcess')
+                            : inst.preview.reason === 'no-browser'
+                              ? t('launch.previewNoBrowser')
+                              : t('launch.previewNoWindowCapture')
+                      }
+                      disabled={!inst.preview.available}
+                      onClick={() => onPreview(inst.id, `#${idx + 1}`, inst.preview.transport, inst.preview.source)}
+                    >
+                      <Monitor className="h-3.5 w-3.5" />
+                    </QuickButton>
+                  )}
                   <span className="flex-1" />
                   {live && (
                     <QuickButton danger tooltip={t('launch.stop')} onClick={() => onStop(inst.id)}>
@@ -391,6 +426,7 @@ export function LaunchEntryEditor({
   const [target, setTarget] = useState<'web' | 'external'>(base?.target ?? 'web');
   const [autostart, setAutostart] = useState(base?.autostart ?? false);
   const [sandbox, setSandbox] = useState<'none' | 'light' | 'strict'>(base?.sandbox ?? 'none');
+  const [previewUrl, setPreviewUrl] = useState(base?.previewUrl ?? '');
   // strict 数值（编辑器用 GiB / % 全机两个友好单位；存盘换算回字节 / 万分比）
   const [memGiB, setMemGiB] = useState(memOf(base));
   const [cpuPercent, setCpuPercent] = useState(cpuOf(base));
@@ -461,6 +497,7 @@ export function LaunchEntryEditor({
       target,
       autostart: target === 'web' && autostart,
       sandbox,
+      previewUrl: previewUrl.trim(),
       ...(sandbox === 'strict'
         ? {
             sandboxLimits: {
@@ -532,6 +569,15 @@ export function LaunchEntryEditor({
               <Input
                 value={cwd}
                 onChange={(e) => setCwd(e.target.value)}
+                className="w-full bg-neutral-800 px-2.5 py-1.5 font-mono"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-11 text-neutral-400">{t('launch.fieldPreviewUrl')}</span>
+              <Input
+                value={previewUrl}
+                onChange={(e) => setPreviewUrl(e.target.value)}
+                placeholder="http://127.0.0.1:7333"
                 className="w-full bg-neutral-800 px-2.5 py-1.5 font-mono"
               />
             </label>

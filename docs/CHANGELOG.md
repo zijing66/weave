@@ -6,6 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **实时画面（只读预览）**：启动条目实例的窗口/页面实时嵌进 dashboard——实例行、项目卡火箭角标、对话头部三处入口；条目可填可选 `previewUrl`（http/https），填了走浏览器源（WebRTC 优先、失败自动 JPEG），否则由内置 Rust 采集 sidecar（scap：Windows WGC / macOS ScreenCaptureKit / Linux PipeWire）直出 JPEG；只读、断流保留最后一帧、JPEG 工具栏可临时改宽/质/帧率；设置页「实时预览」段配宽度/质量/帧率与浏览器源传输（缺省 WebRTC，失败自动回落 JPEG）；能力缺失逐条置灰说明；远程预览走联邦。桌面源带窗口选择器（多窗口可换、窗口消失可重选）；computer-use 类工具一开跑自动替该会话开预览；链路差自动降档并显示当前档位（手动档位优先）；页面导航后自动重捕获，WebRTC 上下文作废即切 JPEG。sidecar 二进制随伞包分发（按目标平台裁剪），协议版本握手校验，daemon 启动补杀残留。
 - **项目启动条目（launch entries）**：项目卡「启动进程」弹层——条目（启动命令）可增删改查、一键运行/停止、并行多实例切换进终端；落 `.weave/launch.json`（本机档案），双门 API（dashboard 面 + 项目 token 的 `/launch/*` 面）共用执行核；可随 Runtime Host 自启（autostart）；内置 MCP 新增第五枚服务 `weave-launch`（superagent 专属）、内置 skill `weave-launch` 教各项目会话用自家 token 管理启动条目；sandbox 资源限制档（light=低优先级 / strict=内存+CPU 硬限数值可配——CPU 按全机总容量百分比、机器规格随能力面下发供 AI 会话评估；Windows Job Object / Linux systemd-run，资源限制非安全隔离，能力探测不可用档自动置灰）；弹层实例列表只留活实例。
 - **报错可见性**：最新回合报错（尾气泡红框）→ 会话卡红框 + 项目卡红点，优先级压过一切状态色（2026-12-11 用户裁决）。
 - **轮询收敛 SSE 化**：弹幕两处（dashboard 弹幕层 + 访客分享页）零轮询——只接失效帧拉增量；live 滚动带数据进帧（`event.ingested` 帧带裁剪 payload），免每条回查 GET。

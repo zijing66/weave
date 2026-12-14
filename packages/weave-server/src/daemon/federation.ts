@@ -219,6 +219,12 @@ export const FEDERATION_SERVICES: readonly FederationServiceRow[] = [
       'Global search across session titles, conversation texts and project file names (q parameter) — results limited to the peer scope.',
   },
   {
+    service: 'launch.state',
+    effect: 'readonly',
+    description:
+      'Launch entries and instances of one project (preview availability included) — 403 when outside the peer scope.',
+  },
+  {
     service: 'projects.files',
     effect: 'readonly',
     description:

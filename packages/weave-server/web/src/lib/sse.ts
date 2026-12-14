@@ -55,6 +55,8 @@ export interface HookFrame {
   crossSessionMessage?: boolean;
   /** 任务清单工具触发位（文件面账的补拉触发）。 */
   taskTools?: boolean;
+  /** 工具名（Pre/PostToolUse）：computer-use 类工具自动开预览的判据。 */
+  tool?: string;
   /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
   rawSource?: string;
   /** live 滚动带素材：入库的归一化 payload 原文（capFields 已裁）——滚动带据它

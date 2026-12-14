@@ -70,6 +70,11 @@ export interface DaemonSettings {
   federation?: { discovery: boolean; enabled: boolean; autoAccept?: boolean };
   /** 终端开窗行为：落子后把隐藏的目标窗拉回可见（默认开；mirror of daemon settings）。 */
   terminalFocus?: { focusOnOpen: boolean };
+  /** 实时预览画质与传输（mirror of daemon settings）。 */
+  preview?: {
+    browser: { maxWidth: number; quality: number; fps: number; transport: 'webrtc' | 'jpeg' };
+    desktop: { maxWidth: number; quality: number; fps: number };
+  };
   /** mirror of daemon settings（web 不能 import 含 node:fs 的包；SettingsModal 另有本地扩展）。 */
   sessions?: {
     idleDays: number;

@@ -2,6 +2,17 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-14
+
+- **实时画面预览：桌面采集定案为 scap sidecar，显示器整屏弃用，桌面源 v1 只走 JPEG（用户裁决「监视器画面弃用，不实用没必要维护」「sidercar生命周期参考runtime host」）**：
+  - **采集方式 = WGC，不是图形钩子**：Windows 走 `Windows.Graphics.Capture`（与 OBS「窗口采集」同一 API），macOS ScreenCaptureKit，Linux PipeWire·X11，统一封装在 scap（MIT）里，三平台一份代码；被否：gdigrab（窗口级要自算裁剪、取的是合成桌面）、PrintWindow（慢、GPU 内容常黑）、xcap（窗口视频路径弱）、libobs（GPL + 体积）、三平台各写原生（多套维护）。**不设采集降级链**，scap 起不来即置灰并说明。
+  - **显示器整屏弃用**：只做窗口级，`ScreenSource` 只剩 page / window 两源。
+  - **桌面源 v1 只走 JPEG**：sidecar 内用纯 Rust JPEG 编码（无系统依赖、无 ffmpeg 动态库），WebRTC 需要 sidecar 再挂 H.264 编码器 + daemon 侧 RTP 打包，留作后续升级（协议 `encoders` 字段已留位）。浏览器源仍是 WebRTC 优先、失败自动 JPEG。
+  - **分发不做 optionalDependencies / postinstall 下载**：伞包 tgz 是唯一分发渠道且必须自包含（`npm -g <tgz>` 不解析 dependencies），二进制物理打进 tgz 的 `bin/screen-capture/<platform>-<arch>/`，跨平台发布由 CI 各平台各跑一次构建。
+  - **实测（本机，2026-12-14）**：断开的 RDP 会话下 WGC **完全不可用**——所有窗口的 `GraphicsCaptureItem.Size()` 都是 0×0，帧池创建报 E_INVALIDARG，显示器 DPI 查询 `FailedToGetMonitorSettings`，headless `getDisplayMedia` 报 `NotReadableError`；sidecar 提前判 0×0 给「无显示输出」的说明。连接态复测待补。
+  - **踩坑**：scap 0.0.8 的调用点只对得上 windows-capture 1.4.x（1.3 无 `Context`、1.5 改了 `WCSettings::new` 签名）——必须钉 `=1.4.4`，caret 范围会解析到 1.5 而编译失败。
+  - **Linux 例外**：scap 的 Linux 目标是 xdg-desktop-portal ScreenCast，窗口由系统选择框挑、`get_all_targets()` 返回空，不按 pid 定位。
+
 ## 2026-12-10
 
 - **claude rewind 根治迁移：读屏面板降级为兜底，结构化 `--bg` 直退通道上线（用户裁决「要保原 id」「所有 harness 同步评估」「尽量以精确的结构化数据为数据来源支持，而不是读屏」）**（0634857d / 38d5c7ea / ac0c3d98）：

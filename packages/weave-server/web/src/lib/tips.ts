@@ -87,6 +87,7 @@ export const TIPS: readonly Tip[] = [
   { key: 'tips.boot.28', surfaces: ['boot', 'login'] },
   // 通知发送面批（2026-12-13）
   { key: 'tips.boot.29', surfaces: ['boot', 'login'] },
+  { key: 'tips.boot.31', surfaces: ['boot', 'conv'] },
   { key: 'tips.boot.30', surfaces: ['boot', 'login'] },
 ];
 

@@ -1,0 +1,449 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Maximize2, Minimize2, Monitor, X } from 'lucide-react';
+import { useT } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
+
+/**
+ * 实时画面 pane（只读）：WebRTC 视频轨为主，失败自动回落 `/screen/ws` 二进制
+ * JPEG + ack 背压。状态机保证每一步都有出口，断流退避重连，失败不空白。
+ */
+
+export interface ScreenTarget {
+  instanceId: string;
+  label: string;
+  transport?: 'webrtc' | 'jpeg';
+  /** 桌面源只有 JPEG（sidecar 直出），不提供传输切换。 */
+  source?: 'browser' | 'desktop';
+  /** 远程实例：经本机 daemon 的联邦转发。 */
+  peerId?: string;
+}
+
+type PreviewState =
+  | 'starting'
+  | 'negotiating'
+  | 'awaiting-first-frame'
+  | 'streaming'
+  | 'reconnecting'
+  | 'failed'
+  | 'closed';
+
+const MAX_RETRIES = 3;
+
+export function ScreenPane({
+  target,
+  onClose,
+  mode = 'full',
+  onToggleFull,
+}: {
+  target: ScreenTarget | null;
+  onClose: () => void;
+  /** inline = 嵌在右栏（与对话互斥）；full = 全屏浮层。 */
+  mode?: 'inline' | 'full';
+  onToggleFull?: () => void;
+}) {
+  const t = useT();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [transport, setTransport] = useState<'webrtc' | 'jpeg'>(
+    target?.transport ?? (target?.source === 'desktop' ? 'jpeg' : 'webrtc'),
+  );
+  const [state, setState] = useState<PreviewState>('starting');
+  const [detail, setDetail] = useState<string | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
+  /** 本 pane 临时档位（只发改动项，未动过就不覆盖设置里的值）。 */
+  const [cfg, setCfg] = useState<{ maxWidth?: number; quality?: number; fps?: number }>({});
+  /** 桌面源：可重选的窗口候选（定位歧义 / 窗口消失后的出口）。 */
+  const [windows, setWindows] = useState<Array<{ id: number; title?: string }>>([]);
+  const [windowId, setWindowId] = useState<number | null>(null);
+  /** 失败后重连（重选窗口 / 重试）。 */
+  const [nonce, setNonce] = useState(0);
+  /** 链路差时服务端自动降到的档位（如实显示）。 */
+  const [tier, setTier] = useState<{ maxWidth: number; fps: number } | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const patchCfg = (patch: { maxWidth?: number; quality?: number; fps?: number }): void => {
+    const next = { ...cfg, ...patch };
+    setCfg(next);
+    setTier(null);
+    const socket = wsRef.current;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    // 全回到「默认」= 交还自动档（服务端恢复设置值并重新允许自适应）。
+    if (Object.values(next).every((v) => v === undefined)) socket.send(JSON.stringify({ type: 'config', auto: true }));
+    else socket.send(JSON.stringify({ type: 'config', ...next }));
+  };
+
+  useEffect(() => {
+    if (!target) return;
+    setTransport(target.transport ?? (target.source === 'desktop' ? 'jpeg' : 'webrtc'));
+    setHasFrame(false);
+    setWindows([]);
+    setWindowId(null);
+    setTier(null);
+  }, [target]);
+
+  useEffect(() => {
+    if (!target) return;
+    let ws: WebSocket | null = null;
+    let pc: RTCPeerConnection | null = null;
+    let closed = false;
+    let retries = 0;
+    let firstFrame = false;
+    let switched = false;
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const clearTimers = (): void => {
+      for (const timer of timers) clearTimeout(timer);
+      timers = [];
+    };
+    const schedule = (ms: number, fn: () => void): void => {
+      timers.push(setTimeout(fn, ms));
+    };
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+
+    const fail = (text: string): void => {
+      clearTimers();
+      setState('failed');
+      setDetail(text);
+    };
+
+    /** WebRTC 起不来：自动切 JPEG（只切一次）。 */
+    const fallback = (reason: string): void => {
+      if (switched || closed) return;
+      switched = true;
+      clearTimers();
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+      pc?.close();
+      pc = null;
+      setDetail(reason);
+      setTransport('jpeg');
+    };
+
+    const connectJpeg = (): void => {
+      if (closed) return;
+      setState(retries === 0 ? 'starting' : 'reconnecting');
+      setDetail(null);
+      firstFrame = false;
+      clearTimers();
+      schedule(5_000, () => setState((s) => (s === 'starting' ? 'negotiating' : s)));
+      schedule(15_000, () => setState((s) => (s === 'negotiating' ? 'awaiting-first-frame' : s)));
+      schedule(30_000, () => {
+        setState((s) => {
+          if (s === 'streaming' || s === 'failed' || s === 'closed') return s;
+          setDetail(t('preview.timeout'));
+          return 'failed';
+        });
+      });
+      const socket = new WebSocket(
+        target.peerId
+          ? `${proto}://${location.host}/federation/screen/ws?peerId=${encodeURIComponent(target.peerId)}&instanceId=${encodeURIComponent(target.instanceId)}`
+          : `${proto}://${location.host}/screen/ws?instanceId=${encodeURIComponent(target.instanceId)}`,
+      );
+      socket.binaryType = 'arraybuffer';
+      ws = socket;
+      wsRef.current = socket;
+      socket.onopen = () => {
+        if (target.source !== 'desktop') return;
+        socket.send(JSON.stringify({ type: 'windows' }));
+        if (windowId !== null) socket.send(JSON.stringify({ type: 'select-window', windowId }));
+      };
+      socket.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data) as {
+              type?: string;
+              status?: string;
+              detail?: string;
+              error?: string;
+              windows?: Array<{ id: number; title?: string }>;
+              tier?: { maxWidth: number; fps: number };
+            };
+            if (msg.type === 'windows') setWindows(msg.windows ?? []);
+            else if (msg.type === 'tier' && msg.tier) setTier(msg.tier);
+            else if (msg.type === 'error') setDetail(msg.error ?? t('preview.failed'));
+            else if (msg.type === 'status' && msg.status === 'failed') fail(msg.detail ?? t('preview.failed'));
+            else if (msg.type === 'status' && msg.status === 'closed') {
+              setState('closed');
+              setDetail(msg.detail ?? null);
+            }
+          } catch {
+            // 非 JSON 文本忽略
+          }
+          return;
+        }
+        const jpeg = new Blob([ev.data as ArrayBuffer], { type: 'image/jpeg' });
+        void createImageBitmap(jpeg).then((bitmap) => {
+          const canvas = canvasRef.current;
+          if (!canvas) {
+            bitmap.close();
+            return;
+          }
+          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+          }
+          canvas.getContext('bitmaprenderer')?.transferFromImageBitmap(bitmap);
+          if (!firstFrame) {
+            firstFrame = true;
+            setHasFrame(true);
+            setState('streaming');
+          }
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ack' }));
+        });
+      };
+      socket.onclose = () => {
+        if (closed || switched) return;
+        if (retries >= MAX_RETRIES) {
+          fail(t('preview.disconnected'));
+          return;
+        }
+        retries += 1;
+        setState('reconnecting');
+        schedule(500 * 2 ** retries, connectJpeg);
+      };
+      socket.onerror = () => socket.close();
+    };
+
+    const connectWebrtc = (): void => {
+      if (closed) return;
+      setState('starting');
+      setDetail(null);
+      firstFrame = false;
+      clearTimers();
+      schedule(5_000, () => setState((s) => (s === 'starting' ? 'negotiating' : s)));
+      schedule(20_000, () => {
+        if (!firstFrame) fallback(t('preview.webrtcTimeout'));
+      });
+      const socket = new WebSocket(
+        target.peerId
+          ? `${proto}://${location.host}/federation/screen/signal?peerId=${encodeURIComponent(target.peerId)}&instanceId=${encodeURIComponent(target.instanceId)}`
+          : `${proto}://${location.host}/screen/signal?instanceId=${encodeURIComponent(target.instanceId)}`,
+      );
+      ws = socket;
+      wsRef.current = socket;
+      const peer = new RTCPeerConnection({ iceServers: [] });
+      pc = peer;
+      const markFrame = (): void => {
+        if (firstFrame) return;
+        firstFrame = true;
+        setHasFrame(true);
+        setState('streaming');
+      };
+      peer.ontrack = (ev) => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = ev.streams[0] ?? new MediaStream([ev.track]);
+        video.onloadeddata = markFrame;
+        void video.play().then(markFrame).catch(() => {});
+      };
+      peer.onicecandidate = (ev) => {
+        if (ev.candidate && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'candidate', candidate: ev.candidate.candidate, mid: ev.candidate.sdpMid ?? '0' }));
+        }
+      };
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === 'connected' && !firstFrame) {
+          // 等 track 首帧
+        }
+        if (peer.connectionState === 'failed') fallback(t('preview.webrtcFailed'));
+      };
+      socket.onmessage = (ev) => {
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (msg.type === 'answer' && typeof msg.sdp === 'string') {
+          void peer.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        } else if (msg.type === 'candidate' && typeof msg.candidate === 'string') {
+          void peer.addIceCandidate({ candidate: msg.candidate, sdpMid: String(msg.mid ?? '0') }).catch(() => {});
+        } else if (msg.type === 'failed') {
+          fallback(String(msg.error ?? t('preview.webrtcFailed')));
+        } else if (msg.type === 'pcstate' && msg.state === 'failed') {
+          fallback(t('preview.webrtcFailed'));
+        }
+      };
+      socket.onclose = () => {
+        if (!closed && !switched && !firstFrame) fallback(t('preview.webrtcFailed'));
+      };
+      socket.onerror = () => socket.close();
+    };
+
+    if (transport === 'webrtc') connectWebrtc();
+    else connectJpeg();
+
+    return () => {
+      closed = true;
+      clearTimers();
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+      pc?.close();
+    };
+  }, [target, transport, t, nonce]);
+
+  if (!target) return null;
+
+  /** 失败详情的人话：macOS 权限拒绝给去系统设置的指引（pane 在观看端，开不了 A 的设置）。 */
+  const detailText = (raw: string | null): string | null =>
+    raw?.startsWith('permission-denied') ? t('preview.permissionDenied') : raw;
+
+  const statusText =
+    state === 'starting'
+      ? t('preview.starting')
+      : state === 'negotiating'
+        ? t('preview.negotiating')
+        : state === 'awaiting-first-frame'
+          ? t('preview.awaiting')
+          : state === 'reconnecting'
+            ? t('preview.reconnecting')
+            : state === 'failed'
+              ? (detailText(detail) ?? t('preview.failed'))
+              : state === 'closed'
+                ? (detailText(detail) ?? t('preview.closed'))
+                : null;
+
+  const content = (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-edge/[0.08] px-3 py-2">
+        <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
+        <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{target.label}</span>
+        {transport === 'jpeg' && (
+          <div className="flex shrink-0 items-center gap-1 text-10 text-neutral-400">
+            {(
+              [
+                ['preview.width', 'maxWidth', [640, 960, 1280, 1920]],
+                ['preview.quality', 'quality', [40, 60, 80]],
+                ['preview.fps', 'fps', [5, 10, 15, 30]],
+              ] as const
+            ).map(([label, key, values]) => (
+              <label key={key} className="flex items-center gap-0.5">
+                <span className="max-sm:hidden">{t(label)}</span>
+                <select
+                  value={cfg[key] ?? ''}
+                  onChange={(e) => patchCfg({ [key]: Number(e.target.value) })}
+                  className="rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
+                >
+                  <option value="">{t('preview.auto')}</option>
+                  {values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            {tier && Object.values(cfg).every((v) => v === undefined) && (
+              <span className="shrink-0 text-amber-300/80" title={tier.maxWidth < 1280 ? t('preview.lowRes') : undefined}>
+                {t('preview.autoTier')} {tier.maxWidth}/{tier.fps}fps
+              </span>
+            )}
+          </div>
+        )}
+        {target.source === 'desktop' && windows.length > 0 && (
+          <label className="flex shrink-0 items-center gap-0.5 text-10 text-neutral-400">
+            <span className="max-sm:hidden">{t('preview.window')}</span>
+            <select
+              value={windowId ?? ''}
+              onChange={(e) => {
+                const id = e.target.value ? Number(e.target.value) : null;
+                setWindowId(id);
+                setDetail(null);
+                setState('starting');
+                if (id !== null && state !== 'failed' && wsRef.current?.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(JSON.stringify({ type: 'select-window', windowId: id }));
+                } else {
+                  setNonce((n) => n + 1);
+                }
+              }}
+              className="max-w-40 rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
+            >
+              <option value="">{t('preview.windowAuto')}</option>
+              {windows.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.title || `#${w.id}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {target.source === 'desktop' && state === 'failed' && (
+          <button
+            type="button"
+            onClick={() => {
+              setHasFrame(false);
+              setDetail(null);
+              setNonce((n) => n + 1);
+            }}
+            className="shrink-0 rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.12] hover:text-neutral-200"
+          >
+            {t('preview.reselect')}
+          </button>
+        )}
+        {target.source !== 'desktop' && (
+          <button
+            type="button"
+            onClick={() => {
+              setHasFrame(false);
+              setTransport((v) => (v === 'webrtc' ? 'jpeg' : 'webrtc'));
+            }}
+            title={t('preview.switchTransport')}
+            className="shrink-0 rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.12] hover:text-neutral-200"
+          >
+            {transport === 'webrtc' ? 'WebRTC' : 'JPEG'}
+          </button>
+        )}
+        {statusText && (
+          <span className={cn('shrink-0 text-11', state === 'failed' ? 'text-red-300' : 'text-neutral-400')}>
+            {statusText}
+          </span>
+        )}
+        {onToggleFull && (
+          <button
+            type="button"
+            aria-label={mode === 'inline' ? t('preview.fullscreen') : t('preview.restore')}
+            onClick={onToggleFull}
+            className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-100"
+          >
+            {mode === 'inline' ? <Maximize2 className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={t('common.close')}
+          onClick={onClose}
+          className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {transport === 'webrtc' ? (
+          <video ref={videoRef} muted playsInline autoPlay className="block h-full w-full object-contain" />
+        ) : (
+          <canvas ref={canvasRef} className="block h-full w-full object-contain" />
+        )}
+        {!hasFrame && (
+          <div className="absolute inset-0 grid place-items-center text-xs text-neutral-500">
+            {state === 'failed' ? (detailText(detail) ?? t('preview.failed')) : t('preview.waiting')}
+          </div>
+        )}
+        {target.source !== 'desktop' && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/40 px-3 py-1 text-10 text-neutral-400">
+            {t('preview.readonlyHint')}
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  if (mode === 'inline') {
+    return <div className="flex h-full min-h-0 flex-col bg-black/95">{content}</div>;
+  }
+  return createPortal(<div className="fixed inset-0 z-50 flex flex-col bg-black/90">{content}</div>, document.body);
+}

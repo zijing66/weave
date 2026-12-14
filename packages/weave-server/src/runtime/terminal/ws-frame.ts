@@ -3,8 +3,8 @@ import type { Duplex } from 'node:stream';
 
 /**
  * RFC6455 最小实现（B3）：只做服务端要用的子集——文本帧收发、ping/pong、close、
- * 掩码解码。不做：扩展/压缩、分片续帧（终端消息单帧足够，64KB 上限内拒绝超长）、
- * 二进制帧（协议全 JSON 文本）。零依赖（自包含发布纪律，与 SSE 同路线）。
+ * 掩码解码。不做：扩展/压缩、分片续帧（终端消息单帧足够，64KB 上限内拒绝超长）。
+ * 二进制仅下行（画面帧）；上行协议仍全 JSON 文本。零依赖（自包含发布纪律，与 SSE 同路线）。
  */
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -53,6 +53,10 @@ export function writeFrame(socket: Duplex, opcode: number, payload: string | Buf
 
 export function writeText(socket: Duplex, text: string): void {
   writeFrame(socket, 0x1, text);
+}
+
+export function writeBinary(socket: Duplex, data: Buffer): void {
+  writeFrame(socket, 0x2, data);
 }
 
 export function writeClose(socket: Duplex, code = 1000): void {

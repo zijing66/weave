@@ -92,6 +92,8 @@ export interface DaemonSettings {
   backup?: BackupSettings;
   /** 终端开窗行为（落子后拉回可见——读时归一化）。 */
   terminalFocus?: TerminalFocusSettings;
+  /** 实时预览画质与传输（读时归一化）。 */
+  preview?: PreviewSettings;
 }
 
 export interface HooksSettings {
@@ -152,6 +154,17 @@ export interface TerminalFocusSettings {
 
 export const DEFAULT_TERMINAL_FOCUS_SETTINGS: TerminalFocusSettings = {
   focusOnOpen: true,
+};
+
+/** 实时预览的画质档（浏览器源与桌面源分开）；宽度封顶 1920，帧率/质量有界。 */
+export interface PreviewSettings {
+  browser: { maxWidth: number; quality: number; fps: number; transport: 'webrtc' | 'jpeg' };
+  desktop: { maxWidth: number; quality: number; fps: number };
+}
+
+export const DEFAULT_PREVIEW_SETTINGS: PreviewSettings = {
+  browser: { maxWidth: 1280, quality: 60, fps: 30, transport: 'webrtc' },
+  desktop: { maxWidth: 1280, quality: 60, fps: 15 },
 };
 
 /**
@@ -313,6 +326,7 @@ export const DEFAULT_SESSION_ARCHIVE_DAYS = 5;
 export const DEFAULT_SESSIONS_SETTINGS: SessionsSettings = {
   idleDays: DEFAULT_SESSION_IDLE_DAYS,
   archiveDays: DEFAULT_SESSION_ARCHIVE_DAYS,
+  autoRevive: DEFAULT_AUTO_REVIVE_SETTINGS,
 };
 
 export const DEFAULT_EXTENSION_STALE_MS = 10 * 60_000;
@@ -413,6 +427,7 @@ export const DEFAULT_DAEMON_SETTINGS: DaemonSettings = {
   federation: DEFAULT_FEDERATION_SETTINGS,
   backup: DEFAULT_BACKUP_SETTINGS,
   terminalFocus: DEFAULT_TERMINAL_FOCUS_SETTINGS,
+  preview: DEFAULT_PREVIEW_SETTINGS,
 };
 
 /** Coerce a stored locale to a supported one (whitelist, never throws). */
@@ -630,6 +645,29 @@ function mergeDefaults(raw: unknown): DaemonSettings {
     federation,
     backup: normalizeBackup(obj.backup),
     terminalFocus: normalizeTerminalFocus(obj.terminalFocus),
+    preview: normalizePreview(obj.preview),
+  };
+}
+
+/** preview 段归一：数值夹取（宽 320-1920 / 质量 10-100 / 帧率 1-60），坏值落默认。 */
+export function normalizePreview(raw: unknown): PreviewSettings {
+  const obj = (raw ?? {}) as Partial<PreviewSettings>;
+  const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback;
+  const browser = (obj.browser ?? {}) as Partial<PreviewSettings['browser']>;
+  const desktop = (obj.desktop ?? {}) as Partial<PreviewSettings['desktop']>;
+  return {
+    browser: {
+      maxWidth: clamp(browser.maxWidth, 320, 1920, DEFAULT_PREVIEW_SETTINGS.browser.maxWidth),
+      quality: clamp(browser.quality, 10, 100, DEFAULT_PREVIEW_SETTINGS.browser.quality),
+      fps: clamp(browser.fps, 1, 60, DEFAULT_PREVIEW_SETTINGS.browser.fps),
+      transport: browser.transport === 'jpeg' ? 'jpeg' : 'webrtc',
+    },
+    desktop: {
+      maxWidth: clamp(desktop.maxWidth, 320, 1920, DEFAULT_PREVIEW_SETTINGS.desktop.maxWidth),
+      quality: clamp(desktop.quality, 10, 100, DEFAULT_PREVIEW_SETTINGS.desktop.quality),
+      fps: clamp(desktop.fps, 1, 60, DEFAULT_PREVIEW_SETTINGS.desktop.fps),
+    },
   };
 }
 
@@ -700,6 +738,8 @@ const KEYS = {
   terminalFocus: 'terminal.focusConfig',
   /** 整段 JSON：会话自动拉起（enabled/reasons）。 */
   autoRevive: 'sessions.autoRevive',
+  /** 整段 JSON：实时预览画质与传输。 */
+  preview: 'preview.config',
 } as const;
 
 /** 测试注入（内存库）；null = 未注入。 */
@@ -806,6 +846,9 @@ function fromMap(map: Map<string, string>): DaemonSettings {
     ...(jsonOf(map.get(KEYS.terminalFocus)) != null
       ? { terminalFocus: jsonOf(map.get(KEYS.terminalFocus)) as Partial<TerminalFocusSettings> }
       : {}),
+    ...(jsonOf(map.get(KEYS.preview)) != null
+      ? { preview: jsonOf(map.get(KEYS.preview)) as Partial<PreviewSettings> }
+      : {}),
   });
 }
 
@@ -868,6 +911,7 @@ function toEntries(settings: DaemonSettings): [string, string][] {
       KEYS.terminalFocus,
       JSON.stringify(settings.terminalFocus ?? DEFAULT_TERMINAL_FOCUS_SETTINGS),
     ],
+    [KEYS.preview, JSON.stringify(settings.preview ?? DEFAULT_PREVIEW_SETTINGS)],
   ];
 }
 

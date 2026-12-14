@@ -46,6 +46,8 @@ export function terminalUpgradeHandler(
     agentInstances?: { get(id: string): { harnessSessionId?: string } | null };
   },
   gateway: TerminalGateway,
+  /** 不是本端点的 upgrade：交给路由链的下一环（缺省 404）。 */
+  onFallback?: (req: IncomingMessage, socket: Duplex, head: Buffer) => void,
 ): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   return (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = (() => {
@@ -56,7 +58,10 @@ export function terminalUpgradeHandler(
       }
     })();
     if (!url || url.pathname !== '/terminals/ws') {
-      // 不是本端点的 upgrade：拒绝（daemon 目前没有其它 WS 端点）
+      if (onFallback) {
+        onFallback(req, socket, head);
+        return;
+      }
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;

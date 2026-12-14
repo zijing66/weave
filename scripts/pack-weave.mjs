@@ -141,6 +141,8 @@ export async function packWeaveTgz({ skipBuild = false } = {}) {
   if (!skipBuild) {
     run('pnpm build');
     run('pnpm build:web');
+    // 桌面采集 sidecar：本平台产物放进包内落点（跨平台发布由 CI 各平台各跑一次）。
+    run('pnpm build:screen');
   }
 
   /** Lockstep is the norm, but exact versions come from each package itself. */
@@ -205,6 +207,22 @@ export async function packWeaveTgz({ skipBuild = false } = {}) {
     const gaps = manifestGaps(manifest, dest);
     if (gaps.length > 0) {
       throw new Error(`${pkg.name}: manifest 引用的文件未入包（cp 漏拷？）→ ${gaps.join(', ')}`);
+    }
+  }
+
+  // 桌面采集 sidecar 二进制同样按目标平台裁（跨平台发布各出一枚 tgz；'all' 全留）。
+  {
+    const binDir = path.join(stage, 'node_modules', '@weavecode', 'server', 'bin', 'screen-capture');
+    const keep = resolvePackTargetPlatform();
+    if (keep !== 'all') {
+      const entries = await readdir(binDir, { withFileTypes: true }).catch(() => []);
+      const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      if (!dirs.includes(keep)) {
+        throw new Error(`bin/screen-capture 缺目标平台产物 ${keep}（先 pnpm build:screen）`);
+      }
+      for (const name of prebuildDirsToPrune(dirs, keep)) {
+        await rm(path.join(binDir, name), { recursive: true, force: true });
+      }
     }
   }
 

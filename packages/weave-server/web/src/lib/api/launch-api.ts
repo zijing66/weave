@@ -14,6 +14,8 @@ export interface LaunchEntryRow {
   sandbox: 'none' | 'light' | 'strict';
   /** strict 档硬限数值（缺省 = server 侧 1 GiB / 25% 全机）。 */
   sandboxLimits?: { memoryBytes?: number; cpuRate?: number };
+  /** 实时预览地址（http/https）；缺省 = 不可预览。 */
+  previewUrl?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -21,7 +23,19 @@ export interface LaunchEntryRow {
 /** 条目状态面（/launch/state 的行形）。 */
 export interface LaunchStateEntry {
   entry: LaunchEntryRow;
-  live: Array<{ id: string; status: string; createdAt: string; startedAt: string | null }>;
+  live: Array<{
+    id: string;
+    status: string;
+    createdAt: string;
+    startedAt: string | null;
+    harnessSessionId: string | null;
+    preview: {
+      available: boolean;
+      reason?: 'no-browser' | 'no-window-capture' | 'no-process';
+      transport?: 'webrtc' | 'jpeg';
+      source?: 'browser' | 'desktop';
+    };
+  }>;
   /** 全量实例（含 exited/failed）按 createdAt 升序——pane 序号 #rank 的账。 */
   history: Array<{
     id: string;
@@ -29,6 +43,12 @@ export interface LaunchStateEntry {
     exitCode: number | null;
     errorMessage: string | null;
     createdAt: string;
+    preview: {
+      available: boolean;
+      reason?: 'no-browser' | 'no-window-capture' | 'no-process';
+      transport?: 'webrtc' | 'jpeg';
+      source?: 'browser' | 'desktop';
+    };
   }>;
 }
 

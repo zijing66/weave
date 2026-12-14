@@ -9,18 +9,18 @@ weave 是 coding agent 的 harness：在项目里接线 hook，把 agent 会话�
 
 ## 数据目录
 
-Windows `%APPDATA%\weave\`，macOS/Linux `~/.config/weave/`：
+Windows `%APPDATA%\weave\`，macOS/Linux `~/.config/weave/`。三档：`data/` 实体数据随迁移、`local/` 本机身份不迁移、`cache/` 可弃不迁移：
 
 | 路径 | 内容 |
 |---|---|
-| `weave.db` | SQLite（项目/会话/事件/序列/订阅） |
-| `auth.json` | 密码 scrypt hash、会话签名密钥、本机令牌（0600，不进设置面） |
-| `initial-password` | 首启随机密码，CLI 领取一次即删 |
-| `push.json` | Web Push VAPID 密钥（0600） |
-| `ai.json` | AI 助手的上游 API key（0600，只写不回显） |
-| `market/<id>/` | 资源市场副本：内置仓 = `weave`，导入的市场各一份 |
-| `certs/` | 局域网 HTTPS 自签证书 |
-| `hooks/promptbox/` | prompt 兜底队列（daemon 只写、会话侧消费） |
+| `data/weave.db` | SQLite（项目/会话/事件/序列/订阅） |
+| `local/auth.json` | 密码 scrypt hash、会话签名密钥、本机令牌（0600，不进设置面） |
+| `local/initial-password` | 首启随机密码，CLI 领取一次即删 |
+| `local/push.json` | Web Push VAPID 密钥（0600） |
+| `local/ai.json` | AI 助手的上游 API key（0600，只写不回显） |
+| `data/market/<id>/` | 资源市场副本：内置仓 = `weave`，导入的市场各一份 |
+| `local/certs/` | 局域网 HTTPS 自签证书 |
+| `cache/hooks/promptbox/` | prompt 兜底队列（daemon 只写、会话侧消费） |
 
 ## CLI 命令
 
@@ -53,26 +53,27 @@ Windows `%APPDATA%\weave\`，macOS/Linux `~/.config/weave/`：
   - **问答**：远程作答阻塞中的 AskUserQuestion / 权限确认（数字键序镜像进终端模态框）；
   - **消息**：向其他会话发 prompt（原生中继 → 终端兜底 → 队列三层自动降级）、序列编排；
   - **提醒订阅**：目标会话 idle / 回合结束 / 消息失败时通知（页面 toast + 浏览器通知 + Web Push 三通道，外加**外发通道**扇出——企微/飞书/钉钉群机器人、飞书/钉钉应用机器人、邮件，设置页「通知」段配置，每通道可按类型测试发送；通道选择按项目/会话级联，应用通道的目标群也在那里指定；AI 会话经 weave-notify MCP / skill 发通知、文件与卡片）；
-  - **AI 助手**：右下角浮层问答，走服务端代理（地址/模型在设置，key 落 `ai.json`）；
+  - **实时画面**：启动条目实例的窗口/页面只读预览——实例行、项目卡火箭角标、对话头部三处入口；条目填 `previewUrl` 走浏览器源（WebRTC 优先、失败自动 JPEG），否则截该实例窗口（JPEG）；断流保留最后一帧，设置页「实时预览」段调宽度/质量/帧率与传输，远程预览经联邦；
+  - **AI 助手**：右下角浮层问答，走服务端代理（地址/模型在设置，key 落 `local/ai.json`）；
   - **资源市场 / 工具箱**：市场导入与内置包启用（见下）。
 
 ## 认证、监听与 HTTPS
 
 - 凭据三种：密码登录（`weave_session` cookie 30 天）、本机令牌 `x-weave-local`（CLI 与 hook 免密，同机即管理员）、改密仅 CLI。
-- 监听：settings `server.bindHost`（默认 `0.0.0.0`，可收 `127.0.0.1`）；HTTPS 走 `server.tlsPort`（默认 6443、0 关），自签证书自动重签。手机要系统通知必须走 HTTPS origin。
+- 监听：**单端口 HTTPS**（HTTP 已下线），按 settings `server.bindHost` 绑定（默认 `0.0.0.0`，可收 `127.0.0.1`）；自签证书落 `local/certs`、自动重签。手机要系统通知必须走 HTTPS origin。
 - 访问地址清单：`weave daemon status` 或设置页 `urls`，同源派生。
 
 ## 资源三层与包形态
 
-- 三层互不越级：**市场副本层**（`market/<id>/` 导入/移除）→ **安装层**（装进项目/全局位）→ **启用层**（开关，关≠卸载）。
+- 三层互不越级：**市场副本层**（`data/market/<id>/` 导入/移除）→ **安装层**（装进项目/全局位）→ **启用层**（开关，关≠卸载）。
 - 包形态（`weave.json` 的 `kind`）：`skill`（`skills/<名>/SKILL.md`）、`rule`（weave 规则包）、`mod`（hooks.json + Register API，宿主 ≥ 2.1.287）、`hook`（classic hooks）、`surface`（裸 commands/agents/skills 解包进项目）。
 - 带 `.claude-plugin/plugin.json` 的 CC 包：启用 = Claude 全局安装 + 项目开关；注册键 `<名>@<市场>`（内置 = `@weave`）。
-- 内置包：weave-user-guide（本手册）、weave-plugin-creator（插件开发指南）、md-lint（markdown 规则）、file-guard / mission-control（mod）。
+- 内置包：weave-user-guide（本手册）、weave-plugin-creator（插件开发指南）、weave-launch / weave-notify / weave-relay / weave-orchestration（启动条目、外发通知、跨会话投递、编排）、八条通用工作法 skill、weave-pet-hatcher、md-lint（markdown 规则）、file-guard / mission-control（mod）。
 
 ## 排障速查
 
 - **会话不出现**：`weave doctor` 逐项查；确认 hook 已随 `weave init` 落位、daemon 在跑（`weave daemon status`）。
-- **dashboard 打不开/401**：密码在 `initial-password`（首启）或 `weave chpass` 重置；本机 curl 带 `x-weave-local`（令牌在 `auth.json`）。
-- **手机收不到通知**：必须 HTTPS 访问（`server.tlsPort`）、浏览器通知权限、订阅一次 Web Push。
+- **dashboard 打不开/401**：密码在 `local/initial-password`（首启）或 `weave chpass` 重置；本机 curl 带 `x-weave-local`（令牌在 `local/auth.json`）。
+- **手机收不到通知**：必须 HTTPS 访问（daemon 单端口 HTTPS）、浏览器通知权限、订阅一次 Web Push。
 - **包启用了没生效**：mod 看宿主版本闸；CC 包看 `claude plugin list` 是否有 `<名>@weave`；规则类包首见默认停用，需在 Hooks 规则面再开。
 - **消息发出去没动静**：目标会话可能 Held/Refused（发送侧判不了），看在途角标与 `stalled` 状态，可手动重发。

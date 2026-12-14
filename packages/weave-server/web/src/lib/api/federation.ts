@@ -1,4 +1,5 @@
 import { apiFetch } from './client';
+import type { LaunchStateEntry } from './launch-api';
 
 /**
  * 联邦数据面（F1 全量）：peer 注册表 + pairing 全链（含出站 initiate）+ caps 互报
@@ -86,6 +87,16 @@ export const federationApi = {
   /** 对端只读 sessions 代理（F2 跨机角色卡/跨机看板的数据源）。 */
   peerSessions: (peerId: string) =>
     apiFetch<PeerSessionsView>(`/federation/peers/${encodeURIComponent(peerId)}/sessions`),
+  /** 对端可见项目（远程预览的项目选择面）。 */
+  peerProjects: (peerId: string) =>
+    apiFetch<{ projects: Array<{ id: number; name: string; path: string }> }>(
+      `/federation/peers/${encodeURIComponent(peerId)}/projects`,
+    ),
+  /** 对端启动条目与实例（远程预览的实例选择面）。 */
+  peerLaunchState: (peerId: string, projectId: number) =>
+    apiFetch<{ entries: LaunchStateEntry[] }>(
+      `/federation/peers/${encodeURIComponent(peerId)}/launch/state?projectId=${projectId}`,
+    ),
 };
 
 export interface RpgInvitationView {

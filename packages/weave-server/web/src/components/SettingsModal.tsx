@@ -38,6 +38,7 @@ import {
   Info,
   Languages,
   Loader2,
+  Monitor,
   Paperclip,
   Power,
   RefreshCw,
@@ -140,6 +141,7 @@ const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
   { id: 'general', key: 'settings.sectionGeneral', icon: Settings },
   { id: 'service', key: 'settings.sectionService', icon: Server },
   { id: 'sessions', key: 'settings.sectionSessions', icon: Clock },
+  { id: 'preview', key: 'settings.sectionPreview', icon: Monitor },
   { id: 'data', key: 'settings.sectionData', icon: Database },
   { id: 'backup', key: 'settings.backupTitle', icon: DatabaseBackup },
   { id: 'notify', key: 'settings.sectionNotify', icon: Bell },
@@ -1073,6 +1075,85 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               ))}
             </div>
           </div>
+          </SettingsSection>
+
+          <SettingsSection id="preview" icon={Monitor} title={t('settings.sectionPreview')}>
+          <p className="text-11 text-neutral-500">{t('settings.previewHint')}</p>
+
+          {(
+            [
+              ['browser', t('settings.previewBrowser')],
+              ['desktop', t('settings.previewDesktop')],
+            ] as const
+          ).map(([kind, label]) => {
+            const section = settings?.preview?.[kind];
+            const set = (patch: Partial<NonNullable<typeof section>>): void =>
+              setSettings((s) =>
+                s
+                  ? {
+                      ...s,
+                      preview: {
+                        browser: s.preview?.browser ?? { maxWidth: 1280, quality: 60, fps: 30, transport: 'webrtc' },
+                        desktop: s.preview?.desktop ?? { maxWidth: 1280, quality: 60, fps: 15 },
+                        [kind]: { ...(section ?? {}), ...patch },
+                      },
+                    }
+                  : s,
+              );
+            return (
+              <div key={kind} className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+                  <Monitor className="h-3.5 w-3.5 text-neutral-500" />
+                  {label}
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-11 text-neutral-500">{t('settings.previewWidth')}</span>
+                  <NumberStepper
+                    value={section?.maxWidth ?? 1280}
+                    min={320}
+                    max={1920}
+                    step={160}
+                    onChange={(v) => set({ maxWidth: v })}
+                    title={t('settings.previewWidth')}
+                  />
+                  <span className="text-11 text-neutral-500">{t('settings.previewQuality')}</span>
+                  <NumberStepper
+                    value={section?.quality ?? 60}
+                    min={10}
+                    max={100}
+                    step={5}
+                    onChange={(v) => set({ quality: v })}
+                    title={t('settings.previewQuality')}
+                  />
+                  <span className="text-11 text-neutral-500">{t('settings.previewFps')}</span>
+                  <NumberStepper
+                    value={section?.fps ?? (kind === 'browser' ? 30 : 15)}
+                    min={1}
+                    max={60}
+                    onChange={(v) => set({ fps: v })}
+                    title={t('settings.previewFps')}
+                  />
+                </div>
+                <p className="text-10 text-neutral-500">{t('settings.previewWidthHint')}</p>
+                {kind === 'browser' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-11 text-neutral-500">{t('settings.previewTransport')}</span>
+                    <Combobox
+                      className="w-40 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
+                      value={settings?.preview?.browser?.transport ?? 'webrtc'}
+                      options={[
+                        { value: 'webrtc', label: t('settings.previewTransportWebrtc') },
+                        { value: 'jpeg', label: t('settings.previewTransportJpeg') },
+                      ]}
+                      onChange={(v) => set({ transport: v as 'webrtc' | 'jpeg' })}
+                    />
+                    <span className="text-10 text-neutral-500">{t('settings.previewTransportHint')}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
           </SettingsSection>
 
           <SettingsSection id="data" icon={Database} title={t('settings.sectionData')}>

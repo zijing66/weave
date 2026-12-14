@@ -118,7 +118,11 @@ describe('daemon /settings and /projects/:id/open routes', () => {
       locale: 'zh-CN',
       hooks: { enabled: true },
       events: { retentionDays: 90 }, // 事件日志保留期（归一化补默认）
-      sessions: { idleDays: 90, archiveDays: 5 }, // 无操作会话闲置移除窗 + 归档延迟（归一化补默认）
+      sessions: {
+        idleDays: 90,
+        archiveDays: 5,
+        autoRevive: { enabled: true, reasons: ['abnormalEnd', 'crons'] }, // 无操作会话闲置移除窗 + 归档延迟 + 重启自动拉起（归一化补默认）
+      },
       startup: { launchOnLogin: false }, // 开机自启（归一化补默认，默认关）
       server: { bindHost: '0.0.0.0' }, // 监听绑定（归一化补默认；单端口 HTTPS，无独立 TLS 端口）
       ai: { baseUrl: '', model: '', apiKey: null, apiKeySet: false }, // AI 助手（归一化补默认，默认未配置；key 回显 null）
@@ -129,6 +133,10 @@ describe('daemon /settings and /projects/:id/open routes', () => {
       federation: { discovery: false, enabled: false, autoAccept: false }, // 联邦与发现（归一化补默认，双关——安全红线；autoAccept 邀请自动接受默认关）
       backup: { enabled: true, hour: 1, includeHistory: false, retentionDays: 7 }, // 每日备份（归一化补默认：开、凌晨 1 点、不含历史、留 7 天）
       terminalFocus: { focusOnOpen: true }, // 终端开窗行为（归一化补默认：调起拉回可见）
+      preview: {
+        browser: { maxWidth: 1280, quality: 60, fps: 30, transport: 'webrtc' },
+        desktop: { maxWidth: 1280, quality: 60, fps: 15 },
+      }, // 实时预览档位（归一化补默认）
     });
     // 保存即对账自启动项（spy 记录；缺省 false → 注销）
     expect(autoStartCalls).toEqual([false]);

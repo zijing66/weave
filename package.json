@@ -25,6 +25,7 @@
   "scripts": {
     "build": "tsc -b && node scripts/minify-dist.mjs && cd packages/weave-templates && node copy-templates.mjs",
     "build:web": "pnpm -C packages/weave-server build:web",
+    "build:screen": "cargo build --release --manifest-path packages/screen-capture/Cargo.toml --bin weave-screen && node scripts/copy-screen-binary.mjs",
     "dev": "tsx watch --conditions=development packages/weave-cli/src/main.ts",
     "dev:server": "tsx watch --conditions=development packages/weave-server/src/daemon/dev-entry.ts",
     "dev:web": "pnpm -C packages/weave-server dev:web",

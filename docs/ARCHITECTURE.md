@@ -14,14 +14,14 @@ flowchart TD
   end
 
   subgraph hpkg["@weavecode/harness · 抽象定义的家"]
-    D1["driver.ts ★槽清单唯一权威<br/>10 能力槽接口 + HarnessDriver<br/>+ HarnessRegistry（先到先得）"]
+    D1["driver.ts ★槽清单唯一权威<br/>24 能力槽接口 + HarnessDriver<br/>+ HarnessRegistry（先到先得）"]
     D2["init/pipeline.ts<br/>InitPipeline（模板方法①）"]
     D3["registry-wiring.ts<br/>HARNESS_DRIVERS 总表<br/>+ createRuntimeRegistry"]
-    subgraph CL["claude/ · 9 槽实现"]
-      C1["assets · events · resume · detect ·<br/>plugins · pluginState · messaging · questions · capture"]
+    subgraph CL["claude/ · 21 槽实现"]
+      C1["除 init（cli 模板）/ logs / provision 外的全部槽"]
     end
-    subgraph CX["codex/ · 4 槽实现"]
-      X1["assets · detect · pluginState · messaging<br/>（events / resume / plugins 无对等物，永不注册）"]
+    subgraph CX["codex/ · 20 槽实现"]
+      X1["除 init（cli 模板）/ statusline / promptOrigins / activity 外的全部槽"]
     end
   end
 
@@ -92,20 +92,35 @@ flowchart LR
 
 | 能力槽（`HarnessCapability`） | claude | codex | 主要消费面 |
 |---|:---:|:---:|---|
-| `init` | ✅（模板在 cli 半球） | ✅ | `weave init` |
-| `events` | ✅ | ❌ 永不注册 | hooks adapter（事件采集） |
+| `init` | ✅（模板在 cli 半球） | ✅（同） | `weave init` |
+| `events` | ✅ | ✅ | hooks adapter（事件采集） |
 | `assets` | ✅ | ✅ | file-assets / 安装能力矩阵 |
-| `resume` | ✅ | ❌（unsupported 先例） | open-terminal / 无头回合 |
+| `resume` | ✅ | ✅ | open-terminal / 无头回合 |
 | `detect` | ✅ | ✅ | scan / status 标记识别 |
-| `plugins` | ✅ | ❌ | 插件包安装 / 市场维护 |
+| `plugins` | ✅ | ✅ | 插件包安装 / 市场维护 |
 | `pluginState` | ✅ | ✅ | `/plugins/state` 三档覆写 |
-| `messaging` | ✅ | 注册显式不支持面（全 null + reasons） | 消息投递裁决 |
-| `capture` | ✅ | —（未注册） | user 档事件采集 |
+| `messaging` | ✅ | ✅（部分面 null + reasons） | 消息投递裁决 |
+| `questions` | ✅ | ✅ | 阻塞问答 |
+| `capture` | ✅ | ✅ | hook 声明安装 |
+| `statusline` | ✅ | ❌ | 状态栏面 |
+| `logs` | ❌ | ✅ | 日志源兜底 |
+| `config` | ✅ | ✅ | 配置面 |
+| `edits` | ✅ | ✅ | 改动汇总 |
+| `images` | ✅ | ✅ | 入站图片补采 |
+| `promptOrigins` | ✅ | ❌ | 路径引用表达式 |
+| `narration` | ✅ | ✅ | 增量叙述 |
+| `commands` | ✅ | ✅ | 命令提示与返显 |
+| `provision` | ❌ | ✅ | 首装引导 |
+| `liveness` | ✅ | ✅ | 存活判定 |
+| `rewind` | ✅ | ✅ | 回退 |
+| `activity` | ✅ | ❌ | 会话活动 |
+| `usage` | ✅ | ✅ | token 用量 |
+| `widgets` | ✅ | ✅ | MCP App 界面 |
 
 要点：
 
 - 槽清单**唯一权威** = `weave-harness/src/driver.ts` 的 `HarnessCapability`；server/cli/web 不自造槽清单（本表随代码走）。
-- 「不支持也是面」：messaging 对 codex 同样注册——全 null + `unsupportedReasons`，「为什么置灰」必须可渲染。
+- 「不支持也是面」：槽注册了但某项能力缺席时给 null + `unsupportedReasons`，「为什么置灰」必须可渲染。
 - 加第三 harness = `weave-harness/src/<name>/` 一个目录 + core 名单表一项 + `HARNESS_DRIVERS` 一行 +（若需 init 面）cli 一个模板文件。
 
 ## 三、运行时拓扑
@@ -160,6 +175,7 @@ flowchart TD
 - **SSE 单通道**：dashboard ↔ 服务端只有 `GET /events` 一条事件流；无事件源的数据（终端窗口数、会话存活）由后端隐藏刷新器补，前端不得 `new EventSource`、不得轮询。
 - **inject 回程**：消息投递的 inject 通道写 outbox，随目标会话下一拍 hook 送达（非抢占）；headless 通道走共享无头核（与 resume dispatch 同实例 = 同会话并发闸跨域生效）。
 - **投递诊断（只读）**：`GET /messaging/diagnostics`（`?project=` / `?session=`）把「采集脚本能力位 × 每会话三通道可用性 × 队列积压 × 暂停闸」派生成一屏——脚本侧经 `CaptureSurface.scriptHealth`（读项目/user 档生成物文本，**不执行**），通道侧经 `MessageDeliverer.diagnose`；`weave doctor` 打人类可读版。**口径恒为被动**：不真连 socket、不枚举 pane、不起中继子进程；**凭据（socket 路径 / token）永不进响应**，只出「有没有」。原因码与修法文案归 server 一处，CLI/web 不自拼。
+- **实时画面**：采集账归 `runtime/screen/registry.ts`（一实例一 capture、观察端 ack 背压、无观察者 5s 停流 / 60s 杀进程、全局 8 路 / 每实例 4 观察端上限），源按条目派生（有 `previewUrl` = 浏览器 headless + CDP；否则 = 内置 Rust sidecar 截该实例进程的窗口）。画质档三层解析（settings `preview.*` → 项目 `.weave/preview.json` → 会话工具栏临时），能力探测收 server 单点（`GET /preview/capabilities`，web 只渲染）。传输两条 WS 例外：`/screen/ws`（JPEG 二进制 + ack）与 `/screen/signal`（WebRTC 信令），联邦侧 `/federation/screen/*` 用 pinned-TLS 客户端转发。sidecar 是 daemon 的短命子进程（握手 / 心跳 / stdin EOF 自退 / 启动补杀孤儿），**不做采集降级链**。
 - **市场身份判据**唯一实现 = `server/market/identity.ts` 的 `marketIdOf`；插件注册键形 `<name>@<marketplace>` 唯一拼装点 = `PluginSurface.pluginKey`。
 - **认证门**：`deps.auth`（`daemon/dashboard-auth.ts`）装在 `handleRequest` 最前——会话 cookie（浏览器）/ 本机令牌（CLI 与 hooks）二者认一；改密只走 CLI（本机令牌），web 无改密入口，401 一律回登录页。**绑定**：settings `server.bindHost` 默认 `0.0.0.0`（局域网可达，由上面的认证兜底），CLI 客户端仍连 `127.0.0.1`（`DAEMON_HOST` 与 bindHost 是两个概念）。
 

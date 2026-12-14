@@ -238,6 +238,10 @@ export async function handleNotifyChannelRoutes(
   pathname: string,
   url: URL,
 ): Promise<boolean> {
+  // 本模块同时挂 dashboard 面的通道选择（项目/会话级），不止 /notify 前缀。
+  if (!pathname.startsWith('/notify') && !/^\/(sessions\/[^/]+|projects\/\d+)\/notify-channels$/.test(pathname)) {
+    return false;
+  }
   const token = bearerOf(req);
   let tokenProject: ProjectRow | undefined;
   if (token) {

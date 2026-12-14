@@ -275,6 +275,22 @@ export async function handleFederationCall(
     return;
   }
 
+  if (service === 'launch.state') {
+    const projectId = Number((params as { projectId?: unknown }).projectId);
+    if (!Number.isInteger(projectId)) {
+      json(400, { error: 'projectId required' });
+      return;
+    }
+    const project = deps.projects.getById(projectId);
+    if (!project) {
+      json(403, { error: 'project outside peer scope' });
+      return;
+    }
+    const { launchState } = await import('../launch/core.js');
+    json(200, { entries: await launchState(deps, projectId) });
+    return;
+  }
+
   if (service === 'search') {
     const p = SearchParams.safeParse(params);
     if (!p.success) {

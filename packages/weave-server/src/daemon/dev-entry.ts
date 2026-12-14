@@ -102,14 +102,15 @@ import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { SessionShareRepository } from '../repositories/session-shares.js';
 import { RuntimeSupervisor } from '../runtime/supervisor.js';
 import { TerminalGateway } from '../runtime/terminal/session-gateway.js';
-import { attachTerminalWebSocket } from '../runtime/terminal/ws-endpoint.js';
-import { shareAccessVerifierOf } from './server.js';
+import { shareAccessVerifierOf, type WeaveServerDeps } from './server.js';
+import { attachDaemonWebSockets } from './ws-router.js';
 import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
 import { wireDaemonPeriodics } from './periodics.js';
 import { DEFAULT_PORT, DAEMON_HOST, DEFAULT_BIND_HOST, isPortFree } from './port.js';
 import { writeDaemonState } from './state.js';
 import { ensureDataLayout } from '../db/layout.js';
+import { reapOrphanSidecars } from '../runtime/screen/desktop-capture.js';
 import { pruneFileIndexes } from './project-files.js';
 import { pruneInstallTmp } from '../hooks/plugin-installer.js';
 import { readDaemonSettingsSync, setDaemonSettingsDb } from './settings.js';
@@ -191,6 +192,7 @@ async function main(): Promise<void> {
   // 三档目录搬迁（data/ local/ cache/）必须先于写状态与开库：库文件自己也在搬。
   ensureDataLayout();
   step('ensureDataLayout');
+  reapOrphanSidecars();
   // 待还原单（设置页备份还原约下的）：开库前吞掉——换上包里的库再开。
   try {
     if (applyPendingRestore()) console.log('[dev] backup restore applied');
@@ -1040,7 +1042,7 @@ async function main(): Promise<void> {
 
   // handler 单独建一次（唯一 HTTPS 监听）。
   let beginDrain: (() => void) | null = null;
-  const requestHandler = weaveRequestHandler({
+  const serverDeps: WeaveServerDeps = {
     projects,
     port,
     watch,
@@ -1126,22 +1128,20 @@ async function main(): Promise<void> {
     requestShutdown: () => shutdownRef.fn?.(),
     // 未建档实例（占位会话）解析：读端点会话归属闸与投递器同一份（活实例即会话）。
     unboundInstanceOf: messageDeliverer.unboundInstanceOf,
-  });
+  };
+  const requestHandler = weaveRequestHandler(serverDeps);
   beginDrain = requestHandler.beginDrain;
   // 唯一网络面 = 单端口 HTTPS（2026-11-23 裁决 HTTP 下线）。
   const server = await createDaemonServer(requestHandler);
   step('https server created');
-  // B3（与 start.ts 同装配）：终端流 WS（share 访客的只读观察通道同门）。
-  attachTerminalWebSocket(
-    server,
-    {
-      auth,
-      runtimeSupervisor: runtimeSup,
-      agentInstances,
-      shareAuth: shareAccessVerifierOf({ auth, sessionShares }),
-    },
-    terminalGateway,
-  );
+  // WS upgrade 统一路由（与 start.ts 同装配）：终端流 + 画面流。
+  attachDaemonWebSockets(server, serverDeps, {
+    auth,
+    runtimeSupervisor: runtimeSup,
+    agentInstances,
+    shareAuth: shareAccessVerifierOf({ auth, sessionShares }),
+    gateway: terminalGateway,
+  });
 
   // mTCP 发现（E3，与 start.ts 同装配）：联邦/广播开关开着才播；只广播不接收
   // 执行，安全面不变。

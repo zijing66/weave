@@ -65,6 +65,8 @@ describe('LaunchMenu 渲染（renderToString 结构锚）', () => {
           failedEntryIds={new Set(['e1'])}
           onRefresh={() => {}}
           onRunLaunched={() => {}}
+          onPreview={() => {}}
+          onRemotePreview={() => {}}
           onClose={() => {}}
         />
       </I18nProvider>,

@@ -535,6 +535,77 @@ export async function handleFederationRoutes(
     return true;
   }
 
+  // 对端可见项目（远程预览的项目选择面）：经 call projects.list 查对端。
+  const peerProjects = pathname.match(/^\/federation\/peers\/([\w-]+)\/projects$/);
+  if (peerProjects && req.method === 'GET') {
+    const peer = peers.getById(peerProjects[1]!);
+    if (!peer || !peer.enabled) {
+      sendJson(res, 404, { error: 'Unknown peer' });
+      return true;
+    }
+    const endpoint = peerEndpointOf(peer);
+    const token = tokenDir ? readPeerToken(tokenDir, peer.id, tokenFileOf)?.token : undefined;
+    if (!endpoint || !token) {
+      sendJson(res, 409, { error: 'peer not reachable or not paired' });
+      return true;
+    }
+    try {
+      const r = await peerRequest(endpoint, {
+        method: 'POST',
+        path: '/federation/call',
+        token,
+        body: { service: 'projects.list', params: {} },
+      });
+      if (!r.ok) {
+        sendJson(res, 502, { error: `peer rejected: HTTP ${r.status}` });
+        return true;
+      }
+      sendJson(res, 200, JSON.parse(r.body) as unknown);
+    } catch (err) {
+      const { message } = describePeerError(err);
+      sendJson(res, 502, { error: `peer unreachable: ${message}` });
+    }
+    return true;
+  }
+
+  // 对端启动条目与实例（画面入口的数据源）：经 call launch.state 查对端。
+  const peerLaunch = pathname.match(/^\/federation\/peers\/([\w-]+)\/launch\/state$/);
+  if (peerLaunch && req.method === 'GET') {
+    const peer = peers.getById(peerLaunch[1]!);
+    if (!peer || !peer.enabled) {
+      sendJson(res, 404, { error: 'Unknown peer' });
+      return true;
+    }
+    const projectId = Number(new URL(req.url ?? '/', 'http://localhost').searchParams.get('projectId'));
+    if (!Number.isInteger(projectId)) {
+      sendJson(res, 400, { error: 'projectId required' });
+      return true;
+    }
+    const endpoint = peerEndpointOf(peer);
+    const token = tokenDir ? readPeerToken(tokenDir, peer.id, tokenFileOf)?.token : undefined;
+    if (!endpoint || !token) {
+      sendJson(res, 409, { error: 'peer not reachable or not paired' });
+      return true;
+    }
+    try {
+      const r = await peerRequest(endpoint, {
+        method: 'POST',
+        path: '/federation/call',
+        token,
+        body: { service: 'launch.state', params: { projectId } },
+      });
+      if (!r.ok) {
+        sendJson(res, r.status === 403 ? 403 : 502, { error: `peer rejected: HTTP ${r.status}` });
+        return true;
+      }
+      sendJson(res, 200, JSON.parse(r.body) as unknown);
+    } catch (err) {
+      const { message } = describePeerError(err);
+      sendJson(res, 502, { error: `peer unreachable: ${message}` });
+    }
+    return true;
+  }
+
   // 局域网 mDNS 浏览快照（发现 ≠ 可用）。
   if (pathname === '/federation/discover') {
     return await handleDiscoverRoute(req, res);

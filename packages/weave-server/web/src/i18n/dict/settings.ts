@@ -17,9 +17,6 @@ export const settingsZh = {
   'settings.previewTransportHint': 'WebRTC 不可用时自动回落 JPEG。',
   'settings.previewTransportWebrtc': 'WebRTC',
   'settings.previewTransportJpeg': 'JPEG',
-  'settings.previewCaptureMode': '缺省捕获粒度',
-  'settings.previewCaptureWindow': '窗口',
-  'settings.previewCaptureDisplay': '全屏',
   'settings.backupTitle': '每日自动备份',
   'settings.backupEnabled': '启用每日备份',
   'settings.backupEnabledHint':
@@ -279,9 +276,6 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.previewTransportHint': 'Falls back to JPEG automatically when WebRTC is unavailable.',
   'settings.previewTransportWebrtc': 'WebRTC',
   'settings.previewTransportJpeg': 'JPEG',
-  'settings.previewCaptureMode': 'Default capture',
-  'settings.previewCaptureWindow': 'Window',
-  'settings.previewCaptureDisplay': 'Full screen',
   'settings.backupTitle': 'Daily backup',
   'settings.backupEnabled': 'Enable daily backup',
   'settings.backupEnabledHint':

@@ -200,6 +200,8 @@ export interface ClaudeFrameFacts {
   crossSessionMessage?: boolean;
   /** 任务清单工具（TaskCreate/TaskUpdate/TaskGet/TaskList/TodoWrite）触发位。 */
   taskTools?: boolean;
+  /** 工具名（Pre/PostToolUse）：前端据它认 computer-use 类工具自动开预览。 */
+  tool?: string;
   /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
   rawSource?: string;
 }
@@ -304,6 +306,7 @@ export function frameFacts(payload: FramePayloadLike | null): ClaudeFrameFacts {
   if (sentMessage) facts.sentMessage = true;
   if (crossSessionMessage) facts.crossSessionMessage = true;
   if (taskTools) facts.taskTools = true;
+  if (payload?.toolName) facts.tool = payload.toolName;
   const rawSource =
     raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).source === 'string'
       ? ((raw as Record<string, unknown>).source as string)

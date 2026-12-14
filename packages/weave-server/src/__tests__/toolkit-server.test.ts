@@ -115,6 +115,7 @@ describe('daemon /toolkit routes', () => {
       'scope-discipline',
       'state-accuracy',
       'weave-launch',
+      'weave-notify',
       'weave-orchestration',
       'weave-pet-hatcher',
       'weave-plugin-creator',

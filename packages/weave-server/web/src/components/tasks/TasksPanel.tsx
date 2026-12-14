@@ -35,6 +35,7 @@ import {
 } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { startupEntriesOf } from './startup-entry';
+import { useLaunchState } from '@/hooks/use-launch-state';
 import { useSessionStatus } from './session-status-store';
 import { AlertTriangle, ExternalLink, Loader2, Plus, X } from 'lucide-react';
 import { SkeletonRows } from '@/components/ui/skeleton';
@@ -42,6 +43,7 @@ import { useToast } from '@/components/Toast';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { RefreshIconButton } from '@/components/RefreshIconButton';
 import { Tooltip } from '@/components/ui/tooltip';
+import { ScreenPane, type ScreenTarget } from '@/components/ScreenPane';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Resizer } from '@/components/Resizer';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
@@ -110,6 +112,8 @@ export function TasksPanel({
   onSelectSession,
   projectLabel,
   harnesses,
+  onOpenLaunchPreview,
+  screen,
 }: {
   projectId: number;
   /** 初始选中会话（全局总览跳转用）；不传则默认最新会话。 */
@@ -120,6 +124,15 @@ export function TasksPanel({
   projectLabel: string;
   /** 本项目已接入的 harness（init 选择结果，与项目卡标签同源）。 */
   harnesses: ProjectHarness[];
+  /** 对话头部预览入口（会话绑定的 launch 实例）。 */
+  onOpenLaunchPreview?: (
+    instanceId: string,
+    label: string,
+    transport?: 'webrtc' | 'jpeg',
+    source?: 'browser' | 'desktop',
+  ) => void;
+  /** 右栏内嵌的实时画面（覆盖对话，对话照常挂载）；null = 不摆。 */
+  screen?: { target: ScreenTarget; onClose: () => void; onToggleFull: () => void } | null;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -575,6 +588,69 @@ export function TasksPanel({
   // （右栏占位条、无 panel pane）时 channel 是 null，「聚焦窗口」的 flashPane
   // 静默不发，弹出窗收不到闪烁认领（window.focus 也到不了）。
   useEffect(() => paneSync.start(), []);
+
+  /** 对话头部的预览入口：只认「该会话绑定的 launch 实例且可预览」——实例行
+      在启动弹层里仍是主入口，这里只是同一个 pane 的捷径。 */
+  const launchState = useLaunchState(projectId);
+  const previewEntry = (
+    sessionId: string,
+  ): { available: boolean; onOpen: () => void } | null => {
+    if (!onOpenLaunchPreview) return null;
+    for (const state of launchState.entries) {
+      const inst = state.live.find((l) => l.harnessSessionId === sessionId);
+      if (!inst) continue;
+      if (!inst.preview.available) return null;
+      return {
+        available: true,
+        onOpen: () =>
+          onOpenLaunchPreview(
+            inst.id,
+            `${projectLabel} · ${state.entry.name}`,
+            inst.preview.transport,
+            inst.preview.source,
+          ),
+      };
+    }
+    return null;
+  };
+
+  /** computer-use 类工具（claude 的 computer / Playwright MCP / playwright-cli skill
+   *  与命令）一开跑就替该会话开预览，结束不自动关（保留最后帧）。同一会话 60s
+   *  冷却：用户手动关掉后不会被下一记工具立即顶开。 */
+  const previewEntryRef = useRef(previewEntry);
+  previewEntryRef.current = previewEntry;
+  const autoPreviewAt = useRef<Record<string, number>>({});
+  /** playwright-cli 是 Skill 调用或 Bash 命令（不是 MCP 工具），按 toolInput 认。 */
+  const isPreviewTool = (frame: { tool?: string; livePayload?: string }): boolean => {
+    if (frame.tool && (/computer/i.test(frame.tool) || frame.tool.startsWith('mcp__playwright__'))) return true;
+    if (frame.tool !== 'Skill' && frame.tool !== 'Bash') return false;
+    try {
+      const input = JSON.parse(frame.livePayload ?? '') as { skill?: unknown; command?: unknown };
+      return (
+        (typeof input.skill === 'string' && /playwright/i.test(input.skill)) ||
+        (typeof input.command === 'string' && /playwright-cli/.test(input.command))
+      );
+    } catch {
+      return false;
+    }
+  };
+  useEffect(
+    () =>
+      subscribeHook(
+        (frame) => {
+          if (frame.eventType !== 'PreToolUse' || !frame.sessionId) return;
+          if (!isPreviewTool(frame)) return;
+          const now = Date.now();
+          if (now - (autoPreviewAt.current[frame.sessionId] ?? 0) < 60_000) return;
+          const entry = previewEntryRef.current(frame.sessionId);
+          if (!entry) return;
+          autoPreviewAt.current[frame.sessionId] = now;
+          entry.onOpen();
+        },
+        ['event.ingested'],
+      ),
+    [],
+  );
 
   /** 对话头部的终端入口：只认「活着的 Web 终端」（avail === live）——正跑在外部
       终端（busy）或已停（resume/gone）的会话不摆这枚按钮，按钮状态与会话当前
@@ -1105,6 +1181,7 @@ export function TasksPanel({
           interruptStateOf={interruptStateOf}
           onOpenChain={() => setChainDialog(true)}
           webTerminal={webTerminalEntry(c.sessionId)}
+          preview={previewEntry(c.sessionId)}
           onPopout={poppedConvs[c.sessionId] ? undefined : () => popoutConversation(c.sessionId)}
         />
       ))}
@@ -1247,7 +1324,19 @@ export function TasksPanel({
             onResize={(d) => setListW((w) => Math.min(LIST_MAX_W, Math.max(LIST_MIN_W, w + d)))}
             title={t('tasks.resizeList')}
           />
-          {paneEl}
+          <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
+            {paneEl}
+            {screen && (
+              <div className="absolute inset-0 z-10 flex min-h-0 flex-col">
+                <ScreenPane
+                  target={screen.target}
+                  onClose={screen.onClose}
+                  mode="inline"
+                  onToggleFull={screen.onToggleFull}
+                />
+              </div>
+            )}
+          </div>
         </>
       )}
 

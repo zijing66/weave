@@ -25,6 +25,7 @@ curl -sk -H "Authorization: Bearer $TOKEN" "https://127.0.0.1:<port>/api/launch/
 curl -sk -H "Authorization: Bearer $TOKEN" "https://127.0.0.1:<port>/api/launch/sandbox-capabilities"
 
 # 新增条目（name/command 必填；cwd 相对项目根；target=web|external；autostart 仅 web 生效；
+# previewUrl 可选 http/https 绝对地址，填了实例行才出现实时预览；
 # sandbox=strict 时带 sandboxLimits 数值——cpuRate 万分比占全机、memoryBytes 字节）
 curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
   -d '{"name":"dev server","command":"pnpm dev","cwd":".","target":"web","autostart":true,"sandbox":"strict","sandboxLimits":{"memoryBytes":2147483648,"cpuRate":2500}}' \
@@ -43,7 +44,8 @@ curl -sk -X POST -H "Authorization: Bearer $TOKEN" ".../api/launch/instances/<in
 2. **一个职责一个条目**：dev server、watch 构建、本地服务各一条；name 用人话（`dev server`），command 原样可执行。
 3. **默认 `target:"web"`**：跑在 weave Runtime Host 里，dashboard 可看可停；只有用户明确要外部终端窗口才用 `external`（不追踪退出、不能远程停止，autostart 无效）。
 4. **`autostart:true` 慎用**：它让条目在 Runtime Host 就绪时自动启动，不是进程退出后的自动重启策略——只给用户明确要求自启的条目开。
-5. **sandbox 是资源限制不是安全隔离**（防失控不防恶意）。`strict` 档要给数值（`sandboxLimits`），**先调 `sandbox-capabilities` 看机器规格再定**（weave-launch MCP 走 `launch_sandbox_capabilities` 工具）：
+5. **要看页面就填 `previewUrl`**：dev server 这类有固定本地地址的条目，填上它 dashboard 才能实时预览该实例的页面；不填则预览取实例窗口（桌面源）。
+6. **sandbox 是资源限制不是安全隔离**（防失控不防恶意）。`strict` 档要给数值（`sandboxLimits`），**先调 `sandbox-capabilities` 看机器规格再定**（weave-launch MCP 走 `launch_sandbox_capabilities` 工具）：
    - `cpuRate` = 占**全机总容量**的万分比（2500 = 全部核的 25%，不是单核的 25%）；轻量 dev server 给 2500 左右，构建/批处理放宽到 5000+，常驻小服务可收到 1000。
    - `memoryBytes` = 每进程字节；node 系 dev server 1–2 GiB 起步，带构建链（webpack/turbopack）的给 4 GiB，纯静态服务 256 MiB 够。
    - 用户没提资源限制就用缺省（1 GiB / 25% 全机）——别自作主张收紧到会让进程被杀的程度。

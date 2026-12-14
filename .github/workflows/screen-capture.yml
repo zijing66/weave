@@ -1,0 +1,79 @@
+# 桌面采集 sidecar 的三平台构建矩阵。
+#
+# 产物与伞包落点同形（packages/weave-server/bin/screen-capture/<platform>-<arch>/），
+# 各平台各出一枚 artifact，发布时由 pack 脚本按目标平台取用（WEAVE_PACK_TARGET）。
+#
+# macOS 的 TCC 屏幕录制权限绑定二进制签名身份：不签名时每次重建都要重新授权，
+# 且分发给别人会被 Gatekeeper 拦。仓库配了下面这组 secret 就自动签名 + 公证：
+#   MAC_CERT_P12（Developer ID Application 证书的 base64 .p12）
+#   MAC_CERT_PASSWORD / APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD
+# 没配则跳过，产物仍可本机使用。
+name: screen-capture
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packages/screen-capture/**'
+      - '.github/workflows/screen-capture.yml'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win32-x64
+            bin: weave-screen.exe
+          - os: macos-14
+            target: darwin-arm64
+            bin: weave-screen
+          - os: macos-13
+            target: darwin-x64
+            bin: weave-screen
+          - os: ubuntu-22.04
+            target: linux-x64
+            bin: weave-screen
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux build deps (pipewire / dbus)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpipewire-0.3-dev libdbus-1-dev libclang-dev pkg-config
+      - run: cargo build --release --manifest-path packages/screen-capture/Cargo.toml --bin weave-screen
+      - name: Codesign (macOS)
+        if: runner.os == 'macOS' && env.MAC_CERT_P12 != ''
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN=build.keychain
+          security create-keychain -p "" "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          echo "$MAC_CERT_P12" | base64 --decode > cert.p12
+          security import cert.p12 -k "$KEYCHAIN" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN"
+          codesign --force --options runtime --timestamp \
+            --sign "Developer ID Application" \
+            packages/screen-capture/target/release/weave-screen
+      - name: Notarize (macOS)
+        if: runner.os == 'macOS' && env.APPLE_ID != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ditto -c -k --keepParent packages/screen-capture/target/release/weave-screen weave-screen.zip
+          xcrun notarytool submit weave-screen.zip \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple packages/screen-capture/target/release/weave-screen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screen-capture-${{ matrix.target }}
+          path: packages/screen-capture/target/release/${{ matrix.bin }}
+          if-no-files-found: error

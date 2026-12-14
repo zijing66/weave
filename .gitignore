@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 *.tsbuildinfo
+packages/screen-capture/target/
 
 # Logs
 *.log
