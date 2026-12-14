@@ -155,7 +155,8 @@ export function lastAssistantOutputAt(tail: string): { at: string; outputTokens:
     if (entry.type !== 'assistant') continue;
     if (typeof entry.timestamp !== 'string' || !entry.timestamp) return null;
     const n = entry.usage?.output_tokens;
-    return { at: entry.timestamp, outputTokens: typeof n === 'number' ? n : 0 };
+    // 流式中的行没有 usage（2026-12-14 实测）：行已落 = 本轮在产出，按有输出算
+    return { at: entry.timestamp, outputTokens: typeof n === 'number' ? n : 1 };
   }
   return null;
 }

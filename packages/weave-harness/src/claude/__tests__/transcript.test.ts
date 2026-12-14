@@ -186,10 +186,10 @@ describe('lastAssistantOutputAt', () => {
     expect(lastAssistantOutputAt(tail)).toEqual({ at: '2026-12-14T02:32:00.000Z', outputTokens: 534 });
   });
 
-  it('最后一条 assistant 缺 usage = 0 tokens；没有 assistant / 坏行 = null', () => {
+  it('最后一条 assistant 缺 usage（流式中）= 按有输出算；没有 assistant / 坏行 = null', () => {
     expect(lastAssistantOutputAt(line({ type: 'assistant', timestamp: '2026-12-14T02:32:00.000Z' }))).toEqual({
       at: '2026-12-14T02:32:00.000Z',
-      outputTokens: 0,
+      outputTokens: 1,
     });
     expect(lastAssistantOutputAt(line({ type: 'user', timestamp: '2026-12-14T02:32:00.000Z' }))).toBeNull();
     expect(lastAssistantOutputAt('')).toBeNull();
