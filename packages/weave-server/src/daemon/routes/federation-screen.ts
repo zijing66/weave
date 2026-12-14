@@ -2,7 +2,8 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { WeaveServerDeps } from '../server.js';
 import { acceptWebSocket, startReading, writeBinary, writeClose, writeText } from '../../runtime/terminal/ws-frame.js';
-import { serveScreen } from './screen-ws.js';
+import { parseScreenTarget, serveScreen } from './screen-ws.js';
+import { targetKeyOf } from '../../runtime/screen/types.js';
 import { peerByToken } from '../federation-routes.js';
 import { readPeerToken } from '../peer-tokens.js';
 import { tokenFileOf } from '../../repositories/peers.js';
@@ -33,7 +34,9 @@ export function federationScreenUpgradeHandler(
     const instanceId = url?.searchParams.get('instanceId') ?? '';
     const token = url?.searchParams.get('token') ?? '';
     const peerId = url?.searchParams.get('peerId') ?? '';
-    if (!url || !instanceId) {
+    const target = url?.searchParams.get('target') ?? '';
+    const spec = url ? parseScreenTarget(target, instanceId) : null;
+    if (!url || !spec) {
       reject(socket, 400);
       return;
     }
@@ -45,12 +48,15 @@ export function federationScreenUpgradeHandler(
         reject(socket, 403);
         return;
       }
-      const instance = deps.agentInstances?.get(instanceId);
-      if (!instance) {
+      const projectId =
+        spec.kind === 'instance'
+          ? deps.agentInstances?.get(spec.instanceId)?.projectId
+          : Number(url.searchParams.get('projectId'));
+      if (!projectId || !deps.projects.getById(projectId)) {
         reject(socket, 404);
         return;
       }
-      if (row.scopeProjects && !row.scopeProjects.includes(instance.projectId)) {
+      if (row.scopeProjects && !row.scopeProjects.includes(projectId)) {
         reject(socket, 403);
         return;
       }
@@ -59,7 +65,7 @@ export function federationScreenUpgradeHandler(
         return;
       }
       if (head.length > 0) socket.write(head);
-      serveScreen(deps, instanceId, url.pathname, socket);
+      serveScreen(deps, projectId, targetKeyOf(spec), spec, url.pathname, socket);
       return;
     }
 
@@ -83,14 +89,20 @@ export function federationScreenUpgradeHandler(
       return;
     }
     if (head.length > 0) socket.write(head);
-    void relay(endpoint, peerToken, instanceId, url.pathname, socket);
+    const query = new URLSearchParams();
+    if (spec.kind === 'instance') query.set('instanceId', spec.instanceId);
+    else {
+      query.set('target', target);
+      query.set('projectId', url.searchParams.get('projectId') ?? '');
+    }
+    void relay(endpoint, peerToken, query.toString(), url.pathname, socket);
   };
 }
 
 async function relay(
   endpoint: NonNullable<ReturnType<typeof peerEndpointOf>>,
   token: string,
-  instanceId: string,
+  query: string,
   pathname: string,
   socket: Duplex,
 ): Promise<void> {
@@ -116,7 +128,7 @@ async function relay(
   try {
     upstream = await connectPeerWebSocket(
       endpoint,
-      `${pathname}?instanceId=${encodeURIComponent(instanceId)}&token=${encodeURIComponent(token)}`,
+      `${pathname}?${query}&token=${encodeURIComponent(token)}`,
       token,
       {
         onText: (text) => {

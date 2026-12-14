@@ -32,6 +32,7 @@ import { ProjectList } from '@/components/ProjectList';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { TerminalPanesOverlay } from '@/components/tasks/term-panes/TerminalPanes';
 import { ScreenPane, type ScreenTarget } from '@/components/ScreenPane';
+import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
 import { RemotePreviewPicker } from '@/components/RemotePreviewPicker';
 import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
 import { ShareView } from '@/components/share/ShareView';
@@ -847,6 +848,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const screenInlineEligible = isDesktop && !globalMode && mainCategory === 'tasks';
   const screenInline = screenInlineEligible && screenTarget !== null && !screenFull;
   const [remotePreviewOpen, setRemotePreviewOpen] = useState(false);
+  /** 本机预览选择器（现扫进程树；选中才开画面）。 */
+  const [previewPickerFor, setPreviewPickerFor] = useState<{ projectId: number; label: string } | null>(null);
   const openOverlayPane = useCallback(
     (instanceId: string, label: string, autoCommand?: string) => {
       openPane({ instanceId, label, slot: 'overlay', initialCommand: autoCommand });
@@ -1167,6 +1170,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         setScreenTarget({ instanceId, label, transport, source })
       }
       onOpenRemotePreview={() => setRemotePreviewOpen(true)}
+      onOpenLocalPreview={(p) => setPreviewPickerFor({ projectId: p.id, label: p.name })}
       openExplorerStateOf={openExplorerStateOf}
       openTerminalStateOf={openTerminalProjectStateOf}
       onCloseTerminal={closeProjectTerminal}
@@ -1635,6 +1639,17 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                         onOpenLaunchPreview={(instanceId, label, transport, source) =>
                           setScreenTarget({ instanceId, label, transport, source })
                         }
+                        onOpenLocalPreview={(projectId, label) => setPreviewPickerFor({ projectId, label })}
+                        onOpenPreviewTarget={(pick) =>
+                          setScreenTarget({
+                            instanceId: pick.target,
+                            target: pick.target,
+                            projectId: pick.projectId,
+                            label: pick.label,
+                            source: pick.source,
+                            transport: pick.source === 'browser' ? undefined : 'jpeg',
+                          })
+                        }
                         initialSessionId={initialSessionId ?? undefined}
                         screen={
                           screenInline
@@ -1763,6 +1778,25 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
           onToggleFull={screenInlineEligible ? () => setScreenFull(false) : undefined}
         />
       )}
+      <LocalPreviewPicker
+        open={previewPickerFor !== null}
+        projectId={previewPickerFor?.projectId ?? 0}
+        projectLabel={previewPickerFor?.label ?? ''}
+        onPick={(pick) => {
+          const projectId = previewPickerFor?.projectId;
+          setPreviewPickerFor(null);
+          if (!projectId) return;
+          setScreenTarget({
+            instanceId: pick.target,
+            target: pick.target,
+            projectId,
+            label: pick.label,
+            source: pick.source,
+            transport: pick.source === 'browser' ? undefined : 'jpeg',
+          });
+        }}
+        onClose={() => setPreviewPickerFor(null)}
+      />
       <RemotePreviewPicker
         open={remotePreviewOpen}
         onPick={(pick) => {

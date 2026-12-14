@@ -10,13 +10,18 @@ import { cn } from '@/lib/utils';
  */
 
 export interface ScreenTarget {
+  /** 账键：实例 id，或合成目标串（`pid:` / `cdp:` / `url:`）。 */
   instanceId: string;
   label: string;
   transport?: 'webrtc' | 'jpeg';
-  /** 桌面源只有 JPEG（sidecar 直出），不提供传输切换。 */
-  source?: 'browser' | 'desktop';
+  /** desktop / cdp 只有 JPEG（窗口直出 / 附着页），不提供传输切换。 */
+  source?: 'browser' | 'desktop' | 'cdp';
   /** 远程实例：经本机 daemon 的联邦转发。 */
   peerId?: string;
+  /** 合成目标串；缺省 = 实例。 */
+  target?: string;
+  /** 合成目标的归属项目。 */
+  projectId?: number;
 }
 
 type PreviewState =
@@ -46,7 +51,7 @@ export function ScreenPane({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [transport, setTransport] = useState<'webrtc' | 'jpeg'>(
-    target?.transport ?? (target?.source === 'desktop' ? 'jpeg' : 'webrtc'),
+    target?.transport ?? (target?.source === 'browser' || !target?.source ? 'webrtc' : 'jpeg'),
   );
   const [state, setState] = useState<PreviewState>('starting');
   const [detail, setDetail] = useState<string | null>(null);
@@ -74,7 +79,7 @@ export function ScreenPane({
 
   useEffect(() => {
     if (!target) return;
-    setTransport(target.transport ?? (target.source === 'desktop' ? 'jpeg' : 'webrtc'));
+    setTransport(target.transport ?? (target.source === 'browser' || !target.source ? 'webrtc' : 'jpeg'));
     setHasFrame(false);
     setWindows([]);
     setWindowId(null);
@@ -98,6 +103,9 @@ export function ScreenPane({
       timers.push(setTimeout(fn, ms));
     };
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const query = target.target
+      ? `target=${encodeURIComponent(target.target)}&projectId=${target.projectId ?? 0}`
+      : `instanceId=${encodeURIComponent(target.instanceId)}`;
 
     const fail = (text: string): void => {
       clearTimers();
@@ -138,8 +146,8 @@ export function ScreenPane({
       });
       const socket = new WebSocket(
         target.peerId
-          ? `${proto}://${location.host}/federation/screen/ws?peerId=${encodeURIComponent(target.peerId)}&instanceId=${encodeURIComponent(target.instanceId)}`
-          : `${proto}://${location.host}/screen/ws?instanceId=${encodeURIComponent(target.instanceId)}`,
+          ? `${proto}://${location.host}/federation/screen/ws?peerId=${encodeURIComponent(target.peerId)}&${query}`
+          : `${proto}://${location.host}/screen/ws?${query}`,
       );
       socket.binaryType = 'arraybuffer';
       ws = socket;
@@ -218,8 +226,8 @@ export function ScreenPane({
       });
       const socket = new WebSocket(
         target.peerId
-          ? `${proto}://${location.host}/federation/screen/signal?peerId=${encodeURIComponent(target.peerId)}&instanceId=${encodeURIComponent(target.instanceId)}`
-          : `${proto}://${location.host}/screen/signal?instanceId=${encodeURIComponent(target.instanceId)}`,
+          ? `${proto}://${location.host}/federation/screen/signal?peerId=${encodeURIComponent(target.peerId)}&${query}`
+          : `${proto}://${location.host}/screen/signal?${query}`,
       );
       ws = socket;
       wsRef.current = socket;
@@ -385,7 +393,7 @@ export function ScreenPane({
             {t('preview.reselect')}
           </button>
         )}
-        {target.source !== 'desktop' && (
+        {(target.source === 'browser' || !target.source) && (
           <button
             type="button"
             onClick={() => {
@@ -433,7 +441,7 @@ export function ScreenPane({
             {state === 'failed' ? (detailText(detail) ?? t('preview.failed')) : t('preview.waiting')}
           </div>
         )}
-        {target.source !== 'desktop' && (
+        {(target.source === 'browser' || !target.source) && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/40 px-3 py-1 text-10 text-neutral-400">
             {t('preview.readonlyHint')}
           </div>

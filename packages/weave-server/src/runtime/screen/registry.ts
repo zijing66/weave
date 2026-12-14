@@ -5,7 +5,7 @@ import { BrowserCapture } from './browser-capture.js';
 import { DesktopCapture, type WindowInfo } from './desktop-capture.js';
 import { sidecarBinaryPath } from './binary.js';
 import { previewSettingsFor } from './settings.js';
-import type { CaptureStatus, ScreenCapture, ScreenSource } from './types.js';
+import type { CaptureStatus, ScreenCapture, ScreenSource, ScreenTargetSpec } from './types.js';
 
 /**
  * 采集进程的账：一实例一个 capture，观察端按连接计。无观察者 5s 后停流、60s
@@ -63,8 +63,8 @@ const ADAPT_MS = 5_000;
 const DROP_DOWN = 0.3;
 const DROP_UP = 0.05;
 
-function keyOf(projectId: number, instanceId: string): string {
-  return `${projectId}:${instanceId}`;
+function keyOf(projectId: number, key: string): string {
+  return `${projectId}:${key}`;
 }
 
 export class ScreenError extends Error {
@@ -80,10 +80,11 @@ export class ScreenError extends Error {
 export async function attachViewer(
   deps: ScreenRegistryDeps,
   projectId: number,
-  instanceId: string,
+  key: string,
+  spec: ScreenTargetSpec,
   viewer: ScreenViewer,
 ): Promise<{ status: CaptureStatus }> {
-  const entry = await ensureEntry(deps, projectId, instanceId);
+  const entry = await ensureEntry(deps, projectId, key, spec);
   if (entry.viewers.size >= MAX_VIEWERS_PER_CAPTURE) {
     throw new ScreenError(429, 'too many viewers on this instance');
   }
@@ -99,7 +100,7 @@ export async function attachViewer(
   if ((entry.status === 'failed' || entry.status === 'closed') && entry.capture === null) {
     // 上一轮失败/已收且采集已销毁：重建（进程没了）。
     entries.delete(entry.key);
-    return attachViewer(deps, projectId, instanceId, viewer);
+    return attachViewer(deps, projectId, key, spec, viewer);
   }
   // 恒 resume：无观察者时采集被 pause，而 pause 不改 status（仍是 streaming），
   // 只按 status 判会让重新接上的观察端一帧都收不到。resume 自身幂等。
@@ -107,8 +108,8 @@ export async function attachViewer(
   return { status: entry.status };
 }
 
-export function detachViewer(projectId: number, instanceId: string, viewerId: string): void {
-  const entry = entries.get(keyOf(projectId, instanceId));
+export function detachViewer(projectId: number, key: string, viewerId: string): void {
+  const entry = entries.get(keyOf(projectId, key));
   if (!entry) return;
   entry.viewers.delete(viewerId);
   if (entry.viewers.size > 0) return;
@@ -128,14 +129,14 @@ export function detachViewer(projectId: number, instanceId: string, viewerId: st
 /** 采集实例与生效档位（WebRTC 信令路用；须先 attachViewer）。 */
 export function captureFor(
   projectId: number,
-  instanceId: string,
+  key: string,
 ): { capture: ScreenCapture; source: ScreenSource; settings: { maxWidth: number; quality: number; fps: number } } | null {
-  const entry = entries.get(keyOf(projectId, instanceId));
+  const entry = entries.get(keyOf(projectId, key));
   return entry ? { capture: entry.capture, source: entry.source, settings: entry.settings } : null;
 }
 
-export function ackViewer(projectId: number, instanceId: string, viewerId: string): void {
-  const entry = entries.get(keyOf(projectId, instanceId));
+export function ackViewer(projectId: number, key: string, viewerId: string): void {
+  const entry = entries.get(keyOf(projectId, key));
   const state = entry?.viewers.get(viewerId);
   if (!entry || !state) return;
   state.pending = false;
@@ -147,16 +148,16 @@ export function ackViewer(projectId: number, instanceId: string, viewerId: strin
 }
 
 /** 桌面源：可重选的窗口清单。 */
-export async function listCaptureWindows(projectId: number, instanceId: string): Promise<WindowInfo[]> {
-  const entry = entries.get(keyOf(projectId, instanceId));
+export async function listCaptureWindows(projectId: number, key: string): Promise<WindowInfo[]> {
+  const entry = entries.get(keyOf(projectId, key));
   if (!entry) throw new ScreenError(404, 'No active capture');
   if (!(entry.capture instanceof DesktopCapture)) throw new ScreenError(409, 'Not a desktop capture');
   return entry.capture.listWindows();
 }
 
 /** 桌面源：换窗口重开采集。 */
-export async function selectCaptureWindow(projectId: number, instanceId: string, windowId: number): Promise<void> {
-  const entry = entries.get(keyOf(projectId, instanceId));
+export async function selectCaptureWindow(projectId: number, key: string, windowId: number): Promise<void> {
+  const entry = entries.get(keyOf(projectId, key));
   if (!entry) throw new ScreenError(404, 'No active capture');
   if (!(entry.capture instanceof DesktopCapture)) throw new ScreenError(409, 'Not a desktop capture');
   await entry.capture.selectWindow(windowId);
@@ -164,11 +165,11 @@ export async function selectCaptureWindow(projectId: number, instanceId: string,
 
 export async function setCaptureConfig(
   projectId: number,
-  instanceId: string,
+  key: string,
   patch: { maxWidth?: number; quality?: number; fps?: number },
   auto = false,
 ): Promise<void> {
-  const entry = entries.get(keyOf(projectId, instanceId));
+  const entry = entries.get(keyOf(projectId, key));
   if (!entry) throw new ScreenError(404, 'No active capture');
   if (auto) {
     // 回「默认」：交还自动档，档位回到设置值。
@@ -193,29 +194,70 @@ export function dropInstance(projectId: number, instanceId: string): void {
   void entry.capture.destroy();
 }
 
-async function ensureEntry(deps: ScreenRegistryDeps, projectId: number, instanceId: string): Promise<CaptureEntry> {
-  const key = keyOf(projectId, instanceId);
+/** 窗口采集在本机可用（平台 + sidecar 二进制都在）。 */
+function desktopReady(): boolean {
+  return (
+    (process.platform === 'win32' || process.platform === 'darwin' || Boolean(process.env.DISPLAY)) &&
+    sidecarBinaryPath() !== null
+  );
+}
+
+async function ensureEntry(
+  deps: ScreenRegistryDeps,
+  projectId: number,
+  targetKey: string,
+  spec: ScreenTargetSpec,
+): Promise<CaptureEntry> {
+  const key = keyOf(projectId, targetKey);
   const existing = entries.get(key);
   if (existing) return existing;
   if (entries.size >= MAX_CAPTURES) throw new ScreenError(429, 'too many active captures');
 
   const project = deps.projects.getById(projectId);
   if (!project) throw new ScreenError(404, 'Project not found');
-  const row = deps.agentInstances?.get(instanceId);
-  if (!row || row.projectId !== projectId || !row.launchEntryId) throw new ScreenError(404, 'Instance not found');
-  if (!['created', 'starting', 'running', 'launched'].includes(row.status)) {
-    throw new ScreenError(409, `Instance is ${row.status}`);
-  }
-  const entryDef = (await readLaunchFile(project.path)).entries.find((e) => e.id === row.launchEntryId);
-  if (!entryDef) throw new ScreenError(409, 'Launch entry is gone');
-  const source: ScreenSource = entryDef.previewUrl ? 'browser' : 'desktop';
 
+  let source: ScreenSource;
   let browserPath: string | null = null;
+  let url: string | null = null;
+  let pid: number | null = null;
+  let cdpPort: number | null = null;
+  let sessionId: string | undefined;
+
+  if (spec.kind === 'instance') {
+    const row = deps.agentInstances?.get(spec.instanceId);
+    if (!row || row.projectId !== projectId || !row.launchEntryId) throw new ScreenError(404, 'Instance not found');
+    if (!['created', 'starting', 'running', 'launched'].includes(row.status)) {
+      throw new ScreenError(409, `Instance is ${row.status}`);
+    }
+    const entryDef = (await readLaunchFile(project.path)).entries.find((e) => e.id === row.launchEntryId);
+    if (!entryDef) throw new ScreenError(409, 'Launch entry is gone');
+    sessionId = row.harnessSessionId ?? undefined;
+    if (entryDef.previewUrl) {
+      source = 'browser';
+      url = entryDef.previewUrl;
+    } else {
+      source = 'desktop';
+      if (!desktopReady()) throw new ScreenError(501, 'Window capture is unavailable on this platform');
+      if (!row.osPid) throw new ScreenError(409, 'Instance has no process to capture');
+      pid = row.osPid;
+    }
+  } else if (spec.kind === 'pid') {
+    source = 'desktop';
+    if (!desktopReady()) throw new ScreenError(501, 'Window capture is unavailable on this platform');
+    pid = spec.pid;
+  } else if (spec.kind === 'cdp') {
+    source = 'cdp';
+    cdpPort = spec.port;
+  } else {
+    source = 'browser';
+    url = spec.url;
+  }
+
   if (source === 'browser') {
     // SSRF 面：只放 http(s)，浏览器自己解析 DNS；file:/data: 一律拒。
     const parsedUrl = (() => {
       try {
-        return new URL(entryDef.previewUrl!);
+        return new URL(url!);
       } catch {
         return null;
       }
@@ -225,19 +267,14 @@ async function ensureEntry(deps: ScreenRegistryDeps, projectId: number, instance
     }
     browserPath = (await findBrowser())?.path ?? null;
     if (!browserPath) throw new ScreenError(501, 'No supported browser found');
-  } else {
-    if (process.platform !== 'win32' && process.platform !== 'darwin' && !process.env.DISPLAY) {
-      throw new ScreenError(501, 'Window capture is unavailable on this platform');
-    }
-    if (!row.osPid) throw new ScreenError(409, 'Instance has no process to capture');
   }
 
-  const settings = await previewSettingsFor(project.path, row.harnessSessionId ?? undefined);
-  const sourceSettings = source === 'browser' ? settings.browser : settings.desktop;
+  const settings = await previewSettingsFor(project.path, sessionId);
+  const sourceSettings = source === 'desktop' ? settings.desktop : settings.browser;
   const entry: CaptureEntry = {
     key,
     projectId,
-    instanceId,
+    instanceId: targetKey,
     source,
     capture: null as unknown as ScreenCapture,
     settings: { maxWidth: sourceSettings.maxWidth, quality: sourceSettings.quality, fps: sourceSettings.fps },
@@ -263,21 +300,13 @@ async function ensureEntry(deps: ScreenRegistryDeps, projectId: number, instance
       void entry.capture.destroy();
     }
   };
-  if (source === 'browser') {
-    entry.capture = new BrowserCapture(
-      browserPath!,
-      entryDef.previewUrl!,
-      entry.settings,
-      (jpeg) => onFrame(entry, jpeg),
-      onStatus,
-    );
-  } else {
+  if (source === 'desktop') {
     const binary = sidecarBinaryPath();
     if (!binary) throw new ScreenError(501, 'Screen capture binary is missing');
     entry.capture = new DesktopCapture(
       binary,
-      row.osPid!,
-      instanceId,
+      pid!,
+      targetKey,
       entry.settings,
       (jpeg) => onFrame(entry, jpeg),
       onStatus,
@@ -290,6 +319,15 @@ async function ensureEntry(deps: ScreenRegistryDeps, projectId: number, instance
       capture.checkTicks();
     }, 2_000);
     entry.tickTimer.unref();
+  } else {
+    entry.capture = new BrowserCapture(
+      browserPath ?? '',
+      url ?? '',
+      entry.settings,
+      (jpeg) => onFrame(entry, jpeg),
+      onStatus,
+      cdpPort ?? undefined,
+    );
   }
   entry.adaptTimer = setInterval(() => adapt(entry), ADAPT_MS);
   entry.adaptTimer.unref();

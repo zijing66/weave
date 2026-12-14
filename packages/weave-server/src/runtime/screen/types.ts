@@ -1,6 +1,6 @@
 /**
- * 采集器公共面：浏览器源（CDP screencast）与桌面源（sidecar）同形，registry
- * 只认这一份；传输差异由调用方按 source 决定。
+ * 采集器公共面：浏览器源（CDP screencast，自起或附着已有浏览器）与桌面源
+ * （sidecar）同形，registry 只认这一份；传输差异由调用方按 source 决定。
  */
 
 export interface CaptureConfig {
@@ -11,7 +11,29 @@ export interface CaptureConfig {
 
 export type CaptureStatus = 'starting' | 'streaming' | 'stalled' | 'failed' | 'closed';
 
-export type ScreenSource = 'browser' | 'desktop';
+/** browser = 自起 headless 浏览器；cdp = 附着已有浏览器的调试口；desktop = 窗口。 */
+export type ScreenSource = 'browser' | 'cdp' | 'desktop';
+
+/** 预览目标：launch 实例，或按进程发现的 pid / CDP 口 / URL。 */
+export type ScreenTargetSpec =
+  | { kind: 'instance'; instanceId: string }
+  | { kind: 'pid'; pid: number }
+  | { kind: 'cdp'; port: number }
+  | { kind: 'url'; url: string };
+
+/** 目标的稳定键（registry 的账键 = projectId + 它）。 */
+export function targetKeyOf(spec: ScreenTargetSpec): string {
+  switch (spec.kind) {
+    case 'instance':
+      return spec.instanceId;
+    case 'pid':
+      return `pid:${spec.pid}`;
+    case 'cdp':
+      return `cdp:${spec.port}`;
+    case 'url':
+      return `url:${spec.url}`;
+  }
+}
 
 export interface ScreenCapture {
   start(): Promise<void>;

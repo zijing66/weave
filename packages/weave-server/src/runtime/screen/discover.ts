@@ -1,0 +1,319 @@
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { WeaveServerDeps } from '../../daemon/server.js';
+import { claudeLiveInstances } from '@weavecode/harness';
+import { findBrowser } from './capabilities.js';
+import { sidecarBinaryPath } from './binary.js';
+
+/**
+ * 按项目发现可预览目标：会话/实例进程树下的 CDP 浏览器、可见窗口、本机 web 服务。
+ * 只在打开选择器那一拍跑（进程表 + 端口表各一次），不常驻。
+ */
+
+const run = promisify(execFile);
+
+export interface PreviewCandidate {
+  kind: 'cdp' | 'pid' | 'url';
+  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>`，传输时整串再编码）。 */
+  key: string;
+  label: string;
+  pid?: number;
+  port?: number;
+  url?: string;
+}
+
+interface ProcRow {
+  pid: number;
+  ppid: number;
+  command: string;
+}
+
+function desktopReady(): boolean {
+  return (
+    (process.platform === 'win32' || process.platform === 'darwin' || Boolean(process.env.DISPLAY)) &&
+    sidecarBinaryPath() !== null
+  );
+}
+
+/** 进程表（含命令行）：win32 走 CIM，其余走 ps。 */
+async function listProcesses(): Promise<ProcRow[]> {
+  if (process.platform === 'win32') {
+    const { stdout } = await run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress',
+    ], { maxBuffer: 32 * 1024 * 1024, timeout: 15_000 });
+    const raw = JSON.parse(stdout || '[]') as
+      | { ProcessId?: number; ParentProcessId?: number; CommandLine?: string | null }
+      | Array<{ ProcessId?: number; ParentProcessId?: number; CommandLine?: string | null }>;
+    return (Array.isArray(raw) ? raw : [raw])
+      .filter((r) => typeof r.ProcessId === 'number')
+      .map((r) => ({
+        pid: r.ProcessId!,
+        ppid: r.ParentProcessId ?? 0,
+        command: r.CommandLine ?? '',
+      }));
+  }
+  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,command='], { maxBuffer: 32 * 1024 * 1024, timeout: 15_000 });
+  const rows: ProcRow[] = [];
+  for (const line of stdout.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] ?? '' });
+  }
+  return rows;
+}
+
+function descendants(rows: ProcRow[], roots: readonly number[]): Set<number> {
+  const children = new Map<number, number[]>();
+  for (const row of rows) {
+    const list = children.get(row.ppid);
+    if (list) list.push(row.pid);
+    else children.set(row.ppid, [row.pid]);
+  }
+  const out = new Set<number>();
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const pid = queue.pop()!;
+    if (out.has(pid)) continue;
+    out.add(pid);
+    for (const child of children.get(pid) ?? []) queue.push(child);
+  }
+  return out;
+}
+
+/** 该项目的活根进程：实例 os_pid + 活 claude 会话 pid。 */
+async function rootPids(deps: WeaveServerDeps, projectId: number): Promise<number[]> {
+  const roots = new Set<number>();
+  for (const row of deps.agentInstances?.listByProject(projectId) ?? []) {
+    if (row.osPid && ['created', 'starting', 'running', 'launched'].includes(row.status)) roots.add(row.osPid);
+  }
+  const sessions = deps.hookSessions?.list(projectId) ?? [];
+  const live = claudeLiveInstances();
+  for (const s of sessions) {
+    for (const pid of live.get(s.sessionId) ?? []) roots.add(pid);
+  }
+  return [...roots];
+}
+
+/** 监听端口 → pid（只回回环地址）。 */
+async function listeningPorts(): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  try {
+    if (process.platform === 'win32') {
+      const { stdout } = await run('netstat.exe', ['-ano', '-p', 'tcp'], { maxBuffer: 16 * 1024 * 1024, timeout: 15_000 });
+      for (const line of stdout.split('\n')) {
+        const m = /^\s*TCP\s+(127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
+        if (m) out.set(Number(m[2]), Number(m[3]));
+      }
+    } else if (process.platform === 'darwin') {
+      const { stdout } = await run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], { maxBuffer: 16 * 1024 * 1024, timeout: 15_000 });
+      let pid = 0;
+      for (const line of stdout.split('\n')) {
+        if (line.startsWith('p')) pid = Number(line.slice(1));
+        else if (line.startsWith('n') && pid) {
+          const m = /:(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::1\]|\[::\]):(\d+)$/.exec(line.slice(1));
+          if (m) out.set(Number(m[1]), pid);
+        }
+      }
+    } else {
+      const { stdout } = await run('ss', ['-ltnp'], { maxBuffer: 16 * 1024 * 1024, timeout: 15_000 });
+      for (const line of stdout.split('\n')) {
+        const m = /(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::1\]|\[::\]):(\d+).*pid=(\d+)/.exec(line);
+        if (m) out.set(Number(m[1]), Number(m[2]));
+      }
+    }
+  } catch {
+    // 端口表拿不到：只给 CDP/窗口候选
+  }
+  return out;
+}
+
+/** 浏览器调试口：命令行里的端口，`=0` 时读 user-data-dir 的 DevToolsActivePort。 */
+async function cdpPortOf(command: string): Promise<number | null> {
+  const m = /--remote-debugging-port=(\d+)/.exec(command);
+  if (!m) return null;
+  const port = Number(m[1]);
+  if (port > 0) return port;
+  const dir = /--user-data-dir=(?:"([^"]+)"|(\S+))/.exec(command);
+  const profile = dir?.[1] ?? dir?.[2];
+  if (!profile) return null;
+  try {
+    const text = await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');
+    const first = Number(text.split('\n')[0]);
+    return Number.isInteger(first) && first > 0 ? first : null;
+  } catch {
+    return null;
+  }
+}
+
+function getJson(url: string, timeoutMs: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const mod = url.startsWith('https:') ? https : http;
+    const req = mod.get(url, { rejectUnauthorized: false, timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        if (body.length < 1024 * 1024) body += chunk;
+      });
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(body));
+        } catch {
+          reject(new Error('bad json'));
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+
+/** 该调试口当前页面的标题（取最近一个非内部页）。 */
+async function cdpLabel(port: number): Promise<string | null> {
+  try {
+    const list = (await getJson(`http://127.0.0.1:${port}/json/list`, 1_200)) as Array<{
+      type?: string;
+      url?: string;
+      title?: string;
+    }>;
+    const page = list.find((t) => t.type === 'page' && t.url && !t.url.startsWith('edge://') && !t.url.startsWith('chrome://'));
+    if (!page) return null;
+    return page.title || page.url || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 端口是不是 HTTP(S) 服务（任意响应即算；连接被重置/超时不算）。 */
+function isHttpPort(port: number): Promise<boolean> {
+  const probe = (mod: typeof http | typeof https, secure: boolean): Promise<boolean> =>
+    new Promise((resolve) => {
+      const req = mod.get(
+        `http${secure ? 's' : ''}://127.0.0.1:${port}/`,
+        secure ? { timeout: 800, rejectUnauthorized: false } : { timeout: 800 },
+        (res) => {
+          res.resume();
+          resolve(true);
+        },
+      );
+      req.on('timeout', () => req.destroy());
+      req.on('error', () => resolve(false));
+    });
+  return probe(http, false).then((ok) => ok || probe(https, true));
+}
+
+interface WindowRow {
+  id: number;
+  title: string;
+  pid: number;
+}
+
+/** 进程树里的可见窗口（sidecar 一次问全部根：窗口全量枚举很贵，逐根问会拖到几十秒）。 */
+async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
+  const binary = sidecarBinaryPath();
+  if (!binary || roots.length === 0) return [];
+  const { spawn } = await import('node:child_process');
+  const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const found = new Map<number, WindowRow>();
+  let buffer = Buffer.alloc(0);
+  let pending: ((windows: Array<{ id: number; title?: string; pid?: number }>) => void) | null = null;
+  child.stdout.on('data', (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 5) {
+      const len = buffer.readUInt32LE(0);
+      if (buffer.length < 5 + len) break;
+      const kind = buffer[4];
+      const body = buffer.subarray(5, 5 + len);
+      buffer = buffer.subarray(5 + len);
+      if (kind !== 0) continue;
+      try {
+        const msg = JSON.parse(body.toString('utf8')) as { type?: string; windows?: Array<{ id: number; title?: string; pid?: number }> };
+        if (msg.type === 'windows') {
+          const resolve = pending;
+          pending = null;
+          resolve?.(msg.windows ?? []);
+        }
+      } catch {
+        // 忽略坏帧
+      }
+    }
+  });
+  const ask = (timeoutMs: number): Promise<Array<{ id: number; title?: string; pid?: number }> | null> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pending = null;
+        resolve(null);
+      }, timeoutMs);
+      pending = (windows) => {
+        clearTimeout(timer);
+        resolve(windows);
+      };
+      // 老 sidecar 只认 pid（取首个根，降级不报错）。
+      child.stdin.write(`${JSON.stringify({ type: 'windows', pids: [...roots], pid: roots[0] })}\n`);
+    });
+  try {
+    for (const w of (await ask(8_000)) ?? []) {
+      if (typeof w.pid !== 'number' || !w.pid) continue;
+      found.set(w.id, { id: w.id, title: w.title || `#${w.id}`, pid: w.pid });
+    }
+  } finally {
+    child.stdin.end();
+    setTimeout(() => child.kill(), 300).unref();
+  }
+  return [...found.values()];
+}
+
+/** 发现该项目可预览的目标（CDP 优先，其次窗口，最后 web 端口）。 */
+export async function discoverPreviewTargets(deps: WeaveServerDeps, projectId: number): Promise<PreviewCandidate[]> {
+  const roots = await rootPids(deps, projectId);
+  if (roots.length === 0) return [];
+  // 三份现扫互不依赖：并行跑（进程表 ~2s、窗口枚举 ~3s、端口表 ~0.1s）。
+  const [rows, ports, windows] = await Promise.all([
+    listProcesses(),
+    listeningPorts(),
+    desktopReady() ? windowsUnder(roots) : Promise.resolve([]),
+  ]);
+  const tree = descendants(rows, roots);
+  const byPid = new Map(rows.map((r) => [r.pid, r]));
+
+  const out: PreviewCandidate[] = [];
+  const cdpPids = new Set<number>();
+  for (const pid of tree) {
+    const command = byPid.get(pid)?.command ?? '';
+    if (!/--remote-debugging-port=/.test(command)) continue;
+    const port = await cdpPortOf(command);
+    if (!port || out.some((c) => c.port === port)) continue;
+    const label = await cdpLabel(port);
+    if (!label) continue;
+    cdpPids.add(pid);
+    out.push({ kind: 'cdp', key: `cdp:${port}`, label, pid, port });
+  }
+
+  const windowPids = new Set<number>();
+  for (const w of windows) {
+    if (cdpPids.has(w.pid) || windowPids.has(w.pid)) continue;
+    windowPids.add(w.pid);
+    out.push({ kind: 'pid', key: `pid:${w.pid}`, label: w.title, pid: w.pid });
+  }
+
+  const hasBrowser = (await findBrowser()) !== null;
+  if (hasBrowser) {
+    const candidates = [...ports].filter(
+      ([port, pid]) => tree.has(pid) && !cdpPids.has(pid) && !out.some((c) => c.port === port),
+    );
+    const probed = await Promise.all(
+      candidates.map(async ([port, pid]) => ((await isHttpPort(port)) ? { port, pid } : null)),
+    );
+    for (const hit of probed) {
+      if (!hit) continue;
+      const url = `http://127.0.0.1:${hit.port}/`;
+      out.push({ kind: 'url', key: `url:${url}`, label: url, pid: hit.pid, port: hit.port, url });
+    }
+  }
+  return out;
+}

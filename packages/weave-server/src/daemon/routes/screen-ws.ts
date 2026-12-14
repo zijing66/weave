@@ -15,6 +15,7 @@ import {
 } from '../../runtime/screen/registry.js';
 import { WebRtcSession } from '../../runtime/screen/webrtc.js';
 import type { BrowserCapture } from '../../runtime/screen/browser-capture.js';
+import { targetKeyOf, type ScreenTargetSpec } from '../../runtime/screen/types.js';
 
 /**
  * `/screen/ws?instanceId=…` JPEG 画面通道（只读）：下行二进制帧 + 文本状态，
@@ -24,6 +25,23 @@ import type { BrowserCapture } from '../../runtime/screen/browser-capture.js';
 
 export function isScreenUpgrade(pathname: string): boolean {
   return pathname === '/screen/ws' || pathname === '/screen/signal';
+}
+
+/** `target` 形：`pid:<pid>` / `cdp:<port>` / `url:<encoded>`；缺省回落 instanceId。 */
+export function parseScreenTarget(raw: string, instanceId: string): ScreenTargetSpec | null {
+  if (raw.startsWith('pid:')) {
+    const pid = Number(raw.slice(4));
+    return Number.isInteger(pid) && pid > 0 ? { kind: 'pid', pid } : null;
+  }
+  if (raw.startsWith('cdp:')) {
+    const port = Number(raw.slice(4));
+    return Number.isInteger(port) && port > 0 && port < 65536 ? { kind: 'cdp', port } : null;
+  }
+  if (raw.startsWith('url:')) {
+    const url = raw.slice(4);
+    return url ? { kind: 'url', url } : null;
+  }
+  return instanceId ? { kind: 'instance', instanceId } : null;
 }
 
 export function screenUpgradeHandler(deps: WeaveServerDeps): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
@@ -36,7 +54,8 @@ export function screenUpgradeHandler(deps: WeaveServerDeps): (req: IncomingMessa
       }
     })();
     const instanceId = url?.searchParams.get('instanceId') ?? '';
-    if (!url || !instanceId) {
+    const spec = url ? parseScreenTarget(url.searchParams.get('target') ?? '', instanceId) : null;
+    if (!url || !spec) {
       reject(socket, 400);
       return;
     }
@@ -44,29 +63,44 @@ export function screenUpgradeHandler(deps: WeaveServerDeps): (req: IncomingMessa
       reject(socket, 401);
       return;
     }
+    // 归属解析：实例目标信实例行，其余信 query 里的 projectId（存在性现查）。
+    const projectId =
+      spec.kind === 'instance'
+        ? deps.agentInstances?.get(spec.instanceId)?.projectId
+        : Number(url.searchParams.get('projectId'));
+    if (!projectId || !deps.projects.getById(projectId)) {
+      reject(socket, 404);
+      return;
+    }
     if (!acceptWebSocket(req, socket)) {
       reject(socket, 400);
       return;
     }
     if (head.length > 0) socket.write(head);
-    serveScreen(deps, instanceId, url.pathname, socket);
+    serveScreen(deps, projectId, targetKeyOf(spec), spec, url.pathname, socket);
   };
 }
 
 /** 已握手连接上的流本体（本地门与联邦门共用；调用方负责认证与归属）。 */
-export function serveScreen(deps: WeaveServerDeps, instanceId: string, pathname: string, socket: Duplex): void {
+export function serveScreen(
+  deps: WeaveServerDeps,
+  projectId: number,
+  key: string,
+  spec: ScreenTargetSpec,
+  pathname: string,
+  socket: Duplex,
+): void {
   if (pathname === '/screen/signal') {
-    void handleSignal(deps, instanceId, socket);
+    void handleSignal(deps, projectId, key, spec, socket);
     return;
   }
   {
     const viewerId = randomUUID();
-    let projectId: number | null = null;
     let closed = false;
     const finish = (): void => {
       if (closed) return;
       closed = true;
-      if (projectId !== null) detachViewer(projectId, instanceId, viewerId);
+      detachViewer(projectId, key, viewerId);
     };
 
     const viewer = {
@@ -99,31 +133,31 @@ export function serveScreen(deps: WeaveServerDeps, instanceId: string, pathname:
           socket.destroy();
           return;
         }
-        if (msg.type === 'ack' && projectId !== null) {
-          ackViewer(projectId, instanceId, viewerId);
+        if (msg.type === 'ack') {
+          ackViewer(projectId, key, viewerId);
           return;
         }
-        if (msg.type === 'windows' && projectId !== null) {
-          void listCaptureWindows(projectId, instanceId)
+        if (msg.type === 'windows') {
+          void listCaptureWindows(projectId, key)
             .then((windows) => viewer.sendWindows(windows))
             .catch((e) => {
               if (!socket.destroyed) writeText(socket, JSON.stringify({ type: 'error', error: e instanceof Error ? e.message : 'window list failed' }));
             });
           return;
         }
-        if (msg.type === 'select-window' && projectId !== null && typeof msg.windowId === 'number') {
-          void selectCaptureWindow(projectId, instanceId, msg.windowId).catch((e) => {
+        if (msg.type === 'select-window' && typeof msg.windowId === 'number') {
+          void selectCaptureWindow(projectId, key, msg.windowId).catch((e) => {
             if (!socket.destroyed) writeText(socket, JSON.stringify({ type: 'error', error: e instanceof Error ? e.message : 'window select failed' }));
           });
           return;
         }
-        if (msg.type === 'config' && projectId !== null) {
+        if (msg.type === 'config') {
           const patch = {
             ...(typeof msg.maxWidth === 'number' ? { maxWidth: msg.maxWidth } : {}),
             ...(typeof msg.quality === 'number' ? { quality: msg.quality } : {}),
             ...(typeof msg.fps === 'number' ? { fps: msg.fps } : {}),
           };
-          void setCaptureConfig(projectId, instanceId, patch, msg.auto === true).catch((e) => {
+          void setCaptureConfig(projectId, key, patch, msg.auto === true).catch((e) => {
             if (!socket.destroyed) writeText(socket, JSON.stringify({ type: 'error', error: e instanceof Error ? e.message : 'config failed' }));
           });
         }
@@ -132,16 +166,7 @@ export function serveScreen(deps: WeaveServerDeps, instanceId: string, pathname:
     );
     socket.on('close', finish);
 
-    // 归属解析走实例行（projectId 只信服务端）。
-    const row = deps.agentInstances?.get(instanceId);
-    if (!row) {
-      viewer.sendStatus('failed', 'instance not found');
-      writeClose(socket, 1008);
-      socket.destroy();
-      return;
-    }
-    projectId = row.projectId;
-    void attachViewer(deps, row.projectId, instanceId, viewer)
+    void attachViewer(deps, projectId, key, spec, viewer)
       .then(({ status }) => viewer.sendStatus(status))
       .catch((e) => {
         const status = e instanceof ScreenError ? e.status : 502;
@@ -155,12 +180,13 @@ export function serveScreen(deps: WeaveServerDeps, instanceId: string, pathname:
 }
 
 /** WebRTC 信令路：页面 offer → Node answer，候选双向转发。 */
-async function handleSignal(deps: WeaveServerDeps, instanceId: string, socket: Duplex): Promise<void> {
-  const row = deps.agentInstances?.get(instanceId);
-  if (!row) {
-    reject(socket, 404);
-    return;
-  }
+async function handleSignal(
+  deps: WeaveServerDeps,
+  projectId: number,
+  key: string,
+  spec: ScreenTargetSpec,
+  socket: Duplex,
+): Promise<void> {
   const viewerId = randomUUID();
   let session: WebRtcSession | null = null;
   let closed = false;
@@ -171,7 +197,7 @@ async function handleSignal(deps: WeaveServerDeps, instanceId: string, socket: D
     if (closed) return;
     closed = true;
     session?.close();
-    detachViewer(row.projectId, instanceId, viewerId);
+    detachViewer(projectId, key, viewerId);
   };
   startReading(
     socket,
@@ -189,13 +215,13 @@ async function handleSignal(deps: WeaveServerDeps, instanceId: string, socket: D
   socket.on('close', finish);
 
   try {
-    const { status } = await attachViewer(deps, row.projectId, instanceId, {
+    const { status } = await attachViewer(deps, projectId, key, spec, {
       id: viewerId,
       sendFrame: () => true,
       sendStatus: (s, detail) => send({ type: 'status', status: s, ...(detail ? { detail } : {}) }),
     });
     send({ type: 'status', status });
-    const found = captureFor(row.projectId, instanceId);
+    const found = captureFor(projectId, key);
     if (!found) throw new Error('capture unavailable');
     if (found.source === 'desktop') throw new Error('desktop source uses the JPEG transport');
     session = new WebRtcSession(found.capture as BrowserCapture, send, (state) => send({ type: 'pcstate', state }));

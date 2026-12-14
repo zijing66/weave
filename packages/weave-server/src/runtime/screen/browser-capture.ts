@@ -29,10 +29,16 @@ export class BrowserCapture implements ScreenCapture {
     private config: CaptureConfig,
     private onFrame: (jpeg: Buffer) => void,
     private onStatus: (status: CaptureStatus, detail?: string) => void,
+    /** 给定时附着已有浏览器的调试口（不自起、不导航、关闭不杀进程）。 */
+    private attachPort?: number,
   ) {}
 
   async start(): Promise<void> {
     this.onStatus('starting');
+    if (this.attachPort) {
+      await this.attach(this.attachPort);
+      return;
+    }
     const profile = await mkdtemp(path.join(tmpdir(), 'weave-screen-'));
     // 非安全上下文（http 且非回环）没有 navigator.mediaDevices：按 Chrome 的
     // 例外开关放行该 origin，WebRTC 才起得来；自签 https 直接忽略证书错。
@@ -75,15 +81,22 @@ export class BrowserCapture implements ScreenCapture {
       this.onStatus('closed', `browser exited (${code ?? 'signal'})`);
     });
     const wsUrl = await this.waitForCdp(child);
-    const port = new URL(wsUrl).port;
+    await this.connectPage(new URL(wsUrl).port, true);
+  }
+
+  private async attach(port: number): Promise<void> {
+    await this.connectPage(String(port), false);
+  }
+
+  private async connectPage(port: string, navigate: boolean): Promise<void> {
     const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{
       type: string;
       url: string;
       webSocketDebuggerUrl: string;
     }>;
     const page =
-      list.find((t) => t.type === 'page' && t.url === 'about:blank') ??
-      list.find((t) => t.type === 'page' && !t.url.startsWith('edge://') && !t.url.startsWith('chrome://'));
+      list.find((t) => t.type === 'page' && !t.url.startsWith('edge://') && !t.url.startsWith('chrome://')) ??
+      list.find((t) => t.type === 'page');
     if (!page) throw new Error('no page target');
     const ws = new WebSocket(page.webSocketDebuggerUrl);
     this.ws = ws;
@@ -93,8 +106,10 @@ export class BrowserCapture implements ScreenCapture {
     });
     ws.onmessage = (ev) => this.onMessage(ev);
     await this.send('Page.enable');
-    await this.send('Page.navigate', { url: this.url });
-    await new Promise((r) => setTimeout(r, 800));
+    if (navigate) {
+      await this.send('Page.navigate', { url: this.url });
+      await new Promise((r) => setTimeout(r, 800));
+    }
     // 后台 page 不产帧：焦点模拟 + active 生命周期是 screencast 持续出帧的前提。
     await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await this.send('Page.setWebLifecycleState', { state: 'active' });

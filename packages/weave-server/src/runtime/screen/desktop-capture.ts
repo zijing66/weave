@@ -39,12 +39,17 @@ function sidecarError(msg: SidecarMessage, fallback: string): Error {
 }
 
 /** 在跑的 sidecar 落一枚 pid 账（daemon 硬死后由启动扫描补杀）。 */
+/** 合成目标键带 `:`（`pid:123`），文件名先收成安全字符。 */
+function fileSafe(id: string): string {
+  return id.replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
 function pidFileOf(instanceId: string): string {
-  return path.join(dataRoots().cache, 'screen', `${instanceId}.json`);
+  return path.join(dataRoots().cache, 'screen', `${fileSafe(instanceId)}.json`);
 }
 
 function logFileOf(instanceId: string): string {
-  return path.join(dataRoots().cache, 'logs', `screen-capture-${instanceId}.log`);
+  return path.join(dataRoots().cache, 'logs', `screen-capture-${fileSafe(instanceId)}.log`);
 }
 
 /** daemon 启动时补杀上一轮残留的 sidecar（stdin EOF 自退之外的兜底）。 */

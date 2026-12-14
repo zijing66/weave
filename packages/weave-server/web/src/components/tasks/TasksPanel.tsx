@@ -4,6 +4,7 @@ import {
   api,
   type AnswerPick,
   type MessagingCapability,
+  type PreviewCandidate,
   type ProjectHarness,
   type PromptLimits,
   type SessionWatchRow,
@@ -113,6 +114,8 @@ export function TasksPanel({
   projectLabel,
   harnesses,
   onOpenLaunchPreview,
+  onOpenLocalPreview,
+  onOpenPreviewTarget,
   screen,
 }: {
   projectId: number;
@@ -131,6 +134,15 @@ export function TasksPanel({
     transport?: 'webrtc' | 'jpeg',
     source?: 'browser' | 'desktop',
   ) => void;
+  /** 打开本机预览选择器（没有 launch 实例时的入口）。 */
+  onOpenLocalPreview?: (projectId: number, label: string) => void;
+  /** 直接开一个发现到的目标（computer-use 自动触发用）。 */
+  onOpenPreviewTarget?: (pick: {
+    projectId: number;
+    target: string;
+    label: string;
+    source: 'browser' | 'desktop' | 'cdp';
+  }) => void;
   /** 右栏内嵌的实时画面（覆盖对话，对话照常挂载）；null = 不摆。 */
   screen?: { target: ScreenTarget; onClose: () => void; onToggleFull: () => void } | null;
 }) {
@@ -592,33 +604,80 @@ export function TasksPanel({
   /** 对话头部的预览入口：只认「该会话绑定的 launch 实例且可预览」——实例行
       在启动弹层里仍是主入口，这里只是同一个 pane 的捷径。 */
   const launchState = useLaunchState(projectId);
+  /** 现扫到的可预览目标（null = 尚未扫完）；没有目标就不摆预览图标。 */
+  const [previewTargets, setPreviewTargets] = useState<PreviewCandidate[] | null>(null);
+  const previewTargetsRef = useRef<PreviewCandidate[] | null>(null);
+  previewTargetsRef.current = previewTargets;
+  const scanRef = useRef<Promise<PreviewCandidate[]> | null>(null);
+  const scanTargets = useCallback((): Promise<PreviewCandidate[]> => {
+    const run = api
+      .previewTargets(projectId)
+      .then((r) => {
+        previewTargetsRef.current = r.targets;
+        setPreviewTargets(r.targets);
+        return r.targets;
+      })
+      .catch(() => previewTargetsRef.current ?? []);
+    scanRef.current = run;
+    return run;
+  }, [projectId]);
+  useEffect(() => {
+    let alive = true;
+    setPreviewTargets(null);
+    void scanTargets().then((targets) => {
+      if (alive) setPreviewTargets(targets);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [scanTargets]);
   const previewEntry = (
     sessionId: string,
   ): { available: boolean; onOpen: () => void } | null => {
-    if (!onOpenLaunchPreview) return null;
     for (const state of launchState.entries) {
       const inst = state.live.find((l) => l.harnessSessionId === sessionId);
       if (!inst) continue;
-      if (!inst.preview.available) return null;
-      return {
-        available: true,
-        onOpen: () =>
-          onOpenLaunchPreview(
-            inst.id,
-            `${projectLabel} · ${state.entry.name}`,
-            inst.preview.transport,
-            inst.preview.source,
-          ),
-      };
+      if (inst.preview.available && onOpenLaunchPreview) {
+        return {
+          available: true,
+          onOpen: () =>
+            onOpenLaunchPreview(
+              inst.id,
+              `${projectLabel} · ${state.entry.name}`,
+              inst.preview.transport,
+              inst.preview.source,
+            ),
+        };
+      }
+      break;
     }
-    return null;
+    // 没有可用实例：只有进程发现扫到目标才摆（会话进程树下的浏览器/窗口/本机服务）。
+    if (!onOpenLocalPreview || previewTargets?.length === 0) return null;
+    return { available: true, onOpen: () => onOpenLocalPreview(projectId, projectLabel) };
   };
 
   /** computer-use 类工具（claude 的 computer / Playwright MCP / playwright-cli skill
    *  与命令）一开跑就替该会话开预览，结束不自动关（保留最后帧）。同一会话 60s
    *  冷却：用户手动关掉后不会被下一记工具立即顶开。 */
-  const previewEntryRef = useRef(previewEntry);
-  previewEntryRef.current = previewEntry;
+  /** 自动触发只认「有现成实例」的直开；没有就走发现（不弹选择器）。 */
+  const directPreviewRef = useRef<(sessionId: string) => (() => void) | null>(null);
+  directPreviewRef.current = (sessionId) => {
+    for (const state of launchState.entries) {
+      const inst = state.live.find((l) => l.harnessSessionId === sessionId);
+      if (!inst) continue;
+      if (!inst.preview.available || !onOpenLaunchPreview) return null;
+      return () =>
+        onOpenLaunchPreview(
+          inst.id,
+          `${projectLabel} · ${state.entry.name}`,
+          inst.preview.transport,
+          inst.preview.source,
+        );
+    }
+    return null;
+  };
+  const openTargetRef = useRef(onOpenPreviewTarget);
+  openTargetRef.current = onOpenPreviewTarget;
   const autoPreviewAt = useRef<Record<string, number>>({});
   /** playwright-cli 是 Skill 调用或 Bash 命令（不是 MCP 工具），按 toolInput 认。 */
   const isPreviewTool = (frame: { tool?: string; livePayload?: string }): boolean => {
@@ -642,10 +701,25 @@ export function TasksPanel({
           if (!isPreviewTool(frame)) return;
           const now = Date.now();
           if (now - (autoPreviewAt.current[frame.sessionId] ?? 0) < 60_000) return;
-          const entry = previewEntryRef.current(frame.sessionId);
-          if (!entry) return;
+          const direct = directPreviewRef.current?.(frame.sessionId);
+          if (direct) {
+            autoPreviewAt.current[frame.sessionId] = now;
+            direct();
+            return;
+          }
           autoPreviewAt.current[frame.sessionId] = now;
-          entry.onOpen();
+          void (async () => {
+            // 刚扫过就用现成结果（同一拍多会话开跑不重复扫），否则扫一次。
+            const targets = previewTargetsRef.current ?? (await (scanRef.current ?? scanTargets()));
+            const first = targets.find((t) => t.kind === 'cdp') ?? targets[0];
+            if (!first) return;
+            openTargetRef.current?.({
+              projectId,
+              target: first.key,
+              label: `${projectLabel} · ${first.label}`,
+              source: first.kind === 'cdp' ? 'cdp' : first.kind === 'pid' ? 'desktop' : 'browser',
+            });
+          })();
         },
         ['event.ingested'],
       ),

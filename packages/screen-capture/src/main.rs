@@ -81,8 +81,11 @@ fn main() {
                 capture = Some(start_capture(pid, prefer, config.clone()));
             }
             "windows" => {
-                let pid = msg["pid"].as_u64().unwrap_or(0) as u32;
-                let windows: Vec<Value> = candidate_windows(pid)
+                let roots: Vec<u32> = msg["pids"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u32).collect())
+                    .unwrap_or_else(|| vec![msg["pid"].as_u64().unwrap_or(0) as u32]);
+                let windows: Vec<Value> = candidate_windows(&roots)
                     .into_iter()
                     .map(|(_, t)| {
                         let Target::Window(w) = &t else { return json!(null) };
@@ -180,7 +183,7 @@ fn run_capture(
     stop: Arc<AtomicBool>,
     picked: Arc<Mutex<Option<u32>>>,
 ) {
-    let candidates = candidate_windows(root_pid);
+    let candidates = candidate_windows(&[root_pid]);
     let target = prefer
         .and_then(|id| candidates.iter().find(|(_, t)| matches!(t, Target::Window(w) if w.id == id)))
         .or_else(|| candidates.first())
@@ -327,16 +330,18 @@ fn window_alive(id: u32) -> bool {
         .any(|t| matches!(t, Target::Window(w) if w.id == id))
 }
 
-/// 该进程树可见的窗口，按面积降序（首个 = 自动选择的那个）。
-fn candidate_windows(root_pid: u32) -> Vec<(u64, Target)> {
+/// 这些进程（含子树）可见的窗口，按面积降序（首个 = 自动选择的那个）。
+/// 多根一次枚举：scap 全量窗口列举很贵，逐根调用会把发现拖到几十秒。
+fn candidate_windows(roots: &[u32]) -> Vec<(u64, Target)> {
     let targets = scap::get_all_targets();
-    if targets.is_empty() || root_pid == 0 {
+    let roots: Vec<u32> = roots.iter().copied().filter(|p| *p != 0).collect();
+    if targets.is_empty() || roots.is_empty() {
         return Vec::new();
     }
     let mut system = System::new_all();
     system.refresh_all();
-    let mut pids: Vec<u32> = vec![root_pid];
-    let mut frontier = vec![root_pid];
+    let mut pids: Vec<u32> = roots.clone();
+    let mut frontier: Vec<u32> = roots;
     while let Some(parent) = frontier.pop() {
         for (pid, proc_) in system.processes() {
             if proc_.parent() == Some(Pid::from_u32(parent)) {
