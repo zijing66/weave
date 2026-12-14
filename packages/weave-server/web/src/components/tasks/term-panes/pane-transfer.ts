@@ -314,6 +314,18 @@ export function openPaneFrame(pane: PaneInput, features: string): string {
   return spawnPaneFrame(pane, features);
 }
 
+/** 顺序贴落位：标准网格补缺，非网格形回落末位右侧插入。单 pane 页 layout 为
+ *  null——必须从**已有视图**起树，拿新视图起树会把原 pane 挤出布局。 */
+function sequentialLayout(
+  node: LayoutNode | null,
+  viewId: string,
+  firstViewId: string,
+  maxPanes: number,
+): LayoutNode | null {
+  const base: LayoutNode = node ?? { kind: 'pane', paneId: firstViewId };
+  return gridFill(base, viewId) ?? placePane(base, paneIdsOf(base).at(-1)!, null, 'right', viewId, maxPanes);
+}
+
 /** 往框架页贴一个视图（wezterm 贴 pane）：显式指定锚与落侧的走原插入；
  *  未指定（主窗终端按钮等「顺序贴」路径）走网格补缺（gridFill，1 2 / 3 4 …
  *  行优先填空格，用户裁决 2026-12-08）——拖拽投放带锚/侧的照旧精确落位。
@@ -333,7 +345,7 @@ export function attachFrameView(
   const layout = frameLayoutOf(frame);
   const nextLayout =
     anchorPaneId == null && side == null
-      ? gridFill(layout, viewId)
+      ? sequentialLayout(layout, viewId, Object.keys(frame.views)[0] ?? viewId, frameMaxPanes())
       : (() => {
           // 锚 = 已有 pane 的最后一个叶子；layout 为 null（单 pane 页）时兜底树也
           // 必须是**已有视图**而非新视图——拿新视图当锚（或直接把布局写成只有

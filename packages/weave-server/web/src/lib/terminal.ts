@@ -15,6 +15,51 @@ export type TerminalFrame =
   | { type: 'instance.exited'; instanceId: string; exitCode?: number }
   | { type: 'error'; error: string; fatal?: boolean };
 
+/** 剥掉一段重绘帧里的控制序列后的各行文本（行尾空白裁掉）。 */
+const frameRows = (frame: string): string[] =>
+  frame
+    .split('\r\n')
+    .map((line) => line.replace(/\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\s+$/, ''));
+
+/**
+ * ConPTY 的整屏重绘不带动终端滚动：滚出可见屏的行不进回滚缓冲（实测一次上移 95 行，
+ * 下行流里只有一帧从首行起的整屏重绘，上翻无物可看）。整屏重绘帧写入前先认「整屏
+ * 内容上移了 k 行」，是就先在屏底补 k 个换行——离开可见屏的 k 行经终端自身的滚动落进
+ * 回滚缓冲，紧随的整屏重绘再把可见屏盖回来。
+ * 取批次里最后一个带满一屏行数的整屏重绘帧，与写前的可见屏比：新屏首几行（非空）与
+ * 旧屏第 k 行起逐行相同即上移了 k 行。首行没变按没上移处理（各行内容相同时无从分辨）；
+ * 批次里没有完整帧就等下一批——比的是写前的屏，跨批的上移照样认得。离开的行已在回滚
+ * 缓冲末尾的不重复归档（ConPTY 把屏高涨落——输入框多一行少一行——又折了回去）。
+ */
+export function keepScrolledOff(data: string, view: () => { archived: readonly string[]; screen: readonly string[] }): string {
+  const parts = data.split('\x1b[H');
+  if (parts.length < 2) return data;
+  const { archived, screen: lines } = view();
+  const n = lines.length;
+  let rows: string[] = [];
+  for (const part of parts.slice(1)) {
+    const candidate = frameRows(part);
+    if (candidate.length >= n) rows = candidate;
+  }
+  if (rows.length < n) return data;
+  for (let k = 0; k < n - 1; k++) {
+    const depth = Math.min(n - k, 3);
+    let same = true;
+    for (let j = 0; j < depth; j++) {
+      if (rows[j] === '' || rows[j] !== lines[k + j]) {
+        same = false;
+        break;
+      }
+    }
+    if (!same) continue;
+    if (k === 0) return data;
+    const tail = archived.slice(-k);
+    if (tail.length === k && tail.every((line, j) => line === lines[j])) return data;
+    return `\x1b[${n};1H` + '\n'.repeat(k) + data;
+  }
+  return data;
+}
+
 export interface TerminalClientCallbacks {
   onFrame: (frame: TerminalFrame) => void;
   /** 连接断开（重连由本客户端负责，带 lastSequence）。 */

@@ -5,7 +5,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, Keyboard } from 'lucide-react';
-import { TerminalClient, type TerminalFrame } from '@/lib/terminal';
+import { TerminalClient, keepScrolledOff, type TerminalFrame } from '@/lib/terminal';
 import { useFontScale } from '@/lib/font-scale';
 import { useIsCoarsePointer } from '@/lib/use-media-query';
 
@@ -156,6 +156,9 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
 
     /** 重放有过缺口（旧 Host / ring 截断）⇒ 屏上是残片，拿到写权后清屏重绘。 */
     let replayGap = false;
+    // attach 的回放是否已结束（回放流里的几何边界帧与实时流的处理不同）；写权是否在手。
+    let attached = false;
+    let leaseHeld = false;
     // 视口滚动偏移跟踪（xterm 6 IBuffer 不暴露 ydisp）：钉底判据的数据面。
     let trackedYdisp = 0;
     term.onScroll((ydisp) => {
@@ -181,9 +184,23 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
       // xterm 6 的 IBuffer 不暴露滚动偏移（ydisp 是私有态）；经 onScroll 跟踪
       //（程序滚动与用户滚动都会触发，write 回调里用写前快照判「在底部」）。
       const atBottom = trackedYdisp + term.rows >= term.buffer.active.length;
-      term.write(data, () => {
-        if (atBottom) term.scrollToBottom();
-      });
+      const view = (): { archived: string[]; screen: string[] } => {
+        const b = term.buffer.active;
+        const top = b.viewportY;
+        const line = (i: number): string => (b.getLine(i)?.translateToString(true) ?? '').replace(/\s+$/, '');
+        const from = Math.max(0, top - (term.rows - 1));
+        return {
+          archived: Array.from({ length: top - from }, (_, i) => line(from + i)),
+          screen: Array.from({ length: term.rows }, (_, i) => line(top + i)),
+        };
+      };
+      // 回放期不归档：历史帧是旧几何的整屏帧，与按当前列宽折行的屏逐行比对会偶合。
+      term.write(
+        attached && term.buffer.active.type === 'normal' ? keepScrolledOff(data, view) : data,
+        () => {
+          if (atBottom) term.scrollToBottom();
+        },
+      );
     };
     const queueOut = (data: string): void => {
       pendingOut += data;
@@ -199,24 +216,28 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
       onFrame: (frame: TerminalFrame) => {
         switch (frame.type) {
           case 'attached':
+            attached = true;
             setStatus('live');
             break;
           case 'terminal.output':
             queueOut(frame.data);
             break;
           case 'terminal.resize':
-            // 宿主几何变化的边界（attach 对齐 / 视口 fit 都会触发）：旧几何
-            // 排版的屏残留在 buffer 里，宿主重绘只覆盖自己认得的行 ⇒ 宽窄两
-            // 份帧叠印（状态条叠行、内容缩在左上角实测）。边界处清屏，让新
-            // 几何的重绘从干净 buffer 画起；经合帧队列与紧随的重绘同批写入。
-            // **先回底再清**：清屏只作用于可见屏，而写入落在 buffer 末尾——
-            // 上翻时直接清，清的是历史视口、重绘全追加到末尾（实测连续
-            // resize 下同一行叠七份）；回底后清屏才与写入区重合。
-            // 行数变化同样要清：rows 缩小时 xterm 把旧屏行推入 scrollback，
-            // 宿主又按新 rows 重绘一份，不清就是两份并存。
-            flushOut();
-            term.scrollToBottom();
-            queueOut('\x1b[2J\x1b[3J\x1b[H');
+            // PTY 几何变化的边界。几何真变后 ConPTY 会从首行起整屏重绘可见屏，
+            // 所以可见屏不用清；回滚缓冲是真实历史，更不能清。
+            if (!attached) {
+              // 回放流里的边界帧（attach 对齐 / 历史里的旧边界）：它前面的历史是
+              // 旧几何的整屏帧，按当前列宽解析后只剩折行残片并已滚进回滚缓冲。
+              flushOut();
+              queueOut('\x1b[3J');
+            } else if (frame.cols !== term.cols || frame.rows !== term.rows) {
+              // 别的客户端把 PTY 改成了另一套几何：重绘帧按它的几何落进来，盖不到
+              // 的行留着旧帧残影（状态条叠行、内容缩在左上角实测）。只清可见屏。
+              flushOut();
+              queueOut('\x1b[H\x1b[0J');
+              // 写权在手就把自己这套几何重新压回去（只认帧、不订阅别人）。
+              if (leaseHeld) scheduleResize();
+            }
             break;
           case 'terminal.gap':
             replayGap = true;
@@ -227,6 +248,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
             );
             break;
           case 'lease.granted':
+            leaseHeld = true;
             setLease('granted');
             client.startLeaseHeartbeat(frame.leaseId);
             if (initialCommand && !initialSentRef.current) {
@@ -250,6 +272,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
             break;
           case 'lease.denied':
           case 'lease.released':
+            leaseHeld = false;
             setLease('denied');
             break;
           case 'instance.exited':
@@ -282,17 +305,17 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
     client.connect();
 
     // 几何变化统一出口：xterm 只在 cols/rows 真变时触发，天然去重；再叠一层
-    // 防抖把软键盘/地址栏动画期间的连续变化并成一拍——每帧 resize 服务端都会
-    // 回边界帧、前端清一次屏，连发就是多次清屏 + 多次宿主重绘互相叠印。
+    // 防抖把软键盘/地址栏动画期间的连续变化并成一拍。
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const pushResize = (): void => {
       client.setDimensions(term.cols, term.rows);
       client.resize(term.cols, term.rows);
     };
-    const resizeSub = term.onResize(() => {
+    const scheduleResize = (): void => {
       if (resizeTimer !== null) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(pushResize, 120);
-    });
+    };
+    const resizeSub = term.onResize(scheduleResize);
 
     if (interactive) {
       // TUI 的键序原样进 stdin；写权在 WebSocket open 后申请。

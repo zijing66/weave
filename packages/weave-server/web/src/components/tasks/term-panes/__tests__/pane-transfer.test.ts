@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { validPaneTransfer } from '../pane-transfer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attachFrameView, frameLayoutOf, openPaneFrame, readPaneTransfer, validPaneTransfer } from '../pane-transfer';
+import { paneIdsOf } from '../pane-layout';
 
 const base = {
   schema: 2 as const,
@@ -52,5 +53,83 @@ describe('validPaneTransfer', () => {
         layout: null,
       }),
     ).toBe(false);
+  });
+});
+
+describe('attachFrameView 顺序贴（不带锚与落侧）', () => {
+  const KEY = 'weave:pane-frame:f1';
+  const conv = (sessionId: string) => ({ kind: 'conversation' as const, label: sessionId, sessionId });
+  let open: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    open = vi.fn(() => ({ closed: false }));
+    vi.stubGlobal('window', {
+      innerWidth: 1600,
+      innerHeight: 900,
+      matchMedia: () => ({ matches: false }),
+      dispatchEvent: () => true,
+      open,
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const seed = (views: Record<string, unknown>, layout: string | null): void => {
+    localStorage.setItem(KEY, JSON.stringify({ ...base, views, layout }));
+  };
+
+  // 回归（2026-12-14 用户实测「弹出窗没有自动分屏」）：单 pane 页 layout 为 null，
+  // gridFill(null) 只回新视图——原 pane 被挤出布局，弹出窗只剩新贴的那一扇。
+  it('单 pane 页贴第二个对话 → 两格并排，原 pane 保留', () => {
+    seed({ 'conversation:s1': conv('s1') }, null);
+    expect(attachFrameView('f1', conv('s2'))).toEqual({ ok: true });
+    const frame = readPaneTransfer('f1')!;
+    expect(paneIdsOf(frameLayoutOf(frame)!).sort()).toEqual(['conversation:s1', 'conversation:s2']);
+  });
+
+  it('同项目第二扇贴进已有页，不另开窗', () => {
+    seed({ 'conversation:s1': conv('s1') }, null);
+    expect(openPaneFrame({ projectId: 1, projectLabel: 'p', sessionId: 's2', label: 's2' }, '')).toBe('f1');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  // 手排过的树不是标准网格形：gridFill 答不了，回落末位右侧插入，不拒绝
+  it('非网格形的页照贴得进（回落右侧插入）', () => {
+    seed(
+      { 'conversation:s1': conv('s1'), 'conversation:s2': conv('s2'), 'conversation:s3': conv('s3') },
+      JSON.stringify({
+        v: 1,
+        node: {
+          kind: 'split',
+          dir: 'col',
+          children: [
+            { kind: 'pane', paneId: 'conversation:s1' },
+            {
+              kind: 'split',
+              dir: 'col',
+              children: [{ kind: 'pane', paneId: 'conversation:s2' }, { kind: 'pane', paneId: 'conversation:s3' }],
+              weights: [0.5, 0.5],
+            },
+          ],
+          weights: [0.5, 0.5],
+        },
+      }),
+    );
+    expect(attachFrameView('f1', conv('s4'))).toEqual({ ok: true });
+    expect(paneIdsOf(frameLayoutOf(readPaneTransfer('f1')!)!).sort()).toEqual([
+      'conversation:s1',
+      'conversation:s2',
+      'conversation:s3',
+      'conversation:s4',
+    ]);
   });
 });
