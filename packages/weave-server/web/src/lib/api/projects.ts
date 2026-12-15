@@ -20,6 +20,9 @@ export interface ProjectHarness {
   minVersion?: string;
   /** true = 项目无 init 落档、行来自服务端回落默认（可起会话，但不是「已接入」事实）。 */
   inferred?: boolean;
+  /** 新会话卡片何时出现（resume 槽的声明；不带 = 起手即有身份）。`first-turn` =
+   *  首个回合才拿到会话身份——新建后先以启动条目（未建档实例）的身份进列表。 */
+  cardAt?: SessionCardTiming;
 }
 
 export interface ProjectRow {
@@ -291,13 +294,12 @@ export const projectApi = {
       body: JSON.stringify({ ...(harness ? { harness } : {}), ...(worktree ? { worktree: true } : {}) }),
     }),
   /** headless 会话（B4 Agent Runtime）：Runtime Host 持 PTY 不开外部终端窗；
-   *  返回 instanceId = 终端视图的锚点（/terminals/ws attach）；cardAt = 会话卡片
-   *  何时出现（`first-turn` = 要等首条消息；不带 = 起手即有）。 */
+   *  返回 instanceId = 终端视图的锚点（/terminals/ws attach）。 */
   startHeadlessSession: (
     projectId: number,
     harness?: Harness,
-  ): Promise<{ ok: boolean; command: string; instanceId: string; cardAt?: SessionCardTiming }> =>
-    apiFetch<{ ok: boolean; command: string; instanceId: string; cardAt?: SessionCardTiming }>(
+  ): Promise<{ ok: boolean; command: string; instanceId: string }> =>
+    apiFetch<{ ok: boolean; command: string; instanceId: string }>(
       `/projects/${projectId}/new-session`,
       {
         method: 'POST',

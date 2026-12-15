@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   api,
   type HookDispatch,
@@ -16,8 +17,11 @@ import {
   type SessionTerminal,
 } from '@/lib/api';
 import type { ModelAliasTarget } from '@weavecode/harness';
+import type { Harness } from '@weavecode/core/harness';
 import { useAuthState } from '@/lib/auth';
 import { useToast } from '@/components/Toast';
+import { useT } from '@/i18n/I18nProvider';
+import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { registerInvalidator, subscribeHook, subscribePush, paneSessionIds, type HookFrame } from '@/lib/sse';
 import {
   mergeSharedAccount,
@@ -27,7 +31,7 @@ import {
 } from './shared-account';
 import { reconcileUnboundPanes, reconcileWebInstances } from './term-panes/term-pane-store';
 import { pruneConvCache } from './conv-model';
-import type { AgentInstancesSnapshot } from './startup-entry';
+import { startupEntriesOf, type AgentInstancesSnapshot } from './startup-entry';
 import {
   countSessionsByHarness,
   deriveSessionStatus,
@@ -50,7 +54,7 @@ interface SessionStatusValue {
   dispatches: HookDispatch[];
   /** sessionId → 状态。 */
   statuses: Map<string, SessionStatus>;
-  /** projectId → 该项目按 harness 的「运行中/打开」计数（项目行徽标）。 */
+  /** projectId → 该项目按 harness 的「运行中/打开」计数（项目行徽标；含启动条目）。 */
   projectStats: Map<number, HarnessSessionCounts[]>;
   /** projectId → 分享数 / 观看数求和（项目行分享徽标；会话行字段派生）。 */
   shareStats: Map<number, { shares: number; viewers: number }>;
@@ -69,9 +73,12 @@ interface SessionStatusValue {
   terminalVisibility: Map<string, 'visible' | 'hidden'>;
   /** 首屏三路（sessions/dispatches/questions）各自是否已响应过至少一拍（含失败）。 */
   settled: { sessions: boolean; dispatches: boolean; questions: boolean };
-  /** 活 headless 实例精简清单（agentInstances 快照帧）：TasksPanel 派生启动条目用，
-   *  不进会话账本（不冒充会话卡、不进计数/收纳——2026-12-08 用户裁决）。 */
-  startupInstances: AgentInstancesSnapshot['instances'];
+  /** 进列表的启动条目（卡片要等首条消息的 harness 的未建档实例，`placeholder` 行）：
+   *  会话列表与项目行计数读同一份。未建档实例没有会话身份——不可改名删除、不进
+   *  收纳（2026-12-08 用户裁决）。 */
+  startupEntries: SessionRow[];
+  /** 卡片要等首条消息的 harness（项目 harness 行的 `cardAt`）。 */
+  firstTurnHarnesses: ReadonlySet<Harness>;
   /** 手动重拉（刷新按钮；SSE 之外兜底）。resolve = 会话列表拉取失败的原因，成功为 null。 */
   refresh: () => Promise<string | null>;
 }
@@ -190,6 +197,26 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
    *  实例的可见性全靠这条帧。 */
   const [startupInstances, setStartupInstances] = useState<AgentInstancesSnapshot['instances']>(
     [],
+  );
+  const t = useT();
+  /** 项目列表与 App 的查询同 key，共用一份缓存（不多发请求）。 */
+  const projectsQuery = useQuery(PROJECTS_QUERY);
+  const firstTurnHarnesses = useMemo(
+    () =>
+      new Set(
+        (projectsQuery.data ?? [])
+          .flatMap((p) => p.harnesses ?? [])
+          .filter((h) => h.cardAt === 'first-turn')
+          .map((h) => h.id),
+      ),
+    [projectsQuery.data],
+  );
+  /** 启动条目只在此派生一次：会话列表与项目行计数同一份，列表里摆了的卡项目徽标
+   *  才数得到。起手即有身份的 harness 不出条目（启动反馈归新建按钮的 loading）。 */
+  const startupEntries = useMemo(
+    () =>
+      startupEntriesOf(startupInstances, sessions ?? [], t('tasks.startupTitle'), firstTurnHarnesses),
+    [startupInstances, sessions, t, firstTurnHarnesses],
   );
 
   /** 行级补丁：只重算这几行的判据并就地换行（其余行保持原引用，不重渲染）。
@@ -634,16 +661,18 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
 
   const projectStats = useMemo(() => {
     const byProject = new Map<number, SessionRow[]>();
-    for (const s of sessions ?? []) {
-      if (s.projectId == null) continue;
+    const add = (s: SessionRow): void => {
+      if (s.projectId == null) return;
       const list = byProject.get(s.projectId) ?? [];
       list.push(s);
       byProject.set(s.projectId, list);
-    }
+    };
+    for (const s of sessions ?? []) add(s);
+    for (const s of startupEntries) add(s);
     const out = new Map<number, HarnessSessionCounts[]>();
     for (const [pid, list] of byProject) out.set(pid, countSessionsByHarness(list, statuses));
     return out;
-  }, [sessions, statuses]);
+  }, [sessions, startupEntries, statuses]);
 
   /** 分享角标（项目卡）：该项目下会话的分享数 / 观看数求和（行字段服务端派生）。 */
   const shareStats = useMemo(() => {
@@ -675,11 +704,12 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       questions,
       modelCatalog,
       settled,
-      startupInstances,
+      startupEntries,
+      firstTurnHarnesses,
       refresh: refreshWithToast,
       terminalVisibility,
     }),
-    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupInstances, refreshWithToast, terminalVisibility],
+    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupEntries, firstTurnHarnesses, refreshWithToast, terminalVisibility],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

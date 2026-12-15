@@ -1,4 +1,4 @@
-import { HARNESS_SESSION_CONTROL, isHarness } from '@weavecode/core';
+import { HARNESS_SESSION_CONTROL, isHarness, type Harness } from '@weavecode/core';
 import type { MessagingSurface } from '@weavecode/harness';
 import type { ProjectRepository } from '../../repositories/projects.js';
 import type { SessionRepository } from '../../repositories/sessions.js';
@@ -121,13 +121,15 @@ export async function sessionKeysTarget(
   return { ok: true, terminal, paneId: pane.id };
 }
 
-/** 思考强度的档位词表（core 表该会话 harness 的 `effortLevels`；判不出 harness = 空）。 */
+/** 思考强度的档位词表（core 表该会话 harness 的 `effortLevels`；判不出 harness = 空）。
+ *  零事件的未建档实例（懒建档宿主首条消息前）harness 取实例账。 */
 export function effortLevelsOf(
   hookEvents: Pick<HookEventRepository, 'listBySession'>,
   sessionId: string,
+  unboundHarness: Harness | null = null,
 ): string[] {
   const latest = hookEvents.listBySession(sessionId, 1);
-  const src = latest[latest.length - 1]?.source;
+  const src = latest[latest.length - 1]?.source ?? unboundHarness;
   return isHarness(src) ? (HARNESS_SESSION_CONTROL[src]?.effortLevels ?? []) : [];
 }
 

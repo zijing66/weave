@@ -652,21 +652,24 @@ async function main(): Promise<void> {
   // 活 headless 实例快照（与生产入口同一装配）：未建档启动实例的可见性来源。
   // launch 域实例（harness='process'）不进这张帧——它们的可见性归 /launch/state
   //（进帧会冒充会话占位卡，2026-12-10 计划 B3）。
+  // 新 SSE 客户端接入时 server 无条件补一帧（agentInstancesSnapshotOf）：刷新页面后
+  // 启动条目不该等到下一次实例起停才回来。
+  const agentInstancesSnapshotOf = () => ({
+    instances: agentInstances
+      .listHeadless()
+      .filter((inst) => inst.status === 'running' || inst.status === 'starting')
+      .filter((inst) => inst.harness !== 'process')
+      .map((inst) => ({
+        id: inst.id,
+        projectId: inst.projectId,
+        harness: inst.harness,
+        status: inst.status,
+        harnessSessionId: inst.harnessSessionId ?? null,
+        createdAt: inst.createdAt,
+      })),
+  });
   const agentInstancesRefresher = new SnapshotRefresher(
-    () => ({
-      instances: agentInstances
-        .listHeadless()
-        .filter((inst) => inst.status === 'running' || inst.status === 'starting')
-        .filter((inst) => inst.harness !== 'process')
-        .map((inst) => ({
-          id: inst.id,
-          projectId: inst.projectId,
-          harness: inst.harness,
-          status: inst.status,
-          harnessSessionId: inst.harnessSessionId ?? null,
-          createdAt: inst.createdAt,
-        })),
-    }),
+    agentInstancesSnapshotOf,
     dataBus,
     { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
   );
@@ -1073,6 +1076,7 @@ async function main(): Promise<void> {
     inflightRefresher,
     updatesRefresher,
     launchLiveSnapshotOf,
+    agentInstancesSnapshotOf,
     hookDispatcher,
     hookRunner,
     messageDeliverer,

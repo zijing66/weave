@@ -644,21 +644,24 @@ export async function startDaemon(): Promise<void> {
   // 列表只放真实会话）：实例起/停、绑定落定都没有 hook 事件，完全安静的 daemon
   // 上前端只能靠这条帧看到启动实例出现/接替/退场。只带活实例的精简行，变化才推。
   // launch 域实例（harness='process'）不进这张帧——可见性归 /launch/state（B3）。
+  // 新 SSE 客户端接入时 server 无条件补一帧（agentInstancesSnapshotOf）：刷新页面后
+  // 启动条目不该等到下一次实例起停才回来。
+  const agentInstancesSnapshotOf = () => ({
+    instances: agentInstances
+      .listHeadless()
+      .filter((inst) => inst.status === 'running' || inst.status === 'starting')
+      .filter((inst) => inst.harness !== 'process')
+      .map((inst) => ({
+        id: inst.id,
+        projectId: inst.projectId,
+        harness: inst.harness,
+        status: inst.status,
+        harnessSessionId: inst.harnessSessionId ?? null,
+        createdAt: inst.createdAt,
+      })),
+  });
   const agentInstancesRefresher = new SnapshotRefresher(
-    () => ({
-      instances: agentInstances
-        .listHeadless()
-        .filter((inst) => inst.status === 'running' || inst.status === 'starting')
-        .filter((inst) => inst.harness !== 'process')
-        .map((inst) => ({
-          id: inst.id,
-          projectId: inst.projectId,
-          harness: inst.harness,
-          status: inst.status,
-          harnessSessionId: inst.harnessSessionId ?? null,
-          createdAt: inst.createdAt,
-        })),
-    }),
+    agentInstancesSnapshotOf,
     dataBus,
     { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
   );
@@ -1085,6 +1088,7 @@ export async function startDaemon(): Promise<void> {
     inflightRefresher,
     updatesRefresher,
     launchLiveSnapshotOf,
+    agentInstancesSnapshotOf,
     hookDispatcher,
     hookRunner,
     messageDeliverer,

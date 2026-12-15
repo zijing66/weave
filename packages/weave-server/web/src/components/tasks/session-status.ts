@@ -240,7 +240,7 @@ export interface SessionLike {
 export interface HarnessSessionCounts {
   harness: HarnessKey | null;
   running: number;
-  /** 已打开未运行（打开/已中断/占位「启动中」——列表里活着等输入的行）。 */
+  /** 已打开未运行（打开/已中断/占位「待首条消息」——列表里活着等输入的行）。 */
   open: number;
 }
 

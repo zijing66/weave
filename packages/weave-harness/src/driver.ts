@@ -313,9 +313,11 @@ export interface AssetSurface {
 }
 
 /**
- * 新会话卡片（会话行）何时出现：
- * - `launch`：起手即有身份（启动就发会话级 hook，或 `precreate` 预建），卡片随即进列表；
- * - `first-turn`：首个回合的 hook 才带身份，卡片要等首条消息——新会话得先落进终端。
+ * 新会话卡片（会话行）何时出现——新建会话到卡片进列表之间的界面形态由它决定：
+ * - `launch`：起手即有身份（启动就发会话级 hook，或 `precreate` 预建），真卡片随即
+ *   进列表，此前只有新建按钮的加载态；
+ * - `first-turn`：首个回合的 hook 才带身份——新建后先以未建档实例的身份进列表
+ *   （启动条目，首条消息从它的对话发出），首条消息发出后由真卡片接替。
  */
 export type SessionCardTiming = 'launch' | 'first-turn';
 

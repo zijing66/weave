@@ -96,6 +96,13 @@ describe('projectHarnesses', () => {
     ]);
   });
 
+  it('卡片时机随行下发：只有 resume 槽声明了 cardAt 的 harness 才带这个键', async () => {
+    const dir = path.join(root, 'card-at');
+    writeConfig(dir, '["claude","antigravity"]');
+    const rows = await projectHarnesses(dir, registry, NEW_ENOUGH);
+    expect(rows.map((r) => r.cardAt)).toEqual([undefined, 'first-turn']);
+  });
+
   it('projectHarnessIds 维持回落口径（起会话默认/statusline 等消费方不认 inferred）', async () => {
     const bare = path.join(root, 'bare-ids');
     mkdirSync(bare, { recursive: true });

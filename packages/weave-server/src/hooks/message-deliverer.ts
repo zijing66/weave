@@ -1945,7 +1945,11 @@ export class MessageDeliverer {
     // 落点判定在前（404/409 优先于 400）：会话都不存在时谈档位没有意义
     const target = await this.sessionKeysTarget(sessionId);
     if (!target.ok) return target;
-    const levels = effortLevelsOf(this.deps.hookEvents, sessionId);
+    const levels = effortLevelsOf(
+      this.deps.hookEvents,
+      sessionId,
+      this.deps.unboundInstanceOf?.(sessionId)?.harness ?? null,
+    );
     if (!levels.includes(trimmed)) {
       return { ok: false, status: 400, error: `思考强度档位不合法（可选：${levels.join(' / ') || '无'}）` };
     }

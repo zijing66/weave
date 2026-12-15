@@ -187,6 +187,8 @@ export interface WeaveServerDeps {
   updatesRefresher?: ProjectUpdatesRefresher;
   /** 项目卡 launch 活实例角标：新 SSE 客户端接入时无条件补一帧。 */
   launchLiveSnapshotOf?: () => unknown;
+  /** 未建档 headless 实例快照（启动条目的数据源）：新 SSE 客户端接入时无条件补一帧。 */
+  agentInstancesSnapshotOf?: () => unknown;
   /** Event dispatcher; hook 文件化后由 inbox 消费线程（inbox-worker）驱动。 */
   hookDispatcher?: HookDispatcher;
   /** 指令池 resume 执行器；POST /hooks/dispatches/:id/run 依赖它。 */
@@ -892,6 +894,14 @@ function handleSse(
     if (deps.launchLiveSnapshotOf) {
       try {
         hub.push({ type: 'push', key: 'launchLive', payload: deps.launchLiveSnapshotOf() });
+      } catch {
+        // 快照失败不拦接入（下个周期自会补）
+      }
+    }
+    // 未建档实例的启动条目同理：刷新页面后条目不该等到下一次实例起停才回来。
+    if (deps.agentInstancesSnapshotOf) {
+      try {
+        hub.push({ type: 'push', key: 'agentInstances', payload: deps.agentInstancesSnapshotOf() });
       } catch {
         // 快照失败不拦接入（下个周期自会补）
       }

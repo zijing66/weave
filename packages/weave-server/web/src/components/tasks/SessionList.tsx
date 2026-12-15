@@ -580,7 +580,10 @@ export function SessionList({
   /** 一行会话卡：分块内与散行共用同一份 JSX，位次容器由外层决定。
    *  `archived` = 已收纳区的行：整体灰色调（还在，但不常看）。 */
   const renderRow = (s: SessionRow, archived = false): ReactNode => {
-    const status = statuses.get(s.sessionId) ?? 'open';
+    // 启动条目（未建档实例——卡片要等首条消息的 harness 新建后的卡片）不在状态总线的
+    // 账上：恒为「启动中」，等首条消息。它还没有会话身份，改名/订阅/删会话不摆。
+    const starting = s.placeholder === true;
+    const status = starting ? 'placeholder' : (statuses.get(s.sessionId) ?? 'open');
     const selected = s.sessionId === selectedId;
     const cap = s.harness != null ? capabilities?.get(s.harness) : undefined;
     const watch = watchOf?.(s.sessionId);
@@ -597,8 +600,11 @@ export function SessionList({
     const noTranscript = s.transcriptPresent === false;
     // 确知离线（pidAlive === false；null = 查不到不猜）：虚线框，一眼挑出没在跑的
     const offline = s.pidAlive === false;
+    // 卡片钉满行宽：Tooltip 包装是 inline-flex、按内容收缩——内容窄的卡（启动条目）
+    // 会缩成内容宽，与其余卡片不齐（移动端全宽列表下明显）。
     return (
       <Tooltip
+        className="w-full"
         label={droppingId === s.sessionId ? t('tasks.dropTip') : sessionLabel(s.title, s.sessionId)}
       >
         <div
@@ -616,7 +622,7 @@ export function SessionList({
           onDoubleClick={(e) => {
             // tooltip 承诺「双击改名」——行上直接双击即进编辑（铅笔为 hover 备选）
             e.stopPropagation();
-            if (editingId !== s.sessionId) startRename(s);
+            if (!starting && editingId !== s.sessionId) startRename(s);
           }}
           onDragOver={(e) => {
             e.preventDefault();
@@ -630,7 +636,7 @@ export function SessionList({
             if (id !== null) onDropDispatch(id, s.sessionId);
           }}
           className={cn(
-            'group flex min-w-0 flex-wrap cursor-pointer items-center gap-x-2 gap-y-1 rounded-xl border p-2 transition-colors',
+            'group flex w-full min-w-0 flex-wrap cursor-pointer items-center gap-x-2 gap-y-1 rounded-xl border p-2 transition-colors',
             // 最新回合报错（尾气泡红框）→ 行红框，优先级最高（2026-12-11 裁决）——
             // 盖过选中蓝边与离线虚线，一眼挑出要处理的会话。
             status === 'failed'
@@ -867,7 +873,7 @@ export function SessionList({
                   已有订阅 = 铃铛亮起（amber）+ 角标显示**剩余次数**（持久化显
                   ∞）——每 fire 一次刷新即减一，不是初始配置的次数；
                   次数用尽订阅消失、铃铛自然回空。 */}
-              {cap?.watch && (
+              {cap?.watch && !starting && (
                 <Tooltip
                   label={
                     watch
@@ -907,51 +913,55 @@ export function SessionList({
                   </button>
                 </Tooltip>
               )}
-              <Tooltip label={t('tasks.renameTip')}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startRename(s);
-                  }}
-                  className={ACTION_BTN}
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-              </Tooltip>
-              <Tooltip label={copiedId === s.sessionId ? t('tasks.copied') : t('tasks.copySessionId')}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    copyId(s.sessionId);
-                  }}
-                  className={ACTION_BTN}
-                >
-                  {copiedId === s.sessionId ? (
-                    <Check className="h-3 w-3 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                </button>
-              </Tooltip>
-              <Tooltip label={t('tasks.deleteTooltip')}>
-                <button
-                  type="button"
-                  aria-label={t('tasks.deleteSession')}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(s.sessionId);
-                  }}
-                  className={cn(ACTION_BTN, 'hover:text-red-400')}
-                >
-                  <FeedbackIcon
-                    state={deleteStateOf?.(s.sessionId) ?? 'idle'}
-                    className="h-3 w-3"
-                    icon={<Trash2 className="h-3 w-3" />}
-                  />
-                </button>
-              </Tooltip>
+              {!starting && (
+                <>
+                  <Tooltip label={t('tasks.renameTip')}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startRename(s);
+                      }}
+                      className={ACTION_BTN}
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={copiedId === s.sessionId ? t('tasks.copied') : t('tasks.copySessionId')}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        copyId(s.sessionId);
+                      }}
+                      className={ACTION_BTN}
+                    >
+                      {copiedId === s.sessionId ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={t('tasks.deleteTooltip')}>
+                    <button
+                      type="button"
+                      aria-label={t('tasks.deleteSession')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDelete(s.sessionId);
+                      }}
+                      className={cn(ACTION_BTN, 'hover:text-red-400')}
+                    >
+                      <FeedbackIcon
+                        state={deleteStateOf?.(s.sessionId) ?? 'idle'}
+                        className="h-3 w-3"
+                        icon={<Trash2 className="h-3 w-3" />}
+                      />
+                    </button>
+                  </Tooltip>
+                </>
+              )}
             </span>
             {/* 第 2 行：徽标组（basis-full 恒换行，状态 Badge 固定第 2 行） */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 basis-full">

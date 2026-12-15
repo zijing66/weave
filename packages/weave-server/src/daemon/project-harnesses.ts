@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { HARNESS_KEYS, isHarness, type Harness } from '@weavecode/core';
-import type { HarnessRegistry } from '@weavecode/harness';
+import type { HarnessRegistry, SessionCardTiming } from '@weavecode/harness';
 import { isVersionAtLeast } from '../hooks/toolkit.js';
 
 /**
@@ -74,6 +74,10 @@ export interface ProjectHarness {
   /** true = 项目无 init 落档，本行来自注册表回落（起会话可用，但不是「已接入」事实，
    *  初始化弹窗与项目卡标签不当作已接入展示）。 */
   inferred?: boolean;
+  /** 新会话卡片何时出现（resume 槽的 `cardAt` 声明；不带 = 起手即有身份）。`first-turn` =
+   *  新建后先以启动条目（未建档实例）进列表，首条消息后由真卡片接替——web 据此
+   *  决定启动条目进不进列表，不认 harness 名。 */
+  cardAt?: SessionCardTiming;
 }
 
 const VERSION_TTL_MS = 600_000;
@@ -138,7 +142,12 @@ export async function projectHarnesses(
       return { id, canStartSession: ok, version, minVersion: spec.minVersion };
     }),
   );
-  return recorded === null ? rows.map((r) => ({ ...r, inferred: true })) : rows;
+  // 卡片时机只有声明了的 harness 才带
+  const timed = rows.map((r) => {
+    const cardAt = registry?.get(r.id)?.resume?.cardAt;
+    return cardAt === undefined ? r : { ...r, cardAt };
+  });
+  return recorded === null ? timed.map((r) => ({ ...r, inferred: true })) : timed;
 }
 
 /** 项目行补上 `harnesses` 字段（项目列表 / 归档面）——项目卡标签与新建会话的

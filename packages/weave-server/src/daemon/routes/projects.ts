@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, HARNESS_KEYS, type Harness } from '@weavecode/core';
-import { HARNESS_DRIVERS, HARNESS_INSTALL, type SessionCardTiming } from '@weavecode/harness';
+import { HARNESS_DRIVERS, HARNESS_INSTALL } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { configSurfaceFor, messagingSurfaceFor } from '../../surfaces.js';
 import { listGateways } from '../../config/gateways.js';
@@ -173,7 +173,7 @@ export async function startSessionInProject(
     executionMode?: 'headless';
   },
 ): Promise<
-  | { ok: true; command: string; cwd: string; worktree?: string; instanceId?: string; cardAt?: SessionCardTiming }
+  | { ok: true; command: string; cwd: string; worktree?: string; instanceId?: string }
   | { ok: false; status: number; error: string }
 > {
   const integrated = await projectHarnesses(project.path, deps.harnesses);
@@ -269,7 +269,6 @@ export async function startSessionInProject(
         command: spawnedArgv.join(' '),
         cwd,
         instanceId: spawned.instanceId,
-        cardAt: spec.cardAt ?? 'launch',
       };
     }
     // 定点落子（可选 target = list_terminals 的 targetId）：能力归后端——enumerable

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { startupEntriesOf, type StartupInstance } from '../startup-entry';
+import { countSessionsByHarness } from '../session-status';
 import type { SessionRow } from '@/lib/api';
 
 const inst = (id: string, over: Partial<StartupInstance> = {}): StartupInstance => ({
@@ -36,6 +37,11 @@ describe('startupEntriesOf — 启动实例派生仅渲染条目（会话列表�
     });
   });
 
+  it('显示名由调用方给（条目没有会话身份，不拿实例 id 片段冒充会话名）；不给 = 无标题', () => {
+    expect(startupEntriesOf([inst('wvi-1')], [], '新会话')[0]!.title).toBe('新会话');
+    expect(startupEntriesOf([inst('wvi-1')], [])[0]!.title).toBeNull();
+  });
+
   it('已绑实例（harnessSessionId 非空）不派生——会话由真行承担', () => {
     expect(startupEntriesOf([inst('wvi-1', { harnessSessionId: 'sess-a' })], [])).toEqual([]);
   });
@@ -52,5 +58,26 @@ describe('startupEntriesOf — 启动实例派生仅渲染条目（会话列表�
     expect(out.map((r) => r.sessionId)).toEqual(['wvi-1', 'wvi-2']);
     expect(out[1].harness).toBe('codex');
     expect(startupEntriesOf([], [row('sess-a')])).toEqual([]);
+  });
+
+  it('给了 harness 集合 = 只出集合内的（卡片要等首条消息的 harness 才以条目进列表）', () => {
+    const instances = [inst('wvi-1'), inst('wvi-2', { harness: 'antigravity' })];
+    expect(startupEntriesOf(instances, [], '新会话', new Set(['antigravity'])).map((r) => r.sessionId)).toEqual([
+      'wvi-2',
+    ]);
+  });
+
+  it('列表与项目行计数读同一份条目：条目按 harness 计入「已打开」', () => {
+    const real = [row('sess-a', { harness: 'claude' })];
+    const entries = startupEntriesOf(
+      [inst('wvi-1', { harness: 'antigravity' })],
+      real,
+      '新会话',
+      new Set(['antigravity']),
+    );
+    expect(countSessionsByHarness([...real, ...entries], new Map())).toEqual([
+      { harness: 'claude', running: 0, open: 1 },
+      { harness: 'antigravity', running: 0, open: 1 },
+    ]);
   });
 });

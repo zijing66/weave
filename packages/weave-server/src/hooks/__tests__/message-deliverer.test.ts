@@ -4149,6 +4149,29 @@ describe('MessageDeliverer 裁决表', () => {
       expect(sendText.mock.calls[1]).toEqual(['pane-1', '/effort low']);
     });
 
+    it('setEffort 落在未建档实例上（懒建档宿主首条消息前，零事件零库行）：harness 取实例账，词表照常', async () => {
+      const sendKeys = vi.fn().mockResolvedValue(undefined);
+      const sendText = vi.fn().mockResolvedValue(undefined);
+      const terminal: PromptTerminal = {
+        available: () => true,
+        listPanes: vi.fn().mockResolvedValue([]),
+        sendText,
+        sendKeys,
+        closePane: vi.fn(),
+        paneOfSession: vi.fn((id: string) => (id === 'wvi-unbound' ? 'wvi-unbound' : null)),
+      };
+      const deliverer = new MessageDeliverer(
+        makeDeps({
+          terminal,
+          unboundInstanceOf: (id) => (id === 'wvi-unbound' ? { projectId, harness: 'antigravity' } : null),
+        }),
+      );
+
+      await expect(deliverer.setEffort('wvi-unbound', 'high')).resolves.toEqual({ ok: true });
+      expect(sendText.mock.calls).toEqual([['wvi-unbound', '/effort high']]);
+      expect(sendKeys).not.toHaveBeenCalled();
+    });
+
     it('setEffort 档位不在词表（或会话无 harness 归属）→ 400，键一个都不打', async () => {
       const { terminal, sendText, sendKeys } = paneFixture();
       const deliverer = new MessageDeliverer(makeDeps({ terminal }));

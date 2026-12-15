@@ -14,7 +14,7 @@
 ### resume ★
 
 - **判定**：宿主有无「续着会话 id 再跑一回合」的 CLI 形。有 → `supported: true`；无 → 槽声明但 501 语义（`supported: false`）。
-- **要点**：`args(sessionId, prompt)` + `promptStdin: true`（win32 下命令行不含用户内容，runner 才能安全经 shell 解析 npm shim——prompt 能走 stdin 就走 stdin）；`openArgs` 给交互打开；`launchArgs` 只加在交互侧；`minVersion` 实测过 resume 语义稳定的版本才设。resume 场景 spawn 时 id 已知——server 侧经 `spawnInstance` 的 `opts.harnessSessionId` 建行即绑（2026-12-09 统一收口），harness 面无绑定时机代码要写。**新会话卡片何时出现也要声明**（`cardAt`）：启动就发会话级 hook 或有 `precreate` 的不用声明（缺省 `launch`）；裸起一个 hook 都不发、首个回合才带会话 id 的（agy）声明 `first-turn`——weave 据此让新会话起手落进终端，否则首条消息没有入口可发、卡片永远不出现。
+- **要点**：`args(sessionId, prompt)` + `promptStdin: true`（win32 下命令行不含用户内容，runner 才能安全经 shell 解析 npm shim——prompt 能走 stdin 就走 stdin）；`openArgs` 给交互打开；`launchArgs` 只加在交互侧；`minVersion` 实测过 resume 语义稳定的版本才设。resume 场景 spawn 时 id 已知——server 侧经 `spawnInstance` 的 `opts.harnessSessionId` 建行即绑（2026-12-09 统一收口），harness 面无绑定时机代码要写。**新会话卡片何时出现也要声明**（`cardAt`）：启动就发会话级 hook 或有 `precreate` 的不用声明（缺省 `launch`）；裸起一个 hook 都不发、首个回合才带会话 id 的（agy）声明 `first-turn`——weave 据此让新会话先以启动条目（未建档实例）的身份进列表并挂对话，首条消息从那里发出；不声明的话界面只有加载态，首条消息没有入口可发、卡片永远不出现。
 - **坑**：bin 名不等于 npm 包名（WindowsApps shim / 独立安装包都可能让 PATH 上的名字与真身不符）——`bin` 填「PATH 上敲得到的名字」，spawn 兜底归 runner。
 
 ### detect ★
