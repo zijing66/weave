@@ -147,7 +147,7 @@ interface ProjectListProps {
   onDeleteMany?: (ps: ProjectRow[]) => void;
   /** 恢复按钮三态（键 = 项目 id）。 */
   restoreStateOf?: (projectId: number) => ActionState;
-  /** 超级代理仓出厂内容待更新（stamp ≠ weave 版本）：true 时项目卡出「更新出厂内容」胶囊。 */
+  /** 超级代理仓出厂内容没更新成功：true 时项目卡出「更新出厂内容」胶囊（手动重试）。 */
   factoryOutdated?: boolean;
   /** 手动更新出厂内容（force 重物化 + 补 git 提交）。 */
   onRefreshFactory?: (p: ProjectRow) => void;
@@ -961,7 +961,7 @@ export function ProjectList({
                     />
                   )}
                 </span>
-                {/* 超级代理仓出厂内容待更新（更新不覆盖裁决）：点击才重物化 */}
+                {/* 超级代理仓出厂内容没更新成功：点击手动重试 */}
                 {p.superagent && factoryOutdated && (
                   <QuickButton
                     tooltip={t('project.refreshFactoryTip')}

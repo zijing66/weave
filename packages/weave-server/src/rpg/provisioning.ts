@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import { readDaemonState } from '../daemon/state.js';
 import type { McpServerConfig } from '@weavecode/harness';
 import { generateHookHandler } from '@weavecode/harness';
 import { generateSettingsJson, mergeSettingsJson } from '@weavecode/harness';
-import { DEFAULT_HOOKS, HARNESS_DIRS, type PlatformInfo } from '@weavecode/core';
+import { DEFAULT_HOOKS, HARNESS_DIRS, type InitComponents, type PlatformInfo } from '@weavecode/core';
 import { RpgRoleRepository, archetypeBaseline, type Hexagon, type RpgRoleRow } from './roles.js';
 import { ROLE_MANIFEST_KEY, readRoleManifest, type RoleManifest } from './role-plugin.js';
 import { BUILTIN_ROLE_TEMPLATES, COORDINATOR_PERSONA, COORDINATOR_SKILLS, handbookPersonaSection } from '../install/role-manifests.js';
@@ -42,6 +43,8 @@ export interface ProvisionDeps {
   mcpEndpoint?: { port: number; token: string | null };
   /** 编排仓储（可选）：随脚手架物化出厂示例编排（记忆出口节点演示，停用态）。 */
   orchestrations?: Pick<OrchestrationRepository, 'insert' | 'list'>;
+  /** 测试注入缝：顶替出厂内容指纹（模拟出厂源文本变了）。 */
+  factoryFingerprint?: string;
 }
 
 // ---- 内建仓库项目档 MCP + 托管 ignore（E4 验收⑥）----
@@ -91,7 +94,8 @@ async function ensureBuiltinMcp(
     servers[builtin.name] = config;
   }
   if (Object.keys(servers).length > 0) json.mcpServers = servers;
-  await writeFile(file, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
+  const next = `${JSON.stringify(json, null, 2)}\n`;
+  if ((await readFile(file, 'utf-8').catch(() => null)) !== next) await writeFile(file, next, 'utf-8');
 }
 
 /** weave 写进内建仓库的机器本地文件：带本机凭据或纯运行期产物，永不进版本历史。 */
@@ -103,6 +107,71 @@ const LOCAL_ONLY_IGNORES = [
   '*.pyc',
   '.playwright-cli/',
 ] as const;
+
+const CAPTURE_COMPONENTS: InitComponents = {
+  settings: true,
+  skills: false,
+  commands: false,
+  agents: false,
+  helpers: true,
+  mcp: false,
+  claudeMd: false,
+  agentsMd: false,
+};
+
+const COORDINATOR_README =
+  '# 超级代理仓库（上帝）\n\nteams/ 团队声明 · agents/roles/ 内置角色插件 · agents/handbook/ 手法库 · playbooks/ 任务剧本 · state/ 运行素材 · projects/ 主项目管理（projects/<项目>/<会话>/ 收各项目所有会话的全局产物）\n';
+
+/**
+ * 出厂内容指纹：weave 版本 + 全部出厂源文本的摘要。同一版本的正式包指纹恒定；
+ * 开发模式（`tsx watch`）下版本号不动而源码在改——人设、skill、角色模板、采集
+ * 脚本任一处改了指纹就变，daemon 重启即落进活仓，不必手动点更新。
+ */
+function computeFactoryFingerprint(): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        WEAVE_VERSION,
+        COORDINATOR_PERSONA,
+        COORDINATOR_SKILLS.map((s) => [s.name, s.body]),
+        BUILTIN_ROLE_TEMPLATES,
+        COORDINATOR_README,
+        generateHookHandler(WEAVE_VERSION),
+        generateSettingsJson({
+          components: CAPTURE_COMPONENTS,
+          hooks: DEFAULT_HOOKS,
+          platform: { os: 'linux', arch: 'x64', nodeVersion: '', shell: 'sh', homeDir: '', configDir: '' },
+          helpersDir: '<helpers>',
+        }),
+        BUILTIN_MCP_SERVERS.map((s) => [s.name, s.path]),
+        LOCAL_ONLY_IGNORES,
+      ]),
+    )
+    .digest('hex');
+}
+
+const FACTORY_FINGERPRINT = computeFactoryFingerprint();
+
+/**
+ * 原子写：先写同目录临时文件再 rename 顶替。仓里随时有会话在读配置与采集脚本，
+ * 不能让它们读到写了一半的文件。rename 失败重试一拍——Windows 上杀软/索引器
+ * 可能正占着刚落盘的临时文件。
+ */
+async function writeFileAtomic(file: string, content: string): Promise<void> {
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, content, 'utf-8');
+  try {
+    await rename(tmp, file);
+  } catch (first) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    try {
+      await rename(tmp, file);
+    } catch {
+      await rm(tmp, { force: true }).catch(() => {});
+      throw first;
+    }
+  }
+}
 
 /**
  * 托管 `.gitignore`：把机器本地文件挡在版本历史外。只追加缺的行、不覆写用户内容
@@ -135,10 +204,9 @@ async function ensureProjectCapture(dir: string): Promise<void> {
   const claudeDir = path.join(dir, HARNESS_DIRS.claude.projectDir);
   const helpersDir = path.join(claudeDir, 'helpers');
   await mkdir(helpersDir, { recursive: true });
-  await writeFile(
+  await writeFileAtomic(
     path.join(helpersDir, 'hook-handler.cjs'),
     generateHookHandler(WEAVE_VERSION),
-    'utf-8',
   );
   const file = path.join(claudeDir, 'settings.json');
   let existing: Record<string, unknown> = {};
@@ -159,16 +227,7 @@ async function ensureProjectCapture(dir: string): Promise<void> {
     configDir: homedir(),
   };
   const generated = generateSettingsJson({
-    components: {
-      settings: true,
-      skills: false,
-      commands: false,
-      agents: false,
-      helpers: true,
-      mcp: false,
-      claudeMd: false,
-      agentsMd: false,
-    },
+    components: CAPTURE_COMPONENTS,
     hooks: DEFAULT_HOOKS,
     platform,
     helpersDir,
@@ -178,8 +237,8 @@ async function ensureProjectCapture(dir: string): Promise<void> {
   // 生成落盘；mergeSettingsJson 生成的 statusLine 键指向它，保留不摘——对话页
   // 底条的 git 块只读渲染脚本写的缓存（单源，不二探），不装脚本 = 底条缺席。
   const statusline = generateStatuslineScript(await readStatuslineConfig(dir));
-  await writeFile(path.join(helpersDir, 'statusline.cjs'), statusline, 'utf-8');
-  await writeFile(file, `${JSON.stringify(merged, null, 2)}\n`, 'utf-8');
+  await writeFileAtomic(path.join(helpersDir, 'statusline.cjs'), statusline);
+  await writeFileAtomic(file, `${JSON.stringify(merged, null, 2)}\n`);
 }
 
 export type ProvisionRoleResult =
@@ -318,21 +377,31 @@ export interface ScaffoldCoordinatorResult {
   ok: true;
   path: string;
   created: string[];
-  /** 本次物化进 agents/roles/ 的内置角色模板清单（幂等：已有目录跳过）。 */
+  /** 本次（重）物化进 agents/roles/ 的内置角色模板清单；本次不到更新条件 = 空。 */
   rolesSeeded: string[];
-  /** 本次物化进 .claude/skills/ 的出厂 skill 清单（幂等：已有文件跳过）。 */
+  /** 本次（重）物化进 .claude/skills/ 的出厂 skill 清单；本次不到更新条件 = 空。 */
   skillsSeeded: string[];
   reused: boolean;
-  /** weave 升级后出厂内容待更新（stamp ≠ 当前版本）：前端据此出「更新出厂内容」
-   *  按钮；用户点击（refreshFactory）或 superagent 会话指挥 AI 覆盖才重物化。 */
+  /** 出厂内容没更新成（写盘中途失败）：前端据此出「更新出厂内容」按钮供手动重试，
+   *  下一次 daemon 启动也会接着更新。 */
   factoryOutdated?: boolean;
 }
 
-/** 出厂物化版本戳（`<dir>/.weave/scaffold-version`）：与 WEAVE_VERSION 不同
- *  = weave 升级了，weave 出厂文件（人设/七型模板/skill/README）重写一遍；
- *  用户自建的任何其他文件不碰。**写入 `initVersion` 键**（与 `weave init`
- *  的 `.weave/config.yaml` 同字段）——版本滞后提醒（detectInitVersionLag）
- *  读的就是这个口径，超级代理仓升级后能被同一张提醒网兜住。 */
+/**
+ * 出厂内容落地记录（超级代理项目行的 `meta.factoryStamp`）。记在库里而不只记
+ * 文件：仓里的文件 superagent 会话改得到、git 也回退得了，只信文件会把「已经
+ * 更新过」判丢。
+ */
+interface FactoryStamp {
+  version: string;
+  fingerprint: string;
+  appliedAt: string;
+}
+
+/** 出厂物化版本戳（`<dir>/.weave/scaffold-version`）：仓侧的对证——库里的记录
+ *  与它对不上（仓被回退/手工删除、库是从备份恢复的）就再更新一遍。**写入
+ *  `initVersion` 键**（与 `weave init` 的 `.weave/config.yaml` 同字段）——版本滞后
+ *  提醒（detectInitVersionLag）读的就是这个口径。 */
 const SCAFFOLD_STAMP_FILE = 'scaffold-version';
 /** 兼容读：无 `initVersion` 键的旧 stamp 整行就是版本号（旧格式第一行 = 版本）。 */
 export async function readFactoryStamp(dir: string): Promise<string | null> {
@@ -344,6 +413,55 @@ export async function readFactoryStamp(dir: string): Promise<string | null> {
     return null;
   }
 }
+
+function appliedStampOf(projects: ProjectRepository, dir: string): FactoryStamp | null {
+  const row = projects.getByPath(dir);
+  const raw = (row && projects.getMeta(row.id)?.factoryStamp) as Partial<FactoryStamp> | undefined;
+  return typeof raw?.version === 'string' && typeof raw.fingerprint === 'string'
+    ? { version: raw.version, fingerprint: raw.fingerprint, appliedAt: raw.appliedAt ?? '' }
+    : null;
+}
+
+const fingerprintOf = (deps: Pick<ProvisionDeps, 'factoryFingerprint'>): string =>
+  deps.factoryFingerprint ?? FACTORY_FINGERPRINT;
+
+/** 出厂内容是否待更新（脚手架与 `factory-status` 同一份判据）。 */
+async function needsFactoryApply(
+  applied: FactoryStamp | null,
+  dir: string,
+  fingerprint: string,
+): Promise<boolean> {
+  return (
+    applied === null ||
+    applied.version !== WEAVE_VERSION ||
+    applied.fingerprint !== fingerprint ||
+    (await readFactoryStamp(dir)) !== applied.version
+  );
+}
+
+export interface FactoryStatus {
+  /** 出厂内容待更新。daemon 启动会自动更新；没更新成才留在项目卡上等手动重试。 */
+  outdated: boolean;
+  /** 最近一次落地的记录（从未落地 = null）。 */
+  applied: FactoryStamp | null;
+}
+
+/** 出厂内容当前是否待更新（只读）。 */
+export async function factoryStatusOf(
+  deps: Pick<ProvisionDeps, 'projects' | 'factoryFingerprint'>,
+  root?: string,
+): Promise<FactoryStatus> {
+  const dir = projectKey(root ?? defaultSuperagentRoot());
+  // 启动脚手架正在更新时等它更新完再答，免得这一拍答「待更新」、下一拍就被推翻。
+  await (inflight.get(dir) ?? Promise.resolve()).catch(() => undefined);
+  const applied = appliedStampOf(deps.projects, dir);
+  return {
+    outdated: await needsFactoryApply(applied, dir, fingerprintOf(deps)),
+    applied,
+  };
+}
+
+const inflight = new Map<string, Promise<ScaffoldCoordinatorResult>>();
 
 /**
  * 超级代理仓根的缺省落点（真实数据目录）。**测试进程里不带根调用一律拒绝**：往
@@ -363,15 +481,17 @@ function defaultSuperagentRoot(): string {
  * coordinator）：目录骨架 + 出厂文件物化 + 项目注册（superagent 置顶常驻）。
  * singleton（同根复用即刷新）。
  *
- * **更新不覆盖（2026-11-13 用户裁决）**：出厂物化只在首装跑一次（stamp 缺失）；
- * weave 升级后（stamp ≠ 当前版本）**不自动重写**——`factoryOutdated` 置 true
- * 交前端出「更新出厂内容」按钮，用户点击（`refreshFactory`）或 superagent 会话
- * 指挥 AI 覆盖（再调本函数带 `force`）才重物化。
+ * **出厂内容什么时候更新（2026-12-15 用户裁决，推翻 11-13 的「升级后不自动
+ * 重写」）**：首装、weave 升级、出厂源文本变了（开发模式）或仓与库里的记录对
+ * 不上——daemon 启动跑到本函数时自动重写一遍出厂文件；其余启动一概不写。用户
+ * 自建的任何其他文件不碰。带 `force` = 无条件重写（项目卡按钮，更新没成功时的
+ * 手动重试）。
  *
- * git 化（同日裁决）：仓无 `.git` 时 `git init` + 首次全量提交（内置仓默认提交，
- * 用户在 IDE 里看 diff 也能回退）。已有仓里 weave 只做两件事（2026-12-15 裁决）：
- * 把仍被跟踪的 `.weave/token` 移出版本库；force 刷新时只提交出厂文件。其余提交
- * 归 superagent 会话（`COORDINATOR_PERSONA` 的「仓库提交纪律」）。
+ * git 化（2026-11-13 裁决）：仓无 `.git` 时 `git init` + 首次全量提交（内置仓
+ * 默认提交，用户在 IDE 里看 diff 也能回退）。已有仓里 weave 只做两件事
+ * （2026-12-15 裁决）：把仍被跟踪的 `.weave/token` 移出版本库；更新出厂文件后
+ * 只提交出厂文件。其余提交归 superagent 会话（`COORDINATOR_PERSONA` 的
+ * 「仓库提交纪律」）。
  * root 缺省 = `<data>/superagent/weave`（getSuperagentRoot，2026-11-11 裁决：
  * 不挂 rpg 域——weave 出厂项目，不是游戏资产）。
  */
@@ -380,16 +500,48 @@ export async function scaffoldCoordinator(
   root?: string,
   opts?: { force?: boolean },
 ): Promise<ScaffoldCoordinatorResult> {
-  const dir = root ?? defaultSuperagentRoot();
+  const dir = projectKey(root ?? defaultSuperagentRoot());
+  // 同一仓同时只跑一趟：daemon 启动、项目卡按钮、别的路由撞在一起时共用同一趟
+  // （force 排在它后面再跑），不让两趟同时写同一批文件。
+  const running = inflight.get(dir);
+  if (running && opts?.force !== true) return running;
+  const run = (running ?? Promise.resolve(null))
+    .catch(() => null)
+    .then(() => runScaffold(deps, dir, opts));
+  inflight.set(dir, run);
+  const settle = (): void => {
+    if (inflight.get(dir) === run) inflight.delete(dir);
+  };
+  run.then(settle, settle);
+  return run;
+}
+
+async function runScaffold(
+  deps: ProvisionDeps,
+  dir: string,
+  opts?: { force?: boolean },
+): Promise<ScaffoldCoordinatorResult> {
   const created: string[] = [];
   const rolesSeeded: string[] = [];
   const skillsSeeded: string[] = [];
   const existing = deps.projects.getByPath(dir);
-  // 出厂物化判据：首装（stamp 缺失）= 立即物化；版本不同 = 只标待更新（手动按钮）。
+  const fingerprint = fingerprintOf(deps);
+  // 首装 = 仓里还没有版本戳（手法库备份也按它恢复）。
   const stamp = await readFactoryStamp(dir);
   const firstInstall = stamp === null;
-  const refresh = firstInstall || opts?.force === true;
-  const factoryOutdated = !firstInstall && stamp !== WEAVE_VERSION && opts?.force !== true;
+  const apply =
+    opts?.force === true ||
+    (await needsFactoryApply(appliedStampOf(deps.projects, dir), dir, fingerprint));
+  let applyFailed = false;
+  // 出厂文件的写入逐个兜住：任一处写不成就记下，版本戳与库里的记录都不前移。
+  const attempt = (write: Promise<unknown>): Promise<boolean> =>
+    write.then(
+      () => true,
+      () => {
+        applyFailed = true;
+        return false;
+      },
+    );
   // 旧布局搬迁（2026-11-13）：roles/handbook 从仓根整档 rename 进 agents/（rename
   // 从不删；目标已在则逐项并入——目标往往已被出厂模板占住，整档 rename 会把
   // 存量角色留在根下成孤儿）。逐项 rename 失败就留下原样，只有搬空（目录已空）
@@ -439,56 +591,54 @@ export async function scaffoldCoordinator(
       /* 已存在 = no-op */
     }
   }
-  for (const tpl of BUILTIN_ROLE_TEMPLATES) {
-    const roleDir = path.join(dir, 'agents', 'roles', tpl.id);
-    const manifestPath = path.join(roleDir, 'weave-plugin.json');
-    const exists = (p: string) => stat(p).then(() => true, () => false);
-    // 目录被同名用户角色仓占住（2026-11-11 起角色仓与模板同层）：整条让位——
-    // 不 rm 也不写 manifest，两分支共用。
-    if (await exists(path.join(roleDir, '.weave'))) continue;
-    if (!refresh) {
-      if (await exists(manifestPath)) continue; // 已物化过：不覆盖
-    } else {
-      // 版本刷新：清掉旧模板目录重建（拿到这里的一定不是用户角色仓）。
-      await rm(roleDir, { recursive: true, force: true }).catch(() => {});
-    }
-    await mkdir(roleDir, { recursive: true });
-    await writeFile(
-      manifestPath,
-      JSON.stringify(
-        {
-          manifestVersion: 1,
-          id: tpl.id,
-          name: tpl.name,
-          version: WEAVE_VERSION,
-          description: `内置角色插件：${tpl.name}（基础七型）`,
-          [ROLE_MANIFEST_KEY]: tpl.role,
-        },
-        null,
-        2,
-      ) + '\n',
-      'utf-8',
-    );
-    rolesSeeded.push(tpl.id);
-  }
-  // MPU 三枚出厂 skill（G6：督导/破局/降级）物化进 .claude/skills/——协调者分身
-  // （本仓普通会话）即可用；与角色仓库形态同构，分身出征直接声明进 role.json
-  // 走 installKit。版本刷新时重写，版本不变时用户已有同名 = 跳过不覆盖。
-  for (const skill of COORDINATOR_SKILLS) {
-    const skillDir = path.join(dir, HARNESS_DIRS.claude.projectDir, 'skills', skill.name);
-    const skillFile = path.join(skillDir, 'SKILL.md');
-    if (!refresh) {
-      try {
-        await stat(skillFile);
-        continue; // 已物化或用户自有：不覆盖
-      } catch {
-        /* 首次物化 */
+  if (apply) {
+    for (const tpl of BUILTIN_ROLE_TEMPLATES) {
+      const roleDir = path.join(dir, 'agents', 'roles', tpl.id);
+      // 目录被同名用户角色仓占住（2026-11-11 起角色仓与模板同层）：整条让位——
+      // 不 rm 也不写 manifest。
+      if (await stat(path.join(roleDir, '.weave')).then(() => true, () => false)) continue;
+      // 清掉旧模板目录重建（拿到这里的一定不是用户角色仓）。
+      if (
+        await attempt(
+          rm(roleDir, { recursive: true, force: true })
+            .then(() => mkdir(roleDir, { recursive: true }))
+            .then(() =>
+              writeFileAtomic(
+                path.join(roleDir, 'weave-plugin.json'),
+                JSON.stringify(
+                  {
+                    manifestVersion: 1,
+                    id: tpl.id,
+                    name: tpl.name,
+                    version: WEAVE_VERSION,
+                    description: `内置角色插件：${tpl.name}（基础七型）`,
+                    [ROLE_MANIFEST_KEY]: tpl.role,
+                  },
+                  null,
+                  2,
+                ) + '\n',
+              ),
+            ),
+        )
+      ) {
+        rolesSeeded.push(tpl.id);
       }
     }
-    await rm(skillDir, { recursive: true, force: true }).catch(() => {});
-    await mkdir(skillDir, { recursive: true });
-    await writeFile(skillFile, skill.body, 'utf-8');
-    skillsSeeded.push(skill.name);
+    // MPU 三枚出厂 skill（G6：督导/破局/降级）物化进 .claude/skills/——协调者分身
+    // （本仓普通会话）即可用；与角色仓库形态同构，分身出征直接声明进 role.json
+    // 走 installKit。
+    for (const skill of COORDINATOR_SKILLS) {
+      const skillDir = path.join(dir, HARNESS_DIRS.claude.projectDir, 'skills', skill.name);
+      if (
+        await attempt(
+          rm(skillDir, { recursive: true, force: true })
+            .then(() => mkdir(skillDir, { recursive: true }))
+            .then(() => writeFileAtomic(path.join(skillDir, 'SKILL.md'), skill.body)),
+        )
+      ) {
+        skillsSeeded.push(skill.name);
+      }
+    }
   }
   // superagent 注册/升格：新注册走 hidden:false + superagent:true；存量行
   // （旧库 hidden:1）由 register 的 MAX + markSuperagent 翻正——升格是幂等的。
@@ -518,7 +668,7 @@ export async function scaffoldCoordinator(
   // 采集面：出厂仓不装 hooks 的话，里面起的会话对 weave 完全不可见（无
   // SessionStart ⇒ 无会话行——用户在列表里找不到自己刚开的会话）。装法与
   // `weave init` 同源（组形/命令表示法/脚本正文都出自 harness 单源）。
-  await ensureProjectCapture(dir).catch(() => {});
+  if (apply) await attempt(ensureProjectCapture(dir));
   // 手法库跨重装存活：首装检测到备份快照（local/handbook-backup/）即合并恢复
   // （同名巩固新者胜、createdAt 保留原值）；随后把当前态重新快照（首装前手动
   // learn 的零星条目也进快照）。恢复/备份失败不挡脚手架。
@@ -534,20 +684,15 @@ export async function scaffoldCoordinator(
       /* 存活机制尽力而为 */
     }
   })();
-  await writeFile(
-    path.join(dir, 'CLAUDE.md'),
-    COORDINATOR_PERSONA + handbookPersonaSection(getRpgHandbookRoot()),
-    'utf-8',
-  ).catch(() => {
-    /* 写不进不挡脚手架 */
-  });
-  await writeFile(
-    path.join(dir, 'README.md'),
-    '# 超级代理仓库（上帝）\n\nteams/ 团队声明 · agents/roles/ 内置角色插件 · agents/handbook/ 手法库 · playbooks/ 任务剧本 · state/ 运行素材 · projects/ 主项目管理（projects/<项目>/<会话>/ 收各项目所有会话的全局产物）\n',
-    'utf-8',
-  ).catch(() => {
-    /* 写不进不挡脚手架 */
-  });
+  if (apply) {
+    await attempt(
+      writeFileAtomic(
+        path.join(dir, 'CLAUDE.md'),
+        COORDINATOR_PERSONA + handbookPersonaSection(getRpgHandbookRoot()),
+      ),
+    );
+    await attempt(writeFileAtomic(path.join(dir, 'README.md'), COORDINATOR_README));
+  }
   await mkdir(path.join(dir, '.weave'), { recursive: true });
   // hook-handler 靠 `.weave/token` 定位采集落点（缺它 = 事件全丢，会话不可见）；
   // 可重放凭据 0600。盘上已有就绝不重写——token 是注册身份不是出厂内容，
@@ -559,21 +704,33 @@ export async function scaffoldCoordinator(
       /* 写不进不挡脚手架 */
     });
   }
-  // 版本戳只在真正（重）物化出厂内容时前移：按钮显隐只比戳（factory-status），
-  // 启动脚手架若把戳提前写成当前版本，出厂 skill 与角色模板还停在旧版，按钮却不再出现。
-  if (refresh) {
-    await writeFile(
-      path.join(dir, '.weave', SCAFFOLD_STAMP_FILE),
-      `initVersion: ${WEAVE_VERSION}\n`,
-      'utf-8',
-    ).catch(() => {
-      /* stamp 写不进：下次启动会再刷新一遍（重复物化无害） */
-    });
+  // 记录最后落：出厂文件全部写成才前移版本戳与库里的记录——中途失败就停在
+  // 「待更新」，下一次 daemon 启动接着写。
+  if (apply && !applyFailed) {
+    const stamped = await attempt(
+      writeFileAtomic(
+        path.join(dir, '.weave', SCAFFOLD_STAMP_FILE),
+        `initVersion: ${WEAVE_VERSION}\n`,
+      ),
+    );
+    if (stamped) {
+      try {
+        deps.projects.setMeta(row.id, {
+          factoryStamp: {
+            version: WEAVE_VERSION,
+            fingerprint,
+            appliedAt: new Date().toISOString(),
+          },
+        });
+      } catch {
+        applyFailed = true;
+      }
+    }
   }
   // git 化（2026-11-13 用户裁决）：内置仓默认进版本管理——无 .git 时 init +
   // 全量首提交（出厂内容此后可 diff 可回退）。已有仓的提交节奏归 superagent
   // （2026-12-15 裁决，COORDINATOR_PERSONA 载明），weave 只动 ensureGitRepo 里那两处。
-  await ensureGitRepo(dir, refresh).catch(() => {});
+  await ensureGitRepo(dir, apply && !applyFailed).catch(() => {});
   void existing; // 存量与否只影响 reused 报告；升格路径已由 register+mark 收敛
   return {
     ok: true,
@@ -582,7 +739,7 @@ export async function scaffoldCoordinator(
     rolesSeeded,
     skillsSeeded,
     reused: existing != null,
-    ...(factoryOutdated ? { factoryOutdated: true } : {}),
+    ...(applyFailed ? { factoryOutdated: true } : {}),
   };
 }
 
@@ -590,7 +747,7 @@ export async function scaffoldCoordinator(
  * 内置仓 git 化：无 `.git` 时 `git init` + `add -A` + 首次提交（首装时仓里只有
  * 出厂内容，机器本地文件已进忽略表）。已有仓只在两处动手：还跟踪着 `.weave/token`
  * 就移出索引并单独落一笔（早期忽略表只收 `.mcp.json`，首提交把它卷了进来；工作区
- * 文件不动、不改写历史）；force 刷新后把重写过的出厂文件补一笔提交——**只列出厂
+ * 文件不动、不改写历史）；更新出厂文件后把它们补一笔提交——**只列出厂
  * 文件**（仓里同时住着 superagent 的手法库/档案与用户角色仓，整树 add 会把别人
  * 未提交的内容卷进 weave 的提交）。失败静默——git 缺席不该挡脚手架。
  */
@@ -645,7 +802,7 @@ async function ensureGitRepo(dir: string, refresh: boolean): Promise<void> {
   await git(['commit', '-m', `chore: weave ${WEAVE_VERSION} 出厂内容更新`, '--', ...paths]);
 }
 
-/** force 刷新会重写的出厂文件（补提交的路径白名单）。`agents/roles/` 下与用户角色仓
+/** 更新时会重写的出厂文件（补提交的路径白名单）。`agents/roles/` 下与用户角色仓
  *  同层，只能逐个列内置模板，不能整目录 add。 */
 function factoryPaths(): string[] {
   return [

@@ -32,7 +32,7 @@ import { reviewSignalsOf, proposalGatedOf } from './review.js';
 import { RpgHandbookRepository } from './handbook.js';
 import { getRpgHandbookRoot, dataRoots } from '../db/paths.js';
 import { backupHandbook, exportHandbook, handbookBackupRoot, importHandbook } from './handbook-survival.js';
-import { provisionRole, readFactoryStamp, scaffoldCoordinator } from './provisioning.js';
+import { factoryStatusOf, provisionRole, scaffoldCoordinator } from './provisioning.js';
 import { WEAVE_VERSION } from '../version.js';
 import { readPlaybookFile, renderPlaybook, type PlaybookBindings } from './playbook.js';
 import { cultivate, currentHexagonOf, expedition, formTeam, transmit } from './verbs.js';
@@ -176,9 +176,8 @@ export async function handleRpgRoutes(
     return true;
   }
 
-  // POST /rpg/coordinator/refresh-factory — 手动更新出厂内容（项目卡按钮）：
-  // force 重物化（weave 升级后的出厂文件重写 + 补一笔 git 提交）。用户点了才跑，
-  // daemon 启动永不自动覆盖（2026-11-13 裁决）。
+  // POST /rpg/coordinator/refresh-factory — 手动重试更新出厂内容（项目卡按钮，
+  // 自动更新没成功时才出现）：force 无条件重写出厂文件 + 补一笔 git 提交。
   if (pathname === '/rpg/coordinator/refresh-factory' && req.method === 'POST') {
     const result = await scaffoldCoordinator(
       { projects: deps.projects, roles, rolesRoot: deps.rpgRolesRoot },
@@ -191,13 +190,12 @@ export async function handleRpgRoutes(
   }
 
   // GET /rpg/coordinator/factory-status — 出厂内容待更新？（web「更新出厂内容」
-  // 按钮的显隐数据源；stamp 读盘，无缓存）。
+  // 按钮的显隐数据源；判据与 daemon 启动的脚手架同一份）。
   if (pathname === '/rpg/coordinator/factory-status' && req.method === 'GET') {
-    const root = deps.superagentRoot;
-    const stamp = root ? await readFactoryStamp(root) : null;
+    const status = await factoryStatusOf({ projects: deps.projects }, deps.superagentRoot);
     sendJson(res, 200, {
-      factoryOutdated: stamp !== null && stamp !== WEAVE_VERSION,
-      stamp,
+      factoryOutdated: status.outdated,
+      stamp: status.applied?.version ?? null,
       weaveVersion: WEAVE_VERSION,
     });
     return true;

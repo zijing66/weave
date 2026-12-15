@@ -1002,8 +1002,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     [fb, show, t, refreshProjects],
   );
 
-  // 超级代理仓出厂内容（2026-11-13 更新不覆盖）：待更新态只在挂载/版本变化时查一次，
-  // 手动更新（force 重物化 + 补 git 提交）成功后随 stamp 回写自然翻 false。
+  // 超级代理仓出厂内容：daemon 启动会自动更新，按钮只在没更新成功时出现（手动重试）。
+  // 待更新态只在挂载时查一次——查的时候有更新正在进行，服务端会等它结束再答。
   const [factoryOutdated, setFactoryOutdated] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -1024,7 +1024,10 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         `factory:${p.id}`,
         async () => {
           await api.refreshFactory();
-          setFactoryOutdated(false);
+          // 以服务端状态为准：重试后仍没写成就让按钮留着，不报成功。
+          const outdated = (await api.factoryStatus()).factoryOutdated;
+          setFactoryOutdated(outdated);
+          if (outdated) throw new Error(t('errors.factoryStillOutdated'));
           show('success', t('toast.factoryRefreshed'));
         },
         { fail: (e) => t('errors.factoryRefreshFailed', { error: errorText(e) }) },

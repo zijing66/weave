@@ -98,6 +98,18 @@ describe('POST /rpg/* + 建角色全链（REST，不依赖 MCP）', () => {
     expect(path.join(body.path, 'agents', 'roles')).toBe(rolesRoot);
   });
 
+  it('①-b 出厂内容状态：GET /rpg/coordinator/factory-status 与启动脚手架同一份判据', async () => {
+    const res = await call('GET', '/rpg/coordinator/factory-status');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      factoryOutdated: boolean;
+      stamp: string | null;
+      weaveVersion: string;
+    };
+    expect(body.factoryOutdated).toBe(false);
+    expect(body.stamp).toBe(body.weaveVersion);
+  });
+
   it('② 建角色：POST /rpg/roles → 仓库目录 + 项目注册 + RPG 行', async () => {
     const res = await call('POST', '/rpg/roles', {
       name: 'frontend-dev',

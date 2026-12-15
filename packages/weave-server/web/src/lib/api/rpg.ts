@@ -343,8 +343,8 @@ export const rpgApi = {
   /** 剪枝（上帝手删）。 */
   pruneHandbookEntry: (name: string) => post<{ ok: true }>('/rpg/handbook/prune', { name }),
 
-  // ---- 超级代理仓出厂内容（2026-11-13 更新不覆盖裁决）----
-  /** 出厂内容待更新？（stamp ≠ 当前 weave = true；「更新出厂内容」按钮显隐源） */
+  // ---- 超级代理仓出厂内容（daemon 启动按需更新；按钮 = 自动更新没成功时的手动重试）----
+  /** 出厂内容待更新？（与 daemon 启动的更新判据同一份；「更新出厂内容」按钮显隐源） */
   factoryStatus: () =>
     apiFetch<{ factoryOutdated: boolean; stamp: string | null; weaveVersion: string }>(
       '/rpg/coordinator/factory-status',

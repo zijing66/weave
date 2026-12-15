@@ -4,8 +4,8 @@ import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { OrchestrationRepository } from '../../repositories/orchestrations.js';
 import { RpgGrowthRepository, RpgRoleRepository, archetypeBaseline, APPEARANCE_SEED_MAX } from '../roles.js';
-import { provisionRole, provisionRoleFromTemplate, scaffoldCoordinator } from '../provisioning.js';
-import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { factoryStatusOf, provisionRole, provisionRoleFromTemplate, scaffoldCoordinator } from '../provisioning.js';
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, mkdirSync, statSync, utimesSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const readStampVersion = (stampFile: string): string => {
@@ -356,32 +356,200 @@ describe('scaffoldCoordinator', () => {
     }
   });
 
-  it('版本戳不同 = 出厂待更新、不自动覆盖、版本戳不前移；force 刷新才重物化', async () => {
-    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4-'));
+  const stampFileOf = (root: string): string => path.join(root, '.weave', 'scaffold-version');
+  const appliedVersionOf = (projects: ProjectRepository, root: string): unknown =>
+    projects.getMeta(projects.getByPath(path.resolve(root))!.id)?.factoryStamp;
+  /** 出厂文件全集（更新时会被重写的那一批）。 */
+  const factoryFilesOf = (root: string): string[] => [
+    path.join(root, 'CLAUDE.md'),
+    path.join(root, 'README.md'),
+    stampFileOf(root),
+    path.join(root, '.claude', 'settings.json'),
+    path.join(root, '.claude', 'helpers', 'hook-handler.cjs'),
+    path.join(root, '.claude', 'helpers', 'statusline.cjs'),
+    ...readdirSync(path.join(root, 'agents', 'roles')).map((r) =>
+      path.join(root, 'agents', 'roles', r, 'weave-plugin.json'),
+    ),
+    ...readdirSync(path.join(root, '.claude', 'skills')).map((s) =>
+      path.join(root, '.claude', 'skills', s, 'SKILL.md'),
+    ),
+  ];
+
+  it('同版本重复启动不写任何出厂文件（版本与出厂内容指纹都没变）', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4a-'));
+    try {
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      const first = await scaffoldCoordinator({ projects, roles }, root);
+      expect(first.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(appliedVersionOf(projects, root)).toMatchObject({ version: WEAVE_VERSION });
+      // 把出厂文件与机器本地文件的 mtime 拨到一小时前：再启动一次若写过任何一个，mtime 就会变
+      const files = [...factoryFilesOf(root), path.join(root, '.mcp.json'), path.join(root, '.gitignore')];
+      for (const f of files) expect(existsSync(f), f).toBe(true);
+      const past = new Date(Date.now() - 3_600_000);
+      for (const f of files) utimesSync(f, past, past);
+      const again = await scaffoldCoordinator({ projects, roles }, root);
+      expect(again.rolesSeeded).toHaveLength(0);
+      expect(again.skillsSeeded).toHaveLength(0);
+      expect(again.factoryOutdated).toBeUndefined();
+      for (const f of files) {
+        expect(Math.floor(statSync(f).mtimeMs), f).toBe(past.getTime());
+      }
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: false });
+      db.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('weave 升级（库里的记录停在旧版本）→ daemon 启动自动更新出厂文件并前移记录', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4b-'));
     try {
       const db = openDatabase(':memory:');
       const projects = new ProjectRepository(db);
       const roles = new RpgRoleRepository(db);
       await scaffoldCoordinator({ projects, roles }, root);
       const skillFile = path.join(root, '.claude', 'skills', 'supervise', 'SKILL.md');
-      const stampFile = path.join(root, '.weave', 'scaffold-version');
-      expect(readStampVersion(stampFile)).toBe(WEAVE_VERSION);
-      // 同版本：用户编辑保留（上一用例同判据，这里顺带盖一遍往返）
+      // 同版本期间用户改过的出厂 skill 保留（不到更新条件不写）
       writeFileSync(skillFile, 'user edited', 'utf-8');
-      // 版本变化：**不自动覆盖**（2026-11-13 裁决——更新不覆盖，手动按钮驱动），
-      // 只标 factoryOutdated；用户点按钮（force）才重物化 + stamp 回写。
-      writeFileSync(stampFile, '0.0.0-stale\n', 'utf-8');
-      const stale = await scaffoldCoordinator({ projects, roles }, root);
-      expect(stale.factoryOutdated).toBe(true);
+      await scaffoldCoordinator({ projects, roles }, root);
       expect(readFileSync(skillFile, 'utf-8')).toBe('user edited');
-      // 按钮显隐只比版本戳（factory-status）：非 force 的启动脚手架把戳提前写成当前
-      // 版本，出厂 skill 还停在旧版而按钮不再出现。
-      expect(readStampVersion(stampFile)).toBe('0.0.0-stale');
-      const refreshed = await scaffoldCoordinator({ projects, roles }, root, { force: true });
-      expect(refreshed.factoryOutdated).toBeUndefined();
-      expect(refreshed.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      // 模拟升级：上一次落地的记录还是旧版本
+      const row = projects.getByPath(path.resolve(root))!;
+      projects.setMeta(row.id, {
+        factoryStamp: {
+          ...(projects.getMeta(row.id)!.factoryStamp as object),
+          version: '0.0.0-stale',
+        },
+      });
+      writeFileSync(stampFileOf(root), 'initVersion: 0.0.0-stale\n', 'utf-8');
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: true });
+      const upgraded = await scaffoldCoordinator({ projects, roles }, root);
+      expect(upgraded.factoryOutdated).toBeUndefined();
+      expect(upgraded.rolesSeeded).toHaveLength(7);
+      expect(upgraded.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
       expect(readFileSync(skillFile, 'utf-8')).not.toBe('user edited');
-      expect(readStampVersion(stampFile)).toBe(WEAVE_VERSION);
+      expect(readStampVersion(stampFileOf(root))).toBe(WEAVE_VERSION);
+      expect(appliedVersionOf(projects, root)).toMatchObject({ version: WEAVE_VERSION });
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: false });
+      db.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('开发模式：版本号没变、出厂内容变了（指纹变）→ 同样更新；force 永远重写', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4c-'));
+    try {
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      await scaffoldCoordinator({ projects, roles }, root);
+      const skillFile = path.join(root, '.claude', 'skills', 'supervise', 'SKILL.md');
+      writeFileSync(skillFile, 'user edited', 'utf-8');
+      // 出厂源文本改了 = 指纹变（tsx watch 下版本号不动）
+      const changed = await scaffoldCoordinator({ projects, roles, factoryFingerprint: 'edited' }, root);
+      expect(changed.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(readFileSync(skillFile, 'utf-8')).not.toBe('user edited');
+      expect(appliedVersionOf(projects, root)).toMatchObject({ version: WEAVE_VERSION, fingerprint: 'edited' });
+      // 换回另一个构建（指纹又不同）→ 再更新一遍
+      const back = await scaffoldCoordinator({ projects, roles }, root);
+      expect(back.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      // 到了更新条件之外的 force（项目卡按钮）照旧无条件重写
+      writeFileSync(skillFile, 'user edited again', 'utf-8');
+      const forced = await scaffoldCoordinator({ projects, roles }, root, { force: true });
+      expect(forced.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(readFileSync(skillFile, 'utf-8')).not.toBe('user edited again');
+      db.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('仓与库里的记录对不上（版本戳被回退/删除）→ 再更新一遍', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4d-'));
+    try {
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      await scaffoldCoordinator({ projects, roles }, root);
+      const skillFile = path.join(root, '.claude', 'skills', 'supervise', 'SKILL.md');
+      writeFileSync(skillFile, 'rolled back', 'utf-8');
+      writeFileSync(stampFileOf(root), 'initVersion: 0.0.0-stale\n', 'utf-8');
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: true });
+      const again = await scaffoldCoordinator({ projects, roles }, root);
+      expect(again.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(readFileSync(skillFile, 'utf-8')).not.toBe('rolled back');
+      expect(readStampVersion(stampFileOf(root))).toBe(WEAVE_VERSION);
+      db.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('更新途中写不成：版本戳与记录都不前移、保持待更新；障碍移除后下一次启动接着更新', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4e-'));
+    try {
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      await scaffoldCoordinator({ projects, roles }, root);
+      const row = projects.getByPath(path.resolve(root))!;
+      projects.setMeta(row.id, {
+        factoryStamp: {
+          ...(projects.getMeta(row.id)!.factoryStamp as object),
+          version: '0.0.0-stale',
+        },
+      });
+      writeFileSync(stampFileOf(root), 'initVersion: 0.0.0-stale\n', 'utf-8');
+      // 采集面的 settings.json 被占成了目录，写不进去
+      const settingsFile = path.join(root, '.claude', 'settings.json');
+      rmSync(settingsFile);
+      mkdirSync(settingsFile);
+      const failed = await scaffoldCoordinator({ projects, roles }, root);
+      expect(failed.factoryOutdated).toBe(true);
+      expect(readStampVersion(stampFileOf(root))).toBe('0.0.0-stale');
+      expect(appliedVersionOf(projects, root)).toMatchObject({ version: '0.0.0-stale' });
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: true });
+      expect(readdirSync(path.join(root, '.claude')).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+      rmSync(settingsFile, { recursive: true, force: true });
+      const done = await scaffoldCoordinator({ projects, roles }, root);
+      expect(done.factoryOutdated).toBeUndefined();
+      expect(readStampVersion(stampFileOf(root))).toBe(WEAVE_VERSION);
+      expect(JSON.parse(readFileSync(settingsFile, 'utf-8')).env).toEqual({ WEAVE_ENABLED: 'true' });
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: false });
+      db.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('并发：同一仓同时触发只跑一趟并共用结果；force 排在进行中的那一趟之后', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4f-'));
+    try {
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      const deps = { projects, roles };
+      const [a, b, c] = await Promise.all([
+        scaffoldCoordinator(deps, root),
+        scaffoldCoordinator(deps, root),
+        scaffoldCoordinator(deps, root),
+      ]);
+      expect(a).toBe(b);
+      expect(b).toBe(c);
+      expect(a.rolesSeeded).toHaveLength(7);
+      expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: false });
+      writeFileSync(stampFileOf(root), 'initVersion: 0.0.0-stale\n', 'utf-8');
+      const [soft, forced] = await Promise.all([
+        scaffoldCoordinator(deps, root),
+        scaffoldCoordinator(deps, root, { force: true }),
+      ]);
+      expect(forced).not.toBe(soft);
+      expect(soft.factoryOutdated).toBeUndefined();
+      expect(forced.factoryOutdated).toBeUndefined();
+      expect(forced.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
       db.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
