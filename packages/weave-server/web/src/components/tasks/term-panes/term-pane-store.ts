@@ -34,9 +34,15 @@ export interface PaneRecord {
   projectId?: number;
   /** 连上后一次性注入的命令（带 \r；转窗/恢复都不补发）。 */
   initialCommand?: string;
-  /** 已最小化（X = 收起不关，用户裁决 2026-12-12）：覆盖层不渲染、账与布局位
-   *  保留，点终端按钮（聚焦）即恢复。 */
+  /** 已最小化（会话面板面的「—」= 收起不关，用户裁决 2026-12-12）：终端视图不渲染、
+   *  账与布局位保留，点占位卡即恢复。全屏终端层只有终端，没有收起（2026-12-15）。 */
   minimized?: boolean;
+  /** 实例已退出 / Host 已不报它（终端流终态）。会话面板面的 pane：没有进程要保，
+   *  X = 关闭（移除 pane）。 */
+  exited?: boolean;
+  /** 「查看退出现场」打开的 pane：实例本来就已退出，终端流报终态也不移除（它是来看
+   *  退出输出的），只记下 exited——全屏层收起时清掉。 */
+  viewExit?: boolean;
   /** 已弹出到独立窗口：本窗只留占位卡（不挂 xterm/WS），点切回即恢复。 */
   poppedOut?: boolean;
   /** 弹到哪个窗口（reclaim 定向 + 持窗失联自动恢复的判据）。 */
@@ -77,7 +83,8 @@ function loadState(): TermPaneState {
       for (const paneId of ids) {
         const pane = parsed.panes?.[paneId];
         if (pane && typeof pane.instanceId === 'string') {
-          state.panes[paneId] = { ...pane, paneId, slot };
+          // 全屏终端层不再有收起：存量账里收起过的 pane 读回来即恢复显示。
+          state.panes[paneId] = { ...pane, paneId, slot, minimized: slot === 'overlay' ? undefined : pane.minimized };
         }
       }
       // 布局里引用了缺失 pane 的叶子剔除（孤儿清扫）
@@ -142,6 +149,7 @@ export interface OpenPaneInput {
   label: string;
   slot: PaneSlot;
   initialCommand?: string;
+  viewExit?: boolean;
   sessionId?: string;
   projectId?: number;
 }
@@ -233,7 +241,7 @@ export function reconcileWebInstances(bySession: Record<string, string>): void {
     } else if (live !== pane.instanceId && !pane.poppedOut) {
       set({
         ...state,
-        panes: { ...state.panes, [pane.paneId]: { ...pane, instanceId: live } },
+        panes: { ...state.panes, [pane.paneId]: { ...pane, instanceId: live, exited: undefined } },
       });
     }
   }
@@ -334,12 +342,34 @@ export function focusPane(paneId: string): void {
   set({ ...state, active: { ...state.active, [pane.slot]: paneId } });
 }
 
-/** 最小化（X 收起不关，用户裁决 2026-12-12）：账与布局位保留、TUI 照跑，
- *  覆盖层不再渲染；恢复走 focusPane / openPane 的 duplicate 聚焦。 */
+/** 最小化（会话面板面的「—」收起不关，用户裁决 2026-12-12）：账与布局位保留、
+ *  TUI 照跑，终端视图不再渲染；恢复走 focusPane / openPane 的 duplicate 聚焦。
+ *  全屏终端层没有收起——那里的 pane 头 X 直接 closePane。 */
 export function minimizePane(paneId: string): void {
   const pane = state.panes[paneId];
-  if (!pane || pane.minimized) return;
+  if (!pane || pane.minimized || pane.slot !== 'panel') return;
   set({ ...state, panes: { ...state.panes, [paneId]: { ...pane, minimized: true } } });
+}
+
+/** 终端流报了终态（实例退出 / Host 已不报它）。全屏终端层的 pane 到此即移除——已退出
+ *  的终端不再留在启动窗口里；「查看退出现场」打开的 pane 例外（它是来看退出输出的），
+ *  与会话面板面的 pane 一样只记下 exited（面板面：此后 X 是关闭；退出现场：全屏层
+ *  收起时清掉）。 */
+export function paneStreamEnded(paneId: string): void {
+  const pane = state.panes[paneId];
+  if (!pane || pane.exited) return;
+  if (pane.slot === 'overlay' && !pane.viewExit) {
+    closePane(paneId);
+    return;
+  }
+  set({ ...state, panes: { ...state.panes, [paneId]: { ...pane, exited: true } } });
+}
+
+/** 移除这个面上实例已退出的 pane（弹层收起时清场）。 */
+export function closeExitedPanes(slot: PaneSlot): void {
+  for (const pane of Object.values(state.panes)) {
+    if (pane.slot === slot && pane.exited) closePane(pane.paneId);
+  }
 }
 
 /** 会话面板（panel）与对话同区：切到别的会话时，不属于它的 pane 让位（detach，

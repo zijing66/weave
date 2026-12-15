@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { startupEntriesOf, type StartupInstance } from '../startup-entry';
 import { countSessionsByHarness } from '../session-status';
+import { remainingLabel, remainingMsOf } from '../SessionList';
+import { zh } from '@/i18n/dict';
+import { makeT } from '@/i18n/t';
 import type { SessionRow } from '@/lib/api';
+
+const t = makeT(zh, zh);
 
 const inst = (id: string, over: Partial<StartupInstance> = {}): StartupInstance => ({
   id,
@@ -65,6 +70,30 @@ describe('startupEntriesOf — 启动实例派生仅渲染条目（会话列表�
     expect(startupEntriesOf(instances, [], '新会话', new Set(['antigravity'])).map((r) => r.sessionId)).toEqual([
       'wvi-2',
     ]);
+  });
+
+  it('保留期与没发过消息的会话同一档：到期的实例不再出条目，未到期的带上自动移除时刻', () => {
+    const deadline = '2026-12-08T01:00:00.000Z';
+    const out = startupEntriesOf(
+      [
+        inst('wvi-1', { autoDeleteAt: deadline }),
+        inst('wvi-2', { autoDeleteAt: deadline, autoDeleteExpired: true }),
+      ],
+      [],
+    );
+    expect(out.map((r) => r.sessionId)).toEqual(['wvi-1']);
+    expect(out[0]!.autoDeleteAt).toBe(deadline);
+  });
+
+  it('倒计时与其余会话卡同一口径：期限从卡片显示的时刻起算，首帧是 1 小时', () => {
+    const out = startupEntriesOf(
+      [inst('wvi-1', { autoDeleteAt: '2026-12-08T01:00:00.000Z' })],
+      [],
+    );
+    expect(out[0]!.lastSeenAt).toBe('2026-12-08T00:00:00.000Z');
+    expect(remainingLabel(t, remainingMsOf(out[0]!, Date.parse('2026-12-08T00:00:00.000Z')))).toBe(
+      '1 小时后自动移除',
+    );
   });
 
   it('列表与项目行计数读同一份条目：条目按 harness 计入「已打开」', () => {

@@ -1534,7 +1534,7 @@ export function SessionMessages({
                 onClick={paneTerminal.onClose}
                 className="ml-auto shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
               >
-                <X className="size-3" />
+                <Minus className="size-3" />
               </button>
             </div>
             <TerminalView instanceId={paneTerminal.instanceId} />

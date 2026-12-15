@@ -21,7 +21,7 @@ import { LibraryRepository } from '../repositories/libraries.js';
 import { HookRuleRepository } from '../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../repositories/hook-dispatches.js';
 import { PluginStateRepository } from '../repositories/plugin-states.js';
-import { SessionRepository } from '../repositories/sessions.js';
+import { SessionRepository, unboundRetentionOf } from '../repositories/sessions.js';
 import { createRuntimeRegistry, onInitProbePersisted, probeInit, seedInitProbe } from '@weavecode/harness';
 import { TERMINAL_LOCATOR_ENV_KEYS, isHarness } from '@weavecode/core';
 import { memorySinkFor, messagingSurfaceFor, narrationSurfaceFor } from '../surfaces.js';
@@ -668,6 +668,9 @@ async function main(): Promise<void> {
         status: inst.status,
         harnessSessionId: inst.harnessSessionId ?? null,
         createdAt: inst.createdAt,
+        ...(inst.harnessSessionId
+          ? { autoDeleteAt: null, autoDeleteExpired: false }
+          : unboundRetentionOf(inst)),
       })),
   });
   const agentInstancesRefresher = new SnapshotRefresher(

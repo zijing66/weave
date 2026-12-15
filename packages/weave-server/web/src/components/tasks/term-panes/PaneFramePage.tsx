@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { subscribePush } from '@/lib/sse';
 import { TerminalView } from '@/components/TerminalView';
@@ -272,7 +272,7 @@ export function PaneFramePage() {
             >
               {view.kind === 'terminal' ? (
                 <>
-                  {/* 终端 pane 保留窄头：X = 最小化（摘视图回主窗，实例照跑；
+                  {/* 终端 pane 保留窄头：「—」= 最小化（摘视图回主窗，实例照跑；
                       对话 pane 的关闭并进对话头部） */}
                   <div
                     className={cn(
@@ -291,7 +291,7 @@ export function PaneFramePage() {
                       onClick={() => detachFrameView(frame.frameId, rect.paneId)}
                       className="ml-auto shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
                     >
-                      <X className="size-3" />
+                      <Minus className="size-3" />
                     </button>
                   </div>
                   <TerminalView instanceId={view.instanceId} />

@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, RotateCcw, Terminal, X } from 'lucide-react';
+import { ExternalLink, Minus, RotateCcw, Terminal, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { TerminalView } from '@/components/TerminalView';
@@ -20,6 +20,7 @@ import {
   minimizePane,
   movePane,
   openPane,
+  paneStreamEnded,
   type PaneRecord,
   type PaneSlot,
   setPanePopped,
@@ -270,6 +271,10 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
       {geo.panes.map((rect) => {
         const pane = state.panes[rect.paneId];
         if (!pane || pane.slot !== slot) return null;
+        // 会话面板面（终端盖在对话上）：「—」= 收起（实例照跑，用户裁决 2026-12-12），
+        // 实例退出后 X = 关闭。全屏终端层只有终端、没有收起：X 一律关掉这块视图
+        // （进程照跑，停进程在启动菜单 / 终端卡片列表）。
+        const dismiss = slot === 'overlay' || pane.exited;
         return (
           <div
             key={rect.paneId}
@@ -325,11 +330,11 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
                 )}
                 <button
                   type="button"
-                  aria-label={t('tasks.webTerminalMinimize')}
-                  onClick={() => minimizePane(rect.paneId)}
+                  aria-label={t(dismiss ? 'tasks.webTerminalDismiss' : 'tasks.webTerminalMinimize')}
+                  onClick={() => (dismiss ? closePane(rect.paneId) : minimizePane(rect.paneId))}
                   className="rounded p-0.5 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
                 >
-                  <X className="size-4" />
+                  {dismiss ? <X className="size-4" /> : <Minus className="size-4" />}
                 </button>
               </span>
             </div>
@@ -364,7 +369,7 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
                 </span>
               </div>
             ) : pane.minimized ? (
-              // 最小化占位（X 收起不关，用户裁决 2026-12-12）：账在、实例照跑，
+              // 最小化占位（「—」收起不关，用户裁决 2026-12-12）：账在、实例照跑，
               // 点卡片即恢复；布局位保留（分屏不塌）。
               <button
                 type="button"
@@ -377,7 +382,12 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
               </button>
             ) : (
               <div className="relative min-h-0 flex-1">
-                <TerminalView instanceId={pane.instanceId} initialCommand={pane.initialCommand} />
+                <TerminalView
+                  instanceId={pane.instanceId}
+                  initialCommand={pane.initialCommand}
+                  onExited={() => paneStreamEnded(pane.paneId)}
+                  exitedHint={pane.sessionId ? undefined : t('tasks.webTerminalExited')}
+                />
                 {/* 本窗拖拽的落点预览（四象限高亮） */}
                 {drag?.over?.target === rect.paneId && drag.over.side !== 'center' && (
                   <div
@@ -464,11 +474,10 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
   );
 }
 
-/** overlay 全屏面（主窗弹层）：有未收起的 pane 才渲染（全最小化 = 面退场，账保留）。 */
+/** overlay 全屏面（主窗弹层）：有 pane 才渲染（账空 = 面不出现）。 */
 export function TerminalPanesOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
   const state = useTermPanes();
-  const count = Object.values(state.panes).filter((p) => p.slot === 'overlay' && !p.minimized).length;
-  if (!open || count === 0) return null;
+  if (!open || !Object.values(state.panes).some((p) => p.slot === 'overlay')) return null;
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-neutral-950/95 p-2 sm:p-4">
       <div className="flex items-center justify-end gap-2 pb-2">

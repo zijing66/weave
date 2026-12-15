@@ -12,15 +12,9 @@ vi.mock('react-dom', async (importOriginal) => {
   return { ...actual, createPortal: (children: ReactNode) => children };
 });
 
-// menuPos 在渲染期读视口尺寸、portal 落点求值 document.body（SSR 环境
-// 两者都缺，最小桩即可——createPortal 已被桩掉，body 只是占位实参）。
+// portal 落点求值 document.body（SSR 环境缺，最小桩即可——createPortal 已被
+// 桩掉，body 只是占位实参）。弹层定位在挂载后量真实尺寸，SSR 不跑。
 const g = globalThis as Record<string, unknown>;
-if (typeof g.window === 'undefined')
-  g.window = {
-    innerWidth: 1920,
-    innerHeight: 1080,
-    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
-  };
 if (typeof g.document === 'undefined') g.document = { body: { nodeType: 1 } };
 
 /**
@@ -56,8 +50,6 @@ describe('LaunchMenu 渲染（renderToString 结构锚）', () => {
           menu={
             {
               project: { id: 1, name: 'demo' },
-              x: 10,
-              y: 10,
               anchor: { contains: () => false },
             } as never
           }
@@ -81,6 +73,8 @@ describe('LaunchMenu 渲染（renderToString 结构锚）', () => {
     expect(html).toContain('aria-label="删除"');
     expect(html).toContain('新增条目');
     expect(html).toContain('bg-red-400');
+    // 弹层壳 = AnchorPopover（首帧隐藏，挂载后按实测尺寸贴着按钮定位）
+    expect(html).toContain('visibility:hidden');
   });
 
   it('空列表：如实空态文案', () => {

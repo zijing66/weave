@@ -31,6 +31,7 @@ import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { NotifyChannelSelect } from '@/components/tasks/notify-channel-select';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
 import { LaunchMenu, type LaunchMenuState, type OpenLaunchTerminal } from '@/components/LaunchMenu';
 import { useLaunchState } from '@/hooks/use-launch-state';
@@ -333,8 +334,7 @@ export function ProjectList({
       setLaunchMenu(null);
       return;
     }
-    const rect = anchor.getBoundingClientRect();
-    setLaunchMenu({ project: p, x: rect.left, y: rect.bottom + 4, anchor });
+    setLaunchMenu({ project: p, anchor });
   };
   // 恢复最后一个归档项目后列表空 → 自动收弹窗（不留死态）；弹窗开合顺手清勾选
   useEffect(() => {
@@ -400,8 +400,6 @@ export function ProjectList({
   const [termMenu, setTermMenu] = useState<{
     project: ProjectRow;
     anchor: HTMLElement;
-    x: number;
-    y: number;
     /** null = 还在拉；[] = 拉回来了，一个终端都没有 */
     targets: TerminalTarget[] | null;
     instances: AgentInstanceRow[];
@@ -414,19 +412,15 @@ export function ProjectList({
     /** 正在关的目标（关闭请求在途：卡片还在、Power 钮转圈——窗口真没了卡片才摘）。 */
     closeBusy: string[];
   } | null>(null);
-  const termMenuRef = useRef<HTMLDivElement | null>(null);
 
   const openTermMenu = (p: ProjectRow, anchor: HTMLElement): void => {
     if (termMenu?.project.id === p.id) {
       setTermMenu(null);
       return;
     }
-    const rect = anchor.getBoundingClientRect();
     setTermMenu({
       project: p,
       anchor,
-      x: rect.left,
-      y: rect.bottom + 4,
       targets: null,
       instances: [],
       selected: [],
@@ -575,26 +569,6 @@ export function ProjectList({
         show('error', t('errors.closeTerminalFailed', { error: errorText(e) }));
       });
   };
-
-  // 点外面 / Esc / 滚动都收——按钮自己那一击不在这里收（留给 onClick 做开合切换，
-  // 否则先关后开等于点了个寂寞）。
-  useEffect(() => {
-    if (!termMenu) return;
-    const close = (e: Event): void => {
-      const target = e.target as Node;
-      if (termMenuRef.current?.contains(target)) return;
-      if (termMenu.anchor.contains(target)) return;
-      setTermMenu(null);
-    };
-    window.addEventListener('pointerdown', close, true);
-    window.addEventListener('scroll', close, { capture: true, passive: true });
-    window.addEventListener('keydown', close);
-    return () => {
-      window.removeEventListener('pointerdown', close, true);
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('keydown', close);
-    };
-  }, [termMenu]);
 
   // 项目行拖拽排序：内嵌 DndContext 与 App 级资产拖拽完全隔离（draggable
   // 只绑最近 context）；落定只算目标顺序，持久化/失败回滚都归 App。
@@ -1311,8 +1285,8 @@ export function ProjectList({
           entries={launchState.entries}
           failedEntryIds={launchState.failedEntryIds}
           onRefresh={launchState.refresh}
-          onRunLaunched={(instanceId, label, target) => {
-            if (target === 'web') onOpenLaunchTerminal?.(instanceId, `${launchMenu.project.name} · ${label}`);
+          onRunLaunched={(instanceId, label, target, viewExit) => {
+            if (target === 'web') onOpenLaunchTerminal?.(instanceId, `${launchMenu.project.name} · ${label}`, viewExit);
           }}
           onPreview={(instanceId, label, transport, source) =>
             onOpenLaunchPreview?.(instanceId, `${launchMenu.project.name} · ${label}`, transport, source)
@@ -1396,217 +1370,208 @@ export function ProjectList({
           前台」与「关掉这一张」；勾中后标题行右侧冒出批量关闭。末尾「+」= 新开
           一个；列不出来（角标说有、列表空 = 该 preset 不能枚举已开窗口）如实说
           一句，不装作没有。 */}
-      {termMenu &&
-        createPortal(
-          <div
-            ref={termMenuRef}
-            style={{
-              // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
-              ...menuPos(termMenu.x, termMenu.y, 288, 260),
-            }}
-            className="fixed z-50 w-72 rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac p-1"
-          >
-            <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5">
-              <Tooltip label={termMenu.project.path} className="min-w-0 flex-1">
-                <p className="truncate text-10 text-neutral-500">{termMenu.project.name}</p>
-              </Tooltip>
-              {pickedPaneCount > 0 && onCloseTerminal && (
-                <button
-                  type="button"
-                  disabled={termMenu.closeBusy.length > 0}
-                  onClick={() => {
-                    closeTargets(termMenu.project, pickedTargets);
-                    setTermMenu(null);
-                  }}
-                  className="flex shrink-0 items-center gap-1 rounded-lg bg-red-600 px-2 py-1 text-xs text-white transition-colors hover:bg-red-500 disabled:opacity-60"
-                >
-                  {termMenu.closeBusy.length > 0 ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Power className="h-3.5 w-3.5" />
-                  )}
-                  {t('tasks.closeTerminalConfirmLabel', { n: pickedPaneCount })}
-                </button>
-              )}
-            </div>
-            {termMenu.instances.length > 0 && (
-              <ul className="space-y-1 pb-1">
-                {termMenu.instances.map((instance) => (
-                  <li key={instance.id}>
+      {termMenu && (
+        <AnchorPopover anchor={termMenu.anchor} onClose={() => setTermMenu(null)}>
+          <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5">
+            <Tooltip label={termMenu.project.path} className="min-w-0 flex-1">
+              <p className="truncate text-10 text-neutral-500">{termMenu.project.name}</p>
+            </Tooltip>
+            {pickedPaneCount > 0 && onCloseTerminal && (
+              <button
+                type="button"
+                disabled={termMenu.closeBusy.length > 0}
+                onClick={() => {
+                  closeTargets(termMenu.project, pickedTargets);
+                  setTermMenu(null);
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-lg bg-red-600 px-2 py-1 text-xs text-white transition-colors hover:bg-red-500 disabled:opacity-60"
+              >
+                {termMenu.closeBusy.length > 0 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Power className="h-3.5 w-3.5" />
+                )}
+                {t('tasks.closeTerminalConfirmLabel', { n: pickedPaneCount })}
+              </button>
+            )}
+          </div>
+          {termMenu.instances.length > 0 && (
+            <ul className="space-y-1 pb-1">
+              {termMenu.instances.map((instance) => (
+                <li key={instance.id}>
+                  <div
+                    className={cn(
+                      'flex w-full min-w-0 items-center gap-2 rounded-lg border px-2 py-2',
+                      instance.harnessSessionId
+                        ? 'border-blue-500/30 bg-blue-500/[0.06]'
+                        : 'border-edge/[0.08]',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenWebTerminal?.(termMenu.project, instance);
+                        setTermMenu(null);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      {instance.harnessSessionId ? (
+                        <Bot className="h-3.5 w-3.5 shrink-0 text-blue-300" />
+                      ) : (
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs text-neutral-200">{instance.command}</span>
+                        <span className="block truncate text-10 text-neutral-500">{instance.harnessSessionId ?? instance.id}</span>
+                      </span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                    </button>
+                    <QuickButton
+                      tooltip={t('tasks.terminalTargetClose')}
+                      disabled={termMenu.closeBusy.includes(instance.id)}
+                      onClick={() => closeInstance(termMenu.project, instance.id)}
+                    >
+                      {termMenu.closeBusy.includes(instance.id) ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <X className="h-3 w-3" />
+                      )}
+                    </QuickButton>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {termMenu.targets === null ? (
+            <p className="px-2 py-2 text-11 text-neutral-500">{t('common.loading')}</p>
+          ) : termMenu.targets.length === 0 ? (
+            termMenu.instances.length === 0 && (terminalsOf?.(termMenu.project.id) ?? 0) > 0 && (
+              <p className="px-2 pb-1 text-11 text-neutral-500">
+                {t('project.terminalListUnavailable')}
+              </p>
+            )
+          ) : (
+            <ul className="space-y-1 pb-1">
+              {termMenu.targets.map((target) => {
+                const picked = termMenu.selected.includes(target.id);
+                const closable = (target.paneIds?.length ?? 0) > 0 && onCloseTerminal !== undefined;
+                return (
+                  <li key={target.id}>
                     <div
                       className={cn(
-                        'flex w-full min-w-0 items-center gap-2 rounded-lg border px-2 py-2',
-                        instance.harnessSessionId
-                          ? 'border-blue-500/30 bg-blue-500/[0.06]'
-                          : 'border-edge/[0.08]',
+                        'flex items-start gap-1 rounded-lg border px-1 py-1 transition-colors',
+                        picked
+                          ? 'border-blue-500 bg-blue-500/10'
+                          : 'border-edge/[0.06] bg-edge/[0.02]',
+                        // 与会话列表终端分块同一套显隐语言：隐藏窗 = 网格透明背景。
+                        // 背景走全局快照（开层即有、零延迟）；逐目标的现查慢一拍，
+                        // 只留给眼睛图标作落定后的权威态。
+                        (termMenu.visibility[target.id] ??
+                          terminalVisibility.get(`${termMenu.project.id}|${target.id}`)) ===
+                          'hidden' && 'terminal-block-hidden',
                       )}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onOpenWebTerminal?.(termMenu.project, instance);
-                          setTermMenu(null);
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      <Tooltip
+                        label={closable ? undefined : t('tasks.terminalTargetNoClose')}
+                        className="min-w-0 flex-1"
                       >
-                        {instance.harnessSessionId ? (
-                          <Bot className="h-3.5 w-3.5 shrink-0 text-blue-300" />
-                        ) : (
-                          <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        )}
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs text-neutral-200">{instance.command}</span>
-                          <span className="block truncate text-10 text-neutral-500">{instance.harnessSessionId ?? instance.id}</span>
-                        </span>
-                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-                      </button>
-                      <QuickButton
-                        tooltip={t('tasks.terminalTargetClose')}
-                        disabled={termMenu.closeBusy.includes(instance.id)}
-                        onClick={() => closeInstance(termMenu.project, instance.id)}
-                      >
-                        {termMenu.closeBusy.includes(instance.id) ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <X className="h-3 w-3" />
-                        )}
-                      </QuickButton>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {termMenu.targets === null ? (
-              <p className="px-2 py-2 text-11 text-neutral-500">{t('common.loading')}</p>
-            ) : termMenu.targets.length === 0 ? (
-              termMenu.instances.length === 0 && (terminalsOf?.(termMenu.project.id) ?? 0) > 0 && (
-                <p className="px-2 pb-1 text-11 text-neutral-500">
-                  {t('project.terminalListUnavailable')}
-                </p>
-              )
-            ) : (
-              <ul className="space-y-1 pb-1">
-                {termMenu.targets.map((target) => {
-                  const picked = termMenu.selected.includes(target.id);
-                  const closable = (target.paneIds?.length ?? 0) > 0 && onCloseTerminal !== undefined;
-                  return (
-                    <li key={target.id}>
-                      <div
-                        className={cn(
-                          'flex items-start gap-1 rounded-lg border px-1 py-1 transition-colors',
-                          picked
-                            ? 'border-blue-500 bg-blue-500/10'
-                            : 'border-edge/[0.06] bg-edge/[0.02]',
-                          // 与会话列表终端分块同一套显隐语言：隐藏窗 = 网格透明背景。
-                          // 背景走全局快照（开层即有、零延迟）；逐目标的现查慢一拍，
-                          // 只留给眼睛图标作落定后的权威态。
-                          (termMenu.visibility[target.id] ??
-                            terminalVisibility.get(`${termMenu.project.id}|${target.id}`)) ===
-                            'hidden' && 'terminal-block-hidden',
-                        )}
-                      >
-                        <Tooltip
-                          label={closable ? undefined : t('tasks.terminalTargetNoClose')}
-                          className="min-w-0 flex-1"
+                        <button
+                          type="button"
+                          disabled={!closable}
+                          onClick={() => toggleTarget(target.id)}
+                          className={cn(
+                            'w-full rounded px-1.5 py-1 text-left transition-colors',
+                            closable && 'hover:bg-edge/[0.06]',
+                          )}
                         >
-                          <button
-                            type="button"
-                            disabled={!closable}
-                            onClick={() => toggleTarget(target.id)}
-                            className={cn(
-                              'w-full rounded px-1.5 py-1 text-left transition-colors',
-                              closable && 'hover:bg-edge/[0.06]',
-                            )}
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
-                                {target.title ??
-                                  t('tasks.terminalTargetFallback', {
-                                    w: target.windowId,
-                                    t: target.tabId,
-                                  })}
+                          <span className="flex items-center gap-1.5">
+                            <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">
+                              {target.title ??
+                                t('tasks.terminalTargetFallback', {
+                                  w: target.windowId,
+                                  t: target.tabId,
+                                })}
+                            </span>
+                            {target.active && (
+                              <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">
+                                {t('tasks.terminalTargetActive')}
                               </span>
-                              {target.active && (
-                                <span className="shrink-0 rounded bg-emerald-900/40 px-1 text-10 text-emerald-300">
-                                  {t('tasks.terminalTargetActive')}
-                                </span>
-                              )}
-                            </span>
-                            <span className="mt-0.5 block truncate text-10 text-neutral-500">
-                              {t('tasks.terminalTargetDetail', {
-                                match: target.matchCount,
-                                total: target.paneCount,
-                              })}
-                            </span>
-                          </button>
-                        </Tooltip>
-                        <span className="flex shrink-0 items-center gap-1 pt-1">
-                          {(() => {
-                            const vis = termMenu.visibility[target.id];
-                            if (vis === null) return null;
-                            const busy = termMenu.visBusy === target.id;
-                            return (
-                              <QuickButton
-                                tooltip={t(
-                                  vis === 'hidden'
-                                    ? 'tasks.terminalTargetShow'
-                                    : 'tasks.terminalTargetHide',
-                                )}
-                                disabled={busy}
-                                onClick={() => toggleTerminalVisibility(termMenu.project, target.id)}
-                              >
-                                {busy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : vis === 'hidden' ? (
-                                  <Eye className="h-3.5 w-3.5" />
-                                ) : (
-                                  <EyeOff className="h-3.5 w-3.5" />
-                                )}
-                              </QuickButton>
-                            );
-                          })()}
-                          <QuickButton
-                            tooltip={t('tasks.terminalTargetFocus')}
-                            onClick={() => focusTerminal(termMenu.project, target.id)}
-                          >
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </QuickButton>
-                          {closable && (
+                            )}
+                          </span>
+                          <span className="mt-0.5 block truncate text-10 text-neutral-500">
+                            {t('tasks.terminalTargetDetail', {
+                              match: target.matchCount,
+                              total: target.paneCount,
+                            })}
+                          </span>
+                        </button>
+                      </Tooltip>
+                      <span className="flex shrink-0 items-center gap-1 pt-1">
+                        {(() => {
+                          const vis = termMenu.visibility[target.id];
+                          if (vis === null) return null;
+                          const busy = termMenu.visBusy === target.id;
+                          return (
                             <QuickButton
-                              danger
-                              tooltip={t('tasks.terminalTargetClose')}
-                              disabled={termMenu.closeBusy.includes(target.id)}
-                              onClick={() => closeTargets(termMenu.project, [target])}
+                              tooltip={t(
+                                vis === 'hidden'
+                                  ? 'tasks.terminalTargetShow'
+                                  : 'tasks.terminalTargetHide',
+                              )}
+                              disabled={busy}
+                              onClick={() => toggleTerminalVisibility(termMenu.project, target.id)}
                             >
-                              {termMenu.closeBusy.includes(target.id) ? (
+                              {busy ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : vis === 'hidden' ? (
+                                <Eye className="h-3.5 w-3.5" />
                               ) : (
-                                <Power className="h-3.5 w-3.5" />
+                                <EyeOff className="h-3.5 w-3.5" />
                               )}
                             </QuickButton>
-                          )}
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                const { project } = termMenu;
-                setTermMenu(null);
-                onOpenTerminal(project);
-              }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t('project.openInTerminal')}
-            </button>
-          </div>,
-          document.body,
-        )}
+                          );
+                        })()}
+                        <QuickButton
+                          tooltip={t('tasks.terminalTargetFocus')}
+                          onClick={() => focusTerminal(termMenu.project, target.id)}
+                        >
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </QuickButton>
+                        {closable && (
+                          <QuickButton
+                            danger
+                            tooltip={t('tasks.terminalTargetClose')}
+                            disabled={termMenu.closeBusy.includes(target.id)}
+                            onClick={() => closeTargets(termMenu.project, [target])}
+                          >
+                            {termMenu.closeBusy.includes(target.id) ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Power className="h-3.5 w-3.5" />
+                            )}
+                          </QuickButton>
+                        )}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const { project } = termMenu;
+              setTermMenu(null);
+              onOpenTerminal(project);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t('project.openInTerminal')}
+          </button>
+        </AnchorPopover>
+      )}
     </div>
   );
 }

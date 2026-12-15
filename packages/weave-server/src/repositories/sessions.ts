@@ -59,6 +59,18 @@ function sessionIdleRetentionMs(): number {
   );
 }
 
+/** 未建档实例（懒建档宿主首条消息前）充当会话卡时的保留期：与没等到 prompt 的新会话
+ *  同一档窗。起点必须是实例建档时刻——卡片上显示的时刻就是它，期限多出一点，倒计时
+ *  按小时向上取整就会把 1 小时显示成 2 小时。到期即翻转为已过期——实例快照只在值变时推，
+ *  前端不必自己计时。 */
+export function unboundRetentionOf(
+  inst: { createdAt: string },
+  now: number = Date.now(),
+): { autoDeleteAt: string; autoDeleteExpired: boolean } {
+  const deadline = Date.parse(inst.createdAt) + PROMPTLESS_GRACE_MS;
+  return { autoDeleteAt: new Date(deadline).toISOString(), autoDeleteExpired: now >= deadline };
+}
+
 /**
  * 「失败收尾」的 SQL 判据：各 harness 的 closeFailed 并集（claude = StopFailure）。
  * lastTurnFailed 的比较键——失败收尾之后有开轮/工具事件或更新的正常收尾即不算。

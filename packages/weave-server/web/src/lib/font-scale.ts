@@ -98,9 +98,28 @@ export function cssRect(r: RectLike): RectLike {
  *  视口内（四边留 8px），返回值即 style 的 left/top。 */
 export function menuPos(x: number, y: number, w: number, h: number): { left: number; top: number } {
   const p = cssRect({ left: x, top: y, right: x, bottom: y, width: 0, height: 0 });
+  return clampToViewport(p.left, p.top, w, h);
+}
+
+/** 贴着触发按钮摆的弹层落点：anchor 与 width/height 都是视觉 px（量出来的）。
+ *  左对齐按钮、摆在它下方；下方放不下翻到按钮上方（弹层不盖住自己的按钮）；
+ *  两头都放不下再夹回视口。 */
+export function anchorPos(
+  anchor: RectLike,
+  width: number,
+  height: number,
+): { left: number; top: number } {
+  const a = cssRect(anchor);
+  const size = cssRect({ left: 0, top: 0, right: width, bottom: height, width, height });
+  const below = a.bottom + 4;
+  const top = below + size.height <= window.innerHeight - 8 ? below : a.top - 4 - size.height;
+  return clampToViewport(a.left, top, size.width, size.height);
+}
+
+function clampToViewport(left: number, top: number, w: number, h: number): { left: number; top: number } {
   return {
-    left: Math.max(8, Math.min(p.left, window.innerWidth - w - 8)),
-    top: Math.max(8, Math.min(p.top, window.innerHeight - h - 8)),
+    left: Math.max(8, Math.min(left, window.innerWidth - w - 8)),
+    top: Math.max(8, Math.min(top, window.innerHeight - h - 8)),
   };
 }
 

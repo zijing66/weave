@@ -14,10 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import { useBackPop } from '@/lib/back-pop';
-import { menuPos } from '@/lib/font-scale';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
@@ -25,7 +25,8 @@ import { api, type LaunchStateEntry, type ProjectRow, type SandboxCapabilities }
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 
 /**
- * 项目卡「启动进程」弹层（2026-12-10 计划 §5）：portal popover（同终端弹层形态）。
+ * 项目卡「启动进程」弹层（2026-12-10 计划 §5）：贴着火箭按钮的弹层（AnchorPopover，
+ * 与终端弹层同一套定位与收起）。
  * 一级 = 条目列表；行内 ⌄ 进二级实例视图（进退模式，同 FilePicker——w-72 摆不下
  * 行内展开，<lg 更稳）。进入终端走 onOpenTerminal 链（launch 实例无 sessionId，
  * overlay 面）；行内按钮常显（触屏不可达——§11 硬约束 2）。
@@ -33,23 +34,23 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 
 export interface LaunchMenuState {
   project: ProjectRow;
-  x: number;
-  y: number;
-  /** 火箭按钮本体：外点收起的豁免项——点在它上面时收起交给按钮自己的
-   *  onClick 做开合切换（termMenu 同款：收窄先关后开的竞态）。 */
+  /** 火箭按钮本体：弹层贴着它摆；点在它上面时不收起，交给按钮自己的 onClick
+   *  做开合切换（收窄先关后开的竞态）。 */
   anchor: HTMLElement;
 }
 
-/** 进入终端的回调（App 侧 openOverlayPane 链；instanceId 即 pane 去重键）。 */
-export type OpenLaunchTerminal = (instanceId: string, label: string) => void;
+/** 进入终端的回调（App 侧 openOverlayPane 链；instanceId 即 pane 去重键）。
+ *  viewExit = 这一下是「查看退出现场」：实例本来就已退出，打开的 pane 不随终态自动关闭。 */
+export type OpenLaunchTerminal = (instanceId: string, label: string, viewExit?: boolean) => void;
 
 interface LaunchMenuProps {
   menu: LaunchMenuState;
   entries: LaunchStateEntry[];
   failedEntryIds: Set<string>;
   onRefresh: () => void;
-  /** run 成功（instanceId + 条目名）后回调：App 开 pane（web 臂）；external 臂只 toast。 */
-  onRunLaunched: (instanceId: string, label: string, target: 'web' | 'external') => void;
+  /** run 成功（instanceId + 条目名）后回调：App 开 pane（web 臂）；external 臂只 toast。
+   *  实例行的「进入终端 / 查看退出现场」也走它（viewExit = 查看退出现场）。 */
+  onRunLaunched: (instanceId: string, label: string, target: 'web' | 'external', viewExit?: boolean) => void;
   /** 实例行「预览」：开实时画面 pane。 */
   onPreview: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg', source?: 'browser' | 'desktop') => void;
   /** 打开远程预览选择器。 */
@@ -66,7 +67,6 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
   const [deleteTarget, setDeleteTarget] = useState<LaunchStateEntry | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const expanded = entries.find((e) => e.entry.id === expandedId) ?? null;
-  const panelRef = useRef<HTMLDivElement | null>(null);
 
   useBackPop(!editing && !deleteTarget, () => {
     if (expanded) setExpandedId(null);
@@ -74,32 +74,7 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
     return true;
   });
 
-  // 点外面 / Esc / 滚动都收（termMenu 同款）——编辑器 / 删除确认开着时只消费
-  // 不收（编辑器全屏遮罩有自己的确认流；确认框后面的 pointerdown 不收父菜单，
-  // 要收由编辑器遮罩的 requestClose 一并结算）。
-  useEffect(() => {
-    if (!editing && !deleteTarget) {
-      const close = (e: Event): void => {
-        if (e instanceof KeyboardEvent) {
-          if (e.key === 'Escape') onClose();
-          return;
-        }
-        const target = e.target as Node;
-        if (panelRef.current?.contains(target) || menu.anchor.contains(target)) return;
-        onClose();
-      };
-      window.addEventListener('pointerdown', close, true);
-      window.addEventListener('scroll', close, { capture: true, passive: true });
-      window.addEventListener('keydown', close);
-      return () => {
-        window.removeEventListener('pointerdown', close, true);
-        window.removeEventListener('scroll', close, true);
-        window.removeEventListener('keydown', close);
-      };
-    }
-  }, [editing, deleteTarget, onClose, menu.anchor]);
-
-  const run = (state: LaunchStateEntry, overrides: { target?: 'web' | 'external' } = {}): void => {
+  const run =(state: LaunchStateEntry, overrides: { target?: 'web' | 'external' } = {}): void => {
     if (busyId) return;
     setBusyId(state.entry.id);
     api
@@ -130,91 +105,91 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
 
   return (
     <>
-      {createPortal(
-        <div
-          ref={panelRef}
-          style={menuPos(menu.x, menu.y, 288, 320)}
-          className="fixed z-50 flex max-h-[70vh] w-72 flex-col rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac p-1"
-        >
-          <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5">
-            {expanded ? (
-              <button
-                type="button"
-                aria-label={t('launch.back')}
-                onClick={() => setExpandedId(null)}
-                className="rounded p-0.5 text-neutral-400 hover:bg-edge/[0.06] hover:text-neutral-200"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-            ) : (
-              <Rocket className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-            )}
-            <p className="min-w-0 flex-1 truncate text-10 text-neutral-500">
-              {expanded ? expanded.entry.name : menu.project.name}
-            </p>
+      {/* 编辑器 / 删除确认开着时暂停收起手势（编辑器全屏遮罩有自己的确认流；
+          确认框后面的 pointerdown 不收父菜单）。 */}
+      <AnchorPopover
+        anchor={menu.anchor}
+        onClose={onClose}
+        paused={editing !== null || deleteTarget !== null}
+        className="flex max-h-[70vh] flex-col"
+      >
+        <div className="flex items-center gap-1.5 px-2 pb-1 pt-0.5">
+          {expanded ? (
             <button
               type="button"
-              aria-label={t('common.close')}
-              onClick={onClose}
-              className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-200"
+              aria-label={t('launch.back')}
+              onClick={() => setExpandedId(null)}
+              className="rounded p-0.5 text-neutral-400 hover:bg-edge/[0.06] hover:text-neutral-200"
             >
-              <X className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-          </div>
-          {expanded ? (
-            <InstanceList state={expanded} onEnterTerminal={onRunLaunched} onStop={stop} onPreview={onPreview} />
           ) : (
-            <>
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {entries.length === 0 && (
-                  <p className="px-2 py-3 text-11 text-neutral-500">{t('launch.noEntries')}</p>
-                )}
-                <ul className="space-y-1 pb-1">
-                  {entries.map((state) => (
-                    <EntryRow
-                      key={state.entry.id}
-                      state={state}
-                      failed={failedEntryIds.has(state.entry.id)}
-                      busy={busyId === state.entry.id}
-                      onRun={() => run(state)}
-                      onExpand={() => setExpandedId(state.entry.id)}
-                      onEdit={() => setEditing(state)}
-                      onDelete={() => setDeleteTarget(state)}
-                    />
-                  ))}
-                </ul>
-              </div>
-              <div className="mt-1 flex shrink-0 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEditing('new')}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('launch.addEntry')}
-                </button>
-                <button
-                  type="button"
-                  onClick={onLocalPreview}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
-                >
-                  <Monitor className="h-3.5 w-3.5" />
-                  {t('preview.localTitle')}
-                </button>
-                <button
-                  type="button"
-                  onClick={onRemotePreview}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  {t('preview.remote')}
-                </button>
-              </div>
-            </>
+            <Rocket className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
           )}
-        </div>,
-        document.body,
-      )}
+          <p className="min-w-0 flex-1 truncate text-10 text-neutral-500">
+            {expanded ? expanded.entry.name : menu.project.name}
+          </p>
+          <button
+            type="button"
+            aria-label={t('common.close')}
+            onClick={onClose}
+            className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {expanded ? (
+          <InstanceList state={expanded} onEnterTerminal={onRunLaunched} onStop={stop} onPreview={onPreview} />
+        ) : (
+          <>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {entries.length === 0 && (
+                <p className="px-2 py-3 text-11 text-neutral-500">{t('launch.noEntries')}</p>
+              )}
+              <ul className="space-y-1 pb-1">
+                {entries.map((state) => (
+                  <EntryRow
+                    key={state.entry.id}
+                    state={state}
+                    failed={failedEntryIds.has(state.entry.id)}
+                    busy={busyId === state.entry.id}
+                    onRun={() => run(state)}
+                    onExpand={() => setExpandedId(state.entry.id)}
+                    onEdit={() => setEditing(state)}
+                    onDelete={() => setDeleteTarget(state)}
+                  />
+                ))}
+              </ul>
+            </div>
+            <div className="mt-1 flex shrink-0 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEditing('new')}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('launch.addEntry')}
+              </button>
+              <button
+                type="button"
+                onClick={onLocalPreview}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+              >
+                <Monitor className="h-3.5 w-3.5" />
+                {t('preview.localTitle')}
+              </button>
+              <button
+                type="button"
+                onClick={onRemotePreview}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {t('preview.remote')}
+              </button>
+            </div>
+          </>
+        )}
+      </AnchorPopover>
       {editing && (
         <LaunchEntryEditor
           projectId={menu.project.id}
@@ -320,7 +295,7 @@ function InstanceList({
   onPreview,
 }: {
   state: LaunchStateEntry;
-  onEnterTerminal: (instanceId: string, label: string, target: 'web' | 'external') => void;
+  onEnterTerminal: (instanceId: string, label: string, target: 'web' | 'external', viewExit?: boolean) => void;
   onStop: (instanceId: string) => void;
   onPreview: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg', source?: 'browser' | 'desktop') => void;
 }) {
@@ -368,7 +343,7 @@ function InstanceList({
                   ) : (
                     <QuickButton
                       tooltip={live ? t('launch.enterTerminal') : t('launch.viewExit')}
-                      onClick={() => onEnterTerminal(inst.id, `#${idx + 1}`, 'web')}
+                      onClick={() => onEnterTerminal(inst.id, `#${idx + 1}`, 'web', !live)}
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                     </QuickButton>

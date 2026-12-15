@@ -36,7 +36,7 @@ import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
 import { RemotePreviewPicker } from '@/components/RemotePreviewPicker';
 import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
 import { ShareView } from '@/components/share/ShareView';
-import { openPane } from '@/components/tasks/term-panes/term-pane-store';
+import { closeExitedPanes, openPane } from '@/components/tasks/term-panes/term-pane-store';
 import { draftSessionIds, subscribeDraftChanges } from '@/components/tasks/draft-editor';
 import { CategoryBar, type MainCategory, type CategoryBarData } from '@/components/CategoryBar';
 import { CategoryDetail, type Mode, type ResourceView } from '@/components/CategoryDetail';
@@ -836,8 +836,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   );
 
   /** 项目级 Web 终端（Web 预设下「在终端中打开」= Runtime Host 的 headless shell
-   *  实例）：全屏弹层 = 终端 pane 的 overlay 面（可分屏/可弹出独立窗口），X 只
-   *  收起（detach），shell 进程照跑。pane 账在窗口级 store 里。 */
+   *  实例）：全屏弹层 = 终端 pane 的 overlay 面（可分屏/可弹出独立窗口），pane 头
+   *  X 关掉这块视图，shell 进程照跑。pane 账在窗口级 store 里。 */
   const [overlayOpen, setOverlayOpen] = useState(false);
   /** 实时画面 pane（launch 实例行「预览」）：桌面任务视图嵌右栏，其余全屏层，关 = 断流。 */
   const [screenTarget, setScreenTarget] = useState<ScreenTarget | null>(null);
@@ -851,8 +851,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   /** 本机预览选择器（现扫进程树；选中才开画面）。 */
   const [previewPickerFor, setPreviewPickerFor] = useState<{ projectId: number; label: string } | null>(null);
   const openOverlayPane = useCallback(
-    (instanceId: string, label: string, autoCommand?: string) => {
-      openPane({ instanceId, label, slot: 'overlay', initialCommand: autoCommand });
+    (instanceId: string, label: string, autoCommand?: string, viewExit?: boolean) => {
+      openPane({ instanceId, label, slot: 'overlay', initialCommand: autoCommand, viewExit });
       setOverlayOpen(true);
     },
     [],
@@ -1165,7 +1165,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       onOpenExplorer={(p) => openProjectWithFeedback(p, 'explorer')}
       onOpenTerminal={(p) => openProjectWithFeedback(p, 'terminal')}
       onOpenWebTerminal={(p, instance) => openOverlayPane(instance.id, p.name)}
-      onOpenLaunchTerminal={(instanceId, label) => openOverlayPane(instanceId, label)}
+      onOpenLaunchTerminal={(instanceId, label, viewExit) => openOverlayPane(instanceId, label, undefined, viewExit)}
       onOpenLaunchPreview={(instanceId, label, transport, source) =>
         setScreenTarget({ instanceId, label, transport, source })
       }
@@ -1767,10 +1767,19 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
           onClose={() => setBrowserPickerOpen(false)}
         />
       )}
-      {/* 项目级 Web 终端（Web 预设的「在终端中打开」）：全屏弹层 = overlay pane 面
-          （主窗内可分屏）；弹层 X 与 pane 头 X 都只最小化（账保留、shell 照跑），
-          再点终端按钮/占位卡即恢复。真正关闭只在终端卡片列表。 */}
-      <TerminalPanesOverlay open={overlayOpen} onClose={() => setOverlayOpen(false)} />
+      {/* 项目级 Web 终端（Web 预设的「在终端中打开」）与启动条目的终端：全屏弹层 =
+          overlay pane 面（主窗内可分屏），里面只有终端、没有「收起」。pane 头 X 关掉
+          这块视图（进程照跑）；实例一退出 pane 即移除（已退出的终端不留在启动窗口
+          里，「查看退出现场」打开的 pane 除外——那些在弹层收起时清掉）。弹层自己的 X
+          收起弹层——在跑的 pane 账保留，再点终端按钮即恢复。真正停掉进程在启动菜单 /
+          终端卡片列表。 */}
+      <TerminalPanesOverlay
+        open={overlayOpen}
+        onClose={() => {
+          closeExitedPanes('overlay');
+          setOverlayOpen(false);
+        }}
+      />
       {!screenInline && (
         <ScreenPane
           target={screenTarget}

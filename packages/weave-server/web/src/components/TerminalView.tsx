@@ -19,6 +19,10 @@ interface TerminalViewProps {
   interactive?: boolean;
   /** 连上后一次性注入的命令（带 \r 结尾；只发一拍，重连不再补发）。 */
   initialCommand?: string;
+  /** 实例已退出 / 已不存在（终端流终态）时回调。 */
+  onExited?: () => void;
+  /** 实例已退出时状态行的说明；缺省是会话终端的 resume 引导。 */
+  exitedHint?: string;
 }
 
 /** 终端基准字号：与对话气泡正文一致（text-xs 12px，站内主档），随界面缩放
@@ -81,8 +85,13 @@ function patchImeAnchor(term: Terminal): void {
   });
 }
 
-export function TerminalView({ instanceId, interactive = true, initialCommand }: TerminalViewProps) {
+export function TerminalView({ instanceId, interactive = true, initialCommand, onExited, exitedHint }: TerminalViewProps) {
   const holder = useRef<HTMLDivElement | null>(null);
+  // 回调经 ref 取：进 effect 依赖的话，调用方每次重渲染都会拆掉 xterm 重连。
+  const onExitedRef = useRef(onExited);
+  useEffect(() => {
+    onExitedRef.current = onExited;
+  }, [onExited]);
   const termRef = useRef<Terminal | null>(null);
   const clientRef = useRef<TerminalClient | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -282,6 +291,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
             setLease('pending');
             flushOut();
             term.write('\r\n\x1b[90m── 实例已退出 ──\x1b[0m\r\n');
+            onExitedRef.current?.();
             break;
           case 'error':
             if (frame.fatal) {
@@ -289,6 +299,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
               setLease('pending');
               flushOut();
               term.write('\r\n\x1b[90m── 实例已不存在（Runtime Host 崩溃或实例已退出）──\x1b[0m\r\n');
+              onExitedRef.current?.();
             }
             break;
           default:
@@ -415,7 +426,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand }:
           : status === 'connecting'
             ? '连接中…'
             : status === 'exited'
-              ? '实例已退出——关掉此面板后用会话的终端按钮可恢复（resume）'
+              ? (exitedHint ?? '实例已退出——关掉此面板后用会话的终端按钮可恢复（resume）')
               : '已断开，重连中…'}
         {interactive && status === 'live' && (
           <span>

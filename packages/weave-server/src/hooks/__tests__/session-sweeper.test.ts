@@ -11,7 +11,7 @@ import { SessionRepository } from '../../repositories/sessions.js';
 import { HookEventRepository } from '../../repositories/hook-events.js';
 import { HookDispatchRepository } from '../../repositories/hook-dispatches.js';
 import { SessionSweeper, isArchivedSession } from '../session-sweeper.js';
-import { PROMPTLESS_GRACE_MS } from '../../repositories/sessions.js';
+import { PROMPTLESS_GRACE_MS, unboundRetentionOf } from '../../repositories/sessions.js';
 import { CLAUDE_REG_GRACE_MS } from '../../daemon/claude-liveness.js';
 import { HARNESS_SHELL_DISCARD_GRACE_MS } from '@weavecode/core';
 
@@ -286,5 +286,23 @@ describe('isArchivedSession（列表收纳分区）', () => {
     expect(isArchivedSession(row(), input({ pidAlive: true }))).toBe(false);
     expect(isArchivedSession(row(), input({ pendingIds: new Set(['s1']) }))).toBe(false);
     expect(isArchivedSession(row(), input({ busyIds: new Set(['s1']) }))).toBe(false);
+  });
+});
+
+describe('unboundRetentionOf — 未建档实例充当会话卡的保留期', () => {
+  const createdAt = '2026-12-15T03:10:54.316Z';
+  const deadline = Date.parse(createdAt) + PROMPTLESS_GRACE_MS;
+
+  it('与没等到 prompt 的新会话同一档窗，起点 = 实例建档时刻；到期那一拍翻转', () => {
+    expect(unboundRetentionOf({ createdAt }, deadline - 1)).toEqual({
+      autoDeleteAt: new Date(deadline).toISOString(),
+      autoDeleteExpired: false,
+    });
+    expect(unboundRetentionOf({ createdAt }, deadline).autoDeleteExpired).toBe(true);
+  });
+
+  it('期限恰好是建档时刻加一个整窗（卡片显示的时刻就是它，多 1 毫秒就会把 1 小时显示成 2 小时）', () => {
+    const { autoDeleteAt } = unboundRetentionOf({ createdAt }, Date.parse(createdAt));
+    expect(Date.parse(autoDeleteAt) - Date.parse(createdAt)).toBe(PROMPTLESS_GRACE_MS);
   });
 });

@@ -707,7 +707,7 @@ ESC 只救**在途**（内部重试 / 长工具卡住）的静默窗口；报错
 - 不落会话行的 harness（`HARNESS_LIFECYCLE[<harness>].sessionMarkers` 为空，今天 = codex）**不等新行**：新建会话的 loading 挂到「新会话行进列表」为止，但这类 harness 永远不会有行到来，等就是白转满 `OPEN_TERMINAL_ALIVE_MS`（30s）⇒ POST 回即收圈。
 - **新会话卡片何时出现归 resume 槽**（`ResumeCommandSpec.cardAt`，2026-12-15 裁决）：`launch`（缺省）= 起手即有身份——启动就发会话级 hook（claude）或 `precreate` 预建（codex），真卡片随即进列表；`first-turn` = 首个回合的 hook 才带身份（agy：裸起是空闲态，一个 hook 都不发），**卡片要等首条消息**。类别随项目 harness 行下发（`ProjectHarness.cardAt`，只有声明了的 harness 才带这个键），web 只按它分叉、不认 harness 名。新建按钮的 loading 两类都挂到「这个实例的卡片进列表」为止，等的卡不同：
   - **launch**：POST 回先选中实例，等真行（`webInstanceId` 锚）进列表；绑定落地前右栏是加载态——不摆启动条目、不挂 wvi-* 对话（2026-12-10 裁决，范围仅限这一类）。
-  - **first-turn**：**以启动条目为卡片**（未建档实例，`agentInstances` 快照帧经 `startupEntriesOf` 派生，显示名统一「新会话」）。等条目进列表再选中并挂对话，**不自动开终端**——首条消息从它的对话发出（服务端经 `unboundInstanceOf` 认实例 id）。首条消息发出后真行落地（实测约 1s），既有跟移把选中切到真行、条目名下的对话随之卸载；实例在首条消息前退出则条目退场、对话卸载、选中回落默认。
+  - **first-turn**：**以启动条目为卡片**（未建档实例，`agentInstances` 快照帧经 `startupEntriesOf` 派生，显示名统一「新会话」）。等条目进列表再选中并挂对话，**不自动开终端**——首条消息从它的对话发出（服务端经 `unboundInstanceOf` 认实例 id）。首条消息发出后真行落地（实测约 1s），既有跟移把选中切到真行、条目名下的对话随之卸载；实例在首条消息前退出则条目退场、对话卸载、选中回落默认。**保留期与没发过消息的会话同一档**：实例快照行带 `autoDeleteAt` / `autoDeleteExpired`（实例建档时刻 + 同一档 1 小时窗，`unboundRetentionOf`——与其余会话行同一口径：期限从卡片显示的时刻起算，条目行的 `lastSeenAt` 就是实例建档时刻；到期由服务端判定、随帧翻转，前端不自己计时），到期即不再出条目，卡片上的剩余时间与其余会话读同一个 `autoDeleteAt`；实例本身不动。
   - 条目行只有「进终端」「关闭」两个动作，状态恒「待首条消息」（未建档实例早已起好、只是在等第一条消息——不叫「启动中」，那会让人以为卡住；不摆改名 / 订阅 / 复制 id / 删除）；不进收纳。存活判定与收纳补拉按未筛选的全量条目算，不受 harness 筛选影响。
   - **条目只在状态总线派生一次**（`startupEntries`，`TasksPanel` 不再自己派生）：会话列表、列表计数与项目行徽标读同一份——列表里摆了的卡，项目卡的 harness 计数才数得到（2026-12-15 用户实测：项目卡不显示 agy 数量）。
   - **会话行钉满行宽**：行外层的 Tooltip 包装按内容收缩，内容宽的卡撑满行宽看不出，内容窄的卡（启动条目）会缩成内容宽（2026-12-15 移动端实测）；包装与卡片都钉 `w-full`。
@@ -748,6 +748,8 @@ dashboard ↔ 服务端只有一条事件流 = `GET /events`（`packages/weave-s
 **数据层走 TanStack Query**：`['projects']` 域先行（SSE 帧经 `registerInvalidator`/`subscribeFrame` 桥到 `invalidateQueries`），其余域按同一范式逐个并入、不抢跑；全局缺省 `staleTime: Infinity` + `refetchOnWindowFocus: false` + `retry: false`——刷新只走 SSE 信号，个别查询按需覆写。
 
 **无事件源的数据**（项目终端数（单位 = 可见屏幕，wezterm = tab——与「选哪个终端」弹窗同口径）+ 会话所在可见屏幕、会话存活）由后端隐藏刷新器（形状同 `daemon/terminal-topology-refresher.ts`）只在值变化时推、且只在有 SSE 客户端时才探。
+
+**贴着触发按钮摆的弹层一律用 `components/ui/anchor-popover.tsx` 的 `AnchorPopover`**（项目行的终端弹层与启动进程弹层共用，2026-12-15 用户裁决「不要再各自实现」）：portal 到 body（侧栏的 backdrop-filter 会裁剪 fixed 后代）；落点 = `lib/font-scale.ts` 的 `anchorPos`——左对齐按钮、摆在它下方，下方放不下翻到按钮上方，两头都放不下才夹回视口；尺寸取**挂载后的实测值**（`ResizeObserver` 跟着内容长高变矮重摆）。按估好的常量夹取会把短弹层顶离按钮：启动进程弹层原按 320px 估、实际 149px，靠下的项目行上整个弹层飞到按钮上方 67px（1280×720 实测）。收起手势也在组件里——点外面 / 滚动 / Esc；点在触发按钮上不收（开合切换归按钮自己的 onClick），`paused` 时暂停（弹层里的编辑器 / 确认框自己结算）。
 
 ## §10 位置即 URL
 
@@ -1145,7 +1147,7 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 - **autostart**：`launch/autostart.ts` 封装（SessionSweeper 防入口漂移先例），挂 `supervisor.onHostReady` 回调组（**不挂 onStatus**——单槽 setter 后挂覆盖先挂）；仅 `target=web`，per-entry 查活幂等 + 模块级 single-flight；dev-entry/start 两入口同装。
 - **sandbox（资源限制非安全隔离）**：协议链 = `InstanceSpawnPayload.sandbox?`（tier/memoryBytes/cpuRate）→ supervisor opts → Host `instance.spawn` → `InstanceManager` 拿 `pty.pid` 当场 attach（race 毫秒级，assign 失败如实无限制运行）。Windows = koffi Job Object（`runtime/adapters/windows-job.ts`：内存 PROCESS_MEMORY 硬限 + CPU 独立 info class 15 的 HARD_CAP（**LimitFlags 0x4 实测是 PROCESS_TIME 不是 CPU**——恒 err；koffi 8 字节小结构值编组恒 false 走指针形；类型名注册进程级持久先查再注册）+ KILL_ON_JOB_CLOSE 整树收口，kill/killAll 带 Job 走 TerminateJobObject——pty.kill 实测只关 stdin）；Linux = Host 侧 `systemd-run --user --scope` 包装（MemoryMax/CPUQuota/Nice，探测可用才给选，别走裸 cgroupfs）；macOS 如实缺席。light = 优先级降级；strict 数值归条目 `sandboxLimits`（cpuRate = 占**全机总容量**万分比、收敛 [100,10000]；memoryBytes 字节；缺省 1 GiB / 25% 全机——只给一维另一维走缺省）。能力探测收 server 单点（`sandboxCapabilities()`，`GET /launch/sandbox-capabilities` 双门共用，带机器规格 totalMemoryBytes/logicalCores 供 agent 与 UI 评估数值），web 只渲染不自判。
 - **MCP 与 skill**：内置 MCP 第五枚服务 `weave-launch`（`/mcp/launch`，六工具转发 `/projects/:id/launch/*`——本机令牌走 dashboard 门，项目 token 过不了它）只归 superagent；内置 skill `weave-launch`（core-skills，claude+codex）教项目会话用自家 `.weave/token` 调 `/launch/*`——两套认证语义（跨项目/仅本项目）skill 文档不混写。
-- **前端**：弹层 = portal popover（同终端弹层）；实例二级视图进退模式；optimistic 账挂 hook 层（弹层重挂不丢）+ TTL 兜底转 failed；SSE 无 instance.exited 帧域 → `registerInvalidator('sessions')` 失效帧拉 state 兜；进终端走 overlay 面（launch 实例无 sessionId 不进 panel 面），pane 去重判据 = instanceId。
+- **前端**：弹层 = `AnchorPopover`（§9，与终端弹层同一组件：贴火箭按钮定位、外点 / 滚动 / Esc 收起）；实例二级视图进退模式；optimistic 账挂 hook 层（弹层重挂不丢）+ TTL 兜底转 failed；SSE 无 instance.exited 帧域 → `registerInvalidator('sessions')` 失效帧拉 state 兜；进终端走 overlay 面（launch 实例无 sessionId 不进 panel 面），pane 去重判据 = instanceId。**overlay 面没有收起（2026-12-15）**：全屏终端层里只有终端，pane 头 X 一律关掉这块视图（`closePane`，进程照跑——停进程在启动菜单 / 终端卡片列表）；实例退出后 pane 自动移除，已退出的终端不再出现在这一层里（「查看退出现场」打开的 pane 例外，见下）。「—」收起（2026-12-12 裁决）只属于 panel 面（会话终端盖在对话上），panel 面的 pane 在实例退出后 X = 关闭。launch 实例刻意不进 `agentInstances` 帧，overlay 面的 pane（启动条目 / 项目 shell，不绑会话）没有实例快照替它清账，存活只认终端流——`TerminalView` 收到 `instance.exited` 或致命 `error`（Host 已不报它）即经 `onExited` 走 `paneStreamEnded`：overlay 面的 pane 直接 `closePane`（下一拍打开全屏层时挂上终端流，随即移除）；带 `viewExit` 的 pane（启动菜单「查看退出现场」打开，实例本来就已退出）与 panel 面的 pane 只记 `exited`；弹层右上角 X 收起时 `closeExitedPanes('overlay')` 一并移除已退出的 pane。pane 改指到新实例（会话 resume 换实例）时 `exited` 清掉。
 
 ## §25 实时画面预览（只读，浏览器 / 桌面双源）
 

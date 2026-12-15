@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  closeExitedPanes,
   closePane,
   getTermPaneState,
   openPane,
+  paneStreamEnded,
   reconcileUnboundPanes,
   reconcileWebInstances,
 } from '../term-pane-store';
@@ -45,5 +47,61 @@ describe('未建档实例的 pane 对账', () => {
     openPane({ instanceId: 'wvi-9', label: 'claude', slot: 'panel', sessionId: 'sess-9', projectId: 1 });
     reconcileWebInstances({});
     expect(Object.values(getTermPaneState().panes)).toHaveLength(0);
+  });
+});
+
+/**
+ * 实例已退出的 pane（启动条目 / 项目 shell 的 overlay pane 不绑会话，没有实例快照
+ * 替它清账）：终端流报终态才算数——全屏终端层的 pane 即移除，会话面板面的 pane 记下
+ * exited（此后 X 是关闭）；「查看退出现场」打开的 pane 留着看输出，弹层收起时一并移除。
+ */
+describe('实例已退出的 pane', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    for (const pane of Object.values(getTermPaneState().panes)) closePane(pane.paneId);
+    vi.useRealTimers();
+  });
+
+  const ids = () => Object.values(getTermPaneState().panes).map((p) => p.instanceId);
+
+  it('全屏终端层：终端流报终态即移除（已退出的终端不留在启动窗口里）', () => {
+    openPane({ instanceId: 'wvp-1', label: 'dev', slot: 'overlay' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    paneStreamEnded(paneId);
+    paneStreamEnded(paneId);
+    expect(ids()).toEqual([]);
+  });
+
+  it('「查看退出现场」打开的 pane：报终态不移除，只记下 exited', () => {
+    openPane({ instanceId: 'wvp-1', label: '#1', slot: 'overlay', viewExit: true });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    paneStreamEnded(paneId);
+    expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvp-1', exited: true });
+  });
+
+  it('会话面板面：报终态只记下 exited（此后 X 是关闭）', () => {
+    openPane({ instanceId: 'wvi-3', label: 'claude', slot: 'panel', sessionId: 'sess-3' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    paneStreamEnded(paneId);
+    expect(getTermPaneState().panes[paneId]!.exited).toBe(true);
+  });
+
+  it('弹层收起：只移除这个面上已退出的 pane', () => {
+    openPane({ instanceId: 'wvp-1', label: '#1', slot: 'overlay', viewExit: true });
+    openPane({ instanceId: 'wvp-2', label: 'running', slot: 'overlay' });
+    openPane({ instanceId: 'wvi-3', label: 'claude', slot: 'panel', sessionId: 'sess-3' });
+    const ended = Object.values(getTermPaneState().panes).filter((p) => p.instanceId !== 'wvp-2');
+    for (const pane of ended) paneStreamEnded(pane.paneId);
+    closeExitedPanes('overlay');
+    expect(ids()).toEqual(['wvp-2', 'wvi-3']);
+  });
+
+  it('pane 改指到新实例：exited 随之清除', () => {
+    openPane({ instanceId: 'wvi-1', label: 'claude', slot: 'panel', sessionId: 'sess-1' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    paneStreamEnded(paneId);
+    reconcileWebInstances({ 'sess-1': 'wvi-2' });
+    expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvi-2' });
+    expect(getTermPaneState().panes[paneId]!.exited).toBeUndefined();
   });
 });
