@@ -100,8 +100,8 @@ export interface ConfigModelOption {
 export interface ConfigModelsResponse {
   models: ConfigModelOption[];
   baseUrl: string;
-  /** 凭据形态（harness 自答：claude apiKey/authToken/none；agy set/none——本地键存在性）。 */
-  credential: string;
+  /** 凭据验没验过：ok = 网关真应答了 / set = 有凭据但没验 / none = 无凭据。 */
+  credential: 'ok' | 'set' | 'none';
 }
 
 /** 网关档案的模型清单一条（harness 无关中立形状；id 可含 `[1m]` 组后缀）。 */

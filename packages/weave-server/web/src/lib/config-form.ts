@@ -2,6 +2,7 @@
  * 配置表单的纯函数层：词表条目 → 控件种类、点号路径 ↔ 取值、数组/数字的文本往返。
  * 不含 React，便于直接测。
  */
+import type { GatewayModelRow } from '@/lib/api';
 
 /** 一条键在表单里该摆什么控件。 */
 export type ConfigControl = 'switch' | 'select' | 'number' | 'list' | 'object' | 'text';
@@ -162,6 +163,27 @@ export function modelNameAfterChange(
   candidateName?: string,
 ): string | undefined {
   return candidateName ?? (splitModelValue(previous?.id).model === splitModelValue(nextId).model ? previous?.name : undefined);
+}
+
+/** 网关档案草稿相对档案存值有没有改动（保存类按钮与「重置」的判据）；展示名/档位空与缺省等价。 */
+export function gatewayDraftDirty(
+  draft: { baseUrl: string; authToken: string; wireFormat: string; models: readonly GatewayModelRow[] },
+  saved: { baseUrl: string; authToken: string; wireFormat: string; models: readonly GatewayModelRow[] | null },
+  defaultWireFormat: string,
+): boolean {
+  if (
+    draft.baseUrl !== saved.baseUrl ||
+    draft.authToken !== saved.authToken ||
+    draft.wireFormat !== (saved.wireFormat || defaultWireFormat)
+  ) {
+    return true;
+  }
+  const models = saved.models ?? [];
+  if (draft.models.length !== models.length) return true;
+  return draft.models.some((m, i) => {
+    const s = models[i];
+    return !s || m.id !== s.id || (m.name ?? '') !== (s.name ?? '') || (m.tier ?? '') !== (s.tier ?? '');
+  });
 }
 
 /** 配置树的一个节点：段名 + 完整点号路径；有 spec 的是词表里的键，`extra` 的是文件里多出来的。 */

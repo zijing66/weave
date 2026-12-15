@@ -181,7 +181,7 @@ async function modelsOf(input: {
   timeoutMs?: number;
   mode?: 'test' | 'list';
   probeModel?: string;
-}): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }> {
+}): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: 'ok' | 'set' | 'none' }> {
   const models: ConfigModelOption[] = [];
   const custom = input.values['customModels'];
   if (isPlainObject(custom)) {

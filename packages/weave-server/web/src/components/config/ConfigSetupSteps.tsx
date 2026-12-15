@@ -30,7 +30,7 @@ import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { copyText } from '@/lib/clipboard';
 import { formatStamp } from '@/lib/hook-payload';
-import { joinModelValue, splitModelValue, modelNameAfterChange } from '@/lib/config-form';
+import { joinModelValue, splitModelValue, modelNameAfterChange, gatewayDraftDirty } from '@/lib/config-form';
 import { DiffDialog } from './DiffDialog';
 import { HarnessConfigPanel } from './HarnessConfigPanel';
 
@@ -1270,6 +1270,14 @@ function GatewayForm({
   };
 
   // --- 档案折叠条：展开/收起（首展预填草稿，凭据/线格式随行集回填）与草稿补丁 ---
+  /** 档案存值 → 展开态草稿（首展预填与「重置」同一份）。 */
+  const draftOf = (g: GatewayEntryRow): ProfileDraft => ({
+    baseUrl: g.baseUrl,
+    authToken: g.authToken,
+    wireFormat: g.wireFormat || gateway.defaultWireFormat,
+    models: (g.models ?? []).map((m) => ({ ...m })),
+  });
+
   const toggleProfile = (g: GatewayEntryRow): void => {
     if (!editable) return;
     setExpandedProfiles((prev) => {
@@ -1280,19 +1288,7 @@ function GatewayForm({
         next.add(g.id);
         // 展开即按档案存值拉模型清单（候选回填下拉；失败静默 = 纯手输照旧）
         void fetchProfileCandidates(g.id, g.baseUrl, g.authToken);
-        setProfileDrafts((d) =>
-          d[g.id]
-            ? d
-            : {
-                ...d,
-                [g.id]: {
-                  baseUrl: g.baseUrl,
-                  authToken: g.authToken,
-                  wireFormat: g.wireFormat || gateway.defaultWireFormat,
-                  models: (g.models ?? []).map((m) => ({ ...m })),
-                },
-              },
-        );
+        setProfileDrafts((d) => (d[g.id] ? d : { ...d, [g.id]: draftOf(g) }));
       }
       return next;
     });
@@ -1321,6 +1317,15 @@ function GatewayForm({
     setProfileDrafts((d) => (d[id] ? { ...d, [id]: { ...d[id], ...patch } } : d));
   };
 
+  /** 放弃草稿改动：回到档案存值（测试结果随之作废，候选按存值重拉）。 */
+  const resetProfileDraft = (g: GatewayEntryRow): void => {
+    setProfileDrafts((d) => ({ ...d, [g.id]: draftOf(g) }));
+    setProfileCandidates((c) => ({ ...c, [g.id]: null }));
+    setProfileTestState((c) => ({ ...c, [g.id]: 'idle' }));
+    setProfileTestNotes((c) => ({ ...c, [g.id]: null }));
+    void fetchProfileCandidates(g.id, g.baseUrl, g.authToken);
+  };
+
   /** 档案折叠条内测试：list=false 只验连通，true 拉清单回填候选。 */
   const testProfile = async (g: GatewayEntryRow, list: boolean): Promise<void> => {
     const draft = profileDrafts[g.id];
@@ -1346,7 +1351,7 @@ function GatewayForm({
         setProfileTestNotes((c) => ({ ...c, [g.id]: list ? t('cfg.setup.testLocal', { n: r.models.length }) : t('cfg.setup.testNeedModel') }));
       } else {
         setProfileTestState((c) => ({ ...c, [g.id]: list ? 'ok' : 'idle' }));
-        setProfileTestNotes((c) => ({ ...c, [g.id]: t('cfg.setup.testLocal', { n: r.models.length }) }));
+        setProfileTestNotes((c) => ({ ...c, [g.id]: list ? t('cfg.setup.testLocal', { n: r.models.length }) : t('cfg.setup.testLocalPlain') }));
       }
     } catch (e) {
       setProfileTestState((c) => ({ ...c, [g.id]: 'fail' }));
@@ -1593,7 +1598,7 @@ function GatewayForm({
         setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: list ? t('cfg.setup.testLocal', { n: r.models.length }) : t('cfg.setup.testNeedModel') }));
       } else {
         setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: list ? 'ok' : 'idle' }));
-        setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: t('cfg.setup.testLocal', { n: r.models.length }) }));
+        setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: list ? t('cfg.setup.testLocal', { n: r.models.length }) : t('cfg.setup.testLocalPlain') }));
       }
     } catch (e) {
       setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: 'fail' }));
@@ -1685,6 +1690,7 @@ function GatewayForm({
           const draftCandidates: ComboboxOption[] | null =
             profileCandidates[g.id]?.map((c) => ({ value: c.id, ...(c.name ? { label: c.name } : {}) })) ?? null;
           const profileSaving = profileBusy[g.id] === true;
+          const profileDirty = draft ? gatewayDraftDirty(draft, g, gateway.defaultWireFormat) : false;
           const profileTest = profileTestState[g.id] ?? 'idle';
           const profileTestNote = profileTestNotes[g.id] ?? null;
           // 项目视图里 g.active 是全局激活态；项目没覆盖时开关不能亮（否则读成项目已激活）
@@ -1809,19 +1815,28 @@ function GatewayForm({
                         {t('cfg.setup.fetchModels')}
                       </button>
                       <button
-                        disabled={profileSaving || !draft.baseUrl || !draft.authToken}
+                        disabled={profileSaving || !profileDirty || !draft.baseUrl || !draft.authToken}
                         onClick={() => void saveProfile(g)}
                         className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
                       >
                         {t('cfg.setup.profileSave')}
                       </button>
                       <button
-                        disabled={profileSaving || !draft.baseUrl || !draft.authToken}
+                        disabled={profileSaving || !profileDirty || !draft.baseUrl || !draft.authToken}
                         onClick={() => void saveAndActivateProfile(g)}
                         className="rounded-md bg-mac-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
                       >
                         {t('cfg.setup.saveActivate')}
                       </button>
+                      {profileDirty && (
+                        <button
+                          disabled={profileSaving}
+                          onClick={() => resetProfileDraft(g)}
+                          className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+                        >
+                          {t('cfg.setup.profileReset')}
+                        </button>
+                      )}
                       {profileTestNote && (
                         <span
                           className={cn(

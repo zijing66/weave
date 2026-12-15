@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   closeExitedPanes,
   closePane,
+  focusPane,
   getTermPaneState,
+  minimizePane,
   openPane,
   paneStreamEnded,
   reconcileUnboundPanes,
@@ -103,5 +105,32 @@ describe('实例已退出的 pane', () => {
     reconcileWebInstances({ 'sess-1': 'wvi-2' });
     expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvi-2' });
     expect(getTermPaneState().panes[paneId]!.exited).toBeUndefined();
+  });
+});
+
+/** pane 头「—」= 最小化（进程照跑）；X 只留给实例已退出的 pane。 */
+describe('终端 pane 的最小化', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    for (const pane of Object.values(getTermPaneState().panes)) closePane(pane.paneId);
+    vi.useRealTimers();
+  });
+
+  it('会话面板面：账与布局位保留，点一下即恢复', () => {
+    openPane({ instanceId: 'wvi-1', label: 'claude', slot: 'panel', sessionId: 'sess-1' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    minimizePane(paneId);
+    expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvi-1', minimized: true });
+    expect(getTermPaneState().layouts.panel).toEqual({ kind: 'pane', paneId });
+    focusPane(paneId);
+    expect(getTermPaneState().panes[paneId]!.minimized).toBe(false);
+  });
+
+  it('全屏终端层：pane 直接移出这一层，不留账', () => {
+    openPane({ instanceId: 'wvp-1', label: 'dev', slot: 'overlay' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    minimizePane(paneId);
+    expect(getTermPaneState().panes).toEqual({});
+    expect(getTermPaneState().layouts.overlay).toBeNull();
   });
 });

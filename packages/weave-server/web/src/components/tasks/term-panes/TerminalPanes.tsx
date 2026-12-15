@@ -66,7 +66,7 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
   }, [state.panes]);
 
   // 弹出页收尾（整窗关 / 视图被摘）后主窗恢复原 pane：记录删除 = 整窗没了；
-  // 记录还在但本 pane 的终端视图已被摘（弹出窗窄头 X 收起 / 逐扇切回）= 终端
+  // 记录还在但本 pane 的终端视图已被摘（弹出窗窄头「—」收起 / 逐扇切回）= 终端
   // 回主窗显示——占位卡的「切回」不再指向已被摘掉的视图（死链）。
   useEffect(() => {
     const sync = () => {
@@ -271,10 +271,10 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
       {geo.panes.map((rect) => {
         const pane = state.panes[rect.paneId];
         if (!pane || pane.slot !== slot) return null;
-        // 会话面板面（终端盖在对话上）：「—」= 收起（实例照跑，用户裁决 2026-12-12），
-        // 实例退出后 X = 关闭。全屏终端层只有终端、没有收起：X 一律关掉这块视图
-        // （进程照跑，停进程在启动菜单 / 终端卡片列表）。
-        const dismiss = slot === 'overlay' || pane.exited;
+        // 「—」= 最小化（进程照跑：会话面板面原位收起，全屏终端层移出这一层）；X 只表示
+        // 关闭——留给实例已退出的 pane（没有进程要结束了，移除这块视图）。停进程另走
+        // 启动菜单的「停止」/ 终端卡片列表。
+        const dismiss = pane.exited;
         return (
           <div
             key={rect.paneId}
@@ -474,8 +474,10 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
   );
 }
 
-/** overlay 全屏面（主窗弹层）：有 pane 才渲染（账空 = 面不出现）。 */
+/** overlay 全屏面（主窗弹层）：有 pane 才渲染（账空 = 面不出现）。右上角「—」只收起
+ *  这一层面（pane 账保留、进程照跑），不是关闭。 */
 export function TerminalPanesOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT();
   const state = useTermPanes();
   if (!open || !Object.values(state.panes).some((p) => p.slot === 'overlay')) return null;
   return (
@@ -483,11 +485,11 @@ export function TerminalPanesOverlay({ open, onClose }: { open: boolean; onClose
       <div className="flex items-center justify-end gap-2 pb-2">
         <button
           type="button"
-          aria-label="close"
+          aria-label={t('tasks.webTerminalMinimize')}
           onClick={onClose}
           className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
         >
-          <X className="size-4" />
+          <Minus className="size-4" />
         </button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">

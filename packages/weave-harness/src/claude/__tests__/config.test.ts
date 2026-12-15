@@ -130,7 +130,7 @@ describe('claude 配置面', () => {
         values: { env: { ANTHROPIC_BASE_URL: 'https://gw.example/v1/', ANTHROPIC_API_KEY: 'sk-1' } },
       });
       expect(out.baseUrl).toBe('https://gw.example');
-      expect(out.credential).toBe('apiKey');
+      expect(out.credential).toBe('ok');
       expect(out.models).toEqual([{ id: 'claude-opus-5-5', name: 'Opus 5.5', createdAt: '2026-01-01' }]);
       expect(seen[0].url).toBe('https://gw.example/v1/models?limit=1000');
       expect(seen[0].headers['x-api-key']).toBe('sk-1');
@@ -161,7 +161,7 @@ describe('claude 配置面', () => {
         homedir: home,
       });
       expect(out.baseUrl).toBe('https://gw.example');
-      expect(out.credential).toBe('authToken');
+      expect(out.credential).toBe('ok');
       expect(seen[0].url).toBe('https://gw.example/v1/models?limit=1000');
       expect(seen[0].headers['authorization']).toBe('Bearer tok-u');
     } finally {
@@ -190,7 +190,7 @@ describe('claude 配置面', () => {
         homedir: home,
       });
       expect(out.baseUrl).toBe('https://proj-gw.example');
-      expect(out.credential).toBe('authToken');
+      expect(out.credential).toBe('ok');
       expect(seen[0].headers['authorization']).toBe('Bearer tok-p');
     } finally {
       vi.unstubAllGlobals();

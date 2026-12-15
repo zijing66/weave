@@ -876,7 +876,7 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.openWebTerminal': 'Open web terminal',
   'tasks.webTerminalShort': 'Terminal',
   'tasks.webTerminalBlock': 'Web terminal',
-  'tasks.webTerminalClose': 'Close web terminal',
+  'tasks.webTerminalClose': 'Collapse web terminal',
   'tasks.webTerminalMinimize': 'Minimize terminal',
   'tasks.webTerminalMinimized': 'Terminal minimized, click to restore',
   'tasks.webTerminalDismiss': 'Close terminal',

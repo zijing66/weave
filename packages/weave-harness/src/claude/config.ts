@@ -149,10 +149,7 @@ function credentialOf(
   values: Record<string, unknown>,
   inherited: Record<string, unknown> | null,
   input: { apiKey?: string | null; authToken?: string | null },
-): {
-  header: Record<string, string>;
-  credential: string;
-} {
+): Record<string, string> {
   const envOf = (src: Record<string, unknown> | null): Record<string, unknown> =>
     src && isPlainObject(src['env']) ? (src['env'] as Record<string, unknown>) : {};
   const str = (env: Record<string, unknown>, name: string): string =>
@@ -167,9 +164,9 @@ function credentialOf(
     input.authToken ||
     str(own, 'ANTHROPIC_AUTH_TOKEN') ||
     (str(own, 'ANTHROPIC_API_KEY') ? '' : str(inh, 'ANTHROPIC_AUTH_TOKEN'));
-  if (apiKey) return { header: { 'x-api-key': apiKey }, credential: 'apiKey' };
-  if (authToken) return { header: { authorization: `Bearer ${authToken}` }, credential: 'authToken' };
-  return { header: {}, credential: 'none' };
+  if (apiKey) return { 'x-api-key': apiKey };
+  if (authToken) return { authorization: `Bearer ${authToken}` };
+  return {};
 }
 
 /**
@@ -432,7 +429,7 @@ export const CLAUDE_CONFIG: ConfigSurface = {
         : '';
     // baseUrl 有人会把 `/v1` 一起填进来，按 SDK 的根口径收齐后再拼 `/v1/models`
     const baseUrl = (input.baseUrl || configured || inheritedUrl || DEFAULT_BASE_URL).replace(/\/+$/, '').replace(/\/v1$/, '');
-    const { header, credential } = credentialOf(input.values, inherited, input);
+    const header = credentialOf(input.values, inherited, input);
     // test 模式只取一条：验通即可，清单不回（清单走 list 模式）
     const testOnly = input.mode === 'test';
     const res = await fetch(`${baseUrl}/v1/models?limit=${testOnly ? 1 : 1000}`, {
@@ -455,7 +452,8 @@ export const CLAUDE_CONFIG: ConfigSurface = {
         });
       }
     }
-    return { models: testOnly ? [] : models, baseUrl, credential };
+    // 走到这里 = 网关应答了 = 连通与凭据都验过（失败在上方抛出）
+    return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
   },
 
   rawFormat: 'json',

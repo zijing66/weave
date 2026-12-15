@@ -245,7 +245,7 @@ export function PaneFramePage() {
     // （移动端「底部多余高度」）——html/body/#root 已钉 100%（index.css），走百分比链。
     <div className="flex h-full flex-col bg-neutral-950 p-1">
       {/* 无外层窗头：对话 pane 头部右上角 = 切回 + 关闭（功能按钮不混排）；
-          终端 pane 走窄头 X。最后一扇关掉 = 整窗收尾。 */}
+          终端 pane 走窄头「—」。最后一扇关掉 = 整窗收尾。 */}
       <div ref={holder} className="relative min-h-0 flex-1">
         {geo.panes.map((rect) => {
           const view = frame.views[rect.paneId];

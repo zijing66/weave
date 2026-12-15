@@ -837,7 +837,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
 
   /** 项目级 Web 终端（Web 预设下「在终端中打开」= Runtime Host 的 headless shell
    *  实例）：全屏弹层 = 终端 pane 的 overlay 面（可分屏/可弹出独立窗口），pane 头
-   *  X 关掉这块视图，shell 进程照跑。pane 账在窗口级 store 里。 */
+   *  「—」把这块视图移出弹层，shell 进程照跑。pane 账在窗口级 store 里。 */
   const [overlayOpen, setOverlayOpen] = useState(false);
   /** 实时画面 pane（launch 实例行「预览」）：桌面任务视图嵌右栏，其余全屏层，关 = 断流。 */
   const [screenTarget, setScreenTarget] = useState<ScreenTarget | null>(null);
@@ -1771,11 +1771,12 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         />
       )}
       {/* 项目级 Web 终端（Web 预设的「在终端中打开」）与启动条目的终端：全屏弹层 =
-          overlay pane 面（主窗内可分屏），里面只有终端、没有「收起」。pane 头 X 关掉
-          这块视图（进程照跑）；实例一退出 pane 即移除（已退出的终端不留在启动窗口
-          里，「查看退出现场」打开的 pane 除外——那些在弹层收起时清掉）。弹层自己的 X
-          收起弹层——在跑的 pane 账保留，再点终端按钮即恢复。真正停掉进程在启动菜单 /
-          终端卡片列表。 */}
+          overlay pane 面（主窗内可分屏），里面只有终端。这一层只隐藏、不结束进程，
+          按钮一律「—」：pane 头「—」把这块终端移出这一层（进程照跑，再看它走启动
+          菜单 / 终端卡片列表），弹层右上角「—」收起整个弹层（在跑的 pane 账保留，
+          再点终端按钮即恢复）。实例一退出 pane 即移除（「查看退出现场」打开的除外
+          ——那些已退出，pane 头是 X，弹层收起时清掉）。真正停掉进程在启动菜单的
+          「停止」/ 终端卡片列表的 X。 */}
       <TerminalPanesOverlay
         open={overlayOpen}
         onClose={() => {

@@ -1226,7 +1226,12 @@ export interface ConfigSurface {
     mode?: 'test' | 'list';
     /** test 模式的探测模型（表单草稿值；实现可忽略）。 */
     probeModel?: string;
-  }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }>;
+  }): Promise<{
+    models: ConfigModelOption[];
+    baseUrl: string;
+    /** 凭据验没验过：`ok` = 网关真应答了 / `set` = 有凭据但没验（只按本地配置列清单）/ `none` = 无凭据。 */
+    credential: 'ok' | 'set' | 'none';
+  }>;
   /** 活文件的表示格式（raw 视图的编辑语言；快照/漂移 diff 也按它渲染）。 */
   readonly rawFormat: 'json' | 'toml';
   /** 网关配置子面（可选）：缺席 = 该 harness 无网关引导。 */

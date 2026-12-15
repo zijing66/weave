@@ -35,9 +35,9 @@ export interface PaneRecord {
   /** 连上后一次性注入的命令（带 \r；转窗/恢复都不补发）。 */
   initialCommand?: string;
   /** 已最小化（会话面板面的「—」= 收起不关，用户裁决 2026-12-12）：终端视图不渲染、
-   *  账与布局位保留，点占位卡即恢复。全屏终端层只有终端，没有收起（2026-12-15）。 */
+   *  账与布局位保留，点占位卡即恢复。全屏终端层的「—」直接移出 pane，不设此标记。 */
   minimized?: boolean;
-  /** 实例已退出 / Host 已不报它（终端流终态）。会话面板面的 pane：没有进程要保，
+  /** 实例已退出 / Host 已不报它（终端流终态）：没有进程要结束了，pane 头的按钮是
    *  X = 关闭（移除 pane）。 */
   exited?: boolean;
   /** 「查看退出现场」打开的 pane：实例本来就已退出，终端流报终态也不移除（它是来看
@@ -83,7 +83,7 @@ function loadState(): TermPaneState {
       for (const paneId of ids) {
         const pane = parsed.panes?.[paneId];
         if (pane && typeof pane.instanceId === 'string') {
-          // 全屏终端层不再有收起：存量账里收起过的 pane 读回来即恢复显示。
+          // 全屏终端层的「—」不留账：存量账里带收起标记的 pane 读回来即恢复显示。
           state.panes[paneId] = { ...pane, paneId, slot, minimized: slot === 'overlay' ? undefined : pane.minimized };
         }
       }
@@ -172,7 +172,7 @@ export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean }): O
   }
   const dup = Object.values(state.panes).find((p) => p.instanceId === input.instanceId);
   if (dup) {
-    // 重复开同实例 = 聚焦；最小化中的顺手恢复（X 收起后再点终端按钮回到原位）
+    // 重复开同实例 = 聚焦；最小化中的顺手恢复（「—」收起后再点终端按钮回到原位）
     set({
       ...state,
       panes: { ...state.panes, [dup.paneId]: { ...dup, minimized: false } },
@@ -342,18 +342,23 @@ export function focusPane(paneId: string): void {
   set({ ...state, active: { ...state.active, [pane.slot]: paneId } });
 }
 
-/** 最小化（会话面板面的「—」收起不关，用户裁决 2026-12-12）：账与布局位保留、
- *  TUI 照跑，终端视图不再渲染；恢复走 focusPane / openPane 的 duplicate 聚焦。
- *  全屏终端层没有收起——那里的 pane 头 X 直接 closePane。 */
+/** 最小化（「—」收起不关，用户裁决 2026-12-12 / 2026-12-15：只隐藏终端视图的按钮
+ *  一律「—」，X 只表示关闭）：进程照跑。会话面板面账与布局位保留、终端视图不再渲染，
+ *  恢复走 focusPane / openPane 的 duplicate 聚焦；全屏终端层只有终端、没有原位占位，
+ *  pane 直接移出这一层（再看它走启动菜单 / 终端卡片列表）。 */
 export function minimizePane(paneId: string): void {
   const pane = state.panes[paneId];
-  if (!pane || pane.minimized || pane.slot !== 'panel') return;
+  if (!pane || pane.minimized) return;
+  if (pane.slot === 'overlay') {
+    closePane(paneId);
+    return;
+  }
   set({ ...state, panes: { ...state.panes, [paneId]: { ...pane, minimized: true } } });
 }
 
 /** 终端流报了终态（实例退出 / Host 已不报它）。全屏终端层的 pane 到此即移除——已退出
  *  的终端不再留在启动窗口里；「查看退出现场」打开的 pane 例外（它是来看退出输出的），
- *  与会话面板面的 pane 一样只记下 exited（面板面：此后 X 是关闭；退出现场：全屏层
+ *  与会话面板面的 pane 一样只记下 exited（此后 pane 头是 X = 关闭；退出现场：全屏层
  *  收起时清掉）。 */
 export function paneStreamEnded(paneId: string): void {
   const pane = state.panes[paneId];

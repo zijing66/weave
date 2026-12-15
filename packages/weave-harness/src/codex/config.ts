@@ -85,7 +85,7 @@ function resolveCatalogPath(raw: string, home: string): string {
 export async function modelsOf(input: {
   values: Record<string, unknown>;
   homedir?: string;
-}): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: string }> {
+}): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: 'ok' | 'set' | 'none' }> {
   const catalogPath = input.values['model_catalog_json'];
   if (typeof catalogPath !== 'string' || !catalogPath.trim()) {
     return { models: [], baseUrl: '', credential: 'none' };

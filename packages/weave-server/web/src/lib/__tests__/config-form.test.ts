@@ -7,6 +7,7 @@ import {
   defaultValueOf,
   emptyItemOf,
   fieldValueOf,
+  gatewayDraftDirty,
   joinModelValue,
   itemObjectOf,
   linesOf,
@@ -24,6 +25,7 @@ import {
   valueOfText,
   withFieldValue,
 } from '../config-form';
+import type { GatewayModelRow } from '../api';
 
 describe('模型 ID 与显示名配对', () => {
   const previous = { id: 'old-model[1m]', name: 'Old display' };
@@ -38,6 +40,35 @@ describe('模型 ID 与显示名配对', () => {
     expect(modelNameAfterChange(previous, 'old-model')).toBe('Old display');
     expect(modelNameAfterChange(previous, 'old-model[1m]')).toBe('Old display');
     expect(modelNameAfterChange(undefined, 'new-model')).toBeUndefined();
+  });
+});
+
+describe('网关档案草稿改动判定', () => {
+  const opus: GatewayModelRow = { id: 'opus', name: 'Opus', tier: 'default' };
+  const sonnet: GatewayModelRow = { id: 'sonnet' };
+  const saved = { baseUrl: 'https://gw.example', authToken: 'sk-1', wireFormat: 'anthropic', models: [opus, sonnet] };
+  const draftOf = (over: Partial<typeof saved> = {}): typeof saved => ({ ...saved, ...over });
+
+  it('预填草稿 = 档案存值：未改动；展示名/档位的空值与缺省等价', () => {
+    expect(gatewayDraftDirty(draftOf(), saved, 'anthropic')).toBe(false);
+    expect(gatewayDraftDirty(draftOf({ models: [opus, { id: 'sonnet', name: '', tier: '' }] }), saved, 'anthropic')).toBe(false);
+  });
+
+  it('地址 / Key / 线格式任一处不同即改动；档案没存线格式时按默认补的草稿不算', () => {
+    expect(gatewayDraftDirty(draftOf({ baseUrl: 'https://other.example' }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ authToken: 'sk-2' }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ wireFormat: 'openai' }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf(), { ...saved, wireFormat: '' }, 'anthropic')).toBe(false);
+  });
+
+  it('模型清单：条数、模型名、档位、顺序任一不同即改动；档案没录清单而草稿有 = 改动', () => {
+    expect(gatewayDraftDirty(draftOf({ models: [opus] }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ models: [opus, sonnet, { id: 'haiku' }] }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ models: [{ ...opus, id: 'opus-2' }, sonnet] }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ models: [opus, { id: 'sonnet', tier: 'sonnet' }] }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ models: [sonnet, opus] }), saved, 'anthropic')).toBe(true);
+    expect(gatewayDraftDirty(draftOf({ models: [] }), { ...saved, models: null }, 'anthropic')).toBe(false);
+    expect(gatewayDraftDirty(draftOf({ models: [opus] }), { ...saved, models: null }, 'anthropic')).toBe(true);
   });
 });
 
