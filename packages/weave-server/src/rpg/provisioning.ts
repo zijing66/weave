@@ -94,11 +94,21 @@ async function ensureBuiltinMcp(
   await writeFile(file, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
 }
 
+/** weave 写进内建仓库的机器本地文件：带本机凭据或纯运行期产物，永不进版本历史。 */
+const LOCAL_ONLY_IGNORES = [
+  '.mcp.json',
+  '.weave/token',
+  'scheduled_tasks.lock',
+  '__pycache__/',
+  '*.pyc',
+  '.playwright-cli/',
+] as const;
+
 /**
- * 托管 `.gitignore`：`.mcp.json` 带着本机令牌，不该进版本历史——内建仓库的根
- * ignore 追加一行（已有该行 = no-op；没有文件 = 创建）。只追加、不覆写用户内容。
+ * 托管 `.gitignore`：把机器本地文件挡在版本历史外。只追加缺的行、不覆写用户内容
+ * （全部已在 = no-op；没有文件 = 创建）。
  */
-async function ensureMcpJsonIgnored(dir: string): Promise<void> {
+async function ensureGitignore(dir: string): Promise<void> {
   const file = path.join(dir, '.gitignore');
   let existing = '';
   try {
@@ -107,12 +117,10 @@ async function ensureMcpJsonIgnored(dir: string): Promise<void> {
     /* 无文件 = 新建 */
   }
   const lines = existing.split(/\r?\n/);
-  if (lines.some((l) => l.trim() === '.mcp.json')) return;
-  const joined =
-    existing === ''
-      ? '.mcp.json\n'
-      : (existing.endsWith('\n') ? existing : `${existing}\n`) + '.mcp.json\n';
-  await writeFile(file, joined, 'utf-8');
+  const missing = LOCAL_ONLY_IGNORES.filter((i) => !lines.some((l) => l.trim() === i));
+  if (missing.length === 0) return;
+  const head = existing === '' || existing.endsWith('\n') ? existing : `${existing}\n`;
+  await writeFile(file, head + missing.join('\n') + '\n', 'utf-8');
 }
 
 /**
@@ -253,7 +261,7 @@ export async function provisionRole(
   // 项目 token 先生成再写档：weave-notify 的 authorization 头要它（发送组级联归属）。
   const projectToken = generateToken();
   await ensureBuiltinMcp(dir, deps.mcpEndpoint, projectToken).catch(() => {});
-  await ensureMcpJsonIgnored(dir).catch(() => {});
+  await ensureGitignore(dir).catch(() => {});
   // 项目注册 = 既有域唯一实现（与 weave init/scan 同一份 registerProject 的仓储层）；
   // hidden = 起源头标记内建仓库（GET /projects 原样带出，过滤在 web 消费点）。
   const row = deps.projects.register({ path: dir, name, token: projectToken, source: 'init', hidden: true });
@@ -361,7 +369,9 @@ function defaultSuperagentRoot(): string {
  * 指挥 AI 覆盖（再调本函数带 `force`）才重物化。
  *
  * git 化（同日裁决）：仓无 `.git` 时 `git init` + 首次全量提交（内置仓默认提交，
- * 用户在 IDE 里看 diff 也能回退）；已有仓不碰（提交与否归用户）。
+ * 用户在 IDE 里看 diff 也能回退）。已有仓里 weave 只做两件事（2026-12-15 裁决）：
+ * 把仍被跟踪的 `.weave/token` 移出版本库；force 刷新时只提交出厂文件。其余提交
+ * 归 superagent 会话（`COORDINATOR_PERSONA` 的「仓库提交纪律」）。
  * root 缺省 = `<data>/superagent/weave`（getSuperagentRoot，2026-11-11 裁决：
  * 不挂 rpg 域——weave 出厂项目，不是游戏资产）。
  */
@@ -504,7 +514,7 @@ export async function scaffoldCoordinator(
     await ensureExampleOrchestration(deps.orchestrations, row.id).catch(() => {});
   }
   await ensureBuiltinMcp(dir, deps.mcpEndpoint, row.token).catch(() => {});
-  await ensureMcpJsonIgnored(dir).catch(() => {});
+  await ensureGitignore(dir).catch(() => {});
   // 采集面：出厂仓不装 hooks 的话，里面起的会话对 weave 完全不可见（无
   // SessionStart ⇒ 无会话行——用户在列表里找不到自己刚开的会话）。装法与
   // `weave init` 同源（组形/命令表示法/脚本正文都出自 harness 单源）。
@@ -549,15 +559,20 @@ export async function scaffoldCoordinator(
       /* 写不进不挡脚手架 */
     });
   }
-  await writeFile(
-    path.join(dir, '.weave', SCAFFOLD_STAMP_FILE),
-    `initVersion: ${WEAVE_VERSION}\n`,
-    'utf-8',
-  ).catch(() => {
-    /* stamp 写不进：下次启动会再刷新一遍（重复物化无害） */
-  });
+  // 版本戳只在真正（重）物化出厂内容时前移：按钮显隐只比戳（factory-status），
+  // 启动脚手架若把戳提前写成当前版本，出厂 skill 与角色模板还停在旧版，按钮却不再出现。
+  if (refresh) {
+    await writeFile(
+      path.join(dir, '.weave', SCAFFOLD_STAMP_FILE),
+      `initVersion: ${WEAVE_VERSION}\n`,
+      'utf-8',
+    ).catch(() => {
+      /* stamp 写不进：下次启动会再刷新一遍（重复物化无害） */
+    });
+  }
   // git 化（2026-11-13 用户裁决）：内置仓默认进版本管理——无 .git 时 init +
-  // 全量首提交（出厂内容此后可 diff 可回退）；已有仓不碰（提交与否归用户）。
+  // 全量首提交（出厂内容此后可 diff 可回退）。已有仓的提交节奏归 superagent
+  // （2026-12-15 裁决，COORDINATOR_PERSONA 载明），weave 只动 ensureGitRepo 里那两处。
   await ensureGitRepo(dir, refresh).catch(() => {});
   void existing; // 存量与否只影响 reused 报告；升格路径已由 register+mark 收敛
   return {
@@ -572,22 +587,28 @@ export async function scaffoldCoordinator(
 }
 
 /**
- * 内置仓 git 化：无 `.git` 时 `git init` + `add -A` + 首次提交（出厂物完整可
- * 回退的基线）；已有仓不动（用户的提交节奏归用户）。失败静默——git 缺席不该
- * 挡脚手架。`commitAll` = force 刷新后把重物化的出厂文件补一笔提交（同裁决：
- * 默认提交；用户自己提交过的中间态不强制，add -A 会带上用户的未暂存改动，
- * 刷新是用户主动点的、可接受）。
+ * 内置仓 git 化：无 `.git` 时 `git init` + `add -A` + 首次提交（首装时仓里只有
+ * 出厂内容，机器本地文件已进忽略表）。已有仓只在两处动手：还跟踪着 `.weave/token`
+ * 就移出索引并单独落一笔（早期忽略表只收 `.mcp.json`，首提交把它卷了进来；工作区
+ * 文件不动、不改写历史）；force 刷新后把重写过的出厂文件补一笔提交——**只列出厂
+ * 文件**（仓里同时住着 superagent 的手法库/档案与用户角色仓，整树 add 会把别人
+ * 未提交的内容卷进 weave 的提交）。失败静默——git 缺席不该挡脚手架。
  */
-async function ensureGitRepo(dir: string, commitAll: boolean): Promise<void> {
-  const git = (args: string[]): Promise<boolean> =>
+async function ensureGitRepo(dir: string, refresh: boolean): Promise<void> {
+  const run = (args: string[]): Promise<{ code: number; out: string } | null> =>
     new Promise((resolve) => {
       const child = spawn('git', ['-C', dir, ...args], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore'],
       });
-      child.on('error', () => resolve(false));
-      child.on('close', (code) => resolve(code === 0));
+      let out = '';
+      child.stdout?.on('data', (chunk) => {
+        out += chunk.toString();
+      });
+      child.on('error', () => resolve(null));
+      child.on('close', (code) => resolve({ code: code ?? -1, out }));
     });
+  const git = async (args: string[]): Promise<boolean> => (await run(args))?.code === 0;
   if (!(await stat(path.join(dir, '.git')).then(() => true, () => false))) {
     if (!(await git(['init']))) return;
     // 身份 fallback（本机 2026-11-13 实测：daemon 子进程 env 无 GIT_AUTHOR_*、
@@ -597,10 +618,46 @@ async function ensureGitRepo(dir: string, commitAll: boolean): Promise<void> {
     await git(['config', 'user.email', 'weave@local']).catch(() => {});
     await git(['add', '-A']);
     await git(['commit', '-m', 'chore: weave 出厂内容初始化']);
-  } else if (commitAll) {
-    await git(['add', '-A']);
-    await git(['commit', '-m', `chore: weave ${WEAVE_VERSION} 出厂内容更新`]);
+    return;
   }
+  if (await git(['ls-files', '--error-unmatch', '.weave/token'])) {
+    // 暂存区里除这条删除外还有别的改动（别的会话 staged 的）就不落库，下一拍再试。
+    const staged = (await git(['rm', '--cached', '--quiet', '.weave/token']))
+      ? await run(['diff', '--cached', '--name-only'])
+      : null;
+    const moved =
+      staged?.code === 0 &&
+      staged.out.trim() === '.weave/token' &&
+      (await git(['commit', '-m', 'chore: .weave/token 移出版本库（机器本地凭据）']));
+    // 没落成就把索引还原，不留一条悬着的暂存删除。
+    if (!moved) await git(['reset', '--quiet', '--', '.weave/token']);
+  }
+  if (!refresh) return;
+  const paths = (
+    await Promise.all(
+      factoryPaths().map(async (p) =>
+        (await stat(path.join(dir, p)).then(() => true, () => false)) ? p : null,
+      ),
+    )
+  ).filter((p): p is string => p !== null);
+  if (paths.length === 0) return;
+  await git(['add', '--', ...paths]);
+  await git(['commit', '-m', `chore: weave ${WEAVE_VERSION} 出厂内容更新`, '--', ...paths]);
+}
+
+/** force 刷新会重写的出厂文件（补提交的路径白名单）。`agents/roles/` 下与用户角色仓
+ *  同层，只能逐个列内置模板，不能整目录 add。 */
+function factoryPaths(): string[] {
+  return [
+    'CLAUDE.md',
+    'README.md',
+    '.claude/settings.json',
+    '.claude/helpers/hook-handler.cjs',
+    '.claude/helpers/statusline.cjs',
+    '.weave/scaffold-version',
+    ...BUILTIN_ROLE_TEMPLATES.map((tpl) => `agents/roles/${tpl.id}/weave-plugin.json`),
+    ...COORDINATOR_SKILLS.map((skill) => `.claude/skills/${skill.name}/SKILL.md`),
+  ];
 }
 
 /**

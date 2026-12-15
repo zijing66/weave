@@ -5,7 +5,8 @@ import { ProjectRepository } from '../../repositories/projects.js';
 import { OrchestrationRepository } from '../../repositories/orchestrations.js';
 import { RpgGrowthRepository, RpgRoleRepository, archetypeBaseline, APPEARANCE_SEED_MAX } from '../roles.js';
 import { provisionRole, provisionRoleFromTemplate, scaffoldCoordinator } from '../provisioning.js';
-import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const readStampVersion = (stampFile: string): string => {
   const raw = readFileSync(stampFile, 'utf-8').trim();
@@ -355,7 +356,7 @@ describe('scaffoldCoordinator', () => {
     }
   });
 
-  it('版本戳不同 = 出厂待更新不自动覆盖；force 刷新才重物化', async () => {
+  it('版本戳不同 = 出厂待更新、不自动覆盖、版本戳不前移；force 刷新才重物化', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord4-'));
     try {
       const db = openDatabase(':memory:');
@@ -373,6 +374,9 @@ describe('scaffoldCoordinator', () => {
       const stale = await scaffoldCoordinator({ projects, roles }, root);
       expect(stale.factoryOutdated).toBe(true);
       expect(readFileSync(skillFile, 'utf-8')).toBe('user edited');
+      // 按钮显隐只比版本戳（factory-status）：非 force 的启动脚手架把戳提前写成当前
+      // 版本，出厂 skill 还停在旧版而按钮不再出现。
+      expect(readStampVersion(stampFile)).toBe('0.0.0-stale');
       const refreshed = await scaffoldCoordinator({ projects, roles }, root, { force: true });
       expect(refreshed.factoryOutdated).toBeUndefined();
       expect(refreshed.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
@@ -408,6 +412,122 @@ describe('scaffoldCoordinator', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  const hasGit = (() => {
+    try {
+      execFileSync('git', ['--version'], { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  const gitIn = (cwd: string, args: string[]): string =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf-8' }).trim();
+
+  it('忽略表收机器本地文件（.weave/token 等），幂等不重复追加', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord7-'));
+    try {
+      const db = openDatabase(':memory:');
+      const projects = new ProjectRepository(db);
+      const roles = new RpgRoleRepository(db);
+      await scaffoldCoordinator({ projects, roles }, root);
+      const ignore = readFileSync(path.join(root, '.gitignore'), 'utf-8');
+      expect(ignore.split(/\r?\n/)).toEqual(
+        expect.arrayContaining([
+          '.mcp.json',
+          '.weave/token',
+          'scheduled_tasks.lock',
+          '__pycache__/',
+          '*.pyc',
+          '.playwright-cli/',
+        ]),
+      );
+      await scaffoldCoordinator({ projects, roles }, root);
+      expect(readFileSync(path.join(root, '.gitignore'), 'utf-8').match(/\S+/g)).toHaveLength(6);
+      db.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!hasGit)(
+    '首提交不含 .weave/token；force 刷新的补提交只带出厂文件，未提交的手法库不被卷走',
+    async () => {
+      const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord8-'));
+      try {
+        const db = openDatabase(':memory:');
+        const projects = new ProjectRepository(db);
+        const roles = new RpgRoleRepository(db);
+        await scaffoldCoordinator({ projects, roles }, root);
+        expect(gitIn(root, ['ls-files', '.weave/token'])).toBe('');
+        // superagent 写了手法库还没来得及提交
+        mkdirSync(path.join(root, 'agents', 'handbook'), { recursive: true });
+        writeFileSync(path.join(root, 'agents', 'handbook', 'learned.md'), 'learned', 'utf-8');
+        writeFileSync(path.join(root, '.weave', 'scaffold-version'), '0.0.0-stale\n', 'utf-8');
+        await scaffoldCoordinator({ projects, roles }, root, { force: true });
+        const committed = gitIn(root, ['show', '--name-only', '--format=', 'HEAD']).split(/\r?\n/);
+        expect(committed).toContain('.weave/scaffold-version');
+        expect(committed).not.toContain('agents/handbook/learned.md');
+        expect(gitIn(root, ['status', '--short', '--', 'agents/handbook'])).toBe('?? agents/handbook/');
+        db.close();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(!hasGit)(
+    '存量仓还跟踪着 .weave/token：移出版本库并单独落一笔，工作区文件不动',
+    async () => {
+      const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord9-'));
+      try {
+        const db = openDatabase(':memory:');
+        const projects = new ProjectRepository(db);
+        const roles = new RpgRoleRepository(db);
+        await scaffoldCoordinator({ projects, roles }, root);
+        // 早期忽略表只收 .mcp.json，首提交把 token 卷了进来
+        gitIn(root, ['add', '-f', '.weave/token']);
+        gitIn(root, ['commit', '-q', '-m', 'legacy']);
+        const token = readFileSync(path.join(root, '.weave', 'token'), 'utf-8');
+        await scaffoldCoordinator({ projects, roles }, root);
+        expect(gitIn(root, ['ls-files', '.weave/token'])).toBe('');
+        expect(gitIn(root, ['log', '-1', '--format=%s'])).toContain('.weave/token');
+        expect(readFileSync(path.join(root, '.weave', 'token'), 'utf-8')).toBe(token);
+        expect(gitIn(root, ['status', '--short'])).toBe('');
+        db.close();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(!hasGit)(
+    '暂存区里还有别的改动时不移出 .weave/token——不把别人的暂存卷进提交',
+    async () => {
+      const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord10-'));
+      try {
+        const db = openDatabase(':memory:');
+        const projects = new ProjectRepository(db);
+        const roles = new RpgRoleRepository(db);
+        await scaffoldCoordinator({ projects, roles }, root);
+        gitIn(root, ['add', '-f', '.weave/token']);
+        gitIn(root, ['commit', '-q', '-m', 'legacy']);
+        // 另一个会话暂存了自己的底稿，还没提交
+        writeFileSync(path.join(root, 'state', 'draft.md'), 'draft', 'utf-8');
+        gitIn(root, ['add', 'state/draft.md']);
+        await scaffoldCoordinator({ projects, roles }, root);
+        expect(gitIn(root, ['ls-files', '.weave/token'])).toBe('.weave/token');
+        expect(gitIn(root, ['diff', '--cached', '--name-only'])).toBe('state/draft.md');
+        expect(gitIn(root, ['log', '-1', '--format=%s'])).toBe('legacy');
+        db.close();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 
   it('从物化模板实例化角色：provisionRoleFromTemplate 读 role 段落仓库', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-coord2-'));
