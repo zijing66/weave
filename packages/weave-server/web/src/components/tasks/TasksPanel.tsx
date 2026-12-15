@@ -28,6 +28,7 @@ import { SessionChainPanel } from './SessionChainPanel';
 import { TerminalPicker } from './TerminalPicker';
 import { HarnessPicker } from './HarnessPicker';
 import { focusSessionPanes, openPane, useTermPanes } from './term-panes/term-pane-store';
+import { TerminalPanes } from './term-panes/TerminalPanes';
 import { attachFrameView, focusFrameWindow, openPaneFrame, reclaimPaneFrame, usePaneFrames } from './term-panes/pane-transfer';
 import { paneSync } from './term-panes/pane-sync';
 import {
@@ -264,8 +265,12 @@ export function TasksPanel({
     return (allSessions ?? []).find((s) => s.webInstanceId === selectedId)?.sessionId ?? null;
   }, [selectedId, allSessions]);
   useEffect(() => {
-    if (promotedId && promotedId !== selectedId) setSelectedId(promotedId);
-  }, [promotedId, selectedId]);
+    if (promotedId && promotedId !== selectedId) {
+      setSelectedId(promotedId);
+      // <lg 真行落地才弹右栏：启动期不提前弹空对话
+      if (!isDesktop) setPaneOpen(true);
+    }
+  }, [promotedId, selectedId, isDesktop]);
 
   /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前对判死目标走
    *  `ensureOpen`，最长 15s）：会话行的终端按钮这期间必须转圈并禁用，否则再点一次
@@ -755,8 +760,10 @@ export function TasksPanel({
       fb 键按项目隔离：loading 在途吞连点，防重复 spawn。
       headless 分支：**loading 挂到实例绑定落地为止**（2026-12-10 用户裁决：起来前
       就是新建按钮的 loading，身份拿到真卡进列表才收圈）——POST 回先选中实例 id
-      挂对话（发送链经 unboundInstanceOf 认 instanceId，右栏即刻可用），绑定落地由
-      agentInstances 快照帧驱动退场跟移。外部终端分支 loading 挂到新会话行进列表
+      挂对话（发送链经 unboundInstanceOf 认 instanceId；桌面右栏即刻可用，<lg 由跟移
+      在真行落地时弹），绑定落地由 agentInstances 快照帧驱动退场跟移。卡片要等首条
+      消息的 harness（cardAt = first-turn）没有真行可等：**起手落进 Web 终端**，POST 回
+      即收圈。外部终端分支 loading 挂到新会话行进列表
       为止（同开终端口径）；不落会话行的 harness（生命周期表里没有会话标记事件，
       如 codex）没有新行可等，POST 回即收圈。 */
   const runNewSession = useCallback(
@@ -765,10 +772,26 @@ export function TasksPanel({
         `newSession:${projectId}`,
         async () => {
           if (headlessNewSession || webMode) {
-            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话。
+            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话；
+            // <lg 的右栏由跟移在真行落地时弹，启动期只选中。
             const res = await api.startHeadlessSession(projectId, harness);
             setSelectedId(res.instanceId);
-            if (!isDesktop) setPaneOpen(true);
+            if (res.cardAt === 'first-turn') {
+              // 首条消息只能在终端里发：pane 先挂在实例 id 上，真行落地由 pane 账
+              // 改挂真会话、跟移接管。别的会话留在 panel 面的终端照「切会话让位」收起。
+              focusSessionPanes(res.instanceId);
+              const opened = openPane({
+                instanceId: res.instanceId,
+                label: harnessUiOf((harness ?? 'claude') as Harness).label,
+                slot: 'panel',
+                sessionId: res.instanceId,
+                projectId,
+              });
+              if (!opened.ok && opened.reason === 'limit') show('error', t('tasks.paneLimit'));
+              if (!opened.ok && opened.reason === 'other-window') show('error', t('tasks.paneOtherWindow'));
+              if (!isDesktop) setPaneOpen(true);
+              return;
+            }
             // claude 无 precreate：绑定要等首个 hook SessionStart（实测 ~5.7s）——
             // 闸挂在 sessions 变化的 poke 上，真行（webInstanceId 锚）出现即放行。
             await gate.current.wait(`newHeadless:${projectId}`, () =>
@@ -784,7 +807,7 @@ export function TasksPanel({
         { fail: (e) => t('tasks.newSessionFailed', { error: errorText(e) }) },
       );
     },
-    [fb, projectId, t, waitNewSession, worktreeNewSession, headlessNewSession, webMode, isDesktop],
+    [fb, projectId, show, t, waitNewSession, worktreeNewSession, headlessNewSession, webMode, isDesktop],
   );
 
   /** 起会话的 harness 弹层（锚在按钮下方，同项目列表的终端弹层口径）：项目选中的
@@ -1101,6 +1124,32 @@ export function TasksPanel({
   );
   /** 右栏主体是对话还是事件链：选中会话解不出对话面（无闭轮事件的 harness）→ 事件链。 */
   const hasConv = selectedId !== null && convs.has(selectedId);
+  /** 选中的未建档实例名下有终端 pane（卡片要等首条消息的 harness 起手落终端）：
+   *  没有会话行挂不了对话，终端顶替右栏；对话挂上后由对话面接管该 pane。
+   *  按实例认（不按 sessionId）：真行落地那一拍 pane 先改挂真会话、选中随后才
+   *  跟移到真行——这两拍之间终端不能断。 */
+  const landingInstance =
+    selectedId === null
+      ? null
+      : (projectSessions?.find((s) => s.sessionId === selectedId)?.webInstanceId ?? selectedId);
+  const landingPane =
+    selectedId !== null &&
+    !hasConv &&
+    Object.values(termPanes.panes).some((p) => p.slot === 'panel' && p.instanceId === landingInstance);
+  /** 终端顶过右栏的那个选中项：它的 pane 没了而会话行还没落地 = 实例在首条消息前
+   *  退出，选中态随之退场（回落默认选中），不给永不建档的实例 id 留空壳。 */
+  const landingShownFor = useRef<string | null>(null);
+  if (landingPane) landingShownFor.current = selectedId;
+  useEffect(() => {
+    if (selectedId === null || selectedId !== landingShownFor.current) return;
+    if (landingPane || promotedId !== null) return;
+    // 有会话行 = 不是未建档实例（对话面接管 pane 的那一拍 landingPane 也会翻假）
+    if (projectSessions?.some((s) => s.sessionId === selectedId)) return;
+    landingShownFor.current = null;
+    setSelectedId(null);
+    appliedSel.current = { project: projectId, sessionId: null };
+    onSelectSession?.(null);
+  }, [landingPane, promotedId, selectedId, projectId, onSelectSession, projectSessions]);
   // 整屏对话盖住右下角：AI 浮球（`fixed bottom-4 right-4`）该退场（见 lib/conv-screen）
   useEffect(() => {
     setConvScreenOpen(!isDesktop && paneOpen && hasConv);
@@ -1263,9 +1312,14 @@ export function TasksPanel({
           就绪后解不出能力的会话才真回落到事件链。对话已弹出（占位条在）不摆
           ——对话存在，只是不在主窗，加载/事件链与占位条并列会把右栏劈成两半。
           新建会话绑定落地前（选中还是未跟移的启动条目）同样不摆——事件链对
-          instanceId 恒空，那个空态是残留（2026-12-10 用户裁决），loading 等对话。 */}
+          instanceId 恒空，那个空态是残留（2026-12-10 用户裁决），loading 等对话。
+          未建档实例名下有终端 pane 时例外——首条消息只能在终端里发，终端顶上。 */}
       {!hasConv && !(selectedId && poppedConvs[selectedId]) &&
-        (messagingCaps === null || (startupSelected !== null && promotedId === null) ||
+        (landingPane ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded bg-neutral-900">
+            <TerminalPanes slot="panel" projectId={projectId} />
+          </div>
+        ) : messagingCaps === null || (startupSelected !== null && promotedId === null) ||
           (promotedId !== null && promotedId !== selectedId) ? (
           <p className="flex min-h-0 flex-1 items-center justify-center gap-1.5 text-xs text-neutral-600">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />

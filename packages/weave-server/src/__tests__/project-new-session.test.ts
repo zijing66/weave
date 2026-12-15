@@ -470,5 +470,12 @@ describe('POST /projects/:id/new-session', () => {
       expect(spawns[0]!.args).toEqual([]);
       expect(binds).toEqual([]);
     });
+
+    it('卡片时机随回执下发：spec 声明 first-turn → 原样；不声明 → launch', async () => {
+      const firstTurn = await run({ ...fakeSpec(), cardAt: 'first-turn' as const });
+      expect(firstTurn.res).toMatchObject({ ok: true, cardAt: 'first-turn' });
+      const launch = await run(fakeSpec());
+      expect(launch.res).toMatchObject({ ok: true, cardAt: 'launch' });
+    });
   });
 });

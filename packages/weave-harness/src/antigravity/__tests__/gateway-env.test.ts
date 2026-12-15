@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agyLaunchEnv, agyGatewayModelOf } from '../gateway-env.js';
+import { createRuntimeRegistry } from '../../index.js';
 
 /**
  * agy 网关 spawn 注入：唯一持久化落点 = 共享面 `~/.gemini/config/config.json`
@@ -121,5 +122,14 @@ describe('agyGatewayModelOf（launchArgs 的 --model 来源）', () => {
     );
     expect(JSON.parse(await readFile(path.join(home, '.gemini', 'config', 'config.json'), 'utf-8')).gateway.defaultModel).toBe('m1');
     expect(await agyGatewayModelOf()).toBe('m1');
+  });
+});
+
+describe('resume 规格的卡片时机（cardAt）', () => {
+  it('agy 裸起不发 hook → 卡片跟首条消息；claude / codex 不声明（缺省 launch）', () => {
+    const registry = createRuntimeRegistry();
+    expect(registry.get('antigravity')?.resume?.cardAt).toBe('first-turn');
+    expect(registry.get('claude')?.resume?.cardAt).toBeUndefined();
+    expect(registry.get('codex')?.resume?.cardAt).toBeUndefined();
   });
 });

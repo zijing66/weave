@@ -25,7 +25,7 @@ import {
   subscribeSharedAccount,
   writeSharedAccount,
 } from './shared-account';
-import { reconcileWebInstances } from './term-panes/term-pane-store';
+import { reconcileUnboundPanes, reconcileWebInstances } from './term-panes/term-pane-store';
 import { pruneConvCache } from './conv-model';
 import type { AgentInstancesSnapshot } from './startup-entry';
 import {
@@ -440,6 +440,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       // 起/停、绑定落定都没有 hook 事件，这条帧是唯一信号。
       subscribePush<AgentInstancesSnapshot>('agentInstances', (p) => {
         setStartupInstances(p.instances ?? []);
+        reconcileUnboundPanes(new Set((p.instances ?? []).map((inst) => inst.id)));
       }),
     ];
     return () => {

@@ -695,6 +695,12 @@ ESC 只救**在途**（内部重试 / 长工具卡住）的静默窗口；报错
 - **codex 的 resume 槽有裸 bin**（`codex` 起新会话，`codex exec resume <id> -` 是无头形、prompt 走 stdin）与 `openArgs`（`codex resume <id>`，id = rollout 的 `session_meta.session_id`，rollout 尾读采集可得）；**无 `launchArgs`**——weave 起会话与手动 TUI 同一路径（共享 app-server daemon 代跑 hook，2026-10-26 裁决，见 DECISIONS）。
 - **web 侧只要项目选中了 harness 就恒弹 `HarnessPicker`**（一枚也展开，不再「1 个直接起」——用户要看见有哪几个、为什么起不了）：起不了的置灰并在行内说明原因（版本偏低带出实际版本与下限，其余为「暂不支持新建交互会话」），行与按钮都挂原生 `title`；只有「一个 harness 都没接入」才把按钮置灰。
 - 不落会话行的 harness（`HARNESS_LIFECYCLE[<harness>].sessionMarkers` 为空，今天 = codex）**不等新行**：新建会话的 loading 挂到「新会话行进列表」为止，但这类 harness 永远不会有行到来，等就是白转满 `OPEN_TERMINAL_ALIVE_MS`（30s）⇒ POST 回即收圈。
+- **新会话卡片何时出现归 resume 槽**（`ResumeCommandSpec.cardAt`，2026-12-15 裁决）：`launch`（缺省）= 起手即有身份——启动就发会话级 hook（claude）或 `precreate` 预建（codex），界面停在对话面等真行；`first-turn` = 首个回合的 hook 才带身份（agy：裸起是空闲态，一个 hook 都不发），**卡片要等首条消息** ⇒ 界面起手落进终端。headless 回执原样带 `cardAt`，web 只按它分叉、不认 harness 名。first-turn 的生命周期三段，全在 web 通用层：
+  1. **新建即落终端**：选中实例并在右栏打开它的 Web 终端（pane 的 `sessionId` = 实例 id），按钮不等真行。
+  2. **真行落地**：pane 账对账（`reconcileWebInstances`）把 pane 改挂真会话（实例、布局位不动），既有跟移把选中切到真行，对话面接管该 pane。
+  3. **首条消息前退出**：`reconcileUnboundPanes`（活实例快照帧）清掉 pane，选中态随之退场、回落默认选中。
+
+  未建档实例的 pane 不按会话清单判死——清单里查不到 ≠ 实例已退出。
 - **不要求本项目已开终端**——没有就自己开一个（落点由终端后端自决：复用同项目 tab，没有就在活实例里新窗口）。
 
 ### 回合开合基线（`turnOpen`）

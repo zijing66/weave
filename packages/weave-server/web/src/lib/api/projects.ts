@@ -1,6 +1,7 @@
 /** 项目域：项目行、harness 接入面、健康检查、终端目标与 pane、项目文件数据面。 */
 
 import type { Harness } from '@weavecode/core/harness';
+import type { SessionCardTiming } from '@weavecode/harness';
 import { apiFetch, API_BASE, errorText } from './client';
 import { markUnauthorized } from '../auth';
 import type { AssetEntry } from './assets';
@@ -290,12 +291,19 @@ export const projectApi = {
       body: JSON.stringify({ ...(harness ? { harness } : {}), ...(worktree ? { worktree: true } : {}) }),
     }),
   /** headless 会话（B4 Agent Runtime）：Runtime Host 持 PTY 不开外部终端窗；
-   *  返回 instanceId = 终端视图的锚点（/terminals/ws attach）。 */
-  startHeadlessSession: (projectId: number, harness?: Harness): Promise<{ ok: boolean; command: string; instanceId: string }> =>
-    apiFetch<{ ok: boolean; command: string; instanceId: string }>(`/projects/${projectId}/new-session`, {
-      method: 'POST',
-      body: JSON.stringify({ ...(harness ? { harness } : {}), executionMode: 'headless' }),
-    }),
+   *  返回 instanceId = 终端视图的锚点（/terminals/ws attach）；cardAt = 会话卡片
+   *  何时出现（`first-turn` = 要等首条消息；不带 = 起手即有）。 */
+  startHeadlessSession: (
+    projectId: number,
+    harness?: Harness,
+  ): Promise<{ ok: boolean; command: string; instanceId: string; cardAt?: SessionCardTiming }> =>
+    apiFetch<{ ok: boolean; command: string; instanceId: string; cardAt?: SessionCardTiming }>(
+      `/projects/${projectId}/new-session`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...(harness ? { harness } : {}), executionMode: 'headless' }),
+      },
+    ),
   /** headless 实例清单（B4 终端视图入口）。 */
   listAgentInstances: (projectId: number): Promise<AgentInstanceRow[]> =>
     apiFetch<{ instances: AgentInstanceRow[] }>(`/projects/${projectId}/agent-instances`).then((r) => r.instances),

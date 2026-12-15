@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, HARNESS_KEYS, type Harness } from '@weavecode/core';
-import { HARNESS_DRIVERS, HARNESS_INSTALL } from '@weavecode/harness';
+import { HARNESS_DRIVERS, HARNESS_INSTALL, type SessionCardTiming } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { configSurfaceFor, messagingSurfaceFor } from '../../surfaces.js';
 import { listGateways } from '../../config/gateways.js';
@@ -172,7 +172,10 @@ export async function startSessionInProject(
     /** headless（B4）：Runtime Host 持 PTY 不开外部终端窗（Agent Runtime 域）。 */
     executionMode?: 'headless';
   },
-): Promise<{ ok: true; command: string; cwd: string; worktree?: string; instanceId?: string } | { ok: false; status: number; error: string }> {
+): Promise<
+  | { ok: true; command: string; cwd: string; worktree?: string; instanceId?: string; cardAt?: SessionCardTiming }
+  | { ok: false; status: number; error: string }
+> {
   const integrated = await projectHarnesses(project.path, deps.harnesses);
   if (opts.harness !== undefined && !integrated.some((h) => h.id === opts.harness)) {
     return { ok: false, status: 409, error: `Harness "${opts.harness}" is not integrated in this project` };
@@ -261,7 +264,13 @@ export async function startSessionInProject(
       const spawnedArgv = preId
         ? [spec.bin, ...(spec.launchArgs ?? []), ...launchFlags, ...spec.openArgs!(preId)]
         : argv;
-      return { ok: true, command: spawnedArgv.join(' '), cwd, instanceId: spawned.instanceId };
+      return {
+        ok: true,
+        command: spawnedArgv.join(' '),
+        cwd,
+        instanceId: spawned.instanceId,
+        cardAt: spec.cardAt ?? 'launch',
+      };
     }
     // 定点落子（可选 target = list_terminals 的 targetId）：能力归后端——enumerable
     // preset 才有定点通道，其余明确报因；目标没了 / 长满了 throw 转前端报因，

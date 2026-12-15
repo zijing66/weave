@@ -2,6 +2,11 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-15
+
+- **新会话卡片时机归 resume 槽**（用户裁决「注意不要影响 claude 的启动方式，应当从抽象面入手，对于此 2 类情况，提供不同打开卡片的生命周期管理接口，来决定卡片何时出现」）：起因 = 新建 agy 会话后界面只剩「加载中…」。卡片 = `sessions` 行 = 首个 hook 事件；agy 裸起是空闲态、一个 hook 都不发，`conversationId` 要到首个回合才有。12-08「列表只放真实会话」与 12-10「右栏不出 wvi-* 窗口」之后，未建档实例在界面上没有入口 ⇒ 首条消息无处可发，卡片永远不出现。两条裁决不撤——它们是按 claude 约 5.7s 的绑定窗口定的，缺的是「绑定无上限」那一类宿主的入口。定案：`ResumeCommandSpec.cardAt: 'launch' | 'first-turn'`（缺省 `launch`，claude / codex 零改动）；agy 声明 `first-turn`；headless 回执带 `cardAt`；web 起手落 Web 终端，生命周期见 ARCHITECTURE-DETAIL §8。被否的做法：在 web 写 harness 白名单（违反能力面纪律）；合成占位卡进列表（违反 12-08 裁决）；靠引导注入强制建档（agy 的 `/rename` 建档但不发 SessionStart，12-07 实测）。
+- **实测（同日，只读取证）**：09:33 新建的 agy 实例 `wvi-74357949-b1b` 启动参数已是 `--model gemini-4-carbon`，agy 日志 `model alias "gemini-4-carbon" resolved to "gemini-4-carbon-medium"`——网关档案的模型名去掉 `[1m]` 后缀后生效。该实例日志里会话 id 为空、没有任何回合，`hook_events` 自 12-14 起没有 antigravity 事件：卡片没出现是因为首条消息从未发出，不是事件丢失。**首条消息发出后回合能否在网关上跑通、卡片是否随即出现，未活体验证**（12-07 记录：回合死在模型网络时 hook 全体哑火）。
+
 ## 2026-12-14
 
 - **超级代理仓令牌被测试换掉（第二案；用户实测「runtime项目」会话在跑，对话里却没有用户气泡）**：盘上 `.weave/token` 的修改时刻（02:39:41.024Z）落在 `coordinator-mcp-e2e.test.ts` 发出的 `POST /api/rpg/coordinator` 的执行区间内——该测试建服务时没注入 `superagentRoot`，脚手架落回**真实**的超级代理仓、用的是测试的内存库，盘上令牌被换成了测试库的新值。daemon 按 token 给上报归属项目，查不到就整组丢弃（`inbox-worker`），于是该项目全部会话的事件从那一刻起不入库。12-10 加的「盘上已有令牌绝不重写」没拦住这一次：文件自 11-12 起一直存在，是被原地改写的，那一拍读盘为何判空未能复原。处置三条：① 盘上令牌按库值写回（库值与该仓 git 首提交里的值相同）；② 该测试改用隔离根；③ `scaffoldCoordinator` / `syncProjectDirs` 在 vitest 进程里不带仓根调用一律抛错（`defaultSuperagentRoot`），任何测试都碰不到真实仓。**已丢的事件找不回**（未知令牌的分组被丢弃），对话面板里当天这些回合是空缺。遗留未处理：该仓的首提交把 `.weave/token` 提交进了 git，可重放凭据进了版本历史。

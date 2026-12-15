@@ -211,19 +211,40 @@ export function closePane(paneId: string): void {
 
 /** 按服务端实例快照对账（push 'webInstance' 帧，15s 指纹变化才推）：
  *  绑了会话的 pane，其实例已不在活清单（退出/daemon 重启换绑）→ 就地清掉，
- *  不留「实例已退出」死黑；实例换了 → 把 pane 指到新实例（不重开，保住布局位）。 */
+ *  不留「实例已退出」死黑；实例换了 → 把 pane 指到新实例（不重开，保住布局位）。
+ *  未建档实例的 pane（sessionId = instanceId）另算：实例绑上会话 → 改挂真会话；
+ *  还没绑 → 留着，退场归 reconcileUnboundPanes。 */
 export function reconcileWebInstances(bySession: Record<string, string>): void {
   for (const pane of Object.values(state.panes)) {
     if (!pane.sessionId) continue;
     const live = bySession[pane.sessionId];
     if (live === undefined) {
       if (pane.poppedOut) continue; // 弹出窗那边自己订阅同一帧清理
+      const unbound = pane.sessionId === pane.instanceId;
+      const sessionId = unbound
+        ? Object.keys(bySession).find((sid) => bySession[sid] === pane.instanceId)
+        : undefined;
+      if (sessionId) {
+        set({ ...state, panes: { ...state.panes, [pane.paneId]: { ...pane, sessionId } } });
+        continue;
+      }
+      if (unbound) continue;
       closePane(pane.paneId);
     } else if (live !== pane.instanceId && !pane.poppedOut) {
       set({
         ...state,
         panes: { ...state.panes, [pane.paneId]: { ...pane, instanceId: live } },
       });
+    }
+  }
+}
+
+/** 未建档实例的 pane（sessionId = instanceId）按活实例快照对账（push 'agentInstances'
+ *  帧）：实例退场而始终没绑上会话 → 清掉。 */
+export function reconcileUnboundPanes(liveIds: ReadonlySet<string>): void {
+  for (const pane of Object.values(state.panes)) {
+    if (pane.sessionId === pane.instanceId && !pane.poppedOut && !liveIds.has(pane.instanceId)) {
+      closePane(pane.paneId);
     }
   }
 }

@@ -312,6 +312,13 @@ export interface AssetSurface {
   ignore(relPath: string): boolean;
 }
 
+/**
+ * 新会话卡片（会话行）何时出现：
+ * - `launch`：起手即有身份（启动就发会话级 hook，或 `precreate` 预建），卡片随即进列表；
+ * - `first-turn`：首个回合的 hook 才带身份，卡片要等首条消息——新会话得先落进终端。
+ */
+export type SessionCardTiming = 'launch' | 'first-turn';
+
 /** resume 执行规格——`args` 签名对齐 `resume-runner.ts` 现状调用（sessionId, prompt）。 */
 export interface ResumeCommandSpec {
   /** false = 该 harness 无 resume 对等物（501 语义）。 */
@@ -388,6 +395,8 @@ export interface ResumeCommandSpec {
    * 靠它消除「占位卡永不退场」。null = 预建失败，调用方回落裸起（照常可用）。
    */
   precreate?(cwd: string): Promise<string | null>;
+  /** 新会话卡片何时出现（见 `SessionCardTiming`）。缺省 = `launch`。 */
+  cardAt?: SessionCardTiming;
 }
 
 /**

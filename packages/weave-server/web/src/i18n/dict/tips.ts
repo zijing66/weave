@@ -75,6 +75,7 @@ export const tipsZh = {
   'tips.boot.29': '通知通道可按类型开闸：开启图片/文件/卡片后，会话里的 AI 能直接把结果发到对应群',
   'tips.boot.30': '飞书/钉钉可接应用机器人：通道只填凭据，目标群在项目或会话里指定，能发文件',
   'tips.boot.31': '启动条目运行后的窗口能实时预览：实例行点「预览」，对话头部也有同一个入口',
+  'tips.boot.32': 'antigravity 的新会话先落在终端里：发出第一条消息后，它才进入会话列表',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -146,4 +147,5 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.boot.29': 'Notification channels can be opened per type: once images/files/cards are allowed, AI in a session can send results straight to the group',
   'tips.boot.30': 'Lark/DingTalk app bots are supported: the channel holds only credentials, the target group is set per project or session, and files can be sent',
   'tips.boot.31': 'Windows launched by an entry can be previewed live: use Preview on the instance row, or the same button in the conversation header',
+  'tips.boot.32': 'A new antigravity session opens in the terminal first: it joins the session list after you send the first message',
 };

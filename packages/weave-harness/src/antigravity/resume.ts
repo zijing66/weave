@@ -34,4 +34,6 @@ export const ANTIGRAVITY_RESUME: ResumeCommandSpec = {
   minVersion: '1.5.20',
   launchEnv: () => agyLaunchEnv(),
   resolveBin: () => agyBinPath(),
+  // 裸起不发任何 hook，conversationId 要到首个回合才有：卡片跟着首条消息走
+  cardAt: 'first-turn',
 };
