@@ -33,6 +33,7 @@
   - 转录行的信封包裹（agy 的 `<USER_REQUEST>`）要在归一器里剥，别把信封当正文入库。
   - **行型清单必须含错误行**：转录/rollout 里的 error 类行型（agy 的 `ERROR_MESSAGE`）要归一成独立事件入词表——漏了它，失败回合在对话与事件链里全隐形（弃回合连 Stop 都没有，错误行是唯一证据）。错误行不是回合开/关信号、不是工具事件，别挂进 `HARNESS_TOOL_EVENTS` 与 lifecycle。
   - **hook 触发集按宿主形态分账**：headless 与 TUI 的触发集分别实测，capture 订阅集取并集、归一层按形态容错。宿主把用户输入装进收尾载荷（agy Stop 的 `lastUserInput`）时，`HARNESS_LIFECYCLE.open` 在该形态下不发的坑会传导到 `last_ups` SQL 判据 ⇒ autoDelete/promptless/turnOpen 全体失真（见 SKILL.md §4.6）。
+  - **回合开合认宿主自己的信号，不只认 `open`**（SKILL.md §2 第 3d 条）：`open` 只由兜底源合成时，必须在 `HARNESS_LIFECYCLE.<harness>.turnStart` 声明宿主开始干活时发出的事件（必填，没有就写空；agy = `PreInvocation`）。实测顺序（含「兜底合成的 `open` 先于 `SessionStart` 到账」）写进服务端回放测试。
   - 4KB 封顶裁剪（`capFields`）只用于 tool_input/toolResponse——对话正文载体（prompt / last_assistant_message）不裁，渲染块引用行挂在回复末尾会被截断。
 
 ### capture ★（hook 声明安装）

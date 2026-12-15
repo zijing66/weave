@@ -165,6 +165,13 @@ describe('prompt_hash（开轮事件正文剔除宿主生成文本后的 hash，
     }
   });
 
+  it('折叠标记嵌在正文中间：宿主在标记两侧塞的换行不算正文，与发送侧原文同一个 hash', () => {
+    const sent = '前半段手敲的粘贴进来的内容后半段手敲的';
+    const recorded =
+      '前半段手敲的\n\n<pasted_content id="05ec">\n粘贴进来的内容\n</pasted_content id="05ec">\n\n后半段手敲的';
+    expect(promptHashOf(recorded)).toBe(promptHashOf(sent));
+  });
+
   it('findPromptHashSince / listPromptsSince：只看同一会话、某时刻之后的开轮事件', () => {
     const d = db();
     try {

@@ -393,15 +393,11 @@ export function promptMatchesMessage(
 /**
  * 剔除宿主生成文本后的正文——落库 hash（`hook_events.prompt_hash`）与重发快路径
  * 共用的归一口径，两侧必须同形。宿主加在用户正文外的只有三类：会话间消息外壳、
- * 超长粘贴折叠标记、图片占位符（2026-12-15 全库清点）；发送侧（投递行正文）过
- * 同一函数是无操作，故两侧算出的 hash 可以直接比。折叠空白吸收标记两侧多出的
- * 换行。
+ * 超长粘贴折叠标记、图片占位符（2026-12-15 全库清点）。空白全部去掉：折叠标记
+ * 嵌在正文中间时，宿主在标记两侧塞的换行原处未必有空白，留着两侧就对不上。
  */
 export function canonicalPromptText(text: string): string {
-  return normalizePromptText(text)
-    .replace(/\[Image #\d+\]/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return stripSpace(normalizePromptText(text).replace(/\[Image #\d+\]/gi, ''));
 }
 
 /** `canonicalPromptText` 的 SHA-256（十六进制）。 */

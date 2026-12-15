@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import type { Harness } from '@weavecode/core';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -51,10 +52,15 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
     fetch(`http://127.0.0.1:${port}${p}`, { method, headers: auth, body: JSON.stringify(body) });
 
   /** 采集链路的落库端（与 inbox worker 入库同形），供 API 用例造数据。 */
-  const seed = (sessionId: string, eventType: string, raw: object = {}): InboxRecord => {
+  const seed = (
+    sessionId: string,
+    eventType: string,
+    raw: object = {},
+    source: Harness = 'claude',
+  ): InboxRecord => {
     const input = {
       projectId,
-      source: 'claude' as const,
+      source,
       eventType,
       sessionId,
       payload: JSON.stringify({ eventType, raw }),
@@ -370,6 +376,33 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
     expect(sessions.turnOpenOf('sess-queued')).toBe(false);
     seed('sess-queued', 'PostToolUse');
     expect(sessions.turnOpenOf('sess-queued')).toBe(true);
+  });
+
+  it('回合在跑认宿主自己的开轮信号：agy 首个回合（UserPromptSubmit 先到、SessionStart 后到）不判「已收尾」', async () => {
+    const turnOf = async (sessionId: string) => {
+      const { sessions: rows } = (await (await get('/sessions')).json()) as {
+        sessions: Array<{ sessionId: string; turnOpen?: boolean }>;
+      };
+      return rows.find((s) => s.sessionId === sessionId)!.turnOpen;
+    };
+    const agy = (eventType: string, raw: object = {}) => seed('sess-agy', eventType, raw, 'antigravity');
+
+    // agy TUI 实测顺序（2026-12-15）：UserPromptSubmit 由兜底源轮询合成、先到；
+    // SessionStart 在首条 prompt 时才发（起落标记算收尾）——只认 open 整轮判关
+    agy('UserPromptSubmit');
+    agy('SessionStart');
+    agy('PreInvocation');
+    expect(await turnOf('sess-agy')).toBe(true);
+
+    // 一次 LLM 调用收尾不是回合收尾：到 Stop 之前都判开
+    agy('PostInvocation');
+    agy('PreInvocation');
+    expect(await turnOf('sess-agy')).toBe(true);
+    expect(sessions.turnOpenOf('sess-agy')).toBe(true);
+
+    agy('Stop', { termination_reason: 'NO_TOOL_CALL' });
+    expect(await turnOf('sess-agy')).toBe(false);
+    expect(sessions.turnOpenOf('sess-agy')).toBe(false);
   });
 
   it('lastMainEventAtOf：SubagentStop 不算主回合事件（后台收尾不该盖掉中断标记）', async () => {

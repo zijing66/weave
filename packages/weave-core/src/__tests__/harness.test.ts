@@ -3,6 +3,7 @@ import {
   HARNESS_COMPACTION,
   HARNESS_EVENTS,
   HARNESS_LIFECYCLE,
+  HARNESS_NAMES,
   INJECTABLE_EVENTS,
   TITLE_EFFECTIVE_EVENTS,
   effortLevelsForModel,
@@ -54,6 +55,7 @@ describe('HARNESS_LIFECYCLE', () => {
   it('claude 分组关键字段（D7 表形）', () => {
     expect(HARNESS_LIFECYCLE.claude).toEqual({
       open: 'UserPromptSubmit',
+      turnStart: [],
       close: ['Stop', 'StopFailure'],
       closeFailed: ['StopFailure'],
       sessionMarkers: ['SessionStart', 'SessionEnd'],
@@ -66,6 +68,7 @@ describe('HARNESS_LIFECYCLE', () => {
   it('codex：TurnAborted 只进 close 不进 closeFailed（用户自己断的不算失败）', () => {
     expect(HARNESS_LIFECYCLE.codex).toEqual({
       open: 'UserPromptSubmit',
+      turnStart: [],
       close: ['Stop', 'TurnAborted'],
       closeFailed: [],
       sessionMarkers: ['SessionStart', 'SessionEnd'],
@@ -75,12 +78,28 @@ describe('HARNESS_LIFECYCLE', () => {
     });
   });
 
-  it('开/关组与标记事件都在采集面内（表外事件收不到，分组会失效）', () => {
-    for (const harness of ['claude', 'codex'] as const) {
+  it('开/关组、标记与开轮信号都在采集面内（表外事件收不到，分组会失效）', () => {
+    for (const harness of HARNESS_NAMES) {
       const spec = HARNESS_LIFECYCLE[harness];
-      const names = [spec.open, ...spec.close, ...spec.closeFailed, ...spec.sessionMarkers];
+      const names = [spec.open, ...spec.turnStart, ...spec.close, ...spec.closeFailed, ...spec.sessionMarkers];
       for (const name of names) expect(HARNESS_EVENTS[harness]).toContain(name);
     }
+  });
+
+  it('开轮信号不得同时是收尾信号（服务端判据跨 harness 取并集，同名即自相矛盾）', () => {
+    const closing = new Set<string>();
+    for (const spec of Object.values(HARNESS_LIFECYCLE)) {
+      for (const name of spec.close) closing.add(name);
+      for (const name of spec.sessionMarkers) closing.add(name);
+      if (spec.sessionExit) closing.add(spec.sessionExit);
+    }
+    for (const spec of Object.values(HARNESS_LIFECYCLE)) {
+      for (const name of spec.turnStart) expect(closing.has(name)).toBe(false);
+    }
+  });
+
+  it('antigravity：回合在跑认宿主自己的 PreInvocation（open 靠兜底合成，到账早于算收尾的 SessionStart）', () => {
+    expect(HARNESS_LIFECYCLE.antigravity.turnStart).toEqual(['PreInvocation']);
   });
 });
 

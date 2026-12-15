@@ -94,24 +94,24 @@ export const HARNESS_EVENTS = {
   ] as const,
   /**
    * Antigravity 采集（主源 = agy hooks，兜底尾读 brain transcript JSONL）——
-   * 事件名是规范名，agy 线名由 adapter 归一。headless `-p` 实测只触发
-   * SessionStart / PreInvocation / PostInvocation / Stop；TUI 全事件可用，
-   * UserPromptSubmit / PreToolUse / PostToolUse 按 TUI 口径登记（capture 装
-   * 的是 TUI 会话）。SessionEnd 线名存在（`HARNESS_EVENTS` 词表校验过），何时
-   * 发未实测——先登记，捕获不到即如实缺行。
+   * 事件名是规范名，agy 线名由 adapter 归一。headless `-p` 与 TUI（1.5.25，
+   * 2026-12-15 长会话实测）触发的都是 SessionStart / PreInvocation /
+   * PostInvocation / Stop；UserPromptSubmit / PreToolUse / PostToolUse 订阅着
+   * 但宿主不发，登记只为宿主哪天发了即生效。SessionEnd 线名存在
+   * （`HARNESS_EVENTS` 词表校验过），何时发未实测——先登记，捕获不到即如实缺行。
    */
   antigravity: [
-    /** 会话开始：hook 的 `SessionStart`，或 transcript 首行 `USER_INPUT`（兜底）。 */
+    /** 会话开始：hook 的 `SessionStart`——首条 prompt 时才发，不是进程启动时。 */
     'SessionStart',
-    /** 用户输入：hook 的 `UserPromptSubmit`（TUI），或 transcript `USER_INPUT` 行（兜底）。 */
+    /** 用户输入：transcript `USER_INPUT` 行（兜底源轮询合成）。 */
     'UserPromptSubmit',
     /** 一次 LLM 调用开始（agy 线名 `PreInvocation` 同名直译——无 claude 对应行，独占登记）。 */
     'PreInvocation',
     /** 一次 LLM 调用收尾（agy 线名 `PostInvocation`）。 */
     'PostInvocation',
-    /** 工具调用前（agy 线名 `PreToolUse`，支持 matcher；headless 不发）。 */
+    /** 工具调用前（agy 线名 `PreToolUse`，支持 matcher；实测未触发）。 */
     'PreToolUse',
-    /** 工具执行收尾（hook 的 `PostToolUse`；transcript 兜底读 `PLANNER_RESPONSE` 轮次）。 */
+    /** 工具执行收尾（hook 的 `PostToolUse`；实测未触发）。 */
     'PostToolUse',
     /** 回合收尾（hook 的 `Stop`，带 terminationReason / fullyIdle / lastUserInput）。 */
     'Stop',
@@ -135,7 +135,7 @@ export const HARNESS_EVENTS = {
 export const HARNESS_TOOL_EVENTS = {
   claude: ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'] as const,
   codex: ['PostToolUse'] as const,
-  /** agy：PreToolUse 在 headless 不发（实测），TUI 口径算回合在跑。 */
+  /** agy：两个工具 hook 订阅着、实测未触发——回合在跑的信号见 `HARNESS_LIFECYCLE.antigravity.turnStart`。 */
   antigravity: ['PreToolUse', 'PostToolUse'] as const,
 } satisfies Record<Harness, readonly string[]>;
 
@@ -240,6 +240,13 @@ export type LocalInstructionSemantics = (typeof HARNESS_LOCAL_INSTRUCTION_FILES)
 export interface HarnessLifecycle {
   /** 开启一个 turn 组的事件（组头）。 */
   open: string;
+  /**
+   * 宿主开始干活时自己发出的开轮信号（`open` 与工具事件之外；没有就写空）。
+   * `open` 是分组头，未必由宿主即时发出：靠拉取式兜底合成的 `open` 到账时刻不定，
+   * 宿主的会话启动标记又可能晚于它（起落标记算收尾）⇒ 这种 harness 不在这里声明
+   * 宿主自己的信号，首个回合就整轮判「已收尾」。
+   */
+  turnStart: readonly string[];
   /** 关闭组的事件（一轮对话结束，含失败收尾）。 */
   close: readonly string[];
   /** `close` 里**非正常**收尾的那部分（组头照「未正常结束」标，不冒充正常闭环）。 */
@@ -272,6 +279,7 @@ export interface HarnessLifecycle {
 export const HARNESS_LIFECYCLE = {
   claude: {
     open: 'UserPromptSubmit',
+    turnStart: [],
     close: ['Stop', 'StopFailure'],
     closeFailed: ['StopFailure'],
     sessionMarkers: ['SessionStart', 'SessionEnd'],
@@ -287,6 +295,7 @@ export const HARNESS_LIFECYCLE = {
    */
   codex: {
     open: 'UserPromptSubmit',
+    turnStart: [],
     close: ['Stop', 'TurnAborted'],
     closeFailed: [],
     sessionMarkers: ['SessionStart', 'SessionEnd'],
@@ -297,11 +306,15 @@ export const HARNESS_LIFECYCLE = {
   /**
    * agy（headless 实测：Stop 带 terminationReason/fullyIdle；SessionStart 在
    * 会话首条 prompt 时发）。closeFailed 恒空：Stop 的 terminationReason 何时
-   * 表「失败收尾」未实测，不冒充分类。headless 没有 UserPromptSubmit——兜底
-   * 路径（transcript USER_INPUT 行）由 adapter 归一出该事件名。
+   * 表「失败收尾」未实测，不冒充分类。UserPromptSubmit 由兜底源轮询合成
+   * （TUI 与 headless 都没有这条 hook），常常早于首条 prompt 时才发的
+   * SessionStart 到账，而 SessionStart 算收尾 ⇒ 首个回合要认宿主自己的
+   * PreInvocation 才判得开。
    */
   antigravity: {
     open: 'UserPromptSubmit',
+    /** 每次 LLM 调用开始都发；PostInvocation 只是一次调用收尾，不是信号。 */
+    turnStart: ['PreInvocation'],
     close: ['Stop'],
     closeFailed: [],
     sessionMarkers: ['SessionStart', 'SessionEnd'],

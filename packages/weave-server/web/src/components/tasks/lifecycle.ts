@@ -13,6 +13,7 @@ import type {
 export const HARNESS_LIFECYCLE = {
   claude: {
     open: 'UserPromptSubmit',
+    turnStart: [],
     close: ['Stop', 'StopFailure'],
     closeFailed: ['StopFailure'],
     sessionMarkers: ['SessionStart', 'SessionEnd'],
@@ -22,6 +23,7 @@ export const HARNESS_LIFECYCLE = {
   },
   codex: {
     open: 'UserPromptSubmit',
+    turnStart: [],
     close: ['Stop', 'TurnAborted'],
     closeFailed: [],
     sessionMarkers: ['SessionStart', 'SessionEnd'],
@@ -31,6 +33,7 @@ export const HARNESS_LIFECYCLE = {
   },
   antigravity: {
     open: 'UserPromptSubmit',
+    turnStart: ['PreInvocation'],
     close: ['Stop'],
     closeFailed: [],
     sessionMarkers: ['SessionStart', 'SessionEnd'],

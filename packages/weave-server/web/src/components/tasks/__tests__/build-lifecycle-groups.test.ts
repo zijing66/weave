@@ -176,6 +176,7 @@ describe('buildLifecycleGroups', () => {
   it('表驱动：注入非 claude 表按表分组，claude 事件名不被硬编码识别', () => {
     const synthetic = {
       open: 'TurnOpen',
+      turnStart: [],
       close: ['TurnClose'],
       closeFailed: [],
       sessionMarkers: ['EpochStart', 'EpochEnd'],
@@ -199,6 +200,22 @@ describe('buildLifecycleGroups', () => {
     expect(groups[1]!.subagentStops).toBe(1); // 只认表内的 ChildDone
     expect(groups[1]!.open).toBeUndefined(); // 只认表内的 TurnClose
     expect(groups[0]!.events.map((e) => e.id)).toEqual([1]);
+  });
+
+  it('开轮信号（turnStart）不当分组头：agy 一个回合里的多次 LLM 调用仍是一组', () => {
+    const groups = buildLifecycleGroups(
+      [
+        promptEvent(1, '合并提交'),
+        event(2, 'PreInvocation'),
+        event(3, 'PostInvocation'),
+        event(4, 'PreInvocation'),
+        event(5, 'Stop'),
+      ],
+      [],
+      HARNESS_LIFECYCLE.antigravity,
+    );
+    expect(groups.map((g) => g.id)).toEqual(['turn:1']);
+    expect(groups[0]!.events.map((e) => e.id)).toEqual([1, 2, 3, 4, 5]);
   });
 
   it('prompt 取 payload.raw.prompt；缺失/坏 payload 无 prompt 字段', () => {
