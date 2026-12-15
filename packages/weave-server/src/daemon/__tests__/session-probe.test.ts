@@ -67,10 +67,14 @@ describe('SessionProbe', () => {
     expect(probe.transcriptPathOf('s1')).toBe(file);
   });
 
-  it('标记晚于最后一条事件才算中断（自愈：之后任何事件都盖过它）', () => {
+  it('标记之后转录里开了新一轮：标记晚于最后一条事件才算中断（之后任何事件都盖过它）', () => {
     const file = tmpFile();
     const at = '2026-01-02T03:00:00.000Z';
-    writeFileSync(file, markerLine(at) + '\n');
+    // 标记之后用户又发了一条（转录里有新的用户输入，不再是最后一条对话条目）
+    writeFileSync(
+      file,
+      markerLine(at) + '\n' + JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content: '继续' } }) + '\n',
+    );
     const probe = new SessionProbe();
     probe.noteTranscript('s1', file);
 
@@ -80,6 +84,25 @@ describe('SessionProbe', () => {
     expect(probe.interruptedAt('s1', new Date(marker + 1000).toISOString())).toBeNull();
     // 同一时刻不算「晚于」
     expect(probe.interruptedAt('s1', at)).toBeNull();
+  });
+
+  it('标记是转录最后一条对话条目时，其后的非回合事件（切模型 / 工具收尾）不盖过它', () => {
+    const file = tmpFile();
+    const at = '2026-01-02T03:00:00.000Z';
+    writeFileSync(
+      file,
+      markerLine(at) + '\n' + JSON.stringify({ type: 'attachment', timestamp: '2026-01-02T03:00:01.000Z' }) + '\n',
+    );
+    const probe = new SessionProbe();
+    probe.noteTranscript('s1', file);
+
+    const later = new Date(Date.parse(at) + 60_000).toISOString();
+    expect(probe.interruptedAt('s1', later)).toBe(Date.parse(at));
+
+    // 标记之后转录里真有了新一轮的输出 → 仍按「晚于最后一条事件」判
+    appendFileSync(file, JSON.stringify({ type: 'assistant', timestamp: '2026-01-02T03:01:00.000Z' }) + '\n');
+    expect(probe.interruptedAt('s1', later)).toBeNull();
+    expect(probe.interruptedAt('s1', new Date(Date.parse(at) - 1000).toISOString())).toBe(Date.parse(at));
   });
 
   it('codex 的 rollout turn_aborted 行同样算中断标记（两套格式各归各的 adapter）', () => {

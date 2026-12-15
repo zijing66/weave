@@ -2,6 +2,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { HARNESS_LIFECYCLE, type Harness } from '@weavecode/core';
 import { readDaemonSettingsSync, DEFAULT_EVENT_RETENTION_DAYS } from '../daemon/settings.js';
 import { scopeProjectsFilter } from '../daemon/caller-scope.js';
+import { promptHashOf } from '../hooks/delivery/ack-gate.js';
 
 export interface HookEventInput {
   projectId: number;
@@ -37,8 +38,8 @@ export class HookEventRepository {
     // 预编译语句复用：insert 是每 hook 事件的热路径（spool 回灌可达千条），
     // 不再逐次 prepare。
     this.insertEvent = db.prepare(
-      `INSERT INTO hook_events (project_id, source, event_type, session_id, payload, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO hook_events (project_id, source, event_type, session_id, payload, created_at, prompt_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     this.pruneByCutoff = db.prepare('DELETE FROM hook_events WHERE created_at < ?');
   }
@@ -54,15 +55,7 @@ export class HookEventRepository {
   /** Append-only insert. Returns the new row id. */
   insert(input: HookEventInput): number {
     this.pruneExpired();
-    const result = this.insertEvent.run(
-      input.projectId,
-      input.source,
-      input.eventType,
-      input.sessionId ?? null,
-      input.payload,
-      input.createdAt ?? new Date().toISOString(),
-    );
-    return Number(result.lastInsertRowid);
+    return this.insertOne(input);
   }
 
   /** 批量插入（spool 积压回灌）：单事务 + 一次 prune，返回新行 id 列表。 */
@@ -71,23 +64,93 @@ export class HookEventRepository {
     const ids: number[] = [];
     this.db.exec('BEGIN IMMEDIATE'); // deferred 升级写锁时 busy_timeout 不重试，见 settings.ts writeMap
     try {
-      for (const input of inputs) {
-        const result = this.insertEvent.run(
-          input.projectId,
-          input.source,
-          input.eventType,
-          input.sessionId ?? null,
-          input.payload,
-          input.createdAt ?? new Date().toISOString(),
-        );
-        ids.push(Number(result.lastInsertRowid));
-      }
+      for (const input of inputs) ids.push(this.insertOne(input));
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
     }
     return ids;
+  }
+
+  /**
+   * 开轮事件（与 inbox-worker 的回执判据同一事件名）入库即记正文 hash——剔除宿主
+   * 生成文本后算（算法唯一实现 = ack-gate 的 `promptHashOf`），投递重发按它查
+   * 「这条消息进没进会话」。其余事件不记。
+   */
+  private insertOne(input: HookEventInput): number {
+    const result = this.insertEvent.run(
+      input.projectId,
+      input.source,
+      input.eventType,
+      input.sessionId ?? null,
+      input.payload,
+      input.createdAt ?? new Date().toISOString(),
+      input.eventType === 'UserPromptSubmit' ? promptHashOf(promptOf(input.payload)) : null,
+    );
+    return Number(result.lastInsertRowid);
+  }
+
+  /** 该会话自 `sinceIso` 起正文 hash 相同的开轮事件 id（重发复核的快路径）；没有 = null。 */
+  findPromptHashSince(sessionId: string, promptHash: string, sinceIso: string): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM hook_events
+         WHERE session_id = ? AND prompt_hash = ? AND created_at >= ?
+         ORDER BY id LIMIT 1`,
+      )
+      .get(sessionId, promptHash, sinceIso);
+    return row == null ? null : Number(row.id);
+  }
+
+  /**
+   * 该会话自 `sinceIso` 起的开轮事件（id 升序）的正文：hash 没命中时按文本比对规则
+   * 逐条认的回落路径——归一漏掉一类宿主改写时 hash 会整类失配，文本规则兜住。
+   */
+  listPromptsSince(
+    sessionId: string,
+    sinceIso: string,
+    limit = 2000,
+  ): Array<{ id: number; prompt: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, json_extract(payload, '$.raw.prompt') AS prompt FROM hook_events
+         WHERE session_id = ? AND event_type = 'UserPromptSubmit' AND created_at >= ?
+         ORDER BY id LIMIT ?`,
+      )
+      .all(sessionId, sinceIso, limit) as Array<{ id: number; prompt: string | null }>;
+    return rows.map((row) => ({ id: Number(row.id), prompt: row.prompt ?? '' }));
+  }
+
+  /**
+   * 存量开轮事件补算 `prompt_hash`：升级后 daemon 启动时跑一次，分批事务、批间让出
+   * 事件循环。没有正文的开轮事件也写（空串的 hash），否则每次启动都会被重新捞出。
+   * 返回本次补算的行数。
+   */
+  async backfillPromptHash(): Promise<number> {
+    const pick = this.db.prepare(
+      `SELECT id, payload FROM hook_events
+       WHERE event_type = 'UserPromptSubmit' AND prompt_hash IS NULL AND id > ?
+       ORDER BY id LIMIT ?`,
+    );
+    const fill = this.db.prepare('UPDATE hook_events SET prompt_hash = ? WHERE id = ?');
+    let afterId = 0;
+    let filled = 0;
+    for (;;) {
+      const rows = pick.all(afterId, 500) as Array<{ id: number; payload: string }>;
+      if (rows.length === 0) return filled;
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const row of rows) fill.run(promptHashOf(promptOf(row.payload)), row.id);
+        this.db.exec('COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
+      afterId = Number(rows[rows.length - 1].id);
+      filled += rows.length;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
   }
 
   /**
@@ -390,6 +453,17 @@ function likeEscape(q: string): string {
 
 function strOf(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null;
+}
+
+/** 载荷里的用户消息正文（`raw.prompt`）；缺失、非字符串或坏载荷按空串（与回执闸
+ *  拿不到正文时的口径一致）。 */
+function promptOf(payload: string): string {
+  try {
+    const prompt = (JSON.parse(payload) as { raw?: { prompt?: unknown } }).raw?.prompt;
+    return typeof prompt === 'string' ? prompt : '';
+  } catch {
+    return '';
+  }
 }
 
 function toHookEvent(row: Record<string, unknown>): HookEventRow {

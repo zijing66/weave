@@ -16,7 +16,7 @@ import type { EnsureOpenResult } from '../daemon/session-open.js';
  * 派生，三 harness 通用）；进程死 = `pidAliveOf` 三态；cron = activity 槽
  * `cronsOf` 快照（最后一条 Stop/SubagentStop 报的声明性全集，死会话不会再有新
  * 快照，最后一份就是它生前的账）；headless 形态 = `agentInstances.unsettledBySession`
- * （web 起的会话建档即绑；对账成 failed 的行也算，exited 不算）。
+ * （web 起的会话建档即绑；只认最近一行——对账成 failed 的行也算，exited 不算）。
  */
 
 /** 会话拉起冷却：resume 起手宿主补 SessionStart 会把 turnOpen 重置、

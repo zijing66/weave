@@ -18,7 +18,6 @@ import { HookEventBus, type HookBusMessage } from '../bus.js';
 import { HeadlessRunner, type SpawnLike } from '../headless-runner.js';
 import {
   MessageDeliverer,
-  promptAbsentFromScreen,
   promptTailOf,
   screenTailMatches,
   type MessageDelivererDeps,
@@ -125,6 +124,16 @@ describe('MessageDeliverer 裁决表', () => {
 
   const pushEvent = (sessionId: string, eventType: string, source: 'claude' | 'codex' = 'claude') =>
     events.insert({ projectId, source, eventType, sessionId, payload: '{}' });
+
+  /** 开轮事件入库（正文 = 宿主记下的用户消息原文）；返回事件 id。 */
+  const pushPrompt = (sessionId: string, prompt: string) =>
+    events.insert({
+      projectId,
+      source: 'claude',
+      eventType: 'UserPromptSubmit',
+      sessionId,
+      payload: JSON.stringify({ raw: { prompt } }),
+    });
 
   /** 把 last_seen 推回新会话豁免窗之外（判活的「不是新鲜会话」前提）。 */
   const backdateLastSeen = (sessionId: string) =>
@@ -1453,15 +1462,16 @@ describe('MessageDeliverer 裁决表', () => {
     inbox.close();
   });
 
-  it('重发「已贴进框、没回执」的终端投递只补回车——重贴会把正文与图在框里叠一份', async () => {
+  /** 重发夹具：会话有 pane-1、层② 可用、带读屏通道（重发不许读它）。 */
+  const resendFixture = (extra: Partial<MessageDelivererDeps> = {}) => {
     db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
-    const fake = createFakeSpawn();
     const sendText = vi.fn().mockResolvedValue(undefined);
     const sendKeys = vi.fn().mockResolvedValue(undefined);
+    const getPaneText = vi.fn(async () => '❯');
     const { surface } = relaySurface();
     const deliverer = new MessageDeliverer(
       makeDeps({
-        spawnImpl: fake.spawnImpl,
+        spawnImpl: createFakeSpawn().spawnImpl,
         surfaceFor: () => surface,
         bin: 'fake-relay',
         terminal: {
@@ -1470,103 +1480,197 @@ describe('MessageDeliverer 裁决表', () => {
           sendText,
           sendKeys,
           closePane: vi.fn(),
+          getPaneText,
         },
+        ...extra,
       }),
     );
     pushEvent(SESSION_ID, 'Stop');
+    return { deliverer, sendText, sendKeys, getPaneText };
+  };
 
+  /** 发一条层② 终端投递并等到它落 delivered（未回执）；返回消息 id。 */
+  const sendUnacked = async (deliverer: MessageDeliverer, text: string): Promise<string> => {
     const sent = await deliverer.send({
       toSessionId: SESSION_ID,
-      text: 'no ack after paste',
+      text,
       mode: 'prompt',
       fromKind: 'dashboard',
       oneWay: true,
     });
     const id = (sent as { messageId: string }).messageId;
     await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered' }));
+    return id;
+  };
 
-    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivering' });
-    await vi.waitFor(() => expect(sendKeys).toHaveBeenCalledWith('pane-1', '\r'));
+  it('重发「疑似未送达」：会话记录里已有这条（只是回执没对上）→ 按回执到收，一个键都不发', async () => {
+    const { deliverer, sendText, sendKeys, getPaneText } = resendFixture({
+      ackStallMs: 40,
+      ackStallReleaseMs: 200,
+    });
+    const id = await sendUnacked(deliverer, 'already in the session record');
+    await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ stale: true }));
+    // 开轮事件入了库，回执闸没认领上（这里直接入库，不经回执闸）
+    const eventId = pushPrompt(SESSION_ID, 'already in the session record');
+    const listPrompts = vi.spyOn(events, 'listPromptsSince');
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({
+      acked: true,
+      ackedEventId: eventId,
+      stale: false,
+      stalled: false,
+    });
+    expect(listPrompts).not.toHaveBeenCalled(); // hash 快路径命中，不走逐条文本比对
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(getPaneText).not.toHaveBeenCalled();
+  });
+
+  it('重发：hash 对不上（框里原有内容垫在前面）→ 回执比对规则兜底仍认得出', async () => {
+    const { deliverer, sendText, sendKeys } = resendFixture();
+    const id = await sendUnacked(deliverer, '继续');
+    pushPrompt(SESSION_ID, '先在框里的草稿\n继续');
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true, stale: false });
+    expect(sendKeys).not.toHaveBeenCalled();
     expect(sendText).toHaveBeenCalledTimes(1);
   });
 
-  it('重发：屏上没有这条正文（投递中途被打断、压根没贴进去）→ 整条重投，不再只补回车', async () => {
-    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
-    const fake = createFakeSpawn();
-    const sendText = vi.fn().mockResolvedValue(undefined);
-    const { surface } = relaySurface();
-    const deliverer = new MessageDeliverer(
-      makeDeps({
-        spawnImpl: fake.spawnImpl,
-        surfaceFor: () => surface,
-        bin: 'fake-relay',
-        terminal: {
-          available: () => true,
-          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
-          sendText,
-          sendKeys: vi.fn().mockResolvedValue(undefined),
-          closePane: vi.fn(),
-          getPaneText: vi.fn(async () => '❯'),
-        },
-      }),
+  it('重发：记录侧带超长粘贴折叠标记（闭合标记可带 id，包整条或嵌在中间）→ 剔除后 hash 一致', async () => {
+    const { deliverer, sendText, sendKeys } = resendFixture();
+    const text = '折叠标记在中间的一段超长正文，后半段是粘贴进来的内容，前半段是手敲的';
+    const id = await sendUnacked(deliverer, text);
+    pushPrompt(
+      SESSION_ID,
+      `<pasted_content>\n折叠标记在中间的一段超长正文，\n</pasted_content>\n后半段是粘贴进来的内容，前半段是手敲的`,
     );
-    pushEvent(SESSION_ID, 'Stop');
+    pushPrompt(SESSION_ID, '[Image #2] <pasted_content id="e8a1">\n别的消息\n</pasted_content id="e8a1">');
+    const listPrompts = vi.spyOn(events, 'listPromptsSince');
 
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true });
+    expect(listPrompts).not.toHaveBeenCalled();
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('重发：带图消息的记录侧多一枚图片占位符 → 剔除后 hash 一致，照样认领', async () => {
+    const { deliverer, sendText, sendKeys } = resendFixture();
+    const id = await sendUnacked(deliverer, 'image message with placeholder prefix');
+    pushPrompt(SESSION_ID, '[Image #1] image message with placeholder prefix');
+    const listPrompts = vi.spyOn(events, 'listPromptsSince');
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true });
+    expect(listPrompts).not.toHaveBeenCalled();
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('重发：hook 事件整组丢失、只有会话记录文件里有 → 照样认领（没有事件 id）', async () => {
+    const { deliverer, sendText, sendKeys } = resendFixture({
+      transcriptPathOf: () => 'C:/transcript/session.jsonl',
+      rewindSurfaceFor: () =>
+        ({
+          sessionRewindPoints: async () => [
+            { index: 0, text: 'older message', at: new Date(Date.now() - 60_000).toISOString() },
+            { index: 1, text: 'lost hook event but in transcript', at: new Date().toISOString() },
+          ],
+        }) as RewindSurface,
+    });
+    const id = await sendUnacked(deliverer, 'lost hook event but in transcript');
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true, stale: false });
+    expect(deliverer.getMessage(id)!.ackedEventId).toBeUndefined();
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('重发：投递报了失败、但记录里已有这条（写完才报错）→ 认领并落 delivered，不再重投', async () => {
+    const { deliverer, sendText, sendKeys } = resendFixture();
+    sendText.mockRejectedValueOnce(new Error('boom after the write'));
     const sent = await deliverer.send({
       toSessionId: SESSION_ID,
-      text: 'interrupted before the paste',
+      text: 'failed row but already recorded',
       mode: 'prompt',
       fromKind: 'dashboard',
       oneWay: true,
     });
     const id = (sent as { messageId: string }).messageId;
-    await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered' }));
+    await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ status: 'failed' }));
+    pushPrompt(SESSION_ID, 'failed row but already recorded');
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({
+      status: 'delivered',
+      acked: true,
+      stalled: false,
+      error: null,
+    });
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('重发：会话记录文件里同文案的那条早于这次发送 → 不算这条的证据', async () => {
+    const { deliverer, sendKeys } = resendFixture({
+      resendAckWaitMs: 0,
+      rewindSurfaceFor: () =>
+        ({
+          sessionRewindPoints: async () => [
+            { index: 0, text: 'same words sent earlier', at: new Date(Date.now() - 60_000).toISOString() },
+          ],
+        }) as RewindSurface,
+    });
+    const id = await sendUnacked(deliverer, 'same words sent earlier');
+
+    await deliverer.resend(id);
+    expect(sendKeys).toHaveBeenCalledWith('pane-1', '\r');
+  });
+
+  it('重发：待答提问挂着 → 409，一个键都不发（回车会替用户按下选项）；记录里有这条则照常认领', async () => {
+    let questionPending = false;
+    const { deliverer, sendText, sendKeys } = resendFixture({
+      blockedByQuestion: () => questionPending,
+    });
+    const id = await sendUnacked(deliverer, 'resend while a question is pending');
+    questionPending = true;
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: false, status: 409 });
+    expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered' });
+    expect(deliverer.getMessage(id)!.acked).not.toBe(true);
+
+    pushPrompt(SESSION_ID, 'resend while a question is pending');
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it('重发：记录里没有、正文还挂在输入框 → 只补一记回车，回执一到即收，不重贴', async () => {
+    const { deliverer, sendText, sendKeys, getPaneText } = resendFixture();
+    const id = await sendUnacked(deliverer, 'no ack after paste');
+
+    const pending = deliverer.resend(id);
+    await vi.waitFor(() => expect(sendKeys).toHaveBeenCalledWith('pane-1', '\r'));
+    deliverer.onSessionPrompt(SESSION_ID, 'no ack after paste', 4242);
+    await expect(pending).resolves.toMatchObject({ ok: true, status: 'delivered' });
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true, ackedEventId: 4242, stale: false });
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(getPaneText).not.toHaveBeenCalled();
+  });
+
+  it('重发：补回车后仍没有记录（投递中途被打断、压根没贴进去）→ 整条重投', async () => {
+    const { deliverer, sendText, sendKeys, getPaneText } = resendFixture({ resendAckWaitMs: 0 });
+    const id = await sendUnacked(deliverer, 'interrupted before the paste');
 
     await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true });
     await vi.waitFor(() => expect(sendText).toHaveBeenCalledTimes(2));
     expect(sendText).toHaveBeenLastCalledWith('pane-1', 'interrupted before the paste');
-    expect(deliverer.getMessage(id)?.stale).toBe(false);
-  });
-
-  it.each([
-    ['正文还挂在输入行', '❯ no ack after paste'],
-    ['正文开头还在屏上别处（已提交过，只是回执没对上）', '> no ack after paste\n● 好的，我来分析。\n❯'],
-  ])('重发：%s → 只补回车，不重贴', async (_name, screen) => {
-    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
-    const fake = createFakeSpawn();
-    const sendText = vi.fn().mockResolvedValue(undefined);
-    const sendKeys = vi.fn().mockResolvedValue(undefined);
-    const { surface } = relaySurface();
-    const deliverer = new MessageDeliverer(
-      makeDeps({
-        spawnImpl: fake.spawnImpl,
-        surfaceFor: () => surface,
-        bin: 'fake-relay',
-        terminal: {
-          available: () => true,
-          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
-          sendText,
-          sendKeys,
-          closePane: vi.fn(),
-          getPaneText: vi.fn(async () => screen),
-        },
-      }),
-    );
-    pushEvent(SESSION_ID, 'Stop');
-
-    const sent = await deliverer.send({
-      toSessionId: SESSION_ID,
-      text: 'no ack after paste',
-      mode: 'prompt',
-      fromKind: 'dashboard',
-      oneWay: true,
-    });
-    const id = (sent as { messageId: string }).messageId;
-    await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered' }));
-
-    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivering' });
-    await vi.waitFor(() => expect(sendKeys).toHaveBeenCalledWith('pane-1', '\r'));
-    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(sendKeys).toHaveBeenCalledTimes(1);
+    expect(deliverer.getMessage(id)).toMatchObject({ stale: false, stalled: false });
+    expect(getPaneText).not.toHaveBeenCalled();
   });
 
   it('层序随面变：编排域（非 oneWay）无 inbox 凭据时，中继先于终端', async () => {
@@ -4897,19 +5001,6 @@ describe('提交确认探针判据（promptTailOf / screenTailMatches）', () =>
       '──────',
     ];
     expect(screenTailMatches(screen.join('\n'), promptTailOf('写入：runtime组件开发规则落地说明.md'))).toBe(false);
-  });
-
-  it('重发判据：屏上有输入行、而哪儿都没有这条正文，才算没进框', () => {
-    const text = 'weave内置skill与superagent的管理会话手法，有没有说明到';
-    expect(promptAbsentFromScreen('❯', text)).toBe(true);
-    // 在框（挂在输入行 / 折叠摘要）与已提交（对话流里有开头）都不算
-    expect(promptAbsentFromScreen(`❯ ${text}`, text)).toBe(false);
-    expect(promptAbsentFromScreen('❯ [Pasted text #1 +30 lines]', text)).toBe(false);
-    expect(promptAbsentFromScreen(`> ${text}\n● 好的\n❯`, text)).toBe(false);
-    // 屏上没有输入行（对话框/面板开着）：正文在哪儿无从判断，不当作没进框
-    expect(promptAbsentFromScreen('Choose an option\n1. yes\n2. no', text)).toBe(false);
-    // 正文折行显示在对话流里：空白归一后照样认得出开头
-    expect(promptAbsentFromScreen(`> ${text.slice(0, 10)}\n  ${text.slice(10)}\n❯`, text)).toBe(false);
   });
 });
 

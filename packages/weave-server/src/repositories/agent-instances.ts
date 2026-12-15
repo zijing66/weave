@@ -203,18 +203,20 @@ export class AgentInstanceRepository {
     ).map(fromRow);
   }
 
-  /** 某会话名下有没有「没退出记录」的 headless 实例行——会话自动拉起的形态判据。
+  /** 某会话**最近一次** headless 实例是不是「没有退出记录」——会话自动拉起的形态判据。
    *  不能只认活行：重启电脑后 daemon 一连上 Host 就把旧实例行对账成 failed（早于
-   *  拉起首轮扫描）。exited 不算：Host 见过它退出，多半是用户关的终端。 */
+   *  拉起首轮扫描）。也不能认「有没有 unsettled 行」：那些 failed 旧行一直留着，之后
+   *  用户重开又手动关掉（新行 exited），按旧行判就会把手动关掉的会话也拉起。
+   *  exited 不算：Host 见过它退出 = 用户关的终端。 */
   unsettledBySession(harnessSessionId: string): boolean {
-    return (
-      this.db
-        .prepare(
-          `SELECT 1 FROM agent_instances
-           WHERE harness_session_id = ? AND execution_mode = 'headless' AND status != 'exited' LIMIT 1`,
-        )
-        .get(harnessSessionId) != null
-    );
+    const row = this.db
+      .prepare(
+        `SELECT status FROM agent_instances
+         WHERE harness_session_id = ? AND execution_mode = 'headless'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(harnessSessionId) as { status?: string } | undefined;
+    return row != null && row.status !== 'exited';
   }
 
   /** osPid 随 Host 对账刷新；harnessSessionId 不传时保原值（对账路径不冲掉 ingest 绑上的会话）。 */

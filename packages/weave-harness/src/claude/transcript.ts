@@ -24,9 +24,25 @@ function contentText(content: unknown): string {
 
 /** 转录尾部文本里最后一条中断标记的时刻（ms）；没有/解析不出 → null。 */
 export function interruptMarkerAt(tail: string): number | null {
-  let newest: number | null = null;
+  return lastInterruptMarker(tail)?.at ?? null;
+}
+
+/**
+ * 最后一条中断标记是不是转录的最后一条对话条目——其后既没有模型输出，也没有新的
+ * 用户输入；没有标记 → false。尾窗是文件的后缀，标记在窗内就能看全它之后的一切。
+ *
+ * 「这一轮是不是停在用户的中断上」要按这个答，不能只拿标记时刻去比 hook 事件的时刻：
+ * 标记之后还会落一串不属于新回合的事件（切模型、被打断工具的收尾、后台子代理、
+ * 通知），按时刻比会把这个终态读成「回合还开着」。
+ */
+export function interruptMarkerEndsTail(tail: string): boolean {
+  return lastInterruptMarker(tail)?.endsTail ?? false;
+}
+
+function lastInterruptMarker(tail: string): { at: number; endsTail: boolean } | null {
+  let newest: { at: number; endsTail: boolean } | null = null;
   for (const line of tail.split('\n')) {
-    if (!line.includes(INTERRUPT_TEXT)) continue;
+    if (!line.includes('"user"') && !line.includes('"assistant"')) continue;
     let raw: unknown;
     try {
       raw = JSON.parse(line);
@@ -38,11 +54,18 @@ export function interruptMarkerAt(tail: string): number | null {
       timestamp?: unknown;
       message?: { content?: unknown };
     };
+    if (entry?.type === 'assistant') {
+      if (newest) newest.endsTail = false;
+      continue;
+    }
     if (entry?.type !== 'user') continue;
-    if (!contentText(entry.message?.content).startsWith(INTERRUPT_TEXT)) continue;
+    if (!contentText(entry.message?.content).startsWith(INTERRUPT_TEXT)) {
+      if (newest) newest.endsTail = false;
+      continue;
+    }
     const at = Date.parse(String(entry.timestamp));
     if (!Number.isFinite(at)) continue;
-    if (newest === null || at > newest) newest = at;
+    newest = { at, endsTail: true };
   }
   return newest;
 }

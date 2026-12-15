@@ -10,6 +10,7 @@ import {
   currentModeAt,
   effortLevelOf,
   interruptMarkerAt,
+  interruptMarkerEndsTail,
   permissionModeOf,
   switchedModelOf,
   type EffortFact,
@@ -170,6 +171,8 @@ export function dbModeResolver(events: {
 interface TailFacts {
   size: number;
   markerAt: number | null;
+  /** 最后一条标记就是转录最后一条对话条目（其后无模型输出、无新的用户输入）。 */
+  markerEndsTail: boolean;
   model: string | null;
   mode: string | null;
   effort: EffortFact | null;
@@ -348,14 +351,18 @@ export class SessionProbe {
   /**
    * 单会话的中断时刻（ms）：转录最后一条中断标记**晚于**最后一条主回合事件才算
    * ——之后任何主回合事件（用户又发了一条、工具收尾）都会把它盖过去，故是自愈的；
+   * 标记就是转录最后一条对话条目时直接算（其后的事件不属于新回合：切模型、被打断
+   * 工具的收尾、后台子代理——按事件时刻比会把这个终态读成「回合还开着」）。
    * 未知路径/读不到/没标记一律 null（不猜）。基准由调用方给（`lastMainEventAtOf`
    * ，排除 SubagentStop——后台子代理收尾与主回合无关，中断后异步到达不该盖掉它）。
    */
   interruptedAt(sessionId: string, lastMainEventAt: string): number | null {
     const path = this.pathOf(sessionId);
     if (!path) return null;
-    const marker = this.factsOf(path).markerAt;
+    const facts = this.factsOf(path);
+    const marker = facts.markerAt;
     if (marker === null) return null;
+    if (facts.markerEndsTail) return marker;
     const seen = Date.parse(lastMainEventAt);
     return Number.isFinite(seen) && marker > seen ? marker : null;
   }
@@ -458,6 +465,7 @@ export class SessionProbe {
       return {
         size: -1,
         markerAt: null,
+        markerEndsTail: false,
         model: null,
         mode: null,
         effort: null,
@@ -471,6 +479,7 @@ export class SessionProbe {
     const facts: TailFacts = {
       size,
       markerAt: tail === null ? null : interruptMarkerOf(tail),
+      markerEndsTail: tail !== null && interruptMarkerEndsTail(tail),
       model: tail === null ? null : currentModelAt(tail),
       mode: tail === null ? null : currentModeAt(tail),
       effort: tail === null ? null : currentEffortAt(tail),

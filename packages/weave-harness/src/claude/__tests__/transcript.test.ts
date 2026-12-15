@@ -5,6 +5,7 @@ import {
   currentModeAt,
   currentModelAt,
   interruptMarkerAt,
+  interruptMarkerEndsTail,
   lastAssistantOutputAt,
   preQuestionTextAt,
 } from '../transcript.js';
@@ -57,6 +58,52 @@ describe('interruptMarkerAt', () => {
         }),
       ),
     ).toBeNull();
+  });
+});
+
+describe('interruptMarkerEndsTail', () => {
+  const bookkeeping = (type: string): string =>
+    line({ type, timestamp: '2026-10-16T03:05:01.000Z', payload: { note: 'user' } });
+
+  it('标记是最后一条对话条目：其后只有非对话行（附件 / 快照）仍算', () => {
+    const tail = [
+      line({ type: 'assistant', timestamp: '2026-10-16T03:04:00.000Z' }),
+      marker('2026-10-16T03:05:00.000Z'),
+      bookkeeping('attachment'),
+      bookkeeping('file-history-snapshot'),
+    ].join('\n');
+    expect(interruptMarkerEndsTail(tail)).toBe(true);
+  });
+
+  it('标记之后有模型输出或新的用户输入 → 不算（新一轮开始了）', () => {
+    const after = [
+      line({ type: 'assistant', timestamp: '2026-10-16T03:05:05.000Z' }),
+      line({
+        type: 'user',
+        timestamp: '2026-10-16T03:05:05.000Z',
+        isMeta: true,
+        message: { content: 'Another Claude session sent a message: …' },
+      }),
+      line({
+        type: 'user',
+        timestamp: '2026-10-16T03:05:05.000Z',
+        message: { content: [{ type: 'tool_result', content: 'x' }] },
+      }),
+    ];
+    for (const entry of after) {
+      expect(interruptMarkerEndsTail([marker('2026-10-16T03:05:00.000Z'), entry].join('\n'))).toBe(false);
+    }
+  });
+
+  it('以最后一条标记为准；没有标记 → false', () => {
+    const tail = [
+      marker('2026-10-16T03:03:00.000Z'),
+      line({ type: 'assistant', timestamp: '2026-10-16T03:04:00.000Z' }),
+      marker('2026-10-16T03:05:00.000Z'),
+    ].join('\n');
+    expect(interruptMarkerEndsTail(tail)).toBe(true);
+    expect(interruptMarkerEndsTail(line({ type: 'assistant', timestamp: '' }))).toBe(false);
+    expect(interruptMarkerEndsTail('')).toBe(false);
   });
 });
 

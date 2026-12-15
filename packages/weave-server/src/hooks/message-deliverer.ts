@@ -10,6 +10,7 @@ import {
   type MessagingSurface,
   type MessageMeta,
   type PromptRelaySpec,
+  type RewindPoint,
   type RewindSurface,
   type SideQuestionSpec,
 } from '@weavecode/harness';
@@ -25,7 +26,12 @@ import type { HookEventBus } from './bus.js';
 import { HeadlessRunner, type SpawnLike } from './headless-runner.js';
 import { hooksRoot } from './mirror.js';
 import { INBOX_TARGETS_FILE, InboxSocketRegistry, deliverViaInboxSocket } from './inbox-socket.js';
-import { AckGate, stripSpace } from './delivery/ack-gate.js';
+import {
+  AckGate,
+  promptHashOf,
+  promptMatchesMessage,
+  stripSpace,
+} from './delivery/ack-gate.js';
 import {
   ANSWER_ATOM,
   ANSWER_ATOM_GAP_MS,
@@ -281,6 +287,8 @@ export interface MessageDelivererDeps {
   ackStallReleaseMs?: number;
   /** 斜杠命令等回执的短窗口（毫秒）；缺省 5s——过了仍无 UPS 即按内建命令收。 */
   commandAckGraceMs?: number;
+  /** 重发补回车后等会话记录的窗口（毫秒）；缺省 5s——等满仍无记录才整条重投。 */
+  resendAckWaitMs?: number;
   /** 中断后读屏确认的等待（毫秒）；缺省 1.2s——没看到「已中断」就补一记 Ctrl+C。 */
   interruptVerifyMs?: number;
   /** 最后一条 assistant 输出（时刻 + output tokens；effort 确认框判据用，缺省 = 判不出不摆面）。 */
@@ -393,6 +401,10 @@ const COMMAND_ACK_GRACE_MS = 5_000;
 /** 回执比对的最短文本（防「ok」这类短消息误配到别的在途条目）。 */
 const ACK_MIN_TEXT = 8;
 
+/** 重发补回车后等会话记录的窗口与轮询间隔（回执通常 1–2s 内到）。 */
+const RESEND_ACK_WAIT_MS = 5_000;
+const RESEND_ACK_POLL_MS = 250;
+
 /** 同一 pane 定位的让位窗口：前持有者静默超过这个时长，后到者才接管（fork 继承同一
  *  env 时，旧会话还在跑就不让位——照投只会打进别人的终端）。 */
 const PANE_CLAIM_HANDOVER_MS = 120_000;
@@ -423,8 +435,6 @@ const SUBMIT_PROBE_RETRY_MS = 2_500;
 const SUBMIT_PROBE_VERIFY_MS = 1_200;
 /** 探针判据用正文尾的多少个字符（屏宽折行会让长正文对不上全量，尾部片段足够认）。 */
 const SUBMIT_PROBE_TAIL_CHARS = 40;
-/** 重发判据用正文头的多少个字符（对话流里回显的是用户 prompt 的开头）。 */
-const SUBMIT_PROBE_HEAD_CHARS = 24;
 /** 输入行前缀（宿主 TUI 的 prompt 符）：探针只认挂在这行上的正文。 */
 const SUBMIT_PROMPT_PREFIX = '❯';
 /** 旁路面板关闭验证：打 ESC 后等宿主消化一拍再复读屏（比照 SUBMIT_PROBE_VERIFY）。 */
@@ -464,19 +474,6 @@ export function screenPasteFolded(screen: string): boolean {
   const start = lines.findIndex((l) => l.includes(SUBMIT_PROMPT_PREFIX));
   if (start < 0) return false;
   return PASTE_FOLD_RE.test(lines.slice(start).join('\n'));
-}
-
-/**
- * 这条正文是不是压根没进会话（重发要整条重投）：只有屏上哪儿都找不到它才成立。
- * 正文还挂在输入行 = 在框里等提交，补回车即可；正文开头显示在屏上别处 = 已经
- * 提交过、只是回执没对上，重投会让同一句再发一遍。屏上没有输入行（面板/对话框
- * 开着）时正文在哪儿无从判断，不当作没进框。
- */
-export function promptAbsentFromScreen(screen: string, text: string): boolean {
-  if (!screen.includes(SUBMIT_PROMPT_PREFIX)) return false;
-  if (screenTailMatches(screen, promptTailOf(text)) || screenPasteFolded(screen)) return false;
-  const head = stripSpace(text).slice(0, SUBMIT_PROBE_HEAD_CHARS);
-  return head !== '' && !stripSpace(screen).includes(head);
 }
 
 /** 等 inbox 凭据就位的轮询间隔（编排域「到达前启动 + socket 就绪」）。 */
@@ -742,14 +739,7 @@ export class MessageDeliverer {
   private readonly rewindPanels = new RewindPanels({
     target: (sessionId, action) => this.sessionKeysTarget(sessionId, action),
     pickerOf: (sessionId) => this.rewindSurfaceOf(sessionId)?.picker ?? null,
-    pointsOf: (sessionId) => {
-      const surface = this.rewindSurfaceOf(sessionId);
-      if (!surface?.sessionRewindPoints) return Promise.resolve(null);
-      return surface.sessionRewindPoints({
-        sessionId,
-        transcriptPath: this.deps.transcriptPathOf?.(sessionId) ?? null,
-      });
-    },
+    pointsOf: (sessionId) => this.rewindPointsOf(sessionId),
   });
 
   /** 未建档实例解析面（读端点会话归属闸与 send() 共用同一工厂——start.ts 装配
@@ -1385,7 +1375,9 @@ export class MessageDeliverer {
    * 已落定行的节流清扫：气泡已认领（ackedEventId 非空）的 delivered 行没有继续
    * 驻留的理由（对话在目标会话自己的转录里），留着只会让 pipe-memory.json 与每次
    * persist 全量重写越来越大。failed/timeout/常驻命令（无认领事件）不碰——那是
-   * 在途视图的常驻语义。挂点 = persist 前（PersistedMap 写穿处顺带），2 分钟一拍。
+   * 在途视图的常驻语义。重发时由会话记录文件认领的行没有事件 id，但同样是
+   * 「已回执的普通消息」，照常清扫。挂点 = persist 前（PersistedMap 写穿处顺带），
+   * 2 分钟一拍。
    */
   private lastSettledSweep = 0;
   private sweepSettled(): void {
@@ -1393,12 +1385,10 @@ export class MessageDeliverer {
     if (now - this.lastSettledSweep < 120_000) return;
     this.lastSettledSweep = now;
     for (const [id, msg] of this.memory) {
-      if (
-        !msg.settledAt ||
-        now - Date.parse(msg.settledAt) < 5 * 60_000 ||
-        msg.ackedEventId == null
-      )
-        continue;
+      const acknowledged =
+        msg.ackedEventId != null ||
+        (msg.acked === true && this.commandModeOf(msg.sessionId, msg.text) === null);
+      if (!msg.settledAt || now - Date.parse(msg.settledAt) < 5 * 60_000 || !acknowledged) continue;
       this.memory.delete(id);
     }
   }
@@ -2143,6 +2133,12 @@ export class MessageDeliverer {
   /**
    * 手动重发（暂停闸的解除动作）：prompt 通道 failed 或 delivered-未回执 的消息
    * 重走投递（socket → 中继 → 终端 → 队列），重发即解闸并重新布防回执闸。
+   *
+   * 动手之前先查会话记录，不读屏：记录里有这条 = 它其实已经进了会话、只是回执
+   * 没对上，按回执到收，一个键都不发。没有才动终端，且待答提问挂着时不发任何键
+   * （回车会替用户按下选项）。终端贴过的行先补一记回车——正文多半还挂在输入框
+   * 里，重贴会让用户收到两遍；等满 `resendAckWaitMs` 仍无记录（投递拍到一半被打断、
+   * 压根没贴进去）才整条重投。
    */
   async resend(messageId: string): Promise<SendResult> {
     const msg = this.memory.get(messageId);
@@ -2166,26 +2162,39 @@ export class MessageDeliverer {
     if (!surface) {
       return { ok: false, status: 400, error: 'Session has no hook events to determine its harness' };
     }
+    const recorded = await this.recordedPromptOf(msg);
+    if (recorded) {
+      this.gate.claim(msg.sessionId, messageId, recorded.eventId);
+      if (this.queuedSessions.has(msg.sessionId)) this.scheduleFlushContinuation(msg.sessionId);
+      return { ok: true, messageId, status: 'delivered', message: this.memory.get(messageId)! };
+    }
+    if (this.modalBlocked(msg.sessionId)) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'Session has a pending question; answer it before resending',
+      };
+    }
     this.gate.clearStall(msg.sessionId, messageId);
-    // 层② 已把文本贴进输入框、回执却没到 = 那记回车没生效（本次实机：贴着图的长
-    // 文本连贴两次都没提交，第三次才连前三份一起提交）。此时重发**只补回车**：
-    // 重贴一份会让用户收到两遍正文与两遍图。前提是正文还在框里：读得到屏而屏上
-    // 没有它 = 压根没贴进去（2026-12-15 实测：投递拍到一半撞上 daemon 重启），补回车
-    // 对空框无操作——照常整条重投。读不到屏时分不出来，按在框处理。
     if (msg.status === 'delivered' && msg.via === 'terminal' && this.terminalChannel()) {
       const pane = await this.terminalPaneFor(
         session ?? { sessionId: msg.sessionId, title: null },
         project,
       );
-      if (pane && !(await this.promptAbsent(pane.id, msg))) {
+      // 查记录、找 pane 的这几拍里回执到了 / 行被删：这条已经不用再动。
+      const live = this.memory.get(messageId);
+      if (!live) return { ok: false, status: 404, error: 'Message not found' };
+      if (live.acked === true) return { ok: true, messageId, status: 'delivered', message: live };
+      if (pane) {
         this.memory.set(messageId, {
-          ...msg,
+          ...live,
           status: 'delivering',
           stalled: false,
           stale: false,
           settledAt: null,
         });
-        void this.runTerminalSubmit(messageId, pane.id);
+        // 等记录期间占住队头：别让冲洗泵把下一条贴进来，与随后的整条重投叠在一个框里。
+        if (!this.awaitingAck.has(msg.sessionId)) this.awaitingAck.set(msg.sessionId, messageId);
         this.bus({
           kind: 'message.created',
           messageId,
@@ -2193,16 +2202,23 @@ export class MessageDeliverer {
           mode: msg.mode,
           at: new Date().toISOString(),
         });
-        return { ok: true, messageId, status: 'delivering', message: this.memory.get(messageId)! };
+        await this.runTerminalSubmit(messageId, pane.id);
+        if (await this.awaitRecorded(messageId)) {
+          return { ok: true, messageId, status: 'delivered', message: this.memory.get(messageId)! };
+        }
+        if (!this.memory.has(messageId)) return { ok: false, status: 404, error: 'Message not found' };
+        // 补回车没换来记录（或补键本身失败置了闸）：正文不在框里，整条重投。
+        this.gate.clearStall(msg.sessionId, messageId);
       }
     }
     // 旧内存态先清：deliverPrompt 的活路径会重建；回落入队时同 id 不能双行
     // （内存 failed/delivered 行 + promptbox pending 行）。
+    const base = this.memory.get(messageId) ?? msg;
     this.memory.delete(messageId);
     // reason/error 是上一轮判死的落定，重发即作废：留着会让「会话未运行」的说明
     // 跟着一条正在重投的行继续显示。
     const entry: PipeMessage = {
-      ...msg,
+      ...base,
       status: 'pending',
       stalled: false,
       stale: false,
@@ -2226,6 +2242,53 @@ export class MessageDeliverer {
       at: new Date().toISOString(),
     });
     return result;
+  }
+
+  /**
+   * 这条消息进了会话的记录证据（重发判据，不读屏）：先按正文 hash 查 hook 入库的
+   * 开轮事件，没命中再对该会话此后的开轮事件逐条走回执比对规则（hash 只判相等，
+   * 归一漏掉一类宿主改写时由它兜住），最后查会话记录文件——事件整组丢失时它还在。
+   * 返回对上的开轮事件 id（只有会话记录文件对上时没有）；三处都没有 = null。
+   */
+  private async recordedPromptOf(msg: PipeMessage): Promise<{ eventId?: number } | null> {
+    const sinceMs = Date.parse(msg.at);
+    const eventId = this.deps.hookEvents.findPromptHashSince(
+      msg.sessionId,
+      promptHashOf(this.wireTextOfEntry(msg)),
+      msg.at,
+    );
+    if (eventId != null) return { eventId };
+    const hit = this.deps.hookEvents
+      .listPromptsSince(msg.sessionId, msg.at)
+      .find((row) => promptMatchesMessage(row.prompt, msg, ACK_MIN_TEXT));
+    if (hit) return { eventId: hit.id };
+    const points = await this.rewindPointsOf(msg.sessionId);
+    if (!points?.some((p) => Date.parse(p.at) >= sinceMs && promptMatchesMessage(p.text, msg, ACK_MIN_TEXT))) {
+      return null;
+    }
+    return {};
+  }
+
+  /**
+   * 补回车后等会话记录：行被回执认领即成；等满窗口再复核一次记录（开轮事件入了库
+   * 但回执没认领上、或只落在会话记录文件里）。等待中行被删 = 不再追。
+   */
+  private async awaitRecorded(messageId: string): Promise<boolean> {
+    const deadline = Date.now() + (this.deps.resendAckWaitMs ?? RESEND_ACK_WAIT_MS);
+    while (Date.now() < deadline) {
+      await sleep(Math.min(RESEND_ACK_POLL_MS, deadline - Date.now()));
+      const current = this.memory.get(messageId);
+      if (!current) return false;
+      if (current.acked === true) return true;
+      if (current.status === 'failed') break;
+    }
+    const current = this.memory.get(messageId);
+    if (!current) return false;
+    const recorded = await this.recordedPromptOf(current);
+    if (!recorded) return false;
+    this.gate.claim(current.sessionId, messageId, recorded.eventId);
+    if (this.queuedSessions.has(current.sessionId)) this.scheduleFlushContinuation(current.sessionId);
+    return true;
   }
 
   /**
@@ -2510,6 +2573,16 @@ export class MessageDeliverer {
     return this.deps.rewindSurfaceFor?.(src) ?? rewindSurfaceFor(src);
   }
 
+  /** 会话记录文件里的用户消息（回退面的只读口；宿主没有这个面或读不到 = null）。 */
+  private rewindPointsOf(sessionId: string): Promise<RewindPoint[] | null> {
+    const surface = this.rewindSurfaceOf(sessionId);
+    if (!surface?.sessionRewindPoints) return Promise.resolve(null);
+    return surface.sessionRewindPoints({
+      sessionId,
+      transcriptPath: this.deps.transcriptPathOf?.(sessionId) ?? null,
+    });
+  }
+
   /** 这段输入命中哪种命令形态（触发符表归能力面）；null = 普通 prompt。 */
   private commandModeOf(sessionId: string, text: string): CommandInputMode | null {
     const latest = this.deps.hookEvents.listBySession(sessionId, 1);
@@ -2772,14 +2845,6 @@ export class MessageDeliverer {
       if (current && current.acked !== true && current.status === 'delivered')
         await terminalSendCr(this.terminalChannel(), paneId);
     }
-  }
-
-  /** 正文没进会话输入框的屏面证据（读不到屏 = 没有证据，不当作没进框）。 */
-  private async promptAbsent(paneId: string, msg: PipeMessage): Promise<boolean> {
-    const terminal = this.terminalChannel();
-    if (!terminal?.getPaneText) return false;
-    const screen = await terminal.getPaneText(paneId).catch(() => null);
-    return screen !== null && promptAbsentFromScreen(screen, this.wireTextOfEntry(msg));
   }
 
   /**

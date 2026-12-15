@@ -206,6 +206,8 @@ export async function startDaemon(): Promise<void> {
   // git 安装的临时目录同理：崩溃残留没人删，启动清一次。
   pruneInstallTmp();
   const hookEvents = new HookEventRepository(db);
+  // 升级前入库的开轮事件补算正文 hash：分批让出事件循环，失败不影响启动、下次启动续跑。
+  void hookEvents.backfillPromptHash().catch(() => {});
   const libraries = new LibraryRepository(db);
   // 图② 装配：registry 注册运行时驱动 → adapters 由 events 能力槽派生
   //（== 旧 [new ClaudeCodeAdapter()]），resume 规格同源注入。

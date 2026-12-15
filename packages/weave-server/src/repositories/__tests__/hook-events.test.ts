@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../../db/db.js';
+import { promptHashOf } from '../../hooks/delivery/ack-gate.js';
 import { HookEventRepository } from '../hook-events.js';
 import { ProjectRepository } from '../projects.js';
 
@@ -129,6 +130,89 @@ describe('searchConversationTexts（全局搜索的聊天记录路）', () => {
       const hits = repo.searchConversationTexts('关键词', 3);
       expect(hits).toHaveLength(3);
       expect(hits[0]!.text).toBe('第4条提到关键词');
+    } finally {
+      d.close();
+    }
+  });
+});
+
+describe('prompt_hash（开轮事件正文剔除宿主生成文本后的 hash，投递重发的快路径）', () => {
+  const ups = (prompt: string): string => JSON.stringify({ raw: { prompt } });
+  const hashOf = (d: DatabaseSync, id: number): string | null =>
+    (d.prepare('SELECT prompt_hash AS h FROM hook_events WHERE id = ?').get(id) as { h: string | null }).h;
+
+  it('开轮事件入库即算（单条与批量同一口径），其余事件不记', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      const single = repo.insert({
+        projectId: p1!,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's1',
+        payload: ups('[Image #1] 帮我看看\n<pasted_content id="a">\n这份\n</pasted_content id="a">\n<cross-session-message>文档</cross-session-message>'),
+      });
+      const [empty, stop] = repo.insertMany([
+        { projectId: p1!, source: 'codex', eventType: 'UserPromptSubmit', sessionId: 's2', payload: '{}' },
+        { projectId: p1!, source: 'claude', eventType: 'Stop', sessionId: 's1', payload: ups('收尾事件带 prompt 键也不记') },
+      ]);
+      expect(hashOf(d, single)).toBe(promptHashOf('帮我看看 这份 文档'));
+      expect(hashOf(d, empty!)).toBe(promptHashOf(''));
+      expect(hashOf(d, stop!)).toBeNull();
+    } finally {
+      d.close();
+    }
+  });
+
+  it('findPromptHashSince / listPromptsSince：只看同一会话、某时刻之后的开轮事件', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      const at = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+      const put = (sessionId: string, prompt: string, msAgo: number) =>
+        repo.insert({ projectId: p1!, source: 'claude', eventType: 'UserPromptSubmit', sessionId, payload: ups(prompt), createdAt: at(msAgo) });
+      put('s1', 'same words', 90_000); // 早于发送时刻：是上一条同文案消息的回执
+      const mine = put('s1', 'same words', 10_000);
+      put('s2', 'same words', 10_000); // 别的会话
+      const later = put('s1', 'later prompt', 5_000);
+
+      const since = at(60_000);
+      expect(repo.findPromptHashSince('s1', promptHashOf('same words'), since)).toBe(mine);
+      expect(repo.findPromptHashSince('s1', promptHashOf('other words'), since)).toBeNull();
+      expect(repo.findPromptHashSince('s2', promptHashOf('same words'), since)).not.toBe(mine);
+      expect(repo.listPromptsSince('s1', since)).toEqual([
+        { id: mine, prompt: 'same words' },
+        { id: later, prompt: 'later prompt' },
+      ]);
+      expect(repo.listPromptsSince('s1', since, 1)).toEqual([{ id: mine, prompt: 'same words' }]);
+    } finally {
+      d.close();
+    }
+  });
+
+  it('backfillPromptHash：升级前入库的开轮事件分批补算，其余事件不动，重复跑不再有活', async () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      // 升级前的存量行：没有 hash 列的写法直接落库（跨过 500 一批的边界）
+      const legacy = d.prepare(
+        `INSERT INTO hook_events (project_id, source, event_type, session_id, payload, created_at)
+         VALUES (?, 'claude', ?, 's1', ?, '2026-01-01T00:00:00.000Z')`,
+      );
+      d.exec('BEGIN');
+      for (let i = 0; i < 1_200; i++) legacy.run(p1, 'UserPromptSubmit', ups(`legacy ${i}`));
+      legacy.run(p1, 'Stop', ups('收尾事件'));
+      d.exec('COMMIT');
+      const first = d.prepare('SELECT MIN(id) AS n FROM hook_events').get() as { n: number };
+
+      expect(await repo.backfillPromptHash()).toBe(1_200);
+      expect(hashOf(d, first.n)).toBe(promptHashOf('legacy 0'));
+      expect(hashOf(d, first.n + 1_199)).toBe(promptHashOf('legacy 1199'));
+      expect(hashOf(d, first.n + 1_200)).toBeNull();
+      expect(await repo.backfillPromptHash()).toBe(0);
     } finally {
       d.close();
     }

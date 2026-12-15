@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { PipeMessage } from '../message-deliverer.js';
 import { isImageMediaType } from '../../repositories/uploads.js';
 
@@ -130,7 +131,7 @@ export class AckGate {
     const timer = setTimeout(() => {
       const current = this.store.memory.get(messageId);
       if (!current || current.acked || current.status !== 'delivered') return;
-      this.acknowledge_(current.sessionId, messageId);
+      this.claim(current.sessionId, messageId);
       onRelease(current.sessionId);
     }, this.times.commandAckGraceMs);
     timer.unref?.();
@@ -148,7 +149,7 @@ export class AckGate {
     for (const msg of this.store.memory.values()) {
       if (msg.sessionId !== sessionId || msg.acked || msg.status !== 'delivered') continue;
       if (msg.mode !== 'prompt' || !this.isCommandInput(sessionId, msg.text)) continue;
-      this.acknowledge_(sessionId, msg.id);
+      this.claim(sessionId, msg.id);
       flipped = true;
     }
     return flipped;
@@ -176,16 +177,47 @@ export class AckGate {
     return true;
   }
 
-  /** 翻牌收尾（armCommandAck / noteActivity 共用）：标 acked + 撤防 + 帧。 */
-  private acknowledge_(sessionId: string, messageId: string): void {
+  /**
+   * 回执落地（UPS 命中 / 重发前的记录复核命中 / 命令收尾共用）：标 acked、摘掉
+   * 暂停态与「疑似未送达」、清暂停闸、撤防、发 acknowledged 帧。`eventId` = 对上的
+   * 开轮事件（对话面据此把投递行挂到气泡上）；命令收尾与会话记录文件复核到的没有。
+   */
+  claim(sessionId: string, messageId: string, eventId?: number): void {
     const current = this.store.memory.get(messageId);
     if (!current || current.acked) return;
-    this.store.memory.set(messageId, { ...current, acked: true });
+    this.store.memory.set(messageId, {
+      ...current,
+      acked: true,
+      stalled: false,
+      // 迟到的回执同样证明已送达：「疑似未送达」一并摘掉，否则认领它的气泡会一直
+      // 顶着「可重发」直到行被清扫。
+      stale: false,
+      // 回执命中即送达已成事实：行还停在 delivering（runTerminal 协程死于重启窗
+      // 等）或 failed（写完后才报错）就在这一拍收尾成 delivered——delivering+acked
+      // 的行 listVisible 无 TTL 常驻、探针又只管未 acked 的，没人收尾就永远
+      // 「投递中」；failed+acked 则会一直顶着「可重发」。
+      ...(current.status === 'delivering' || current.status === 'failed'
+        ? {
+            status: 'delivered',
+            settledAt: new Date().toISOString(),
+            error: null,
+            reason: undefined,
+          }
+        : {}),
+      ...(eventId === undefined ? {} : { ackedEventId: eventId }),
+    });
+    // 回执命中暂停闸成因 → 闸解除；队头在等它 → 撤防（下一条可以发了）。
+    if (this.store.stalled.get(sessionId)?.messageId === messageId) {
+      this.store.stalled.delete(sessionId);
+    }
     this.release(sessionId, messageId);
     this.events.emit({
       kind: 'message.acknowledged',
       messageId,
       sessionId,
+      // 命中的那条开轮事件：对话面据此把「队列行退场」与「气泡出现」放进同一拍
+      // （精确配对键；文案比对只是它的兜底）。内建命令没有这一轮，帧照发不带它。
+      ...(eventId === undefined ? {} : { eventId }),
       at: new Date().toISOString(),
     });
   }
@@ -263,10 +295,6 @@ export class AckGate {
   /**
    * 投递回执核销（UPS 到达）：prompt 原文与在途条目匹配即成真。一条 UPS 可以
    * 核销多条在途（宿主把连发的几条合成一次提交）；返回命中消息的随附图 id。
-   * 比对规则：剥跨会话壳折叠空白后「包含」；短文本（< `ackMinText`）认**尾部相等**
-   * （层② 往框里追加，框里先在的内容只会垫在前面）；带图消息再去尽空白比一次。
-   * 占位内联的图片路径（web 胶囊原地展开）宿主会剥掉换成 `[Image #N]`——比对前
-   * 把 want 里的图片附件路径一并剥掉（与 web 对话面的 claims 同一条规则）。
    */
   acknowledge(
     sessionId: string,
@@ -274,63 +302,15 @@ export class AckGate {
     eventId: number | undefined,
     opts: { ackMinText: number },
   ): string[] {
-    const seenRaw = normalizePromptText(prompt);
-    const seen = seenRaw.replace(/\[Image #\d+\]/gi, '').trim();
     const imageIds: string[] = [];
     let hit = false;
     this.hitLast = false;
     for (const msg of [...this.store.memory.values()].reverse()) {
       if (msg.sessionId !== sessionId || msg.acked || msg.mode !== 'prompt') continue;
-      const want = normalizePromptText(msg.text);
-      const wantNoPaths = dropInlineImagePaths(want, msg.attachments);
-      // 长文本认「包含」：用户在框里前后补字都还命中；宿主把多行 chunk 用空串
-      // 拼接（不只见于带图消息）时，去尽空白再比一次——否则这条永远等不到回执，
-      // 行落 failed 而气泡已经在了（同一条显示两遍）。
-      const textHit =
-        !!want &&
-        (want.length >= opts.ackMinText
-          ? seenRaw.includes(want) || stripSpace(seenRaw).includes(stripSpace(want))
-          : seenRaw.endsWith(want));
-      const imageHit =
-        (msg.attachments?.length ?? 0) > 0 &&
-        (wantNoPaths
-          ? // 宿主把内联的图片路径换成 `[Image #N]`（claude 粘贴处理器）→ 剥路径对剥记号比；
-            // 路径原样在 UPS 里（codex / 宿主没认出）→ 走原来的剥空白包含
-            stripSpace(seen).includes(stripSpace(wantNoPaths)) ||
-            stripSpace(seenRaw).includes(stripSpace(want))
-          : seen.length === 0);
-      if (!textHit && !imageHit) continue;
+      if (!promptMatchesMessage(prompt, msg, opts.ackMinText)) continue;
       hit = true;
-      this.store.memory.set(msg.id, {
-        ...msg,
-        acked: true,
-        stalled: false,
-        // 迟到的回执同样证明已送达：「疑似未送达」一并摘掉，否则认领它的气泡会一直
-        // 顶着「可重发」直到行被清扫。
-        stale: false,
-        // 回执命中即送达已成事实：行还停在 delivering（runTerminal 协程死于重启窗
-        // 等）就在这一拍收尾成 delivered——delivering+acked 的行 listVisible 无
-        // TTL 常驻、探针又只管未 acked 的，没人收尾就永远「投递中」。
-        ...(msg.status === 'delivering'
-          ? { status: 'delivered', settledAt: new Date().toISOString() }
-          : {}),
-        ...(eventId === undefined ? {} : { ackedEventId: eventId }),
-      });
-      // 回执命中暂停闸成因 → 闸解除；队头在等它 → 撤防（下一条可以发了）。
-      if (this.store.stalled.get(sessionId)?.messageId === msg.id) {
-        this.store.stalled.delete(sessionId);
-      }
-      this.release(sessionId, msg.id);
+      this.claim(sessionId, msg.id, eventId);
       imageIds.push(...(msg.attachments?.map((i) => i.id) ?? []));
-      this.events.emit({
-        kind: 'message.acknowledged',
-        messageId: msg.id,
-        sessionId,
-        // 命中的那条开轮事件：对话面据此把「队列行退场」与「气泡出现」放进同一拍
-        // （精确配对键；文案比对只是它的兜底）。内建命令没有这一轮，帧照发不带它。
-        ...(eventId === undefined ? {} : { eventId }),
-        at: new Date().toISOString(),
-      });
     }
     this.hitLast = hit;
     return hit ? imageIds : [];
@@ -362,9 +342,10 @@ export function stripSpace(text: string): string {
   return text.replace(/\s+/g, '');
 }
 
-/** 占位内联的图片路径从 want 里剥掉（宿主粘贴处理器把它们换成 `[Image #N]`，
- *  回执原文里路径没了——不剥就永远比不中）。只剥**图片**附件的路径：文件路径
- *  宿主不转记号、原样留在 UPS 里，剥了反而制造假命中。 */
+/** 占位内联的图片路径从 want 里剥掉。实测宿主把图片占位符加在正文开头、内联的
+ *  路径文本原样保留（2026-12-15，14 条）；这里留作「路径被换成 `[Image #N]`」
+ *  那一形态的兜底。只剥**图片**附件的路径：文件路径宿主不转记号、原样留在
+ *  UPS 里，剥了反而制造假命中。 */
 export function dropInlineImagePaths(
   text: string,
   attachments: readonly { path: string; mediaType: string }[] | undefined,
@@ -374,4 +355,56 @@ export function dropInlineImagePaths(
     .map((a) => a.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (paths.length === 0) return text;
   return text.replace(new RegExp(paths.join('|'), 'g'), '');
+}
+
+/**
+ * 回执比对（唯一实现：回执闸 `acknowledge` 与重发前的记录复核共用）——宿主记下的
+ * 一条用户消息 `prompt` 是不是这条在途消息 `msg`。
+ * 比对规则：剥跨会话壳折叠空白后「包含」；短文本（< `ackMinText`）认**尾部相等**
+ * （层② 往框里追加，框里先在的内容只会垫在前面）；带图消息再去尽空白比一次，
+ * 并把 want 里的图片附件路径剥掉再比（与 web 对话面的 claims 同一条规则）。
+ */
+export function promptMatchesMessage(
+  prompt: string,
+  msg: Pick<PipeMessage, 'text' | 'attachments'>,
+  ackMinText: number,
+): boolean {
+  const seenRaw = normalizePromptText(prompt);
+  const seen = seenRaw.replace(/\[Image #\d+\]/gi, '').trim();
+  const want = normalizePromptText(msg.text);
+  const wantNoPaths = dropInlineImagePaths(want, msg.attachments);
+  // 长文本认「包含」：用户在框里前后补字都还命中；宿主把多行 chunk 用空串
+  // 拼接（不只见于带图消息）时，去尽空白再比一次——否则这条永远等不到回执，
+  // 行落 failed 而气泡已经在了（同一条显示两遍）。
+  const textHit =
+    !!want &&
+    (want.length >= ackMinText
+      ? seenRaw.includes(want) || stripSpace(seenRaw).includes(stripSpace(want))
+      : seenRaw.endsWith(want));
+  const imageHit =
+    (msg.attachments?.length ?? 0) > 0 &&
+    (wantNoPaths
+      ? stripSpace(seen).includes(stripSpace(wantNoPaths)) ||
+        stripSpace(seenRaw).includes(stripSpace(want))
+      : seen.length === 0);
+  return textHit || imageHit;
+}
+
+/**
+ * 剔除宿主生成文本后的正文——落库 hash（`hook_events.prompt_hash`）与重发快路径
+ * 共用的归一口径，两侧必须同形。宿主加在用户正文外的只有三类：会话间消息外壳、
+ * 超长粘贴折叠标记、图片占位符（2026-12-15 全库清点）；发送侧（投递行正文）过
+ * 同一函数是无操作，故两侧算出的 hash 可以直接比。折叠空白吸收标记两侧多出的
+ * 换行。
+ */
+export function canonicalPromptText(text: string): string {
+  return normalizePromptText(text)
+    .replace(/\[Image #\d+\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** `canonicalPromptText` 的 SHA-256（十六进制）。 */
+export function promptHashOf(text: string): string {
+  return createHash('sha256').update(canonicalPromptText(text)).digest('hex');
 }

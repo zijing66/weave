@@ -305,9 +305,9 @@ export class QuestionTracker {
    * 用户在宿主里手动了结那个对话框（ESC / 选掉）之后，宿主既不发 PostToolUse 也不发
    * Stop（实测 45 次打断里 41 次连 Stop 都没有）——状态机收不到任何清除信号，而问题
    * 在终端里早已了结；继续摆着它，用户一点作答就是把键序打进已关的模态框、漏进输入框。
-   * 判据只问一句 SessionProbe（标记晚于最后一条事件才算中断，之后任何事件都盖过它，
-   * 故「中断」成立时那条问题一定早于标记）。摘掉而非只过滤：留着会在下一条事件把中断
-   * 态盖掉之后重新冒出来。
+   * 判据只问一句 SessionProbe（标记晚于最后一条事件、或标记就是转录最后一条对话条目
+   * 才算中断，之后新一轮的任何动静都盖过它，故「中断」成立时那条问题一定早于标记）。
+   * 摘掉而非只过滤：留着会在下一条事件把中断态盖掉之后重新冒出来。
    */
   private dropIfInterrupted(entry: PendingQuestionEntry): boolean {
     if (this.deps.interruptedAt?.(entry.sessionId) == null) return false;

@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS hook_events (
   event_type TEXT NOT NULL,
   session_id TEXT,
   payload    TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  prompt_hash TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_hook_events_project ON hook_events(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_hook_events_session ON hook_events(session_id);
@@ -798,6 +799,7 @@ function openAndMigrate(dbPath: string): DatabaseSync {
     // 存量行均为测试数据，随表删；DROP 幂等。
     db.exec('DROP TABLE IF EXISTS session_messages');
     migrateHookRulesColumns(db);
+    migrateHookEventsColumns(db);
     migrateProjectsColumns(db);
     migrateSessionsColumns(db);
     migrateProjectPaths(db);
@@ -1038,6 +1040,25 @@ function migrateRpgRolesColumns(db: DatabaseSync): void {
   if (cols.size === 0) return; // 表尚不存在（SCHEMA 已含新列）
   if (!cols.has('gender')) db.exec('ALTER TABLE rpg_roles ADD COLUMN gender TEXT');
   if (!cols.has('appearance_seed')) db.exec('ALTER TABLE rpg_roles ADD COLUMN appearance_seed INTEGER');
+}
+
+/**
+ * hook_events 补 `prompt_hash`（开轮事件正文剔除宿主生成文本后的 hash，投递回执
+ * 复核的索引快路径；算法唯一实现 = hooks/delivery/ack-gate 的 `promptHashOf`）。
+ * 存量行由 `HookEventRepository.backfillPromptHash` 在 daemon 启动后分批补算。
+ */
+function migrateHookEventsColumns(db: DatabaseSync): void {
+  const cols = new Set(
+    db
+      .prepare('PRAGMA table_info(hook_events)')
+      .all()
+      .map((row) => String((row as { name: string }).name)),
+  );
+  if (cols.size === 0) return;
+  if (!cols.has('prompt_hash')) db.exec('ALTER TABLE hook_events ADD COLUMN prompt_hash TEXT');
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_hook_events_session_prompt_hash ON hook_events(session_id, prompt_hash)',
+  );
 }
 
 function migrateHookRulesColumns(db: DatabaseSync): void {

@@ -67,6 +67,21 @@ describe('AgentInstanceRepository live counting', () => {
     expect(grouped.has('g3')).toBe(false);
   });
 
+  it('unsettledBySession：只认最近一行——重启留下的 failed 旧行不把后来手动关掉的会话算进去', () => {
+    // 重启前在跑（对账判 failed）→ 用户重开 → 手动关掉终端
+    create('v1', 1, 'created');
+    repo.markFailed('v1', 'runtime host no longer reports this instance');
+    repo.bindSession('v1', 'sess-v1');
+    create('v2', 1, 'exited');
+    repo.bindSession('v2', 'sess-v1');
+    expect(repo.unsettledBySession('sess-v1')).toBe(false);
+
+    // 重开之后还开着（后来又在跑）：最近一行不是 exited，照旧算
+    create('v3', 1, 'running');
+    repo.bindSession('v3', 'sess-v1');
+    expect(repo.unsettledBySession('sess-v1')).toBe(true);
+  });
+
   it('unsettledBySession：活行与随 Host 丢失（对账判 failed）的行都算，exited 不算', () => {
     // 重启电脑后：旧实例行在 daemon 首连 Host 时被对账判 failed，早于拉起首轮扫描
     create('u1', 1, 'created');

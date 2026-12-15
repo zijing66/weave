@@ -39,6 +39,7 @@ export { CLAUDE_PROMPT_INBOX } from './prompt-inbox.js';
 export { CLAUDE_SIDE_QUESTION } from './side-question.js';
 export {
   interruptMarkerAt,
+  interruptMarkerEndsTail,
   currentModelAt,
   currentModeAt,
   currentEffortAt,
