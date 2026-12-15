@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { HelpCircle } from 'lucide-react';
 import { AuthError, login } from '@/lib/auth';
 import { useT } from '@/i18n/I18nProvider';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { Input } from '@/components/ui/input';
+import { FieldHint } from '@/components/ui/field-hint';
 import { Tooltip } from '@/components/ui/tooltip';
 import { WeaveMark } from '@/components/WeaveLogo';
 import { nextTip } from '@/lib/tips';
@@ -75,20 +75,10 @@ export function LoginPage() {
             className="w-full rounded-lg border border-neutral-800 bg-neutral-950 py-2 pl-3 pr-9 text-sm text-neutral-200 placeholder:text-neutral-600 focus:border-neutral-600 focus:outline-none"
           />
           {/* chpass 提示收进「?」：图标与输入框行同高（py-2 行内垂直居中）。
-              hint 词条里的反引号段渲染成 code（Tooltip 只输出纯文本，markdown 不解析）。 */}
-          <Tooltip
-            label={renderCodeHint(t('auth.hint'))}
-            side="bottom"
-            className="absolute right-2 top-1/2 -translate-y-1/2"
-          >
-            <span
-              role="img"
-              aria-label={t('auth.hint')}
-              className="flex h-5 w-5 cursor-help items-center justify-center text-neutral-600 transition-colors hover:text-neutral-400"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-            </span>
-          </Tooltip>
+              hint 词条里的反引号段渲染成 code。 */}
+          <FieldHint className="absolute right-2 top-1/2 -translate-y-1/2 ml-0 h-5 w-5 items-center justify-center">
+            {renderCodeHint(t('auth.hint'))}
+          </FieldHint>
         </div>
         <button
           type="submit"

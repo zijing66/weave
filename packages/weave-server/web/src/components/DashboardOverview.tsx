@@ -5,8 +5,9 @@ import { subscribeHook } from '@/lib/sse';
 import { useMetrics, type MetricsSnapshot } from '@/hooks/use-metrics';
 import { useHostStatus, type HostStatus } from '@/hooks/use-host-status';
 import { useT } from '@/i18n/I18nProvider';
-import { Activity, Database, FolderKanban, HelpCircle, Loader2, MessagesSquare, Play, Power, Square } from 'lucide-react';
+import { Activity, Database, FolderKanban, Loader2, MessagesSquare, Play, Power, Square } from 'lucide-react';
 import type { SessionStatus } from '@/components/tasks/session-status';
+import { FieldHint } from '@/components/ui/field-hint';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { errorText } from '@/lib/action-feedback';
@@ -330,9 +331,7 @@ export function DashboardOverview({
       <div className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-3">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-xs font-semibold text-neutral-300">{t('dashboard.resourcesTitle')}</span>
-          <Tooltip label={t('dashboard.resourcesHint')} side="top">
-            <HelpCircle className="h-3 w-3 cursor-help text-neutral-500 hover:text-neutral-300" />
-          </Tooltip>
+          <FieldHint side="top">{t('dashboard.resourcesHint')}</FieldHint>
         </div>
         {metrics === null && (
           <div className="mt-2 text-11 text-neutral-600">{t('dashboard.resourcesWaiting')}</div>

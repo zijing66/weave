@@ -17,9 +17,9 @@ import { useMediaQuery } from '@/lib/use-media-query';
  *  盖章后这么久以内的 click 只确保显示、不反转（否则 tap 等于没反应）。 */
 const GESTURE_GAP_MS = 500;
 
-export function FieldHint(props: { children: ReactNode; className?: string }) {
+export function FieldHint(props: { children: ReactNode; className?: string; side?: 'top' | 'bottom' }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [box, setBox] = useState<{ left: number; top: number; width: number; up: boolean } | null>(null);
   const shownAt = useRef(0);
   // 触屏没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave，tooltip 会挂着
   // 关不掉——coarse 指针只走点击切换（下方 onClick 的盖章逻辑）。
@@ -33,8 +33,9 @@ export function FieldHint(props: { children: ReactNode; className?: string }) {
     const half = width / 2 + 12;
     setBox({
       left: Math.min(Math.max(r.left + r.width / 2, half), window.innerWidth - half),
-      top: r.bottom + 6,
+      top: props.side === 'top' ? r.top - 6 : r.bottom + 6,
       width,
+      up: props.side === 'top',
     });
   };
   const show = (): void => {
@@ -94,7 +95,7 @@ export function FieldHint(props: { children: ReactNode; className?: string }) {
               left: box.left,
               top: box.top,
               width: box.width,
-              transform: 'translateX(-50%)',
+              transform: box.up ? 'translate(-50%, -100%)' : 'translateX(-50%)',
             }}
             className="pointer-events-none z-[90] rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac"
           >
