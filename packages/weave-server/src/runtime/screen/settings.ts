@@ -40,8 +40,8 @@ function merge(base: PreviewSettings, patch: Partial<PreviewSettings> | null): P
   });
 }
 
-export async function previewSettingsFor(projectPath: string, sessionId?: string): Promise<PreviewSettings> {
+export async function previewSettingsFor(projectPath: string | null, sessionId?: string): Promise<PreviewSettings> {
   const global = (await readDaemonSettings()).preview ?? DEFAULT_PREVIEW_SETTINGS;
-  const withProject = merge(global, await readProjectOverride(projectPath));
+  const withProject = projectPath ? merge(global, await readProjectOverride(projectPath)) : global;
   return sessionId ? merge(withProject, sessionOverrides.get(sessionId) ?? null) : withProject;
 }

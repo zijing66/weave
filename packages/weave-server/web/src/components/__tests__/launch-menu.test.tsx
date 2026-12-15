@@ -59,7 +59,6 @@ describe('LaunchMenu 渲染（renderToString 结构锚）', () => {
           onRunLaunched={() => {}}
           onPreview={() => {}}
           onRemotePreview={() => {}}
-          onLocalPreview={() => {}}
           onClose={() => {}}
         />
       </I18nProvider>,

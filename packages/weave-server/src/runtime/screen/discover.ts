@@ -10,7 +10,7 @@ import { findBrowser } from './capabilities.js';
 import { sidecarBinaryPath } from './binary.js';
 
 /**
- * 按项目发现可预览目标：会话/实例进程树下的 CDP 浏览器、可见窗口、本机 web 服务。
+ * 发现可预览目标：全机 CDP 浏览器，以及会话/实例进程树下的可见窗口与本机 web 服务。
  * 只在打开选择器那一拍跑（进程表 + 端口表各一次），不常驻。
  */
 
@@ -86,14 +86,24 @@ function descendants(rows: ProcRow[], roots: readonly number[]): Set<number> {
   return out;
 }
 
-/** 该项目的活根进程：实例 os_pid + 活 claude 会话 pid。 */
-async function rootPids(deps: WeaveServerDeps, projectId: number): Promise<number[]> {
+/** 活根进程：实例 os_pid + 活 claude 会话 pid（不给 projectId = 全机）。 */
+async function rootPids(deps: WeaveServerDeps, projectId?: number): Promise<number[]> {
   const roots = new Set<number>();
-  for (const row of deps.agentInstances?.listByProject(projectId) ?? []) {
-    if (row.osPid && ['created', 'starting', 'running', 'launched'].includes(row.status)) roots.add(row.osPid);
+  const projects =
+    projectId === undefined
+      ? deps.projects.list()
+      : [deps.projects.getById(projectId)].filter((p): p is NonNullable<typeof p> => p !== undefined);
+  for (const project of projects) {
+    for (const row of deps.agentInstances?.listByProject(project.id) ?? []) {
+      if (row.osPid && ['created', 'starting', 'running', 'launched'].includes(row.status)) roots.add(row.osPid);
+    }
+  }
+  const live = claudeLiveInstances();
+  if (projectId === undefined) {
+    for (const pids of live.values()) for (const pid of pids) roots.add(pid);
+    return [...roots];
   }
   const sessions = deps.hookSessions?.list(projectId) ?? [];
-  const live = claudeLiveInstances();
   for (const s of sessions) {
     for (const pid of live.get(s.sessionId) ?? []) roots.add(pid);
   }
@@ -189,7 +199,7 @@ async function cdpLabel(port: number): Promise<string | null> {
   }
 }
 
-/** 端口是不是 HTTP(S) 服务（任意响应即算；连接被重置/超时不算）。 */
+/** 端口是不是能打开的页面服务：400/404/405/5xx 是内部接口口，不算。 */
 function isHttpPort(port: number): Promise<boolean> {
   const probe = (mod: typeof http | typeof https, secure: boolean): Promise<boolean> =>
     new Promise((resolve) => {
@@ -198,7 +208,8 @@ function isHttpPort(port: number): Promise<boolean> {
         secure ? { timeout: 800, rejectUnauthorized: false } : { timeout: 800 },
         (res) => {
           res.resume();
-          resolve(true);
+          const status = res.statusCode ?? 0;
+          resolve(status > 0 && (status < 400 || status === 401 || status === 403));
         },
       );
       req.on('timeout', () => req.destroy());
@@ -219,6 +230,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
   if (!binary || roots.length === 0) return [];
   const { spawn } = await import('node:child_process');
   const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => {});
   const found = new Map<number, WindowRow>();
   let buffer = Buffer.alloc(0);
   let pending: ((windows: Array<{ id: number; title?: string; pid?: number }>) => void) | null = null;
@@ -257,7 +269,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
       child.stdin.write(`${JSON.stringify({ type: 'windows', pids: [...roots], pid: roots[0] })}\n`);
     });
   try {
-    for (const w of (await ask(8_000)) ?? []) {
+    for (const w of (await ask(12_000)) ?? []) {
       if (typeof w.pid !== 'number' || !w.pid) continue;
       found.set(w.id, { id: w.id, title: w.title || `#${w.id}`, pid: w.pid });
     }
@@ -268,24 +280,27 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
   return [...found.values()];
 }
 
-/** 发现该项目可预览的目标（CDP 优先，其次窗口，最后 web 端口）。 */
-export async function discoverPreviewTargets(deps: WeaveServerDeps, projectId: number): Promise<PreviewCandidate[]> {
+/** 发现可预览的目标（CDP 优先，其次窗口，最后 web 端口）。不给 projectId = 全机：
+ *  CDP 浏览器全机扫（含 weave 之外起的），窗口/端口仍只认会话与实例进程树。 */
+export async function discoverPreviewTargets(deps: WeaveServerDeps, projectId?: number): Promise<PreviewCandidate[]> {
   const roots = await rootPids(deps, projectId);
-  if (roots.length === 0) return [];
+  const hostWide = projectId === undefined;
+  if (roots.length === 0 && !hostWide) return [];
   // 三份现扫互不依赖：并行跑（进程表 ~2s、窗口枚举 ~3s、端口表 ~0.1s）。
   const [rows, ports, windows] = await Promise.all([
     listProcesses(),
     listeningPorts(),
-    desktopReady() ? windowsUnder(roots) : Promise.resolve([]),
+    desktopReady() && roots.length > 0 ? windowsUnder(roots) : Promise.resolve([]),
   ]);
   const tree = descendants(rows, roots);
   const byPid = new Map(rows.map((r) => [r.pid, r]));
 
   const out: PreviewCandidate[] = [];
   const cdpPids = new Set<number>();
-  for (const pid of tree) {
+  const cdpScan = hostWide ? rows.map((r) => r.pid) : [...tree];
+  for (const pid of cdpScan) {
     const command = byPid.get(pid)?.command ?? '';
-    if (!/--remote-debugging-port=/.test(command)) continue;
+    if (!/--remote-debugging-port=/.test(command) || /weave-screen-/.test(command)) continue;
     const port = await cdpPortOf(command);
     if (!port || out.some((c) => c.port === port)) continue;
     const label = await cdpLabel(port);

@@ -55,11 +55,10 @@ interface LaunchMenuProps {
   onPreview: (instanceId: string, label: string, transport?: 'webrtc' | 'jpeg', source?: 'browser' | 'desktop') => void;
   /** 打开远程预览选择器。 */
   onRemotePreview: () => void;
-  onLocalPreview: () => void;
   onClose: () => void;
 }
 
-export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaunched, onPreview, onRemotePreview, onLocalPreview, onClose }: LaunchMenuProps) {
+export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaunched, onPreview, onRemotePreview, onClose }: LaunchMenuProps) {
   const t = useT();
   // 二级视图：展开哪个条目的实例账（null = 一级列表）。
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -169,14 +168,6 @@ export function LaunchMenu({ menu, entries, failedEntryIds, onRefresh, onRunLaun
               >
                 <Plus className="h-3.5 w-3.5" />
                 {t('launch.addEntry')}
-              </button>
-              <button
-                type="button"
-                onClick={onLocalPreview}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-edge/[0.16] px-2.5 py-2 text-xs text-neutral-300 transition-colors hover:border-edge/[0.3] hover:bg-edge/[0.06] hover:text-neutral-100"
-              >
-                <Monitor className="h-3.5 w-3.5" />
-                {t('preview.localTitle')}
               </button>
               <button
                 type="button"

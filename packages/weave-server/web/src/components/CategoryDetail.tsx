@@ -39,7 +39,6 @@ import { ExtensionBindingsPanel } from '@/components/extensions/ExtensionBinding
 import { ToolkitSection } from '@/components/ToolkitSection';
 import { ConfigSetupSteps } from '@/components/config/ConfigSetupSteps';
 import { TasksPanel } from '@/components/tasks/TasksPanel';
-import type { ScreenTarget } from '@/components/ScreenPane';
 import { GlobalTasksOverview } from '@/components/tasks/GlobalTasksOverview';
 import { OrchestrationCanvas } from '@/components/tasks/OrchestrationCanvas';
 import { type MainCategory } from '@/components/CategoryBar';
@@ -107,11 +106,7 @@ export function CategoryDetail({
   projects,
   onOpenSession,
   onSelectSession,
-  onOpenLaunchPreview,
-  onOpenLocalPreview,
-  onOpenPreviewTarget,
   initialSessionId,
-  screen,
 }: {
   /** Anchor project id (global mode reuses it to read machine-global data). */
   projectId: number;
@@ -153,27 +148,10 @@ export function CategoryDetail({
   /** 全局任务总览的项目名映射与跳转入口。 */
   projects: ProjectRow[];
   onOpenSession: (projectId: number, sessionId: string) => void;
-  onOpenLaunchPreview?: (
-    instanceId: string,
-    label: string,
-    transport?: 'webrtc' | 'jpeg',
-    source?: 'browser' | 'desktop',
-  ) => void;
   /** 任务视图里选中会话 → 写 URL（三级位置）。 */
   onSelectSession: (sessionId: string | null) => void;
   /** 全局总览跳进项目任务视图时的初始选中会话。 */
   initialSessionId?: string;
-  /** 本机预览选择器入口（没有 launch 实例时）。 */
-  onOpenLocalPreview?: (projectId: number, label: string) => void;
-  /** 直接开一个发现到的预览目标（自动触发用）。 */
-  onOpenPreviewTarget?: (pick: {
-    projectId: number;
-    target: string;
-    label: string;
-    source: 'browser' | 'desktop' | 'cdp';
-  }) => void;
-  /** 右栏内嵌的实时画面（与对话互斥；null = 不摆）。 */
-  screen?: { target: ScreenTarget; onClose: () => void; onToggleFull: () => void } | null;
 }) {
   const isGlobal = mode === 'global';
   const scope: AssetScope = isGlobal ? 'user' : 'project';
@@ -513,10 +491,6 @@ export function CategoryDetail({
             projectId={projectId}
             initialSessionId={initialSessionId}
             onSelectSession={onSelectSession}
-            onOpenLaunchPreview={onOpenLaunchPreview}
-            onOpenLocalPreview={onOpenLocalPreview}
-            onOpenPreviewTarget={onOpenPreviewTarget}
-            screen={screen}
             projectLabel={projects.find((p) => p.id === projectId)?.name ?? ''}
             harnesses={projects.find((p) => p.id === projectId)?.harnesses ?? []}
           />

@@ -63,14 +63,21 @@ export function screenUpgradeHandler(deps: WeaveServerDeps): (req: IncomingMessa
       reject(socket, 401);
       return;
     }
-    // 归属解析：实例目标信实例行，其余信 query 里的 projectId（存在性现查）。
-    const projectId =
-      spec.kind === 'instance'
-        ? deps.agentInstances?.get(spec.instanceId)?.projectId
-        : Number(url.searchParams.get('projectId'));
-    if (!projectId || !deps.projects.getById(projectId)) {
-      reject(socket, 404);
-      return;
+    // 归属解析：实例目标信实例行，其余信 query 里的 projectId（存在性现查）；0 = 全机目标。
+    let projectId: number;
+    if (spec.kind === 'instance') {
+      projectId = deps.agentInstances?.get(spec.instanceId)?.projectId ?? 0;
+      if (!projectId || !deps.projects.getById(projectId)) {
+        reject(socket, 404);
+        return;
+      }
+    } else {
+      const raw = Number(url.searchParams.get('projectId') ?? 0);
+      projectId = Number.isInteger(raw) && raw > 0 ? raw : 0;
+      if (projectId > 0 && !deps.projects.getById(projectId)) {
+        reject(socket, 404);
+        return;
+      }
     }
     if (!acceptWebSocket(req, socket)) {
       reject(socket, 400);

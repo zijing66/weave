@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, Eraser, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Monitor, Paperclip, RotateCcw, Send, Share2, SquareTerminal, TextQuote, Trash2, Undo2, Workflow, X } from 'lucide-react';
+import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, Eraser, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, SquareTerminal, TextQuote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import type { HarnessLifecycle } from '@weavecode/core/harness';
 import {
   API_BASE,
@@ -399,7 +399,6 @@ export function SessionMessages({
   embedded,
   onOpenChain,
   webTerminal,
-  preview,
   onPopout,
   pane,
   onFrameReclaim,
@@ -439,11 +438,6 @@ export function SessionMessages({
   onOpenChain?: () => void;
   /** 有活 Web 终端实例时才给：头部那枚切到右栏终端视图（busy/resume/gone 都不摆）。 */
   webTerminal?: {
-    available: boolean;
-    onOpen: () => void;
-  } | null;
-  /** 该会话绑定的启动实例可预览时才给：头部那枚实时画面入口。 */
-  preview?: {
     available: boolean;
     onOpen: () => void;
   } | null;
@@ -1592,18 +1586,6 @@ export function SessionMessages({
                   >
                     <SquareTerminal className="h-3 w-3 text-emerald-400" />
                     <span className="max-lg:hidden">{t('tasks.webTerminalShort')}</span>
-                  </button>
-                )}
-                {preview && (
-                  <button
-                    type="button"
-                    aria-label={t('preview.open')}
-                    disabled={!preview.available}
-                    onClick={preview.onOpen}
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 disabled:cursor-not-allowed disabled:hover:border-edge/[0.08] disabled:hover:text-neutral-400 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
-                  >
-                    <Monitor className="h-3 w-3 text-sky-400" />
-                    <span className="max-lg:hidden">{t('preview.open')}</span>
                   </button>
                 )}
                 <button

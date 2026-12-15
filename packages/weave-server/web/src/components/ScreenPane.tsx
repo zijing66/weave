@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Maximize2, Minimize2, Monitor, X } from 'lucide-react';
+import { Monitor, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 
 /**
- * 实时画面 pane（只读）：WebRTC 视频轨为主，失败自动回落 `/screen/ws` 二进制
- * JPEG + ack 背压。状态机保证每一步都有出口，断流退避重连，失败不空白。
+ * 实时画面 pane（只读）：优先视频轨，起不来自动切二进制帧通道（ack 背压）。
+ * 状态机保证每一步都有出口，断流退避重连，失败不空白。
  */
 
 export interface ScreenTarget {
@@ -14,13 +13,13 @@ export interface ScreenTarget {
   instanceId: string;
   label: string;
   transport?: 'webrtc' | 'jpeg';
-  /** desktop / cdp 只有 JPEG（窗口直出 / 附着页），不提供传输切换。 */
+  /** desktop / cdp 只有画面帧（窗口直出 / 附着页），不走视频轨。 */
   source?: 'browser' | 'desktop' | 'cdp';
   /** 远程实例：经本机 daemon 的联邦转发。 */
   peerId?: string;
   /** 合成目标串；缺省 = 实例。 */
   target?: string;
-  /** 合成目标的归属项目。 */
+  /** 合成目标的归属项目；0 = 全机目标。 */
   projectId?: number;
 }
 
@@ -35,62 +34,39 @@ type PreviewState =
 
 const MAX_RETRIES = 3;
 
-export function ScreenPane({
-  target,
-  onClose,
-  mode = 'full',
-  onToggleFull,
-}: {
-  target: ScreenTarget | null;
-  onClose: () => void;
-  /** inline = 嵌在右栏（与对话互斥）；full = 全屏浮层。 */
-  mode?: 'inline' | 'full';
-  onToggleFull?: () => void;
-}) {
+function initialTransport(target: ScreenTarget): 'webrtc' | 'jpeg' {
+  return target.transport ?? (target.source === 'browser' || !target.source ? 'webrtc' : 'jpeg');
+}
+
+export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose: () => void }) {
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [transport, setTransport] = useState<'webrtc' | 'jpeg'>(
-    target?.transport ?? (target?.source === 'browser' || !target?.source ? 'webrtc' : 'jpeg'),
-  );
+  const [transport, setTransport] = useState<'webrtc' | 'jpeg'>(initialTransport(target));
   const [state, setState] = useState<PreviewState>('starting');
   const [detail, setDetail] = useState<string | null>(null);
   const [hasFrame, setHasFrame] = useState(false);
-  /** 本 pane 临时档位（只发改动项，未动过就不覆盖设置里的值）。 */
-  const [cfg, setCfg] = useState<{ maxWidth?: number; quality?: number; fps?: number }>({});
   /** 桌面源：可重选的窗口候选（定位歧义 / 窗口消失后的出口）。 */
   const [windows, setWindows] = useState<Array<{ id: number; title?: string }>>([]);
   const [windowId, setWindowId] = useState<number | null>(null);
-  /** 失败后重连（重选窗口 / 重试）。 */
+  /** 失败后重试。 */
   const [nonce, setNonce] = useState(0);
-  /** 链路差时服务端自动降到的档位（如实显示）。 */
-  const [tier, setTier] = useState<{ maxWidth: number; fps: number } | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const patchCfg = (patch: { maxWidth?: number; quality?: number; fps?: number }): void => {
-    const next = { ...cfg, ...patch };
-    setCfg(next);
-    setTier(null);
-    const socket = wsRef.current;
-    if (socket?.readyState !== WebSocket.OPEN) return;
-    // 全回到「默认」= 交还自动档（服务端恢复设置值并重新允许自适应）。
-    if (Object.values(next).every((v) => v === undefined)) socket.send(JSON.stringify({ type: 'config', auto: true }));
-    else socket.send(JSON.stringify({ type: 'config', ...next }));
-  };
 
   useEffect(() => {
-    if (!target) return;
-    setTransport(target.transport ?? (target.source === 'browser' || !target.source ? 'webrtc' : 'jpeg'));
+    setTransport(initialTransport(target));
     setHasFrame(false);
     setWindows([]);
     setWindowId(null);
-    setTier(null);
+    setState('starting');
+    setDetail(null);
   }, [target]);
 
   useEffect(() => {
-    if (!target) return;
     let ws: WebSocket | null = null;
     let pc: RTCPeerConnection | null = null;
     let closed = false;
+    let stopped = false;
     let retries = 0;
     let firstFrame = false;
     let switched = false;
@@ -109,12 +85,18 @@ export function ScreenPane({
 
     const fail = (text: string): void => {
       clearTimers();
+      stopped = true;
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
       setState('failed');
       setDetail(text);
     };
 
-    /** WebRTC 起不来：自动切 JPEG（只切一次）。 */
-    const fallback = (reason: string): void => {
+    /** 视频轨起不来：自动切画面帧通道（只切一次，不打扰用户）。 */
+    const fallback = (): void => {
       if (switched || closed) return;
       switched = true;
       clearTimers();
@@ -125,7 +107,6 @@ export function ScreenPane({
       }
       pc?.close();
       pc = null;
-      setDetail(reason);
       setTransport('jpeg');
     };
 
@@ -138,11 +119,8 @@ export function ScreenPane({
       schedule(5_000, () => setState((s) => (s === 'starting' ? 'negotiating' : s)));
       schedule(15_000, () => setState((s) => (s === 'negotiating' ? 'awaiting-first-frame' : s)));
       schedule(30_000, () => {
-        setState((s) => {
-          if (s === 'streaming' || s === 'failed' || s === 'closed') return s;
-          setDetail(t('preview.timeout'));
-          return 'failed';
-        });
+        if (firstFrame || stopped) return;
+        fail(t('preview.timeout'));
       });
       const socket = new WebSocket(
         target.peerId
@@ -166,13 +144,12 @@ export function ScreenPane({
               detail?: string;
               error?: string;
               windows?: Array<{ id: number; title?: string }>;
-              tier?: { maxWidth: number; fps: number };
             };
             if (msg.type === 'windows') setWindows(msg.windows ?? []);
-            else if (msg.type === 'tier' && msg.tier) setTier(msg.tier);
             else if (msg.type === 'error') setDetail(msg.error ?? t('preview.failed'));
             else if (msg.type === 'status' && msg.status === 'failed') fail(msg.detail ?? t('preview.failed'));
             else if (msg.type === 'status' && msg.status === 'closed') {
+              stopped = true;
               setState('closed');
               setDetail(msg.detail ?? null);
             }
@@ -202,7 +179,7 @@ export function ScreenPane({
         });
       };
       socket.onclose = () => {
-        if (closed || switched) return;
+        if (closed || switched || stopped) return;
         if (retries >= MAX_RETRIES) {
           fail(t('preview.disconnected'));
           return;
@@ -222,7 +199,7 @@ export function ScreenPane({
       clearTimers();
       schedule(5_000, () => setState((s) => (s === 'starting' ? 'negotiating' : s)));
       schedule(20_000, () => {
-        if (!firstFrame) fallback(t('preview.webrtcTimeout'));
+        if (!firstFrame) fallback();
       });
       const socket = new WebSocket(
         target.peerId
@@ -252,10 +229,7 @@ export function ScreenPane({
         }
       };
       peer.onconnectionstatechange = () => {
-        if (peer.connectionState === 'connected' && !firstFrame) {
-          // 等 track 首帧
-        }
-        if (peer.connectionState === 'failed') fallback(t('preview.webrtcFailed'));
+        if (peer.connectionState === 'failed') fallback();
       };
       socket.onmessage = (ev) => {
         let msg: Record<string, unknown>;
@@ -268,14 +242,12 @@ export function ScreenPane({
           void peer.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
         } else if (msg.type === 'candidate' && typeof msg.candidate === 'string') {
           void peer.addIceCandidate({ candidate: msg.candidate, sdpMid: String(msg.mid ?? '0') }).catch(() => {});
-        } else if (msg.type === 'failed') {
-          fallback(String(msg.error ?? t('preview.webrtcFailed')));
-        } else if (msg.type === 'pcstate' && msg.state === 'failed') {
-          fallback(t('preview.webrtcFailed'));
+        } else if (msg.type === 'failed' || (msg.type === 'pcstate' && msg.state === 'failed')) {
+          fallback();
         }
       };
       socket.onclose = () => {
-        if (!closed && !switched && !firstFrame) fallback(t('preview.webrtcFailed'));
+        if (!closed && !switched && !firstFrame) fallback();
       };
       socket.onerror = () => socket.close();
     };
@@ -294,8 +266,6 @@ export function ScreenPane({
       pc?.close();
     };
   }, [target, transport, t, nonce]);
-
-  if (!target) return null;
 
   /** 失败详情的人话：macOS 权限拒绝给去系统设置的指引（pane 在观看端，开不了 A 的设置）。 */
   const detailText = (raw: string | null): string | null =>
@@ -316,110 +286,53 @@ export function ScreenPane({
                 ? (detailText(detail) ?? t('preview.closed'))
                 : null;
 
-  const content = (
-    <>
-      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-edge/[0.08] px-3 py-2">
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-black/95">
+      <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-2">
         <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
         <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{target.label}</span>
-        {transport === 'jpeg' && (
-          <div className="flex shrink-0 items-center gap-1 text-10 text-neutral-400">
-            {(
-              [
-                ['preview.width', 'maxWidth', [640, 960, 1280, 1920]],
-                ['preview.quality', 'quality', [40, 60, 80]],
-                ['preview.fps', 'fps', [5, 10, 15, 30]],
-              ] as const
-            ).map(([label, key, values]) => (
-              <label key={key} className="flex items-center gap-0.5">
-                <span className="max-sm:hidden">{t(label)}</span>
-                <select
-                  value={cfg[key] ?? ''}
-                  onChange={(e) => patchCfg({ [key]: Number(e.target.value) })}
-                  className="rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
-                >
-                  <option value="">{t('preview.auto')}</option>
-                  {values.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            {tier && Object.values(cfg).every((v) => v === undefined) && (
-              <span className="shrink-0 text-amber-300/80" title={tier.maxWidth < 1280 ? t('preview.lowRes') : undefined}>
-                {t('preview.autoTier')} {tier.maxWidth}/{tier.fps}fps
-              </span>
-            )}
-          </div>
-        )}
-        {target.source === 'desktop' && windows.length > 0 && (
-          <label className="flex shrink-0 items-center gap-0.5 text-10 text-neutral-400">
-            <span className="max-sm:hidden">{t('preview.window')}</span>
-            <select
-              value={windowId ?? ''}
-              onChange={(e) => {
-                const id = e.target.value ? Number(e.target.value) : null;
-                setWindowId(id);
-                setDetail(null);
-                setState('starting');
-                if (id !== null && state !== 'failed' && wsRef.current?.readyState === WebSocket.OPEN) {
-                  wsRef.current.send(JSON.stringify({ type: 'select-window', windowId: id }));
-                } else {
-                  setNonce((n) => n + 1);
-                }
-              }}
-              className="max-w-40 rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
-            >
-              <option value="">{t('preview.windowAuto')}</option>
-              {windows.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.title || `#${w.id}`}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {target.source === 'desktop' && state === 'failed' && (
-          <button
-            type="button"
-            onClick={() => {
-              setHasFrame(false);
-              setDetail(null);
-              setNonce((n) => n + 1);
-            }}
-            className="shrink-0 rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.12] hover:text-neutral-200"
-          >
-            {t('preview.reselect')}
-          </button>
-        )}
-        {(target.source === 'browser' || !target.source) && (
-          <button
-            type="button"
-            onClick={() => {
-              setHasFrame(false);
-              setTransport((v) => (v === 'webrtc' ? 'jpeg' : 'webrtc'));
-            }}
-            title={t('preview.switchTransport')}
-            className="shrink-0 rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.12] hover:text-neutral-200"
-          >
-            {transport === 'webrtc' ? 'WebRTC' : 'JPEG'}
-          </button>
-        )}
         {statusText && (
           <span className={cn('shrink-0 text-11', state === 'failed' ? 'text-red-300' : 'text-neutral-400')}>
             {statusText}
           </span>
         )}
-        {onToggleFull && (
+        {state === 'failed' && (
           <button
             type="button"
-            aria-label={mode === 'inline' ? t('preview.fullscreen') : t('preview.restore')}
-            onClick={onToggleFull}
-            className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-100"
+            onClick={() => {
+              setHasFrame(false);
+              setDetail(null);
+              setState('starting');
+              setNonce((n) => n + 1);
+            }}
+            className="shrink-0 rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.12] hover:text-neutral-200"
           >
-            {mode === 'inline' ? <Maximize2 className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}
+            {t('preview.retry')}
           </button>
+        )}
+        {target.source === 'desktop' && windows.length > 1 && (
+          <select
+            value={windowId ?? ''}
+            onChange={(e) => {
+              const id = e.target.value ? Number(e.target.value) : null;
+              setWindowId(id);
+              setDetail(null);
+              setState('starting');
+              if (id !== null && state !== 'failed' && wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({ type: 'select-window', windowId: id }));
+              } else {
+                setNonce((n) => n + 1);
+              }
+            }}
+            className="max-w-40 shrink-0 rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
+          >
+            <option value="">{t('preview.windowAuto')}</option>
+            {windows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.title || `#${w.id}`}
+              </option>
+            ))}
+          </select>
         )}
         <button
           type="button"
@@ -441,17 +354,10 @@ export function ScreenPane({
             {state === 'failed' ? (detailText(detail) ?? t('preview.failed')) : t('preview.waiting')}
           </div>
         )}
-        {(target.source === 'browser' || !target.source) && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/40 px-3 py-1 text-10 text-neutral-400">
-            {t('preview.readonlyHint')}
-          </div>
-        )}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/40 px-3 py-1 text-10 text-neutral-400">
+          {t('preview.readonlyHint')}
+        </div>
       </div>
-    </>
+    </div>
   );
-
-  if (mode === 'inline') {
-    return <div className="flex h-full min-h-0 flex-col bg-black/95">{content}</div>;
-  }
-  return createPortal(<div className="fixed inset-0 z-50 flex flex-col bg-black/90">{content}</div>, document.body);
 }

@@ -31,8 +31,8 @@ import { useAssetMutations, pluginEffective } from '@/hooks/use-asset-mutations'
 import { ProjectList } from '@/components/ProjectList';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { TerminalPanesOverlay } from '@/components/tasks/term-panes/TerminalPanes';
-import { ScreenPane, type ScreenTarget } from '@/components/ScreenPane';
-import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
+import { PreviewWall } from '@/components/PreviewWall';
+import { addPreviewTarget } from '@/components/preview-wall-store';
 import { RemotePreviewPicker } from '@/components/RemotePreviewPicker';
 import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
 import { ShareView } from '@/components/share/ShareView';
@@ -839,17 +839,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
    *  实例）：全屏弹层 = 终端 pane 的 overlay 面（可分屏/可弹出独立窗口），pane 头
    *  「—」把这块视图移出弹层，shell 进程照跑。pane 账在窗口级 store 里。 */
   const [overlayOpen, setOverlayOpen] = useState(false);
-  /** 实时画面 pane（launch 实例行「预览」）：桌面任务视图嵌右栏，其余全屏层，关 = 断流。 */
-  const [screenTarget, setScreenTarget] = useState<ScreenTarget | null>(null);
-  /** 右栏内嵌态被用户点成全屏（换目标即复位回内嵌）。 */
-  const [screenFull, setScreenFull] = useState(false);
-  useEffect(() => setScreenFull(false), [screenTarget]);
-  /** 桌面项目任务视图 = 预览嵌右栏（与对话互斥）；其余形态仍是全屏层。 */
-  const screenInlineEligible = isDesktop && !globalMode && mainCategory === 'tasks';
-  const screenInline = screenInlineEligible && screenTarget !== null && !screenFull;
   const [remotePreviewOpen, setRemotePreviewOpen] = useState(false);
-  /** 本机预览选择器（现扫进程树；选中才开画面）。 */
-  const [previewPickerFor, setPreviewPickerFor] = useState<{ projectId: number; label: string } | null>(null);
   const openOverlayPane = useCallback(
     (instanceId: string, label: string, autoCommand?: string, viewExit?: boolean) => {
       openPane({ instanceId, label, slot: 'overlay', initialCommand: autoCommand, viewExit });
@@ -1170,10 +1160,9 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       onOpenWebTerminal={(p, instance) => openOverlayPane(instance.id, p.name)}
       onOpenLaunchTerminal={(instanceId, label, viewExit) => openOverlayPane(instanceId, label, undefined, viewExit)}
       onOpenLaunchPreview={(instanceId, label, transport, source) =>
-        setScreenTarget({ instanceId, label, transport, source })
+        addPreviewTarget({ instanceId, label, transport, source })
       }
       onOpenRemotePreview={() => setRemotePreviewOpen(true)}
-      onOpenLocalPreview={(p) => setPreviewPickerFor({ projectId: p.id, label: p.name })}
       openExplorerStateOf={openExplorerStateOf}
       openTerminalStateOf={openTerminalProjectStateOf}
       onCloseTerminal={closeProjectTerminal}
@@ -1639,30 +1628,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                         projects={projects}
                         onOpenSession={openSessionInProject}
                         onSelectSession={selectTaskSession}
-                        onOpenLaunchPreview={(instanceId, label, transport, source) =>
-                          setScreenTarget({ instanceId, label, transport, source })
-                        }
-                        onOpenLocalPreview={(projectId, label) => setPreviewPickerFor({ projectId, label })}
-                        onOpenPreviewTarget={(pick) =>
-                          setScreenTarget({
-                            instanceId: pick.target,
-                            target: pick.target,
-                            projectId: pick.projectId,
-                            label: pick.label,
-                            source: pick.source,
-                            transport: pick.source === 'browser' ? undefined : 'jpeg',
-                          })
-                        }
                         initialSessionId={initialSessionId ?? undefined}
-                        screen={
-                          screenInline
-                            ? {
-                                target: screenTarget!,
-                                onClose: () => setScreenTarget(null),
-                                onToggleFull: () => setScreenFull(true),
-                              }
-                            : null
-                        }
                       />
                       </>
                     )}
@@ -1784,37 +1750,11 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
           setOverlayOpen(false);
         }}
       />
-      {!screenInline && (
-        <ScreenPane
-          target={screenTarget}
-          onClose={() => setScreenTarget(null)}
-          onToggleFull={screenInlineEligible ? () => setScreenFull(false) : undefined}
-        />
-      )}
-      <LocalPreviewPicker
-        open={previewPickerFor !== null}
-        projectId={previewPickerFor?.projectId ?? 0}
-        projectLabel={previewPickerFor?.label ?? ''}
-        onPick={(pick) => {
-          const projectId = previewPickerFor?.projectId;
-          setPreviewPickerFor(null);
-          if (!projectId) return;
-          setScreenTarget({
-            instanceId: pick.target,
-            target: pick.target,
-            projectId,
-            label: pick.label,
-            source: pick.source,
-            transport: pick.source === 'browser' ? undefined : 'jpeg',
-          });
-        }}
-        onClose={() => setPreviewPickerFor(null)}
-      />
       <RemotePreviewPicker
         open={remotePreviewOpen}
         onPick={(pick) => {
           setRemotePreviewOpen(false);
-          setScreenTarget({
+          addPreviewTarget({
             instanceId: pick.instanceId,
             label: pick.label,
             transport: pick.transport,
@@ -1824,6 +1764,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         }}
         onClose={() => setRemotePreviewOpen(false)}
       />
+      {/* 实时画面墙（监控大屏）：全机目标统一在这里看，入口在右下角浮球 */}
+      <PreviewWall />
       {/* 右下角 AI 助手（配置齐才显示按钮；系统上下文由服务端注入） */}
       <AiAssistant />
       {/* 全屏弹幕层（B 站式氛围件）：分享弹幕全网可见，随机轨道横飞不挡操作 */}

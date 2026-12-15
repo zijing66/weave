@@ -213,8 +213,8 @@ async function ensureEntry(
   if (existing) return existing;
   if (entries.size >= MAX_CAPTURES) throw new ScreenError(429, 'too many active captures');
 
-  const project = deps.projects.getById(projectId);
-  if (!project) throw new ScreenError(404, 'Project not found');
+  const project = projectId > 0 ? deps.projects.getById(projectId) : undefined;
+  if (projectId > 0 && !project) throw new ScreenError(404, 'Project not found');
 
   let source: ScreenSource;
   let browserPath: string | null = null;
@@ -225,7 +225,7 @@ async function ensureEntry(
 
   if (spec.kind === 'instance') {
     const row = deps.agentInstances?.get(spec.instanceId);
-    if (!row || row.projectId !== projectId || !row.launchEntryId) throw new ScreenError(404, 'Instance not found');
+    if (!row || row.projectId !== projectId || !row.launchEntryId || !project) throw new ScreenError(404, 'Instance not found');
     if (!['created', 'starting', 'running', 'launched'].includes(row.status)) {
       throw new ScreenError(409, `Instance is ${row.status}`);
     }
@@ -269,7 +269,7 @@ async function ensureEntry(
     if (!browserPath) throw new ScreenError(501, 'No supported browser found');
   }
 
-  const settings = await previewSettingsFor(project.path, sessionId);
+  const settings = await previewSettingsFor(project?.path ?? null, sessionId);
   const sourceSettings = source === 'desktop' ? settings.desktop : settings.browser;
   const entry: CaptureEntry = {
     key,

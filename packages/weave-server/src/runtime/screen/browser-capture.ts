@@ -211,6 +211,11 @@ export class BrowserCapture implements ScreenCapture {
   }
 
   async resume(): Promise<void> {
+    // 静止页不会自己再出帧：新观察端接上要重开 screencast 才补一帧当前画面。
+    if (this.screencasting) {
+      this.screencasting = false;
+      await this.send('Page.stopScreencast').catch(() => {});
+    }
     await this.startScreencast().catch((e) => this.onStatus('failed', e instanceof Error ? e.message : 'resume failed'));
   }
 

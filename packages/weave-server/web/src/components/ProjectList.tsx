@@ -137,8 +137,6 @@ interface ProjectListProps {
   ) => void;
   /** 打开远程预览选择器（App 层）。 */
   onOpenRemotePreview?: () => void;
-  /** 打开本机预览选择器（现扫该项目进程树）。 */
-  onOpenLocalPreview?: (p: ProjectRow) => void;
   /** 归档面「恢复」按钮动作。 */
   onRestore?: (p: ProjectRow) => void;
   /** 归档面「永久删除」按钮动作（确认在组件内，动作归 App）。 */
@@ -283,7 +281,6 @@ export function ProjectList({
   onOpenLaunchTerminal,
   onOpenLaunchPreview,
   onOpenRemotePreview,
-  onOpenLocalPreview,
   onRestore,
   onDelete,
   onDeleteMany,
@@ -1294,11 +1291,6 @@ export function ProjectList({
           onRemotePreview={() => {
             setLaunchMenu(null);
             onOpenRemotePreview?.();
-          }}
-          onLocalPreview={() => {
-            const project = launchMenu.project;
-            setLaunchMenu(null);
-            onOpenLocalPreview?.(project);
           }}
           onClose={() => setLaunchMenu(null)}
         />

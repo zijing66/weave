@@ -1087,6 +1087,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             ] as const
           ).map(([kind, label]) => {
             const section = settings?.preview?.[kind];
+            const presets = [
+              { value: 'smooth', label: t('settings.previewSmooth'), maxWidth: 640, quality: 50, fps: 10 },
+              { value: 'standard', label: t('settings.previewStandard'), maxWidth: 1280, quality: 60, fps: 15 },
+              { value: 'sharp', label: t('settings.previewSharp'), maxWidth: 1920, quality: 80, fps: 20 },
+            ];
+            const current = presets.find((p) => p.maxWidth === section?.maxWidth) ?? presets[1]!;
             const set = (patch: Partial<NonNullable<typeof section>>): void =>
               setSettings((s) =>
                 s
@@ -1101,55 +1107,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   : s,
               );
             return (
-              <div key={kind} className="space-y-1.5">
+              <div key={kind} className="flex items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
                   <Monitor className="h-3.5 w-3.5 text-neutral-500" />
                   {label}
                 </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-11 text-neutral-500">{t('settings.previewWidth')}</span>
-                  <NumberStepper
-                    value={section?.maxWidth ?? 1280}
-                    min={320}
-                    max={1920}
-                    step={160}
-                    onChange={(v) => set({ maxWidth: v })}
-                    title={t('settings.previewWidth')}
-                  />
-                  <span className="text-11 text-neutral-500">{t('settings.previewQuality')}</span>
-                  <NumberStepper
-                    value={section?.quality ?? 60}
-                    min={10}
-                    max={100}
-                    step={5}
-                    onChange={(v) => set({ quality: v })}
-                    title={t('settings.previewQuality')}
-                  />
-                  <span className="text-11 text-neutral-500">{t('settings.previewFps')}</span>
-                  <NumberStepper
-                    value={section?.fps ?? (kind === 'browser' ? 30 : 15)}
-                    min={1}
-                    max={60}
-                    onChange={(v) => set({ fps: v })}
-                    title={t('settings.previewFps')}
-                  />
-                </div>
-                <p className="text-10 text-neutral-500">{t('settings.previewWidthHint')}</p>
-                {kind === 'browser' && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-11 text-neutral-500">{t('settings.previewTransport')}</span>
-                    <Combobox
-                      className="w-40 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-                      value={settings?.preview?.browser?.transport ?? 'webrtc'}
-                      options={[
-                        { value: 'webrtc', label: t('settings.previewTransportWebrtc') },
-                        { value: 'jpeg', label: t('settings.previewTransportJpeg') },
-                      ]}
-                      onChange={(v) => set({ transport: v as 'webrtc' | 'jpeg' })}
-                    />
-                    <span className="text-10 text-neutral-500">{t('settings.previewTransportHint')}</span>
-                  </div>
-                )}
+                <Combobox
+                  className="w-32 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
+                  value={current.value}
+                  options={presets.map((p) => ({ value: p.value, label: p.label }))}
+                  onChange={(v) => {
+                    const preset = presets.find((p) => p.value === v);
+                    if (preset) set({ maxWidth: preset.maxWidth, quality: preset.quality, fps: preset.fps });
+                  }}
+                />
               </div>
             );
           })}

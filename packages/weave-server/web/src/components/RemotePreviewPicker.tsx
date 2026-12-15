@@ -178,9 +178,7 @@ export function RemotePreviewPicker({
                         <span className="min-w-0 flex-1 truncate">{e.entry.name}</span>
                         <span className="shrink-0 text-10 text-neutral-500">
                           {inst.preview.available
-                            ? inst.preview.transport === 'webrtc'
-                              ? 'WebRTC'
-                              : 'JPEG'
+                            ? t('preview.available')
                             : inst.preview.reason === 'no-process'
                               ? t('launch.previewNoProcess')
                               : inst.preview.reason === 'no-browser'

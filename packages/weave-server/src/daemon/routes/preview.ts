@@ -19,14 +19,8 @@ export async function handlePreviewRoutes(
     sendJson(res, 200, await previewCapabilities(url.searchParams.get('probe') === '1'));
     return true;
   }
-  const discover = /^\/projects\/(\d+)\/preview-targets$/.exec(pathname);
-  if (discover && req.method === 'GET') {
-    const projectId = Number(discover[1]);
-    if (!deps.projects.getById(projectId)) {
-      sendJson(res, 404, { error: 'Project not found' });
-      return true;
-    }
-    sendJson(res, 200, { targets: await discoverPreviewTargets(deps, projectId) });
+  if (pathname === '/preview-targets' && req.method === 'GET') {
+    sendJson(res, 200, { targets: await discoverPreviewTargets(deps) });
     return true;
   }
   return false;
