@@ -940,7 +940,7 @@ export async function startDaemon(): Promise<void> {
     cronsOf: (id) => activityTracker.cronsOf(id),
     interruptedAt: (id, at) => sessionProbe.interruptedAt(id, at),
     lastMainEventAtOf: (id) => hookSessions.lastMainEventAtOf(id),
-    headlessBound: (id) => agentInstances.liveBySession(id).length > 0,
+    headlessBound: (id) => agentInstances.unsettledBySession(id),
     ensureOpen,
     livenessOf: combinedLivenessOf,
   });

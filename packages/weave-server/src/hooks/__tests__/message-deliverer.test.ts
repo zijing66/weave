@@ -18,6 +18,7 @@ import { HookEventBus, type HookBusMessage } from '../bus.js';
 import { HeadlessRunner, type SpawnLike } from '../headless-runner.js';
 import {
   MessageDeliverer,
+  promptAbsentFromScreen,
   promptTailOf,
   screenTailMatches,
   type MessageDelivererDeps,
@@ -1489,6 +1490,85 @@ describe('MessageDeliverer 裁决表', () => {
     expect(sendText).toHaveBeenCalledTimes(1);
   });
 
+  it('重发：屏上没有这条正文（投递中途被打断、压根没贴进去）→ 整条重投，不再只补回车', async () => {
+    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+    const fake = createFakeSpawn();
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    const { surface } = relaySurface();
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        spawnImpl: fake.spawnImpl,
+        surfaceFor: () => surface,
+        bin: 'fake-relay',
+        terminal: {
+          available: () => true,
+          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
+          sendText,
+          sendKeys: vi.fn().mockResolvedValue(undefined),
+          closePane: vi.fn(),
+          getPaneText: vi.fn(async () => '❯'),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop');
+
+    const sent = await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: 'interrupted before the paste',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+    });
+    const id = (sent as { messageId: string }).messageId;
+    await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered' }));
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(sendText).toHaveBeenCalledTimes(2));
+    expect(sendText).toHaveBeenLastCalledWith('pane-1', 'interrupted before the paste');
+    expect(deliverer.getMessage(id)?.stale).toBe(false);
+  });
+
+  it.each([
+    ['正文还挂在输入行', '❯ no ack after paste'],
+    ['正文开头还在屏上别处（已提交过，只是回执没对上）', '> no ack after paste\n● 好的，我来分析。\n❯'],
+  ])('重发：%s → 只补回车，不重贴', async (_name, screen) => {
+    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+    const fake = createFakeSpawn();
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    const sendKeys = vi.fn().mockResolvedValue(undefined);
+    const { surface } = relaySurface();
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        spawnImpl: fake.spawnImpl,
+        surfaceFor: () => surface,
+        bin: 'fake-relay',
+        terminal: {
+          available: () => true,
+          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
+          sendText,
+          sendKeys,
+          closePane: vi.fn(),
+          getPaneText: vi.fn(async () => screen),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop');
+
+    const sent = await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: 'no ack after paste',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+    });
+    const id = (sent as { messageId: string }).messageId;
+    await vi.waitFor(() => expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered' }));
+
+    await expect(deliverer.resend(id)).resolves.toMatchObject({ ok: true, status: 'delivering' });
+    await vi.waitFor(() => expect(sendKeys).toHaveBeenCalledWith('pane-1', '\r'));
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
   it('层序随面变：编排域（非 oneWay）无 inbox 凭据时，中继先于终端', async () => {
     db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
     const fake = createFakeSpawn();
@@ -2853,6 +2933,43 @@ describe('MessageDeliverer 裁决表', () => {
     await vi.waitFor(() => expect(fake.calls).toHaveLength(2));
     expect(readPromptbox(hooksDir, TOKEN)).toHaveLength(0);
     fake.children[1]!.emit('exit', 0, null);
+  });
+
+  it('迟到的回执摘掉「疑似未送达」：认领它的气泡不再顶着可重发', async () => {
+    const fake = createFakeSpawn();
+    const { surface } = relaySurface(() => ({ name: PEER_NAME }));
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        spawnImpl: fake.spawnImpl,
+        surfaceFor: () => surface,
+        bin: 'fake-relay',
+        flushGapMs: 0,
+        ackStallMs: 40,
+        ackStallReleaseMs: 200,
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop');
+
+    const sent = await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: 'late receipt body',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+    });
+    const id = (sent as { messageId: string }).messageId;
+    fake.children[0]!.emit('exit', 0, null);
+    await vi.waitFor(() =>
+      expect(deliverer.getMessage(id)).toMatchObject({ status: 'delivered', stale: true }),
+    );
+
+    deliverer.onSessionPrompt(SESSION_ID, 'late receipt body', 778);
+    expect(deliverer.getMessage(id)).toMatchObject({
+      acked: true,
+      ackedEventId: 778,
+      stale: false,
+      stalled: false,
+    });
   });
 
   it('重启恢复的 delivering 行：探针窗过后兜底落 delivered+stale 并解除回执闸（2026-11-30 实测僵尸行）', async () => {
@@ -4757,6 +4874,19 @@ describe('提交确认探针判据（promptTailOf / screenTailMatches）', () =>
       '──────',
     ];
     expect(screenTailMatches(screen.join('\n'), promptTailOf('写入：runtime组件开发规则落地说明.md'))).toBe(false);
+  });
+
+  it('重发判据：屏上有输入行、而哪儿都没有这条正文，才算没进框', () => {
+    const text = 'weave内置skill与superagent的管理会话手法，有没有说明到';
+    expect(promptAbsentFromScreen('❯', text)).toBe(true);
+    // 在框（挂在输入行 / 折叠摘要）与已提交（对话流里有开头）都不算
+    expect(promptAbsentFromScreen(`❯ ${text}`, text)).toBe(false);
+    expect(promptAbsentFromScreen('❯ [Pasted text #1 +30 lines]', text)).toBe(false);
+    expect(promptAbsentFromScreen(`> ${text}\n● 好的\n❯`, text)).toBe(false);
+    // 屏上没有输入行（对话框/面板开着）：正文在哪儿无从判断，不当作没进框
+    expect(promptAbsentFromScreen('Choose an option\n1. yes\n2. no', text)).toBe(false);
+    // 正文折行显示在对话流里：空白归一后照样认得出开头
+    expect(promptAbsentFromScreen(`> ${text.slice(0, 10)}\n  ${text.slice(10)}\n❯`, text)).toBe(false);
   });
 });
 

@@ -66,4 +66,19 @@ describe('AgentInstanceRepository live counting', () => {
     expect(grouped.get('g2')).toBe(1);
     expect(grouped.has('g3')).toBe(false);
   });
+
+  it('unsettledBySession：活行与随 Host 丢失（对账判 failed）的行都算，exited 不算', () => {
+    // 重启电脑后：旧实例行在 daemon 首连 Host 时被对账判 failed，早于拉起首轮扫描
+    create('u1', 1, 'created');
+    repo.markFailed('u1', 'runtime host no longer reports this instance');
+    repo.bindSession('u1', 'sess-u1');
+    create('u2', 1, 'running');
+    repo.bindSession('u2', 'sess-u2');
+    create('u3', 1, 'exited');
+    repo.bindSession('u3', 'sess-u3');
+    expect(repo.unsettledBySession('sess-u1')).toBe(true);
+    expect(repo.unsettledBySession('sess-u2')).toBe(true);
+    expect(repo.unsettledBySession('sess-u3')).toBe(false);
+    expect(repo.unsettledBySession('sess-external')).toBe(false);
+  });
 });

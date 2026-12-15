@@ -423,6 +423,8 @@ const SUBMIT_PROBE_RETRY_MS = 2_500;
 const SUBMIT_PROBE_VERIFY_MS = 1_200;
 /** 探针判据用正文尾的多少个字符（屏宽折行会让长正文对不上全量，尾部片段足够认）。 */
 const SUBMIT_PROBE_TAIL_CHARS = 40;
+/** 重发判据用正文头的多少个字符（对话流里回显的是用户 prompt 的开头）。 */
+const SUBMIT_PROBE_HEAD_CHARS = 24;
 /** 输入行前缀（宿主 TUI 的 prompt 符）：探针只认挂在这行上的正文。 */
 const SUBMIT_PROMPT_PREFIX = '❯';
 /** 旁路面板关闭验证：打 ESC 后等宿主消化一拍再复读屏（比照 SUBMIT_PROBE_VERIFY）。 */
@@ -462,6 +464,19 @@ export function screenPasteFolded(screen: string): boolean {
   const start = lines.findIndex((l) => l.includes(SUBMIT_PROMPT_PREFIX));
   if (start < 0) return false;
   return PASTE_FOLD_RE.test(lines.slice(start).join('\n'));
+}
+
+/**
+ * 这条正文是不是压根没进会话（重发要整条重投）：只有屏上哪儿都找不到它才成立。
+ * 正文还挂在输入行 = 在框里等提交，补回车即可；正文开头显示在屏上别处 = 已经
+ * 提交过、只是回执没对上，重投会让同一句再发一遍。屏上没有输入行（面板/对话框
+ * 开着）时正文在哪儿无从判断，不当作没进框。
+ */
+export function promptAbsentFromScreen(screen: string, text: string): boolean {
+  if (!screen.includes(SUBMIT_PROMPT_PREFIX)) return false;
+  if (screenTailMatches(screen, promptTailOf(text)) || screenPasteFolded(screen)) return false;
+  const head = stripSpace(text).slice(0, SUBMIT_PROBE_HEAD_CHARS);
+  return head !== '' && !stripSpace(screen).includes(head);
 }
 
 /** 等 inbox 凭据就位的轮询间隔（编排域「到达前启动 + socket 就绪」）。 */
@@ -2150,14 +2165,22 @@ export class MessageDeliverer {
     this.gate.clearStall(msg.sessionId, messageId);
     // 层② 已把文本贴进输入框、回执却没到 = 那记回车没生效（本次实机：贴着图的长
     // 文本连贴两次都没提交，第三次才连前三份一起提交）。此时重发**只补回车**：
-    // 重贴一份会让用户收到两遍正文与两遍图。
+    // 重贴一份会让用户收到两遍正文与两遍图。前提是正文还在框里：读得到屏而屏上
+    // 没有它 = 压根没贴进去（2026-12-15 实测：投递拍到一半撞上 daemon 重启），补回车
+    // 对空框无操作——照常整条重投。读不到屏时分不出来，按在框处理。
     if (msg.status === 'delivered' && msg.via === 'terminal' && this.terminalChannel()) {
       const pane = await this.terminalPaneFor(
         session ?? { sessionId: msg.sessionId, title: null },
         project,
       );
-      if (pane) {
-        this.memory.set(messageId, { ...msg, status: 'delivering', stalled: false, settledAt: null });
+      if (pane && !(await this.promptAbsent(pane.id, msg))) {
+        this.memory.set(messageId, {
+          ...msg,
+          status: 'delivering',
+          stalled: false,
+          stale: false,
+          settledAt: null,
+        });
         void this.runTerminalSubmit(messageId, pane.id);
         this.bus({
           kind: 'message.created',
@@ -2178,6 +2201,7 @@ export class MessageDeliverer {
       ...msg,
       status: 'pending',
       stalled: false,
+      stale: false,
       acked: false,
       settledAt: null,
       reason: undefined,
@@ -2744,6 +2768,14 @@ export class MessageDeliverer {
       if (current && current.acked !== true && current.status === 'delivered')
         await terminalSendCr(this.terminalChannel(), paneId);
     }
+  }
+
+  /** 正文没进会话输入框的屏面证据（读不到屏 = 没有证据，不当作没进框）。 */
+  private async promptAbsent(paneId: string, msg: PipeMessage): Promise<boolean> {
+    const terminal = this.terminalChannel();
+    if (!terminal?.getPaneText) return false;
+    const screen = await terminal.getPaneText(paneId).catch(() => null);
+    return screen !== null && promptAbsentFromScreen(screen, this.wireTextOfEntry(msg));
   }
 
   /**

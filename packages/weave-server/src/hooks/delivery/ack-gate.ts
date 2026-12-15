@@ -305,6 +305,9 @@ export class AckGate {
         ...msg,
         acked: true,
         stalled: false,
+        // 迟到的回执同样证明已送达：「疑似未送达」一并摘掉，否则认领它的气泡会一直
+        // 顶着「可重发」直到行被清扫。
+        stale: false,
         // 回执命中即送达已成事实：行还停在 delivering（runTerminal 协程死于重启窗
         // 等）就在这一拍收尾成 delivered——delivering+acked 的行 listVisible 无
         // TTL 常驻、探针又只管未 acked 的，没人收尾就永远「投递中」。

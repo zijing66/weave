@@ -530,9 +530,11 @@ export function useConvThread(deps: {
         // 「队列行退场」与「气泡出现」成为同一拍的两半，中间不空窗。
         if (f.kind === 'message.acknowledged' && f.eventId !== undefined && f.messageId) {
           const { messageId, eventId } = f;
+          // 回执 = 已送达，「已暂停 / 疑似未送达」的标记随之作废（重拉回来之前
+          // 也别让气泡顶着它们）。
           setMessages((prev) =>
             (prev ?? []).map((m) =>
-              m.id === messageId ? { ...m, acked: true, ackedEventId: eventId } : m,
+              m.id === messageId ? { ...m, acked: true, ackedEventId: eventId, stalled: false, stale: false } : m,
             ),
           );
           loadConvNow();
