@@ -26,6 +26,9 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       throw new Error(await errorText(res));
     }
     if (!res.ok) throw new Error(await errorText(res));
+    if (!(res.headers.get('content-type') ?? '').includes('json')) {
+      throw new Error(`服务端响应异常（${res.status}），请确认 daemon 已更新并重启`);
+    }
     return (await res.json()) as T;
   } catch (e) {
     // 网络层炸掉（fetch reject）也是一格响应，不计会永远差一格

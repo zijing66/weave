@@ -454,6 +454,7 @@ async function handleRequest(
   // The SPA calls /api/<route>; strip the prefix so existing routes work for
   // both the CLI (which calls /<route> directly) and the frontend.
   let pathname = url.pathname;
+  const viaApi = pathname.startsWith('/api/') || pathname === '/api';
   if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
   else if (pathname === '/api') pathname = '/';
 
@@ -787,7 +788,7 @@ async function handleRequest(
 
   // Static SPA hosting (GET only, unauthenticated). Non-file paths fall back
   // to index.html so client-side routing works on deep links.
-  if (req.method === 'GET' && deps.staticDir) {
+  if (req.method === 'GET' && deps.staticDir && !viaApi) {
     serveStatic(res, pathname, deps.staticDir);
     return;
   }
