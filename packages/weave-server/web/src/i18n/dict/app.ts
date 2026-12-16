@@ -347,7 +347,7 @@ export const appZh = {
   'project.storageSaved': '项目配置已保存',
   'project.storageLoadFailed': '读取存储配置失败：{error}',
   'project.storageSaveFailed': '保存失败：{error}',
-  'processInject.open': '全局设置',
+  'processInject.open': '功能设置',
   'processInject.title': '进程注入规则',
   'processInject.intro':
     '给 agent 会话启动的进程统一追加参数或环境变量；修改后对新启动的进程生效，已在运行的进程需重启。',
@@ -784,7 +784,7 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'project.storageSaved': 'Project settings saved',
   'project.storageLoadFailed': 'Failed to load storage settings: {error}',
   'project.storageSaveFailed': 'Failed to save: {error}',
-  'processInject.open': 'Global settings',
+  'processInject.open': 'Feature settings',
   'processInject.title': 'Process injection rules',
   'processInject.intro':
     'Append args or set env vars on processes launched by agent sessions. Changes apply to newly launched processes; restart running ones.',

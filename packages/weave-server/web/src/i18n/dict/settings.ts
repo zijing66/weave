@@ -1,6 +1,8 @@
 /** 设置弹窗词条。 */
 export const settingsZh = {
   'settings.title': '设置',
+  'settings.systemTitle': '系统设置',
+  'settings.featureTitle': '功能设置',
   'settings.modified': '已修改',
   'settings.unsavedChanges': '有未保存的修改',
   'settings.sectionGeneral': '通用',
@@ -260,6 +262,8 @@ export const settingsZh = {
 
 export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.title': 'Settings',
+  'settings.systemTitle': 'System settings',
+  'settings.featureTitle': 'Feature settings',
   'settings.modified': 'Modified',
   'settings.unsavedChanges': 'Unsaved changes',
   'settings.sectionGeneral': 'General',

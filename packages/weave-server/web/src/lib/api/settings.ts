@@ -79,7 +79,9 @@ export interface DaemonSettings {
   processInject?: ProcessInjectSettings;
   /** 每日自动备份设置（mirror of daemon settings；统一保存走 PUT /settings）。 */
   backup?: BackupSettings;
-  /** mirror of daemon settings（web 不能 import 含 node:fs 的包；SettingsModal 另有本地扩展）。 */
+  /** 事件保留天数（mirror of daemon settings）。 */
+  events?: { retentionDays: number };
+  /** mirror of daemon settings（web 不能 import 含 node:fs 的包）。 */
   sessions?: {
     idleDays: number;
     archiveDays?: number;
@@ -222,7 +224,7 @@ export const settingsApi = {
   /** Daemon-level settings (terminal preset) plus this platform's options. */
   getDaemonSettings: (): Promise<DaemonSettingsBundle> =>
     apiFetch<DaemonSettingsBundle>('/settings'),
-  putDaemonSettings: (settings: DaemonSettings): Promise<DaemonSettings> =>
+  putDaemonSettings: (settings: Partial<DaemonSettings>): Promise<DaemonSettings> =>
     apiFetch<DaemonSettings>('/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),

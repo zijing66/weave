@@ -58,6 +58,7 @@ import { Resizer } from '@/components/Resizer';
 import { Tooltip } from '@/components/ui/tooltip';
 import { onboardingDismissed, onboardingStarted } from '@/lib/onboarding-flags';
 import { SettingsModal } from '@/components/SettingsModal';
+import { GlobalSettingsModal } from '@/components/GlobalSettingsModal';
 import { CommandPalette } from '@/components/CommandPalette';
 import { cn } from '@/lib/utils';
 import { countEffectiveSkills } from '@/lib/skill-stats';
@@ -353,6 +354,8 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     setSettingsSection(section);
     setSettingsOpen(true);
   }, []);
+  const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false);
+  const openGlobalSettings = useCallback(() => setGlobalSettingsOpen(true), []);
   /** 全局搜索弹层（Ctrl/Cmd+K；顶栏按钮是移动端入口）。 */
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** 资源市场弹层页（顶栏按钮唤起；开闭态不进 URL——先例裁决）。 */
@@ -1180,7 +1183,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         navigate({ kind: 'project', projectId: p.id, category: 'tasks', sessionId: null });
         setMobilePanel(null);
       }}
-      onOpenSettings={openSettings}
+      onOpenFeatureSettings={openGlobalSettings}
       onSelectGlobal={() => {
         navigate({ kind: 'global', category: 'tasks' });
         setMobilePanel(null);
@@ -1747,6 +1750,10 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
           setSettingsOpen(false);
           setSettingsSection(undefined);
         }}
+      />
+      <GlobalSettingsModal
+        open={globalSettingsOpen}
+        onClose={() => setGlobalSettingsOpen(false)}
       />
       <CommandPalette
         open={paletteOpen}

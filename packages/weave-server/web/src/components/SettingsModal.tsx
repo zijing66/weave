@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   api,
   type AccessUrl,
   type DaemonSettings,
-  type HtmlExportProfile,
-  type HtmlExportSettings,
   type Locale,
-  type PetRow,
-  type ProcessInjectRule,
   type SessionRow,
   type SessionUploadsResult,
   type TerminalPreset,
@@ -17,21 +13,16 @@ import {
   type VisualizationStats,
 } from '@/lib/api';
 import { Input } from '@/components/ui/input';
-import { useI18n, useT } from '@/i18n/I18nProvider';
+import { useI18n } from '@/i18n/I18nProvider';
 import { SUPPORTED_LOCALES, LOCALE_NATIVE_NAMES } from '@/i18n/locale';
 import { zh, type MessageKey } from '@/i18n/dict';
 import {
-  Archive,
   Bell,
-  Cat,
   ChevronDown,
   ChevronRight,
-  Clock,
   Copy,
   Database,
   DatabaseBackup,
-  Eye,
-  EyeOff,
   FileCode,
   Github,
   Globe,
@@ -39,30 +30,22 @@ import {
   Info,
   Languages,
   Loader2,
-  Monitor,
   Paperclip,
   Power,
-  RefreshCw,
   Settings,
-  SlidersHorizontal,
-  Sparkles,
   Terminal,
   Trash2,
   X,
   Zap,
-  Scale,
   Server,
   ZoomIn,
   type LucideIcon,
 } from 'lucide-react';
-import { fetchAiModels } from '@/lib/ai';
 import { API_BASE } from '@/lib/api';
 import { isImageUpload } from '@/components/tasks/attach';
-import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
 import { useBackPop } from '@/lib/back-pop';
-import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { Switch } from '@/components/ui/switch';
 import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
@@ -72,9 +55,8 @@ import { registerInvalidator } from '@/lib/sse';
 import { sessionLabel } from '@/lib/hook-payload';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { NotifyChannelsSection } from '@/components/NotifyChannelsSection';
-import { FederationSection } from '@/components/FederationSection';
 import { BackupSection } from '@/components/BackupSection';
-import { ProcessInjectSection } from '@/components/ProcessInjectModal';
+import { SettingsSection } from '@/components/SettingsShared';
 import { useToast } from '@/components/Toast';
 import {
   ensurePushSubscribed,
@@ -91,21 +73,13 @@ import {
   useFontScale,
 } from '@/lib/font-scale';
 
-/** api.ts 的 DaemonSettings mirror（外部批次维护）暂未含 events/sessions——本地扩展。 */
-type DaemonSettingsExt = Omit<DaemonSettings, 'events' | 'sessions'> & {
+/** api.ts 的 DaemonSettings mirror（外部批次维护）暂未含 events——本地扩展。 */
+type DaemonSettingsExt = Omit<DaemonSettings, 'events'> & {
   events?: { retentionDays: number };
-  sessions?: {
-    idleDays?: number;
-    archiveDays?: number;
-    autoRevive?: { enabled?: boolean; reasons?: Array<'abnormalEnd' | 'crons' | 'aborted'> };
-  };
 };
 
-/** 与 server DEFAULT_EVENT_RETENTION_DAYS / DEFAULT_SESSION_IDLE_DAYS 一致的展示兜底。 */
+/** 与 server DEFAULT_EVENT_RETENTION_DAYS 一致的展示兜底。 */
 const DEFAULT_RETENTION_DAYS = 90;
-const DEFAULT_SESSION_IDLE_DAYS = 90;
-/** 与 server DEFAULT_SESSION_ARCHIVE_DAYS 一致。 */
-const DEFAULT_SESSION_ARCHIVE_DAYS = 5;
 
 /** 字节可读形状（清理面的容量标注；与对话附件格的 sizeLabel 同口径）。 */
 function fmtBytes(bytes: number): string {
@@ -138,21 +112,13 @@ const PUSH_PERMISSION_KEY: Record<Exclude<NotifyPermission, 'granted'>, MessageK
   insecure: 'tasks.notifyInsecure',
 };
 
-/** 设置分段：桌面端左栏导航 + 滚动跟随高亮的锚点清单（移动端只渲染分隔标题）。
- *  backup 由 BackupSection 自带锚点壳（卡片化统一），这里进导航让它可点可高亮。 */
+/** 系统设置分段（桌面端左栏导航 + 滚动跟随高亮的锚点清单）。 */
 const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
   { id: 'general', key: 'settings.sectionGeneral', icon: Settings },
   { id: 'service', key: 'settings.sectionService', icon: Server },
-  { id: 'sessions', key: 'settings.sectionSessions', icon: Clock },
-  { id: 'preview', key: 'settings.sectionPreview', icon: Monitor },
   { id: 'data', key: 'settings.sectionData', icon: Database },
-  { id: 'processInject', key: 'processInject.title', icon: SlidersHorizontal },
   { id: 'backup', key: 'settings.backupTitle', icon: DatabaseBackup },
   { id: 'notify', key: 'settings.sectionNotify', icon: Bell },
-  { id: 'pet', key: 'settings.sectionPet', icon: Cat },
-  { id: 'federation', key: 'settings.sectionFederation', icon: Globe },
-  { id: 'ai', key: 'settings.sectionAi', icon: Sparkles },
-  { id: 'export', key: 'settings.sectionExport', icon: FileCode },
 ];
 
 /** 「关于」恒排最后；旧 daemon 不下发 version/repoUrl 时整段与导航项一起不出现。 */
@@ -162,37 +128,6 @@ const ABOUT_SECTION: { id: string; key: MessageKey; icon: LucideIcon } = {
   icon: Info,
 };
 
-/** 分段容器：卡片壳（比弹窗本体沉一档的内嵌卡，段边界一眼可辨）+ 标题行 +
- *  内容；id 供导航锚点与滚动跟随观察。 */
-function SettingsSection(props: { id: string; icon: LucideIcon; title: string; dirty?: boolean; children: ReactNode }) {
-  const Icon = props.icon;
-  const t = useT();
-  return (
-    <section
-      id={`settings-section-${props.id}`}
-      data-settings-section={props.id}
-      className="scroll-mt-2 rounded-xl border border-edge/[0.08] bg-neutral-950/50 p-3"
-    >
-      <div className="mb-3 flex items-center gap-1.5 pb-1.5 border-b border-edge/[0.06]">
-        <Icon className="h-3.5 w-3.5 text-neutral-500" />
-        <h3 className="text-xs font-semibold text-neutral-200">{props.title}</h3>
-        {props.dirty && (
-          <span className="ml-auto rounded bg-amber-500/15 px-1.5 py-0.5 text-9 text-amber-300">
-            {t('settings.modified')}
-          </span>
-        )}
-      </div>
-      <div className="space-y-4">{props.children}</div>
-    </section>
-  );
-}
-
-/** 字段标签（AI 两卡的「API 地址 / 模型」这类行内小标）。 */
-function FieldLabel(props: { children: ReactNode }) {
-  return <span className="block text-11 text-neutral-500">{props.children}</span>;
-}
-
-
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
@@ -200,76 +135,14 @@ interface SettingsModalProps {
 }
 
 /**
- * 密钥输入（AI 助手 / 决策模型共用）：服务端回显已存 key、掩码展示（眼睛切换明文），
- * 清空文本框 = 保存时清除。掩码走 CSS（masked-input）而非 type=password——后者会让
- * 浏览器把前面的地址框当用户名、这里当密码，弹「保存凭据」并自动填充；
- * one-time-code 比 off/new-password 稳：既不自动填充已存凭据，也不弹强密码生成器
- * （autoComplete/ignore 属性在部分浏览器会被忽略，readOnly 不会——但回显态下
- * readOnly 会挡住首次编辑，故只在「已存 key 且未动过」时只读，聚焦即解）。
- */
-function SecretKeyInput(props: {
-  name: string;
-  value: string;
-  onChange: (value: string) => void;
-  keySet: boolean | undefined;
-  labels: { set: string; unset: string; show: string; hide: string };
-}) {
-  const [show, setShow] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const { labels } = props;
-  return (
-    <div className="flex items-center gap-2">
-      <Input
-        type="text"
-        value={props.value}
-        readOnly={!focused}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onChange={(e) => props.onChange(e.target.value)}
-        // 这不是登录凭据：显式告诉浏览器与密码管理器别把它当密码字段——
-        // 同源上「保存的凭据」只该归登录页那个框（见 LoginPage：current-password）。
-        name={props.name}
-        autoComplete="one-time-code"
-        spellCheck={false}
-        autoCorrect="off"
-        autoCapitalize="off"
-        data-1p-ignore
-        data-lpignore="true"
-        data-bwignore
-        className={cn(
-          'min-w-0 flex-1 cursor-text rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500',
-          !show && 'masked-input',
-        )}
-        placeholder={props.keySet ? labels.set : labels.unset}
-      />
-      <Tooltip label={show ? labels.hide : labels.show}>
-        <button
-          type="button"
-          onClick={() => setShow((value) => !value)}
-          className="shrink-0 rounded-lg bg-neutral-800 px-2 py-1.5 text-neutral-300 hover:bg-neutral-700"
-        >
-          {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-        </button>
-      </Tooltip>
-    </div>
-  );
-}
-
-/**
- * Daemon settings dialog (top-right gear): UI language, the terminal
- * "open in terminal" launches, the daemon hooks master switch, the login
- * autostart toggle, and event retention. Presets offered come from the
- * server, so the dropdown only shows options valid for the daemon's platform.
- * Everything is persisted together on 保存 — one atomic PUT, then the whole
- * UI switches immediately via the i18n context.
+ * 系统设置（右上角齿轮）：语言/缩放、终端与服务行为、数据保留与清理、每日备份、
+ * 通知通道、关于。功能类设置（进程注入/实时预览/会话/宠物/联邦/AI/导出）在
+ * GlobalSettingsModal（全局管理卡片配置入口）。两页各自只提交自己拥有的段。
  */
 export function SettingsModal({ open, onClose, initialSection }: SettingsModalProps) {
   const { locale, t, setLocale } = useI18n();
   const [settings, setSettings] = useState<DaemonSettingsExt | null>(null);
   const [baseline, setBaseline] = useState<DaemonSettingsExt | null>(null);
-  const [baselineAiKey, setBaselineAiKey] = useState('');
-  const [baselineDecisionKey, setBaselineDecisionKey] = useState('');
-  const [processInjectBuiltins, setProcessInjectBuiltins] = useState<ProcessInjectRule[]>([]);
   const [presets, setPresets] = useState<Array<{ id: TerminalPreset; label: string }>>([]);
   const [webShells, setWebShells] = useState<WebShellChoice[]>([]);
   const [platform, setPlatform] = useState('');
@@ -280,11 +153,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
   const [repoUrl, setRepoUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // AI / 决策模型 key：服务端回显已存值进输入框（掩码展示），编辑即改、清空 = 保存时清除。
-  const [apiKeyInput, setApiKeyInput] = useState('');
-  const [decisionKeyInput, setDecisionKeyInput] = useState('');
-  /** 服务端拉回的模型候选（datalist 用；空 = 还没拉/网关没有 /models）。 */
-  const [models, setModels] = useState<string[]>([]);
   /** 逐行复制 URL 的反馈（1.5s ✓，折叠条同款惯例）。 */
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   /** 本浏览器推送通道态（逐设备开关，不属于 daemon settings——不进保存流程）。 */
@@ -308,9 +176,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
   /** 清理进行中（进度 = 已清 / 预告数）；确认弹窗的目标（null = 关着）。 */
   const [cleaning, setCleaning] = useState<{ done: number; total: number } | null>(null);
   const [confirmClean, setConfirmClean] = useState<'unref' | string | null>(null);
-  /** 宠物资产清单（pet section 下拉用；打开时拉一次）。 */
-  const [pets, setPets] = useState<PetRow[]>([]);
-  const fb = useActionFeedback();
   const { show } = useToast();
   const scale = useFontScale();
   const [scaleDraft, setScaleDraft] = useState(scale);
@@ -362,10 +227,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
     setDetail(null);
     setDetailChecked(new Set());
     void loadStorage();
-    api
-      .listPets()
-      .then(setPets)
-      .catch(() => setPets([])); // 老 daemon 无 /pets：下拉空着，不挡设置页
     api
       .getVisualizationStats()
       .then(setVizStats)
@@ -524,26 +385,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
     [t, show],
   );
 
-  /**
-   * 拉模型列表（走服务端代理 `POST /ai/models`）。`silent` = 自动拉取：
-   * 失败不打扰（不是所有网关都提供 /models），手动按钮才报错（走 toast）。
-   */
-  const loadModels = useCallback(
-    async (opts?: { baseUrl?: string; apiKey?: string; silent?: boolean }): Promise<void> => {
-      try {
-        const result = await fetchAiModels(
-          opts && (opts.baseUrl !== undefined || opts.apiKey !== undefined)
-            ? { ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}), ...(opts.apiKey ? { apiKey: opts.apiKey } : {}) }
-            : undefined,
-        );
-        setModels(result.models);
-      } catch (error) {
-        if (opts?.silent) return;
-        throw error;
-      }
-    },
-    [],
-  );
   // 未聚焦前 readOnly：密码管理器只在字段可写时自动填充/弹生成器，这是最硬的一道闸
   const loadSettings = useCallback(() => {
     setError(null);
@@ -553,20 +394,12 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
         const s = r.settings as DaemonSettingsExt;
         setSettings(s);
         setBaseline(JSON.parse(JSON.stringify(s)) as DaemonSettingsExt);
-        // key 回显：服务端随 GET 返回已存值（掩码展示，眼睛可切明文）
-        setApiKeyInput(s.ai?.apiKey ?? '');
-        setDecisionKeyInput(s.decision?.apiKey ?? '');
-        setBaselineAiKey(s.ai?.apiKey ?? '');
-        setBaselineDecisionKey(s.decision?.apiKey ?? '');
-        setProcessInjectBuiltins(r.processInjectBuiltins ?? []);
         setPresets(r.presets);
         setWebShells(r.webShells ?? []);
         setPlatform(r.platform);
         setUrls(r.urls ?? []);
         setVersion(r.version ?? null);
         setRepoUrl(r.repoUrl ?? null);
-        // 已配置（存的地址 + key 齐全）**不自动拉**——模型一般已选好，按需点「拉取模型」；
-        // 只有首次配置（未配置态）在表单两栏填齐后才自动拉一次（见下面的 debounce effect）。
       })
       .catch((e) => setError(String(e)));
   }, []);
@@ -592,22 +425,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
     return registerInvalidator('settings', loadSettings);
   }, [open, loadSettings]);
 
-  /**
-   * 首次配置才自动拉模型：**未配置态**（没存下地址或 key）里，表单两栏都填了就静默拉一次
-   * （debounce 700ms，避免逐键打枪）。**已配置态**一律不自动——按需点「拉取模型」。
-   */
-  const savedConfigured = Boolean(settings?.ai?.baseUrl && settings?.ai?.apiKeySet);
-  const typedBaseUrl = settings?.ai?.baseUrl?.trim() ?? '';
-  const typedKey = apiKeyInput.trim();
-  useEffect(() => {
-    if (!open || savedConfigured) return;
-    if (typedBaseUrl === '' || typedKey === '') return;
-    const timer = setTimeout(() => {
-      void loadModels({ baseUrl: typedBaseUrl, apiKey: typedKey, silent: true });
-    }, 700);
-    return () => clearTimeout(timer);
-  }, [open, savedConfigured, typedBaseUrl, typedKey, loadModels]);
-
   // 移动端返回键/侧滑 = 关闭设置（层退完才落回路由）
   useBackPop(open, () => {
     onClose();
@@ -628,22 +445,8 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
     ) {
       dirtySections.add('service');
     }
-    if (!eq(settings.sessions, baseline.sessions)) dirtySections.add('sessions');
-    if (!eq(settings.preview, baseline.preview)) dirtySections.add('preview');
     if (!eq(settings.events, baseline.events)) dirtySections.add('data');
-    if (!eq(settings.processInject, baseline.processInject)) dirtySections.add('processInject');
     if (!eq(settings.backup, baseline.backup)) dirtySections.add('backup');
-    if (!eq(settings.pet, baseline.pet)) dirtySections.add('pet');
-    if (!eq(settings.federation, baseline.federation)) dirtySections.add('federation');
-    if (
-      !eq(settings.ai, baseline.ai) ||
-      !eq(settings.decision, baseline.decision) ||
-      apiKeyInput !== baselineAiKey ||
-      decisionKeyInput !== baselineDecisionKey
-    ) {
-      dirtySections.add('ai');
-    }
-    if (!eq(settings.htmlExport, baseline.htmlExport)) dirtySections.add('export');
   }
   const anyDirty = dirtySections.size > 0;
 
@@ -656,73 +459,24 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
   const setWebShell = (value: string): void =>
     setSettings((s) => (s ? { ...s, terminal: { ...s.terminal, webShell: value } } : s));
 
-  // ---- HTML 导出自定义头（多份保存、一份在用；内容只在导出文件里生效）----
-  const htmlExport: HtmlExportSettings = settings?.htmlExport ?? { activeId: null, profiles: [] };
-  const setHtmlExport = (next: HtmlExportSettings): void =>
-    setSettings((s) => (s ? { ...s, htmlExport: next } : s));
-  const setActiveHtmlExport = (id: string | null): void =>
-    setHtmlExport({ ...htmlExport, activeId: id });
-  const patchProfile = (id: string, patch: Partial<HtmlExportProfile>): void =>
-    setHtmlExport({
-      ...htmlExport,
-      profiles: htmlExport.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)),
-    });
-  const addProfile = (): void => {
-    // 新配置自动成为「当前使用」：刚加完就要能直接导出，少一步
-    const profile: HtmlExportProfile = {
-      id:
-        typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `p-${Date.now().toString(36)}`,
-      name: `${t('settings.htmlExportName')} ${htmlExport.profiles.length + 1}`,
-      head: '',
-    };
-    setHtmlExport({ activeId: profile.id, profiles: [...htmlExport.profiles, profile] });
-  };
-  const removeProfile = (id: string): void => {
-    const profiles = htmlExport.profiles.filter((p) => p.id !== id);
-    setHtmlExport({
-      profiles,
-      activeId: htmlExport.activeId === id ? null : htmlExport.activeId,
-    });
-  };
-
   async function handleSave(): Promise<void> {
     if (!settings) return;
     setSaving(true);
     setError(null);
     try {
-      // `ai.apiKey` / `decision.apiKey`：输入框是回显态，原样提交（用户没动 = 原值
-      // 写回，无害）；清空 = 显式清除（服务端空串即删文件）。
-      const payload: DaemonSettingsExt = {
-        ...settings,
-        ...(settings.ai
-          ? {
-              ai: {
-                baseUrl: settings.ai.baseUrl,
-                model: settings.ai.model,
-                apiKey: apiKeyInput,
-              },
-            }
-          : {}),
-        ...(settings.decision
-          ? {
-              decision: {
-                baseUrl: settings.decision.baseUrl,
-                model: settings.decision.model,
-                apiKey: decisionKeyInput,
-              },
-            }
-          : {}),
+      const payload: Partial<DaemonSettings> = {
+        locale: settings.locale,
+        terminal: settings.terminal,
+        terminalFocus: settings.terminalFocus,
+        hooks: settings.hooks,
+        startup: settings.startup,
+        events: settings.events,
+        backup: settings.backup,
       };
-      const saved = await api.putDaemonSettings(payload as DaemonSettings);
+      const saved = await api.putDaemonSettings(payload);
       const savedExt = saved as DaemonSettingsExt;
       setSettings(savedExt);
       setBaseline(JSON.parse(JSON.stringify(savedExt)) as DaemonSettingsExt);
-      setApiKeyInput(savedExt.ai?.apiKey ?? '');
-      setDecisionKeyInput(savedExt.decision?.apiKey ?? '');
-      setBaselineAiKey(savedExt.ai?.apiKey ?? '');
-      setBaselineDecisionKey(savedExt.decision?.apiKey ?? '');
       if (scaleDraft !== scale) setFontScale(scaleDraft);
       setLocale(saved.locale);
       onClose();
@@ -744,7 +498,7 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
       <div className="relative w-[640px] max-w-full max-h-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col">
         <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
           <Settings className="h-4 w-4 text-blue-400" />
-          <span className="text-sm font-semibold text-neutral-200">{t('settings.title')}</span>
+          <span className="text-sm font-semibold text-neutral-200">{t('settings.systemTitle')}</span>
           <Tooltip label={t('common.close')} className="ml-auto" side="top">
             <button
               onClick={onClose}
@@ -1031,168 +785,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
               </ul>
             </div>
           )}
-          </SettingsSection>
-
-          {/* 会话策略（从数据段拆出）：保留/收纳/自动拉起都是会话行为，不是数据清理。 */}
-          <SettingsSection id="sessions" icon={Clock} title={t('settings.sectionSessions')} dirty={dirtySections.has('sessions')}>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Clock className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.sessionIdleDays')}
-              <FieldHint>
-                {t('settings.sessionIdleDaysHint', {
-                  n: settings?.sessions?.idleDays ?? DEFAULT_SESSION_IDLE_DAYS,
-                })}
-              </FieldHint>
-            </label>
-            <div className="flex items-center gap-2">
-              <NumberStepper
-                value={settings?.sessions?.idleDays ?? DEFAULT_SESSION_IDLE_DAYS}
-                min={1}
-                max={3650}
-                onChange={(v) =>
-                  setSettings((s) =>
-                    s ? { ...s, sessions: { ...s.sessions, idleDays: v } } : s,
-                  )
-                }
-                title={t('settings.sessionIdleDays')}
-              />
-              <span className="text-11 text-neutral-500">{t('settings.daysUnit')}</span>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Archive className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.sessionArchiveDays')}
-              <FieldHint>
-                {t('settings.sessionArchiveDaysHint', {
-                  n: settings?.sessions?.archiveDays ?? DEFAULT_SESSION_ARCHIVE_DAYS,
-                })}
-              </FieldHint>
-            </label>
-            <div className="flex items-center gap-2">
-              <NumberStepper
-                value={settings?.sessions?.archiveDays ?? DEFAULT_SESSION_ARCHIVE_DAYS}
-                min={0}
-                max={3650}
-                onChange={(v) =>
-                  setSettings((s) =>
-                    s ? { ...s, sessions: { ...s.sessions, archiveDays: v } } : s,
-                  )
-                }
-                title={t('settings.sessionArchiveDays')}
-              />
-              <span className="text-11 text-neutral-500">{t('settings.daysUnit')}</span>
-            </div>
-          </div>
-
-          {/* 会话自动拉起：daemon 重启后把非正常结束 / 带定时任务的 Runtime Host
-              会话自动 resume 回来。仅 web 形态会话；主动中断默认不拉（想要的话
-              开 aborted 子项）。 */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Power className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.autoRevive')}
-              <FieldHint>{t('settings.autoReviveHint')}</FieldHint>
-            </label>
-            <div className="flex items-center gap-2">
-              <span className="text-11 text-neutral-500">{t('settings.autoReviveEnable')}</span>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.sessions?.autoRevive?.enabled ?? true}
-                  onChange={(v) =>
-                    setSettings((s) =>
-                      s
-                        ? {
-                            ...s,
-                            sessions: {
-                              ...s.sessions,
-                              autoRevive: { enabled: v, reasons: s.sessions?.autoRevive?.reasons ?? ['abnormalEnd', 'crons'] },
-                            },
-                          }
-                        : s,
-                    )
-                  }
-                  title={t('settings.autoRevive')}
-                />
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {(['abnormalEnd', 'crons', 'aborted'] as const).map((reason) => (
-                <label key={reason} className="flex items-center gap-1 text-11 text-neutral-400">
-                  <input
-                    type="checkbox"
-                    className="accent-neutral-500"
-                    checked={(settings?.sessions?.autoRevive?.reasons ?? ['abnormalEnd', 'crons']).includes(reason)}
-                    onChange={(e) =>
-                      setSettings((s) => {
-                        if (!s) return s;
-                        const cur = s.sessions?.autoRevive?.reasons ?? ['abnormalEnd', 'crons'];
-                        const next = e.target.checked ? [...cur, reason] : cur.filter((r) => r !== reason);
-                        return {
-                          ...s,
-                          sessions: { ...s.sessions, autoRevive: { enabled: s.sessions?.autoRevive?.enabled ?? true, reasons: next } },
-                        };
-                      })
-                    }
-                  />
-                  {t(`settings.autoReviveReason.${reason}` as Parameters<typeof t>[0])}
-                </label>
-              ))}
-            </div>
-          </div>
-          </SettingsSection>
-
-          <SettingsSection id="preview" icon={Monitor} title={t('settings.sectionPreview')} dirty={dirtySections.has('preview')}>
-          <p className="text-11 text-neutral-500">{t('settings.previewHint')}</p>
-
-          {(
-            [
-              ['browser', t('settings.previewBrowser')],
-              ['desktop', t('settings.previewDesktop')],
-            ] as const
-          ).map(([kind, label]) => {
-            const section = settings?.preview?.[kind];
-            const presets = [
-              { value: 'smooth', label: t('settings.previewSmooth'), maxWidth: 640, quality: 50, fps: 10 },
-              { value: 'standard', label: t('settings.previewStandard'), maxWidth: 1280, quality: 60, fps: 15 },
-              { value: 'sharp', label: t('settings.previewSharp'), maxWidth: 1920, quality: 80, fps: 20 },
-            ];
-            const current = presets.find((p) => p.maxWidth === section?.maxWidth) ?? presets[1]!;
-            const set = (patch: Partial<NonNullable<typeof section>>): void =>
-              setSettings((s) =>
-                s
-                  ? {
-                      ...s,
-                      preview: {
-                        browser: s.preview?.browser ?? { maxWidth: 1280, quality: 60, fps: 30, transport: 'webrtc' },
-                        desktop: s.preview?.desktop ?? { maxWidth: 1280, quality: 60, fps: 15 },
-                        [kind]: { ...(section ?? {}), ...patch },
-                      },
-                    }
-                  : s,
-              );
-            return (
-              <div key={kind} className="flex items-center gap-2">
-                <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-                  <Monitor className="h-3.5 w-3.5 text-neutral-500" />
-                  {label}
-                </label>
-                <Combobox
-                  className="w-32 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-                  value={current.value}
-                  options={presets.map((p) => ({ value: p.value, label: p.label }))}
-                  onChange={(v) => {
-                    const preset = presets.find((p) => p.value === v);
-                    if (preset) set({ maxWidth: preset.maxWidth, quality: preset.quality, fps: preset.fps });
-                  }}
-                />
-              </div>
-            );
-          })}
-
           </SettingsSection>
 
           <SettingsSection id="data" icon={Database} title={t('settings.sectionData')} dirty={dirtySections.has('data')}>
@@ -1501,14 +1093,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
           </div>
           </SettingsSection>
 
-          <SettingsSection id="processInject" icon={SlidersHorizontal} title={t('processInject.title')} dirty={dirtySections.has('processInject')}>
-            <ProcessInjectSection
-              value={settings?.processInject ?? { enabled: true, rules: [] }}
-              onChange={(next) => setSettings((s) => (s ? { ...s, processInject: next } : s))}
-              builtins={processInjectBuiltins}
-            />
-          </SettingsSection>
-
           {/* 每日自动备份：设置 + 手动触发 + 包列表；备份中全屏 loading 由 App 层盖 */}
           <BackupSection
             value={settings?.backup ?? { enabled: true, hour: 1, includeHistory: false, retentionDays: 7 }}
@@ -1543,321 +1127,6 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
 
           {/* 外发提醒通道（企微/飞书/钉钉/邮件/微信转发）：与 Web Push 并行的一条腿。 */}
           <NotifyChannelsSection />
-          </SettingsSection>
-
-          <SettingsSection id="pet" icon={Cat} title={t('settings.sectionPet')} dirty={dirtySections.has('pet')}>
-
-          {/* 桌面宠物窗：开关 + 选宠 + 提醒。保存走统一的 handleSave（PUT /settings）。 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Cat className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.petEnabled')}
-                <FieldHint>{t('settings.petEnabledHint')}</FieldHint>
-              </label>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.pet?.enabled ?? false}
-                  onChange={(v) =>
-                    setSettings((s) =>
-                      s === null ? s : { ...s, pet: { ...(s.pet ?? { petId: 'weave-spider', notifications: true }), enabled: v } },
-                    )
-                  }
-                  title={t('settings.petEnabled')}
-                />
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Cat className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.petPick')}
-              <FieldHint>{t('settings.petPickHint')}</FieldHint>
-            </label>
-            {pets.length > 0 ? (
-              <Combobox
-                className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-                value={settings?.pet?.petId ?? 'weave-spider'}
-                options={pets.map((p) => ({ value: p.id, label: p.displayName }))}
-                onChange={(v) =>
-                  setSettings((s) =>
-                    s === null
-                      ? s
-                      : { ...s, pet: { ...(s.pet ?? { enabled: false, notifications: true }), petId: v } },
-                  )
-                }
-              />
-            ) : (
-              <p className="text-11 text-neutral-500">{t('settings.petNone')}</p>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Bell className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.petNotify')}
-                <FieldHint>{t('settings.petNotifyHint')}</FieldHint>
-              </label>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.pet?.notifications ?? true}
-                  onChange={(v) =>
-                    setSettings((s) =>
-                      s === null ? s : { ...s, pet: { ...(s.pet ?? { enabled: false, petId: 'weave-spider' }), notifications: v } },
-                    )
-                  }
-                  title={t('settings.petNotify')}
-                />
-              </span>
-            </div>
-          </div>
-          </SettingsSection>
-
-          <SettingsSection id="federation" icon={Globe} title={t('settings.sectionFederation')} dirty={dirtySections.has('federation')}>
-            <FederationSection enabled={settings?.federation?.enabled ?? false} discovery={settings?.federation?.discovery ?? false} autoAccept={settings?.federation?.autoAccept ?? false} onChange={(patch) => setSettings((s) => (s === null ? s : { ...s, federation: { ...(s.federation ?? { discovery: false, enabled: false }), ...patch } }))} />
-          </SettingsSection>
-
-          <SettingsSection id="ai" icon={Sparkles} title={t('settings.sectionAi')} dirty={dirtySections.has('ai')}>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Sparkles className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.ai')}
-              <FieldHint>{t('settings.aiHint')}</FieldHint>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="min-w-0 space-y-1">
-                <FieldLabel>{t('settings.aiBaseUrl')}</FieldLabel>
-                <Input
-                  value={settings?.ai?.baseUrl ?? ''}
-                  onChange={(e) =>
-                    setSettings((s) =>
-                      s === null
-                        ? s
-                        : { ...s, ai: { ...(s.ai ?? { model: '' }), baseUrl: e.target.value } },
-                    )
-                  }
-                  placeholder={t('settings.aiBaseUrlPlaceholder')}
-                  className="w-full min-w-0 rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <FieldLabel>{t('settings.aiModel')}</FieldLabel>
-                <div className="flex items-center gap-1">
-                {/* 拉到候选 → 统一 Combobox（可搜，网关模型上百也不卡）；
-                    没拉到（有的网关没有 /models）→ 回退文本框手填。 */}
-                {models.length > 0 ? (
-                  <Combobox
-                    className="min-w-0 flex-1 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-                    value={settings?.ai?.model ?? ''}
-                    placeholder={t('settings.aiModelPlaceholder')}
-                    options={[
-                      // 已存模型不在列表里（网关换过/曾手填）也要能显示，别静默丢值
-                      ...(settings?.ai?.model && !models.includes(settings.ai.model)
-                        ? [{ value: settings.ai.model }]
-                        : []),
-                      ...models.map((model) => ({ value: model })),
-                    ]}
-                    onChange={(v) =>
-                      setSettings((s) =>
-                        s === null ? s : { ...s, ai: { ...(s.ai ?? { baseUrl: '' }), model: v } },
-                      )
-                    }
-                  />
-                ) : (
-                  <Input
-                    value={settings?.ai?.model ?? ''}
-                    onChange={(e) =>
-                      setSettings((s) =>
-                        s === null
-                          ? s
-                          : { ...s, ai: { ...(s.ai ?? { baseUrl: '' }), model: e.target.value } },
-                      )
-                    }
-                    placeholder={t('settings.aiModelPlaceholder')}
-                    className="min-w-0 flex-1 rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                )}
-                <Tooltip label={t('settings.aiModelFetchTip')}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void fb.run(
-                        'ai-models',
-                        () =>
-                          loadModels({
-                            baseUrl: settings?.ai?.baseUrl ?? '',
-                            ...(apiKeyInput !== '' ? { apiKey: apiKeyInput } : {}),
-                          }),
-                        { fail: (error) => errorText(error) },
-                      )
-                    }
-                    disabled={fb.stateOf('ai-models') === 'loading'}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-neutral-800 px-2 py-1.5 text-11 text-neutral-300 hover:bg-neutral-700 disabled:opacity-40"
-                  >
-                    <FeedbackIcon
-                      state={fb.stateOf('ai-models')}
-                      className="h-3 w-3"
-                      icon={<RefreshCw className="h-3 w-3" />}
-                    />
-                    {t('settings.aiModelFetch')}
-                  </button>
-                </Tooltip>
-                </div>
-              </div>
-            </div>
-            <SecretKeyInput
-              name="weaveAiApiKey"
-              value={apiKeyInput}
-              onChange={setApiKeyInput}
-              keySet={settings?.ai?.apiKeySet}
-              labels={{
-                set: t('settings.aiApiKeySet'),
-                unset: t('settings.aiApiKeyUnset'),
-                show: t('settings.aiApiKeyShow'),
-                hide: t('settings.aiApiKeyHide'),
-              }}
-            />
-          </div>
-
-          {/* 决策模型（Jev 兼容 / System One）：编排条件边的判断引擎——配了先问它，
-              判不准/失败回落 fork 子 Agent。 */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Scale className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.decision')}
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="min-w-0 space-y-1">
-                <FieldLabel>{t('settings.aiBaseUrl')}</FieldLabel>
-                <Input
-                  value={settings?.decision?.baseUrl ?? ''}
-                  onChange={(e) =>
-                    setSettings((s) =>
-                      s === null
-                        ? s
-                        : {
-                            ...s,
-                            decision: { ...(s.decision ?? { model: '' }), baseUrl: e.target.value },
-                          },
-                    )
-                  }
-                  placeholder={t('settings.decisionBaseUrlPlaceholder')}
-                  className="w-full min-w-0 rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <FieldLabel>{t('settings.aiModel')}</FieldLabel>
-                <Input
-                  value={settings?.decision?.model ?? ''}
-                  onChange={(e) =>
-                    setSettings((s) =>
-                      s === null
-                        ? s
-                        : {
-                            ...s,
-                            decision: { ...(s.decision ?? { baseUrl: '' }), model: e.target.value },
-                          },
-                    )
-                  }
-                  placeholder={t('settings.decisionModelPlaceholder')}
-                  className="w-full min-w-0 rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-            <SecretKeyInput
-              name="weaveDecisionApiKey"
-              value={decisionKeyInput}
-              onChange={setDecisionKeyInput}
-              keySet={settings?.decision?.apiKeySet}
-              labels={{
-                set: t('settings.aiApiKeySet'),
-                unset: t('settings.aiApiKeyUnset'),
-                show: t('settings.aiApiKeyShow'),
-                hide: t('settings.aiApiKeyHide'),
-              }}
-            />
-          </div>
-          </SettingsSection>
-
-          <SettingsSection id="export" icon={FileCode} title={t('settings.sectionExport')} dirty={dirtySections.has('export')}>
-
-          {/* HTML 导出自定义头：多份保存、一份在用；导出时原样注入到 </head> 前。
-              这里只编辑**文本**——片段绝不在 dashboard 里渲染或执行。 */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <FileCode className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.htmlExport')}
-              <FieldHint>{t('settings.htmlExportHint')}</FieldHint>
-            </label>
-            <div className="space-y-2">
-              {htmlExport.profiles.map((profile) => (
-                <div
-                  key={profile.id}
-                  className="space-y-1.5 rounded-lg border border-edge/[0.08] bg-neutral-900/60 p-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <Input
-                      value={profile.name}
-                      onChange={(e) => patchProfile(profile.id, { name: e.target.value })}
-                      placeholder={t('settings.htmlExportName')}
-                      className="min-w-0 flex-1 rounded bg-neutral-800 border border-edge/[0.08] px-2 py-1 text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                    <label className="flex shrink-0 items-center gap-1 text-11 text-neutral-400">
-                      <input
-                        type="radio"
-                        name="htmlExportActive"
-                        checked={htmlExport.activeId === profile.id}
-                        onChange={() => setActiveHtmlExport(profile.id)}
-                        className="accent-blue-500"
-                      />
-                      {t('settings.htmlExportActive')}
-                    </label>
-                    <Tooltip label={t('settings.htmlExportDelete')}>
-                      <button
-                        type="button"
-                        onClick={() => removeProfile(profile.id)}
-                        className="shrink-0 rounded p-1 text-neutral-500 hover:bg-edge/[0.08] hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </Tooltip>
-                  </div>
-                  <textarea
-                    value={profile.head}
-                    onChange={(e) => patchProfile(profile.id, { head: e.target.value })}
-                    placeholder={t('settings.htmlExportHead')}
-                    spellCheck={false}
-                    rows={6}
-                    className="w-full resize-y rounded bg-neutral-950 border border-edge/[0.08] px-2 py-1.5 font-mono text-11 text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-              ))}
-              {htmlExport.profiles.length === 0 && (
-                <p className="text-11 text-neutral-600">{t('settings.htmlExportEmpty')}</p>
-              )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={addProfile}
-                  className="rounded-lg bg-neutral-800 px-2.5 py-1 text-11 text-neutral-200 hover:bg-neutral-700"
-                >
-                  {t('settings.htmlExportAdd')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveHtmlExport(null)}
-                  disabled={htmlExport.activeId === null}
-                  className="rounded-lg bg-neutral-800 px-2.5 py-1 text-11 text-neutral-300 hover:bg-neutral-700 disabled:opacity-40"
-                >
-                  {t('settings.htmlExportNone')}
-                </button>
-              </div>
-            </div>
-          </div>
-
           </SettingsSection>
 
           {/* 关于：版本号 + 仓库主页（服务端随 GET /settings 下发，只读展示）——恒排最后。 */}
