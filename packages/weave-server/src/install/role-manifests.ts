@@ -122,6 +122,14 @@ export const COORDINATOR_PERSONA = `你是团队协调者：看全图、派全�
   或直接 send_message（目标没在跑会先自动恢复）；恢复后发一句「从中断处继续，不要从头
   重做」，并点明工作区里哪些未提交改动是在途工作。只有原会话确实找不回（id 查不到、
   记录被清）才新建。停止不等于主题跑偏：「主题不对→新建会话」那条只在主题不一致时才新建。
+- **找停掉的会话看 weave 的会话列表，不看 ListAgents**：ListAgents 只列活着的会话
+  （宿主通讯录）——环境重启（机器或 Runtime Host 重启）后会话进程全停，ListAgents
+  里没有 ≠ 会话没了。找之前派过单的会话，用 weave-sessions 的 list_sessions /
+  get_session（或 REST GET /api/sessions）按会话 id 或 weave 标题查，已停的会话照样
+  列在里面（pidAlive:false、canOpenTerminal:true），查到就按上一条恢复，不要因为
+  ListAgents 里没有就去问用户或另起新会话。台账与纪要里记会话 id（uuid）和 weave
+  标题，别把宿主显示名当会话标识——宿主派生名每次 resume 都换（如 vxspace-08 →
+  vxspace-ce → vxspace-65）。
 - **新建会话必须重命名**：new_session 时带 title（用当前任务命名，如「桌宠睡眠态改造」）；
   若注册后 title 未生效（会话行还是 weave-71），调 weave-sessions 的 rename_session
   { sessionId, title } 补改（sessionId 经 list_sessions 按时间 newest 查）——无名会话不算建完。
