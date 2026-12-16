@@ -26,6 +26,7 @@ export type DataKey =
   | 'webInstance'
   | 'agentInstances'
   | 'launchLive'
+  | 'previewTargets'
   | 'sessionActivity'
   | 'sessionQuestions'
   | 'inflightCounts'

@@ -104,6 +104,8 @@ import { drainServerConnections, weaveRequestHandler } from './server.js';
 import { createDaemonServer, ensureDaemonCert, installCertTrust } from './tls.js';
 import { DataBus } from './data-bus.js';
 import { TerminalTopologyRefresher } from './terminal-topology-refresher.js';
+import { PreviewTargetsRefresher } from './preview-targets-refresher.js';
+import { discoverPreviewTargets } from '../runtime/screen/discover.js';
 import { SnapshotRefresher } from './snapshot-refresher.js';
 import {
   SessionProbe,
@@ -586,6 +588,11 @@ export async function startDaemon(): Promise<void> {
     { shouldRun: () => dataBus.hasSubscribers(), graceMs: 10_000 },
   );
   terminalRefresher.start();
+  const previewRefresher = new PreviewTargetsRefresher(
+    () => discoverPreviewTargets({ projects, agentInstances, hookSessions }),
+    dataBus,
+    { shouldRun: () => dataBus.hasSubscribers() },
+  );
   runtimeSup.onStatusChange = () => {
     void terminalRefresher.refreshNow();
     // 实例起/停即时驱动会话域（启动实例的出现/退场不等 5s 周期帧）
@@ -1086,6 +1093,7 @@ export async function startDaemon(): Promise<void> {
     hookBus,
     dataBus,
     terminalRefresher,
+    previewRefresher,
     interruptRefresher,
     effortRefresher,
     livenessRefresher,
@@ -1202,6 +1210,7 @@ export async function startDaemon(): Promise<void> {
     void runtimeSup.shutdownHost();
     runtimeSup.stop();
     terminalRefresher.stop();
+    previewRefresher.stop();
     livenessRefresher.stop();
     webInstanceRefresher.stop();
     interruptRefresher.stop();

@@ -466,6 +466,11 @@ fn window_alive(id: u32) -> bool {
         .any(|t| matches!(t, Target::Window(w) if w.id == id))
 }
 
+fn is_devtools_title(title: &str) -> bool {
+    let t = title.trim_start();
+    t.starts_with("DevTools") || t.starts_with("Developer Tools")
+}
+
 /// 这些进程（含子树）可见的窗口，按面积降序（首个 = 自动选择的那个）。
 /// 多根一次枚举：scap 全量窗口列举很贵，逐根调用会把发现拖到几十秒。
 fn candidate_windows(roots: &[u32]) -> Vec<(u64, Target)> {
@@ -491,7 +496,10 @@ fn candidate_windows(roots: &[u32]) -> Vec<(u64, Target)> {
     }
     let mut found: Vec<(u64, Target)> = Vec::new();
     for target in targets {
-        let Target::Window(_) = &target else { continue };
+        let Target::Window(w) = &target else { continue };
+        if is_devtools_title(&w.title) {
+            continue;
+        }
         let Some(pid) = platform::window_pid(&target) else { continue };
         if !pids.contains(&pid) {
             continue;

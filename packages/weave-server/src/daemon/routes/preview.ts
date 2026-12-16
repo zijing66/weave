@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
-import { sendJson } from '../http.js';
+import { readBody, sendJson } from '../http.js';
 import { previewCapabilities } from '../../runtime/screen/capabilities.js';
 import { discoverPreviewTargets } from '../../runtime/screen/discover.js';
 
@@ -21,6 +21,22 @@ export async function handlePreviewRoutes(
   }
   if (pathname === '/preview-targets' && req.method === 'GET') {
     sendJson(res, 200, { targets: await discoverPreviewTargets(deps) });
+    return true;
+  }
+  if (pathname === '/preview-targets/watch' && req.method === 'POST') {
+    let active = false;
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}') as { active?: boolean };
+      active = body.active === true;
+    } catch {
+      active = false;
+    }
+    if (!deps.previewRefresher) {
+      sendJson(res, 200, { ok: false });
+      return true;
+    }
+    deps.previewRefresher.setWatching(active);
+    sendJson(res, 200, { ok: true });
     return true;
   }
   return false;

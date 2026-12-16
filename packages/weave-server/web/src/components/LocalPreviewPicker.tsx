@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Globe, Monitor, X } from 'lucide-react';
 import { api, type PreviewCandidate } from '@/lib/api';
+import { subscribePush } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 
 /**
@@ -38,10 +39,35 @@ export function LocalPreviewPicker({
     if (!open) return;
     setTargets(null);
     setError(null);
+    let active = true;
+    const off = subscribePush<{ targets: PreviewCandidate[] }>('previewTargets', (payload) => {
+      if (!active) return;
+      setTargets(payload.targets ?? []);
+      setError(null);
+    });
+    const load = (): void => {
+      api
+        .previewTargets()
+        .then((r) => {
+          if (active) setTargets(r.targets);
+        })
+        .catch((e) => {
+          if (active) setError(e instanceof Error ? e.message : String(e));
+        });
+    };
     api
-      .previewTargets()
-      .then((r) => setTargets(r.targets))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .watchPreviewTargets(true)
+      .then((r) => {
+        if (active && !r.ok) load();
+      })
+      .catch(() => {
+        if (active) load();
+      });
+    return () => {
+      active = false;
+      off();
+      void api.watchPreviewTargets(false).catch(() => {});
+    };
   }, [open]);
 
   if (!open) return null;

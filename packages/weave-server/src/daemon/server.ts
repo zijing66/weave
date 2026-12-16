@@ -19,6 +19,7 @@ import type { HookEventBus } from '../hooks/bus.js';
 import type { DataBus } from './data-bus.js';
 import { SseHub, type SseFrameOut } from './sse-hub.js';
 import type { TerminalTopologyRefresher } from './terminal-topology-refresher.js';
+import type { PreviewTargetsRefresher } from './preview-targets-refresher.js';
 import type { InflightCountsRefresher } from './inflight-counts-refresher.js';
 import type { SnapshotRefresher } from './snapshot-refresher.js';
 import type { SessionProbe } from './session-probe.js';
@@ -173,6 +174,8 @@ export interface WeaveServerDeps {
   dashboardRefresh?: () => void;
   /** 终端世界（角标计数 + 会话所在屏幕）的后端隐藏刷新器；缺省则该角标只能靠前端自拉（兼容旧装配）。 */
   terminalRefresher?: TerminalTopologyRefresher;
+  /** 预览选择器的目标监听器：选择器打开期间现扫、变化才推 `previewTargets` 帧。 */
+  previewRefresher?: PreviewTargetsRefresher;
   /** 会话中断态快照刷新器（ESC 打断后多数连 Stop 都不发）：中断成功后即时补一拍。 */
   interruptRefresher?: SnapshotRefresher;
   /** 推理档位快照刷新器（`/effort` 在 hook 域零事件、真相只在转录）：切完即时补一拍。 */

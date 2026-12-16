@@ -76,6 +76,8 @@ export interface PreviewCandidate {
 
 export const launchApi = {
   previewTargets: (): Promise<{ targets: PreviewCandidate[] }> => apiFetch('/preview-targets'),
+  watchPreviewTargets: (active: boolean): Promise<{ ok: boolean }> =>
+    apiFetch('/preview-targets/watch', { method: 'POST', body: JSON.stringify({ active }) }),
   launchState: (projectId: number): Promise<{ entries: LaunchStateEntry[] }> =>
     apiFetch(`/projects/${projectId}/launch/state`),
   launchCreate: (projectId: number, body: Partial<LaunchEntryRow>): Promise<{ entry: LaunchEntryRow }> =>

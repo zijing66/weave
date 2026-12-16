@@ -11,8 +11,10 @@ import { sidecarBinaryPath } from './binary.js';
 
 /**
  * 发现可预览目标：全机 CDP 浏览器，以及会话/实例进程树下的可见窗口与本机 web 服务。
- * 只在打开选择器那一拍跑（进程表 + 端口表各一次），不常驻。
+ * 选择器打开期间由 PreviewTargetsRefresher 反复现扫（进程表 + 端口表各一次），关掉即停。
  */
+
+export type ScreenDiscoverDeps = Pick<WeaveServerDeps, 'projects' | 'agentInstances' | 'hookSessions'>;
 
 const run = promisify(execFile);
 
@@ -30,6 +32,12 @@ interface ProcRow {
   pid: number;
   ppid: number;
   command: string;
+}
+
+/** 浏览器开发者工具窗口不是可预览目标（控制台窗口，且常抓不到帧）。 */
+function isDevtoolsWindow(title: string | undefined): boolean {
+  const t = (title ?? '').trim();
+  return /^DevTools\b/i.test(t) || /^Developer Tools\b/i.test(t);
 }
 
 function desktopReady(): boolean {
@@ -87,7 +95,7 @@ function descendants(rows: ProcRow[], roots: readonly number[]): Set<number> {
 }
 
 /** 活根进程：实例 os_pid + 活 claude 会话 pid（不给 projectId = 全机）。 */
-async function rootPids(deps: WeaveServerDeps, projectId?: number): Promise<number[]> {
+async function rootPids(deps: ScreenDiscoverDeps, projectId?: number): Promise<number[]> {
   const roots = new Set<number>();
   const projects =
     projectId === undefined
@@ -191,7 +199,15 @@ async function cdpLabel(port: number): Promise<string | null> {
       url?: string;
       title?: string;
     }>;
-    const page = list.find((t) => t.type === 'page' && t.url && !t.url.startsWith('edge://') && !t.url.startsWith('chrome://'));
+    const page = list.find(
+      (t) =>
+        t.type === 'page' &&
+        t.url &&
+        !t.url.startsWith('edge://') &&
+        !t.url.startsWith('chrome://') &&
+        !t.url.startsWith('devtools://') &&
+        !isDevtoolsWindow(t.title),
+    );
     if (!page) return null;
     return page.title || page.url || null;
   } catch {
@@ -270,7 +286,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
     });
   try {
     for (const w of (await ask(12_000)) ?? []) {
-      if (typeof w.pid !== 'number' || !w.pid) continue;
+      if (typeof w.pid !== 'number' || !w.pid || isDevtoolsWindow(w.title)) continue;
       found.set(w.id, { id: w.id, title: w.title || `#${w.id}`, pid: w.pid });
     }
   } finally {
@@ -282,7 +298,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
 
 /** 发现可预览的目标（CDP 优先，其次窗口，最后 web 端口）。不给 projectId = 全机：
  *  CDP 浏览器全机扫（含 weave 之外起的），窗口/端口仍只认会话与实例进程树。 */
-export async function discoverPreviewTargets(deps: WeaveServerDeps, projectId?: number): Promise<PreviewCandidate[]> {
+export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId?: number): Promise<PreviewCandidate[]> {
   const roots = await rootPids(deps, projectId);
   const hostWide = projectId === undefined;
   if (roots.length === 0 && !hostWide) return [];
