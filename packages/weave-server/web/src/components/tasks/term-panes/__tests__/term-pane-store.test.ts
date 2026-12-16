@@ -12,7 +12,8 @@ import {
   reconcileWebInstances,
   setPanePopped,
 } from '../term-pane-store';
-import { closeFrameView } from '../pane-transfer';
+import { closeTerminalPopupPane } from '../pane-transfer';
+import { createPopupWindow } from '@/components/popup/core/records';
 
 /**
  * 未建档实例的 pane（sessionId = instanceId）：卡片要等首条消息的 harness 新建后
@@ -171,21 +172,13 @@ describe('弹出占位的对账', () => {
     setPanePopped(paneId, 'f1');
     return { paneId, frameId: 'f1' };
   };
-  const seedFrame = (frameId: string, viewPaneId: string, sessionId: string): void => {
-    store.set(
-      `weave:pane-frame:${frameId}`,
-      JSON.stringify({
-        schema: 2,
-        frameId,
-        projectId: 1,
-        projectLabel: 'p',
-        state: 'active',
-        seedSessionId: sessionId,
-        label: 'dev',
-        views: { [viewPaneId]: { kind: 'terminal', instanceId: 'wvp-1', label: 'dev', sessionId } },
-        layout: null,
-      }),
+  const seedFrame = (frameId: string): string => {
+    const record = createPopupWindow(
+      'terminal',
+      { paneId: 't1', kind: 'terminal', instanceId: 'wvp-1', label: 'dev', projectId: 1, projectLabel: 'p' },
+      { windowId: frameId, viewport: { w: 1200, h: 800 } },
     );
+    return record.windowId;
   };
 
   it('框架页记录没了（弹出窗已关）：清掉占位，pane 回主窗显示', () => {
@@ -196,15 +189,15 @@ describe('弹出占位的对账', () => {
 
   it('框架页里视图还在：占位保留', () => {
     const { paneId, frameId } = openOverlayPopped();
-    seedFrame(frameId, 'terminal:x', paneId);
+    seedFrame(frameId);
     reconcilePoppedPanes();
     expect(getTermPaneState().panes[paneId]).toMatchObject({ poppedOut: true, poppedWinId: frameId });
   });
 
   it('框架页里点了关闭（X）：直接清 pane 账，不挂回主窗', () => {
     const { paneId, frameId } = openOverlayPopped();
-    seedFrame(frameId, 'terminal:x', paneId);
-    closeFrameView(frameId, 'terminal:x');
+    const windowId = seedFrame(frameId);
+    closeTerminalPopupPane(windowId, 't1');
     reconcilePoppedPanes();
     expect(getTermPaneState().panes[paneId]).toBeUndefined();
   });

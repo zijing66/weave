@@ -19,7 +19,7 @@ import { api } from '@/lib/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ShareDialog } from './ShareDialog';
 import { useSessionStatus } from './session-status-store';
-import { usePaneFrames } from './term-panes/pane-transfer';
+import { usePopupWindows } from '@/components/popup/core/records';
 import { copyText } from '@/lib/clipboard';
 import type { ActionState } from '@/lib/feedback-core';
 import { errorText } from '@/lib/action-feedback';
@@ -1091,15 +1091,18 @@ export function SessionList({
   /** 分块后的渲染项：同屏会话聚块，散行原位（见 groupByTerminal）——只对主体区
    *  做；收纳区平铺（旧会话不再按终端聚块，块头反而碍事）。Web 终端合成组只认
    *  已弹出框架页的会话（active 态记录里的全部视图），主窗/未弹出的不算「有屏」。 */
-  const paneFrames = usePaneFrames();
+  const popupWindows = usePopupWindows();
   const poppedSessionIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const f of paneFrames) {
-      if (f.state !== 'active') continue;
-      for (const v of Object.values(f.views)) ids.add(v.sessionId);
+    for (const record of popupWindows) {
+      if (record.state === 'closing') continue;
+      for (const pane of Object.values(record.panes)) {
+        if (pane.kind === 'conversation') ids.add(pane.sessionId);
+        else if (pane.kind === 'terminal' && pane.sessionId) ids.add(pane.sessionId);
+      }
     }
     return ids;
-  }, [paneFrames]);
+  }, [popupWindows]);
   const entries = useMemo(() => groupByTerminal(activeRows, poppedSessionIds), [activeRows, poppedSessionIds]);
 
   return (

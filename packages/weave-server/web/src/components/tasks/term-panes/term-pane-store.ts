@@ -17,9 +17,9 @@ import {
   placePane,
   removePane,
   adjustWeights as adjustWeightsTree,
-} from './pane-layout';
-import { paneSync } from './pane-sync';
-import { frameHasTerminalView, takeClosedFrameView } from './pane-transfer';
+} from '@/components/popup/core/pane-layout';
+import { popupSync } from '@/components/popup/core/sync';
+import { findTerminalPopupWindow, rekeyTerminalPopupInstance, takeClosedFrameView } from './pane-transfer';
 
 export type PaneSlot = 'panel' | 'overlay';
 
@@ -164,7 +164,7 @@ export interface OpenPaneResult {
 /** 开一个 pane（新终端）。同实例在本窗已有 pane → 聚焦它；在别的窗口 → 拒绝。
  *  同会话已有 pane 但实例 id 变了（daemon 重启 / resume 换实例）→ 旧 pane 已死
  *  （TerminalView 只会显示「实例已退出」死黑），替换之。 */
-export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean }): OpenPaneResult {
+export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean; reclaim?: boolean }): OpenPaneResult {
   if (input.sessionId) {
     const stale = Object.values(state.panes).find(
       (p) => p.sessionId === input.sessionId && p.instanceId !== input.instanceId,
@@ -182,7 +182,7 @@ export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean }): O
     return { ok: false, reason: 'duplicate', paneId: dup.paneId };
   }
   // 跨窗投放进来时来源窗还挂着该实例（ack 后马上下）——presence 闸此时必假，跳过
-  if (!opts?.fromDrop && paneSync.instanceShownElsewhere(input.instanceId)) return { ok: false, reason: 'other-window' };
+  if (!opts?.fromDrop && !opts?.reclaim && popupSync.instanceShownElsewhere(input.instanceId)) return { ok: false, reason: 'other-window' };
   const panesOfSlot = Object.values(state.panes).filter((p) => p.slot === input.slot);
   if (panesOfSlot.length >= MAX_PANES) return { ok: false, reason: 'limit' };
   const paneId = newPaneId();
@@ -239,7 +239,8 @@ export function reconcileWebInstances(bySession: Record<string, string>): void {
       }
       if (unbound) continue;
       closePane(pane.paneId);
-    } else if (live !== pane.instanceId && !pane.poppedOut) {
+    } else if (live !== pane.instanceId) {
+      if (pane.poppedOut) rekeyTerminalPopupInstance(pane.instanceId, live);
       set({
         ...state,
         panes: { ...state.panes, [pane.paneId]: { ...pane, instanceId: live, exited: undefined } },
@@ -281,13 +282,16 @@ export function setPanePopped(paneId: string, poppedWinId: string | null): void 
  *  直接清 pane 账。 */
 export function reconcilePoppedPanes(): void {
   for (const pane of Object.values(state.panes)) {
-    if (!pane.poppedOut || !pane.poppedWinId) continue;
+    if (!pane.poppedOut) continue;
     if (takeClosedFrameView(pane.instanceId)) {
       closePane(pane.paneId);
       continue;
     }
-    if (frameHasTerminalView(pane.poppedWinId, pane.sessionId ?? pane.paneId) === false) {
+    const record = findTerminalPopupWindow(pane.instanceId);
+    if (!record) {
       setPanePopped(pane.paneId, null);
+    } else if (pane.poppedWinId !== record.windowId) {
+      setPanePopped(pane.paneId, record.windowId);
     }
   }
 }

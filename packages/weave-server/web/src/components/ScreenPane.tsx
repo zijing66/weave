@@ -3,26 +3,12 @@ import { Maximize2, Minimize2, Monitor, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import type { ScreenTarget } from '@/components/popup/core/screen-target';
 
 /**
  * 实时画面 pane（只读）：优先视频轨，起不来自动切二进制帧通道（ack 背压）。
  * 状态机保证每一步都有出口，断流退避重连，失败不空白。
  */
-
-export interface ScreenTarget {
-  /** 账键：实例 id，或合成目标串（`pid:` / `cdp:` / `url:`）。 */
-  instanceId: string;
-  label: string;
-  transport?: 'webrtc' | 'jpeg';
-  /** desktop / cdp 只有画面帧（窗口直出 / 附着页），不走视频轨。 */
-  source?: 'browser' | 'desktop' | 'cdp';
-  /** 远程实例：经本机 daemon 的联邦转发。 */
-  peerId?: string;
-  /** 合成目标串；缺省 = 实例。 */
-  target?: string;
-  /** 合成目标的归属项目；0 = 全机目标。 */
-  projectId?: number;
-}
 
 type PreviewState =
   | 'starting'

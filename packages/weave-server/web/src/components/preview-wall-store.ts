@@ -1,13 +1,11 @@
 /**
  * 实时画面墙（监控大屏）的窗口级 store：全机目标不绑项目/会话，预览时在墙里选。
- * 布局复用终端分屏引擎（网格补位 / 分隔条拖拽 / 最多 MAX_PANES 格），
- * localStorage 快照恢复（刷新后原样回来）。
+ * 布局复用分屏引擎（网格补位 / 分隔条拖拽 / 动态容量），localStorage 快照恢复。
  */
 
 import { useSyncExternalStore } from 'react';
-import type { ScreenTarget } from '@/components/ScreenPane';
+import { targetKeyOf, type ScreenTarget } from '@/components/popup/core/screen-target';
 import {
-  MAX_PANES,
   adjustWeights as adjustWeightsTree,
   decodeLayout,
   encodeLayout,
@@ -15,28 +13,44 @@ import {
   paneIdsOf,
   placePane,
   removePane,
+  type DropSide,
   type LayoutNode,
-} from '@/components/tasks/term-panes/pane-layout';
+} from '@/components/popup/core/pane-layout';
+import { capacityFor, gridShapeFor } from '@/components/popup/core/policy';
+import { listPopupWindows } from '@/components/popup/core/records';
+import {
+  findPreviewInPopups,
+  findPreviewInWall,
+  PREVIEW_WALL_STORAGE_KEY,
+  registerWallFocus,
+  setWallPreviewTargets,
+} from '@/components/popup/core/preview-target-index';
+import { focusPopupRecord, makePaneId } from '@/components/popup/core/open';
+import { openPopupWindow } from '@/components/popup/core/window';
+import { isPopupWindowRoute } from '@/lib/sse';
+import type { PopupPane, PopupViewport } from '@/components/popup/core/types';
 
 export interface PreviewWallState {
   open: boolean;
   panes: Record<string, ScreenTarget>;
   layout: LayoutNode | null;
+  pending: ScreenTarget[];
 }
 
-const STORAGE_KEY = 'weave:preview-wall';
+const STORAGE_KEY = PREVIEW_WALL_STORAGE_KEY;
 
 let seq = 0;
 function newPaneId(): string {
   return `pv${Date.now().toString(36)}${(seq++).toString(36)}`;
 }
 
-function targetKeyOf(target: ScreenTarget): string {
-  return `${target.peerId ?? ''}|${target.projectId ?? 0}|${target.target ?? target.instanceId}`;
+function viewport(): PopupViewport {
+  if (typeof window === 'undefined') return { w: 1200, h: 800 };
+  return { w: window.innerWidth, h: window.innerHeight };
 }
 
 function emptyState(): PreviewWallState {
-  return { open: false, panes: {}, layout: null };
+  return { open: false, panes: {}, layout: null, pending: [] };
 }
 
 function loadState(): PreviewWallState {
@@ -67,6 +81,7 @@ function loadState(): PreviewWallState {
 }
 
 let state: PreviewWallState = typeof window === 'undefined' ? emptyState() : loadState();
+setWallPreviewTargets(state.panes);
 const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -83,6 +98,7 @@ function persist(): void {
 
 function set(next: PreviewWallState): void {
   state = next;
+  setWallPreviewTargets(state.panes);
   for (const l of listeners) l();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(persist, 300);
@@ -95,63 +111,13 @@ export function flushPreviewWall(): void {
   persist();
 }
 
-const POPOUT_OPEN_KEY = 'weave:preview-wall-popout-open';
-const POPOUT_READY_KEY = 'weave:preview-wall-popout-ready';
-
-/** 弹出新窗口请求号：主窗写入，独立窗收到后回写 ready 号。 */
-export function requestPreviewWallPopout(): string {
-  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    localStorage.setItem(POPOUT_OPEN_KEY, id);
-  } catch {
-    /* 写不进就等不到 ready，主窗不会误关 */
-  }
-  return id;
-}
-
-/** 独立窗挂载/收到新请求时回写 ready（已开着的独立窗也走这条）。 */
-export function echoPreviewWallPopoutReady(): void {
-  try {
-    const id = localStorage.getItem(POPOUT_OPEN_KEY);
-    if (id) localStorage.setItem(POPOUT_READY_KEY, id);
-  } catch {
-    /* ignore */
-  }
-}
-
-export function subscribePreviewWallPopoutRequest(onRequest: () => void): () => void {
-  const onStorage = (e: StorageEvent): void => {
-    if (e.key === POPOUT_OPEN_KEY) onRequest();
-  };
-  window.addEventListener('storage', onStorage);
-  return () => window.removeEventListener('storage', onStorage);
-}
-
-export function subscribePreviewWallPopoutReady(id: string, onReady: () => void): () => void {
-  const check = (): boolean => {
-    try {
-      return localStorage.getItem(POPOUT_READY_KEY) === id;
-    } catch {
-      return false;
-    }
-  };
-  if (check()) {
-    onReady();
-    return () => {};
-  }
-  const onStorage = (e: StorageEvent): void => {
-    if (e.key === POPOUT_READY_KEY && e.newValue === id) onReady();
-  };
-  window.addEventListener('storage', onStorage);
-  return () => window.removeEventListener('storage', onStorage);
-}
-
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', flushPreviewWall);
   window.addEventListener('storage', (e) => {
     if (e.key !== STORAGE_KEY) return;
     const next = loadState();
-    state = { ...next, open: state.open };
+    state = { ...next, open: state.open, pending: state.pending };
+    setWallPreviewTargets(state.panes);
     for (const l of listeners) l();
   });
 }
@@ -173,29 +139,84 @@ export function closePreviewWall(): void {
   if (state.open) set({ ...state, open: false });
 }
 
-export type AddPreviewResult = { ok: boolean; reason?: 'limit' | 'duplicate' };
+export function clearPreviewWall(): void {
+  set({ ...emptyState(), open: false });
+}
 
-/** 加一格画面（重复目标 = 直接打开墙；满格拒绝）。 */
-export function addPreviewTarget(target: ScreenTarget): AddPreviewResult {
+export type AddPreviewResult = {
+  ok: boolean;
+  reason?: 'limit' | 'duplicate' | 'spawned' | 'queued' | 'blocked';
+  windowId?: string;
+};
+
+function previewPaneOf(target: ScreenTarget): PopupPane {
+  return {
+    paneId: makePaneId('preview'),
+    kind: 'preview',
+    target,
+    targetKey: targetKeyOf(target),
+    projectId: target.projectId,
+    projectLabel: undefined,
+  };
+}
+
+export function addPreviewTargetToWall(target: ScreenTarget): AddPreviewResult {
   const key = targetKeyOf(target);
-  if (Object.values(state.panes).some((t) => targetKeyOf(t) === key)) {
+  if (findPreviewInWall(state.panes, key)) {
     if (!state.open) set({ ...state, open: true });
     return { ok: false, reason: 'duplicate' };
   }
-  if (Object.keys(state.panes).length >= MAX_PANES) {
+  const vp = viewport();
+  const capacity = capacityFor('preview', vp);
+  if (Object.keys(state.panes).length >= capacity) {
     if (!state.open) set({ ...state, open: true });
     return { ok: false, reason: 'limit' };
   }
   const paneId = newPaneId();
-  const layout = state.layout;
+  const shape = gridShapeFor('preview', vp);
   const nextLayout =
-    gridFill(layout, paneId) ??
-    (layout
-      ? placePane(layout, paneIdsOf(layout).at(-1)!, null, 'right', paneId)
+    gridFill(state.layout, paneId, shape) ??
+    (state.layout
+      ? placePane(state.layout, paneIdsOf(state.layout).at(-1)!, null, 'right', paneId, capacity)
       : ({ kind: 'pane', paneId } as LayoutNode));
   if (!nextLayout) return { ok: false, reason: 'limit' };
-  set({ open: true, panes: { ...state.panes, [paneId]: target }, layout: nextLayout });
+  set({ ...state, open: true, panes: { ...state.panes, [paneId]: target }, layout: nextLayout });
   return { ok: true };
+}
+
+/** 加一格画面（重复目标 = 聚焦已有；主墙满时用户手势自动新开预览弹窗，
+ *  异步自动添加只进 pending 队列）。 */
+export function addPreviewTarget(target: ScreenTarget, opts?: { gesture?: boolean }): AddPreviewResult {
+  const key = targetKeyOf(target);
+  const popup = findPreviewInPopups(listPopupWindows(), key);
+  if (popup) {
+    focusPopupRecord(popup, `preview:${key}`);
+    return { ok: false, reason: 'duplicate', windowId: popup.windowId };
+  }
+  const wallPane = findPreviewInWall(state.panes, key);
+  if (wallPane) {
+    if (!state.open) set({ ...state, open: true });
+    return { ok: false, reason: 'duplicate' };
+  }
+  const vp = viewport();
+  const capacity = capacityFor('preview', vp);
+  if (Object.keys(state.panes).length >= capacity) {
+    if (opts?.gesture === false) {
+      set({ ...state, pending: [...state.pending, target] });
+      return { ok: false, reason: 'queued' };
+    }
+    const opened = openPopupWindow('preview', previewPaneOf(target), { viewport: { w: 1200, h: 800 } });
+    if (!opened.ok) return { ok: false, reason: 'blocked' };
+    return { ok: true, reason: 'spawned', windowId: opened.windowId };
+  }
+  return addPreviewTargetToWall(target);
+}
+
+export function takePendingPreviewTarget(): ScreenTarget | null {
+  const first = state.pending[0] ?? null;
+  if (!first) return null;
+  set({ ...state, pending: state.pending.slice(1) });
+  return first;
 }
 
 export function removePreviewPane(paneId: string): void {
@@ -206,7 +227,20 @@ export function removePreviewPane(paneId: string): void {
   set({ ...state, panes, layout });
 }
 
+export function movePreviewPane(paneId: string, targetPaneId: string, side: DropSide): void {
+  if (paneId === targetPaneId || !state.layout) return;
+  const next = placePane(state.layout, targetPaneId, paneId, side, undefined, capacityFor('preview', viewport()));
+  if (!next) return;
+  set({ ...state, layout: next });
+}
+
 export function adjustPreviewWeights(path: number[], index: number, delta: number): void {
   if (!state.layout) return;
   set({ ...state, layout: adjustWeightsTree(state.layout, path, index, delta) });
 }
+
+export function previewWallPaneOf(target: ScreenTarget): PopupPane {
+  return previewPaneOf(target);
+}
+
+if (!isPopupWindowRoute()) registerWallFocus(openPreviewWall);

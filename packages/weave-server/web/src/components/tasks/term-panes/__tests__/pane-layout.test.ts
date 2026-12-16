@@ -11,7 +11,7 @@ import {
   placePane,
   removePane,
   type LayoutNode,
-} from '../pane-layout';
+} from '@/components/popup/core/pane-layout';
 
 const leaf = (id: string): LayoutNode => ({ kind: 'pane', paneId: id });
 
@@ -168,7 +168,7 @@ describe('gridFill（网格补缺落位）', () => {
     });
   });
 
-  it('半行补缺：1 2 / 3 → 1 2 / 4 3（已有 pane 不动）', () => {
+  it('半行补缺：1 2 / 3 → 1 2 / 3 4（已有 pane 不动）', () => {
     const before: LayoutNode = {
       kind: 'split', dir: 'col',
       children: [
@@ -182,6 +182,33 @@ describe('gridFill（网格补缺落位）', () => {
         { kind: 'split', dir: 'row', children: [leaf('1'), leaf('2')], weights: [0.5, 0.5] },
         { kind: 'split', dir: 'row', children: [leaf('3'), leaf('4')], weights: [0.5, 0.5] },
       ], weights: [0.5, 0.5],
+    });
+  });
+
+  it('三列网格：1 2 3 / 4 5 6', () => {
+    let node: LayoutNode | null = null;
+    for (const id of ['1', '2', '3', '4', '5', '6']) {
+      node = gridFill(node, id, { cols: 3, rows: 2 });
+    }
+    expect(paneIdsOf(node!)).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(node).toMatchObject({
+      kind: 'split',
+      dir: 'col',
+      children: [
+        { kind: 'split', dir: 'row', children: [leaf('1'), leaf('2'), leaf('3')] },
+        { kind: 'split', dir: 'row', children: [leaf('4'), leaf('5'), leaf('6')] },
+      ],
+    });
+  });
+
+  it('移动端 1x2 竖排', () => {
+    let node: LayoutNode | null = null;
+    for (const id of ['1', '2']) node = gridFill(node, id, { cols: 1, rows: 2 });
+    expect(node).toEqual({
+      kind: 'split',
+      dir: 'col',
+      children: [leaf('1'), leaf('2')],
+      weights: [0.5, 0.5],
     });
   });
 

@@ -27,9 +27,11 @@ import { subscribeHook } from '@/lib/sse';
 import { SessionChainPanel } from './SessionChainPanel';
 import { TerminalPicker } from './TerminalPicker';
 import { HarnessPicker } from './HarnessPicker';
-import { focusSessionPanes, openPane, useTermPanes } from './term-panes/term-pane-store';
-import { attachFrameView, focusFrameWindow, openPaneFrame, reclaimPaneFrame, usePaneFrames } from './term-panes/pane-transfer';
-import { paneSync } from './term-panes/pane-sync';
+import { focusSessionPanes, openPane } from './term-panes/term-pane-store';
+import { findTerminalPopupWindow } from './term-panes/pane-transfer';
+import { popupSync } from '@/components/popup/core/sync';
+import { focusPopupRecord, makePaneId, openPopupPane } from '@/components/popup/core/open';
+import { reclaimPopupPane, takePopupReclaim, usePopupWindows } from '@/components/popup/core/records';
 import {
   openTerminalStateOf as openTerminalButtonState,
   webTerminalAvailabilityOf,
@@ -577,12 +579,10 @@ export function TasksPanel({
   const [worktreeNewSession, setWorktreeNewSession] = useState(false);
   /** headless（B4 Agent Runtime）：起在 Runtime Host、不开外部终端窗，Web 终端交互。 */
   const [headlessNewSession, setHeadlessNewSession] = useState(false);
-  /** 打开中的 Web 终端：右栏 pane 集合（分屏），窗口级 store、跨会话/刷新保活。 */
-  const termPanes = useTermPanes();
   // 跨窗通道主窗恒起：paneSync.start 只在 TerminalPanes 挂载时跑过——纯对话弹出
   // （右栏占位条、无 panel pane）时 channel 是 null，「聚焦窗口」的 flashPane
   // 静默不发，弹出窗收不到闪烁认领（window.focus 也到不了）。
-  useEffect(() => paneSync.start(), []);
+  useEffect(() => popupSync.start(), []);
 
   /** 对话头部的终端入口：只认「活着的 Web 终端」（avail === live）——正跑在外部
       终端（busy）或已停（resume/gone）的会话不摆这枚按钮，按钮状态与会话当前
@@ -783,65 +783,74 @@ export function TasksPanel({
    *  pane 同款，≤6）。右栏原位置留占位条 + 切回；占位状态直接从 storage 记录
    *  派生：持窗关闭（记录被删）或切回（returning → 记录删除）后自动恢复对话
    *  显示，同一对话不会双挂。 */
-  const paneFrames = usePaneFrames();
-  const projectFrame = useMemo(
-    () => paneFrames.find((p) => p.projectId === projectId && p.state === 'active') ?? null,
-    [paneFrames, projectId],
-  );
+  const popupWindows = usePopupWindows();
   const poppedConvs = useMemo(() => {
-    const map: Record<string, { frameId: string; label: string }> = {};
-    if (!projectFrame) return map;
-    // 认账不只种子会话：贴进同一页的第二个对话也占位（否则它弹出后右栏原地还
-    // 摆着对话本体，同一对话双挂两处）。
-    for (const v of Object.values(projectFrame.views)) {
-      if (v.kind === 'conversation') map[v.sessionId] = { frameId: projectFrame.frameId, label: v.label };
+    const map: Record<string, { windowId: string; paneId: string; label: string }> = {};
+    for (const record of popupWindows) {
+      if (record.kind !== 'conversation' || record.state === 'closing') continue;
+      for (const pane of Object.values(record.panes)) {
+        if (pane.kind === 'conversation') {
+          map[pane.sessionId] = { windowId: record.windowId, paneId: pane.paneId, label: pane.label };
+        }
+      }
     }
     return map;
-  }, [projectFrame]);
+  }, [popupWindows]);
   const popoutConversation = useCallback(
     (sessionId: string): void => {
       const conv = convs.get(sessionId);
       if (!conv || poppedConvs[sessionId]) return;
-      try {
-        openPaneFrame(
-          {
-            projectId: conv.projectId,
-            projectLabel,
-            sessionId,
-            label: conv.label,
-          },
-          'width=900,height=720',
-        );
-      } catch {
-        // 浏览器拦了弹窗：对话留在右栏
-      }
+      void openPopupPane(
+        'conversation',
+        {
+          paneId: makePaneId('conversation'),
+          kind: 'conversation',
+          sessionId,
+          label: conv.label,
+          projectId: conv.projectId,
+          projectLabel,
+        },
+        { viewport: { w: 900, h: 720 } },
+      ).then((res) => {
+        if (!res.ok && res.reason === 'blocked') show('error', t('preview.popoutBlocked'));
+        else if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
+      });
     },
-    [convs, poppedConvs, projectLabel],
+    [convs, poppedConvs, projectLabel, show, t],
   );
   const reclaimConversation = useCallback(
     (sessionId: string): void => {
       const popped = poppedConvs[sessionId];
       if (!popped) return;
-      reclaimPaneFrame(popped.frameId, { sessionId, kind: 'conversation' });
+      const record = popupWindows.find((r) => r.windowId === popped.windowId);
+      const pane = record?.panes[popped.paneId];
+      const inst = pane?.kind === 'conversation' ? pane.internalTerminal?.instanceId : undefined;
+      try {
+        const carryKey = `weave:pane-term-carry:${sessionId}`;
+        if (inst) localStorage.setItem(carryKey, inst);
+        else localStorage.removeItem(carryKey);
+      } catch {
+        /* ignore */
+      }
+      reclaimPopupPane(popped.windowId, popped.paneId);
     },
-    [poppedConvs],
+    [poppedConvs, popupWindows],
   );
-  // 弹出窗里的自持 Web 终端随切回接回主窗：ConversationPane 开终端时落 carry
-  // 账，这里见「会话此前在弹出态、现在恢复了」就按 carry 把终端开回 panel pane
-  // （不另起实例——就是弹出窗里那一份；没有 carry = 弹出窗没开过终端，不动作）。
+  // 切回才消费 carry（显式关闭/普通关窗不自动接回）。
   const carriedConvs = useRef<Set<string>>(new Set());
   useEffect(() => {
     for (const sid of Object.keys(poppedConvs)) carriedConvs.current.add(sid);
     for (const sid of [...carriedConvs.current]) {
       if (poppedConvs[sid]) continue;
       carriedConvs.current.delete(sid);
+      if (!takePopupReclaim(`conversation:${sid}`)) continue;
       try {
         const inst = localStorage.getItem(`weave:pane-term-carry:${sid}`);
         if (inst) {
           localStorage.removeItem(`weave:pane-term-carry:${sid}`);
           const row = projectSessions?.find((s) => s.sessionId === sid);
           if (row?.webInstanceId === inst) {
-            const res = openPane({ instanceId: inst, label: harnessUiOf((row.harness ?? 'claude') as Harness).label, slot: 'panel', sessionId: sid, projectId });
+            const res = openPane({ instanceId: inst, label: harnessUiOf((row.harness ?? 'claude') as Harness).label, slot: 'panel', sessionId: sid, projectId }, { reclaim: true });
             if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
           }
         }
@@ -879,25 +888,28 @@ export function TasksPanel({
     [isDesktop, projectId, onSelectSession, openConv],
   );
 
-  /** 进 Web 终端视图：主窗正显示这个会话的对话面（未弹出、终端也不在独立页）
-     → 就地覆盖对话区（此刻看的是对话框，终端贴进弹出页 = 用户实测「跑丢」）；
-     否则本项目的框架页已弹出 → 终端贴进那一页（wezterm 贴 pane，幂等）并聚焦
-     持窗；再否则开主窗 pane（同实例已开即聚焦；满/跨窗重复 toast 说明）。
-     <lg 时同上——选中会话并展开滑出层，终端才看得见。 */
+  /** 进 Web 终端视图：已有同实例终端弹窗 → 聚焦/重开；会话弹窗内已有该终端覆盖视图
+   *  → 聚焦会话弹窗；否则在主窗 panel 打开（满/跨窗重复 toast）。 */
   const showWebTerminal = useCallback(
     (sessionId: string, instanceId: string, label: string): void => {
-      const terminalPopped = Object.values(termPanes.panes).some(
-        (p) => p.sessionId === sessionId && p.poppedOut,
+      const terminalRecord = findTerminalPopupWindow(instanceId);
+      if (terminalRecord) {
+        focusPopupRecord(terminalRecord, `terminal:${instanceId}`);
+        return;
+      }
+      const convRecord = popupWindows.find(
+        (record) =>
+          record.kind === 'conversation' &&
+          record.state !== 'closing' &&
+          Object.values(record.panes).some(
+            (pane) =>
+              pane.kind === 'conversation' &&
+              pane.sessionId === sessionId &&
+              pane.internalTerminal?.instanceId === instanceId,
+          ),
       );
-      const watchingHere = selectedId === sessionId && poppedConvs[sessionId] == null && !terminalPopped;
-      const frame = watchingHere
-        ? null
-        : paneFrames.find((f) => f.projectId === projectId && f.state === 'active');
-      if (frame) {
-        const res = attachFrameView(frame.frameId, { kind: 'terminal', instanceId, label, sessionId });
-        if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
-        focusFrameWindow(frame.frameId);
-        paneSync.flashPane(`terminal:${sessionId}`);
+      if (convRecord) {
+        focusPopupRecord(convRecord, `conversation:${sessionId}`);
         return;
       }
       const res = openPane({ instanceId, label, slot: 'panel', sessionId, projectId });
@@ -905,7 +917,7 @@ export function TasksPanel({
       if (!res.ok && res.reason === 'other-window') show('error', t('tasks.paneOtherWindow'));
       focusOnMobile(sessionId);
     },
-    [termPanes.panes, selectedId, poppedConvs, paneFrames, projectId, focusOnMobile, show, t],
+    [popupWindows, projectId, focusOnMobile, show, t],
   );
 
   /** 在默认终端打开会话：服务端 detached spawn（`claude --resume <id>`），
@@ -1109,16 +1121,15 @@ export function TasksPanel({
         >
           <span className="flex items-center gap-1.5">
             <ExternalLink className="size-3.5 text-neutral-600" />
-            {poppedConvs[selectedId]!.label} · {t('tasks.panePoppedOut')}
+            {poppedConvs[selectedId]!.label} · {t('tasks.convPoppedOut')}
           </span>
           <span className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
-                // 借 window.name 锚直聚焦 + 恒发闪烁广播（目标 pane 定位反馈，
-                // 与聚焦成败无关——活账不命中时它兼任认领通道）
-                focusFrameWindow(poppedConvs[selectedId]!.frameId);
-                paneSync.flashPane(`conversation:${selectedId}`);
+                const popped = poppedConvs[selectedId]!;
+                const record = popupWindows.find((r) => r.windowId === popped.windowId);
+                if (record) focusPopupRecord(record, `conversation:${selectedId}`);
               }}
               className="shrink-0 rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/30"
             >
@@ -1145,6 +1156,7 @@ export function TasksPanel({
           capability={c.capability}
           promptLimits={promptLimits}
           minimized={c.sessionId !== selectedId || poppedConvs[c.sessionId] != null}
+          poppedOut={poppedConvs[c.sessionId] != null}
           answerPending={!!questionOf(c.sessionId)}
           onOpenAnswer={() => setAnswerFor(c.sessionId)}
           onInterrupt={onInterrupt}

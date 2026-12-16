@@ -12,8 +12,11 @@ import { MAIN_CATEGORIES, type MainCategory } from '@/components/CategoryBar';
  * `/marketplace`                     资源市场（整页；详情查看器挂主栏）。**不叫
  *                                    /market**——那是既有 API 路由（GET /market
  *                                    清单），SPA 深链会被它截走返回 JSON。
- * `/pane-frame`                       分屏框架页（独立页面，不加载 dashboard；
- *                                    pane 内容经 storage 队列传递，不进 URL）。
+ * `/pane-frame`                       弹窗页（会话/终端弹窗，独立页面，不加载
+ *                                    dashboard；窗口名 `weave-popup:<kind>:<id>`，
+ *                                    内容读 schema 3 localStorage 记录，不进 URL）。
+ * `/preview-wall`                     实时画面弹窗页（独立页面；无 `window.name`
+ *                                    时为书签直开的主墙 fallback）。
  *
  * 只做**位置**：卡片内的开关（资源管理的视图、claude/codex 页签、文件预览、
  * 移动端抽屉）是页面内状态，不进 URL。深链能直接打开靠 daemon 的 SPA 兜底

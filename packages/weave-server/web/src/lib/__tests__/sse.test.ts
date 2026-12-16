@@ -245,6 +245,63 @@ describe('lib/sse', () => {
     }
   });
 
+  it('弹窗路由走窄流：会话弹窗带 sessionId，终端/预览弹窗用空哨兵，不建全量流', async () => {
+    const globals = globalThis as unknown as Record<string, unknown>;
+    const saved = { location: globals.location, window: globals.window, localStorage: globals.localStorage };
+    const store = new Map<string, string>();
+    globals.location = { pathname: '/pane-frame' };
+    globals.window = {
+      name: 'weave-popup:conversation:pw1',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    };
+    globals.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+    };
+    store.set(
+      'weave:popup:pw1',
+      JSON.stringify({
+        schema: 3,
+        windowId: 'pw1',
+        kind: 'conversation',
+        state: 'active',
+        panes: { c1: { paneId: 'c1', kind: 'conversation', sessionId: 's1', label: 'a', projectId: 1, projectLabel: 'p' } },
+      }),
+    );
+    try {
+      await markAuthenticated();
+      const { subscribeSse, paneSessionIds, paneNarrowSessionIds } = await import('../sse');
+      expect(paneSessionIds()).toEqual(['s1']);
+      expect(paneNarrowSessionIds()).toEqual(['s1']);
+      const off = subscribeSse(() => {});
+      expect(FakeEventSource.latest!.url).toContain('sessionId=s1');
+      off();
+
+      vi.resetModules();
+      globals.location = { pathname: '/preview-wall' };
+      globals.window = { name: 'weave-popup:preview:pw2', addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true };
+      store.set(
+        'weave:popup:pw2',
+        JSON.stringify({ schema: 3, windowId: 'pw2', kind: 'preview', state: 'active', panes: {} }),
+      );
+      await markAuthenticated();
+      const previewMod = await import('../sse');
+      expect(previewMod.paneSessionIds()).toEqual([]);
+      expect(previewMod.paneNarrowSessionIds()).toEqual(['']);
+      const offPreview = previewMod.subscribeSse(() => {});
+      expect(FakeEventSource.latest!.url).toContain('sessionId=');
+      expect(FakeEventSource.latest!.url).not.toMatch(/sessionId=[^&]+/);
+      offPreview();
+    } finally {
+      globals.location = saved.location;
+      globals.window = saved.window;
+      globals.localStorage = saved.localStorage;
+    }
+  });
+
   it('resync 帧 = 漏掉的帧补不回来：整页重来，10 秒内不连刷', async () => {
     // node 环境没有这两个浏览器全局，直接挂上去、用完还原。
     const globals = globalThis as unknown as Record<string, unknown>;

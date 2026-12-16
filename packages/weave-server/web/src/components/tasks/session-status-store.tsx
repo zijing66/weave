@@ -22,7 +22,7 @@ import { useAuthState } from '@/lib/auth';
 import { useToast } from '@/components/Toast';
 import { useT } from '@/i18n/I18nProvider';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
-import { registerInvalidator, subscribeHook, subscribePush, paneSessionIds, type HookFrame } from '@/lib/sse';
+import { registerInvalidator, subscribeHook, subscribePush, paneSessionIds, isPopupWindowRoute, isStandalonePreviewRoute, type HookFrame } from '@/lib/sse';
 import {
   mergeSharedAccount,
   readSharedAccount,
@@ -87,13 +87,18 @@ const Ctx = createContext<SessionStatusValue | null>(null);
 
 /** 落共享快照：主窗整份写（sessions 全量只它有）；pane 窗只写自己刷新出的
  *  dispatches/questions（派发/作答的写入口以对话窗为准，其余窗广播对齐）。 */
+function popupPaneMode(): boolean {
+  return isPopupWindowRoute() && !isStandalonePreviewRoute();
+}
+
 function shareSnapshot(
   sessions: SessionRow[] | null,
   dispatches: HookDispatch[],
   questions: PendingQuestionEntry[],
   modelCatalog: Record<string, ModelAliasTarget[]>,
 ): void {
-  if (paneSessionIds().length > 0) {
+  if (isStandalonePreviewRoute()) return;
+  if (popupPaneMode()) {
     mergeSharedAccount({ dispatches, questions, modelCatalog });
     return;
   }
@@ -200,7 +205,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   );
   const t = useT();
   /** 项目列表与 App 的查询同 key，共用一份缓存（不多发请求）。 */
-  const projectsQuery = useQuery(PROJECTS_QUERY);
+  const projectsQuery = useQuery({ ...PROJECTS_QUERY, enabled: !isStandalonePreviewRoute() });
   const firstTurnHarnesses = useMemo(
     () =>
       new Set(
@@ -222,6 +227,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   /** 行级补丁：只重算这几行的判据并就地换行（其余行保持原引用，不重渲染）。
    *  一条 hook 事件只改它自己那条会话的「最新事件 / 回合开合」，不必整套重拉。 */
   const patchRows = useCallback(async (ids: string[]): Promise<void> => {
+    if (ids.length === 0) return;
     try {
       const r = await api.listSessions(undefined, ids);
       setModelCatalog(r.modelCatalog ?? {});
@@ -245,7 +251,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           }
         }
         // 主窗生产者：行补丁落账即同步共享快照（消费窗靠它对齐）
-        if (changed && paneSessionIds().length === 0) {
+        if (changed && !popupPaneMode()) {
           shareSnapshot(next, dispatchesRef.current, [...questionsRef.current.values()], r.modelCatalog ?? {});
         }
         return changed ? next : prev;
@@ -261,7 +267,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async (): Promise<string | null> => {
     // pane 窗不拉全量 sessions（账本是共享的，主窗管）——只拉派发与待答面。
-    const pane = paneSessionIds().length > 0;
+    const pane = popupPaneMode();
     const [s, d, q] = await Promise.allSettled([
       pane ? Promise.resolve(null) : api.listSessions(undefined, undefined, 'omit'),
       api.listHookDispatches({ limit: 200 }),
@@ -365,8 +371,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   // 全量：账本从共享快照起（主窗生产者已写好），自己的会话行再由会话流的帧驱动
   // 行补丁保持实时（见下方 hook 订阅——pane 分支照常 patchRows）。
   useEffect(() => {
-    if (auth !== 'authenticated') return;
-    const paneMode = paneSessionIds().length > 0;
+    if (auth !== 'authenticated' || isStandalonePreviewRoute()) return;
+    const paneMode = popupPaneMode();
     if (paneMode) {
       const snap = readSharedAccount();
       if (snap?.sessions) {
@@ -387,7 +393,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   // 常比主窗对同一会话的整拉快半拍，无脑覆盖会把刚 patch 到的 turnOpen/lastSeenAt
   // 盖回旧值，「生成中」间歇闪灭（2026-11-27 用户实测，主窗越忙越频发）。
   useEffect(() => {
-    if (paneSessionIds().length === 0) return;
+    if (!popupPaneMode()) return;
     return subscribeSharedAccount(() => {
       const snap = readSharedAccount();
       const snapSessions = snap?.sessions;
@@ -410,14 +416,13 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // 在途消息角标：后端按 message.* 事件重算并推绝对值快照（无轮询、无重拉）。
-  useEffect(
-    () =>
-      subscribePush<{ counts: Record<string, number>; failed?: Record<string, number> }>('inflightCounts', (p) => {
-        setInflight(new Map(Object.entries(p.counts ?? {})));
-        setFailedDeliveries(new Map(Object.entries(p.failed ?? {})));
-      }),
-    [],
-  );
+  useEffect(() => {
+    if (isStandalonePreviewRoute()) return;
+    return subscribePush<{ counts: Record<string, number>; failed?: Record<string, number> }>('inflightCounts', (p) => {
+      setInflight(new Map(Object.entries(p.counts ?? {})));
+      setFailedDeliveries(new Map(Object.entries(p.failed ?? {})));
+    });
+  }, []);
 
   // 会话行的四路隐藏刷新（全无 hook 事件，只能靠后端反查推）：
   // - pidAlive = 终端按钮图标——claude 进程被杀（关终端窗）没有 hook 事件，GET
@@ -429,6 +434,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   //   hook 域零事件、也不跑回合，事实只在转录里，靠后端 15s 快照帧补进来。
   //   四路共用一条落地路径：**先存后并**（见 rowPush），首屏列表没到时不丢帧。
   useEffect(() => {
+    if (isStandalonePreviewRoute()) return;
     const land = (): void => setSessions((prev) => (prev ? applyRowPush(prev, rowPush.current) : prev));
     const offs = [
       subscribePush<{ alive?: Record<string, boolean> }>('sessionLiveness', (p) => {
@@ -491,6 +497,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   }, [refreshWithToast]);
 
   useEffect(() => {
+    if (isStandalonePreviewRoute()) return;
     let timer: number | null = null;
     /** 这一拍里被事件动过的会话：只补这几行，其余行原样。 */
     const dirty = new Set<string>();
@@ -505,7 +512,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       const full = wantFull;
       wantFull = false;
       // pane 窗口只关心自己那条会话：整拍都收敛成一次行补丁，全量清单不在窄窗职责里。
-      if (paneSessionIds().length > 0) {
+      if (popupPaneMode()) {
         if (ids.length > 0) void patchRows(ids);
         return;
       }

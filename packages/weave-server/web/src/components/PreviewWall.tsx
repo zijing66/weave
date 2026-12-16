@@ -1,33 +1,51 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExternalLink, Monitor, Plus, X } from 'lucide-react';
-import { ScreenPane, type ScreenTarget } from '@/components/ScreenPane';
+import { ScreenPane } from '@/components/ScreenPane';
 import { LocalPreviewPicker, type LocalPreviewPick } from '@/components/LocalPreviewPicker';
 import {
   addPreviewTarget,
+  addPreviewTargetToWall,
   adjustPreviewWeights,
+  clearPreviewWall,
   closePreviewWall,
-  echoPreviewWallPopoutReady,
   flushPreviewWall,
+  movePreviewPane,
+  openPreviewWall,
   removePreviewPane,
-  requestPreviewWallPopout,
-  subscribePreviewWallPopoutReady,
-  subscribePreviewWallPopoutRequest,
+  takePendingPreviewTarget,
   usePreviewWall,
 } from '@/components/preview-wall-store';
-import { layoutGeometry } from '@/components/tasks/term-panes/pane-layout';
+import { PaneLayoutGrid } from '@/components/popup/PaneLayoutGrid';
+import { usePaneDrag, type PaneDropInfo } from '@/components/popup/usePaneDrag';
+import { layoutGeometry } from '@/components/popup/core/pane-layout';
+import { targetKeyOf, type ScreenTarget } from '@/components/popup/core/screen-target';
+import { popupSync } from '@/components/popup/core/sync';
+import { makePaneId } from '@/components/popup/core/open';
+import {
+  commitPopupHandoff,
+  deletePopupWindow,
+  listPopupWindows,
+} from '@/components/popup/core/records';
+import { findPreviewInPopups } from '@/components/popup/core/preview-target-index';
+import {
+  openPopupWindow,
+  openPopupWindowWithPanes,
+  subscribeLifecycle,
+  waitForPopupReady,
+} from '@/components/popup/core/window';
+import { capacityFor, parseWindowName } from '@/components/popup/core/policy';
+import { PopupWindowPage } from '@/components/popup/compose/PopupWindowPage';
 import { api, type PreviewCandidate } from '@/lib/api';
 import { subscribeHook } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
-import { routeToPath } from '@/lib/route';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { Tooltip } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
 
 /**
  * 实时画面墙（监控大屏）：全机可预览目标统一在这里看，不绑项目/会话。
- * 分屏复用终端 pane 布局引擎（网格补位 / 分隔条拖拽 / 最多 6 格），
+ * 分屏复用分屏引擎（网格补位 / 分隔条拖拽 / 动态容量），
  * 目标在墙里现选（浏览器页面 / 窗口 / 本机网页服务）。
  */
 
@@ -69,7 +87,6 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const state = usePreviewWall();
   const { show } = useToast();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [sepDrag, setSepDrag] = useState(false);
   const holder = useRef<HTMLDivElement | null>(null);
   const geo = useMemo(() => (state.layout ? layoutGeometry(state.layout) : null), [state.layout]);
 
@@ -78,75 +95,169 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     return true;
   });
 
-  // 独立窗挂载即报 ready；已开着的独立窗收到新弹出请求也回 ready。
   useEffect(() => {
-    if (!standalone) return;
-    echoPreviewWallPopoutReady();
-    return subscribePreviewWallPopoutRequest(echoPreviewWallPopoutReady);
+    if (standalone) return;
+    return subscribeLifecycle((msg) => {
+      if (msg.type !== 'focus-wall') return;
+      openPreviewWall();
+      try {
+        window.focus();
+      } catch {
+        /* ignore */
+      }
+    });
   }, [standalone]);
 
   // computer-use 类工具一开跑就把目标加进墙并打开；同一会话 60s 冷却
-  // （用户手动关掉后不会被下一记工具立即顶开）。
+  // （用户手动关掉后不会被下一记工具立即顶开）。仅主窗运行。
   const autoAt = useRef<Record<string, number>>({});
-  useEffect(
-    () =>
-      subscribeHook(
-        (frame) => {
-          if (frame.eventType !== 'PreToolUse' || !frame.sessionId) return;
-          if (!isPreviewTool(frame)) return;
-          const now = Date.now();
-          if (now - (autoAt.current[frame.sessionId] ?? 0) < 60_000) return;
-          autoAt.current[frame.sessionId] = now;
-          void api
-            .previewTargets()
-            .then((r) => {
-              const first = r.targets.find((c) => c.kind === 'cdp') ?? r.targets[0];
-              if (first) addPreviewTarget(previewTargetOf(first));
-            })
-            .catch(() => {});
-        },
-        ['event.ingested'],
-      ),
-    [],
-  );
+  useEffect(() => {
+    if (standalone) return;
+    return subscribeHook(
+      (frame) => {
+        if (frame.eventType !== 'PreToolUse' || !frame.sessionId) return;
+        if (!isPreviewTool(frame)) return;
+        const now = Date.now();
+        if (now - (autoAt.current[frame.sessionId] ?? 0) < 60_000) return;
+        autoAt.current[frame.sessionId] = now;
+        void api
+          .previewTargets()
+          .then((r) => {
+            const first = r.targets.find((c) => c.kind === 'cdp') ?? r.targets[0];
+            if (!first) return;
+            const result = addPreviewTarget(previewTargetOf(first), { gesture: false });
+            if (result.reason === 'queued') show('info', t('preview.wallPending'));
+          })
+          .catch(() => {});
+      },
+      ['event.ingested'],
+    );
+  }, [standalone, show, t]);
+
+  const onDrop = (info: PaneDropInfo): void => {
+    const target = state.panes[info.paneId];
+    if (!target) return;
+    const pane = {
+      paneId: makePaneId('preview'),
+      kind: 'preview' as const,
+      target,
+      targetKey: targetKeyOf(target),
+      projectId: target.projectId,
+    };
+    if (info.win && !info.win.self) {
+      void popupSync
+        .offerDrop(info.win.winId, {
+          screenX: info.screenX,
+          screenY: info.screenY,
+          kind: 'preview',
+          pane,
+          sourceWindowId: 'main-wall',
+        })
+        .then((res) => {
+          if (res.ok) {
+            removePreviewPane(info.paneId);
+            return;
+          }
+          if (res.reason === 'limit') show('error', t('tasks.paneLimit'));
+          else if (res.reason === 'kind-mismatch') show('error', t('tasks.paneKindMismatch'));
+          else if (res.reason === 'duplicate') show('error', t('tasks.paneDuplicate'));
+          else show('error', t('preview.popoutBlocked'));
+        });
+      return;
+    }
+    if (!info.win) {
+      const opened = openPopupWindow('preview', pane);
+      if (!opened.ok) {
+        show('error', t('preview.popoutBlocked'));
+        return;
+      }
+      removePreviewPane(info.paneId);
+      return;
+    }
+    if (info.over && info.over.target !== info.paneId) {
+      movePreviewPane(info.paneId, info.over.target, info.over.side);
+    }
+  };
+
+  const { drag, beginDrag, onDragMove, onDragEnd, remoteHit } = usePaneDrag({
+    geo,
+    holderRef: holder,
+    syncKind: 'preview',
+    onDrop,
+  });
+
+  useEffect(() => {
+    return popupSync.onDropOffer((offer) => {
+      const pane = offer.pane;
+      if (offer.kind !== 'preview' || pane.kind !== 'preview') {
+        return { ok: false, reason: 'kind-mismatch' };
+      }
+      if (Object.values(state.panes).some((target) => targetKeyOf(target) === pane.targetKey)) {
+        return { ok: false, reason: 'duplicate' };
+      }
+      if (offer.sourceWindowId !== 'main-wall') {
+        const existing = findPreviewInPopups(listPopupWindows(), pane.targetKey);
+        if (existing && existing.windowId !== offer.sourceWindowId) return { ok: false, reason: 'duplicate' };
+      }
+      const capacity = capacityFor('preview', { w: window.innerWidth, h: window.innerHeight });
+      if (Object.keys(state.panes).length >= capacity) return { ok: false, reason: 'limit' };
+      return {
+        ok: true,
+        commit: () => addPreviewTargetToWall(pane.target).ok,
+        abort: () => {},
+      };
+    });
+  }, [state.panes]);
 
   if (!state.open && !standalone) return null;
 
   const popout = (): void => {
+    const targets = Object.values(state.panes);
+    if (targets.length === 0) {
+      show('error', t('preview.popoutEmpty'));
+      return;
+    }
     flushPreviewWall();
-    const id = requestPreviewWallPopout();
-    const win = window.open(routeToPath({ kind: 'preview-wall' }), `weave-preview-wall:${id}`, 'width=1200,height=800');
-    if (!win) {
+    const panes = targets.map((target) => ({
+      paneId: makePaneId('preview'),
+      kind: 'preview' as const,
+      target,
+      targetKey: targetKeyOf(target),
+      projectId: target.projectId,
+    }));
+    const opened = openPopupWindowWithPanes('preview', panes, {
+      viewport: { w: 1200, h: 800 },
+      handoff: 'main-wall',
+    });
+    if (!opened.ok) {
       show('error', t('preview.popoutBlocked'));
       return;
     }
-    win.focus();
-    let done = false;
-    let cleanup = (): void => {};
-    const timer = window.setTimeout(() => {
-      if (done) return;
-      done = true;
-      cleanup();
-    }, 15_000);
-    cleanup = subscribePreviewWallPopoutReady(id, () => {
-      if (done) return;
-      done = true;
-      window.clearTimeout(timer);
-      cleanup();
-      closePreviewWall();
+    void waitForPopupReady(opened.windowId).then((ready) => {
+      if (!ready) {
+        deletePopupWindow(opened.windowId);
+        show('error', t('preview.popoutBlocked'));
+        return;
+      }
+      clearPreviewWall();
+      commitPopupHandoff(opened.windowId);
     });
   };
 
   const add = (pick: LocalPreviewPick): void => {
-    const result = addPreviewTarget({
-      instanceId: pick.target,
-      target: pick.target,
-      projectId: 0,
-      label: pick.label,
-      source: pick.source,
-      transport: pick.source === 'cdp' ? 'jpeg' : undefined,
-    });
+    const result = addPreviewTarget(
+      {
+        instanceId: pick.target,
+        target: pick.target,
+        projectId: 0,
+        label: pick.label,
+        source: pick.source,
+        transport: pick.source === 'cdp' ? 'jpeg' : undefined,
+      },
+      { gesture: true },
+    );
     if (!result.ok && result.reason === 'limit') show('error', t('preview.wallLimit'));
+    if (!result.ok && result.reason === 'blocked') show('error', t('preview.popoutBlocked'));
     setPickerOpen(false);
   };
 
@@ -167,6 +278,25 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
         <span className="truncate text-sm font-semibold text-neutral-200">{t('preview.wallTitle')}</span>
         {addButton}
+        {state.pending.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              const target = state.pending[0];
+              if (!target) return;
+              const result = addPreviewTarget(target, { gesture: true });
+              if (result.reason === 'blocked') {
+                show('error', t('preview.popoutBlocked'));
+                return;
+              }
+              if (!result.ok && result.reason !== 'duplicate') return;
+              takePendingPreviewTarget();
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-200 transition-colors hover:bg-amber-500/20"
+          >
+            {t('preview.pending', { n: state.pending.length })}
+          </button>
+        )}
         <span className="flex-1" />
         {!standalone && (
           <Tooltip label={t('preview.popout')} side="bottom">
@@ -184,92 +314,66 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
           <button
             type="button"
             aria-label={standalone ? t('preview.closeWindow') : t('preview.closeWall')}
-            onClick={() => (standalone ? window.close() : closePreviewWall())}
+            onClick={() => {
+              if (standalone) {
+                closePreviewWall();
+                window.close();
+              } else {
+                closePreviewWall();
+              }
+            }}
             className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
           >
             <X className="h-4 w-4" />
           </button>
         </Tooltip>
       </header>
-      <div ref={holder} className="relative min-h-0 flex-1 select-none">
-        {geo?.panes.map((rect) => {
-          const target = state.panes[rect.paneId];
-          if (!target) return null;
-          return (
-            <div
-              key={rect.paneId}
-              className={cn(
-                'absolute overflow-hidden rounded-lg border-2 border-neutral-500/80 bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8)]',
-                sepDrag ? 'transition-none' : 'transition-[left,top,width,height] duration-150 ease-out',
-              )}
-              style={{
-                left: `${rect.x * 100}%`,
-                top: `${rect.y * 100}%`,
-                width: `${rect.w * 100}%`,
-                height: `${rect.h * 100}%`,
-              }}
-            >
-              <ScreenPane target={target} onClose={() => removePreviewPane(rect.paneId)} />
-            </div>
-          );
+      <PaneLayoutGrid
+        layout={state.layout}
+        holderRef={holder}
+        onAdjustWeights={(path, index, delta) => adjustPreviewWeights(path, index, delta)}
+        paneProps={(paneId) => ({
+          onPointerDown: (e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            if (e.clientY - box.top <= 34) beginDrag(paneId, e);
+          },
+          onPointerMove: (e) => onDragMove(paneId, e),
+          onPointerUp: (e) => onDragEnd(paneId, e),
+          onPointerCancel: (e) => onDragEnd(paneId, e),
         })}
-        {geo?.seps.map((sep) => (
-          <div
-            key={sep.key}
-            role="separator"
-            className={cn(
-              'absolute z-20 touch-none',
-              sep.dir === 'row' ? 'w-1.5 cursor-col-resize' : 'h-1.5 cursor-row-resize',
-              'bg-transparent transition-colors hover:bg-blue-500/40 active:bg-blue-500/60',
-            )}
-            style={
-              sep.dir === 'row'
-                ? { left: `${sep.bx * 100}%`, top: `${sep.y * 100}%`, height: `${sep.h * 100}%`, transform: 'translateX(-50%)' }
-                : { top: `${sep.by * 100}%`, left: `${sep.x * 100}%`, width: `${sep.w * 100}%`, transform: 'translateY(-50%)' }
-            }
-            onPointerDown={(e) => {
-              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-              e.stopPropagation();
-              (e.currentTarget as HTMLElement).dataset.px = String(sep.dir === 'row' ? e.clientX : e.clientY);
-              setSepDrag(true);
-            }}
-            onPointerMove={(e) => {
-              const el = e.currentTarget as HTMLElement;
-              if (!el.dataset.px) return;
-              const prev = Number(el.dataset.px);
-              const now = sep.dir === 'row' ? e.clientX : e.clientY;
-              el.dataset.px = String(now);
-              const box = holder.current?.getBoundingClientRect();
-              if (!box) return;
-              const span = sep.dir === 'row' ? box.width : box.height;
-              const delta = (now - prev) / span;
-              if (delta !== 0) adjustPreviewWeights(sep.path, sep.index, delta);
-            }}
-            onPointerUp={(e) => {
-              delete (e.currentTarget as HTMLElement).dataset.px;
-              setSepDrag(false);
-            }}
-            onPointerCancel={(e) => {
-              delete (e.currentTarget as HTMLElement).dataset.px;
-              setSepDrag(false);
-            }}
-          />
-        ))}
-        {(!geo || geo.panes.length === 0) && (
+        paneClassName={() =>
+          'rounded-lg border-2 border-neutral-500/80 bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8)]'
+        }
+        dragPaneId={drag?.paneId ?? null}
+        dragOver={drag?.over ?? null}
+        dragLabel={drag ? state.panes[drag.paneId]?.label : undefined}
+        remoteHit={remoteHit}
+        renderPane={(_rect, paneId) => {
+          const target = state.panes[paneId];
+          if (!target) return null;
+          return <ScreenPane target={target} onClose={() => removePreviewPane(paneId)} />;
+        }}
+        empty={
           <div className="flex h-full flex-col items-center justify-center gap-3 text-neutral-500">
             <Monitor className="h-8 w-8 text-neutral-700" />
             <p className="px-4 text-center text-xs">{t('preview.wallEmpty')}</p>
             {addButton}
           </div>
-        )}
-      </div>
+        }
+      />
       <LocalPreviewPicker open={pickerOpen} onPick={add} onClose={() => setPickerOpen(false)} />
     </div>,
     document.body,
   );
 }
 
-/** 独立路由 /preview-wall 的页面组件：只挂画面墙，不加载 dashboard。 */
+/** 独立路由 /preview-wall：预览弹窗走通用弹窗壳；无 window.name 的书签直开回落主墙。 */
 export function PreviewWallPage() {
+  const identity = useMemo(() => (typeof window === 'undefined' ? null : parseWindowName(window.name)), []);
+  useEffect(() => {
+    if (identity && identity.kind !== 'preview') window.close();
+  }, [identity]);
+  if (identity?.kind === 'preview') return <PopupWindowPage />;
+  if (identity) return <p className="m-auto animate-pulse text-xs text-neutral-600">…</p>;
   return <PreviewWall standalone />;
 }

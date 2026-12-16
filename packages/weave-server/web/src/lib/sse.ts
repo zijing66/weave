@@ -1,6 +1,6 @@
 import { api } from './api';
 import { authState, recheckAuth, subscribeAuth } from './auth';
-import { subscribePaneFrames } from '../components/tasks/term-panes/pane-transfer';
+import { parseWindowName } from '../components/popup/core/policy';
 import type { NarrationSeg } from '../components/tasks/conv-model';
 
 /**
@@ -132,36 +132,44 @@ let lastFrameAt = Date.now();
 const STREAM_SILENT_MS = 65_000;
 const WATCHDOG_MS = 15_000;
 
-// 独立框架页（/pane-frame，route.ts 里的固定路由）开**会话流**：/events?sessionId=
-// <当前全部视图会话>——服务端出站过滤，只发这些会话的 hook 帧（push/invalidate 照
-// 发，行补丁与失效信号靠它们），且不触发 dashboard 首连快照。与全量流共用同一套
-// 分发表——同一窗口只处一种模式（框架页路由是窗口生命期固定的，SPA 不跨模式导航）。
-// 判据惰性求值：模块顶层摸 location 会炸 node 测试环境（无 DOM）。
-const isPaneFrameRoute = (): boolean =>
-  typeof location !== 'undefined' && /^\/pane-frame\/?$/.test(location.pathname);
+// 独立弹窗路由（/pane-frame、/preview-wall）开窄流：/events?sessionId=<当前会话>——
+// 服务端出站过滤，只发这些会话的 hook 帧（push/invalidate 照发），且不触发 dashboard
+// 首连快照。判据惰性求值：模块顶层摸 location 会炸 node 测试环境（无 DOM）。
+export const isPopupWindowRoute = (): boolean =>
+  typeof location !== 'undefined' && /^\/(pane-frame|preview-wall)\/?$/.test(location.pathname);
+
+export const isStandalonePreviewRoute = (): boolean =>
+  typeof location !== 'undefined' && /^\/preview-wall\/?$/.test(location.pathname);
 
 /**
- * 框架页窗口锚定的会话 id 集（window.name = `weave-pane:<frameId>` → localStorage 记录，
- * 形状归 term-panes/pane-transfer.ts schema 2——lib 层不 import 组件树，这里只做窄读，
- * 取**当前全部视图**的会话去重——第 2 个 pane 是后来拖进来的另一个会话，只订种子
- * 会话它的状态帧全被过滤掉（2026-11-27 用户实测）。非框架页窗口 / 记录没了
- * （归还后主窗会删）= 空表，调用方回落全量口径。
+ * 弹窗窗口锚定的会话 id 集（window.name = `weave-popup:<kind>:<windowId>` → localStorage
+ * `weave:popup:<windowId>` schema 3）。会话弹窗取 conversation pane 的 sessionId；
+ * 终端弹窗 / 实时画面弹窗一律空窄流（终端走 WS，预览走 WS）。
  */
 export function paneSessionIds(): string[] {
-  if (!isPaneFrameRoute() || typeof window === 'undefined' || !window.name.startsWith('weave-pane:')) return [];
+  if (!isPopupWindowRoute() || typeof window === 'undefined') return [];
+  const identity = parseWindowName(window.name);
+  if (!identity || identity.kind !== 'conversation') return [];
   try {
-    const p = JSON.parse(
-      localStorage.getItem(`weave:pane-frame:${window.name.slice('weave-pane:'.length)}`) ?? 'null',
-    ) as { schema?: number; views?: Record<string, { sessionId?: string }> } | null;
-    if (p?.schema !== 2 || !p.views) return [];
+    const record = JSON.parse(localStorage.getItem(`weave:popup:${identity.windowId}`) ?? 'null') as
+      | { schema?: number; kind?: string; state?: string; panes?: Record<string, { kind?: string; sessionId?: string }> }
+      | null;
+    if (record?.schema !== 3 || record.kind !== 'conversation' || record.state === 'closing' || !record.panes) return [];
     const ids = new Set<string>();
-    for (const v of Object.values(p.views)) {
-      if (typeof v?.sessionId === 'string' && v.sessionId) ids.add(v.sessionId);
+    for (const pane of Object.values(record.panes)) {
+      if (pane?.kind === 'conversation' && typeof pane.sessionId === 'string' && pane.sessionId) ids.add(pane.sessionId);
     }
     return [...ids];
   } catch {
     return [];
   }
+}
+
+/** 窄流订阅参数：弹窗路由恒为窄流；零会话视图用空 `sessionId=` 哨兵。 */
+export function paneNarrowSessionIds(): string[] | null {
+  if (!isPopupWindowRoute()) return null;
+  const ids = paneSessionIds();
+  return ids.length > 0 ? ids : [''];
 }
 
 let watchdog: ReturnType<typeof setInterval> | null = null;
@@ -181,9 +189,9 @@ function ensureSource(): EventSource | null {
   // 未登录不建连（连上也是 401）：登录成功后由认证态订阅者补连，或新订阅者触发。
   if (authState() !== 'authenticated') return null;
   if (source) return source;
-  const paneSids = isPaneFrameRoute() ? paneSessionIds() : [];
-  currentSids = paneSids;
-  source = new EventSource(api.eventsUrl(lastEventId, paneSids));
+  const narrow = paneNarrowSessionIds();
+  currentSids = narrow ?? [];
+  source = new EventSource(api.eventsUrl(lastEventId, narrow ?? undefined));
   lastFrameAt = Date.now();
   source.onopen = () => {
     lastFrameAt = Date.now();
@@ -282,19 +290,21 @@ subscribeAuth(() => {
   lastEventId = null; // 换了身份就别拿旧 offset 去要补发
 });
 
-// 框架页 pane 增减 → 会话集变化 → 重建连接（`?since=` 补发垫着，不丢帧）。
-// pane 变化是本窗动作（同窗 storage 事件不触发，只有 CHANGE 事件），订阅即可。
-// 存在性守卫：node 测试环境无 window，pane-transfer 的订阅口摸 window 会炸。
+// 弹窗 pane 增减 → 会话集变化 → 重建连接（`?since=` 补发垫着，不丢帧）。
 if (typeof window !== 'undefined') {
-  subscribePaneFrames(() => {
-    if (!isPaneFrameRoute() || !source) return;
-    const want = new Set(paneSessionIds());
+  const onPopupChanged = (): void => {
+    if (!isPopupWindowRoute() || !source) return;
+    const want = new Set(paneNarrowSessionIds() ?? []);
     const cur = new Set(currentSessionIds());
     const same = want.size === cur.size && [...want].every((id) => cur.has(id));
     if (!same) {
       closeSource();
       ensureSource();
     }
+  };
+  window.addEventListener('weave:popup-changed', onPopupChanged);
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key.startsWith('weave:popup:')) onPopupChanged();
   });
 }
 

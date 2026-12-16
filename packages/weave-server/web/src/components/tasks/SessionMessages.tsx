@@ -394,6 +394,7 @@ export function SessionMessages({
   onInterrupt,
   interruptStateOf,
   minimized,
+  poppedOut,
   onMinimize,
   onClose,
   embedded,
@@ -427,6 +428,8 @@ export function SessionMessages({
   interruptStateOf: (sessionId: string) => ActionState;
   /** 挂起中（只藏不卸）：草稿与已选图片都还在，几扇对话各自独立互不影响。 */
   minimized: boolean;
+  /** 对话已弹出到独立窗口：主窗隐藏的终端面板不再占用同一终端实例。 */
+  poppedOut?: boolean;
   /** 挂起（浮窗限定：嵌入形态下切走由调用方置 `minimized`）。 */
   onMinimize?: () => void;
   /** 真销毁（浮窗限定：嵌入形态右栏就是这扇对话，没有关闭这回事；框架页 pane
@@ -1513,9 +1516,9 @@ export function SessionMessages({
             账会在主窗再渲染一份）。 */}
         <div className={cn('conv-activity-split flex min-h-0 flex-1', panelWide ? 'flex-row' : 'flex-col')}>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {embedded && !pane && panelPaneIds.length > 0 && (
+        {embedded && !pane && !poppedOut && panelPaneIds.length > 0 && (
           <div className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded bg-neutral-900">
-            <TerminalPanes slot="panel" projectId={projectId} />
+            <TerminalPanes slot="panel" projectId={projectId} projectLabel={projectLabel} />
           </div>
         )}
         {pane && paneTerminal && (

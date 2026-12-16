@@ -1,17 +1,18 @@
 /**
- * 终端分屏布局（纯函数，可单测）：叶子 = pane，内节点 = split（row/col）。
- * 每个浏览器窗口最多 MAX_PANES 个 pane；同一实例在一个窗口的布局里只允许出现一次
- * （同实例多 pane 由调用方在入口处拦截，这里只做去重防御）。
- *
- * 布局渲染成「扁平绝对定位」而不是递归 DOM：所有 pane 以稳定 key 渲染在同一父层，
- * 拖拽/重排只改坐标，绝不 unmount xterm（否则 detach→attach→重放→gap 闪烁）。
+ * 终端/弹窗分屏布局（纯函数，可单测）：叶子 = pane，内节点 = split（row/col）。
+ * 每个浏览器窗口最多 capacity 个 pane；布局渲染成扁平绝对定位，所有 pane 以稳定
+ * key 渲染在同一父层，拖拽/重排只改坐标，绝不 unmount xterm。
  */
 
-/** 每个浏览器窗口的分屏上限（用户裁决 2026-11-22）。 */
 export const MAX_PANES = 6;
-
-/** 分隔条最小拖拽占比：低于它 pane 会被压死（xterm 最小 2 列都放不下）。 */
 export const MIN_WEIGHT = 0.08;
+
+export interface GridShape {
+  cols: number;
+  rows: number;
+}
+
+export const DEFAULT_GRID_SHAPE: GridShape = { cols: 2, rows: 3 };
 
 export type SplitDir = 'row' | 'col';
 
@@ -21,7 +22,6 @@ export type LayoutNode =
 
 export type DropSide = 'left' | 'right' | 'top' | 'bottom' | 'center';
 
-/** 布局里的全部 pane（含重复防御用的计数）。 */
 export function paneIdsOf(node: LayoutNode): string[] {
   if (node.kind === 'pane') return [node.paneId];
   return node.children.flatMap(paneIdsOf);
@@ -31,13 +31,11 @@ export function paneCount(node: LayoutNode): number {
   return paneIdsOf(node).length;
 }
 
-/** 把某 pane 换成另一个 paneId（中心落点 = 原位交换）。 */
 function replacePane(node: LayoutNode, from: string, to: string): LayoutNode {
   if (node.kind === 'pane') return node.paneId === from ? { kind: 'pane', paneId: to } : node;
   return { ...node, children: node.children.map((c) => replacePane(c, from, to)) };
 }
 
-/** 删除 pane 并清理空 split / 单子提升；根被删空 = null。 */
 export function removePane(node: LayoutNode, paneId: string): LayoutNode | null {
   if (node.kind === 'pane') return node.paneId === paneId ? null : node;
   const kept: { child: LayoutNode; weight: number }[] = [];
@@ -50,9 +48,6 @@ export function removePane(node: LayoutNode, paneId: string): LayoutNode | null 
   return { kind: 'split', dir: node.dir, children: kept.map((k) => k.child), weights: normalize(kept.map((k) => k.weight)) };
 }
 
-/** 在 targetPane 的某侧插入新 pane；center = 换位（to 占据 target 的位置）。
- * 返回 null = 拒绝（超上限 / 重复实例 / 目标不在树里）。`maxPanes` = 本窗上限
- * （缺省 MAX_PANES；移动端等小窗面传更小的值）。 */
 export function placePane(
   node: LayoutNode,
   targetPaneId: string,
@@ -61,17 +56,14 @@ export function placePane(
   newPaneId?: string,
   maxPanes: number = MAX_PANES,
 ): LayoutNode | null {
-  // 交换：两个 pane 都已在树里，直接换位，不增数量。
   if (side === 'center' && dragPaneId) {
     if (!paneIdsOf(node).includes(targetPaneId) || !paneIdsOf(node).includes(dragPaneId)) return null;
     return swapPanes(node, targetPaneId, dragPaneId);
   }
   if (!paneIdsOf(node).includes(targetPaneId)) return null;
-  // 新 pane（drag 为 null）才计数上限；移动不增数。
   if (dragPaneId == null && paneCount(node) >= maxPanes) return null;
-  // 移动且 drag 已在树里：先删再插，数量不变。
   const base = dragPaneId != null ? removePane(node, dragPaneId) : node;
-  if (base == null) return null; // 树只有 drag 一个 pane，无处可落——调用方不该走到这
+  if (base == null) return null;
   if (dragPaneId != null && paneIdsOf(base).includes(targetPaneId) === false) return null;
   return insertBeside(base, targetPaneId, dragPaneId ?? newPaneId ?? `pane-${nextSeq()}`, side);
 }
@@ -82,7 +74,6 @@ function swapPanes(node: LayoutNode, a: string, b: string): LayoutNode {
   return replacePane(withB, '\0a', b);
 }
 
-/** 往 target 旁边塞一个新 pane（target 必须还在树里）。 */
 function insertBeside(node: LayoutNode, targetPaneId: string, newPaneId: string, side: DropSide): LayoutNode | null {
   const horizontal = side === 'left' || side === 'right';
   const after = side === 'right' || side === 'bottom';
@@ -95,8 +86,6 @@ function insertBeside(node: LayoutNode, targetPaneId: string, newPaneId: string,
       weights: [0.5, 0.5],
     };
   }
-  // target 在某个子树里 → 沿途在命中子树的父 split 就近插入；方向一致且 target
-  // 是该子树的最外/最内叶子时可直接并进本层，否则下钻。
   const hit = node.children.findIndex((c) => paneIdsOf(c).includes(targetPaneId));
   if (hit < 0) return null;
   const sameDir = (node.dir === 'row') === horizontal;
@@ -118,7 +107,6 @@ function insertBeside(node: LayoutNode, targetPaneId: string, newPaneId: string,
   return { ...node, children };
 }
 
-/** 子树在 after 方向上是否只有（edge）一个叶子（决定能否把新 pane 直接并进父层）。 */
 function isEdgeLeaf(node: LayoutNode, after: boolean): boolean {
   if (node.kind === 'pane') return true;
   return isEdgeLeaf(after ? node.children[node.children.length - 1]! : node.children[0]!, after);
@@ -133,26 +121,21 @@ export function normalizeWeights(weights: number[]): number[] {
   return normalize(weights);
 }
 
-/** 网格行账：一行 = 1–2 个 leaf + 行内权重 + 行在 col 里的总权重。 */
 interface GridRow {
   ids: string[];
   weights: number[];
   total: number;
 }
 
-/** 树 → 网格行账（每行 ≤2 格）。只认标准网格形：全 leaf 单行（按每 2 个切行，
- *  权重原样带进各行——存量六连折行 pane 顺序与列宽都不变）、col of
- *  （leaf | row{leaf,leaf}，行高与行内权重都原样保留）、单 pane；
- *  其余形状（嵌套 split，手排过）返回 null——调用方沿用原落位。 */
-function gridRowsOf(node: LayoutNode): GridRow[] | null {
+function gridRowsOf(node: LayoutNode, cols: number): GridRow[] | null {
   if (node.kind === 'pane') return [{ ids: [node.paneId], weights: [1], total: 1 }];
   if (node.dir === 'row') {
     if (node.children.some((c) => c.kind !== 'pane')) return null;
     const rows: GridRow[] = [];
-    for (let i = 0; i < node.children.length; i += 2) {
+    for (let i = 0; i < node.children.length; i += cols) {
       const ids: string[] = [];
       const weights: number[] = [];
-      for (let k = 0; k < 2 && i + k < node.children.length; k++) {
+      for (let k = 0; k < cols && i + k < node.children.length; k++) {
         ids.push((node.children[i + k] as { paneId: string }).paneId);
         weights.push(node.weights[i + k] ?? 1);
       }
@@ -167,7 +150,7 @@ function gridRowsOf(node: LayoutNode): GridRow[] | null {
     const total = node.weights[i] ?? 1;
     if (c.kind === 'pane') {
       rows.push({ ids: [c.paneId], weights: [1], total });
-    } else if (c.dir === 'row' && c.children.length === 2 && c.children.every((g) => g.kind === 'pane')) {
+    } else if (c.dir === 'row' && c.children.length <= cols && c.children.every((g) => g.kind === 'pane')) {
       rows.push({
         ids: c.children.map((g) => (g as { paneId: string }).paneId),
         weights: c.weights,
@@ -178,24 +161,24 @@ function gridRowsOf(node: LayoutNode): GridRow[] | null {
   return rows;
 }
 
-/** 网格补缺（openPane 落位，用户裁决 2026-12-08「以现状为准、按顺序补齐缺失
- *  pane 的位置」）：已有 pane 与既有宽度一概不动，新 pane 按行优先填第一个
- *  空格（半行如 1 2 / 3 补成 1 2 / 4 3，新格与原格对半），全满才开新行——
- *  正常序产出 1 2 / 3 4 / 5 6。非标准网格形返回 null（调用方 fallback 原右侧
- *  插入）。 */
-export function gridFill(node: LayoutNode | null, newPaneId: string): LayoutNode | null {
+export function gridFill(
+  node: LayoutNode | null,
+  newPaneId: string,
+  shape: GridShape = DEFAULT_GRID_SHAPE,
+): LayoutNode | null {
   if (!node) return { kind: 'pane', paneId: newPaneId };
-  const rows = gridRowsOf(node);
+  const cols = Math.max(1, shape.cols);
+  const rows = gridRowsOf(node, cols);
   if (!rows) return null;
-  const half = rows.find((r) => r.ids.length === 1);
+  const half = rows.find((r) => r.ids.length < cols);
   if (half) {
-    half.ids = [half.ids[0]!, newPaneId];
-    half.weights = [0.5, 0.5];
+    half.ids.push(newPaneId);
+    half.weights = half.ids.length === 2 ? [0.5, 0.5] : normalize([...half.weights, 1]);
   } else {
     rows.push({ ids: [newPaneId], weights: [1], total: 1 });
   }
   const nodes: LayoutNode[] = rows.map((r) =>
-    r.ids.length === 2
+    r.ids.length > 1
       ? {
           kind: 'split',
           dir: 'row',
@@ -210,13 +193,34 @@ export function gridFill(node: LayoutNode | null, newPaneId: string): LayoutNode
     : { kind: 'split', dir: 'col', children: nodes, weights: normalize(colWeights) };
 }
 
+export function appendPane(
+  layout: LayoutNode | null,
+  paneId: string,
+  shape: GridShape,
+  maxPanes: number,
+): LayoutNode | null {
+  const filled = gridFill(layout, paneId, shape);
+  if (filled) return filled;
+  if (!layout) return { kind: 'pane', paneId };
+  return placePane(layout, paneIdsOf(layout).at(-1)!, null, shape.cols <= 1 ? 'bottom' : 'right', paneId, maxPanes);
+}
+
+export function pruneOrphans(layout: LayoutNode | null, validIds: ReadonlySet<string>): LayoutNode | null {
+  let node = layout;
+  while (node) {
+    const orphans = paneIdsOf(node).filter((id) => !validIds.has(id));
+    if (orphans.length === 0) break;
+    node = removePane(node, orphans[0]!);
+  }
+  return node;
+}
+
 function normalize(values: number[]): number[] {
   const total = values.reduce((a, b) => a + b, 0);
   if (total <= 0) return values.map(() => 1 / values.length);
   return values.map((v) => v / total);
 }
 
-/** 相邻两档 weight 增减（分隔条拖动）：px 换算归调用方，这里只做钳制与归一。 */
 export function adjustWeights(node: LayoutNode, path: number[], index: number, delta: number): LayoutNode {
   if (node.kind === 'pane') return node;
   if (path.length === 0) {
@@ -235,10 +239,6 @@ export function adjustWeights(node: LayoutNode, path: number[], index: number, d
   return { ...node, children };
 }
 
-// ---------------------------------------------------------------------------
-// 扁平渲染几何：一次递归算出每个 pane 的矩形与每条分隔条的矩形（全部 0–1 分数）。
-// ---------------------------------------------------------------------------
-
 export interface PaneRect {
   paneId: string;
   x: number;
@@ -248,16 +248,12 @@ export interface PaneRect {
 }
 
 export interface SepRect {
-  /** 稳定 id：分隔条随布局重排允许重挂（它不持 xterm 状态）。 */
   key: string;
-  /** 到该 split 节点的孩子索引路径（adjustWeights 用）。 */
   path: number[];
   index: number;
   dir: SplitDir;
-  /** 分隔线位置（分数）：row = 边界 x，col = 边界 y；渲染端定宽居中。 */
   bx: number;
   by: number;
-  /** 覆盖区域（分数），渲染端取 top/height 或 left/width。 */
   x: number;
   y: number;
   w: number;
@@ -306,14 +302,9 @@ function walk(node: LayoutNode, x: number, y: number, w: number, h: number, key:
   return { panes, seps };
 }
 
-/** key 's/0/2' → path [0, 2]（相对 root；含本 split 自身的孩子索引）。 */
 function pathOf(key: string): number[] {
   return key.split('/').slice(1).map(Number);
 }
-
-// ---------------------------------------------------------------------------
-// 序列化（localStorage 快照用）。
-// ---------------------------------------------------------------------------
 
 export const PANE_LAYOUT_SCHEMA = 1;
 
@@ -340,4 +331,50 @@ function validNode(node: unknown): node is LayoutNode {
   if (n.dir !== 'row' && n.dir !== 'col') return false;
   if (!Array.isArray(n.children) || n.children.length < 2) return false;
   return n.children.every(validNode);
+}
+
+export interface ScreenBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function contentBounds(win: Pick<Window, 'screenX' | 'screenY' | 'outerWidth' | 'outerHeight' | 'innerWidth' | 'innerHeight'> = window): ScreenBounds {
+  const x = win.screenX + Math.max(0, (win.outerWidth - win.innerWidth) / 2);
+  const y = win.screenY + (win.outerHeight - win.innerHeight);
+  return { x, y, w: win.innerWidth, h: win.innerHeight };
+}
+
+export function clientOfScreen(
+  screenX: number,
+  screenY: number,
+  win: Pick<Window, 'screenX' | 'screenY' | 'outerWidth' | 'outerHeight' | 'innerWidth' | 'innerHeight'> = window,
+): { x: number; y: number } {
+  const b = contentBounds(win);
+  return { x: screenX - b.x, y: screenY - b.y };
+}
+
+export function hitTestPane(
+  geo: LayoutGeometry,
+  box: { left: number; top: number; width: number; height: number },
+  clientX: number,
+  clientY: number,
+): { target: string; side: DropSide } | null {
+  if (box.width <= 0 || box.height <= 0) return null;
+  const x = (clientX - box.left) / box.width;
+  const y = (clientY - box.top) / box.height;
+  let target: PaneRect | null = null;
+  for (const rect of geo.panes) {
+    if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) {
+      target = rect;
+      break;
+    }
+  }
+  if (!target) return null;
+  const dx = (x - target.x) / target.w - 0.5;
+  const dy = (y - target.y) / target.h - 0.5;
+  if (Math.abs(dx) < 0.18 && Math.abs(dy) < 0.18) return { target: target.paneId, side: 'center' };
+  if (Math.abs(dx) > Math.abs(dy)) return { target: target.paneId, side: dx > 0 ? 'right' : 'left' };
+  return { target: target.paneId, side: dy > 0 ? 'bottom' : 'top' };
 }

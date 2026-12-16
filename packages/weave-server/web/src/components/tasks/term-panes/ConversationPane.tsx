@@ -6,7 +6,7 @@
  * Query 缓存域，两边天然同源）。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
@@ -16,6 +16,7 @@ import { useActionFeedback, errorText } from '@/lib/action-feedback';
 import { SessionMessages } from '../SessionMessages';
 import { SessionScopeProvider, useSessionScope } from '../session-scope';
 import { webTerminalAvailabilityOf } from '../conv-model';
+import { clearPresence, setPresence } from '@/components/popup/core/presence';
 
 export function ConversationPane({
   sessionId,
@@ -25,6 +26,8 @@ export function ConversationPane({
   onClose,
   onFrameReclaim,
   headerCursor,
+  initialTermInstance,
+  onTermInstanceChange,
 }: {
   sessionId: string;
   projectId: number;
@@ -36,6 +39,8 @@ export function ConversationPane({
   onFrameReclaim?: () => void;
   /** 头部拖拽把手 cursor（PaneFramePage 拖拽态驱动）。 */
   headerCursor?: 'grab' | 'grabbing';
+  initialTermInstance?: string;
+  onTermInstanceChange?: (instanceId: string | null) => void;
 }) {
   // provider 包在 caps 判空之外：caps 拉取/失败不阻塞会话域首拉
   return (
@@ -48,6 +53,8 @@ export function ConversationPane({
         onClose={onClose}
         onFrameReclaim={onFrameReclaim}
         headerCursor={headerCursor}
+        initialTermInstance={initialTermInstance}
+        onTermInstanceChange={onTermInstanceChange}
       />
     </SessionScopeProvider>
   );
@@ -61,6 +68,8 @@ function ConversationPaneInner({
   onClose,
   onFrameReclaim,
   headerCursor,
+  initialTermInstance,
+  onTermInstanceChange,
 }: {
   sessionId: string;
   projectId: number;
@@ -69,6 +78,8 @@ function ConversationPaneInner({
   onClose?: () => void;
   onFrameReclaim?: () => void;
   headerCursor?: 'grab' | 'grabbing';
+  initialTermInstance?: string;
+  onTermInstanceChange?: (instanceId: string | null) => void;
 }) {
   const t = useT();
   const fb = useActionFeedback();
@@ -115,20 +126,39 @@ function ConversationPaneInner({
 
   // 点终端 = 本扇就地切到 Web 终端覆盖视图（与主窗对话一致：只留标题行，终端
   // 盖住下方整块）；再点/收起回对话。不再是布局树加一格（用户裁决）。
-  const [termInstance, setTermInstance] = useState<string | null>(null);
+  const [termInstance, setTermInstance] = useState<string | null>(initialTermInstance ?? null);
+  const carryKey = `weave:pane-term-carry:${sessionId}`;
+  const onTermChangeRef = useRef(onTermInstanceChange);
+  onTermChangeRef.current = onTermInstanceChange;
 
-  // 自持终端落 carry 账：切回主窗时对话本体在主窗恢复、本窗卸载即销毁这份
-  // 状态——主窗见对话从弹出态恢复就按 carry 把终端接回 panel pane（否则用户
-  // 在弹出窗里开过的终端「切回即消失」，再点一次终端按钮又挂出一份）。
   useEffect(() => {
-    const key = `weave:pane-term-carry:${sessionId}`;
+    onTermChangeRef.current?.(termInstance);
+  }, [termInstance]);
+
+  useEffect(() => {
+    const key = `conv:${sessionId}`;
+    setPresence(key, termInstance ? [termInstance] : []);
+    return () => clearPresence(key);
+  }, [sessionId, termInstance]);
+
+  const handleClose = useCallback((): void => {
     try {
-      if (termInstance) localStorage.setItem(key, termInstance);
-      else localStorage.removeItem(key);
+      localStorage.removeItem(carryKey);
     } catch {
-      /* 写不进就算了：退化为切回后不自动接回 */
+      /* ignore */
     }
-  }, [termInstance, sessionId]);
+    onClose?.();
+  }, [carryKey, onClose]);
+
+  const handleReclaim = useCallback((): void => {
+    try {
+      if (termInstance) localStorage.setItem(carryKey, termInstance);
+      else localStorage.removeItem(carryKey);
+    } catch {
+      /* ignore */
+    }
+    onFrameReclaim?.();
+  }, [carryKey, termInstance, onFrameReclaim]);
 
   if (sessionGone) {
     return (
@@ -198,9 +228,9 @@ function ConversationPaneInner({
       onInterrupt={onInterrupt}
       interruptStateOf={interruptStateOf}
       webTerminal={webTerminal}
-      onClose={onClose}
-      onFrameReclaim={onFrameReclaim}
-      onFrameClose={onClose}
+      onClose={handleClose}
+      onFrameReclaim={handleReclaim}
+      onFrameClose={handleClose}
       pane
       headerCursor={headerCursor}
       paneTerminal={termInstance ? { instanceId: termInstance, onClose: () => setTermInstance(null) } : null}

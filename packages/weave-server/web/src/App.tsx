@@ -32,6 +32,7 @@ import { ProjectList } from '@/components/ProjectList';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { TerminalPanesOverlay } from '@/components/tasks/term-panes/TerminalPanes';
 import { PreviewWall, PreviewWallPage } from '@/components/PreviewWall';
+import { PopupWindowChooser } from '@/components/popup/compose/PopupWindowChooser';
 import { addPreviewTarget } from '@/components/preview-wall-store';
 import { RemotePreviewPicker } from '@/components/RemotePreviewPicker';
 import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
@@ -194,8 +195,8 @@ export default function App() {
   // 57/65 卡死：分母固化自上次启动，本次少发几个进度就到不了 1）。
   const dataReady = auth === 'authenticated' && bootReady;
   const stageLabel = t(`app.bootStage.${anonymous || auth === 'unknown' ? 'link' : stage}` as MessageKey);
-  // 分屏框架页（独立路由 /pane-frame）：单独页面，不加载 dashboard 本体（分屏只拆
-  // 终端/对话区域）；内容经 storage 队列传递，不进 URL。
+  // 弹窗页（/pane-frame 会话/终端、/preview-wall 实时画面）：独立页面，不加载
+  // dashboard 本体；内容读 schema 3 localStorage 记录，不进 URL。
   const route = parseRoute(location.pathname);
   const popoutMode = route.kind === 'pane-frame';
   const previewWallMode = route.kind === 'preview-wall';
@@ -1790,6 +1791,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       />
       {/* 实时画面墙（监控大屏）：全机目标统一在这里看，入口在右下角浮球 */}
       <PreviewWall />
+      <PopupWindowChooser />
       {/* 右下角 AI 助手（配置齐才显示按钮；系统上下文由服务端注入） */}
       <AiAssistant />
       {/* 全屏弹幕层（B 站式氛围件）：分享弹幕全网可见，随机轨道横飞不挡操作 */}

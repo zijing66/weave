@@ -338,6 +338,7 @@ export function QuestionAnswer({
                                 setTexts((prev) => ({ ...prev, [q.key]: v }));
                               }}
                               onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                 if (e.key !== 'Enter' || busy) return;
                                 e.preventDefault();
                                 // 单击即答形态：备注框的回车就是宿主的提交（表单形态走收尾屏）
@@ -428,8 +429,7 @@ export function QuestionAnswer({
                                 index
                               )}
                               {/* label 与 placeholder 不同时（如 plan 反馈行：label 是
-                                  动作名、placeholder 是提交键提示）把 label 摆出来——
-                                  只看「shift+tab to approve…」不知道这框是干嘛的 */}
+                                  动作名、placeholder 是输入提示）把 label 摆出来 */}
                               {opt.description && (
                                 <span className="shrink-0 text-11 text-neutral-400">
                                   {opt.label}
@@ -446,6 +446,7 @@ export function QuestionAnswer({
                                   if (submitStep) select(q, i);
                                 }}
                                 onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                   if (e.key !== 'Enter' || busy) return;
                                   e.preventDefault();
                                   // 单击即答形态：输入行自带发送键（规格给收尾键）

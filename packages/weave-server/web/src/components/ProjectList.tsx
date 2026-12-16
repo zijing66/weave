@@ -35,6 +35,7 @@ import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
 import { LaunchMenu, type LaunchMenuState, type OpenLaunchTerminal } from '@/components/LaunchMenu';
 import { openPreviewWall } from '@/components/preview-wall-store';
+import { PopupWindowsPanel } from '@/components/popup/compose/PopupWindowsPanel';
 import { useLaunchState } from '@/hooks/use-launch-state';
 import { useToast } from '@/components/Toast';
 import { CopyPathButton } from '@/components/ui/copy-button';
@@ -711,6 +712,7 @@ export function ProjectList({
           </div>
         </div>
       </div>
+      <PopupWindowsPanel />
 
       {/* 项目 */}
       <div className="flex items-center gap-1 px-4 pt-3 pb-1">
