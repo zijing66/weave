@@ -1,7 +1,7 @@
 # harness 抽象收敛与 API 上下文契约
 
 > 状态：评估定案（2026-12-16），计划已落档，**收敛重构未实施**；基线已吸收历史重写后新增的 36 个提交（见 §1.0）。
-> 基线：历史重写前 `8c45c971` 存于 `backup/pre-squash-1216`；重写后 main 基线 = `ed5c4e46d`（`docs: harness 抽象收敛计划落档与复核对齐`），其后至 `be6fdfc22` 的 36 个提交已复核并吸收进本计划；后续重构从当前 main 起步。
+> 基线：历史重写前 `8c45c971` 存于 `backup/pre-squash-1216`；重写后 main 基线 = `ed5c4e46d`（`docs: harness 抽象收敛计划落档与复核对齐`），其后至 `be6fdfc22` 的 36 个提交已复核并吸收进本计划；`be6fdfc22` 之后 main 又落 `d864f4141`、`1645d3473` 两笔，已复核吸收，当前 main 基线 = `1645d3473`；后续重构从当前 main 起步。
 > 规则落点：`CLAUDE.md`（## Architecture）、`docs/ARCHITECTURE-DETAIL.md` §26、`docs/DECISIONS.md` 2026-12-16。
 > 操作手册：`.claude/skills/weave-harness-onboarding/`（已合并存量收敛纪律，不另建 skill）。
 
@@ -21,19 +21,20 @@
 
 ### 1.0 基线复核（2026-12-16，历史重写后）
 
-历史重写后 main 的基线是 `ed5c4e46d`（与重写前 `8c45c971` 内容等价，后者在备份分支 `backup/pre-squash-1216`）。`ed5c4e46d..be6fdfc22` 共 36 个提交、132 个文件改动，已按主题复核并吸收进本计划：
+历史重写后 main 的基线是 `ed5c4e46d`（与重写前 `8c45c971` 基本等价：仅隐私脱敏 4 行文本与 sidecar 二进制差异；`8c45c971` 是备份分支 `backup/pre-squash-1216` 尖 `bc75f29d8` 往前 21 个提交的祖先）。`ed5c4e46d..be6fdfc22` 共 36 个提交、132 个文件改动，已按主题复核并吸收进本计划；`be6fdfc22..1645d3473` 另有 2 个提交（`d864f4141` 分享弹幕、`1645d3473` 全局设置统一草稿保存与进程注入配置化），基线推进到 `1645d3473`：
 
 | 主题 | 提交 | 对计划的影响 |
 | --- | --- | --- |
 | 启动生命周期与规则同步 | `e7ad49334`、`2733a13d6` | 新增 `daemon/startup-lifecycle.ts`（`runStartupLifecycle` / `UPGRADE_TASKS` / 默认用户级 skill），`start.ts` 与 `dev-entry.ts` 只调它；§1.8/§2.4/S3b1/验收改为「生命周期已收口、其余启动装配仍待合并」 |
 | liveness 分账与可读位 | `8bc018d3d`、`cda2833c4`、`f729bfafb`、`823ecb078` | 新增 `weave-harness/src/shared/liveness.ts`（`LivenessMap`、`ABSENT_GRACE_MS`、`pidAliveOf`）；`combinedLivenessOf` 按 harness 并账 `readable` 并并入活 headless 实例；`claude-liveness.ts` 壳仍在；更新 §1.2/§2.4/S3b1/S3b2 |
-| 弹窗统一模型与 pane/preview 修复 | `a8b311624`、`2a146f84b`、`0924a777d`、`42054ef5a`、`5a3fff15d`、`c6da1081a`、`81389798b`、`e98a66d8d`、`523dab605`、`29a091993`、`21ab69879` | 新增 `web/src/components/popup/**`（schema 3 记录、策略、布局、窗口、拖拽、chooser/panel/page），`pane-layout.ts` 迁入 `popup/core`、`pane-sync.ts` 删除；路由沿用 `/pane-frame` 与 `/preview-wall`；§1.7/§2.3/合并组改为复用 popup 共享模型 |
-| 实时画面 / 桌面采集 | `92aaef23d`、`a7e1486d7`、`5c6f961e4`、`40cbefe4e`、`c9ffc6c30` | 新增 `ui/table.tsx`、`GlobalTasksOverview.tsx`、`daemon/preview-targets-refresher.ts`、`daemon/routes/preview.ts`、`runtime/screen/lifecycle.ts`；sidecar 常驻可接管；Windows 直连 `windows-capture`；均无 harness 名分支，更新 §1.7/§1.8/S3b1 所有权 |
-| 会话更新 / 未读 / 名称过滤 | `841fcbd9f`、`fd0100edc`、`28e51f8c8` | 改 `data-bus.ts`、`hooks-routes.ts`、`db.ts`、`repositories/sessions.ts` 与 web `App`/`ProjectList`/`SessionList`/`conv-model`/`session-status-store`/`session-status`/`use-conv-thread`/`api/sessions`；名称过滤在 `SessionList`；更新 W/拆分组文件清单 |
+| 弹窗统一模型与 pane/preview 修复 | `a8b311624`、`2a146f84b`、`0924a777d`、`42054ef5a`、`5a3fff15d`、`c6da1081a`、`81389798b`、`e98a66d8d` | 新增 `web/src/components/popup/**`（schema 3 记录、策略、布局、窗口、拖拽、chooser/panel/page），`pane-layout.ts` 迁入 `popup/core`、`pane-sync.ts` 删除；路由沿用 `/pane-frame` 与 `/preview-wall`；§1.7/§2.3/合并组改为复用 popup 共享模型 |
+| 实时画面 / 桌面采集 | `92aaef23d`、`a7e1486d7`、`5c6f961e4`、`40cbefe4e`、`c9ffc6c30`、`523dab605`、`29a091993`、`21ab69879` | 新增 `ui/table.tsx`、`daemon/preview-targets-refresher.ts`、`runtime/screen/lifecycle.ts`，修改既有 `GlobalTasksOverview.tsx`、`daemon/routes/preview.ts`；sidecar 常驻可接管；Windows 直连 `windows-capture`；均无 harness 名分支，更新 §1.7/§1.8/S3b1 所有权 |
+| 会话更新 / 未读 / 名称过滤 | `841fcbd9f`、`fd0100edc`、`28e51f8c8` | 改 `data-bus.ts`、`hooks-routes.ts`、`db.ts`、`repositories/sessions.ts` 与 web `App`/`ProjectList`/`SessionList`/`conv-model`/`session-status-store`/`session-status`/`use-conv-thread`/`api/sessions`；名称过滤在 `SessionList` + `TasksPanel`；更新 W/拆分组文件清单 |
 | 市场 / 问题 / 分享 / 其他 | `9ac8896ff`、`28e178579`、`b5978d43b`、`f172cec7d`、`799128d5a`、`adac7e340`、`be6fdfc22` | 市场安装滑块返显、计划确认第 3 项改回车带反馈拒绝、弹幕本地偏移、分享访客面回归测试、僵尸 Host 清理、agy 运行态彩色图标（`HarnessIcon`/`index.css`/`harness-meta` 展示资产）；更新 §1.4/§2.3/M1b 展示资产说明 |
 | 规则 / 人设 / 隐私 / init 托管块 | `111f7d4a4`、`748b363ac`、`ac891065e`、`76a5c3597` | 协调者人设两条、仓库本机信息清理、`CLAUDE.md` 托管块新增「产物落点」；规则与 skill 已同步，计划无新增泳道 |
+| 基线后追加（`be6fdfc22..1645d3473`） | `d864f4141`、`1645d3473` | 分享弹幕面板/IndexedDB TTL；全局设置统一草稿保存 + 进程注入配置化（`daemon/process-inject.ts`、`daemon/mcp/process-inject.ts`、`res/process-inject/hook.cjs`、`web/ProcessInjectModal.tsx` 等）；触及 `start.ts`/`dev-entry.ts`/`startup-lifecycle.ts`/`server.ts`/`settings-statusline.ts`/`session-open.ts`/`settings.ts`/`db/paths.ts`/`App`/`ProjectList`/`SettingsModal`/`ShareView` 等，所有权不变（S3b1/S3a/S1/W/拆分组），新增文件无 harness 名分支 |
 
-已核对的基线事实：`start.ts` 1287 行、`dev-entry.ts` 1260 行、`message-deliverer.ts` 3067 行、`claude-liveness.ts` 16 行、`startup-lifecycle.ts` 199 行、`liveness.ts` 144 行；`components/ui/` 22 个基元（含新增 `table.tsx`）；非测试代码 `fixed inset-0` 47 文件/58 处、`createPortal` 49 文件/107 处、`@/lib/api` 127 文件（含子路径 128）、TanStack Query 23 文件。新增的 `popup/**`、`GlobalTasksOverview.tsx`、`startup-lifecycle.ts`、`preview-targets-refresher.ts`、`runtime/screen/lifecycle.ts` 均无 harness 名分支。
+已核对的基线事实（`1645d3473`）：`start.ts` 1289 行、`dev-entry.ts` 1262 行、`message-deliverer.ts` 3067 行、`claude-liveness.ts` 16 行、`startup-lifecycle.ts` 200 行、`daemon/server.ts` 1073 行、`daemon/settings.ts` 1171 行、`daemon/liveness.ts` 144 行、`weave-harness/src/shared/liveness.ts` 80 行；`components/ui/` 22 个基元（含新增 `table.tsx`）；非测试代码 `fixed inset-0` 47 文件/58 处、`createPortal` 49 文件/107 处、`@/lib/api` 127 文件（含子路径 128）、TanStack Query 23 文件。新增/修改的 `popup/**`、`GlobalTasksOverview.tsx`、`startup-lifecycle.ts`、`preview-targets-refresher.ts`、`routes/preview.ts`、`runtime/screen/lifecycle.ts` 均无 harness 名分支。
 
 ### 1.1 骨架已成型
 
@@ -47,12 +48,12 @@
 | 位置 | 现状 | 目标归属 |
 | --- | --- | --- |
 | `daemon/narration-watcher.ts:104` | `harness === 'claude'` 选 `turnAwareParser()` | narration 槽（解析器选择归面） |
-| `daemon/session-open.ts:115,116,131-135` | `isClaude` 注入 `CLAUDE_CODE_*` 三个 env；`ensureClaudeTuiFullscreen()` | resume / launch 面 |
-| `daemon/session-open.ts:315,329-331` | `claudePidsOfSession`；`ensureClaudeTuiFullscreen()` 直接改写 `CLAUDE_ASSETS.userConfigFile` | liveness / config 面 |
-| `daemon/session-probe.ts:18,145,188` | 顶部直接 import claude/codex/agy 专属解析函数；`interruptMarkerOf` 只跑 claude + codex；`source === 'antigravity'` 档位兜底 | harness 转录探测面（补齐 antigravity 中断标记） |
-| `daemon/start.ts:343`、`dev-entry.ts:319` | `resumeSpec: harnesses.get('claude')?.resume` | registry 装配（按面枚举） |
-| `daemon/start.ts:453`、`dev-entry.ts:456` | `narrationSurfaceFor(isHarness(harness) ? harness : 'claude')` | 缺省禁止（上下文派生或 400） |
-| `daemon/start.ts:152,734` | `claudeJobsStamp()` 直接扫 `~/.claude/jobs` | activity 槽 / 文件面 |
+| `daemon/session-open.ts:116,117,124` | `isClaude` 注入 `CLAUDE_CODE_*` 三个 env；`ensureClaudeTuiFullscreen()` | resume / launch 面 |
+| `daemon/session-open.ts:319,333-335` | `claudePidsOfSession`；`ensureClaudeTuiFullscreen()` 直接改写 `CLAUDE_ASSETS.userConfigFile` | liveness / config 面 |
+| `daemon/session-probe.ts:2-18,145,188` | 顶部直接 import claude/codex/agy 专属解析函数；`interruptMarkerOf` 只跑 claude + codex；`source === 'antigravity'` 档位兜底 | harness 转录探测面（补齐 antigravity 中断标记） |
+| `daemon/start.ts:345`、`dev-entry.ts:321` | `resumeSpec: harnesses.get('claude')?.resume` | registry 装配（按面枚举） |
+| `daemon/start.ts:455`、`dev-entry.ts:458` | `narrationSurfaceFor(isHarness(harness) ? harness : 'claude')` | 缺省禁止（上下文派生或 400） |
+| `daemon/start.ts:153,736` | `claudeJobsStamp()` 直接扫 `~/.claude/jobs` | activity 槽 / 文件面 |
 | `hooks/resume-runner.ts:42,68,71` | `claudeBin`、默认 `CLAUDE_RESUME` | resume 槽 |
 | `install/global-config.ts:76,83,154,159,280,308,496` | 硬编码 claude/codex 个人 skill/插件聚合；antigravity 未读；多处默认参数 | assets / plugin 面统一枚举 |
 | `install/global-file-assets.ts:28-45,67-68` | `CLAUDE_DIRS/FILES`、`CODEX_DIRS/FILES` 常量 | core `HARNESS_DIRS` + 面 |
@@ -67,13 +68,13 @@
 | `runtime/screen/discover.ts:8,109` | 直接 import `claudeLiveInstances` 并在 `rootPids` 使用 | liveness `instances` 面 |
 | `install/init-files.ts:174,231` | `runtime.harnesses` 为空回落 `[HARNESS_KEYS[0]!]` | 由项目已接入 harness 派生或 400 |
 | `packages/weave-cli/src/commands/status.ts:120`、`i18n/dict/{en,zh}.ts` | `HARNESS_KEYS[0]` 当完整项目表面/默认文案 | 按检测/已接入 harness 派生 |
-| `statusline/manager.ts:45` | `surfaceFor()` 回落注册序首个 statusline 面（现网 claude） | 显式 harness 上下文 |
+| `statusline/manager.ts:45-53` | `surfaceFor()` 回落注册序首个 statusline 面（现网 claude） | 显式 harness 上下文 |
 | `watch/watch-service.ts:332` | `agent: ... ?? 'claude'` | 显式上下文 |
 | `daemon/routes/market.ts:90,231,468,544,563,579,615,669,716,732,740,1163` | `agent ?? 'claude'`；`:231` legacy `harness === 'claude' && deps.pluginSurface`；`:468` `pluginSurfaceOf('claude')`；`:1163` 更新传 `agent: body.agent` | 显式 harness 上下文，禁止默认 |
 | `daemon/routes/market.ts:1049` | `PUT /projects/:id/mcp/enable` 无 harness 参数，claude-only | 请求带 harness（或由项目上下文派生） |
 | `daemon/routes/search.ts:277` | 按路径含 `/.claude/` 推断 source | 事件/会话上下文 |
 | `daemon/routes/visualizations.ts:30-32` | 白名单根硬编码 `HARNESS_DIRS.codex/claude` | 枚举 `HARNESS_DIRS` |
-| `daemon/routes/widgets.ts:36,39` | `/widgets/fragment?project=<projectPath>` 用原始路径参数 | 改 `projectId`（保留兼容期） |
+| `daemon/routes/widgets.ts:36,40` | `/widgets/fragment?project=<projectPath>` 用原始路径参数 | 改 `projectId`（保留兼容期） |
 | `daemon/share-routes.ts:307` | 缺省回落 `HARNESS_LIFECYCLE.claude`（`:342` 的 `narrationSurfaceFor(src)` 按已判 harness 取面，不属回落） | 缺省禁止 |
 | `daemon/mcp/projects.ts:56,70,85,156,212` | MCP 工具 `inputSchema` 的 JSON Schema `enum: ['claude','codex']`（漏 antigravity）；`:212` 字段名 `agent` | 从 `HARNESS_NAMES` 派生、字段统一 `harness` |
 | `hooks/toolkit.ts:128,188,203,464,476,555,571,649,678,713,747` | `detectClaudeVersion()` spawn `claude --version`；`pack.targets.includes('claude')` / `isCcPluginPack`；`pluginSurfaceFor('claude')` | plugin 面 / 能力位 |
@@ -81,9 +82,9 @@
 | `hooks/extension-engine.ts:366` | 外发事件 `source: 'claude'` | 显式来源 |
 | `hooks/mirror.ts:98` | 缺省 `'claude'` | 缺省禁止 |
 | `watch/classifier.ts:5-6,18-36,56` | `CLAUDE_DIR` / `CODEX_DIR` 路径规则；`.agents/skills/`（`:20`）与 `${CODEX_DIR}/prompts/`（`:27`）；缺省 `'claude'`（`:56`） | `HARNESS_DIRS` 表驱动 |
-| `daemon/liveness.ts:77-95,102-129`、`daemon/claude-liveness.ts` | 合并图已返回带 `readable`/`unreadableHarnesses` 的 `LivenessMap` 并并入活 headless 实例；`claude-liveness.ts` 仍是 16 行 re-export 壳，12 个 server 文件从它 import（见 §3.2 S3b1/S3b2） | 统一走 surfaces / registry；`shared/liveness.ts` 已是 harness 无关共享实现 |
+| `daemon/liveness.ts:77-95,102-129`、`daemon/claude-liveness.ts` | 合并图已返回带 `readable`/`unreadableHarnesses` 的 `LivenessMap` 并并入活 headless 实例；`claude-liveness.ts` 仍是 16 行 re-export 壳，11 个非测试 server 文件从它 import（另有 4 个测试文件；见 §3.2 S3b1/S3b2） | 统一走 surfaces / registry；`shared/liveness.ts` 已是 harness 无关共享实现 |
 | `hooks/message-deliverer.ts:22,426,1230,1269,2563-2564` | 从 `claude-liveness` import `pidAliveOf`；`INTERRUPT_KEYS` 缺省 claude 口径且 `interruptKeysOf` 回落它；`CLAUDE_PID`、`claudePidsOfSession` | liveness / pane / 中断键面 |
-| `rpg/provisioning.ts:204,631` | 直接拼 `HARNESS_DIRS.claude.projectDir`（角色目录与 skill 目录） | provision / asset 面或 core 表驱动 |
+| `rpg/provisioning.ts:204,631,811-816` | 直接拼 `HARNESS_DIRS.claude.projectDir`（角色目录与 skill 目录） | provision / asset 面或 core 表驱动 |
 | `packages/weave-cli/src/init/provision.ts:103,128-131` | `if (h !== 'antigravity') return;`；`TRUST_PREWRITE` 硬编码 claude/codex | provision / 表驱动 |
 | `packages/weave-cli/src/init/executor.ts:38,124-126` | `DEFAULT_HARNESSES = ['claude']`；instruction 映射硬编码 claude/codex/antigravity | core 表驱动 |
 | `packages/weave-cli/src/commands/init.ts:69` | 默认回落 `['claude']` | 显式/派生 |
@@ -117,7 +118,7 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 ### 1.6 API 接口与组件级上下文
 
 - **同一语义三个字段名**：`harness`（config / capture / new-session）、`agent`（install / uninstall / mcp / builtin）、`runtime`（plugins / state / uninstall）。
-- **缺请求级 harness 上下文**：`PUT /projects/:id/mcp/enable`、`/statusline/global`、`/global-file-assets`、`/projects/:id/skills/global`；`/projects/:id/statusline` 已按 `projectHarnessIds(project.path)` 派生（`:252`），缺口在 `/statusline/global` 与多 harness 项目下的歧义。
+- **缺请求级 harness 上下文**：`PUT /projects/:id/mcp/enable`、`/statusline/global`、`/global-file-assets`、`/projects/:id/skills/global`；`/projects/:id/statusline` 已按 `projectHarnessIds(project.path)` 派生（`settings-statusline.ts:318,327,352`），缺口在 `/statusline/global` 与多 harness 项目下的歧义。
 - **用原始路径替代实体 id**：`/assets?path=<projectPath>`（`web/src/lib/api/projects.ts:362`）、`/visualizations/fragment?path=`、`/widgets/fragment?project=` 属项目路径参数，应收敛到实体 id；`/global-file?path=`（home 下相对路径）与 `/fs/children?path=`（任意目录浏览）不是项目路径，保留路径或改传显式 root/harness 上下文，不承诺替换为实体 id。
 - **静默默认**：`agent ?? 'claude'`、`runtime` 缺省、缺配置回落首 harness。
 - **枚举漏项**：MCP 工具 schema `enum: ['claude','codex']`。
@@ -129,20 +130,22 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 - `web/src/components/ui/` 有 22 个组件文件（anchor-popover / assistant-markdown / badge / block-header / button / card / combobox / copy-button / diff-rows / enum-slider / enum-slider-core / field-hint / input / mermaid-block / number-stepper / path-links / path-rich-card / skeleton / status-pill / switch / table / tooltip）；`ConfirmDialog` 在 `web/src/components/ConfirmDialog.tsx`，不在 `ui/`。
 - **缺共享弹层基元**：非测试代码 47 个文件 / 58 处 `fixed inset-0`、49 个文件 / 107 处 `createPortal`；已有 `AnchorPopover` / `ConfirmDialog` / `Table` 等共享基元，缺的是通用 `Dialog` / `Overlay`。
 - **基元采用率低**：`ui/button` 仅 1 个文件引用，106 个文件裸写 `<button>`；`ui/card` 仅 5 个文件。
-- **巨型组件**：`SessionMessages` 3773 行、`MarketModal` 2189、`ConfigSetupSteps` 2142、`OrchestrationCanvas` 1992、`ProjectList` 1970、`App` 1901、`SettingsModal` 1864、`FilePicker` 1642、`StatuslinePanel` 1524、`TasksPanel` 1482、`LifecycleMindmap` 1477、`SessionList` 1402、`ShareView` 1342、`activity-panel` 1333、`HooksPanel` 1232、`HarnessConfigPanel` 856（`OrchestrationCanvas`/`FilePicker`/`TasksPanel`/`activity-panel`/`SessionList` 在 `components/tasks/`，`ConfigSetupSteps`/`HarnessConfigPanel` 在 `components/config/`，`ShareView` 在 `components/share/ShareView.tsx`）。新增的共享弹窗壳 `PopupWindowPage` 418、`ScreenPane` 411、`PreviewWall` 362、`TerminalPanes` 356、`GlobalTasksOverview` 309、`ConversationPane` 225 不属巨型组件。
+- **巨型组件**：≥800 行源码共 25 个（完整清单与拆分口径见 §2.5），其中 `SessionMessages` 3773 行、`MarketModal` 2189、`FileBrowserModal` 2175、`ConfigSetupSteps` 2142、`OrchestrationCanvas` 1992、`ProjectList` 1976、`App` 1914、`SettingsModal` 1948、`FilePicker` 1642、`StatuslinePanel` 1524、`TasksPanel` 1482、`LifecycleMindmap` 1477、`SessionList` 1402、`conv-model.ts` 1387、`ShareView` 1376、`activity-panel` 1333、`HooksPanel` 1232、`pet/main.ts` 1197、`lib/conv-image.ts` 1113、`use-conv-thread.ts` 966、`DirectoryPickerModal` 943、`RpgView` 874、`HarnessConfigPanel` 856、`SideQuestionDialog` 807、`SkillGrid` 807（`OrchestrationCanvas`/`FilePicker`/`TasksPanel`/`activity-panel`/`SessionList`/`conv-model`/`use-conv-thread`/`SideQuestionDialog` 在 `components/tasks/`，`ConfigSetupSteps`/`HarnessConfigPanel` 在 `components/config/`，`ShareView` 在 `components/share/ShareView.tsx`）。新增/修改的共享弹窗壳 `PopupWindowPage` 439、`ScreenPane` 429、`PreviewWall` 379、`TerminalPanes` 371、`GlobalTasksOverview` 320（修改既有文件）、`ConversationPane` 239 不属巨型组件。
 - **重复脚手架**：picker 七套（SessionShuttlePicker / OrchestrationSessionPicker / TerminalPicker / WatchPicker / FilePicker / RewindPicker / HarnessPicker）；文件浏览四套（FileBrowserModal / FileColumnsBrowser / DirectoryPickerModal / FilePicker）；预览四套（LocalPreviewPicker / RemotePreviewPicker / PreviewWall / ScreenPane），另有已落地的共享弹窗模型 `popup/core/*`、`PopupWindowChooser`、`PopupWindowPage`、`PopupWindowsPanel`、`PaneLayoutGrid`、`usePaneDrag`（`pane-layout.ts` 已从 `tasks/term-panes` 迁入 `popup/core`，`pane-sync.ts` 已删除）。
 - **服务端状态获取不统一**：127 个文件 import `@/lib/api`（含子路径 128），23 个文件用 TanStack Query，其余大量 `useState + useEffect + api.*`（TasksPanel 23 个 effect、App 21、FileBrowserModal 20、SessionMessages 16、FilePicker 14、activity-panel/SessionList/ShareView/MarketModal 各 9、PopupWindowPage/AiAssistant 各 8）。
 
 ### 1.8 后端组件化与复用
 
-- `daemon/start.ts`（1287 行）与 `daemon/dev-entry.ts`（1260 行）的启动生命周期已收口到 `daemon/startup-lifecycle.ts`（199 行，`runStartupLifecycle` / `UPGRADE_TASKS` / 默认用户级 skill）；其余启动装配仍两处重复（resumeSpec、narration、`setLiveInstanceSource`、`PreviewTargetsRefresher`、`wireDaemonPeriodics`、`startLaunchAutostart`、`wireHookFilePipeline` 等）。
+- `daemon/start.ts`（1289 行）与 `daemon/dev-entry.ts`（1262 行）的启动生命周期已收口到 `daemon/startup-lifecycle.ts`（200 行，`runStartupLifecycle` / `UPGRADE_TASKS` / 默认用户级 skill）；其余启动装配仍两处重复（resumeSpec、narration、`setLiveInstanceSource`、`PreviewTargetsRefresher`、`wireDaemonPeriodics`、`startLaunchAutostart`、`wireHookFilePipeline` 等）。
+- **后端超大文件**（≥500 行源码共 50 个，≥800 行 23 个，完整清单与拆分口径见 §2.5）：`message-deliverer.ts` 3067、`driver.ts` 2049、`daemon/routes/projects.ts` 1447、`rpg/routes.ts` 1431、`daemon/project-files.ts` 1305、`start.ts` 1289、`dev-entry.ts` 1262、`daemon/routes/market.ts` 1209、`hooks/orchestration-engine.ts` 1183、`db/db.ts` 1084、`daemon/routes/session-insights.ts` 1075、`daemon/server.ts` 1073、`daemon/config-routes.ts` 1063、`daemon/hooks-routes.ts` 1039、`daemon/settings.ts` 1171、`rpg/provisioning.ts` 959、`claude/statusline/generator.ts` 891、`daemon/opener/wezterm-mux.ts` 833、`hooks/inbox-worker.ts` 820、`hooks/toolkit.ts` 816、`hooks/notify-channels.ts` 790、`hooks/dispatcher.ts` 749、`hooks/plugin-loader.ts` 744。
 - `hooks/message-deliverer.ts` 3067 行，投递裁决、键序、回执、重发、队列、CLAUDE_PID 等混在一类。
-- `daemon/claude-liveness.ts` 只是 16 行 re-export 壳，12 个 server 文件从它 import（见 §3.2 S3b1/S3b2）；`weave-harness/src/shared/liveness.ts` 已收口 `LivenessMap`/`pidAliveOf` 三态合成与按 harness 分账的 `ABSENT_GRACE_MS`，`daemon/liveness.ts`（144 行）的 `combinedLivenessOf` 已按 harness 并账 `readable`/`unreadableHarnesses` 并并入活 headless 实例。
+- `daemon/claude-liveness.ts` 只是 16 行 re-export 壳，11 个非测试 server 文件从它 import（另有 4 个测试文件；见 §3.2 S3b1/S3b2）；`weave-harness/src/shared/liveness.ts` 已收口 `LivenessMap`/`pidAliveOf` 三态合成与按 harness 分账的 `ABSENT_GRACE_MS`，`daemon/liveness.ts`（144 行）的 `combinedLivenessOf` 已按 harness 并账 `readable`/`unreadableHarnesses` 并并入活 headless 实例。
 - `install/global-config.ts` 的 skill/plugin 聚合按 claude/codex 硬编码分支。
-- `install/codex-toml.ts` 是 server 里的薄包装（实现已在 harness codex）。
-- `rpg/provisioning.ts:204,631` 直接拼 `HARNESS_DIRS.claude.projectDir`，未走 provision/asset 面。
+- `install/codex-toml.ts` 是 server 里的薄包装（实现已在 harness codex）；`market/install-link.ts` 同样是薄委托 re-export（原语已上迁 `weave-harness/src/shared/install-link.ts`），不属 harness 分支，S2 可顺手删包装并迁移引用点。
+- `rpg/provisioning.ts:204,631,811-816` 直接拼 `HARNESS_DIRS.claude.projectDir` / 硬编码 `.claude` 出厂路径，未走 provision/asset 面。
 - `surfaces.ts` 用模块级 registry，装配面已收口但尚未吸收 1.2 的残留。
-- 基线后新增的 `daemon/startup-lifecycle.ts`、`daemon/preview-targets-refresher.ts`（89 行）、`daemon/routes/preview.ts`（42 行）、`runtime/screen/lifecycle.ts`（37 行）均为 harness 无关共享实现，无 harness 名分支。
+- 基线后新增的 `daemon/startup-lifecycle.ts`（200 行）、`daemon/preview-targets-refresher.ts`（100 行）、`daemon/routes/preview.ts`（43 行，修改既有文件）、`runtime/screen/lifecycle.ts`（43 行）均为 harness 无关共享实现，无 harness 名分支。
+- 共享路径 `db/paths.ts:253` 的 `claude-init-probe.json` 是 claude 专属账面文件名，但属缓存文件名而非 harness 分支，本轮记入「其他/不改」，不在收敛范围。
 
 ## 2. 目标契约
 
@@ -169,8 +172,8 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 - 弹窗/分屏/拖拽复用已落地的共享模型 `components/popup/core/*` 与 `PopupWindowPage` / `PopupWindowChooser` / `PopupWindowsPanel` / `PaneLayoutGrid` / `usePaneDrag`，不另起窗口记录、布局或拖拽实现；`pane-layout.ts` 唯一实现在 `popup/core`。
 - 不新增 harness 专属组件、硬编码 harness 列表或默认值。
 - 镜像表（`harness-meta.tsx` / `lifecycle.ts`）是**存量债**：过渡期改 core 表必须同步并跑 `lifecycle-mirror.test.ts`（覆盖 lifecycle 三表 + `dotDir`）；收敛目标 = 服务端派生 descriptor（P1-1），图标/动效/配色保留为 web 展示资产（含 agy `runningIcon` 与 `index.css` 动效）。
-- 服务端状态统一走 TanStack Query + SSE 失效；组件内 `useState + useEffect` 只留 UI 态（迁移归 W 泳道，新增 `useEffect` 内调 API 为违规）。
-- 巨型组件按职责拆；picker / 文件浏览 / 预览脚手架合并为共享组件，合并时复用 `ui/table.tsx` 与 popup 共享模型。
+- 服务端状态统一走 TanStack Query + SSE 失效；组件内 `useState + useEffect` 只留 UI 态。迁移按文件所有权：W 独占清单内文件归 W；其余组件在拆分组/合并组拆分时一并迁移，避免同文件双写；新增 `useEffect` 内调 API 为违规。
+- 巨型组件按职责拆（口径与清单见 §2.5：≥800 行必须拆分或登记豁免）；picker / 文件浏览 / 预览脚手架合并为共享组件，合并时复用 `ui/table.tsx` 与 popup 共享模型。
 
 ### 2.4 后端复用
 
@@ -179,6 +182,55 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 - harness 专属模块移回 `weave-harness/src/<harness>/`；server 只留装配；`rpg/provisioning.ts` 的 claude 目录拼法归 provision/asset 面。
 - 全局 skill/plugin/文件资产聚合按槽枚举，不按 claude/codex 分支。
 - 判活统一走 `shared/liveness.ts` + `combinedLivenessOf`（含 `readable` 并账与活 headless 实例），`claude-liveness.ts` 壳删除、import 点迁移。
+
+### 2.5 超大文件拆分与组件化复用
+
+**口径**：源码文件（不含测试、i18n 字典、生成物）≥500 行纳入盘点，≥800 行必须拆分或给出书面豁免；被本次收敛 lane 改到的 500–799 行文件在改动时顺手拆出纯逻辑/子组件，未改到的留后续，不阻塞本次收敛。拆分目标是职责边界与复用，不为行数而拆；只有真正重复的决策/格式/键序才抽共享实现，保持唯一裁决单点。
+
+**豁免**：i18n 字典（如 `i18n/dict/tasks.ts` 1655、`app.ts` 801）、生成物（`claude/settings-catalog.generated.ts` 715）、`pet/main.ts`（独立小游戏循环，后续按需拆）可登记豁免理由；其余 ≥800 行文件不得默认跳过。`driver.ts`（2049 行）是 24 槽接口声明，由 C0 按槽域拆类型文件或书面说明不拆理由。
+
+**前端（≥800 行 25 个，首轮拆分组清单）**：
+
+| 文件 | 行数 | 拆分方向 |
+| --- | --- | --- |
+| `tasks/SessionMessages.tsx` | 3773 | 气泡/消息项/输入区/附件/渲染块/滚动与状态钩子拆子组件与 `lib` 纯函数；服务端状态迁 TanStack Query |
+| `MarketModal.tsx` | 2189 | 市场列表/详情/安装/筛选拆子组件；安装态与 API 调用抽 hook |
+| `FileBrowserModal.tsx` | 2175 | 文件浏览脚手架并入合并组共享实现；列表/预览/操作栏拆子组件，20 个 effect 收敛 |
+| `config/ConfigSetupSteps.tsx` | 2142 | 各步骤拆独立组件；`BIN_OF` 等硬编码归能力面/descriptor |
+| `tasks/OrchestrationCanvas.tsx` | 1992 | 画布/节点/连线/表单/校验拆文件；draft 与纯函数抽 `lib` |
+| `ProjectList.tsx` | 1976 | 项目卡/列表/菜单/弹窗拆子组件；复用统一卡片组件 |
+| `App.tsx` | 1914 | 路由壳/布局/全局弹窗/初始化拆文件；只留装配 |
+| `SettingsModal.tsx` | 1948 | 各设置分区拆子组件；草稿保存逻辑抽 hook |
+| `tasks/FilePicker.tsx` | 1642 | 并入合并组共享 picker/文件浏览；选择器逻辑与视图分离 |
+| `StatuslinePanel.tsx` | 1524 | 配置/预览/块列表拆子组件；去默认走 W |
+| `tasks/TasksPanel.tsx` | 1482 | 任务列表/筛选/详情/操作拆子组件；23 个 effect 迁 TanStack Query |
+| `LifecycleMindmap.tsx` | 1477 | 图布局/节点/边/交互拆文件；数据派生抽纯函数 |
+| `tasks/SessionList.tsx` | 1402 | 会话行/分组/筛选/操作拆子组件；复用共享状态派生 |
+| `tasks/conv-model.ts` | 1387 | 按消息模型/事件归并/展示派生拆模块，纯函数可单测 |
+| `share/ShareView.tsx` | 1376 | 分享视图/弹幕/控制条拆子组件；生命周期走 descriptor |
+| `tasks/activity-panel.tsx` | 1333 | 分组/行/详情/动画拆子组件；活动数据 hook 独立 |
+| `HooksPanel.tsx` | 1232 | 规则列表/编辑/事件选择拆子组件；事件词表走能力面 |
+| `pet/main.ts` | 1197 | 独立小游戏循环，登记豁免/后续按需拆 |
+| `lib/conv-image.ts` | 1113 | 图片解析/布局/渲染拆模块，纯函数可单测 |
+| `tasks/use-conv-thread.ts` | 966 | 按查询/合并/滚动/订阅拆 hooks |
+| `DirectoryPickerModal.tsx` | 943 | 并入合并组共享文件浏览，删除重复目录选择脚手架 |
+| `rpg/RpgView.tsx` | 874 | 场景/面板/状态拆子组件；展示资产与逻辑分离 |
+| `config/HarnessConfigPanel.tsx` | 856 | 配置表单/字段行/保存拆子组件；去首 harness 回落走 W |
+| `tasks/SideQuestionDialog.tsx` | 807 | 对话框/消息流/输入拆子组件；弹层迁 U2 基元 |
+| `SkillGrid.tsx` | 807 | 网格/卡片/筛选拆子组件；去默认走 W |
+
+**前端 500–799 行盘点（不强制本次全拆，被改到时顺手拆）**：`SessionShuttlePicker` 787、`use-draft-editor` 756、`session-status-store` 746、`DashboardOverview` 734、`ConfigValueRow` 731、`CommandPalette` 705、`LaunchMenu` 671、`draft-editor` 670、`ExtensionBindingsPanel` 668、`CategoryDetail` 656、`FederationSection` 646、`SkillDetailDrawer` 644、`SessionChainPanel` 611、`QuestionAnswer` 571、`AiAssistant` 563、`orchestration-canvas-nodes` 553、`ToolkitSection` 546、`api/sessions.ts` 545、`PixelScene` 544、`conv-widgets` 525、`FileAssetTree` 505。
+
+**后端（≥800 行 23 个）**：
+
+- **已在阶段 1 泳道内顺带拆**：`hooks/message-deliverer.ts`（3067，S3b2 按通道/职责拆，保持唯一裁决单点）、`driver.ts`（2049，C0 按槽域拆类型或说明）、`daemon/routes/market.ts`（1209，S1）、`hooks/orchestration-engine.ts`（1183，S3b1）、`daemon/server.ts`（1073，S3b1）、`daemon/hooks-routes.ts`（1039，S3b1）、`rpg/provisioning.ts`（959，S3b1）、`claude/statusline/generator.ts`（891，H-claude）、`hooks/toolkit.ts`（816，S2）。
+- **B1 后端路由/基础设施拆分组（I1 后，与阶段 3 web lane 并行）**：`daemon/routes/projects.ts` 1447、`rpg/routes.ts` 1431、`daemon/project-files.ts` 1305、`daemon/routes/session-insights.ts` 1075、`daemon/config-routes.ts` 1063、`daemon/settings.ts` 1171、`daemon/opener/wezterm-mux.ts` 833、`daemon/backup.ts` 653、`daemon/clipboard-transfer.ts` 634、`daemon/metrics-sampler.ts` 632、`daemon/federation-routes.ts` 617、`daemon/routes/notify-channels.ts` 562、`daemon/opener/backend-wezterm.ts` 560、`launch/core.ts` 605、`daemon/ai-routes.ts` 539、`daemon/routes/orchestration.ts` 523、`daemon/worktree.ts` 511、`daemon/mcp/sessions.ts` 502、`runtime/supervisor.ts` 516、`runtime/screen/desktop-capture.ts` 543。按路由/服务/探测/存储职责拆文件，路由只留装配与参数校验。
+- **B2 hooks/DB/仓储拆分组（I1 后，与 B1 并行）**：`db/db.ts` 1084（schema/migrations/恢复拆模块）、`repositories/sessions.ts` 696、`repositories/orchestrations.ts` 581、`hooks/inbox-worker.ts` 820、`hooks/notify-channels.ts` 790（按通道拆）、`hooks/dispatcher.ts` 749、`hooks/plugin-loader.ts` 744、`hooks/delivery/rewind.ts` 612、`hooks/decision-kernel.ts` 552、`hooks/activity-tracker.ts` 545。按职责拆，共享格式/键序/裁决保持单点。
+- **500–799 行其余文件**：`install/global-config.ts` 683（S2 顺带）、`claude/capture.ts` 670（H-claude 顺带）、`hooks/extension-engine.ts` 662（S2 顺带）、`daemon/routes/search.ts` 560（S1 顺带）、`hooks/delivery/keys.ts`（S3b2 独占，键序/中断键归面）、`repositories/sessions.ts` 等；未改到的留后续。
+
+**复用方向**：
+- 前端：picker / 文件浏览 / 预览三组脚手架合并为共享组件，复用 `popup/core/*`、`PopupWindowPage`/`PopupWindowChooser`/`PopupWindowsPanel`/`PaneLayoutGrid`/`usePaneDrag` 与 `ui/table.tsx`；弹层迁 U2 的 `Dialog`/`Overlay`；`HarnessIcon`、`session-status` 等共享派生单点只增不改。
+- 后端：路由/服务/存储/协议解析按职责拆文件；重复的路径/键形/格式一律回 harness 槽或 core 表，不新造第二份实现；拆分不改变对外 API 路径与响应形状。
 
 ## 3. 工作分解与文件所有权（并行化基础）
 
@@ -198,24 +250,28 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 
 | 泳道 | 内容 | 独占文件（其他泳道不得改） | 依赖 |
 | --- | --- | --- | --- |
-| **C0 契约冻结** | 新增/扩展 core 表与能力面子接口、`surfaces.ts` 访问器、API 上下文契约表、文件所有权表；预抽 `/capabilities` 路由与响应构造到独立文件；预迁移 `codex-toml` 引用点（仅 import/catch 行，合并后移交 S1/S2）；如 liveness 契约需扩展，`shared/liveness.ts` 归 C0 | `packages/weave-core/src/harness.ts`、`packages/weave-harness/src/driver.ts`、`packages/weave-harness/src/registry-wiring.ts`、`packages/weave-harness/src/shared/liveness.ts`（仅契约扩展）、`packages/weave-server/src/surfaces.ts`；新建 `daemon/routes/capabilities.ts`、`install/harness-meta.ts`（名字 C0 定）；预迁移例外：`daemon/routes/market.ts`（仅 codex-toml import/catch 行）、`packages/weave-server/src/index.ts`、`install/updates.ts`、`install/__tests__/codex-toml.test.ts`（仅 codex-toml 引用行） | 无（最先） |
+| **C0 契约冻结** | 新增/扩展 core 表与能力面子接口、`surfaces.ts` 访问器、API 上下文契约表、文件所有权表；预抽 `/capabilities` 路由与响应构造到独立文件；预迁移 `codex-toml` 引用点（仅 import/catch 行，合并后移交 S1/S2）；如 liveness 契约需扩展，`shared/liveness.ts` 归 C0 | `packages/weave-core/src/harness.ts`、`packages/weave-harness/src/driver.ts`、`packages/weave-harness/src/registry-wiring.ts`、`packages/weave-harness/src/shared/**`（`liveness.ts`/`lock-probe.ts`/`install-link.ts` 等共享原语，仅 C0 扩展契约）、`packages/weave-server/src/surfaces.ts`；新建 `daemon/routes/capabilities.ts`、`install/harness-meta.ts`（名字 C0 定）；预迁移例外：`daemon/routes/market.ts`（仅 codex-toml import/catch 行）、`packages/weave-server/src/index.ts`、`install/updates.ts`、`install/__tests__/codex-toml.test.ts`（仅 codex-toml 引用行） | 无（最先） |
 | **S1 路由 / API 上下文** | P0-2 端点参数与兼容归一、P0-1 路由默认清理、P0-3 plugin 面/枚举/路径推断 | `daemon/routes/market.ts`（不含已抽出的 capabilities 路由）、`daemon/routes/settings-statusline.ts`、`daemon/routes/search.ts`、`daemon/routes/visualizations.ts`、`daemon/routes/widgets.ts`、`daemon/share-routes.ts`、`daemon/mcp/projects.ts`、`daemon/project-harnesses.ts`、`statusline/manager.ts` | C0 |
-| **S2 安装 / 资源 / 全局资产** | P0-1 默认清理、P0-3 面化、删除 `codex-toml` 包装、全局 skill/plugin 聚合按槽枚举 | `install/**`（排除 `install/harness-meta.ts`）、`hooks/toolkit.ts`、`hooks/toolkit-scan.ts`、`hooks/extension-engine.ts`、`watch/classifier.ts`、`watch/watch-service.ts`、`daemon/routes/installations.ts`、`daemon/toolkit-routes.ts`、`daemon/widgets/binding.ts`、`packages/weave-server/src/index.ts` | C0 |
+| **S2 安装 / 资源 / 全局资产** | P0-1 默认清理、P0-3 面化、删除 `codex-toml` 包装、全局 skill/plugin 聚合按槽枚举 | `install/**`（排除 `install/harness-meta.ts`）、`market/install-link.ts`（薄委托包装，可删并迁移引用点）、`hooks/toolkit.ts`、`hooks/toolkit-scan.ts`、`hooks/extension-engine.ts`、`watch/classifier.ts`、`watch/watch-service.ts`、`daemon/routes/installations.ts`、`daemon/toolkit-routes.ts`、`daemon/widgets/binding.ts`、`packages/weave-server/src/index.ts` | C0 |
 | **S3a 会话探测 / 启动参数** | P0-3 narration 解析器、resume/launch env、转录探测/中断标记/档位兜底 | `daemon/session-open.ts`、`daemon/session-probe.ts`、`daemon/narration-watcher.ts`、`hooks/resume-runner.ts` | C0 |
-| **S3b1 投递 / 判活 / 装配** | P0-1 默认清理、P0-3 判活壳/装配、剩余启动装配合并（生命周期已收口到 `startup-lifecycle.ts`）、`claude-liveness.ts` 壳删除及除 `message-deliverer.ts` 外的 import 点迁移、`rpg/provisioning.ts` 目录归面 | `daemon/start.ts`、`daemon/dev-entry.ts`、`daemon/startup-lifecycle.ts`、`daemon/preview-targets-refresher.ts`、`daemon/routes/preview.ts`、`daemon/server.ts`、`daemon/liveness.ts`、`daemon/claude-liveness.ts`、`runtime/screen/discover.ts`、`hooks/mirror.ts`、`daemon/hooks-routes.ts`、`daemon/opener/backend-wt.ts`、`hooks/delivery/queue.ts`、`hooks/orchestration-engine.ts`、`hooks/session-reviver.ts`、`hooks/session-sweeper.ts`、`hooks/watch-engine.ts`、`rpg/goal-engine.ts`、`rpg/provisioning.ts` | C0 |
-| **S3b2 投递器拆分** | P0-3 `CLAUDE_PID`/`claudePidsOfSession`/中断键缺省归面、P1-3 `MessageDeliverer` 按通道/职责拆分、迁移 `claude-liveness` import | `hooks/message-deliverer.ts` | C0 |
+| **S3b1 投递 / 判活 / 装配** | P0-1 默认清理、P0-3 判活壳/装配、剩余启动装配合并（生命周期已收口到 `startup-lifecycle.ts`）、`claude-liveness.ts` 壳删除及除 `message-deliverer.ts` 外的 import 点迁移、`rpg/provisioning.ts` 目录归面 | `daemon/start.ts`、`daemon/dev-entry.ts`、`daemon/startup-lifecycle.ts`、`daemon/__tests__/startup-lifecycle.test.ts`、`daemon/__tests__/builtin-market-wiring.test.ts`、`daemon/preview-targets-refresher.ts`、`daemon/routes/preview.ts`、`daemon/server.ts`、`daemon/liveness.ts`、`daemon/claude-liveness.ts`、`runtime/screen/discover.ts`、`hooks/mirror.ts`、`daemon/hooks-routes.ts`、`daemon/opener/backend-wt.ts`、`hooks/delivery/queue.ts`、`hooks/orchestration-engine.ts`、`hooks/session-reviver.ts`、`hooks/session-sweeper.ts`、`hooks/watch-engine.ts`、`rpg/goal-engine.ts`、`rpg/provisioning.ts`、`repositories/sessions.ts` | C0 |
+| **S3b2 投递器拆分** | P0-3 `CLAUDE_PID`/`claudePidsOfSession`/中断键缺省归面、P1-3 `MessageDeliverer` 按通道/职责拆分、迁移 `claude-liveness` import | `hooks/message-deliverer.ts`、`hooks/delivery/keys.ts` | C0 |
 | **S4 CLI** | CLI 侧 harness 名分支/默认列表清理 | `packages/weave-cli/**`（`init/provision.ts`、`init/executor.ts`、`commands/init.ts`、`init/wiring.ts` 等） | C0 |
-| **H-claude** | 实现 C0 新增的 claude 侧子面 | `packages/weave-harness/src/claude/**` | C0 |
+| **H-claude** | 实现 C0 新增的 claude 侧子面 | `packages/weave-harness/src/claude/**`、`packages/weave-harness/src/__tests__/questions.test.ts` | C0 |
 | **H-codex** | 实现 C0 新增的 codex 侧子面 | `packages/weave-harness/src/codex/**` | C0 |
 | **H-agy** | 实现 C0 新增的 antigravity 侧子面（含中断标记） | `packages/weave-harness/src/antigravity/**` | C0 |
-| **W web API / 去默认** | P0-1 web 默认清理、P0-2 web 参数与上下文、TanStack Query 迁移（`useEffect` 内 API 调用收敛） | `web/src/lib/api/**`、`web/src/lib/install-capabilities.ts`、`web/src/lib/hook-payload.ts`、`web/src/hooks/use-asset-mutations.ts`、P0 清单内 web 组件（CategoryDetail / MarketModal / ToolkitSection / HooksPanel / StatuslinePanel / InitHarnessDialog / TasksPanel / FileAssetTree / SkillGrid / McpGrid / LifecycleMindmap / tasks/SessionChainPanel / config/HarnessConfigPanel / tasks/SessionShuttlePicker / config/ConfigSetupSteps / share/ShareView） | C0（API 契约） |
+| **W web API / 去默认** | P0-1 web 默认清理、P0-2 web 参数与上下文、P0 清单内文件的 TanStack Query 迁移（其余组件归拆分组/合并组在拆分时迁移） | `web/src/lib/api/**`、`web/src/lib/install-capabilities.ts`、`web/src/lib/hook-payload.ts`、`web/src/hooks/use-asset-mutations.ts`、P0 清单内 web 组件（CategoryDetail / MarketModal / ToolkitSection / HooksPanel / StatuslinePanel / InitHarnessDialog / TasksPanel / FileAssetTree / SkillGrid / McpGrid / LifecycleMindmap / tasks/SessionChainPanel / config/HarnessConfigPanel / tasks/SessionShuttlePicker / config/ConfigSetupSteps / share/ShareView） | C0（API 契约） |
 | **U 共享弹层基元** | P1-2 新增 `Dialog` / `Overlay` 基元与测试（新文件）；`ui/table.tsx` 已落地，不改 | 新增 `web/src/components/ui/dialog.tsx`、`overlay.tsx`（及测试） | 无（可与所有并行） |
 | **M1a 服务端元数据 descriptor** | P1-1 服务端派生 harness 元数据（label/order/lifecycle/compaction/sessionControl/dotDir/样式 token） | C0 新建的 `daemon/routes/capabilities.ts`、`install/harness-meta.ts` | C0 |
-| **M1b web 消费 descriptor** | P1-1 删 web 数据镜像、迁移图标/动效/配色展示资产（`HarnessIcon.tsx`、`index.css` 的 `harness-run-*`/`harness-shutter`、agy `runningIcon` 保留为 web 展示资产）；**保留 `api/statusline.ts`**（statusline 配置类型镜像，归 P2 另行收敛） | `web/src/lib/harness-meta.tsx`、`web/src/components/tasks/lifecycle.ts`、`lifecycle-mirror.test.ts` 及全部 import 点（在 W/U2/拆分组/合并组之后执行） | M1a + W + U2 + 拆分组 + 合并组 |
+| **M1b web 消费 descriptor** | P1-1 删 web 数据镜像、迁移图标/动效/配色展示资产（`HarnessIcon.tsx`、`index.css` 的 `harness-run-*`/`harness-shutter`、agy `runningIcon` 保留为 web 展示资产）；**保留 `api/statusline.ts`**（statusline 配置类型镜像，归 P2 另行收敛） | `web/src/lib/harness-meta.tsx`、`web/src/components/tasks/lifecycle.ts`、`web/src/components/tasks/HarnessIcon.tsx`、`web/src/index.css`（动效/配色展示资产）、`lifecycle-mirror.test.ts` 及全部 import 点（在 W/U2/拆分组/合并组之后执行） | M1a + W + U2 + 拆分组 + 合并组 |
 | **U2 弹层迁移** | P1-2 迁移 `fixed inset-0` / `createPortal` 到共享基元（`AnchorPopover` 管贴按钮弹层，`Dialog`/`Overlay` 管模态）；复用 `ui/table.tsx` | 各迁移组件（按组件再分小 lane，单文件单写者） | U + W 合并后 |
-| **拆分组** | P1-2 巨型组件拆分（每组件一小 lane） | 各自组件文件（SessionMessages / MarketModal / ConfigSetupSteps / OrchestrationCanvas / ProjectList / App / SettingsModal / FilePicker / StatuslinePanel / TasksPanel / LifecycleMindmap / SessionList / ShareView / activity-panel / HooksPanel / HarnessConfigPanel） | U2 完成后（W 碰过的文件在 W 合并后） |
-| **合并组** | P1-2 picker / 文件浏览 / 预览脚手架合并；复用已落地的 `popup/core/*`、`PopupWindowChooser`、`PopupWindowPage`、`PopupWindowsPanel`、`PaneLayoutGrid`、`usePaneDrag`，不另起窗口/布局/拖拽模型 | 共享 picker / 文件浏览 / 预览组件及其调用点（含 `popup/compose/*`、`popup/core/preview-target-index.ts`、`PreviewWall`、`ScreenPane`、`LocalPreviewPicker` 等） | 拆分组完成后单 lane |
+| **拆分组** | P1-2 巨型组件拆分（每组件一小 lane，≥800 行清单见 §2.5；拆分时一并迁移该文件内 `useEffect` API 调用） | 各自组件文件（SessionMessages / MarketModal / FileBrowserModal / ConfigSetupSteps / OrchestrationCanvas / ProjectList / App / SettingsModal / FilePicker / StatuslinePanel / TasksPanel / LifecycleMindmap / SessionList / conv-model.ts / ShareView / activity-panel / HooksPanel / pet/main.ts / lib/conv-image.ts / use-conv-thread.ts / DirectoryPickerModal / RpgView / HarnessConfigPanel / SideQuestionDialog / SkillGrid） | U2 完成后（W 独占清单内文件需 W 合并后；FileBrowserModal/DirectoryPickerModal 拆完交合并组替换） |
+| **合并组** | P1-2 picker / 文件浏览 / 预览脚手架合并；复用已落地的 `popup/core/*`、`PopupWindowChooser`、`PopupWindowPage`、`PopupWindowsPanel`、`PaneLayoutGrid`、`usePaneDrag`，不另起窗口/布局/拖拽模型；用共享实现替换拆分组拆出的 `FileBrowserModal`/`DirectoryPickerModal` 脚手架 | 共享 picker / 文件浏览 / 预览组件及其调用点（含 `popup/compose/*`、`popup/core/preview-target-index.ts`、`PreviewWall`、`ScreenPane`、`LocalPreviewPicker` 等） | 拆分组完成后单 lane |
+| **B1 后端路由/基础设施拆分** | P1-3 后端超大文件拆分（§2.5 B1 清单）；路由只留装配与参数校验 | `daemon/routes/projects.ts`、`rpg/routes.ts`、`daemon/project-files.ts`、`daemon/routes/session-insights.ts`、`daemon/config-routes.ts`、`daemon/settings.ts`、`daemon/opener/wezterm-mux.ts`、`daemon/backup.ts`、`daemon/clipboard-transfer.ts`、`daemon/metrics-sampler.ts`、`daemon/federation-routes.ts`、`daemon/routes/notify-channels.ts`、`daemon/opener/backend-wezterm.ts`、`launch/core.ts`、`daemon/ai-routes.ts`、`daemon/routes/orchestration.ts`、`daemon/worktree.ts`、`daemon/mcp/sessions.ts`、`runtime/supervisor.ts`、`runtime/screen/desktop-capture.ts` | I1 后；与阶段 3 web lane 并行 |
+| **B2 hooks/DB/仓储拆分** | P1-3 后端超大文件拆分（§2.5 B2 清单）；按职责拆，共享格式/键序/裁决保持单点；`repositories/sessions.ts` 在 I1 后由 S3b1 移交本 lane | `db/db.ts`、`repositories/sessions.ts`、`repositories/orchestrations.ts`、`hooks/inbox-worker.ts`、`hooks/notify-channels.ts`、`hooks/dispatcher.ts`、`hooks/plugin-loader.ts`、`hooks/delivery/rewind.ts`、`hooks/decision-kernel.ts`、`hooks/activity-tracker.ts` | I1 后；与 B1 并行 |
 | **P2 清理** | 删 `agent`/`runtime`/`path` 兼容、按需补槽、文档同步 | 清理涉及文件 + `CLAUDE.md` / `docs/**` | 全部完成后单 lane |
+
+**其他/不改（收敛不触碰，只登记归属）**：`daemon/data-bus.ts`、`db/db.ts`（B2 拆分前不改）、`daemon/settings.ts`（B1 拆分前不改）、`db/paths.ts`（含 `claude-init-probe.json` 文件名，非 harness 分支）、`runtime/screen/*`（除 `discover.ts`、`lifecycle.ts`、`desktop-capture.ts`）、`web/src/components/tasks/GlobalTasksOverview.tsx`、`web/src/components/tasks/session-status.ts`、`web/src/components/tasks/session-status-store.tsx`、`web/src/lib/use-metrics.ts`、`web/src/lib/tips.ts`、`web/src/components/tasks/HarnessIcon.tsx`（M1b 除外）、`web/src/lib/api/statusline.ts`（P2 另行收敛）。这些文件若被 lane 间接触及，按对应 lane 单写者处理，不另开所有权。
 
 ### 3.3 阶段 0（C0）契约冻结产出
 
@@ -248,14 +304,16 @@ C0 契约冻结（串行，唯一前置）
  └─ M1a 服务端元数据 descriptor ─────┘
                                       ↓
                                I1 集成门（串行）
-                                      ↓
-                    U2 弹层迁移（需 U + W）
-                                      ↓
-                   拆分组（W 碰过的文件需 W 合并）
-                                      ↓
-                              合并组（picker/文件浏览/预览）
-                                      ↓
-                    M1b web 消费元数据（需 M1a + W + U2 + 拆分组 + 合并组）
+                    ┌─────────────────┼─────────────────┐
+                    ↓                 ↓                 ↓
+        U2 弹层迁移（需 U + W）   B1 后端路由/基础设施   B2 hooks/DB/仓储
+                    ↓                 │                 │
+        拆分组（W 独占文件需 W 合并）  │                 │
+                    ↓                 │                 │
+        合并组（picker/文件浏览/预览） │                 │
+                    ↓                 │                 │
+        M1b web 消费元数据（需 M1a + W + U2 + 拆分组 + 合并组）
+                    └─────────────────┴─────────────────┘
                                       ↓
                               P2 清理（串行收尾）
 ```
@@ -276,6 +334,8 @@ C0 契约冻结（串行，唯一前置）
 | W | S1/S2/S3a/S3b1/S3b2/S4/H-*/U/M1a | `web/src/lib/api/**` 独占；与 S1 按 C0 契约表对齐请求/响应 | 中 |
 | U | 所有泳道 | 只新增 `ui/dialog.tsx` / `overlay.tsx`，不碰既有组件 | 低 |
 | M1a | 所有阶段 1 泳道 | 独占 C0 新建的 capabilities 路由/响应构造文件，不碰 web | 低中 |
+| B1 | I1 后的 U2/拆分组/合并组/B2 | 独占 §2.5 B1 清单；不碰阶段 1 文件 | 中高 |
+| B2 | I1 后的 U2/拆分组/合并组/B1 | 独占 §2.5 B2 清单；不碰阶段 1 文件 | 中高 |
 
 **并发上限建议**：理论上阶段 1 可同时开 12 条，但受评审/合并容量、测试时长与契约联调成本约束，建议同时 4–6 条。推荐两批：
 
@@ -286,16 +346,22 @@ C0 契约冻结（串行，唯一前置）
 
 这些是唯一可能产生写冲突的地方，必须单写者或串行：
 
-- `packages/weave-core/src/harness.ts`、`packages/weave-harness/src/driver.ts`、`registry-wiring.ts`、`packages/weave-server/src/surfaces.ts` → **仅 C0**（P2 清理 `types.ts` legacy 归一除外）。
+- `packages/weave-core/src/harness.ts`、`packages/weave-harness/src/driver.ts`、`registry-wiring.ts`、`packages/weave-harness/src/shared/**`、`packages/weave-server/src/surfaces.ts` → **仅 C0**（P2 清理 `types.ts` legacy 归一除外）；H-* 只调用 shared 原语，不改其契约。
 - `daemon/routes/market.ts` → **仅 S1**（C0 先抽出 capabilities 路由并预迁移 codex-toml import/catch 行；S2 只提供被调用的 installer 函数）。
-- `install/**` → **仅 S2**（排除 C0 新建的 `install/harness-meta.ts`；C0 先预迁移 codex-toml 引用点）。
-- `daemon/start.ts` / `daemon/dev-entry.ts` / `daemon/startup-lifecycle.ts` / `daemon/preview-targets-refresher.ts` / `daemon/routes/preview.ts` / `daemon/server.ts` / `rpg/provisioning.ts` / claude-liveness import 点 → **仅 S3b1**（`message-deliverer.ts` 归 S3b2）。其中 `server.ts` 是路由注册装配点，S1/S2 只改各自路由文件，不改注册行。
-- `hooks/message-deliverer.ts` → **仅 S3b2**。
+- `install/**`、`market/install-link.ts` → **仅 S2**（排除 C0 新建的 `install/harness-meta.ts`；C0 先预迁移 codex-toml 引用点；`market/install-link.ts` 是薄委托包装，S2 可删并迁移引用点）。
+- `daemon/start.ts` / `daemon/dev-entry.ts` / `daemon/startup-lifecycle.ts` 及其测试 / `daemon/preview-targets-refresher.ts` / `daemon/routes/preview.ts` / `daemon/server.ts` / `daemon/hooks-routes.ts` / `runtime/screen/discover.ts` / `repositories/sessions.ts` / `rpg/provisioning.ts` / claude-liveness import 点 → **仅 S3b1**（`message-deliverer.ts` 归 S3b2；S2 不得改 `startup-lifecycle.ts`）。其中 `server.ts` 是路由注册装配点，S1/S2 只改各自路由文件，不改注册行。
+- `hooks/message-deliverer.ts`、`hooks/delivery/keys.ts` → **仅 S3b2**。
 - `daemon/session-open.ts` / `session-probe.ts` / `narration-watcher.ts` / `hooks/resume-runner.ts` → **仅 S3a**。
+- `daemon/share-routes.ts` → **仅 S1**；`daemon/routes/installations.ts` / `daemon/toolkit-routes.ts` → **仅 S2**。
+- `packages/weave-harness/src/__tests__/questions.test.ts` → **仅 H-claude**。
 - `packages/weave-cli/**` → **仅 S4**。
 - `web/src/lib/api/**` → **W 合并前仅 W**（M1b 在 W 合并后迁移 import 点除外）；M1b 不碰 `api/statusline.ts`（statusline 配置类型镜像另行收敛）。
-- `web/src/components/ui/**` → **U 新增 `Dialog`/`Overlay`、U2 迁移**，其他 lane 不改；`ui/table.tsx` 已落地，后续复用不重写。
+- `web/src/components/ui/**` → **U 只新增 `Dialog`/`Overlay`（新文件）**；`ui/table.tsx` 已落地，后续复用不重写；U2 只迁移调用点到 `Dialog`/`Overlay`，不重写 `table.tsx`。
 - `web/src/components/popup/**` → 共享弹窗模型已落地，阶段 1 不改；合并组只做复用/必要扩展，单写者。
+- `web/src/components/tasks/HarnessIcon.tsx`、`web/src/index.css` → **仅 M1b**（展示资产迁移）。
+- `web/src/components/tasks/session-status.ts` / `session-status-store.tsx` / `GlobalTasksOverview.tsx`、`web/src/lib/use-metrics.ts` / `tips.ts` → **其他/不改**，W/M1b 只读引用。
+- `daemon/data-bus.ts`、`db/db.ts`、`daemon/settings.ts`、`db/paths.ts`、`runtime/screen/*`（除 `discover.ts`/`lifecycle.ts`/`desktop-capture.ts`）→ **其他/不改**；B1/B2 拆分时再各自接管。
+- §2.5 B1/B2 清单文件 → **I1 后仅 B1/B2**，阶段 1 lane 不得提前改。
 - `lifecycle-mirror.test.ts` → **仅 M1b**（退役时删）。
 - `CLAUDE.md` / `docs/**` → 实施期不动，**P2 清理 lane 统一同步**（C0 契约冻结/规则变更由 C0 单点同步；本计划文档除外）。
 - 共享测试夹具/类型 → **仅 C0** 新增；各 lane 只加自己文件的测试。
@@ -311,19 +377,19 @@ C0 契约冻结（串行，唯一前置）
 
 ### 4.5 关键路径
 
-`C0 → S3b2（MessageDeliverer 拆分，风险最高）→ I1 集成门 → U2（弹层迁移）→ 拆分组 → 合并组 → M1b（web 元数据消费）→ P2 清理`
+`C0 → S3b2（MessageDeliverer 拆分，风险最高）→ I1 集成门 → U2（弹层迁移）→ 拆分组 → 合并组 → M1b（web 元数据消费）→ P2 清理`；B1/B2 在 I1 后与 U2/拆分组/合并组并行，不占关键路径。
 
 - S3b1 启动生命周期已收口到 `startup-lifecycle.ts`，剩余重复装配（resumeSpec/narration/preview refresher/periodics/autostart/hook pipeline）与 `rpg/provisioning.ts` 目录归面仍需本 lane 完成。
 - S3b2 若拖长，可把「`CLAUDE_PID` 归面」与「类拆分」拆成两笔提交，但仍在同一 lane 内完成，避免共享文件二次触碰。
 - M1a（服务端 descriptor）是 M1b 的前置，需在阶段 1 内尽早完成；只要不晚于 I1，不额外拉长关键路径。
-- 拆分组中不涉及 W 文件的组件（如 `SessionMessages`、`OrchestrationCanvas`、`ProjectList`、`App`、`FilePicker`、`activity-panel`、`SessionList`）可在阶段 1 以低优先级 lane 提前启动，但不得改 API 调用契约（契约以 C0 为准）。`LifecycleMindmap`、`ShareView`、`ConfigSetupSteps` 在 W 独占清单内，需等 W 合并后再拆。
+- 拆分组统一在 U2 合并后开始，避免 U2 弹层迁移与拆分双写；W 独占清单内文件（`MarketModal`、`ConfigSetupSteps`、`StatuslinePanel`、`TasksPanel`、`LifecycleMindmap`、`ShareView`、`HooksPanel`、`HarnessConfigPanel`、`CategoryDetail`、`SkillGrid`、`SessionChainPanel`、`SessionShuttlePicker` 等）需等 W 合并后再拆。
 
 ### 4.6 合并顺序与集成门
 
 - **工作区**：并行 lane 一律在独立 worktree 开发，避免共用工作区 git index 竞态；每 lane 只做路径限定提交。
-- **合并顺序**：C0 先落 main；阶段 1 各 lane 无共享文件（例外：C0 预迁移/预抽文件在 C0 合并后移交 S1/S2/M1a；S2 的 `install/**` 不含 `install/harness-meta.ts`），合并顺序任意（建议按风险从低到高：U → H-agy → H-claude → H-codex → S4 → S3a → S1 → S2 → S3b1 → S3b2 → W → M1a）；每 lane 合并前自检：本 lane 文件 tsc + 定向测试 + grep 闸。
+- **合并顺序**：C0 先落 main；阶段 1 各 lane 按 4.3 单写者划分（C0 预迁移/预抽文件在 C0 合并后移交 S1/S2/M1a；S2 的 `install/**` 不含 `install/harness-meta.ts`；若发现共享文件先回 C0 拆出或串行合并），合并顺序建议按风险从低到高：U → H-agy → H-claude → H-codex → S4 → S3a → S1 → S2 → S3b1 → S3b2 → W → M1a；每 lane 合并前自检：本 lane 文件 tsc + 定向测试 + grep 闸。
 - **I1 集成门**（阶段 1 全部合并后，串行）：根 tsc + web tsc + 相关 vitest（`--maxWorkers=1`，限定主工作区 `--dir`）+ grep 闸 + API 回归（缺 harness 400、`agent`/`runtime` 兼容读）+ 能力矩阵快照。
-- **阶段 2 之后**：U2、拆分组、合并组、M1b、P2 按 4.1 DAG 推进；同文件仍单写者。
+- **阶段 2 之后**：U2、拆分组、合并组、M1b 按 4.1 DAG 推进；B1/B2 在 I1 后可并行合并；P2 最后；同文件仍单写者。
 
 ## 5. 分阶段执行计划（与 P0/P1/P2 映射）
 
@@ -342,8 +408,8 @@ C0 契约冻结（串行，唯一前置）
 - S3b2：P0-3 `CLAUDE_PID`/pid/中断键归面 + P1-3 `MessageDeliverer` 拆分。
 - S4：CLI harness 分支/默认清理。
 - H-*：实现 C0 新增子面。
-- W：P0-1 web 去默认 + P0-2 web 参数/上下文 + TanStack Query 迁移（`useEffect` 内 API 调用收敛）。
-- U：`Dialog` / `Overlay` 基元（新文件）。
+- W：P0-1 web 去默认 + P0-2 web 参数/上下文 + P0 清单内文件 TanStack Query 迁移（其余组件归拆分组/合并组）。
+- U：`Dialog` / `Overlay` 基元（新文件；`ui/table.tsx` 已落地不改）。
 - M1a：服务端 harness 元数据 descriptor。
 
 ### 阶段 2：I1 集成门（串行）
@@ -353,8 +419,9 @@ C0 契约冻结（串行，唯一前置）
 ### 阶段 3：前端结构收敛与元数据消费
 
 - U2：弹层迁移（依赖 U + W），复用 `ui/table.tsx`。
-- 拆分组：巨型组件拆分（每组件一 lane）。
+- 拆分组：巨型组件拆分（每组件一 lane，≥800 行清单见 §2.5；拆分时一并迁移该文件内 `useEffect` API 调用）。
 - 合并组：picker / 文件浏览 / 预览脚手架合并（依赖拆分组，单 lane），复用 `popup/core/*` 与 `PopupWindowPage`/`PopupWindowChooser`/`PopupWindowsPanel`/`PaneLayoutGrid`/`usePaneDrag`。
+- B1/B2：后端超大文件拆分（I1 后与上述 web lane 并行，清单见 §2.5）。
 - M1b：web 消费 descriptor、删 `harness-meta.tsx` / `lifecycle.ts` 数据镜像与 `lifecycle-mirror.test.ts`，迁移图标/动效/配色展示资产（含 `HarnessIcon.tsx`、`index.css` 动效与 agy `runningIcon`；依赖 M1a + W + 拆分组 + 合并组；保留 `api/statusline.ts`）。
 
 ### 阶段 4：P2 清理（串行收尾）
@@ -383,7 +450,7 @@ C0 契约冻结（串行，唯一前置）
 3. 能力闸：每个 harness 的能力矩阵如实；messaging 面内不支持通道由 `MessagingSurface.unsupportedReasons` 给原因，其余槽置灰原因归能力矩阵/对应面字段；前端不按 harness 名判。
 4. 编译/测试：根 `npx tsc -b` + web `npx tsc --noEmit` 全绿；相关 vitest 全绿（`--maxWorkers=1`，路径限定主工作区）。
 5. 活体验证：只读探针（dashboard 只读、不代启 daemon；需要 daemon 时由用户手动启动，不硬杀）；测试隔离不碰真实配置/令牌/超级代理仓。
-6. P1 验收：descriptor 由服务端派生、web 数据镜像与 `lifecycle-mirror.test.ts` 退役（保留展示资产与 `api/statusline.ts`）；通用 `Dialog`/`Overlay` 落地且迁移组件无独立 `fixed inset-0` + `createPortal`；巨型组件拆分与 picker/文件浏览/预览合并完成（复用 `popup/core/*` 与 `ui/table.tsx`）；`start.ts`/`dev-entry.ts` 启动生命周期已收口到 `startup-lifecycle.ts`，剩余重复装配合并完成；`MessageDeliverer` 拆分完成；liveness 统一走 `shared/liveness.ts` + `combinedLivenessOf`，`claude-liveness.ts` 壳删除；新增 `useEffect` 内调 API 为 0。
+6. P1 验收：descriptor 由服务端派生、web 数据镜像与 `lifecycle-mirror.test.ts` 退役（保留展示资产与 `api/statusline.ts`）；通用 `Dialog`/`Overlay` 落地且迁移组件无独立 `fixed inset-0` + `createPortal`；巨型组件拆分与 picker/文件浏览/预览合并完成（复用 `popup/core/*` 与 `ui/table.tsx`）；**§2.5 中 ≥800 行文件全部拆完或登记豁免（含前端 25 个清单、后端 B1/B2 清单与阶段 1 lane 内顺带拆的文件），500–799 行被改到的文件已顺手拆出纯逻辑/子组件**；`start.ts`/`dev-entry.ts` 启动生命周期已收口到 `startup-lifecycle.ts`，剩余重复装配合并完成；`MessageDeliverer` 拆分完成；liveness 统一走 `shared/liveness.ts` + `combinedLivenessOf`，`claude-liveness.ts` 壳删除；新增 `useEffect` 内调 API 为 0；B1/B2 拆分不改变对外 API 路径与响应形状。
 7. P2 验收：`agent`/`runtime` 旧字段名与项目路径旧 `path` 参数清理完毕；`api/statusline.ts` 另行收敛；补槽清单与能力矩阵一致。
 
 ## 7. 规则与 skill 落点（已落档，后续同步点）
@@ -391,13 +458,13 @@ C0 契约冻结（串行，唯一前置）
 - `CLAUDE.md`（## Architecture）：已落「harness 抽象纪律与 API 上下文契约」站立规则，已将槽口径同步为二十四；启动生命周期、liveness 分账、弹窗统一模型、实时画面等基线后规则已由后续提交同步。
 - `docs/ARCHITECTURE-DETAIL.md` §26：机制细则（接入面边界、禁止项、API 上下文契约、组件复用、镜像债、验收 grep）；§14 启动生命周期、§27 弹窗统一模型已落档。
 - `docs/DECISIONS.md` 2026-12-16：评估结论与定案、skill 合并决定；同日后续条目已记录启动生命周期、liveness 分账、弹窗统一、实时画面、问题确认等落地。
-- `.claude/skills/weave-harness-onboarding/`：合并为本仓唯一 harness 抽象 skill——SKILL.md 含「§0 本仓抽象纪律（接入与存量改动都适用）」，`references/slots.md` 横切规则 1/2/5/9/10/12–14 已同步（12 API 上下文、13 前端组件复用、14 改动自检）。实施期规则变更按 C0 单点同步；本次补齐 `ui/table.tsx`、popup 共享模型与启动生命周期已收口口径。
+- `.claude/skills/weave-harness-onboarding/`：合并为本仓唯一 harness 抽象 skill——SKILL.md 含「§0 本仓抽象纪律（接入与存量改动都适用）」，`references/slots.md` 横切规则 1/2/5/9/10/12–14 已同步（12 API 上下文、13 前端组件复用、14 改动自检）。实施期规则变更按 C0 单点同步；本次补齐 `ui/table.tsx`、popup 共享模型、启动生命周期已收口口径与 §2.5 超大文件拆分口径。
 
 ## 8. 决策点与风险
 
 - **D1 兼容期**：`agent` / `runtime` / `path` 旧参数保留读兼容，响应统一新名；**P2 清理 lane 删除**，清理前不新增别名。
 - **D2 web 镜像表**：M1b 前是存量债，改 core 表必须同步并跑 mirror 测试；M1b 后删除数据镜像，保留展示资产与 `api/statusline.ts`（后者归 P2 另行收敛，从服务端类型派生或生成）。
-- **D3 巨型组件拆分顺序**：按改动频率与风险排序，先拆会被本次收敛改到的组件，不为拆而拆；拆分组可与阶段 1 部分并行，但不得改 API 契约。
+- **D3 巨型组件拆分顺序**：按改动频率与风险排序，先拆会被本次收敛改到的组件，不为拆而拆；拆分组统一在 U2 后开始，B1/B2 在 I1 后与阶段 3 并行，均不得改 API 契约。
 - **D4 槽补齐**：只按真实需求补，不追求三家槽位数量对齐。
 - **D5 基线**：历史重写后 main 基线 = `ed5c4e46d`（重写前 `8c45c971` 在 `backup/pre-squash-1216`）；`ed5c4e46d..be6fdfc22` 的 36 个提交已复核吸收，后续重构以当前 main 为准，不回退历史。
 - **风险**：并行 lane 必须独立 worktree，避免共用工作区 git index 竞态；提交前复核暂存列、路径限定提交、落库后 `show --stat` 验证；测试隔离（不碰真实配置/令牌/超级代理仓）；daemon 由用户手动启动，会话不代启、不硬杀。
