@@ -135,9 +135,14 @@ export async function handleShareAdminRoutes(
     return true;
   }
 
-  // GET /shares/danmaku —— 全局弹幕流（dashboard 主框；内存广播账，新→旧）
+  // GET /shares/danmaku?after=<seq>&epoch=<epoch> —— 全局弹幕流（dashboard 主框；
+  // 内存广播账，新→旧）。带游标且纪元匹配 = 只回增量；否则回近 24h 窗口全量。
   if (pathname === '/shares/danmaku' && req.method === 'GET') {
-    sendJson(res, 200, { epoch: danmakuEpoch(), danmaku: allRecentDanmaku() });
+    const sp = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    const afterRaw = sp.get('after');
+    const after = afterRaw != null && Number.isFinite(Number(afterRaw)) ? Number(afterRaw) : undefined;
+    const clientEpoch = sp.get('epoch');
+    sendJson(res, 200, { epoch: danmakuEpoch(), danmaku: allRecentDanmaku(after, clientEpoch) });
     return true;
   }
 

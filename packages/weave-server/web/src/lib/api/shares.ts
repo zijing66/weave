@@ -66,8 +66,14 @@ export const shareApi = {
   /** 该会话全部分享整清（会话卡片「取消全部」）。 */
   revokeSessionShares: (sessionId: string): Promise<{ removed: number }> =>
     apiFetch(`/sessions/${encodeURIComponent(sessionId)}/shares`, { method: 'DELETE' }),
-  /** 全局弹幕流（新→旧）。 */
-  listDanmaku: (): Promise<{ danmaku: ShareDanmakuRow[] }> => apiFetch('/shares/danmaku'),
+  /** 全局弹幕流（新→旧）。带 after+epoch（纪元匹配）只回增量；否则回近 24h 窗口全量。 */
+  listDanmaku: (opts?: { after?: number; epoch?: string }): Promise<{ epoch: string; danmaku: ShareDanmakuRow[] }> => {
+    const params = new URLSearchParams();
+    if (opts?.after !== undefined) params.set('after', String(opts.after));
+    if (opts?.epoch) params.set('epoch', opts.epoch);
+    const qs = params.toString();
+    return apiFetch(`/shares/danmaku${qs ? `?${qs}` : ''}`);
+  },
   /** 主框发弹幕：一条全局消息（所有分享会话都看见同一条）。 */
   sendDanmaku: (text: string, opts?: { sender?: string }): Promise<{ danmaku: ShareDanmakuRow[] }> =>
     apiFetch('/shares/danmaku', {

@@ -27,7 +27,7 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let stopped = false;
-    void api.listDanmaku().then((r) => !stopped && setRows(r.danmaku)).catch(() => {});
+    void api.listDanmaku().then((r) => !stopped && setRows(r.danmaku.slice(0, 200))).catch(() => {});
     return () => {
       stopped = true;
     };

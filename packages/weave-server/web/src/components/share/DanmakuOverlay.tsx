@@ -16,6 +16,32 @@ import { theme } from '@/lib/theme';
 
 const MAX_ON_SCREEN = 120;
 
+/** 本地已弹出偏移量（纪元 + seq）：进 dashboard 只弹比它新的；没有偏移量
+ *  （首次/清过本地）时服务端回近 24h 窗口全量。 */
+const OFFSET_KEY = 'weave:danmaku-offset';
+
+function readOffset(): { epoch: string; seq: number } | null {
+  try {
+    const raw = localStorage.getItem(OFFSET_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { epoch?: unknown; seq?: unknown };
+    if (typeof parsed.epoch === 'string' && typeof parsed.seq === 'number' && Number.isFinite(parsed.seq)) {
+      return { epoch: parsed.epoch, seq: parsed.seq };
+    }
+  } catch {
+    // 坏档当没有偏移量
+  }
+  return null;
+}
+
+function writeOffset(epoch: string, seq: number): void {
+  try {
+    localStorage.setItem(OFFSET_KEY, JSON.stringify({ epoch, seq }));
+  } catch {
+    // 写不进就只在内存里记
+  }
+}
+
 /** 随机幅度受限的外观档：字号 12–17px；字色两档随胶囊底反走（style.c 索引，
  *  旧 daemon 行无 style 时哈希兜底）：深色页面 = 浅底胶囊 + 深字；浅色页面 =
  *  深底胶囊 + 亮字。 */
@@ -138,33 +164,45 @@ export function DanmakuOverlay() {
   }, []);
 
   const absorb = useCallback(
-    (rows: ShareDanmakuRow[]): void => {
-      if (rows.length === 0) return;
-      const incomingEpoch = rows[0]!.epoch ?? '';
-      if (epochRef.current !== '' && incomingEpoch !== '' && incomingEpoch !== epochRef.current) {
+    (rows: ShareDanmakuRow[], incomingEpoch: string): void => {
+      if (incomingEpoch && epochRef.current !== '' && incomingEpoch !== epochRef.current) {
         clearAll();
       }
-      epochRef.current = incomingEpoch;
+      if (incomingEpoch) epochRef.current = incomingEpoch;
+      if (rows.length === 0) {
+        if (epochRef.current) writeOffset(epochRef.current, seenRef.current);
+        return;
+      }
+      // 按 seq 升序飞（旧的先飞）；只弹比本地偏移量新的
+      const fresh = rows.filter((d) => d.seq > seenRef.current).sort((a, b) => a.seq - b.seq);
       seenRef.current = Math.max(seenRef.current, ...rows.map((d) => d.seq));
-      for (const d of rows) {
+      for (const d of fresh) {
         if (seqsRef.current.has(d.seq)) continue;
         seqsRef.current.add(d.seq);
         spawn(d);
       }
+      if (epochRef.current) writeOffset(epochRef.current, seenRef.current);
     },
     [clearAll, spawn],
   );
 
   useEffect(() => {
-    // 零轮询：弹幕 POST 落库即广播 invalidate('share.danmaku')，这里只接失效帧
-    // 拉增量（in-flight 去重由 absorb 的 seenRef 兜）；本窗自己发的走 POST 响应
-    // 直出，不靠这拍。
+    // 本地偏移量（纪元 + seq）：重进 dashboard 只弹上次之后的新弹幕；没有偏移量
+    // （首次/清过本地/纪元换了）时服务端回近 24h 窗口全量。
+    const saved = readOffset();
+    if (saved) {
+      epochRef.current = saved.epoch;
+      seenRef.current = saved.seq;
+    }
+    // 零轮询：进页拉一拍（补上次离开后的新弹幕），之后只接 invalidate 失效帧
+    // 拉增量；本窗自己发的走 POST 响应直出，不靠这拍。
     const pull = (): void => {
       void api
-        .listDanmaku()
-        .then((r) => absorb(r.danmaku.filter((d) => d.seq > seenRef.current)))
+        .listDanmaku({ after: seenRef.current, epoch: epochRef.current })
+        .then((r) => absorb(r.danmaku, r.epoch ?? ''))
         .catch(() => {});
     };
+    pull();
     return registerInvalidator('share.danmaku', pull);
   }, [absorb]);
 
