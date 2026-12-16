@@ -31,7 +31,7 @@ import { useAssetMutations, pluginEffective } from '@/hooks/use-asset-mutations'
 import { ProjectList } from '@/components/ProjectList';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { TerminalPanesOverlay } from '@/components/tasks/term-panes/TerminalPanes';
-import { PreviewWall } from '@/components/PreviewWall';
+import { PreviewWall, PreviewWallPage } from '@/components/PreviewWall';
 import { addPreviewTarget } from '@/components/preview-wall-store';
 import { RemotePreviewPicker } from '@/components/RemotePreviewPicker';
 import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
@@ -196,6 +196,8 @@ export default function App() {
   // 终端/对话区域）；内容经 storage 队列传递，不进 URL。
   const route = parseRoute(location.pathname);
   const popoutMode = route.kind === 'pane-frame';
+  const previewWallMode = route.kind === 'preview-wall';
+  const standaloneMode = popoutMode || previewWallMode;
   // 只读分享访客页（/share/:id）：独立于 dashboard 登录门——凭据是 share cookie，
   // 主应用的 anonymous 门不得盖它（访客输的是分享密码，不是 dashboard 口令）。
   const shareMode = route.kind === 'share';
@@ -205,12 +207,18 @@ export default function App() {
       {!shareMode && anonymous && <LoginPage />}
       {!shareMode &&
         auth === 'authenticated' &&
-        (popoutMode ? <PaneFramePage /> : <Dashboard onBootReady={handleBootReady} />)}
-      {!shareMode && !popoutMode && <BackupOverlay />}
+        (popoutMode ? (
+          <PaneFramePage />
+        ) : previewWallMode ? (
+          <PreviewWallPage />
+        ) : (
+          <Dashboard onBootReady={handleBootReady} />
+        ))}
+      {!shareMode && !standaloneMode && <BackupOverlay />}
       {!shareMode && (
         <BootSplash
-          ready={anonymous || dataReady || (popoutMode && auth === 'authenticated')}
-          progress={anonymous || popoutMode ? 1 : progress}
+          ready={anonymous || dataReady || (standaloneMode && auth === 'authenticated')}
+          progress={anonymous || standaloneMode ? 1 : progress}
           stageLabel={stageLabel}
           done={anonymous ? total : done}
           total={total}
@@ -607,7 +615,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   useEffect(() => {
     if (!shellReady) return;
     const route = parseRoute(path);
-    if (route.kind === 'none' || route.kind === 'pane-frame') return;
+    if (route.kind === 'none' || route.kind === 'pane-frame' || route.kind === 'preview-wall') return;
     if (route.kind === 'rpg') {
       setRpgMode(true);
       setGlobalMode(false);

@@ -1,21 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Monitor, Plus, X } from 'lucide-react';
+import { ExternalLink, Monitor, Plus, X } from 'lucide-react';
 import { ScreenPane, type ScreenTarget } from '@/components/ScreenPane';
 import { LocalPreviewPicker, type LocalPreviewPick } from '@/components/LocalPreviewPicker';
 import {
   addPreviewTarget,
   adjustPreviewWeights,
   closePreviewWall,
+  echoPreviewWallPopoutReady,
+  flushPreviewWall,
   removePreviewPane,
+  requestPreviewWallPopout,
+  subscribePreviewWallPopoutReady,
+  subscribePreviewWallPopoutRequest,
   usePreviewWall,
 } from '@/components/preview-wall-store';
 import { layoutGeometry } from '@/components/tasks/term-panes/pane-layout';
 import { api, type PreviewCandidate } from '@/lib/api';
 import { subscribeHook } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
+import { routeToPath } from '@/lib/route';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
+import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 /**
@@ -57,7 +64,7 @@ function isPreviewTool(frame: { tool?: string; livePayload?: string }): boolean 
   }
 }
 
-export function PreviewWall() {
+export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const t = useT();
   const state = usePreviewWall();
   const { show } = useToast();
@@ -66,10 +73,17 @@ export function PreviewWall() {
   const holder = useRef<HTMLDivElement | null>(null);
   const geo = useMemo(() => (state.layout ? layoutGeometry(state.layout) : null), [state.layout]);
 
-  useBackPop(state.open, () => {
+  useBackPop(!standalone && state.open, () => {
     closePreviewWall();
     return true;
   });
+
+  // 独立窗挂载即报 ready；已开着的独立窗收到新弹出请求也回 ready。
+  useEffect(() => {
+    if (!standalone) return;
+    echoPreviewWallPopoutReady();
+    return subscribePreviewWallPopoutRequest(echoPreviewWallPopoutReady);
+  }, [standalone]);
 
   // computer-use 类工具一开跑就把目标加进墙并打开；同一会话 60s 冷却
   // （用户手动关掉后不会被下一记工具立即顶开）。
@@ -96,7 +110,32 @@ export function PreviewWall() {
     [],
   );
 
-  if (!state.open) return null;
+  if (!state.open && !standalone) return null;
+
+  const popout = (): void => {
+    flushPreviewWall();
+    const id = requestPreviewWallPopout();
+    const win = window.open(routeToPath({ kind: 'preview-wall' }), 'weave-preview-wall', 'width=1200,height=800');
+    if (!win) {
+      show('error', t('preview.popoutBlocked'));
+      return;
+    }
+    win.focus();
+    let done = false;
+    let cleanup = (): void => {};
+    const timer = window.setTimeout(() => {
+      if (done) return;
+      done = true;
+      cleanup();
+    }, 15_000);
+    cleanup = subscribePreviewWallPopoutReady(id, () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      cleanup();
+      closePreviewWall();
+    });
+  };
 
   const add = (pick: LocalPreviewPick): void => {
     const result = addPreviewTarget({
@@ -129,10 +168,22 @@ export function PreviewWall() {
         <span className="truncate text-sm font-semibold text-neutral-200">{t('preview.wallTitle')}</span>
         {addButton}
         <span className="flex-1" />
+        {!standalone && (
+          <Tooltip label={t('preview.popout')} side="bottom">
+            <button
+              type="button"
+              aria-label={t('preview.popout')}
+              onClick={popout}
+              className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </button>
+          </Tooltip>
+        )}
         <button
           type="button"
           aria-label={t('common.close')}
-          onClick={closePreviewWall}
+          onClick={() => (standalone ? window.close() : closePreviewWall())}
           className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
         >
           <X className="h-4 w-4" />
@@ -214,4 +265,9 @@ export function PreviewWall() {
     </div>,
     document.body,
   );
+}
+
+/** 独立路由 /preview-wall 的页面组件：只挂画面墙，不加载 dashboard。 */
+export function PreviewWallPage() {
+  return <PreviewWall standalone />;
 }

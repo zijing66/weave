@@ -74,6 +74,16 @@ import {
   Bot,
 } from 'lucide-react';
 
+/** 列表卡片（项目卡 / 全局管理卡共用）：选中与悬停边框同一套表面。 */
+function cardSurfaceClass(active: boolean): string {
+  return cn(
+    'rounded-xl border transition-colors duration-200',
+    active
+      ? 'border-edge/[0.14] bg-neutral-800/60'
+      : 'border-edge/[0.06] bg-neutral-900/50 hover:border-edge/[0.10]',
+  );
+}
+
 interface ProjectListProps {
   projects: ProjectRow[];
   selectedId?: number;
@@ -673,30 +683,29 @@ export function ProjectList({
         {t('project.globalConfig')}
       </p>
       <div className="px-2">
-        <button
-          onClick={onSelectGlobal}
-          className={cn(
-            'w-full flex items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors duration-200',
-            globalActive ? 'bg-neutral-800/80' : 'hover:bg-neutral-800/50',
-          )}
-        >
-          <Globe
-            className={cn(
-              'h-3.5 w-3.5 shrink-0',
-              globalActive ? 'text-emerald-400' : 'text-neutral-500',
-            )}
-          />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm">{t('project.globalConfig')}</span>
-            <span className="block text-11 text-neutral-500">
-              {t('project.globalSubtitle')}
+        <div className={cardSurfaceClass(globalActive)}>
+          <button
+            onClick={onSelectGlobal}
+            className="w-full flex items-center gap-2 rounded-t-xl px-2 py-2 text-left transition-colors duration-200 hover:bg-edge/[0.04]"
+          >
+            <Globe
+              className={cn(
+                'h-3.5 w-3.5 shrink-0',
+                globalActive ? 'text-emerald-400' : 'text-neutral-500',
+              )}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm">{t('project.globalConfig')}</span>
+              <span className="block text-11 text-neutral-500">
+                {t('project.globalSubtitle')}
+              </span>
             </span>
-          </span>
-        </button>
-        <div className="flex items-center gap-1 px-2 pb-1 pl-9">
-          <QuickButton tooltip={t('preview.open')} onClick={() => openPreviewWall()}>
-            <Monitor className="h-3.5 w-3.5" />
-          </QuickButton>
+          </button>
+          <div className="flex items-center gap-1 px-2 pb-1 pl-9">
+            <QuickButton tooltip={t('preview.open')} onClick={() => openPreviewWall()}>
+              <Monitor className="h-3.5 w-3.5" />
+            </QuickButton>
+          </div>
         </div>
       </div>
 
@@ -783,10 +792,8 @@ export function ProjectList({
               ref={setNodeRef}
               style={style}
               className={cn(
-                'group relative rounded-xl border transition-colors duration-200',
-                !globalActive && selectedId === p.id
-                  ? 'border-edge/[0.14] bg-neutral-800/60'
-                  : 'border-edge/[0.06] bg-neutral-900/50 hover:border-edge/[0.10]',
+                'group relative',
+                cardSurfaceClass(!globalActive && selectedId === p.id),
                 // 归档在途：整卡置灰 + 手势全关（加载态蒙版同款「看得见拦不住」口径，
                 // 不拦就不算禁用）；转圈盖角标列右上，不挪动既有布局
                 archiving && 'pointer-events-none opacity-50',

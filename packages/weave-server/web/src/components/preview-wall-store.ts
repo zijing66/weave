@@ -70,20 +70,90 @@ let state: PreviewWallState = typeof window === 'undefined' ? emptyState() : loa
 const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+function persist(): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ panes: state.panes, layout: state.layout ? encodeLayout(state.layout) : null }),
+    );
+  } catch {
+    /* 写不进就只活这一局 */
+  }
+}
+
 function set(next: PreviewWallState): void {
   state = next;
   for (const l of listeners) l();
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
+  saveTimer = setTimeout(persist, 300);
+}
+
+/** 立即落盘（弹出新窗口前用：新窗开局从 localStorage 读）。 */
+export function flushPreviewWall(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  persist();
+}
+
+const POPOUT_OPEN_KEY = 'weave:preview-wall-popout-open';
+const POPOUT_READY_KEY = 'weave:preview-wall-popout-ready';
+
+/** 弹出新窗口请求号：主窗写入，独立窗收到后回写 ready 号。 */
+export function requestPreviewWallPopout(): string {
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    localStorage.setItem(POPOUT_OPEN_KEY, id);
+  } catch {
+    /* 写不进就等不到 ready，主窗不会误关 */
+  }
+  return id;
+}
+
+/** 独立窗挂载/收到新请求时回写 ready（已开着的独立窗也走这条）。 */
+export function echoPreviewWallPopoutReady(): void {
+  try {
+    const id = localStorage.getItem(POPOUT_OPEN_KEY);
+    if (id) localStorage.setItem(POPOUT_READY_KEY, id);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function subscribePreviewWallPopoutRequest(onRequest: () => void): () => void {
+  const onStorage = (e: StorageEvent): void => {
+    if (e.key === POPOUT_OPEN_KEY) onRequest();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+export function subscribePreviewWallPopoutReady(id: string, onReady: () => void): () => void {
+  const check = (): boolean => {
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ panes: state.panes, layout: state.layout ? encodeLayout(state.layout) : null }),
-      );
+      return localStorage.getItem(POPOUT_READY_KEY) === id;
     } catch {
-      /* 写不进就只活这一局 */
+      return false;
     }
-  }, 300);
+  };
+  if (check()) {
+    onReady();
+    return () => {};
+  }
+  const onStorage = (e: StorageEvent): void => {
+    if (e.key === POPOUT_READY_KEY && e.newValue === id) onReady();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPreviewWall);
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    const next = loadState();
+    state = { ...next, open: state.open };
+    for (const l of listeners) l();
+  });
 }
 
 function subscribe(listener: () => void): () => void {
