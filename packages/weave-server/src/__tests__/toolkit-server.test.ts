@@ -161,6 +161,35 @@ describe('daemon /toolkit routes', () => {
     expect((await disable()).pack.enabled).toBe(false); // 幂等
   });
 
+  it('POST enable 后 GET /installations 出项目档 plugin 行；disable 后消失', async () => {
+    const list = async (): Promise<
+      Array<{ kind: string; name: string; key?: string; projectId: number | null; scope: string; harness: string }>
+    > =>
+      (
+        (await (await fetch(url('/installations'))).json()) as {
+          installations: Array<{
+            kind: string;
+            name: string;
+            key?: string;
+            projectId: number | null;
+            scope: string;
+            harness: string;
+          }>;
+        }
+      ).installations;
+    await fetch(url(`/projects/${projectId}/toolkit/weave-plugin-creator/enable`), { method: 'POST' });
+    const on = (await list()).filter((r) => r.kind === 'plugin' && r.name === 'weave-plugin-creator');
+    expect(on).toHaveLength(1);
+    expect(on[0]).toMatchObject({
+      projectId,
+      scope: 'project',
+      harness: 'claude',
+      key: 'weave-plugin-creator@weave',
+    });
+    await fetch(url(`/projects/${projectId}/toolkit/weave-plugin-creator/disable`), { method: 'POST' });
+    expect((await list()).filter((r) => r.kind === 'plugin' && r.name === 'weave-plugin-creator')).toHaveLength(0);
+  });
+
   it('POST uninstall：200 返回后置状态；未知包 404', async () => {
     const res = await fetch(url(`/projects/${projectId}/toolkit/weave-plugin-creator/uninstall`), {
       method: 'POST',

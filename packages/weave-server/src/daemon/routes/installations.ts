@@ -151,18 +151,19 @@ export async function handleInstallationRoutes(
       }
     }
     for (const pack of toolkit?.packs ?? []) {
-      if (!pack.installed) continue;
+      // 插件包按项目启用（CC 包的全局安装是 enable 的前置，不是独立落点）：
+      // 安装位置 = 该包在本项目 enabled 的项目档行。
+      if (!pack.enabled) continue;
       const harness = pack.targets[0];
       if (!harness) continue;
-      const key = pack.key ?? pack.name;
-      const asUser = { kind: 'plugin' as const, name: pack.name, key, scope: 'user' as const, harness };
-      const scopes = pack.scopes;
-      if (!scopes || scopes.length === 0) {
-        userRow(asUser);
-      } else {
-        if (scopes.includes('user')) userRow(asUser);
-        if (scopes.includes('project')) pushRow({ ...base, ...asUser, scope: 'project' });
-      }
+      pushRow({
+        ...base,
+        kind: 'plugin',
+        name: pack.name,
+        key: pack.key ?? pack.name,
+        scope: 'project',
+        harness,
+      });
     }
   }
 

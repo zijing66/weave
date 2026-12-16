@@ -28,7 +28,7 @@ import {
   type MarketRow,
 } from '@/lib/market-rows';
 import { harnessUiOf } from '@/lib/harness-meta';
-import { registerInvalidator } from '@/lib/sse';
+import { registerInvalidator, subscribeFrame } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/dict';
@@ -260,6 +260,20 @@ export function MarketModal({
     [reloadInstallations],
   );
 
+  // 项目档资产走 watch 缓存（最终一致）：安装响应先回、watch 账稍后才落，
+  // asset 帧到即重拉一次位置快照补上返显。
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribeFrame('asset', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => reloadInstallations(), 250);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [reloadInstallations]);
+
   /** 拉一个库的资产进缓存（已缓存则跳过）。 */
   const loadLibrary = useCallback(
     async (id: number): Promise<LibraryAssets> => {
@@ -429,7 +443,8 @@ export function MarketModal({
       );
     } else if (row.file) {
       await onInstallFileAsset(row.file, target.scope, project);
-    } else if (row.plugin && project) {
+    } else if (row.plugin) {
+      if (!project) throw new Error(t('market.pluginProjectOnly'));
       await onInstallPlugin(row.plugin, project);
     }
     reloadInstallations();
@@ -441,7 +456,8 @@ export function MarketModal({
     target: { scope: AssetScope; projectId: number | null; agent: AssetAgent },
   ): Promise<void> => {
     const project = target.projectId !== null ? projects.find((p) => p.id === target.projectId) ?? null : null;
-    if (row.plugin && project) {
+    if (row.plugin) {
+      if (!project) throw new Error(t('market.pluginProjectOnly'));
       await onUninstallPlugin(row.plugin, project);
     } else if (row.shared) {
       await onUninstallMcp(row.name, target.scope, row.shared.harness, project);
@@ -1679,7 +1695,9 @@ function InstallTargetPicker({
   const surfaces = attrs.surfaces;
   /** 共享行 harness 固定（来源实配的 harness）；其余行可切 harness。 */
   const sharedHarness = row.shared?.harness;
-  const [agent, setAgent] = useState<AssetAgent>(sharedHarness ?? surfaces[0]?.harness ?? 'claude');
+  const [agent, setAgent] = useState<AssetAgent>(
+    sharedHarness ?? row.plugin?.targets[0] ?? surfaces[0]?.harness ?? 'claude',
+  );
   const activeAgent = sharedHarness ?? agent;
   const agentScopes = surfaces.find((s) => s.harness === activeAgent)?.scopes ?? [];
 
@@ -1696,7 +1714,8 @@ function InstallTargetPicker({
   };
 
   const loading = installState === 'loading';
-  const anySlider = projects.length > 0 || agentScopes.includes('user');
+  const showGlobal = !isPlugin && agentScopes.includes('user');
+  const anySlider = projects.length > 0 || showGlobal;
 
   return (
     <div className="space-y-1.5 rounded bg-neutral-950/60 p-2">
@@ -1720,14 +1739,16 @@ function InstallTargetPicker({
             ))}
           </div>
         )}
-        <span className="text-10 text-neutral-600">{t('market.sliderTip')}</span>
+        <span className="text-10 text-neutral-600">
+          {isPlugin ? t('market.pluginProjectOnly') : t('market.sliderTip')}
+        </span>
       </div>
       {!anySlider && <p className="text-11 text-neutral-600">{t('market.chooseProjectCapsule')}</p>}
       {anySlider && (
         <div className="space-y-1">
           {/* 全局（user 档）行：与「已装 N 处」同账——徽标把 user 档计进去，
               这里就得有对应的行可看可卸，否则数目对不上。 */}
-          {agentScopes.includes('user') && (
+          {showGlobal && (
             <InstallLevelSlider
               name={t('market.locationGlobal')}
               agent={activeAgent}

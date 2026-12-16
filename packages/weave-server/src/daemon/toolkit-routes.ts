@@ -69,6 +69,7 @@ export async function handleToolkitRoutes(
             ? await deps.toolkit.disable(projectId, packId, source ?? undefined)
             : await deps.toolkit.uninstall(projectId, packId, source ?? undefined);
       deps.dataBus?.emit({ key: 'toolkit' });
+      deps.dataBus?.emit({ key: 'installations' });
       sendJson(res, 200, result);
     } catch (err) {
       fail(err);
