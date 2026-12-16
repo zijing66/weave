@@ -187,6 +187,7 @@ export function untarEntries(buf: Buffer): TarEntry[] {
 class ProgressEstimator {
   private totalBytes = 1;
   private doneBytes = 0;
+  private lastReportAt = 0;
   private readonly samples: Array<{ at: number; done: number }> = [];
 
   constructor(
@@ -201,6 +202,8 @@ class ProgressEstimator {
   add(bytes: number): void {
     this.doneBytes += bytes;
     const now = Date.now();
+    if (now - this.lastReportAt < 5000) return;
+    this.lastReportAt = now;
     this.samples.push({ at: now, done: this.doneBytes });
     if (this.samples.length > 20) this.samples.shift();
     const ratio = Math.min(0.99, this.doneBytes / this.totalBytes);
