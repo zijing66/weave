@@ -76,6 +76,7 @@ import type { WorktreeGitExec } from './worktree.js';
 import { DAEMON_HOST } from './port.js';
 import { handleAuthRoutes } from './auth-routes.js';
 import { handleShareAdminRoutes, handleShareGuestRoutes } from './share-routes.js';
+import { applyRateLimit } from './rate-limit.js';
 import { issueShareSession, shareAccessOf, shareCookie, touchViewer, viewerIdOf } from './share-auth.js';
 import type { ShareAccessVerifier } from '../runtime/terminal/ws-endpoint.js';
 import { handleAiRoutes } from './ai-routes.js';
@@ -460,6 +461,10 @@ async function handleRequest(
   const viaApi = pathname.startsWith('/api/') || pathname === '/api';
   if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
   else if (pathname === '/api') pathname = '/';
+
+  // 通用限流切面：命中登记路由即计账，超限 429 快速失败（不读 body/不查库/
+  // 不校验凭据）。接新接口只在 rate-limit.ts 的 RATE_LIMIT_ROUTES 登记一行。
+  if (applyRateLimit(req, res, pathname)) return;
 
   // /health — unauthenticated; used for port probing and single-instance checks.
   if (pathname === '/health' && req.method === 'GET') {

@@ -20,7 +20,6 @@ import { narrationSurfaceFor } from '../surfaces.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
 import { HARNESS_LIFECYCLE, isHarness } from '@weavecode/core';
 import { allRecentDanmaku, broadcastDanmaku, danmakuEpoch, recentDanmaku } from './danmaku-bus.js';
-import { danmakuLimitGc, danmakuSendAllowed } from './danmaku-rate-limit.js';
 import type { WeaveServerDeps } from './server.js';
 
 function sessionTitleOf(deps: WeaveServerDeps, sessionId: string): string {
@@ -150,12 +149,6 @@ export async function handleShareAdminRoutes(
   // 分享会话都看见同一条；不按会话各造一条（那会让同一句话在墙上 N 份）。
   // sender 缺省「主人」；sessionTitle 只是来源标注（无目标会话 = 空）。
   if (pathname === '/shares/danmaku' && req.method === 'POST') {
-    const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
-    danmakuLimitGc();
-    if (!danmakuSendAllowed(ip)) {
-      sendJson(res, 429, { error: 'Too many danmaku' });
-      return true;
-    }
     let body: { text?: unknown; sender?: unknown };
     try {
       body = (await readJson(req)) as { text?: unknown; sender?: unknown };
@@ -426,14 +419,8 @@ export async function handleShareGuestRoutes(
   }
 
   // POST /share/:id/danmaku —— 访客发弹幕（进内存广播账；正文 200 字、名字 24 字）。
-  // 压测闸：按 IP 固定窗口限流，熔断期 429 快速失败（不做任何解析）。
+  // 限流由 server.ts 的通用限流切面统一过闸（rate-limit.ts 登记路由）。
   if (pathname === `/share/${shareId}/danmaku` && req.method === 'POST') {
-    const ip = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
-    danmakuLimitGc();
-    if (!danmakuSendAllowed(ip)) {
-      sendJson(res, 429, { error: 'Too many danmaku' });
-      return true;
-    }
     if (shareAccessOf(deps.auth.sessionSecret(), req.headers)?.shareId !== shareId) {
       sendJson(res, 401, { error: 'Share session expired' });
       return true;
