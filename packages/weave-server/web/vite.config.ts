@@ -68,6 +68,22 @@ export default defineConfig(({ command }) => ({
         ws: true,
         secure: false,
       },
+      // 实时画面：JPEG 帧通道 / WebRTC 信令（本机与联邦）都是 WS，dev 9527 必须逐条转发。
+      '/screen/ws': {
+        target: 'https://127.0.0.1:6420',
+        ws: true,
+        secure: false,
+      },
+      '/screen/signal': {
+        target: 'https://127.0.0.1:6420',
+        ws: true,
+        secure: false,
+      },
+      '/federation/screen': {
+        target: 'https://127.0.0.1:6420',
+        ws: true,
+        secure: false,
+      },
       // 证书下载（登录页链接是相对 /cert）：dev 面没有这条路由，不转发就会
       // 落进 SPA fallback 返回 index.html——装证书装到手的却是一份 HTML。
       '/cert': {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Monitor, X } from 'lucide-react';
+import { Maximize2, Minimize2, Monitor, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
+import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 /**
@@ -34,6 +35,13 @@ type PreviewState =
 
 const MAX_RETRIES = 3;
 
+type ResolutionValue = 'smooth' | 'standard' | 'sharp';
+const RES_PRESETS: Record<ResolutionValue, { maxWidth: number; quality: number; fps: number }> = {
+  smooth: { maxWidth: 640, quality: 50, fps: 10 },
+  standard: { maxWidth: 1280, quality: 60, fps: 15 },
+  sharp: { maxWidth: 1920, quality: 80, fps: 20 },
+};
+
 function initialTransport(target: ScreenTarget): 'webrtc' | 'jpeg' {
   return target.transport ?? (target.source === 'browser' || !target.source ? 'webrtc' : 'jpeg');
 }
@@ -52,10 +60,16 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
   /** 失败后重试。 */
   const [nonce, setNonce] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
+  const [fit, setFit] = useState(true);
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const [resolution, setResolution] = useState<ResolutionValue>('standard');
+  const pendingConfigRef = useRef<{ maxWidth: number; quality: number; fps: number } | null>(null);
 
   useEffect(() => {
     setTransport(initialTransport(target));
     setHasFrame(false);
+    setNatural(null);
+    pendingConfigRef.current = null;
     setWindows([]);
     setWindowId(null);
     setState('starting');
@@ -131,6 +145,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
       ws = socket;
       wsRef.current = socket;
       socket.onopen = () => {
+        if (pendingConfigRef.current) {
+          socket.send(JSON.stringify({ type: 'config', ...pendingConfigRef.current }));
+          pendingConfigRef.current = null;
+        }
         if (target.source !== 'desktop') return;
         socket.send(JSON.stringify({ type: 'windows' }));
         if (windowId !== null) socket.send(JSON.stringify({ type: 'select-window', windowId }));
@@ -169,6 +187,7 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
             canvas.width = bitmap.width;
             canvas.height = bitmap.height;
           }
+          setNatural((prev) => (prev && prev.w === bitmap.width && prev.h === bitmap.height ? prev : { w: bitmap.width, h: bitmap.height }));
           canvas.getContext('bitmaprenderer')?.transferFromImageBitmap(bitmap);
           if (!firstFrame) {
             firstFrame = true;
@@ -220,7 +239,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
         const video = videoRef.current;
         if (!video) return;
         video.srcObject = ev.streams[0] ?? new MediaStream([ev.track]);
-        video.onloadeddata = markFrame;
+        video.onloadeddata = () => {
+          if (video.videoWidth && video.videoHeight) setNatural({ w: video.videoWidth, h: video.videoHeight });
+          markFrame();
+        };
         void video.play().then(markFrame).catch(() => {});
       };
       peer.onicecandidate = (ev) => {
@@ -270,6 +292,17 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
   /** 失败详情的人话：macOS 权限拒绝给去系统设置的指引（pane 在观看端，开不了 A 的设置）。 */
   const detailText = (raw: string | null): string | null =>
     raw?.startsWith('permission-denied') ? t('preview.permissionDenied') : raw;
+
+  const applyResolution = (value: ResolutionValue): void => {
+    setResolution(value);
+    pendingConfigRef.current = RES_PRESETS[value];
+    if (transport === 'jpeg' && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'config', ...pendingConfigRef.current }));
+      pendingConfigRef.current = null;
+    } else if (transport === 'webrtc') {
+      setTransport('jpeg');
+    }
+  };
 
   const statusText =
     state === 'starting'
@@ -334,6 +367,28 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
             ))}
           </select>
         )}
+        <Tooltip label={t('preview.resolution')}>
+          <select
+            aria-label={t('preview.resolution')}
+            value={resolution}
+            onChange={(e) => applyResolution(e.target.value as ResolutionValue)}
+            className="max-w-24 shrink-0 rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
+          >
+            <option value="smooth">{t('settings.previewSmooth')}</option>
+            <option value="standard">{t('settings.previewStandard')}</option>
+            <option value="sharp">{t('settings.previewSharp')}</option>
+          </select>
+        </Tooltip>
+        <Tooltip label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}>
+          <button
+            type="button"
+            aria-label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}
+            onClick={() => setFit((v) => !v)}
+            className="shrink-0 rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-100"
+          >
+            {fit ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+          </button>
+        </Tooltip>
         <button
           type="button"
           aria-label={t('common.close')}
@@ -343,12 +398,25 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        {transport === 'webrtc' ? (
-          <video ref={videoRef} muted playsInline autoPlay className="block h-full w-full object-contain" />
-        ) : (
-          <canvas ref={canvasRef} className="block h-full w-full object-contain" />
-        )}
+      <div className={cn('relative min-h-0 flex-1', fit ? 'overflow-hidden' : 'overflow-auto')}>
+        <div className={cn(fit ? 'h-full w-full' : 'flex min-h-full min-w-full items-center justify-center')}>
+          {transport === 'webrtc' ? (
+            <video
+              ref={videoRef}
+              muted
+              playsInline
+              autoPlay
+              className={cn('block', fit ? 'h-full w-full object-contain' : 'max-w-none shrink-0')}
+              style={!fit && natural ? { width: natural.w, height: natural.h } : undefined}
+            />
+          ) : (
+            <canvas
+              ref={canvasRef}
+              className={cn('block', fit ? 'h-full w-full object-contain' : 'max-w-none shrink-0')}
+              style={!fit && natural ? { width: natural.w, height: natural.h } : undefined}
+            />
+          )}
+        </div>
         {!hasFrame && (
           <div className="absolute inset-0 grid place-items-center text-xs text-neutral-500">
             {state === 'failed' ? (detailText(detail) ?? t('preview.failed')) : t('preview.waiting')}

@@ -197,7 +197,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
             <div
               key={rect.paneId}
               className={cn(
-                'absolute overflow-hidden rounded-md border border-edge/[0.2] bg-black/90',
+                'absolute overflow-hidden rounded-lg border-2 border-neutral-500/80 bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8)]',
                 sepDrag ? 'transition-none' : 'transition-[left,top,width,height] duration-150 ease-out',
               )}
               style={{
