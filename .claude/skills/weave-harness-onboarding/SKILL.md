@@ -35,17 +35,18 @@ metadata:
 
 ### 0.3 前端组件复用与镜像债
 
-- 新控件先查 `components/ui/`（Tooltip / Input / AnchorPopover / Button / Card 等；`ConfirmDialog` 在 `components/ConfirmDialog.tsx`，不在 `ui/`）；弹层/对话框走共享基元（`Dialog` / `Overlay` 为计划 P1 新增，当前存量弹层为待迁移债），不各自 `fixed inset-0` + `createPortal`。
+- 新控件先查 `components/ui/`（22 个基元，含 `table.tsx`；`ConfirmDialog` 在 `components/ConfirmDialog.tsx`，不在 `ui/`）；弹层/对话框走共享基元（`Dialog` / `Overlay` 为计划 P1 新增，当前存量弹层为待迁移债），不各自 `fixed inset-0` + `createPortal`。
+- 弹窗/分屏/拖拽复用已落地的 `components/popup/core/*` 与 `PopupWindowPage` / `PopupWindowChooser` / `PopupWindowsPanel` / `PaneLayoutGrid` / `usePaneDrag`（`pane-layout.ts` 唯一实现在 `popup/core`），不另起窗口记录、布局或拖拽模型。
 - 不新增 harness 专属组件、硬编码 harness 列表或默认 claude；从会话/项目/能力矩阵取 harness。
 - 服务端状态统一 TanStack Query + SSE 失效；`useState + useEffect` 只留 UI 态（新增 `useEffect` 内调 API 即违规）。
 - 巨型组件按职责拆；picker / 文件浏览 / 预览脚手架合并为共享组件（计划 P1-2）。
-- web 数据镜像（`harness-meta.tsx` / `lifecycle.ts`）是**存量债**：过渡期改 core 表必须同步并跑 `lifecycle-mirror.test.ts`（覆盖 lifecycle 三表 + `dotDir`）；收敛目标 = 服务端派生 descriptor（计划 P1-1），图标/动效/配色保留 web 展示资产。`api/statusline.ts` 是 statusline 配置类型镜像，不随元数据镜像删除，另行收敛。
+- web 数据镜像（`harness-meta.tsx` / `lifecycle.ts`）是**存量债**：过渡期改 core 表必须同步并跑 `lifecycle-mirror.test.ts`（覆盖 lifecycle 三表 + `dotDir`）；收敛目标 = 服务端派生 descriptor（计划 P1-1），图标/动效/配色保留 web 展示资产（含 `HarnessIcon.tsx`、`index.css` 动效与 agy `runningIcon`）。`api/statusline.ts` 是 statusline 配置类型镜像，不随元数据镜像删除，另行收敛。
 
 ### 0.4 改动自检（提交前）
 
 1. grep 本次改动：`=== 'claude'`、`!== 'claude'`、`?? 'claude'`、`|| 'claude'`、`harness: 'claude'`、`['claude','codex']`、`(asset|plugin|pluginState)Surface(For|Of)\('claude'\)`、`/.claude/`、`enum: ['claude','codex']`、`agent ??`、`runtime` 新字段（**兼容归一与测试除外**）。
 2. 每个 harness 相关入口（读写）：有显式 `harness` 或实体上下文吗？缺上下文会 400 吗？错误语义 400/409/501 对吗？
-3. 组件：复用了既有基元/共享组件吗（`components/ui/`、`components/ConfirmDialog.tsx`）？有没有新起 harness 专属分支或硬编码列表？新增 `useEffect` 内是否调 API？是否出现 `fixed inset-0` + `createPortal` 或自建 Dialog/Overlay？
+3. 组件：复用了既有基元/共享组件吗（`components/ui/` 含 `table.tsx`、`components/ConfirmDialog.tsx`、`components/popup/**` 共享弹窗模型）？有没有新起 harness 专属分支或硬编码列表？新增 `useEffect` 内是否调 API？是否出现 `fixed inset-0` + `createPortal` 或自建 Dialog/Overlay？
 4. 镜像表：改到 core `HARNESS_*` 表了吗？web 镜像同步了吗？
 5. 能力闸：新增/改动槽时 null 是否配齐原因（messaging 面内不支持通道 = `MessagingSurface.unsupportedReasons`，其余归能力矩阵/面字段）？前端是否只读能力矩阵？
 6. 活体验证：只读探针，**daemon 由用户手动启动**（会话不代启；需停必须优雅停机，不硬杀）；测试隔离，不碰真实配置/令牌/超级代理仓。
