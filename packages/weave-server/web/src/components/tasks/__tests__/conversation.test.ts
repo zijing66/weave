@@ -1808,9 +1808,10 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     expect(cached?.find((e) => e.narration === true)?.cachedAt).toBeTypeOf('number');
   });
 
-  it('「有更新」判据：服务端已读位置与最新消息 id 两侧都有且不一致才亮', () => {
+  it('「有更新」判据：已读位置早于最新助手消息才亮（已读可落在用户开轮事件上）', () => {
     expect(hasUpdateOf(5, 5)).toBe(false);
     expect(hasUpdateOf(5, 6)).toBe(true);
+    expect(hasUpdateOf(11, 10)).toBe(false);
     expect(hasUpdateOf(null, 6)).toBe(false);
     expect(hasUpdateOf(undefined, 6)).toBe(false);
     expect(hasUpdateOf(5, null)).toBe(false);

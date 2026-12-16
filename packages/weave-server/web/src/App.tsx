@@ -296,7 +296,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     }
     return map;
   }, [allSessions, failedDeliveries, inflightCounts, draftIds]);
-  /** 有「有更新」会话的项目（会话卡同判据：服务端已读位置 ≠ 最新消息 id；
+  /** 有「有更新」会话的项目（会话卡同判据：服务端已读位置早于最新助手回复；
    *  右栏正打开着的会话与已关闭的会话不算）。 */
   const hasUpdateByProject = useMemo(() => {
     const r = parseRoute(path);

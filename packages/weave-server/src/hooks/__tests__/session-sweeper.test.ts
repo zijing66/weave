@@ -307,7 +307,7 @@ describe('unboundRetentionOf — 未建档实例充当会话卡的保留期', ()
   });
 });
 
-describe('lastMessageEventId — 最新一条对话消息的事件 id', () => {
+describe('lastMessageEventId — 最新一条助手侧对话消息的事件 id', () => {
   const push = (sessionId: string, eventType: string, raw: Record<string, unknown>): number => {
     sessions.touch(sessionId, projectId);
     return events.insert({
@@ -321,34 +321,38 @@ describe('lastMessageEventId — 最新一条对话消息的事件 id', () => {
   const lastOf = (sessionId: string): number | null | undefined =>
     sessions.listWithCounts().find((s) => s.sessionId === sessionId)?.lastMessageEventId;
 
-  it('只认对话消息：开轮 prompt / 闭轮总结 / 压缩收尾；工具事件、通知、task-notification、空正文不算', () => {
+  it('只认助手侧消息：闭轮总结 / 压缩收尾；用户开轮气泡、工具事件、通知、task-notification、空正文不算', () => {
     push('m1', 'SessionStart', {});
     expect(lastOf('m1')).toBeNull();
-    const ups = push('m1', 'UserPromptSubmit', { prompt: 'hello' });
-    expect(lastOf('m1')).toBe(ups);
+    push('m1', 'UserPromptSubmit', { prompt: 'hello' });
+    expect(lastOf('m1')).toBeNull();
     push('m1', 'PostToolUse', { tool_name: 'Bash' });
     push('m1', 'Notification', {});
     push('m1', 'UserPromptSubmit', { prompt: '<task-notification>done</task-notification>' });
     push('m1', 'UserPromptSubmit', { prompt: '' });
     push('m1', 'Stop', { last_assistant_message: '' });
-    expect(lastOf('m1')).toBe(ups);
+    expect(lastOf('m1')).toBeNull();
     const stop = push('m1', 'Stop', { last_assistant_message: 'answer' });
     expect(lastOf('m1')).toBe(stop);
     const compact = push('m1', 'SessionStart', { source: 'compact' });
+    expect(lastOf('m1')).toBe(compact);
+    push('m1', 'UserPromptSubmit', { prompt: 'again' });
     expect(lastOf('m1')).toBe(compact);
     push('m1', 'SessionStart', { source: 'resume' });
     expect(lastOf('m1')).toBe(compact);
   });
 
   it('?ids= 增量补丁同口径', () => {
-    const ups = push('m2', 'UserPromptSubmit', { prompt: 'hi' });
+    push('m2', 'UserPromptSubmit', { prompt: 'hi' });
+    expect(sessions.listWithCounts(undefined, ['m2'])[0]!.lastMessageEventId).toBeNull();
+    const stop = push('m2', 'Stop', { last_assistant_message: 'ok' });
     const row = sessions.listWithCounts(undefined, ['m2'])[0]!;
-    expect(row.lastMessageEventId).toBe(ups);
+    expect(row.lastMessageEventId).toBe(stop);
   });
 
-  it('unreadCountsSince：按偏移之后数对话消息（同判据：task-notification/空正文不算）', () => {
+  it('unreadCountsSince：按偏移之后数助手侧对话消息（用户开轮、task-notification、空正文不算）', () => {
     const a1 = push('u1', 'UserPromptSubmit', { prompt: 'hi' });
-    push('u1', 'Stop', { last_assistant_message: 'ok' });
+    const s1 = push('u1', 'Stop', { last_assistant_message: 'ok' });
     push('u1', 'PostToolUse', { tool_name: 'Bash' });
     push('u1', 'UserPromptSubmit', { prompt: '<task-notification>x</task-notification>' });
     push('u1', 'UserPromptSubmit', { prompt: '' });
@@ -356,25 +360,30 @@ describe('lastMessageEventId — 最新一条对话消息的事件 id', () => {
     push('u1', 'Stop', { last_assistant_message: 'ok2' });
     push('u1', 'SessionStart', { source: 'compact' });
     const c1 = push('u2', 'UserPromptSubmit', { prompt: 'yo' });
-    expect(sessions.unreadCountsSince({ u1: a1 })).toEqual({ u1: 4 });
-    expect(sessions.unreadCountsSince({ u1: a1, u2: c1 })).toEqual({ u1: 4, u2: 0 });
+    expect(sessions.unreadCountsSince({ u1: a1 })).toEqual({ u1: 3 });
+    expect(sessions.unreadCountsSince({ u1: s1 })).toEqual({ u1: 2 });
+    expect(sessions.unreadCountsSince({ u1: a1, u2: c1 })).toEqual({ u1: 3, u2: 0 });
     expect(sessions.unreadCountsSince({})).toEqual({});
   });
 
-  it('markRead：夹到最新消息、单调只增；lastReadEventId 随行下发；unreadCountsFor 按服务端已读位置计数', () => {
+  it('markRead：夹到最新对话消息（含用户开轮）、单调只增；lastReadEventId 随行下发；unreadCountsFor 按服务端已读位置计数', () => {
     const a1 = push('r1', 'UserPromptSubmit', { prompt: 'hi' });
     const s1 = push('r1', 'Stop', { last_assistant_message: 'ok' });
     const rowOf = () => sessions.listWithCounts(undefined, ['r1'])[0]!;
     expect(rowOf().lastReadEventId).toBeNull();
-    // 缺省标到当前最新消息
+    // 缺省标到当前最新对话消息
     expect(sessions.markRead('r1')).toEqual({ lastReadEventId: s1, changed: true });
     expect(rowOf().lastReadEventId).toBe(s1);
     // 已到最新：再标不回退、不报变化
     expect(sessions.markRead('r1', a1)).toEqual({ lastReadEventId: s1, changed: false });
-    // 新消息到达：未读 1 条；越界 id 被夹到最新消息
+    // 用户开轮推进已读位置（最新对话消息 = 开轮事件）：未读仍为 0
     const a2 = push('r1', 'UserPromptSubmit', { prompt: 'again' });
+    expect(sessions.markRead('r1')).toEqual({ lastReadEventId: a2, changed: true });
+    expect(sessions.unreadCountsFor(['r1'])).toEqual({ r1: 0 });
+    // 助手回复到达：未读 1 条；越界 id 被夹到最新消息
+    const s2 = push('r1', 'Stop', { last_assistant_message: 'ok2' });
     expect(sessions.unreadCountsFor(['r1'])).toEqual({ r1: 1 });
-    expect(sessions.markRead('r1', 999999)).toEqual({ lastReadEventId: a2, changed: true });
+    expect(sessions.markRead('r1', 999999)).toEqual({ lastReadEventId: s2, changed: true });
     expect(sessions.unreadCountsFor(['r1'])).toEqual({ r1: 0 });
     // 无对话消息的会话：markRead 不动
     push('r2', 'SessionStart', {});

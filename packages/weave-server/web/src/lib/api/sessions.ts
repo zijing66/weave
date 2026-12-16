@@ -29,8 +29,8 @@ export interface SessionRow {
   /** 最新回合以失败收尾且其后无实质活动（listWithCounts 填充）——状态机判 failed
    *  （卡片/项目卡红框提示）；StopFailure 后的 Notification 哑事件不顶掉它。 */
   lastTurnFailed?: boolean;
-  /** 最新一条对话消息的事件 id（listWithCounts 填充；判据同 conversationOf）：
-   *  会话卡「有更新」标识拿它跟服务端已读位置比对。 */
+  /** 最新一条助手侧对话消息（闭轮/压缩收尾）的事件 id（listWithCounts 填充）：
+   *  会话卡「有更新」标识拿它跟服务端已读位置比对（用户开轮气泡不计入）。 */
   lastMessageEventId?: number | null;
   /** 上次打开该会话时看到的最新对话消息事件 id（跨终端共享的已读位置；
    *  NULL = 从未在任何终端打开过 → 不提醒）。 */

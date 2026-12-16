@@ -46,8 +46,8 @@ export interface SessionRow {
   /** 还没等到用户 prompt（listWithCounts 派生）——编排的会话选择器按它排除短
    *  有效期会话，与 autoDeleteAt 的档位同一判据。 */
   promptless?: boolean;
-  /** 最新一条对话消息（开轮/闭轮/压缩收尾，判据同 web conversationOf）的事件 id：
-   *  会话卡「有更新」标识拿它跟服务端已读位置比对。 */
+  /** 最新一条助手侧对话消息（闭轮/压缩收尾）的事件 id：会话卡「有更新」标识拿它
+   *  跟服务端已读位置比对。用户开轮气泡自带投递状态（排队中/发送中/已发出），不计入。 */
   lastMessageEventId?: number | null;
   /** 上次打开该会话时看到的最新对话消息事件 id（跨终端共享的已读位置；
    *  NULL = 从未在任何终端打开过 → 不提醒）。 */
@@ -150,8 +150,13 @@ function turnActivitySql(alias: string): string {
 /**
  * 「对话消息」的事件类型与载荷判据（与 web conversationOf 同口径）：开轮（非空
  * prompt 且非 task-notification）、闭轮（非空 last_assistant_message）、压缩收尾笔。
+ * `repliesOnly` = 只取助手侧（闭轮 + 压缩收尾）：会话卡「有更新」与未读数只算
+ * 助手回复——用户开轮气泡当前有投递状态（排队中/发送中/已发出），计进来会让青色
+ * 「有更新」盖掉它应当显示的状态。
  */
-function conversationEventSpecs(): Array<{ type: string; cond: (alias: string) => string }> {
+function conversationEventSpecs(
+  repliesOnly = false,
+): Array<{ type: string; cond: (alias: string) => string }> {
   const specs: Array<{ type: string; cond: (alias: string) => string }> = [];
   const prompt = (a: string): string =>
     `COALESCE(json_extract(${a}.payload, '$.raw.prompt'), '') != '' AND COALESCE(json_extract(${a}.payload, '$.raw.prompt'), '') NOT LIKE '<task-notification>%'`;
@@ -163,7 +168,7 @@ function conversationEventSpecs(): Array<{ type: string; cond: (alias: string) =
     openTypes.add(l.open);
     for (const t of l.close) closeTypes.add(t);
   }
-  for (const t of openTypes) specs.push({ type: t, cond: prompt });
+  if (!repliesOnly) for (const t of openTypes) specs.push({ type: t, cond: prompt });
   for (const t of closeTypes) specs.push({ type: t, cond: summary });
   for (const c of Object.values(HARNESS_COMPACTION)) {
     if (c.end && c.endSource) {
@@ -177,13 +182,13 @@ function conversationEventSpecs(): Array<{ type: string; cond: (alias: string) =
 }
 
 /**
- * 「最新一条对话消息」的 SQL（判据见 conversationEventSpecs）。按事件类型各取
- * 最新一条再取最大——单条 OR 谓词的 MAX(id) 用不上 (session_id, event_type, id)
+ * 「最新一条助手侧对话消息」的 SQL（判据见 conversationEventSpecs(true)）。按事件
+ * 类型各取最新一条再取最大——单条 OR 谓词的 MAX(id) 用不上 (session_id, event_type, id)
  * 索引，会扫该会话全部事件（实测 9.4 万条 54ms）；分类型 ORDER BY id DESC LIMIT 1
  * 走索引倒扫，命中即停。0 = 没有对话消息。
  */
 function lastMessageEventSql(): string {
-  const parts = conversationEventSpecs().map(({ type, cond }, n) => {
+  const parts = conversationEventSpecs(true).map(({ type, cond }, n) => {
     const a = `lm${n}`;
     return `COALESCE((SELECT ${a}.id FROM hook_events ${a} WHERE ${a}.session_id = s.session_id AND ${a}.event_type = '${type}' AND ${cond(a)} ORDER BY ${a}.id DESC LIMIT 1), 0)`;
   });
@@ -363,7 +368,7 @@ export class SessionRepository {
     });
   }
 
-  /** 单会话最新一条对话消息的事件 id（判据同 lastMessageEventSql）；无消息 = null。 */
+  /** 单会话最新一条对话消息（含用户开轮）的事件 id——已读位置的夹取上界；无消息 = null。 */
   latestMessageEventIdOf(sessionId: string): number | null {
     const parts = conversationEventSpecs().map(({ type, cond }, n) => {
       const a = `lm${n}`;
@@ -419,16 +424,16 @@ export class SessionRepository {
   }
 
   /**
-   * 各会话在给定偏移（上次打开时的最后消息 id）之后还有多少条对话消息——判据同
-   * lastMessageEventSql。按事件类型走 (session_id, event_type, id) 索引区间计数；
-   * 一次查询批量算完（会话卡「有更新」角标的未读数）。
+   * 各会话在给定偏移（上次打开时的最后消息 id）之后还有多少条助手侧对话消息——
+   * 判据同 lastMessageEventSql。按事件类型走 (session_id, event_type, id) 索引区间
+   * 计数；一次查询批量算完（会话卡「有更新」角标的未读数）。
    */
   unreadCountsSince(offsets: Readonly<Record<string, number>>): Record<string, number> {
     const entries = Object.entries(offsets).filter(
       ([sid, after]) => sid !== '' && Number.isFinite(after) && after > 0,
     );
     if (entries.length === 0) return {};
-    const specs = conversationEventSpecs();
+    const specs = conversationEventSpecs(true);
     const counts = specs
       .map(({ type, cond }, n) => {
         const a = `uc${n}`;

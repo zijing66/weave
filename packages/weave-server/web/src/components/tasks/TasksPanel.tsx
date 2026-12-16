@@ -19,7 +19,7 @@ import { registerInvalidator } from '@/lib/sse';
 import { harnessUiOf } from '@/lib/harness-meta';
 import { Combobox } from '@/components/ui/combobox';
 import { sessionLabel } from '@/lib/hook-payload';
-import { SessionList, byActivity } from './SessionList';
+import { SessionList, byActivity, filterSessionsByName } from './SessionList';
 import { SessionMessages } from './SessionMessages';
 import type { LifecycleGroup } from './build-lifecycle-groups';
 import { HARNESS_LIFECYCLE } from './lifecycle';
@@ -36,7 +36,8 @@ import {
 } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { useSessionStatus } from './session-status-store';
-import { AlertTriangle, ExternalLink, Loader2, Plus, X } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Loader2, Plus, Search, X } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { useToast } from '@/components/Toast';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
@@ -201,6 +202,14 @@ export function TasksPanel({
     const keep = (s: SessionRow): boolean => harnessFilter === '' || s.harness === harnessFilter;
     return [...projectSessions.filter(keep), ...startupEntries.filter(keep)];
   }, [projectSessions, startupEntries, harnessFilter]);
+
+  /** 会话名称过滤（前端子串匹配）：只作用于列表与计数，不动 `sessions`——选中、
+      新建等待、终端跟移都按全量账走，过滤掉的行不会卡住它们。 */
+  const [nameFilter, setNameFilter] = useState('');
+  const visibleSessions = useMemo(
+    () => (sessions === null ? null : filterSessionsByName(sessions, nameFilter)),
+    [sessions, nameFilter],
+  );
 
   /** 会话行的同步影子：等「转绿」时要现读最新行，拿不到下一次 render 的闭包。 */
   const sessionsRef = useRef(sessions);
@@ -614,6 +623,8 @@ export function TasksPanel({
       void fb.run(
         `newSession:${projectId}`,
         async () => {
+          // 新会话卡片要落进列表（等转绿/跟移都看得到它）：名称过滤先清掉
+          setNameFilter('');
           if (headlessNewSession || webMode) {
             // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话。
             const res = await api.startHeadlessSession(projectId, harness);
@@ -1170,15 +1181,36 @@ export function TasksPanel({
         className="flex w-full max-lg:min-h-0 max-lg:flex-1 lg:shrink-0 flex-col gap-2 overflow-y-auto border-r-0 lg:border-r border-edge/[0.06] pr-0 lg:pr-3"
       >
         {/* 头行容器查询（.tasks-head 见 index.css）：侧栏可拖、容器窄 ≠ 视口窄。
-            恒单行不换行：退场次序（用户裁决）= 按钮文字先退（图标+tooltip 兜底）→
-            下拉收缩截断（文字不隐藏）→ 计数退场 → 刷新按钮恒居右不退场。 */}
-        <div className="tasks-head flex min-w-0 items-center gap-x-2">
+            退场次序（用户裁决）= 按钮文字先退（图标+tooltip 兜底）→ 下拉收缩截断
+            （文字不隐藏）→ 计数退场 → 刷新按钮恒居右不退场。名称搜索框窄容器
+            （<420px）换到第二行独占整行，宽容器回到「新建会话」左侧同排。 */}
+        <div className="tasks-head flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
           <h3 className="shrink-0 whitespace-nowrap text-sm font-semibold text-neutral-200">
             {t('tasks.listTitle')}
           </h3>
           <span className="new-session-count shrink-0 text-11 text-neutral-500">
-            {sessions === null ? t('hooks.loading') : String(sessions.length)}
+            {visibleSessions === null ? t('hooks.loading') : String(visibleSessions.length)}
           </span>
+          {/* 会话名称过滤：前端子串匹配，只过滤列表行与计数；选中态与右栏不受影响。 */}
+          <div className="session-search relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-600" />
+            <Input
+              value={nameFilter}
+              onChange={(e) => setNameFilter(e.target.value)}
+              placeholder={t('tasks.sessionSearchPlaceholder')}
+              className="w-full rounded border border-edge/[0.1] bg-neutral-950 py-1 pl-7 pr-6 text-11 text-neutral-100 focus:border-violet-500/40 focus:outline-none"
+            />
+            {nameFilter && (
+              <button
+                type="button"
+                aria-label={t('tasks.fileClearSearch')}
+                onClick={() => setNameFilter('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-neutral-600 hover:text-neutral-300"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
           {/* 新建会话：不依赖已开终端——落点由终端后端自决（复用本项目的 pane
               分屏，没有就新开一个；连实例都没开时服务端报因，前端 toast 转达）。
               弹层恒列本项目选中的全部 harness（起不了的置灰并在行里说明原因），
@@ -1222,7 +1254,7 @@ export function TasksPanel({
             title={t('tasks.harnessFilterAll')}
             placeholder={t('tasks.harnessFilterAll')}
             clearLabel={t('tasks.harnessFilterAll')}
-            className="min-w-0 max-w-36 shrink rounded bg-neutral-900 px-1 py-0.5 text-10"
+            className="min-w-0 max-w-36 flex-1 rounded bg-neutral-900 px-1 py-0.5 text-10"
             options={harnesses.map((h) => ({ value: h.id, label: harnessUiOf(h.id).label }))}
           />
           <RefreshIconButton
@@ -1235,14 +1267,16 @@ export function TasksPanel({
           />
         </div>
         {/* 拉取失败走全局 toast（store 层弹、自动消失），不再常驻红条 */}
-        {sessions === null ? (
+        {visibleSessions === null || sessions === null ? (
           // 首拉未回：会话行骨架（形状同真实行），比转圈更能顶住首屏
           <SkeletonRows rows={8} className="p-0" />
         ) : sessions.length === 0 ? (
           <p className="text-xs text-neutral-600">{t('tasks.emptySessions')}</p>
+        ) : visibleSessions.length === 0 ? (
+          <p className="text-xs text-neutral-600">{t('tasks.sessionSearchEmpty')}</p>
         ) : (
           <SessionList
-            sessions={sessions}
+            sessions={visibleSessions}
             statuses={statuses}
             selectedId={selectedId}
             highlightId={highlightId}

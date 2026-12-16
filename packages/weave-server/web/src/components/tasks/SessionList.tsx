@@ -149,6 +149,16 @@ export function byActivity(a: SessionRow, b: SessionRow, statuses?: ReadonlyMap<
   );
 }
 
+/** 名称过滤：按列表显示名（sessionLabel）大小写不敏感子串匹配；空查询原样返回。 */
+export function filterSessionsByName<T extends Pick<SessionRow, 'title' | 'sessionId'>>(
+  sessions: readonly T[],
+  query: string,
+): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return sessions.slice();
+  return sessions.filter((s) => sessionLabel(s.title, s.sessionId).toLowerCase().includes(q));
+}
+
 /** 一个终端块：块头（终端标识）+ 成员行（块内保持活动序）。 */
 export interface TerminalBlock {
   kind: 'block';
@@ -620,7 +630,7 @@ export function SessionList({
     const inflight = inflightOf(s.sessionId);
     // 最新回合报错并入 failed 档（消息图标同一格、同一红框样式——2026-12-13 用户裁决）
     const failed = failedOf(s.sessionId) + (s.lastTurnFailed === true ? 1 : 0);
-    // 「有更新」：服务端已读位置 ≠ 最新消息 id；正打开着的会话（右栏对话）与
+    // 「有更新」：服务端已读位置早于最新助手回复；正打开着的会话（右栏对话）与
     // 已关闭的会话（进程已不在）不提示
     const hasUpdate =
       !selected &&

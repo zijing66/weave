@@ -802,7 +802,8 @@
 }
 
 /* 会话头行容器查询：侧栏可拖、容器窄 ≠ 视口窄。窄时新建会话按钮文字先退场
-   （图标 + tooltip 兜底），下拉收缩截断、刷新按钮恒居右不退场。 */
+   （图标 + tooltip 兜底），下拉收缩截断、刷新按钮恒居右不退场。名称搜索框：
+   窄容器（<420px）换到第二行独占整行，宽容器回到「新建会话」左侧同排。 */
 .tasks-head {
   container-type: inline-size;
 }
@@ -820,6 +821,19 @@
 @container (min-width: 260px) {
   .tasks-head .new-session-count {
     display: inline;
+  }
+}
+.tasks-head .session-search {
+  order: 10;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+@container (min-width: 420px) {
+  .tasks-head .session-search {
+    order: 0;
+    flex: 1 1 96px;
+    min-width: 96px;
+    max-width: 200px;
   }
 }
 

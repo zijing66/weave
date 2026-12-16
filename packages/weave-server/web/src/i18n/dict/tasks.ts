@@ -10,6 +10,8 @@ export const tasksZh = {
   'tasks.newSession': '新建会话',
   'tasks.newSessionTip': '起一个新会话',
   'tasks.harnessFilterAll': '全部 harness',
+  'tasks.sessionSearchPlaceholder': '搜索会话名称…',
+  'tasks.sessionSearchEmpty': '没有匹配的会话',
   'tasks.newSessionNoHarness': '本项目还没有接入任何 harness——重跑 weave init 选一个',
   'tasks.newSessionFailed': '新建会话失败：{error}',
   'tasks.newSessionStarting': '正在新建会话…',
@@ -827,6 +829,8 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.newSession': 'New session',
   'tasks.newSessionTip': 'Start a new session',
   'tasks.harnessFilterAll': 'All harnesses',
+  'tasks.sessionSearchPlaceholder': 'Search session names…',
+  'tasks.sessionSearchEmpty': 'No matching sessions',
   'tasks.newSessionNoHarness':
     'No harness is integrated in this project yet — re-run weave init and pick one',
   'tasks.newSessionFailed': 'Failed to start a new session: {error}',

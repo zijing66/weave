@@ -175,7 +175,8 @@ function sessionKeyRange(sessionId: string): IDBKeyRange | null {
   return IDBKeyRange.bound(`${sessionId}|`, `${sessionId}|￿`, false, false);
 }
 
-/** 会话卡「有更新」判据：服务端已读位置与该会话最新消息不一致（缺任一侧不亮）。 */
+/** 会话卡「有更新」判据：服务端已读位置早于最新一条助手侧消息（缺任一侧不亮）。
+ *  已读位置可以落在用户开轮事件上（比上一条助手消息新），故用大小比较而非不等。 */
 export function hasUpdateOf(
   lastReadEventId: number | null | undefined,
   lastMessageEventId: number | null | undefined,
@@ -183,7 +184,7 @@ export function hasUpdateOf(
   return (
     lastReadEventId != null &&
     lastMessageEventId != null &&
-    lastReadEventId !== lastMessageEventId
+    lastMessageEventId > lastReadEventId
   );
 }
 

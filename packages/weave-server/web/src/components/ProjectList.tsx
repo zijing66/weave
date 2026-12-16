@@ -120,7 +120,7 @@ interface ProjectListProps {
   /** 该项目下会话的消息信号（会话行消息图标同款三态汇总）：失败红 > 在途 amber
    *  > 草稿 blue，一次只亮一档；null = 无信号不占位。 */
   messageSignalOf?: (projectId: number) => { kind: 'failed' | 'inflight' | 'draft'; n: number } | null;
-  /** 该项目下有「有更新」的会话（服务端已读位置 ≠ 最新消息 id）：卡片青色呼吸边框。 */
+  /** 该项目下有「有更新」的会话（服务端已读位置早于最新助手回复）：卡片青色呼吸边框。 */
   hasUpdateOf?: (projectId: number) => boolean;
   /** Row 快速操作：该项目已打开的终端数（可见屏幕，后端自定单位；0 = 无角标）。 */
   terminalsOf?: (projectId: number) => number;
