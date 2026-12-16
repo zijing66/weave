@@ -108,7 +108,7 @@ function scan(diff) {
         const value = m[1] ?? m[0];
         if (PLACEHOLDER.test(value)) continue;
         // 身份类发现（真实用户名路径）打印也走「只出长度」形——mask 的首尾字符
-        // 会漏出用户名碎片（如 redacted__ → …AO），对该类别等于没脱敏。
+        // 会漏出用户名碎片（如 Alice.Smith → …th），对该类别等于没脱敏。
         findings.block.push({
           kind,
           file,
