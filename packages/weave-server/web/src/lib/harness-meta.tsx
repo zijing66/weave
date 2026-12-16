@@ -1,6 +1,10 @@
-import type { ComponentType } from 'react';
+import { useId, type ComponentType } from 'react';
 import { Asterisk, Loader2 } from 'lucide-react';
 import type { Harness } from '@weavecode/core/harness';
+
+/** Antigravity 官方标记「行星弧轨」剪影的路径（单色与彩色两形共用）。 */
+const ANTIGRAVITY_PATH =
+  'M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z';
 
 /**
  * Antigravity 官方标记（antigravity.google/favicon.svg 的主形，蓝 #3186FF）：
@@ -10,7 +14,32 @@ function AntigravityMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 136 136" fill="currentColor" aria-hidden="true" className={className}>
       <g transform="translate(12 10)">
-        <path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" />
+        <path d={ANTIGRAVITY_PATH} />
+      </g>
+    </svg>
+  );
+}
+
+/**
+ * Antigravity TUI 彩色标记（黄/橙/红 → 绿/青 → 蓝/紫渐变）：运行态卷闸门刷新用，
+ * 静默态仍是单色 AntigravityMark。
+ */
+function AntigravityColorMark({ className }: { className?: string }) {
+  const uid = useId().replace(/:/g, '');
+  return (
+    <svg viewBox="0 0 136 136" aria-hidden="true" className={className}>
+      <defs>
+        <linearGradient id={uid} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#f2a23a" />
+          <stop offset="22%" stopColor="#ef5a3e" />
+          <stop offset="45%" stopColor="#7cc251" />
+          <stop offset="62%" stopColor="#43aeab" />
+          <stop offset="80%" stopColor="#4a80ea" />
+          <stop offset="100%" stopColor="#9c5b97" />
+        </linearGradient>
+      </defs>
+      <g transform="translate(12 10)">
+        <path fill={`url(#${uid})`} d={ANTIGRAVITY_PATH} />
       </g>
     </svg>
   );
@@ -50,6 +79,8 @@ export interface HarnessUi {
   source: string;
   /** 会话状态图标（lucide 图标，或本文件内的 harness 专属 SVG 标记）。 */
   icon: ComponentType<{ className?: string }>;
+  /** 运行态彩色图标（可选；缺省沿用 icon 单色）。 */
+  runningIcon?: ComponentType<{ className?: string }>;
   /** 图标运行态色。 */
   iconRunning: string;
   /** 图标静默态色。 */
@@ -93,10 +124,11 @@ export const HARNESS_UI = {
     badge: 'border-blue-800/50 bg-blue-900/40 text-blue-300',
     source: 'bg-blue-900/40 text-blue-300',
     icon: AntigravityMark,
+    runningIcon: AntigravityColorMark,
     iconRunning: 'text-blue-400',
     iconIdle: 'text-blue-400/45',
     runAnimation: 'harness-run-antigravity',
-    breatheAnimation: 'harness-breathe',
+    breatheAnimation: '',
     dotDir: '.agents',
   },
 } satisfies Record<Harness, HarnessUi>;
