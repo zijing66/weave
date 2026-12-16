@@ -30,27 +30,53 @@ export function Tooltip(props: {
   /** 水平对齐（仅上下侧生效）：缺省锚点居中；'end' = 弹层右缘对齐锚点右缘
    *  （右下角控件用，居中会让弹层横到锚点左侧之外、悬在移动路径上）。 */
   align?: 'center' | 'end';
+  /** 可交互（缺省 false = 纯提示、鼠标穿透）：弹层可选中复制，指针移入弹层不收起。 */
+  interactive?: boolean;
   children: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<number | null>(null);
   const [box, setBox] = useState<TipBox | null>(null);
   // 触屏没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave（手指抬起不发它），
   // tooltip 会一直挂着关不掉——coarse 指针干脆不响应 hover/focus 显示。
   const coarse = useMediaQuery('(pointer: coarse)');
 
+  const cancelHide = (): void => {
+    if (hideTimer.current != null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  };
+  useEffect(() => cancelHide, []);
+
   const show = (): void => {
     // label 缺席 = 调用方此刻无话可说（如能力支持时不给理由）：不摆空壳框
     if (props.label == null || props.label === '') return;
     if (coarse) return;
+    cancelHide();
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
     // 测量值先回 CSS 域存账，定位计算全在 CSS 域做（量纲纪律见 lib/font-scale.ts）。
     const anchor = cssRect(r);
     setBox({ anchor, side: props.side ?? 'bottom', align: props.align ?? 'center', pos: null });
   };
-  const hide = (): void => setBox(null);
+  const hideNow = (): void => {
+    cancelHide();
+    setBox(null);
+  };
+  const hide = (): void => {
+    if (!props.interactive) {
+      setBox(null);
+      return;
+    }
+    cancelHide();
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = null;
+      setBox(null);
+    }, 160);
+  };
 
   // 弹层渲染后量实际尺寸定最终位置（pos 落状态，重渲不会被打回 -9999）：
   // 上下侧先夹水平，再判垂直放不放得下、放不下翻侧；左右侧同理竖向夹取+横向翻侧
@@ -121,6 +147,8 @@ export function Tooltip(props: {
           <div
             ref={tipRef}
             role="tooltip"
+            onMouseEnter={props.interactive ? cancelHide : undefined}
+            onMouseLeave={props.interactive ? hideNow : undefined}
             style={{
               position: 'fixed',
               left: box.pos?.left ?? -9999,
@@ -130,7 +158,10 @@ export function Tooltip(props: {
               // CJK 逐字换行成竖排（浮球组实测）——钉死 max-content 保住测量宽。
               width: 'max-content',
             }}
-            className="pointer-events-none z-[90] max-w-64 rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac [overflow-wrap:anywhere] break-words"
+            className={cn(
+              'z-[90] max-w-64 rounded-lg border border-edge/[0.12] bg-neutral-900 px-2.5 py-1.5 text-11 leading-4 text-neutral-300 shadow-mac [overflow-wrap:anywhere] break-words',
+              props.interactive ? 'pointer-events-auto select-text' : 'pointer-events-none',
+            )}
           >
             {props.label}
           </div>,

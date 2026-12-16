@@ -652,7 +652,7 @@ export function SessionList({
     return (
       <Tooltip
         className="w-full"
-        label={droppingId === s.sessionId ? t('tasks.dropTip') : sessionLabel(s.title, s.sessionId)}
+        label={droppingId === s.sessionId ? t('tasks.dropTip') : undefined}
       >
         <div
           role="button"
@@ -701,34 +701,45 @@ export function SessionList({
             droppingId === s.sessionId && 'border-dashed border-blue-400/70 bg-blue-500/10',
           )}
         >
-        {/* 状态图标：运行中 = harness 跑马灯动效（claude 星芒旋 /
-            codex 六边形脉动），打开/失败 = 同形静态（失败走红框+消息图标，
-            不换状态点），关闭/终止 = 状态点 */}
-        <SessionStatusIcon status={status} harness={s.harness} />
-
         {editingId === s.sessionId ? (
-          <Input
-            ref={inputRef}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitRename();
-              if (e.key === 'Escape') setEditingId(null);
-            }}
-            onClick={(e) => e.stopPropagation()}
-            placeholder={t('tasks.renamePlaceholder')}
-            className="min-w-0 flex-1 rounded border border-blue-500/40 bg-neutral-950 px-1.5 py-0.5 text-xs text-neutral-100 focus:outline-none"
-          />
+          <>
+            <SessionStatusIcon status={status} harness={s.harness} />
+            <Input
+              ref={inputRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitRename();
+                if (e.key === 'Escape') setEditingId(null);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              placeholder={t('tasks.renamePlaceholder')}
+              className="min-w-0 flex-1 rounded border border-blue-500/40 bg-neutral-950 px-1.5 py-0.5 text-xs text-neutral-100 focus:outline-none"
+            />
+          </>
         ) : (
           <>
-            {/* 第 1 行：名称 + 悬停操作（basis-full 徽标组强制换到第 2 行）。
-                名称按文字撑开（不 flex-1 吃整行）、16rem 封顶截断——所有卡片
-                的截断点一致；卡片窄到摆不下时按钮组整组折到下一行右对齐
-                （ml-auto），折行跟卡片实际宽度走，与视口断点无关。 */}
-            <span className="min-w-0 max-w-[16rem] truncate text-xs font-medium text-neutral-200">
-              {sessionLabel(s.title, s.sessionId)}
-            </span>
+            {/* 第 1 行：状态图标 + 名称（同一行不折行，名称过长省略号，tooltip 跟标题
+                且可选中复制）+ 悬停操作（basis-full 徽标组强制换到第 2 行）。名称按
+                文字撑开（不 flex-1 吃整行）、16rem 封顶截断——所有卡片的截断点一致；
+                卡片窄到摆不下时按钮组整组折到下一行右对齐（ml-auto），折行跟卡片
+                实际宽度走，与视口断点无关。 */}
+            <div className="flex min-w-0 items-center gap-2">
+              {/* 状态图标：运行中 = harness 跑马灯动效（claude 星芒旋 /
+                  codex 六边形脉动），打开/失败 = 同形静态（失败走红框+消息图标，
+                  不换状态点），关闭/终止 = 状态点 */}
+              <SessionStatusIcon status={status} harness={s.harness} />
+              <Tooltip
+                label={sessionLabel(s.title, s.sessionId)}
+                interactive
+                className="min-w-0"
+              >
+                <span className="min-w-0 max-w-[16rem] truncate text-xs font-medium text-neutral-200">
+                  {sessionLabel(s.title, s.sessionId)}
+                </span>
+              </Tooltip>
+            </div>
             <span className="ml-auto flex shrink-0 items-center gap-1 [&_svg]:pointer-events-none">
               {/* 双开告警：同一会话有多个活实例（Web 终端 PTY + 外部终端 resume），
                   两份进程写同一份转录——纯指示，处置走卡片/对话头部的「关闭」。 */}
