@@ -24,15 +24,6 @@ const RECONCILE_INTERVAL_MS = 60_000;
  * WMI 断链 spawn Host → 握手 → 三向对账。daemon 崩溃/重启期间 Host 独立存活。
  */
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function resolveHostEntry(): { path: string; isTs: boolean } {
   const js = fileURLToPath(new URL('./host-entry.js', import.meta.url));
   if (existsSync(js)) return { path: js, isTs: false };
@@ -428,11 +419,10 @@ export class RuntimeSupervisor {
   }
 
   /** 僵尸 Host 占着 pipe（收不到 shutdown、也不自退）时按 pid 清掉，新 Host 才绑得上。
-   *  pid 先信落盘记录；记录缺失（旧版 Host 不写 pid）就按命令行扫本数据目录的
-   *  host-entry 进程。一个都找不到 = 静默。 */
+   *  只认命令行含 host-entry 且指向本数据目录的进程——落盘 pid 可能已被系统复用
+   *  给别的进程，光看 pid 判活会误杀。一个都找不到 = 静默。 */
   private async killStaleHost(): Promise<void> {
-    const recorded = this.recordedHostPid();
-    const pids = recorded !== null && pidAlive(recorded) ? [recorded] : this.scanHostPids();
+    const pids = this.scanHostPids();
     if (pids.length === 0) return;
     this.log(`killing unresponsive runtime host (pid ${pids.join(', ')})`);
     for (const pid of pids) {
@@ -444,16 +434,6 @@ export class RuntimeSupervisor {
     }
     // 让内核放开 pipe 再起新进程
     await new Promise((r) => setTimeout(r, 1_000));
-  }
-
-  private recordedHostPid(): number | null {
-    try {
-      const file = `${dataRoots(this.dataDir).data}/runtime-host.json`;
-      const rec = JSON.parse(readFileSync(file, 'utf8')) as { pid?: number };
-      return typeof rec.pid === 'number' && rec.pid > 0 ? rec.pid : null;
-    } catch {
-      return null;
-    }
   }
 
   /** 命令行含 host-entry 且指向本数据目录的 node 进程（同步；只在恢复路径跑）。 */

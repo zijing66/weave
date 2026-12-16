@@ -255,11 +255,12 @@ describe('RuntimeSupervisor 守护', () => {
     expect(sup.status.phase).toBe('idle');
   });
 
-  it('stopHost 连不上时按落盘 pid 清僵尸 Host（shutdown 送不进去）', async () => {
+  it('stopHost 连不上时按命令行扫出僵尸 Host 并清掉（shutdown 送不进去）', async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-    mkdirSync(dataRoots(dataDir).data, { recursive: true });
-    writeFileSync(join(dataRoots(dataDir).data, 'runtime-host.json'), JSON.stringify({ hostId: 'x', pid: child.pid }));
+    // 命令行带 host-entry 与本数据目录：扫描判据认的就是这两样
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'host-entry', dataDir], {
+      stdio: 'ignore',
+    });
     const sup = makeSupervisor();
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
     const stopping = sup.stopHost();
