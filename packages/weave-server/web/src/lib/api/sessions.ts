@@ -29,6 +29,12 @@ export interface SessionRow {
   /** 最新回合以失败收尾且其后无实质活动（listWithCounts 填充）——状态机判 failed
    *  （卡片/项目卡红框提示）；StopFailure 后的 Notification 哑事件不顶掉它。 */
   lastTurnFailed?: boolean;
+  /** 最新一条对话消息的事件 id（listWithCounts 填充；判据同 conversationOf）：
+   *  会话卡「有更新」标识拿它跟服务端已读位置比对。 */
+  lastMessageEventId?: number | null;
+  /** 上次打开该会话时看到的最新对话消息事件 id（跨终端共享的已读位置；
+   *  NULL = 从未在任何终端打开过 → 不提醒）。 */
+  lastReadEventId?: number | null;
   /** claude 注册表判活：false=进程确死（判 terminated）；null=查不到登记（codex 等）不猜。 */
   pidAlive?: boolean | null;
   /** 该会话所在的**可见屏幕**（终端里的一块屏）；null = 反查不到（没分组信息）。 */
@@ -317,6 +323,18 @@ export const sessionApi = {
     const qs = q.toString();
     return apiFetch<SessionListResult>(`/sessions${qs ? `?${qs}` : ''}`);
   },
+  /** 各会话按服务端已读位置之后的未读对话消息数（只算给定 id）。 */
+  unreadCounts: (sessionIds: readonly string[]): Promise<Record<string, number>> =>
+    apiFetch<{ counts: Record<string, number> }>('/sessions/unread-counts', {
+      method: 'POST',
+      body: JSON.stringify({ sessionIds }),
+    }).then((r) => r.counts ?? {}),
+  /** 标记已读到 `eventId`（缺省 = 当前最新对话消息）：跨终端共享的已读位置。 */
+  markSessionRead: (sessionId: string, eventId?: number): Promise<{ lastReadEventId: number | null }> =>
+    apiFetch<{ lastReadEventId: number | null }>(
+      `/sessions/${encodeURIComponent(sessionId)}/read`,
+      { method: 'POST', body: JSON.stringify(eventId != null ? { eventId } : {}) },
+    ),
   /** dashboard 改名：写 pendingTitle，下次 hook 下发时生效。 */
   renameSession: (sessionId: string, title: string): Promise<SessionRow> =>
     apiFetch<{ session: SessionRow }>(

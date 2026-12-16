@@ -175,6 +175,18 @@ function sessionKeyRange(sessionId: string): IDBKeyRange | null {
   return IDBKeyRange.bound(`${sessionId}|`, `${sessionId}|￿`, false, false);
 }
 
+/** 会话卡「有更新」判据：服务端已读位置与该会话最新消息不一致（缺任一侧不亮）。 */
+export function hasUpdateOf(
+  lastReadEventId: number | null | undefined,
+  lastMessageEventId: number | null | undefined,
+): boolean {
+  return (
+    lastReadEventId != null &&
+    lastMessageEventId != null &&
+    lastReadEventId !== lastMessageEventId
+  );
+}
+
 /**
  * 写：条目按「连续同批到达段」切块（每段 ≤ CONV_CHUNK_MAX，键 = 段尾有事件的
  * eventId；补采条目（无 eventId）跟着前面的事件段走），每拍立即落盘。

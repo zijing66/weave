@@ -46,6 +46,12 @@ export interface SessionRow {
   /** 还没等到用户 prompt（listWithCounts 派生）——编排的会话选择器按它排除短
    *  有效期会话，与 autoDeleteAt 的档位同一判据。 */
   promptless?: boolean;
+  /** 最新一条对话消息（开轮/闭轮/压缩收尾，判据同 web conversationOf）的事件 id：
+   *  会话卡「有更新」标识拿它跟服务端已读位置比对。 */
+  lastMessageEventId?: number | null;
+  /** 上次打开该会话时看到的最新对话消息事件 id（跨终端共享的已读位置；
+   *  NULL = 从未在任何终端打开过 → 不提醒）。 */
+  lastReadEventId?: number | null;
 }
 
 /** 没等到用户 prompt 的新会话快过期窗（ms）= 1 小时：新建会话要看得见，但无 prompt
@@ -139,6 +145,49 @@ function turnActivitySql(alias: string): string {
   }
   const list = [...types].map((t) => `'${t}'`).join(',');
   return `${alias}.event_type IN (${list})`;
+}
+
+/**
+ * 「对话消息」的事件类型与载荷判据（与 web conversationOf 同口径）：开轮（非空
+ * prompt 且非 task-notification）、闭轮（非空 last_assistant_message）、压缩收尾笔。
+ */
+function conversationEventSpecs(): Array<{ type: string; cond: (alias: string) => string }> {
+  const specs: Array<{ type: string; cond: (alias: string) => string }> = [];
+  const prompt = (a: string): string =>
+    `COALESCE(json_extract(${a}.payload, '$.raw.prompt'), '') != '' AND COALESCE(json_extract(${a}.payload, '$.raw.prompt'), '') NOT LIKE '<task-notification>%'`;
+  const summary = (a: string): string =>
+    `COALESCE(json_extract(${a}.payload, '$.raw.last_assistant_message'), '') != ''`;
+  const openTypes = new Set<string>();
+  const closeTypes = new Set<string>();
+  for (const l of Object.values(HARNESS_LIFECYCLE)) {
+    openTypes.add(l.open);
+    for (const t of l.close) closeTypes.add(t);
+  }
+  for (const t of openTypes) specs.push({ type: t, cond: prompt });
+  for (const t of closeTypes) specs.push({ type: t, cond: summary });
+  for (const c of Object.values(HARNESS_COMPACTION)) {
+    if (c.end && c.endSource) {
+      specs.push({
+        type: c.end,
+        cond: (a) => `COALESCE(json_extract(${a}.payload, '$.raw.source'), '') = '${c.endSource}'`,
+      });
+    }
+  }
+  return specs;
+}
+
+/**
+ * 「最新一条对话消息」的 SQL（判据见 conversationEventSpecs）。按事件类型各取
+ * 最新一条再取最大——单条 OR 谓词的 MAX(id) 用不上 (session_id, event_type, id)
+ * 索引，会扫该会话全部事件（实测 9.4 万条 54ms）；分类型 ORDER BY id DESC LIMIT 1
+ * 走索引倒扫，命中即停。0 = 没有对话消息。
+ */
+function lastMessageEventSql(): string {
+  const parts = conversationEventSpecs().map(({ type, cond }, n) => {
+    const a = `lm${n}`;
+    return `COALESCE((SELECT ${a}.id FROM hook_events ${a} WHERE ${a}.session_id = s.session_id AND ${a}.event_type = '${type}' AND ${cond(a)} ORDER BY ${a}.id DESC LIMIT 1), 0)`;
+  });
+  return `MAX(${parts.join(', ')})`;
 }
 
 /** 回合开合用到的事件 id（列表行与单会话同一组）。 */
@@ -246,7 +295,8 @@ export class SessionRepository {
       `(SELECT MAX(e6.id) FROM hook_events e6 WHERE e6.session_id = s.session_id AND ${turnCloseSql('e6')}) AS last_close, ` +
       `(SELECT MAX(e7.id) FROM hook_events e7 WHERE e7.session_id = s.session_id AND ${turnActivitySql('e7')}) AS last_activity, ` +
       '(SELECT MAX(e4.id) FROM hook_events e4 WHERE e4.session_id = s.session_id AND e4.event_type IN (\'Stop\', \'StopFailure\', \'SessionEnd\')) AS last_stop, ' +
-      `(SELECT MAX(e8.id) FROM hook_events e8 WHERE e8.session_id = s.session_id AND ${failCloseSql('e8')}) AS last_fail_close ` +
+      `(SELECT MAX(e8.id) FROM hook_events e8 WHERE e8.session_id = s.session_id AND ${failCloseSql('e8')}) AS last_fail_close, ` +
+      `(${lastMessageEventSql()}) AS last_message_event_id ` +
       'FROM sessions s';
     const where: string[] = [];
     const params: Array<number | string> = [];
@@ -278,6 +328,8 @@ export class SessionRepository {
       const lastStop = (row as { last_stop?: number | null }).last_stop;
       const lastFailClose = (row as { last_fail_close?: number | null }).last_fail_close;
       const lastEventType = (row as { last_event_type?: string | null }).last_event_type;
+      const lastMessageEventId = (row as { last_message_event_id?: number | null })
+        .last_message_event_id;
       return {
         ...toSession(row),
         eventCount: Number((row as { event_count: number }).event_count ?? 0),
@@ -294,6 +346,10 @@ export class SessionRepository {
           (lastActivity == null || Number(lastFailClose) > Number(lastActivity)) &&
           (lastClose == null || Number(lastFailClose) >= Number(lastClose)),
         lastEventType: lastEventType ?? null,
+        lastMessageEventId:
+          lastMessageEventId != null && Number(lastMessageEventId) > 0
+            ? Number(lastMessageEventId)
+            : null,
         hasRun: lastUps != null || lastStop != null,
         // 自动移除时刻（唯一判据/期限实现）两档：没等到用户 prompt（无 ups）的
         // 新会话 1 小时快过期；收到过 prompt 的走 settings `sessions.idleDays`。
@@ -305,6 +361,89 @@ export class SessionRepository {
         promptless: lastUps == null,
       };
     });
+  }
+
+  /** 单会话最新一条对话消息的事件 id（判据同 lastMessageEventSql）；无消息 = null。 */
+  latestMessageEventIdOf(sessionId: string): number | null {
+    const parts = conversationEventSpecs().map(({ type, cond }, n) => {
+      const a = `lm${n}`;
+      return `COALESCE((SELECT ${a}.id FROM hook_events ${a} WHERE ${a}.session_id = ? AND ${a}.event_type = '${type}' AND ${cond(a)} ORDER BY ${a}.id DESC LIMIT 1), 0)`;
+    });
+    const row = this.db
+      .prepare(`SELECT MAX(${parts.join(', ')}) AS id`)
+      .get(...parts.map(() => sessionId)) as { id?: number | null } | undefined;
+    const id = row?.id != null ? Number(row.id) : 0;
+    return id > 0 ? id : null;
+  }
+
+  /**
+   * 标记已读到 `eventId`（缺省 = 当前最新对话消息）：夹到该会话最新消息 id 以内、
+   * 单调只增（多终端并发/乱序不回退）。返回落定值与是否变化（变化才广播）。
+   */
+  markRead(
+    sessionId: string,
+    eventId?: number | null,
+  ): { lastReadEventId: number | null; changed: boolean } {
+    const before = this.getBySessionId(sessionId)?.lastReadEventId ?? null;
+    const latest = this.latestMessageEventIdOf(sessionId);
+    if (latest == null) return { lastReadEventId: before, changed: false };
+    const requested =
+      eventId != null && Number.isFinite(eventId) && eventId > 0
+        ? Math.min(Math.floor(eventId), latest)
+        : latest;
+    if (before != null && before >= requested) {
+      return { lastReadEventId: before, changed: false };
+    }
+    this.db
+      .prepare('UPDATE sessions SET last_read_event_id = ? WHERE session_id = ?')
+      .run(requested, sessionId);
+    return { lastReadEventId: requested, changed: true };
+  }
+
+  /** 各会话按服务端已读位置之后的未读对话消息数（只算给定 id，一次批量）。 */
+  unreadCountsFor(sessionIds: readonly string[]): Record<string, number> {
+    const ids = [...new Set(sessionIds.filter((s) => s !== ''))].slice(0, 200);
+    if (ids.length === 0) return {};
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, last_read_event_id FROM sessions WHERE session_id IN (${ids.map(() => '?').join(',')})`,
+      )
+      .all(...ids) as Array<{ session_id: string; last_read_event_id?: number | null }>;
+    const offsets: Record<string, number> = {};
+    for (const r of rows) {
+      if (r.last_read_event_id != null && Number(r.last_read_event_id) > 0) {
+        offsets[String(r.session_id)] = Number(r.last_read_event_id);
+      }
+    }
+    return this.unreadCountsSince(offsets);
+  }
+
+  /**
+   * 各会话在给定偏移（上次打开时的最后消息 id）之后还有多少条对话消息——判据同
+   * lastMessageEventSql。按事件类型走 (session_id, event_type, id) 索引区间计数；
+   * 一次查询批量算完（会话卡「有更新」角标的未读数）。
+   */
+  unreadCountsSince(offsets: Readonly<Record<string, number>>): Record<string, number> {
+    const entries = Object.entries(offsets).filter(
+      ([sid, after]) => sid !== '' && Number.isFinite(after) && after > 0,
+    );
+    if (entries.length === 0) return {};
+    const specs = conversationEventSpecs();
+    const counts = specs
+      .map(({ type, cond }, n) => {
+        const a = `uc${n}`;
+        return `(SELECT COUNT(*) FROM hook_events ${a} WHERE ${a}.session_id = o.sid AND ${a}.event_type = '${type}' AND ${a}.id > o.off AND ${cond(a)})`;
+      })
+      .join(' + ');
+    const sql =
+      `WITH o(sid, off) AS (VALUES ${entries.map(() => '(?, ?)').join(', ')}) ` +
+      `SELECT o.sid AS sid, ${counts} AS n FROM o`;
+    const rows = this.db
+      .prepare(sql)
+      .all(...entries.flatMap(([sid, after]) => [sid, after])) as Array<{ sid: string; n: number }>;
+    const out: Record<string, number> = {};
+    for (const r of rows) out[String(r.sid)] = Number(r.n ?? 0);
+    return out;
   }
 
   /**
@@ -531,6 +670,8 @@ function toSession(row: Record<string, unknown>): SessionRow {
     createdAt: String(row.created_at),
     notifyChannelIds,
     notifyTargets: parseTargets(row.notify_targets),
+    lastReadEventId:
+      row.last_read_event_id == null ? null : Number(row.last_read_event_id),
   };
 }
 

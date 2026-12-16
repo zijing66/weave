@@ -27,6 +27,7 @@ import {
   writeConvCache,
   pruneConvCache,
   resetConvCacheSigs,
+  hasUpdateOf,
   type ConvEntry,
 } from '../conv-model';
 import {
@@ -1805,6 +1806,15 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     expect(cached?.filter((e) => e.narration === true).map((e) => e.key)).toEqual(['n1']);
     // 旁白条目也记到达时刻（同一条 24h 窗），超窗与事件条目同批清
     expect(cached?.find((e) => e.narration === true)?.cachedAt).toBeTypeOf('number');
+  });
+
+  it('「有更新」判据：服务端已读位置与最新消息 id 两侧都有且不一致才亮', () => {
+    expect(hasUpdateOf(5, 5)).toBe(false);
+    expect(hasUpdateOf(5, 6)).toBe(true);
+    expect(hasUpdateOf(null, 6)).toBe(false);
+    expect(hasUpdateOf(undefined, 6)).toBe(false);
+    expect(hasUpdateOf(5, null)).toBe(false);
+    expect(hasUpdateOf(5, undefined)).toBe(false);
   });
 });
 

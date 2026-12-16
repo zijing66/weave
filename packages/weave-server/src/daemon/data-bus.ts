@@ -22,6 +22,7 @@ export type DataKey =
   | 'sessionLiveness'
   | 'sessionInterrupt'
   | 'sessionEffort'
+  | 'sessionRead'
   | 'webInstance'
   | 'agentInstances'
   | 'launchLive'

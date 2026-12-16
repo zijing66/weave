@@ -38,6 +38,8 @@ import { PaneFramePage } from '@/components/tasks/term-panes/PaneFramePage';
 import { ShareView } from '@/components/share/ShareView';
 import { closeExitedPanes, openPane } from '@/components/tasks/term-panes/term-pane-store';
 import { draftSessionIds, subscribeDraftChanges } from '@/components/tasks/draft-editor';
+import { hasUpdateOf } from '@/components/tasks/conv-model';
+import { isClosedSessionStatus } from '@/components/tasks/session-status';
 import { CategoryBar, type MainCategory, type CategoryBarData } from '@/components/CategoryBar';
 import { CategoryDetail, type Mode, type ResourceView } from '@/components/CategoryDetail';
 import { Badge } from '@/components/ui/badge';
@@ -294,6 +296,19 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     }
     return map;
   }, [allSessions, failedDeliveries, inflightCounts, draftIds]);
+  /** 有「有更新」会话的项目（会话卡同判据：服务端已读位置 ≠ 最新消息 id；
+   *  右栏正打开着的会话与已关闭的会话不算）。 */
+  const hasUpdateByProject = useMemo(() => {
+    const r = parseRoute(path);
+    const openSessionId = r.kind === 'project' ? r.sessionId : null;
+    const set = new Set<number>();
+    for (const s of allSessions ?? []) {
+      if (s.projectId == null || s.sessionId === openSessionId) continue;
+      if (isClosedSessionStatus(sessionStatuses.get(s.sessionId) ?? 'open')) continue;
+      if (hasUpdateOf(s.lastReadEventId, s.lastMessageEventId)) set.add(s.projectId);
+    }
+    return set;
+  }, [allSessions, sessionStatuses, path]);
   /** projectId → 待答问题数（项目行边框预警用；与会话行问答图标同一份数据、
    *  同一个「不含收尾屏」口径）。 */
   const pendingQuestionsByProject = useMemo(() => {
@@ -1182,6 +1197,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       shareStatsOf={(id) => shareStats.get(id)}
       pendingQuestionsOf={(id) => pendingQuestionsByProject.get(id) ?? 0}
       messageSignalOf={(id) => messageSignalByProject.get(id) ?? null}
+      hasUpdateOf={(id) => hasUpdateByProject.has(id)}
       terminalsOf={(id) => terminalCounts[id] ?? 0}
       terminalsHiddenOf={(id) => hiddenCounts[id] ?? 0}
       launchLiveOf={(id) => launchLiveCounts[id] ?? 0}

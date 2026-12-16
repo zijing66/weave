@@ -455,6 +455,21 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         if (p.efforts) rowPush.current.effort = p.efforts;
         land();
       }),
+      // 已读位置（跨终端共享）：别的终端打开会话标已读即推，本端提醒随之熄灭。
+      subscribePush<{ sessionId?: string; lastReadEventId?: number | null }>('sessionRead', (p) => {
+        if (!p?.sessionId) return;
+        const id = p.sessionId;
+        const readId = p.lastReadEventId ?? null;
+        setSessions((prev) =>
+          prev
+            ? prev.map((s) =>
+                s.sessionId === id && (s.lastReadEventId ?? null) !== readId
+                  ? { ...s, lastReadEventId: readId }
+                  : s,
+              )
+            : prev,
+        );
+      }),
       // 待答面绝对值快照（tracker 变化即推）：覆盖出现/作答/手动解除/中断摘面全路径。
       subscribePush<PendingQuestionEntry[]>('sessionQuestions', (entries) => {
         setQuestions(new Map(entries.map((entry) => [entry.sessionId, entry])));

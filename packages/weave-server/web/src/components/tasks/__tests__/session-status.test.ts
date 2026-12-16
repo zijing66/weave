@@ -4,6 +4,7 @@ import {
   countSessionsByHarness,
   deriveSessionStatus,
   hasTurnSignal,
+  isClosedSessionStatus,
   type SessionStatus,
   type StatusInput,
 } from '../session-status';
@@ -367,5 +368,16 @@ describe('countSessionsByHarness', () => {
       { harness: 'claude', running: 0, open: 1 },
     ]);
     expect(countSessionsByHarness([], new Map())).toEqual([]);
+  });
+});
+
+describe('isClosedSessionStatus（已关闭会话不提醒「有更新」）', () => {
+  it('closed / terminated / gone 三态算已关闭；其余不算', () => {
+    for (const s of ['closed', 'terminated', 'gone'] as const) {
+      expect(isClosedSessionStatus(s)).toBe(true);
+    }
+    for (const s of ['running', 'compacting', 'failed', 'open', 'interrupted', 'placeholder'] as const) {
+      expect(isClosedSessionStatus(s)).toBe(false);
+    }
   });
 });

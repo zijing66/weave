@@ -446,6 +446,61 @@ export async function handleHooksRoutes(
     return true;
   }
 
+  // ---- 未读消息数（会话卡「有更新」角标）：按服务端已读位置之后的对话消息计数 ----
+  if (pathname === '/sessions/unread-counts' && req.method === 'POST') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    let sessionIds: string[] = [];
+    try {
+      const body = (await readJson(req)) as { sessionIds?: unknown } | null;
+      const raw = body?.sessionIds;
+      if (Array.isArray(raw)) {
+        sessionIds = raw
+          .filter((v): v is string => typeof v === 'string' && v !== '')
+          .slice(0, 200);
+      }
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    sendJson(res, 200, { counts: deps.hookSessions.unreadCountsFor(sessionIds) });
+    return true;
+  }
+
+  // ---- 标记已读（跨终端共享的已读位置）：打开会话看到最新消息时上报 ----
+  const readMatch = pathname.match(/^\/sessions\/([^/]+)\/read$/);
+  if (readMatch && req.method === 'POST') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const sessionId = decodeURIComponent(readMatch[1]!);
+    if (!deps.hookSessions.getBySessionId(sessionId)) {
+      sendJson(res, 404, { error: 'Session not found' });
+      return true;
+    }
+    let eventId: number | null = null;
+    try {
+      const body = (await readJson(req)) as { eventId?: unknown } | null;
+      if (typeof body?.eventId === 'number' && Number.isFinite(body.eventId) && body.eventId > 0) {
+        eventId = body.eventId;
+      }
+    } catch {
+      // 空 body 合法：缺省标到该会话当前最新对话消息
+    }
+    const result = deps.hookSessions.markRead(sessionId, eventId);
+    if (result.changed) {
+      deps.dataBus?.emit({
+        key: 'sessionRead',
+        payload: { sessionId, lastReadEventId: result.lastReadEventId },
+      });
+    }
+    sendJson(res, 200, { lastReadEventId: result.lastReadEventId });
+    return true;
+  }
+
   const sessionMatch = pathname.match(/^\/sessions\/([^/]+)$/);
   if (sessionMatch && req.method === 'PATCH') {
     if (!deps.hookSessions) {

@@ -145,6 +145,11 @@ export function isSessionBusy(status: SessionStatus): boolean {
   return status === 'running' || status === 'compacting';
 }
 
+/** 进程已不在的会话（正常关闭 / 进程判死 / 转录已丢）：不提醒「有更新」。 */
+export function isClosedSessionStatus(status: SessionStatus): boolean {
+  return status === 'closed' || status === 'terminated' || status === 'gone';
+}
+
 /** 该 harness 有没有可信的「回合开合」信号——`turnOpen` 的可信度看它。
  *  事件名归生命周期表，调用方不认 harness 名（同 `isCompactionEnd` 口径）；
  *  无该信号的 harness 服务端 `turnOpen` 恒 false，那是「未知」不是「已关」。 */

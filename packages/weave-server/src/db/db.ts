@@ -115,7 +115,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   -- [id…] = 只发这些（级联解析单点 = notify-fanout.ts resolveNotifyChannelIds）
   notify_channel_ids TEXT,
   -- 应用通道目标群覆盖（JSON 对象 channelId→群 id）：缺键 = 继承项目
-  notify_targets TEXT
+  notify_targets TEXT,
+  -- 上次打开该会话时看到的最新对话消息事件 id（跨终端共享的已读位置；NULL = 从未打开）
+  last_read_event_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, last_seen_at);
 -- 全局标题搜索的排序（searchByTitle 无 project 前缀，吃不上复合索引左前缀）。
@@ -951,6 +953,9 @@ function migrateSessionsColumns(db: DatabaseSync): void {
   }
   if (!cols.has('notify_targets')) {
     db.exec('ALTER TABLE sessions ADD COLUMN notify_targets TEXT');
+  }
+  if (!cols.has('last_read_event_id')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN last_read_event_id INTEGER');
   }
 }
 

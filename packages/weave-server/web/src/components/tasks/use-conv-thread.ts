@@ -784,6 +784,18 @@ export function useConvThread(deps: {
     if (!entries || entries.length === 0) return;
     writeConvCache(sessionId, entries);
   }, [entries, sessionId]);
+  // 标记已读：对话 entries 尾部最大 eventId 推进时上报服务端（跨终端共享的已读位置）
+  const markedRef = useRef<{ sessionId: string; tail: number }>({ sessionId: '', tail: 0 });
+  useEffect(() => {
+    if (!entries || entries.length === 0) return;
+    let tail = 0;
+    for (const e of entries) if (e.eventId !== undefined && e.eventId > tail) tail = e.eventId;
+    if (tail <= 0) return;
+    const prev = markedRef.current;
+    if (prev.sessionId === sessionId && prev.tail >= tail) return;
+    markedRef.current = { sessionId, tail };
+    void api.markSessionRead(sessionId, tail).catch(() => {});
+  }, [entries, sessionId]);
   /** 最新那条回复（计划也算一条）：缺省只展开它，更早的回复在气泡里收成三行。 */
   const newestAssistantKey = useMemo(() => {
     for (let i = thread.length - 1; i >= 0; i--) {

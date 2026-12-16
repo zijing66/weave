@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AgentBadge } from '@/components/AgentBadge';
 import { AlertTriangle, Archive, Bell, BellRing, Check, ChevronDown, Copy, Cpu, Eye, EyeOff, FileWarning, HardDrive, HelpCircle, Loader2, MemoryStick, MessageSquareText, Pencil, Power, Share2, SquareTerminal, Trash2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useToast } from '@/components/Toast';
 import { api } from '@/lib/api';
@@ -22,8 +23,8 @@ import { usePaneFrames } from './term-panes/pane-transfer';
 import { copyText } from '@/lib/clipboard';
 import type { ActionState } from '@/lib/feedback-core';
 import { errorText } from '@/lib/action-feedback';
-import { STATUS_BADGE, STATUS_KEY, type SessionStatus } from './session-status';
-import { prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
+import { STATUS_BADGE, STATUS_KEY, isClosedSessionStatus, type SessionStatus } from './session-status';
+import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
 import { WatchPicker } from './WatchPicker';
 import { QuestionAnswer } from './QuestionAnswer';
 import { SessionStatusIcon } from './SessionStatusIcon';
@@ -64,6 +65,34 @@ function useDraftSessionIds(): Set<string> {
     return subscribeDraftChanges(sync);
   }, []);
   return ids;
+}
+
+/** 有更新会话的未读消息数（服务端按已读位置之后数对话消息；角标最多 99+）。 */
+function useUnreadCounts(
+  sessions: readonly SessionRow[],
+  selectedId: string | null,
+  statuses: Map<string, SessionStatus>,
+): Map<string, number> {
+  const wanted = useMemo(() => {
+    const out: Array<[string, number]> = [];
+    for (const s of sessions) {
+      if (s.sessionId === selectedId) continue;
+      if (isClosedSessionStatus(statuses.get(s.sessionId) ?? 'open')) continue;
+      if (hasUpdateOf(s.lastReadEventId, s.lastMessageEventId)) {
+        out.push([s.sessionId, s.lastMessageEventId!]);
+      }
+    }
+    return out.sort(([a], [b]) => (a < b ? -1 : 1));
+  }, [sessions, selectedId, statuses]);
+  const key = JSON.stringify(wanted);
+  const query = useQuery({
+    queryKey: ['sessions', 'unread-counts', key],
+    queryFn: () => api.unreadCounts(wanted.map(([sid]) => sid)),
+    enabled: wanted.length > 0,
+    staleTime: 0,
+    retry: false,
+  });
+  return useMemo(() => new Map(Object.entries(query.data ?? {})), [query.data]);
 }
 
 /** 会话行的最后更新时刻：跨天要认得出是哪天——当天只给时刻、昨天标「昨天」、更早
@@ -467,6 +496,7 @@ export function SessionList({
   const inputRef = useRef<HTMLInputElement | null>(null);
   /** 有未发送草稿的会话（输入框里还有字没发出去 → 行首蓝色消息图标）。 */
   const draftIds = useDraftSessionIds();
+  const unreadCounts = useUnreadCounts(sessions, selectedId, statuses);
 
   // ---- 顺序门控：sortedIds 随事件流实时算，落地序只在「成员变化」或周期 tick
   // 时取快照（见 useActivityOrder）——两次快照之间顺序冻结（不随事件实时跳动），
@@ -590,6 +620,13 @@ export function SessionList({
     const inflight = inflightOf(s.sessionId);
     // 最新回合报错并入 failed 档（消息图标同一格、同一红框样式——2026-12-13 用户裁决）
     const failed = failedOf(s.sessionId) + (s.lastTurnFailed === true ? 1 : 0);
+    // 「有更新」：服务端已读位置 ≠ 最新消息 id；正打开着的会话（右栏对话）与
+    // 已关闭的会话（进程已不在）不提示
+    const hasUpdate =
+      !selected &&
+      !isClosedSessionStatus(status) &&
+      hasUpdateOf(s.lastReadEventId, s.lastMessageEventId);
+    const unread = unreadCounts.get(s.sessionId) ?? 0;
     const openTermState = openTerminalStateOf?.(s.sessionId) ?? 'idle';
     const closePaneState = closePaneStateOf?.(s.sessionId) ?? 'idle';
     // 待答问题数不含收尾屏（那不是宿主的问题 tab，是整 call 的落定动作）
@@ -638,16 +675,18 @@ export function SessionList({
           className={cn(
             'group flex w-full min-w-0 flex-wrap cursor-pointer items-center gap-x-2 gap-y-1 rounded-xl border p-2 transition-colors',
             // 最新回合报错（尾气泡红框）→ 行红框，优先级最高（2026-12-11 裁决）——
-            // 盖过选中蓝边与离线虚线，一眼挑出要处理的会话。
+            // 盖过选中蓝边与离线虚线，一眼挑出要处理的会话；「有更新」次之（青色呼吸边框）。
             status === 'failed'
-              ? 'border-red-500/50 bg-red-500/[0.06]'
-              : selected
-                ? 'border-blue-500/50 bg-blue-500/10'
-                : archived
-                  ? 'border-edge/[0.06] bg-neutral-950/70 opacity-60 transition-opacity hover:opacity-100'
-                  : offline
-                    ? 'border-dashed border-edge/30 bg-neutral-900/60 hover:border-edge/40 hover:bg-edge/[0.04]'
-                    : 'border-edge/20 bg-neutral-900/50 hover:border-edge/30 hover:bg-edge/[0.04]',
+              ? 'border-red-500/50 bg-red-500/[0.06] weave-question-breath weave-breath-red'
+              : hasUpdate
+                ? 'border-cyan-400/40 hover:border-cyan-400/50 weave-question-breath weave-breath-cyan'
+                : selected
+                  ? 'border-blue-500/50 bg-blue-500/10'
+                  : archived
+                    ? 'border-edge/[0.06] bg-neutral-950/70 opacity-60 transition-opacity hover:opacity-100'
+                    : offline
+                      ? 'border-dashed border-edge/30 bg-neutral-900/60 hover:border-edge/40 hover:bg-edge/[0.04]'
+                      : 'border-edge/20 bg-neutral-900/50 hover:border-edge/30 hover:bg-edge/[0.04]',
             highlightId === s.sessionId && 'border-rose-400/70',
             droppingId === s.sessionId && 'border-dashed border-blue-400/70 bg-blue-500/10',
           )}
@@ -876,11 +915,19 @@ export function SessionList({
               {cap?.watch && !starting && (
                 <Tooltip
                   label={
-                    watch
-                      ? t('tasks.watchActiveTooltip', {
-                          n: watch.remaining === null ? '∞' : String(watch.remaining),
-                        })
-                      : t('tasks.watchTooltip')
+                    hasUpdate
+                      ? `${t('tasks.hasUpdate')} · ${
+                          watch
+                            ? t('tasks.watchActiveTooltip', {
+                                n: watch.remaining === null ? '∞' : String(watch.remaining),
+                              })
+                            : t('tasks.watchTooltip')
+                        }`
+                      : watch
+                        ? t('tasks.watchActiveTooltip', {
+                            n: watch.remaining === null ? '∞' : String(watch.remaining),
+                          })
+                        : t('tasks.watchTooltip')
                   }
                 >
                   <button
@@ -889,27 +936,41 @@ export function SessionList({
                       e.stopPropagation();
                       setWatchPickerFor(s.sessionId);
                     }}
-                    className={cn(ACTION_BTN, 'relative')}
+                    className={cn(
+                      ACTION_BTN,
+                      'relative',
+                      hasUpdate &&
+                        'border-cyan-400/40 bg-cyan-500/10 text-cyan-300 weave-question-breath weave-breath-cyan hover:border-cyan-400/60 hover:bg-cyan-500/20 hover:text-cyan-200',
+                    )}
                   >
                   <FeedbackIcon
                     state={watchStateOf?.(s.sessionId) ?? 'idle'}
                     className="h-3 w-3"
                     icon={
                       watch ? (
-                        <BellRing className="h-3 w-3 text-amber-300" />
+                        <BellRing
+                          className={cn('h-3 w-3', hasUpdate ? 'text-cyan-300' : 'text-amber-300')}
+                        />
                       ) : (
                         <Bell className="h-3 w-3" />
                       )
                     }
                   />
-                  {watch && (
+                  {hasUpdate && unread > 0 ? (
+                    <span
+                      aria-hidden
+                      className="absolute -right-1.5 -top-1 flex h-3 min-w-3 items-center justify-center rounded-full bg-cyan-500 px-0.5 text-8 font-semibold leading-none text-black"
+                    >
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  ) : watch ? (
                     <span
                       aria-hidden
                       className="absolute -right-1.5 -top-1 flex h-3 min-w-3 items-center justify-center rounded-full bg-amber-500 px-0.5 text-8 font-semibold leading-none text-black"
                     >
                       {watch.remaining === null ? '∞' : watch.remaining}
                     </span>
-                  )}
+                  ) : null}
                   </button>
                 </Tooltip>
               )}

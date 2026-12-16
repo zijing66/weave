@@ -314,8 +314,8 @@
   animation: harness-breathe 1.6s ease-in-out infinite;
 }
 
-/* 项目卡高亮呼吸边框：一明一暗 + 一圈极淡光晕，提示「这里有事」。颜色经
-   --breath-color 取（默认 amber=待答问答；消息信号红/amber/blue 档各自覆写），
+/* 卡片（项目卡 / 会话卡）高亮呼吸边框：一明一暗 + 一圈极淡光晕，提示「这里有事」。颜色经
+   --breath-color 取（默认 amber=待答问答；消息信号红/amber/blue、有更新 cyan 各自覆写），
    keyframes 里不焊死色值——焊死会把 Tailwind 的边框色类整个盖掉。只动
    border-color / box-shadow，不动元素 opacity——内容不许跟着整卡闪。 */
 @keyframes weave-question-breath {
@@ -338,6 +338,9 @@
 }
 .weave-breath-blue {
   --breath-color: rgb(96, 165, 250);
+}
+.weave-breath-cyan {
+  --breath-color: rgb(34, 211, 238);
 }
 
 /* 生成中滚动带：新事件一到，新的那条从下面滚进来顶掉旧的。 */
