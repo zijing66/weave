@@ -40,7 +40,7 @@
 
 **实例侧**：`agent_instances` 加可空列 `launch_entry_id`（migration）。
 
-- harness 落 **`'process'` 字面量**——**不进 `HARNESS_NAMES` 注册表**（进了会催补 core 9 张 satisfies 表 + driver 全套能力槽 + web 镜像表 + init 清扫/事件 adapter 连锁）。仓内先例 = 裸 shell 实例的 `harness='shell'`；字面量收口成常量，注释注明「非 harness 注册表成员，同 'shell' 先例」。
+- harness 落 **`'process'` 字面量**——**不进 `HARNESS_NAMES` 注册表**（进了会催补 core 11 张 HARNESS_* 表（10 张 satisfies + HARNESS_SHELL_DISCARD_GRACE_MS 为 Record）+ driver 全套能力槽 + web 镜像表 + init 清扫/事件 adapter 连锁）。仓内先例 = 裸 shell 实例的 `harness='shell'`；字面量收口成常量，注释注明「非 harness 注册表成员，同 'shell' 先例」。
 - `execution_mode` 用**既有枚举**：web = `'headless'`，external = `'interactive'`（不新造词）。
 - external 实例新增状态 `'launched'`：须补进 `AGENT_INSTANCE_STATUSES` 词表 + 钉死 reconcile 豁免测试（非 headless 行天然不在 `listHeadless()` 对账集，不会被「Host 不再报」误判 failed）。external 不追踪退出、不进 metrics/WS 流、stop 置灰（daemon 无句柄——宿主拥有进程）。
 

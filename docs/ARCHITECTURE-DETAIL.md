@@ -24,22 +24,22 @@
 
 ## §2 能力槽与 statusline / logs 面
 
-二十二能力槽（init / events / assets / resume / detect / plugins / pluginState / messaging / questions / capture / statusline / logs / config / edits / images / narration / commands / provision / liveness / rewind / activity / usage）+ `HarnessRegistry` 统一装配。`driver.ts` 的 `HarnessCapability` 是能力槽唯一权威，server/cli/web 不自造槽清单。harness 专属实现各自落 `weave-harness/src/<name>/`（claude/、codex/），server/cli 只做装配编排，不写 harness 硬编码。「不支持也是面」：能力为 null 时同时给 `unsupportedReasons`，让前端能渲染「为什么置灰」。
+二十四能力槽（init / events / assets / resume / detect / plugins / pluginState / messaging / questions / capture / statusline / logs / config / edits / images / promptOrigins / narration / commands / provision / liveness / rewind / activity / usage / widgets）+ `HarnessRegistry` 统一装配。`driver.ts` 的 `HarnessCapability` 是能力槽唯一权威，server/cli/web 不自造槽清单。harness 专属实现各自落 `weave-harness/src/<name>/`（claude/、codex/、antigravity/），server/cli 只做装配编排，不写 harness 硬编码。「不支持也是面」：messaging 面内不支持通道为 null 时由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因，其余槽的置灰原因归能力矩阵/对应面字段，让前端能渲染「为什么置灰」。
 
 ### capture 槽（hook 脚本的安装面）
 
-`CaptureSurface` = `readUserCapture` / `installUserCapture` / `uninstallUserCapture` / `stripProjectCapture` / `scriptHealth`：答「这个 harness 的 hook 声明写在哪个文件、weave 那一组长什么样」。今天两实现——claude（`~/.claude/settings.json` 的 `hooks` 键 + `.claude/helpers/hook-handler.cjs`，另有项目档）与 codex（`<CODEX_HOME>/hooks.json` + `<CODEX_HOME>/helpers/hook-handler.cjs`，**只装 user 档**）。
+`CaptureSurface` = `readUserCapture` / `installUserCapture` / `uninstallUserCapture` / `stripProjectCapture` / `scriptHealth`：答「这个 harness 的 hook 声明写在哪个文件、weave 那一组长什么样」。今天三实现——claude（`~/.claude/settings.json` 的 `hooks` 键 + `.claude/helpers/hook-handler.cjs`，另有项目档）、codex（`<CODEX_HOME>/hooks.json` + `<CODEX_HOME>/helpers/hook-handler.cjs`，**只装 user 档**）与 antigravity（nested 形三面共享声明）。
 
-- **脚本正文只有一份生成器**：`claude/capture.ts` 的 `generateHookHandler(version, harness)`。harness 只决定编码进脚本的三张表（`OWN_HARNESS` / `INJECTABLE_EVENTS` / `TITLE_EFFECTIVE_EVENTS`）与注入文法；codex 的后两张都空 ⇒ 永不回注 `additionalContext`、永不改会话名。
+- **脚本正文只有一份生成器**：`claude/capture.ts` 的 `generateHookHandler(version, harness)`。harness 只决定编码进脚本的三张表（`OWN_HARNESS` / `INJECTABLE_EVENTS` / `TITLE_EFFECTIVE_EVENTS`）与注入文法；codex 的 `TITLE_EFFECTIVE_EVENTS` 为空 ⇒ 永不改会话名，`INJECTABLE_EVENTS` 非空（`UserPromptSubmit` / `SessionStart` / `PostToolUse`）⇒ 可回注 `additionalContext`。
 - **投递路径与 harness 无关**：脚本按 `<projectDir>/.weave/token` 取令牌、把**原始载荷**append 进 `<cacheDir>/hooks/inbox`，daemon 的 inbox worker 按 `report.source` 挑 `EventSource`（见 §9 的单通道口径）。故接一个新 harness 只需「装声明 + 让脚本跑起来」，服务端一条 SQL 都不用改。
 - **codex 侧四处与 claude 不同**：① 声明落点 `hooks.json`（`HooksFile` 形状 + `deny_unknown_fields`）；② 事件词表少几条、多一个 `Interrupt`（线名，weave 规范名是 `TurnAborted`）；③ **信任闸**（见下）；④ 项目档不装——写 `<repo>/.codex/hooks.json` 还额外要求该文件夹被 codex 标成 trusted，多一道用户自己解不了的坎。
 - **信任闸**：非 builtin / 非 managed 的 handler 必须有 `[hooks.state.'<hooks.json 绝对路径>:<snake_event>:<group>:<handler>']` 的 `trusted_hash`（键形 = `codex-rs/hooks/src/lib.rs:120` 的 `hook_key`，事件段是 `pre_tool_use` 这类下划线名），否则**不执行**。哈希盖住 handler 的声明内容 ⇒ `command` 串必须**恒定**（不带版本号/时间戳），这样「Trust all and continue」点一次即跨 weave 升级长期有效；weave 不自己算这个哈希（那等于替用户签字，且算错的表现是静默不跑）。CLI 只有一次性 `--dangerously-bypass-hook-trust`，config.toml 无持久开关 ⇒ 这一下只能用户在 codex 启动那张 Review hooks 弹窗里点。
 - **hook 的执行环境**：以 `current_dir = 会话 cwd` 跑；非 unix 先 `env_clear()` 再回放整份继承快照（只滤 `NON_INHERITABLE_ENV_VARS`）⇒ `WEZTERM_PANE` 还在，pane 定位（§4.10）不用为 codex 改。codex 不设 `CLAUDE_PROJECT_DIR`，脚本的项目目录回落到载荷里的 `cwd`。**codex 的 hook 由共享 app-server daemon 代跑**（TUI 默认连它，weave 起会话不加 `--no-daemon`、与手动 TUI 同一路径）⇒ hook env = daemon 启动时冻结的 env，`WEZTERM_PANE` 对 codex 系统性失真——pane 定位的 env 信源闸（§4.10 第 4 步）对 codex 忽略上报、改信 weave 起会话的 spawn 回执起点，层①-q `codex queue` 不依赖 pane env 不受伤。
-- `hook_transcript_path()` 给的就是 rollout 文件路径（内部会 `ensure_rollout_materialized`）——将来 codex 的 `edits` 槽从这里读。
+- `hook_transcript_path()` 给的就是 rollout 文件路径（内部会 `ensure_rollout_materialized`）——codex 的 `edits` 槽从这里读。
 
 ### logs 槽（拉取式兜底）
 
-`LogSource` = `poll(options) → LogRecord[]` + `health()`。`events` 槽答「一份上报怎么归一」，前提是有人把上报递进来（hook 脚本写 inbox）；没有 push 面的 harness 只能拉，这个槽就是那条面。今天唯一实现 = codex（`weave-harness/src/codex/rollout.ts`），且**已降为部分兜底**：`capture` 装上（10s 记忆、按 `CODEX_HOME` 失效）后只采 `session_meta`，其余行型让位——hooks 的 SessionStart 是**懒触发**（首条消息才发，0.164 实测），「TUI 开着还没说话」的窗口 hooks 一条不发，rollout 若全让位这段窗口里会话列表就没有行；`session_meta` 是该窗口唯一漏掉的行型，采它与 hook 事件不重叠（hook 的 SessionStart 只在线程建立时发，rollout 的在 TUI 启动即写盘）。
+`LogSource` = `poll(options) → LogRecord[]` + `health()`。`events` 槽答「一份上报怎么归一」，前提是有人把上报递进来（hook 脚本写 inbox）；没有 push 面的 harness 只能拉，这个槽就是那条面。今天实现 = codex（`weave-harness/src/codex/rollout.ts`）与 antigravity（`transcript.jsonl` 字节游标），且 codex **已降为部分兜底**：`capture` 装上（10s 记忆、按 `CODEX_HOME` 失效）后只采 `session_meta`，其余行型让位——hooks 的 SessionStart 是**懒触发**（首条消息才发，0.164 实测），「TUI 开着还没说话」的窗口 hooks 一条不发，rollout 若全让位这段窗口里会话列表就没有行；`session_meta` 是该窗口唯一漏掉的行型，采它与 hook 事件不重叠（hook 的 SessionStart 只在线程建立时发，rollout 的在 TUI 启动即写盘）。
 
 - **尾读 rollout JSONL**：codex 把每个会话 durable 地写在 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`（归档的在 `archived_sessions/`）。会话身份 = 首行 `session_meta.session_id`（与文件名里的 uuid 同值）；实测 `codex resume` **接着写同一个文件**（`ordinal` 续号、不重发 `session_meta`），子线程 / 归档仍可能让一个 id 跨多个文件 ⇒ 游标按**文件字节偏移**记（`<dataDir>/logs/codex/cursors.json`），不假设一 id 一文件。
 - **规范化事件名**：0.163 的行形状是 `TurnItem`（`AgentMessage` / `CommandExecution` / `FileChange` / `McpToolCall` / `UserMessage`），adapter 归一成 `SessionStart` / `UserPromptSubmit` / `Stop` / `TurnAborted` / `PostToolUse`，服务端的 `turnOpen` 判据、`hasRun`、事件链配色一条 SQL 都不改。**`"Text"`（AgentMessage）与 `"text"`（UserMessage）大小写不统一**，按 `type` 逐字比会漏正文。
@@ -50,10 +50,10 @@
 
 ### edits 槽（会话改动汇总）
 
-`EditsSurface` = `sessionEdits({ sessionId, transcriptPath }) → FileEdit[] | null`：`FileEdit` 是一处改动 `{ path, hunk: { before, after }, at }`，时间序、不聚合（按文件摞是 server 的事）。今天唯一实现 = `weave-harness/src/claude/edits.ts`（`CLAUDE_EDITS`），codex 没有这个槽。
+`EditsSurface` = `sessionEdits({ sessionId, transcriptPath }) → FileEdit[] | null`：`FileEdit` 是一处改动 `{ path, hunk: { before, after }, at }`，时间序、不聚合（按文件摞是 server 的事）。今天两实现 = `weave-harness/src/claude/edits.ts`（`CLAUDE_EDITS`，读转录 `Edit/Write/MultiEdit`）与 `weave-harness/src/codex/edits.ts`（`CODEX_EDITS`，读 rollout 的 `event_msg/item_completed` → `FileChange`）。
 
 - **源头是转录，不是库里的 `hook_events`**：入站时 `tool_input` 逐字段被 `capFields` 裁到 4000 字符（`weave-harness/src/shared/json-cap.ts`），大一点的 `Write.content` / `Edit.new_string` 只剩前半份——拿它拼 diff 是错的。转录一行不裁，`Old_string → new_string`、`Write.content` 原样在 `message.content[].tool_use` 里。
-- **只认三个工具**：`Edit` / `Write` / `MultiEdit`（`MultiEdit.edits[]` 摊平成多条）。`Write` 记 `before: ''`（新建也是一处改动，不能消失）；`NotebookEdit` 不算——它改的是 cell 源，没有可比对的整份文本。
+- **claude 只认三个工具**：`Edit` / `Write` / `MultiEdit`（`MultiEdit.edits[]` 摊平成多条）。`Write` 记 `before: ''`（新建也是一处改动，不能消失）；`NotebookEdit` 不算——它改的是 cell 源，没有可比对的整份文本。codex 读 rollout 的结构化 `FileChange` 条目。
 - **工具调用 id 去重**：中断 / 重开后同一批 assistant 条目会被重放，`tool_use.id` 是它自己的身份。
 - **转录路径归 server**：`SessionProbe.transcriptPathOf`（hook 事件旁路上报进来的那条，daemon 重启后从库里最近一条事件补回），claude adapter 不自己拼 `~/.claude/projects/<slug>/`。
 - **读法**：流式逐行扫（`readline` + 先按 `"tool_use"` 子串预筛再 parse），不整份进内存——实测 90MB 转录 1.4s / 909 处改动，够一次点击用；半路读崩就回 `null`，不交半份。
@@ -77,7 +77,7 @@
 
 ### rewind 槽（对话回退标记）
 
-`RewindSurface` = `sessionRewinds({ sessionId, transcriptPath }) → RewindMark[] | null`，`RewindMark` = `{ at, boundaryAt }`，语义是**被退掉的区间 `[boundaryAt, at)`**：`boundaryAt` = 第一条被退掉的 prompt（含）、`at` = 回退后第一条新 prompt（不含）。今天唯一实现 = `weave-harness/src/claude/rewind.ts`（`CLAUDE_REWIND`），codex 没有这个槽（app-server 有 `thread/revert` RPC 但 rollout 观测痕迹未证实，不猜文法）。
+`RewindSurface` = `sessionRewinds({ sessionId, transcriptPath }) → RewindMark[] | null`，`RewindMark` = `{ at, boundaryAt }`，语义是**被退掉的区间 `[boundaryAt, at)`**：`boundaryAt` = 第一条被退掉的 prompt（含）、`at` = 回退后第一条新 prompt（不含）。今天两实现 = `weave-harness/src/claude/rewind.ts`（`CLAUDE_REWIND`）与 `weave-harness/src/codex/rewind.ts`（`CODEX_REWIND`，执行键 rollout `turn_id`、痕迹 = 续写档 `history_base`，2026-12-06 落地）。
 
 - **痕迹 = 宿主的轮次计数（旧版）/ 链指针（新版），不是行**（2026-11-04 定案 + 2026-11-22 增补）：claude 实测——**确认回退那一刻转录零写入**（对话框按 1 之后文件字节数不变），不写新链根、不写 `rewound`、不写 `logicalParentUuid`。判据两代（两信号互补，谁命中谁算）：
   - **旧版（≤2.1.296）= `turnPosition.promptIndex` 被重置**：下一次提交照常接在文件尾（`parentUuid` 指向最后一行），但计数被重置到退完后剩下的轮数。⇒ 严格下降（退回更早的轮）或相等但上一轮已收尾（退回的正是最后一轮）。同轮排队连发也相等，故用「这一轮已结束」（`turn_duration` / `[Request interrupted by user]`）排除；注入消息复用计数，按文本前缀剔除。全仓 55 份转录实测：严格下降 5 次、等值+已收尾 9 次。**防误报两闸（2026-11-23，1ffd7788）**：① 压缩续跑行（`This session is being continued…` / `isCompactSummary`）把 prevP 重置为 null——宿主借它把计数退回压前，紧随的人类 prompt 复用已用过的 p 不是回退（#8520c150 四次误报的根因）；② 「相等」判据带 turnIndex 伴生闸——真重发 = 重进同一轮（ti 不动），跨轮复用 p 而 ti 照升不是回退。
@@ -99,7 +99,7 @@
 
 ### narration 槽（旁白：一轮里的全部 assistant 输出）
 
-`NarrationSurface` = `sessionNarration({ sessionId, transcriptPath }) → NarrationText[] | null`，`NarrationText` = `{ at: string | null, text }`，时间序。两份实现 = `weave-harness/src/claude/narration.ts`（`CLAUDE_NARRATION`，读转录主链 assistant 条目的 text 分区）与 `weave-harness/src/codex/narration.ts`（`CODEX_NARRATION`，读 rollout 的 `event_msg`/`AgentMessage`）。
+`NarrationSurface` = `sessionNarration({ sessionId, transcriptPath }) → NarrationText[] | null`，`NarrationText` = `{ at: string | null, text }`，时间序。三份实现 = `weave-harness/src/claude/narration.ts`（`CLAUDE_NARRATION`，读转录主链 assistant 条目的 text 分区）、`weave-harness/src/codex/narration.ts`（`CODEX_NARRATION`，读 rollout 的 `event_msg`/`AgentMessage`）与 `weave-harness/src/antigravity/narration.ts`（读 transcript 的 `PLANNER_RESPONSE` 正文段）。
 
 - **为什么存在**：hook 域只有 Stop 的 `last_assistant_message` 一个文本载体——一轮里模型多次输出（写工具后又补一段收尾、分段讲解）只有最后一句能进对话气泡，前面的没有任何事件照会，转录是唯一来源。与 `edits`/`images` 同一个理由：把被裁过的事件当真会丢数据。
 - **claude 读法**：只认主链（`isSidechain !== true`）assistant 条目的 text 分区；thinking 是内部推理、tool_use 是调用，都不算正文。同一条 assistant 消息宿主拆成相邻多行（同 `message.id`），各段独立成条（拼接语义留给消费方）。流式逐行、`"type":"assistant"` 子串预筛再 parse；读崩回 `null`。
@@ -109,7 +109,7 @@
 
 ### commands 槽（`/` 候选与命令返显）
 
-`CommandsSurface` = `inputModes`（输入的命令形态表）+ `list({ projectPath, homedir? }) → HarnessCommand[]` + `executions(transcriptPath) → CommandExecution[] | null`。`HarnessCommand` = `{ name, description, argsHint?, source, sigil? }`，`source` 四档 `builtin | command | skill | plugin`（前端只渲染、不按名字猜来源），`sigil` 答「怎么敲」（缺省 `/`，codex 的 skill 是 `$name`）。claude = `claude/commands.ts`，codex = `codex/commands.ts`。
+`CommandsSurface` = `inputModes`（输入的命令形态表）+ `list({ projectPath, homedir? }) → HarnessCommand[]` + `executions(transcriptPath) → CommandExecution[] | null`。`HarnessCommand` = `{ name, description, argsHint?, source, sigil? }`，`source` 四档 `builtin | command | skill | plugin`（前端只渲染、不按名字猜来源），`sigil` 答「怎么敲」（缺省 `/`，codex 的 skill 是 `$name`）。claude = `claude/commands.ts`，codex = `codex/commands.ts`，antigravity = `antigravity/commands.ts`。
 
 - **skill 只列「当前生效」的**（用户裁决：只有生效的才可选）：claude 走官方 `claude plugin list --json` 的 `enabled` + `installPath`——**停用插件里的 skill 不进候选**；用户/项目 skill 没有逐条停用通道，照目录扫。codex 走官方 app-server 的 `skills/list`（JSON-RPC：initialize → skills/list `{cwds:[project]}`，`enabled`/`scope`/`pluginId` 都是宿主算的，插件 skill 自带 `<plugin>:<skill>` 名）；这是 Codex 唯一给出「生效集」的通道，也顺带说明它的 skill 触发符是 `$`。两条官方通道都拿不到（老版本 / CLI 缺失 / 超时）才退回目录扫描，**不假装知道启用态**。
 - **候选来源各归各的目录**：claude = 内建快照 + `<proj>/.claude/commands/**/*.md`（子目录成命名空间 `db/migrate.md` → `db:migrate`）+ 项目/用户 `skills/<name>/SKILL.md`；codex = 内建快照 + `$CODEX_HOME/prompts/*.md`（文件名即命令名），`CODEX_HOME` 优先于 `~/.codex`。**内建表是版本快照**（宿主没有可扫目录），升级宿主后按 `/help` 复核——不联网、也不去猜二进制里的字符串。
@@ -135,8 +135,9 @@
 
 `LivenessSurface` = `alive(ids?) → Promise<Map<string, boolean>>`：批量探测会话进程还活着吗。判据是 harness 专属知识，server 不自拼；**只输出判得动的条目**——判不动的会话不进 map，上游把「查不到」当未知，绝不误判死。消费方（队列落定 / terminated 补射 / 诊断 / `pidAlive` 字段）全要同步 map，而 codex 探针是异步 spawn ⇒ 装配层缓存成同步图。
 
-- **claude = `claude/liveness.ts`**：`~/.claude/sessions/<pid>.json` 注册表（会话活动期持续刷新，进程死即停）+ `kill(pid, 0)`，全同步零 spawn。查无登记 + 过豁免窗（`CLAUDE_REG_GRACE_MS` 90s）→ false；空壳行（仅一条 SessionStart）不判。server 侧 `daemon/claude-liveness.ts` 只剩 re-export 壳（存量 import 点不动）。
+- **claude = `claude/liveness.ts`**：`~/.claude/sessions/<pid>.json` 注册表（会话活动期持续刷新，进程死即停）+ `kill(pid, 0)`，全同步零 spawn。查无登记 + 过豁免窗（`CLAUDE_REG_GRACE_MS` 90s）→ false；空壳行（仅一条 SessionStart）不判。server 侧 `daemon/claude-liveness.ts` 只剩 re-export 壳（存量 import 点待迁移，见 §26）。
 - **codex = `codex/liveness.ts`**：`<CODEX_HOME>/thread-writer-locks/<sessionId>.lock` 独占写锁（先于 rollout 创建、全程持有——实测跨回合与长空闲不释放、正常关闭即删、崩溃后句柄内核释放但文件残留）。HELD = 活；node 的 libuv 恒全共享打开探不到独占锁 ⇒ PowerShell 一枪批量探（`[IO.File]::Open` 以 None 共享开，IOException = HELD，~1s/轮）。非 UUID 命名（`.coordination.lock`）跳过。
+- **antigravity = `antigravity/liveness.ts`**：`presence/<uuid>.lock` 独占探针 + 90s 宽限三态（ce902582），探针收口在 `shared/lock-probe.ts`。
 - **宽限窗**（`CODEX_LOCK_GRACE_MS` 90s）：失去 HELD（FREE/文件消失）不当场判死——锁的释放瞬间（正在关闭、queue 命令触碰）不该让在途消息落定 offline。锚点 = 进程内 `lastHeldAt`；daemon 重启后用 FREE 锁的 mtime 兜底（0 字节文件 mtime ≈ 创建时刻 ≤ 死亡时刻，宽限只长不短）。与 claude 豁免窗同构。
 - **装配 = `daemon/liveness.ts` 的 `combinedLivenessOf`**：claude 现算 + codex 15s 一拍后台缓存（探针失败保持旧值），合并成一张同步 map 注入全部消费点（MessageDeliverer / WatchEngine / OrchestrationEngine / SessionSweeper / livenessRefresher / hooks-routes / ensureOpen）。消费点的 `pidAliveOf` 三态合成（map 命中优先 → harness 判据 → 豁免窗）零改动吃到 codex 结论。
 - **同会话多实例（双开）= 槽的可选 `instances(ids?) → Map<string, number[]>`**：claude 注册表里同一 sessionId 可能有多行登记（Web 终端 PTY 与外部终端 `--resume` 各开一个，两个进程写同一份转录）。claude 实现 = `claudeLiveInstances`（只回活 pid，**按注册表 `startedAt` 升序 = 先来在前**，缺时间戳排最前）；`claudeLivenessById` 对同名多行取「任一活即活」。装配层 `combinedInstancesOf` 合并各面，`GET /sessions` 行带 `liveInstances` 计数。
@@ -156,7 +157,7 @@
 
 ### statusline 面
 
-`StatuslineSurface` = `segments` / `tui` / `scriptRelPath` / `generate` / `wire`。块词表、脚本文法、`.claude/settings.json` 的 `statusLine` 键形都是 claude 知识，实现落 `weave-harness/src/claude/statusline/`；server 的 `statusline/` 只是持久化与默认值壳（`statuslineCacheDir` 与包版本归 server）。
+`StatuslineSurface` = `segments` / `tui` / `scriptRelPath` / `generate` / `wire`。渲染器与 claude 的块词表、脚本文法、`.claude/settings.json` 的 `statusLine` 键形落 `weave-harness/src/claude/statusline/`；agy 的块词表与 `statusLine` 裸键形在 `antigravity/statusline-segments.ts` / `antigravity/statusline.ts`，仅复用同一生成器。server 的 `statusline/` 只是持久化与默认值壳（`statuslineCacheDir` 与包版本归 server）。
 
 - 「TUI 里能不能注入」由面自己的 `tui` 答；`GET /capabilities` 的 `statusline` 行是唯一派生面，web 不按 harness 名判。
 - **对话页底条**（输入框下方、贴底边、各尺寸都摆）按同一份项目配置忠实渲染，但**只摆 weave 当下有数据的块**：project / session / model / time / thinking（hook 事件自带的 `effort.level`，`SessionProbe` 只放内存、最后已知）∪ context（`used` = 转录 usage 求和的最后已知 `contextTokens`，`total` 按模型真名的 `[1M]` 标注推窗口档位——200k/1M 两档、与 `bareModelName` 剥的是同一约定，`percent`/`bar` 由该百分比现算；2026-10-24 起，此前只活在宿主 stdin 里）∪ 宿主渲染脚本算好落在缓存里的 `StatuslineSurface.facts`——今天 = `git` / `git_user` / `changes` 三块，读按 cwd 分片的 `git-<cwd 摘要>.json`、过期条目不认、文件缺席即当没有；缓存文件名与键形归 harness，server 只递缓存目录与目录路径。
@@ -704,7 +705,7 @@ ESC 只救**在途**（内部重试 / 长工具卡住）的静默窗口；报错
 - `GET /harness-install-status`：对每个 harness 用 `probeBinVersion(resume.bin)` 探测本机安装态，回 `[{harness, installed, version}]`；进程内 15s TTL 缓存（引导卡刷新可见，不受 `GET /projects` 行内 600s promise 缓存影响）。
 - **codex 的 resume 槽有裸 bin**（`codex` 起新会话，`codex exec resume <id> -` 是无头形、prompt 走 stdin）与 `openArgs`（`codex resume <id>`，id = rollout 的 `session_meta.session_id`，rollout 尾读采集可得）；**无 `launchArgs`**——weave 起会话与手动 TUI 同一路径（共享 app-server daemon 代跑 hook，2026-10-26 裁决，见 DECISIONS）。
 - **web 侧只要项目选中了 harness 就恒弹 `HarnessPicker`**（一枚也展开，不再「1 个直接起」——用户要看见有哪几个、为什么起不了）：起不了的置灰并在行内说明原因（版本偏低带出实际版本与下限，其余为「暂不支持新建交互会话」），行与按钮都挂原生 `title`；只有「一个 harness 都没接入」才把按钮置灰。
-- 不落会话行的 harness（`HARNESS_LIFECYCLE[<harness>].sessionMarkers` 为空，今天 = codex）**不等新行**：新建会话的 loading 挂到「新会话行进列表」为止，但这类 harness 永远不会有行到来，等就是白转满 `OPEN_TERMINAL_ALIVE_MS`（30s）⇒ POST 回即收圈。
+- 不落会话行的 harness（`HARNESS_LIFECYCLE[<harness>].sessionMarkers` 为空；今天 claude / codex / antigravity 均非空，无实例）**不等新行**：新建会话的 loading 挂到「新会话行进列表」为止，但这类 harness 永远不会有行到来，等就是白转满 `OPEN_TERMINAL_ALIVE_MS`（30s）⇒ POST 回即收圈。
 - **新会话卡片何时出现归 resume 槽**（`ResumeCommandSpec.cardAt`，2026-12-15 裁决）：`launch`（缺省）= 起手即有身份——启动就发会话级 hook（claude）或 `precreate` 预建（codex），真卡片随即进列表；`first-turn` = 首个回合的 hook 才带身份（agy：裸起是空闲态，一个 hook 都不发），**卡片要等首条消息**。类别随项目 harness 行下发（`ProjectHarness.cardAt`，只有声明了的 harness 才带这个键），web 只按它分叉、不认 harness 名。新建按钮的 loading 两类都挂到「这个实例的卡片进列表」为止，等的卡不同：
   - **launch**：POST 回先选中实例，等真行（`webInstanceId` 锚）进列表；绑定落地前右栏是加载态——不摆启动条目、不挂 wvi-* 对话（2026-12-10 裁决，范围仅限这一类）。
   - **first-turn**：**以启动条目为卡片**（未建档实例，`agentInstances` 快照帧经 `startupEntriesOf` 派生，显示名统一「新会话」）。等条目进列表再选中并挂对话，**不自动开终端**——首条消息从它的对话发出（服务端经 `unboundInstanceOf` 认实例 id）。首条消息发出后真行落地（实测约 1s），既有跟移把选中切到真行、条目名下的对话随之卸载；实例在首条消息前退出则条目退场、对话卸载、选中回落默认。**保留期与没发过消息的会话同一档**：实例快照行带 `autoDeleteAt` / `autoDeleteExpired`（实例建档时刻 + 同一档 1 小时窗，`unboundRetentionOf`——与其余会话行同一口径：期限从卡片显示的时刻起算，条目行的 `lastSeenAt` 就是实例建档时刻；到期由服务端判定、随帧翻转，前端不自己计时），到期即不再出条目，卡片上的剩余时间与其余会话读同一个 `autoDeleteAt`；实例本身不动。
@@ -1024,7 +1025,7 @@ web 分块唯一实现 = `SessionList` 的 `groupByTerminal`（同屏会话聚�
 - **三形态词表随步②下发**（web 逐面渲染、零 harness 名）：槽位制 `modelSlots`（claude 五档 `ANTHROPIC_MODEL` + 四个 `ANTHROPIC_DEFAULT_*_MODEL` 别名键——**整组替换**，未填槽 = 删键，残留的旧档位键会指向别家网关；claude `reset` 同步补删五个别名键——存量缺口）、逐项制 `modelFields`（agy `customModels`，投影进 sideEffect 的 user 档值、**合并不删**——用户手配的 url/thinkingLevel 条目保留；`gateway.defaultModel` 取 tier='default'）、单值制 `singleModelField`（codex 无多模型键组，清单只作候选，激活写一个 `model` 键）。`[1m]` 上下文组后缀是 web 侧值变换（`splitModelValue`/`joinModelValue`），server/harness 不感知。
 - **写前预览**：`POST /harness-config/gateway action=preview`（档案 id 或表单草稿二选一）→ `computeApply` dry-run（apply 纯计算不落盘不走备份链）→ `{sections: [{file, before, after}]}`（serializeRaw 同口径、before===after 的段剔除）；web `DiffDialog` 加 `sections` 多档逐段（单段形态与原 before/after 一致，既有调用零改动）。「保存并激活」与档案行激活两段式（preview → 确认才落盘）；「仅保存」不预览。
 - **档案编辑器按「有没有改动」启停**（2026-12-15 用户裁决）：草稿相对档案存值有改动（`gatewayDraftDirty`——地址 / Key / 线格式 / 模型清单逐项比，展示名与档位的空值等同缺省）时「保存档案」「保存并激活」才可点，并多出一枚「重置」回到档案存值（测试结果随之作废、候选按存值重拉）；没改动时两枚保存置灰、不摆重置。新建档案没有存值可比，不套用。「测试连通」的结果只报连通与否；「拉取模型列表」的结果带拉到的模型数（清单进候选下拉）。
-- **步②③合并（2026-12-08 用户裁决「步②已含步③内容，直接移除第三步」）**：setup-steps 改三步（install / authGateway / general），独立 models 步整段退役——模型配置全在步②网关表单内（三分区按流程排序：① 网关连接 → ② 模型清单 → ③ 保存；测连通即拉候选，候选进三形态编辑器的 Combobox 下拉，creatable 候选外值手输两用）。步③原「档案清单优先」派生（`gatewayId`/`gatewayModels`/`source`）与 web `ModelActions` 随之退役；`action=selectModel` 保留（改默认位的通道仍在）。每步底部带上一步/下一步按钮。
+- **步②③合并（2026-12-08 用户裁决「步②已含步③内容，直接移除第三步」）**：setup-steps 改三步（install / authGateway / general），独立 models 步整段退役——模型配置全在步②网关表单内（三分区按流程排序：① 网关连接 → ② 模型清单 → ③ 保存；测连通即拉候选，候选进三形态编辑器的 Combobox 下拉，creatable 候选外值手输两用）。步③原「档案清单优先」派生（`gatewayId`/`gatewayModels`/`source`）与 web `ModelActions` 随之退役；`action=selectModel` 保留（改默认位的通道仍在）。每步底部带上一步/下一步按钮。authGateway 与 general 之间另有可选「默认权限」步（`permissions` 标 `optional: true`）；今天三家均实现 `permissions`，实际恒出四步。
 
 ### 默认权限子面（2026-12-08）
 
@@ -1091,7 +1092,7 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 - **落点规则写给模型**：「fragment 写项目内（如 `.weave/previews/`）或 `<data>/visualizations`」随 `weave init` 落进项目指令块（`claudemd.visualize`，见 `weave-cli/src/init/claudemd-gen.ts`，数据目录绝对路径在生成时插值进去）——白名单是产品内部机制，skill 作者不该靠口口相传去猜；403 只出现在 web 上，模型自己看不到。`<tmp>/weave` 仍在白名单里（过渡期兼容旧指令块），但不再是建议落点。
 - **清理面（设置页存储面板）**：`GET /visualizations/stats` 答「weave 自己的落点里有多少 fragment」，`POST /visualizations/cleanup` 清掉**无对话引用且过 24h 宽限期**的那些——引用判据扫对话事件正文（`HookEventRepository.conversationTextsContaining('visualize')` + 引用行解析，与 web `visualizeRefOf` 同判据；web 只 import type、常量镜像，故解析各一份）。有引用的永不删（历史气泡不破图），刚写出来的不删（事件可能还没入库）。codex 官方 skill 的 `~/.codex/visualizations` 不归 weave 管、不进这块账目。
 
-## §21 会话活动面（第 21 能力槽 `activity`）
+## §21 会话活动面（第 22 能力槽 `activity`）
 
 七类运行态，证据各归其位：**文件面归 harness `ActivitySurface`，事件面归 server `ActivityTracker`，端点合账**。基础三类 = 子 agent / 任务清单 / 后台 shell；四类扩展（2026-12-03 批）= 定时任务 crons / 后台会话 backgroundSessions / workflow 编排 / 跨会话消息 messages。
 
@@ -1166,3 +1167,15 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 - **失败面**：不设采集降级链（不写 gdigrab / PrintWindow / DWM 缩略图）。`permission-denied`（macOS TCC）与 `capture-unavailable`（窗口内容尺寸 0×0）走独立错误码；scap 内部的 unwrap 由 sidecar 整段 catch_unwind 兜成结构化 `capture-failed`。
 - **分发**：二进制是构建产物，物理打进伞包 tgz（不做 optionalDependencies、不做 postinstall 下载——`npm -g <tgz>` 不解析 dependencies）。落 `packages/weave-server/bin/screen-capture/<platform>-<arch>/weave-screen[.exe]`，`pnpm build:screen` 构建并拷贝，pack 按目标平台裁剪且缺产物即失败；开发态回落 `packages/screen-capture/target/release/`。协议版本独立于 weave 版本并握手校验。
 - **前端**：`ScreenPane` 是画面墙里的一格（只读，`onClose` 移除该格），状态机 `starting → negotiating → awaiting-first-frame → streaming → stalled → reconnecting(≤3) → failed|closed`，每步有超时与出口，失败可重试、断流保留最后一帧；`<video>` 为主渲染器、JPEG 用 canvas。传输自动选路（浏览器源优先 WebRTC、失败静默切 JPEG），**前端不暴露 WebRTC/JPEG 术语与传输/宽高/帧率选项**；设置页按源（浏览器/窗口）只给清晰度三档（流畅/标准/高清）。可用性由 `launchState.preview` 派生（不可用给 `no-browser` / `no-window-capture` / `no-process` 原因）。
+
+## §26 harness 抽象纪律与 API 上下文契约（2026-12-16 评估定案）
+
+> 评估证据与分阶段收敛计划见 `docs/plan/harness-abstraction-convergence.md`；操作手册 = `.claude/skills/weave-harness-onboarding/`（SKILL.md §0 + references/slots.md 横切规则 12–14）。
+
+- **接入面边界**：core 的 `HARNESS_NAMES` 与 11 张按 harness 分键的表（9 张 `HARNESS_*` + `INJECTABLE_EVENTS` + `TITLE_EFFECTIVE_EVENTS`；其中 10 张 `satisfies Record<Harness,…>`，`HARNESS_SHELL_DISCARD_GRACE_MS` 为类型注解 `Record<Harness, number | null>`）是属性声明（名单、词表、目录、生命周期、会话控制）；`weave-harness/src/<harness>/` 是槽方法实现（24 槽 + `titles` / `memorySink` / `authProbe` 三个非槽面）；server/cli/web 只装配、只传语义参数。新 harness = `HARNESS_NAMES` 加一项 + 填表 + 实现 driver 槽，server/cli/web 零改动（只补装配行）。
+- **server/cli/web 禁止项**：`harness === 'claude'` / `!== 'claude'` 分支；`['claude','codex']` 列表；`agent ?? 'claude'` / `?? 'claude'` / `|| 'claude'` / `harness: 'claude'` 静默默认；按 harness 名开新路径；把 harness 专属格式/路径/键形写进 server/cli/web（如 `install/codex-toml.ts` 是薄包装、实现已在 harness codex，按计划 C0 预迁移引用点、S2 删除 server 包装）。缺上下文时由 `sessionId` / `projectId` 查库派生，**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 `claude`**；派生不出 → 400 并说明，不猜（`/new-session` 无可用可启动 → 501）。错误语义沿用 `/new-session`：非法值 400、未接入 409、已接入但起不了 501；无 `.weave/config.yaml` 的老项目由 `projectHarnesses` 回落注册表首个（当前 claude，带 `inferred`）是存量兼容。
+- **API 上下文契约**：同一接口路径 + 显式上下文参数区分后端逻辑——实体维度走路径参数（`/sessions/:id/*`、`/projects/:id/*`），harness 维度走 `?harness=` 或 body `harness`（与 `/harness-config/*?harness=` 一致）。字段名统一 `harness`；存量 `agent`（install / uninstall / mcp / builtin）与 `runtime`（plugins / state / uninstall）保留兼容读并归一为 `harness`，新接口不得再起别名，**兼容期覆盖 P0/P1、P2 清理时删除旧名**。harness 必填或由实体上下文派生，禁止缺省。组件传实体 id（`projectId` / `sessionId`），服务端查库得路径；`/assets?path=` 等原始路径参数保留兼容期、P2 清理。枚举从 `HARNESS_NAMES` / `isHarness` 派生（MCP 工具 schema、zod/JSON Schema 校验、矩阵接口）。每个 harness 相关入口（读写）都要有显式上下文；能力与原因随响应下发（messaging 面内不支持通道为 null 时由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因，其余槽归能力矩阵/对应面字段），前端不按 harness 名判。
+- **前端组件复用**：新控件先查 `components/ui/`（21 个基元：AnchorPopover / Tooltip / Input / Button / Card 等；`ConfirmDialog` 在 `components/ConfirmDialog.tsx`）；弹层/对话框走共享基元，不各自 `fixed inset-0` + `createPortal`（P1 新增 Dialog / Overlay 并迁移）；不新增 harness 专属组件、硬编码 harness 列表或默认 claude；服务端状态统一 TanStack Query + SSE 失效，`useState + useEffect` 只留 UI 态（新增 `useEffect` 内调 API 即违规）；巨型组件按职责拆，picker / 文件浏览 / 预览脚手架合并为共享组件。
+- **web 镜像债**：`harness-meta.tsx`（`HARNESS_UI` / `HARNESS_ORDER` / `dotDir`）、`tasks/lifecycle.ts`（镜像 `HARNESS_LIFECYCLE` / `HARNESS_COMPACTION` / `HARNESS_SESSION_CONTROL`）是存量债；`lib/api/statusline.ts` 是 statusline 配置类型镜像，不随元数据镜像删除、另行收敛。过渡期改 core 表必须同步并跑 `lifecycle-mirror.test.ts`（覆盖 lifecycle 三表 + `dotDir`）；收敛目标（计划 P1-1）= 服务端派生 harness 元数据 descriptor，web 只留图标/动效/配色展示资产，镜像表与漂移测试退役（迁移时展示资产留 web）。
+- **后端复用**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 的重复启动装配合并为一份；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举，不按 claude/codex 分支；CLI 侧同样按槽装配（`packages/weave-cli/**`）。
+- **验收自检**：grep 本次改动无 harness 名分支（`=== 'claude'` / `!== 'claude'` / `(asset|plugin|pluginState)Surface(For|Of)('claude')`）/ `?? 'claude'` / `|| 'claude'` / `harness: 'claude'` / `['claude','codex']` / `/.claude/` / `enum: [...]` / 新别名（兼容归一与测试除外）；每个 harness 相关入口（读写）有显式 `harness` 或实体上下文，缺上下文 400、错误语义 400/409/501 正确；前端复用 `components/ui/` 与 `components/ConfirmDialog.tsx`、无新增 `useEffect` 内调 API、无 `fixed inset-0` + `createPortal`、无自建 Dialog/Overlay；能力闸（messaging 面内不支持通道由 `MessagingSurface.unsupportedReasons` 给原因，其余归能力矩阵/面字段）；根 `npx tsc -b` + 各包 `npx tsc --noEmit`（core 先于 harness）+ web `npx tsc --noEmit` + 相关 vitest（`--maxWorkers=1 --dir <主工作区>`，PowerShell 通道）全绿；活体验证只读探针，daemon 由用户手动启动（不代启、停要优雅），测试隔离不碰真实配置/令牌/超级代理仓。

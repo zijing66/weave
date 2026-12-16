@@ -1,0 +1,374 @@
+# harness 抽象收敛与 API 上下文契约
+
+> 状态：评估定案（2026-12-16），计划已落档，**未实施代码改动**。
+> 规则落点：`CLAUDE.md`（## Architecture）、`docs/ARCHITECTURE-DETAIL.md` §26、`docs/DECISIONS.md` 2026-12-16。
+> 操作手册：`.claude/skills/weave-harness-onboarding/`（已合并存量收敛纪律，不另建 skill）。
+
+## 0. 目标模型
+
+用户期望原话：
+
+> 抽象面接入只管属性声明与方法实现，前后端代码最大程度对 harness 复用。包括 API 接口调用，均与卡片、会话的组件级上下文相关，即不同组件内部接口调用传不同服务参数区分后端逻辑，复用同一接口路径。
+
+拆成三条可检查的契约：
+
+1. **接入面 = 属性声明 + 方法实现**：core 的 `HARNESS_*` 表声明属性，harness 包实现槽方法；server/cli/web 只装配、只传语义参数，不写 harness 名分支、列表或默认值。
+2. **API 同路径 + 显式上下文参数**：组件按自身上下文（`sessionId` / `projectId` / `harness`）传参区分后端逻辑，复用同一接口路径；不为单个 harness 开新路径。
+3. **前端最大复用**：共享基元与状态派生单点；不新增 harness 专属组件或硬编码 harness 列表。
+
+## 1. 现状评估摘要（证据）
+
+### 1.1 骨架已成型
+
+- 24 槽能力面：`packages/weave-harness/src/driver.ts` 的 `HarnessCapability`（init / events / assets / resume / detect / plugins / pluginState / messaging / questions / capture / statusline / logs / config / edits / images / promptOrigins / narration / commands / provision / liveness / rewind / activity / usage / widgets）。
+- 名单单源：`packages/weave-core/src/harness.ts` 的 `HARNESS_NAMES` + 11 张按 harness 分键的表（9 张 `HARNESS_*` + `INJECTABLE_EVENTS` + `TITLE_EFFECTIVE_EVENTS`；其中 10 张 `satisfies`，`HARNESS_SHELL_DISCARD_GRACE_MS` 为类型注解 `Record`）；`registry-wiring.ts` 的 `HARNESS_DRIVERS satisfies Record<Harness, HarnessDriver>`。
+- 装配面：`packages/weave-server/src/surfaces.ts` 统一取面；`/capabilities`、`/messaging/capabilities`、`/extensions/capabilities`、`/harness-setup-steps` 等矩阵接口已派生。
+- web 能力谓词单点：`web/src/lib/install-capabilities.ts`（但内含 claude/codex 键与回落，见 1.4）；会话状态单点：`web/src/components/tasks/session-status-store.tsx`。
+
+### 1.2 差距 A：server/cli 仍有 harness 名分支与硬编码
+
+| 位置 | 现状 | 目标归属 |
+| --- | --- | --- |
+| `daemon/narration-watcher.ts:104` | `harness === 'claude'` 选 `turnAwareParser()` | narration 槽（解析器选择归面） |
+| `daemon/session-open.ts:115` | `isClaude` 注入 `CLAUDE_CODE_*` 三个 env | resume / launch 面 |
+| `daemon/session-open.ts:315,329` | `claudePidsOfSession`；`ensureClaudeTuiFullscreen()` 直接改写 `CLAUDE_ASSETS.userConfigFile` | liveness / config 面 |
+| `daemon/session-probe.ts:3-17,145,188-194` | 顶部直接 import claude/codex/agy 专属解析函数；`interruptMarkerOf` 只跑 claude + codex；`source === 'antigravity'` 档位兜底 | harness 转录探测面（补齐 antigravity 中断标记） |
+| `daemon/start.ts:331`、`dev-entry.ts:315` | `resumeSpec: harnesses.get('claude')?.resume` | registry 装配（按面枚举） |
+| `daemon/start.ts:451`、`dev-entry.ts:455` | `narrationSurfaceFor(isHarness(harness) ? harness : 'claude')` | 缺省禁止（上下文派生或 400） |
+| `daemon/start.ts:150-160` | `claudeJobsStamp()` 直接扫 `~/.claude/jobs` | activity 槽 / 文件面 |
+| `hooks/resume-runner.ts:42,68,71` | `claudeBin`、默认 `CLAUDE_RESUME` | resume 槽 |
+| `install/global-config.ts` | 硬编码 claude/codex 个人 skill/插件聚合；antigravity 未读；多处默认参数 | assets / plugin 面统一枚举 |
+| `install/global-file-assets.ts:27-68` | `CLAUDE_DIRS/FILES`、`CODEX_DIRS/FILES` 常量 | core `HARNESS_DIRS` + 面 |
+| `install/settings-mcp.ts:21,59` | `CLAUDE_ASSETS.mcpEnableRead/Write` | config / assets 面 |
+| `install/mcp-rows.ts:53` | 内置标记只认 `row.harness === 'claude'` | 面派生 |
+| `install/installer.ts:78,102,134,156,180-207` | 函数参数默认 `agent: InstallAgent = 'claude'`；`assetSurfaceFor('claude')` 硬编码写/删/读 MCP | 请求上下文 harness |
+| `install/updates.ts:361,398-440` | `spec.dirs.claude?.project`；硬编码 `codexServers` 与 `agent: 'codex'` | 面派生 |
+| `install/plugin-templates.ts:74`、`install/scanner.ts:13-14` | `assetSurfaceFor('claude')`、`pluginSurfaceFor('claude')` | 请求上下文 harness |
+| `install/apply-update.ts:57` | `agent ?? 'claude'` | 显式上下文 |
+| `install/codex-toml.ts` | 已是薄包装：从 `@weavecode/harness` re-export，仅保留 `codexConfigFile()` 默认路径与转调；引用点 `routes/market.ts:32`（`:114` 是 `CodexTomlCorruptError` catch 分支）、`src/index.ts:156-158`、`install/updates.ts:15`；测试 `install/__tests__/codex-toml.test.ts:25` | C0 预迁移引用点，S2 删除包装并同步测试 |
+| `daemon/project-harnesses.ts:23,28,132` | 缺 `.weave/config.yaml` 时回落 `[HARNESS_KEYS[0]!]`（claude） | 老项目回落首个并带 `inferred`；其余显式派生或 400 |
+| `runtime/screen/discover.ts:8,101` | 直接 import `claudeLiveInstances` 并在 `rootPids` 使用 | liveness `instances` 面 |
+| `install/init-files.ts:174,231` | `runtime.harnesses` 为空回落 `[HARNESS_KEYS[0]!]` | 由项目已接入 harness 派生或 400 |
+| `packages/weave-cli/src/commands/status.ts:120`、`i18n/dict/{en,zh}.ts` | `HARNESS_KEYS[0]` 当完整项目表面/默认文案 | 按检测/已接入 harness 派生 |
+| `statusline/manager.ts:46-54` | `surfaceFor()` 回落注册序首个 statusline 面（现网 claude） | 显式 harness 上下文 |
+| `watch/watch-service.ts:332` | `agent: ... ?? 'claude'` | 显式上下文 |
+| `daemon/routes/market.ts:90,231,468,544,563,579,615,669,716,732,740,1163` | `agent ?? 'claude'`；`:231` legacy `harness === 'claude' && deps.pluginSurface`；`:468` `pluginSurfaceOf('claude')`；`:1163` 更新传 `agent: body.agent` | 显式 harness 上下文，禁止默认 |
+| `daemon/routes/market.ts:1049` | `PUT /projects/:id/mcp/enable` 无 harness 参数，claude-only | 请求带 harness（或由项目上下文派生） |
+| `daemon/routes/search.ts:277` | 按路径含 `/.claude/` 推断 source | 事件/会话上下文 |
+| `daemon/routes/visualizations.ts:30-32` | 白名单根硬编码 `HARNESS_DIRS.codex/claude` | 枚举 `HARNESS_DIRS` |
+| `daemon/routes/widgets.ts:38-43` | `/widgets/fragment?project=<projectPath>` 用原始路径参数 | 改 `projectId`（保留兼容期） |
+| `daemon/share-routes.ts:302` | 缺省回落 `HARNESS_LIFECYCLE.claude` | 缺省禁止 |
+| `daemon/mcp/projects.ts:56,70,85,156,212` | MCP 工具 `inputSchema` 的 JSON Schema `enum: ['claude','codex']`（漏 antigravity）；`:212` 字段名 `agent` | 从 `HARNESS_NAMES` 派生、字段统一 `harness` |
+| `hooks/toolkit.ts:136-137,203,464,476,555,571,649,678,713,747` | `detectClaudeVersion()` spawn `claude --version`；`pack.targets.includes('claude')` / `isCcPluginPack`；`pluginSurfaceFor('claude')` | plugin 面 / 能力位 |
+| `hooks/toolkit-scan.ts:55,67` | `CC_MANIFEST_DIR = '.claude-plugin'`、`DEFAULT_TARGETS = ['claude']` | plugin 面 |
+| `hooks/extension-engine.ts:366` | 外发事件 `source: 'claude'` | 显式来源 |
+| `hooks/mirror.ts:98` | 缺省 `'claude'` | 缺省禁止 |
+| `watch/classifier.ts:5-56` | `CLAUDE_DIR` / `CODEX_DIR` 路径规则；`.agents/skills/`（`:20`）与 `.codex/prompts/`（`:29`）；缺省 `'claude'` | `HARNESS_DIRS` 表驱动 |
+| `daemon/liveness.ts:121`、`daemon/claude-liveness.ts` | re-export 壳与直连 harness 专属函数；import 点见 §3.2 S3b1 | 统一走 surfaces / registry |
+| `hooks/message-deliverer.ts:22,426,1230-1232,1269,2564` | 从 `claude-liveness` import `pidAliveOf`；`INTERRUPT_KEYS` 缺省 claude 口径且 `interruptKeysOf` 回落它；`CLAUDE_PID`、`claudePidsOfSession` | liveness / pane / 中断键面 |
+| `packages/weave-cli/src/init/provision.ts:103,128-131` | `if (h !== 'antigravity') return;`；`TRUST_PREWRITE` 硬编码 claude/codex | provision / 表驱动 |
+| `packages/weave-cli/src/init/executor.ts:38,124-126` | `DEFAULT_HARNESSES = ['claude']`；instruction 映射硬编码 claude/codex/antigravity | core 表驱动 |
+| `packages/weave-cli/src/commands/init.ts:69` | 默认回落 `['claude']` | 显式/派生 |
+
+### 1.3 差距 B：知识分散在四处
+
+- core：`HARNESS_*` 表（属性声明）。
+- harness：24 槽实现 + 3 个非槽面（`titles` / `memorySink` / `authProbe`）。
+- server：`surfaces.ts` 装配 + 上述残留硬编码。
+- web 镜像：`web/src/lib/harness-meta.tsx`（`HARNESS_UI`、`HARNESS_ORDER`、`dotDir`）、`web/src/components/tasks/lifecycle.ts`（镜像 `HARNESS_LIFECYCLE` / `HARNESS_COMPACTION` / `HARNESS_SESSION_CONTROL`，注释「改那边同步这里」）。现有 `lifecycle-mirror.test.ts` 只覆盖 lifecycle 三表与 `dotDir`，不覆盖 `HARNESS_UI` 图标/动效字段。
+- `web/src/lib/api/statusline.ts` 是**服务端 statusline 配置类型镜像**（`statusline/config.ts`），不是 harness 元数据镜像，不随 M1b 删除。
+
+### 1.4 差距 C：静默回落 `claude`
+
+server 侧见 1.2 的 `agent ?? 'claude'` / 缺省 `'claude'` / 首 harness 回落；web 侧 `agent ?? 'claude'`、`row.harness ?? 'claude'`、默认 `harness: 'claude'` 散落于：
+
+- `CategoryDetail.tsx`（含 `runtimeTab === 'claude'/'codex'` 分支）、`MarketModal.tsx:1648,1933,2114`（含 `['claude','codex']` 列表）、`ToolkitSection.tsx:168,254`、`HooksPanel.tsx:322`、`StatuslinePanel.tsx:384`、`InitHarnessDialog.tsx:36`、`TasksPanel.tsx:833,914`、`FileAssetTree.tsx:184`、`SkillGrid.tsx:151,561,741`、`McpGrid.tsx:77`；
+- `LifecycleMindmap.tsx:163,1015`、`tasks/SessionChainPanel.tsx:68`、`config/HarnessConfigPanel.tsx:112`（`configHarnesses?.[0] ?? HARNESS_ORDER[0]` 首 harness 回落）、`tasks/SessionShuttlePicker.tsx:651`；
+- `lib/api/hooks.ts:36,43,190,202-204`（`CLAUDE_HOOK_EVENTS = HARNESS_EVENTS.claude`、`INJECTABLE_HOOK_EVENTS` 硬编码并作缺省回落）；
+- `hooks/use-asset-mutations.ts:90,124,229`；
+- `lib/install-capabilities.ts:48-58`（`UNSUPPORTED_REASON` 以 claude/codex 为键；未加载 capabilities 时按 `HARNESS_ORDER` 合成全放行面）；
+- `config/ConfigSetupSteps.tsx:53,145`（`BIN_OF = { antigravity: 'agy' }` 硬编码 harness→bin）、`share/ShareView.tsx:1089`（`HARNESS_LIFECYCLE.claude!` 硬编码 claude 生命周期）。
+
+### 1.5 差距 D：槽覆盖不均
+
+claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edits / images / promptOrigins / usage / widgets / plugins / pluginState / provision 等）。「不支持也是面」本身正确，但派生矩阵与原因字段必须如实，不能摆空壳（`unsupportedReasons` 目前仅 `MessagingSurface` 有；其余槽的置灰原因归能力矩阵/对应面字段）。
+
+### 1.6 API 接口与组件级上下文
+
+- **同一语义三个字段名**：`harness`（config / capture / new-session）、`agent`（install / uninstall / mcp / builtin）、`runtime`（plugins / state / uninstall）。
+- **缺请求级 harness 上下文**：`PUT /projects/:id/mcp/enable`、`/statusline/global`、`/global-file-assets`、`/projects/:id/skills/global`；`/projects/:id/statusline` 已按 `projectHarnessIds(project.path)` 派生（`:252`），缺口在 `/statusline/global` 与多 harness 项目下的歧义。
+- **用原始路径替代实体 id**：`/assets?path=<projectPath>`（`web/src/lib/api/projects.ts:362`）、`/visualizations/fragment?path=`、`/widgets/fragment?project=` 属项目路径参数，应收敛到实体 id；`/global-file?path=`（home 下相对路径）与 `/fs/children?path=`（任意目录浏览）不是项目路径，保留路径或改传显式 root/harness 上下文，不承诺替换为实体 id。
+- **静默默认**：`agent ?? 'claude'`、`runtime` 缺省、缺配置回落首 harness。
+- **枚举漏项**：MCP 工具 schema `enum: ['claude','codex']`。
+- **路径推断**：`/search` 按路径认 harness；`/visualizations` 白名单硬编码。
+- **好的既有模式**：`/sessions/:id/*`、`/projects/:id/*` 路径参数 + 能力矩阵派生；`/harness-config/*?harness=`；`/harness-setup-steps?harness=`。
+
+### 1.7 前端组件化与复用
+
+- `web/src/components/ui/` 有 21 个组件文件（anchor-popover / assistant-markdown / badge / block-header / button / card / combobox / copy-button / diff-rows / enum-slider / enum-slider-core / field-hint / input / mermaid-block / number-stepper / path-links / path-rich-card / skeleton / status-pill / switch / tooltip）；`ConfirmDialog` 在 `web/src/components/ConfirmDialog.tsx`，不在 `ui/`。
+- **缺共享弹层基元**：57 处 `fixed inset-0` 散在 46 个文件、48–49 个文件直接 `createPortal`；已有 `AnchorPopover` / `ConfirmDialog` 两个共享基元，缺的是通用 `Dialog` / `Overlay`。
+- **基元采用率低**：`ui/button` 仅 1 个文件引用，104 个文件裸写 `<button>`；`ui/card` 仅 5 个文件。
+- **巨型组件**：`SessionMessages` 3770 行、`MarketModal` 2168、`ConfigSetupSteps` 2142、`OrchestrationCanvas` 1992、`ProjectList` 1947、`App` 1875、`SettingsModal` 1864、`FilePicker` 1642、`StatuslinePanel` 1524、`LifecycleMindmap` 1477、`TasksPanel` 1436、`ShareView` 1342、`activity-panel` 1333、`SessionList` 1328、`HooksPanel` 1232、`HarnessConfigPanel` 856（`OrchestrationCanvas`/`FilePicker`/`TasksPanel`/`activity-panel`/`SessionList` 在 `components/tasks/`，`ConfigSetupSteps`/`HarnessConfigPanel` 在 `components/config/`，`ShareView` 在 `components/share/ShareView.tsx`）。
+- **重复脚手架**：picker 六套（SessionShuttlePicker / OrchestrationSessionPicker / TerminalPicker / WatchPicker / FilePicker / RewindPicker）；文件浏览四套（FileBrowserModal / FileColumnsBrowser / DirectoryPickerModal / FilePicker）；预览四套（LocalPreviewPicker / RemotePreviewPicker / PreviewWall / ScreenPane）。
+- **服务端状态获取不统一**：约 128 个文件 import `@/lib/api`（含子路径 131），22 个文件用 TanStack Query，其余大量 `useState + useEffect + api.*`（TasksPanel 24 个 effect、FileBrowserModal 21、SessionMessages 17、FilePicker 15、SessionList 10）。
+
+### 1.8 后端组件化与复用
+
+- `daemon/start.ts`（1278 行）与 `daemon/dev-entry.ts`（1252 行）重复启动装配（resumeSpec、narration、脚手架、MCP 等两处同装）。
+- `hooks/message-deliverer.ts` 3067 行，投递裁决、键序、回执、重发、队列、CLAUDE_PID 等混在一类。
+- `daemon/claude-liveness.ts` 只是 re-export 壳，10+ server 文件从它 import（见 §3.2 S3b1）。
+- `install/global-config.ts` 的 skill/plugin 聚合按 claude/codex 硬编码分支。
+- `install/codex-toml.ts` 是 server 里的薄包装（实现已在 harness codex）。
+- `surfaces.ts` 用模块级 registry，装配面已收口但尚未吸收 1.2 的残留。
+
+## 2. 目标契约
+
+### 2.1 接入面边界（铁律）
+
+- **core**：只放纯类型与 `HARNESS_*` / 按 harness 分键的表（属性声明、词表、路径、生命周期、会话控制）。
+- **harness**：只放槽接口实现与 harness 专属格式/路径/键形；harness 专属格式/路径/键形不得写进 server/cli/web，落 `weave-harness/src/<harness>/`。新 harness = `HARNESS_NAMES` 加一项 + 填 11 张按 harness 分键的表（9 张 `HARNESS_*` + `INJECTABLE_EVENTS` + `TITLE_EFFECTIVE_EVENTS`；10 张 `satisfies` + `HARNESS_SHELL_DISCARD_GRACE_MS` 为 `Record`）+ `HARNESS_DRIVERS` + `HARNESS_INSTALL` + `HARNESS_INIT_FILES` + CLI `HARNESS_INIT_TEMPLATES` + 实现 driver 槽。
+- **server/cli/web**：只做装配编排与语义参数传递；**禁止** `harness === 'claude'` / `!== 'claude'` 分支、`['claude','codex']` 列表、`?? 'claude'` 默认、按 harness 名开新路径。
+- 缺上下文时：由 `sessionId` / `projectId` 查库派生；派生不出 → 400 并说明，不猜（`/new-session` 无可用可启动 → 501）。**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 `claude`**；无 `.weave/config.yaml` 的老项目由 `projectHarnesses` 回落注册表首个（当前 claude，带 `inferred`）属存量兼容。
+- 「不支持也是面」：messaging 槽必须注册，面内不支持通道置 null 并由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因（字段当前在 MessagingSurface，但被 `pathRefs` / `watch` / `prompt` / `inject` / `sideQuestion` 复用；迁移目标再拆到对应面）；其余槽的置灰原因归能力矩阵/对应面字段，不得摆空壳；前端按能力矩阵渲染，不按 harness 名判。
+
+### 2.2 API 上下文契约
+
+- **同一路径 + 显式上下文参数**：实体维度用路径参数（`/sessions/:id/*`、`/projects/:id/*`）；harness 维度用 `?harness=` 或 body 的 `harness` 字段（与既有 `/harness-config/*?harness=` 一致）。
+- **字段名统一 `harness`**：存量 `agent` / `runtime` 保留兼容读（归一为 `harness`），新接口不得再新增别名；兼容期覆盖 P0/P1，**P2 清理 lane 删除旧名**。
+- **harness 必填或可派生**：不可缺省，不做静默默认；错误语义沿用 `/new-session` 口径：非法值 400、未接入 409、已接入但起不了 501（无 `.weave/config.yaml` 的老项目回落注册表首个、带 `inferred` 属存量兼容）。
+- **实体 id 优先**：组件传 `projectId` / `sessionId`，服务端查库得路径；项目路径参数（`/assets?path=`、`/visualizations/fragment?path=`、`/widgets/fragment?project=`）按此收敛，保留兼容期，P2 清理；`/global-file?path=`（home 下相对路径）与 `/fs/children?path=`（任意目录浏览）不是项目路径，保留路径或改传显式 root/harness 上下文。
+- **枚举从单源派生**：MCP 工具 schema、zod/JSON Schema 校验、矩阵接口的 harness 枚举一律取 `HARNESS_NAMES`（或 `isHarness`）。
+- **能力/原因随响应下发**：前端不靠 harness 名分叉，靠能力位与原因字段。
+
+### 2.3 前端组件复用
+
+- 新控件先查 `components/ui/`（`ConfirmDialog` 在 `components/ConfirmDialog.tsx`）；弹层/对话框统一基元（已有 `AnchorPopover` 管贴按钮弹层，P1 新增 `Dialog` / `Overlay` 管模态，当前存量弹层为待迁移债），不再各自 `fixed inset-0` + `createPortal`。
+- 不新增 harness 专属组件、硬编码 harness 列表或默认值。
+- 镜像表（`harness-meta.tsx` / `lifecycle.ts`）是**存量债**：过渡期改 core 表必须同步并跑 `lifecycle-mirror.test.ts`（覆盖 lifecycle 三表 + `dotDir`）；收敛目标 = 服务端派生 descriptor（P1-1），图标/动效/配色保留为 web 展示资产。
+- 服务端状态统一走 TanStack Query + SSE 失效；组件内 `useState + useEffect` 只留 UI 态（迁移归 W 泳道，新增 `useEffect` 内调 API 为违规）。
+- 巨型组件按职责拆；picker / 文件浏览 / 预览脚手架合并为共享组件。
+
+### 2.4 后端复用
+
+- daemon 启动装配合并为一份（`start.ts` / `dev-entry.ts` 共用）。
+- `MessageDeliverer` 按通道/职责拆分，保持唯一裁决单点。
+- harness 专属模块移回 `weave-harness/src/<harness>/`；server 只留装配。
+- 全局 skill/plugin/文件资产聚合按槽枚举，不按 claude/codex 分支。
+
+## 3. 工作分解与文件所有权（并行化基础）
+
+### 3.1 为什么不能按 P0-1 / P0-2 / P0-3 并行
+
+原三阶段按「优先级主题」切，文件大量重叠，直接并行必冲突：
+
+- `daemon/routes/market.ts`：P0-1 去默认、P0-2 补 harness 上下文、P0-3 去 `pluginSurfaceOf('claude')` 三处同文件。
+- `install/installer.ts`、`install/apply-update.ts`：P0-1 去默认 + P0-3 归面同文件。
+- `daemon/start.ts` / `dev-entry.ts`：P0-1 去默认 + P0-3 registry 装配 + P1-3 启动装配合并同文件。
+- `hooks/mirror.ts`、`watch/classifier.ts`：去默认 + 表驱动同文件。
+- web 组件：P0-1 去默认与 P0-2 参数上下文同组件；P1-2 又要拆同一批巨型组件。
+
+**优化原则**：按**文件所有权**切泳道，同一文件的所有收敛（P0+P1）合并到同一泳道一次做完，避免二次触碰；跨泳道只通过阶段 0 冻结的接口契约协作。
+
+### 3.2 泳道与独占文件
+
+| 泳道 | 内容 | 独占文件（其他泳道不得改） | 依赖 |
+| --- | --- | --- | --- |
+| **C0 契约冻结** | 新增/扩展 core 表与能力面子接口、`surfaces.ts` 访问器、API 上下文契约表、文件所有权表；预抽 `/capabilities` 路由与响应构造到独立文件；预迁移 `codex-toml` 引用点（仅 import/catch 行，合并后移交 S1/S2） | `packages/weave-core/src/harness.ts`、`packages/weave-harness/src/driver.ts`、`packages/weave-harness/src/registry-wiring.ts`、`packages/weave-server/src/surfaces.ts`；新建 `daemon/routes/capabilities.ts`、`install/harness-meta.ts`（名字 C0 定）；预迁移例外：`daemon/routes/market.ts`（仅 codex-toml import/catch 行）、`packages/weave-server/src/index.ts`、`install/updates.ts`、`install/__tests__/codex-toml.test.ts`（仅 codex-toml 引用行） | 无（最先） |
+| **S1 路由 / API 上下文** | P0-2 端点参数与兼容归一、P0-1 路由默认清理、P0-3 plugin 面/枚举/路径推断 | `daemon/routes/market.ts`（不含已抽出的 capabilities 路由）、`daemon/routes/settings-statusline.ts`、`daemon/routes/search.ts`、`daemon/routes/visualizations.ts`、`daemon/routes/widgets.ts`、`daemon/share-routes.ts`、`daemon/mcp/projects.ts`、`daemon/project-harnesses.ts`、`statusline/manager.ts` | C0 |
+| **S2 安装 / 资源 / 全局资产** | P0-1 默认清理、P0-3 面化、删除 `codex-toml` 包装、全局 skill/plugin 聚合按槽枚举 | `install/**`（排除 `install/harness-meta.ts`）、`hooks/toolkit.ts`、`hooks/toolkit-scan.ts`、`hooks/extension-engine.ts`、`watch/classifier.ts`、`watch/watch-service.ts`、`daemon/routes/installations.ts`、`daemon/widgets/binding.ts`、`packages/weave-server/src/index.ts` | C0 |
+| **S3a 会话探测 / 启动参数** | P0-3 narration 解析器、resume/launch env、转录探测/中断标记/档位兜底 | `daemon/session-open.ts`、`daemon/session-probe.ts`、`daemon/narration-watcher.ts`、`hooks/resume-runner.ts` | C0 |
+| **S3b1 投递 / 判活 / 装配** | P0-1 默认清理、P0-3 判活壳/装配、P1-3 `start.ts`/`dev-entry.ts` 合并、`claude-liveness.ts` 壳删除及除 `message-deliverer.ts` 外的 import 点迁移 | `daemon/start.ts`、`daemon/dev-entry.ts`、`daemon/liveness.ts`、`daemon/claude-liveness.ts`、`runtime/screen/discover.ts`、`hooks/mirror.ts`、`daemon/hooks-routes.ts`、`daemon/opener/backend-wt.ts`、`hooks/delivery/queue.ts`、`hooks/orchestration-engine.ts`、`hooks/session-reviver.ts`、`hooks/session-sweeper.ts`、`hooks/watch-engine.ts`、`rpg/goal-engine.ts` | C0 |
+| **S3b2 投递器拆分** | P0-3 `CLAUDE_PID`/`claudePidsOfSession`/中断键缺省归面、P1-3 `MessageDeliverer` 按通道/职责拆分、迁移 `claude-liveness` import | `hooks/message-deliverer.ts` | C0 |
+| **S4 CLI** | CLI 侧 harness 名分支/默认列表清理 | `packages/weave-cli/**`（`init/provision.ts`、`init/executor.ts`、`commands/init.ts`、`init/wiring.ts` 等） | C0 |
+| **H-claude** | 实现 C0 新增的 claude 侧子面 | `packages/weave-harness/src/claude/**` | C0 |
+| **H-codex** | 实现 C0 新增的 codex 侧子面 | `packages/weave-harness/src/codex/**` | C0 |
+| **H-agy** | 实现 C0 新增的 antigravity 侧子面（含中断标记） | `packages/weave-harness/src/antigravity/**` | C0 |
+| **W web API / 去默认** | P0-1 web 默认清理、P0-2 web 参数与上下文、TanStack Query 迁移（`useEffect` 内 API 调用收敛） | `web/src/lib/api/**`、`web/src/lib/install-capabilities.ts`、`web/src/lib/hook-payload.ts`、`web/src/hooks/use-asset-mutations.ts`、P0 清单内 web 组件（CategoryDetail / MarketModal / ToolkitSection / HooksPanel / StatuslinePanel / InitHarnessDialog / TasksPanel / FileAssetTree / SkillGrid / McpGrid / LifecycleMindmap / tasks/SessionChainPanel / config/HarnessConfigPanel / tasks/SessionShuttlePicker / config/ConfigSetupSteps / share/ShareView） | C0（API 契约） |
+| **U 共享弹层基元** | P1-2 新增 `Dialog` / `Overlay` 基元与测试（新文件） | 新增 `web/src/components/ui/dialog.tsx`、`overlay.tsx`（及测试） | 无（可与所有并行） |
+| **M1a 服务端元数据 descriptor** | P1-1 服务端派生 harness 元数据（label/order/lifecycle/compaction/sessionControl/dotDir/样式 token） | C0 新建的 `daemon/routes/capabilities.ts`、`install/harness-meta.ts` | C0 |
+| **M1b web 消费 descriptor** | P1-1 删 web 数据镜像、迁移图标/动效/配色展示资产；**保留 `api/statusline.ts`**（statusline 配置类型镜像，归 P2 另行收敛） | `web/src/lib/harness-meta.tsx`、`web/src/components/tasks/lifecycle.ts`、`lifecycle-mirror.test.ts` 及全部 import 点（在 W/U2/拆分组/合并组之后执行） | M1a + W + U2 + 拆分组 + 合并组 |
+| **U2 弹层迁移** | P1-2 迁移 `fixed inset-0` / `createPortal` 到共享基元（`AnchorPopover` 管贴按钮弹层，`Dialog`/`Overlay` 管模态） | 各迁移组件（按组件再分小 lane，单文件单写者） | U + W 合并后 |
+| **拆分组** | P1-2 巨型组件拆分（每组件一小 lane） | 各自组件文件（SessionMessages / MarketModal / ConfigSetupSteps / OrchestrationCanvas / ProjectList / App / SettingsModal / FilePicker / StatuslinePanel / LifecycleMindmap / TasksPanel / ShareView / activity-panel / SessionList / HooksPanel / HarnessConfigPanel） | U2 完成后（W 碰过的文件在 W 合并后） |
+| **合并组** | P1-2 picker / 文件浏览 / 预览脚手架合并 | 共享 picker / 文件浏览 / 预览组件及其调用点 | 拆分组完成后单 lane |
+| **P2 清理** | 删 `agent`/`runtime`/`path` 兼容、按需补槽、文档同步 | 清理涉及文件 + `CLAUDE.md` / `docs/**` | 全部完成后单 lane |
+
+### 3.3 阶段 0（C0）契约冻结产出
+
+C0 是唯一串行前置，产出六样并提交到 main 后才 fan-out：
+
+1. **API 上下文契约表**：每个受影响端点 → 路径/查询/body 参数、兼容读归一（`agent`/`runtime` → `harness`）、缺上下文 400 的响应形状、响应字段统一 `harness`、错误语义 400/409/501。
+2. **能力面子接口增量**（尽量 optional，缺席 = 不支持并给 reason）：narration 解析器选择、resume/launch env、转录探测（中断标记 / 档位兜底）、全局资产/skill/plugin 枚举、liveness pid 查询、plugin pack 识别、MCP enable 读写面。
+3. **`surfaces.ts` 访问器**与 `registry-wiring.ts` 装配；现有 driver 不强制实现 optional 面，保证阶段 1 各 lane 可独立编译。
+4. **文件所有权表 + 共享测试夹具**：见 3.2；共享夹具/类型若需新增，由 C0 一次加好，后续 lane 不改共享测试文件。
+5. **预抽 `/capabilities` 路由与响应构造**：从 `daemon/routes/market.ts`、`install/capabilities.ts` 抽到独立文件（归 M1a 独占），避免 M1a 与 S1/S2 撞车。
+6. **预迁移 `codex-toml` 引用点**：把 `market.ts:32`、`index.ts:156-158`、`updates.ts:15`、`install/__tests__/codex-toml.test.ts:25` 改为从 harness 直引（`surfaces.ts:28` 只是注释、`market.ts:114` 是 catch 分支，无需改）；`codexConfigFile` 在 `@weavecode/harness` 无同名导出，删除包装前由 C0 定落点（迁入 harness codex 或留在 server 装配层），S2 随后删除 server 包装。
+
+C0 验收：core / harness / server 各自 tsc 通过；契约表冻结后任何改动必须回到 C0 单点，不允许 lane 私改接口。
+
+## 4. 并行度分析
+
+### 4.1 依赖 DAG
+
+```
+C0 契约冻结（串行，唯一前置）
+ ├─ S1 路由/API 上下文 ──────────────┐
+ ├─ S2 安装/资源/全局资产 ───────────┤
+ ├─ S3a 会话探测/启动参数 ───────────┤
+ ├─ S3b1 投递/判活/装配 ─────────────┤
+ ├─ S3b2 投递器拆分 ─────────────────┤
+ ├─ S4 CLI ──────────────────────────┤
+ ├─ H-claude / H-codex / H-agy ──────┤（三条按目录并行）
+ ├─ W web API/去默认 ────────────────┤
+ ├─ U 共享弹层基元（新文件，无依赖）─┤
+ └─ M1a 服务端元数据 descriptor ─────┘
+                                      ↓
+                               I1 集成门（串行）
+                                      ↓
+                    U2 弹层迁移（需 U + W）
+                                      ↓
+                   拆分组（W 碰过的文件需 W 合并）
+                                      ↓
+                              合并组（picker/文件浏览/预览）
+                                      ↓
+                    M1b web 消费元数据（需 M1a + W + U2 + 拆分组 + 合并组）
+                                      ↓
+                              P2 清理（串行收尾）
+```
+
+### 4.2 可并行泳道与并发建议
+
+| 泳道 | 可与谁并行 | 不可与谁并行（同文件/依赖） | 相对体量/风险 |
+| --- | --- | --- | --- |
+| S1 | S2/S3a/S3b1/S3b2/S4/H-*/W/U/M1a | C0 之前不行；与 S2 通过 C0 冻结的 installer 签名协作 | 中 |
+| S2 | S1/S3a/S3b1/S3b2/S4/H-*/W/U/M1a | 与 S1 不得互改 `install/**` 与 `routes/market.ts` | 中 |
+| S3a | S1/S2/S3b1/S3b2/S4/H-*/W/U/M1a | 运行时行为依赖 H-* 的新子面实现，接口在 C0 已冻结 | 中 |
+| S3b1 | S1/S2/S3a/S3b2/S4/H-*/W/U/M1a | `start.ts`/`dev-entry.ts` 及 claude-liveness import 点只有本 lane 改（`message-deliverer.ts` 归 S3b2） | 中高 |
+| S3b2 | S1/S2/S3a/S3b1/S4/H-*/W/U/M1a | `message-deliverer.ts` 独占；3067 行拆分风险最高，批 2 内单独配评审位/独立合并窗口 | 高 |
+| S4 | S1/S2/S3a/S3b1/S3b2/H-*/W/U/M1a | `packages/weave-cli/**` 独占 | 低中 |
+| H-claude | 所有阶段 1 泳道 | 只改 `claude/**` | 中 |
+| H-codex | 所有阶段 1 泳道 | 只改 `codex/**` | 中 |
+| H-agy | 所有阶段 1 泳道 | 只改 `antigravity/**`；改动量小 | 低 |
+| W | S1/S2/S3a/S3b1/S3b2/S4/H-*/U/M1a | `web/src/lib/api/**` 独占；与 S1 按 C0 契约表对齐请求/响应 | 中 |
+| U | 所有泳道 | 只新增 `ui/dialog.tsx` / `overlay.tsx`，不碰既有组件 | 低 |
+| M1a | 所有阶段 1 泳道 | 独占 C0 新建的 capabilities 路由/响应构造文件，不碰 web | 低中 |
+
+**并发上限建议**：理论上阶段 1 可同时开 12 条，但受评审/合并容量、测试时长与契约联调成本约束，建议同时 4–6 条。推荐两批：
+
+- 批 1：`S1`、`S2`、`W`、`H-claude`（+ `U` 任意时刻插入）。
+- 批 2：`S3a`、`S3b1`、`S3b2`、`S4`、`H-codex`、`H-agy`、`M1a`（`S3a` 运行时依赖 H-agy/H-codex 新子面，故与它们同批；`S3b2` 风险高，单独配一个评审位）。
+
+### 4.3 共享文件 / 串行点（热点清单）
+
+这些是唯一可能产生写冲突的地方，必须单写者或串行：
+
+- `packages/weave-core/src/harness.ts`、`packages/weave-harness/src/driver.ts`、`registry-wiring.ts`、`packages/weave-server/src/surfaces.ts` → **仅 C0**（P2 清理 `types.ts` legacy 归一除外）。
+- `daemon/routes/market.ts` → **仅 S1**（C0 先抽出 capabilities 路由并预迁移 codex-toml import/catch 行；S2 只提供被调用的 installer 函数）。
+- `install/**` → **仅 S2**（排除 C0 新建的 `install/harness-meta.ts`；C0 先预迁移 codex-toml 引用点）。
+- `daemon/start.ts` / `daemon/dev-entry.ts` / claude-liveness import 点 → **仅 S3b1**（`message-deliverer.ts` 归 S3b2）。
+- `hooks/message-deliverer.ts` → **仅 S3b2**。
+- `daemon/session-open.ts` / `session-probe.ts` / `narration-watcher.ts` / `hooks/resume-runner.ts` → **仅 S3a**。
+- `packages/weave-cli/**` → **仅 S4**。
+- `web/src/lib/api/**` → **W 合并前仅 W**（M1b 在 W 合并后迁移 import 点除外）；M1b 不碰 `api/statusline.ts`（statusline 配置类型镜像另行收敛）。
+- `web/src/components/ui/**` → **U 新增、U2 迁移**，其他 lane 不改。
+- `lifecycle-mirror.test.ts` → **仅 M1b**（退役时删）。
+- `CLAUDE.md` / `docs/**` → 实施期不动，**P2 清理 lane 统一同步**（C0 契约冻结/规则变更由 C0 单点同步；本计划文档除外）。
+- 共享测试夹具/类型 → **仅 C0** 新增；各 lane 只加自己文件的测试。
+
+### 4.4 跨泳道接口契约（C0 必须冻结）
+
+1. **API 契约表**：S1/S2 服务端实现与 W web 调用共用同一份（参数名、兼容读、400 形状、响应字段）。
+2. **installer/asset 函数签名**：全部显式收 `harness`（无默认）；S1 路由按请求上下文传入，S2 实现；调用点 `installations.ts`、`widgets/binding.ts` 归 S2。
+3. **新能力面子接口签名**：S3a/S3b1/S3b2/S1/S2 调用、H-claude/codex/agy 实现；缺席时返回 null + reason。
+4. **harness 元数据 descriptor 形状**：M1a 产出、M1b 消费（含 `dotDir` 与样式 token；图标/动效保留 web 展示资产），形状在 C0 冻结。
+5. **错误语义**：非法值 400、未接入 409、已接入但起不了 501（沿用 `/new-session` 口径；无 `.weave/config.yaml` 的老项目回落注册表首个、带 `inferred` 属存量兼容）；缺省由项目已接入 harness 派生，不回落 `claude`。
+6. **测试夹具**：共享 fixture 由 C0 落好，避免多条 lane 同时改同一测试 helper。
+
+### 4.5 关键路径
+
+`C0 → S3b2（MessageDeliverer 拆分，风险最高）→ I1 集成门 → U2（弹层迁移）→ 拆分组 → 合并组 → M1b（web 元数据消费）→ P2 清理`
+
+- S3b2 若拖长，可把「`CLAUDE_PID` 归面」与「类拆分」拆成两笔提交，但仍在同一 lane 内完成，避免共享文件二次触碰。
+- M1a（服务端 descriptor）是 M1b 的前置，需在阶段 1 内尽早完成；只要不晚于 I1，不额外拉长关键路径。
+- 拆分组中不涉及 W 文件的组件（如 `SessionMessages`、`OrchestrationCanvas`、`ProjectList`、`App`、`FilePicker`、`activity-panel`、`SessionList`）可在阶段 1 以低优先级 lane 提前启动，但不得改 API 调用契约（契约以 C0 为准）。`LifecycleMindmap`、`ShareView`、`ConfigSetupSteps` 在 W 独占清单内，需等 W 合并后再拆。
+
+### 4.6 合并顺序与集成门
+
+- **工作区**：并行 lane 一律在独立 worktree 开发，避免共用工作区 git index 竞态；每 lane 只做路径限定提交。
+- **合并顺序**：C0 先落 main；阶段 1 各 lane 无共享文件（例外：C0 预迁移/预抽文件在 C0 合并后移交 S1/S2/M1a；S2 的 `install/**` 不含 `install/harness-meta.ts`），合并顺序任意（建议按风险从低到高：U → H-agy → H-claude → H-codex → S4 → S3a → S1 → S2 → S3b1 → S3b2 → W → M1a）；每 lane 合并前自检：本 lane 文件 tsc + 定向测试 + grep 闸。
+- **I1 集成门**（阶段 1 全部合并后，串行）：根 tsc + web tsc + 相关 vitest（`--maxWorkers=1`，限定主工作区 `--dir`）+ grep 闸 + API 回归（缺 harness 400、`agent`/`runtime` 兼容读）+ 能力矩阵快照。
+- **阶段 2 之后**：U2、拆分组、合并组、M1b、P2 按 4.1 DAG 推进；同文件仍单写者。
+
+## 5. 分阶段执行计划（与 P0/P1/P2 映射）
+
+### 阶段 0：C0 契约冻结（串行）
+
+见 3.3。产出契约表、optional 子接口、`surfaces.ts` 访问器、所有权表与共享夹具、预抽 capabilities 路由/响应构造、预迁移 codex-toml 引用点。
+
+### 阶段 1：并行泳道（C0 后）
+
+按 3.2 / 4.2 开 S1、S2、S3a、S3b1、S3b2、S4、H-claude、H-codex、H-agy、W、U、M1a。每条 lane 一次做完其独占文件上的 P0+P1 收敛：
+
+- S1：P0-2 端点上下文 + P0-1 路由默认清理 + P0-3 plugin 面 / 枚举 / 路径推断。
+- S2：P0-1 默认清理 + P0-3 面化 + 删除 `codex-toml` 包装、全局聚合按槽枚举。
+- S3a：P0-3 narration / resume env / 转录探测（含 antigravity 中断标记接入）。
+- S3b1：P0-1 默认清理 + P0-3 判活壳/装配 + P1-3 启动装配合并、`claude-liveness.ts` 壳删除及 import 迁移。
+- S3b2：P0-3 `CLAUDE_PID`/pid/中断键归面 + P1-3 `MessageDeliverer` 拆分。
+- S4：CLI harness 分支/默认清理。
+- H-*：实现 C0 新增子面。
+- W：P0-1 web 去默认 + P0-2 web 参数/上下文 + TanStack Query 迁移（`useEffect` 内 API 调用收敛）。
+- U：`Dialog` / `Overlay` 基元（新文件）。
+- M1a：服务端 harness 元数据 descriptor。
+
+### 阶段 2：I1 集成门（串行）
+
+见 4.6。通过后才进入结构收敛。
+
+### 阶段 3：前端结构收敛与元数据消费
+
+- U2：弹层迁移（依赖 U + W）。
+- 拆分组：巨型组件拆分（每组件一 lane）。
+- 合并组：picker / 文件浏览 / 预览脚手架合并（依赖拆分组，单 lane）。
+- M1b：web 消费 descriptor、删 `harness-meta.tsx` / `lifecycle.ts` 数据镜像与 `lifecycle-mirror.test.ts`，迁移图标/动效/配色展示资产（依赖 M1a + W + 拆分组 + 合并组；保留 `api/statusline.ts`）。
+
+### 阶段 4：P2 清理（串行收尾）
+
+- 兼容期结束：删 `agent` / `runtime` 旧字段名与 `path` 旧参数（含 `packages/weave-core/src/types.ts` legacy 归一）。
+- 按真实需求补槽（以能力矩阵为准：antigravity 的 questions / rewind / edits / images / promptOrigins / usage / widgets / plugins / pluginState / provision；codex 的 promptOrigins / statusline / activity 等），不为了齐而齐；缺席如实给原因。
+- 同步实施期产生的 `CLAUDE.md` / `ARCHITECTURE-DETAIL.md` 变更（槽数量已修正为二十四）。
+
+### 优先级映射
+
+| 优先级 | 落点 |
+| --- | --- |
+| P0-1 清静默回落与硬编码默认 | S1、S2、S3a、S3b1、S3b2、S4、W |
+| P0-2 API 上下文契约统一 | C0（契约）+ S1、S2（服务端）+ W（web） |
+| P0-3 server harness 分支收敛 | S1、S2、S3a、S3b1、S3b2、S4 + H-* |
+| P1-1 服务端派生 harness 元数据 | M1a + M1b |
+| P1-2 前端组件复用 | U + U2 + 拆分组 + 合并组 |
+| P1-3 后端复用 | S2（codex-toml/global-config）、S3b1（启动合并/liveness 壳）、S3b2（MessageDeliverer 拆分） |
+| P2 补齐与清理 | P2 清理 lane |
+
+## 6. 验收标准（总）
+
+1. grep 闸（与 skill 规则 14 对齐）：server/cli/web 无 harness 名分支（`=== 'claude'` / `!== 'claude'` / `pluginSurfaceOf('claude')`）、无 `['claude','codex']` 列表、无 `?? 'claude'` / `|| 'claude'` / `harness: 'claude'` 默认、无 `/.claude/` / `enum: [...]` 硬编码、无新别名（兼容归一与测试除外）。
+2. API 闸：每个 harness 相关入口（读写）都有显式 `harness` 或实体上下文；缺上下文返回 400 并说明（`/new-session` 无可用可启动 501）；字段名统一 `harness`。
+3. 能力闸：每个 harness 的能力矩阵如实；messaging 面内不支持通道由 `MessagingSurface.unsupportedReasons` 给原因，其余槽置灰原因归能力矩阵/对应面字段；前端不按 harness 名判。
+4. 编译/测试：根 `npx tsc -b` + web `npx tsc --noEmit` 全绿；相关 vitest 全绿（`--maxWorkers=1`，路径限定主工作区）。
+5. 活体验证：只读探针（dashboard 只读、不代启 daemon；需要 daemon 时由用户手动启动，不硬杀）；测试隔离不碰真实配置/令牌/超级代理仓。
+6. P1 验收：descriptor 由服务端派生、web 数据镜像与 `lifecycle-mirror.test.ts` 退役（保留展示资产与 `api/statusline.ts`）；通用 `Dialog`/`Overlay` 落地且迁移组件无独立 `fixed inset-0` + `createPortal`；巨型组件拆分与 picker/文件浏览/预览合并完成；`start.ts`/`dev-entry.ts` 启动装配合并、`MessageDeliverer` 拆分完成；新增 `useEffect` 内调 API 为 0。
+7. P2 验收：`agent`/`runtime` 旧字段名与项目路径旧 `path` 参数清理完毕；`api/statusline.ts` 另行收敛；补槽清单与能力矩阵一致。
+
+## 7. 规则与 skill 落点（已落档，后续同步点）
+
+- `CLAUDE.md`（## Architecture）：已落「harness 抽象纪律与 API 上下文契约」站立规则，已将槽口径同步为二十四。
+- `docs/ARCHITECTURE-DETAIL.md` §26：机制细则（接入面边界、禁止项、API 上下文契约、组件复用、镜像债、验收 grep）。
+- `docs/DECISIONS.md` 2026-12-16：评估结论与定案、skill 合并决定。
+- `.claude/skills/weave-harness-onboarding/`：合并为本仓唯一 harness 抽象 skill——SKILL.md 含「§0 本仓抽象纪律（接入与存量改动都适用）」，`references/slots.md` 横切规则 1/2/5/9/10/12–14 已同步（12 API 上下文、13 前端组件复用、14 改动自检）。实施期规则变更按 C0 单点同步。
+
+## 8. 决策点与风险
+
+- **D1 兼容期**：`agent` / `runtime` / `path` 旧参数保留读兼容，响应统一新名；**P2 清理 lane 删除**，清理前不新增别名。
+- **D2 web 镜像表**：M1b 前是存量债，改 core 表必须同步并跑 mirror 测试；M1b 后删除数据镜像，保留展示资产与 `api/statusline.ts`（后者归 P2 另行收敛，从服务端类型派生或生成）。
+- **D3 巨型组件拆分顺序**：按改动频率与风险排序，先拆会被本次收敛改到的组件，不为拆而拆；拆分组可与阶段 1 部分并行，但不得改 API 契约。
+- **D4 槽补齐**：只按真实需求补，不追求三家槽位数量对齐。
+- **风险**：并行 lane 必须独立 worktree，避免共用工作区 git index 竞态；提交前复核暂存列、路径限定提交、落库后 `show --stat` 验证；测试隔离（不碰真实配置/令牌/超级代理仓）；daemon 由用户手动启动，会话不代启、不硬杀。

@@ -5,11 +5,17 @@
 接口权威 = `packages/weave-harness/src/driver.ts`，本文只写「怎么判定与怎么避坑」，
 不复制接口定义——**动手前先读 driver.ts 里该槽的 interface 原文**。
 
-阶段归属（§3 走查清单）：第 1 阶段 = 八件套（★）；其余按槽编入第 2/3 阶段。
+阶段归属（§3 走查清单）：第 1 阶段 = 八件套（★）+ init（cli InitTemplate）+ 首装引导面（`HARNESS_INSTALL` / authProbe / `config.gateway` / `ConfigSurface.modelSetting` / 可选 `ConfigPermissionsSurface`）；其余按槽编入第 2/3 阶段。
 
 ---
 
 ## 第 1 阶段：最小闭环八件套
+
+### init（cli InitTemplate，不计入八件套）
+
+- **判定**：宿主有没有可物化的项目骨架/指令文件（`InitTemplateClass` → `InitPipeline` 子类）。有 → 实现 `init` 槽；无 → 槽可缺席（cli 侧 `HARNESS_INIT_TEMPLATES` 仍按表装配）。
+- **要点**：`ensureDirs` / `copySkills` 真执行，无对应面的步骤 `skipNoFace`；指令文件写入按 core `HARNESS_INSTRUCTION_FILES` / `HARNESS_LOCAL_INSTRUCTION_FILES` 表驱动，不在 cli 写 harness 名分支。
+- **坑**：装配三处（`registry-wiring.ts` / `install.ts` / `init/generated.ts`）+ cli `init/wiring.ts` 各加一行；`writeInstructionFiles` 若仍是按名分支，接入时改为遍历表。
 
 ### resume ★
 
@@ -55,7 +61,7 @@
 
 ### liveness ★
 
-- **判定**：宿主有什么可判据。三层优先：pid 注册表/锁文件（claude `sessions/<pid>.json`、orbit 的 `sessions/<uuid>.json`、codex 独占锁）> weave spawn 自记 pid（kill 0）> 无判据（恒空图）。
+- **判定**：宿主有什么可判据。三层优先：pid 注册表/锁文件（claude `sessions/<pid>.json`、orbit（评测虚构）的 `sessions/<uuid>.json`、codex 独占锁）> weave spawn 自记 pid（kill 0）> 无判据（仅宿主真无判据时，需在能力矩阵/说明写清找过什么，不得默认恒空图）。
 - **要点**：`alive(ids)` 只输出**判得动**的条目；查无登记 = 未知（不进 map），**绝不误判死**。`aliveSync` 只给零 spawn 面（kill 0 级），spawn 探针（PowerShell 锁探测）走异步由装配层缓存。
 - **生命周期状态机正确性（接入后必验，2026-12-08 定案）**：判活图是 web 状态机「已终止」判据的输入——图恒空 ≠ 保守正确，而是**状态机整体失效**：`pidAlive` 恒 null 时全部会话永远显示「打开（就绪）」，headless 跑完的会话不落「已终止」。接入后必须拿真会话验一次三态闭环：活进程 → `pidAlive:true`（状态「运行中/打开」）；headless 回合跑完进程退 → 过宽限窗 `false`（「已终止」）；正常退出且宿主发 sessionExit → 「已关闭」（**不依赖判活**，web 判据只认规范名 `'SessionEnd'`，见 LIFECYCLE 坑 2）。**宿主不发可靠退出事件的（agy SessionEnd 何时发未实测）⇒「已终止」是唯一终态路径，判活更不可缺**。**探针恒败 = 图恒空 = 三态闭环静默断一臂**，且无任何报错——要主动验，不能只验「不误判死」。
 - **坑 1（spawn ENAMETOOLONG，2026-12-08 实测）**：锁目录会积残留（每会话/每回合一把，宿主不清），锁名拼一条 PowerShell 命令超 win32 32K argv 上限 → spawn 失败 → 探针回空集 → 判活恒未知（agy 148 把锁踩中）。探针机制收口在 `shared/lock-probe.ts`（分枪扫，每枪 ~40 把）——新 harness 的锁探针**直接用它**，不自拼 spawn 脚本。验证手法：直接跑 `agyLivenessById()`/`codexLivenessById()` 看 true+false 总数 ≠ 0。
@@ -65,7 +71,7 @@
 
 - **判定**：恒注册。第 1 阶段全 null + `unsupportedReasons`；通道逐个实测后逐个点亮（第 3 阶段）。
 - **要点**：`unsupportedReasons` 键受 `MessagingChannel` 联合约束（discovery/prompt/inject/headless/watch/sideQuestion/pathRefs——**没有 promptInbox/queuedPrompt 键**，那两个是 spec 字段不是原因键）；`headless` 引用 resume 的 spec 对象不复制；`idleSignals` 从 HARNESS_LIFECYCLE close 派生；`paneEnvSource` 按「谁跑 hook」判：hook 生在**会话自己的进程树**（独立 CLI，继承终端 env）→ 'hook'；hook 由共享 daemon 代跑（codex）或 env 冻结在 daemon 启动地 → 'launch'。**判定必须实测**（挂取证脚本看 hook 进程 env 有没有本实例的 `WEAVE_INSTANCE_ID`——agy 曾照抄 codex 的「共享 daemon 失真」结论被 2026-12-08 实测推翻）。
-- **坑**：discovery 要「能枚举会话清单」才 true——有会话库可枚举（orbit）= true，无注册表（agy）= false。**'launch' 的 harness 连带失去 hook 实例绑定**：`WEAVE_INSTANCE_ID` 消费乘同一道信源闸（不采，含非空错值——共享进程冻结 env 会串绑别家实例）⇒ 新会话要确定性身份必须走 `ResumeCommandSpec.precreate`（spawn 前从宿主拿会话 id，codex 先例 = 短命 app-server `thread/start {cwd}` → `thread/read {includeTurns:true}` 物化 rollout → `thread/read` 验落盘）；凡 spawn 时 sessionId 已知（precreate 物化出的 id、claude resume 的旧 id）都经 `spawnInstance` 的 `opts.harnessSessionId` 建行即绑（2026-12-09 统一收口，6af218d4），否则占位卡永不退场（2026-12-07 codex 双卡根因）。
+- **坑**：discovery 要「能枚举会话清单」才 true——有会话库可枚举（orbit（评测虚构））= true，无注册表（agy）= false。**'launch' 的 harness 连带失去 hook 实例绑定**：`WEAVE_INSTANCE_ID` 消费乘同一道信源闸（不采，含非空错值——共享进程冻结 env 会串绑别家实例）⇒ 新会话要确定性身份必须走 `ResumeCommandSpec.precreate`（spawn 前从宿主拿会话 id，codex 先例 = 短命 app-server `thread/start {cwd}` → `thread/read {includeTurns:true}` 物化 rollout → `thread/read` 验落盘）；凡 spawn 时 sessionId 已知（precreate 物化出的 id、claude resume 的旧 id）都经 `spawnInstance` 的 `opts.harnessSessionId` 建行即绑（2026-12-09 统一收口，6af218d4），否则占位卡永不退场（2026-12-07 codex 双卡根因）。
 
 ### home ★（约定文件，非槽）
 
@@ -76,7 +82,7 @@
 
 - **判定**：生命周期表的每个字段都可能被**跨 harness 消费面**读走——`subagentStop` 参与 server `lastMainEventAtOf` 的全局 NOT IN 集合与 web 事件链等值分类，不是私有字段。
 - **坑 1**：没有子代理事件的 harness，`subagentStop` 给 `''`（永不命中）——**不要拿 `Stop` 占位**：那会把 Stop 混进全局「排除子代理收尾」集合，连带降级 claude/codex 的「已中断」时间基准，且自家每条 Stop 在 web 被计成子代理。同理检查其余字段有没有全局消费点再填。
-- **坑 2（sessionExit 的两条全局链，2026-12-08 审计定案）**：`sessionExit` 也不是私有字段——① server inbox-worker 拿它判退出收尾（`sessionExited` 落定压队行 + `killInstancesOfSession` 杀实例），而「换会话 vs 真退出」由 **claude 的 `sessionHandoffOf`（读 `raw.reason==='resume'` / `raw.source==='resume'`）全 harness 共用**：新 harness 归一层若产出同名 SessionEnd 但载荷键形对不上（agy 是 camelCase `terminationReason`），handoff 判据静默失效——TUI 内换会话会被当真退出、误杀接班实例；接入时**实测自家 SessionEnd 载荷的换会话痕迹键形**并给 adapter 配判据（无该概念才准空）。② web「已关闭」判据**硬编码规范名 `'SessionEnd'` 字面量、不读 lifecycle 镜像**（session-status.ts:95）——新 harness 退出事件归一不出这个规范名，会话永不落「已关闭」、永远「打开」。归一层必须把退出事件归一到 `'SessionEnd'`。
+- **坑 2（sessionExit 的两条全局链，2026-12-08 审计定案）**：`sessionExit` 也不是私有字段——① server inbox-worker 拿它判退出收尾（`sessionExited` 落定压队行 + `killInstancesOfSession` 杀实例），而「换会话 vs 真退出」由 **claude 的 `sessionHandoffOf`（读 `raw.reason==='resume'` / `raw.source==='resume'`）全 harness 共用**：新 harness 归一层若产出同名 SessionEnd 但载荷键形对不上（agy 是 camelCase `terminationReason`），handoff 判据静默失效——TUI 内换会话会被当真退出、误杀接班实例；接入时**实测自家 SessionEnd 载荷的换会话痕迹键形**并给 adapter 配判据（无该概念才准空）。② web「已关闭」判据**硬编码规范名 `'SessionEnd'` 字面量、不读 lifecycle 镜像**（session-status.ts:102）——新 harness 退出事件归一不出这个规范名，会话永不落「已关闭」、永远「打开」。归一层必须把退出事件归一到 `'SessionEnd'`。
 
 ### 装配后测试催补（必做，不是可选）
 
@@ -90,7 +96,13 @@
 ### narration
 
 - **判定**：转录里有 assistant 正文行？有 → 实现。`sessionNarration` 全量读 + `lineParser` 增量监视同一文法。
-- **坑**：没有 lineParser 的 harness 自动退回「轮边界补采」（narration-watcher 的非 claude 分支）——如实缺席不算失败。
+- **坑**：没有 lineParser 的 harness 自动退回「轮边界补采」——**server `narration-watcher` 的 claude 特判是存量债**（`if (harness === 'claude') return turnAwareParser()`），新 harness 走 `NarrationSurface.lineParser`，不再依赖 server 特判。
+
+### promptOrigins
+
+- **判定**：转录 user 行有来源标记（如 claude 的 `turnOrigin`）且 hook 载荷有对齐键（`promptId`）→ 实现；无来源概念 → 槽缺席（如实置灰）。
+- **要点**：`sessionPromptOrigins` 只读非 sidechain 的 user 行；缺省（`human`）不入表；对齐键必须与 hook 载荷同形同值，不猜。
+- **坑**：转录读不了回 `null`（如实缺席，不猜）；来源标记只在转录、不在 hook 载荷。
 
 ### commands
 
@@ -137,7 +149,7 @@
 ### interrupt（不经槽，`HARNESS_LIFECYCLE` + 键梯子）
 
 - **判定**：实测宿主对 Esc/Ctrl+C/后台化键的语义——**后台化键不是中断**（agy Ctrl+B 先例）。Kitty 协议开着的宿主要发 `ESC[27u` 而非裸 ESC。
-- **要点**：中断标记的转录格式归各 harness adapter（`interruptMarkerAt` 家族），无标记格式接受降级。
+- **要点**：中断标记的转录格式归各 harness adapter（`interruptMarkerAt` 家族），无标记格式接受降级。**server `session-probe` 的 claude/codex 分支是存量债**（目前没有能力面，待转录探测/中断标记子面补齐）；接入时先登记/表驱动，不要求新 harness 实现不存在的子面。
 
 ---
 
@@ -151,21 +163,24 @@
 
 ### provision / questions / titles / memorySink / pluginState / plugins / assets
 
-- **判定**：provision（安装形态检查，桌面端/CLI 双面孔宿主才需要——codex 先例）；questions（阻塞式问答：有审批框/AskUserQuestion 对等物才做，键序过白名单——作答面不能变注入通道）；titles（宿主侧改名通道）；memorySink（编排记忆出口的认领区块文法）；pluginState/plugins（启用态与安装市场面）；assets（技能/命令落盘目录文法）。
+- **判定**：provision（安装形态检查，桌面端/CLI 双面孔宿主才需要——codex 先例）；questions（阻塞式问答：有审批框/AskUserQuestion 对等物才做，键序过白名单——作答面不能变注入通道）；titles（宿主侧改名通道，**非槽面**）；memorySink（编排记忆出口的认领区块文法，**非槽面**）；pluginState/plugins（启用态与安装市场面）；assets（技能/命令落盘目录文法）。
 - **坑**：questionTools 与 blockingTools 只登记实测的；codex 审批框只发**行集无关稳定键**（y/n/d/1）——行集可变的数字映射不可知。
 
 ---
 
 ## 横切规则（每槽都要过一遍）
 
-1. **纯类型与词表进 core**（`HARNESS_*` 注册表），实现进 harness，server/cli/web 只装配——任何槽都不许在 server 写 harness 名分支。
-2. **「不支持也是面」**：messaging/questions 这类置灰语义槽，null 必须配 `unsupportedReasons`（web 要答「为什么」）。
+1. **纯类型与词表进 core**（`HARNESS_NAMES` + 按 harness 分键的表），实现进 harness，server/cli/web 只装配——任何槽都不许在 server/cli/web 写 harness 名分支（`=== 'claude'` / `!== 'claude'` / `(asset|plugin|pluginState)Surface(For|Of)('claude')`）、`['claude','codex']` 列表、静默回落 `claude`（`?? 'claude'` / `|| 'claude'` / `harness: 'claude'`）或 harness 专属格式/路径/键形（`/.claude/`、`enum: [...]` 硬编码）；缺上下文由会话/项目派生，**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 claude**，派生不出 → 400（`/new-session` 无可用可启动 → 501）；错误语义 400/409/501；无 `.weave/config.yaml` 的老项目回落注册表首个（带 `inferred`）属存量兼容；兼容归一与测试除外。
+2. **「不支持也是面」**：messaging 槽必须注册，面内不支持通道置 null 并由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因（web 要答「为什么」）；其余槽的置灰原因归能力矩阵/对应面字段，不许摆空壳。
 3. **实测过才写死**：表取值、hooks 形状、cwd 判据、中断键——没实测就空着并注释，不冒充。
-4. **测试注入**：每个面的 home/路径参数都要可注入（测试隔离本机真配置）。
-5. **漂移闸**：core 表补行后，web 镜像（`web/src/components/tasks/lifecycle.ts` 三表 + `harness-meta.tsx`）同步补，`lifecycle-mirror.test.ts` 盯着。
+4. **测试注入**：每个面的 home/路径参数都要可注入（测试隔离本机真配置）；测试不碰真实令牌/超级代理仓。
+5. **漂移闸**：core 表补行后，web 数据镜像（`web/src/components/tasks/lifecycle.ts` 三表 + `harness-meta.tsx`）同步补，`lifecycle-mirror.test.ts` 盯着（覆盖 lifecycle 三表 + `dotDir`）——镜像表是存量债，过渡期必须同步；收敛目标 = 服务端派生 descriptor（`docs/plan/harness-abstraction-convergence.md` P1-1）。`web/src/lib/api/statusline.ts` 是 statusline 配置类型镜像，不随元数据镜像删除，另行收敛。
 6. **bin 探测走 resolveBin 面**：一切「装没装 / 版本」探测取 bin 用 `spec.resolveBin?.() ?? spec.bin`——daemon 冻结 PATH，裸名探测误判未安装。
 7. **「测一下」类按钮文案不谎报连通**：宿主无匿名模型接口时 models 是本地键存在性检查，UI 按 `credential` 区分文案（none = 「按本地配置列出，未测连通」）。
 8. **网关配置键形归 config 面 gateway 子面**（2026-12-07 定案，同日批二扩：reset/projectFile/模型绑定）：自定义网关的「落哪个档、键形长什么样、线格式词表与默认值、双文件副产物（agy 补 `modelProvider=gemini`）」全是 harness 知识，实现为 `ConfigSurface.gateway` 可选子面（`file` / `projectFile?` / `wireFormats` / `defaultWireFormat` / `configured(view)` / `apply(input)` / `current(view)` / `reset(view)`）——server 加一条装配端点传语义参数，web 只渲染表单、**不写任何 harness 键形**。子面缺席 = 该 harness 无网关引导（web 不出表单/步骤），不摆空壳。线格式选择（genai/openai、responses 等）词表与 catalog 的 options 同源，不另起词表。批二新增三件（2026-12-07 用户裁决）：① **`reset(view)`** 答「切回官方默认怎么改」（纯函数：claude = 删 `env` 网关四键、codex = `model_provider` 指回 openai、agy = `gateway.enabled=false`——条目键留着不删，切回免重录）；② **`projectFile?`** 答「支不支持项目级独立激活」（claude = `'project'`——env 键官方词表 scope:"any"；codex 缺席——codex-rs `PROJECT_LOCAL_CONFIG_DENYLIST` 硬剥项目档的 model_provider/model_providers，官方安全裁决「仓库内容不许决定凭据去向」；agy 缺席——两份档均用户级）。**判据要读宿主源码/官方词表的 scope，不猜**；③ **网关与模型绑定**（推翻旧「切换时模型保持原状」）：档案带 `model?`，激活 = apply 带 `entry.model` 一起切；`upsertGateway` 只存档案不自动设 activeId（save 解耦激活）。
-9. **配置页四步 = 服务端派生，web 零 harness 分支**（2026-12-07 定案，2026-12-07 重定义四步）：配置页 setup 步骤恒四步（**安装 → 登录与网关 → 模型配置 → 通用配置**），由 server 按能力面装配下发：安装步带 `HARNESS_INSTALL` 的命令与 `website` 官网；登录与网关步 = authProbe（`state/detail/reason/loginCommand`）与 `config.gateway` 子面合并（任一通即 ok，两面都缺 = unsupported）；模型步键位归 `ConfigSurface.modelSetting`（`{ file, key, listFile? }`——写哪个档哪个键、清单读哪个档；缺席 = unsupported），状态 = 配置文件里该键已设；通用配置步 = 有 config 面即可管理（主页面只管档位/漂移/快照备份，编辑走右侧抽屉——`HarnessConfigPanel` 的 manage/full 两形态）。状态即时探测派生、**不持久化进度账**（重启/换机天然正确），每步可手动重检测、动作型步骤可重放（网关重放 = apply 幂等重写）。默认选中步 = 前三步全 ok 落通用配置、否则最后一个完成的里程碑（通用配置自身不算里程碑）。新 harness 接入 = 实现面，页面零改动。
-10. **web 图标动效规格**（`harness-meta.tsx` HARNESS_UI 行必须齐）：专属 SVG 标记（官方 favicon 主形，fill=currentColor）、`iconRunning`/`iconIdle` 官方主色两档、**专属 `runAnimation` 动效类**——不许复用别家的 `harness-run-*`。动效纪律（index.css 既有注释）：只动 transform，filter 辉光常量化移出 keyframes；外层壳转（`harness-run-<harness>` + `@keyframes harness-run-<harness>`）+ 图标本体呼吸（`harness-breathe`）两层分离。运行态 = 官方彩色图标 + 专属动效；静默态 = 同形低透明度。
+9. **配置页三步 + 可选默认权限步 = 服务端派生，web 零 harness 分支**（2026-12-07 定案；2026-12-08 步②③合并）：配置页 setup 步骤基础三步（**安装 → 登录与网关 → 通用配置**）+ 可选默认权限步，由 server 按能力面装配下发：安装步带 `HARNESS_INSTALL` 的命令与 `website` 官网；登录与网关步 = authProbe（`state/detail/reason/loginCommand`）与 `config.gateway` 子面合并（任一通即 ok，两面都缺 = unsupported），模型配置全在网关表单内（网关连接 → 模型清单 → 保存；键位归 `ConfigSurface.modelSetting`，缺席 = unsupported）；通用配置步 = 有 config 面即可管理（主页面只管档位/漂移/快照备份，编辑走右侧抽屉——`HarnessConfigPanel` 的 manage/full 两形态）。authGateway 与 general 之间另有**可选**「默认权限」步（`ConfigPermissionsSurface`，面缺席 = 步不出；今天三家均实现 permissions ⇒ 实际恒出四步，该步标 `optional: true`）。状态即时探测派生、**不持久化进度账**（重启/换机天然正确），每步可手动重检测、动作型步骤可重放（网关重放 = apply 幂等重写）。默认选中步 = 前三步全 ok 落通用配置、否则最后一个完成的里程碑（通用配置自身不算里程碑）。新 harness 接入 = 实现面，页面零改动。
+10. **web 图标动效规格**（`harness-meta.tsx` HARNESS_UI 行必须齐）：专属 SVG 标记（官方 favicon 主形，fill=currentColor）、`iconRunning`/`iconIdle` 官方主色两档、**专属 `runAnimation` 动效类**——不许复用别家的 `harness-run-*`。动效纪律（index.css 既有注释）：只动 transform，filter 辉光常量化移出 keyframes；外层壳转（`harness-run-<harness>` + `@keyframes harness-run-<harness>`）+ 图标本体呼吸（`harness-breathe`）两层分离。运行态 = 官方彩色图标 + 专属动效；静默态 = 同形低透明度。**图标/动效/配色是展示资产，留在 web**（服务端 descriptor 只下发数据与语义 token，迁移时展示资产不搬）。
 11. **会话身份三分离，绑定只走确定性通道（2026-12-08 用户裁决原话「抽象面只是定义这个会话的唯一标识，并没有说一定是具体的某一个进程号」）**：宿主会话 id（thread/conversation id）≠ 进程号 ≠ 终端实例 id（`wvi-*`）——绑定（实例 ↔ 会话）只认两路：**spawn 前已知**（统一入口 = `spawnInstance` 的 `opts.harnessSessionId`：建行即绑、**先绑再推快照**——绑定晚一拍就会在推帧后凭空多一张占位卡，2026-12-09 修复 6af218d4；能力面只需在 openArgs/precreate 里给 id，两个现成调用点 = open-terminal 的 claude resume 与 new-session 的 codex precreate，headless 走 `spawnHeadlessInstance` payload 的 `harnessSessionId` 缺省回落 sessionId；open-terminal 另留显式 bindSession 兜底、幂等）或**宿主进程树内回报**（hook env 旁路，且须过 `paneEnvSource` 信源闸）；cwd/时间近邻/同文 prompt 都不是身份证据。TUI 内 `/resume` 换会话仍由 inbox handoff 的 force 分支管（`sessionHandoffOf`），不经此参数。**接入必验绑定闭环**：新建（无消息 → 首条消息）、resume 已知 id、同项目并发两实例、daemon 重启、TUI 内换会话——任何一处出现「真会话 + 永久占位」双卡即身份通道不成立。前端接替只按实例锚（真行 `webInstanceId === instanceId` 精确相等），按项目/harness/时间猜 = 假绑定（TasksPanel 旧猜测 2026-12-08 已删）。
+12. **API 上下文契约（2026-12-16 评估定案）**：同一接口路径 + 显式上下文参数区分后端逻辑——实体维度走路径参数（`/sessions/:id/*`、`/projects/:id/*`），harness 维度走 `?harness=` 或 body `harness`；字段名统一 `harness`（存量 `agent` / `runtime` 兼容读归一，新接口不得起别名，**P2 清理时删除旧名**）；harness 必填或由实体上下文派生，**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 claude**，派生不出 → 400（`/new-session` 无可用可启动 → 501）；错误语义沿用 `/new-session`：非法值 400、未接入 409、已接入但起不了 501；无 `.weave/config.yaml` 的老项目回落注册表首个（带 `inferred`）属存量兼容；组件传 `projectId` / `sessionId` 不传原始路径（`/assets?path=` 等保留兼容期，P2 清理）；枚举从 `HARNESS_NAMES` 派生；不为单个 harness 开新路径；每个 harness 相关入口（读写）都要有显式上下文。
+13. **前端组件复用（2026-12-16 评估定案）**：新控件先查 `components/ui/`（`ConfirmDialog` 在 `components/ConfirmDialog.tsx`）；弹层/对话框走共享基元（AnchorPopover / ConfirmDialog / 待建 Dialog·Overlay），不各自 `fixed inset-0` + `createPortal`；不新增 harness 专属组件、硬编码 harness 列表或默认 claude（从会话/项目/能力矩阵取）；服务端状态走 TanStack Query + SSE 失效（新增 `useEffect` 内调 API 即违规）；巨型组件按职责拆、picker / 文件浏览 / 预览脚手架合并为共享组件（计划 P1-2）。
+14. **改动自检（提交前）**：grep 本次改动有无 harness 名分支（`=== 'claude'` / `!== 'claude'` / `(asset|plugin|pluginState)Surface(For|Of)('claude')`）/ `?? 'claude'` / `|| 'claude'` / `harness: 'claude'` / `['claude','codex']` / `/.claude/` / `enum: [...]` / 新别名（兼容归一与测试除外）；每个 harness 相关入口（读写）有显式上下文或派生、错误语义 400/409/501 正确；前端复用 `components/ui/` 与 `components/ConfirmDialog.tsx`、无新增 `useEffect` 内调 API、无 `fixed inset-0` + `createPortal`、无自建 Dialog/Overlay；改到 core `HARNESS_*` 表时 web 镜像同步；能力闸（messaging 面内不支持通道由 `MessagingSurface.unsupportedReasons` 给原因，其余归能力矩阵/面字段）；活体验证用只读探针、daemon 由用户手动启动（不代启、停要优雅）；测试隔离不碰真实配置/令牌/超级代理仓；跑根 `npx tsc -b` + 各包 `npx tsc --noEmit`（core 先于 harness）+ `cd packages/weave-server/web && npx tsc --noEmit` + 相关 vitest（`--maxWorkers=1 --dir <主工作区>`，PowerShell 通道）。细则见 `docs/plan/harness-abstraction-convergence.md` 与 `docs/ARCHITECTURE-DETAIL.md` §26。

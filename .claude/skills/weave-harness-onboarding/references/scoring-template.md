@@ -34,11 +34,11 @@
 | 24 | widgets | MCP App widget 载体（SEP-1865） | | | |
 | | **合计** | | **/48** | **/48** | **/48** |
 
-槽判据速查（打分前对照，详规则见 slots.md）：init = InitTemplate 可物化；events = 事件词表可归一（hook 域 + 转录兜底）；resume = `--resume` 类语义存在且续跑不重置模型/模式；detect = 独有 markers 可认不撞名；capture = hooks 声明可写且 trust 闸可通过；logs = 拉取式兜底可行（与 capture 部分让位）；liveness = pid 注册表/锁/spawn 自记至少一条；messaging = 程序化输入通道存在（全 null = 1）；narration = 转录行文法可解析（含 cwd 判据）；provision = 免交互认证或引导流可覆盖；config = 配置词表可派生。
+关键槽判据速查（其余槽见 slots.md）：init = InitTemplate 可物化；events = 事件词表可归一（hook 域 + 转录兜底）；resume = `--resume` 类语义存在且续跑不重置模型/模式；detect = 独有 markers 可认不撞名；capture = hooks 声明可写且 trust 闸可通过；logs = 拉取式兜底可行（与 capture 部分让位）；liveness = pid 注册表/锁/spawn 自记至少一条；messaging = 程序化输入通道存在（全 null = 1）；narration = 转录行文法可解析（含 cwd 判据）；provision = 免交互认证或引导流可覆盖；config = 配置词表可派生。
 
 ## 表 B：关键路径阻断性（重点表——决定能否接入，不是再算一次分）
 
-> 从表 A 抽八个关键槽 + 两道前置闸，逐格答「**阻断 / 不阻断**」（可带注记）。**任何一格「阻断」即拦下接入**，总分再高也没用；全「不阻断」才轮到表 A 总分定档位。五环顺序 = 会话生命周期主干，断裂即「起不了 / 认不了 / 续不了会话」。
+> 从表 A 抽八个关键环（去重后 7 个槽）+ 两道前置闸，逐格答「**阻断 / 不阻断**」（可带注记）。**闸 1/2 或闸 3/4 对应环（①–⑤）阻断即拦下接入**，总分再高也没用；⑥–⑧（detect / init / 引导）是生态与装配检查，阻断时记入落地条件/复议条件，不单独一票否决。全过才轮到表 A 总分定档位。①–④ = 会话生命周期主干，断裂即「起不了 / 认不了 / 续不了会话」。
 
 **前置闸（不计分）**
 
@@ -47,7 +47,7 @@
 | 闸 1 装机/分发 | `HARNESS_INSTALL` 有可自动安装对象（公开 npm / 可下载产物；私有 npm / 内网 CI / 桌面内嵌 = 阻断） | | | |
 | 闸 2 运行时依赖 | engines/最低运行时 ≤ weave floor（`packages/weave/package.json`）或可版本门控（不可门控 = 阻断，可门控 = 过但须显式裁决） | | | |
 
-**关键路径八槽（对应分取自表 A，判断 = 该槽得分是否阻断主干）**
+**关键路径八环（对应分取自表 A，判断 = 该槽得分是否阻断主干）**
 
 | 环 | 槽（表 A 行号） | 阻断判据 | <harness A> | <harness B> | <harness C> |
 |----|----------------|----------|-------------|-------------|-------------|
@@ -58,9 +58,9 @@
 | ⑤ 回流 | events（#2）+ 落盘面（narration #17 / logs #12） | 两条全 0 = 阻断（weave 看不见会话） | | | |
 | ⑥ 不撞车 | detect（#5） | 无独有 marker 恒假阳性 = 阻断 | | | |
 | ⑦ 装配 | init（#1） | 指令链无法合一 = 阻断 | | | |
-| ⑧ 引导 | provision（#19）+ resume | OnboardingCard 无可引导路径 = 阻断（与②同源，复判一次） | | | |
+| ⑧ 引导 | provision（#19）+ resume | 配置页引导（`ConfigSetupSteps`，由 `HARNESS_INSTALL` / authProbe / `config.gateway` / `ConfigSurface.modelSetting` / 可选 `ConfigPermissionsSurface` 派生）无可引导路径 = 阻断（与②同源，复判一次） | | | |
 
-> 闸 3 = 表 B 的 ①–④ 环全「不阻断」；闸 4 = ⑤ 环「不阻断」。闸 1/2 即前置闸两行。
+> 闸 3 = 表 B 的 ①–④ 环全「不阻断」；闸 4 = ⑤ 环「不阻断」；⑥–⑧ 不属阻断闸（生态/装配检查）。闸 1/2 即前置闸两行。
 
 ## 结论行（每次评分必填）
 
