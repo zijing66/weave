@@ -23,7 +23,7 @@ metadata:
 - 缺上下文时由 `sessionId` / `projectId` 查库派生；**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 `claude`**；派生不出 → 400 并说明，不猜（`/new-session` 无可用可启动 → 501）。错误语义沿用 `/new-session` 口径：非法值 400、未接入 409、已接入但起不了 501；无 `.weave/config.yaml` 的老项目由 `projectHarnesses` 回落注册表首个（当前 claude，带 `inferred`）属存量兼容。
 - 存量 `agent` / `runtime` 字段名保留兼容读并归一为 `harness`，新接口不得再起别名；兼容期覆盖 P0/P1，**P2 清理时删除旧名**（`path` 旧参数同理）。
 - 「不支持也是面」：messaging 面内不支持通道为 null 时由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因；其余槽的置灰原因归能力矩阵/对应面字段，不得摆空壳；前端按能力矩阵渲染，不按 harness 名判。
-- **后端复用（细则见 §26）**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 启动装配合并为一份；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举；CLI 按槽装配。
+- **后端复用（细则见 §26）**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 的启动生命周期收口到 `daemon/startup-lifecycle.ts`（两入口只调 `runStartupLifecycle`，升级后任务进 `UPGRADE_TASKS`）；其余启动装配合并仍待做；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举；CLI 按槽装配。
 
 ### 0.2 API 上下文契约
 

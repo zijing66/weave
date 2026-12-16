@@ -1,0 +1,199 @@
+import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Harness } from '@weavecode/core';
+import { WEAVE_VERSION } from '../version.js';
+import { builtinMarketDir, builtinPacksDir, ensureBuiltinMarket } from '../market/builtin.js';
+import { installForm, linkOrCopy, removeInstalled } from '../market/install-link.js';
+import { assetSurfaceFor } from '../surfaces.js';
+import { parseToolkitPack } from '../hooks/toolkit-scan.js';
+import { scaffoldCoordinator, syncProjectDirs } from '../rpg/provisioning.js';
+import type { HookEventRepository } from '../repositories/hook-events.js';
+import type { LibraryRepository } from '../repositories/libraries.js';
+import type { OrchestrationRepository } from '../repositories/orchestrations.js';
+import type { ProjectRepository } from '../repositories/projects.js';
+import type { RpgRoleRepository } from '../rpg/roles.js';
+
+/**
+ * daemon 启动生命周期——两个入口共用（start.ts 生产 / dev-entry.ts 开发）。
+ *
+ * 启动时要做的事（含「升级后启动」的一次性补齐）全部收口在这里，入口只调
+ * runStartupLifecycle。后续新增生命周期逻辑：升级后跑一次的加进 UPGRADE_TASKS，
+ * 每次启动都跑的加进 runStartupLifecycle，不再往两个入口各抄一份。
+ *
+ * 升级判据：settings 表 `lifecycle.appliedVersion` 记「版本号 + 升级任务指纹」。
+ * 版本变了、任务清单或默认 skill 清单变了（开发模式）或首次启动 → 跑一遍
+ * UPGRADE_TASKS；全部成功才前移戳，失败不前移、下次启动重试。
+ */
+
+/** 默认用户级安装的内置 weave-* skill（包名 = skill 名，targets 读包内 weave.json）。 */
+export const DEFAULT_USER_SKILLS = [
+  'weave-relay',
+  'weave-launch',
+  'weave-notify',
+  'weave-user-guide',
+] as const;
+
+const LIFECYCLE_STAMP_KEY = 'lifecycle.appliedVersion';
+
+export interface DefaultSkillSpec {
+  name: string;
+  sourceDir: string;
+  targets: Harness[];
+}
+
+export interface StartupLifecycleDeps {
+  db: DatabaseSync;
+  libraries: Pick<LibraryRepository, 'add' | 'dataRoot'>;
+  projects: ProjectRepository;
+  roles: RpgRoleRepository;
+  orchestrations: Pick<OrchestrationRepository, 'insert' | 'list'>;
+  hookEvents: Pick<HookEventRepository, 'backfillPromptHash'>;
+  /** 测试注入：版本号（缺省 WEAVE_VERSION）。 */
+  version?: string;
+  /** 测试注入：家目录（缺省 homedir()）。 */
+  home?: string;
+  /** 测试注入：超级代理仓根（缺省真实根；vitest 下必须给隔离根）。 */
+  superagentRoot?: string;
+  /** 测试注入：跳过超级代理脚手架。 */
+  skipScaffold?: boolean;
+  log?: (line: string) => void;
+}
+
+export interface UpgradeContext {
+  deps: StartupLifecycleDeps;
+  defaultSkills: DefaultSkillSpec[];
+}
+
+export interface UpgradeTask {
+  id: string;
+  run(ctx: UpgradeContext): Promise<void>;
+}
+
+/** 升级后启动时跑的一次性任务（版本戳变化 / 首次启动）。新增升级逻辑加在这里。 */
+export const UPGRADE_TASKS: readonly UpgradeTask[] = [
+  {
+    id: 'default-user-skills',
+    run: ({ deps, defaultSkills }) => installDefaultUserSkills(deps, defaultSkills),
+  },
+];
+
+async function resolveDefaultSkillSpecs(deps: StartupLifecycleDeps): Promise<DefaultSkillSpec[]> {
+  const packsRoot = builtinPacksDir(deps.libraries.dataRoot);
+  const specs: DefaultSkillSpec[] = [];
+  for (const name of DEFAULT_USER_SKILLS) {
+    const packDir = path.join(packsRoot, 'core-skills', name);
+    const pack = await parseToolkitPack(packDir, { root: packsRoot, provenance: 'builtin' }, 'core-skills');
+    const sourceDir = path.join(packDir, 'skills', name);
+    const dirOk = await stat(sourceDir).then((s) => s.isDirectory(), () => false);
+    if (!pack || !pack.skills.includes(name) || !dirOk) {
+      throw new Error(`builtin skill pack missing: ${name}`);
+    }
+    specs.push({ name, sourceDir, targets: pack.targets });
+  }
+  return specs;
+}
+
+/** 幂等铺一个用户级 skill：指向源的活链接不动；副本或悬空链接重铺；缺席才装。 */
+async function ensureGlobalSkill(
+  sourceDir: string,
+  name: string,
+  harness: Harness,
+  home: string,
+): Promise<'installed' | 'refreshed' | 'kept'> {
+  const target = path.join(assetSurfaceFor(harness).globalSkillsRoots(home)[0], name);
+  const form = await installForm(target);
+  if (form === 'link' && (await stat(target).then((s) => s.isDirectory(), () => false))) return 'kept';
+  if (form !== 'absent') await removeInstalled(target);
+  await linkOrCopy(sourceDir, target);
+  return form === 'absent' ? 'installed' : 'refreshed';
+}
+
+async function installDefaultUserSkills(
+  deps: StartupLifecycleDeps,
+  specs: DefaultSkillSpec[],
+): Promise<void> {
+  const home = deps.home ?? homedir();
+  const log = deps.log ?? ((line: string) => console.log(`[weave] ${line}`));
+  for (const spec of specs) {
+    for (const harness of spec.targets) {
+      const outcome = await ensureGlobalSkill(spec.sourceDir, spec.name, harness, home);
+      if (outcome !== 'kept') log(`default skill ${spec.name} -> ${harness} (${outcome})`);
+    }
+  }
+}
+
+function stampOf(version: string, specs: DefaultSkillSpec[]): string {
+  const fingerprint = createHash('sha256')
+    .update(
+      JSON.stringify({
+        tasks: UPGRADE_TASKS.map((t) => t.id),
+        skills: specs.map((s) => [s.name, s.targets]),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 16);
+  return `${version}|${fingerprint}`;
+}
+
+function readStamp(db: DatabaseSync): string | null {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(LIFECYCLE_STAMP_KEY) as
+      | { value?: unknown }
+      | undefined;
+    return typeof row?.value === 'string' ? row.value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStamp(db: DatabaseSync, value: string): void {
+  db.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run(LIFECYCLE_STAMP_KEY, value);
+}
+
+async function runUpgradeTasks(deps: StartupLifecycleDeps, log: (line: string) => void): Promise<void> {
+  const specs = await resolveDefaultSkillSpecs(deps);
+  const stamp = stampOf(deps.version ?? WEAVE_VERSION, specs);
+  if (readStamp(deps.db) === stamp) return;
+  for (const task of UPGRADE_TASKS) await task.run({ deps, defaultSkills: specs });
+  writeStamp(deps.db, stamp);
+  log(`startup upgrade tasks applied (${stamp})`);
+}
+
+export async function runStartupLifecycle(deps: StartupLifecycleDeps): Promise<void> {
+  const log = deps.log ?? ((line: string) => console.log(`[weave] ${line}`));
+  // 内置仓落地必须先于装载与升级任务：内置规则包装载根、工具包扫描根与默认 skill
+  // 源都指向 <dataDir>/market/weave。
+  const market = await ensureBuiltinMarket({ libraries: deps.libraries });
+  if (market.error) {
+    log(`builtin market unavailable: ${market.error}`);
+  } else if (market.changed) {
+    log(`builtin market ${market.form === 'link' ? 'linked' : 'copied'} -> ${builtinMarketDir(deps.libraries.dataRoot)}`);
+  }
+  if (!market.error) {
+    try {
+      await runUpgradeTasks(deps, log);
+    } catch (err) {
+      log(`startup upgrade tasks failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  // 升级前入库的开轮事件补算正文 hash：分批让出事件循环，失败不影响启动、下次启动续跑。
+  void deps.hookEvents.backfillPromptHash().catch(() => {});
+  if (!deps.skipScaffold) {
+    // 超级代理项目物化 = 首装脚手架 + weave 版本变化时重写出厂文件（用户自建文件不碰）；
+    // 失败不拦 daemon（项目面少一座房，其余照常）。
+    void scaffoldCoordinator(
+      { projects: deps.projects, roles: deps.roles, orchestrations: deps.orchestrations },
+      deps.superagentRoot,
+    )
+      .catch((err) => {
+        log(`superagent scaffold failed: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .then(() => syncProjectDirs(deps.projects, deps.superagentRoot).catch(() => {}));
+  }
+}

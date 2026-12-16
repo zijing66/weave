@@ -17,15 +17,35 @@ async function sourceOf(file: string): Promise<string> {
 }
 
 describe('内置仓落地的装配守卫', () => {
-  it('两个入口都调用 ensureBuiltinMarket，且都排在 loadAllPlugins 之前', async () => {
+  it('两个入口都经 runStartupLifecycle，且都排在 loadAllPlugins 之前', async () => {
     for (const entry of ENTRIES) {
       const src = await sourceOf(entry);
-      const ensureAt = src.indexOf('ensureBuiltinMarket(');
+      const lifecycleAt = src.indexOf('runStartupLifecycle(');
       const loadAt = src.indexOf('loadAllPlugins(');
-      expect(ensureAt, `${entry} 必须调用 ensureBuiltinMarket`).toBeGreaterThan(-1);
+      expect(lifecycleAt, `${entry} 必须调用 runStartupLifecycle`).toBeGreaterThan(-1);
       expect(loadAt, `${entry} 应调用 loadAllPlugins`).toBeGreaterThan(-1);
-      expect(ensureAt, `${entry} 中落地必须先于装载`).toBeLessThan(loadAt);
+      expect(lifecycleAt, `${entry} 中启动生命周期必须先于装载`).toBeLessThan(loadAt);
+      expect(src, `${entry} 不再自调 ensureBuiltinMarket`).not.toContain('ensureBuiltinMarket(');
     }
+  });
+
+  it('启动生命周期单点内先落地内置仓再跑升级任务', async () => {
+    const src = await sourceOf('startup-lifecycle.ts');
+    const ensureAt = src.indexOf('ensureBuiltinMarket(');
+    const upgradeAt = src.indexOf('await runUpgradeTasks(');
+    expect(ensureAt).toBeGreaterThan(-1);
+    expect(upgradeAt).toBeGreaterThan(ensureAt);
+  });
+
+  it('升级后启动项收口在 startup-lifecycle：入口不再自调脚手架与 hash 回填', async () => {
+    for (const entry of ENTRIES) {
+      const src = await sourceOf(entry);
+      expect(src, entry).not.toContain('scaffoldCoordinator(');
+      expect(src, entry).not.toContain('backfillPromptHash(');
+    }
+    const src = await sourceOf('startup-lifecycle.ts');
+    expect(src).toContain('scaffoldCoordinator(');
+    expect(src).toContain('backfillPromptHash(');
   });
 
   it('入口不自拼落地逻辑：链接原语只出现在 market/builtin.ts', async () => {

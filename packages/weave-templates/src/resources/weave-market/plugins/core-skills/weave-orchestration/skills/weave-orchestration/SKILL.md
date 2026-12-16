@@ -5,7 +5,7 @@ description: 通过 weave 内置 MCP 管理编排——列出/查看/新建/修�
 
 # weave 编排（MCP）
 
-前提：本机 daemon 在跑，且「资源市场 → MCP」里已安装内置的 `weave-orchestration`（user 档）。工具由 daemon 托管（Streamable HTTP，`/mcp`），**不缓存状态**——这里改完，dashboard 画布刷新即见。
+前提：本机 daemon 在跑，且会话在超级代理仓项目里（内置 MCP 自动写进该项目档 `.mcp.json`，普通项目会话没有这组工具）。工具由 daemon 托管（Streamable HTTP，`/mcp`），**不缓存状态**——这里改完，dashboard 画布刷新即见。
 
 ## 工具与参数
 

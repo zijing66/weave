@@ -39,7 +39,8 @@ import { readStatuslineFacts } from '../statusline/manager.js';
 import { projectHarnessIdsSync } from './project-harnesses.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
 import { wireDaemonPeriodics } from './periodics.js';
-import { ensureBuiltinMarket, builtinMarketDir, startBuiltinMarketWatch } from '../market/builtin.js';
+import { startBuiltinMarketWatch } from '../market/builtin.js';
+import { runStartupLifecycle } from './startup-lifecycle.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
 import { HookDispatcher } from '../hooks/dispatcher.js';
 import { HookEventBus } from '../hooks/bus.js';
@@ -76,7 +77,6 @@ import { RpgRoutingDecisionRepository } from '../rpg/routing.js';
 import { RpgExpeditionRepository } from '../rpg/expedition-repo.js';
 import { RpgGoalRepository } from '../rpg/goals.js';
 import { RpgGoalEngine } from '../rpg/goal-engine.js';
-import { scaffoldCoordinator, syncProjectDirs } from '../rpg/provisioning.js';
 import { RpgProfileRepository } from '../rpg/profile.js';
 import { MergeLadderRepository } from '../rpg/merge-ladder.js';
 import { mergeSessionWorktreeViaLadder, rebindExpeditionOnClaim } from '../rpg/expedition-session.js';
@@ -208,9 +208,10 @@ export async function startDaemon(): Promise<void> {
   // git 安装的临时目录同理：崩溃残留没人删，启动清一次。
   pruneInstallTmp();
   const hookEvents = new HookEventRepository(db);
-  // 升级前入库的开轮事件补算正文 hash：分批让出事件循环，失败不影响启动、下次启动续跑。
-  void hookEvents.backfillPromptHash().catch(() => {});
   const libraries = new LibraryRepository(db);
+  // 跨会话编排与 RPG 域仓储先建：启动生命周期（超级代理脚手架）要用。
+  const orchestrations = new OrchestrationRepository(db);
+  const rpgRoles = new RpgRoleRepository(db);
   // 图② 装配：registry 注册运行时驱动 → adapters 由 events 能力槽派生
   //（== 旧 [new ClaudeCodeAdapter()]），resume 规格同源注入。
   const harnesses = createRuntimeRegistry();
@@ -265,17 +266,20 @@ export async function startDaemon(): Promise<void> {
       return isHarness(src) ? (harnesses.get(src)?.titles?.titleSourceOf?.(sessionId) ?? null) : null;
     },
   });
-  // 内置仓落地必须先于装载：内置规则包装载根与工具包扫描根都指向 <dataDir>/market/weave。
-  const builtinMarketReady = ensureBuiltinMarket({ libraries })
-    .then((result) => {
-      if (result.error) {
-        console.error(`[weave] builtin market unavailable: ${result.error}`);
-      } else if (result.changed) {
-        console.log(
-          `[weave] builtin market ${result.form === 'link' ? 'linked' : 'copied'} -> ${builtinMarketDir(libraries.dataRoot)}`,
-        );
-      }
-      return loadAllPlugins(
+  // 启动生命周期（内置仓落地 → 升级后一次性补齐 → 提示 hash 回填 → 超级代理脚手架）
+  // 收口在 startup-lifecycle.ts；内置仓落地必须先于装载（内置规则包装载根与工具包
+  // 扫描根都指向 <dataDir>/market/weave）。
+  const builtinMarketReady = runStartupLifecycle({
+    db,
+    libraries,
+    projects,
+    roles: rpgRoles,
+    orchestrations,
+    hookEvents,
+    log: (line) => console.log(`[weave] ${line}`),
+  })
+    .then(() =>
+      loadAllPlugins(
         {
           rules: new HookRuleRepository(db),
           registry: hookRegistry,
@@ -284,8 +288,8 @@ export async function startDaemon(): Promise<void> {
           libraries,
         },
         projects.list(),
-      );
-    })
+      ),
+    )
     .then(({ loader }) => {
       pluginLoaderRef = loader;
       pluginHostHolder.getHandler = (id, type) => loader.getHandler(id, type);
@@ -417,18 +421,8 @@ export async function startDaemon(): Promise<void> {
     projects,
   });
   // 跨会话编排：定义 + 运行日志（统一视图），引擎的权威态在内存、日志落行。
-  const orchestrations = new OrchestrationRepository(db);
   const orchestrationRuns = new OrchestrationRunRepository(db);
   // RPG 域（RPG-1）：角色/成长两行挂上即「已装」——/rpg/* 通，缺省随 daemon 开。
-  const rpgRoles = new RpgRoleRepository(db);
-  // 超级代理项目（上帝 = coordinator 仓，2026-11-11 用户裁决）：启动物化 =
-  // 首装脚手架 + weave 版本变化时重写出厂文件（用户自建文件不碰）。
-  // 失败不拦 daemon（项目面少一座房，其余照常）。
-  void scaffoldCoordinator({ projects, roles: rpgRoles, orchestrations })
-    .catch((err) => {
-      console.error('[weave] superagent scaffold failed:', err instanceof Error ? err.message : err);
-    })
-    .then(() => syncProjectDirs(projects).catch(() => {}));
   const rpgGrowth = new RpgGrowthRepository(db);
   const rpgScores = new RpgScoreRepository(db);
   const rpgHexagram = new RpgHexagramRepository(db);

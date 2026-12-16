@@ -66,7 +66,8 @@ import { readDecisionKey } from './decision-config.js';
 import { createEnsureOpen } from './session-open.js';
 import { loadAllPlugins, type PluginManager } from '../hooks/plugin-loader.js';
 import { registerPluginTransferMediums } from './clipboard-transfer.js';
-import { ensureBuiltinMarket, builtinMarketDir, startBuiltinMarketWatch } from '../market/builtin.js';
+import { startBuiltinMarketWatch } from '../market/builtin.js';
+import { runStartupLifecycle } from './startup-lifecycle.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
 import { startSessionReviver } from '../hooks/session-reviver.js';
@@ -123,7 +124,6 @@ import {
   RpgScoreRepository,
   RpgHexagramRepository,
 } from '../rpg/roles.js';
-import { scaffoldCoordinator, syncProjectDirs } from '../rpg/provisioning.js';
 import { RpgAchievementRepository, RpgXpRepository } from '../rpg/progress-store.js';
 import { RpgExpeditionRepository } from '../rpg/expedition-repo.js';
 import { RpgGoalRepository } from '../rpg/goals.js';
@@ -230,9 +230,10 @@ async function main(): Promise<void> {
   // git 安装的临时目录同理：崩溃残留没人删，启动清一次。
   pruneInstallTmp();
   const hookEvents = new HookEventRepository(db);
-  // 升级前入库的开轮事件补算正文 hash：分批让出事件循环，失败不影响启动、下次启动续跑。
-  void hookEvents.backfillPromptHash().catch(() => {});
   const libraries = new LibraryRepository(db);
+  // 跨会话编排与 RPG 域仓储先建：启动生命周期（超级代理脚手架）要用。
+  const orchestrations = new OrchestrationRepository(db);
+  const rpgRoles = new RpgRoleRepository(db);
   // 图② 装配：registry 注册运行时驱动 → adapters 由 events 能力槽派生
   //（== 旧 [new ClaudeCodeAdapter()]），resume 规格同源注入。
   const harnesses = createRuntimeRegistry();
@@ -241,16 +242,17 @@ async function main(): Promise<void> {
   const hookDispatches = new HookDispatchRepository(db);
   const hookSessions = new SessionRepository(db);
   const hookBus = new HookEventBus();
-  // 内置仓落地必须先于装载：内置规则包装载根与工具包扫描根都指向它。
-  {
-    const r = await ensureBuiltinMarket({ libraries });
-    if (r.error) console.error(`[dev] builtin market unavailable: ${r.error}`);
-    else if (r.changed) {
-      console.log(
-        `[dev] builtin market ${r.form === 'link' ? 'linked' : 'copied'} -> ${builtinMarketDir(libraries.dataRoot)}`,
-      );
-    }
-  }
+  // 启动生命周期（与 start.ts 同装配）：内置仓落地 → 升级后一次性补齐 → 提示 hash
+  // 回填 → 超级代理脚手架。内置仓落地必须先于装载。
+  await runStartupLifecycle({
+    db,
+    libraries,
+    projects,
+    roles: rpgRoles,
+    orchestrations,
+    hookEvents,
+    log: (line) => console.log(`[dev] ${line}`),
+  });
   const { loader: hookPlugins } = await loadAllPlugins(
     {
       rules: new HookRuleRepository(db),
@@ -418,17 +420,8 @@ async function main(): Promise<void> {
     projects,
   });
   // 跨会话编排（与 start.ts 同装配）：定义 + 运行日志 + 引擎。
-  const orchestrations = new OrchestrationRepository(db);
   const orchestrationRuns = new OrchestrationRunRepository(db);
-  // RPG 域（RPG-1：与 start.ts 同装配）：角色/成长两行挂上即「已装」——dev 入口
-  // 此前漏挂 → /rpg/* 在 dev 下恒 503（游戏视图停在「…」）。
-  const rpgRoles = new RpgRoleRepository(db);
-  // 超级代理项目物化（与 start.ts 同装配）：daemon 启动即建/刷新，失败不拦。
-  void scaffoldCoordinator({ projects, roles: rpgRoles, orchestrations })
-    .catch((err) => {
-      console.error('[weave] superagent scaffold failed:', err instanceof Error ? err.message : err);
-    })
-    .then(() => syncProjectDirs(projects).catch(() => {}));
+  // RPG 域（RPG-1：与 start.ts 同装配）：角色/成长两行挂上即「已装」。
   const rpgGrowth = new RpgGrowthRepository(db);
   const rpgScores = new RpgScoreRepository(db);
   const rpgHexagram = new RpgHexagramRepository(db);
@@ -438,7 +431,7 @@ async function main(): Promise<void> {
   const rpgInvitations = new RpgInvitationRepository(db);
   // 联邦 peer 注册表（E3）：与 start.ts 同装配；call 转发是 F1 的门。
   const peers = new PeerRepository(db);
-  step('repos + scaffold kick');
+  step('repos');
   // 会话转录探测（中断态）：与生产入口同一装配——见 start.ts 的说明。
   const sessionProbe = new SessionProbe(
     dbTranscriptPathResolver(hookEvents),

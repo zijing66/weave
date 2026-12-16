@@ -35,6 +35,7 @@ description: weave 两个「面向 AI 的门面」的保鲜手册——① dashb
 | CLI 命令增删改 | FEATURES.md 的命令节 + `weave-user-guide` 的 SKILL.md |
 | daemon 路由/设置项/SSE 域 | FEATURES.md 对应能力节（设置键名与默认值逐字对） |
 | 内置包/插件清单 | FEATURES.md 清单节 + 内置市场各 SKILL.md |
+| 启动生命周期/默认用户级 skill 安装 | FEATURES.md 资源管理节 + `weave-user-guide` 的 SKILL.md + CHANGELOG |
 | 行为语义变化（投递/提醒/问答/编排） | FEATURES.md 行为描述 + user-guide |
 | 用户可见的新功能/修复（收尾时） | CHANGELOG.md「未发布」节补一行精炼要点 |
 | 版本号 bump / 发版 | CHANGELOG.md「未发布」节改名成版本节 |
