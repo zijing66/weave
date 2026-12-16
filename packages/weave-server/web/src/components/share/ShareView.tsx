@@ -614,15 +614,39 @@ const NAME_KEY = 'weave:share-name';
  *  浏览器密码管理器照常可存（表单已语义化标记），两层记忆互不依赖。 */
 const PASS_KEY_PREFIX = 'weave:share-pass:';
 /** 弹幕历史与拉取游标落 IndexedDB（刷新不丢）：一行一分享（rows + 游标）。
- *  服务端账 10 分钟滚动，本地历史比它长——刷新只拉 after=游标 的增量，历史
- *  全部来自本地。 */
+ *  服务端账 24h 滚动，本地历史按同一 TTL 清理（读/写/开库各扫一遍）——
+ *  列表不按条数截断，过期行与过期分享记录自动删，存储不会无限增长。 */
 const DANMAKU_DB = 'weave-share-danmaku';
 const DANMAKU_STORE = 'history';
+const DANMAKU_TTL_MS = 24 * 60 * 60_000;
 
 interface DanmakuHistoryRow {
   rows: ShareDanmakuRow[];
   /** 记账时的服务端游标纪元：daemon 重启即换——换纪元 = 本地历史作废重拉。 */
   epoch: string;
+}
+
+function danmakuFresh(d: ShareDanmakuRow, cutoff: number): boolean {
+  return (Date.parse(d.at) || 0) >= cutoff;
+}
+
+/** 开库顺手清过期分享记录（整条记录的行都超 TTL 即删）。 */
+function pruneDanmakuHistory(db: IDBDatabase): void {
+  try {
+    const cutoff = Date.now() - DANMAKU_TTL_MS;
+    const store = db.transaction(DANMAKU_STORE, 'readwrite').objectStore(DANMAKU_STORE);
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cur = req.result;
+      if (!cur) return;
+      const rec = cur.value as DanmakuHistoryRow | undefined;
+      const newest = (rec?.rows ?? []).reduce((m, d) => Math.max(m, Date.parse(d.at) || 0), 0);
+      if (newest < cutoff) cur.delete();
+      cur.continue();
+    };
+  } catch {
+    // 清理失败不打扰主面
+  }
 }
 
 let danmakuDbPromise: Promise<IDBDatabase | null> | null = null;
@@ -634,7 +658,10 @@ function danmakuDb(): Promise<IDBDatabase | null> {
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(DANMAKU_STORE)) req.result.createObjectStore(DANMAKU_STORE);
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        resolve(req.result);
+        pruneDanmakuHistory(req.result);
+      };
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -656,12 +683,14 @@ function readHistory(shareId: string): Promise<DanmakuHistoryRow | null> {
           req.onsuccess = () => {
             const parsed = req.result?.rows;
             if (!Array.isArray(parsed)) return resolve(null);
+            const cutoff = Date.now() - DANMAKU_TTL_MS;
             const rows = parsed.filter(
               (d): d is ShareDanmakuRow =>
                 d != null &&
                 typeof d === 'object' &&
                 Number.isFinite((d as ShareDanmakuRow).seq) &&
-                typeof (d as ShareDanmakuRow).at === 'string',
+                typeof (d as ShareDanmakuRow).at === 'string' &&
+                danmakuFresh(d as ShareDanmakuRow, cutoff),
             );
             resolve({ rows, epoch: req.result?.epoch ?? '' });
           };
@@ -674,11 +703,13 @@ function readHistory(shareId: string): Promise<DanmakuHistoryRow | null> {
 }
 
 function writeHistory(shareId: string, rows: ShareDanmakuRow[], epoch: string): void {
+  const cutoff = Date.now() - DANMAKU_TTL_MS;
+  const kept = rows.filter((d) => danmakuFresh(d, cutoff));
   void danmakuDb().then((db) => {
     if (!db) return;
     try {
       const store = db.transaction(DANMAKU_STORE, 'readwrite').objectStore(DANMAKU_STORE);
-      store.put({ rows, epoch } satisfies DanmakuHistoryRow, shareId);
+      store.put({ rows: kept, epoch } satisfies DanmakuHistoryRow, shareId);
     } catch {
       // 存不进就只在内存里活
     }
@@ -775,8 +806,10 @@ function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: s
         for (const d of fresh) seenRef.current.add(d.seq);
         console.debug('[danmaku] reset', { src: opts.src, epoch: incomingEpoch, n: rows.length });
         setFlying(fresh.map((row) => ({ row, at: Date.now() })));
-        setHistory(rows.slice(-200));
-        writeHistory(shareId, rows.slice(-200), incomingEpoch);
+        const cutoff = Date.now() - DANMAKU_TTL_MS;
+        const kept = rows.filter((d) => danmakuFresh(d, cutoff));
+        setHistory(kept);
+        writeHistory(shareId, kept, incomingEpoch);
         lastSeq.current = rows.length > 0 ? Math.max(...rows.map((d) => d.seq)) : 0;
         return;
       }
@@ -803,7 +836,8 @@ function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: s
         return [...prev, ...add.map((d) => ({ row: d, at: nowMs }))].slice(-6);
       });
       setHistory((prev) => {
-        const next = [...prev, ...fresh].slice(-200);
+        const cutoff = Date.now() - DANMAKU_TTL_MS;
+        const next = [...prev, ...fresh].filter((d) => danmakuFresh(d, cutoff));
         writeHistory(shareId, next, epochRef.current);
         return next;
       });
