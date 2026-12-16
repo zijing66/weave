@@ -76,7 +76,13 @@ import type { WorktreeGitExec } from './worktree.js';
 import { DAEMON_HOST } from './port.js';
 import { handleAuthRoutes } from './auth-routes.js';
 import { handleShareAdminRoutes, handleShareGuestRoutes } from './share-routes.js';
-import { applyRateLimit } from './rate-limit.js';
+import {
+  apiLogAspect,
+  composeAspects,
+  drainingAspect,
+  rateLimitAspect,
+  type RequestContext,
+} from './aspects.js';
 import { issueShareSession, shareAccessOf, shareCookie, touchViewer, viewerIdOf } from './share-auth.js';
 import type { ShareAccessVerifier } from '../runtime/terminal/ws-endpoint.js';
 import { handleAiRoutes } from './ai-routes.js';
@@ -369,18 +375,23 @@ export function weaveRequestHandler(
   // 后到达的请求拿到 503 + Retry-After 而不是挂到进程退出被硬杀（socket 层半开 /
   // RST 客户端不可辨识）；客户端收到 Retry-After 会退避重试，daemon 回来即自愈。
   let draining = false;
+  // 切面链（过滤器/拦截器式拓展点）：新横切逻辑往这里加一项，路由处理器零改动。
+  const runAspects = composeAspects(
+    [drainingAspect(() => draining), apiLogAspect(apiLog), rateLimitAspect()],
+    (ctx) => handleRequest(ctx.req, ctx.res, serverDeps, ctx.url, ctx.pathname, ctx.viaApi),
+  );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
-    if (draining) {
-      res.setHeader('connection', 'close');
-      res.setHeader('retry-after', '2');
-      sendJson(res, 503, { error: 'weave daemon is restarting, retry shortly' });
-      return;
-    }
-    apiLog.begin(req, res);
-    // 兜底闸：路由层任何抛错（readJson 的坏 JSON、zod parse 失败等）都落 500——
-    // 不接住就是 unhandledRejection，Node 直接崩进程（2026-11-10 实测 effort 路由
-    // 收到非法 body 把 daemon 打死）。
-    void handleRequest(req, res, serverDeps).catch((err: unknown) => {
+    const url = new URL(req.url ?? '/', `http://${DAEMON_HOST}`);
+    // The SPA calls /api/<route>; strip the prefix so existing routes work for
+    // both the CLI (which calls /<route> directly) and the frontend.
+    let pathname = url.pathname;
+    const viaApi = pathname.startsWith('/api/') || pathname === '/api';
+    if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
+    else if (pathname === '/api') pathname = '/';
+    const ctx: RequestContext = { req, res, url, pathname, viaApi, method: req.method ?? 'GET' };
+    // 兜底闸：切面或路由层任何抛错（readJson 的坏 JSON、zod parse 失败等）都落
+    // 500——不接住就是 unhandledRejection，Node 直接崩进程（2026-11-10 实测）。
+    void runAspects(ctx).catch((err: unknown) => {
       if (!res.headersSent) {
         sendJson(res, 500, {
           error: err instanceof Error ? err.message : 'Internal server error',
@@ -452,20 +463,10 @@ async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   deps: WeaveServerDeps,
+  url: URL,
+  pathname: string,
+  viaApi: boolean,
 ): Promise<void> {
-  const url = new URL(req.url ?? '/', `http://${DAEMON_HOST}`);
-
-  // The SPA calls /api/<route>; strip the prefix so existing routes work for
-  // both the CLI (which calls /<route> directly) and the frontend.
-  let pathname = url.pathname;
-  const viaApi = pathname.startsWith('/api/') || pathname === '/api';
-  if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
-  else if (pathname === '/api') pathname = '/';
-
-  // 通用限流切面：命中登记路由即计账，超限 429 快速失败（不读 body/不查库/
-  // 不校验凭据）。接新接口只在 rate-limit.ts 的 RATE_LIMIT_ROUTES 登记一行。
-  if (applyRateLimit(req, res, pathname)) return;
-
   // /health — unauthenticated; used for port probing and single-instance checks.
   if (pathname === '/health' && req.method === 'GET') {
     sendJson(res, 200, {

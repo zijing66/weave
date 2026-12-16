@@ -1,7 +1,7 @@
 /**
  * 通用接口限流与降级（进程内纯内存，daemon 单例，重启即清）。
  *
- * 切面化接入：所有请求都过 server.ts 的 handleRequest 一处，路由策略登记在
+ * 切面化接入：所有请求都过 server.ts 的切面链（aspects.ts），路由策略登记在
  * RATE_LIMIT_ROUTES（方法 + pathname 正则 → 策略），分发前统一过闸——接新接口
  * 只加一行登记，路由处理器零改动；未登记的接口零开销。
  *
@@ -99,7 +99,7 @@ const DANMAKU_SEND_POLICY: RateLimitPolicy = {
   cooldownWindows: 6,
 };
 
-/** 限流路由表：接新接口在这里登记一行即可（handleRequest 统一过闸，处理器零改动）。 */
+/** 限流路由表：接新接口在这里登记一行即可（切面链统一过闸，处理器零改动）。 */
 export const RATE_LIMIT_ROUTES: readonly RateLimitRoute[] = [
   {
     name: 'danmaku-admin',
