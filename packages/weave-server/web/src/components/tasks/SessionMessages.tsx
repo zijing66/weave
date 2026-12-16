@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Activity, AlertTriangle, Ban, Check, CheckCheck, ChevronDown, ChevronUp, Copy, CornerDownLeft, Download, Eraser, ExternalLink, FileCode, FileDiff, FileText, Gauge, GitMerge, HelpCircle, Image as ImageIcon, Loader2, Maximize, MessageCircleQuestion, Minimize, Minus, Paperclip, RotateCcw, Send, Share2, SquareTerminal, TextQuote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import type { HarnessLifecycle } from '@weavecode/core/harness';
@@ -241,12 +241,16 @@ function approxUnitHeight(unit: StackUnit | RewindUnit): number {
 function ConvRowGate({
   bodyText,
   eager = false,
+  rootRef,
   children,
 }: {
   /** 用于富预览识别的正文；null = 本行不参与（如失败行）。 */
   bodyText: string | null;
   /** 首屏即渲染（最新一屏预加载）：跳过门，第一帧直接出正文。 */
   eager?: boolean;
+  /** 滚动容器：IO 的 root 必须是它——默认 viewport 会被滚动容器的 overflow
+   *  裁剪，rootMargin 预取带失效，行只在贴到视口顶那刻才激活。 */
+  rootRef: RefObject<HTMLDivElement | null>;
   children: (api: {
     /** 挂到行根元素上（IntersectionObserver 观察它）。 */
     rowRef: (el: HTMLDivElement | null) => void;
@@ -276,11 +280,11 @@ function ConvRowGate({
           io.disconnect();
         }
       },
-      { rootMargin: `${PRELOAD_PX}px 0px` },
+      { root: rootRef.current, rootMargin: `${PRELOAD_PX}px 0px` },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [active]);
+  }, [active, rootRef]);
   // 只在激活后扫路径。
   const richable = useMemo(() => active && bodyText !== null && hasPathLike(bodyText), [active, bodyText]);
   return (
@@ -517,6 +521,7 @@ export function SessionMessages({
     threadRef,
     contentRef,
     stick, atBottom, lastScroll, lastAnchor, anchorAtTop, userScrolled, touching,
+    cancelScrollRestore,
     compacting, interrupted, generating, failed, liveText, liveEvent,
     pull,
     refreshMessages,
@@ -1740,15 +1745,18 @@ export function SessionMessages({
           onWheel={(e) => {
             // 用户手势滚动（滚轮/触摸）才置位：布局性 scroll 不带手势（hook userScrolled 注）
             userScrolled.current = true;
+            cancelScrollRestore();
             pull.wheel(e.deltaY, e.deltaMode);
           }}
           onTouchStart={(e) => {
             userScrolled.current = true;
+            cancelScrollRestore();
             touching.current = true;
             pull.touchStart(e.touches[0]?.clientY ?? 0);
           }}
           onTouchMove={(e) => {
             userScrolled.current = true;
+            cancelScrollRestore();
             pull.touchMove(e.touches[0]?.clientY ?? 0);
           }}
           onTouchEnd={() => {
@@ -1759,6 +1767,8 @@ export function SessionMessages({
             touching.current = false;
             pull.touchEnd();
           }}
+          onPointerDown={() => cancelScrollRestore()}
+          onKeyDown={() => cancelScrollRestore()}
           // 嵌入右栏时右栏本身没有卡片壳（见上面的面板类），气泡区就成了「白底上
           // 一片没有边的对话」——给滚动区自己描一圈（用户报「气泡显示区域没有边框」）。
           // 浮窗/全屏那份外层已经有一圈边框，这里不再叠。
@@ -1767,10 +1777,8 @@ export function SessionMessages({
           // 气泡区用满宽度，右边与控制行（模式/模型）对齐。
           className={cn(
             'min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain',
-            // overflow-anchor:none：向上翻页的视口定位由翻页锚（pageAnchor）手动做
-            // （Safari 无原生锚定、必须保留）；Chrome 的原生滚动锚定会再调一次
-            // scrollTop，两套叠加 = 补两遍、视口跳走（用户报「加载历史后对话跳转异常」）。
-            '[overflow-anchor:none]',
+            // 原生滚动锚定（Chrome/Edge/Firefox）负责视口上方高度变化补偿（懒激活/
+            // markdown 重排/图片撑高）；Safari 不支持，由翻页锚 pageAnchor 手动兜底。
             embedded ? 'bg-neutral-950 p-2' : 'pr-1',
           )}
           // 渲染块的高度上限按这个容器算（见 lib/visualization 的 CONV_SCROLLER_ATTR）
@@ -1781,7 +1789,7 @@ export function SessionMessages({
           {pull.px > 0 && (
             <div
               aria-hidden
-              className="pointer-events-none absolute left-0 right-0 top-1 flex justify-center"
+              className="pointer-events-none absolute left-0 right-0 top-1 flex justify-center [overflow-anchor:none]"
               style={{ transform: `translateY(${pull.px}px)` }}
             >
               <span className="text-10 text-neutral-600">{t('tasks.pullMore')}</span>
@@ -1806,7 +1814,7 @@ export function SessionMessages({
           ) : (
             <>
               {loadingEarlier && (
-                <p className="flex items-center justify-center gap-1.5 pt-1 text-10 text-neutral-600">
+                <p className="flex items-center justify-center gap-1.5 pt-1 text-10 text-neutral-600 [overflow-anchor:none]">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   {t('tasks.msgEarlier')}
                 </p>
@@ -1831,7 +1839,7 @@ export function SessionMessages({
                 if (unit.kind === 'group') {
                   const g = unit.group;
                   return (
-                    <ConvRowGate key={g.key} bodyText={null} eager={eager}>
+                    <ConvRowGate key={g.key} bodyText={null} eager={eager} rootRef={threadRef}>
                       {({ rowRef, active }) => (
                         <div ref={rowRef} data-conv-anchor={g.key} className="weave-conv-row group/stack">
                           <NarrationStack
@@ -1869,7 +1877,7 @@ export function SessionMessages({
                 }
                 if (m.role === 'assistant') {
                   return (
-                    <ConvRowGate key={m.key} bodyText={m.failed ? null : m.text} eager={eager}>
+                    <ConvRowGate key={m.key} bodyText={m.failed ? null : m.text} eager={eager} rootRef={threadRef}>
                       {({ rowRef, active, richable, mode, setMode }) => {
                         // 渲染块引用行只在**激活后**才切（滚动期不扫）；无引用行 null。
                         const vizSegs = !active || m.failed ? null : hasVisualizeRef(m.text) ? visualizeSegments(m.text) : null;
@@ -2058,7 +2066,7 @@ export function SessionMessages({
                 // 粘贴的报错路径）；只在识别到路径的气泡出图标。命令回显不参与。
                 const userBodyText = cmdTokens.some((tok) => 'cmd' in tok) ? null : m.text;
                 return (
-                  <ConvRowGate key={m.key} bodyText={userBodyText} eager={eager}>
+                  <ConvRowGate key={m.key} bodyText={userBodyText} eager={eager} rootRef={threadRef}>
                   {({ rowRef, active, richable: userRichable, mode: userMode, setMode: setUserMode }) => (
                   <>
                   <div
@@ -2536,6 +2544,7 @@ export function SessionMessages({
               if (!el) return;
               stick.current = true;
               userScrolled.current = false;
+              cancelScrollRestore();
               el.scrollTop = el.scrollHeight;
               setShowJump(false);
             }}

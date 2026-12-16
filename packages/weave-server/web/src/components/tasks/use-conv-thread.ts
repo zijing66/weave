@@ -10,6 +10,7 @@ import {
 } from '@/lib/api';
 import { summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { usePullLoad } from '@/lib/pull-load';
+import { anchorScrollTop, supportsNativeScrollAnchoring } from '@/lib/conv-scroll';
 import { subscribeHook, subscribePush, subscribeSseConnection, sseConnected, type HookFrame } from '@/lib/sse';
 import { HARNESS_COMPACTION, isCompactionEnd } from './lifecycle';
 import type { SessionStatus } from './session-status';
@@ -623,14 +624,28 @@ export function useConvThread(deps: {
    *  一把补——补那一拍历史里的长旁白叠层/图片还没撑高，撑高发生在补拍之后就把
    *  视口顶走，中间的气泡被整段跳过（报障：22:57 前后 7 条提问「丢失」）；锚法
    *  在异步内容陆续撑高期间反复重放（撑高→锚又偏了→再滚回去），锚落位且不再
-   *  撑高才收手，不设固定拍数。 */
+   *  撑高才收手，不设固定拍数。
+   *  原生滚动锚定（Chrome/Edge/Firefox）自己会补偿上方高度变化：只做一次绝对
+   *  锚位兜底（顶边加载时原生锚定可能被抑制），不进入 rAF 重放；Safari 无原生
+   *  锚定，保留重放循环。 */
+  const nativeAnchor = useMemo(() => supportsNativeScrollAnchoring(), []);
   const pageAnchor = useRef<{ key: string; offset: number } | null>(null);
   /** 锚重放的计数与收手判定：连续两拍 scrollHeight 不变且锚已落位 = 稳定。 */
   const anchorTicks = useRef(0);
   const lastHeight = useRef(0);
+  const anchorRaf = useRef<number | null>(null);
   /** 锚重放的驱动器：rAF 里递增触发上方 layout effect 重跑（entries 不变也要重放）。 */
   const [forceReflowTick, setForceReflowTick] = useState(0);
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const clearPageAnchor = useCallback((): void => {
+    pageAnchor.current = null;
+    anchorTicks.current = 0;
+    lastHeight.current = 0;
+    if (anchorRaf.current !== null) {
+      cancelAnimationFrame(anchorRaf.current);
+      anchorRaf.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     const el = threadRef.current;
@@ -638,8 +653,16 @@ export function useConvThread(deps: {
     if (!el || !a) return;
     const node = scrollOf(a.key);
     if (node) {
-      el.scrollTop =
-        node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - a.offset;
+      el.scrollTop = anchorScrollTop(
+        node.getBoundingClientRect().top,
+        el.getBoundingClientRect().top,
+        el.scrollTop,
+        a.offset,
+      );
+    }
+    if (nativeAnchor) {
+      clearPageAnchor();
+      return;
     }
     // 稳定收手：内容不再撑高（连续两拍同高）就摘账；还在撑（图片/叠层迟渲染）
     // 就下一帧再来——rAF 自排，直到稳定或锚随翻页/新页被覆盖。
@@ -650,15 +673,20 @@ export function useConvThread(deps: {
       lastHeight.current = el.scrollHeight;
     }
     if (anchorTicks.current < 2) {
-      requestAnimationFrame(() => {
+      anchorRaf.current = requestAnimationFrame(() => {
+        anchorRaf.current = null;
         if (pageAnchor.current === a) setForceReflowTick((t) => t + 1);
       });
       return;
     }
-    pageAnchor.current = null;
-    lastHeight.current = 0;
-    anchorTicks.current = 0;
-  }, [entries, forceReflowTick]);
+    clearPageAnchor();
+  }, [entries, forceReflowTick, nativeAnchor, clearPageAnchor]);
+  useEffect(
+    () => () => {
+      if (anchorRaf.current !== null) cancelAnimationFrame(anchorRaf.current);
+    },
+    [],
+  );
 
   /**
    * 会话滚动位置记忆（用户裁决 2026-11-11）：关窗时记下**视口顶那条气泡**的键
@@ -683,6 +711,12 @@ export function useConvThread(deps: {
     }
     return null;
   };
+  /** 用户手势一出现就让手动锚恢复让位（不再抢 scrollTop）。 */
+  const restoreCancelled = useRef(false);
+  const cancelManualRestore = useCallback((): void => {
+    restoreCancelled.current = true;
+    clearPageAnchor();
+  }, [clearPageAnchor]);
   /** 把锚滚回原位；成功 = true（锚不存在/没有容器 = false）。 */
   const restoreAnchor = (): boolean => {
     const el = threadRef.current;
@@ -690,8 +724,12 @@ export function useConvThread(deps: {
     if (!el || !a || el.clientHeight === 0) return false;
     const node = scrollOf(a.key);
     if (!node) return false;
-    el.scrollTop =
-      node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - a.offset;
+    el.scrollTop = anchorScrollTop(
+      node.getBoundingClientRect().top,
+      el.getBoundingClientRect().top,
+      el.scrollTop,
+      a.offset,
+    );
     return true;
   };
   // 关窗（卸载 / minimized 翻真）落盘：锚在滚动时持续记账（切走那刻布局盒已拆、
@@ -738,7 +776,7 @@ export function useConvThread(deps: {
     // （2026-11-15 裁决）。用户没滚过（stick=true）恒贴底；锚只在恢复用户
     // 上翻阅读位（stick=false）时才有发言权。
     requestAnimationFrame(() => {
-      if (anchorRef.current && !stick.current) restoreAnchor();
+      if (anchorRef.current && !stick.current && !restoreCancelled.current) restoreAnchor();
     });
   }, [entries, minimized, sessionId]);
 
@@ -768,13 +806,21 @@ export function useConvThread(deps: {
   const restoredTick = useRef(0);
   useEffect(() => {
     if (minimized || !restoredRef.current) return;
-    if (stick.current) return;
+    if (stick.current || restoreCancelled.current) return;
+    // 原生锚定自己会跟住恢复后的异步撑高，不需要 3 拍重放
+    if (nativeAnchor) return;
     const id = requestAnimationFrame(() => {
       restoredTick.current += 1;
-      if (restoredTick.current <= 3 && anchorRef.current) restoreAnchor();
+      if (restoredTick.current <= 3 && anchorRef.current && !stick.current && !restoreCancelled.current)
+        restoreAnchor();
     });
     return () => cancelAnimationFrame(id);
-  }, [thread, minimized]);
+  }, [thread, minimized, nativeAnchor]);
+  // 切会话：恢复重放的计数与手势取消标记归零（同一组件实例复用时不串账）。
+  useEffect(() => {
+    restoredTick.current = 0;
+    restoreCancelled.current = false;
+  }, [sessionId]);
   // 缓存写盘：entries 每拍立即落盘（写侧脏块签名只重写变化的块，单拍成本
   // 压在尾部一块；无节流也无卸载补写——每拍已在盘上，刷新/崩溃不依赖浏览器
   // 善举）。写数据层 entries 本体——旁白条目（narration: true）与事件条目
@@ -956,6 +1002,7 @@ export function useConvThread(deps: {
     widgets,
     threadRef, contentRef,
     stick, atBottom, lastScroll, lastAnchor, restoreAnchor, anchorAtTop, userScrolled, touching,
+    cancelScrollRestore: cancelManualRestore,
     compacting, interrupted, generating, failed, liveText, liveEvent,
     pull,
     refreshMessages,
