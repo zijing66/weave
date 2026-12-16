@@ -115,7 +115,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const popout = (): void => {
     flushPreviewWall();
     const id = requestPreviewWallPopout();
-    const win = window.open(routeToPath({ kind: 'preview-wall' }), 'weave-preview-wall', 'width=1200,height=800');
+    const win = window.open(routeToPath({ kind: 'preview-wall' }), `weave-preview-wall:${id}`, 'width=1200,height=800');
     if (!win) {
       show('error', t('preview.popoutBlocked'));
       return;

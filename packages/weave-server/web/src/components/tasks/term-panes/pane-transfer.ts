@@ -96,6 +96,7 @@ const PREFIX = 'weave:pane-frame:';
 const WINDOW_PREFIX = 'weave-pane:';
 const CHANGE = 'weave:pane-frames-changed';
 const ALIVE_PREFIX = 'weave:pane-win:';
+const CLOSE_PREFIX = 'weave:pane-frame-close:';
 
 /** crypto.randomUUID 只在安全上下文有——HTTP 局域网访问没有。 */
 function uuid(): string {
@@ -385,6 +386,45 @@ export function detachFrameView(frameId: string, viewPaneId: string): void {
   delete views[viewPaneId];
   const layout = removePane(frameLayoutOf(frame) ?? ({ kind: 'pane', paneId: viewPaneId } as LayoutNode), viewPaneId);
   writeFrame({ ...frame, views, layout: layout ? encodeLayout(layout) : null });
+}
+
+/** 框架页里关掉一扇终端视图（不是收起回主窗）：摘视图并记下要关的实例，主窗据此清 pane 账。 */
+export function closeFrameView(frameId: string, viewPaneId: string): void {
+  const frame = readPaneTransfer(frameId);
+  const view = frame?.views[viewPaneId];
+  if (!frame || !view) return;
+  if (view.kind === 'terminal') {
+    try {
+      localStorage.setItem(CLOSE_PREFIX + view.instanceId, '1');
+    } catch {
+      /* 写不进就退化为收起回主窗 */
+    }
+  }
+  detachFrameView(frameId, viewPaneId);
+}
+
+/** 主窗对账：这扇弹出终端是否在框架页里被关掉（是则消费掉标记）。 */
+export function takeClosedFrameView(instanceId: string): boolean {
+  try {
+    const key = CLOSE_PREFIX + instanceId;
+    if (localStorage.getItem(key) === null) return false;
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 框架页记录里是否还挂着这个会话的终端视图（记录不在 = false；storage 不可用 = null）。 */
+export function frameHasTerminalView(frameId: string, sessionId: string): boolean | null {
+  try {
+    const raw = localStorage.getItem(PREFIX + frameId);
+    if (!raw) return false;
+    const frame = JSON.parse(raw) as { views?: Record<string, { kind?: string; sessionId?: string }> };
+    return Object.values(frame.views ?? {}).some((v) => v.kind === 'terminal' && v.sessionId === sessionId);
+  } catch {
+    return null;
+  }
 }
 
 /** 分隔条拖动（path/index 来自 layoutGeometry 的 sep）。 */

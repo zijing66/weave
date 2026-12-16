@@ -7,9 +7,12 @@ import {
   minimizePane,
   openPane,
   paneStreamEnded,
+  reconcilePoppedPanes,
   reconcileUnboundPanes,
   reconcileWebInstances,
+  setPanePopped,
 } from '../term-pane-store';
+import { closeFrameView } from '../pane-transfer';
 
 /**
  * 未建档实例的 pane（sessionId = instanceId）：卡片要等首条消息的 harness 新建后
@@ -132,5 +135,77 @@ describe('终端 pane 的最小化', () => {
     minimizePane(paneId);
     expect(getTermPaneState().panes).toEqual({});
     expect(getTermPaneState().layouts.overlay).toBeNull();
+  });
+});
+
+/**
+ * 弹出占位对账：弹出窗关掉 / 视图被摘后主窗得恢复显示（不能卡在「终端已在独立窗口
+ * 打开」占位）；框架页里点了关闭（X）的则直接清 pane 账。
+ */
+describe('弹出占位的对账', () => {
+  let store: Map<string, string>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    vi.stubGlobal('window', { dispatchEvent: () => true });
+  });
+  afterEach(() => {
+    for (const pane of Object.values(getTermPaneState().panes)) closePane(pane.paneId);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const openOverlayPopped = (): { paneId: string; frameId: string } => {
+    openPane({ instanceId: 'wvp-1', label: 'dev', slot: 'overlay' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    setPanePopped(paneId, 'f1');
+    return { paneId, frameId: 'f1' };
+  };
+  const seedFrame = (frameId: string, viewPaneId: string, sessionId: string): void => {
+    store.set(
+      `weave:pane-frame:${frameId}`,
+      JSON.stringify({
+        schema: 2,
+        frameId,
+        projectId: 1,
+        projectLabel: 'p',
+        state: 'active',
+        seedSessionId: sessionId,
+        label: 'dev',
+        views: { [viewPaneId]: { kind: 'terminal', instanceId: 'wvp-1', label: 'dev', sessionId } },
+        layout: null,
+      }),
+    );
+  };
+
+  it('框架页记录没了（弹出窗已关）：清掉占位，pane 回主窗显示', () => {
+    const { paneId } = openOverlayPopped();
+    reconcilePoppedPanes();
+    expect(getTermPaneState().panes[paneId]).toMatchObject({ poppedOut: false });
+  });
+
+  it('框架页里视图还在：占位保留', () => {
+    const { paneId, frameId } = openOverlayPopped();
+    seedFrame(frameId, 'terminal:x', paneId);
+    reconcilePoppedPanes();
+    expect(getTermPaneState().panes[paneId]).toMatchObject({ poppedOut: true, poppedWinId: frameId });
+  });
+
+  it('框架页里点了关闭（X）：直接清 pane 账，不挂回主窗', () => {
+    const { paneId, frameId } = openOverlayPopped();
+    seedFrame(frameId, 'terminal:x', paneId);
+    closeFrameView(frameId, 'terminal:x');
+    reconcilePoppedPanes();
+    expect(getTermPaneState().panes[paneId]).toBeUndefined();
   });
 });

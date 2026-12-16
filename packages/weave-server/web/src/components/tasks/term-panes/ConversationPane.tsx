@@ -7,7 +7,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { api } from '@/lib/api';
 import type { MessagingCapability, PromptLimits } from '@/lib/api';
@@ -129,20 +130,42 @@ function ConversationPaneInner({
     }
   }, [termInstance, sessionId]);
 
+  if (sessionGone) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {/* 会话没了也得留头部：否则这扇 pane 没有关闭入口（框架页无外层窗头，
+            最后一扇关掉才整窗收尾） */}
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-2 border-b border-edge/[0.06] bg-neutral-900/80 px-2 py-1 text-10 text-neutral-500',
+            headerCursor === 'grabbing' ? 'cursor-grabbing' : headerCursor === 'grab' ? 'cursor-grab' : null,
+          )}
+        >
+          <span className="min-w-0 truncate">{label}</span>
+          {onClose && (
+            <button
+              type="button"
+              aria-label={t('tasks.paneClose')}
+              onClick={onClose}
+              className="ml-auto inline-flex shrink-0 items-center rounded p-1 text-neutral-400 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-xs text-neutral-600">
+          <p>{t('tasks.paneSessionGone')}</p>
+          <p className="text-10 text-neutral-700">{sessionId.slice(0, 8)}</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!caps) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center gap-1.5 text-xs text-neutral-600">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         {t('hooks.loading')}
-      </div>
-    );
-  }
-
-  if (sessionGone) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-xs text-neutral-600">
-        <p>{t('tasks.paneSessionGone')}</p>
-        <p className="text-10 text-neutral-700">{sessionId.slice(0, 8)}</p>
       </div>
     );
   }

@@ -19,6 +19,7 @@ import {
   adjustWeights as adjustWeightsTree,
 } from './pane-layout';
 import { paneSync } from './pane-sync';
+import { frameHasTerminalView, takeClosedFrameView } from './pane-transfer';
 
 export type PaneSlot = 'panel' | 'overlay';
 
@@ -272,6 +273,22 @@ export function setPanePopped(paneId: string, poppedWinId: string | null): void 
     });
   } else if (pane.poppedOut) {
     set({ ...state, panes: { ...state.panes, [paneId]: { ...pane, poppedOut: false, poppedWinId: undefined } } });
+  }
+}
+
+/** 弹出占位对账（主窗挂载时先跑一遍，之后随 storage / 框架页变更事件跑）：框架页记录
+ *  没了或本 pane 的终端视图被摘（弹出窗收起）→ 恢复本地显示；框架页里点了关闭（X）→
+ *  直接清 pane 账。 */
+export function reconcilePoppedPanes(): void {
+  for (const pane of Object.values(state.panes)) {
+    if (!pane.poppedOut || !pane.poppedWinId) continue;
+    if (takeClosedFrameView(pane.instanceId)) {
+      closePane(pane.paneId);
+      continue;
+    }
+    if (frameHasTerminalView(pane.poppedWinId, pane.sessionId ?? pane.paneId) === false) {
+      setPanePopped(pane.paneId, null);
+    }
   }
 }
 

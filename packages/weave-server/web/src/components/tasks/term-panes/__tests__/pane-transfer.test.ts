@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attachFrameView, frameLayoutOf, openPaneFrame, readPaneTransfer, validPaneTransfer } from '../pane-transfer';
+import {
+  attachFrameView,
+  closeFrameView,
+  frameHasTerminalView,
+  frameLayoutOf,
+  openPaneFrame,
+  readPaneTransfer,
+  takeClosedFrameView,
+  validPaneTransfer,
+} from '../pane-transfer';
 import { paneIdsOf } from '../pane-layout';
 
 const base = {
@@ -131,5 +140,54 @@ describe('attachFrameView 顺序贴（不带锚与落侧）', () => {
       'conversation:s3',
       'conversation:s4',
     ]);
+  });
+});
+
+describe('closeFrameView 与主窗对账口', () => {
+  const KEY = 'weave:pane-frame:f1';
+  let store: Map<string, string>;
+
+  beforeEach(() => {
+    store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    vi.stubGlobal('window', { dispatchEvent: () => true });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const seed = (): void => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({
+        ...base,
+        views: {
+          'conversation:s1': { kind: 'conversation', label: 'l', sessionId: 's1' },
+          'terminal:x': { kind: 'terminal', instanceId: 'wvp-1', label: 'l', sessionId: 's1' },
+        },
+        layout: null,
+      }),
+    );
+  };
+
+  it('关掉终端视图：摘视图并留关闭标记，主窗消费一次', () => {
+    seed();
+    closeFrameView('f1', 'terminal:x');
+    expect(readPaneTransfer('f1')!.views['terminal:x']).toBeUndefined();
+    expect(takeClosedFrameView('wvp-1')).toBe(true);
+    expect(takeClosedFrameView('wvp-1')).toBe(false);
+  });
+
+  it('frameHasTerminalView：视图在 = true，记录没了 / 视图不在 = false', () => {
+    seed();
+    expect(frameHasTerminalView('f1', 's1')).toBe(true);
+    expect(frameHasTerminalView('f1', 's2')).toBe(false);
+    expect(frameHasTerminalView('missing', 's1')).toBe(false);
   });
 });

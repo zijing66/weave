@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Minus } from 'lucide-react';
+import { Minus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { subscribePush } from '@/lib/sse';
 import { TerminalView } from '@/components/TerminalView';
@@ -23,6 +23,7 @@ import {
   type PaneTransfer,
   adjustFrameWeights,
   attachFrameView,
+  closeFrameView,
   detachFrameView,
   finishPaneFrame,
   frameLayoutOf,
@@ -48,6 +49,8 @@ export function PaneFramePage() {
   const [sepDrag, setSepDrag] = useState(false);
   /** 聚焦闪烁中的视图 paneId（外部「聚焦窗口」触发，边框闪三下） */
   const [flashPaneId, setFlashPaneId] = useState<string | null>(null);
+  /** 已退出的终端实例：窄头多摆一枚 X = 关闭（摘视图 + 主窗清 pane 账）。 */
+  const [exitedInstances, setExitedInstances] = useState<Record<string, true>>({});
 
   // 记录被外部改写（主窗贴 pane / returning）/ 删除（源窗异常清理）。
   // returning = 主窗已切回（对话本体在主窗恢复显示）：先卸视图（断 WS / SSE）
@@ -273,7 +276,8 @@ export function PaneFramePage() {
               {view.kind === 'terminal' ? (
                 <>
                   {/* 终端 pane 保留窄头：「—」= 最小化（摘视图回主窗，实例照跑；
-                      对话 pane 的关闭并进对话头部） */}
+                      对话 pane 的关闭并进对话头部）；实例已退出时右侧再摆 X = 关闭
+                      （没有进程要结束了，摘视图 + 主窗清 pane 账） */}
                   <div
                     className={cn(
                       'flex shrink-0 items-center gap-2 border-b border-edge/[0.06] bg-neutral-900/80 px-2 py-1 text-10 text-neutral-500',
@@ -285,16 +289,35 @@ export function PaneFramePage() {
                     onPointerLeave={(e) => delete (e.currentTarget as HTMLElement).dataset.grabHint}
                   >
                     <span className="min-w-0 truncate">{view.label}</span>
-                    <button
-                      type="button"
-                      aria-label={t('tasks.webTerminalMinimize')}
-                      onClick={() => detachFrameView(frame.frameId, rect.paneId)}
-                      className="ml-auto shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
-                    >
-                      <Minus className="size-3" />
-                    </button>
+                    <span className="ml-auto flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        aria-label={t('tasks.webTerminalMinimize')}
+                        onClick={() => detachFrameView(frame.frameId, rect.paneId)}
+                        className="shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
+                      >
+                        <Minus className="size-3" />
+                      </button>
+                      {exitedInstances[view.instanceId] && (
+                        <button
+                          type="button"
+                          aria-label={t('tasks.webTerminalDismiss')}
+                          onClick={() => closeFrameView(frame.frameId, rect.paneId)}
+                          className="shrink-0 rounded p-0.5 text-neutral-600 transition-colors hover:bg-edge/[0.06] hover:text-neutral-300"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </span>
                   </div>
-                  <TerminalView instanceId={view.instanceId} />
+                  <TerminalView
+                    instanceId={view.instanceId}
+                    onExited={() =>
+                      setExitedInstances((prev) =>
+                        prev[view.instanceId] ? prev : { ...prev, [view.instanceId]: true },
+                      )
+                    }
+                  />
                 </>
               ) : (
                 <ConversationPane

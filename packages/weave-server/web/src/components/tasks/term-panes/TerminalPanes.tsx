@@ -23,12 +23,12 @@ import {
   paneStreamEnded,
   type PaneRecord,
   type PaneSlot,
+  reconcilePoppedPanes,
   setPanePopped,
   useTermPanes,
 } from './term-pane-store';
 import { paneSync, type RemoteDrag } from './pane-sync';
 import { focusFrameWindow, openPaneFrame, reclaimPaneFrame } from './pane-transfer';
-import { getTermPaneState } from './term-pane-store';
 
 interface LocalDrag {
   paneId: string;
@@ -67,33 +67,15 @@ export function TerminalPanes({ slot, projectId }: { slot: PaneSlot; projectId?:
 
   // 弹出页收尾（整窗关 / 视图被摘）后主窗恢复原 pane：记录删除 = 整窗没了；
   // 记录还在但本 pane 的终端视图已被摘（弹出窗窄头「—」收起 / 逐扇切回）= 终端
-  // 回主窗显示——占位卡的「切回」不再指向已被摘掉的视图（死链）。
+  // 回主窗显示——占位卡的「切回」不再指向已被摘掉的视图（死链）。挂载先跑一遍：
+  // 全屏层关着时弹出窗关掉，重开这一拍得把过期占位清掉。
   useEffect(() => {
-    const sync = () => {
-      for (const pane of Object.values(getTermPaneState().panes)) {
-        if (!pane.poppedOut || !pane.poppedWinId) continue;
-        try {
-          const raw = localStorage.getItem(`weave:pane-frame:${pane.poppedWinId}`);
-          if (!raw) {
-            setPanePopped(pane.paneId, null);
-            continue;
-          }
-          const frame = JSON.parse(raw) as { views?: Record<string, { kind?: string; sessionId?: string }> };
-          const selfId = pane.sessionId ?? pane.paneId;
-          const still = Object.values(frame.views ?? {}).some(
-            (v) => v.kind === 'terminal' && v.sessionId === selfId,
-          );
-          if (!still) setPanePopped(pane.paneId, null);
-        } catch {
-          // storage 不可用时保留占位，不误挂回第二个 TerminalView。
-        }
-      }
-    };
-    window.addEventListener('storage', sync);
-    window.addEventListener('weave:pane-frames-changed', sync);
+    reconcilePoppedPanes();
+    window.addEventListener('storage', reconcilePoppedPanes);
+    window.addEventListener('weave:pane-frames-changed', reconcilePoppedPanes);
     return () => {
-      window.removeEventListener('storage', sync);
-      window.removeEventListener('weave:pane-frames-changed', sync);
+      window.removeEventListener('storage', reconcilePoppedPanes);
+      window.removeEventListener('weave:pane-frames-changed', reconcilePoppedPanes);
     };
   }, []);
 
