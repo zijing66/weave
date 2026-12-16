@@ -118,7 +118,7 @@ import { NarrationWatcher } from './narration-watcher.js';
 import { InflightCountsRefresher } from './inflight-counts-refresher.js';
 import { ProjectUpdatesRefresher } from './project-updates-refresher.js';
 import { pidAliveOf } from './claude-liveness.js';
-import { combinedInstancesWithHarness, combinedLivenessOf } from './liveness.js';
+import { combinedInstancesWithHarness, combinedLivenessOf, setLiveInstanceSource } from './liveness.js';
 import { promptTerminalChannel } from './opener.js';
 import { DEFAULT_BIND_HOST } from './port.js';
 import { readDaemonState, writeDaemonState } from './state.js';
@@ -308,6 +308,12 @@ export async function startDaemon(): Promise<void> {
   // Agent Runtime（B1）：supervisor 懒连——Host 起不来/不在不拦 daemon（层②
   // headless 通道只是缺席，外部终端通道照常）。对账 fire-and-forget（异步）。
   const agentInstances = new AgentInstanceRepository(db);
+  setLiveInstanceSource(() =>
+    agentInstances
+      .listHeadless()
+      .filter((i) => i.harnessSessionId && (i.status === 'running' || i.status === 'starting'))
+      .map((i) => i.harnessSessionId!),
+  );
   const sessionShares = new SessionShareRepository(db);
   const runtimeSup = new RuntimeSupervisor(agentInstances);
   // B3：终端流 Gateway——订阅 Host 事件流，/terminals/ws 的广播/重放/Lease 面。

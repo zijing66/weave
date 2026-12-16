@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LivenessSurface } from '../driver.js';
+import { CLAUDE_REG_GRACE_MS, LivenessMap, pidAliveOf } from '../shared/liveness.js';
+
+export { CLAUDE_REG_GRACE_MS, LivenessMap, pidAliveOf };
 
 /**
  * claude 会话存活判定：claude 自己维护 `~/.claude/sessions/<pid>.json`
@@ -52,59 +55,9 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
-/** 新会话启动竞态豁免：lastSeen 在此窗口内且查无登记 → 当未知，不判死。 */
-export const CLAUDE_REG_GRACE_MS = 90_000;
-
-/**
- * 单条会话的 pidAlive 三态：
- * - 登记命中 → 直接是 kill(pid,0) 的结果（true/false）；
- * - 查无登记 + harness=claude + lastSeen 已过豁免窗 → false——claude 的登记
- *   文件随进程死被清（正常退出自清/崩溃后由后续启动 GC），旧会话查无登记
- *   即进程已死；豁免窗内不猜（新会话文件可能还没落盘）；
- * - **注册表这一拍读挂**（`readable:false`）→ 恒 null：兜底的前提是「确实读到了
- *   注册表且无此登记」，读挂时整拍不判，下一拍自愈；
- * - 「仅一条 SessionStart」的空壳行不判：/continue、compact 会各留一行
- *   幽灵会话（事件跟在新 id 后面流），判死会把活着的会谈错标 terminated；
- *   它们交给 SessionSweeper 清（宿主丢弃的见 shellDiscardedByHost，其余保活期后）；
- * - 其余（codex/未知 harness/新鲜会话）→ null，上游不判。
- */
-export function pidAliveOf(
-  row: {
-    sessionId: string;
-    harness?: string | null;
-    lastSeenAt: string;
-    lastEventType?: string | null;
-    eventCount?: number;
-  },
-  liveness: Map<string, boolean> & { readable?: boolean },
-  now: number = Date.now(),
-): boolean | null {
-  const registered = liveness.get(row.sessionId);
-  if (registered !== undefined) return registered;
-  if (liveness.readable === false) return null;
-  if (row.harness !== 'claude') return null;
-  if (row.lastEventType === 'SessionStart' && (row.eventCount ?? 0) <= 1) return null;
-  const seen = Date.parse(row.lastSeenAt);
-  if (!Number.isFinite(seen) || now - seen < CLAUDE_REG_GRACE_MS) return null;
-  return false;
-}
-
-/** 带可读位的存活图：`readable:false` = 目录 readdir 失败（读挂，非「没装」）——
- *  消费方 `pidAliveOf` 据此把兜底判死整拍降级为未知。普通 Map 的子类，存量
- *  消费方（按 Map 用）不受影响。 */
-export class LivenessMap extends Map<string, boolean> {
-  constructor(
-    entries?: readonly [string, boolean][],
-    /** 注册表目录这一拍是否读成功；缺省 true（图本身可靠）。 */
-    readonly readable: boolean = true,
-  ) {
-    super(entries);
-  }
-}
-
 /**
  * sessionId → 是否活着 的映射。只覆盖注册表里有登记的（claude 会话）；
- * codex/旧会话/他机会话不进图——上游把「查不到」当未知，不许误判死。
+ * 查无登记走 `pidAliveOf` 的豁免窗三态（shared/liveness）。
  * 目录读不到分两种：路径不存在（claude 没装过）= 可靠空图；readdir 失败
  * （权限/占用/瞬时抖动）= `readable:false`，兜底判死整拍降级为未知。
  */

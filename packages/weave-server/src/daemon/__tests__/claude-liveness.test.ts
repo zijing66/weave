@@ -11,6 +11,7 @@ import {
   pidAliveOf,
   LivenessMap,
 } from '../claude-liveness.js';
+import { CODEX_LOCK_GRACE_MS } from '@weavecode/harness';
 
 /** 拿一个「刚才确定死过」的 pid：spawn 后立刻等它退出。 */
 async function deadPid(): Promise<number> {
@@ -192,8 +193,25 @@ describe('pidAliveOf（三态合成）', () => {
     ).toBe(false);
   });
 
-  it('查无登记且非 claude → null（codex/未知 harness 不猜）', () => {
-    expect(pidAliveOf(row({ harness: 'codex' }), new Map(), NOW)).toBeNull();
+  it('查无登记 + codex + 过豁免窗 → false（锁正常关闭即删，查无锁 = 会话已关闭）', () => {
+    // 2026-12-16 实机：Codex Desktop 关闭不发 SessionEnd，锁删后查无锁是唯一终态路径
+    expect(pidAliveOf(row({ harness: 'codex' }), new Map(), NOW)).toBe(false);
+  });
+
+  it('codex 查无锁但新鲜（豁免窗内）→ null，空壳行 → null', () => {
+    expect(
+      pidAliveOf(row({ harness: 'codex', lastSeenAt: ago(CODEX_LOCK_GRACE_MS - 1) }), new Map(), NOW),
+    ).toBeNull();
+    expect(
+      pidAliveOf(row({ harness: 'codex', lastSeenAt: ago(CODEX_LOCK_GRACE_MS + 1) }), new Map(), NOW),
+    ).toBe(false);
+    expect(
+      pidAliveOf(row({ harness: 'codex', lastEventType: 'SessionStart', eventCount: 1 }), new Map(), NOW),
+    ).toBeNull();
+  });
+
+  it('查无登记 + antigravity/未知 harness → null（锁残留，查无锁不说明已死）', () => {
+    expect(pidAliveOf(row({ harness: 'antigravity' }), new Map(), NOW)).toBeNull();
     expect(pidAliveOf(row({ harness: null }), new Map(), NOW)).toBeNull();
   });
 
@@ -206,5 +224,12 @@ describe('pidAliveOf（三态合成）', () => {
     expect(pidAliveOf(row({}), partial, NOW)).toBe(true);
     // 可读空图（真没装/真查无）兜底照常判死
     expect(pidAliveOf(row({}), new LivenessMap(), NOW)).toBe(false);
+  });
+
+  it('按 harness 不可读（unreadableHarnesses）→ 该 harness 兜底降级 null，其余照常', () => {
+    // 合并图里 codex 探针失败/未预热只降级 codex，不牵连 claude（反之亦然）
+    const codexDown = new LivenessMap([], true, new Set(['codex']));
+    expect(pidAliveOf(row({ harness: 'codex' }), codexDown, NOW)).toBeNull();
+    expect(pidAliveOf(row({ harness: 'claude' }), codexDown, NOW)).toBe(false);
   });
 });

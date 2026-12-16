@@ -1,4 +1,4 @@
-import { createRuntimeRegistry, codexLivenessById, type LivenessSurface } from '@weavecode/harness';
+import { createRuntimeRegistry, codexLivenessById, LivenessMap, type LivenessSurface } from '@weavecode/harness';
 
 /**
  * 判活装配：经 HarnessRegistry 的 liveness 槽枚举合并（新增带 liveness 槽的
@@ -18,8 +18,21 @@ function livenessSurfaces(): Array<{ harness: string; surface: LivenessSurface }
     .map((d) => ({ harness: d.id, surface: d.liveness! }));
 }
 
-/** 异步探测面的缓存：面 id → 上次快照。 */
-const asyncCaches = new Map<string, Map<string, boolean>>();
+/** 异步探测面的缓存：面 id → 上次快照（带 readable 位）。 */
+const asyncCaches = new Map<string, Map<string, boolean> & { readable?: boolean }>();
+
+/** 活 headless 实例账的会话 id 来源（装配入口登记）；合并图里这些会话恒判活。 */
+let liveInstanceSource: (() => Iterable<string>) | null = null;
+
+/**
+ * 登记「活 headless 实例的会话 id」来源（supervisor 的 started/exited 权威账）。
+ * 合并图里这些会话恒判活：codex 锁探针缓存 15s 一拍，新 resume 的旧会话在锁
+ * 进缓存前查无登记，不并账会被「查无登记 → 判死」兜底误判（已终止/判死落定/
+ * 拓扑清 pane 全中）。
+ */
+export function setLiveInstanceSource(fn: (() => Iterable<string>) | null): void {
+  liveInstanceSource = fn;
+}
 
 async function refreshAsyncCache(surface: LivenessSurface): Promise<void> {
   try {
@@ -56,20 +69,29 @@ function ensureRefreshLoop(): void {
 const CODEX_REFRESH_MS = 15_000;
 
 /**
- * 全 harness 合并存活图：同步面现算 + 异步面缓存。各面只输出判得动的条目，
- * 「查不到」当未知——消费方 `pidAliveOf` 的三态合成不受影响。
+ * 全 harness 合并存活图：同步面现算 + 异步面缓存 + 活 headless 实例账。各面
+ * 只输出判得动的条目，「查不到」当未知——消费方 `pidAliveOf` 的三态合成不受
+ * 影响。可读位按 harness 并账（某面读挂/探针失败/首拍未预热 → 该 harness 的
+ * 查无登记兜底整拍降级未知；其余 harness 不受牵连）。
  */
-export function combinedLivenessOf(): Map<string, boolean> {
+export function combinedLivenessOf(): LivenessMap {
   ensureRefreshLoop();
   const map = new Map<string, boolean>();
-  for (const { surface } of livenessSurfaces()) {
+  const unreadable = new Set<string>();
+  for (const { harness, surface } of livenessSurfaces()) {
     if (surface.aliveSync) {
-      for (const [id, v] of surface.aliveSync()) map.set(id, v);
+      const snapshot = surface.aliveSync();
+      if ((snapshot as LivenessMap).readable === false) unreadable.add(harness);
+      for (const [id, v] of snapshot) map.set(id, v);
     } else {
-      for (const [id, v] of asyncCaches.get(surface.harness) ?? []) map.set(id, v);
+      const snapshot = asyncCaches.get(harness);
+      // 首拍未预热（缓存缺）= 这一拍判不动，按不可读降级
+      if (!snapshot || snapshot.readable === false) unreadable.add(harness);
+      for (const [id, v] of snapshot ?? []) map.set(id, v);
     }
   }
-  return map;
+  for (const id of liveInstanceSource?.() ?? []) map.set(id, true);
+  return new LivenessMap([...map], true, unreadable);
 }
 
 /**
@@ -114,6 +136,7 @@ export function resetCombinedLivenessForTest(): void {
   }
   primed = false;
   asyncCaches.clear();
+  liveInstanceSource = null;
 }
 
 // codex 锁探针的直连取用面收口在此（liveness 槽 aliveSync 缺席时的装配缓存）；

@@ -62,9 +62,9 @@
 ### liveness ★
 
 - **判定**：宿主有什么可判据。三层优先：pid 注册表/锁文件（claude `sessions/<pid>.json`、orbit（评测虚构）的 `sessions/<uuid>.json`、codex 独占锁）> weave spawn 自记 pid（kill 0）> 无判据（仅宿主真无判据时，需在能力矩阵/说明写清找过什么，不得默认恒空图）。
-- **要点**：`alive(ids)` 只输出**判得动**的条目；查无登记 = 未知（不进 map），**绝不误判死**。`aliveSync` 只给零 spawn 面（kill 0 级），spawn 探针（PowerShell 锁探测）走异步由装配层缓存。
+- **要点**：`alive(ids)` 只输出**判得动**的条目；查无登记 = 未知（不进 map），**绝不误判死**。`aliveSync` 只给零 spawn 面（kill 0 级），spawn 探针（PowerShell 锁探测）走异步由装配层缓存。**查无登记兜底判死按 harness 分账**（`shared/liveness.ts` 的 `ABSENT_GRACE_MS` 表 + `pidAliveOf` 三态合成）：只有「活着必有登记、进程退登记即消失」的 harness 才可查无判死（claude 注册表 90s / codex thread 锁 90s——宿主不发 SessionEnd 时这是唯一终态路径），锁退出后残留的（agy presence）记 null 不判。**探针失败/不可用回 `null`（`readable:false` 空图，整拍不判），绝不回空集**——空集会被读成「全部 FREE」而误判死。存活图带 `readable` 位，装配层按 harness 并账（某面读挂只降级该 harness 的兜底）。
 - **生命周期状态机正确性（接入后必验，2026-12-08 定案）**：判活图是 web 状态机「已终止」判据的输入——图恒空 ≠ 保守正确，而是**状态机整体失效**：`pidAlive` 恒 null 时全部会话永远显示「打开（就绪）」，headless 跑完的会话不落「已终止」。接入后必须拿真会话验一次三态闭环：活进程 → `pidAlive:true`（状态「运行中/打开」）；headless 回合跑完进程退 → 过宽限窗 `false`（「已终止」）；正常退出且宿主发 sessionExit → 「已关闭」（**不依赖判活**，web 判据只认规范名 `'SessionEnd'`，见 LIFECYCLE 坑 2）。**宿主不发可靠退出事件的（agy SessionEnd 何时发未实测）⇒「已终止」是唯一终态路径，判活更不可缺**。**探针恒败 = 图恒空 = 三态闭环静默断一臂**，且无任何报错——要主动验，不能只验「不误判死」。
-- **坑 1（spawn ENAMETOOLONG，2026-12-08 实测）**：锁目录会积残留（每会话/每回合一把，宿主不清），锁名拼一条 PowerShell 命令超 win32 32K argv 上限 → spawn 失败 → 探针回空集 → 判活恒未知（agy 148 把锁踩中）。探针机制收口在 `shared/lock-probe.ts`（分枪扫，每枪 ~40 把）——新 harness 的锁探针**直接用它**，不自拼 spawn 脚本。验证手法：直接跑 `agyLivenessById()`/`codexLivenessById()` 看 true+false 总数 ≠ 0。
+- **坑 1（spawn ENAMETOOLONG，2026-12-08 实测）**：锁目录会积残留（每会话/每回合一把，宿主不清），锁名拼一条 PowerShell 命令超 win32 32K argv 上限 → spawn 失败 → 探针回 null → `readable:false` 空图 → 判活恒未知（agy 148 把锁踩中）。探针机制收口在 `shared/lock-probe.ts`（分枪扫，每枪 ~40 把）——新 harness 的锁探针**直接用它**，不自拼 spawn 脚本。验证手法：直接跑 `agyLivenessById()`/`codexLivenessById()` 看 true+false 总数 ≠ 0。
 - **坑 2**：`HARNESS_SHELL_DISCARD_GRACE_MS` 给 null 走保活期——判据不可信时宁可慢清扫，不许借「查无登记」提前判死。
 
 ### messaging ★（显式不支持面）

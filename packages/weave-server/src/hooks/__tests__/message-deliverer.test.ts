@@ -25,7 +25,7 @@ import {
   type SendResult,
 } from '../message-deliverer.js';
 import { ResumeRunner } from '../resume-runner.js';
-import { CLAUDE_REG_GRACE_MS } from '../../daemon/claude-liveness.js';
+import { CLAUDE_REG_GRACE_MS, LivenessMap } from '../../daemon/claude-liveness.js';
 import { hookShardId } from '../mirror.js';
 import { INBOX_TARGETS_FILE } from '../inbox-socket.js';
 import { readPromptbox } from '../promptbox.js';
@@ -2356,8 +2356,7 @@ describe('MessageDeliverer 裁决表', () => {
     expect(queued).toMatchObject({ ok: true, status: 'pending' });
     expect(readPromptbox(hooksDir, TOKEN)).toHaveLength(1);
 
-    // ② codex：登记表是 claude 自己的东西，codex 会话永远查不到；即便早就过
-    // 豁免窗也不判（判活判据只认 claude，别的 harness 落 null）→ 照旧入队
+    // ② codex：查无锁但刚活动过（豁免窗内，锁可能还没进探针缓存）→ 不猜，照旧入队
     const noNative: MessagingSurface = {
       harness: 'codex',
       discovery: true,
@@ -2381,7 +2380,6 @@ describe('MessageDeliverer 裁决表', () => {
       }),
     );
     pushEvent(CODEX_SESSION, 'Stop', 'codex');
-    backdateLastSeen(CODEX_SESSION);
     const codexResult = await codex.send({
       toSessionId: CODEX_SESSION,
       text: 'codex 留队列',
@@ -2389,6 +2387,30 @@ describe('MessageDeliverer 裁决表', () => {
       fromKind: 'dashboard',
     });
     expect(codexResult).toMatchObject({ ok: true, status: 'pending' });
+
+    // ③ codex 锁探针不可读（readable 降级）→ 即便过豁免窗也不判死
+    const unreadable = new MessageDeliverer(
+      makeDeps({
+        surfaceFor: () => noNative,
+        livenessOf: () => new LivenessMap([], true, new Set(['codex'])),
+        terminal: {
+          available: () => true,
+          listPanes: async () => [],
+          sendText: vi.fn(),
+          sendKeys: vi.fn(),
+          closePane: vi.fn(),
+        },
+      }),
+    );
+    pushEvent(CODEX_SESSION, 'Stop', 'codex');
+    backdateLastSeen(CODEX_SESSION);
+    const unreadableResult = await unreadable.send({
+      toSessionId: CODEX_SESSION,
+      text: 'codex 不可读留队列',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+    });
+    expect(unreadableResult).toMatchObject({ ok: true, status: 'pending' });
   });
 
   it('codex 判得动：存活图给出 false（锁宽限窗过后）→ 当场落 offline，不白等 stalled', async () => {

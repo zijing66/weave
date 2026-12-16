@@ -99,7 +99,7 @@ import { ProjectUpdatesRefresher } from './project-updates-refresher.js';
 import { FingerprintCache } from '../install/fingerprint.js';
 import { detectProjectUpdateCounts } from '../install/updates.js';
 import { pidAliveOf } from './claude-liveness.js';
-import { combinedInstancesWithHarness, combinedLivenessOf } from './liveness.js';
+import { combinedInstancesWithHarness, combinedLivenessOf, setLiveInstanceSource } from './liveness.js';
 import { promptTerminalChannel, readTerminalWorld } from './opener.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { SessionShareRepository } from '../repositories/session-shares.js';
@@ -323,6 +323,12 @@ async function main(): Promise<void> {
   // prompt 层② 终端兜底（随 settings 取后端）。
   // Agent Runtime（B1，与 start.ts 同装配）：supervisor 懒连 + 对账异步。
   const agentInstances = new AgentInstanceRepository(db);
+  setLiveInstanceSource(() =>
+    agentInstances
+      .listHeadless()
+      .filter((i) => i.harnessSessionId && (i.status === 'running' || i.status === 'starting'))
+      .map((i) => i.harnessSessionId!),
+  );
   const sessionShares = new SessionShareRepository(db);
   const runtimeSup = new RuntimeSupervisor(agentInstances);
   // B3（与 start.ts 同装配）：终端流 Gateway。

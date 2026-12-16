@@ -135,16 +135,17 @@
 
 `LivenessSurface` = `alive(ids?) → Promise<Map<string, boolean>>`：批量探测会话进程还活着吗。判据是 harness 专属知识，server 不自拼；**只输出判得动的条目**——判不动的会话不进 map，上游把「查不到」当未知，绝不误判死。消费方（队列落定 / terminated 补射 / 诊断 / `pidAlive` 字段）全要同步 map，而 codex 探针是异步 spawn ⇒ 装配层缓存成同步图。
 
-- **claude = `claude/liveness.ts`**：`~/.claude/sessions/<pid>.json` 注册表（会话活动期持续刷新，进程死即停）+ `kill(pid, 0)`，全同步零 spawn。查无登记 + 过豁免窗（`CLAUDE_REG_GRACE_MS` 90s）→ false；空壳行（仅一条 SessionStart）不判。server 侧 `daemon/claude-liveness.ts` 只剩 re-export 壳（存量 import 点待迁移，见 §26）。
-- **codex = `codex/liveness.ts`**：`<CODEX_HOME>/thread-writer-locks/<sessionId>.lock` 独占写锁（先于 rollout 创建、全程持有——实测跨回合与长空闲不释放、正常关闭即删、崩溃后句柄内核释放但文件残留）。HELD = 活；node 的 libuv 恒全共享打开探不到独占锁 ⇒ PowerShell 一枪批量探（`[IO.File]::Open` 以 None 共享开，IOException = HELD，~1s/轮）。非 UUID 命名（`.coordination.lock`）跳过。
-- **antigravity = `antigravity/liveness.ts`**：`presence/<uuid>.lock` 独占探针 + 90s 宽限三态（ce902582），探针收口在 `shared/lock-probe.ts`。
-- **宽限窗**（`CODEX_LOCK_GRACE_MS` 90s）：失去 HELD（FREE/文件消失）不当场判死——锁的释放瞬间（正在关闭、queue 命令触碰）不该让在途消息落定 offline。锚点 = 进程内 `lastHeldAt`；daemon 重启后用 FREE 锁的 mtime 兜底（0 字节文件 mtime ≈ 创建时刻 ≤ 死亡时刻，宽限只长不短）。与 claude 豁免窗同构。
-- **装配 = `daemon/liveness.ts` 的 `combinedLivenessOf`**：claude 现算 + codex 15s 一拍后台缓存（探针失败保持旧值），合并成一张同步 map 注入全部消费点（MessageDeliverer / WatchEngine / OrchestrationEngine / SessionSweeper / livenessRefresher / hooks-routes / ensureOpen）。消费点的 `pidAliveOf` 三态合成（map 命中优先 → harness 判据 → 豁免窗）零改动吃到 codex 结论。
+- **共享合成 = `shared/liveness.ts`**：`LivenessMap`（带 `readable` 位与 `unreadableHarnesses` 集——这一拍读挂/探针失败时该 harness 的兜底判死整拍降级未知）与 `pidAliveOf` 三态合成（map 命中优先 → 查无登记兜底 → 未知）。**查无登记兜底按 harness 分账**（`ABSENT_GRACE_MS` 表，只给「活着必有登记、进程退登记即消失」的 harness）：claude 90s（注册表随进程死清）、codex 90s（thread 锁正常关闭即删——Codex Desktop / TUI 关闭不发 SessionEnd，这是唯一终态路径，2026-12-16 定案）；antigravity = null（presence 锁退出后残留，查无锁不说明已死）。空壳行（仅一条 SessionStart）不判。
+- **claude = `claude/liveness.ts`**：`~/.claude/sessions/<pid>.json` 注册表（会话活动期持续刷新，进程死即停）+ `kill(pid, 0)`，全同步零 spawn。目录 ENOENT = 可靠空图（兜底照常）；readdir 其他失败 = `readable:false`（整拍不判）。server 侧 `daemon/claude-liveness.ts` 只剩 re-export 壳（存量 import 点待迁移，见 §26）。
+- **codex = `codex/liveness.ts`**：`<CODEX_HOME>/thread-writer-locks/<sessionId>.lock` 独占写锁（先于 rollout 创建、全程持有——实测跨回合与长空闲不释放、正常关闭即删、崩溃后句柄内核释放但文件残留）。HELD = 活；node 的 libuv 恒全共享打开探不到独占锁 ⇒ PowerShell 一枪批量探（`[IO.File]::Open` 以 None 共享开，IOException = HELD，~1s/轮）。非 UUID 命名（`.coordination.lock`）跳过。**锁文件消失（正常关闭）→ 不进图 → 走 `pidAliveOf` 查无锁兜底**（豁免窗同 90s）。探针失败/不可用（非 win32 未实现）→ `readable:false` 空图（整拍不判；空集会被读成「全部 FREE」而误判死）。
+- **antigravity = `antigravity/liveness.ts`**：`presence/<uuid>.lock` 独占探针 + 90s 宽限三态（ce902582），探针收口在 `shared/lock-probe.ts`；探针失败/不可用 → `readable:false` 空图。
+- **宽限窗**（`CODEX_LOCK_GRACE_MS` 90s）：失去 HELD（FREE）不当场判死——锁的释放瞬间（正在关闭、queue 命令触碰）不该让在途消息落定 offline。锚点 = 进程内 `lastHeldAt`；daemon 重启后用 FREE 锁的 mtime 兜底（0 字节文件 mtime ≈ 创建时刻 ≤ 死亡时刻，宽限只长不短）。与 claude 豁免窗同构。
+- **装配 = `daemon/liveness.ts` 的 `combinedLivenessOf`**：claude 现算 + codex 15s 一拍后台缓存（探针失败保持旧值；首拍未预热按该 harness 不可读降级），合并成一张同步 map 注入全部消费点（MessageDeliverer / WatchEngine / OrchestrationEngine / SessionSweeper / livenessRefresher / hooks-routes / ensureOpen）。可读位**按 harness 并账**（`unreadableHarnesses`：某面读挂只降级该 harness 的兜底，不牵连其余）。**活 headless 实例账并入图**（`setLiveInstanceSource`，入口在 `agentInstances` 构造后登记）：supervisor 的 started/exited 是权威账，有活实例的会话恒判活——codex 锁探针缓存 15s 一拍，新 resume 的旧会话在锁进缓存前查无登记，不并账会被查无锁兜底误判。
 - **同会话多实例（双开）= 槽的可选 `instances(ids?) → Map<string, number[]>`**：claude 注册表里同一 sessionId 可能有多行登记（Web 终端 PTY 与外部终端 `--resume` 各开一个，两个进程写同一份转录）。claude 实现 = `claudeLiveInstances`（只回活 pid，**按注册表 `startedAt` 升序 = 先来在前**，缺时间戳排最前）；`claudeLivenessById` 对同名多行取「任一活即活」。装配层 `combinedInstancesOf` 合并各面，`GET /sessions` 行带 `liveInstances` 计数。
   **裁决按 pid 时间序（后到者赢）**，唯二实现：
   - 开门向：`resolveResume` → `duplicateInstanceVerdict(pids, webInstanceIds)`——旧实例里有 web PTY（`agent_instances.liveBySession`，daemon 可经 supervisor 杀）就先 `killInstance` 挤掉再 spawn；旧实例全在外部终端（daemon 杀不了）才 409 并说明，绝不 kill 别人家进程。
   - 反向（外部抢进来）：15s 后台 sweep `sweepDisplacedWebInstances`（boot 装配，dev-entry/start 各一处）→ `displacedWebInstances(pids, webRows)`——活实例 ≥2、最新那个不在 web 实例 osPid 集合里（= 外部后到）⇒ 停该会话的 web PTY 实例；最新是 web 自己（外部更老、杀不了）不动手，留双开告警。web 实例 osPid 一个都认不出时一律不下手（spawn 回执即写 os_pid，正常路径不会空）。codex 未声明该探测 = 不判。
-- **非 win32 的 codex 探针**：flock 语义不同，v1 回空集（全不判）——只损失 true，绝不产生错误的「死」。
+- **非 win32 的锁探针**：flock 语义不同，v1 不实现，回 `null`（`readable:false`，全不判）——只损失 true，绝不产生错误的「死」。
 
 ### plugins / pluginState 槽（插件安装与启用）
 

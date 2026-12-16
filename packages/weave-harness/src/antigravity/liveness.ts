@@ -2,6 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { LivenessSurface } from '../driver.js';
 import { probeHeldLocksUnsupported, probeHeldLocksWin32, type LockProbe } from '../shared/lock-probe.js';
+import { LivenessMap } from '../shared/liveness.js';
 import { agyHome } from './home.js';
 
 /**
@@ -15,6 +16,8 @@ import { agyHome } from './home.js';
  * false——锚点 = 最后一次见到 HELD 的时刻；daemon 重启后用 FREE 锁文件 mtime
  * 兜底（残留锁的 mtime ≈ 会话创建时刻 ≤ 死亡时刻，宽限只长不会短）。
  * weave spawn 的实例另有 server 侧 pid 账（kill 0），两账并合不冲突。
+ * 探针失败/不可用（非 win32 未实现）→ `readable:false` 空图（整拍不判）。
+ * 锁残留 ⇒ 查无锁不说明已死，不走查无登记兜底（shared/liveness 表里 null）。
  *
  * transcript mtime 新鲜度不作存活判据——写完一轮后长时间空闲的活会话会被误判死。
  */
@@ -35,25 +38,32 @@ const lastHeldAt = new Map<string, number>();
 
 /**
  * agy 存活图：presence 目录全部会话锁 → 一枪探针 → 合成宽限三态（codex
- * thread-writer-locks 同构）。探针失败回空 map（全不判，不许误判死）。
+ * thread-writer-locks 同构）。目录 ENOENT = 可靠空图；readdir 其他失败或
+ * 探针回 null → `readable:false` 空图（整拍不判）。`probeOverride` 供测试注假探针。
  */
-export async function agyLivenessById(home?: string, now: number = Date.now()): Promise<Map<string, boolean>> {
+export async function agyLivenessById(
+  home?: string,
+  now: number = Date.now(),
+  probeOverride?: LockProbe,
+): Promise<LivenessMap> {
   const dir = agyPresenceLockDir(home);
   let names: string[];
   try {
     names = readdirSync(dir);
-  } catch {
-    return new Map();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new LivenessMap();
+    return new LivenessMap([], false);
   }
   const locks = names.filter((n) => PRESENCE_LOCK_NAME.test(n));
+  if (locks.length === 0) return new LivenessMap();
   const probe: LockProbe =
-    locks.length === 0
-      ? async () => new Set()
-      : process.platform === 'win32'
-        ? (ns) => probeHeldLocksWin32(ns, dir)
-        : () => probeHeldLocksUnsupported();
+    probeOverride ??
+    (process.platform === 'win32'
+      ? (ns) => probeHeldLocksWin32(ns, dir)
+      : () => probeHeldLocksUnsupported());
   const held = await probe(locks);
-  const map = new Map<string, boolean>();
+  if (held === null) return new LivenessMap([], false);
+  const map = new LivenessMap();
   for (const name of locks) {
     const id = name.replace(/\.lock$/i, '');
     if (held.has(name)) {
@@ -84,8 +94,9 @@ export const ANTIGRAVITY_LIVENESS: LivenessSurface = {
   harness: 'antigravity',
   async alive(ids) {
     const map = await agyLivenessById();
+    if (map.readable === false) return map;
     if (!ids) return map;
-    const out = new Map<string, boolean>();
+    const out = new LivenessMap();
     for (const id of ids) {
       const v = map.get(id);
       if (v !== undefined) out.set(id, v);
