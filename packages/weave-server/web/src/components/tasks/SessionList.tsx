@@ -244,7 +244,7 @@ export function useActivityOrder(ids: readonly string[], resetKey?: string): rea
  * offsetTop 存快照（布局位，不受进行中 transform 影响）；下一拍位移了的行先
  * 瞬时摆回旧位，再过渡回新位。行元素以 id 为键登记进 rowEls。
  */
-export function useFlipRows(rowEls: RefObject<Map<string, HTMLLIElement>>): void {
+export function useFlipRows<T extends HTMLElement>(rowEls: RefObject<Map<string, T>>): void {
   const rowTops = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const els = rowEls.current;
@@ -254,7 +254,7 @@ export function useFlipRows(rowEls: RefObject<Map<string, HTMLLIElement>>): void
     }
     const prev = rowTops.current;
     const tops = new Map<string, number>();
-    const moved: Array<[HTMLLIElement, number]> = [];
+    const moved: Array<[T, number]> = [];
     for (const [id, el] of els) {
       const top = el.offsetTop;
       tops.set(id, top);

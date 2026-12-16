@@ -12,6 +12,7 @@ import { SessionStatusIcon } from './SessionStatusIcon';
 import { useSessionStatus } from './session-status-store';
 import { AgentBadge } from '@/components/AgentBadge';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { RefreshIconButton } from '@/components/RefreshIconButton';
 import { Globe, Loader2 } from 'lucide-react';
 import { Input } from '../ui/input';
@@ -140,7 +141,7 @@ export function GlobalTasksOverview({
     }));
   }, [filtered, appliedIds, projects, t]);
 
-  const rowEls = useRef(new Map<string, HTMLLIElement>());
+  const rowEls = useRef(new Map<string, HTMLTableRowElement>());
   useFlipRows(rowEls);
 
   return (
@@ -221,98 +222,98 @@ export function GlobalTasksOverview({
       ) : rows.length === 0 ? (
         <p className="text-xs text-neutral-600">{t('tasks.overviewEmpty')}</p>
       ) : (
-        <>
-          {/* 列头与行同构收缩（<lg 项目列收窄、状态列自然宽、事件/时间列隐藏
-              ——两条数据折进行内第二行），否则窄屏 shrink-0 定列互相挤压错位。 */}
-          <div className="flex items-center gap-3 px-2 text-10 text-neutral-600">
-            <span className="w-32 max-lg:w-24 shrink-0">{t('tasks.overviewProject')}</span>
-            <span className="min-w-0 flex-1">{t('tasks.overviewSession')}</span>
-            <span className="w-20 max-lg:w-auto shrink-0">{t('tasks.overviewStatus')}</span>
-            <span className="w-16 shrink-0 text-right hidden lg:block">{t('tasks.overviewEvents')}</span>
-            <span className="w-16 shrink-0 text-right hidden lg:block">{t('tasks.overviewTime')}</span>
-          </div>
-          <ul className="space-y-1">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-transparent">
+              <TableHead className="w-32 max-lg:w-24">{t('tasks.overviewProject')}</TableHead>
+              <TableHead className="w-64 max-lg:w-auto">{t('tasks.overviewSession')}</TableHead>
+              <TableHead className="w-36">{t('tasks.overviewStatus')}</TableHead>
+              <TableHead className="hidden w-20 whitespace-nowrap text-right lg:table-cell">
+                {t('tasks.overviewEvents')}
+              </TableHead>
+              <TableHead className="hidden w-16 whitespace-nowrap text-right lg:table-cell">
+                {t('tasks.overviewTime')}
+              </TableHead>
+              {/* 余量吸收列：会话列封顶后，状态/事件/时间紧跟其后，不摊到最右 */}
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {rows.map(({ session: s, projectName }) => {
               const status = statuses.get(s.sessionId) ?? 'open';
               const clickable = s.projectId != null;
               return (
-                <li
+                <TableRow
                   key={s.sessionId}
                   ref={(el) => {
                     if (el) rowEls.current.set(s.sessionId, el);
                     else rowEls.current.delete(s.sessionId);
                   }}
-                >
-                  <div
-                    role={clickable ? 'button' : undefined}
-                    tabIndex={clickable ? 0 : undefined}
-                    onClick={
-                      clickable
-                        ? () => onOpenSession(s.projectId as number, s.sessionId)
-                        : undefined
-                    }
-                    onKeyDown={
-                      clickable
-                        ? (e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              onOpenSession(s.projectId as number, s.sessionId);
-                            }
+                  role={clickable ? 'button' : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onClick={
+                    clickable
+                      ? () => onOpenSession(s.projectId as number, s.sessionId)
+                      : undefined
+                  }
+                  onKeyDown={
+                    clickable
+                      ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenSession(s.projectId as number, s.sessionId);
                           }
-                        : undefined
-                    }
-                    className={cn(
-                      'flex flex-wrap lg:flex-nowrap items-center gap-3 rounded-md border px-2 py-1.5',
-                      clickable
-                        ? 'cursor-pointer border-edge/[0.06] bg-edge/[0.015] hover:bg-edge/[0.04]'
-                        : 'border-edge/[0.04] opacity-60',
-                    )}
-                  >
-                    <Tooltip label={projectName} className="w-32 max-lg:w-24 shrink-0">
+                        }
+                      : undefined
+                  }
+                  className={cn(clickable ? 'cursor-pointer hover:bg-edge/[0.04]' : 'opacity-60')}
+                >
+                  <TableCell>
+                    <Tooltip label={projectName} className="w-full">
                       <span className="block w-full truncate rounded bg-neutral-800/80 px-1.5 py-0.5 text-10 text-neutral-300">
                         {projectName}
                       </span>
                     </Tooltip>
-                    {/* 标题按文字撑开、16rem 封顶（与任务视图会话行同口径）：
-                        摆不下时是后面那组徽标整体折行，不是标题被挤成几个字 */}
+                  </TableCell>
+                  <TableCell className="min-w-0">
                     <Tooltip
                       label={clickable ? sessionLabel(s.title, s.sessionId) : undefined}
-                      className="min-w-[8rem] max-w-[16rem]"
+                      className="w-full"
                     >
                       <span className="block w-full truncate text-xs font-medium text-neutral-200">
                         {sessionLabel(s.title, s.sessionId)}
                       </span>
                     </Tooltip>
-                    {/* 徽标组整体折行：逐枚折会把一行拆得七零八落 */}
-                    <span className="flex shrink-0 items-center gap-3">
-                      {s.harness && (
-                        <AgentBadge agent={s.harness} className="shrink-0 px-1 text-10" />
-                      )}
-                      <span className="flex w-20 max-lg:w-auto shrink-0 items-center gap-1.5">
-                        <SessionStatusIcon status={status} harness={s.harness} />
-                        {/* STATUS_BADGE 形如 'bg-x text-y'——取字色段做行内文字色 */}
-                        <span className={cn('text-10', STATUS_BADGE[status].split(' ')[1])}>
-                          {t(STATUS_KEY[status])}
-                        </span>
-                      </span>
-                    </span>
-                    <span className="hidden lg:block w-16 shrink-0 text-right text-10 text-neutral-500">
-                      {t('tasks.events', { n: s.eventCount ?? 0 })}
-                    </span>
-                    <span className="hidden lg:block w-16 shrink-0 text-right text-10 text-neutral-500">
-                      {lastSeenLabel(t, s.lastSeenAt, Date.now())}
-                    </span>
-                    {/* <lg：事件/时间跟着徽标组一起折到第二行（不再独占一行），数据不丢 */}
-                    <span className="lg:hidden flex gap-3 text-10 text-neutral-500">
+                    {/* <lg：事件/时间折进本格第二行，数据不丢 */}
+                    <span className="mt-0.5 flex gap-3 text-10 text-neutral-500 lg:hidden">
                       <span>{t('tasks.events', { n: s.eventCount ?? 0 })}</span>
                       <span>{lastSeenLabel(t, s.lastSeenAt, Date.now())}</span>
                     </span>
-                  </div>
-                </li>
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-1.5">
+                      {s.harness && (
+                        <AgentBadge agent={s.harness} className="shrink-0 px-1 text-10" />
+                      )}
+                      <SessionStatusIcon status={status} harness={s.harness} />
+                      {/* STATUS_BADGE 形如 'bg-x text-y'——取字色段做行内文字色 */}
+                      <span className={cn('truncate text-10', STATUS_BADGE[status].split(' ')[1])}>
+                        {t(STATUS_KEY[status])}
+                      </span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-right text-10 text-neutral-500 lg:table-cell">
+                    {t('tasks.events', { n: s.eventCount ?? 0 })}
+                  </TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-right text-10 text-neutral-500 lg:table-cell">
+                    {lastSeenLabel(t, s.lastSeenAt, Date.now())}
+                  </TableCell>
+                  <TableCell />
+                </TableRow>
               );
             })}
-          </ul>
-        </>
+          </TableBody>
+        </Table>
       )}
     </div>
   );

@@ -58,12 +58,32 @@ let latest: MetricsSnapshot | null = null;
 const listeners = new Set<() => void>();
 let wired = false;
 
+/** 系统时序累计账：增量帧只带近 1h，24h 全量只在首连/刷新帧——按 at 合并保留 24h。 */
+const SYSTEM_KEEP_MS = 24 * 3_600_000;
+let systemHistory: SystemHistoryPoint[] = [];
+
+export function mergeSystemHistory(
+  prev: readonly SystemHistoryPoint[],
+  incoming: readonly SystemHistoryPoint[],
+  now = Date.now(),
+): SystemHistoryPoint[] {
+  const cutoff = now - SYSTEM_KEEP_MS;
+  const byAt = new Map<string, SystemHistoryPoint>();
+  for (const p of prev) {
+    if (Date.parse(`${p.at}Z`) >= cutoff) byAt.set(p.at, p);
+  }
+  for (const p of incoming) byAt.set(p.at, p);
+  return [...byAt.values()].sort((a, b) => (a.at < b.at ? -1 : 1));
+}
+
 function ensureWired(): void {
   if (wired) return;
   wired = true;
   subscribeHook((frame) => {
     if (frame.kind !== 'metrics.snapshot') return;
-    latest = (frame as unknown as { snapshot: MetricsSnapshot }).snapshot;
+    const snap = (frame as unknown as { snapshot: MetricsSnapshot }).snapshot;
+    systemHistory = mergeSystemHistory(systemHistory, snap.systemHistory);
+    latest = { ...snap, systemHistory };
     for (const l of listeners) l();
   }, ['metrics.']);
 }

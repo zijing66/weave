@@ -34,6 +34,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
 import { LaunchMenu, type LaunchMenuState, type OpenLaunchTerminal } from '@/components/LaunchMenu';
+import { openPreviewWall } from '@/components/preview-wall-store';
 import { useLaunchState } from '@/hooks/use-launch-state';
 import { useToast } from '@/components/Toast';
 import { CopyPathButton } from '@/components/ui/copy-button';
@@ -57,6 +58,7 @@ import {
   Globe,
   GripVertical,
   Loader2,
+  Monitor,
   Plus,
   Power,
   RefreshCw,
@@ -691,6 +693,11 @@ export function ProjectList({
             </span>
           </span>
         </button>
+        <div className="flex items-center gap-1 px-2 pb-1 pl-9">
+          <QuickButton tooltip={t('preview.open')} onClick={() => openPreviewWall()}>
+            <Monitor className="h-3.5 w-3.5" />
+          </QuickButton>
+        </div>
       </div>
 
       {/* 项目 */}
