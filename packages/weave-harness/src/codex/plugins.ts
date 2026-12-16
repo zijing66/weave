@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   GlobalInstallOptions,
+  InstalledPluginPack,
   InstalledPluginRecord,
   MarketplaceRef,
   PluginInstallInfo,
@@ -358,6 +359,41 @@ export function createCodexPluginSurface(deps: { exec?: PluginExecutor } = {}): 
     },
 
     pluginScopes: () => ['user'],
+
+    packManifestFile: () => '.claude-plugin/plugin.json',
+
+    async installedPacks(): Promise<InstalledPluginPack[]> {
+      const installed = await readInstalled();
+      const out: InstalledPluginPack[] = [];
+      for (const [key, records] of Object.entries(installed)) {
+        const rec = [...records].filter((r) => r && typeof r.installPath === 'string').pop();
+        if (!rec?.installPath) continue;
+        const { name, market } = this.parsePluginKey(key);
+        let description: string | undefined;
+        for (const f of [
+          path.join(rec.installPath, '.claude-plugin', 'plugin.json'),
+          path.join(rec.installPath, 'weave-plugin.json'),
+        ]) {
+          try {
+            const parsed = JSON.parse(await readFile(f, 'utf8')) as Record<string, unknown>;
+            if (typeof parsed.description === 'string' && parsed.description.trim()) {
+              description = parsed.description.trim();
+              break;
+            }
+          } catch {
+            /* 缺文件/坏 JSON → 试下一个 */
+          }
+        }
+        out.push({
+          pluginKey: key,
+          name,
+          market,
+          installPath: rec.installPath,
+          ...(description ? { description } : {}),
+        });
+      }
+      return out;
+    },
 
     async readEnabledOverrides(_projectPath) {
       const enabled = await this.readGlobalEnabled();

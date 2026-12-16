@@ -1,8 +1,9 @@
-import { CLAUDE_RESUME, type ResumeCommandSpec } from '@weavecode/harness';
+import type { ResumeCommandSpec } from '@weavecode/harness';
 import type { HookDispatchRepository, HookDispatchRow } from '../repositories/hook-dispatches.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { HookEventBus } from './bus.js';
+import { resumeSpecFor } from '../surfaces.js';
 import {
   HeadlessRunner,
   type HeadlessSettleResult,
@@ -13,12 +14,8 @@ export type { SpawnChild, SpawnLike } from './headless-runner.js';
 
 /**
  * D3 指令池 resume 执行器：把 pending / injected 的 dispatch 用
- * `claude --resume <sessionId> -p <prompt>` 在项目根下异步执行，
+ * 会话归属 harness 的 resume 规格在项目根下异步执行，
  * 退出后回写 succeeded/failed/timeout 并广播 bus dispatch.finished。
- *
- * 批 4b：bin/args 规格迁入 `@weavecode/harness` 的 `CLAUDE_RESUME`
- * （ResumeCommandSpec 注入，缺省 = 现行为）；claudeBin / WEAVE_CLAUDE_BIN
- * 覆盖窗保留。
  *
  * session-orchestration 批 1：spawn/输出收集/超时/并发闸抽入 HeadlessRunner
  * （与消息域 MessageDeliverer 共享同一实例 = 同会话并发闸跨域生效）；本类只保留
@@ -38,10 +35,8 @@ export interface ResumeRunnerDeps {
   spawnImpl?: SpawnLike;
   /** 测试注入的强杀实现（缺省：Windows 下 taskkill，POSIX 杀进程组）。 */
   killImpl?: (pid: number) => void;
-  /** claude 可执行文件名覆盖（测试用）；缺省环境变量，再缺省 spec.bin。 */
-  claudeBin?: string;
-  /** 批 4b：resume 命令规格注入；缺省 CLAUDE_RESUME（与现行为等价）。 */
-  resumeSpec?: ResumeCommandSpec;
+  /** 可执行文件名覆盖（测试用）；缺省 spec.resolveBin() → spec.bin。 */
+  bin?: string;
   /** 单次 resume 超时（毫秒），超时强杀 → timeout；缺省 300_000，测试传短值。 */
   timeoutMs?: number;
   /** 共享无头执行核（跨域同会话并发闸）；缺省自建（测试隔离用）。 */
@@ -51,31 +46,25 @@ export interface ResumeRunnerDeps {
 /** run() 的返回：ok 由路由映射 200，否则 status 即 HTTP 码。 */
 export type RunResult =
   | { ok: true; dispatchId: number }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409 | 501; error: string };
 
 /** 终态（也是 bus dispatch.finished 允许的 status）。 */
 type FinalStatus = 'succeeded' | 'failed' | 'timeout';
 
 export class ResumeRunner {
   private readonly headless: HeadlessRunner;
-  private readonly claudeBin: string;
-  private readonly resumeSpec: ResumeCommandSpec;
   private readonly timeoutMs?: number;
 
   constructor(private readonly deps: ResumeRunnerDeps) {
     this.headless =
       deps.headless ?? new HeadlessRunner({ spawnImpl: deps.spawnImpl, killImpl: deps.killImpl });
-    this.resumeSpec = deps.resumeSpec ?? CLAUDE_RESUME;
-    // Windows 上 claude 常是 claude.cmd，spawn 不经 shell 不解析 .cmd ——
-    // 生产细节主会话后续可补 PATH/后缀解析；测试经 claudeBin 注入不走真实路径。
-    this.claudeBin = deps.claudeBin ?? process.env.WEAVE_CLAUDE_BIN ?? this.resumeSpec.bin;
     this.timeoutMs = deps.timeoutMs;
   }
 
   /**
    * 执行一条 dispatch 的 resume。校验链顺序（规格）：
    * dispatch 404 → 状态非 pending/injected 409 → session 404 → 无项目根 400
-   * → 同 session 并发 409；通过后置 running + spawn，立即返回 ok。
+   * → 归属 harness 400/501 → 同 session 并发 409；通过后置 running + spawn，立即返回 ok。
    */
   async run(dispatchId: number, sessionId: string): Promise<RunResult> {
     const dispatch = this.deps.dispatches.getById(dispatchId);
@@ -90,6 +79,14 @@ export class ResumeRunner {
     }
     const project = this.deps.projects.getById(session.projectId);
     if (!project) return { ok: false, status: 400, error: 'Project not found for session' };
+    const harness = this.deps.sessions.livenessRowOf(sessionId)?.harness ?? null;
+    if (!harness) {
+      return { ok: false, status: 400, error: 'Session has no hook events to determine its harness' };
+    }
+    const spec: ResumeCommandSpec | null = resumeSpecFor(harness);
+    if (!spec?.supported) {
+      return { ok: false, status: 501, error: `Harness "${harness}" does not support resume` };
+    }
     if (this.headless.isBusy(sessionId)) {
       return { ok: false, status: 409, error: 'Session already has a running dispatch' };
     }
@@ -109,8 +106,8 @@ export class ResumeRunner {
         sessionId,
         cwd: project.path,
         prompt: dispatch.prompt,
-        spec: this.resumeSpec,
-        bin: this.claudeBin,
+        spec,
+        bin: this.deps.bin ?? spec.resolveBin?.() ?? spec.bin,
         timeoutMs: this.timeoutMs,
         onSettle: (result) => this.settle(dispatch, sessionId, state, result),
       });

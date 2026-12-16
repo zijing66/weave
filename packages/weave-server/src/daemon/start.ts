@@ -341,8 +341,6 @@ export async function startDaemon(): Promise<void> {
     sessions: hookSessions,
     projects,
     bus: hookBus,
-    // 批 4b：resume 规格来自 registry（缺省回落 CLAUDE_RESUME，行为不变）。
-    resumeSpec: harnesses.get('claude')?.resume,
     headless: headlessRunner,
   });
   // 消息域（消息域重塑）：纯递送管道——无 DB 依赖，pending 落 promptbox 文件、
@@ -446,13 +444,14 @@ export async function startDaemon(): Promise<void> {
     // 档位/模式的事件账同样只在内存，重启后回读库里最近一条带值的事件补回。
     dbEffortResolver(hookEvents),
     dbModeResolver(hookEvents),
+    (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
   // 旁白增量监视：hook 事件 = 「转录刚被写过」的信号，字节游标增量读、新段广播
   // narration.updated 帧（web 增量 append，不重拉不轮询）。harness 归属走
   // livenessRowOf（getBySessionId 的行没有 harness——那是计算字段，直接取恒 undefined）。
   const narrationWatcher = new NarrationWatcher(
     hookBus,
-    (harness) => narrationSurfaceFor(isHarness(harness) ? harness : 'claude'),
+    (harness) => (isHarness(harness) ? narrationSurfaceFor(harness) : null),
     (sessionId) => sessionProbe.transcriptPathOf(sessionId),
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );

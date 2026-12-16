@@ -9,15 +9,18 @@ import {
   type ConfigSurface,
   type EditsSurface,
   type ImagesSurface,
+  type LivenessSurface,
   type MessagingSurface,
   type MemorySinkSurface,
   type NarrationSurface,
   type PluginStateSurface,
   type PluginSurface,
   type PromptOriginsSurface,
+  type ResumeCommandSpec,
   type RewindSurface,
   type SessionTitleSurface,
   type StatuslineSurface,
+  type TranscriptProbeSurface,
   type UsageSurface,
   type WidgetsSurface,
 } from '@weavecode/harness';
@@ -52,6 +55,18 @@ export function assetSurfaces(): AssetSurface[] {
     .all()
     .map((d) => d.assets)
     .filter((s): s is AssetSurface => s !== undefined);
+}
+
+/** 按 harness 取 MCP 启停覆写面；null = 该 harness 无此覆写面。 */
+export function mcpEnableSurfaceFor(harness: Harness): AssetSurface | null {
+  const surface = registry.get(harness)?.assets;
+  if (!surface?.mcpEnableRead || !surface.mcpEnableWrite) return null;
+  return surface;
+}
+
+/** 按 harness 取 resume 规格；null = 未注册或未补 resume 槽。 */
+export function resumeSpecFor(harness: Harness): ResumeCommandSpec | null {
+  return registry.get(harness)?.resume ?? null;
 }
 
 /** harness 的显示名（driver 注册表取；错误文案/提示用，不散写名字分支）。 */
@@ -172,6 +187,24 @@ export function promptOriginsSurfaceFor(harness: Harness): PromptOriginsSurface 
 /** 按 harness 取旁白面；null = 该 harness 的中间输出无处可取（对话里只有每轮收尾那句）。 */
 export function narrationSurfaceFor(harness: Harness): NarrationSurface | null {
   return registry.get(harness)?.narration ?? null;
+}
+
+/** 按 harness 取转录探测面；null = 该 harness 无转录事实探测。 */
+export function transcriptProbeFor(harness: Harness): TranscriptProbeSurface | null {
+  return registry.get(harness)?.transcriptProbe ?? null;
+}
+
+/** 按 harness 取会话存活面；null = 该 harness 无判活面。 */
+export function livenessSurfaceFor(harness: Harness): LivenessSurface | null {
+  return registry.get(harness)?.liveness ?? null;
+}
+
+/** 全部声明了 liveness 槽的 (harness, 面) 列表——判活装配按本表枚举。 */
+export function livenessSurfaces(): Array<{ harness: Harness; surface: LivenessSurface }> {
+  return registry
+    .all()
+    .filter((d) => d.liveness !== undefined)
+    .map((d) => ({ harness: d.id, surface: d.liveness! }));
 }
 
 /** 按 harness 取会话活动面；null = 该 harness 没有子 agent/任务/shell 的文件面（前端如实缺席）。 */

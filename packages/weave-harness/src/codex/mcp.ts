@@ -1,4 +1,5 @@
 import { readFile, writeFile, access, mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { parse } from 'smol-toml';
 import type { McpServerConfig } from '../driver.js';
@@ -19,6 +20,11 @@ import {
  * Codex config.toml 的 MCP 表示法（文本层 + fs 层）：`[mcp_servers.<name>]`
  * 这一形是 codex 自己的知识，调用方只传名字与 `McpServerConfig`。
  */
+
+/** `~/.codex/config.toml`：用户级配置，MCP 恒住这里。 */
+export function codexConfigFile(home: string = homedir()): string {
+  return path.join(home, '.codex', 'config.toml');
+}
 
 /** Read the `mcp_servers` map from config.toml text (empty when absent or
  * unparseable). Entries with neither `url` (Streamable HTTP) nor `command`
@@ -214,13 +220,13 @@ async function pathExists(p: string): Promise<boolean> {
 }
 
 /** Read MCP servers from a config.toml (empty when absent/corrupt). */
-export async function readCodexMcpServers(file: string): Promise<Record<string, McpServerConfig>> {
+export async function readCodexMcpServers(file: string = codexConfigFile()): Promise<Record<string, McpServerConfig>> {
   if (!(await pathExists(file))) return {};
   return readCodexMcpFromText(await readFile(file, 'utf-8'));
 }
 
 /** Whether an `[mcp_servers.<name>]` section exists (cheap line-level check). */
-export async function codexMcpExists(name: string, file: string): Promise<boolean> {
+export async function codexMcpExists(name: string, file: string = codexConfigFile()): Promise<boolean> {
   if (!(await pathExists(file))) return false;
   return sameKeyInText(await readFile(file, 'utf-8'), ['mcp_servers', name]);
 }
@@ -235,7 +241,7 @@ function sameKeyInText(text: string, keyPath: string[]): boolean {
 export async function writeCodexMcpServer(
   name: string,
   config: McpServerConfig,
-  file: string,
+  file: string = codexConfigFile(),
 ): Promise<void> {
   const text = await readTextIfExists(file);
   if (text.trim() !== '') {
@@ -253,7 +259,7 @@ export async function writeCodexMcpServer(
 
 /** Remove an MCP server section from a config.toml. Returns whether a section
  * was removed (false = was not configured). */
-export async function removeCodexMcpServer(name: string, file: string): Promise<boolean> {
+export async function removeCodexMcpServer(name: string, file: string = codexConfigFile()): Promise<boolean> {
   if (!(await pathExists(file))) return false;
   const text = await readFile(file, 'utf-8');
   try {

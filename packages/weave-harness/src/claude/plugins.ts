@@ -4,6 +4,7 @@ import { cp, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises
 import path from 'node:path';
 import type {
   GlobalInstallOptions,
+  InstalledPluginPack,
   InstalledPluginRecord,
   MarketplaceRef,
   PluginInstallInfo,
@@ -447,6 +448,37 @@ export function createClaudePluginSurface(deps: { exec?: PluginExecutor } = {}):
     },
 
     pluginScopes: () => ['user', 'project', 'local'],
+
+    packManifestFile: () => '.claude-plugin/plugin.json',
+
+    async installedPacks(): Promise<InstalledPluginPack[]> {
+      const installed = await readInstalled();
+      const out: InstalledPluginPack[] = [];
+      for (const [key, records] of Object.entries(installed)) {
+        const rec = [...records].filter((r) => r && typeof r.installPath === 'string').pop();
+        if (!rec?.installPath) continue;
+        const { name, market } = this.parsePluginKey(key);
+        let description: string | undefined;
+        for (const f of [
+          path.join(rec.installPath, '.claude-plugin', 'plugin.json'),
+          path.join(rec.installPath, 'weave-plugin.json'),
+        ]) {
+          const manifest = await readJson(f);
+          if (typeof manifest.description === 'string' && manifest.description.trim()) {
+            description = manifest.description.trim();
+            break;
+          }
+        }
+        out.push({
+          pluginKey: key,
+          name,
+          market,
+          installPath: rec.installPath,
+          ...(description ? { description } : {}),
+        });
+      }
+      return out;
+    },
 
     async readEnabledOverrides(projectPath) {
       const [user, project, local] = await Promise.all([

@@ -1,22 +1,14 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import {
-  agyEffortOfModelName,
   bareModelName,
-  codexInterruptMarkerAt,
-  currentContextTokensAt,
-  currentEffortAt,
-  currentModelAt,
-  lastAssistantOutputAt,
-  currentModeAt,
   effortLevelOf,
-  interruptMarkerAt,
-  interruptMarkerEndsTail,
   permissionModeOf,
   switchedModelOf,
   type EffortFact,
   type ModelSwitchFact,
 } from '@weavecode/harness';
 import { HARNESS_SESSION_CONTROL, isHarness } from '@weavecode/core';
+import { transcriptProbeFor } from '../surfaces.js';
 
 /**
  * 会话转录探测（「已中断」判据的服务端半边）。
@@ -138,12 +130,14 @@ export function dbEffortResolver(events: {
     if (!latest) return null;
     try {
       const raw = (JSON.parse(latest.payload) as { raw?: unknown }).raw;
-      // agy 存量事件没有 effort 键（归一 2026-12-07 前入库），档位事实从模型 slug
-      // 尾段析出（harness 取行自带 source——getBySessionId 不填 harness 计算字段）
+      // 存量事件没有 effort 键时，档位事实从模型 slug 尾段析出（归 harness 的
+      // 转录探测面；harness 取行自带 source——getBySessionId 不填 harness 计算字段）
       const level =
         effortLevelOf(raw) ??
-        (latest.source === 'antigravity'
-          ? agyEffortOfModelName((raw as { model?: unknown } | null)?.model)
+        (isHarness(latest.source)
+          ? transcriptProbeFor(latest.source)?.effortFromModelName?.(
+              (raw as { model?: unknown } | null)?.model,
+            ) ?? null
           : null);
       if (!level) return null;
       const ts = (raw as { timestamp?: unknown } | null)?.timestamp;
@@ -168,6 +162,19 @@ export function dbModeResolver(events: {
     }
   };
 }
+function emptyFacts(size: number): TailFacts {
+  return {
+    size,
+    markerAt: null,
+    markerEndsTail: false,
+    model: null,
+    mode: null,
+    effort: null,
+    contextTokens: null,
+    lastAssistant: null,
+  };
+}
+
 interface TailFacts {
   size: number;
   markerAt: number | null;
@@ -178,19 +185,6 @@ interface TailFacts {
   effort: EffortFact | null;
   contextTokens: number | null;
   lastAssistant: { at: string; outputTokens: number } | null;
-}
-
-/**
- * 中断标记两套格式各归各的 adapter（claude = 转录 user 条目、codex = rollout
- * `turn_aborted` 行），且互不相交——对方的标记串不会出现在自己的转录里。故
- * 两个都跑、取更新者：probe 不必知道会话是哪个 harness（调用方也没传）。
- */
-function interruptMarkerOf(tail: string): number | null {
-  const claude = interruptMarkerAt(tail);
-  const codex = codexInterruptMarkerAt(tail);
-  if (claude === null) return codex;
-  if (codex === null) return claude;
-  return Math.max(claude, codex);
 }
 
 export class SessionProbe {
@@ -205,6 +199,8 @@ export class SessionProbe {
     /** 重启后补推理档位 / 执行模式（见 {@link dbEffortResolver}/{@link dbModeResolver}）。 */
     private readonly fallbackEffort?: (sessionId: string) => { level: string; at: string | null } | null,
     private readonly fallbackMode?: (sessionId: string) => string | null,
+    /** 会话归属 harness（转录文法按面取，不写 harness 名分支）。 */
+    private readonly harnessOf?: (sessionId: string) => string | null,
   ) {}
 
   /** sessionId → 转录路径（内存态；hook 事件每次上报都覆盖刷新）。 */
@@ -313,13 +309,13 @@ export class SessionProbe {
   /** 最后一条 assistant 输出（时刻 + output tokens）：effort 确认框的缓存热窗判据。 */
   lastAssistantOutput(sessionId: string): { at: string; outputTokens: number } | null {
     const path = this.pathOf(sessionId);
-    return path ? this.factsOf(path).lastAssistant : null;
+    return path ? this.factsOf(sessionId).lastAssistant : null;
   }
 
   /** 宿主落定的换模型（`PostModelSwitch` 的 `to_model`）：立刻生效，见 `switched`。 */
   noteModel(sessionId: string, model: string): void {
     const path = this.pathOf(sessionId);
-    this.switched.set(sessionId, { stale: path ? this.factsOf(path).model : null, model });
+    this.switched.set(sessionId, { stale: path ? this.factsOf(sessionId).model : null, model });
   }
 
   /**
@@ -345,7 +341,7 @@ export class SessionProbe {
    */
   transcriptPresent(sessionId: string): boolean | null {
     const path = this.pathOf(sessionId);
-    return path ? this.factsOf(path).size > 0 : null;
+    return path ? this.factsOf(sessionId).size > 0 : null;
   }
 
   /**
@@ -359,7 +355,7 @@ export class SessionProbe {
   interruptedAt(sessionId: string, lastMainEventAt: string): number | null {
     const path = this.pathOf(sessionId);
     if (!path) return null;
-    const facts = this.factsOf(path);
+    const facts = this.factsOf(sessionId);
     const marker = facts.markerAt;
     if (marker === null) return null;
     if (facts.markerEndsTail) return marker;
@@ -406,7 +402,7 @@ export class SessionProbe {
     contextTokens: number | null;
   } {
     const path = this.pathOf(sessionId);
-    const facts = path ? this.factsOf(path) : NO_FACTS;
+    const facts = path ? this.factsOf(sessionId) : NO_FACTS;
     const prev = this.known.get(sessionId);
     const next = {
       model: this.switchedModel(sessionId, facts.model) ?? prev?.model ?? null,
@@ -457,34 +453,29 @@ export class SessionProbe {
     return switched;
   }
 
-  private factsOf(path: string): TailFacts {
+  private factsOf(sessionId: string): TailFacts {
+    const path = this.pathOf(sessionId);
+    if (!path) return emptyFacts(-1);
     let size: number;
     try {
       size = statSync(path).size;
     } catch {
-      return {
-        size: -1,
-        markerAt: null,
-        markerEndsTail: false,
-        model: null,
-        mode: null,
-        effort: null,
-        contextTokens: null,
-        lastAssistant: null,
-      };
+      return emptyFacts(-1);
     }
     const hit = this.marks.get(path);
     if (hit && hit.size === size) return hit;
     const tail = readTail(path);
+    const harness = this.harnessOf?.(sessionId) ?? null;
+    const probe = harness && isHarness(harness) ? transcriptProbeFor(harness) : null;
     const facts: TailFacts = {
       size,
-      markerAt: tail === null ? null : interruptMarkerOf(tail),
-      markerEndsTail: tail !== null && interruptMarkerEndsTail(tail),
-      model: tail === null ? null : currentModelAt(tail),
-      mode: tail === null ? null : currentModeAt(tail),
-      effort: tail === null ? null : currentEffortAt(tail),
-      contextTokens: tail === null ? null : currentContextTokensAt(tail),
-      lastAssistant: tail === null ? null : lastAssistantOutputAt(tail),
+      markerAt: tail === null ? null : probe?.interruptMarkerAt?.(tail) ?? null,
+      markerEndsTail: tail !== null && (probe?.interruptMarkerEndsTail?.(tail) ?? false),
+      model: tail === null ? null : probe?.modelAt?.(tail) ?? null,
+      mode: tail === null ? null : probe?.modeAt?.(tail) ?? null,
+      effort: tail === null ? null : probe?.effortAt?.(tail) ?? null,
+      contextTokens: tail === null ? null : probe?.contextTokensAt?.(tail) ?? null,
+      lastAssistant: tail === null ? null : probe?.lastAssistantOutputAt?.(tail) ?? null,
     };
     this.marks.set(path, facts);
     return facts;

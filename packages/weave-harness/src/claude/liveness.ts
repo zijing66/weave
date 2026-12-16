@@ -157,6 +157,10 @@ export const CLAUDE_LIVENESS: LivenessSurface = {
     }
     return out;
   },
+  pidOfEnv(env) {
+    const pid = Number(env['CLAUDE_PID']);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  },
 };
 
 /** alive/aliveSync 共用的过滤半边。 */

@@ -6,6 +6,7 @@ import { openDatabase } from '../db/db.js';
 import { ProjectRepository } from '../repositories/projects.js';
 import { HookRuleRepository } from '../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../repositories/hook-dispatches.js';
+import { HookEventRepository } from '../repositories/hook-events.js';
 import { SessionRepository } from '../repositories/sessions.js';
 import { HookEventBus } from '../hooks/bus.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
@@ -61,6 +62,13 @@ describe('daemon server POST /hooks/dispatches/:id/run', () => {
     });
     const sessions = new SessionRepository(db);
     sessions.touch(SESSION_ID, project.id);
+    new HookEventRepository(db).insert({
+      projectId: project.id,
+      source: 'claude',
+      eventType: 'Stop',
+      sessionId: SESSION_ID,
+      payload: '{}',
+    });
     dispatches = new HookDispatchRepository(db);
     const rule = new HookRuleRepository(db).create({
       name: 'run-rule',
@@ -94,7 +102,7 @@ describe('daemon server POST /hooks/dispatches/:id/run', () => {
       projects,
       bus,
       spawnImpl,
-      claudeBin: 'fake-claude',
+      bin: 'fake-claude',
     });
     // 不带 hookDispatcher：run 端点不依赖 dispatcher，也不读 daemon settings。
     server = createWeaveServer({

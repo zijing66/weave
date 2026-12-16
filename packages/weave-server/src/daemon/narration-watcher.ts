@@ -1,7 +1,6 @@
 import { openSync, readSync, closeSync, statSync } from 'node:fs';
 import type { HookEventBus } from '../hooks/bus.js';
 import type { NarrationSurface, NarrationText } from '@weavecode/harness';
-import { turnAwareParser } from '@weavecode/harness';
 import { getNarrationCursorsPath } from '../db/paths.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 
@@ -99,20 +98,18 @@ export class NarrationWatcher {
     return this.pump(sessionId);
   }
 
-  /** 状态化行文法：claude 的轮次继承跨拍延续（`turnAwareParser` 导出自 claude adapter），其余用面给的 lineParser。 */
-  private statefulParser(harness: string | null): ((line: string) => NarrationText | null) | null {
-    if (harness === 'claude') return turnAwareParser();
-    const surface = harness ? this.surfaceOf(harness) : null;
-    return surface?.lineParser ?? null;
+  /** 状态化行文法：面自行提供工厂（claude 的轮次继承跨拍延续），缺省用无状态 lineParser。 */
+  private statefulParser(surface: NarrationSurface | null): ((line: string) => NarrationText | null) | null {
+    if (!surface) return null;
+    return surface.createLineParser?.() ?? surface.lineParser ?? null;
   }
 
   /** 一拍：增量读该会话转录的新增字节，新段广播。 */
   private async pump(sessionId: string): Promise<void> {
     const harness = this.harnessOf(sessionId);
     const surface = harness ? this.surfaceOf(harness) : null;
-    const parser = surface?.lineParser;
     const path = this.pathOf(sessionId);
-    if (!parser || !path) return;
+    if (!surface || (!surface.createLineParser && !surface.lineParser) || !path) return;
     let size: number;
     try {
       size = statSync(path).size;
@@ -128,7 +125,7 @@ export class NarrationWatcher {
         offset: size,
         carry: '',
         path,
-        parser: this.statefulParser(harness),
+        parser: this.statefulParser(surface),
       });
       this.persistCursors();
       return;
@@ -155,8 +152,10 @@ export class NarrationWatcher {
     cur.offset = size;
     this.persistCursors();
     const segs: NarrationText[] = [];
+    const parser = cur.parser ?? this.statefulParser(surface);
+    if (!parser) return;
     for (const line of lines) {
-      const seg = (cur.parser ?? parser)(line);
+      const seg = parser(line);
       if (seg) segs.push(seg);
     }
     if (segs.length > 0) {

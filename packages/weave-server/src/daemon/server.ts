@@ -58,6 +58,7 @@ import { handleMcpServerRequest, mcpServerForPath } from './mcp/index.js';
 import { handleToolkitRoutes } from './toolkit-routes.js';
 import { handleCaptureRoutes } from './capture-routes.js';
 import { handleConfigRoutes } from './config-routes.js';
+import { handleCapabilitiesRoutes } from './routes/capabilities.js';
 import { handleMarketRoutes } from './routes/market.js';
 import { handleInstallationRoutes, handleMcpSharedRoutes } from './routes/installations.js';
 import { handleProjectRoutes } from './routes/projects.js';
@@ -672,6 +673,9 @@ async function handleRequest(
     sendJson(res, 200, { events: deps.hookEvents.listByProject(projectId, limit) });
     return;
   }
+
+  // --- 安装属性矩阵 → routes/capabilities.ts（harness 适配 × 安装范围）---
+  if (await handleCapabilitiesRoutes(req, res, pathname)) return;
 
   // --- 资源/安装域 → routes/market.ts（libraries/市场/装卸/MCP/更新同步/文件读取）---
   if (await handleMarketRoutes(req, res, deps, pathname, url)) return;

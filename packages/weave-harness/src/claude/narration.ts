@@ -54,6 +54,7 @@ export const CLAUDE_NARRATION: NarrationSurface = {
     return entry.segs;
   },
   lineParser: parseLine,
+  createLineParser: () => turnAwareParser(),
 };
 
 /** 一条 assistant 转录条目的 text 分区拼接（时刻随行）。null = 没有 text 分区。 */

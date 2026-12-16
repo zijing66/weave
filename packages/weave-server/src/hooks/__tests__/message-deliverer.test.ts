@@ -412,7 +412,7 @@ describe('MessageDeliverer 裁决表', () => {
       sessions,
       projects,
       bus,
-      claudeBin: 'fake-claude',
+      bin: 'fake-claude',
       headless,
     });
     const deliverer = new MessageDeliverer(makeDeps({ headless }));

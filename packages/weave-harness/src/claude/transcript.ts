@@ -1,3 +1,5 @@
+import type { TranscriptProbeSurface } from '../driver.js';
+
 /**
  * 转录（`~/.claude/projects/<slug>/<sessionId>.jsonl`）里与「已中断」有关的唯一知识：
  * 用户按 ESC 打断这一轮后，claude 会补一条 user 消息 `[Request interrupted by user]`
@@ -309,3 +311,15 @@ export function preQuestionTextAt(tail: string): { at: string; text: string } | 
   if (!text) return null;
   return { at, text };
 }
+
+/** 转录探测面：server 只读不解析，文法全部住这里。 */
+export const CLAUDE_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
+  harness: 'claude',
+  interruptMarkerAt,
+  interruptMarkerEndsTail,
+  modelAt: currentModelAt,
+  modeAt: currentModeAt,
+  effortAt: currentEffortAt,
+  contextTokensAt: currentContextTokensAt,
+  lastAssistantOutputAt,
+};

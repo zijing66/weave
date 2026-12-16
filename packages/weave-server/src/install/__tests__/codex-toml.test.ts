@@ -22,7 +22,7 @@ import {
   codexMcpExists,
   codexConfigFile,
   CodexTomlCorruptError,
-} from '../codex-toml.js';
+} from '@weavecode/harness';
 
 /** A config.toml shape modelled on a real user file: comments, quoted keys,
  * literal strings, nested sections, blank-line style. */

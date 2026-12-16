@@ -1,7 +1,8 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
 import path from 'node:path';
-import type { LogHealth, LogPollOptions, LogRecord, LogSource } from '../driver.js';
+import type { LogHealth, LogPollOptions, LogRecord, LogSource, TranscriptProbeSurface } from '../driver.js';
+import { agyEffortOfModelName } from './event-source.js';
 import { agyHome } from './home.js';
 
 /**
@@ -331,3 +332,32 @@ export class AgyLogSource implements LogSource {
 }
 
 export const ANTIGRAVITY_LOG_SOURCE: LogSource = new AgyLogSource();
+
+/** transcript 尾部最后一个 PLANNER_RESPONSE 的模型与时刻。 */
+function lastPlannerModel(tail: string): { model: string; at: string | null } | null {
+  let newest: { model: string; at: string | null } | null = null;
+  for (const line of tail.split('\n')) {
+    if (!line.includes('"PLANNER_RESPONSE"')) continue;
+    const parsed = parseJsonLine(line);
+    if (!parsed || parsed.type !== 'PLANNER_RESPONSE') continue;
+    if (typeof parsed.model !== 'string' || !parsed.model) continue;
+    newest = {
+      model: parsed.model,
+      at: typeof parsed.created_at === 'string' && parsed.created_at ? parsed.created_at : null,
+    };
+  }
+  return newest;
+}
+
+/** 转录探测面：模型与档位来自 PLANNER_RESPONSE 行的 model 字段。 */
+export const ANTIGRAVITY_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
+  harness: 'antigravity',
+  modelAt: (tail) => lastPlannerModel(tail)?.model ?? null,
+  effortAt(tail) {
+    const hit = lastPlannerModel(tail);
+    if (!hit) return null;
+    const level = agyEffortOfModelName(hit.model);
+    return level ? { level, at: hit.at } : null;
+  },
+  effortFromModelName: agyEffortOfModelName,
+};

@@ -191,7 +191,7 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 
 **口径**：源码文件（不含测试、i18n 字典、生成物）≥500 行纳入盘点，≥800 行必须拆分或给出书面豁免；被本次收敛 lane 改到的 500–799 行文件在改动时顺手拆出纯逻辑/子组件，未改到的留后续，不阻塞本次收敛。拆分目标是职责边界与复用，不为行数而拆；只有真正重复的决策/格式/键序才抽共享实现，保持唯一裁决单点。
 
-**豁免**：i18n 字典（如 `i18n/dict/tasks.ts` 1655、`app.ts` 801）、生成物（`claude/settings-catalog.generated.ts` 715）、`pet/main.ts`（独立小游戏循环，后续按需拆）可登记豁免理由；其余 ≥800 行文件不得默认跳过。`driver.ts`（2049 行）是 24 槽接口声明，由 C0 按槽域拆类型文件或书面说明不拆理由。
+**豁免**：i18n 字典（如 `i18n/dict/tasks.ts` 1655、`app.ts` 801）、生成物（`claude/settings-catalog.generated.ts` 715）、`pet/main.ts`（独立小游戏循环，后续按需拆）可登记豁免理由；其余 ≥800 行文件不得默认跳过。`driver.ts`（2049 行）是 24 槽接口声明，由 C0 按槽域拆类型文件或书面说明不拆理由——**C0 书面豁免（2026-12-17）**：该文件是能力槽契约的唯一声明处，拆成多文件只会把同一契约的阅读面切碎并引入类型循环，保留单文件；`packages/weave-core/src/harness.ts`（603 行）是 `HARNESS_*` 表唯一事实源，**C0 登记豁免**：按 harness 分键的表集中声明才能一眼校验 `satisfies` 完整性，不按表域拆文件。
 
 **前端（≥800 行 25 个，首轮拆分组清单）**：
 
@@ -227,10 +227,10 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 
 **后端（≥800 行 20 个；B1/B2 拆分清单含 500–799 行顺带项）**：
 
-- **已在阶段 1 泳道内顺带拆**：`hooks/message-deliverer.ts`（3067，S3b2 按通道/职责拆，保持唯一裁决单点）、`driver.ts`（2049，C0 按槽域拆类型或说明）、`daemon/routes/market.ts`（1209，S1）、`hooks/orchestration-engine.ts`（1183，S3b1）、`daemon/server.ts`（1081，S3b1）、`daemon/hooks-routes.ts`（1039，S3b1）、`rpg/provisioning.ts`（959，S3b1）、`claude/statusline/generator.ts`（891，H-claude）、`hooks/toolkit.ts`（816，S2）、`daemon/start.ts`（1291，S3b1 启动装配合并时拆）、`daemon/dev-entry.ts`（1264，S3b1 启动装配合并时拆）。
+- **已在阶段 1 泳道内顺带拆**：`hooks/message-deliverer.ts`（3067，S3b2 按通道/职责拆，保持唯一裁决单点）、`driver.ts`（2049，C0 已书面豁免：能力槽契约单文件）、`daemon/routes/market.ts`（1209，S1）、`hooks/orchestration-engine.ts`（1183，S3b1）、`daemon/server.ts`（1081，S3b1）、`daemon/hooks-routes.ts`（1039，S3b1）、`rpg/provisioning.ts`（959，S3b1）、`claude/statusline/generator.ts`（891，H-claude）、`hooks/toolkit.ts`（816，S2）、`daemon/start.ts`（1291，S3b1 启动装配合并时拆）、`daemon/dev-entry.ts`（1264，S3b1 启动装配合并时拆）。
 - **B1 后端路由/基础设施拆分组（I1 后，与阶段 3 web lane 并行）**：`daemon/routes/projects.ts` 1447、`rpg/routes.ts` 1431、`daemon/project-files.ts` 1305、`daemon/routes/session-insights.ts` 1075、`daemon/config-routes.ts` 1063、`daemon/settings.ts` 1171、`daemon/opener/wezterm-mux.ts` 833、`daemon/backup.ts` 653、`daemon/clipboard-transfer.ts` 634、`daemon/metrics-sampler.ts` 632、`daemon/federation-routes.ts` 617、`daemon/routes/notify-channels.ts` 562、`daemon/opener/backend-wezterm.ts` 560、`launch/core.ts` 605、`daemon/ai-routes.ts` 539、`daemon/routes/orchestration.ts` 523、`daemon/worktree.ts` 511、`daemon/mcp/sessions.ts` 502、`runtime/supervisor.ts` 516、`runtime/screen/desktop-capture.ts` 543。按路由/服务/探测/存储职责拆文件，路由只留装配与参数校验。
 - **B2 hooks/DB/仓储拆分组（I1 后，与 B1 并行）**：`db/db.ts` 1084（schema/migrations/恢复拆模块）、`repositories/sessions.ts` 696、`repositories/orchestrations.ts` 581、`hooks/inbox-worker.ts` 820、`hooks/notify-channels.ts` 790（按通道拆）、`hooks/dispatcher.ts` 749、`hooks/plugin-loader.ts` 744、`hooks/delivery/rewind.ts` 612、`hooks/decision-kernel.ts` 552、`hooks/activity-tracker.ts` 545。按职责拆，共享格式/键序/裁决保持单点。
-- **500–799 行其余文件**：`install/global-config.ts` 683（S2 顺带）、`claude/capture.ts` 670（H-claude 顺带）、`hooks/extension-engine.ts` 662（S2 顺带）、`daemon/routes/search.ts` 560（S1 顺带）、`daemon/session-open.ts` 535（S3a 顺带）、`packages/weave-core/src/harness.ts` 603（C0 顺带拆表域或登记豁免）、`hooks/delivery/keys.ts`（S3b2 独占，键序/中断键归面）、`packages/weave-harness/src/codex/toml.ts` 544（H-codex 顺带）、`packages/weave-cli/src/init/uninstall.ts` 540（S4 顺带）；未改到的留后续。
+- **500–799 行其余文件**：`install/global-config.ts` 683（S2 顺带）、`claude/capture.ts` 670（H-claude 顺带）、`hooks/extension-engine.ts` 662（S2 顺带）、`daemon/routes/search.ts` 560（S1 顺带）、`daemon/session-open.ts` 535（S3a 顺带）、`packages/weave-core/src/harness.ts` 603（C0 已登记豁免：表唯一事实源）、`hooks/delivery/keys.ts`（S3b2 独占，键序/中断键归面）、`packages/weave-harness/src/codex/toml.ts` 544（H-codex 顺带）、`packages/weave-cli/src/init/uninstall.ts` 540（S4 顺带）；未改到的留后续。
 
 **复用方向**：
 - 前端：picker / 文件浏览 / 预览三组脚手架合并为共享组件，复用 `popup/core/*`、`PopupWindowPage`/`PopupWindowChooser`/`PopupWindowsPanel`/`PaneLayoutGrid`/`usePaneDrag` 与 `ui/table.tsx`；弹层迁 U2 的 `Dialog`/`Overlay`；`HarnessIcon`、`session-status` 等共享派生单点只增不改。
@@ -279,7 +279,7 @@ claude 21 槽、codex 20 槽、antigravity 13 槽（缺 questions / rewind / edi
 
 ### 3.3 阶段 0（C0）契约冻结产出
 
-C0 是唯一串行前置，产出六样并提交到 main 后才 fan-out：
+C0 是唯一串行前置，产出六样并提交到 main 后才 fan-out（API 契约表与能力面子接口冻结文本见 `docs/plan/harness-abstraction-c0-contract.md`）：
 
 1. **API 上下文契约表**：每个受影响端点 → 路径/查询/body 参数、兼容读归一（`agent`/`runtime` → `harness`）、缺上下文 400 的响应形状、响应字段统一 `harness`、错误语义 400/409/501。
 2. **能力面子接口增量**（尽量 optional，缺席 = 不支持并给 reason）：narration 解析器选择、resume/launch env、转录探测（中断标记 / 档位兜底）、全局资产/skill/plugin 枚举、liveness pid 查询（现有 `shared/liveness.ts` 的 `LivenessMap`/`pidAliveOf` 契约可直接复用）、plugin pack 识别、MCP enable 读写面。

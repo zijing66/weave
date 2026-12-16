@@ -12,7 +12,7 @@ import {
 } from './library-index.js';
 import { readMcpServers } from './installer.js';
 import { readGlobalMcpServers, readGlobalSkills } from './global-config.js';
-import { readCodexMcpServers } from './codex-toml.js';
+import { readCodexMcpServers } from '@weavecode/harness';
 import { FILE_ASSET_CATEGORIES, FILE_ASSET_SPECS } from './file-assets.js';
 import type { FileAssetCategory } from './file-assets.js';
 import { assetSurfaces } from '../surfaces.js';

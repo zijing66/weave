@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isHarness, type Harness, type ToolScope } from '@weavecode/core';
-import { checkHarness } from '@weavecode/harness';
+import { checkHarness, CodexTomlCorruptError } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { readBody, sendJson } from '../http.js';
 import { FingerprintCache } from '../../install/fingerprint.js';
@@ -29,7 +29,6 @@ import {
   ClaudeJsonCorruptError,
 } from '../../install/global-config.js';
 import type { GlobalSkillSource } from '../../install/global-config.js';
-import { CodexTomlCorruptError } from '../../install/codex-toml.js';
 import { forgetInstalled, recordInstalled } from '../../install/install-ledger.js';
 import { readProjectFile, readGlobalFile, PathEscapeError, FileTooLargeError } from '../../install/reader.js';
 import { readMcpRows } from '../../install/mcp-rows.js';
@@ -41,7 +40,6 @@ import { detectPluginTemplateUpdates } from '../../install/plugin-templates.js';
 import { detectInitFileUpdates, detectInitVersionLag, needsInit } from '../../install/init-files.js';
 import { WEAVE_VERSION } from '../../version.js';
 import { getLibraryScan, invalidateScan } from '../../install/scan-cache.js';
-import { installCapabilities } from '../../install/capabilities.js';
 import { BUILTIN_MCP_SERVERS } from '../../install/builtin-mcp.js';
 import { readPluginRows } from '../../install/plugin-rows.js';
 import { installPluginPack } from '../../install/plugin-install.js';
@@ -229,12 +227,6 @@ export async function handleMarketRoutes(
   const pluginSurfaceOf = (harness: Harness): PluginSurface =>
     deps.pluginSurfaceOf?.(harness) ??
     (harness === 'claude' && deps.pluginSurface ? deps.pluginSurface : pluginSurfaceFor(harness));
-  // --- 安装属性矩阵（harness 适配 × 安装范围；web 拖拽/点击禁用共用） ---
-  if (pathname === '/capabilities' && req.method === 'GET') {
-    sendJson(res, 200, installCapabilities());
-    return true;
-  }
-
   // --- libraries (asset sources for the install panel) ---
   if (pathname === '/libraries' && req.method === 'GET') {
     sendJson(res, 200, { libraries: deps.libraries ? deps.libraries.list() : [] });

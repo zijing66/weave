@@ -23,6 +23,7 @@ import { CLAUDE_REWIND } from './rewind.js';
 import { CLAUDE_ACTIVITY } from './activity.js';
 import { CLAUDE_USAGE } from './usage.js';
 import { CLAUDE_WIDGETS } from './widgets.js';
+import { CLAUDE_TRANSCRIPT_PROBE } from './transcript.js';
 
 export { ClaudeEventSource, CLAUDE_EVENT_SOURCE, frameFacts, expandPayloadRefs } from './event-source.js';
 export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact, SessionCronFact } from './event-source.js';
@@ -38,6 +39,7 @@ export { CLAUDE_PROMPT_RELAY } from './prompt.js';
 export { CLAUDE_PROMPT_INBOX } from './prompt-inbox.js';
 export { CLAUDE_SIDE_QUESTION } from './side-question.js';
 export {
+  CLAUDE_TRANSCRIPT_PROBE,
   interruptMarkerAt,
   interruptMarkerEndsTail,
   currentModelAt,
@@ -157,6 +159,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   statusline: CLAUDE_STATUSLINE,
   config: CLAUDE_CONFIG,
   authProbe: CLAUDE_AUTH_PROBE,
+  transcriptProbe: CLAUDE_TRANSCRIPT_PROBE,
   edits: CLAUDE_EDITS,
   images: CLAUDE_IMAGES,
   promptOrigins: CLAUDE_PROMPT_ORIGINS,

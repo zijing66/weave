@@ -2,13 +2,11 @@ import path from 'node:path';
 import type { AssetSurface } from '../driver.js';
 import { FILE_ASSET_SPECS } from '../shared/file-specs.js';
 import {
+  codexConfigFile,
   readCodexMcpServers,
   removeCodexMcpServer,
   writeCodexMcpServer,
 } from './mcp.js';
-
-/** `~/.codex/config.toml`：用户级配置，MCP 恒住这里。 */
-const codexConfigFile = (homedir: string): string => path.join(homedir, '.codex', 'config.toml');
 
 /**
  * Codex 资产表面（批 4a 迁入，能力矩阵 ⚠：仅 skills + 文件资产 user 面）：
@@ -42,6 +40,10 @@ export const CODEX_ASSETS: AssetSurface = {
     // deprecated legacy root — read but never written
     path.join(homedir, ...'.codex/skills'.split('/')),
   ],
+
+  globalFileAssetDirs: () => ['prompts'],
+
+  globalFileAssetFiles: () => ['config.toml', 'AGENTS.md'],
 
   userConfigFile: (homedir) => codexConfigFile(homedir),
 

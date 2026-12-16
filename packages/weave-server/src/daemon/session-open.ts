@@ -1,9 +1,7 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import path from 'node:path';
+import { stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { isHarness, type Harness } from '@weavecode/core';
-import { CLAUDE_ASSETS, type ResumeCommandSpec } from '@weavecode/harness';
+import type { ResumeCommandSpec } from '@weavecode/harness';
 import type { WeaveServerDeps } from './server.js';
 import { readDaemonSettings, type TerminalSettings } from './settings.js';
 import { applyProcessInject, withProcessInjectEnv } from './process-inject.js';
@@ -101,33 +99,15 @@ export async function spawnHeadlessInstance(
     };
   }
   const instanceId = payload.instanceId ?? `wvi-${randomUUID().slice(0, 12)}`;
-  // claude TUI 默认渲染模式整视口重绘且帧写进主缓冲——Web 终端里光标乱跳、
-  // scrollback 堆重复帧（上游 claude-code#37076/#61106）。NO_FLICKER=1 让宿主
-  // 发 DEC 2026 同步块（xterm 6 原子提交，中间态不再画出）；fullscreen 引导
-  // 切备用屏渲染器（官方 flicker-free），重复帧整根消失。注入只对 claude。
-  // ALT_SCREEN_FULL_REPAINT：fullscreen 走增量差分帧，ConPTY 一拍吃坏其中一段
-  // 就永久留残字（用户实测：左缘残留 `d:hi` 一类上帧片段）；全量重绘每帧重写
-  // 整屏，差分失配不再累积。上游对 Windows 后台会话本来就默认开这一档。
-  // DISABLE_VIRTUAL_SCROLL：fullscreen 的虚拟滚动只保留视口附近的行，滚远/
-  // 滚快时被虚拟化丢弃的行再现为空白（web 终端「滚上去的消息丢了」的宿主侧
-  // 真因——滚轮事件本身经 SGR 鼠标上报正常送达）；关掉虚拟化让 transcript
-  // 全量渲染，方向键/滚轮能滚到任意久远的历史。与全量重绘配套（每帧整屏，
-  // 帧体积不再随视口附近内容多少波动）。
-  const isClaude = meta.harness === 'claude';
-  if (isClaude) await ensureClaudeTuiFullscreen();
+  const resumeSpec = isHarness(meta.harness) ? deps.harnesses?.get(meta.harness)?.resume : undefined;
+  await resumeSpec?.prepareLaunch?.().catch(() => {});
+  const launchEnv = payload.launchEnv ?? (resumeSpec?.launchEnv ? await resumeSpec.launchEnv() : undefined);
   const command = payload.resolvedCommand ?? payload.command;
   const env = withProcessInjectEnv({
     ...process.env,
-    ...(payload.launchEnv ?? {}),
+    ...(launchEnv ?? {}),
     WEAVE_INSTANCE_ID: instanceId,
     ...(payload.headlessEnv === false ? {} : { WEAVE_RUNTIME_HEADLESS: '1' }),
-    ...(isClaude
-      ? {
-          CLAUDE_CODE_NO_FLICKER: '1',
-          CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT: '1',
-          CLAUDE_CODE_DISABLE_VIRTUAL_SCROLL: '1',
-        }
-      : {}),
   });
   const injected = applyProcessInject(command, payload.args, env);
   try {
@@ -323,34 +303,6 @@ export function sweepDisplacedWebInstances(
   }
 }
 
-/**
- * claude 的 TUI 渲染模式直接落用户级 settings.json（`tui: "fullscreen"`，
- * scope=any、跨会话持久）：spawn 前确保键就位，冷启动即带 fullscreen 渲染器，
- * 不再走 stdin 引导（`/tui fullscreen` 每实例重发曾堆满对话气泡——用户裁决
- * 「全局生效不需要额外发，直接改配置」）。只补缺：键已是 fullscreen 不动；
- * 用户显式设了 default/其它值也尊重，不抢。失败静默（最坏退回旧行为）。
- */
-async function ensureClaudeTuiFullscreen(): Promise<void> {
-  try {
-    const file = CLAUDE_ASSETS.userConfigFile(homedir());
-    let settings: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        settings = parsed as Record<string, unknown>;
-      }
-    } catch {
-      /* 缺失/损坏：从空档起写 */
-    }
-    if (settings.tui === 'fullscreen') return;
-    settings.tui = 'fullscreen';
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
-  } catch {
-    /* 写不进就算了：渲染模式回退宿主自选 */
-  }
-}
-
 /** 交互式 resume 的门禁（外部终端开窗与 Web 终端 headless 恢复共用这一份判据）。 */
 async function resolveResume(
   deps: SessionOpenDeps,
@@ -440,7 +392,6 @@ export async function openSessionTerminal(
         // 先绑再推快照，不等懒触发的首个 hook 事件（恢复场景的占位双卡窗口归零；
         // 后续 TUI 内 /resume 换会话仍由 inbox handoff 的 force 分支管）。
         harnessSessionId: sessionId,
-        launchEnv: spec.launchEnv ? await spec.launchEnv() : undefined,
         resolvedCommand: spec.resolveBin?.() ?? undefined,
         missingSupervisorStatus: 503,
       });

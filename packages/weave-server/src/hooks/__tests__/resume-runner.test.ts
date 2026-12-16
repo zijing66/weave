@@ -7,6 +7,7 @@ import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { HookRuleRepository } from '../../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../../repositories/hook-dispatches.js';
+import { HookEventRepository } from '../../repositories/hook-events.js';
 import { SessionRepository } from '../../repositories/sessions.js';
 import { HookEventBus, type HookBusMessage } from '../bus.js';
 import { ResumeRunner, type ResumeRunnerDeps, type SpawnLike } from '../resume-runner.js';
@@ -79,7 +80,7 @@ describe('ResumeRunner', () => {
       projects,
       bus,
       spawnImpl,
-      claudeBin: 'fake-claude',
+      bin: 'fake-claude',
       ...extra,
     });
 
@@ -104,6 +105,13 @@ describe('ResumeRunner', () => {
       handler: { type: 'manual', template: '执行 {event}' },
     }).id;
     sessions.touch(SESSION_ID, project.id);
+    new HookEventRepository(db).insert({
+      projectId: project.id,
+      source: 'claude',
+      eventType: 'Stop',
+      sessionId: SESSION_ID,
+      payload: '{}',
+    });
     seq = 0;
   });
 

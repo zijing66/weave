@@ -6,7 +6,7 @@ import { ANTIGRAVITY_DETECTOR } from './detect.js';
 import { ANTIGRAVITY_EVENT_SOURCE } from './event-source.js';
 import { ANTIGRAVITY_LIVENESS } from './liveness.js';
 import { ANTIGRAVITY_COMMANDS } from './commands.js';
-import { ANTIGRAVITY_LOG_SOURCE } from './rollout.js';
+import { ANTIGRAVITY_LOG_SOURCE, ANTIGRAVITY_TRANSCRIPT_PROBE } from './rollout.js';
 import { ANTIGRAVITY_MESSAGING } from './messaging.js';
 import { ANTIGRAVITY_MEMORY } from './memory.js';
 import { ANTIGRAVITY_NARRATION } from './narration.js';
@@ -26,7 +26,7 @@ export {
   agyTranscriptMtimeOf,
 } from './liveness.js';
 export { ANTIGRAVITY_EVENT_SOURCE, AgyEventSource, stripUserRequest, agyEffortOfModelName } from './event-source.js';
-export { ANTIGRAVITY_LOG_SOURCE, AgyLogSource } from './rollout.js';
+export { ANTIGRAVITY_LOG_SOURCE, AgyLogSource, ANTIGRAVITY_TRANSCRIPT_PROBE } from './rollout.js';
 export { ANTIGRAVITY_NARRATION, narrationOfLine } from './narration.js';
 export { ANTIGRAVITY_ACTIVITY } from './activity.js';
 export { ANTIGRAVITY_COMMANDS } from './commands.js';
@@ -87,5 +87,6 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver = {
   activity: ANTIGRAVITY_ACTIVITY,
   memorySink: ANTIGRAVITY_MEMORY,
   authProbe: ANTIGRAVITY_AUTH_PROBE,
+  transcriptProbe: ANTIGRAVITY_TRANSCRIPT_PROBE,
   assets: ANTIGRAVITY_ASSETS,
 };

@@ -7,6 +7,8 @@
  * `claude/transcript.ts`），server 只读不解析。
  */
 
+import type { TranscriptProbeSurface } from '../driver.js';
+
 /** rollout 尾部文本里最后一条中断记录的时刻（ms）；没有/解析不出 → null。 */
 export function codexInterruptMarkerAt(tail: string): number | null {
   let newest: number | null = null;
@@ -29,3 +31,9 @@ export function codexInterruptMarkerAt(tail: string): number | null {
   }
   return newest;
 }
+
+/** 转录探测面：codex 目前只认中断标记，其余事实缺席。 */
+export const CODEX_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
+  harness: 'codex',
+  interruptMarkerAt: codexInterruptMarkerAt,
+};

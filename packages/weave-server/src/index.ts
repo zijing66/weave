@@ -154,8 +154,8 @@ export {
   removeTomlSection,
   parseSectionEntries,
   CodexTomlCorruptError,
-} from './install/codex-toml.js';
-export type { TomlSection } from './install/codex-toml.js';
+} from '@weavecode/harness';
+export type { TomlSection } from '@weavecode/harness';
 export { buildLibraryIndex, findSkillSource, findFileAssetSource } from './install/library-index.js';
 export type { SkillSource, LibraryIndex, FileAssetSource } from './install/library-index.js';
 export { hashSkillDir, maxMtimeDir, hashMcpConfig, hashFile, FingerprintCache } from './install/fingerprint.js';

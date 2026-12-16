@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { installCapabilities, type InstallCapabilities } from '../capabilities.js';
+import { installCapabilities, type InstallCapabilities } from '../harness-meta.js';
 import { FILE_ASSET_SPECS, FILE_ASSET_CATEGORIES } from '../file-assets.js';
 
 const caps: InstallCapabilities = installCapabilities();

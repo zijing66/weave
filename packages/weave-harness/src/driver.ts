@@ -224,6 +224,15 @@ export interface AssetSurface {
    */
   globalSkillsRoots(homedir: string): string[];
 
+  /**
+   * 全局文件资产树的白名单目录（相对 harness 全局根目录，如 claude 的
+   * `commands`/`agents`/`plugins`）；缺省 = 该 harness 无全局文件资产面。
+   */
+  globalFileAssetDirs?(): string[];
+
+  /** 全局文件资产树的白名单文件（相对 harness 全局根目录）；缺省 = 无。 */
+  globalFileAssetFiles?(): string[];
+
   /** weave 增量编辑的用户级配置文件（Claude `~/.claude/settings.json`；Codex `~/.codex/config.toml`）。 */
   userConfigFile(homedir: string): string;
 
@@ -372,10 +381,16 @@ export interface ResumeCommandSpec {
   /**
    * spawn 时现算的额外 env（headless 臂合并进进程 env）：宿主要求某 env 存在才肯
    * 起（agy：`modelProvider=gemini` 硬性要求 `GEMINI_API_KEY`，实测缺它 exit 1
-   * 秒退），而 daemon 冻结的 env 可能没有（setx 写用户级后进程链未刷新）。函数形
-   * = 每次起会话现读，daemon 不必重启。缺省 = 不注入。
+   * 秒退），而 daemon 冻结的 env 可能没有（setx 写用户级后进程链未刷新）；也承载
+   * weave 需要的渲染 env（claude：`CLAUDE_CODE_NO_FLICKER` 等）。函数形 = 每次
+   * 起会话现读，daemon 不必重启。缺省 = 不注入。
    */
   launchEnv?(): Promise<Record<string, string>>;
+  /**
+   * 起交互会话前的准备副作用（可选）：宿主需要先落盘的配置（claude：确保用户级
+   * settings.json 的 `tui: "fullscreen"` 就位）在 spawn 前执行。失败不拦启动。
+   */
+  prepareLaunch?(): Promise<void>;
   /**
    * `bin` 的可执行绝对路径（spawn 时现查）：裸 bin 名靠**进程 PATH** 解析，而
    * daemon 的 PATH 冻结自启动——宿主后装进用户 PATH 时老进程链解析不到（agy：
@@ -844,6 +859,17 @@ export interface InstalledPluginRecord {
 /** 安装 scope（宿主三分：user / project / local）——每条安装记录按自己的 scope 卸。 */
 export type PluginScope = 'user' | 'project' | 'local';
 
+/** 已安装插件包（全局 skill/plugin 聚合与全局文件树归属消费）。 */
+export interface InstalledPluginPack {
+  /** 注册键 `<name>@<marketplace>`。 */
+  pluginKey: string;
+  name: string;
+  market: string;
+  /** 安装目录（绝对路径）。 */
+  installPath: string;
+  description?: string;
+}
+
 /** 全局安装结果（幂等命中已装时同样返回）。 */
 export interface PluginInstallInfo {
   /** 注册键 = `<name>@<marketplace>`。 */
@@ -936,6 +962,15 @@ export interface PluginSurface {
     key: string,
     state: EnableOverride,
   ): Promise<void>;
+  /**
+   * 插件包清单相对路径（如 `.claude-plugin/plugin.json`）；缺省 = 该 harness
+   * 无插件包清单概念（toolkit 扫描按此识别 CC 原生包）。
+   */
+  packManifestFile?(): string;
+  /**
+   * 已安装插件包枚举（全局 skill/plugin 聚合消费）；缺省 = 无枚举面。
+   */
+  installedPacks?(): Promise<InstalledPluginPack[]>;
 }
 
 /** 生成状态栏脚本的运行参数——两样都是调用方（server）的事实：缓存落点归
@@ -1456,6 +1491,11 @@ export interface NarrationSurface {
    * 轮边界补采）。
    */
   lineParser?(line: string): NarrationText | null;
+  /**
+   * 状态化行文法工厂（可选）：每次增量监视新建一个解析器实例（claude 的轮次
+   * 继承跨拍延续）。优先于 `lineParser`；缺省回落 `lineParser`。
+   */
+  createLineParser?(): (line: string) => NarrationText | null;
 }
 
 /**
@@ -1588,6 +1628,11 @@ export interface LivenessSurface {
    * 实例」这个概念（不判）。
    */
   instances?(ids?: readonly string[]): Map<string, number[]>;
+  /**
+   * 从 hook 旁路上报的 env 提取该会话自己的进程 pid（claude = `CLAUDE_PID`）；
+   * 缺省 = 该 harness 无此概念（认不出 = null，调用方一律不下手）。
+   */
+  pidOfEnv?(env: Readonly<Record<string, string>>): number | null;
 }
 
 /** 一次对话回退（宿主 rewind）：退掉的区间 = `[boundaryAt, at)`。 */
@@ -1959,6 +2004,24 @@ export interface ActivitySurface {
   subagentsDirOf(transcriptPath: string | null): string | null;
 }
 
+/**
+ * 转录探测面（非能力槽）：会话转录尾部的宿主事实（中断标记 / 模型 / 模式 /
+ * 档位 / 上下文占用 / 最后输出）与事件账的档位兜底。各 harness 实现自己的
+ * 转录文法；server 只读不解析。缺席的字段 = 该 harness 无此事实。
+ */
+export interface TranscriptProbeSurface {
+  readonly harness: Harness;
+  interruptMarkerAt?(tail: string): number | null;
+  interruptMarkerEndsTail?(tail: string): boolean;
+  modelAt?(tail: string): string | null;
+  modeAt?(tail: string): string | null;
+  effortAt?(tail: string): { level: string; at: string | null } | null;
+  contextTokensAt?(tail: string): number | null;
+  lastAssistantOutputAt?(tail: string): { at: string; outputTokens: number } | null;
+  /** 从事件原始载荷的模型字段析出档位（agy：模型 slug 尾段）；缺省 = 无兜底。 */
+  effortFromModelName?(model: unknown): string | null;
+}
+
 /** 单个 harness 的驱动：id/displayName 必填，能力槽按批次补齐。 */
 export interface HarnessDriver {
   id: Harness;
@@ -1994,6 +2057,8 @@ export interface HarnessDriver {
   memorySink?: MemorySinkSurface;
   /** 认证态探测（首装引导消费）；缺席 = 该 harness 无认证闸（引导卡不显示认证行）。 */
   authProbe?: AuthProbeSurface;
+  /** 转录探测面（非能力槽）；缺席 = 该 harness 无转录事实探测。 */
+  transcriptProbe?: TranscriptProbeSurface;
 }
 
 /**

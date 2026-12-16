@@ -99,6 +99,20 @@ function patchStringArray(s: Record<string, unknown>, key: string, set: Set<stri
   else s[key] = [...set].sort();
 }
 
+/** 全局文件资产树的白名单（相对 `~/.claude`）。 */
+const CLAUDE_GLOBAL_FILE_DIRS = [
+  'commands',
+  'agents',
+  'workflows',
+  'rules',
+  'output-styles',
+  'hooks',
+  'themes',
+  'routines',
+  'plugins',
+];
+const CLAUDE_GLOBAL_FILE_FILES = ['CLAUDE.md', 'settings.json', 'settings.local.json'];
+
 /**
  * Claude Code 资产表面（批 4a 迁入）：文件资产目标目录、skills 项目/全局根、
  * 用户级配置路径、路径归属与 watch 观测集——原 `install/file-assets.ts`、
@@ -124,6 +138,10 @@ export const CLAUDE_ASSETS: AssetSurface = {
   projectSkillsRoots: () => ['.claude/skills'],
 
   globalSkillsRoots: (homedir) => [path.join(homedir, ...'.claude/skills'.split('/'))],
+
+  globalFileAssetDirs: () => [...CLAUDE_GLOBAL_FILE_DIRS],
+
+  globalFileAssetFiles: () => [...CLAUDE_GLOBAL_FILE_FILES],
 
   userConfigFile: (homedir) => path.join(homedir, '.claude', 'settings.json'),
 

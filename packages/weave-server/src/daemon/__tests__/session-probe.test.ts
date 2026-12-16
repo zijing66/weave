@@ -34,13 +34,18 @@ describe('readTail', () => {
 });
 
 describe('SessionProbe', () => {
+  const claudeProbe = (
+    fallbackPath?: (sessionId: string) => string | null,
+    fallbackSwitch?: (sessionId: string) => { from: string | null; to: string } | null,
+  ) => new SessionProbe(fallbackPath, fallbackSwitch, undefined, undefined, () => 'claude');
+
   it('重启后内存路径丢了：从库里最近一条事件的旁路字段补回，模型/模式不掉「未知」', () => {
     const file = tmpFile();
     writeFileSync(
       file,
       JSON.stringify({ type: 'assistant', permissionMode: 'plan', message: { model: 'opus' } }) + '\n',
     );
-    const probe = new SessionProbe(
+    const probe = claudeProbe(
       dbTranscriptPathResolver({
         listBySession: (_id, limit) => (limit === 20 ? [{ payload: JSON.stringify({ transcriptPath: file }) }] : []),
       }),
@@ -52,7 +57,7 @@ describe('SessionProbe', () => {
 
   it('存量行顶层无 transcriptPath：从 raw.transcript_path 兜底（agy 2026-12-07 前的事件全这形）', () => {
     const file = tmpFile();
-    const probe = new SessionProbe(
+    const probe = claudeProbe(
       dbTranscriptPathResolver({
         // 升序回行（最新在尾）：最新一条 Stop 无路径，路径在更早的 SessionStart 行上
         listBySession: (_id, limit) =>
@@ -75,7 +80,7 @@ describe('SessionProbe', () => {
       file,
       markerLine(at) + '\n' + JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content: '继续' } }) + '\n',
     );
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteTranscript('s1', file);
 
     const marker = Date.parse(at);
@@ -93,7 +98,7 @@ describe('SessionProbe', () => {
       file,
       markerLine(at) + '\n' + JSON.stringify({ type: 'attachment', timestamp: '2026-01-02T03:00:01.000Z' }) + '\n',
     );
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteTranscript('s1', file);
 
     const later = new Date(Date.parse(at) + 60_000).toISOString();
@@ -117,7 +122,7 @@ describe('SessionProbe', () => {
         payload: { type: 'turn_aborted', reason: 'interrupted', duration_ms: 70_046 },
       }) + '\n',
     );
-    const probe = new SessionProbe();
+    const probe = new SessionProbe(undefined, undefined, undefined, undefined, () => 'codex');
     probe.noteTranscript('s1', file);
 
     const marker = Date.parse(at);
@@ -128,7 +133,7 @@ describe('SessionProbe', () => {
   it('未知路径 / 没登记 / 无标记 / 坏时间一律 null（不猜）', () => {
     const file = tmpFile();
     writeFileSync(file, '{"type":"user","message":{"content":"hi"}}\n');
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     expect(probe.interruptedAt('s1', '2026-01-01T00:00:00.000Z')).toBeNull();
     probe.noteTranscript('s1', file);
     expect(probe.interruptedAt('s1', '2020-01-01T00:00:00.000Z')).toBeNull();
@@ -140,7 +145,7 @@ describe('SessionProbe', () => {
 
   it('转录还在不在：内存/库兜底都认路，有内容 true、删掉或空文件 false、不知路径 null', () => {
     const file = tmpFile();
-    const probe = new SessionProbe(
+    const probe = claudeProbe(
       dbTranscriptPathResolver({
         listBySession: (id, limit) =>
           id === 's1' && limit === 20 ? [{ payload: JSON.stringify({ transcriptPath: file }) }] : [],
@@ -164,7 +169,7 @@ describe('SessionProbe', () => {
   it('forget 后不再认；文件长过之后按新内容重读（大小缓存不是墓碑）', () => {
     const file = tmpFile();
     writeFileSync(file, '{"type":"user","message":{"content":"hi"}}\n');
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteTranscript('s1', file);
     const past = '2020-01-01T00:00:00.000Z';
     expect(probe.interruptedAt('s1', past)).toBeNull();
@@ -179,7 +184,7 @@ describe('SessionProbe', () => {
   });
 
   it('currentModel / currentMode 同走一份尾读缓存；未知一律 null（不猜）', () => {
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     expect(probe.currentModel('s1')).toBeNull();
     expect(probe.currentMode('s1')).toBeNull();
 
@@ -206,7 +211,7 @@ describe('SessionProbe', () => {
   });
 
   it('执行模式事件优先：切完还没写转录条目也答得出新值；没事件才回落转录', () => {
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     const file = tmpFile();
     writeFileSync(file, JSON.stringify({ type: 'user', permissionMode: 'default' }) + '\n');
     probe.noteTranscript('s1', file);
@@ -225,7 +230,7 @@ describe('SessionProbe', () => {
   it('换模型落定即生效：转录还没照会新值时标签也跟着变，转录跟上后交还给它', () => {
     const file = tmpFile();
     writeFileSync(file, JSON.stringify({ type: 'assistant', message: { model: 'ftm' } }) + '\n');
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteTranscript('s1', file);
     expect(probe.currentModel('s1')).toBe('ftm');
 
@@ -245,7 +250,7 @@ describe('SessionProbe', () => {
   it('重开会话（SessionStart）作废旧答案：切换闩不许把标签钉死在关会话之前那个模型', () => {
     const file = tmpFile();
     writeFileSync(file, JSON.stringify({ type: 'assistant', message: { model: 'ftm' } }) + '\n');
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteTranscript('s1', file);
     probe.noteModel('s1', 'deepseek-flash');
     expect(probe.currentModel('s1')).toBe('deepseek-flash');
@@ -262,7 +267,7 @@ describe('SessionProbe', () => {
   });
 
   it('没有转录路径时换模型也答得出来；forget 之后照旧 null', () => {
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteModel('s1', 'deepseek-flash');
     expect(probe.currentModel('s1')).toBe('deepseek-flash');
     probe.forget('s1');
@@ -278,7 +283,7 @@ describe('SessionProbe', () => {
         JSON.stringify({ type: 'user', permissionMode: 'bypassPermissions' }),
       ].join('\n') + '\n',
     );
-    const probe = new SessionProbe();
+    const probe = claudeProbe();
     probe.noteTranscript('s1', file);
     expect(probe.currentModel('s1')).toBe('opus');
     expect(probe.currentMode('s1')).toBe('bypassPermissions');
@@ -304,7 +309,7 @@ describe('SessionProbe', () => {
       JSON.stringify({ type: 'assistant', message: { model: 'custom_openai/ftm' } }) + '\n',
     );
     // daemon 刚重启：内存里既没路径也没闩，路径与落定事件都从库里补
-    const probe = new SessionProbe(
+    const probe = claudeProbe(
       () => file,
       () => ({ from: 'ftm', to: 'deepseek-flash' }),
     );
@@ -325,7 +330,7 @@ describe('SessionProbe', () => {
       JSON.stringify({ type: 'assistant', message: { model: 'custom_openai/deepseek-flash' } }) + '\n',
     );
     let asked = 0;
-    const probe = new SessionProbe(undefined, () => {
+    const probe = claudeProbe(undefined, () => {
       asked += 1;
       return { from: 'ftm', to: 'opus' };
     });
