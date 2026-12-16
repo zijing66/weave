@@ -64,6 +64,19 @@ describe('generateClaudeMd', () => {
     }
   });
 
+  it('产物落点写进托管块（每条模板都有）：默认 cwd、uploads 不是输出落点', () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      setLocale(locale);
+      for (const t of ['minimal', 'standard', 'full'] as const) {
+        const md = generateClaudeMd({ template: t, projectName: 'p' });
+        expect(md).toContain(locale === 'zh-CN' ? '## 产物落点' : '## Output Location');
+        expect(md).toContain('$WEAVE_DATA/uploads');
+        expect(md).toContain(locale === 'zh-CN' ? '当前工作目录' : 'current working directory');
+      }
+    }
+    setLocale('en');
+  });
+
   it('is deterministic for the same inputs', () => {
     const a = generateClaudeMd({ template: 'full', projectName: 'p' });
     const b = generateClaudeMd({ template: 'full', projectName: 'p' });

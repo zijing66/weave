@@ -1,4 +1,3 @@
-import { getVisualizationsDir } from '@weavecode/server';
 import { t } from '../i18n/index.js';
 
 export type ClaudeMdTemplate = 'minimal' | 'standard' | 'full';
@@ -50,6 +49,7 @@ export function generateClaudeMdSection(input: ClaudeMdGeneratorInput): string {
 
   let content = `${WEAVE_BLOCK_START}\n`;
   content += t('claudemd.rules');
+  content += t('claudemd.outputs');
 
   if (template === 'standard' || template === 'full') {
     content += t('claudemd.files');
