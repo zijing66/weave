@@ -35,6 +35,7 @@ import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
 import { LaunchMenu, type LaunchMenuState, type OpenLaunchTerminal } from '@/components/LaunchMenu';
 import { openPreviewWall } from '@/components/preview-wall-store';
+import { usePreviewTargets } from '@/lib/preview-targets-store';
 import { PopupWindowsPanel } from '@/components/popup/compose/PopupWindowsPanel';
 import { useLaunchState } from '@/hooks/use-launch-state';
 import { useToast } from '@/components/Toast';
@@ -311,6 +312,8 @@ export function ProjectList({
 }: ProjectListProps) {
   const t = useT();
   const { show } = useToast();
+  const { targets: previewTargets } = usePreviewTargets();
+  const previewCount = previewTargets?.length ?? 0;
   const visibleProjects = visibleProjectsOf(projects);
   // 传感器按指针能力分流（同 App）：鼠标 5px 位移激活；触屏 200ms 长按激活
   // （容差 8px——长按期间手指微动不误触、不吞列表滚动）。
@@ -709,9 +712,19 @@ export function ProjectList({
             </span>
           </button>
           <div className="flex items-center gap-1 px-2 pb-1 pl-9">
-            <QuickButton tooltip={t('preview.open')} onClick={() => openPreviewWall()}>
-              <Monitor className="h-3.5 w-3.5" />
-            </QuickButton>
+            <span className="relative inline-flex">
+              <QuickButton
+                tooltip={previewCount > 0 ? t('preview.openCount', { n: previewCount }) : t('preview.open')}
+                onClick={() => openPreviewWall()}
+              >
+                <Monitor className={cn('h-3.5 w-3.5', previewCount > 0 && 'text-emerald-400')} />
+              </QuickButton>
+              {previewCount > 0 && (
+                <span className="pointer-events-none absolute -top-1 -right-1.5 rounded-full bg-emerald-900/80 px-1 text-9 leading-3 text-emerald-300">
+                  {previewCount}
+                </span>
+              )}
+            </span>
             <QuickButton tooltip={t('processInject.open')} onClick={() => onOpenFeatureSettings?.()}>
               <Settings className="h-3.5 w-3.5" />
             </QuickButton>

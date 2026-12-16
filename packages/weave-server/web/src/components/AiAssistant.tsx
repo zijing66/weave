@@ -23,6 +23,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
 import { ClipboardTransferPanel } from '@/components/ClipboardTransferPanel';
 import { openPreviewWall } from '@/components/preview-wall-store';
+import { usePreviewTargets } from '@/lib/preview-targets-store';
 
 /**
  * 右下角 AI 助手浮层：**配置齐（地址 + 模型 + key）才出现按钮**，点开是与 weave
@@ -35,6 +36,8 @@ import { openPreviewWall } from '@/components/preview-wall-store';
 export function AiAssistant() {
   const t = useT();
   const { show } = useToast();
+  const { targets: previewTargets } = usePreviewTargets();
+  const previewCount = previewTargets?.length ?? 0;
   const [status, setStatus] = useState<AiStatus | null>(null);
   // fabOpen = 浮球展开组（AI 助手 / 弹幕记录 / 剪贴板传输三枚子按钮）；open = AI 面板本体
   const [fabOpen, setFabOpen] = useState(false);
@@ -316,20 +319,29 @@ export function AiAssistant() {
           } ${fabPos.bottom > window.innerHeight - 200 ? 'flex-col-reverse' : ''}`}
           aria-hidden={!fabOpen}
         >
-          <Tooltip label={t('preview.open')} side="left">
-            <button
-              type="button"
-              aria-label={t('preview.open')}
-              tabIndex={fabOpen ? 0 : -1}
-              onClick={() => {
-                openPreviewWall();
-                setFabOpen(false);
-              }}
-              className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-amber-300 transition-colors hover:bg-neutral-800"
-            >
-              <Monitor className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
+          <span className="relative inline-flex">
+            <Tooltip label={previewCount > 0 ? t('preview.openCount', { n: previewCount }) : t('preview.open')} side="left">
+              <button
+                type="button"
+                aria-label={previewCount > 0 ? t('preview.openCount', { n: previewCount }) : t('preview.open')}
+                tabIndex={fabOpen ? 0 : -1}
+                onClick={() => {
+                  openPreviewWall();
+                  setFabOpen(false);
+                }}
+                className={`grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 transition-colors hover:bg-neutral-800 ${
+                  previewCount > 0 ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                <Monitor className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+            {previewCount > 0 && (
+              <span className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-emerald-900/80 px-1 text-9 leading-3 text-emerald-300">
+                {previewCount}
+              </span>
+            )}
+          </span>
           <Tooltip label={t('clipTransfer.title')} side="left">
             <button
               type="button"

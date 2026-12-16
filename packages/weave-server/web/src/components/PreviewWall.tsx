@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExternalLink, Monitor, Plus, X } from 'lucide-react';
 import { ScreenPane } from '@/components/ScreenPane';
 import { LocalPreviewPicker, type LocalPreviewPick } from '@/components/LocalPreviewPicker';
+import { getPreviewTargets } from '@/lib/preview-targets-store';
 import {
   addPreviewTarget,
   addPreviewTargetToWall,
@@ -120,8 +121,8 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         const now = Date.now();
         if (now - (autoAt.current[frame.sessionId] ?? 0) < 60_000) return;
         autoAt.current[frame.sessionId] = now;
-        void api
-          .previewTargets()
+        const cached = getPreviewTargets();
+        void (cached && cached.length > 0 ? Promise.resolve({ targets: cached }) : api.previewTargets())
           .then((r) => {
             const first = r.targets.find((c) => c.kind === 'cdp') ?? r.targets[0];
             if (!first) return;

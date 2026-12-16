@@ -2,17 +2,19 @@ import type { DataBus } from './data-bus.js';
 import type { PreviewCandidate } from '../runtime/screen/discover.js';
 
 /**
- * PreviewTargetsRefresher — 选择器打开期间的预览目标监听：前端不轮询，
- * 后端在有人看（有 SSE 客户端）且选择器开着时反复现扫，目标集合变化才经
- * push 'previewTargets' 推绝对值快照（前端直接写状态）。
+ * PreviewTargetsRefresher — 预览目标监听：前端不轮询，后端在有人看（有 SSE
+ * 客户端）时定期现扫，目标集合变化才经 push 'previewTargets' 推绝对值快照
+ * （前端直接写状态）。选择器打开期间切到快扫间隔并立即补上次快照。
  *
- * 发现本身要 spawn 进程表与窗口 sidecar（实测 2–3s），所以只在选择器打开
- * 期间跑（POST /preview-targets/watch 开关），关掉即停、不常驻。
+ * 发现本身要 spawn 进程表与窗口 sidecar（实测 2–3s），所以常驻路径间隔放宽，
+ * 只在选择器打开（POST /preview-targets/watch 开关）时加速。
  */
 
 export interface PreviewTargetsRefresherOptions {
-  /** 两轮发现之间的间隔，ms。默认 2s（发现本身耗时另计）。 */
+  /** 常驻刷新间隔，ms。默认 15s（角标滞后可接受，避免频繁 spawn）。 */
   intervalMs?: number;
+  /** 选择器打开时的快扫间隔，ms。默认 2s（发现本身耗时另计）。 */
+  fastIntervalMs?: number;
   /** 是否值得探测（一般为「有 SSE 客户端」）。缺省恒真（测试用）。 */
   shouldRun?: () => boolean;
 }
@@ -21,6 +23,7 @@ export class PreviewTargetsRefresher {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
   private watching = false;
+  private stopped = false;
   private last: PreviewCandidate[] | null = null;
   private lastFingerprint: string | null = null;
 
@@ -35,21 +38,44 @@ export class PreviewTargetsRefresher {
     return this.last;
   }
 
-  /** 选择器打开/关闭。打开时立即补上次快照（若有）并起一轮新发现。 */
+  start(): void {
+    if (this.timer) return;
+    this.stopped = false;
+    this.schedule();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.watching = false;
+    this.clearTimer();
+  }
+
+  /** 新 SSE 客户端接入：先补上次快照（无则跳过），随后后台对一次账。 */
+  onSubscriberJoin(): void {
+    if (this.last !== null) {
+      this.lastFingerprint = JSON.stringify(this.last);
+      this.bus.emit({ key: 'previewTargets', payload: { targets: this.last } });
+    }
+    void this.tick(false);
+  }
+
+  /** 选择器打开/关闭：打开时立即补上次快照并切快扫，关闭回到常驻间隔。 */
   setWatching(active: boolean): void {
-    if (this.watching === active) return;
+    if (this.watching === active) {
+      if (active) void this.tick(false);
+      return;
+    }
     this.watching = active;
     if (active) {
       if (this.last !== null) this.push(this.last, true);
       void this.tick(false);
-    } else {
-      this.clearTimer();
     }
+    this.schedule();
   }
 
-  stop(): void {
-    this.watching = false;
-    this.clearTimer();
+  /** 用户动作/实例起停后立刻对账：只在变化时推。 */
+  async refreshNow(): Promise<void> {
+    await this.tick(false);
   }
 
   private clearTimer(): void {
@@ -61,11 +87,14 @@ export class PreviewTargetsRefresher {
 
   private schedule(): void {
     this.clearTimer();
-    if (!this.watching) return;
+    if (this.stopped) return;
+    const ms = this.watching
+      ? (this.options.fastIntervalMs ?? 2_000)
+      : (this.options.intervalMs ?? 15_000);
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.tick(false);
-    }, this.options.intervalMs ?? 2_000);
+    }, ms);
     this.timer.unref?.();
   }
 
@@ -78,7 +107,7 @@ export class PreviewTargetsRefresher {
 
   /** 一轮发现（防重入；失败不推不抛，下个周期重试）。 */
   async tick(force = false): Promise<void> {
-    if (!this.watching || this.running) return;
+    if (this.running) return;
     const shouldRun = this.options.shouldRun;
     if (shouldRun && !shouldRun()) {
       this.schedule();
@@ -87,7 +116,6 @@ export class PreviewTargetsRefresher {
     this.running = true;
     try {
       const targets = await this.snapshot();
-      if (!this.watching) return;
       this.last = targets;
       this.push(targets, force);
     } catch {

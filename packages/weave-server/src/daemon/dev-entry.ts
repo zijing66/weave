@@ -597,8 +597,10 @@ async function main(): Promise<void> {
     dataBus,
     { shouldRun: () => dataBus.hasSubscribers() },
   );
+  previewRefresher.start();
   runtimeSup.onStatusChange = () => {
     void terminalRefresher.refreshNow();
+    void previewRefresher.refreshNow();
     // 实例起/停即时驱动会话域（与 start.ts 同装配）
     dataBus.emit({ key: 'sessions' });
     agentInstancesRefresher.tick();

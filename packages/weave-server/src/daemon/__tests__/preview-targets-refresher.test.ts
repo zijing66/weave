@@ -12,7 +12,7 @@ function collect(bus: DataBus): DataFrame[] {
 const t1: PreviewCandidate = { kind: 'cdp', key: 'cdp:9333', label: 'App', pid: 10, port: 9333 };
 
 describe('PreviewTargetsRefresher', () => {
-  it('打开选择器才探测，变化才推；关闭即停', async () => {
+  it('常驻探测，变化才推', async () => {
     const bus = new DataBus();
     const frames = collect(bus);
     let targets: PreviewCandidate[] = [t1];
@@ -20,10 +20,7 @@ describe('PreviewTargetsRefresher', () => {
     const refresher = new PreviewTargetsRefresher(snapshot, bus, { intervalMs: 60_000 });
 
     await refresher.tick();
-    expect(snapshot).not.toHaveBeenCalled();
-
-    refresher.setWatching(true);
-    await vi.waitFor(() => expect(frames).toHaveLength(1));
+    expect(frames).toHaveLength(1);
     expect(frames[0]).toEqual({ key: 'previewTargets', payload: { targets: [t1] } });
 
     targets = [t1, { kind: 'pid', key: 'pid:20', label: 'Win', pid: 20 }];
@@ -32,25 +29,38 @@ describe('PreviewTargetsRefresher', () => {
 
     await refresher.tick();
     expect(frames).toHaveLength(2);
-
-    refresher.setWatching(false);
-    await refresher.tick();
-    expect(snapshot).toHaveBeenCalledTimes(3);
     refresher.stop();
   });
 
-  it('打开时立即补上次快照，随后再探', async () => {
+  it('新客户端接入立即补上次快照，随后再探', async () => {
     const bus = new DataBus();
     const frames = collect(bus);
     const snapshot = vi.fn(async () => [t1]);
     const refresher = new PreviewTargetsRefresher(snapshot, bus, { intervalMs: 60_000 });
 
-    refresher.setWatching(true);
-    await vi.waitFor(() => expect(frames).toHaveLength(1));
-    refresher.setWatching(false);
+    await refresher.tick();
+    expect(frames).toHaveLength(1);
+    frames.splice(0);
+
+    refresher.onSubscriberJoin();
+    expect(frames).toHaveLength(1);
+    await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
+    refresher.stop();
+  });
+
+  it('选择器打开时立即补上次快照', async () => {
+    const bus = new DataBus();
+    const frames = collect(bus);
+    const snapshot = vi.fn(async () => [t1]);
+    const refresher = new PreviewTargetsRefresher(snapshot, bus, { intervalMs: 60_000 });
+
+    await refresher.tick();
+    expect(frames).toHaveLength(1);
+    frames.splice(0);
 
     refresher.setWatching(true);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(1);
+    await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
     refresher.stop();
   });
 
@@ -63,8 +73,7 @@ describe('PreviewTargetsRefresher', () => {
       shouldRun: () => watching,
     });
 
-    refresher.setWatching(true);
-    await vi.waitFor(() => expect(refresher.lastSnapshot).toBeNull());
+    await refresher.tick();
     expect(snapshot).not.toHaveBeenCalled();
 
     watching = true;
@@ -86,9 +95,8 @@ describe('PreviewTargetsRefresher', () => {
       { intervalMs: 60_000 },
     );
 
-    refresher.setWatching(true);
-    await vi.waitFor(() => expect(refresher.lastSnapshot).toBeNull());
-    await new Promise((r) => setTimeout(r, 10));
+    await refresher.tick();
+    expect(refresher.lastSnapshot).toBeNull();
     broken = false;
     await refresher.tick();
     expect(frames).toHaveLength(1);

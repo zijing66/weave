@@ -595,8 +595,10 @@ export async function startDaemon(): Promise<void> {
     dataBus,
     { shouldRun: () => dataBus.hasSubscribers() },
   );
+  previewRefresher.start();
   runtimeSup.onStatusChange = () => {
     void terminalRefresher.refreshNow();
+    void previewRefresher.refreshNow();
     // 实例起/停即时驱动会话域（启动实例的出现/退场不等 5s 周期帧）
     dataBus.emit({ key: 'sessions' });
     agentInstancesRefresher.tick();

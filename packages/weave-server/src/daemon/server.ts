@@ -898,6 +898,8 @@ function handleSse(
     deps.inflightRefresher?.refreshNow();
     // 终端角标同理：先补上次快照（无则跳过），再后台对一次账补差量——前端零轮询。
     deps.terminalRefresher?.onSubscriberJoin();
+    // 预览目标角标/选择器同一份快照：新客户端先补上次快照，再后台对账。
+    deps.previewRefresher?.onSubscriberJoin();
     // 项目行更新角标：补一份绝对值快照（含 0），页面一打开即准确，不必等 hover。
     deps.updatesRefresher?.onSubscriberJoin();
     // launch 角标：快照查询毫秒级，直接现算一帧（值变传播归周期刷新器）。
