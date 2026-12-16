@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import type { WeaveServerDeps } from '../../daemon/server.js';
 import { readLaunchFile } from '../../launch/store.js';
 import { findBrowser } from './capabilities.js';
@@ -65,6 +66,31 @@ const DROP_UP = 0.05;
 
 function keyOf(projectId: number, key: string): string {
   return `${projectId}:${key}`;
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function portReachable(port: number, timeoutMs = 600): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: '127.0.0.1', port });
+    let done = false;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
 }
 
 export class ScreenError extends Error {
@@ -239,14 +265,17 @@ async function ensureEntry(
       source = 'desktop';
       if (!desktopReady()) throw new ScreenError(501, 'Window capture is unavailable on this platform');
       if (!row.osPid) throw new ScreenError(409, 'Instance has no process to capture');
+      if (!pidAlive(row.osPid)) throw new ScreenError(409, 'Instance process is not running');
       pid = row.osPid;
     }
   } else if (spec.kind === 'pid') {
     source = 'desktop';
     if (!desktopReady()) throw new ScreenError(501, 'Window capture is unavailable on this platform');
+    if (!pidAlive(spec.pid)) throw new ScreenError(409, 'Target process is not running');
     pid = spec.pid;
   } else if (spec.kind === 'cdp') {
     source = 'cdp';
+    if (!(await portReachable(spec.port))) throw new ScreenError(409, 'Debug port is not reachable');
     cdpPort = spec.port;
   } else {
     source = 'browser';

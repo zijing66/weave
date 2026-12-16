@@ -180,7 +180,7 @@ export function serveScreen(
         viewer.sendStatus('failed', e instanceof Error ? e.message : 'attach failed');
         writeText(socket, JSON.stringify({ type: 'failed', status }));
         writeClose(socket, 1011);
-        socket.destroy();
+        socket.end();
         finish();
       });
   }

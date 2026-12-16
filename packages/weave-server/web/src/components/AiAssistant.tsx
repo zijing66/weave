@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ClipboardList, History, MessagesSquare, Plus, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { Bot, ClipboardList, History, MessagesSquare, Monitor, Plus, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
 import {
   aiStatus,
   createAiConversation,
@@ -22,6 +22,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
 import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
 import { ClipboardTransferPanel } from '@/components/ClipboardTransferPanel';
+import { openPreviewWall } from '@/components/preview-wall-store';
 
 /**
  * 右下角 AI 助手浮层：**配置齐（地址 + 模型 + key）才出现按钮**，点开是与 weave
@@ -311,10 +312,24 @@ export function AiAssistant() {
             贴顶时 flex-col-reverse 翻转，子按钮改从浮球下方长出（不出屏顶）。 */}
         <div
           className={`flex flex-col items-center gap-1.5 overflow-hidden transition-[max-height,opacity] duration-300 ease-out ${
-            fabOpen ? 'max-h-32 opacity-100' : 'max-h-0 opacity-0'
-          } ${fabPos.bottom > window.innerHeight - 160 ? 'flex-col-reverse' : ''}`}
+            fabOpen ? 'max-h-40 opacity-100' : 'max-h-0 opacity-0'
+          } ${fabPos.bottom > window.innerHeight - 200 ? 'flex-col-reverse' : ''}`}
           aria-hidden={!fabOpen}
         >
+          <Tooltip label={t('preview.open')} side="left">
+            <button
+              type="button"
+              aria-label={t('preview.open')}
+              tabIndex={fabOpen ? 0 : -1}
+              onClick={() => {
+                openPreviewWall();
+                setFabOpen(false);
+              }}
+              className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-amber-300 transition-colors hover:bg-neutral-800"
+            >
+              <Monitor className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
           <Tooltip label={t('clipTransfer.title')} side="left">
             <button
               type="button"

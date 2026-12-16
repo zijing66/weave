@@ -1,4 +1,6 @@
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
@@ -27,7 +29,17 @@ struct Config {
     paused: AtomicBool,
 }
 
-static OUT: OnceLock<Mutex<std::io::Stdout>> = OnceLock::new();
+enum OutSink {
+    Stdout(std::io::Stdout),
+    Tcp(Option<(u64, TcpStream)>),
+}
+
+static OUT: OnceLock<Mutex<OutSink>> = OnceLock::new();
+static ENDPOINT_FILE: OnceLock<PathBuf> = OnceLock::new();
+
+fn out_sink() -> &'static Mutex<OutSink> {
+    OUT.get_or_init(|| Mutex::new(OutSink::Stdout(std::io::stdout())))
+}
 
 fn emit_json(value: Value) {
     let body = value.to_string();
@@ -47,19 +59,131 @@ fn emit_frame(jpeg: &[u8]) {
 }
 
 fn write_framed(buf: &[u8]) {
-    let out = OUT.get_or_init(|| Mutex::new(std::io::stdout()));
-    let mut guard = out.lock().unwrap();
-    let _ = guard.write_all(buf);
-    let _ = guard.flush();
+    let mut guard = out_sink().lock().unwrap();
+    let failed = match &mut *guard {
+        OutSink::Stdout(out) => {
+            let _ = out.write_all(buf);
+            let _ = out.flush();
+            false
+        }
+        OutSink::Tcp(Some((_, stream))) => {
+            if stream.write_all(buf).is_err() {
+                true
+            } else {
+                let _ = stream.flush();
+                false
+            }
+        }
+        OutSink::Tcp(None) => false,
+    };
+    if failed {
+        *guard = OutSink::Tcp(None);
+    }
 }
 
-fn main() {
-    let config = Arc::new(Config {
+fn set_tcp_sink(conn_id: u64, stream: TcpStream) {
+    *out_sink().lock().unwrap() = OutSink::Tcp(Some((conn_id, stream)));
+}
+
+fn clear_tcp_sink(conn_id: u64) {
+    let mut guard = out_sink().lock().unwrap();
+    let clear = matches!(&*guard, OutSink::Tcp(Some((id, _))) if *id == conn_id);
+    if clear {
+        *guard = OutSink::Tcp(None);
+    }
+}
+
+fn cleanup_endpoint() {
+    if let Some(path) = ENDPOINT_FILE.get() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[derive(Default)]
+struct CaptureInfo {
+    root_pid: Option<u32>,
+    selected: Option<Value>,
+    candidates: Vec<Value>,
+}
+
+fn new_config() -> Arc<Config> {
+    Arc::new(Config {
         max_width: AtomicU32::new(1280),
         quality: AtomicU32::new(60),
         fps: AtomicU32::new(15),
         paused: AtomicBool::new(false),
-    });
+    })
+}
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn file_safe(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn read_local_token(data_dir: &str) -> String {
+    let path = PathBuf::from(data_dir).join("local").join("auth.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return String::new();
+    };
+    value["localToken"].as_str().unwrap_or("").to_string()
+}
+
+fn capture_state_json(info: &Arc<Mutex<CaptureInfo>>) -> Value {
+    let guard = info.lock().unwrap();
+    json!({
+        "rootPid": guard.root_pid,
+        "selected": guard.selected,
+        "candidates": guard.candidates,
+    })
+}
+
+fn windows_json(roots: &[u32]) -> Vec<Value> {
+    candidate_windows(roots)
+        .into_iter()
+        .map(|(_, t)| {
+            let Target::Window(w) = &t else { return json!(null) };
+            json!({ "id": w.id, "title": w.title, "pid": platform::window_pid(&t) })
+        })
+        .collect()
+}
+
+fn roots_from_msg(msg: &Value) -> Vec<u32> {
+    msg["pids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u32).collect())
+        .unwrap_or_else(|| vec![msg["pid"].as_u64().unwrap_or(0) as u32])
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let data_dir = arg_value(&args, "--data-dir");
+    let instance_id = arg_value(&args, "--id");
+    if let (Some(data_dir), Some(instance_id)) = (data_dir, instance_id) {
+        run_server(data_dir, instance_id);
+        return;
+    }
+    run_stdio();
+}
+
+fn run_stdio() {
+    let config = new_config();
     emit_json(json!({
         "type": "ready",
         "protocol": PROTOCOL,
@@ -67,6 +191,7 @@ fn main() {
         "encoders": ["jpeg"],
     }));
 
+    let info = Arc::new(Mutex::new(CaptureInfo::default()));
     let mut capture: Option<CaptureHandle> = None;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
@@ -83,21 +208,17 @@ fn main() {
                 apply_config(&config, &msg);
                 let pid = msg["pid"].as_u64().unwrap_or(0) as u32;
                 let prefer = msg["windowId"].as_u64().map(|v| v as u32);
-                capture = Some(start_capture(pid, prefer, config.clone()));
+                {
+                    let mut guard = info.lock().unwrap();
+                    guard.root_pid = Some(pid);
+                    guard.selected = None;
+                    guard.candidates.clear();
+                }
+                capture = Some(start_capture(pid, prefer, config.clone(), Some(info.clone())));
             }
             "windows" => {
-                let roots: Vec<u32> = msg["pids"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u32).collect())
-                    .unwrap_or_else(|| vec![msg["pid"].as_u64().unwrap_or(0) as u32]);
-                let windows: Vec<Value> = candidate_windows(&roots)
-                    .into_iter()
-                    .map(|(_, t)| {
-                        let Target::Window(w) = &t else { return json!(null) };
-                        json!({ "id": w.id, "title": w.title, "pid": platform::window_pid(&t) })
-                    })
-                    .collect();
-                emit_json(json!({ "type": "windows", "windows": windows }));
+                let roots = roots_from_msg(&msg);
+                emit_json(json!({ "type": "windows", "windows": windows_json(&roots) }));
             }
             "config" => apply_config(&config, &msg),
             "pause" => config.paused.store(true, Ordering::Relaxed),
@@ -111,6 +232,185 @@ fn main() {
         h.stop();
     }
     std::process::exit(0);
+}
+
+enum ServerEvent {
+    Command(u64, Value),
+    Disconnected(u64),
+}
+
+fn run_server(data_dir: String, instance_id: String) {
+    *out_sink().lock().unwrap() = OutSink::Tcp(None);
+    let token = read_local_token(&data_dir);
+    if token.is_empty() {
+        eprintln!("weave-screen: missing localToken in auth.json");
+        std::process::exit(1);
+    }
+    let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("weave-screen: bind failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let port = match listener.local_addr() {
+        Ok(addr) => addr.port(),
+        Err(e) => {
+            eprintln!("weave-screen: local_addr failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    let _ = listener.set_nonblocking(true);
+
+    let endpoint_path = PathBuf::from(&data_dir)
+        .join("cache")
+        .join("screen")
+        .join(format!("{}.json", file_safe(&instance_id)));
+    if let Some(parent) = endpoint_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let started_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let endpoint = json!({
+        "pid": std::process::id(),
+        "port": port,
+        "instanceId": instance_id,
+        "protocol": PROTOCOL,
+        "startedAt": started_at,
+    });
+    if std::fs::write(&endpoint_path, endpoint.to_string()).is_err() {
+        eprintln!("weave-screen: failed to write endpoint file");
+        std::process::exit(1);
+    }
+    let _ = ENDPOINT_FILE.set(endpoint_path);
+
+    let config = new_config();
+    let info = Arc::new(Mutex::new(CaptureInfo::default()));
+    let (tx, rx) = mpsc::channel::<ServerEvent>();
+    let mut capture: Option<CaptureHandle> = None;
+    let mut active_conn: Option<u64> = None;
+    let mut next_conn: u64 = 1;
+    let mut last_disconnect = Instant::now();
+
+    loop {
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_nodelay(true);
+                    let conn_id = next_conn;
+                    next_conn += 1;
+                    let Ok(writer) = stream.try_clone() else { continue };
+                    set_tcp_sink(conn_id, writer);
+                    active_conn = Some(conn_id);
+                    let token = token.clone();
+                    let info = info.clone();
+                    let tx = tx.clone();
+                    thread::spawn(move || handle_connection(conn_id, stream, token, info, tx));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                ServerEvent::Command(conn_id, msg) => {
+                    if active_conn != Some(conn_id) {
+                        continue;
+                    }
+                    match msg["type"].as_str().unwrap_or("") {
+                        "select" => {
+                            if let Some(h) = capture.take() {
+                                h.stop();
+                            }
+                            apply_config(&config, &msg);
+                            let pid = msg["pid"].as_u64().unwrap_or(0) as u32;
+                            let prefer = msg["windowId"].as_u64().map(|v| v as u32);
+                            {
+                                let mut guard = info.lock().unwrap();
+                                guard.root_pid = Some(pid);
+                                guard.selected = None;
+                                guard.candidates.clear();
+                            }
+                            capture = Some(start_capture(pid, prefer, config.clone(), Some(info.clone())));
+                        }
+                        "windows" => {
+                            let roots = roots_from_msg(&msg);
+                            emit_json(json!({ "type": "windows", "windows": windows_json(&roots) }));
+                        }
+                        "config" => apply_config(&config, &msg),
+                        "pause" => config.paused.store(true, Ordering::Relaxed),
+                        "resume" => config.paused.store(false, Ordering::Relaxed),
+                        "shutdown" => {
+                            if let Some(h) = capture.take() {
+                                h.stop();
+                            }
+                            cleanup_endpoint();
+                            std::process::exit(0);
+                        }
+                        _ => {}
+                    }
+                }
+                ServerEvent::Disconnected(conn_id) => {
+                    if active_conn == Some(conn_id) {
+                        active_conn = None;
+                        clear_tcp_sink(conn_id);
+                        last_disconnect = Instant::now();
+                    }
+                }
+            }
+        }
+
+        if active_conn.is_none() && last_disconnect.elapsed() > Duration::from_secs(60) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    if let Some(h) = capture {
+        h.stop();
+    }
+    cleanup_endpoint();
+    std::process::exit(0);
+}
+
+fn handle_connection(
+    conn_id: u64,
+    stream: TcpStream,
+    token: String,
+    info: Arc<Mutex<CaptureInfo>>,
+    tx: mpsc::Sender<ServerEvent>,
+) {
+    let reader = BufReader::new(stream);
+    let mut authed = false;
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        if !authed {
+            if msg["type"].as_str() != Some("hello") {
+                continue;
+            }
+            if msg["token"].as_str() != Some(token.as_str()) {
+                break;
+            }
+            authed = true;
+            emit_json(json!({
+                "type": "ready",
+                "protocol": PROTOCOL,
+                "platform": std::env::consts::OS,
+                "encoders": ["jpeg"],
+                "state": capture_state_json(&info),
+            }));
+            continue;
+        }
+        if tx.send(ServerEvent::Command(conn_id, msg)).is_err() {
+            break;
+        }
+    }
+    let _ = tx.send(ServerEvent::Disconnected(conn_id));
 }
 
 fn apply_config(config: &Config, msg: &Value) {
@@ -137,7 +437,12 @@ impl CaptureHandle {
     }
 }
 
-fn start_capture(root_pid: u32, prefer: Option<u32>, config: Arc<Config>) -> CaptureHandle {
+fn start_capture(
+    root_pid: u32,
+    prefer: Option<u32>,
+    config: Arc<Config>,
+    info: Option<Arc<Mutex<CaptureInfo>>>,
+) -> CaptureHandle {
     let stop = Arc::new(AtomicBool::new(false));
     let (done_tx, done) = mpsc::channel();
 
@@ -149,7 +454,7 @@ fn start_capture(root_pid: u32, prefer: Option<u32>, config: Arc<Config>) -> Cap
         // scap 内部多处 unwrap（start_capture 在断开的会话里会 panic）：整段兜住，
         // 把 panic 变成结构化失败面，不让线程静默死掉。
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_capture(root_pid, prefer, config, capture_stop, capture_picked);
+            run_capture(root_pid, prefer, config, capture_stop, capture_picked, info);
         }));
         if let Err(payload) = result {
             emit_json(json!({ "type": "error", "code": "capture-failed", "message": panic_message(&payload) }));
@@ -173,6 +478,7 @@ fn start_capture(root_pid: u32, prefer: Option<u32>, config: Arc<Config>) -> Cap
             emit_json(json!({ "type": "tick", "windowAlive": alive }));
             if !alive {
                 emit_json(json!({ "type": "window-gone" }));
+                cleanup_endpoint();
                 std::process::exit(0);
             }
         }
@@ -187,6 +493,7 @@ fn run_capture(
     config: Arc<Config>,
     stop: Arc<AtomicBool>,
     picked: Arc<Mutex<Option<u32>>>,
+    info: Option<Arc<Mutex<CaptureInfo>>>,
 ) {
     let candidates = candidate_windows(&[root_pid]);
     let target = prefer
@@ -203,14 +510,37 @@ fn run_capture(
                 _ => None,
             })
             .collect();
+        let selected_window = json!({
+            "id": w.id,
+            "pid": platform::window_pid(&target.clone().unwrap()),
+            "title": w.title,
+        });
+        if let Some(info) = &info {
+            let mut guard = info.lock().unwrap();
+            guard.root_pid = Some(root_pid);
+            guard.selected = Some(selected_window.clone());
+            guard.candidates = others.clone();
+        }
         emit_json(json!({
             "type": "selected",
-            "window": { "id": w.id, "pid": platform::window_pid(&target.clone().unwrap()), "title": w.title },
+            "window": selected_window,
             "candidates": others,
         }));
     } else if cfg!(target_os = "linux") {
+        if let Some(info) = &info {
+            let mut guard = info.lock().unwrap();
+            guard.root_pid = Some(root_pid);
+            guard.selected = None;
+            guard.candidates.clear();
+        }
         emit_json(json!({ "type": "selected", "window": null, "portal": true }));
     } else {
+        if let Some(info) = &info {
+            let mut guard = info.lock().unwrap();
+            guard.root_pid = Some(root_pid);
+            guard.selected = None;
+            guard.candidates.clear();
+        }
         emit_json(json!({ "type": "error", "code": "no-window", "message": "no window found for this process" }));
         return;
     }
@@ -223,6 +553,14 @@ fn run_capture(
                 "type": "error",
                 "code": "capture-unavailable",
                 "message": "window has no content size (no display output, e.g. disconnected session)",
+            }));
+            return;
+        }
+        if platform::window_minimized(t) {
+            emit_json(json!({
+                "type": "error",
+                "code": "window-minimized",
+                "message": "window is minimized; restore it to preview",
             }));
             return;
         }
@@ -518,7 +856,7 @@ fn candidate_windows(roots: &[u32]) -> Vec<(u64, Target)> {
 mod platform {
     use scap::Target;
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowThreadProcessId, IsIconic};
 
     pub fn window_pid(target: &Target) -> Option<u32> {
         let Target::Window(w) = target else { return None };
@@ -544,6 +882,11 @@ mod platform {
         let item: windows_capture::WindowsCaptureGraphicsCaptureItem = wc.try_into().ok()?;
         let size = item.Size().ok()?;
         Some((size.Width, size.Height))
+    }
+
+    pub fn window_minimized(target: &Target) -> bool {
+        let Target::Window(w) = target else { return false };
+        unsafe { IsIconic(w.raw_handle).as_bool() }
     }
 }
 
@@ -580,6 +923,10 @@ mod platform {
         None
     }
 
+    pub fn window_minimized(_target: &Target) -> bool {
+        false
+    }
+
     pub fn window_area(target: &Target) -> u64 {
         let Some(info) = info_of(target) else { return 0 };
         let Some(value) = value_of(info.as_CFTypeRef(), unsafe { kCGWindowBounds }) else { return 0 };
@@ -606,5 +953,9 @@ mod platform {
 
     pub fn window_content_size(_target: &Target) -> Option<(i32, i32)> {
         None
+    }
+
+    pub fn window_minimized(_target: &Target) -> bool {
+        false
     }
 }

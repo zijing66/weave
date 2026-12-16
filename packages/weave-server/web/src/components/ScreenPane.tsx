@@ -291,7 +291,11 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
 
   /** 失败详情的人话：macOS 权限拒绝给去系统设置的指引（pane 在观看端，开不了 A 的设置）。 */
   const detailText = (raw: string | null): string | null =>
-    raw?.startsWith('permission-denied') ? t('preview.permissionDenied') : raw;
+    raw?.startsWith('permission-denied')
+      ? t('preview.permissionDenied')
+      : raw?.startsWith('window-minimized')
+        ? t('preview.windowMinimized')
+        : raw;
 
   const applyResolution = (value: ResolutionValue): void => {
     setResolution(value);
@@ -321,82 +325,90 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-black/95">
-      <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-2">
-        <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
-        <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{target.label}</span>
-        {statusText && (
-          <span className={cn('shrink-0 text-11', state === 'failed' ? 'text-red-300' : 'text-neutral-400')}>
-            {statusText}
-          </span>
-        )}
-        {state === 'failed' && (
-          <button
-            type="button"
-            onClick={() => {
-              setHasFrame(false);
-              setDetail(null);
-              setState('starting');
-              setNonce((n) => n + 1);
-            }}
-            className="shrink-0 rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.12] hover:text-neutral-200"
-          >
-            {t('preview.retry')}
-          </button>
-        )}
-        {target.source === 'desktop' && windows.length > 1 && (
-          <select
-            value={windowId ?? ''}
-            onChange={(e) => {
-              const id = e.target.value ? Number(e.target.value) : null;
-              setWindowId(id);
-              setDetail(null);
-              setState('starting');
-              if (id !== null && state !== 'failed' && wsRef.current?.readyState === WebSocket.OPEN) {
-                wsRef.current.send(JSON.stringify({ type: 'select-window', windowId: id }));
-              } else {
+      <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] bg-neutral-900/70 px-3 py-2">
+        <Monitor className="h-4 w-4 shrink-0 text-neutral-300" />
+        <span className="min-w-0 flex-1 truncate text-xs text-neutral-100">{target.label}</span>
+        <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+          {statusText && (
+            <span className={cn('shrink-0 text-11', state === 'failed' ? 'text-red-300' : 'text-neutral-200')}>
+              {statusText}
+            </span>
+          )}
+          {state === 'failed' && (
+            <button
+              type="button"
+              onClick={() => {
+                setHasFrame(false);
+                setDetail(null);
+                setState('starting');
                 setNonce((n) => n + 1);
-              }
-            }}
-            className="max-w-40 shrink-0 rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
-          >
-            <option value="">{t('preview.windowAuto')}</option>
-            {windows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.title || `#${w.id}`}
-              </option>
-            ))}
-          </select>
-        )}
-        <Tooltip label={t('preview.resolution')}>
-          <select
-            aria-label={t('preview.resolution')}
-            value={resolution}
-            onChange={(e) => applyResolution(e.target.value as ResolutionValue)}
-            className="max-w-24 shrink-0 rounded bg-edge/[0.06] px-0.5 py-0.5 text-10 text-neutral-300"
-          >
-            <option value="smooth">{t('settings.previewSmooth')}</option>
-            <option value="standard">{t('settings.previewStandard')}</option>
-            <option value="sharp">{t('settings.previewSharp')}</option>
-          </select>
-        </Tooltip>
-        <Tooltip label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}>
+              }}
+              className="shrink-0 rounded bg-edge/[0.12] px-1.5 py-0.5 text-10 text-neutral-100 hover:bg-edge/[0.2]"
+            >
+              {t('preview.retry')}
+            </button>
+          )}
+          {target.source === 'desktop' && windows.length > 1 && (
+            <select
+              value={windowId ?? ''}
+              onChange={(e) => {
+                const id = e.target.value ? Number(e.target.value) : null;
+                setWindowId(id);
+                setDetail(null);
+                setState('starting');
+                if (id !== null && state !== 'failed' && wsRef.current?.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(JSON.stringify({ type: 'select-window', windowId: id }));
+                } else {
+                  setNonce((n) => n + 1);
+                }
+              }}
+              className="max-w-40 shrink-0 rounded bg-edge/[0.12] px-0.5 py-0.5 text-10 text-neutral-100"
+            >
+              <option value="">{t('preview.windowAuto')}</option>
+              {windows.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.title || `#${w.id}`}
+                </option>
+              ))}
+            </select>
+          )}
+          <Tooltip label={t('preview.resolution')}>
+            <select
+              aria-label={t('preview.resolution')}
+              value={resolution}
+              onChange={(e) => applyResolution(e.target.value as ResolutionValue)}
+              className="max-w-24 shrink-0 rounded bg-edge/[0.12] px-0.5 py-0.5 text-10 text-neutral-100"
+            >
+              <option value="smooth">{t('settings.previewSmooth')}</option>
+              <option value="standard">{t('settings.previewStandard')}</option>
+              <option value="sharp">{t('settings.previewSharp')}</option>
+            </select>
+          </Tooltip>
+          <Tooltip label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}>
+            <button
+              type="button"
+              aria-label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}
+              onClick={() => setFit((v) => !v)}
+              className="shrink-0 rounded p-1 text-neutral-200 hover:bg-edge/[0.12] hover:text-white"
+            >
+              {fit ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+            </button>
+          </Tooltip>
+        </div>
+        <Tooltip label={t('preview.closePane')} className="shrink-0">
           <button
             type="button"
-            aria-label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}
-            onClick={() => setFit((v) => !v)}
-            className="shrink-0 rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-100"
+            aria-label={t('preview.closePane')}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            className="rounded p-1.5 text-neutral-200 hover:bg-edge/[0.12] hover:text-white"
           >
-            {fit ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+            <X className="h-4 w-4" />
           </button>
         </Tooltip>
-        <button
-          type="button"
-          aria-label={t('common.close')}
-          onClick={onClose}
-          className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-100"
-        >
-          <X className="h-4 w-4" />
-        </button>
       </div>
       <div className={cn('relative min-h-0 flex-1', fit ? 'overflow-hidden' : 'overflow-auto')}>
         <div className={cn(fit ? 'h-full w-full' : 'flex min-h-full min-w-full items-center justify-center')}>
@@ -418,11 +430,11 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
           )}
         </div>
         {!hasFrame && (
-          <div className="absolute inset-0 grid place-items-center text-xs text-neutral-500">
+          <div className="absolute inset-0 grid place-items-center text-xs text-neutral-300">
             {state === 'failed' ? (detailText(detail) ?? t('preview.failed')) : t('preview.waiting')}
           </div>
         )}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/40 px-3 py-1 text-10 text-neutral-400">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/40 px-3 py-1 text-10 text-neutral-300">
           {t('preview.readonlyHint')}
         </div>
       </div>

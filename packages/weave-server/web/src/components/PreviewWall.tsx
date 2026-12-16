@@ -180,14 +180,16 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
             </button>
           </Tooltip>
         )}
-        <button
-          type="button"
-          aria-label={t('common.close')}
-          onClick={() => (standalone ? window.close() : closePreviewWall())}
-          className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <Tooltip label={standalone ? t('preview.closeWindow') : t('preview.closeWall')} side="bottom">
+          <button
+            type="button"
+            aria-label={standalone ? t('preview.closeWindow') : t('preview.closeWall')}
+            onClick={() => (standalone ? window.close() : closePreviewWall())}
+            className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </Tooltip>
       </header>
       <div ref={holder} className="relative min-h-0 flex-1 select-none">
         {geo?.panes.map((rect) => {

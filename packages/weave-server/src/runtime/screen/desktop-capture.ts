@@ -1,21 +1,27 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { connect, type Socket } from 'node:net';
 import path from 'node:path';
-import { dataRoots } from '../../db/paths.js';
+import { dataRoots, getAuthPath, getDataDir } from '../../db/paths.js';
+import { spawnOutsideJob } from '../../daemon/spawn-outside-job.js';
+import { emitScreenLifecycle } from './lifecycle.js';
 import type { CaptureConfig, CaptureStatus, ScreenCapture } from './types.js';
 
 /**
- * 桌面源采集：spawn 内置 sidecar（scap），控制走 stdin JSON 行，帧走 stdout
+ * 桌面源采集：sidecar 是独立于 daemon 的常驻进程（WMI 断链 spawn，热重载后由
+ * 新 daemon 接管），控制走 loopback TCP NDJSON，帧走
  * `[u32 LE 长度][u8 类型][载荷]`（0 = JSON，1 = JPEG）。窗口定位在 sidecar 内
  * （按实例 pid 及其后代匹配），server 不碰平台 API。
  */
 
 const PROTOCOL = 1;
 const READY_MS = 2_000;
-const SELECT_MS = 10_000;
-const STDERR_RING = 8 * 1024;
+const SELECT_MS = 20_000;
 const TICK_STALL = 3;
 const TICK_DEAD = 5;
+const SPAWN_WAIT_MS = 8_000;
+const RECONNECT_ATTEMPTS = 5;
+const IDLE_EXIT_MS = 60_000;
 
 export interface WindowInfo {
   id: number;
@@ -23,14 +29,27 @@ export interface WindowInfo {
   pid?: number;
 }
 
+interface SidecarEndpoint {
+  pid?: number;
+  port?: number;
+  instanceId?: string;
+  protocol?: number;
+  startedAt?: number;
+}
+
 interface SidecarMessage {
   type?: string;
   protocol?: number;
   code?: string;
   message?: string;
-  window?: { id?: number; pid?: number; title?: string };
+  window?: { id?: number; pid?: number; title?: string } | null;
   windows?: WindowInfo[];
   candidates?: Array<{ id?: number; title?: string }>;
+  state?: {
+    rootPid?: number;
+    selected?: { id?: number; pid?: number; title?: string } | null;
+    candidates?: Array<{ id?: number; title?: string }>;
+  };
 }
 
 function sidecarError(msg: SidecarMessage, fallback: string): Error {
@@ -38,21 +57,16 @@ function sidecarError(msg: SidecarMessage, fallback: string): Error {
   return new Error(msg.code ? `${msg.code}: ${text}` : text);
 }
 
-/** 在跑的 sidecar 落一枚 pid 账（daemon 硬死后由启动扫描补杀）。 */
 /** 合成目标键带 `:`（`pid:123`），文件名先收成安全字符。 */
 function fileSafe(id: string): string {
   return id.replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
-function pidFileOf(instanceId: string): string {
+function endpointFileOf(instanceId: string): string {
   return path.join(dataRoots().cache, 'screen', `${fileSafe(instanceId)}.json`);
 }
 
-function logFileOf(instanceId: string): string {
-  return path.join(dataRoots().cache, 'logs', `screen-capture-${fileSafe(instanceId)}.log`);
-}
-
-/** daemon 启动时补杀上一轮残留的 sidecar（stdin EOF 自退之外的兜底）。 */
+/** daemon 启动时清理失效的 sidecar 账：活着的可接管实例保留（热重载后由新 daemon 认领），死进程的档删掉。 */
 export function reapOrphanSidecars(): void {
   const dir = path.join(dataRoots().cache, 'screen');
   let names: string[];
@@ -64,11 +78,18 @@ export function reapOrphanSidecars(): void {
   for (const name of names) {
     const file = path.join(dir, name);
     try {
-      const { pid } = JSON.parse(readFileSync(file, 'utf8')) as { pid?: number };
-      if (pid) {
+      const ep = JSON.parse(readFileSync(file, 'utf8')) as SidecarEndpoint;
+      if (ep.pid && ep.port) {
         try {
-          process.kill(pid, 0);
-          process.kill(pid);
+          process.kill(ep.pid, 0);
+          continue;
+        } catch {
+          // 进程已死：删档
+        }
+      } else if (ep.pid) {
+        try {
+          process.kill(ep.pid, 0);
+          process.kill(ep.pid);
         } catch {
           // 已死
         }
@@ -81,15 +102,18 @@ export function reapOrphanSidecars(): void {
 }
 
 export class DesktopCapture implements ScreenCapture {
-  private child: ChildProcess | null = null;
+  private socket: Socket | null = null;
   private buf = Buffer.alloc(0);
-  private stderrTail = '';
   private config: CaptureConfig;
   private lastFrameAt = 0;
   private lastAckAt = 0;
   private missedTicks = 0;
-  private exited = false;
+  private destroyed = false;
+  private established = false;
   private windowGone = false;
+  private reconnecting = false;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private endpointPid: number | null = null;
   private waiters = new Map<string, { resolve: (msg: SidecarMessage) => void; reject: (e: Error) => void }>();
 
   constructor(
@@ -107,51 +131,228 @@ export class DesktopCapture implements ScreenCapture {
 
   async start(): Promise<void> {
     this.onStatus('starting');
-    const child = spawn(this.binary, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    this.child = child;
-    try {
-      mkdirSync(path.dirname(pidFileOf(this.instanceId)), { recursive: true });
-      writeFileSync(pidFileOf(this.instanceId), JSON.stringify({ pid: child.pid, instanceId: this.instanceId, startedAt: new Date().toISOString() }));
-    } catch {
-      // 账落不下不影响采集
+    let ready: SidecarMessage | null = null;
+    let adopted = false;
+    const existing = this.readEndpoint();
+    if (existing?.port) {
+      try {
+        const socket = await this.connectSocket(existing.port, 800);
+        ready = await this.handshake(socket);
+        if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
+        if (ready.protocol !== PROTOCOL) {
+          throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
+        }
+        adopted = true;
+        this.endpointPid = existing.pid ?? null;
+        emitScreenLifecycle({ type: 'adopt', instanceId: this.instanceId, pid: existing.pid });
+      } catch {
+        ready = null;
+        this.removeEndpoint();
+      }
     }
-    child.stderr?.on('data', (d) => {
-      this.stderrTail = (this.stderrTail + String(d)).slice(-STDERR_RING);
+    if (!ready) {
+      await this.spawnSidecar();
+      const ep = await this.waitForEndpoint(SPAWN_WAIT_MS);
+      if (!ep?.port) throw new Error('sidecar did not publish endpoint');
+      this.endpointPid = ep.pid ?? null;
+      emitScreenLifecycle({ type: 'spawn', instanceId: this.instanceId, pid: ep.pid });
+      const socket = await this.connectSocket(ep.port, 2_000);
+      ready = await this.handshake(socket);
+      if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
+      if (ready.protocol !== PROTOCOL) {
+        throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
+      }
+    }
+    emitScreenLifecycle({ type: 'ready', instanceId: this.instanceId, adopted });
+    this.send({ type: 'config', ...this.config });
+    this.send({ type: 'resume' });
+    const state = ready.state;
+    const selected = state?.selected;
+    if (adopted && state?.rootPid === this.rootPid && selected) {
+      this.windowGone = false;
+      this.emitCandidates(state.candidates);
+      emitScreenLifecycle({ type: 'selected', instanceId: this.instanceId, window: selected });
+      this.established = true;
+      this.onStatus('starting');
+      return;
+    }
+    const selectedMsg = await this.select();
+    if (selectedMsg.type === 'error') throw sidecarError(selectedMsg, 'window selection failed');
+    this.established = true;
+    this.onStatus('starting');
+  }
+
+  private async spawnSidecar(): Promise<void> {
+    const args = ['--data-dir', getDataDir(), '--id', this.instanceId];
+    const launched = await spawnOutsideJob(this.binary, args);
+    if (launched) return;
+    const child = spawn(this.binary, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+  }
+
+  private readEndpoint(): SidecarEndpoint | null {
+    try {
+      const ep = JSON.parse(readFileSync(endpointFileOf(this.instanceId), 'utf8')) as SidecarEndpoint;
+      return typeof ep.port === 'number' && ep.port > 0 ? ep : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private removeEndpoint(): void {
+    try {
+      rmSync(endpointFileOf(this.instanceId), { force: true });
+    } catch {
+      // ignore
+    }
+  }
+
+  private async waitForEndpoint(timeoutMs: number): Promise<SidecarEndpoint | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const ep = this.readEndpoint();
+      if (ep) return ep;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  }
+
+  private connectSocket(port: number, timeoutMs: number): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const socket = connect({ host: '127.0.0.1', port });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error('sidecar connect timeout'));
+      }, timeoutMs);
+      socket.once('connect', () => {
+        clearTimeout(timer);
+        resolve(socket);
+      });
+      socket.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
-    child.stdout?.on('data', (d) => this.onData(d as Buffer));
-    child.once('exit', (code) => {
-      this.exited = true;
-      rmSync(pidFileOf(this.instanceId), { force: true });
-      const detail =
-        this.stderrTail.trim() ||
-        (this.windowGone ? 'captured window is gone' : `sidecar exited (${code ?? 'signal'})`);
-      if (this.stderrTail.trim() && code !== 0) {
+  }
+
+  private localToken(): string {
+    try {
+      const auth = JSON.parse(readFileSync(getAuthPath(), 'utf8')) as { localToken?: string };
+      if (auth.localToken) return auth.localToken;
+    } catch {
+      // fallthrough
+    }
+    throw new Error('auth.json missing localToken');
+  }
+
+  private async handshake(socket: Socket): Promise<SidecarMessage> {
+    this.socket = socket;
+    this.buf = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => this.onData(chunk));
+    const onGone = (): void => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      this.failWaiters(new Error('sidecar disconnected'));
+      if (this.established) this.handleSocketGone();
+    };
+    socket.on('close', onGone);
+    socket.on('error', onGone);
+    const pending = this.waitFor('ready', READY_MS);
+    socket.write(`${JSON.stringify({ type: 'hello', token: this.localToken(), protocol: PROTOCOL })}\n`);
+    try {
+      return await pending;
+    } catch (e) {
+      if (this.socket === socket) this.socket = null;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      throw e;
+    }
+  }
+
+  private handleSocketGone(): void {
+    if (this.destroyed) return;
+    if (this.windowGone) {
+      const detail = 'captured window is gone';
+      this.onStatus('failed', detail);
+      emitScreenLifecycle({ type: 'failed', instanceId: this.instanceId, detail });
+      emitScreenLifecycle({ type: 'exit', instanceId: this.instanceId });
+      return;
+    }
+    emitScreenLifecycle({ type: 'disconnected', instanceId: this.instanceId });
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.destroyed || this.reconnecting) return;
+    this.reconnecting = true;
+    const tryOnce = async (attempt: number): Promise<void> => {
+      if (this.destroyed) {
+        this.reconnecting = false;
+        return;
+      }
+      emitScreenLifecycle({ type: 'reconnecting', instanceId: this.instanceId, attempt });
+      const ep = this.readEndpoint();
+      if (ep?.port) {
         try {
-          mkdirSync(path.dirname(logFileOf(this.instanceId)), { recursive: true });
-          appendFileSync(logFileOf(this.instanceId), `[${new Date().toISOString()}] exit ${code}\n${this.stderrTail}\n`);
+          const socket = await this.connectSocket(ep.port, 1_000);
+          const ready = await this.handshake(socket);
+          if (this.destroyed) {
+            if (this.socket === socket) this.socket = null;
+            socket.destroy();
+            this.reconnecting = false;
+            return;
+          }
+          if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
+          if (ready.protocol !== PROTOCOL) {
+            throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
+          }
+          this.reconnecting = false;
+          this.windowGone = false;
+          this.missedTicks = 0;
+          this.send({ type: 'config', ...this.config });
+          this.send({ type: 'resume' });
+          const state = ready.state;
+          if (state?.rootPid === this.rootPid && state.selected) {
+            this.emitCandidates(state.candidates);
+            emitScreenLifecycle({ type: 'selected', instanceId: this.instanceId, window: state.selected });
+          } else {
+            this.send({ type: 'select', pid: this.rootPid, ...this.config });
+          }
+          emitScreenLifecycle({ type: 'reconnected', instanceId: this.instanceId });
+          this.onStatus('starting');
+          return;
         } catch {
-          // 日志写不下不影响失败面
+          // 下一拍重试
         }
       }
-      this.failWaiters(new Error(detail));
-      this.onStatus('failed', detail);
-    });
+      if (attempt >= RECONNECT_ATTEMPTS) {
+        this.reconnecting = false;
+        const detail = this.windowGone ? 'captured window is gone' : 'sidecar disconnected';
+        this.onStatus('failed', detail);
+        emitScreenLifecycle({ type: 'failed', instanceId: this.instanceId, detail });
+        emitScreenLifecycle({ type: 'exit', instanceId: this.instanceId });
+        return;
+      }
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        void tryOnce(attempt + 1);
+      }, 500 * 2 ** (attempt - 1));
+      this.reconnectTimer.unref();
+    };
+    void tryOnce(1);
+  }
 
-    const ready = await this.waitFor('ready', READY_MS);
-    if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
-    if (ready.protocol !== PROTOCOL) {
-      throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
-    }
-    const selected = await this.select();
-    if (selected.type === 'error') throw sidecarError(selected, 'window selection failed');
-    if (selected.candidates && selected.candidates.length > 0) {
-      this.onCandidates?.(
-        selected.candidates
-          .filter((c): c is { id: number; title?: string } => typeof c?.id === 'number')
-          .map((c) => ({ id: c.id, title: c.title ?? '' })),
-      );
-    }
-    this.onStatus('starting');
+  private emitCandidates(candidates?: Array<{ id?: number; title?: string }>): void {
+    if (!candidates || candidates.length === 0) return;
+    this.onCandidates?.(
+      candidates
+        .filter((c): c is { id: number; title?: string } => typeof c?.id === 'number')
+        .map((c) => ({ id: c.id, title: c.title ?? '' })),
+    );
   }
 
   private select(windowId?: number): Promise<SidecarMessage> {
@@ -201,7 +402,7 @@ export class DesktopCapture implements ScreenCapture {
   }
 
   private send(msg: Record<string, unknown>): void {
-    if (this.child?.stdin?.writable) this.child.stdin.write(`${JSON.stringify(msg)}\n`);
+    if (this.socket && !this.socket.destroyed) this.socket.write(`${JSON.stringify(msg)}\n`);
   }
 
   private onData(chunk: Buffer): void {
@@ -227,6 +428,11 @@ export class DesktopCapture implements ScreenCapture {
       const pending = [...this.waiters.values()];
       this.waiters.clear();
       for (const w of pending) w.resolve(msg);
+      if (pending.length === 0) {
+        const detail = msg.message ?? msg.code ?? 'capture failed';
+        this.onStatus('failed', detail);
+        emitScreenLifecycle({ type: 'failed', instanceId: this.instanceId, detail });
+      }
       return;
     }
     if (msg.type === 'ready' || msg.type === 'selected' || msg.type === 'windows') {
@@ -235,12 +441,12 @@ export class DesktopCapture implements ScreenCapture {
         this.waiters.delete(msg.type);
         w.resolve(msg);
       }
-      if (msg.type === 'selected' && !w && msg.candidates && msg.candidates.length > 0) {
-        this.onCandidates?.(
-          msg.candidates
-            .filter((c): c is { id: number; title?: string } => typeof c?.id === 'number')
-            .map((c) => ({ id: c.id, title: c.title ?? '' })),
-        );
+      if (msg.type === 'selected') {
+        this.windowGone = false;
+        this.emitCandidates(msg.candidates);
+        if (msg.window) {
+          emitScreenLifecycle({ type: 'selected', instanceId: this.instanceId, window: msg.window });
+        }
       }
       return;
     }
@@ -250,17 +456,23 @@ export class DesktopCapture implements ScreenCapture {
     }
     if (msg.type === 'window-gone') {
       this.windowGone = true;
+      emitScreenLifecycle({ type: 'window-gone', instanceId: this.instanceId });
       this.onStatus('stalled', 'captured window is gone');
     }
   }
 
   /** 心跳缺失由 registry 的周期检查驱动（sidecar 每 2s 一拍 tick）。 */
   checkTicks(): void {
-    if (this.exited) return;
+    if (this.destroyed || !this.socket || this.reconnecting) return;
     this.missedTicks += 1;
-    if (this.missedTicks === TICK_STALL) this.onStatus('stalled', 'sidecar heartbeat missing');
+    if (this.missedTicks === TICK_STALL) {
+      this.onStatus('stalled', 'sidecar heartbeat missing');
+      emitScreenLifecycle({ type: 'stalled', instanceId: this.instanceId, detail: 'sidecar heartbeat missing' });
+    }
     if (this.missedTicks >= TICK_DEAD) {
       this.onStatus('failed', 'sidecar heartbeat lost');
+      emitScreenLifecycle({ type: 'failed', instanceId: this.instanceId, detail: 'sidecar heartbeat lost' });
+      emitScreenLifecycle({ type: 'exit', instanceId: this.instanceId });
       void this.destroy();
     }
   }
@@ -270,7 +482,7 @@ export class DesktopCapture implements ScreenCapture {
   }
 
   async resume(): Promise<void> {
-    if (this.exited) return;
+    if (this.destroyed) return;
     this.send({ type: 'resume' });
   }
 
@@ -280,14 +492,42 @@ export class DesktopCapture implements ScreenCapture {
   }
 
   async destroy(): Promise<void> {
-    const child = this.child;
-    this.child = null;
-    if (!child || child.exitCode !== null) return;
-    if (child.stdin?.writable) child.stdin.write(`${JSON.stringify({ type: 'shutdown' })}\n`);
-    await new Promise((r) => setTimeout(r, 1_000));
-    if (child.exitCode === null) child.kill();
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const socket = this.socket;
+    this.socket = null;
+    this.failWaiters(new Error('capture destroyed'));
+    if (socket && !socket.destroyed) {
+      try {
+        socket.write(`${JSON.stringify({ type: 'shutdown' })}\n`);
+        socket.end();
+      } catch {
+        // ignore
+      }
+    }
+    const pid = this.endpointPid ?? this.readEndpoint()?.pid ?? null;
     await new Promise((r) => setTimeout(r, 300));
-    if (child.exitCode === null) child.kill('SIGKILL');
+    if (pid) {
+      try {
+        process.kill(pid, 0);
+        process.kill(pid);
+      } catch {
+        // 已退出
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      try {
+        process.kill(pid, 0);
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // 已退出
+      }
+    }
+    this.removeEndpoint();
+    emitScreenLifecycle({ type: 'destroyed', instanceId: this.instanceId });
   }
 
   get lastFrameAgeMs(): number {
@@ -298,3 +538,6 @@ export class DesktopCapture implements ScreenCapture {
     return this.lastAckAt === 0 ? Number.POSITIVE_INFINITY : Date.now() - this.lastAckAt;
   }
 }
+
+/** sidecar 空闲自退时限（与 Rust 侧一致；仅文档/测试引用）。 */
+export const SIDECAR_IDLE_EXIT_MS = IDLE_EXIT_MS;
