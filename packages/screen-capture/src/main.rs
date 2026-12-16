@@ -7,8 +7,13 @@ use std::time::{Duration, Instant};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::resize;
 use image::{ImageBuffer, Rgb, RgbImage};
+#[cfg(not(target_os = "windows"))]
 use scap::capturer::{Capturer, CapturerBuildError, Options};
-use scap::frame::{Frame, FrameType};
+#[cfg(not(target_os = "windows"))]
+use scap::frame::FrameType;
+#[cfg(target_os = "windows")]
+use scap::frame::BGRAFrame;
+use scap::frame::Frame;
 use scap::Target;
 use serde_json::{json, Value};
 use sysinfo::{Pid, System};
@@ -223,6 +228,20 @@ fn run_capture(
         }
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        let Some(target) = target else {
+            emit_json(json!({ "type": "error", "code": "capture-failed", "message": "no window target" }));
+            return;
+        };
+        if let Err(message) = run_capture_windows(&target, config, stop) {
+            emit_json(json!({ "type": "error", "code": "capture-failed", "message": message }));
+        }
+        return;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
     let options = Options {
         fps: config.fps.load(Ordering::Relaxed).clamp(1, 30),
         target,
@@ -269,6 +288,123 @@ fn run_capture(
         }
     }
     capturer.stop_capture();
+    }
+}
+
+/// Windows 走 windows-capture 直连：scap 的 buffer_crop 在部分显示驱动上会 panic
+/// （GPU 设备实例已暂停），这里整帧读回并把失败作为普通错误返回，不再崩进程。
+#[cfg(target_os = "windows")]
+struct WinFlags {
+    tx: mpsc::SyncSender<Frame>,
+    config: Arc<Config>,
+    last: Instant,
+}
+
+#[cfg(target_os = "windows")]
+struct WinHandler {
+    tx: mpsc::SyncSender<Frame>,
+    config: Arc<Config>,
+    last: Instant,
+}
+
+#[cfg(target_os = "windows")]
+impl windows_capture::capture::GraphicsCaptureApiHandler for WinHandler {
+    type Flags = WinFlags;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+
+    fn new(ctx: windows_capture::capture::Context<Self::Flags>) -> Result<Self, Self::Error> {
+        Ok(Self {
+            tx: ctx.flags.tx,
+            config: ctx.flags.config,
+            last: ctx.flags.last,
+        })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut windows_capture::frame::Frame,
+        _: windows_capture::graphics_capture_api::InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        if self.config.paused.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let fps = self.config.fps.load(Ordering::Relaxed).max(1) as u64;
+        if self.last.elapsed() < Duration::from_millis(1000 / fps) {
+            return Ok(());
+        }
+        self.last = Instant::now();
+        let width = frame.width() as i32;
+        let height = frame.height() as i32;
+        let mut buffer = frame.buffer()?;
+        let data = buffer.as_nopadding_buffer()?.to_vec();
+        let display_time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let _ = self.tx.try_send(Frame::BGRA(BGRAFrame {
+            display_time,
+            width,
+            height,
+            data,
+        }));
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_capture_windows(
+    target: &Target,
+    config: Arc<Config>,
+    stop: Arc<AtomicBool>,
+) -> Result<(), String> {
+    use windows_capture::capture::GraphicsCaptureApiHandler;
+    use windows_capture::settings::{ColorFormat, CursorCaptureSettings, DrawBorderSettings, Settings};
+    use windows_capture::window::Window;
+
+    let Target::Window(w) = target else {
+        return Err("not a window target".into());
+    };
+    let (tx, rx) = mpsc::sync_channel::<Frame>(1);
+    let settings = Settings::new(
+        Window::from_raw_hwnd(w.raw_handle.0),
+        CursorCaptureSettings::WithCursor,
+        DrawBorderSettings::Default,
+        ColorFormat::Bgra8,
+        WinFlags {
+            tx,
+            config: config.clone(),
+            last: Instant::now(),
+        },
+    );
+    let control = WinHandler::start_free_threaded(settings).map_err(|e| e.to_string())?;
+    let mut control = Some(control);
+    let mut error: Option<String> = None;
+    while !stop.load(Ordering::Relaxed) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(frame) => {
+                if let Some(jpeg) = encode(&frame, &config) {
+                    emit_frame(&jpeg);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Some(c) = control.take() {
+                    error = Some(match c.wait() {
+                        Ok(()) => "capture stream ended".to_string(),
+                        Err(e) => format!("{e}"),
+                    });
+                }
+                break;
+            }
+        }
+    }
+    if let Some(c) = control.take() {
+        let _ = c.stop();
+    }
+    match error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
