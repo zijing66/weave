@@ -233,6 +233,10 @@ export type {
   BackupPackage,
   BackupStatusBundle,
   BackupResult,
+  ProcessInjectSettings,
+  ProcessInjectRule,
+  ProcessInjectMatch,
+  ProcessInjectAction,
 } from './settings';
 export type { SearchMessageHit, SearchFileHit, SearchContentHit, SearchResult, MessageContextResult } from './search';
 export type { VisualizationFragment } from './visualizations';

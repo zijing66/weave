@@ -68,8 +68,8 @@ Windows `%APPDATA%\weave\`，macOS/Linux `~/.config/weave/`。三档：`data/` �
 - 三层互不越级：**市场副本层**（`data/market/<id>/` 导入/移除）→ **安装层**（装进项目/全局位）→ **启用层**（开关，关≠卸载）。
 - 包形态（`weave.json` 的 `kind`）：`skill`（`skills/<名>/SKILL.md`）、`rule`（weave 规则包）、`mod`（hooks.json + Register API，宿主 ≥ 2.1.287）、`hook`（classic hooks）、`surface`（裸 commands/agents/skills 解包进项目）。
 - 带 `.claude-plugin/plugin.json` 的 CC 包：启用 = Claude 全局安装 + 项目开关；注册键 `<名>@<市场>`（内置 = `@weave`）。
-- 内置包：weave-user-guide（本手册）、weave-plugin-creator（插件开发指南）、weave-launch / weave-notify / weave-relay / weave-orchestration（启动条目、外发通知、跨会话投递、编排）、八条通用工作法 skill、weave-pet-hatcher、md-lint（markdown 规则）、file-guard / mission-control（mod）。
-- **默认用户级内置 skill**：升级或首次启动时 daemon 自动把 weave-relay / weave-launch / weave-notify / weave-user-guide 按各包 targets 装进 claude / codex / antigravity 的全局 skill 根（`~/.claude/skills/`、`~/.agents/skills/`、`~/.gemini/antigravity-cli/skills/`）；同版本不重装，升级才补缺/刷新副本，失败下次启动重试。其余内置包按需在资源管理启用。
+- 内置包：weave-user-guide（本手册）、weave-plugin-creator（插件开发指南）、weave-launch / weave-notify / weave-relay / weave-orchestration / weave-process-inject（启动条目、外发通知、跨会话投递、编排、进程注入）、八条通用工作法 skill、weave-pet-hatcher、md-lint（markdown 规则）、file-guard / mission-control（mod）。
+- **默认用户级内置 skill**：升级或首次启动时 daemon 自动把 weave-relay / weave-launch / weave-notify / weave-process-inject / weave-user-guide 按各包 targets 装进 claude / codex / antigravity 的全局 skill 根（`~/.claude/skills/`、`~/.agents/skills/`、`~/.gemini/antigravity-cli/skills/`）；同版本不重装，升级才补缺/刷新副本，失败下次启动重试。其余内置包按需在资源管理启用。
 
 ## 排障速查
 

@@ -6,6 +6,7 @@ import { isHarness, type Harness } from '@weavecode/core';
 import { CLAUDE_ASSETS, type ResumeCommandSpec } from '@weavecode/harness';
 import type { WeaveServerDeps } from './server.js';
 import { readDaemonSettings, type TerminalSettings } from './settings.js';
+import { applyProcessInject, withProcessInjectEnv } from './process-inject.js';
 import { defaultProjectOpener, terminalBackendFor } from './opener.js';
 import { hideWindowOf, scheduleHideWindow, type ProjectStorage } from './routes/projects.js';
 import { combinedInstancesOf, combinedLivenessOf } from './liveness.js';
@@ -114,28 +115,31 @@ export async function spawnHeadlessInstance(
   // 帧体积不再随视口附近内容多少波动）。
   const isClaude = meta.harness === 'claude';
   if (isClaude) await ensureClaudeTuiFullscreen();
+  const command = payload.resolvedCommand ?? payload.command;
+  const env = withProcessInjectEnv({
+    ...process.env,
+    ...(payload.launchEnv ?? {}),
+    WEAVE_INSTANCE_ID: instanceId,
+    ...(payload.headlessEnv === false ? {} : { WEAVE_RUNTIME_HEADLESS: '1' }),
+    ...(isClaude
+      ? {
+          CLAUDE_CODE_NO_FLICKER: '1',
+          CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT: '1',
+          CLAUDE_CODE_DISABLE_VIRTUAL_SCROLL: '1',
+        }
+      : {}),
+  });
+  const injected = applyProcessInject(command, payload.args, env);
   try {
     await deps.runtimeSupervisor.spawnInstance(
       {
         instanceId,
-        command: payload.resolvedCommand ?? payload.command,
-        args: payload.args,
+        command,
+        args: injected.args,
         cwd: payload.cwd,
         cols: 100,
         rows: 30,
-        env: {
-          ...process.env,
-          ...(payload.launchEnv ?? {}),
-          WEAVE_INSTANCE_ID: instanceId,
-          ...(payload.headlessEnv === false ? {} : { WEAVE_RUNTIME_HEADLESS: '1' }),
-          ...(isClaude
-            ? {
-                CLAUDE_CODE_NO_FLICKER: '1',
-                CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT: '1',
-                CLAUDE_CODE_DISABLE_VIRTUAL_SCROLL: '1',
-              }
-            : {}),
-        },
+        env: injected.env,
       },
       meta,
       {

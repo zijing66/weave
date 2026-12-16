@@ -33,6 +33,7 @@ export const DEFAULT_USER_SKILLS = [
   'weave-relay',
   'weave-launch',
   'weave-notify',
+  'weave-process-inject',
   'weave-user-guide',
 ] as const;
 

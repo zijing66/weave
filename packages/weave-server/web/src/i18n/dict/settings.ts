@@ -1,6 +1,8 @@
 /** 设置弹窗词条。 */
 export const settingsZh = {
   'settings.title': '设置',
+  'settings.modified': '已修改',
+  'settings.unsavedChanges': '有未保存的修改',
   'settings.sectionGeneral': '通用',
   'settings.sectionService': '服务',
   'settings.sectionData': '数据',
@@ -17,7 +19,7 @@ export const settingsZh = {
   'settings.backupEnabledHint':
     '每天到点打包配置面：项目配置、已装插件与技能清单、编排、RPG 运行态与资源市场（只收 git 管理的文件）。历史会话默认不备。包落数据目录 backups/，滚动保留 7 天。',
   'settings.backupHour': '备份时刻',
-  'settings.backupHourHint': '每天几点打包（0-23 时整点）。改完即刻生效；daemon 启动时若当天档已错过也会补跑一次。',
+  'settings.backupHourHint': '每天几点打包（0-23 时整点）。保存后生效；daemon 启动时若当天档已错过也会补跑一次。',
   'settings.backupHistory': '包含历史会话',
   'settings.backupHistoryHint':
     '把聊天记录（气泡）、上传图片一起备。勾了包会显著变大（GB 级）——备份过程界面会全屏遮罩提示进度。',
@@ -258,6 +260,8 @@ export const settingsZh = {
 
 export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.title': 'Settings',
+  'settings.modified': 'Modified',
+  'settings.unsavedChanges': 'Unsaved changes',
   'settings.sectionGeneral': 'General',
   'settings.sectionService': 'Service',
   'settings.sectionData': 'Data',
@@ -275,7 +279,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
     'Packs the config face daily: project settings, installed plugins & skills, orchestrations, RPG state and the resource market (git-tracked files only). Chat history is not included by default. Archives land in <data>/backups, 7 days rolling retention.',
   'settings.backupHour': 'Backup time',
   'settings.backupHourHint':
-    'Hour of day (0-23) to run. Changes take effect immediately; a missed slot is caught up once on daemon start.',
+    'Hour of day (0-23) to run. Takes effect after saving; a missed slot is caught up once on daemon start.',
   'settings.backupHistory': 'Include chat history',
   'settings.backupHistoryHint':
     'Also pack conversation bubbles and uploaded images. The archive gets large (GB-level) — the UI shows a fullscreen progress overlay while it runs.',

@@ -9,6 +9,7 @@ import * as projectsNs from './projects.js';
 import * as eventsNs from './events.js';
 import * as launchNs from './launch.js';
 import * as notifyNs from './notify.js';
+import * as processInjectNs from './process-inject.js';
 import { WEAVE_VERSION } from '../../version.js';
 
 /**
@@ -103,6 +104,13 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     path: '/mcp/notify',
     tools: notifyNs.NOTIFY_TOOLS,
     callTool: notifyNs.callTool,
+  },
+  {
+    name: 'weave-process-inject',
+    version: WEAVE_VERSION,
+    path: '/mcp/process-inject',
+    tools: processInjectNs.PROCESS_INJECT_TOOLS,
+    callTool: processInjectNs.callTool,
   },
 ];
 export function mcpServerForPath(pathname: string): McpServerDef | null {

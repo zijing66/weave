@@ -950,6 +950,8 @@ function isPublicRequest(
   ) {
     return true;
   }
+  // 进程注入规则域：项目 token 即凭证（路由自把闸：dashboard 凭据或项目 Bearer 均放行）。
+  if (pathname === '/process-inject' || pathname.startsWith('/process-inject/')) return true;
   // 扩展点的外部 webhook 扇入（F1 复活）：同样 token 即凭证（§1.6 接线清单）。
   if (pathname.startsWith('/webhooks/extensions/')) return true;
   // 联邦的对端通道（pairing 交换 / 心跳 / caps 互报 / call 服务门）：per-peer

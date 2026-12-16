@@ -348,6 +348,11 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   /** 按钮反馈（loading → ✅ → 2s 复原），按 key 记状态。 */
   const fb = useActionFeedback();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined);
+  const openSettings = useCallback((section?: string) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
   /** 全局搜索弹层（Ctrl/Cmd+K；顶栏按钮是移动端入口）。 */
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** 资源市场弹层页（顶栏按钮唤起；开闭态不进 URL——先例裁决）。 */
@@ -1175,6 +1180,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         navigate({ kind: 'project', projectId: p.id, category: 'tasks', sessionId: null });
         setMobilePanel(null);
       }}
+      onOpenSettings={openSettings}
       onSelectGlobal={() => {
         navigate({ kind: 'global', category: 'tasks' });
         setMobilePanel(null);
@@ -1338,7 +1344,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
             </Tooltip>
             <Tooltip label={t('app.settingsTooltip')} side="top">
               <button
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => openSettings()}
                 className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800/60 transition-colors"
               >
                 <Settings className="h-4 w-4" />
@@ -1734,7 +1740,14 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
         </div>
       )}
 
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        open={settingsOpen}
+        initialSection={settingsSection}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsSection(undefined);
+        }}
+      />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

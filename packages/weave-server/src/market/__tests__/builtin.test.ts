@@ -107,6 +107,7 @@ describe('内置仓落地（market/builtin）', () => {
       'weave-orchestration',
       'weave-pet-hatcher',
       'weave-plugin-creator',
+      'weave-process-inject',
       'weave-relay',
       'weave-user-guide',
     ]);

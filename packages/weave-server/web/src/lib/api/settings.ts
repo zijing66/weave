@@ -75,6 +75,10 @@ export interface DaemonSettings {
     browser: { maxWidth: number; quality: number; fps: number; transport: 'webrtc' | 'jpeg' };
     desktop: { maxWidth: number; quality: number; fps: number };
   };
+  /** 进程注入规则（mirror of daemon settings；全局管理入口读写 /process-inject）。 */
+  processInject?: ProcessInjectSettings;
+  /** 每日自动备份设置（mirror of daemon settings；统一保存走 PUT /settings）。 */
+  backup?: BackupSettings;
   /** mirror of daemon settings（web 不能 import 含 node:fs 的包；SettingsModal 另有本地扩展）。 */
   sessions?: {
     idleDays: number;
@@ -93,6 +97,33 @@ export interface HtmlExportProfile {
 export interface HtmlExportSettings {
   activeId: string | null;
   profiles: HtmlExportProfile[];
+}
+
+export interface ProcessInjectMatch {
+  command?: string;
+  argsAll?: string[];
+  argsNone?: string[];
+  env?: Record<string, string>;
+}
+
+export interface ProcessInjectAction {
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export interface ProcessInjectRule {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  builtin?: boolean;
+  match: ProcessInjectMatch;
+  inject: ProcessInjectAction;
+}
+
+export interface ProcessInjectSettings {
+  enabled: boolean;
+  rules: ProcessInjectRule[];
 }
 
 /** 桌面宠物窗配置（mirror of `PetSettings` in daemon/settings.ts — 保持同步）。 */
@@ -126,6 +157,8 @@ export interface DaemonSettingsBundle {
   version?: string;
   /** 仓库主页（设置页「关于」展示面）。 */
   repoUrl?: string;
+  /** 内置进程注入规则（设置页草稿态「恢复内置规则」合并用）。 */
+  processInjectBuiltins?: ProcessInjectRule[];
 }
 
 /** user 档采集状态行（GET/PUT /capture；§6-2d 安装即启用，无独立开关位）。 */
@@ -231,5 +264,16 @@ export const settingsApi = {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(config),
+    }),
+  getProcessInject: (): Promise<{ processInject: ProcessInjectSettings }> =>
+    apiFetch<{ processInject: ProcessInjectSettings }>('/process-inject'),
+  putProcessInject: (processInject: ProcessInjectSettings): Promise<{ processInject: ProcessInjectSettings }> =>
+    apiFetch<{ processInject: ProcessInjectSettings }>('/process-inject', {
+      method: 'PUT',
+      body: JSON.stringify(processInject),
+    }),
+  resetProcessInjectBuiltins: (): Promise<{ processInject: ProcessInjectSettings }> =>
+    apiFetch<{ processInject: ProcessInjectSettings }>('/process-inject/reset-builtins', {
+      method: 'POST',
     }),
 };

@@ -117,6 +117,7 @@ import { reapOrphanSidecars } from '../runtime/screen/desktop-capture.js';
 import { pruneFileIndexes } from './project-files.js';
 import { pruneInstallTmp } from '../hooks/plugin-installer.js';
 import { readDaemonSettingsSync, setDaemonSettingsDb } from './settings.js';
+import { syncProcessInjectConfig } from './process-inject.js';
 import { AuthService } from './dashboard-auth.js';
 import {
   RpgRoleRepository,
@@ -211,6 +212,7 @@ async function main(): Promise<void> {
   const db = openDatabase();
   step('openDatabase');
   setDaemonSettingsDb(db); // 配置统一落库：settings 表直连本库（测试可注入覆盖）
+  syncProcessInjectConfig();
   const bindHost = readDaemonSettingsSync().server?.bindHost ?? DEFAULT_BIND_HOST;
   // 单端口 HTTPS（2026-11-23 裁决）：证书是监听的前提，缺失/过期/IP 变了会重签。
   const { cert: ownCertPem } = await ensureDaemonCert();

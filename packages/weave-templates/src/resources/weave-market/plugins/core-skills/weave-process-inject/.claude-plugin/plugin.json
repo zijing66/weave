@@ -1,0 +1,8 @@
+{
+  "name": "weave-process-inject",
+  "version": "0.1.0",
+  "description": "进程注入规则——给 agent 会话启动的进程补参数或环境变量（内置 Chromium CDP 规则），经 weave daemon API 或内置 MCP 读写配置。Process injection rules: append args or set env on processes launched by agent sessions (built-in Chromium CDP rule), via the weave daemon HTTP API or built-in MCP.",
+  "author": {
+    "name": "weave"
+  }
+}

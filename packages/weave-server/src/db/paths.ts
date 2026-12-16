@@ -220,6 +220,11 @@ export function getTerminalVisLedgerPath(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'terminal-vis-ledger.json');
 }
 
+/** 进程注入规则快照（daemon 写、session 的 Node preload hook 读）。 */
+export function getProcessInjectConfigPath(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'process-inject.json');
+}
+
 /**
  * spawn 差集认窗账面（pane/windowId → OS 窗口 HWND + cwd → 最近落子）：自动隐藏
  * 精确通道的依据，落盘后 daemon 重启不用重认窗。

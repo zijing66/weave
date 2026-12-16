@@ -225,6 +225,7 @@ describe('provisionRole', () => {
         'weave-launch',
         'weave-notify',
         'weave-orchestration',
+        'weave-process-inject',
         'weave-projects',
         'weave-sessions',
       ]);

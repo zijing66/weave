@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArchiveRestore, DatabaseBackup, HardDriveDownload, Loader2, X } from 'lucide-react';
-import { api, type BackupStatusBundle, type BackupStatus } from '@/lib/api';
+import { api, type BackupSettings, type BackupStatusBundle, type BackupStatus } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
@@ -21,7 +21,11 @@ import { subscribePush } from '@/lib/sse';
 /** 与服务端 RESTORE_CONFIRM_TEXT 一致的确认词（用户须原样输入）。 */
 const RESTORE_CONFIRM_TEXT = '恢复备份';
 
-export function BackupSection() {
+export function BackupSection(props: {
+  value: BackupSettings;
+  onChange: (next: BackupSettings) => void;
+  dirty?: boolean;
+}) {
   const t = useT();
   const { show } = useToast();
   const [bundle, setBundle] = useState<BackupStatusBundle | null>(null);
@@ -62,19 +66,11 @@ export function BackupSection() {
 
   if (!available) return null;
 
-  const s = bundle?.settings;
+  const s = props.value;
   const st = bundle?.status;
 
-  const patch = async (p: Partial<NonNullable<typeof s>>): Promise<void> => {
-    try {
-      const r = await api.putBackupSettings({
-        ...(s ?? { enabled: true, hour: 1, includeHistory: false, retentionDays: 7 }),
-        ...p,
-      });
-      setBundle((cur) => (cur ? { ...cur, settings: r.settings } : cur));
-    } catch (e) {
-      console.warn('backup settings failed', errorText(e));
-    }
+  const patch = (p: Partial<BackupSettings>): void => {
+    props.onChange({ ...s, ...p });
   };
 
   const run = (): void => {
@@ -119,6 +115,11 @@ export function BackupSection() {
       <div className="mb-1 flex items-center gap-1.5 pb-1.5 border-b border-edge/[0.06]">
         <DatabaseBackup className="h-3.5 w-3.5 text-neutral-500" />
         <h3 className="text-xs font-semibold text-neutral-200">{t('settings.backupTitle')}</h3>
+        {props.dirty && (
+          <span className="ml-auto rounded bg-amber-500/15 px-1.5 py-0.5 text-9 text-amber-300">
+            {t('settings.modified')}
+          </span>
+        )}
       </div>
 
       <div className="space-y-1.5">

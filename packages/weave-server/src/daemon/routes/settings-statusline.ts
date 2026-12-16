@@ -6,12 +6,19 @@ import { readBody, sendJson } from '../http.js';
 import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_DECISION_SETTINGS,
+  DEFAULT_PROCESS_INJECT_SETTINGS,
+  normalizeProcessInject,
   readDaemonSettings,
   writeDaemonSettings,
   terminalPresetsFor,
   webShellChoices,
   type DaemonSettings,
+  type ProcessInjectSettings,
 } from '../settings.js';
+import {
+  mergeBuiltinProcessInjectRules,
+  writeProcessInjectConfig,
+} from '../process-inject.js';
 import { readAiKey, writeAiKey } from '../ai-config.js';
 import { readDecisionKey, writeDecisionKey } from '../decision-config.js';
 import { accessUrls } from '../tls.js';
@@ -96,6 +103,8 @@ export async function handleSettingsRoutes(
         // 「关于」展示面：版本与仓库主页（设置页只读，不进保存流程）。
         version: WEAVE_VERSION,
         repoUrl: 'https://github.com/zijing66/weave',
+        // 内置进程注入规则（设置页「恢复内置规则」在草稿态合并用，保存统一走 PUT /settings）。
+        processInjectBuiltins: DEFAULT_PROCESS_INJECT_SETTINGS.rules,
       });
       return true;
     }
@@ -138,7 +147,12 @@ export async function handleSettingsRoutes(
         // 整段替换会把缺席字段打回默认值（enabled 丢 → 窗被误关）。
         pet: body.pet ? { ...current.pet, ...body.pet } : current.pet,
         preview: body.preview ? { ...current.preview, ...body.preview } : current.preview,
+        backup: body.backup ? { ...current.backup, ...body.backup } : current.backup,
+        processInject: body.processInject
+          ? normalizeProcessInject(body.processInject)
+          : current.processInject,
       } as DaemonSettings);
+      writeProcessInjectConfig(saved.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS);
       // 保留期等事件策略改动即刻生效：重置被动清理天标记，下一条事件写入
       // 就按新配置重扫（否则要等次日跨天）。
       deps.hookEvents?.resetPrune();
@@ -154,6 +168,58 @@ export async function handleSettingsRoutes(
       sendJson(res, 200, withApiKeyStatus(saved, deps.aiKeyPath, deps.decisionKeyPath));
       return true;
     }
+  }
+
+  // --- 进程注入规则（全局管理配置入口 + 内置 MCP 配置口） ---
+  if (pathname === '/process-inject' || pathname.startsWith('/process-inject/')) {
+    if (deps.auth && !deps.auth.isAuthenticated(req.headers)) {
+      const header = req.headers['authorization'];
+      const token = typeof header === 'string' ? header.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() : undefined;
+      if (!token || !deps.projects.getByToken(token)) {
+        sendJson(res, 401, { error: 'Unauthorized' });
+        return true;
+      }
+    }
+  }
+  if (pathname === '/process-inject') {
+    if (req.method === 'GET') {
+      const current = await readDaemonSettings();
+      sendJson(res, 200, {
+        processInject: current.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS,
+      });
+      return true;
+    }
+    if (req.method === 'PUT') {
+      let body: ProcessInjectSettings;
+      try {
+        body = JSON.parse(await readBody(req)) as ProcessInjectSettings;
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+        return true;
+      }
+      const current = await readDaemonSettings();
+      const saved = await writeDaemonSettings({
+        ...current,
+        processInject: normalizeProcessInject(body),
+      });
+      const processInject = saved.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS;
+      writeProcessInjectConfig(processInject);
+      deps.dataBus?.emit({ key: 'settings' });
+      sendJson(res, 200, { processInject });
+      return true;
+    }
+  }
+  if (pathname === '/process-inject/reset-builtins' && req.method === 'POST') {
+    const current = await readDaemonSettings();
+    const next = mergeBuiltinProcessInjectRules(
+      current.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS,
+    );
+    const saved = await writeDaemonSettings({ ...current, processInject: next });
+    const processInject = saved.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS;
+    writeProcessInjectConfig(processInject);
+    deps.dataBus?.emit({ key: 'settings' });
+    sendJson(res, 200, { processInject });
+    return true;
   }
 
   // --- cross-platform directory browsing (powers the web folder picker) ---

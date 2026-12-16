@@ -240,6 +240,7 @@ describe('toolkit-scan 识别与发现', () => {
       'weave-orchestration',
       'weave-pet-hatcher',
       'weave-plugin-creator',
+      'weave-process-inject',
       'weave-relay',
       'weave-user-guide',
     ]);

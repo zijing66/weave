@@ -54,4 +54,10 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
       '外发通知：发送组（任意内容发企微/飞书/钉钉群、飞书/钉钉应用、邮件，文本/Markdown/图片/文件/链接/卡片）+ 控制组（通道与三级通道选择/目标群增删改，仅 superagent 项目）；daemon 托管的 Streamable HTTP MCP；仅本机。Outbound notify: send group (any content to WeCom/Lark/DingTalk groups, Lark/DingTalk app bots, email as text/markdown/image/file/link/card) + control group (channel & scope/target management, superagent project only).',
     path: '/mcp/notify',
   },
+  {
+    name: 'weave-process-inject',
+    description:
+      '进程注入规则：读取/保存/增删改规则与恢复内置规则（给 agent 会话启动的进程补参数或环境变量，内置 Chromium CDP 规则）；daemon 托管的 Streamable HTTP MCP；仅本机。Process injection rules: read/save/add/update/delete rules and restore built-ins (append args or set env on processes launched by agent sessions; built-in Chromium CDP rule).',
+    path: '/mcp/process-inject',
+  },
 ];

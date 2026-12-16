@@ -8,6 +8,7 @@ import {
   type HtmlExportSettings,
   type Locale,
   type PetRow,
+  type ProcessInjectRule,
   type SessionRow,
   type SessionUploadsResult,
   type TerminalPreset,
@@ -16,7 +17,7 @@ import {
   type VisualizationStats,
 } from '@/lib/api';
 import { Input } from '@/components/ui/input';
-import { useI18n } from '@/i18n/I18nProvider';
+import { useI18n, useT } from '@/i18n/I18nProvider';
 import { SUPPORTED_LOCALES, LOCALE_NATIVE_NAMES } from '@/i18n/locale';
 import { zh, type MessageKey } from '@/i18n/dict';
 import {
@@ -43,6 +44,7 @@ import {
   Power,
   RefreshCw,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
@@ -72,6 +74,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { NotifyChannelsSection } from '@/components/NotifyChannelsSection';
 import { FederationSection } from '@/components/FederationSection';
 import { BackupSection } from '@/components/BackupSection';
+import { ProcessInjectSection } from '@/components/ProcessInjectModal';
 import { useToast } from '@/components/Toast';
 import {
   ensurePushSubscribed,
@@ -143,6 +146,7 @@ const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
   { id: 'sessions', key: 'settings.sectionSessions', icon: Clock },
   { id: 'preview', key: 'settings.sectionPreview', icon: Monitor },
   { id: 'data', key: 'settings.sectionData', icon: Database },
+  { id: 'processInject', key: 'processInject.title', icon: SlidersHorizontal },
   { id: 'backup', key: 'settings.backupTitle', icon: DatabaseBackup },
   { id: 'notify', key: 'settings.sectionNotify', icon: Bell },
   { id: 'pet', key: 'settings.sectionPet', icon: Cat },
@@ -160,8 +164,9 @@ const ABOUT_SECTION: { id: string; key: MessageKey; icon: LucideIcon } = {
 
 /** 分段容器：卡片壳（比弹窗本体沉一档的内嵌卡，段边界一眼可辨）+ 标题行 +
  *  内容；id 供导航锚点与滚动跟随观察。 */
-function SettingsSection(props: { id: string; icon: LucideIcon; title: string; children: ReactNode }) {
+function SettingsSection(props: { id: string; icon: LucideIcon; title: string; dirty?: boolean; children: ReactNode }) {
   const Icon = props.icon;
+  const t = useT();
   return (
     <section
       id={`settings-section-${props.id}`}
@@ -171,6 +176,11 @@ function SettingsSection(props: { id: string; icon: LucideIcon; title: string; c
       <div className="mb-3 flex items-center gap-1.5 pb-1.5 border-b border-edge/[0.06]">
         <Icon className="h-3.5 w-3.5 text-neutral-500" />
         <h3 className="text-xs font-semibold text-neutral-200">{props.title}</h3>
+        {props.dirty && (
+          <span className="ml-auto rounded bg-amber-500/15 px-1.5 py-0.5 text-9 text-amber-300">
+            {t('settings.modified')}
+          </span>
+        )}
       </div>
       <div className="space-y-4">{props.children}</div>
     </section>
@@ -186,6 +196,7 @@ function FieldLabel(props: { children: ReactNode }) {
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  initialSection?: string;
 }
 
 /**
@@ -252,9 +263,13 @@ function SecretKeyInput(props: {
  * Everything is persisted together on 保存 — one atomic PUT, then the whole
  * UI switches immediately via the i18n context.
  */
-export function SettingsModal({ open, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, onClose, initialSection }: SettingsModalProps) {
   const { locale, t, setLocale } = useI18n();
   const [settings, setSettings] = useState<DaemonSettingsExt | null>(null);
+  const [baseline, setBaseline] = useState<DaemonSettingsExt | null>(null);
+  const [baselineAiKey, setBaselineAiKey] = useState('');
+  const [baselineDecisionKey, setBaselineDecisionKey] = useState('');
+  const [processInjectBuiltins, setProcessInjectBuiltins] = useState<ProcessInjectRule[]>([]);
   const [presets, setPresets] = useState<Array<{ id: TerminalPreset; label: string }>>([]);
   const [webShells, setWebShells] = useState<WebShellChoice[]>([]);
   const [platform, setPlatform] = useState('');
@@ -298,6 +313,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const fb = useActionFeedback();
   const { show } = useToast();
   const scale = useFontScale();
+  const [scaleDraft, setScaleDraft] = useState(scale);
   /** 左栏导航高亮：滚动跟随——最后一个越过容器顶部阈值的分段；触底则钉在最后一段。 */
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [activeSection, setActiveSection] = useState('general');
@@ -536,9 +552,13 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       .then((r) => {
         const s = r.settings as DaemonSettingsExt;
         setSettings(s);
+        setBaseline(JSON.parse(JSON.stringify(s)) as DaemonSettingsExt);
         // key 回显：服务端随 GET 返回已存值（掩码展示，眼睛可切明文）
         setApiKeyInput(s.ai?.apiKey ?? '');
         setDecisionKeyInput(s.decision?.apiKey ?? '');
+        setBaselineAiKey(s.ai?.apiKey ?? '');
+        setBaselineDecisionKey(s.decision?.apiKey ?? '');
+        setProcessInjectBuiltins(r.processInjectBuiltins ?? []);
         setPresets(r.presets);
         setWebShells(r.webShells ?? []);
         setPlatform(r.platform);
@@ -554,7 +574,16 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   useEffect(() => {
     if (!open) return;
     loadSettings();
-  }, [open, loadSettings]);
+    setScaleDraft(scale);
+  }, [open, loadSettings, scale]);
+
+  useEffect(() => {
+    if (!open) return;
+    const target = initialSection ?? 'general';
+    setActiveSection(target);
+    const timer = window.setTimeout(() => jumpToSection(target), 0);
+    return () => window.clearTimeout(timer);
+  }, [open, initialSection, jumpToSection]);
 
   // 设置被别处写（另一个页签保存）→ 服务端推 invalidate('settings')；只在弹窗
   // 打开时重拉，关着不用管。写路径自身的刷新在 handleSave 里，不必等这一枪。
@@ -586,6 +615,37 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   });
 
   if (!open) return null;
+
+  const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  const dirtySections = new Set<string>();
+  if (settings && baseline) {
+    if (settings.locale !== baseline.locale || scaleDraft !== scale) dirtySections.add('general');
+    if (
+      !eq(settings.terminal, baseline.terminal) ||
+      !eq(settings.terminalFocus, baseline.terminalFocus) ||
+      !eq(settings.hooks, baseline.hooks) ||
+      !eq(settings.startup, baseline.startup)
+    ) {
+      dirtySections.add('service');
+    }
+    if (!eq(settings.sessions, baseline.sessions)) dirtySections.add('sessions');
+    if (!eq(settings.preview, baseline.preview)) dirtySections.add('preview');
+    if (!eq(settings.events, baseline.events)) dirtySections.add('data');
+    if (!eq(settings.processInject, baseline.processInject)) dirtySections.add('processInject');
+    if (!eq(settings.backup, baseline.backup)) dirtySections.add('backup');
+    if (!eq(settings.pet, baseline.pet)) dirtySections.add('pet');
+    if (!eq(settings.federation, baseline.federation)) dirtySections.add('federation');
+    if (
+      !eq(settings.ai, baseline.ai) ||
+      !eq(settings.decision, baseline.decision) ||
+      apiKeyInput !== baselineAiKey ||
+      decisionKeyInput !== baselineDecisionKey
+    ) {
+      dirtySections.add('ai');
+    }
+    if (!eq(settings.htmlExport, baseline.htmlExport)) dirtySections.add('export');
+  }
+  const anyDirty = dirtySections.size > 0;
 
   // 只有存储账目要等统计返回来（扫面板两枪）；其余分段字段都有兜底值，直出。
   const storageLoading = overview === null || unref === null;
@@ -656,9 +716,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           : {}),
       };
       const saved = await api.putDaemonSettings(payload as DaemonSettings);
-      setSettings(saved as DaemonSettingsExt);
-      setApiKeyInput((saved as DaemonSettingsExt).ai?.apiKey ?? '');
-      setDecisionKeyInput((saved as DaemonSettingsExt).decision?.apiKey ?? '');
+      const savedExt = saved as DaemonSettingsExt;
+      setSettings(savedExt);
+      setBaseline(JSON.parse(JSON.stringify(savedExt)) as DaemonSettingsExt);
+      setApiKeyInput(savedExt.ai?.apiKey ?? '');
+      setDecisionKeyInput(savedExt.decision?.apiKey ?? '');
+      setBaselineAiKey(savedExt.ai?.apiKey ?? '');
+      setBaselineDecisionKey(savedExt.decision?.apiKey ?? '');
+      if (scaleDraft !== scale) setFontScale(scaleDraft);
       setLocale(saved.locale);
       onClose();
     } catch (e) {
@@ -712,12 +777,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 >
                   <Icon className="h-3.5 w-3.5" />
                   {t(s.key)}
+                  {dirtySections.has(s.id) && (
+                    <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                  )}
                 </button>
               );
             })}
           </nav>
           <div ref={scrollRef} onScroll={onContentScroll} className="min-w-0 flex-1 overflow-y-auto p-4 space-y-6">
-          <SettingsSection id="general" icon={Settings} title={t('settings.sectionGeneral')}>
+          <SettingsSection id="general" icon={Settings} title={t('settings.sectionGeneral')} dirty={dirtySections.has('general')}>
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
               <Languages className="h-3.5 w-3.5 text-neutral-500" />
@@ -741,18 +809,18 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </label>
             <div className="flex items-center gap-2">
               <NumberStepper
-                value={scale}
+                value={scaleDraft}
                 min={FONT_SCALE_MIN}
                 max={FONT_SCALE_MAX}
                 step={FONT_SCALE_STEP}
-                onChange={setFontScale}
+                onChange={setScaleDraft}
                 title={t('settings.fontScale')}
               />
               <span className="text-11 text-neutral-500">%</span>
-              {scale !== 100 && (
+              {scaleDraft !== 100 && (
                 <button
                   type="button"
-                  onClick={() => setFontScale(100)}
+                  onClick={() => setScaleDraft(100)}
                   className="rounded-lg bg-neutral-800 px-2 py-1 text-11 text-neutral-300 hover:bg-neutral-700"
                 >
                   {t('settings.fontScaleReset')}
@@ -762,7 +830,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
           </SettingsSection>
 
-          <SettingsSection id="service" icon={Server} title={t('settings.sectionService')}>
+          <SettingsSection id="service" icon={Server} title={t('settings.sectionService')} dirty={dirtySections.has('service')}>
 
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
@@ -966,7 +1034,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </SettingsSection>
 
           {/* 会话策略（从数据段拆出）：保留/收纳/自动拉起都是会话行为，不是数据清理。 */}
-          <SettingsSection id="sessions" icon={Clock} title={t('settings.sectionSessions')}>
+          <SettingsSection id="sessions" icon={Clock} title={t('settings.sectionSessions')} dirty={dirtySections.has('sessions')}>
 
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
@@ -1077,7 +1145,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
           </SettingsSection>
 
-          <SettingsSection id="preview" icon={Monitor} title={t('settings.sectionPreview')}>
+          <SettingsSection id="preview" icon={Monitor} title={t('settings.sectionPreview')} dirty={dirtySections.has('preview')}>
           <p className="text-11 text-neutral-500">{t('settings.previewHint')}</p>
 
           {(
@@ -1127,7 +1195,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
           </SettingsSection>
 
-          <SettingsSection id="data" icon={Database} title={t('settings.sectionData')}>
+          <SettingsSection id="data" icon={Database} title={t('settings.sectionData')} dirty={dirtySections.has('data')}>
 
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
@@ -1433,8 +1501,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
           </SettingsSection>
 
+          <SettingsSection id="processInject" icon={SlidersHorizontal} title={t('processInject.title')} dirty={dirtySections.has('processInject')}>
+            <ProcessInjectSection
+              value={settings?.processInject ?? { enabled: true, rules: [] }}
+              onChange={(next) => setSettings((s) => (s ? { ...s, processInject: next } : s))}
+              builtins={processInjectBuiltins}
+            />
+          </SettingsSection>
+
           {/* 每日自动备份：设置 + 手动触发 + 包列表；备份中全屏 loading 由 App 层盖 */}
-          <BackupSection />
+          <BackupSection
+            value={settings?.backup ?? { enabled: true, hour: 1, includeHistory: false, retentionDays: 7 }}
+            onChange={(next) => setSettings((s) => (s ? { ...s, backup: next } : s))}
+            dirty={dirtySections.has('backup')}
+          />
 
           <SettingsSection id="notify" icon={Bell} title={t('settings.sectionNotify')}>
 
@@ -1465,7 +1545,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <NotifyChannelsSection />
           </SettingsSection>
 
-          <SettingsSection id="pet" icon={Cat} title={t('settings.sectionPet')}>
+          <SettingsSection id="pet" icon={Cat} title={t('settings.sectionPet')} dirty={dirtySections.has('pet')}>
 
           {/* 桌面宠物窗：开关 + 选宠 + 提醒。保存走统一的 handleSave（PUT /settings）。 */}
           <div className="space-y-1.5">
@@ -1535,11 +1615,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
           </SettingsSection>
 
-          <SettingsSection id="federation" icon={Globe} title={t('settings.sectionFederation')}>
+          <SettingsSection id="federation" icon={Globe} title={t('settings.sectionFederation')} dirty={dirtySections.has('federation')}>
             <FederationSection enabled={settings?.federation?.enabled ?? false} discovery={settings?.federation?.discovery ?? false} autoAccept={settings?.federation?.autoAccept ?? false} onChange={(patch) => setSettings((s) => (s === null ? s : { ...s, federation: { ...(s.federation ?? { discovery: false, enabled: false }), ...patch } }))} />
           </SettingsSection>
 
-          <SettingsSection id="ai" icon={Sparkles} title={t('settings.sectionAi')}>
+          <SettingsSection id="ai" icon={Sparkles} title={t('settings.sectionAi')} dirty={dirtySections.has('ai')}>
 
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
@@ -1702,7 +1782,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
           </SettingsSection>
 
-          <SettingsSection id="export" icon={FileCode} title={t('settings.sectionExport')}>
+          <SettingsSection id="export" icon={FileCode} title={t('settings.sectionExport')} dirty={dirtySections.has('export')}>
 
           {/* HTML 导出自定义头：多份保存、一份在用；导出时原样注入到 </head> 前。
               这里只编辑**文本**——片段绝不在 dashboard 里渲染或执行。 */}
@@ -1841,7 +1921,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
         <footer className="shrink-0 border-t border-edge/[0.06] px-4 py-2.5 flex items-center gap-2 frosted">
           <span className="flex-1 text-11 text-neutral-500">
-            {settings === null && !error ? t('common.loading') : ''}
+            {settings === null && !error
+              ? t('common.loading')
+              : anyDirty
+                ? t('settings.unsavedChanges')
+                : ''}
           </span>
           <button
             onClick={onClose}
@@ -1851,7 +1935,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </button>
           <button
             onClick={() => void handleSave()}
-            disabled={settings === null || saving}
+            disabled={settings === null || saving || !anyDirty}
             className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {saving ? t('common.saving') : t('common.save')}

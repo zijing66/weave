@@ -44,6 +44,8 @@ init 的写文件纪律：`.weave/` 内 weave 自有文件可刷新、用户文�
 
 **AI 助手**（dashboard 右下角浮层，配置齐才显示）：服务端代理转发到 OpenAI 兼容端点（`POST {baseUrl}/chat/completions`），流式增量转自家 `{delta}/{done}/{error}` 帧；网关不支持流式时自动记 24 小时并降级非流式；api key 只写不回显。
 
+**进程注入（全局配置化）**：全局管理卡片实时画面按钮右侧配置入口 → 打开全局设置弹窗并定位进程注入段（左侧导航可切到全部设置段）；规则按可执行文件名/参数/环境变量匹配，给 agent 会话启动的进程追加参数或写入环境变量——注入参数按同名 flag 幂等、env 覆盖；内置 `builtin-cdp-chromium` 给带 `--remote-debugging-pipe` 且无 `--remote-debugging-port` 的 Chromium 补 `--remote-debugging-port=0`，让 Playwright 等工具启动的浏览器可被实时画面发现。覆盖 Runtime Host 会话、launch 条目及其 Node 后代进程（外部终端窗口不保证）。全局设置弹窗所有设置项（含进程注入、每日备份、字号缩放）为草稿态，修改后显示「已修改」标记，点击保存统一 `PUT /settings` 全量生效；通知通道 CRUD/测试、数据清理、备份运行/还原等动作类操作仍即时执行。配置经 `GET/PUT /process-inject`、`POST /process-inject/reset-builtins`（dashboard 凭据或项目 token）、内置 MCP `weave-process-inject` 六工具、内置 skill `weave-process-inject` 暴露给 agent 直接读写。
+
 **设置面**：`server.bindHost`（默认 `0.0.0.0`，可改回 `127.0.0.1`；daemon 恒单端口 HTTPS，HTTP 已下线）、`ai.baseUrl` / `ai.model` / `ai.apiKey`（只写，GET 只回 `apiKeySet`）、`preview.browser` / `preview.desktop`（宽度上限 320–1920 / 质量 10–100 / 帧率 1–60，浏览器源另有传输 `webrtc|jpeg`；缺省浏览器 1280/60/30/webrtc、桌面 1280/60/15；项目可用 `.weave/preview.json` 覆盖、会话工具栏再临时覆盖）、终端后端预设。
 
 **资源管理三层**（互不越级）：①市场副本层——资源市场侧栏导入 / 移除（`market/<id>/` 副本，移除插件装面副本有破坏性确认；本地目录导入走跨平台目录树选择器，顶部一行完整绝对路径——树里勾选即在其中显示，也可直接粘贴路径加入选择）；②安装/卸载层——装到项目 skills / 文件资产 / MCP / 工具箱包 / 全局个人 skills / harness 插件注册表；③启用/停用层——包开关 / settings 落盘。**工具箱**五形态包：`skill` / `rule` / `mod`（hooks 规则 + 处理器）/ `hook` / `surface`（裸 agents/commands 解包进项目 `.claude/`）。**全局文件资产**：`~/.claude`、`~/.codex` 下受控白名单文件树管理。市场更新检查（`check-updates`）与刷新（`refresh`）。**默认用户级内置 skill**：升级或首次启动时自动把 `weave-relay` / `weave-launch` / `weave-notify` / `weave-user-guide` 按 targets 装进 claude / codex / antigravity 的全局 skill 根（同版本不重装，升级才补缺/刷新；其余内置包仍按需启用）。

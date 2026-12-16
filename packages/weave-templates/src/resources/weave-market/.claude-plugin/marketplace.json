@@ -102,6 +102,12 @@
       "source": "./plugins/core-skills/weave-notify"
     },
     {
+      "name": "weave-process-inject",
+      "description": "进程注入规则——给 agent 会话启动的进程补参数或环境变量（内置 Chromium CDP 规则），经 weave daemon API 或内置 MCP 读写配置。Process injection rules: append args or set env on processes launched by agent sessions (built-in Chromium CDP rule), via the weave daemon HTTP API or built-in MCP.",
+      "version": "0.1.0",
+      "source": "./plugins/core-skills/weave-process-inject"
+    },
+    {
       "name": "weave-pet-hatcher",
       "description": "孵化 weave 桌面宠物——生成精灵图、拼装 codex 兼容 v2 图集、校验并装进 pets 数据目录。Hatch a weave desktop pet: generate spritesheet rows, assemble the v2 atlas, validate, and install.",
       "version": "0.1.0",

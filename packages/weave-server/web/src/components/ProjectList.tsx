@@ -168,6 +168,8 @@ interface ProjectListProps {
   factoryStateOf?: (projectId: number) => ActionState;
   /** 「项目」标题旁的添加按钮：弹目录选择器注册新项目（App 执行）。 */
   onAddProject?: () => void;
+  /** 打开全局设置弹窗（全局管理卡配置入口）；section 指定初始分段。 */
+  onOpenSettings?: (section?: string) => void;
 }
 
 /** One open context-menu instance: screen position + target project. */
@@ -305,6 +307,7 @@ export function ProjectList({
   onRefreshFactory,
   factoryStateOf,
   onAddProject,
+  onOpenSettings,
 }: ProjectListProps) {
   const t = useT();
   const { show } = useToast();
@@ -708,6 +711,9 @@ export function ProjectList({
           <div className="flex items-center gap-1 px-2 pb-1 pl-9">
             <QuickButton tooltip={t('preview.open')} onClick={() => openPreviewWall()}>
               <Monitor className="h-3.5 w-3.5" />
+            </QuickButton>
+            <QuickButton tooltip={t('processInject.open')} onClick={() => onOpenSettings?.('processInject')}>
+              <Settings className="h-3.5 w-3.5" />
             </QuickButton>
           </div>
         </div>

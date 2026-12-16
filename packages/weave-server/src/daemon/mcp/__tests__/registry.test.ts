@@ -12,6 +12,7 @@ import { toolRequest as projectsToolRequest, PROJECTS_TOOLS } from '../projects.
 import { toolRequest as eventsToolRequest, EVENTS_TOOLS } from '../events.js';
 import { toolRequest as launchToolRequest, LAUNCH_TOOLS } from '../launch.js';
 import { toolRequest as notifyToolRequest, NOTIFY_TOOLS } from '../notify.js';
+import { toolRequest as processInjectToolRequest, PROCESS_INJECT_TOOLS } from '../process-inject.js';
 
 /**
  * MCP-1 对账测试（「及时更新」的机器侧底线）：每个工具转发的 path 必须命中
@@ -389,7 +390,7 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('内置 MCP 目录 = 六枚内置服务（user 档）', () => {
+  it('内置 MCP 目录 = 七枚内置服务（user 档）', () => {
     expect(MCP_SERVERS.map((s) => s.path)).toEqual([
       '/mcp',
       '/mcp/sessions',
@@ -397,6 +398,7 @@ describe('MCP 注册表', () => {
       '/mcp/events',
       '/mcp/launch',
       '/mcp/notify',
+      '/mcp/process-inject',
     ]);
   });
 
@@ -604,7 +606,7 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('对账：weave-projects / weave-events / weave-launch / weave-notify 每个工具转发的请求都命中 daemon 路由（非 404）', { timeout: 30_000 }, async () => {
+  it('对账：weave-projects / weave-events / weave-launch / weave-notify / weave-process-inject 每个工具转发的请求都命中 daemon 路由（非 404）', { timeout: 30_000 }, async () => {
     const { openDatabase } = await import('../../../db/db.js');
     const { ProjectRepository } = await import('../../../repositories/projects.js');
     const { NotifyChannelRepository } = await import('../../../repositories/notify-channels.js');
@@ -669,6 +671,18 @@ describe('MCP 注册表', () => {
       notify_scope_set: { projectId, channelIds: [] },
       notify_capabilities: {},
     };
+    const PROCESS_INJECT_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
+      process_inject_get: {},
+      process_inject_save: { enabled: true, rules: [] },
+      process_inject_add_rule: {
+        name: 'recon',
+        match: { command: 'echo' },
+        inject: { args: ['--x'] },
+      },
+      process_inject_update_rule: { id: 'builtin-cdp-chromium', enabled: false },
+      process_inject_delete_rule: { id: 'missing-rule' },
+      process_inject_reset_builtins: {},
+    };
     try {
       // launch 对账要真 entryId（业务 404 与死路由 404 不可分）：先落两条真条目
       const entryIds: string[] = [];
@@ -693,6 +707,7 @@ describe('MCP 注册表', () => {
         [eventsToolRequest, EVENT_SAMPLE_ARGS, EVENTS_TOOLS],
         [launchToolRequest, LAUNCH_SAMPLE_ARGS, LAUNCH_TOOLS],
         [notifyToolRequest, NOTIFY_SAMPLE_ARGS, NOTIFY_TOOLS],
+        [processInjectToolRequest, PROCESS_INJECT_SAMPLE_ARGS, PROCESS_INJECT_TOOLS],
       ] as const) {
         for (const tool of tools) {
           const req = toolRequest(tool.name, sample[tool.name] ?? {});
