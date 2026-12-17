@@ -13,6 +13,7 @@ import {
   isNarrating,
   failedTail,
   insertNarrationSegs,
+  liveEntriesOf,
   mergeNewestPage,
   promoteNarration,
   reconcileNarrationSegs,
@@ -460,7 +461,10 @@ export function useConvThread(deps: {
    *  不进滚动带——prompt 全文已是气泡内容，状态条再滚一遍是重复（task-notification
    *  例外：它是子代理返回通知，不是用户说的话）。 */
   const liveAnchor = useMemo(
-    () => [...thread].reverse().find((e) => e.role === 'user')?.eventId ?? 0,
+    () =>
+      [...thread]
+        .reverse()
+        .find((e) => e.role === 'user' && e.eventId !== undefined)?.eventId ?? 0,
     [thread],
   );
   /** 滚动带当前那条事件（状态条展开的明细对象），liveText 即它的摘要。 */
@@ -474,11 +478,18 @@ export function useConvThread(deps: {
     return null;
   }, [liveEvents, liveAnchor]);
   const liveText = liveEvent ? summarizeEvent(liveEvent).trim() : null;
+  /** 生成中事件的气泡化（复用过程输出叠层）：只在生成中、且本轮锚在手时挂出。
+   *  只并入 visible、不进 thread——tail 仍是用户那条，generating 判据不被自己打断。 */
+  const liveEntries = useMemo(
+    () => (generating && liveAnchor > 0 ? liveEntriesOf(liveEvents, liveAnchor) : []),
+    [generating, liveEvents, liveAnchor],
+  );
   /** 尾部签名 = 尾条 + 队列尾行 + 在途尾行：「生成中…」那行一出现也是尾部进了新内容，
    *  只认尾条键会让刚发送时气泡滚到了底、提示行却留在视口外（下次打开才对）；刚发出的
-   *  消息先以队列气泡露面，那一行也是尾部。 */
+   *  消息先以队列气泡露面，那一行也是尾部。生成中的 live 气泡也算尾部（新事件到达即跟随）。 */
+  const liveTailKey = liveEntries[liveEntries.length - 1]?.key ?? '';
   const queueSig = outbox.map((m) => `${m.id}:${m.status}${m.stalled === true ? '!' : ''}`).join(',');
-  const tailSig = `${tail?.key ?? ''}|${queueSig}|${generating ? 'g' : ''}${interrupted ? 'i' : ''}${
+  const tailSig = `${tail?.key ?? ''}|${liveTailKey}|${queueSig}|${generating ? 'g' : ''}${interrupted ? 'i' : ''}${
     answerPending ? 'a' : ''
   }`;
 
@@ -559,7 +570,10 @@ export function useConvThread(deps: {
     void api.markSessionRead(sessionId, tail).catch(() => {});
   }, [entries, sessionId]);
 
-  const visible = useMemo(() => filterThread(thread, filter), [thread, filter]);
+  const visible = useMemo(() => {
+    const base = filterThread(thread, filter);
+    return filter === 'all' || filter === 'assistant' ? [...base, ...liveEntries] : base;
+  }, [thread, filter, liveEntries]);
   const reloadConversation = useCallback(async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
   }, [queryClient, sessionId]);

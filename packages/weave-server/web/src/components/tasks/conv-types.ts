@@ -81,6 +81,8 @@ export interface ConvEntry {
   preQuestion?: boolean;
   /** 旁白：转录补采的中间 assistant 输出（Stop.lam 之外的段落，没有自己的事件）。 */
   narration?: boolean;
+  /** 工具调用（生成中 live 事件里的工具类事件）：tag 用「工具调用」，其余旁白仍是「过程输出」。 */
+  toolCall?: boolean;
   /** 曾是旁白段、被升格为回答气泡（显式轮次末段）：收尾 Stop 还没落时它仍是
    *  「过程输出」——「生成中…」判据认它，别当已回话。 */
   narrated?: boolean;

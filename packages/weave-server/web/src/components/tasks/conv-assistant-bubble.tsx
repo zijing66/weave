@@ -74,7 +74,9 @@ export function ConvAssistantBubble({
                 // 叠层的下层卡边）——半透明底色在白底上被读成「没上色」
                 m.failed
                   ? 'border-red-500/40 bg-red-950'
-                  : 'border-edge/[0.1] bg-neutral-900',
+                  : m.toolCall === true
+                    ? 'border-teal-500/30 bg-teal-950'
+                    : 'border-edge/[0.1] bg-neutral-900',
                 // 被回退的段落：红虚线框 + 保留展示（一眼看出已退场）。整块不再降
                 // 不透明度（用户裁决：气泡不要半透明），只靠虚线认；线宽与普通气泡
                 // 同为 1px，靠颜色提亮而不是加粗
@@ -95,8 +97,15 @@ export function ConvAssistantBubble({
                   </span>
                 )}
                 {m.narration === true && (
-                  <span className="shrink-0 rounded bg-neutral-500/15 px-1 py-px text-10 font-medium text-neutral-400">
-                    {t('tasks.convNarration')}
+                  <span
+                    className={cn(
+                      'shrink-0 rounded px-1 py-px text-10 font-medium',
+                      m.toolCall === true
+                        ? 'bg-teal-500/15 text-teal-300'
+                        : 'bg-neutral-500/15 text-neutral-400',
+                    )}
+                  >
+                    {t(m.toolCall === true ? 'tasks.tool_call' : 'tasks.convNarration')}
                   </span>
                 )}
                 {vizSegs && (

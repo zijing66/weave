@@ -277,7 +277,10 @@ export function NarrationStack({
               key={i}
               aria-hidden
               className={cn(
-                'absolute rounded-lg border border-edge/[0.14] bg-neutral-800/40',
+                'absolute rounded-lg border',
+                seg.toolCall === true
+                  ? 'border-teal-500/25 bg-teal-800/40'
+                  : 'border-edge/[0.14] bg-neutral-800/40',
                 // 深层更淡：牌堆的远近感
                 i === 0 ? 'opacity-70' : i === 1 ? 'opacity-45' : i === 2 ? 'opacity-25' : 'opacity-15',
               )}
@@ -296,7 +299,10 @@ export function NarrationStack({
             key={seg.key}
             {...bubbleGestures}
             className={cn(
-              'relative rounded-lg border border-edge/[0.1] bg-neutral-900 px-2 py-1.5 weave-card-in',
+              'relative rounded-lg border px-2 py-1.5 weave-card-in',
+              seg.toolCall === true
+                ? 'border-teal-500/30 bg-teal-950'
+                : 'border-edge/[0.1] bg-neutral-900',
               seg.rewound === true && 'border-dashed border-red-500/70',
               selecting && segOn && 'ring-1 ring-blue-500/40',
             )}
@@ -317,8 +323,15 @@ export function NarrationStack({
             )}
             <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
               {formatStamp(seg.at)}
-              <span className="shrink-0 rounded bg-neutral-500/15 px-1 py-px text-10 font-medium text-neutral-400">
-                {t('tasks.convNarration')}
+              <span
+                className={cn(
+                  'shrink-0 rounded px-1 py-px text-10 font-medium',
+                  seg.toolCall === true
+                    ? 'bg-teal-500/15 text-teal-300'
+                    : 'bg-neutral-500/15 text-neutral-400',
+                )}
+              >
+                {t(seg.toolCall === true ? 'tasks.tool_call' : 'tasks.convNarration')}
               </span>
               {vizSegs && (
                 <span className="shrink-0 rounded bg-violet-500/15 px-1 py-px text-10 font-medium text-violet-300">

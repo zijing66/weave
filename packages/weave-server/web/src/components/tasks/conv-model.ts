@@ -5,7 +5,15 @@ import type {
   SessionPlan,
   SessionWidgets,
 } from '@/lib/api';
-import { promptOf, rawOf, stripPromptDecor, taskNotificationOf, turnSummaryOf } from '@/lib/hook-payload';
+import {
+  parseDetail,
+  promptOf,
+  rawOf,
+  stripPromptDecor,
+  summarizeEvent,
+  taskNotificationOf,
+  turnSummaryOf,
+} from '@/lib/hook-payload';
 import { isCompactionEnd } from '@/lib/harness-catalog-core';
 import type { SessionStatus } from './session-status';
 import type { ConvEntry, ConvFilter, WidgetAttach } from './conv-types';
@@ -69,6 +77,31 @@ export function conversationOf(
           ...(lifecycle.closeFailed.includes(e.eventType) ? { failed: true } : {}),
         });
     }
+  }
+  return out;
+}
+
+/** 生成中事件 → 过程输出同款气泡（复用 narration 叠层与气泡壳）：只认锚之后、
+ *  摘要有正文的事件；工具类事件（payload 带 toolName）标 toolCall，tag 走「工具调用」。
+ *  普通 UserPromptSubmit 不进（prompt 全文已是气泡内容；task-notification 例外）。 */
+export function liveEntriesOf(
+  events: readonly HookEventRow[],
+  anchor: number,
+): ConvEntry[] {
+  const out: ConvEntry[] = [];
+  for (const e of events) {
+    if (e.id <= anchor) continue;
+    if (e.eventType === 'UserPromptSubmit' && !taskNotificationOf(e)) continue;
+    const text = summarizeEvent(e).trim();
+    if (!text) continue;
+    out.push({
+      key: `live:${e.id}`,
+      role: 'assistant',
+      at: e.createdAt,
+      text,
+      narration: true,
+      ...(parseDetail(e.payload).toolName != null ? { toolCall: true } : {}),
+    });
   }
   return out;
 }

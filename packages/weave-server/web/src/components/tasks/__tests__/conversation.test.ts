@@ -9,6 +9,7 @@ import {
   isGenerating,
   isNarrating,
   insertNarrationSegs,
+  liveEntriesOf,
   mergeNewestPage,
   narrationKeyOf,
   promoteNarration,
@@ -2127,6 +2128,66 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
       { kind: 'group', group: { key: 'stk:n1', at: 'b', segs: entries } },
     ]);
     expect(stackUnitsOf([])).toEqual([]);
+  });
+});
+
+describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
+  const row = (
+    id: number,
+    eventType: string,
+    payload: Record<string, unknown>,
+  ): HookEventRow => ({
+    id,
+    projectId: 1,
+    source: 'claude',
+    eventType,
+    sessionId: 's1',
+    payload: JSON.stringify(payload),
+    createdAt: at(id),
+  });
+
+  it('① 只取锚之后、摘要非空的事件；普通 UserPromptSubmit 不进，task-notification 进', () => {
+    const events = [
+      row(1, 'PreToolUse', { toolName: 'Bash', toolInput: { command: 'ls' } }),
+      row(2, 'UserPromptSubmit', { raw: { prompt: 'hi' } }),
+      row(3, 'PreToolUse', { toolName: 'Read', toolInput: { file_path: 'a.ts' } }),
+      row(4, 'UserPromptSubmit', {
+        raw: {
+          prompt:
+            '<task-notification><status>completed</status><summary>done</summary></task-notification>',
+        },
+      }),
+      row(5, 'PreCompact', { raw: {} }),
+      row(6, 'Notification', { raw: { notification_type: 'idle', message: 'waiting' } }),
+    ];
+    const out = liveEntriesOf(events, 2);
+    expect(out.map((e) => e.key)).toEqual(['live:3', 'live:4', 'live:6']);
+    expect(out.every((e) => e.role === 'assistant' && e.narration === true)).toBe(true);
+    expect(out[0]).toMatchObject({ text: 'Read a.ts', toolCall: true });
+    expect(out[1]).toMatchObject({ text: 'completed · done' });
+    expect(out[1]!.toolCall).toBeUndefined();
+    expect(out[2]).toMatchObject({ text: 'idle · waiting' });
+    expect(out[2]!.toolCall).toBeUndefined();
+  });
+
+  it('② 锚及之前的工具事件不进；非工具事件不标 toolCall', () => {
+    const events = [
+      row(1, 'PreToolUse', { toolName: 'Bash', toolInput: { command: 'ls' } }),
+      row(2, 'SubagentStop', { raw: { last_assistant_message: 'sub done' } }),
+    ];
+    expect(liveEntriesOf(events, 1)).toEqual([
+      { key: 'live:2', role: 'assistant', at: at(2), text: 'sub done', narration: true },
+    ]);
+  });
+
+  it('③ live 工具调用与旁白同形，可并入同一叠层', () => {
+    const entries: ConvEntry[] = [
+      { key: 'n1', role: 'assistant', at: at(1), text: '旁白', narration: true },
+      { key: 'live:2', role: 'assistant', at: at(2), text: 'Bash ls', narration: true, toolCall: true },
+    ];
+    const units = stackUnitsOf(entries);
+    expect(units).toHaveLength(1);
+    expect(units[0]!.kind).toBe('group');
   });
 });
 
