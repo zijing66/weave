@@ -9,8 +9,8 @@ export interface EventDetail {
   transcriptPath: string | null;
 }
 
-/** live 事件型（mirror server ingest-handler 的 LIVE_EVENT_TYPES）：摘要非空、
- *  进过程输出气泡的那批。 */
+/** live 事件型（mirror server ingest-handler 的 LIVE_EVENT_TYPES）：SSE livePayload
+ *  与活动行摘要的取数范围；工具调用气泡只取其中带 toolName 的 PreToolUse/PostToolUse。 */
 export const LIVE_EVENT_TYPES: readonly string[] = [
   'UserPromptSubmit',
   'PreToolUse',

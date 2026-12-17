@@ -68,7 +68,7 @@ export interface ActivityEventInput {
 }
 
 export interface ActivityTrackerDeps {
-  sessions: Pick<SessionRepository, 'list' | 'getBySessionId'>;
+  sessions: Pick<SessionRepository, 'allSessionIds' | 'getBySessionId'>;
   hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions'>;
 }
 

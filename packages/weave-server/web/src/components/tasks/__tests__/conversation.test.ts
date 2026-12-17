@@ -1822,6 +1822,31 @@ describe('对话缓存（IndexedDB 分块，24h 到达窗）', () => {
     expect(cached?.find((e) => e.narration === true)?.cachedAt).toBeTypeOf('number');
   });
 
+  it('缓存只留工具调用类 live 条目：旧版非工具 live 条目写回与读旧块都剔除', async () => {
+    const liveTool: ConvEntry = {
+      key: 'live:3',
+      role: 'assistant',
+      at: at(3),
+      text: 'Bash ls',
+      narration: true,
+      live: true,
+      toolCall: true,
+    };
+    const liveOther: ConvEntry = {
+      key: 'live:4',
+      role: 'assistant',
+      at: at(4),
+      text: 'idle_prompt · Claude is waiting for your input',
+      narration: true,
+      live: true,
+    };
+    writeConvCache('s1', [conv(1), liveTool, liveOther, conv(2)]);
+    await vi.waitFor(() => expect(store.size).toBeGreaterThan(0));
+    expect((await readConvCache('s1'))?.map((e) => e.key)).toEqual(['e1', 'e2', 'live:3']);
+    store.set('s2|1', { entries: [conv(1), liveOther], firstCachedAt: Date.now() });
+    expect((await readConvCache('s2'))?.map((e) => e.key)).toEqual(['e1']);
+  });
+
   it('「有更新」判据：已读位置早于最新助手消息才亮（已读可落在用户开轮事件上）', () => {
     expect(hasUpdateOf(5, 5)).toBe(false);
     expect(hasUpdateOf(5, 6)).toBe(true);
@@ -2148,7 +2173,7 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     createdAt: at(id),
   });
 
-  it('① 只取 live 事件型、摘要非空的事件；普通 UserPromptSubmit / 非 live 型不进，task-notification 进', () => {
+  it('① 只取工具调用（PreToolUse/PostToolUse 带 toolName）；通知/子 agent 收尾/普通 prompt 不进', () => {
     const events = [
       row(1, 'PreToolUse', { toolName: 'Bash', toolInput: { command: 'ls' } }),
       row(2, 'UserPromptSubmit', { raw: { prompt: 'hi' } }),
@@ -2160,27 +2185,26 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
         },
       }),
       row(5, 'PreCompact', { raw: {} }),
-      row(6, 'Notification', { raw: { notification_type: 'idle', message: 'waiting' } }),
+      row(6, 'Notification', { raw: { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' } }),
     ];
     const out = liveEntriesOf(events);
-    expect(out.map((e) => e.key)).toEqual(['live:1', 'live:3', 'live:4', 'live:6']);
-    expect(out.every((e) => e.role === 'assistant' && e.narration === true && e.live === true)).toBe(true);
-    expect(out[1]).toMatchObject({ text: 'Read a.ts', toolCall: true });
-    expect(out[2]).toMatchObject({ text: 'completed · done' });
-    expect(out[2]!.toolCall).toBeUndefined();
-    expect(out[3]).toMatchObject({ text: 'idle · waiting' });
-    expect(out[3]!.toolCall).toBeUndefined();
+    expect(out.map((e) => e.key)).toEqual(['live:1', 'live:3']);
+    expect(out.every((e) => e.role === 'assistant' && e.narration === true && e.live === true && e.toolCall === true)).toBe(true);
+    expect(out[0]).toMatchObject({ text: 'Bash ls' });
+    expect(out[1]).toMatchObject({ text: 'Read a.ts' });
   });
 
-  it('② 非工具事件不标 toolCall；Edit/Write 带 diff 对', () => {
+  it('② 非工具事件排除；Edit/Write 带 diff 对', () => {
     const events = [
       row(1, 'PreToolUse', {
         toolName: 'Edit',
         toolInput: { file_path: 'a.ts', old_string: 'old', new_string: 'new' },
       }),
       row(2, 'SubagentStop', { raw: { last_assistant_message: 'sub done' } }),
+      row(3, 'PostToolUse', { toolName: 'Write', toolInput: { file_path: 'b.ts', content: 'new' }, toolResponse: { prepend: 'old' } }),
     ];
     const out = liveEntriesOf(events);
+    expect(out).toHaveLength(2);
     expect(out[0]).toMatchObject({
       key: 'live:1',
       role: 'assistant',
@@ -2190,13 +2214,10 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
       toolCall: true,
       diff: { before: 'old', after: 'new' },
     });
-    expect(out[1]).toEqual({
-      key: 'live:2',
-      role: 'assistant',
-      at: at(2),
-      text: 'sub done',
-      narration: true,
-      live: true,
+    expect(out[1]).toMatchObject({
+      key: 'live:3',
+      toolCall: true,
+      diff: { before: 'old', after: 'new' },
     });
   });
 

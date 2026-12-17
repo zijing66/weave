@@ -82,6 +82,8 @@ interface SessionStatusValue {
   firstTurnHarnesses: ReadonlySet<Harness>;
   /** 手动重拉（刷新按钮；SSE 之外兜底）。resolve = 会话列表拉取失败的原因，成功为 null。 */
   refresh: () => Promise<string | null>;
+  /** 单行按需补拉（含重字段）：打开会话时调，light 列表之外把模型/模式/档位/上下文取回。 */
+  refreshSession: (sessionId: string) => Promise<void>;
 }
 
 const Ctx = createContext<SessionStatusValue | null>(null);
@@ -169,6 +171,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   /** 上一次**整套**重拉的落地时刻：帧驱动的补丁攒够这么久就对一次全量
    *  （会话被保留策略删掉、标题改了这类没有事件信号的变化只能这么兜）。 */
   const lastFullAt = useRef(0);
+  /** 上一次清理对话 IndexedDB 缓存的时刻（全库扫描，节流到一分钟一次）。 */
+  const lastPruneAt = useRef(0);
   /** SSE 即时状态覆盖（帧已到、refetch 未回；refetch 完成后以 API 为准清除）。 */
   const [overlay, setOverlay] = useState<Map<string, SessionStatus>>(new Map());
   /** 后台子 agent 存活账（sessionId → agentId → 最近事件时刻）：spawn 出生、
@@ -226,12 +230,42 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     [startupInstances, sessions, t, firstTurnHarnesses],
   );
 
+  /** 重字段缓存（模型/模式/档位/上下文）：light 列表不查转录，打开会话时按需
+   *  单行补拉后记下，后续 light 刷新用它垫底，避免控制面读数闪空。 */
+  const heavyCache = useRef(
+    new Map<string, Pick<SessionRow, 'model' | 'modelAlias' | 'mode' | 'effort' | 'contextTokens'>>(),
+  );
+  const applyHeavy = useCallback((rows: SessionRow[]): SessionRow[] => {
+    const cache = heavyCache.current;
+    return rows.map((row) => {
+      const h = cache.get(row.sessionId);
+      if (!h) return row;
+      return {
+        ...row,
+        model: row.model ?? h.model ?? null,
+        modelAlias: row.modelAlias ?? h.modelAlias ?? null,
+        mode: row.mode ?? h.mode ?? null,
+        effort: row.effort ?? h.effort ?? null,
+        contextTokens: row.contextTokens ?? h.contextTokens ?? null,
+      };
+    });
+  }, []);
+
   /** 行级补丁：只重算这几行的判据并就地换行（其余行保持原引用，不重渲染）。
    *  一条 hook 事件只改它自己那条会话的「最新事件 / 回合开合」，不必整套重拉。 */
   const patchRows = useCallback(async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return;
     try {
       const r = await api.listSessions(undefined, ids);
+      for (const row of r.sessions) {
+        heavyCache.current.set(row.sessionId, {
+          model: row.model ?? null,
+          modelAlias: row.modelAlias ?? null,
+          mode: row.mode ?? null,
+          effort: row.effort ?? null,
+          contextTokens: row.contextTokens ?? null,
+        });
+      }
       setModelCatalog(r.modelCatalog ?? {});
       setSessions((prev) => {
         const byId = new Map(r.sessions.map((s) => [s.sessionId, s]));
@@ -271,7 +305,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     // pane 窗不拉全量 sessions（账本是共享的，主窗管）——只拉派发与待答面。
     const pane = popupPaneMode();
     const [s, d, q] = await Promise.allSettled([
-      pane ? Promise.resolve(null) : api.listSessions(undefined, undefined, 'omit'),
+      pane ? Promise.resolve(null) : api.listSessions(undefined, undefined, 'omit', true),
       api.listHookDispatches({ limit: 200 }),
       api.listQuestions(),
     ]);
@@ -292,7 +326,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         return next.size === prev.size ? prev : next;
       });
       setSessions((prev) => {
-        const active = applyRowPush(full.sessions, rowPush.current);
+        const active = applyRowPush(applyHeavy(full.sessions), rowPush.current);
         const keep = (prev ?? []).filter(
           (row) => archivedIdsRef.current.has(row.sessionId) && !activeIds.has(row.sessionId),
         );
@@ -302,7 +336,11 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       setModelCatalog(full.modelCatalog ?? {});
       // 对话 IndexedDB 缓存的全量清理（幂等，getAll + 批量 delete）：全量会话账
       // 到手的那拍——不活跃超 24h 的会话整批清，列表里没有的（已删）同批。
-      void pruneConvCache(full.sessions.map((row) => ({ sessionId: row.sessionId, lastSeenAt: row.lastSeenAt })));
+      // 全库扫描较重，节流到一分钟一次（全量重拉可能 15s 一拍）。
+      if (Date.now() - lastPruneAt.current > 60_000) {
+        lastPruneAt.current = Date.now();
+        void pruneConvCache(full.sessions.map((row) => ({ sessionId: row.sessionId, lastSeenAt: row.lastSeenAt })));
+      }
       lastFullAt.current = Date.now();
       // 行里就带着活实例 id：全量落账即对账一次（push 'webInstance' 只在变化时推，
       // 后开页面/新订阅者靠这里拿到当前值）
@@ -328,7 +366,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       return message;
     }
     return null;
-  }, []);
+  }, [applyHeavy]);
 
   /** 拉取失败 = 瞬时故障，走全局 toast（自动消失），不再常驻页面。
    *  连续失败去重：同文案 10s 内只弹一次（SSE 帧驱动的重拉很密）。 */
@@ -352,8 +390,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
    *  每次展开都重拉（新鲜度优先）；失败静默，再点一次就是重试。 */
   const loadArchived = useCallback(async (): Promise<void> => {
     try {
-      const r = await api.listSessions(undefined, undefined, 'only');
-      const fresh = applyRowPush(r.sessions, rowPush.current);
+      const r = await api.listSessions(undefined, undefined, 'only', true);
+      const fresh = applyRowPush(applyHeavy(r.sessions), rowPush.current);
       const freshIds = new Set(fresh.map((row) => row.sessionId));
       setSessions((prev) => {
         const rest = (prev ?? []).filter(
@@ -366,7 +404,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     } catch {
       // 展开失败不打扰：折叠头还在，再点一次重试
     }
-  }, []);
+  }, [applyHeavy]);
 
   // 认证前不拉：Provider 挂在认证门之上，登录页阶段发请求必 401，而错误会一直
   // 留到登录后（Provider 不重挂载）被全局总览渲染成红条。pane 窗不开全局流、不拉
@@ -446,9 +484,6 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       subscribePush<{ interrupted?: Record<string, number> }>('sessionInterrupt', (p) => {
         if (p.interrupted) rowPush.current.interrupted = p.interrupted;
         land();
-        // 已中断 = 用户在宿主里手动了结了那个对话框（ESC 多半连 Stop 都不发）——
-        // 待答面由服务端在这一拍上判掉，本地不重拉就永远停在那条已经不存在的问题上。
-        void refreshWithToast();
       }),
       subscribePush<{
         terminals?: Record<string, SessionTerminal | null>;
@@ -496,7 +531,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     return () => {
       for (const off of offs) off();
     };
-  }, [refreshWithToast]);
+  }, []);
 
   useEffect(() => {
     if (isStandalonePreviewRoute()) return;
@@ -616,12 +651,17 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     };
 
     const off = subscribeHook(onHook);
+    /** 失效帧 = 必须整套重拉（不是某几条会话的行补丁）：标 wantFull 走同一拍合并。 */
+    const invalidate = (): void => {
+      wantFull = true;
+      refetch();
+    };
     // 分享写操作（创建/重命名/吊销）→ shareCount/shareViewers 徽标过期：走
     // invalidate 总线触发同一条 refetch（徽标随下一拍会话列表刷新）
-    const offShare = registerInvalidator('share.stats', refetch);
+    const offShare = registerInvalidator('share.stats', invalidate);
     // 实例起/停/绑定落定（server onStatusChange）→ 会话域失效：列表与归档判据
     // 即时刷新（活实例不判收纳、真行 webInstance 锚随行下发）。
-    const offSessions = registerInvalidator('sessions', refetch);
+    const offSessions = registerInvalidator('sessions', invalidate);
     return () => {
       off();
       offShare();
@@ -713,6 +753,13 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     return out;
   }, [sessions]);
 
+  const refreshSession = useCallback(
+    async (sessionId: string): Promise<void> => {
+      await patchRows([sessionId]);
+    },
+    [patchRows],
+  );
+
   const value = useMemo<SessionStatusValue>(
     () => ({
       sessions,
@@ -732,9 +779,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       startupEntries,
       firstTurnHarnesses,
       refresh: refreshWithToast,
+      refreshSession,
       terminalVisibility,
     }),
-    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupEntries, firstTurnHarnesses, refreshWithToast, terminalVisibility],
+    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupEntries, firstTurnHarnesses, refreshWithToast, refreshSession, terminalVisibility],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

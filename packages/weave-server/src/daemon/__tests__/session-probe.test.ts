@@ -383,6 +383,42 @@ describe('SessionProbe', () => {
     });
   });
 
+  it('lightSnapshotOf 只查转录存在与中断态，重字段恒 null', () => {
+    const file = tmpFile();
+    const at = '2026-01-02T03:00:00.000Z';
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'assistant',
+          permissionMode: 'plan',
+          message: { model: 'opus', usage: { input_tokens: 10, output_tokens: 5 } },
+        }),
+        markerLine(at),
+      ].join('\n') + '\n',
+    );
+    const probe = claudeProbe();
+    probe.noteTranscript('s1', file);
+    probe.noteEffort('s1', 'high', at);
+    expect(probe.lightSnapshotOf('s1', new Date(Date.parse(at) - 1000).toISOString())).toEqual({
+      model: null,
+      mode: null,
+      effort: null,
+      contextTokens: null,
+      transcriptPresent: true,
+      interruptedAt: Date.parse(at),
+    });
+    expect(probe.lightSnapshotOf('s1').interruptedAt).toBeNull();
+    expect(probe.lightSnapshotOf('nope')).toEqual({
+      model: null,
+      mode: null,
+      effort: null,
+      contextTokens: null,
+      transcriptPresent: null,
+      interruptedAt: null,
+    });
+  });
+
   it('dbEffortModeResolver：同一条最新事件一次查询同时出档位与模式，按会话 memo', () => {
     let queries = 0;
     const resolve = dbEffortModeResolver({

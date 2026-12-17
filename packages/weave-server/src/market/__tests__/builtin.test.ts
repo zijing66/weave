@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -128,6 +129,20 @@ describe('内置仓落地（market/builtin）', () => {
     }
     // 重复登记不产生第二行
     expect(libraries.list().filter((x) => isBuiltinMarketDir(x.path, dataDir))).toHaveLength(1);
+  });
+
+  it('源未变时重复落地不作废扫描缓存', async () => {
+    await ensureBuiltinMarket({ libraries });
+    await getLibraryScan(builtinMarketDir(dataDir));
+    const cache = path.join(
+      path.dirname(builtinMarketDir(dataDir)),
+      '.weave-scans',
+      'weave',
+      'scans.json',
+    );
+    expect(existsSync(cache)).toBe(true);
+    await ensureBuiltinMarket({ libraries });
+    expect(existsSync(cache)).toBe(true);
   });
 
   it('落点是陈旧副本/普通目录 → 重铺并改回链接（不删穿源）', async () => {

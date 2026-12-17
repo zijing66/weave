@@ -298,6 +298,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     archiveCloser: messageDeliverer,
     archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
     terminalRefresher,
+    onPurged: () => dataBus.emit({ key: 'sessions' }),
   });
   // 会话自动拉起（与 dev 入口同一装配点）：非正常结束 / 带定时任务的 Runtime
   // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。

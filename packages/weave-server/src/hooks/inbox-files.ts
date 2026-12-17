@@ -228,25 +228,25 @@ function drainClaim(deps: InboxDrainDeps, claimPath: string, attempts: Map<strin
  * `sessions.idleDays` 闲置窗，SessionSweeper 过期即清（复用手动删会话级联）。
  */
 export function insertBatch(deps: IngestSink, project: ProjectRow, inputs: HookEventInput[]): number[] {
-  const ids = deps.hookEvents.insertMany(inputs);
-  // 每会话只 touch 一次，取该批里最晚的时刻（回填的旧事件不能把 last_seen 往回拨）
-  const seen = new Map<string, string | undefined>();
-  for (const input of inputs) {
-    if (!input.sessionId) continue;
-    const prev = seen.get(input.sessionId);
-    const at = input.createdAt;
-    if (!seen.has(input.sessionId) || (at && (!prev || at > prev))) seen.set(input.sessionId, at);
-  }
-  for (const [sessionId, at] of seen) deps.hookSessions.touch(sessionId, project.id, at);
-  // Stop 带渲染块引用行 → 落会话行 visual_ref（粘性：无引用的 Stop 不覆盖旧值）
-  const visualRefs = new Map<string, VisualRef>();
-  for (const input of inputs) {
-    if (!input.sessionId || input.eventType !== 'Stop') continue;
-    const ref = visualRefFromStopPayload(input.payload, input.createdAt ?? undefined);
-    if (ref) visualRefs.set(input.sessionId, ref);
-  }
-  for (const [sessionId, ref] of visualRefs) deps.hookSessions.setVisualRef(sessionId, ref);
-  return ids;
+  return deps.hookEvents.insertMany(inputs, () => {
+    // 每会话只 touch 一次，取该批里最晚的时刻（回填的旧事件不能把 last_seen 往回拨）
+    const seen = new Map<string, string | undefined>();
+    for (const input of inputs) {
+      if (!input.sessionId) continue;
+      const prev = seen.get(input.sessionId);
+      const at = input.createdAt;
+      if (!seen.has(input.sessionId) || (at && (!prev || at > prev))) seen.set(input.sessionId, at);
+    }
+    for (const [sessionId, at] of seen) deps.hookSessions.touch(sessionId, project.id, at);
+    // Stop 带渲染块引用行 → 落会话行 visual_ref（粘性：无引用的 Stop 不覆盖旧值）
+    const visualRefs = new Map<string, VisualRef>();
+    for (const input of inputs) {
+      if (!input.sessionId || input.eventType !== 'Stop') continue;
+      const ref = visualRefFromStopPayload(input.payload, input.createdAt ?? undefined);
+      if (ref) visualRefs.set(input.sessionId, ref);
+    }
+    for (const [sessionId, ref] of visualRefs) deps.hookSessions.setVisualRef(sessionId, ref);
+  });
 }
 
 /** 入库只需要这两张表（hook 文件管道与日志轮询共用的最小依赖）。 */

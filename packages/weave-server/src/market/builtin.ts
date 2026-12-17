@@ -1,6 +1,7 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { watch } from 'chokidar';
 import { builtinMarketRoot } from '@weavecode/templates';
 import { WEAVE_MARKETPLACE } from '@weavecode/harness';
@@ -69,26 +70,67 @@ export async function ensureBuiltinMarket(deps: {
   // 行先登记（INSERT OR IGNORE 幂等）：DB 重建/落点被清后，仓库仍能被列出。
   deps.libraries.add({ path: target, kind: 'both' });
 
-  // 链接落点指向不变时 changed:false 不动盘，但包内容随升级变了（旧扫描缓存
-  // 还列着旧包清单）——物化每次都作废扫描缓存，下次读账重扫（目录小，毫秒级）。
-  await invalidateScan(target);
-
   const want = await realpath(source);
+  // 源树指纹只变才作废扫描缓存：每次启动都删缓存会让首屏读账重扫。
+  const stamp = `${want}|${await treeStamp(want)}`;
+  const stampFile = path.join(path.dirname(target), '.weave-scans', `${path.basename(target)}.stamp`);
+  const prevStamp = await readFile(stampFile, 'utf8').catch(() => null);
+  const stampChanged = prevStamp !== stamp;
+  const saveStamp = async (): Promise<void> => {
+    try {
+      await mkdir(path.dirname(stampFile), { recursive: true });
+      await writeFile(stampFile, stamp, 'utf8');
+    } catch {
+      // 写不了指纹只是下次再作废重扫
+    }
+  };
+
   const stat = await lstat(target).catch(() => null);
   if (stat) {
     if (stat.isSymbolicLink()) {
       const have = await realpath(target).catch(() => null);
-      if (have === want) return { changed: false, form: 'link' };
+      if (have === want) {
+        if (stampChanged) {
+          await invalidateScan(target);
+          await saveStamp();
+        }
+        return { changed: false, form: 'link' };
+      }
     }
     await removeInstalled(target);
   }
   try {
     const form = await linkOrCopy(source, target);
+    await invalidateScan(target);
+    await saveStamp();
     return { changed: true, form };
   } catch (e) {
+    await invalidateScan(target);
+    await saveStamp();
     // 不抛：内置仓缺失只应降级（工具包列表少几项），不该拦住 daemon 启动。
     return { changed: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** 源树指纹（相对路径 + 大小 + mtime 的哈希；内置仓目录小，启动扫一遍毫秒级）。 */
+async function treeStamp(root: string): Promise<string> {
+  const hash = createHash('sha256');
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(abs, childRel);
+        continue;
+      }
+      const st = await lstat(abs).catch(() => null);
+      hash.update(`${childRel}|${st?.size ?? 0}|${st?.mtimeMs ?? 0}\n`);
+    }
+  };
+  await walk(root, '');
+  return hash.digest('hex');
 }
 
 const WATCH_DEBOUNCE_MS = 500;
@@ -122,7 +164,6 @@ export async function startBuiltinMarketWatch(deps: {
       if (closed) return;
       try {
         await ensureBuiltinMarket({ libraries: deps.libraries });
-        await invalidateScan(builtinMarketDir(deps.libraries.dataRoot));
         await deps.onChange();
       } catch (e) {
         deps.onError?.(e);

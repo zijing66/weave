@@ -63,9 +63,12 @@ export async function handleSessionRoutes(
     // 有活 headless 实例的会话不判收纳——活实例在跑的会话沉进收纳区 = 反向
     // 双卡的成因（claude 的注册表兜底在进程真死时判 false，实例账优先）。
     const archiveMode = url.searchParams.get('archive');
+    const light = url.searchParams.get('light') === '1';
     const archivedIds = new Set<string>();
     /** projectId（'' = 无项目）→ 已收纳条数：列表是按项目渲染的，折叠头的计数要分项目。 */
     const archivedByProject: Record<string, number> = {};
+    const aliveBySession = new Map<string, boolean | null>();
+    for (const s of rows) aliveBySession.set(s.sessionId, pidAliveOf(s, liveness));
     if (!sessionIds) {
       const days = readSessionArchiveDays();
       if (days > 0) {
@@ -77,7 +80,7 @@ export async function handleSessionRoutes(
             .map((d) => d.sessionId as string),
         );
         for (const s of rows) {
-          const alive = pidAliveOf(s, liveness);
+          const alive = aliveBySession.get(s.sessionId) ?? null;
           if (
             isArchivedSession(s, {
               days,
@@ -159,13 +162,14 @@ export async function handleSessionRoutes(
     const worktreeRegistry = readWorktreeRegistry(deps.hooksDir ?? hooksRoot());
     sendJson(res, 200, {
       sessions: sessions.map((s) => {
-        const snap = deps.sessionProbe?.snapshotOf(
-          s.sessionId,
+        const lastMain =
           s.turnOpen === true
             ? (hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt)
-            : undefined,
-        );
-        const model = snap?.model ?? null;
+            : undefined;
+        const snap = light
+          ? deps.sessionProbe?.lightSnapshotOf(s.sessionId, lastMain)
+          : deps.sessionProbe?.snapshotOf(s.sessionId, lastMain);
+        const model = light ? null : (snap?.model ?? null);
         const present = snap?.transcriptPresent ?? null;
         // 会话 worktree 状态（B5 最小切片）：登记在 cache 档（只解 daemon 重启）。
         // 无登记 = null（大多数会话不隔离，字段缺席即普通会话）。
@@ -181,7 +185,7 @@ export async function handleSessionRoutes(
           // 的 started/exited 事件驱动的权威账（agy 无宿主注册表，TUI 进程判不动，
           // 但 weave spawn 的 web PTY 实例有 status=running）——「有活实例」= 活，
           // 关 pane 按钮与终端绿标由此点亮；liveness 图与实例账都不判的仍是 null。
-          pidAlive: pidAliveOf(s, liveness) ?? (liveHeadless.has(s.sessionId) ? true : null),
+          pidAlive: aliveBySession.get(s.sessionId) ?? (liveHeadless.has(s.sessionId) ? true : null),
           /** 该会话当前的活实例数（0/1/2+）：>1 = 双开，写入会交错。 */
           liveInstances: (instancesById.get(s.sessionId) ?? []).length,
           canOpenTerminal: !!(resume?.supported && resume.openArgs),
@@ -205,16 +209,16 @@ export async function handleSessionRoutes(
           model,
           // 同一个模型的**别名**（`/model` 收的那个）：网关把别名换成自家 ID，转录里
           // 只见真名；认不出 = null，前端回落显示真名。
-          modelAlias: aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
+          modelAlias: light ? null : aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
           // 执行模式（事件自带的 permission_mode 优先、转录兜底）：切模式既不落转录、
           // 也没有专门事件，故是「最后已知」。
-          mode: snap?.mode ?? null,
+          mode: light ? null : (snap?.mode ?? null),
           // 推理档位（hook 事件自带的 `effort.level`）：状态栏 `thinking` 块的事实，
           // 与模型/模式同口径（只放内存、最后已知、没上报过即 null）。
-          effort: snap?.effort ?? null,
+          effort: light ? null : (snap?.effort ?? null),
           // 上下文窗口占用（转录最后一条 assistant 的 usage 四项之和，「上一轮完成
           // 时」）：对话页摆当前上下文读数用；没跑过一轮 / 没转录 = null。
-          contextTokens: snap?.contextTokens ?? null,
+          contextTokens: light ? null : (snap?.contextTokens ?? null),
           // 转录还在不在（与 `claude --resume` 认的那份文件对齐）：false = 接不回来了，
           // 行内给提示、「打开」禁用；null = 判不动（该 harness 没有转录概念，或这个
           // 会话还没跑过——刚建的会话转录文件尚未写入，没内容不等于丢过）。

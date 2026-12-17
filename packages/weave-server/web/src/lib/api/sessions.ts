@@ -310,16 +310,19 @@ export interface ActivityTranscriptSeg {
 export const sessionApi = {
   /** 不带 projectId 返回全部会话（最近活跃在前，最多 200 条）。`ids` = 只取这几行
    *  （事件增量补丁：一条事件只改它自己那条会话，不必把整张表重算一遍）。
-   *  `archive` 的分区见 `SessionArchiveMode`。 */
+   *  `archive` 的分区见 `SessionArchiveMode`。`light` = 重字段（模型/模式/档位/上下文）
+   *  不下发，打开会话时再按需单行补拉。 */
   listSessions: (
     projectId?: number,
     ids?: readonly string[],
     archive?: SessionArchiveMode,
+    light?: boolean,
   ): Promise<SessionListResult> => {
     const q = new URLSearchParams();
     if (projectId !== undefined) q.set('projectId', String(projectId));
     if (ids && ids.length > 0) q.set('ids', ids.join(','));
     if (archive) q.set('archive', archive);
+    if (light) q.set('light', '1');
     const qs = q.toString();
     return apiFetch<SessionListResult>(`/sessions${qs ? `?${qs}` : ''}`);
   },

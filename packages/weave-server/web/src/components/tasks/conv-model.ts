@@ -7,7 +7,6 @@ import type {
 } from '@/lib/api';
 import {
   diffPairOf,
-  LIVE_EVENT_TYPES,
   parseDetail,
   promptOf,
   rawOf,
@@ -90,8 +89,10 @@ export function conversationOf(
 export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
   const out: ConvEntry[] = [];
   for (const e of events) {
-    if (!LIVE_EVENT_TYPES.includes(e.eventType)) continue;
-    if (e.eventType === 'UserPromptSubmit' && !taskNotificationOf(e)) continue;
+    // 只收工具调用：非工具 live 事件（通知/子 agent 收尾/错误）不新增气泡，
+    // 过程输出气泡的范围保持只有转录补采的旁白。
+    if (e.eventType !== 'PreToolUse' && e.eventType !== 'PostToolUse') continue;
+    if (parseDetail(e.payload).toolName == null) continue;
     const text = summarizeEvent(e).trim();
     if (!text) continue;
     const diff = diffPairOf(e);
@@ -102,7 +103,7 @@ export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
       text,
       narration: true,
       live: true,
-      ...(parseDetail(e.payload).toolName != null ? { toolCall: true } : {}),
+      toolCall: true,
       ...(diff ? { diff } : {}),
     });
   }

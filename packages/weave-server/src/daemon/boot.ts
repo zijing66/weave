@@ -481,19 +481,24 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   );
   // 会话活动跟踪（子 agent/后台 shell/任务清单的事件账；文件面在 activity 槽）。
   const activityTracker = new ActivityTracker({ sessions: hookSessions, hookEvents });
-  // 两个 tracker 共用一份每会话 50 条扫描与解析（question 取尾部 12 条）；分块
-  // 让出事件循环，ingest 经 seedGate 等它跑完再处理（不重放/新事件交错）。
-  const seedRows = hookEvents.recentBySessions(
-    hookSessions.list().map((s) => s.sessionId),
-    50,
-  );
-  const seedGate = Promise.all([
-    questionTracker.seedFromDb(seedRows),
-    activityTracker.seedFromDb(seedRows),
-  ]).then(
-    () => undefined,
-    () => undefined,
-  );
+  // 两个 tracker 共用一份每会话 50 条扫描与解析（question 取尾部 12 条）；扫描
+  // 挪到 setImmediate 让出启动同步路径，ingest 经 seedGate 等它跑完再处理
+  // （不重放/新事件交错）。
+  const seedGate = new Promise<void>((resolve) => setImmediate(resolve))
+    .then(() => {
+      const seedRows = hookEvents.recentBySessions(
+        hookSessions.list().map((s) => s.sessionId),
+        50,
+      );
+      return Promise.all([
+        questionTracker.seedFromDb(seedRows),
+        activityTracker.seedFromDb(seedRows),
+      ]);
+    })
+    .then(
+      () => undefined,
+      () => undefined,
+    );
   opts.step?.('tracker seed queued');
   // 旁路会话历史（claude = /btw）：宿主两侧都不落盘，只有 weave 自己发过的问句
   // 才知道——回答由采集事件认领回来（判据归 harness 能力面）。

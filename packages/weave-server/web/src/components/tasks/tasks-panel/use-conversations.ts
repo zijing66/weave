@@ -10,6 +10,7 @@ import { makePaneId, openPopupPane } from '@/components/popup/core/open';
 import { reclaimPopupPane, takePopupReclaim, usePopupWindows } from '@/components/popup/core/records';
 import { openPane } from '../term-panes/term-pane-store';
 import { sweepConvCacheOrphans } from '../conv-anchor-cleanup';
+import { useSessionStatus } from '../session-status-store';
 
 /** 一扇已挂载的对话：切走只藏不卸，草稿与已选图片都还在。 */
 export type ConvTarget = {
@@ -50,6 +51,7 @@ export function useConversations({
   const t = useT();
   const catalog = useHarnessCatalog();
   const { show } = useToast();
+  const { refreshSession } = useSessionStatus();
 
   /** 已挂载的对话：选中哪个会话就挂哪个（能力矩阵按 harness 解不出能力的不挂，
    *  右栏留在事件链）。挂上就不再卸——切走只是藏起来，草稿与已选图片都还在。
@@ -60,6 +62,8 @@ export function useConversations({
   const [convs, setConvs] = useState<ReadonlyMap<string, ConvTarget>>(new Map());
   /** 挂在启动条目上的对话（键 = 实例 id）：条目退场时要一并卸——其余对话只增不删。 */
   const startupConvIds = useRef<Set<string>>(new Set());
+  /** 已按需补过重字段的会话（打开会话时拉一次单行全量）。 */
+  const heavyLoaded = useRef<Set<string>>(new Set());
   const openConv = useCallback(
     (sessionId: string): void => {
       // 现读影子，不把 sessions 放进依赖：否则每条 SSE 事件都换一次身份，
@@ -68,6 +72,10 @@ export function useConversations({
       const capability = row?.harness ? capabilityMap.get(row.harness) : undefined;
       if (!capability) return;
       if (row?.placeholder === true) startupConvIds.current.add(sessionId);
+      if (!heavyLoaded.current.has(sessionId)) {
+        heavyLoaded.current.add(sessionId);
+        void refreshSession(sessionId);
+      }
       setConvs((prev) => {
         if (prev.has(sessionId)) return prev;
         const next = new Map(prev);
@@ -80,7 +88,7 @@ export function useConversations({
         return next;
       });
     },
-    [capabilityMap, projectId, sessionsRef],
+    [capabilityMap, projectId, sessionsRef, refreshSession],
   );
   useEffect(() => {
     if (selectedId) openConv(selectedId);

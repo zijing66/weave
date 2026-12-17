@@ -76,6 +76,15 @@ export class SessionRepository {
     return rows.map(toSession);
   }
 
+  /** 全部会话 id（tracker seed 重放用；不受列表 200 行上限约束）。 */
+  allSessionIds(): string[] {
+    const scope = scopeProjectsFilter('project_id');
+    const rows = this.db
+      .prepare(`SELECT session_id FROM sessions WHERE 1=1${scope.sql}`)
+      .all(...scope.params) as Array<{ session_id: string }>;
+    return rows.map((r) => String(r.session_id));
+  }
+
   /**
    * 全局搜索的会话名路：已生效标题 LIKE（`pending_title` 还没经 hook 下发，
    * 不搜）。表只有几十行，LIKE 全扫毫秒级；最近活跃在前。
@@ -140,8 +149,7 @@ export class SessionRepository {
     const idleRetentionMs = sessionIdleRetentionMs();
     const derivedStmt = this.db.prepare(
       'SELECT ' +
-        '(SELECT e2.source FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS harness, ' +
-        '(SELECT e5.event_type FROM hook_events e5 WHERE e5.session_id = s.session_id ORDER BY e5.id DESC LIMIT 1) AS last_event_type, ' +
+        "(SELECT e2.source || char(31) || e2.event_type FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS last_event, " +
         `(SELECT MAX(e3.id) FROM hook_events e3 WHERE e3.session_id = s.session_id AND ${turnUpsSql('e3')}) AS last_ups, ` +
         `(SELECT MAX(e6.id) FROM hook_events e6 WHERE e6.session_id = s.session_id AND ${turnCloseSql('e6')}) AS last_close, ` +
         `(SELECT MAX(e7.id) FROM hook_events e7 WHERE e7.session_id = s.session_id AND ${turnActivitySql('e7')}) AS last_activity, ` +
@@ -163,7 +171,9 @@ export class SessionRepository {
         entry = cached;
       } else {
         const d = derivedStmt.get(sessionId) as Record<string, unknown> | undefined;
-        const raw = d?.harness;
+        const lastEvent = d?.last_event as string | null | undefined;
+        const sep = lastEvent ? lastEvent.indexOf(String.fromCharCode(31)) : -1;
+        const raw = sep >= 0 ? lastEvent!.slice(0, sep) : lastEvent;
         const lastUps = d?.last_ups as number | null | undefined;
         const lastClose = d?.last_close as number | null | undefined;
         const lastActivity = d?.last_activity as number | null | undefined;
@@ -185,7 +195,7 @@ export class SessionRepository {
             (lastUps == null || Number(lastFailClose) > Number(lastUps)) &&
             (lastActivity == null || Number(lastFailClose) > Number(lastActivity)) &&
             (lastClose == null || Number(lastFailClose) >= Number(lastClose)),
-          lastEventType: (d?.last_event_type as string | null | undefined) ?? null,
+          lastEventType: sep >= 0 ? lastEvent!.slice(sep + 1) : null,
           lastMessageEventId:
             lastMessageEventId != null && Number(lastMessageEventId) > 0
               ? Number(lastMessageEventId)

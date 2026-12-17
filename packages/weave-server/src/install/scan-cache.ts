@@ -138,8 +138,9 @@ export async function invalidateScan(dir: string): Promise<void> {
   memory.delete(key);
   const pending = inflight.get(key);
   if (pending) await pending.catch(() => {});
-  await rm(cacheDirOf(key), { recursive: true, force: true });
   memory.delete(key);
+  if (!existsSync(cacheDirOf(key))) return;
+  await rm(cacheDirOf(key), { recursive: true, force: true });
 }
 
 export function clearScanCache(): void {

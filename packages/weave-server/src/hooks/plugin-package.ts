@@ -35,6 +35,21 @@ export interface PluginPackageDeps {
  * 规则落库 → 接管内存账）。单个包失败只标记 rejected，不影响其他插件；同 id 再次
  * 加载 = 覆盖式重载（规则 upsert，handler map 替换）。
  */
+const importGenerations = new Map<string, number>();
+
+/** 同包一次装载共用的模块 URL 后缀：首载不带（不另开 ESM 记录），重载起按代递增。 */
+function nextImportSuffix(dir: string): string {
+  const key = path.resolve(dir);
+  const prior = importGenerations.get(key);
+  if (prior === undefined) {
+    importGenerations.set(key, 0);
+    return '';
+  }
+  const next = prior + 1;
+  importGenerations.set(key, next);
+  return `?v=${next}`;
+}
+
 export async function loadPluginPackage(
   store: PluginStore,
   deps: PluginPackageDeps,
@@ -42,6 +57,7 @@ export async function loadPluginPackage(
   scope: 'builtin' | 'user' | 'project',
   projectId: number | null,
   dirName: string,
+  opts?: { defaultDisabled?: boolean },
 ): Promise<LoadedPluginInfo> {
   const reject = (id: string, error: string, name = dirName, version = '0.0.0'): LoadedPluginInfo => {
     // 重载失败 = 整体禁用：仅当该 id 上次由本目录注册时，清理其旧规则/handler/
@@ -69,6 +85,9 @@ export async function loadPluginPackage(
   }
 
   // 2. 内置命名空间保留 + 重复 id
+  if (opts?.defaultDisabled && !deps.states.get(manifest.id)) {
+    deps.states.setEnabled(manifest.id, false);
+  }
   const state = deps.states.get(manifest.id);
   if (scope !== 'builtin' && manifest.id.startsWith('weave-')) {
     return reject(manifest.id, 'id 以 weave- 开头为内置预设命名空间保留', manifest.name, manifest.version);
@@ -98,12 +117,16 @@ export async function loadPluginPackage(
   }
 
   // 5. handler 入口加载（路径必须留在插件目录内；失败 → 整插件 rejected）
+  let importSuffix: string | undefined;
+  const entryUrlOf = (entryAbs: string): string => {
+    if (importSuffix === undefined) importSuffix = nextImportSuffix(dir);
+    return `${pathToFileURL(entryAbs).href}${importSuffix}`;
+  };
   const pendingHandlers = new Map<string, PluginHandler>();
   for (const h of manifest.handlers) {
     try {
       const entryAbs = resolveWithin(dir, h.entry);
-      // 查询串破除 ESM 模块缓存，热重载（批 3）时同 URL 不会拿到旧模块。
-      const mod = (await import(`${pathToFileURL(entryAbs).href}?t=${Date.now()}`)) as {
+      const mod = (await import(entryUrlOf(entryAbs))) as {
         default?: PluginHandler;
       };
       const impl = mod.default;
@@ -130,7 +153,7 @@ export async function loadPluginPackage(
     }
     try {
       const entryAbs = resolveWithin(dir, manifest.subscribe.entry);
-      const mod = (await import(`${pathToFileURL(entryAbs).href}?t=${Date.now()}`)) as {
+      const mod = (await import(entryUrlOf(entryAbs))) as {
         default?: PluginSubscriber;
       };
       const impl = mod.default;
@@ -223,7 +246,7 @@ export async function loadPluginPackage(
 
   // 7. 落库：先 upsert 全部规则（失败回滚该插件规则），再应用插件级开关
   try {
-    for (const rule of rules) deps.rules.upsertPluginRule(rule);
+    deps.rules.upsertPluginRules(rules);
   } catch (err) {
     deps.rules.removeByPlugin(manifest.id);
     return reject(manifest.id, `规则入库失败: ${err instanceof Error ? err.message : String(err)}`, manifest.name, manifest.version);

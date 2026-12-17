@@ -65,6 +65,8 @@ export class SessionSweeper {
       terminalRefresher?: { refreshNow(): void | Promise<void> };
       /** 分块上传的半截件（过期回收；同轮顺带扫）。 */
       uploadSessions?: { sweep(): Promise<number> };
+      /** 本轮清掉了会话行时回调（推 sessions 失效帧）。 */
+      onPurged?: () => void;
     },
     private readonly now: () => number = Date.now,
   ) {}
@@ -129,6 +131,7 @@ export class SessionSweeper {
       : undefined;
     this.deps.watchEngine?.sweepTerminated(snapshot);
     this.deps.orchestrationEngine?.sweepTerminated(snapshot);
+    if (purged > 0) this.deps.onPurged?.();
     return purged;
   }
 
@@ -162,6 +165,8 @@ export function startSessionSweeper(
     archiveDays?: number | (() => number);
     /** 关完补一拍终端分块刷新。 */
     terminalRefresher?: { refreshNow(): void | Promise<void> };
+    /** 清掉会话行时回调。 */
+    onPurged?: () => void;
   },
 ): NodeJS.Timeout {
   return new SessionSweeper({ ...deps, livenessOf: deps.livenessOf ?? combinedLivenessOf }).start();

@@ -92,7 +92,6 @@ export function applyPendingRestore(): boolean {
         }
       }
     } finally {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       db.close();
     }
 

@@ -1,8 +1,7 @@
 import { existsSync, type Dirent } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { watch as fsWatch } from 'chokidar';
-import { WEAVE_PLUGIN_MANIFEST } from '@weavecode/core';
 import type { HookRuleRepository } from '../repositories/hook-rules.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 import type { PluginStateRepository } from '../repositories/plugin-states.js';
@@ -126,7 +125,6 @@ export class WeavePluginLoader implements PluginHost {
 
     const loaded: LoadedPluginInfo[] = [];
     for (const dir of packDirs) {
-      await this.ensureToolkitDefaultDisabled(dir);
       const info = await loadPluginPackage(
         this.store,
         this.deps,
@@ -134,25 +132,12 @@ export class WeavePluginLoader implements PluginHost {
         scope,
         projectId,
         path.basename(dir),
+        { defaultDisabled: true },
       );
       this.store.setPlugin(info);
       loaded.push(info);
     }
     return this.finalizeScan(priorIds, loaded);
-  }
-
-  /** 工具包 weave 成分首见即落 `enabled=false`（无状态行时）。 */
-  private async ensureToolkitDefaultDisabled(dir: string): Promise<void> {
-    try {
-      const raw = JSON.parse(await readFile(path.join(dir, WEAVE_PLUGIN_MANIFEST), 'utf8')) as {
-        id?: unknown;
-      };
-      if (typeof raw.id === 'string' && !this.deps.states.get(raw.id)) {
-        this.deps.states.setEnabled(raw.id, false);
-      }
-    } catch {
-      // manifest 坏 → 交给 loadOne 标 rejected
-    }
   }
 
   /** 本根上次注册的插件 id（更深注册根名下的不归本根管，防深度/浅层互删）。 */

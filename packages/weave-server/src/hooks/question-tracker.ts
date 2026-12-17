@@ -56,7 +56,7 @@ export interface QuestionEventInput {
 }
 
 export interface QuestionTrackerDeps {
-  sessions: Pick<SessionRepository, 'list'>;
+  sessions: Pick<SessionRepository, 'allSessionIds'>;
   hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions'>;
   /** 能力面访问器（测试注入）；缺省 surfaces.ts 模块级 registry。 */
   surfaceFor?: (harness: Harness) => BlockingPromptSpec | null;
@@ -280,10 +280,7 @@ export class QuestionTracker {
   ): Promise<void> {
     const rows =
       rowsBySession ??
-      this.deps.hookEvents.recentBySessions(
-        this.deps.sessions.list().map((s) => s.sessionId),
-        50,
-      );
+      this.deps.hookEvents.recentBySessions(this.deps.sessions.allSessionIds(), 50);
     this.seeding = true;
     try {
       let n = 0;

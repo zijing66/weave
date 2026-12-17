@@ -453,6 +453,42 @@ export class SessionProbe {
     };
   }
 
+  /** 轻量探测（列表默认口径）：只 stat 判转录在不在，中断态仅 turnOpen 时才读尾；
+   *  模型/模式/上下文等重字段按需走完整 snapshotOf。 */
+  lightSnapshotOf(
+    sessionId: string,
+    lastMainEventAt?: string,
+  ): {
+    model: null;
+    mode: null;
+    effort: null;
+    contextTokens: null;
+    transcriptPresent: boolean | null;
+    interruptedAt: number | null;
+  } {
+    const path = this.pathOf(sessionId);
+    let transcriptPresent: boolean | null = null;
+    if (path) {
+      try {
+        transcriptPresent = statSync(path).size > 0;
+      } catch {
+        transcriptPresent = false;
+      }
+    }
+    const interruptedAt =
+      path && lastMainEventAt !== undefined
+        ? this.interruptedFrom(this.factsOf(sessionId), lastMainEventAt)
+        : null;
+    return {
+      model: null,
+      mode: null,
+      effort: null,
+      contextTokens: null,
+      transcriptPresent,
+      interruptedAt,
+    };
+  }
+
   /** 最近一轮真跑过的模型（转录 `message.model`）；未知/读不到一律 null（不猜）。 */
   currentModel(sessionId: string): string | null {
     return this.latched(sessionId).model;

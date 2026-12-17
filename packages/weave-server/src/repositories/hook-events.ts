@@ -69,12 +69,13 @@ export class HookEventRepository {
   }
 
   /** 批量插入（spool 积压回灌）：单事务 + 一次 prune，返回新行 id 列表。 */
-  insertMany(inputs: readonly HookEventInput[]): number[] {
+  insertMany(inputs: readonly HookEventInput[], after?: (ids: number[]) => void): number[] {
     this.pruneExpired();
     const ids: number[] = [];
     this.db.exec('BEGIN IMMEDIATE'); // deferred 升级写锁时 busy_timeout 不重试，见 settings.ts writeMap
     try {
       for (const input of inputs) ids.push(this.insertOne(input));
+      after?.(ids);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');

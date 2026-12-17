@@ -91,6 +91,18 @@ export class HookRuleRepository {
     return next;
   }
 
+  /** 批量 upsert 插件规则（单事务：插件加载时一次落库）。 */
+  upsertPluginRules(rules: readonly HookRule[]): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const rule of rules) this.upsertPluginRule(rule);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
   /** 删除某插件的全部规则（插件卸载/校验失败回滚）。返回删除数。 */
   removeByPlugin(pluginId: string): number {
     const result = this.db.prepare('DELETE FROM hook_rules WHERE plugin_id = ?').run(pluginId);

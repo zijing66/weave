@@ -288,10 +288,7 @@ export class ActivityTracker {
   ): Promise<void> {
     const rows =
       rowsBySession ??
-      this.deps.hookEvents.recentBySessions(
-        this.deps.sessions.list().map((s) => s.sessionId),
-        SEED_WINDOW,
-      );
+      this.deps.hookEvents.recentBySessions(this.deps.sessions.allSessionIds(), SEED_WINDOW);
     let n = 0;
     for (const [sessionId, list] of rows) {
       for (const row of list) {

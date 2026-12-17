@@ -83,12 +83,25 @@ describe('POST /sessions/:id/open-terminal', () => {
     // 转录探测：SESSION 有一份在，SESSION_GONE 那份不存在（真机上的清理/手删）
     const transcript = path.join(projectPath, 'session.jsonl');
     writeFileSync(transcript, '{"type":"user","message":{"content":"hi"}}\n');
-    const sessionProbe = new SessionProbe();
+    const sessionProbe = new SessionProbe(undefined, undefined, undefined, undefined, () => 'claude');
     sessionProbe.noteTranscript(SESSION, transcript);
     sessionProbe.noteTranscript(SESSION_GONE, path.join(projectPath, 'gone.jsonl'));
     const empty = path.join(projectPath, 'new.jsonl');
     writeFileSync(empty, '');
     sessionProbe.noteTranscript(SESSION_NEW, empty);
+    // 带重字段的会话（模型/模式/上下文从转录照会）
+    const heavyTranscript = path.join(projectPath, 'heavy.jsonl');
+    writeFileSync(
+      heavyTranscript,
+      JSON.stringify({
+        type: 'assistant',
+        permissionMode: 'plan',
+        message: { model: 'opus', usage: { input_tokens: 10, output_tokens: 5 } },
+      }) + '\n',
+    );
+    sessions.touch('sess-heavy', row.id);
+    hookEvents.insert({ projectId: row.id, source: 'claude', eventType: 'Stop', sessionId: 'sess-heavy', payload: '{}' });
+    sessionProbe.noteTranscript('sess-heavy', heavyTranscript);
     setDaemonSettingsDb(db);
     hooksTmp = await mkdtemp(path.join(tmpdir(), 'weave-sess-open-hooks-'));
     // 本文件验外部窗口形态（runInTerminal/runInTerminalAt）——preset 钉死 window 形，
@@ -252,6 +265,33 @@ describe('POST /sessions/:id/open-terminal', () => {
     expect(byId.get('sess-codex')).toBe(true);
     // 判不出 harness 的会话（无事件）→ 不可开，不猜
     expect(byId.get('sess-no-events')).toBe(false);
+  });
+
+  it('GET /sessions?light=1 不下发重字段，其余字段照旧', async () => {
+    type Row = {
+      model: string | null;
+      modelAlias: string | null;
+      mode: string | null;
+      effort: string | null;
+      contextTokens: number | null;
+      transcriptPresent: boolean | null;
+    };
+    const read = async (qs: string): Promise<Row> => {
+      const res = await fetch(`http://127.0.0.1:${port}/sessions?ids=sess-heavy${qs}`);
+      const { sessions: rows } = (await res.json()) as { sessions: Row[] };
+      return rows[0]!;
+    };
+    const full = await read('');
+    expect(full.model).toBe('opus');
+    expect(full.mode).toBe('plan');
+    expect(full.contextTokens).toBe(15);
+    const light = await read('&light=1');
+    expect(light.model).toBeNull();
+    expect(light.modelAlias).toBeNull();
+    expect(light.mode).toBeNull();
+    expect(light.effort).toBeNull();
+    expect(light.contextTokens).toBeNull();
+    expect(light.transcriptPresent).toBe(true);
   });
 
   it('returns 404 for an unknown session', async () => {
