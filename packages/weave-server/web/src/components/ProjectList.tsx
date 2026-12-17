@@ -22,7 +22,6 @@ import type { HarnessSessionCounts } from '@/components/tasks/session-status';
 import type { MessageSignal } from '@/components/tasks/session-list-model';
 import type { OpenLaunchTerminal } from '@/components/LaunchMenu';
 import { useT } from '@/i18n/I18nProvider';
-import { PopupWindowsPanel } from '@/components/popup/compose/PopupWindowsPanel';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
 import { GlobalConfigCard } from './projects/global-config-card';
 import { ProjectListHeader } from './projects/project-list-header';
@@ -218,7 +217,6 @@ export function ProjectList({
         onSelectGlobal={onSelectGlobal}
         onOpenFeatureSettings={onOpenFeatureSettings}
       />
-      <PopupWindowsPanel />
 
       <ProjectListHeader
         archivedCount={archivedProjects.length}

@@ -95,7 +95,9 @@ export function activeFillCandidates(
 ): PopupWindowRecord[] {
   return records
     .filter((record) => {
-      if (record.kind !== kind || record.state !== 'active') return false;
+      if (record.kind !== kind) return false;
+      // 刚 window.open 的窗口还没 claim 时也要能接住后续 pane，否则连续弹出会各开一扇。
+      if (record.state !== 'active' && !(record.state === 'opening' && !record.handoff)) return false;
       if (kind === 'conversation' && groupKey !== null && record.groupKey !== groupKey) return false;
       return Object.keys(record.panes).length < record.capacity;
     })

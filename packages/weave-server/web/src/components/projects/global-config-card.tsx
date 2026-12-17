@@ -3,6 +3,7 @@ import { cn } from '@/lib/utils';
 import { usePreviewTargets } from '@/lib/preview-targets-store';
 import { openPreviewWall } from '@/components/preview-wall-store';
 import { Globe, Monitor, Settings } from 'lucide-react';
+import { PopupWindowsPanel } from '@/components/popup/compose/PopupWindowsPanel';
 import { cardSurfaceClass } from './card-surface';
 import { QuickButton } from './quick-button';
 
@@ -58,6 +59,7 @@ export function GlobalConfigCard({
                 </span>
               )}
             </span>
+            <PopupWindowsPanel />
             <QuickButton tooltip={t('processInject.open')} onClick={() => onOpenFeatureSettings?.()}>
               <Settings className="h-3.5 w-3.5" />
             </QuickButton>

@@ -67,6 +67,17 @@ describe('openPopupPane', () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
+  it('第一扇还没 claim（opening）时，同项目第二扇会话也贴进同一扇', async () => {
+    const a = await openPopupPane('conversation', conv('c1', 's1', 1), { viewport: { w: 900, h: 720, mobile: false } });
+    expect(a).toMatchObject({ ok: true, action: 'created' });
+    if (!a.ok) return;
+    expect(readPopupWindow(a.windowId)!.state).toBe('opening');
+    const b = await openPopupPane('conversation', conv('c2', 's2', 1), { viewport: { w: 900, h: 720, mobile: false } });
+    expect(b).toMatchObject({ ok: true, action: 'attached', windowId: a.windowId });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(Object.keys(readPopupWindow(a.windowId)!.panes)).toEqual(['c1', 'c2']);
+  });
+
   it('终端弹窗不按项目分，满容量自动新开', async () => {
     const a = await openPopupPane('terminal', term('t1', 'i1', 1), { viewport: { w: 900, h: 620, mobile: false } });
     expect(a.ok).toBe(true);
