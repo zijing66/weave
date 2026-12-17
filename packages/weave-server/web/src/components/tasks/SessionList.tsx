@@ -258,7 +258,7 @@ export function SessionList({
   const inputRef = useRef<HTMLInputElement | null>(null);
   /** 有未发送草稿的会话（输入框里还有字没发出去 → 行首蓝色消息图标）。 */
   const draftIds = useDraftSessionIds();
-  const unreadCounts = useUnreadCounts(sessions, selectedId, statuses);
+  const unreadCounts = useUnreadCounts(sessions, statuses);
 
   // ---- 顺序门控：sortedIds 随事件流实时算，落地序只在「成员变化」或周期 tick
   // 时取快照（见 useActivityOrder）——两次快照之间顺序冻结（不随事件实时跳动），

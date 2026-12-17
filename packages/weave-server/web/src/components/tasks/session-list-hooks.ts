@@ -30,20 +30,18 @@ export function useDraftSessionIds(): Set<string> {
 /** 有更新会话的未读消息数（服务端按已读位置之后数对话消息；角标最多 99+）。 */
 export function useUnreadCounts(
   sessions: readonly SessionRow[],
-  selectedId: string | null,
   statuses: Map<string, SessionStatus>,
 ): Map<string, number> {
   const wanted = useMemo(() => {
     const out: Array<[string, number]> = [];
     for (const s of sessions) {
-      if (s.sessionId === selectedId) continue;
       if (isClosedSessionStatus(statuses.get(s.sessionId) ?? 'open')) continue;
       if (hasUpdateOf(s.lastReadEventId, s.lastMessageEventId)) {
         out.push([s.sessionId, s.lastMessageEventId!]);
       }
     }
     return out.sort(([a], [b]) => (a < b ? -1 : 1));
-  }, [sessions, selectedId, statuses]);
+  }, [sessions, statuses]);
   const key = JSON.stringify(wanted);
   const query = useQuery({
     queryKey: ['sessions', 'unread-counts', key],

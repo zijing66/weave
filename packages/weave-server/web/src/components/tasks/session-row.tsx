@@ -141,10 +141,9 @@ export function SessionRowCard({
     inflight,
     draftUnsent,
   });
-  // 「有更新」：服务端已读位置早于最新助手回复；正打开着的会话（右栏对话）与
-  // 已关闭的会话（进程已不在）不提示
+  // 「有更新」：服务端已读位置早于最新助手回复；已关闭的会话（进程已不在）不提示
+  // （聚焦的会话照常提示——移动端聚焦时对话未加载，不能靠读位置消掉）
   const hasUpdate =
-    !selected &&
     !isClosedSessionStatus(status) &&
     hasUpdateOf(s.lastReadEventId, s.lastMessageEventId);
   // 待答问题数不含收尾屏（那不是宿主的问题 tab，是整 call 的落定动作）
@@ -196,7 +195,10 @@ export function SessionRowCard({
           status === 'failed'
             ? 'border-red-500/50 bg-red-500/[0.06] weave-question-breath weave-breath-red'
             : hasUpdate
-              ? 'border-cyan-400/40 hover:border-cyan-400/50 weave-question-breath weave-breath-cyan'
+              ? cn(
+                  'border-cyan-400/40 hover:border-cyan-400/50 weave-question-breath weave-breath-cyan',
+                  selected && 'bg-blue-500/10',
+                )
               : selected
                 ? 'border-edge/20 bg-blue-500/10'
                 : archived
