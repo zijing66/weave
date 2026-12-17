@@ -1,10 +1,14 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { getAuthPath } from '../db/paths.js';
+import { dataRoots, getAuthPath } from '../db/paths.js';
 import { spawnOutsideJob } from '../daemon/spawn-outside-job.js';
+import { runtimePipePath } from './protocol.js';
+import { RuntimeHostClient } from './runtime-host-client.js';
 
 /** Runtime Host 进程管理：入口解析、本机令牌读取、断链 spawn 与僵尸 Host 清理。 */
+
+const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 function resolveHostEntry(): { path: string; isTs: boolean } {
   const js = fileURLToPath(new URL('./host-entry.js', import.meta.url));
@@ -40,30 +44,43 @@ export async function spawnHostProcess(
     });
     child.unref();
   }
-  // Host 起来要几秒（tsx 冷加载 + node-pty 原生模块，实测 >1.5s 才监听
-  // pipe）——给足 8s。
-  await new Promise((r) => setTimeout(r, 8_000));
 }
 
-/** 命令行含 host-entry 且指向本数据目录的 node 进程（同步；只在恢复路径跑）。 */
-function scanHostPids(dataDir: string): number[] {
-  const needle = 'host-entry';
-  const dir = dataDir;
+function normalizeDir(dir: string): string {
+  return process.platform === 'win32' ? dir.replace(/\//g, '\\').toLowerCase() : dir;
+}
+
+function matchesHostCommand(cmdline: string, dataDir: string): boolean {
+  if (!cmdline.includes('host-entry')) return false;
+  const norm = process.platform === 'win32' ? cmdline.replace(/\//g, '\\').toLowerCase() : cmdline;
+  return norm.includes(normalizeDir(dataDir));
+}
+
+/** 命令行含 host-entry 且指向本数据目录的 node 进程（异步；不阻塞事件循环）。 */
+async function scanHostPids(dataDir: string, log: (msg: string) => void): Promise<number[]> {
   try {
     if (process.platform === 'win32') {
-      const out = execFileSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          `Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*${needle}*' -and $_.CommandLine -like '*${dir}*' } | ForEach-Object { $_.ProcessId }`,
-        ],
-        { timeout: 10_000, windowsHide: true },
-      ).toString();
-      return out
-        .split(/\r?\n/)
-        .map((s) => Number(s.trim()))
-        .filter((n) => Number.isInteger(n) && n > 0);
+      const stdout = await new Promise<string>((resolve, reject) => {
+        execFile(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*host-entry*' } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }",
+          ],
+          { timeout: 10_000, windowsHide: true },
+          (err, out) => (err ? reject(err) : resolve(out)),
+        );
+      });
+      const pids: number[] = [];
+      for (const line of stdout.split(/\r?\n/)) {
+        const tab = line.indexOf('\t');
+        if (tab <= 0) continue;
+        const pid = Number(line.slice(0, tab).trim());
+        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+        if (matchesHostCommand(line.slice(tab + 1), dataDir)) pids.push(pid);
+      }
+      return pids;
     }
     const pids: number[] = [];
     for (const name of readdirSync('/proc')) {
@@ -72,22 +89,47 @@ function scanHostPids(dataDir: string): number[] {
       if (pid === process.pid) continue;
       try {
         const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
-        if (cmd.includes(needle) && cmd.includes(dir)) pids.push(pid);
+        if (matchesHostCommand(cmd, dataDir)) pids.push(pid);
       } catch {
         /* 进程没了 */
       }
     }
     return pids;
-  } catch {
+  } catch (err) {
+    log(`runtime host scan failed: ${err instanceof Error ? err.message : String(err)}`);
     return [];
   }
 }
 
-/** 僵尸 Host 占着 pipe（收不到 shutdown、也不自退）时按 pid 清掉，新 Host 才绑得上。
- *  只认命令行含 host-entry 且指向本数据目录的进程——落盘 pid 可能已被系统复用
- *  给别的进程，光看 pid 判活会误杀。一个都找不到 = 静默。 */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 先走 pipe 请 Host 优雅退出（不硬杀活实例）；连不上/没响应才按命令行兜底清。 */
 export async function killStaleHostProcess(dataDir: string, log: (msg: string) => void): Promise<void> {
-  const pids = scanHostPids(dataDir);
+  try {
+    const client = new RuntimeHostClient(
+      runtimePipePath(dataRoots(dataDir).data),
+      readLocalToken(dataDir),
+    );
+    try {
+      await client.connect(1_000);
+      await client.request('shutdown.graceful', undefined, undefined, 2_000);
+    } catch {
+      /* 连不上或没应答：走扫描兜底 */
+    } finally {
+      client.disconnect();
+    }
+  } catch {
+    /* auth 缺失：直接走扫描 */
+  }
+  await delay(300);
+  const pids = await scanHostPids(dataDir, log);
   if (pids.length === 0) return;
   log(`killing unresponsive runtime host (pid ${pids.join(', ')})`);
   for (const pid of pids) {
@@ -97,6 +139,8 @@ export async function killStaleHostProcess(dataDir: string, log: (msg: string) =
       /* 已退：无所谓 */
     }
   }
-  // 让内核放开 pipe 再起新进程
-  await new Promise((r) => setTimeout(r, 1_000));
+  for (let i = 0; i < 10; i++) {
+    await delay(200);
+    if (!pids.some(pidAlive)) return;
+  }
 }

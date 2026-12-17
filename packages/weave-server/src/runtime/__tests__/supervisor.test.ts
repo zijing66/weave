@@ -27,6 +27,10 @@ describe('RuntimeSupervisor 守护', () => {
 
   /** 假 Host 回报的实例清单（测试用例可改写；空 = 无实例）。 */
   let fakeInstances: Array<{ id: string; status: string }> = [];
+  /** 假 Host 延迟 hello 应答（测超时不误杀）；0 = 立即回。 */
+  let helloDelayMs = 0;
+  /** 假 Host 对 hello 回错误（测握手失败不杀不 spawn）；null = 正常 ack。 */
+  let helloError: string | null = null;
 
   const startFakeHost = (): Promise<void> =>
     new Promise((resolve) => {
@@ -60,10 +64,24 @@ describe('RuntimeSupervisor 守护', () => {
               socket.destroy();
               return;
             }
+            if (msg.type === 'hello' && helloError) {
+              socket.write(JSON.stringify({ id: msg.id, success: false, error: helloError }) + '\n');
+              socket.destroy();
+              return;
+            }
+            if (msg.type === 'hello' && helloDelayMs > 0) {
+              setTimeout(() => {
+                if (!socket.destroyed) {
+                  socket.write(JSON.stringify({ id: msg.id, success: true, payload }) + '\n');
+                }
+              }, helloDelayMs);
+              continue;
+            }
             socket.write(JSON.stringify({ id: msg.id, success: true, payload }) + '\n');
           }
         });
         socket.on('close', () => sockets.delete(socket));
+        socket.on('error', () => {});
       });
       server.listen(pipePath, () => resolve());
     });
@@ -110,6 +128,8 @@ describe('RuntimeSupervisor 守护', () => {
     connections = 0;
     spawnCalls = 0;
     fakeInstances = [];
+    helloDelayMs = 0;
+    helloError = null;
     await startFakeHost();
   });
 
@@ -137,10 +157,37 @@ describe('RuntimeSupervisor 守护', () => {
     // 假 Host 停掉 → 连接必失败 → 走 spawn 桩
     await new Promise<void>((resolve) => server.close(() => resolve()));
     const sup = makeSupervisor();
-    const [a, b] = await Promise.allSettled([sup.ensureHost(), sup.ensureHost()]);
+    const p = Promise.allSettled([sup.ensureHost(), sup.ensureHost()]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const [a, b] = await p;
     expect(a.status).toBe('rejected');
     expect(b.status).toBe('rejected');
     expect(spawnCalls).toBe(1);
+  });
+
+  it('连接超时不误判 stale：不 kill、不 spawn，退避重连成功', async () => {
+    vi.useRealTimers();
+    helloDelayMs = 1_700;
+    const sup = makeSupervisor();
+    await sup.ensureHost();
+    expect(spawnCalls).toBe(0);
+    expect(sup.connected).toBe(true);
+  }, 15_000);
+
+  it('握手失败不杀不 spawn，如实报错', async () => {
+    helloError = 'protocol mismatch';
+    const sup = makeSupervisor();
+    await expect(sup.ensureHost()).rejects.toThrow('runtime host handshake failed');
+    expect(spawnCalls).toBe(0);
+    expect(sup.connected).toBe(false);
+  });
+
+  it('onHostReady 在已连接时注册立即触发', async () => {
+    const sup = makeSupervisor();
+    await sup.ensureHost();
+    let fired = 0;
+    sup.onHostReady(() => (fired += 1));
+    expect(fired).toBe(1);
   });
 
   it('运行中断线后 30s 自动重连（自愈）', async () => {
@@ -251,11 +298,14 @@ describe('RuntimeSupervisor 守护', () => {
     await waitUntil(() => sup.status.phase === 'starting');
     await expect(sup.startHost()).rejects.toThrow('runtime host is starting');
     release();
-    await first.catch(() => {});
+    const p = first.catch(() => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+    await p;
     expect(sup.status.phase).toBe('idle');
   });
 
   it('stopHost 连不上时按命令行扫出僵尸 Host 并清掉（shutdown 送不进去）', async () => {
+    vi.useRealTimers();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     // 命令行带 host-entry 与本数据目录：扫描判据认的就是这两样
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'host-entry', dataDir], {
@@ -263,16 +313,10 @@ describe('RuntimeSupervisor 守护', () => {
     });
     const sup = makeSupervisor();
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
-    const stopping = sup.stopHost();
-    await vi.advanceTimersByTimeAsync(1_200);
-    await stopping;
-    // 进程退出是 OS 事件：靠 advance 的让拍轮询，别拿假定时器当真实等待
-    for (let i = 0; i < 50 && child.exitCode === null && child.signalCode === null; i++) {
-      await vi.advanceTimersByTimeAsync(100);
-    }
+    await sup.stopHost();
     await exited;
     expect(sup.connected).toBe(false);
-  });
+  }, 20_000);
 
   it('liveInstanceIds：不在线 = 空集，在线 = Host 实报集', async () => {
     const sup = makeSupervisor();
@@ -286,7 +330,11 @@ describe('RuntimeSupervisor 守护', () => {
     // 假 Host 停掉 → spawn 完仍连不上（桩只计数不真起进程）
     await new Promise<void>((resolve) => server.close(() => resolve()));
     const sup = makeSupervisor();
-    await expect(sup.ensureHost()).rejects.toThrow('cannot reach or spawn the runtime host');
+    const p = sup.ensureHost().catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const err = await p;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('cannot reach or spawn the runtime host');
     expect(spawnCalls).toBe(1);
     expect(sup.connected).toBe(false);
     // Host 恢复监听 → 下一拍自愈重试连上（无需任何用户动作）

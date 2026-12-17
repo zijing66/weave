@@ -270,22 +270,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // B3：终端流 Gateway——订阅 Host 事件流，/terminals/ws 的广播/重放/Lease 面。
   const terminalGateway = new TerminalGateway(runtimeSup);
   terminalGateway.start();
-  void runtimeSup
-    .reconcile()
-    .then((r) => {
-      if (r.failed.length > 0) {
-        console.log(`[${tag}] runtime reconcile: ${r.failed.length} instance(s) failed (host was down)`);
-      }
-    })
-    .catch((err) => {
-      // 首拍失败多是启动期瞬时争用（如 database is locked）——措辞别咬死 unavailable。
-      console.error(`[${tag}] runtime reconcile first pass failed (${err instanceof Error ? err.message : err}) — retrying in 30s`);
-      runtimeSup.scheduleRetry(); // 30s 周期自愈，连上即停
-    });
-  runtimeSup.scheduleReconcile(); // 60s 周期对账（事件泵只覆盖在线窗口）
-  // 连接真值与转换态进 SSE（资源卡 loading 的唯一真源；刷新由 GET /runtime/host 兜）
-  runtimeSup.onState((s) => hookBus.emit({ kind: 'runtime.host', ...s, at: new Date().toISOString() }));
-  opts.step?.('supervisor kick');
   const hookRunner = new ResumeRunner({
     dispatches: hookDispatches,
     sessions: hookSessions,
@@ -759,6 +743,24 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
 
   server.listen(port, bindHost, () => {
     opts.step?.('listening');
+    // Runtime Host 连接/对账放到 boot 同步装配之后：同步块会阻塞事件循环，
+    // 之前 kick 的连接超时会先于 Host 应答触发，误判旧 Host 已死并把它杀掉。
+    void runtimeSup
+      .reconcile()
+      .then((r) => {
+        if (r.failed.length > 0) {
+          console.log(`[${tag}] runtime reconcile: ${r.failed.length} instance(s) failed (host was down)`);
+        }
+      })
+      .catch((err) => {
+        // 首拍失败多是启动期瞬时争用（如 database is locked）——措辞别咬死 unavailable。
+        console.error(`[${tag}] runtime reconcile first pass failed (${err instanceof Error ? err.message : err}) — retrying in 30s`);
+        runtimeSup.scheduleRetry(); // 30s 周期自愈，连上即停
+      });
+    runtimeSup.scheduleReconcile(); // 60s 周期对账（事件泵只覆盖在线窗口）
+    // 连接真值与转换态进 SSE（资源卡 loading 的唯一真源；刷新由 GET /runtime/host 兜）
+    runtimeSup.onState((s) => hookBus.emit({ kind: 'runtime.host', ...s, at: new Date().toISOString() }));
+    opts.step?.('supervisor kick');
     // Record the real pid + actual bind host now that we are listening.
     writeDaemonState({ ...state, pid: process.pid, port, host: bindHost });
     opts.onListening?.({ port, bindHost, auth, staticDir });

@@ -20,6 +20,18 @@ export type HostEventFrame = {
   timestamp: number;
 } & Record<string, unknown>;
 
+/** 连接/握手失败带阶段与错误码：supervisor 据此区分「没有监听者」与「Host 忙/握手失败」。 */
+export class RuntimeHostConnectError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly stage: 'connect' | 'hello',
+  ) {
+    super(message);
+    this.name = 'RuntimeHostConnectError';
+  }
+}
+
 export class RuntimeHostClient {
   private socket: Socket | null = null;
   private buffer = '';
@@ -43,7 +55,7 @@ export class RuntimeHostClient {
       const s = connect(this.pipePath);
       const timer = setTimeout(() => {
         s.destroy();
-        reject(new Error(`connect timeout: ${this.pipePath}`));
+        reject(new RuntimeHostConnectError(`connect timeout: ${this.pipePath}`, 'ETIMEDOUT', 'connect'));
       }, timeoutMs);
       s.once('connect', () => {
         clearTimeout(timer);
@@ -51,7 +63,8 @@ export class RuntimeHostClient {
       });
       s.once('error', (err) => {
         clearTimeout(timer);
-        reject(err);
+        const code = (err as NodeJS.ErrnoException).code ?? 'ECONNFAIL';
+        reject(new RuntimeHostConnectError(err.message, code, 'connect'));
       });
     });
     this.socket = socket;
@@ -67,12 +80,26 @@ export class RuntimeHostClient {
     };
     socket.on('close', gone);
     socket.on('error', gone);
-    const ack = (await this.request('hello', {
-      protocolVersion: RUNTIME_PROTOCOL_VERSION,
-      weaveVersion: process.env.WEAVE_VERSION ?? 'dev',
-      localToken: this.localToken,
-    })) as HostAckPayload;
-    return ack;
+    try {
+      return (await this.request('hello', {
+        protocolVersion: RUNTIME_PROTOCOL_VERSION,
+        weaveVersion: process.env.WEAVE_VERSION ?? 'dev',
+        localToken: this.localToken,
+      })) as HostAckPayload;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const code = /timed out/.test(msg)
+        ? 'ETIMEDOUT'
+        : msg === 'runtime host disconnected'
+          ? 'EHANDSHAKE'
+          : /auth/i.test(msg)
+            ? 'EAUTH'
+            : /protocol/i.test(msg)
+              ? 'EPROTO'
+              : 'EHANDSHAKE';
+      this.disconnect();
+      throw new RuntimeHostConnectError(msg, code, 'hello');
+    }
   }
 
   private onData(chunk: string): void {

@@ -31,11 +31,27 @@ export async function spawnOutsideJob(exe: string, args: string[]): Promise<bool
     'if($r.ReturnValue -ne 0){exit 1}';
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   return new Promise((resolve) => {
+    let settled = false;
+    let timer: NodeJS.Timeout;
+    const done = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
     const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       windowsHide: true,
       stdio: 'ignore',
     });
-    ps.on('error', () => resolve(false));
-    ps.on('exit', (code) => resolve(code === 0));
+    timer = setTimeout(() => {
+      try {
+        ps.kill();
+      } catch {
+        /* 已退 */
+      }
+      done(false);
+    }, 10_000);
+    ps.on('error', () => done(false));
+    ps.on('exit', (code) => done(code === 0));
   });
 }

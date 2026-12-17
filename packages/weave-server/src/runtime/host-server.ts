@@ -14,6 +14,7 @@ import {
   type RuntimeHostResponse,
 } from './protocol.js';
 import { InstanceManager, type InstanceEvent } from './instance-manager.js';
+import { RuntimeHostClient } from './runtime-host-client.js';
 import { ptySpawnOf, resolveWindowsCommand } from './windows-bin-resolver.js';
 import { resolvePosixCommand } from './posix-bin-resolver.js';
 import { spawnPty } from './adapters/windows-pty.js';
@@ -95,6 +96,11 @@ export class RuntimeHostServer {
         await this.listenOnce(listenPath);
         break;
       } catch (e) {
+        // pipe 被在位 Host 占着且它应答正常：让位退出（单实例锁 = pipe bind）。
+        if (await this.yieldIfHostListening(listenPath)) {
+          this.log('another runtime host is already listening — yielding');
+          process.exit(0);
+        }
         if (Date.now() > deadline) throw e;
         await new Promise((r) => setTimeout(r, 500));
       }
@@ -104,10 +110,25 @@ export class RuntimeHostServer {
     this.startResourceReports();
   }
 
+  private async yieldIfHostListening(listenPath: string): Promise<boolean> {
+    const client = new RuntimeHostClient(listenPath, this.localToken);
+    try {
+      await client.connect(1_000);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      client.disconnect();
+    }
+  }
+
   private listenOnce(listenPath: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const server = createServer((socket) => this.onConnection(socket));
-      server.on('error', reject);
+      server.once('error', (err) => {
+        server.close();
+        reject(err);
+      });
       // listen 吃完整路径（Win `\\.\pipe\...`；POSIX = socket 文件路径）
       server.listen(listenPath, () => {
         this.log(`listening on ${listenPath} (hostId ${this.hostId})`);
@@ -145,11 +166,19 @@ export class RuntimeHostServer {
     if (!existsSync(sockPath)) return;
     const alive = await new Promise<boolean>((resolve) => {
       const probe = connect(sockPath);
+      const timer = setTimeout(() => {
+        probe.destroy();
+        resolve(false);
+      }, 500);
       probe.once('connect', () => {
+        clearTimeout(timer);
         probe.destroy();
         resolve(true);
       });
-      probe.once('error', () => resolve(false));
+      probe.once('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
     });
     if (alive) throw new Error(`runtime host already listening at ${sockPath}`);
     try {
@@ -183,10 +212,14 @@ export class RuntimeHostServer {
         }
         if (!authenticated) {
           if (msg.type !== 'hello') {
+            socket.write(JSON.stringify({ id: msg.id, success: false, error: 'handshake required' }) + '\n');
             socket.destroy();
             return;
           }
-          if (!this.verifyToken(msg.payload)) {
+          const verdict = this.verifyHello(msg.payload);
+          if (verdict !== 'ok') {
+            const error = verdict === 'protocol' ? 'protocol mismatch' : 'auth failed';
+            socket.write(JSON.stringify({ id: msg.id, success: false, error }) + '\n');
             socket.destroy();
             return;
           }
@@ -206,13 +239,13 @@ export class RuntimeHostServer {
     socket.on('error', gone);
   }
 
-  private verifyToken(payload: unknown): boolean {
+  private verifyHello(payload: unknown): 'ok' | 'protocol' | 'auth' {
     const hello = payload as { localToken?: string; protocolVersion?: number } | undefined;
-    if (!hello || hello.protocolVersion !== RUNTIME_PROTOCOL_VERSION) return false;
+    if (!hello || hello.protocolVersion !== RUNTIME_PROTOCOL_VERSION) return 'protocol';
     const provided = hello.localToken ?? '';
     const a = Buffer.from(provided);
     const b = Buffer.from(this.localToken);
-    return a.length === b.length && timingSafeEqual(a, b);
+    return a.length === b.length && timingSafeEqual(a, b) ? 'ok' : 'auth';
   }
 
   private ack(): HostAckPayload {
@@ -295,6 +328,7 @@ export class RuntimeHostServer {
           ? { type: event.type, instanceId: event.instanceId, sequence: event.sequence, cols: event.cols, rows: event.rows }
           : { type: event.type, instanceId: event.instanceId, ...('exitCode' in event ? { exitCode: event.exitCode } : { osPid: (event as { osPid: number }).osPid }) };
     this.writeLine(JSON.stringify({ eventId: randomBytes(8).toString('hex'), timestamp: Date.now(), ...frame }), event.type === 'terminal.output');
+    if (event.type === 'instance.exited') this.scheduleIdleExit();
   }
 
   /**

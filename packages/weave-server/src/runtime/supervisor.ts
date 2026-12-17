@@ -7,7 +7,7 @@ import {
   type HostInstanceSummary,
   type InstanceSpawnPayload,
 } from './protocol.js';
-import { RuntimeHostClient, type HostEventFrame } from './runtime-host-client.js';
+import { RuntimeHostClient, RuntimeHostConnectError, type HostEventFrame } from './runtime-host-client.js';
 import type { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import {
   killStaleHostProcess,
@@ -19,6 +19,16 @@ import {
 const RETRY_INTERVAL_MS = 30_000;
 /** 周期对账间隔：把 Host 侧状态变化（exited 等）与卡死的 starting 行收进 DB。 */
 const RECONCILE_INTERVAL_MS = 60_000;
+/** 单次连接探测超时：只用于发现「有没有监听者」，超时不等于 Host 已死。 */
+const CONNECT_TIMEOUT_MS = 1_500;
+/** spawn 后轮询就绪的上限（connect/hello 成功即止，不固定 sleep）。 */
+const SPAWN_WAIT_ATTEMPTS = 40;
+/** 在位 Host 忙/超时时的退避重连次数（不 kill、不 spawn）。 */
+const BUSY_RETRY_ATTEMPTS = 8;
+const POLL_MIN_MS = 250;
+const POLL_MAX_MS = 1_000;
+
+const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Runtime Host 监督者（agent-runtime-host-design.md §4/§8）：探测 pipe → 不通则
@@ -86,6 +96,7 @@ export class RuntimeSupervisor {
    *  不挂 onStatus——那是单槽 setter（后挂覆盖先挂），全仓已有消费者。 */
   onHostReady(cb: () => void): void {
     this.hostReadyHandlers.push(cb);
+    if (this.client?.connected) cb();
   }
 
   private hostReadyHandlers: Array<() => void> = [];
@@ -135,8 +146,13 @@ export class RuntimeSupervisor {
 
   private async connect(): Promise<void> {
     const token = readLocalToken(this.dataDir);
-    for (let attempt = 0; ; attempt++) {
-      const client = new RuntimeHostClient(this.pipePath, token, () => {
+    let spawned = false;
+    let pollDelay = POLL_MIN_MS;
+    let busyRetries = 0;
+    for (let tries = 0; ; tries++) {
+      let client!: RuntimeHostClient;
+      client = new RuntimeHostClient(this.pipePath, token, () => {
+        if (this.client !== client) return;
         this.log('runtime host disconnected');
         this.statusHandler?.(false);
         this.emitState();
@@ -145,7 +161,7 @@ export class RuntimeSupervisor {
         this.scheduleRetry();
       });
       try {
-        const ack = await client.connect(attempt === 0 ? 1_500 : 15_000);
+        const ack = await client.connect(CONNECT_TIMEOUT_MS);
         this.client = client;
         this.hostId = ack.hostId;
         // 生命周期帧**恒**落库（daemon 唯一 writer），与终端网关等消费互不覆盖。
@@ -159,18 +175,38 @@ export class RuntimeSupervisor {
       } catch (err) {
         client.disconnect();
         if (this.stopped) throw new Error('runtime supervisor stopped');
-        if (attempt >= 1) {
-          // spawn 完仍连不上：把错误如实抛给调用方，但不让「一次 spawn 失败」
-          // 变成永久离线——挂自愈重试（Host 可能只是那一拍起慢/起败）。
-          this.scheduleRetry();
-          throw err instanceof Error && err.message !== 'runtime host disconnected'
-            ? new Error(`cannot reach or spawn the runtime host (${err.message})`)
-            : new Error('cannot reach or spawn the runtime host');
+        const code = err instanceof RuntimeHostConnectError ? err.code : ((err as NodeJS.ErrnoException).code ?? '');
+        if (code === 'ENOENT' || code === 'ECONNREFUSED') {
+          // 确实没有监听者才算 stale：先 spawn，再轮询 connect/hello 直到就绪。
+          if (!spawned) {
+            spawned = true;
+            this.log('no runtime host listening — spawning');
+            await (this.spawnImpl ? this.spawnImpl() : spawnHostProcess(this.dataDir, this.log));
+            continue;
+          }
+          if (tries >= SPAWN_WAIT_ATTEMPTS) {
+            this.scheduleRetry();
+            throw new Error('cannot reach or spawn the runtime host (runtime host did not come up)');
+          }
+          await delay(pollDelay);
+          pollDelay = Math.min(pollDelay * 2, POLL_MAX_MS);
+          continue;
         }
-        // 连不上但 pipe 还被占着 = 僵尸 Host（收不到 shutdown 也不会自退）：
-        // 按落盘 pid 清掉再起，否则新 Host 只会 EADDRINUSE。
-        await killStaleHostProcess(this.dataDir, this.log);
-        await (this.spawnImpl ? this.spawnImpl() : spawnHostProcess(this.dataDir, this.log));
+        if (code === 'EAUTH' || code === 'EPROTO') {
+          // 握手被拒（token/协议不匹配）：重试无意义，也不该杀持有活实例的 Host。
+          this.scheduleRetry();
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`runtime host handshake failed (${msg})`);
+        }
+        // 在位 Host 忙 / 超时 / 握手无应答：不 kill、不 spawn，退避重连。
+        if (busyRetries >= BUSY_RETRY_ATTEMPTS) {
+          this.scheduleRetry();
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`cannot reach the runtime host (${msg})`);
+        }
+        busyRetries += 1;
+        await delay(pollDelay);
+        pollDelay = Math.min(pollDelay * 2, POLL_MAX_MS);
       }
     }
   }
