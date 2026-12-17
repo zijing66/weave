@@ -227,27 +227,26 @@ export function SessionRowCard({
           </>
         ) : (
           <>
-            {/* 第 1 行：状态图标 + 名称（同一行不折行，名称过长省略号，tooltip 跟标题
-                且可选中复制）+ 悬停操作（basis-full 徽标组强制换到第 2 行）。名称按
-                文字撑开（不 flex-1 吃整行）、16rem 封顶截断——所有卡片的截断点一致；
-                卡片窄到摆不下时按钮组整组折到下一行右对齐（ml-auto），折行跟卡片
-                实际宽度走，与视口断点无关。 */}
-            <div className="flex min-w-0 items-center gap-2">
-              {/* 状态图标：运行中 = harness 跑马灯动效（claude 星芒旋 /
-                  codex 六边形脉动），打开/失败 = 同形静态（失败走红框+消息图标，
-                  不换状态点），关闭/终止 = 状态点 */}
-              <SessionStatusIcon status={status} harness={s.harness} />
-              <Tooltip
-                label={sessionLabel(s.title, s.sessionId)}
-                interactive
-                className="min-w-0"
-              >
-                <span className="min-w-0 max-w-[16rem] truncate text-xs font-medium text-neutral-200">
-                  {sessionLabel(s.title, s.sessionId)}
-                </span>
-              </Tooltip>
-            </div>
-            <span className="ml-auto flex shrink-0 items-center gap-1 [&_svg]:pointer-events-none">
+            {/* 第 1 行：状态图标 + 名称（占满剩余宽度、过长省略号，tooltip 跟标题
+                且可选中复制）+ 悬停操作（shrink-0 同行不折行；basis-full 徽标组强制
+                换到第 2 行）。 */}
+            <div className="flex w-full min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {/* 状态图标：运行中 = harness 跑马灯动效（claude 星芒旋 /
+                    codex 六边形脉动），打开/失败 = 同形静态（失败走红框+消息图标，
+                    不换状态点），关闭/终止 = 状态点 */}
+                <SessionStatusIcon status={status} harness={s.harness} />
+                <Tooltip
+                  label={sessionLabel(s.title, s.sessionId)}
+                  interactive
+                  className="min-w-0 flex-1"
+                >
+                  <span className="min-w-0 truncate text-xs font-medium text-neutral-200">
+                    {sessionLabel(s.title, s.sessionId)}
+                  </span>
+                </Tooltip>
+              </div>
+              <span className="ml-auto flex shrink-0 items-center gap-1 [&_svg]:pointer-events-none">
               {/* 双开告警：同一会话有多个活实例（Web 终端 PTY + 外部终端 resume），
                   两份进程写同一份转录——纯指示，处置走卡片/对话头部的「关闭」。 */}
               {(s.liveInstances ?? 0) > 1 && (
@@ -539,7 +538,8 @@ export function SessionRowCard({
                   </Tooltip>
                 </>
               )}
-            </span>
+              </span>
+            </div>
             {/* 第 2 行：徽标组（basis-full 恒换行，状态 Badge 固定第 2 行） */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 basis-full">
               {s.pendingTitle && (

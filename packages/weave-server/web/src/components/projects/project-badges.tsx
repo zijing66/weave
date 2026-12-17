@@ -6,7 +6,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { HarnessIcon } from '@/components/tasks/HarnessIcon';
 import { useMetrics } from '@/hooks/use-metrics';
-import { Cpu, HardDrive, Loader2, MemoryStick, Share2, TriangleAlert } from 'lucide-react';
+import { Loader2, Share2, TriangleAlert } from 'lucide-react';
+import { ResourceCapsule, fmtIo, fmtMem } from '@/components/ui/resource-capsule';
 import type { HarnessSessionCounts } from '@/components/tasks/session-status';
 
 /**
@@ -159,11 +160,11 @@ export function ProjectBadges({
 }
 
 /** 项目卡资源徽标：本项目 Agent 进程的 CPU / 内存 / 磁盘 IO 合计（同一份 metrics
- *  帧切出，60s 粒度；没有活实例不摆空壳）。 */
+ *  帧切出，60s 粒度；无活实例也常驻，图标全灰、数值「—」占位）。 */
 export function ProjectResourceBadge({ projectId }: { projectId: number }) {
   const metrics = useMetrics();
   const agents = metrics?.agents.filter((a) => a.projectId === projectId) ?? [];
-  if (agents.length === 0) return null;
+  const active = agents.length > 0;
   const cpu = agents.some((a) => a.cpuPercent !== undefined)
     ? Math.round(agents.reduce((s, a) => s + (a.cpuPercent ?? 0), 0) * 10) / 10
     : null;
@@ -173,33 +174,12 @@ export function ProjectResourceBadge({ projectId }: { projectId: number }) {
   const io = anyIo ? Math.round(agents.reduce((s, a) => s + (a.diskBytesPerSec ?? 0), 0)) : null;
   return (
     <div className="flex min-w-0 justify-end px-2 pb-1">
-      <span className="flex max-w-full items-center gap-2 truncate rounded-full bg-edge/[0.06] px-2 text-10 leading-5 tabular-nums">
-        <span className="inline-flex min-w-0 items-center gap-1 text-neutral-500">
-          <Cpu className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{cpu === null ? '—' : `${cpu}%`}</span>
-        </span>
-        <span className="inline-flex min-w-0 items-center gap-1 text-emerald-400">
-          <MemoryStick className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{mem === null ? '—' : fmtMem(mem)}</span>
-        </span>
-        <span className="inline-flex min-w-0 items-center gap-1 text-violet-300">
-          <HardDrive className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{io === null ? '—' : fmtIo(io)}</span>
-        </span>
-      </span>
+      <ResourceCapsule
+        active={active}
+        cpu={cpu === null ? null : `${cpu}%`}
+        mem={mem === null ? null : fmtMem(mem)}
+        io={io === null ? null : fmtIo(io)}
+      />
     </div>
   );
-}
-
-function fmtMem(bytes: number): string {
-  if (bytes < 1024) return `${Math.max(1, Math.round(bytes))} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
-}
-
-function fmtIo(bytesPerSec: number): string {
-  if (bytesPerSec < 1024) return `${bytesPerSec} B/s`;
-  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
-  return `${(bytesPerSec / 1024 / 1024).toFixed(1)} MB/s`;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Cpu, HardDrive, MemoryStick, Share2, Trash2 } from 'lucide-react';
+import { Share2, Trash2 } from 'lucide-react';
 import { cssRect } from '@/lib/font-scale';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/Toast';
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { errorText } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 import { useMetrics } from '@/hooks/use-metrics';
+import { ResourceCapsule, fmtIo, fmtMem } from '@/components/ui/resource-capsule';
 
 /** 分享徽标小菜单：管理分享（开 ShareDialog）/ 取消全部（二次确认后清该会话
  *  所有分享）。**portal + fixed 贴锚**（锚 = 触发按钮矩形，右缘对齐、下侧偏移）
@@ -117,35 +118,19 @@ export function ShareBadgeMenu({
 }
 
 /** 会话卡资源芯片：该会话 Agent 进程的 CPU / 内存 / 磁盘 IO 速率（同一份 metrics
- *  帧切出，60s 粒度；Web 终端实例才带进程口径——没采到不摆空壳）。 */
+ *  帧切出，60s 粒度；未启动/没采到也常驻，图标全灰、数值「—」占位）。 */
 export function SessionResourceChip({ sessionId }: { sessionId: string }) {
   const metrics = useMetrics();
   const agent = metrics?.agents.find((a) => a.harnessSessionId === sessionId);
-  if (!agent || (agent.cpuPercent === undefined && agent.memRssBytes === undefined)) return null;
-  const io = agent.diskBytesPerSec;
-  const mem = agent.memRssBytes ?? 0;
+  const active = !!agent && (agent.cpuPercent !== undefined || agent.memRssBytes !== undefined);
+  const mem = agent?.memRssBytes ?? 0;
   return (
-    <span className="ml-auto inline-flex max-w-full min-w-0 items-center gap-2 rounded-full border border-edge/[0.06] bg-edge/[0.04] px-2 py-1 text-10 leading-none tabular-nums">
-      <span className="inline-flex items-center gap-1 text-neutral-500">
-        <Cpu className="h-3 w-3" aria-hidden="true" />
-        {agent.cpuPercent === undefined ? '—' : `${agent.cpuPercent}%`}
-      </span>
-      {mem > 0 && (
-        <span className="inline-flex items-center gap-1 text-emerald-400">
-          <MemoryStick className="h-3 w-3" aria-hidden="true" />
-          {mem < 1024 * 1024 ? `${(mem / 1024).toFixed(1)} KB` : mem < 1024 * 1024 * 1024 ? `${(mem / 1024 / 1024).toFixed(0)} MB` : `${(mem / 1024 / 1024 / 1024).toFixed(1)} GB`}
-        </span>
-      )}
-      <span className="inline-flex items-center gap-1 text-violet-300">
-        <HardDrive className="h-3 w-3" aria-hidden="true" />
-        {io === undefined ? '—' : fmtIo(io)}
-      </span>
-    </span>
+    <ResourceCapsule
+      className="ml-auto"
+      active={active}
+      cpu={agent?.cpuPercent === undefined ? null : `${agent.cpuPercent}%`}
+      mem={mem > 0 ? fmtMem(mem) : null}
+      io={agent?.diskBytesPerSec === undefined ? null : fmtIo(agent.diskBytesPerSec)}
+    />
   );
-}
-
-function fmtIo(bytesPerSec: number): string {
-  if (bytesPerSec < 1024) return `${bytesPerSec} B/s`;
-  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
-  return `${(bytesPerSec / 1024 / 1024).toFixed(1)} MB/s`;
 }
