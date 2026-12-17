@@ -39,7 +39,7 @@ import {
 } from './session-status';
 import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
-import { lastSeenLabel, remainingLabel, remainingMsOf } from './session-list-model';
+import { lastSeenLabel, messageSignalOf, messageSignalTooltip, remainingLabel, remainingMsOf } from './session-list-model';
 import { SessionResourceChip, ShareBadgeMenu } from './session-row-extras';
 
 /** 行内动作按钮（常显示、20×20 正方形描边——与项目卡按钮同款视觉）。 */
@@ -135,8 +135,12 @@ export function SessionRowCard({
   // 启动条目（未建档实例——卡片要等首条消息的 harness 新建后的卡片）不在状态总线的
   // 账上：恒为「启动中」，等首条消息。它还没有会话身份，改名/订阅/删会话不摆。
   const starting = s.placeholder === true;
-  // 最新回合报错并入 failed 档（消息图标同一格、同一红框样式——2026-12-13 用户裁决）
-  const failed = failedDeliveries + (s.lastTurnFailed === true ? 1 : 0);
+  const signal = messageSignalOf({
+    failedDeliveries,
+    lastTurnFailed: s.lastTurnFailed === true,
+    inflight,
+    draftUnsent,
+  });
   // 「有更新」：服务端已读位置早于最新助手回复；正打开着的会话（右栏对话）与
   // 已关闭的会话（进程已不在）不提示
   const hasUpdate =
@@ -187,13 +191,14 @@ export function SessionRowCard({
         className={cn(
           'group flex w-full min-w-0 flex-wrap cursor-pointer items-center gap-x-2 gap-y-1 rounded-xl border p-2 transition-colors',
           // 最新回合报错（尾气泡红框）→ 行红框，优先级最高（2026-12-11 裁决）——
-          // 盖过选中蓝边与离线虚线，一眼挑出要处理的会话；「有更新」次之（青色呼吸边框）。
+          // 盖过选中与离线虚线，一眼挑出要处理的会话；「有更新」次之（青色呼吸边框）。
+          // 聚焦只换卡片底色，不上边框、不闪（与项目卡同口径）。
           status === 'failed'
             ? 'border-red-500/50 bg-red-500/[0.06] weave-question-breath weave-breath-red'
             : hasUpdate
               ? 'border-cyan-400/40 hover:border-cyan-400/50 weave-question-breath weave-breath-cyan'
               : selected
-                ? 'border-blue-500/50 bg-blue-500/10'
+                ? 'border-edge/20 bg-blue-500/10'
                 : archived
                   ? 'border-edge/[0.06] bg-neutral-950/70 opacity-60 transition-opacity hover:opacity-100'
                   : offline
@@ -300,31 +305,22 @@ export function SessionRowCard({
               {/* 消息信号同一格（与动作按钮同行、贴在按钮组左侧）：同一枚消息图标
                   三态换色，一次只亮一个——失败红 > 在途 amber > 草稿 blue（状态机
                   从后往前：failed 是更靠后的态；草稿在 composer，最靠前）。
+                  判据与项目卡共用 messageSignalOf（session-list-model）。
                   纯指示、不可点：对话入口就是行本身。 */}
-              {(failed > 0 || inflight > 0 || draftUnsent) && (
-                <Tooltip
-                  label={
-                    failed > 0
-                      ? s.lastTurnFailed === true && failedDeliveries === 0
-                        ? t('tasks.turnFailed')
-                        : t('tasks.messageFailed', { n: failed })
-                      : inflight > 0
-                        ? t('tasks.messageInflight', { n: inflight })
-                        : t('tasks.draftUnsent')
-                  }
-                >
+              {signal && (
+                <Tooltip label={messageSignalTooltip(t, signal)}>
                   <span
                     className={cn(
                       'inline-flex shrink-0 items-center gap-0.5 rounded border px-1 py-0.5 text-10 font-semibold leading-none',
-                      failed > 0
+                      signal.kind === 'failed'
                         ? 'border-red-400/40 bg-red-500/10 text-red-300'
-                        : inflight > 0
+                        : signal.kind === 'inflight'
                           ? 'border-amber-400/40 bg-amber-500/10 text-amber-300'
                           : 'border-blue-400/40 bg-blue-500/10 text-blue-300',
                     )}
                   >
                     <MessageSquareText className="h-3 w-3" />
-                    {(failed > 0 ? failed : inflight) > 9 ? '9+' : failed > 0 ? failed : inflight || ''}
+                    {signal.kind === 'draft' ? '' : signal.n > 9 ? '9+' : signal.n}
                   </span>
                 </Tooltip>
               )}

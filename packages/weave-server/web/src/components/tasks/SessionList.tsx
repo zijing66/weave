@@ -44,11 +44,14 @@ export {
   filterSessionsByName,
   groupByTerminal,
   lastSeenLabel,
+  mergeMessageSignal,
   mergeNewRows,
+  messageSignalOf,
+  messageSignalTooltip,
   remainingLabel,
   remainingMsOf,
 } from './session-list-model';
-export type { SessionListEntry, TerminalBlock } from './session-list-model';
+export type { MessageSignal, MessageSignalKind, SessionListEntry, TerminalBlock } from './session-list-model';
 export { useActivityOrder, useFlipRows } from './session-list-hooks';
 
 /**

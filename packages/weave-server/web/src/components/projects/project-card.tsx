@@ -3,6 +3,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import type { ProjectRow, ProjectUpdateSummary } from '@/lib/api';
 import type { ActionState } from '@/lib/action-feedback';
 import type { HarnessSessionCounts } from '@/components/tasks/session-status';
+import { messageSignalTooltip, type MessageSignal } from '@/components/tasks/session-list-model';
 import { AgentBadge } from '@/components/AgentBadge';
 import { Badge } from '@/components/ui/badge';
 import { CopyPathButton } from '@/components/ui/copy-button';
@@ -53,7 +54,7 @@ export interface ProjectCardProps {
   stats: HarnessSessionCounts[];
   shareStats?: { shares: number; viewers: number };
   pendingQuestions: number;
-  messageSignal: { kind: 'failed' | 'inflight' | 'draft'; n: number } | null;
+  messageSignal: MessageSignal | null;
   hasUpdate: boolean;
   terminals: number;
   terminalsHidden: number;
@@ -187,15 +188,13 @@ export function ProjectCard({
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <Tooltip
                     label={
-                      pendingQuestions > 0
-                        ? t('project.questionsPending', { n: pendingQuestions })
-                        : messageSignal?.kind === 'failed'
-                          ? t('tasks.messageFailed', { n: messageSignal.n })
-                          : messageSignal?.kind === 'inflight'
-                            ? t('tasks.messageInflight', { n: messageSignal.n })
-                            : messageSignal?.kind === 'draft'
-                              ? t('tasks.draftUnsent')
-                              : p.name
+                      messageSignal?.kind === 'failed'
+                        ? messageSignalTooltip(t, messageSignal)
+                        : pendingQuestions > 0
+                          ? t('project.questionsPending', { n: pendingQuestions })
+                          : messageSignal
+                            ? messageSignalTooltip(t, messageSignal)
+                            : p.name
                     }
                     className="min-w-0 flex-1"
                   >

@@ -164,3 +164,55 @@ export function mergeNewRows(prev: readonly string[], sorted: readonly string[])
 export function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
 }
+
+/** 会话级消息信号：会话卡消息徽标与项目卡汇总共用同一判据（一次只亮一档，
+ *  优先级 failed > inflight > draft）。failed 档把最新回合报错并入计数，
+ *  `turnFailed` = 这一档全是回合报错（没有投递失败）——文案同会话卡。 */
+export type MessageSignalKind = 'failed' | 'inflight' | 'draft';
+
+export interface MessageSignal {
+  kind: MessageSignalKind;
+  n: number;
+  turnFailed: boolean;
+}
+
+const MESSAGE_SIGNAL_RANK: Record<MessageSignalKind, number> = { failed: 0, inflight: 1, draft: 2 };
+
+export function messageSignalOf(input: {
+  failedDeliveries: number;
+  lastTurnFailed?: boolean;
+  inflight: number;
+  draftUnsent: boolean;
+}): MessageSignal | null {
+  const failed = input.failedDeliveries + (input.lastTurnFailed === true ? 1 : 0);
+  if (failed > 0) {
+    return {
+      kind: 'failed',
+      n: failed,
+      turnFailed: input.lastTurnFailed === true && input.failedDeliveries === 0,
+    };
+  }
+  if (input.inflight > 0) return { kind: 'inflight', n: input.inflight, turnFailed: false };
+  if (input.draftUnsent) return { kind: 'draft', n: 1, turnFailed: false };
+  return null;
+}
+
+/** 项目卡汇总：高档不顶低档，同档累加计数（draft 恒 1）；turnFailed 取交集
+ *  （全是回合报错才用回合报错文案）。 */
+export function mergeMessageSignal(prev: MessageSignal | undefined, next: MessageSignal): MessageSignal {
+  if (!prev) return next;
+  const a = MESSAGE_SIGNAL_RANK[prev.kind];
+  const b = MESSAGE_SIGNAL_RANK[next.kind];
+  if (a < b) return prev;
+  if (a > b) return next;
+  if (next.kind === 'draft') return prev;
+  return { kind: prev.kind, n: prev.n + next.n, turnFailed: prev.turnFailed && next.turnFailed };
+}
+
+export function messageSignalTooltip(t: TFunc, signal: MessageSignal): string {
+  if (signal.kind === 'failed') {
+    return signal.turnFailed ? t('tasks.turnFailed') : t('tasks.messageFailed', { n: signal.n });
+  }
+  if (signal.kind === 'inflight') return t('tasks.messageInflight', { n: signal.n });
+  return t('tasks.draftUnsent');
+}
