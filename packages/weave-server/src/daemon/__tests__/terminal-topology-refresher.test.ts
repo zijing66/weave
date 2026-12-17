@@ -110,7 +110,9 @@ describe('TerminalTopologyRefresher', () => {
     const bus = new DataBus();
     const frames = collect(bus);
     let counts: Record<number, number> = { 1: 0 };
-    const refresher = new TerminalTopologyRefresher(async () => topo({ ...counts }), bus);
+    const refresher = new TerminalTopologyRefresher(async () => topo({ ...counts }), bus, {
+      joinFreshnessMs: 0,
+    });
 
     refresher.onSubscriberJoin(); // 还没探过：不补帧、只触发首探
     await vi.waitFor(() => expect(frames).toHaveLength(1));
@@ -121,6 +123,20 @@ describe('TerminalTopologyRefresher', () => {
     await vi.waitFor(() => expect(frames).toHaveLength(3));
     expect(frames[1]).toEqual({ key: 'terminalTopology', payload: topo({ 1: 0 }) });
     expect(frames[2]).toEqual({ key: 'terminalTopology', payload: topo({ 1: 4 }) });
+  });
+
+  it('新客户端接入：快照够新鲜只补帧、不重探', async () => {
+    const bus = new DataBus();
+    const frames = collect(bus);
+    const snapshot = vi.fn(async () => topo({ 1: 0 }));
+    const refresher = new TerminalTopologyRefresher(snapshot, bus);
+
+    await refresher.tick();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    refresher.onSubscriberJoin();
+    await Promise.resolve();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(frames).toHaveLength(2);
   });
 
   it('启动饱和窗口内 tick 跳过探测，refreshNow（用户动作）穿透', async () => {

@@ -154,9 +154,19 @@ export interface ProjectHarness {
 }
 
 const VERSION_TTL_MS = 600_000;
-/** 缓存的是**在飞的那次探测**（promise）：`GET /projects` 逐项目并发取版本时共用
- *  一次 spawn，不按项目数起一串子进程。失败不留缓存（下一次重探）。 */
-const versionCache = new Map<string, { at: number; value: Promise<string | null> }>();
+/** 探不到（null）的负缓存：别让列表每次请求都重起一个注定失败的子进程。 */
+const NEGATIVE_TTL_MS = 45_000;
+
+interface BinVersionEntry {
+  /** 上次落定探测的时刻；0 = 还在探、没有旧值。 */
+  at: number;
+  value: string | null;
+  pending?: Promise<string | null>;
+}
+
+/** bin → 最近一次落定的版本（含在飞 promise）：列表逐项目并发取版本时共用一次
+ *  spawn，不按项目数起一串子进程。 */
+const versionCache = new Map<string, BinVersionEntry>();
 
 /** `<bin> --version` 的首个 semver；探不到 null（win32 上 npm shim 是 .cmd，须走 shell）。 */
 export function probeBinVersion(bin: string): Promise<string | null> {
@@ -183,15 +193,78 @@ export function probeBinVersion(bin: string): Promise<string | null> {
   });
 }
 
-function detectBinVersion(bin: string): Promise<string | null> {
+function ttlOf(value: string | null): number {
+  return value === null ? NEGATIVE_TTL_MS : VERSION_TTL_MS;
+}
+
+function probeAndStore(bin: string): Promise<string | null> {
   const cached = versionCache.get(bin);
-  if (cached && Date.now() - cached.at < VERSION_TTL_MS) return cached.value;
-  const value = probeBinVersion(bin).then((v) => {
-    if (v === null) versionCache.delete(bin);
+  if (cached?.pending) return cached.pending;
+  const pending = probeBinVersion(bin).then((v) => {
+    versionCache.set(bin, { at: Date.now(), value: v });
     return v;
   });
-  versionCache.set(bin, { at: Date.now(), value });
-  return value;
+  versionCache.set(bin, { at: cached?.at ?? 0, value: cached?.value ?? null, pending });
+  return pending;
+}
+
+function detectBinVersion(bin: string): Promise<string | null> {
+  const cached = versionCache.get(bin);
+  if (cached?.pending) return cached.pending;
+  if (cached && Date.now() - cached.at < ttlOf(cached.value)) return Promise.resolve(cached.value);
+  return probeAndStore(bin);
+}
+
+/** daemon 启动后台预热：把注册表里设了 `minVersion` 的 bin 版本先探一遍，
+ *  首个 `GET /projects` 就不用等子进程。 */
+export function warmHarnessVersions(registry?: HarnessRegistry): void {
+  if (!registry) return;
+  for (const d of registry.all()) {
+    const bin = d.resume?.bin;
+    if (bin && d.resume?.minVersion) void detectBinVersion(bin);
+  }
+}
+
+export interface BinVersionPeek {
+  version: string | null;
+  /** 有落定过的旧值（哪怕过期）；false = 从未探到过，只能乐观放行。 */
+  known: boolean;
+  /** 需要后台刷新时给出这次探测的 promise。 */
+  refresh: Promise<string | null> | null;
+}
+
+/** 列表用的非阻塞读：新鲜缓存直接用；过期给旧值并后台刷新；没缓存乐观放行 + 后台探。 */
+function peekBinVersion(bin: string): BinVersionPeek {
+  const cached = versionCache.get(bin);
+  if (cached?.pending) {
+    return { version: cached.at > 0 ? cached.value : null, known: cached.at > 0, refresh: cached.pending };
+  }
+  if (cached && Date.now() - cached.at < ttlOf(cached.value)) {
+    return { version: cached.value, known: true, refresh: null };
+  }
+  return {
+    version: cached ? cached.value : null,
+    known: cached != null,
+    refresh: probeAndStore(bin),
+  };
+}
+
+function versionGate(version: string | null, minVersion: string): boolean {
+  const min = minVersion.split('.').map((n) => Number.parseInt(n, 10));
+  // 探不到版本不拦（与 mod 版本闸同口径：拿不到就放行，低误报优先）。
+  return version === null || isVersionAtLeast(version, min);
+}
+
+function decorateRows(
+  rows: Array<{ id: Harness; canStartSession: boolean; version?: string | null; minVersion?: string }>,
+  registry: HarnessRegistry | undefined,
+  inferred: boolean,
+): ProjectHarness[] {
+  const timed = rows.map((r) => {
+    const cardAt = registry?.get(r.id)?.resume?.cardAt;
+    return cardAt === undefined ? r : { ...r, cardAt };
+  });
+  return inferred ? timed.map((r) => ({ ...r, inferred: true })) : timed;
 }
 
 /** 项目的已接入 harness（init 选择结果）+ 各自能否起交互会话（注册表现状）。 */
@@ -209,18 +282,41 @@ export async function projectHarnesses(
       if (!spec?.bin) return { id, canStartSession: false };
       if (!spec.minVersion) return { id, canStartSession: true };
       const version = await versionOf(spec.bin);
-      const min = spec.minVersion.split('.').map((n) => Number.parseInt(n, 10));
-      // 探不到版本不拦（与 mod 版本闸同口径：拿不到就放行，低误报优先）。
-      const ok = version === null || isVersionAtLeast(version, min);
+      const ok = versionGate(version, spec.minVersion);
       return { id, canStartSession: ok, version, minVersion: spec.minVersion };
     }),
   );
-  // 卡片时机只有声明了的 harness 才带
-  const timed = rows.map((r) => {
-    const cardAt = registry?.get(r.id)?.resume?.cardAt;
-    return cardAt === undefined ? r : { ...r, cardAt };
-  });
-  return recorded === null ? timed.map((r) => ({ ...r, inferred: true })) : timed;
+  return decorateRows(rows, registry, recorded === null);
+}
+
+/** 列表/归档面用的非阻塞形：不 await 子进程，缓存过期给旧值并后台刷新，
+ *  刷新结果与展示值不同时调 `onRefresh`（调用方据此 emit `projects` 失效帧）。 */
+export async function projectHarnessesPeek(
+  projectPath: string,
+  registry?: HarnessRegistry,
+  onRefresh?: () => void,
+  /** 版本缓存读（测试注入；缺省见 `peekBinVersion`）。 */
+  peekOf: (bin: string) => BinVersionPeek = peekBinVersion,
+): Promise<ProjectHarness[]> {
+  const recorded = await readRecordedHarnessIds(projectPath);
+  const ids = recorded ?? [HARNESS_KEYS[0]!];
+  const rows = await Promise.all(
+    ids.map(async (id) => {
+      const spec = registry?.get(id)?.resume;
+      if (!spec?.bin) return { id, canStartSession: false };
+      if (!spec.minVersion) return { id, canStartSession: true };
+      const peek = peekOf(spec.bin);
+      const shown = peek.known ? peek.version : null;
+      const ok = versionGate(shown, spec.minVersion);
+      if (peek.refresh) {
+        void peek.refresh.then((v) => {
+          if (!peek.known || v !== shown) onRefresh?.();
+        });
+      }
+      return { id, canStartSession: ok, version: shown, minVersion: spec.minVersion };
+    }),
+  );
+  return decorateRows(rows, registry, recorded === null);
 }
 
 /** 项目行补上 `harnesses` 字段（项目列表 / 归档面）——项目卡标签与新建会话的
@@ -235,6 +331,20 @@ export async function withProjectHarnesses<T extends { path: string }>(
     rows.map(async (row) => ({
       ...row,
       harnesses: await projectHarnesses(row.path, registry, versionOf),
+    })),
+  );
+}
+
+/** 非阻塞形（列表 / 归档面）：见 `projectHarnessesPeek`。 */
+export async function withProjectHarnessesPeek<T extends { path: string }>(
+  rows: T[],
+  registry?: HarnessRegistry,
+  onRefresh?: () => void,
+): Promise<(T & { harnesses: ProjectHarness[] })[]> {
+  return Promise.all(
+    rows.map(async (row) => ({
+      ...row,
+      harnesses: await projectHarnessesPeek(row.path, registry, onRefresh),
     })),
   );
 }

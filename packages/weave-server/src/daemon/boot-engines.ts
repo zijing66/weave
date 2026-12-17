@@ -101,6 +101,8 @@ export interface DaemonEnginesDeps {
       | ((input: { sessionId: string; kind: 'question' | 'permission' | 'switch'; text: string }) => void)
       | null;
   };
+  /** tracker seed 完成闸：hook ingest 等它跑完再处理（不重放/新事件交错）。 */
+  ingestGate?: Promise<void>;
 }
 
 export function createDaemonEngines(deps: DaemonEnginesDeps) {
@@ -373,6 +375,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
         void runtimeSup.killInstance(inst.id).catch(() => {});
       }
     },
+    ingestGate: deps.ingestGate,
   });
   hookPipelineRef = hookPipeline;
   deps.step?.('hook pipeline wired');

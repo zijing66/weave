@@ -10,7 +10,7 @@ import {
   turnCloseSql,
   turnUpsSql,
 } from './session-events.js';
-import { autoDeleteAtOf } from './session-retention.js';
+import { autoDeleteAtOf, sessionIdleRetentionMs } from './session-retention.js';
 import { toSession, type SessionRow } from './session-rows.js';
 import type { VisualRef } from '../hooks/visualizations.js';
 
@@ -22,6 +22,9 @@ export type { SessionRow } from './session-rows.js';
  * 双向 rename：读 = payload session_title diff；写 = pending_title 经 hook sessionTitle 输出生效。
  */
 export class SessionRepository {
+  /** sessionId → 列表派生字段缓存（事件账/会话行/保留窗任一变化即失效）。 */
+  private readonly countsCache = new Map<string, CountsCacheEntry>();
+
   constructor(private readonly db: DatabaseSync) {}
 
   /**
@@ -96,20 +99,6 @@ export class SessionRepository {
    * 「最新事件 / 回合开合」判据，没必要为了一条事件把 200 行全部重算一遍。
    */
   listWithCounts(projectId?: number, sessionIds?: readonly string[]): SessionRow[] {
-    // harness = 最新事件的 source（计算字段，sessions 表零 schema 变更）。
-    // 计数走相关子查询而不是 LEFT JOIN + GROUP BY：后者对全库事件做一遍分组，
-    // 23 万事件时要 123ms，子查询只扫各自的索引区间，实测 69ms。
-    const base =
-      'SELECT s.*, (SELECT COUNT(*) FROM hook_events e WHERE e.session_id = s.session_id) AS event_count, ' +
-      '(SELECT e2.source FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS harness, ' +
-      '(SELECT e5.event_type FROM hook_events e5 WHERE e5.session_id = s.session_id ORDER BY e5.id DESC LIMIT 1) AS last_event_type, ' +
-      `(SELECT MAX(e3.id) FROM hook_events e3 WHERE e3.session_id = s.session_id AND ${turnUpsSql('e3')}) AS last_ups, ` +
-      `(SELECT MAX(e6.id) FROM hook_events e6 WHERE e6.session_id = s.session_id AND ${turnCloseSql('e6')}) AS last_close, ` +
-      `(SELECT MAX(e7.id) FROM hook_events e7 WHERE e7.session_id = s.session_id AND ${turnActivitySql('e7')}) AS last_activity, ` +
-      '(SELECT MAX(e4.id) FROM hook_events e4 WHERE e4.session_id = s.session_id AND e4.event_type IN (\'Stop\', \'StopFailure\', \'SessionEnd\')) AS last_stop, ' +
-      `(SELECT MAX(e8.id) FROM hook_events e8 WHERE e8.session_id = s.session_id AND ${failCloseSql('e8')}) AS last_fail_close, ` +
-      `(${lastMessageEventSql()}) AS last_message_event_id ` +
-      'FROM sessions s';
     const where: string[] = [];
     const params: Array<number | string> = [];
     if (projectId !== undefined) {
@@ -118,6 +107,7 @@ export class SessionRepository {
       where.push('s.project_id = ?');
       params.push(projectId);
     }
+    // ALS 范围只决定哪些行入选（SQL 过滤），派生值按会话缓存、与范围无关。
     const scope = scopeProjectsFilter('s.project_id');
     if (scope.sql) {
       where.push(scope.sql.replace(/^ AND /, ''));
@@ -129,44 +119,100 @@ export class SessionRepository {
     }
     const rows = this.db
       .prepare(
-        `${base}${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY s.created_at DESC LIMIT 200`,
+        `SELECT s.* FROM sessions s${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY s.created_at DESC LIMIT 200`,
       )
       .all(...params);
-    return rows.map((row) => {
-      const raw = (row as { harness?: unknown }).harness;
-      const lastUps = (row as { last_ups?: number | null }).last_ups;
-      const lastClose = (row as { last_close?: number | null }).last_close;
-      const lastActivity = (row as { last_activity?: number | null }).last_activity;
-      const lastStop = (row as { last_stop?: number | null }).last_stop;
-      const lastFailClose = (row as { last_fail_close?: number | null }).last_fail_close;
-      const lastEventType = (row as { last_event_type?: string | null }).last_event_type;
-      const lastMessageEventId = (row as { last_message_event_id?: number | null })
-        .last_message_event_id;
-      return {
+    if (rows.length === 0) return [];
+    const ids = rows.map((r) => String((r as { session_id: unknown }).session_id));
+    // 每会话事件数 + 最大事件 id：两者任一变化 = 事件账变了，派生字段要重算。
+    const stats = new Map<string, { n: number; maxId: number | null }>();
+    const statRows = this.db
+      .prepare(
+        `SELECT session_id, COUNT(*) AS n, MAX(id) AS max_id FROM hook_events WHERE session_id IN (${ids.map(() => '?').join(',')}) GROUP BY session_id`,
+      )
+      .all(...ids) as Array<{ session_id: string; n: number; max_id: number | null }>;
+    for (const s of statRows) {
+      stats.set(String(s.session_id), {
+        n: Number(s.n ?? 0),
+        maxId: s.max_id == null ? null : Number(s.max_id),
+      });
+    }
+    const idleRetentionMs = sessionIdleRetentionMs();
+    const derivedStmt = this.db.prepare(
+      'SELECT ' +
+        '(SELECT e2.source FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS harness, ' +
+        '(SELECT e5.event_type FROM hook_events e5 WHERE e5.session_id = s.session_id ORDER BY e5.id DESC LIMIT 1) AS last_event_type, ' +
+        `(SELECT MAX(e3.id) FROM hook_events e3 WHERE e3.session_id = s.session_id AND ${turnUpsSql('e3')}) AS last_ups, ` +
+        `(SELECT MAX(e6.id) FROM hook_events e6 WHERE e6.session_id = s.session_id AND ${turnCloseSql('e6')}) AS last_close, ` +
+        `(SELECT MAX(e7.id) FROM hook_events e7 WHERE e7.session_id = s.session_id AND ${turnActivitySql('e7')}) AS last_activity, ` +
+        '(SELECT MAX(e4.id) FROM hook_events e4 WHERE e4.session_id = s.session_id AND e4.event_type IN (\'Stop\', \'StopFailure\', \'SessionEnd\')) AS last_stop, ' +
+        `(SELECT MAX(e8.id) FROM hook_events e8 WHERE e8.session_id = s.session_id AND ${failCloseSql('e8')}) AS last_fail_close, ` +
+        `(${lastMessageEventSql()}) AS last_message_event_id ` +
+        'FROM (SELECT ? AS session_id) s',
+    );
+    const out: SessionRow[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const sessionId = String((row as { session_id: unknown }).session_id);
+      seen.add(sessionId);
+      const stat = stats.get(sessionId) ?? { n: 0, maxId: null };
+      const key = `${JSON.stringify(row)}|${stat.n}|${stat.maxId}|${idleRetentionMs}`;
+      const cached = this.countsCache.get(sessionId);
+      let entry: CountsCacheEntry;
+      if (cached && cached.key === key) {
+        entry = cached;
+      } else {
+        const d = derivedStmt.get(sessionId) as Record<string, unknown> | undefined;
+        const raw = d?.harness;
+        const lastUps = d?.last_ups as number | null | undefined;
+        const lastClose = d?.last_close as number | null | undefined;
+        const lastActivity = d?.last_activity as number | null | undefined;
+        const lastStop = d?.last_stop as number | null | undefined;
+        const lastFailClose = d?.last_fail_close as number | null | undefined;
+        const lastMessageEventId = d?.last_message_event_id as number | null | undefined;
+        entry = {
+          key,
+          eventCount: stat.n,
+          harness: isHarness(raw) ? raw : null,
+          // 收尾判据含起落标记（见 turnCloseSql）；hasRun 仍只认真跑过的那几种事件
+          // ——只来过一笔 SessionStart 的空会话不该被当成「转录丢了」。
+          turnOpen: isTurnOpen({ lastUps, lastClose, lastActivity }),
+          // 最新回合以失败收尾（StopFailure 一类）且其后无实质活动：StopFailure 后
+          // 宿主会补 Notification（等输入提醒）等哑事件——「最新事件类型」判据会被
+          // 它顶掉（2026-12-13 实测），按事件 id 比较才稳。
+          lastTurnFailed:
+            lastFailClose != null &&
+            (lastUps == null || Number(lastFailClose) > Number(lastUps)) &&
+            (lastActivity == null || Number(lastFailClose) > Number(lastActivity)) &&
+            (lastClose == null || Number(lastFailClose) >= Number(lastClose)),
+          lastEventType: (d?.last_event_type as string | null | undefined) ?? null,
+          lastMessageEventId:
+            lastMessageEventId != null && Number(lastMessageEventId) > 0
+              ? Number(lastMessageEventId)
+              : null,
+          hasRun: lastUps != null || lastStop != null,
+          autoDeleteAt: autoDeleteAtOf(String(row.last_seen_at), lastUps == null, idleRetentionMs),
+          promptless: lastUps == null,
+        };
+        this.countsCache.set(sessionId, entry);
+      }
+      out.push({
         ...toSession(row),
-        eventCount: Number((row as { event_count: number }).event_count ?? 0),
-        harness: isHarness(raw) ? raw : null,
-        // 收尾判据含起落标记（见 turnCloseSql）；hasRun 仍只认真跑过的那几种事件
-        // ——只来过一笔 SessionStart 的空会话不该被当成「转录丢了」。
-        turnOpen: isTurnOpen({ lastUps, lastClose, lastActivity }),
-        // 最新回合以失败收尾（StopFailure 一类）且其后无实质活动：StopFailure 后
-        // 宿主会补 Notification（等输入提醒）等哑事件——「最新事件类型」判据会被
-        // 它顶掉（2026-12-13 实测），按事件 id 比较才稳。
-        lastTurnFailed:
-          lastFailClose != null &&
-          (lastUps == null || Number(lastFailClose) > Number(lastUps)) &&
-          (lastActivity == null || Number(lastFailClose) > Number(lastActivity)) &&
-          (lastClose == null || Number(lastFailClose) >= Number(lastClose)),
-        lastEventType: lastEventType ?? null,
-        lastMessageEventId:
-          lastMessageEventId != null && Number(lastMessageEventId) > 0
-            ? Number(lastMessageEventId)
-            : null,
-        hasRun: lastUps != null || lastStop != null,
-        autoDeleteAt: autoDeleteAtOf(String(row.last_seen_at), lastUps == null),
-        promptless: lastUps == null,
-      };
-    });
+        eventCount: entry.eventCount,
+        harness: entry.harness,
+        turnOpen: entry.turnOpen,
+        lastTurnFailed: entry.lastTurnFailed,
+        lastEventType: entry.lastEventType,
+        lastMessageEventId: entry.lastMessageEventId,
+        hasRun: entry.hasRun,
+        autoDeleteAt: entry.autoDeleteAt,
+        promptless: entry.promptless,
+      });
+    }
+    if (this.countsCache.size > 1000) {
+      for (const id of this.countsCache.keys()) if (!seen.has(id)) this.countsCache.delete(id);
+    }
+    return out;
   }
 
   /** 单会话最新一条对话消息（含用户开轮）的事件 id——已读位置的夹取上界；无消息 = null。 */
@@ -477,14 +523,30 @@ export class SessionRepository {
 
   remove(sessionId: string): void {
     this.db.prepare('DELETE FROM sessions WHERE session_id = ?').run(sessionId);
+    this.countsCache.delete(sessionId);
   }
 
   /** 归档项目时清空其全部会话行（事件/派发先清，见归档路由）。 */
   removeByProject(projectId: number): number {
-    return Number(
+    const changes = Number(
       this.db.prepare('DELETE FROM sessions WHERE project_id = ?').run(projectId).changes,
     );
+    this.countsCache.clear();
+    return changes;
   }
+}
+
+interface CountsCacheEntry {
+  key: string;
+  eventCount: number;
+  harness: Harness | null;
+  turnOpen: boolean;
+  lastTurnFailed: boolean;
+  lastEventType: string | null;
+  lastMessageEventId: number | null;
+  hasRun: boolean;
+  autoDeleteAt: string;
+  promptless: boolean;
 }
 
 function parseVisualRef(raw: string | null): VisualRef | null {

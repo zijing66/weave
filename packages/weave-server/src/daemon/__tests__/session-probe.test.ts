@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dbEffortResolver, dbModelFactResolver, dbTranscriptPathResolver, readTail, SessionProbe } from '../session-probe';
+import { dbEffortModeResolver, dbEffortResolver, dbModelFactResolver, dbTranscriptPathResolver, readTail, SessionProbe } from '../session-probe';
 
 const dirs: string[] = [];
 const tmpFile = (): string => {
@@ -343,6 +343,67 @@ describe('SessionProbe', () => {
     probe.sessionStarted('s1', null);
     expect(probe.currentModel('s1')).toBe('custom_openai/deepseek-flash');
     expect(asked).toBe(2);
+  });
+
+  it('snapshotOf 一次取齐模型/模式/档位/上下文/转录存在/中断态', () => {
+    const file = tmpFile();
+    const at = '2026-01-02T03:00:00.000Z';
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'assistant',
+          permissionMode: 'plan',
+          message: { model: 'opus', usage: { input_tokens: 10, output_tokens: 5 } },
+        }),
+        markerLine(at),
+      ].join('\n') + '\n',
+    );
+    const probe = claudeProbe();
+    probe.noteTranscript('s1', file);
+    probe.noteEffort('s1', 'high', at);
+    const snap = probe.snapshotOf('s1', new Date(Date.parse(at) - 1000).toISOString());
+    expect(snap).toEqual({
+      model: 'opus',
+      mode: 'plan',
+      effort: 'high',
+      contextTokens: 15,
+      transcriptPresent: true,
+      interruptedAt: Date.parse(at),
+    });
+    // 不传 lastMainEventAt = 不算中断态
+    expect(probe.snapshotOf('s1').interruptedAt).toBeNull();
+    expect(probe.snapshotOf('nope')).toEqual({
+      model: null,
+      mode: null,
+      effort: null,
+      contextTokens: null,
+      transcriptPresent: null,
+      interruptedAt: null,
+    });
+  });
+
+  it('dbEffortModeResolver：同一条最新事件一次查询同时出档位与模式，按会话 memo', () => {
+    let queries = 0;
+    const resolve = dbEffortModeResolver({
+      listBySession: () => {
+        queries += 1;
+        return [
+          {
+            payload: JSON.stringify({
+              raw: { effort: { level: 'high' }, permission_mode: 'plan', timestamp: '2026-01-02T03:00:00.000Z' },
+            }),
+            source: 'claude',
+          },
+        ];
+      },
+    });
+    expect(resolve('s1')).toEqual({
+      effort: { level: 'high', at: '2026-01-02T03:00:00.000Z' },
+      mode: 'plan',
+    });
+    expect(resolve('s1').mode).toBe('plan');
+    expect(queries).toBe(1);
   });
 });
 

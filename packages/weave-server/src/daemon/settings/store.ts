@@ -73,10 +73,14 @@ let hooksEnabledCache: { db: DatabaseSync | null; value: boolean } | null = null
 /** sessions.archiveDays 热路径缓存（/sessions 每次列表读）：同上，写入即失效。 */
 let archiveDaysCache: { db: DatabaseSync | null; value: number } | null = null;
 
+/** sessions.idleDays 热路径缓存（listWithCounts 逐行算 autoDeleteAt 用）：同上。 */
+let idleDaysCache: { db: DatabaseSync | null; value: number } | null = null;
+
 export function setDaemonSettingsDb(db: DatabaseSync | null): void {
   settingsDb = db;
   hooksEnabledCache = null;
   archiveDaysCache = null;
+  idleDaysCache = null;
 }
 
 /**
@@ -308,11 +312,24 @@ export function readSessionArchiveDays(): number {
   return value;
 }
 
+/**
+ * sessions.idleDays 快速读（listWithCounts 逐行算 autoDeleteAt 调用）：进程内
+ * 唯一写点是 writeDaemonSettings（写即失效），缓存与全量读等值。
+ */
+export function readSessionIdleDays(): number {
+  const cached = idleDaysCache;
+  if (cached && cached.db === settingsDb) return cached.value;
+  const value = read().sessions?.idleDays ?? DEFAULT_SESSION_IDLE_DAYS;
+  idleDaysCache = { db: settingsDb, value };
+  return value;
+}
+
 /** Persist daemon settings (defaults merged over the input). */
 export async function writeDaemonSettings(settings: DaemonSettings): Promise<DaemonSettings> {
   const normalized = mergeDefaults(settings);
   withDb((db) => writeMap(db, toEntries(normalized)));
   hooksEnabledCache = null;
   archiveDaysCache = null;
+  idleDaysCache = null;
   return normalized;
 }

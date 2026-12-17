@@ -1813,6 +1813,8 @@ export interface SessionTitleSurface {
   readonly harness: Harness;
   /** 宿主侧当前名（自定义或宿主派生）；无名/无文件返回 null（宿主清除名字时置空串 → null）。 */
   sessionTitleOf(sessionId: string): Promise<string | null>;
+  /** 批量读（列表一次取一批名）：只输出有名字的会话；缺位 = 逐条调 sessionTitleOf。 */
+  sessionTitlesOf?(sessionIds: readonly string[]): Promise<Map<string, string>>;
   /** 当前名的记账来源（宿主 `nameSource`）：`user`/`hook` = 用户意志已落盘（权威，
    *  压过 hook 上报的滞后内存名）；`derived`/null = 宿主派生或未记账。缺位 = 该
    *  harness 不区分来源。 */

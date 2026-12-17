@@ -1,5 +1,5 @@
 import type { BackgroundTaskFact, SessionCronFact } from '@weavecode/harness';
-import type { NormalizedHookPayload } from './types.js';
+import type { SeedEventRow } from '../repositories/hook-events.js';
 import {
   SEED_WINDOW,
   type ActivityEventInput,
@@ -281,16 +281,21 @@ export class ActivityTracker {
     return this.messages.messagesOf(sessionId);
   }
 
-  /** daemon 重启重建：每会话重放最近事件窗口。 */
-  seedFromDb(): void {
-    for (const session of this.deps.sessions.list()) {
-      for (const row of this.deps.hookEvents.listBySession(session.sessionId, SEED_WINDOW)) {
-        let payload: NormalizedHookPayload | null = null;
-        try {
-          payload = JSON.parse(row.payload) as NormalizedHookPayload;
-        } catch {
-          payload = null;
-        }
+  /** daemon 重启重建：每会话重放最近事件窗口（分块让出事件循环）。 */
+  async seedFromDb(
+    rowsBySession?: ReadonlyMap<string, SeedEventRow[]>,
+    chunkSize = 25,
+  ): Promise<void> {
+    const rows =
+      rowsBySession ??
+      this.deps.hookEvents.recentBySessions(
+        this.deps.sessions.list().map((s) => s.sessionId),
+        SEED_WINDOW,
+      );
+    let n = 0;
+    for (const [sessionId, list] of rows) {
+      for (const row of list) {
+        const payload = row.payload;
         const raw = payload?.raw as { background_tasks?: unknown; session_crons?: unknown; prompt?: unknown } | null;
         const backgroundTasks = Array.isArray(raw?.background_tasks)
           ? (raw!.background_tasks as BackgroundTaskFact[]).filter(
@@ -308,13 +313,15 @@ export class ActivityTracker {
             )
           : undefined;
         this.onEvent({
-          sessionId: session.sessionId,
+          sessionId,
           payload,
           backgroundTasks,
           sessionCrons,
           at: row.createdAt,
         });
       }
+      n++;
+      if (n % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
 

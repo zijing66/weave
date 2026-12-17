@@ -91,6 +91,8 @@ describe('ProjectUpdatesRefresher', () => {
       async () => ({ ...counts }),
       bus,
       new HookEventBus(),
+      () => true,
+      0,
     );
 
     refresher.onSubscriberJoin(); // 还没算过：不补帧，只触发首算

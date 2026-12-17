@@ -162,6 +162,53 @@ export function dbModeResolver(events: {
     }
   };
 }
+
+/**
+ * 档位 + 模式合并回读：两者都取「该会话最近一条事件」，拆成两次 resolver 就是
+ * 同一行查两遍。结果按会话 memo（库里那条事件不会变，每个会话问一次就够）。
+ */
+export function dbEffortModeResolver(events: {
+  listBySession(
+    sessionId: string,
+    limit?: number,
+  ): Array<{ payload: string; source?: string }>;
+}): (sessionId: string) => {
+  effort: { level: string; at: string | null } | null;
+  mode: string | null;
+} {
+  const cache = new Map<string, { effort: { level: string; at: string | null } | null; mode: string | null }>();
+  return (sessionId) => {
+    const hit = cache.get(sessionId);
+    if (hit) return hit;
+    let result: { effort: { level: string; at: string | null } | null; mode: string | null } = {
+      effort: null,
+      mode: null,
+    };
+    const rows = events.listBySession(sessionId, 1);
+    const latest = rows[rows.length - 1];
+    if (latest) {
+      try {
+        const raw = (JSON.parse(latest.payload) as { raw?: unknown }).raw;
+        const level =
+          effortLevelOf(raw) ??
+          (isHarness(latest.source)
+            ? transcriptProbeFor(latest.source)?.effortFromModelName?.(
+                (raw as { model?: unknown } | null)?.model,
+              ) ?? null
+            : null);
+        const ts = (raw as { timestamp?: unknown } | null)?.timestamp;
+        result = {
+          effort: level ? { level, at: typeof ts === 'string' && ts ? ts : null } : null,
+          mode: permissionModeOf(raw),
+        };
+      } catch {
+        // 坏行 = 没有事实
+      }
+    }
+    cache.set(sessionId, result);
+    return result;
+  };
+}
 function emptyFacts(size: number): TailFacts {
   return {
     size,
@@ -229,6 +276,8 @@ export class SessionProbe {
   /** 档位/模式的库里补账已问过（事件账不会变，问一次就够）。 */
   private readonly probedEffort = new Set<string>();
   private readonly probedMode = new Set<string>();
+  /** sessionId → 归属 harness（查到即缓存，避免每次重读转录都回库查）。 */
+  private readonly harnesses = new Map<string, string>();
 
   noteTranscript(sessionId: string, path: string | null): void {
     if (path) this.paths.set(sessionId, path);
@@ -269,6 +318,7 @@ export class SessionProbe {
     this.modes.delete(sessionId);
     this.probedEffort.delete(sessionId);
     this.probedMode.delete(sessionId);
+    this.harnesses.delete(sessionId);
   }
 
   /** 推理档位（`effort.level`，事件自带，带事件时刻）：逐条覆盖，与模型/模式同口径只放内存。 */
@@ -283,13 +333,16 @@ export class SessionProbe {
    *  时刻比较真正的意义：`/effort` 切换那拍只有转录 stdout 事实，事件还是上一轮
    *  的旧档位——不比时刻，切换要等下一轮才显示得出。 */
   currentEffort(sessionId: string): string | null {
+    return this.effortOf(sessionId, this.latched(sessionId).effort);
+  }
+
+  private effortOf(sessionId: string, fact: EffortFact | null): string | null {
     if (!this.efforts.has(sessionId) && !this.probedEffort.has(sessionId)) {
       this.probedEffort.add(sessionId);
       const fromDb = this.fallbackEffort?.(sessionId);
       if (fromDb) this.efforts.set(sessionId, fromDb);
     }
     const event = this.efforts.get(sessionId);
-    const fact = this.latched(sessionId).effort;
     if (!event) return fact?.level ?? null;
     if (!fact) return event.level;
     if (fact.at === null) return event.level;
@@ -341,7 +394,12 @@ export class SessionProbe {
    */
   transcriptPresent(sessionId: string): boolean | null {
     const path = this.pathOf(sessionId);
-    return path ? this.factsOf(sessionId).size > 0 : null;
+    if (!path) return null;
+    try {
+      return statSync(path).size > 0;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -355,12 +413,44 @@ export class SessionProbe {
   interruptedAt(sessionId: string, lastMainEventAt: string): number | null {
     const path = this.pathOf(sessionId);
     if (!path) return null;
-    const facts = this.factsOf(sessionId);
+    return this.interruptedFrom(this.factsOf(sessionId), lastMainEventAt);
+  }
+
+  private interruptedFrom(facts: TailFacts, lastMainEventAt: string): number | null {
     const marker = facts.markerAt;
     if (marker === null) return null;
     if (facts.markerEndsTail) return marker;
     const seen = Date.parse(lastMainEventAt);
     return Number.isFinite(seen) && marker > seen ? marker : null;
+  }
+
+  /**
+   * 列表行一次取齐的探测快照：尾读/闩/事件账各只走一遍，省掉逐字段重复 stat。
+   * `lastMainEventAt` 缺省 = 不算中断态（调用方只在 turnOpen 时传）。
+   */
+  snapshotOf(
+    sessionId: string,
+    lastMainEventAt?: string,
+  ): {
+    model: string | null;
+    mode: string | null;
+    effort: string | null;
+    contextTokens: number | null;
+    transcriptPresent: boolean | null;
+    interruptedAt: number | null;
+  } {
+    const path = this.pathOf(sessionId);
+    const facts = path ? this.factsOf(sessionId) : null;
+    const latched = this.latchedFrom(sessionId, facts);
+    return {
+      model: latched.model,
+      mode: this.modeOf(sessionId, latched.mode),
+      effort: this.effortOf(sessionId, latched.effort),
+      contextTokens: latched.contextTokens,
+      transcriptPresent: path ? (facts ? facts.size > 0 : false) : null,
+      interruptedAt:
+        facts && lastMainEventAt !== undefined ? this.interruptedFrom(facts, lastMainEventAt) : null,
+    };
   }
 
   /** 最近一轮真跑过的模型（转录 `message.model`）；未知/读不到一律 null（不猜）。 */
@@ -379,12 +469,16 @@ export class SessionProbe {
 
   /** 最后一次活动时的执行模式：事件优先、转录兜底；两者都没有即 null（不猜）。 */
   currentMode(sessionId: string): string | null {
+    return this.modeOf(sessionId, this.latched(sessionId).mode);
+  }
+
+  private modeOf(sessionId: string, factMode: string | null): string | null {
     if (!this.modes.has(sessionId) && !this.probedMode.has(sessionId)) {
       this.probedMode.add(sessionId);
       const fromDb = this.fallbackMode?.(sessionId);
       if (fromDb) this.modes.set(sessionId, fromDb);
     }
-    return this.modes.get(sessionId) ?? this.latched(sessionId).mode;
+    return this.modes.get(sessionId) ?? factMode;
   }
 
   /**
@@ -402,14 +496,26 @@ export class SessionProbe {
     contextTokens: number | null;
   } {
     const path = this.pathOf(sessionId);
-    const facts = path ? this.factsOf(sessionId) : NO_FACTS;
+    return this.latchedFrom(sessionId, path ? this.factsOf(sessionId) : null);
+  }
+
+  private latchedFrom(
+    sessionId: string,
+    facts: TailFacts | null,
+  ): {
+    model: string | null;
+    mode: string | null;
+    effort: EffortFact | null;
+    contextTokens: number | null;
+  } {
+    const f = facts ?? NO_FACTS;
     const prev = this.known.get(sessionId);
     const next = {
-      model: this.switchedModel(sessionId, facts.model) ?? prev?.model ?? null,
-      mode: facts.mode ?? prev?.mode ?? null,
-      effort: facts.effort ?? prev?.effort ?? null,
+      model: this.switchedModel(sessionId, f.model) ?? prev?.model ?? null,
+      mode: f.mode ?? prev?.mode ?? null,
+      effort: f.effort ?? prev?.effort ?? null,
       // 上下文占用跟着转录走（每轮 assistant 记录刷新）：读到新值即替换，读空沿用。
-      contextTokens: facts.contextTokens ?? prev?.contextTokens ?? null,
+      contextTokens: f.contextTokens ?? prev?.contextTokens ?? null,
     };
     if (
       !prev ||
@@ -421,6 +527,16 @@ export class SessionProbe {
       this.known.set(sessionId, next);
     }
     return next;
+  }
+
+  /** 启动后台预热：分块让出事件循环，把列表会用到的转录事实先读进缓存。 */
+  async warm(sessionIds: readonly string[], chunkSize = 20): Promise<void> {
+    let n = 0;
+    for (const id of sessionIds) {
+      if (this.pathOf(id)) this.factsOf(id);
+      n++;
+      if (n % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
   }
 
   /**
@@ -453,6 +569,14 @@ export class SessionProbe {
     return switched;
   }
 
+  private harnessFor(sessionId: string): string | null {
+    const cached = this.harnesses.get(sessionId);
+    if (cached) return cached;
+    const harness = this.harnessOf?.(sessionId) ?? null;
+    if (harness) this.harnesses.set(sessionId, harness);
+    return harness;
+  }
+
   private factsOf(sessionId: string): TailFacts {
     const path = this.pathOf(sessionId);
     if (!path) return emptyFacts(-1);
@@ -465,7 +589,7 @@ export class SessionProbe {
     const hit = this.marks.get(path);
     if (hit && hit.size === size) return hit;
     const tail = readTail(path);
-    const harness = this.harnessOf?.(sessionId) ?? null;
+    const harness = this.harnessFor(sessionId);
     const probe = harness && isHarness(harness) ? transcriptProbeFor(harness) : null;
     const facts: TailFacts = {
       size,

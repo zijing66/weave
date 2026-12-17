@@ -36,7 +36,10 @@ describe('PreviewTargetsRefresher', () => {
     const bus = new DataBus();
     const frames = collect(bus);
     const snapshot = vi.fn(async () => [t1]);
-    const refresher = new PreviewTargetsRefresher(snapshot, bus, { intervalMs: 60_000 });
+    const refresher = new PreviewTargetsRefresher(snapshot, bus, {
+      intervalMs: 60_000,
+      joinFreshnessMs: 0,
+    });
 
     await refresher.tick();
     expect(frames).toHaveLength(1);
@@ -45,6 +48,21 @@ describe('PreviewTargetsRefresher', () => {
     refresher.onSubscriberJoin();
     expect(frames).toHaveLength(1);
     await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
+    refresher.stop();
+  });
+
+  it('新客户端接入：快照够新鲜只补帧、不重探', async () => {
+    const bus = new DataBus();
+    const frames = collect(bus);
+    const snapshot = vi.fn(async () => [t1]);
+    const refresher = new PreviewTargetsRefresher(snapshot, bus, { intervalMs: 60_000 });
+
+    await refresher.tick();
+    frames.splice(0);
+    refresher.onSubscriberJoin();
+    await Promise.resolve();
+    expect(frames).toHaveLength(1);
+    expect(snapshot).toHaveBeenCalledTimes(1);
     refresher.stop();
   });
 

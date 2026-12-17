@@ -38,6 +38,7 @@ describe('startDashboardPusher', () => {
       pusher.attach();
       await Promise.resolve(); // attach 的帧在微任务里发（总线订阅刚建好）
       expect(frames[0]).toMatchObject({ kind: 'dashboard.totals' });
+      await new Promise<void>((resolve) => setImmediate(resolve)); // 回填在 setImmediate 里
       const series = frames.filter((f) => f.kind === 'dashboard.series');
       expect(series).toHaveLength(6);
       for (const f of series) expect((f.series as unknown[]).length).toBe(60);

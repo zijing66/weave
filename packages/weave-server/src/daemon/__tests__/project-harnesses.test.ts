@@ -8,6 +8,7 @@ import {
   harnessParamOf,
   harnessQueryOf,
   projectHarnesses,
+  projectHarnessesPeek,
   projectHarnessIds,
   resolveProjectHarness,
   resolveProjectHarnesses,
@@ -130,6 +131,49 @@ describe('projectHarnesses', () => {
         harnesses: [{ id: 'claude', canStartSession: true, version: '2.1.300', minVersion: '2.1.287' }],
       },
     ]);
+  });
+
+  it('projectHarnessesPeek：没缓存乐观放行、后台刷新后回调；旧值直接给并刷新；新鲜缓存不刷新', async () => {
+    const dir = path.join(root, 'peek');
+    writeConfig(dir, '["claude"]');
+    let refreshed = 0;
+    const pending = Promise.resolve('2.1.100');
+    const optimistic = await projectHarnessesPeek(
+      dir,
+      registry,
+      () => refreshed++,
+      () => ({ version: null, known: false, refresh: pending }),
+    );
+    expect(optimistic).toEqual([
+      { id: 'claude', canStartSession: true, version: null, minVersion: '2.1.287' },
+    ]);
+    await pending;
+    await Promise.resolve();
+    expect(refreshed).toBe(1);
+
+    const stale = await projectHarnessesPeek(
+      dir,
+      registry,
+      () => refreshed++,
+      () => ({ version: '2.1.100', known: true, refresh: Promise.resolve('2.1.300') }),
+    );
+    expect(stale).toEqual([
+      { id: 'claude', canStartSession: false, version: '2.1.100', minVersion: '2.1.287' },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(refreshed).toBe(2);
+
+    const fresh = await projectHarnessesPeek(
+      dir,
+      registry,
+      () => refreshed++,
+      () => ({ version: '2.1.300', known: true, refresh: null }),
+    );
+    expect(fresh).toEqual([
+      { id: 'claude', canStartSession: true, version: '2.1.300', minVersion: '2.1.287' },
+    ]);
+    expect(refreshed).toBe(2);
   });
 });
 

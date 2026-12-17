@@ -3,6 +3,7 @@ import { HARNESS_LIFECYCLE, type Harness } from '@weavecode/core';
 import { readDaemonSettingsSync, DEFAULT_EVENT_RETENTION_DAYS } from '../daemon/settings.js';
 import { scopeProjectsFilter } from '../daemon/caller-scope.js';
 import { promptHashOf } from '../hooks/delivery/ack-gate.js';
+import type { NormalizedHookPayload } from '../hooks/types.js';
 
 export interface HookEventInput {
   projectId: number;
@@ -25,6 +26,13 @@ export interface HookEventRow {
   eventType: string;
   sessionId: string | null;
   payload: string;
+  createdAt: string;
+}
+
+/** seed 重放行（payload 已解析，供 question/activity 两个 tracker 共用）。 */
+export interface SeedEventRow {
+  source: string;
+  payload: NormalizedHookPayload | null;
   createdAt: string;
 }
 
@@ -178,6 +186,41 @@ export class HookEventRepository {
       if (n < 2_000) break;
     }
     this.lastPruneDay = day;
+  }
+
+  /**
+   * seed 重放用：预编译语句扫各会话最近 N 条事件，payload 解析一次供多个
+   * tracker 共用（question 取尾部 12 条、activity 用全窗 50）。
+   */
+  recentBySessions(
+    sessionIds: readonly string[],
+    limitPerSession: number,
+  ): Map<string, SeedEventRow[]> {
+    const stmt = this.db.prepare(
+      'SELECT source, payload, created_at FROM hook_events WHERE session_id = ? ORDER BY id DESC LIMIT ?',
+    );
+    const out = new Map<string, SeedEventRow[]>();
+    for (const sessionId of sessionIds) {
+      const rows = stmt.all(sessionId, limitPerSession) as Array<{
+        source: string;
+        payload: string;
+        created_at: string;
+      }>;
+      if (rows.length === 0) continue;
+      const list: SeedEventRow[] = [];
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i]!;
+        let payload: NormalizedHookPayload | null = null;
+        try {
+          payload = JSON.parse(row.payload) as NormalizedHookPayload;
+        } catch {
+          payload = null;
+        }
+        list.push({ source: String(row.source), payload, createdAt: String(row.created_at) });
+      }
+      out.set(sessionId, list);
+    }
+    return out;
   }
 
   listByProject(projectId: number, limit = 100): HookEventRow[] {

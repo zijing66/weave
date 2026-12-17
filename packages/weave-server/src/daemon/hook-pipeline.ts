@@ -64,6 +64,8 @@ export interface HookPipelineDeps {
   agentInstances?: { bindSession(id: string, harnessSessionId: string, force?: boolean): void };
   /** 会话退出连带杀实例（会话关了 TUI 不该再挂）；缺省不杀。 */
   killInstancesOfSession?: (harnessSessionId: string) => void;
+  /** tracker seed 完成闸：完成前到达的 ingest 记录排队，完成后按序处理。 */
+  ingestGate?: Promise<void>;
 }
 
 /** 一个 shard 的全部管道文件（inbox 三种形态 + mirror + outbox + promptbox）。 */
@@ -182,7 +184,7 @@ export function wireHookFilePipeline(deps: HookPipelineDeps): HookPipeline {
   mirror.syncAll();
 
   const worker = startInboxWorker({ dbPath: getDbPath(), hooksDir });
-  worker.on('message', (records: InboxRecord[]) => {
+  const handle = (records: InboxRecord[]): void => {
     handleIngestedRecords(
       {
         projects: deps.projects,
@@ -208,6 +210,18 @@ export function wireHookFilePipeline(deps: HookPipelineDeps): HookPipeline {
       },
       records,
     );
+  };
+  let gate = deps.ingestGate ?? null;
+  worker.on('message', (records: InboxRecord[]) => {
+    if (!gate) {
+      handle(records);
+      return;
+    }
+    const g = gate;
+    void g.then(() => {
+      if (gate === g) gate = null;
+      handle(records);
+    });
   });
   worker.on('error', (e) => console.error('[weave] inbox worker failed:', e));
   return {

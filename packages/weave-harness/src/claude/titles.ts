@@ -50,15 +50,10 @@ export function claudeSessionTitleOf(sessionId: string, home?: string): string |
   return claudeTitleRegOf(sessionId, home)?.name ?? null;
 }
 
-/**
- * 宿主侧名字 + 记账来源（claudeSessionTitleOf 的带来源版）：diff 仲裁用——
- * `user`/`hook` = 名字已按用户意志落盘，压过 hook 上报的滞后内存名；
- * `derived` = 宿主自派生（没有用户意志参与，hook 上报可与它争）。
- */
-export function claudeTitleRegOf(
-  sessionId: string,
+/** 扫一遍注册表目录：sessionId → 最新一份登记（批量读与单条读共用）。 */
+function claudeTitleRegs(
   home?: string,
-): { name: string; nameSource: string | null } | null {
+): Map<string, { name: string; nameSource: string | null; mtimeMs: number }> | null {
   const dir = claudeSessionsDir(home);
   if (!dir) return null;
   let files: string[];
@@ -67,7 +62,7 @@ export function claudeTitleRegOf(
   } catch {
     return null;
   }
-  let best: { mtimeMs: number; name: string; nameSource: string | null } | null = null;
+  const best = new Map<string, { name: string; nameSource: string | null; mtimeMs: number }>();
   for (const file of files) {
     if (!file.endsWith('.json')) continue;
     const full = join(dir, file);
@@ -95,17 +90,49 @@ export function claudeTitleRegOf(
       }
       regCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, reg });
     }
-    if (reg.sessionId !== sessionId || !reg.name) continue;
-    if (!best || st.mtimeMs >= best.mtimeMs)
-      best = { mtimeMs: st.mtimeMs, name: reg.name, nameSource: reg.nameSource };
+    if (!reg.name) continue;
+    const prev = best.get(reg.sessionId);
+    if (!prev || st.mtimeMs >= prev.mtimeMs)
+      best.set(reg.sessionId, { name: reg.name, nameSource: reg.nameSource, mtimeMs: st.mtimeMs });
   }
-  return best ? { name: best.name, nameSource: best.nameSource } : null;
+  return best;
+}
+
+/**
+ * 宿主侧名字 + 记账来源（claudeSessionTitleOf 的带来源版）：diff 仲裁用——
+ * `user`/`hook` = 名字已按用户意志落盘，压过 hook 上报的滞后内存名；
+ * `derived` = 宿主自派生（没有用户意志参与，hook 上报可与它争）。
+ */
+export function claudeTitleRegOf(
+  sessionId: string,
+  home?: string,
+): { name: string; nameSource: string | null } | null {
+  const hit = claudeTitleRegs(home)?.get(sessionId);
+  return hit ? { name: hit.name, nameSource: hit.nameSource } : null;
+}
+
+/** 批量读：只扫一遍目录，按 ids 取。 */
+export function claudeSessionTitlesOf(
+  sessionIds: readonly string[],
+  home?: string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const regs = claudeTitleRegs(home);
+  if (!regs) return out;
+  for (const id of sessionIds) {
+    const hit = regs.get(id);
+    if (hit) out.set(id, hit.name);
+  }
+  return out;
 }
 
 export const CLAUDE_TITLES: SessionTitleSurface = {
   harness: 'claude',
   async sessionTitleOf(sessionId) {
     return claudeSessionTitleOf(sessionId);
+  },
+  async sessionTitlesOf(sessionIds) {
+    return claudeSessionTitlesOf(sessionIds);
   },
   async titleSourceOf(sessionId) {
     return claudeTitleRegOf(sessionId)?.nameSource ?? null;

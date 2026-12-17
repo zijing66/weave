@@ -22,6 +22,7 @@ import { narrationSurfaceFor } from '../surfaces.js';
 import { hooksRoot } from '../hooks/mirror.js';
 import { createDaemonRefreshers } from './boot-refreshers.js';
 import { createDaemonEngines } from './boot-engines.js';
+import { warmHarnessVersions } from './project-harnesses.js';
 import { startBuiltinMarketWatch } from '../market/builtin.js';
 import { runStartupLifecycle } from './startup-lifecycle.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
@@ -69,8 +70,7 @@ import { createDaemonServer, ensureDaemonCert, installCertTrust } from './tls.js
 import { DataBus } from './data-bus.js';
 import {
   SessionProbe,
-  dbEffortResolver,
-  dbModeResolver,
+  dbEffortModeResolver,
   dbModelFactResolver,
   dbTranscriptPathResolver,
 } from './session-probe.js';
@@ -165,6 +165,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // 图② 装配：registry 注册运行时驱动 → adapters 由 events 能力槽派生
   //（== 旧 [new ClaudeCodeAdapter()]），resume 规格同源注入。
   const harnesses = createRuntimeRegistry();
+  warmHarnessVersions(harnesses);
   const adapters = harnesses.byCapability('events').flatMap((d) => d.events ?? []);
   const hookRegistry = new HookRuleRegistry(new HookRuleRepository(db));
   const hookDispatches = new HookDispatchRepository(db);
@@ -376,15 +377,18 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   const rpgInvitations = new RpgInvitationRepository(db);
   opts.step?.('repos');
   // 会话转录探测（中断态）：hook 事件旁路带上转录路径 → 只留内存，按需读尾部。
+  const effortModeOf = dbEffortModeResolver(hookEvents);
   const sessionProbe = new SessionProbe(
     dbTranscriptPathResolver(hookEvents),
     // 换模型闩只在内存，重启即清零——回读库里这条会话最近一条落定事件补回来。
     dbModelFactResolver(hookEvents, (sessionId) => hookSessions.getBySessionId(sessionId)?.harness ?? null),
-    // 档位/模式的事件账同样只在内存，重启后回读库里最近一条带值的事件补回。
-    dbEffortResolver(hookEvents),
-    dbModeResolver(hookEvents),
+    // 档位/模式的事件账同样只在内存，重启后回读库里最近一条带值的事件补回（一次查询两值）。
+    (sessionId) => effortModeOf(sessionId).effort,
+    (sessionId) => effortModeOf(sessionId).mode,
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
+  // 启动后台预热转录事实（分块让出事件循环）：首屏 GET /sessions 不用逐会话现读尾窗。
+  void sessionProbe.warm(hookSessions.list().map((s) => s.sessionId));
   // 旁白增量监视：hook 事件 = 「转录刚被写过」的信号，字节游标增量读、新段广播
   // narration.updated 帧（web 增量 append，不重拉不轮询）。harness 归属走
   // livenessRowOf（getBySessionId 的行没有 harness——那是计算字段，直接取恒 undefined）。
@@ -475,12 +479,22 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     },
     path.join(hooksRoot(), 'question-pending.json'),
   );
-  questionTracker.seedFromDb();
-  opts.step?.('questionTracker seed');
   // 会话活动跟踪（子 agent/后台 shell/任务清单的事件账；文件面在 activity 槽）。
   const activityTracker = new ActivityTracker({ sessions: hookSessions, hookEvents });
-  activityTracker.seedFromDb();
-  opts.step?.('activityTracker seed');
+  // 两个 tracker 共用一份每会话 50 条扫描与解析（question 取尾部 12 条）；分块
+  // 让出事件循环，ingest 经 seedGate 等它跑完再处理（不重放/新事件交错）。
+  const seedRows = hookEvents.recentBySessions(
+    hookSessions.list().map((s) => s.sessionId),
+    50,
+  );
+  const seedGate = Promise.all([
+    questionTracker.seedFromDb(seedRows),
+    activityTracker.seedFromDb(seedRows),
+  ]).then(
+    () => undefined,
+    () => undefined,
+  );
+  opts.step?.('tracker seed queued');
   // 旁路会话历史（claude = /btw）：宿主两侧都不落盘，只有 weave 自己发过的问句
   // 才知道——回答由采集事件认领回来（判据归 harness 能力面）。
   const sideQuestions = new SideQuestionRepository(db);
@@ -583,6 +597,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     notifyChannels,
     classifyRef,
     questionBlockedRef,
+    ingestGate: seedGate,
   });
   const staticDir = resolveStaticDir();
 

@@ -1,4 +1,4 @@
-import { readDaemonSettingsSync, DEFAULT_SESSION_IDLE_DAYS } from '../daemon/settings.js';
+import { readSessionIdleDays } from '../daemon/settings.js';
 
 /** 没等到用户 prompt 的新会话快过期窗（ms）= 1 小时：新建会话要看得见，但无 prompt
  *  的会话不配占 90 天窗口。 */
@@ -6,9 +6,7 @@ export const PROMPTLESS_GRACE_MS = 60 * 60_000;
 
 /** 无操作保留窗（ms）= settings `sessions.idleDays`（缺省/坏值回落默认）。 */
 export function sessionIdleRetentionMs(): number {
-  return (
-    (readDaemonSettingsSync().sessions?.idleDays ?? DEFAULT_SESSION_IDLE_DAYS) * 86_400_000
-  );
+  return readSessionIdleDays() * 86_400_000;
 }
 
 /**
@@ -16,9 +14,13 @@ export function sessionIdleRetentionMs(): number {
  * 收到过 prompt 的走 settings `sessions.idleDays`。期限随行下发，web 渲染剩余存活
  * 倒计时；SessionSweeper 过期即清。
  */
-export function autoDeleteAtOf(lastSeenAt: string, promptless: boolean): string {
+export function autoDeleteAtOf(
+  lastSeenAt: string,
+  promptless: boolean,
+  idleRetentionMs: number = sessionIdleRetentionMs(),
+): string {
   return new Date(
-    Date.parse(lastSeenAt) + (promptless ? PROMPTLESS_GRACE_MS : sessionIdleRetentionMs()),
+    Date.parse(lastSeenAt) + (promptless ? PROMPTLESS_GRACE_MS : idleRetentionMs),
   ).toISOString();
 }
 

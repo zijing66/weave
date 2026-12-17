@@ -47,6 +47,9 @@ export interface TerminalTopologyRefresherOptions {
    * （走陈旧值路径），用户动作（refreshNow）不受限。缺省 0（测试用）。
    */
   graceMs?: number;
+  /** 新客户端接入时快照的「够新鲜」窗，ms：窗内只补帧不重探（多个弹窗/重连
+   *  同时接入不该各起一次子进程）。缺省 30s；测试可置 0。 */
+  joinFreshnessMs?: number;
 }
 
 export class TerminalTopologyRefresher {
@@ -54,6 +57,8 @@ export class TerminalTopologyRefresher {
   private running = false;
   /** 上次成功探测的快照（探测失败保留旧值）；GET 与新客户端首帧的数据源。 */
   private last: TerminalTopology | null = null;
+  /** 上次成功探测的时刻（新客户端接入的新鲜度判据）。 */
+  private lastAt = 0;
   /** 上次推送的取值指纹；相同则不再推（只推变化）。 */
   private lastFingerprint: string | null = null;
   private startedAt = 0;
@@ -97,7 +102,8 @@ export class TerminalTopologyRefresher {
       this.lastFingerprint = JSON.stringify(this.last);
       this.bus.emit({ key: 'terminalTopology', payload: this.last });
     }
-    void this.tick();
+    const fresh = this.last !== null && Date.now() - this.lastAt < (this.options.joinFreshnessMs ?? 30_000);
+    if (!fresh) void this.tick();
   }
 
   /** 一次扫描。ignoreSubscribers = true 时跳过「没人看」判定（用户动作触发）。 */
@@ -136,6 +142,7 @@ export class TerminalTopologyRefresher {
         ...(Object.keys(mergedVis).length > 0 ? { visibilities: mergedVis } : {}),
       };
       this.last = merged;
+      this.lastAt = Date.now();
       const fingerprint = JSON.stringify(merged);
       if (fingerprint === this.lastFingerprint) return;
       this.lastFingerprint = fingerprint;

@@ -19,7 +19,8 @@ const RPC_TIMEOUT_MS = 10_000;
 /** mtime+size 指纹缓存：hook ingest 每条事件都会查一次，重读只在文件变化后。 */
 const indexCache = new Map<string, { mtimeMs: number; size: number; names: Map<string, string> }>();
 
-export function codexSessionTitleOf(sessionId: string, home?: string): string | null {
+/** session_index 全表（mtime+size 不变即复用）；文件缺失/读挂 null。 */
+function codexIndexNames(home?: string): Map<string, string> | null {
   const file = path.join(codexHome(home), 'session_index.jsonl');
   let stat;
   try {
@@ -48,8 +49,26 @@ export function codexSessionTitleOf(sessionId: string, home?: string): string | 
     }
     indexCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, names });
   }
-  const name = indexCache.get(file)!.names.get(sessionId) ?? null;
+  return indexCache.get(file)!.names;
+}
+
+export function codexSessionTitleOf(sessionId: string, home?: string): string | null {
+  const name = codexIndexNames(home)?.get(sessionId) ?? null;
   return name != null && name.trim() ? name : null;
+}
+
+export function codexSessionTitlesOf(
+  sessionIds: readonly string[],
+  home?: string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const names = codexIndexNames(home);
+  if (!names) return out;
+  for (const id of sessionIds) {
+    const name = names.get(id);
+    if (name != null && name.trim()) out.set(id, name);
+  }
+  return out;
 }
 
 /** 与 officialSkills 同款 app-server JSON-RPC：握手后一发一收即杀树。 */
@@ -124,6 +143,7 @@ export function createCodexTitleSurface(deps: { home?: string } = {}): SessionTi
   return {
     harness: 'codex',
     sessionTitleOf: (sessionId) => Promise.resolve(codexSessionTitleOf(sessionId, deps.home)),
+    sessionTitlesOf: (sessionIds) => Promise.resolve(codexSessionTitlesOf(sessionIds, deps.home)),
     setSessionTitle: (sessionId, name) => codexSetSessionTitle(sessionId, name),
   };
 }

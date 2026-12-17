@@ -75,5 +75,6 @@ export {
   readDaemonSettingsSync,
   readHooksEnabled,
   readSessionArchiveDays,
+  readSessionIdleDays,
   writeDaemonSettings,
 } from './settings/store.js';

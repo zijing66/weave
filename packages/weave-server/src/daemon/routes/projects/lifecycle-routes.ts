@@ -7,7 +7,7 @@ import { generateToken } from '../../auth.js';
 import { handleProjectInit } from '../project-init.js';
 import { purgeProjectPipeline } from '../../hook-pipeline.js';
 import { hooksRoot } from '../../../hooks/mirror.js';
-import { withProjectHarnesses } from '../../project-harnesses.js';
+import { withProjectHarnessesPeek } from '../../project-harnesses.js';
 import { getUploadsDir } from '../../../db/paths.js';
 import type { ProjectStorage } from './storage.js';
 
@@ -22,8 +22,9 @@ export async function handleProjectLifecycleRoutes(
   pathname: string,
 ): Promise<boolean> {
   if (pathname === '/projects' && req.method === 'GET') {
+    const refresh = () => deps.dataBus?.emit({ key: 'projects' });
     sendJson(res, 200, {
-      projects: await withProjectHarnesses(deps.projects.list(), deps.harnesses),
+      projects: await withProjectHarnessesPeek(deps.projects.list(), deps.harnesses, refresh),
     });
     return true;
   }
@@ -67,7 +68,11 @@ export async function handleProjectLifecycleRoutes(
       // token 落盘失败不拦注册（hook 上报晚一拍再补）
     }
     sendJson(res, 200, {
-      project: (await withProjectHarnesses([row], deps.harnesses))[0],
+      project: (
+        await withProjectHarnessesPeek([row], deps.harnesses, () =>
+          deps.dataBus?.emit({ key: 'projects' }),
+        )
+      )[0],
     });
     return true;
   }
@@ -81,8 +86,9 @@ export async function handleProjectLifecycleRoutes(
 
   // GET /projects/archived — 归档面数据（仅基础信息；历史会话已在归档时清空）。
   if (pathname === '/projects/archived' && req.method === 'GET') {
+    const refresh = () => deps.dataBus?.emit({ key: 'projects' });
     sendJson(res, 200, {
-      projects: await withProjectHarnesses(deps.projects.listArchived(), deps.harnesses),
+      projects: await withProjectHarnessesPeek(deps.projects.listArchived(), deps.harnesses, refresh),
     });
     return true;
   }

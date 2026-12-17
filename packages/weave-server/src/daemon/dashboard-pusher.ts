@@ -35,6 +35,8 @@ export function startDashboardPusher(deps: DashboardPushDeps): {
   let pending = false;
   let meta = { projects: 0, sessions: 0 };
   let metaAt = 0;
+  /** 首连回填在飞：期间再来的连接只发当前总量，回填完成统一广播。 */
+  let seeding = false;
 
   const refreshMeta = (): void => {
     meta = { projects: deps.projects.list().length, sessions: deps.sessions.countAll() };
@@ -46,6 +48,22 @@ export function startDashboardPusher(deps: DashboardPushDeps): {
     ...deps.rate.totals,
   });
 
+  const emitSeries = (start: number, steps: number, at: string): void => {
+    for (let offset = 0; offset < steps; offset += SERIES_CHUNK) {
+      const len = Math.min(SERIES_CHUNK, steps - offset);
+      const chunkStart = start + offset * RATE_BUCKET_MS;
+      const counts = deps.rate.bucketsFor(chunkStart, len);
+      deps.bus.emit({
+        kind: 'dashboard.series',
+        at,
+        series: counts.map((n, i) => ({
+          at: new Date(chunkStart + i * RATE_BUCKET_MS).toISOString().slice(0, 19),
+          n,
+        })),
+      });
+    }
+  };
+
   /** 首连快照：总量 + 分块历史（微任务里发——attach 那一刻总线订阅刚建好）。 */
   const attach = (): void => {
     queueMicrotask(() => {
@@ -53,35 +71,40 @@ export function startDashboardPusher(deps: DashboardPushDeps): {
       const steps = DASHBOARD_WINDOW_MS / RATE_BUCKET_MS;
       const end = Math.floor(now / RATE_BUCKET_MS) * RATE_BUCKET_MS;
       const start = end - (steps - 1) * RATE_BUCKET_MS;
-      const projectIds = deps.projects.list().map((p) => p.id);
       if (!deps.rate.isSeeded) {
-        // 回填与总量基线同一拍做：都是「这个进程第一次有人看」才需要
-        deps.rate.seed(deps.events.seriesBySecond(projectIds, new Date(start).toISOString()));
-        deps.rate.seedTotals(
-          deps.events.countAll(),
-          deps.events.countSince(
-            projectIds,
-            new Date(new Date(now).setHours(0, 0, 0, 0)).toISOString(),
-          ),
-        );
-        refreshMeta();
+        // 回填（seriesBySecond / countAll / countSince / 元数据计数）是重活：
+        // 不堵 attach 这一拍，先发帧当前总量，setImmediate 里补种完再广播全量。
+        const at = new Date(now).toISOString();
+        deps.bus.emit({ kind: 'dashboard.totals', at, totals: totals() });
+        if (seeding) return;
+        seeding = true;
+        setImmediate(() => {
+          try {
+            const projectIds = deps.projects.list().map((p) => p.id);
+            deps.rate.seed(deps.events.seriesBySecond(projectIds, new Date(start).toISOString()));
+            deps.rate.seedTotals(
+              deps.events.countAll(),
+              deps.events.countSince(
+                projectIds,
+                new Date(new Date(now).setHours(0, 0, 0, 0)).toISOString(),
+              ),
+            );
+            refreshMeta();
+            const settledAt = new Date().toISOString();
+            deps.bus.emit({ kind: 'dashboard.totals', at: settledAt, totals: totals() });
+            emitSeries(start, steps, settledAt);
+          } catch {
+            // 回填失败不拦接入：总量保持当前值，下一拍增量照常
+          } finally {
+            seeding = false;
+          }
+        });
+        return;
       }
       if (Date.now() - metaAt > META_REFRESH_MS) refreshMeta();
       const at = new Date(now).toISOString();
       deps.bus.emit({ kind: 'dashboard.totals', at, totals: totals() });
-      for (let offset = 0; offset < steps; offset += SERIES_CHUNK) {
-        const len = Math.min(SERIES_CHUNK, steps - offset);
-        const chunkStart = start + offset * RATE_BUCKET_MS;
-        const counts = deps.rate.bucketsFor(chunkStart, len);
-        deps.bus.emit({
-          kind: 'dashboard.series',
-          at,
-          series: counts.map((n, i) => ({
-            at: new Date(chunkStart + i * RATE_BUCKET_MS).toISOString().slice(0, 19),
-            n,
-          })),
-        });
-      }
+      emitSeries(start, steps, at);
     });
   };
 

@@ -69,7 +69,7 @@ export interface ActivityEventInput {
 
 export interface ActivityTrackerDeps {
   sessions: Pick<SessionRepository, 'list' | 'getBySessionId'>;
-  hookEvents: Pick<HookEventRepository, 'listBySession'>;
+  hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions'>;
 }
 
 /** seed 重放窗口（每会话最近事件条数：spawn→stop 之间事件少，窗口管住的是

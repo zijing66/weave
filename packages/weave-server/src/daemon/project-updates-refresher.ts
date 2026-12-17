@@ -16,6 +16,8 @@ export class ProjectUpdatesRefresher {
   private lastCounts: Record<number, ProjectUpdateSummary> | null = null;
   /** 上次推送的取值指纹；相同则不再推（只推变化）。 */
   private lastFingerprint: string | null = null;
+  /** 上次成功重算的时刻（新客户端接入的新鲜度判据）。 */
+  private lastAt = 0;
   /** 重算要读盘/算指纹，防重入（并发重算会让快照乱序到达）。 */
   private running = false;
 
@@ -26,6 +28,8 @@ export class ProjectUpdatesRefresher {
     hookBus: HookEventBus,
     /** 是否值得重算（一般为「有 SSE 客户端」）。缺省恒真（测试用）。 */
     private readonly shouldRun: () => boolean = () => true,
+    /** 新客户端接入时快照的「够新鲜」窗，ms：窗内只补帧不重算。缺省 30s。 */
+    private readonly joinFreshnessMs: number = 30_000,
   ) {
     hookBus.subscribe((message) => {
       if (message.kind === 'plugin.reloaded') void this.refreshNow();
@@ -40,6 +44,7 @@ export class ProjectUpdatesRefresher {
     try {
       const counts = await this.snapshot();
       this.lastCounts = counts;
+      this.lastAt = Date.now();
       const fingerprint = JSON.stringify(counts);
       if (fingerprint === this.lastFingerprint) return;
       this.lastFingerprint = fingerprint;
@@ -60,6 +65,7 @@ export class ProjectUpdatesRefresher {
       this.lastFingerprint = JSON.stringify(this.lastCounts);
       this.bus.emit({ key: 'updates', payload: { counts: this.lastCounts } });
     }
-    void this.refreshNow(true);
+    const fresh = this.lastCounts !== null && Date.now() - this.lastAt < this.joinFreshnessMs;
+    if (!fresh) void this.refreshNow(true);
   }
 }

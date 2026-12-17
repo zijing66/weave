@@ -29,9 +29,11 @@ export class SnapshotRefresher {
   private timer: NodeJS.Timeout | undefined;
   /** 上次推送的取值指纹；相同则不再推（只推变化）。 */
   private lastFingerprint: string | null = null;
+  /** 异步快照在飞：这一拍跳过，防重入。 */
+  private running = false;
 
   constructor(
-    /** 现算一份载荷（前端直接写状态的那份绝对值快照）。 */
+    /** 现算一份载荷（前端直接写状态的那份绝对值快照）；可异步（分块让出事件循环）。 */
     private readonly snapshot: () => unknown,
     private readonly bus: DataBus,
     private readonly options: SnapshotRefresherOptions,
@@ -49,11 +51,34 @@ export class SnapshotRefresher {
     }
   }
 
-  /** 一次扫描（同步；调用方保证探测自身无重入风险）。 */
+  /** 一次扫描（异步快照在飞时跳过本拍；同步快照照旧当场推）。 */
   tick(): void {
+    if (this.running) return;
     if (this.options.shouldRun && !this.options.shouldRun()) return;
+    let result: unknown;
     try {
-      const payload = this.snapshot();
+      result = this.snapshot();
+    } catch {
+      return;
+    }
+    if (result instanceof Promise) {
+      this.running = true;
+      void result.then(
+        (payload) => {
+          this.running = false;
+          this.publish(payload);
+        },
+        () => {
+          this.running = false;
+        },
+      );
+      return;
+    }
+    this.publish(result);
+  }
+
+  private publish(payload: unknown): void {
+    try {
       const fingerprint = JSON.stringify(payload);
       if (fingerprint === this.lastFingerprint) return;
       this.lastFingerprint = fingerprint;

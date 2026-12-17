@@ -235,14 +235,19 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
   // 命令，hook 域零事件、也不跑回合——事件源那两条路（ingest、开闭轮帧）全不通，
   // 真相只在转录里（SessionProbe 尾读，statSync 守卫零子进程）。15s 一拍、值变才推。
   const effortRefresher = new SnapshotRefresher(
-    () => {
+    async () => {
       const efforts: Record<string, string> = {};
-      for (const s of hookSessions.listWithCounts()) {
+      const rows = hookSessions.listWithCounts();
+      let n = 0;
+      for (const s of rows) {
         const effort = sessionProbe.currentEffort(s.sessionId);
-        if (effort === null) continue;
-        efforts[s.sessionId] = effort;
-        // 用户在终端自己按了 1（不经 weave 作答面）：档位落定即摘确认面
-        questionTracker.clearEffortFace(s.sessionId, effort);
+        if (effort !== null) {
+          efforts[s.sessionId] = effort;
+          // 用户在终端自己按了 1（不经 weave 作答面）：档位落定即摘确认面
+          questionTracker.clearEffortFace(s.sessionId, effort);
+        }
+        n++;
+        if (n % 20 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
       }
       return { efforts };
     },

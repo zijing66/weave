@@ -1,7 +1,7 @@
 import { isHarness, type Harness } from '@weavecode/core';
 import { permissionModeOf, type BlockingPromptSpec, type BlockingQuestion } from '@weavecode/harness';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
-import type { HookEventRepository } from '../repositories/hook-events.js';
+import type { HookEventRepository, SeedEventRow } from '../repositories/hook-events.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import { blockingPromptFor } from '../surfaces.js';
 import type { NormalizedHookPayload } from './types.js';
@@ -57,7 +57,7 @@ export interface QuestionEventInput {
 
 export interface QuestionTrackerDeps {
   sessions: Pick<SessionRepository, 'list'>;
-  hookEvents: Pick<HookEventRepository, 'listBySession'>;
+  hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions'>;
   /** 能力面访问器（测试注入）；缺省 surfaces.ts 模块级 registry。 */
   surfaceFor?: (harness: Harness) => BlockingPromptSpec | null;
   /** 新挂起待答（无 → 有）时广播（dashboard 提醒）；不传 = 不广播。 */
@@ -106,8 +106,13 @@ export class QuestionTracker {
 
   /** 待答面落盘（坏值形静默跳过；失败不冒泡——内存态照常工作）。 */
   private persistPending(): void {
-    if (!this.pendingFile) return;
+    if (this.seeding || !this.pendingFile) return;
     writeJsonLedger(this.pendingFile, [...this.pending.values()]);
+  }
+
+  private notifyChange(): void {
+    if (this.seeding) return;
+    this.deps.onChange?.();
   }
 
   private specOf(source: string): BlockingPromptSpec | null {
@@ -146,7 +151,7 @@ export class QuestionTracker {
         this.persistPending();
         // 只播「无 → 有」（同一会话连续挂起不重复打扰）；重放重建不算新发生。
         if (!this.seeding && prev?.kind !== 'question') this.deps.onPending?.(entry);
-        this.deps.onChange?.();
+        this.notifyChange();
       }
       return;
     }
@@ -220,7 +225,7 @@ export class QuestionTracker {
       this.pending.set(sessionId, entry);
       this.persistPending();
       if (!this.seeding && prev?.kind !== 'switch') this.deps.onPending?.(entry);
-      this.deps.onChange?.();
+      this.notifyChange();
       return;
     }
     // 其余事件：待答面落定的信号。permission 态任何动静都说明对话框已了结
@@ -240,7 +245,7 @@ export class QuestionTracker {
         this.pending.delete(sessionId);
         this.lastPreTool.delete(sessionId);
         this.persistPending();
-        this.deps.onChange?.();
+        this.notifyChange();
       }
       return;
     }
@@ -248,7 +253,7 @@ export class QuestionTracker {
       this.pending.delete(sessionId);
       this.lastPreTool.delete(sessionId);
       this.persistPending();
-      this.deps.onChange?.();
+      this.notifyChange();
       return;
     }
     const cleared =
@@ -261,28 +266,39 @@ export class QuestionTracker {
       this.pending.delete(sessionId);
       this.lastPreTool.delete(sessionId);
       this.persistPending();
-      this.deps.onChange?.();
+      this.notifyChange();
     }
   }
 
-  /** daemon 重启重建：每会话重放最近事件窗口，末态即当前待答面。 */
-  seedFromDb(): void {
+  /**
+   * daemon 重启重建：每会话重放最近事件窗口（尾部 SEED_WINDOW 条），末态即
+   * 当前待答面。分块让出事件循环；重放期间不落盘、不广播，跑完补一次。
+   */
+  async seedFromDb(
+    rowsBySession?: ReadonlyMap<string, SeedEventRow[]>,
+    chunkSize = 25,
+  ): Promise<void> {
+    const rows =
+      rowsBySession ??
+      this.deps.hookEvents.recentBySessions(
+        this.deps.sessions.list().map((s) => s.sessionId),
+        50,
+      );
     this.seeding = true;
     try {
-      for (const session of this.deps.sessions.list()) {
-        for (const row of this.deps.hookEvents.listBySession(session.sessionId, SEED_WINDOW)) {
-          let payload: NormalizedHookPayload | null = null;
-          try {
-            payload = JSON.parse(row.payload) as NormalizedHookPayload;
-          } catch {
-            payload = null;
-          }
-          this.onEvent({ sessionId: session.sessionId, source: row.source, payload });
+      let n = 0;
+      for (const [sessionId, list] of rows) {
+        for (const row of list.slice(-SEED_WINDOW)) {
+          this.onEvent({ sessionId, source: row.source, payload: row.payload });
         }
+        n++;
+        if (n % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));
       }
     } finally {
       this.seeding = false;
     }
+    this.persistPending();
+    this.deps.onChange?.();
   }
 
   /** 待答面快照（新在前；GET /messaging/questions）。 */
@@ -313,7 +329,7 @@ export class QuestionTracker {
     if (this.deps.interruptedAt?.(entry.sessionId) == null) return false;
     this.pending.delete(entry.sessionId);
     this.persistPending();
-    this.deps.onChange?.();
+    this.notifyChange();
     return true;
   }
 
@@ -324,7 +340,7 @@ export class QuestionTracker {
   markAnswered(sessionId: string): void {
     if (this.pending.delete(sessionId)) {
       this.persistPending();
-      this.deps.onChange?.();
+      this.notifyChange();
     }
   }
 
@@ -352,7 +368,7 @@ export class QuestionTracker {
     this.pending.set(sessionId, entry);
     this.persistPending();
     if (prev?.kind !== 'switch') this.deps.onPending?.(entry);
-    this.deps.onChange?.();
+    this.notifyChange();
   }
 
   /** 目标档位已落定（effort 帧读到同值）：摘掉该 effort 确认面（用户在终端
@@ -362,7 +378,7 @@ export class QuestionTracker {
     if (entry?.effortLevel !== level) return;
     this.pending.delete(sessionId);
     this.persistPending();
-    this.deps.onChange?.();
+    this.notifyChange();
   }
 
   /** 会话删除级联。 */
@@ -372,7 +388,7 @@ export class QuestionTracker {
     this.permissionMode.delete(sessionId);
     if (had) {
       this.persistPending();
-      this.deps.onChange?.();
+      this.notifyChange();
     }
   }
 

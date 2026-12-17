@@ -17,6 +17,8 @@ export interface PreviewTargetsRefresherOptions {
   fastIntervalMs?: number;
   /** 是否值得探测（一般为「有 SSE 客户端」）。缺省恒真（测试用）。 */
   shouldRun?: () => boolean;
+  /** 新客户端接入时快照的「够新鲜」窗，ms：窗内只补帧不重探。缺省 30s。 */
+  joinFreshnessMs?: number;
 }
 
 export class PreviewTargetsRefresher {
@@ -25,6 +27,7 @@ export class PreviewTargetsRefresher {
   private watching = false;
   private stopped = false;
   private last: PreviewCandidate[] | null = null;
+  private lastAt = 0;
   private lastFingerprint: string | null = null;
 
   constructor(
@@ -56,7 +59,8 @@ export class PreviewTargetsRefresher {
       this.lastFingerprint = JSON.stringify(this.last);
       this.bus.emit({ key: 'previewTargets', payload: { targets: this.last } });
     }
-    void this.tick(false);
+    const fresh = this.last !== null && Date.now() - this.lastAt < (this.options.joinFreshnessMs ?? 30_000);
+    if (!fresh) void this.tick(false);
   }
 
   /** 选择器打开/关闭：打开时立即补上次快照并切快扫，关闭回到常驻间隔。 */
@@ -117,6 +121,7 @@ export class PreviewTargetsRefresher {
     try {
       const targets = await this.snapshot();
       this.last = targets;
+      this.lastAt = Date.now();
       this.push(targets, force);
     } catch {
       // 发现失败（进程表/窗口枚举偶发失败）不推不抛：下个周期自会重试

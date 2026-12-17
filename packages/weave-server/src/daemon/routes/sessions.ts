@@ -77,13 +77,12 @@ export async function handleSessionRoutes(
             .map((d) => d.sessionId as string),
         );
         for (const s of rows) {
+          const alive = pidAliveOf(s, liveness);
           if (
             isArchivedSession(s, {
               days,
               now,
-              pidAlive: liveHeadless.has(s.sessionId) || pidAliveOf(s, liveness) === true
-                ? true
-                : pidAliveOf(s, liveness),
+              pidAlive: liveHeadless.has(s.sessionId) || alive === true ? true : alive,
               pendingIds: pending,
               busyIds: busy,
             })
@@ -132,23 +131,45 @@ export async function handleSessionRoutes(
     // `#<名>` 收件人标注、宿主 SendMessage 按名字寻址——pending 改名宿主还没消费，
     // 引用必须用宿主认的名；pending 名只作选择器展示（read 失败回落库 title）。
     const effectiveTitles = new Map<string, string>();
+    const titleIdsByHarness = new Map<Harness, string[]>();
     for (const s of sessions) {
-      const surface = isHarness(s.harness) ? sessionTitleSurfaceFor(s.harness) : null;
+      if (!isHarness(s.harness)) continue;
+      const list = titleIdsByHarness.get(s.harness);
+      if (list) list.push(s.sessionId);
+      else titleIdsByHarness.set(s.harness, [s.sessionId]);
+    }
+    for (const [harness, ids] of titleIdsByHarness) {
+      const surface = sessionTitleSurfaceFor(harness);
       if (!surface) continue;
       try {
-        const name = await surface.sessionTitleOf(s.sessionId);
-        if (name) effectiveTitles.set(s.sessionId, name);
+        if (surface.sessionTitlesOf) {
+          for (const [id, name] of await surface.sessionTitlesOf(ids)) {
+            if (name) effectiveTitles.set(id, name);
+          }
+        } else {
+          for (const id of ids) {
+            const name = await surface.sessionTitleOf(id);
+            if (name) effectiveTitles.set(id, name);
+          }
+        }
       } catch {
         // 读失败不拦列表
       }
     }
+    const worktreeRegistry = readWorktreeRegistry(deps.hooksDir ?? hooksRoot());
     sendJson(res, 200, {
       sessions: sessions.map((s) => {
-        const model = deps.sessionProbe?.currentModel(s.sessionId) ?? null;
-        const present = deps.sessionProbe?.transcriptPresent(s.sessionId) ?? null;
+        const snap = deps.sessionProbe?.snapshotOf(
+          s.sessionId,
+          s.turnOpen === true
+            ? (hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt)
+            : undefined,
+        );
+        const model = snap?.model ?? null;
+        const present = snap?.transcriptPresent ?? null;
         // 会话 worktree 状态（B5 最小切片）：登记在 cache 档（只解 daemon 重启）。
         // 无登记 = null（大多数会话不隔离，字段缺席即普通会话）。
-        const worktree = readWorktreeRegistry(deps.hooksDir ?? hooksRoot())[s.sessionId] ?? null;
+        const worktree = worktreeRegistry[s.sessionId] ?? null;
         // 「在终端打开」的能力位：harness 的 resume 槽声明了交互式 openArgs 才有。
         // web 只渲染这个字段，不自带 harness 白名单（路由侧仍做同样的 501 校验）。
         const resume = isHarness(s.harness) ? deps.harnesses?.get(s.harness)?.resume : undefined;
@@ -178,13 +199,7 @@ export async function handleSessionRoutes(
             ...(worktree.message ? { message: worktree.message } : {}),
           },
           // 已中断（转录最后一条标记晚于最后一条主回合事件）：只有「看着还在跑」的会话才现算
-          interruptedAt:
-            s.turnOpen === true
-              ? (deps.sessionProbe?.interruptedAt(
-                  s.sessionId,
-                  hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt,
-                ) ?? null)
-              : null,
+          interruptedAt: snap?.interruptedAt ?? null,
           // 当前模型：换模型落定由 `PostModelSwitch` 先说（标签立刻跟得上），转录
           // 只在 assistant 消息上照会——两边取更晚的那个；null = 不知道（不猜）。
           model,
@@ -193,13 +208,13 @@ export async function handleSessionRoutes(
           modelAlias: aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
           // 执行模式（事件自带的 permission_mode 优先、转录兜底）：切模式既不落转录、
           // 也没有专门事件，故是「最后已知」。
-          mode: deps.sessionProbe?.currentMode(s.sessionId) ?? null,
+          mode: snap?.mode ?? null,
           // 推理档位（hook 事件自带的 `effort.level`）：状态栏 `thinking` 块的事实，
           // 与模型/模式同口径（只放内存、最后已知、没上报过即 null）。
-          effort: deps.sessionProbe?.currentEffort(s.sessionId) ?? null,
+          effort: snap?.effort ?? null,
           // 上下文窗口占用（转录最后一条 assistant 的 usage 四项之和，「上一轮完成
           // 时」）：对话页摆当前上下文读数用；没跑过一轮 / 没转录 = null。
-          contextTokens: deps.sessionProbe?.currentContextTokens(s.sessionId) ?? null,
+          contextTokens: snap?.contextTokens ?? null,
           // 转录还在不在（与 `claude --resume` 认的那份文件对齐）：false = 接不回来了，
           // 行内给提示、「打开」禁用；null = 判不动（该 harness 没有转录概念，或这个
           // 会话还没跑过——刚建的会话转录文件尚未写入，没内容不等于丢过）。
