@@ -1,14 +1,42 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { readFileSync, renameSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { gzipSync, gunzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { getBackupsDir, getDataRoot, getUploadsDir, getTmpDir, getDbPath } from '../db/paths.js';
-import { SCHEMA_VERSION, SCHEMA } from '../db/db.js';
+import { getBackupsDir, getDataRoot, getUploadsDir } from '../db/paths.js';
+import { SCHEMA_VERSION } from '../db/db.js';
 import { marketDir } from '../market/manifest.js';
 import { WEAVE_VERSION } from '../version.js';
 import { defaultWorktreeGitExec, type WorktreeGitExec } from './worktree.js';
 import { readDaemonSettings } from './settings.js';
+import {
+  BACKUP_TABLES,
+  HISTORY_TABLES,
+  stampOf,
+  tarGzip,
+  untarEntries,
+  type BackupManifest,
+  type BackupProgress,
+  type BackupResult,
+  type BackupStatus,
+  type TarEntry,
+} from './backup-archive.js';
+
+export {
+  BACKUP_TABLES,
+  HISTORY_TABLES,
+  stampOf,
+  untarEntries,
+  type BackupManifest,
+  type BackupProgress,
+  type BackupResult,
+  type BackupStatus,
+} from './backup-archive.js';
+export {
+  applyPendingRestore,
+  clearPendingRestore,
+  readPendingRestore,
+  writePendingRestore,
+  type PendingRestore,
+} from './backup-restore.js';
 
 /**
  * 每日自动备份（配置面）：打包 = DB 白名单表（NDJSON）+ market 各仓的 git
@@ -24,157 +52,6 @@ import { readDaemonSettings } from './settings.js';
 
 /** 备份保留天数（滚动删除更旧的包）。 */
 export const BACKUP_RETENTION_DAYS = 7;
-
-/** 默认随包的表（配置面：项目配置 + 已装清单 + RPG 运行态）。 */
-export const BACKUP_TABLES = [
-  'projects',
-  'settings',
-  'hook_rules',
-  'plugin_states',
-  'libraries',
-  'orchestrations',
-  'extension_bindings',
-  'notify_channels',
-  'session_watches',
-  'peers',
-  'rpg_roles',
-  'rpg_teams',
-  'rpg_growth',
-  'rpg_hexagram',
-  'rpg_scores',
-  'rpg_achievements',
-  'rpg_xp',
-  'rpg_houses',
-  'rpg_house_members',
-  'rpg_expeditions',
-  'rpg_crops',
-  'rpg_merge_ladder',
-  'rpg_invitations',
-  'rpg_routing_decisions',
-  'rpg_goals',
-  'rpg_profile_versions',
-] as const;
-
-/** 历史会话域（includeHistory 才随包；uploads 目录与 event_images 同进同退）。 */
-export const HISTORY_TABLES = [
-  'hook_events',
-  'sessions',
-  'side_questions',
-  'event_images',
-] as const;
-
-export interface BackupProgress {
-  /** 当前阶段。 */
-  phase: 'tables' | 'market' | 'uploads' | 'finalize';
-  /** 0-1 总进度（按字节估）。 */
-  ratio: number;
-  /** 预计剩余秒数（前几拍样本不足为 null）。 */
-  etaSeconds: number | null;
-}
-
-export interface BackupResult {
-  file: string;
-  bytes: number;
-  durationMs: number;
-  tables: number;
-  marketRepos: number;
-  marketSkipped: number;
-}
-
-/** 备份运行态（GET /backup/status 与全屏 loading 的数据源）。 */
-export interface BackupStatus {
-  running: boolean;
-  startedAt: string | null;
-  progress: BackupProgress | null;
-  lastResult: BackupResult | null;
-  lastError: string | null;
-}
-
-// --- tar（ustar）最小写侧 ---------------------------------------------------
-
-interface TarEntry {
-  name: string;
-  data: Buffer;
-  mtime: Date;
-}
-
-const TAR_BLOCK = 512;
-
-function octal(value: number, len: number): string {
-  return value.toString(8).padStart(len - 1, '0') + '\0';
-}
-
-/** ustar 头：超长路径按 name/prefix 拆（≤100/155）；拆不开截尾（包面不会出现）。 */
-function tarHeader(entry: TarEntry): Buffer {
-  const head = Buffer.alloc(TAR_BLOCK);
-  let name = entry.name;
-  let prefix = '';
-  if (Buffer.byteLength(name, 'utf8') > 100) {
-    const cut = name.length - 100;
-    const slash = name.indexOf('/', Math.max(0, cut - 1));
-    if (slash > 0 && slash <= 155) {
-      prefix = name.slice(0, slash);
-      name = name.slice(slash + 1);
-    } else {
-      name = name.slice(-100);
-    }
-  }
-  head.write(name, 0, 100, 'utf8');
-  head.write(octal(0o644, 8), 100);
-  head.write(octal(0, 8), 108);
-  head.write(octal(0, 8), 116);
-  head.write(octal(entry.data.length, 12), 124);
-  head.write(octal(Math.floor(entry.mtime.getTime() / 1000), 12), 136);
-  head.write('0', 156);
-  head.write('ustar\0', 257);
-  head.write('00', 263);
-  head.write(prefix, 345, 155, 'utf8');
-  let checksum = 0;
-  for (const byte of head) checksum += byte;
-  head.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148);
-  return head;
-}
-
-/** 打包全部条目为 gzip（一次缓冲；收集完才调用，峰值 = 包明文量）。 */
-function tarGzip(entries: TarEntry[]): Buffer {
-  const chunks: Buffer[] = [];
-  for (const entry of entries) {
-    chunks.push(tarHeader(entry), entry.data);
-    const pad = TAR_BLOCK - (entry.data.length % TAR_BLOCK);
-    if (pad < TAR_BLOCK) chunks.push(Buffer.alloc(pad));
-  }
-  chunks.push(Buffer.alloc(TAR_BLOCK * 2));
-  return gzipSync(Buffer.concat(chunks), { level: 6 });
-}
-
-export interface BackupManifest {
-  kind: string;
-  version: string;
-  schemaVersion: number;
-  createdAt: string;
-  includeHistory: boolean;
-  tables: Record<string, number>;
-  market: { repos: number; skipped: number };
-}
-
-/** ustar 最小读侧（gunzip + 逐头解析）：还原面只取包内条目，零新依赖。 */
-export function untarEntries(buf: Buffer): TarEntry[] {
-  const raw = gunzipSync(buf);
-  const out: TarEntry[] = [];
-  for (let off = 0; off + TAR_BLOCK <= raw.length; ) {
-    const name = raw.toString('utf8', off, off + 100).replace(/\0.*$/, '');
-    const prefix = raw.toString('utf8', off + 345, off + 500).replace(/\0.*$/, '');
-    if (name.length === 0) break;
-    const size = parseInt(raw.toString('utf8', off + 124, off + 136).replace(/[\0 ]/g, ''), 8) || 0;
-    off += TAR_BLOCK;
-    if (size > 0) {
-      out.push({ name: prefix ? `${prefix}/${name}` : name, data: raw.subarray(off, off + size), mtime: new Date() });
-      const pad = TAR_BLOCK - (size % TAR_BLOCK);
-      off += size + (pad < TAR_BLOCK ? pad : 0);
-    }
-  }
-  return out;
-}
 
 // --- 进度估算 ----------------------------------------------------------------
 
@@ -411,16 +288,6 @@ export class BackupEngine {
 
 // --- 辅助 --------------------------------------------------------------------
 
-/**
- * 备份包文件名时刻戳：本地时刻 `YYYY-MM-DD-HH-MM-SS`（全连字符分段，ISO 风、
- * 段位自明——旧无连字符的 HHmmss 尾段要靠位置数）。包名正则（prune/清单/前端
- * 标签）都吃这个形；旧形包在保留期内仍被 prune 的双形正则认到、过期自然滚掉。
- */
-export function stampOf(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
-}
-
 /** 表总字节估算（dbstat 精确值代价高，配置面量级用 COUNT×均宽足够）。 */
 function rowBytesOf(db: DatabaseSync, table: string): number {
   const n = countRows(db, table);
@@ -529,128 +396,4 @@ async function gitTrackedFiles(repo: string, exec: WorktreeGitExec): Promise<str
   const r = await exec('git', ['ls-files', '-z'], { cwd: repo });
   if (r.code !== 0) return null;
   return r.stdout.split('\0').filter((s) => s.length > 0);
-}
-
-// --- 还原（pending 文件 + 启动闸）---------------------------------------------
-//
-// 活 daemon 开着 weave.db（Windows 文件锁），不能原地覆写——还原面走「先约后办」：
-// 路由校验 + 安全备份 + 落 pending 文件 → 触发优雅停机（WAL 并回）；下一次启动
-// 在 openDatabase 之前吞掉 pending（applyPendingRestore），换上包里的库再开。
-
-/** pending 文件落 `<cache>/tmp/restore-pending.json`。 */
-function pendingRestorePath(): string {
-  return path.join(getTmpDir(), 'restore-pending.json');
-}
-
-export interface PendingRestore {
-  file: string;
-  at: string;
-}
-
-/** 落待还原单（启动闸读它）；写不进 = 还原约不上，路由层要如实报错。 */
-export async function writePendingRestore(pending: PendingRestore): Promise<void> {
-  const file = pendingRestorePath();
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(pending), 'utf8');
-}
-
-export function readPendingRestore(): PendingRestore | null {
-  try {
-    const p = JSON.parse(readFileSync(pendingRestorePath(), 'utf8')) as PendingRestore;
-    return typeof p.file === 'string' && path.isAbsolute(p.file) ? p : null;
-  } catch {
-    return null; // 本就不在 / 半截文件 = 没有还原约单
-  }
-}
-
-export function clearPendingRestore(): void {
-  try {
-    rmSync(pendingRestorePath());
-  } catch {
-    /* 本就不在 */
-  }
-}
-
-/**
- * 启动闸（openDatabase 之前调用）：有 pending 就解包覆写——weave.db（含 -wal/-shm
- * 先摘掉）、market/（整目录换）、uploads/（includeHistory 才有，缺目录即跳过）。
- * 原库改名 `.pre-restore-<时刻>` 留档不删；失败时 pending 清掉、异常上抛（daemon
- * 起不来比带着旧库静默继续诚实）。返回 true = 应用了一次还原（调用方打启动日志）。
- */
-export function applyPendingRestore(): boolean {
-  const pending = readPendingRestore();
-  if (!pending) return false;
-  try {
-    const buf = readFileSync(pending.file);
-    const entries = untarEntries(buf);
-    const byPrefix = (prefix: string): TarEntry[] => entries.filter((e) => e.name.startsWith(prefix));
-    const dataRoot = getDataRoot();
-    const dbPath = getDbPath();
-
-    // 活库让位：改名留档（-wal/-shm 一并摘——它们属于旧库的半截事务）
-    const keep = `${dbPath}.pre-restore-${stampOf(new Date())}`;
-    renameSync(dbPath, keep);
-    for (const suffix of ['-wal', '-shm']) {
-      try {
-        rmSync(dbPath + suffix);
-      } catch {
-        /* 本就不在 */
-      }
-    }
-
-    // DB 表 → 新库：建库 + 逐表回灌（NDJSON 一行一 row；建表走真 SCHEMA 才有索引）
-    const db = new DatabaseSync(dbPath);
-    try {
-      db.exec(SCHEMA);
-      for (const entry of byPrefix('db/')) {
-        const table = path.basename(entry.name, '.ndjson');
-        if (!/^[a-z_]+$/.test(table)) continue; // 包内表名白名单形
-        const rows = entry.data.toString('utf8').split('\n').filter((s) => s.length > 0);
-        for (const line of rows) {
-          const row = JSON.parse(line) as Record<string, unknown>;
-          const cols = Object.keys(row);
-          db.prepare(
-            `INSERT OR REPLACE INTO ${table} (${cols.map((c) => `"${c}"`).join(',')})
-             VALUES (${cols.map(() => '?').join(',')})`,
-          ).run(...cols.map((c) => row[c] as import('node:sqlite').SQLInputValue));
-        }
-      }
-    } finally {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      db.close();
-    }
-
-    // market/：整目录换（先搬走旧的再解新）
-    const marketRoot = marketDir(dataRoot);
-    try {
-      renameSync(marketRoot, `${marketRoot}.pre-restore`);
-    } catch {
-      /* 本就没有 */
-    }
-    for (const entry of byPrefix('market/')) {
-      const rel = entry.name.slice('market/'.length);
-      const file = path.join(marketRoot, rel);
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, entry.data);
-    }
-
-    // uploads/：同样整目录换；包里没有（includeHistory 没勾）就不动现目录
-    const uploadsRoot = getUploadsDir(dataRoot);
-    const uploadEntries = byPrefix('uploads/');
-    if (uploadEntries.length > 0) {
-      try {
-        renameSync(uploadsRoot, `${uploadsRoot}.pre-restore`);
-      } catch {
-        /* 本就没有 */
-      }
-      for (const entry of uploadEntries) {
-        const file = path.join(uploadsRoot, entry.name.slice('uploads/'.length));
-        mkdirSync(path.dirname(file), { recursive: true });
-        writeFileSync(file, entry.data);
-      }
-    }
-    return true;
-  } finally {
-    clearPendingRestore();
-  }
 }

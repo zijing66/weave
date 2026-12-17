@@ -1,29 +1,23 @@
 import type { HookRule, HookDispatchStatus, HookDispatchMode } from '@weavecode/core';
-import {
-  INJECTABLE_EVENTS,
-  TITLE_EFFECTIVE_EVENTS,
-  hookSourceHarness,
-  type Harness,
-} from '@weavecode/core';
+import type { Harness } from '@weavecode/core';
 import type { NormalizedHookPayload } from './types.js';
 import type { HookRuleRegistry } from './registry.js';
-import type { PluginHost, PluginHandler, PluginHandlerResult } from './plugin-loader.js';
-import { createPluginLogger } from './plugin-loader.js';
+import type { PluginHost, PluginHandler } from './plugin-types.js';
 import type { HookDispatchRepository, HookDispatchRow } from '../repositories/hook-dispatches.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import type { HookEventBus } from './bus.js';
 import type { ProjectRepository, ProjectRow } from '../repositories/projects.js';
 import type { PluginStateRepository } from '../repositories/plugin-states.js';
 import { readHooksEnabled } from '../daemon/settings.js';
-import { getHookDispatchStatePath } from '../db/paths.js';
-import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
-import { effective, pluginsStateOf } from './plugin-project-state.js';
-import { postJson, runWebhook, type EventSummary } from './handlers/webhook.js';
+import { DispatchGuards } from './dispatch-guards.js';
+import { eventSummary, isInjectable, matchRules } from './dispatch-match.js';
+import { syncSessionTitles } from './dispatch-title.js';
+import { WebhookRunner } from './dispatch-webhook.js';
+import { ClassifyRunner } from './dispatch-classify.js';
+import { PluginRunner } from './dispatch-plugin.js';
 import {
   DISPATCH_MARKER,
   extractFilePath,
-  isCrossProjectPath,
-  matchesAnyGlob,
   projectLabel,
   renderTemplate,
   templateVars,
@@ -53,28 +47,6 @@ export interface IngestOutcome {
   deferred?: string;
 }
 
-/** 从判定输出里取标签：优先首个 JSON 的 label，退而正则。 */
-function parseClassifyLabel(answer: string | null | undefined): string | null {
-  if (!answer) return null;
-  const json = answer.match(/\{[\s\S]*\}/);
-  if (json) {
-    try {
-      const value = JSON.parse(json[0]) as { label?: unknown };
-      if (typeof value.label === 'string' && value.label.trim()) return value.label.trim();
-    } catch {
-      // 落到正则
-    }
-  }
-  const m = /label\s*[:=]\s*"?([A-Za-z0-9_-]+)/i.exec(answer);
-  return m ? m[1]! : null;
-}
-
-const DEDUPE_WINDOW_MS = 60_000;
-/** classify 默认冷却：下游若是编排，跑完回投可能再触发一轮；默认 10 分钟内不重复。 */
-const CLASSIFY_COOLDOWN_MS = 10 * 60_000;
-const MAX_CONCURRENT_WEBHOOKS = 4;
-/** 插件执行并发闸（与 webhook 同形）：超出排队，避免慢处理器无界堆积。 */
-const MAX_CONCURRENT_PLUGINS = 4;
 /**
  * 插件注入阶段总预算：可注入事件的插件产出要走 outbox 顺延，消费路径仍按事件
  * 顺序 await（多规则串行不得无界堆积，原先每条规则各自 timeoutMs 默认 10s）。
@@ -95,48 +67,11 @@ const PLUGIN_INJECT_BUDGET_MS = 3_000;
  *
  * 一切异常在内部吞掉并降级为「无动作」——分发失败永不影响 ingest。
  */
-/**
- * 分发冷却账面落盘（cache 档 JSON，原子写）：classify 冷却与 60s 去重池跨 daemon
- * 重启存活——重启归零会让下游回环闸失效一拍。坏值/缺文件 = 空账（行为同冷启动）。
- */
-function loadDispatchState(): { lastClassifyAt: Map<string, number>; recentPool: Map<string, number> } {
-  const lastClassifyAt = new Map<string, number>();
-  const recentPool = new Map<string, number>();
-  const o = readJsonLedger<Record<string, unknown>>(getHookDispatchStatePath());
-  if (o && typeof o === 'object') {
-    const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-    const now = Date.now();
-    if (o.lastClassifyAt && typeof o.lastClassifyAt === 'object') {
-      for (const [k, v] of Object.entries(o.lastClassifyAt as Record<string, unknown>)) {
-        // 冷却早已过期的条目读进来也只会挡一拍（now - ts < cooldown 为假）：不留。
-        if (num(v) && now - v < CLASSIFY_COOLDOWN_MS * 24) lastClassifyAt.set(k, v);
-      }
-    }
-    if (o.recentPool && typeof o.recentPool === 'object') {
-      for (const [k, v] of Object.entries(o.recentPool as Record<string, unknown>)) {
-        if (num(v) && now - v < DEDUPE_WINDOW_MS) recentPool.set(k, v);
-      }
-    }
-  }
-  return { lastClassifyAt, recentPool };
-}
-
-function persistDispatchState(lastClassifyAt: Map<string, number>, recentPool: Map<string, number>): void {
-  writeJsonLedger(getHookDispatchStatePath(), {
-    lastClassifyAt: Object.fromEntries(lastClassifyAt),
-    recentPool: Object.fromEntries(recentPool),
-  });
-}
-
 export class HookDispatcher {
-  private readonly runningWebhooks = new Set<string>();
-  /** classify：规则级冷却（防下游回环）与「最后一次尝试」时刻。 */
-  private readonly lastClassifyAt = loadDispatchState().lastClassifyAt;
-  private readonly recentPool = loadDispatchState().recentPool;
-  private activeWebhooks = 0;
-  private readonly pendingWebhooks: Array<() => void> = [];
-  private activePlugins = 0;
-  private readonly pendingPlugins: Array<() => void> = [];
+  private readonly guards = new DispatchGuards();
+  private readonly webhooks: WebhookRunner;
+  private readonly classifiers: ClassifyRunner;
+  private readonly plugins: PluginRunner;
 
   constructor(
     private readonly deps: {
@@ -163,7 +98,20 @@ export class HookDispatcher {
        *  已落盘——hook 上报的滞后内存名不再回写（否则与已生效的改名拉锯跳变）。 */
       titleSourceOf?: (sessionId: string) => Promise<string | null>;
     },
-  ) {}
+  ) {
+    this.webhooks = new WebhookRunner({
+      dispatches: deps.dispatches,
+      bus: deps.bus,
+      fetchImpl: deps.fetchImpl,
+    });
+    this.classifiers = new ClassifyRunner({
+      dispatches: deps.dispatches,
+      bus: deps.bus,
+      fetchImpl: deps.fetchImpl,
+      classify: deps.classify,
+    });
+    this.plugins = new PluginRunner();
+  }
 
   async onIngest(ctx: IngestContext): Promise<IngestOutcome> {
     try {
@@ -172,90 +120,9 @@ export class HookDispatcher {
       // ⑦ 事件订阅转发：所有采集事件（不只命中规则的）fire-and-forget 通知插件。
       this.deps.plugins?.notifyEvent?.(ctx.payload.eventType, ctx.payload, ctx.sessionId);
 
-      // 会话 rename 双向（独立于规则匹配）：
-      // 读——payload 的 session_title（/rename 或 --name 后下一次上报）做 diff 采纳；
-      // 写——dashboard 挂的 pending_title 经 mirror 随 hook 响应下发（hook-handler
-      // 本地渲染，sessionTitle 与 /rename 同效）。落定闸门 = 交付回执：回执值与
-      // pending 同值、且事件在标题生效表内（TITLE_EFFECTIVE_EVENTS——Claude Code
-      // 只在 SessionStart/UserPromptSubmit 应用 sessionTitle，工具事件下发即弃；
-      // 旧 handler 在工具事件也带回执，照单落定会把 pending 误清、改名永不再投递）。
-      // 旧 handler 无回执时维持「携带 session_title 上报」启发式（同为两事件）。
-      // 回执与 pending 不同值（hook 之后用户又改过名）→ 旧回执作废不落定。
-      // 会话未真正应用时，下一次上报的旧标题经 diff 通道把 title 改回（自纠）。
       const outcome: IngestOutcome = {};
-      if (ctx.sessionId) {
-        // 会话行由 server 路由 ingest 前 touch（单一 owner），此处只读。
-        // codex 无 hook session_title 通道：宿主侧名字经 titles 面查（session_index
-        // 快照 diff 采纳）；读失败静默不拦 ingest。快照只走 applyReportedTitle
-        // 的 diff 臂——不进下方 pending 的 confirm 条件（「reported 非 null = 宿主
-        // 上报过标题」是 hook 上报语义，宿主侧名字快照没有这层含义）。
-        const reported = extractReportedTitle(ctx.payload);
-        let hostTitle: string | null = null;
-        if (reported === null && this.deps.sessionTitleOf) {
-          try {
-            hostTitle = await this.deps.sessionTitleOf(ctx.sessionId);
-            // 派生名（derived = 宿主按「目录-后缀」现编的默认名，每次 resume 换一份）
-            // 没有用户意志：只给还没名字的会话填空，绝不覆盖已有标题——否则改名在
-            // 确认后的下一个工具事件（无 session_title 上报）就被打回派生名
-            // （2026-11-30 实测：改完秒变 weave-60，续 resume 的会话全中）。
-            if (hostTitle !== null && this.deps.titleSourceOf) {
-              const src = await this.deps.titleSourceOf(ctx.sessionId);
-              if (src === 'derived' && this.deps.sessions.getBySessionId(ctx.sessionId)?.title) {
-                hostTitle = null;
-              }
-            }
-          } catch {
-            // 宿主侧读失败不拦 ingest
-          }
-        }
-        // diff 仲裁：宿主注册表已记账 `user`/`hook`（用户意志落盘）时，hook 上报的
-        // 旧内存名不作数，改采注册表名——宿主消费到下发值前每条 UPS 都带旧名，
-        // 照单采纳会与已生效的改名来回拉锯（列表名反复跳变，2026-11-24 实测）。
-        // derived/无记账（titleSourceOf 缺位或 null）不仲裁，上报名照常采纳。
-        let overrideTitle: string | null = null;
-        if (reported !== null && this.deps.titleSourceOf) {
-          try {
-            const src = await this.deps.titleSourceOf(ctx.sessionId);
-            if ((src === 'user' || src === 'hook') && this.deps.sessionTitleOf) {
-              overrideTitle = await this.deps.sessionTitleOf(ctx.sessionId);
-            }
-          } catch {
-            // 读失败不拦 ingest
-          }
-        }
-        const effectiveTitle = overrideTitle ?? reported ?? hostTitle;
-        if (
-          effectiveTitle !== null &&
-          this.deps.sessions.applyReportedTitle(ctx.sessionId, effectiveTitle)
-        ) {
-          // 更名生效确认：pending 落地/外部改名被采纳 → 广播，dashboard 校验
-          // 「实际是否更名」并把待生效徽标切换为新名字。
-          this.deps.bus.emit({
-            kind: 'session.renamed',
-            sessionId: ctx.sessionId,
-            title: effectiveTitle,
-            at: new Date().toISOString(),
-          });
-        }
-        const pending = this.deps.sessions.getBySessionId(ctx.sessionId)?.pendingTitle;
-        if (pending) {
-          outcome.sessionTitle = pending;
-          const titleEffective = (TITLE_EFFECTIVE_EVENTS[ctx.source] as readonly string[]).includes(
-            ctx.payload.eventType,
-          );
-          if (
-            ((ctx.deliveredTitle === pending && titleEffective) || reported !== null) &&
-            this.deps.sessions.confirmPendingTitle(ctx.sessionId, pending)
-          ) {
-            this.deps.bus.emit({
-              kind: 'session.renamed',
-              sessionId: ctx.sessionId,
-              title: pending,
-              at: new Date().toISOString(),
-            });
-          }
-        }
-      }
+      const titleOutcome = await syncSessionTitles(this.deps, ctx);
+      if (titleOutcome.sessionTitle !== undefined) outcome.sessionTitle = titleOutcome.sessionTitle;
 
       const rules = this.match(ctx);
       if (rules.length === 0) return outcome;
@@ -278,7 +145,7 @@ export class HookDispatcher {
 
         if (rule.handler.type === 'manual' || rule.handler.type === 'inject') {
           // 同 rule × session 60s 去重（防注入指令再触发事件造成递归风暴）
-          if (this.dedupe(rule, ctx, now)) continue;
+          if (this.guards.dedupe(rule, ctx.sessionId, now)) continue;
 
           const prompt =
             renderTemplate(
@@ -309,8 +176,7 @@ export class HookDispatcher {
         }
 
         if (rule.handler.type === 'webhook') {
-          if (this.runningWebhooks.has(rule.id)) continue; // 每规则防重入
-          this.runningWebhooks.add(rule.id);
+          if (!this.webhooks.begin(rule.id)) continue; // 每规则防重入
           const row = this.createDispatch(rule, ctx, {
             prompt: `webhook ${rule.handler.url}`,
             status: 'running',
@@ -323,7 +189,7 @@ export class HookDispatcher {
             sessionId: ctx.sessionId,
             at: new Date().toISOString(),
           });
-          void this.runWebhookAsync(rule, this.summary(rule, ctx), row.id);
+          void this.webhooks.run(rule, eventSummary(rule, ctx), row.id);
           continue;
         }
 
@@ -339,13 +205,9 @@ export class HookDispatcher {
           ) {
             continue;
           }
-          const guardKey = `classify:${rule.id}`;
-          const cooldown = handler.cooldownMs ?? CLASSIFY_COOLDOWN_MS;
-          if (now - (this.lastClassifyAt.get(guardKey) ?? 0) < cooldown) continue;
-          if (this.runningWebhooks.has(guardKey)) continue;
-          this.lastClassifyAt.set(guardKey, now);
-          this.runningWebhooks.add(guardKey);
-          persistDispatchState(this.lastClassifyAt, this.recentPool);
+          if (this.guards.cooldownActive(rule, now)) continue;
+          if (!this.classifiers.begin(rule.id)) continue;
+          this.guards.noteClassify(rule, now);
           const row = this.createDispatch(rule, ctx, {
             prompt: `classify → ${handler.routes.map((r) => r.label).join('/')}`,
             status: 'running',
@@ -358,7 +220,7 @@ export class HookDispatcher {
             sessionId: ctx.sessionId,
             at: new Date().toISOString(),
           });
-          void this.runClassifyAsync(rule, ctx, row.id, text);
+          void this.classifiers.run(rule, ctx.sessionId, row.id, text, eventSummary(rule, ctx));
           continue;
         }
 
@@ -371,10 +233,10 @@ export class HookDispatcher {
           const impl = host.getHandler(rule.handler.pluginId, rule.handler.handlerType);
           if (!impl) continue;
 
-          if (this.dedupe(rule, ctx, now)) continue;
+          if (this.guards.dedupe(rule, ctx.sessionId, now)) continue;
 
           // 不可注入：响应体里带不走任何东西 → 不占响应路径（同 webhook）。
-          if (!this.injectable(ctx)) {
+          if (!isInjectable(ctx)) {
             void this.runPluginDetached(rule, ctx, host, impl);
             continue;
           }
@@ -382,7 +244,7 @@ export class HookDispatcher {
           // 可注入：注入必须同步，但受整段预算约束，超预算即放弃本条注入。
           const budgetMs = pluginDeadline - Date.now();
           if (budgetMs <= 0) continue;
-          const result = await this.runPluginHandler(rule, ctx, host, impl, budgetMs);
+          const result = await this.plugins.execute(rule, ctx, host, impl, budgetMs);
           if (!result) continue;
           if (result.prompt) {
             this.createDispatch(rule, ctx, {
@@ -430,112 +292,15 @@ export class HookDispatcher {
     return row;
   }
 
-  /** 同 rule × session 60s 去重：true = 应跳过本规则（防注入指令再触发事件的递归风暴）。 */
-  private dedupe(rule: HookRule, ctx: IngestContext, now: number): boolean {
-    const key = `${rule.id}:${ctx.sessionId ?? ''}`;
-    const last = this.recentPool.get(key);
-    if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return true;
-    this.recentPool.set(key, now);
-    this.trimDedupe(now);
-    persistDispatchState(this.lastClassifyAt, this.recentPool);
-    return false;
-  }
-
-  /** 候选规则：事件索引（启用+priority 降序）→ 项目归属 → 过滤条件。 */
   private match(ctx: IngestContext): HookRule[] {
-    const states = this.deps.pluginStates;
-    // 插件规则反向闭环：全局关时 loader 已把 rule.enabled 级联为 false，项目级显式
-    // 启用必须能复活它——门控在场时候选含停用规则，enabled 与 effective 在此裁决。
-    const projectPlugins = states ? pluginsStateOf(ctx.project.meta).enabled : null;
-    // crossProjectOnly 需要的「其他项目路径」按 match 惰性取一次（避免每规则全表查）。
-    let otherPaths: string[] | null = null;
-    return this.deps.registry
-      .candidates(ctx.payload.eventType, states ? { includeDisabled: true } : undefined)
-      .filter((rule) => {
-        // harness 首行过滤：'any' 跨 harness 命中；webhook 源（null）不按 harness 过滤。
-        const ruleHarness = hookSourceHarness(rule.source);
-        if (ruleHarness !== null && ruleHarness !== 'any' && ruleHarness !== ctx.source) return false;
-        if (rule.projectId !== null && rule.projectId !== ctx.project.id) return false;
-        if (rule.pluginId !== null) {
-          // 仅项目显式启用才绕过 enabled 否决：无全局行时 effective 回落 true，
-          // 不能反超 rule.enabled（manifest 默认关的 presets、规则级手动关保持不命中）；
-          // 放行后由 effective 三分支全权（fail-closed，未注入 states = 不门控 = 现状语义）。
-          if (!rule.enabled && projectPlugins?.[rule.pluginId] !== true) return false;
-          if (states && !effective(ctx.project, rule.pluginId, { states })) return false;
-        } else if (!rule.enabled) {
-          return false; // 非插件规则维持 enabled 预滤（门控放开候选时在此补回）
-        }
-        const f = rule.filter;
-        if (f.toolNames?.length) {
-          if (!ctx.payload.toolName || !f.toolNames.includes(ctx.payload.toolName)) return false;
-        }
-        if (f.pathGlobs?.length) {
-          const fp = extractFilePath(ctx.payload.toolInput);
-          if (!fp || !matchesAnyGlob(fp, f.pathGlobs)) return false;
-        }
-        if (f.crossProjectOnly) {
-          const fp = extractFilePath(ctx.payload.toolInput) ?? ctx.payload.cwd;
-          if (!fp) return false;
-          otherPaths ??= this.deps.projects
-            .list()
-            .map((p) => p.path)
-            .filter((p) => p !== ctx.project.path);
-          if (!isCrossProjectPath(fp, ctx.project.path, otherPaths)) return false;
-        }
-        return true;
-      });
-  }
-
-  /** 该事件能否把插件的 additionalContext 交给会话（白名单按 harness 分表）。 */
-  private injectable(ctx: IngestContext): boolean {
-    const event = ctx.payload.eventType;
-    return event !== null && (INJECTABLE_EVENTS[ctx.source] as readonly string[]).includes(event);
-  }
-
-  /**
-   * 执行插件处理器：timeoutMs 竞速超时（`budgetMs` = 本次可用预算，取两者更小者），
-   * 任何异常/超时返回 undefined（不注入不入池）。并发闸的排队时间计入同一次竞速，
-   * 排到后照常执行，超时被弃的那次由自己 finally 释放槽位（不会漏槽）。
-   */
-  private async runPluginHandler(
-    rule: HookRule,
-    ctx: IngestContext,
-    host: PluginHost,
-    impl: PluginHandler,
-    budgetMs?: number,
-  ): Promise<PluginHandlerResult | undefined> {
-    if (rule.handler.type !== 'plugin') return undefined;
-    const { pluginId } = rule.handler;
-    const logger = createPluginLogger(pluginId);
-    const timeoutMs = budgetMs === undefined ? rule.timeoutMs : Math.min(rule.timeoutMs, budgetMs);
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const execution = (async () => {
-        await this.acquirePluginSlot();
-        try {
-          return await impl.execute({
-            event: ctx.payload,
-            rule,
-            config: host.getConfig(pluginId),
-            logger,
-          });
-        } finally {
-          this.releasePluginSlot();
-        }
-      })();
-      const result = await Promise.race([
-        execution,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('plugin handler timeout')), timeoutMs);
-        }),
-      ]);
-      if (result && typeof result === 'object') return result as PluginHandlerResult;
-      return undefined;
-    } catch {
-      return undefined; // 插件失败永不影响 ingest（与 catch-all 语义一致）
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    return matchRules(
+      {
+        registry: this.deps.registry,
+        pluginStates: this.deps.pluginStates,
+        projects: this.deps.projects,
+      },
+      ctx,
+    );
   }
 
   /** 不可注入事件的插件执行：fire-and-forget，prompt 照常入池（晚一步落库）。 */
@@ -546,7 +311,7 @@ export class HookDispatcher {
     impl: PluginHandler,
   ): Promise<void> {
     try {
-      const result = await this.runPluginHandler(rule, ctx, host, impl);
+      const result = await this.plugins.execute(rule, ctx, host, impl);
       if (!result?.prompt) return;
       this.createDispatch(rule, ctx, {
         prompt: result.prompt + `\n${DISPATCH_MARKER}`,
@@ -558,192 +323,10 @@ export class HookDispatcher {
     }
   }
 
-  private summary(rule: HookRule, ctx: IngestContext): EventSummary {
-    return {
-      ruleId: rule.id,
-      ruleName: rule.name,
-      projectId: ctx.project.id,
-      sessionId: ctx.sessionId,
-      event: ctx.payload.eventType,
-      toolName: ctx.payload.toolName,
-      filePath: extractFilePath(ctx.payload.toolInput),
-      cwd: ctx.payload.cwd,
-      at: new Date().toISOString(),
-    };
-  }
-
   /** 本轮的最终输出（Stop 的 last_assistant_message）；没有就当不适用。 */
   private turnText(ctx: IngestContext): string {
     const raw = (ctx.payload as { raw?: Record<string, unknown> }).raw;
     const value = raw?.last_assistant_message;
     return typeof value === 'string' ? value.trim() : '';
   }
-
-  /** classify：fork 一个无头回合判定类别 → 命中标签就出站 POST 到下游。 */
-  private async runClassifyAsync(
-    rule: HookRule,
-    ctx: IngestContext,
-    dispatchId: number,
-    text: string,
-  ): Promise<void> {
-    const handler = rule.handler;
-    if (handler.type !== 'classify') return;
-    const guardKey = `classify:${rule.id}`;
-    try {
-      const answer = await this.deps.classify?.({
-        sessionId: ctx.sessionId ?? '',
-        prompt: `${handler.prompt}\n\n本轮最终输出：\n${text.slice(0, 8_000)}`,
-      });
-      const label = parseClassifyLabel(answer);
-      const route = label
-        ? handler.routes.find((r) => r.label.toLowerCase() === label.toLowerCase())
-        : undefined;
-      if (!route) {
-        this.deps.dispatches.updateStatus(dispatchId, {
-          status: 'succeeded',
-          output: label ? `label=${label} (no route)` : 'no label',
-          finished: true,
-        });
-        this.deps.bus.emit({
-          kind: 'dispatch.finished',
-          ruleId: rule.id,
-          dispatchId,
-          status: 'succeeded',
-          sessionId: ctx.sessionId,
-          at: new Date().toISOString(),
-        });
-        return;
-      }
-      const result = await postJson(
-        route.url,
-        route.secret,
-        { ...this.summary(rule, ctx), label, verdict: answer?.slice(0, 500) },
-        this.deps.fetchImpl,
-      );
-      this.deps.dispatches.updateStatus(dispatchId, {
-        status: result.status,
-        output: `label=${label} ${result.output ?? ''}`.trim(),
-        error: result.error ?? null,
-        finished: true,
-      });
-      this.deps.bus.emit({
-        kind: 'dispatch.finished',
-        ruleId: rule.id,
-        dispatchId,
-        status: result.status,
-        sessionId: ctx.sessionId,
-        at: new Date().toISOString(),
-      });
-    } catch (err) {
-      this.deps.dispatches.updateStatus(dispatchId, {
-        status: 'failed',
-        error: String(err),
-        finished: true,
-      });
-      this.deps.bus.emit({
-        kind: 'dispatch.finished',
-        ruleId: rule.id,
-        dispatchId,
-        status: 'failed',
-        sessionId: ctx.sessionId,
-        at: new Date().toISOString(),
-      });
-    } finally {
-      this.runningWebhooks.delete(guardKey);
-    }
-  }
-
-  private async runWebhookAsync(rule: HookRule, summary: EventSummary, dispatchId: number): Promise<void> {
-    await this.acquireWebhookSlot();
-    try {
-      const result = await runWebhook(rule, summary, this.deps.fetchImpl);
-      this.deps.dispatches.updateStatus(dispatchId, {
-        status: result.status,
-        output: result.output ?? null,
-        error: result.error ?? null,
-        finished: true,
-      });
-      this.deps.bus.emit({
-        kind: 'dispatch.finished',
-        ruleId: rule.id,
-        dispatchId,
-        status: result.status,
-        sessionId: summary.sessionId,
-        at: new Date().toISOString(),
-      });
-    } catch (err) {
-      this.deps.dispatches.updateStatus(dispatchId, {
-        status: 'failed',
-        error: String(err),
-        finished: true,
-      });
-      this.deps.bus.emit({
-        kind: 'dispatch.finished',
-        ruleId: rule.id,
-        dispatchId,
-        status: 'failed',
-        sessionId: summary.sessionId,
-        at: new Date().toISOString(),
-      });
-    } finally {
-      this.runningWebhooks.delete(rule.id);
-      this.releaseWebhookSlot();
-    }
-  }
-
-  /** 全局并发闸（默认 4）：超出则排队等待。 */
-  private acquireWebhookSlot(): Promise<void> {
-    if (this.activeWebhooks < MAX_CONCURRENT_WEBHOOKS) {
-      this.activeWebhooks++;
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve) => {
-      this.pendingWebhooks.push(() => {
-        this.activeWebhooks++;
-        resolve();
-      });
-    });
-  }
-
-  private releaseWebhookSlot(): void {
-    this.activeWebhooks--;
-    const next = this.pendingWebhooks.shift();
-    if (next) next();
-  }
-
-  /** 插件执行并发闸（默认 4）：超出则排队等待。 */
-  private acquirePluginSlot(): Promise<void> {
-    if (this.activePlugins < MAX_CONCURRENT_PLUGINS) {
-      this.activePlugins++;
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve) => {
-      this.pendingPlugins.push(() => {
-        this.activePlugins++;
-        resolve();
-      });
-    });
-  }
-
-  private releasePluginSlot(): void {
-    this.activePlugins--;
-    const next = this.pendingPlugins.shift();
-    if (next) next();
-  }
-
-  /** 去重窗口 map 清理：只留窗口内条目，防长期运行无限增长。 */
-  private trimDedupe(now: number): void {
-    if (this.recentPool.size < 1000) return;
-    for (const [key, ts] of this.recentPool) {
-      if (now - ts >= DEDUPE_WINDOW_MS) this.recentPool.delete(key);
-    }
-  }
-}
-
-/** payload.raw 中的自定义会话标题（SessionStart / UserPromptSubmit 携带）。 */
-function extractReportedTitle(payload: NormalizedHookPayload): string | null {
-  const raw = payload.raw;
-  if (typeof raw !== 'object' || raw === null) return null;
-  const title = (raw as Record<string, unknown>)['session_title'];
-  return typeof title === 'string' && title.length > 0 ? title : null;
 }

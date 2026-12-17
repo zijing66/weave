@@ -9,6 +9,7 @@ import { ProjectRepository } from '../repositories/projects.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { createWeaveServer } from '../daemon/server.js';
 import { setDaemonSettingsDb, type TerminalSettings } from '../daemon/settings.js';
+import { DEFAULT_PROCESS_INJECT_SETTINGS } from '../daemon/settings/process-inject.js';
 import type { ProjectOpener } from '../daemon/opener.js';
 
 describe('daemon /settings and /projects/:id/open routes', () => {
@@ -137,6 +138,7 @@ describe('daemon /settings and /projects/:id/open routes', () => {
         browser: { maxWidth: 1280, quality: 60, fps: 30, transport: 'webrtc' },
         desktop: { maxWidth: 1280, quality: 60, fps: 15 },
       }, // 实时预览档位（归一化补默认）
+      processInject: DEFAULT_PROCESS_INJECT_SETTINGS, // 进程注入规则（归一化补默认）
     });
     // 保存即对账自启动项（spy 记录；缺省 false → 注销）
     expect(autoStartCalls).toEqual([false]);

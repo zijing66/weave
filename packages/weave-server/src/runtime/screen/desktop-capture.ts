@@ -1,11 +1,22 @@
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
-import path from 'node:path';
-import { dataRoots, getAuthPath, getDataDir } from '../../db/paths.js';
+import { getAuthPath, getDataDir } from '../../db/paths.js';
 import { spawnOutsideJob } from '../../daemon/spawn-outside-job.js';
 import { emitScreenLifecycle } from './lifecycle.js';
 import type { CaptureConfig, CaptureStatus, ScreenCapture } from './types.js';
+import {
+  SIDECAR_PROTOCOL,
+  SidecarFrameDecoder,
+  readSidecarEndpoint,
+  removeSidecarEndpoint,
+  sidecarError,
+  waitForSidecarEndpoint,
+  type SidecarMessage,
+  type WindowInfo,
+} from './sidecar-protocol.js';
+
+export { reapOrphanSidecars, type WindowInfo } from './sidecar-protocol.js';
 
 /**
  * 桌面源采集：sidecar 是独立于 daemon 的常驻进程（WMI 断链 spawn，热重载后由
@@ -14,7 +25,6 @@ import type { CaptureConfig, CaptureStatus, ScreenCapture } from './types.js';
  * （按实例 pid 及其后代匹配），server 不碰平台 API。
  */
 
-const PROTOCOL = 1;
 const READY_MS = 2_000;
 const SELECT_MS = 20_000;
 const TICK_STALL = 3;
@@ -23,87 +33,9 @@ const SPAWN_WAIT_MS = 8_000;
 const RECONNECT_ATTEMPTS = 5;
 const IDLE_EXIT_MS = 60_000;
 
-export interface WindowInfo {
-  id: number;
-  title: string;
-  pid?: number;
-}
-
-interface SidecarEndpoint {
-  pid?: number;
-  port?: number;
-  instanceId?: string;
-  protocol?: number;
-  startedAt?: number;
-}
-
-interface SidecarMessage {
-  type?: string;
-  protocol?: number;
-  code?: string;
-  message?: string;
-  window?: { id?: number; pid?: number; title?: string } | null;
-  windows?: WindowInfo[];
-  candidates?: Array<{ id?: number; title?: string }>;
-  state?: {
-    rootPid?: number;
-    selected?: { id?: number; pid?: number; title?: string } | null;
-    candidates?: Array<{ id?: number; title?: string }>;
-  };
-}
-
-function sidecarError(msg: SidecarMessage, fallback: string): Error {
-  const text = msg.message ?? fallback;
-  return new Error(msg.code ? `${msg.code}: ${text}` : text);
-}
-
-/** 合成目标键带 `:`（`pid:123`），文件名先收成安全字符。 */
-function fileSafe(id: string): string {
-  return id.replace(/[^A-Za-z0-9._-]/g, '_');
-}
-
-function endpointFileOf(instanceId: string): string {
-  return path.join(dataRoots().cache, 'screen', `${fileSafe(instanceId)}.json`);
-}
-
-/** daemon 启动时清理失效的 sidecar 账：活着的可接管实例保留（热重载后由新 daemon 认领），死进程的档删掉。 */
-export function reapOrphanSidecars(): void {
-  const dir = path.join(dataRoots().cache, 'screen');
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    const file = path.join(dir, name);
-    try {
-      const ep = JSON.parse(readFileSync(file, 'utf8')) as SidecarEndpoint;
-      if (ep.pid && ep.port) {
-        try {
-          process.kill(ep.pid, 0);
-          continue;
-        } catch {
-          // 进程已死：删档
-        }
-      } else if (ep.pid) {
-        try {
-          process.kill(ep.pid, 0);
-          process.kill(ep.pid);
-        } catch {
-          // 已死
-        }
-      }
-    } catch {
-      // 坏档
-    }
-    rmSync(file, { force: true });
-  }
-}
-
 export class DesktopCapture implements ScreenCapture {
   private socket: Socket | null = null;
-  private buf = Buffer.alloc(0);
+  private readonly decoder = new SidecarFrameDecoder();
   private config: CaptureConfig;
   private lastFrameAt = 0;
   private lastAckAt = 0;
@@ -133,34 +65,34 @@ export class DesktopCapture implements ScreenCapture {
     this.onStatus('starting');
     let ready: SidecarMessage | null = null;
     let adopted = false;
-    const existing = this.readEndpoint();
+    const existing = readSidecarEndpoint(this.instanceId);
     if (existing?.port) {
       try {
         const socket = await this.connectSocket(existing.port, 800);
         ready = await this.handshake(socket);
         if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
-        if (ready.protocol !== PROTOCOL) {
-          throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
+        if (ready.protocol !== SIDECAR_PROTOCOL) {
+          throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${SIDECAR_PROTOCOL}`);
         }
         adopted = true;
         this.endpointPid = existing.pid ?? null;
         emitScreenLifecycle({ type: 'adopt', instanceId: this.instanceId, pid: existing.pid });
       } catch {
         ready = null;
-        this.removeEndpoint();
+        removeSidecarEndpoint(this.instanceId);
       }
     }
     if (!ready) {
       await this.spawnSidecar();
-      const ep = await this.waitForEndpoint(SPAWN_WAIT_MS);
+      const ep = await waitForSidecarEndpoint(this.instanceId, SPAWN_WAIT_MS);
       if (!ep?.port) throw new Error('sidecar did not publish endpoint');
       this.endpointPid = ep.pid ?? null;
       emitScreenLifecycle({ type: 'spawn', instanceId: this.instanceId, pid: ep.pid });
       const socket = await this.connectSocket(ep.port, 2_000);
       ready = await this.handshake(socket);
       if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
-      if (ready.protocol !== PROTOCOL) {
-        throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
+      if (ready.protocol !== SIDECAR_PROTOCOL) {
+        throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${SIDECAR_PROTOCOL}`);
       }
     }
     emitScreenLifecycle({ type: 'ready', instanceId: this.instanceId, adopted });
@@ -189,33 +121,6 @@ export class DesktopCapture implements ScreenCapture {
     const child = spawn(this.binary, args, { detached: true, stdio: 'ignore', windowsHide: true });
     child.on('error', () => {});
     child.unref();
-  }
-
-  private readEndpoint(): SidecarEndpoint | null {
-    try {
-      const ep = JSON.parse(readFileSync(endpointFileOf(this.instanceId), 'utf8')) as SidecarEndpoint;
-      return typeof ep.port === 'number' && ep.port > 0 ? ep : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private removeEndpoint(): void {
-    try {
-      rmSync(endpointFileOf(this.instanceId), { force: true });
-    } catch {
-      // ignore
-    }
-  }
-
-  private async waitForEndpoint(timeoutMs: number): Promise<SidecarEndpoint | null> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const ep = this.readEndpoint();
-      if (ep) return ep;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    return null;
   }
 
   private connectSocket(port: number, timeoutMs: number): Promise<Socket> {
@@ -248,7 +153,7 @@ export class DesktopCapture implements ScreenCapture {
 
   private async handshake(socket: Socket): Promise<SidecarMessage> {
     this.socket = socket;
-    this.buf = Buffer.alloc(0);
+    this.decoder.reset();
     socket.on('data', (chunk: Buffer) => this.onData(chunk));
     const onGone = (): void => {
       if (this.socket !== socket) return;
@@ -259,7 +164,7 @@ export class DesktopCapture implements ScreenCapture {
     socket.on('close', onGone);
     socket.on('error', onGone);
     const pending = this.waitFor('ready', READY_MS);
-    socket.write(`${JSON.stringify({ type: 'hello', token: this.localToken(), protocol: PROTOCOL })}\n`);
+    socket.write(`${JSON.stringify({ type: 'hello', token: this.localToken(), protocol: SIDECAR_PROTOCOL })}\n`);
     try {
       return await pending;
     } catch (e) {
@@ -295,7 +200,7 @@ export class DesktopCapture implements ScreenCapture {
         return;
       }
       emitScreenLifecycle({ type: 'reconnecting', instanceId: this.instanceId, attempt });
-      const ep = this.readEndpoint();
+      const ep = readSidecarEndpoint(this.instanceId);
       if (ep?.port) {
         try {
           const socket = await this.connectSocket(ep.port, 1_000);
@@ -307,8 +212,8 @@ export class DesktopCapture implements ScreenCapture {
             return;
           }
           if (ready.type === 'error') throw sidecarError(ready, 'sidecar not ready');
-          if (ready.protocol !== PROTOCOL) {
-            throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${PROTOCOL}`);
+          if (ready.protocol !== SIDECAR_PROTOCOL) {
+            throw new Error(`sidecar protocol ${ready.protocol ?? '?'} != ${SIDECAR_PROTOCOL}`);
           }
           this.reconnecting = false;
           this.windowGone = false;
@@ -406,21 +311,14 @@ export class DesktopCapture implements ScreenCapture {
   }
 
   private onData(chunk: Buffer): void {
-    this.buf = Buffer.concat([this.buf, chunk]);
-    while (this.buf.length >= 5) {
-      const len = this.buf.readUInt32LE(0);
-      if (this.buf.length < 5 + len) return;
-      const kind = this.buf[4]!;
-      const payload = this.buf.subarray(5, 5 + len);
-      this.buf = this.buf.subarray(5 + len);
-      if (kind === 1) {
+    this.decoder.push(chunk, {
+      onFrame: (payload) => {
         this.lastFrameAt = Date.now();
         this.lastAckAt = Date.now();
         this.onFrame(payload);
-        continue;
-      }
-      this.onMessage(JSON.parse(payload.toString()) as SidecarMessage);
-    }
+      },
+      onMessage: (msg) => this.onMessage(msg),
+    });
   }
 
   private onMessage(msg: SidecarMessage): void {
@@ -509,7 +407,7 @@ export class DesktopCapture implements ScreenCapture {
         // ignore
       }
     }
-    const pid = this.endpointPid ?? this.readEndpoint()?.pid ?? null;
+    const pid = this.endpointPid ?? readSidecarEndpoint(this.instanceId)?.pid ?? null;
     await new Promise((r) => setTimeout(r, 300));
     if (pid) {
       try {
@@ -526,7 +424,7 @@ export class DesktopCapture implements ScreenCapture {
         // 已退出
       }
     }
-    this.removeEndpoint();
+    removeSidecarEndpoint(this.instanceId);
     emitScreenLifecycle({ type: 'destroyed', instanceId: this.instanceId });
   }
 

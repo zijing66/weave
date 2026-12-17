@@ -6,6 +6,15 @@ import type {
 } from '@weavecode/harness';
 import type { AnswerResult, PromptTerminal } from './types.js';
 import { sleep } from './keys.js';
+import {
+  DEFAULT_TIMING,
+  RewindScreen,
+  norm,
+  sameView,
+  type RewindTiming,
+} from './rewind-screen.js';
+
+export type { RewindTiming } from './rewind-screen.js';
 
 /**
  * `/rewind` 面板驱动：宿主把回退做成一个**只能读屏 + 打键**的模态界面
@@ -16,31 +25,6 @@ import { sleep } from './keys.js';
  * 状态只活在这个进程里（面板开着时用户还能在 TUI 里操作，故 commit 前必须
  * 重读屏比对；面板内容一变即拒绝并要求重开）。
  */
-
-/** 时序（测试可注入，缩短到毫秒级）。 */
-export interface RewindTiming {
-  /** 面板打开后最多等多久（宿主画面板 + 我们轮询读屏）。 */
-  openTimeoutMs: number;
-  /** 读屏轮询间隔。 */
-  pollMs: number;
-  /** 连打键的原子间隔（与作答同一量级：宿主会把握手当粘贴）。 */
-  keyGapMs: number;
-  /** 确认屏出现的最长等待（回车后宿主画下一屏）。 */
-  confirmTimeoutMs: number;
-  /** 回退落定（面板消失）的最长等待。 */
-  settleTimeoutMs: number;
-  /** 面板状态存活期：过期即当没开（用户可能已自己关掉）。 */
-  panelTtlMs: number;
-}
-
-const DEFAULT_TIMING: RewindTiming = {
-  openTimeoutMs: 5_000,
-  pollMs: 150,
-  keyGapMs: 60,
-  confirmTimeoutMs: 3_000,
-  settleTimeoutMs: 20_000,
-  panelTtlMs: 120_000,
-};
 
 interface PanelState {
   paneId: string;
@@ -94,20 +78,6 @@ const fail = (status: 400 | 404 | 409, error: string): Extract<AnswerResult, { o
   error,
 });
 
-/** 归一化（剥时间尾巴与空白）后比对两屏列表——只有完全一致才敢按索引打键。 */
-function sameView(a: RewindPickerView, b: RewindPickerView): boolean {
-  if (a.moreAbove !== b.moreAbove || a.moreBelow !== b.moreBelow) return false;
-  if (a.items.length !== b.items.length) return false;
-  return a.items.every(
-    (it, i) =>
-      it.index === b.items[i]!.index &&
-      it.text === b.items[i]!.text &&
-      it.focused === b.items[i]!.focused,
-  );
-}
-
-const norm = (s: string): string => s.replace(/\s+/g, ' ').trim();
-
 export class RewindPanels {
   private readonly panels = new Map<string, PanelState>();
   /** 上次回退成功后宿主回填进输入框的那条原文（只用来判断「框里这份是我们留的」）。 */
@@ -116,11 +86,14 @@ export class RewindPanels {
   private readonly opening = new Map<string, Promise<RewindOpenResult>>();
   /** 已进确认屏、等选选项。 */
   private readonly prepared = new Map<string, PreparedState>();
+  private readonly screen: RewindScreen;
 
   constructor(
     private readonly deps: RewindDeps,
     private readonly timing: RewindTiming = DEFAULT_TIMING,
-  ) {}
+  ) {
+    this.screen = new RewindScreen(timing);
+  }
 
   /**
    * 开面板并解析当前一屏；面板没出现/解析不出 → 409（不留半开状态）。
@@ -147,13 +120,7 @@ export class RewindPanels {
     if (typeof target.terminal.getPaneText !== 'function') {
       return fail(409, '当前终端后端读不到屏幕，无法确认回退面板状态');
     }
-    const read = async (): Promise<string | null> => {
-      try {
-        return (await target.terminal.getPaneText!(target.paneId)) ?? null;
-      } catch {
-        return null;
-      }
-    };
+    const read = () => this.screen.read(target.terminal, target.paneId);
     const before = await read();
     if (before === null) return fail(409, '读不到终端屏幕，无法确认输入框状态');
     // 屏上已经是列表 → 直接收下，**绝不重发命令**：第二次的「粘贴 + 回车」落在已开着的
@@ -285,23 +252,17 @@ export class RewindPanels {
       return fail(409, '会话换到别的终端了，请重新敲 /rewind');
     }
     const terminal = target.terminal;
-    const read = async (): Promise<string | null> => {
-      try {
-        return (await terminal.getPaneText!(panel.paneId)) ?? null;
-      } catch {
-        return null;
-      }
-    };
+    const read = () => this.screen.read(terminal, panel.paneId);
     const cancel = async (): Promise<void> => {
       this.panels.delete(sessionId);
-      await this.dismiss(terminal, panel.paneId, spec);
+      await this.screen.dismiss(terminal, panel.paneId, spec);
     };
 
     // ① 重读屏：面板内容必须和打开时一致（期间可能有消息投进来把键打进了面板）。
     //  读屏常赶上 fullscreen 重绘半更新帧（parseList 认不出）——**认不出 ≠ 内容
     //  变了**，等面板可判定再比（宽窗）；真变了才 409（2026-12-10 用户实测：点击
     //  条目秒回 409「内容变了」，实际面板还好好的）。
-    const settled = await this.waitFor(read, spec, (s) => spec.parseList(s), this.timing.confirmTimeoutMs);
+    const settled = await this.screen.waitFor(read, spec, (s) => spec.parseList(s), this.timing.confirmTimeoutMs);
     const view = settled ? spec.parseList(settled.screen) : null;
     if (!view || !sameView(view, panel.view)) {
       await cancel();
@@ -336,7 +297,7 @@ export class RewindPanels {
     //  的是 current 的确认屏，samePrompt 拦下后照样干净退出——比读屏观察可信。
     let focusNote: string | null = null;
     if (steps !== 0) {
-      const moved = await this.waitFor(
+      const moved = await this.screen.waitFor(
         read,
         spec,
         (s) => {
@@ -358,10 +319,10 @@ export class RewindPanels {
 
     // ③ 等确认屏（宽窗，fullscreen 重绘一帧可达数百 ms）；没出现 = 键没打进去/
     //  面板已关——不硬来。错误文案带上 ②b 的观察备注（是辅助信息不是判据）。
-    const confirm = await this.waitFor(read, spec, (s) => spec.parseConfirm(s), this.timing.confirmTimeoutMs);
+    const confirm = await this.screen.waitFor(read, spec, (s) => spec.parseConfirm(s), this.timing.confirmTimeoutMs);
     if (!confirm) {
       this.panels.delete(sessionId);
-      await this.dismiss(terminal, panel.paneId, spec);
+      await this.screen.dismiss(terminal, panel.paneId, spec);
       return fail(
         409,
         focusNote
@@ -370,7 +331,7 @@ export class RewindPanels {
       );
     }
     // 核对落点：确认屏会显示被选中的原文（长文按宽度截断），前 24 字对不上就是选错了条
-    if (!this.samePrompt(confirm.prompt, target0)) {
+    if (!this.screen.samePrompt(confirm.prompt, target0)) {
       await cancel();
       return fail(409, '确认屏里显示的不是选中的那条消息，已退出（未做任何回退）');
     }
@@ -400,16 +361,10 @@ export class RewindPanels {
       return fail(409, '会话换到别的终端了，请重新敲 /rewind');
     }
     const terminal = target.terminal;
-    const read = async (): Promise<string | null> => {
-      try {
-        return (await terminal.getPaneText!(prepared.paneId)) ?? null;
-      } catch {
-        return null;
-      }
-    };
+    const read = () => this.screen.read(terminal, prepared.paneId);
     const cancel = async (): Promise<void> => {
       this.forget(sessionId);
-      await this.dismiss(terminal, prepared.paneId, spec);
+      await this.screen.dismiss(terminal, prepared.paneId, spec);
     };
 
     // 确认屏必须还在、且回显的还是那一条（期间可能在 TUI 里被人按过）
@@ -419,7 +374,7 @@ export class RewindPanels {
       await cancel();
       return fail(409, '确认屏不见了，已退出（未做任何回退）');
     }
-    if (!this.samePrompt(spec.confirmPrompt?.(screen ?? '') ?? null, prepared.prompt)) {
+    if (!this.screen.samePrompt(spec.confirmPrompt?.(screen ?? '') ?? null, prepared.prompt)) {
       await cancel();
       return fail(409, '确认屏里显示的不是选中的那条消息，已退出（未做任何回退）');
     }
@@ -442,7 +397,7 @@ export class RewindPanels {
       return fail(409, err instanceof Error ? err.message : String(err));
     }
     // 回车前核对焦点确实落在要的那一项上
-    const landed = await this.waitFor(
+    const landed = await this.screen.waitFor(
       read,
       spec,
       (s) => {
@@ -464,7 +419,7 @@ export class RewindPanels {
       return fail(409, err instanceof Error ? err.message : String(err));
     }
     this.forget(sessionId);
-    const done = await this.waitFor(
+    const done = await this.screen.waitFor(
       read,
       spec,
       (s) => spec.parseList(s) === null && spec.parseConfirm(s) === null,
@@ -473,50 +428,13 @@ export class RewindPanels {
     if (!done) return fail(409, '回退已提交，但没确认到面板关闭——请看一眼终端');
     // 宿主会把这条原文回填进输入框；记下它，下次再开面板时认得出来、可以直接清掉
     this.refilled.set(sessionId, { text: prepared.prompt, at: Date.now() });
-    const cleared = await this.clearRefill(terminal, prepared.paneId, spec, prepared.prompt, read);
+    const cleared = await this.screen.clearRefill(terminal, prepared.paneId, spec, prepared.prompt, read);
     return { ok: true, prompt: prepared.prompt, cleared };
-  }
-
-  /**
-   * 清掉宿主回填进 TUI 输入框的那条原文（让回退在 web 端也有可见结果）。
-   * **用 Ctrl+U 而不是 Ctrl+C**：Ctrl+C 在回合跑着时是中断、连按还可能退出会话，
-   * 而 Ctrl+U 只清当前输入行。判据从严——屏上内容必须仍是那条原文（归一化后
-   * 完全相同）且没有「回合在跑」的证据，否则一个字都不打（用户已经改了或正在打新内容）。
-   */
-  private async clearRefill(
-    terminal: PromptTerminal,
-    paneId: string,
-    spec: RewindPickerSpec,
-    prompt: string,
-    read: () => Promise<string | null>,
-  ): Promise<boolean> {
-    if (!spec.pendingInputOf || !spec.busyOf || typeof terminal.getPaneText !== 'function') return false;
-    const want = norm(prompt);
-    for (let i = 0; i < 4; i++) {
-      const screen = await read();
-      if (!screen || spec.busyOf(screen)) return false;
-      if (spec.parseList(screen) || spec.parseConfirm(screen)) return false;
-      const pending = spec.pendingInputOf(screen);
-      if (pending === null) return false;
-      if (!pending) return true;
-      // 多行原文在屏上只剩首行（`pendingInputOf` 只取 `❯` 行），比对不上就不清
-      if (norm(pending) !== want) return false;
-      await terminal.sendKeys(paneId, spec.keys.clearInput).catch(() => {});
-      await sleep(this.timing.keyGapMs);
-    }
-    const screen = await read();
-    return !!screen && !spec.busyOf(screen) && spec.pendingInputOf(screen) === '';
   }
 
   private forget(sessionId: string): void {
     this.panels.delete(sessionId);
     this.prepared.delete(sessionId);
-  }
-
-  /** 确认屏回显的原文比对（长文按宽度截断，故比前缀）。 */
-  private samePrompt(shown: string | null, want: string): boolean {
-    const key = shown ? norm(shown).slice(0, 24) : '';
-    return !key || norm(want).startsWith(key);
   }
 
   /** 关掉面板（用户取消 / 换会话）。 */
@@ -529,84 +447,10 @@ export class RewindPanels {
       const target = await this.deps.target(sessionId, '关闭回退面板');
       if (!target.ok || typeof target.terminal.getPaneText !== 'function') return { ok: true };
       const paneId = known?.paneId ?? target.paneId;
-      await this.dismiss(target.terminal, paneId, spec);
+      await this.screen.dismiss(target.terminal, paneId, spec);
     } catch {
       // 面板本就关着/终端没了：取消本来就是「尽量收干净」，不把噪声当失败
     }
     return { ok: true };
-  }
-
-  /**
-   * 把面板收干净。**确认屏上的一记 Esc 只退回列表屏**（活体实测），所以按屏面
-   * 决定打几记：一直打到屏上没有面板为止。
-   * 「读屏认不出面板」三种含义要分清：① 主屏（面板真关了）→ 停；② 半更新/交错
-   * 重绘帧 → **不许当面板已关**（一记 Esc 都不打就收手 = 残留，2026-12-10 用户
-   * 实测），等下一拍再判；超窗仍认不出 → cancel 只在面板刚被操作过时调用，
-   * 保守打一记 Esc（Esc 打在面板上无害，打在主屏才有害——而主屏是认得出的）。
-   */
-  private async dismiss(terminal: PromptTerminal, paneId: string, spec: RewindPickerSpec): Promise<void> {
-    if (typeof terminal.getPaneText !== 'function') {
-      await terminal.sendKeys(paneId, spec.keys.cancel).catch(() => {});
-      return;
-    }
-    const read = async (): Promise<string | null> => {
-      try {
-        return (await terminal.getPaneText?.(paneId)) ?? null;
-      } catch {
-        return null;
-      }
-    };
-    const deadline = Date.now() + this.timing.confirmTimeoutMs;
-    let sawPanel = false;
-    let undecidableStreak = 0;
-    while (Date.now() < deadline) {
-      const screen = await read();
-      const on = screen ? this.panelOn(spec, screen) : false;
-      if (on) {
-        sawPanel = true;
-        undecidableStreak = 0;
-        await terminal.sendKeys(paneId, spec.keys.cancel).catch(() => {});
-        await sleep(this.timing.keyGapMs);
-        continue;
-      }
-      if (screen !== null) {
-        // 面板锚不在——分「可判定的主屏/busy 屏」（面板真关了：主屏认输入行文法、
-        // busy 屏是回合在跑，Esc 会中断，都停）与「认不出的过渡帧」（等下一拍）。
-        const decidable = !!spec.busyOf?.(screen) || spec.pendingInputOf?.(screen) != null;
-        if (decidable) return;
-      }
-      // 认不出（半更新/交错帧）：等一拍再判
-      undecidableStreak++;
-      await sleep(this.timing.pollMs);
-    }
-    // 超窗仍不可判定：cancel 的调用场景面板刚被服务端开/操作过，残留概率远高于
-    // 「面板早已不在」，补一记 Esc 收尾（主屏认得出时早返回了，不会误中断回合）。
-    if (!sawPanel && undecidableStreak > 0) {
-      await terminal.sendKeys(paneId, spec.keys.cancel).catch(() => {});
-    }
-  }
-
-  /** 屏上还挂着回退面板（列表屏 / 确认屏 / 空面板）。 */
-  private panelOn(spec: RewindPickerSpec, screen: string): boolean {
-    return spec.parseList(screen) !== null || spec.parseConfirm(screen) !== null || !!spec.emptyOf?.(screen);
-  }
-
-  /** 轮询读屏直到判据成立（`probe` 返回非空即止）。 */
-  private async waitFor<T>(
-    read: () => Promise<string | null>,
-    spec: RewindPickerSpec,
-    probe: (screen: string) => T | null,
-    timeoutMs: number,
-  ): Promise<{ screen: string; prompt: string | null } | null> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      await sleep(this.timing.pollMs);
-      const screen = await read();
-      if (!screen) continue;
-      if (probe(screen) !== null) {
-        return { screen, prompt: spec.confirmPrompt ? spec.confirmPrompt(screen) : null };
-      }
-    }
-    return null;
   }
 }

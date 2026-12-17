@@ -1,8 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dataRoots, getAuthPath, getDataDir } from '../db/paths.js';
-import { spawnOutsideJob } from '../daemon/spawn-outside-job.js';
+import { dataRoots, getDataDir } from '../db/paths.js';
 import { isTerminalStatus, reconcileInstances } from './instance-registry.js';
 import {
   runtimePipePath,
@@ -13,6 +9,11 @@ import {
 } from './protocol.js';
 import { RuntimeHostClient, type HostEventFrame } from './runtime-host-client.js';
 import type { AgentInstanceRepository } from '../repositories/agent-instances.js';
+import {
+  killStaleHostProcess,
+  readLocalToken,
+  spawnHostProcess,
+} from './host-process.js';
 
 /** 启动重连失败后的重试间隔（Host 可能只是 tsx 冷加载慢）。 */
 const RETRY_INTERVAL_MS = 30_000;
@@ -23,13 +24,6 @@ const RECONCILE_INTERVAL_MS = 60_000;
  * Runtime Host 监督者（agent-runtime-host-design.md §4/§8）：探测 pipe → 不通则
  * WMI 断链 spawn Host → 握手 → 三向对账。daemon 崩溃/重启期间 Host 独立存活。
  */
-
-function resolveHostEntry(): { path: string; isTs: boolean } {
-  const js = fileURLToPath(new URL('./host-entry.js', import.meta.url));
-  if (existsSync(js)) return { path: js, isTs: false };
-  const ts = fileURLToPath(new URL('./host-entry.ts', import.meta.url));
-  return { path: ts, isTs: true };
-}
 
 export interface ReconcileResult {
   hostId: string;
@@ -96,15 +90,6 @@ export class RuntimeSupervisor {
 
   private hostReadyHandlers: Array<() => void> = [];
 
-  private localToken(): string {
-    const authPath = getAuthPath(this.dataDir);
-    const auth = existsSync(authPath)
-      ? (JSON.parse(readFileSync(authPath, 'utf8')) as { localToken?: string })
-      : null;
-    if (!auth?.localToken) throw new Error('auth.json missing localToken — daemon has not initialized auth yet');
-    return auth.localToken;
-  }
-
   get pipePath(): string {
     return runtimePipePath(dataRoots(this.dataDir).data);
   }
@@ -149,7 +134,7 @@ export class RuntimeSupervisor {
   }
 
   private async connect(): Promise<void> {
-    const token = this.localToken();
+    const token = readLocalToken(this.dataDir);
     for (let attempt = 0; ; attempt++) {
       const client = new RuntimeHostClient(this.pipePath, token, () => {
         this.log('runtime host disconnected');
@@ -184,8 +169,8 @@ export class RuntimeSupervisor {
         }
         // 连不上但 pipe 还被占着 = 僵尸 Host（收不到 shutdown 也不会自退）：
         // 按落盘 pid 清掉再起，否则新 Host 只会 EADDRINUSE。
-        await this.killStaleHost();
-        await (this.spawnImpl ? this.spawnImpl() : this.spawnHost());
+        await killStaleHostProcess(this.dataDir, this.log);
+        await (this.spawnImpl ? this.spawnImpl() : spawnHostProcess(this.dataDir, this.log));
       }
     }
   }
@@ -201,26 +186,6 @@ export class RuntimeSupervisor {
       clearInterval(this.reconcileTimer);
       this.reconcileTimer = null;
     }
-  }
-
-  private async spawnHost(): Promise<void> {
-    const entry = resolveHostEntry();
-    // dataDir 走 argv 而非 env：WMI Create 的进程环境来自 WmiPrvSE，不继承
-    // 调用方——env 传不进去（实测 2026-11-20）。
-    const args = entry.isTs
-      ? ['--import', 'tsx', entry.path, this.dataDir]
-      : [entry.path, this.dataDir];
-    this.log(`spawning runtime host outside job: node ${args.join(' ')}`);
-    if (!(await spawnOutsideJob(process.execPath, args))) {
-      const child = spawn(process.execPath, args, {
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
-    }
-    // Host 起来要几秒（tsx 冷加载 + node-pty 原生模块，实测 >1.5s 才监听
-    // pipe）——给足 8s。
-    await new Promise((r) => setTimeout(r, 8_000));
   }
 
   /**
@@ -407,7 +372,7 @@ export class RuntimeSupervisor {
     }
     if (!this.client?.connected) {
       // 连不上但进程还在（僵尸 Host）：shutdown 送不进去，只能按 pid 清。
-      await this.killStaleHost();
+      await killStaleHostProcess(this.dataDir, this.log);
       return;
     }
     try {
@@ -416,62 +381,6 @@ export class RuntimeSupervisor {
       /* Host 已死：无所谓 */
     }
     this.client.disconnect();
-  }
-
-  /** 僵尸 Host 占着 pipe（收不到 shutdown、也不自退）时按 pid 清掉，新 Host 才绑得上。
-   *  只认命令行含 host-entry 且指向本数据目录的进程——落盘 pid 可能已被系统复用
-   *  给别的进程，光看 pid 判活会误杀。一个都找不到 = 静默。 */
-  private async killStaleHost(): Promise<void> {
-    const pids = this.scanHostPids();
-    if (pids.length === 0) return;
-    this.log(`killing unresponsive runtime host (pid ${pids.join(', ')})`);
-    for (const pid of pids) {
-      try {
-        process.kill(pid);
-      } catch {
-        /* 已退：无所谓 */
-      }
-    }
-    // 让内核放开 pipe 再起新进程
-    await new Promise((r) => setTimeout(r, 1_000));
-  }
-
-  /** 命令行含 host-entry 且指向本数据目录的 node 进程（同步；只在恢复路径跑）。 */
-  private scanHostPids(): number[] {
-    const needle = 'host-entry';
-    const dir = this.dataDir;
-    try {
-      if (process.platform === 'win32') {
-        const out = execFileSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            `Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*${needle}*' -and $_.CommandLine -like '*${dir}*' } | ForEach-Object { $_.ProcessId }`,
-          ],
-          { timeout: 10_000, windowsHide: true },
-        ).toString();
-        return out
-          .split(/\r?\n/)
-          .map((s) => Number(s.trim()))
-          .filter((n) => Number.isInteger(n) && n > 0);
-      }
-      const pids: number[] = [];
-      for (const name of readdirSync('/proc')) {
-        if (!/^\d+$/.test(name)) continue;
-        const pid = Number(name);
-        if (pid === process.pid) continue;
-        try {
-          const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
-          if (cmd.includes(needle) && cmd.includes(dir)) pids.push(pid);
-        } catch {
-          /* 进程没了 */
-        }
-      }
-      return pids;
-    } catch {
-      return [];
-    }
   }
 
   /** 手启 Host（资源监控卡片「启动」）：解除手停闸 + ensureHost 拉起。 */

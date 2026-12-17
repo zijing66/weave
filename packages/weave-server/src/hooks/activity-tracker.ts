@@ -1,7 +1,26 @@
 import type { BackgroundTaskFact, SessionCronFact } from '@weavecode/harness';
-import type { HookEventRepository } from '../repositories/hook-events.js';
-import type { SessionRepository } from '../repositories/sessions.js';
 import type { NormalizedHookPayload } from './types.js';
+import {
+  SEED_WINDOW,
+  type ActivityEventInput,
+  type ActivityTrackerDeps,
+  type TrackedAgent,
+  type TrackedCron,
+  type TrackedShell,
+  type TrackedWorkflow,
+} from './activity-types.js';
+import { MessageLedger } from './activity-messages.js';
+import { WorkflowLedger } from './activity-workflows.js';
+
+export type {
+  ActivityEventInput,
+  ActivityTrackerDeps,
+  TrackedAgent,
+  TrackedCron,
+  TrackedMessage,
+  TrackedShell,
+  TrackedWorkflow,
+} from './activity-types.js';
 
 /**
  * 会话活动跟踪器（内存态状态机）：从 ingest 事件流派生「子 agent / 后台 shell」的
@@ -25,80 +44,6 @@ import type { NormalizedHookPayload } from './types.js';
  *
  * daemon 重启由 seedFromDb 按最近事件窗口重放重建。
  */
-
-/** 一枚子 agent 的账（server 侧事件面；meta/description 由 surface 文件面补）。 */
-export interface TrackedAgent {
-  status: 'running' | 'completed';
-  agentType?: string;
-  description?: string;
-  /** 最近一次相关事件时刻（ISO）。 */
-  lastSeenAt: string;
-}
-
-export interface TrackedShell {
-  taskId: string;
-  status: string;
-  command?: string;
-  description?: string;
-  lastSeenAt: string;
-}
-
-/** crons 账：声明性清单，最后一条快照即全集（与 background_tasks 的翻转语义不同）。 */
-export interface TrackedCron {
-  cron: SessionCronFact;
-  observedAt: string;
-}
-
-export interface TrackedWorkflow {
-  runId: string;
-  name?: string;
-  status: string;
-  description?: string;
-  lastSeenAt: string;
-}
-
-/** 跨会话消息流水（append-only，cap 滑窗；out = PostToolUse(SendMessage)，in = UserPromptSubmit 包裹）。 */
-export interface TrackedMessage {
-  direction: 'out' | 'in';
-  peer: string;
-  summary?: string;
-  preview?: string;
-  /** 完整正文（popup 查看用；4k 上限裁尾，与 capFields 口径对齐）。 */
-  body?: string;
-  ok: boolean | null;
-  at: string;
-}
-
-/** messages 流水封顶（滑窗，超出裁最旧）。 */
-const MESSAGES_CAP = 50;
-
-/** 完整正文落账上限（对齐 capFields 4k：popup 里够看，账面不吞内存）。 */
-const MESSAGE_BODY_CAP = 4096;
-
-/** 状态机输入（handleIngestedRecords 逐条喂给；seedFromDb 重放同形）。 */
-export interface ActivityEventInput {
-  sessionId: string;
-  payload: NormalizedHookPayload | null;
-  /** Stop/SubagentStop 的 background_tasks 元数据（frameFacts 已提取的形状）。 */
-  backgroundTasks?: BackgroundTaskFact[];
-  /** PostToolUse(Bash) 的后台 shell 出生信号。 */
-  bgShell?: { taskId: string };
-  /** Stop/SubagentStop 的 session_crons 快照（声明性全集，整账替换）。 */
-  sessionCrons?: SessionCronFact[];
-  /** 事件真实时刻（seed 重放传 created_at——重放用墙钟会把历史消息时间全刷成
-   *  重启时刻；缺省 = ingest 当下）。 */
-  at?: string;
-}
-
-export interface ActivityTrackerDeps {
-  sessions: Pick<SessionRepository, 'list' | 'getBySessionId'>;
-  hookEvents: Pick<HookEventRepository, 'listBySession'>;
-}
-
-/** seed 重放窗口（每会话最近事件条数：spawn→stop 之间事件少，窗口管住的是
- *  「最近一条带 background_tasks 的快照」——50 够）。 */
-const SEED_WINDOW = 50;
-
 export class ActivityTracker {
   /** sessionId → agentId → 账。 */
   private readonly agents = new Map<string, Map<string, TrackedAgent>>();
@@ -106,18 +51,13 @@ export class ActivityTracker {
   private readonly shells = new Map<string, Map<string, TrackedShell>>();
   /** sessionId → crons 账（最后一条快照整体替换）。 */
   private readonly crons = new Map<string, TrackedCron[]>();
-  /** sessionId → workflow 账。 */
-  private readonly workflows = new Map<string, Map<string, TrackedWorkflow>>();
-  /** sessionId →（宿主 background task id → workflow runId）别名：同一 workflow
-   *  两套 id 命名空间（快照面 = taskId 如 wxhelbqtd；磁盘 journal 面 = runId 如
-   *  wf_xxx），唯一交汇点 = PostToolUse(Workflow) 回执同时带的两个 id。 */
-  private readonly wfAliasByTaskId = new Map<string, Map<string, string>>();
-  /** 已补采过别名的会话（进程内一次）。 */
-  private readonly wfAliasSeeded = new Set<string>();
-  /** sessionId → messages 流水（append-only）。 */
-  private readonly messages = new Map<string, TrackedMessage[]>();
+  private readonly messages: MessageLedger;
+  private readonly workflows: WorkflowLedger;
 
-  constructor(private readonly deps: ActivityTrackerDeps) {}
+  constructor(private readonly deps: ActivityTrackerDeps) {
+    this.messages = new MessageLedger(deps);
+    this.workflows = new WorkflowLedger(deps);
+  }
 
   /** ingest 主路径（也供 seed 重放）：一个事件推进状态机。 */
   onEvent(input: ActivityEventInput): void {
@@ -146,14 +86,7 @@ export class ActivityTracker {
     // 在此建别名——快照对账按 taskId 找账时落到 runId 真账上，不再另立新行。
     if (eventType === 'PostToolUse' && toolName === 'Workflow') {
       const resp = payload.toolResponse as { taskId?: unknown; runId?: unknown; workflowName?: unknown } | null;
-      if (resp && typeof resp.taskId === 'string' && typeof resp.runId === 'string') {
-        this.wfAliasMap(sessionId).set(resp.taskId, resp.runId);
-        const name = typeof resp.workflowName === 'string' ? resp.workflowName : undefined;
-        if (name) {
-          const hit = this.workflowMap(sessionId).get(resp.runId);
-          if (hit && !hit.name) hit.name = name;
-        }
-      }
+      if (resp) this.workflows.recordReceipt(sessionId, resp);
       return;
     }
     // 后台 shell 出生（Bash 异步返回），command 取同帧 toolInput。
@@ -179,7 +112,7 @@ export class ActivityTracker {
     }
     // 跨会话消息发出（宿主原生 SendMessage 工具）：append-only 流水。
     if (eventType === 'PostToolUse' && toolName === 'SendMessage') {
-      this.recordOutgoingMessage(sessionId, payload, now);
+      this.messages.recordOutgoing(sessionId, payload, now);
       return;
     }
     // 跨会话消息到达：宿主把它作为 user turn 注入，走 UserPromptSubmit 完整 hook 链
@@ -190,7 +123,7 @@ export class ActivityTracker {
           ? (payload.raw as { prompt?: unknown }).prompt
           : undefined;
       if (typeof rawPrompt === 'string' && rawPrompt.startsWith('<cross-session-message')) {
-        this.recordIncomingMessage(sessionId, rawPrompt, now);
+        this.messages.recordIncoming(sessionId, rawPrompt, now);
         return;
       }
     }
@@ -258,79 +191,7 @@ export class ActivityTracker {
     }
   }
 
-  /** 发出向流水：preview 取 message 首行（message 可能是协议对象非 string，判型）。
-   *  收件人显示优先会话名——模型传的是会话 id 时按库反查（与 push-notify 同一口径
-   *  `title ?? slice(0,8)`）；已像名字的（非 hex8/uuid 形）原样保留。 */
-  private recordOutgoingMessage(sessionId: string, payload: NormalizedHookPayload, now: string): void {
-    const input =
-      payload.toolInput && typeof payload.toolInput === 'object'
-        ? (payload.toolInput as Record<string, unknown>)
-        : null;
-    const to = input && typeof input.to === 'string' ? input.to : null;
-    if (!to || !input) return;
-    const resp =
-      payload.toolResponse && typeof payload.toolResponse === 'object'
-        ? (payload.toolResponse as Record<string, unknown>)
-        : null;
-    const ok = resp && typeof resp.success === 'boolean' ? resp.success : null;
-    const message = input.message;
-    const preview = typeof message === 'string' ? firstLineOf(message) : undefined;
-    const body = typeof message === 'string' && message.trim() ? message.slice(0, MESSAGE_BODY_CAP) : undefined;
-    const summary = typeof input.summary === 'string' && input.summary ? input.summary : undefined;
-    const peer = this.peerDisplayOf(to);
-    this.appendMessage(sessionId, {
-      direction: 'out',
-      peer,
-      ok,
-      at: now,
-      ...(summary ? { summary } : {}),
-      ...(preview ? { preview } : {}),
-      ...(body ? { body } : {}),
-    });
-  }
-
-  /** 对端显示名：像会话 id（uuid / 8+ 位 hex 串）才反查库取名，其余（已是名字、
-   *  uds|bridge、agent id 形）原样。 */
-  private peerDisplayOf(raw: string): string {
-    const looksId = /^[0-9a-f]{8}-[0-9a-f]{4}/i.test(raw) || /^[0-9a-f]{8,}$/i.test(raw);
-    if (!looksId) return raw;
-    const row = this.deps.sessions.getBySessionId(raw);
-    return row?.title ?? raw.slice(0, 8);
-  }
-
-  /** 收到向流水：剥 `<cross-session-message from=... from-name="名字" ...>` 包裹取发送方与首行。 */
-  private recordIncomingMessage(sessionId: string, rawPrompt: string, now: string): void {
-    const m = /<cross-session-message\b[^>]*from-name="([^"]*)"/.exec(rawPrompt);
-    const fromName = m?.[1] ?? null;
-    const fallback = /<cross-session-message\b[^>]*from="([^"]*)"/.exec(rawPrompt);
-    const peer = fromName ?? fallback?.[1] ?? 'unknown';
-    const bodyStart = rawPrompt.indexOf('>', rawPrompt.indexOf('<cross-session-message'));
-    const closing = rawPrompt.indexOf('</cross-session-message>');
-    const body =
-      bodyStart >= 0 && closing > bodyStart
-        ? rawPrompt.slice(bodyStart + 1, closing)
-        : rawPrompt;
-    const preview = firstLineOf(body.replace(/\s+/g, ' ').trim());
-    const trimmed = body.trim();
-    const full = trimmed ? trimmed.slice(0, MESSAGE_BODY_CAP) : undefined;
-    this.appendMessage(sessionId, {
-      direction: 'in',
-      peer,
-      ok: null,
-      at: now,
-      ...(preview ? { preview } : {}),
-      ...(full ? { body: full } : {}),
-    });
-  }
-
-  private appendMessage(sessionId: string, row: TrackedMessage): void {
-    const list = this.messages.get(sessionId) ?? [];
-    list.push(row);
-    if (list.length > MESSAGES_CAP) list.splice(0, list.length - MESSAGES_CAP);
-    this.messages.set(sessionId, list);
-  }
-
-  /** background_tasks 快照整集对账：按 type 补/翻账。 */
+  /** background_tasks 快照整集对账：agent/shell 按账翻转，workflow 交 workflow 账。 */
   private reconcile(sessionId: string, tasks: BackgroundTaskFact[], now: string): void {
     for (const task of tasks) {
       if (task.type === 'subagent') {
@@ -346,30 +207,6 @@ export class ActivityTracker {
           this.agentMap(sessionId).set(task.id, {
             status: task.status === 'running' ? 'running' : 'completed',
             ...(task.agentType ? { agentType: task.agentType } : {}),
-            ...(task.description ? { description: task.description } : {}),
-            lastSeenAt: now,
-          });
-        }
-      } else if (task.type === 'workflow') {
-        // 与 shell 同属运行态：upsert + 不在快照翻 completed（照 shell 模式）。
-        // 快照 id 可能是宿主 taskId——先解别名落到 runId 真账，避免同一 workflow
-        // 在账上双行（taskId 行 + runId 行）。别名补采挪到首见 workflow 才做
-        // （曾放 seedFromDb 逐会话 eager：2000 行/会话 × 全部会话 = 36 万行 360MB
-        // payload parse，冷启动独占 6s——而全库 Workflow 回执只有 1 条）。
-        this.ensureWorkflowAliases(sessionId);
-        const map = this.workflowMap(sessionId);
-        const id = this.wfAliasMap(sessionId).get(task.id) ?? task.id;
-        const hit = map.get(id);
-        if (hit) {
-          hit.status = task.status;
-          hit.lastSeenAt = now;
-          if (task.description && !hit.description) hit.description = task.description;
-          if (task.name && !hit.name) hit.name = task.name;
-        } else {
-          map.set(id, {
-            runId: id,
-            status: task.status,
-            ...(task.name ? { name: task.name } : {}),
             ...(task.description ? { description: task.description } : {}),
             lastSeenAt: now,
           });
@@ -399,15 +236,7 @@ export class ActivityTracker {
       const alive = new Set(tasks.filter((t) => t.type === 'shell').map((t) => t.id));
       for (const [id, hit] of shellMap) if (!alive.has(id)) hit.status = 'completed';
     }
-    const workflowMap = this.workflows.get(sessionId);
-    if (workflowMap) {
-      // 快照 id 过别名再比对（快照恒发 taskId，账键恒 runId）。
-      const alias = this.wfAliasMap(sessionId);
-      const alive = new Set(
-        tasks.filter((t) => t.type === 'workflow').map((t) => alias.get(t.id) ?? t.id),
-      );
-      for (const [, hit] of workflowMap) if (!alive.has(hit.runId)) hit.status = 'completed';
-    }
+    this.workflows.reconcile(sessionId, tasks, now);
   }
 
   private agentMap(sessionId: string): Map<string, TrackedAgent> {
@@ -419,12 +248,6 @@ export class ActivityTracker {
   private shellMap(sessionId: string): Map<string, TrackedShell> {
     const map = this.shells.get(sessionId) ?? new Map<string, TrackedShell>();
     this.shells.set(sessionId, map);
-    return map;
-  }
-
-  private workflowMap(sessionId: string): Map<string, TrackedWorkflow> {
-    const map = this.workflows.get(sessionId) ?? new Map<string, TrackedWorkflow>();
-    this.workflows.set(sessionId, map);
     return map;
   }
 
@@ -445,48 +268,17 @@ export class ActivityTracker {
 
   /** 某会话的 workflow 账。 */
   workflowsOf(sessionId: string): Map<string, TrackedWorkflow> {
-    return this.workflows.get(sessionId) ?? new Map();
+    return this.workflows.workflowsOf(sessionId);
   }
 
-  private wfAliasMap(sessionId: string): Map<string, string> {
-    const map = this.wfAliasByTaskId.get(sessionId) ?? new Map<string, string>();
-    this.wfAliasByTaskId.set(sessionId, map);
-    return map;
-  }
-
-  /** 别名补采：PostToolUse(Workflow) 回执滑出 seed 窗口（长会话几百条工具事件很
-   *  常见）时，重启重建的别名映射会缺——定向查库补一遍（走 session+type 索引，
-   *  每会话进程内一次；回执占比极小，扫不动账）。 */
+  /** 别名补采（见 WorkflowLedger.ensureAliases）。 */
   ensureWorkflowAliases(sessionId: string): void {
-    if (this.wfAliasSeeded.has(sessionId)) return;
-    this.wfAliasSeeded.add(sessionId);
-    try {
-      for (const row of this.deps.hookEvents.listBySession(sessionId, 2000, undefined, ['PostToolUse'])) {
-        let payload: NormalizedHookPayload | null = null;
-        try {
-          payload = JSON.parse(row.payload) as NormalizedHookPayload;
-        } catch {
-          continue;
-        }
-        if (payload?.toolName !== 'Workflow') continue;
-        const resp = payload.toolResponse as { taskId?: unknown; runId?: unknown; workflowName?: unknown } | null;
-        if (resp && typeof resp.taskId === 'string' && typeof resp.runId === 'string') {
-          this.wfAliasMap(sessionId).set(resp.taskId, resp.runId);
-          const name = typeof resp.workflowName === 'string' ? resp.workflowName : undefined;
-          if (name) {
-            const hit = this.workflows.get(sessionId)?.get(resp.runId);
-            if (hit && !hit.name) hit.name = name;
-          }
-        }
-      }
-    } catch {
-      // 查库失败不拦合账：别名缺 = 可能双行，下次进程重启再补
-    }
+    this.workflows.ensureAliases(sessionId);
   }
 
   /** 某会话的跨会话消息流水（append-only）。 */
-  messagesOf(sessionId: string): TrackedMessage[] {
-    return this.messages.get(sessionId) ?? [];
+  messagesOf(sessionId: string) {
+    return this.messages.messagesOf(sessionId);
   }
 
   /** daemon 重启重建：每会话重放最近事件窗口。 */
@@ -531,15 +323,7 @@ export class ActivityTracker {
     this.agents.delete(sessionId);
     this.shells.delete(sessionId);
     this.crons.delete(sessionId);
-    this.workflows.delete(sessionId);
-    this.wfAliasByTaskId.delete(sessionId);
-    this.wfAliasSeeded.delete(sessionId);
-    this.messages.delete(sessionId);
+    this.workflows.forget(sessionId);
+    this.messages.forget(sessionId);
   }
-}
-
-/** 正文首行（preview 用；空串/纯空白 = undefined）。 */
-function firstLineOf(text: string): string | undefined {
-  const line = text.split('\n', 1)[0]?.trim();
-  return line ? line : undefined;
 }
