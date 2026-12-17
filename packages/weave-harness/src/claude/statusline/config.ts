@@ -368,7 +368,7 @@ export const PLAIN_STATUSLINE_CONFIG: StatuslineConfig = {
 /**
  * Tokens each segment exposes to `StatuslineSegment.format`. Exported so the
  * web panel and the CLI preview can offer the same vocabulary the generator
- * understands — keep in lockstep with `segmentTokens` in `generator.ts`.
+ * understands — keep in lockstep with `segmentTokens` in `segments.ts`.
  */
 export const SEGMENT_TOKENS: Record<SegmentKey, readonly string[]> = {
   project: ['name', 'path'],
