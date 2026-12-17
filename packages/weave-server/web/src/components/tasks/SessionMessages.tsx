@@ -33,6 +33,7 @@ import { TerminalPanes } from './term-panes/TerminalPanes';
 import { TerminalView } from '@/components/TerminalView';
 import { useTermPanes } from './term-panes/term-pane-store';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useBackPop } from '@/lib/back-pop';
 import { menuPos } from '@/lib/font-scale';
@@ -1353,7 +1354,7 @@ export function SessionMessages({
             ? // 全屏：自己铺满视口（不复用右栏/浮窗那套尺寸），z-55 在右栏之上、
               // 菜单(60)/弹窗(60-70) 之下——开菜单或看大图不会被它挡住。
               // inset-0 拉伸即可，h/w 显式视口单位在根 zoom 下被二次放大（见 index.css #root 注）
-              'fixed inset-0 z-[55] flex rounded-none border-0 bg-neutral-900 shadow-none'
+              'absolute inset-0 z-[55] flex rounded-none border-0 bg-neutral-900 shadow-none'
             : embedded
               ? // 嵌入右栏不再套卡片壳：右栏就是这扇对话，再描一圈边框只是多一道线
                 // display 只给一个：hidden 与 flex 同体并列是 Tailwind 源序赌局
@@ -3439,24 +3440,27 @@ export function SessionMessages({
 
         {/* 活动面板（触屏）：全屏 modal，portal + 蒙层 + useBackPop（返回键先退它）；
             窄容器桌面走上方底部块、不弹 modal。 */}
-        {coarse &&
-          activityShown &&
-          createPortal(
-            <div className="fixed inset-0 z-[56] flex flex-col">
-              <div className="absolute inset-0 bg-black/60" onClick={() => setActivityOpen(false)} />
-              <div className="relative m-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
-                <ActivityPanel
-                  sessionId={sessionId}
-                  activity={sessionActivity}
-                  phase={activityPhase}
-                  variant="mobile"
-                  onClose={() => setActivityOpen(false)}
-                  mobileBackRef={activityMobileBackRef}
-                />
-              </div>
-            </div>,
-            document.body,
-          )}
+        <Overlay
+          open={coarse && activityShown}
+          onClose={() => setActivityOpen(false)}
+          dismissible={false}
+          closeOnBackdrop
+          zIndex={56}
+          containerClassName="inset-0 z-[56] flex flex-col"
+          backdrop="bg-black/60"
+          className="contents"
+        >
+          <div className="relative m-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
+            <ActivityPanel
+              sessionId={sessionId}
+              activity={sessionActivity}
+              phase={activityPhase}
+              variant="mobile"
+              onClose={() => setActivityOpen(false)}
+              mobileBackRef={activityMobileBackRef}
+            />
+          </div>
+        </Overlay>
 
         {/* 拖角改大小（浮窗限定：嵌入右栏时尺寸归布局；全屏时尺寸归视口。
             触屏同样可用——pointer capture + touch-none，grip 自身不吃滚动） */}
@@ -3700,15 +3704,15 @@ export function SessionMessages({
         />
 
         {/* pane 形态的事件链弹窗：同一份 SessionChainPanel（数据自持），与主窗链弹窗同款 */}
-        {pane && paneChainOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-            onClick={() => setPaneChainOpen(false)}
+        {pane && (
+          <Overlay
+            open={paneChainOpen}
+            onClose={() => setPaneChainOpen(false)}
+            zIndex={50}
+            containerClassName="inset-0 flex items-center justify-center p-4"
+            backdrop="bg-black/60"
           >
-            <div
-              className="flex h-[86%] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-950 p-3 shadow-mac"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="flex h-[86%] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-950 p-3 shadow-mac">
               <div className="flex shrink-0 items-center justify-end">
                 <button
                   type="button"
@@ -3723,7 +3727,7 @@ export function SessionMessages({
                 <SessionChainPanel sessionId={sessionId} projectId={projectId} />
               </div>
             </div>
-          </div>
+          </Overlay>
         )}
 
         {/* 扩展执行日志：生效绑定（叠加）+ 逐拍记录；SSE extension.execution 驱动刷新 */}
@@ -3771,18 +3775,39 @@ export function SessionMessages({
 
   // 嵌入右栏时 body 本来就在文档流里；全屏要脱离右栏的容器（祖先可能有
   // transform/filter 建了包含块），故那一刻改走 portal。
-  if (embedded) return fullscreen ? createPortal(body, document.body) : body;
+  if (embedded) {
+    return fullscreen ? (
+      <Overlay
+        open
+        onClose={toggleFullscreen}
+        dismissible={false}
+        backdrop={false}
+        zIndex={55}
+        containerClassName="inset-0 z-[55] flex"
+        className="contents"
+      >
+        {body}
+      </Overlay>
+    ) : (
+      body
+    );
+  }
 
-  return createPortal(
-    <div
-      className={cn(
-        'fixed inset-0 z-50 items-center justify-center bg-black/50 p-4',
+  return (
+    <Overlay
+      open
+      onClose={() => onMinimize?.()}
+      dismissible={false}
+      closeOnBackdrop
+      zIndex={50}
+      containerClassName={cn(
+        'inset-0 z-50 items-center justify-center p-4',
         minimized ? 'hidden' : 'flex',
       )}
-      onClick={onMinimize}
+      backdrop="bg-black/50"
+      className="contents"
     >
       {body}
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

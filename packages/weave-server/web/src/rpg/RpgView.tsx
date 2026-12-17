@@ -51,6 +51,7 @@ import { api } from '@/lib/api';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { navigate } from '@/lib/route';
 import { useBackPop } from '@/lib/back-pop';
+import { Overlay } from '@/components/ui/overlay';
 import type { ProjectRow } from '@/lib/api';
 
 /**
@@ -213,16 +214,22 @@ function RpgBootSplash({ done }: { done: boolean }) {
   }, [done, phase]);
   if (phase === 'gone') return null;
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className={
-        'rpg-boot-overlay fixed inset-0 z-[80] flex flex-col items-center justify-center ' +
+    <Overlay
+      open
+      onClose={() => {}}
+      dismissible={false}
+      backdrop={false}
+      zIndex={80}
+      containerClassName={
+        'rpg-boot-overlay inset-0 z-[80] flex flex-col items-center justify-center ' +
         (phase === 'exit' ? 'rpg-boot-overlay-exit' : 'rpg-boot-overlay-enter')
       }
+      className="contents"
     >
-      <RpgBootBar />
-    </div>
+      <div role="status" aria-live="polite" className="flex flex-col items-center justify-center">
+        <RpgBootBar />
+      </div>
+    </Overlay>
   );
 }
 

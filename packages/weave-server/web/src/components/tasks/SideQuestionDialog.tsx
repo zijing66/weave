@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Overlay } from '@/components/ui/overlay';
 import { Input } from '../ui/input';
 import {
   AlertTriangle,
@@ -484,11 +485,15 @@ export function SideQuestionDialog({
 
   return (
     <>
-      {createPortal(
-        <div
-          className="fixed inset-0 z-[50] flex items-center justify-center bg-black/50 p-4"
-          onClick={onClose}
-        >
+      <Overlay
+        open
+        onClose={onClose}
+        dismissible={false}
+        closeOnBackdrop
+        zIndex={50}
+        containerClassName="inset-0 flex items-center justify-center p-4"
+        backdrop="bg-black/50"
+      >
           <div
             className={cn(
               'relative flex w-full flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac',
@@ -496,7 +501,6 @@ export function SideQuestionDialog({
               // h-[90%] 不用 90dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注）
               'max-h-full lg:h-[32rem] lg:w-[36rem] max-lg:h-[90%]',
             )}
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 pb-2">
               <p className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-neutral-200">
@@ -727,9 +731,7 @@ export function SideQuestionDialog({
               </div>
             )}
           </div>
-        </div>,
-        document.body,
-      )}
+      </Overlay>
 
       {/* 菜单挂在 body 上（弹窗 z-50 之上的一层）：坐标按视口定位 */}
       {menu &&

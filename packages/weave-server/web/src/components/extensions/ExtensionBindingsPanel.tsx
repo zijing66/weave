@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import {
   api,
@@ -14,12 +13,12 @@ import { errorText } from '@/lib/action-feedback';
 import { subscribeHook } from '@/lib/sse';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Dialog } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Combobox } from '@/components/ui/combobox';
 import { FieldHint } from '@/components/ui/field-hint';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { useBackPop } from '@/lib/back-pop';
 import { registerInvalidator } from '@/lib/sse';
 import { cn } from '@/lib/utils';
 import { sessionLabel } from '@/lib/hook-payload';
@@ -116,12 +115,6 @@ export function ExtensionBindingsPanel({ projectId }: { projectId: number }) {
     setEditingId(null);
     setFormError(null);
   };
-  // 移动端返回键/侧滑 = 关闭表单（不确认）
-  useBackPop(form != null, () => {
-    closeForm();
-    return true;
-  });
-
   const openCreate = (): void => {
     setFormError(null);
     setEditingId(null);
@@ -320,27 +313,16 @@ export function ExtensionBindingsPanel({ projectId }: { projectId: number }) {
       </div>
 
       {/* 表单（新建 / 编辑共用）— modal；蒙版不绑 onClick：点击不关闭，防编辑丢失 */}
-      {form &&
-        createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-            <div className="absolute inset-0 bg-black/60" />
-            {/* max-h-[85%] 不用 85vh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
-            <div className="relative flex max-h-[85%] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac">
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge/[0.06] px-4 py-3">
-                <h3 className="truncate text-sm font-semibold text-neutral-200">
-                  {editingId != null ? t('ext.form.editTitle') : t('ext.form.createTitle')}
-                </h3>
-                <Tooltip label={t('ext.cancel')} side="top">
-                  <button
-                    type="button"
-                    onClick={closeForm}
-                    className="rounded-md p-1 text-neutral-500 transition-colors hover:text-neutral-200"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              </div>
-              <div className="space-y-3 overflow-y-auto px-4 py-3">
+      {form && (
+        <Dialog
+          open
+          onClose={closeForm}
+          closeOnBackdrop={false}
+          width={672}
+          title={editingId != null ? t('ext.form.editTitle') : t('ext.form.createTitle')}
+          className="max-h-[85%] rounded-lg"
+          bodyClassName="space-y-3 px-4 py-3"
+        >
                 {formError && <p className="text-xs text-red-400">{formError}</p>}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -412,11 +394,8 @@ export function ExtensionBindingsPanel({ projectId }: { projectId: number }) {
                     {t('ext.cancel')}
                   </button>
                 </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+        </Dialog>
+      )}
 
       <ConfirmDialog
         open={confirmDelete != null}

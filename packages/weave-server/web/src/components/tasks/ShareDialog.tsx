@@ -6,6 +6,7 @@ import { useSessionStatus } from './session-status-store';
 import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
@@ -292,13 +293,12 @@ export function ShareDialog({
   );
 
   return (
-    // 遮罩只认「点到自己」才关（portal 里的 ConfirmDialog 点击会沿 React 树冒泡
-    // 到这——stopPropagation 拦不住 portal 事件，整窗被误关、吊销动作被吞）。
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Overlay
+      open
+      onClose={onClose}
+      zIndex={50}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
       <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl border border-edge/[0.08] bg-neutral-900 p-4 shadow-mac">
         <div className="mb-3 flex items-center justify-between">
@@ -389,6 +389,6 @@ export function ShareDialog({
           onClose={() => setRevokeId(null)}
         />
       )}
-    </div>
+    </Overlay>
   );
 }

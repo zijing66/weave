@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ExternalLink,
@@ -18,6 +17,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AnchorPopover } from '@/components/ui/anchor-popover';
+import { Overlay } from '@/components/ui/overlay';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
@@ -487,9 +487,17 @@ export function LaunchEntryEditor({
   };
 
   // portal 到 body：左栏容器带 zoom/transform，原地渲染的 fixed 会被劫持成相对该容器定位
-  return createPortal(
+  return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => e.target === e.currentTarget && requestClose()}>
+      <Overlay
+        open
+        onClose={requestClose}
+        dismissible={false}
+        closeOnBackdrop
+        zIndex={50}
+        containerClassName="inset-0 flex items-center justify-center p-4"
+        backdrop="bg-black/50"
+      >
         <div ref={editorRef} className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
           <p className="mb-3 text-sm font-medium text-neutral-100">
             {base ? t('launch.editTitle', { name: base.name }) : t('launch.newTitle')}
@@ -615,7 +623,7 @@ export function LaunchEntryEditor({
             </button>
           </div>
         </div>
-      </div>
+      </Overlay>
       <ConfirmDialog
         open={closeConfirm}
         title={t('launch.closeDirtyTitle')}
@@ -627,8 +635,7 @@ export function LaunchEntryEditor({
         }}
         onClose={() => setCloseConfirm(false)}
       />
-    </>,
-    document.body,
+    </>
   );
 }
 

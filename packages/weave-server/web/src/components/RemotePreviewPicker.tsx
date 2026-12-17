@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ChevronLeft, Globe, Monitor, X } from 'lucide-react';
 import { api, type LaunchStateEntry, type PeerRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 远程预览选择器：对端 → 对端项目 → 该项目的活实例（有预览地址的）。
@@ -50,8 +50,6 @@ export function RemotePreviewPicker({
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [open]);
 
-  if (!open) return null;
-
   const loadProjects = (p: PeerRow): void => {
     setPeer(p);
     setProjects(null);
@@ -84,10 +82,12 @@ export function RemotePreviewPicker({
     setError(null);
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
       <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
         <div className="mb-3 flex items-center gap-1.5">
@@ -194,7 +194,6 @@ export function RemotePreviewPicker({
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

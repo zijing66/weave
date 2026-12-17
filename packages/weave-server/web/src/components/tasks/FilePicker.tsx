@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Input } from '../ui/input';
 import {
   Compartment,
@@ -34,6 +33,7 @@ import {
 } from 'lucide-react';
 import { api, type ProjectFileEntry } from '@/lib/api';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { useT } from '@/i18n/I18nProvider';
 import { FieldHint } from '@/components/ui/field-hint';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
@@ -1427,17 +1427,21 @@ export function FilePicker({
     </div>
   );
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 max-lg:p-0"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      zIndex={60}
+      containerClassName="inset-0 flex items-center justify-center p-4 max-lg:p-0"
+      className="contents"
+      dismissible={false}
+      closeOnBackdrop
     >
       {/* h-[70%] 不用 70dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
       <div
         ref={dialogRef}
         tabIndex={-1}
         className="flex h-[82%] w-[92%] max-w-[1600px] flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac focus:outline-none max-lg:h-full max-lg:max-w-none max-lg:w-full max-lg:rounded-none"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* 头：面包屑 + 搜索 */}
         <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.06] px-3 py-2">
@@ -1636,7 +1640,6 @@ export function FilePicker({
           </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

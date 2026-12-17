@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { createPortal } from 'react-dom';
 import {
   Controls,
   Handle,
@@ -33,6 +32,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Dialog } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { Combobox } from '@/components/ui/combobox';
 import { FieldHint } from '@/components/ui/field-hint';
@@ -41,7 +41,6 @@ import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useToast } from '@/components/Toast';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { cn } from '@/lib/utils';
-import { useBackPop } from '@/lib/back-pop';
 import { registerInvalidator } from '@/lib/sse';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { useT } from '@/i18n/I18nProvider';
@@ -593,11 +592,6 @@ export function HooksPanel({
     setForm(null);
     setFormError(null);
   };
-  // 移动端返回键/侧滑 = 关闭规则表单（蒙版不绑 onClick 防编辑丢失，返回同理只关不确认）
-  useBackPop(form != null, () => {
-    closeForm();
-    return true;
-  });
   const patchForm = (p: Partial<RuleFormState>): void =>
     setForm((f) => (f ? { ...f, state: { ...f.state, ...p } } : f));
 
@@ -956,40 +950,29 @@ export function HooksPanel({
       </Card>
 
       {/* 规则表单（新建 / 行内编辑共用）— modal；蒙版不绑 onClick：点击不关闭，防编辑丢失 */}
-      {form &&
-        createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-            <div className="absolute inset-0 bg-black/60" />
-            {/* max-h-[85%] 不用 85vh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
-            <div className="relative flex max-h-[85%] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-edge/[0.08] bg-neutral-900 shadow-mac">
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge/[0.06] px-4 py-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <h3 className="truncate text-sm font-semibold text-neutral-200">
-                    {form.editingId ? t('hooks.form.editTitle') : t('hooks.form.createTitle')}
-                  </h3>
-                  {!form.editingId && (
-                    <Tooltip label={t('hooks.quickTemplateTip')}>
-                      <button
-                        type="button"
-                        onClick={applyQuickTemplate}
-                        className="rounded-md border border-edge/[0.08] px-2 py-1 text-11 text-neutral-300 transition-colors hover:bg-neutral-800"
-                      >
-                        {t('hooks.quickTemplate')}
-                      </button>
-                    </Tooltip>
-                  )}
-                </div>
-                <Tooltip label={t('hooks.cancel')} side="top">
-                  <button
-                    type="button"
-                    onClick={closeForm}
-                    className="rounded-md p-1 text-neutral-500 transition-colors hover:text-neutral-200"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              </div>
-              <div className="space-y-3 overflow-y-auto px-4 py-3">
+      {form && (
+        <Dialog
+          open
+          onClose={closeForm}
+          closeOnBackdrop={false}
+          width={672}
+          title={form.editingId ? t('hooks.form.editTitle') : t('hooks.form.createTitle')}
+          headerExtra={
+            !form.editingId && (
+              <Tooltip label={t('hooks.quickTemplateTip')}>
+                <button
+                  type="button"
+                  onClick={applyQuickTemplate}
+                  className="rounded-md border border-edge/[0.08] px-2 py-1 text-11 text-neutral-300 transition-colors hover:bg-neutral-800"
+                >
+                  {t('hooks.quickTemplate')}
+                </button>
+              </Tooltip>
+            )
+          }
+          className="max-h-[85%] rounded-lg"
+          bodyClassName="space-y-3 px-4 py-3"
+        >
                 {formError && <p className="text-xs text-red-400">{formError}</p>}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1214,11 +1197,8 @@ export function HooksPanel({
                     {t('hooks.cancel')}
                   </button>
                 </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+        </Dialog>
+      )}
 
     </div>
   );

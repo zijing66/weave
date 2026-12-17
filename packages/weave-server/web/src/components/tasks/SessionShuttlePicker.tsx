@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Input } from '../ui/input';
 import { Check, ChevronLeft, Folder, Globe, Search, X } from 'lucide-react';
 import type { ProjectRow, SessionRow } from '@/lib/api';
 import type { FederatedPeerBucket } from './federation-buckets';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { cn } from '@/lib/utils';
 import { useBackPop } from '@/lib/back-pop';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -386,10 +386,15 @@ export function SessionShuttlePicker({
   const focusBar = (accent: 'project' | 'session'): string =>
     accent === 'project' ? 'bg-cyan-400' : 'bg-violet-400';
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 max-lg:p-0"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      zIndex={60}
+      containerClassName="inset-0 flex items-center justify-center p-4 max-lg:p-0"
+      className="contents"
+      dismissible={false}
+      closeOnBackdrop
     >
       {/* h-[70%] 不用 70dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注）。
           tabIndex=-1：打开那拍把焦点钉在容器上（不是任何输入控件）——移动端
@@ -398,7 +403,6 @@ export function SessionShuttlePicker({
         tabIndex={-1}
         ref={panelRef}
         className="flex h-[70%] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac outline-none max-lg:h-full max-lg:max-w-none max-lg:rounded-none"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* 头：标题 + 搜索。窄屏会话屏换「← 项目名」——箭头即回项目列表。 */}
         <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.06] px-3 py-2">
@@ -781,7 +785,6 @@ export function SessionShuttlePicker({
           </span>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ExternalLink, Monitor, Plus, X } from 'lucide-react';
 import { ScreenPane } from '@/components/ScreenPane';
 import { LocalPreviewPicker, type LocalPreviewPick } from '@/components/LocalPreviewPicker';
@@ -43,6 +42,7 @@ import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 实时画面墙（监控大屏）：全机可预览目标统一在这里看，不绑项目/会话。
@@ -273,8 +273,16 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     </button>
   );
 
-  return createPortal(
-    <div className="fixed inset-0 z-[60] flex flex-col bg-neutral-950/95 p-2 sm:p-4">
+  return (
+    <Overlay
+      open
+      onClose={closePreviewWall}
+      dismissible={false}
+      backdrop="bg-neutral-950/95"
+      zIndex={60}
+      containerClassName="inset-0 z-[60] flex flex-col p-2 sm:p-4"
+      className="flex min-h-0 flex-1 flex-col"
+    >
       <header className="flex shrink-0 items-center gap-2 pb-2">
         <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
         <span className="truncate text-sm font-semibold text-neutral-200">{t('preview.wallTitle')}</span>
@@ -363,8 +371,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         }
       />
       <LocalPreviewPicker open={pickerOpen} onPick={add} onClose={() => setPickerOpen(false)} />
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

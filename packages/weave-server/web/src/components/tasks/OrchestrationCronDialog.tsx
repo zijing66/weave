@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import { Input } from '../ui/input';
 import { X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import type { MessageKey } from '@/i18n/dict';
 import { cn } from '@/lib/utils';
-import { useBackPop } from '@/lib/back-pop';
 import {
   cronFieldsFor,
   toCronExpression,
@@ -90,32 +89,17 @@ export function OrchestrationCronDialog({
   const [fields, setFields] = useState<CronFields>(() => cronFieldsFor(expr));
   const patch = (next: Partial<CronFields>): void => setFields((prev) => ({ ...prev, ...next }));
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(true, () => {
-    onClose();
-    return true;
-  });
-
   const expression = toCronExpression(fields);
   const valid = fields.mode !== 'custom' || expression.split(/\s+/).length === 5;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
-      <div
-        className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
         <div className="flex items-center justify-between gap-2 pb-2">
           <p className="min-w-0 truncate text-xs font-medium text-neutral-200">
             {t('orch.cronTitle')}
@@ -284,7 +268,6 @@ export function OrchestrationCronDialog({
           </button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

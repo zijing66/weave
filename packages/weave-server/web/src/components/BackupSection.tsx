@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ArchiveRestore, DatabaseBackup, HardDriveDownload, Loader2, X } from 'lucide-react';
+import { ArchiveRestore, DatabaseBackup, HardDriveDownload, Loader2 } from 'lucide-react';
 import { api, type BackupSettings, type BackupStatusBundle, type BackupStatus } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { errorText } from '@/lib/action-feedback';
@@ -10,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Dialog } from '@/components/ui/dialog';
 import { subscribePush } from '@/lib/sse';
 
 /**
@@ -248,56 +248,17 @@ function RestoreConfirmDialog(props: {
   onClose: () => void;
 }) {
   const t = useT();
-  if (!props.open) return null;
   const confirmed = props.confirmText.trim() === RESTORE_CONFIRM_TEXT;
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-      <div className="absolute inset-0 bg-black/60" onClick={props.onClose} />
-      <div className="relative w-[420px] max-w-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col">
-        <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
-          <ArchiveRestore className="h-4 w-4 text-amber-400" />
-          <span className="text-sm font-semibold text-neutral-200">{t('settings.restoreTitle')}</span>
-          <Tooltip label={t('common.close')} className="ml-auto">
-            <button
-              onClick={props.onClose}
-              className="p-1 rounded text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        </header>
-        <div className="px-4 py-4 space-y-3">
-          <p className="text-xs leading-relaxed text-neutral-400">{t('settings.restoreWarning')}</p>
-          <p className="truncate rounded bg-neutral-950 border border-edge/[0.06] px-2 py-1 font-mono text-11 text-neutral-300">
-            {props.packageName}
-          </p>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="text-11 text-neutral-500">{t('settings.restoreConfirmLabel')}</span>
-              <button
-                type="button"
-                onClick={() => void navigator.clipboard.writeText(RESTORE_CONFIRM_TEXT)}
-                className="rounded px-1.5 py-0.5 text-10 text-blue-300 hover:bg-blue-500/10"
-              >
-                {t('settings.restoreCopyWord')}
-              </button>
-            </div>
-            <Input
-              type="text"
-              value={props.confirmText}
-              onChange={(e) => props.onConfirmTextChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && confirmed && !props.busy) props.onConfirm();
-              }}
-              autoFocus
-              spellCheck={false}
-              placeholder={RESTORE_CONFIRM_TEXT}
-              className="min-w-0 w-full cursor-text rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-          </div>
-          {props.error && <p className="text-11 text-red-400">{props.error}</p>}
-        </div>
-        <footer className="shrink-0 border-t border-edge/[0.06] px-4 py-2.5 flex items-center justify-end gap-2 frosted">
+  return (
+    <Dialog
+      open={props.open}
+      onClose={props.onClose}
+      width={420}
+      icon={<ArchiveRestore className="h-4 w-4 text-amber-400" />}
+      title={t('settings.restoreTitle')}
+      bodyClassName="px-4 py-4 space-y-3"
+      footer={
+        <>
           <button
             onClick={props.onClose}
             className="rounded-lg bg-neutral-800 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-700"
@@ -312,10 +273,39 @@ function RestoreConfirmDialog(props: {
             {props.busy && <Loader2 className="h-3 w-3 animate-spin" />}
             {t('settings.restoreGo')}
           </button>
-        </footer>
+        </>
+      }
+    >
+      <p className="text-xs leading-relaxed text-neutral-400">{t('settings.restoreWarning')}</p>
+      <p className="truncate rounded bg-neutral-950 border border-edge/[0.06] px-2 py-1 font-mono text-11 text-neutral-300">
+        {props.packageName}
+      </p>
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-11 text-neutral-500">{t('settings.restoreConfirmLabel')}</span>
+          <button
+            type="button"
+            onClick={() => void navigator.clipboard.writeText(RESTORE_CONFIRM_TEXT)}
+            className="rounded px-1.5 py-0.5 text-10 text-blue-300 hover:bg-blue-500/10"
+          >
+            {t('settings.restoreCopyWord')}
+          </button>
+        </div>
+        <Input
+          type="text"
+          value={props.confirmText}
+          onChange={(e) => props.onConfirmTextChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && confirmed && !props.busy) props.onConfirm();
+          }}
+          autoFocus
+          spellCheck={false}
+          placeholder={RESTORE_CONFIRM_TEXT}
+          className="min-w-0 w-full cursor-text rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        />
       </div>
-    </div>,
-    document.body,
+      {props.error && <p className="text-11 text-red-400">{props.error}</p>}
+    </Dialog>
   );
 }
 

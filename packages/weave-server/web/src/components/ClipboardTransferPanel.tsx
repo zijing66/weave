@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronRight,
@@ -14,6 +13,7 @@ import {
 import { api, type ClipboardTransferStatus, type ReceivedFileInfo } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { errorText } from '@/lib/action-feedback';
 import { copyText } from '@/lib/clipboard';
 import { b64ToUint8Array, bufferToB64 } from '@/lib/push';
@@ -74,9 +74,16 @@ export function ClipboardTransferPanel({ onClose }: { onClose: () => void }) {
     };
   }, [refresh]);
 
-  return createPortal(
-    // 双锚同 AiAssistant 面板：zoom 下单锚定宽会左溢
-    <div className="fixed bottom-16 left-4 right-4 z-[55] flex justify-end">
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      dismissible={false}
+      backdrop={false}
+      zIndex={55}
+      containerClassName="bottom-16 left-4 right-4 z-[55] flex justify-end"
+      className="contents"
+    >
       <div className="flex h-[520px] max-h-[75%] w-[680px] max-w-full flex-col overflow-hidden rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge/[0.06] px-4 frosted">
           <ClipboardList className="h-4 w-4 text-emerald-400" />
@@ -108,8 +115,7 @@ export function ClipboardTransferPanel({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

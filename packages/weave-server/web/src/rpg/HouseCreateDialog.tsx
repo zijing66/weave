@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useT } from '@/i18n/I18nProvider';
 import { api, type ProjectRow } from '@/lib/api';
-import { useBackPop } from '@/lib/back-pop';
 import { Input } from '@/components/ui/input';
+import { Overlay } from '@/components/ui/overlay';
 import { navigate } from '@/lib/route';
 import { roomSceneKey } from './scenes';
 import type { RpgRoleView } from '@/lib/api';
@@ -32,11 +31,6 @@ export function HouseCreateDialog({
   const [memberRoles, setMemberRoles] = useState<number[]>([]);
   const others = projects.filter((p) => p.id !== coreProject.id);
 
-  useBackPop(true, () => {
-    onClose();
-    return true;
-  });
-
   const form = useMutation({
     mutationFn: () =>
       api.createHouse({
@@ -58,12 +52,14 @@ export function HouseCreateDialog({
       ? 'bg-[var(--w-accent)] text-white'
       : 'bg-[var(--w-surface-2)] text-[var(--w-text-dim)] hover:bg-[var(--w-surface-3)]');
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={onClose}>
-      <div
-        className="max-h-[85dvh] w-full max-w-md overflow-auto rounded-lg border border-edge/[0.1] bg-neutral-900 p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-3"
+      backdrop="bg-black/50"
+    >
+      <div className="max-h-[85dvh] w-full max-w-md overflow-auto rounded-lg border border-edge/[0.1] bg-neutral-900 p-4 shadow-xl">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-semibold">{t('rpg.houseCreateTitle')}</h3>
           <button
@@ -138,7 +134,6 @@ export function HouseCreateDialog({
           </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

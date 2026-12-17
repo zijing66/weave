@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
 import { DiffRows } from '@/components/ui/diff-rows';
 import { api, type SessionEditHunk, type SessionEdits } from '@/lib/api';
 import { collapseDiff, countChanges, diffLines } from '@/lib/text-diff';
 import { useT } from '@/i18n/I18nProvider';
-import { useBackPop } from '@/lib/back-pop';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/Toast';
 import { errorText } from '@/lib/action-feedback';
@@ -131,14 +130,6 @@ export function SessionEditsDialog({
     });
   };
 
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(open, () => {
-    onClose();
-    return true;
-  });
-
-  if (!open) return null;
-
   const empty =
     !loading && !error && (!data?.files || data.files.length === 0)
       ? data?.reason === 'unsupported'
@@ -150,9 +141,8 @@ export function SessionEditsDialog({
             : t('tasks.editsEmpty')
       : null;
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
+  return (
+    <Overlay open={open} onClose={onClose}>
       {/* max-h-[86%] 不用 86dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
       <div className="relative w-[860px] max-w-full max-h-[86%] rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col">
         <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
@@ -306,8 +296,7 @@ export function SessionEditsDialog({
           </div>
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

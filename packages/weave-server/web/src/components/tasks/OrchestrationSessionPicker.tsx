@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 import { Input } from '../ui/input';
 import { X } from 'lucide-react';
 import type { ProjectRow, SessionRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { Combobox } from '@/components/ui/combobox';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { cn } from '@/lib/utils';
-import { useBackPop } from '@/lib/back-pop';
 import { sessionLabel } from '@/lib/hook-payload';
 import { HarnessIcon } from './HarnessIcon';
 
@@ -34,20 +33,6 @@ export function OrchestrationSessionPicker({
   const [query, setQuery] = useState('');
   const [projectId, setProjectId] = useState<number | 'all'>('all');
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(true, () => {
-    onClose();
-    return true;
-  });
-
   const projectName = useMemo(() => {
     const m = new Map<number, string>();
     for (const p of projects) m.set(p.id, p.name);
@@ -72,16 +57,15 @@ export function OrchestrationSessionPicker({
     });
   }, [sessions, query, projectId]);
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
       {/* max-h-[70%] 不用 70vh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
-      <div
-        className="flex max-h-[70%] w-full max-w-md flex-col rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex max-h-[70%] w-full max-w-md flex-col rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
         <div className="flex items-center justify-between gap-2 pb-2">
           <p className="min-w-0 truncate text-xs font-medium text-neutral-200">
             {t('orch.pickerTitle')}
@@ -164,7 +148,6 @@ export function OrchestrationSessionPicker({
           </ul>
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

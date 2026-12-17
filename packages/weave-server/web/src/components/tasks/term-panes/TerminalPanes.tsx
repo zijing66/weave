@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ExternalLink, Minus, RotateCcw, Terminal, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
+import { Overlay } from '@/components/ui/overlay';
 import { TerminalView } from '@/components/TerminalView';
 import { useToast } from '@/components/Toast';
 import { PaneLayoutGrid } from '@/components/popup/PaneLayoutGrid';
@@ -352,7 +353,15 @@ export function TerminalPanesOverlay({ open, onClose }: { open: boolean; onClose
   const state = useTermPanes();
   if (!open || !Object.values(state.panes).some((p) => p.slot === 'overlay')) return null;
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-neutral-950/95 p-2 sm:p-4">
+    <Overlay
+      open
+      onClose={onClose}
+      dismissible={false}
+      backdrop="bg-neutral-950/95"
+      zIndex={50}
+      containerClassName="inset-0 z-50 flex flex-col p-2 sm:p-4"
+      className="flex min-h-0 flex-1 flex-col"
+    >
       <div className="flex items-center justify-end gap-2 pb-2">
         <button
           type="button"
@@ -366,6 +375,6 @@ export function TerminalPanesOverlay({ open, onClose }: { open: boolean; onClose
       <div className="flex min-h-0 flex-1 flex-col">
         <TerminalPanes slot="overlay" />
       </div>
-    </div>
+    </Overlay>
   );
 }

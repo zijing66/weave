@@ -32,6 +32,8 @@ import { NotifyChannelSelect } from '@/components/tasks/notify-channel-select';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AnchorPopover } from '@/components/ui/anchor-popover';
+import { Dialog } from '@/components/ui/dialog';
+import { Overlay } from '@/components/ui/overlay';
 import { StorageSettingsModal } from '@/components/StorageSettingsModal';
 import { LaunchMenu, type LaunchMenuState, type OpenLaunchTerminal } from '@/components/LaunchMenu';
 import { openPreviewWall } from '@/components/preview-wall-store';
@@ -639,14 +641,6 @@ export function ProjectList({
     setMenu(null);
     return true;
   });
-  useBackPop(archivedOpen, () => {
-    setArchivedOpen(false);
-    return true;
-  });
-  useBackPop(!!storageTarget, () => {
-    setStorageTarget(null);
-    return true;
-  });
   useBackPop(!!launchMenu, () => {
     setLaunchMenu(null);
     return true;
@@ -1134,51 +1128,42 @@ export function ProjectList({
 
       {/* 归档弹窗 — portal 到 body（同右键菜单：侧栏 .frosted 会裁剪 fixed 后代）。
           3 列卡片网格；恢复最后一个后列表空 → 效果里自动收弹窗。 */}
-      {archivedOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-            <div className="absolute inset-0 bg-black/60" onClick={() => setArchivedOpen(false)} />
-            <div className="relative w-[680px] max-w-full max-h-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col">
-              <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
-                <Archive className="h-4 w-4 text-neutral-400" />
-                <span className="text-sm font-semibold text-neutral-200">
-                  {t('project.archivedSection')}
-                </span>
-                <span className="text-xs text-neutral-500">{archivedProjects.length}</span>
-                <label className="ml-4 inline-flex cursor-pointer items-center gap-1.5 text-11 text-neutral-400 select-none">
-                  <input
-                    type="checkbox"
-                    checked={allChecked}
-                    onChange={() =>
-                      setCheckedIds(allChecked ? new Set() : new Set(archivedProjects.map((p) => p.id)))
-                    }
-                    className="h-3 w-3 accent-blue-500"
-                  />
-                  {t('project.selectAll')}
-                </label>
-                {checkedIds.size > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setBatchDeleteOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-11 text-red-400 transition-colors hover:border-red-500/50 hover:bg-red-500/20"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    {t('project.delete')} ({checkedIds.size})
-                  </button>
-                )}
-                <Tooltip label={t('common.close')} className="ml-auto" side="top">
-                  <button
-                    onClick={() => setArchivedOpen(false)}
-                    className="p-1 rounded text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </Tooltip>
-              </header>
-              {/* 卡片 max-h-full 钉在 fixed 定高遮罩内，滚动区 flex-1 min-h-0 吃剩余高度
-                  ——高度随视口，项目再多也只内部滚（原先 max-h-[60%] 对 auto 父级解析不了）。 */}
-              <div className="p-4 flex-1 min-h-0 overflow-y-auto">
-                <div className="grid grid-cols-3 gap-3">
+      <Dialog
+        open={archivedOpen}
+        onClose={() => setArchivedOpen(false)}
+        width={680}
+        className="max-h-full"
+        icon={<Archive className="h-4 w-4 text-neutral-400" />}
+        title={t('project.archivedSection')}
+        headerExtra={
+          <>
+            <span className="text-xs text-neutral-500">{archivedProjects.length}</span>
+            <label className="ml-4 inline-flex cursor-pointer items-center gap-1.5 text-11 text-neutral-400 select-none">
+              <input
+                type="checkbox"
+                checked={allChecked}
+                onChange={() =>
+                  setCheckedIds(allChecked ? new Set() : new Set(archivedProjects.map((p) => p.id)))
+                }
+                className="h-3 w-3 accent-blue-500"
+              />
+              {t('project.selectAll')}
+            </label>
+            {checkedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setBatchDeleteOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-11 text-red-400 transition-colors hover:border-red-500/50 hover:bg-red-500/20"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('project.delete')} ({checkedIds.size})
+              </button>
+            )}
+          </>
+        }
+        bodyClassName="p-4"
+      >
+        <div className="grid grid-cols-3 gap-3">
                   {archivedProjects.map((p) => (
                     <div
                       key={p.id}
@@ -1247,12 +1232,8 @@ export function ProjectList({
                       </div>
                     </div>
                   ))}
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+        </div>
+      </Dialog>
 
       {/* 归档确认弹窗：替代原生 window.confirm */}
       <ConfirmDialog
@@ -1702,15 +1683,14 @@ function NotifyChannelsDialog({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
-      <div
-        className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
         <p className="truncate pb-1 text-xs font-medium text-neutral-200">
           {t('project.notifyChannelsTitle', { name: project.name })}
         </p>
@@ -1742,8 +1722,7 @@ function NotifyChannelsDialog({
           </button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import {
   api,
   type ExtensionBindingRow,
   type ExtensionExecutionRow,
 } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
-import { useBackPop } from '@/lib/back-pop';
 import { subscribeHook, type HookFrame } from '@/lib/sse';
-import { Tooltip } from '@/components/ui/tooltip';
+import { Dialog } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { formatStamp } from '@/lib/hook-payload';
 import { cn } from '@/lib/utils';
@@ -83,12 +81,6 @@ export function SessionExtensionExecutionsDialog({
     };
   }, [open, sessionId, loadHead]);
 
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(open, () => {
-    onClose();
-    return true;
-  });
-
   const loadMore = async (): Promise<void> => {
     if (nextBefore == null) return;
     try {
@@ -104,8 +96,6 @@ export function SessionExtensionExecutionsDialog({
     }
   };
 
-  if (!open) return null;
-
   const scoped = bindings ? scopedBindingsOf(bindings, sessionId) : null;
   const bindingById = new Map((bindings ?? []).map((b) => [b.id, b]));
   const hasBindings =
@@ -119,25 +109,15 @@ export function SessionExtensionExecutionsDialog({
       return next;
     });
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      {/* max-h-[86%] 不用 86dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注） */}
-      <div className="relative w-[760px] max-w-full max-h-[86%] rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col">
-        <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
-          <span className="text-sm font-semibold text-neutral-200">{t('ext.execTitle')}</span>
-          <span className="text-11 text-neutral-500">{t('ext.execHint')}</span>
-          <Tooltip label={t('common.close')} className="ml-auto">
-            <button
-              onClick={onClose}
-              className="p-1 rounded text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        </header>
-
-        <div className="flex-1 min-h-0 overflow-auto">
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      width={760}
+      title={t('ext.execTitle')}
+      headerExtra={<span className="text-11 text-neutral-500">{t('ext.execHint')}</span>}
+      bodyClassName="p-0"
+    >
           {/* 生效绑定（叠加：项目级在前、会话级在后） */}
           <section className="border-b border-edge/[0.06] px-4 py-3">
             <h4 className="mb-2 text-11 font-semibold text-neutral-400">
@@ -247,10 +227,7 @@ export function SessionExtensionExecutionsDialog({
               </button>
             )}
           </section>
-        </div>
-      </div>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }
 

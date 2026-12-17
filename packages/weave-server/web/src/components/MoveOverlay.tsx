@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { FolderInput, Loader2, X } from 'lucide-react';
 import { api, type MoveStatus } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 import { subscribePush, subscribeSseConnection, sseConnected } from '@/lib/sse';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 迁移中全屏遮罩（App 层常挂）：状态走服务端 push（`moveStatus` 帧，装配处挂在
@@ -108,9 +108,17 @@ export function MoveOverlay({ onSettled }: { onSettled?: (status: MoveStatus) =>
 
   if (!visible || !status) return null;
 
-  return createPortal(
-    <div className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-black/70 backdrop-blur-sm" role="status">
-      <div className="flex items-center gap-3 rounded-2xl border border-edge/[0.08] bg-neutral-900 px-8 py-6 shadow-mac">
+  return (
+    <Overlay
+      open
+      onClose={() => {}}
+      dismissible={false}
+      backdrop="bg-black/70 backdrop-blur-sm"
+      zIndex={80}
+      containerClassName="inset-0 z-[80] flex flex-col items-center justify-center gap-3"
+      className="contents"
+    >
+      <div role="status" className="flex items-center gap-3 rounded-2xl border border-edge/[0.08] bg-neutral-900 px-8 py-6 shadow-mac">
         <FolderInput className="h-5 w-5 text-blue-400" />
         <div className="min-w-72">
           <p className="flex items-center gap-2 text-sm font-medium text-neutral-100">
@@ -152,7 +160,6 @@ export function MoveOverlay({ onSettled }: { onSettled?: (status: MoveStatus) =>
           </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

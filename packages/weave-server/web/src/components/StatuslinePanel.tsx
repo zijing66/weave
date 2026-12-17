@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Input } from '@/components/ui/input';
-import { createPortal } from 'react-dom';
+import { Overlay } from '@/components/ui/overlay';
 import {
   DndContext,
   closestCenter,
@@ -51,7 +51,6 @@ import { AgentBadge } from '@/components/AgentBadge';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { registerInvalidator } from '@/lib/sse';
-import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/dict';
 
@@ -1270,26 +1269,12 @@ function SegmentModal({
   const seg = key ? config.segments[key] : null;
   const t = useT();
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // 移动端返回键/侧滑 = 关闭分段编辑弹窗
-  useBackPop(true, () => {
-    onClose();
-    return true;
-  });
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
       <div className="w-full max-w-md space-y-3 rounded-xl border border-edge/10 bg-neutral-900 p-4 shadow-mac">
         <div className="flex items-center gap-2">
@@ -1527,7 +1512,6 @@ function SegmentModal({
           </>
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { Globe, Monitor, X } from 'lucide-react';
 import type { PreviewCandidate } from '@/lib/api';
 import { beginPreviewPicker, usePreviewTargets } from '@/lib/preview-targets-store';
 import { useT } from '@/i18n/I18nProvider';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 画面选择器：现扫全机可预览的目标（浏览器页面、窗口、本机网页服务）。
@@ -39,15 +39,16 @@ export function LocalPreviewPicker({
     return beginPreviewPicker();
   }, [open]);
 
-  if (!open) return null;
-
   const kindLabel = (kind: PreviewCandidate['kind']): string =>
     kind === 'cdp' ? t('preview.kindBrowser') : kind === 'url' ? t('preview.kindWeb') : t('preview.kindWindow');
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      zIndex={70}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
       <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
         <div className="mb-3 flex items-center gap-1.5">
@@ -82,7 +83,6 @@ export function LocalPreviewPicker({
           </ul>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

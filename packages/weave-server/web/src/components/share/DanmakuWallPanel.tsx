@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { MessagesSquare, Send, X } from 'lucide-react';
 import { api, type ShareDanmakuRow } from '@/lib/api';
 import { registerInvalidator } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { errorText } from '@/lib/action-feedback';
 import { formatTime } from '@/lib/hook-payload';
 import { useToast } from '@/components/Toast';
@@ -46,9 +46,16 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
     setSending(false);
   }, [text, sending, show]);
 
-  return createPortal(
-    // 双锚同 AiAssistant 面板：zoom 下单锚定宽会左溢
-    <div className="fixed bottom-16 left-4 right-4 z-[55] flex justify-end">
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      dismissible={false}
+      backdrop={false}
+      zIndex={55}
+      containerClassName="bottom-16 left-4 right-4 z-[55] flex justify-end"
+      className="contents"
+    >
       <div className="flex h-[480px] max-h-[70%] w-[380px] max-w-full flex-col overflow-hidden rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-edge/[0.06] px-4 frosted">
           <MessagesSquare className="h-4 w-4 text-sky-400" />
@@ -98,7 +105,6 @@ export function DanmakuWallPanel({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

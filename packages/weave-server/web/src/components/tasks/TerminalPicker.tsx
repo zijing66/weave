@@ -1,12 +1,10 @@
-import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { TerminalTarget } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useSessionStatus } from './session-status-store';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
-import { useBackPop } from '@/lib/back-pop';
+import { Overlay } from '@/components/ui/overlay';
 
 /** 弹窗壳（标题栏 + 蒙版 + 面板）：观感一致靠共用一份，不靠两处对齐。 */
 function PickerShell({
@@ -20,29 +18,14 @@ function PickerShell({
 }) {
   const t = useT();
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(true, () => {
-    onClose();
-    return true;
-  });
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
-      <div
-        className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
         <div className="flex items-center justify-between gap-2 pb-2">
           <p className="text-xs font-medium text-neutral-200">{title}</p>
           <Tooltip label={t('tasks.terminalPickCancel')}>
@@ -58,8 +41,7 @@ function PickerShell({
         </div>
         {children}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

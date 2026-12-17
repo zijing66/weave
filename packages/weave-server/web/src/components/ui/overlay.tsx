@@ -32,20 +32,41 @@ interface OverlayProps {
   onClose: () => void;
   zIndex?: number;
   className?: string;
+  /** 固定定位容器类；缺省居中模态（inset-0 居中 + p-3 lg:p-6）。 */
+  containerClassName?: string;
+  /** 遮罩：缺省/true = bg-black/60；false = 无遮罩；字符串 = 自定义遮罩类。 */
+  backdrop?: boolean | string;
+  /** 移动端返回键与 Esc 是否关闭（缺省 true）。 */
+  dismissible?: boolean;
+  /** 遮罩点击是否关闭（缺省跟随 dismissible）。 */
+  closeOnBackdrop?: boolean;
+  /** 拦下从门户冒泡到 React 父链的合成事件（嵌在别的弹层里时用）。 */
+  stopPropagation?: boolean;
   children: ReactNode;
 }
 
 /**
  * 模态弹层基元：portal 到 body（侧栏 backdrop-filter 会裁剪 fixed 后代）、
- * 半透明遮罩点击关闭、移动端返回键与 Esc 关闭。
+ * 半透明遮罩点击关闭、移动端返回键与 Esc 关闭；全屏 / 浮层通过容器与遮罩类表达。
  */
-export function Overlay({ open, onClose, zIndex = 50, className, children }: OverlayProps) {
-  useBackPop(open, () => {
+export function Overlay({
+  open,
+  onClose,
+  zIndex = 50,
+  className,
+  containerClassName,
+  backdrop = true,
+  dismissible = true,
+  closeOnBackdrop = dismissible,
+  stopPropagation = false,
+  children,
+}: OverlayProps) {
+  useBackPop(open && dismissible, () => {
     onClose();
     return true;
   });
   useEffect(() => {
-    if (!open) return;
+    if (!open || !dismissible) return;
     const pop = escStack.push(onClose);
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return;
@@ -56,13 +77,23 @@ export function Overlay({ open, onClose, zIndex = 50, className, children }: Ove
       window.removeEventListener('keydown', onKey);
       pop();
     };
-  }, [open, onClose]);
+  }, [open, onClose, dismissible]);
   if (!open) return null;
 
+  const backdropClass = backdrop === true ? 'bg-black/60' : backdrop || null;
   return createPortal(
-    <div className="fixed inset-0 flex items-center justify-center p-3 lg:p-6" style={{ zIndex }}>
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <div className={cn('relative', className)}>{children}</div>
+    <div
+      className={cn('fixed', containerClassName ?? 'inset-0 flex items-center justify-center p-3 lg:p-6')}
+      style={{ zIndex }}
+      onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
+    >
+      {backdropClass && (
+        <div
+          className={cn('absolute inset-0', backdropClass)}
+          onClick={closeOnBackdrop ? onClose : undefined}
+        />
+      )}
+      <div className={cn('contents', className)}>{children}</div>
     </div>,
     document.body,
   );

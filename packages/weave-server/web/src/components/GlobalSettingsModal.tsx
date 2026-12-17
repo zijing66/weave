@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   api,
   type DaemonSettings,
@@ -22,19 +21,18 @@ import {
   Scale,
   SlidersHorizontal,
   Sparkles,
-  X,
   type LucideIcon,
 } from 'lucide-react';
 import { fetchAiModels } from '@/lib/ai';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { cn } from '@/lib/utils';
-import { useBackPop } from '@/lib/back-pop';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { Switch } from '@/components/ui/switch';
 import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Combobox } from '@/components/ui/combobox';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Dialog } from '@/components/ui/dialog';
 import { registerInvalidator } from '@/lib/sse';
 import { ProcessInjectSection } from '@/components/ProcessInjectModal';
 import { FederationSection } from '@/components/FederationSection';
@@ -167,11 +165,6 @@ export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSet
     return () => clearTimeout(timer);
   }, [open, savedConfigured, typedBaseUrl, typedKey, loadModels]);
 
-  useBackPop(open, () => {
-    onClose();
-    return true;
-  });
-
   if (!open) return null;
 
   const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -241,24 +234,41 @@ export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSet
     }
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 lg:p-6">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <div className="relative w-[640px] max-w-full max-h-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col">
-        <header className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
-          <SlidersHorizontal className="h-4 w-4 text-blue-400" />
-          <span className="text-sm font-semibold text-neutral-200">{t('settings.featureTitle')}</span>
-          <Tooltip label={t('common.close')} className="ml-auto" side="top">
-            <button
-              onClick={onClose}
-              className="p-1 rounded text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        </header>
-
-        <div className="min-h-0 flex-1 flex overflow-hidden">
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      width={640}
+      icon={<SlidersHorizontal className="h-4 w-4 text-blue-400" />}
+      title={t('settings.featureTitle')}
+      className="max-h-full"
+      bodyClassName="min-h-0 flex-1 flex overflow-hidden p-0"
+      footer={
+        <>
+          <span className="flex-1 text-11 text-neutral-500">
+            {settings === null && !error
+              ? t('common.loading')
+              : anyDirty
+                ? t('settings.unsavedChanges')
+                : ''}
+          </span>
+          <button
+            onClick={onClose}
+            className="rounded-lg bg-neutral-800 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-700"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            onClick={() => void handleSave()}
+            disabled={settings === null || saving || !anyDirty}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {saving ? t('common.saving') : t('common.save')}
+          </button>
+        </>
+      }
+    >
+      <div className="min-h-0 flex-1 flex overflow-hidden">
           <nav className="hidden lg:flex w-32 shrink-0 flex-col gap-0.5 border-r border-edge/[0.06] p-2">
             {SECTIONS.map((s) => {
               const Icon = s.icon;
@@ -717,30 +727,6 @@ export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSet
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-edge/[0.06] px-4 py-2.5 flex items-center gap-2 frosted">
-          <span className="flex-1 text-11 text-neutral-500">
-            {settings === null && !error
-              ? t('common.loading')
-              : anyDirty
-                ? t('settings.unsavedChanges')
-                : ''}
-          </span>
-          <button
-            onClick={onClose}
-            className="rounded-lg bg-neutral-800 px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-700"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            onClick={() => void handleSave()}
-            disabled={settings === null || saving || !anyDirty}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {saving ? t('common.saving') : t('common.save')}
-          </button>
-        </footer>
-      </div>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Maximize2, RefreshCw, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import type { WidgetRef, WidgetBinding } from '@/lib/api';
@@ -8,6 +7,7 @@ import { materializeWidget } from '@/lib/widget-runtime';
 import { useTheme } from '@/lib/theme';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { BLOCK_FRAME, BLOCK_HEADER, BLOCK_HEADER_BUTTON, BLOCK_HEADER_TITLE } from '@/components/ui/block-header';
 import { cn } from '@/lib/utils';
 
@@ -165,15 +165,6 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
     return () => window.removeEventListener('message', onMessage);
   }, [theme, widget.displayMode, widget.resourceUri, binding.server, sessionId, postToWidget, t]);
 
-  useEffect(() => {
-    if (!expanded) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setExpanded(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [expanded]);
-
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   // 主题热翻：不重载 iframe（viz 是 key 重挂，widget 走桥广播）
@@ -248,34 +239,32 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
           style={{ height: Math.min(Math.max(height ?? 160, VIZ_MIN_HEIGHT), cap) }}
         />
       )}
-      {expanded && doc
-        ? createPortal(
-            <div
-              className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 p-3"
-              onClick={() => setExpanded(false)}
-            >
-              <div
-                className="relative flex h-[88vh] w-[min(1024px,92vw)] flex-col overflow-hidden rounded-xl border border-edge/[0.12] bg-neutral-900 shadow-mac"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className={cn('flex h-10 shrink-0 items-center justify-between gap-2 px-3', BLOCK_HEADER)}>
-                  <span className={cn('truncate text-11', BLOCK_HEADER_TITLE)}>{label}</span>
-                  <Tooltip label={t('tasks.vizClose')}>
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(false)}
-                      className={cn('shrink-0 p-1', BLOCK_HEADER_BUTTON)}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
-                </div>
-                <iframe title={label} sandbox="allow-scripts" srcDoc={doc} className="min-h-0 w-full flex-1 border-0" />
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
+      <Overlay
+        open={expanded && !!doc}
+        onClose={() => setExpanded(false)}
+        zIndex={65}
+        containerClassName="inset-0 z-[65] flex items-center justify-center p-3"
+        backdrop="bg-black/60"
+        className="contents"
+      >
+        {doc && (
+          <div className="relative flex h-[88vh] w-[min(1024px,92vw)] flex-col overflow-hidden rounded-xl border border-edge/[0.12] bg-neutral-900 shadow-mac">
+            <div className={cn('flex h-10 shrink-0 items-center justify-between gap-2 px-3', BLOCK_HEADER)}>
+              <span className={cn('truncate text-11', BLOCK_HEADER_TITLE)}>{label}</span>
+              <Tooltip label={t('tasks.vizClose')}>
+                <button
+                  type="button"
+                  onClick={() => setExpanded(false)}
+                  className={cn('shrink-0 p-1', BLOCK_HEADER_BUTTON)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            </div>
+            <iframe title={label} sandbox="allow-scripts" srcDoc={doc} className="min-h-0 w-full flex-1 border-0" />
+          </div>
+        )}
+      </Overlay>
     </div>
   );
 }

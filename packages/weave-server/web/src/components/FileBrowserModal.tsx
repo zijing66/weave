@@ -34,6 +34,7 @@ import {
   type FileHistoryEntry,
 } from '@/lib/file-history';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { Input } from '@/components/ui/input';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useActionFeedback } from '@/lib/action-feedback';
@@ -76,7 +77,7 @@ import { Resizer } from '@/components/Resizer';
  * **只读边界**（用户裁决）：查找（匹配高亮 + 上/下一个）与跳行保留；替换、
  * 保存、写端点一律不做——CodePreview 恒 `editable.of(false)`。
  *
- * 全屏照 SessionMessages 先例：面板类切 `fixed inset-0`（z-[55]，在右栏之上、
+ * 全屏照 SessionMessages 先例：面板类切 `absolute inset-0`（z-[55]，在右栏之上、
  * 菜单/弹窗之下），ESC 链里全屏优先于关闭。本组件恒为 portal，全屏只换面板类、
  * 不切挂载点。
  */
@@ -1651,17 +1652,18 @@ export function FileBrowserModal({
   /** 窄屏「到底」态的右窄条：文件元信息——正文已满宽在中栏。 */
   const mobileMetaPane = viewing ? metaList(viewing) : <div className="min-h-0 flex-1" />;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 max-lg:p-0"
-      onClick={(e) => {
-        // 只认遮罩本体：双击项目行时第二击的 click 目标可能是行内 DIV（重渲染
-        // 换了节点），冒泡上来不带行按钮的证据——不能拿「没落在按钮上」当关。
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      zIndex={60}
+      containerClassName="inset-0 flex items-center justify-center p-4 max-lg:p-0"
+      className="contents"
+      dismissible={false}
+      closeOnBackdrop
     >
       {/* h-[70%] 不用 70dvh：根 zoom 下视口单位被二次放大（见 index.css #root 注）。
-          全屏 = 面板类切 fixed inset-0（SessionMessages 先例）：z-[55] 在右栏之上、
+          全屏 = 面板类切 absolute inset-0（SessionMessages 先例）：z-[55] 在右栏之上、
           菜单(60)/弹窗(60-70) 之下——开菜单或看大图不会被它挡住。 */}
       <div
         ref={dialogRef}
@@ -1669,10 +1671,9 @@ export function FileBrowserModal({
         className={cn(
           'relative min-h-0 w-full flex-col overflow-hidden bg-neutral-900 focus:outline-none',
           fullscreen
-            ? 'fixed inset-0 z-[55] flex rounded-none border-0 shadow-none'
+            ? 'absolute inset-0 z-[55] flex rounded-none border-0 shadow-none'
             : 'flex h-[82%] w-[92%] max-w-[1600px] rounded-xl border border-edge/[0.08] shadow-mac max-lg:h-full max-lg:w-full max-lg:max-w-none max-lg:rounded-none',
         )}
-        onClick={(e) => e.stopPropagation()}
       >
         {/* 头：返回 + 路径 + 搜索 + 全屏 + 关闭。头部元素不随分栏切换——
             没进项目时返回键置灰、路径只摆「浏览文件」标题；进了项目路径
@@ -2058,8 +2059,7 @@ export function FileBrowserModal({
           )
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

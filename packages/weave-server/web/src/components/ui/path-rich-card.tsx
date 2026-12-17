@@ -9,6 +9,7 @@ import { sessionFileDragUrl, setFileDrag, warmFileDrag } from '@/lib/file-drag';
 import { menuPos } from '@/lib/font-scale';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 路径 chip（行内）：与文本同行高的「类型图标+文件名」，悬停 tooltip 显示原始
@@ -223,28 +224,26 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
           </div>,
           document.body,
         )}
-      {open &&
-        createPortal(
-          <PathPreviewModal
-            sessionId={sessionId}
-            path={path}
-            line={line}
-            preview={preview}
-            fail={fail}
-            loading={loading}
-            full={full}
-            onToggleFull={() => setFull((v) => !v)}
-            onClose={() => setOpen(false)}
-            onOpenEntry={(key, entryName) =>
-              fetchPreview(sessionId, path, { key, name: entryName })
-                .then((p) => {
-                  setPreview(p);
-                })
-                .catch((e: Fail) => setFail(e))
-            }
-          />,
-          document.body,
-        )}
+      {open && (
+        <PathPreviewModal
+          sessionId={sessionId}
+          path={path}
+          line={line}
+          preview={preview}
+          fail={fail}
+          loading={loading}
+          full={full}
+          onToggleFull={() => setFull((v) => !v)}
+          onClose={() => setOpen(false)}
+          onOpenEntry={(key, entryName) =>
+            fetchPreview(sessionId, path, { key, name: entryName })
+              .then((p) => {
+                setPreview(p);
+              })
+              .catch((e: Fail) => setFail(e))
+          }
+        />
+      )}
     </>
   );
 }
@@ -274,21 +273,16 @@ function PathPreviewModal({
   onOpenEntry: (key: string, name: string) => void;
 }) {
   const { show } = useToast();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  const shell = full ? 'z-[80] p-0' : 'z-[75] p-6';
-  return createPortal(
-    <div
-      className={`fixed inset-0 ${shell} flex items-center justify-center bg-black/70`}
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      zIndex={full ? 80 : 75}
+      containerClassName={full ? 'inset-0 z-[80] flex items-center justify-center p-0' : 'inset-0 z-[75] flex items-center justify-center p-6'}
+      backdrop="bg-black/70"
+      className={full ? 'flex h-full w-full' : 'contents'}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className={
           full
             ? 'flex h-full w-full flex-col overflow-hidden bg-neutral-900'
@@ -388,8 +382,7 @@ function PathPreviewModal({
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

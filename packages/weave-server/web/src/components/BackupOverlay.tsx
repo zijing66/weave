@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { DatabaseBackup, Loader2 } from 'lucide-react';
 import { api, type BackupProgress, type BackupStatus } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { subscribePush, subscribeSseConnection, sseConnected } from '@/lib/sse';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 备份中全屏遮罩（App 层常挂）：备份要写库 + 打大包，期间界面操作的结果可能被
@@ -46,9 +46,17 @@ export function BackupOverlay() {
 
   if (!visible) return null;
 
-  return createPortal(
-    <div className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-black/70 backdrop-blur-sm" role="status">
-      <div className="flex items-center gap-3 rounded-2xl border border-edge/[0.08] bg-neutral-900 px-8 py-6 shadow-mac">
+  return (
+    <Overlay
+      open
+      onClose={() => {}}
+      dismissible={false}
+      backdrop="bg-black/70 backdrop-blur-sm"
+      zIndex={80}
+      containerClassName="inset-0 z-[80] flex flex-col items-center justify-center gap-3"
+      className="contents"
+    >
+      <div role="status" className="flex items-center gap-3 rounded-2xl border border-edge/[0.08] bg-neutral-900 px-8 py-6 shadow-mac">
         <DatabaseBackup className="h-5 w-5 text-blue-400" />
         <div className="min-w-44">
           <p className="flex items-center gap-2 text-sm font-medium text-neutral-100">
@@ -73,7 +81,6 @@ export function BackupOverlay() {
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

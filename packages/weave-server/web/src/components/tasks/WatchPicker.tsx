@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import { Check, X } from 'lucide-react';
 import type { NotifyChannelRow, NotifyTargets, SessionWatchRow, WatchOn } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { useBackPop } from '@/lib/back-pop';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { NotifyChannelSelect } from './notify-channel-select';
 
 /** 可选触发类型（顺序即展示序）；标签/说明全走 i18n 表。 */
@@ -71,20 +70,6 @@ export function WatchPicker({
     () => current != null && current.remaining === null,
   );
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(true, () => {
-    onClose();
-    return true;
-  });
-
   const toggle = (kind: WatchOn): void => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -94,15 +79,14 @@ export function WatchPicker({
     });
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
-      <div
-        className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
         <div className="flex items-center justify-between gap-2 pb-2">
           <p className="min-w-0 truncate text-xs font-medium text-neutral-200">
             {t('tasks.watchPickerTitle')} · {label}
@@ -220,7 +204,6 @@ export function WatchPicker({
           </div>
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

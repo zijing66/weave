@@ -21,6 +21,8 @@ interface DialogProps {
   showClose?: boolean;
   className?: string;
   bodyClassName?: string;
+  dismissible?: boolean;
+  closeOnBackdrop?: boolean;
   children: ReactNode;
 }
 
@@ -40,13 +42,15 @@ export function Dialog({
   showClose = true,
   className,
   bodyClassName,
+  dismissible,
+  closeOnBackdrop,
   children,
 }: DialogProps) {
   const t = useT();
   const hasHeader = title != null || icon != null || headerExtra != null || showClose;
 
   return (
-    <Overlay open={open} onClose={onClose} zIndex={zIndex}>
+    <Overlay open={open} onClose={onClose} zIndex={zIndex} dismissible={dismissible} closeOnBackdrop={closeOnBackdrop}>
       <div
         style={dialogWidthStyle(width)}
         className={cn(

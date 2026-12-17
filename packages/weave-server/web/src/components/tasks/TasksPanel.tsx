@@ -19,6 +19,7 @@ import { useBackPop } from '@/lib/back-pop';
 import { registerInvalidator } from '@/lib/sse';
 import { harnessUiOf } from '@/lib/harness-meta';
 import { Combobox } from '@/components/ui/combobox';
+import { Overlay } from '@/components/ui/overlay';
 import { sessionLabel } from '@/lib/hook-payload';
 import { SessionList, byActivity, filterSessionsByName } from './SessionList';
 import { SessionMessages } from './SessionMessages';
@@ -663,18 +664,13 @@ export function TasksPanel({
 
   /** 起会话的 harness 弹层（锚在按钮下方，同项目列表的终端弹层口径）：项目选中的
    *  harness **全列**，起不了的置灰并在行内说明——只有一个也照样展开，选哪个恒由用户点。 */
-  const [harnessPicker, setHarnessPicker] = useState<{
-    x: number;
-    y: number;
-    anchor: HTMLElement;
-  } | null>(null);
+  const [harnessPicker, setHarnessPicker] = useState<{ anchor: HTMLElement } | null>(null);
   const canNewSession = harnesses.length > 0;
   /** 起会话在途（spawn 要几秒）：按钮同置灰——只转圈不禁用的话，看着像没反应又点一次。
       连点的真去重在 `fb.run`（loading 吞重复调用），这里只是把同一事实摆到按钮上。 */
   const newSessionBusy = fb.stateOf(`newSession:${projectId}`) === 'loading';
   const onNewSession = useCallback((anchor: HTMLElement): void => {
-    const rect = anchor.getBoundingClientRect();
-    setHarnessPicker((cur) => (cur ? null : { x: rect.left, y: rect.bottom + 4, anchor }));
+    setHarnessPicker((cur) => (cur ? null : { anchor }));
   }, []);
 
   /** 多终端选择弹窗（项目开着多个终端时才现形）。 */
@@ -1343,7 +1339,15 @@ export function TasksPanel({
       {/* <lg：点会话 → 右栏全屏右侧滑出（同 paneEl），收起回列表。收起只藏不卸
           ——挂载态跟着走，再展开时草稿与已选图片都还在。 */}
       {!isDesktop && selectedId && (
-        <div className={paneOpen ? 'fixed inset-0 z-40' : 'hidden'}>
+        <Overlay
+          open
+          onClose={() => setPaneOpen(false)}
+          dismissible={false}
+          backdrop={false}
+          zIndex={40}
+          containerClassName={cn('inset-0 z-40', !paneOpen && 'hidden')}
+          className="contents"
+        >
           <div className="absolute inset-0 flex flex-col bg-neutral-950 drawer-right">
             <div className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
               <span className="truncate text-sm font-semibold text-neutral-200">
@@ -1365,12 +1369,20 @@ export function TasksPanel({
             </div>
             <div className="flex min-h-0 flex-1 flex-col p-3">{paneEl}</div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* 拖拽执行确认 */}
-      {pendingRun && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+      <Overlay
+        open={pendingRun != null}
+        onClose={() => setPendingRun(null)}
+        dismissible={false}
+        closeOnBackdrop={false}
+        zIndex={50}
+        containerClassName="inset-0 z-50 flex items-center justify-center"
+        backdrop="bg-black/60"
+      >
+        {pendingRun && (
           <div className="w-80 rounded-lg border border-edge/[0.1] bg-neutral-900 p-4 shadow-xl">
             <p className="text-sm text-neutral-200">
               {t('hooks.runConfirm', {
@@ -1395,8 +1407,8 @@ export function TasksPanel({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Overlay>
       {/* 删会话确认弹窗：替代原生 window.confirm */}
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -1438,8 +1450,6 @@ export function TasksPanel({
       {harnessPicker && (
         <HarnessPicker
           harnesses={harnesses}
-          x={harnessPicker.x}
-          y={harnessPicker.y}
           anchor={harnessPicker.anchor}
           worktree={worktreeNewSession}
           onWorktreeChange={setWorktreeNewSession}
@@ -1456,33 +1466,33 @@ export function TasksPanel({
 
       {/* 事件链弹窗：右栏被对话占着时从这里看（右栏没有对话面时事件链仍在原位）。
           z-50 压在 <lg 的全屏右栏（z-40）之上；作答弹窗 z-60 又在它之上。 */}
-      {chainDialog && hasConv && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setChainDialog(false)}
-        >
-          <div
-            className="flex h-[86%] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-950 p-3 shadow-mac"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex shrink-0 items-center justify-end">
-              <Tooltip label={t('app.mobileDrawerClose')} side="top">
-                <button
-                  type="button"
-                  aria-label={t('app.mobileDrawerClose')}
-                  onClick={() => setChainDialog(false)}
-                  className="rounded-lg p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </Tooltip>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col">
-              <SessionChainPanel sessionId={selectedId ?? ''} projectId={projectId} />
-            </div>
+      <Overlay
+        open={chainDialog && hasConv}
+        onClose={() => setChainDialog(false)}
+        dismissible={false}
+        closeOnBackdrop
+        zIndex={50}
+        containerClassName="inset-0 flex items-center justify-center p-4"
+        backdrop="bg-black/60"
+      >
+        <div className="flex h-[86%] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-950 p-3 shadow-mac">
+          <div className="flex shrink-0 items-center justify-end">
+            <Tooltip label={t('app.mobileDrawerClose')} side="top">
+              <button
+                type="button"
+                aria-label={t('app.mobileDrawerClose')}
+                onClick={() => setChainDialog(false)}
+                className="rounded-lg p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </Tooltip>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <SessionChainPanel sessionId={selectedId ?? ''} projectId={projectId} />
           </div>
         </div>
-      )}
+      </Overlay>
     </div>
   );
 }

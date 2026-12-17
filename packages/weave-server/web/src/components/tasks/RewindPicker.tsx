@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Loader2, RotateCcw, X } from 'lucide-react';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { useToast } from '@/components/Toast';
 import type { RewindPickerOption, RewindPickerView, RewindPoint } from '@weavecode/harness';
 import { api } from '@/lib/api';
@@ -115,16 +115,6 @@ export function RewindPicker({
       .finally(() => onClose());
   }, [onClose, sessionId, closing]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      close();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [close]);
-
   const view = phase.kind === 'ready' || phase.kind === 'options' ? phase.view : null;
   const busy =
     phase.kind === 'opening' ||
@@ -195,15 +185,15 @@ export function RewindPicker({
     setOption(null);
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
-      onClick={close}
+  return (
+    <Overlay
+      open
+      onClose={close}
+      zIndex={60}
+      containerClassName="inset-0 flex items-center justify-center p-4"
+      backdrop="bg-black/50"
     >
-      <div
-        className="flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
         <div className="flex items-center justify-between gap-2 pb-1">
           <p className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-neutral-200">
             <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-400" />
@@ -408,7 +398,6 @@ export function RewindPicker({
           </div>
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }

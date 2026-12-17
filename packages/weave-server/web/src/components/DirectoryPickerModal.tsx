@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { api, type BrowseChild, type BrowseRoot } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { menuPos } from '@/lib/font-scale';
-import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { useMediaQuery, useIsCoarsePointer } from '@/lib/use-media-query';
 import { FileColumnsBrowser, MobileFadePanels, useColumnWidths } from '@/components/FileColumnsBrowser';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { Input } from '@/components/ui/input';
 import type { MessageKey } from '@/i18n/dict';
 import {
@@ -406,12 +405,6 @@ export function DirectoryPickerModal({
     return () => document.removeEventListener('keydown', onKey, true);
   }, [open]);
 
-  // 移动端返回键/侧滑 = 关闭弹窗
-  useBackPop(open, () => {
-    onClose();
-    return true;
-  });
-
   const existing = useMemo(() => new Set(existingPaths), [existingPaths]);
 
   /** 中栏目录行（勾选框在行尾）：浏览态与根选择态共用，勾选只在浏览态有。 */
@@ -599,16 +592,19 @@ export function DirectoryPickerModal({
   // Portal to document.body: the panel <aside> uses .frosted (backdrop-filter),
   // which becomes the containing block for fixed descendants — without the
   // portal the modal would be clipped to the right panel instead of the page.
-  return createPortal(
-    // z-[65]：常从资源市场弹层（z-[60]）内唤起，必须盖过它；tooltip（z-[70]）仍在其上。
-    // stopPropagation：portal 的合成事件沿 React 父链冒泡——本组件作为 MarketModal
-    // 的子组件挂树，不拦的话选择器里任何一击都会冒到市场根 onClick={onClose}，
-    // 把整个市场连同本弹层一起关掉（「点一下就全消失」的根因）。
-    <div
-      className="fixed inset-0 z-[65] flex items-center justify-center p-3 lg:p-6 max-lg:p-0"
-      onClick={(e) => e.stopPropagation()}
+  // z-[65]：常从资源市场弹层（z-[60]）内唤起，必须盖过它；tooltip（z-[70]）仍在其上。
+  // stopPropagation：portal 的合成事件沿 React 父链冒泡——本组件作为 MarketModal
+  // 的子组件挂树，不拦的话选择器里任何一击都会冒到市场根 onClick={onClose}，
+  // 把整个市场连同本弹层一起关掉（「点一下就全消失」的根因）。
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      zIndex={65}
+      containerClassName="inset-0 flex items-center justify-center p-3 lg:p-6 max-lg:p-0"
+      className="contents"
+      stopPropagation
     >
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
       {/* 桌面按屏幕百分比（76%×78%，窄屏百分比会太小 → min-w/min-h 兜底）；<lg 全屏。 */}
       <div
         ref={dialogRef}
@@ -928,8 +924,7 @@ export function DirectoryPickerModal({
           </div>
         )}
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

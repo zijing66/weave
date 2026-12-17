@@ -1,11 +1,9 @@
-import { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
-import { menuPos } from '@/lib/font-scale';
 import { harnessUiOf } from '@/lib/harness-meta';
 import type { ProjectHarness } from '@/lib/api';
 import { Switch } from '@/components/ui/switch';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { HarnessIcon } from './HarnessIcon';
 
 /**
@@ -18,8 +16,6 @@ import { HarnessIcon } from './HarnessIcon';
  */
 export function HarnessPicker({
   harnesses,
-  x,
-  y,
   anchor,
   worktree,
   onWorktreeChange,
@@ -30,8 +26,6 @@ export function HarnessPicker({
   onClose,
 }: {
   harnesses: ProjectHarness[];
-  x: number;
-  y: number;
   /** 打开它的那枚按钮：它自己那一击归它的 onClick 做开合切换，这里不抢。 */
   anchor: HTMLElement;
   /** worktree 隔离开关的当前态（父层持有）。 */
@@ -46,27 +40,6 @@ export function HarnessPicker({
   onClose: () => void;
 }) {
   const t = useT();
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const onDown = (e: Event): void => {
-      const target = e.target as Node;
-      if (panelRef.current?.contains(target)) return;
-      if (anchor.contains(target)) return;
-      onClose();
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('scroll', onDown, { capture: true, passive: true });
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('scroll', onDown, true);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [anchor, onClose]);
 
   // 移动端返回键/侧滑 = 收起弹层
   useBackPop(true, () => {
@@ -74,15 +47,8 @@ export function HarnessPicker({
     return true;
   });
 
-  return createPortal(
-    <div
-      ref={panelRef}
-      style={{
-        // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）。
-        ...menuPos(x, y, 272, 168),
-      }}
-      className="fixed z-50 w-64 rounded-lg border border-edge/[0.08] bg-neutral-900 p-1 shadow-mac"
-    >
+  return (
+    <AnchorPopover anchor={anchor} onClose={onClose} className="w-64 p-1">
       <p className="px-2 pb-1 pt-0.5 text-10 text-neutral-500">{t('tasks.harnessPickTitle')}</p>
       <ul className="space-y-1 pb-1">
         {harnesses.map((harness) => {
@@ -137,7 +103,6 @@ export function HarnessPicker({
           <Switch checked={headless} onChange={onHeadlessChange} title={t('tasks.headlessToggleTip')} />
         )}
       </div>
-    </div>,
-    document.body,
+    </AnchorPopover>
   );
 }

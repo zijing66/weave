@@ -54,6 +54,8 @@ import { FileBrowserModal } from '@/components/FileBrowserModal';
 import { DirectoryPickerModal } from '@/components/DirectoryPickerModal';
 import { Resizer } from '@/components/Resizer';
 import { Tooltip } from '@/components/ui/tooltip';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
+import { Overlay } from '@/components/ui/overlay';
 import { onboardingDismissed, onboardingStarted } from '@/lib/onboarding-flags';
 import { SettingsModal } from '@/components/SettingsModal';
 import { GlobalSettingsModal } from '@/components/GlobalSettingsModal';
@@ -104,14 +106,28 @@ const integratedIdsOf = (p: ProjectRow): Harness[] =>
 function RpgChunkFallback() {
   const t = useT();
   return (
-    <div className="rpg-chunk-fallback fixed inset-0 z-[80] flex flex-col items-center justify-center" role="status" aria-label={t('rpg.chunkLoading')}>
-      <div className="rpg-chunk-cells" aria-hidden>
-        {Array.from({ length: 6 }, (_, i) => (
-          <span key={i} style={{ animationDelay: `${i * 120}ms` }} />
-        ))}
+    <Overlay
+      open
+      onClose={() => {}}
+      dismissible={false}
+      backdrop={false}
+      zIndex={80}
+      containerClassName="rpg-chunk-fallback inset-0 z-[80] flex flex-col items-center justify-center"
+      className="contents"
+    >
+      <div
+        role="status"
+        aria-label={t('rpg.chunkLoading')}
+        className="flex flex-col items-center justify-center"
+      >
+        <div className="rpg-chunk-cells" aria-hidden>
+          {Array.from({ length: 6 }, (_, i) => (
+            <span key={i} style={{ animationDelay: `${i * 120}ms` }} />
+          ))}
+        </div>
+        <p className="mt-3 text-[11px] text-[var(--w-text-dim)]">{t('rpg.chunkLoading')}</p>
       </div>
-      <p className="mt-3 text-[11px] text-[var(--w-text-dim)]">{t('rpg.chunkLoading')}</p>
-    </div>
+    </Overlay>
   );
 }
 
@@ -332,6 +348,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     useProjectUpdates();
   /** 「n 个更新」标签的展开态：点开看这批更新到底是谁。 */
   const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [updatesAnchor, setUpdatesAnchor] = useState<HTMLElement | null>(null);
   const [globalSkillGroups, setGlobalSkillGroups] = useState<GlobalSkillGroup[]>([]);
   const [pluginRows, setPluginRows] = useState<PluginRow[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -1445,7 +1462,10 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                       <span className="contents lg:relative lg:inline-block lg:shrink-0">
                         <Tooltip label={t('app.updateListTip')} side="top">
                           <button
-                            onClick={() => setUpdatesOpen((v) => !v)}
+                            onClick={(e) => {
+                              setUpdatesAnchor(e.currentTarget);
+                              setUpdatesOpen((v) => !v);
+                            }}
                             aria-expanded={updatesOpen}
                             className={cn(
                             'shrink-0 inline-flex items-center gap-1 rounded-full border border-orange-500/40 bg-orange-900/40 text-orange-300 px-2.5 py-1 text-xs font-medium hover:bg-orange-900/60',
@@ -1462,35 +1482,36 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                           />
                           </button>
                         </Tooltip>
-                        {updatesOpen && (
-                          <>
-                            <div className="fixed inset-0 z-20" onClick={() => setUpdatesOpen(false)} />
-                            <div className="absolute left-4 right-4 top-full z-30 mt-1 overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac lg:left-auto lg:right-0 lg:w-[320px]">
-                              <p className="border-b border-edge/[0.06] px-3 py-2 text-11 text-neutral-500">
-                                {t('app.updateListTitle', { n: updateRows.length })}
-                              </p>
-                              <ul className="max-h-[320px] overflow-y-auto py-1">
-                                {updateRows.map((row) => (
-                                  <li key={`${row.kind}:${row.name}`} className="flex items-baseline gap-2 px-3 py-1">
-                                    <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-10 text-neutral-400">
-                                      {t(row.kind)}
+                        {updatesOpen && updatesAnchor && (
+                          <AnchorPopover
+                            anchor={updatesAnchor}
+                            onClose={() => setUpdatesOpen(false)}
+                            className="w-[min(320px,calc(100vw-16px))] rounded-xl p-0 overflow-hidden"
+                          >
+                            <p className="border-b border-edge/[0.06] px-3 py-2 text-11 text-neutral-500">
+                              {t('app.updateListTitle', { n: updateRows.length })}
+                            </p>
+                            <ul className="max-h-[320px] overflow-y-auto py-1">
+                              {updateRows.map((row) => (
+                                <li key={`${row.kind}:${row.name}`} className="flex items-baseline gap-2 px-3 py-1">
+                                  <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-10 text-neutral-400">
+                                    {t(row.kind)}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-200" title={row.name}>
+                                    {row.name}
+                                  </span>
+                                  {row.scope && (
+                                    <span className="shrink-0 text-10 text-neutral-500">
+                                      {t(UPDATE_SCOPE_KEY[row.scope])}
                                     </span>
-                                    <span className="min-w-0 flex-1 truncate text-xs text-neutral-200" title={row.name}>
-                                      {row.name}
-                                    </span>
-                                    {row.scope && (
-                                      <span className="shrink-0 text-10 text-neutral-500">
-                                        {t(UPDATE_SCOPE_KEY[row.scope])}
-                                      </span>
-                                    )}
-                                    {row.note && (
-                                      <span className="shrink-0 text-10 text-neutral-500">{row.note}</span>
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          </>
+                                  )}
+                                  {row.note && (
+                                    <span className="shrink-0 text-10 text-neutral-500">{row.note}</span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          </AnchorPopover>
                         )}
                       </span>
                     )}
@@ -1715,7 +1736,15 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
 
       {/* <lg：左栏滑出抽屉——与桌面栏复用同一 JSX 常量（isDesktop 互斥，不双挂载） */}
       {!isDesktop && mobilePanel !== null && (
-        <div className="fixed inset-0 z-40">
+        <Overlay
+          open
+          onClose={() => setMobilePanel(null)}
+          dismissible={false}
+          backdrop={false}
+          zIndex={40}
+          containerClassName="inset-0 z-40"
+          className="contents"
+        >
           <button
             aria-label={t('app.mobileDrawerClose')}
             onClick={() => setMobilePanel(null)}
@@ -1737,7 +1766,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
             </div>
             <div className="flex-1 overflow-y-auto">{projectListEl}</div>
           </aside>
-        </div>
+        </Overlay>
       )}
 
       <SettingsModal

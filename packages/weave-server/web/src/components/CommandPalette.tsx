@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Check, ChevronRight, Copy, FileText, Folder, Loader2, MessageSquareText, Search } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -7,7 +6,6 @@ import type { ProjectRow, SessionRow } from '@/lib/api';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import type { MessageContextResult } from '@/lib/api';
 import { navigate } from '@/lib/route';
-import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { sessionLabel } from '@/lib/hook-payload';
@@ -15,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
+import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 全局搜索弹层（Ctrl/Cmd+K）：会话名 / 聊天记录 / 文件名 / 文件内容四路聚合。
@@ -440,11 +439,6 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       ?.scrollIntoView({ block: 'nearest' });
   }, [active, rows]);
 
-  useBackPop(open, () => {
-    onClose();
-    return true;
-  });
-
   if (!open) return null;
 
   const groups: Array<{ id: PaletteRow['groupId']; title: string }> = [
@@ -455,9 +449,13 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   ];
   let flatIndex = -1;
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-3">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      zIndex={50}
+      containerClassName="inset-0 flex items-start justify-center pt-[10vh] px-3"
+    >
       <div className="relative w-[640px] max-w-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col max-h-[76vh]">
         <div className="shrink-0 flex items-center gap-2 px-3.5 h-11 border-b border-edge/[0.06]">
           <Search className="h-4 w-4 text-neutral-500 shrink-0" />
@@ -634,8 +632,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
           {t('search.hintNavigate')}
         </footer>
       </div>
-    </div>,
-    document.body,
+    </Overlay>
   );
 }
 

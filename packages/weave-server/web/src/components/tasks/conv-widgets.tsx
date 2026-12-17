@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, useEffect, useCallback } from 'react';
 import type React from 'react';
-import { createPortal } from 'react-dom';
 import { Check, ChevronDown, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import type { ConvEntry } from './conv-model';
 import { isRemotePrompt, stripVisualizeRefs } from './conv-model';
 import { api, API_BASE } from '@/lib/api';
@@ -460,12 +460,23 @@ export function ImageLightbox({
     else zoomAt(2.5);
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-6"
-      onClick={onClose}
-      onWheel={onWheel}
+  return (
+    <Overlay
+      open
+      onClose={onClose}
+      dismissible={false}
+      backdrop={false}
+      zIndex={70}
+      containerClassName="inset-0 z-[70]"
+      className="contents"
     >
+      <div
+        className="absolute inset-0 flex items-center justify-center bg-black/70 p-6"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        onWheel={onWheel}
+      >
       {/* 按钮行/倍率读数必须压在图上方：img 在 DOM 序后到，放大（transform 合成
           层）后会把不带 z-index 的先到兄弟盖住。 */}
       <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5">
@@ -519,7 +530,7 @@ export function ImageLightbox({
         }}
         className="max-h-full max-w-full select-none rounded-lg border border-edge/[0.12] object-contain"
       />
-    </div>,
-    document.body,
+      </div>
+    </Overlay>
   );
 }

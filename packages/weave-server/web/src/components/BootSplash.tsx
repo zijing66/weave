@@ -4,6 +4,7 @@ import { useMediaQuery } from '@/lib/use-media-query';
 import { useT } from '@/i18n/I18nProvider';
 import { WeaveLogo } from '@/components/WeaveLogo';
 import { nextTip } from '@/lib/tips';
+import { Overlay } from '@/components/ui/overlay';
 
 /** 至少亮两秒（用户裁决 2026-12-06：避免一闪而过，tips 也得来得及读）——
  *  `ready` 来得再快也亮满这段；四段动效一遍约 1.3s，第二遍走到一半淡出。 */
@@ -67,34 +68,44 @@ export function BootSplash({
 
   if (phase === 'gone') return null;
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-label={t('app.booting')}
-      className={cn(
-        'boot-splash fixed inset-0 z-[80] flex flex-col items-center justify-center',
+    <Overlay
+      open
+      onClose={() => {}}
+      dismissible={false}
+      backdrop={false}
+      zIndex={80}
+      containerClassName={cn(
+        'boot-splash inset-0 z-[80] flex flex-col items-center justify-center',
         phase === 'exit' ? 'boot-splash-exit' : 'boot-splash-enter',
       )}
+      className="contents"
     >
-      <WeaveLogo animated={!reduced} className="h-10 w-auto" />
-      {/* 进度条总长与「logo+字标」同宽（h-10 的 logo 宽约 160px）；轨道双主题可见：深色白雾、浅色墨色雾 */}
-      <div className="mt-3 h-1 w-[160px] overflow-hidden rounded-full bg-neutral-500/25 ring-1 ring-inset ring-neutral-500/15">
-        <div
-          className="boot-bar-fill h-full rounded-full transition-[width] duration-500 ease-mac"
-          style={{ width: `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%` }}
-        />
-      </div>
-      {/* key = 文案：阶段切换时重挂载，淡入动效重放一拍；右侧 = 已响应接口数 / 总数 */}
-      <p key={stageLabel} className="boot-stage-label mt-2 text-11 text-neutral-500">
-        {stageLabel} · {done}/{total}
-      </p>
-      {/* key = 文案：换条时重放淡入（登录页同款节奏） */}
-      <p
-        key={tip.key}
-        className="boot-stage-label mt-3 max-w-[92%] px-4 text-center text-11 text-neutral-500"
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={t('app.booting')}
+        className="flex flex-col items-center justify-center"
       >
-        {t('tips.prefix')}：{t(tip.key)}
-      </p>
-    </div>
+        <WeaveLogo animated={!reduced} className="h-10 w-auto" />
+        {/* 进度条总长与「logo+字标」同宽（h-10 的 logo 宽约 160px）；轨道双主题可见：深色白雾、浅色墨色雾 */}
+        <div className="mt-3 h-1 w-[160px] overflow-hidden rounded-full bg-neutral-500/25 ring-1 ring-inset ring-neutral-500/15">
+          <div
+            className="boot-bar-fill h-full rounded-full transition-[width] duration-500 ease-mac"
+            style={{ width: `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%` }}
+          />
+        </div>
+        {/* key = 文案：阶段切换时重挂载，淡入动效重放一拍；右侧 = 已响应接口数 / 总数 */}
+        <p key={stageLabel} className="boot-stage-label mt-2 text-11 text-neutral-500">
+          {stageLabel} · {done}/{total}
+        </p>
+        {/* key = 文案：换条时重放淡入（登录页同款节奏） */}
+        <p
+          key={tip.key}
+          className="boot-stage-label mt-3 max-w-[92%] px-4 text-center text-11 text-neutral-500"
+        >
+          {t('tips.prefix')}：{t(tip.key)}
+        </p>
+      </div>
+    </Overlay>
   );
 }
