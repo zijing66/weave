@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   api,
-  skillSourceRuntime,
   type AssetEntry,
   type AssetAgent,
   type AssetChangeEvent,
@@ -11,7 +10,6 @@ import {
   type StatuslineSource,
   type GlobalSkillGroup,
   type PluginRow,
-  type PluginRuntime,
   type GlobalSkillSource,
   type InstallCapabilities,
   type MoveStatus,
@@ -470,7 +468,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     scope: AssetScope;
     source?: GlobalSkillSource;
     pluginKey?: string;
-    agent?: AssetAgent;
+    harness: AssetAgent;
   } | null>(null);
 
   const [leftW, setLeftW] = useState<number>(() => {
@@ -493,7 +491,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const { liveCounts: launchLiveCounts } = useLaunchLive();
 
   const refreshAssets = useCallback((p: ProjectRow) => {
-    api.listAssets(p.path).then((r) => {
+    api.listAssets(p.id).then((r) => {
       setAssets(r.assets);
       setHomeDir(r.home);
     }).catch(() => {});
@@ -574,7 +572,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       setStatuslineSource(null);
       setError(null);
       api
-        .listAssets(p.path)
+        .listAssets(p.id)
         .then((r) => {
           setAssets(r.assets);
           setHomeDir(r.home);
@@ -694,10 +692,9 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     () =>
       countEffectiveSkills(
         globalSkillGroups.map((g) => {
-          const runtime: PluginRuntime | null = skillSourceRuntime(g.source);
           const enabled =
-            g.pluginKey && runtime
-              ? pluginEffective(pluginRows, runtime, g.pluginKey)
+            g.pluginKey
+              ? pluginEffective(pluginRows, g.harness, g.pluginKey)
               : undefined;
           return { enabled, skills: g.skills };
         }),
@@ -848,7 +845,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
             relPath: change.relPath,
             category: change.category,
             mtimeMs: Date.now(),
-            agent: change.agent,
+            harness: change.harness,
             ...(change.isSymlink ? { isSymlink: true } : {}),
           };
           const idx = prev.findIndex((a) => a.relPath === change.relPath);
@@ -1149,10 +1146,10 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   // path is written into the client.
   const drawerFiles = useMemo(() => {
     if (!drawerSkill || drawerSkill.scope === 'user') return [];
-    const { name, agent } = drawerSkill;
+    const { name, harness } = drawerSkill;
     return assets.filter((a) => {
       const skillName = a.relPath.match(/^[^/]+\/skills\/([^/]+)\//)?.[1];
-      return skillName === name && (!agent || a.agent === agent);
+      return skillName === name && (!harness || a.harness === harness);
     });
   }, [drawerSkill, assets]);
 
@@ -1388,13 +1385,13 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                   projectId={anchorId}
                   projects={projects}
                   capabilities={installCaps}
-                  onInstallSkill={(skill, scope, agent, target) => handleInstallSkill(skill, scope, agent, target)}
-                  onInstallMcp={(name, config, scope, agent, target) => handleInstallMcp(name, config, scope, agent, target)}
-                  onInstallFileAsset={(file, scope, target) => handleInstallFileAsset(file, scope, target)}
+                  onInstallSkill={(skill, scope, harness, target) => handleInstallSkill(skill, scope, harness, target)}
+                  onInstallMcp={(name, config, scope, harness, target) => handleInstallMcp(name, config, scope, harness, target)}
+                  onInstallFileAsset={(file, scope, harness, target) => handleInstallFileAsset(file, scope, harness, target)}
                   onInstallPlugin={(plugin, target) => handleInstallPlugin(plugin, target)}
-                  onUninstallSkill={(name, scope, agent, target) => handleUninstallSkill(name, scope, agent, target)}
-                  onUninstallMcp={(name, scope, agent, target) => handleUninstallMcp(name, scope, agent, target)}
-                  onUninstallFileAsset={(file, scope, target) => handleUninstallFileAsset(file, scope, target)}
+                  onUninstallSkill={(name, scope, harness, target) => handleUninstallSkill(name, scope, harness, target)}
+                  onUninstallMcp={(name, scope, harness, target) => handleUninstallMcp(name, scope, harness, target)}
+                  onUninstallFileAsset={(file, scope, harness, target) => handleUninstallFileAsset(file, scope, harness, target)}
                   onUninstallPlugin={(plugin, target) => handleUninstallPluginMarket(plugin, target)}
                   onJumpToProject={(projectId) => {
                     // null = 全局伪项目；行点击即跳对应项目的资源管理卡（'files' = 资源管理）
@@ -1655,9 +1652,9 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                           setSelectedFile(relPath);
                           setDrawerSkill(null);
                         }}
-                        onOpenSkillDetail={(name, sc, source, pluginKey, agent) => {
+                        onOpenSkillDetail={(name, sc, source, pluginKey, harness) => {
                           setSelectedFile(null);
-                          setDrawerSkill({ name, scope: sc, source, pluginKey, agent });
+                          setDrawerSkill({ name, scope: sc, source, pluginKey, harness });
                         }}
                         projects={projects}
                         onOpenSession={openSessionInProject}
@@ -1684,7 +1681,7 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                   projectId={activeProject.id}
                   relPath={selectedFile}
                   global={globalMode}
-                  agent={selectedAsset?.agent}
+                  agent={selectedAsset?.harness}
                   onClose={() => setSelectedFile(null)}
                 />
               )}
@@ -1698,13 +1695,13 @@ function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                   scope={drawerSkill.scope}
                   source={drawerSkill.source}
                   pluginKey={drawerSkill.pluginKey}
-                  agent={drawerSkill.agent}
+                  agent={drawerSkill.harness}
                   files={drawerFiles}
                   readOnly={!globalMode && drawerSkill.scope === 'user'}
                   outdated={drawerUpdate?.outdated ?? false}
                   custom={drawerUpdate?.custom ?? false}
                   onUninstall={() => {
-                    uninstallSkillSafely(drawerSkill.name, drawerSkill.scope, drawerSkill.agent);
+                    uninstallSkillSafely(drawerSkill.name, drawerSkill.scope, drawerSkill.harness);
                     setDrawerSkill(null);
                   }}
                   onClose={() => setDrawerSkill(null)}

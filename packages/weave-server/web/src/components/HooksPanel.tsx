@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createPortal } from 'react-dom';
 import {
   Controls,
@@ -14,13 +15,12 @@ import '@xyflow/react/dist/style.css';
 import { HARNESS_ORDER, harnessUiOf } from '@/lib/harness-meta';
 import {
   api,
-  CLAUDE_HOOK_EVENTS,
   injectableEventsOf,
+  hookEventsOf,
   hookSourceHarness,
   normalizeHookRuleSource,
   type CaptureRow,
   type HandlerConfig,
-  type HookPlugin,
   type HookRule,
   type HookRuleFilter,
   type HookRuleInput,
@@ -43,6 +43,7 @@ import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { cn } from '@/lib/utils';
 import { useBackPop } from '@/lib/back-pop';
 import { registerInvalidator } from '@/lib/sse';
+import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { useT } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/dict';
 import {
@@ -228,13 +229,13 @@ function buildGraph(
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];
 
-  // 事件源列：CLAUDE_HOOK_EVENTS 顺序，只画被规则引用的事件。
+  // 事件源列：core 事件词表并集顺序，只画被规则引用的事件。
   const used = new Set<string>();
   for (const r of rules) {
     const src = normalizeHookRuleSource(r.source);
     if (src.kind === 'hook-event') used.add(src.event);
   }
-  CLAUDE_HOOK_EVENTS.filter((e) => used.has(e)).forEach((event, i) => {
+  hookEventsOf('any').filter((e) => used.has(e)).forEach((event, i) => {
     nodes.push({
       id: `src:${event}`,
       type: 'source',
@@ -314,13 +315,18 @@ interface RuleFormState {
   enabled: boolean;
 }
 
-function emptyForm(defaultProjectId: number | null): RuleFormState {
+function defaultEventFor(harness: Harness | 'any'): string {
+  const events = hookEventsOf(harness);
+  return events.includes('PostToolUse') ? 'PostToolUse' : events[0] ?? '';
+}
+
+function emptyForm(defaultProjectId: number | null, harness: Harness | 'any'): RuleFormState {
   return {
     name: '',
     projectId: defaultProjectId,
     sourceKind: 'hook-event',
-    harness: 'claude',
-    event: 'PostToolUse',
+    harness,
+    event: defaultEventFor(harness),
     toolNames: '',
     pathGlobs: '',
     crossProjectOnly: false,
@@ -338,12 +344,13 @@ function emptyForm(defaultProjectId: number | null): RuleFormState {
 function formFromRule(rule: HookRule): RuleFormState {
   const handler = rule.handler;
   const src = normalizeHookRuleSource(rule.source);
+  const harness = hookSourceHarness(rule.source) ?? 'any';
   return {
     name: rule.name,
     projectId: rule.projectId,
     sourceKind: rule.source.kind === 'claude-event' ? 'claude-event' : 'hook-event',
-    harness: hookSourceHarness(rule.source) ?? 'claude',
-    event: src.kind === 'hook-event' ? src.event : 'PostToolUse',
+    harness,
+    event: src.kind === 'hook-event' ? src.event : defaultEventFor(harness),
     toolNames: (rule.filter.toolNames ?? []).join(', '),
     pathGlobs: (rule.filter.pathGlobs ?? []).join(', '),
     crossProjectOnly: rule.filter.crossProjectOnly ?? false,
@@ -371,13 +378,22 @@ function CaptureSection() {
   const t = useT();
   const { show } = useToast();
   const fb = useActionFeedback();
-  const [rows, setRows] = useState<CaptureRow[] | null>(null);
+  const queryClient = useQueryClient();
+  const captureQuery = useQuery({
+    queryKey: ['capture'],
+    queryFn: () => api.getCapture(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const rows = captureQuery.data ?? null;
 
-  const refresh = useCallback(() => {
-    api.getCapture().then(setRows).catch(() => {});
-  }, []);
-
-  useEffect(() => registerInvalidator('capture', refresh), [refresh]);
+  useEffect(
+    () =>
+      registerInvalidator('capture', () => {
+        void queryClient.invalidateQueries({ queryKey: ['capture'] });
+      }),
+    [queryClient],
+  );
 
   // 无 capture 槽的 harness 不出行（服务端按能力面枚举，前端不写白名单）。
   if (rows === null || rows.length === 0) return null;
@@ -387,7 +403,9 @@ function CaptureSection() {
       `capture:${row.harness}`,
       async () => {
         const next = await api.putCapture(row.harness, enabled);
-        setRows((prev) => prev?.map((r) => (r.harness === next.harness ? next : r)) ?? prev);
+        queryClient.setQueryData<CaptureRow[]>(['capture'], (prev) =>
+          prev?.map((r) => (r.harness === next.harness ? next : r)) ?? prev,
+        );
         show('success', enabled ? t('hooks.capture.onOk') : t('hooks.capture.offOk'));
       },
       { fail: (e) => t('hooks.capture.fail', { error: errorText(e) }) },
@@ -446,13 +464,35 @@ export function HooksPanel({
 }) {
   const t = useT();
   const tintClass = useCanvasTintClass();
+  const queryClient = useQueryClient();
 
-  const [rules, setRules] = useState<HookRule[] | null>(null);
-  /** inject 事件候选表（`GET /hooks/injectable` 派生面；拉不到回落内置 claude 表）。 */
-  const [injectable, setInjectable] = useState<Record<string, readonly string[]> | undefined>();
-  /** 项目模式：插件 effective 状态（`/hooks/plugins?projectId=` 已按项目级开关裁决）。 */
-  const [pluginStatus, setPluginStatus] = useState<Map<string, HookPlugin['status']>>(new Map());
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
+  const rulesQuery = useQuery({
+    queryKey: ['hooks-rules', mode, projectId],
+    queryFn: () => api.listHooksRules(mode === 'project' ? projectId : undefined),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const pluginsQuery = useQuery({
+    queryKey: ['hook-plugins', projectId],
+    queryFn: () => api.listHookPlugins(projectId),
+    enabled: mode === 'project',
+    staleTime: Infinity,
+    retry: false,
+  });
+  const injectableQuery = useQuery({
+    queryKey: ['hooks-injectable'],
+    queryFn: () => api.listInjectableEvents(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const projectsQuery = useQuery(PROJECTS_QUERY);
+  const rules = rulesQuery.data ?? null;
+  const injectable = injectableQuery.data ?? {};
+  const projects: ProjectRow[] = projectsQuery.data ?? [];
+  const pluginStatus = useMemo(
+    () => new Map(pluginsQuery.data?.map((p) => [p.id, p.status]) ?? []),
+    [pluginsQuery.data],
+  );
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<OpenForm | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -464,19 +504,12 @@ export function HooksPanel({
   );
 
   // ---- 数据拉取 ----
-  const refreshRules = useCallback(async () => {
-    try {
-      const projectMode = mode === 'project';
-      const [list, plugins] = await Promise.all([
-        api.listHooksRules(projectMode ? projectId : undefined),
-        projectMode ? api.listHookPlugins(projectId) : Promise.resolve(null),
-      ]);
-      setRules(list);
-      setPluginStatus(new Map(plugins?.map((p) => [p.id, p.status]) ?? []));
-    } catch (e) {
-      setError(errMsg(e));
+  const refreshRules = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['hooks-rules', mode, projectId] });
+    if (mode === 'project') {
+      void queryClient.invalidateQueries({ queryKey: ['hook-plugins', projectId] });
     }
-  }, [mode, projectId]);
+  }, [queryClient, mode, projectId]);
 
   /** 画布「当前生效」判定：项目模式的插件规则随项目级开关（effective），其余看规则级 enabled。 */
   const isActiveRule = useCallback(
@@ -487,19 +520,10 @@ export function HooksPanel({
     [mode, pluginStatus],
   );
 
-  useEffect(() => {
-    void refreshRules();
-    api
-      .listProjects()
-      .then(setProjects)
-      .catch(() => {});
-    api.listInjectableEvents().then(setInjectable).catch(() => {});
-  }, [refreshRules]);
-
   // 规则变更事件（本面板 CRUD + 插件段级联启停/装卸）→ 重拉并重建数据流画布。
   useEffect(() => {
     const onRulesChanged = (): void => {
-      void refreshRules();
+      refreshRules();
     };
     window.addEventListener('weave:rules-changed', onRulesChanged);
     return () => window.removeEventListener('weave:rules-changed', onRulesChanged);
@@ -552,7 +576,13 @@ export function HooksPanel({
   // ---- 表单 ----
   const openCreate = (): void => {
     setFormError(null);
-    setForm({ editingId: null, state: emptyForm(mode === 'project' ? projectId : null) });
+    const projectHarness = mode === 'project'
+      ? projects.find((p) => p.id === projectId)?.harnesses?.[0]?.id
+      : undefined;
+    setForm({
+      editingId: null,
+      state: emptyForm(mode === 'project' ? projectId : null, projectHarness ?? 'any'),
+    });
   };
   const openEdit = (rule: HookRule): void => {
     setFormError(null);
@@ -600,7 +630,7 @@ export function HooksPanel({
       state: {
         ...form.state,
         name: t('hooks.quickTemplateName'),
-        event: 'PostToolUse',
+        event: injectableEventsOf(form.state.harness, injectable)[0] ?? form.state.event,
         toolNames: '',
         pathGlobs: '**/*.md',
         crossProjectOnly: false,
@@ -792,12 +822,14 @@ export function HooksPanel({
     pluginRules.set(r.pluginId, list);
   }
 
+  const displayError = error ?? (rulesQuery.error ? errMsg(rulesQuery.error) : null);
+
   // ---- 渲染 ----
   return (
     <div className="space-y-3">
-      {error && (
+      {displayError && (
         <p className="rounded-lg border border-red-500/30 bg-red-950/30 px-3 py-2 text-xs text-red-300">
-          {error}
+          {displayError}
         </p>
       )}
 
@@ -1031,7 +1063,7 @@ export function HooksPanel({
                       value={form.state.event}
                       options={(form.state.handlerType === 'inject'
                         ? injectableEventsOf(form.state.harness, injectable)
-                        : CLAUDE_HOOK_EVENTS
+                        : hookEventsOf(form.state.harness)
                       ).map((ev) => ({ value: ev }))}
                       onChange={(v) => patchForm({ event: v })}
                     />

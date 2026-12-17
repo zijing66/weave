@@ -9,8 +9,8 @@ export interface AssetEntry {
   relPath: string;
   category: string;
   mtimeMs: number;
-  /** Which coding agent's harness surface this asset belongs to. */
-  agent?: AssetAgent;
+  /** Which harness surface this asset belongs to. */
+  harness?: AssetAgent;
   /** True when the file itself is a symbolic link (its target is watched). */
   isSymlink?: boolean;
   /** 所属仓库 namespace（该文件是哪个仓库铺下来的）：用户自己写的文件不属于任何
@@ -27,7 +27,7 @@ export interface AssetChangeEvent {
   relPath: string;
   absPath: string;
   kind: 'add' | 'change' | 'unlink';
-  agent?: AssetAgent;
+  harness?: AssetAgent;
   /** True when the file itself is a symbolic link (its target is watched). */
   isSymlink?: boolean;
 }

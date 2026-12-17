@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Harness } from '@weavecode/core/harness';
 import type { EnableOverride } from '@weavecode/core/tool';
 import { api, type ToolkitPack, type PluginRow, type AssetScope } from '@/lib/api';
@@ -106,9 +107,23 @@ export function ToolkitSection({
   scope?: AssetScope;
 }) {
   const t = useT();
-  const [packs, setPacks] = useState<ToolkitPack[] | null>(null);
-  const [pluginRows, setPluginRows] = useState<PluginRow[]>([]);
-  const [legacyCopies, setLegacyCopies] = useState<string[]>([]);
+  const queryClient = useQueryClient();
+  const toolkitQuery = useQuery({
+    queryKey: ['toolkit', projectId],
+    queryFn: () => api.listToolkit(projectId),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const pluginStateQuery = useQuery({
+    queryKey: ['plugin-state', projectId],
+    queryFn: () => api.listPluginState(projectId),
+    enabled: scope === 'user',
+    staleTime: Infinity,
+    retry: false,
+  });
+  const packs = toolkitQuery.data?.packs ?? null;
+  const legacyCopies = toolkitQuery.data?.legacyCopies ?? [];
+  const pluginRows: PluginRow[] = pluginStateQuery.data ?? [];
   // 折叠集记「折叠起来的」：默认全展开（包行本身就是可操作面，藏起来反而要点两下）。
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   // 统一反馈：动作状态走 useActionFeedback（每行一个 key，toggle 与卸载共用一个 =
@@ -119,30 +134,25 @@ export function ToolkitSection({
   const rowKey = (p: ToolkitPack) => `${p.provenance}:${p.sourceRoot}:${p.id}`;
   const rowBusy = (key: string) => fb.stateOf(key) === 'loading';
 
-  const refresh = useCallback(() => {
-    api
-      .listToolkit(projectId)
-      .then((data) => {
-        setPacks(data.packs);
-        setLegacyCopies(data.legacyCopies ?? []);
-      })
-      .catch((e) => {
-        setPacks((prev) => prev ?? []);
-        show('error', t('toolkit.loadFailed', { error: errorText(e) }));
-      });
-    // user 档行 = 全局视图 CC 包行的启停状态源（项目视图不拉）。
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['toolkit', projectId] });
     if (scope === 'user') {
-      api.listPluginState(projectId).then(setPluginRows).catch(() => {});
+      void queryClient.invalidateQueries({ queryKey: ['plugin-state', projectId] });
     }
-  }, [projectId, scope, t, show]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  };
 
   // 任一客户端开了/卸了工具包后服务端推 invalidate('toolkit') → 重拉当前项目。
-  // （本组件的开关回调仍会自己 refresh 一次，那是乐观路径；这条覆盖别的页签。）
-  useEffect(() => registerInvalidator('toolkit', refresh), [refresh]);
+  useEffect(
+    () => registerInvalidator('toolkit', () => {
+      void queryClient.invalidateQueries({ queryKey: ['toolkit', projectId] });
+    }),
+    [projectId, queryClient],
+  );
+  useEffect(() => {
+    if (toolkitQuery.isError && toolkitQuery.data === undefined) {
+      show('error', t('toolkit.loadFailed', { error: errorText(toolkitQuery.error) }));
+    }
+  }, [toolkitQuery.isError, toolkitQuery.data, toolkitQuery.error, show, t]);
 
   const toggle = async (pack: ToolkitPack, enabled: boolean): Promise<void> => {
     const key = rowKey(pack);
@@ -159,13 +169,17 @@ export function ToolkitSection({
   };
 
   /** user 档启停覆写循环（inherit → on → off）：状态源 = 服务端行的 enable。 */
-  const cycleUserEnable = async (pack: ToolkitPack, next: EnableOverride): Promise<void> => {
+  const cycleUserEnable = async (
+    pack: ToolkitPack,
+    next: EnableOverride,
+    harness: Harness,
+  ): Promise<void> => {
     const key = rowKey(pack);
     if (rowBusy(key)) return;
     await fb.run(
       key,
       async () => {
-        await api.putPluginState(projectId, 'claude', pack.key!, 'user', next);
+        await api.putPluginState(projectId, harness, pack.key!, 'user', next);
         refresh();
       },
       { fail: (e) => t('toolkit.toggleFailed', { error: errorText(e) }) },
@@ -250,8 +264,15 @@ export function ToolkitSection({
     // user 视图（全局配置区）的 CC 落地包（行带注册键）：改走 user 档安装 +
     // user 档启停覆写（拍板 7-5/7-6）；表面/weave 包无插件安装档语义，维持原管线。
     const userManaged = scope === 'user' && !!p.key;
-    const userRow = userManaged
-      ? pluginRows.find((r) => r.harness === 'claude' && r.key === p.key && r.scope === 'user')
+    const userHarness = userManaged
+      ? p.targets.find((h) =>
+          pluginRows.some((r) => r.harness === h && r.key === p.key && r.scope === 'user'),
+        ) ?? p.targets[0]
+      : undefined;
+    const userRow = userHarness
+      ? pluginRows.find(
+          (r) => r.harness === userHarness && r.key === p.key && r.scope === 'user',
+        )
       : undefined;
     const userState: EnableOverride = userRow?.enable ?? 'inherit';
     const active = userManaged ? (userRow?.effective ?? false) : p.enabled;
@@ -332,7 +353,10 @@ export function ToolkitSection({
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() => void cycleUserEnable(p, NEXT_STATE[userState])}
+                onClick={() => {
+                  if (!userHarness) return;
+                  void cycleUserEnable(p, NEXT_STATE[userState], userHarness);
+                }}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-10 font-medium disabled:cursor-not-allowed [&_svg]:pointer-events-none',
                   userState === 'on'

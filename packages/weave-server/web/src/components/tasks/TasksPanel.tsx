@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Harness } from '@weavecode/core/harness';
 import {
   api,
@@ -376,22 +377,20 @@ export function TasksPanel({
   // 消息能力矩阵（服务端 MessagingSurface 纯派生）：按钮门控与弹窗模式选项的
   // 唯一真源——web 只渲染不判定，不写死 harness 白名单。完整表不过滤（不支持
   // 的面也在），行内各按钮按字段自取。
-  const [messagingCaps, setMessagingCaps] = useState<MessagingCapability[] | null>(null);
+  const queryClient = useQueryClient();
+  const messagingQuery = useQuery({
+    queryKey: ['messaging-capabilities'],
+    queryFn: () => api.messagingCapabilities(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const messagingCaps: MessagingCapability[] | null = messagingQuery.data?.capabilities ?? null;
   // prompt 长度策略（core 常量的服务端投影）：输入框预检与「将整块粘贴」提示都用它
-  const [promptLimits, setPromptLimits] = useState<PromptLimits | null>(null);
+  const promptLimits: PromptLimits | null = messagingQuery.data?.promptLimits ?? null;
   const refreshMessagingCaps = useCallback(() => {
-    api
-      .messagingCapabilities()
-      .then((r) => {
-        setMessagingCaps(r.capabilities);
-        setPromptLimits(r.promptLimits);
-      })
-      .catch(() => {});
-  }, []);
+    void queryClient.invalidateQueries({ queryKey: ['messaging-capabilities'] });
+  }, [queryClient]);
 
-  useEffect(() => {
-    refreshMessagingCaps();
-  }, [refreshMessagingCaps]);
   // prompt 列合成终端通道（随 settings 变）——设置保存推 invalidate('settings')
   // 帧，接到重拉上，按钮门控不卡旧值。
   useEffect(
@@ -406,13 +405,16 @@ export function TasksPanel({
 
   // 空闲订阅面（批 2）：全部 pending，面板只渲染本 dashboard 订的行
   //（watcherSessionId === null）——会话订阅由服务端注入通知，不占铃铛。
-  const [watches, setWatches] = useState<SessionWatchRow[] | null>(null);
+  const watchesQuery = useQuery({
+    queryKey: ['session-watches'],
+    queryFn: () => api.listSessionWatches(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const watches: SessionWatchRow[] | null = watchesQuery.data ?? null;
   const refreshWatches = useCallback(() => {
-    api.listSessionWatches().then(setWatches).catch(() => {});
-  }, []);
-  useEffect(() => {
-    refreshWatches();
-  }, [refreshWatches]);
+    void queryClient.invalidateQueries({ queryKey: ['session-watches'] });
+  }, [queryClient]);
   const dashboardWatches = useMemo(() => {
     const m = new Map<string, SessionWatchRow>();
     for (const w of watches ?? []) {
@@ -562,17 +564,21 @@ export function TasksPanel({
 
   /** 终端预设（设置页选项，默认 web）：`web` = 会话起在 Runtime Host、右栏同区
    *  在对话与终端之间切换；其他 preset 仍是外部终端窗口（null = 还没取到）。 */
-  const [terminalPreset, setTerminalPreset] = useState<TerminalPreset | null>(null);
-  useEffect(() => {
-    const load = (): void => {
-      void api
-        .getDaemonSettings()
-        .then((b) => setTerminalPreset(b.settings.terminal.preset))
-        .catch(() => {});
-    };
-    load();
-    return registerInvalidator('settings', load);
-  }, []);
+  const settingsQuery = useQuery({
+    queryKey: ['daemon-settings'],
+    queryFn: () => api.getDaemonSettings(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const terminalPreset: TerminalPreset | null =
+    settingsQuery.data?.settings.terminal.preset ?? null;
+  useEffect(
+    () =>
+      registerInvalidator('settings', () => {
+        void queryClient.invalidateQueries({ queryKey: ['daemon-settings'] });
+      }),
+    [queryClient],
+  );
   const webMode = terminalPreset === 'web';
 
   /** worktree 隔离（B5 最小切片）：弹层里的开关态，面板重开不丢；下一次起会话生效。 */
@@ -850,7 +856,7 @@ export function TasksPanel({
           localStorage.removeItem(`weave:pane-term-carry:${sid}`);
           const row = projectSessions?.find((s) => s.sessionId === sid);
           if (row?.webInstanceId === inst) {
-            const res = openPane({ instanceId: inst, label: harnessUiOf((row.harness ?? 'claude') as Harness).label, slot: 'panel', sessionId: sid, projectId }, { reclaim: true });
+            const res = openPane({ instanceId: inst, label: row.harness ? harnessUiOf(row.harness).label : sid, slot: 'panel', sessionId: sid, projectId }, { reclaim: true });
             if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
           }
         }
@@ -934,7 +940,7 @@ export function TasksPanel({
         `openTerm:${sessionId}`,
         async () => {
           const row = sessionsRef.current?.find((s) => s.sessionId === sessionId);
-          const label = harnessUiOf((row?.harness ?? 'claude') as Harness).label;
+          const label = row?.harness ? harnessUiOf(row.harness).label : sessionId;
           // 有活实例（Web 终端 preset 下的会话就在 Runtime Host 里）→ 直接进 TUI。
           if (row?.webInstanceId) {
             showWebTerminal(sessionId, row.webInstanceId, label);

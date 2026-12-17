@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BaseEdge,
   Controls,
@@ -37,7 +38,6 @@ import {
   type LifecycleGroup,
 } from '@/components/tasks/build-lifecycle-groups';
 import { HARNESS_LIFECYCLE, isCompactionEnd } from '@/components/tasks/lifecycle';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
 import type { Harness, HarnessLifecycle } from '@weavecode/core/harness';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { CanvasBackground, useCanvasTintClass } from '@/components/CanvasBackground';
@@ -158,9 +158,9 @@ export interface LaidEdge {
 export function layoutMindmap(
   groups: LifecycleGroup[],
   expanded: ReadonlySet<string>,
-  ruleInfo: ReadonlyMap<string, RuleInfo> = new Map(),
-  sessionModel?: string,
-  lifecycle: HarnessLifecycle = HARNESS_LIFECYCLE[HARNESS_ORDER[0] ?? 'claude'],
+  ruleInfo: ReadonlyMap<string, RuleInfo>,
+  sessionModel: string | undefined,
+  lifecycle: HarnessLifecycle,
 ): { nodes: LaidNode[]; edges: LaidEdge[] } {
   interface TNode {
     key: string;
@@ -1011,11 +1011,36 @@ export function LifecycleMindmap({
 }) {
   const t = useT();
   const tintClass = useCanvasTintClass();
+  const queryClient = useQueryClient();
   /** 生命周期表按会话 harness 取（D7——分组差异是 harness 知识，不写死 claude）。 */
-  const lifecycle = HARNESS_LIFECYCLE[harness ?? HARNESS_ORDER[0] ?? 'claude'];
-  const [events, setEvents] = useState<HookEventRow[] | null>(null);
-  const [dispatches, setDispatches] = useState<HookDispatch[] | null>(null);
-  const [ruleInfo, setRuleInfo] = useState<Map<string, RuleInfo>>(new Map());
+  const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
+  const eventsQuery = useQuery({
+    queryKey: ['session-hooks', projectId, sessionId, 300],
+    queryFn: () => api.listSessionHooks(projectId, sessionId, 300),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const dispatchesQuery = useQuery({
+    queryKey: ['hook-dispatches', 200],
+    queryFn: () => api.listHookDispatches({ limit: 200 }),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const rulesQuery = useQuery({
+    queryKey: ['hooks-rules', 'project', projectId],
+    queryFn: () => api.listHooksRules(projectId),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const events: HookEventRow[] | null = eventsQuery.data ?? null;
+  const dispatches: HookDispatch[] | null = dispatchesQuery.data ?? null;
+  const ruleInfo = useMemo(
+    () =>
+      new Map(
+        (rulesQuery.data ?? []).map((r) => [r.id, { name: r.name, handlerType: r.handler.type }]),
+      ),
+    [rulesQuery.data],
+  );
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   /** 新建指令入场闪烁的节点 key（900ms 摘除）。 */
   const [flashKey, setFlashKey] = useState<string | null>(null);
@@ -1024,33 +1049,13 @@ export function LifecycleMindmap({
   const flashTimer = useRef<number | null>(null);
   const refreshTimer = useRef<number | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [ev, ds, rs] = await Promise.all([
-        api.listSessionHooks(projectId, sessionId, 300),
-        api.listHookDispatches({ limit: 200 }),
-        api.listHooksRules(projectId),
-      ]);
-      setEvents(ev);
-      setDispatches(ds);
-      setRuleInfo(
-        new Map(rs.map((r) => [r.id, { name: r.name, handlerType: r.handler.type }])),
-      );
-    } catch {
-      // daemon 未连：保持上次数据
-    }
-  }, [projectId, sessionId]);
-
   useEffect(() => {
-    setEvents(null);
-    setDispatches(null);
     // 单组模式根默认展开（进入即见该 prompt 的事件序）；会话模式全折叠。
     setExpanded(focusGroupId ? new Set([`g:${focusGroupId}`]) : new Set());
     setDetailNode(null);
-    void load();
-  }, [load, focusGroupId]);
+  }, [focusGroupId]);
 
-  // SSE：指令帧 → 闪烁新建节点 + 500ms 防抖重拉（事件与指令一起刷新）。
+  // SSE：指令帧 → 闪烁新建节点 + 500ms 防抖失效重拉（事件与指令一起刷新）。
   useEffect(() => {
     const onHook = (frame: HookFrame): void => {
       if (frame.kind === 'dispatch.created' && frame.dispatchId != null) {
@@ -1059,7 +1064,11 @@ export function LifecycleMindmap({
         flashTimer.current = window.setTimeout(() => setFlashKey(null), 900);
       }
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-      refreshTimer.current = window.setTimeout(() => void load(), 500);
+      refreshTimer.current = window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['session-hooks', projectId, sessionId] });
+        void queryClient.invalidateQueries({ queryKey: ['hook-dispatches'] });
+        void queryClient.invalidateQueries({ queryKey: ['hooks-rules', 'project', projectId] });
+      }, 500);
     };
     const off = subscribeHook(onHook);
     return () => {
@@ -1067,13 +1076,13 @@ export function LifecycleMindmap({
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
     };
-  }, [load]);
+  }, [projectId, sessionId, queryClient]);
 
   const groups = useMemo(() => {
     // 单组直传：调用方的组就是权威切片（含翻页加载的更早事件），
     // 不再按本组件自拉的最新 300 窗口重建——历史组 id 不在窗口内会过滤落空。
     if (focusGroupId && focusGroup) return [focusGroup];
-    if (!events || !dispatches) return [];
+    if (!events || !dispatches || !lifecycle) return [];
     const eventIds = new Set(events.map((e) => e.id));
     // 归本会话的指令 + 由本会话事件触发但尚未投送（sessionId null）的指令。
     // 服务端指令池按最新在前返回——归组前升序，组内子节点才与事件同为时间升序。
@@ -1107,7 +1116,10 @@ export function LifecycleMindmap({
   }, [events]);
 
   const laid = useMemo(
-    () => layoutMindmap(groups, expanded, ruleInfo, sessionModel, lifecycle),
+    () =>
+      lifecycle
+        ? layoutMindmap(groups, expanded, ruleInfo, sessionModel, lifecycle)
+        : { nodes: [], edges: [] },
     [groups, expanded, ruleInfo, sessionModel, lifecycle],
   );
 

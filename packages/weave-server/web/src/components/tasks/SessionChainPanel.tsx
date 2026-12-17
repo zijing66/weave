@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Input } from '../ui/input';
 import { api, type HookEventRow, type HookRule } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { subscribeHook, type HookFrame } from '@/lib/sse';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
 import { Badge } from '@/components/ui/badge';
 import { Combobox } from '@/components/ui/combobox';
 import { formatTime, sessionLabel } from '@/lib/hook-payload';
@@ -47,58 +47,59 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
   const fb = useActionFeedback();
   const { show } = useToast();
   const { sessions, statuses, questions, dispatches, refresh: refreshStatus } = useSessionStatus();
-  const [, setError] = useState<string | null>(null);
-  const [events, setEvents] = useState<HookEventRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [rules, setRules] = useState<HookRule[]>([]);
+  const queryClient = useQueryClient();
+  const eventsQuery = useInfiniteQuery({
+    queryKey: ['session-hooks', projectId, sessionId],
+    queryFn: ({ pageParam }) => api.listSessionHooks(projectId, sessionId, 300, pageParam),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (lastPage, allPages) => {
+      if (lastPage.length < 300) return undefined;
+      const seen = new Set<number>();
+      for (const page of allPages.slice(0, -1)) for (const e of page) seen.add(e.id);
+      if (lastPage.every((e) => seen.has(e.id))) return undefined;
+      const ids = allPages.flat().map((e) => e.id);
+      return ids.length > 0 ? Math.min(...ids) : undefined;
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
+  const rulesQuery = useQuery({
+    queryKey: ['hooks-rules', 'project', projectId],
+    queryFn: () => api.listHooksRules(projectId),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const events = useMemo(() => {
+    const map = new Map<number, HookEventRow>();
+    for (const page of eventsQuery.data?.pages ?? []) for (const e of page) map.set(e.id, e);
+    return [...map.values()].sort((a, b) => a.id - b.id);
+  }, [eventsQuery.data]);
+  const loading = eventsQuery.isFetching;
+  const rules: HookRule[] = rulesQuery.data ?? [];
   /** 展开组：'' = 默认全折叠（画布点击才按需挂载），其余 = 固定该组。 */
   const [expandedGroupId, setExpandedGroupId] = useState<string>('');
   /** 组头列表滚动窗口：默认最新 10 条，向上滚动/点击加载更早（折叠条级）。 */
   const [groupWindow, setGroupWindow] = useState(10);
   /** 折叠条搜索：按组头可见文字过滤（开组 prompt 为主）；空串 = 不过滤。 */
   const [search, setSearch] = useState('');
-  /** 事件游标已翻到最早（最新窗口不满一条完整批，或更早批次拉空）。 */
-  const [olderExhausted, setOlderExhausted] = useState(false);
   /** 事件链滚动列表（拉动加载要现读它的位置）。 */
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const row = sessions?.find((s) => s.sessionId === sessionId) ?? null;
   const status = statuses.get(sessionId) ?? 'open';
   const harness = row?.harness ?? null;
-  const lifecycle = HARNESS_LIFECYCLE[harness ?? HARNESS_ORDER[0] ?? 'claude'];
+  const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
   const entry = questions.get(sessionId) ?? null;
   const [answerOpen, setAnswerOpen] = useState(false);
-
-  const refreshEvents = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await api.listSessionHooks(projectId, sessionId);
-      // SSE 刷新只替换「最新窗口」尾部，保留已向前翻到的更早批次——否则长 turn
-      // 把窗口截成尾巴时，补拉永远被下一条 hook 帧打回原点、收不了敛。
-      setEvents((prev) => {
-        if (prev.length === 0) return list;
-        const head = list[0]?.id ?? Number.POSITIVE_INFINITY;
-        return [...prev.filter((x) => x.id < head), ...list];
-      });
-      // 已翻到最早后不再被满批窗口「复活」；不满一批 = 确实到头。
-      setOlderExhausted((was) => was || list.length < 300);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId, sessionId]);
+  const olderExhausted = eventsQuery.data ? !eventsQuery.hasNextPage : false;
 
   useEffect(() => {
-    setEvents([]);
-    setOlderExhausted(false);
     setExpandedGroupId('');
     setGroupWindow(10);
     setSearch('');
-    void refreshEvents();
-  }, [refreshEvents]);
+  }, [sessionId]);
 
-  // 本会话的 hook 帧 → 防抖刷新事件链（只认自己 sessionId，不因别的会话抖动）。
+  // 本会话的 hook 帧 → 防抖失效事件链（只认自己 sessionId，不因别的会话抖动）。
   useEffect(() => {
     let refreshTimer: number | null = null;
     const onHook = (f: HookFrame): void => {
@@ -106,15 +107,11 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null;
-        void refreshEvents();
+        void queryClient.invalidateQueries({ queryKey: ['session-hooks', projectId, sessionId] });
       }, 500);
     };
     return subscribeHook(onHook);
-  }, [refreshEvents, sessionId]);
-
-  useEffect(() => {
-    api.listHooksRules(projectId).then(setRules).catch(() => {});
-  }, [projectId]);
+  }, [projectId, sessionId, queryClient]);
 
   const dispatchBySession = useMemo(() => {
     const m = new Map<string, (typeof dispatches)[number][]>();
@@ -129,10 +126,12 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
 
   const groups = useMemo(
     () =>
-      buildLifecycleGroups(events, dispatchBySession.get(sessionId) ?? [], lifecycle)
-        .filter((g) => g.id !== ORPHAN_GROUP_ID)
-        // 头部截断未翻完时，preSession 组是上一 turn 尾巴的窗口伪影——翻到底后才是真会话引导。
-        .filter((g) => !(g.preSession && !olderExhausted)),
+      lifecycle
+        ? buildLifecycleGroups(events, dispatchBySession.get(sessionId) ?? [], lifecycle)
+            .filter((g) => g.id !== ORPHAN_GROUP_ID)
+            // 头部截断未翻完时，preSession 组是上一 turn 尾巴的窗口伪影——翻到底后才是真会话引导。
+            .filter((g) => !(g.preSession && !olderExhausted))
+        : [],
     [events, dispatchBySession, sessionId, olderExhausted, lifecycle],
   );
 
@@ -188,29 +187,9 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
       setGroupWindow((w) => w + 10);
       return;
     }
-    if (!canLoadOlderEvents) return;
-    try {
-      const older = await api.listSessionHooks(projectId, sessionId, 300, events[0]?.id);
-      if (older.length === 0) {
-        setOlderExhausted(true);
-        return;
-      }
-      // 去重：旧版 daemon 忽略 beforeId 返回重复窗口时按 id 收敛（幂等）。
-      const seen = new Set(events.map((x) => x.id));
-      const fresh = older.filter((x) => !seen.has(x.id));
-      if (fresh.length === 0) {
-        setOlderExhausted(true);
-        return;
-      }
-      if (older.length < 300) setOlderExhausted(true);
-      setEvents((prev) => {
-        const ids = new Set(prev.map((x) => x.id));
-        return [...older.filter((x) => !ids.has(x.id)), ...prev];
-      });
-      setGroupWindow((w) => w + 10);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    if (!canLoadOlderEvents || eventsQuery.isFetchingNextPage) return;
+    await eventsQuery.fetchNextPage();
+    setGroupWindow((w) => w + 10);
   };
   /** 拉动加载（向下那头）：触底后继续滚/拖才取更早，且一拉只取一批。 */
   const pull = usePullLoad({

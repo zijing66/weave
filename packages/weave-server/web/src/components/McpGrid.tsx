@@ -47,9 +47,9 @@ export function McpGrid({
   /** Update info already filtered to this mode's scope. */
   updates?: McpUpdate[];
   empty: string;
-  onUninstallMcp: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
-  /** 开关切换只交语义（名字 + 下一态），落盘与刷新由 App 统一负责。 */
-  onCycleMcpEnable: (name: string, next: EnableOverride) => void | Promise<void>;
+  onUninstallMcp: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
+  /** 开关切换只交语义（名字 + 下一态 + harness），落盘与刷新由 App 统一负责。 */
+  onCycleMcpEnable: (name: string, next: EnableOverride, harness: AssetAgent) => void | Promise<void>;
 }) {
   const t = useT();
   // 按钮本体自持三态反馈：卸载/开关 loading 转圈 + 失败 toast。
@@ -59,9 +59,13 @@ export function McpGrid({
   const cycleEnable = (row: McpRow): void => {
     const key = `mcp-enable:${row.key}`;
     if (fb.stateOf(key) === 'loading') return;
-    void fb.run(key, async () => onCycleMcpEnable(row.key, NEXT_STATE[row.enable ?? 'inherit']), {
-      fail: (e) => t('mcp.enableFailed', { error: errorText(e) }),
-    });
+    void fb.run(
+      key,
+      async () => onCycleMcpEnable(row.key, NEXT_STATE[row.enable ?? 'inherit'], row.harness),
+      {
+        fail: (e) => t('mcp.enableFailed', { error: errorText(e) }),
+      },
+    );
   };
 
   if (rows.length === 0) {
@@ -72,9 +76,9 @@ export function McpGrid({
     );
   }
 
-  const isOutdated = (name: string, agent?: AssetAgent) =>
+  const isOutdated = (name: string, harness: AssetAgent) =>
     !!updates?.find(
-      (u) => u.name === name && u.outdated && (u.agent ?? 'claude') === (agent ?? 'claude'),
+      (u) => u.name === name && u.outdated && u.harness === harness,
     );
 
   return (

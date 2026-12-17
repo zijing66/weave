@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  skillSourceRuntime,
   type AssetAgent,
   type AssetEntry,
   type AssetScope,
@@ -44,8 +43,8 @@ export interface SkillRow {
   source?: GlobalSkillSource;
   /** `plugin@marketplace` for plugin-sourced global skills. */
   pluginKey?: string;
-  /** Runtime surface the skill is installed on (project rows only). */
-  agent?: AssetAgent;
+  /** Harness surface the skill is installed on. */
+  harness: AssetAgent;
   /** 装面形态（服务端 lstat 判定，仅陈述事实）。 */
   form?: 'link' | 'copy';
   /** SKILL.md frontmatter description（缺/坏 → 缺位，不摆摘要行）。 */
@@ -58,15 +57,16 @@ export interface SkillRow {
 export type OpenDetailFn = (
   name: string,
   scope: AssetScope,
-  source?: GlobalSkillSource,
-  pluginKey?: string,
-  agent?: AssetAgent,
+  source: GlobalSkillSource | undefined,
+  pluginKey: string | undefined,
+  harness: AssetAgent,
 ) => void;
 
 /** A labelled group of skills (global view only). Plugin groups carry enable
  * state + a runtime so the toggle can write back to the host config. */
 export interface SkillGroup {
   label: string;
+  harness: AssetAgent;
   source: GlobalSkillSource;
   /** `plugin@marketplace` for plugin groups; undefined for personal groups. */
   pluginKey?: string;
@@ -95,11 +95,6 @@ export interface GroupScopeState {
   /** 行随身判据（与 server PUT 同分支）：非空 = 有安装面的 harness →
    *  三档三态循环；空 = 仅启用面 harness → on/off 布尔循环。 */
   installScopes: readonly ToolScope[];
-}
-
-/** 插件组的写回 harness（个人组无；由来源前缀派生，不写死两 harness）。 */
-function groupRuntime(source: GlobalSkillSource): PluginRuntime | null {
-  return source.endsWith('-plugin') ? skillSourceRuntime(source) : null;
 }
 
 /** 三态循环 inherit → on → off（仅启用面 harness 走 on ↔ off 二态，见下）。 */
@@ -140,7 +135,7 @@ function SkillCard({
   /** Read-only context (project view showing global skills): show a 全局 tag,
    * never an uninstall button. */
   readOnly?: boolean;
-  onUninstallSkill: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
+  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
   onOpenDetail: OpenDetailFn;
 }) {
   const t = useT();
@@ -148,7 +143,7 @@ function SkillCard({
   // 成功/失败一律 toast——handler（App）失败必抛，文案在按钮这里给。
   const { show } = useToast();
   const fb = useActionFeedback();
-  const uninstallKey = `skill-uninstall:${row.scope}:${row.agent ?? 'claude'}:${row.name}`;
+  const uninstallKey = `skill-uninstall:${row.scope}:${row.harness ?? ''}:${row.name}`;
   const uninstallState = fb.stateOf(uninstallKey);
   // 全局卸载删的是用户技能位上的真文件（副本会递归删），破坏性 → 先确认；
   // 项目卸载维持现状直删。
@@ -157,7 +152,7 @@ function SkillCard({
     void fb.run(
       uninstallKey,
       async () => {
-        await onUninstallSkill(row.name, row.scope, row.agent);
+        await onUninstallSkill(row.name, row.scope, row.harness!);
         show('success', t('skillGrid.uninstalled', { name: row.name }));
       },
       { fail: (e) => t('errors.uninstallFailed', { error: errorText(e) }) },
@@ -172,13 +167,13 @@ function SkillCard({
         <Tooltip label={t('skillGrid.openDetail', { name: row.name })} className="flex-1 min-w-0">
           <button
             onClick={() =>
-              onOpenDetail(row.name, row.scope, row.source, row.pluginKey, row.agent)
+              onOpenDetail(row.name, row.scope, row.source, row.pluginKey, row.harness)
             }
             className="flex w-full items-center gap-2 text-left min-w-0 max-lg:flex-wrap"
           >
           <FileCode className="h-3.5 w-3.5 shrink-0 text-blue-400" />
           <CardTitle className="truncate">{row.name}</CardTitle>
-          <AgentBadge agent={row.agent} className="ml-1" />
+          <AgentBadge agent={row.harness} className="ml-1" />
           {readOnly ? (
             <Badge variant="settings" className="ml-1">
               {t('skillGrid.globalTag')}
@@ -281,17 +276,17 @@ export function SkillGrid({
   /** Update info already filtered to this mode's scope. */
   updates?: SkillUpdate[];
   empty: string;
-  onUninstallSkill: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
+  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
   onOpenDetail: OpenDetailFn;
   /** 三档启用覆写循环（§4 ②推广）：交语义（档位 + 下一态），落盘与刷新由 App 统一。 */
   onCyclePluginState?: (
-    runtime: PluginRuntime,
+    harness: PluginRuntime,
     key: string,
     scope: ToolScope,
     state: EnableOverride,
   ) => void | Promise<void>;
   /** 卸载 CC 插件包（harness 级，按注册键）；仅 claude-plugin 组消费。 */
-  onUninstallPlugin?: (runtime: PluginRuntime, key: string) => void | Promise<void>;
+  onUninstallPlugin?: (harness: PluginRuntime, key: string) => void | Promise<void>;
 }) {
   const t = useT();
   const findUpdate = (name: string) => updates?.find((u) => u.name === name);
@@ -396,18 +391,18 @@ function PackBlock({
   collapsed: boolean;
   onToggle: () => void;
   findUpdate: (name: string) => SkillUpdate | undefined;
-  onUninstallSkill: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
+  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
   onOpenDetail: OpenDetailFn;
   /** 三档启用覆写循环（§4 ②推广）：交语义（档位 + 下一态），落盘与刷新由 App 统一。 */
   onCyclePluginState?: (
-    runtime: PluginRuntime,
+    harness: PluginRuntime,
     key: string,
     scope: ToolScope,
     state: EnableOverride,
   ) => void | Promise<void>;
   /** 卸载插件包（harness 级，按注册键）；无安装面的 harness（如 codex）门控在
    *  installSurface（installScopes 非空才出按钮）。 */
-  onUninstallPlugin?: (runtime: PluginRuntime, key: string) => void | Promise<void>;
+  onUninstallPlugin?: (harness: PluginRuntime, key: string) => void | Promise<void>;
   readOnly?: boolean;
 }) {
   const t = useT();
@@ -415,7 +410,7 @@ function PackBlock({
   const { show } = useToast();
   const [confirming, setConfirming] = useState(false);
   const isPlugin = group.source.endsWith('-plugin');
-  const runtime = groupRuntime(group.source);
+  const harness = group.harness;
   // A pack is atomic — its plugin is either enabled or not — so this is either
   // all of its skills or none. Shown anyway so every level reads alike.
   const stats = countEffectiveSkills([group]);
@@ -424,7 +419,7 @@ function PackBlock({
   // 逐档循环钮：视图相关档由 CategoryDetail 按摆放元数据随组携带（全局 =
   // user，项目 = project/local），此处不写死档位。
   const canCycle =
-    isPlugin && !!runtime && !!onCyclePluginState && (group.scopeStates?.length ?? 0) > 0;
+    isPlugin && !!harness && !!onCyclePluginState && (group.scopeStates?.length ?? 0) > 0;
   const packUninstallKey = `pack-uninstall:${group.pluginKey ?? '-'}`;
   const packUninstallState = fb.stateOf(packUninstallKey);
   const runUninstallPack = () => {
@@ -432,7 +427,7 @@ function PackBlock({
     void fb.run(
       packUninstallKey,
       async () => {
-        await onUninstallPlugin(runtime!, group.pluginKey!);
+        await onUninstallPlugin(harness, group.pluginKey!);
         show('success', t('skillGrid.packUninstalled', { label: group.label }));
       },
       { fail: (e) => t('errors.uninstallFailed', { error: errorText(e) }) },
@@ -471,7 +466,7 @@ function PackBlock({
         <Badge variant={isPlugin ? 'mcp' : 'skill'} className="ml-1">
           {isPlugin ? t('skillGrid.plugin') : t('repo.local')}
         </Badge>
-        <AgentBadge agent={skillSourceRuntime(group.source) ?? undefined} />
+        <AgentBadge agent={group.harness} />
         <EffectivePill effective={stats.effective} total={stats.total} />
         {/* 逐档启用覆写循环钮（§4 ②推广）——真 <button>；外层行是 div 避免按钮嵌套。
          * 档位集随组由摆放元数据决定（全局 = user，项目 = project/local），
@@ -479,7 +474,7 @@ function PackBlock({
         {canCycle && (
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {group.scopeStates!.map((s) => {
-              const stateKey = `plugin-state:${runtime}:${group.pluginKey}:${s.scope}`;
+              const stateKey = `plugin-state:${harness}:${group.pluginKey}:${s.scope}`;
               return (
                 <Tooltip
                   key={s.scope}
@@ -497,7 +492,7 @@ function PackBlock({
                       void fb.run(
                         stateKey,
                         async () => {
-                          await onCyclePluginState!(runtime!, group.pluginKey!, s.scope, nextStateOf(s));
+                          await onCyclePluginState!(harness, group.pluginKey!, s.scope, nextStateOf(s));
                         },
                         { fail: (err) => t('errors.pluginToggleFailed', { error: errorText(err) }) },
                       );
@@ -558,7 +553,7 @@ function PackBlock({
             <div className="grid grid-cols-1 gap-3 items-start lg:grid-cols-2">
               {group.skills.map((s) => (
                 <SkillCard
-                  key={`${s.scope}-${s.agent ?? 'claude'}-${s.name}`}
+                  key={`${s.scope}-${s.harness ?? ''}-${s.name}`}
                   row={s}
                   update={findUpdate(s.name)}
                   canUninstall={false}
@@ -594,15 +589,15 @@ function GroupedSkills({
 }: {
   groups: SkillGroup[];
   updates?: SkillUpdate[];
-  onUninstallSkill: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
+  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
   onOpenDetail: OpenDetailFn;
   onCyclePluginState?: (
-    runtime: PluginRuntime,
+    harness: PluginRuntime,
     key: string,
     scope: ToolScope,
     state: EnableOverride,
   ) => void | Promise<void>;
-  onUninstallPlugin?: (runtime: PluginRuntime, key: string) => void | Promise<void>;
+  onUninstallPlugin?: (harness: PluginRuntime, key: string) => void | Promise<void>;
   /** Read-only context (project view): no pack uninstall, cards tagged 全局；
    *  逐档启用覆写（project/local）仍可写（拍板 7-7：项目下方两档控制）。 */
   readOnly?: boolean;
@@ -738,7 +733,7 @@ function GroupedSkills({
                           .flatMap((g) => g.skills)
                           .map((s) => (
                             <SkillCard
-                              key={`${s.scope}-${s.agent ?? 'claude'}-${s.name}`}
+                              key={`${s.scope}-${s.harness ?? ''}-${s.name}`}
                               row={s}
                               update={findUpdate(s.name)}
                               canUninstall={!readOnly}
@@ -782,24 +777,24 @@ function GroupedSkills({
 /** Group project-scope skill files by their containing skill directory.
  * The `<harness-root>/skills/<name>/` shape is harness-agnostic (first path
  * segment = the harness root); the agent is taken from the server-set
- * `AssetEntry.agent` (never guessed from the path). Rows are keyed by
- * agent + name so two harnesses' same-named skills stay distinct. */
+ * `AssetEntry.harness` (never guessed from the path). Rows are keyed by
+ * harness + name so two harnesses' same-named skills stay distinct. */
 export function groupSkillRows(assets: AssetEntry[]): SkillRow[] {
-  const m = new Map<string, { name: string; agent?: AssetAgent; files: AssetEntry[]; description?: string }>();
+  const m = new Map<string, { name: string; harness: AssetAgent; files: AssetEntry[]; description?: string }>();
   for (const a of assets) {
     const match = a.relPath.match(/^[^/]+\/skills\/([^/]+)\//);
-    if (!match) continue;
+    if (!match || !a.harness) continue;
     const name = match[1];
-    const key = `${a.agent ?? ''}\u0000${name}`;
-    const entry = m.get(key) ?? { name, agent: a.agent, files: [] as AssetEntry[], description: a.description };
+    const key = `${a.harness}\u0000${name}`;
+    const entry = m.get(key) ?? { name, harness: a.harness, files: [] as AssetEntry[], description: a.description };
     entry.files.push(a);
     m.set(key, entry);
   }
   return [...m.values()]
-    .map(({ name, agent, files, description }) => ({
+    .map(({ name, harness, files, description }) => ({
       name,
       scope: 'project' as AssetScope,
-      agent,
+      harness,
       files,
       ...(description ? { description } : {}),
     }))

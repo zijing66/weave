@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileWarning, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { parse as parseToml } from 'smol-toml';
 import {
@@ -10,7 +11,7 @@ import {
   type ConfigView,
 } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
-import { HARNESS_ORDER, harnessUiOf } from '@/lib/harness-meta';
+import { harnessUiOf } from '@/lib/harness-meta';
 import {
   buildConfigTree,
   matchesQuery,
@@ -100,23 +101,38 @@ export function HarnessConfigPanel({
   const { show: showToast } = useToast();
   // 按钮本体自持三态反馈（loading 转圈 / success 打勾 / 失败 toast），与全站统一
   const fb = useActionFeedback();
+  const queryClient = useQueryClient();
   // 'all' 页签要落到一个真有配置面的 harness 上：面清单由 /capabilities 派生
-  const [configHarnesses, setConfigHarnesses] = useState<Harness[] | null>(null);
-  useEffect(() => {
-    void api
-      .capabilities()
-      .then((caps) => setConfigHarnesses(caps.config ?? []))
-      .catch(() => setConfigHarnesses([]));
-  }, []);
-  const target: Harness =
-    harness !== 'all' ? harness : (configHarnesses?.[0] ?? HARNESS_ORDER[0]);
+  const capsQuery = useQuery({
+    queryKey: ['capabilities'],
+    queryFn: () => api.capabilities(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const configHarnesses: Harness[] = capsQuery.data?.config ?? [];
+  const target: Harness | undefined =
+    harness !== 'all' ? harness : configHarnesses[0];
 
   const [fileSelf, setFile] = useState<ConfigFileId>(projectId != null ? 'project' : 'user');
   // 受控档位：给了就跟随；没给组件自管
   const file = controlledFile ?? fileSelf;
   const manage = variant === 'manage';
-  const [catalog, setCatalog] = useState<ConfigCatalogResponse | null>(null);
-  const [view, setView] = useState<ConfigView | null>(null);
+  const catalogQuery = useQuery({
+    queryKey: ['harness-config-catalog', target ?? null, file],
+    queryFn: () => api.getConfigCatalog(target!, file),
+    enabled: target !== undefined,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const configQuery = useQuery({
+    queryKey: ['harness-config', target ?? null, file, projectId],
+    queryFn: () => api.getHarnessConfig(target!, file, projectId),
+    enabled: target !== undefined && catalogQuery.data?.supported === true,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const catalog: ConfigCatalogResponse | null = catalogQuery.data ?? null;
+  const view: ConfigView | null = configQuery.data ?? null;
   /** 表单草稿（临时）：树与原始视图都改它，保存才写盘。null = 与 view.values 一致。 */
   const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,23 +158,12 @@ export function HarnessConfigPanel({
 
   const load = useCallback(async () => {
     setError(null);
-    try {
-      const nextCatalog = await api.getConfigCatalog(target, file);
-      setCatalog(nextCatalog);
-      if (!nextCatalog.supported) {
-        setView(null);
-        return;
-      }
-      setView(await api.getHarnessConfig(target, file, projectId));
-      setDraft(null);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, [target, file, projectId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    setDraft(null);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['harness-config-catalog', target ?? null, file] }),
+      queryClient.invalidateQueries({ queryKey: ['harness-config', target ?? null, file, projectId] }),
+    ]);
+  }, [queryClient, target, file, projectId]);
 
   useEffect(() => {
     setRawMode(false);
@@ -234,8 +239,8 @@ export function HarnessConfigPanel({
       'cfg-save',
       async () => {
         const drifted = view.drifted;
-        const res = await api.putConfigValues({ harness: target, file, projectId, values: next ?? {} });
-        setView(res);
+        const res = await api.putConfigValues({ harness: target!, file, projectId, values: next ?? {} });
+        queryClient.setQueryData(['harness-config', target ?? null, file, projectId], res);
         setDraft(null);
         // 漂移下保存 = 外部改动连同本次编辑一起进了存档，得说一声
         if (drifted) showToast('info', t('cfg.driftAbsorbed'));
@@ -265,7 +270,7 @@ export function HarnessConfigPanel({
     if (rawMode && !committed) return;
     try {
       const preview = await api.postConfigPreview({
-        harness: target,
+        harness: target!,
         file,
         projectId,
         values: committed ?? draft ?? view?.values ?? {},
@@ -290,14 +295,14 @@ export function HarnessConfigPanel({
       key,
       async () => {
         const res = await api.postConfigProfile<ConfigView & Record<string, unknown>>({
-          harness: target,
+          harness: target!,
           file,
           projectId,
           ...body,
         });
         if ('values' in res) {
           // 覆盖类动作后表单草稿基于的是旧文件，留着会让树停在覆盖前的内容
-          setView(res);
+          queryClient.setQueryData(['harness-config', target ?? null, file, projectId], res);
           setDraft(null);
         } else await load();
       },
@@ -313,9 +318,9 @@ export function HarnessConfigPanel({
       `cfg-compare:${target_}:${ids.id ?? ids.backupId ?? ''}`,
       async () => {
         const [goal, mine] = await Promise.all([
-          api.postConfigCompare({ harness: target, file, projectId, target: target_, ...ids }),
+          api.postConfigCompare({ harness: target!, file, projectId, target: target_, ...ids }),
           api.postConfigPreview({
-            harness: target,
+            harness: target!,
             file,
             projectId,
             values: draft ?? view?.values ?? {},
@@ -349,7 +354,7 @@ export function HarnessConfigPanel({
       `cfg-saveinto:${id ?? 'new'}`,
       async () => {
         await api.postConfigProfile({
-          harness: target,
+          harness: target!,
           file,
           projectId,
           action: id ? 'save' : 'create',
@@ -371,7 +376,7 @@ export function HarnessConfigPanel({
           requiresConfirm?: boolean;
           liveText: string;
           baselineText: string;
-        }>({ harness: target, file, projectId, action: 'restoreBaseline' });
+        }>({ harness: target!, file, projectId, action: 'restoreBaseline' });
         if (!preview.requiresConfirm) return;
         setDiffState({
           title: t('cfg.restoreTitle'),
@@ -480,6 +485,23 @@ export function HarnessConfigPanel({
     setCollapseSignal((s) => ({ value: open, nonce: s.nonce + 1 }));
   };
 
+  const displayError =
+    error ??
+    (catalogQuery.error
+      ? String(catalogQuery.error)
+      : configQuery.error
+        ? String(configQuery.error)
+        : null);
+
+  if (!target) {
+    return (
+      <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 text-center">
+        <FileWarning className="mx-auto h-8 w-8 text-neutral-600" />
+        <p className="mt-3 text-sm text-neutral-300">{t('cfg.unsupportedHint')}</p>
+      </div>
+    );
+  }
+
   if (catalog && !catalog.supported) {
     return (
       <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 text-center">
@@ -493,10 +515,10 @@ export function HarnessConfigPanel({
   }
 
   if (!catalog || !view) {
-    if (error) {
+    if (displayError) {
       return (
         <div className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-6 text-center text-xs text-neutral-500">
-          {error}
+          {displayError}
         </div>
       );
     }
@@ -609,7 +631,7 @@ export function HarnessConfigPanel({
         </div>
       </div>
 
-      {error && <p className="text-11 text-red-400">{t('cfg.saveFailed', { error })}</p>}
+      {displayError && <p className="text-11 text-red-400">{t('cfg.saveFailed', { error: displayError })}</p>}
 
       {/* 漂移：先看差异；两个方向都要过 diff 确认——文件→基线（采纳外部改动）与 基线→文件（恢复到差异之前） */}
       {view.drifted && (

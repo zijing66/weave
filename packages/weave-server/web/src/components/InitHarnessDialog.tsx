@@ -27,13 +27,13 @@ export function InitHarnessDialog({
   projectName: string;
   /** 已接入清单：这些项禁用展示（不可取消勾选），确认清单不回落它们。 */
   existing?: Harness[];
-  /** 初始勾选（右键补装 = 全量未接入项；缺省 = ['claude'] 首接默认）。 */
+  /** 初始勾选（右键补装 = 全量未接入项；缺省 = 空，不替用户猜）。 */
   initial?: Harness[];
   onConfirm: (harnesses: Harness[]) => void;
   onClose: () => void;
 }) {
   const t = useT();
-  const [picked, setPicked] = useState<Harness[]>(() => initial ?? ['claude']);
+  const [picked, setPicked] = useState<Harness[]>(() => initial ?? []);
   useBackPop(true, () => {
     onClose();
     return true;

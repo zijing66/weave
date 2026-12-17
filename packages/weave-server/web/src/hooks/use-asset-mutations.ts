@@ -13,7 +13,6 @@ import {
   type InstallCapabilities,
 } from '@/lib/api';
 import { capabilitiesOf } from '@/lib/install-capabilities';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
 import type { EnableOverride, ToolScope } from '@weavecode/core/tool';
 import { useToast } from '@/components/Toast';
 import { errorText } from '@/lib/action-feedback';
@@ -55,7 +54,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   /** 单装裸调用：只发请求不刷新。`target` 显式传入（市场弹层选定的落点，
    *  null = 全局 user 档）；缺省 = 现行为（锚定项目）。 */
   const installSkillRaw = useCallback(
-    async (skill: SkillAsset, scope: AssetScope, agent: AssetAgent, target?: ProjectRow | null) => {
+    async (skill: SkillAsset, scope: AssetScope, harness: AssetAgent, target?: ProjectRow | null) => {
       const dest = target !== undefined ? target : selected ?? projects[0];
       if (target === undefined && !selected && !globalMode) return null;
       // user 档落在 home 下、与项目无关：无项目落点也照装（id 只是路由占位）。
@@ -66,7 +65,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
         name: skill.name,
         sourceDir: skill.dirPath,
         scope,
-        agent,
+        harness,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
       return { target: dest, projectId };
@@ -86,11 +85,11 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   const handleInstallSkill = useCallback(
     async (
       skill: SkillAsset,
-      scope: AssetScope = 'project',
-      agent: AssetAgent = HARNESS_ORDER[0] ?? 'claude',
+      scope: AssetScope,
+      harness: AssetAgent,
       target?: ProjectRow | null,
     ) => {
-      const r = await installSkillRaw(skill, scope, agent, target);
+      const r = await installSkillRaw(skill, scope, harness, target);
       if (r) refreshAfterInstall(r.target, r.projectId);
     },
     [installSkillRaw, refreshAfterInstall],
@@ -98,7 +97,12 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
 
   /** Install a single-file asset (command / agent / workflow / rule / output-style). */
   const handleInstallFileAsset = useCallback(
-    async (file: FileAssetTemplate, scope: AssetScope = 'project', target?: ProjectRow | null) => {
+    async (
+      file: FileAssetTemplate,
+      scope: AssetScope,
+      harness: AssetAgent,
+      target?: ProjectRow | null,
+    ) => {
       const dest = target !== undefined ? target : selected ?? projects[0];
       if (target === undefined && !selected && !globalMode) return;
       if (!dest && scope !== 'user') return;
@@ -108,6 +112,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
         name: file.name,
         sourceFile: file.filePath,
         scope,
+        harness,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
       if (dest) refreshAssets(dest);
@@ -120,19 +125,18 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
     async (
       name: string,
       config: McpServerConfig,
-      scope: AssetScope = 'project',
-      agent: AssetAgent = HARNESS_ORDER[0] ?? 'claude',
+      scope: AssetScope,
+      harness: AssetAgent,
       target?: ProjectRow | null,
     ) => {
       const dest = target !== undefined ? target : selected ?? projects[0];
       if (target === undefined && !selected && !globalMode) return;
-      // 卡面规则与视图同源（CategoryDetail rowsFor）：该 harness 的 MCP 面含
-      // 当前 scope → 用之；否则回落首档（codex 无 project 档 → user）。
-      // 判据出自安装属性矩阵，不再点名 harness（§4 收编）。
+      // 该 harness 的 MCP 面含当前 scope → 用之；否则取该面支持的首个 scope。
       const caps = installCaps ?? installCapsState;
       const mcpScopes =
-        capabilitiesOf('mcp', caps).surfaces.find((s) => s.harness === agent)?.scopes ?? [];
-      const effectiveScope = mcpScopes.includes(scope) ? scope : mcpScopes[0] ?? 'user';
+        capabilitiesOf('mcp', caps).surfaces.find((s) => s.harness === harness)?.scopes ?? [];
+      const effectiveScope = mcpScopes.includes(scope) ? scope : mcpScopes[0];
+      if (!effectiveScope) throw new Error(t('capability.reason.harnessUnsupported'));
       if (!dest && effectiveScope !== 'user') return;
       const projectId = dest?.id ?? 0;
       const res = await api.install(projectId, {
@@ -140,14 +144,14 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
         name,
         mcpConfig: config,
         scope: effectiveScope,
-        agent,
+        harness,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
       if (dest) refreshAssets(dest);
       refreshMcp(projectId);
       refreshUpdates(projectId);
     },
-    [selected, projects, globalMode, installCaps, installCapsState, refreshAssets, refreshMcp, refreshUpdates],
+    [selected, projects, globalMode, installCaps, installCapsState, refreshAssets, refreshMcp, refreshUpdates, t],
   );
 
   /** 市场插件包安装 = toolkit enable（恒项目落点；CC 包全局安装随 enable 发生）：
@@ -183,7 +187,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   );
 
   const handleUninstallSkill = useCallback(
-    async (name: string, scope: AssetScope = 'project', agent?: AssetAgent, target?: ProjectRow | null) => {
+    async (name: string, scope: AssetScope, harness: AssetAgent, target?: ProjectRow | null) => {
       const dest = target !== undefined ? target : selected ?? projects[0];
       // user 档落在 home 下、与项目无关：全局面没有项目也照卸（id 只是路由占位）。
       if (!dest && !(globalMode && scope === 'user')) return;
@@ -192,7 +196,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
         category: 'skill',
         name,
         scope,
-        ...(agent ? { agent } : {}),
+        harness,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
       if (dest) refreshAssets(dest);
@@ -205,7 +209,12 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   /** 文件类资产卸载（市场胶囊的「灭」向；资源管理树以插件包为准不再给入口，
    *  但服务端 POST /projects/:id/uninstall 仍在——这里只恢复调用面）。 */
   const handleUninstallFileAsset = useCallback(
-    async (file: FileAssetTemplate, scope: AssetScope = 'project', target?: ProjectRow | null) => {
+    async (
+      file: FileAssetTemplate,
+      scope: AssetScope,
+      harness: AssetAgent,
+      target?: ProjectRow | null,
+    ) => {
       const dest = target !== undefined ? target : selected ?? projects[0];
       if (!dest && !(globalMode && scope === 'user')) return;
       const projectId = dest?.id ?? 0;
@@ -213,6 +222,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
         category: file.category,
         name: file.name,
         scope,
+        harness,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
       if (dest) refreshAssets(dest);
@@ -222,15 +232,15 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   );
 
   const handleUninstallMcp = useCallback(
-    async (name: string, scope: AssetScope = 'project', agent?: AssetAgent, target?: ProjectRow | null) => {
+    async (name: string, scope: AssetScope, harness: AssetAgent, target?: ProjectRow | null) => {
       const dest = target !== undefined ? target : selected ?? projects[0];
       // 卸载落点与安装侧同源（安装属性矩阵）：该 harness 的 MCP 面含当前 scope
-      // → 用之；否则回落首档（codex 无 project 档 → user）。不再点名 harness。
-      const resolvedAgent = agent ?? HARNESS_ORDER[0];
+      // → 用之；否则取该面支持的首个 scope。
       const caps = installCaps ?? installCapsState;
       const mcpScopes =
-        capabilitiesOf('mcp', caps).surfaces.find((s) => s.harness === resolvedAgent)?.scopes ?? [];
-      const effectiveScope: AssetScope = mcpScopes.includes(scope) ? scope : mcpScopes[0] ?? 'user';
+        capabilitiesOf('mcp', caps).surfaces.find((s) => s.harness === harness)?.scopes ?? [];
+      const effectiveScope: AssetScope | undefined = mcpScopes.includes(scope) ? scope : mcpScopes[0];
+      if (!effectiveScope) throw new Error(t('capability.reason.harnessUnsupported'));
       // 同上：用户级装卸与项目无关，没有项目时 0 号只是形状上的占位。
       if (!dest && !(globalMode && effectiveScope === 'user')) return;
       const projectId = dest?.id ?? 0;
@@ -238,23 +248,23 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
         category: 'mcp',
         name,
         scope: effectiveScope,
-        ...(agent ? { agent } : {}),
+        harness,
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
       if (dest) refreshAssets(dest);
       refreshMcp(projectId);
       refreshUpdates(projectId);
     },
-    [selected, projects, globalMode, installCaps, installCapsState, refreshAssets, refreshMcp, refreshUpdates],
+    [selected, projects, globalMode, installCaps, installCapsState, refreshAssets, refreshMcp, refreshUpdates, t],
   );
 
   // MCP 启停三态循环（on/off/inherit）：服务端解析 effective 并随行回传，
   // 落盘成功即整表刷新（不乐观覆盖——行数据是唯一事实源）。
   const handleCycleMcpEnable = useCallback(
-    async (name: string, next: EnableOverride) => {
+    async (name: string, next: EnableOverride, harness: AssetAgent) => {
       const target = selected ?? projects[0];
       if (!target) return;
-      await api.putMcpEnable(target.id, name, next);
+      await api.putMcpEnable(target.id, name, next, harness);
       refreshMcp(target.id);
     },
     [selected, projects, refreshMcp],
@@ -290,10 +300,10 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   /** 插件逐档启用覆写循环（§4 ②推广·拍板 7-5/7-7 摆放）：档位由控件随行
    *  交来（全局视图 user、项目视图 project/local），此处只落盘与刷新。 */
   const handleCyclePluginState = useCallback(
-    async (runtime: PluginRuntime, key: string, scope: ToolScope, state: EnableOverride) => {
+    async (harness: PluginRuntime, key: string, scope: ToolScope, state: EnableOverride) => {
       const target = selected ?? projects[0];
       if (!target) return;
-      await api.putPluginState(target.id, runtime, key, scope, state);
+      await api.putPluginState(target.id, harness, key, scope, state);
       refreshPluginRows(target.id);
       refreshGlobalSkills(target.id);
     },
@@ -302,10 +312,10 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
 
   /** 卸载 CC 插件包（harness 注册表级；apiFetch 非 2xx 抛错，调用方 fb.run 报错）。 */
   const handleUninstallPlugin = useCallback(
-    async (runtime: PluginRuntime, key: string) => {
+    async (harness: PluginRuntime, key: string) => {
       const target = selected ?? projects[0];
       if (!target) return;
-      await api.uninstallPluginPack(target.id, { runtime, key });
+      await api.uninstallPluginPack(target.id, { harness, key });
       refreshGlobalSkills(target.id);
       refreshPluginRows(target.id);
     },
@@ -316,8 +326,8 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
   // 一条错误 toast：失败必有一条提示、也不产生 unhandled rejection；成功维持
   // 无 toast（由 SSE 刷新与 ✓ 标呈现）。
   const uninstallSkillSafely = useCallback(
-    (name: string, scope: AssetScope, agent?: AssetAgent) => {
-      void handleUninstallSkill(name, scope, agent).catch((e) =>
+    (name: string, scope: AssetScope, harness: AssetAgent) => {
+      void handleUninstallSkill(name, scope, harness).catch((e) =>
         show('error', t('errors.uninstallFailed', { error: errorText(e) })),
       );
     },

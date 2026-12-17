@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Input } from '@/components/ui/input';
 import { createPortal } from 'react-dom';
 import {
@@ -381,21 +382,33 @@ function moveAcrossLines(
 export function StatuslinePanel({
   projectId,
   initialTab = 'project',
-  harness = 'claude',
+  harness,
 }: {
   projectId: number;
   /** Which config this panel edits: the project's own, or the global template.
    * Fixed at mount — the Level-1 nav (project vs global pseudo-project) already
    * owns this choice and remounts the panel via key, so no in-panel switch. */
   initialTab?: 'project' | 'global';
-  /** Whose statusline this panel edits (the resource tab that mounted it) —
-   * header badge only; the server already derives the editable config per harness. */
+  /** Whose statusline this panel edits (the resource tab that mounted it). */
   harness?: AssetAgent;
 }) {
   const isGlobal = initialTab === 'global';
   const t = useT();
-  const [config, setConfig] = useState<StatuslineConfig | null>(null);
-  const [globalConfig, setGlobalConfig] = useState<StatuslineConfig | null>(null);
+  const queryClient = useQueryClient();
+  const statusQuery = useQuery({
+    queryKey: ['statusline', isGlobal ? 'global' : projectId, harness ?? null],
+    queryFn: async () => {
+      if (isGlobal) {
+        const r = await api.getGlobalStatusline(harness);
+        return { config: r.config, globalConfig: null };
+      }
+      const r = await api.getStatusline(projectId, harness);
+      return { config: r.config, globalConfig: r.globalConfig };
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
+  const [draft, setDraft] = useState<StatuslineConfig | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [error, setError] = useState<string | null>(null);
   // 恢复出厂 is destructive (overwrites the global template), so the first
@@ -409,34 +422,28 @@ export function StatuslinePanel({
   const [editing, setEditing] = useState<{ line: number; key: SegmentKey | null } | null>(null);
   // A finished drag also fires a click on the capsule — swallow it.
   const lastDragEnd = useRef(0);
-  const skipNextSave = useRef(false);
   // Whole-panel collapse — the header row toggles the entire statusline config block.
   const [open, setOpen] = useState(true);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
-  const loadProject = useCallback(() => {
-    setError(null);
-    setConfig(null);
-    setSaveState('idle');
-    api
-      .getStatusline(projectId)
-      .then((r) => {
-        skipNextSave.current = true;
-        setGlobalConfig(r.globalConfig);
-        // Global view edits the template itself (a writable copy); project view
-        // edits the project config (which may just follow the global template).
-        setConfig(isGlobal ? (r.globalConfig ? structuredClone(r.globalConfig) : null) : r.config);
-      })
-      .catch((e) => setError(String(e)));
-  }, [projectId, isGlobal]);
+  const serverConfig = statusQuery.data?.config ?? null;
+  const globalConfig = isGlobal ? serverConfig : (statusQuery.data?.globalConfig ?? null);
+  const config = draft ?? serverConfig;
 
+  // 服务端配置刷新（SSE 失效重拉）→ 丢弃本地草稿，展示新真值。
   useEffect(() => {
-    loadProject();
-  }, [loadProject]);
+    setDraft(null);
+  }, [statusQuery.data]);
 
   // statusline 配置被写（本窗口、或别的窗口改了全局模板让跟随的项目重渲染）
   // → 收到服务端 invalidate('statusline') 帧时重拉当前视图。
-  useEffect(() => registerInvalidator('statusline', loadProject), [loadProject]);
+  useEffect(
+    () =>
+      registerInvalidator('statusline', () => {
+        void queryClient.invalidateQueries({ queryKey: ['statusline'] });
+      }),
+    [queryClient],
+  );
 
   // Disarm a pending factory reset after a few seconds of hesitation.
   useEffect(() => {
@@ -464,20 +471,20 @@ export function StatuslinePanel({
     try {
       const factory = await api.getFactoryStatusline();
       setSaveState('idle');
-      setConfig(structuredClone(factory));
+      setDraft(structuredClone(factory));
     } catch (e) {
       setError(String(e));
     }
   }, [resetArmed]);
 
   const persist = useCallback(async () => {
-    if (!config) return;
+    if (!draft) return;
     setSaveState('saving');
     setError(null);
     try {
       const res = isGlobal
-        ? await api.putGlobalStatusline(config)
-        : await api.putStatusline(projectId, config);
+        ? await api.putGlobalStatusline(draft, harness)
+        : await api.putStatusline(projectId, draft, harness);
       if (res.ok) {
         setSaveState('saved');
       } else {
@@ -488,31 +495,33 @@ export function StatuslinePanel({
       setSaveState('error');
       setError(String(e));
     }
-  }, [projectId, config, isGlobal, t]);
+  }, [projectId, draft, isGlobal, harness, t]);
 
-  // Auto-save on edit (debounced). The initial load re-sets config without saving.
+  // Auto-save on edit (debounced). Initial server state is not a draft and never saves.
   useEffect(() => {
-    if (!config) return;
-    if (skipNextSave.current) {
-      skipNextSave.current = false;
-      return;
-    }
+    if (!draft) return;
     const timer = setTimeout(() => void persist(), 700);
     return () => clearTimeout(timer);
-  }, [config, persist]);
+  }, [draft, persist]);
 
-  if (!config) return <p className="text-xs text-neutral-500">{error ?? t('common.loading')}</p>;
+  if (!config) {
+    return (
+      <p className="text-xs text-neutral-500">
+        {error ?? (statusQuery.error ? String(statusQuery.error) : t('common.loading'))}
+      </p>
+    );
+  }
 
   const editable = isGlobal || config.source === 'custom';
 
   /** Copy the global template into this project as a custom config. */
   function adoptGlobal() {
     if (!globalConfig) return;
-    setConfig({ ...structuredClone(globalConfig), source: 'custom' });
+    setDraft({ ...globalConfig, source: 'custom' });
   }
 
   function update(key: SegmentKey, patch: Partial<StatuslineSegment>) {
-    setConfig(
+    setDraft(
       (c) =>
         c && {
           ...c,
@@ -522,15 +531,15 @@ export function StatuslinePanel({
   }
 
   function patch(p: Partial<StatuslineConfig>) {
-    setConfig((c) => (c ? { ...c, ...p } : c));
+    setDraft((c) => (c ? { ...c, ...p } : c));
   }
 
   function addRow() {
-    setConfig((c) => (c ? { ...c, lines: [...c.lines, []] } : c));
+    setDraft((c) => (c ? { ...c, lines: [...c.lines, []] } : c));
   }
 
   function removeRow(line: number) {
-    setConfig((c) => {
+    setDraft((c) => {
       if (!c || c.lines.length <= 1) return c;
       const rows = c.lines.map((r) => [...r]);
       const removed = rows.splice(line, 1)[0] ?? [];
@@ -545,7 +554,7 @@ export function StatuslinePanel({
   /** Insert a key at the end of a row, first removing it from every row
    * (used by the modal's type tags: picking a placed type MOVES it here). */
   function placeKeyInLine(line: number, key: SegmentKey) {
-    setConfig((c) => {
+    setDraft((c) => {
       if (!c) return c;
       const rows = c.lines.map((r) => r.filter((k) => k !== key));
       rows[line] = [...rows[line], key];
@@ -556,7 +565,7 @@ export function StatuslinePanel({
   /** Swap the key occupying a slot, preserving its position; the target type
    * may live on another row (it is moved, never duplicated). */
   function switchKeyInLine(line: number, from: SegmentKey, to: SegmentKey) {
-    setConfig((c) => {
+    setDraft((c) => {
       if (!c) return c;
       const rows = c.lines.map((r) => r.filter((k) => k !== from && k !== to));
       const idx = c.lines[line].indexOf(from);
@@ -569,7 +578,7 @@ export function StatuslinePanel({
   /** Take a capsule out of its row; the key stays configured so re-adding it
    * from the + pill restores the same styling. */
   function unplaceFromLine(line: number, key: SegmentKey) {
-    setConfig((c) => c && ({ ...c, lines: c.lines.map((r, i) => (i === line ? r.filter((k) => k !== key) : r)) }));
+    setDraft((c) => c && ({ ...c, lines: c.lines.map((r, i) => (i === line ? r.filter((k) => k !== key) : r)) }));
   }
 
   function handleDragEnd(e: DragEndEvent) {
@@ -577,7 +586,7 @@ export function StatuslinePanel({
     const { active, over } = e;
     if (!over) return;
     const key = active.id as SegmentKey;
-    setConfig((c) => {
+    setDraft((c) => {
       if (!c) return c;
       const fromLine = (active.data.current?.line as number | undefined) ?? -1;
       const overLine = (over.data.current?.line as number | undefined) ?? -1;
@@ -631,7 +640,7 @@ export function StatuslinePanel({
               <ChevronRight className="h-4 w-4 text-neutral-500" />
             )}
             <CardTitle>{t('statusline.title')}</CardTitle>
-            <AgentBadge agent={harness} />
+            {harness && <AgentBadge agent={harness} />}
             <Tooltip label={t('statusline.tuiHint')}>
               <span className="rounded-full bg-emerald-900/40 px-1.5 py-0.5 text-10 text-emerald-300">
                 {t('statusline.tuiBadge')}

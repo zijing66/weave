@@ -24,10 +24,10 @@ export interface WidgetFrameProps {
   binding: WidgetBinding;
   sessionId: string;
   harness: string;
-  projectPath: string;
+  projectId: number;
 }
 
-export function WidgetFrame({ binding, sessionId, harness, projectPath }: WidgetFrameProps) {
+export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFrameProps) {
   const t = useT();
   const theme = useTheme();
   const widget = binding.widget!;
@@ -56,7 +56,7 @@ export function WidgetFrame({ binding, sessionId, harness, projectPath }: Widget
     setError(null);
     setHtml(null);
     api
-      .widgetFragment(widget.resourceUri, harness, binding.server, projectPath)
+      .widgetFragment(widget.resourceUri, harness, binding.server, projectId)
       .then((res) => {
         if (cancelled) return;
         if (res.html != null) setHtml(res.html);
@@ -68,7 +68,7 @@ export function WidgetFrame({ binding, sessionId, harness, projectPath }: Widget
     return () => {
       cancelled = true;
     };
-  }, [widget.resourceUri, harness, binding.server, projectPath, nonce, t]);
+  }, [widget.resourceUri, harness, binding.server, projectId, nonce, t]);
 
   // 已有 state 预取：widget-init 时随 init 一起下发（widget 不用先 get 一轮）
   useEffect(() => {
@@ -282,11 +282,11 @@ export function WidgetFrame({ binding, sessionId, harness, projectPath }: Widget
 
 /** 气泡附着区：只摆声明了 widget 的绑定（widget:null = 该工具本就没有 App
  *  界面，不是异常，不摆——占位是「声明了但 server 掉线」的场景，归 Frame 内部）。 */
-export function WidgetBubbles({ bindings, sessionId, harness, projectPath }: {
+export function WidgetBubbles({ bindings, sessionId, harness, projectId }: {
   bindings: readonly WidgetBinding[];
   sessionId: string;
   harness: string;
-  projectPath: string;
+  projectId: number;
 }) {
   const rendered = bindings.filter((b) => b.widget != null);
   if (rendered.length === 0) return null;
@@ -298,7 +298,7 @@ export function WidgetBubbles({ bindings, sessionId, harness, projectPath }: {
           binding={b}
           sessionId={sessionId}
           harness={harness}
-          projectPath={projectPath}
+          projectId={projectId}
         />
       ))}
     </div>

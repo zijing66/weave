@@ -3,6 +3,7 @@ import type { HookDispatch, HookEventRow } from '@/lib/api';
 import { summarizeEvent } from '@/lib/hook-payload';
 import type { LifecycleGroup } from '@/components/tasks/build-lifecycle-groups';
 import { layoutMindmap } from './LifecycleMindmap';
+import { HARNESS_LIFECYCLE } from './tasks/lifecycle';
 
 const ev = (id: number, eventType = 'PostToolUse', payload = '{}'): HookEventRow => ({
   id,
@@ -70,13 +71,20 @@ const notif = (id: number, agentId: string, toolUseId: string): HookEventRow =>
     }),
   );
 
+const layout = (
+  groups: Parameters<typeof layoutMindmap>[0],
+  expanded: Parameters<typeof layoutMindmap>[1],
+  ruleInfo: Parameters<typeof layoutMindmap>[2] = new Map(),
+  sessionModel?: string,
+) => layoutMindmap(groups, expanded, ruleInfo, sessionModel, HARNESS_LIFECYCLE.claude);
+
 describe('layoutMindmap', () => {
   it('折叠态：每组一个 depth0 节点，叶子 y 顺序占槽', () => {
     const groups = [
       group({ id: 'turn:1', events: [ev(1, 'UserPromptSubmit')] }),
       group({ id: 'turn:2', events: [ev(3, 'UserPromptSubmit')] }),
     ];
-    const { nodes, edges } = layoutMindmap(groups, new Set());
+    const { nodes, edges } = layout(groups, new Set());
     expect(nodes).toHaveLength(2);
     expect(nodes.every((n) => n.depth === 0)).toBe(true);
     expect(nodes.map((n) => n.y)).toEqual([0, 128]); // ROW_H=128（行距大于节点高，DAG 连线可见）
@@ -90,7 +98,7 @@ describe('layoutMindmap', () => {
         events: [ev(1, 'UserPromptSubmit'), ev(2), ev(3, 'Stop')],
       }),
     ];
-    const { nodes, edges } = layoutMindmap(groups, new Set(['g:turn:1']));
+    const { nodes, edges } = layout(groups, new Set(['g:turn:1']));
     const root = nodes.find((n) => n.key === 'g:turn:1')!;
     const kids = nodes.filter((n) => n.depth === 1);
     expect(kids).toHaveLength(3);
@@ -114,7 +122,7 @@ describe('layoutMindmap', () => {
       }),
     ];
     // ruleInfo 缺省：跳过处理器层，event(1) → rule(2) → dispatch(3)
-    const { nodes } = layoutMindmap(groups, new Set(['g:turn:1', 'e:1']));
+    const { nodes } = layout(groups, new Set(['g:turn:1', 'e:1']));
     expect(nodes.find((n) => n.key === 'e:1:r:r1')?.depth).toBe(2);
     expect(nodes.find((n) => n.key === 'd:10')?.depth).toBe(3);
     // 无 detail 子层：指令是叶子、无折叠按钮；有/无触发指令决定事件的折叠按钮
@@ -124,7 +132,7 @@ describe('layoutMindmap', () => {
 
     // 已知 handler 类型：rule 与 dispatch 之间插入 handler 层
     const info = new Map([['r1', { name: '规则一', handlerType: 'inject' }]]);
-    const { nodes: withHandler } = layoutMindmap(groups, new Set(['g:turn:1', 'e:1']), info);
+    const { nodes: withHandler } = layout(groups, new Set(['g:turn:1', 'e:1']), info);
     expect(withHandler.find((n) => n.key === 'e:1:r:r1:h')?.kind).toBe('handler');
     expect(withHandler.find((n) => n.key === 'e:1:r:r1:h')?.depth).toBe(3);
     expect(withHandler.find((n) => n.key === 'd:10')?.depth).toBe(4);
@@ -139,7 +147,7 @@ describe('layoutMindmap', () => {
         dispatches: [dispatch(10, 2, 'pending'), dispatch(11, 1, 'succeeded')],
       }),
     ];
-    const { nodes } = layoutMindmap(groups, new Set(['g:turn:1', 'e:1', 'e:2']));
+    const { nodes } = layout(groups, new Set(['g:turn:1', 'e:1', 'e:2']));
     expect(nodes.find((n) => n.key === 'd:10')?.highlight).toBe(true);
     expect(nodes.find((n) => n.key === 'e:2')?.highlight).toBe(true);
     expect(nodes.find((n) => n.key === 'g:turn:1')?.highlight).toBe(true);
@@ -150,7 +158,7 @@ describe('layoutMindmap', () => {
 
   it('游离指令组（无事件）：指令直挂 prompt 根下 depth1', () => {
     const groups = [group({ id: 'orphan', dispatches: [dispatch(10, null)] })];
-    const { nodes } = layoutMindmap(groups, new Set(['g:orphan']));
+    const { nodes } = layout(groups, new Set(['g:orphan']));
     expect(nodes.find((n) => n.key === 'd:10')?.depth).toBe(1);
   });
 
@@ -161,7 +169,7 @@ describe('layoutMindmap', () => {
         events: [ev(1, 'UserPromptSubmit'), ev(2, 'PostToolUse'), ev(3, 'SubagentStop')],
       }),
     ];
-    const { nodes, edges } = layoutMindmap(groups, new Set(['g:turn:1']));
+    const { nodes, edges } = layout(groups, new Set(['g:turn:1']));
     const sub = nodes.find((n) => n.key === 'e:3')!;
     expect(sub.kind).toBe('subagent');
     // 分叉：挂在时序前驱 e:2 下（depth = 前驱 +1），不进主链
@@ -189,7 +197,7 @@ describe('layoutMindmap', () => {
       }),
     ];
     // 收起态：主链 = 根 → e:1 → 簇 c:2 → e:6 → 根（成员不占位）
-    const collapsed = layoutMindmap(groups, new Set(['g:turn:1']));
+    const collapsed = layout(groups, new Set(['g:turn:1']));
     const cluster = collapsed.nodes.find((n) => n.key === 'c:2')!;
     expect(cluster.kind).toBe('cluster');
     expect(cluster.depth).toBe(1);
@@ -202,7 +210,7 @@ describe('layoutMindmap', () => {
     );
 
     // 展开态：成员回树（depth2）+ 簇→成员竖链（时序，vertical）
-    const open = layoutMindmap(groups, new Set(['g:turn:1', 'c:2']));
+    const open = layout(groups, new Set(['g:turn:1', 'c:2']));
     expect(open.nodes.find((n) => n.key === 'e:2')?.depth).toBe(2);
     expect(
       open.nodes.filter((n) => ['e:2', 'e:3', 'e:4', 'e:5'].includes(n.key)),
@@ -242,7 +250,7 @@ describe('layoutMindmap', () => {
     const post = (id: number, tid: string): HookEventRow =>
       ev(id, 'PostToolUse', JSON.stringify({ raw: { tool_use_id: tid } }));
     const run = (extra: HookEventRow[]) =>
-      layoutMindmap(
+      layout(
         [
           group({
             id: 'turn:1',
@@ -275,7 +283,7 @@ describe('layoutMindmap', () => {
         dispatches: [dispatch(10, 3)],
       }),
     ];
-    const { nodes } = layoutMindmap(groups, new Set(['g:turn:1']));
+    const { nodes } = layout(groups, new Set(['g:turn:1']));
     // e:3 有命中指令（业务信息）不入簇；e:2 因段被打断退化为孤立节点 → 无簇
     expect(nodes.some((n) => n.kind === 'cluster')).toBe(false);
     expect(nodes.find((n) => n.key === 'e:2')).toBeTruthy();
@@ -297,7 +305,7 @@ describe('layoutMindmap', () => {
         ],
       }),
     ];
-    const { nodes, edges } = layoutMindmap(groups, new Set(['g:turn:1']), new Map(), 'sess-model');
+    const { nodes, edges } = layout(groups, new Set(['g:turn:1']), new Map(), 'sess-model');
     const anchor = nodes.find((n) => n.key === 'e:2')!;
     expect(anchor.agentId).toBe('a4b7cd62');
     expect(anchor.model).toBe('mimo-v2.6-flash'); // resolvedModel 显著展示
@@ -340,7 +348,7 @@ describe('layoutMindmap', () => {
         events: [ev(1, 'UserPromptSubmit'), dispatchEv(2, 'a4b7cd62', 'call_1'), subStop(4, 'a4b7cd62')],
       }),
     ];
-    const { nodes, edges } = layoutMindmap(groups, new Set(['g:turn:1']));
+    const { nodes, edges } = layout(groups, new Set(['g:turn:1']));
     const anchor = nodes.find((n) => n.key === 'e:2')!;
     expect(anchor.agentRunning).toBe(true);
     // 有锚→成员链，但没有 成员→锚 的闭环回边
@@ -359,7 +367,7 @@ describe('layoutMindmap', () => {
         events: [ev(1, 'UserPromptSubmit'), dispatchEv(2, 'a4b7cd62', 'call_1')],
       }),
     ];
-    const { nodes, edges } = layoutMindmap(groups, new Set(['g:turn:1']));
+    const { nodes, edges } = layout(groups, new Set(['g:turn:1']));
     const ph = nodes.find((n) => n.key === 'e:2:agent')!;
     expect(ph).toMatchObject({
       kind: 'subagent',

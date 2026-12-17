@@ -35,8 +35,8 @@ export interface FileAssetRow {
   name: string;
   category: FileAssetCategory;
   relPath: string;
-  /** Which runtime surface the file lives on (`.codex/…` paths). */
-  agent?: AssetAgent;
+  /** Which harness surface the file lives on. */
+  harness?: AssetAgent;
 }
 
 /* The 全部 chip is an action, not a kind — primary-blue text on the same
@@ -180,14 +180,16 @@ function AssetTreeNode({
     const isMd = a.relPath.toLowerCase().endsWith('.md');
     const update = updateMap?.get(`${fileStem(a.relPath)}::${a.category}`);
     // 卸载面按 installScopes 数据行驱动（§6-4）：该 harness 在本 scope 有面
-    // 才给卸载按钮（可装处即可卸）；无 agent 的行 = claude 面（路径不带归属）。
-    const uninstallable = canUninstall(a.category, a.agent ?? 'claude', scope, capabilities);
+    // 才给卸载按钮（可装处即可卸）；harness 中立路径（无 harness）不猜。
+    const uninstallable = a.harness
+      ? canUninstall(a.category, a.harness, scope, capabilities)
+      : false;
     const tags = tagsOf(a.category, a.relPath);
     const row: FileAssetRow = {
       name: fileStem(a.relPath),
       category: a.category as FileAssetCategory,
       relPath: a.relPath,
-      ...(a.agent ? { agent: a.agent } : {}),
+      ...(a.harness ? { harness: a.harness } : {}),
     };
     const uninstallKey = `uninstall:${a.relPath}`;
     const uninstallState = fb.stateOf(uninstallKey);
@@ -215,7 +217,7 @@ function AssetTreeNode({
               chip colours as the filter bar, so rows and filters agree. A file
               renders ALL of its tags (mods rows show plugin + mods). */}
           <AgentBadge
-            agent={a.agent}
+            agent={a.harness}
             className="shrink-0 px-1.5 py-0 text-10 font-sans"
           />
           {tags.map((tag) => (

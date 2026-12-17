@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
   type AssetAgent,
@@ -99,6 +100,7 @@ export interface MarketModalProps {
   onInstallFileAsset: (
     file: FileAssetTemplate,
     scope: AssetScope,
+    harness: AssetAgent,
     target: ProjectRow | null,
   ) => void | Promise<void>;
   /** 插件包安装 = toolkit enable（恒项目落点；CC 包全局安装随 enable 发生）。 */
@@ -119,6 +121,7 @@ export interface MarketModalProps {
   onUninstallFileAsset: (
     file: FileAssetTemplate,
     scope: AssetScope,
+    harness: AssetAgent,
     target: ProjectRow | null,
   ) => void | Promise<void>;
   /** 插件包卸载 = toolkit uninstall（恒项目落点）。 */
@@ -129,7 +132,18 @@ export interface MarketModalProps {
   projectId: number;
 }
 
-const EMPTY_ASSETS: LibraryAssets = { skills: [], mcp: [], files: [], plugins: [] };
+async function fetchLibraryAssets(id: number): Promise<LibraryAssets> {
+  const r = await api.listLibraryAssets(id);
+  const roots = (r.plugins ?? []).map((p) => p.relPath);
+  const inPack = (rel: string) =>
+    roots.some((root) => root === '' || rel === root || rel.startsWith(`${root}/`));
+  return {
+    skills: (r.skills ?? []).filter((s) => !inPack(s.relPath)),
+    mcp: r.mcp ?? [],
+    files: r.files ?? [],
+    plugins: r.plugins ?? [],
+  };
+}
 
 /** MCP 配置虚拟源 id（不存在于 libraries 表；-1 安全）。 */
 const MCP_VIEW_ID = -1;
@@ -191,27 +205,21 @@ export function MarketModal({
   const { show } = useToast();
   const fb = useActionFeedback();
 
-  const [market, setMarket] = useState<MarketItem[]>([]);
-  /** MCP 共享行（聚合托管项目实配；随 /mcp-shared 拉取）。 */
-  const [sharedMcp, setSharedMcp] = useState<McpSharedRow[]>([]);
+  const queryClient = useQueryClient();
   /** 当前选中源；null = 空面板（来源列表态）。MCP 配置走头部按钮，不是默认页。 */
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  /** 库资产缓存（id → 四类扫描结果）；搜索时全量补齐。 */
-  const [libCache, setLibCache] = useState<Map<number, LibraryAssets>>(new Map());
-  /** 选中源首拉在途（libCache 无该源时）：右栏出 loading 态，落账即收。 */
-  const [loadingLib, setLoadingLib] = useState(false);
   const [query, setQuery] = useState('');
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   /** 位置弹层锚定的行键（installationKeyOfRow 形）。 */
   const [locationsKey, setLocationsKey] = useState<string | null>(null);
-  const [installIndex, setInstallIndex] = useState<Map<string, InstallationRow[]>>(new Map());
   const [removeTarget, setRemoveTarget] = useState<MarketItem | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [gitUrl, setGitUrl] = useState('');
-  const [marketStatus, setMarketStatus] = useState<Map<number, MarketUpdateStatus>>(new Map());
+  const [checkCache, setCheckCache] = useState(loadCheckCache);
+  const marketStatus = checkCache.status;
   /** 最近一次检查更新的时刻（结果集同源）：来源行 tooltip 提示新鲜度；0 = 未查过。 */
-  const [checkedAt, setCheckedAt] = useState<number>(0);
+  const checkedAt = checkCache.checkedAt;
   /** 多选批操作：选中行 uid 集 + 开关态（有选中即开）。 */
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkSelected, setBulkSelected] = useState<string[]>([]);
@@ -221,43 +229,57 @@ export function MarketModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const reloadInstallations = useCallback(() => {
-    api
-      .listInstallations()
-      .then((rows) => setInstallIndex(buildInstallationIndex(rows)))
-      .catch(() => setInstallIndex(new Map()));
-  }, []);
-
-  const refreshMarket = useCallback(
-    () => api.listMarket().then(setMarket).catch((e) => show('error', String(e))),
-    [show],
+  const marketQuery = useQuery({
+    queryKey: ['market'],
+    queryFn: () => api.listMarket(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const sharedMcpQuery = useQuery({
+    queryKey: ['mcp-shared'],
+    queryFn: () => api.listMcpShared().then((r) => r.shared),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const installationsQuery = useQuery({
+    queryKey: ['installations'],
+    queryFn: () => api.listInstallations(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const market = marketQuery.data ?? [];
+  const sharedMcp = sharedMcpQuery.data ?? [];
+  const installIndex = useMemo(
+    () => buildInstallationIndex(installationsQuery.data ?? []),
+    [installationsQuery.data],
   );
 
-  // 打开即拉：市场源 + 安装位置快照 + MCP 共享聚合
-  useEffect(() => {
-    void refreshMarket();
-    reloadInstallations();
-    api
-      .listMcpShared()
-      .then((r) => setSharedMcp(r.shared))
-      .catch(() => setSharedMcp([]));
-  }, [refreshMarket, reloadInstallations]);
+  const reloadInstallations = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['installations'] });
+  }, [queryClient]);
+  const reloadSharedMcp = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['mcp-shared'] });
+  }, [queryClient]);
+  const refreshMarket = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['market'] });
+  }, [queryClient]);
 
-  const libraryGeneration = useRef(0);
   useEffect(
-    () => registerInvalidator('market', () => {
-      libraryGeneration.current += 1;
-      setLibCache(new Map());
-      void refreshMarket();
-    }),
-    [refreshMarket],
+    () =>
+      registerInvalidator('market', () => {
+        void queryClient.invalidateQueries({ queryKey: ['market'] });
+        void queryClient.invalidateQueries({ queryKey: ['market-library'] });
+      }),
+    [queryClient],
   );
 
   // 安装返显：装/卸成功后服务端发 installations 失效帧（watch 账异步落，装完的
   // 响应先回）——帧到即重拉位置快照，滑条/徽标随之点亮。
   useEffect(
-    () => registerInvalidator('installations', () => reloadInstallations()),
-    [reloadInstallations],
+    () => registerInvalidator('installations', () => {
+      void queryClient.invalidateQueries({ queryKey: ['installations'] });
+    }),
+    [queryClient],
   );
 
   // 项目档资产走 watch 缓存（最终一致）：安装响应先回、watch 账稍后才落，
@@ -266,91 +288,42 @@ export function MarketModal({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = subscribeFrame('asset', () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => reloadInstallations(), 250);
+      timer = setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['installations'] });
+      }, 250);
     });
     return () => {
       off();
       if (timer) clearTimeout(timer);
     };
-  }, [reloadInstallations]);
+  }, [queryClient]);
 
-  /** 拉一个库的资产进缓存（已缓存则跳过）。 */
-  const loadLibrary = useCallback(
-    async (id: number): Promise<LibraryAssets> => {
-      const cached = libCache.get(id);
-      if (cached) return cached;
-      const generation = libraryGeneration.current;
-      const r = await api.listLibraryAssets(id);
-      // 包内 skill 不进清单（隶属插件，随包启停）——与市场侧栏同口径
-      const roots = (r.plugins ?? []).map((p) => p.relPath);
-      const inPack = (rel: string) =>
-        roots.some((root) => root === '' || rel === root || rel.startsWith(`${root}/`));
-      const assets: LibraryAssets = {
-        skills: (r.skills ?? []).filter((s) => !inPack(s.relPath)),
-        mcp: r.mcp ?? [],
-        files: r.files ?? [],
-        plugins: r.plugins ?? [],
-      };
-      if (generation === libraryGeneration.current) setLibCache((prev) => new Map(prev).set(id, assets));
-      return assets;
-    },
-    [libCache],
-  );
-
-  // 选中源 → 拉资产（MCP 配置虚拟源不拉库资产）。缓存未命中期间亮 loading。
-  useEffect(() => {
-    if (selectedId === null || selectedId === MCP_VIEW_ID) {
-      setLoadingLib(false);
-      return;
-    }
-    if (libCache.has(selectedId)) {
-      setLoadingLib(false);
-      return;
-    }
-    setLoadingLib(true);
-    let alive = true;
-    void loadLibrary(selectedId)
-      .catch(() => {
-        if (alive) setLibCache((prev) => new Map(prev).set(selectedId, EMPTY_ASSETS));
-      })
-      .finally(() => {
-        if (alive) setLoadingLib(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [selectedId, loadLibrary, libCache]);
-
-  // 搜索态：跨全部源——没缓存的库并行补齐（一次性，之后纯内存过滤）
   const searching = query.trim().length > 0;
-  useEffect(() => {
-    if (!searching) return;
-    const missing = market.filter((m) => !libCache.has(m.id));
-    if (missing.length === 0) return;
-    let alive = true;
-    const generation = libraryGeneration.current;
-    void Promise.all(
-      missing.map((m) =>
-        api
-          .listLibraryAssets(m.id)
-          .then((r) => ({ id: m.id, r }))
-          .catch(() => ({ id: m.id, r: null })),
-      ),
-    ).then((results) => {
-      if (!alive || generation !== libraryGeneration.current) return;
-      setLibCache((prev) => {
-        const next = new Map(prev);
-        for (const { id, r } of results) {
-          if (r) next.set(id, { skills: r.skills ?? [], mcp: r.mcp ?? [], files: r.files ?? [], plugins: r.plugins ?? [] });
-          else if (!next.has(id)) next.set(id, EMPTY_ASSETS);
-        }
-        return next;
-      });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [searching, market, libCache]);
+  const selectedLibQuery = useQuery({
+    queryKey: ['market-library', selectedId],
+    queryFn: () => fetchLibraryAssets(selectedId!),
+    enabled: selectedId !== null && selectedId !== MCP_VIEW_ID,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const searchQueries = useQueries({
+    queries: searching
+      ? market.map((m) => ({
+          queryKey: ['market-library', m.id],
+          queryFn: () => fetchLibraryAssets(m.id),
+          staleTime: Infinity,
+          retry: false,
+        }))
+      : [],
+  });
+  const loadingLib = selectedLibQuery.isLoading;
+  const queryError =
+    marketQuery.error ??
+    installationsQuery.error ??
+    sharedMcpQuery.error ??
+    selectedLibQuery.error ??
+    searchQueries.find((q) => q.error)?.error ??
+    null;
 
   /** 当前展示的行集：搜索 = 全部源并集过滤排序；否则 = 选中源的摊平行。
    *  MCP 共享行只属于 MCP 配置视图（专属渲染），不混进这里的兜底。 */
@@ -359,14 +332,14 @@ export function MarketModal({
     if (searching) {
       const all = [
         ...shared,
-        ...[...libCache.values()].flatMap((a) => rowsOfLibrary(0, a)),
+        ...searchQueries.flatMap((q) => (q.data ? rowsOfLibrary(0, q.data) : [])),
       ];
       return filterAndRankRows(all, query);
     }
     if (selectedId === null) return [];
-    const assets = libCache.get(selectedId);
+    const assets = selectedLibQuery.data;
     return assets ? rowsOfLibrary(selectedId, assets) : [];
-  }, [searching, query, libCache, selectedId, sharedMcp]);
+  }, [searching, query, selectedLibQuery.data, selectedId, sharedMcp, searchQueries]);
 
   /** ESC 逐层退：位置弹层 → 源管理 → MCP 表单 → 行展开 → 关 modal。 */
   const layerRefs = {
@@ -426,11 +399,15 @@ export function MarketModal({
   /** 行安装动作：按 kind 分派到注入的 handler，装完刷位置快照。 */
   const runInstall = async (
     row: MarketRow,
-    target: { scope: AssetScope; projectId: number | null; agent: AssetAgent },
+    target: { scope: AssetScope; projectId: number | null; agent?: AssetAgent },
   ): Promise<void> => {
     const project = target.projectId !== null ? projects.find((p) => p.id === target.projectId) ?? null : null;
+    const requireAgent = (): AssetAgent => {
+      if (!target.agent) throw new Error(t('capability.reason.harnessUnsupported'));
+      return target.agent;
+    };
     if (row.skill) {
-      await onInstallSkill(row.skill, target.scope, target.agent, project);
+      await onInstallSkill(row.skill, target.scope, requireAgent(), project);
     } else if (row.shared) {
       await onInstallMcp(row.name, row.shared.config, target.scope, row.shared.harness, project);
     } else if (row.mcp) {
@@ -438,11 +415,11 @@ export function MarketModal({
         row.name,
         { command: row.mcp.command, ...(row.mcp.args && { args: row.mcp.args }), ...(row.mcp.env && { env: row.mcp.env }) },
         target.scope,
-        target.agent,
+        requireAgent(),
         project,
       );
     } else if (row.file) {
-      await onInstallFileAsset(row.file, target.scope, project);
+      await onInstallFileAsset(row.file, target.scope, requireAgent(), project);
     } else if (row.plugin) {
       if (!project) throw new Error(t('market.pluginProjectOnly'));
       await onInstallPlugin(row.plugin, project);
@@ -453,20 +430,24 @@ export function MarketModal({
   /** 行卸载动作（胶囊切换的「灭」向）：plugin 走 toolkit 卸载，其余按 kind 走 uninstall API。 */
   const runUninstall = async (
     row: MarketRow,
-    target: { scope: AssetScope; projectId: number | null; agent: AssetAgent },
+    target: { scope: AssetScope; projectId: number | null; agent?: AssetAgent },
   ): Promise<void> => {
     const project = target.projectId !== null ? projects.find((p) => p.id === target.projectId) ?? null : null;
+    const requireAgent = (): AssetAgent => {
+      if (!target.agent) throw new Error(t('capability.reason.harnessUnsupported'));
+      return target.agent;
+    };
     if (row.plugin) {
       if (!project) throw new Error(t('market.pluginProjectOnly'));
       await onUninstallPlugin(row.plugin, project);
     } else if (row.shared) {
       await onUninstallMcp(row.name, target.scope, row.shared.harness, project);
     } else if (row.skill) {
-      await onUninstallSkill(row.name, target.scope, target.agent, project);
+      await onUninstallSkill(row.name, target.scope, requireAgent(), project);
     } else if (row.mcp) {
-      await onUninstallMcp(row.name, target.scope, target.agent, project);
+      await onUninstallMcp(row.name, target.scope, requireAgent(), project);
     } else if (row.file) {
-      await onUninstallFileAsset(row.file, target.scope, project);
+      await onUninstallFileAsset(row.file, target.scope, requireAgent(), project);
     }
     reloadInstallations();
   };
@@ -480,25 +461,15 @@ export function MarketModal({
   const mergeCheckResults = useCallback(
     (results: MarketUpdateCheck[]) => {
       const at = Date.now();
-      setMarketStatus((prev) => {
-        const next = new Map(prev);
+      setCheckCache((prev) => {
+        const next = new Map(prev.status);
         for (const r of results) next.set(r.id, r.status);
         saveCheckCache(next, at);
-        return next;
+        return { status: next, checkedAt: at };
       });
-      setCheckedAt(at);
     },
     [],
   );
-
-  // 挂载即接上次检查结果（30 分钟内的 sessionStorage 快照）
-  useEffect(() => {
-    const { status, checkedAt: at } = loadCheckCache();
-    if (status.size > 0) {
-      setMarketStatus(status);
-      setCheckedAt(at);
-    }
-  }, []);
 
   async function handleCheckUpdates() {
     if (checking) return;
@@ -534,8 +505,7 @@ export function MarketModal({
       async () => {
         await api.refreshMarketCache([item.id]);
         await refreshMarket();
-        setLibCache(new Map());
-        if (selectedId !== null) void loadLibrary(selectedId);
+        await queryClient.invalidateQueries({ queryKey: ['market-library'] });
         const recheck = await api.checkMarketUpdates([item.id]);
         mergeCheckResults(recheck);
         show('success', t('library.refreshDone', { n: 1 }));
@@ -554,8 +524,7 @@ export function MarketModal({
       async () => {
         await api.refreshMarketCache(ids);
         await refreshMarket();
-        setLibCache(new Map()); // 副本已刷新，缓存作废重扫
-        if (selectedId !== null) void loadLibrary(selectedId);
+        await queryClient.invalidateQueries({ queryKey: ['market-library'] }); // 副本已刷新，缓存作废重扫
         const recheck = await api.checkMarketUpdates(ids);
         mergeCheckResults(recheck);
         show('success', t('library.refreshDone', { n: ids.length }));
@@ -581,7 +550,7 @@ export function MarketModal({
         }
         if (ok > 0) show('success', t('library.importDirOk', { n: ok }));
         await refreshMarket();
-        setLibCache(new Map());
+        await queryClient.invalidateQueries({ queryKey: ['market-library'] });
         if (lastId !== null) setSelectedId(lastId);
       },
       { fail: (e) => t('library.importFailed', { error: errorText(e) }) },
@@ -597,7 +566,7 @@ export function MarketModal({
         const item = await api.importMarketGit(url);
         setGitUrl('');
         await refreshMarket();
-        setLibCache(new Map());
+        await queryClient.invalidateQueries({ queryKey: ['market-library'] });
         setSelectedId(item.id);
         show('success', t('library.importGitOk', { name: item.resourceId ?? item.path }));
       },
@@ -616,6 +585,7 @@ export function MarketModal({
         else await api.removeLibrary(item.id);
         if (selectedId === item.id) setSelectedId(null);
         await refreshMarket();
+        queryClient.removeQueries({ queryKey: ['market-library', item.id] });
         show('success', t('library.removedOk', { name: item.resourceId ?? item.path }));
         if (warning) show('info', t('library.removeDeregWarn', { error: warning }));
       },
@@ -632,7 +602,7 @@ export function MarketModal({
       async () => {
         const migrated = await api.migrateLibrary(item.id);
         await refreshMarket();
-        setLibCache(new Map());
+        await queryClient.invalidateQueries({ queryKey: ['market-library'] });
         setSelectedId(migrated.id);
         show('success', t('library.migratedOk', { name: migrated.resourceId ?? migrated.path }));
       },
@@ -643,6 +613,18 @@ export function MarketModal({
   const builtinMarkets = market.filter((m) => m.source === 'builtin');
   const localMarkets = market.filter((m) => m.source === 'dir' || m.source === 'legacy');
   const gitMarkets = market.filter((m) => m.source === 'git');
+  const bulkHarnesses = useMemo(() => {
+    const set = new Set<AssetAgent>();
+    for (const r of rows.filter((x) => bulkSelected.includes(x.uid))) {
+      if (r.shared) set.add(r.shared.harness);
+      else if (r.plugin) for (const h of r.plugin.targets) set.add(h);
+      else {
+        const category = r.kind === 'plugin' ? 'skill' : r.kind;
+        for (const s of capabilitiesOf(category, capabilities).surfaces) set.add(s.harness);
+      }
+    }
+    return [...set];
+  }, [rows, bulkSelected, capabilities]);
 
   return (
     <>
@@ -821,6 +803,11 @@ export function MarketModal({
 
           {/* 右栏：资产行清单 */}
           <div className="min-w-0 flex-1 overflow-y-auto p-2">
+            {queryError && (
+              <p className="mb-2 rounded bg-red-950/40 px-2 py-1.5 text-11 text-red-300">
+                {errorText(queryError)}
+              </p>
+            )}
             {/* 多选批操作条：勾选若干资源 → 统一滑条一次装到同一落点（MCP 配置视图行内已有分段控制器，不进多选） */}
             {rows.length > 0 && (searching || (selectedId !== null && selectedId !== MCP_VIEW_ID)) && (
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded bg-neutral-950/60 p-2">
@@ -841,6 +828,7 @@ export function MarketModal({
                 {bulkMode && bulkSelected.length > 0 && (
                   <BulkInstallSlider
                     names={rows.filter((r) => bulkSelected.includes(r.uid)).map((r) => r.name)}
+                    harnesses={bulkHarnesses}
                     projects={projects}
                     onApply={(scope, projectId, agent) => {
                       void fb.run(
@@ -906,6 +894,7 @@ export function MarketModal({
               <McpConfigView
                 shared={sharedMcp}
                 projects={projects}
+                capabilities={capabilities}
                 installIndex={installIndex}
                 onInstall={(name, config, scope, agent, project) =>
                   void fb.run(
@@ -913,10 +902,7 @@ export function MarketModal({
                     async () => {
                       await onInstallMcp(name, config, scope, agent, project);
                       reloadInstallations();
-                      api
-                        .listMcpShared()
-                        .then((r) => setSharedMcp(r.shared))
-                        .catch(() => {});
+                      reloadSharedMcp();
                       show('success', t('library.installedOk', { name }));
                     },
                     { fail: (e) => t('errors.installFailed', { error: errorText(e) }) },
@@ -928,10 +914,7 @@ export function MarketModal({
                     async () => {
                       await onUninstallMcp(name, scope, agent, project);
                       reloadInstallations();
-                      api
-                        .listMcpShared()
-                        .then((r) => setSharedMcp(r.shared))
-                        .catch(() => {});
+                      reloadSharedMcp();
                       show('success', t('skillGrid.uninstalled', { name }));
                     },
                     { fail: (e) => t('errors.uninstallFailed', { error: errorText(e) }) },
@@ -943,10 +926,7 @@ export function MarketModal({
                     async () => {
                       await onInstallMcp(name, config, scope, agent, project);
                       reloadInstallations();
-                      api
-                        .listMcpShared()
-                        .then((r) => setSharedMcp(r.shared))
-                        .catch(() => {});
+                      reloadSharedMcp();
                       show('success', t('library.installedOk', { name }));
                     },
                     { fail: (e) => t('errors.mcpInstallFailed', { error: errorText(e) }) },
@@ -954,7 +934,7 @@ export function MarketModal({
                 }
               />
             )}
-            {(searching || (selectedId !== null && selectedId !== MCP_VIEW_ID)) && rows.length === 0 && (
+            {(searching || (selectedId !== null && selectedId !== MCP_VIEW_ID)) && rows.length === 0 && !queryError && (
               <p className="flex items-center justify-center gap-1.5 p-6 text-center text-xs text-neutral-500">
                 {loadingLib && !searching ? (
                   <>
@@ -1619,22 +1599,43 @@ function InstallLevelSlider({
 /** 多选批操作滑条：选中若干资源后统一选落点（全局/每项目）装过去，二次确认。 */
 function BulkInstallSlider({
   names,
+  harnesses,
   projects,
   onApply,
   loading,
 }: {
   names: string[];
+  harnesses: AssetAgent[];
   projects: ProjectRow[];
-  onApply: (scope: AssetScope, projectId: number | null, agent: AssetAgent) => void;
+  onApply: (scope: AssetScope, projectId: number | null, agent: AssetAgent | undefined) => void;
   loading: boolean;
 }) {
   const t = useT();
   const [target, setTarget] = useState<string>('__global__');
+  const [agent, setAgent] = useState<AssetAgent | undefined>(harnesses[0]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const p = projects.find((x) => String(x.id) === target) ?? null;
+  const activeAgent = agent && harnesses.includes(agent) ? agent : harnesses[0];
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {harnesses.length > 1 && (
+        <div className="flex shrink-0 items-center rounded bg-neutral-900 p-0.5">
+          {harnesses.map((h) => (
+            <button
+              key={h}
+              type="button"
+              onClick={() => setAgent(h)}
+              className={cn(
+                'rounded px-2 py-0.5 text-11',
+                activeAgent === h ? 'bg-neutral-700 text-neutral-100' : 'text-neutral-500 hover:text-neutral-300',
+              )}
+            >
+              {harnessUiOf(h).label}
+            </button>
+          ))}
+        </div>
+      )}
       <Combobox
         className="min-w-40 rounded border border-edge/[0.1] bg-neutral-900 px-2 py-0.5 text-11"
         value={target}
@@ -1661,7 +1662,7 @@ function BulkInstallSlider({
         })}
         confirmLabel={t('market.batchApply')}
         onConfirm={() =>
-          p ? onApply('project', p.id, 'claude') : onApply('user', null, 'claude')
+          p ? onApply('project', p.id, activeAgent) : onApply('user', null, activeAgent)
         }
         onClose={() => setConfirmOpen(false)}
       />
@@ -1695,17 +1696,20 @@ function InstallTargetPicker({
   const surfaces = attrs.surfaces;
   /** 共享行 harness 固定（来源实配的 harness）；其余行可切 harness。 */
   const sharedHarness = row.shared?.harness;
-  const [agent, setAgent] = useState<AssetAgent>(
-    sharedHarness ?? row.plugin?.targets[0] ?? surfaces[0]?.harness ?? 'claude',
+  const [agent, setAgent] = useState<AssetAgent | undefined>(
+    sharedHarness ?? row.plugin?.targets[0] ?? surfaces[0]?.harness,
   );
   const activeAgent = sharedHarness ?? agent;
-  const agentScopes = surfaces.find((s) => s.harness === activeAgent)?.scopes ?? [];
+  const agentScopes = activeAgent
+    ? (surfaces.find((s) => s.harness === activeAgent)?.scopes ?? [])
+    : [];
 
   const handleChange = (
     projectId: number | null,
     level: InstallLevel,
     scope: AssetScope | null,
   ): void => {
+    if (!activeAgent) return;
     if (level === 'uninstalled' && scope) {
       onUninstall({ scope, projectId, agent: activeAgent });
     } else if (scope) {
@@ -1716,6 +1720,14 @@ function InstallTargetPicker({
   const loading = installState === 'loading';
   const showGlobal = !isPlugin && agentScopes.includes('user');
   const anySlider = projects.length > 0 || showGlobal;
+
+  if (!activeAgent) {
+    return (
+      <div className="space-y-1.5 rounded bg-neutral-950/60 p-2">
+        <p className="text-11 text-neutral-600">{t('capability.reason.harnessUnsupported')}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-1.5 rounded bg-neutral-950/60 p-2">
@@ -1793,6 +1805,7 @@ function InstallTargetPicker({
 function McpConfigView({
   shared,
   projects,
+  capabilities,
   installIndex,
   onInstall,
   onUninstall,
@@ -1800,6 +1813,7 @@ function McpConfigView({
 }: {
   shared: McpSharedRow[];
   projects: ProjectRow[];
+  capabilities: InstallCapabilities | null;
   installIndex: Map<string, InstallationRow[]>;
   onInstall: (
     name: string,
@@ -1847,6 +1861,7 @@ function McpConfigView({
           <div className="border-t border-edge/[0.06] px-3 py-2">
             <McpForm
               projects={projects}
+              capabilities={capabilities}
               onInstall={(name, config, scope, agent, project) => {
                 onManualAdd(name, config, scope, agent, project);
               }}
@@ -1871,6 +1886,7 @@ function McpConfigView({
               key={key}
               shared={s}
               projects={projects}
+              capabilities={capabilities}
               installedRows={installedRows}
               expanded={expandedKey === key}
               onToggle={() => setExpandedKey((prev) => (prev === key ? null : key))}
@@ -1889,6 +1905,7 @@ function McpConfigView({
 function McpConfigRow({
   shared,
   projects,
+  capabilities,
   installedRows,
   expanded,
   onToggle,
@@ -1897,6 +1914,7 @@ function McpConfigRow({
 }: {
   shared: McpSharedRow;
   projects: ProjectRow[];
+  capabilities: InstallCapabilities | null;
   installedRows: InstallationRow[];
   expanded: boolean;
   onToggle: () => void;
@@ -1915,9 +1933,12 @@ function McpConfigRow({
   ) => void;
 }) {
   const t = useT();
+  const surfaces = capabilitiesOf('mcp', capabilities).surfaces;
+  const harnessOptions = surfaces.map((s) => s.harness);
   /** 安装目标 harness（默认 = 来源实配的 harness；可切到其他 harness 装同款配置）。 */
   const [agent, setAgent] = useState<AssetAgent>(shared.harness);
   const agentInstalledRows = installedRows.filter((r) => r.harness === agent);
+  const agentScopes = surfaces.find((s) => s.harness === agent)?.scopes ?? [];
   return (
     <div className="rounded-md border border-edge/[0.06] bg-edge/[0.015]">
       <div
@@ -1951,7 +1972,7 @@ function McpConfigRow({
           className="shrink-0 inline-flex items-center rounded bg-neutral-900 p-0.5"
           onClick={(e) => e.stopPropagation()}
         >
-          {(['claude', 'codex'] as AssetAgent[]).map((h) => (
+          {harnessOptions.map((h) => (
             <button
               key={h}
               type="button"
@@ -2002,7 +2023,7 @@ function McpConfigRow({
                     name={p.name}
                     nameTip={p.path}
                     agent={agent}
-                    agentScopes={['project', 'user']}
+                    agentScopes={agentScopes}
                     currentLevel={installed ? 'project' : 'uninstalled'}
                     onChange={(level, scope) => {
                       if (level === 'uninstalled' && scope) {
@@ -2090,9 +2111,11 @@ function McpConfigEditor({ config }: { config: McpServerConfig }) {
 /** MCP 手填表单（自 LibraryPanel 迁入；添加时选项目或全局）。 */
 function McpForm({
   projects,
+  capabilities,
   onInstall,
 }: {
   projects: ProjectRow[];
+  capabilities: InstallCapabilities | null;
   onInstall: (
     name: string,
     config: McpServerConfig,
@@ -2106,13 +2129,16 @@ function McpForm({
   const [args, setArgs] = useState('');
   const [env, setEnv] = useState('');
   const [target, setTarget] = useState<string>('__global__');
+  const harnesses = capabilitiesOf('mcp', capabilities).surfaces.map((s) => s.harness);
+  const [agent, setAgent] = useState<AssetAgent | undefined>(harnesses[0]);
+  const activeAgent = agent && harnesses.includes(agent) ? agent : harnesses[0];
   const t = useT();
   const submitState = useActionFeedback().stateOf('mkt-mcp-manual');
 
   function submit() {
     const n = name.trim();
     const cmd = command.trim();
-    if (!n || !cmd || submitState === 'loading') return;
+    if (!n || !cmd || submitState === 'loading' || !activeAgent) return;
     const argList = args.trim() ? args.trim().split(/\s+/) : undefined;
     const lines = env
       .split('\n')
@@ -2132,7 +2158,7 @@ function McpForm({
         ...(Object.keys(envMap).length > 0 && { env: envMap }),
       },
       p ? 'project' : 'user',
-      'claude',
+      activeAgent,
       p,
     );
     setName('');
@@ -2167,6 +2193,14 @@ function McpForm({
         placeholder={t('library.mcpEnvPlaceholder')}
         className="w-44 font-mono"
       />
+      {harnesses.length > 1 && (
+        <Combobox
+          className="shrink-0 min-w-28 rounded border border-edge/[0.1] bg-neutral-900 px-2 py-1 text-11"
+          value={activeAgent ?? ''}
+          options={harnesses.map((h) => ({ value: h, label: harnessUiOf(h).label }))}
+          onChange={(v) => setAgent(v as AssetAgent)}
+        />
+      )}
       <Combobox
         className="shrink-0 min-w-36 rounded border border-edge/[0.1] bg-neutral-900 px-2 py-1 text-11"
         value={target}
@@ -2179,7 +2213,7 @@ function McpForm({
       <button
         type="button"
         onClick={submit}
-        disabled={!name.trim() || !command.trim() || submitState === 'loading'}
+        disabled={!name.trim() || !command.trim() || !activeAgent || submitState === 'loading'}
         className="shrink-0 rounded bg-blue-900/40 px-2 py-1 text-xs text-blue-300 disabled:opacity-40"
       >
         {t('library.addMcpServer')}

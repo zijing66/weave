@@ -648,7 +648,7 @@ export function SessionShuttlePicker({
                     {rightIsPeer ? (
                       <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-neutral-600" />
                     ) : (
-                      <SessionStatusIcon status={status} harness={(s.harness as 'claude' | 'codex' | null) ?? null} />
+                      <SessionStatusIcon status={status} harness={(s as SessionRow).harness ?? null} />
                     )}
                     <span className="min-w-0 flex-1 truncate">{sessionLabel(s.title, s.sessionId)}</span>
                     {/* 搜索态跨项目平铺：所属项目只有它能区分（层级模式左栏就是上下文） */}

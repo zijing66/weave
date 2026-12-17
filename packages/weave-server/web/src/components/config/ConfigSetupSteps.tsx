@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CircleCheck,
   CircleDashed,
@@ -14,7 +15,7 @@ import {
   ChevronRight,
   X,
 } from 'lucide-react';
-import { api, type ConfigFileId, type ConfigModelOption, type GatewayEntryRow, type GatewayModelRow, type GatewayPreviewResponse, type SetupStep, type SetupStepsResponse } from '@/lib/api';
+import { api, type ConfigFileId, type ConfigModelOption, type GatewayEntryRow, type GatewayModelRow, type GatewayPreviewResponse, type SetupStep } from '@/lib/api';
 
 import type { Harness } from '@weavecode/core/harness';
 import { cn } from '@/lib/utils';
@@ -48,9 +49,6 @@ const STEP_LABEL: Record<SetupStep['id'], MessageKey> = {
   permissions: 'cfg.setup.stepPermissions',
   general: 'cfg.setup.stepGeneral',
 };
-
-/** bin 名（引导句用）：antigravity 的命令是 agy。 */
-const BIN_OF: Partial<Record<Harness, string>> = { antigravity: 'agy' };
 
 function stateIcon(state: SetupStep['state'], busy: boolean): typeof CircleCheck {
   if (busy) return RefreshCw;
@@ -101,7 +99,14 @@ export function ConfigSetupSteps({
   projectId: number | null;
 }) {
   const t = useT();
-  const [steps, setSteps] = useState<SetupStep[] | null>(null);
+  const queryClient = useQueryClient();
+  const stepsQuery = useQuery({
+    queryKey: ['harness-setup-steps', harness, projectId],
+    queryFn: () => api.getSetupSteps(harness, projectId),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const steps: SetupStep[] | null = stepsQuery.isError ? [] : (stepsQuery.data?.steps ?? null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<SetupStep['id'] | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -111,27 +116,10 @@ export function ConfigSetupSteps({
   const [dirtyCount, setDirtyCount] = useState<number | null>(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
 
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const r: SetupStepsResponse = await api.getSetupSteps(harness, projectId);
-      setSteps(r.steps);
-      setSelected((prev) => {
-        if (prev && r.steps.some((s) => s.id === prev)) return prev;
-        return r.steps[defaultSelected(r.steps)]?.id ?? null;
-      });
-    } catch {
-      setSteps([]);
-    }
-  }, [harness, projectId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   const recheck = async (id: SetupStep['id']): Promise<void> => {
     setBusy((c) => ({ ...c, [id]: true }));
     try {
-      await load();
+      await queryClient.invalidateQueries({ queryKey: ['harness-setup-steps', harness, projectId] });
     } finally {
       setBusy((c) => ({ ...c, [id]: false }));
     }
@@ -142,9 +130,14 @@ export function ConfigSetupSteps({
     else setEditorOpen(false);
   };
 
-  const bin = BIN_OF[harness] ?? harness;
-  const current = steps?.find((s) => s.id === selected) ?? null;
-  const currentIndex = steps?.findIndex((s) => s.id === selected) ?? -1;
+  const effectiveSelected =
+    selected && steps?.some((s) => s.id === selected)
+      ? selected
+      : steps
+        ? (steps[defaultSelected(steps)]?.id ?? null)
+        : null;
+  const current = steps?.find((s) => s.id === effectiveSelected) ?? null;
+  const currentIndex = steps?.findIndex((s) => s.id === effectiveSelected) ?? -1;
   const goStep = (delta: number): void => {
     if (!steps || currentIndex < 0) return;
     const next = steps[Math.min(steps.length - 1, Math.max(0, currentIndex + delta))];
@@ -156,6 +149,9 @@ export function ConfigSetupSteps({
       <section className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-3">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-neutral-300">{t('cfg.setup.title')}</span>
+          {stepsQuery.error && (
+            <span className="min-w-0 truncate text-10 text-red-400">{String(stepsQuery.error)}</span>
+          )}
         </div>
 
         {/* 步骤条：恒单行等分（步骤条只许一行）；chip 内图标+标签、状态文字在其下，
@@ -174,7 +170,7 @@ export function ConfigSetupSteps({
             ))}
           {(steps ?? []).map((step, i) => {
             const Icon = stateIcon(step.state, busy[step.id] === true);
-            const active = selected === step.id;
+            const active = effectiveSelected === step.id;
             return (
               <div key={step.id} className="flex min-w-0 flex-1 items-center gap-1">
                 {i > 0 && <span className="h-px w-3 shrink-0 bg-edge/[0.14]" aria-hidden />}
@@ -242,7 +238,6 @@ export function ConfigSetupSteps({
               <div className="pt-2">
                 <StepActions
                   step={current}
-                  bin={bin}
                   harness={harness}
                   projectId={projectId}
                   onDone={() => void recheck(current.id)}
@@ -300,13 +295,11 @@ export function ConfigSetupSteps({
 /** 单步操作区（按 step.id 分流；标题行/状态/导航归外壳容器，这里只渲染步内容）。 */
 function StepActions({
   step,
-  bin,
   harness,
   projectId,
   onDone,
 }: {
   step: SetupStep;
-  bin: string;
   harness: Harness;
   projectId: number | null;
   /** 本步动作落定后上提（父层重拉步骤状态）。 */
@@ -315,7 +308,7 @@ function StepActions({
   return (
     <div className="space-y-2">
       {step.id === 'install' && <InstallActions step={step} />}
-      {step.id === 'authGateway' && <AuthGatewayActions step={step} harness={harness} bin={bin} projectId={projectId} onDone={onDone} />}
+      {step.id === 'authGateway' && <AuthGatewayActions step={step} harness={harness} projectId={projectId} onDone={onDone} />}
       {step.id === 'permissions' && step.permissions && (
         <PermissionForm step={step} harness={harness} projectId={projectId} onDone={onDone} />
       )}
@@ -624,13 +617,11 @@ function AuthCheckRows({
 function AuthGatewayActions({
   step,
   harness,
-  bin,
   projectId,
   onDone,
 }: {
   step: SetupStep;
   harness: Harness;
-  bin: string;
   projectId: number | null;
   onDone: () => void;
 }) {
@@ -783,11 +774,9 @@ function AuthGatewayActions({
                 <AuthCheckRows state={checkState.official} checkedAt={checkedAt.official} onRerun={() => runCheck('official')} />
               )}
               {auth.detail && <p className="text-10 text-neutral-600">{auth.detail}</p>}
-              {auth.state === 'pending' && (
+              {auth.state === 'pending' && auth.loginCommand && (
                 <p className="text-10 leading-relaxed text-neutral-600">
-                  {auth.loginCommand
-                    ? t('cfg.setup.loginHintCmd', { command: auth.loginCommand })
-                    : t('cfg.setup.authHint', { bin })}
+                  {t('cfg.setup.loginHintCmd', { command: auth.loginCommand })}
                 </p>
               )}
               {auth.state !== 'ok' && auth.reason && (

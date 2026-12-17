@@ -82,8 +82,7 @@ export type {
 export {
   normalizeHookRuleSource,
   hookSourceHarness,
-  CLAUDE_HOOK_EVENTS,
-  INJECTABLE_HOOK_EVENTS,
+  hookEventsOf,
   injectableEventsOf,
 } from './hooks';
 export type {

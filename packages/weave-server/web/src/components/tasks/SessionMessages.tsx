@@ -734,11 +734,6 @@ export function SessionMessages({
   const federatedMain = useFederatedPeerBuckets(!pane && sessionPickerOpen);
   const projectsMainQuery = useQuery({ ...PROJECTS_QUERY, enabled: !pane });
   const projects = pane ? shuttle.projects : projectsMainQuery.data;
-  /** widget HTML 回显的 project 参数（服务端按项目档读 MCP 配置）。 */
-  const widgetProjectPath = useMemo(
-    () => (projects ?? []).find((p) => p.id === projectId)?.path ?? '',
-    [projects, projectId],
-  );
 
   /** 草稿此刻的命令形态（`!` bash 模式 / `/` 命令）：输入框据此换色——这些形态
    *  宿主自己执行、不当作 prompt 提交，发出去之前就该看得出来（claude 同款）。 */
@@ -2031,15 +2026,14 @@ export function SessionMessages({
                           </>
                         )}
                         {/* MCP App widget 附着区（withWidgets 按时刻落轮）：该轮 MCP
-                            工具调用带 App 界面的内嵌在这里；widgetProjectPath 空（项目
-                            清单未到）不挂，等下一拍。 */}
-                        {m.widgets && m.widgets.length > 0 && widgetProjectPath ? (
+                            工具调用带 App 界面的内嵌在这里。 */}
+                        {m.widgets && m.widgets.length > 0 ? (
                           <div className="mt-1.5">
                             <WidgetBubbles
                               bindings={m.widgets.map((w) => ({ callId: w.callId, server: w.server, tool: w.tool, widget: w.widget }))}
                               sessionId={sessionId}
                               harness={capability.harness}
-                              projectPath={widgetProjectPath}
+                              projectId={projectId}
                             />
                           </div>
                         ) : null}

@@ -1,9 +1,8 @@
 /** 更新域：库内资产漂移报告、全局 skill 面与插件工具行。 */
 
-import type { Harness } from '@weavecode/core/harness';
+import { HARNESS_NAMES, type Harness } from '@weavecode/core/harness';
 import type { EnableOverride, ToolScope, ToolStateRow } from '@weavecode/core/tool';
 import { apiFetch, API_BASE } from './client';
-import { HARNESS_ORDER } from '../harness-meta';
 import type { AssetAgent, AssetEntry } from './assets';
 import type { FileAssetCategory, ProjectFile } from './install';
 
@@ -14,7 +13,7 @@ export interface SkillUpdate {
   custom: boolean;
   sourceDir?: string;
   libraryId?: number;
-  agent?: AssetAgent;
+  harness?: AssetAgent;
 }
 
 export interface FileAssetUpdate {
@@ -33,8 +32,8 @@ export interface McpUpdate {
   outdated: boolean;
   custom: boolean;
   libraryId?: number;
-  /** 'codex' updates target ~/.codex/config.toml (always user scope). */
-  agent?: AssetAgent;
+  /** Which harness's MCP config this update targets. */
+  harness?: AssetAgent;
 }
 
 /** 项目自有 weave 源（`.weave/plugins` 的 manifest.templates）的物化副本。 */
@@ -97,7 +96,7 @@ export type GlobalSkillSource = `${Harness}-personal` | `${Harness}-plugin`;
 /** GlobalSkillSource 的 harness 前缀（claude-personal → claude）——按名表前缀匹配，
  *  不写死两 harness；无匹配返回 null（未知来源，调用方不猜）。 */
 export function skillSourceRuntime(source: GlobalSkillSource): Harness | null {
-  return HARNESS_ORDER.find((h) => source.startsWith(h)) ?? null;
+  return HARNESS_NAMES.find((h) => source.startsWith(h)) ?? null;
 }
 
 /** A resolved skill directory (absolute path, may be a symlink target). */
@@ -114,6 +113,7 @@ export interface GlobalSkillEntry {
 /** A labelled group of global skills sharing a source. Plugin groups carry
  * enable state keyed `plugin@marketplace`; personal groups do not. */
 export interface GlobalSkillGroup {
+  harness: Harness;
   source: GlobalSkillSource;
   label: string;
   skills: GlobalSkillEntry[];
@@ -143,7 +143,7 @@ export const updatesApi = {
       category: 'skill' | 'mcp' | FileAssetCategory;
       name: string;
       scope: AssetScope;
-      agent?: AssetAgent;
+      harness?: AssetAgent;
     },
   ): Promise<Response> =>
     fetch(`${API_BASE}/projects/${projectId}/update`, {
@@ -153,10 +153,10 @@ export const updatesApi = {
     }),
   syncAll: (projectId: number): Promise<Response> =>
     fetch(`${API_BASE}/projects/${projectId}/sync-all`, { method: 'POST' }),
-  listGlobalSkills: (projectId: number): Promise<GlobalSkillGroup[]> =>
-    apiFetch<{ groups: GlobalSkillGroup[] }>(`/projects/${projectId}/skills/global`).then(
-      (r) => r.groups,
-    ),
+  listGlobalSkills: (projectId: number, harness?: Harness): Promise<GlobalSkillGroup[]> =>
+    apiFetch<{ groups: GlobalSkillGroup[] }>(
+      `/projects/${projectId}/skills/global${harness ? `?harness=${encodeURIComponent(harness)}` : ''}`,
+    ).then((r) => r.groups),
   /** List files inside a global skill directory (symlinks followed). The skill
    * is identified by source + name (+ pluginKey for plugins) so the server
    * resolves the dir — the client never supplies an arbitrary path. */
@@ -195,7 +195,7 @@ export const updatesApi = {
     ),
   putPluginState: (
     projectId: number,
-    runtime: PluginRuntime,
+    harness: PluginRuntime,
     key: string,
     scope: ToolScope,
     state: EnableOverride,
@@ -203,12 +203,12 @@ export const updatesApi = {
     apiFetch<{ ok: boolean }>(`/projects/${projectId}/plugins/state`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ runtime, key, scope, state }),
+      body: JSON.stringify({ harness, key, scope, state }),
     }),
-  /** 卸载 CC 插件包（harness 级，按注册键；市场副本保留）。 */
+  /** 卸载插件包（harness 级，按注册键；市场副本保留）。 */
   uninstallPluginPack: (
     projectId: number,
-    body: { runtime: PluginRuntime; key: string },
+    body: { harness: PluginRuntime; key: string },
   ): Promise<{ ok: boolean }> =>
     apiFetch<{ ok: boolean }>(`/projects/${projectId}/plugins/uninstall`, {
       method: 'POST',

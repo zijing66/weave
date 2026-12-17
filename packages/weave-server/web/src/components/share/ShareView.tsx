@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronUp, Eraser, Eye, MessageSquare, MonitorCog, Moon, SquareTerminal, Sun } from 'lucide-react';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { TerminalView } from '@/components/TerminalView';
@@ -7,7 +8,7 @@ import { WeaveMark } from '@/components/WeaveLogo';
 import { setThemePreference, useTheme, useThemePreference } from '@/lib/theme';
 import { useIsCoarsePointer } from '@/lib/use-media-query';
 import { promptOf, turnSummaryOf, formatStamp, summarizeEvent } from '@/lib/hook-payload';
-import { HARNESS_LIFECYCLE } from '@weavecode/core/harness';
+import { HARNESS_LIFECYCLE, type Harness } from '@weavecode/core/harness';
 import { danmakuStyleOf } from '@/components/share/DanmakuOverlay';
 import { Skeleton } from '@/components/ui/skeleton';
 import { API_BASE } from '@/lib/api';
@@ -43,10 +44,16 @@ interface ShareMeta {
   authenticated: boolean;
 }
 
+interface ShareSessionState {
+  payload: ShareSessionPayload;
+  hasMore: boolean;
+}
+
 interface ShareSessionPayload {
   session: {
     sessionId: string;
     title: string | null;
+    harness: Harness | null;
     projectName: string | null;
     projectId: number | null;
     lastSeenAt: string;
@@ -201,8 +208,22 @@ function guestErrorText(e: unknown): string {
 
 export function ShareView({ shareId }: { shareId: string }) {
   const t = useT();
-  const [meta, setMeta] = useState<ShareMeta | null>(null);
-  const [notFound, setNotFound] = useState<null | 'not-found' | 'revoked'>(null);
+  const queryClient = useQueryClient();
+  const metaKey = useMemo(() => ['share-meta', shareId], [shareId]);
+  const sessionKey = useMemo(() => ['share-session', shareId], [shareId]);
+  const metaQuery = useQuery({
+    queryKey: metaKey,
+    queryFn: () => guestFetch<ShareMeta>(`/api/share/${shareId}/meta`),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const meta = metaQuery.data ?? null;
+  const notFound =
+    metaQuery.error instanceof GuestError && metaQuery.error.status === 404
+      ? metaQuery.error.reason === 'Share revoked'
+        ? 'revoked'
+        : 'not-found'
+      : null;
   const [password, setPassword] = useState(() => {
     // 本机记住的口令预填（验证成功过才落账）：进页即可直接点「进入」。
     try {
@@ -213,7 +234,6 @@ export function ShareView({ shareId }: { shareId: string }) {
   });
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
-  const [payload, setPayload] = useState<ShareSessionPayload | null>(null);
   const [tab, setTab] = useState<'chat' | 'terminal'>('chat');
   const lastId = useRef(0);
   const themePref = useThemePreference();
@@ -221,18 +241,6 @@ export function ShareView({ shareId }: { shareId: string }) {
   // 系统浅色时按偏好判会算成深色页、胶囊发白（实测）。
   const themeActual = useTheme();
   const [name, setName] = useState(storedName);
-
-  const loadMeta = useCallback(() => {
-    void guestFetch<ShareMeta>(`/api/share/${shareId}/meta`)
-      .then((m) => setMeta(m))
-      .catch((e: unknown) => {
-        if (e instanceof GuestError && e.status === 404) {
-          setNotFound(e.reason === 'Share revoked' ? 'revoked' : 'not-found');
-        }
-      });
-  }, [shareId]);
-
-  useEffect(loadMeta, [loadMeta]);
 
   // 主题与界面缩放的首拍兜底：index.html 的内联脚本同源规则只对 dashboard 生效
   // 场景写死过（theme 内联有、fontScale 内联也在），但访客页直链进来若存储有值
@@ -279,7 +287,7 @@ export function ShareView({ shareId }: { shareId: string }) {
           // 隐私模式写不进
         }
       }
-      setMeta((m) => (m ? { ...m, authenticated: true } : m));
+      queryClient.setQueryData<ShareMeta>(metaKey, (m) => (m ? { ...m, authenticated: true } : m));
     } catch (e) {
       setLoginError(guestErrorText(e));
     }
@@ -293,93 +301,98 @@ export function ShareView({ shareId }: { shareId: string }) {
   // 缓存：进页先读 IndexedDB 即时出画，SSE/刷新按 id 去重并入；落盘 2s 节流。
   // 翻页：首拍只有近 10 条，滚动到顶向上取更早（?before=<最老 id>），到分享
   // 下限为止（hasMore=false 停）。
-  const cacheTimer = useRef<number | null>(null);
-  const [hasMore, setHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const absorbEvents = useCallback(
-    (events: readonly HookEventRow[], opts: { replace?: boolean } = {}): void => {
-      if (events.length === 0 && !opts.replace) return;
-      setPayload((prev) => {
-        if (prev === null || opts.replace) {
-          return { ...(prev ?? { session: null, narration: null }), events: [...events] };
-        }
-        // 按 id 排序合并：SSE 补帧与慢轮询批可能带着**中间缺口**的行
-        //（after 游标各头各拉），追加到尾部会把缺的永远留在缺口里
-        const seen = new Set(prev.events.map((e) => e.id));
-        const fresh = events.filter((e) => !seen.has(e.id));
-        if (fresh.length === 0) return prev;
-        return {
-          ...prev,
-          events: [...prev.events, ...fresh].sort((a, b) => a.id - b.id),
-        };
-      });
-      const fresh = events.filter((e) => e.id > lastId.current);
-      for (const e of fresh) lastId.current = Math.max(lastId.current, e.id);
-      if (fresh.length > 0 && cacheTimer.current === null) {
-        cacheTimer.current = window.setTimeout(() => {
-          cacheTimer.current = null;
-          setPayload((cur) => {
-            if (cur && cur.events.length > 0) writeShareConvCache(shareId, cur.events);
-            return cur;
-          });
-        }, 2_000);
-      }
-    },
-    [shareId],
-  );
   useEffect(() => {
-    if (meta === null || !meta.authenticated) return;
-    let alive = true;
-    let stopped = false;
-    // 首拍拉取：近 10 条 + 会话行 + 旁白（SSE 只推 hook 事件，覆盖不了这些）
-    const refresh = async (): Promise<void> => {
+    lastId.current = 0;
+  }, [shareId]);
+
+  const sessionQuery = useQuery({
+    queryKey: sessionKey,
+    enabled: meta?.authenticated === true,
+    staleTime: Infinity,
+    retry: false,
+    refetchInterval: REFRESH_MS,
+    refetchIntervalInBackground: true,
+    queryFn: async () => {
+      const after = lastId.current > 0 ? `?after=${lastId.current}` : '';
       try {
-        const after = lastId.current > 0 ? `?after=${lastId.current}` : '';
         const data = await guestFetch<ShareSessionPayload & { hasMore?: boolean }>(`/api/share/${shareId}/session${after}`);
-        if (stopped) return;
-        // 首拍（无 after）带翻页判据：10 条之外还有历史 → 可向上翻
-        if (after === '') setHasMore(data.hasMore === true);
-        setPayload((prev) => {
-          // narration 内容没变就不换引用（旁白每拍重算会触发全链重渲染 → 气泡闪动）
-          const nextNarration =
-            data.narration != null &&
-            prev?.narration != null &&
-            data.narration.length === prev.narration.length
-              ? prev.narration
-              : data.narration;
-          return prev === null || prev.events.length === 0
-            ? { ...data, narration: nextNarration }
-            : {
-                session: data.session ?? prev.session,
-                events: [...prev.events, ...data.events.filter((e) => !prev.events.some((p) => p.id === e.id))],
-                narration: nextNarration,
-              };
-        });
+        const prev = queryClient.getQueryData<ShareSessionState>(sessionKey);
+        const prevEvents = prev?.payload.events ?? [];
+        const seen = new Set(prevEvents.map((e) => e.id));
+        const events = [...prevEvents, ...data.events.filter((e) => !seen.has(e.id))].sort((a, b) => a.id - b.id);
         for (const e of data.events) lastId.current = Math.max(lastId.current, e.id);
-        if (data.events.length > 0 && cacheTimer.current === null) {
-          cacheTimer.current = window.setTimeout(() => {
-            cacheTimer.current = null;
-            setPayload((cur) => {
-              if (cur && cur.events.length > 0) writeShareConvCache(shareId, cur.events);
-              return cur;
-            });
-          }, 2_000);
-        }
+        const prevNarration = prev?.payload.narration;
+        const narration =
+          data.narration != null && prevNarration != null && data.narration.length === prevNarration.length
+            ? prevNarration
+            : data.narration;
+        return {
+          payload: {
+            session: data.session ?? prev?.payload.session ?? null,
+            events,
+            narration,
+            live: data.live ?? prev?.payload.live,
+          },
+          hasMore: after === '' ? data.hasMore === true : (prev?.hasMore ?? false),
+        };
       } catch (e) {
         if (e instanceof GuestError && e.status === 401) {
-          setMeta((m) => (m ? { ...m, authenticated: false } : m));
-          setPayload(null);
+          queryClient.setQueryData<ShareMeta>(metaKey, (m) => (m ? { ...m, authenticated: false } : m));
+          queryClient.removeQueries({ queryKey: sessionKey });
           lastId.current = 0;
         }
+        throw e;
       }
+    },
+  });
+  const payload = sessionQuery.data?.payload ?? null;
+  const hasMore = sessionQuery.data?.hasMore ?? false;
+
+  // 进页先读缓存即时出画（服务端那拍已在路上对账）
+  useEffect(() => {
+    let alive = true;
+    void readShareConvCache().then((cached) => {
+      if (!alive || !cached) return;
+      queryClient.setQueryData<ShareSessionState>(sessionKey, (prev) => {
+        if (prev && prev.payload.events.length > 0) {
+          const seen = new Set(prev.payload.events.map((e) => e.id));
+          return {
+            ...prev,
+            payload: {
+              ...prev.payload,
+              events: [...cached.filter((e) => !seen.has(e.id)), ...prev.payload.events],
+            },
+          };
+        }
+        return {
+          payload: { session: null, narration: null, events: cached },
+          hasMore: prev?.hasMore ?? false,
+        };
+      });
+    });
+    return () => {
+      alive = false;
     };
-    void refresh();
-    const refreshTimer = setInterval(() => void refresh(), REFRESH_MS);
-    // 访客 SSE：hook 事件帧（带 eventId）即推即收；invalidate 全局键照发（弹幕
-    // POST 落库即广播）——按 key 派发给本窗的失效订阅（DanmakuBar 的拉增量）。
-    // 401 顶掉 → 回密码门
+  }, [queryClient, sessionKey]);
+
+  // 事件落盘（2s 节流）
+  useEffect(() => {
+    const events = sessionQuery.data?.payload.events;
+    if (!events || events.length === 0) return;
+    const timer = window.setTimeout(() => writeShareConvCache(shareId, events), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [sessionQuery.data?.payload.events, shareId]);
+
+  // 访客 SSE：hook 事件帧（带 eventId）即推即收；invalidate 全局键照发（弹幕
+  // POST 落库即广播）——按 key 派发给本窗的失效订阅（DanmakuBar 的拉增量）。
+  useEffect(() => {
+    if (meta === null || !meta.authenticated) return;
     let source: EventSource | null = null;
     let since: string | null = null;
+    const refetch = (): void => {
+      void queryClient.refetchQueries({ queryKey: sessionKey });
+    };
     const connect = (): void => {
       source = new EventSource(`/api/share/${shareId}/events${since ? `?since=${encodeURIComponent(since)}` : ''}`);
       source.onmessage = (ev) => {
@@ -391,77 +404,60 @@ export function ShareView({ shareId }: { shareId: string }) {
             return;
           }
           if (frame.type !== 'hook' || typeof frame.eventId !== 'number') return;
-          // 补事件行 + 回合开合基线（Stop 帧一到「生成中」即退，不等 60s 慢刷）
-          void guestFetch<ShareSessionPayload & { hasMore?: boolean }>(
-            `/api/share/${shareId}/session?after=${frame.eventId - 1}`,
-          )
-            .then((d) => {
-              if (stopped) return;
-              if (d.events.length > 0) absorbEvents(d.events);
-              if (d.session) {
-                setPayload((prev) => (prev ? { ...prev, session: d.session } : prev));
-              }
-            })
-            .catch(() => {});
+          refetch();
         } catch {
           // 坏帧丢掉
         }
       };
       source.onerror = () => {
         // EventSource 自带重连；401（凭据过期）时复核一次拉取，翻回密码门
-        void refresh();
+        refetch();
       };
     };
     connect();
-    // 进页先读缓存即时出画（服务端那拍已在路上对账）
-    void readShareConvCache().then((cached) => {
-      if (!alive || !cached) return;
-      setPayload((prev) => {
-        if (prev && prev.events.length > 0) {
-          const seen = new Set(prev.events.map((e) => e.id));
-          return { ...prev, events: [...cached.filter((e) => !seen.has(e.id)), ...prev.events] };
-        }
-        return { session: null, narration: null, events: cached };
-      });
-    });
     return () => {
-      alive = false;
-      stopped = true;
-      clearInterval(refreshTimer);
-      if (cacheTimer.current !== null) window.clearTimeout(cacheTimer.current);
       source?.close();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta?.authenticated, shareId]);
+  }, [meta?.authenticated, queryClient, sessionKey, shareId]);
 
   // 向上翻页：拿最老一条之前的 50 条；滚回原位置由调用方持有锚点
   const loadEarlier = useCallback(async (): Promise<void> => {
-    const oldest = payload?.events[0]?.id;
+    const oldest = sessionQuery.data?.payload.events[0]?.id;
     if (oldest == null || loadingEarlier || !hasMore) return;
     setLoadingEarlier(true);
     try {
-      const data = await guestFetch<ShareSessionPayload & { hasMore?: boolean }>(
-        `/api/share/${shareId}/session?before=${oldest}`,
-      );
-      setPayload((prev) => {
-        if (!prev) return prev;
-        const seen = new Set(prev.events.map((e) => e.id));
-        return { ...prev, events: [...data.events.filter((e) => !seen.has(e.id)), ...prev.events] };
+      const data = await queryClient.fetchQuery({
+        queryKey: ['share-session-earlier', shareId, oldest],
+        queryFn: () => guestFetch<ShareSessionPayload & { hasMore?: boolean }>(`/api/share/${shareId}/session?before=${oldest}`),
+        staleTime: Infinity,
       });
-      setHasMore(data.hasMore === true);
+      queryClient.setQueryData<ShareSessionState>(sessionKey, (prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.payload.events.map((e) => e.id));
+        return {
+          ...prev,
+          payload: {
+            ...prev.payload,
+            events: [...data.events.filter((e) => !seen.has(e.id)), ...prev.payload.events],
+          },
+          hasMore: data.hasMore === true,
+        };
+      });
       // 翻页批次也进缓存
       if (data.events.length > 0) writeShareConvCache(shareId, data.events);
     } catch {
       // 翻页失败静默，下一拍轮询照常
     }
     setLoadingEarlier(false);
-  }, [payload, shareId, loadingEarlier, hasMore]);
+  }, [sessionQuery.data, loadingEarlier, hasMore, queryClient, sessionKey, shareId]);
 
   // 清理消息历史（右上角手动）：缓存整删 + 当前 payload 只留最近 10 条
   const clearHistory = useCallback((): void => {
     clearShareConvCache(shareId);
-    setPayload((prev) => (prev ? { ...prev, events: prev.events.slice(-10) } : prev));
-  }, [shareId]);
+    queryClient.setQueryData<ShareSessionState>(sessionKey, (prev) =>
+      prev ? { ...prev, payload: { ...prev.payload, events: prev.payload.events.slice(-10) } } : prev,
+    );
+  }, [shareId, queryClient, sessionKey]);
 
   if (notFound) {
     return (
@@ -478,7 +474,9 @@ export function ShareView({ shareId }: { shareId: string }) {
       <GuestShell card>
         <div className="flex flex-col items-center gap-3" role="status" aria-label={t('share.guestLoading')}>
           <WeaveMark className="h-6 w-auto animate-pulse text-neutral-400" />
-          <p className="text-xs text-neutral-500">{t('share.guestLoading')}</p>
+          <p className="text-xs text-neutral-500">
+            {metaQuery.error ? guestErrorText(metaQuery.error) : t('share.guestLoading')}
+          </p>
         </div>
       </GuestShell>
     );
@@ -587,6 +585,7 @@ export function ShareView({ shareId }: { shareId: string }) {
             narration={payload?.narration ?? null}
             running={payload?.session?.turnOpen != null ? payload.session.turnOpen : turnRunning(payload?.events ?? [])}
             sessionId={session?.sessionId ?? ''}
+            harness={session?.harness ?? null}
             shareId={shareId}
             loading={payload === null ? null : (payload.events.length > 0 || !!payload.session)}
             live={payload?.live}
@@ -730,6 +729,7 @@ function storedName(): string {
 
 function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: string; onName: (n: string) => void; light: boolean }) {
   const t = useT();
+  const queryClient = useQueryClient();
   const [editingName, setEditingName] = useState(false);
   const [text, setText] = useState('');
   // flying：待发射的弹幕（横飞动画进行中）；history：本地历史（IndexedDB，
@@ -848,28 +848,28 @@ function DanmakuBar({ shareId, name, onName, light }: { shareId: string; name: s
   // 增量拉取：零轮询——弹幕 POST 落库即广播 invalidate('share.danmaku')，访客
   // SSE 把它桥成 window 事件（SHARE_INVALIDATE_PREFIX），这里接住拉增量；首拍
   // 自拉，其余全靠帧。带 epoch：服务端纪元变了回全量，本地按 reset 重记。
+  const danmakuQuery = useQuery({
+    queryKey: ['share-danmaku', shareId],
+    queryFn: async () => {
+      const data = await guestFetch<{ danmaku: ShareDanmakuRow[] }>(
+        `/api/share/${shareId}/danmaku?after=${lastSeq.current}&epoch=${encodeURIComponent(epochRef.current)}`,
+      );
+      return data.danmaku;
+    },
+    enabled: historyLoaded,
+    staleTime: 0,
+    retry: false,
+  });
   useEffect(() => {
-    if (!historyLoaded) return;
-    let stopped = false;
-    const pull = async (): Promise<void> => {
-      try {
-        const data = await guestFetch<{ danmaku: ShareDanmakuRow[] }>(
-          `/api/share/${shareId}/danmaku?after=${lastSeq.current}&epoch=${encodeURIComponent(epochRef.current)}`,
-        );
-        if (stopped) return;
-        absorb(data.danmaku);
-      } catch {
-        // 弹幕失败不打扰对话主面
-      }
+    if (danmakuQuery.data) absorb(danmakuQuery.data);
+  }, [danmakuQuery.data, absorb]);
+  useEffect(() => {
+    const onInvalidate = (): void => {
+      void queryClient.refetchQueries({ queryKey: ['share-danmaku', shareId] });
     };
-    void pull();
-    const onInvalidate = (): void => void pull();
     window.addEventListener(SHARE_INVALIDATE_PREFIX + 'share.danmaku', onInvalidate);
-    return () => {
-      stopped = true;
-      window.removeEventListener(SHARE_INVALIDATE_PREFIX + 'share.danmaku', onInvalidate);
-    };
-  }, [shareId, absorb, historyLoaded]);
+    return () => window.removeEventListener(SHARE_INVALIDATE_PREFIX + 'share.danmaku', onInvalidate);
+  }, [shareId, queryClient]);
 
   const send = useCallback(async () => {
     const body = text.trim();
@@ -1096,6 +1096,7 @@ function ConversationView({
   narration,
   running,
   sessionId,
+  harness,
   shareId,
   loading,
   live,
@@ -1104,6 +1105,7 @@ function ConversationView({
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
   running: boolean;
   sessionId: string;
+  harness: Harness | null;
   shareId: string;
   /** 三态：null = 首拉未回（出骨架）；false = 已回且无消息（出空态文案）。 */
   loading: boolean | null;
@@ -1119,10 +1121,10 @@ function ConversationView({
 
   // 与主对话同一渲染链：events → conversationOf → withNarration（过程输出并入）
   // → convUnits（连续旁白折叠层）。只读面 selecting 恒 false。
-  const entries = useMemo(
-    () => withNarration(conversationOf(events, HARNESS_LIFECYCLE.claude!), narration ?? null),
-    [events, narration],
-  );
+  const entries = useMemo(() => {
+    const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
+    return lifecycle ? withNarration(conversationOf(events, lifecycle, harness), narration ?? null) : [];
+  }, [events, narration, harness]);
   const units = useMemo(() => convUnits(entries), [entries]);
   // 新消息钉底：仅当**渲染单元数**增加且用户已在底部附近才滚——events.length
   // 每拍微变（旁白键合并/翻页批注入）都触发 scrollIntoView 会表现为反复从头滚

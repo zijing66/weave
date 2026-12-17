@@ -1,7 +1,7 @@
 /** hooks 域：事件行、规则、插件、指令池派发与工具包（toolkit）。 */
 
 import type { Harness } from '@weavecode/core/harness';
-import { HARNESS_EVENTS } from '@weavecode/core/harness';
+import { HARNESS_EVENTS, HARNESS_EVENT_UNION } from '@weavecode/core/harness';
 import { apiFetch } from './client';
 import type { UploadFile } from './uploads';
 
@@ -185,23 +185,21 @@ export interface HookDispatch {
   finishedAt: string | null;
 }
 
-/** hooks 规则编辑器的事件选项：直接引 core 表 `HARNESS_EVENTS.claude`
+/** hooks 规则编辑器的事件选项：直接引 core 表 `HARNESS_EVENTS`
  *  （web 源码直引 core，vite/tsconfig 双 alias），零第二镜像。 */
-export const CLAUDE_HOOK_EVENTS = HARNESS_EVENTS.claude;
+export function hookEventsOf(harness: Harness | 'any'): readonly string[] {
+  return harness === 'any' ? HARNESS_EVENT_UNION : HARNESS_EVENTS[harness];
+}
 
-/** inject 事件候选：`GET /hooks/injectable`（权威表 core `INJECTABLE_EVENTS` 的派生面）。
- *  拉不到时回落 claude 表——规则面板的兜底形态，服务端 400 仍会把越界事件挡住。 */
-export const INJECTABLE_HOOK_EVENTS = [
-  'PostToolUse',
-  'UserPromptSubmit',
-  'SessionStart',
-  'Stop',
-  'SubagentStop',
-] as const;
-
-/** 面板按 harness 给 inject 事件的候选（'any' 的 inject 服务端会拒，按 claude 列）。 */
-export function injectableEventsOf(harness: string, table?: Record<string, readonly string[]>): readonly string[] {
-  return table?.[harness] ?? INJECTABLE_HOOK_EVENTS;
+/** 面板按 harness 给 inject 事件的候选（表由 `GET /hooks/injectable` 服务端派生下发）。 */
+export function injectableEventsOf(
+  harness: Harness | 'any',
+  table: Record<string, readonly string[]>,
+): readonly string[] {
+  if (harness === 'any') {
+    return [...new Set(Object.values(table).flat())];
+  }
+  return table[harness] ?? [];
 }
 
 export const hooksApi = {

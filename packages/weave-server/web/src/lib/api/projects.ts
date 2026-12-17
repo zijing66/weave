@@ -357,13 +357,15 @@ export const projectApi = {
       method: 'PUT',
       body: JSON.stringify(storage),
     }),
-  listAssets: (projectPath: string): Promise<{ assets: AssetEntry[]; home: string }> =>
+  listAssets: (projectId: number): Promise<{ assets: AssetEntry[]; home: string }> =>
     apiFetch<{ projectPath: string; assets: AssetEntry[]; home: string }>(
-      `/assets?path=${encodeURIComponent(projectPath)}`,
+      `/assets?projectId=${projectId}`,
     ).then((r) => ({ assets: r.assets, home: r.home })),
-  /** Machine-level harness files (~/.claude, ~/.codex) for the global tree. */
-  listGlobalFileAssets: (): Promise<{ assets: AssetEntry[]; home: string }> =>
-    apiFetch<{ assets: AssetEntry[]; home: string }>('/global-file-assets').then((r) => ({
+  /** Machine-level harness files for the global tree. */
+  listGlobalFileAssets: (harness?: Harness): Promise<{ assets: AssetEntry[]; home: string }> =>
+    apiFetch<{ assets: AssetEntry[]; home: string }>(
+      `/global-file-assets${harness ? `?harness=${encodeURIComponent(harness)}` : ''}`,
+    ).then((r) => ({
       assets: r.assets,
       home: r.home,
     })),

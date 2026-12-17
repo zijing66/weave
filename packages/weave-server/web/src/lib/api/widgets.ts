@@ -48,11 +48,11 @@ export const widgetApi = {
     uri: string,
     harness: string,
     server: string,
-    projectPath: string,
+    projectId: number,
     since?: number,
   ): Promise<WidgetFragment> =>
     apiFetch<WidgetFragment>(
-      `/widgets/fragment?uri=${encodeURIComponent(uri)}&harness=${encodeURIComponent(harness)}&server=${encodeURIComponent(server)}&project=${encodeURIComponent(projectPath)}${since == null ? '' : `&mtime=${since}`}`,
+      `/widgets/fragment?uri=${encodeURIComponent(uri)}&harness=${encodeURIComponent(harness)}&server=${encodeURIComponent(server)}&projectId=${projectId}${since == null ? '' : `&mtime=${since}`}`,
     ),
   callWidgetTool: (
     sessionId: string,

@@ -24,7 +24,7 @@ export interface InstallBody {
   sourceFile?: string;
   mcpConfig?: McpServerConfig;
   scope?: AssetScope;
-  agent?: AssetAgent;
+  harness?: AssetAgent;
   /** plugin 类别：无 manifest 包合成最小 plugin.json 用（版本/描述）。 */
   version?: string;
   description?: string;
@@ -118,11 +118,11 @@ export const installApi = {
   installBuiltinMcp: (
     projectId: number,
     name: string,
-    agent?: AssetAgent,
+    harness?: AssetAgent,
   ): Promise<{ ok: boolean }> =>
     apiFetch(`/projects/${projectId}/mcp/builtin`, {
       method: 'POST',
-      body: JSON.stringify({ name, agent }),
+      body: JSON.stringify({ name, harness }),
     }),
   uninstall: (projectId: number, body: InstallBody): Promise<Response> =>
     fetch(`${API_BASE}/projects/${projectId}/uninstall`, {
@@ -142,11 +142,16 @@ export const installApi = {
   /** 每行一个 (harness, scope) 面，enable/effective/installScopes 由服务端算好。 */
   listMcp: (projectId: number): Promise<McpRow[]> =>
     apiFetch<{ rows: McpRow[] }>(`/projects/${projectId}/mcp`).then((r) => r.rows),
-  putMcpEnable: (projectId: number, name: string, state: EnableOverride): Promise<{ ok: boolean }> =>
+  putMcpEnable: (
+    projectId: number,
+    name: string,
+    state: EnableOverride,
+    harness?: AssetAgent,
+  ): Promise<{ ok: boolean }> =>
     apiFetch<{ ok: boolean }>(`/projects/${projectId}/mcp/enable`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, state }),
+      body: JSON.stringify({ name, state, ...(harness ? { harness } : {}) }),
     }),
 
   /** 跨项目安装位置快照（按需实时聚合；前端建索引后零额外请求）。 */

@@ -4,7 +4,6 @@
  * 安装目标选择器的 disabled 判定共用 `canInstall`——零第二份属性硬编码。
  */
 import type { MessageKey } from '@/i18n/dict';
-import { HARNESS_ORDER } from './harness-meta';
 import {
   FILE_ASSET_CATEGORIES,
   type AssetScope,
@@ -34,40 +33,26 @@ export interface InstallVerdict {
   reasonKey: MessageKey | null;
 }
 
-/**
- * 取类别的安装属性。`table` = App 启动拉取的 GET /capabilities 响应；
- * 未加载时回落全放行（= capabilities 出网前的存量行为，服务端硬校验兜底）。
- */
+/** 取类别的安装属性。`table` = App 启动拉取的 GET /capabilities 响应；
+ *  未加载时无面可用（不猜、不静默放行）。 */
 export function capabilitiesOf(
   category: InstallCategory,
   table?: InstallCapabilities | null,
 ): InstallAttrs {
-  const entry = table?.categories[category];
-  const surfaces: InstallAttrs['surfaces'] =
-    entry?.surfaces ??
-    (HARNESS_ORDER.map(
-      (harness) => ({ harness, scopes: ['project', 'user'] as AssetScope[] }),
-    ) as InstallAttrs['surfaces']);
+  const surfaces = table?.categories[category]?.surfaces ?? [];
   return { surfaces } as InstallAttrs;
 }
-
-/** harness → 资源不支持它时的拒绝词条（claude/codex 保留专属文案；其余走通用键）。 */
-const UNSUPPORTED_REASON: Record<string, MessageKey> = {
-  claude: 'capability.reason.codexOnly',
-  codex: 'capability.reason.claudeOnly',
-};
 
 /** 唯一判定：harness 面缺失 → 资源不支持目标 harness；面在但 scope 缺 → 范围拒。 */
 export function canInstall(
   attrs: InstallAttrs,
-  ctx: { scope: AssetScope; agent: AssetAgent },
+  ctx: { scope: AssetScope; harness: AssetAgent },
 ): InstallVerdict {
-  const surface = attrs.surfaces.find((s) => s.harness === ctx.agent);
+  const surface = attrs.surfaces.find((s) => s.harness === ctx.harness);
   if (!surface) {
     return {
       ok: false,
-      reasonKey:
-        UNSUPPORTED_REASON[ctx.agent] ?? 'capability.reason.harnessUnsupported',
+      reasonKey: 'capability.reason.harnessUnsupported',
     };
   }
   if (!surface.scopes.includes(ctx.scope)) {
@@ -85,10 +70,10 @@ export function canInstall(
  *  类别（树里的 settings/hooks 等只读行）→ 恒 false。 */
 export function canUninstall(
   category: string,
-  agent: AssetAgent,
+  harness: AssetAgent,
   scope: AssetScope,
   table?: InstallCapabilities | null,
 ): boolean {
   if (!FILE_ASSET_CATEGORIES.includes(category as FileAssetCategory)) return false;
-  return canInstall(capabilitiesOf(category as FileAssetCategory, table), { scope, agent }).ok;
+  return canInstall(capabilitiesOf(category as FileAssetCategory, table), { scope, harness }).ok;
 }

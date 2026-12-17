@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  skillSourceRuntime,
   type AssetEntry,
   type AssetAgent,
   type McpRow,
@@ -130,19 +129,19 @@ export function CategoryDetail({
   statuslineSource: StatuslineSource | null;
   /** 安装属性矩阵（App 启动拉取）：类别面按此派生，不按 harness 名硬判。 */
   installCaps: InstallCapabilities | null;
-  onUninstallSkill: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
-  onUninstallMcp: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
+  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
+  onUninstallMcp: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
   /** MCP 启停三态循环：落盘与行刷新由 App 统一负责。 */
-  onCycleMcpEnable: (name: string, next: EnableOverride) => void | Promise<void>;
+  onCycleMcpEnable: (name: string, next: EnableOverride, harness: AssetAgent) => void | Promise<void>;
   /** 插件逐档启用覆写循环（§4 ②推广）：交语义（harness + 键 + 档位 + 下一态）。 */
   onCyclePluginState: (
-    runtime: PluginRuntime,
+    harness: PluginRuntime,
     key: string,
     scope: ToolScope,
     state: EnableOverride,
   ) => void | Promise<void>;
-  /** 卸载 CC 插件包（harness 级，按注册键；市场副本保留）。 */
-  onUninstallPlugin: (runtime: PluginRuntime, key: string) => void | Promise<void>;
+  /** 卸载插件包（harness 级，按注册键；市场副本保留）。 */
+  onUninstallPlugin: (harness: PluginRuntime, key: string) => void | Promise<void>;
   onOpenFile: (relPath: string) => void;
   onOpenSkillDetail: OpenDetailFn;
   /** 全局任务总览的项目名映射与跳转入口。 */
@@ -162,8 +161,12 @@ export function CategoryDetail({
   // 必抛，由各按钮的 fail 文案统一报错），这里只透传。
 
   // Harness-tool tab: globally effective skills differ per tool, so the asset
-  // categories filter by runtime instead of mixing them.
-  const [runtimeTab, setRuntimeTab] = useState<RuntimeTab>(HARNESS_ORDER[0] ?? 'claude');
+  // categories filter by runtime instead of mixing them. 默认取项目已接入 harness
+  // 的首个（显式上下文），全局或未接入时不猜、落「全部」。
+  const projectHarnesses = projects.find((p) => p.id === projectId)?.harnesses ?? [];
+  const [runtimeTab, setRuntimeTab] = useState<RuntimeTab>(() =>
+    isGlobal ? 'all' : projectHarnesses[0]?.id ?? 'all',
+  );
   const showRuntimeTabs = category === 'files' || category === 'personalization';
 
   // Project mode: a flat skill list from the project's own .claude/skills/ and
@@ -173,7 +176,7 @@ export function CategoryDetail({
       isGlobal
         ? []
         : groupSkillRows(assets).filter(
-            (s) => runtimeTab === 'all' || s.agent === runtimeTab,
+            (s) => runtimeTab === 'all' || s.harness === runtimeTab,
           ),
     [isGlobal, runtimeTab, assets],
   );
@@ -186,13 +189,12 @@ export function CategoryDetail({
     const filtered =
       runtimeTab === 'all'
         ? globalSkillGroups
-        : globalSkillGroups.filter((g) => g.source.startsWith(runtimeTab));
+        : globalSkillGroups.filter((g) => g.harness === runtimeTab);
     return filtered.map((g) => {
-      const runtime: PluginRuntime | null = skillSourceRuntime(g.source);
-      const isRow = (r: PluginRow) => r.harness === runtime && r.key === g.pluginKey;
-      const rows = g.pluginKey && runtime ? pluginRows.filter(isRow) : [];
-      const enabled =
-        g.pluginKey && runtime ? rows.some((r) => r.effective) : undefined;
+      const harness: PluginRuntime = g.harness;
+      const isRow = (r: PluginRow) => r.harness === harness && r.key === g.pluginKey;
+      const rows = g.pluginKey ? pluginRows.filter(isRow) : [];
+      const enabled = g.pluginKey ? rows.some((r) => r.effective) : undefined;
       // 逐档启用面（§4 ②推广·摆放）：只投影本视图可写的档（user 归全局、
       // project/local 归项目），enable 为 null 的面无启停语义不进。
       const viewScopes = GROUP_VIEW_SCOPES[mode];
@@ -201,6 +203,7 @@ export function CategoryDetail({
         .map((r) => ({ scope: r.scope, enable: r.enable!, installScopes: r.installScopes }));
       return {
         label: g.label,
+        harness,
         source: g.source,
         pluginKey: g.pluginKey,
         // 服务端已按 harness 面拆好市场名；前端只透传，不解析键形。
@@ -210,7 +213,7 @@ export function CategoryDetail({
         // §6-4 卸载门控去硬编码：该 harness 的插件行有安装面（installScopes
         // 非空）→ 可整包卸载，不再写死 runtime === 'claude'。
         installSurface:
-          g.pluginKey && runtime ? rows.some((r) => r.installScopes.length > 0) : undefined,
+          g.pluginKey ? rows.some((r) => r.installScopes.length > 0) : undefined,
         ...(scopeStates.length > 0 ? { scopeStates } : {}),
         skills: g.skills.map((k) => ({
           name: k.name,
@@ -220,10 +223,9 @@ export function CategoryDetail({
           pluginKey: g.pluginKey,
           form: k.form,
           ...(k.description ? { description: k.description } : {}),
-          // 全局行也带上 runtime：卡片据此显示 claude/codex 徽标，且「本地」把两个
-          // personal 组合并成一个扁平网格时，同名技能仍能有唯一 key。
-          // （抽屉只在项目态消费 agent，全局态分支不读它。）
-          ...(runtime ? { agent: runtime } : {}),
+          // 全局行带上 harness：卡片据此显示徽标，且「本地」把多个 personal 组
+          // 合并成一个扁平网格时，同名技能仍能有唯一 key。
+          harness,
         })),
       };
     });
@@ -245,27 +247,25 @@ export function CategoryDetail({
   // harness 在当前 scope 无 MCP 面（如 codex 的 user-only 档）→ 更新行不随当前
   // scope 收起、只要该 harness 页签可见就显示；有面的 harness 按当前 scope 过滤。
   const mcpUpdates = updates?.mcp.filter((u) => {
-    const h = u.agent;
-    if (h) {
-      const visible = runtimeTab === 'all' || runtimeTab === h;
-      if (!visible) return false;
-      const surface = capabilitiesOf('mcp', installCaps).surfaces.find((s) => s.harness === h);
-      return !surface || surface.scopes.includes(u.scope) || surface.scopes[0] === u.scope;
-    }
-    return u.scope === scope && (runtimeTab === 'all' || runtimeTab === (HARNESS_ORDER[0] ?? 'claude'));
+    const h = u.harness;
+    if (!h) return false;
+    const visible = runtimeTab === 'all' || runtimeTab === h;
+    if (!visible) return false;
+    const surface = capabilitiesOf('mcp', installCaps).surfaces.find((s) => s.harness === h);
+    return !surface || surface.scopes.includes(u.scope) || surface.scopes[0] === u.scope;
   });
   const fileUpdates = updates?.files.filter((u) => u.scope === scope);
 
   // 资源管理文件树：只按 runtime tab 过滤（只信服务端给的 agent），
   // 类型显隐交给树内 chips（tagsOf）。
   const treeAssets = useMemo(
-    () => assets.filter((a) => runtimeTab === 'all' || a.agent === runtimeTab),
+    () => assets.filter((a) => runtimeTab === 'all' || a.harness === runtimeTab),
     [assets, runtimeTab],
   );
 
-  // 全局资源文件：同一过滤跑在机器级（~/.claude + ~/.codex）行上。
+  // 全局资源文件：同一过滤跑在机器级行上。
   const globalTreeAssets = useMemo(
-    () => globalAssets.filter((a) => runtimeTab === 'all' || a.agent === runtimeTab),
+    () => globalAssets.filter((a) => runtimeTab === 'all' || a.harness === runtimeTab),
     [globalAssets, runtimeTab],
   );
 
@@ -334,16 +334,12 @@ export function CategoryDetail({
         resourceView === 'files' &&
         !isGlobal &&
         (treeAssets.length === 0 ? (
-          runtimeTab !== 'claude' && runtimeTab !== 'all' ? (
+          runtimeTab !== 'all' ? (
             <RuntimePlaceholder
               harness={runtimeTab}
-              text={
-                runtimeTab === 'codex'
-                  ? t('category.codexFilesPlaceholder')
-                  : t('category.emptyFilesOtherHarness', {
-                      harness: harnessUiOf(runtimeTab).label,
-                    })
-              }
+              text={t('category.emptyFilesOtherHarness', {
+                harness: harnessUiOf(runtimeTab).label,
+              })}
             />
           ) : (
             <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 flex flex-col items-center justify-center text-center gap-3">
@@ -525,28 +521,25 @@ export function CategoryDetail({
             )}
           </p>
           <StatuslinePanel
-            key={`${projectId}-${isGlobal ? 'global' : 'project'}-${statuslineNonce}`}
+            key={`${projectId}-${isGlobal ? 'global' : 'project'}-${runtimeTab}-${statuslineNonce}`}
             projectId={projectId}
             initialTab={isGlobal ? 'global' : 'project'}
-            harness={runtimeTab === 'all' ? 'claude' : runtimeTab}
+            harness={runtimeTab === 'all' ? undefined : runtimeTab}
           />
         </div>
       )}
 
-      {/* 无 statusline 面的页签（codex / 全部 / 未来 harness）显示「无对等个性化」占位。 */}
+      {/* 无 statusline 面的页签显示「无对等个性化」占位。 */}
       {category === 'personalization' &&
+        runtimeTab !== 'all' &&
         !installCaps?.statusline.some(
           (s) => s.harness === runtimeTab && s.tui === 'injectable',
         ) && (
         <RuntimePlaceholder
-          harness={runtimeTab === 'all' ? 'codex' : runtimeTab}
-          text={
-            runtimeTab === 'all' || runtimeTab === 'codex'
-              ? t('category.codexPersonalizationPlaceholder')
-              : t('category.personalizationUnsupported', {
-                  harness: harnessUiOf(runtimeTab).label,
-                })
-          }
+          harness={runtimeTab}
+          text={t('category.personalizationUnsupported', {
+            harness: harnessUiOf(runtimeTab).label,
+          })}
         />
       )}
     </div>
@@ -579,16 +572,16 @@ function AssetScopeBody({
   skillUpdates?: SkillUpdate[];
   mcp: McpRow[];
   mcpUpdates?: McpUpdate[];
-  onUninstallSkill: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
-  onUninstallMcp: (name: string, scope: AssetScope, agent?: AssetAgent) => void | Promise<void>;
-  onCycleMcpEnable: (name: string, next: EnableOverride) => void | Promise<void>;
+  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
+  onUninstallMcp: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
+  onCycleMcpEnable: (name: string, next: EnableOverride, harness: AssetAgent) => void | Promise<void>;
   onCyclePluginState: (
-    runtime: PluginRuntime,
+    harness: PluginRuntime,
     key: string,
     scope: ToolScope,
     state: EnableOverride,
   ) => void | Promise<void>;
-  onUninstallPlugin: (runtime: PluginRuntime, key: string) => void | Promise<void>;
+  onUninstallPlugin: (harness: PluginRuntime, key: string) => void | Promise<void>;
   onOpenSkillDetail: OpenDetailFn;
 }) {
   const t = useT();
@@ -611,7 +604,7 @@ function AssetScopeBody({
           <SkillGrid
             skills={skills}
             updates={skillUpdates}
-            empty={runtimeTab === 'codex' ? t('category.emptySkillsProjectCodex') : t('category.emptySkillsProject')}
+            empty={t('category.emptySkillsProject')}
             onUninstallSkill={onUninstallSkill}
             onOpenDetail={onOpenSkillDetail}
             onCyclePluginState={onCyclePluginState}
@@ -621,7 +614,7 @@ function AssetScopeBody({
           <SkillGrid
             groups={skillGroups}
             updates={skillUpdates}
-            empty={runtimeTab === 'codex' ? t('category.emptySkillsGlobalCodex') : t('category.emptySkillsGlobal')}
+            empty={t('category.emptySkillsGlobal')}
             onUninstallSkill={onUninstallSkill}
             onOpenDetail={onOpenSkillDetail}
             onCyclePluginState={onCyclePluginState}
@@ -635,7 +628,7 @@ function AssetScopeBody({
           rows={mcp}
           scope={section}
           updates={mcpUpdates}
-          empty={runtimeTab === 'codex' ? t('category.emptyMcpCodex') : section === 'project' ? t('category.emptyMcpProject') : section === 'local' ? t('category.emptyMcpLocal') : t('category.emptyMcpGlobal')}
+          empty={section === 'project' ? t('category.emptyMcpProject') : section === 'local' ? t('category.emptyMcpLocal') : t('category.emptyMcpGlobal')}
           onUninstallMcp={onUninstallMcp}
           onCycleMcpEnable={onCycleMcpEnable}
         />
