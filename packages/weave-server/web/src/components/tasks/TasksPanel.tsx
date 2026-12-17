@@ -1,104 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Harness } from '@weavecode/core/harness';
-import {
-  api,
-  type AnswerPick,
-  type MessagingCapability,
-  type ProjectHarness,
-  type PromptLimits,
-  type SessionRow,
-  type SessionWatchRow,
-  type TerminalPreset,
-  type TerminalTarget,
-  type WatchOn,
-} from '@/lib/api';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { ProjectHarness } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
-import { cn } from '@/lib/utils';
-import { useBackPop } from '@/lib/back-pop';
-import { registerInvalidator } from '@/lib/sse';
-import { harnessUiOf } from '@/lib/harness-meta';
-import { Combobox } from '@/components/ui/combobox';
-import { Overlay } from '@/components/ui/overlay';
-import { sessionLabel } from '@/lib/hook-payload';
-import { SessionList, byActivity, filterSessionsByName } from './SessionList';
-import { SessionMessages } from './SessionMessages';
-import type { LifecycleGroup } from './build-lifecycle-groups';
-import { HARNESS_LIFECYCLE } from './lifecycle';
-import { subscribeHook } from '@/lib/sse';
-import { SessionChainPanel } from './SessionChainPanel';
-import { TerminalPicker } from './TerminalPicker';
-import { HarnessPicker } from './HarnessPicker';
-import { focusSessionPanes, openPane } from './term-panes/term-pane-store';
-import { findTerminalPopupWindow } from './term-panes/pane-transfer';
-import { popupSync } from '@/components/popup/core/sync';
-import { focusPopupRecord, makePaneId, openPopupPane } from '@/components/popup/core/open';
-import { reclaimPopupPane, takePopupReclaim, usePopupWindows } from '@/components/popup/core/records';
-import {
-  openTerminalStateOf as openTerminalButtonState,
-  webTerminalAvailabilityOf,
-} from './conv-model';
-import { SessionStatusIcon } from './SessionStatusIcon';
-import { useSessionStatus } from './session-status-store';
-import { AlertTriangle, ExternalLink, Loader2, Plus, Search, X } from 'lucide-react';
-import { Input } from '@/components/ui/input';
-import { SkeletonRows } from '@/components/ui/skeleton';
-import { useToast } from '@/components/Toast';
-import { FeedbackIcon } from '@/components/FeedbackIcon';
-import { RefreshIconButton } from '@/components/RefreshIconButton';
-import { Tooltip } from '@/components/ui/tooltip';
-import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { Resizer } from '@/components/Resizer';
-import { errorText, useActionFeedback } from '@/lib/action-feedback';
-import { ensureNotifyPermission, type NotifyPermission } from '@/lib/browser-notify';
-import { ensurePushSubscribed } from '@/lib/push';
+import { useActionFeedback } from '@/lib/action-feedback';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { setConvScreenOpen } from '@/lib/conv-screen';
-import { sweepConvCacheOrphans } from './conv-anchor-cleanup';
-import { createAwaitGate } from '@/lib/await-gate';
-import type { MessageKey } from '@/i18n/dict';
+import { Overlay } from '@/components/ui/overlay';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { useSessionStatus } from './session-status-store';
+import { focusSessionPanes } from './term-panes/term-pane-store';
+import { TerminalPicker } from './TerminalPicker';
+import { useTasksQueries } from './tasks-panel/use-tasks-queries';
+import { useSessionFilters } from './tasks-panel/use-session-filters';
+import { useTaskSelection } from './tasks-panel/use-task-selection';
+import { useConversations } from './tasks-panel/use-conversations';
+import { useTerminalControls } from './tasks-panel/use-terminal-controls';
+import { useSessionActions } from './tasks-panel/use-session-actions';
+import { useWatchControls } from './tasks-panel/use-watch-controls';
+import { useDispatchRun } from './tasks-panel/use-dispatch-run';
+import { TasksListPane } from './tasks-panel/TasksListPane';
+import { TasksDetailPane, TasksMobileDrawer } from './tasks-panel/TasksDetailPane';
 
-/** 会话列表宽（px 绝对值记忆）：会话行是卡片不是文本流——窗口缩放时列表栏
- *  宽度不跟变。160–640 只是防拖没/拖飞的护栏（非旧钳制带复活，拖多少是多少）。 */
-const LIST_DEFAULT_W = 288;
-const LIST_MIN_W = 160;
-const LIST_MAX_W = 640;
-
-/** 权限失败态 → toast 文案键：成因不同口径不同（手机 HTTP 访问是 insecure 不是 denied）。 */
-const NOTIFY_TOAST_KEY: Record<Exclude<NotifyPermission, 'granted'>, MessageKey> = {
-  denied: 'tasks.notifyDenied',
-  unsupported: 'tasks.notifyUnsupported',
-  insecure: 'tasks.notifyInsecure',
-};
-
-/** 开终端「等转绿」上限：claude 启动即写存活注册表、通常 1–3s 内转绿；超过这个
- *  时限还没登记（进程当场退出之类）就放行——按钮不能永久卡在 loading 里点不动。 */
-const OPEN_TERMINAL_ALIVE_MS = 30_000;
-
-/** 一扇已挂载的对话：切走只藏不卸，草稿与已选图片都还在。 */
-type ConvTarget = {
-  sessionId: string;
-  projectId: number;
-  label: string;
-  capability: MessagingCapability;
-};
-
-/**
- * 折叠条的渲染窗口：最新 `size` 组，**但展开着的那组一定在窗口里**。
- * 新 turn 落地 = 组表变长，纯 `slice(-size)` 会把最旧那一行挤出去——若那行正展开着
- * 事件链画布，整块画布会随行一起卸载，看着就是「刷新出新事件后节点全没了」。
- * 命中时把窗口往前扩到那一组（保持时序，不把该组挪到顶部）。
- */
-export function windowGroups(
-  groups: readonly LifecycleGroup[],
-  size: number,
-  activeId: string,
-): readonly LifecycleGroup[] {
-  const tailStart = Math.max(0, groups.length - size);
-  if (!activeId) return groups.slice(tailStart);
-  const idx = groups.findIndex((g) => g.id === activeId);
-  return idx >= 0 && idx < tailStart ? groups.slice(idx) : groups.slice(tailStart);
-}
+export { windowGroups } from './tasks-panel/window-groups';
 
 /**
  * 任务视图容器（项目级两栏）：左 = 会话列表（状态/计数/改名/拖拽目标），
@@ -127,7 +49,6 @@ export function TasksPanel({
   harnesses: ProjectHarness[];
 }) {
   const t = useT();
-  const { show } = useToast();
   const fb = useActionFeedback();
   const {
     sessions: allSessions,
@@ -144,290 +65,111 @@ export function TasksPanel({
   } = useSessionStatus();
   // <lg 两屏走查：列表态 ⇄ 右栏全屏态（点会话进、收起回），桌面恒双栏 inline。
   const isDesktop = useMediaQuery('(min-width: 1024px)');
-  // 会话列表宽度：桌面可拖（px 绝对值记忆——卡片栏不随窗口缩放）
-  const [listW, setListW] = useState<number>(() => {
-    const v = Number(localStorage.getItem('weave:tasks-list'));
-    return Number.isFinite(v) && v >= LIST_MIN_W && v <= LIST_MAX_W ? v : LIST_DEFAULT_W;
-  });
-  useEffect(() => localStorage.setItem('weave:tasks-list', String(listW)), [listW]);
-  const [paneOpen, setPaneOpen] = useState(false);
-  // 移动端返回键/侧滑 = 收起会话抽屉（`<lg` 点会话滑出的那块全屏右栏）
-  useBackPop(paneOpen, () => {
-    setPaneOpen(false);
-    return true;
-  });
-  /** 事件链弹窗：右栏被对话占着时从对话头部那枚按钮开（右栏没对话面时事件链仍在原位）。 */
-  const [chainDialog, setChainDialog] = useState(false);
-  // 深链/跳转带入的会话直接作为初始选中（路由即真源）；不带入才留给列表就绪后
-  // 的兜底去选最新。
-  const [selectedId, setSelectedId] = useState<string | null>(initialSessionId ?? null);
-  /** 已落过的三级位置（项目 + 会话）：本面板自己点出来的选中会经 URL 回写成同值 prop，
-   *  按这份账认回声，免得每次点会话都重设一遍并闪高亮。 */
-  const appliedSel = useRef<{ project: number; sessionId: string | null }>({
-    project: projectId,
-    sessionId: initialSessionId ?? null,
-  });
-  const [, setError] = useState<string | null>(null);
-  const [pendingRun, setPendingRun] = useState<{
-    dispatchId: number;
-    sessionId: string;
-    sessionLabel: string;
-  } | null>(null);
-  // 移动端返回键/侧滑逐层退：拖拽执行确认 → 事件链弹窗（后挂的先退）
-  useBackPop(pendingRun != null, () => {
-    setPendingRun(null);
-    return true;
-  });
-  useBackPop(chainDialog, () => {
-    setChainDialog(false);
-    return true;
-  });
-  /** 待答弹窗目标（会话行图标与事件链组头/画布 tag 共开同一份；null = 关）。 */
-  const [answerFor, setAnswerFor] = useState<string | null>(null);
-  /** 全局总览跳转定位：该会话行高亮边框（3s 后移除）。 */
-  const [highlightId, setHighlightId] = useState<string | null>(null);
+
+  const { messagingCaps, promptLimits, capabilityMap, dashboardWatches, watchOf, refreshWatches, webMode } =
+    useTasksQueries();
 
   /** 本项目会话：总线全量列表按 projectId 过滤（null = 首次加载中，沿用总线状态）。 */
   const projectSessions = useMemo(
     () => (allSessions === null ? null : allSessions.filter((s) => s.projectId === projectId)),
     [allSessions, projectId],
   );
-
-  /** harness 筛选（'' = 全部）：只作用于列表与计数，不动选中态与右栏。 */
-  const [harnessFilter, setHarnessFilter] = useState<Harness | ''>('');
   /** 本项目的启动条目（状态总线派生——卡片要等首条消息的 harness 的未建档实例，
    *  首条消息前它就是那个会话的卡片）：sessionId = 实例 id。 */
   const startupEntries = useMemo(
     () => allStartupEntries.filter((s) => s.projectId === projectId),
     [allStartupEntries, projectId],
   );
-  const sessions = useMemo(() => {
-    if (projectSessions === null) return null;
-    const keep = (s: SessionRow): boolean => harnessFilter === '' || s.harness === harnessFilter;
-    return [...projectSessions.filter(keep), ...startupEntries.filter(keep)];
-  }, [projectSessions, startupEntries, harnessFilter]);
-
-  /** 会话名称过滤（前端子串匹配）：只作用于列表与计数，不动 `sessions`——选中、
-      新建等待、终端跟移都按全量账走，过滤掉的行不会卡住它们。 */
-  const [nameFilter, setNameFilter] = useState('');
-  const visibleSessions = useMemo(
-    () => (sessions === null ? null : filterSessionsByName(sessions, nameFilter)),
-    [sessions, nameFilter],
-  );
+  const { harnessFilter, setHarnessFilter, nameFilter, setNameFilter, sessions, visibleSessions } =
+    useSessionFilters(projectSessions, startupEntries);
 
   /** 会话行的同步影子：等「转绿」时要现读最新行，拿不到下一次 render 的闭包。 */
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
 
-  /** 选中的会话不在默认账上（已收纳——默认查询不含那批行）：补拉一拍收纳区。
-   *  搜索/深链跳进来的旧会话靠它把行带回账上，`openConv` 才解得出 harness。
-   *  未建档实例不触发（那是实例 id，不是收纳成员——白拉一拍）。 */
-  const archivedPullTried = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!selectedId || allSessions === null) return;
-    if (allSessions.some((s) => s.sessionId === selectedId)) return;
-    if (startupEntries.some((s) => s.sessionId === selectedId)) return;
-    if (archivedPullTried.current.has(selectedId)) return;
-    archivedPullTried.current.add(selectedId);
-    void loadArchived();
-  }, [selectedId, allSessions, startupEntries, loadArchived]);
-  /** 选中行的 harness（行后到 = 补拉完成/行补丁）：变了才重试挂对话。 */
-  const selectedHarness = sessions?.find((s) => s.sessionId === selectedId)?.harness;
+  const {
+    selectedId,
+    setSelectedId,
+    paneOpen,
+    setPaneOpen,
+    highlightId,
+    promotedId,
+    startupSelected,
+    selectedHarness,
+    selectedRow,
+    activeStatus,
+    applySelection,
+    clearSelection,
+  } = useTaskSelection({
+    projectId,
+    initialSessionId,
+    onSelectSession,
+    sessions,
+    statuses,
+    allSessions,
+    startupEntries,
+    loadArchived,
+    isDesktop,
+  });
 
-  /** 启动条目退场跟移：选中是未建档实例（sessionId = instanceId）且真行已出现
-   *  → 选中切到真行。真行 = `webInstanceId` 与实例 id **精确相等**（服务端从实例
-   *  绑定派生的锚）——同项目多开各绑各的，绝不按项目/harness/时间猜（猜会切到别人
-   *  的会话）。**不拿条目在不在当闸**：绑定落定那一拍条目恰被剔除（anchored /
-   *  harnessSessionId 任一先到都摘条目），拿它当闸跟移永不触发，移动端卡死在
-   *  wvi-* 抽屉（2026-12-12 用户实测）。 */
-  const startupSelected = startupEntries.find((s) => s.sessionId === selectedId);
-  const promotedId = useMemo(() => {
-    if (!selectedId) return null;
-    return (allSessions ?? []).find((s) => s.webInstanceId === selectedId)?.sessionId ?? null;
-  }, [selectedId, allSessions]);
-  useEffect(() => {
-    if (promotedId && promotedId !== selectedId) {
-      setSelectedId(promotedId);
-      // <lg 真行落地才弹右栏：启动期不提前弹空对话
-      if (!isDesktop) setPaneOpen(true);
-    }
-  }, [promotedId, selectedId, isDesktop]);
-
-  /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前对判死目标走
-   *  `ensureOpen`，最长 15s）：会话行的终端按钮这期间必须转圈并禁用，否则再点一次
-   *  会 spawn 第二个 resume 抢同一会话。失败不收绿也要收圈，故挂兜底超时。 */
-  const [openingIds, setOpeningIds] = useState<ReadonlySet<string>>(() => new Set());
-  const openingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const clearOpening = useCallback((sessionId: string): void => {
-    const timer = openingTimers.current[sessionId];
-    if (timer) {
-      clearTimeout(timer);
-      delete openingTimers.current[sessionId];
-    }
-    setOpeningIds((prev) => {
-      if (!prev.has(sessionId)) return prev;
-      const next = new Set(prev);
-      next.delete(sessionId);
-      return next;
+  const { convs, openConv, poppedConvs, popupWindows, popoutConversation, reclaimConversation } =
+    useConversations({
+      projectId,
+      projectLabel,
+      selectedId,
+      selectedHarness,
+      promotedId,
+      startupEntries,
+      projectSessions,
+      sessionsRef,
+      capabilityMap,
+      clearSelection,
+      allSessions,
     });
-  }, []);
-  useEffect(
-    () =>
-      subscribeHook(
-        (frame) => {
-          if (frame.kind !== 'message.opening') return;
-          const ids = (frame.targets ?? []).filter(
-            (id) => sessionsRef.current?.find((s) => s.sessionId === id)?.pidAlive !== true,
-          );
-          if (ids.length === 0) return;
-          setOpeningIds((prev) => new Set([...prev, ...ids]));
-          for (const id of ids) {
-            const existing = openingTimers.current[id];
-            if (existing) clearTimeout(existing);
-            openingTimers.current[id] = setTimeout(
-              () => clearOpening(id),
-              OPEN_TERMINAL_ALIVE_MS,
-            );
-          }
-        },
-        ['message.opening'],
-      ),
-    [clearOpening],
-  );
 
-  /** 「等已进入」的闸：会话行一变就 poke 一次——开终端与新建会话两个按钮的
-   *  loading 都挂到命中（或超时）为止，不轮询。行转绿即摘掉服务端的拉起态。 */
-  const gate = useRef(createAwaitGate(OPEN_TERMINAL_ALIVE_MS));
-  useEffect(() => {
-    gate.current.poke();
-    for (const s of sessions ?? []) {
-      if (s.pidAlive) clearOpening(s.sessionId);
-    }
-  }, [sessions, clearOpening]);
-  useEffect(() => () => gate.current.releaseAll(), []);
-  useEffect(
-    () => () => {
-      for (const timer of Object.values(openingTimers.current)) clearTimeout(timer);
+  /** 点会话（行本体或对话图标）= 选中它并挂上它的对话；<lg 进全屏态。 */
+  const focusSession = useCallback(
+    (sessionId: string): void => {
+      applySelection(sessionId);
+      openConv(sessionId);
+      // Web 终端与对话同区、同生命周期：切会话时别家 pane 让位（detach，进程照跑）
+      focusSessionPanes(sessionId);
+      if (!isDesktop) setPaneOpen(true);
     },
-    [],
+    [applySelection, openConv, isDesktop, setPaneOpen],
   );
 
-  /** 等该会话的 claude 进程转绿（或超时）：开终端按钮的 loading 一直挂到这时为止
-   *  ——「已 spawn、绿还没到」的空窗里，多点是再起一个 claude --resume 抢同一会话。
-   *  转绿判据（以及判不动时的超时放行）都在这里收口。 */
-  const waitTerminalAlive = useCallback(
-    (sessionId: string): Promise<void> =>
-      gate.current.wait(
-        `alive:${sessionId}`,
-        () => sessionsRef.current?.some((s) => s.sessionId === sessionId && s.pidAlive) === true,
-      ),
-    [],
+  /** <lg 时右栏只在选中会话且 paneOpen 时渲染——从列表卡片触发的任何跳转
+      （进终端 / headless 落对话）必须同时选中该会话并展开滑出层，否则状态设了、
+      屏上没东西（点了没反应）。 */
+  const focusOnMobile = useCallback(
+    (sessionId: string): void => {
+      if (isDesktop) return;
+      applySelection(sessionId);
+      openConv(sessionId);
+      setPaneOpen(true);
+    },
+    [isDesktop, applySelection, openConv, setPaneOpen],
   );
 
-  /** 等该会话的进程熄灭（或超时）：关 pane 按钮的 loading 挂到这时为止——
-   *  「已关、图标还没暗」的空窗里按钮还在转圈，点不动也不会重复关。
-   *  未建档实例退出后整行退场，没有「已熄灭的行」可等：该 id 没有活着的行即算熄灭。 */
-  const waitTerminalClosed = useCallback(
-    (sessionId: string): Promise<void> =>
-      gate.current.wait(
-        `closed:${sessionId}`,
-        () => sessionsRef.current?.some((s) => s.sessionId === sessionId && s.pidAlive) !== true,
-      ),
-    [],
-  );
-
-  /** 等新会话行落进列表（或超时）：新建会话的 loading 挂到这时为止——spawn 是异步的
-   *  （新窗 pane 起来、claude 再发 SessionStart 才落行），POST 一返回就收圈等于
-   *  「点完看不出有没有生效」，用户会再点一次起出第二个。 */
-  /** 等该会话在 Runtime Host 里的实例完成绑定（按钮转绿）——headless 起来后
-   *  会话行要等首条 hook 事件才带 webInstanceId。 */
-  const waitWebInstance = useCallback(
-    (sessionId: string): Promise<void> =>
-      gate.current.wait(
-        `webinst:${sessionId}`,
-        () =>
-          sessionsRef.current?.some((s) => s.sessionId === sessionId && !!s.webInstanceId) === true,
-      ),
-    [],
-  );
-
-  const waitNewSession = useCallback(
-    (known: ReadonlySet<string>): Promise<void> =>
-      gate.current.wait(
-        `new:${projectId}`,
-        () => sessionsRef.current?.some((s) => !known.has(s.sessionId)) === true,
-      ),
-    [projectId],
-  );
-
-
-  // 三级位置从外面变（深链 / 前进后退 / 全局总览跳转）才落：换项目必落，同项目同值 = 回声
-  useEffect(() => {
-    const next = initialSessionId ?? null;
-    const prev = appliedSel.current;
-    if (prev.project === projectId && prev.sessionId === next) return;
-    appliedSel.current = { project: projectId, sessionId: next };
-    setSelectedId(next);
-    // 跳转带入的会话不自动开事件链 drawer（drawer 只由点会话进入），
-    // 会话行高亮边框 3s 指位后移除。
-    if (next) {
-      setHighlightId(next);
-      window.setTimeout(() => setHighlightId((cur) => (cur === next ? null : cur)), 3000);
-    }
-  }, [projectId, initialSessionId]);
-  // 消息能力矩阵（服务端 MessagingSurface 纯派生）：按钮门控与弹窗模式选项的
-  // 唯一真源——web 只渲染不判定，不写死 harness 白名单。完整表不过滤（不支持
-  // 的面也在），行内各按钮按字段自取。
-  const queryClient = useQueryClient();
-  const messagingQuery = useQuery({
-    queryKey: ['messaging-capabilities'],
-    queryFn: () => api.messagingCapabilities(),
-    staleTime: Infinity,
-    retry: false,
+  const terminal = useTerminalControls({
+    projectId,
+    sessions,
+    sessionsRef,
+    startupEntries,
+    projectSessions,
+    webMode,
+    fb,
+    refreshStatus,
+    focusOnMobile,
+    popupWindows,
   });
-  const messagingCaps: MessagingCapability[] | null = messagingQuery.data?.capabilities ?? null;
-  // prompt 长度策略（core 常量的服务端投影）：输入框预检与「将整块粘贴」提示都用它
-  const promptLimits: PromptLimits | null = messagingQuery.data?.promptLimits ?? null;
-  const refreshMessagingCaps = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['messaging-capabilities'] });
-  }, [queryClient]);
 
-  // prompt 列合成终端通道（随 settings 变）——设置保存推 invalidate('settings')
-  // 帧，接到重拉上，按钮门控不卡旧值。
-  useEffect(
-    () => registerInvalidator('settings', refreshMessagingCaps),
-    [refreshMessagingCaps],
+  /** 待答阻塞问题（总线随帧刷新）：会话行问答图标的 amber + 角标。 */
+  const questionOf = useCallback(
+    (sessionId: string) => questions.get(sessionId),
+    [questions],
   );
-  const capabilityMap = useMemo(() => {
-    const m = new Map<Harness, MessagingCapability>();
-    for (const c of messagingCaps ?? []) m.set(c.harness, c);
-    return m;
-  }, [messagingCaps]);
-
-  // 空闲订阅面（批 2）：全部 pending，面板只渲染本 dashboard 订的行
-  //（watcherSessionId === null）——会话订阅由服务端注入通知，不占铃铛。
-  const watchesQuery = useQuery({
-    queryKey: ['session-watches'],
-    queryFn: () => api.listSessionWatches(),
-    staleTime: Infinity,
-    retry: false,
-  });
-  const watches: SessionWatchRow[] | null = watchesQuery.data ?? null;
-  const refreshWatches = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['session-watches'] });
-  }, [queryClient]);
-  const dashboardWatches = useMemo(() => {
-    const m = new Map<string, SessionWatchRow>();
-    for (const w of watches ?? []) {
-      if (w.watcherSessionId === null) m.set(w.targetSessionId, w);
-    }
-    return m;
-  }, [watches]);
-  const watchOf = useCallback(
-    (sessionId: string) => dashboardWatches.get(sessionId),
-    [dashboardWatches],
-  );
-  const watchStateOf = useCallback((sessionId: string) => fb.stateOf(`watch:${sessionId}`), [fb]);
   /** 在途消息条数（总线 push 快照）：会话行消息图标的 amber + 角标。 */
   const inflightOf = useCallback(
     (sessionId: string) => inflightCounts.get(sessionId) ?? 0,
@@ -438,576 +180,18 @@ export function TasksPanel({
     (sessionId: string) => failedDeliveries.get(sessionId) ?? 0,
     [failedDeliveries],
   );
-  /** 待答阻塞问题（总线随帧刷新）：会话行问答图标的 amber + 角标。 */
-  const questionOf = useCallback(
-    (sessionId: string) => questions.get(sessionId),
-    [questions],
-  );
-  /** 远程作答：整 call 一次提交，成功即乐观摘问（服务端口径），失败 toast
-   *  （键序没进终端，可重试）。 */
-  const onAnswerQuestion = useCallback(
-    (sessionId: string, answers: AnswerPick[]): void => {
-      void fb.run(
-        `answer:${sessionId}`,
-        async () => {
-          await api.answerQuestion(sessionId, answers);
-          await refreshStatus();
-        },
-        { fail: (e) => t('tasks.answerFailed', { error: errorText(e) }) },
-      );
-    },
-    [fb, t, refreshStatus],
-  );
-  const answerStateOf = useCallback(
-    (sessionId: string) => fb.stateOf(`answer:${sessionId}`),
-    [fb],
-  );
-  /** 停止会话：向 pane 打一记 ESC（长工具卡住 / API 报错重试 / 模态框都吃这一记），
-   *  读屏确认没停再补一记 Ctrl+C。宿主在工具执行窗口里两记都会吞——这时服务端答
-   *  `confirmed:false`，就地如实说「没停」，不摆成功态。 */
-  const onInterrupt = useCallback(
-    (sessionId: string): void => {
-      void fb.run(
-        `interrupt:${sessionId}`,
-        async () => {
-          const r = await api.interruptSession(sessionId);
-          if (r.confirmed === false) show('info', t('tasks.stopUnconfirmed'));
-          else show('success', t('tasks.stopOk'));
-        },
-        { fail: (e) => t('tasks.stopFail', { error: errorText(e) }) },
-      );
-    },
-    [fb, t, show],
-  );
-  const interruptStateOf = useCallback(
-    (sessionId: string) => fb.stateOf(`interrupt:${sessionId}`),
-    [fb],
-  );
-  const onSubscribeWatch = useCallback(
-    (sessionId: string, on: WatchOn[], times: number | null): void => {
-      void fb.run(
-        `watch:${sessionId}`,
-        async () => {
-          // 订阅 = 用户手势：此刻申请通知权限（须在手势里，浏览器才弹窗）。
-          // 拒绝/不支持/HTTP 访问皆退化为页面内 toast——明确告知成因，不静默降级。
-          const permission = await ensureNotifyPermission();
-          if (permission !== 'granted') show('info', t(NOTIFY_TOAST_KEY[permission]));
-          // 同一手势里尽量把推送也订上（页面关掉后仍可达的通道）；失败静默
-          // 降级到「页面开着才提醒」，不打扰订阅本身。
-          await ensurePushSubscribed();
-          await api.createSessionWatch(sessionId, { on, times });
-          refreshWatches();
-        },
-        { fail: (e) => t('tasks.watchFailed', { error: errorText(e) }) },
-      );
-    },
-    [fb, t, show, refreshWatches],
-  );
 
-  const onUnwatch = useCallback(
-    (sessionId: string): void => {
-      const existing = dashboardWatches.get(sessionId);
-      if (!existing) return;
-      void fb.run(
-        `watch:${sessionId}`,
-        async () => {
-          await api.deleteSessionWatch(sessionId, existing.id);
-          refreshWatches();
-        },
-        { fail: (e) => t('tasks.unwatchFailed', { error: errorText(e) }) },
-      );
-    },
-    [fb, t, dashboardWatches, refreshWatches],
-  );
-
-  // watch.fired 帧：订阅落定（fire 即失效）→ 重拉订阅面，铃铛归位。
-  useEffect(() => subscribeHook(() => refreshWatches(), ['watch.fired']), [refreshWatches]);
-
-  // 待答面无了（答完/解除/被换掉）而弹窗已随之自关 → 目标一并归位；否则 answerFor
-  // 还留着旧会话 id，该会话下次挂起会「无点击自动弹脸」。
-  useEffect(() => {
-    if (answerFor && !questionOf(answerFor)?.questions.length) setAnswerFor(null);
-  }, [answerFor, questionOf]);
-
-  // 会话列表就绪后补默认选中（初始选中会话优先；用户点击后 prev 非空，不再覆盖）。
-  // 「最新」= 活动序第一条（lastSeenAt 倒序），与服务端列表的 created_at 序区分。
-  useEffect(() => {
-    setSelectedId(
-      (prev) =>
-        prev ??
-        sessions?.slice().sort((a, b) => byActivity(a, b, statuses))[0]?.sessionId ??
-        null,
-    );
-  }, [sessions, statuses]);
-
-  // 打开项目时顺手清对话缓存的孤儿（会话已被 sweeper 清掉的，conv 缓存只剩
-  // TTL 兜底、anchor 更是只写不删）：按服务端现存会话清单对账（用户裁决 2026-11-20）。
-  useEffect(() => {
-    if (allSessions === null) return;
-    sweepConvCacheOrphans(new Set(allSessions.map((s) => s.sessionId)));
-  }, [allSessions]);
-
-
-  const onRename = async (sessionId: string, title: string): Promise<void> => {
-    try {
-      const row = await api.renameSession(sessionId, title);
-      // 实际更名校验：服务器确认挂起（pendingTitle）或已直接生效（title），
-      // 两者都不匹配 = 写入未落地——明确报错而不是静默显示「待生效」。
-      if (row.pendingTitle !== title && row.title !== title) {
-        setError(t('tasks.renameVerifyFail'));
-        return;
-      }
-      await refreshStatus();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  /** 终端预设（设置页选项，默认 web）：`web` = 会话起在 Runtime Host、右栏同区
-   *  在对话与终端之间切换；其他 preset 仍是外部终端窗口（null = 还没取到）。 */
-  const settingsQuery = useQuery({
-    queryKey: ['daemon-settings'],
-    queryFn: () => api.getDaemonSettings(),
-    staleTime: Infinity,
-    retry: false,
+  const sessionActions = useSessionActions({
+    fb,
+    refreshStatus,
+    sessions,
+    selectedId,
+    clearSelection,
+    questionOf,
   });
-  const terminalPreset: TerminalPreset | null =
-    settingsQuery.data?.settings.terminal.preset ?? null;
-  useEffect(
-    () =>
-      registerInvalidator('settings', () => {
-        void queryClient.invalidateQueries({ queryKey: ['daemon-settings'] });
-      }),
-    [queryClient],
-  );
-  const webMode = terminalPreset === 'web';
+  const watchControls = useWatchControls({ fb, dashboardWatches, refreshWatches });
+  const dispatchRun = useDispatchRun({ fb, sessions, refreshStatus });
 
-  /** worktree 隔离（B5 最小切片）：弹层里的开关态，面板重开不丢；下一次起会话生效。 */
-  const [worktreeNewSession, setWorktreeNewSession] = useState(false);
-  /** headless（B4 Agent Runtime）：起在 Runtime Host、不开外部终端窗，Web 终端交互。 */
-  const [headlessNewSession, setHeadlessNewSession] = useState(false);
-  // 跨窗通道主窗恒起：paneSync.start 只在 TerminalPanes 挂载时跑过——纯对话弹出
-  // （右栏占位条、无 panel pane）时 channel 是 null，「聚焦窗口」的 flashPane
-  // 静默不发，弹出窗收不到闪烁认领（window.focus 也到不了）。
-  useEffect(() => popupSync.start(), []);
-
-  /** 对话头部的终端入口：只认「活着的 Web 终端」（avail === live）——正跑在外部
-      终端（busy）或已停（resume/gone）的会话不摆这枚按钮，按钮状态与会话当前
-      的活 TUI 一致；恢复入口在会话列表卡片的终端按钮上（不受此影响）。 */
-  const webTerminalEntry = (
-    sessionId: string,
-  ): { available: boolean; reason?: 'busy' | 'gone'; onOpen: () => void } | null => {
-    // 启动条目（未绑实例）恒 live——实例就是终端本体，直接进 TUI。
-    const startup = startupEntries.find((s) => s.sessionId === sessionId);
-    if (startup) {
-      return {
-        available: true,
-        onOpen: () => showWebTerminal(sessionId, sessionId, harnessUiOf(startup.harness as Harness).label),
-      };
-    }
-    const row = projectSessions?.find((x) => x.sessionId === sessionId);
-    if (!row?.webInstanceId) return null;
-    const avail = webTerminalAvailabilityOf(row);
-    if (avail !== 'live') return null;
-    return {
-      available: true,
-      onOpen: () => runOpenTerminal(sessionId),
-    };
-  };
-
-  /** 新建会话：在项目**已打开的终端**里起一个新会话（服务端把 harness 裸 bin
-      打进该项目既有 pane 的分屏；没有已开终端时 409——按钮也据此置灰）。
-      fb 键按项目隔离：loading 在途吞连点，防重复 spawn。
-      headless 分支的 loading 都挂到「这个实例的卡片进列表」为止（2026-12-10 用户
-      裁决：卡片进列表才收圈）。卡片是哪一张随 harness 的 `cardAt` 走、不认 harness
-      名：起手即有身份的等真行（claude 无 precreate，绑定要等首个 hook SessionStart，
-      实测 ~5.7s；<lg 的右栏由跟移在真行落地时弹）；卡片要等首条消息的以启动条目为
-      卡片——首条消息从条目的对话发出，等条目进列表再选中挂对话，不自动开终端。
-      外部终端分支 loading 挂到新会话行进列表为止（同开终端口径）；不落会话行的
-      harness（生命周期表里没有会话标记事件，如 codex）没有新行可等，POST 回即收圈。 */
-  const runNewSession = useCallback(
-    (harness?: Harness): void => {
-      void fb.run(
-        `newSession:${projectId}`,
-        async () => {
-          // 新会话卡片要落进列表（等转绿/跟移都看得到它）：名称过滤先清掉
-          setNameFilter('');
-          if (headlessNewSession || webMode) {
-            // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话。
-            const res = await api.startHeadlessSession(projectId, harness);
-            if (harness !== undefined && firstTurnHarnesses.has(harness)) {
-              await gate.current.wait(`newHeadless:${projectId}`, () =>
-                sessionsRef.current?.some(
-                  (s) => s.sessionId === res.instanceId && s.placeholder === true,
-                ) === true,
-              );
-              setSelectedId(res.instanceId);
-              if (!isDesktop) setPaneOpen(true);
-              return;
-            }
-            setSelectedId(res.instanceId);
-            await gate.current.wait(`newHeadless:${projectId}`, () =>
-              sessionsRef.current?.some((s) => s.webInstanceId === res.instanceId) === true,
-            );
-            return;
-          }
-          const known = new Set((sessionsRef.current ?? []).map((s) => s.sessionId));
-          await api.startProjectSession(projectId, harness, worktreeNewSession);
-          if (harness && HARNESS_LIFECYCLE[harness].sessionMarkers.length === 0) return;
-          await waitNewSession(known);
-        },
-        { fail: (e) => t('tasks.newSessionFailed', { error: errorText(e) }) },
-      );
-    },
-    [fb, projectId, t, waitNewSession, worktreeNewSession, headlessNewSession, webMode, isDesktop, firstTurnHarnesses],
-  );
-
-  /** 起会话的 harness 弹层（锚在按钮下方，同项目列表的终端弹层口径）：项目选中的
-   *  harness **全列**，起不了的置灰并在行内说明——只有一个也照样展开，选哪个恒由用户点。 */
-  const [harnessPicker, setHarnessPicker] = useState<{ anchor: HTMLElement } | null>(null);
-  const canNewSession = harnesses.length > 0;
-  /** 起会话在途（spawn 要几秒）：按钮同置灰——只转圈不禁用的话，看着像没反应又点一次。
-      连点的真去重在 `fb.run`（loading 吞重复调用），这里只是把同一事实摆到按钮上。 */
-  const newSessionBusy = fb.stateOf(`newSession:${projectId}`) === 'loading';
-  const onNewSession = useCallback((anchor: HTMLElement): void => {
-    setHarnessPicker((cur) => (cur ? null : { anchor }));
-  }, []);
-
-  /** 多终端选择弹窗（项目开着多个终端时才现形）。 */
-  const [terminalPicker, setTerminalPicker] = useState<{
-    sessionId: string;
-    targets: TerminalTarget[];
-  } | null>(null);
-
-  const openTerminalStateOf = useCallback(
-    (sessionId: string) =>
-      openTerminalButtonState(fb.stateOf(`openTerm:${sessionId}`), openingIds.has(sessionId)),
-    [fb, openingIds],
-  );
-
-  /** 关 pane（退出会话）：先弹应用内确认（closePaneTarget）——一键杀宿主的键，
-      误触代价太大，红按钮 + 二次确认都为它设。确认后走 runClosePane。 */
-  const [closePaneTarget, setClosePaneTarget] = useState<{ sessionId: string; label: string } | null>(null);
-  const handleClosePane = useCallback(
-    (sessionId: string) => {
-      const row = sessions?.find((s) => s.sessionId === sessionId);
-      const label = row ? sessionLabel(row.title, row.sessionId) : sessionId.slice(0, 8);
-      setClosePaneTarget({ sessionId, label });
-    },
-    [sessions],
-  );
-
-  /** 关掉会话所在的 pane（退出会话）：宿主随 pane 一起退出，会话行与它的对话
-      照常保留（那是历史），之后仍可 --resume 接回。fb 键按会话隔离，loading 挂到
-      图标熄灭为止（同开终端口径——「已关、绿还没暗」的空窗里按钮转圈点不动）。
-      失败 toast 带服务端中文修法（找不到 pane / 该终端没这个通道都不静默）。 */
-  const runClosePane = useCallback(
-    (sessionId: string): void => {
-      void fb.run(
-        `closePane:${sessionId}`,
-        async () => {
-          await api.closeSessionPane(sessionId);
-          await refreshStatus();
-          await waitTerminalClosed(sessionId);
-          show('success', t('toast.sessionPaneClosed'));
-        },
-        { fail: (e) => t('tasks.closePaneFailed', { error: errorText(e) }) },
-      );
-    },
-    [fb, t, refreshStatus, waitTerminalClosed],
-  );
-  const closePaneStateOf = useCallback(
-    (sessionId: string) => fb.stateOf(`closePane:${sessionId}`),
-    [fb],
-  );
-
-  /** 已挂载的对话：选中哪个会话就挂哪个（能力矩阵按 harness 解不出能力的不挂，
-   *  右栏留在事件链）。挂上就不再卸——切走只是藏起来，草稿与已选图片都还在。
-   *  起手即有身份的 harness 在绑定落地前不挂（行还不在 sessions 里，解不出 harness）
-   *  ——右栏不出 wvi-* 窗口（2026-12-10 用户裁决），真行进列表后由 selectedHarness
-   *  触发补挂。卡片要等首条消息的 harness 例外：启动条目自带 harness，选中即挂
-   *  （发送链在服务端经 unboundInstanceOf 认实例 id），对话随条目退场卸载。 */
-  const [convs, setConvs] = useState<ReadonlyMap<string, ConvTarget>>(new Map());
-  /** 挂在启动条目上的对话（键 = 实例 id）：条目退场时要一并卸——其余对话只增不删。 */
-  const startupConvIds = useRef<Set<string>>(new Set());
-  const openConv = useCallback(
-    (sessionId: string): void => {
-      // 现读影子，不把 sessions 放进依赖：否则每条 SSE 事件都换一次身份，
-      // 关掉的对话会被下一次列表刷新自动重挂回来。
-      const row = sessionsRef.current?.find((s) => s.sessionId === sessionId);
-      const capability = row?.harness ? capabilityMap.get(row.harness) : undefined;
-      if (!capability) return;
-      if (row?.placeholder === true) startupConvIds.current.add(sessionId);
-      setConvs((prev) => {
-        if (prev.has(sessionId)) return prev;
-        const next = new Map(prev);
-        next.set(sessionId, {
-          sessionId,
-          projectId: row?.projectId ?? projectId,
-          label: sessionLabel(row?.title ?? null, sessionId),
-          capability,
-        });
-        return next;
-      });
-    },
-    [capabilityMap, projectId],
-  );
-  useEffect(() => {
-    if (selectedId) openConv(selectedId);
-    // 行后到（补拉收纳区 / 行补丁）也要补挂一次：openConv 已挂载时恒早退
-  }, [selectedId, openConv, selectedHarness]);
-  /** 启动条目退场（实例在首条消息前退出，或真行落地接替）：它名下的对话卸掉。
-   *  选中还停在它上面、又没有真行接替 = 实例退出了，选中态随之退场（回落默认
-   *  选中），不给已经不在的实例留一扇对话。 */
-  useEffect(() => {
-    if (startupConvIds.current.size === 0) return;
-    const alive = new Set(startupEntries.map((s) => s.sessionId));
-    let deselect = false;
-    for (const id of startupConvIds.current) {
-      if (alive.has(id)) continue;
-      startupConvIds.current.delete(id);
-      setConvs((prev) => {
-        if (!prev.has(id)) return prev;
-        const next = new Map(prev);
-        next.delete(id);
-        return next;
-      });
-      if (selectedId === id && promotedId === null) deselect = true;
-    }
-    if (!deselect) return;
-    setSelectedId(null);
-    appliedSel.current = { project: projectId, sessionId: null };
-    onSelectSession?.(null);
-  }, [startupEntries, selectedId, promotedId, projectId, onSelectSession]);
-
-  /** 对话弹出（分屏第三批）：弹到独立框架页（独立路由 /pane-frame，不加载
-   *  dashboard）；一个框架页 = 一个项目（同项目会话都贴进这一页，wezterm 贴
-   *  pane 同款，≤6）。右栏原位置留占位条 + 切回；占位状态直接从 storage 记录
-   *  派生：持窗关闭（记录被删）或切回（returning → 记录删除）后自动恢复对话
-   *  显示，同一对话不会双挂。 */
-  const popupWindows = usePopupWindows();
-  const poppedConvs = useMemo(() => {
-    const map: Record<string, { windowId: string; paneId: string; label: string }> = {};
-    for (const record of popupWindows) {
-      if (record.kind !== 'conversation' || record.state === 'closing') continue;
-      for (const pane of Object.values(record.panes)) {
-        if (pane.kind === 'conversation') {
-          map[pane.sessionId] = { windowId: record.windowId, paneId: pane.paneId, label: pane.label };
-        }
-      }
-    }
-    return map;
-  }, [popupWindows]);
-  const popoutConversation = useCallback(
-    (sessionId: string): void => {
-      const conv = convs.get(sessionId);
-      if (!conv || poppedConvs[sessionId]) return;
-      void openPopupPane(
-        'conversation',
-        {
-          paneId: makePaneId('conversation'),
-          kind: 'conversation',
-          sessionId,
-          label: conv.label,
-          projectId: conv.projectId,
-          projectLabel,
-        },
-        { viewport: { w: 900, h: 720 } },
-      ).then((res) => {
-        if (!res.ok && res.reason === 'blocked') show('error', t('preview.popoutBlocked'));
-        else if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
-      });
-    },
-    [convs, poppedConvs, projectLabel, show, t],
-  );
-  const reclaimConversation = useCallback(
-    (sessionId: string): void => {
-      const popped = poppedConvs[sessionId];
-      if (!popped) return;
-      const record = popupWindows.find((r) => r.windowId === popped.windowId);
-      const pane = record?.panes[popped.paneId];
-      const inst = pane?.kind === 'conversation' ? pane.internalTerminal?.instanceId : undefined;
-      try {
-        const carryKey = `weave:pane-term-carry:${sessionId}`;
-        if (inst) localStorage.setItem(carryKey, inst);
-        else localStorage.removeItem(carryKey);
-      } catch {
-        /* ignore */
-      }
-      reclaimPopupPane(popped.windowId, popped.paneId);
-    },
-    [poppedConvs, popupWindows],
-  );
-  // 切回才消费 carry（显式关闭/普通关窗不自动接回）。
-  const carriedConvs = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    for (const sid of Object.keys(poppedConvs)) carriedConvs.current.add(sid);
-    for (const sid of [...carriedConvs.current]) {
-      if (poppedConvs[sid]) continue;
-      carriedConvs.current.delete(sid);
-      if (!takePopupReclaim(`conversation:${sid}`)) continue;
-      try {
-        const inst = localStorage.getItem(`weave:pane-term-carry:${sid}`);
-        if (inst) {
-          localStorage.removeItem(`weave:pane-term-carry:${sid}`);
-          const row = projectSessions?.find((s) => s.sessionId === sid);
-          if (row?.webInstanceId === inst) {
-            const res = openPane({ instanceId: inst, label: row.harness ? harnessUiOf(row.harness).label : sid, slot: 'panel', sessionId: sid, projectId }, { reclaim: true });
-            if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
-          }
-        }
-      } catch {
-        // storage 不可用：跳过接回（终端按钮还在，用户手动点）
-      }
-    }
-  }, [poppedConvs, projectSessions, show, t]);
-  /** 点会话（行本体或对话图标）= 选中它并挂上它的对话；<lg 进全屏态。 */
-  const focusSession = useCallback(
-    (sessionId: string): void => {
-      setSelectedId(sessionId);
-      appliedSel.current = { project: projectId, sessionId };
-      onSelectSession?.(sessionId);
-      openConv(sessionId);
-      // Web 终端与对话同区、同生命周期：切会话时别家 pane 让位（detach，进程照跑）
-      focusSessionPanes(sessionId);
-      if (!isDesktop) setPaneOpen(true);
-    },
-    [openConv, isDesktop, onSelectSession, projectId],
-  );
-
-  /** <lg 时右栏只在选中会话且 paneOpen 时渲染——从列表卡片触发的任何跳转
-      （进终端 / headless 落对话）必须同时选中该会话并展开滑出层，否则状态设了、
-      屏上没东西（点了没反应）。 */
-  const focusOnMobile = useCallback(
-    (sessionId: string): void => {
-      if (isDesktop) return;
-      setSelectedId(sessionId);
-      appliedSel.current = { project: projectId, sessionId };
-      onSelectSession?.(sessionId);
-      openConv(sessionId);
-      setPaneOpen(true);
-    },
-    [isDesktop, projectId, onSelectSession, openConv],
-  );
-
-  /** 进 Web 终端视图：已有同实例终端弹窗 → 聚焦/重开；会话弹窗内已有该终端覆盖视图
-   *  → 聚焦会话弹窗；否则在主窗 panel 打开（满/跨窗重复 toast）。 */
-  const showWebTerminal = useCallback(
-    (sessionId: string, instanceId: string, label: string): void => {
-      const terminalRecord = findTerminalPopupWindow(instanceId);
-      if (terminalRecord) {
-        focusPopupRecord(terminalRecord, `terminal:${instanceId}`);
-        return;
-      }
-      const convRecord = popupWindows.find(
-        (record) =>
-          record.kind === 'conversation' &&
-          record.state !== 'closing' &&
-          Object.values(record.panes).some(
-            (pane) =>
-              pane.kind === 'conversation' &&
-              pane.sessionId === sessionId &&
-              pane.internalTerminal?.instanceId === instanceId,
-          ),
-      );
-      if (convRecord) {
-        focusPopupRecord(convRecord, `conversation:${sessionId}`);
-        return;
-      }
-      const res = openPane({ instanceId, label, slot: 'panel', sessionId, projectId });
-      if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
-      if (!res.ok && res.reason === 'other-window') show('error', t('tasks.paneOtherWindow'));
-      focusOnMobile(sessionId);
-    },
-    [popupWindows, projectId, focusOnMobile, show, t],
-  );
-
-  /** 在默认终端打开会话：服务端 detached spawn（`claude --resume <id>`），
-      独立进程不随 daemon 退出。fb 键按会话隔离——loading 在途吞连点（防重复
-      spawn），成功无 toast（窗口弹出即反馈），失败 toast。
-      `target` = 多终端弹窗选定的附加目标（缺省由服务端自动选落点）。
-      **loading 一直挂到图标转绿**：开完先补一次会话行刷新（绿尽早到），再到
-      pidAlive 为止（liveness push 补丁、超时兜底）——绿即已开（按钮同时被
-      pidAlive 禁用），中间那段空窗里按钮还在转圈、点不动，不会多起一个 claude
-      抢同一会话。 */
-  const runOpenTerminal = useCallback(
-    (sessionId: string, target?: string): void => {
-      void fb.run(
-        `openTerm:${sessionId}`,
-        async () => {
-          const row = sessionsRef.current?.find((s) => s.sessionId === sessionId);
-          const label = row?.harness ? harnessUiOf(row.harness).label : sessionId;
-          // 有活实例（Web 终端 preset 下的会话就在 Runtime Host 里）→ 直接进 TUI。
-          if (row?.webInstanceId) {
-            showWebTerminal(sessionId, row.webInstanceId, label);
-            return;
-          }
-          // 其他 preset 下也可能有 headless 实例（弹层里勾过）：先接上，别另起进程抢会话。
-          const pid = row?.projectId;
-          if (pid != null) {
-            const inst = (await api.listAgentInstances(pid)).find(
-              (i) => i.harnessSessionId === sessionId && (i.status === 'running' || i.status === 'starting'),
-            );
-            if (inst) {
-              showWebTerminal(sessionId, inst.id, harnessUiOf(inst.harness as Harness).label);
-              return;
-            }
-          }
-          // 没实例：走唯一入口开会话（宿主形态归终端后端）。headless 起来后停在
-          // 对话面——按钮转绿，再点一下才进 TUI（用户口径）。<lg 时对话面在滑出
-          // 层里，得选中并展开才看得见（同 showWebTerminal 的移动端口径）。
-          const opened = await api.openSessionTerminal(sessionId, target);
-          await refreshStatus();
-          if (opened.instanceId) {
-            await waitWebInstance(sessionId);
-            focusOnMobile(sessionId);
-            return;
-          }
-          await waitTerminalAlive(sessionId);
-        },
-        { fail: (e) => t('errors.openFailed', { error: errorText(e) }) },
-      );
-    },
-    [fb, t, refreshStatus, waitTerminalAlive, waitWebInstance, showWebTerminal, focusOnMobile],
-  );
-
-  /** 点终端按钮：现拉可附加目标（实时枚举，不复用角标轮询数据）——
-   *  多个**放得下**的 → 弹窗选（满的照列但置灰，看得见原因）；0/1 个 → 直接开
-   *  （自动落点自己挑放得下的 tab，全满就新开终端；拉不到列表也不阻塞打开）。 */
-  const onOpenTerminal = useCallback(
-    (sessionId: string): void => {
-      // Web 终端没有「项目终端窗口」可选：直接走实例 attach（无实例由
-      // runOpenTerminal 如实报因，按钮本身也已置灰）。
-      if (webMode) {
-        runOpenTerminal(sessionId);
-        return;
-      }
-      const projectId = sessions?.find((s) => s.sessionId === sessionId)?.projectId ?? null;
-      if (projectId == null) {
-        runOpenTerminal(sessionId);
-        return;
-      }
-      // 快路：会话已有屏幕定位（全局总线 terminalTopology 帧的会话→可见屏幕）
-      // = 该项目必然有开着的终端，直接开（自动落点后端自己挑放得下的 tab）——
-      // 省掉点击路径上的实时枚举（spawn wezterm cli ~1s）。无定位才现拉候选判断。
-      const row = sessions?.find((s) => s.sessionId === sessionId);
-      if (row?.terminal) {
-        runOpenTerminal(sessionId);
-        return;
-      }
-      api
-        .listProjectTerminals(projectId)
-        .then((targets) => {
-          if (targets.filter((target) => !target.full).length > 1) {
-            setTerminalPicker({ sessionId, targets });
-          } else {
-            runOpenTerminal(sessionId);
-          }
-        })
-        .catch(() => runOpenTerminal(sessionId));
-    },
-    [sessions, runOpenTerminal, webMode],
-  );
   /** 右栏主体是对话还是事件链：选中会话解不出对话面（无闭轮事件的 harness）→ 事件链。 */
   const hasConv = selectedId !== null && convs.has(selectedId);
   // 整屏对话盖住右下角：AI 浮球（`fixed bottom-4 right-4`）该退场（见 lib/conv-screen）
@@ -1015,392 +199,134 @@ export function TasksPanel({
     setConvScreenOpen(!isDesktop && paneOpen && hasConv);
   }, [isDesktop, paneOpen, hasConv]);
   useEffect(() => () => setConvScreenOpen(false), []);
-  // 对话面没了（换到没有对话面的会话）就收掉事件链弹窗，别让它挂在那儿
-  useEffect(() => {
-    if (!hasConv) setChainDialog(false);
-  }, [hasConv]);
-
-  /** 抽屉头用的选中行/状态（原链态块残留的读侧，链本体已拆 SessionChainPanel）。
-   *  按列表账查：选中的可能是启动条目（未建档实例），它不在真实会话行里。 */
-  const selectedRow = sessions?.find((s) => s.sessionId === selectedId);
-  const activeStatus = statuses.get(selectedId ?? '') ?? 'open';
-
-  const onDropDispatch = (dispatchId: number, sessionId: string): void => {
-    const session = (sessions ?? []).find((s) => s.sessionId === sessionId);
-    setPendingRun({
-      dispatchId,
-      sessionId,
-      sessionLabel: sessionLabel(session?.title ?? null, sessionId),
-    });
-  };
-
-  /** 拖拽确认执行：与待派发行内按钮同一把 fb 键——同 tick 连点/弹窗内连点都
-      只 POST 一次（弹窗点击即关，按钮先于 await 卸载，天然也只有一次）。 */
-  const confirmRun = (): void => {
-    if (!pendingRun) return;
-    const { dispatchId, sessionId } = pendingRun;
-    setPendingRun(null);
-    void fb.run(
-      `dispatch:${dispatchId}`,
-      async () => {
-        await api.runHookDispatch(dispatchId, sessionId);
-        await refreshStatus();
-      },
-      { fail: (e) => t('tasks.dispatchRunFailed', { error: errorText(e) }) },
-    );
-  };
-
-  /** 删会话（手动）：先弹应用内确认（deleteTarget），确认后删（连带事件与派发）
-   *  → 刷新列表 → toast。删掉的若是当前选中项，一并清选择，避免右栏挂在已消失的会话上。 */
-  const [deleteTarget, setDeleteTarget] = useState<{ sessionId: string; label: string } | null>(null);
-  const handleDeleteSession = useCallback(
-    (sessionId: string) => {
-      const row = sessions?.find((s) => s.sessionId === sessionId);
-      const label = row ? sessionLabel(row.title, row.sessionId) : sessionId.slice(0, 8);
-      setDeleteTarget({ sessionId, label });
-    },
-    [sessions],
-  );
-  const confirmDeleteSession = (): void => {
-    if (!deleteTarget) return;
-    const { sessionId } = deleteTarget;
-    setDeleteTarget(null);
-    void fb.run(
-      `del:${sessionId}`,
-      async () => {
-        const res = await api.deleteSession(sessionId);
-        if (selectedId === sessionId) {
-          setSelectedId(null);
-          appliedSel.current = { project: projectId, sessionId: null };
-          onSelectSession?.(null);
-        }
-        await refreshStatus();
-        show('success', t('toast.sessionDeleted', { n: res.events }));
-      },
-      { fail: (e) => t('tasks.deleteFailed', { error: errorText(e) }) },
-    );
-  };
-
-  const deleteStateOf = useCallback((sessionId: string) => fb.stateOf(`del:${sessionId}`), [fb]);
 
   /** 右栏主体：选中会话有对话面 → 对话（事件链改从头部按钮开弹窗）；
    *  解不出能力（无闭轮事件的 harness）→ 仍是事件链本尊。 */
-  const paneEl = (
-    <div className="flex min-w-0 min-h-0 flex-1 flex-col">
-      {/* Web 终端（panel 面）渲染在对话气泡区内（SessionMessages 覆盖层），头部/输入区照常。 */}
-      {/* 双开告警：选中会话有多个活实例（Web 终端 PTY + 外部终端 resume）——
-          两份进程写同一份转录。处置只给「关闭 Web 实例」：外部那个不是 weave
-          起的进程，不碰；关完这里自然消失（下一拍 /sessions 带回新计数）。 */}
-      {(() => {
-        const row = sessions?.find((s) => s.sessionId === selectedId);
-        if (!row || (row.liveInstances ?? 0) <= 1) return null;
-        return (
-          <div className="mb-1 flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-red-400/30 bg-red-500/10 px-2 py-1.5 text-11 text-red-200">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-300" />
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              {t('tasks.duplicateInstancesHint', { n: row.liveInstances ?? 0 })}
-            </span>
-            {row.webInstanceId && (
-              <button
-                type="button"
-                onClick={() => handleClosePane(row.sessionId)}
-                className="shrink-0 rounded border border-red-400/40 bg-red-500/10 px-2 py-0.5 text-11 text-red-200 transition-colors hover:bg-red-500/20"
-              >
-                {t('tasks.closeWebInstance')}
-              </button>
-            )}
-          </div>
-        );
-      })()}
-      {/* 已挂载的对话全在（非选中项只藏不卸，草稿与已选图片都还在） */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* 已弹出到独立框架页的对话：占位条 + 切回（对话本体藏不卸，切回零重放）。
-          与对话同生命周期——只随**选中的那个**会话显形，切走即让位。 */}
-      {selectedId && poppedConvs[selectedId] && (
-        <div
-          key={selectedId}
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-edge/[0.12] text-xs text-neutral-500"
-        >
-          <span className="flex items-center gap-1.5">
-            <ExternalLink className="size-3.5 text-neutral-600" />
-            {poppedConvs[selectedId]!.label} · {t('tasks.convPoppedOut')}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                const popped = poppedConvs[selectedId]!;
-                const record = popupWindows.find((r) => r.windowId === popped.windowId);
-                if (record) focusPopupRecord(record, `conversation:${selectedId}`);
-              }}
-              className="shrink-0 rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/30"
-            >
-              {t('tasks.paneFocus')}
-            </button>
-            <button
-              type="button"
-              onClick={() => reclaimConversation(selectedId)}
-              className="shrink-0 rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300 transition-colors hover:bg-blue-500/30"
-            >
-              {t('tasks.paneReclaim')}
-            </button>
-          </span>
-        </div>
-      )}
-      {[...convs.values()].map((c) => (
-        <SessionMessages
-          key={c.sessionId}
-          embedded
-          sessionId={c.sessionId}
-          projectId={c.projectId}
-          label={c.label}
-          projectLabel={projectLabel}
-          capability={c.capability}
-          promptLimits={promptLimits}
-          minimized={c.sessionId !== selectedId || poppedConvs[c.sessionId] != null}
-          poppedOut={poppedConvs[c.sessionId] != null}
-          answerPending={!!questionOf(c.sessionId)}
-          onOpenAnswer={() => setAnswerFor(c.sessionId)}
-          onInterrupt={onInterrupt}
-          interruptStateOf={interruptStateOf}
-          onOpenChain={() => setChainDialog(true)}
-          webTerminal={webTerminalEntry(c.sessionId)}
-          onPopout={poppedConvs[c.sessionId] ? undefined : () => popoutConversation(c.sessionId)}
-        />
-      ))}
-      {/* 能力矩阵在途时不摆事件链（openConv 还挂不上对话，摆了必闪一拍）；
-          就绪后解不出能力的会话才真回落到事件链。对话已弹出（占位条在）不摆
-          ——对话存在，只是不在主窗，加载/事件链与占位条并列会把右栏劈成两半。
-          新建会话绑定落地前（选中还是未跟移的启动条目）同样不摆——事件链对
-          instanceId 恒空，那个空态是残留（2026-12-10 用户裁决），loading 等对话。 */}
-      {!hasConv && !(selectedId && poppedConvs[selectedId]) &&
-        (messagingCaps === null || (startupSelected !== null && promotedId === null) ||
-        (promotedId !== null && promotedId !== selectedId) ? (
-          <p className="flex min-h-0 flex-1 items-center justify-center gap-1.5 text-xs text-neutral-600">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {t('hooks.loading')}
-          </p>
-        ) : (
-          <SessionChainPanel sessionId={selectedId ?? ''} projectId={projectId} />
-        ))}
-      </div>
-    </div>
+  const terminalPicker = terminal.terminalPicker;
+  const detailPane = (
+    <TasksDetailPane
+      selectedId={selectedId}
+      projectId={projectId}
+      projectLabel={projectLabel}
+      selectedRow={selectedRow}
+      convs={convs}
+      poppedConvs={poppedConvs}
+      popupWindows={popupWindows}
+      promptLimits={promptLimits}
+      questionOf={questionOf}
+      onOpenAnswer={sessionActions.setAnswerFor}
+      onInterrupt={sessionActions.onInterrupt}
+      interruptStateOf={sessionActions.interruptStateOf}
+      webTerminalEntry={terminal.webTerminalEntry}
+      handleClosePane={terminal.handleClosePane}
+      popoutConversation={popoutConversation}
+      reclaimConversation={reclaimConversation}
+      hasConv={hasConv}
+      messagingCaps={messagingCaps}
+      startupSelected={startupSelected}
+      promotedId={promotedId}
+    />
   );
 
   return (
     <div className="flex flex-col lg:flex-row h-full min-h-0 gap-3 lg:gap-0">
-      {/* 左栏：会话列表。<lg 独占全高（右栏收进全屏滑出层），桌面恒双栏、宽度可拖。 */}
-      <aside
-        style={isDesktop ? { width: listW } : undefined}
-        className="flex w-full max-lg:min-h-0 max-lg:flex-1 lg:shrink-0 flex-col gap-2 overflow-y-auto border-r-0 lg:border-r border-edge/[0.06] pr-0 lg:pr-3"
-      >
-        {/* 头行容器查询（.tasks-head 见 index.css）：侧栏可拖、容器窄 ≠ 视口窄。
-            退场次序（用户裁决）= 按钮文字先退（图标+tooltip 兜底）→ 下拉收缩截断
-            （文字不隐藏）→ 计数退场 → 刷新按钮恒居右不退场。名称搜索框窄容器
-            （<420px）换到第二行独占整行，宽容器回到「新建会话」左侧同排。 */}
-        <div className="tasks-head flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-          <h3 className="shrink-0 whitespace-nowrap text-sm font-semibold text-neutral-200">
-            {t('tasks.listTitle')}
-          </h3>
-          <span className="new-session-count shrink-0 text-11 text-neutral-500">
-            {visibleSessions === null ? t('hooks.loading') : String(visibleSessions.length)}
-          </span>
-          {/* 会话名称过滤：前端子串匹配，只过滤列表行与计数；选中态与右栏不受影响。 */}
-          <div className="session-search relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-600" />
-            <Input
-              value={nameFilter}
-              onChange={(e) => setNameFilter(e.target.value)}
-              placeholder={t('tasks.sessionSearchPlaceholder')}
-              className="w-full rounded border border-edge/[0.1] bg-neutral-950 py-1 pl-7 pr-6 text-11 text-neutral-100 focus:border-violet-500/40 focus:outline-none"
-            />
-            {nameFilter && (
-              <button
-                type="button"
-                aria-label={t('tasks.fileClearSearch')}
-                onClick={() => setNameFilter('')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-neutral-600 hover:text-neutral-300"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-          {/* 新建会话：不依赖已开终端——落点由终端后端自决（复用本项目的 pane
-              分屏，没有就新开一个；连实例都没开时服务端报因，前端 toast 转达）。
-              弹层恒列本项目选中的全部 harness（起不了的置灰并在行里说明原因），
-              所以只有「一个 harness 都没接入」才置灰。 */}
-          <Tooltip
-            label={
-              newSessionBusy
-                ? t('tasks.newSessionStarting')
-                : harnesses.length === 0
-                  ? t('tasks.newSessionNoHarness')
-                  : t('tasks.newSessionTip')
-            }
-            side="top"
-          >
-            <button
-              type="button"
-              disabled={!canNewSession || newSessionBusy}
-              onClick={(e) => onNewSession(e.currentTarget)}
-              className={cn(
-                'mr-1 inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-md border border-edge/[0.1] bg-neutral-900/90 px-2 py-0.5 text-11 transition-colors',
-                !canNewSession
-                  ? 'cursor-not-allowed text-neutral-600'
-                  : 'text-neutral-200 hover:bg-neutral-800',
-                newSessionBusy && 'cursor-progress opacity-70 hover:bg-neutral-900/90',
-              )}
-            >
-            <FeedbackIcon
-              state={fb.stateOf(`newSession:${projectId}`)}
-              className="h-3 w-3 shrink-0"
-              icon={<Plus className="h-3 w-3" />}
-            />
-            {/* 容器 <180px 按钮文字退场（图标恒在，tooltip 有全称）；宽时恢复 */}
-              <span className="new-session-label min-w-0">{t('tasks.newSession')}</span>
-            </button>
-          </Tooltip>
-          {/* harness 筛选：只过滤列表行与计数；选中态与右栏不受影响。
-              窄时收缩截断（文字不隐藏，用户裁决）；trigger 内部已 truncate。 */}
-          <Combobox
-            value={harnessFilter}
-            onChange={(v) => setHarnessFilter(v as Harness | '')}
-            title={t('tasks.harnessFilterAll')}
-            placeholder={t('tasks.harnessFilterAll')}
-            clearLabel={t('tasks.harnessFilterAll')}
-            className="min-w-0 max-w-36 flex-1 rounded bg-neutral-900 px-1 py-0.5 text-10"
-            options={harnesses.map((h) => ({ value: h.id, label: harnessUiOf(h.id).label }))}
-          />
-          <RefreshIconButton
-            className="ml-auto"
-            title={t('tasks.refresh')}
-            onClick={async () => {
-              const err = await refreshStatus();
-              show(err ? 'error' : 'success', err ?? t('tasks.refreshed'));
-            }}
-          />
-        </div>
-        {/* 拉取失败走全局 toast（store 层弹、自动消失），不再常驻红条 */}
-        {visibleSessions === null || sessions === null ? (
-          // 首拉未回：会话行骨架（形状同真实行），比转圈更能顶住首屏
-          <SkeletonRows rows={8} className="p-0" />
-        ) : sessions.length === 0 ? (
-          <p className="text-xs text-neutral-600">{t('tasks.emptySessions')}</p>
-        ) : visibleSessions.length === 0 ? (
-          <p className="text-xs text-neutral-600">{t('tasks.sessionSearchEmpty')}</p>
-        ) : (
-          <SessionList
-            sessions={visibleSessions}
-            statuses={statuses}
-            selectedId={selectedId}
-            highlightId={highlightId}
-            onSelect={focusSession}
-            onRename={(id, title) => void onRename(id, title)}
-            onDropDispatch={onDropDispatch}
-            onOpenTerminal={onOpenTerminal}
-            openTerminalStateOf={openTerminalStateOf}
-            onClosePane={handleClosePane}
-            closePaneStateOf={closePaneStateOf}
-            capabilities={messagingCaps === null ? null : capabilityMap}
-            inflightOf={inflightOf}
-            failedOf={failedOf}
-            questionOf={questionOf}
-            onAnswer={onAnswerQuestion}
-            answerStateOf={answerStateOf}
-            answerFor={answerFor}
-            onSetAnswerFor={setAnswerFor}
-            watchOf={watchOf}
-            watchStateOf={watchStateOf}
-            onSubscribeWatch={onSubscribeWatch}
-            onUnwatch={onUnwatch}
-            onDelete={handleDeleteSession}
-            deleteStateOf={deleteStateOf}
-            archivedIds={archivedIds}
-            archivedCount={archivedByProject[String(projectId)] ?? 0}
-            onLoadArchived={loadArchived}
-            webMode={webMode}
-          />
-        )}
-      </aside>
+      <TasksListPane
+        isDesktop={isDesktop}
+        projectId={projectId}
+        harnesses={harnesses}
+        webMode={webMode}
+        firstTurnHarnesses={firstTurnHarnesses}
+        sessionsRef={sessionsRef}
+        gate={terminal.gate}
+        fb={fb}
+        setSelectedId={setSelectedId}
+        setPaneOpen={setPaneOpen}
+        sessions={sessions}
+        visibleSessions={visibleSessions}
+        harnessFilter={harnessFilter}
+        setHarnessFilter={setHarnessFilter}
+        nameFilter={nameFilter}
+        setNameFilter={setNameFilter}
+        statuses={statuses}
+        selectedId={selectedId}
+        highlightId={highlightId}
+        onSelect={focusSession}
+        onRename={(id, title) => void sessionActions.onRename(id, title)}
+        onDropDispatch={dispatchRun.onDropDispatch}
+        onOpenTerminal={terminal.onOpenTerminal}
+        openTerminalStateOf={terminal.openTerminalStateOf}
+        onClosePane={terminal.handleClosePane}
+        closePaneStateOf={terminal.closePaneStateOf}
+        capabilities={messagingCaps === null ? null : capabilityMap}
+        inflightOf={inflightOf}
+        failedOf={failedOf}
+        questionOf={questionOf}
+        onAnswer={sessionActions.onAnswerQuestion}
+        answerStateOf={sessionActions.answerStateOf}
+        answerFor={sessionActions.answerFor}
+        onSetAnswerFor={sessionActions.setAnswerFor}
+        watchOf={watchOf}
+        watchStateOf={watchControls.watchStateOf}
+        onSubscribeWatch={watchControls.onSubscribeWatch}
+        onUnwatch={watchControls.onUnwatch}
+        onDelete={sessionActions.handleDeleteSession}
+        deleteStateOf={sessionActions.deleteStateOf}
+        archivedIds={archivedIds}
+        archivedCount={archivedByProject[String(projectId)] ?? 0}
+        onLoadArchived={loadArchived}
+        refreshStatus={refreshStatus}
+      />
 
       {/* 桌面：右栏 inline 常驻（对话，或没有对话面时的事件链） */}
       {isDesktop && (
-        <>
-          <Resizer
-            onResize={(d) => setListW((w) => Math.min(LIST_MAX_W, Math.max(LIST_MIN_W, w + d)))}
-            title={t('tasks.resizeList')}
-          />
-          <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
-            {paneEl}
-          </div>
-        </>
+        <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
+          {detailPane}
+        </div>
       )}
 
       {/* <lg：点会话 → 右栏全屏右侧滑出（同 paneEl），收起回列表。收起只藏不卸
           ——挂载态跟着走，再展开时草稿与已选图片都还在。 */}
       {!isDesktop && selectedId && (
-        <Overlay
-          open
+        <TasksMobileDrawer
+          selectedId={selectedId}
+          selectedRow={selectedRow}
+          activeStatus={activeStatus}
+          paneOpen={paneOpen}
           onClose={() => setPaneOpen(false)}
-          dismissible={false}
-          backdrop={false}
-          zIndex={40}
-          containerClassName={cn('inset-0 z-40', !paneOpen && 'hidden')}
-          className="contents"
         >
-          <div className="absolute inset-0 flex flex-col bg-neutral-950 drawer-right">
-            <div className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
-              <span className="truncate text-sm font-semibold text-neutral-200">
-                {sessionLabel(selectedRow?.title ?? null, selectedId)}
-              </span>
-              {selectedRow?.harness && (
-                <span className="shrink-0">
-                  <SessionStatusIcon status={activeStatus} harness={selectedRow.harness} />
-                </span>
-              )}
-              <Tooltip label={t('app.mobileDrawerClose')} className="ml-auto" side="top">
-                <button
-                  onClick={() => setPaneOpen(false)}
-                  className="rounded-lg p-1.5 text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800/60 transition-colors"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </Tooltip>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col p-3">{paneEl}</div>
-          </div>
-        </Overlay>
+          {detailPane}
+        </TasksMobileDrawer>
       )}
 
       {/* 拖拽执行确认 */}
       <Overlay
-        open={pendingRun != null}
-        onClose={() => setPendingRun(null)}
+        open={dispatchRun.pendingRun != null}
+        onClose={dispatchRun.cancelPendingRun}
         dismissible={false}
         closeOnBackdrop={false}
         zIndex={50}
         containerClassName="inset-0 z-50 flex items-center justify-center"
         backdrop="bg-black/60"
       >
-        {pendingRun && (
+        {dispatchRun.pendingRun && (
           <div className="w-80 rounded-lg border border-edge/[0.1] bg-neutral-900 p-4 shadow-xl">
             <p className="text-sm text-neutral-200">
               {t('hooks.runConfirm', {
-                id: pendingRun.dispatchId,
-                session: pendingRun.sessionLabel,
+                id: dispatchRun.pendingRun.dispatchId,
+                session: dispatchRun.pendingRun.sessionLabel,
               })}
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPendingRun(null)}
+                onClick={dispatchRun.cancelPendingRun}
                 className="rounded-md px-3 py-1.5 text-xs text-neutral-400 hover:bg-edge/[0.06]"
               >
                 {t('hooks.cancel')}
               </button>
               <button
                 type="button"
-                onClick={confirmRun}
+                onClick={dispatchRun.confirmRun}
                 className="rounded-md bg-blue-600/80 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
               >
                 {t('hooks.runConfirmYes')}
@@ -1411,24 +337,24 @@ export function TasksPanel({
       </Overlay>
       {/* 删会话确认弹窗：替代原生 window.confirm */}
       <ConfirmDialog
-        open={deleteTarget !== null}
+        open={sessionActions.deleteTarget !== null}
         title={t('tasks.deleteSession')}
-        message={deleteTarget ? t('tasks.deleteConfirm', { id: deleteTarget.label }) : ''}
+        message={sessionActions.deleteTarget ? t('tasks.deleteConfirm', { id: sessionActions.deleteTarget.label }) : ''}
         confirmLabel={t('common.confirm')}
-        onConfirm={confirmDeleteSession}
-        onClose={() => setDeleteTarget(null)}
+        onConfirm={sessionActions.confirmDeleteSession}
+        onClose={() => sessionActions.setDeleteTarget(null)}
       />
 
       {/* 关 pane 确认弹窗：杀掉宿主进程，必须二次确认 */}
       <ConfirmDialog
-        open={closePaneTarget !== null}
+        open={terminal.closePaneTarget !== null}
         title={t('tasks.closePaneTitle')}
-        message={closePaneTarget ? t('tasks.closePaneConfirm', { id: closePaneTarget.label }) : ''}
+        message={terminal.closePaneTarget ? t('tasks.closePaneConfirm', { id: terminal.closePaneTarget.label }) : ''}
         confirmLabel={t('common.confirm')}
         onConfirm={() => {
-          if (closePaneTarget) runClosePane(closePaneTarget.sessionId);
+          if (terminal.closePaneTarget) terminal.runClosePane(terminal.closePaneTarget.sessionId);
         }}
-        onClose={() => setClosePaneTarget(null)}
+        onClose={() => terminal.setClosePaneTarget(null)}
       />
 
       {/* 会话终端附加：项目开着多个终端时才弹窗选（列表按最近活跃排序） */}
@@ -1439,60 +365,12 @@ export function TasksPanel({
           projectId={sessions?.find((s) => s.sessionId === terminalPicker.sessionId)?.projectId ?? null}
           onPick={(targetId) => {
             const { sessionId } = terminalPicker;
-            setTerminalPicker(null);
-            runOpenTerminal(sessionId, targetId);
+            terminal.setTerminalPicker(null);
+            terminal.runOpenTerminal(sessionId, targetId);
           }}
-          onClose={() => setTerminalPicker(null)}
+          onClose={() => terminal.setTerminalPicker(null)}
         />
       )}
-
-      {/* 新建会话的 harness 选择（项目选中几个就列几个，起不了的置灰）：按钮下方的卡片弹层 */}
-      {harnessPicker && (
-        <HarnessPicker
-          harnesses={harnesses}
-          anchor={harnessPicker.anchor}
-          worktree={worktreeNewSession}
-          onWorktreeChange={setWorktreeNewSession}
-          headless={headlessNewSession}
-          onHeadlessChange={setHeadlessNewSession}
-          headlessImplied={webMode}
-          onPick={(harness) => {
-            setHarnessPicker(null);
-            runNewSession(harness);
-          }}
-          onClose={() => setHarnessPicker(null)}
-        />
-      )}
-
-      {/* 事件链弹窗：右栏被对话占着时从这里看（右栏没有对话面时事件链仍在原位）。
-          z-50 压在 <lg 的全屏右栏（z-40）之上；作答弹窗 z-60 又在它之上。 */}
-      <Overlay
-        open={chainDialog && hasConv}
-        onClose={() => setChainDialog(false)}
-        dismissible={false}
-        closeOnBackdrop
-        zIndex={50}
-        containerClassName="inset-0 flex items-center justify-center p-4"
-        backdrop="bg-black/60"
-      >
-        <div className="flex h-[86%] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-950 p-3 shadow-mac">
-          <div className="flex shrink-0 items-center justify-end">
-            <Tooltip label={t('app.mobileDrawerClose')} side="top">
-              <button
-                type="button"
-                aria-label={t('app.mobileDrawerClose')}
-                onClick={() => setChainDialog(false)}
-                className="rounded-lg p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </Tooltip>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <SessionChainPanel sessionId={selectedId ?? ''} projectId={projectId} />
-          </div>
-        </div>
-      </Overlay>
     </div>
   );
 }

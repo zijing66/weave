@@ -22,10 +22,11 @@ import {
   findPreviewInPopups,
   findPreviewInWall,
   PREVIEW_WALL_STORAGE_KEY,
+  previewPaneOf,
   registerWallFocus,
   setWallPreviewTargets,
 } from '@/components/popup/core/preview-target-index';
-import { focusPopupRecord, makePaneId } from '@/components/popup/core/open';
+import { focusPopupRecord } from '@/components/popup/core/open';
 import { openPopupWindow } from '@/components/popup/core/window';
 import { isPopupWindowRoute } from '@/lib/sse';
 import type { PopupPane, PopupViewport } from '@/components/popup/core/types';
@@ -148,17 +149,6 @@ export type AddPreviewResult = {
   reason?: 'limit' | 'duplicate' | 'spawned' | 'queued' | 'blocked';
   windowId?: string;
 };
-
-function previewPaneOf(target: ScreenTarget): PopupPane {
-  return {
-    paneId: makePaneId('preview'),
-    kind: 'preview',
-    target,
-    targetKey: targetKeyOf(target),
-    projectId: target.projectId,
-    projectLabel: undefined,
-  };
-}
 
 export function addPreviewTargetToWall(target: ScreenTarget): AddPreviewResult {
   const key = targetKeyOf(target);

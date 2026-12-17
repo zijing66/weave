@@ -4,7 +4,7 @@ import type { ProjectFileEntry } from '@/lib/api';
 import { Resizer } from '@/components/Resizer';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { HeadBadge, iconFor } from './tasks/FilePicker';
+import { HeadBadge, iconFor } from './file-browser/entry-display';
 
 /** 分界线强度：半透 edge 色随主题翻白/翻黑，深浅色下视觉强度一致。 */
 const COL_DIVIDER = 'border-edge/[0.18]';

@@ -1,49 +1,9 @@
-import { X } from 'lucide-react';
 import type { TerminalTarget } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useSessionStatus } from './session-status-store';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
-import { Overlay } from '@/components/ui/overlay';
-
-/** 弹窗壳（标题栏 + 蒙版 + 面板）：观感一致靠共用一份，不靠两处对齐。 */
-function PickerShell({
-  title,
-  onClose,
-  children,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  const t = useT();
-
-  return (
-    <Overlay
-      open
-      onClose={onClose}
-      containerClassName="inset-0 flex items-center justify-center p-4"
-      backdrop="bg-black/50"
-    >
-      <div className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
-        <div className="flex items-center justify-between gap-2 pb-2">
-          <p className="text-xs font-medium text-neutral-200">{title}</p>
-          <Tooltip label={t('tasks.terminalPickCancel')}>
-            <button
-              type="button"
-              aria-label={t('tasks.terminalPickCancel')}
-              onClick={onClose}
-              className="rounded p-0.5 text-neutral-500 hover:text-neutral-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-        </div>
-        {children}
-      </div>
-    </Overlay>
-  );
-}
+import { PickerDialog } from '@/components/picker/PickerDialog';
 
 /**
  * 会话终端选择弹窗：项目开着多个终端时，问用户把 `claude --resume <id>`
@@ -70,7 +30,11 @@ export function TerminalPicker({
   const { terminalVisibility } = useSessionStatus();
 
   return (
-    <PickerShell title={t('tasks.terminalPickTitle')} onClose={onClose}>
+    <PickerDialog
+      onClose={onClose}
+      title={t('tasks.terminalPickTitle')}
+      closeLabel={t('tasks.terminalPickCancel')}
+    >
       <ul className="max-h-72 space-y-1 overflow-y-auto">
         {targets.map((target) => (
           <li key={target.id}>
@@ -116,6 +80,6 @@ export function TerminalPicker({
           </li>
         ))}
       </ul>
-    </PickerShell>
+    </PickerDialog>
   );
 }

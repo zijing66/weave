@@ -18,7 +18,7 @@ import { errorText } from '@/lib/action-feedback';
 import { copyText } from '@/lib/clipboard';
 import { b64ToUint8Array, bufferToB64 } from '@/lib/push';
 import { downloadBlob } from '@/lib/conv-image';
-import { sizeText } from '@/components/tasks/FilePicker';
+import { sizeText } from '@/components/file-browser/entry-display';
 import { useToast } from '@/components/Toast';
 
 /**

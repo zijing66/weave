@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RotateCcw, X } from 'lucide-react';
-import { Tooltip } from '@/components/ui/tooltip';
-import { Overlay } from '@/components/ui/overlay';
+import { Loader2, RotateCcw } from 'lucide-react';
+import { PickerDialog } from '@/components/picker/PickerDialog';
 import { useToast } from '@/components/Toast';
 import type { RewindPickerOption, RewindPickerView, RewindPoint } from '@weavecode/harness';
 import { api } from '@/lib/api';
@@ -186,218 +185,209 @@ export function RewindPicker({
   };
 
   return (
-    <Overlay
-      open
+    <PickerDialog
       onClose={close}
       zIndex={60}
-      containerClassName="inset-0 flex items-center justify-center p-4"
-      backdrop="bg-black/50"
+      title={
+        <>
+          <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          {t('tasks.rewindTitle')}
+        </>
+      }
+      titleClassName="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs font-medium text-neutral-200"
+      headerClassName="flex items-center justify-between gap-2 pb-1"
+      closeLabel={t('tasks.messagesClose')}
+      closeTooltipSide="top"
+      closeDisabled={closing}
+      closeIcon={closing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : undefined}
+      panelClassName="max-w-md overflow-hidden"
     >
-      <div className="flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
-        <div className="flex items-center justify-between gap-2 pb-1">
-          <p className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-neutral-200">
-            <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            {t('tasks.rewindTitle')}
+      <p className="pb-2 text-11 leading-relaxed text-neutral-500">{t('tasks.rewindHint')}</p>
+
+      {phase.kind === 'opening' && (
+        <p className="flex items-center justify-center gap-1.5 py-8 text-11 text-neutral-500">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          {t('tasks.rewindOpening')}
+        </p>
+      )}
+
+      {phase.kind === 'error' && (
+        <p className="rounded border border-amber-500/20 bg-amber-950/20 px-2 py-2 text-11 leading-relaxed text-amber-300">
+          {phase.message}
+        </p>
+      )}
+
+      {phase.kind === 'direct' && (
+        <>
+          <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1">
+            {phase.points.map((p) => (
+              <li key={p.index}>
+                <button
+                  type="button"
+                  disabled={!p.turnId || busy}
+                  onClick={() => revert(p)}
+                  className={cn(
+                    'flex w-full items-baseline gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors',
+                    'text-neutral-300 hover:bg-edge/[0.06]',
+                    !p.turnId && 'cursor-default text-neutral-600',
+                  )}
+                >
+                  <span className="shrink-0 text-10 text-neutral-600">{p.index + 1}</span>
+                  <span className="min-w-0 flex-1 truncate">{p.text}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="pt-2 text-10 leading-relaxed text-neutral-500">
+            {t('tasks.rewindDirectHint')}
           </p>
-          <Tooltip label={t('tasks.messagesClose')} side="top">
+          <div className="mt-2 flex items-center justify-end gap-1.5">
             <button
               type="button"
-              aria-label={t('tasks.messagesClose')}
-              onClick={close}
               disabled={closing}
-              className="shrink-0 rounded p-0.5 text-neutral-500 hover:text-neutral-200 disabled:opacity-50"
+              onClick={() => {
+                setPhase({ kind: 'opening' });
+                openPanel();
+              }}
+              className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
             >
-              {closing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
+              {t('tasks.rewindPanelEntry')}
             </button>
-          </Tooltip>
-        </div>
-        <p className="pb-2 text-11 leading-relaxed text-neutral-500">{t('tasks.rewindHint')}</p>
-
-        {phase.kind === 'opening' && (
-          <p className="flex items-center justify-center gap-1.5 py-8 text-11 text-neutral-500">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            {t('tasks.rewindOpening')}
-          </p>
-        )}
-
-        {phase.kind === 'error' && (
-          <p className="rounded border border-amber-500/20 bg-amber-950/20 px-2 py-2 text-11 leading-relaxed text-amber-300">
-            {phase.message}
-          </p>
-        )}
-
-        {phase.kind === 'direct' && (
-          <>
-            <ul className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1">
-              {phase.points.map((p) => (
-                <li key={p.index}>
-                  <button
-                    type="button"
-                    disabled={!p.turnId || busy}
-                    onClick={() => revert(p)}
-                    className={cn(
-                      'flex w-full items-baseline gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors',
-                      'text-neutral-300 hover:bg-edge/[0.06]',
-                      !p.turnId && 'cursor-default text-neutral-600',
-                    )}
-                  >
-                    <span className="shrink-0 text-10 text-neutral-600">{p.index + 1}</span>
-                    <span className="min-w-0 flex-1 truncate">{p.text}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="pt-2 text-10 leading-relaxed text-neutral-500">
-              {t('tasks.rewindDirectHint')}
-            </p>
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                disabled={closing}
-                onClick={() => {
-                  setPhase({ kind: 'opening' });
-                  openPanel();
-                }}
-                className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
-              >
-                {t('tasks.rewindPanelEntry')}
-              </button>
-              <button
-                type="button"
-                disabled={closing}
-                onClick={close}
-                className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
-              >
-                {closing && <Loader2 className="h-3 w-3 animate-spin" />}
-                {t('tasks.convCancel')}
-              </button>
-            </div>
-          </>
-        )}
-
-        {view && (
-          <>
-            {view.moreAbove > 0 && (
-              <p className="pb-1 text-10 text-neutral-600">
-                {t('tasks.rewindMoreAbove', { n: view.moreAbove })}
-              </p>
-            )}
-            <ul
-              ref={listRef}
-              className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1"
-            >
-              {view.items.map((item) => {
-                const selectable = item.text !== null;
-                const on = picked === item.index;
-                const committing = fb.stateOf('rewindCommit') === 'loading';
-                return (
-                  <li key={item.index}>
-                    <button
-                      type="button"
-                      disabled={!selectable || committing}
-                      aria-pressed={on}
-                      onClick={() => pick(item.index)}
-                      className={cn(
-                        'flex w-full items-baseline gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors',
-                        on ? 'bg-amber-500/[0.12] text-neutral-100' : 'text-neutral-300',
-                        selectable && !on && 'hover:bg-edge/[0.06]',
-                        !selectable && 'cursor-default text-neutral-600',
-                      )}
-                    >
-                      <span className="shrink-0 text-10 text-neutral-600">{item.index + 1}</span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {item.text ?? t('tasks.rewindCurrent')}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {view.moreBelow > 0 && (
-              <p className="pt-1 text-10 text-neutral-600">
-                {t('tasks.rewindMoreBelow', { n: view.moreBelow })}
-              </p>
-            )}
-
-            {phase.kind === 'ready' && phase.preparing && (
-              <p className="flex items-center gap-1.5 pt-2 text-11 text-neutral-500">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {t('tasks.rewindPreparing')}
-              </p>
-            )}
-
-            {phase.kind === 'options' && (
-              <>
-                <p className="pt-2 text-10 leading-relaxed text-neutral-500">
-                  {t('tasks.rewindOption')}
-                </p>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  {picks.map((o) => (
-                    <button
-                      key={o.label}
-                      type="button"
-                      disabled={busy}
-                      aria-pressed={option === o.label}
-                      onClick={() => setOption(o.label)}
-                      className={cn(
-                        'rounded border px-2 py-0.5 text-11 transition-colors disabled:opacity-40',
-                        option === o.label
-                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                          : 'border-edge/[0.1] text-neutral-300 hover:border-edge/20',
-                      )}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={backToList}
-                    className="rounded border border-edge/[0.1] px-2 py-0.5 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-40"
-                  >
-                    {t('tasks.rewindBackToList')}
-                  </button>
-                </div>
-              </>
-            )}
-
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                disabled={closing}
-                onClick={close}
-                className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
-              >
-                {closing && <Loader2 className="h-3 w-3 animate-spin" />}
-                {t('tasks.convCancel')}
-              </button>
-              <button
-                type="button"
-                disabled={phase.kind !== 'options' || !option || busy}
-                onClick={commit}
-                className="inline-flex items-center gap-1 rounded bg-amber-700/80 px-2.5 py-1 text-11 font-medium text-white transition-colors hover:bg-amber-600 disabled:opacity-40"
-              >
-                {t('tasks.rewindConfirm')}
-                {fb.stateOf('rewindCommit') === 'loading' && (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                )}
-              </button>
-            </div>
-          </>
-        )}
-
-        {phase.kind === 'error' && (
-          <div className="mt-2 flex justify-end">
             <button
               type="button"
+              disabled={closing}
               onClick={close}
-              className="rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-300 transition-colors hover:border-edge/20"
+              className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
             >
-              {t('tasks.messagesClose')}
+              {closing && <Loader2 className="h-3 w-3 animate-spin" />}
+              {t('tasks.convCancel')}
             </button>
           </div>
-        )}
-      </div>
-    </Overlay>
+        </>
+      )}
+
+      {view && (
+        <>
+          {view.moreAbove > 0 && (
+            <p className="pb-1 text-10 text-neutral-600">
+              {t('tasks.rewindMoreAbove', { n: view.moreAbove })}
+            </p>
+          )}
+          <ul
+            ref={listRef}
+            className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1"
+          >
+            {view.items.map((item) => {
+              const selectable = item.text !== null;
+              const on = picked === item.index;
+              const committing = fb.stateOf('rewindCommit') === 'loading';
+              return (
+                <li key={item.index}>
+                  <button
+                    type="button"
+                    disabled={!selectable || committing}
+                    aria-pressed={on}
+                    onClick={() => pick(item.index)}
+                    className={cn(
+                      'flex w-full items-baseline gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors',
+                      on ? 'bg-amber-500/[0.12] text-neutral-100' : 'text-neutral-300',
+                      selectable && !on && 'hover:bg-edge/[0.06]',
+                      !selectable && 'cursor-default text-neutral-600',
+                    )}
+                  >
+                    <span className="shrink-0 text-10 text-neutral-600">{item.index + 1}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {item.text ?? t('tasks.rewindCurrent')}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {view.moreBelow > 0 && (
+            <p className="pt-1 text-10 text-neutral-600">
+              {t('tasks.rewindMoreBelow', { n: view.moreBelow })}
+            </p>
+          )}
+
+          {phase.kind === 'ready' && phase.preparing && (
+            <p className="flex items-center gap-1.5 pt-2 text-11 text-neutral-500">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {t('tasks.rewindPreparing')}
+            </p>
+          )}
+
+          {phase.kind === 'options' && (
+            <>
+              <p className="pt-2 text-10 leading-relaxed text-neutral-500">
+                {t('tasks.rewindOption')}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {picks.map((o) => (
+                  <button
+                    key={o.label}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={option === o.label}
+                    onClick={() => setOption(o.label)}
+                    className={cn(
+                      'rounded border px-2 py-0.5 text-11 transition-colors disabled:opacity-40',
+                      option === o.label
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                        : 'border-edge/[0.1] text-neutral-300 hover:border-edge/20',
+                    )}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={backToList}
+                  className="rounded border border-edge/[0.1] px-2 py-0.5 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-40"
+                >
+                  {t('tasks.rewindBackToList')}
+                </button>
+              </div>
+            </>
+          )}
+
+          <div className="mt-2 flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              disabled={closing}
+              onClick={close}
+              className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
+            >
+              {closing && <Loader2 className="h-3 w-3 animate-spin" />}
+              {t('tasks.convCancel')}
+            </button>
+            <button
+              type="button"
+              disabled={phase.kind !== 'options' || !option || busy}
+              onClick={commit}
+              className="inline-flex items-center gap-1 rounded bg-amber-700/80 px-2.5 py-1 text-11 font-medium text-white transition-colors hover:bg-amber-600 disabled:opacity-40"
+            >
+              {t('tasks.rewindConfirm')}
+              {fb.stateOf('rewindCommit') === 'loading' && (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              )}
+            </button>
+          </div>
+        </>
+      )}
+
+      {phase.kind === 'error' && (
+        <div className="mt-2 flex justify-end">
+          <button
+            type="button"
+            onClick={close}
+            className="rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-300 transition-colors hover:border-edge/20"
+          >
+            {t('tasks.messagesClose')}
+          </button>
+        </div>
+      )}
+    </PickerDialog>
   );
 }

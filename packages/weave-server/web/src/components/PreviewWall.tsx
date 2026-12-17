@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Monitor, Plus, X } from 'lucide-react';
 import { ScreenPane } from '@/components/ScreenPane';
-import { LocalPreviewPicker, type LocalPreviewPick } from '@/components/LocalPreviewPicker';
+import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
 import { getPreviewTargets } from '@/lib/preview-targets-store';
 import {
   addPreviewTarget,
@@ -21,13 +21,12 @@ import { usePaneDrag, type PaneDropInfo } from '@/components/popup/usePaneDrag';
 import { layoutGeometry } from '@/components/popup/core/pane-layout';
 import { targetKeyOf, type ScreenTarget } from '@/components/popup/core/screen-target';
 import { popupSync } from '@/components/popup/core/sync';
-import { makePaneId } from '@/components/popup/core/open';
 import {
   commitPopupHandoff,
   deletePopupWindow,
   listPopupWindows,
 } from '@/components/popup/core/records';
-import { findPreviewInPopups } from '@/components/popup/core/preview-target-index';
+import { findPreviewInPopups, previewPaneOf } from '@/components/popup/core/preview-target-index';
 import {
   openPopupWindow,
   openPopupWindowWithPanes,
@@ -36,7 +35,8 @@ import {
 } from '@/components/popup/core/window';
 import { capacityFor, parseWindowName } from '@/components/popup/core/policy';
 import { PopupWindowPage } from '@/components/popup/compose/PopupWindowPage';
-import { api, type PreviewCandidate } from '@/lib/api';
+import { api } from '@/lib/api';
+import { screenTargetOfCandidate } from '@/components/preview/preview-target';
 import { subscribeHook } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
@@ -49,24 +49,6 @@ import { Overlay } from '@/components/ui/overlay';
  * 分屏复用分屏引擎（网格补位 / 分隔条拖拽 / 动态容量），
  * 目标在墙里现选（浏览器页面 / 窗口 / 本机网页服务）。
  */
-
-const SOURCE_OF: Record<PreviewCandidate['kind'], NonNullable<ScreenTarget['source']>> = {
-  cdp: 'cdp',
-  pid: 'desktop',
-  url: 'browser',
-};
-
-export function previewTargetOf(candidate: PreviewCandidate): ScreenTarget {
-  const source = SOURCE_OF[candidate.kind];
-  return {
-    instanceId: candidate.key,
-    target: candidate.key,
-    projectId: 0,
-    label: candidate.label,
-    source,
-    transport: source === 'cdp' ? 'jpeg' : undefined,
-  };
-}
 
 /** computer-use 类工具（computer / Playwright MCP / playwright-cli）按 toolInput 认。 */
 function isPreviewTool(frame: { tool?: string; livePayload?: string }): boolean {
@@ -126,7 +108,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
           .then((r) => {
             const first = r.targets.find((c) => c.kind === 'cdp') ?? r.targets[0];
             if (!first) return;
-            const result = addPreviewTarget(previewTargetOf(first), { gesture: false });
+            const result = addPreviewTarget(screenTargetOfCandidate(first), { gesture: false });
             if (result.reason === 'queued') show('info', t('preview.wallPending'));
           })
           .catch(() => {});
@@ -138,13 +120,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const onDrop = (info: PaneDropInfo): void => {
     const target = state.panes[info.paneId];
     if (!target) return;
-    const pane = {
-      paneId: makePaneId('preview'),
-      kind: 'preview' as const,
-      target,
-      targetKey: targetKeyOf(target),
-      projectId: target.projectId,
-    };
+    const pane = previewPaneOf(target);
     if (info.win && !info.win.self) {
       void popupSync
         .offerDrop(info.win.winId, {
@@ -219,13 +195,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
       return;
     }
     flushPreviewWall();
-    const panes = targets.map((target) => ({
-      paneId: makePaneId('preview'),
-      kind: 'preview' as const,
-      target,
-      targetKey: targetKeyOf(target),
-      projectId: target.projectId,
-    }));
+    const panes = targets.map((target) => previewPaneOf(target));
     const opened = openPopupWindowWithPanes('preview', panes, {
       viewport: { w: 1200, h: 800 },
       handoff: 'main-wall',
@@ -245,18 +215,8 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     });
   };
 
-  const add = (pick: LocalPreviewPick): void => {
-    const result = addPreviewTarget(
-      {
-        instanceId: pick.target,
-        target: pick.target,
-        projectId: 0,
-        label: pick.label,
-        source: pick.source,
-        transport: pick.source === 'cdp' ? 'jpeg' : undefined,
-      },
-      { gesture: true },
-    );
+  const add = (target: ScreenTarget): void => {
+    const result = addPreviewTarget(target, { gesture: true });
     if (!result.ok && result.reason === 'limit') show('error', t('preview.wallLimit'));
     if (!result.ok && result.reason === 'blocked') show('error', t('preview.popoutBlocked'));
     setPickerOpen(false);

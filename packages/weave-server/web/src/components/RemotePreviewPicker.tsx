@@ -1,199 +1,130 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, Globe, Monitor, X } from 'lucide-react';
-import { api, type LaunchStateEntry, type PeerRow } from '@/lib/api';
+import { Globe, Monitor } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { api, type PeerRow } from '@/lib/api';
+import type { ScreenTarget } from '@/components/popup/core/screen-target';
 import { useT } from '@/i18n/I18nProvider';
-import { cn } from '@/lib/utils';
-import { Overlay } from '@/components/ui/overlay';
+import { PreviewPickerDialog, type PreviewPickerOption } from '@/components/preview/PreviewPickerDialog';
+import { screenTargetOfRemote } from '@/components/preview/preview-target';
 
 /**
  * 远程预览选择器：对端 → 对端项目 → 该项目的活实例（有预览地址的）。
  * 只读，选中即开画面 pane。
  */
-
-export interface RemotePreviewPick {
-  peerId: string;
-  peerName: string;
-  instanceId: string;
-  label: string;
-  transport?: 'webrtc' | 'jpeg';
-  source?: 'browser' | 'desktop';
-}
-
 export function RemotePreviewPicker({
   open,
   onPick,
   onClose,
 }: {
   open: boolean;
-  onPick: (pick: RemotePreviewPick) => void;
+  onPick: (target: ScreenTarget) => void;
   onClose: () => void;
 }) {
   const t = useT();
-  const [peers, setPeers] = useState<PeerRow[] | null>(null);
   const [peer, setPeer] = useState<PeerRow | null>(null);
-  const [projects, setProjects] = useState<Array<{ id: number; name: string }> | null>(null);
   const [project, setProject] = useState<{ id: number; name: string } | null>(null);
-  const [entries, setEntries] = useState<LaunchStateEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (open) return;
     setPeer(null);
     setProject(null);
-    setProjects(null);
-    setEntries(null);
-    setError(null);
-    setPeers(null);
-    api
-      .listPeers()
-      .then((r) => setPeers(r.peers.filter((p) => p.enabled)))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [open]);
 
-  const loadProjects = (p: PeerRow): void => {
-    setPeer(p);
-    setProjects(null);
-    setError(null);
-    api
-      .peerProjects(p.id)
-      .then((r) => setProjects(r.projects))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  };
+  const peersQuery = useQuery({
+    queryKey: ['federation', 'peers', 'preview-picker'],
+    queryFn: () => api.listPeers(),
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const projectsQuery = useQuery({
+    queryKey: ['federation', 'peer-projects', 'preview-picker', peer?.id],
+    queryFn: () => api.peerProjects(peer!.id),
+    enabled: open && peer != null,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const entriesQuery = useQuery({
+    queryKey: ['federation', 'peer-launch-state', 'preview-picker', peer?.id, project?.id],
+    queryFn: () => api.peerLaunchState(peer!.id, project!.id),
+    enabled: open && peer != null && project != null,
+    staleTime: 0,
+    gcTime: 0,
+  });
 
-  const loadInstances = (p: { id: number; name: string }): void => {
-    if (!peer) return;
-    setProject(p);
-    setEntries(null);
-    setError(null);
-    api
-      .peerLaunchState(peer.id, p.id)
-      .then((r) => setEntries(r.entries))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  };
+  const activeQuery = !peer ? peersQuery : !project ? projectsQuery : entriesQuery;
+  const activeError = activeQuery.error
+    ? activeQuery.error instanceof Error
+      ? activeQuery.error.message
+      : String(activeQuery.error)
+    : null;
 
   const back = (): void => {
-    if (project) {
-      setProject(null);
-      setEntries(null);
-    } else if (peer) {
-      setPeer(null);
-      setProjects(null);
-    }
-    setError(null);
+    if (project) setProject(null);
+    else if (peer) setPeer(null);
   };
 
+  let options: PreviewPickerOption[];
+  let emptyText: string;
+  if (!peer) {
+    const peers = (peersQuery.data?.peers ?? []).filter((p) => p.enabled);
+    emptyText = t('preview.noPeers');
+    options = peers.map((p) => ({
+      key: p.id,
+      icon: <Globe className="h-3.5 w-3.5 text-neutral-500" />,
+      label: p.name,
+      meta: p.host,
+      onClick: () => setPeer(p),
+    }));
+  } else if (!project) {
+    const projects = projectsQuery.data?.projects ?? [];
+    emptyText = t('preview.noProjects');
+    options = projects.map((p) => ({
+      key: String(p.id),
+      label: p.name,
+      onClick: () => setProject(p),
+    }));
+  } else {
+    const entries = entriesQuery.data?.entries ?? [];
+    emptyText = t('preview.noInstances');
+    options = entries.flatMap((e) =>
+      e.live.map((inst) => ({
+        key: inst.id,
+        icon: <Monitor className="h-3.5 w-3.5 text-neutral-500" />,
+        label: e.entry.name,
+        disabled: !inst.preview.available,
+        meta: inst.preview.available
+          ? t('preview.available')
+          : inst.preview.reason === 'no-process'
+            ? t('launch.previewNoProcess')
+            : inst.preview.reason === 'no-browser'
+              ? t('launch.previewNoBrowser')
+              : t('launch.previewNoWindowCapture'),
+        onClick: () =>
+          onPick(
+            screenTargetOfRemote({
+              peerId: peer.id,
+              instanceId: inst.id,
+              label: `${peer.name} · ${e.entry.name}`,
+              transport: inst.preview.transport,
+              source: inst.preview.source,
+            }),
+          ),
+      })),
+    );
+  }
+
   return (
-    <Overlay
+    <PreviewPickerDialog
       open={open}
       onClose={onClose}
-      containerClassName="inset-0 flex items-center justify-center p-4"
-      backdrop="bg-black/50"
-    >
-      <div className="w-full max-w-sm rounded-xl border border-edge/[0.1] bg-neutral-900 p-4 shadow-mac">
-        <div className="mb-3 flex items-center gap-1.5">
-          {(peer || project) && (
-            <button type="button" onClick={back} className="rounded p-0.5 text-neutral-400 hover:bg-edge/[0.06]">
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <Globe className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-          <p className="min-w-0 flex-1 truncate text-sm text-neutral-100">
-            {project?.name ?? peer?.name ?? t('preview.remoteTitle')}
-          </p>
-          <button type="button" aria-label={t('common.close')} onClick={onClose} className="rounded p-0.5 text-neutral-500 hover:text-neutral-200">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        {error && <p className="mb-2 text-11 text-red-300">{error}</p>}
-        <div className="max-h-[50vh] overflow-y-auto">
-          {!peer && (
-            <>
-              {peers === null && <p className="py-3 text-11 text-neutral-500">{t('preview.loading')}</p>}
-              {peers?.length === 0 && <p className="py-3 text-11 text-neutral-500">{t('preview.noPeers')}</p>}
-              <ul className="space-y-1">
-                {peers?.map((p) => (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      onClick={() => loadProjects(p)}
-                      className="flex w-full items-center gap-2 rounded-lg border border-edge/[0.08] px-2.5 py-2 text-left text-xs text-neutral-200 hover:bg-edge/[0.06]"
-                    >
-                      <Globe className="h-3.5 w-3.5 text-neutral-500" />
-                      <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                      <span className="shrink-0 text-10 text-neutral-500">{p.host}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {peer && !project && (
-            <>
-              {projects === null && !error && <p className="py-3 text-11 text-neutral-500">{t('preview.loading')}</p>}
-              {projects?.length === 0 && <p className="py-3 text-11 text-neutral-500">{t('preview.noProjects')}</p>}
-              <ul className="space-y-1">
-                {projects?.map((p) => (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      onClick={() => loadInstances(p)}
-                      className="w-full truncate rounded-lg border border-edge/[0.08] px-2.5 py-2 text-left text-xs text-neutral-200 hover:bg-edge/[0.06]"
-                    >
-                      {p.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {peer && project && (
-            <>
-              {entries === null && !error && <p className="py-3 text-11 text-neutral-500">{t('preview.loading')}</p>}
-              {entries?.every((e) => e.live.length === 0) && (
-                <p className="py-3 text-11 text-neutral-500">{t('preview.noInstances')}</p>
-              )}
-              <ul className="space-y-1">
-                {entries?.map((e) =>
-                  e.live.map((inst) => (
-                    <li key={inst.id}>
-                      <button
-                        type="button"
-                        disabled={!inst.preview.available}
-                        onClick={() =>
-                          onPick({
-                            peerId: peer.id,
-                            peerName: peer.name,
-                            instanceId: inst.id,
-                            label: `${peer.name} · ${e.entry.name}`,
-                            transport: inst.preview.transport,
-                            source: inst.preview.source,
-                          })
-                        }
-                        className={cn(
-                          'flex w-full items-center gap-2 rounded-lg border border-edge/[0.08] px-2.5 py-2 text-left text-xs text-neutral-200 hover:bg-edge/[0.06]',
-                          !inst.preview.available && 'cursor-not-allowed opacity-60',
-                        )}
-                      >
-                        <Monitor className="h-3.5 w-3.5 text-neutral-500" />
-                        <span className="min-w-0 flex-1 truncate">{e.entry.name}</span>
-                        <span className="shrink-0 text-10 text-neutral-500">
-                          {inst.preview.available
-                            ? t('preview.available')
-                            : inst.preview.reason === 'no-process'
-                              ? t('launch.previewNoProcess')
-                              : inst.preview.reason === 'no-browser'
-                                ? t('launch.previewNoBrowser')
-                                : t('launch.previewNoWindowCapture')}
-                        </span>
-                      </button>
-                    </li>
-                  )),
-                )}
-              </ul>
-            </>
-          )}
-        </div>
-      </div>
-    </Overlay>
+      title={project?.name ?? peer?.name ?? t('preview.remoteTitle')}
+      icon={<Globe className="h-3.5 w-3.5 shrink-0 text-neutral-400" />}
+      onBack={peer || project ? back : undefined}
+      error={activeError}
+      loading={activeQuery.isLoading}
+      emptyText={emptyText}
+      options={options}
+    />
   );
 }

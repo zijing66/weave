@@ -1,11 +1,23 @@
 import { targetKeyOf, type ScreenTarget } from './screen-target';
 import { postLifecycle } from './window';
-import type { PopupWindowRecord } from './types';
+import { makePaneId } from './open';
+import type { PopupPane, PopupWindowRecord } from './types';
 
 export const PREVIEW_WALL_STORAGE_KEY = 'weave:preview-wall-v2';
 
 export function previewTargetKey(target: ScreenTarget): string {
   return targetKeyOf(target);
+}
+
+/** 预览目标 → 预览弹窗 pane（弹窗页与画面墙共用同一份键形）。 */
+export function previewPaneOf(target: ScreenTarget): PopupPane {
+  return {
+    paneId: makePaneId('preview'),
+    kind: 'preview',
+    target,
+    targetKey: targetKeyOf(target),
+    projectId: target.projectId,
+  };
 }
 
 export function findPreviewInPopups(

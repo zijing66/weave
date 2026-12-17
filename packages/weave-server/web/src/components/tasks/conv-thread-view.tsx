@@ -1,0 +1,414 @@
+import type React from 'react';
+import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
+import { ChevronDown, Loader2 } from 'lucide-react';
+import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
+import type { ActionFeedback } from '@/lib/action-feedback';
+import { formatStamp } from '@/lib/hook-payload';
+import { useT } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
+import { CONV_SCROLLER_ATTR } from '@/lib/visualization';
+import type { CmdInfo, CmdSigil } from './draft-editor';
+import type { ConvEntry } from './conv-model';
+import { convUnits, NarrationStack } from './conv-stack';
+import type { usePullLoad } from '@/lib/pull-load';
+import { ConvRowGate } from './conv-row-gate';
+import { ConvLoadingTip } from './conv-loading-tip';
+import { ConvAssistantBubble } from './conv-assistant-bubble';
+import { ConvUserBubble } from './conv-user-bubble';
+import { ConvOutbox } from './conv-outbox';
+import { ConvStatusStrip } from './conv-status-strip';
+
+/** 对话气泡区：加载蒙版、滚动容器（贴底/翻页锚/拉动加载手势）、渲染单元列表
+ *  （回退点/过程输出叠层/压缩分隔/回复与发送气泡/发送队列）、回底按钮与状态条。 */
+export function ConvThreadView({
+  embedded,
+  cacheReady,
+  entries,
+  thread,
+  outbox,
+  visible,
+  convUnitsList,
+  eagerFrom,
+  loadingEarlier,
+  answerPending,
+  generating,
+  interrupted,
+  failed,
+  compacting,
+  liveText,
+  liveEvent,
+  liveOpen,
+  setLiveOpen,
+  showJump,
+  setShowJump,
+  sessionId,
+  projectId,
+  harness,
+  coarse,
+  selecting,
+  picked,
+  isOpen,
+  toggleOpen,
+  rowProps,
+  groupPickedCount,
+  groupAllPicked,
+  toggleGroup,
+  togglePick,
+  cancelTap,
+  commandInfoOf,
+  setLightbox,
+  fb,
+  refreshMessages,
+  queueActions,
+  bashQueueIds,
+  openQueued,
+  setOpenQueued,
+  now,
+  threadRef,
+  contentRef,
+  stick,
+  userScrolled,
+  touching,
+  atBottom,
+  lastScroll,
+  lastAnchor,
+  anchorAtTop,
+  cancelScrollRestore,
+  pull,
+  onOpenAnswer,
+}: {
+  embedded?: boolean;
+  cacheReady: boolean;
+  entries: ConvEntry[] | null;
+  thread: ConvEntry[];
+  outbox: SessionMessageRow[];
+  visible: ConvEntry[];
+  convUnitsList: ReturnType<typeof convUnits>;
+  eagerFrom: number;
+  loadingEarlier: boolean;
+  answerPending: boolean;
+  generating: boolean;
+  interrupted: boolean;
+  failed: ConvEntry | null;
+  compacting: boolean;
+  liveText: string | null;
+  liveEvent: HookEventRow | null;
+  liveOpen: boolean;
+  setLiveOpen: Dispatch<SetStateAction<boolean>>;
+  showJump: boolean;
+  setShowJump: Dispatch<SetStateAction<boolean>>;
+  sessionId: string;
+  projectId: number;
+  harness: string;
+  coarse: boolean;
+  selecting: boolean;
+  picked: ReadonlySet<string>;
+  isOpen: (key: string) => boolean;
+  toggleOpen: (key: string) => void;
+  rowProps: (key: string) => React.HTMLAttributes<HTMLDivElement>;
+  groupPickedCount: (segs: readonly ConvEntry[]) => number;
+  groupAllPicked: (segs: readonly ConvEntry[]) => boolean;
+  toggleGroup: (segs: readonly ConvEntry[]) => void;
+  togglePick: (key: string) => void;
+  cancelTap: () => void;
+  commandInfoOf: (sigil: CmdSigil, name: string) => CmdInfo | undefined;
+  setLightbox: (file: UploadFile | null) => void;
+  fb: ActionFeedback;
+  refreshMessages: () => Promise<void>;
+  queueActions: (m: SessionMessageRow) => ReactNode;
+  bashQueueIds: ReadonlySet<string>;
+  openQueued: string | null;
+  setOpenQueued: Dispatch<SetStateAction<string | null>>;
+  now: number;
+  threadRef: RefObject<HTMLDivElement | null>;
+  contentRef: RefObject<HTMLDivElement | null>;
+  stick: MutableRefObject<boolean>;
+  userScrolled: MutableRefObject<boolean>;
+  touching: MutableRefObject<boolean>;
+  atBottom: () => boolean;
+  lastScroll: MutableRefObject<{ top: number; atBottom: boolean }>;
+  lastAnchor: MutableRefObject<{ key: string; offset: number } | null>;
+  anchorAtTop: () => { key: string; offset: number } | null;
+  cancelScrollRestore: () => void;
+  pull: ReturnType<typeof usePullLoad>;
+  onOpenAnswer: () => void;
+}) {
+  const t = useT();
+  return (
+    <div
+      className={cn(
+        'relative min-h-0 flex-1',
+        embedded && 'overflow-hidden rounded border border-edge/[0.1]',
+      )}
+    >
+      {/* 加载态蒙版：半透明盖在气泡区上、拦下滚动与点击（下方缓存气泡的渲染
+          过程透出来可见，中央不透明文字区提示加载中 + tips）；缓存批次画完
+          （双 rAF）揭走。只覆盖本地缓存加载，实时接口的增量（网络页对账/
+          旁白补采/SSE）不蒙、到了照常渲染。 */}
+      {!cacheReady && (
+        <div
+          className="absolute inset-0 z-10 bg-neutral-950/40"
+          style={{
+            // 边缘平滑过渡：径向遮罩让四周渐隐（中心不透明、靠边淡出），
+            // 拦截面仍是整块 inset-0——遮罩只管视觉，手势不受影响
+            maskImage: 'radial-gradient(ellipse 80% 80% at center, black 55%, transparent 100%)',
+            WebkitMaskImage:
+              'radial-gradient(ellipse 80% 80% at center, black 55%, transparent 100%)',
+          }}
+          onWheel={(e) => e.preventDefault()}
+          onTouchMove={(e) => e.preventDefault()}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          <ConvLoadingTip />
+        </div>
+      )}
+      <div
+        ref={threadRef}
+        onScroll={() => {
+          const el = threadRef.current;
+          // 藏起来那一下的 scroll 事件（布局盒已拆、clientHeight 为 0）不算数：
+          // 它会把「读到一半」误记成贴底
+          if (el && el.clientHeight > 0) {
+            const bottom = atBottom();
+            lastScroll.current = { top: el.scrollTop, atBottom: bottom };
+            setShowJump(
+              el.scrollHeight - el.scrollTop - el.clientHeight > 240,
+            );
+            // 布局性 scroll（迟加载内容撑高把视口顶走）不是用户意图：用户没
+            // 滚过时 stick 维持 true，贴底补拍才能接住迟加载（hook userScrolled 注）
+            if (!userScrolled.current) stick.current = true;
+            else stick.current = bottom;
+            // 锚抓拍与 lastScroll 同拍：切走那刻布局盒已拆、事后抓不到，只能滚动时记
+            lastAnchor.current = anchorAtTop();
+          }
+          cancelTap(); // 手指在滑 = 这一击不算轻点
+          pull.syncEdge();
+        }}
+        onWheel={(e) => {
+          // 用户手势滚动（滚轮/触摸）才置位：布局性 scroll 不带手势（hook userScrolled 注）
+          userScrolled.current = true;
+          cancelScrollRestore();
+          pull.wheel(e.deltaY, e.deltaMode);
+        }}
+        onTouchStart={(e) => {
+          userScrolled.current = true;
+          cancelScrollRestore();
+          touching.current = true;
+          pull.touchStart(e.touches[0]?.clientY ?? 0);
+        }}
+        onTouchMove={(e) => {
+          userScrolled.current = true;
+          cancelScrollRestore();
+          pull.touchMove(e.touches[0]?.clientY ?? 0);
+        }}
+        onTouchEnd={() => {
+          touching.current = false;
+          pull.touchEnd();
+        }}
+        onTouchCancel={() => {
+          touching.current = false;
+          pull.touchEnd();
+        }}
+        onPointerDown={() => cancelScrollRestore()}
+        onKeyDown={() => cancelScrollRestore()}
+        // 嵌入右栏时右栏本身没有卡片壳（见上面的面板类），气泡区就成了「白底上
+        // 一片没有边的对话」——给滚动区自己描一圈（用户报「气泡显示区域没有边框」）。
+        // 浮窗/全屏那份外层已经有一圈边框，这里不再叠。
+        // 不再让出发送组那一列（`--conv-inset` 已退役）：发送组只占输入框行右下
+        // 角，整条高度让位只会在对话区右侧留一条空竖条（2026-11-08 用户截图）；
+        // 气泡区用满宽度，右边与控制行（模式/模型）对齐。
+        className={cn(
+          'min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain',
+          // 原生滚动锚定（Chrome/Edge/Firefox）负责视口上方高度变化补偿（懒激活/
+          // markdown 重排/图片撑高）；Safari 不支持，由翻页锚 pageAnchor 手动兜底。
+          embedded ? 'bg-neutral-950 p-2' : 'pr-1',
+        )}
+        // 渲染块的高度上限按这个容器算（见 lib/visualization 的 CONV_SCROLLER_ATTR）
+        {...{ [CONV_SCROLLER_ATTR]: '' }}
+      >
+        {/* 拉动位移：正文整体往下让位（transform 不进布局，故不影响翻页时的滚动补偿），
+            提示贴在这段空隙里跟着走 */}
+        {pull.px > 0 && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute left-0 right-0 top-1 flex justify-center [overflow-anchor:none]"
+            style={{ transform: `translateY(${pull.px}px)` }}
+          >
+            <span className="text-10 text-neutral-600">{t('tasks.pullMore')}</span>
+          </div>
+        )}
+        <div
+          ref={contentRef}
+          className="flex min-h-full flex-col space-y-2"
+          style={{
+            // 悬浮状态条在场时内容尾部让位：最后一条气泡不被状态条盖住
+            //（状态条高度约 30px + 边距）。
+            paddingBottom: answerPending || generating || interrupted ? 38 : undefined,
+            ...(pull.px > 0 ? { transform: `translateY(${pull.px}px)` } : {}),
+          }}
+        >
+        {/* 加载中不摆文字行：蒙版（半透明层 + 居中胶囊）已经提示了，这里再放
+            一行只会落在顶部挤开气泡（用户裁决：只留蒙版） */}
+        {entries === null ? null : thread.length === 0 && outbox.length === 0 ? (
+          <p className="pt-6 text-center text-xs text-neutral-600">
+            {t('tasks.messagesEmpty')}
+          </p>
+        ) : (
+          <>
+            {loadingEarlier && (
+              <p className="flex items-center justify-center gap-1.5 pt-1 text-10 text-neutral-600 [overflow-anchor:none]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t('tasks.msgEarlier')}
+              </p>
+            )}
+            {visible.length === 0 && (
+              <p className="pt-6 text-center text-xs text-neutral-600">
+                {t('tasks.convFilterEmpty')}
+              </p>
+            )}
+            {convUnitsList.map((unit, ui) => {
+              const eager = ui >= eagerFrom;
+              if (unit.kind === 'rewind') {
+                // 回退点：以上被退掉、以下从新分支继续（不是谁说的话，不参与勾选）
+                return (
+                  <div key={unit.key} className="flex items-center gap-2 py-1 text-10 text-red-300/80">
+                    <span className="h-px flex-1 border-t border-dashed border-red-500/40" />
+                    <span className="shrink-0">{t('tasks.convRewindPoint', { n: unit.count })}</span>
+                    <span className="h-px flex-1 border-t border-dashed border-red-500/40" />
+                  </div>
+                );
+              }
+              if (unit.kind === 'group') {
+                const g = unit.group;
+                return (
+                  <ConvRowGate key={g.key} bodyText={null} eager={eager} rootRef={threadRef}>
+                    {({ rowRef, active }) => (
+                      <div ref={rowRef} data-conv-anchor={g.key} className="weave-conv-row group/stack">
+                        <NarrationStack
+                          group={g}
+                          sessionId={sessionId}
+                          active={active}
+                          selecting={selecting}
+                          coarse={coarse}
+                          isOpen={isOpen}
+                          toggleOpen={toggleOpen}
+                          pickedCount={groupPickedCount(g.segs)}
+                          allPicked={groupAllPicked(g.segs)}
+                          segPickedKeys={picked}
+                          onToggleSeg={togglePick}
+                          onToggleGroup={() => toggleGroup(g.segs)}
+                          bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
+                        />
+                      </div>
+                    )}
+                  </ConvRowGate>
+                );
+              }
+              const m = unit.entry;
+              if (m.role === 'compaction') {
+                // 压缩分隔：不是谁说的话，只标上下文在这里断过一次（不参与勾选）
+                return (
+                  <div key={m.key} className="weave-conv-row flex items-center gap-2 py-1 text-10 text-neutral-600">
+                    <span className="h-px flex-1 bg-edge/[0.08]" />
+                    <span className="shrink-0">
+                      {t('hooks.mindmap.compactTag')} · {formatStamp(m.at)}
+                    </span>
+                    <span className="h-px flex-1 bg-edge/[0.08]" />
+                  </div>
+                );
+              }
+              if (m.role === 'assistant') {
+                return (
+                  <ConvAssistantBubble
+                    key={m.key}
+                    entry={m}
+                    sessionId={sessionId}
+                    projectId={projectId}
+                    harness={harness}
+                    eager={eager}
+                    rootRef={threadRef}
+                    selecting={selecting}
+                    picked={picked}
+                    isOpen={isOpen}
+                    toggleOpen={toggleOpen}
+                    rowProps={rowProps}
+                  />
+                );
+              }
+              return (
+                <ConvUserBubble
+                  key={m.key}
+                  entry={m}
+                  sessionId={sessionId}
+                  eager={eager}
+                  rootRef={threadRef}
+                  selecting={selecting}
+                  picked={picked}
+                  isOpen={isOpen}
+                  toggleOpen={toggleOpen}
+                  rowProps={rowProps}
+                  commandInfoOf={commandInfoOf}
+                  setLightbox={setLightbox}
+                  fb={fb}
+                  refreshMessages={refreshMessages}
+                />
+              );
+            })}
+            {!selecting && (
+              <ConvOutbox
+                outbox={outbox}
+                answerPending={answerPending}
+                bashQueueIds={bashQueueIds}
+                openQueued={openQueued}
+                setOpenQueued={setOpenQueued}
+                now={now}
+                queueActions={queueActions}
+              />
+            )}
+          </>
+        )}
+        </div>
+      </div>
+
+      {/* 「滚到最下」：上翻超过 240px 才显（onScroll 置态）。absolute 挂 relative
+          壳（与状态条同层）右下角——点击贴底，跟随逻辑接管。 */}
+      {showJump && (
+        <button
+          type="button"
+          aria-label={t('tasks.convJumpBottom')}
+          onClick={() => {
+            const el = threadRef.current;
+            if (!el) return;
+            stick.current = true;
+            userScrolled.current = false;
+            cancelScrollRestore();
+            el.scrollTop = el.scrollHeight;
+            setShowJump(false);
+          }}
+          className={cn(
+            'absolute right-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-edge/[0.12] bg-neutral-900/90 text-neutral-400 shadow-mac transition-colors hover:text-neutral-200',
+            (answerPending || generating || interrupted) ? 'bottom-12' : 'bottom-2',
+          )}
+        >
+          <ChevronDown className="h-4 w-4" />
+        </button>
+      )}
+
+      <ConvStatusStrip
+        answerPending={answerPending}
+        generating={generating}
+        interrupted={interrupted}
+        failed={failed}
+        compacting={compacting}
+        liveText={liveText}
+        liveEvent={liveEvent}
+        liveOpen={liveOpen}
+        setLiveOpen={setLiveOpen}
+        embedded={embedded}
+        onOpenAnswer={onOpenAnswer}
+      />
+    </div>
+  );
+}

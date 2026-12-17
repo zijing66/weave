@@ -3,81 +3,42 @@ import {
   type AssetEntry,
   type AssetAgent,
   type McpRow,
-  type McpUpdate,
-  type SkillUpdate,
   type UpdateReport,
   type AssetScope,
   type StatuslineSource,
   type GlobalSkillGroup,
-  type GlobalSkillSource,
   type PluginRow,
   type PluginRuntime,
   type ProjectRow,
   type InstallCapabilities,
 } from '@/lib/api';
-import type { Harness } from '@weavecode/core/harness';
 import type { EnableOverride, ToolScope } from '@weavecode/core/tool';
-import { HARNESS_ORDER, harnessUiOf } from '@/lib/harness-meta';
-import { capabilitiesOf } from '@/lib/install-capabilities';
-import { cn } from '@/lib/utils';
-import { Tooltip } from '@/components/ui/tooltip';
+import { harnessUiOf } from '@/lib/harness-meta';
 import { useT } from '@/i18n/I18nProvider';
-import {
-  SkillGrid,
-  groupSkillRows,
-  type SkillRow,
-  type SkillGroup,
-  type OpenDetailFn,
-} from '@/components/SkillGrid';
-import { McpGrid } from '@/components/McpGrid';
-import { AgentBadge } from '@/components/AgentBadge';
-import { FileAssetTree } from '@/components/FileAssetTree';
+import type { OpenDetailFn } from '@/components/SkillGrid';
 import { StatuslinePanel } from '@/components/StatuslinePanel';
 import { HooksPanel } from '@/components/HooksPanel';
 import { ExtensionBindingsPanel } from '@/components/extensions/ExtensionBindingsPanel';
-import { ToolkitSection } from '@/components/ToolkitSection';
 import { ConfigSetupSteps } from '@/components/config/ConfigSetupSteps';
 import { TasksPanel } from '@/components/tasks/TasksPanel';
 import { GlobalTasksOverview } from '@/components/tasks/GlobalTasksOverview';
 import { OrchestrationCanvas } from '@/components/tasks/OrchestrationCanvas';
 import { type MainCategory } from '@/components/CategoryBar';
-import { CategorySection, ScopeSection } from '@/components/assets/ScopeSection';
-import type { MessageKey } from '@/i18n/dict';
-import { Code2, PackageX } from 'lucide-react';
+import { RuntimePlaceholder, ResourceViewTabs, RuntimeTabs } from './assets/CategoryTabs';
+import { CategoryFilesView } from './assets/CategoryFilesView';
+import { CategoryPacksView } from './assets/CategoryPacksView';
+import {
+  mcpByScopeOf,
+  mcpUpdatesOf,
+  projectSkillRowsOf,
+  scopeCountsOf,
+  skillGroupsOf,
+  skillUpdatesOf,
+  treeAssetsOf,
+} from './assets/category-model';
+import type { Mode, ResourceView, RuntimeTab } from './assets/category-types';
 
-export type Mode = 'project' | 'global';
-
-/**
- * 资源管理页的**视图**（不是类型 tab）：以插件包为准的主视图，与只读的文件视图。
- * 原「文件/技能/MCP/插件」四 tab 层已去掉——技能与 MCP 里不属任何包的（外置）并进
- * 主视图的「外部资源」折叠块，包内的随包启停（不在此露面）。
- */
-export type ResourceView = 'packs' | 'files' | 'config';
-
-/** 视图按钮表（顺序即展示顺序）。 */
-const VIEWS: { key: ResourceView; label: MessageKey }[] = [
-  { key: 'config', label: 'assetView.config' },
-  { key: 'packs', label: 'assetView.packs' },
-  { key: 'files', label: 'assetView.files' },
-];
-
-/** 外置 = 不属于任何包的技能分组（包内的随包启停，由包行代表，不重复露面）。 */
-function externalGroups<T extends { pluginKey?: string }>(groups: readonly T[]): T[] {
-  return groups.filter((group) => !group.pluginKey);
-}
-
-/** Harness-tool filter for the sections on the 资源管理 page. */
-export type RuntimeTab = Harness | 'all';
-
-/** 页签数组：每个 harness 一个 + 末尾「全部」。名表单点 = harness-meta。 */
-const RUNTIME_TABS: readonly RuntimeTab[] = [...HARNESS_ORDER, 'all'];
-
-/** 摆放元数据（拍板 7-5/7-7）：视图 → 该视图可写的插件启用档。user 归全局
- *  配置区，project/local 归项目下方；新档位 = 加一行，视图与控件不写死。 */
-const GROUP_VIEW_SCOPES: Record<Mode, readonly ToolScope[]> = {
-  global: ['user'],
-  project: ['project', 'local'],
-};
+export type { Mode, ResourceView, RuntimeTab } from './assets/category-types';
 
 export function CategoryDetail({
   projectId,
@@ -156,10 +117,6 @@ export function CategoryDetail({
   const scope: AssetScope = isGlobal ? 'user' : 'project';
   const t = useT();
 
-  // 资产面板动作的按钮级反馈（FeedbackIcon 三态 + toast）已随按钮本体落位：
-  // SkillGrid / McpGrid / FileAssetTree 各自 fb.run 自洽（App 的 handler 失败
-  // 必抛，由各按钮的 fail 文案统一报错），这里只透传。
-
   // Harness-tool tab: globally effective skills differ per tool, so the asset
   // categories filter by runtime instead of mixing them. 默认取项目已接入 harness
   // 的首个（显式上下文），全局或未接入时不猜、落「全部」。
@@ -171,13 +128,8 @@ export function CategoryDetail({
 
   // Project mode: a flat skill list from the project's own .claude/skills/ and
   // .codex/skills/, filtered by the runtime tab.
-  const skills = useMemo<SkillRow[]>(
-    () =>
-      isGlobal
-        ? []
-        : groupSkillRows(assets).filter(
-            (s) => runtimeTab === 'all' || s.harness === runtimeTab,
-          ),
+  const skills = useMemo(
+    () => projectSkillRowsOf(isGlobal, assets, runtimeTab),
     [isGlobal, runtimeTab, assets],
   );
 
@@ -185,95 +137,34 @@ export function CategoryDetail({
   // with live plugin enable state for the toggle badges. Built in BOTH modes:
   // global mode renders them as editable groups; project mode renders them
   // read-only beneath the project's own skills. Filtered by the runtime tab.
-  const groups = useMemo<SkillGroup[]>(() => {
-    const filtered =
-      runtimeTab === 'all'
-        ? globalSkillGroups
-        : globalSkillGroups.filter((g) => g.harness === runtimeTab);
-    return filtered.map((g) => {
-      const harness: PluginRuntime = g.harness;
-      const isRow = (r: PluginRow) => r.harness === harness && r.key === g.pluginKey;
-      const rows = g.pluginKey ? pluginRows.filter(isRow) : [];
-      const enabled = g.pluginKey ? rows.some((r) => r.effective) : undefined;
-      // 逐档启用面（§4 ②推广·摆放）：只投影本视图可写的档（user 归全局、
-      // project/local 归项目），enable 为 null 的面无启停语义不进。
-      const viewScopes = GROUP_VIEW_SCOPES[mode];
-      const scopeStates = rows
-        .filter((r) => viewScopes.includes(r.scope) && r.enable !== null)
-        .map((r) => ({ scope: r.scope, enable: r.enable!, installScopes: r.installScopes }));
-      return {
-        label: g.label,
-        harness,
-        source: g.source,
-        pluginKey: g.pluginKey,
-        // 服务端已按 harness 面拆好市场名；前端只透传，不解析键形。
-        namespace: g.namespace,
-        ...(g.description ? { description: g.description } : {}),
-        enabled,
-        // §6-4 卸载门控去硬编码：该 harness 的插件行有安装面（installScopes
-        // 非空）→ 可整包卸载，不再写死 runtime === 'claude'。
-        installSurface:
-          g.pluginKey ? rows.some((r) => r.installScopes.length > 0) : undefined,
-        ...(scopeStates.length > 0 ? { scopeStates } : {}),
-        skills: g.skills.map((k) => ({
-          name: k.name,
-          scope: 'user' as const,
-          files: [],
-          source: g.source as GlobalSkillSource,
-          pluginKey: g.pluginKey,
-          form: k.form,
-          ...(k.description ? { description: k.description } : {}),
-          // 全局行带上 harness：卡片据此显示徽标，且「本地」把多个 personal 组
-          // 合并成一个扁平网格时，同名技能仍能有唯一 key。
-          harness,
-        })),
-      };
-    });
-  }, [mode, globalSkillGroups, pluginRows, runtimeTab]);
+  const groups = useMemo(
+    () => skillGroupsOf({ mode, globalSkillGroups, pluginRows, runtimeTab }),
+    [mode, globalSkillGroups, pluginRows, runtimeTab],
+  );
 
   // MCP rows for the active runtime tab，按范围段分组（三级折叠口径）：
   // project / local（宿主项目私有段，~/.claude.json）/ user 各一段。'all' 合并全部。
-  const mcpOfTab = useMemo(() => {
-    const ofTab = mcpRows.filter((r) => runtimeTab === 'all' || r.harness === runtimeTab);
-    return {
-      project: ofTab.filter((r) => r.scope === 'project'),
-      local: ofTab.filter((r) => r.scope === 'local'),
-      user: ofTab.filter((r) => r.scope === 'user'),
-    };
-  }, [mcpRows, runtimeTab]);
+  const mcpOfTab = useMemo(() => mcpByScopeOf(mcpRows, runtimeTab), [mcpRows, runtimeTab]);
 
-  const skillUpdates = updates?.skills.filter((u) => u.scope === scope);
+  const skillUpdates = skillUpdatesOf(updates, scope);
   // MCP updates visibility via the install matrix（与 use-asset-mutations 同源）：
   // harness 在当前 scope 无 MCP 面（如 codex 的 user-only 档）→ 更新行不随当前
   // scope 收起、只要该 harness 页签可见就显示；有面的 harness 按当前 scope 过滤。
-  const mcpUpdates = updates?.mcp.filter((u) => {
-    const h = u.harness;
-    if (!h) return false;
-    const visible = runtimeTab === 'all' || runtimeTab === h;
-    if (!visible) return false;
-    const surface = capabilitiesOf('mcp', installCaps).surfaces.find((s) => s.harness === h);
-    return !surface || surface.scopes.includes(u.scope) || surface.scopes[0] === u.scope;
-  });
+  const mcpUpdates = mcpUpdatesOf(updates, runtimeTab, installCaps);
   const fileUpdates = updates?.files.filter((u) => u.scope === scope);
 
   // 资源管理文件树：只按 runtime tab 过滤（只信服务端给的 agent），
   // 类型显隐交给树内 chips（tagsOf）。
-  const treeAssets = useMemo(
-    () => assets.filter((a) => runtimeTab === 'all' || a.harness === runtimeTab),
-    [assets, runtimeTab],
-  );
+  const treeAssets = useMemo(() => treeAssetsOf(assets, runtimeTab), [assets, runtimeTab]);
 
   // 全局资源文件：同一过滤跑在机器级行上。
   const globalTreeAssets = useMemo(
-    () => globalAssets.filter((a) => runtimeTab === 'all' || a.harness === runtimeTab),
+    () => treeAssetsOf(globalAssets, runtimeTab),
     [globalAssets, runtimeTab],
   );
 
   // 三个范围段折叠条上的总结数（包行数由段内 ToolkitSection 自持，不进此数）。
-  const userSkillCount = externalGroups(groups).reduce((n, g) => n + g.skills.length, 0);
-  const projectCount = skills.length + mcpOfTab.project.length;
-  const localCount = mcpOfTab.local.length;
-  const userCount = userSkillCount + mcpOfTab.user.length;
+  const counts = scopeCountsOf({ groups, skills, mcp: mcpOfTab });
 
   return (
     <div
@@ -281,104 +172,27 @@ export function CategoryDetail({
       // 不再贴主区边）。
       className="space-y-4 h-full px-2 pt-2"
     >
-      {showRuntimeTabs && (
-        <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
-          {RUNTIME_TABS.map((tab) => (
-            <Tooltip
-              key={tab}
-              label={
-                tab === 'all'
-                  ? t('category.tabAllTip')
-                  : t('category.tabToolTip', { tool: harnessUiOf(tab).tooltip })
-              }
-            >
-              <button
-                onClick={() => setRuntimeTab(tab)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150',
-                  runtimeTab === tab
-                    ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
-                    : 'text-neutral-500 hover:text-neutral-300',
-                )}
-              >
-                {tab === 'all' ? t('category.tabAll') : harnessUiOf(tab).label}
-              </button>
-            </Tooltip>
-          ))}
-        </div>
-      )}
+      {showRuntimeTabs && <RuntimeTabs runtimeTab={runtimeTab} onSelect={setRuntimeTab} />}
 
       {/* 资源管理页：**视图**切换（插件包为主 / 查看文件只读）——不再是类型 tab 层 */}
       {category === 'files' && (
-        <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
-          {VIEWS.map((view) => (
-            <button
-              key={view.key}
-              onClick={() => onResourceViewChange(view.key)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150',
-                resourceView === view.key
-                  ? 'bg-neutral-800 text-neutral-100 shadow-mac-sm'
-                  : 'text-neutral-500 hover:text-neutral-300',
-              )}
-            >
-              {t(view.label)}
-            </button>
-          ))}
-        </div>
+        <ResourceViewTabs resourceView={resourceView} onChange={onResourceViewChange} />
       )}
 
       {/* 查看文件（只读视图）：目录树照旧按类型 chips 筛选，但**不给管理动作**
           ——装/卸/启停归主视图（插件包/外部资源），这里只负责看。 */}
-      {category === 'files' &&
-        resourceView === 'files' &&
-        !isGlobal &&
-        (treeAssets.length === 0 ? (
-          runtimeTab !== 'all' ? (
-            <RuntimePlaceholder
-              harness={runtimeTab}
-              text={t('category.emptyFilesOtherHarness', {
-                harness: harnessUiOf(runtimeTab).label,
-              })}
-            />
-          ) : (
-            <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 flex flex-col items-center justify-center text-center gap-3">
-              <PackageX className="h-8 w-8 text-neutral-600" />
-              <p className="text-xs text-neutral-500">{t('category.emptyFilesProject')}</p>
-            </div>
-          )
-        ) : (
-          <FileAssetTree
-            scope={scope}
-            assets={treeAssets}
-            updates={fileUpdates}
-            onOpenFile={onOpenFile}
-            home={homeDir}
-          />
-        ))}
-
-      {category === 'files' &&
-        resourceView === 'files' &&
-        isGlobal &&
-        (globalTreeAssets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 flex flex-col items-center justify-center text-center gap-3">
-            <PackageX className="h-8 w-8 text-neutral-600" />
-            <div>
-              <p className="text-sm font-medium text-neutral-300">{t('category.globalFilesTitle')}</p>
-              <p className="text-xs text-neutral-500 mt-1 max-w-xs">
-                {t('category.emptyFilesGlobalDesc')}
-              </p>
-            </div>
-          </div>
-        ) : (
-          <FileAssetTree
-            scope={scope}
-            assets={globalTreeAssets}
-            updates={fileUpdates}
-            onOpenFile={onOpenFile}
-            home={homeDir}
-          />
-        ))}
+      {category === 'files' && resourceView === 'files' && (
+        <CategoryFilesView
+          isGlobal={isGlobal}
+          scope={scope}
+          runtimeTab={runtimeTab}
+          treeAssets={treeAssets}
+          globalTreeAssets={globalTreeAssets}
+          fileUpdates={fileUpdates}
+          onOpenFile={onOpenFile}
+          homeDir={homeDir}
+        />
+      )}
 
       {/* 配置视图：步骤条 = 页面骨架（四步通用：安装/登录与网关/模型/通用配置），下方内容区随步整体切换 */}
       {category === 'files' && resourceView === 'config' && runtimeTab !== 'all' && (
@@ -390,84 +204,23 @@ export function CategoryDetail({
       )}
 
       {category === 'files' && resourceView === 'packs' && (
-        <div className="space-y-3">
-          {isGlobal ? (
-            /* 全局模式：只有用户一段，不套第一级折叠条 */
-            <AssetScopeBody
-              projectId={projectId}
-              runtimeTab={runtimeTab}
-              section="user"
-              skills={[]}
-              skillGroups={externalGroups(groups)}
-              skillUpdates={skillUpdates}
-              mcp={mcpOfTab.user}
-              mcpUpdates={mcpUpdates}
-              onUninstallSkill={onUninstallSkill}
-              onUninstallMcp={onUninstallMcp}
-              onCycleMcpEnable={onCycleMcpEnable}
-              onCyclePluginState={onCyclePluginState}
-              onUninstallPlugin={onUninstallPlugin}
-              onOpenSkillDetail={onOpenSkillDetail}
-            />
-          ) : (
-            <>
-              <ScopeSection label={t('packs.groupProject')} count={projectCount}>
-                <AssetScopeBody
-                  projectId={projectId}
-                  runtimeTab={runtimeTab}
-                  section="project"
-                  skills={skills}
-                  skillGroups={[]}
-                  skillUpdates={skillUpdates}
-                  mcp={mcpOfTab.project}
-                  mcpUpdates={mcpUpdates}
-                  onUninstallSkill={onUninstallSkill}
-                  onUninstallMcp={onUninstallMcp}
-                  onCycleMcpEnable={onCycleMcpEnable}
-                  onCyclePluginState={onCyclePluginState}
-                  onUninstallPlugin={onUninstallPlugin}
-                  onOpenSkillDetail={onOpenSkillDetail}
-                />
-              </ScopeSection>
-              <ScopeSection label={t('packs.groupLocal')} count={localCount} defaultCollapsed>
-                <AssetScopeBody
-                  projectId={projectId}
-                  runtimeTab={runtimeTab}
-                  section="local"
-                  skills={[]}
-                  skillGroups={[]}
-                  skillUpdates={skillUpdates}
-                  mcp={mcpOfTab.local}
-                  mcpUpdates={mcpUpdates}
-                  onUninstallSkill={onUninstallSkill}
-                  onUninstallMcp={onUninstallMcp}
-                  onCycleMcpEnable={onCycleMcpEnable}
-                  onCyclePluginState={onCyclePluginState}
-                  onUninstallPlugin={onUninstallPlugin}
-                  onOpenSkillDetail={onOpenSkillDetail}
-                />
-              </ScopeSection>
-              <ScopeSection label={t('packs.groupUser')} count={userCount} defaultCollapsed>
-                <AssetScopeBody
-                  projectId={projectId}
-                  runtimeTab={runtimeTab}
-                  section="user"
-                  skills={[]}
-                  skillGroups={externalGroups(groups)}
-                  skillUpdates={skillUpdates}
-                  mcp={mcpOfTab.user}
-                  mcpUpdates={mcpUpdates}
-                  onUninstallSkill={onUninstallSkill}
-                  onUninstallMcp={onUninstallMcp}
-                  onCycleMcpEnable={onCycleMcpEnable}
-                  onCyclePluginState={onCyclePluginState}
-                  onUninstallPlugin={onUninstallPlugin}
-                  onOpenSkillDetail={onOpenSkillDetail}
-                />
-              </ScopeSection>
-            </>
-          )}
-        </div>
+        <CategoryPacksView
+          projectId={projectId}
+          isGlobal={isGlobal}
+          runtimeTab={runtimeTab}
+          skills={skills}
+          groups={groups}
+          counts={counts}
+          skillUpdates={skillUpdates}
+          mcp={mcpOfTab}
+          mcpUpdates={mcpUpdates}
+          onUninstallSkill={onUninstallSkill}
+          onUninstallMcp={onUninstallMcp}
+          onCycleMcpEnable={onCycleMcpEnable}
+          onCyclePluginState={onCyclePluginState}
+          onUninstallPlugin={onUninstallPlugin}
+          onOpenSkillDetail={onOpenSkillDetail}
+        />
       )}
 
       {category === 'weave' && (
@@ -542,108 +295,6 @@ export function CategoryDetail({
           })}
         />
       )}
-    </div>
-  );
-}
-
-/** 一个范围段（项目/用户）的类别折叠体：Plugins（ToolkitSection，自带仓库级折叠）→
- *  Skills（外置）→ MCP。数据由调用方按段选好，这里只管类别折叠条与渲染。 */
-function AssetScopeBody({
-  projectId,
-  runtimeTab,
-  section,
-  skills,
-  skillGroups,
-  skillUpdates,
-  mcp,
-  mcpUpdates,
-  onUninstallSkill,
-  onUninstallMcp,
-  onCycleMcpEnable,
-  onCyclePluginState,
-  onUninstallPlugin,
-  onOpenSkillDetail,
-}: {
-  projectId: number;
-  runtimeTab: RuntimeTab;
-  section: AssetScope;
-  skills: SkillRow[];
-  skillGroups: SkillGroup[];
-  skillUpdates?: SkillUpdate[];
-  mcp: McpRow[];
-  mcpUpdates?: McpUpdate[];
-  onUninstallSkill: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
-  onUninstallMcp: (name: string, scope: AssetScope, harness: AssetAgent) => void | Promise<void>;
-  onCycleMcpEnable: (name: string, next: EnableOverride, harness: AssetAgent) => void | Promise<void>;
-  onCyclePluginState: (
-    harness: PluginRuntime,
-    key: string,
-    scope: ToolScope,
-    state: EnableOverride,
-  ) => void | Promise<void>;
-  onUninstallPlugin: (harness: PluginRuntime, key: string) => void | Promise<void>;
-  onOpenSkillDetail: OpenDetailFn;
-}) {
-  const t = useT();
-  // local 段只有 MCP（该档目前无 skills/plugins 面）——只渲染一块，不摆空壳。
-  const mcpOnly = section === 'local';
-  return (
-    <>
-      {!mcpOnly && (
-      <CategorySection label={t('packs.sectionPlugins')}>
-        <ToolkitSection
-          projectId={projectId}
-          runtimeTab={runtimeTab}
-          scope={section}
-        />
-      </CategorySection>
-      )}
-      {!mcpOnly && (
-      <CategorySection label={t('packs.sectionSkills')} count={section === 'project' ? skills.length : skillGroups.reduce((n, g) => n + g.skills.length, 0)}>
-        {section === 'project' ? (
-          <SkillGrid
-            skills={skills}
-            updates={skillUpdates}
-            empty={t('category.emptySkillsProject')}
-            onUninstallSkill={onUninstallSkill}
-            onOpenDetail={onOpenSkillDetail}
-            onCyclePluginState={onCyclePluginState}
-            onUninstallPlugin={onUninstallPlugin}
-          />
-        ) : (
-          <SkillGrid
-            groups={skillGroups}
-            updates={skillUpdates}
-            empty={t('category.emptySkillsGlobal')}
-            onUninstallSkill={onUninstallSkill}
-            onOpenDetail={onOpenSkillDetail}
-            onCyclePluginState={onCyclePluginState}
-            onUninstallPlugin={onUninstallPlugin}
-          />
-        )}
-      </CategorySection>
-      )}
-      <CategorySection label={t('packs.sectionMcp')} count={mcp.length}>
-        <McpGrid
-          rows={mcp}
-          scope={section}
-          updates={mcpUpdates}
-          empty={section === 'project' ? t('category.emptyMcpProject') : section === 'local' ? t('category.emptyMcpLocal') : t('category.emptyMcpGlobal')}
-          onUninstallMcp={onUninstallMcp}
-          onCycleMcpEnable={onCycleMcpEnable}
-        />
-      </CategorySection>
-    </>
-  );
-}
-
-/** Shown for a non-claude harness tab in categories whose data source is Claude-only. */
-function RuntimePlaceholder({ harness, text }: { harness: Harness; text: string }) {
-  return (
-    <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 flex flex-col items-center justify-center text-center gap-3">
-      <Code2 className="h-8 w-8 text-neutral-600" />
-      <AgentBadge agent={harness} />
-      <p className="text-xs text-neutral-500 max-w-xs">{text}</p>
     </div>
   );
 }

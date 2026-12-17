@@ -6,7 +6,8 @@ import { useToast } from '@/components/Toast';
 import { subscribePush } from '@/lib/sse';
 import { TerminalView } from '@/components/TerminalView';
 import { ScreenPane } from '@/components/ScreenPane';
-import { LocalPreviewPicker, type LocalPreviewPick } from '@/components/LocalPreviewPicker';
+import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
+import type { ScreenTarget } from '../core/screen-target';
 import { ConversationPane } from '@/components/tasks/term-panes/ConversationPane';
 import { closeTerminalPopupPane } from '@/components/tasks/term-panes/pane-transfer';
 import { PaneLayoutGrid } from '../PaneLayoutGrid';
@@ -36,6 +37,7 @@ import {
   findPreviewInPopups,
   findPreviewInWallGlobal,
   focusPreviewWallSurface,
+  previewPaneOf,
 } from '../core/preview-target-index';
 import { popupSync } from '../core/sync';
 import { clearPresence, setPresence } from '../core/presence';
@@ -261,15 +263,7 @@ export function PopupWindowPage() {
   const labels = projectLabelsOf(record);
   const kindLabel = t(record.kind === 'conversation' ? 'popup.kindConversation' : record.kind === 'terminal' ? 'popup.kindTerminal' : 'popup.kindPreview');
 
-  const addPreview = (pick: LocalPreviewPick): void => {
-    const target = {
-      instanceId: pick.target,
-      target: pick.target,
-      projectId: 0,
-      label: pick.label,
-      source: pick.source,
-      transport: pick.source === 'cdp' ? ('jpeg' as const) : undefined,
-    };
+  const addPreview = (target: ScreenTarget): void => {
     const key = targetKeyOf(target);
     if (findPreviewInWallGlobal(key)) {
       focusPreviewWallSurface();
@@ -282,21 +276,9 @@ export function PopupWindowPage() {
       setPreviewPickerOpen(false);
       return;
     }
-    const res = attachPopupPane(record.windowId, {
-      paneId: makePaneId('preview'),
-      kind: 'preview',
-      target,
-      targetKey: key,
-      projectId: target.projectId,
-    });
+    const res = attachPopupPane(record.windowId, previewPaneOf(target));
     if (!res.ok && res.reason === 'limit') {
-      const opened = openPopupWindow('preview', {
-        paneId: makePaneId('preview'),
-        kind: 'preview',
-        target,
-        targetKey: key,
-        projectId: target.projectId,
-      });
+      const opened = openPopupWindow('preview', previewPaneOf(target));
       if (!opened.ok) show('error', t('preview.popoutBlocked'));
     }
     setPreviewPickerOpen(false);

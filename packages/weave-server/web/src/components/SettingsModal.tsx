@@ -1,130 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  api,
-  type AccessUrl,
-  type DaemonSettings,
-  type Locale,
-  type SessionRow,
-  type SessionUploadsResult,
-  type TerminalPreset,
-  type WebShellChoice,
-  type UploadsOverview,
-  type VisualizationStats,
-} from '@/lib/api';
-import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/I18nProvider';
-import { SUPPORTED_LOCALES, LOCALE_NATIVE_NAMES } from '@/i18n/locale';
-import { zh, type MessageKey } from '@/i18n/dict';
-import {
-  Bell,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Database,
-  DatabaseBackup,
-  FileCode,
-  Github,
-  Globe,
-  Image as ImageIcon,
-  Info,
-  Languages,
-  Loader2,
-  Paperclip,
-  Power,
-  Settings,
-  Terminal,
-  Trash2,
-  Zap,
-  Server,
-  ZoomIn,
-  type LucideIcon,
-} from 'lucide-react';
-import { API_BASE } from '@/lib/api';
-import { isImageUpload } from '@/components/tasks/attach';
-import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
-import { Switch } from '@/components/ui/switch';
-import { FieldHint } from '@/components/ui/field-hint';
-import { NumberStepper } from '@/components/ui/number-stepper';
-import { Combobox } from '@/components/ui/combobox';
-import { Tooltip } from '@/components/ui/tooltip';
 import { Dialog } from '@/components/ui/dialog';
-import { registerInvalidator } from '@/lib/sse';
-import { sessionLabel } from '@/lib/hook-payload';
-import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { NotifyChannelsSection } from '@/components/NotifyChannelsSection';
 import { BackupSection } from '@/components/BackupSection';
-import { SettingsSection } from '@/components/SettingsShared';
 import { useToast } from '@/components/Toast';
-import {
-  ensurePushSubscribed,
-  pushChannelState,
-  unsubscribePush,
-  type PushChannelState,
-} from '@/lib/push';
-import { ensureNotifyPermission, type NotifyPermission } from '@/lib/browser-notify';
-import {
-  FONT_SCALE_MAX,
-  FONT_SCALE_MIN,
-  FONT_SCALE_STEP,
-  setFontScale,
-  useFontScale,
-} from '@/lib/font-scale';
-
-/** api.ts 的 DaemonSettings mirror（外部批次维护）暂未含 events——本地扩展。 */
-type DaemonSettingsExt = Omit<DaemonSettings, 'events'> & {
-  events?: { retentionDays: number };
-};
-
-/** 与 server DEFAULT_EVENT_RETENTION_DAYS 一致的展示兜底。 */
-const DEFAULT_RETENTION_DAYS = 90;
-
-/** 字节可读形状（清理面的容量标注；与对话附件格的 sizeLabel 同口径）。 */
-function fmtBytes(bytes: number): string {
-  if (!bytes) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let n = bytes;
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
-}
-
-/** 单件上传时刻（明细行；精确到分钟）。 */
-function fmtTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-/** 权限未授的成因文案（tasks 字典的三态，与订阅手势同款）。 */
-const PUSH_PERMISSION_KEY: Record<Exclude<NotifyPermission, 'granted'>, MessageKey> = {
-  denied: 'tasks.notifyDenied',
-  unsupported: 'tasks.notifyUnsupported',
-  insecure: 'tasks.notifyInsecure',
-};
-
-/** 系统设置分段（桌面端左栏导航 + 滚动跟随高亮的锚点清单）。 */
-const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
-  { id: 'general', key: 'settings.sectionGeneral', icon: Settings },
-  { id: 'service', key: 'settings.sectionService', icon: Server },
-  { id: 'data', key: 'settings.sectionData', icon: Database },
-  { id: 'backup', key: 'settings.backupTitle', icon: DatabaseBackup },
-  { id: 'notify', key: 'settings.sectionNotify', icon: Bell },
-];
-
-/** 「关于」恒排最后；旧 daemon 不下发 version/repoUrl 时整段与导航项一起不出现。 */
-const ABOUT_SECTION: { id: string; key: MessageKey; icon: LucideIcon } = {
-  id: 'about',
-  key: 'settings.sectionAbout',
-  icon: Info,
-};
+import { Settings } from 'lucide-react';
+import { GeneralSettingsSection } from './settings/GeneralSettingsSection';
+import { ServiceSettingsSection } from './settings/ServiceSettingsSection';
+import { DataSettingsSection } from './settings/DataSettingsSection';
+import { NotifySettingsSection } from './settings/NotifySettingsSection';
+import { AboutSettingsSection } from './settings/AboutSettingsSection';
+import { useSettingsForm } from './settings/use-settings-form';
+import { useStorageCleanup } from './settings/use-storage-cleanup';
+import { usePushToggle } from './settings/use-push-toggle';
+import { ABOUT_SECTION, SECTIONS } from './settings/settings-model';
 
 interface SettingsModalProps {
   open: boolean;
@@ -138,45 +27,30 @@ interface SettingsModalProps {
  * GlobalSettingsModal（全局管理卡片配置入口）。两页各自只提交自己拥有的段。
  */
 export function SettingsModal({ open, onClose, initialSection }: SettingsModalProps) {
-  const { locale, t, setLocale } = useI18n();
-  const [settings, setSettings] = useState<DaemonSettingsExt | null>(null);
-  const [baseline, setBaseline] = useState<DaemonSettingsExt | null>(null);
-  const [presets, setPresets] = useState<Array<{ id: TerminalPreset; label: string }>>([]);
-  const [webShells, setWebShells] = useState<WebShellChoice[]>([]);
-  const [platform, setPlatform] = useState('');
-  /** 对外访问地址（服务端派生，只读展示面）。 */
-  const [urls, setUrls] = useState<AccessUrl[]>([]);
-  /** 「关于」展示面：daemon 版本与仓库主页（GET /settings 随行下发）。 */
-  const [version, setVersion] = useState<string | null>(null);
-  const [repoUrl, setRepoUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  /** 逐行复制 URL 的反馈（1.5s ✓，折叠条同款惯例）。 */
-  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-  /** 本浏览器推送通道态（逐设备开关，不属于 daemon settings——不进保存流程）。 */
-  const [pushState, setPushState] = useState<PushChannelState | null>(null);
-  /** 对话附件存储：总览账 + 无引用件预告 + 按会话用量（打开时拉一次，清理后重拉）。 */
-  const [overview, setOverview] = useState<UploadsOverview | null>(null);
-  const [unref, setUnref] = useState<{ count: number; bytes: number } | null>(null);
-  /** 渲染块 fragment 的统计面（weave 自己的落点；与上传件分开算）。 */
-  const [vizStats, setVizStats] = useState<VisualizationStats | null>(null);
-  const [usage, setUsage] = useState<Array<{ sessionId: string; count: number; bytes: number }>>([]);
-  const [sessionTitles, setSessionTitles] = useState<Map<string, string>>(new Map());
-  /** 按会话多选清理的勾选集；展开钻取的会话 id（null = 全收起）。 */
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [expanded, setExpanded] = useState<string | null>(null);
-  /** 展开会话的单件清单（懒加载：展开才拉）。 */
-  const [detail, setDetail] = useState<SessionUploadsResult | null>(null);
-  /** 钻取层里勾选的单件 id 集。 */
-  const [detailChecked, setDetailChecked] = useState<Set<string>>(new Set());
-  /** 按天勾选的自定义天数（改值即自动勾选更早的项）。 */
-  const [olderDays, setOlderDays] = useState(7);
-  /** 清理进行中（进度 = 已清 / 预告数）；确认弹窗的目标（null = 关着）。 */
-  const [cleaning, setCleaning] = useState<{ done: number; total: number } | null>(null);
-  const [confirmClean, setConfirmClean] = useState<'unref' | string | null>(null);
+  const { locale, t } = useI18n();
   const { show } = useToast();
-  const scale = useFontScale();
-  const [scaleDraft, setScaleDraft] = useState(scale);
+  const form = useSettingsForm({ open, onClose });
+  const cleanup = useStorageCleanup({ open });
+  const { pushState, onTogglePush } = usePushToggle({ open });
+  const {
+    settings,
+    setSettings,
+    presets,
+    webShells,
+    platform,
+    urls,
+    version,
+    repoUrl,
+    displayError,
+    saving,
+    copiedUrl,
+    setCopiedUrl,
+    scaleDraft,
+    setScaleDraft,
+    dirtySections,
+    anyDirty,
+    handleSave,
+  } = form;
   /** 左栏导航高亮：滚动跟随——最后一个越过容器顶部阈值的分段；触底则钉在最后一段。 */
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [activeSection, setActiveSection] = useState('general');
@@ -200,213 +74,10 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
-  /** 对话附件存储的统计面（打开时拉一次；清理后重拉）。会话名顺带对一遍表。 */
-  const loadStorage = useCallback(async (): Promise<void> => {
-    try {
-      const [overviewR, unrefR, usageR, sessionsR] = await Promise.all([
-        api.getUploadsOverview(),
-        api.getUnreferencedUploads(),
-        api.getUploadsUsage(),
-        api.listSessions(),
-      ]);
-      setOverview(overviewR);
-      setUnref(unrefR);
-      setUsage(usageR.sessions);
-      setSessionTitles(new Map(sessionsR.sessions.map((s: SessionRow) => [s.sessionId, sessionLabel(s.title, s.sessionId)])));
-    } catch {
-      // 统计面拉不到（旧 daemon）就空着——清理块整体不渲染，不挡设置页
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    setChecked(new Set());
-    setExpanded(null);
-    setDetail(null);
-    setDetailChecked(new Set());
-    void loadStorage();
-    api
-      .getVisualizationStats()
-      .then(setVizStats)
-      .catch(() => setVizStats(null)); // 老 daemon 无该端点：这一块不渲染
-  }, [open, loadStorage]);
-
-  /** 展开某会话：拉单件清单（懒加载），收起即清。 */
-  const toggleExpand = useCallback((sessionId: string): void => {
-    setExpanded((cur) => {
-      const next = cur === sessionId ? null : sessionId;
-      if (next === null) {
-        setDetail(null);
-        setDetailChecked(new Set());
-      } else if (next !== cur) {
-        setDetail(null);
-        setDetailChecked(new Set());
-        void api.getSessionUploads(next).then(setDetail).catch(() => setDetail(null));
-      }
-      return next;
-    });
-  }, []);
-
-  /** 按天自动勾选：创建时刻早于 now − n 天的项替换当前勾选集。 */
-  const selectOlderThan = useCallback(
-    (days: number): void => {
-      if (!detail) return;
-      const cutoff = Date.now() - days * 86400_000;
-      setDetailChecked(
-        new Set(detail.uploads.filter((a) => new Date(a.createdAt).getTime() <= cutoff).map((a) => a.id)),
-      );
-    },
-    [detail],
-  );
-
-  /** 钻取层按 ids 删（单件或图/文件分组勾选），完了重拉清单与总账。 */
-  const runRemoveIds = useCallback(
-    async (ids: readonly string[]): Promise<void> => {
-      if (ids.length === 0) return;
-      setCleaning({ done: 0, total: ids.length });
-      try {
-        const r = await api.removeUploads(ids);
-        show('success', t('settings.cleanUnrefDone', { n: r.removed }));
-        setDetailChecked(new Set());
-        if (expanded) {
-          const rows = await api.getSessionUploads(expanded).catch(() => null);
-          setDetail(rows);
-        }
-        await loadStorage();
-      } catch (e) {
-        show('error', t('settings.cleanFailed', { error: String(e) }));
-      } finally {
-        setCleaning(null);
-      }
-    },
-    [expanded, loadStorage, show, t],
-  );
-
-  /** 批量清勾选的会话（逐会话走既有 DELETE，进度按会话数推进）。 */
-  const runCleanupChecked = useCallback(async (): Promise<void> => {
-    const ids = [...checked];
-    if (ids.length === 0) return;
-    setCleaning({ done: 0, total: ids.length });
-    let removed = 0;
-    try {
-      for (const sessionId of ids) {
-        const r = await api.deleteSessionUploads(sessionId);
-        removed += r.removed;
-        setCleaning((c) => (c ? { ...c, done: c.done + 1 } : c));
-      }
-      show('success', t('settings.cleanBatchDone', { n: removed }));
-      setChecked(new Set());
-      await loadStorage();
-    } catch (e) {
-      show('error', t('settings.cleanFailed', { error: String(e) }));
-      await loadStorage();
-    } finally {
-      setCleaning(null);
-    }
-  }, [checked, loadStorage, show, t]);
-
-  /** 一键清无引用件：确认后逐条清（进度按预告数推进），完了重拉统计。 */
-  const runCleanupUnref = useCallback(async (): Promise<void> => {
-    const total = unref?.count ?? 0;
-    setCleaning({ done: 0, total });
-    try {
-      const r = await api.cleanupUnreferencedUploads();
-      show('success', t('settings.cleanUnrefDone', { n: r.removed }));
-    } catch (e) {
-      show('error', t('settings.cleanFailed', { error: String(e) }));
-    } finally {
-      setCleaning(null);
-      void loadStorage();
-    }
-  }, [unref, loadStorage, show, t]);
-
-  /** 清无引用的渲染块 fragment：有引用的保留（历史气泡不破图），完了重拉统计。 */
-  const runCleanupVisualizations = useCallback(async (): Promise<void> => {
-    setCleaning({ done: 0, total: 1 });
-    try {
-      const r = await api.cleanupVisualizations();
-      show('success', t('settings.cleanVisualizationsDone', { n: r.removed }));
-    } catch (e) {
-      show('error', t('settings.cleanFailed', { error: String(e) }));
-    } finally {
-      setCleaning(null);
-      api.getVisualizationStats().then(setVizStats).catch(() => setVizStats(null));
-    }
-  }, [show, t]);
-
-  /** 按会话清：确认后删该会话全部随附件，完了重拉统计。 */
-  const runCleanupSession = useCallback(
-    async (sessionId: string): Promise<void> => {
-      setCleaning({ done: 0, total: 1 });
-      try {
-        const r = await api.deleteSessionUploads(sessionId);
-        show('success', t('settings.cleanSessionDone', { n: r.removed }));
-      } catch (e) {
-        show('error', t('settings.cleanFailed', { error: String(e) }));
-      } finally {
-        setCleaning(null);
-        void loadStorage();
-      }
-    },
-    [loadStorage, show, t],
-  );
-
   useEffect(() => {
     if (!open) return;
     setActiveSection('general');
-    void pushChannelState().then(setPushState);
   }, [open]);
-
-  /** 推送开关：开向 = 权限申请 + 订阅（手势内）；失败可见（不静默回弹）。 */
-  const onTogglePush = useCallback(
-    (on: boolean): void => {
-      void (async () => {
-        if (on) {
-          const permission = await ensureNotifyPermission();
-          if (permission !== 'granted') {
-            show('info', t(PUSH_PERMISSION_KEY[permission]));
-            setPushState(await pushChannelState());
-            return;
-          }
-          const result = await ensurePushSubscribed({ force: true });
-          if (result !== 'ok') {
-            show('info', t('settings.pushFailed'));
-            setPushState(await pushChannelState());
-            return;
-          }
-        } else {
-          await unsubscribePush();
-        }
-        setPushState(await pushChannelState());
-      })();
-    },
-    [t, show],
-  );
-
-  // 未聚焦前 readOnly：密码管理器只在字段可写时自动填充/弹生成器，这是最硬的一道闸
-  const loadSettings = useCallback(() => {
-    setError(null);
-    api
-      .getDaemonSettings()
-      .then((r) => {
-        const s = r.settings as DaemonSettingsExt;
-        setSettings(s);
-        setBaseline(JSON.parse(JSON.stringify(s)) as DaemonSettingsExt);
-        setPresets(r.presets);
-        setWebShells(r.webShells ?? []);
-        setPlatform(r.platform);
-        setUrls(r.urls ?? []);
-        setVersion(r.version ?? null);
-        setRepoUrl(r.repoUrl ?? null);
-      })
-      .catch((e) => setError(String(e)));
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    loadSettings();
-    setScaleDraft(scale);
-  }, [open, loadSettings, scale]);
 
   useEffect(() => {
     if (!open) return;
@@ -416,69 +87,8 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
     return () => window.clearTimeout(timer);
   }, [open, initialSection, jumpToSection]);
 
-  // 设置被别处写（另一个页签保存）→ 服务端推 invalidate('settings')；只在弹窗
-  // 打开时重拉，关着不用管。写路径自身的刷新在 handleSave 里，不必等这一枪。
-  useEffect(() => {
-    if (!open) return;
-    return registerInvalidator('settings', loadSettings);
-  }, [open, loadSettings]);
-
   // 移动端返回键/侧滑 = 关闭设置（层退完才落回路由）
   if (!open) return null;
-
-  const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-  const dirtySections = new Set<string>();
-  if (settings && baseline) {
-    if (settings.locale !== baseline.locale || scaleDraft !== scale) dirtySections.add('general');
-    if (
-      !eq(settings.terminal, baseline.terminal) ||
-      !eq(settings.terminalFocus, baseline.terminalFocus) ||
-      !eq(settings.hooks, baseline.hooks) ||
-      !eq(settings.startup, baseline.startup)
-    ) {
-      dirtySections.add('service');
-    }
-    if (!eq(settings.events, baseline.events)) dirtySections.add('data');
-    if (!eq(settings.backup, baseline.backup)) dirtySections.add('backup');
-  }
-  const anyDirty = dirtySections.size > 0;
-
-  // 只有存储账目要等统计返回来（扫面板两枪）；其余分段字段都有兜底值，直出。
-  const storageLoading = overview === null || unref === null;
-
-  const preset = settings?.terminal.preset ?? 'auto';
-  const customCommand = settings?.terminal.customCommand ?? '';
-  const webShell = settings?.terminal.webShell ?? '';
-  const setWebShell = (value: string): void =>
-    setSettings((s) => (s ? { ...s, terminal: { ...s.terminal, webShell: value } } : s));
-
-  async function handleSave(): Promise<void> {
-    if (!settings) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const payload: Partial<DaemonSettings> = {
-        locale: settings.locale,
-        terminal: settings.terminal,
-        terminalFocus: settings.terminalFocus,
-        hooks: settings.hooks,
-        startup: settings.startup,
-        events: settings.events,
-        backup: settings.backup,
-      };
-      const saved = await api.putDaemonSettings(payload);
-      const savedExt = saved as DaemonSettingsExt;
-      setSettings(savedExt);
-      setBaseline(JSON.parse(JSON.stringify(savedExt)) as DaemonSettingsExt);
-      if (scaleDraft !== scale) setFontScale(scaleDraft);
-      setLocale(saved.locale);
-      onClose();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
     <Dialog
@@ -492,7 +102,7 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
       footer={
         <>
           <span className="flex-1 text-11 text-neutral-500">
-            {settings === null && !error
+            {settings === null && !displayError
               ? t('common.loading')
               : anyDirty
                 ? t('settings.unsavedChanges')
@@ -544,655 +154,50 @@ export function SettingsModal({ open, onClose, initialSection }: SettingsModalPr
             })}
           </nav>
           <div ref={scrollRef} onScroll={onContentScroll} className="min-w-0 flex-1 overflow-y-auto p-4 space-y-6">
-          <SettingsSection id="general" icon={Settings} title={t('settings.sectionGeneral')} dirty={dirtySections.has('general')}>
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Languages className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.language')}
-              <FieldHint>{t('settings.languageHint')}</FieldHint>
-            </label>
-            <Combobox
-              className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-              value={settings?.locale ?? locale}
-              options={SUPPORTED_LOCALES.map((l) => ({ value: l, label: LOCALE_NATIVE_NAMES[l] }))}
-              onChange={(v) => setSettings((s) => (s ? { ...s, locale: v as Locale } : s))}
+            <GeneralSettingsSection
+              settings={settings}
+              setSettings={setSettings}
+              locale={locale}
+              scaleDraft={scaleDraft}
+              setScaleDraft={setScaleDraft}
+              dirty={dirtySections.has('general')}
             />
-          </div>
 
-          {/* 界面缩放：纯本机显示偏好（localStorage），即调即生效，不进保存流程。 */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <ZoomIn className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.fontScale')}
-              <FieldHint>{t('settings.fontScaleHint')}</FieldHint>
-            </label>
-            <div className="flex items-center gap-2">
-              <NumberStepper
-                value={scaleDraft}
-                min={FONT_SCALE_MIN}
-                max={FONT_SCALE_MAX}
-                step={FONT_SCALE_STEP}
-                onChange={setScaleDraft}
-                title={t('settings.fontScale')}
-              />
-              <span className="text-11 text-neutral-500">%</span>
-              {scaleDraft !== 100 && (
-                <button
-                  type="button"
-                  onClick={() => setScaleDraft(100)}
-                  className="rounded-lg bg-neutral-800 px-2 py-1 text-11 text-neutral-300 hover:bg-neutral-700"
-                >
-                  {t('settings.fontScaleReset')}
-                </button>
-              )}
-            </div>
-          </div>
-          </SettingsSection>
-
-          <SettingsSection id="service" icon={Server} title={t('settings.sectionService')} dirty={dirtySections.has('service')}>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Terminal className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.defaultTerminal')}
-              <FieldHint>{t('settings.defaultTerminalHint')}</FieldHint>
-            </label>
-            <Combobox
-              className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-              value={preset}
-              options={presets.map((p) => {
-                // 本地词典优先（中英随 UI 切换），未知 id 回落服务端 label
-                const key = `preset.${p.id}` as MessageKey;
-                return { value: p.id, label: key in zh ? t(key) : p.label };
-              })}
-              onChange={(v) =>
-                setSettings((s) =>
-                  s ? { ...s, terminal: { ...s.terminal, preset: v as TerminalPreset } } : s,
-                )
-              }
+            <ServiceSettingsSection
+              settings={settings}
+              setSettings={setSettings}
+              presets={presets}
+              webShells={webShells}
+              platform={platform}
+              urls={urls}
+              copiedUrl={copiedUrl}
+              setCopiedUrl={setCopiedUrl}
+              show={show}
+              dirty={dirtySections.has('service')}
             />
-          </div>
 
-          {preset === 'web' && (
-            <div className="space-y-1.5">
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.webShell')}
-                <FieldHint>{t('settings.webShellHint')}</FieldHint>
-              </label>
-              <Input
-                type="text"
-                value={webShell}
-                onChange={(e) => setWebShell(e.target.value)}
-                placeholder={
-                  platform === 'win32' ? 'powershell.exe -NoLogo' : '$SHELL（未设置时 bash）'
-                }
-                className="w-full rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              />
-              {webShells.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {[{ command: '', label: t('settings.webShellDefault') }, ...webShells].map((s) => {
-                    const active = webShell === s.command;
-                    return (
-                      <Tooltip key={s.command || '__default'} label={s.command || t('settings.webShellHint')}>
-                        <button
-                          type="button"
-                          onClick={() => setWebShell(s.command)}
-                          className={cn(
-                            'rounded-lg px-2 py-1 text-11',
-                            active
-                              ? 'bg-blue-500/20 text-blue-300'
-                              : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700',
-                          )}
-                        >
-                          {s.label}
-                        </button>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+            <DataSettingsSection
+              settings={settings}
+              setSettings={setSettings}
+              dirty={dirtySections.has('data')}
+              cleanup={cleanup}
+            />
 
-          {preset === 'custom' && (
-            <div className="space-y-1.5">
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.customCommand')}
-                <FieldHint>
-                  <code className="text-neutral-400">{'{path}'}</code> {t('settings.pathHint')}
-                  <code className="text-neutral-400"> alacritty -e cd {'{path}'}</code>
-                </FieldHint>
-              </label>
-              <Input
-                type="text"
-                value={customCommand}
-                onChange={(e) =>
-                  setSettings((s) =>
-                    s
-                      ? { ...s, terminal: { ...s.terminal, customCommand: e.target.value } }
-                      : s,
-                  )
-                }
-                placeholder="my-terminal --dir {path}"
-                className="w-full rounded-lg bg-neutral-800 border border-edge/[0.08] px-2.5 py-1.5 text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              />
-            </div>
-          )}
+            {/* 每日自动备份：设置 + 手动触发 + 包列表；备份中全屏 loading 由 App 层盖 */}
+            <BackupSection
+              value={settings?.backup ?? { enabled: true, hour: 1, includeHistory: false, retentionDays: 7 }}
+              onChange={(next) => setSettings((s) => (s ? { ...s, backup: next } : s))}
+              dirty={dirtySections.has('backup')}
+            />
 
-          {/* 终端开窗行为：与终端预设同属终端行为，紧随其后。 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Terminal className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.focusOnOpen')}
-                <FieldHint>{t('settings.focusOnOpenHint')}</FieldHint>
-              </label>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.terminalFocus?.focusOnOpen ?? true}
-                  onChange={(v) =>
-                    setSettings((s) =>
-                      s ? { ...s, terminalFocus: { focusOnOpen: v } } : s,
-                    )
-                  }
-                  title={t('settings.focusOnOpen')}
-                />
-              </span>
-            </div>
-          </div>
+            <NotifySettingsSection pushState={pushState} onTogglePush={onTogglePush} />
 
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Zap className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.hooks')}
-                <FieldHint>{t('settings.hooksHint')}</FieldHint>
-              </label>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.hooks.enabled ?? true}
-                  onChange={(v) =>
-                    setSettings((s) => (s ? { ...s, hooks: { ...s.hooks, enabled: v } } : s))
-                  }
-                  title={t('settings.hooks')}
-                />
-              </span>
-            </div>
-          </div>
+            {/* 关于：版本号 + 仓库主页（服务端随 GET /settings 下发，只读展示）——恒排最后。 */}
+            <AboutSettingsSection version={version} repoUrl={repoUrl} />
 
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Power className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="flex items-center text-xs font-medium text-neutral-300">
-                {t('settings.launchOnLogin')}
-                <FieldHint>{t('settings.launchOnLoginHint')}</FieldHint>
-              </label>
-              <span className="ml-auto">
-                <Switch
-                  checked={settings?.startup?.launchOnLogin ?? false}
-                  onChange={(v) =>
-                    setSettings((s) => (s ? { ...s, startup: { launchOnLogin: v } } : s))
-                  }
-                  title={t('settings.launchOnLogin')}
-                />
-              </span>
-            </div>
-          </div>
-
-          {/* 对外访问地址：服务网络面信息（全部 IP × 已开协议），只读展示 + 逐行复制。 */}
-          {urls.length > 0 && (
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-                <Globe className="h-3.5 w-3.5 text-neutral-500" />
-                {t('settings.accessUrls')}
-                <FieldHint>{t('settings.accessUrlsHint')}</FieldHint>
-              </label>
-              <ul className="space-y-1">
-                {urls.map((u) => (
-                  <li key={u.url} className="flex items-center gap-1.5">
-                    <span
-                      className={
-                        u.protocol === 'https'
-                          ? 'rounded bg-emerald-500/15 px-1.5 py-0.5 text-10 font-medium text-emerald-400'
-                          : 'rounded bg-edge/[0.06] px-1.5 py-0.5 text-10 font-medium text-neutral-400'
-                      }
-                    >
-                      {u.scope === 'lan' ? t('settings.urlLan') : t('settings.urlLocal')} ·{' '}
-                      {u.protocol.toUpperCase()}
-                    </span>
-                    <code className="min-w-0 flex-1 truncate rounded bg-neutral-950 border border-edge/[0.06] px-2 py-1 text-11 text-neutral-300">
-                      {u.url}
-                    </code>
-                    <Tooltip label={t('common.copy')}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void copyText(u.url).then((ok) => {
-                            if (!ok) {
-                              show('error', t('common.copyFailed'));
-                              return;
-                            }
-                            setCopiedUrl(u.url);
-                            window.setTimeout(() => setCopiedUrl(null), 1500);
-                          });
-                        }}
-                        className="shrink-0 rounded p-1 text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800"
-                      >
-                        {copiedUrl === u.url ? (
-                          <span className="text-10 text-emerald-400">✓</span>
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                      </button>
-                    </Tooltip>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          </SettingsSection>
-
-          <SettingsSection id="data" icon={Database} title={t('settings.sectionData')} dirty={dirtySections.has('data')}>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Database className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.retentionDays')}
-              <FieldHint>{t('settings.retentionDaysHint')}</FieldHint>
-            </label>
-            <div className="flex items-center gap-2">
-              <NumberStepper
-                value={settings?.events?.retentionDays ?? DEFAULT_RETENTION_DAYS}
-                min={1}
-                max={3650}
-                onChange={(v) =>
-                  setSettings((s) => (s ? { ...s, events: { retentionDays: v } } : s))
-                }
-                title={t('settings.retentionDays')}
-              />
-              <span className="text-11 text-neutral-500">{t('settings.daysUnit')}</span>
-            </div>
-          </div>
-
-          {/* 对话附件存储清理（微信式）：总览大数字 + 图/文件占比条 + 「可安全清」
-              一键 + 按会话多选批量清 + 展开钻取按单件/分组删。每项先给「是什么、
-              多大、清了损什么」再动手；清理中显示进度。 */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
-              <Database className="h-3.5 w-3.5 text-neutral-500" />
-              {t('settings.cleanStorage')}
-              <FieldHint>{t('settings.cleanStorageHint')}</FieldHint>
-            </label>
-            {/* 这一段要等两枪统计回来；标题与说明常在，只有内容区盖蒙版 */}
-            <div className="relative min-h-16">
-              <div className="space-y-1.5" aria-hidden={storageLoading || undefined}>
-                {overview !== null && unref !== null && (
-                  <>
-
-              {/* 总览：大数字 + 图/文件占比条（微信存储页的形态） */}
-              <div className="rounded-lg border border-edge/[0.08] bg-neutral-950/60 p-2.5">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-lg font-semibold text-neutral-100">{fmtBytes(overview.total.bytes)}</span>
-                  <span className="text-11 text-neutral-500">
-                    {t('settings.cleanTotalStat', { n: overview.total.count })}
-                  </span>
-                </div>
-                {overview.total.bytes > 0 && (
-                  <div className="mt-2 space-y-1">
-                    <div className="flex h-1.5 overflow-hidden rounded-full bg-neutral-800">
-                      <span
-                        className="bg-sky-500/80"
-                        style={{ width: `${Math.max(overview.images.bytes > 0 ? 2 : 0, (overview.images.bytes / overview.total.bytes) * 100)}%` }}
-                      />
-                      <span
-                        className="bg-violet-500/80"
-                        style={{ width: `${Math.max(overview.files.bytes > 0 ? 2 : 0, (overview.files.bytes / overview.total.bytes) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-10 text-neutral-500">
-                      <span className="inline-flex items-center gap-1">
-                        <ImageIcon className="h-3 w-3 text-sky-400" />
-                        {t('settings.cleanImagesStat', { n: overview.images.count, size: fmtBytes(overview.images.bytes) })}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Paperclip className="h-3 w-3 text-violet-400" />
-                        {t('settings.cleanFilesStat', { n: overview.files.count, size: fmtBytes(overview.files.bytes) })}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 可安全清理：无引用件（历史气泡不受影响） */}
-              <div className="flex items-center gap-2">
-                <span className="text-11 text-neutral-400">
-                  {t('settings.cleanUnrefStat', { n: unref.count, size: fmtBytes(unref.bytes) })}
-                </span>
-                <span className="ml-auto flex items-center gap-2">
-                  {cleaning && cleaning.total > 1 && (
-                    <span className="text-11 text-blue-300">
-                      {t('settings.cleaningProgress', { done: cleaning.done, total: cleaning.total })}
-                    </span>
-                  )}
-                  {cleaning ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-300" />
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={unref.count === 0}
-                      onClick={() => setConfirmClean('unref')}
-                      className="rounded-lg bg-neutral-800 px-2.5 py-1 text-11 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40"
-                    >
-                      {t('settings.cleanUnrefBtn')}
-                    </button>
-                  )}
-                </span>
-              </div>
-
-              {/* 渲染块 fragment（模型产物，落 weave 数据目录）：与附件分开算、分开清 */}
-              {vizStats !== null && (
-                <div className="flex items-center gap-2">
-                  <span className="text-11 text-neutral-400">
-                    {t('settings.cleanVisualizationsStat', {
-                      n: vizStats.count,
-                      size: fmtBytes(vizStats.bytes),
-                    })}
-                  </span>
-                  <span className="ml-auto flex items-center gap-2">
-                    <span className="text-10 text-neutral-500">
-                      {t('settings.cleanVisualizationsUnrefStat', {
-                        n: vizStats.unreferenced.count,
-                        size: fmtBytes(vizStats.unreferenced.bytes),
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={vizStats.unreferenced.count === 0 || cleaning !== null}
-                      onClick={() => setConfirmClean('viz')}
-                      className="rounded-lg bg-neutral-800 px-2.5 py-1 text-11 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40"
-                    >
-                      {t('settings.cleanUnrefBtn')}
-                    </button>
-                  </span>
-                </div>
-              )}
-
-              {/* 按会话清理：多选 + 批量清；行可展开钻取单件 */}
-              {usage.length > 0 && (
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <p className="text-11 text-neutral-500">{t('settings.cleanBySession')}</p>
-                    {checked.size > 0 && cleaning === null && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClean('__batch__')}
-                        className="ml-auto rounded-lg bg-red-500/15 px-2.5 py-1 text-11 text-red-300 hover:bg-red-500/25"
-                      >
-                        {t('settings.cleanBatchBtn', { n: checked.size })}
-                      </button>
-                    )}
-                  </div>
-                  <ul className="max-h-56 space-y-1 overflow-y-auto pr-1">
-                    {usage.map((u) => {
-                      const isOpen = expanded === u.sessionId;
-                      return (
-                        <li key={u.sessionId} className="rounded bg-neutral-950 border border-edge/[0.06]">
-                          <div className="flex items-center gap-2 px-2 py-1">
-                            <input
-                              type="checkbox"
-                              checked={checked.has(u.sessionId)}
-                              onChange={(e) =>
-                                setChecked((prev) => {
-                                  const next = new Set(prev);
-                                  if (e.target.checked) next.add(u.sessionId);
-                                  else next.delete(u.sessionId);
-                                  return next;
-                                })
-                              }
-                              className="shrink-0 accent-blue-500"
-                              aria-label={sessionTitles.get(u.sessionId) ?? u.sessionId.slice(0, 8)}
-                            />
-                            <Tooltip label={isOpen ? t('settings.cleanCollapse') : t('settings.cleanExpand')}>
-                              <button
-                                type="button"
-                                onClick={() => toggleExpand(u.sessionId)}
-                                className="shrink-0 rounded p-0.5 text-neutral-500 hover:text-neutral-200"
-                              >
-                                {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                              </button>
-                            </Tooltip>
-                            <span className="min-w-0 flex-1 truncate text-11 text-neutral-300">
-                              {sessionTitles.get(u.sessionId) ?? u.sessionId.slice(0, 8)}
-                            </span>
-                            <span className="shrink-0 text-10 text-neutral-500">
-                              {t('settings.cleanSessionStat', { n: u.count, size: fmtBytes(u.bytes) })}
-                            </span>
-                            {cleaning ? (
-                              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-blue-300" />
-                            ) : (
-                              <Tooltip label={t('settings.cleanSessionDamage')}>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmClean(u.sessionId)}
-                                  className="shrink-0 rounded p-1 text-neutral-500 hover:bg-edge/[0.08] hover:text-red-400"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
-                              </Tooltip>
-                            )}
-                          </div>
-                          {isOpen && (
-                            <div className="border-t border-edge/[0.06] px-2 py-1.5">
-                              {detail === null ? (
-                                <Loader2 className="h-3 w-3 animate-spin text-neutral-500" />
-                              ) : detail.uploads.length === 0 ? (
-                                <p className="text-10 text-neutral-600">{t('settings.cleanDetailEmpty')}</p>
-                              ) : (
-                                <div className="space-y-1">
-                                  <div className="flex items-center gap-2">
-                                    <label className="flex cursor-pointer items-center gap-1 text-10 text-neutral-400">
-                                      <input
-                                        type="checkbox"
-                                        checked={
-                                          detail.uploads.length > 0 &&
-                                          detail.uploads.every((a) => detailChecked.has(a.id))
-                                        }
-                                        onChange={(e) =>
-                                          setDetailChecked(
-                                            e.target.checked
-                                              ? new Set(detail.uploads.map((a) => a.id))
-                                              : new Set(),
-                                          )
-                                        }
-                                        className="shrink-0 accent-blue-500"
-                                      />
-                                      {t('settings.cleanSelectAll')}
-                                    </label>
-                                    {[7, 30].map((d) => (
-                                      <button
-                                        key={d}
-                                        type="button"
-                                        onClick={() => {
-                                          setOlderDays(d);
-                                          selectOlderThan(d);
-                                        }}
-                                        className="rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200"
-                                      >
-                                        {t('settings.cleanOlderThan', { n: d })}
-                                      </button>
-                                    ))}
-                                    <NumberStepper
-                                      value={olderDays}
-                                      min={1}
-                                      onChange={(v) => {
-                                        setOlderDays(v);
-                                        selectOlderThan(v);
-                                      }}
-                                      title={t('settings.cleanOlderCustom')}
-                                    />
-                                  </div>
-                                  <ul className="max-h-40 space-y-0.5 overflow-y-auto">
-                                    {detail.uploads.map((a) => (
-                                      <li key={a.id} className="flex items-center gap-1.5">
-                                        <input
-                                          type="checkbox"
-                                          checked={detailChecked.has(a.id)}
-                                          onChange={(e) =>
-                                            setDetailChecked((prev) => {
-                                              const next = new Set(prev);
-                                              if (e.target.checked) next.add(a.id);
-                                              else next.delete(a.id);
-                                              return next;
-                                            })
-                                          }
-                                          className="shrink-0 accent-blue-500"
-                                        />
-                                        {isImageUpload(a) ? (
-                                          <img
-                                            src={`${API_BASE}/images/${a.id}`}
-                                            alt=""
-                                            className="h-5 w-5 shrink-0 rounded object-cover"
-                                            loading="lazy"
-                                          />
-                                        ) : (
-                                          <FileCode className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
-                                        )}
-                                        <span className="min-w-0 flex-1 truncate text-10 text-neutral-300">{a.name}</span>
-                                        <span className="shrink-0 text-10 text-neutral-500">{fmtTime(a.createdAt)}</span>
-                                        <span className="shrink-0 text-10 text-neutral-500">{fmtBytes(a.size ?? 0)}</span>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                  {detailChecked.size > 0 && cleaning === null && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void runRemoveIds([...detailChecked])}
-                                      className="rounded-lg bg-red-500/15 px-2 py-0.5 text-10 text-red-300 hover:bg-red-500/25"
-                                    >
-                                      {t('settings.cleanSelectedBtn', { n: detailChecked.size })}
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-                  </>
-                )}
-              </div>
-              {storageLoading ? (
-                <div
-                  role="status"
-                  className="absolute inset-0 flex items-center justify-center rounded-lg bg-neutral-900/75 backdrop-blur-[1px]"
-                >
-                  <Loader2 className="h-4 w-4 animate-spin text-blue-300" />
-                  <span className="sr-only">{t('common.loading')}</span>
-                </div>
-              ) : null}
-            </div>
-          </div>
-          </SettingsSection>
-
-          {/* 每日自动备份：设置 + 手动触发 + 包列表；备份中全屏 loading 由 App 层盖 */}
-          <BackupSection
-            value={settings?.backup ?? { enabled: true, hour: 1, includeHistory: false, retentionDays: 7 }}
-            onChange={(next) => setSettings((s) => (s ? { ...s, backup: next } : s))}
-            dirty={dirtySections.has('backup')}
-          />
-
-          <SettingsSection id="notify" icon={Bell} title={t('settings.sectionNotify')}>
-
-          {/* 推送通道（本浏览器开关，非 daemon 配置）：页面关掉后提醒仍能到达。 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Bell className="h-3.5 w-3.5 text-neutral-500" />
-              <label className="text-xs font-medium text-neutral-300">{t('settings.push')}</label>
-              <span className="ml-auto">
-                <Switch
-                  checked={pushState === 'on'}
-                  disabled={pushState == null || pushState === 'insecure' || pushState === 'unsupported'}
-                  onChange={onTogglePush}
-                  title={t('settings.push')}
-                />
-              </span>
-            </div>
-            <p className="text-11 text-neutral-500">
-              {pushState === 'insecure'
-                ? t('settings.pushInsecure')
-                : pushState === 'unsupported'
-                  ? t('settings.pushUnsupported')
-                  : t('settings.pushHint')}
-            </p>
-          </div>
-
-          {/* 外发提醒通道（企微/飞书/钉钉/邮件/微信转发）：与 Web Push 并行的一条腿。 */}
-          <NotifyChannelsSection />
-          </SettingsSection>
-
-          {/* 关于：版本号 + 仓库主页（服务端随 GET /settings 下发，只读展示）——恒排最后。 */}
-          {(version || repoUrl) && (
-            <SettingsSection id="about" icon={Info} title={t('settings.sectionAbout')}>
-              <div className="flex items-center gap-2 text-11 text-neutral-400">
-                {version && <span className="tabular-nums">weave v{version}</span>}
-                {repoUrl && (
-                  <a
-                    href={repoUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-neutral-500 hover:text-neutral-200"
-                  >
-                    <Github className="h-3 w-3" />
-                    <span className="truncate">{repoUrl.replace(/^https:\/\/github\.com\//, '')}</span>
-                  </a>
-                )}
-              </div>
-            </SettingsSection>
-          )}
-
-          {error && <p className="text-11 text-red-400 break-all">{error}</p>}
+            {displayError && <p className="text-11 text-red-400 break-all">{displayError}</p>}
           </div>
         </div>
-
-        {/* 清理确认：每项写清「清的是什么、损什么」（原生 confirm/alert 禁用）。 */}
-        <ConfirmDialog
-          open={confirmClean !== null}
-          title={t('settings.cleanConfirmTitle')}
-          message={
-            confirmClean === 'viz'
-              ? t('settings.cleanVisualizationsDamage', {
-                  n: vizStats?.unreferenced.count ?? 0,
-                  size: fmtBytes(vizStats?.unreferenced.bytes ?? 0),
-                })
-              : confirmClean === 'unref'
-              ? t('settings.cleanUnrefDamage', { n: unref?.count ?? 0, size: fmtBytes(unref?.bytes ?? 0) })
-              : confirmClean === '__batch__'
-                ? t('settings.cleanBatchDamage', {
-                    n: checked.size,
-                    size: fmtBytes(
-                      usage.filter((u) => checked.has(u.sessionId)).reduce((s, u) => s + u.bytes, 0),
-                    ),
-                  })
-                : t('settings.cleanSessionDamageMsg', {
-                    name: sessionTitles.get(confirmClean ?? '') ?? (confirmClean ?? '').slice(0, 8),
-                    n: usage.find((u) => u.sessionId === confirmClean)?.count ?? 0,
-                    size: fmtBytes(usage.find((u) => u.sessionId === confirmClean)?.bytes ?? 0),
-                  })
-          }
-          confirmLabel={t('settings.cleanConfirmBtn')}
-          onConfirm={() => {
-            if (confirmClean === 'viz') void runCleanupVisualizations();
-            else if (confirmClean === 'unref') void runCleanupUnref();
-            else if (confirmClean === '__batch__') void runCleanupChecked();
-            else if (confirmClean) void runCleanupSession(confirmClean);
-          }}
-          onClose={() => setConfirmClean(null)}
-        />
-
     </Dialog>
   );
 }

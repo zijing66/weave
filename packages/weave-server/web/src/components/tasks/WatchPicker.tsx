@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { NotifyChannelRow, NotifyTargets, SessionWatchRow, WatchOn } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { NumberStepper } from '@/components/ui/number-stepper';
-import { Tooltip } from '@/components/ui/tooltip';
-import { Overlay } from '@/components/ui/overlay';
+import { PickerDialog } from '@/components/picker/PickerDialog';
 import { NotifyChannelSelect } from './notify-channel-select';
 
 /** 可选触发类型（顺序即展示序）；标签/说明全走 i18n 表。 */
@@ -80,130 +79,112 @@ export function WatchPicker({
   };
 
   return (
-    <Overlay
-      open
+    <PickerDialog
       onClose={onClose}
-      containerClassName="inset-0 flex items-center justify-center p-4"
-      backdrop="bg-black/50"
+      title={`${t('tasks.watchPickerTitle')} · ${label}`}
+      closeLabel={t('tasks.messagesClose')}
     >
-      <div className="w-full max-w-sm rounded-xl border border-edge/[0.08] bg-neutral-900 p-3 shadow-mac">
-        <div className="flex items-center justify-between gap-2 pb-2">
-          <p className="min-w-0 truncate text-xs font-medium text-neutral-200">
-            {t('tasks.watchPickerTitle')} · {label}
-          </p>
-          <Tooltip label={t('tasks.messagesClose')}>
-            <button
-              type="button"
-              aria-label={t('tasks.messagesClose')}
-              onClick={onClose}
-              className="rounded p-0.5 text-neutral-500 hover:text-neutral-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-        </div>
-        <p className="pb-2 text-11 leading-relaxed text-neutral-500">
-          {t('tasks.watchPickerHint')}
-        </p>
-        <ul className="space-y-1">
-          {KINDS.map((kind) => {
-            const on = selected.has(kind);
-            return (
-              <li key={kind}>
-                <button
-                  type="button"
-                  onClick={() => toggle(kind)}
+      <p className="pb-2 text-11 leading-relaxed text-neutral-500">
+        {t('tasks.watchPickerHint')}
+      </p>
+      <ul className="space-y-1">
+        {KINDS.map((kind) => {
+          const on = selected.has(kind);
+          return (
+            <li key={kind}>
+              <button
+                type="button"
+                onClick={() => toggle(kind)}
+                className={cn(
+                  'flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                  on
+                    ? 'border-amber-400/40 bg-amber-500/10'
+                    : 'border-edge/[0.06] bg-edge/[0.02] hover:border-edge/[0.16] hover:bg-edge/[0.06]',
+                )}
+              >
+                <span
                   className={cn(
-                    'flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
-                    on
-                      ? 'border-amber-400/40 bg-amber-500/10'
-                      : 'border-edge/[0.06] bg-edge/[0.02] hover:border-edge/[0.16] hover:bg-edge/[0.06]',
+                    'mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                    on ? 'border-amber-400 bg-amber-500 text-black' : 'border-edge/20',
                   )}
                 >
-                  <span
-                    className={cn(
-                      'mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                      on ? 'border-amber-400 bg-amber-500 text-black' : 'border-edge/20',
-                    )}
-                  >
-                    {on && <Check className="h-2.5 w-2.5" />}
+                  {on && <Check className="h-2.5 w-2.5" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs text-neutral-200">{t(KIND_LABEL[kind])}</span>
+                  <span className="mt-0.5 block text-10 text-neutral-500">
+                    {t(KIND_HINT[kind])}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs text-neutral-200">{t(KIND_LABEL[kind])}</span>
-                    <span className="mt-0.5 block text-10 text-neutral-500">
-                      {t(KIND_HINT[kind])}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {/* 提醒次数：数字 = 命中该次数后失效（所有已选类型共用一个计数）；
-            勾了「持久化」= 不自动失效。 */}
-        <div className="mt-3 flex items-center gap-2 border-t border-edge/[0.06] pt-2.5">
-          <span className="text-11 text-neutral-400">
-            {t(current ? 'tasks.watchTimesLeft' : 'tasks.watchTimes')}
-          </span>
-          <NumberStepper
-            value={times}
-            min={1}
-            max={100}
-            disabled={persistent}
-            onChange={setTimes}
-            title={t(current ? 'tasks.watchTimesLeft' : 'tasks.watchTimes')}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {/* 提醒次数：数字 = 命中该次数后失效（所有已选类型共用一个计数）；
+          勾了「持久化」= 不自动失效。 */}
+      <div className="mt-3 flex items-center gap-2 border-t border-edge/[0.06] pt-2.5">
+        <span className="text-11 text-neutral-400">
+          {t(current ? 'tasks.watchTimesLeft' : 'tasks.watchTimes')}
+        </span>
+        <NumberStepper
+          value={times}
+          min={1}
+          max={100}
+          disabled={persistent}
+          onChange={setTimes}
+          title={t(current ? 'tasks.watchTimesLeft' : 'tasks.watchTimes')}
+        />
+        <label className="flex cursor-pointer items-center gap-1 text-11 text-neutral-300">
+          <input
+            type="checkbox"
+            checked={persistent}
+            onChange={(e) => setPersistent(e.target.checked)}
+            className="h-3 w-3 accent-blue-500"
           />
-          <label className="flex cursor-pointer items-center gap-1 text-11 text-neutral-300">
-            <input
-              type="checkbox"
-              checked={persistent}
-              onChange={(e) => setPersistent(e.target.checked)}
-              className="h-3 w-3 accent-blue-500"
-            />
-            {t('tasks.watchPersistent')}
-          </label>
-        </div>
-        <div className="mt-2 flex gap-1.5">
+          {t('tasks.watchPersistent')}
+        </label>
+      </div>
+      <div className="mt-2 flex gap-1.5">
+        <button
+          type="button"
+          disabled={busy || selected.size === 0}
+          onClick={() =>
+            onSubscribe(
+              KINDS.filter((k) => selected.has(k)),
+              persistent ? null : times,
+            )
+          }
+          className="flex-1 rounded bg-blue-600/80 px-2.5 py-1 text-11 font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+        >
+          {t(current ? 'tasks.watchUpdate' : 'tasks.watchSubscribe')}
+        </button>
+        {current && (
           <button
             type="button"
-            disabled={busy || selected.size === 0}
-            onClick={() =>
-              onSubscribe(
-                KINDS.filter((k) => selected.has(k)),
-                persistent ? null : times,
-              )
-            }
-            className="flex-1 rounded bg-blue-600/80 px-2.5 py-1 text-11 font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-40"
+            disabled={busy}
+            onClick={onUnwatch}
+            className="rounded border border-edge/[0.08] px-2.5 py-1 text-11 text-neutral-300 transition-colors hover:border-red-400/40 hover:text-red-300 disabled:opacity-40"
           >
-            {t(current ? 'tasks.watchUpdate' : 'tasks.watchSubscribe')}
+            {t('tasks.watchUnwatch')}
           </button>
-          {current && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onUnwatch}
-              className="rounded border border-edge/[0.08] px-2.5 py-1 text-11 text-neutral-300 transition-colors hover:border-red-400/40 hover:text-red-300 disabled:opacity-40"
-            >
-              {t('tasks.watchUnwatch')}
-            </button>
-          )}
-        </div>
-        {onSaveChannels && (
-          <div className="mt-3 space-y-1.5 border-t border-edge/[0.06] pt-2.5">
-            <p className="text-11 font-medium text-neutral-300">{t('tasks.notifyChannelsSection')}</p>
-            <p className="text-10 leading-relaxed text-neutral-500">{t('tasks.notifyChannelsSectionHint')}</p>
-            <NotifyChannelSelect
-              channels={channels ?? null}
-              value={channelIds ?? null}
-              onChange={(ids) => onSaveChannels(ids, channelTargets ?? null)}
-              targets={channelTargets ?? null}
-              onTargetsChange={(targets) => onSaveChannels(channelIds ?? null, targets)}
-              allowInherit
-              disabled={channelSaveDisabled}
-            />
-          </div>
         )}
       </div>
-    </Overlay>
+      {onSaveChannels && (
+        <div className="mt-3 space-y-1.5 border-t border-edge/[0.06] pt-2.5">
+          <p className="text-11 font-medium text-neutral-300">{t('tasks.notifyChannelsSection')}</p>
+          <p className="text-10 leading-relaxed text-neutral-500">{t('tasks.notifyChannelsSectionHint')}</p>
+          <NotifyChannelSelect
+            channels={channels ?? null}
+            value={channelIds ?? null}
+            onChange={(ids) => onSaveChannels(ids, channelTargets ?? null)}
+            targets={channelTargets ?? null}
+            onTargetsChange={(targets) => onSaveChannels(channelIds ?? null, targets)}
+            allowInherit
+            disabled={channelSaveDisabled}
+          />
+        </div>
+      )}
+    </PickerDialog>
   );
 }
