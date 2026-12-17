@@ -119,7 +119,7 @@ describe('CODEX_CONFIG gateway（网关子面）', () => {
   it('apply：model_providers[weave-gateway] 条目 + model_provider 指针 + model', () => {
     const gw = CODEX_CONFIG.gateway!;
     expect(gw.file).toBe('user');
-    expect(gw.wireFormats.map((w) => w.id)).toEqual(['responses', 'chat']);
+    expect(gw.wireFormats.map((w) => w.id)).toEqual(['responses']);
     const out = gw.apply({
       view: { model_provider: 'openai', model_providers: { openai: { name: 'o' } } },
       baseUrl: 'https://gw',
@@ -148,12 +148,21 @@ describe('CODEX_CONFIG gateway（网关子面）', () => {
     expect(partial.state).toBe('pending');
   });
 
-  it('wireFormat 表外值回落 responses；缺 baseUrl 原样返回', () => {
+  it('wireFormat 恒写 responses（存量 chat 归一）；缺 baseUrl 原样返回', () => {
     const gw = CODEX_CONFIG.gateway!;
-    const out = gw.apply({ view: {}, baseUrl: 'u', authToken: '', wireFormat: 'bogus' });
-    expect(out.values.model_providers['weave-gateway'].wire_api).toBe('responses');
+    const legacy = gw.apply({ view: {}, baseUrl: 'u', authToken: '', wireFormat: 'chat' });
+    expect(legacy.values.model_providers['weave-gateway'].wire_api).toBe('responses');
     const unchanged = gw.apply({ view: { keep: 1 }, baseUrl: '', authToken: 'k', wireFormat: 'responses' });
     expect(unchanged.values).toEqual({ keep: 1 });
+  });
+
+  it('current：存量 wire_api = chat 读回 responses', () => {
+    const gw = CODEX_CONFIG.gateway!;
+    const cur = gw.current({
+      model_provider: 'weave-gateway',
+      model_providers: { 'weave-gateway': { base_url: 'u', wire_api: 'chat', experimental_bearer_token: 't' } },
+    });
+    expect(cur).toEqual({ baseUrl: 'u', authToken: 't', wireFormat: 'responses' });
   });
 
   it('apply 带 models 清单（单值制）：tier=default 优先、否则首条；model 单值优先', () => {    const gw = CODEX_CONFIG.gateway!;

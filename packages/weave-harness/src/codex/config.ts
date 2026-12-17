@@ -162,13 +162,11 @@ function codexProjectKey(dir: string): string {
 }
 
 /** 网关子面：`model_providers['weave-gateway']` 条目 + `model_provider` 指针，
- * user 档（config.toml）。线格式词表 = codex-rs 的 wire_api 两值。 */
+ * user 档（config.toml）。线格式词表 = catalog 的 wire_api 选项（codex 0.174 起
+ * 只剩 responses，chat 会让宿主启动即报错，存量值一律归一）。 */
 const GATEWAY: ConfigGatewaySurface = {
   file: 'user',
-  wireFormats: [
-    { id: 'responses', label: 'Responses API' },
-    { id: 'chat', label: 'Chat Completions' },
-  ],
+  wireFormats: [{ id: 'responses', label: 'Responses API' }],
   defaultWireFormat: 'responses',
   // codex 无多模型键组（model_catalog_json 是读侧文件）——清单只作候选，激活写一个 model 键。
   singleModelField: true,
@@ -188,7 +186,7 @@ const GATEWAY: ConfigGatewaySurface = {
     return { state: 'pending', detail: url ? 'model_provider not pointed' : undefined };
   },
 
-  apply({ view, baseUrl, authToken, model, models, wireFormat }) {
+  apply({ view, baseUrl, authToken, model, models }) {
     if (!baseUrl) return { values: view };
     const providers = {
       ...(isPlainObject(view['model_providers']) ? (view['model_providers'] as Record<string, unknown>) : {}),
@@ -197,7 +195,7 @@ const GATEWAY: ConfigGatewaySurface = {
       ...(isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : {}),
       name: 'weave gateway',
       base_url: baseUrl,
-      wire_api: wireFormat === 'responses' || wireFormat === 'chat' ? wireFormat : 'responses',
+      wire_api: 'responses',
       requires_openai_auth: false,
       ...(authToken ? { experimental_bearer_token: authToken } : {}),
     };
@@ -216,7 +214,7 @@ const GATEWAY: ConfigGatewaySurface = {
     return {
       baseUrl: entry['base_url'],
       authToken: token,
-      wireFormat: entry['wire_api'] === 'chat' ? 'chat' : 'responses',
+      wireFormat: 'responses',
     };
   },
 
