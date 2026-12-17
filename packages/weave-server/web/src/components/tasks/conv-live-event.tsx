@@ -1,27 +1,8 @@
 import type { HookEventRow } from '@/lib/api';
 import { collapseDiff, diffLines } from '@/lib/text-diff';
 import { DiffRows } from '@/components/ui/diff-rows';
-import { EVENT_TYPE_STYLES, formatTime, parseDetail, summarizeEvent } from '@/lib/hook-payload';
+import { diffPairOf, EVENT_TYPE_STYLES, formatTime, parseDetail, summarizeEvent } from '@/lib/hook-payload';
 import { cn } from '@/lib/utils';
-
-/** tool_input 里抓 diff 对：Edit/MultiEdit 的 old_string/new_string、Write 的
- *  旧内容（toolResponse.prepend）与新 content。抓得到才出 diff 块。 */
-function diffPairOf(e: HookEventRow): { before: string; after: string } | null {
-  const d = parseDetail(e.payload);
-  const input = (d.toolInput ?? {}) as Record<string, unknown>;
-  const response = (d.toolResponse ?? {}) as Record<string, unknown>;
-  const s = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-  if (d.toolName === 'Edit' || d.toolName === 'MultiEdit') {
-    const before = s(input.old_string);
-    const after = s(input.new_string);
-    if (before != null || after != null) return { before: before ?? '', after: after ?? '' };
-  }
-  if (d.toolName === 'Write') {
-    const after = s(input.content);
-    if (after != null) return { before: s(response.prepend) ?? '', after };
-  }
-  return null;
-}
 
 /** 展开面里的一条事件：类型徽标 + 时刻 + 具体内容。tool 事件摆命令/文件路径/
  *  工具参数；Edit/Write 摆 diff（增行绿、删行红）；无正文的给类型名。 */

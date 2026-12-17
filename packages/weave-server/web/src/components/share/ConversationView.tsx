@@ -6,9 +6,9 @@ import { promptOf, turnSummaryOf, formatStamp, summarizeEvent } from '@/lib/hook
 import { Skeleton } from '@/components/ui/skeleton';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { API_BASE } from '@/lib/api';
-import { conversationOf, imageMarkerSegments, withNarration } from '@/components/tasks/conv-model';
+import { conversationOf, imageMarkerSegments, insertLiveEntries, liveEntriesOf, withNarration } from '@/components/tasks/conv-model';
 import { convUnits, NarrationStack } from '@/components/tasks/conv-stack';
-import { Collapsible, ImageLightbox } from '@/components/tasks/conv-widgets';
+import { Collapsible, ConvDiff, ImageLightbox } from '@/components/tasks/conv-widgets';
 import { isImageUpload } from '@/components/tasks/attach';
 import type { HookEventRow, UploadFile } from '@/lib/api';
 import { STALL_SHOW_AFTER_S } from './share-data';
@@ -59,10 +59,11 @@ export function ConversationView({
   const coarse = useIsCoarsePointer();
 
   // 与主对话同一渲染链：events → conversationOf → withNarration（过程输出并入）
-  // → convUnits（连续旁白折叠层）。只读面 selecting 恒 false。
+  // → live 事件条目（工具调用气泡）→ convUnits（连续旁白折叠层）。只读面 selecting 恒 false。
   const entries = useMemo(() => {
-    return lifecycle ? withNarration(conversationOf(events, lifecycle, compaction), narration ?? null) : [];
-  }, [events, narration, lifecycle, compaction]);
+    const base = lifecycle ? withNarration(conversationOf(events, lifecycle, compaction), narration ?? null) : [];
+    return live && live.length > 0 ? insertLiveEntries(base, liveEntriesOf(live)) : base;
+  }, [events, narration, lifecycle, compaction, live]);
   const units = useMemo(() => convUnits(entries), [entries]);
   // 新消息钉底：仅当**渲染单元数**增加且用户已在底部附近才滚——events.length
   // 每拍微变（旁白键合并/翻页批注入）都触发 scrollIntoView 会表现为反复从头滚
@@ -250,21 +251,32 @@ export function ConversationView({
             <div key={m.key} className="flex items-end justify-start gap-1">
               <div
                 className={`min-w-0 max-w-[92%] rounded-lg border px-2 py-1.5 ${
-                  m.failed ? 'border-red-500/40 bg-red-950' : 'border-edge/[0.1] bg-neutral-900'
+                  m.failed
+                    ? 'border-red-500/40 bg-red-950'
+                    : m.toolCall === true
+                      ? 'border-teal-500/30 bg-teal-950'
+                      : 'border-edge/[0.1] bg-neutral-900'
                 }`}
               >
                 <div className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
                   {formatStamp(m.at)}
                   {m.narration === true && (
-                    <span className="shrink-0 rounded bg-neutral-500/15 px-1 py-px text-10 font-medium text-neutral-400">
-                      {t('tasks.convNarration')}
+                    <span
+                      className={`shrink-0 rounded px-1 py-px text-10 font-medium ${
+                        m.toolCall === true
+                          ? 'bg-teal-500/15 text-teal-300'
+                          : 'bg-neutral-500/15 text-neutral-400'
+                      }`}
+                    >
+                      {t(m.toolCall === true ? 'tasks.tool_call' : 'tasks.convNarration')}
                     </span>
                   )}
                 </div>
                 <Collapsible text={m.text} open={isOpen(m.key)} onToggle={() => toggleOpen(m.key)} disabled={false}>
                   <div className="[&_p]:whitespace-pre-wrap">
-                    <AssistantMarkdown text={m.text} />
+                    <AssistantMarkdown text={m.text} compact={m.toolCall === true} />
                   </div>
+                  {m.diff && <ConvDiff diff={m.diff} />}
                 </Collapsible>
               </div>
             </div>

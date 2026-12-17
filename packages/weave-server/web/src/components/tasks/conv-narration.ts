@@ -56,7 +56,7 @@ export function reconcileNarrationSegs(
   segs: readonly NarrationSeg[],
 ): ConvEntry[] {
   return insertNarrationSegs(
-    entries.filter((e) => e.narration !== true && e.narrated !== true),
+    entries.filter((e) => e.live === true || (e.narration !== true && e.narrated !== true)),
     segs,
   );
 }
@@ -147,15 +147,21 @@ export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
     out[j] = promoted;
     i = j + 1;
   }
-  // 降级路径
+  // 降级路径（live 事件条目不是转录旁白，不参与升格）
   for (let i = 0; i < out.length; i += 1) {
-    if (out[i]!.role !== 'assistant' || out[i]!.narration !== true || out[i]!.turnIndex !== undefined)
+    if (
+      out[i]!.role !== 'assistant' ||
+      out[i]!.narration !== true ||
+      out[i]!.live === true ||
+      out[i]!.turnIndex !== undefined
+    )
       continue;
     let j = i;
     while (
       j + 1 < out.length &&
       out[j + 1]!.role === 'assistant' &&
       out[j + 1]!.narration === true &&
+      out[j + 1]!.live !== true &&
       out[j + 1]!.turnIndex === undefined
     )
       j += 1;
@@ -193,7 +199,7 @@ function dedupeNarrationClose(entries: ConvEntry[]): ConvEntry[] {
     let claimed = 0;
     for (let j = i - 1; j >= 0; j--) {
       const e = out[j]!;
-      if (e.role !== 'assistant' || (e.narration !== true && e.narrated !== true)) continue;
+      if (e.role !== 'assistant' || e.live === true || (e.narration !== true && e.narrated !== true)) continue;
       if (e.text.replace(/\s+/g, ' ').trim() !== key) continue;
       if (e.tokens && close.tokens === undefined) out[i] = { ...close, tokens: e.tokens };
       out.splice(j, 1);

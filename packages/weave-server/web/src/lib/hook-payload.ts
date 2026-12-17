@@ -9,6 +9,17 @@ export interface EventDetail {
   transcriptPath: string | null;
 }
 
+/** live 事件型（mirror server ingest-handler 的 LIVE_EVENT_TYPES）：摘要非空、
+ *  进过程输出气泡的那批。 */
+export const LIVE_EVENT_TYPES: readonly string[] = [
+  'UserPromptSubmit',
+  'PreToolUse',
+  'PostToolUse',
+  'Notification',
+  'SubagentStop',
+  'ErrorMessage',
+];
+
 /** 解析 payload JSON；坏 JSON 返回全 null（不抛）。 */
 export function parseDetail(payload: string): EventDetail {
   try {
@@ -24,6 +35,25 @@ export function parseDetail(payload: string): EventDetail {
   } catch {
     return { toolName: null, toolInput: null, toolResponse: null, cwd: null, transcriptPath: null };
   }
+}
+
+/** tool_input 里抓 diff 对：Edit/MultiEdit 的 old_string/new_string、Write 的
+ *  旧内容（toolResponse.prepend）与新 content。抓得到才出 diff 块。 */
+export function diffPairOf(event: HookEventRow): { before: string; after: string } | null {
+  const d = parseDetail(event.payload);
+  const input = (d.toolInput ?? {}) as Record<string, unknown>;
+  const response = (d.toolResponse ?? {}) as Record<string, unknown>;
+  const s = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  if (d.toolName === 'Edit' || d.toolName === 'MultiEdit') {
+    const before = s(input.old_string);
+    const after = s(input.new_string);
+    if (before != null || after != null) return { before: before ?? '', after: after ?? '' };
+  }
+  if (d.toolName === 'Write') {
+    const after = s(input.content);
+    if (after != null) return { before: s(response.prepend) ?? '', after };
+  }
+  return null;
 }
 
 /** 事件类型 → Badge 配色（任务视图事件链节点/日志共用）。 */

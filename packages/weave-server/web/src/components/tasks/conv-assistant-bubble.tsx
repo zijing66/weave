@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { ConvRowGate } from './conv-row-gate';
-import { CheckBox, Collapsible, RawTextButton } from './conv-widgets';
+import { CheckBox, Collapsible, ConvDiff, RawTextButton } from './conv-widgets';
 import { VizSegments } from './VisualizationFrame';
 import { WidgetBubbles } from './WidgetFrame';
 
@@ -180,19 +180,30 @@ export function ConvAssistantBubble({
                     <VizSegments
                       segments={vizSegs}
                       markdown={(text) => (
-                        <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={mode === 'rich'} />
+                        <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={mode === 'rich'} compact={m.toolCall === true} />
                       )}
                     />
                   ) : (
                     <div className="[&_p]:whitespace-pre-wrap">
-                      <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={mode === 'rich'} />
+                      <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={mode === 'rich'} compact={m.toolCall === true} />
                     </div>
                   )}
+                  {m.diff && <ConvDiff diff={m.diff} />}
                 </Collapsible>
                   ) : (
                     // 未激活（滚动中/未进视口）：纯文本占位，可选中可搜索，
                     // 不解析 markdown、不识别路径——重活等视口稳定再做。
-                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-200">{m.text}</p>
+                    <>
+                      <p
+                        className={cn(
+                          'whitespace-pre-wrap break-words text-neutral-200',
+                          m.toolCall === true ? 'text-11 leading-4' : 'text-xs leading-relaxed',
+                        )}
+                      >
+                        {m.text}
+                      </p>
+                      {m.diff && <ConvDiff diff={m.diff} />}
+                    </>
                   )}
                 </>
               )}

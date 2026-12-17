@@ -4,7 +4,7 @@ import { hasPathLike } from '@/components/ui/path-links';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
-import { CheckBox, Collapsible, RawTextButton } from './conv-widgets';
+import { CheckBox, Collapsible, ConvDiff, RawTextButton } from './conv-widgets';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
@@ -37,6 +37,7 @@ export type StackUnit =
 export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
   const units: StackUnit[] = [];
   let cur: ConvEntry[] = [];
+  let curKind: 'narration' | 'live' | null = null;
   const flush = (): void => {
     if (cur.length === 0) return;
     if (cur.length === 1) {
@@ -50,13 +51,22 @@ export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
       });
     }
     cur = [];
+    curKind = null;
   };
   for (const e of entries) {
-    if (e.role === 'assistant' && e.narration === true) {
+    const kind =
+      e.role === 'assistant' && e.narration === true ? (e.live === true ? 'live' : 'narration') : null;
+    if (kind !== null && (cur.length === 0 || kind === curKind)) {
       cur.push(e);
+      curKind = kind;
     } else {
       flush();
-      units.push({ kind: 'entry', entry: e });
+      if (kind !== null) {
+        cur.push(e);
+        curKind = kind;
+      } else {
+        units.push({ kind: 'entry', entry: e });
+      }
     }
   }
   flush();
@@ -456,6 +466,7 @@ export function NarrationStack({
               open={isOpen(seg.key)}
               onToggle={() => toggleOpen(seg.key)}
               disabled={selecting}
+              centerShift={-(edgeLayersOf(n) * EDGE_X) / 2}
             >
               {/* raw = 原样文本（引用行/记号按原文，不切段不排 md）；
                   md/rich 才按渲染块切段，rich 时路径出 chip——与 assistant 气泡同口径 */}
@@ -465,17 +476,28 @@ export function NarrationStack({
                 <VizSegments
                   segments={vizSegs}
                   markdown={(text) => (
-                    <AssistantMarkdown text={text} pathSessionId={previewable ? sessionId : undefined} richPaths={segModeOf === 'rich'} />
+                    <AssistantMarkdown text={text} pathSessionId={previewable ? sessionId : undefined} richPaths={segModeOf === 'rich'} compact={seg.toolCall === true} />
                   )}
                 />
               ) : (
                 <div className="[&_p]:whitespace-pre-wrap">
-                  <AssistantMarkdown text={seg.text} pathSessionId={previewable ? sessionId : undefined} richPaths={segModeOf === 'rich'} />
+                  <AssistantMarkdown text={seg.text} pathSessionId={previewable ? sessionId : undefined} richPaths={segModeOf === 'rich'} compact={seg.toolCall === true} />
                 </div>
               )}
+              {seg.diff && <ConvDiff diff={seg.diff} />}
             </Collapsible>
             ) : (
-              <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-neutral-200">{seg.text}</p>
+              <>
+                <p
+                  className={cn(
+                    'whitespace-pre-wrap break-words text-neutral-200',
+                    seg.toolCall === true ? 'text-11 leading-4' : 'text-xs leading-relaxed',
+                  )}
+                >
+                  {seg.text}
+                </p>
+                {seg.diff && <ConvDiff diff={seg.diff} />}
+              </>
             )}
           </div>
         </div>

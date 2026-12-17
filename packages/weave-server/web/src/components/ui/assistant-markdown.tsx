@@ -28,17 +28,21 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   text,
   pathSessionId,
   richPaths,
+  compact,
 }: {
   text: string;
   /** 传了才启用路径识别（点击按该会话 cwd 定基验证）；不传 = 纯文本渲染。 */
   pathSessionId?: string;
   /** 富预览（气泡级开关）：识别到的路径下方内嵌文件卡片。默认关。 */
   richPaths?: boolean;
+  /** 紧凑字号（工具调用气泡用）：正文 11px，与 raw 原样文本同档。 */
+  compact?: boolean;
 }) {
   return (
     <div
       className={
-        'text-xs leading-relaxed text-neutral-200 ' +
+        (compact ? 'text-11 leading-4 ' : 'text-xs leading-relaxed ') +
+        'text-neutral-200 ' +
         '[&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 ' +
         '[&_strong]:font-semibold [&_strong]:text-neutral-100 [&_em]:italic ' +
         '[&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 ' +

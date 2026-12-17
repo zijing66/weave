@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, type HarnessDescriptor } from '@/lib/api';
-import { summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
+import { LIVE_EVENT_TYPES, summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { subscribeHook, subscribePush, subscribeSseConnection, sseConnected, type HookFrame } from '@/lib/sse';
 import { isCompactionEnd } from '@/lib/harness-catalog-core';
 import type { SessionStatus } from './session-status';
@@ -12,9 +12,11 @@ import {
   isGenerating,
   isNarrating,
   failedTail,
+  insertLiveEntries,
   insertNarrationSegs,
   liveEntriesOf,
   mergeNewestPage,
+  oldestLiveEventId,
   promoteNarration,
   reconcileNarrationSegs,
   removableOf,
@@ -34,6 +36,8 @@ import {
 import {
   CONV_PAGE,
   convKeys,
+  LIVE_HISTORY_FETCH,
+  LIVE_PAGE,
   useConvAuxQueries,
   useConvLiveQuery,
   useConvMessagesQuery,
@@ -115,9 +119,33 @@ export function useConvThread(deps: {
   }, [sessionId]);
   /** 更早的那头翻到底了（事件保留期的起点）。 */
   const [headDone, setHeadDone] = useState(false);
+  /** live 事件那一路还有更早的可翻（对话页到头也要放开向上翻页）。 */
+  const liveMoreRef = useRef(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
+  /** live 事件历史对账：拉最近一窗 live 事件并进 entries（缓存与实时同一条链路）。 */
+  const syncLive = useCallback(async (): Promise<void> => {
+    try {
+      const rows = await api.listSessionHooks(
+        projectId,
+        sessionId,
+        LIVE_HISTORY_FETCH,
+        undefined,
+        LIVE_EVENT_TYPES,
+      );
+      const live = liveEntriesOf(rows);
+      if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
+      // 窗口拉满 = 还有更早的 live 事件可翻：对话页已到头也放开向上翻页。
+      liveMoreRef.current = rows.length >= LIVE_HISTORY_FETCH;
+      if (liveMoreRef.current) setHeadDone(false);
+    } catch {
+      // 装饰面：取不到不报错
+    }
+  }, [projectId, sessionId]);
+  useEffect(() => {
+    void syncLive();
+  }, [syncLive]);
 
   // 旁白：转录补采的中间 assistant 输出——并进 entries（narration 条目），
   // 这里只留全量对账的合并入口（SSE 增量与缓存同走 entries）。
@@ -167,7 +195,7 @@ export function useConvThread(deps: {
   useEffect(() => {
     const data = newestQuery.data;
     if (!data) return;
-    setHeadDone(data.headDone);
+    setHeadDone(data.headDone && !liveMoreRef.current);
     setEntries((prev) => mergeNewestPage(prev ?? [], data.page));
     setError(null);
   }, [newestQuery.data]);
@@ -225,10 +253,11 @@ export function useConvThread(deps: {
       void queryClient.invalidateQueries({ queryKey: convKeys.messages(sessionId), exact: true });
       void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
       void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
+      void syncLive();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [queryClient, sessionId]);
+  }, [queryClient, sessionId, syncLive]);
 
   // SSE 断→通补拍：daemon 热重启窗口（tsx watch 数秒）里 EventSource 自带重连，
   // 但 connected 未翻转时订阅者收不到「恢复」——sse.ts 在每次 onopen（含重连）
@@ -242,8 +271,9 @@ export function useConvThread(deps: {
         // 重连沿对账滚动带素材：断流期间的 event.ingested 帧可能漏（素材窗口现
         // 在靠帧直写增量维护），拉一页全量对齐——装饰面，一拍即回。
         void refreshLive();
+        void syncLive();
       }),
-    [queryClient, refreshLive, sessionId],
+    [queryClient, refreshLive, sessionId, syncLive],
   );
 
   // SSE：对话帧（开/闭轮、压缩收尾、回执）**即到即拉**——回合中每条工具事件帧
@@ -298,7 +328,10 @@ export function useConvThread(deps: {
         const preQWanted = wantPreQ;
         wantMessages = wantLive = wantPlan = wantPreQ = false;
         if (messages) void queryClient.invalidateQueries({ queryKey: convKeys.messages(sessionId), exact: true });
-        if (live) void refreshLive();
+        if (live) {
+          void refreshLive();
+          void syncLive();
+        }
         if (planWanted) void queryClient.invalidateQueries({ queryKey: convKeys.plan(sessionId), exact: true });
         if (preQWanted) void queryClient.invalidateQueries({ queryKey: convKeys.preQuestion(sessionId), exact: true });
       }, 500);
@@ -311,7 +344,9 @@ export function useConvThread(deps: {
         if (f.eventId !== undefined && f.eventType && f.livePayload) {
           // 滚动带数据进帧：当场并进素材窗（capFields 裁过的入库原文，直接出摘要），
           // 免回查 GET——回查降为轮边界与重连沿的对账。
-          absorbLive(f.eventId, f.eventType, f.livePayload);
+          const row = absorbLive(f.eventId, f.eventType, f.livePayload, f.at);
+          const live = liveEntriesOf([row]);
+          if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
         } else {
           // 无素材帧（帧早于服务端升级 / 未带 payload 的事件型）：按旧路回查。
           wantLive = true;
@@ -357,7 +392,7 @@ export function useConvThread(deps: {
       off();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [absorbLive, compaction, harness, lifecycle, queryClient, refreshLive, resetLive, sessionId, setMessages]);
+  }, [absorbLive, compaction, harness, lifecycle, queryClient, refreshLive, resetLive, sessionId, setEntries, setMessages, syncLive]);
 
   // 旁白增量帧：daemon 的监视器从转录新字节里认出新段即推过来，按稳定键并进
   // entries（亚秒进场，不重拉不轮询；同键覆盖 = 同一段，帧先到、全量拉后到
@@ -478,18 +513,11 @@ export function useConvThread(deps: {
     return null;
   }, [liveEvents, liveAnchor]);
   const liveText = liveEvent ? summarizeEvent(liveEvent).trim() : null;
-  /** 生成中事件的气泡化（复用过程输出叠层）：只在生成中、且本轮锚在手时挂出。
-   *  只并入 visible、不进 thread——tail 仍是用户那条，generating 判据不被自己打断。 */
-  const liveEntries = useMemo(
-    () => (generating && liveAnchor > 0 ? liveEntriesOf(liveEvents, liveAnchor) : []),
-    [generating, liveEvents, liveAnchor],
-  );
   /** 尾部签名 = 尾条 + 队列尾行 + 在途尾行：「生成中…」那行一出现也是尾部进了新内容，
    *  只认尾条键会让刚发送时气泡滚到了底、提示行却留在视口外（下次打开才对）；刚发出的
-   *  消息先以队列气泡露面，那一行也是尾部。生成中的 live 气泡也算尾部（新事件到达即跟随）。 */
-  const liveTailKey = liveEntries[liveEntries.length - 1]?.key ?? '';
+   *  消息先以队列气泡露面，那一行也是尾部。live 事件条目也在 thread 里，tail 随它走。 */
   const queueSig = outbox.map((m) => `${m.id}:${m.status}${m.stalled === true ? '!' : ''}`).join(',');
-  const tailSig = `${tail?.key ?? ''}|${liveTailKey}|${queueSig}|${generating ? 'g' : ''}${interrupted ? 'i' : ''}${
+  const tailSig = `${tail?.key ?? ''}|${queueSig}|${generating ? 'g' : ''}${interrupted ? 'i' : ''}${
     answerPending ? 'a' : ''
   }`;
 
@@ -513,19 +541,27 @@ export function useConvThread(deps: {
     if (oldest === undefined || loadingEarlier || headDone) return;
     setLoadingEarlier(true);
     try {
-      const events = await api.listSessionHooks(projectId, sessionId, CONV_PAGE, oldest, convTypes);
-      setHeadDone(events.length < CONV_PAGE);
+      const liveCursor = oldestLiveEventId(entries ?? []) ?? oldest;
+      const [events, liveRows] = await Promise.all([
+        api.listSessionHooks(projectId, sessionId, CONV_PAGE, oldest, convTypes),
+        api.listSessionHooks(projectId, sessionId, LIVE_PAGE, liveCursor, LIVE_EVENT_TYPES),
+      ]);
+      liveMoreRef.current = liveRows.length >= LIVE_PAGE;
+      setHeadDone(events.length < CONV_PAGE && !liveMoreRef.current);
       const older = conversationOf(events, lifecycle, compaction);
-      if (older.length > 0) {
+      const olderLive = liveEntriesOf(liveRows);
+      if (older.length > 0 || olderLive.length > 0) {
         // 视口锚：翻页那拍视口顶压着的那条气泡（含它到容器顶的偏移）。插入历史后
         // 按锚恢复原位（见 pageAnchor 的 layout effect），异步撑高期间反复重放。
         capturePageAnchor();
         // 按 key 去重合并：翻页与 SSE 增量竞态时同一条目会两路各到一份，
         // 不去重就是「历史里冒出重复气泡、中间还夹着断档」的观感。
         setEntries((prev) => {
-          const seen = new Set((prev ?? []).map((e) => e.key));
+          const base = prev ?? [];
+          const seen = new Set(base.map((e) => e.key));
           const fresh = stampArrived(older).filter((e) => !seen.has(e.key));
-          return fresh.length > 0 ? [...fresh, ...(prev ?? [])] : (prev ?? []);
+          const next = fresh.length > 0 ? [...fresh, ...base] : base;
+          return olderLive.length > 0 ? insertLiveEntries(next, olderLive) : next;
         });
       }
     } catch (e) {
@@ -570,10 +606,7 @@ export function useConvThread(deps: {
     void api.markSessionRead(sessionId, tail).catch(() => {});
   }, [entries, sessionId]);
 
-  const visible = useMemo(() => {
-    const base = filterThread(thread, filter);
-    return filter === 'all' || filter === 'assistant' ? [...base, ...liveEntries] : base;
-  }, [thread, filter, liveEntries]);
+  const visible = useMemo(() => filterThread(thread, filter), [thread, filter]);
   const reloadConversation = useCallback(async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
   }, [queryClient, sessionId]);

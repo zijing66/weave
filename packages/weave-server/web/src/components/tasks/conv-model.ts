@@ -6,6 +6,8 @@ import type {
   SessionWidgets,
 } from '@/lib/api';
 import {
+  diffPairOf,
+  LIVE_EVENT_TYPES,
   parseDetail,
   promptOf,
   rawOf,
@@ -81,29 +83,61 @@ export function conversationOf(
   return out;
 }
 
-/** 生成中事件 → 过程输出同款气泡（复用 narration 叠层与气泡壳）：只认锚之后、
- *  摘要有正文的事件；工具类事件（payload 带 toolName）标 toolCall，tag 走「工具调用」。
+/** live 事件 → 过程输出同款气泡（复用 narration 叠层与气泡壳，独立成叠）：
+ *  只认 live 事件型、摘要有正文的事件；工具类事件（payload 带 toolName）标
+ *  toolCall，tag 走「工具调用」，Edit/MultiEdit/Write 带 diff 对。
  *  普通 UserPromptSubmit 不进（prompt 全文已是气泡内容；task-notification 例外）。 */
-export function liveEntriesOf(
-  events: readonly HookEventRow[],
-  anchor: number,
-): ConvEntry[] {
+export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
   const out: ConvEntry[] = [];
   for (const e of events) {
-    if (e.id <= anchor) continue;
+    if (!LIVE_EVENT_TYPES.includes(e.eventType)) continue;
     if (e.eventType === 'UserPromptSubmit' && !taskNotificationOf(e)) continue;
     const text = summarizeEvent(e).trim();
     if (!text) continue;
+    const diff = diffPairOf(e);
     out.push({
       key: `live:${e.id}`,
       role: 'assistant',
       at: e.createdAt,
       text,
       narration: true,
+      live: true,
       ...(parseDetail(e.payload).toolName != null ? { toolCall: true } : {}),
+      ...(diff ? { diff } : {}),
     });
   }
   return out;
+}
+
+/** live 条目并进 entries（按 key 幂等、按时刻插入；同刻 user/compaction 算更晚）。 */
+export function insertLiveEntries(
+  entries: readonly ConvEntry[],
+  live: readonly ConvEntry[],
+): ConvEntry[] {
+  if (live.length === 0) return [...entries];
+  const out = [...entries];
+  for (const entry of live) {
+    const i = out.findIndex((e) => e.key === entry.key);
+    if (i >= 0) {
+      out[i] = { ...out[i]!, ...entry };
+      continue;
+    }
+    const idx = out.findIndex((e) => e.at > entry.at || (e.at === entry.at && e.role !== 'assistant'));
+    if (idx < 0) out.push(entry);
+    else out.splice(idx, 0, entry);
+  }
+  return out;
+}
+
+/** 手上最旧的 live 条目对应的 hook 事件 id（翻页游标；没有 live 条目 → undefined）。 */
+export function oldestLiveEventId(entries: readonly ConvEntry[]): number | undefined {
+  let min: number | undefined;
+  for (const e of entries) {
+    if (e.live !== true) continue;
+    const id = Number(e.key.slice(5));
+    if (Number.isFinite(id) && (min === undefined || id < min)) min = id;
+  }
+  return min;
 }
 
 /** 按轮取数的窗口（改动汇总的取数范围）：锚及其后第一条回复的 `at` 为上界、

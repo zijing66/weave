@@ -101,14 +101,15 @@ export interface IngestedHandlerDeps {
 
 /** live 滚动带消费的事件型（web summarizeEvent 摘要非空的那批；Stop 的收尾
  *  总结走对话气泡、滚动带不认，不带——帧体积只为滚动带这一处买单）。 */
-const LIVE_EVENT_TYPES = new Set([
+export const LIVE_EVENT_TYPES = [
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
   'Notification',
   'SubagentStop',
   'ErrorMessage',
-]);
+] as const;
+const LIVE_EVENT_TYPE_SET = new Set<string>(LIVE_EVENT_TYPES);
 export function handleIngestedRecords(deps: IngestedHandlerDeps, records: InboxRecord[]): void {
   for (const record of records) {
     // 兜底闸（口径同 server.ts 请求体闸）：单条后段异常（如 bindSession 的主线程
@@ -143,7 +144,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       sessionId: record.input.sessionId ?? null,
       eventType: record.input.eventType,
       ...frameFacts(payload),
-      ...(LIVE_EVENT_TYPES.has(record.input.eventType) ? { livePayload: record.input.payload } : {}),
+      ...(LIVE_EVENT_TYPE_SET.has(record.input.eventType) ? { livePayload: record.input.payload } : {}),
       at: record.input.createdAt ?? new Date().toISOString(),
     });
     if (record.input.sessionId) {

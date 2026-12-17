@@ -8,10 +8,12 @@ import {
   filterThread,
   isGenerating,
   isNarrating,
+  insertLiveEntries,
   insertNarrationSegs,
   liveEntriesOf,
   mergeNewestPage,
   narrationKeyOf,
+  oldestLiveEventId,
   promoteNarration,
   reconcileNarrationSegs,
   openTerminalStateOf,
@@ -2146,7 +2148,7 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     createdAt: at(id),
   });
 
-  it('① 只取锚之后、摘要非空的事件；普通 UserPromptSubmit 不进，task-notification 进', () => {
+  it('① 只取 live 事件型、摘要非空的事件；普通 UserPromptSubmit / 非 live 型不进，task-notification 进', () => {
     const events = [
       row(1, 'PreToolUse', { toolName: 'Bash', toolInput: { command: 'ls' } }),
       row(2, 'UserPromptSubmit', { raw: { prompt: 'hi' } }),
@@ -2160,34 +2162,77 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
       row(5, 'PreCompact', { raw: {} }),
       row(6, 'Notification', { raw: { notification_type: 'idle', message: 'waiting' } }),
     ];
-    const out = liveEntriesOf(events, 2);
-    expect(out.map((e) => e.key)).toEqual(['live:3', 'live:4', 'live:6']);
-    expect(out.every((e) => e.role === 'assistant' && e.narration === true)).toBe(true);
-    expect(out[0]).toMatchObject({ text: 'Read a.ts', toolCall: true });
-    expect(out[1]).toMatchObject({ text: 'completed · done' });
-    expect(out[1]!.toolCall).toBeUndefined();
-    expect(out[2]).toMatchObject({ text: 'idle · waiting' });
+    const out = liveEntriesOf(events);
+    expect(out.map((e) => e.key)).toEqual(['live:1', 'live:3', 'live:4', 'live:6']);
+    expect(out.every((e) => e.role === 'assistant' && e.narration === true && e.live === true)).toBe(true);
+    expect(out[1]).toMatchObject({ text: 'Read a.ts', toolCall: true });
+    expect(out[2]).toMatchObject({ text: 'completed · done' });
     expect(out[2]!.toolCall).toBeUndefined();
+    expect(out[3]).toMatchObject({ text: 'idle · waiting' });
+    expect(out[3]!.toolCall).toBeUndefined();
   });
 
-  it('② 锚及之前的工具事件不进；非工具事件不标 toolCall', () => {
+  it('② 非工具事件不标 toolCall；Edit/Write 带 diff 对', () => {
     const events = [
-      row(1, 'PreToolUse', { toolName: 'Bash', toolInput: { command: 'ls' } }),
+      row(1, 'PreToolUse', {
+        toolName: 'Edit',
+        toolInput: { file_path: 'a.ts', old_string: 'old', new_string: 'new' },
+      }),
       row(2, 'SubagentStop', { raw: { last_assistant_message: 'sub done' } }),
     ];
-    expect(liveEntriesOf(events, 1)).toEqual([
-      { key: 'live:2', role: 'assistant', at: at(2), text: 'sub done', narration: true },
-    ]);
+    const out = liveEntriesOf(events);
+    expect(out[0]).toMatchObject({
+      key: 'live:1',
+      role: 'assistant',
+      text: 'Edit a.ts',
+      narration: true,
+      live: true,
+      toolCall: true,
+      diff: { before: 'old', after: 'new' },
+    });
+    expect(out[1]).toEqual({
+      key: 'live:2',
+      role: 'assistant',
+      at: at(2),
+      text: 'sub done',
+      narration: true,
+      live: true,
+    });
   });
 
-  it('③ live 工具调用与旁白同形，可并入同一叠层', () => {
+  it('③ live 工具调用与旁白各自成叠，不合并成同一叠', () => {
     const entries: ConvEntry[] = [
-      { key: 'n1', role: 'assistant', at: at(1), text: '旁白', narration: true },
-      { key: 'live:2', role: 'assistant', at: at(2), text: 'Bash ls', narration: true, toolCall: true },
+      { key: 'n1', role: 'assistant', at: at(1), text: '旁白1', narration: true },
+      { key: 'n2', role: 'assistant', at: at(2), text: '旁白2', narration: true },
+      { key: 'live:3', role: 'assistant', at: at(3), text: 'Bash ls', narration: true, live: true, toolCall: true },
+      { key: 'live:4', role: 'assistant', at: at(4), text: 'Read a.ts', narration: true, live: true, toolCall: true },
     ];
     const units = stackUnitsOf(entries);
-    expect(units).toHaveLength(1);
-    expect(units[0]!.kind).toBe('group');
+    expect(units).toHaveLength(2);
+    expect(units[0]).toMatchObject({ kind: 'group', group: { key: 'stk:n1' } });
+    expect(units[1]).toMatchObject({ kind: 'group', group: { key: 'stk:live:3' } });
+  });
+
+  it('④ live 条目按时刻并入、按 key 幂等，且不被旁白对账/升格吃掉', () => {
+    const base: ConvEntry[] = [
+      { key: 'e1', eventId: 1, role: 'user', at: at(1), text: '问' },
+      { key: 'e9', eventId: 9, role: 'assistant', at: at(9), text: '答' },
+    ];
+    const live = liveEntriesOf([
+      row(3, 'PreToolUse', { toolName: 'Bash', toolInput: { command: 'ls' } }),
+    ]);
+    const merged = insertLiveEntries(base, live);
+    expect(merged.map((e) => e.key)).toEqual(['e1', 'live:3', 'e9']);
+    expect(insertLiveEntries(merged, live)).toEqual(merged);
+    expect(oldestLiveEventId(merged)).toBe(3);
+    expect(oldestLiveEventId(base)).toBeUndefined();
+    const reconciled = reconcileNarrationSegs(merged, [
+      { at: at(5), text: '旁白段', uuid: 'n5' },
+    ]);
+    expect(reconciled.some((e) => e.key === 'live:3')).toBe(true);
+    expect(reconciled.some((e) => e.key === 'n5')).toBe(true);
+    const promoted = promoteNarration([...merged, { key: 'e10', eventId: 10, role: 'user', at: at(10), text: '下一问' }]);
+    expect(promoted.find((e) => e.key === 'live:3')).toMatchObject({ live: true, narration: true });
   });
 });
 

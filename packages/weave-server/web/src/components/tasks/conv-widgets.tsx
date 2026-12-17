@@ -10,6 +10,17 @@ import type { ConvEntry } from './conv-model';
 import { isRemotePrompt, stripVisualizeRefs } from './conv-model';
 import { api, API_BASE } from '@/lib/api';
 import type { ConvImageEntry, ConvImageTag } from '@/lib/conv-image';
+import { collapseDiff, diffLines } from '@/lib/text-diff';
+import { DiffRows } from '@/components/ui/diff-rows';
+
+/** 工具调用气泡里的 diff 块（Edit/MultiEdit/Write）：增行绿、删行红，折叠长段。 */
+export function ConvDiff({ diff }: { diff: { before: string; after: string } }) {
+  return (
+    <div className="mt-1 overflow-hidden rounded border border-edge/[0.08] font-mono text-10">
+      <DiffRows rows={collapseDiff(diffLines(diff.before, diff.after), 2)} />
+    </div>
+  );
+}
 
 
 /** 触屏双击开菜单的两枚门槛：两击须落在同一条气泡、间隔不超过 DOUBLE_TAP_MS；
@@ -257,12 +268,16 @@ export function Collapsible({
   open,
   onToggle,
   disabled,
+  centerShift = 0,
   children,
 }: {
   text: string;
   open: boolean;
   onToggle: () => void;
   disabled: boolean;
+  /** 收起按钮的水平位移（px）：叠层顶卡为左侧牌堆边让了 padding，按钮要按
+   *  外层气泡中心对齐，才和普通气泡的收起按钮在同一条竖线上。 */
+  centerShift?: number;
   children: React.ReactNode;
 }) {
   const t = useT();
@@ -297,6 +312,7 @@ export function Collapsible({
           type="button"
           aria-label={t(open ? 'tasks.convFold' : 'tasks.convUnfold')}
           onClick={onToggle}
+          style={centerShift ? { transform: `translateX(${centerShift}px)` } : undefined}
           className={cn(
             'mx-auto flex w-7 items-center justify-center rounded-full py-0.5',
             'border border-edge/[0.08] bg-neutral-900/80 text-neutral-500 hover:text-neutral-300',

@@ -16,6 +16,10 @@ export const CONV_PAGE = 10;
 export const CONV_UNIT_TOPUP = 4;
 /** 生成中那一行的素材窗口：取最近多少条事件（展示只挑最新那条有内容的）。 */
 export const LIVE_FETCH = 40;
+/** live 事件历史窗口（挂载/重连对账）：取最近多少条 live 事件落进对话流。 */
+export const LIVE_HISTORY_FETCH = 200;
+/** 向上翻页时每批补拉的 live 事件数（与对话页同向推进）。 */
+export const LIVE_PAGE = 100;
 
 export const convKeys = {
   newest: (sessionId: string) => ['conv', sessionId, 'newest'] as const,
@@ -163,22 +167,23 @@ export function useConvLiveQuery(deps: { projectId: number; sessionId: string; h
     enabled: false,
   });
   const absorbLive = useCallback(
-    (eventId: number, eventType: string, payload: string): void => {
+    (eventId: number, eventType: string, payload: string, at?: string): HookEventRow => {
+      const row: HookEventRow = {
+        id: eventId,
+        projectId,
+        source: harness,
+        eventType,
+        sessionId,
+        payload,
+        createdAt: at ?? new Date().toISOString(),
+      };
       queryClient.setQueryData<HookEventRow[]>([...convKeys.live(sessionId), projectId], (prev) => {
         const list = prev ?? [];
         if (list.some((e) => e.id === eventId)) return list;
-        const row: HookEventRow = {
-          id: eventId,
-          projectId,
-          source: harness,
-          eventType,
-          sessionId,
-          payload,
-          createdAt: new Date().toISOString(),
-        };
         const next = [...list, row];
         return next.length > LIVE_FETCH ? next.slice(next.length - LIVE_FETCH) : next;
       });
+      return row;
     },
     [queryClient, projectId, sessionId, harness],
   );
