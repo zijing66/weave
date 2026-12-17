@@ -1,0 +1,378 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { z } from 'zod';
+import { HARNESS_SESSION_CONTROL, isHarness, type Harness } from '@weavecode/core';
+import { aliasOfModel, modelAliasTargets, pidAliveOf, type ModelAliasTarget } from '@weavecode/harness';
+import type { WeaveServerDeps } from '../server.js';
+import { readJson, sendJson } from '../http.js';
+import { purgeSession } from '../../hooks/session-purge.js';
+import { isArchivedSession } from '../../hooks/session-sweeper.js';
+import { readSessionArchiveDays } from '../settings.js';
+import { activeViewers } from '../share-auth.js';
+import { readWorktreeRegistry } from '../worktree.js';
+import { hooksRoot } from '../../hooks/mirror.js';
+import { openSessionTerminal, transcriptState } from '../session-open.js';
+import { combinedInstancesOf, combinedLivenessOf } from '../liveness.js';
+import { sessionTitleSurfaceFor } from '../../surfaces.js';
+import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
+
+const RenameSessionBody = z.object({ title: z.string().min(1).max(200) });
+
+/** 会话列表 / 改名 / 已读 / 删除 / 在默认终端打开（hooks-routes 拆出）。 */
+export async function handleSessionRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: WeaveServerDeps,
+  pathname: string,
+  url: URL,
+): Promise<boolean> {
+  // ---- 会话列表 / 改名 / 已读 / 删除 / 在默认终端打开 ----
+  if (pathname === '/sessions' && req.method === 'GET') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const projectIdRaw = url.searchParams.get('projectId');
+    const projectId = projectIdRaw != null && projectIdRaw !== '' ? Number(projectIdRaw) : undefined;
+    // 增量补丁（`?ids=a,b`）：一条 hook 事件只改它自己那条会话的判据，前端据此
+    // 只补那几行——不然工具调用一票接一票时等于每拍把 200 行全部重算一遍。
+    const idsRaw = url.searchParams.get('ids');
+    const sessionIds = idsRaw
+      ? idsRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 100)
+      : undefined;
+    const hookSessions = deps.hookSessions;
+    const rows = hookSessions.listWithCounts(projectId, sessionIds);
+    // 判活随返回（claude 注册表 + codex 锁探针缓存）：true/false=判得动，
+    // null=判不动（新鲜会话）不猜
+    const liveness = combinedLivenessOf();
+    // Web 终端可打开性（B4）：只认「活着的 headless 实例 + 已首绑会话」——
+    // 外部终端里的会话没有可 attach 的 PTY，前端据此置灰而不是开一条必 409 的路。
+    const liveHeadless = new Map<string, string>();
+    for (const inst of deps.agentInstances?.listHeadless() ?? []) {
+      if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
+        liveHeadless.set(inst.harnessSessionId, inst.id);
+      }
+    }
+    // 已收纳分区（判据唯一实现 = isArchivedSession）：默认列表不含收纳区
+    // （`?archive=omit`），展开才单独取（`?archive=only`）——下游的重字段
+    // （宿主标题反查、转录/模型探测）只对真正发出的一批算。`?ids=` 增量补丁
+    // 按 id 取，不分区。实例账（supervisor 事件驱动的权威账）盖过注册表兜底：
+    // 有活 headless 实例的会话不判收纳——活实例在跑的会话沉进收纳区 = 反向
+    // 双卡的成因（claude 的注册表兜底在进程真死时判 false，实例账优先）。
+    const archiveMode = url.searchParams.get('archive');
+    const archivedIds = new Set<string>();
+    /** projectId（'' = 无项目）→ 已收纳条数：列表是按项目渲染的，折叠头的计数要分项目。 */
+    const archivedByProject: Record<string, number> = {};
+    if (!sessionIds) {
+      const days = readSessionArchiveDays();
+      if (days > 0) {
+        const now = Date.now();
+        const pending = new Set((deps.questionTracker?.snapshot() ?? []).map((q) => q.sessionId));
+        const busy = new Set(
+          (deps.hookDispatches?.list({ limit: 200 }) ?? [])
+            .filter((d) => d.status !== 'succeeded' && d.sessionId)
+            .map((d) => d.sessionId as string),
+        );
+        for (const s of rows) {
+          if (
+            isArchivedSession(s, {
+              days,
+              now,
+              pidAlive: liveHeadless.has(s.sessionId) || pidAliveOf(s, liveness) === true
+                ? true
+                : pidAliveOf(s, liveness),
+              pendingIds: pending,
+              busyIds: busy,
+            })
+          ) {
+            archivedIds.add(s.sessionId);
+            const key = String(s.projectId ?? '');
+            archivedByProject[key] = (archivedByProject[key] ?? 0) + 1;
+          }
+        }
+      }
+    }
+    const sessions =
+      archiveMode === 'omit'
+        ? rows.filter((s) => !archivedIds.has(s.sessionId))
+        : archiveMode === 'only'
+          ? rows.filter((s) => archivedIds.has(s.sessionId))
+          : rows;
+    // 分享角标（会话卡分享图标 + 观看数；项目卡聚合同一批）：一次全表，不逐行查。
+    const shareCounts = new Map<string, number>();
+    const shareViewers = new Map<string, number>();
+    for (const share of deps.sessionShares?.listAll() ?? []) {
+      if (share.revoked) continue;
+      shareCounts.set(share.sessionId, (shareCounts.get(share.sessionId) ?? 0) + 1);
+      const v = activeViewers().get(share.id) ?? 0;
+      if (v > 0) shareViewers.set(share.sessionId, (shareViewers.get(share.sessionId) ?? 0) + v);
+    }
+    // （在途消息角标不在这里：走 SSE push 'inflightCounts'，见 InflightCountsRefresher）
+    // 同会话活实例清单（claude 注册表）：>1 = Web 终端与外部终端双开，
+    // 两份进程写同一份转录——前端据此亮告警、入口据此拒绝再开一个。
+    const instancesById = combinedInstancesOf();
+    // 会话所在可见屏幕（列表分块）：探测要吃子进程，只能回隐藏刷新器的**上次快照**
+    // （null = 反查不到，不分组），增量经 push 'terminalTopology' 到达——同角标口径。
+    const screens = deps.terminalRefresher?.lastSnapshot?.terminals ?? {};
+    // 未建档的活实例不进会话列表（会话列表只放真实会话，2026-12-08 用户裁决）：
+    // 启动反馈/首条消息/终端/关闭的入口由前端从 agent-instances 快照帧派生
+    // （web startupEntries）。发送链照旧经 unboundInstanceOf 认 instanceId。
+    // 模型别名 → 真名（claude 的 `ANTHROPIC_DEFAULT_<别名>_MODEL` 约定）：下拉要两个
+    // 都摆，转录里照会的真名也得认回别名那档。按 harness 分面，各问各的词表。
+    const catalog: Record<string, ModelAliasTarget[]> = {};
+    for (const s of sessions) {
+      const key = s.harness ?? '';
+      if (key in catalog) continue;
+      catalog[key] = modelAliasTargets(HARNESS_SESSION_CONTROL[s.harness as Harness]?.modelNames ?? []);
+    }
+    // 宿主侧当前生效名（titles 面，claude = 注册表落盘名）：`#` 引用序列化成
+    // `#<名>` 收件人标注、宿主 SendMessage 按名字寻址——pending 改名宿主还没消费，
+    // 引用必须用宿主认的名；pending 名只作选择器展示（read 失败回落库 title）。
+    const effectiveTitles = new Map<string, string>();
+    for (const s of sessions) {
+      const surface = isHarness(s.harness) ? sessionTitleSurfaceFor(s.harness) : null;
+      if (!surface) continue;
+      try {
+        const name = await surface.sessionTitleOf(s.sessionId);
+        if (name) effectiveTitles.set(s.sessionId, name);
+      } catch {
+        // 读失败不拦列表
+      }
+    }
+    sendJson(res, 200, {
+      sessions: sessions.map((s) => {
+        const model = deps.sessionProbe?.currentModel(s.sessionId) ?? null;
+        const present = deps.sessionProbe?.transcriptPresent(s.sessionId) ?? null;
+        // 会话 worktree 状态（B5 最小切片）：登记在 cache 档（只解 daemon 重启）。
+        // 无登记 = null（大多数会话不隔离，字段缺席即普通会话）。
+        const worktree = readWorktreeRegistry(deps.hooksDir ?? hooksRoot())[s.sessionId] ?? null;
+        // 「在终端打开」的能力位：harness 的 resume 槽声明了交互式 openArgs 才有。
+        // web 只渲染这个字段，不自带 harness 白名单（路由侧仍做同样的 501 校验）。
+        const resume = isHarness(s.harness) ? deps.harnesses?.get(s.harness)?.resume : undefined;
+        return {
+          ...s,
+          /** 宿主当前生效名（`#` 引用序列化用它；null = 读不到，前端回落 title）。 */
+          effectiveTitle: effectiveTitles.get(s.sessionId) ?? s.title,
+          // 判活三态（harness liveness 图）并 headless 实例账：实例账是 supervisor
+          // 的 started/exited 事件驱动的权威账（agy 无宿主注册表，TUI 进程判不动，
+          // 但 weave spawn 的 web PTY 实例有 status=running）——「有活实例」= 活，
+          // 关 pane 按钮与终端绿标由此点亮；liveness 图与实例账都不判的仍是 null。
+          pidAlive: pidAliveOf(s, liveness) ?? (liveHeadless.has(s.sessionId) ? true : null),
+          /** 该会话当前的活实例数（0/1/2+）：>1 = 双开，写入会交错。 */
+          liveInstances: (instancesById.get(s.sessionId) ?? []).length,
+          canOpenTerminal: !!(resume?.supported && resume.openArgs),
+          /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。 */
+          webInstanceId: liveHeadless.get(s.sessionId) ?? null,
+          /** 只读分享角标：未吊销的分享数 / 正被观看的访客数。 */
+          shareCount: shareCounts.get(s.sessionId) ?? 0,
+          shareViewers: shareViewers.get(s.sessionId) ?? 0,
+          terminal: screens[s.sessionId] ?? null,
+          // 会话 worktree（隔离域 + 并回状态）：见上方 worktree 取值。
+          worktree: worktree && {
+            path: worktree.path,
+            branch: worktree.branch,
+            status: worktree.status,
+            ...(worktree.message ? { message: worktree.message } : {}),
+          },
+          // 已中断（转录最后一条标记晚于最后一条主回合事件）：只有「看着还在跑」的会话才现算
+          interruptedAt:
+            s.turnOpen === true
+              ? (deps.sessionProbe?.interruptedAt(
+                  s.sessionId,
+                  hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt,
+                ) ?? null)
+              : null,
+          // 当前模型：换模型落定由 `PostModelSwitch` 先说（标签立刻跟得上），转录
+          // 只在 assistant 消息上照会——两边取更晚的那个；null = 不知道（不猜）。
+          model,
+          // 同一个模型的**别名**（`/model` 收的那个）：网关把别名换成自家 ID，转录里
+          // 只见真名；认不出 = null，前端回落显示真名。
+          modelAlias: aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
+          // 执行模式（事件自带的 permission_mode 优先、转录兜底）：切模式既不落转录、
+          // 也没有专门事件，故是「最后已知」。
+          mode: deps.sessionProbe?.currentMode(s.sessionId) ?? null,
+          // 推理档位（hook 事件自带的 `effort.level`）：状态栏 `thinking` 块的事实，
+          // 与模型/模式同口径（只放内存、最后已知、没上报过即 null）。
+          effort: deps.sessionProbe?.currentEffort(s.sessionId) ?? null,
+          // 上下文窗口占用（转录最后一条 assistant 的 usage 四项之和，「上一轮完成
+          // 时」）：对话页摆当前上下文读数用；没跑过一轮 / 没转录 = null。
+          contextTokens: deps.sessionProbe?.currentContextTokens(s.sessionId) ?? null,
+          // 转录还在不在（与 `claude --resume` 认的那份文件对齐）：false = 接不回来了，
+          // 行内给提示、「打开」禁用；null = 判不动（该 harness 没有转录概念，或这个
+          // 会话还没跑过——刚建的会话转录文件尚未写入，没内容不等于丢过）。
+          transcriptPresent: transcriptState(present, s.hasRun),
+        };
+      }),
+      /** projectId（'' = 无项目）→ 已收纳条数（与 `sessions` 是否含收纳区无关）：
+       *  列表按项目渲染，折叠头的计数分项目给。`?ids=` 增量补丁不算分区，不给。 */
+      archivedByProject: sessionIds ? undefined : archivedByProject,
+      modelCatalog: catalog,
+    });
+    return true;
+  }
+
+  // ---- 未读消息数（会话卡「有更新」角标）：按服务端已读位置之后的对话消息计数 ----
+  if (pathname === '/sessions/unread-counts' && req.method === 'POST') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    let sessionIds: string[] = [];
+    try {
+      const body = (await readJson(req)) as { sessionIds?: unknown } | null;
+      const raw = body?.sessionIds;
+      if (Array.isArray(raw)) {
+        sessionIds = raw
+          .filter((v): v is string => typeof v === 'string' && v !== '')
+          .slice(0, 200);
+      }
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    sendJson(res, 200, { counts: deps.hookSessions.unreadCountsFor(sessionIds) });
+    return true;
+  }
+
+  // ---- 标记已读（跨终端共享的已读位置）：打开会话看到最新消息时上报 ----
+  const readMatch = pathname.match(/^\/sessions\/([^/]+)\/read$/);
+  if (readMatch && req.method === 'POST') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const sessionId = decodeURIComponent(readMatch[1]!);
+    if (!deps.hookSessions.getBySessionId(sessionId)) {
+      sendJson(res, 404, { error: 'Session not found' });
+      return true;
+    }
+    let eventId: number | null = null;
+    try {
+      const body = (await readJson(req)) as { eventId?: unknown } | null;
+      if (typeof body?.eventId === 'number' && Number.isFinite(body.eventId) && body.eventId > 0) {
+        eventId = body.eventId;
+      }
+    } catch {
+      // 空 body 合法：缺省标到该会话当前最新对话消息
+    }
+    const result = deps.hookSessions.markRead(sessionId, eventId);
+    if (result.changed) {
+      deps.dataBus?.emit({
+        key: 'sessionRead',
+        payload: { sessionId, lastReadEventId: result.lastReadEventId },
+      });
+    }
+    sendJson(res, 200, { lastReadEventId: result.lastReadEventId });
+    return true;
+  }
+
+  const sessionMatch = pathname.match(/^\/sessions\/([^/]+)$/);
+  if (sessionMatch && req.method === 'PATCH') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const sessionId = decodeURIComponent(sessionMatch[1]!);
+    if (!deps.hookSessions.getBySessionId(sessionId)) {
+      sendJson(res, 404, { error: 'Session not found' });
+      return true;
+    }
+    try {
+      const body = RenameSessionBody.parse(await readJson(req));
+      // 宿主侧名字写通道（titles 面的 setSessionTitle，codex = thread/name/set）：
+      // 写宿主成功才落库，不挂 pending——该通道无 hook 回执，挂了永不 confirm、
+      // 徽标常驻。失败如实报错。claude 的面只有读半边，仍旧走下面的 pending 管线。
+      const latest = deps.hookEvents?.listBySession(sessionId, 1);
+      const src = latest?.[latest.length - 1]?.source;
+      const titleSurface = isHarness(src) ? sessionTitleSurfaceFor(src) : null;
+      if (titleSurface?.setSessionTitle) {
+        try {
+          await titleSurface.setSessionTitle(sessionId, body.title);
+        } catch (err) {
+          sendJson(res, 502, { error: err instanceof Error ? err.message : 'Host rename failed' });
+          return true;
+        }
+        const session = deps.hookSessions.setTitle(sessionId, body.title);
+        if (session?.projectId != null) deps.hookMirror?.syncProject(session.projectId);
+        sendJson(res, 200, { session });
+        return true;
+      }
+      const session = deps.hookSessions.setPendingTitle(sessionId, body.title);
+      // 改名挂起/撤销即时进 mirror——不然要等到下一个 hook 事件才同步
+      if (session?.projectId != null) deps.hookMirror?.syncProject(session.projectId);
+      sendJson(res, 200, { session });
+    } catch (err) {
+      sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid body' });
+    }
+    return true;
+  }
+
+  // ---- 删会话（手动）：会话行 + 该会话的采集事件 + 指令池派发一并清 ----
+  if (sessionMatch && req.method === 'DELETE') {
+    if (!deps.hookSessions || !deps.hookEvents) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const sessionId = decodeURIComponent(sessionMatch[1]!);
+    const session = deps.hookSessions.getBySessionId(sessionId);
+    if (!session) {
+      sendJson(res, 404, { error: 'Session not found' });
+      return true;
+    }
+    const purged = purgeSession(
+      {
+        sessions: deps.hookSessions,
+        events: deps.hookEvents,
+        dispatches: deps.hookDispatches,
+        deliverer: deps.messageDeliverer,
+        watches: deps.sessionWatches,
+        orchestrations: deps.orchestrations,
+        questions: deps.questionTracker,
+        sideQuestions: deps.sideQuestions?.repo,
+        extensionBindings: deps.extensionBindings,
+        extensionExecutions: deps.extensionExecutions,
+        routingDecisions: deps.rpgRoles ? new RpgRoutingDecisionRepository(deps.rpgRoles.db) : undefined,
+        probe: deps.sessionProbe,
+        uploads: deps.uploads,
+      },
+      sessionId,
+    );
+    if (session.projectId != null) deps.hookMirror?.syncProject(session.projectId);
+    sendJson(res, 200, { ok: true, sessionId, ...purged });
+    return true;
+  }
+
+  // ---- 在默认终端打开会话：spawn 独立终端跑 harness 交互式 resume（如
+  // `claude --resume <id>`）——opener 的 detached+unref 保证进程不随 daemon 退出 ----
+  const openTermMatch = pathname.match(/^\/sessions\/([^/]+)\/open-terminal$/);
+  if (openTermMatch && req.method === 'POST') {
+    const sessionId = decodeURIComponent(openTermMatch[1]!);
+    // 多终端弹窗选定的目标（可选）：定点附加到那个 tab；缺省 = 自动选落点。
+    let target: string | undefined;
+    try {
+      const raw = (await readJson(req)) as { target?: unknown };
+      if (typeof raw?.target === 'string' && raw.target) target = raw.target;
+    } catch {
+      // 空 body 合法（老前端不带 body）——不是 JSON 就当没给 target
+    }
+    const result = await openSessionTerminal(deps, sessionId, target);
+    if (!result.ok) {
+      sendJson(res, result.status, { error: result.error });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      sessionId: result.sessionId,
+      command: result.command,
+      cwd: result.cwd,
+      ...(result.target ? { target: result.target } : {}),
+      ...(result.instanceId ? { instanceId: result.instanceId } : {}),
+    });
+    return true;
+  }
+
+  return false;
+}

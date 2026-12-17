@@ -1,0 +1,247 @@
+import os from 'node:os';
+import type { WeaveServerDeps } from './server.js';
+import { PluginStateRepository } from '../repositories/plugin-states.js';
+import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
+import { promptTerminalChannel } from './opener.js';
+import { getPeerTokensDir } from '../db/paths.js';
+import { readDaemonSettingsSync } from './settings.js';
+
+/** 启动装配：把各子系统收拢成 server 依赖对象（boot.ts 拆出）。 */
+export interface BootServerDepsInput {
+  projects: WeaveServerDeps['projects'];
+  port: number;
+  watch: WeaveServerDeps['watch'];
+  hookEvents: WeaveServerDeps['hookEvents'];
+  adapters: WeaveServerDeps['adapters'];
+  harnesses: WeaveServerDeps['harnesses'];
+  libraries: WeaveServerDeps['libraries'];
+  fingerprintCache: WeaveServerDeps['fingerprintCache'];
+  staticDir: WeaveServerDeps['staticDir'];
+  hookRegistry: WeaveServerDeps['hookRegistry'];
+  hookDispatches: WeaveServerDeps['hookDispatches'];
+  hookSessions: WeaveServerDeps['hookSessions'];
+  hookBus: WeaveServerDeps['hookBus'];
+  dataBus: WeaveServerDeps['dataBus'];
+  terminalRefresher: WeaveServerDeps['terminalRefresher'];
+  previewRefresher: WeaveServerDeps['previewRefresher'];
+  interruptRefresher: WeaveServerDeps['interruptRefresher'];
+  effortRefresher: WeaveServerDeps['effortRefresher'];
+  livenessRefresher: WeaveServerDeps['livenessRefresher'];
+  sessionProbe: WeaveServerDeps['sessionProbe'];
+  inflightRefresher: WeaveServerDeps['inflightRefresher'];
+  updatesRefresher: WeaveServerDeps['updatesRefresher'];
+  launchLiveSnapshotOf: WeaveServerDeps['launchLiveSnapshotOf'];
+  agentInstancesSnapshotOf: WeaveServerDeps['agentInstancesSnapshotOf'];
+  hookDispatcher: WeaveServerDeps['hookDispatcher'];
+  hookRunner: WeaveServerDeps['hookRunner'];
+  messageDeliverer: NonNullable<WeaveServerDeps['messageDeliverer']>;
+  ensureOpen: WeaveServerDeps['ensureOpen'];
+  worktreeMergeViaLadder: WeaveServerDeps['mergeViaLadder'];
+  agentInstances: NonNullable<WeaveServerDeps['agentInstances']>;
+  runtimeSup: WeaveServerDeps['runtimeSupervisor'];
+  terminalGateway: WeaveServerDeps['terminalGateway'];
+  uploads: WeaveServerDeps['uploads'];
+  questionTracker: WeaveServerDeps['questionTracker'];
+  activityTracker: WeaveServerDeps['activityTracker'];
+  sideQuestionDeps: WeaveServerDeps['sideQuestions'];
+  sessionWatches: WeaveServerDeps['sessionWatches'];
+  requestShutdown: () => void;
+  watchEngine: WeaveServerDeps['watchEngine'];
+  orchestrations: WeaveServerDeps['orchestrations'];
+  orchestrationRuns: WeaveServerDeps['orchestrationRuns'];
+  orchestrationEngine: WeaveServerDeps['orchestrationEngine'];
+  conditionJudge: WeaveServerDeps['conditionJudge'];
+  extensionBindings: WeaveServerDeps['extensionBindings'];
+  extensionExecutions: WeaveServerDeps['extensionExecutions'];
+  extensionEngine: WeaveServerDeps['extensionEngine'];
+  peers: WeaveServerDeps['peers'];
+  ownCert: WeaveServerDeps['ownCertPem'];
+  ownFingerprint: WeaveServerDeps['ownFingerprint'];
+  pushSubscriptions: WeaveServerDeps['pushSubscriptions'];
+  pushNotifier: WeaveServerDeps['pushNotifier'];
+  widgetStates: WeaveServerDeps['widgetStates'];
+  notifyChannels: WeaveServerDeps['notifyChannels'];
+  sessionShares: WeaveServerDeps['sessionShares'];
+  rpgRoles: WeaveServerDeps['rpgRoles'];
+  rpgGrowth: WeaveServerDeps['rpgGrowth'];
+  rpgScores: WeaveServerDeps['rpgScores'];
+  rpgHexagram: WeaveServerDeps['rpgHexagram'];
+  rpgAchievements: WeaveServerDeps['rpgAchievements'];
+  rpgXp: WeaveServerDeps['rpgXp'];
+  rpgInvitations: WeaveServerDeps['rpgInvitations'];
+  rpgCastKernel: WeaveServerDeps['rpgCastKernel'];
+  dashboardPusher: { attach(): void };
+  metricsSampler: { attach(): void };
+  pluginManager: WeaveServerDeps['hookPlugins'];
+  hookPipeline: { mirror: WeaveServerDeps['hookMirror'] };
+  db: ConstructorParameters<typeof PluginStateRepository>[0];
+  toolkit: WeaveServerDeps['toolkit'];
+  backupEngine: WeaveServerDeps['backupEngine'];
+  moveEngine: WeaveServerDeps['moveEngine'];
+  auth: WeaveServerDeps['auth'];
+}
+
+export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
+  const {
+    projects,
+    port,
+    watch,
+    hookEvents,
+    adapters,
+    harnesses,
+    libraries,
+    fingerprintCache,
+    staticDir,
+    hookRegistry,
+    hookDispatches,
+    hookSessions,
+    hookBus,
+    dataBus,
+    terminalRefresher,
+    previewRefresher,
+    interruptRefresher,
+    effortRefresher,
+    livenessRefresher,
+    sessionProbe,
+    inflightRefresher,
+    updatesRefresher,
+    launchLiveSnapshotOf,
+    agentInstancesSnapshotOf,
+    hookDispatcher,
+    hookRunner,
+    messageDeliverer,
+    ensureOpen,
+    worktreeMergeViaLadder,
+    agentInstances,
+    runtimeSup,
+    terminalGateway,
+    uploads,
+    questionTracker,
+    activityTracker,
+    sideQuestionDeps,
+    sessionWatches,
+    requestShutdown,
+    watchEngine,
+    orchestrations,
+    orchestrationRuns,
+    orchestrationEngine,
+    conditionJudge,
+    extensionBindings,
+    extensionExecutions,
+    extensionEngine,
+    peers,
+    ownCert,
+    ownFingerprint,
+    pushSubscriptions,
+    pushNotifier,
+    widgetStates,
+    notifyChannels,
+    sessionShares,
+    rpgRoles,
+    rpgGrowth,
+    rpgScores,
+    rpgHexagram,
+    rpgAchievements,
+    rpgXp,
+    rpgInvitations,
+    rpgCastKernel,
+    dashboardPusher,
+    metricsSampler,
+    pluginManager,
+    hookPipeline,
+    db,
+    toolkit,
+    backupEngine,
+    moveEngine,
+    auth,
+  } = input;
+  return {
+    projects,
+    port,
+    watch,
+    hookEvents,
+    adapters,
+    harnesses,
+    libraries,
+    fingerprintCache,
+    staticDir,
+    hookRegistry,
+    hookDispatches,
+    hookSessions,
+    hookBus,
+    dataBus,
+    terminalRefresher,
+    previewRefresher,
+    interruptRefresher,
+    effortRefresher,
+    livenessRefresher,
+    sessionProbe,
+    inflightRefresher,
+    updatesRefresher,
+    launchLiveSnapshotOf,
+    agentInstancesSnapshotOf,
+    hookDispatcher,
+    hookRunner,
+    messageDeliverer,
+    ensureOpen,
+    mergeViaLadder: worktreeMergeViaLadder,
+    terminal: mergedTerminalChannel(
+      promptTerminalChannel(() => readDaemonSettingsSync().terminal),
+      agentInstances,
+      runtimeSup,
+      terminalGateway,
+    ),
+    uploads,
+    questionTracker,
+    activityTracker,
+    runtimeSupervisor: runtimeSup,
+    agentInstances,
+    terminalGateway,
+    sideQuestions: sideQuestionDeps,
+    sessionWatches,
+    requestShutdown,
+    watchEngine,
+    orchestrations,
+    orchestrationRuns,
+    orchestrationEngine,
+    conditionJudge,
+    extensionBindings,
+    extensionExecutions,
+    extensionEngine,
+    peers,
+    peerTokensDir: getPeerTokensDir(),
+    ownCertPem: ownCert,
+    ownHostname: os.hostname(),
+    ownFingerprint: ownFingerprint ?? undefined,
+    pushSubscriptions,
+    pushNotifier,
+    widgetStates,
+    notifyChannels,
+    sessionShares,
+    rpgRoles,
+    rpgGrowth,
+    rpgScores,
+    rpgHexagram,
+    rpgAchievements,
+    rpgXp,
+    rpgInvitations,
+    rpgCastKernel,
+    onAttach: () => {
+      dashboardPusher.attach();
+      metricsSampler.attach();
+    },
+    dashboardRefresh: () => {
+      dashboardPusher.attach();
+      metricsSampler.attach();
+    },
+    hookPlugins: pluginManager,
+    hookMirror: hookPipeline.mirror,
+    pluginStates: new PluginStateRepository(db),
+    toolkit,
+    backupEngine,
+    moveEngine,
+    auth,
+    // 未建档实例（占位会话）解析：读端点会话归属闸与投递器同一份（活实例即会话）。
+    unboundInstanceOf: messageDeliverer.unboundInstanceOf,
+  };
+}

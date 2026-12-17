@@ -12,9 +12,14 @@ import { readFile } from 'node:fs/promises';
 
 const ENTRIES = ['start.ts', 'dev-entry.ts'] as const;
 const BOOT = 'boot.ts';
+const BOOT_MODULES = ['boot.ts', 'boot-engines.ts', 'boot-refreshers.ts', 'boot-shutdown.ts', 'boot-server-deps.ts'] as const;
 
 async function sourceOf(file: string): Promise<string> {
   return readFile(new URL(`../${file}`, import.meta.url), 'utf8');
+}
+
+async function bootAssemblySource(): Promise<string> {
+  return (await Promise.all(BOOT_MODULES.map(sourceOf))).join('\n');
 }
 
 describe('内置仓落地的装配守卫', () => {
@@ -62,7 +67,7 @@ describe('内置仓落地的装配守卫', () => {
   });
 
   it('公共装配装配内置仓热更新与回收，变化后通知市场和工具箱', async () => {
-    const src = await sourceOf(BOOT);
+    const src = await bootAssemblySource();
     expect(src, BOOT).toContain('startBuiltinMarketWatch({');
     expect(src, BOOT).toContain("dataBus.emit({ key: 'market' })");
     expect(src, BOOT).toContain("dataBus.emit({ key: 'libraries' })");
@@ -71,7 +76,7 @@ describe('内置仓落地的装配守卫', () => {
   });
 
   it('公共装配都有 launch 角标周期、事件更新、首帧快照和停止装配', async () => {
-    const src = await sourceOf(BOOT);
+    const src = await bootAssemblySource();
     expect(src, BOOT).toContain("key: 'launchLive'");
     expect(src, BOOT).toContain('launchLiveRefresher.start()');
     expect(src, BOOT).toContain('launchLiveRefresher.tick()');

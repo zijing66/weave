@@ -1,42 +1,27 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readdir } from 'node:fs/promises';
 import { openDatabase } from '../db/db.js';
 import { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { SessionShareRepository } from '../repositories/session-shares.js';
 import { RuntimeSupervisor } from '../runtime/supervisor.js';
 import { TerminalGateway } from '../runtime/terminal/session-gateway.js';
-import { shareAccessVerifierOf, type WeaveServerDeps } from './server.js';
+import { shareAccessVerifierOf } from './server.js';
 import { attachDaemonWebSockets } from './ws-router.js';
 import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
-import { BackupEngine, applyPendingRestore } from './backup.js';
-import { startBackupScheduler } from './backup-scheduler.js';
-import { MoveEngine } from './move.js';
-import { readInitRuntime } from '../install/init-files.js';
-import { spawnInit } from './routes/project-init.js';
+import { applyPendingRestore } from './backup.js';
 import { ProjectRepository } from '../repositories/projects.js';
 import { HookEventRepository } from '../repositories/hook-events.js';
 import { LibraryRepository } from '../repositories/libraries.js';
 import { HookRuleRepository } from '../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../repositories/hook-dispatches.js';
 import { PluginStateRepository } from '../repositories/plugin-states.js';
-import { SessionRepository, unboundRetentionOf } from '../repositories/sessions.js';
-import { createRuntimeRegistry, onInitProbePersisted, pidAliveOf, probeInit, seedInitProbe } from '@weavecode/harness';
+import { SessionRepository } from '../repositories/sessions.js';
+import { createRuntimeRegistry, onInitProbePersisted, probeInit, seedInitProbe } from '@weavecode/harness';
 import { isHarness } from '@weavecode/core';
-import { activitySurfaces, memorySinkFor, messagingSurfaceFor, narrationSurfaceFor } from '../surfaces.js';
-import { syntheticSessionIds } from '../hooks/synthetic-sessions.js';
-import { createEdgeExtract } from '../hooks/edge-extract.js';
-import { startSessionSweeper } from '../hooks/session-sweeper.js';
-import { startSessionReviver } from '../hooks/session-reviver.js';
-import { startLaunchAutostart } from '../launch/autostart.js';
-import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
-import { defaultWorktreeGitExec, startWorktreeMergeSweeper, type SessionWorktreeEntry } from './worktree.js';
-import { readTerminalWorld } from './opener.js';
+import { narrationSurfaceFor } from '../surfaces.js';
 import { hooksRoot } from '../hooks/mirror.js';
-import { readStatuslineFacts } from '../statusline/manager.js';
-import { projectHarnessIdsSync } from './project-harnesses.js';
-import { wireHookFilePipeline } from './hook-pipeline.js';
-import { wireDaemonPeriodics } from './periodics.js';
+import { createDaemonRefreshers } from './boot-refreshers.js';
+import { createDaemonEngines } from './boot-engines.js';
 import { startBuiltinMarketWatch } from '../market/builtin.js';
 import { runStartupLifecycle } from './startup-lifecycle.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
@@ -50,16 +35,14 @@ import { tokenFileOf } from '../repositories/peers.js';
 import { QuestionTracker } from '../hooks/question-tracker.js';
 import { ActivityTracker } from '../hooks/activity-tracker.js';
 import { SideQuestionRepository } from '../repositories/side-questions.js';
-import { claimSideAnswer, rearmSideSettles, type SideQuestionDeps } from '../hooks/side-questions.js';
+import { rearmSideSettles, type SideQuestionDeps } from '../hooks/side-questions.js';
 import { DashboardRateCache } from '../hooks/dashboard-rate.js';
 import { startDashboardPusher } from './dashboard-pusher.js';
-import { MetricsSampler } from './metrics-sampler.js';
 import { startPromptFlusher } from '../hooks/prompt-flusher.js';
 import { SessionWatchRepository } from '../repositories/session-watches.js';
 import { PushSubscriptionRepository } from '../repositories/push-subscriptions.js';
 import { UploadRepository } from '../repositories/uploads.js';
 import { WidgetStateRepository } from '../repositories/widget-states.js';
-import { defaultUploadSessions } from './upload-sessions.js';
 import { PushNotifier } from '../hooks/push-notify.js';
 import { NotifyFanout } from '../hooks/notify-fanout.js';
 import { NotifyChannelRepository } from '../repositories/notify-channels.js';
@@ -71,40 +54,19 @@ import {
   RpgScoreRepository,
 } from '../rpg/roles.js';
 import { RpgAchievementRepository, RpgXpRepository } from '../rpg/progress-store.js';
-import { RpgRoutingDecisionRepository } from '../rpg/routing.js';
-import { RpgExpeditionRepository } from '../rpg/expedition-repo.js';
-import { RpgGoalRepository } from '../rpg/goals.js';
-import { RpgGoalEngine } from '../rpg/goal-engine.js';
-import { RpgProfileRepository } from '../rpg/profile.js';
-import { MergeLadderRepository } from '../rpg/merge-ladder.js';
-import { mergeSessionWorktreeViaLadder, rebindExpeditionOnClaim } from '../rpg/expedition-session.js';
 import { RpgInvitationRepository } from '../rpg/invitations.js';
 import { WatchEngine } from '../hooks/watch-engine.js';
-import { OrchestrationEngine, createForkConditionJudge } from '../hooks/orchestration-engine.js';
-import { createDecisionKernel } from '../hooks/decision-kernel.js';
-import { createMemoryExit } from '../hooks/memory-exit.js';
-import { ExtensionEngine } from '../hooks/extension-engine.js';
-import {
-  ExtensionBindingRepository,
-  ExtensionExecutionRepository,
-} from '../repositories/extension-bindings.js';
-import { createDecisionConditionJudge, createDecisionModelTier } from '../hooks/decision-judge.js';
-import { readDecisionKey } from './decision-config.js';
-import { createEnsureOpen } from './session-open.js';
 import { loadAllPlugins, type PluginHost, type PluginManager, type WeavePluginLoader } from '../hooks/plugin-loader.js';
 import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { WatchService } from '../watch/watch-service.js';
-import { SyncScheduler } from '../watch/sync-scheduler.js';
 import { FingerprintCache } from '../install/fingerprint.js';
-import { detectProjectUpdateCounts } from '../install/updates.js';
-import { drainServerConnections, weaveRequestHandler } from './server.js';
+import { weaveRequestHandler } from './server.js';
+import { createDaemonShutdown } from './boot-shutdown.js';
+import { buildServerDeps } from './boot-server-deps.js';
+import { createDaemonBackupEngines } from './boot-backup.js';
 import { createDaemonServer, ensureDaemonCert, installCertTrust } from './tls.js';
 import { DataBus } from './data-bus.js';
-import { TerminalTopologyRefresher } from './terminal-topology-refresher.js';
-import { PreviewTargetsRefresher } from './preview-targets-refresher.js';
-import { discoverPreviewTargets } from '../runtime/screen/discover.js';
-import { SnapshotRefresher } from './snapshot-refresher.js';
 import {
   SessionProbe,
   dbEffortResolver,
@@ -113,9 +75,7 @@ import {
   dbTranscriptPathResolver,
 } from './session-probe.js';
 import { NarrationWatcher } from './narration-watcher.js';
-import { InflightCountsRefresher } from './inflight-counts-refresher.js';
-import { ProjectUpdatesRefresher } from './project-updates-refresher.js';
-import { combinedInstancesWithHarness, combinedLivenessOf, setLiveInstanceSource } from './liveness.js';
+import { combinedLivenessOf, setLiveInstanceSource } from './liveness.js';
 import { promptTerminalChannel } from './opener.js';
 import { DEFAULT_BIND_HOST } from './port.js';
 import { writeDaemonState, type DaemonState } from './state.js';
@@ -126,12 +86,12 @@ import { pruneInstallTmp } from '../hooks/plugin-installer.js';
 import { readDaemonSettingsSync, setDaemonSettingsDb } from './settings.js';
 import { syncProcessInjectConfig } from './process-inject.js';
 import { AuthService } from './dashboard-auth.js';
-import { startShutdownSentinel, stopShutdownSentinel } from './shutdown-sentinel.js';
+import { startShutdownSentinel } from './shutdown-sentinel.js';
 import { resolveStaticDir } from './static.js';
-import { openPetWindow, shutdownPetWindow } from './pet-window.js';
+import { openPetWindow } from './pet-window.js';
 import { seedBuiltinPets } from './pet-seed.js';
 import { PeerRepository } from '../repositories/peers.js';
-import { getPeerTokensDir, getBackupsDir, getCertsDir, getInitProbeLedgerPath } from '../db/paths.js';
+import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath } from '../db/paths.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
@@ -151,13 +111,6 @@ export interface BootDaemonOptions {
   killHostOnSignal?: (signal: 'SIGTERM' | 'SIGINT' | 'sentinel') => boolean;
   /** listen 成功后的入口钩子（生产开机自启对账；开发打日志）。 */
   onListening?: (ctx: { port: number; bindHost: string; auth: AuthService; staticDir: string | undefined }) => void;
-}
-
-/** 各 harness 活动面指纹拼接（后台会话等文件面变化无 hook 事件 → 兜底失效）。 */
-function activityStamp(): string {
-  return activitySurfaces()
-    .map(({ surface }) => surface.stamp?.() ?? '')
-    .join('|');
 }
 
 /**
@@ -343,6 +296,8 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // 消息域（消息域重塑）：纯递送管道——无 DB 依赖，pending 落 promptbox 文件、
   // 在途/终态在内存注册表；隐藏冲洗器周期试递（与 ingest 即时冲洗双触发）。
   // prompt 层② 终端兜底随 settings 取后端（preset 运行期可改，可用性由后端诚实声明）。
+  // 联邦 peer 注册表（E3）：本批只做发现/注册表/pairing 数据面；call 转发是 F1 的门。
+  const peers = new PeerRepository(db);
   const messageDeliverer = new MessageDeliverer({
     sessions: hookSessions,
     projects,
@@ -570,492 +525,80 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   watch.start();
   opts.step?.('watch.start');
   const fingerprintCache = new FingerprintCache();
-  // 项目行「有更新待同步」角标：项目插件源（`.weave/plugins` 的模板）变更 →
-  // 重算全项目漂移、值变才推绝对值快照（含 0）。
-  const updatesRefresher = new ProjectUpdatesRefresher(
-    () => detectProjectUpdateCounts(projects.list(), libraries.list(), fingerprintCache),
-    dataBus,
-    hookBus,
-    () => dataBus.hasSubscribers(),
-  );
-  const syncScheduler =
-    opts.syncScheduler === false
-      ? null
-      : new SyncScheduler(projects, libraries, {
-          cache: fingerprintCache,
-          plugins: pluginManager,
-          onSynced: () => void updatesRefresher.refreshNow(true),
-        });
-  syncScheduler?.start();
-  // 终端世界的隐藏刷新（项目卡角标 + 会话列表分块）：前端不再轮询，改由后端
-  // 「有人看时每 30s 探一次、只在值变化时推」。探测本身要 spawn `wezterm cli`，
-  // 所以绑 SSE 客户端数——没人开看板就一次都不探；会话所在屏幕复用同一份旁路
-  // pane env（后端探活缓存也同源），不为分块多打一枪。
-  const terminalRefresher = new TerminalTopologyRefresher(
-    async () => {
-      const world = await readTerminalWorld(projects.list());
-      // 角标口径：Web 终端的会话也算一个终端（用户口径）——Runtime Host 里
-      // 活 headless 实例按项目并入 counts，与外部终端窗口求和。判据单点在
-      // 仓库（liveHeadlessCounts），GET /terminals/counts 兜底路径同一份。
-      const counts = { ...world.counts };
-      // Host 实报集做存活闸：Host 失联时 DB 的 running 行是旧账，不计数
-      for (const [pid, n] of Object.entries(agentInstances.liveHeadlessCounts(await runtimeSup.liveInstanceIds()))) {
-        counts[Number(pid)] = (counts[Number(pid)] ?? 0) + n;
-      }
-      return {
-        counts,
-        hidden: world.hidden,
-        visibilities: Object.fromEntries(world.byTarget),
-        terminals: await messageDeliverer.sessionTerminals(),
-      };
-    },
-    dataBus,
-    { shouldRun: () => dataBus.hasSubscribers(), graceMs: 10_000 },
-  );
-  terminalRefresher.start();
-  const previewRefresher = new PreviewTargetsRefresher(
-    () => discoverPreviewTargets({ projects, agentInstances, hookSessions }),
-    dataBus,
-    { shouldRun: () => dataBus.hasSubscribers() },
-  );
-  previewRefresher.start();
-  runtimeSup.onStatusChange = () => {
-    void terminalRefresher.refreshNow();
-    void previewRefresher.refreshNow();
-    // 实例起/停即时驱动会话域（启动实例的出现/退场不等 5s 周期帧）
-    dataBus.emit({ key: 'sessions' });
-    agentInstancesRefresher.tick();
-    launchLiveRefresher.tick();
-  };
-  // 资源监控（§13.3）：daemon/Host 零开销常采（10s），Agent 进程 60s 一枪、
-  // 只在有人看时才起 PowerShell（没人看不起子进程）；帧走 hookBus metrics.snapshot。
-  const metricsSampler = new MetricsSampler({
-    bus: hookBus,
-    supervisor: runtimeSup,
-    instances: agentInstances,
-    shouldSampleAgents: () => dataBus.hasSubscribers(),
-    // 外部终端会话（无 headless 实例行）：liveness instances 面的活 pid 并进采样，
-    // 会话卡资源芯片对外部 TUI 会话同样有数（项目归属查 sessions 表）。
-    externalSessions: () =>
-      combinedInstancesWithHarness().map((e) => ({
-        ...e,
-        projectId: hookSessions.getBySessionId(e.sessionId)?.projectId ?? null,
-      })),
-  });
-  metricsSampler.start();
-  // 会话存活（终端按钮图标）同理：claude 进程被杀无 hook 事件，GET 的 pidAlive
-  // 会卡旧值——判活零 spawn（注册表 + kill 0；codex 走锁探针缓存），15s 一拍、
-  // 只推判得动的快照。
-  const livenessRefresher = new SnapshotRefresher(
-    () => {
-      const liveness = combinedLivenessOf();
-      const alive: Record<string, boolean> = {};
-      for (const s of hookSessions.listWithCounts()) {
-        const v = pidAliveOf(s, liveness);
-        if (v !== null) alive[s.sessionId] = v;
-      }
-      return { alive };
-    },
-    dataBus,
-    { key: 'sessionLiveness', shouldRun: () => dataBus.hasSubscribers() },
-  );
-  livenessRefresher.start();
-  // Web 终端实例锚点快照（sessionId → 活 headless 实例 id）：实例退出/换绑没有
-  // hook 事件，前端 pane 账里的旧实例 id 不清就常驻死黑——这条帧驱动前端及时清。
-  const webInstanceRefresher = new SnapshotRefresher(
-    () => {
-      const bySession: Record<string, string> = {};
-      for (const inst of agentInstances.listHeadless()) {
-        if (inst.harnessSessionId && (inst.status === 'running' || inst.status === 'starting')) {
-          bySession[inst.harnessSessionId] = inst.id;
-        }
-      }
-      return { bySession };
-    },
-    dataBus,
-    { key: 'webInstance', shouldRun: () => dataBus.hasSubscribers() },
-  );
-  webInstanceRefresher.start();
-  // 活 headless 实例快照（未建档启动实例的可见性来源，2026-12-08 用户裁决：会话
-  // 列表只放真实会话）：实例起/停、绑定落定都没有 hook 事件，完全安静的 daemon
-  // 上前端只能靠这条帧看到启动实例出现/接替/退场。只带活实例的精简行，变化才推。
-  // launch 域实例（harness='process'）不进这张帧——可见性归 /launch/state（B3）。
-  // 新 SSE 客户端接入时 server 无条件补一帧（agentInstancesSnapshotOf）：刷新页面后
-  // 启动条目不该等到下一次实例起停才回来。
-  const agentInstancesSnapshotOf = () => ({
-    instances: agentInstances
-      .listHeadless()
-      .filter((inst) => inst.status === 'running' || inst.status === 'starting')
-      .filter((inst) => inst.harness !== 'process')
-      .map((inst) => ({
-        id: inst.id,
-        projectId: inst.projectId,
-        harness: inst.harness,
-        status: inst.status,
-        harnessSessionId: inst.harnessSessionId ?? null,
-        createdAt: inst.createdAt,
-        ...(inst.harnessSessionId
-          ? { autoDeleteAt: null, autoDeleteExpired: false }
-          : unboundRetentionOf(inst)),
-      })),
-  });
-  const agentInstancesRefresher = new SnapshotRefresher(
+  const {
+    updatesRefresher,
+    syncScheduler,
+    terminalRefresher,
+    previewRefresher,
+    metricsSampler,
+    livenessRefresher,
+    webInstanceRefresher,
     agentInstancesSnapshotOf,
-    dataBus,
-    { key: 'agentInstances', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
-  );
-  agentInstancesRefresher.start();
-  const launchLiveSnapshotOf = () => ({ live: agentInstances.liveLaunchCountsByProject() });
-  const launchLiveRefresher = new SnapshotRefresher(
     launchLiveSnapshotOf,
-    dataBus,
-    { key: 'launchLive', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
-  );
-  launchLiveRefresher.start();
-  // 会话中断态同理，且更极端：按 ESC 打断后多数连 Stop 都不发（实测 45 次里 41 次），
-  // 会话会永远停在「生成中」。只探「看着还在跑」的会话（turnOpen），周期比判活短
-  // ——零子进程，就一次 statSync（文件没长过连读都省）。
-  const interruptRefresher = new SnapshotRefresher(
-    () => {
-      const interrupted: Record<string, number> = {};
-      for (const s of hookSessions.listWithCounts()) {
-        if (s.turnOpen !== true) continue;
-        const at = sessionProbe.interruptedAt(
-          s.sessionId,
-          hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt,
-        );
-        if (at !== null) interrupted[s.sessionId] = at;
-      }
-      return { interrupted };
-    },
-    dataBus,
-    { key: 'sessionInterrupt', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
-  );
-  interruptRefresher.start();
-  // 推理档位（会话行 effort / 对话面板 slider 的「最后已知」）：`/effort` 是内建
-  // 命令，hook 域零事件、也不跑回合——事件源那两条路（ingest、开闭轮帧）全不通，
-  // 真相只在转录里（SessionProbe 尾读，statSync 守卫零子进程）。15s 一拍、值变才推。
-  const effortRefresher = new SnapshotRefresher(
-    () => {
-      const efforts: Record<string, string> = {};
-      for (const s of hookSessions.listWithCounts()) {
-        const effort = sessionProbe.currentEffort(s.sessionId);
-        if (effort === null) continue;
-        efforts[s.sessionId] = effort;
-        // 用户在终端自己按了 1（不经 weave 作答面）：档位落定即摘确认面
-        questionTracker.clearEffortFace(s.sessionId, effort);
-      }
-      return { efforts };
-    },
-    dataBus,
-    { key: 'sessionEffort', intervalMs: 5_000, shouldRun: () => dataBus.hasSubscribers() },
-  );
-  effortRefresher.start();
-  // 会话活动（子 agent/shell/任务/crons/workflows/messages/后台会话）：事件账已在
-  // ingest 时就地更新，这里只兜「SubagentStop 没到但文件面变了」的尾巴——失效帧让
-  // 前端重拉 /activity 合账，不带快照。jobs 目录的 mtime 指纹并入：bg 会话状态变化
-  // （working→done）不产生父会话事件，是唯一的失效兜底。
-  const activityRefresher = new SnapshotRefresher(
-    () => {
-      const out: Record<string, string> = {};
-      const jobsStamp = activityStamp();
-      for (const s of hookSessions.listWithCounts()) {
-        if (s.turnOpen !== true) continue;
-        const agentIds = [...activityTracker.agentsOf(s.sessionId).keys()];
-        const taskIds = [...activityTracker.shellsOf(s.sessionId).keys()];
-        const workflowIds = [...activityTracker.workflowsOf(s.sessionId).keys()];
-        const cronN = activityTracker.cronsOf(s.sessionId).length;
-        const msgN = activityTracker.messagesOf(s.sessionId).length;
-        if (
-          agentIds.length === 0 &&
-          taskIds.length === 0 &&
-          workflowIds.length === 0 &&
-          cronN === 0 &&
-          msgN === 0 &&
-          jobsStamp === ''
-        )
-          continue;
-        out[s.sessionId] = `${agentIds.length}:${taskIds.length}:${workflowIds.length}:${cronN}:${msgN}:${jobsStamp}`;
-      }
-      return out;
-    },
-    dataBus,
-    { key: 'sessionActivity', intervalMs: 15_000, shouldRun: () => dataBus.hasSubscribers(), invalidateOnly: true },
-  );
-  activityRefresher.start();
-  // 对话页底条的 git 事实（分支 / 上游差异 / diff 行数）：由宿主的状态栏脚本算好
-  // 落在缓存里，weave 自己不探 git。缓存每渲染一次就重写，但没人会通知 dashboard——
-  // 底条只在挂载时读一次，两扇对话窗开窗时刻不同就停在不同的快照上（同一个仓库，
-  // 一个显示 main (20↑)、另一个还是 main）。5s 一拍复读活跃项目的缓存，事实变了
-  // 就发失效帧，底条既有的 invalidator 各自重拉。
-  const statuslineRefresher = new SnapshotRefresher(
-    () => {
-      const facts: Record<number, unknown> = {};
-      for (const p of projects.list()) {
-        // 面归项目已接入 harness（agy 无 facts = null，底条 git 块不摆）。
-        facts[p.id] = readStatuslineFacts(p.path, projectHarnessIdsSync(p.path));
-      }
-      return facts;
-    },
-    dataBus,
-    {
-      key: 'statusline',
-      intervalMs: 5_000,
-      shouldRun: () => dataBus.hasSubscribers(),
-      invalidateOnly: true,
-    },
-  );
-  statuslineRefresher.start();
-  // 在途消息角标同理，但没有定时器：变化源全是 message.* 帧（事件驱动），
-  // 帧到即重算、值变才推绝对值快照；新 SSE 客户端接入补一份首帧。
-  const inflightRefresher = new InflightCountsRefresher(
-    () => messageDeliverer.listInflightCounts(),
-    () => messageDeliverer.listFailedCounts(),
+    interruptRefresher,
+    effortRefresher,
+    inflightRefresher,
+    launchLiveRefresher,
+  } = createDaemonRefreshers({
+    projects,
+    libraries,
+    fingerprintCache,
     dataBus,
     hookBus,
-  );
-  // 编排边级提取（fork 无头回合）：合成名单经 hookPipeline 推给消费线程过滤；
-  // pipeline 在引擎之后装配，用引用占位（提取跑起来时必然已赋值）。
-  let hookPipelineRef: ReturnType<typeof wireHookFilePipeline> | null = null;
-  const edgeExtract = createEdgeExtract({
-    sessions: hookSessions,
-    projects,
-    harnessOf: (sessionId) => {
-      const latest = hookEvents.listBySession(sessionId, 1);
-      const src = latest[latest.length - 1]?.source;
-      return isHarness(src) ? src : null;
-    },
-    surfaceFor: messagingSurfaceFor,
-    headless: headlessRunner,
-    onSyntheticChange: () => hookPipelineRef?.pushSyntheticSessions(syntheticSessionIds()),
-  });
-  classifyRef.run = (input) => edgeExtract.run(input);
-  // 扩展域的 fork 池（独立实例，同样 4 槽）：满载回落 null（evaluate 内如实降级），
-  // 与编排/classify 的既有三域互不挤占（设计稿 §1.4 落地评审定案）。
-  const extensionEdgeExtract = createEdgeExtract({
-    sessions: hookSessions,
-    projects,
-    harnessOf: (sessionId) => {
-      const latest = hookEvents.listBySession(sessionId, 1);
-      const src = latest[latest.length - 1]?.source;
-      return isHarness(src) ? src : null;
-    },
-    surfaceFor: messagingSurfaceFor,
-    headless: headlessRunner,
-    onSyntheticChange: () => hookPipelineRef?.pushSyntheticSessions(syntheticSessionIds()),
-  });
-  // 条件边判断链：配了决策模型（settings decision 段 + key）先问它（Jev 兼容
-  // noul，强 yes/no 出结论、判不准与失败回落），没配/回落都到 fork 子 Agent。
-  // 配置每次判断现读——设置页改完即时生效，不用重启 daemon。单问语义（MCP
-  // judge_condition / RPG 选角内核）经这条链；编排引擎的判提合一批量档走
-  // 下面的裸通道（降级裁决收口在决策内核）。
-  const readDecisionConfig = async () => {
-    const decision = readDaemonSettingsSync().decision;
-    if (!decision?.baseUrl || !decision.model) return null;
-    const apiKey = readDecisionKey();
-    return apiKey ? { baseUrl: decision.baseUrl, model: decision.model, apiKey } : null;
-  };
-  const conditionJudge = createDecisionConditionJudge({
-    config: readDecisionConfig,
-    fallback: createForkConditionJudge({
-      supports: (sessionId) => edgeExtract.supports(sessionId),
-      extract: (input) => edgeExtract.run(input),
-    }),
-  });
-  const decisionModel = createDecisionModelTier({ config: readDecisionConfig });
-  // 判死拉起 = 共享工厂（session-open.ts）：编排引擎的「目标会话没开就拉起来」
-  // 用它（判据、预算、单飞只有一处；路由侧 openSessionTerminal 同源）。
-  const ensureOpen = createEnsureOpen({
+    agentInstances,
+    runtimeSup,
+    messageDeliverer,
     hookSessions,
-    hookEvents,
-    projects,
-    harnesses,
     sessionProbe,
-    terminalRefresher,
-    // 终端预设 = web 时会话宿主是 Runtime Host，判死拉起也必须能起实例。
-    runtimeSupervisor: runtimeSup,
-    livenessOf: combinedLivenessOf,
-  });
-  // 编排引擎：目标会话判死时拉起终端（与会话列表「打开会话」同一份实现）。
-  // 新起的 resume 进程要先在 claude 注册表落名，投递器才不把它判成离线——
-  // 等它出现（最多 8s）；等不到也放行，交给队列在 SessionStart 后冲洗。
-  const orchestrationEngine = new OrchestrationEngine({
-    orchestrations,
-    runs: orchestrationRuns,
-    deliverer: messageDeliverer,
-    sessions: hookSessions,
-    bus: hookBus,
-    supportsExtract: (sessionId) => edgeExtract.supports(sessionId),
-    extract: (input) => edgeExtract.run(input),
-    decisionModel,
-    // 记忆出口写盘面：判决落进编排项目自己的记忆文件（按 .weave/config.yaml
-    // 的接入 harness 逐面分发：claude = CLAUDE.local.md、codex = AGENTS.md）。
-    deliverVerdict: createMemoryExit({ projects, sinkFor: memorySinkFor }).deliverVerdict,
-    // 人在场闸：目标闲着且用户刚在看 → 编排投递 defer（搭用户下一轮的车），
-    // 防层② 击键突袭手输中的输入框（评审点名的中高概率/高后果风险）。
-    deferWhenUserPresent: true,
-    ensureOpen,
-    channelById: (id) => notifyChannels.getById(id),
-  });
-  orchestrationEngine.rearm();
-  // 阻塞触发源接线：会话挂起等人 → 引擎按 onBlocked 节点触发下游（问题原文作 {upstream}）。
-  questionBlockedRef.notify = (input) => orchestrationEngine.onQuestionBlocked(input);
-  // 会话扩展点引擎（L1 绑定域）：turn-end/idle 两点 × session/webhook 两端点。
-  // fork 池独立实例（同样 4 槽）——与编排的 edgeExtract / classify 互不挤占。
-  const extensionBindings = new ExtensionBindingRepository(db);
-  const extensionExecutions = new ExtensionExecutionRepository(db);
-  // 联邦 peer 注册表（E3）：本批只做发现/注册表/pairing 数据面；call 转发是 F1 的门。
-  const peers = new PeerRepository(db);
-  const extensionKernel = createDecisionKernel({
-    fork: {
-      supports: (sessionId) => extensionEdgeExtract.supports(sessionId),
-      extract: (input) => extensionEdgeExtract.run(input),
-    },
-  });
-  // 邀请选角内核（F2）：决策模型优先（conditionJudge 同链）+ fork 回落——A3 内核
-  // evaluate 档零新机制消费。fork 面用编排的 edgeExtract 池（选角频次极低，不另开池）。
-  const rpgCastKernel = createDecisionKernel({
-    conditionJudge,
-    fork: {
-      supports: (sessionId) => edgeExtract.supports(sessionId),
-      extract: (input) => edgeExtract.run(input),
-    },
-  });
-  const extensionEngine = new ExtensionEngine({
-    bindings: extensionBindings,
-    executions: extensionExecutions,
-    deliverer: messageDeliverer,
-    sessions: hookSessions,
-    hookEvents,
-    bus: hookBus,
-    kernel: extensionKernel,
-    supportsExtract: (sessionId) => extensionEdgeExtract.supports(sessionId),
-    staleMs: readDaemonSettingsSync().extensions?.staleMs,
-  });
-  // 周期任务（编排 cron / 反向挤掉 / goal 驱动）——装配归 wireDaemonPeriodics 单点
-  const rpgGoalEngine = new RpgGoalEngine({
-    goals: new RpgGoalRepository(db),
-    roles: rpgRoles,
-    expeditions: new RpgExpeditionRepository(db),
-    routing: new RpgRoutingDecisionRepository(db),
-    deliverer: messageDeliverer,
-    projects,
-    sessions: hookSessions,
-    livenessOf: combinedLivenessOf,
-    profile: new RpgProfileRepository(db),
-  });
-  opts.step?.('engines wired');
-  const periodics = wireDaemonPeriodics({
-    orchestrationEngine,
-    goalEngine: rpgGoalEngine,
-    displace: { agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer },
-  });
-  // 空会话自动清理：只残留一条 SessionStart 的会话（开了就 /resume 走掉的那种）
-  // 延迟清掉——真实场景里它们只是噪音，且父会话已经 /resume 到别处。
-  startSessionSweeper({
-    sessions: hookSessions,
-    events: hookEvents,
-    dispatches: hookDispatches,
-    deliverer: messageDeliverer,
-    watches: sessionWatches,
-    orchestrations,
-    watchEngine,
-    orchestrationEngine,
-    questions: questionTracker,
-    activity: activityTracker,
-    sideQuestions,
-    extensionBindings,
-    extensionExecutions,
-    routingDecisions: rpgRoles && new RpgRoutingDecisionRepository(rpgRoles.db),
-    probe: sessionProbe,
-    uploads,
-    uploadSessions: defaultUploadSessions,
-    livenessOf: combinedLivenessOf,
-    // 列表收纳的自动关 pane：超收纳天数还开着终端的会话收尾（会话行保留）
-    archiveCloser: messageDeliverer,
-    archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
-    terminalRefresher,
-  });
-  // 会话自动拉起（与 dev 入口同一装配点）：非正常结束 / 带定时任务的 Runtime
-  // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。
-  startSessionReviver({
-    sessions: hookSessions,
-    cronsOf: (id) => activityTracker.cronsOf(id),
-    interruptedAt: (id, at) => sessionProbe.interruptedAt(id, at),
-    lastMainEventAtOf: (id) => hookSessions.lastMainEventAtOf(id),
-    headlessBound: (id) => agentInstances.unsettledBySession(id),
-    ensureOpen,
-    livenessOf: combinedLivenessOf,
-  });
-  // statusline 渲染缓存（<dataDir>/statusline/）：由短命 helper 进程写，没有常驻
-  // 进程知道它们何时作废 → 与空会话同处定期回收（含旧版散在系统临时目录的存量）。
-  startStatuslineCacheSweeper();
-  // launch 条目 Host 自启（与 dev 入口同一装配点，2026-12-10 计划 §7）。
-  startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);
-  // B5 并回走合并梯（G6 前置小批；2026-11-10 裁决「并回同梯同规」）：临时
-  // merge worktree 里跑梯 + 主干普通 merge。sweeper 与冲突重试路由共用同一实现。
-  const worktreeMergeViaLadder = (projectPath: string, entry: SessionWorktreeEntry) =>
-    mergeSessionWorktreeViaLadder(
-      { exec: defaultWorktreeGitExec, ladder: new MergeLadderRepository(db) },
-      projectPath,
-      entry,
-    );
-  // 会话 worktree 并回扫描（B5 最小切片）：退出事件落库后 15s 内把分支并回主干；
-  // 重启恢复同一条路（登记在 cache，第一拍接上）。状态变化发 sessions 失效帧。
-  startWorktreeMergeSweeper({
-    sessions: () => hookSessions.listWithCounts(),
-    projectPathOf: (projectId) => projects.getById(projectId)?.path,
-    recentEventsOf: (projectId) =>
-      hookEvents
-        .listByProject(projectId, 50)
-        .map((e) => ({ sessionId: e.sessionId, payload: e.payload })),
-    hooksDir: hooksRoot(),
-    onChange: () => dataBus.emit({ key: 'sessions' }),
-    // 出征账本同一拍改绑（G3）：占位键 → 真实会话 id（rpg_expeditions.session_key）。
-    // 命名铁则（G6）：认领这一拍把出征的 [weave] 身份牌落到会话行（见
-    // rebindExpeditionOnClaim——只写这一拍，手动改名在后、weave 不再覆盖）。
-    onClaim: (pendingKey, sessionId) =>
-      rebindExpeditionOnClaim(
-        { expeditions: new RpgExpeditionRepository(db), sessions: hookSessions },
-        pendingKey,
-        sessionId,
-      ),
-    mergeViaLadder: worktreeMergeViaLadder,
-  });
-  opts.step?.('sweepers start');
-  // hook 文件管道（mirror 镜像 + inbox 消费线程）：与 dev-entry 共用同一装配
-  const hookPipeline = wireHookFilePipeline({
-    projects,
-    rules: hookRegistry,
-    sessions: hookSessions,
-    hookEvents,
-    bus: hookBus,
-    dispatcher: hookDispatcher,
-    watchEngine,
-    orchestrationEngine,
-    messagePipe: messageDeliverer,
     questionTracker,
     activityTracker,
-    sideQuestions: {
-      onEvent: (input) => {
-        claimSideAnswer(sideQuestionDeps, input);
-      },
-    },
-    extensionEngine,
-    goalEngine: rpgGoalEngine,
-    sessionProbe,
-    uploads,
-    dashboardRate,
-    terminalTopologyKick: () => void terminalRefresher.refreshNow(),
-    agentInstances,
-    killInstancesOfSession: (harnessSessionId) => {
-      for (const inst of agentInstances.liveBySession(harnessSessionId)) {
-        void runtimeSup.killInstance(inst.id).catch(() => {});
-      }
-    },
+    pluginManager,
+    syncSchedulerEnabled: opts.syncScheduler !== false,
   });
-  hookPipelineRef = hookPipeline;
-  opts.step?.('hook pipeline wired');
+  const {
+    conditionJudge,
+    ensureOpen,
+    orchestrationEngine,
+    extensionBindings,
+    extensionExecutions,
+    rpgCastKernel,
+    extensionEngine,
+    periodics,
+    worktreeMergeViaLadder,
+    hookPipeline,
+  } = createDaemonEngines({
+    db,
+    step: opts.step,
+    projects,
+    hookEvents,
+    hookSessions,
+    hookRegistry,
+    hookDispatcher,
+    hookDispatches,
+    harnesses,
+    hookBus,
+    dataBus,
+    headlessRunner,
+    messageDeliverer,
+    questionTracker,
+    activityTracker,
+    sideQuestions,
+    sideQuestionDeps,
+    dashboardRate,
+    sessionWatches,
+    uploads,
+    watchEngine,
+    sessionProbe,
+    agentInstances,
+    runtimeSup,
+    terminalRefresher,
+    orchestrations,
+    orchestrationRuns,
+    rpgRoles,
+    notifyChannels,
+    classifyRef,
+    questionBlockedRef,
+  });
   const staticDir = resolveStaticDir();
 
   // 本机身份（pairing 要约 / TOFU 对齐）：证书就是主监听那份（<local>/certs）。
@@ -1066,50 +609,11 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // shutdown 定义在下方（要等各子系统都建好）：路由经这个容器拿到它
   const shutdownRef: { fn?: () => void } = {};
 
-  // 每日自动备份（配置面）：引擎 + 每分钟一看的调度（settings backup 段）。
-  const backupEngine = new BackupEngine({
-    db,
-    onChange: () => dataBus.emit({ key: 'backupStatus', payload: { status: backupEngine.status } }),
-  });
-  // 项目迁移引擎（复制语义）：validate 同步段失败路由 400；复制后 DB 切 path
-  // + 自动 `weave init`（codex trust 按新路径重建）。
-  const moveEngine = new MoveEngine({
-    projects,
-    setPath: (id, newPath) => projects.setPath(id, newPath),
-    reconcile: () => watch.reconcile(),
-    emitProjects: () => dataBus.emit({ key: 'projects' }),
-    onChange: () => dataBus.emit({ key: 'moveStatus', payload: { status: moveEngine.status } }),
-    runInit: async (projectPath) => {
-      const runtime = await readInitRuntime(projectPath);
-      if (runtime.harnesses.length === 0) return; // 没 init 过的项目无从跑
-      const flag =
-        runtime.preset === 'minimal'
-          ? '--preset=minimal'
-          : runtime.preset === 'full'
-            ? '--preset=full'
-            : null;
-      await spawnInit(projectPath, runtime.harnesses, flag);
-    },
-  });
-  startBackupScheduler({
-    engine: backupEngine,
-    config: () => readDaemonSettingsSync().backup ?? { enabled: true, hour: 1, includeHistory: false },
-    hasBackupToday: async () => {
-      // 与引擎写盘同目录（getBackupsDir() 无参 = <cache>/backups）：带 dataRoot
-      // 会再拼一层成 <data>/cache/backups——查的是个空目录，闸永假，热更新重启
-      // 每轮都补跑一次备份（2026-11-19 实测）。
-      const names = await readdir(getBackupsDir()).catch(() => [] as string[]);
-      const today = new Date();
-      const p = (n: number) => String(n).padStart(2, '0');
-      const prefix = `weave-backup-${today.getFullYear()}-${p(today.getMonth() + 1)}-${p(today.getDate())}-`;
-      return names.some((n) => n.startsWith(prefix));
-    },
-  });
-
+  const { backupEngine, moveEngine } = createDaemonBackupEngines({ db, projects, dataBus, watch });
   let beginDrain: (() => void) | null = null;
-  const serverDeps: WeaveServerDeps = {
+  const serverDeps = buildServerDeps({
     projects,
-    port: port,
+    port,
     watch,
     hookEvents,
     adapters,
@@ -1136,20 +640,14 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     hookRunner,
     messageDeliverer,
     ensureOpen,
-    mergeViaLadder: worktreeMergeViaLadder,
-    terminal: mergedTerminalChannel(
-      promptTerminalChannel(() => readDaemonSettingsSync().terminal),
-      agentInstances,
-      runtimeSup,
-      terminalGateway,
-    ),
+    worktreeMergeViaLadder,
+    agentInstances,
+    runtimeSup,
+    terminalGateway,
     uploads,
     questionTracker,
     activityTracker,
-    runtimeSupervisor: runtimeSup,
-    agentInstances,
-    terminalGateway,
-    sideQuestions: sideQuestionDeps,
+    sideQuestionDeps,
     sessionWatches,
     requestShutdown: () => shutdownRef.fn?.(),
     watchEngine,
@@ -1161,9 +659,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     extensionExecutions,
     extensionEngine,
     peers,
-    peerTokensDir: getPeerTokensDir(),
-    ownCertPem: ownCert,
-    ownHostname: os.hostname(),
+    ownCert,
     ownFingerprint: ownFingerprint ?? undefined,
     pushSubscriptions,
     pushNotifier,
@@ -1178,24 +674,16 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     rpgXp,
     rpgInvitations,
     rpgCastKernel,
-    onAttach: () => {
-      dashboardPusher.attach();
-      metricsSampler.attach();
-    },
-    dashboardRefresh: () => {
-      dashboardPusher.attach();
-      metricsSampler.attach();
-    },
-    hookPlugins: pluginManager,
-    hookMirror: hookPipeline.mirror,
-    pluginStates: new PluginStateRepository(db),
+    dashboardPusher,
+    metricsSampler,
+    pluginManager,
+    hookPipeline,
+    db,
     toolkit,
     backupEngine,
     moveEngine,
     auth,
-    // 未建档实例（占位会话）解析：读端点会话归属闸与投递器同一份（活实例即会话）。
-    unboundInstanceOf: messageDeliverer.unboundInstanceOf,
-  };
+  });
   const requestHandler = weaveRequestHandler(serverDeps);
   beginDrain = requestHandler.beginDrain;
   // 唯一网络面 = 单端口 HTTPS（2026-11-23 裁决 HTTP 下线）。
@@ -1234,63 +722,33 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     });
   }
 
-  const shutdown = (killHost: boolean): void => {
-    pluginLoaderRef?.stopWatching(); // 取当前一代 watcher（「重新扫描」会换代，不能存启动时那个 stop）
-    // Host 是 daemon 的守护进程：显式停机把它一并收掉（实例全杀）；开发热重载
-    // 的 SIGTERM 不杀（杀 Host 终端会全断）。
-    if (killHost) void runtimeSup.shutdownHost();
-    runtimeSup.stop();
-    terminalRefresher.stop();
-    previewRefresher.stop();
-    livenessRefresher.stop();
-    webInstanceRefresher.stop();
-    interruptRefresher.stop();
-    effortRefresher.stop();
-    launchLiveRefresher.stop();
-    syncScheduler?.stop();
-    watch.stop();
-    shutdownPetWindow();
-    stopShutdownSentinel();
-    // 在飞子进程（中继 / headless 回合）随 daemon 一起收：不留孤儿占资源
-    headlessRunner.killAll();
-    periodics.stop();
-    narrationWatcher.stop();
-    dashboardPusher.stop();
-    metricsSampler.stop();
-    mdnsAdvertiser?.stop();
-    federationHeartbeat?.stop();
-    // MCP 客户端韧性：先立排空闸（新请求 503+Retry-After）再收连接——keep-alive
-    // 空闲连接发 FIN 走干净关闭、在飞给 1s 宽限，客户端连接池不留死连接。
-    beginDrain?.();
-    server.close();
-    drainServerConnections(server);
-    // 等 inbox worker 真停（terminate 是异步的，worker 的 DB 连接/WAL 锁要
-    // 干净释放）再退——立刻 exit 会把锁释放甩给 OS 慢慢收，紧跟的 start
-    // 撞上垂死锁（boot log 实测过 database is locked）。兜底 3s：worker
-    // 卡死也不能拖着 daemon 不退。
-    // WAL 并回主库再退：下一个进程（升级后重启）打开时只剩一个完整文件，
-    // 不必依赖它去回放一个孤儿 -wal——升级期最容易出岔子的正是这里。
-    const closeDb = (): void => {
-      try {
-        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-        db.close();
-      } catch {
-        /* 已关/已坏：退出即可，句柄由 OS 收 */
-      }
-    };
-    const forceExit = setTimeout(() => {
-      closeDb();
-      process.exit(0);
-    }, 3_000);
-    Promise.all([
-      hookPipeline.stop().catch(() => {}),
-      builtinMarketWatch.then((watcher) => watcher?.close()).catch(() => {}),
-    ]).finally(() => {
-        clearTimeout(forceExit);
-        closeDb();
-        process.exit(0);
-      });
-  };
+  const shutdown = createDaemonShutdown({
+    db,
+    server,
+    beginDrain: () => beginDrain?.(),
+    runtimeSup,
+    stopPluginWatcher: () => pluginLoaderRef?.stopWatching(),
+    stoppers: [
+      () => terminalRefresher.stop(),
+      () => previewRefresher.stop(),
+      () => livenessRefresher.stop(),
+      () => webInstanceRefresher.stop(),
+      () => interruptRefresher.stop(),
+      () => effortRefresher.stop(),
+      () => launchLiveRefresher.stop(),
+      () => syncScheduler?.stop(),
+      () => watch.stop(),
+    ],
+    headlessRunner,
+    periodics,
+    narrationWatcher,
+    dashboardPusher: { stop: () => dashboardPusher.stop() },
+    metricsSampler,
+    stopMdns: () => mdnsAdvertiser?.stop(),
+    stopFederationHeartbeat: () => federationHeartbeat?.stop(),
+    hookPipeline,
+    builtinMarketWatch,
+  });
   shutdownRef.fn = () => shutdown(true);
   const killHostOnSignal = opts.killHostOnSignal ?? (() => true);
   process.on('SIGTERM', () => shutdown(killHostOnSignal('SIGTERM')));
