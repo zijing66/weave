@@ -4,7 +4,7 @@ import type { ProjectRepository } from '../../repositories/projects.js';
 import type { SessionRepository } from '../../repositories/sessions.js';
 import type { HookEventRepository } from '../../repositories/hook-events.js';
 import { normalizeDirKey } from '../../daemon/opener.js';
-import type { AnswerResult, PromptTerminal } from '../message-deliverer.js';
+import type { AnswerResult, PromptTerminal } from './types.js';
 
 /**
  * 键序注入域（会话控制面）的共享落点解析与常量：作答 / 中断 / 关 pane / 模式 /

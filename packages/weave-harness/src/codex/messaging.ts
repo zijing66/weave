@@ -141,6 +141,7 @@ export const CODEX_MESSAGING: MessagingSurface = {
   headless: null,
   idleSignals: [...HARNESS_LIFECYCLE.codex.close, 'SessionEnd'],
   paneEnvSource: 'launch',
+  interruptKeys: ['\x1b[27u', '\x1b', '\x02'],
   attach: CODEX_ATTACH,
   pathRefs: CODEX_PATH_REF,
   sideQuestion: CODEX_SIDE_QUESTION,

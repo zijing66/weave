@@ -168,6 +168,7 @@ export const CLAUDE_MESSAGING: MessagingSurface = {
   headless: CLAUDE_RESUME,
   idleSignals: [...HARNESS_LIFECYCLE.claude.close, 'SessionEnd'],
   paneEnvSource: 'hook',
+  interruptKeys: ['\x1b[27u', '\x1b', '\x02'],
   attach: CLAUDE_ATTACH,
   pathRefs: CLAUDE_PATH_REF,
   sideQuestion: CLAUDE_SIDE_QUESTION,

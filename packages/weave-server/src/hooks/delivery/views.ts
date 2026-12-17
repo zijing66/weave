@@ -3,7 +3,7 @@ import type { SessionTerminal } from '../../daemon/opener.js';
 import type { ProjectRepository } from '../../repositories/projects.js';
 import type { SessionRepository } from '../../repositories/sessions.js';
 import { readAllPromptbox, readPromptbox, type PromptboxEntry } from '../promptbox.js';
-import type { PipeMessage } from '../message-deliverer.js';
+import type { PipeMessage } from './types.js';
 import { sessionJudgedDead } from './queue.js';
 
 /**

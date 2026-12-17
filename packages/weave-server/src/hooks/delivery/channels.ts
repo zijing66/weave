@@ -5,7 +5,7 @@ import type { MessagingSurface } from '@weavecode/harness';
 import { PROMPT_PASTE_THRESHOLD_CHARS } from '@weavecode/core';
 import { isImageMediaType } from '../../repositories/uploads.js';
 import type { SpawnLike } from '../headless-runner.js';
-import type { PipeMessage } from '../message-deliverer.js';
+import type { PipeMessage } from './types.js';
 
 /**
  * 层① 投递通道的「尝试一次」实现：宿主队列（codex queue）与会话本地 inbox

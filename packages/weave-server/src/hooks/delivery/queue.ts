@@ -7,7 +7,7 @@ import {
   removePromptboxEntries,
   type PromptboxEntry,
 } from '../promptbox.js';
-import type { PipeMessage } from '../message-deliverer.js';
+import type { PipeMessage } from './types.js';
 
 /**
  * 层③ promptbox 队列的纯函数与死信落定：入队、判死、判死落定（整批 offline）。

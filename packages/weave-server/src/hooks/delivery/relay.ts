@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import type { PromptRelaySpec } from '@weavecode/harness';
 import type { HeadlessRunner, HeadlessSettleResult } from '../headless-runner.js';
-import type { PipeMessage } from '../message-deliverer.js';
+import type { PipeMessage } from './types.js';
 
 /**
  * 层① 原生中继（claude SendMessage）：复用 HeadlessRunner 的 spawn 基建

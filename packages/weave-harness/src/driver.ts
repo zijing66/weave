@@ -843,12 +843,11 @@ export interface MessagingSurface {
   /** 旁路会话（侧问）；null = 该 harness 没有这种机制（web 据此不渲染入口）。 */
   readonly sideQuestion: SideQuestionSpec | null;
   /**
-   * 中断键梯子（按序试，每记之后读屏）。缺省 = `[ESC_KITTY, 裸ESC, Ctrl+B]`
-   * （claude 口径：Kitty 协议 Esc → 裸 ESC → Ctrl+B 兜底）。键语义是 harness
-   * 知识——agy 的 Ctrl+B 是后台化不是中断，梯子少一档（`ESC_KITTY → 裸 ESC`）。
-   * 空表 = 无键梯子（不该发生：中断总得有键）。
+   * 中断键梯子（按序试，每记之后读屏）。键语义是 harness 知识，各面显式声明
+   * （claude / codex = Kitty 协议 Esc → 裸 ESC → Ctrl+B 兜底；agy 的 Ctrl+B 是
+   * 后台化不是中断，梯子少一档 `ESC_KITTY → 裸 ESC`）。无服务端缺省档。
    */
-  readonly interruptKeys?: readonly string[];
+  readonly interruptKeys: readonly string[];
   /** 不支持通道的语义原因（409 文案与 UI tooltip 直用）。 */
   readonly unsupportedReasons?: Partial<Record<MessagingChannel, string>>;
 }

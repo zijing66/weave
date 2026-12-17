@@ -3806,6 +3806,9 @@ describe('MessageDeliverer 裁决表', () => {
   });
 
   describe('interrupt（停止按钮 → Kitty Esc / 裸 ESC / Ctrl+B 梯子）', () => {
+    beforeEach(() => {
+      pushEvent(SESSION_ID, 'Stop');
+    });
     const paneFixture = (panes: Array<{ id: string; title: string | null; cwd: string | null }>) => {
       const sendKeys = vi.fn().mockResolvedValue(undefined);
       const terminal: PromptTerminal = {

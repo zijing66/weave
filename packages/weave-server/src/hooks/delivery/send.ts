@@ -3,7 +3,7 @@ import type { SessionRepository } from '../../repositories/sessions.js';
 import { appendOutbox } from '../mirror.js';
 import type { HeadlessRunner, HeadlessSettleResult } from '../headless-runner.js';
 import type { HookEventBus } from '../bus.js';
-import type { MessageMode, PipeMessage } from '../message-deliverer.js';
+import type { MessageMode, PipeMessage } from './types.js';
 
 /**
  * send() 的通道裁决与 inject/headless 落地：mode → 实际通道的唯一裁决点，

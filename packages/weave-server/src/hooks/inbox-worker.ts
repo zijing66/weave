@@ -426,7 +426,7 @@ export interface IngestedHandlerDeps {
     /** hook 旁路上报的会话 inbox 目标（内存态）。 */
     noteInboxSocket?(sessionId: string, target: { socket: string; token: string | null } | null): void;
     /** hook 旁路上报的会话 pane 定位 env（内存态；层② 精确定位用）。 */
-    notePaneEnv?(sessionId: string, env: Record<string, string>): void;
+    notePaneEnv?(sessionId: string, env: Record<string, string>, harness?: Harness | null): void;
     /** 该会话是否已有定位 env（新会话首条事件 = false，供拓扑即时对账判「变化」）。 */
     paneEnvKnown?(sessionId: string): boolean;
     /** 认领起点候选（weave 起会话的 spawn 回执；paneEnvSource='launch' 的 harness 用）。 */
@@ -648,7 +648,11 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
         } else if (record.terminalEnv) {
           // 新会话的定位 env 刚记上：立刻对账终端拓扑，分组首帧不等 30s 周期。
           const known = deps.messagePipe?.paneEnvKnown?.(record.input.sessionId) ?? true;
-          deps.messagePipe?.notePaneEnv?.(record.input.sessionId, record.terminalEnv);
+          deps.messagePipe?.notePaneEnv?.(
+            record.input.sessionId,
+            record.terminalEnv,
+            isHarness(record.input.source) ? record.input.source : null,
+          );
           if (!known) deps.terminalTopologyKick?.();
         }
       }

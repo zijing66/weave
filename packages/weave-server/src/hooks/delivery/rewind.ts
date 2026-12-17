@@ -4,7 +4,7 @@ import type {
   RewindPickerView,
   RewindPoint,
 } from '@weavecode/harness';
-import type { AnswerResult, PromptTerminal } from '../message-deliverer.js';
+import type { AnswerResult, PromptTerminal } from './types.js';
 import { sleep } from './keys.js';
 
 /**

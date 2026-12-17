@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { PipeMessage } from '../message-deliverer.js';
+import type { PipeMessage } from './types.js';
 import { isImageMediaType } from '../../repositories/uploads.js';
 
 /**
@@ -42,6 +42,8 @@ export interface AckGateEvents {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export const ACK_STALL_RELEASE_MS = 90_000;
 
 export class AckGate {
   constructor(

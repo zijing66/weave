@@ -144,7 +144,7 @@ function noteLaunchOrigin(
   origin: { env: Record<string, string> } | null,
 ): void {
   if (!origin || messagingSurfaceFor(harness).paneEnvSource !== 'launch') return;
-  deps.messageDeliverer?.notePaneEnv(sessionId, origin.env);
+  deps.messageDeliverer?.notePaneEnv(sessionId, origin.env, harness);
 }
 
 /**
@@ -270,7 +270,7 @@ export function duplicateInstanceVerdict(
  * 故只看最新那个：是外部的话 web 全让位；最新是 web 自己（外部更老、daemon
  * 杀不了）就不动手。
  *
- * **「自己」只认 `ownPids`**（hook env 旁路上报的 CLAUDE_PID，与注册表同源）：
+ * **「自己」只认 `ownPids`**（hook env 旁路上报的宿主进程 pid，liveness 面 `pidOfEnv` 提取、与注册表同源）：
  * 实例的 osPid 是 PTY 子进程（claude 启动器），永远不等于注册表里的 claude
  * 进程 pid——拿它比对等于把自己当外人，一旦出现第二个活 pid 就误杀活实例。
  * `ownPids` 空 = 认不出自己，一律不下手，绝不误杀。
@@ -296,7 +296,7 @@ export function sweepDisplacedWebInstances(
     // 无动作，先守卫再查库，省掉每会话两次查询。
     if (pids.length < 2) continue;
     const rows = deps.agentInstances.liveBySession(sessionId);
-    const own = deps.messageDeliverer?.claudePidsOfSession(sessionId, rows.map((r) => r.id)) ?? [];
+    const own = deps.messageDeliverer?.ownPidsOfSession(sessionId, rows.map((r) => r.id)) ?? [];
     for (const id of displacedWebInstances(pids, rows, own)) {
       void deps.runtimeSupervisor.killInstance(id).catch(() => {});
     }
