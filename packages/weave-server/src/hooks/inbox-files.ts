@@ -6,6 +6,7 @@ import type { ProjectRepository, ProjectRow } from '../repositories/projects.js'
 import type { SessionRepository } from '../repositories/sessions.js';
 import type { HookReport } from './types.js';
 import { isSyntheticSession } from './synthetic-sessions.js';
+import { visualRefFromStopPayload, type VisualRef } from './visualizations.js';
 
 /**
  * inbox 消费线程（hook 文件化管道的 daemon 侧）：hook-handler.cjs 把事件追加到
@@ -237,13 +238,21 @@ export function insertBatch(deps: IngestSink, project: ProjectRow, inputs: HookE
     if (!seen.has(input.sessionId) || (at && (!prev || at > prev))) seen.set(input.sessionId, at);
   }
   for (const [sessionId, at] of seen) deps.hookSessions.touch(sessionId, project.id, at);
+  // Stop 带渲染块引用行 → 落会话行 visual_ref（粘性：无引用的 Stop 不覆盖旧值）
+  const visualRefs = new Map<string, VisualRef>();
+  for (const input of inputs) {
+    if (!input.sessionId || input.eventType !== 'Stop') continue;
+    const ref = visualRefFromStopPayload(input.payload, input.createdAt ?? undefined);
+    if (ref) visualRefs.set(input.sessionId, ref);
+  }
+  for (const [sessionId, ref] of visualRefs) deps.hookSessions.setVisualRef(sessionId, ref);
   return ids;
 }
 
 /** 入库只需要这两张表（hook 文件管道与日志轮询共用的最小依赖）。 */
 export interface IngestSink {
   hookEvents: Pick<HookEventRepository, 'insertMany'>;
-  hookSessions: Pick<SessionRepository, 'touch'>;
+  hookSessions: Pick<SessionRepository, 'touch' | 'setVisualRef'>;
 }
 
 /** 行形 `{v, token, report, messaging?, terminal?}`；require 三样齐全（缺 token 无从归因，直接丢）。 */

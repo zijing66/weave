@@ -73,13 +73,18 @@ export class SessionSweeper {
   sweep(): number {
     const now = this.now();
     const liveness = this.deps.livenessOf?.();
+    const rows = this.deps.sessions.listWithCounts();
     let purged = 0;
+    const purgedIds = new Set<string>();
+    // 孤儿上传件本轮统一收一次（在循环外）：purgeSession 逐会话扫会重复 N 遍
+    const purgeDeps = { ...this.deps, uploads: undefined };
     /** 归档关闭的候选（本轮先收集，清完统一异步关——closePane 是 await 慢操作，
      *  不吊 sweep 的同步路径）。 */
     const toArchiveClose: string[] = [];
-    for (const row of this.deps.sessions.listWithCounts()) {
+    for (const row of rows) {
       if (liveness && shellDiscardedByHost(row, liveness, now)) {
-        purgeSession(this.deps, row.sessionId);
+        purgeSession(purgeDeps, row.sessionId);
+        purgedIds.add(row.sessionId);
         purged++;
         continue;
       }
@@ -101,7 +106,8 @@ export class SessionSweeper {
         }
         continue;
       }
-      purgeSession(this.deps, row.sessionId);
+      purgeSession(purgeDeps, row.sessionId);
+      purgedIds.add(row.sessionId);
       purged++;
     }
     if (toArchiveClose.length > 0) {
@@ -114,8 +120,15 @@ export class SessionSweeper {
     // 分块上传留下半截件的同理（异步扫，不吊这一拍）
     this.deps.uploads?.pruneUnreferenced();
     void this.deps.uploadSessions?.sweep();
-    this.deps.watchEngine?.sweepTerminated();
-    this.deps.orchestrationEngine?.sweepTerminated();
+    // 同一份会话行与存活图传给两个补射引擎，不再各自重查一遍
+    const snapshot = liveness
+      ? {
+          rows: purgedIds.size > 0 ? rows.filter((r) => !purgedIds.has(r.sessionId)) : rows,
+          liveness,
+        }
+      : undefined;
+    this.deps.watchEngine?.sweepTerminated(snapshot);
+    this.deps.orchestrationEngine?.sweepTerminated(snapshot);
     return purged;
   }
 

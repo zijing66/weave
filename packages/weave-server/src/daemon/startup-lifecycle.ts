@@ -14,7 +14,9 @@ import type { HookEventRepository } from '../repositories/hook-events.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 import type { OrchestrationRepository } from '../repositories/orchestrations.js';
 import type { ProjectRepository } from '../repositories/projects.js';
+import type { SessionRepository } from '../repositories/sessions.js';
 import type { RpgRoleRepository } from '../rpg/roles.js';
+import { backfillVisualRefs } from '../hooks/visualizations.js';
 
 /**
  * daemon 启动生命周期——两个入口共用（start.ts 生产 / dev-entry.ts 开发）。
@@ -51,7 +53,8 @@ export interface StartupLifecycleDeps {
   projects: ProjectRepository;
   roles: RpgRoleRepository;
   orchestrations: Pick<OrchestrationRepository, 'insert' | 'list'>;
-  hookEvents: Pick<HookEventRepository, 'backfillPromptHash'>;
+  hookEvents: Pick<HookEventRepository, 'backfillPromptHash' | 'listBySession'>;
+  sessions: Pick<SessionRepository, 'sessionsWithoutVisualRef' | 'setVisualRef'>;
   /** 测试注入：版本号（缺省 WEAVE_VERSION）。 */
   version?: string;
   /** 测试注入：家目录（缺省 homedir()）。 */
@@ -78,6 +81,12 @@ export const UPGRADE_TASKS: readonly UpgradeTask[] = [
   {
     id: 'default-user-skills',
     run: ({ deps, defaultSkills }) => installDefaultUserSkills(deps, defaultSkills),
+  },
+  {
+    id: 'visual-ref-backfill',
+    run: async ({ deps }) => {
+      await backfillVisualRefs(deps.hookEvents, deps.sessions);
+    },
   },
 ];
 

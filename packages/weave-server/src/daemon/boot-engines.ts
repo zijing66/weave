@@ -349,7 +349,6 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     projects,
     rules: hookRegistry,
     sessions: hookSessions,
-    hookEvents,
     bus: hookBus,
     dispatcher: hookDispatcher,
     watchEngine,

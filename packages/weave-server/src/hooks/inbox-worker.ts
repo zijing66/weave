@@ -2,6 +2,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { createRuntimeRegistry } from '@weavecode/harness';
 import { getLogsDir } from '../db/paths.js';
 import { openDatabase } from '../db/db.js';
+import { setDaemonSettingsDb } from '../daemon/settings.js';
 import { HookEventRepository } from '../repositories/hook-events.js';
 import { ProjectRepository } from '../repositories/projects.js';
 import { SessionRepository } from '../repositories/sessions.js';
@@ -45,7 +46,9 @@ interface InboxWorkerData extends InboxWorkerOptions {
 
 if (!isMainThread && (workerData as InboxWorkerData | undefined)?.inboxWorker === true) {
   const data = workerData as InboxWorkerData;
-  const db = openDatabase(data.dbPath);
+  const db = openDatabase(data.dbPath, { migrate: false });
+  // 设置读走本线程这条连接：不注入的话每次跨天清理都会另开短连接抢写锁
+  setDaemonSettingsDb(db);
   const registry = createRuntimeRegistry();
   const projects = new ProjectRepository(db);
   const deps: InboxDrainDeps = {

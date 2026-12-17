@@ -110,7 +110,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   -- 应用通道目标群覆盖（JSON 对象 channelId→群 id）：缺键 = 继承项目
   notify_targets TEXT,
   -- 上次打开该会话时看到的最新对话消息事件 id（跨终端共享的已读位置；NULL = 从未打开）
-  last_read_event_id INTEGER
+  last_read_event_id INTEGER,
+  -- 最近一次带渲染块引用行的 Stop 的引用（JSON {line,path,at}；粘性：无引用的 Stop 不覆盖）
+  visual_ref TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, last_seen_at);
 -- 全局标题搜索的排序（searchByTitle 无 project 前缀，吃不上复合索引左前缀）。

@@ -91,9 +91,10 @@ export async function sweepWorktreeMerges(deps: WorktreeMergeScanDeps): Promise<
     }
   }
   let handled = 0;
+  const active = Object.values(entries).filter((entry) => entry.status === 'active');
+  if (active.length === 0) return 0;
   const sessionRows = typeof deps.sessions === 'function' ? deps.sessions() : deps.sessions;
-  for (const entry of Object.values(entries)) {
-    if (entry.status !== 'active') continue;
+  for (const entry of active) {
     const session = sessionRows.find((s) => s.sessionId === entry.sessionId);
     const exit = sessionExitEventOf(session?.harness);
     // 会话行没了（手动删过）或退出事件还没到：都不动（前者交孤儿清扫）

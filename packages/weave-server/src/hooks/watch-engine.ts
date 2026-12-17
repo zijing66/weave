@@ -5,7 +5,7 @@ import type {
   SessionWatchRow,
   WatchOn,
 } from '../repositories/session-watches.js';
-import type { SessionRepository } from '../repositories/sessions.js';
+import type { SessionRepository, SessionRow } from '../repositories/sessions.js';
 import { messagingSurfaceFor } from '../surfaces.js';
 import { combinedLivenessOf } from '../daemon/liveness.js';
 import type { HookBusMessage, HookEventBus } from './bus.js';
@@ -120,16 +120,23 @@ export class WatchEngine {
    * （实机见三条 pending 齐刷）。已终止的会话不会再有转场；目标被 resume 后
    * 的真实事件会自己来。
    */
-  sweepTerminated(): number {
+  sweepTerminated(snapshot?: {
+    rows: readonly SessionRow[];
+    liveness: Map<string, boolean>;
+  }): number {
     try {
-      const liveness = this.deps.livenessOf?.() ?? combinedLivenessOf();
+      const watches = this.deps.watches.listPending().filter(
+        (watch) =>
+          watch.remaining !== null &&
+          (watch.onEvents.includes('idle') || watch.onEvents.includes('turnEnd')),
+      );
+      if (watches.length === 0) return 0;
+      const liveness = snapshot?.liveness ?? this.deps.livenessOf?.() ?? combinedLivenessOf();
       const rows = new Map(
-        this.deps.sessions.listWithCounts().map((r) => [r.sessionId, r] as const),
+        (snapshot?.rows ?? this.deps.sessions.listWithCounts()).map((r) => [r.sessionId, r] as const),
       );
       let fired = 0;
-      for (const watch of this.deps.watches.listPending()) {
-        if (watch.remaining === null) continue;
-        if (!watch.onEvents.includes('idle') && !watch.onEvents.includes('turnEnd')) continue;
+      for (const watch of watches) {
         const row = rows.get(watch.targetSessionId);
         if (row && pidAliveOf(row, liveness) !== false) continue;
         if (this.fire(watch, 'idle')) fired++;

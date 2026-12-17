@@ -29,6 +29,7 @@ import {
   type Runtime,
 } from './orchestration-support.js';
 import { deliverEdge } from './orchestration-delivery.js';
+import type { SessionRow } from '../repositories/sessions.js';
 
 export type StartResult =
   | { ok: true; runId: number }
@@ -411,11 +412,20 @@ export class OrchestrationEngine {
   }
 
   /** terminated 补射（挂 SessionSweeper 同 tick）：待回目标判死 → 复活或丢弃。 */
-  sweepTerminated(): number {
+  sweepTerminated(snapshot?: {
+    rows: readonly SessionRow[];
+    liveness: Map<string, boolean>;
+  }): number {
     let touched = 0;
     try {
-      const liveness = this.deps.livenessOf?.() ?? combinedLivenessOf();
-      const rows = new Map(this.deps.sessions.listWithCounts().map((r) => [r.sessionId, r] as const));
+      const hasPending = [...this.runtime.values()].some(
+        (rt) => rt.running && Object.values(rt.state.pending).some((list) => list.length > 0),
+      );
+      if (!hasPending) return 0;
+      const liveness = snapshot?.liveness ?? this.deps.livenessOf?.() ?? combinedLivenessOf();
+      const rows = new Map(
+        (snapshot?.rows ?? this.deps.sessions.listWithCounts()).map((r) => [r.sessionId, r] as const),
+      );
       const now = Date.now();
       for (const rt of [...this.runtime.values()]) {
         if (!rt.running) continue;

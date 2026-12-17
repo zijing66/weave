@@ -23,15 +23,11 @@ import {
 import type { HookRuleRegistry } from '../hooks/registry.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { SessionRepository } from '../repositories/sessions.js';
-import type { HookEventRepository } from '../repositories/hook-events.js';
-import { lastStopTextOf } from '../hooks/visualizations.js';
 
 export interface HookPipelineDeps {
   projects: ProjectRepository;
   rules: HookRuleRegistry;
   sessions: SessionRepository;
-  /** 渲染块续投的源（会话最近一条 Stop 的最终回复）；缺省 = 不投影。 */
-  hookEvents?: Pick<HookEventRepository, 'listBySession'>;
   bus: HookEventBus;
   dispatcher: HookDispatcher;
   /** 空闲订阅引擎（批 2）：透传给 handleIngestedRecords（与 dispatcher 平行触发）。 */
@@ -171,11 +167,17 @@ export function wireHookFilePipeline(deps: HookPipelineDeps): HookPipeline {
     projects: deps.projects,
     rules: deps.rules,
     sessions: deps.sessions,
-    ...(deps.hookEvents
-      ? { lastStopTextOf: (sessionId: string) => lastStopTextOf(deps.hookEvents!, sessionId) }
-      : {}),
   });
-  deps.rules.onChange = () => mirror.syncAll();
+  // 插件装载/规则保存会连串触发 onChange：合并成一拍，避免同步重写全部镜像
+  let mirrorTimer: NodeJS.Timeout | null = null;
+  deps.rules.onChange = () => {
+    if (mirrorTimer) return;
+    mirrorTimer = setTimeout(() => {
+      mirrorTimer = null;
+      mirror.syncAll();
+    }, 150);
+    mirrorTimer.unref?.();
+  };
   mirror.attachToBus(deps.bus);
   mirror.syncAll();
 

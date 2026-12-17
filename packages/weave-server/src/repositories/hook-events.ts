@@ -41,7 +41,9 @@ export class HookEventRepository {
       `INSERT INTO hook_events (project_id, source, event_type, session_id, payload, created_at, prompt_hash)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
-    this.pruneByCutoff = db.prepare('DELETE FROM hook_events WHERE created_at < ?');
+    this.pruneByCutoff = db.prepare(
+      'DELETE FROM hook_events WHERE id IN (SELECT id FROM hook_events WHERE created_at < ? LIMIT ?)',
+    );
   }
 
   /**
@@ -139,9 +141,13 @@ export class HookEventRepository {
     for (;;) {
       const rows = pick.all(afterId, 500) as Array<{ id: number; payload: string }>;
       if (rows.length === 0) return filled;
+      // hash 在事务外算：事务只包住写，缩短持锁时间
+      const updates = rows.map(
+        (row) => [promptHashOf(promptOf(row.payload)), row.id] as const,
+      );
       this.db.exec('BEGIN IMMEDIATE');
       try {
-        for (const row of rows) fill.run(promptHashOf(promptOf(row.payload)), row.id);
+        for (const [hash, id] of updates) fill.run(hash, id);
         this.db.exec('COMMIT');
       } catch (e) {
         this.db.exec('ROLLBACK');
@@ -163,11 +169,15 @@ export class HookEventRepository {
   private pruneExpired(): void {
     const day = Math.floor(Date.now() / 86_400_000);
     if (day === this.lastPruneDay) return;
-    this.lastPruneDay = day;
     const retentionDays =
       readDaemonSettingsSync().events?.retentionDays ?? DEFAULT_EVENT_RETENTION_DAYS;
     const cutoff = new Date((day - retentionDays) * 86_400_000).toISOString();
-    this.pruneByCutoff.run(cutoff);
+    // 分批删：单条大 DELETE 长时间占写锁；中途失败不记天标记，下条写入重试
+    for (;;) {
+      const n = Number(this.pruneByCutoff.run(cutoff, 2_000).changes);
+      if (n < 2_000) break;
+    }
+    this.lastPruneDay = day;
   }
 
   listByProject(projectId: number, limit = 100): HookEventRow[] {

@@ -226,6 +226,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     roles: rpgRoles,
     orchestrations,
     hookEvents,
+    sessions: hookSessions,
     log: (line) => console.log(`[${tag}] ${line}`),
   })
     .then(() =>

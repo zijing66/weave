@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Harness, HookRule } from '@weavecode/core';
 import { getDataDir, getHooksDir } from '../db/paths.js';
 import type { ProjectRow, ProjectRepository } from '../repositories/projects.js';
-import { activeVisualRefOf, type VisualRef } from './visualizations.js';
+import { liveVisualRefOf, type VisualRef } from './visualizations.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import type { HookRuleRegistry } from './registry.js';
 import type { HookEventBus } from './bus.js';
@@ -112,9 +112,7 @@ export interface MirrorWriterDeps {
   dataDir?: string;
   projects: Pick<ProjectRepository, 'list' | 'getById'>;
   rules: Pick<HookRuleRegistry, 'list'>;
-  sessions: Pick<SessionRepository, 'list' | 'getBySessionId'>;
-  /** 会话最近一条 Stop 的最终回复（渲染块续投的源；缺省 = 不投影 visualizations）。 */
-  lastStopTextOf?: (sessionId: string) => string | null;
+  sessions: Pick<SessionRepository, 'mirrorRows' | 'getBySessionId'>;
 }
 
 /**
@@ -142,12 +140,11 @@ export class MirrorWriter {
     if (!project || project.archivedAt) return; // 归档项目不喂镜像（文件已随归档焚毁）
     const pendingTitles: Record<string, string> = {};
     const visualizations: Record<string, VisualRef> = {};
-    for (const session of this.deps.sessions.list(projectId)) {
+    for (const session of this.deps.sessions.mirrorRows(projectId)) {
       if (session.pendingTitle) pendingTitles[session.sessionId] = session.pendingTitle;
-      // 我只回填「最近一轮真的展示过、文件还在」的块；粘性由 handler 侧维持，
-      // 会话没有新引用行时这里仍是上一次学到的那个（不因本轮没写而丢）。
-      const text = this.deps.lastStopTextOf?.(session.sessionId);
-      const ref = text ? activeVisualRefOf(text) : null;
+      // 我只回填「最近一轮真的展示过、文件还在」的块；粘性由 Stop 入库写入
+      // visual_ref 维持（无引用的 Stop 不覆盖旧值）。
+      const ref = session.visualRef ? liveVisualRefOf(session.visualRef) : null;
       if (ref) visualizations[session.sessionId] = ref;
     }
     this.write(

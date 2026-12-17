@@ -12,6 +12,7 @@ import {
 } from './session-events.js';
 import { autoDeleteAtOf } from './session-retention.js';
 import { toSession, type SessionRow } from './session-rows.js';
+import type { VisualRef } from '../hooks/visualizations.js';
 
 export { PROMPTLESS_GRACE_MS, unboundRetentionOf } from './session-retention.js';
 export type { SessionRow } from './session-rows.js';
@@ -424,6 +425,38 @@ export class SessionRepository {
     return this.getBySessionId(sessionId);
   }
 
+  /** Stop 事件入库时记下最近一次渲染块引用（粘性：无引用的 Stop 不覆盖）。 */
+  setVisualRef(sessionId: string, ref: VisualRef): void {
+    this.db
+      .prepare('UPDATE sessions SET visual_ref = ? WHERE session_id = ?')
+      .run(JSON.stringify(ref), sessionId);
+  }
+
+  /** 镜像重写用：项目下全部会话的挂起标题与渲染块引用（不设列表 200 行上限）。 */
+  mirrorRows(projectId: number): Array<{
+    sessionId: string;
+    pendingTitle: string | null;
+    visualRef: VisualRef | null;
+  }> {
+    const rows = this.db
+      .prepare('SELECT session_id, pending_title, visual_ref FROM sessions WHERE project_id = ?')
+      .all(projectId) as Array<{ session_id: string; pending_title: string | null; visual_ref: string | null }>;
+    return rows.map((row) => ({
+      sessionId: String(row.session_id),
+      pendingTitle: row.pending_title ?? null,
+      visualRef: parseVisualRef(row.visual_ref),
+    }));
+  }
+
+  /** 存量会话补算 visual_ref 用：还没有引用记录的会话 id。 */
+  sessionsWithoutVisualRef(): string[] {
+    return (
+      this.db.prepare('SELECT session_id FROM sessions WHERE visual_ref IS NULL').all() as Array<{
+        session_id: string;
+      }>
+    ).map((row) => String(row.session_id));
+  }
+
   /** 会话级通知通道选择：null = 继承项目（[] = 本会话不发外发通道）。行不存在返回 undefined。 */
   setNotifyChannelIds(sessionId: string, ids: string[] | null): SessionRow | undefined {
     if (!this.getBySessionId(sessionId)) return undefined;
@@ -452,4 +485,22 @@ export class SessionRepository {
       this.db.prepare('DELETE FROM sessions WHERE project_id = ?').run(projectId).changes,
     );
   }
+}
+
+function parseVisualRef(raw: string | null): VisualRef | null {
+  if (raw == null) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<VisualRef> | null;
+    if (
+      parsed &&
+      typeof parsed.line === 'string' &&
+      typeof parsed.path === 'string' &&
+      typeof parsed.at === 'string'
+    ) {
+      return { line: parsed.line, path: parsed.path, at: parsed.at };
+    }
+  } catch {
+    // 坏 JSON 当没有
+  }
+  return null;
 }

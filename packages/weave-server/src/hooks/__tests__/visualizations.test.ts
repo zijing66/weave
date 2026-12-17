@@ -2,7 +2,12 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { activeVisualRefOf, lastStopTextOf, visualizeRefsIn } from '../visualizations.js';
+import {
+  activeVisualRefOf,
+  backfillVisualRefs,
+  lastStopTextOf,
+  visualizeRefsIn,
+} from '../visualizations.js';
 
 const CANONICAL = (p: string): string => `\u{e200}visualize\u{e202}${JSON.stringify({ path: p })}\u{e201}`;
 
@@ -91,5 +96,29 @@ describe('lastStopTextOf', () => {
     const line = CANONICAL('/tmp/old.html');
     const rows = [stopRow(1, `老\n${line}`), ...Array.from({ length: 6 }, (_, i) => stopRow(i + 2, 'x'))];
     expect(lastStopTextOf(repoOf(rows), 's1', 3)).toBe(`老\n${line}`);
+  });
+});
+
+describe('backfillVisualRefs', () => {
+  it('逐会话补算 visual_ref：有引用的写入，无引用的保持 NULL', async () => {
+    const line = CANONICAL('/tmp/panel.html');
+    const rows = new Map<string, Array<{ id: number; payload: string }>>([
+      ['s1', [{ id: 1, payload: JSON.stringify({ raw: { last_assistant_message: `甲\n${line}` } }) }]],
+      ['s2', [{ id: 2, payload: JSON.stringify({ raw: { last_assistant_message: '普通回复' } }) }]],
+    ]);
+    const written = new Map<string, unknown>();
+    const filled = await backfillVisualRefs(
+      {
+        listBySession: (sid) => rows.get(sid) ?? [],
+      },
+      {
+        sessionsWithoutVisualRef: () => ['s1', 's2'],
+        setVisualRef: (sid, ref) => void written.set(sid, ref),
+      },
+      1,
+    );
+    expect(filled).toBe(1);
+    expect([...written.keys()]).toEqual(['s1']);
+    expect(written.get('s1')).toMatchObject({ line, path: path.resolve('/tmp/panel.html') });
   });
 });

@@ -11,19 +11,28 @@ export { SCHEMA, SCHEMA_VERSION } from './schema.js';
  * Open (creating + migrating if needed) the weave database. 损坏类错误在隔离
  * 重建后继续启动（见 quarantineAndRebuild），其余错误原样上抛。
  */
-export function openDatabase(dbPath: string = getDbPath()): DatabaseSync {
+export interface OpenDatabaseOptions {
+  /** false = 跳过建表/迁移（inbox worker 用：daemon 已迁移，避免启动期抢写锁）。 */
+  migrate?: boolean;
+}
+
+export function openDatabase(
+  dbPath: string = getDbPath(),
+  opts: OpenDatabaseOptions = {},
+): DatabaseSync {
   if (dbPath !== ':memory:') {
     mkdirSync(path.dirname(dbPath), { recursive: true });
   }
+  const open = (p: string): DatabaseSync => openAndMigrate(p, opts.migrate !== false);
   try {
-    return openAndMigrate(dbPath);
+    return open(dbPath);
   } catch (err) {
     if (!isCorruptionError(err)) throw err;
-    return quarantineAndRebuild(dbPath, err, openAndMigrate);
+    return quarantineAndRebuild(dbPath, err, open);
   }
 }
 
-function openAndMigrate(dbPath: string): DatabaseSync {
+function openAndMigrate(dbPath: string, migrate: boolean): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   try {
     // WAL 允许跨连接并发读写，但写写仍互斥：inbox 消费线程持有第二个连接，
@@ -35,7 +44,7 @@ function openAndMigrate(dbPath: string): DatabaseSync {
     db.exec('PRAGMA foreign_keys = ON');
     // 注意：这里不做全库 quick_check——见 backupIfMigrating 里的说明（1GB 级
     // 的库每次启动逐页扫要几十秒）。schema 坏掉由 SQLite 解析时自己抛。
-    migrateDatabase(db, dbPath);
+    if (migrate) migrateDatabase(db, dbPath);
     return db;
   } catch (err) {
     // 抛错时连接还开着：Windows 上文件被占会让隔离改名失败，必须先关

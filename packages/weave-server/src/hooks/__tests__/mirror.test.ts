@@ -145,7 +145,7 @@ describe('buildMirrorDoc：只投影 hook 本地可裁决的 inject 规则', () 
     }
   });
 
-  it('visualizations：会话最近 Stop 的引用行（fragment 还在）随镜像下发', async () => {
+  it('visualizations：会话 visual_ref（fragment 还在）随镜像下发', async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), 'weave-mirror-'));
     const fragment = path.join(dataDir, 'panel.html');
     await writeFile(fragment, '<html>ok</html>');
@@ -153,17 +153,12 @@ describe('buildMirrorDoc：只投影 hook 本地可裁决的 inject 规则', () 
       const sessions = new SessionRepository(db);
       sessions.touch('s1', projectId);
       const line = `\u{e200}visualize\u{e202}${JSON.stringify({ path: fragment })}\u{e201}`;
-      const writer = new MirrorWriter({
-        dataDir,
-        projects,
-        rules: registry,
-        sessions,
-        lastStopTextOf: (sid) => (sid === 's1' ? `干完了\n${line}` : null),
-      });
+      sessions.setVisualRef('s1', { line, path: fragment, at: '2026-11-05T00:00:00.000Z' });
+      const writer = new MirrorWriter({ dataDir, projects, rules: registry, sessions });
       writer.syncProject(projectId);
       const doc = await read(dataDir, 'tok-m');
       expect(doc.visualizations).toEqual({
-        s1: { line, path: fragment, at: expect.any(String) },
+        s1: { line, path: fragment, at: '2026-11-05T00:00:00.000Z' },
       });
     } finally {
       await rm(dataDir, { recursive: true, force: true });
@@ -177,13 +172,8 @@ describe('buildMirrorDoc：只投影 hook 本地可裁决的 inject 规则', () 
       sessions.touch('s1', projectId);
       const gone = path.join(dataDir, 'gone.html');
       const line = `\u{e200}visualize\u{e202}${JSON.stringify({ path: gone })}\u{e201}`;
-      const writer = new MirrorWriter({
-        dataDir,
-        projects,
-        rules: registry,
-        sessions,
-        lastStopTextOf: () => line,
-      });
+      sessions.setVisualRef('s1', { line, path: gone, at: '2026-11-05T00:00:00.000Z' });
+      const writer = new MirrorWriter({ dataDir, projects, rules: registry, sessions });
       writer.syncProject(projectId);
       expect((await read(dataDir, 'tok-m')).visualizations).toEqual({});
     } finally {

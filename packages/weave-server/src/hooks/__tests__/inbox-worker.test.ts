@@ -100,6 +100,42 @@ describe('drainInboxOnce：inbox 认领 → 入库 → 即删', () => {
     expect(existsSync(file.replace('.jsonl', INBOX_CLAIM_SUFFIX))).toBe(false);
   });
 
+  it('Stop 带渲染块引用行 → 写会话 visual_ref；后续无引用 Stop 不覆盖（粘性）', () => {
+    const line = `\u{e200}visualize\u{e202}${JSON.stringify({ path: '/tmp/panel.html' })}\u{e201}`;
+    const stopLine = (text: string): string =>
+      JSON.stringify({
+        v: 1,
+        token: TOKEN,
+        report: {
+          source: 'claude',
+          eventType: 'Stop',
+          sessionId: 's1',
+          cwd: '/proj',
+          payload: JSON.stringify({
+            hook_event_name: 'Stop',
+            session_id: 's1',
+            cwd: '/proj',
+            last_assistant_message: text,
+          }),
+        },
+      }) + '\n';
+    const file = path.join(inbox(), `${hookShardId(TOKEN)}.jsonl`);
+    writeFileSync(file, stopLine(`干完了\n${line}`));
+    drainInboxOnce(deps());
+    const raw = (): string | null =>
+      (
+        db.prepare('SELECT visual_ref FROM sessions WHERE session_id = ?').get('s1') as {
+          visual_ref: string | null;
+        }
+      ).visual_ref;
+    expect(JSON.parse(raw()!)).toMatchObject({ line, path: path.resolve('/tmp/panel.html') });
+
+    // 下一轮没有引用行：旧值保留
+    writeFileSync(file, stopLine('普通回复'));
+    drainInboxOnce(deps());
+    expect(JSON.parse(raw()!).path).toBe(path.resolve('/tmp/panel.html'));
+  });
+
   it('terminal 定位 env 逐行解析：同批两会话各拿自己的 pane，不取整组最后一个', () => {
     const locator = (pane: string) => ({
       terminal: { WEZTERM_PANE: pane, WEZTERM_UNIX_SOCKET: 'D:/sock/gui-sock-1' },

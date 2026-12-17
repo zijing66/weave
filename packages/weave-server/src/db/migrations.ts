@@ -97,7 +97,10 @@ export function migrateDatabase(db: DatabaseSync, dbPath: string): void {
   migrateRpgRolesColumns(db);
   migratePeersColumns(db);
   migrateAgentInstancesColumns(db);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  // PRAGMA user_version 写入即使值相同也是一次写事务，已是最新就不写
+  if (userVersionOf(db) !== SCHEMA_VERSION) {
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }
 }
 
 /**
@@ -230,6 +233,9 @@ function migrateSessionsColumns(db: DatabaseSync): void {
   }
   if (!cols.has('last_read_event_id')) {
     db.exec('ALTER TABLE sessions ADD COLUMN last_read_event_id INTEGER');
+  }
+  if (!cols.has('visual_ref')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN visual_ref TEXT');
   }
 }
 

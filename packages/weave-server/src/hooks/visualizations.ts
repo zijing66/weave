@@ -70,6 +70,27 @@ export function lastStopTextOf(
   return null;
 }
 
+/** Stop 事件载荷 → 该轮最终回复的渲染块引用（没有引用行 = null）。 */
+export function visualRefFromStopPayload(payload: string, at?: string): VisualRef | null {
+  const text = stopTextOf({ payload });
+  if (!text) return null;
+  const refs = visualizeRefsIn(text);
+  const last = refs[refs.length - 1];
+  if (!last) return null;
+  return { line: last.line, path: last.path, at: at ?? new Date().toISOString() };
+}
+
+/** 引用仍可用：fragment 还在且不超过端点同款上限（文件被删 = 不再续投）。 */
+export function liveVisualRefOf(ref: VisualRef): VisualRef | null {
+  try {
+    const stat = statSync(ref.path);
+    if (!stat.isFile() || stat.size > VISUALIZATION_PROTOCOL.maxFragmentBytes) return null;
+  } catch {
+    return null;
+  }
+  return ref;
+}
+
 /**
  * 会话最终回复里仍然可用的渲染块引用：取最后一条，且 fragment 必须还在、
  * 不超过端点同款上限（文件被删 = 不再展示，也就不再续投）。
@@ -81,11 +102,45 @@ export function activeVisualRefOf(
   const refs = visualizeRefsIn(text);
   const last = refs[refs.length - 1];
   if (!last) return null;
-  try {
-    const stat = statSync(last.path);
-    if (!stat.isFile() || stat.size > VISUALIZATION_PROTOCOL.maxFragmentBytes) return null;
-  } catch {
-    return null;
+  return liveVisualRefOf({ line: last.line, path: last.path, at });
+}
+
+/**
+ * 存量会话补算 visual_ref（升级任务跑一次）：逐会话翻 Stop 事件找最近引用，
+ * 分块让出事件循环。无引用的会话保持 NULL。
+ */
+export async function backfillVisualRefs(
+  hookEvents: {
+    listBySession(
+      sessionId: string,
+      limit?: number,
+      beforeId?: number,
+      types?: readonly string[],
+    ): Array<{ id: number; payload: string }>;
+  },
+  sessions: {
+    sessionsWithoutVisualRef(): string[];
+    setVisualRef(sessionId: string, ref: VisualRef): void;
+  },
+  chunkSize = 20,
+): Promise<number> {
+  const ids = sessions.sessionsWithoutVisualRef();
+  let filled = 0;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    for (const sessionId of ids.slice(i, i + chunkSize)) {
+      const text = lastStopTextOf(hookEvents, sessionId);
+      if (!text) continue;
+      const refs = visualizeRefsIn(text);
+      const last = refs[refs.length - 1];
+      if (!last) continue;
+      sessions.setVisualRef(sessionId, {
+        line: last.line,
+        path: last.path,
+        at: new Date().toISOString(),
+      });
+      filled++;
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
-  return { line: last.line, path: last.path, at };
+  return filled;
 }
