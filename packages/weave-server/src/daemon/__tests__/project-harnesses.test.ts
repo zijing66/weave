@@ -4,7 +4,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRuntimeRegistry } from '@weavecode/harness';
-import { projectHarnesses, projectHarnessIds, withProjectHarnesses } from '../project-harnesses.js';
+import {
+  harnessParamOf,
+  harnessQueryOf,
+  projectHarnesses,
+  projectHarnessIds,
+  resolveProjectHarness,
+  resolveProjectHarnesses,
+  withProjectHarnesses,
+} from '../project-harnesses.js';
 
 /**
  * 「已接入 harness」= init 选择结果（`.weave/config.yaml` 的 `harnesses`），
@@ -122,5 +130,69 @@ describe('projectHarnesses', () => {
         harnesses: [{ id: 'claude', canStartSession: true, version: '2.1.300', minVersion: '2.1.287' }],
       },
     ]);
+  });
+});
+
+describe('harness 上下文参数归一与解析', () => {
+  it('harnessParamOf：新名优先、旧名兼容，冲突与非法给固定文案', () => {
+    expect(harnessParamOf({})).toEqual({ ok: true, harness: undefined });
+    expect(harnessParamOf({ harness: 'codex' })).toEqual({ ok: true, harness: 'codex' });
+    expect(harnessParamOf({ agent: 'claude' })).toEqual({ ok: true, harness: 'claude' });
+    expect(harnessParamOf({ runtime: 'antigravity' })).toEqual({ ok: true, harness: 'antigravity' });
+    expect(harnessParamOf({ harness: 'codex', agent: 'codex' })).toEqual({ ok: true, harness: 'codex' });
+    expect(harnessParamOf({ harness: 'codex', agent: 'claude' })).toEqual({
+      ok: false,
+      error: 'Conflicting "harness" and legacy field',
+    });
+    expect(harnessParamOf({ harness: 'nope' })).toEqual({ ok: false, error: 'Invalid "harness"' });
+  });
+
+  it('harnessQueryOf：缺省 undefined，非法固定文案', () => {
+    expect(harnessQueryOf(new URLSearchParams(''))).toEqual({ ok: true, harness: undefined });
+    expect(harnessQueryOf(new URLSearchParams('harness=codex'))).toEqual({ ok: true, harness: 'codex' });
+    expect(harnessQueryOf(new URLSearchParams('harness=nope'))).toEqual({
+      ok: false,
+      error: 'Invalid "harness"',
+    });
+  });
+
+  it('resolveProjectHarness：显式须已接入、缺省唯一才取、无项目须显式', async () => {
+    const both = path.join(root, 'resolve-both');
+    writeConfig(both, '["claude","codex"]');
+    expect(await resolveProjectHarness(both, 'codex')).toEqual({ ok: true, harness: 'codex' });
+    expect(await resolveProjectHarness(both, 'antigravity')).toEqual({
+      ok: false,
+      status: 409,
+      error: 'Harness "antigravity" is not enabled for this project',
+    });
+    expect(await resolveProjectHarness(both, undefined)).toEqual({
+      ok: false,
+      status: 400,
+      error: 'Missing harness context',
+    });
+    const single = path.join(root, 'resolve-single');
+    writeConfig(single, '["codex"]');
+    expect(await resolveProjectHarness(single, undefined)).toEqual({ ok: true, harness: 'codex' });
+    expect(await resolveProjectHarness(null, undefined)).toEqual({
+      ok: false,
+      status: 400,
+      error: 'Missing harness context',
+    });
+    expect(await resolveProjectHarness(null, 'claude')).toEqual({ ok: true, harness: 'claude' });
+  });
+
+  it('resolveProjectHarnesses：缺省全量、给出须已接入', async () => {
+    const dir = path.join(root, 'resolve-many');
+    writeConfig(dir, '["claude","codex"]');
+    expect(await resolveProjectHarnesses(dir, undefined)).toEqual({
+      ok: true,
+      harnesses: ['claude', 'codex'],
+    });
+    expect(await resolveProjectHarnesses(dir, 'claude')).toEqual({ ok: true, harnesses: ['claude'] });
+    expect(await resolveProjectHarnesses(dir, 'antigravity')).toEqual({
+      ok: false,
+      status: 409,
+      error: 'Harness "antigravity" is not enabled for this project',
+    });
   });
 });

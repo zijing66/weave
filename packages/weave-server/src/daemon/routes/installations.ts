@@ -1,10 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { HARNESS_KEYS } from '@weavecode/core';
 import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
 import { readMcpRows } from '../../install/mcp-rows.js';
 import { assetSurfaces } from '../../surfaces.js';
-import { readGlobalSkillGroups } from '../../install/global-config.js';
+import { readGlobalSkillGroups } from '../../install/global-skills.js';
 import { listGlobalFileAssets } from '../../install/global-file-assets.js';
 import type { AssetAgent, AssetCategory } from '../../watch/types.js';
 
@@ -53,12 +52,6 @@ const FILE_KINDS: Partial<Record<AssetCategory, InstallationKind>> = {
 
 /** `<harness-root>/skills/<name>/` 形状 harness 无关（同 web 的 groupSkillRows）。 */
 const SKILL_IN_REL = /^[^/]+\/skills\/([^/]+)\//;
-
-/** GlobalSkillSource 的 harness 前缀（claude-personal → claude）——按名表前缀
- *  匹配，不写死两 harness；无匹配跳过该组（未知来源不猜）。 */
-function harnessOfSource(source: string): AssetAgent | null {
-  return HARNESS_KEYS.find((h) => source.startsWith(h)) ?? null;
-}
 
 /** 文件名去扩展（FileAssetTemplate.name 的口径 = file stem）。 */
 function stemOf(relPath: string): string {
@@ -111,25 +104,24 @@ export async function handleInstallationRoutes(
 
   // ---- 全局轴：个人/插件 skill 组 + 机器级文件资产（skills 已被组覆盖，无重复）----
   for (const group of globalSkills) {
-    const harness = harnessOfSource(group.source);
-    if (!harness) continue;
     for (const skill of group.skills) {
-      userRow({ kind: 'skill', name: skill.name, scope: 'user', harness });
+      userRow({ kind: 'skill', name: skill.name, scope: 'user', harness: group.harness });
     }
   }
   for (const entry of globalFiles) {
     const kind = FILE_KINDS[entry.category];
-    if (!kind) continue;
-    userRow({ kind, name: stemOf(entry.relPath), scope: 'user', harness: entry.agent });
+    if (!kind || !entry.harness) continue;
+    userRow({ kind, name: stemOf(entry.relPath), scope: 'user', harness: entry.harness });
   }
 
   // ---- 项目轴：watch 文件资产 + MCP 行 + toolkit 包 ----
   for (const { project, assets, mcp, toolkit } of perProject) {
     const base = { projectId: project.id, projectName: project.name };
     for (const entry of assets) {
+      if (!entry.harness) continue;
       const skill = entry.relPath.match(SKILL_IN_REL);
       if (skill) {
-        pushRow({ ...base, kind: 'skill', name: skill[1]!, scope: 'project', harness: entry.agent });
+        pushRow({ ...base, kind: 'skill', name: skill[1]!, scope: 'project', harness: entry.harness });
       } else {
         const kind = FILE_KINDS[entry.category];
         if (!kind) continue;
@@ -138,7 +130,7 @@ export async function handleInstallationRoutes(
           kind,
           name: stemOf(entry.relPath),
           scope: 'project',
-          harness: entry.agent,
+          harness: entry.harness,
         });
       }
     }

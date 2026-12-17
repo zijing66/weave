@@ -249,7 +249,7 @@ export class WatchService {
     const watcher = fsWatch(root, (_ev, fname) => {
       // 根级条目增删/改指（新装、卸载技能）→ 重挂条目监听；直接落在根里的文件照常入队
       this.syncGlobalEntries(root);
-      if (fname) this.emitGlobalPath(root, normalizeRelPath(String(fname)));
+      if (fname) this.emitGlobalPath(root, harness, normalizeRelPath(String(fname)));
     });
     watcher.on('error', (err) => this.emitter.emit('watch-error', err));
     this.globalRoots.set(root, { harness, root: watcher, entries: new Map() });
@@ -285,7 +285,13 @@ export class WatchService {
         record.entries.delete(name);
       }
       const watcher = fsWatch(real, { recursive: true }, (_ev, fname) => {
-        if (fname) this.emitGlobalPath(root, normalizeRelPath(path.join(name, String(fname))));
+        if (fname) {
+          this.emitGlobalPath(
+            root,
+            record.harness,
+            normalizeRelPath(path.join(name, String(fname))),
+          );
+        }
       });
       // 真身目录被删/移走：句柄失效，摘掉交回 reconcile 重挂
       watcher.on('error', () => {
@@ -311,9 +317,9 @@ export class WatchService {
 
   /** 根内相对路径 → 全局事件。Events carry the GLOBAL_SENTINEL projectPath so
    * App.tsx's project cache ignores them; the open skill drawer subscribes to its
-   * own EventSource and re-fetches. agent 取该根的归属 harness（挂监听时记下，
+   * own EventSource and re-fetches. harness 取该根的归属（挂监听时记下，
    * 不解析路径段）；目录变动不产生文件事件（与旧实现只消费 add/change/unlink 同口径）。 */
-  private emitGlobalPath(root: string, relPath: string): void {
+  private emitGlobalPath(root: string, harness: Harness, relPath: string): void {
     if (!relPath) return;
     // 任一段以 '.' 开头即不观测（旧谓词按 basename 逐条判，等价）
     if (relPath.split('/').some((seg) => seg.startsWith('.'))) return;
@@ -329,7 +335,7 @@ export class WatchService {
       projectPath: GLOBAL_SENTINEL,
       projectName: 'global',
       category: 'skill',
-      agent: this.globalRoots.get(root)?.harness ?? 'claude',
+      harness,
       relPath,
       absPath,
       kind,
@@ -361,7 +367,7 @@ export class WatchService {
     if (kind !== 'unlink' && category === 'plugin') {
       category = pluginModsSniffer.refine(category, relPath, absPath);
     }
-    const agent = classifyAgent(relPath);
+    const harness = classifyAgent(relPath);
 
     let isSymlink: boolean | undefined;
     if (kind === 'unlink') {
@@ -378,7 +384,7 @@ export class WatchService {
           absPath,
           relPath,
           category,
-          agent,
+          ...(harness ? { harness } : {}),
           mtimeMs,
           ...(isSymlink ? { isSymlink: true } : {}),
         });
@@ -392,7 +398,7 @@ export class WatchService {
       projectPath,
       projectName,
       category,
-      agent,
+      ...(harness ? { harness } : {}),
       relPath,
       absPath,
       kind,

@@ -1,15 +1,22 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { WEAVE_PLUGIN_MANIFEST, WeavePluginManifestSchema, HARNESS_KEYS, type Harness } from '@weavecode/core';
+import {
+  WEAVE_PLUGIN_MANIFEST,
+  WeavePluginManifestSchema,
+  HARNESS_KEYS,
+  HARNESS_NAMES,
+  type Harness,
+} from '@weavecode/core';
 import { builtinPacksDir } from '../market/builtin.js';
 import { getDataRoot } from '../db/paths.js';
 import { hasNonEmptyModules } from '../watch/plugin-mods.js';
+import { pluginSurfaces } from '../surfaces.js';
 
 /**
  * 批 10 工具包扫描：内置仓 `plugins/<scope>/<pack>/` 与 managed
  * 市场资源根走同一条扫描管线，唯一区别是 provenance。
  * 不发明新格式——三种识别沿用既有约定：
- *   ① `.claude-plugin/plugin.json` → CC 插件包（组件清单由原生约定推导）
+ *   ① 任一插件面的包清单（`PluginSurface.packManifestFile`）→ 插件包（组件清单由原生约定推导）
  *   ② `weave-plugin.json`          → weave 规则包（装载复用 plugin-loader）
  *   ③ 仅 `skills/` 等裸表面        → 表面解包包
  * 一个包可同时命中 ①②。
@@ -44,7 +51,7 @@ export interface ToolkitPack {
   targets: Harness[];
   kind: ToolkitKind;
   components: ToolkitComponent[];
-  /** 有 `.claude-plugin/plugin.json`（CC 原生包）。 */
+  /** 有任一插件面认得的包清单（plugin pack）。 */
   ccPack: boolean;
   /** 有 `weave-plugin.json`（weave 规则成分，走 plugin-loader）。 */
   weavePack: boolean;
@@ -52,8 +59,6 @@ export interface ToolkitPack {
   skills: string[];
 }
 
-const CC_MANIFEST_DIR = '.claude-plugin';
-const CC_MANIFEST = 'plugin.json';
 const TOOLKIT_MANIFEST = 'weave.json';
 /** 扫描深度：root(0) → scope 容器(1) → pack(2)，对应 depth-3 树。 */
 const MAX_SCAN_LEVEL = 2;
@@ -63,8 +68,8 @@ const MAX_SCAN_LEVEL = 2;
  * 无此包」在资源市场 plugin 区显示为不可启用（mods 无安装按钮的成因之一）。
  */
 const MARKET_MAX_SCAN_LEVEL = 10;
-/** targets 缺省/全无效时的回落。 */
-const DEFAULT_TARGETS: Harness[] = ['claude'];
+/** targets 缺省/全无效时的回落 = 全部已注册 harness（不指定即不限制）。 */
+const DEFAULT_TARGETS: Harness[] = [...HARNESS_NAMES];
 
 /** 内置工具包源根 = 落地在数据目录里的内置仓 `plugins/`（见 `market/builtin.ts`）。 */
 export function builtinToolkitRoot(): string {
@@ -90,6 +95,24 @@ async function readJson(p: string): Promise<Record<string, unknown> | null> {
   }
 }
 
+/** 各插件面声明的包清单相对路径（去重）；无插件面认包清单 → 空。 */
+function packManifestPaths(): string[] {
+  const paths = new Set<string>();
+  for (const { surface } of pluginSurfaces()) {
+    const rel = surface.packManifestFile?.();
+    if (rel) paths.add(rel);
+  }
+  return [...paths];
+}
+
+async function readPackManifest(dir: string): Promise<Record<string, unknown> | null> {
+  for (const rel of packManifestPaths()) {
+    const manifest = await readJson(path.join(dir, rel));
+    if (manifest) return manifest;
+  }
+  return null;
+}
+
 /** 目录是否为一个工具包包位（四种识别任一命中）。 */
 export async function isToolkitPackDir(dir: string): Promise<boolean> {
   if (await isStrictPackDir(dir)) return true;
@@ -107,7 +130,7 @@ export async function isToolkitPackDir(dir: string): Promise<boolean> {
  * 发现不了 → 资源市场 plugin 卡有、toolkit 清单无 → 「—」。
  */
 async function isStrictPackDir(dir: string): Promise<boolean> {
-  if (await readJson(path.join(dir, CC_MANIFEST_DIR, CC_MANIFEST))) return true;
+  if (await readPackManifest(dir)) return true;
   // weave manifest 只判断存在性（合法性交给 plugin-loader 校验，rejected 也是信息）
   try {
     await stat(path.join(dir, WEAVE_PLUGIN_MANIFEST));
@@ -153,7 +176,7 @@ export async function parseToolkitPack(
   scope: string,
 ): Promise<ToolkitPack | null> {
   const dirName = path.basename(dir);
-  const cc = await readJson(path.join(dir, CC_MANIFEST_DIR, CC_MANIFEST));
+  const cc = await readPackManifest(dir);
   const weaveRaw = await readJson(path.join(dir, WEAVE_PLUGIN_MANIFEST));
   const extra = await readJson(path.join(dir, TOOLKIT_MANIFEST));
 

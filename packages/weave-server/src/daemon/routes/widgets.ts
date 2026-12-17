@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { McpServerConfig } from '@weavecode/harness';
-import { VISUALIZATION_PROTOCOL } from '@weavecode/core';
+import { isHarness, VISUALIZATION_PROTOCOL, type Harness } from '@weavecode/core';
 import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
 import { widgetCacheFileOf, widgetHtmlOf } from '../widgets/binding.js';
@@ -29,19 +29,45 @@ async function cachedMtimeOf(uri: string): Promise<number | null> {
 export async function handleWidgetRoutes(
   req: IncomingMessage,
   res: ServerResponse,
-  _deps: WeaveServerDeps,
+  deps: WeaveServerDeps,
   pathname: string,
   url: URL,
 ): Promise<boolean> {
   if (pathname !== '/widgets/fragment' || req.method !== 'GET') return false;
   const uri = url.searchParams.get('uri') ?? '';
-  const harness = url.searchParams.get('harness') ?? '';
+  const harnessRaw = url.searchParams.get('harness') ?? '';
   const server = url.searchParams.get('server') ?? '';
-  const projectPath = url.searchParams.get('project') ?? '';
-  if (!uri.startsWith(UI_SCHEME) || !harness || !server || !projectPath) {
+  if (!uri.startsWith(UI_SCHEME) || !server) {
     sendJson(res, 400, {
-      error: 'Missing "uri" (ui:// scheme), "harness", "server" or "project" query parameter',
+      error: 'Missing "uri" (ui:// scheme) or "server" query parameter',
     });
+    return true;
+  }
+  if (!harnessRaw) {
+    sendJson(res, 400, { error: 'Missing "harness" query parameter' });
+    return true;
+  }
+  if (!isHarness(harnessRaw)) {
+    sendJson(res, 400, { error: 'Invalid "harness"' });
+    return true;
+  }
+  const harness: Harness = harnessRaw;
+
+  const projectIdRaw = url.searchParams.get('projectId');
+  const projectParam = url.searchParams.get('project');
+  let projectPath: string;
+  if (projectIdRaw) {
+    const id = Number(projectIdRaw);
+    const project = Number.isInteger(id) && id > 0 ? deps.projects.getById(id) : undefined;
+    if (!project) {
+      sendJson(res, 404, { error: 'Project not found' });
+      return true;
+    }
+    projectPath = project.path;
+  } else if (projectParam) {
+    projectPath = projectParam;
+  } else {
+    sendJson(res, 400, { error: 'Missing "projectId" or "project" query parameter' });
     return true;
   }
 

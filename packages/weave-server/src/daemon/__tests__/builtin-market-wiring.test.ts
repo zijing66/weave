@@ -11,22 +11,24 @@ import { readFile } from 'node:fs/promises';
  */
 
 const ENTRIES = ['start.ts', 'dev-entry.ts'] as const;
+const BOOT = 'boot.ts';
 
 async function sourceOf(file: string): Promise<string> {
   return readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 }
 
 describe('内置仓落地的装配守卫', () => {
-  it('两个入口都经 runStartupLifecycle，且都排在 loadAllPlugins 之前', async () => {
+  it('两个入口都经 bootDaemon，公共装配里 runStartupLifecycle 排在 loadAllPlugins 之前', async () => {
     for (const entry of ENTRIES) {
-      const src = await sourceOf(entry);
-      const lifecycleAt = src.indexOf('runStartupLifecycle(');
-      const loadAt = src.indexOf('loadAllPlugins(');
-      expect(lifecycleAt, `${entry} 必须调用 runStartupLifecycle`).toBeGreaterThan(-1);
-      expect(loadAt, `${entry} 应调用 loadAllPlugins`).toBeGreaterThan(-1);
-      expect(lifecycleAt, `${entry} 中启动生命周期必须先于装载`).toBeLessThan(loadAt);
-      expect(src, `${entry} 不再自调 ensureBuiltinMarket`).not.toContain('ensureBuiltinMarket(');
+      expect(await sourceOf(entry), `${entry} 必须委托 bootDaemon`).toContain('bootDaemon(');
     }
+    const src = await sourceOf(BOOT);
+    const lifecycleAt = src.indexOf('runStartupLifecycle(');
+    const loadAt = src.indexOf('loadAllPlugins(');
+    expect(lifecycleAt, `${BOOT} 必须调用 runStartupLifecycle`).toBeGreaterThan(-1);
+    expect(loadAt, `${BOOT} 应调用 loadAllPlugins`).toBeGreaterThan(-1);
+    expect(lifecycleAt, `${BOOT} 中启动生命周期必须先于装载`).toBeLessThan(loadAt);
+    expect(src, `${BOOT} 不再自调 ensureBuiltinMarket`).not.toContain('ensureBuiltinMarket(');
   });
 
   it('启动生命周期单点内先落地内置仓再跑升级任务', async () => {
@@ -38,7 +40,7 @@ describe('内置仓落地的装配守卫', () => {
   });
 
   it('升级后启动项收口在 startup-lifecycle：入口不再自调脚手架与 hash 回填', async () => {
-    for (const entry of ENTRIES) {
+    for (const entry of [...ENTRIES, BOOT]) {
       const src = await sourceOf(entry);
       expect(src, entry).not.toContain('scaffoldCoordinator(');
       expect(src, entry).not.toContain('backfillPromptHash(');
@@ -49,7 +51,7 @@ describe('内置仓落地的装配守卫', () => {
   });
 
   it('入口不自拼落地逻辑：链接原语只出现在 market/builtin.ts', async () => {
-    for (const entry of ENTRIES) {
+    for (const entry of [...ENTRIES, BOOT]) {
       const src = await sourceOf(entry);
       expect(src).not.toContain('linkOrCopy(');
       expect(src).not.toContain('removeInstalled(');
@@ -59,26 +61,22 @@ describe('内置仓落地的装配守卫', () => {
     expect(builtin).toContain('removeInstalled(');
   });
 
-  it('两个入口都装配内置仓热更新与回收，变化后通知市场和工具箱', async () => {
-    for (const entry of ENTRIES) {
-      const src = await sourceOf(entry);
-      expect(src, entry).toContain('startBuiltinMarketWatch({');
-      expect(src, entry).toContain("dataBus.emit({ key: 'market' })");
-      expect(src, entry).toContain("dataBus.emit({ key: 'libraries' })");
-      expect(src, entry).toContain("dataBus.emit({ key: 'toolkit' })");
-      expect(src, entry).toContain('builtinMarketWatch.then((watcher) => watcher?.close())');
-    }
+  it('公共装配装配内置仓热更新与回收，变化后通知市场和工具箱', async () => {
+    const src = await sourceOf(BOOT);
+    expect(src, BOOT).toContain('startBuiltinMarketWatch({');
+    expect(src, BOOT).toContain("dataBus.emit({ key: 'market' })");
+    expect(src, BOOT).toContain("dataBus.emit({ key: 'libraries' })");
+    expect(src, BOOT).toContain("dataBus.emit({ key: 'toolkit' })");
+    expect(src, BOOT).toContain('builtinMarketWatch.then((watcher) => watcher?.close())');
   });
 
-  it('两个入口都有 launch 角标周期、事件更新、首帧快照和停止装配', async () => {
-    for (const entry of ENTRIES) {
-      const src = await sourceOf(entry);
-      expect(src, entry).toContain("key: 'launchLive'");
-      expect(src, entry).toContain('launchLiveRefresher.start()');
-      expect(src, entry).toContain('launchLiveRefresher.tick()');
-      expect(src, entry).toContain('launchLiveRefresher.stop()');
-      expect(src, entry).toMatch(/updatesRefresher,\s+launchLiveSnapshotOf,/);
-    }
+  it('公共装配都有 launch 角标周期、事件更新、首帧快照和停止装配', async () => {
+    const src = await sourceOf(BOOT);
+    expect(src, BOOT).toContain("key: 'launchLive'");
+    expect(src, BOOT).toContain('launchLiveRefresher.start()');
+    expect(src, BOOT).toContain('launchLiveRefresher.tick()');
+    expect(src, BOOT).toContain('launchLiveRefresher.stop()');
+    expect(src, BOOT).toMatch(/updatesRefresher,\s+launchLiveSnapshotOf,/);
   });
 
   it('落点 id 与 harness 的缺省市场同名，不另抄字符串', async () => {

@@ -2,7 +2,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { promises as fsp } from 'node:fs';
-import { HARNESS_DIRS, VISUALIZATION_PROTOCOL } from '@weavecode/core';
+import { HARNESS_DIRS, HARNESS_NAMES, VISUALIZATION_PROTOCOL } from '@weavecode/core';
 import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
 import { isInsideDir } from '../../market/resolve.js';
@@ -27,9 +27,7 @@ function visualizationsRootOf(deps: WeaveServerDeps): string {
 function whitelistRoots(deps: WeaveServerDeps): string[] {
   const home = os.homedir();
   const roots = [
-    path.join(home, HARNESS_DIRS.codex.userDir, 'visualizations'),
-    path.join(home, HARNESS_DIRS.claude.userDir),
-    path.join(home, HARNESS_DIRS.codex.userDir, 'plugins'),
+    ...HARNESS_NAMES.map((h) => path.join(home, HARNESS_DIRS[h].userDir)),
     // `<tmp>/weave`：宿主兜底通道（weave 面板外的宿主 UI 渲染 fragment 的落点），
     // 三档口径外的第四落点——可弃语义同 cache，daemon 不清不迁（见 DECISIONS/§20）。
     path.join(os.tmpdir(), 'weave'),

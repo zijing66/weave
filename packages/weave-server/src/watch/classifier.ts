@@ -1,9 +1,89 @@
-import type { AssetAgent, AssetCategory } from './types.js';
-import { assetSurfaces } from '../surfaces.js';
-import { HARNESS_DIRS } from '@weavecode/core';
+import path from 'node:path';
+import {
+  HARNESS_DIRS,
+  HARNESS_KEYS,
+  INSTRUCTION_FILES,
+  type Harness,
+} from '@weavecode/core';
+import type { AssetCategory } from './types.js';
+import { assetSurfaces, configSurfaces, pluginSurfaces, statuslineSurfaces } from '../surfaces.js';
+import { FILE_ASSET_CATEGORIES, FILE_ASSET_SPECS } from '../install/file-assets.js';
 
-const CLAUDE_DIR = HARNESS_DIRS.claude.projectDir;
-const CODEX_DIR = HARNESS_DIRS.codex.projectDir;
+const PROJECT_SENTINEL = '/__weave_project__';
+const HOME_SENTINEL = '/__weave_home__';
+/** weave 自身的插件源目录（harness 中立）。 */
+const WEAVE_PLUGIN_DIR = '.weave/plugins';
+
+function projectRel(abs: string): string | undefined {
+  const norm = normalizeRelPath(abs);
+  const prefix = `${normalizeRelPath(PROJECT_SENTINEL)}/`;
+  return norm.startsWith(prefix) ? norm.slice(prefix.length) : undefined;
+}
+
+interface ClassifyRules {
+  mcpFiles: Set<string>;
+  skillRoots: string[];
+  settingsFiles: Set<string>;
+  helperDirs: string[];
+  dirCategories: Array<{ dir: string; category: AssetCategory }>;
+  pluginDirs: string[];
+  instructionFiles: Set<string>;
+}
+
+let cachedRules: ClassifyRules | null = null;
+
+/** 分类规则表：全部从 core 表与能力面派生（不写 harness 名或目录字面量）。 */
+function rules(): ClassifyRules {
+  if (cachedRules) return cachedRules;
+  const mcpFiles = new Set<string>();
+  const skillRoots = new Set<string>();
+  for (const surface of assetSurfaces()) {
+    const dest = surface.mcpDest('project', HOME_SENTINEL);
+    if (dest && !path.isAbsolute(dest)) mcpFiles.add(normalizeRelPath(dest));
+    for (const root of surface.projectSkillsRoots()) skillRoots.add(root);
+  }
+  const settingsFiles = new Set<string>();
+  for (const { surface } of configSurfaces()) {
+    const ctx = { projectPath: PROJECT_SENTINEL, homedir: HOME_SENTINEL };
+    for (const spec of surface.files(ctx)) {
+      const rel = projectRel(spec.path(ctx));
+      if (rel) settingsFiles.add(rel);
+    }
+  }
+  const helperDirs = new Set<string>();
+  for (const { surface } of statuslineSurfaces()) {
+    helperDirs.add(path.posix.dirname(surface.scriptRelPath));
+  }
+  const dirCategories = new Map<string, AssetCategory>();
+  for (const category of FILE_ASSET_CATEGORIES) {
+    const dirs = FILE_ASSET_SPECS[category].dirs;
+    for (const h of HARNESS_KEYS) {
+      if (dirs[h]?.project) dirCategories.set(dirs[h].project, category);
+      if (dirs[h]?.user) dirCategories.set(dirs[h].user, category);
+    }
+  }
+  for (const surface of assetSurfaces()) {
+    const prefix = HARNESS_DIRS[surface.harness].userDir;
+    for (const d of surface.globalFileAssetDirs?.() ?? []) {
+      dirCategories.set(`${prefix}/${d.dir}`, d.category);
+    }
+  }
+  const pluginDirs = new Set<string>([WEAVE_PLUGIN_DIR]);
+  for (const { surface } of pluginSurfaces()) {
+    const rel = projectRel(surface.projectPluginDir(PROJECT_SENTINEL));
+    if (rel) pluginDirs.add(rel);
+  }
+  cachedRules = {
+    mcpFiles,
+    skillRoots: [...skillRoots],
+    settingsFiles,
+    helperDirs: [...helperDirs],
+    dirCategories: [...dirCategories].map(([dir, category]) => ({ dir, category })),
+    pluginDirs: [...pluginDirs],
+    instructionFiles: new Set(INSTRUCTION_FILES),
+  };
+  return cachedRules;
+}
 
 /**
  * Classify a project-relative path into an asset category.
@@ -13,47 +93,32 @@ const CODEX_DIR = HARNESS_DIRS.codex.projectDir;
  */
 export function classifyAsset(relPath: string): AssetCategory {
   const p = normalizeRelPath(relPath);
-  if (p === '.mcp.json') return 'mcp';
-  if (
-    p.startsWith(`${CLAUDE_DIR}/skills/`) ||
-    p.startsWith(`${CODEX_DIR}/skills/`) ||
-    p.startsWith('.agents/skills/')
-  ) {
-    return 'skill';
+  const r = rules();
+  if (r.mcpFiles.has(p)) return 'mcp';
+  if (r.skillRoots.some((root) => p.startsWith(`${root}/`))) return 'skill';
+  if (r.settingsFiles.has(p)) return 'settings';
+  for (const { dir, category } of r.dirCategories) {
+    if (p.startsWith(`${dir}/`)) return category;
   }
-  if (p === `${CLAUDE_DIR}/settings.json` || p === `${CLAUDE_DIR}/settings.local.json`)
-    return 'settings';
-  if (p === `${CODEX_DIR}/config.toml`) return 'settings';
-  if (p.startsWith(`${CLAUDE_DIR}/commands/`) || p.startsWith(`${CODEX_DIR}/prompts/`))
-    return 'command';
-  if (p.startsWith(`${CLAUDE_DIR}/agents/`)) return 'agent';
-  if (p.startsWith(`${CLAUDE_DIR}/helpers/`)) return 'helper';
-  if (p.startsWith(`${CLAUDE_DIR}/workflows/`)) return 'workflow';
-  if (p.startsWith(`${CLAUDE_DIR}/rules/`)) return 'rule';
-  if (p.startsWith(`${CLAUDE_DIR}/output-styles/`)) return 'output-style';
-  // 插件包前缀必须先于下方 base-name 回落：包内的 CLAUDE.md / AGENTS.md
-  // 属于插件包自身，不能逃逸成 instructions。
-  if (p.startsWith(`${CLAUDE_DIR}/plugins/`) || p.startsWith('.weave/plugins/')) return 'plugin';
+  if (r.helperDirs.some((dir) => p.startsWith(`${dir}/`))) return 'helper';
+  if (r.pluginDirs.some((dir) => p.startsWith(`${dir}/`))) return 'plugin';
   // Instruction files may live at any depth (nested CLAUDE.md / AGENTS.md),
   // not just the project root. Directory prefixes above win first, so a
   // CLAUDE.md inside a skill or command folder stays part of that folder.
   const base = p.slice(p.lastIndexOf('/') + 1);
-  if (base === 'CLAUDE.md' || base === 'AGENTS.md') return 'instructions';
+  if (r.instructionFiles.has(base)) return 'instructions';
   return 'other';
 }
 
 /**
- * Which coding agent a project-relative path belongs to: Codex owns `.codex/`
- * and `AGENTS.md`; everything else weave observes is Claude Code's surface.
- *
- * 批 4a：认领规则在各 harness 的 AssetSurface（`classify`），此处只委托——
- * 遍历全部已注册表面找首个认领者（各面认领集互斥），无人认领
- * （weave 未观测的任意路径）默认 claude。
+ * Which coding agent a project-relative path belongs to: 遍历全部已注册表面
+ * 找首个认领者（各面认领集互斥）；无人认领（weave 中立路径如 `.weave/plugins`
+ * 或未观测路径）= null。
  */
-export function classifyAgent(relPath: string): AssetAgent {
+export function classifyAgent(relPath: string): Harness | null {
   const p = normalizeRelPath(relPath);
   const owner = assetSurfaces().find((s) => s.classify(p));
-  return owner?.harness ?? 'claude';
+  return owner?.harness ?? null;
 }
 
 /**

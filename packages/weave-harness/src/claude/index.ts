@@ -9,7 +9,7 @@ import { CLAUDE_BLOCKING_PROMPT as CLAUDE_QUESTIONS } from './questions.js';
 import { CLAUDE_RESUME } from './resume.js';
 import { CLAUDE_DETECTOR } from './detect.js';
 import { CLAUDE_STATUSLINE } from './statusline/surface.js';
-import { CLAUDE_CONFIG } from './config.js';
+import { CLAUDE_CONFIG, CLAUDE_PROVISION } from './config.js';
 import { CLAUDE_AUTH_PROBE } from './auth.js';
 import { CLAUDE_EDITS } from './edits.js';
 import { CLAUDE_IMAGES } from './images.js';
@@ -28,7 +28,7 @@ import { CLAUDE_TRANSCRIPT_PROBE } from './transcript.js';
 export { ClaudeEventSource, CLAUDE_EVENT_SOURCE, frameFacts, expandPayloadRefs } from './event-source.js';
 export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact, SessionCronFact } from './event-source.js';
 export { CLAUDE_ASSETS, ClaudeJsonCorruptError, readClaudeJson } from './assets.js';
-export { CLAUDE_PLUGINS, createClaudePluginSurface, WEAVE_MARKETPLACE } from './plugins.js';
+export { CLAUDE_PLUGINS, createClaudePluginSurface, detectClaudeVersion, WEAVE_MARKETPLACE } from './plugins.js';
 export type { PluginExecutor, PluginExecResult } from './plugins.js';
 export { CLAUDE_PLUGIN_STATE } from './plugin-state.js';
 export { CLAUDE_RESUME, CLAUDE_MIN_HOST_VERSION } from './resume.js';
@@ -107,7 +107,7 @@ export {
 export { mergeMcpJson, stripWeaveMcp } from './mcp-gen.js';
 export { generateAutoMemoryHook } from './helpers-gen.js';
 export { CLAUDE_STATUSLINE } from './statusline/surface.js';
-export { CLAUDE_CONFIG, ensureTrustAccepted as ensureClaudeTrustAccepted } from './config.js';
+export { CLAUDE_CONFIG, CLAUDE_PROVISION, ensureTrustAccepted as ensureClaudeTrustAccepted } from './config.js';
 export {
   generateStatuslineScript,
   type GenerateStatuslineOptions,
@@ -141,6 +141,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
     'promptOrigins',
     'narration',
     'commands',
+    'provision',
     'liveness',
     'rewind',
     'activity',
@@ -165,6 +166,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   promptOrigins: CLAUDE_PROMPT_ORIGINS,
   narration: CLAUDE_NARRATION,
   commands: CLAUDE_COMMANDS,
+  provision: CLAUDE_PROVISION,
   liveness: CLAUDE_LIVENESS,
   rewind: CLAUDE_REWIND,
   activity: CLAUDE_ACTIVITY,

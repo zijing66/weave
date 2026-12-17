@@ -1,8 +1,15 @@
 import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { WEAVE_PLUGIN_MANIFEST, WeavePluginManifestSchema, type WeavePluginManifest } from '@weavecode/core';
+import {
+  WEAVE_PLUGIN_MANIFEST,
+  WeavePluginManifestSchema,
+  type Harness,
+  type WeavePluginManifest,
+} from '@weavecode/core';
 import { assetSurfaceFor } from '../surfaces.js';
+import { projectHarnessIds } from '../daemon/project-harnesses.js';
+import { FILE_ASSET_SPECS } from './file-assets.js';
 import type { FingerprintCache } from './fingerprint.js';
 
 /**
@@ -14,9 +21,8 @@ import type { FingerprintCache } from './fingerprint.js';
  * libraries 面同口径）。源根只看项目侧（全局插件根的模板不在本面，见
  * `packages/weave-cli/src/init/plugin-templates.ts` 的两根扫描）。
  *
- * 物化面只有 claude：init 的插件模板注入是 claude 的步（codex 该步
- * `skipNoFace`，见 `packages/weave-cli/src/init/harnesses/codex.ts`）——落点一律
- * 经 AssetSurface 取，本模块不拼 `.claude/` 路径。
+ * 落点按项目已接入 harness 逐一经 AssetSurface 取（无该面的 harness 跳过），
+ * 本模块不拼 `.claude/` 路径。
  */
 
 /** manifest.templates 的键（复数）→ 资产类别（单数）。 */
@@ -33,6 +39,7 @@ export interface PluginTemplateUpdate {
   category: PluginTemplateCategory;
   /** 模板名（basename 去 `.md`）。 */
   name: string;
+  harness: Harness;
   sourcePath: string;
   targetPath: string;
   /** 目标缺失或内容与源不同。 */
@@ -68,15 +75,17 @@ function resolveTemplates(
   projectPath: string,
   pluginDir: string,
   manifest: WeavePluginManifest,
+  harness: Harness,
 ): Array<Omit<PluginTemplateUpdate, 'outdated'>> {
   const out: Array<Omit<PluginTemplateUpdate, 'outdated'>> = [];
   if (!manifest.templates) return out;
-  const surface = assetSurfaceFor('claude');
+  const surface = assetSurfaceFor(harness);
   const skillsDir = path.join(projectPath, ...surface.projectSkillsRoots()[0].split('/'));
 
   for (const [key, rels] of Object.entries(manifest.templates)) {
     const category = TEMPLATE_CATEGORIES[key];
     if (!category) continue;
+    if (category !== 'skill' && !FILE_ASSET_SPECS[category].dirs[harness]?.project) continue;
     for (const rel of rels ?? []) {
       const sourcePath = path.resolve(pluginDir, rel);
       if (!sourcePath.startsWith(path.resolve(pluginDir) + path.sep)) continue; // 路径穿越
@@ -89,6 +98,7 @@ function resolveTemplates(
         pluginId: manifest.id,
         category,
         name: base.replace(/\.md$/, ''),
+        harness,
         sourcePath,
         targetPath: path.join(targetDir, base),
       });
@@ -104,16 +114,19 @@ export async function detectPluginTemplateUpdates(
 ): Promise<PluginTemplateUpdate[]> {
   const out: PluginTemplateUpdate[] = [];
   const root = path.join(projectPath, '.weave', 'plugins');
+  const harnesses = await projectHarnessIds(projectPath);
   for (const { dir, manifest } of await listPluginManifests(root)) {
-    for (const entry of resolveTemplates(projectPath, dir, manifest)) {
-      const [src, dst] =
-        entry.category === 'skill'
-          ? await Promise.all([cache.get(entry.sourcePath), cache.get(entry.targetPath)])
-          : await Promise.all([
-              cache.getFile(entry.sourcePath),
-              cache.getFile(entry.targetPath),
-            ]);
-      out.push({ ...entry, outdated: src !== dst });
+    for (const harness of harnesses) {
+      for (const entry of resolveTemplates(projectPath, dir, manifest, harness)) {
+        const [src, dst] =
+          entry.category === 'skill'
+            ? await Promise.all([cache.get(entry.sourcePath), cache.get(entry.targetPath)])
+            : await Promise.all([
+                cache.getFile(entry.sourcePath),
+                cache.getFile(entry.targetPath),
+              ]);
+        out.push({ ...entry, outdated: src !== dst });
+      }
     }
   }
   return out;

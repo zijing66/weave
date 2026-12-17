@@ -16,7 +16,7 @@ import {
 import { templateRegistry } from '@weavecode/templates';
 import { WEAVE_VERSION } from '@weavecode/server';
 import type { InitContext } from '@weavecode/harness';
-import { detectPlatform, ensureDir, fileExists } from '@weavecode/harness';
+import { createRuntimeRegistry, detectPlatform, ensureDir, fileExists } from '@weavecode/harness';
 import type { ClaudeMdTemplate } from './claudemd-gen.js';
 import { writeInstructionFiles } from './instruction-files.js';
 import { buildInitRegistry } from './wiring.js';
@@ -34,20 +34,31 @@ const PRESET_TEMPLATE: Record<string, ClaudeMdTemplate> = {
   full: 'full',
 };
 
-/** 默认 harness 面：非 TTY / --no-interactive / 未选择时的回落值。 */
-const DEFAULT_HARNESSES: Harness[] = ['claude'];
+/** 默认 harness 面：按目标目录检测结果派生，未检测到则取注册表首个。 */
+function defaultHarnesses(targetDir: string): Harness[] {
+  const reg = createRuntimeRegistry();
+  const detected = reg
+    .byCapability('detect')
+    .flatMap((d) => (d.detect?.detect(targetDir).present ? [d.id] : []));
+  return detected.length > 0 ? detected : [HARNESS_KEYS[0]];
+}
 
 /**
- * 三级选择（图①-b 步 1）：`--harness` flag > 交互 prompt.multiselect() > 默认 `['claude']`。
+ * 三级选择（图①-b 步 1）：`--harness` flag > 交互 prompt.multiselect() > 检测派生默认。
  * 交互仅在 `interactive` 且 stdin/stdout 均为 TTY 时进行——`createPromptPort`
  * 内部另查一次 TTY（非 TTY 静默取 defaults），注入的假 PromptPort 供测试驱动第二级。
  */
-async function selectHarnesses(options: InitOptions, prompt: PromptPort): Promise<Harness[]> {
+async function selectHarnesses(
+  options: InitOptions,
+  prompt: PromptPort,
+  targetDir: string,
+): Promise<Harness[]> {
   if (options.harnesses && options.harnesses.length > 0) return [...options.harnesses];
-  if (!options.interactive) return [...DEFAULT_HARNESSES];
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return [...DEFAULT_HARNESSES];
-  const picked = await prompt.multiselect(HARNESS_KEYS, DEFAULT_HARNESSES);
-  return picked.length > 0 ? [...picked] : [...DEFAULT_HARNESSES];
+  const defaults = defaultHarnesses(targetDir);
+  if (!options.interactive) return defaults;
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return defaults;
+  const picked = await prompt.multiselect(HARNESS_KEYS, defaults);
+  return picked.length > 0 ? [...picked] : defaults;
 }
 
 /**
@@ -82,8 +93,8 @@ export async function executeInit(
     logger.dim(t('init.nonInteractive'));
   }
 
-  // ---- Step 1: selected —— flag > 交互多选 > 默认 ['claude'] ----
-  const selected = await selectHarnesses(options, prompt);
+  // ---- Step 1: selected —— flag > 交互多选 > 检测派生默认 ----
+  const selected = await selectHarnesses(options, prompt, targetDir);
 
   // ---- Step 1.5/1.6: 环境备置（安装检测 + 信任预写）——失败降级为 warn，不阻断 ----
   try {
@@ -121,9 +132,8 @@ export async function executeInit(
   if (components.claudeMd || components.agentsMd) {
     const template = PRESET_TEMPLATE[preset] ?? 'standard';
     const instruction = await writeInstructionFiles(targetDir, {
-      claude: components.claudeMd && selected.includes('claude'),
-      codex: components.agentsMd && selected.includes('codex'),
-      antigravity: components.agentsMd && selected.includes('antigravity'),
+      selected,
+      components: { claudeMd: components.claudeMd, agentsMd: components.agentsMd },
       template,
       projectName: path.basename(targetDir),
     });

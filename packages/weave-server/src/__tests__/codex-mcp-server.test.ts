@@ -36,6 +36,8 @@ describe('daemon server — codex MCP (config.toml)', () => {
     const projects = new ProjectRepository(db);
     const projectDir = mkdtempSync(join(tmpdir(), 'weave-cxmcp-proj-'));
     tempDirs.push(projectDir);
+    mkdirSync(join(projectDir, '.weave'), { recursive: true });
+    writeFileSync(join(projectDir, '.weave', 'config.yaml'), 'harnesses: ["claude", "codex"]\n');
     const row = projects.register({
       path: projectDir,
       name: 'proj',
@@ -100,18 +102,18 @@ describe('daemon server — codex MCP (config.toml)', () => {
     expect(existing?.effective).toBe(true);
   });
 
-  it('POST install agent=codex writes a config.toml section', async () => {
+  it('POST install harness=codex writes a config.toml section', async () => {
     const res = await install({
       category: 'mcp',
       name: 'weave',
       mcpConfig: { command: 'npx', args: ['-y', 'weave'] },
       scope: 'user',
-      agent: 'codex',
+      harness: 'codex',
     });
     expect(res.status).toBe(201);
-    const body = (await res.json()) as { scope: string; agent: string };
+    const body = (await res.json()) as { scope: string; harness: string };
     expect(body.scope).toBe('user');
-    expect(body.agent).toBe('codex');
+    expect(body.harness).toBe('codex');
 
     const raw = readFileSync(configFile, 'utf-8');
     expect(raw).toContain('# user config');
@@ -129,37 +131,37 @@ describe('daemon server — codex MCP (config.toml)', () => {
     expect(weave?.detail).toEqual({ command: 'npx', args: ['-y', 'weave'] });
   });
 
-  it('install agent=codex rejects project scope (config.toml is user-level)', async () => {
+  it('install harness=codex rejects project scope (config.toml is user-level)', async () => {
     const res = await install({
       category: 'mcp',
       name: 'bad',
       mcpConfig: { command: 'x' },
       scope: 'project',
-      agent: 'codex',
+      harness: 'codex',
     });
     expect(res.status).toBe(400);
   });
 
-  it('install agent=codex returns 409 when already configured', async () => {
+  it('install harness=codex returns 409 when already configured', async () => {
     const res = await install({
       category: 'mcp',
       name: 'weave',
       mcpConfig: { command: 'npx' },
       scope: 'user',
-      agent: 'codex',
+      harness: 'codex',
     });
     expect(res.status).toBe(409);
   });
 
-  it('uninstall agent=codex removes the section, then 404', async () => {
-    const ok = await uninstall({ category: 'mcp', name: 'weave', agent: 'codex' });
+  it('uninstall harness=codex removes the section, then 404', async () => {
+    const ok = await uninstall({ category: 'mcp', name: 'weave', harness: 'codex' });
     expect(ok.status).toBe(200);
     const raw = readFileSync(configFile, 'utf-8');
     expect(raw).not.toContain('[mcp_servers.weave]');
     expect(raw).toContain('[mcp_servers.existing]');
     expect(raw).toContain('[other_section]');
 
-    const missing = await uninstall({ category: 'mcp', name: 'weave', agent: 'codex' });
+    const missing = await uninstall({ category: 'mcp', name: 'weave', harness: 'codex' });
     expect(missing.status).toBe(404);
   });
 });

@@ -199,6 +199,30 @@ export interface McpHttpConfig {
 
 export type McpServerConfig = McpStdioConfig | McpHttpConfig;
 
+/** 观测到的资产文件粗分类（watch 缓存、全局文件资产树与分类器共用）。 */
+export type AssetCategory =
+  | 'skill'
+  | 'command'
+  | 'agent'
+  | 'helper'
+  | 'settings'
+  | 'mcp'
+  | 'workflow'
+  | 'rule'
+  | 'output-style'
+  | 'instructions'
+  // plugin = 插件包内一切文件；mods = 含非空 modules 的插件包全部文件
+  // （同一文件的双 tag 由 web 表达，server 只给 sniff 后的单一 verdict）。
+  | 'plugin'
+  | 'mods'
+  | 'other';
+
+/** 全局文件资产树的白名单目录：目录名（相对 harness 全局根）+ 其下文件的资产分类。 */
+export interface GlobalFileAssetDir {
+  dir: string;
+  category: AssetCategory;
+}
+
 export interface AssetSurface {
   /** 所属 harness——按序遍历多个 surface 时回指归属（`classifyAgent` 消费）。 */
   readonly harness: Harness;
@@ -226,9 +250,9 @@ export interface AssetSurface {
 
   /**
    * 全局文件资产树的白名单目录（相对 harness 全局根目录，如 claude 的
-   * `commands`/`agents`/`plugins`）；缺省 = 该 harness 无全局文件资产面。
+   * `commands`/`agents`/`plugins`）及其资产分类；缺省 = 该 harness 无全局文件资产面。
    */
-  globalFileAssetDirs?(): string[];
+  globalFileAssetDirs?(): GlobalFileAssetDir[];
 
   /** 全局文件资产树的白名单文件（相对 harness 全局根目录）；缺省 = 无。 */
   globalFileAssetFiles?(): string[];
@@ -309,7 +333,7 @@ export interface AssetSurface {
 
   /**
    * 路径归属：该相对路径（posix 已归一）是否认领为本 harness 表面
-   * （`classifyAgent` 消费——按 codex→claude 顺序找首个认领者，无人认领默认 claude）。
+   * （`classifyAgent` 消费——按注册序找首个认领者，无人认领 = null）。
    */
   classify(relPath: string): boolean;
 
@@ -970,7 +994,15 @@ export interface PluginSurface {
   /**
    * 已安装插件包枚举（全局 skill/plugin 聚合消费）；缺省 = 无枚举面。
    */
-  installedPacks?(): Promise<InstalledPluginPack[]>;
+  installedPacks?(home?: string): Promise<InstalledPluginPack[]>;
+  /**
+   * 宿主版本探测（mod 类插件包的启用闸）；缺省 = 无版本闸。
+   */
+  hostVersion?(): Promise<string | null>;
+  /**
+   * 宿主版本下限（mod 类插件包启用闸；与 hostVersion 成对，缺省 = 无版本闸）。
+   */
+  readonly minHostVersion?: readonly number[];
 }
 
 /** 生成状态栏脚本的运行参数——两样都是调用方（server）的事实：缓存落点归
@@ -1598,7 +1630,10 @@ export interface ProvisionCheck {
 
 export interface ProvisionSurface {
   readonly harness: Harness;
-  check(bin: string): Promise<ProvisionCheck>;
+  /** 多形态冲突检查；缺席 = 单形态无冲突。 */
+  check?(bin: string): Promise<ProvisionCheck>;
+  /** init 预写文件夹信任；缺席 = 该 harness 无需预写。 */
+  prewriteTrust?(projectPath: string): Promise<void>;
 }
 
 /**
@@ -2002,6 +2037,11 @@ export interface ActivitySurface {
   }): Promise<{ text: string; truncated: boolean } | null>;
   /** 子 agent 转录目录（详情端点白名单判据用）；null = 主转录路径未知。 */
   subagentsDirOf(transcriptPath: string | null): string | null;
+  /**
+   * 活动面轻指纹（后台会话等文件面状态变化不产生 hook 事件）：值变即触发
+   * 前端重拉 /activity 合账。缺省 = 无文件面指纹。
+   */
+  stamp?(): string;
 }
 
 /**

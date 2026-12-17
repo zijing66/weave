@@ -10,9 +10,6 @@ import {
   findFileAssetSource,
   type LibraryIndex,
 } from './library-index.js';
-import { readMcpServers } from './installer.js';
-import { readGlobalMcpServers, readGlobalSkills } from './global-config.js';
-import { readCodexMcpServers } from '@weavecode/harness';
 import { FILE_ASSET_CATEGORIES, FILE_ASSET_SPECS } from './file-assets.js';
 import type { FileAssetCategory } from './file-assets.js';
 import { assetSurfaces } from '../surfaces.js';
@@ -52,8 +49,8 @@ import { WEAVE_VERSION } from '../version.js';
 export interface SkillUpdate {
   name: string;
   scope: 'project' | 'user';
-  /** Which agent's surface the skill is installed on. */
-  agent: Harness;
+  /** Which harness's surface the skill is installed on. */
+  harness: Harness;
   /** true = installed content differs from source (update available). */
   outdated: boolean;
   /** true = no library source found (cannot update). */
@@ -68,8 +65,8 @@ export interface SkillUpdate {
 export interface McpUpdate {
   name: string;
   scope: 'project' | 'user';
-  /** Which agent's surface the server is configured on (Codex = config.toml). */
-  agent?: Harness;
+  /** Which harness's surface the server is configured on. */
+  harness: Harness;
   outdated: boolean;
   custom: boolean;
   /** true = 账本登记过但配置已不在（补齐路径会重新写回）。 */
@@ -81,6 +78,7 @@ export interface FileAssetUpdate {
   category: FileAssetCategory;
   name: string;
   scope: 'project' | 'user';
+  harness: Harness;
   outdated: boolean;
   custom: boolean;
   /** true = 账本登记过但盘上已不在（补齐路径会重装）。 */
@@ -225,13 +223,13 @@ async function mergeMissingFromLedger(
     if (record.category === 'skill') {
       if (!findSkillSource(idx, record.name)) continue;
       const present = report.skills.some(
-        (s) => s.scope === 'project' && s.name === record.name && s.agent === record.agent,
+        (s) => s.scope === 'project' && s.name === record.name && s.harness === record.agent,
       );
       if (present) continue;
       report.skills.push({
         name: record.name,
         scope: 'project',
-        agent: record.agent,
+        harness: record.agent,
         outdated: true,
         custom: false,
         missing: true,
@@ -240,10 +238,17 @@ async function mergeMissingFromLedger(
     }
     if (record.category === 'mcp') {
       if (!findMcpSource(idx, record.name)) continue;
-      if (report.mcp.some((m) => m.scope === 'project' && m.name === record.name)) continue;
+      if (
+        report.mcp.some(
+          (m) => m.scope === 'project' && m.name === record.name && m.harness === record.agent,
+        )
+      ) {
+        continue;
+      }
       report.mcp.push({
         name: record.name,
         scope: 'project',
+        harness: record.agent,
         outdated: true,
         custom: false,
         missing: true,
@@ -253,13 +258,18 @@ async function mergeMissingFromLedger(
     const assetCategory = record.assetCategory;
     if (assetCategory === undefined || !findFileAssetSource(idx, assetCategory, record.name)) continue;
     const present = report.files.some(
-      (f) => f.scope === 'project' && f.category === assetCategory && f.name === record.name,
+      (f) =>
+        f.scope === 'project' &&
+        f.category === assetCategory &&
+        f.name === record.name &&
+        f.harness === record.agent,
     );
     if (present) continue;
     report.files.push({
       category: assetCategory,
       name: record.name,
       scope: 'project',
+      harness: record.agent,
       outdated: true,
       custom: false,
       missing: true,
@@ -300,16 +310,16 @@ export async function detectSkillUpdates(
   // 全局根 = globalSkillsRoots[0]——只扫安装目标根，其后的只读根不入更新面：更新
   // 会写回 [0]，把共用根里别人铺的那份再铺一遍只会被宿主遮住）。
   // 顺序与原硬编码一致：先全部项目面、再全部 user 面（按 harness 注册序）。
-  const surfaces: { dir: string; scope: 'project' | 'user'; agent: Harness }[] = [
+  const surfaces: { dir: string; scope: 'project' | 'user'; harness: Harness }[] = [
     ...assetSurfaces().map((s) => ({
       dir: path.join(projectPath, ...s.projectSkillsRoots()[0].split('/')),
       scope: 'project' as const,
-      agent: s.harness,
+      harness: s.harness,
     })),
     ...assetSurfaces().map((s) => ({
       dir: s.globalSkillsRoots(home)[0],
       scope: 'user' as const,
-      agent: s.harness,
+      harness: s.harness,
     })),
   ];
   const out: SkillUpdate[] = [];
@@ -321,7 +331,7 @@ export async function detectSkillUpdates(
         out.push({
           name,
           scope: surface.scope,
-          agent: surface.agent,
+          harness: surface.harness,
           outdated: false,
           custom: true,
         });
@@ -334,7 +344,7 @@ export async function detectSkillUpdates(
       out.push({
         name,
         scope: surface.scope,
-        agent: surface.agent,
+        harness: surface.harness,
         outdated: installedHash !== sourceHash,
         custom: false,
         sourceDir: src.dirPath,
@@ -352,101 +362,79 @@ export async function detectFileAssetUpdates(
   idx: LibraryIndex,
 ): Promise<FileAssetUpdate[]> {
   const out: FileAssetUpdate[] = [];
-  for (const category of FILE_ASSET_CATEGORIES) {
-    const spec = FILE_ASSET_SPECS[category];
-    // Project surface only — user-level dirs (~/.claude/commands, …) are
-    // managed by hand and rarely mirrored by a library; revisit if asked.
-    // 这里的 skill/文件资产更新检测面向项目面；claude 是唯一有项目文件资产面的
-    // harness，故取 claude 落点（无则跳过该类别）。
-    const projectDir = spec.dirs.claude?.project;
-    if (!projectDir) continue;
-    const dir = path.join(projectPath, ...projectDir.split('/'));
-    let files: string[];
-    try {
-      files = (await readdir(dir, { withFileTypes: true }))
-        .filter((e) => e.isFile() && e.name.endsWith(spec.ext))
-        .map((e) => e.name);
-    } catch {
-      continue; // kind not present in this project
-    }
-    for (const file of files) {
-      const name = file.slice(0, -spec.ext.length);
-      const src = findFileAssetSource(idx, category, name);
-      if (!src) {
-        out.push({ category, name, scope: 'project', outdated: false, custom: true });
-        continue;
+  for (const surface of assetSurfaces()) {
+    for (const category of FILE_ASSET_CATEGORIES) {
+      const spec = FILE_ASSET_SPECS[category];
+      // Project surface only — user-level dirs (~/.claude/commands, …) are
+      // managed by hand and rarely mirrored by a library; revisit if asked.
+      const projectDir = spec.dirs[surface.harness]?.project;
+      if (!projectDir) continue;
+      const dir = path.join(projectPath, ...projectDir.split('/'));
+      let files: string[];
+      try {
+        files = (await readdir(dir, { withFileTypes: true }))
+          .filter((e) => e.isFile() && e.name.endsWith(spec.ext))
+          .map((e) => e.name);
+      } catch {
+        continue; // kind not present in this project
       }
-      const [installedHash, sourceHash] = await Promise.all([
-        cache.getFile(path.join(dir, file)),
-        cache.getFile(src.filePath),
-      ]);
-      out.push({
-        category,
-        name,
-        scope: 'project',
-        outdated: installedHash !== sourceHash,
-        custom: false,
-        libraryId: src.libraryId,
-      });
+      for (const file of files) {
+        const name = file.slice(0, -spec.ext.length);
+        const src = findFileAssetSource(idx, category, name);
+        if (!src) {
+          out.push({
+            category,
+            name,
+            scope: 'project',
+            harness: surface.harness,
+            outdated: false,
+            custom: true,
+          });
+          continue;
+        }
+        const [installedHash, sourceHash] = await Promise.all([
+          cache.getFile(path.join(dir, file)),
+          cache.getFile(src.filePath),
+        ]);
+        out.push({
+          category,
+          name,
+          scope: 'project',
+          harness: surface.harness,
+          outdated: installedHash !== sourceHash,
+          custom: false,
+          libraryId: src.libraryId,
+        });
+      }
     }
   }
   return out;
 }
 
-/** Detect MCP updates (project + user + Codex config.toml) against the index. */
+/** Detect MCP updates (each harness surface's project + user scopes) against the index. */
 async function detectMcpUpdates(projectPath: string, idx: LibraryIndex): Promise<McpUpdate[]> {
-  const [projectServers, globalServers, codexServers] = await Promise.all([
-    readMcpServers(projectPath).catch(() => ({})),
-    readGlobalMcpServers().catch(() => ({})),
-    readCodexMcpServers().catch(() => ({})),
-  ]);
+  const home = homedir();
   const out: McpUpdate[] = [];
-  for (const [name, cfg] of Object.entries(projectServers)) {
-    const src = findMcpSource(idx, name);
-    if (!src) {
-      out.push({ name, scope: 'project', outdated: false, custom: true });
-    } else {
-      out.push({
-        name,
-        scope: 'project',
-        outdated: hashMcpConfig(cfg) !== hashMcpConfig(src.config),
-        custom: false,
-        libraryId: src.libraryId,
-      });
-    }
-  }
-  for (const [name, cfg] of Object.entries(globalServers)) {
-    const src = findMcpSource(idx, name);
-    if (!src) {
-      out.push({ name, scope: 'user', outdated: false, custom: true });
-    } else {
-      out.push({
-        name,
-        scope: 'user',
-        outdated: hashMcpConfig(cfg) !== hashMcpConfig(src.config),
-        custom: false,
-        libraryId: src.libraryId,
-      });
-    }
-  }
-  for (const [name, cfg] of Object.entries(codexServers)) {
-    const src = findMcpSource(idx, name);
-    if (!src) {
-      out.push({ name, scope: 'user', agent: 'codex', outdated: false, custom: true });
-    } else {
-      out.push({
-        name,
-        scope: 'user',
-        agent: 'codex',
-        outdated: hashMcpConfig(cfg) !== hashMcpConfig(src.config),
-        custom: false,
-        libraryId: src.libraryId,
-      });
+  for (const surface of assetSurfaces()) {
+    const scopes = surface.mcpScopes().filter((s) => s === 'project' || s === 'user');
+    for (const scope of scopes) {
+      const servers = await surface.mcpRead(scope, projectPath, home).catch(() => ({}));
+      for (const [name, cfg] of Object.entries(servers)) {
+        const src = findMcpSource(idx, name);
+        if (!src) {
+          out.push({ name, scope, harness: surface.harness, outdated: false, custom: true });
+        } else {
+          out.push({
+            name,
+            scope,
+            harness: surface.harness,
+            outdated: hashMcpConfig(cfg) !== hashMcpConfig(src.config),
+            custom: false,
+            libraryId: src.libraryId,
+          });
+        }
+      }
     }
   }
   return out;
 }
-
-/** Re-export for callers that only want the global skills listing. */
-export { readGlobalSkills };
-

@@ -64,8 +64,10 @@ describe('classifyAgent', () => {
     ['.codex/config.toml', 'codex'],
     ['.codex/AGENTS.md', 'codex'],
     ['.claude/commands/review.md', 'claude'],
-    ['README.md', 'claude'],
-  ])('classifies %s as %s', (relPath, agent) => {
-    expect(classifyAgent(relPath)).toBe(agent);
+    ['.agents/skills/foo/SKILL.md', 'codex'], // 注册序首个认领者（codex 也读 .agents/）
+    ['README.md', null],
+    ['.weave/plugins/foo/weave-plugin.json', null],
+  ])('classifies %s as %s', (relPath, harness) => {
+    expect(classifyAgent(relPath)).toBe(harness);
   });
 });

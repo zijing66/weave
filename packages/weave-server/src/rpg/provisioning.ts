@@ -14,13 +14,32 @@ import { readDaemonState } from '../daemon/state.js';
 import type { McpServerConfig } from '@weavecode/harness';
 import { generateHookHandler } from '@weavecode/harness';
 import { generateSettingsJson, mergeSettingsJson } from '@weavecode/harness';
-import { DEFAULT_HOOKS, HARNESS_DIRS, type InitComponents, type PlatformInfo } from '@weavecode/core';
+import {
+  DEFAULT_HOOKS,
+  HARNESS_DIRS,
+  HARNESS_INSTRUCTION_FILES,
+  type Harness,
+  type InitComponents,
+  type PlatformInfo,
+} from '@weavecode/core';
 import { RpgRoleRepository, archetypeBaseline, type Hexagon, type RpgRoleRow } from './roles.js';
 import { ROLE_MANIFEST_KEY, readRoleManifest, type RoleManifest } from './role-plugin.js';
 import { BUILTIN_ROLE_TEMPLATES, COORDINATOR_PERSONA, COORDINATOR_SKILLS, handbookPersonaSection } from '../install/role-manifests.js';
 import { BUILTIN_MCP_SERVERS } from '../install/builtin-mcp.js';
 import { generateStatuslineScript } from '../statusline/generator.js';
 import { readStatuslineConfig } from '../statusline/manager.js';
+import { projectHarnessIdsSync } from '../daemon/project-harnesses.js';
+import { assetSurfaceFor } from '../surfaces.js';
+
+/** 协调者仓的 harness（无 config.yaml 的老项目回落注册表首个，与 projectHarnessIds 同一判据）。 */
+function coordinatorHarness(dir: string): Harness {
+  return projectHarnessIdsSync(dir)[0]!;
+}
+
+/** 协调者仓的项目指令文件名（CLAUDE.md / AGENTS.md 由 core 表派生）。 */
+function coordinatorInstructionFile(dir: string): string {
+  return HARNESS_INSTRUCTION_FILES[coordinatorHarness(dir)][0];
+}
 
 /**
  * 角色 provisioning（RPG 稿 §三 / RPG-1）：建角色 = 建角色仓库（独立 project）+
@@ -193,7 +212,7 @@ async function ensureGitignore(dir: string): Promise<void> {
 }
 
 /**
- * 内建仓的项目档采集安装（幂等）：hook-handler 脚本 + `.claude/settings.json`
+ * 内建仓的项目档采集安装（幂等）：hook-handler 脚本 + 项目 settings.json
  * 的 weave 采集组。与 `weave init` 同源——组形（`captureHookGroup`）、脚本正文
  * （`generateHookHandler`）、settings 合并（`mergeSettingsJson`）全部出自 harness
  * 单源，这里只做编排。statusline 脚本与普通仓同一套（2026-11-16 裁决：对话页
@@ -201,14 +220,15 @@ async function ensureGitignore(dir: string): Promise<void> {
  * 当初「对话页有它即可」的前提不成立）。
  */
 async function ensureProjectCapture(dir: string): Promise<void> {
-  const claudeDir = path.join(dir, HARNESS_DIRS.claude.projectDir);
-  const helpersDir = path.join(claudeDir, 'helpers');
+  const harness = coordinatorHarness(dir);
+  const projectDir = path.join(dir, HARNESS_DIRS[harness].projectDir);
+  const helpersDir = path.join(projectDir, 'helpers');
   await mkdir(helpersDir, { recursive: true });
   await writeFileAtomic(
     path.join(helpersDir, 'hook-handler.cjs'),
-    generateHookHandler(WEAVE_VERSION),
+    generateHookHandler(WEAVE_VERSION, harness),
   );
-  const file = path.join(claudeDir, 'settings.json');
+  const file = path.join(projectDir, 'settings.json');
   let existing: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(await readFile(file, 'utf-8')) as unknown;
@@ -313,7 +333,7 @@ export async function provisionRole(
   // 角色属性是文件层的：人设进仓库（agent 启动自己读），默认装备清单落声明文件
   // （修炼/换装动词消费；这里只声明，安装动作仍走既有安装 API）。
   if (input.persona) {
-    await writeFile(path.join(dir, 'CLAUDE.md'), input.persona + '\n', 'utf-8');
+    await writeFile(path.join(dir, coordinatorInstructionFile(dir)), input.persona + '\n', 'utf-8');
   }
   // 内置 MCP 收口（E4 验收⑥）：编排/协调链的消费者只有角色仓库的会话——全集写
   // 项目档（token 不进版本历史），任意项目不再每会话背一万+ token 的 schema 税。
@@ -379,7 +399,7 @@ export interface ScaffoldCoordinatorResult {
   created: string[];
   /** 本次（重）物化进 agents/roles/ 的内置角色模板清单；本次不到更新条件 = 空。 */
   rolesSeeded: string[];
-  /** 本次（重）物化进 .claude/skills/ 的出厂 skill 清单；本次不到更新条件 = 空。 */
+  /** 本次（重）物化进项目 skills 根的出厂 skill 清单；本次不到更新条件 = 空。 */
   skillsSeeded: string[];
   reused: boolean;
   /** 出厂内容没更新成（写盘中途失败）：前端据此出「更新出厂内容」按钮供手动重试，
@@ -624,11 +644,12 @@ async function runScaffold(
         rolesSeeded.push(tpl.id);
       }
     }
-    // MPU 三枚出厂 skill（G6：督导/破局/降级）物化进 .claude/skills/——协调者分身
+    // MPU 三枚出厂 skill（G6：督导/破局/降级）物化进项目 skills 根——协调者分身
     // （本仓普通会话）即可用；与角色仓库形态同构，分身出征直接声明进 role.json
     // 走 installKit。
+    const skillsRoot = assetSurfaceFor(coordinatorHarness(dir)).projectSkillsRoots()[0]!;
     for (const skill of COORDINATOR_SKILLS) {
-      const skillDir = path.join(dir, HARNESS_DIRS.claude.projectDir, 'skills', skill.name);
+      const skillDir = path.join(dir, ...skillsRoot.split('/'), skill.name);
       if (
         await attempt(
           rm(skillDir, { recursive: true, force: true })
@@ -687,7 +708,7 @@ async function runScaffold(
   if (apply) {
     await attempt(
       writeFileAtomic(
-        path.join(dir, 'CLAUDE.md'),
+        path.join(dir, coordinatorInstructionFile(dir)),
         COORDINATOR_PERSONA + handbookPersonaSection(getRpgHandbookRoot()),
       ),
     );
@@ -792,7 +813,7 @@ async function ensureGitRepo(dir: string, refresh: boolean): Promise<void> {
   if (!refresh) return;
   const paths = (
     await Promise.all(
-      factoryPaths().map(async (p) =>
+      factoryPaths(dir).map(async (p) =>
         (await stat(path.join(dir, p)).then(() => true, () => false)) ? p : null,
       ),
     )
@@ -804,16 +825,19 @@ async function ensureGitRepo(dir: string, refresh: boolean): Promise<void> {
 
 /** 更新时会重写的出厂文件（补提交的路径白名单）。`agents/roles/` 下与用户角色仓
  *  同层，只能逐个列内置模板，不能整目录 add。 */
-function factoryPaths(): string[] {
+function factoryPaths(dir: string): string[] {
+  const harness = coordinatorHarness(dir);
+  const projectDir = HARNESS_DIRS[harness].projectDir;
+  const skillsRoot = assetSurfaceFor(harness).projectSkillsRoots()[0]!;
   return [
-    'CLAUDE.md',
+    HARNESS_INSTRUCTION_FILES[harness][0],
     'README.md',
-    '.claude/settings.json',
-    '.claude/helpers/hook-handler.cjs',
-    '.claude/helpers/statusline.cjs',
+    `${projectDir}/settings.json`,
+    `${projectDir}/helpers/hook-handler.cjs`,
+    `${projectDir}/helpers/statusline.cjs`,
     '.weave/scaffold-version',
     ...BUILTIN_ROLE_TEMPLATES.map((tpl) => `agents/roles/${tpl.id}/weave-plugin.json`),
-    ...COORDINATOR_SKILLS.map((skill) => `.claude/skills/${skill.name}/SKILL.md`),
+    ...COORDINATOR_SKILLS.map((skill) => `${skillsRoot}/${skill.name}/SKILL.md`),
   ];
 }
 

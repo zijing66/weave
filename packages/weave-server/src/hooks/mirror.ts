@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Harness, HookRule } from '@weavecode/core';
-import { hookSourceHarness } from '@weavecode/core';
 import { getDataDir, getHooksDir } from '../db/paths.js';
 import type { ProjectRow, ProjectRepository } from '../repositories/projects.js';
 import { activeVisualRefOf, type VisualRef } from './visualizations.js';
@@ -82,25 +81,23 @@ export function buildMirrorDoc(
   pendingTitles: Record<string, string>,
   visualizations: Record<string, VisualRef> = {},
 ): HookMirrorDoc {
-  const mirrored = rules
-    .filter((rule) => {
-      if (rule.source.kind !== 'hook-event') return false;
-      if (rule.handler.type !== 'inject') return false;
-      if (!rule.enabled) return false;
-      if (rule.projectId !== null && rule.projectId !== project.id) return false;
-      if (rule.filter.crossProjectOnly) return false;
-      return true;
-    })
-    .sort((a, b) => b.priority - a.priority)
-    .map((rule) => ({
+  const mirrored: MirrorRule[] = [];
+  for (const rule of [...rules].sort((a, b) => b.priority - a.priority)) {
+    if (rule.source.kind !== 'hook-event') continue;
+    if (rule.handler.type !== 'inject') continue;
+    if (!rule.enabled) continue;
+    if (rule.projectId !== null && rule.projectId !== project.id) continue;
+    if (rule.filter.crossProjectOnly) continue;
+    mirrored.push({
       id: rule.id,
       name: rule.name,
-      harness: hookSourceHarness(rule.source) ?? 'claude',
-      events: [rule.source.kind === 'hook-event' ? rule.source.event : ''],
+      harness: rule.source.harness,
+      events: [rule.source.event],
       tools: rule.filter.toolNames?.length ? [...rule.filter.toolNames] : null,
       globs: rule.filter.pathGlobs?.length ? [...rule.filter.pathGlobs] : null,
-      template: rule.handler.type === 'inject' ? rule.handler.template : '',
-    }));
+      template: rule.handler.template,
+    });
+  }
   return {
     version: MIRROR_VERSION,
     project: projectLabel(project.path),

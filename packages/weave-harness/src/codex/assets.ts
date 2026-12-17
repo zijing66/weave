@@ -41,7 +41,7 @@ export const CODEX_ASSETS: AssetSurface = {
     path.join(homedir, ...'.codex/skills'.split('/')),
   ],
 
-  globalFileAssetDirs: () => ['prompts'],
+  globalFileAssetDirs: () => [{ dir: 'prompts', category: 'command' }],
 
   globalFileAssetFiles: () => ['config.toml', 'AGENTS.md'],
 

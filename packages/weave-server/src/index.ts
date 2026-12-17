@@ -188,20 +188,23 @@ export {
   readGlobalMcpServers,
   writeGlobalMcpServer,
   removeGlobalMcpServer,
+  ClaudeJsonCorruptError,
+  globalPersonalSkillRoots,
+} from './install/global-config.js';
+export {
   readGlobalSkills,
   installGlobalSkill,
   uninstallGlobalSkill,
-  ClaudeJsonCorruptError,
-  globalPersonalSkillRoots,
   resolveGlobalSkillDir,
   listGlobalSkillFiles,
   readGlobalSkillFile,
-} from './install/global-config.js';
+  skillSourceHarness,
+} from './install/global-skills.js';
 export type {
   GlobalSkillSource,
   GlobalSkillEntry,
   GlobalSkillGroup,
-} from './install/global-config.js';
+} from './install/global-skills.js';
 export { readMcpEnableMap, setMcpEnableState } from './install/settings-mcp.js';
 export type { McpEnableState, McpEnableMap } from './install/settings-mcp.js';
 export { mcpOverrideOf, resolveMcpEffective, setMcpEnableOverride } from './install/settings-mcp.js';

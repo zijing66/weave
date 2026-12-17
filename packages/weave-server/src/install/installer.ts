@@ -2,7 +2,11 @@ import { cp, rm, readFile, access, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { Harness } from '@weavecode/core';
-import type { McpServerConfig } from '@weavecode/harness';
+import {
+  installForm,
+  removeInstalled,
+  type McpServerConfig,
+} from '@weavecode/harness';
 import {
   FILE_ASSET_SPECS,
   fileAssetTargetDir,
@@ -10,7 +14,6 @@ import {
 } from './file-assets.js';
 import { assetSurfaceFor, harnessDisplayName } from '../surfaces.js';
 import { forgetInstalled, recordInstalled } from './install-ledger.js';
-import { installForm, removeInstalled } from '../market/install-link.js';
 
 /**
  * Asset install/uninstall — pure filesystem operations, no sqlite writes.
@@ -38,9 +41,6 @@ export class AssetNotFoundError extends Error {
 /** MCP 配置的通用形（定义随 `AssetSurface` 的方法签名住在 harness 包）。 */
 export type { McpServerConfig };
 
-/** Which coding agent an install targets — Claude Code or Codex surfaces. */
-export type InstallAgent = Harness;
-
 /** Reject names that could escape the target directory (path traversal). */
 function assertSafeName(name: string): void {
   if (
@@ -65,8 +65,8 @@ async function pathExists(p: string): Promise<boolean> {
 
 /** 项目内该 harness 的 skills 根（[0] = 安装落点，其后为只读的共用/遗留根）。
  *  批 4a：路径知识在 AssetSurface（`projectSkillsRoots`），此处只委托。 */
-function skillsRootsFor(agent: InstallAgent): string[] {
-  return assetSurfaceFor(agent).projectSkillsRoots();
+function skillsRootsFor(harness: Harness): string[] {
+  return assetSurfaceFor(harness).projectSkillsRoots();
 }
 
 /** Copy an entire skill directory into the agent's install root `<skills>/<name>/`.
@@ -75,22 +75,22 @@ export async function installSkill(
   projectPath: string,
   sourceDir: string,
   name: string,
-  agent: InstallAgent = 'claude',
+  harness: Harness,
   libraryId?: number,
 ): Promise<string> {
   assertSafeName(name);
-  const roots = skillsRootsFor(agent);
+  const roots = skillsRootsFor(harness);
   for (const r of roots) {
     // lstat 判存在：断链也算已装（access 会穿链报不存在，再 cp 就撞 EEXIST）。
     if ((await installForm(path.join(projectPath, r, name))) !== 'absent') {
       throw new InstallConflictError(
-        `Skill "${name}" is already installed (${harnessDisplayName(agent)})`,
+        `Skill "${name}" is already installed (${harnessDisplayName(harness)})`,
       );
     }
   }
   const target = path.join(projectPath, roots[0], name);
   await cp(sourceDir, target, { recursive: true });
-  await recordInstalled(projectPath, { category: 'skill', name, agent, libraryId });
+  await recordInstalled(projectPath, { category: 'skill', name, agent: harness, libraryId });
   return target;
 }
 
@@ -99,11 +99,11 @@ export async function installSkill(
 export async function uninstallSkill(
   projectPath: string,
   name: string,
-  agent: InstallAgent = 'claude',
+  harness: Harness,
 ): Promise<void> {
   assertSafeName(name);
   let target: string | undefined;
-  for (const root of skillsRootsFor(agent)) {
+  for (const root of skillsRootsFor(harness)) {
     const candidate = path.join(projectPath, root, name);
     if ((await installForm(candidate)) !== 'absent') {
       target = candidate;
@@ -112,12 +112,12 @@ export async function uninstallSkill(
   }
   if (!target) {
     throw new AssetNotFoundError(
-      `Skill "${name}" is not installed (${harnessDisplayName(agent)})`,
+      `Skill "${name}" is not installed (${harnessDisplayName(harness)})`,
     );
   }
   // 链接只 unlink（共用根/市场源里的真身不删），复制体才递归删。
   await removeInstalled(target);
-  await forgetInstalled(projectPath, { category: 'skill', name, agent });
+  await forgetInstalled(projectPath, { category: 'skill', name, agent: harness });
 }
 
 /**
@@ -131,11 +131,11 @@ export async function installFileAsset(
   category: FileAssetCategory,
   name: string,
   sourceFile: string,
-  agent: InstallAgent = 'claude',
+  harness: Harness,
   scope: 'project' | 'user' = 'project',
 ): Promise<string> {
   assertSafeName(name);
-  const targetDir = fileAssetTargetDir(category, agent, scope, projectPath, homedir());
+  const targetDir = fileAssetTargetDir(category, harness, scope, projectPath, homedir());
   const target = path.join(targetDir, `${name}${FILE_ASSET_SPECS[category].ext}`);
   if (await pathExists(target)) {
     throw new InstallConflictError(`${category} "${name}" is already installed`);
@@ -143,7 +143,7 @@ export async function installFileAsset(
   await mkdir(targetDir, { recursive: true });
   await cp(sourceFile, target);
   if (scope === 'project') {
-    await recordInstalled(projectPath, { category: 'file', name, agent, assetCategory: category });
+    await recordInstalled(projectPath, { category: 'file', name, agent: harness, assetCategory: category });
   }
   return target;
 }
@@ -153,40 +153,41 @@ export async function uninstallFileAsset(
   projectPath: string,
   category: FileAssetCategory,
   name: string,
-  agent: InstallAgent = 'claude',
+  harness: Harness,
   scope: 'project' | 'user' = 'project',
 ): Promise<void> {
   assertSafeName(name);
-  const targetDir = fileAssetTargetDir(category, agent, scope, projectPath, homedir());
+  const targetDir = fileAssetTargetDir(category, harness, scope, projectPath, homedir());
   const target = path.join(targetDir, `${name}${FILE_ASSET_SPECS[category].ext}`);
   if (!(await pathExists(target))) {
     throw new AssetNotFoundError(`${category} "${name}" is not installed`);
   }
   await rm(target, { force: true });
   if (scope === 'project') {
-    await forgetInstalled(projectPath, { category: 'file', name, agent, assetCategory: category });
+    await forgetInstalled(projectPath, { category: 'file', name, agent: harness, assetCategory: category });
   }
 }
 
-/** Add a `mcpServers[name]` entry to `.mcp.json`, preserving existing entries. */
+/** Add a `mcpServers[name]` entry to the harness's project MCP config. */
 export async function installMcp(
   projectPath: string,
   name: string,
   config: McpServerConfig,
+  harness: Harness,
 ): Promise<void> {
-  if (name in (await readMcpServers(projectPath))) {
+  if (name in (await readMcpServers(projectPath, harness))) {
     throw new InstallConflictError(`MCP server "${name}" is already configured`);
   }
-  await assetSurfaceFor('claude').mcpWrite('project', projectPath, homedir(), name, config);
-  await recordInstalled(projectPath, { category: 'mcp', name, agent: 'claude' });
+  await assetSurfaceFor(harness).mcpWrite('project', projectPath, homedir(), name, config);
+  await recordInstalled(projectPath, { category: 'mcp', name, agent: harness });
 }
 
-/** Remove the `mcpServers[name]` entry from `.mcp.json`. */
-export async function uninstallMcp(projectPath: string, name: string): Promise<void> {
-  if (!(await assetSurfaceFor('claude').mcpRemove('project', projectPath, homedir(), name))) {
+/** Remove the `mcpServers[name]` entry from the harness's project MCP config. */
+export async function uninstallMcp(projectPath: string, name: string, harness: Harness): Promise<void> {
+  if (!(await assetSurfaceFor(harness).mcpRemove('project', projectPath, homedir(), name))) {
     throw new AssetNotFoundError(`MCP server "${name}" is not configured`);
   }
-  await forgetInstalled(projectPath, { category: 'mcp', name, agent: 'claude' });
+  await forgetInstalled(projectPath, { category: 'mcp', name, agent: harness });
 }
 
 /** Read and parse `.mcp.json`; a missing/invalid file yields an empty object. */
@@ -200,9 +201,10 @@ export async function readMcpJson(file: string): Promise<{ mcpServers?: Record<s
   }
 }
 
-/** Read the `mcpServers` map from a project's `.mcp.json` (empty if absent). */
+/** Read the `mcpServers` map from the harness's project MCP config (empty if absent). */
 export async function readMcpServers(
   projectPath: string,
+  harness: Harness,
 ): Promise<Record<string, McpServerConfig>> {
-  return assetSurfaceFor('claude').mcpRead('project', projectPath, homedir());
+  return assetSurfaceFor(harness).mcpRead('project', projectPath, homedir());
 }

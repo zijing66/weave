@@ -1,22 +1,24 @@
 import { lstat, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { HARNESS_DIRS } from '@weavecode/core';
-import { classifyAgent, classifyAsset } from '../watch/classifier.js';
+import { HARNESS_DIRS, type Harness } from '@weavecode/core';
+import type { GlobalFileAssetDir } from '@weavecode/harness';
+import { classifyAsset } from '../watch/classifier.js';
 import { PluginModsSniffer } from '../watch/plugin-mods.js';
 import type { AssetEntry } from '../watch/types.js';
+import { assetSurfaces } from '../surfaces.js';
 import { installedPluginNamespaces } from './global-config.js';
 
 /**
  * Machine-level file assets backing the global 文件资产 tree.
  *
  * This is deliberately NOT a home-directory walk: only the known harness
- * directories are listed (whitelisted below), each of which holds a handful
- * of files, with depth and entry caps as a second guard. Internal Claude
- * trees (projects/, shell-snapshots/) are never touched, and skills/ are
- * skipped at any depth — skills have their own page. plugins/ IS descended
- * (installed plugins surface in the tree), but its marketplace data and
- * plugin registry metadata stay out; the plugins subtree gets a deeper
+ * directories are listed (each harness's AssetSurface declares them), each of
+ * which holds a handful of files, with depth and entry caps as a second guard.
+ * Internal Claude trees (projects/, shell-snapshots/) are never touched, and
+ * skills/ are skipped at any depth — skills have their own page. plugins/ IS
+ * descended (installed plugins surface in the tree), but its marketplace data
+ * and plugin registry metadata stay out; the plugins subtree gets a deeper
  * depth budget than the plain config dirs.
  *
  * Entries are keyed by a tool-prefixed relPath (`.claude/commands/x.md`,
@@ -24,32 +26,10 @@ import { installedPluginNamespaces } from './global-config.js';
  * harness tool: two roots on the 全部 tab, one on a tool's own tab.
  */
 
-/** Harness directories under ~/.claude/ that hold file assets. */
-const CLAUDE_DIRS = [
-  'commands',
-  'agents',
-  'workflows',
-  'rules',
-  'output-styles',
-  'hooks',
-  'themes',
-  'routines',
-  'plugins',
-];
-/** Harness files directly under ~/.claude/. */
-const CLAUDE_FILES = ['CLAUDE.md', 'settings.json', 'settings.local.json'];
-
-/** Codex: prompts were removed upstream but may linger on old installs. */
-const CODEX_DIRS = ['prompts'];
-/** Harness files directly under ~/.codex/. auth.json & friends stay out. */
-const CODEX_FILES = ['config.toml', 'AGENTS.md'];
-
 /** Directory names never descended into at any depth (own page / noise). */
 const SKIP_DIRS = new Set(['skills', 'node_modules', '.git']);
-/** Inside `.claude/plugins/`, these dir names are registry data, not assets. */
+/** Inside a plugin subtree, these dir names are registry data, not assets. */
 const PLUGIN_SUBTREE_SKIP = new Set(['marketplaces', 'data', '.in_use']);
-const PLUGIN_SUBTREE_ROOT = `${HARNESS_DIRS.claude.projectDir}/plugins`;
-const PLUGIN_SUBTREE_PREFIX = `${PLUGIN_SUBTREE_ROOT}/`;
 
 const MAX_DEPTH = 6;
 /** Plugin packages nest deeper (vendor/plugin/version/src/…). */
@@ -57,22 +37,42 @@ const PLUGIN_MAX_DEPTH = 10;
 const MAX_ENTRIES = 5000;
 
 interface RootSpec {
+  harness: Harness;
   /** Tool prefix used in relPaths — doubles as the tree's root node. */
   prefix: string;
-  dirs: string[];
+  dirs: GlobalFileAssetDir[];
   files: string[];
+  /** Plugin subtree root relative to home (posix), when the harness has one. */
+  pluginRoot?: string;
 }
 
-const ROOTS: RootSpec[] = [
-  { prefix: HARNESS_DIRS.claude.projectDir, dirs: CLAUDE_DIRS, files: CLAUDE_FILES },
-  { prefix: HARNESS_DIRS.codex.projectDir, dirs: CODEX_DIRS, files: CODEX_FILES },
-];
+function rootSpecs(home: string): RootSpec[] {
+  return assetSurfaces().flatMap((surface): RootSpec[] => {
+    const dirs = surface.globalFileAssetDirs?.() ?? [];
+    const files = surface.globalFileAssetFiles?.() ?? [];
+    if (dirs.length === 0 && files.length === 0) return [];
+    const cache = surface.pluginCacheDir?.(home);
+    const pluginRoot = cache
+      ? path.dirname(path.relative(home, cache).split(path.sep).join('/'))
+      : undefined;
+    return [
+      {
+        harness: surface.harness,
+        prefix: HARNESS_DIRS[surface.harness].userDir,
+        dirs,
+        files,
+        ...(pluginRoot ? { pluginRoot } : {}),
+      },
+    ];
+  });
+}
 
 /** One file entry, or null when it vanished / is not a regular file. */
 async function entryFor(
   abs: string,
   rel: string,
   sniffer: PluginModsSniffer,
+  harness: Harness,
 ): Promise<AssetEntry | null> {
   try {
     const lst = await lstat(abs);
@@ -87,7 +87,7 @@ async function entryFor(
       absPath: abs,
       relPath: rel,
       category,
-      agent: classifyAgent(rel),
+      harness,
       mtimeMs: st.mtimeMs,
       ...(isLink ? { isSymlink: true } : {}),
     };
@@ -107,6 +107,8 @@ async function walk(
   depth: number,
   maxDepth: number,
   sniffer: PluginModsSniffer,
+  harness: Harness,
+  pluginRoots: readonly string[],
 ): Promise<AssetEntry[]> {
   if (depth > maxDepth) return [];
   let entries;
@@ -120,8 +122,8 @@ async function walk(
       const abs = path.join(absDir, e.name);
       const rel = `${relDir}/${e.name}`;
       if (e.isDirectory()) {
-        if (skipDir(rel, e.name)) return [];
-        return walk(abs, rel, depth + 1, maxDepth, sniffer);
+        if (skipDir(rel, e.name, pluginRoots)) return [];
+        return walk(abs, rel, depth + 1, maxDepth, sniffer, harness, pluginRoots);
       }
       if (e.isSymbolicLink()) {
         // A symlinked directory (e.g. commands/ pointed at a repo) is descended
@@ -129,14 +131,14 @@ async function walk(
         try {
           const st = await stat(abs);
           if (st.isDirectory()) {
-            if (skipDir(rel, e.name)) return [];
-            return walk(abs, rel, depth + 1, maxDepth, sniffer);
+            if (skipDir(rel, e.name, pluginRoots)) return [];
+            return walk(abs, rel, depth + 1, maxDepth, sniffer, harness, pluginRoots);
           }
         } catch {
           return []; // broken link
         }
       }
-      const entry = await entryFor(abs, rel, sniffer);
+      const entry = await entryFor(abs, rel, sniffer, harness);
       return entry ? [entry] : [];
     }),
   );
@@ -144,9 +146,9 @@ async function walk(
 }
 
 /** Global skips (any depth) plus the plugins-subtree data skips. */
-function skipDir(rel: string, name: string): boolean {
+function skipDir(rel: string, name: string, pluginRoots: readonly string[]): boolean {
   if (SKIP_DIRS.has(name)) return true;
-  return rel.startsWith(PLUGIN_SUBTREE_PREFIX) && PLUGIN_SUBTREE_SKIP.has(name);
+  return pluginRoots.some((r) => rel.startsWith(`${r}/`)) && PLUGIN_SUBTREE_SKIP.has(name);
 }
 
 /**
@@ -155,16 +157,30 @@ function skipDir(rel: string, name: string): boolean {
  */
 export async function listGlobalFileAssets(home: string = homedir()): Promise<AssetEntry[]> {
   const sniffer = new PluginModsSniffer({ revalidate: false }); // 请求级：同请求内复用结论
+  const roots = rootSpecs(home);
+  const pluginRoots = roots.flatMap((r) => (r.pluginRoot ? [r.pluginRoot] : []));
   const per = await Promise.all(
-    ROOTS.map(async (root): Promise<AssetEntry[]> => {
+    roots.map(async (root): Promise<AssetEntry[]> => {
       const base = path.join(home, ...root.prefix.split('/'));
       const [files, dirs] = await Promise.all([
-        Promise.all(root.files.map((f) => entryFor(path.join(base, f), `${root.prefix}/${f}`, sniffer))),
+        Promise.all(
+          root.files.map((f) =>
+            entryFor(path.join(base, f), `${root.prefix}/${f}`, sniffer, root.harness),
+          ),
+        ),
         Promise.all(
           root.dirs.map((d) => {
-            const relDir = `${root.prefix}/${d}`;
-            const maxDepth = relDir === PLUGIN_SUBTREE_ROOT ? PLUGIN_MAX_DEPTH : MAX_DEPTH;
-            return walk(path.join(base, d), relDir, 1, maxDepth, sniffer);
+            const relDir = `${root.prefix}/${d.dir}`;
+            const maxDepth = relDir === root.pluginRoot ? PLUGIN_MAX_DEPTH : MAX_DEPTH;
+            return walk(
+              path.join(base, d.dir),
+              relDir,
+              1,
+              maxDepth,
+              sniffer,
+              root.harness,
+              pluginRoots,
+            );
           }),
         ),
       ]);

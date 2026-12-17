@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import type { Harness, ToolScope } from '@weavecode/core';
 import { applyStatuslineConfig } from '../statusline/manager.js';
 import { readStatuslineConfig } from '../statusline/manager.js';
+import { projectHarnessIds } from '../daemon/project-harnesses.js';
 import {
   buildLibraryIndex,
   findSkillSource,
@@ -41,8 +42,8 @@ export interface ApplyUpdateInput {
   name: string;
   /** skill/file-asset 内部只问 `=== 'user'`（local 落 project 分支）；MCP 直传 surface。 */
   scope: ToolScope;
-  /** Which agent's surface to refresh (skills + codex MCP matter). */
-  agent?: Harness;
+  /** Which harness's surface to refresh. */
+  harness: Harness;
 }
 
 /** Overwrite one installed asset from its library source. */
@@ -54,7 +55,7 @@ export async function applyUpdate(
 ): Promise<void> {
   const idx =
     index ?? (libraries ? await buildLibraryIndex(libraries) : await buildLibraryIndex([]));
-  const agent = input.agent ?? 'claude';
+  const harness = input.harness;
 
   if (input.category === 'skill') {
     const src = findSkillSource(idx, input.name);
@@ -63,9 +64,9 @@ export async function applyUpdate(
       input.scope === 'user'
         ? // 全局根经 surface 取（codex current 根 = ~/.agents/skills，原硬编码
           // ~/.codex/skills 是批 4a 欠账）
-          assetSurfaceFor(agent).globalSkillsRoots(homedir())[0]
+          assetSurfaceFor(harness).globalSkillsRoots(homedir())[0]
         : // 项目根同经 surface 取（原写死 `.codex`/`.claude` 二分）
-          path.join(projectPath, ...assetSurfaceFor(agent).projectSkillsRoots()[0].split('/'));
+          path.join(projectPath, ...assetSurfaceFor(harness).projectSkillsRoots()[0].split('/'));
     const targetDir = path.join(skillsRoot, input.name);
     await rm(targetDir, { recursive: true, force: true });
     await cp(src.dirPath, targetDir, { recursive: true });
@@ -77,7 +78,7 @@ export async function applyUpdate(
     if (!src) throw new Error(`No library source for ${input.category} "${input.name}"`);
     const targetDir = fileAssetTargetDir(
       input.category,
-      agent,
+      harness,
       input.scope === 'user' ? 'user' : 'project',
       projectPath,
       homedir(),
@@ -93,7 +94,7 @@ export async function applyUpdate(
   const src = findMcpSource(idx, input.name);
   if (!src) throw new Error(`No library source for MCP "${input.name}"`);
   // MCP 的写就是 upsert（表示法归 surface）：刷新 = 用源内容再写一遍，不必先删。
-  await assetSurfaceFor(agent).mcpWrite(input.scope, projectPath, homedir(), input.name, src.config);
+  await assetSurfaceFor(harness).mcpWrite(input.scope, projectPath, homedir(), input.name, src.config);
 }
 
 /**
@@ -113,36 +114,36 @@ export async function syncAll(
     if (s.custom || !s.outdated) continue;
     await applyUpdate(
       projectPath,
-      { category: 'skill', name: s.name, scope: s.scope, agent: s.agent },
+      { category: 'skill', name: s.name, scope: s.scope, harness: s.harness },
       idx,
     );
-    updated.push({ category: 'skill', name: s.name, scope: s.scope, agent: s.agent });
+    updated.push({ category: 'skill', name: s.name, scope: s.scope, harness: s.harness });
   }
   for (const m of report.mcp) {
     if (m.custom || !m.outdated) continue;
-    await applyUpdate(projectPath, { category: 'mcp', name: m.name, scope: m.scope, agent: m.agent }, idx);
-    updated.push({ category: 'mcp', name: m.name, scope: m.scope, agent: m.agent });
+    await applyUpdate(projectPath, { category: 'mcp', name: m.name, scope: m.scope, harness: m.harness }, idx);
+    updated.push({ category: 'mcp', name: m.name, scope: m.scope, harness: m.harness });
   }
   for (const f of report.files) {
     if (f.custom || !f.outdated) continue;
     await applyUpdate(
       projectPath,
-      { category: f.category, name: f.name, scope: f.scope },
+      { category: f.category, name: f.name, scope: f.scope, harness: f.harness },
       idx,
     );
-    updated.push({ category: f.category, name: f.name, scope: f.scope });
+    updated.push({ category: f.category, name: f.name, scope: f.scope, harness: f.harness });
   }
   // 项目插件模板：源在项目自己的 `.weave/plugins`，显式同步动作覆盖物化。
   for (const t of report.pluginTemplates) {
     if (!t.outdated) continue;
     await materializePluginTemplate(t);
-    updated.push({ category: t.category, name: t.name, scope: 'project' });
+    updated.push({ category: t.category, name: t.name, scope: 'project', harness: t.harness });
   }
   // init 生成物：只落「不进 git」的（applyInitFile 内部再挡一道）；会进 git 的
   // 那部分留给用户跑 `weave init`，同步域不代写。
   for (const f of report.initFiles) {
     if (!(await applyInitFile(f))) continue;
-    updated.push({ category: 'init', name: f.relPath, scope: 'project' });
+    updated.push({ category: 'init', name: f.relPath, scope: 'project', harness: f.harness });
   }
   const removed = await sweepOrphanSkills(projectPath, report, libraries);
   return { updated, skipped: 0, removed };
@@ -164,16 +165,16 @@ async function sweepOrphanSkills(
   for (const s of report.skills) {
     if (s.scope !== 'project' || !s.custom) continue;
     const record = ledger.find(
-      (r) => r.category === 'skill' && r.name === s.name && r.agent === s.agent && r.libraryId !== undefined,
+      (r) => r.category === 'skill' && r.name === s.name && r.agent === s.harness && r.libraryId !== undefined,
     );
     if (!record) continue;
     // 来源库已不在注册表 → 库被删，不是 skill 被下线，不动（删市场副本 ≠ 卸载）。
     if (!libraries.some((l) => l.id === record.libraryId)) continue;
-    const target = path.join(projectPath, ...assetSurfaceFor(s.agent).projectSkillsRoots()[0].split('/'), s.name);
+    const target = path.join(projectPath, ...assetSurfaceFor(s.harness).projectSkillsRoots()[0].split('/'), s.name);
     if (!existsSync(target)) continue;
     await rm(target, { recursive: true, force: true });
-    await forgetInstalled(projectPath, { category: 'skill', name: s.name, agent: s.agent });
-    removed.push(`${s.name} (${s.agent})`);
+    await forgetInstalled(projectPath, { category: 'skill', name: s.name, agent: s.harness });
+    removed.push(`${s.name} (${s.harness})`);
   }
   return removed;
 }
@@ -184,5 +185,5 @@ async function sweepOrphanSkills(
  */
 export async function refreshStatusline(projectPath: string): Promise<void> {
   const config = await readStatuslineConfig(projectPath);
-  await applyStatuslineConfig(projectPath, config);
+  await applyStatuslineConfig(projectPath, config, await projectHarnessIds(projectPath));
 }

@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClaudePluginSurface, type PluginExecutor } from '@weavecode/harness';
+import { pluginSurfaceFor } from '../surfaces.js';
 import { openDatabase } from '../db/db.js';
 import { ProjectRepository } from '../repositories/projects.js';
 import { createWeaveServer } from '../daemon/server.js';
@@ -75,6 +76,8 @@ beforeAll(async () => {
   );
 
   projectDir = mkdtempSync(join(tmpdir(), 'weave-pluginst-proj-'));
+  mkdirSync(join(projectDir, '.weave'), { recursive: true });
+  writeFileSync(join(projectDir, '.weave', 'config.yaml'), 'harnesses: ["claude", "codex"]\n');
 
   db = openDatabase(':memory:');
   const projects = new ProjectRepository(db);
@@ -84,7 +87,7 @@ beforeAll(async () => {
   server = createWeaveServer({
     projects,
     port: 0,
-    pluginSurface: createClaudePluginSurface({ exec: fakeExec }),
+    pluginSurfaceOf: (h) => (h === 'claude' ? createClaudePluginSurface({ exec: fakeExec }) : pluginSurfaceFor(h)),
     apiLog,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -130,11 +133,11 @@ describe('daemon POST /projects/:id/install (category: plugin)', () => {
       name: 'pack-a',
       sourceDir: marketPackDir,
       scope: 'user',
-      agent: 'claude',
+      harness: 'claude',
     });
     expect(res.status).toBe(201);
-    const data = (await res.json()) as { key: string; scope: string; alreadyInstalled: boolean };
-    expect(data).toMatchObject({ key: 'pack-a@ext-mkt', scope: 'user', alreadyInstalled: false });
+    const data = (await res.json()) as { key: string; scope: string; harness: string; alreadyInstalled: boolean };
+    expect(data).toMatchObject({ key: 'pack-a@ext-mkt', scope: 'user', harness: 'claude', alreadyInstalled: false });
     // 两步 CLI：marketplace add <数据目录市场> + install <注册键> --scope user
     expect(execCalls.some((a) => a.join(' ').startsWith('plugin marketplace add'))).toBe(true);
     expect(
@@ -159,6 +162,7 @@ describe('daemon POST /projects/:id/install (category: plugin)', () => {
       name: 'pack-a',
       sourceDir: marketPackDir,
       scope: 'user',
+      harness: 'claude',
     });
     expect(res.status).toBe(201);
     const data = (await res.json()) as { key: string; alreadyInstalled: boolean };
@@ -172,6 +176,7 @@ describe('daemon POST /projects/:id/install (category: plugin)', () => {
       name: 'pack-a',
       sourceDir: marketPackDir,
       scope: 'project',
+      harness: 'claude',
     });
     expect(project.status).toBe(400);
     // codex 已接 plugins 槽（a49e145）：走 registry 真面，HOME 隔离下 CLI 不可达
@@ -181,7 +186,7 @@ describe('daemon POST /projects/:id/install (category: plugin)', () => {
       name: 'pack-a',
       sourceDir: marketPackDir,
       scope: 'user',
-      agent: 'codex',
+      harness: 'codex',
     });
     expect(codex.status).toBe(201);
   });
@@ -199,6 +204,7 @@ describe('daemon POST /projects/:id/install (category: plugin)', () => {
       name: 'pack-b',
       sourceDir: looseDir,
       scope: 'user',
+      harness: 'claude',
     });
     expect(res.status).toBe(201);
     const data = (await res.json()) as { key: string; alreadyInstalled: boolean };
@@ -229,6 +235,7 @@ describe('daemon POST /projects/:id/install (category: plugin)', () => {
       category: 'plugin',
       name: 'x',
       sourceDir: marketPackDir,
+      harness: 'claude',
     });
     expect(pluginNoAnchor.status).toBe(201);
     // 要项目锚点的类别（项目档 skill）照旧 404

@@ -15,20 +15,20 @@ import {
   readGlobalMcpServers,
   writeGlobalMcpServer,
   removeGlobalMcpServer,
+  readPluginEnabled,
+  writePluginEnabled,
+  globalPersonalSkillRoots,
+  ClaudeJsonCorruptError,
+} from '../global-config.js';
+import {
   readGlobalSkills,
   installGlobalSkill,
   uninstallGlobalSkill,
   readGlobalSkillGroups,
-  readClaudePluginEnabled,
-  writeClaudePluginEnabled,
-  readCodexPluginEnabled,
-  writeCodexPluginEnabled,
   resolveGlobalSkillDir,
   listGlobalSkillFiles,
   readGlobalSkillFile,
-  globalPersonalSkillRoots,
-  ClaudeJsonCorruptError,
-} from '../global-config.js';
+} from '../global-skills.js';
 import { FileTooLargeError } from '../reader.js';
 import { AssetNotFoundError } from '../installer.js';
 import type { McpServerConfig } from '../installer.js';
@@ -61,7 +61,7 @@ describe('global ~/.claude.json MCP', () => {
   });
 
   it('returns empty when file absent', async () => {
-    expect(await readGlobalMcpServers()).toEqual({});
+    expect(await readGlobalMcpServers('claude')).toEqual({});
     expect(await readGlobalClaudeJson()).toEqual({});
   });
 
@@ -70,7 +70,7 @@ describe('global ~/.claude.json MCP', () => {
       join(fakeHome, '.claude.json'),
       JSON.stringify({ someOtherKey: 42, mcpServers: { existing: { command: 'node' } } }),
     );
-    await writeGlobalMcpServer('new', { command: 'npx', args: ['x'] });
+    await writeGlobalMcpServer('claude', 'new', { command: 'npx', args: ['x'] });
     const json = JSON.parse(readFileSync(join(fakeHome, '.claude.json'), 'utf-8'));
     expect(json.someOtherKey).toBe(42); // preserved
     expect(json.mcpServers.existing.command).toBe('node'); // preserved
@@ -78,17 +78,17 @@ describe('global ~/.claude.json MCP', () => {
   });
 
   it('removes a server leaving others intact', async () => {
-    await writeGlobalMcpServer('a', { command: 'node' });
-    await writeGlobalMcpServer('b', { command: 'node' });
-    await removeGlobalMcpServer('a');
-    const servers = await readGlobalMcpServers();
+    await writeGlobalMcpServer('claude', 'a', { command: 'node' });
+    await writeGlobalMcpServer('claude', 'b', { command: 'node' });
+    await removeGlobalMcpServer('claude', 'a');
+    const servers = await readGlobalMcpServers('claude');
     expect(servers.a).toBeUndefined();
     expect(servers.b).toBeDefined();
   });
 
   it('refuses to write a corrupt ~/.claude.json', async () => {
     writeFileSync(join(fakeHome, '.claude.json'), '{ not valid json');
-    await expect(writeGlobalMcpServer('x', { command: 'npx' })).rejects.toBeInstanceOf(
+    await expect(writeGlobalMcpServer('claude', 'x', { command: 'npx' })).rejects.toBeInstanceOf(
       ClaudeJsonCorruptError,
     );
     // file left untouched
@@ -100,25 +100,25 @@ describe('global ~/.claude.json MCP', () => {
     // readGlobalClaudeJson throws, but readGlobalMcpServers should surface it;
     // the server layer wraps it in safeReadGlobalMcp. Here we assert it throws
     // (caller decides how to handle).
-    await expect(readGlobalMcpServers()).rejects.toBeInstanceOf(ClaudeJsonCorruptError);
+    await expect(readGlobalMcpServers('claude')).rejects.toBeInstanceOf(ClaudeJsonCorruptError);
   });
 });
 
 describe('global skills (directory ops)', () => {
   it('lists installed global skills', async () => {
-    await installGlobalSkill(join(libDir, 'foo'), 'foo');
-    expect(await readGlobalSkills()).toContain('foo');
+    await installGlobalSkill(join(libDir, 'foo'), 'foo', 'claude');
+    expect(await readGlobalSkills('claude')).toContain('foo');
   });
 
   it('install conflict throws', async () => {
-    await installGlobalSkill(join(libDir, 'foo'), 'dup');
-    await expect(installGlobalSkill(join(libDir, 'foo'), 'dup')).rejects.toThrow();
-    await uninstallGlobalSkill('dup');
+    await installGlobalSkill(join(libDir, 'foo'), 'dup', 'claude');
+    await expect(installGlobalSkill(join(libDir, 'foo'), 'dup', 'claude')).rejects.toThrow();
+    await uninstallGlobalSkill('dup', 'claude');
   });
 
   it('uninstall removes the directory', async () => {
-    await installGlobalSkill(join(libDir, 'foo'), 'tmp');
-    await uninstallGlobalSkill('tmp');
+    await installGlobalSkill(join(libDir, 'foo'), 'tmp', 'claude');
+    await uninstallGlobalSkill('tmp', 'claude');
     expect(existsSync(join(fakeHome, '.claude', 'skills', 'tmp'))).toBe(false);
   });
 
@@ -134,7 +134,7 @@ describe('global skills (directory ops)', () => {
       /* ignore */
     }
     symlinkSync(join(libDir, 'foo'), link, process.platform === 'win32' ? 'junction' : 'dir');
-    expect(await readGlobalSkills()).toContain('linked');
+    expect(await readGlobalSkills('claude')).toContain('linked');
   });
 });
 
@@ -202,8 +202,8 @@ describe('plugin enable state (Claude settings.json + Codex config.toml)', () =>
       join(fakeHome, '.claude', 'settings.json'),
       JSON.stringify({ model: 'sonnet', enabledPlugins: { 'a@mk': true } }),
     );
-    expect(await readClaudePluginEnabled()).toEqual({ 'a@mk': true });
-    await writeClaudePluginEnabled('b@mk', false);
+    expect(await readPluginEnabled('claude')).toEqual({ 'a@mk': true });
+    await writePluginEnabled('claude', 'b@mk', false);
     const json = JSON.parse(
       readFileSync(join(fakeHome, '.claude', 'settings.json'), 'utf-8'),
     );
@@ -217,9 +217,9 @@ describe('plugin enable state (Claude settings.json + Codex config.toml)', () =>
       join(fakeHome, '.codex', 'config.toml'),
       `model = "gpt-image-2"\n[plugins."a@mk"]\nenabled = true\n`,
     );
-    expect(await readCodexPluginEnabled()).toEqual({ 'a@mk': true });
-    await writeCodexPluginEnabled('b@mk', false);
-    const map = await readCodexPluginEnabled();
+    expect(await readPluginEnabled('codex')).toEqual({ 'a@mk': true });
+    await writePluginEnabled('codex', 'b@mk', false);
+    const map = await readPluginEnabled('codex');
     expect(map['a@mk']).toBe(true);
     expect(map['b@mk']).toBe(false);
     // model preserved through TOML round-trip
@@ -279,7 +279,7 @@ describe('global skill file listing / reading (follows symlinks)', () => {
   });
 
   it('lists files recursively, excluding hidden entries', async () => {
-    const files = await listGlobalSkillFiles(skillDir);
+    const files = await listGlobalSkillFiles(skillDir, 'claude');
     const rels = files.map((f) => f.relPath);
     expect(rels).toContain('SKILL.md');
     expect(rels).toContain('sub/note.md');
@@ -303,7 +303,7 @@ describe('global skill file listing / reading (follows symlinks)', () => {
       /* ignore */
     }
     symlinkSync(skillDir, link, process.platform === 'win32' ? 'junction' : 'dir');
-    const files = await listGlobalSkillFiles(link);
+    const files = await listGlobalSkillFiles(link, 'claude');
     expect(files.map((f) => f.relPath)).toContain('SKILL.md');
     const f = await readGlobalSkillFile(link, 'sub/note.md');
     expect(f.content).toBe('nested');

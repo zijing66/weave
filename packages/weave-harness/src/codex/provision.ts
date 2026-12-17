@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir as osHomedir } from 'node:os';
 import path from 'node:path';
 import type { ProvisionCheck, ProvisionSurface } from '../driver.js';
+import { ensureTrustAccepted } from './config.js';
 import { codexHome } from './home.js';
 
 /**
@@ -93,4 +94,5 @@ export async function codexProvisionCheck(
 export const CODEX_PROVISION: ProvisionSurface = {
   harness: 'codex',
   check: codexProvisionCheck,
+  prewriteTrust: ensureTrustAccepted,
 };

@@ -77,9 +77,9 @@ describe('parseHarnessFlag（--harness flag 解析）', () => {
     warn.mockRestore();
   });
 
-  it('全非法 → warn 后回落默认 [claude]', () => {
+  it('全非法 → warn 后返回 undefined（交给交互/检测派生，不静默回落）', () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
-    expect(parseHarnessFlag('foo,bar')).toEqual(['claude']);
+    expect(parseHarnessFlag('foo,bar')).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });

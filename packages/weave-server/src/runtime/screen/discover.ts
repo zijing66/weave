@@ -5,7 +5,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { WeaveServerDeps } from '../../daemon/server.js';
-import { claudeLiveInstances } from '@weavecode/harness';
+import { combinedInstancesOf } from '../../daemon/liveness.js';
 import { findBrowser } from './capabilities.js';
 import { sidecarBinaryPath } from './binary.js';
 
@@ -94,7 +94,7 @@ function descendants(rows: ProcRow[], roots: readonly number[]): Set<number> {
   return out;
 }
 
-/** 活根进程：实例 os_pid + 活 claude 会话 pid（不给 projectId = 全机）。 */
+/** 活根进程：实例 os_pid + 活会话实例 pid（不给 projectId = 全机）。 */
 async function rootPids(deps: ScreenDiscoverDeps, projectId?: number): Promise<number[]> {
   const roots = new Set<number>();
   const projects =
@@ -106,7 +106,7 @@ async function rootPids(deps: ScreenDiscoverDeps, projectId?: number): Promise<n
       if (row.osPid && ['created', 'starting', 'running', 'launched'].includes(row.status)) roots.add(row.osPid);
     }
   }
-  const live = claudeLiveInstances();
+  const live = combinedInstancesOf();
   if (projectId === undefined) {
     for (const pids of live.values()) for (const pid of pids) roots.add(pid);
     return [...roots];

@@ -1,11 +1,6 @@
 import { spawn } from 'node:child_process';
-import {
-  HARNESS_DRIVERS,
-  HARNESS_INSTALL,
-  agyAuthStateOf,
-  ensureClaudeTrustAccepted,
-  ensureCodexTrustAccepted,
-} from '@weavecode/harness';
+import os from 'node:os';
+import { HARNESS_DRIVERS, HARNESS_INSTALL } from '@weavecode/harness';
 import { probeBinVersion } from '@weavecode/server';
 import { logger, type Harness } from '@weavecode/core';
 import type { PromptPort } from './prompt.js';
@@ -22,6 +17,7 @@ import { t } from '../i18n/index.js';
 export interface ProvisionIo {
   versionOf(bin: string): Promise<string | null>;
   runInstall(command: string): Promise<void>;
+  authOf?(harness: Harness): Promise<{ state: 'ok' | 'none' | 'unknown'; reason?: string }>;
 }
 
 const defaultIo: ProvisionIo = {
@@ -33,6 +29,12 @@ const defaultIo: ProvisionIo = {
       child.on('error', reject);
       child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
     }),
+  authOf: async (harness) => {
+    const probe = HARNESS_DRIVERS[harness].authProbe;
+    if (!probe) return { state: 'ok' };
+    const res = await probe.probe({ homedir: os.homedir() });
+    return { state: res.state, reason: res.reason };
+  },
 };
 
 /**
@@ -64,7 +66,7 @@ export async function ensureHarnessInstalled(
         logger.dim(t('init.install.installed', { harness: h, version }));
       }
       await warnProvisionConflicts(h, spec.bin);
-      await warnAgyAuth(h);
+      await warnAuth(h, io);
       continue;
     }
     logger.info(t('init.install.notFound', { harness: h }));
@@ -95,24 +97,25 @@ export async function ensureHarnessInstalled(
 }
 
 /**
- * agy 专属：装好后提示认证（认证是 session/new 硬前置，weave 起的会话首轮就会
- * 撞 `-32000 Authentication required`）。三层轻判据探（网关配置 / env key /
- * 凭据管理器），未认证才提示、探不到不提示——init 不因认证探测变慢或报错。
+ * 装好后提示认证（认证是宿主起会话的硬前置）；探不到不提示——init 不因
+ * 认证探测变慢或报错。
  */
-async function warnAgyAuth(h: Harness): Promise<void> {
-  if (h !== 'antigravity') return;
+async function warnAuth(h: Harness, io: ProvisionIo): Promise<void> {
+  if (!io.authOf) return;
   try {
-    const state = await agyAuthStateOf();
-    if (state === 'none') logger.warn(t('init.install.agyAuthRequired'));
+    const res = await io.authOf(h);
+    if (res.state === 'none') {
+      logger.warn(t('init.install.authRequired', { harness: h, reason: res.reason ?? '' }));
+    }
   } catch {
     // 探测失败不提示（init 不因认证探测报错）
   }
 }
 
-/** provision 槽的冲突提示（槽缺席 = 该 harness 单形态无冲突；检查失败只 warn 不阻断）。 */
+/** provision 槽的冲突提示（槽缺席/无 check = 单形态无冲突；检查失败只 warn 不阻断）。 */
 async function warnProvisionConflicts(h: Harness, bin: string): Promise<void> {
   const provision = HARNESS_DRIVERS[h].provision;
-  if (!provision) return;
+  if (!provision?.check) return;
   try {
     const check = await provision.check(bin);
     for (let i = 0; i < check.warnings.length; i++) {
@@ -125,17 +128,12 @@ async function warnProvisionConflicts(h: Harness, bin: string): Promise<void> {
 }
 
 /** init 时预写所选 harness 的文件夹信任（幂等；失败只 warn，不阻断 init）。 */
-const TRUST_PREWRITE: Partial<Record<Harness, (projectPath: string) => Promise<void>>> = {
-  claude: ensureClaudeTrustAccepted,
-  codex: ensureCodexTrustAccepted,
-};
-
 export async function prewriteTrust(
   selected: readonly Harness[],
   targetDir: string,
 ): Promise<void> {
   for (const h of selected) {
-    const ensure = TRUST_PREWRITE[h];
+    const ensure = HARNESS_DRIVERS[h].provision?.prewriteTrust;
     if (!ensure) continue;
     try {
       await ensure(targetDir);

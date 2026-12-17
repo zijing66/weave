@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createClaudePluginSurface, type PluginExecutor } from '@weavecode/harness';
+import { pluginSurfaceFor } from '../surfaces.js';
 import { openDatabase } from '../db/db.js';
 import { ProjectRepository } from '../repositories/projects.js';
 import { createWeaveServer } from '../daemon/server.js';
@@ -34,6 +35,11 @@ describe('daemon /plugins/uninstall route', () => {
     };
     const projectDir = path.join(base, 'proj');
     await mkdir(projectDir, { recursive: true });
+    await mkdir(path.join(projectDir, '.weave'), { recursive: true });
+    await writeFile(
+      path.join(projectDir, '.weave', 'config.yaml'),
+      'harnesses: ["claude", "codex"]\n',
+    );
     await mkdir(path.join(base, '.claude', 'plugins'), { recursive: true });
     await writeFile(
       path.join(base, '.claude', 'plugins', 'installed_plugins.json'),
@@ -50,7 +56,7 @@ describe('daemon /plugins/uninstall route', () => {
     server = createWeaveServer({
       projects,
       port: 0,
-      pluginSurface: createClaudePluginSurface({ exec }),
+      pluginSurfaceOf: (h) => (h === 'claude' ? createClaudePluginSurface({ exec }) : pluginSurfaceFor(h)),
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as { port: number }).port;
@@ -75,7 +81,7 @@ describe('daemon /plugins/uninstall route', () => {
   it('按注册键逐 scope 卸载（键形拆解走 surface，不自拼）', async () => {
     const res = await post({ runtime: 'claude', key: 'demo@weave' });
     expect(res.status).toBe(200);
-    expect((await res.json()) as Record<string, unknown>).toEqual({ ok: true });
+    expect((await res.json()) as Record<string, unknown>).toEqual({ ok: true, harness: 'claude' });
     expect(uninstallCalls()).toEqual([
       ['plugin', 'uninstall', 'demo@weave', '--scope', 'user', '--json'],
     ]);

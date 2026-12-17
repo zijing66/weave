@@ -51,9 +51,9 @@ function parseHooksFlag(raw: string): Partial<HooksConfig> {
 
 /**
  * 解析 `--harness` flag（仿 `parseHooksFlag`，批 5）：
- * - 空/缺省 → `undefined`（交给交互多选 / 默认 `['claude']` 两级）
+ * - 空/缺省 → `undefined`（交给交互多选 / 检测派生默认两级）
  * - 逗号列表 → 只留合法项（去重保序）；非法项 warn 忽略
- * - 全非法 → 回落默认 `['claude']`
+ * - 全非法 → warn 后返回 `undefined`（不静默回落某个 harness）
  */
 export function parseHarnessFlag(raw: string): Harness[] | undefined {
   const trimmed = raw.trim();
@@ -66,7 +66,7 @@ export function parseHarnessFlag(raw: string): Harness[] | undefined {
   ];
   const unknown = listed.filter((k) => !(HARNESS_KEYS as readonly string[]).includes(k));
   if (unknown.length > 0) logger.warn(t('init.harnessUnknownKeys', { keys: unknown.join(', ') }));
-  return valid.length > 0 ? valid : ['claude'];
+  return valid.length > 0 ? valid : undefined;
 }
 
 export const initCommand: Command = {

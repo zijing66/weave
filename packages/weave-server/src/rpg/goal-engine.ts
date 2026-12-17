@@ -2,7 +2,7 @@ import type { Harness } from '@weavecode/core';
 import { HARNESS_LIFECYCLE, HARNESS_TOOL_EVENTS } from '@weavecode/core';
 import type { MessageDeliverer } from '../hooks/message-deliverer.js';
 import { combinedLivenessOf } from '../daemon/liveness.js';
-import { pidAliveOf } from '../daemon/claude-liveness.js';
+import { pidAliveOf } from '@weavecode/harness';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import type { RpgRoleRepository } from './roles.js';

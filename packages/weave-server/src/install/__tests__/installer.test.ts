@@ -36,7 +36,7 @@ describe('installer — skill', () => {
   afterEach(() => rmSync(project, { recursive: true, force: true }));
 
   it('copies the whole skill directory including subtrees', async () => {
-    await installSkill(project, source, 'my-skill');
+    await installSkill(project, source, 'my-skill', 'claude');
     expect(existsSync(join(project, '.claude', 'skills', 'my-skill', 'SKILL.md'))).toBe(true);
     expect(existsSync(join(project, '.claude', 'skills', 'my-skill', 'scripts', 'run.py'))).toBe(
       true,
@@ -44,24 +44,24 @@ describe('installer — skill', () => {
   });
 
   it('throws InstallConflictError when already installed', async () => {
-    await installSkill(project, source, 'dup');
-    await expect(installSkill(project, source, 'dup')).rejects.toBeInstanceOf(
+    await installSkill(project, source, 'dup', 'claude');
+    await expect(installSkill(project, source, 'dup', 'claude')).rejects.toBeInstanceOf(
       InstallConflictError,
     );
   });
 
   it('uninstalls a skill directory', async () => {
-    await installSkill(project, source, 'gone');
-    await uninstallSkill(project, 'gone');
+    await installSkill(project, source, 'gone', 'claude');
+    await uninstallSkill(project, 'gone', 'claude');
     expect(existsSync(join(project, '.claude', 'skills', 'gone'))).toBe(false);
   });
 
   it('throws AssetNotFoundError when uninstalling a missing skill', async () => {
-    await expect(uninstallSkill(project, 'nope')).rejects.toBeInstanceOf(AssetNotFoundError);
+    await expect(uninstallSkill(project, 'nope', 'claude')).rejects.toBeInstanceOf(AssetNotFoundError);
   });
 
   it('rejects path-traversal names', async () => {
-    await expect(installSkill(project, source, '../escape')).rejects.toThrow();
+    await expect(installSkill(project, source, '../escape', 'claude')).rejects.toThrow();
   });
 
   it('codex 共用根 `.agents/skills` 里的同名 skill 也算冲突', async () => {
@@ -93,35 +93,35 @@ describe('installer — mcp', () => {
   afterEach(() => rmSync(project, { recursive: true, force: true }));
 
   it('adds an entry preserving existing ones', async () => {
-    await installMcp(project, 'foo', { command: 'node', args: ['svr.js'] });
+    await installMcp(project, 'foo', { command: 'node', args: ['svr.js'] }, 'claude');
     const json = JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf8'));
     expect(json.mcpServers.weave).toBeDefined();
     expect(json.mcpServers.foo).toEqual({ command: 'node', args: ['svr.js'] });
   });
 
   it('throws InstallConflictError when already configured', async () => {
-    await installMcp(project, 'bar', { command: 'x' });
-    await expect(installMcp(project, 'bar', { command: 'x' })).rejects.toBeInstanceOf(
+    await installMcp(project, 'bar', { command: 'x' }, 'claude');
+    await expect(installMcp(project, 'bar', { command: 'x' }, 'claude')).rejects.toBeInstanceOf(
       InstallConflictError,
     );
   });
 
   it('removes an entry preserving others', async () => {
-    await installMcp(project, 'foo', { command: 'x' });
-    await uninstallMcp(project, 'foo');
+    await installMcp(project, 'foo', { command: 'x' }, 'claude');
+    await uninstallMcp(project, 'foo', 'claude');
     const json = JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf8'));
     expect(json.mcpServers.foo).toBeUndefined();
     expect(json.mcpServers.weave).toBeDefined();
   });
 
   it('throws AssetNotFoundError when removing a missing entry', async () => {
-    await expect(uninstallMcp(project, 'nope')).rejects.toBeInstanceOf(AssetNotFoundError);
+    await expect(uninstallMcp(project, 'nope', 'claude')).rejects.toBeInstanceOf(AssetNotFoundError);
   });
 
   it('creates .mcp.json when absent', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'weave-empty-'));
     try {
-      await installMcp(empty, 'fresh', { command: 'node' });
+      await installMcp(empty, 'fresh', { command: 'node' }, 'claude');
       const json = JSON.parse(readFileSync(join(empty, '.mcp.json'), 'utf8'));
       expect(json.mcpServers.fresh).toEqual({ command: 'node' });
     } finally {

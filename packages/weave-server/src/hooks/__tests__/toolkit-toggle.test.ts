@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { builtinPacksRoot } from '@weavecode/templates';
 import { DatabaseSync } from 'node:sqlite';
-import { createClaudePluginSurface, type PluginExecutor } from '@weavecode/harness';
+import {
+  CLAUDE_MIN_HOST_VERSION,
+  createClaudePluginSurface,
+  detectClaudeVersion,
+  type PluginExecutor,
+} from '@weavecode/harness';
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository, type ProjectRow } from '../../repositories/projects.js';
 import { PluginStateRepository } from '../../repositories/plugin-states.js';
@@ -14,10 +19,8 @@ import { assetSurfaceFor } from '../../surfaces.js';
 import {
   ToolkitService,
   ToolkitError,
-  detectClaudeVersion,
   evaluateModHostGate,
   isVersionAtLeast,
-  MIN_MOD_HOST_VERSION,
 } from '../toolkit.js';
 
 /**
@@ -144,8 +147,8 @@ describe('toolkit 启用/禁用（硬闸）', () => {
       states,
       builtinRoot: BUILTIN_ROOT,
       libraries,
-      claudeVersion: claudeVersion ?? (async () => '2.1.288'),
-      pluginSurface: createClaudePluginSurface({ exec: fakeExec }),
+      hostVersion: { claude: claudeVersion ?? (async () => '2.1.288') },
+      pluginSurfaces: { claude: createClaudePluginSurface({ exec: fakeExec }) },
       plugins: {
         list: () => [],
         setPluginEnabled: (id, enabled) => {
@@ -541,16 +544,17 @@ describe('toolkit 启用/禁用（硬闸）', () => {
   });
 
   it('mod 版本闸纯函数：semver 比较 / 降级 / 环境跳过', () => {
-    expect(isVersionAtLeast('2.1.287', MIN_MOD_HOST_VERSION)).toBe(true);
-    expect(isVersionAtLeast('2.2.0', MIN_MOD_HOST_VERSION)).toBe(true);
-    expect(isVersionAtLeast('2.1.286', MIN_MOD_HOST_VERSION)).toBe(false);
-    expect(isVersionAtLeast('3.0.0', MIN_MOD_HOST_VERSION)).toBe(true);
-    expect(evaluateModHostGate('2.1.286')).toMatchObject({ ok: false });
-    expect(evaluateModHostGate('2.1.287')).toMatchObject({ ok: true });
-    expect(evaluateModHostGate(null)).toMatchObject({ ok: true });
-    expect(evaluateModHostGate(null).warning).toBeTruthy();
+    expect(isVersionAtLeast('2.1.287', CLAUDE_MIN_HOST_VERSION)).toBe(true);
+    expect(isVersionAtLeast('2.2.0', CLAUDE_MIN_HOST_VERSION)).toBe(true);
+    expect(isVersionAtLeast('2.1.286', CLAUDE_MIN_HOST_VERSION)).toBe(false);
+    expect(isVersionAtLeast('3.0.0', CLAUDE_MIN_HOST_VERSION)).toBe(true);
+    const gate = (v: string | null) => evaluateModHostGate(v, CLAUDE_MIN_HOST_VERSION, 'Claude Code');
+    expect(gate('2.1.286')).toMatchObject({ ok: false });
+    expect(gate('2.1.287')).toMatchObject({ ok: true });
+    expect(gate(null)).toMatchObject({ ok: true });
+    expect(gate(null).warning).toBeTruthy();
     process.env.WEAVE_SKIP_MOD_VERSION_CHECK = '1';
-    expect(evaluateModHostGate('0.0.1')).toMatchObject({ ok: true });
+    expect(gate('0.0.1')).toMatchObject({ ok: true });
     delete process.env.WEAVE_SKIP_MOD_VERSION_CHECK;
   });
 

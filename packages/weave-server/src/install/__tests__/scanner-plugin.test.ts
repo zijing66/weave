@@ -77,7 +77,7 @@ describe('scanLibraryPlugins', () => {
       ccPack: true,
       weavePack: false,
       skills: ['foo'],
-      targets: ['claude'],
+      targets: ['claude', 'codex', 'antigravity'],
     });
     expect(plugins[0]!.dirPath).toBe(path.join(root, 'cc'));
   });

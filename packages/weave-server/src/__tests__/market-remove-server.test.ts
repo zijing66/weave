@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createClaudePluginSurface, type PluginExecutor } from '@weavecode/harness';
+import { pluginSurfaceFor } from '../surfaces.js';
 import { openDatabase } from '../db/db.js';
 import { LibraryRepository } from '../repositories/libraries.js';
 import { ProjectRepository } from '../repositories/projects.js';
@@ -77,7 +78,7 @@ describe('daemon DELETE /market/:id — 宿主市场注销', () => {
       projects: new ProjectRepository(db),
       port: 0,
       libraries,
-      pluginSurface: createClaudePluginSurface({ exec }),
+      pluginSurfaceOf: (h) => (h === 'claude' ? createClaudePluginSurface({ exec }) : pluginSurfaceFor(h)),
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as { port: number }).port;

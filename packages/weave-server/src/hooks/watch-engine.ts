@@ -1,5 +1,5 @@
 import { HARNESS_LIFECYCLE, type Harness } from '@weavecode/core';
-import type { MessagingSurface } from '@weavecode/harness';
+import { pidAliveOf, type MessagingSurface } from '@weavecode/harness';
 import type {
   SessionWatchRepository,
   SessionWatchRow,
@@ -7,7 +7,6 @@ import type {
 } from '../repositories/session-watches.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import { messagingSurfaceFor } from '../surfaces.js';
-import { pidAliveOf } from '../daemon/claude-liveness.js';
 import { combinedLivenessOf } from '../daemon/liveness.js';
 import type { HookBusMessage, HookEventBus } from './bus.js';
 import type { MessageDeliverer } from './message-deliverer.js';

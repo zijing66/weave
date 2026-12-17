@@ -15,7 +15,7 @@ import {
   type SegmentKey,
 } from './config.js';
 import { generateStatuslineScript, statuslineCacheDir } from './generator.js';
-import { statuslineSurfaces, statuslineSurfaceFor } from '../surfaces.js';
+import { statuslineSurfaceFor } from '../surfaces.js';
 import type { StatuslineFacts, StatuslineSurface } from '@weavecode/harness';
 
 
@@ -39,21 +39,19 @@ const STATUSLINE_FILE = 'statusline.json';
 const GLOBAL_STATUSLINE_FILE = 'statusline.json';
 
 /**
- * 项目生效的 statusline 面：有声明该槽的 harness 就用它的（多 harness 项目按
- * 传入序首个有面的）；一个都没有回落注册序首个有面的（现网行为 = claude）。
+ * 项目生效的 statusline 面：取传入 harness 序中首个声明该槽的面；一个都没有
+ * 即抛错（不回落注册序首个——调用方须给出显式 harness 上下文）。
  */
-function surfaceFor(harnesses: readonly Harness[] = []): StatuslineSurface {
+function surfaceFor(harnesses: readonly Harness[]): StatuslineSurface {
   for (const h of harnesses) {
     const s = statuslineSurfaceFor(h);
     if (s) return s;
   }
-  const first = statuslineSurfaces()[0];
-  if (!first) throw new Error('no statusline surface registered');
-  return first.surface;
+  throw new Error(`no statusline surface for harnesses: ${harnesses.join(', ') || '(none)'}`);
 }
 
 /** 生成脚本的项目根相对落点（posix）——init 文件漂移检测的比对面。 */
-export function statuslineScriptRelPath(harnesses: readonly Harness[] = []): string {
+export function statuslineScriptRelPath(harnesses: readonly Harness[]): string {
   return surfaceFor(harnesses).scriptRelPath;
 }
 
@@ -142,7 +140,7 @@ export async function writeStatuslineConfig(
 export async function writeStatuslineScript(
   projectPath: string,
   script: string,
-  harnesses: readonly Harness[] = [],
+  harnesses: readonly Harness[],
 ): Promise<string> {
   const file = path.join(projectPath, surfaceFor(harnesses).scriptRelPath);
   await mkdir(path.dirname(file), { recursive: true });
@@ -153,7 +151,7 @@ export async function writeStatuslineScript(
 /** Read the generated statusline script (empty string if absent). */
 export async function readStatuslineScript(
   projectPath: string,
-  harnesses: readonly Harness[] = [],
+  harnesses: readonly Harness[],
 ): Promise<string> {
   try {
     return await readFile(path.join(projectPath, surfaceFor(harnesses).scriptRelPath), 'utf-8');
@@ -169,7 +167,7 @@ export async function readStatuslineScript(
  */
 export function readStatuslineFacts(
   projectPath: string,
-  harnesses: readonly Harness[] = [],
+  harnesses: readonly Harness[],
 ): StatuslineFacts | null {
   return surfaceFor(harnesses).facts?.(statuslineCacheDir(), projectPath) ?? null;
 }
@@ -177,8 +175,8 @@ export function readStatuslineFacts(
 /** settings.json 的 statusLine 键形归各 harness（surface.wire），此处只转发。 */
 export async function ensureSettingsStatusLine(
   projectPath: string,
-  refreshInterval = 30,
-  harnesses: readonly Harness[] = [],
+  refreshInterval: number,
+  harnesses: readonly Harness[],
 ): Promise<void> {
   const surface = surfaceFor(harnesses);
   await surface.wire(projectPath, {
@@ -196,7 +194,7 @@ export async function ensureSettingsStatusLine(
 export async function applyStatuslineConfig(
   projectPath: string,
   config: StatuslineConfig,
-  harnesses: readonly Harness[] = [],
+  harnesses: readonly Harness[],
 ): Promise<void> {
   await writeStatuslineConfig(projectPath, config);
   const effective =

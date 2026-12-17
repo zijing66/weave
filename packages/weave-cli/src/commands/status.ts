@@ -6,7 +6,7 @@ import {
   formatTable,
   HARNESS_DIRS,
   HARNESS_INSTRUCTION_FILES,
-  HARNESS_KEYS,
+  isHarness,
   type Harness,
 } from '@weavecode/core';
 import { createRuntimeRegistry, fileExists, type AssetSurface, type FileAssetCategory } from '@weavecode/harness';
@@ -16,6 +16,15 @@ import { t } from '../i18n/index.js';
 import type { Command } from '../parser.js';
 
 /** Read the runtime config YAML and display harness status */
+function parseHarnessList(raw: string | undefined): Harness[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter(isHarness) : [];
+  } catch {
+    return [];
+  }
+}
 async function readRuntimeConfig(targetDir: string): Promise<Record<string, string> | null> {
   const configPath = path.join(targetDir, '.weave', 'config.yaml');
   if (!(await fileExists(configPath))) return null;
@@ -113,31 +122,35 @@ export const statusCommand: Command = {
       [t('out.status.col.harness'), detected.length > 0 ? detected.join(', ') : t('out.status.unknown')],
     ];
 
-    // 表面行：默认 harness（名表首项）持有 weave 的完整项目表面，其余 detected
-    // harness 只暴露 skills 面（其 init 其余步骤 skip）。目录/文件名由 HARNESS_DIRS
-    // + AssetSurface 派生——本文件不写 harness 名或 `.claude/*` 路径字面量，接新
-    // harness 无需改动。
-    const base: Harness = HARNESS_KEYS[0];
-    const baseDir = HARNESS_DIRS[base].projectDir;
-    const baseSurface = reg.get(base)?.assets;
+    // 表面行：按 config.yaml 记录的已接入 harness（缺省用检测结果）派生——
+    // 首个已接入 harness 持有 weave 的完整项目表面，其余只暴露 skills 面。
+    // 目录/文件名由 HARNESS_DIRS + AssetSurface 派生——本文件不写 harness 名或
+    // `.claude/*` 路径字面量，接新 harness 无需改动。
+    const recorded = parseHarnessList(config.harnesses);
+    const active = recorded.length > 0 ? recorded : detected;
+    const base = active[0];
+    if (base) {
+      const baseDir = HARNESS_DIRS[base].projectDir;
+      const baseSurface = reg.get(base)?.assets;
 
-    for (const name of HARNESS_INSTRUCTION_FILES[base]) {
-      entries.push(await surfaceRow(name, name, targetDir));
+      for (const name of HARNESS_INSTRUCTION_FILES[base]) {
+        entries.push(await surfaceRow(name, name, targetDir));
+      }
+      entries.push(await surfaceRow('settings.json', `${baseDir}/settings.json`, targetDir));
+      entries.push(await surfaceRow('.mcp.json', '.mcp.json', targetDir));
+      entries.push(await surfaceRow('helpers', `${baseDir}/helpers`, targetDir));
+      const baseSkills = baseSurface?.projectSkillsRoots()[0] ?? `${baseDir}/skills`;
+      entries.push(await surfaceRow(path.posix.basename(baseSkills), baseSkills, targetDir));
+      const baseCategories: readonly (readonly [string, FileAssetCategory])[] = [
+        ['commands', 'command'],
+        ['agents', 'agent'],
+      ];
+      for (const [label, category] of baseCategories) {
+        const rel = projectSurfaceRel(baseSurface, category, targetDir) ?? `${baseDir}/${label}`;
+        entries.push(await surfaceRow(path.posix.basename(rel), rel, targetDir));
+      }
     }
-    entries.push(await surfaceRow('settings.json', `${baseDir}/settings.json`, targetDir));
-    entries.push(await surfaceRow('.mcp.json', '.mcp.json', targetDir));
-    entries.push(await surfaceRow('helpers', `${baseDir}/helpers`, targetDir));
-    const baseSkills = baseSurface?.projectSkillsRoots()[0] ?? `${baseDir}/skills`;
-    entries.push(await surfaceRow(path.posix.basename(baseSkills), baseSkills, targetDir));
-    const baseCategories: readonly (readonly [string, FileAssetCategory])[] = [
-      ['commands', 'command'],
-      ['agents', 'agent'],
-    ];
-    for (const [label, category] of baseCategories) {
-      const rel = projectSurfaceRel(baseSurface, category, targetDir) ?? `${baseDir}/${label}`;
-      entries.push(await surfaceRow(path.posix.basename(rel), rel, targetDir));
-    }
-    for (const h of detected) {
+    for (const h of active) {
       if (h === base) continue;
       const rel = reg.get(h)?.assets?.projectSkillsRoots()[0] ?? `${HARNESS_DIRS[h].projectDir}/skills`;
       entries.push(await surfaceRow(rel, rel, targetDir));

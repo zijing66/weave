@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CLAUDE_REG_GRACE_MS,
+  CODEX_LOCK_GRACE_MS,
   claudeLivenessById,
   claudeLiveInstances,
   parseClaudeSessionReg,
   pidAlive,
   pidAliveOf,
   LivenessMap,
-} from '../claude-liveness.js';
-import { CODEX_LOCK_GRACE_MS } from '@weavecode/harness';
+} from '@weavecode/harness';
 
 /** 拿一个「刚才确定死过」的 pid：spawn 后立刻等它退出。 */
 async function deadPid(): Promise<number> {

@@ -15,14 +15,15 @@ const daemonDir = path.resolve(here, '..');
 const read = (file: string) => readFileSync(path.join(daemonDir, file), 'utf8');
 
 describe('hook 文件管道装配：单一实现点', () => {
-  it('两个入口都经 wireHookFilePipeline 装配', () => {
+  it('两个入口都委托 bootDaemon，公共装配经 wireHookFilePipeline 装配', () => {
     for (const entry of ['start.ts', 'dev-entry.ts']) {
-      expect(read(entry)).toContain('wireHookFilePipeline(');
+      expect(read(entry)).toContain('bootDaemon(');
     }
+    expect(read('boot.ts')).toContain('wireHookFilePipeline(');
   });
 
   it('入口不得自行 new MirrorWriter/startInboxWorker/sweep（否则又会漏一环）', () => {
-    for (const entry of ['start.ts', 'dev-entry.ts']) {
+    for (const entry of ['start.ts', 'dev-entry.ts', 'boot.ts']) {
       const src = read(entry);
       expect(src).not.toContain('new MirrorWriter');
       expect(src).not.toContain('startInboxWorker(');
@@ -41,10 +42,8 @@ describe('hook 文件管道装配：单一实现点', () => {
     expect(src).toContain('attachToBus');
   });
 
-  it('入口把 mirror 交给 createWeaveServer（改名/删会话即时重写镜像）', () => {
-    for (const entry of ['start.ts', 'dev-entry.ts']) {
-      expect(read(entry)).toContain('hookMirror: hookPipeline.mirror');
-    }
+  it('公共装配把 mirror 交给 createWeaveServer（改名/删会话即时重写镜像）', () => {
+    expect(read('boot.ts')).toContain('hookMirror: hookPipeline.mirror');
   });
 
   it('消费线程的 tick 不得 unref（worker 内无其他 ref 句柄 → 第一 tick 后线程静默退出）', () => {

@@ -128,6 +128,19 @@ interface DurableCron {
 
 const JOB_DIR = /^[0-9a-f]{8}$/;
 
+/** 后台会话目录（`~/.claude/jobs`）的轻指纹：根目录 mtime + 条目数拼接。 */
+function jobsStamp(): string {
+  const home = homeDirOf();
+  if (!home) return '';
+  try {
+    const dir = join(home, '.claude', 'jobs');
+    const stat = statSync(dir);
+    return `${stat.mtimeMs}:${readdirSync(dir).length}`;
+  } catch {
+    return '';
+  }
+}
+
 /** 主目录解析（tasks 目录与 jobs 目录共用；win32 = USERPROFILE）。 */
 function homeDirOf(): string | null {
   return process.platform === 'win32' ? process.env.USERPROFILE ?? null : process.env.HOME ?? null;
@@ -318,6 +331,7 @@ function readWorkflowPhases(subagentsDir: string): ActivityWorkflowRow[] {
 }
 
 export const CLAUDE_ACTIVITY: ActivitySurface = {
+  stamp: jobsStamp,
   // claude 全七类（agents/tasks/crons/backgroundSessions/workflows = 文件面；
   // shells/messages = 事件面 frameFacts 喂的 server 账）。
   kinds: ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages'],

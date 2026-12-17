@@ -25,7 +25,7 @@ import {
   type SendResult,
 } from '../message-deliverer.js';
 import { ResumeRunner } from '../resume-runner.js';
-import { CLAUDE_REG_GRACE_MS, LivenessMap } from '../../daemon/claude-liveness.js';
+import { CLAUDE_REG_GRACE_MS, LivenessMap } from '@weavecode/harness';
 import { hookShardId } from '../mirror.js';
 import { INBOX_TARGETS_FILE } from '../inbox-socket.js';
 import { readPromptbox } from '../promptbox.js';

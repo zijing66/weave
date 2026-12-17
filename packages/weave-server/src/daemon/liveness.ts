@@ -1,4 +1,4 @@
-import { createRuntimeRegistry, codexLivenessById, LivenessMap, type LivenessSurface } from '@weavecode/harness';
+import { createRuntimeRegistry, LivenessMap, type LivenessSurface } from '@weavecode/harness';
 
 /**
  * 判活装配：经 HarnessRegistry 的 liveness 槽枚举合并（新增带 liveness 槽的
@@ -138,7 +138,3 @@ export function resetCombinedLivenessForTest(): void {
   asyncCaches.clear();
   liveInstanceSource = null;
 }
-
-// codex 锁探针的直连取用面收口在此（liveness 槽 aliveSync 缺席时的装配缓存）；
-// 其它消费方一律走 combinedLivenessOf，不直连 harness 专属函数。
-export { codexLivenessById };

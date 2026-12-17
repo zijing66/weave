@@ -39,6 +39,7 @@ function fakeIo(versions: Record<string, string | null> = {}) {
       if (command.includes('@anthropic-ai/claude-code')) table['claude'] = '2.1.296';
       if (command.includes('@openai/codex')) table['codex'] = '0.164.0';
     }),
+    authOf: vi.fn(async () => ({ state: 'ok' as const })),
   };
   return { io, installs };
 }
@@ -179,7 +180,7 @@ describe('provision 槽消费（多形态冲突检查）', () => {
     expect(dim).toHaveBeenCalledWith(expect.stringContaining('0.164.0'));
   });
 
-  it('claude 无 provision 槽 → 不做冲突检查（单形态无冲突）', async () => {
+  it('claude provision 无 check → 不做冲突检查（单形态无冲突）', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const dim = vi.spyOn(logger, 'dim').mockImplementation(() => undefined);
     const { port } = fakePrompt(true);
@@ -188,6 +189,16 @@ describe('provision 槽消费（多形态冲突检查）', () => {
     // 只有「已安装」的 dim,没有冲突 warn
     expect(dim).toHaveBeenCalledWith(expect.stringContaining('claude'));
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('authProbe 报未认证 → warn 带 harness 与原因', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const { port } = fakePrompt(true);
+    const { io } = fakeIo({ codex: '0.164.0' });
+    io.authOf = vi.fn(async () => ({ state: 'none' as const, reason: 'Run `codex` and sign in.' }));
+    await ensureHarnessInstalled(['codex'], port, io);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('codex'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Run `codex` and sign in.'));
   });
 
   it('provision.check 抛错 → warn 检查失败,不阻断安装检测', async () => {

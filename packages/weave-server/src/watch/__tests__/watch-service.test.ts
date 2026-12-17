@@ -242,7 +242,7 @@ describe('WatchService 全局技能根（目录级递归监听）', () => {
     expect(e.projectPath).toBe('<global>');
     expect(e.absPath).toBe(path.join(root, 'skill-a', 'scripts', 'a.py'));
     expect(e.category).toBe('skill');
-    expect(e.agent).toBe('claude');
+    expect(e.harness).toBe('claude');
   });
 
   it('新文件入队、删除入队为 unlink', async () => {

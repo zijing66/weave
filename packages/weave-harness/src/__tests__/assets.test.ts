@@ -135,10 +135,10 @@ describe('classify — 路径归属（同 classifyAgent 逐例）', () => {
     ['.codex/AGENTS.md', 'codex'],
     ['.agents/skills/foo/SKILL.md', 'codex'],
     ['.claude/commands/review.md', 'claude'],
-    ['README.md', 'claude'], // 无人认领 → server 默认 claude
+    ['README.md', null], // 无人认领
   ] as const)('%s → %s', (relPath, expected) => {
     const owner = [CODEX_ASSETS, CLAUDE_ASSETS].find((s) => s.classify(relPath));
-    expect(owner?.harness ?? 'claude').toBe(expected);
+    expect(owner?.harness ?? null).toBe(expected);
   });
 });
 

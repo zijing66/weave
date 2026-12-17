@@ -12,7 +12,7 @@ import { HookEventRepository } from '../../repositories/hook-events.js';
 import { HookDispatchRepository } from '../../repositories/hook-dispatches.js';
 import { SessionSweeper, isArchivedSession } from '../session-sweeper.js';
 import { PROMPTLESS_GRACE_MS, unboundRetentionOf } from '../../repositories/sessions.js';
-import { CLAUDE_REG_GRACE_MS } from '../../daemon/claude-liveness.js';
+import { CLAUDE_REG_GRACE_MS } from '@weavecode/harness';
 import { HARNESS_SHELL_DISCARD_GRACE_MS } from '@weavecode/core';
 
 /**

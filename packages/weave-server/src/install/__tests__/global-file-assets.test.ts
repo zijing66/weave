@@ -85,10 +85,10 @@ describe('listGlobalFileAssets', () => {
     expect(byRel.get('.claude/CLAUDE.md')?.category).toBe('instructions');
     expect(byRel.get('.claude/settings.json')?.category).toBe('settings');
     expect(byRel.get('.codex/config.toml')?.category).toBe('settings');
-    expect(byRel.get('.codex/config.toml')?.agent).toBe('codex');
+    expect(byRel.get('.codex/config.toml')?.harness).toBe('codex');
     // Codex's removed prompts surface still shows if the files linger.
     expect(byRel.get('.codex/prompts/old.md')?.category).toBe('command');
-    expect(byRel.get('.codex/prompts/old.md')?.agent).toBe('codex');
+    expect(byRel.get('.codex/prompts/old.md')?.harness).toBe('codex');
   });
 
   it('descends into plugins but still skips skills and internal Claude trees', async () => {
@@ -133,7 +133,7 @@ describe('listGlobalFileAssets', () => {
     const agents = assets.find((a) => a.relPath === '.codex/AGENTS.md');
     expect(agents?.isSymlink).toBe(true);
     expect(agents?.category).toBe('instructions');
-    expect(agents?.agent).toBe('codex');
+    expect(agents?.harness).toBe('codex');
     // The raw target file is not whitelisted — only AGENTS.md itself shows.
     expect(assets.some((a) => a.relPath.endsWith('AGENTS.real.md'))).toBe(false);
   });

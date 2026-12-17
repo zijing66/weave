@@ -151,7 +151,7 @@ describe('daemon server — libraries + install/uninstall', () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/projects/0/uninstall`, {
       method: 'POST',
       headers: auth,
-      body: JSON.stringify({ category: 'skill', name: 'weave-no-such-skill', scope: 'user' }),
+      body: JSON.stringify({ category: 'skill', name: 'weave-no-such-skill', scope: 'user', harness: 'claude' }),
     });
     expect(res.status).toBe(200);
   });

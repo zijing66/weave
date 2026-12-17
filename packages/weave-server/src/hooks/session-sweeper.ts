@@ -1,7 +1,7 @@
 import { purgeSession, type SessionPurgeDeps } from './session-purge.js';
 import type { WatchEngine } from './watch-engine.js';
 import type { OrchestrationEngine } from './orchestration-engine.js';
-import { shellDiscardedByHost } from '../daemon/claude-liveness.js';
+import { shellDiscardedByHost } from '@weavecode/harness';
 import { combinedLivenessOf } from '../daemon/liveness.js';
 
 export const SWEEP_INTERVAL_MS = 5 * 60_000;

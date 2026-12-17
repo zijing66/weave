@@ -26,7 +26,12 @@ import { applyLaunchOnLogin } from '../auto-start.js';
 import { closePetWindow, openPetWindow } from '../pet-window.js';
 import { WEAVE_VERSION } from '../../version.js';
 import { readProjectConfig, writeProjectConfig } from '../../install/project-config.js';
-import { projectHarnessIds } from '../project-harnesses.js';
+import {
+  harnessQueryOf,
+  projectHarnessIds,
+  resolveProjectHarnesses,
+} from '../project-harnesses.js';
+import { statuslineSurfaceFor, statuslineSurfaces } from '../../surfaces.js';
 import { skillDescriptionOf } from '../../install/skill-desc.js';
 import type { ProjectConfig } from '../../install/project-config.js';
 import {
@@ -278,8 +283,18 @@ export async function handleSettingsRoutes(
   // Global default template. Editing it re-renders every following project,
   // which is the per-project auto-sync mechanism.
   if (pathname === '/statusline/global') {
+    const hq = harnessQueryOf(url.searchParams);
+    if (!hq.ok) {
+      sendJson(res, 400, { error: hq.error });
+      return true;
+    }
+    if (hq.harness && !statuslineSurfaceFor(hq.harness)) {
+      sendJson(res, 400, { error: `Harness "${hq.harness}" has no statusline surface` });
+      return true;
+    }
+    const harnesses = hq.harness ? [hq.harness] : statuslineSurfaces().map((s) => s.harness);
     if (req.method === 'GET') {
-      sendJson(res, 200, { config: await readGlobalStatuslineConfig() });
+      sendJson(res, 200, { config: await readGlobalStatuslineConfig(), harnesses });
       return true;
     }
     if (req.method === 'PUT') {
@@ -294,9 +309,13 @@ export async function handleSettingsRoutes(
         await writeGlobalStatuslineConfig(body);
         // Auto-sync: regenerate scripts for every project that follows global.
         for (const p of deps.projects.list()) {
+          const ids = await projectHarnessIds(p.path);
+          if (hq.harness && !ids.includes(hq.harness)) continue;
+          const capable = ids.filter((h) => statuslineSurfaceFor(h));
+          if (capable.length === 0) continue;
           const eff = await readStatuslineConfig(p.path);
           if (eff.source === 'global') {
-            await applyStatuslineConfig(p.path, eff);
+            await applyStatuslineConfig(p.path, eff, capable);
           }
         }
         deps.dataBus?.emit({ key: 'statusline' });
@@ -322,12 +341,29 @@ export async function handleSettingsRoutes(
       sendJson(res, 404, { error: 'Project not found' });
       return true;
     }
+    const hq = harnessQueryOf(url.searchParams);
+    if (!hq.ok) {
+      sendJson(res, 400, { error: hq.error });
+      return true;
+    }
+    const ctx = await resolveProjectHarnesses(project.path, hq.harness);
+    if (!ctx.ok) {
+      sendJson(res, ctx.status, { error: ctx.error });
+      return true;
+    }
+    const harnesses = ctx.harnesses;
+    const capable = harnesses.filter((h) => statuslineSurfaceFor(h));
+    if (capable.length === 0) {
+      sendJson(res, 400, {
+        error: `Harness "${harnesses.join(', ')}" has no statusline surface`,
+      });
+      return true;
+    }
     if (req.method === 'GET') {
       // 项目已接入 harness 决定面（脚本落点与 settings 键形归 harness）。
-      const harnesses = await projectHarnessIds(project.path);
       const [config, script, globalConfig] = await Promise.all([
         readStatuslineConfig(project.path),
-        readStatuslineScript(project.path, harnesses),
+        readStatuslineScript(project.path, capable),
         readGlobalStatuslineConfig(),
       ]);
       // 渲染脚本已算好的块事实（git 三块）：对话页底条摆同款块，前端不另算。
@@ -336,7 +372,8 @@ export async function handleSettingsRoutes(
         config,
         script,
         globalConfig,
-        facts: readStatuslineFacts(project.path, harnesses),
+        facts: readStatuslineFacts(project.path, capable),
+        harnesses,
       });
       return true;
     }
@@ -349,9 +386,9 @@ export async function handleSettingsRoutes(
         return true;
       }
       try {
-        await applyStatuslineConfig(project.path, body, await projectHarnessIds(project.path));
+        await applyStatuslineConfig(project.path, body, capable);
         deps.dataBus?.emit({ key: 'statusline', projectPath: project.path });
-        sendJson(res, 200, { ok: true });
+        sendJson(res, 200, { ok: true, harnesses });
       } catch (e) {
         sendJson(res, 400, { error: e instanceof Error ? e.message : 'Statusline update failed' });
       }
@@ -359,12 +396,28 @@ export async function handleSettingsRoutes(
     }
   }
 
-  // /assets?path=<encodedProjectPath> — read cached asset entries for a project.
+  // /assets?projectId=<id>（优先）或 ?path=<encodedProjectPath>（兼容）
   if (pathname === '/assets' && req.method === 'GET') {
-    const projectPath = url.searchParams.get('path');
-    if (!projectPath) {
-      sendJson(res, 400, { error: 'Missing "path" query parameter' });
+    const projectIdRaw = url.searchParams.get('projectId');
+    const pathParam = url.searchParams.get('path');
+    if (!projectIdRaw && !pathParam) {
+      sendJson(res, 400, { error: 'Missing "projectId" or "path" query parameter' });
       return true;
+    }
+    let projectPath: string;
+    let projectId: number | null;
+    if (projectIdRaw) {
+      const id = Number(projectIdRaw);
+      const project = Number.isInteger(id) && id > 0 ? deps.projects.getById(id) : undefined;
+      if (!project) {
+        sendJson(res, 404, { error: 'Project not found' });
+        return true;
+      }
+      projectPath = project.path;
+      projectId = project.id;
+    } else {
+      projectPath = pathParam!;
+      projectId = deps.projects.getByPath(projectPath)?.id ?? null;
     }
     if (!deps.watch) {
       sendJson(res, 503, { error: 'Watch service unavailable' });
@@ -396,7 +449,7 @@ export async function handleSettingsRoutes(
       };
     });
     // home 随行：web 把 absPath 显示成 `~/…` 形（家目录相对、不露机器绝对路径）。
-    sendJson(res, 200, { projectPath, assets, home: homedir() });
+    sendJson(res, 200, { projectId, projectPath, assets, home: homedir() });
     return true;
   }
 
@@ -404,7 +457,14 @@ export async function handleSettingsRoutes(
   // ~/.codex) for the global 文件资产 tree. A bounded whitelist walk, never a
   // home-directory scan.
   if (pathname === '/global-file-assets' && req.method === 'GET') {
-    sendJson(res, 200, { assets: await listGlobalFileAssets(), home: homedir() });
+    const hq = harnessQueryOf(url.searchParams);
+    if (!hq.ok) {
+      sendJson(res, 400, { error: hq.error });
+      return true;
+    }
+    const rows = await listGlobalFileAssets();
+    const assets = rows.filter((a) => !hq.harness || a.harness === hq.harness);
+    sendJson(res, 200, { assets, home: homedir() });
     return true;
   }
 

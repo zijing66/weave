@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Harness } from '@weavecode/core';
-import type { MessagingSurface } from '@weavecode/harness';
+import { pidAliveOf, type MessagingSurface } from '@weavecode/harness';
 import type {
   OrchestrationEdge,
   OrchestrationNode,
@@ -18,7 +18,6 @@ import type { NotifyChannelRow } from '../repositories/notify-channels.js';
 import { sendToChannel } from './notify-channels.js';
 import { messagingSurfaceFor } from '../surfaces.js';
 import { matchesMinute, minuteKey, parseCron } from '../daemon/cron.js';
-import { pidAliveOf } from '../daemon/claude-liveness.js';
 import { combinedLivenessOf } from '../daemon/liveness.js';
 import type { HookEventBus } from './bus.js';
 import type { MessageDeliverer } from './message-deliverer.js';

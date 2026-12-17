@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { dataRoots } from '../db/paths.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
-import { pidAliveOf } from '../daemon/claude-liveness.js';
+import { pidAliveOf } from '@weavecode/harness';
 import { readDaemonSettingsSync, DEFAULT_AUTO_REVIVE_SETTINGS } from '../daemon/settings.js';
 import type { EnsureOpenResult } from '../daemon/session-open.js';
 

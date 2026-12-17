@@ -148,7 +148,7 @@ describe('toolkit-scan 识别与发现', () => {
 
     await writeFile(path.join(dir, 'weave.json'), '{ not json');
     pack = await parseToolkitPack(dir, { root, provenance: 'builtin' }, '');
-    expect(pack).toMatchObject({ targets: ['claude'] }); // 默认 ['claude']
+    expect(pack).toMatchObject({ targets: ['claude', 'codex', 'antigravity'] }); // 默认 = 全部已注册 harness
   });
 
   it('mods-only 包（无 manifest 非空 modules）进 toolkit 列表（修：mods 无安装按钮）', async () => {

@@ -11,6 +11,7 @@ import type {
   ConfigManagedEntry,
   ConfigModelOption,
   ConfigSurface,
+  ProvisionSurface,
 } from '../driver.js';
 import { CONFIG_SHAPE_OVERRIDES } from './config-shapes.js';
 import { WEAVE_MARKETPLACE } from './plugins.js';
@@ -188,6 +189,11 @@ export async function ensureTrustAccepted(projectPath: string): Promise<void> {
   raw['projects'] = projects;
   await writeRawObject(file, raw);
 }
+
+export const CLAUDE_PROVISION: ProvisionSurface = {
+  harness: 'claude',
+  prewriteTrust: ensureTrustAccepted,
+};
 
 /** 网关子面：env 三键（ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL），user 档。线格式只有
  * anthropic 一种（url 收 `/v1` 尾的口径归 models()），词表单值不渲染选择器。 */

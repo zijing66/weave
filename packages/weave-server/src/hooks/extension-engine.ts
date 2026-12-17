@@ -17,8 +17,8 @@ import type { MessageDeliverer } from './message-deliverer.js';
 import { postJson } from './handlers/webhook.js';
 import { renderTemplate } from './match.js';
 import type { DecisionKernel } from './decision-kernel.js';
-import { getExtensionStatePath } from '../db/paths.js';
-import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
+import { decideWithKernel, truncateUpstream, UNRESOLVED_VAR, whenMatches } from './extension-evaluate.js';
+import { DAILY_EXECUTION_CAP, ExtensionGateLedger } from './extension-gates.js';
 
 /**
  * 会话扩展点引擎（L1 绑定域，批 2b 瘦身版）：`turn-end` / `idle` 两点 ×
@@ -39,12 +39,6 @@ import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
  * 是 turn-end 与 idle 信号）时是**两个独立绑定**各自的执行，冷却闸按「绑定×会话」计。
  */
 
-/** 冷却：每绑定×会话 5s（Stop 与 SessionEnd 连拍不重复执行）。对齐编排 AUTO_FIRE_COOLDOWN_MS。 */
-const COOLDOWN_MS = 5_000;
-
-/** 每绑定日执行上限（内存计数，UTC 日界；超记 skipped:capped）。 */
-const DAILY_EXECUTION_CAP = 200;
-
 /** 单次执行的端点预算（超记 failed，不投半截）。 */
 const MAX_ENDPOINTS = 8;
 
@@ -54,20 +48,9 @@ export const DEFAULT_EXTENSION_STALE_MS = 10 * 60_000;
 /** daemon 内同时在跑的扩展执行上限（对齐 plugin 槽 4 / EdgeExtract 4）。 */
 const MAX_CONCURRENT = 4;
 
-/** 失败告警：同绑定连续 N 次 failed → 提醒三腿发一条。 */
-const FAILURE_ALERT_STREAK = 3;
-
-/** upstream 的上限（对齐编排 CARRY_OUTPUT_MAX_CHARS——宿主整段总结不进模板）。 */
-const UPSTREAM_MAX_CHARS = 4_000;
-
-/** `{summary}` / `{upstream}` 占位残留判据：渲染后仍在 = 没值可填（不投半截模板）。 */
-const UNRESOLVED_VAR = /\{(upstream|summary|session)\}/;
-
-/** 一次事件触发的入参（onEvent 带 payload——tool-failed 的错误摘要只在 payload 里）。 */
-export interface ExtensionEventInput {
+/** 一次执行的输入（runBinding 所需；事件来源与类型只在 onEvent 判点用）。 */
+export interface ExtensionRunInput {
   sessionId: string;
-  source: Harness;
-  eventType: string;
   eventId: number;
   projectId: number;
   /** 解析后的归一化载荷（帧域没有这些；工具错误摘要、last_assistant_message 都在这）。 */
@@ -76,22 +59,23 @@ export interface ExtensionEventInput {
   at?: string;
 }
 
+/** 一次事件触发的入参（onEvent 带 payload——tool-failed 的错误摘要只在 payload 里）。 */
+export interface ExtensionEventInput extends ExtensionRunInput {
+  source: Harness;
+  eventType: string;
+}
+
 export class ExtensionEngine {
   /** point → (projectId, sessionId|null) 启用绑定（内存索引；变更后 reload）。 */
   private byPoint = new Map<string, ExtensionBindingRow[]>();
-  /** 冷却（绑定×会话）与日计数（绑定×UTC 日）；日计数落盘（重启后闸不归零）。 */
-  private readonly lastFiredAt = new Map<string, number>();
-  private readonly dayCounts: Map<number, { day: string; n: number }>;
-  /** 同绑定连续 failed 计数（失败告警闸）；落盘（重启后告警不重爬）。 */
-  private readonly failStreak: Map<number, number>;
+  /** 冷却/日计数/连败闸账（日计数与连败落盘，重启后闸不归零）。 */
+  private readonly gates: ExtensionGateLedger;
   /** 同绑定前一拍在跑标记（忙跳过：不排队）。 */
   private readonly busy = new Set<number>();
   /** 在飞执行数（全局并发闸）。 */
   private inflight = 0;
   /** 陈旧窗（settings 可配；构造注入，读侧已在装配处现读现效）。 */
   private staleMs: number;
-  /** 闸账落盘路径（测试注入临时路径；缺省 cache 档真账）。 */
-  private readonly statePath: string;
 
   constructor(
     private readonly deps: {
@@ -119,36 +103,8 @@ export class ExtensionEngine {
     },
   ) {
     this.staleMs = deps.staleMs ?? DEFAULT_EXTENSION_STALE_MS;
-    this.statePath = deps.statePath ?? getExtensionStatePath();
-    const loaded = readJsonLedger<{ dayCounts?: Record<string, { day: string; n: number }>; failStreak?: Record<string, number> }>(
-      this.statePath,
-    );
-    this.dayCounts = new Map(
-      Object.entries(loaded?.dayCounts ?? {}).flatMap(([k, v]) =>
-        typeof v?.day === 'string' && typeof v?.n === 'number' && Number.isInteger(Number(k))
-          ? [[Number(k), v] as const]
-          : [],
-      ),
-    );
-    this.failStreak = new Map(
-      Object.entries(loaded?.failStreak ?? {}).flatMap(([k, v]) =>
-        typeof v === 'number' && Number.isInteger(Number(k)) ? [[Number(k), v] as const] : [],
-      ),
-    );
+    this.gates = new ExtensionGateLedger(deps.statePath);
     this.reload();
-  }
-
-  /** 闸账落盘（日频次 + 连败告警；失败静默——闸是防失控的增强，丢了退冷启动口径）。
-   *  顺手淘汰非当日的 dayCounts（日界切换后旧日计数只剩占位语义）：账面不滚雪球。 */
-  private persistState(): void {
-    const today = new Date().toISOString().slice(0, 10);
-    for (const [id, c] of this.dayCounts) {
-      if (c.day !== today) this.dayCounts.delete(id);
-    }
-    writeJsonLedger(this.statePath, {
-      dayCounts: Object.fromEntries(this.dayCounts),
-      failStreak: Object.fromEntries(this.failStreak),
-    });
   }
 
   /** settings 变更后更新陈旧窗（现读现效，不重启）。 */
@@ -228,62 +184,27 @@ export class ExtensionEngine {
     // upstream：显式给 > 库里最近一条（与执行期同源同限）。
     const last = this.deps.deliverer.lastTurnOutput?.(sessionId)?.output ?? null;
     const rawUpstream = opts.upstream !== undefined ? opts.upstream : last;
-    const upstream =
-      rawUpstream && rawUpstream.length > UPSTREAM_MAX_CHARS
-        ? `${rawUpstream.slice(0, UPSTREAM_MAX_CHARS)}…`
-        : rawUpstream;
-    // when 预筛（同 runBinding 的语义，重复这三行好过为 dry-run 抽共享件）。
-    if (binding.when?.trim()) {
-      const keywords = binding.when
-        .split(/[,，\n;；]/)
-        .map((k) => k.trim().toLowerCase())
-        .filter((k) => k.length > 0);
-      const hay = (upstream ?? '').toLowerCase();
-      if (!keywords.some((k) => hay.includes(k))) {
-        push('when-blocked', { ok: false, error: 'when pre-filter no match — upstream output lacks all keywords' });
-        return { ok: false, stages };
-      }
+    const upstream = truncateUpstream(rawUpstream);
+    if (!whenMatches(binding.when, upstream)) {
+      push('when-blocked', { ok: false, error: 'when pre-filter no match — upstream output lacks all keywords' });
+      return { ok: false, stages };
     }
     // 决策内核（condition/summarize 在场才烧 fork；同执行期两档分流）。
-    let summary: string | null = null;
-    let source: string | null = null;
-    let detail: string | null = null;
-    if (binding.condition?.trim() || binding.summarize?.trim()) {
-      try {
-        if (binding.summarize?.trim()) {
-          const result = await this.deps.kernel.evaluate({
-            sessionId,
-            condition: binding.condition?.trim() || undefined,
-            summarize: binding.summarize.trim(),
-            upstream,
-          });
-          summary = result.summary;
-          source = result.source;
-          detail = result.detail ?? null;
-          if (!result.ok) {
-            push('condition-blocked', { ok: false, error: 'condition not satisfied — delivery blocked', source, detail });
-            return { ok: false, stages };
-          }
-        } else {
-          const decision = await this.deps.kernel.judge({
-            sessionId,
-            condition: binding.condition!.trim(),
-            upstream,
-          });
-          source = decision.source ?? 'fork';
-          detail = decision.detail ?? null;
-          if (!decision.ok) {
-            push('condition-blocked', { ok: false, error: decision.reason ?? 'condition not satisfied — delivery blocked', source, detail });
-            return { ok: false, stages };
-          }
-        }
-      } catch (err) {
-        push('condition-blocked', {
-          ok: false,
-          error: `condition judge failed — delivery blocked: ${err instanceof Error ? err.message : String(err)}`,
-        });
-        return { ok: false, stages };
-      }
+    const outcome = await decideWithKernel(this.deps.kernel, {
+      sessionId,
+      condition: binding.condition,
+      summarize: binding.summarize,
+      upstream,
+    });
+    const { summary, source, detail } = outcome;
+    if (!outcome.ok) {
+      push('condition-blocked', {
+        ok: false,
+        error: outcome.error ?? 'condition not satisfied — delivery blocked',
+        source,
+        detail,
+      });
+      return { ok: false, stages };
     }
     // 端点预算 + 逐端点**试渲染**（session 端点渲染正文验模板变量；不发送）。
     if (binding.endpoints.length === 0 || binding.endpoints.length > MAX_ENDPOINTS) {
@@ -355,16 +276,13 @@ export class ExtensionEngine {
   /**
    * 外部 webhook 扇入直触（F1 复活，§1.6 接线清单）：token 门在路由侧（token 即
    * 凭证），这里把外部载荷当一拍事件喂进同一套管线（闸序/幂等/执行日志全复用）。
-   * `source` 归 claude 档（触发点判据只看 close/idle 词表；外部载荷不进词表域，
-   * eventType 用哨兵值——绑定按 point 命中，不按事件类型）。
+   * 外部载荷无会话来源与事件类型——绑定按 point 命中，不按事件类型。
    */
   fireFromWebhook(binding: ExtensionBindingRow, payload: unknown, at: string): void {
     void this.runBinding(
       binding,
       {
         sessionId: 'external-webhook',
-        source: 'claude',
-        eventType: 'external-webhook',
         eventId: 0,
         projectId: binding.projectId,
         payload,
@@ -377,7 +295,7 @@ export class ExtensionEngine {
   /** 单拍管线：闸序 = 重复 → 忙 → 冷却 → 陈旧 → 频次 → when → 决策 → 扇出。 */
   private async runBinding(
     binding: ExtensionBindingRow,
-    input: ExtensionEventInput,
+    input: ExtensionRunInput,
     _point: 'turn-end' | 'idle',
   ): Promise<void> {
     const now = Date.now();
@@ -408,8 +326,7 @@ export class ExtensionEngine {
 
     // 冷却（绑定×会话）：Stop 与 SessionEnd 连拍不重复执行（第一拍多半还在飞
     // ——冷却判在忙跳过之前，连拍记冷却而不是忙）。
-    const cooldownKey = `${binding.id}:${input.sessionId}`;
-    if (now - (this.lastFiredAt.get(cooldownKey) ?? 0) < COOLDOWN_MS) return;
+    if (this.gates.inCooldown(binding.id, input.sessionId, now)) return;
     // 忙跳过：同绑定前一拍未完 → 本拍不排队（排队只会把过期回合的执行堆到后面）。
     if (this.busy.has(binding.id)) {
       record('skipped:busy');
@@ -426,10 +343,7 @@ export class ExtensionEngine {
       return;
     }
     // 日频次闸（UTC 日界）：项目级绑定 × 忙项目的 fork token 失控面在此收口。
-    const day = new Date(now).toISOString().slice(0, 10);
-    const counter = this.dayCounts.get(binding.id);
-    const count = counter && counter.day === day ? counter.n : 0;
-    if (count >= DAILY_EXECUTION_CAP) {
+    if (this.gates.dailyCapped(binding.id, now)) {
       record('skipped:capped', { error: `daily execution cap reached (${DAILY_EXECUTION_CAP})` });
       return;
     }
@@ -446,78 +360,40 @@ export class ExtensionEngine {
       return;
     }
 
-    this.lastFiredAt.set(cooldownKey, now);
-    this.dayCounts.set(binding.id, { day, n: count + 1 });
-    this.persistState();
+    this.gates.recordFire(binding.id, input.sessionId, now);
     this.busy.add(binding.id);
     this.inflight++;
     try {
       // upstream = 这一轮最终输出（raw.last_assistant_message，与编排同源）；当拍
       // payload 没带就回查库（空回合跳过）。
       const raw = (input.payload as { raw?: unknown } | null)?.raw;
-      const upstreamRaw = turnOutputOf(raw) ?? this.deps.deliverer.lastTurnOutput?.(input.sessionId)?.output ?? null;
-      const upstream =
-        upstreamRaw && upstreamRaw.length > UPSTREAM_MAX_CHARS
-          ? `${upstreamRaw.slice(0, UPSTREAM_MAX_CHARS)}…`
-          : upstreamRaw;
+      const upstream = truncateUpstream(
+        turnOutputOf(raw) ?? this.deps.deliverer.lastTurnOutput?.(input.sessionId)?.output ?? null,
+      );
       const sessionLabel = this.deps.labelOf?.(input.sessionId) ?? input.sessionId.slice(0, 8);
 
-      // when 预筛（廉：子串不命中即止，不花 token；复用编排 matchWhen 语义）。
-      if (binding.when?.trim()) {
-        const keywords = binding.when
-          .split(/[,，\n;；]/)
-          .map((k) => k.trim().toLowerCase())
-          .filter((k) => k.length > 0);
-        const hay = (upstream ?? '').toLowerCase();
-        if (!keywords.some((k) => hay.includes(k))) {
-          record('when-blocked', { ok: false, error: 'when pre-filter no match — upstream output lacks all keywords' });
-          return;
-        }
+      if (!whenMatches(binding.when, upstream)) {
+        record('when-blocked', { ok: false, error: 'when pre-filter no match — upstream output lacks all keywords' });
+        return;
       }
 
       // 决策内核：summarize 在场 → 档三 evaluate（组合 fork，一次出判断与总结）；
       // 仅 condition → 档一 judge。两档都拦下即记 condition-blocked 收尾。
-      let summary: string | null = null;
-      let source: string | null = null;
-      let detail: string | null = null;
-      if (binding.condition?.trim() || binding.summarize?.trim()) {
-        let verdict: { ok: boolean; summary: string | null; source: string; detail?: string };
-        try {
-          if (binding.summarize?.trim()) {
-            const result = await this.deps.kernel.evaluate({
-              sessionId: input.sessionId,
-              condition: binding.condition?.trim() || undefined,
-              summarize: binding.summarize.trim(),
-              upstream,
-            });
-            verdict = { ok: result.ok, summary: result.summary, source: result.source, detail: result.detail };
-          } else {
-            const decision = await this.deps.kernel.judge({
-              sessionId: input.sessionId,
-              condition: binding.condition!.trim(),
-              upstream,
-            });
-            verdict = { ok: decision.ok, summary: null, source: decision.source ?? 'fork', detail: decision.detail };
-          }
-        } catch (err) {
-          record('condition-blocked', {
-            ok: false,
-            error: `condition judge failed — delivery blocked: ${err instanceof Error ? err.message : String(err)}`,
-          });
-          return;
-        }
-        source = verdict.source;
-        detail = verdict.detail ?? null;
-        if (!verdict.ok) {
-          record('condition-blocked', {
-            ok: false,
-            error: 'condition not satisfied — delivery blocked',
-            source,
-            detail,
-          });
-          return;
-        }
-        summary = verdict.summary;
+      const outcome = await decideWithKernel(this.deps.kernel, {
+        sessionId: input.sessionId,
+        condition: binding.condition,
+        summarize: binding.summarize,
+        upstream,
+      });
+      const { summary, source, detail } = outcome;
+      if (!outcome.ok) {
+        record('condition-blocked', {
+          ok: false,
+          error: outcome.error ?? 'condition not satisfied — delivery blocked',
+          source,
+          detail,
+        });
+        return;
       }
 
       // 放行 → 渲染载荷 → 端点并行扇出（无屏障），逐端点记日志 + SSE 帧。
@@ -545,7 +421,7 @@ export class ExtensionEngine {
     binding: ExtensionBindingRow,
     endpoint: ExtensionEndpoint,
     ctx: {
-      input: ExtensionEventInput;
+      input: ExtensionRunInput;
       upstream: string | null;
       summary: string | null;
       sessionLabel: string;
@@ -620,9 +496,7 @@ export class ExtensionEngine {
         source: ctx.source,
         detail: ctx.detail,
       });
-      // 成功清零连败计数（在 delivered 落定后才清——扇出前清会让告警永不到顶）。
-      this.failStreak.delete(binding.id);
-      this.persistState();
+      this.gates.noteSuccess(binding.id);
     } catch (err) {
       ctx.record('failed', {
         ok: false,
@@ -638,14 +512,7 @@ export class ExtensionEngine {
 
   /** 失败告警：同绑定连续 N 次 failed → 提醒三腿（notifyPayloadFor 形态的 bus 帧）。 */
   private noteFailure(bindingId: number): void {
-    const streak = (this.failStreak.get(bindingId) ?? 0) + 1;
-    this.failStreak.set(bindingId, streak);
-    if (streak < FAILURE_ALERT_STREAK) {
-      this.persistState();
-      return;
-    }
-    this.failStreak.delete(bindingId);
-    this.persistState();
+    if (!this.gates.noteFailure(bindingId)) return;
     try {
       const binding = this.deps.bindings.getById(bindingId);
       this.deps.bus.emit({

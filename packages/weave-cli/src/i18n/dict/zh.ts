@@ -1,4 +1,4 @@
-import { HARNESS_DIRS, HARNESS_KEYS } from '@weavecode/core';
+import { HARNESS_KEYS } from '@weavecode/core';
 
 /** CLI 中文词典（help / 解析错误 / 命令与选项描述）。 */
 export const zh = {
@@ -50,7 +50,7 @@ export const zh = {
   'flag.init.noInteractive': '禁用交互式提示',
   'flag.init.hooks':
     '启用的 hook 事件，逗号分隔（preToolUse,postToolUse,userPromptSubmit,sessionStart,stop,stopFailure,subagentStop,subagentStart,notification,postToolUseFailure,permissionRequest,permissionDenied,preCompact,sessionEnd,preModelSwitch）；none 表示全不注册；默认全开',
-  'flag.init.harness': `要初始化的 harness 面，逗号分隔（${HARNESS_KEYS.join('、')}）；缺省时 TTY 下交互多选，默认 ${HARNESS_KEYS[0]}`,
+  'flag.init.harness': `要初始化的 harness 面，逗号分隔（${HARNESS_KEYS.join('、')}）；缺省时 TTY 下交互多选，否则按检测结果（无则 ${HARNESS_KEYS[0]}）`,
   'flag.dir': '目标目录（默认：当前目录）',
   'flag.scan.dir': '扫描的根目录（默认：当前目录）',
   'flag.dashboard.noOpen': '只打印 dashboard URL，不打开浏览器',
@@ -245,7 +245,7 @@ export const zh = {
   'init.install.verifyFailed': '  {harness} 安装后仍未检测到，可稍后手动运行：{command}',
   'init.install.declined': '  已跳过安装。稍后可手动运行：{command}',
   'init.install.npmMissing': '  未找到 npm，无法自动安装。请手动执行：{command}',
-  'init.install.agyAuthRequired': '  agy 尚未认证——运行 `agy` 按提示登录（Google OAuth / API key / ADC），或在 ~/.gemini/antigravity-cli/settings.json 配置网关（modelProvider + customModels + env.GEMINI_API_KEY）。',
+  'init.install.authRequired': '  {harness} 尚未认证——{reason}',
   'init.trust.prewritten': '  已预写 {harness} 的文件夹信任（首次打开不再询问）',
   'init.trust.failed': '  预写 {harness} 信任状态失败（不影响 init）：{error}',
   // --- init 安装形态冲突检查（provision 槽）---
@@ -272,7 +272,7 @@ export const zh = {
   'harness.localInstructionOverride.message': '{file}：本机**覆盖**指令生效中——宿主不再读取同目录 AGENTS.md，共享指令须一并写进来。',
   'harness.localInstructionOverride.fix': '要随仓共享的指令写进 AGENTS.md 后，须同步抄进本文件才会生效。',
   'harness.statuslinePathUnresolved.message': 'statusLine 命令无法解析出脚本路径：{command}',
-  'harness.statuslinePathUnresolved.fix': `运行 \`weave init\` 重新生成 \`${HARNESS_DIRS[HARNESS_KEYS[0]].projectDir}/settings.json\`。`,
+  'harness.statuslinePathUnresolved.fix': '运行 `weave init` 重新生成 statusline 脚本。',
   'harness.statuslinePathForeign.message': 'statusLine 指向本项目之外（{path}）——它是为另一个检出生成的。',
   'harness.statuslinePathForeign.fix': '在本项目中运行 `weave init` 重写绝对路径。',
   'harness.statuslineScriptMissing.message': 'statusLine 脚本缺失：{path}',

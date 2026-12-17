@@ -510,7 +510,7 @@ export class SessionRepository {
   }
 
   /**
-   * 单会话判活输入（`daemon/claude-liveness.ts` 的 `pidAliveOf` 消费形状）——
+   * 单会话判活输入（`@weavecode/harness` 的 `pidAliveOf` 消费形状）——
    * harness / lastEventType / eventCount 都是 listWithCounts 的计算字段，单行版与
    * 列表版同源同判据（同 turnOpenOf 的先例）。会话不存在 → null。
    */

@@ -1,9 +1,9 @@
-import type { EnableOverride } from '@weavecode/core';
-import { CLAUDE_ASSETS } from '@weavecode/harness';
+import type { EnableOverride, Harness } from '@weavecode/core';
+import { mcpEnableSurfaceFor } from '../surfaces.js';
 
 /**
  * Per-project MCP enable/disable state（工具对象模型 ⇄ settings 三键族的词表桥）。
- * settings.json 的键形与落盘归 claude 能力面（AssetSurface.mcpEnableRead/Write），
+ * 键形与落盘归各 harness 的资产面（AssetSurface.mcpEnableRead/Write），
  * server 只做 on/off/inherit 模型词表桥与生效态解析。
  */
 
@@ -17,10 +17,10 @@ export interface McpEnableMap {
 }
 
 /** Read the MCP enable map via the harness asset surface. */
-export async function readMcpEnableMap(projectPath: string): Promise<McpEnableMap> {
-  const read = CLAUDE_ASSETS.mcpEnableRead;
-  if (!read) return { overrides: {}, enableAll: false };
-  return read.call(CLAUDE_ASSETS, projectPath);
+export async function readMcpEnableMap(projectPath: string, harness: Harness): Promise<McpEnableMap> {
+  const surface = mcpEnableSurfaceFor(harness);
+  if (!surface?.mcpEnableRead) return { overrides: {}, enableAll: false };
+  return surface.mcpEnableRead(projectPath);
 }
 
 // --- 工具对象模型词表桥（模型 on/off/inherit ⇄ settings 文件 enabled/…） ---
@@ -55,10 +55,13 @@ export async function setMcpEnableState(
   projectPath: string,
   name: string,
   state: McpEnableState,
+  harness: Harness,
 ): Promise<void> {
-  const write = CLAUDE_ASSETS.mcpEnableWrite;
-  if (!write) return;
-  await write.call(CLAUDE_ASSETS, projectPath, name, state);
+  const surface = mcpEnableSurfaceFor(harness);
+  if (!surface?.mcpEnableWrite) {
+    throw new Error(`Harness "${harness}" has no MCP enable surface`);
+  }
+  await surface.mcpEnableWrite(projectPath, name, state);
 }
 
 /** 以模型词表（on/off/inherit）覆写某服务器的启停。 */
@@ -66,6 +69,7 @@ export function setMcpEnableOverride(
   projectPath: string,
   name: string,
   state: EnableOverride,
+  harness: Harness,
 ): Promise<void> {
-  return setMcpEnableState(projectPath, name, TO_FILE[state]);
+  return setMcpEnableState(projectPath, name, TO_FILE[state], harness);
 }

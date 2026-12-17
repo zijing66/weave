@@ -1,4 +1,4 @@
-import { HARNESS_DIRS, HARNESS_KEYS } from '@weavecode/core';
+import { HARNESS_KEYS } from '@weavecode/core';
 import { zh } from './zh.js';
 
 /** CLI English dictionary — mirrors zh.ts key-for-key. */
@@ -51,7 +51,7 @@ export const en: Record<keyof typeof zh, string> = {
   'flag.init.noInteractive': 'Disable interactive prompts',
   'flag.init.hooks':
     'Comma-separated hook events to register (preToolUse,postToolUse,userPromptSubmit,sessionStart,stop,stopFailure,subagentStop,subagentStart,notification,postToolUseFailure,permissionRequest,permissionDenied,preCompact,sessionEnd,preModelSwitch); "none" registers none; default: all',
-  'flag.init.harness': `Comma-separated harness surfaces to initialize (${HARNESS_KEYS.join(', ')}); omitted → interactive multiselect on a TTY, default ${HARNESS_KEYS[0]}`,
+  'flag.init.harness': `Comma-separated harness surfaces to initialize (${HARNESS_KEYS.join(', ')}); omitted → interactive multiselect on a TTY, otherwise auto-detected (fallback ${HARNESS_KEYS[0]})`,
   'flag.dir': 'Target directory (default: current directory)',
   'flag.scan.dir': 'Root directory to scan (default: current directory)',
   'flag.dashboard.noOpen': 'Print the dashboard URL without opening a browser',
@@ -264,7 +264,7 @@ export const en: Record<keyof typeof zh, string> = {
   'init.install.verifyFailed': '  {harness} still not detected after install — run manually later: {command}',
   'init.install.declined': '  Skipped install. Run manually later: {command}',
   'init.install.npmMissing': '  npm not found — cannot auto-install. Run manually: {command}',
-  'init.install.agyAuthRequired': '  agy is not authenticated — run `agy` and pick a login method (Google OAuth / API key / ADC), or configure a gateway in ~/.gemini/antigravity-cli/settings.json (modelProvider + customModels + env.GEMINI_API_KEY).',
+  'init.install.authRequired': '  {harness} is not authenticated — {reason}',
   'init.trust.prewritten': '  Prewrote {harness} folder trust (first open won\'t ask)',
   'init.trust.failed': '  Failed to prewrite {harness} trust state (init continues): {error}',
   // --- init install-shape conflict check (provision slot) ---
@@ -298,7 +298,7 @@ export const en: Record<keyof typeof zh, string> = {
   'harness.localInstructionOverride.fix': 'After editing AGENTS.md, copy the shared instructions here for them to take effect.',
   'harness.statuslinePathUnresolved.message':
     'statusLine command does not resolve to a script path: {command}',
-  'harness.statuslinePathUnresolved.fix': `Run \`weave init\` to regenerate \`${HARNESS_DIRS[HARNESS_KEYS[0]].projectDir}/settings.json\`.`,
+  'harness.statuslinePathUnresolved.fix': 'Run `weave init` to regenerate the statusline script.',
   'harness.statuslinePathForeign.message':
     'statusLine points outside this project ({path}) — it was generated for another checkout.',
   'harness.statuslinePathForeign.fix':

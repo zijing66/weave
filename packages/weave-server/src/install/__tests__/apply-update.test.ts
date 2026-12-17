@@ -47,7 +47,7 @@ describe('applyUpdate — skill (project scope)', () => {
     writeFileSync(join(libDir, 'foo', 'SKILL.md'), '# Foo v2');
     const lib = libraries.add({ path: libDir, kind: 'skill' });
     const index = await buildLibraryIndex([lib]);
-    await applyUpdate(project, { category: 'skill', name: 'foo', scope: 'project' }, index);
+    await applyUpdate(project, { category: 'skill', name: 'foo', scope: 'project', harness: 'claude' }, index);
     expect(readFileSync(join(project, '.claude/skills/foo/SKILL.md'), 'utf-8')).toBe('# Foo v2');
   });
 
@@ -55,7 +55,7 @@ describe('applyUpdate — skill (project scope)', () => {
     const lib = libraries.add({ path: libDir, kind: 'skill' });
     const index = await buildLibraryIndex([lib]);
     await expect(
-      applyUpdate(project, { category: 'skill', name: 'nope', scope: 'project' }, index),
+      applyUpdate(project, { category: 'skill', name: 'nope', scope: 'project', harness: 'claude' }, index),
     ).rejects.toThrow(/No library source/);
   });
 });
@@ -169,7 +169,7 @@ describe('applyUpdate — skill (user scope)', () => {
   it('overwrites the global skill from source', async () => {
     const lib = libraries.add({ path: libDir, kind: 'skill' });
     const index = await buildLibraryIndex([lib]);
-    await applyUpdate({} as string, { category: 'skill', name: 'gskill', scope: 'user' }, index);
+    await applyUpdate({} as string, { category: 'skill', name: 'gskill', scope: 'user', harness: 'claude' }, index);
     expect(readFileSync(join(fakeHome, '.claude/skills/gskill/SKILL.md'), 'utf-8')).toBe('# G v2');
   });
 });
@@ -193,7 +193,7 @@ describe('applyUpdate — mcp (project scope)', () => {
   it('overwrites the mcp entry with the template value', async () => {
     const lib = libraries.add({ path: libDir, kind: 'both' });
     const index = await buildLibraryIndex([lib]);
-    await applyUpdate(project, { category: 'mcp', name: 'svc', scope: 'project' }, index);
+    await applyUpdate(project, { category: 'mcp', name: 'svc', scope: 'project', harness: 'claude' }, index);
     const json = JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf-8'));
     expect(json.mcpServers.svc.args).toEqual(['v2']);
   });

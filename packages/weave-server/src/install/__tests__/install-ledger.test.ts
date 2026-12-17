@@ -58,7 +58,7 @@ const report = () => detectUpdates(projectDir, libs.list(), new FingerprintCache
 it('安装登记账目；文件在盘时不算可更新', async () => {
   const src = makeSkillSource('demo', '# v1');
   libs.add({ path: src, kind: 'skill' });
-  const target = await installSkill(projectDir, src, 'demo');
+  const target = await installSkill(projectDir, src, 'demo', 'claude');
 
   expect(await readInstalledLedger(projectDir)).toEqual([
     { category: 'skill', name: 'demo', agent: 'claude' },
@@ -72,7 +72,7 @@ it('安装登记账目；文件在盘时不算可更新', async () => {
 it('盘上被删 → 报 missing + outdated，syncAll 装回（补齐）', async () => {
   const src = makeSkillSource('demo', '# v1');
   libs.add({ path: src, kind: 'skill' });
-  const target = await installSkill(projectDir, src, 'demo');
+  const target = await installSkill(projectDir, src, 'demo', 'claude');
   rmSync(target, { recursive: true, force: true }); // 模拟被删除
 
   const r = await report();
@@ -88,7 +88,7 @@ it('盘上被删 → 报 missing + outdated，syncAll 装回（补齐）', async
     category: 'skill',
     name: 'demo',
     scope: 'project',
-    agent: 'claude',
+    harness: 'claude',
   });
   expect(existsSync(path.join(target, 'SKILL.md'))).toBe(true);
   expect((await report()).available).toBe(0);
@@ -97,8 +97,8 @@ it('盘上被删 → 报 missing + outdated，syncAll 装回（补齐）', async
 it('显式卸载删账目 → 不会被补齐逆回', async () => {
   const src = makeSkillSource('demo', '# v1');
   libs.add({ path: src, kind: 'skill' });
-  await installSkill(projectDir, src, 'demo');
-  await uninstallSkill(projectDir, 'demo');
+  await installSkill(projectDir, src, 'demo', 'claude');
+  await uninstallSkill(projectDir, 'demo', 'claude');
 
   expect(await readInstalledLedger(projectDir)).toEqual([]);
   const r = await report();

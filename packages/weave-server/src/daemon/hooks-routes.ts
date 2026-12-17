@@ -10,6 +10,7 @@ import {
 import {
   aliasOfModel,
   modelAliasTargets,
+  pidAliveOf,
   type CaptureScriptHealth,
   type MessagingSurface,
   type ModelAliasTarget,
@@ -44,7 +45,6 @@ import { handleClipboardTransferRoutes } from './routes/clipboard-transfer.js';
 import { handleSessionInsightRoutes } from './routes/session-insights.js';
 import { handleWatchRoutes } from './routes/watches.js';
 import { openSessionTerminal, transcriptState } from './session-open.js';
-import { pidAliveOf } from './claude-liveness.js';
 import { combinedInstancesOf, combinedLivenessOf } from './liveness.js';
 import {
   captureSurfaces,

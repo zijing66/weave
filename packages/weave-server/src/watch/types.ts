@@ -9,24 +9,9 @@
  */
 
 import type { Harness } from '@weavecode/core';
+import type { AssetCategory } from '@weavecode/harness';
 
-/** Coarse classification of an observed asset file. */
-export type AssetCategory =
-  | 'skill'
-  | 'command'
-  | 'agent'
-  | 'helper'
-  | 'settings'
-  | 'mcp'
-  | 'workflow'
-  | 'rule'
-  | 'output-style'
-  | 'instructions'
-  // plugin = 插件包内一切文件；mods = 含非空 modules 的插件包全部文件
-  // （同一文件的双 tag 由 web 表达，server 只给 sniff 后的单一 verdict）。
-  | 'plugin'
-  | 'mods'
-  | 'other';
+export type { AssetCategory };
 
 /** Which coding agent an asset belongs to (`.claude/` vs `.codex/` + AGENTS.md). */
 export type AssetAgent = Harness;
@@ -38,7 +23,8 @@ export interface AssetEntry {
   /** Path relative to the project root, posix separators. */
   relPath: string;
   category: AssetCategory;
-  agent: AssetAgent;
+  /** 归属 harness；harness 中立路径（如 `.weave/plugins`）无此字段。 */
+  harness?: AssetAgent;
   /** Last modification time in ms since epoch. */
   mtimeMs: number;
   /** True when the file itself is a symbolic link (its target is watched). */
@@ -60,7 +46,8 @@ export interface AssetChangeEvent {
   projectPath: string;
   projectName: string;
   category: AssetCategory;
-  agent: AssetAgent;
+  /** 归属 harness；harness 中立路径（如 `.weave/plugins`）无此字段。 */
+  harness?: AssetAgent;
   relPath: string;
   absPath: string;
   kind: AssetChangeKind;

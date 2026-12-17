@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { spawn } from 'node:child_process';
-import { pidAlive } from '../claude-liveness.js';
+import { pidAlive } from '@weavecode/harness';
 import { countWindowsByDir, normalizeDirKey } from './wezterm-mux.js';
 import {
   parseWtPaneId,

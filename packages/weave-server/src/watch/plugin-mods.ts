@@ -1,6 +1,7 @@
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import type { AssetCategory } from './types.js';
+import { pluginSurfaces } from '../surfaces.js';
 
 /**
  * sniff 一个 `plugin` 文件所在的插件包是否为 mods 包（`hooks/hooks.json`
@@ -52,9 +53,9 @@ export class PluginModsSniffer {
     for (let i = 0; i < MAX_UP; i++) {
       if (isPluginRoot(dir)) return false; // 上界：根目录本身不再检查
       if (this.hooksMods(dir)) return true;
-      // 包根（含 .claude-plugin/plugin.json）且本级无非空 modules →
+      // 包根（含任一插件面认得的包清单）且本级无非空 modules →
       // 立即判非 mods 停止，防嵌套子包被外层 mods 包污染。
-      if (existsSync(path.join(dir, '.claude-plugin', 'plugin.json'))) return false;
+      if (isPackRoot(dir)) return false;
       const parent = path.dirname(dir);
       if (parent === dir) return false;
       dir = parent;
@@ -85,11 +86,22 @@ export class PluginModsSniffer {
   }
 }
 
-/** `<...>/.claude/plugins` 或 `<...>/.weave/plugins` 目录本身（上界）。 */
+/** 目录是否带任一插件面认得的包清单（包根）。 */
+function isPackRoot(dir: string): boolean {
+  return pluginSurfaces().some(({ surface }) => {
+    const rel = surface.packManifestFile?.();
+    return rel ? existsSync(path.join(dir, ...rel.split('/'))) : false;
+  });
+}
+
+/** `<...>/<harness>/plugins`（各插件面声明的项目插件目录）或 `<...>/.weave/plugins` 目录本身（上界）。 */
 function isPluginRoot(dir: string): boolean {
   if (path.basename(dir) !== 'plugins') return false;
   const parent = path.basename(path.dirname(dir));
-  return parent === '.claude' || parent === '.weave';
+  if (parent === '.weave') return true;
+  return pluginSurfaces().some(
+    ({ surface }) => path.basename(path.dirname(surface.projectPluginDir('.'))) === parent,
+  );
 }
 
 /** mods 判定核心（toolkit-scan 复用）：hooks.json 对象的 modules 为非空数组。 */

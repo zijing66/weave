@@ -61,6 +61,89 @@ function recordedHarnessIdsOf(raw: string): Harness[] | null {
   }
 }
 
+/** 请求里的 harness 字段归一：新名 `harness` 优先，旧名（`agent` / `runtime`）兼容读。 */
+export function harnessParamOf(input: {
+  harness?: unknown;
+  agent?: unknown;
+  runtime?: unknown;
+}): { ok: true; harness: Harness | undefined } | { ok: false; error: string } {
+  const given: unknown[] = [];
+  for (const v of [input.harness, input.agent, input.runtime]) {
+    if (v === undefined || v === null || v === '') continue;
+    given.push(v);
+  }
+  if (given.length === 0) return { ok: true, harness: undefined };
+  if (!given.every(isHarness)) return { ok: false, error: 'Invalid "harness"' };
+  const first = given[0] as Harness;
+  if (given.some((v) => v !== first)) {
+    return { ok: false, error: 'Conflicting "harness" and legacy field' };
+  }
+  return { ok: true, harness: first };
+}
+
+/** 查询参数 `?harness=` 的可选读：缺省 undefined，非法 → 固定 400 文案。 */
+export function harnessQueryOf(
+  params: URLSearchParams,
+): { ok: true; harness: Harness | undefined } | { ok: false; error: string } {
+  const raw = params.get('harness');
+  if (raw === null || raw === '') return { ok: true, harness: undefined };
+  if (!isHarness(raw)) return { ok: false, error: 'Invalid "harness"' };
+  return { ok: true, harness: raw };
+}
+
+export type HarnessResolution =
+  | { ok: true; harness: Harness }
+  | { ok: false; status: 400 | 409; error: string };
+
+/**
+ * 单 harness 操作的上下文解析：显式给出须已接入项目（409）；缺省按项目已接入
+ * harness 派生（唯一才取，多个 → 400）；无项目路径（user 档全局面）时须显式。
+ */
+export async function resolveProjectHarness(
+  projectPath: string | null,
+  requested: Harness | undefined,
+): Promise<HarnessResolution> {
+  if (projectPath === null) {
+    return requested
+      ? { ok: true, harness: requested }
+      : { ok: false, status: 400, error: 'Missing harness context' };
+  }
+  const ids = await projectHarnessIds(projectPath);
+  if (requested) {
+    if (!ids.includes(requested)) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Harness "${requested}" is not enabled for this project`,
+      };
+    }
+    return { ok: true, harness: requested };
+  }
+  if (ids.length === 1) return { ok: true, harness: ids[0]! };
+  return { ok: false, status: 400, error: 'Missing harness context' };
+}
+
+/** 多 harness 端点（如 statusline）：缺省 = 项目已接入全量；给出须已接入（409）。 */
+export async function resolveProjectHarnesses(
+  projectPath: string,
+  requested: Harness | undefined,
+): Promise<
+  { ok: true; harnesses: Harness[] } | { ok: false; status: 400 | 409; error: string }
+> {
+  const ids = await projectHarnessIds(projectPath);
+  if (requested) {
+    if (!ids.includes(requested)) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Harness "${requested}" is not enabled for this project`,
+      };
+    }
+    return { ok: true, harnesses: [requested] };
+  }
+  return { ok: true, harnesses: ids };
+}
+
 /** 项目行 / 新建会话共用的一个已接入 harness。 */
 export interface ProjectHarness {
   id: Harness;

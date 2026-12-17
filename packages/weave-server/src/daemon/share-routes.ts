@@ -18,12 +18,17 @@ import { LoginThrottle } from './login-throttle.js';
 import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
-import { HARNESS_LIFECYCLE, isHarness } from '@weavecode/core';
+import { HARNESS_LIFECYCLE, isHarness, type Harness } from '@weavecode/core';
 import { allRecentDanmaku, broadcastDanmaku, danmakuEpoch, recentDanmaku } from './danmaku-bus.js';
 import type { WeaveServerDeps } from './server.js';
 
 function sessionTitleOf(deps: WeaveServerDeps, sessionId: string): string {
   return deps.hookSessions?.getBySessionId(sessionId)?.title ?? sessionId.slice(0, 8);
+}
+
+function sessionHarnessOf(deps: WeaveServerDeps, sessionId: string): Harness | null {
+  const source = deps.hookEvents?.listBySession(sessionId, 1)[0]?.source;
+  return source != null && isHarness(source) ? source : null;
 }
 
 /**
@@ -103,6 +108,7 @@ export async function handleShareAdminRoutes(
         id: s.id,
         sessionId: s.sessionId,
         title: deps.hookSessions?.getBySessionId(s.sessionId)?.title ?? s.sessionId.slice(0, 8),
+        harness: sessionHarnessOf(deps, s.sessionId),
         revoked: s.revoked,
         createdAt: s.createdAt,
         note: s.note,
@@ -294,16 +300,17 @@ export async function handleShareGuestRoutes(
     // 取数恒按**对话事件类型**过滤（与主对话 convTypes 同判据）：不过滤时最近
     // 的活动全是工具调用（PostToolUse/PreToolUse），首拍 10 条里一条对话事件
     // 都没有 → 访客页用户气泡全空、「生成中」判据（末条 prompt 后无 Stop）也不亮
-    // （2026-12-04 用户实测）。会话 harness 缺席时退回 claude 表（分享会话必有
-    // 事件行，latest[0] 即其 source）。
-    const latestHarness = deps.hookEvents?.listBySession(share.sessionId, 1)[0]?.source;
-    const lifecycle = HARNESS_LIFECYCLE[latestHarness != null && isHarness(latestHarness) ? latestHarness : 'claude'];
-    const convTypes = [lifecycle.open, ...lifecycle.close];
+    // （2026-12-04 用户实测）。会话 harness 认不出时无对话类型可判，不回退别的表。
+    const harness = sessionHarnessOf(deps, share.sessionId);
+    const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
+    const convTypes = lifecycle ? [lifecycle.open, ...lifecycle.close] : [];
     const limit = before != null ? 50 : after != null ? 500 : 10;
     // 增量拍带 after 游标：只取游标之后（客户端缺哪段补哪段——整窗重发会把
     // 「中间缺失的消息」永远留在缺口里）
     const events =
-      deps.hookEvents?.listBySession(share.sessionId, limit, before, convTypes, after) ?? [];
+      lifecycle && deps.hookEvents
+        ? deps.hookEvents.listBySession(share.sessionId, limit, before, convTypes, after)
+        : [];
     // 可见历史下限（创建分享时选的起始消息时间）：以分享时刻 + 快选/自定义日期
     // 为准——裁掉下限之前的历史；增量拍事件时刻必然 ≥ 已见过的下限，不再裁
     const fromAt = share.fromAt;
@@ -317,8 +324,9 @@ export async function handleShareGuestRoutes(
     // hasMore：首拍 = 窗内还有更早的可翻历史（同 convTypes 过滤——事件全表比对
     // 会把「更早但全是工具调用」的窗口误判成还有对话历史可翻）；翻页批 = 最老
     // 一条仍在下限之上（或无下限）→ 还能继续向上翻
-    const hasMore =
-      before != null
+    const hasMore = !lifecycle
+      ? false
+      : before != null
         ? filtered.length > 0 && (fromAt == null || (filtered[0]?.createdAt ?? '') >= fromAt)
         : after == null
           ? (deps.hookEvents
@@ -330,9 +338,8 @@ export async function handleShareGuestRoutes(
     // 旁白窄成最新一两段，前端整体替换后旁白列表每拍横跳、气泡闪动）。
     // narration 面是全转录，首条旁白可能远早于 tail 窗口——不裁会整屏堆头部。
     let narration: Array<{ at: string | null; text: string }> | null = null;
-    const src = latestHarness;
-    if (src && isHarness(src)) {
-      const surface = narrationSurfaceFor(src);
+    if (harness) {
+      const surface = narrationSurfaceFor(harness);
       if (surface) {
         const segs = await surface.sessionNarration({
           sessionId: share.sessionId,
@@ -360,7 +367,7 @@ export async function handleShareGuestRoutes(
           uploadDir: meta?.storage?.images ?? null,
         },
         share.sessionId,
-        latestHarness != null && isHarness(latestHarness) ? latestHarness : null,
+        harness,
       );
       if (imported) images = deps.uploads.imagesBySession(share.sessionId);
     }
@@ -375,6 +382,7 @@ export async function handleShareGuestRoutes(
         ? {
             sessionId: session.sessionId,
             title: session.title,
+            harness,
             projectId: session.projectId,
             projectName:
               session.projectId != null

@@ -1,3 +1,4 @@
+import { HARNESS_NAMES } from '@weavecode/core';
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
 
@@ -53,7 +54,7 @@ export const PROJECTS_TOOLS = [
       type: 'object',
       required: ['harness'],
       properties: {
-        harness: { type: 'string', enum: ['claude', 'codex'] },
+        harness: { type: 'string', enum: [...HARNESS_NAMES] },
         file: { type: 'string', enum: ['user', 'project', 'projectLocal', 'global'], description: 'default user' },
       },
     },
@@ -67,7 +68,7 @@ export const PROJECTS_TOOLS = [
       type: 'object',
       required: ['harness', 'file'],
       properties: {
-        harness: { type: 'string', enum: ['claude', 'codex'] },
+        harness: { type: 'string', enum: [...HARNESS_NAMES] },
         file: { type: 'string', enum: ['user', 'project', 'projectLocal', 'global'] },
         projectId: { type: 'number', description: 'required for file=project/projectLocal' },
       },
@@ -82,7 +83,7 @@ export const PROJECTS_TOOLS = [
       type: 'object',
       required: ['harness', 'file', 'values'],
       properties: {
-        harness: { type: 'string', enum: ['claude', 'codex'] },
+        harness: { type: 'string', enum: [...HARNESS_NAMES] },
         file: { type: 'string', enum: ['user', 'project', 'projectLocal', 'global'] },
         projectId: { type: 'number' },
         values: { type: 'object', additionalProperties: true, description: 'full draft at catalog-key granularity' },
@@ -125,8 +126,15 @@ export const PROJECTS_TOOLS = [
   {
     name: 'list_skills',
     description:
-      'List global skills of the host agents (claude/codex), grouped by source: personal dirs and installed plugins (plugin groups carry pluginKey + enabled). Returns { groups: SkillGroup[] }.',
-    inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
+      'List global skills of the host agents, grouped by source: personal dirs and installed plugins (plugin groups carry pluginKey + enabled; every group carries harness). Returns { groups: SkillGroup[] }.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId'],
+      properties: {
+        projectId: { type: 'number' },
+        harness: { type: 'string', enum: [...HARNESS_NAMES] },
+      },
+    },
     outputSchema: {
       type: 'object',
       properties: { groups: { type: 'array', items: SKILL_GROUP_REF } },
@@ -153,7 +161,7 @@ export const PROJECTS_TOOLS = [
       required: ['projectId', 'harness'],
       properties: {
         projectId: { type: 'number' },
-        harness: { type: 'string', enum: ['claude', 'codex'] },
+        harness: { type: 'string', enum: [...HARNESS_NAMES] },
         worktree: { type: 'boolean' },
         target: { type: 'string', description: 'targetId from list_terminals — attach into that tab as a split' },
         title: { type: 'string', description: 'rename the session to this after it registers (use the current task)' },
@@ -197,7 +205,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'install_asset',
     description:
-      "Install one asset from a market library into a project (scope=project) or the global host location (scope=user): skills, commands, agents, rules, mcp, workflows, output-styles. Returns 201 { category, name, scope, agent, path }.",
+      "Install one asset from a market library into a project (scope=project) or the global host location (scope=user): skills, commands, agents, rules, mcp, workflows, output-styles. Returns 201 { category, name, scope, harness, path }.",
     inputSchema: {
       type: 'object',
       required: ['projectId', 'category', 'name', 'scope', 'source'],
@@ -209,7 +217,7 @@ export const PROJECTS_TOOLS = [
         },
         name: { type: 'string' },
         scope: { type: 'string', enum: ['project', 'user'] },
-        agent: { type: 'string', enum: ['claude', 'codex'] },
+        harness: { type: 'string', enum: [...HARNESS_NAMES] },
         source: { type: 'string', description: 'sourceDir (dir assets) / sourceFile (file assets) / mcpConfig JSON (mcp)' },
       },
     },
@@ -277,7 +285,10 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
     case 'uninstall_plugin':
       return { method: 'POST', path: `/hooks/plugins/${encodeURIComponent(str(args.pluginId) ?? '')}/uninstall` };
     case 'list_skills':
-      return { method: 'GET', path: `/projects/${idOf(args)}/skills/global` };
+      return {
+        method: 'GET',
+        path: `/projects/${idOf(args)}/skills/global${qs({ harness: str(args.harness) })}`,
+      };
     case 'list_market_items':
       return { method: 'GET', path: '/market' };
     case 'new_session':
@@ -319,7 +330,7 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           category,
           name: args.name,
           scope: args.scope,
-          ...(args.agent === undefined ? {} : { agent: args.agent }),
+          ...(args.harness === undefined ? {} : { harness: args.harness }),
           // 目录资产走 sourceDir，文件资产走 sourceFile，MCP 走 mcpConfig JSON
           ...(category === 'mcp'
             ? { mcpConfig: args.source }
@@ -394,6 +405,7 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
         groups: groups.map((g) => ({
           source: g.source,
           label: g.label,
+          harness: g.harness,
           ...(g.pluginKey === undefined ? {} : { pluginKey: g.pluginKey }),
           ...(g.enabled === undefined ? {} : { enabled: g.enabled }),
           skills: (g.skills as Array<Record<string, unknown>>).map((s) => ({

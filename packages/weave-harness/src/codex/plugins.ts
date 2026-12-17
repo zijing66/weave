@@ -133,7 +133,8 @@ export function createCodexPluginSurface(deps: { exec?: PluginExecutor } = {}): 
     exec(args, { timeoutMs: CLI_TIMEOUT_MS });
 
   const configFile = (): string => CODEX_ASSETS.userConfigFile(homedir());
-  const cacheRoot = (): string => path.join(homedir(), '.codex', 'plugins', 'cache');
+  const cacheRoot = (home: string = homedir()): string =>
+    path.join(home, '.codex', 'plugins', 'cache');
   const pluginKey = (name: string, market?: string): string =>
     `${name}@${market ?? CODEX_MARKETPLACE}`;
 
@@ -163,8 +164,8 @@ export function createCodexPluginSurface(deps: { exec?: PluginExecutor } = {}): 
   };
 
   /** 已装插件：缓存目录 `<market>/<name>/<version>/` 存在即一条记录（scope 恒 user）。 */
-  const readInstalled = async (): Promise<Record<string, InstalledPluginRecord[]>> => {
-    const root = cacheRoot();
+  const readInstalledAt = async (home: string): Promise<Record<string, InstalledPluginRecord[]>> => {
+    const root = cacheRoot(home);
     const out: Record<string, InstalledPluginRecord[]> = {};
     let markets;
     try {
@@ -200,6 +201,9 @@ export function createCodexPluginSurface(deps: { exec?: PluginExecutor } = {}): 
     }
     return out;
   };
+
+  const readInstalled = (): Promise<Record<string, InstalledPluginRecord[]>> =>
+    readInstalledAt(homedir());
 
   const infoOf = (key: string, records: InstalledPluginRecord[] | undefined, alreadyInstalled: boolean): PluginInstallInfo => {
     const rec = records?.[records.length - 1];
@@ -362,8 +366,8 @@ export function createCodexPluginSurface(deps: { exec?: PluginExecutor } = {}): 
 
     packManifestFile: () => '.claude-plugin/plugin.json',
 
-    async installedPacks(): Promise<InstalledPluginPack[]> {
-      const installed = await readInstalled();
+    async installedPacks(home: string = homedir()): Promise<InstalledPluginPack[]> {
+      const installed = await readInstalledAt(home);
       const out: InstalledPluginPack[] = [];
       for (const [key, records] of Object.entries(installed)) {
         const rec = [...records].filter((r) => r && typeof r.installPath === 'string').pop();

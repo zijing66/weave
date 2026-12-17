@@ -5,6 +5,7 @@ import type { OrchestrationRepository } from '../repositories/orchestrations.js'
 import type { OrchestrationEngine } from '../hooks/orchestration-engine.js';
 import type { MessageDeliverer } from '../hooks/message-deliverer.js';
 import { installSkill } from '../install/installer.js';
+import { resolveProjectHarness } from '../daemon/project-harnesses.js';
 import {
   RpgGrowthRepository,
   RpgHexagramRepository,
@@ -58,8 +59,11 @@ export async function cultivate(
   const project = deps.projects.getById(role.projectId);
   if (!project) return { ok: false, status: 404, error: 'Role project not found' };
 
+  const resolved = await resolveProjectHarness(project.path, undefined);
+  if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
+
   try {
-    await installSkill(project.path, input.sourceDir!, input.skill);
+    await installSkill(project.path, input.sourceDir!, input.skill, resolved.harness);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Skill install failed';
     const status = err instanceof Error && err.name === 'InstallConflictError' ? 409 : 400;

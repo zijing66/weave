@@ -1,4 +1,4 @@
-import { pidAliveOf } from '../../daemon/claude-liveness.js';
+import { pidAliveOf } from '@weavecode/harness';
 import { combinedLivenessOf } from '../../daemon/liveness.js';
 import type { SessionRepository } from '../../repositories/sessions.js';
 import type { ProjectRepository } from '../../repositories/projects.js';
@@ -36,7 +36,7 @@ export function appendQueueEntry(hooksDir: string, token: string, entry: PipeMes
 /**
  * 该会话是否已判死：存活图 `pidAlive === false` 才认，`null` 不猜
  * （codex 锁宽限窗 / 新会话豁免窗 / SessionStart 空壳行都落 null）。判据与
- * 「已终止」态、两条 terminated 补射同源（claude-liveness 的 pidAliveOf）
+ * 「已终止」态、两条 terminated 补射同源（shared/liveness 的 pidAliveOf）
  * ——消息行与会话行不会各说各话。
  */
 export function sessionJudgedDead(

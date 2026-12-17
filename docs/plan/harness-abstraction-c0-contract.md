@@ -18,7 +18,7 @@
   - 项目已接入 harness 唯一 → 取它；多个且端点语义是「单 harness 操作」→ `400 Missing harness context`。
   - `/projects/:id/new-session` 缺省取项目已接入 harness 中**首个可启动**的；无已接入 → `400 Missing harness context`；有已接入但都起不了 → `501`。
   - 聚合读端点（`/global-file-assets`、`/projects/:id/skills/global*`）缺省 = 全部已注册 harness 的聚合（显式语义，不是默认某个 harness）；给出 `?harness=` 时只返回该 harness，非法值 `400`。
-- 项目路径参数收敛：`/assets?path=`、`/visualizations/fragment?path=`、`/widgets/fragment?project=` 优先收 `projectId`；旧参数保留兼容期，P2 删除。`/global-file?path=` 与 `/fs/children?path=` 不是项目路径，保留路径；`/global-file` 可带 `?harness=` 显式限定归属。
+- 项目路径参数收敛：`/assets?path=`、`/widgets/fragment?project=` 优先收 `projectId`；旧参数保留兼容期，P2 删除。`/visualizations/fragment?path=` 的 `path` 是 fragment 绝对路径（白名单根判界），不是项目路径，保留 `path`、不加 `projectId`；`/global-file?path=` 与 `/fs/children?path=` 同样不是项目路径，保留路径；`/global-file` 可带 `?harness=` 显式限定归属。
 
 ### 1.2 错误响应形状
 
@@ -83,8 +83,8 @@
 | `PUT /projects/:id/statusline` | body config、query `harness` 可选 | 同上 | `{ ok: true, harnesses }` | 非法 400；未接入 409 |
 | `GET /statusline/global` | query `harness` 可选 | 缺省 = 全量（全局模板本身与 harness 无关）；给出即校验该 harness 有 statusline 面 | `{ config, harnesses? }` | 非法 400；无 statusline 面 400 |
 | `PUT /statusline/global` | body config、query `harness` 可选 | 同上；自动同步按各项目自己的 harness 列表生成 | `{ ok: true }` | 非法 400；无 statusline 面 400 |
-| `GET /assets` | query `projectId`（优先）或 `path`（兼容） | 项目实体上下文；无 harness 参数 | `{ projectId, projectPath, assets, home }`，`assets[]` 每行带 `harness` | 缺项目 400；项目不存在 404 |
-| `GET /visualizations/fragment` | query `projectId`（优先）或 `path`（兼容）、`mtime?` | 项目实体上下文 | 原响应形状 | 缺项目 400；越界 403/400 |
+| `GET /assets` | query `projectId`（优先）或 `path`（兼容） | 项目实体上下文；无 harness 参数 | `{ projectId, projectPath, assets, home }`，`assets[]` 每行带 `harness`（harness 中立路径如 `.weave/plugins` 无此字段） | 缺项目 400；项目不存在 404 |
+| `GET /visualizations/fragment` | query `path`（fragment 绝对路径）、`mtime?` | 无项目上下文（白名单根判界） | 原响应形状 | 缺/相对 path 400；越界 403 |
 | `GET /widgets/fragment` | query `uri`、`harness`、`server`、`projectId`（优先）或 `project`（兼容）、`mtime?` | `harness` 必填 | 原响应形状 | 缺参数/非法 harness 400；server 未配置 404 |
 
 ### 2.3 会话 / 配置 / 采集域（S1 / S3a / S3b1）
@@ -127,14 +127,25 @@ interface ResumeCommandSpec {
 }
 
 interface AssetSurface {
-  globalFileAssetDirs?(): string[];
+  globalFileAssetDirs?(): GlobalFileAssetDir[]; // { dir, category }：全局文件资产目录及其分类
   globalFileAssetFiles?(): string[];
   // 已有：mcpEnableScopes? / mcpEnableRead? / mcpEnableWrite?
 }
 
+interface GlobalFileAssetDir {
+  dir: string;
+  category: AssetCategory; // 'skill' | 'command' | 'agent' | 'helper' | 'settings' | 'mcp' | 'workflow' | 'rule' | 'output-style' | 'instructions' | 'plugin' | 'mods' | 'other'
+}
+
+interface ActivitySurface {
+  stamp?(): string; // 活动面轻指纹（后台会话等文件面状态变化无 hook 事件，值变触发前端重拉）
+}
+
 interface PluginSurface {
   packManifestFile?(): string;
-  installedPacks?(): Promise<InstalledPluginPack[]>;
+  installedPacks?(home?: string): Promise<InstalledPluginPack[]>; // home 缺省 = homedir()
+  hostVersion?(): Promise<string | null>; // 宿主版本探测（mod 类插件包启用闸）
+  readonly minHostVersion?: readonly number[]; // 宿主版本下限（与 hostVersion 成对）
 }
 
 interface InstalledPluginPack {
@@ -147,6 +158,11 @@ interface InstalledPluginPack {
 
 interface LivenessSurface {
   pidOfEnv?(env: Readonly<Record<string, string>>): number | null;
+}
+
+interface ProvisionSurface {
+  check?(bin: string): Promise<ProvisionCheck>;
+  prewriteTrust?(projectPath: string): Promise<void>;
 }
 
 interface TranscriptProbeSurface {
@@ -167,6 +183,8 @@ interface HarnessDriver {
 ```
 
 `surfaces.ts` 访问器冻结：
+
+（补充：core 表新增 `HARNESS_INSTRUCTION_COMPONENT`——指令文件归属的 init 组件开关，CLI 不再硬编码 harness→组件映射。）
 
 ```ts
 transcriptProbeFor(harness): TranscriptProbeSurface | null

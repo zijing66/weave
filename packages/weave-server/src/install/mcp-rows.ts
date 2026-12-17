@@ -20,15 +20,16 @@ export type McpToolRow = ToolStateRow<McpServerConfig>;
  * 行行携带 installScopes——web 的视图选择与安装控制不依赖能力表二次拉取。
  */
 export async function readMcpRows(projectPath: string): Promise<McpToolRow[]> {
-  const enableMap = await readMcpEnableMap(projectPath);
   const rows: McpToolRow[] = [];
   for (const surface of assetSurfaces()) {
     const scopes = surface.mcpScopes();
     // 启停覆盖面归 surface 声明（mcpEnableScopes；缺省 = 装了即生效）。
     const enableScopes = surface.mcpEnableScopes?.() ?? [];
+    const enableMap: McpEnableMap | null =
+      enableScopes.length > 0 ? await readMcpEnableMap(projectPath, surface.harness) : null;
     for (const scope of scopes) {
       const enable: McpEnableMap | null =
-        enableScopes.includes(scope) && scope === 'project' ? enableMap : null;
+        enableMap && enableScopes.includes(scope) ? enableMap : null;
       const servers = await surface.mcpRead(scope, projectPath, homedir()).catch(() => ({}));
       for (const [name, config] of Object.entries(servers)) {
         rows.push({
@@ -49,11 +50,7 @@ export async function readMcpRows(projectPath: string): Promise<McpToolRow[]> {
   // 内建仓库项目档；只有真实存在的配置才成行（存量已装 user 档的行带 builtin
   // 标记，web 据此给一次性迁移提示）。
   for (const row of rows) {
-    if (
-      row.harness === 'claude' &&
-      row.scope === 'user' &&
-      BUILTIN_MCP_SERVERS.some((b) => b.name === row.key)
-    ) {
+    if (row.scope === 'user' && BUILTIN_MCP_SERVERS.some((b) => b.name === row.key)) {
       row.builtin = true;
     }
   }

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AssetSurface, McpServerConfig } from '../driver.js';
+import type { AssetSurface, GlobalFileAssetDir, McpServerConfig } from '../driver.js';
 import { FILE_ASSET_SPECS } from '../shared/file-specs.js';
 
 const MCP_FILE = '.mcp.json';
@@ -99,17 +99,17 @@ function patchStringArray(s: Record<string, unknown>, key: string, set: Set<stri
   else s[key] = [...set].sort();
 }
 
-/** 全局文件资产树的白名单（相对 `~/.claude`）。 */
-const CLAUDE_GLOBAL_FILE_DIRS = [
-  'commands',
-  'agents',
-  'workflows',
-  'rules',
-  'output-styles',
-  'hooks',
-  'themes',
-  'routines',
-  'plugins',
+/** 全局文件资产树的白名单（相对 `~/.claude`）与各目录的资产分类。 */
+const CLAUDE_GLOBAL_FILE_DIRS: GlobalFileAssetDir[] = [
+  { dir: 'commands', category: 'command' },
+  { dir: 'agents', category: 'agent' },
+  { dir: 'workflows', category: 'workflow' },
+  { dir: 'rules', category: 'rule' },
+  { dir: 'output-styles', category: 'output-style' },
+  { dir: 'hooks', category: 'other' },
+  { dir: 'themes', category: 'other' },
+  { dir: 'routines', category: 'other' },
+  { dir: 'plugins', category: 'plugin' },
 ];
 const CLAUDE_GLOBAL_FILE_FILES = ['CLAUDE.md', 'settings.json', 'settings.local.json'];
 
@@ -139,7 +139,7 @@ export const CLAUDE_ASSETS: AssetSurface = {
 
   globalSkillsRoots: (homedir) => [path.join(homedir, ...'.claude/skills'.split('/'))],
 
-  globalFileAssetDirs: () => [...CLAUDE_GLOBAL_FILE_DIRS],
+  globalFileAssetDirs: () => CLAUDE_GLOBAL_FILE_DIRS.map((d) => ({ ...d })),
 
   globalFileAssetFiles: () => [...CLAUDE_GLOBAL_FILE_FILES],
 

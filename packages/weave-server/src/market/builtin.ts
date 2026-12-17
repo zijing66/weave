@@ -5,7 +5,7 @@ import { watch } from 'chokidar';
 import { builtinMarketRoot } from '@weavecode/templates';
 import { WEAVE_MARKETPLACE } from '@weavecode/harness';
 import { marketDir } from './manifest.js';
-import { linkOrCopy, removeInstalled, type InstallLinkMode } from './install-link.js';
+import { linkOrCopy, removeInstalled, type InstallLinkMode } from '@weavecode/harness';
 import { invalidateScan } from '../install/scan-cache.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 

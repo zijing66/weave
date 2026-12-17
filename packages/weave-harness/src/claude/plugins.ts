@@ -12,6 +12,7 @@ import type {
 } from '../driver.js';
 import { linkOrCopy, removeInstalled } from '../shared/install-link.js';
 import { CLAUDE_ASSETS } from './assets.js';
+import { CLAUDE_MIN_HOST_VERSION } from './resume.js';
 
 /**
  * CC 插件安装面（批 3，H1-H5 实测结论落此，docs/plan/cc-plugin-verification.md）：
@@ -145,14 +146,53 @@ export const execCli: PluginExecutor = (args, opts) =>
     });
   });
 
+let cachedHostVersion: { value: string; at: number } | undefined;
+
+/**
+ * 宿主 Claude Code 版本（mod 启用闸）。`claude --version` 解析首个 semver，
+ * 成功结果缓存 10 分钟；不可得返回 null（调用方降级为提示不拦截——weave server
+ * 侧无法可靠获取时宁可放行并告警，也不让低误报挡住功能）。
+ */
+export async function detectClaudeVersion(): Promise<string | null> {
+  if (cachedHostVersion && Date.now() - cachedHostVersion.at < 600_000) {
+    return cachedHostVersion.value;
+  }
+  const value = await new Promise<string | null>((resolve) => {
+    let out = '';
+    // Windows 上 `claude` 是 .cmd shim，无 shell 会 ENOENT —— win32 走 shell
+    // 且命令串固定字面（claude --version），无注入面；其余平台直接 spawn。
+    const child =
+      process.platform === 'win32'
+        ? spawn('claude --version', { windowsHide: true, shell: true, stdio: ['ignore', 'pipe', 'pipe'] })
+        : spawn('claude', ['--version'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      killTree(child);
+      resolve(null);
+    }, 5000);
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      const m = /(\d+\.\d+\.\d+)/.exec(out);
+      resolve(m ? m[1]! : null);
+    });
+  });
+  // 只缓存成功值：一次探测超时不得把版本闸的降级（放行）状态锁死 10 分钟。
+  if (value !== null) cachedHostVersion = { value, at: Date.now() };
+  return value;
+}
+
 export function createClaudePluginSurface(deps: { exec?: PluginExecutor } = {}): PluginSurface {
   const exec = deps.exec ?? execCli;
   const run = (args: string[], cwd?: string): Promise<PluginExecResult> =>
     exec(args, { timeoutMs: CLI_TIMEOUT_MS, ...(cwd ? { cwd } : {}) });
 
   const globalSettingsFile = (): string => CLAUDE_ASSETS.userConfigFile(homedir());
-  const installedFile = (): string =>
-    path.join(homedir(), '.claude', 'plugins', 'installed_plugins.json');
+  const installedFile = (home: string = homedir()): string =>
+    path.join(home, '.claude', 'plugins', 'installed_plugins.json');
   const marketplaceRoot = (): string => path.join(homedir(), '.claude', MARKETPLACE_DIRNAME);
   const projectSettingsFile = (projectPath: string): string =>
     path.join(projectPath, '.claude', 'settings.json');
@@ -199,8 +239,8 @@ export function createClaudePluginSurface(deps: { exec?: PluginExecutor } = {}):
       : {};
   };
 
-  const readInstalled = async (): Promise<Record<string, InstalledPluginRecord[]>> => {
-    const json = await readJson(installedFile());
+  const readInstalledAt = async (home: string): Promise<Record<string, InstalledPluginRecord[]>> => {
+    const json = await readJson(installedFile(home));
     const plugins = json.plugins;
     if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) return {};
     const out: Record<string, InstalledPluginRecord[]> = {};
@@ -209,6 +249,9 @@ export function createClaudePluginSurface(deps: { exec?: PluginExecutor } = {}):
     }
     return out;
   };
+
+  const readInstalled = (): Promise<Record<string, InstalledPluginRecord[]>> =>
+    readInstalledAt(homedir());
 
   const infoOf = (
     key: string,
@@ -451,8 +494,11 @@ export function createClaudePluginSurface(deps: { exec?: PluginExecutor } = {}):
 
     packManifestFile: () => '.claude-plugin/plugin.json',
 
-    async installedPacks(): Promise<InstalledPluginPack[]> {
-      const installed = await readInstalled();
+    hostVersion: detectClaudeVersion,
+    minHostVersion: CLAUDE_MIN_HOST_VERSION,
+
+    async installedPacks(home: string = homedir()): Promise<InstalledPluginPack[]> {
+      const installed = await readInstalledAt(home);
       const out: InstalledPluginPack[] = [];
       for (const [key, records] of Object.entries(installed)) {
         const rec = [...records].filter((r) => r && typeof r.installPath === 'string').pop();

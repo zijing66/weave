@@ -62,8 +62,8 @@ describe('daemon /toolkit routes', () => {
       projects,
       states,
       builtinRoot: BUILTIN_ROOT,
-      claudeVersion,
-      pluginSurface: createClaudePluginSurface({ exec: makeFakeExec(base) }),
+      hostVersion: { claude: claudeVersion },
+      pluginSurfaces: { claude: createClaudePluginSurface({ exec: makeFakeExec(base) }) },
       plugins: { list: () => [], setPluginEnabled: () => true },
     });
   };
@@ -267,7 +267,7 @@ describe('daemon /toolkit mod 版本闸（低版本不落盘）', () => {
         projects,
         states: new PluginStateRepository(db),
         builtinRoot: BUILTIN_ROOT,
-        claudeVersion: async () => '2.1.100',
+        hostVersion: { claude: async () => '2.1.100' },
         plugins: { list: () => [], setPluginEnabled: () => true },
       }),
     });

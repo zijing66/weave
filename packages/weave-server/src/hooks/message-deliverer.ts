@@ -13,13 +13,13 @@ import {
   type RewindPoint,
   type RewindSurface,
   type SideQuestionSpec,
+  pidAliveOf,
 } from '@weavecode/harness';
 import type { HookEventRepository } from '../repositories/hook-events.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import { isImageMediaType } from '../repositories/uploads.js';
 import { commandsSurfaceFor, messagingSurfaceFor, rewindSurfaceFor } from '../surfaces.js';
-import { pidAliveOf } from '../daemon/claude-liveness.js';
 import { combinedLivenessOf } from '../daemon/liveness.js';
 import type { SessionTerminal } from '../daemon/opener.js';
 import type { HookEventBus } from './bus.js';

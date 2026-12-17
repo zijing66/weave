@@ -5,13 +5,16 @@ import { FILE_ASSET_SPECS, FILE_ASSET_CATEGORIES, type FileAssetCategory } from 
 import { hasNonEmptyModules } from '../watch/plugin-mods.js';
 import { parseToolkitPack, type ToolkitKind, type ToolkitComponent } from '../hooks/toolkit-scan.js';
 import { marketIdOf } from '../market/identity.js';
-import { pluginSurfaceFor } from '../surfaces.js';
+import { pluginSurfaces } from '../surfaces.js';
 import { skillDescriptionOf } from './skill-desc.js';
 
-/** CC 落地包（含 mods）且目标含 claude 才有注册键——SPI/表面包不占 CC 键位。 */
+/** 插件落地包（含 mods）且目标含声明了 plugins 槽的 harness 才有注册键——
+ *  SPI/表面包不占插件键位。键形由该 harness 的 pluginKey 拼。 */
 function packKey(pack: { name: string; dir: string; ccPack: boolean; kind: ToolkitKind; targets: Harness[] }): string | undefined {
-  if (!(pack.ccPack || pack.kind === 'mod') || !pack.targets.includes('claude')) return undefined;
-  return pluginSurfaceFor('claude').pluginKey(pack.name, marketIdOf(pack.dir));
+  if (!(pack.ccPack || pack.kind === 'mod')) return undefined;
+  const owner = pluginSurfaces().find((p) => pack.targets.includes(p.harness));
+  if (!owner) return undefined;
+  return owner.surface.pluginKey(pack.name, marketIdOf(pack.dir));
 }
 
 export interface SkillAsset {
@@ -102,7 +105,10 @@ async function fileExists(p: string): Promise<boolean> {
  * 非空 modules）归 plugin。
  */
 async function isMarketPluginPack(dir: string): Promise<boolean> {
-  if (await fileExists(join(dir, '.claude-plugin', 'plugin.json'))) return true;
+  for (const { surface } of pluginSurfaces()) {
+    const manifest = surface.packManifestFile?.();
+    if (manifest && (await fileExists(join(dir, ...manifest.split('/'))))) return true;
+  }
   if (await fileExists(join(dir, 'weave-plugin.json'))) return true;
   try {
     const raw: unknown = JSON.parse(await readFile(join(dir, 'hooks', 'hooks.json'), 'utf8'));

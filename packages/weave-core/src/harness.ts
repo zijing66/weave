@@ -212,6 +212,13 @@ export const HARNESS_INSTRUCTION_FILES = {
 /** 指令文件名（由注册表派生，不手写 union）。 */
 export type InstructionFile = (typeof HARNESS_INSTRUCTION_FILES)[Harness][number];
 
+/** 指令文件归属的 init 组件开关（components.claudeMd / components.agentsMd）。 */
+export const HARNESS_INSTRUCTION_COMPONENT = {
+  claude: 'claudeMd',
+  codex: 'agentsMd',
+  antigravity: 'agentsMd',
+} as const satisfies Record<Harness, 'claudeMd' | 'agentsMd'>;
+
 /**
  * 本机私有指令面注册表——各 harness 宿主原生加载的 local 指令文件（不进仓、
  * `.git/info/exclude` 清单由此派生）。**两 harness 不同构**（2026-11-03 源码

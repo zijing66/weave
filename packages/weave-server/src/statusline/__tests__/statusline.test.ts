@@ -235,7 +235,7 @@ describe('statusline — manager', () => {
   });
 
   it('writes refreshInterval into settings.statusLine', async () => {
-    await applyStatuslineConfig(dir, { ...DEFAULT_STATUSLINE_CONFIG, source: 'custom', refreshInterval: 5 });
+    await applyStatuslineConfig(dir, { ...DEFAULT_STATUSLINE_CONFIG, source: 'custom', refreshInterval: 5 }, ['claude']);
     const settings = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf-8'));
     expect(settings.statusLine.refreshInterval).toBe(5);
   });
@@ -246,7 +246,7 @@ describe('statusline — manager', () => {
       source: 'custom',
       separator: ' / ',
     };
-    await applyStatuslineConfig(dir, cfg);
+    await applyStatuslineConfig(dir, cfg, ['claude']);
     const file = JSON.parse(readFileSync(join(dir, '.weave/statusline.json'), 'utf-8'));
     expect(file.source).toBe('custom');
     expect(file.separator).toBe(' / ');
@@ -265,7 +265,7 @@ describe('statusline — manager', () => {
         model: { ...DEFAULT_STATUSLINE_CONFIG.segments.model, label: 'GLOBMARK' },
       },
     });
-    await applyStatuslineConfig(dir, { ...DEFAULT_STATUSLINE_CONFIG, source: 'global' });
+    await applyStatuslineConfig(dir, { ...DEFAULT_STATUSLINE_CONFIG, source: 'global' }, ['claude']);
     const file = JSON.parse(readFileSync(join(dir, '.weave/statusline.json'), 'utf-8'));
     expect(file.source).toBe('global');
     expect(file.segments).toBeUndefined(); // full config is NOT persisted locally
@@ -281,7 +281,7 @@ describe('statusline — manager', () => {
   });
 
   it('applyStatuslineConfig writes config + script + settings', async () => {
-    await applyStatuslineConfig(dir, { ...DEFAULT_STATUSLINE_CONFIG, source: 'custom' });
+    await applyStatuslineConfig(dir, { ...DEFAULT_STATUSLINE_CONFIG, source: 'custom' }, ['claude']);
     const script = readFileSync(join(dir, '.claude/helpers/statusline.cjs'), 'utf-8');
     expect(script).toContain('weave statusline');
     const settings = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf-8'));
@@ -295,7 +295,7 @@ describe('statusline — manager', () => {
       join(dir, '.claude/settings.json'),
       JSON.stringify({ permissions: { allow: ['Bash(x)'] } }),
     );
-    await ensureSettingsStatusLine(dir);
+    await ensureSettingsStatusLine(dir, 30, ['claude']);
     const settings = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf-8'));
     expect(settings.permissions.allow).toContain('Bash(x)');
     expect(settings.statusLine.command).toContain('statusline.cjs');

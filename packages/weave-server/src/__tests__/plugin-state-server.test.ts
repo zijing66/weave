@@ -40,6 +40,11 @@ beforeAll(async () => {
     join(projectDir, '.claude', 'settings.json'),
     JSON.stringify({ enabledPlugins: { 'b@weave': false } }),
   );
+  mkdirSync(join(projectDir, '.weave'), { recursive: true });
+  writeFileSync(
+    join(projectDir, '.weave', 'config.yaml'),
+    'harnesses: ["claude", "codex"]\n',
+  );
 
   db = openDatabase(':memory:');
   const projects = new ProjectRepository(db);

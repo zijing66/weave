@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { Server } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpServerConfig } from '@weavecode/harness';
@@ -36,6 +36,8 @@ describe('MCP 装卸按 AssetSurface 走（第三种形状也不改 server）', 
     db = openDatabase(':memory:');
     const projects = new ProjectRepository(db);
     projectDir = mkdtempSync(join(tmpdir(), 'weave-mcpface-proj-'));
+    mkdirSync(join(projectDir, '.weave'), { recursive: true });
+    writeFileSync(join(projectDir, '.weave', 'config.yaml'), 'harnesses: ["claude", "codex"]\n');
     projectId = projects.register({
       path: projectDir,
       name: 'proj',
@@ -82,10 +84,10 @@ describe('MCP 装卸按 AssetSurface 走（第三种形状也不改 server）', 
       name: 'fake',
       mcpConfig: { command: 'npx', args: ['-y', 'fake'] },
       scope: 'project',
-      agent: 'codex',
+      harness: 'codex',
     });
     expect(installed.status).toBe(201);
-    expect(await installed.json()).toMatchObject({ scope: 'project', agent: 'codex' });
+    expect(await installed.json()).toMatchObject({ scope: 'project', harness: 'codex' });
     expect(store.get('fake')).toEqual({ command: 'npx', args: ['-y', 'fake'] });
 
     const rows = (await (
@@ -96,10 +98,10 @@ describe('MCP 装卸按 AssetSurface 走（第三种形状也不改 server）', 
     const row = rows.rows.find((r) => r.harness === 'codex' && r.key === 'fake');
     expect(row).toMatchObject({ scope: 'project', installScopes: ['project', 'user'] });
 
-    expect((await post('uninstall', { category: 'mcp', name: 'fake', scope: 'project', agent: 'codex' })).status).toBe(200);
+    expect((await post('uninstall', { category: 'mcp', name: 'fake', scope: 'project', harness: 'codex' })).status).toBe(200);
     expect(store.size).toBe(0);
     // 已不在 → 404（与 claude 项目档同口径）
-    expect((await post('uninstall', { category: 'mcp', name: 'fake', scope: 'project', agent: 'codex' })).status).toBe(404);
+    expect((await post('uninstall', { category: 'mcp', name: 'fake', scope: 'project', harness: 'codex' })).status).toBe(404);
   });
 
   it('重复安装 409、不支持的 scope 400，都由表判定', async () => {
@@ -109,7 +111,7 @@ describe('MCP 装卸按 AssetSurface 走（第三种形状也不改 server）', 
       name: 'dup',
       mcpConfig: { command: 'x' },
       scope: 'project',
-      agent: 'codex',
+      harness: 'codex',
     });
     expect(conflict.status).toBe(409);
     store.clear();
@@ -119,9 +121,9 @@ describe('MCP 装卸按 AssetSurface 走（第三种形状也不改 server）', 
       name: 'x',
       mcpConfig: { command: 'x' },
       scope: 'project',
-      agent: 'claude-none',
+      harness: 'claude-none',
     });
-    // 未注册的 agent 不再静默落到 claude
+    // 未注册的 harness 不再静默落到 claude
     expect(bad.status).toBe(400);
   });
 });

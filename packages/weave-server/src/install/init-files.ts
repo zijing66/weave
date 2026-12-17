@@ -3,7 +3,6 @@ import path from 'node:path';
 import {
   DEFAULT_HOOKS,
   DEFAULT_MCP,
-  HARNESS_KEYS,
   isHarness,
   resolveComponents,
   type Harness,
@@ -24,6 +23,7 @@ import { gitClassify, type SyncClass } from './git-classify.js';
 import { generateStatuslineScript } from '../statusline/generator.js';
 import { readStatuslineConfig } from '../statusline/manager.js';
 import { statuslineSurfaceFor } from '../surfaces.js';
+import { projectHarnessIds } from '../daemon/project-harnesses.js';
 import { WEAVE_VERSION } from '../version.js';
 
 /**
@@ -53,6 +53,8 @@ function withoutVersionMarkers(text: string): string {
 export interface InitFileUpdate {
   /** 项目根相对路径（posix）。 */
   relPath: string;
+  /** 该生成物所属 harness。 */
+  harness: Harness;
   targetPath: string;
   /** 盘上缺失或内容与期望不同。 */
   outdated: boolean;
@@ -167,19 +169,24 @@ function contextFor(projectPath: string, runtime: InitRuntime): InitFileContext 
  * （claude = `.claude/helpers/`、agy = `.agents/helpers/`；无面的 harness 不产条目）。
  * 渲染器是同一份 claude 平移脚本（agy 载荷同构），配置源见 manager 的 global/custom 二分。
  */
-async function statuslineEntry(projectPath: string, runtime: InitRuntime): Promise<InitGeneratedFile[]> {
+async function statuslineEntries(
+  projectPath: string,
+  runtime: InitRuntime,
+  harnesses: Harness[],
+): Promise<Array<{ harness: Harness; entry: InitGeneratedFile }>> {
   if (!runtime.components.helpers) return [];
   const config = await readStatuslineConfig(projectPath);
-  const harnesses: Harness[] =
-    runtime.harnesses.length > 0 ? runtime.harnesses : [HARNESS_KEYS[0]!];
-  const entries: InitGeneratedFile[] = [];
+  const entries: Array<{ harness: Harness; entry: InitGeneratedFile }> = [];
   for (const h of harnesses) {
     const surface = statuslineSurfaceFor(h);
     if (!surface) continue;
     entries.push({
-      relPath: surface.scriptRelPath,
-      weaveMarker: WEAVE_CONTENT_MARKER,
-      content: generateStatuslineScript(config),
+      harness: h,
+      entry: {
+        relPath: surface.scriptRelPath,
+        weaveMarker: WEAVE_CONTENT_MARKER,
+        content: generateStatuslineScript(config),
+      },
     });
   }
   return entries;
@@ -228,22 +235,23 @@ export async function detectInitFileUpdates(projectPath: string): Promise<InitFi
   const runtime = await readInitRuntime(projectPath);
   const ctx = contextFor(projectPath, runtime);
   const harnesses: Harness[] =
-    runtime.harnesses.length > 0 ? runtime.harnesses : [HARNESS_KEYS[0]!];
+    runtime.harnesses.length > 0 ? runtime.harnesses : await projectHarnessIds(projectPath);
 
-  const entries: InitGeneratedFile[] = [
-    ...(await statuslineEntry(projectPath, runtime)),
+  const entries: Array<{ harness: Harness; entry: InitGeneratedFile }> = [
+    ...(await statuslineEntries(projectPath, runtime, harnesses)),
   ];
   for (const h of harnesses) {
-    entries.push(...(await generateInitFiles(h, ctx)));
+    for (const entry of await generateInitFiles(h, ctx)) entries.push({ harness: h, entry });
   }
 
   const out: InitFileUpdate[] = [];
-  for (const entry of entries) {
+  for (const { harness, entry } of entries) {
     const targetPath = path.join(projectPath, ...entry.relPath.split('/'));
     const onDisk = await readDisk(targetPath);
     const expectedContent = expectedFor(entry, onDisk);
     out.push({
       relPath: entry.relPath,
+      harness,
       targetPath,
       outdated:
         expectedContent !== null &&

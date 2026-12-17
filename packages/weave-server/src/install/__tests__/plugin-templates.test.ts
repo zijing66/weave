@@ -92,8 +92,8 @@ describe('更新报告 / 同步面接入', () => {
     const { updated } = await syncAll(projectDir, [], new FingerprintCache());
     expect(updated).toEqual(
       expect.arrayContaining([
-        { category: 'agent', name: 'auditor', scope: 'project' },
-        { category: 'skill', name: 'demo-skill', scope: 'project' },
+        { category: 'agent', name: 'auditor', scope: 'project', harness: 'claude' },
+        { category: 'skill', name: 'demo-skill', scope: 'project', harness: 'claude' },
       ]),
     );
     expect(existsSync(targetOf('agent'))).toBe(true);

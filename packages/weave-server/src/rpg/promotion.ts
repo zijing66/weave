@@ -1,7 +1,9 @@
 import path from 'node:path';
+import type { Harness } from '@weavecode/core';
 import { existsSync } from 'node:fs';
 import { installSkill } from '../install/installer.js';
-import { installGlobalSkill } from '../install/global-config.js';
+import { installGlobalSkill } from '../install/global-skills.js';
+import { resolveProjectHarness } from '../daemon/project-harnesses.js';
 import { builtinMarketDir } from '../market/builtin.js';
 import { getDataRoot } from '../db/paths.js';
 import type { ProjectRepository } from '../repositories/projects.js';
@@ -33,7 +35,7 @@ export interface PromotionDeps {
   /** 内建仓库根覆盖（测试注入；缺省 builtinMarketDir(dataRoot)）。 */
   builtinRoot?: string;
   /** 全局 skills 根覆盖（测试注入；缺省 installGlobalSkill 直写 homedir）。 */
-  globalInstall?: (sourceDir: string, name: string) => Promise<string>;
+  globalInstall?: (sourceDir: string, name: string, harness: Harness) => Promise<string>;
 }
 
 export type PromotionResult =
@@ -81,8 +83,10 @@ export async function promoteCrop(
         ? deps.projects.getById(crop.projectId)
         : roleProject;
     if (!targetProject) return { ok: false, status: 404, error: 'Target project not found' };
+    const resolved = await resolveProjectHarness(targetProject.path, undefined);
+    if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
     try {
-      installedAt = await installSkill(targetProject.path, sourceDir, crop.name);
+      installedAt = await installSkill(targetProject.path, sourceDir, crop.name, resolved.harness);
     } catch (err) {
       return { ok: false, status: err instanceof Error && err.name === 'InstallConflictError' ? 409 : 400, error: err instanceof Error ? err.message : 'install failed' };
     }
@@ -98,10 +102,12 @@ export async function promoteCrop(
     }
     installedAt = target;
   } else {
+    const resolved = await resolveProjectHarness(roleProject.path, undefined);
+    if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
     try {
       installedAt = deps.globalInstall
-        ? await deps.globalInstall(sourceDir, crop.name)
-        : await installGlobalSkill(sourceDir, crop.name);
+        ? await deps.globalInstall(sourceDir, crop.name, resolved.harness)
+        : await installGlobalSkill(sourceDir, crop.name, resolved.harness);
     } catch (err) {
       return { ok: false, status: 409, error: err instanceof Error ? err.message : 'global install failed' };
     }

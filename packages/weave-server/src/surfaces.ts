@@ -212,6 +212,14 @@ export function activitySurfaceFor(harness: Harness): ActivitySurface | null {
   return registry.get(harness)?.activity ?? null;
 }
 
+/** 全部声明了 activity 槽的 (harness, 面) 列表——活动指纹聚合按本表枚举。 */
+export function activitySurfaces(): Array<{ harness: Harness; surface: ActivitySurface }> {
+  return registry
+    .all()
+    .filter((d) => d.activity !== undefined)
+    .map((d) => ({ harness: d.id, surface: d.activity! }));
+}
+
 /** 按 harness 取会话用量面；null = 该 harness 的转录里没有可认的计量条目（前端如实置灰）。 */
 export function usageSurfaceFor(harness: Harness): UsageSurface | null {
   return registry.get(harness)?.usage ?? null;
