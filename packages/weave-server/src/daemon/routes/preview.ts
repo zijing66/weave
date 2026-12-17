@@ -3,6 +3,8 @@ import type { WeaveServerDeps } from '../server.js';
 import { readBody, sendJson } from '../http.js';
 import { previewCapabilities } from '../../runtime/screen/capabilities.js';
 import { discoverPreviewTargets } from '../../runtime/screen/discover.js';
+import { screenTargetHealthOf } from '../../runtime/screen/lifecycle.js';
+import { applyPreviewHealth } from '../preview-targets-refresher.js';
 
 /**
  * 实时预览域：能力探测（dashboard 门内）。信令与 JPEG 通道走 WS，在
@@ -20,7 +22,10 @@ export async function handlePreviewRoutes(
     return true;
   }
   if (pathname === '/preview-targets' && req.method === 'GET') {
-    sendJson(res, 200, { targets: await discoverPreviewTargets(deps) });
+    const targets = await discoverPreviewTargets(deps);
+    sendJson(res, 200, {
+      targets: applyPreviewHealth(targets, screenTargetHealthOf, Date.now()),
+    });
     return true;
   }
   if (pathname === '/preview-targets/watch' && req.method === 'POST') {

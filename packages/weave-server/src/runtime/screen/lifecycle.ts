@@ -41,3 +41,35 @@ export function emitScreenLifecycle(event: ScreenLifecycleEvent): void {
     }
   }
 }
+
+/** 目标当前能否正常出画面（发现探测或采集状态事件写入，随 previewTargets 快照下发）。 */
+export interface ScreenTargetHealth {
+  status: 'ok' | 'unavailable';
+  reason?: string;
+  at: number;
+}
+
+const targetHealth = new Map<string, ScreenTargetHealth>();
+const healthListeners = new Set<() => void>();
+
+export function screenTargetHealthOf(key: string): ScreenTargetHealth | null {
+  return targetHealth.get(key) ?? null;
+}
+
+export function subscribeScreenTargetHealth(listener: () => void): () => void {
+  healthListeners.add(listener);
+  return () => healthListeners.delete(listener);
+}
+
+export function setScreenTargetHealth(key: string, status: ScreenTargetHealth['status'], reason?: string): void {
+  const prev = targetHealth.get(key);
+  if (prev && prev.status === status && prev.reason === reason) return;
+  targetHealth.set(key, { status, reason, at: Date.now() });
+  for (const listener of healthListeners) {
+    try {
+      listener();
+    } catch {
+      // 订阅方异常不影响采集
+    }
+  }
+}

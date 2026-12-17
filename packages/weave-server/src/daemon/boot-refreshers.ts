@@ -21,6 +21,7 @@ import { SnapshotRefresher } from './snapshot-refresher.js';
 import { InflightCountsRefresher } from './inflight-counts-refresher.js';
 import { readTerminalWorld } from './opener.js';
 import { discoverPreviewTargets } from '../runtime/screen/discover.js';
+import { screenTargetHealthOf, subscribeScreenTargetHealth } from '../runtime/screen/lifecycle.js';
 import { combinedInstancesWithHarness, combinedLivenessOf } from './liveness.js';
 import { readStatuslineFacts } from '../statusline/manager.js';
 import { projectHarnessIdsSync } from './project-harnesses.js';
@@ -115,7 +116,11 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
   const previewRefresher = new PreviewTargetsRefresher(
     () => discoverPreviewTargets({ projects, agentInstances, hookSessions }),
     dataBus,
-    { shouldRun: () => dataBus.hasSubscribers() },
+    {
+      shouldRun: () => dataBus.hasSubscribers(),
+      healthOf: screenTargetHealthOf,
+      subscribeHealth: subscribeScreenTargetHealth,
+    },
   );
   previewRefresher.start();
   runtimeSup.onStatusChange = () => {

@@ -72,6 +72,9 @@ export interface PreviewCandidate {
   pid?: number;
   port?: number;
   url?: string;
+  /** 轻量探测 / 采集器状态；缺省视为可用。 */
+  status?: 'ok' | 'unavailable';
+  reason?: string;
 }
 
 export const launchApi = {

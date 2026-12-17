@@ -92,11 +92,18 @@ export class BrowserCapture implements ScreenCapture {
     const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{
       type: string;
       url: string;
+      title?: string;
       webSocketDebuggerUrl: string;
     }>;
     const page =
-      list.find((t) => t.type === 'page' && !t.url.startsWith('edge://') && !t.url.startsWith('chrome://')) ??
-      list.find((t) => t.type === 'page');
+      list.find(
+        (t) =>
+          t.type === 'page' &&
+          !t.url.startsWith('edge://') &&
+          !t.url.startsWith('chrome://') &&
+          !t.url.startsWith('devtools://') &&
+          !/^DevTools\b/i.test(t.title ?? ''),
+      ) ?? list.find((t) => t.type === 'page');
     if (!page) throw new Error('no page target');
     const ws = new WebSocket(page.webSocketDebuggerUrl);
     this.ws = ws;

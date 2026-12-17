@@ -5,6 +5,7 @@ import { DanmakuWallPanel } from '@/components/share/DanmakuWallPanel';
 import { ClipboardTransferPanel } from '@/components/ClipboardTransferPanel';
 import { openPreviewWall } from '@/components/preview-wall-store';
 import { usePreviewTargets } from '@/lib/preview-targets-store';
+import { previewableTargetCount } from '@/components/preview/preview-target';
 import { AiAssistantFab } from '@/components/ai-assistant/AiAssistantFab';
 import { AiChatPanel } from '@/components/ai-assistant/AiChatPanel';
 
@@ -18,7 +19,7 @@ import { AiChatPanel } from '@/components/ai-assistant/AiChatPanel';
  */
 export function AiAssistant() {
   const { targets: previewTargets } = usePreviewTargets();
-  const previewCount = previewTargets?.length ?? 0;
+  const previewCount = previewableTargetCount(previewTargets);
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [wallOpen, setWallOpen] = useState(false);
   const [clipOpen, setClipOpen] = useState(false);

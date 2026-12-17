@@ -26,6 +26,9 @@ export interface PreviewCandidate {
   pid?: number;
   port?: number;
   url?: string;
+  /** 轻量探测结果；缺省视为可用。 */
+  status?: 'ok' | 'unavailable';
+  reason?: string;
 }
 
 interface ProcRow {
@@ -191,8 +194,8 @@ function getJson(url: string, timeoutMs: number): Promise<unknown> {
   });
 }
 
-/** 该调试口当前页面的标题（取最近一个非内部页）。 */
-async function cdpLabel(port: number): Promise<string | null> {
+/** 该调试口当前页面的标题（取最近一个非内部页）；reachable=false 表示端口没应答。 */
+async function cdpProbe(port: number): Promise<{ reachable: boolean; label: string | null }> {
   try {
     const list = (await getJson(`http://127.0.0.1:${port}/json/list`, 1_200)) as Array<{
       type?: string;
@@ -208,10 +211,9 @@ async function cdpLabel(port: number): Promise<string | null> {
         !t.url.startsWith('devtools://') &&
         !isDevtoolsWindow(t.title),
     );
-    if (!page) return null;
-    return page.title || page.url || null;
+    return { reachable: true, label: page ? page.title || page.url || null : null };
   } catch {
-    return null;
+    return { reachable: false, label: null };
   }
 }
 
@@ -238,6 +240,7 @@ interface WindowRow {
   id: number;
   title: string;
   pid: number;
+  minimized?: boolean;
 }
 
 /** 进程树里的可见窗口（sidecar 一次问全部根：窗口全量枚举很贵，逐根问会拖到几十秒）。 */
@@ -249,7 +252,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
   child.stdin.on('error', () => {});
   const found = new Map<number, WindowRow>();
   let buffer = Buffer.alloc(0);
-  let pending: ((windows: Array<{ id: number; title?: string; pid?: number }>) => void) | null = null;
+  let pending: ((windows: Array<{ id: number; title?: string; pid?: number; minimized?: boolean }>) => void) | null = null;
   child.stdout.on('data', (chunk: Buffer) => {
     buffer = Buffer.concat([buffer, chunk]);
     while (buffer.length >= 5) {
@@ -260,7 +263,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
       buffer = buffer.subarray(5 + len);
       if (kind !== 0) continue;
       try {
-        const msg = JSON.parse(body.toString('utf8')) as { type?: string; windows?: Array<{ id: number; title?: string; pid?: number }> };
+        const msg = JSON.parse(body.toString('utf8')) as { type?: string; windows?: Array<{ id: number; title?: string; pid?: number; minimized?: boolean }> };
         if (msg.type === 'windows') {
           const resolve = pending;
           pending = null;
@@ -271,7 +274,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
       }
     }
   });
-  const ask = (timeoutMs: number): Promise<Array<{ id: number; title?: string; pid?: number }> | null> =>
+  const ask = (timeoutMs: number): Promise<Array<{ id: number; title?: string; pid?: number; minimized?: boolean }> | null> =>
     new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending = null;
@@ -287,7 +290,7 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
   try {
     for (const w of (await ask(12_000)) ?? []) {
       if (typeof w.pid !== 'number' || !w.pid || isDevtoolsWindow(w.title)) continue;
-      found.set(w.id, { id: w.id, title: w.title || `#${w.id}`, pid: w.pid });
+      found.set(w.id, { id: w.id, title: w.title || `#${w.id}`, pid: w.pid, minimized: w.minimized === true });
     }
   } finally {
     child.stdin.end();
@@ -319,17 +322,38 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
     if (!/--remote-debugging-port=/.test(command) || /weave-screen-/.test(command)) continue;
     const port = await cdpPortOf(command);
     if (!port || out.some((c) => c.port === port)) continue;
-    const label = await cdpLabel(port);
-    if (!label) continue;
+    const probe = await cdpProbe(port);
+    if (probe.reachable && !probe.label) continue;
     cdpPids.add(pid);
-    out.push({ kind: 'cdp', key: `cdp:${port}`, label, pid, port });
+    if (!probe.reachable) {
+      out.push({
+        kind: 'cdp',
+        key: `cdp:${port}`,
+        label: `CDP :${port}`,
+        pid,
+        port,
+        status: 'unavailable',
+        reason: 'cdp-unreachable',
+      });
+      continue;
+    }
+    out.push({ kind: 'cdp', key: `cdp:${port}`, label: probe.label!, pid, port });
   }
 
   const windowPids = new Set<number>();
-  for (const w of windows) {
+  const orderedWindows = [...windows].sort(
+    (a, b) => Number(a.minimized === true) - Number(b.minimized === true),
+  );
+  for (const w of orderedWindows) {
     if (cdpPids.has(w.pid) || windowPids.has(w.pid)) continue;
     windowPids.add(w.pid);
-    out.push({ kind: 'pid', key: `pid:${w.pid}`, label: w.title, pid: w.pid });
+    out.push({
+      kind: 'pid',
+      key: `pid:${w.pid}`,
+      label: w.title,
+      pid: w.pid,
+      ...(w.minimized ? { status: 'unavailable' as const, reason: 'window-minimized' } : {}),
+    });
   }
 
   const hasBrowser = (await findBrowser()) !== null;

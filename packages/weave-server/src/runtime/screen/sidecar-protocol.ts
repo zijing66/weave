@@ -11,6 +11,7 @@ export interface WindowInfo {
   id: number;
   title: string;
   pid?: number;
+  minimized?: boolean;
 }
 
 export interface SidecarEndpoint {

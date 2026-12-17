@@ -5,7 +5,7 @@ import type { ScreenTarget } from '@/components/popup/core/screen-target';
 import { beginPreviewPicker, usePreviewTargets } from '@/lib/preview-targets-store';
 import { useT } from '@/i18n/I18nProvider';
 import { PreviewPickerDialog } from '@/components/preview/PreviewPickerDialog';
-import { screenTargetOfCandidate } from '@/components/preview/preview-target';
+import { previewUnavailableKey, screenTargetOfCandidate } from '@/components/preview/preview-target';
 
 /**
  * 画面选择器：现扫全机可预览的目标（浏览器页面、窗口、本机网页服务）。
@@ -50,6 +50,9 @@ export function LocalPreviewPicker({
           ),
         label: c.label,
         meta: kindLabel(c.kind),
+        status: c.status ?? 'ok',
+        statusText:
+          c.status === 'unavailable' ? t(previewUnavailableKey(c.reason)) : t('preview.available'),
         onClick: () => onPick(screenTargetOfCandidate(c)),
       }))}
       zIndex={70}

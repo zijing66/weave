@@ -1,6 +1,7 @@
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { usePreviewTargets } from '@/lib/preview-targets-store';
+import { previewableTargetCount } from '@/components/preview/preview-target';
 import { openPreviewWall } from '@/components/preview-wall-store';
 import { Globe, Monitor, Settings } from 'lucide-react';
 import { PopupWindowsPanel } from '@/components/popup/compose/PopupWindowsPanel';
@@ -19,7 +20,7 @@ export function GlobalConfigCard({
 }) {
   const t = useT();
   const { targets: previewTargets } = usePreviewTargets();
-  const previewCount = previewTargets?.length ?? 0;
+  const previewCount = previewableTargetCount(previewTargets);
   return (
     <>
       {/* 全局配置 */}

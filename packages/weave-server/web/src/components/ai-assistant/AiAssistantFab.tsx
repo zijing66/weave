@@ -117,8 +117,8 @@ export function AiAssistantFab({
           移动端无 hover：开关只靠点浮球与点外部收起（onMouseLeave 只是桌面加成）。
           贴顶时 flex-col-reverse 翻转，子按钮改从浮球下方长出（不出屏顶）。 */}
       <div
-        className={`flex flex-col items-center gap-1.5 overflow-hidden transition-[max-height,opacity] duration-300 ease-out ${
-          fabOpen ? 'max-h-40 opacity-100' : 'max-h-0 opacity-0'
+        className={`flex flex-col items-center gap-1.5 transition-[max-height,opacity] duration-300 ease-out ${
+          fabOpen ? 'max-h-40 opacity-100 overflow-visible' : 'max-h-0 overflow-hidden opacity-0'
         } ${fabPos.bottom > window.innerHeight - 200 ? 'flex-col-reverse' : ''}`}
         aria-hidden={!fabOpen}
       >

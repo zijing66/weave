@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { targetKeyOf } from '@/components/popup/core/screen-target';
-import { screenTargetOfCandidate, screenTargetOfRemote } from '../preview-target';
+import {
+  previewableTargetCount,
+  previewUnavailableKey,
+  screenTargetOfCandidate,
+  screenTargetOfRemote,
+} from '../preview-target';
 
 describe('预览目标构造', () => {
   it('本机候选按类型映射画面源，cdp 走 jpeg', () => {
@@ -40,5 +45,25 @@ describe('预览目标构造', () => {
       source: 'browser',
     });
     expect(targetKeyOf(target)).toBe('peer-1|0|inst-1');
+  });
+
+  it('不可用原因映射到文案键，不可用目标不计入角标', () => {
+    expect(previewUnavailableKey('window-minimized')).toBe('preview.unavailableMinimized');
+    expect(previewUnavailableKey('permission-denied: nope')).toBe('preview.unavailablePermission');
+    expect(previewUnavailableKey('cdp-unreachable')).toBe('preview.unavailableCdp');
+    expect(previewUnavailableKey('Debug port is not reachable')).toBe('preview.unavailableCdp');
+    expect(previewUnavailableKey('Target process is not running')).toBe('preview.unavailableProcess');
+    expect(previewUnavailableKey('capture-failed: boom')).toBe('preview.unavailableCapture');
+    expect(previewUnavailableKey('No supported browser found')).toBe('preview.unavailableBrowser');
+    expect(previewUnavailableKey('something else')).toBe('preview.unavailable');
+
+    expect(
+      previewableTargetCount([
+        { kind: 'cdp', key: 'cdp:1', label: 'A' },
+        { kind: 'pid', key: 'pid:2', label: 'B', status: 'unavailable', reason: 'window-minimized' },
+        { kind: 'url', key: 'url:x', label: 'C', status: 'ok' },
+      ]),
+    ).toBe(2);
+    expect(previewableTargetCount(null)).toBe(0);
   });
 });

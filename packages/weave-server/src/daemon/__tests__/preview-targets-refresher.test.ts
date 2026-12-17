@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { DataBus, type DataFrame } from '../data-bus.js';
-import { PreviewTargetsRefresher } from '../preview-targets-refresher.js';
+import { applyPreviewHealth, PreviewTargetsRefresher } from '../preview-targets-refresher.js';
 import type { PreviewCandidate } from '../../runtime/screen/discover.js';
 
 function collect(bus: DataBus): DataFrame[] {
@@ -118,6 +118,60 @@ describe('PreviewTargetsRefresher', () => {
     broken = false;
     await refresher.tick();
     expect(frames).toHaveLength(1);
+    refresher.stop();
+  });
+
+  it('发现探测能判定的原因以新一轮发现为准（窗口恢复即清掉旧失败）', () => {
+    expect(
+      applyPreviewHealth([{ kind: 'pid', key: 'pid:1', label: 'Win', pid: 1 }], () => ({
+        status: 'unavailable',
+        reason: 'window-minimized',
+      })),
+    ).toEqual([{ kind: 'pid', key: 'pid:1', label: 'Win', pid: 1 }]);
+    expect(
+      applyPreviewHealth([{ kind: 'pid', key: 'pid:1', label: 'Win', pid: 1 }], () => ({
+        status: 'unavailable',
+        reason: 'permission-denied: nope',
+      })),
+    ).toEqual([
+      { kind: 'pid', key: 'pid:1', label: 'Win', pid: 1, status: 'unavailable', reason: 'permission-denied: nope' },
+    ]);
+  });
+
+  it('采集器健康态覆盖发现结果，变化即推快照不重扫', async () => {
+    const bus = new DataBus();
+    const frames = collect(bus);
+    const snapshot = vi.fn(async () => [t1]);
+    let health: { status: 'ok' | 'unavailable'; reason?: string; at?: number } | null = null;
+    let notify: (() => void) | null = null;
+    const refresher = new PreviewTargetsRefresher(snapshot, bus, {
+      intervalMs: 60_000,
+      healthOf: () => health,
+      subscribeHealth: (listener) => {
+        notify = listener;
+        return () => {
+          notify = null;
+        };
+      },
+    });
+    refresher.start();
+
+    await refresher.tick();
+    expect(frames[0]?.payload).toEqual({ targets: [t1] });
+
+    health = { status: 'unavailable', reason: 'window-minimized', at: Date.now() + 1_000 };
+    notify?.();
+    expect(frames).toHaveLength(2);
+    expect(frames[1]?.payload).toEqual({
+      targets: [{ ...t1, status: 'unavailable', reason: 'window-minimized' }],
+    });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+
+    health = { status: 'ok', at: Date.now() + 2_000 };
+    notify?.();
+    expect(frames).toHaveLength(3);
+    expect(frames[2]?.payload).toEqual({ targets: [{ ...t1, status: 'ok' }] });
+    expect(snapshot).toHaveBeenCalledTimes(1);
     refresher.stop();
   });
 });

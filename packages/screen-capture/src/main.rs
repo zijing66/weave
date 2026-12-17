@@ -159,7 +159,12 @@ fn windows_json(roots: &[u32]) -> Vec<Value> {
         .into_iter()
         .map(|(_, t)| {
             let Target::Window(w) = &t else { return json!(null) };
-            json!({ "id": w.id, "title": w.title, "pid": platform::window_pid(&t) })
+            json!({
+                "id": w.id,
+                "title": w.title,
+                "pid": platform::window_pid(&t),
+                "minimized": platform::window_minimized(&t),
+            })
         })
         .collect()
 }

@@ -6,6 +6,7 @@ import { BrowserCapture } from './browser-capture.js';
 import { DesktopCapture, type WindowInfo } from './desktop-capture.js';
 import { sidecarBinaryPath } from './binary.js';
 import { previewSettingsFor } from './settings.js';
+import { setScreenTargetHealth } from './lifecycle.js';
 import type { CaptureStatus, ScreenCapture, ScreenSource, ScreenTargetSpec } from './types.js';
 
 /**
@@ -110,7 +111,15 @@ export async function attachViewer(
   spec: ScreenTargetSpec,
   viewer: ScreenViewer,
 ): Promise<{ status: CaptureStatus }> {
-  const entry = await ensureEntry(deps, projectId, key, spec);
+  let entry: CaptureEntry;
+  try {
+    entry = await ensureEntry(deps, projectId, key, spec);
+  } catch (e) {
+    if (!(e instanceof ScreenError && (e.status === 429 || e.status === 404))) {
+      setScreenTargetHealth(key, 'unavailable', e instanceof Error ? e.message : 'capture failed');
+    }
+    throw e;
+  }
   if (entry.viewers.size >= MAX_VIEWERS_PER_CAPTURE) {
     throw new ScreenError(429, 'too many viewers on this instance');
   }
@@ -320,6 +329,11 @@ async function ensureEntry(
   };
   const onStatus = (status: CaptureStatus, detail?: string): void => {
     entry.status = status;
+    if (status === 'failed' || status === 'closed' || status === 'stalled') {
+      setScreenTargetHealth(entry.instanceId, 'unavailable', detail ?? status);
+    } else {
+      setScreenTargetHealth(entry.instanceId, 'ok');
+    }
     for (const state of entry.viewers.values()) state.viewer.sendStatus(status, detail);
     if (status === 'closed' || status === 'failed') {
       // 采集进程没了：摘账，下一次 attach 重建。

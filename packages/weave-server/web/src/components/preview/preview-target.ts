@@ -1,5 +1,6 @@
 import type { PreviewCandidate } from '@/lib/api';
 import type { ScreenTarget } from '@/components/popup/core/screen-target';
+import type { MessageKey } from '@/i18n/dict';
 
 export type PreviewSource = NonNullable<ScreenTarget['source']>;
 
@@ -21,6 +22,35 @@ export function screenTargetOfCandidate(candidate: PreviewCandidate): ScreenTarg
     source,
     transport: source === 'cdp' ? 'jpeg' : undefined,
   };
+}
+
+/** 可预览目标数（不可用目标不计入角标）。 */
+export function previewableTargetCount(targets: readonly PreviewCandidate[] | null): number {
+  return targets?.filter((target) => target.status !== 'unavailable').length ?? 0;
+}
+
+/** 不可用原因 → i18n 文案键。 */
+export function previewUnavailableKey(reason?: string): MessageKey {
+  const text = reason ?? '';
+  if (text.startsWith('window-minimized')) return 'preview.unavailableMinimized';
+  if (text.startsWith('permission-denied')) return 'preview.unavailablePermission';
+  if (text.startsWith('cdp-unreachable') || text.startsWith('Debug port is not reachable') || text.includes('CDP')) {
+    return 'preview.unavailableCdp';
+  }
+  if (text.includes('process is not running')) return 'preview.unavailableProcess';
+  if (text.startsWith('http-unreachable')) return 'preview.unavailableHttp';
+  if (text.includes('browser')) return 'preview.unavailableBrowser';
+  if (
+    text.startsWith('capture-') ||
+    text.startsWith('Window capture') ||
+    text.startsWith('sidecar') ||
+    text.includes('heartbeat') ||
+    text.startsWith('window-gone') ||
+    text.startsWith('captured window')
+  ) {
+    return 'preview.unavailableCapture';
+  }
+  return 'preview.unavailable';
 }
 
 /** 远程预览实例 → 画面目标。 */
