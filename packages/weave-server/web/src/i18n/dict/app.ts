@@ -27,7 +27,6 @@ export const appZh = {
   'app.syncAll': '全部同步',
   'app.scopeCoverageTooltip':
     '同步覆盖 Skills、MCP、单文件资产与 init 生成物；会进 git 的 init 文件（如 CLAUDE.md）只提示不代写，需在终端跑 weave init。不含状态栏。',
-  'app.scopeCoverageChip': '覆盖 Skills · MCP · 资源管理 · init 生成物',
   'app.selectProject': '请选择一个项目',
   'app.openMarket': '资源市场',
   'app.openFileBrowser': '浏览文件',
@@ -465,7 +464,6 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'app.syncAll': 'Sync all',
   'app.scopeCoverageTooltip':
     'Sync covers Skills, MCP, single-file assets and init artefacts; init files that enter git (e.g. CLAUDE.md) are only flagged — run `weave init` in a terminal. Excludes the statusline.',
-  'app.scopeCoverageChip': 'Covers Skills · MCP · resources · init artefacts',
   'app.selectProject': 'Select a project',
   'app.openMarket': 'Resource market',
   'app.openFileBrowser': 'Browse files',

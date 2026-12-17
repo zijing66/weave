@@ -48,14 +48,6 @@ export function ProjectHeader({
         handleSyncAll={handleSyncAll}
         runInitWithFeedback={runInitWithFeedback}
       />
-      {!globalMode && selected && (
-        <span
-          className="shrink-0 hidden lg:inline-flex rounded-full bg-neutral-800/60 text-neutral-500 px-2.5 py-1 text-11"
-          title={t('app.scopeCoverageTooltip')}
-        >
-          {t('app.scopeCoverageChip')}
-        </span>
-      )}
     </div>
   );
 }
