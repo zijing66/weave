@@ -1,5 +1,5 @@
 import type { AssetEntry, AssetScope, FileAssetUpdate } from '@/lib/api';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { useT } from '@/i18n/I18nProvider';
 import { FileAssetTree } from '@/components/FileAssetTree';
 import { PackageX } from 'lucide-react';
@@ -26,13 +26,14 @@ export function CategoryFilesView({
   homeDir: string | null;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   if (!isGlobal) {
     if (treeAssets.length === 0) {
       return runtimeTab !== 'all' ? (
         <RuntimePlaceholder
           harness={runtimeTab}
           text={t('category.emptyFilesOtherHarness', {
-            harness: harnessUiOf(runtimeTab).label,
+            harness: catalog.labelOf(runtimeTab),
           })}
         />
       ) : (

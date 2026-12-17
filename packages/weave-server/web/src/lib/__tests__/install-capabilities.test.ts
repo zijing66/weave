@@ -25,6 +25,14 @@ const table: InstallCapabilities = {
   },
   statusline: [{ harness: 'claude', tui: 'injectable', segments: ['project', 'model'] }],
   config: ['claude'],
+  harnesses: [],
+  statuslineVocabulary: {
+    namedColors: ['gray', 'red'],
+    segmentTokens: {},
+    segmentDefaultFormat: {},
+    contextStyleFormat: {},
+    version: '0.0.0',
+  },
 };
 
 describe('canInstall', () => {

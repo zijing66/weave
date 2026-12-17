@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AssetAgent, AssetScope, ProjectRow } from '@/lib/api';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { Combobox } from '@/components/ui/combobox';
@@ -21,6 +21,7 @@ export function BulkInstallSlider({
   loading: boolean;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const [target, setTarget] = useState<string>('__global__');
   const [agent, setAgent] = useState<AssetAgent | undefined>(harnesses[0]);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -41,7 +42,7 @@ export function BulkInstallSlider({
                 activeAgent === h ? 'bg-neutral-700 text-neutral-100' : 'text-neutral-500 hover:text-neutral-300',
               )}
             >
-              {harnessUiOf(h).label}
+              {catalog.labelOf(h)}
             </button>
           ))}
         </div>

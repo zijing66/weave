@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { HarnessLifecycle } from '@weavecode/core/harness';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
@@ -9,7 +8,8 @@ import { useMediaQuery } from '@/lib/use-media-query';
 import { useTheme } from '@/lib/theme';
 import { useSessionActivity } from './use-session-activity';
 import { useActionFeedback } from '@/lib/action-feedback';
-import { HARNESS_LIFECYCLE } from './lifecycle';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
+import type { HarnessDescriptor } from '@/lib/api';
 import { useSessionStatus } from './session-status-store';
 import { setConvScreenOpen } from '@/lib/conv-screen';
 import { useSessionScopeOrNull } from './session-scope';
@@ -48,7 +48,23 @@ import type { SessionMessagesProps } from './session-messages-props';
  * 不新开轮询。两种形态共用同一份面板：任务视图右栏嵌入（`embedded`，事件链
  * 改从头部那枚按钮开弹窗），编排画布仍是浮窗。
  */
-export function SessionMessages({
+export function SessionMessages(props: SessionMessagesProps) {
+  const t = useT();
+  const catalog = useHarnessCatalog();
+  const descriptor = catalog.get(props.capability.harness);
+  if (!descriptor) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-xs text-neutral-500">
+        {catalog.settled
+          ? t('hooks.loadFailed', { error: String(catalog.error ?? props.capability.harness) })
+          : t('hooks.loading')}
+      </div>
+    );
+  }
+  return <SessionMessagesContent {...props} descriptor={descriptor} />;
+}
+
+function SessionMessagesContent({
   sessionId,
   projectId,
   label,
@@ -72,7 +88,8 @@ export function SessionMessages({
   onFrameClose,
   headerCursor,
   paneTerminal,
-}: SessionMessagesProps) {
+  descriptor,
+}: SessionMessagesProps & { descriptor: HarnessDescriptor }) {
   const t = useT();
   const { show } = useToast();
   const fb = useActionFeedback();
@@ -115,13 +132,11 @@ export function SessionMessages({
   );
   const asking = pane ? paneEntry != null : questions.has(sessionId);
   const answerPending = pane ? asking : answerPendingProp ?? false;
-  const lifecycle: HarnessLifecycle = HARNESS_LIFECYCLE[capability.harness];
   // 对话数据域：翻页/SSE 增量/投递认领/贴底跟随（数据形状与刷新节奏都在 hook 里）
   const conv = useConvThread({
     sessionId,
     projectId,
-    lifecycle,
-    harness: capability.harness,
+    descriptor,
     sessionStatus: pane ? scope?.status : statuses.get(sessionId),
     answerPending: answerPending === true,
     minimized,
@@ -229,7 +244,7 @@ export function SessionMessages({
   // 会话控制面（执行模式/模型/effort）：显示恒为「最后已知」，切换只标本地乐观态
   const controls = useSessionControls({
     sessionId,
-    harness: capability.harness,
+    descriptor,
     sessionRow: sessionRow ?? undefined,
     modelCatalog,
     fb,

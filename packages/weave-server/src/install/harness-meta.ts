@@ -11,11 +11,18 @@ import {
 } from '@weavecode/core';
 import { FILE_ASSET_SPECS, FILE_ASSET_CATEGORIES, type FileAssetCategory } from './file-assets.js';
 import {
+  CONTEXT_STYLE_FORMAT,
+  NAMED_COLORS,
+  SEGMENT_DEFAULT_FORMAT,
+  SEGMENT_TOKENS,
+} from '@weavecode/harness';
+import {
   assetSurfaces,
   configSurfaces,
   harnessDisplayName,
   statuslineSurfaces,
 } from '../surfaces.js';
+import { WEAVE_VERSION } from '../version.js';
 
 /** 安装范围（与 InstallBody.scope 同形；`local` = 宿主项目私有段、`user` = 个人全局配置面）。 */
 export type InstallScope = ToolScope;
@@ -72,6 +79,15 @@ export interface HarnessDescriptor {
   sessionControl: HarnessSessionControl;
 }
 
+/** statusline 配置词表（web 面板与预览渲染的运行时事实源；类型归 harness）。 */
+export interface StatuslineVocabulary {
+  namedColors: string[];
+  segmentTokens: Record<string, string[]>;
+  segmentDefaultFormat: Record<string, string>;
+  contextStyleFormat: Record<string, string>;
+  version: string;
+}
+
 /** `GET /capabilities` 响应体（web 镜像于 api.ts，唯一事实源在这里）。 */
 export interface InstallCapabilities {
   categories: Record<InstallCategory, CategoryCapability>;
@@ -80,6 +96,8 @@ export interface InstallCapabilities {
   config: Harness[];
   /** 全部已注册 harness 的元数据 descriptor（按注册顺序）。 */
   harnesses: HarnessDescriptor[];
+  /** statusline 块词表/颜色/格式模板与版本号——web 不再手抄第二份。 */
+  statuslineVocabulary: StatuslineVocabulary;
 }
 
 function harnessDescriptor(harness: Harness, order: number): HarnessDescriptor {
@@ -170,5 +188,14 @@ export function installCapabilities(): InstallCapabilities {
     statusline,
     config: configSurfaces().map((c) => c.harness),
     harnesses: HARNESS_KEYS.map((harness, order) => harnessDescriptor(harness, order)),
+    statuslineVocabulary: {
+      namedColors: [...NAMED_COLORS],
+      segmentTokens: Object.fromEntries(
+        Object.entries(SEGMENT_TOKENS).map(([k, v]) => [k, [...v]]),
+      ),
+      segmentDefaultFormat: { ...SEGMENT_DEFAULT_FORMAT },
+      contextStyleFormat: { ...CONTEXT_STYLE_FORMAT },
+      version: WEAVE_VERSION,
+    },
   };
 }

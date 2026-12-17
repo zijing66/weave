@@ -35,7 +35,7 @@ import { FrontmatterCard } from '@/components/FrontmatterCard';
 import { MobileFadePanels } from '@/components/FileColumnsBrowser';
 import { Resizer } from '@/components/Resizer';
 import { useMediaQuery } from '@/lib/use-media-query';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 
 type FileNode = { type: 'file'; file: AssetEntry };
 type DirNode = { type: 'dir'; name: string; path: string; children: TreeNode[] };
@@ -232,6 +232,7 @@ export function SkillDetailDrawer({
   footerHint?: string;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   // 抽屉宽（比例 × 视口宽，localStorage 存比例）：拖左缘分隔条调整；<lg 恒全宽。
   const [drawerRatio, setDrawerRatio] = useState<number>(() => {
@@ -393,7 +394,7 @@ export function SkillDetailDrawer({
   const isMarkdown = selected?.relPath.toLowerCase().endsWith('.md') ?? false;
   const parsed = content != null && isMarkdown ? splitFrontmatter(content) : null;
   const isPlugin = source?.endsWith('-plugin') ?? false;
-  const runtimeLabel = source ? harnessUiOf(skillSourceRuntime(source)).label : '';
+  const runtimeLabel = source ? catalog.labelOf(skillSourceRuntime(source)) : '';
   // 项目级 skill 的落面根目录（footer 提示用）：取服务端给的 relPath 首段，不写死。
   const skillRoot = files[0]?.relPath.split('/')[0] ?? '';
 
@@ -619,7 +620,7 @@ export function SkillDetailDrawer({
           <>
             <Folder className="h-3 w-3" />
             {t('skillDetail.projectScopeHint', {
-              root: skillRoot || (agent ? harnessUiOf(agent).label : ''),
+              root: skillRoot || (agent ? catalog.labelOf(agent) : ''),
             })}
           </>
         ) : readOnly ? (

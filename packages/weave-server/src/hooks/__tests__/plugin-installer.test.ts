@@ -33,7 +33,7 @@ async function writeSourcePlugin(root: string, id: string, extra: Record<string,
     JSON.stringify([
       {
         name: 'r',
-        source: { kind: 'claude-event', event: 'Stop' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'Stop' },
         handler: { type: 'manual', template: 'x' },
       },
     ]),

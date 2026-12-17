@@ -5,7 +5,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { InitHarnessDialog, pendingHarnessesOf } from '@/components/InitHarnessDialog';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { DirectoryPickerModal } from '@/components/DirectoryPickerModal';
 
 /** init 真落档的 harness（「已接入」事实；inferred 回落行不算）。 */
@@ -26,6 +26,7 @@ export function useInitHarnessFlow({
   const t = useT();
   const { show } = useToast();
   const fb = useActionFeedback();
+  const catalog = useHarnessCatalog();
   const [initHarnessFor, setInitHarnessFor] = useState<ProjectRow | null>(null);
 
   const runInitFor = useCallback(
@@ -46,14 +47,14 @@ export function useInitHarnessFlow({
   const openInitHarness = useCallback(
     (p: ProjectRow) => {
       const existing = integratedIdsOf(p);
-      const pending = pendingHarnessesOf(HARNESS_ORDER, existing);
+      const pending = pendingHarnessesOf(catalog.order, existing);
       if (pending.length === 0) {
         show('info', t('project.initHarnessNone'));
         return;
       }
       setInitHarnessFor(p);
     },
-    [show, t],
+    [show, t, catalog.order],
   );
   const openInitHarnessFor = useCallback((p: ProjectRow) => setInitHarnessFor(p), []);
   const closeInitHarness = useCallback(() => setInitHarnessFor(null), []);
@@ -80,6 +81,7 @@ export function useInitHarnessFlow({
 export type InitHarnessFlow = ReturnType<typeof useInitHarnessFlow>;
 
 export function InitHarnessDialogHost({ flow }: { flow: InitHarnessFlow }) {
+  const catalog = useHarnessCatalog();
   const project = flow.initHarnessFor;
   if (!project) return null;
   const existing = integratedIdsOf(project);
@@ -87,7 +89,7 @@ export function InitHarnessDialogHost({ flow }: { flow: InitHarnessFlow }) {
     <InitHarnessDialog
       projectName={project.name}
       existing={existing}
-      initial={pendingHarnessesOf(HARNESS_ORDER, existing)}
+      initial={pendingHarnessesOf(catalog.order, existing)}
       onClose={flow.closeInitHarness}
       onConfirm={(harnesses) => flow.confirmInitHarness(project, harnesses)}
     />

@@ -3,7 +3,17 @@ import type { HookDispatch, HookEventRow } from '@/lib/api';
 import { summarizeEvent } from '@/lib/hook-payload';
 import type { LifecycleGroup } from '@/components/tasks/build-lifecycle-groups';
 import { layoutMindmap } from './LifecycleMindmap';
-import { HARNESS_LIFECYCLE } from './tasks/lifecycle';
+
+const CLAUDE_LIFECYCLE = {
+  open: 'UserPromptSubmit',
+  turnStart: [],
+  close: ['Stop', 'StopFailure'],
+  closeFailed: ['StopFailure'],
+  sessionMarkers: ['SessionStart', 'SessionEnd'],
+  subagentStop: 'SubagentStop',
+  questionTools: ['AskUserQuestion', 'ExitPlanMode'],
+  sessionExit: 'SessionEnd',
+};
 
 const ev = (id: number, eventType = 'PostToolUse', payload = '{}'): HookEventRow => ({
   id,
@@ -76,7 +86,7 @@ const layout = (
   expanded: Parameters<typeof layoutMindmap>[1],
   ruleInfo: Parameters<typeof layoutMindmap>[2] = new Map(),
   sessionModel?: string,
-) => layoutMindmap(groups, expanded, ruleInfo, sessionModel, HARNESS_LIFECYCLE.claude);
+) => layoutMindmap(groups, expanded, ruleInfo, sessionModel, CLAUDE_LIFECYCLE);
 
 describe('layoutMindmap', () => {
   it('折叠态：每组一个 depth0 节点，叶子 y 顺序占槽', () => {

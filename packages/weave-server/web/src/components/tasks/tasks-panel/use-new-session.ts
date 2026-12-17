@@ -4,7 +4,7 @@ import type { Harness } from '@weavecode/core/harness';
 import { useT } from '@/i18n/I18nProvider';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { AwaitGate } from '@/lib/await-gate';
-import { HARNESS_LIFECYCLE } from '../lifecycle';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 
 export function useNewSession({
   projectId,
@@ -30,6 +30,7 @@ export function useNewSession({
   clearNameFilter: () => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
 
   /** 等新会话行落进列表（或超时）：新建会话的 loading 挂到这时为止——spawn 是异步的
    *  （新窗 pane 起来、宿主再发 SessionStart 才落行），POST 一返回就收圈等于
@@ -81,13 +82,13 @@ export function useNewSession({
           }
           const known = new Set((sessionsRef.current ?? []).map((s) => s.sessionId));
           await api.startProjectSession(projectId, harness, opts.worktree);
-          if (harness && HARNESS_LIFECYCLE[harness].sessionMarkers.length === 0) return;
+          if (harness && catalog.get(harness)?.lifecycle.sessionMarkers.length === 0) return;
           await waitNewSession(known);
         },
         { fail: (e) => t('tasks.newSessionFailed', { error: errorText(e) }) },
       );
     },
-    [fb, projectId, t, waitNewSession, webMode, isDesktop, firstTurnHarnesses, clearNameFilter, gate, sessionsRef, setSelectedId, setPaneOpen],
+    [fb, projectId, t, waitNewSession, webMode, isDesktop, firstTurnHarnesses, clearNameFilter, gate, sessionsRef, setSelectedId, setPaneOpen, catalog],
   );
 
   /** 起会话在途（spawn 要几秒）：按钮同置灰——只转圈不禁用的话，看着像没反应又点一次。

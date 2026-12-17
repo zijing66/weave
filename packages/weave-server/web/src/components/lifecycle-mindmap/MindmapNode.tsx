@@ -10,7 +10,8 @@ import {
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
-import { isCompactionEnd } from '@/components/tasks/lifecycle';
+import { isCompactionEnd } from '@/lib/harness-catalog-core';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { LaidNode } from './layout';
 import { ModelTag, StatusDot, tagCls } from './node-atoms';
@@ -38,6 +39,7 @@ export const RunningGroupsCtx = createContext<ReadonlySet<string>>(new Set());
 
 export function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const runningGroups = useContext(RunningGroupsCtx);
   const { node, flash, onToggle, onOpenDetail, answerable, onOpenAnswer } = data;
   const chevron = node.expandable ? (
@@ -130,7 +132,7 @@ export function MindmapNode({ data }: NodeProps<MindmapFlowNode>) {
     const e = node.event;
     const isSub = node.kind === 'subagent';
     const summary = summarizeEvent(e);
-    const compacted = isCompactionEnd(e.source, e.eventType, rawOf(e).source);
+    const compacted = isCompactionEnd(catalog.get(e.source)?.compaction, e.eventType, rawOf(e).source);
     body = (
       <>
         <span className="flex flex-wrap items-center gap-1">

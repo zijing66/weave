@@ -13,7 +13,7 @@ import {
   type InstallCapabilities,
 } from '@/lib/api';
 import type { EnableOverride, ToolScope } from '@weavecode/core/tool';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { useT } from '@/i18n/I18nProvider';
 import type { OpenDetailFn } from '@/components/SkillGrid';
 import { StatuslinePanel } from '@/components/StatuslinePanel';
@@ -116,6 +116,7 @@ export function CategoryDetail({
   const isGlobal = mode === 'global';
   const scope: AssetScope = isGlobal ? 'user' : 'project';
   const t = useT();
+  const catalog = useHarnessCatalog();
 
   // Harness-tool tab: globally effective skills differ per tool, so the asset
   // categories filter by runtime instead of mixing them. 默认取项目已接入 harness
@@ -291,7 +292,7 @@ export function CategoryDetail({
         <RuntimePlaceholder
           harness={runtimeTab}
           text={t('category.personalizationUnsupported', {
-            harness: harnessUiOf(runtimeTab).label,
+            harness: catalog.labelOf(runtimeTab),
           })}
         />
       )}

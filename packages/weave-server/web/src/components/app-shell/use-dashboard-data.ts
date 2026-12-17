@@ -9,6 +9,7 @@ import {
   type StatuslineSource,
 } from '@/lib/api';
 import { useToast } from '@/components/Toast';
+import { CAPABILITIES_QUERY } from '@/lib/harness-catalog';
 
 export const projectAssetsKey = (projectId: number) => ['project-assets', projectId] as const;
 export const projectMcpKey = (projectId: number) => ['project-mcp', projectId] as const;
@@ -16,13 +17,6 @@ export const globalSkillsKey = (projectId: number) => ['global-skills', projectI
 export const pluginStateKey = (projectId: number) => ['plugin-state', projectId] as const;
 export const statuslineKey = (projectId: number) => ['statusline', projectId, null] as const;
 export const globalFileAssetsKey = ['global-file-assets'] as const;
-
-const CAPABILITIES_QUERY = {
-  queryKey: ['capabilities'] as const,
-  queryFn: () => api.capabilities(),
-  staleTime: Infinity,
-  retry: false,
-};
 
 const FACTORY_STATUS_QUERY = {
   queryKey: ['factory-status'] as const,

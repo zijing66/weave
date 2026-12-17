@@ -1,4 +1,4 @@
-import { normalizeHookRuleSource, type HookRule } from '@/lib/api';
+import type { HookRule } from '@/lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -23,7 +23,7 @@ export function RuleRow({
   const t = useT();
   const tools = rule.filter.toolNames ?? [];
   const globs = rule.filter.pathGlobs ?? [];
-  const src = normalizeHookRuleSource(rule.source);
+  const src = rule.source;
   const eventLabel = src.kind === 'webhook' ? src.routeId : src.event;
   const HandlerIcon = HANDLER_ICONS[rule.handler.type];
   return (

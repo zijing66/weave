@@ -15,9 +15,10 @@
 
 import { createSpritePlayer, GAZE_ROW, SPRITE_GRID, type PetAnimation } from './sprite';
 import { deriveSessionStatus } from '@/components/tasks/session-status';
+import { catalogOf, type HarnessCatalog } from '@/lib/harness-catalog-core';
 import { refreshAuth } from '@/lib/auth';
 import { subscribeHook, subscribePush } from '@/lib/sse';
-import { type SessionRow as ApiSessionRow, type HookDispatch } from '@/lib/api';
+import { type SessionRow as ApiSessionRow, type HookDispatch, type InstallCapabilities } from '@/lib/api';
 
 const API_BASE = '/api';
 
@@ -91,7 +92,7 @@ function aggregate(
         (dispatchBySession.get(s.sessionId) ?? [])[0]?.status === 'timeout',
       turnOpen: s.turnOpen,
       interruptedAt: s.interruptedAt ?? undefined,
-      harness: (s.harness ?? undefined) as never,
+      compaction: s.harness ? harnessCatalog.get(s.harness)?.compaction : undefined,
       now,
     });
   const failedLatest = new Map<string, string>(); // sessionId → startedAt
@@ -169,6 +170,7 @@ async function fetchJson<T>(path: string): Promise<T | null> {
 let sessions: SessionRow[] = [];
 let dispatches: HookDispatch[] = [];
 let questions: PendingQuestionEntry[] = [];
+let harnessCatalog: HarnessCatalog = catalogOf(null, { settled: false });
 /** dispatch.started 帧已见、API 还没确认的会话（乐观置位，与列表 overlay 同思路）：
  *  聚合判据并进「运行中」，refreshSessions 回来即清（落库 dispatch 已可查）。 */
 const pendingRunning = new Set<string>();
@@ -206,8 +208,13 @@ async function refreshQuestions(): Promise<void> {
   if (q) questions = q.questions;
 }
 
+async function refreshCapabilities(): Promise<void> {
+  const c = await fetchJson<InstallCapabilities>('/capabilities');
+  if (c) harnessCatalog = catalogOf(c, { settled: true });
+}
+
 async function refreshAll(): Promise<void> {
-  await Promise.all([refreshSessions(), refreshDispatches(), refreshQuestions()]);
+  await Promise.all([refreshSessions(), refreshDispatches(), refreshQuestions(), refreshCapabilities()]);
 }
 
 /**

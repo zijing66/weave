@@ -44,7 +44,7 @@ describe('buildMirrorDoc：只投影 hook 本地可裁决的 inject 规则', () 
       name,
       projectId: over.projectId === undefined ? null : over.projectId,
       priority: over.priority ?? 0,
-      source: { kind: 'claude-event', event: over.event ?? 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: over.event ?? 'PostToolUse' },
       filter: over.filter ?? {},
       handler: { type: 'inject', template: over.template ?? `t ${name}` },
     });
@@ -58,14 +58,14 @@ describe('buildMirrorDoc：只投影 hook 本地可裁决的 inject 规则', () 
     registry.create({
       name: 'manual-rule',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'manual', template: 'x' },
     });
     registry.create({
       name: 'disabled',
       enabled: false,
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'inject', template: 'x' },
     });
     registry.create({

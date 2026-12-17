@@ -1,11 +1,11 @@
 import type { Harness } from '@weavecode/core/harness';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useT } from '@/i18n/I18nProvider';
 import { AgentBadge } from '@/components/AgentBadge';
 import { Code2 } from 'lucide-react';
-import { RUNTIME_TABS, VIEWS, type ResourceView, type RuntimeTab } from './category-types';
+import { VIEWS, type ResourceView, type RuntimeTab } from './category-types';
 
 export function RuntimeTabs({
   runtimeTab,
@@ -15,15 +15,17 @@ export function RuntimeTabs({
   onSelect: (tab: RuntimeTab) => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
+  const tabs: RuntimeTab[] = [...catalog.order, 'all'];
   return (
     <div className="flex items-center gap-1 rounded-lg bg-neutral-900/60 border border-edge/[0.06] p-0.5 w-fit">
-      {RUNTIME_TABS.map((tab) => (
+      {tabs.map((tab) => (
         <Tooltip
           key={tab}
           label={
             tab === 'all'
               ? t('category.tabAllTip')
-              : t('category.tabToolTip', { tool: harnessUiOf(tab).tooltip })
+              : t('category.tabToolTip', { tool: catalog.tooltipOf(tab) })
           }
         >
           <button
@@ -35,7 +37,7 @@ export function RuntimeTabs({
                 : 'text-neutral-500 hover:text-neutral-300',
             )}
           >
-            {tab === 'all' ? t('category.tabAll') : harnessUiOf(tab).label}
+            {tab === 'all' ? t('category.tabAll') : catalog.labelOf(tab)}
           </button>
         </Tooltip>
       ))}

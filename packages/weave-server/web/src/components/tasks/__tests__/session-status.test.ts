@@ -16,6 +16,19 @@ const base: StatusInput = {
   now: NOW,
 };
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
+const CLAUDE_COMPACTION = { start: 'PreCompact', end: 'SessionStart', endSource: 'compact' };
+const NO_COMPACTION = { start: null, end: null, endSource: null };
+const CLAUDE_LIFECYCLE = {
+  open: 'UserPromptSubmit',
+  turnStart: [],
+  close: ['Stop', 'StopFailure'],
+  closeFailed: ['StopFailure'],
+  sessionMarkers: ['SessionStart', 'SessionEnd'],
+  subagentStop: 'SubagentStop',
+  questionTools: ['AskUserQuestion', 'ExitPlanMode'],
+  sessionExit: 'SessionEnd',
+};
+const ORDER = ['claude', 'codex'] as const;
 
 describe('deriveSessionStatus', () => {
   it('placeholder 恒判占位态（压过一切——启动实例条目无事实可判）', () => {
@@ -158,7 +171,7 @@ describe('deriveSessionStatus', () => {
   it('最新事件是压缩开始事件 → compacting（压过回合逻辑：压缩期间无事件）', () => {
     const compacting: StatusInput = {
       ...base,
-      harness: 'claude',
+      compaction: CLAUDE_COMPACTION,
       lastSeenAt: ago(60_000),
       latestEventType: 'PreCompact',
       turnOpen: true,
@@ -170,7 +183,7 @@ describe('deriveSessionStatus', () => {
 
   it('压缩态只认本 harness 的表：别的 harness / 未报 harness 不判', () => {
     const at = { lastSeenAt: ago(1_000), latestEventType: 'PreCompact', turnOpen: true };
-    expect(deriveSessionStatus({ ...base, ...at, harness: 'codex' })).toBe('running');
+    expect(deriveSessionStatus({ ...base, ...at, compaction: NO_COMPACTION })).toBe('running');
     expect(deriveSessionStatus({ ...base, ...at })).toBe('running');
   });
 
@@ -179,7 +192,7 @@ describe('deriveSessionStatus', () => {
     expect(
       deriveSessionStatus({
         ...base,
-        harness: 'claude',
+        compaction: CLAUDE_COMPACTION,
         lastSeenAt: ago(1_000),
         latestEventType: 'SessionStart',
         turnOpen: true,
@@ -189,7 +202,7 @@ describe('deriveSessionStatus', () => {
     expect(
       deriveSessionStatus({
         ...base,
-        harness: 'claude',
+        compaction: CLAUDE_COMPACTION,
         lastSeenAt: ago(601_000),
         latestEventType: 'PreCompact',
         turnOpen: true,
@@ -211,7 +224,7 @@ describe('deriveSessionStatus', () => {
     expect(
       deriveSessionStatus({
         ...base,
-        harness: 'claude',
+        compaction: CLAUDE_COMPACTION,
         lastSeenAt: ago(60_000),
         latestEventType: 'PreCompact',
         turnOpen: true,
@@ -285,12 +298,12 @@ describe('canInterrupt', () => {
 
 describe('hasTurnSignal', () => {
   it('只认有「回合开合」事件名的 harness', () => {
-    expect(hasTurnSignal('claude')).toBe(true);
+    expect(hasTurnSignal(CLAUDE_LIFECYCLE)).toBe(true);
     // codex 也有回合开合（rollout 里的 UserPromptSubmit / task_complete）
-    expect(hasTurnSignal('codex')).toBe(true);
+    expect(hasTurnSignal({ ...CLAUDE_LIFECYCLE, close: ['Stop', 'TurnAborted'], closeFailed: [] })).toBe(true);
     expect(hasTurnSignal(null)).toBe(false);
     expect(hasTurnSignal(undefined)).toBe(false);
-    expect(hasTurnSignal('nope')).toBe(false);
+    expect(hasTurnSignal({ ...CLAUDE_LIFECYCLE, open: '' })).toBe(false);
   });
 });
 
@@ -309,7 +322,7 @@ describe('countSessionsByHarness', () => {
   ]);
 
   it('按 harness 分桶合并一枚：运行中/已打开未运行（failed 不入桶）', () => {
-    expect(countSessionsByHarness(rows, statuses)).toEqual([
+    expect(countSessionsByHarness(rows, statuses, ORDER)).toEqual([
       { harness: 'claude', running: 1, open: 1 },
     ]);
   });
@@ -321,7 +334,7 @@ describe('countSessionsByHarness', () => {
       ['c', 'open'],
       ['d', 'open'],
     ]);
-    expect(countSessionsByHarness(rows, all).map((b) => b.harness)).toEqual([
+    expect(countSessionsByHarness(rows, all, ORDER).map((b) => b.harness)).toEqual([
       'claude',
       'codex',
       null,
@@ -335,7 +348,7 @@ describe('countSessionsByHarness', () => {
       ['c', 'closed'],
       ['d', 'failed'],
     ]);
-    expect(countSessionsByHarness(rows, compacting)).toEqual([
+    expect(countSessionsByHarness(rows, compacting, ORDER)).toEqual([
       { harness: 'claude', running: 1, open: 1 },
     ]);
   });
@@ -347,7 +360,7 @@ describe('countSessionsByHarness', () => {
       ['c', 'closed'],
       ['d', 'failed'],
     ]);
-    expect(countSessionsByHarness(rows, interrupted)).toEqual([
+    expect(countSessionsByHarness(rows, interrupted, ORDER)).toEqual([
       { harness: 'claude', running: 0, open: 2 },
     ]);
   });
@@ -359,15 +372,15 @@ describe('countSessionsByHarness', () => {
       ['c', 'gone'],
       ['d', 'gone'],
     ]);
-    expect(countSessionsByHarness(rows, gone)).toEqual([]);
+    expect(countSessionsByHarness(rows, gone, ORDER)).toEqual([]);
   });
 
   it('状态缺失按打开计；无会话则无桶', () => {
     const first = rows[0]!;
-    expect(countSessionsByHarness([first], new Map())).toEqual([
+    expect(countSessionsByHarness([first], new Map(), ORDER)).toEqual([
       { harness: 'claude', running: 0, open: 1 },
     ]);
-    expect(countSessionsByHarness([], new Map())).toEqual([]);
+    expect(countSessionsByHarness([], new Map(), ORDER)).toEqual([]);
   });
 });
 

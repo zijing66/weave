@@ -29,7 +29,7 @@ const MANIFEST = {
 const RULES = [
   {
     name: '市场示例规则',
-    source: { kind: 'claude-event', event: 'Stop' },
+    source: { kind: 'hook-event', harness: 'claude', event: 'Stop' },
     handler: { type: 'log' },
   },
 ];

@@ -6,7 +6,7 @@ import type {
   InstallCapabilities,
 } from '@/lib/api';
 import { Tooltip } from '@/components/ui/tooltip';
-import { HARNESS_ORDER, harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { useT } from '@/i18n/I18nProvider';
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import {
@@ -52,6 +52,7 @@ export function FileAssetTree({
   onOpenFile: (relPath: string) => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const counts = useMemo(() => countTags(assets), [assets]);
 
   // Multi-select filter: an empty selection means "show everything". Only
@@ -88,10 +89,10 @@ export function FileAssetTree({
   };
 
   const scopeLabel = scope === 'user' ? t('fileTree.scopeGlobal') : t('fileTree.scopeProject');
-  // 路径提示由名表派生（前端不写 harness 路径字面量）；词典只承载可译后缀。
-  const dirList = HARNESS_ORDER.map((h) =>
-    scope === 'user' ? `~/${harnessUiOf(h).dotDir}/` : `${harnessUiOf(h).dotDir}/`,
-  ).join(' · ');
+  // 路径提示由 descriptor 派生（前端不写 harness 路径字面量）；词典只承载可译后缀。
+  const dirList = catalog.descriptors
+    .map((d) => (scope === 'user' ? `~/${d.dotDir}/` : `${d.dotDir}/`))
+    .join(' · ');
 
   return (
     <section className="space-y-2">

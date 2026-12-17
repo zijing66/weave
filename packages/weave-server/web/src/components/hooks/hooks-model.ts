@@ -2,12 +2,9 @@ import type { Harness } from '@weavecode/core/harness';
 import {
   hookEventsOf,
   hookSourceHarness,
-  normalizeHookRuleSource,
   type HandlerConfig,
   type HookRule,
-  type HookRuleSource,
 } from '@/lib/api';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
 import type { MessageKey } from '@/i18n/dict';
 import {
   Bot,
@@ -50,12 +47,6 @@ export const HANDLER_ICONS: Record<HandlerConfig['type'], LucideIcon> = {
   classify: Brain,
 };
 
-/** 规则来源的两种可编辑形（webhook 形一期不开放编辑）。 */
-export const SOURCE_KINDS: Array<HookRuleSource['kind']> = ['hook-event', 'claude-event'];
-
-/** 规则 harness 过滤选项 = 名表 + any（加 harness 自动跟随）。 */
-export const HARNESS_OPTIONS: Array<Harness | 'any'> = [...HARNESS_ORDER, 'any'];
-
 export function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -75,7 +66,6 @@ export function notifyRulesChanged(): void {
 export interface RuleFormState {
   name: string;
   projectId: number | null;
-  sourceKind: 'hook-event' | 'claude-event';
   harness: Harness | 'any';
   event: string;
   toolNames: string;
@@ -101,7 +91,6 @@ export function emptyForm(defaultProjectId: number | null, harness: Harness | 'a
   return {
     name: '',
     projectId: defaultProjectId,
-    sourceKind: 'hook-event',
     harness,
     event: defaultEventFor(harness),
     toolNames: '',
@@ -120,12 +109,11 @@ export function emptyForm(defaultProjectId: number | null, harness: Harness | 'a
 
 export function formFromRule(rule: HookRule): RuleFormState {
   const handler = rule.handler;
-  const src = normalizeHookRuleSource(rule.source);
+  const src = rule.source;
   const harness = hookSourceHarness(rule.source) ?? 'any';
   return {
     name: rule.name,
     projectId: rule.projectId,
-    sourceKind: rule.source.kind === 'claude-event' ? 'claude-event' : 'hook-event',
     harness,
     event: src.kind === 'hook-event' ? src.event : defaultEventFor(harness),
     toolNames: (rule.filter.toolNames ?? []).join(', '),

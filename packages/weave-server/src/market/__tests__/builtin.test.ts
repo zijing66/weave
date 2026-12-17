@@ -36,8 +36,8 @@ vi.mock('@weavecode/templates', async (importOriginal) => {
   };
 });
 
-vi.mock('../install-link.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../install-link.js')>();
+vi.mock('@weavecode/harness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@weavecode/harness')>();
   return {
     ...actual,
     linkOrCopy: (source: string, target: string) =>

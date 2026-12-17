@@ -107,7 +107,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'r',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'inject', template: 'x {file}' },
     });
     await writeDaemonSettings({
@@ -126,7 +126,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: '文档更新',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       filter: { toolNames: ['Edit', 'Write'], pathGlobs: ['**/*.md'] },
       handler: { type: 'inject', template: '检查文档 {file}（规则 {rule}）' },
     });
@@ -155,7 +155,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'md only',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       filter: { toolNames: ['Edit'], pathGlobs: ['**/*.md'] },
       handler: { type: 'inject', template: 'go' },
     });
@@ -183,13 +183,13 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'global',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'inject', template: 'global' },
     });
     registry.create({
       name: 'scoped-other',
       projectId: other.id,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'inject', template: 'scoped' },
     });
 
@@ -204,7 +204,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'cross',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       filter: { crossProjectOnly: true },
       handler: { type: 'inject', template: 'cross {file}' },
     });
@@ -227,7 +227,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'log-rule',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'log' },
       record: false,
     });
@@ -241,7 +241,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'manual-rule',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'manual', template: '手动处理 {file}' },
     });
     const outcome = await dispatcher.onIngest(ctx());
@@ -257,7 +257,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'hook-out',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'webhook', url: 'https://example.com/ci', secret: 's3cret' },
     });
     const outcome = await dispatcher.onIngest(ctx());
@@ -297,7 +297,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: 'down',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'webhook', url: 'https://example.com/x' },
     });
     await dispatcher.onIngest(ctx());
@@ -562,7 +562,7 @@ describe('HookDispatcher', () => {
       registry.create({
         name: '插件规则',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PostToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
         handler: { type: 'plugin', pluginId: 'demo', handlerType: 'lint' },
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
@@ -591,7 +591,7 @@ describe('HookDispatcher', () => {
       registry.create({
         name: 'pre 规则',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PreToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PreToolUse' },
         handler: { type: 'plugin', pluginId: 'demo', handlerType: 'lint' },
       });
       const off = await d.onIngest(ctx({ payload: payload({ eventType: 'PreToolUse' }) }));
@@ -671,7 +671,7 @@ describe('HookDispatcher', () => {
       registry.create({
         name: 'plugin-rule',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PostToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
         handler: { type: 'inject', template: 'plugin-hit' },
         pluginId: 'demo-plugin',
       });
@@ -679,7 +679,7 @@ describe('HookDispatcher', () => {
         registry.create({
           name: 'plain-rule',
           projectId: null,
-          source: { kind: 'claude-event', event: 'PostToolUse' },
+          source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
           handler: { type: 'inject', template: 'plain-hit' },
         });
       }
@@ -741,7 +741,7 @@ describe('HookDispatcher', () => {
       registry.create({
         name: 'plugin-rule',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PostToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
         handler: { type: 'inject', template: 'plugin-hit' },
         pluginId: 'demo-plugin',
         enabled: false,
@@ -755,7 +755,7 @@ describe('HookDispatcher', () => {
       registry.create({
         name: 'plugin-rule',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PostToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
         handler: { type: 'inject', template: 'plugin-hit' },
         pluginId: 'demo-plugin',
         enabled: false,
@@ -769,7 +769,7 @@ describe('HookDispatcher', () => {
       registry.create({
         name: 'plain-off',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PostToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
         handler: { type: 'inject', template: 'plain-hit' },
         enabled: false,
       });
@@ -784,7 +784,7 @@ describe('HookDispatcher', () => {
     registry.create({
       name: '发布判定',
       projectId: null,
-      source: { kind: 'claude-event', event: 'Stop' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'Stop' },
       handler: {
         type: 'classify',
         prompt: '判断这一轮是否完成了发布，只输出 JSON {label}',

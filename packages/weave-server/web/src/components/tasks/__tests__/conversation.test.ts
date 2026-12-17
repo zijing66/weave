@@ -48,10 +48,21 @@ import { imageMarkerSegments, pipePathSegments } from '../conv-model';
 import { convUnits, stackUnitsOf } from '../conv-stack';
 import { attachedFilesFrom } from '../attach';
 import { exportConversationText, exportConversationMarkdown, exportStamp } from '../conv-export';
-import { HARNESS_LIFECYCLE } from '../lifecycle';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
 
-const claude = HARNESS_LIFECYCLE.claude;
+const claude = {
+  open: 'UserPromptSubmit',
+  turnStart: [],
+  close: ['Stop', 'StopFailure'],
+  closeFailed: ['StopFailure'],
+  sessionMarkers: ['SessionStart', 'SessionEnd'],
+  subagentStop: 'SubagentStop',
+  questionTools: ['AskUserQuestion', 'ExitPlanMode'],
+  sessionExit: 'SessionEnd',
+};
+
+const CLAUDE_COMPACTION = { start: 'PreCompact', end: 'SessionStart', endSource: 'compact' };
+const NO_COMPACTION = { start: null, end: null, endSource: null };
 
 const at = (min: number): string => new Date(1_700_000_000_000 + min * 60_000).toISOString();
 
@@ -169,22 +180,22 @@ describe('conversationOf', () => {
       event(4, 'SessionStart', { source: 'compact' }),
     ];
     expect(
-      conversationOf(events, claude, 'claude').map((e) => [e.role, e.text, e.eventId]),
+      conversationOf(events, claude, CLAUDE_COMPACTION).map((e) => [e.role, e.text, e.eventId]),
     ).toEqual([
       ['user', '压之前', 1],
       ['compaction', '', 2],
       ['compaction', '', 4],
     ]);
-    // 未报 harness（老调用）与别的 harness：没有压缩概念，SessionStart 一概不进
+    // 未报 compaction（老调用）与无压缩信号的 harness：SessionStart 一概不进
     expect(conversationOf([event(2, 'SessionStart', { source: 'compact' })], claude)).toEqual([]);
     expect(
-      conversationOf([event(2, 'SessionStart', { source: 'compact' })], claude, 'codex'),
+      conversationOf([event(2, 'SessionStart', { source: 'compact' })], claude, NO_COMPACTION),
     ).toEqual([]);
   });
 
   it('⑦ 压缩开始事件（PreCompact）不是收尾笔，不落分隔', () => {
     expect(
-      conversationOf([event(1, 'PreCompact', { trigger: 'auto' })], claude, 'claude'),
+      conversationOf([event(1, 'PreCompact', { trigger: 'auto' })], claude, CLAUDE_COMPACTION),
     ).toEqual([]);
   });
 

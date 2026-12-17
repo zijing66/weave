@@ -1,6 +1,6 @@
 import type { ConfigFileId } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useT } from '@/i18n/I18nProvider';
 import { FileWarning } from 'lucide-react';
@@ -45,6 +45,7 @@ export function HarnessConfigPanel({
   onFileChange?: (file: ConfigFileId) => void;
 }) {
   const t = useT();
+  const harnessCatalog = useHarnessCatalog();
   const c = useHarnessConfig({ harness, projectId, controlledFile, variant, onDirtyCount });
   const { target, catalog, view, fb } = c;
 
@@ -62,7 +63,7 @@ export function HarnessConfigPanel({
       <div className="rounded-xl border border-dashed border-edge/[0.1] bg-neutral-900/40 p-8 text-center">
         <FileWarning className="mx-auto h-8 w-8 text-neutral-600" />
         <p className="mt-3 text-sm text-neutral-300">
-          {t('cfg.unsupported', { harness: harnessUiOf(target).label })}
+          {t('cfg.unsupported', { harness: harnessCatalog.labelOf(target) })}
         </p>
         <p className="mt-1 text-xs text-neutral-500">{t('cfg.unsupportedHint')}</p>
       </div>

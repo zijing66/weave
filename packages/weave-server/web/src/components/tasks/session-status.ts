@@ -9,8 +9,8 @@
  * 异常被杀）→ 压缩中（最新事件是压缩开始事件且未静默超窗）→ 已中断（转录里
  * 最后一条中断标记晚于最后一条事件）→ 打开。
  *
- * 「压缩中」判据走 core 的 `HARNESS_COMPACTION`（镜像见 tasks/lifecycle.ts），
- * 本函数只认表里的事件名。它排在回合逻辑之前：压缩期间宿主一个 hook 事件都不发，
+ * 「压缩中」判据走服务端 descriptor 下发的 compaction 表，本函数只认表里的事件名。
+ * 它排在回合逻辑之前：压缩期间宿主一个 hook 事件都不发，
  * 回合逻辑会把这段静默读成「运行中/打开」；收尾笔（SessionStart(source=compact)
  * 等）到达即顶掉。
  *
@@ -27,9 +27,7 @@
  * 还在但没有可接的对话）；null（判不动/没跑过）不猜。
  */
 
-import type { Harness } from '@weavecode/core/harness';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
-import { HARNESS_COMPACTION, HARNESS_LIFECYCLE } from './lifecycle';
+import type { Harness, HarnessCompaction, HarnessLifecycle } from '@weavecode/core/harness';
 
 export type SessionStatus =
   | 'running'
@@ -69,8 +67,8 @@ export interface StatusInput {
    *  只有在它晚于本地最新的 `lastSeenAt`/事件时刻时才认——推帧可能落在新事件
    *  之后，本地事件一到就顶掉这一态。 */
   interruptedAt?: number | null;
-  /** 会话归属 harness（查压缩信号表；未知/缺失 = 无压缩态）。 */
-  harness?: HarnessKey | null;
+  /** 会话归属 harness 的压缩信号表（descriptor 下发；未知/缺失 = 无压缩态）。 */
+  compaction?: HarnessCompaction | null;
   /** 转录没了（服务端 transcriptPresent === false）：--resume 接不回来。
    *  null/undefined（判不动/没跑过）不猜。 */
   transcriptGone?: boolean;
@@ -120,8 +118,7 @@ export function deriveSessionStatus(input: StatusInput): SessionStatus {
 
   // 压缩中：最新事件正是该 harness 的压缩开始事件（收尾笔/后续任何事件即顶掉）。
   // 超窗兜底只防「会话被杀在压缩中」永久卡住——压缩期间本就无事件可刷新。
-  const compactStart =
-    input.harness != null ? HARNESS_COMPACTION[input.harness]?.start : null;
+  const compactStart = input.compaction?.start ?? null;
   if (
     compactStart != null &&
     input.latestEventType === compactStart &&
@@ -153,9 +150,8 @@ export function isClosedSessionStatus(status: SessionStatus): boolean {
 /** 该 harness 有没有可信的「回合开合」信号——`turnOpen` 的可信度看它。
  *  事件名归生命周期表，调用方不认 harness 名（同 `isCompactionEnd` 口径）；
  *  无该信号的 harness 服务端 `turnOpen` 恒 false，那是「未知」不是「已关」。 */
-export function hasTurnSignal(harness: string | null | undefined): boolean {
-  if (harness == null) return false;
-  return !!HARNESS_LIFECYCLE[harness as Harness]?.open;
+export function hasTurnSignal(lifecycle: HarnessLifecycle | null | undefined): boolean {
+  return !!lifecycle?.open;
 }
 
 /** 停止按钮的唯一判据（事件链组头与对话弹窗共用）。
@@ -259,6 +255,7 @@ export interface HarnessSessionCounts {
 export function countSessionsByHarness(
   sessions: readonly SessionLike[],
   statuses: ReadonlyMap<string, SessionStatus>,
+  order: readonly HarnessKey[],
 ): HarnessSessionCounts[] {
   const buckets = new Map<HarnessKey | null, HarnessSessionCounts>();
   for (const s of sessions) {
@@ -268,7 +265,7 @@ export function countSessionsByHarness(
       status === 'open' || status === 'interrupted' || status === 'placeholder';
     if (!running && !open) continue;
     const key: HarnessKey | null =
-      s.harness != null && HARNESS_ORDER.includes(s.harness) ? s.harness : null;
+      s.harness != null && order.includes(s.harness) ? s.harness : null;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = { harness: key, running: 0, open: 0 };
@@ -278,6 +275,6 @@ export function countSessionsByHarness(
     else bucket.open += 1;
   }
   const rank = (h: HarnessKey | null): number =>
-    h === null ? HARNESS_ORDER.length : HARNESS_ORDER.indexOf(h);
+    h === null ? order.length : order.indexOf(h);
   return [...buckets.values()].sort((a, b) => rank(a.harness) - rank(b.harness));
 }

@@ -82,11 +82,11 @@ describe('daemon server', () => {
   });
 
   it('GET /assets returns 503 without a watch service', async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/assets?path=/test`);
+    const res = await fetch(`http://127.0.0.1:${port}/assets?projectId=1`);
     expect(res.status).toBe(503);
   });
 
-  it('GET /assets requires a path query', async () => {
+  it('GET /assets requires a projectId query', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/assets`);
     expect(res.status).toBe(400);
   });

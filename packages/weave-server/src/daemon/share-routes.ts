@@ -18,7 +18,12 @@ import { LoginThrottle } from './login-throttle.js';
 import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
-import { HARNESS_LIFECYCLE, isHarness, type Harness } from '@weavecode/core';
+import {
+  HARNESS_COMPACTION,
+  HARNESS_LIFECYCLE,
+  isHarness,
+  type Harness,
+} from '@weavecode/core';
 import { allRecentDanmaku, broadcastDanmaku, danmakuEpoch, recentDanmaku } from './danmaku-bus.js';
 import type { WeaveServerDeps } from './server.js';
 
@@ -383,6 +388,8 @@ export async function handleShareGuestRoutes(
             sessionId: session.sessionId,
             title: session.title,
             harness,
+            lifecycle: harness ? HARNESS_LIFECYCLE[harness] : null,
+            compaction: harness ? HARNESS_COMPACTION[harness] : null,
             projectId: session.projectId,
             projectName:
               session.projectId != null

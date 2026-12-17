@@ -6,7 +6,7 @@ import { useToast } from '@/components/Toast';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { copyText } from '@/lib/clipboard';
 import { sessionLabel } from '@/lib/hook-payload';
-import { HARNESS_LIFECYCLE } from './lifecycle';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { canInterrupt, hasTurnSignal } from './session-status';
 import { useSessionStatus } from './session-status-store';
 import { useSessionChainData } from './session-chain/use-session-chain-data';
@@ -39,8 +39,8 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
 
   const row = sessions?.find((s) => s.sessionId === sessionId) ?? null;
   const status = statuses.get(sessionId) ?? 'open';
-  const harness = row?.harness ?? null;
-  const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
+  const catalog = useHarnessCatalog();
+  const lifecycle = catalog.get(row?.harness)?.lifecycle ?? null;
   const entry = questions.get(sessionId) ?? null;
 
   useEffect(() => {
@@ -88,7 +88,7 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
   };
 
   /** 停止按钮露不露：回合开合信号不可信的 harness 传 undefined 让判据回落到状态。 */
-  const stoppable = canInterrupt(status, hasTurnSignal(row?.harness) ? row?.turnOpen : undefined);
+  const stoppable = canInterrupt(status, hasTurnSignal(lifecycle) ? row?.turnOpen : undefined);
   const onInterrupt = (): void => {
     void fb.run(
       `interrupt:${sessionId}`,
@@ -158,7 +158,7 @@ export function SessionChainPanel({ sessionId, projectId }: { sessionId: string;
           latestGroupId={latestGroupId}
           activeGroupId={activeGroupId}
           status={status}
-          harness={harness}
+          harness={row?.harness ?? null}
           entry={entry}
           stoppable={stoppable}
           copiedGroupId={copiedGroupId}

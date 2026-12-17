@@ -1,10 +1,9 @@
-import {
-  NAMED_COLORS,
-  type SegmentKey,
-  type StatuslineAlign,
-  type StatuslineColor,
-  type StatuslineConfig,
-  type StatuslineSegment,
+import type {
+  SegmentKey,
+  StatuslineAlign,
+  StatuslineColor,
+  StatuslineConfig,
+  StatuslineSegment,
 } from '@/lib/api';
 import { cssSolid } from '@/lib/statusline-color';
 import type { MessageKey } from '@/i18n/dict';
@@ -31,9 +30,6 @@ export const SEGMENTS: { key: SegmentKey; labelKey: MessageKey; sample: string }
   { key: 'worktree', labelKey: 'seg.worktree', sample: 'weave-next' },
   { key: 'agent', labelKey: 'seg.agent', sample: 'reviewer' },
 ];
-
-/** Shortcut row in the swatch strip; the popover exposes the full range. */
-export const COLORS: StatuslineColor[] = [...NAMED_COLORS];
 
 export const ALIGNS: { key: StatuslineAlign; labelKey: MessageKey }[] = [
   { key: 'left', labelKey: 'align.left' },
@@ -105,7 +101,8 @@ export const END_CAP_PRESETS = [
   glyph(0xe0bc, 'statusline.glyph.diagonal'),
 ];
 
-export const isNamedColor = (c: string): boolean => (NAMED_COLORS as readonly string[]).includes(c);
+export const isNamedColor = (c: string, namedColors: readonly string[]): boolean =>
+  namedColors.includes(c);
 
 /** A valid `#rrggbb` for `<input type="color">`, which cannot show names. */
 export function toHexInput(color: StatuslineColor | null): string {

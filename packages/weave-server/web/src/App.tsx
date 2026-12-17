@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { parseRoute } from '@/lib/route';
 import { useAuthState } from '@/lib/auth';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { useT } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/dict';
 import { ShareView } from '@/components/share/ShareView';
@@ -43,12 +44,17 @@ export default function App() {
   // 只读分享访客页（/share/:id）：独立于 dashboard 登录门——凭据是 share cookie，
   // 主应用的 anonymous 门不得盖它（访客输的是分享密码，不是 dashboard 口令）。
   const shareMode = route.kind === 'share';
+  // harness descriptor 就位门：登录后的页面（dashboard / 弹窗页 / 画面墙）统一
+  // 等同一份 /capabilities 查询落定再挂载，组件内不各自处理「目录未到」。
+  const harnessCatalog = useHarnessCatalog();
+  const capsReady = harnessCatalog.settled;
   return (
     <>
       {shareMode && <ShareView shareId={route.shareId} />}
       {!shareMode && anonymous && <LoginPage />}
       {!shareMode &&
         auth === 'authenticated' &&
+        capsReady &&
         (popoutMode ? (
           <PaneFramePage />
         ) : previewWallMode ? (
@@ -59,7 +65,7 @@ export default function App() {
       {!shareMode && !standaloneMode && <BackupOverlay />}
       {!shareMode && (
         <BootSplash
-          ready={anonymous || dataReady || (standaloneMode && auth === 'authenticated')}
+          ready={anonymous || dataReady || (standaloneMode && auth === 'authenticated' && capsReady)}
           progress={anonymous || standaloneMode ? 1 : progress}
           stageLabel={stageLabel}
           done={anonymous ? total : done}

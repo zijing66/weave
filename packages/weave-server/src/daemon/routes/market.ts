@@ -58,17 +58,6 @@ function sendReaderError(res: ServerResponse, e: unknown): void {
   res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Read failed' }));
 }
 
-/** 更新行字段归一：`harness` 优先，旧 `agent` 兼容读，剥掉旧字段。 */
-function harnessRows<T extends { agent?: Harness; harness?: Harness }>(
-  rows: T[],
-): Array<Omit<T, 'agent'> & { harness?: Harness }> {
-  return rows.map((row) => {
-    const { agent, ...rest } = row;
-    const harness = row.harness ?? agent;
-    return harness ? { ...rest, harness } : rest;
-  });
-}
-
 /** 全局文件路径归属的 harness（顶层目录归各 harness userDir；指令文件唯一归属）。 */
 function harnessOfGlobalFile(relPath: string): Harness | null {
   const posix = relPath.replace(/\\/g, '/');
@@ -406,14 +395,14 @@ export async function handleMarketRoutes(
       return true;
     }
     if (req.method === 'PUT') {
-      let body: { harness?: unknown; runtime?: unknown; key?: string; scope?: string; state?: string };
+      let body: { harness?: unknown; key?: string; scope?: string; state?: string };
       try {
         body = JSON.parse(await readBody(req)) as typeof body;
       } catch {
         sendJson(res, 400, { error: 'Invalid JSON body' });
         return true;
       }
-      const hp = harnessParamOf({ harness: body.harness, runtime: body.runtime });
+      const hp = harnessParamOf(body);
       if (!hp.ok) {
         sendJson(res, 400, { error: hp.error });
         return true;
@@ -477,14 +466,14 @@ export async function handleMarketRoutes(
   //     this is the only way off installed_plugins.json) ---
   const pluginUninstallMatch = pathname.match(/^\/projects\/(\d+)\/plugins\/uninstall$/);
   if (pluginUninstallMatch && req.method === 'POST') {
-    let body: { harness?: unknown; runtime?: unknown; key?: string };
+    let body: { harness?: unknown; key?: string };
     try {
       body = JSON.parse(await readBody(req)) as typeof body;
     } catch {
       sendJson(res, 400, { error: 'Invalid JSON body' });
       return true;
     }
-    const hp = harnessParamOf({ harness: body.harness, runtime: body.runtime });
+    const hp = harnessParamOf(body);
     if (!hp.ok) {
       sendJson(res, 400, { error: hp.error });
       return true;
@@ -525,7 +514,7 @@ export async function handleMarketRoutes(
       return true;
     }
     if (req.method === 'PUT') {
-      let body: { harness?: unknown; agent?: unknown; name?: string; state?: string };
+      let body: { harness?: unknown; name?: string; state?: string };
       try {
         body = JSON.parse(await readBody(req)) as typeof body;
       } catch {
@@ -596,11 +585,7 @@ export async function handleMarketRoutes(
       return true;
     }
     const report = await detectUpdates(project.path, deps.libraries.list(), cache);
-    sendJson(res, 200, {
-      ...report,
-      skills: harnessRows(report.skills),
-      mcp: harnessRows(report.mcp),
-    });
+    sendJson(res, 200, report);
     return true;
   }
 
@@ -621,7 +606,6 @@ export async function handleMarketRoutes(
       name?: string;
       scope?: ToolScope;
       harness?: unknown;
-      agent?: unknown;
     };
     try {
       body = JSON.parse(await readBody(req)) as typeof body;
@@ -687,13 +671,12 @@ export async function handleMarketRoutes(
     try {
       const cache = deps.fingerprintCache ?? new FingerprintCache();
       const result = await syncAll(project.path, deps.libraries.list(), cache);
-      const normalized = { ...result, updated: harnessRows(result.updated) };
       // 插件同步 additive 追加
-      let payload: unknown = normalized;
+      let payload: unknown = result;
       try {
         const knownIds = deps.hookPlugins?.list().map((p) => p.id) ?? [];
         const syncedAt = syncPlugins(project, knownIds, { projects: deps.projects });
-        payload = { ...normalized, pluginSync: { syncedAt } };
+        payload = { ...result, pluginSync: { syncedAt } };
       } catch {
         // 失败只丢附加字段，不改资产同步结果（R8）
       }

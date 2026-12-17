@@ -7,8 +7,9 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { WEAVE_VERSION, type AssetAgent, type SegmentKey, type StatuslineColor } from '@/lib/api';
+import type { AssetAgent, SegmentKey, StatuslineColor } from '@/lib/api';
 import { buildPreviewItems } from '@/lib/statusline-preview';
+import { useStatuslineVocabulary } from '@/lib/statusline-vocabulary';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
@@ -48,6 +49,7 @@ export function StatuslinePanel({
   harness?: AssetAgent;
 }) {
   const t = useT();
+  const vocabulary = useStatuslineVocabulary();
   const {
     isGlobal,
     config,
@@ -76,7 +78,7 @@ export function StatuslinePanel({
   const [open, setOpen] = useState(true);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
-  if (!config) {
+  if (!config || !vocabulary) {
     return (
       <p className="text-xs text-neutral-500">
         {error ?? (statusError ? String(statusError) : t('common.loading'))}
@@ -88,7 +90,7 @@ export function StatuslinePanel({
 
   // Mirrors the generator's logoItem: always present, version stamped on.
   const logo = {
-    text: `${config.logoText} v${WEAVE_VERSION}`,
+    text: `${config.logoText} v${vocabulary.version}`,
     fg: config.logoColor,
     bold: true,
     bg: null as StatuslineColor | null,
@@ -167,7 +169,7 @@ export function StatuslinePanel({
           {/* live preview — one block per row, powerline blocks when enabled */}
           <div className="nerd-font rounded-md bg-neutral-950 border border-edge/[0.06] px-3 py-2 text-xs text-neutral-300 whitespace-pre overflow-x-auto">
             {config.lines.map((row, i) => {
-              const items = buildPreviewItems(config, row);
+              const items = buildPreviewItems(config, row, vocabulary);
               if (i === 0 && logo) items.unshift(logo);
               return (
                 <div key={i}>
@@ -336,7 +338,7 @@ export function StatuslinePanel({
             {/* The badge is fixed (text and visibility are not user settings);
                 only its colour below is configurable. */}
             <span className="rounded bg-neutral-900 px-2 py-0.5 font-mono text-neutral-300">
-              {config.logoText} v{WEAVE_VERSION}
+              {config.logoText} v{vocabulary.version}
             </span>
             <div className="flex gap-1">
               <ColorPicker

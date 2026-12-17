@@ -10,13 +10,14 @@ import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { useToast } from '@/components/Toast';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { registerInvalidator } from '@/lib/sse';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { useT } from '@/i18n/I18nProvider';
 import { Zap } from 'lucide-react';
 
 /** user 档采集（§6-2d）：跨项目事件采集的地基开关，全局配置区独占。 */
 export function CaptureSection() {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const { show } = useToast();
   const fb = useActionFeedback();
   const queryClient = useQueryClient();
@@ -71,7 +72,7 @@ export function CaptureSection() {
           >
             <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span className="shrink-0 text-xs font-medium text-neutral-200">
-              {harnessUiOf(row.harness).label}
+              {catalog.labelOf(row.harness)}
             </span>
             {row.installed && !row.helperPresent && (
               <Tooltip label={t('hooks.capture.halfTip')}>

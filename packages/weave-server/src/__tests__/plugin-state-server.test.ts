@@ -88,14 +88,14 @@ describe('daemon /projects/:id/plugins/state', () => {
   });
 
   it('PUT claude：user 档 off 落盘；local 档 on 建文件且压过 user', async () => {
-    const res = await put({ runtime: 'claude', key: 'a@weave', scope: 'user', state: 'off' });
+    const res = await put({ harness: 'claude', key: 'a@weave', scope: 'user', state: 'off' });
     expect(res.status).toBe(200);
     const settings = JSON.parse(
       await readFile(join(fakeHome, '.claude', 'settings.json'), 'utf8'),
     ) as { enabledPlugins: Record<string, boolean> };
     expect(settings.enabledPlugins['a@weave']).toBe(false);
 
-    const local = await put({ runtime: 'claude', key: 'a@weave', scope: 'local', state: 'on' });
+    const local = await put({ harness: 'claude', key: 'a@weave', scope: 'local', state: 'on' });
     expect(local.status).toBe(200);
     const localJson = JSON.parse(
       await readFile(join(projectDir, '.claude', 'settings.local.json'), 'utf8'),
@@ -110,7 +110,7 @@ describe('daemon /projects/:id/plugins/state', () => {
   });
 
   it('PUT inherit = 删档位键（回落下一档）', async () => {
-    const res = await put({ runtime: 'claude', key: 'b@weave', scope: 'project', state: 'inherit' });
+    const res = await put({ harness: 'claude', key: 'b@weave', scope: 'project', state: 'inherit' });
     expect(res.status).toBe(200);
     const settings = JSON.parse(
       await readFile(join(projectDir, '.claude', 'settings.json'), 'utf8'),
@@ -119,24 +119,24 @@ describe('daemon /projects/:id/plugins/state', () => {
   });
 
   it('PUT codex（plugins 槽已接）：user on/inherit 可写，非 user 档 400', async () => {
-    const on = await put({ runtime: 'codex', key: 'cx@weave', scope: 'user', state: 'on' });
+    const on = await put({ harness: 'codex', key: 'cx@weave', scope: 'user', state: 'on' });
     expect(on.status).toBe(200);
     const toml = await readFile(join(fakeHome, '.codex', 'config.toml'), 'utf8');
     expect(toml).toContain('[plugins."cx@weave"]');
 
     // inherit = 删该档键（codex 只有 user 档，删键 = 未启用）
-    const inherit = await put({ runtime: 'codex', key: 'cx@weave', scope: 'user', state: 'inherit' });
+    const inherit = await put({ harness: 'codex', key: 'cx@weave', scope: 'user', state: 'inherit' });
     expect(inherit.status).toBe(200);
     const after = await readFile(join(fakeHome, '.codex', 'config.toml'), 'utf8');
     expect(after).not.toContain('[plugins."cx@weave"]');
 
-    const projectScope = await put({ runtime: 'codex', key: 'cx@weave', scope: 'project', state: 'on' });
+    const projectScope = await put({ harness: 'codex', key: 'cx@weave', scope: 'project', state: 'on' });
     expect(projectScope.status).toBe(400);
   });
 
   it('PUT 参数校验：非法 scope/state → 400', async () => {
-    expect((await put({ runtime: 'claude', key: 'a@weave', scope: 'team', state: 'on' })).status).toBe(400);
-    expect((await put({ runtime: 'claude', key: 'a@weave', scope: 'user', state: 'enabled' })).status).toBe(400);
+    expect((await put({ harness: 'claude', key: 'a@weave', scope: 'team', state: 'on' })).status).toBe(400);
+    expect((await put({ harness: 'claude', key: 'a@weave', scope: 'user', state: 'enabled' })).status).toBe(400);
   });
 
   it('GET 未知项目 404', async () => {

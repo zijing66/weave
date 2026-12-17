@@ -79,7 +79,7 @@ describe('daemon /plugins/uninstall route', () => {
     calls.filter((a) => a[1] === 'uninstall');
 
   it('按注册键逐 scope 卸载（键形拆解走 surface，不自拼）', async () => {
-    const res = await post({ runtime: 'claude', key: 'demo@weave' });
+    const res = await post({ harness: 'claude', key: 'demo@weave' });
     expect(res.status).toBe(200);
     expect((await res.json()) as Record<string, unknown>).toEqual({ ok: true, harness: 'claude' });
     expect(uninstallCalls()).toEqual([
@@ -88,23 +88,23 @@ describe('daemon /plugins/uninstall route', () => {
   });
 
   it('未安装的键幂等：200 且不发 CLI', async () => {
-    const res = await post({ runtime: 'claude', key: 'ghost@weave' });
+    const res = await post({ harness: 'claude', key: 'ghost@weave' });
     expect(res.status).toBe(200);
     expect(uninstallCalls().some((a) => a.includes('ghost@weave'))).toBe(false);
   });
 
-  it('runtime 非 claude（codex）走 registry 的 codex 面：未装幂等 200', async () => {
+  it('harness 非 claude（codex）走 registry 的 codex 面：未装幂等 200', async () => {
     // codex 已接 plugins 槽（a49e145）；本测试只注入 claude 假面，codex 走
     // registry 真面——HOME 隔离下缓存目录为空 → 幂等返回，不发 CLI（claude
     // 假面的调用数不增长；codex 面的 `plugin remove` 走真 spawn，不计入）。
     const before = uninstallCalls().length;
-    const res = await post({ runtime: 'codex', key: 'demo@weave' });
+    const res = await post({ harness: 'codex', key: 'demo@weave' });
     expect(res.status).toBe(200);
     expect(uninstallCalls()).toHaveLength(before);
   });
 
   it('缺 key / 坏 JSON → 400', async () => {
-    expect((await post({ runtime: 'claude' })).status).toBe(400);
+    expect((await post({ harness: 'claude' })).status).toBe(400);
     expect((await post('not-json')).status).toBe(400);
   });
 });

@@ -8,7 +8,7 @@ import type {
 } from '@/lib/api';
 import type { ActionState } from '@/lib/feedback-core';
 import type { MarketRow } from '@/lib/market-rows';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/dict';
@@ -109,6 +109,7 @@ export function MarketRowView({
   onView: (() => void) | null;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const plugin = row.plugin;
   return (
     <div className="mb-1 rounded-md border border-edge/[0.06] bg-edge/[0.015]">
@@ -167,7 +168,7 @@ export function MarketRowView({
         )}
         {plugin?.targets && plugin.targets.length > 0 && (
           <span className="shrink-0 text-10 text-neutral-600">
-            {plugin.targets.map((h) => harnessUiOf(h).label).join('+')}
+            {plugin.targets.map((h) => catalog.labelOf(h)).join('+')}
           </span>
         )}
         {onView && (
@@ -236,7 +237,7 @@ export function MarketRowView({
                 {loc.scope === 'user' ? t('library.scopeGlobal') : t('library.scopeProject')}
               </Badge>
               <span className="ml-auto shrink-0 text-10 text-neutral-500">
-                {harnessUiOf(loc.harness).label}
+                {catalog.labelOf(loc.harness)}
               </span>
             </button>
           ))}

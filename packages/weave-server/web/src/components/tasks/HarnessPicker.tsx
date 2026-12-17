@@ -1,6 +1,6 @@
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import type { ProjectHarness } from '@/lib/api';
 import { Switch } from '@/components/ui/switch';
 import { AnchorPopover } from '@/components/ui/anchor-popover';
@@ -40,6 +40,7 @@ export function HarnessPicker({
   onClose: () => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
 
   // 移动端返回键/侧滑 = 收起弹层
   useBackPop(true, () => {
@@ -52,7 +53,7 @@ export function HarnessPicker({
       <p className="px-2 pb-1 pt-0.5 text-10 text-neutral-500">{t('tasks.harnessPickTitle')}</p>
       <ul className="space-y-1 pb-1">
         {harnesses.map((harness) => {
-          const ui = harnessUiOf(harness.id);
+          const label = catalog.labelOf(harness.id);
           const why = !harness.canStartSession
             ? harness.minVersion
               ? t('tasks.harnessVersionLow', {
@@ -66,7 +67,7 @@ export function HarnessPicker({
               <button
                 type="button"
                 disabled={!harness.canStartSession}
-                title={why ?? ui.label}
+                title={why ?? label}
                 onClick={() => onPick(harness.id)}
                 className={
                   harness.canStartSession
@@ -76,7 +77,7 @@ export function HarnessPicker({
               >
                 <HarnessIcon harness={harness.id} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs text-neutral-200">{ui.label}</span>
+                  <span className="block truncate text-xs text-neutral-200">{label}</span>
                   {why && <span className="mt-0.5 block text-10 leading-tight text-neutral-500">{why}</span>}
                 </span>
               </button>

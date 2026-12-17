@@ -73,7 +73,7 @@ describe('daemon server POST /hooks/dispatches/:id/run', () => {
     const rule = new HookRuleRepository(db).create({
       name: 'run-rule',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'manual', template: 'go' },
     });
     ruleId = rule.id;

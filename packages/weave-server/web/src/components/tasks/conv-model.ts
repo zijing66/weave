@@ -1,4 +1,4 @@
-import type { HarnessLifecycle } from '@weavecode/core/harness';
+import type { HarnessCompaction, HarnessLifecycle } from '@weavecode/core/harness';
 import type {
   CommandExecutionRow,
   HookEventRow,
@@ -6,7 +6,7 @@ import type {
   SessionWidgets,
 } from '@/lib/api';
 import { promptOf, rawOf, stripPromptDecor, taskNotificationOf, turnSummaryOf } from '@/lib/hook-payload';
-import { isCompactionEnd } from './lifecycle';
+import { isCompactionEnd } from '@/lib/harness-catalog-core';
 import type { SessionStatus } from './session-status';
 import type { ConvEntry, ConvFilter, WidgetAttach } from './conv-types';
 
@@ -20,7 +20,7 @@ export * from './conv-narration';
 /**
  * 事件 → 对话条目：只认开轮（用户 prompt 原文）与闭轮（Stop 携带的最终
  * assistant 消息）两类事件，外加**压缩分隔**（该 harness 的压缩收尾笔，见
- * `HARNESS_COMPACTION`——历史上哪里断过上下文，是读长会话时最想知道的一件事）。
+ * descriptor 的 compaction 表——历史上哪里断过上下文，是读长会话时最想知道的一件事）。
  * 工具调用、通知、会话标记都不是对话，中间的 assistant 输出也不进——转录在
  * 会话自己那边，这里只要每轮的收尾总结。
  * prompt 原文先剥运输装饰（直投标记 / 中继壳 / 壳内单向注记）：装饰不是内容，
@@ -29,11 +29,11 @@ export * from './conv-narration';
 export function conversationOf(
   events: readonly HookEventRow[],
   lifecycle: HarnessLifecycle,
-  harness?: string | null,
+  compaction?: HarnessCompaction | null,
 ): ConvEntry[] {
   const out: ConvEntry[] = [];
   for (const e of events) {
-    if (isCompactionEnd(harness, e.eventType, rawOf(e).source)) {
+    if (isCompactionEnd(compaction, e.eventType, rawOf(e).source)) {
       out.push({ key: `e${e.id}`, eventId: e.id, role: 'compaction', at: e.createdAt, text: '' });
     } else if (e.eventType === lifecycle.open) {
       // 子代理返回通知不是人发的 prompt（分组同口径丢弃）

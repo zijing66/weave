@@ -12,7 +12,6 @@ import {
 import '@xyflow/react/dist/style.css';
 import {
   hookEventsOf,
-  normalizeHookRuleSource,
   type HandlerConfig,
   type HookRule,
 } from '@/lib/api';
@@ -51,7 +50,7 @@ function RuleNode({ data }: NodeProps<RuleFlowNode>) {
   const t = useT();
   const rule = data.rule;
   const HandlerIcon = HANDLER_ICONS[rule.handler.type];
-  const src = normalizeHookRuleSource(rule.source);
+  const src = rule.source;
   const eventLabel = src.kind === 'webhook' ? src.routeId : src.event;
   return (
     <div
@@ -118,7 +117,7 @@ function buildGraph(
   // 事件源列：core 事件词表并集顺序，只画被规则引用的事件。
   const used = new Set<string>();
   for (const r of rules) {
-    const src = normalizeHookRuleSource(r.source);
+    const src = r.source;
     if (src.kind === 'hook-event') used.add(src.event);
   }
   hookEventsOf('any').filter((e) => used.has(e)).forEach((event, i) => {
@@ -142,7 +141,7 @@ function buildGraph(
       position: { x: COL_X.rule, y: i * ROW_Y },
       data: { rule, scopeLabel },
     });
-    const src = normalizeHookRuleSource(rule.source);
+    const src = rule.source;
     if (src.kind === 'hook-event') {
       edges.push({
         id: `e:${src.event}->${rule.id}`,

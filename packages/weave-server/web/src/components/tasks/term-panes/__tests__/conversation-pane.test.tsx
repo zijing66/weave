@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { ToastProvider } from '@/components/Toast';
 import { ConversationPane } from '../ConversationPane';
@@ -24,17 +25,19 @@ vi.mock('@/components/tasks/session-scope', async (importOriginal) => {
 describe('ConversationPane 会话已清理的空态（renderToString 结构锚）', () => {
   const render = (props: { onClose?: () => void; onFrameReclaim?: () => void } = {}): string =>
     renderToString(
-      <I18nProvider>
-        <ToastProvider>
-          <ConversationPane
-            sessionId="tpxpt2d0000"
-            projectId={1}
-            label="aadl g6 test backend"
-            projectLabel="avic"
-            {...props}
-          />
-        </ToastProvider>
-      </I18nProvider>,
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider>
+          <ToastProvider>
+            <ConversationPane
+              sessionId="tpxpt2d0000"
+              projectId={1}
+              label="aadl g6 test backend"
+              projectLabel="avic"
+              {...props}
+            />
+          </ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
     );
 
   it('空态仍摆头部与关闭按钮（框架页无外层窗头，没它这扇关不掉）', () => {

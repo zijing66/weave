@@ -8,7 +8,8 @@ import {
 } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
-import { isCompactionEnd } from '@/components/tasks/lifecycle';
+import { isCompactionEnd } from '@/lib/harness-catalog-core';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { X } from 'lucide-react';
 import type { LaidNode } from './layout';
 import { ModelTag, StatusDot, tagCls } from './node-atoms';
@@ -22,6 +23,7 @@ function NodeDetail({
   runningGroups: ReadonlySet<string>;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const row = (label: string, value: ReactNode): ReactNode => (
     <p className="flex gap-2">
       <span className="shrink-0 text-neutral-500">{label}</span>
@@ -103,7 +105,7 @@ function NodeDetail({
           >
             {e.eventType}
           </span>
-          {isCompactionEnd(e.source, e.eventType, rawOf(e).source) && (
+          {isCompactionEnd(catalog.get(e.source)?.compaction, e.eventType, rawOf(e).source) && (
             <span className={tagCls('bg-amber-900/40 text-amber-300')}>
               {t('hooks.mindmap.compactTag')}
             </span>

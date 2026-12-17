@@ -11,7 +11,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import type { MessageKey } from '@/i18n/dict';
-import { COLORS, isNamedColor, toHexInput } from './statusline-model';
+import { isNamedColor, toHexInput } from './statusline-model';
+import { useStatuslineVocabulary } from '@/lib/statusline-vocabulary';
 
 /** One glyph role's preset buttons. `undefined` selects the default preset;
  * an explicit empty string means "disabled" (caps only). */
@@ -104,6 +105,9 @@ export function ColorPicker({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const t = useT();
+  const vocabulary = useStatuslineVocabulary();
+  if (!vocabulary) return null;
+  const namedColors = vocabulary.namedColors;
 
   const commitDraft = (): void => {
     const parsed = parseColorInput(draft);
@@ -129,7 +133,7 @@ export function ColorPicker({
         </Tooltip>
       )}
 
-      {COLORS.map((c) => (
+      {namedColors.map((c) => (
         <Tooltip key={c} label={c}>
           <button
             type="button"
@@ -146,7 +150,7 @@ export function ColorPicker({
 
       <Tooltip
         label={
-          value && !isNamedColor(value)
+          value && !isNamedColor(value, namedColors)
             ? t('statusline.moreColorsCurrent', { color: colorLabel(value) })
             : t('statusline.moreColors')
         }
@@ -155,13 +159,13 @@ export function ColorPicker({
           type="button"
           onClick={() => setOpen((v) => !v)}
           disabled={!editable}
-          style={value && !isNamedColor(value) ? { backgroundColor: cssSolid(value) } : undefined}
+          style={value && !isNamedColor(value, namedColors) ? { backgroundColor: cssSolid(value) } : undefined}
           className={cn(
             'h-3.5 w-3.5 rounded-full border border-edge/25 text-8 leading-none disabled:opacity-30',
-            value && !isNamedColor(value) ? 'ring-2 ring-edge/60' : 'opacity-50 text-neutral-400',
+            value && !isNamedColor(value, namedColors) ? 'ring-2 ring-edge/60' : 'opacity-50 text-neutral-400',
           )}
         >
-          {value && !isNamedColor(value) ? '' : '+'}
+          {value && !isNamedColor(value, namedColors) ? '' : '+'}
         </button>
       </Tooltip>
 

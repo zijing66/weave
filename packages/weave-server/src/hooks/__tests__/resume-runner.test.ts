@@ -101,7 +101,7 @@ describe('ResumeRunner', () => {
     ruleId = new HookRuleRepository(db).create({
       name: 'resume 规则',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'manual', template: '执行 {event}' },
     }).id;
     sessions.touch(SESSION_ID, project.id);

@@ -12,7 +12,7 @@ export interface Tip {
   surfaces: TipSurface[];
 }
 
-/** 全站 tips 单点表（平表 + 面标记，同 harness-meta 范式）：加条目 =
+/** 全站 tips 单点表（平表 + 面标记，同单点表范式）：加条目 =
  *  这里加一行 + dict 加一对 zh/en，两处。通用条目 surfaces 给多面——
  *  boot/login 两个轮播面共享全量适用池。 */
 export const TIPS: readonly Tip[] = [

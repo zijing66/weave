@@ -28,6 +28,7 @@ import {
 } from '@/lib/api';
 import type { ModelAliasTarget } from '@weavecode/harness';
 import { subscribeHook, subscribePush, type HookFrame } from '@/lib/sse';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { applyRowPush, type RowPushPatch } from './session-status-store';
 import {
   deriveSessionStatus,
@@ -59,6 +60,7 @@ export function SessionScopeProvider({
   sessionId: string;
   children: ReactNode;
 }) {
+  const catalog = useHarnessCatalog();
   const [row, setRow] = useState<SessionRow | null>(null);
   const [settled, setSettled] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -119,11 +121,11 @@ export function SessionScopeProvider({
       overlay: overlay ?? undefined,
       turnOpen: row.turnOpen,
       interruptedAt: row.interruptedAt ?? undefined,
-      harness: row.harness,
+      compaction: catalog.get(row.harness)?.compaction,
       transcriptGone: row.transcriptPresent === false,
       now,
     });
-  }, [row, overlay, subagents]);
+  }, [row, overlay, subagents, catalog]);
 
   // push 补丁帧：只取本会话键（先存后并，行已在则立即并上）。
   useEffect(() => {

@@ -17,13 +17,11 @@ import { Dialog } from '@/components/ui/dialog';
 import { Combobox } from '@/components/ui/combobox';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import {
   HANDLER_LABEL_KEYS,
   HANDLER_TIP_KEYS,
   HANDLER_TYPES,
-  HARNESS_OPTIONS,
-  SOURCE_KINDS,
   emptyForm,
   errMsg,
   formFromRule,
@@ -57,6 +55,8 @@ export function RuleFormDialog({
   onSaved: () => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
+  const harnessOptions: Array<Harness | 'any'> = [...catalog.order, 'any'];
   const [form, setForm] = useState<{ editingId: string | null; state: RuleFormState }>(() => {
     if (target.editingId && target.rule) {
       return { editingId: target.editingId, state: formFromRule(target.rule) };
@@ -159,10 +159,7 @@ export function RuleFormDialog({
     if (tools.length) filter.toolNames = tools;
     if (globs.length) filter.pathGlobs = globs;
     if (s.crossProjectOnly) filter.crossProjectOnly = true;
-    const source: HookRuleSource =
-      s.sourceKind === 'claude-event'
-        ? { kind: 'claude-event', event: s.event }
-        : { kind: 'hook-event', harness: s.harness, event: s.event };
+    const source: HookRuleSource = { kind: 'hook-event', harness: s.harness, event: s.event };
     const body: HookRuleInput = {
       name,
       enabled: s.enabled,
@@ -231,44 +228,28 @@ export function RuleFormDialog({
         </label>
 
         <label className="block space-y-1">
-          <span className="text-11 text-neutral-500">{t('hooks.field.sourceKind')}</span>
+          <span className="text-11 text-neutral-500">{t('hooks.field.harness')}</span>
           <Combobox
             className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-            value={form.state.sourceKind}
-            options={SOURCE_KINDS.map((kind) => ({
-              value: kind,
-              label: kind === 'hook-event' ? t('hooks.sourceKind.hookEvent') : t('hooks.sourceKind.legacy'),
+            value={form.state.harness}
+            options={harnessOptions.map((h) => ({
+              value: h,
+              label: h === 'any' ? t('hooks.harness.any') : catalog.labelOf(h),
             }))}
-            onChange={(v) => patchForm({ sourceKind: v as RuleFormState['sourceKind'] })}
+            onChange={(v) => {
+              const harness = v as Harness | 'any';
+              const events = injectableEventsOf(harness, injectable);
+              patchForm({
+                harness,
+                // 换 harness 后原事件可能不在新白名单里（inject 会 400）
+                ...(form.state.handlerType === 'inject' &&
+                !events.includes(form.state.event)
+                  ? { event: events[0] ?? form.state.event }
+                  : {}),
+              });
+            }}
           />
         </label>
-
-        {form.state.sourceKind === 'hook-event' && (
-          <label className="block space-y-1">
-            <span className="text-11 text-neutral-500">{t('hooks.field.harness')}</span>
-            <Combobox
-              className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
-              value={form.state.harness}
-              options={HARNESS_OPTIONS.map((h) => ({
-                value: h,
-                // harness 名走 meta 单点表（加 harness 自动跟随）；只有 any 是词条。
-                label: h === 'any' ? t('hooks.harness.any') : harnessUiOf(h).label,
-              }))}
-              onChange={(v) => {
-                const harness = v as Harness | 'any';
-                const events = injectableEventsOf(harness, injectable);
-                patchForm({
-                  harness,
-                  // 换 harness 后原事件可能不在新白名单里（inject 会 400）
-                  ...(form.state.handlerType === 'inject' &&
-                  !events.includes(form.state.event)
-                    ? { event: events[0] ?? form.state.event }
-                    : {}),
-                });
-              }}
-            />
-          </label>
-        )}
 
         <label className="block space-y-1">
           <span className="text-11 text-neutral-500">{t('hooks.field.event')}</span>

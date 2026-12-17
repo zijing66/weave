@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, type HarnessDescriptor } from '@/lib/api';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { ModelAliasTarget } from '@weavecode/harness';
-import { effortLevelsFor, effortLevelsForModel, modeNamesFor, modeTintFor, modelNamesFor } from './lifecycle';
+import { effortLevelsForModelOf, modeTintOf } from '@/lib/harness-catalog-core';
 import type { TFunc } from '@/i18n/t';
 
 /** 上下文占用读数（「上一轮完成时」）：humanize 到 k/M；没跑过一轮 = 不摆。 */
@@ -48,7 +48,7 @@ interface SessionRowLike {
  */
 export function useSessionControls(deps: {
   sessionId: string;
-  harness: string;
+  descriptor: HarnessDescriptor;
   /** 状态总线里本会话的行（最后已知的事实源）。 */
   sessionRow: SessionRowLike | undefined;
   /** 模型目录（别名 → 真名；老 daemon 不回 = 只摆词表）。 */
@@ -58,20 +58,21 @@ export function useSessionControls(deps: {
   show: (kind: 'success' | 'error', msg: string) => void;
   refresh: () => Promise<unknown> | unknown;
 }) {
-  const { sessionId, harness, sessionRow, modelCatalog, fb, t, show, refresh } = deps;
-const modeNames = modeNamesFor(harness);
-const modelNames = modelNamesFor(harness);
+  const { sessionId, descriptor, sessionRow, modelCatalog, fb, t, show, refresh } = deps;
+const { harness, sessionControl } = descriptor;
+const modeNames = sessionControl.modeNames;
+const modelNames = sessionControl.modelNames;
 const modelTargets = modelCatalog[harness] ?? [];
 const currentMode = sessionRow?.mode ?? null;
 const currentModel = sessionRow?.model ?? null;
 /** 档位全梯子（展示）与当前模型可用的子集（模型×档位关联，未知模型 = 全梯子）：滑条按子集置灰。 */
-const effortLevels = effortLevelsFor(harness);
-const availableEffortLevels = effortLevelsForModel(harness, currentModel);
+const effortLevels = sessionControl.effortLevels;
+const availableEffortLevels = effortLevelsForModelOf(sessionControl, currentModel);
 /** 上下文占用读数（「上一轮完成时」）：humanize 到 k/M；没跑过一轮 = 不摆。 */
 const contextLabel = humanizeTokens(sessionRow?.contextTokens ?? null);
 /** 刚打出 Shift+Tab、新模式还没被任何事件回报：记下切换前的值，变了即收。 */
 const [modePending, setModePending] = useState<string | null>(null);
-const modeTint = modePending !== null ? null : modeTintFor(harness, currentMode);
+const modeTint = modePending !== null ? null : modeTintOf(modeNames, currentMode);
 useEffect(() => {
   if (modePending === null) return;
   if (currentMode !== modePending) {

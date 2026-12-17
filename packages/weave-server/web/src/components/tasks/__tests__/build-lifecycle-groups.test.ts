@@ -1,9 +1,28 @@
 import { describe, it, expect } from 'vitest';
 import { buildLifecycleGroups, PRE_SESSION_GROUP_ID, ORPHAN_GROUP_ID } from '../build-lifecycle-groups';
-import { HARNESS_LIFECYCLE } from '../lifecycle';
 import type { HookDispatch, HookEventRow } from '@/lib/api';
 
-const claude = HARNESS_LIFECYCLE.claude;
+const claude = {
+  open: 'UserPromptSubmit',
+  turnStart: [],
+  close: ['Stop', 'StopFailure'],
+  closeFailed: ['StopFailure'],
+  sessionMarkers: ['SessionStart', 'SessionEnd'],
+  subagentStop: 'SubagentStop',
+  questionTools: ['AskUserQuestion', 'ExitPlanMode'],
+  sessionExit: 'SessionEnd',
+};
+
+const antigravity = {
+  open: 'UserPromptSubmit',
+  turnStart: ['PreInvocation'],
+  close: ['Stop'],
+  closeFailed: [],
+  sessionMarkers: ['SessionStart', 'SessionEnd'],
+  subagentStop: 'SubagentStop',
+  questionTools: [],
+  sessionExit: 'SessionEnd',
+};
 
 const event = (id: number, eventType = 'PreToolUse', payload = '{}'): HookEventRow => ({
   id,
@@ -212,7 +231,7 @@ describe('buildLifecycleGroups', () => {
         event(5, 'Stop'),
       ],
       [],
-      HARNESS_LIFECYCLE.antigravity,
+      antigravity,
     );
     expect(groups.map((g) => g.id)).toEqual(['turn:1']);
     expect(groups[0]!.events.map((e) => e.id)).toEqual([1, 2, 3, 4, 5]);

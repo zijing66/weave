@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openDatabase } from '../../db/db.js';
+import { migrateDatabase } from '../../db/migrations.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { HookRuleRepository } from '../../repositories/hook-rules.js';
 import { HookDispatchRepository } from '../../repositories/hook-dispatches.js';
@@ -17,7 +18,7 @@ function setup() {
 const injectRule = {
   name: '文档更新注入',
   projectId: null,
-  source: { kind: 'claude-event', event: 'PostToolUse' } as const,
+  source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' } as const,
   filter: { pathGlobs: ['**/*.md'] },
   handler: { type: 'inject' as const, template: '检查文档: {file}' },
 };
@@ -34,7 +35,7 @@ describe('HookRuleRepository', () => {
     const log = rules.create({
       name: 'log',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PreToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PreToolUse' },
       handler: { type: 'log' },
     });
     expect(log.record).toBe(false);
@@ -85,7 +86,7 @@ describe('HookRuleRegistry', () => {
     registry.create({
       name: 'disabled',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'log' },
       enabled: false,
     });
@@ -104,7 +105,7 @@ describe('HookRuleRegistry', () => {
     expect(() =>
       registry.create({
         ...injectRule,
-        source: { kind: 'claude-event', event: 'PreToolUse' }, // 不支持 additionalContext
+        source: { kind: 'hook-event', harness: 'claude', event: 'PreToolUse' }, // 不支持 additionalContext
       }),
     ).toThrow(/not supported on event/);
     expect(() =>
@@ -118,7 +119,7 @@ describe('HookRuleRegistry', () => {
     // Stop/SessionStart/UserPromptSubmit/SubagentStop 均允许
     for (const event of ['Stop', 'SessionStart', 'UserPromptSubmit', 'SubagentStop']) {
       expect(
-        registry.create({ ...injectRule, source: { kind: 'claude-event', event } }).id,
+        registry.create({ ...injectRule, source: { kind: 'hook-event', harness: 'claude', event } }).id,
       ).toBeTruthy();
     }
     expect(registry.list()).toHaveLength(4);
@@ -131,7 +132,7 @@ describe('HookRuleRegistry', () => {
     expect(() =>
       registry.update(rule.id, {
         handler: { type: 'inject', template: 'x' },
-        source: { kind: 'claude-event', event: 'Notification' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'Notification' },
       }),
     ).toThrow(/not supported/);
 
@@ -244,6 +245,31 @@ describe('SessionRepository', () => {
     expect(sessions.confirmPendingTitle('s1', '新标题')).toBe(false);
     expect(sessions.confirmPendingTitle('nope', '新标题')).toBe(false);
     expect(sessions.getBySessionId('s1')).toMatchObject({ title: '新标题', pendingTitle: null });
+    db.close();
+  });
+});
+
+describe('hook_rules legacy source 迁移', () => {
+  it('存量 claude-event 行在 migrateDatabase 后落成 hook-event{harness:claude}', () => {
+    const db = openDatabase(':memory:');
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO hook_rules (id, name, enabled, priority, project_id, source, filter, handler, timeout_ms, record, origin, created_at, updated_at)
+       VALUES ('legacy-1', 'legacy', 1, 0, NULL, ?, '{}', ?, 10000, 1, 'user', ?, ?)`,
+    ).run(
+      JSON.stringify({ kind: 'claude-event', event: 'PostToolUse' }),
+      JSON.stringify({ type: 'log' }),
+      now,
+      now,
+    );
+    migrateDatabase(db, ':memory:');
+    const rules = new HookRuleRepository(db);
+    expect(rules.list()).toHaveLength(1);
+    expect(rules.list()[0]!.source).toEqual({
+      kind: 'hook-event',
+      harness: 'claude',
+      event: 'PostToolUse',
+    });
     db.close();
   });
 });

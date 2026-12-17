@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AssetAgent, AssetScope } from '@/lib/api';
 import type { MessageKey } from '@/i18n/dict';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -39,6 +39,7 @@ export function InstallLevelSlider({
   loading: boolean;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const [confirm, setConfirm] = useState<{
     level: InstallLevel;
     scope: AssetScope | null;
@@ -70,7 +71,7 @@ export function InstallLevelSlider({
       <Tooltip label={nameTip ?? name} side="top" className="w-32 max-w-32 shrink-0">
         <span className="min-w-0 truncate text-11 text-neutral-400">{name}</span>
       </Tooltip>
-      <span className="text-10 shrink-0 text-neutral-600">{harnessUiOf(agent).label}</span>
+      <span className="text-10 shrink-0 text-neutral-600">{catalog.labelOf(agent)}</span>
       {/* 分段控制器（segmented control）：选中段浮起白底，禁用段灰字不可点 */}
       <span
         role="radiogroup"

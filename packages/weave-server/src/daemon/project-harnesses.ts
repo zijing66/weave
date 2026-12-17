@@ -61,24 +61,14 @@ function recordedHarnessIdsOf(raw: string): Harness[] | null {
   }
 }
 
-/** 请求里的 harness 字段归一：新名 `harness` 优先，旧名（`agent` / `runtime`）兼容读。 */
+/** 请求里的 harness 字段归一：只认 `harness`，非法给固定文案。 */
 export function harnessParamOf(input: {
   harness?: unknown;
-  agent?: unknown;
-  runtime?: unknown;
 }): { ok: true; harness: Harness | undefined } | { ok: false; error: string } {
-  const given: unknown[] = [];
-  for (const v of [input.harness, input.agent, input.runtime]) {
-    if (v === undefined || v === null || v === '') continue;
-    given.push(v);
-  }
-  if (given.length === 0) return { ok: true, harness: undefined };
-  if (!given.every(isHarness)) return { ok: false, error: 'Invalid "harness"' };
-  const first = given[0] as Harness;
-  if (given.some((v) => v !== first)) {
-    return { ok: false, error: 'Conflicting "harness" and legacy field' };
-  }
-  return { ok: true, harness: first };
+  const v = input.harness;
+  if (v === undefined || v === null || v === '') return { ok: true, harness: undefined };
+  if (!isHarness(v)) return { ok: false, error: 'Invalid "harness"' };
+  return { ok: true, harness: v };
 }
 
 /** 查询参数 `?harness=` 的可选读：缺省 undefined，非法 → 固定 400 文案。 */

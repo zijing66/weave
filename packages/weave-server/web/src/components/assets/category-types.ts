@@ -1,7 +1,6 @@
 import type { Harness } from '@weavecode/core/harness';
 import type { ToolScope } from '@weavecode/core/tool';
 import type { MessageKey } from '@/i18n/dict';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
 
 export type Mode = 'project' | 'global';
 
@@ -26,9 +25,6 @@ export function externalGroups<T extends { pluginKey?: string }>(groups: readonl
 
 /** Harness-tool filter for the sections on the 资源管理 page. */
 export type RuntimeTab = Harness | 'all';
-
-/** 页签数组：每个 harness 一个 + 末尾「全部」。名表单点 = harness-meta。 */
-export const RUNTIME_TABS: readonly RuntimeTab[] = [...HARNESS_ORDER, 'all'];
 
 /** 摆放元数据（拍板 7-5/7-7）：视图 → 该视图可写的插件启用档。user 归全局
  *  配置区，project/local 归项目下方；新档位 = 加一行，视图与控件不写死。 */

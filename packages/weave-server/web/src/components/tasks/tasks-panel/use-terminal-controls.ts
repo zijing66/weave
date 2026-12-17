@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SessionRow, type TerminalTarget } from '@/lib/api';
-import type { Harness } from '@weavecode/core/harness';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import { createAwaitGate } from '@/lib/await-gate';
 import { subscribeHook } from '@/lib/sse';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { sessionLabel } from '@/lib/hook-payload';
 import type { PopupWindowRecord } from '@/components/popup/core/types';
 import { focusPopupRecord } from '@/components/popup/core/open';
@@ -42,6 +41,7 @@ export function useTerminalControls({
   popupWindows: PopupWindowRecord[];
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const { show } = useToast();
 
   /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前对判死目标走
@@ -196,7 +196,7 @@ export function useTerminalControls({
         `openTerm:${sessionId}`,
         async () => {
           const row = sessionsRef.current?.find((s) => s.sessionId === sessionId);
-          const label = row?.harness ? harnessUiOf(row.harness).label : sessionId;
+          const label = row?.harness ? catalog.labelOf(row.harness) : sessionId;
           // 有活实例（Web 终端 preset 下的会话就在 Runtime Host 里）→ 直接进 TUI。
           if (row?.webInstanceId) {
             showWebTerminal(sessionId, row.webInstanceId, label);
@@ -209,7 +209,7 @@ export function useTerminalControls({
               (i) => i.harnessSessionId === sessionId && (i.status === 'running' || i.status === 'starting'),
             );
             if (inst) {
-              showWebTerminal(sessionId, inst.id, harnessUiOf(inst.harness as Harness).label);
+              showWebTerminal(sessionId, inst.id, catalog.labelOf(inst.harness));
               return;
             }
           }
@@ -228,7 +228,7 @@ export function useTerminalControls({
         { fail: (e) => t('errors.openFailed', { error: errorText(e) }) },
       );
     },
-    [fb, t, refreshStatus, waitTerminalAlive, waitWebInstance, showWebTerminal, focusOnMobile],
+    [fb, t, refreshStatus, waitTerminalAlive, waitWebInstance, showWebTerminal, focusOnMobile, catalog],
   );
 
   /** 点终端按钮：现拉可附加目标（实时枚举，不复用角标轮询数据）——
@@ -280,7 +280,7 @@ export function useTerminalControls({
     if (startup) {
       return {
         available: true,
-        onOpen: () => showWebTerminal(sessionId, sessionId, harnessUiOf(startup.harness as Harness).label),
+        onOpen: () => showWebTerminal(sessionId, sessionId, catalog.labelOf(startup.harness)),
       };
     }
     const row = projectSessions?.find((x) => x.sessionId === sessionId);

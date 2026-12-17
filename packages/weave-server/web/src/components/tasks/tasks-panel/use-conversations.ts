@@ -4,7 +4,7 @@ import type { MessagingCapability, SessionRow } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { sessionLabel } from '@/lib/hook-payload';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { popupSync } from '@/components/popup/core/sync';
 import { makePaneId, openPopupPane } from '@/components/popup/core/open';
 import { reclaimPopupPane, takePopupReclaim, usePopupWindows } from '@/components/popup/core/records';
@@ -48,6 +48,7 @@ export function useConversations({
   allSessions: SessionRow[] | null;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const { show } = useToast();
 
   /** 已挂载的对话：选中哪个会话就挂哪个（能力矩阵按 harness 解不出能力的不挂，
@@ -184,7 +185,7 @@ export function useConversations({
           localStorage.removeItem(`weave:pane-term-carry:${sid}`);
           const row = projectSessions?.find((s) => s.sessionId === sid);
           if (row?.webInstanceId === inst) {
-            const res = openPane({ instanceId: inst, label: row.harness ? harnessUiOf(row.harness).label : sid, slot: 'panel', sessionId: sid, projectId }, { reclaim: true });
+            const res = openPane({ instanceId: inst, label: row.harness ? catalog.labelOf(row.harness) : sid, slot: 'panel', sessionId: sid, projectId }, { reclaim: true });
             if (!res.ok && res.reason === 'limit') show('error', t('tasks.paneLimit'));
           }
         }
@@ -192,7 +193,7 @@ export function useConversations({
         // storage 不可用：跳过接回（终端按钮还在，用户手动点）
       }
     }
-  }, [poppedConvs, projectSessions, show, t]);
+  }, [poppedConvs, projectSessions, show, t, catalog]);
 
   // 打开项目时顺手清对话缓存的孤儿（会话已被 sweeper 清掉的，conv 缓存只剩
   // TTL 兜底、anchor 更是只写不删）：按服务端现存会话清单对账（用户裁决 2026-11-20）。

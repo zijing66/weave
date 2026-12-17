@@ -1,5 +1,4 @@
 import type { HookEventRow } from './api';
-import { HARNESS_UI } from './harness-meta';
 
 /** Hook 事件 payload 的可选字段（服务端 NormalizedHookPayload 容忍缺失）。 */
 export interface EventDetail {
@@ -45,11 +44,6 @@ export const EVENT_TYPE_STYLES: Record<string, string> = {
   PermissionDenied: 'bg-red-900/40 text-red-300',
   ErrorMessage: 'bg-red-900/40 text-red-300',
 };
-
-/** 采集来源 → Badge 配色。由 harness-meta 单点表派生（加 harness 自动跟随）。 */
-export const SOURCE_STYLES: Record<string, string> = Object.fromEntries(
-  Object.entries(HARNESS_UI).map(([harness, ui]) => [harness, ui.source]),
-);
 
 /** ISO → 本地时分（日志/节点用）。 */
 export function formatTime(iso: string): string {

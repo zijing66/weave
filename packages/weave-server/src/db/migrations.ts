@@ -84,6 +84,7 @@ export function migrateDatabase(db: DatabaseSync, dbPath: string): void {
   // 存量行均为测试数据，随表删；DROP 幂等。
   db.exec('DROP TABLE IF EXISTS session_messages');
   migrateHookRulesColumns(db);
+  migrateHookRuleSources(db);
   migrateHookEventsColumns(db);
   migrateProjectsColumns(db);
   migrateSessionsColumns(db);
@@ -354,4 +355,26 @@ function migrateHookRulesColumns(db: DatabaseSync): void {
     db.exec('ALTER TABLE hook_rules ADD COLUMN plugin_id TEXT');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_hook_rules_plugin ON hook_rules(plugin_id)');
+}
+
+/** 存量 `hook_rules.source` 的 legacy `claude-event` 形落成 `hook-event`{harness:'claude'}（幂等）。 */
+function migrateHookRuleSources(db: DatabaseSync): void {
+  const rows = db.prepare('SELECT id, source FROM hook_rules').all() as Array<{
+    id: string;
+    source: string;
+  }>;
+  const upd = db.prepare('UPDATE hook_rules SET source = ? WHERE id = ?');
+  for (const row of rows) {
+    let parsed: { kind?: string; event?: string };
+    try {
+      parsed = JSON.parse(row.source) as { kind?: string; event?: string };
+    } catch {
+      continue;
+    }
+    if (parsed.kind !== 'claude-event' || typeof parsed.event !== 'string') continue;
+    upd.run(
+      JSON.stringify({ kind: 'hook-event', harness: 'claude', event: parsed.event }),
+      row.id,
+    );
+  }
 }

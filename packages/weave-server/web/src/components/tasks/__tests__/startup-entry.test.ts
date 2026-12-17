@@ -104,7 +104,7 @@ describe('startupEntriesOf — 启动实例派生仅渲染条目（会话列表�
       '新会话',
       new Set(['antigravity']),
     );
-    expect(countSessionsByHarness([...real, ...entries], new Map())).toEqual([
+    expect(countSessionsByHarness([...real, ...entries], new Map(), ['claude', 'antigravity'])).toEqual([
       { harness: 'claude', running: 0, open: 1 },
       { harness: 'antigravity', running: 0, open: 1 },
     ]);

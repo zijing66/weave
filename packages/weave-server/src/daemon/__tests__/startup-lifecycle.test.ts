@@ -8,8 +8,8 @@ import { LibraryRepository } from '../../repositories/libraries.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { OrchestrationRepository } from '../../repositories/orchestrations.js';
 import { RpgRoleRepository } from '../../rpg/roles.js';
+import { installForm } from '@weavecode/harness';
 import { builtinMarketDir } from '../../market/builtin.js';
-import { installForm } from '../../market/install-link.js';
 import {
   DEFAULT_USER_SKILLS,
   runStartupLifecycle,

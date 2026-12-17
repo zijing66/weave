@@ -1,9 +1,15 @@
 /** 安装域：单文件资产类别、安装请求体、能力矩阵与 MCP 配置表示。 */
 
-import type { Harness } from '@weavecode/core/harness';
+import type {
+  Harness,
+  HarnessCompaction,
+  HarnessLifecycle,
+  HarnessSessionControl,
+} from '@weavecode/core/harness';
 import type { EnableOverride, ToolStateRow } from '@weavecode/core/tool';
 import { apiFetch, API_BASE } from './client';
 import type { AssetAgent } from './assets';
+import type { StatuslineNamedColor } from './statusline';
 
 /** Single-file harness assets (command/agent/workflow/rule/output-style). */
 export type FileAssetCategory = 'command' | 'agent' | 'workflow' | 'rule' | 'output-style';
@@ -32,7 +38,7 @@ export interface InstallBody {
 
 export type AssetScope = 'project' | 'local' | 'user';
 
-/** Mirror of server `install/capabilities.ts`（安装属性矩阵唯一事实源在服务端）。 */
+/** Mirror of server `install/harness-meta.ts`（安装属性矩阵唯一事实源在服务端）。 */
 export type InstallCategory = 'skill' | 'mcp' | FileAssetCategory;
 
 export interface CategoryCapability {
@@ -52,11 +58,37 @@ export interface StatuslineCapability {
   segments: string[];
 }
 
+/** 单个 harness 的元数据 descriptor（服务端从 core 表与驱动派生；唯一事实源在服务端）。 */
+export interface HarnessDescriptor {
+  harness: Harness;
+  order: number;
+  label: string;
+  tooltip: string;
+  dotDir: string;
+  styleToken: Harness;
+  lifecycle: HarnessLifecycle;
+  compaction: HarnessCompaction;
+  sessionControl: HarnessSessionControl;
+}
+
+/** statusline 配置词表（服务端从 harness 派生下发；web 不自带第二份）。 */
+export interface StatuslineVocabulary {
+  namedColors: StatuslineNamedColor[];
+  segmentTokens: Record<string, string[]>;
+  segmentDefaultFormat: Record<string, string>;
+  contextStyleFormat: Record<string, string>;
+  version: string;
+}
+
 export interface InstallCapabilities {
   categories: Record<InstallCategory, CategoryCapability>;
   statusline: StatuslineCapability[];
   /** 有配置文件接管面的 harness（服务端由 config 槽派生）。 */
   config: Harness[];
+  /** 全部已注册 harness 的元数据 descriptor（按注册顺序）。 */
+  harnesses: HarnessDescriptor[];
+  /** statusline 块词表/颜色/格式模板与版本号。 */
+  statuslineVocabulary: StatuslineVocabulary;
 }
 
 /** mirror of harness `McpServerConfig`：stdio（command）| Streamable HTTP（url）。 */
@@ -103,7 +135,7 @@ export interface InstallationRow {
 }
 
 export const installApi = {
-  /** 安装属性矩阵（服务端 install/capabilities.ts 派生；拖拽/点击禁用共用）。 */
+  /** 安装属性矩阵（服务端 install/harness-meta.ts 派生；拖拽/点击禁用共用）。 */
   capabilities: (): Promise<InstallCapabilities> =>
     apiFetch<InstallCapabilities>('/capabilities'),
 

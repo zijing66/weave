@@ -1,8 +1,8 @@
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { HarnessLifecycle } from '@weavecode/core/harness';
 import {
   api,
+  type HarnessDescriptor,
   type HookEventRow,
   type SessionMessageRow,
   type SessionWidgets,
@@ -36,11 +36,10 @@ export const convKeys = {
 export function useConvNewestQuery(deps: {
   projectId: number;
   sessionId: string;
-  lifecycle: HarnessLifecycle;
-  harness: string;
+  descriptor: HarnessDescriptor;
   convTypes: string[];
 }) {
-  const { projectId, sessionId, lifecycle, harness, convTypes } = deps;
+  const { projectId, sessionId, descriptor, convTypes } = deps;
   const typesKey = convTypes.join(',');
   return useQuery({
     queryKey: [...convKeys.newest(sessionId), projectId, typesKey],
@@ -53,7 +52,7 @@ export function useConvNewestQuery(deps: {
         undefined,
         convTypes,
       );
-      let page = conversationOf(events, lifecycle, harness);
+      let page = conversationOf(events, descriptor.lifecycle, descriptor.compaction);
       let headDone = events.length < CONV_PAGE;
       // 页首是一记闭轮/压缩而页内没有它的配对开轮 = limit 在轮中间截断（那轮的
       // UPS 裁在页外）：往前补拉，直到页首是开轮、到头、或补拉次数用尽。
@@ -77,7 +76,7 @@ export function useConvNewestQuery(deps: {
           headDone = true;
           break;
         }
-        page = [...conversationOf(older, lifecycle, harness), ...page];
+        page = [...conversationOf(older, descriptor.lifecycle, descriptor.compaction), ...page];
         headDone = older.length < CONV_PAGE;
       }
       return { page, headDone };

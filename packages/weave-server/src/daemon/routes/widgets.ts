@@ -54,7 +54,6 @@ export async function handleWidgetRoutes(
   const harness: Harness = harnessRaw;
 
   const projectIdRaw = url.searchParams.get('projectId');
-  const projectParam = url.searchParams.get('project');
   let projectPath: string;
   if (projectIdRaw) {
     const id = Number(projectIdRaw);
@@ -64,10 +63,8 @@ export async function handleWidgetRoutes(
       return true;
     }
     projectPath = project.path;
-  } else if (projectParam) {
-    projectPath = projectParam;
   } else {
-    sendJson(res, 400, { error: 'Missing "projectId" or "project" query parameter' });
+    sendJson(res, 400, { error: 'Missing "projectId" query parameter' });
     return true;
   }
 

@@ -86,7 +86,8 @@ export function ShareView({ shareId }: { shareId: string }) {
             narration={payload?.narration ?? null}
             running={payload?.session?.turnOpen != null ? payload.session.turnOpen : turnRunning(payload?.events ?? [])}
             sessionId={session?.sessionId ?? ''}
-            harness={session?.harness ?? null}
+            lifecycle={session?.lifecycle ?? null}
+            compaction={session?.compaction ?? null}
             shareId={shareId}
             loading={payload === null ? null : (payload.events.length > 0 || !!payload.session)}
             live={payload?.live}

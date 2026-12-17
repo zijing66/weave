@@ -14,7 +14,7 @@ import type { ActionFeedback } from '@/lib/action-feedback';
 import type { ActionState } from '@/lib/feedback-core';
 import type { AwaitGate } from '@/lib/await-gate';
 import { useT } from '@/i18n/I18nProvider';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { useToast } from '@/components/Toast';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
@@ -123,6 +123,7 @@ export function TasksListPane({
   refreshStatus: () => Promise<string | null>;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const { show } = useToast();
   // 会话列表宽度：桌面可拖（px 绝对值记忆——卡片栏不随窗口缩放）
   const [listW, setListW] = useState<number>(() => {
@@ -191,7 +192,7 @@ export function TasksListPane({
             placeholder={t('tasks.harnessFilterAll')}
             clearLabel={t('tasks.harnessFilterAll')}
             className="min-w-0 max-w-36 flex-1 rounded bg-neutral-900 px-1 py-0.5 text-10"
-            options={harnesses.map((h) => ({ value: h.id, label: harnessUiOf(h.id).label }))}
+            options={harnesses.map((h) => ({ value: h.id, label: catalog.labelOf(h.id) }))}
           />
           <RefreshIconButton
             className="ml-auto"

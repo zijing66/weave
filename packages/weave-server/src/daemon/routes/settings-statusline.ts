@@ -396,29 +396,21 @@ export async function handleSettingsRoutes(
     }
   }
 
-  // /assets?projectId=<id>（优先）或 ?path=<encodedProjectPath>（兼容）
+  // /assets?projectId=<id>
   if (pathname === '/assets' && req.method === 'GET') {
     const projectIdRaw = url.searchParams.get('projectId');
-    const pathParam = url.searchParams.get('path');
-    if (!projectIdRaw && !pathParam) {
-      sendJson(res, 400, { error: 'Missing "projectId" or "path" query parameter' });
+    if (!projectIdRaw) {
+      sendJson(res, 400, { error: 'Missing "projectId" query parameter' });
       return true;
     }
-    let projectPath: string;
-    let projectId: number | null;
-    if (projectIdRaw) {
-      const id = Number(projectIdRaw);
-      const project = Number.isInteger(id) && id > 0 ? deps.projects.getById(id) : undefined;
-      if (!project) {
-        sendJson(res, 404, { error: 'Project not found' });
-        return true;
-      }
-      projectPath = project.path;
-      projectId = project.id;
-    } else {
-      projectPath = pathParam!;
-      projectId = deps.projects.getByPath(projectPath)?.id ?? null;
+    const id = Number(projectIdRaw);
+    const project = Number.isInteger(id) && id > 0 ? deps.projects.getById(id) : undefined;
+    if (!project) {
+      sendJson(res, 404, { error: 'Project not found' });
+      return true;
     }
+    const projectPath = project.path;
+    const projectId = project.id;
     if (!deps.watch) {
       sendJson(res, 503, { error: 'Watch service unavailable' });
       return true;

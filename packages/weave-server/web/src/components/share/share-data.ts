@@ -1,4 +1,8 @@
-import type { Harness } from '@weavecode/core/harness';
+import type {
+  Harness,
+  HarnessCompaction,
+  HarnessLifecycle,
+} from '@weavecode/core/harness';
 import type { HookEventRow } from '@/lib/api';
 import { errorText } from '@/lib/action-feedback';
 
@@ -29,6 +33,9 @@ export interface ShareSessionPayload {
     sessionId: string;
     title: string | null;
     harness: Harness | null;
+    /** 会话 harness 的生命周期/压缩表（服务端派生下发；访客页无 dashboard 凭据）。 */
+    lifecycle: HarnessLifecycle | null;
+    compaction: HarnessCompaction | null;
     projectName: string | null;
     projectId: number | null;
     lastSeenAt: string;

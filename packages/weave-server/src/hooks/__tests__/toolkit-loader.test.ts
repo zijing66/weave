@@ -35,7 +35,7 @@ async function writeWeavePack(root: string, relDir: string, id: string): Promise
     JSON.stringify([
       {
         name: `${id} 规则`,
-        source: { kind: 'claude-event', event: 'Stop' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'Stop' },
         handler: { type: 'manual', template: 'x' },
       },
     ]),

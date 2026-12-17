@@ -6,7 +6,7 @@ import { FieldHint } from '@/components/ui/field-hint';
 import { sessionLabel } from '@/lib/hook-payload';
 import type { SessionRow } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
-import { HARNESS_LIFECYCLE } from '@/components/tasks/lifecycle';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import type { LifecycleGroup } from '@/components/tasks/build-lifecycle-groups';
 import { useCanvasTintClass } from '@/components/CanvasBackground';
 import { layoutMindmap, type LaidNode } from './lifecycle-mindmap/layout';
@@ -67,8 +67,9 @@ export function LifecycleMindmap({
 }) {
   const t = useT();
   const tintClass = useCanvasTintClass();
+  const catalog = useHarnessCatalog();
   /** 生命周期表按会话 harness 取（D7——分组差异是 harness 知识，不写死 claude）。 */
-  const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
+  const lifecycle = catalog.get(harness)?.lifecycle ?? null;
   const { events, ruleInfo, groups, runningGroups, sessionModel, flashKey } = useMindmapData({
     projectId,
     sessionId,

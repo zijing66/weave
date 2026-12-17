@@ -7,7 +7,7 @@ import type {
   ProjectRow,
 } from '@/lib/api';
 import { capabilitiesOf } from '@/lib/install-capabilities';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { useT } from '@/i18n/I18nProvider';
@@ -38,6 +38,7 @@ export function McpForm({
   const [agent, setAgent] = useState<AssetAgent | undefined>(harnesses[0]);
   const activeAgent = agent && harnesses.includes(agent) ? agent : harnesses[0];
   const t = useT();
+  const catalog = useHarnessCatalog();
   const submitState = useActionFeedback().stateOf('mkt-mcp-manual');
 
   function submit() {
@@ -102,7 +103,7 @@ export function McpForm({
         <Combobox
           className="shrink-0 min-w-28 rounded border border-edge/[0.1] bg-neutral-900 px-2 py-1 text-11"
           value={activeAgent ?? ''}
-          options={harnesses.map((h) => ({ value: h, label: harnessUiOf(h).label }))}
+          options={harnesses.map((h) => ({ value: h, label: catalog.labelOf(h) }))}
           onChange={(v) => setAgent(v as AssetAgent)}
         />
       )}

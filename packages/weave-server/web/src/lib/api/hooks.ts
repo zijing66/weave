@@ -26,21 +26,10 @@ export interface HookEventRow {
  */
 export type HookRuleSource =
   | { kind: 'hook-event'; harness: Harness | 'any'; event: string }
-  | { kind: 'webhook'; routeId: string }
-  /** 读兼容分支：存量规则的 legacy 形，读侧经 normalizeHookRuleSource 归一。 */
-  | { kind: 'claude-event'; event: string };
-
-/** mirror of `normalizeHookRuleSource` in packages/weave-core/src/types.ts。 */
-export function normalizeHookRuleSource(source: HookRuleSource): HookRuleSource {
-  if (source.kind === 'claude-event') {
-    return { kind: 'hook-event', harness: 'claude', event: source.event };
-  }
-  return source;
-}
+  | { kind: 'webhook'; routeId: string };
 
 /** mirror of `hookSourceHarness` in packages/weave-core/src/types.ts。 */
 export function hookSourceHarness(source: HookRuleSource): Harness | 'any' | null {
-  if (source.kind === 'claude-event') return 'claude';
   if (source.kind === 'hook-event') return source.harness;
   return null;
 }

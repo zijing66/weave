@@ -26,7 +26,7 @@ export {
   INJECTABLE_HOOK_EVENTS,
 } from './types.js';
 export { InitOptionsSchema, PresetSchema, resolveComponents } from './types.js';
-export { normalizeHookRuleSource, hookSourceHarness } from './types.js';
+export { hookSourceHarness } from './types.js';
 export {
   type Harness,
   type InstructionFile,

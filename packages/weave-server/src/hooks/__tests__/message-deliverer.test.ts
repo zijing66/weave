@@ -396,7 +396,7 @@ describe('MessageDeliverer 裁决表', () => {
       .create({
         name: '规则',
         projectId: null,
-        source: { kind: 'claude-event', event: 'PostToolUse' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
         handler: { type: 'manual', template: 'x' },
       })
       .id;

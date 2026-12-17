@@ -9,7 +9,7 @@ import type {
   ProjectRow,
 } from '@/lib/api';
 import { capabilitiesOf } from '@/lib/install-capabilities';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
@@ -151,6 +151,7 @@ function McpConfigRow({
   ) => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const surfaces = capabilitiesOf('mcp', capabilities).surfaces;
   const harnessOptions = surfaces.map((s) => s.harness);
   /** 安装目标 harness（默认 = 来源实配的 harness；可切到其他 harness 装同款配置）。 */
@@ -202,7 +203,7 @@ function McpConfigRow({
                 agent === h ? 'bg-neutral-700 text-neutral-100' : 'text-neutral-500 hover:text-neutral-300',
               )}
             >
-              {harnessUiOf(h).label}
+              {catalog.labelOf(h)}
             </button>
           ))}
         </span>
@@ -229,7 +230,7 @@ function McpConfigRow({
             <p className="mb-1.5 text-11 text-neutral-500">
               {t('market.installTo')}
               <span className="ml-1 text-10 text-neutral-600">
-                ({t('market.installToHarness', { harness: harnessUiOf(agent).label })})
+                ({t('market.installToHarness', { harness: catalog.labelOf(agent) })})
               </span>
             </p>
             <div className="space-y-1">

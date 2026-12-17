@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { HarnessLifecycle } from '@weavecode/core/harness';
-import { api } from '@/lib/api';
+import { api, type HarnessDescriptor } from '@/lib/api';
 import { summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { subscribeHook, subscribePush, subscribeSseConnection, sseConnected, type HookFrame } from '@/lib/sse';
-import { HARNESS_COMPACTION, isCompactionEnd } from './lifecycle';
+import { isCompactionEnd } from '@/lib/harness-catalog-core';
 import type { SessionStatus } from './session-status';
 import {
   attachDeliveries,
@@ -52,8 +51,7 @@ import { useConvScroll } from './conv-thread-scroll';
 export function useConvThread(deps: {
   sessionId: string;
   projectId: number;
-  lifecycle: HarnessLifecycle;
-  harness: string;
+  descriptor: HarnessDescriptor;
   /** 本会话的派生状态（调用方从对应域取：嵌入态=状态总线，pane=会话域）——
    *  hook 不再依赖全局 store，数据源由调用方定。 */
   sessionStatus?: SessionStatus;
@@ -62,7 +60,8 @@ export function useConvThread(deps: {
   /** 挂起中不贴底（藏起来的扇子不抢滚动）。 */
   minimized: boolean;
 }) {
-  const { sessionId, projectId, lifecycle, harness, sessionStatus, answerPending, minimized } = deps;
+  const { sessionId, projectId, descriptor, sessionStatus, answerPending, minimized } = deps;
+  const { harness, lifecycle, compaction } = descriptor;
   const queryClient = useQueryClient();
 
   const [error, setError] = useState<string | null>(null);
@@ -73,10 +72,8 @@ export function useConvThread(deps: {
   /** 对话事件类型（开轮 + 闭轮 + 压缩收尾笔）：闭轮表为空的 harness 没有对话面可取。 */
   const convTypes = useMemo(
     () =>
-      [lifecycle.open, ...lifecycle.close, (HARNESS_COMPACTION as Record<string, { end: string | null }>)[harness]?.end ?? ''].filter(
-        Boolean,
-      ),
-    [harness, lifecycle],
+      [lifecycle.open, ...lifecycle.close, compaction.end ?? ''].filter(Boolean),
+    [lifecycle, compaction],
   );
 
   // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
@@ -160,7 +157,7 @@ export function useConvThread(deps: {
     [],
   );
 
-  const newestQuery = useConvNewestQuery({ projectId, sessionId, lifecycle, harness, convTypes });
+  const newestQuery = useConvNewestQuery({ projectId, sessionId, descriptor, convTypes });
   const aux = useConvAuxQueries(sessionId);
   const { messages, setMessages, refreshMessages, error: messagesError } = useConvMessagesQuery(sessionId);
   const { liveEvents, absorbLive, resetLive, refreshLive } = useConvLiveQuery({ projectId, sessionId, harness });
@@ -323,7 +320,7 @@ export function useConvThread(deps: {
           lifecycle.close.includes(f.eventType ?? '') ||
           // 压缩收尾笔（claude = SessionStart[source=compact]）落成一条分隔气泡：
           // 它不是 open/close，不认它就要刷新页面才看得到压缩发生过。
-          isCompactionEnd(harness, f.eventType ?? '', f.rawSource)
+          isCompactionEnd(compaction, f.eventType ?? '', f.rawSource)
         ) {
           loadConvNow();
           // 轮边界开新账：旧轮素材清掉，等本轮事件帧重新喂（liveAnchor 也翻新了）。
@@ -359,7 +356,7 @@ export function useConvThread(deps: {
       off();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [absorbLive, harness, lifecycle, queryClient, refreshLive, resetLive, sessionId, setMessages]);
+  }, [absorbLive, compaction, harness, lifecycle, queryClient, refreshLive, resetLive, sessionId, setMessages]);
 
   // 旁白增量帧：daemon 的监视器从转录新字节里认出新段即推过来，按稳定键并进
   // entries（亚秒进场，不重拉不轮询；同键覆盖 = 同一段，帧先到、全量拉后到
@@ -507,7 +504,7 @@ export function useConvThread(deps: {
     try {
       const events = await api.listSessionHooks(projectId, sessionId, CONV_PAGE, oldest, convTypes);
       setHeadDone(events.length < CONV_PAGE);
-      const older = conversationOf(events, lifecycle, harness);
+      const older = conversationOf(events, lifecycle, compaction);
       if (older.length > 0) {
         // 视口锚：翻页那拍视口顶压着的那条气泡（含它到容器顶的偏移）。插入历史后
         // 按锚恢复原位（见 pageAnchor 的 layout effect），异步撑高期间反复重放。
@@ -532,6 +529,7 @@ export function useConvThread(deps: {
     fail,
     headDone,
     lifecycle,
+    compaction,
     harness,
     loadingEarlier,
     projectId,

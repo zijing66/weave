@@ -138,7 +138,7 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
     const created = await post('/hooks/rules', {
       name: '文档更新',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       filter: { pathGlobs: ['**/*.md'] },
       handler: { type: 'inject', template: '更新文档 {file}' },
     });
@@ -150,7 +150,7 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
     const bad = await post('/hooks/rules', {
       name: 'bad',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PreToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PreToolUse' },
       handler: { type: 'inject', template: 'x' },
     });
     expect(bad.status).toBe(400);
@@ -182,7 +182,7 @@ describe('daemon server hooks rules/dispatch/sessions API', () => {
     const created = await post('/hooks/rules', {
       name: 'inject-in-ingest',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       handler: { type: 'inject', template: 'do {event}' },
     });
     const { rule } = (await created.json()) as { rule: { id: string } };
@@ -604,7 +604,7 @@ describe('daemon server /hooks/plugins API', () => {
       JSON.stringify([
         {
           name: '演示规则',
-          source: { kind: 'claude-event', event: 'PostToolUse' },
+          source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
           handler: { type: 'inject', template: '演示 {file}' },
         },
       ]),

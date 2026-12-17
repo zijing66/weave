@@ -1,10 +1,9 @@
-import {
-  CONTEXT_STYLE_FORMAT,
-  SEGMENT_DEFAULT_FORMAT,
-  type SegmentKey,
-  type StatuslineColor,
-  type StatuslineConfig,
-  type StatuslineSegment,
+import type {
+  SegmentKey,
+  StatuslineColor,
+  StatuslineConfig,
+  StatuslineSegment,
+  StatuslineVocabulary,
 } from './api';
 
 export interface PreviewItem {
@@ -52,10 +51,10 @@ export const SAMPLE_TOKENS: Record<SegmentKey, Record<string, string>> = {
 export type StatuslineTokens = Partial<Record<SegmentKey, Record<string, string>>>;
 
 /** The value template a segment renders with, matching the generator. */
-function formatFor(key: SegmentKey, seg: StatuslineSegment): string {
+function formatFor(key: SegmentKey, seg: StatuslineSegment, vocabulary: StatuslineVocabulary): string {
   if (seg.format) return seg.format;
-  if (key === 'context' && seg.style) return CONTEXT_STYLE_FORMAT[seg.style];
-  return SEGMENT_DEFAULT_FORMAT[key];
+  if (key === 'context' && seg.style) return vocabulary.contextStyleFormat[seg.style];
+  return vocabulary.segmentDefaultFormat[key];
 }
 
 /** Render a segment's text: icon + label + templated value. */
@@ -64,6 +63,7 @@ export function segmentText(
   seg: StatuslineSegment,
   config: StatuslineConfig,
   tokens: Record<string, string>,
+  vocabulary: StatuslineVocabulary,
 ): string {
   const values = { ...tokens };
   if (key === 'context') {
@@ -75,7 +75,7 @@ export function segmentText(
     values.bar = config.bar.fill.repeat(filled) + config.bar.empty.repeat(config.bar.cells - filled);
   }
   // trim 同生成脚本：可选 token（如 {sync}）没有值时不留下多余的分隔空格
-  const value = formatFor(key, seg)
+  const value = formatFor(key, seg, vocabulary)
     .replace(/\{(\w+)\}/g, (_m, k: string) => values[k] ?? '')
     .trim();
   const label = seg.label ? `${seg.label}${config.labelSeparator}` : '';
@@ -90,6 +90,7 @@ export function segmentText(
 export function buildPreviewItems(
   config: StatuslineConfig,
   keys: SegmentKey[],
+  vocabulary: StatuslineVocabulary,
   tokens: StatuslineTokens = SAMPLE_TOKENS,
 ): PreviewItem[] {
   const items: PreviewItem[] = [];
@@ -98,7 +99,7 @@ export function buildPreviewItems(
     if (!seg.enabled) continue;
     const facts = tokens[key];
     if (!facts) continue;
-    const text = segmentText(key, seg, config, facts);
+    const text = segmentText(key, seg, config, facts, vocabulary);
     if (text === '') continue;
     items.push({
       text,

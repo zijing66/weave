@@ -1,6 +1,6 @@
 /**
  * 精灵动画引擎（pet 页）：PET_SPRITE_CONTRACT 镜像驱动（web 运行时不能 import
- * core 值——import type 纪律，先例 tasks/lifecycle.ts）。
+ * core 值——import type 纪律）。
  *
  * 播放模式与 codex 同法：主循环整段播 N 遍后回落 idle 段循环；idle 自身是
  * 主循环（durationsMs 逐帧给时长，其余行统一 frameMs、末帧 finalMs 停留）。

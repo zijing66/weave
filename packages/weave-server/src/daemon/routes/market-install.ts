@@ -31,10 +31,8 @@ interface InstallBody {
   mcpConfig?: McpServerConfig;
   /** 'project' (default) writes into the project; 'user' writes ~/.claude / ~/.codex. */
   scope?: ToolScope;
-  /** 目标 harness（新名；旧名 `agent` 兼容读）。 */
+  /** 目标 harness。 */
   harness?: unknown;
-  /** 旧名兼容读。 */
-  agent?: unknown;
   /** plugin 类别：无 manifest 包合成最小 plugin.json 用（版本/描述）。 */
   version?: string;
   description?: string;
@@ -243,9 +241,9 @@ export async function handleMarketInstallRoutes(
   const builtinMcpMatch = pathname.match(/^\/projects\/(\d+)\/mcp\/builtin$/);
   if (builtinMcpMatch && req.method === 'POST') {
     const project = deps.projects.getById(Number(builtinMcpMatch[1]));
-    let body: { name?: string; harness?: unknown; agent?: unknown };
+    let body: { name?: string; harness?: unknown };
     try {
-      body = JSON.parse(await readBody(req)) as { name?: string; harness?: unknown; agent?: unknown };
+      body = JSON.parse(await readBody(req)) as { name?: string; harness?: unknown };
     } catch {
       sendJson(res, 400, { error: 'Invalid JSON body' });
       return true;
@@ -298,7 +296,6 @@ export async function handleMarketInstallRoutes(
       name?: string;
       scope?: ToolScope;
       harness?: unknown;
-      agent?: unknown;
     };
     try {
       body = JSON.parse(await readBody(req)) as typeof body;

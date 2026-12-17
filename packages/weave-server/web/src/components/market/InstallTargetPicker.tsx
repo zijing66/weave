@@ -9,7 +9,7 @@ import type {
 import type { ActionState } from '@/lib/feedback-core';
 import type { MarketRow } from '@/lib/market-rows';
 import { capabilitiesOf } from '@/lib/install-capabilities';
-import { harnessUiOf } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
@@ -36,6 +36,7 @@ export function InstallTargetPicker({
   installState: ActionState;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const isPlugin = row.kind === 'plugin';
   const category = row.kind === 'plugin' ? 'skill' : row.kind;
   const attrs = capabilitiesOf(category, capabilities);
@@ -92,7 +93,7 @@ export function InstallTargetPicker({
                   agent === s.harness ? 'bg-neutral-700 text-neutral-100' : 'text-neutral-500 hover:text-neutral-300',
                 )}
               >
-                {harnessUiOf(s.harness).label}
+                {catalog.labelOf(s.harness)}
               </button>
             ))}
           </div>

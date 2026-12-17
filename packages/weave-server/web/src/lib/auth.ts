@@ -45,7 +45,7 @@ export function subscribeAuth(listener: () => void): () => void {
 }
 
 export function useAuthState(): AuthState {
-  return useSyncExternalStore(subscribeAuth, authState);
+  return useSyncExternalStore(subscribeAuth, authState, authState);
 }
 
 async function errorText(res: Response): Promise<string> {

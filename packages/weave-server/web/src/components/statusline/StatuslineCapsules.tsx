@@ -3,6 +3,7 @@ import { useDroppable } from '@dnd-kit/core';
 import type { SegmentKey, StatuslineConfig, StatuslineSegment } from '@/lib/api';
 import { cssFg, cssSolid } from '@/lib/statusline-color';
 import { SAMPLE_TOKENS, segmentText } from '@/lib/statusline-preview';
+import { useStatuslineVocabulary } from '@/lib/statusline-vocabulary';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
@@ -28,6 +29,7 @@ export function Capsule({
   onOpen: (line: number, key: SegmentKey) => void;
 }) {
   const t = useT();
+  const vocabulary = useStatuslineVocabulary();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: segKey,
     disabled: !editable,
@@ -39,7 +41,9 @@ export function Capsule({
   };
   const meta = SEGMENTS.find((s) => s.key === segKey)!;
   const on = segment.enabled;
-  const text = segmentText(segKey, segment, config, SAMPLE_TOKENS[segKey] ?? {}) || t(meta.labelKey);
+  const text = vocabulary
+    ? segmentText(segKey, segment, config, SAMPLE_TOKENS[segKey] ?? {}, vocabulary) || t(meta.labelKey)
+    : '';
   const bg = on && segment.backgroundColor ? cssSolid(segment.backgroundColor) : undefined;
   const fg = on ? cssFg(segment.color) : undefined;
   return (

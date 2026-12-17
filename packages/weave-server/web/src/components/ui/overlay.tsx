@@ -88,8 +88,9 @@ export function Overlay({
       onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
     >
       {backdropClass && (
+        // 负 z-index 让遮罩排在静态面板之下（容器 fixed + z-index 自成层叠上下文）
         <div
-          className={cn('absolute inset-0', backdropClass)}
+          className={cn('absolute inset-0 -z-10', backdropClass)}
           onClick={closeOnBackdrop ? onClose : undefined}
         />
       )}

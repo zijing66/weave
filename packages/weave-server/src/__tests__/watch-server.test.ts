@@ -19,6 +19,7 @@ describe('daemon server watch endpoints', () => {
   let watch: WatchService;
   let dataBus: DataBus;
   let projectDir: string;
+  let projectId: number;
 
   beforeAll(async () => {
     db = openDatabase(':memory:');
@@ -27,7 +28,12 @@ describe('daemon server watch endpoints', () => {
     mkdirSync(path.join(projectDir, '.claude', 'skills', 'foo'), { recursive: true });
     writeFileSync(path.join(projectDir, '.claude', 'skills', 'foo', 'SKILL.md'), '# Foo');
     writeFileSync(path.join(projectDir, '.mcp.json'), '{}');
-    projects.register({ path: projectDir, name: 'test', token: 'ptoken', source: 'init' });
+    projectId = projects.register({
+      path: projectDir,
+      name: 'test',
+      token: 'ptoken',
+      source: 'init',
+    }).id;
 
     watch = new WatchService(projects, { debounceMs: 30, reconcileMs: 60_000 });
     watch.start();
@@ -50,9 +56,7 @@ describe('daemon server watch endpoints', () => {
   });
 
   it('GET /assets returns cached entries for a project', async () => {
-    const res = await fetch(
-      `http://127.0.0.1:${port}/assets?path=${encodeURIComponent(projectDir)}`,
-    );
+    const res = await fetch(`http://127.0.0.1:${port}/assets?projectId=${projectId}`);
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
       projectPath: string;
@@ -65,18 +69,14 @@ describe('daemon server watch endpoints', () => {
     ).toBe(true);
   });
 
-  it('GET /assets requires a path query', async () => {
+  it('GET /assets requires a projectId query', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/assets`);
     expect(res.status).toBe(400);
   });
 
-  it('GET /assets for an unknown project returns an empty list', async () => {
-    const res = await fetch(
-      `http://127.0.0.1:${port}/assets?path=${encodeURIComponent('/nonexistent')}`,
-    );
-    expect(res.status).toBe(200);
-    const data = (await res.json()) as { assets: unknown[] };
-    expect(data.assets).toHaveLength(0);
+  it('GET /assets for an unknown project returns 404', async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/assets?projectId=9999`);
+    expect(res.status).toBe(404);
   });
 
   it('GET /events upgrades to an SSE stream and greets', async () => {

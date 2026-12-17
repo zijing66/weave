@@ -80,7 +80,6 @@ export type {
   HookDispatch,
 } from './hooks';
 export {
-  normalizeHookRuleSource,
   hookSourceHarness,
   hookEventsOf,
   injectableEventsOf,
@@ -154,6 +153,8 @@ export type {
   InstallCategory,
   CategoryCapability,
   StatuslineCapability,
+  HarnessDescriptor,
+  StatuslineVocabulary,
   InstallCapabilities,
   McpStdioConfig,
   McpHttpConfig,
@@ -190,8 +191,8 @@ export type {
   StatuslineAlign,
   StatuslineSource,
   StatuslineConfig,
+  StatuslinePowerline,
 } from './statusline';
-export { NAMED_COLORS, WEAVE_VERSION, SEGMENT_TOKENS, SEGMENT_DEFAULT_FORMAT, CONTEXT_STYLE_FORMAT } from './statusline';
 export type {
   ConfigFileId,
   ConfigKeySpec,

@@ -22,6 +22,7 @@ import { useAuthState } from '@/lib/auth';
 import { useToast } from '@/components/Toast';
 import { useT } from '@/i18n/I18nProvider';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { registerInvalidator, subscribeHook, subscribePush, paneSessionIds, isPopupWindowRoute, isStandalonePreviewRoute, type HookFrame } from '@/lib/sse';
 import {
   mergeSharedAccount,
@@ -148,6 +149,7 @@ export function applyRowPush(rows: SessionRow[], patch: RowPushPatch): SessionRo
  */
 export function SessionStatusProvider({ children }: { children: ReactNode }) {
   const auth = useAuthState();
+  const catalog = useHarnessCatalog();
   const [sessions, setSessions] = useState<SessionRow[] | null>(null);
   /** 「已收纳」分区成员：默认查询不含这批行（`?archive=omit`），展开时才拉进来
    *  （`?archive=only`）——旧会话的标题反查/转录探测不该每次刷新都白算。 */
@@ -671,7 +673,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           overlay: overlay.get(s.sessionId),
           turnOpen: s.turnOpen,
           interruptedAt: s.interruptedAt ?? undefined,
-          harness: s.harness,
+          compaction: catalog.get(s.harness)?.compaction,
           transcriptGone: s.transcriptPresent === false,
           placeholder: s.placeholder === true,
           now,
@@ -679,7 +681,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       );
     }
     return map;
-  }, [sessions, dispatchBySession, subagents, overlay]);
+  }, [sessions, dispatchBySession, subagents, overlay, catalog]);
 
   const projectStats = useMemo(() => {
     const byProject = new Map<number, SessionRow[]>();
@@ -692,9 +694,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     for (const s of sessions ?? []) add(s);
     for (const s of startupEntries) add(s);
     const out = new Map<number, HarnessSessionCounts[]>();
-    for (const [pid, list] of byProject) out.set(pid, countSessionsByHarness(list, statuses));
+    for (const [pid, list] of byProject)
+      out.set(pid, countSessionsByHarness(list, statuses, catalog.order));
     return out;
-  }, [sessions, startupEntries, statuses]);
+  }, [sessions, startupEntries, statuses, catalog.order]);
 
   /** 分享角标（项目卡）：该项目下会话的分享数 / 观看数求和（行字段服务端派生）。 */
   const shareStats = useMemo(() => {

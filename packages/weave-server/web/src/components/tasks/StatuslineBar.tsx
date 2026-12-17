@@ -3,6 +3,7 @@ import { cn } from '@/lib/utils';
 import { useQuery } from '@tanstack/react-query';
 import { api, type StatuslineConfig } from '@/lib/api';
 import { buildPreviewItems, type StatuslineTokens } from '@/lib/statusline-preview';
+import { useStatuslineVocabulary } from '@/lib/statusline-vocabulary';
 import { registerInvalidator } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { PowerlineRow } from '@/components/StatuslinePanel';
@@ -53,6 +54,7 @@ export function StatuslineBar({
   inset?: boolean;
 }) {
   const t = useT();
+  const vocabulary = useStatuslineVocabulary();
   const [config, setConfig] = useState<StatuslineConfig | null>(null);
   // 宿主渲染脚本算好落在缓存里的块事实（git 三块）——weave 不自己探测 git
   const [facts, setFacts] = useState<StatuslineTokens | null>(null);
@@ -79,7 +81,7 @@ export function StatuslineBar({
   const projects = useQuery(PROJECTS_QUERY).data;
   const project = projects?.find((p) => p.id === projectId);
 
-  if (!config) return null;
+  if (!config || !vocabulary) return null;
 
   const now = new Date();
   const tokens: StatuslineTokens = {
@@ -106,7 +108,7 @@ export function StatuslineBar({
   // 行数跟配置走：配置摆几行、滤完非空有几行就摆几行，不设硬封顶——
   // 封顶只在「配置行数 > 封顶」时咬人（曾把 git 行整行砍掉）。挤不挤由配置自己负责。
   const lines = config.lines
-    .map((row) => buildPreviewItems(config, row, tokens))
+    .map((row) => buildPreviewItems(config, row, vocabulary, tokens))
     .filter((items) => items.length > 0);
   // 一块都渲染不出来（还没配、或配置里的块都要宿主 stdin 的字段）→ 不摆空条
   if (lines.length === 0) return null;

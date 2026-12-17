@@ -77,29 +77,14 @@ export const HookRuleSourceSchema = z.discriminatedUnion('kind', [
   }),
   /** 二期占位：外部系统 ingress，一期 schema 预留但不实现入口。 */
   z.object({ kind: z.literal('webhook'), routeId: z.string().min(1) }),
-  /**
-   * 读兼容分支：存量 hook_rules.source 里的 'claude-event'。
-   * 读侧经 `normalizeHookRuleSource` 内存转换为 hook-event（不写迁移脚本，
-   * 下次 update 落新形）；写侧在 create/validate 入口同样先 normalize。
-   */
-  z.object({ kind: z.literal('claude-event'), event: z.string().min(1) }),
 ]);
 export type HookRuleSource = z.infer<typeof HookRuleSourceSchema>;
 
-/** 读/写侧统一 normalize：legacy 'claude-event' → 'hook-event'{harness:'claude'}。 */
-export function normalizeHookRuleSource(source: HookRuleSource): HookRuleSource {
-  if (source.kind === 'claude-event') {
-    return { kind: 'hook-event', harness: 'claude', event: source.event };
-  }
-  return source;
-}
-
 /**
- * 规则声明的目标 harness：webhook 无 harness 语义返回 null；
- * legacy 形视作 'claude'。dispatcher 的 match 首行按此过滤。
+ * 规则声明的目标 harness：webhook 无 harness 语义返回 null。
+ * dispatcher 的 match 首行按此过滤。
  */
 export function hookSourceHarness(source: HookRuleSource): Harness | 'any' | null {
-  if (source.kind === 'claude-event') return 'claude';
   if (source.kind === 'hook-event') return source.harness;
   return null;
 }

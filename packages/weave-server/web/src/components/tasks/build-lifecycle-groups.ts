@@ -5,7 +5,7 @@ import type { HarnessLifecycle } from '@weavecode/core/harness';
 /**
  * 任务分组（D7：prompt_id 精确归属 + 包夹启发式回落，零 schema）：
  * 升序 events + dispatches → groups[]。分组差异全经 lifecycle 表参数
- * （HARNESS_LIFECYCLE 镜像），不散落 source 判断；无 prompt_id 的旧数据
+ * （descriptor 下发），不散落 source 判断；无 prompt_id 的旧数据
  * 走原包夹行为（存量用例零改）。
  */
 export interface LifecycleGroup {

@@ -21,33 +21,33 @@ metadata:
 - **接入面只管属性声明与方法实现**：core 的 `HARNESS_*` / 按 harness 分键的表 = 属性声明，harness 包 = 槽方法实现，server/cli/web = 只装配、只传语义参数。
 - **禁止**在 server/cli/web 写 `harness === 'claude'` / `!== 'claude'` 分支、`['claude','codex']` 列表、`?? 'claude'` 静默默认、按 harness 名开新路径；harness 专属格式/路径/键形不得写进 server/cli/web。
 - 缺上下文时由 `sessionId` / `projectId` 查库派生；**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 `claude`**；派生不出 → 400 并说明，不猜（`/new-session` 无可用可启动 → 501）。错误语义沿用 `/new-session` 口径：非法值 400、未接入 409、已接入但起不了 501；无 `.weave/config.yaml` 的老项目由 `projectHarnesses` 回落注册表首个（当前 claude，带 `inferred`）属存量兼容。
-- 存量 `agent` / `runtime` 字段名保留兼容读并归一为 `harness`，新接口不得再起别名；兼容期覆盖 P0/P1，**P2 清理时删除旧名**（`path` 旧参数同理）。
+- 字段名统一 `harness`；旧名 `agent` / `runtime` 已删除（P2 清理，无兼容读），新接口不得再起别名（`/assets`、`/widgets/fragment` 旧 `path`/`project` 参数同理）。
 - 「不支持也是面」：messaging 面内不支持通道为 null 时由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因；其余槽的置灰原因归能力矩阵/对应面字段，不得摆空壳；前端按能力矩阵渲染，不按 harness 名判。
-- **后端复用（细则见 §26）**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 的启动生命周期收口到 `daemon/startup-lifecycle.ts`（两入口只调 `runStartupLifecycle`，升级后任务进 `UPGRADE_TASKS`）；其余启动装配合并仍待做；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举；CLI 按槽装配；后端超大文件按计划 §2.5 拆分（≥800 行必须拆或登记豁免；I1 后 B1/B2 两组），拆分不改 API 路径与响应。
+- **后端复用（细则见 §26）**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 只调 `daemon/boot.ts` 的 `bootDaemon`（启动生命周期与公共装配已收口；`runStartupLifecycle` / `UPGRADE_TASKS` 在 `daemon/startup-lifecycle.ts`）；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点（`hooks/delivery/*`）；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举；CLI 按槽装配；后端超大文件按计划 §2.5 拆分（≥800 行必须拆或登记豁免；I1 后 B1/B2 两组），拆分不改 API 路径与响应。
 
 ### 0.2 API 上下文契约
 
 - **同一路径 + 显式上下文参数**区分后端逻辑：实体维度用路径参数（`/sessions/:id/*`、`/projects/:id/*`），harness 维度用 `?harness=` 或 body `harness`（与 `/harness-config/*?harness=` 一致）。
-- 组件传实体 id（`projectId` / `sessionId`），服务端查库得路径；不让前端传原始路径（`/assets?path=` 等保留兼容期，P2 清理）。
+- 组件传实体 id（`projectId` / `sessionId`），服务端查库得路径；不让前端传原始路径（`/assets`、`/widgets/fragment` 只认 `projectId`；`/visualizations/fragment?path=` 是 fragment 绝对路径非项目路径）。
 - 枚举从单源派生：MCP 工具 schema、zod/JSON Schema 校验、矩阵接口一律取 `HARNESS_NAMES` / `isHarness`。
 - 新增接口先查既有路径能否参数化复用，不为单个 harness 开新路径。
 - 每个 harness 相关入口（读写）都要有显式 `harness` 或实体上下文；缺上下文返回 400 并说明，响应字段统一 `harness`。
 
 ### 0.3 前端组件复用与镜像债
 
-- 新控件先查 `components/ui/`（22 个基元，含 `table.tsx`；`ConfirmDialog` 在 `components/ConfirmDialog.tsx`，不在 `ui/`）；弹层/对话框走共享基元（`Dialog` / `Overlay` 为计划 P1 新增，当前存量弹层为待迁移债），不各自 `fixed inset-0` + `createPortal`。
+- 新控件先查 `components/ui/`（22 个基元，含 `table.tsx`；`ConfirmDialog` 在 `components/ConfirmDialog.tsx`，不在 `ui/`）；弹层/对话框走共享基元（`AnchorPopover` / `ConfirmDialog` / `Dialog` / `Overlay`），不各自 `fixed inset-0` + `createPortal`。
 - 弹窗/分屏/拖拽复用已落地的 `components/popup/core/*` 与 `PopupWindowPage` / `PopupWindowChooser` / `PopupWindowsPanel` / `PaneLayoutGrid` / `usePaneDrag`（`pane-layout.ts` 唯一实现在 `popup/core`），不另起窗口记录、布局或拖拽模型。
 - 不新增 harness 专属组件、硬编码 harness 列表或默认 claude；从会话/项目/能力矩阵取 harness。
 - 服务端状态统一 TanStack Query + SSE 失效；`useState + useEffect` 只留 UI 态（新增 `useEffect` 内调 API 即违规）。
 - 巨型组件按职责拆；picker / 文件浏览 / 预览脚手架合并为共享组件（计划 P1-2）；**超大文件口径（计划 §2.5）**：源码（不含测试/i18n 字典/生成物）≥500 行纳入盘点、≥800 行必须拆分或登记豁免，前端 25 个 ≥800 行文件按拆分组清单拆，后端 23 个按阶段 1 lane 顺带 + B1/B2 拆。
-- web 数据镜像（`harness-meta.tsx` / `lifecycle.ts`）是**存量债**：过渡期改 core 表必须同步并跑 `lifecycle-mirror.test.ts`（覆盖 lifecycle 三表 + `dotDir`）；收敛目标 = 服务端派生 descriptor（计划 P1-1），图标/动效/配色保留 web 展示资产（含 `HarnessIcon.tsx`、`index.css` 动效与 agy `runningIcon`）。`api/statusline.ts` 是 statusline 配置类型镜像，不随元数据镜像删除，另行收敛。
+- web 数据镜像已退役（`harness-meta.tsx` / `lifecycle.ts` / `lifecycle-mirror.test.ts` 已删除）：元数据经 `/capabilities` 的 `harnesses` descriptor 下发（`lib/harness-catalog.ts` 统一消费），图标/动效/配色保留 web 展示资产（`lib/harness-visuals.tsx` 按 `styleToken` 索引，含 `HarnessIcon.tsx`、`index.css` 动效与 agy `runningIcon`）。statusline 类型直接 `import type` 自 `@weavecode/harness`，运行时词表随 `/capabilities` 的 `statuslineVocabulary` 下发。
 
 ### 0.4 改动自检（提交前）
 
-1. grep 本次改动：`=== 'claude'`、`!== 'claude'`、`?? 'claude'`、`|| 'claude'`、`harness: 'claude'`、`['claude','codex']`、`(asset|plugin|pluginState)Surface(For|Of)\('claude'\)`、`/.claude/`、`enum: ['claude','codex']`、`agent ??`、`runtime` 新字段（**兼容归一与测试除外**）。
+1. grep 本次改动：`=== 'claude'`、`!== 'claude'`、`?? 'claude'`、`|| 'claude'`、`harness: 'claude'`、`['claude','codex']`、`(asset|plugin|pluginState)Surface(For|Of)\('claude'\)`、`/.claude/`、`enum: ['claude','codex']`、`agent ??`、`runtime` 新字段（**存量 DB 迁移与测试夹具除外**）。
 2. 每个 harness 相关入口（读写）：有显式 `harness` 或实体上下文吗？缺上下文会 400 吗？错误语义 400/409/501 对吗？
 3. 组件：复用了既有基元/共享组件吗（`components/ui/` 含 `table.tsx`、`components/ConfirmDialog.tsx`、`components/popup/**` 共享弹窗模型）？有没有新起 harness 专属分支或硬编码列表？新增 `useEffect` 内是否调 API？是否出现 `fixed inset-0` + `createPortal` 或自建 Dialog/Overlay？改到的源码文件是否 ≥800 行且未拆/未登记豁免（计划 §2.5）？
-4. 镜像表：改到 core `HARNESS_*` 表了吗？web 镜像同步了吗？
+4. 元数据：改到 core `HARNESS_*` 表了吗？服务端 descriptor 自动跟随；web 展示资产按 `styleToken` 查表，不镜像数据表。
 5. 能力闸：新增/改动槽时 null 是否配齐原因（messaging 面内不支持通道 = `MessagingSurface.unsupportedReasons`，其余归能力矩阵/面字段）？前端是否只读能力矩阵？
 6. 活体验证：只读探针，**daemon 由用户手动启动**（会话不代启；需停必须优雅停机，不硬杀）；测试隔离，不碰真实配置/令牌/超级代理仓。
 7. 验证命令：根 `npx tsc -b`、各包 `npx tsc --noEmit`（core 先于 harness）、`cd packages/weave-server/web && npx tsc --noEmit`；相关 vitest `--maxWorkers=1` 并限定主工作区 `--dir`（PowerShell 通道）。

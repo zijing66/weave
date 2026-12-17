@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
-import { HARNESS_UI, HARNESS_ORDER } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { Dialog } from '@/components/ui/dialog';
 import { HarnessIcon } from './tasks/HarnessIcon';
 import type { Harness } from '@weavecode/core/harness';
@@ -32,6 +32,7 @@ export function InitHarnessDialog({
   onClose: () => void;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const [picked, setPicked] = useState<Harness[]>(() => initial ?? []);
 
   const toggle = (h: Harness): void => {
@@ -70,8 +71,8 @@ export function InitHarnessDialog({
     >
       <p className="text-xs leading-relaxed text-neutral-400">{t('project.initHarnessDesc')}</p>
       <ul className="space-y-1 pt-2.5">
-        {HARNESS_ORDER.map((h) => {
-          const ui = HARNESS_UI[h];
+        {catalog.descriptors.map((d) => {
+          const h = d.harness;
           const on = picked.includes(h);
           const done = existing?.includes(h) ?? false;
           return (
@@ -89,7 +90,7 @@ export function InitHarnessDialog({
                 }
               >
                 <HarnessIcon harness={h} />
-                <span className="min-w-0 flex-1 text-xs text-neutral-200">{ui.label}</span>
+                <span className="min-w-0 flex-1 text-xs text-neutral-200">{d.label}</span>
                 {done ? (
                   <span className="shrink-0 text-10 text-neutral-500">{t('project.initHarnessExisting')}</span>
                 ) : (

@@ -696,7 +696,7 @@ describe('handleIngestedRecords：SSE + 规则分发 + outbox 顺延', () => {
     registry.create({
       name: 'cross',
       projectId: null,
-      source: { kind: 'claude-event', event: 'PostToolUse' },
+      source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
       filter: { crossProjectOnly: true },
       handler: { type: 'inject', template: 'cross {file}' },
     });

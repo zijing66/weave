@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Harness } from '@weavecode/core/harness';
 import type { AssetScope, ToolkitPack } from '@/lib/api';
-import { HARNESS_ORDER } from '@/lib/harness-meta';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AgentBadge } from '@/components/AgentBadge';
@@ -49,6 +49,7 @@ export function ToolkitSection({
   scope?: AssetScope;
 }) {
   const t = useT();
+  const catalog = useHarnessCatalog();
   const { packs, legacyCopies, pluginRows, fb, rowBusy, toggle, cycleUserEnable, uninstall, cleanupLegacy } =
     useToolkit(projectId, scope);
   // 折叠集记「折叠起来的」：默认全展开（包行本身就是可操作面，藏起来反而要点两下）。
@@ -244,7 +245,7 @@ export function ToolkitSection({
                           <Badge variant="skill">{scopeGroup.packs.length}</Badge>
                           {/* 汇总单位的 harness 面 = 各包 targets 并集（§6-4 收编） */}
                           {[...new Set(scopeGroup.packs.flatMap((p) => p.targets))]
-                            .sort((a, b) => HARNESS_ORDER.indexOf(a) - HARNESS_ORDER.indexOf(b))
+                            .sort((a, b) => catalog.order.indexOf(a) - catalog.order.indexOf(b))
                             .map((h) => (
                               <AgentBadge key={h} agent={h} />
                             ))}

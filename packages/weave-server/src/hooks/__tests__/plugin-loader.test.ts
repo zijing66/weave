@@ -47,7 +47,7 @@ const BASE_RULES = [
   {
     name: '文档更新检查',
     priority: 10,
-    source: { kind: 'claude-event', event: 'PostToolUse' },
+    source: { kind: 'hook-event', harness: 'claude', event: 'PostToolUse' },
     filter: { toolNames: ['Edit', 'Write'], pathGlobs: ['**/*.md'] },
     handler: { type: 'inject', template: '@file:prompts/check.md' },
   },
@@ -399,8 +399,9 @@ describe('内置规则包（仓内 rules/，随 @weavecode/templates 发货）',
     await loader.loadRoot(presetsDir, 'builtin', null);
     for (const rule of rules.list()) {
       if (rule.handler.type === 'inject') {
-        expect(rule.source.kind).toBe('claude-event');
-        if (rule.source.kind === 'claude-event') {
+        expect(rule.source.kind).toBe('hook-event');
+        if (rule.source.kind === 'hook-event') {
+          expect(rule.source.harness).toBe('claude');
           expect(['PostToolUse', 'UserPromptSubmit', 'SessionStart', 'Stop', 'SubagentStop']).toContain(
             rule.source.event,
           );
@@ -444,7 +445,7 @@ describe('hook_rules 旧库升级（origin/plugin_id 列兜底）', () => {
       const rule = rulesRepo.create({
         name: 'r',
         projectId: project.id,
-        source: { kind: 'claude-event', event: 'Stop' },
+        source: { kind: 'hook-event', harness: 'claude', event: 'Stop' },
         handler: { type: 'log' },
       });
       expect(rule.origin).toBe('user');

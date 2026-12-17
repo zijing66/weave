@@ -134,16 +134,9 @@ describe('projectHarnesses', () => {
 });
 
 describe('harness 上下文参数归一与解析', () => {
-  it('harnessParamOf：新名优先、旧名兼容，冲突与非法给固定文案', () => {
+  it('harnessParamOf：只认 harness，非法给固定文案', () => {
     expect(harnessParamOf({})).toEqual({ ok: true, harness: undefined });
     expect(harnessParamOf({ harness: 'codex' })).toEqual({ ok: true, harness: 'codex' });
-    expect(harnessParamOf({ agent: 'claude' })).toEqual({ ok: true, harness: 'claude' });
-    expect(harnessParamOf({ runtime: 'antigravity' })).toEqual({ ok: true, harness: 'antigravity' });
-    expect(harnessParamOf({ harness: 'codex', agent: 'codex' })).toEqual({ ok: true, harness: 'codex' });
-    expect(harnessParamOf({ harness: 'codex', agent: 'claude' })).toEqual({
-      ok: false,
-      error: 'Conflicting "harness" and legacy field',
-    });
     expect(harnessParamOf({ harness: 'nope' })).toEqual({ ok: false, error: 'Invalid "harness"' });
   });
 

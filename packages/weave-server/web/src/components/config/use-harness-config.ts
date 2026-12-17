@@ -10,6 +10,7 @@ import {
   type ConfigView,
 } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
+import { CAPABILITIES_QUERY } from '@/lib/harness-catalog';
 import {
   buildConfigTree,
   matchesQuery,
@@ -70,12 +71,7 @@ export function useHarnessConfig({
   const fb = useActionFeedback();
   const queryClient = useQueryClient();
   // 'all' 页签要落到一个真有配置面的 harness 上：面清单由 /capabilities 派生
-  const capsQuery = useQuery({
-    queryKey: ['capabilities'],
-    queryFn: () => api.capabilities(),
-    staleTime: Infinity,
-    retry: false,
-  });
+  const capsQuery = useQuery(CAPABILITIES_QUERY);
   const configHarnesses: Harness[] = capsQuery.data?.config ?? [];
   const target: Harness | undefined =
     harness !== 'all' ? harness : configHarnesses[0];

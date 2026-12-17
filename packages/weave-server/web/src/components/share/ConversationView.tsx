@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HARNESS_LIFECYCLE, type Harness } from '@weavecode/core/harness';
+import type { HarnessCompaction, HarnessLifecycle } from '@weavecode/core/harness';
 import { useT } from '@/i18n/I18nProvider';
 import { useIsCoarsePointer } from '@/lib/use-media-query';
 import { promptOf, turnSummaryOf, formatStamp, summarizeEvent } from '@/lib/hook-payload';
@@ -33,7 +33,8 @@ export function ConversationView({
   narration,
   running,
   sessionId,
-  harness,
+  lifecycle,
+  compaction,
   shareId,
   loading,
   live,
@@ -42,7 +43,8 @@ export function ConversationView({
   narration: ReadonlyArray<{ at: string | null; text: string }> | null;
   running: boolean;
   sessionId: string;
-  harness: Harness | null;
+  lifecycle: HarnessLifecycle | null;
+  compaction: HarnessCompaction | null;
   shareId: string;
   /** 三态：null = 首拉未回（出骨架）；false = 已回且无消息（出空态文案）。 */
   loading: boolean | null;
@@ -59,9 +61,8 @@ export function ConversationView({
   // 与主对话同一渲染链：events → conversationOf → withNarration（过程输出并入）
   // → convUnits（连续旁白折叠层）。只读面 selecting 恒 false。
   const entries = useMemo(() => {
-    const lifecycle = harness ? HARNESS_LIFECYCLE[harness] : null;
-    return lifecycle ? withNarration(conversationOf(events, lifecycle, harness), narration ?? null) : [];
-  }, [events, narration, harness]);
+    return lifecycle ? withNarration(conversationOf(events, lifecycle, compaction), narration ?? null) : [];
+  }, [events, narration, lifecycle, compaction]);
   const units = useMemo(() => convUnits(entries), [entries]);
   // 新消息钉底：仅当**渲染单元数**增加且用户已在底部附近才滚——events.length
   // 每拍微变（旁白键合并/翻页批注入）都触发 scrollIntoView 会表现为反复从头滚

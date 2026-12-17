@@ -1,10 +1,9 @@
-import {
-  SEGMENT_DEFAULT_FORMAT,
-  SEGMENT_TOKENS,
-  type SegmentKey,
-  type StatuslineConfig,
-  type StatuslineSegment,
+import type {
+  SegmentKey,
+  StatuslineConfig,
+  StatuslineSegment,
 } from '@/lib/api';
+import { useStatuslineVocabulary } from '@/lib/statusline-vocabulary';
 import { Overlay } from '@/components/ui/overlay';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -39,6 +38,8 @@ export function SegmentModal({
   const key = editing.key;
   const seg = key ? config.segments[key] : null;
   const t = useT();
+  const vocabulary = useStatuslineVocabulary();
+  if (!vocabulary) return null;
 
   return (
     <Overlay
@@ -251,14 +252,14 @@ export function SegmentModal({
               <span className="text-neutral-600">{t('statusline.fieldFormat')}</span>
               <Tooltip
                 label={t('statusline.tokensTitle', {
-                  tokens: SEGMENT_TOKENS[key].map((tok) => '{' + tok + '}').join(' '),
+                  tokens: vocabulary.segmentTokens[key].map((tok) => '{' + tok + '}').join(' '),
                 })}
                 className="min-w-0 flex-1"
               >
                 <Input
                   value={seg.format ?? ''}
                   onChange={(e) => onPatch(key, { format: e.target.value })}
-                  placeholder={SEGMENT_DEFAULT_FORMAT[key]}
+                  placeholder={vocabulary.segmentDefaultFormat[key]}
                   className="w-full rounded bg-neutral-800 px-1.5 py-0.5 font-mono"
                 />
               </Tooltip>
