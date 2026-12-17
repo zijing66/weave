@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
+import {
+  HARNESS_COMPACTION,
+  HARNESS_DIRS,
+  HARNESS_KEYS,
+  HARNESS_LIFECYCLE,
+  HARNESS_SESSION_CONTROL,
+} from '@weavecode/core';
 import { installCapabilities, type InstallCapabilities } from '../harness-meta.js';
 import { FILE_ASSET_SPECS, FILE_ASSET_CATEGORIES } from '../file-assets.js';
+import { harnessDisplayName } from '../../surfaces.js';
 
 const caps: InstallCapabilities = installCapabilities();
 
@@ -52,5 +60,19 @@ describe('installCapabilities', () => {
     expect(Object.keys(caps.categories).sort()).toEqual(
       ['agent', 'command', 'mcp', 'output-style', 'rule', 'skill', 'workflow'].sort(),
     );
+  });
+
+  it('harnesses descriptor 逐项从 core 表与驱动派生', () => {
+    expect(caps.harnesses.map((d) => d.harness)).toEqual([...HARNESS_KEYS]);
+    caps.harnesses.forEach((d, i) => {
+      expect(d.order).toBe(i);
+      expect(d.label).toBe(harnessDisplayName(d.harness));
+      expect(d.tooltip).toBe(harnessDisplayName(d.harness));
+      expect(d.dotDir).toBe(HARNESS_DIRS[d.harness].projectDir);
+      expect(d.styleToken).toBe(d.harness);
+      expect(d.lifecycle).toEqual(HARNESS_LIFECYCLE[d.harness]);
+      expect(d.compaction).toEqual(HARNESS_COMPACTION[d.harness]);
+      expect(d.sessionControl).toEqual(HARNESS_SESSION_CONTROL[d.harness]);
+    });
   });
 });

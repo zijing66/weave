@@ -1,8 +1,21 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
-import { HARNESS_KEYS, type Harness, type ToolScope } from '@weavecode/core';
+import {
+  HARNESS_COMPACTION,
+  HARNESS_DIRS,
+  HARNESS_KEYS,
+  HARNESS_LIFECYCLE,
+  HARNESS_SESSION_CONTROL,
+  type Harness,
+  type ToolScope,
+} from '@weavecode/core';
 import { FILE_ASSET_SPECS, FILE_ASSET_CATEGORIES, type FileAssetCategory } from './file-assets.js';
-import { assetSurfaces, configSurfaces, statuslineSurfaces } from '../surfaces.js';
+import {
+  assetSurfaces,
+  configSurfaces,
+  harnessDisplayName,
+  statuslineSurfaces,
+} from '../surfaces.js';
 
 /** 安装范围（与 InstallBody.scope 同形；`local` = 宿主项目私有段、`user` = 个人全局配置面）。 */
 export type InstallScope = ToolScope;
@@ -33,12 +46,55 @@ export interface StatuslineCapability {
   segments: string[];
 }
 
+type HarnessLifecycle = (typeof HARNESS_LIFECYCLE)[Harness];
+type HarnessCompaction = (typeof HARNESS_COMPACTION)[Harness];
+type HarnessSessionControl = (typeof HARNESS_SESSION_CONTROL)[Harness];
+
+/**
+ * 单个 harness 的元数据 descriptor——web 数据镜像（`harness-meta.tsx` /
+ * `tasks/lifecycle.ts`）的替代事实源。值全部从 core 表与 harness 驱动派生；
+ * 图标/动效/配色等展示资产留在 web，按 `styleToken` 查本地展示表。
+ */
+export interface HarnessDescriptor {
+  harness: Harness;
+  /** 注册序（`HARNESS_KEYS` 下标），web 页签与初始态按此排序。 */
+  order: number;
+  /** 显示名（驱动 `displayName`）。 */
+  label: string;
+  /** 悬停全名（同驱动 `displayName`）。 */
+  tooltip: string;
+  /** 落盘目录名（core `HARNESS_DIRS.projectDir`）。 */
+  dotDir: string;
+  /** web 展示资产（图标/动效/配色）的查找键；展示资产本身不在服务端下发。 */
+  styleToken: Harness;
+  lifecycle: HarnessLifecycle;
+  compaction: HarnessCompaction;
+  sessionControl: HarnessSessionControl;
+}
+
 /** `GET /capabilities` 响应体（web 镜像于 api.ts，唯一事实源在这里）。 */
 export interface InstallCapabilities {
   categories: Record<InstallCategory, CategoryCapability>;
   statusline: StatuslineCapability[];
   /** 有配置文件接管面的 harness（按注册顺序）——web 不按 harness 名判有没有配置面板。 */
   config: Harness[];
+  /** 全部已注册 harness 的元数据 descriptor（按注册顺序）。 */
+  harnesses: HarnessDescriptor[];
+}
+
+function harnessDescriptor(harness: Harness, order: number): HarnessDescriptor {
+  const displayName = harnessDisplayName(harness);
+  return {
+    harness,
+    order,
+    label: displayName,
+    tooltip: displayName,
+    dotDir: HARNESS_DIRS[harness].projectDir,
+    styleToken: harness,
+    lifecycle: HARNESS_LIFECYCLE[harness],
+    compaction: HARNESS_COMPACTION[harness],
+    sessionControl: HARNESS_SESSION_CONTROL[harness],
+  };
 }
 
 /**
@@ -109,5 +165,10 @@ export function installCapabilities(): InstallCapabilities {
     tui: surface.tui,
     segments: [...surface.segments],
   }));
-  return { categories, statusline, config: configSurfaces().map((c) => c.harness) };
+  return {
+    categories,
+    statusline,
+    config: configSurfaces().map((c) => c.harness),
+    harnesses: HARNESS_KEYS.map((harness, order) => harnessDescriptor(harness, order)),
+  };
 }

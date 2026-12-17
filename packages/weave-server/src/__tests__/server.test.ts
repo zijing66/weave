@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { HARNESS_KEYS } from '@weavecode/core';
 import type { Server } from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -57,7 +58,10 @@ describe('daemon server', () => {
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
       categories: Record<string, { surfaces: Array<{ harness: string; scopes: string[] }> }>;
+      harnesses: Array<{ harness: string; order: number; dotDir: string }>;
     };
+    expect(data.harnesses.map((d) => d.harness)).toEqual([...HARNESS_KEYS]);
+    expect(data.harnesses.map((d) => d.order)).toEqual(HARNESS_KEYS.map((_, i) => i));
     // workflow 仅项目（无 userDir）；mcp × codex 强制 user
     expect(data.categories.workflow.surfaces).toEqual([
       { harness: 'claude', scopes: ['project'] },
