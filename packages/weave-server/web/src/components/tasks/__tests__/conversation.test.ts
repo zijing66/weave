@@ -2200,17 +2200,21 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     });
   });
 
-  it('③ live 工具调用与旁白各自成叠，不合并成同一叠', () => {
+  it('③ live 工具调用、非工具 live 与旁白各自成叠，不合并成同一叠', () => {
     const entries: ConvEntry[] = [
       { key: 'n1', role: 'assistant', at: at(1), text: '旁白1', narration: true },
       { key: 'n2', role: 'assistant', at: at(2), text: '旁白2', narration: true },
       { key: 'live:3', role: 'assistant', at: at(3), text: 'Bash ls', narration: true, live: true, toolCall: true },
       { key: 'live:4', role: 'assistant', at: at(4), text: 'Read a.ts', narration: true, live: true, toolCall: true },
+      { key: 'live:5', role: 'assistant', at: at(5), text: 'completed · done', narration: true, live: true },
+      { key: 'live:6', role: 'assistant', at: at(6), text: 'Edit a.ts', narration: true, live: true, toolCall: true },
     ];
     const units = stackUnitsOf(entries);
-    expect(units).toHaveLength(2);
+    expect(units).toHaveLength(4);
     expect(units[0]).toMatchObject({ kind: 'group', group: { key: 'stk:n1' } });
     expect(units[1]).toMatchObject({ kind: 'group', group: { key: 'stk:live:3' } });
+    expect(units[2]).toEqual({ kind: 'entry', entry: entries[4] });
+    expect(units[3]).toEqual({ kind: 'entry', entry: entries[5] });
   });
 
   it('④ live 条目按时刻并入、按 key 幂等，且不被旁白对账/升格吃掉', () => {

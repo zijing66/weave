@@ -37,7 +37,7 @@ export type StackUnit =
 export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
   const units: StackUnit[] = [];
   let cur: ConvEntry[] = [];
-  let curKind: 'narration' | 'live' | null = null;
+  let curKind: 'narration' | 'live' | 'tool' | null = null;
   const flush = (): void => {
     if (cur.length === 0) return;
     if (cur.length === 1) {
@@ -54,8 +54,16 @@ export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
     curKind = null;
   };
   for (const e of entries) {
+    // 工具调用单独成叠：非工具的 live 事件（任务通知/通知/子 agent 收尾）也是
+    // 「过程输出」面孔，和工具调用混在一叠会让过程输出顶卡盖住下面的工具调用。
     const kind =
-      e.role === 'assistant' && e.narration === true ? (e.live === true ? 'live' : 'narration') : null;
+      e.role === 'assistant' && e.narration === true
+        ? e.live === true
+          ? e.toolCall === true
+            ? 'tool'
+            : 'live'
+          : 'narration'
+        : null;
     if (kind !== null && (cur.length === 0 || kind === curKind)) {
       cur.push(e);
       curKind = kind;
