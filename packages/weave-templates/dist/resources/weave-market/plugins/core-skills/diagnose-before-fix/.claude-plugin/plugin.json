@@ -1,7 +1,7 @@
 {
   "name": "diagnose-before-fix",
   "version": "0.1.0",
-  "description": "Universal working discipline: diagnose-before-fix",
+  "description": "通用工作法：先定位再修——修复前先给出现象→根因→修法的因果链，不拿表象当根因。Universal discipline: diagnose before fixing — trace the phenomenon→root-cause→fix chain first, never patch on symptoms.",
   "author": {
     "name": "weave"
   }

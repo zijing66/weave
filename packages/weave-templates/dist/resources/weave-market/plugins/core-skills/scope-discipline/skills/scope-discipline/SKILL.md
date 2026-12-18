@@ -1,6 +1,6 @@
 ---
 name: scope-discipline
-description: 范围纪律——只做任务范围内的事，不为任务之外的东西加功能、做重构或引入抽象；不确定是否属于本任务时先问。接到任务、顺手发现别的问题、想「既然都在改了不如一起」时使用。
+description: 范围纪律——只做任务范围内的事，不为任务之外的东西加功能、做重构或引入抽象；不确定是否属于本任务时先问。接到任务、顺手发现别的问题、想「既然都在改了不如一起」时使用。Scope discipline: do only what the task asks — no extra features or refactors; ask when unsure.
 ---
 
 # 范围纪律

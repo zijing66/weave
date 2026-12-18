@@ -1,6 +1,6 @@
 ---
 name: state-accuracy
-description: 状态如实呈现——汇报与展示中的状态必须映射真实运行态；拿不到就如实说拿不到，不摆空壳、不编造、不给看不懂的词。要汇报进度/状态、设计状态标识、报告系统运行情况时使用。
+description: 状态如实呈现——汇报与展示中的状态必须映射真实运行态；拿不到就如实说拿不到，不摆空壳、不编造、不给看不懂的词。要汇报进度/状态、设计状态标识、报告系统运行情况时使用。State accuracy: reported status must map real runtime state; say so plainly when unavailable — no empty shells or fabrication.
 ---
 
 # 状态如实呈现

@@ -1,7 +1,7 @@
 {
   "name": "scope-discipline",
   "version": "0.1.0",
-  "description": "Universal working discipline: scope-discipline",
+  "description": "通用工作法：范围纪律——只做任务范围内的事，不越界重构。Universal discipline: scope discipline — do only what the task asks; no drive-by refactors or extra features.",
   "author": {
     "name": "weave"
   }

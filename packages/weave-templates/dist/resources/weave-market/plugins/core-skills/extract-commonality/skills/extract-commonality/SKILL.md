@@ -1,6 +1,6 @@
 ---
 name: extract-commonality
-description: 抽象共性——相似任务重复出现后，把共性收口到唯一模板/唯一实现，差异处做参数化适配；重复两三次再收口，不过早固化，也不长期放任三处复制各自漂移。发现自己在重复做相似的事、要新增同类对象时使用。
+description: 抽象共性——相似任务重复出现后，把共性收口到唯一模板/唯一实现，差异处做参数化适配；重复两三次再收口，不过早固化，也不长期放任三处复制各自漂移。发现自己在重复做相似的事、要新增同类对象时使用。Extract commonality: after similar work repeats, consolidate into one implementation; use when repeating yourself or adding another of a kind.
 ---
 
 # 抽象共性

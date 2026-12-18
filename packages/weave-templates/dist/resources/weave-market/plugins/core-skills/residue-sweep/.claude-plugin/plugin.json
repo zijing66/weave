@@ -1,7 +1,7 @@
 {
   "name": "residue-sweep",
   "version": "0.1.0",
-  "description": "Universal working discipline: residue-sweep",
+  "description": "通用工作法：残留清点——改一处后清点同类处与链路，清点被废弃旧物。Universal discipline: residue sweep — after changing one spot, sweep all similar spots and the chain; clean up superseded leftovers.",
   "author": {
     "name": "weave"
   }

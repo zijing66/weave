@@ -1,6 +1,6 @@
 ---
 name: residue-sweep
-description: 残留清点——改一处后清点同类处与整条链路是否都改到，并清点被废弃的旧物；专抓「改了 A 忘了 B」的半截改动。完成任何修改、下线任何功能、替换任何做法时使用。
+description: 残留清点——改一处后清点同类处与整条链路是否都改到，并清点被废弃的旧物；专抓「改了 A 忘了 B」的半截改动。完成任何修改、下线任何功能、替换任何做法时使用。Residue sweep: after changing one spot, sweep all similar spots and the whole chain, and clean up superseded leftovers.
 ---
 
 # 残留清点
