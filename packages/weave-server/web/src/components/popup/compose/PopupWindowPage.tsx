@@ -123,7 +123,7 @@ export function PopupWindowPage() {
   useEffect(() => {
     if (!record) return;
     let timer: number | undefined;
-    return popupSync.onFlashPane((paneKey) => {
+    const off = popupSync.onFlashPane((paneKey) => {
       const hit = Object.values(record.panes).find((pane) => paneKeyOf(pane) === paneKey);
       if (!hit) return;
       window.focus();
@@ -131,6 +131,10 @@ export function PopupWindowPage() {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => setFlashPaneId(null), 1800);
     });
+    return () => {
+      off();
+      window.clearTimeout(timer);
+    };
   }, [record]);
 
   const shownInstances = useMemo(

@@ -79,6 +79,16 @@ class PopupSync {
           pending.decision.abort?.();
         }
         this.pendingOffers.clear();
+        for (const pending of this.pendingAck.values()) {
+          clearTimeout(pending.timer);
+          pending.resolve({ accepted: false, reason: 'closed' });
+        }
+        this.pendingAck.clear();
+        for (const pending of this.pendingCommit.values()) {
+          clearTimeout(pending.timer);
+          pending.resolve(false);
+        }
+        this.pendingCommit.clear();
         this.post({ type: 'bye', winId: this.winId });
       });
     }

@@ -70,6 +70,25 @@ function keyOf(projectId: number, key: string): string {
   return `${projectId}:${key}`;
 }
 
+function clearEntryTimers(entry: CaptureEntry): void {
+  if (entry.pauseTimer) {
+    clearTimeout(entry.pauseTimer);
+    entry.pauseTimer = null;
+  }
+  if (entry.killTimer) {
+    clearTimeout(entry.killTimer);
+    entry.killTimer = null;
+  }
+  if (entry.tickTimer) {
+    clearInterval(entry.tickTimer);
+    entry.tickTimer = null;
+  }
+  if (entry.adaptTimer) {
+    clearInterval(entry.adaptTimer);
+    entry.adaptTimer = null;
+  }
+}
+
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -126,8 +145,7 @@ export async function attachViewer(
   }
   if (entry.status === 'failed' || entry.status === 'closed') {
     entries.delete(entry.key);
-    if (entry.tickTimer) clearInterval(entry.tickTimer);
-    if (entry.adaptTimer) clearInterval(entry.adaptTimer);
+    clearEntryTimers(entry);
     void entry.capture.destroy();
     throw new ScreenError(502, entry.failureDetail ?? 'capture failed');
   }
@@ -151,6 +169,14 @@ export function detachViewer(projectId: number, key: string, viewerId: string): 
   if (!entry) return;
   entry.viewers.delete(viewerId);
   if (entry.viewers.size > 0) return;
+  if (entry.pauseTimer) {
+    clearTimeout(entry.pauseTimer);
+    entry.pauseTimer = null;
+  }
+  if (entry.killTimer) {
+    clearTimeout(entry.killTimer);
+    entry.killTimer = null;
+  }
   entry.pauseTimer = setTimeout(() => {
     entry.pauseTimer = null;
     if (entry.viewers.size === 0) void entry.capture.pause();
@@ -159,6 +185,7 @@ export function detachViewer(projectId: number, key: string, viewerId: string): 
     entry.killTimer = null;
     if (entry.viewers.size === 0) {
       entries.delete(entry.key);
+      clearEntryTimers(entry);
       void entry.capture.destroy();
     }
   }, KILL_MS);
@@ -226,8 +253,7 @@ export function dropInstance(projectId: number, instanceId: string): void {
   const entry = entries.get(keyOf(projectId, instanceId));
   if (!entry) return;
   entries.delete(entry.key);
-  if (entry.tickTimer) clearInterval(entry.tickTimer);
-  if (entry.adaptTimer) clearInterval(entry.adaptTimer);
+  clearEntryTimers(entry);
   for (const state of entry.viewers.values()) state.viewer.sendStatus('closed', 'instance stopped');
   void entry.capture.destroy();
 }
@@ -348,8 +374,7 @@ async function ensureEntry(
     if (status === 'closed' || status === 'failed') {
       // 采集进程没了：摘账，下一次 attach 重建。
       entries.delete(key);
-      if (entry.tickTimer) clearInterval(entry.tickTimer);
-      if (entry.adaptTimer) clearInterval(entry.adaptTimer);
+      clearEntryTimers(entry);
       void entry.capture.destroy();
     }
   };
@@ -390,8 +415,7 @@ async function ensureEntry(
     await entry.capture.start();
   } catch (e) {
     entries.delete(key);
-    if (entry.tickTimer) clearInterval(entry.tickTimer);
-    if (entry.adaptTimer) clearInterval(entry.adaptTimer);
+    clearEntryTimers(entry);
     void entry.capture.destroy();
     throw new ScreenError(502, e instanceof Error ? e.message : 'capture failed to start');
   }

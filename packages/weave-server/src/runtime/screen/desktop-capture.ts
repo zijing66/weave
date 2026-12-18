@@ -244,6 +244,10 @@ export class DesktopCapture implements ScreenCapture {
           // 下一拍重试
         }
       }
+      if (this.destroyed) {
+        this.reconnecting = false;
+        return;
+      }
       if (attempt >= RECONNECT_ATTEMPTS) {
         this.reconnecting = false;
         const detail = this.windowGone ? 'captured window is gone' : 'sidecar disconnected';

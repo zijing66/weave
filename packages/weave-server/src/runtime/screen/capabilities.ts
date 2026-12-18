@@ -125,6 +125,7 @@ async function runGdmProbe(browserPath: string): Promise<{ value: 'ok' | 'unavai
     if (m) wsUrl = m[1]!;
   });
   const timer = setTimeout(() => child.kill(), 10_000);
+  let ws: WebSocket | null = null;
   try {
     for (let i = 0; i < 100 && !wsUrl; i++) await new Promise((r) => setTimeout(r, 100));
     if (!wsUrl) return { value: 'unavailable', reason: 'browser did not expose CDP' };
@@ -132,10 +133,11 @@ async function runGdmProbe(browserPath: string): Promise<{ value: 'ok' | 'unavai
     const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as Array<{ type: string; url: string; webSocketDebuggerUrl: string }>;
     const page = list.find((t) => t.type === 'page');
     if (!page) return { value: 'unavailable', reason: 'no page target' };
-    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    const socket = ws;
     await new Promise<void>((resolve, reject) => {
-      ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error('ws open failed'));
+      socket.onopen = () => resolve();
+      socket.onerror = () => reject(new Error('ws open failed'));
     });
     let seq = 0;
     const send = (
@@ -145,15 +147,22 @@ async function runGdmProbe(browserPath: string): Promise<{ value: 'ok' | 'unavai
     ): Promise<{ result?: { result?: { value?: unknown } }; error?: { message?: string } }> =>
       new Promise((resolve, reject) => {
         const id = ++seq;
+        let settled = false;
+        const finish = (fn: () => void): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(reqTimer);
+          socket.removeEventListener('message', onMessage);
+          fn();
+        };
         const onMessage = (ev: MessageEvent): void => {
           const msg = JSON.parse(String(ev.data)) as { id?: number; result?: { result?: { value?: unknown } }; error?: { message?: string } };
           if (msg.id !== id) return;
-          ws.removeEventListener('message', onMessage);
-          resolve(msg);
+          finish(() => resolve(msg));
         };
-        ws.addEventListener('message', onMessage);
-        ws.send(JSON.stringify({ id, method, params }));
-        setTimeout(() => reject(new Error(`${method} timed out`)), timeoutMs);
+        const reqTimer = setTimeout(() => finish(() => reject(new Error(`${method} timed out`))), timeoutMs);
+        socket.addEventListener('message', onMessage);
+        socket.send(JSON.stringify({ id, method, params }));
       });
     // about:blank 是不透明源，navigator.mediaDevices 为 undefined；localhost 是
     // 安全上下文，借调试端口自己的 HTTP 页把探针跑在可用的源上。
@@ -172,6 +181,11 @@ async function runGdmProbe(browserPath: string): Promise<{ value: 'ok' | 'unavai
     return { value: 'unavailable', reason: e instanceof Error ? e.message : 'probe failed' };
   } finally {
     clearTimeout(timer);
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
     child.kill();
     const { rm } = await import('node:fs/promises');
     void rm(profile, { recursive: true, force: true }).catch(() => {});

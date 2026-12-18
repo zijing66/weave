@@ -22,6 +22,7 @@ export class BrowserCapture implements ScreenCapture {
   private navListeners = new Set<() => void>();
   private lastFrameAt = 0;
   private lastAckAt = 0;
+  private destroyed = false;
 
   constructor(
     readonly browserPath: string,
@@ -78,7 +79,7 @@ export class BrowserCapture implements ScreenCapture {
     this.child = child;
     child.once('exit', (code) => {
       this.screencasting = false;
-      this.onStatus('closed', `browser exited (${code ?? 'signal'})`);
+      if (!this.destroyed) this.onStatus('closed', `browser exited (${code ?? 'signal'})`);
     });
     const wsUrl = await this.waitForCdp(child);
     await this.connectPage(new URL(wsUrl).port, true);
@@ -268,7 +269,10 @@ export class BrowserCapture implements ScreenCapture {
   }
 
   async destroy(): Promise<void> {
+    this.destroyed = true;
     this.screencasting = false;
+    this.bindingHandler = null;
+    this.navListeners.clear();
     try {
       this.ws?.close();
     } catch {

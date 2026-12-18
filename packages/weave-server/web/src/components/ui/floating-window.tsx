@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Overlay } from '@/components/ui/overlay';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -258,14 +258,17 @@ export function FloatingWindow({
         style={
           effectiveFullscreen
             ? undefined
-            : {
+            : ({
                 width: size.w,
                 height: size.h,
                 transform: pos.x || pos.y ? `translate(${pos.x}px, ${pos.y}px)` : undefined,
+                '--floating-opacity': String(Math.max(0, Math.min(1, opacity))),
                 ...(opacity < 1
-                  ? { backgroundColor: `rgba(10, 10, 10, ${Math.max(0, Math.min(1, opacity))})` }
+                  ? {
+                      backgroundColor: `rgb(var(--w-neutral-950, 10 10 10) / ${Math.max(0, Math.min(1, opacity))})`,
+                    }
                   : {}),
-              }
+              } as CSSProperties)
         }
         className={cn(
           'relative flex min-h-0 flex-col overflow-hidden border border-edge/[0.08] bg-neutral-950 shadow-mac pointer-events-auto',

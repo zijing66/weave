@@ -356,7 +356,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         onPointerCancel: (e) => onDragEnd(paneId, e),
       })}
       paneClassName={() =>
-        'rounded-lg border-2 border-neutral-500/80 bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8)]'
+        'rounded-lg border border-neutral-500/80 shadow-[0_0_0_1px_rgba(0,0,0,0.8)]'
       }
       dragPaneId={drag?.paneId ?? null}
       dragOver={drag?.over ?? null}

@@ -84,13 +84,38 @@ export class WebRtcSession {
       this.close();
     });
     // getDisplayMedia 在无桌面/锁屏下可能既不 resolve 也不 reject，必须有闸。
-    const offerJson = await Promise.race([
-      this.capture.evaluate(PAGE_SCRIPT(maxWidth, fps)),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('getDisplayMedia timed out')), 15_000)),
-    ]);
-    if (typeof offerJson !== 'string') throw new Error('page did not produce an offer');
-    const offer = JSON.parse(offerJson) as { type?: string; sdp?: string; error?: string };
-    if (offer.type === 'failed' || !offer.sdp) throw new Error(offer.error ?? 'page did not produce an offer');
+    let timer: NodeJS.Timeout | null = null;
+    let offerJson: unknown;
+    try {
+      offerJson = await Promise.race([
+        this.capture.evaluate(PAGE_SCRIPT(maxWidth, fps)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('getDisplayMedia timed out')), 15_000);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (this.closed) {
+      this.stopPageStream();
+      return;
+    }
+    if (typeof offerJson !== 'string') {
+      this.stopPageStream();
+      throw new Error('page did not produce an offer');
+    }
+    let offer: { type?: string; sdp?: string; error?: string };
+    try {
+      offer = JSON.parse(offerJson) as { type?: string; sdp?: string; error?: string };
+    } catch (e) {
+      this.stopPageStream();
+      throw e;
+    }
+    if (offer.type === 'failed' || !offer.sdp) {
+      this.stopPageStream();
+      throw new Error(offer.error ?? 'page did not produce an offer');
+    }
 
     const pc = new nodeDataChannel.PeerConnection('weave-screen', { iceServers: [] });
     this.pc = pc;
@@ -108,7 +133,12 @@ export class WebRtcSession {
     pc.setRemoteDescription(offer.sdp, 'offer');
   }
 
+  private stopPageStream(): void {
+    void this.capture.evaluate('window.__weaveStream?.getTracks().forEach(t=>t.stop()); window.__weavePc?.close();', false).catch(() => {});
+  }
+
   private onPageMessage(payload: string): void {
+    if (this.closed) return;
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(payload) as Record<string, unknown>;
@@ -152,6 +182,6 @@ export class WebRtcSession {
       // ignore
     }
     this.pc = null;
-    void this.capture.evaluate('window.__weaveStream?.getTracks().forEach(t=>t.stop()); window.__weavePc?.close();', false).catch(() => {});
+    this.stopPageStream();
   }
 }

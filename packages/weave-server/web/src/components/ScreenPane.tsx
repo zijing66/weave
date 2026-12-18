@@ -71,9 +71,19 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
     let firstFrame = false;
     let switched = false;
     let timers: ReturnType<typeof setTimeout>[] = [];
+    let mediaVideo: HTMLVideoElement | null = null;
     const clearTimers = (): void => {
       for (const timer of timers) clearTimeout(timer);
       timers = [];
+    };
+    const teardownVideo = (): void => {
+      const video = mediaVideo ?? videoRef.current;
+      if (!video) return;
+      const stream = video.srcObject as MediaStream | null;
+      video.onloadeddata = null;
+      video.srcObject = null;
+      stream?.getTracks().forEach((track) => track.stop());
+      mediaVideo = null;
     };
     const schedule = (ms: number, fn: () => void): void => {
       timers.push(setTimeout(fn, ms));
@@ -91,6 +101,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
       } catch {
         // ignore
       }
+      if (wsRef.current === ws) wsRef.current = null;
+      pc?.close();
+      pc = null;
+      teardownVideo();
       setState('failed');
       setDetail(text);
     };
@@ -105,8 +119,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
       } catch {
         // ignore
       }
+      if (wsRef.current === ws) wsRef.current = null;
       pc?.close();
       pc = null;
+      teardownVideo();
       setTransport('jpeg');
     };
 
@@ -165,7 +181,7 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
         const jpeg = new Blob([ev.data as ArrayBuffer], { type: 'image/jpeg' });
         void createImageBitmap(jpeg).then((bitmap) => {
           const canvas = canvasRef.current;
-          if (!canvas) {
+          if (closed || !canvas) {
             bitmap.close();
             return;
           }
@@ -222,14 +238,19 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
         setState('streaming');
       };
       peer.ontrack = (ev) => {
+        if (closed || switched) return;
         const video = videoRef.current;
         if (!video) return;
+        mediaVideo = video;
         video.srcObject = ev.streams[0] ?? new MediaStream([ev.track]);
         video.onloadeddata = () => {
+          if (closed) return;
           if (video.videoWidth && video.videoHeight) setNatural({ w: video.videoWidth, h: video.videoHeight });
           markFrame();
         };
-        void video.play().then(markFrame).catch(() => {});
+        void video.play().then(() => {
+          if (!closed) markFrame();
+        }).catch(() => {});
       };
       peer.onicecandidate = (ev) => {
         if (ev.candidate && socket.readyState === WebSocket.OPEN) {
@@ -247,7 +268,7 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
           return;
         }
         if (msg.type === 'answer' && typeof msg.sdp === 'string') {
-          void peer.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+          void peer.setRemoteDescription({ type: 'answer', sdp: msg.sdp }).catch(() => {});
         } else if (msg.type === 'candidate' && typeof msg.candidate === 'string') {
           void peer.addIceCandidate({ candidate: msg.candidate, sdpMid: String(msg.mid ?? '0') }).catch(() => {});
         } else if (msg.type === 'failed' || (msg.type === 'pcstate' && msg.state === 'failed')) {
@@ -271,7 +292,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
       } catch {
         // ignore
       }
+      if (wsRef.current === ws) wsRef.current = null;
       pc?.close();
+      pc = null;
+      teardownVideo();
     };
   }, [target, transport, t, nonce]);
 
@@ -310,10 +334,13 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
                 : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-black">
-      <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] bg-neutral-900 px-3 py-2">
-        <Monitor className="h-4 w-4 shrink-0 text-neutral-300" />
-        <span className="min-w-0 flex-1 truncate text-xs text-neutral-100">{target.label}</span>
+    <div className="flex h-full min-h-0 flex-col">
+      <div
+        className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-2 py-1"
+        style={{ backgroundColor: 'rgb(var(--w-neutral-900, 23 23 23) / var(--floating-opacity, 1))' }}
+      >
+        <Monitor className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
+        <span className="min-w-0 flex-1 truncate text-11 text-neutral-100">{target.label}</span>
         <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
           {statusText && (
             <span className={cn('shrink-0 text-11', state === 'failed' ? 'text-red-300' : 'text-neutral-200')}>
@@ -375,7 +402,7 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
               type="button"
               aria-label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}
               onClick={() => setFit((v) => !v)}
-              className="shrink-0 rounded p-1 text-neutral-200 hover:bg-edge/[0.12] hover:text-white"
+              className="shrink-0 rounded p-0.5 text-neutral-200 hover:bg-edge/[0.12] hover:text-white"
             >
               {fit ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
             </button>
@@ -390,13 +417,13 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
               e.stopPropagation();
               onClose();
             }}
-            className="rounded p-1.5 text-neutral-200 hover:bg-edge/[0.12] hover:text-white"
+            className="rounded p-1 text-neutral-200 hover:bg-edge/[0.12] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </Tooltip>
       </div>
-      <div className={cn('relative min-h-0 flex-1', fit ? 'overflow-hidden' : 'overflow-auto')}>
+      <div className={cn('relative min-h-0 flex-1 bg-black', fit ? 'overflow-hidden' : 'overflow-auto')}>
         <div className={cn(fit ? 'h-full w-full' : 'flex min-h-full min-w-full items-center justify-center')}>
           {transport === 'webrtc' ? (
             <video

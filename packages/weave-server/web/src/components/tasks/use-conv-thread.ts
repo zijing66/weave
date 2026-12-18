@@ -85,20 +85,24 @@ export function useConvThread(deps: {
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   // 旁白段住在这同一份列表里（narration: true 条目），缓存只有一份数据。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
-  // 蒙版揭走 = 首屏气泡源到齐并画完：缓存读完结案 + 旁白首次落位 + entries 首次
-  // 落位（缓存读到或无缓存时网络页到）后连等两帧 rAF——第一帧 commit、第二帧
-  // paint。旁白（过程输出气泡）的对账接口与缓存是两条路：缓存里没有（24h 窗外
-  // /写盘前清过）时旁白比缓存晚到，不等它蒙版揭走后叠层才插进流中部（2026-12-04
-  // 用户实测）。之后的实时增量（SSE/轮边界补采）不进揭幕判据，到货照常渲染。
+  // 蒙版揭走 = 首屏气泡源到齐并画完：缓存读完结案 + 旁白首次落位 + live 历史
+  // 首次落位 + entries 首次落位（缓存读到或无缓存时网络页到）后连等两帧 rAF——
+  // 第一帧 commit、第二帧 paint。旁白（过程输出气泡）与 live 历史（工具调用/
+  // 子 agent 回复）都是独立异步源，不等它们蒙版揭走后气泡才插进流中部。之后的
+  // 实时增量（SSE/轮边界补采）不进揭幕判据，到货照常渲染。
   const [renderReady, setRenderReady] = useState(false);
   const [cacheSettled, setCacheSettled] = useState(false);
   const [narrationReady, setNarrationReady] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
+  const sessionRef = useRef(sessionId);
+  sessionRef.current = sessionId;
   useEffect(() => {
     let alive = true;
     setEntries(null);
     setRenderReady(false);
     setCacheSettled(false);
     setNarrationReady(false);
+    setLiveReady(false);
     void readConvCache(sessionId).then((cached) => {
       if (!alive) return;
       if (cached) {
@@ -134,13 +138,16 @@ export function useConvThread(deps: {
         undefined,
         LIVE_EVENT_TYPES,
       );
+      if (sessionRef.current !== sessionId) return;
       const live = liveEntriesOf(rows);
       if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
       // 窗口拉满 = 还有更早的 live 事件可翻：对话页已到头也放开向上翻页。
       liveMoreRef.current = rows.length >= LIVE_HISTORY_FETCH;
       if (liveMoreRef.current) setHeadDone(false);
     } catch {
-      // 装饰面：取不到不报错
+      // 取不到不报错：蒙版不能等一个失败源
+    } finally {
+      if (sessionRef.current === sessionId) setLiveReady(true);
     }
   }, [projectId, sessionId]);
   useEffect(() => {
@@ -215,10 +222,10 @@ export function useConvThread(deps: {
     if (narrationQuery.ready) setNarrationReady(true);
   }, [narrationQuery.ready]);
 
-  // 揭幕闸（缓存侧）：缓存读完结案 + 旁白首次落位 + entries 首次落位，三闸齐才
-  // 开始连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（视口内已激活）。
+  // 揭幕闸：缓存读完结案 + 旁白首次落位 + live 历史首次落位 + entries 首次落位，
+  // 齐了才开始连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（视口内已激活）。
   useEffect(() => {
-    if (entries === null || !cacheSettled || !narrationReady || renderReady) return;
+    if (entries === null || !cacheSettled || !narrationReady || !liveReady || renderReady) return;
     let id2 = 0;
     const id1 = requestAnimationFrame(() => {
       id2 = requestAnimationFrame(() => setRenderReady(true));
@@ -227,7 +234,7 @@ export function useConvThread(deps: {
       cancelAnimationFrame(id1);
       cancelAnimationFrame(id2);
     };
-  }, [entries, cacheSettled, narrationReady, renderReady]);
+  }, [entries, cacheSettled, narrationReady, liveReady, renderReady]);
 
   // 作答落定即回显：作答不发 UPS、PostToolUse 也没有自己的对话帧（Stop 要等
   // 整轮跑完）——待答面从有到无（作答送达或被摘）就补一拍，用户答完立刻能看到

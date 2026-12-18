@@ -179,7 +179,13 @@ export function serveScreen(
     socket.on('close', finish);
 
     void attachViewer(deps, projectId, key, spec, viewer)
-      .then(({ status }) => viewer.sendStatus(status))
+      .then(({ status }) => {
+        if (closed) {
+          detachViewer(projectId, key, viewerId);
+          return;
+        }
+        viewer.sendStatus(status);
+      })
       .catch((e) => {
         const status = e instanceof ScreenError ? e.status : 502;
         viewer.sendStatus('failed', e instanceof Error ? e.message : 'attach failed');
@@ -232,6 +238,10 @@ async function handleSignal(
       sendFrame: () => true,
       sendStatus: (s, detail) => send({ type: 'status', status: s, ...(detail ? { detail } : {}) }),
     });
+    if (closed) {
+      detachViewer(projectId, key, viewerId);
+      return;
+    }
     send({ type: 'status', status });
     const found = captureFor(projectId, key);
     if (!found) throw new Error('capture unavailable');
