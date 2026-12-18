@@ -34,7 +34,7 @@ import { subscribeFrame } from '@/lib/sse';
 import { FrontmatterCard } from '@/components/FrontmatterCard';
 import { MobileFadePanels } from '@/components/FileColumnsBrowser';
 import { Resizer } from '@/components/Resizer';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
 
 type FileNode = { type: 'file'; file: AssetEntry };
@@ -233,7 +233,7 @@ export function SkillDetailDrawer({
 }) {
   const t = useT();
   const catalog = useHarnessCatalog();
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const isDesktop = useUiMode().layout === 'desktop';
   // 抽屉宽（比例 × 视口宽，localStorage 存比例）：拖左缘分隔条调整；<lg 恒全宽。
   const [drawerRatio, setDrawerRatio] = useState<number>(() => {
     const v = Number(localStorage.getItem(DRAWER_W_KEY));

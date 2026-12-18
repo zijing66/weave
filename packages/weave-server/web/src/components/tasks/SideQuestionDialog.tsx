@@ -13,7 +13,7 @@ import {
 import { usePullLoad } from '@/lib/pull-load';
 import { useBackPop } from '@/lib/back-pop';
 import { cssRect } from '@/lib/font-scale';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useTheme } from '@/lib/theme';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
@@ -75,7 +75,7 @@ export function SideQuestionDialog({
   const tap = useRef<{ id: number; x: number; y: number } | null>(null);
   /** 上一次轻点：同一条、间隔够短 = 双击，开菜单。 */
   const lastTap = useRef<{ id: number; at: number } | null>(null);
-  const coarse = useMediaQuery('(pointer: coarse)');
+  const coarse = useUiMode().input === 'touch';
 
   // 新发出去的那条自动展开（缺省展开最新的就是这条）；接口倒序，rows[0] 即最新。
   // 只认严格更新的 id：翻更早的页不会把旧条重新弹开，用户手收的那条也不再弹。

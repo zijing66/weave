@@ -29,7 +29,7 @@ export function FilePickerPickedBar({
             type="button"
             aria-label={t('tasks.fileClearPicked')}
             onClick={() => onRemove(p.path)}
-            className="rounded-full text-blue-300/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-blue-100"
+            className="hover-reveal rounded-full text-blue-300/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-blue-100"
           >
             <X className="h-2.5 w-2.5" strokeWidth={3} />
           </button>

@@ -72,7 +72,10 @@ export function AiAssistantFab({
     <span
       ref={hostRef}
       className="group fixed z-50 flex touch-none select-none flex-col items-center gap-1.5"
-      style={{ right: fabPos.right, bottom: fabPos.bottom }}
+      style={{
+        right: `calc(${fabPos.right}px + env(safe-area-inset-right, 0px))`,
+        bottom: `calc(${fabPos.bottom}px + env(safe-area-inset-bottom, 0px))`,
+      }}
       onMouseLeave={() => setFabOpen(false)}
       onPointerDown={(e) => {
         if (dragRef.current) return;

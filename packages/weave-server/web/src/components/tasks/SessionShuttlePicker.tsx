@@ -8,7 +8,7 @@ import { Overlay } from '@/components/ui/overlay';
 import { PickerSearchInput } from '@/components/picker/PickerSearchInput';
 import { isImeComposing, isTextInputTarget, useDocumentKeydown } from '@/components/picker/use-document-keydown';
 import { useBackPop } from '@/lib/back-pop';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import type { SessionStatus } from './session-status';
 import {
   buildShuttleGroups,
@@ -82,7 +82,7 @@ export function SessionShuttlePicker({
   onClose: () => void;
 }) {
   const t = useT();
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const isDesktop = useUiMode().layout === 'desktop';
   // 内建仓库（RPG 角色仓/协调者仓）不进候选：行集与会话分组都在渲染层滤（use-projects 注）。
   const visibleProjects = useMemo(() => shuttleVisibleProjects(projects), [projects]);
   const hiddenProjectIds = useMemo(

@@ -84,7 +84,6 @@ export function ConvPanelMain({
   quoteSel,
   onQuote,
   interruptState,
-  isDesktop,
   coarse,
 }: {
   sessionId: string;
@@ -131,7 +130,6 @@ export function ConvPanelMain({
   quoteSel: string | null;
   onQuote: () => void;
   interruptState: ActionState;
-  isDesktop: boolean;
   coarse: boolean;
 }) {
   const t = useT();
@@ -402,7 +400,6 @@ export function ConvPanelMain({
           ctrlCCooldown={ctrlCLeft}
           onCtrlC={pressCtrlC}
           onPressEnter={pressEnter}
-          isDesktop={isDesktop}
         />
       )}
 

@@ -7,6 +7,7 @@ import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import type { MessageContextResult } from '@/lib/api';
 import { navigate } from '@/lib/route';
 import { useT } from '@/i18n/I18nProvider';
+import { useUiMode } from '@/lib/ui-mode';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { sessionLabel } from '@/lib/hook-payload';
 import { cn } from '@/lib/utils';
@@ -133,6 +134,7 @@ interface PreviewState {
 
 export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProps) {
   const t = useT();
+  const touch = useUiMode().input === 'touch';
   const { sessions } = useSessionStatus();
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.searchAll>> | null>(null);
@@ -157,10 +159,10 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       setResult(null);
       setActive(0);
       setPreview(null);
-      // 等 portal 挂载完再聚焦
-      requestAnimationFrame(() => inputRef.current?.focus());
+      // 等 portal 挂载完再聚焦；触屏不自动弹软键盘
+      if (!touch) requestAnimationFrame(() => inputRef.current?.focus());
     }
-  }, [open]);
+  }, [open, touch]);
 
   useEffect(() => {
     if (!open) return;

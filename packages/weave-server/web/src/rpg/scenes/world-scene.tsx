@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useT } from '@/i18n/I18nProvider';
-import { useIsCoarsePointer } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { navigate } from '@/lib/route';
 import { useBackPop } from '@/lib/back-pop';
 import { api, type ProjectRow } from '@/lib/api';
@@ -52,7 +52,7 @@ export function WorldScene({
   const t = useT();
   void onOpenSession;
   const data = useRpgData();
-  const coarse = useIsCoarsePointer();
+  const coarse = useUiMode().input === 'touch';
   const [trainingOpen, setTrainingOpen] = useState(false);
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
   // G5 联机席位：客席区选中（对等上帝席 / 来访 NPC 共用一条只读详情条）。

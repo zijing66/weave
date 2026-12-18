@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ProjectHarness } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useActionFeedback } from '@/lib/action-feedback';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
+import { cn } from '@/lib/utils';
 import { setConvScreenOpen } from '@/lib/conv-screen';
 import { Overlay } from '@/components/ui/overlay';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -63,8 +64,9 @@ export function TasksPanel({
     firstTurnHarnesses,
     refresh: refreshStatus,
   } = useSessionStatus();
-  // <lg 两屏走查：列表态 ⇄ 右栏全屏态（点会话进、收起回），桌面恒双栏 inline。
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  // 移动布局：列表态 ⇄ 右栏全屏态；平板/桌面：列表 + 对话双栏 inline。
+  const { layout } = useUiMode();
+  const isDesktop = layout !== 'mobile';
 
   const { messagingCaps, promptLimits, capabilityMap, dashboardWatches, watchOf, refreshWatches, webMode } =
     useTasksQueries();
@@ -229,7 +231,7 @@ export function TasksPanel({
   );
 
   return (
-    <div className="flex flex-col lg:flex-row h-full min-h-0 gap-3 lg:gap-0">
+    <div className={cn('flex h-full min-h-0', isDesktop ? 'flex-row gap-0' : 'flex-col gap-3')}>
       <TasksListPane
         isDesktop={isDesktop}
         projectId={projectId}

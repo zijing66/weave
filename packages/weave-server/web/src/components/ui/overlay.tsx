@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackPop } from '@/lib/back-pop';
 import { cn } from '@/lib/utils';
@@ -26,6 +26,10 @@ export function createOverlayStack() {
 }
 
 const escStack = createOverlayStack();
+
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+const focusStack: HTMLElement[] = [];
 
 interface OverlayProps {
   open: boolean;
@@ -61,6 +65,7 @@ export function Overlay({
   stopPropagation = false,
   children,
 }: OverlayProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
   useBackPop(open && dismissible, () => {
     onClose();
     return true;
@@ -78,12 +83,62 @@ export function Overlay({
       pop();
     };
   }, [open, onClose, dismissible]);
+  useEffect(() => {
+    if (!open) return;
+    const root = rootRef.current;
+    if (!root) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    focusStack.push(root);
+    const focusables = (): HTMLElement[] =>
+      Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+    const raf = requestAnimationFrame(() => {
+      if (root.contains(document.activeElement)) return;
+      const first = focusables()[0];
+      if (first) first.focus({ preventScroll: true });
+      else {
+        root.tabIndex = -1;
+        root.focus({ preventScroll: true });
+      }
+    });
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Tab' || focusStack[focusStack.length - 1] !== root) return;
+      const list = focusables();
+      if (list.length === 0) {
+        e.preventDefault();
+        root.focus({ preventScroll: true });
+        return;
+      }
+      const first = list[0]!;
+      const last = list[list.length - 1]!;
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !root.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !root.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey, true);
+      const at = focusStack.lastIndexOf(root);
+      if (at >= 0) focusStack.splice(at, 1);
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
   if (!open) return null;
 
   const backdropClass = backdrop === true ? 'bg-black/60' : backdrop || null;
   return createPortal(
     <div
-      className={cn('fixed', containerClassName ?? 'inset-0 flex items-center justify-center p-3 lg:p-6')}
+      ref={rootRef}
+      role="dialog"
+      aria-modal="true"
+      className={cn('fixed', containerClassName ?? 'overlay-safe inset-0 flex items-center justify-center')}
       style={{ zIndex }}
       onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
     >

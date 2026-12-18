@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { HelpCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { cssRect } from '@/lib/font-scale';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 
 /**
  * 字段/标题说明的小问号：说明收进悬停提示，不再占标题下方一整行。
@@ -21,9 +21,9 @@ export function FieldHint(props: { children: ReactNode; className?: string; side
   const ref = useRef<HTMLButtonElement>(null);
   const [box, setBox] = useState<{ left: number; top: number; width: number; up: boolean } | null>(null);
   const shownAt = useRef(0);
-  // 触屏没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave，tooltip 会挂着
-  // 关不掉——coarse 指针只走点击切换（下方 onClick 的盖章逻辑）。
-  const coarse = useMediaQuery('(pointer: coarse)');
+  // 触屏交互模式没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave，tooltip 会挂着
+  // 关不掉——touch 模式只走点击切换（下方 onClick 的盖章逻辑）。
+  const touch = useUiMode().input === 'touch';
   // 全程 CSS 域（量纲纪律见 lib/font-scale.ts）：测量值先回 CSS 域再算，落 style 直接用。
   const place = (): void => {
     const rect = ref.current?.getBoundingClientRect();
@@ -39,7 +39,7 @@ export function FieldHint(props: { children: ReactNode; className?: string; side
     });
   };
   const show = (): void => {
-    if (coarse) return;
+    if (touch) return;
     shownAt.current = Date.now();
     place();
   };
@@ -68,7 +68,7 @@ export function FieldHint(props: { children: ReactNode; className?: string; side
         onClick={() => {
           // 触屏：tap 合成的 mouseenter 已被 show 里的 coarse 闸挡掉，这里就是
           // 唯一入口——点击切换（开着的关、关着的开）。
-          if (coarse) {
+          if (touch) {
             if (box) hide();
             else {
               shownAt.current = Date.now();

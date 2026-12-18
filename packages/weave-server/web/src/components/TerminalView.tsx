@@ -7,7 +7,7 @@ import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, Keyboard } from 'lucide-react';
 import { TerminalClient, keepScrolledOff, type TerminalFrame } from '@/lib/terminal';
 import { useFontScale } from '@/lib/font-scale';
-import { useIsCoarsePointer } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 
 /**
  * headless 实例的 Web Terminal（B4）：xterm.js 渲染 + TerminalClient 传输。
@@ -100,8 +100,8 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
   const [lease, setLease] = useState<'pending' | 'granted' | 'denied'>('pending');
   // 视口是否离开底部（上翻看历史）：悬浮「滚到底」按钮的显隐。
   const [scrolledUp, setScrolledUp] = useState(false);
-  // 移动端软键盘没有 Esc/方向键/Ctrl 组合：触屏指针下给一个快捷键面板。
-  const coarse = useIsCoarsePointer();
+  // 移动端软键盘没有 Esc/方向键/Ctrl 组合：触屏交互模式下给一个快捷键面板。
+  const coarse = useUiMode().input === 'touch';
   const fontScale = useFontScale();
   const [showKeys, setShowKeys] = useState(false);
   const sendKey = (data: string): void => clientRef.current?.stdin(data);
@@ -386,11 +386,16 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
     el?.addEventListener('touchmove', onTouchMove, { passive: false });
     el?.addEventListener('touchend', onTouchEnd, { passive: true });
 
-    const onResize = () => fit.fit();
+    const safeFit = (): void => {
+      const el = holder.current;
+      if (!el || el.clientWidth <= 0 || el.clientHeight <= 0) return;
+      fit.fit();
+    };
+    const onResize = () => safeFit();
     window.addEventListener('resize', onResize);
     // 容器级尺寸变化（分屏重排 / 弹窗首帧晚一拍）window resize 盖不到：
-    // 没有它 PTY 几何停在挂载那拍的错值，屏下留空黑区。
-    const ro = new ResizeObserver(() => fit.fit());
+    // 没有它 PTY 几何停在挂载那拍的错值，屏下留空黑区。隐藏/0 尺寸 pane 不 fit。
+    const ro = new ResizeObserver(() => safeFit());
     if (holder.current) ro.observe(holder.current);
     return () => {
       window.removeEventListener('resize', onResize);

@@ -766,20 +766,26 @@ dashboard ↔ 服务端只有一条事件流 = `GET /events`（`packages/weave-s
 - 深链刷新不需要服务端改路由：daemon 的 `serveStatic` 已把未知路径回落 `index.html`，且 HTML 导航在认证门豁免内。
 - 任务视图的三级选中经 `onSelectSession` 往上报，面板自己点出来的选中会经 URL 回写成同值 prop——按 `appliedSel` 那份账认回声，不重设也不闪高亮。
 
-## §11 web 移动端适配
+## §11 web 响应式布局与输入模式
 
-断点 `lg` 二分——桌面三栏原样保留，`<lg` 单列 + 左右栏滑出抽屉；桌面 inline 栏与移动抽屉复用同一 JSX 常量、`isDesktop` 互斥渲染（不双挂载/双请求），断点与指针查询唯一入口 = `web/src/lib/use-media-query.ts`。
+两轴正交：**布局模式**（`mobile | tablet | desktop`）只决定结构（栏数、抽屉/inline、弹窗形态、容量），**交互模式**（`touch | pointer`）只决定输入能力（hover、右键/长按、拖拽、快捷键、tooltip、发送键序、虚拟键帽）。唯一判断入口 = `web/src/lib/ui-mode.ts` 的 `useUiMode()` / `uiMode()`；阈值与常量只在该模块定义，组件不得裸写 `matchMedia` / `window.innerWidth` 判模式。偏好按设备存 `localStorage`（`weave:ui-layout` / `weave:ui-input`），系统设置 → 通用可手动覆盖（自动 / 移动 / 平板 / 桌面；自动 / 触屏 / 键鼠），即时生效、不写服务端 `settings`。
+
+- **自动布局**：窗口尺寸类（Material 3 / Apple size classes 口径）——`width < 600` 或 `height < 480` → mobile；`600 ≤ width < 1024 && height ≥ 480` → tablet；`width ≥ 1024 && height ≥ 480` → desktop。手机横屏因高度 compact 仍 mobile；iPad 竖/横可在 tablet/desktop 间切换。
+- **自动交互**：last-input-wins，不设短超时——`pointerdown` 的 `pointerType` 与物理键盘事件（修饰键/导航键/功能键/可辨 `code`，排除 `Unidentified`/`keyCode 229`/组字）切 `pointer`，触摸切 `touch`；无最近输入时按 `any-pointer: fine` / `any-hover: hover` 兜底。移动布局 + 键鼠交互是一等组合，任何交互能力不得绑定布局模式。
+- **旋转/分屏**：监听 `resize`、`orientationchange`、`visualViewport.resize`、根元素 `ResizeObserver`，rAF 去抖；布局按窗口尺寸类与容器宽度，不按 orientation 分支（RPG 场景样式除外）。档位变化不卸载核心区域；关闭 transient 弹层、归一化抽屉/活动面板覆盖态、重算弹窗容量（已有 pane 不静默丢弃）、保留草稿/滚动/焦点。
 
 改/新增 web 布局的硬约束：
 
-1. 视口高度用 `dvh` 不用 `vh`；桌面向 `calc(100dvh-常量)` 的减数是桌面横排预算，`<lg` 上方堆叠更多内容必失真 → 窄屏改视口比例（事件链画布 `h-[52dvh]`）。
-2. hover 才可见的操作按钮触屏不可达 → 补 `max-lg:opacity-100` 一类常显。
-3. 拖拽传感器按 `(pointer: fine)` 分流（鼠标 PointerSensor 位移 5px / 触屏 TouchSensor 长按 200ms 容差 8px），不裸用 PointerSensor。
-4. 固定宽列（列头/数据行）必须同构收缩（同一组 width 工具类），放不下的列折进行内第二行（`basis-full`）或 `hidden lg:block`，不做横向滚动。
+1. 根 zoom 下继续走百分比高度链（`html/body/#root` 100%），不新写 `dvh`；窄屏需要视口比例时按既有容器高度派生。
+2. hover 才可见的操作按钮在无 hover 能力时恒显（`hover-reveal` 媒体类或 `max-lg:opacity-100`）。
+3. 拖拽同时注册 `PointerSensor`（位移 5px）与 `TouchSensor`（长按 200ms 容差 8px），按 `pointerType` 分流，不二选一。
+4. 固定宽列（列头/数据行）必须同构收缩（同一组 width 工具类），放不下的列折进行内第二行（`basis-full`）或按布局模式隐藏，不做横向滚动。
 5. 纵向 flex 堆叠的下区要 `min-h-0` 才能收缩，否则被外层 `overflow-hidden` 裁掉。
-6. **右键面触屏给等价手势**（触屏没有右键这回事）：默认长按 450ms、位移 >8px 即取消（不夺滚动/拖拽），**只在粗指针下挂**（`useMediaQuery('(pointer: coarse)')`），触屏下 `onContextMenu` 只 `preventDefault`（压掉原生菜单）不开自家菜单，且**长按生效后抬手补的那个 click 要吞掉**（否则会顺手点选/把刚开的菜单关掉；账本见 `ProjectList`）。**对话面板（`SessionMessages` 气泡）例外走双击**——同一条气泡、两击间 ≤300ms、位移 >8px 即取消，开的是桌面右键那一份菜单（多选只是菜单里的一项，长按不直接进多选），气泡挂 `touch-manipulation` 压掉移动浏览器双击缩放，桌面端仍只有右键；**长按留给浏览器原生**（气泡内选中部分文字 + 复制，压掉就没法选段复制）。
-7. **滚动加载一律拉动触发**（唯一实现 = `web/src/lib/pull-load.ts`）：贴边本身不加载、贴边后**继续**滚/拖够 120px 才取一页（预设加载与「刚贴边就取」都让用户没得选），一拉一页、离开边沿才重新上膛；位移用 `transform: translateY` 让位——**不进布局**，否则与翻页的 `scrollHeight` 补偿打架，提示条是绝对定位叠层；`overscroll-contain` 管住滚轮/触屏串动。今天两处：对话面板往顶、事件链往底。
-8. **`<lg` 的整屏对话一开，AI 助手（浮球 + 那扇弹窗）整个退场**——它钉在右下角，正是对话发送区的位置，让位也挤（浮球位置归 `AiAssistant` 一处）；置位方在对话侧（`TasksPanel` 依 `!isDesktop && paneOpen && hasConv` 写 `lib/conv-screen` 的模块级 store，卸载即清），`AiAssistant` 用 `useConvScreenOpen` 订阅后返回 null——只是不渲染，会话历史留在内存、抽屉关掉照旧；桌面不触发（三栏并排，对话是右栏、盖不到右下角）。
+6. **右键面触屏给等价手势**：非文本表面统一长按（450ms、位移 >8px 取消，长按生效后抬手补的 click 要吞掉）；**对话面板气泡例外走双击**（同一条气泡、两击间 ≤300ms、位移 >8px 取消），长按留给浏览器原生文本选择。长按只在 `input === 'touch'` 下挂，键鼠模式仍走 `onContextMenu`。
+7. **滚动加载一律拉动触发**（唯一实现 = `web/src/lib/pull-load.ts`）：贴边本身不加载、贴边后**继续**滚/拖够 120px 才取一页，一拉一页、离开边沿才重新上膛；位移用 `transform: translateY` 让位——**不进布局**，提示条是绝对定位叠层；`overscroll-contain` 管住滚轮/触屏串动。今天两处：对话面板往顶、事件链往底。
+8. **安全区四边**：`env(safe-area-inset-*)` 铺到应用外框（`.app-frame` / `.app-frame-mobile`）、抽屉、弹层（`.overlay-safe`）与浮球；横屏刘海会移到左右。
+9. **弹层基元**：`Overlay` / `Dialog` 统一焦点陷阱、初始焦点、关闭恢复、`aria-modal` 与 back-pop；触屏打开搜索/命令面板不自动聚焦输入框（不弹软键盘）。
+10. **AI 助手浮球恒贴右下角**（fixed，无让位计算；2026-12-02 裁决），`lib/conv-screen.ts` 的整屏对话标记仅保留置位口。
 
 ## §12 dashboard 认证与单端口 HTTPS
 

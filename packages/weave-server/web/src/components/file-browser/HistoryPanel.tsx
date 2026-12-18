@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { FileCode } from 'lucide-react';
 import type { FileHistoryEntry } from '@/lib/file-history';
 
@@ -23,7 +23,7 @@ export function HistoryPanel({
   onClose: () => void;
 }) {
   const t = useT();
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const isDesktop = useUiMode().layout === 'desktop';
   const ref = useRef<HTMLDivElement>(null);
   /** 展开那一拍定宽与水平落点。面板是 absolute，坐标系 = 按钮的小 relative 容器
    *  而非视口——视口目标坐标要减去容器自身的偏移才是 style.left。桌面 = 与路径行

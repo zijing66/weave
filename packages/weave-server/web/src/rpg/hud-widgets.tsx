@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
-import { useIsCoarsePointer } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { Overlay } from '@/components/ui/overlay';
 import { RpgBootBar } from './PixelScene';
 import { ClockWidget } from './hud';
@@ -62,7 +62,7 @@ export function ClockRateBadge() {
 /** 快捷键提示（G2.6 规格行，挂在左上徽章下一行；触屏无键盘不摆）。 */
 export function SceneHotkeysHint() {
   const t = useT();
-  const coarse = useIsCoarsePointer();
+  const coarse = useUiMode().input === 'touch';
   if (coarse) return null;
   return (
     <span className="whitespace-nowrap text-[10px] text-[var(--w-text-dim)]">

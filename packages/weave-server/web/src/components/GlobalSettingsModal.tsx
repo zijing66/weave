@@ -12,11 +12,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useUiMode } from '@/lib/ui-mode';
 import { Dialog } from '@/components/ui/dialog';
 import { ProcessInjectSection } from '@/components/ProcessInjectModal';
 import { FederationSection } from '@/components/FederationSection';
 import { HtmlExportSection } from '@/components/HtmlExportSection';
-import { SettingsSection } from '@/components/SettingsShared';
+import { SettingsSection, SettingsNav } from '@/components/SettingsShared';
 import { GlobalPreviewSection } from './settings/GlobalPreviewSection';
 import { GlobalSessionsSection } from './settings/GlobalSessionsSection';
 import { GlobalPetSection } from './settings/GlobalPetSection';
@@ -42,6 +43,8 @@ interface GlobalSettingsModalProps {
 /** 全局功能设置（全局管理卡片配置入口）：功能类设置段 + 统一草稿保存。 */
 export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSettingsModalProps) {
   const { t } = useI18n();
+  const { layout } = useUiMode();
+  const sideNav = layout === 'desktop';
   const {
     settings,
     setSettings,
@@ -128,31 +131,14 @@ export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSet
         </>
       }
     >
-      <div className="min-h-0 flex-1 flex overflow-hidden">
-          <nav className="hidden lg:flex w-32 shrink-0 flex-col gap-0.5 border-r border-edge/[0.06] p-2">
-            {SECTIONS.map((s) => {
-              const Icon = s.icon;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => jumpToSection(s.id)}
-                  className={cn(
-                    'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs',
-                    activeSection === s.id
-                      ? 'bg-edge/[0.08] text-neutral-100'
-                      : 'text-neutral-500 hover:text-neutral-200 hover:bg-edge/[0.04]',
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t(s.key)}
-                  {dirtySections.has(s.id as Parameters<typeof dirtySections.has>[0]) && (
-                    <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+      <div className={cn('min-h-0 flex-1 flex overflow-hidden', sideNav ? 'flex-row' : 'flex-col')}>
+          <SettingsNav
+            sections={SECTIONS}
+            active={activeSection}
+            onJump={jumpToSection}
+            dirty={dirtySections}
+            horizontal={!sideNav}
+          />
           <div ref={scrollRef} onScroll={onContentScroll} className="min-w-0 flex-1 overflow-y-auto p-4 space-y-6">
             <SettingsSection id="processInject" icon={SlidersHorizontal} title={t('processInject.title')} dirty={dirtySections.has('processInject')}>
               <ProcessInjectSection

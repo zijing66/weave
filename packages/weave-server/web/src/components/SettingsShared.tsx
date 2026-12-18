@@ -3,6 +3,7 @@ import { Eye, EyeOff, type LucideIcon } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useT } from '@/i18n/I18nProvider';
+import type { MessageKey } from '@/i18n/dict';
 import { cn } from '@/lib/utils';
 
 /** 设置分段容器：卡片壳 + 标题行 + 内容；id 供导航锚点与滚动跟随观察。 */
@@ -26,6 +27,51 @@ export function SettingsSection(props: { id: string; icon: LucideIcon; title: st
       </div>
       <div className="space-y-4">{props.children}</div>
     </section>
+  );
+}
+
+/** 设置分区导航：桌面竖排侧栏，平板/移动横排可滚条。 */
+export function SettingsNav(props: {
+  sections: ReadonlyArray<{ id: string; key: MessageKey; icon: LucideIcon }>;
+  active: string;
+  onJump: (id: string) => void;
+  dirty?: ReadonlySet<string>;
+  horizontal?: boolean;
+}) {
+  const t = useT();
+  return (
+    <nav
+      className={cn(
+        'shrink-0 gap-0.5',
+        props.horizontal
+          ? 'flex overflow-x-auto border-b border-edge/[0.06] p-2'
+          : 'flex w-32 flex-col border-r border-edge/[0.06] p-2',
+      )}
+    >
+      {props.sections.map((s) => {
+        const Icon = s.icon;
+        return (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => props.onJump(s.id)}
+            className={cn(
+              'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs',
+              props.horizontal && 'shrink-0 whitespace-nowrap',
+              props.active === s.id
+                ? 'bg-edge/[0.08] text-neutral-100'
+                : 'text-neutral-500 hover:text-neutral-200 hover:bg-edge/[0.04]',
+            )}
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" />
+            {t(s.key)}
+            {props.dirty?.has(s.id) && (
+              <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+            )}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 

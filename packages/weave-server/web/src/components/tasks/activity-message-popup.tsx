@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CopyPathButton } from '@/components/ui/copy-button';
 import { cssRect } from '@/lib/font-scale';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { cn } from '@/lib/utils';
 
 /** 消息正文弹层（hover/focus 查看完整正文；与 Tooltip 同定位法——portal+fixed+
@@ -24,7 +24,7 @@ export function MessageBodyPopup({ body, children }: { body: string; children: R
    *  进弹层（或回到触发行）即取消，真离开才落定。 */
   const hideTimer = useRef<number | null>(null);
   // 触屏没有 hover（tap 合成的 mouseenter 不跟 mouseleave）：coarse 指针走点击。
-  const coarse = useMediaQuery('(pointer: coarse)');
+  const coarse = useUiMode().input === 'touch';
 
   useEffect(
     () => () => {

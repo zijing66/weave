@@ -6,8 +6,15 @@ import { Combobox } from '@/components/ui/combobox';
 import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { SettingsSection } from '@/components/SettingsShared';
-import { Languages, ZoomIn } from 'lucide-react';
+import { Languages, Monitor, MousePointer2, ZoomIn } from 'lucide-react';
 import { FONT_SCALE_MAX, FONT_SCALE_MIN, FONT_SCALE_STEP } from '@/lib/font-scale';
+import {
+  setInputPreference,
+  setLayoutPreference,
+  useUiMode,
+  type InputPreference,
+  type LayoutPreference,
+} from '@/lib/ui-mode';
 import type { DaemonSettingsExt } from './settings-model';
 
 export function GeneralSettingsSection({
@@ -26,6 +33,7 @@ export function GeneralSettingsSection({
   dirty: boolean;
 }) {
   const t = useT();
+  const ui = useUiMode();
   return (
     <SettingsSection id="general" icon={Languages} title={t('settings.sectionGeneral')} dirty={dirty}>
       <div className="space-y-1.5">
@@ -69,6 +77,44 @@ export function GeneralSettingsSection({
             </button>
           )}
         </div>
+      </div>
+
+      {/* 界面布局 / 交互方式：两轴正交，纯本机偏好（localStorage），即调即生效。 */}
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+          <Monitor className="h-3.5 w-3.5 text-neutral-500" />
+          {t('settings.uiLayout')}
+          <FieldHint>{t('settings.uiLayoutHint')}</FieldHint>
+        </label>
+        <Combobox
+          className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
+          value={ui.layoutPref}
+          options={[
+            { value: 'auto', label: t('settings.uiLayoutAuto') },
+            { value: 'mobile', label: t('settings.uiLayoutMobile') },
+            { value: 'tablet', label: t('settings.uiLayoutTablet') },
+            { value: 'desktop', label: t('settings.uiLayoutDesktop') },
+          ]}
+          onChange={(v) => setLayoutPreference(v as LayoutPreference)}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+          <MousePointer2 className="h-3.5 w-3.5 text-neutral-500" />
+          {t('settings.uiInput')}
+          <FieldHint>{t('settings.uiInputHint')}</FieldHint>
+        </label>
+        <Combobox
+          className="w-full rounded-lg bg-neutral-800 px-2.5 py-1.5 text-xs"
+          value={ui.inputPref}
+          options={[
+            { value: 'auto', label: t('settings.uiInputAuto') },
+            { value: 'touch', label: t('settings.uiInputTouch') },
+            { value: 'pointer', label: t('settings.uiInputPointer') },
+          ]}
+          onChange={(v) => setInputPreference(v as InputPreference)}
+        />
       </div>
     </SettingsSection>
   );

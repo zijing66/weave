@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useT } from '@/i18n/I18nProvider';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import {
   TILE_PX,
   tileColor,
@@ -337,7 +337,7 @@ export function PixelScene({
     stepAndTrigger(dir);
   };
 
-  const touch = useMediaQuery('(hover: none), (pointer: coarse)');
+  const touch = useUiMode().input === 'touch';
 
   return (
     /* G2.5 全屏世界：画布铺满父级主区（相对定位铺满），拆卡片框——世界延展出

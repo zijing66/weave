@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
-import { useMediaQuery, useIsCoarsePointer } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { FileColumnsBrowser, MobileFadePanels, useColumnWidths } from '@/components/FileColumnsBrowser';
 import { Overlay } from '@/components/ui/overlay';
 import { isImeComposing, isTextInputTarget, useDocumentKeydown } from '@/components/picker/use-document-keydown';
@@ -68,7 +68,7 @@ export function DirectoryPickerModal({
   );
   /** 键盘导航接管标记（悬停不许抢回选中）。 */
   const kbdNav = useRef(false);
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const isDesktop = useUiMode().layout === 'desktop';
   const t = useT();
 
   const { roots, entries, loading, error, subEntries, subLoading } = useDirectoryPickerData({
@@ -118,7 +118,7 @@ export function DirectoryPickerModal({
   const closeQuickMenu = useCallback(() => setQuickMenu(null), []);
 
   // 移动端长按 = 右键（加入快速访问）。
-  const coarse = useIsCoarsePointer();
+  const coarse = useUiMode().input === 'touch';
   const longPressProps = useCallback(
     (fire: (x: number, y: number) => void) => makeLongPress(fire, coarse),
     [coarse],
@@ -126,18 +126,16 @@ export function DirectoryPickerModal({
 
   const openQuickMenuFor = useCallback(
     (dirPath: string, x: number, y: number): void => {
-      if (coarse) return;
       setQuickMenu({ x, y, addPath: dirPath });
     },
-    [coarse],
+    [],
   );
 
   const openRemoveMenu = useCallback(
     (dirPath: string, x: number, y: number): void => {
-      if (coarse) return;
       setQuickMenu({ x, y, removePath: dirPath });
     },
-    [coarse],
+    [],
   );
 
   /** 中栏行（目录行）：单击 = 聚焦（右栏渲染子目录）；双击/→ = 进入；
@@ -267,6 +265,7 @@ export function DirectoryPickerModal({
                   quickAccess={quickAccess}
                   onNavigate={navigateTo}
                   onRemoveMenu={openRemoveMenu}
+                  longPressProps={longPressProps}
                 />
               </div>
               <FileColumnsBrowser
@@ -332,6 +331,7 @@ export function DirectoryPickerModal({
                 quickAccess={quickAccess}
                 onNavigate={navigateTo}
                 onRemoveMenu={(p, x, y) => setQuickMenu({ x, y, removePath: p })}
+                longPressProps={longPressProps}
               />
               <MobileFadePanels hasLeft={false}>
                 <div className="hidden" />

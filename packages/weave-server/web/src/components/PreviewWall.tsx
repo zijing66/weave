@@ -40,6 +40,7 @@ import { screenTargetOfCandidate } from '@/components/preview/preview-target';
 import { subscribeHook } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
+import { useUiMode } from '@/lib/ui-mode';
 import { useToast } from '@/components/Toast';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
@@ -67,6 +68,7 @@ function isPreviewTool(frame: { tool?: string; livePayload?: string }): boolean 
 
 export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const t = useT();
+  const { layout } = useUiMode();
   const state = usePreviewWall();
   const { show } = useToast();
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -176,7 +178,11 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         const existing = findPreviewInPopups(listPopupWindows(), pane.targetKey);
         if (existing && existing.windowId !== offer.sourceWindowId) return { ok: false, reason: 'duplicate' };
       }
-      const capacity = capacityFor('preview', { w: window.innerWidth, h: window.innerHeight });
+      const capacity = capacityFor('preview', {
+        w: window.innerWidth,
+        h: window.innerHeight,
+        mobile: layout === 'mobile',
+      });
       if (Object.keys(state.panes).length >= capacity) return { ok: false, reason: 'limit' };
       return {
         ok: true,
@@ -184,7 +190,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         abort: () => {},
       };
     });
-  }, [state.panes]);
+  }, [state.panes, layout]);
 
   if (!state.open && !standalone) return null;
 

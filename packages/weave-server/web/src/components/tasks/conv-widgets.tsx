@@ -11,6 +11,7 @@ import { isRemotePrompt, stripVisualizeRefs } from './conv-model';
 import { api, API_BASE } from '@/lib/api';
 import type { ConvImageEntry, ConvImageTag } from '@/lib/conv-image';
 import { collapseDiff, diffLines } from '@/lib/text-diff';
+import { CONV_SCROLLER_ATTR } from '@/lib/visualization';
 import { DiffRows } from '@/components/ui/diff-rows';
 
 /** 工具调用气泡里的 diff 块（Edit/MultiEdit/Write）：增行绿、删行红，折叠长段。 */
@@ -302,9 +303,11 @@ const CLAMP_FADE = {
   WebkitMaskImage: `linear-gradient(to bottom, #000 55%, transparent 100%)`,
   maskImage: `linear-gradient(to bottom, #000 55%, transparent 100%)`,
 };
+/** 底部按钮出视口多少才把收起入口挪到顶部；回滚时同一段缓冲带避免边界抖动。 */
+const TOGGLE_ROOT_MARGIN = '32px 0px';
 
 /**
- * 可折叠的回复正文：收起时只留三行、底部渐隐。**只有底部那枚箭头能收/展**——正文
+ * 可折叠的回复正文：收起时只留三行、底部渐隐。**只有那枚箭头能收/展**——正文
  * 自己一概不接点击（点一下就收会把「拖选复制」变成赌运气：慢机上一个 pointerup
  * 落偏就把气泡收了）。**超过六行才收**——短回复不该出现渐变或箭头，故量一次
  * `scrollHeight`；这一量在收起态（照报整段高度）与展开态（就是内容高度）下同样有效，
@@ -331,7 +334,9 @@ export function Collapsible({
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
+  const bottomRef = useRef<HTMLButtonElement | null>(null);
   const [tall, setTall] = useState(false);
+  const [bottomOut, setBottomOut] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -346,32 +351,65 @@ export function Collapsible({
     ro.observe(el);
     return () => ro.disconnect();
   }, [text, open]);
+  useEffect(() => {
+    if (!open || !tall || disabled) {
+      setBottomOut(false);
+      return;
+    }
+    const btn = bottomRef.current;
+    if (!btn || typeof IntersectionObserver === 'undefined') {
+      setBottomOut(false);
+      return;
+    }
+    const root = btn.closest<HTMLElement>(`[${CONV_SCROLLER_ATTR}]`);
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry) setBottomOut(!entry.isIntersecting);
+      },
+      { root, rootMargin: TOGGLE_ROOT_MARGIN, threshold: 0 },
+    );
+    io.observe(btn);
+    return () => io.disconnect();
+  }, [open, tall, disabled]);
+  const toggleClass = cn(
+    'mx-auto flex h-3.5 w-7 items-center justify-center rounded-full py-0',
+    'border border-edge/[0.08] bg-neutral-900/80 text-neutral-500 hover:text-neutral-300',
+  );
+  const toggleStyle = centerShift ? { transform: `translateX(${centerShift}px)` } : undefined;
   return (
     <div className="relative">
+      {/* 浮在正文上沿，不占行高；略压头部下沿但不挡翻页按钮 */}
+      {open && tall && !disabled && bottomOut && (
+        <button
+          type="button"
+          aria-label={t('tasks.convFold')}
+          onClick={onToggle}
+          style={toggleStyle}
+          className={cn(toggleClass, 'absolute inset-x-0 -top-1.5 z-10')}
+        >
+          <ChevronDown className="h-2.5 w-2.5 rotate-180" />
+        </button>
+      )}
       <div
         ref={ref}
         style={!open && tall ? { maxHeight: CLAMP_Y, overflow: 'hidden', ...CLAMP_FADE } : undefined}
       >
         {children}
       </div>
-      {/* 收/展的唯一入口：贴着渐隐居中的这枚箭头（它自己不被遮罩）。正文不接点击，
+      {/* 收/展的唯一入口：贴气泡底边居中的这枚箭头（它自己不被遮罩）。正文不接点击，
           拖选复制因此永远安全。 */}
       {tall && !disabled && (
         <button
+          ref={bottomRef}
           type="button"
           aria-label={t(open ? 'tasks.convFold' : 'tasks.convUnfold')}
           onClick={onToggle}
-          style={centerShift ? { transform: `translateX(${centerShift}px)` } : undefined}
-          className={cn(
-            'mx-auto flex w-7 items-center justify-center rounded-full py-0.5',
-            'border border-edge/[0.08] bg-neutral-900/80 text-neutral-500 hover:text-neutral-300',
-            // 收起时压在渐隐上、贴气泡底边；展开时让它自己占一行，别盖住最后一行正文
-            open ? 'mt-1' : 'absolute inset-x-0 bottom-0',
-          )}
+          style={toggleStyle}
+          className={cn(toggleClass, 'absolute inset-x-0 -bottom-1.5 z-10')}
         >
           {/* 收起态朝下（点开看全）、展开态朝上（收回去）。箭头不做任何动效：
               常驻的上下浮动在慢机上就是白烧的每帧合成，也不安分 */}
-          <ChevronDown className={cn('h-3 w-3', open && 'rotate-180')} />
+          <ChevronDown className={cn('h-2.5 w-2.5', open && 'rotate-180')} />
         </button>
       )}
     </div>

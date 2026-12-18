@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { useTermPanes } from './term-panes/term-pane-store';
 import { Overlay } from '@/components/ui/overlay';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useTheme } from '@/lib/theme';
 import { useSessionActivity } from './use-session-activity';
 import { useActionFeedback } from '@/lib/action-feedback';
@@ -146,15 +146,26 @@ function SessionMessagesContent({
     refreshMessages, setMessages, reload,
   } = conv;
 
-  /** 会话活动右栏（lg+ 同屏列 / 窄窗 flex 到对话框下方 / 触屏 modal，同一份数据与 JSX）。
-   *  桌面（lg+ 与窄窗）默认打开（用户裁决 2026-12-04：常驻）；触屏默认不激活，
-   *  手动点开才弹 modal（用户裁决 2026-12-04）。 */
+  const uiMode = useUiMode();
+  const layoutMode = uiMode.layout;
+  const inputMode = uiMode.input;
+  const isDesktop = layoutMode === 'desktop';
+  const coarse = inputMode === 'touch';
+
+  /** 会话活动右栏（桌面同屏列 / 平板与窄窗 flex 到对话框下方 / 移动布局 modal）。
+   *  桌面默认打开；平板与移动布局默认不激活，手动点开。用户覆盖态跨档位保留。 */
   const { activity: sessionActivity, phase: activityPhase } = useSessionActivity(sessionId);
-  const [activityOpen, setActivityOpen] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      window.matchMedia('(min-width: 1024px)').matches &&
-      !window.matchMedia('(pointer: coarse)').matches,
+  const activityDefault = layoutMode === 'desktop' && inputMode !== 'touch';
+  const [activityOverride, setActivityOverride] = useState<boolean | null>(null);
+  const activityOpen = activityOverride ?? activityDefault;
+  const setActivityOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setActivityOverride((prev) => {
+        const base = prev ?? activityDefault;
+        return typeof next === 'function' ? next(base) : next;
+      });
+    },
+    [activityDefault],
   );
   /** 移动端返回层级（spec §2.3）：面板处于详情下钻时第一次返回回列表、第二次才关面板
    *  ——面板内部把「退回列表」函数填进这个 ref，返回键处理读它判层级。 */
@@ -173,8 +184,6 @@ function SessionMessagesContent({
   useEffect(() => {
     if (liveOpen && !conv.generating) setLiveOpen(false);
   }, [liveOpen, conv.generating]);
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
-  const coarse = useMediaQuery('(pointer: coarse)');
 
   /** `/` 命令候选与输入形态表（归 harness 能力面，随候选一起下发）。 */
   const { commands, inputModes } = useConvCommands(sessionId);
@@ -367,7 +376,7 @@ function SessionMessagesContent({
     fullscreen,
     toggleFullscreen,
     onMinimize,
-    coarse,
+    coarse: layoutMode === 'mobile',
     activityOpen,
     setActivityOpen,
     activityMobileBackRef,
@@ -500,7 +509,6 @@ function SessionMessagesContent({
             quoteSel={quoteSel}
             onQuote={quoteSelection}
             interruptState={interruptStateOf(sessionId)}
-            isDesktop={isDesktop}
             coarse={coarse}
           />
         </div>
@@ -510,7 +518,7 @@ function SessionMessagesContent({
           activity={sessionActivity}
           phase={activityPhase}
           shown={activityShown}
-          coarse={coarse}
+          mobileModal={layoutMode === 'mobile'}
           onClose={() => setActivityOpen(false)}
           mobileBackRef={activityMobileBackRef}
           onActGripDown={onActGripDown}

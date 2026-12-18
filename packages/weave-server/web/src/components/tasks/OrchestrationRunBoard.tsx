@@ -7,7 +7,7 @@ import type {
 } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatStamp } from '@/lib/hook-payload';
@@ -47,8 +47,8 @@ export function OrchestrationRunBoard({
   onToggleRun: (runId: number) => void;
 }) {
   const t = useT();
-  /** <lg 断点：列改纵向堆叠（use-media-query 唯一入口）。 */
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  /** 非桌面布局：列改纵向堆叠。 */
+  const isDesktop = useUiMode().layout === 'desktop';
   /** 展开的列（收起其它列的卡身只留列头计数）；null = 全展开。 */
   const [collapsedCols, setCollapsedCols] = useState<ReadonlySet<OrchestrationRunStatus> | null>(
     null,

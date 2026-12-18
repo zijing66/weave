@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { api, type ProjectFileEntry } from '@/lib/api';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useColumnWidths } from '@/components/FileColumnsBrowser';
 import { FileBrowserDialog } from '@/components/file-browser/FileBrowserDialog';
 import { FileListPane } from '@/components/file-browser/FileListPane';
@@ -78,7 +78,7 @@ export function FilePicker({
   onPick: (items: PickItem[]) => void;
   onClose: () => void;
 }) {
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const isDesktop = useUiMode().layout === 'desktop';
   /** 三栏拖宽（只桌面）：会话级记忆，重开弹窗还在。 */
   const { leftW, setLeftW, previewW, setPreviewW } = useColumnWidths(SPLIT_KEY);
 

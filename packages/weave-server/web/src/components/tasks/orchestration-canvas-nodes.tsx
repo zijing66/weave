@@ -272,7 +272,7 @@ export function SessionNode({ data }: NodeProps<SessionFlowNode>) {
               onOpen(sessionId);
             }}
             aria-label={t('orch.openChat')}
-            className="nodrag shrink-0 rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:bg-edge/[0.08] hover:text-neutral-200 group-hover:opacity-100 max-lg:opacity-100"
+            className="nodrag hover-reveal shrink-0 rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:bg-edge/[0.08] hover:text-neutral-200 group-hover:opacity-100 max-lg:opacity-100"
           >
             <MessageSquare className="h-3 w-3" />
           </button>

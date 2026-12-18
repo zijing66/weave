@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectRow } from '@/lib/api';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useBackPop } from '@/lib/back-pop';
 
 /** One open context-menu instance: screen position + target project. */
@@ -19,7 +19,7 @@ const LONG_PRESS_SLOP = 8;
  * 长按计时与抬手补 click 的吞掉标记。渲染归 ProjectContextMenu。
  */
 export function useProjectContextMenu() {
-  const finePointer = useMediaQuery('(pointer: fine)');
+  const finePointer = useUiMode().input === 'pointer';
   const [menu, setMenu] = useState<ProjectMenu | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 

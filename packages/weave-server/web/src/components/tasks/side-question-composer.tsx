@@ -92,7 +92,8 @@ export function SideQuestionComposer({
         placeholder={t('tasks.sidePlaceholder')}
         onChange={(e) => onDraftChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.shiftKey) return;
           e.preventDefault();
           onSend();
         }}

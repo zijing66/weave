@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { subscribePush } from '@/lib/sse';
+import { useUiMode } from '@/lib/ui-mode';
 import { TerminalView } from '@/components/TerminalView';
 import { ScreenPane } from '@/components/ScreenPane';
 import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
@@ -67,6 +68,7 @@ function layoutOf(record: PopupWindowRecord): LayoutNode | null {
 export function PopupWindowPage() {
   const t = useT();
   const { show } = useToast();
+  const { layout: layoutMode } = useUiMode();
   const identity = useMemo(() => (typeof window === 'undefined' ? null : parseWindowName(window.name)), []);
   const [claimed, setClaimed] = useState(false);
   const records = usePopupWindows();
@@ -93,12 +95,16 @@ export function PopupWindowPage() {
   useEffect(() => {
     if (!identity) return;
     const update = (): void => {
-      updatePopupWindowCapacity(identity.windowId, { w: window.innerWidth, h: window.innerHeight });
+      updatePopupWindowCapacity(identity.windowId, {
+        w: window.innerWidth,
+        h: window.innerHeight,
+        mobile: layoutMode === 'mobile',
+      });
     };
     update();
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
-  }, [identity]);
+  }, [identity, layoutMode]);
 
   useEffect(() => {
     if (!identity || !claimed) return;

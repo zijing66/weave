@@ -10,6 +10,7 @@ import { menuPos } from '@/lib/font-scale';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
+import { useUiMode } from '@/lib/ui-mode';
 
 /**
  * 路径 chip（行内）：与文本同行高的「类型图标+文件名」，悬停 tooltip 显示原始
@@ -80,6 +81,14 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
   const [loading, setLoading] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const touch = useUiMode().input === 'touch';
+  const pressRef = useRef<{ x: number; y: number; timer: number } | null>(null);
+  const clearPress = (): void => {
+    if (!pressRef.current) return;
+    window.clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+  };
+  useEffect(() => clearPress, []);
   const isDir = /[\\/]$/.test(path) || !/\.[A-Za-z0-9]+$/.test(path.split(/[\\/]/).pop() ?? '');
   const { name, Icon, tint, bg } = chipParts(path.replace(/[\\/]+$/, ''));
   const dragUrl = isDir ? null : sessionFileDragUrl(sessionId, path);
@@ -179,9 +188,27 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
             e.stopPropagation();
             setMenu({ x: e.clientX, y: e.clientY });
           }}
-          onPointerDown={() => {
+          onPointerDown={(e) => {
             if (dragUrl) warmFileDrag(dragUrl);
+            if (!touch || e.button !== 0) return;
+            const { clientX: x, clientY: y } = e;
+            clearPress();
+            pressRef.current = {
+              x,
+              y,
+              timer: window.setTimeout(() => {
+                pressRef.current = null;
+                setMenu({ x, y });
+              }, 500),
+            };
           }}
+          onPointerMove={(e) => {
+            const p = pressRef.current;
+            if (!p) return;
+            if (Math.abs(e.clientX - p.x) > 8 || Math.abs(e.clientY - p.y) > 8) clearPress();
+          }}
+          onPointerUp={clearPress}
+          onPointerCancel={clearPress}
           onDragStart={(e) => {
             if (!dragUrl) return;
             setFileDrag(e.dataTransfer, name, dragUrl, path);

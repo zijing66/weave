@@ -5,15 +5,16 @@ import { Overlay } from '@/components/ui/overlay';
 import { ActivityPanel } from './activity-panel';
 import type { ActivityPhase } from './use-session-activity';
 
-/** 活动右列：横向 = 面板自身够宽且非触屏，右侧（宽 = actW% 可拖，见分界手柄）；
- *  不够宽 = 底部块（高 = actH% 可拖）。触屏走全屏 modal。终端开时让位（显隐走
+/** 活动右列：横向 = 面板自身够宽，右侧（宽 = actW% 可拖，见分界手柄）；
+ *  不够宽 = 底部块（高 = actH% 可拖）。移动布局走全屏 modal；平板/桌面走
+ *  inline/底部块（交互能力不参与形态判断）。终端开时让位（显隐走
  *  activityShown——activityOpen 不被终端改动，终端关掉列即回来）。 */
 export function ConvActivityPane({
   sessionId,
   activity,
   phase,
   shown,
-  coarse,
+  mobileModal,
   onClose,
   mobileBackRef,
   onActGripDown,
@@ -24,7 +25,7 @@ export function ConvActivityPane({
   activity: SessionActivity | null;
   phase: ActivityPhase;
   shown: boolean;
-  coarse: boolean;
+  mobileModal: boolean;
   onClose: () => void;
   mobileBackRef: MutableRefObject<(() => boolean) | null>;
   onActGripDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -34,7 +35,7 @@ export function ConvActivityPane({
   const t = useT();
   return (
     <>
-      {!coarse && shown && phase !== 'unsupported' && (
+      {!mobileModal && shown && phase !== 'unsupported' && (
         <aside
           aria-label={t('tasks.activityTitle')}
           className="conv-activity-aside relative flex shrink-0 flex-col overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900/60"
@@ -73,10 +74,10 @@ export function ConvActivityPane({
         </aside>
       )}
 
-      {/* 活动面板（触屏）：全屏 modal，portal + 蒙层 + useBackPop（返回键先退它）；
-          窄容器桌面走上方底部块、不弹 modal。 */}
+      {/* 活动面板（移动布局）：全屏 modal，portal + 蒙层 + useBackPop（返回键先退它）；
+          平板/桌面走上方 inline/底部块、不弹 modal。 */}
       <Overlay
-        open={coarse && shown}
+        open={mobileModal && shown}
         onClose={onClose}
         dismissible={false}
         closeOnBackdrop

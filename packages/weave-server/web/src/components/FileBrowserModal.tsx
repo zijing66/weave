@@ -4,7 +4,7 @@ import { pushFileHistory, type FileHistoryEntry } from '@/lib/file-history';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useBackPop } from '@/lib/back-pop';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import {
   FileColumnsBrowser,
   FinderColumnList,
@@ -62,9 +62,9 @@ export function FileBrowserModal({
   onClose: () => void;
 }) {
   const t = useT();
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
-  /** 长按只在粗指针下挂（鼠标不该有长按，§11 同款口径）。 */
-  const finePointer = useMediaQuery('(pointer: fine)');
+  const isDesktop = useUiMode().layout === 'desktop';
+  /** 键鼠交互模式：hover 选中与长按分流（触屏才有长按）。 */
+  const finePointer = useUiMode().input === 'pointer';
 
   const [query, setQuery] = useState('');
   const [dir, setDir] = useState(() => (path ? dirOfPath(path) : ''));

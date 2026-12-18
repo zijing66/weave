@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useBackPop } from '@/lib/back-pop';
 import { cssRect } from '@/lib/font-scale';
 import { cn } from '@/lib/utils';
@@ -60,7 +60,7 @@ export function Combobox({
   align?: 'start' | 'end';
 }) {
   const t = useT();
-  const coarse = useMediaQuery('(pointer: coarse)');
+  const touch = useUiMode().input === 'touch';
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -170,7 +170,7 @@ export function Combobox({
     setQuery('');
     const idx = rows.findIndex((r) => (r.kind === 'option' ? r.option.value === value : false));
     setActive(Math.max(0, idx));
-    if (!coarse) searchRef.current?.focus();
+    if (!touch) searchRef.current?.focus();
     // rows 初值依赖 value/options，打开瞬间算一次即可
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);

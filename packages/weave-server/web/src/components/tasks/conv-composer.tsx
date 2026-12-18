@@ -74,7 +74,6 @@ export function ConvComposer({
   ctrlCCooldown,
   onCtrlC,
   onPressEnter,
-  isDesktop,
 }: {
   sessionId: string;
   capability: MessagingCapability;
@@ -122,7 +121,6 @@ export function ConvComposer({
   ctrlCCooldown: number;
   onCtrlC: () => void;
   onPressEnter: () => void;
-  isDesktop: boolean;
 }) {
   const t = useT();
   const { draft, draftRef, cmdMenu, setCmdMenu, cmdMatches, insertCommand, insertText, insertNewline, maybeOpenPicker, maybeOpenSessionPicker, setDraft, syncCmdMenu, openChip, onChipDragOver, onChipDrop, onChipDragEnd, onChipDragStart } = editor;
@@ -302,8 +300,12 @@ export function ConvComposer({
                   return;
                 }
               }
-              // 发送/换行的键序随全局偏好（发送键旁那枚钮可交换）
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) === (sendKey === 'ctrl-enter')) {
+              // 发送/换行的键序随全局偏好（发送键旁那枚钮可交换）；Shift+Enter 恒换行
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                (e.ctrlKey || e.metaKey) === (sendKey === 'ctrl-enter')
+              ) {
                 e.preventDefault();
                 submit();
                 return;
@@ -366,7 +368,6 @@ export function ConvComposer({
         fb={fb}
         sendDisabled={sendDisabled}
         onSend={submit}
-        isDesktop={isDesktop}
         sendKey={sendKey}
         setSendKey={setSendKey}
         sendKeyMenu={sendKeyMenu}

@@ -28,7 +28,7 @@ export function ShuttlePickedBar({
             type="button"
             aria-label={t('tasks.sessionPickerRemove')}
             onClick={() => onRemoveProject(p.projectId)}
-            className="rounded-full text-cyan-300/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-cyan-100"
+            className="hover-reveal rounded-full text-cyan-300/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-cyan-100"
           >
             <X className="h-2.5 w-2.5" strokeWidth={3} />
           </button>
@@ -44,7 +44,7 @@ export function ShuttlePickedBar({
             type="button"
             aria-label={t('tasks.sessionPickerRemove')}
             onClick={() => onRemoveSession(p.sessionId)}
-            className="rounded-full text-violet-300/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-violet-100"
+            className="hover-reveal rounded-full text-violet-300/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-violet-100"
           >
             <X className="h-2.5 w-2.5" strokeWidth={3} />
           </button>

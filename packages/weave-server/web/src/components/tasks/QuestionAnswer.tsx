@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { AnswerPick, PendingQuestion, PendingQuestionEntry } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
@@ -50,7 +50,7 @@ export function QuestionAnswer({
   onClose: () => void;
 }) {
   const t = useT();
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const isDesktop = useUiMode().layout === 'desktop';
   /** 表单形态下每问的勾选下标（键 = 问题键）。 */
   const [picks, setPicks] = useState<Record<string, number[]>>({});
   /** 自定义输入行的草稿（键 = 问题键）。 */

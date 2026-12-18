@@ -46,6 +46,7 @@ interface QuickAccessListProps {
   quickAccess: string[];
   onNavigate: (path: string) => void;
   onRemoveMenu: (path: string, x: number, y: number) => void;
+  longPressProps?: (fire: (x: number, y: number) => void) => Record<string, unknown>;
 }
 
 /** 快访列表（桌面左栏可点换目录）。 */
@@ -54,6 +55,7 @@ export function QuickAccessList({
   quickAccess,
   onNavigate,
   onRemoveMenu,
+  longPressProps,
 }: QuickAccessListProps) {
   const t = useT();
   return (
@@ -92,6 +94,7 @@ export function QuickAccessList({
               e.stopPropagation();
               onRemoveMenu(p, e.clientX, e.clientY);
             }}
+            {...longPressProps?.((x, y) => onRemoveMenu(p, x, y))}
           >
             <Folder className="h-3.5 w-3.5 shrink-0 text-blue-400" />
             <span className="text-xs text-neutral-300 truncate">{nameOf(p)}</span>
@@ -107,6 +110,7 @@ interface QuickAccessChipsProps {
   quickAccess: string[];
   onNavigate: (path: string) => void;
   onRemoveMenu: (path: string, x: number, y: number) => void;
+  longPressProps?: (fire: (x: number, y: number) => void) => Record<string, unknown>;
 }
 
 /** 移动端快访横滑条：与改版前同位（浏览区上方），横向滚动一行摆下全部根。 */
@@ -115,6 +119,7 @@ export function QuickAccessChips({
   quickAccess,
   onNavigate,
   onRemoveMenu,
+  longPressProps,
 }: QuickAccessChipsProps) {
   const t = useT();
   return (
@@ -149,6 +154,7 @@ export function QuickAccessChips({
             e.stopPropagation();
             onRemoveMenu(p, e.clientX, e.clientY);
           }}
+          {...longPressProps?.((x, y) => onRemoveMenu(p, x, y))}
           className="flex shrink-0 items-center gap-1 rounded-full bg-neutral-800/70 px-2.5 py-1 text-11 text-neutral-300"
         >
           <Folder className="h-3 w-3 shrink-0 text-blue-400" />

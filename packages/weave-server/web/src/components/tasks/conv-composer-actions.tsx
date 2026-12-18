@@ -2,6 +2,7 @@ import { Check, ChevronDown, CornerDownLeft, Eraser, Send, TextQuote } from 'luc
 import type { MessagingCapability, PromptLimits } from '@/lib/api';
 import type { ActionFeedback, ActionState } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
+import { useUiMode } from '@/lib/ui-mode';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -26,7 +27,6 @@ export function ConvComposerActions({
   fb,
   sendDisabled,
   onSend,
-  isDesktop,
   sendKey,
   setSendKey,
   sendKeyMenu,
@@ -53,7 +53,6 @@ export function ConvComposerActions({
   fb: ActionFeedback;
   sendDisabled: boolean;
   onSend: () => void;
-  isDesktop: boolean;
   sendKey: SendKeyMode;
   setSendKey: (mode: SendKeyMode) => void;
   sendKeyMenu: boolean;
@@ -65,6 +64,7 @@ export function ConvComposerActions({
   draftLength: number;
 }) {
   const t = useT();
+  const pointer = useUiMode().input === 'pointer';
   return (
     <>
       {/* 操作行（输入框下方，桌面与移动统一——2026-12-07 用户裁决）：引用 / 清空 /
@@ -203,7 +203,7 @@ export function ConvComposerActions({
                 onClick={onSend}
                 className={cn(
                   'h-6 shrink-0 bg-blue-600/80 px-0 text-white hover:bg-blue-500 disabled:opacity-40',
-                  isDesktop ? 'w-6 rounded rounded-r-none' : 'w-10 rounded',
+                  pointer ? 'w-6 rounded rounded-r-none' : 'w-10 rounded',
                 )}
               >
                 <FeedbackIcon
@@ -213,7 +213,7 @@ export function ConvComposerActions({
                 />
               </Button>
             </Tooltip>
-            {isDesktop && (
+            {pointer && (
               /* flex：这层若是 block，inline-flex 按钮落在文本行盒里，descender
                  会把层撑高 1px——整组随之错位（主钮上浮、与键帽不齐）。 */
               <div className="relative flex">

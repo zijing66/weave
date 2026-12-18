@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { cssRect } from '@/lib/font-scale';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 
 /**
  * 控件提示（替代原生 title）：hover/focus 显示、portal + fixed 定位——
@@ -41,9 +41,9 @@ export function Tooltip(props: {
   const tipRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<number | null>(null);
   const [box, setBox] = useState<TipBox | null>(null);
-  // 触屏没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave（手指抬起不发它），
-  // tooltip 会一直挂着关不掉——coarse 指针干脆不响应 hover/focus 显示。
-  const coarse = useMediaQuery('(pointer: coarse)');
+  // 触屏交互模式没有 hover：tap 合成的 mouseenter 不会跟着 mouseleave（手指抬起不发它），
+  // tooltip 会一直挂着关不掉——touch 模式干脆不响应 hover/focus 显示。
+  const touch = useUiMode().input === 'touch';
 
   const cancelHide = (): void => {
     if (hideTimer.current != null) {
@@ -64,7 +64,7 @@ export function Tooltip(props: {
     setBox({ anchor, side: props.side ?? 'bottom', align: props.align ?? 'center', pos: null });
   };
   const show = (): void => {
-    if (coarse) return;
+    if (touch) return;
     showAt();
   };
   const hideNow = (): void => {
@@ -72,7 +72,7 @@ export function Tooltip(props: {
     setBox(null);
   };
   const toggleTap = (): void => {
-    if (!coarse || !props.tap) return;
+    if (!touch || !props.tap) return;
     if (box) {
       hideNow();
       return;
@@ -145,7 +145,7 @@ export function Tooltip(props: {
 
   // 触屏点按模式：点外面收起（点自身由 toggleTap 开关）
   useEffect(() => {
-    if (!box || !coarse || !props.tap) return;
+    if (!box || !touch || !props.tap) return;
     const onDown = (e: PointerEvent): void => {
       const target = e.target as Node;
       if (ref.current?.contains(target) || tipRef.current?.contains(target)) return;
@@ -153,16 +153,16 @@ export function Tooltip(props: {
     };
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
-  }, [box, coarse, props.tap]);
+  }, [box, touch, props.tap]);
 
   return (
     <>
       <span
         ref={ref}
-        onMouseEnter={coarse ? undefined : show}
-        onFocus={coarse ? undefined : show}
-        onMouseLeave={coarse ? undefined : hide}
-        onBlur={coarse ? undefined : hide}
+        onMouseEnter={touch ? undefined : show}
+        onFocus={touch ? undefined : show}
+        onMouseLeave={touch ? undefined : hide}
+        onBlur={touch ? undefined : hide}
         onClick={props.tap ? toggleTap : undefined}
         className={cn('inline-flex min-w-0', props.className)}
       >

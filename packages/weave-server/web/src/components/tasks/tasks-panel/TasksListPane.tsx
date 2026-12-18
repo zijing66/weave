@@ -137,7 +137,11 @@ export function TasksListPane({
       {/* 左栏：会话列表。<lg 独占全高（右栏收进全屏滑出层），桌面恒双栏、宽度可拖。 */}
       <aside
         style={isDesktop ? { width: listW } : undefined}
-        className="flex w-full max-lg:min-h-0 max-lg:flex-1 lg:shrink-0 flex-col gap-2 overflow-y-auto border-r-0 lg:border-r border-edge/[0.06] pr-0 lg:pr-3"
+        className={
+          isDesktop
+            ? 'flex shrink-0 flex-col gap-2 overflow-y-auto border-r border-edge/[0.06] pr-3'
+            : 'flex w-full min-h-0 flex-1 flex-col gap-2 overflow-y-auto'
+        }
       >
         {/* 头行容器查询（.tasks-head 见 index.css）：侧栏可拖、容器窄 ≠ 视口窄。
             退场次序（用户裁决）= 按钮文字先退（图标+tooltip 兜底）→ 下拉收缩截断

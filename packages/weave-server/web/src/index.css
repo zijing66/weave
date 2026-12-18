@@ -48,6 +48,26 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 安全区四边：刘海横屏移到左右，底部 home 指示条占位 */
+.app-frame {
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+.app-frame-mobile {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+.overlay-safe {
+  padding: max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+    max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+}
+@media (min-width: 1024px) {
+  .overlay-safe {
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
+      max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+  }
+}
+
 @layer base {
   html,
   body,
@@ -1017,6 +1037,10 @@
     min-height: 44px;
     min-width: 44px;
     padding: 8px 12px;
+  }
+  /* 无 hover 能力时 hover-only 的移除/操作钮恒显，不能藏没 */
+  .hover-reveal {
+    opacity: 1 !important;
   }
 }
 

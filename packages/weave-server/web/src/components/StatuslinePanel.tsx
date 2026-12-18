@@ -4,6 +4,7 @@ import {
   DndContext,
   closestCenter,
   PointerSensor,
+  TouchSensor,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
@@ -76,7 +77,10 @@ export function StatuslinePanel({
   const [editing, setEditing] = useState<{ line: number; key: SegmentKey | null } | null>(null);
   // Whole-panel collapse — the header row toggles the entire statusline config block.
   const [open, setOpen] = useState(true);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
+  );
 
   if (!config || !vocabulary) {
     return (

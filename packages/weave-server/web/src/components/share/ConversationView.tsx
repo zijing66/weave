@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HarnessCompaction, HarnessLifecycle } from '@weavecode/core/harness';
 import { useT } from '@/i18n/I18nProvider';
-import { useIsCoarsePointer } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { promptOf, turnSummaryOf, formatStamp, summarizeEvent } from '@/lib/hook-payload';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
@@ -56,7 +56,7 @@ export function ConversationView({
   // 图片大图预览（用户气泡缩略图点开；src 恒走访客端点 /share/:id/images/:imageId）
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   // 触屏翻页手势挂 coarse 指针（与主对话同判据）；写死 false = 移动端滑动失效。
-  const coarse = useIsCoarsePointer();
+  const coarse = useUiMode().input === 'touch';
 
   // 与主对话同一渲染链：events → conversationOf → withNarration（过程输出并入）
   // → live 事件条目（工具调用气泡）→ convUnits（连续旁白折叠层）。只读面 selecting 恒 false。

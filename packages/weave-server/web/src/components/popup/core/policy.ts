@@ -1,5 +1,6 @@
 import type { GridShape } from './pane-layout';
 import type { PopupKind, PopupPane, PopupPolicy, PopupViewport, PopupWindowRecord } from './types';
+import { uiMode } from '@/lib/ui-mode';
 
 export const MAX_POPUP_PANES = 6;
 export const MOBILE_POPUP_PANES = 2;
@@ -19,14 +20,7 @@ export const POPUP_POLICY: Record<PopupKind, PopupPolicy> = {
 };
 
 export function isMobileViewport(): boolean {
-  try {
-    return (
-      window.matchMedia('(hover: none), (pointer: coarse)').matches &&
-      window.matchMedia('(max-width: 1023px)').matches
-    );
-  } catch {
-    return false;
-  }
+  return uiMode().layout === 'mobile';
 }
 
 export function gridShapeFor(kind: PopupKind, viewport: PopupViewport): GridShape {

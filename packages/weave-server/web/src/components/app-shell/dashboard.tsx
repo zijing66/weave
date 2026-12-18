@@ -8,7 +8,7 @@ import { useProjectUpdates } from '@/hooks/use-project-updates';
 import { useTerminalCounts } from '@/hooks/use-terminal-counts';
 import { useLaunchLive } from '@/hooks/use-launch-live';
 import { useAssetMutations } from '@/hooks/use-asset-mutations';
-import { useMediaQuery } from '@/lib/use-media-query';
+import { useUiMode } from '@/lib/ui-mode';
 import { useToast } from '@/components/Toast';
 import { cn } from '@/lib/utils';
 import { ProjectList } from '@/components/ProjectList';
@@ -71,7 +71,8 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const { updates, setUpdates, updatesMap, setUpdatesMap, refreshUpdates, ensureUpdates } =
     useProjectUpdates();
   const { show } = useToast();
-  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const { layout } = useUiMode();
+  const isDesktop = layout === 'desktop';
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [drawerSkill, setDrawerSkill] = useState<DrawerSkill | null>(null);
   // 资源管理页视图（提升到此，切分类来回不丢）：'config' = 配置；'packs' = 以插件包为主；'files' = 只读文件视图
@@ -79,6 +80,9 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const [statuslineNonce, setStatuslineNonce] = useState(0);
   // 移动端外壳（<1024px 单栏）：左栏改滑出抽屉。
   const [mobilePanel, setMobilePanel] = useState<'projects' | null>(null);
+  useEffect(() => {
+    if (isDesktop) setMobilePanel(null);
+  }, [isDesktop]);
 
   const onResetView = useCallback(() => {
     setSelectedFile(null);
@@ -288,8 +292,13 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     <>
       {/* h-full 不用 h-dvh：根 zoom 下视口单位被二次放大（125% 时整页溢出
           25%），html/body/#root 已钉 100%（index.css），百分比链不溢出。 */}
-      <div className="h-full p-0 lg:p-4 bg-neutral-950">
-        <div className="h-full flex flex-col rounded-none lg:rounded-2xl border border-edge/[0.08] bg-neutral-900/40 shadow-mac overflow-hidden">
+      <div className={cn('h-full bg-neutral-950', layout === 'mobile' ? 'app-frame-mobile' : 'app-frame')}>
+        <div
+          className={cn(
+            'h-full flex flex-col border border-edge/[0.08] bg-neutral-900/40 shadow-mac overflow-hidden',
+            layout === 'mobile' ? 'rounded-none' : 'rounded-2xl',
+          )}
+        >
           {/* E4 验收③：游戏视图进入即全屏——顶栏与左侧项目栏隐藏，唯一退出在视图内。 */}
           {!nav.rpgMode && (
             <TopBar

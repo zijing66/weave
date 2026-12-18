@@ -181,7 +181,7 @@ export function ProjectList({
   // （容差 8px——长按期间手指微动不误触、不吞列表滚动）。
   const mouseSensor = useSensor(PointerSensor, { activationConstraint: { distance: 5 } });
   const touchSensor = useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } });
-  const sortSensors = useSensors(menu.finePointer ? mouseSensor : touchSensor);
+  const sortSensors = useSensors(mouseSensor, touchSensor);
   const roleBridge = useRoleBridge(projects);
   const terminalMenu = useProjectTerminalMenu({ onOpenWebTerminal, onOpenTerminal, onCloseTerminal });
   const launchMenu = useProjectLaunchMenu();

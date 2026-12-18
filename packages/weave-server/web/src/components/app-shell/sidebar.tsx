@@ -65,7 +65,14 @@ export function Sidebar({
             onClick={onCloseMobile}
             className="absolute inset-0 bg-black/60 drawer-fade"
           />
-          <aside className="absolute top-0 bottom-0 left-0 w-[min(88vw,360px)] bg-neutral-900 border-r border-edge/[0.08] shadow-mac flex flex-col drawer-left">
+          <aside
+            style={{
+              paddingTop: 'env(safe-area-inset-top)',
+              paddingBottom: 'env(safe-area-inset-bottom)',
+              paddingLeft: 'env(safe-area-inset-left)',
+            }}
+            className="absolute top-0 bottom-0 left-0 w-[min(88vw,360px)] bg-neutral-900 border-r border-edge/[0.08] shadow-mac flex flex-col drawer-left"
+          >
             <div className="h-11 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06] frosted">
               <span className="text-sm font-semibold tracking-tight text-neutral-200">
                 {t('app.mobileProjects')}
