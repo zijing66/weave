@@ -77,8 +77,11 @@ export function ConvThreadView({
   cancelScrollRestore,
   pull,
   onOpenAnswer,
+  agentNames,
 }: {
   embedded?: boolean;
+  /** 子 agent 名称（agentId → 会话活动里的 description）。 */
+  agentNames?: ReadonlyMap<string, string>;
   cacheReady: boolean;
   entries: ConvEntry[] | null;
   thread: ConvEntry[];
@@ -161,7 +164,7 @@ export function ConvThreadView({
           行门落定（视口内已激活渲染）就揭走，新消息揭幕后从水位线之后拉。 */}
       {masked && (
         <div
-          className="absolute inset-0 z-10 bg-neutral-950/40"
+          className="absolute inset-0 z-30 bg-neutral-950/40"
           style={{
             // 边缘平滑过渡：径向遮罩让四周渐隐（中心不透明、靠边淡出），
             // 拦截面仍是整块 inset-0——遮罩只管视觉，手势不受影响
@@ -235,7 +238,7 @@ export function ConvThreadView({
         // 角，整条高度让位只会在对话区右侧留一条空竖条（2026-11-08 用户截图）；
         // 气泡区用满宽度，右边与控制行（模式/模型）对齐。
         className={cn(
-          'min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain',
+          'isolate min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain',
           // 原生滚动锚定（Chrome/Edge/Firefox）负责视口上方高度变化补偿（懒激活/
           // markdown 重排/图片撑高）；Safari 不支持，由翻页锚 pageAnchor 手动兜底。
           embedded ? 'bg-neutral-950 p-2' : 'pr-1',
@@ -315,6 +318,7 @@ export function ConvThreadView({
                           onToggleSeg={togglePick}
                           onToggleGroup={() => toggleGroup(g.segs)}
                           bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
+                          agentNames={agentNames}
                         />
                       </div>
                     )}
@@ -349,6 +353,7 @@ export function ConvThreadView({
                     isOpen={isOpen}
                     toggleOpen={toggleOpen}
                     rowProps={rowProps}
+                    agentName={m.agentId ? agentNames?.get(m.agentId) : undefined}
                   />
                 );
               }

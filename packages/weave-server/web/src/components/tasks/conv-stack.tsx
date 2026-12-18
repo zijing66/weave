@@ -37,59 +37,56 @@ export type StackUnit =
   | { kind: 'group'; group: NarrationGroup }
   | { kind: 'entry'; entry: ConvEntry };
 
+function stackKindOf(e: ConvEntry): string | null {
+  if (e.role !== 'assistant' || e.narration !== true) return null;
+  if (e.live !== true) return 'narration';
+  if (e.toolCall === true) return e.agentId ? `agent:${e.agentId}` : 'tool';
+  if (e.agentReply === true) return `agent-reply:${e.agentId ?? ''}`;
+  return 'live';
+}
+
 export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
   const units: StackUnit[] = [];
-  let cur: ConvEntry[] = [];
-  let curKind: string | null = null;
+  let run: ConvEntry[] = [];
   const flush = (): void => {
-    if (cur.length === 0) return;
-    if (cur.length === 1) {
-      // 单段不成叠（叠层 chrome 比一条普通气泡贵）。多选态不再摊平——牌堆保持
-      // 收纳、顶卡带多选框 + 头部整叠全选（2026-11-28 用户裁决，摊平退役）。
-      for (const e of cur) units.push({ kind: 'entry', entry: e });
-    } else {
-      const first = cur[0]!;
-      const agentType = cur.find((e) => e.agentType)?.agentType;
+    if (run.length === 0) return;
+    // 同一段连续过程输出内按 agent/类型分叠：并行子 agent 交替输出时，各自
+    // 仍往自己的叠层里追加（不轮流冒独立气泡），不同 agent 绝不混叠。
+    const byKind = new Map<string, ConvEntry[]>();
+    for (const e of run) {
+      const kind = stackKindOf(e)!;
+      const list = byKind.get(kind);
+      if (list) list.push(e);
+      else byKind.set(kind, [e]);
+    }
+    for (const segs of byKind.values()) {
+      if (segs.length === 1) {
+        // 单段不成叠（叠层 chrome 比一条普通气泡贵）。多选态不再摊平——牌堆保持
+        // 收纳、顶卡带多选框 + 头部整叠全选（2026-11-28 用户裁决，摊平退役）。
+        units.push({ kind: 'entry', entry: segs[0]! });
+        continue;
+      }
+      const first = segs[0]!;
+      const agentType = segs.find((e) => e.agentType)?.agentType;
       units.push({
         kind: 'group',
         group: {
           key: `stk:${first.key}`,
-          at: cur[cur.length - 1]!.at,
-          segs: cur,
+          at: segs[segs.length - 1]!.at,
+          segs,
           ...(first.agentId ? { agentId: first.agentId } : {}),
           ...(agentType ? { agentType } : {}),
         },
       });
     }
-    cur = [];
-    curKind = null;
+    run = [];
   };
   for (const e of entries) {
-    // 工具调用按 agent 分叠：主 agent 一叠，每个子 agent 各自一叠（同 agent
-    // 连续成叠）；子 agent 最终回复独立成叠，不混进工具调用或过程输出。
-    const kind =
-      e.role === 'assistant' && e.narration === true
-        ? e.live === true
-          ? e.toolCall === true
-            ? e.agentId
-              ? `agent:${e.agentId}`
-              : 'tool'
-            : e.agentReply === true
-              ? `agent-reply:${e.agentId ?? ''}`
-              : 'live'
-          : 'narration'
-        : null;
-    if (kind !== null && (cur.length === 0 || kind === curKind)) {
-      cur.push(e);
-      curKind = kind;
+    if (stackKindOf(e) !== null) {
+      run.push(e);
     } else {
       flush();
-      if (kind !== null) {
-        cur.push(e);
-        curKind = kind;
-      } else {
-        units.push({ kind: 'entry', entry: e });
-      }
+      units.push({ kind: 'entry', entry: e });
     }
   }
   flush();
@@ -178,8 +175,11 @@ export function NarrationStack({
   onToggleGroup,
   bubbleGestures,
   previewable = true,
+  agentNames,
 }: {
   group: NarrationGroup;
+  /** 子 agent 名称（agentId → 会话活动里的 description）。 */
+  agentNames?: ReadonlyMap<string, string>;
   /** 会话 id（富预览字节面 `/sessions/:id/file` 的定基与证据闸按它走）。 */
   sessionId: string;
   /** 视口稳定后才 true：此前只摆纯文本、不解析 markdown、不识别路径。 */
@@ -372,15 +372,15 @@ export function NarrationStack({
               aria-hidden
               className={cn(
                 'absolute rounded-lg border',
-                agentTone
-                  ? agentTone.edge
-                  : seg.toolCall === true
+                !agentTone &&
+                  (seg.toolCall === true
                     ? 'border-teal-500/25 bg-teal-800/40'
-                    : 'border-edge/[0.14] bg-neutral-800/40',
+                    : 'border-edge/[0.14] bg-neutral-800/40'),
                 // 深层更淡：牌堆的远近感
                 i === 0 ? 'opacity-70' : i === 1 ? 'opacity-45' : i === 2 ? 'opacity-25' : 'opacity-15',
               )}
               style={{
+                ...(agentTone ? agentTone.edge : {}),
                 left: (i + 1) * -EDGE_X,
                 right: 0,
                 top: 8 + (i + 1) * EDGE_Y,
@@ -396,15 +396,24 @@ export function NarrationStack({
             {...bubbleGestures}
             className={cn(
               'relative rounded-lg border px-2 py-1.5 weave-card-in',
-              agentTone
-                ? agentTone.card
-                : seg.toolCall === true
+              !agentTone &&
+                (seg.toolCall === true
                   ? 'border-teal-500/30 bg-teal-950'
-                  : 'border-edge/[0.1] bg-neutral-900',
+                  : 'border-edge/[0.1] bg-neutral-900'),
               seg.rewound === true && 'border-dashed border-red-500/70',
               selecting && segOn && 'ring-1 ring-blue-500/40',
               focused && 'border-sky-400/70 ring-2 ring-sky-500/40',
             )}
+            style={
+              agentTone
+                ? {
+                    backgroundColor: agentTone.card.backgroundColor,
+                    ...(seg.rewound === true || focused
+                      ? {}
+                      : { borderColor: agentTone.card.borderColor }),
+                  }
+                : undefined
+            }
           >
             {pickable && (
               <span
@@ -422,7 +431,7 @@ export function NarrationStack({
             )}
             {agentId && (
               <div className="mb-0.5 flex min-w-0 items-center">
-                <AgentTag agentId={agentId} agentType={agentType} />
+                <AgentTag agentId={agentId} agentType={agentType} name={agentNames?.get(agentId)} />
               </div>
             )}
             <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
@@ -433,11 +442,16 @@ export function NarrationStack({
                   seg.toolFailed === true
                     ? 'bg-red-500/15 text-red-300'
                     : agentTone && (seg.toolCall === true || seg.agentReply === true)
-                      ? agentTone.tag
+                      ? undefined
                       : seg.toolCall === true
                         ? 'bg-teal-500/15 text-teal-300'
                         : 'bg-neutral-500/15 text-neutral-400',
                 )}
+                style={
+                  seg.toolFailed !== true && agentTone && (seg.toolCall === true || seg.agentReply === true)
+                    ? agentTone.tag
+                    : undefined
+                }
               >
                 {t(
                   seg.agentReply === true

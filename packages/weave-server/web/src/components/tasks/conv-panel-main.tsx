@@ -133,6 +133,13 @@ export function ConvPanelMain({
   coarse: boolean;
 }) {
   const t = useT();
+  const agentNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of sessionActivity?.agents ?? []) {
+      if (a.description) map.set(a.agentId, a.description);
+    }
+    return map;
+  }, [sessionActivity]);
   const {
     filter, setFilter,
     entries, cacheReady, loadingEarlier,
@@ -314,6 +321,7 @@ export function ConvPanelMain({
         cancelScrollRestore={cancelScrollRestore}
         pull={pull}
         onOpenAnswer={onOpenAnswer}
+        agentNames={agentNames}
       />
 
       {/* 分界拖拽手柄：贴在**对话区的下边线**上（拖动 = 调对话区大小，输入区

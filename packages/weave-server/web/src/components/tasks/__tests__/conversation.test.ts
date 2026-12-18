@@ -2193,7 +2193,7 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
     expect(stackUnitsOf([])).toEqual([]);
   });
 
-  it('⑤ 子 agent 按 agentId 分叠：同 agent 连续成叠，主 agent/不同 agent 不混叠', () => {
+  it('⑤ 并行子 agent 交替输出各自归自己的叠：同 agent 跨交替持续追加，不同 agent 不混叠', () => {
     const tool = (id: number, agentId?: string): ConvEntry => ({
       key: `live:${id}`,
       role: 'assistant',
@@ -2208,14 +2208,14 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
     const units = stackUnitsOf(entries);
     expect(
       units.map((u) =>
-        u.kind === 'group' ? [u.group.key, u.group.agentId, u.group.segs.length] : [u.entry.key],
+        u.kind === 'group'
+          ? [u.group.key, u.group.agentId, u.group.segs.map((e) => e.key)]
+          : [u.entry.key],
       ),
     ).toEqual([
-      ['stk:live:1', undefined, 2],
-      ['stk:live:3', 'a', 2],
+      ['stk:live:1', undefined, ['live:1', 'live:2', 'live:7']],
+      ['stk:live:3', 'a', ['live:3', 'live:4', 'live:6']],
       ['live:5'],
-      ['live:6'],
-      ['live:7'],
     ]);
   });
 });
@@ -2283,7 +2283,7 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     });
   });
 
-  it('③ live 工具调用、非工具 live 与旁白各自成叠，不合并成同一叠', () => {
+  it('③ 连续过程输出按类型分叠：工具调用跨非工具事件仍归同一叠', () => {
     const entries: ConvEntry[] = [
       { key: 'n1', role: 'assistant', at: at(1), text: '旁白1', narration: true },
       { key: 'n2', role: 'assistant', at: at(2), text: '旁白2', narration: true },
@@ -2293,11 +2293,11 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
       { key: 'live:6', role: 'assistant', at: at(6), text: 'Edit a.ts', narration: true, live: true, toolCall: true },
     ];
     const units = stackUnitsOf(entries);
-    expect(units).toHaveLength(4);
-    expect(units[0]).toMatchObject({ kind: 'group', group: { key: 'stk:n1' } });
-    expect(units[1]).toMatchObject({ kind: 'group', group: { key: 'stk:live:3' } });
-    expect(units[2]).toEqual({ kind: 'entry', entry: entries[4] });
-    expect(units[3]).toEqual({ kind: 'entry', entry: entries[5] });
+    expect(units).toEqual([
+      { kind: 'group', group: { key: 'stk:n1', at: at(2), segs: [entries[0], entries[1]] } },
+      { kind: 'group', group: { key: 'stk:live:3', at: at(6), segs: [entries[2], entries[3], entries[5]] } },
+      { kind: 'entry', entry: entries[4] },
+    ]);
   });
 
   it('④ live 条目按时刻并入、按 key 幂等，且不被旁白对账/升格吃掉', () => {

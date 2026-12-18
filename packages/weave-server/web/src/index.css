@@ -48,6 +48,46 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 子 agent 气泡配色：色相由 agentId 哈希内联，明度/饱和度/透明度随主题翻转——
+   浅色下与普通工具调用气泡同款（浅底深字），深色保持原样。 */
+:root,
+[data-theme='dark'] {
+  --agent-card-bg-s: 55%;
+  --agent-card-bg-l: 14%;
+  --agent-card-bd-s: 70%;
+  --agent-card-bd-l: 55%;
+  --agent-card-bd-a: 0.3;
+  --agent-edge-bg-s: 55%;
+  --agent-edge-bg-l: 22%;
+  --agent-edge-bg-a: 0.4;
+  --agent-edge-bd-s: 70%;
+  --agent-edge-bd-l: 50%;
+  --agent-edge-bd-a: 0.25;
+  --agent-tag-bg-s: 70%;
+  --agent-tag-bg-l: 50%;
+  --agent-tag-bg-a: 0.15;
+  --agent-tag-fg-s: 80%;
+  --agent-tag-fg-l: 75%;
+}
+[data-theme='light'] {
+  --agent-card-bg-s: 70%;
+  --agent-card-bg-l: 95%;
+  --agent-card-bd-s: 60%;
+  --agent-card-bd-l: 45%;
+  --agent-card-bd-a: 0.35;
+  --agent-edge-bg-s: 60%;
+  --agent-edge-bg-l: 88%;
+  --agent-edge-bg-a: 0.6;
+  --agent-edge-bd-s: 60%;
+  --agent-edge-bd-l: 45%;
+  --agent-edge-bd-a: 0.3;
+  --agent-tag-bg-s: 70%;
+  --agent-tag-bg-l: 50%;
+  --agent-tag-bg-a: 0.12;
+  --agent-tag-fg-s: 65%;
+  --agent-tag-fg-l: 32%;
+}
+
 /* 安全区四边：刘海横屏移到左右，底部 home 指示条占位 */
 .app-frame {
   padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))

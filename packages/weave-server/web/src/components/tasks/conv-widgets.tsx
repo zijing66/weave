@@ -23,49 +23,91 @@ export function ConvDiff({ diff }: { diff: { before: string; after: string } }) 
   );
 }
 
-/** 子 agent 配色：按 agentId 固定哈希取色（不存储，刷新/分享/跨叠一致）；
- *  避开主 agent 工具调用的 teal。 */
+/** 子 agent 配色：按 agentId 哈希取 360° 色相（不存储，刷新/分享/跨叠一致）；
+ *  跳过 teal/cyan 色带，避免与主 agent 工具调用撞色。明度/饱和度/透明度
+ *  走 index.css 的 `--agent-*` 变量随主题翻转——浅色下与普通工具调用气泡
+ *  同款（浅底深字），深色保持原样。 */
 export interface AgentTone {
-  card: string;
-  edge: string;
-  tag: string;
+  card: React.CSSProperties;
+  edge: React.CSSProperties;
+  tag: React.CSSProperties;
 }
 
-const AGENT_TONES: readonly AgentTone[] = [
-  { card: 'border-violet-500/30 bg-violet-950', edge: 'border-violet-500/25 bg-violet-800/40', tag: 'bg-violet-500/15 text-violet-300' },
-  { card: 'border-fuchsia-500/30 bg-fuchsia-950', edge: 'border-fuchsia-500/25 bg-fuchsia-800/40', tag: 'bg-fuchsia-500/15 text-fuchsia-300' },
-  { card: 'border-rose-500/30 bg-rose-950', edge: 'border-rose-500/25 bg-rose-800/40', tag: 'bg-rose-500/15 text-rose-300' },
-  { card: 'border-orange-500/30 bg-orange-950', edge: 'border-orange-500/25 bg-orange-800/40', tag: 'bg-orange-500/15 text-orange-300' },
-  { card: 'border-amber-500/30 bg-amber-950', edge: 'border-amber-500/25 bg-amber-800/40', tag: 'bg-amber-500/15 text-amber-300' },
-  { card: 'border-lime-500/30 bg-lime-950', edge: 'border-lime-500/25 bg-lime-800/40', tag: 'bg-lime-500/15 text-lime-300' },
-  { card: 'border-emerald-500/30 bg-emerald-950', edge: 'border-emerald-500/25 bg-emerald-800/40', tag: 'bg-emerald-500/15 text-emerald-300' },
-  { card: 'border-cyan-500/30 bg-cyan-950', edge: 'border-cyan-500/25 bg-cyan-800/40', tag: 'bg-cyan-500/15 text-cyan-300' },
-];
-
-export function agentToneOf(agentId: string): AgentTone {
+function fnv1a(s: string): number {
   let h = 2166136261;
-  for (let i = 0; i < agentId.length; i++) {
-    h ^= agentId.charCodeAt(i);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return AGENT_TONES[(h >>> 0) % AGENT_TONES.length]!;
+  return h >>> 0;
 }
 
-/** 子 agent 身份 tag（Bot 图标 + 类型 + 短 id）：与普通状态 tag 区分，悬停看完整 id。 */
-export function AgentTag({ agentId, agentType }: { agentId: string; agentType?: string }) {
+export function agentToneOf(agentId: string): AgentTone {
+  const raw = fnv1a(agentId) % 300;
+  const hue = raw >= 150 ? raw + 60 : raw;
+  return {
+    card: {
+      borderColor: `hsl(${hue} var(--agent-card-bd-s) var(--agent-card-bd-l) / var(--agent-card-bd-a))`,
+      backgroundColor: `hsl(${hue} var(--agent-card-bg-s) var(--agent-card-bg-l))`,
+    },
+    edge: {
+      borderColor: `hsl(${hue} var(--agent-edge-bd-s) var(--agent-edge-bd-l) / var(--agent-edge-bd-a))`,
+      backgroundColor: `hsl(${hue} var(--agent-edge-bg-s) var(--agent-edge-bg-l) / var(--agent-edge-bg-a))`,
+    },
+    tag: {
+      backgroundColor: `hsl(${hue} var(--agent-tag-bg-s) var(--agent-tag-bg-l) / var(--agent-tag-bg-a))`,
+      color: `hsl(${hue} var(--agent-tag-fg-s) var(--agent-tag-fg-l))`,
+    },
+  };
+}
+
+/** 子 agent 身份 tag（Bot 图标 + 类型 + 名称 + 短 id）：名称来自会话活动
+ *  （description）；超长省略，仅溢出时悬停/点按看完整。 */
+export function AgentTag({
+  agentId,
+  agentType,
+  name,
+}: {
+  agentId: string;
+  agentType?: string;
+  name?: string;
+}) {
   const t = useT();
   const tone = agentToneOf(agentId);
-  const label = agentType?.trim() || t('tasks.subagent');
+  const typeLabel = agentType?.trim() ?? '';
+  const nameLabel = name?.trim() ?? '';
+  const primary = nameLabel || typeLabel || t('tasks.subagent');
+  const typePrefix = nameLabel && typeLabel ? typeLabel : '';
+  const full = [t('tasks.subagent'), typeLabel, nameLabel, agentId].filter(Boolean).join(' · ');
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = labelRef.current;
+    if (!el) return;
+    const sync = (): void => setClipped(el.scrollWidth > el.clientWidth + 1);
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [primary, typePrefix]);
   return (
-    <Tooltip label={`${t('tasks.subagent')} · ${label} · ${agentId}`} className="max-w-full">
+    <Tooltip label={clipped ? full : ''} tap className="max-w-full">
       <span
-        className={cn(
-          'inline-flex max-w-full shrink items-center gap-1 rounded px-1 py-px text-10 font-medium',
-          tone.tag,
-        )}
+        className="inline-flex min-w-0 max-w-full shrink items-center gap-1 rounded px-1 py-px text-10 font-medium"
+        style={tone.tag}
       >
         <Bot className="h-2.5 w-2.5 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
+        {typePrefix && (
+          <>
+            <span className="shrink-0">{typePrefix}</span>
+            <span className="shrink-0 opacity-50">·</span>
+          </>
+        )}
+        <span ref={labelRef} className="min-w-0 truncate">
+          {primary}
+        </span>
+        <span className="shrink-0 opacity-50">·</span>
         <span className="shrink-0 font-mono opacity-70">{agentId.slice(0, 8)}</span>
       </span>
     </Tooltip>

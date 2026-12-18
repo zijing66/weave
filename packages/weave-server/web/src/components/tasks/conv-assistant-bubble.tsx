@@ -31,8 +31,11 @@ export function ConvAssistantBubble({
   isOpen,
   toggleOpen,
   rowProps,
+  agentName,
 }: {
   entry: ConvEntry;
+  /** 子 agent 名称（会话活动里的 description）。 */
+  agentName?: string;
   sessionId: string;
   projectId: number;
   harness: string;
@@ -75,21 +78,28 @@ export function ConvAssistantBubble({
                 // 叠层的下层卡边）——半透明底色在白底上被读成「没上色」
                 m.failed
                   ? 'border-red-500/40 bg-red-950'
-                  : agentTone
-                    ? agentTone.card
-                    : m.toolCall === true
+                  : !agentTone &&
+                    (m.toolCall === true
                       ? 'border-teal-500/30 bg-teal-950'
-                      : 'border-edge/[0.1] bg-neutral-900',
+                      : 'border-edge/[0.1] bg-neutral-900'),
                 // 被回退的段落：红虚线框 + 保留展示（一眼看出已退场）。整块不再降
                 // 不透明度（用户裁决：气泡不要半透明），只靠虚线认；线宽与普通气泡
                 // 同为 1px，靠颜色提亮而不是加粗
                 m.rewound === true && 'border-dashed border-red-500/70',
                 m.narration === true && 'weave-card-in',
               )}
+              style={
+                !m.failed && agentTone
+                  ? {
+                      backgroundColor: agentTone.card.backgroundColor,
+                      ...(m.rewound === true ? {} : { borderColor: agentTone.card.borderColor }),
+                    }
+                  : undefined
+              }
             >
               {m.agentId && (
                 <div className="mb-0.5 flex min-w-0 items-center">
-                  <AgentTag agentId={m.agentId} agentType={m.agentType} />
+                  <AgentTag agentId={m.agentId} agentType={m.agentType} name={agentName} />
                 </div>
               )}
               <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
@@ -111,11 +121,16 @@ export function ConvAssistantBubble({
                       m.toolFailed === true
                         ? 'bg-red-500/15 text-red-300'
                         : agentTone && (m.toolCall === true || m.agentReply === true)
-                          ? agentTone.tag
+                          ? undefined
                           : m.toolCall === true
                             ? 'bg-teal-500/15 text-teal-300'
                             : 'bg-neutral-500/15 text-neutral-400',
                     )}
+                    style={
+                      m.toolFailed !== true && agentTone && (m.toolCall === true || m.agentReply === true)
+                        ? agentTone.tag
+                        : undefined
+                    }
                   >
                     {t(
                       m.agentReply === true
