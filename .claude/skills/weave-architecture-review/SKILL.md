@@ -16,7 +16,7 @@ metadata:
 
 - **动手前**：先对照 `CLAUDE.md ## Architecture` 与本文 §2 对应维度；改动触及 harness 能力面时另读 `weave-harness-onboarding`。
 - **写代码时**：server/cli/web 不写 harness 名分支/硬编码列表/静默回落；前端先查共享基元与能力矩阵；大文件按功能域拆（域模块持有状态与职责，主文件只做组合）；不新增 `useEffect` 内调 API、不 `new EventSource`、不裸写原生控件/确认框；数据目录路径只在 `db/paths.ts` 分档。
-- **改动规模触发**：新增/修改源码文件接近或达到 800 行、改路由/API 上下文、改前端弹层/弹窗/分屏、改数据目录/SSE/WS/启动装配时，按 §2 对应维度自查并在提交前跑 §3 验证命令。
+- **改动规模触发**：新增/修改源码文件接近或达到 800 行、改路由/API 上下文、改前端弹层/弹窗/分屏/布局与交互模式、改数据目录/SSE/WS/启动装配时，按 §2 对应维度自查并在提交前跑 §3 验证命令。
 - **提交前**：人工跑 §2 grep 闸与 §3 验证命令；`node scripts/privacy-scan.mjs --staged`；显式路径暂存、`git show --stat` 复核；发现问题按「根因修复、禁止打补丁」处理，不跳过测试、不写临时兜底。
 
 ## 0. 规则源与优先级
@@ -63,7 +63,7 @@ grep -rnE "=== '(claude|codex|antigravity)'|!== '(claude|codex|antigravity)'|\?\
 - 弹窗/分屏/拖拽复用 `components/popup/core/*` 与 `PopupWindowPage` / `PopupWindowChooser` / `PopupWindowsPanel` / `PaneLayoutGrid` / `usePaneDrag`（schema 3 记录模型，不另起窗口记录/布局/拖拽）。
 - 服务端状态统一 TanStack Query + SSE 失效；`useState + useEffect` 只留 UI 态，**新增 `useEffect` 内调 API 即违规**；不得 `new EventSource`（唯一客户端 `web/src/lib/sse.ts`）、不得写定时轮询（心跳判活/重连与已登记的条件轮询例外除外）。
 - 不裸写原生控件：tooltip→`ui/tooltip`、文本输入→`ui/input`、确认→`ConfirmDialog`；原生 `confirm/alert/prompt` 禁用；仅截断文本悬停揭示与 disabled 按钮可留原生 title。
-- 移动端八条硬约束见 `ARCHITECTURE-DETAIL.md` §11；断点与指针查询唯一入口 `use-media-query.ts`。
+- 响应式布局与输入模式两轴正交：布局模式（`mobile | tablet | desktop`）只管结构、交互模式（`touch | pointer`）只管输入能力；**唯一判断入口 = `web/src/lib/ui-mode.ts` 的 `useUiMode()` / `uiMode()`**，组件不得裸写 `matchMedia` / `window.innerWidth` 判模式（`theme.ts` 的深浅色与 `reducedMotion` 等非模式查询除外）；移动布局 + 键鼠交互是一等组合，交互能力不绑定布局模式。改布局的十条硬约束（百分比高度链不写 `dvh`、hover 按钮常显 `hover-reveal`、拖拽双传感器、固定宽列同构收缩、`min-h-0`、右键等价手势非文本长按/气泡双击、拉动加载、安全区四边、弹层基元焦点陷阱、AI 浮球恒贴右下角）见 `ARCHITECTURE-DETAIL.md` §11——破一条即触屏不可用。
 
 grep 闸（web）：
 
@@ -103,16 +103,66 @@ find packages -path '*/node_modules' -prune -o -path '*/dist' -prune -o -type f 
 - 提交前 `node scripts/privacy-scan.mjs --staged`；凭据不落盘/不入库；`.weave/token` 不进版本历史。
 - 活体验证只读探针；daemon 由用户手动启动，会话不代启；需停必须优雅停机（不硬杀）。
 
+### 2.6 依赖与分层硬约束
+
+- `@weavecode/harness → @weavecode/core` 是唯一 harness 外向依赖；core 只放纯类型与表（`HARNESS_*` 注册表），不得引 harness/server/cli。
+- web 仅 `import type` 引用 core/harness（tsconfig paths + vite alias 源码直引），不得值导入。
+- 插件键形唯一拼装点 = `PluginSurface.pluginKey`；市场身份唯一实现 = `market/identity.ts` 的 `marketIdOf`；web 只渲染不解析键形。
+- 抽象类全仓仅两处（`InitPipeline`、`TerminalBackend`）；扩张抽象类前须与项目所有者确认。
+
+```bash
+grep -rnE "from '@weavecode/(core|harness)'" packages/weave-server/web/src --include='*.ts' --include='*.tsx' | grep -v 'import type' | grep -v __tests__
+grep -rnE "from '@weavecode/(harness|server|cli)'" packages/weave-core/src --include='*.ts' --include='*.tsx'
+```
+
+### 2.7 领域唯一实现点速查（CLAUDE.md 其余条目）
+
+| 领域 | 唯一实现点 / 契约 | 禁止项 |
+| --- | --- | --- |
+| 终端后端与会话入口 | `terminalBackendFor`；`openSessionTerminal` / `POST /sessions/:id/open-terminal`；`hostsSessions`；`resolveResume`；`duplicateInstanceVerdict` / `displacedWebInstances` | 路由/前端按 preset 分叉；另起开会话入口；调用方散写 preset 白名单 |
+| 终端落点/唤出 | `MAX_PANES_PER_SCREEN`、`locateScreens`、`mergedTerminalChannel.locateScreens`、`await-gate.ts`、`focusTarget` | 缓存枚举 pane；web 认终端名/preset；POST 返回即收 loading |
+| 消息域与投递 | `MessageDeliverer`（`hooks/message-deliverer.ts` + `hooks/delivery/*`）、`GET /messaging/capabilities`、`GET /messaging/diagnostics`、`promptHashOf` | 消息落 DB 行；web 写死 harness 白名单；重发读屏代替会话记录 |
+| 编排 | `validateOrchestration`、`ORCH_MAX_DELIVERIES` / `ORCH_MAX_FORKS`、`evaluateBatch`、`MemorySinkSurface`、`postJson` | 另起图校验/投递裁决；webhook 出站绕过 `postJson`；记忆写 coordinator 仓 |
+| 附件/路径引用 | `attach` / `pathRefs` / `images` 槽 | server/web 自拼宿主表达式；web 反解表达式；ingest 里扫图 |
+| 项目文件索引 | 打开选择器 `?fresh=1` 旧账先出 + 后台增量重建；`.git/index` 指纹重验 | 用 chokidar watch 源文件；常驻索引 |
+| pane 定位 | `TERMINAL_LOCATOR_ENV`、`paneEnvSource`、`PromptTerminal.paneOfSession`、标题+cwd 回落 | 定位不到猜 pane；web 按项目/时间猜绑定 |
+| 对话面板 | `SessionMessages` 查 `hook_events`；`ackedEventId` 认领；`delivered` 不可删 | 对话内容落库/复制存储；按文案优先认领 |
+| 渲染块 | `VISUALIZATION_PROTOCOL`、`visualizeSegments`、`/visualizations/fragment` 白名单、sandbox iframe、`maxFragmentBytes` | 任意文件读取口；非 sandbox iframe；面板靠模型记性 |
+| 改动汇总 | `edits` 槽 + `?since=&until=` | 从 `hook_events` 读 `tool_input`；超限假装全份 |
+| 会话列表 | `byActivity`（前端）、`listWithCounts` 的 `autoDeleteAt`、`isArchivedSession`、`shellDiscardedByHost` | 服务端按活动序排；默认查询归档区 |
+| 提醒/外发 | `idleSignals`、`notifyPayloadFor`、`NotifyFanout`、`resolveNotifyTarget`、`postJson`/`postMultipart`、`sendViaGate` | 失败抛进 ingest；自动禁用通道；另写通知文案 |
+| 阻塞问答 | `QuestionTracker`、`questions` 槽、层② `sendKeys` 白名单 | 作答绕过键序白名单；待答时输入面可用 |
+| 会话活动 | `ActivitySurface`、`ActivityTracker`、`useSessionActivity` | 从事件账重建已移除清单；codex 摆空壳 |
+| 旁路会话 | `side_questions`、`sideQuestion.answerOf`、读屏验屏收尾 | 盲打 ctrl+c；关面板后继续投递 |
+| 中断 | `interruptMarkerAt`、`canInterrupt`、键梯子 `ESC_KITTY → 裸 ESC → Ctrl+B` | 用转录标记作确认判据；把裸 ESC 当唯一手段 |
+| 模型/思考强度 | `dbModelFactResolver`、`HARNESS_SESSION_CONTROL[<harness>].effortLevels`、`MessageDeliverer.setEffort`、`sessionEffort` 帧 | 表外档位打键；读运行时 cap 进表 |
+| 项目 harness / 新会话 | `projectHarnesses`、`ResumeCommandSpec.minVersion`/`cardAt`、`canStartSession`、`HarnessPicker` | marker 探测代替 init 选择；web 认 harness 名分叉 |
+| 压缩态 | `HARNESS_COMPACTION`、`deriveSessionStatus` 的 `compacting`、`isSessionBusy` | 另拼「会话忙」判据 |
+| 启动条目/进程注入 | `launch/core.ts`、`startLaunchAutostart`、`process-inject` hook、`GET /launch/sandbox-capabilities` | 双门各写执行核；web 自判 sandbox 能力；`harness='process'` 进 `HARNESS_NAMES` |
+| 实时画面 | `runtime/screen/registry.ts`、`subscribeScreenLifecycle`、Rust sidecar、`/screen/ws` `/screen/signal`、`FloatingWindow` | 采集降级链；另起 WS；web 自拼入口可用性 |
+| 首页仪表盘 | `/events` 的 `dashboard.*` 帧、`DashboardRateCache` | 第二条 EventSource；按请求扫 `hook_events` 时间窗 |
+| 内置 MCP | `BUILTIN_MCP_SERVERS`、`POST/GET /mcp` | 设 CLI 子命令；user 档安装入口复活 |
+| 超级代理仓 | `needsFactoryApply`、`meta.factoryStamp`、`refresh-factory` | 升级时无条件重写；碰用户自建文件；weave 代提交 |
+| 资源管理 | 市场副本/安装卸载/启停三层；`needsInit` / `initVersionBehind` | 越级删除；同步域代写 init |
+| 接口日志 | `daemon/api-log.ts` 挂 `weaveRequestHandler` 单点 | 同步写日志拖慢请求；凭据/请求头落盘 |
+| 位置即 URL / AI 助手 | `lib/route.ts`；`lib/ai.ts`、`local/ai.json` | 视图态进 URL；另写流式解析 |
+| tooltip 文案 | 只说功能一句话 | 括号补注实现原理 |
+| 时间戳 | `formatTime` / `formatStamp` | 裸切 ISO 字符串 |
+
 ## 3. 验证命令（每项修复后）
 
 ```bash
 npx tsc -b
-cd packages/weave-server/web && npx tsc --noEmit && cd -
+(cd packages/weave-core && npx tsc --noEmit)
+(cd packages/weave-harness && npx tsc --noEmit)
+(cd packages/weave-server && npx tsc --noEmit)
+(cd packages/weave-server/web && npx tsc --noEmit)
 npx vitest run --maxWorkers=1 --dir packages/weave-server <相关测试路径>
 # 必要时：npx vitest run --maxWorkers=1 --dir packages/weave-harness
 node scripts/privacy-scan.mjs --staged
 ```
 
+- 根 `npx tsc -b` 与各包 `npx tsc --noEmit` 都要过（core 先于 harness）；web 有独立 tsc，改 web 必须另跑。
 - 测试必须限定主工作区 `--dir`（避免 `.claude/worktrees` 陈旧副本）；高负载下 `--maxWorkers=1`。
 - 提交：显式路径暂存（不 `git add` 整个目录以免带入并行会话改动）、`git show --stat` 复核；提交直接落 main（2026-12-11 裁决）。
 
