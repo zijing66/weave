@@ -77,6 +77,20 @@ describe('MCP 注册表', () => {
     expect(mcpServerForPath('/mcp/nope')).toBeNull();
   });
 
+  it('open_terminal：MCP 缺省 wait=true、显式 false 透传；open_terminal / send_message 描述载明等就绪', () => {
+    expect(sessionsToolRequest('open_terminal', { sessionId: 's1' }).body).toEqual({ wait: true });
+    expect(sessionsToolRequest('open_terminal', { sessionId: 's1', wait: false }).body).toEqual({ wait: false });
+    expect(sessionsToolRequest('open_terminal', { sessionId: 's1', target: 't1' }).body).toEqual({
+      target: 't1',
+      wait: true,
+    });
+    const open = SESSIONS_TOOLS.find((t) => t.name === 'open_terminal')!;
+    expect(open.description).toContain('SessionStart');
+    expect(open.description).toContain('ack');
+    const send = SESSIONS_TOOLS.find((t) => t.name === 'send_message')!;
+    expect(send.description).toContain('SessionStart');
+  });
+
   it('/mcp/sessions 指向 weave-sessions；工具面全量、各自带 outputSchema', () => {
     const def = mcpServerForPath('/mcp/sessions');
     expect(def?.name).toBe('weave-sessions');

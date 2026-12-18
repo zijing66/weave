@@ -32,7 +32,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'send_message',
     description:
-      'Send a prompt message to a session (goes through the prompt delivery channel; the message appears in the target session as if from another session, NOT as the user). First check whether the target is the same agent (same harness as you): for a live same-agent session prefer the host\'s native channel (claude: SendMessage by peer name; codex: send_message_to_thread) — use this tool when the target is a different agent/harness, stopped (it auto-reopens), or cross-machine. A target that is not running is automatically reopened first (resumed in a terminal) — you do NOT need to open it yourself; if reopening fails the send is rejected with the reason. Cross-machine: set sessionId to `peer:<peerName>/<sessionId>` to deliver into a session on a paired remote machine (peer name as configured in the dashboard federation settings; the remote session id is discoverable via the federation call service `sessions.list`) — the remote session then acts on it with its own local tools. In the text you may add recipient annotations `#<sessionId>「<session name>」` — these are labels for the target model to forward via its own native SendMessage; weave does not deliver them itself. Fast repeated sends to one session can be rejected (strict 1 send / 1 ack). Delivery success only means "handed over" — poll get_message_status to confirm the target host actually started/completed the turn (acked / executed). Returns { ok, messageId, status, message }.',
+      'Send a prompt message to a session (goes through the prompt delivery channel; the message appears in the target session as if from another session, NOT as the user). First check whether the target is the same agent (same harness as you): for a live same-agent session prefer the host\'s native channel (claude: SendMessage by peer name; codex: send_message_to_thread) — use this tool when the target is a different agent/harness, stopped (it auto-reopens), or cross-machine. A target that is not running is automatically reopened first (resumed in a terminal) and waited until the host reports ready (SessionStart hook event, up to 15s; falls back to a live process registry) — you do NOT need to open it yourself; if reopening or waiting for readiness fails the send is rejected with the reason (502). Cross-machine: set sessionId to `peer:<peerName>/<sessionId>` to deliver into a session on a paired remote machine (peer name as configured in the dashboard federation settings; the remote session id is discoverable via the federation call service `sessions.list`) — the remote session then acts on it with its own local tools. In the text you may add recipient annotations `#<sessionId>「<session name>」` — these are labels for the target model to forward via its own native SendMessage; weave does not deliver them itself. Fast repeated sends to one session can be rejected (strict 1 send / 1 ack). Delivery success only means "handed over" — poll get_message_status to confirm the target host actually started/completed the turn (acked / executed). Returns { ok, messageId, status, message }.',
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'text'],
@@ -284,16 +284,26 @@ export const SESSIONS_TOOLS = [
   {
     name: 'open_terminal',
     description:
-      "Open this session in a terminal (interactive resume, e.g. `claude --resume <id>`), spawned detached from the daemon. Optional target = a targetId from the projects service's list_terminals to attach into that exact tab as a split (enumerable presets only — wezterm/wt/Terminal.app); omitted = automatic placement (reuse the project's tab or open a new window). A gone or full target fails with the reason instead of silently moving elsewhere. Returns { ok, sessionId, command, cwd, target? }.",
+      "Open this session in a terminal (interactive resume, e.g. `claude --resume <id>`), spawned detached from the daemon. By default (wait=true) it waits until the session reports ready — a SessionStart hook event after the spawn baseline, up to 15s, falling back to a live process registry — and returns ack: 'session-start' (truly in the session) or 'registry' (process alive only); if it never becomes ready the call fails with 504 and the reason. Pass wait=false to return immediately after spawning (no ack). A restored session is ready for native SendMessage only once ack is 'session-start' (or ListAgents shows it). Optional target = a targetId from the projects service's list_terminals to attach into that exact tab as a split (enumerable presets only — wezterm/wt/Terminal.app); omitted = automatic placement (reuse the project's tab or open a new window). A gone or full target fails with the reason instead of silently moving elsewhere. Returns { ok, sessionId, command, cwd, target?, instanceId?, ack? }.",
     inputSchema: {
       type: 'object',
       required: ['sessionId'],
       properties: {
         sessionId: { type: 'string' },
         target: { type: 'string', description: 'targetId from list_terminals — attach into that tab as a split' },
+        wait: {
+          type: 'boolean',
+          description: 'wait until the session reports ready (SessionStart, up to 15s) and return ack; default true',
+        },
       },
     },
-    outputSchema: { type: 'object', additionalProperties: true },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        ack: { type: 'string', enum: ['session-start', 'registry'] },
+      },
+      additionalProperties: true,
+    },
   },
   {
     name: 'rename_session',

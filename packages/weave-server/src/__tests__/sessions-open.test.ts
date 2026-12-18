@@ -21,12 +21,16 @@ const SESSION = 'sess-open-1';
 const SESSION_GONE = 'sess-gone';
 /** 刚建、还没跑过的会话：宿主已建出空转录文件，首条消息才写内容。 */
 const SESSION_NEW = 'sess-new';
+/** 验 wait=true 等就绪的会话（opener 拉起后补 SessionStart）。 */
+const SESSION_WAIT = 'sess-wait';
 
 describe('POST /sessions/:id/open-terminal', () => {
   let db: DatabaseSync;
   let server: Server;
   let port: number;
   let projectPath: string;
+  let projectId: number;
+  let hookEvents: HookEventRepository;
   let opener: ProjectOpener & {
     runCalls: Array<{ dir: string; argv: string[]; terminal: TerminalSettings }>;
     atCalls: Array<{ dir: string; argv: string[]; target: string }>;
@@ -48,7 +52,8 @@ describe('POST /sessions/:id/open-terminal', () => {
       token: 'ptoken',
       source: 'init',
     });
-    const hookEvents = new HookEventRepository(db);
+    projectId = row.id;
+    hookEvents = new HookEventRepository(db);
     const sessions = new SessionRepository(db);
     // claude 会话（有事件 + 有项目）
     sessions.touch(SESSION, row.id);
@@ -59,6 +64,8 @@ describe('POST /sessions/:id/open-terminal', () => {
     // 刚建的会话：只有 SessionStart，还没发过 prompt（转录是空文件）
     sessions.touch(SESSION_NEW, row.id);
     hookEvents.insert({ projectId: row.id, source: 'claude', eventType: 'SessionStart', sessionId: SESSION_NEW, payload: '{}' });
+    sessions.touch(SESSION_WAIT, row.id);
+    hookEvents.insert({ projectId: row.id, source: 'claude', eventType: 'Stop', sessionId: SESSION_WAIT, payload: '{}' });
     // codex 会话（resume 槽的 openArgs = `codex resume <id>`，id 由 rollout 采集）
     sessions.touch('sess-codex', row.id);
     hookEvents.insert({ projectId: row.id, source: 'codex', eventType: 'Stop', sessionId: 'sess-codex', payload: '{}' });
@@ -89,6 +96,9 @@ describe('POST /sessions/:id/open-terminal', () => {
     const empty = path.join(projectPath, 'new.jsonl');
     writeFileSync(empty, '');
     sessionProbe.noteTranscript(SESSION_NEW, empty);
+    const waitTranscript = path.join(projectPath, 'wait.jsonl');
+    writeFileSync(waitTranscript, '{"type":"user","message":{"content":"hi"}}\n');
+    sessionProbe.noteTranscript(SESSION_WAIT, waitTranscript);
     // 带重字段的会话（模型/模式/上下文从转录照会）
     const heavyTranscript = path.join(projectPath, 'heavy.jsonl');
     writeFileSync(
@@ -306,5 +316,36 @@ describe('POST /sessions/:id/open-terminal', () => {
   it('returns 400 when the session is not bound to a project', async () => {
     const res = await post('/sessions/sess-no-project/open-terminal');
     expect(res.status).toBe(400);
+  });
+
+  it('wait=true：spawn 后等 SessionStart 并返回 ack；缺省立即返回不带 ack', async () => {
+    const before = opener.runCalls.length;
+    const immediate = await post(`/sessions/${SESSION_WAIT}/open-terminal`);
+    expect(immediate.status).toBe(200);
+    expect(((await immediate.json()) as { ack?: string }).ack).toBeUndefined();
+    expect(opener.runCalls).toHaveLength(before + 1);
+
+    const original = opener.runInTerminal;
+    opener.runInTerminal = async (dir, argv, terminal) => {
+      opener.runCalls.push({ dir, argv, terminal });
+      hookEvents.insert({
+        projectId,
+        source: 'claude',
+        eventType: 'SessionStart',
+        sessionId: SESSION_WAIT,
+        payload: '{}',
+      });
+    };
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/${SESSION_WAIT}/open-terminal`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wait: true }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, ack: 'session-start' });
+    } finally {
+      opener.runInTerminal = original;
+    }
   });
 });

@@ -78,3 +78,4 @@ Windows `%APPDATA%\weave\`，macOS/Linux `~/.config/weave/`。三档：`data/` �
 - **手机收不到通知**：必须 HTTPS 访问（daemon 单端口 HTTPS）、浏览器通知权限、订阅一次 Web Push。
 - **包启用了没生效**：mod 看宿主版本闸；CC 包看 `claude plugin list` 是否有 `<名>@weave`；规则类包首见默认停用，需在 Hooks 规则面再开。
 - **消息发出去没动静**：目标会话可能 Held/Refused（发送侧判不了），看在途角标与 `stalled` 状态，可手动重发。
+- **目标会话已停时投递**：`send_message`（MCP / REST `POST /api/sessions/:id/messages`）会先自动拉起并等就绪（SessionStart，最多 15s），失败拒发（502）；手工 `open_terminal` 的 MCP 工具默认等就绪并返回 `ack`，REST 缺省立即返回、带 `{"wait": true}` 才等（超时 504）。

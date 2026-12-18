@@ -44,7 +44,9 @@ export type SessionOpenDeps = Pick<
   | 'messageDeliverer'
   | 'runtimeSupervisor'
   | 'agentInstances'
->;
+> & { livenessOf?: () => Map<string, boolean> };
+
+export type ReadyAck = 'session-start' | 'registry';
 
 export type SessionOpenResult =
   | {
@@ -55,8 +57,10 @@ export type SessionOpenResult =
       target?: string;
       /** headless 宿主（Web 终端 preset）起的实例 id；外部窗口形态没有。 */
       instanceId?: string;
+      /** wait=true 时的就绪回执：session-start = 基线后落了 SessionStart；registry = 15s 内只见进程/注册表活。 */
+      ack?: ReadyAck;
     }
-  | { ok: false; status: 400 | 404 | 409 | 501 | 503; error: string };
+  | { ok: false; status: 400 | 404 | 409 | 501 | 503 | 504; error: string };
 
 /**
  * headless 臂的唯一执行核（web 预设 / 显式 executionMode 共用）：Runtime Host
@@ -365,21 +369,61 @@ async function resolveResume(
   };
 }
 
+/** 就绪基线：拉起前该会话的最新事件 id（SessionStart 必须晚于它才算本次拉起的新事件）。 */
+export function readyBaselineOf(
+  deps: Pick<SessionOpenDeps, 'hookEvents'>,
+  sessionId: string,
+): number {
+  return deps.hookEvents?.listBySession(sessionId, 1).at(-1)?.id ?? 0;
+}
+
+export type ReadyWaitResult =
+  | { ok: true; ack: ReadyAck }
+  | { ok: false; error: string };
+
+/**
+ * 等会话就绪（拉起后闭环的唯一实现）：基线后落 SessionStart 即 ack:'session-start'
+ * （真进了会话）；15s 内只有注册表/进程活则 ack:'registry'（弱信号）；都没有报错。
+ */
+export async function waitSessionReady(
+  deps: Pick<SessionOpenDeps, 'hookEvents' | 'livenessOf'>,
+  sessionId: string,
+  baseline: number,
+): Promise<ReadyWaitResult> {
+  if (!deps.hookEvents) return { ok: false, error: 'Hook ingestion unavailable' };
+  let alive = false;
+  for (let i = 0; i < 60; i++) {
+    // 15s 预算：冷启动 + 宿主落 SessionStart 的实测富余
+    const recent = deps.hookEvents.listBySession(sessionId, 20);
+    if (recent.some((e) => e.id > baseline && e.eventType === 'SessionStart')) {
+      return { ok: true, ack: 'session-start' };
+    }
+    if ((deps.livenessOf?.() ?? combinedLivenessOf()).get(sessionId) === true) alive = true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return alive ? { ok: true, ack: 'registry' } : { ok: false, error: 'session did not report ready within 15s' };
+}
+
 /**
  * 开会话的唯一入口：宿主形态由终端后端自己答（`window` = 外部终端窗口、
  * `headless` = Runtime Host 里的 PTY），调用方与前端只有一个按钮、一条路由。
+ * `opts.wait` 为真时 spawn 后等就绪（`waitSessionReady`）并带回 `ack`，等不到 504。
  */
 export async function openSessionTerminal(
   deps: SessionOpenDeps,
   sessionId: string,
   target?: string,
-  opts?: { cwd?: string },
+  opts?: { cwd?: string; wait?: boolean },
 ): Promise<SessionOpenResult> {
+  const wait = opts?.wait === true;
+  if (wait && !deps.hookEvents) return { ok: false, status: 503, error: 'Hook ingestion unavailable' };
+  const baseline = wait ? readyBaselineOf(deps, sessionId) : 0;
   const resolved = await resolveResume(deps, sessionId, opts?.cwd);
   if (!resolved.ok) return resolved;
   const { harness: src, spec, projectId, cwd: runCwd, args } = resolved.target;
   const argv = [spec.bin, ...args];
   const opener = deps.opener ?? defaultProjectOpener;
+  let result: SessionOpenResult;
   try {
     const settings = await readDaemonSettings();
     if (terminalBackendFor(settings.terminal).hostsSessions === 'headless') {
@@ -396,48 +440,53 @@ export async function openSessionTerminal(
         missingSupervisorStatus: 503,
       });
       if (!spawned.ok) return spawned;
-      return { ok: true, sessionId, command: argv.join(' '), cwd: runCwd, instanceId: spawned.instanceId };
-    }
-    if (target) {
-      // 定点附加的能力归后端：能反查目标的 preset 才有定点通道（wezterm mux /
-      // Terminal.app osascript / wt 进程表），其余明确拒绝而非静默忽略——调用方不列白名单。
-      if (!terminalBackendFor(settings.terminal).enumerable) {
-        throw new Error(
-          `Terminal preset "${settings.terminal.preset}" cannot attach to a chosen pane — pick wezterm, wt or Terminal.app in settings`,
-        );
+      result = { ok: true, sessionId, command: argv.join(' '), cwd: runCwd, instanceId: spawned.instanceId };
+    } else {
+      if (target) {
+        // 定点附加的能力归后端：能反查目标的 preset 才有定点通道（wezterm mux /
+        // Terminal.app osascript / wt 进程表），其余明确拒绝而非静默忽略——调用方不列白名单。
+        if (!terminalBackendFor(settings.terminal).enumerable) {
+          throw new Error(
+            `Terminal preset "${settings.terminal.preset}" cannot attach to a chosen pane — pick wezterm, wt or Terminal.app in settings`,
+          );
+        }
+        const runAt = opener.runInTerminalAt;
+        if (!runAt) throw new Error('Targeted attach is unavailable');
+        const origin = await runAt(runCwd, argv, target, settings.terminal);
+        noteLaunchOrigin(deps, src, sessionId, origin);
+      } else {
+        const origin = await opener.runInTerminal(runCwd, argv, settings.terminal);
+        noteLaunchOrigin(deps, src, sessionId, origin);
       }
-      const runAt = opener.runInTerminalAt;
-      if (!runAt) throw new Error('Targeted attach is unavailable');
-      const origin = await runAt(runCwd, argv, target, settings.terminal);
-      noteLaunchOrigin(deps, src, sessionId, origin);
-    } else {
-      const origin = await opener.runInTerminal(runCwd, argv, settings.terminal);
-      noteLaunchOrigin(deps, src, sessionId, origin);
+      // 可见性兜底：hideWindow 判据（未设置 = 默认藏，唯一出处 hideWindowOf）命中
+      // 就别跟自动隐藏打架（延迟一拍后它自己藏）。
+      const hideWindow = hideWindowOf(
+        (deps.projects.getMeta(projectId) as { storage?: ProjectStorage } | null)?.storage,
+      );
+      if (hideWindow) {
+        // hideWindow 的隐藏动作这里也要做（之前只在 /open 与 new-session 路由有，
+        // ensureOpen 拉起的窗口从不藏——设置无效的成因），不做 show 兜底。
+        scheduleHideWindow(deps as unknown as WeaveServerDeps, projectId, runCwd);
+      } else {
+        restoreVisibilityIfHidden(projectId, runCwd, settings.terminal);
+      }
+      // 角标对账：新 pane 的 cwd 上报有一拍延迟（立即探看不到增量），600ms 后补一枪。
+      setTimeout(() => void deps.terminalRefresher?.refreshNow(), 600);
+      result = {
+        ok: true,
+        sessionId,
+        command: argv.join(' '),
+        cwd: runCwd,
+        ...(target ? { target } : {}),
+      };
     }
-    // 可见性兜底：hideWindow 判据（未设置 = 默认藏，唯一出处 hideWindowOf）命中
-    // 就别跟自动隐藏打架（延迟一拍后它自己藏）。
-    const hideWindow = hideWindowOf(
-      (deps.projects.getMeta(projectId) as { storage?: ProjectStorage } | null)?.storage,
-    );
-    if (hideWindow) {
-      // hideWindow 的隐藏动作这里也要做（之前只在 /open 与 new-session 路由有，
-      // ensureOpen 拉起的窗口从不藏——设置无效的成因），不做 show 兜底。
-      scheduleHideWindow(deps as unknown as WeaveServerDeps, projectId, runCwd);
-    } else {
-      restoreVisibilityIfHidden(projectId, runCwd, settings.terminal);
-    }
-    // 角标对账：新 pane 的 cwd 上报有一拍延迟（立即探看不到增量），600ms 后补一枪。
-    setTimeout(() => void deps.terminalRefresher?.refreshNow(), 600);
-    return {
-      ok: true,
-      sessionId,
-      command: argv.join(' '),
-      cwd: runCwd,
-      ...(target ? { target } : {}),
-    };
   } catch (e) {
     return { ok: false, status: 400, error: e instanceof Error ? e.message : 'Open failed' };
   }
+  if (!wait) return result;
+  const ready = await waitSessionReady(deps, sessionId, baseline);
+  if (!ready.ok) return { ok: false, status: 504, error: ready.error };
+  return { ...result, ack: ready.ack };
 }
 
 /** ensureOpen 的返回（与编排引擎 `deps.ensureOpen` 的形状逐字一致，两边共用一份）。 */
@@ -453,27 +502,13 @@ export type EnsureOpenResult =
  * 不同则各飞各的（B5 冲突修补在 worktree 原地重开）。
  */
 export function createEnsureOpen(
-  deps: SessionOpenDeps & { livenessOf?: () => Map<string, boolean> },
+  deps: SessionOpenDeps,
 ): (sessionId: string, opts?: { cwd?: string }) => Promise<EnsureOpenResult> {
   const opening = new Map<string, Promise<EnsureOpenResult>>();
   const ensure = async (sessionId: string, opts?: { cwd?: string }): Promise<EnsureOpenResult> => {
-    if (!deps.hookEvents) return { ok: false, error: 'Hook ingestion unavailable' };
-    // 回执基线：拉起前该会话的最新事件 id。`--resume` 起来的宿主会补一笔
-    // SessionStart——那才是「真进了会话」；注册表出现 pid 只说明进程起来了。
-    const baseline = deps.hookEvents.listBySession(sessionId, 1).at(-1)?.id ?? 0;
-    const opened = await openSessionTerminal(deps, sessionId, undefined, opts);
+    const opened = await openSessionTerminal(deps, sessionId, undefined, { ...opts, wait: true });
     if (!opened.ok) return { ok: false, error: opened.error };
-    let alive = false;
-    for (let i = 0; i < 60; i++) {
-      // 15s 预算：冷启动 + 宿主落 SessionStart 的实测富余
-      const recent = deps.hookEvents.listBySession(sessionId, 20);
-      if (recent.some((e) => e.id > baseline && e.eventType === 'SessionStart')) {
-        return { ok: true, ack: 'session-start' };
-      }
-      if ((deps.livenessOf?.() ?? combinedLivenessOf()).get(sessionId) === true) alive = true;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    return alive ? { ok: true, ack: 'registry' } : { ok: false, error: 'session did not report ready within 15s' };
+    return { ok: true, ...(opened.ack ? { ack: opened.ack } : {}) };
   };
   return (sessionId, opts) => {
     const key = opts?.cwd ? `${sessionId}\u0000${opts.cwd}` : sessionId;

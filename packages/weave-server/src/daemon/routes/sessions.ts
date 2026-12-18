@@ -370,14 +370,18 @@ export async function handleSessionRoutes(
   if (openTermMatch && req.method === 'POST') {
     const sessionId = decodeURIComponent(openTermMatch[1]!);
     // 多终端弹窗选定的目标（可选）：定点附加到那个 tab；缺省 = 自动选落点。
+    // wait=true 等会话就绪（SessionStart / 注册表回落，最多 15s）并返回 ack；
+    // 缺省仍立即返回（前端与既有调用方兼容）。
     let target: string | undefined;
+    let wait = false;
     try {
-      const raw = (await readJson(req)) as { target?: unknown };
+      const raw = (await readJson(req)) as { target?: unknown; wait?: unknown };
       if (typeof raw?.target === 'string' && raw.target) target = raw.target;
+      if (raw?.wait === true) wait = true;
     } catch {
-      // 空 body 合法（老前端不带 body）——不是 JSON 就当没给 target
+      // 空 body 合法（老前端不带 body）——不是 JSON 就当没给 target/wait
     }
-    const result = await openSessionTerminal(deps, sessionId, target);
+    const result = await openSessionTerminal(deps, sessionId, target, wait ? { wait: true } : undefined);
     if (!result.ok) {
       sendJson(res, result.status, { error: result.error });
       return true;
@@ -389,6 +393,7 @@ export async function handleSessionRoutes(
       cwd: result.cwd,
       ...(result.target ? { target: result.target } : {}),
       ...(result.instanceId ? { instanceId: result.instanceId } : {}),
+      ...(result.ack ? { ack: result.ack } : {}),
     });
     return true;
   }

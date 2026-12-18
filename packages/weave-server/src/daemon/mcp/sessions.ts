@@ -110,7 +110,10 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
       return {
         method: 'POST',
         path: `/sessions/${idOf(args)}/open-terminal`,
-        body: { ...(args.target === undefined ? {} : { target: args.target }) },
+        body: {
+          ...(args.target === undefined ? {} : { target: args.target }),
+          wait: args.wait !== false,
+        },
       };
     case 'rename_session':
       return {

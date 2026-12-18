@@ -12,7 +12,13 @@ description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标�
 1. **宿主原生优先**（免费、无审批、正文直达）：
    - claude：`SendMessage`，地址只认会话**名字**（重名时 `名字 [ref]`），id 不是地址；名字对不上先 `ListAgents` 核对。
    - codex：`send_message_to_thread`（`codex_tui` 命名空间，需用户批准），地址是 threadId（会话 id 即 thread id）；**prompt 上限 1000 字节**，超长先摘要再发。
-2. **weave daemon HTTP**（跨 harness / agy / 目标没在跑 / 原生通道缺席）：见下节。目标会话不活会**自动拉起**（在外部终端 resume）后再投。
+2. **weave daemon HTTP**（跨 harness / agy / 目标没在跑 / 原生通道缺席）：见下节。目标会话不活会**自动拉起**（在外部终端 resume）并等它就绪（SessionStart，最多 15s）后再投；拉起或等就绪失败即拒发并给原因。
+
+## 目标已停：先就绪再发（闭环）
+
+- **优先直接 `send_message`**（MCP `weave-sessions` 的 `send_message` 或 `POST /api/sessions/<id>/messages`）：内部先拉起并等 SessionStart，最多 15s，等不到/起不来即拒发（502 + 原因）。不需要自己先 `open_terminal`。
+- **手工 `open_terminal`**：MCP `open_terminal` 默认等就绪并返回 `ack`（`session-start` = 真进了会话；`registry` = 仅进程/注册表活）；REST `POST /api/sessions/<id>/open-terminal` 缺省立即返回，要等就绪须带 `{"wait": true}`（返回 `ack`，超时 504）。
+- **宿主原生 `SendMessage` 不走 weave 的等待**：不要 `open_terminal` 后立刻原生发——先确认 `ack` 为 `session-start`，或 `ListAgents` 已出现目标，再发；否则会撞 `No agent named …`。拿不准就直接走 `send_message` 按 id 投递。
 
 ## daemon HTTP 投递
 
