@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { hasPathLike } from '@/components/ui/path-links';
 import type { RewindUnit, StackUnit } from './conv-stack';
 
@@ -16,6 +27,44 @@ export function approxUnitHeight(unit: StackUnit | RewindUnit): number {
   if (unit.kind === 'rewind') return 24;
   if (unit.kind === 'group') return 140;
   return Math.min(2400, Math.ceil(Math.max(1, unit.entry.text.length / 60)) * 18 + 56);
+}
+
+/** 首屏揭蒙版要等所有行门落定：视口内的行已激活渲染，视口外的行已确认不必等。 */
+export interface ConvGateStore {
+  register: (id: string) => void;
+  settle: (id: string) => void;
+  subscribe: (listener: () => void) => () => void;
+  isReady: () => boolean;
+}
+
+export const ConvGateContext = createContext<ConvGateStore | null>(null);
+
+export function createConvGateStore(): ConvGateStore {
+  const pending = new Set<string>();
+  const listeners = new Set<() => void>();
+  let ready = true;
+  const emit = (): void => {
+    const next = pending.size === 0;
+    if (next === ready) return;
+    ready = next;
+    for (const l of listeners) l();
+  };
+  return {
+    register(id) {
+      if (pending.has(id)) return;
+      pending.add(id);
+      emit();
+    },
+    settle(id) {
+      if (!pending.delete(id)) return;
+      emit();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    isReady: () => ready,
+  };
 }
 
 /**
@@ -62,27 +111,43 @@ export function ConvRowGate({
   }) => ReactNode;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
+  const store = useContext(ConvGateContext);
+  const gateId = useId();
   const [active, setActive] = useState(eager);
   const [mode, setMode] = useState<'md' | 'raw' | 'rich'>('md');
   const rowRef = useCallback((el: HTMLDivElement | null) => {
     elRef.current = el;
   }, []);
   useEffect(() => {
+    if (!store || active) return;
+    store.register(gateId);
+    return () => store.settle(gateId);
+  }, [store, gateId, active]);
+  useEffect(() => {
     if (active) return;
     const el = elRef.current;
-    if (!el) return;
+    if (!el) {
+      if (store) store.settle(gateId);
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      if (store) store.settle(gateId);
+      return;
+    }
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           setActive(true);
           io.disconnect();
+        } else if (store) {
+          store.settle(gateId);
         }
       },
       { root: rootRef.current, rootMargin: `${PRELOAD_PX}px 0px` },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [active, rootRef]);
+  }, [active, rootRef, store, gateId]);
   // 只在激活后扫路径。
   const richable = useMemo(() => active && bodyText !== null && hasPathLike(bodyText), [active, bodyText]);
   return (

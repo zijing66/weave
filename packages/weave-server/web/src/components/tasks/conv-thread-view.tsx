@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
@@ -11,7 +12,7 @@ import type { CmdInfo, CmdSigil } from './draft-editor';
 import type { ConvEntry } from './conv-model';
 import { convUnits, NarrationStack } from './conv-stack';
 import type { usePullLoad } from '@/lib/pull-load';
-import { ConvRowGate } from './conv-row-gate';
+import { ConvGateContext, ConvRowGate, createConvGateStore } from './conv-row-gate';
 import { ConvLoadingTip } from './conv-loading-tip';
 import { ConvAssistantBubble } from './conv-assistant-bubble';
 import { ConvUserBubble } from './conv-user-bubble';
@@ -134,6 +135,19 @@ export function ConvThreadView({
   onOpenAnswer: () => void;
 }) {
   const t = useT();
+  const gateStoreRef = useRef<ReturnType<typeof createConvGateStore> | null>(null);
+  if (!gateStoreRef.current) gateStoreRef.current = createConvGateStore();
+  const gateStore = gateStoreRef.current;
+  const gatesReady = useSyncExternalStore(gateStore.subscribe, gateStore.isReady, gateStore.isReady);
+  const [gateWaitDone, setGateWaitDone] = useState(false);
+  useEffect(() => {
+    if (!cacheReady) {
+      setGateWaitDone(false);
+      return;
+    }
+    if (gatesReady) setGateWaitDone(true);
+  }, [cacheReady, gatesReady]);
+  const masked = !cacheReady || (!gateWaitDone && !gatesReady);
   return (
     <div
       className={cn(
@@ -143,9 +157,9 @@ export function ConvThreadView({
     >
       {/* 加载态蒙版：半透明盖在气泡区上、拦下滚动与点击（下方缓存气泡的渲染
           过程透出来可见，中央不透明文字区提示加载中 + tips）；缓存批次画完
-          （双 rAF）揭走。只覆盖本地缓存加载，实时接口的增量（网络页对账/
-          旁白补采/SSE）不蒙、到了照常渲染。 */}
-      {!cacheReady && (
+          （双 rAF）且首屏行门落定（视口内已激活渲染）才揭走。只覆盖本地缓存
+          加载，实时接口的增量（网络页对账/旁白补采/SSE）不蒙、到了照常渲染。 */}
+      {masked && (
         <div
           className="absolute inset-0 z-10 bg-neutral-950/40"
           style={{
@@ -164,6 +178,7 @@ export function ConvThreadView({
           <ConvLoadingTip />
         </div>
       )}
+      <ConvGateContext.Provider value={gateStore}>
       <div
         ref={threadRef}
         onScroll={() => {
@@ -371,6 +386,7 @@ export function ConvThreadView({
         )}
         </div>
       </div>
+      </ConvGateContext.Provider>
 
       {/* 「滚到最下」：上翻超过 240px 才显（onScroll 置态）。absolute 挂 relative
           壳（与状态条同层）右下角——点击贴底，跟随逻辑接管。 */}

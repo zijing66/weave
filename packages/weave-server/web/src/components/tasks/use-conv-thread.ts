@@ -215,8 +215,8 @@ export function useConvThread(deps: {
     if (narrationQuery.ready) setNarrationReady(true);
   }, [narrationQuery.ready]);
 
-  // 揭幕闸：缓存读完结案 + 旁白首次落位 + entries 首次落位，三闸齐才开始连等
-  // 两帧 rAF 揭蒙版。
+  // 揭幕闸（缓存侧）：缓存读完结案 + 旁白首次落位 + entries 首次落位，三闸齐才
+  // 开始连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（视口内已激活）。
   useEffect(() => {
     if (entries === null || !cacheSettled || !narrationReady || renderReady) return;
     let id2 = 0;
