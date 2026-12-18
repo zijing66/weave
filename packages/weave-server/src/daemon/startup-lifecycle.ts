@@ -40,6 +40,7 @@ export const DEFAULT_USER_SKILLS = [
 ] as const;
 
 const LIFECYCLE_STAMP_KEY = 'lifecycle.appliedVersion';
+const PROMPT_HASH_BACKFILL_KEY = 'lifecycle.promptHashBackfilled';
 
 export interface DefaultSkillSpec {
   name: string;
@@ -148,9 +149,9 @@ function stampOf(version: string, specs: DefaultSkillSpec[]): string {
   return `${version}|${fingerprint}`;
 }
 
-function readStamp(db: DatabaseSync): string | null {
+function readSetting(db: DatabaseSync, key: string): string | null {
   try {
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(LIFECYCLE_STAMP_KEY) as
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
       | { value?: unknown }
       | undefined;
     return typeof row?.value === 'string' ? row.value : null;
@@ -159,19 +160,19 @@ function readStamp(db: DatabaseSync): string | null {
   }
 }
 
-function writeStamp(db: DatabaseSync, value: string): void {
+function writeSetting(db: DatabaseSync, key: string, value: string): void {
   db.prepare(
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  ).run(LIFECYCLE_STAMP_KEY, value);
+  ).run(key, value);
 }
 
 async function runUpgradeTasks(deps: StartupLifecycleDeps, log: (line: string) => void): Promise<void> {
   const specs = await resolveDefaultSkillSpecs(deps);
   const stamp = stampOf(deps.version ?? WEAVE_VERSION, specs);
-  if (readStamp(deps.db) === stamp) return;
+  if (readSetting(deps.db, LIFECYCLE_STAMP_KEY) === stamp) return;
   for (const task of UPGRADE_TASKS) await task.run({ deps, defaultSkills: specs });
-  writeStamp(deps.db, stamp);
+  writeSetting(deps.db, LIFECYCLE_STAMP_KEY, stamp);
   log(`startup upgrade tasks applied (${stamp})`);
 }
 
@@ -192,8 +193,14 @@ export async function runStartupLifecycle(deps: StartupLifecycleDeps): Promise<v
       log(`startup upgrade tasks failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  // 升级前入库的开轮事件补算正文 hash：分批让出事件循环，失败不影响启动、下次启动续跑。
-  void deps.hookEvents.backfillPromptHash().catch(() => {});
+  // 升级前入库的开轮事件补算正文 hash：只跑一次（跑完记戳），分批让出事件循环，
+  // 失败不影响启动、下次启动续跑。
+  if (readSetting(deps.db, PROMPT_HASH_BACKFILL_KEY) === null) {
+    void deps.hookEvents
+      .backfillPromptHash()
+      .then(() => writeSetting(deps.db, PROMPT_HASH_BACKFILL_KEY, '1'))
+      .catch(() => {});
+  }
   if (!deps.skipScaffold) {
     // 超级代理项目物化 = 首装脚手架 + weave 版本变化时重写出厂文件（用户自建文件不碰）；
     // 失败不拦 daemon（项目面少一座房，其余照常）。

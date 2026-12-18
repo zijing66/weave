@@ -56,6 +56,7 @@ export interface BootServerDepsInput {
   extensionEngine: WeaveServerDeps['extensionEngine'];
   peers: WeaveServerDeps['peers'];
   ownCert: WeaveServerDeps['ownCertPem'];
+  ownCa: WeaveServerDeps['ownCaPem'];
   ownFingerprint: WeaveServerDeps['ownFingerprint'];
   pushSubscriptions: WeaveServerDeps['pushSubscriptions'];
   pushNotifier: WeaveServerDeps['pushNotifier'];
@@ -131,6 +132,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     extensionEngine,
     peers,
     ownCert,
+    ownCa,
     ownFingerprint,
     pushSubscriptions,
     pushNotifier,
@@ -211,6 +213,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     peers,
     peerTokensDir: getPeerTokensDir(),
     ownCertPem: ownCert,
+    ownCaPem: ownCa,
     ownHostname: os.hostname(),
     ownFingerprint: ownFingerprint ?? undefined,
     pushSubscriptions,

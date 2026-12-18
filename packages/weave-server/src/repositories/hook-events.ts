@@ -139,31 +139,43 @@ export class HookEventRepository {
    * 返回本次补算的行数。
    */
   async backfillPromptHash(): Promise<number> {
-    const pick = this.db.prepare(
-      `SELECT id, payload FROM hook_events
-       WHERE event_type = 'UserPromptSubmit' AND prompt_hash IS NULL AND id > ?
+    // 先让出一拍：调用方 fire-and-forget，首条查询是同步的，别卡住启动链。
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // 不用 `prompt_hash IS NULL` 过滤（没有对应索引时一条 LIMIT 会把全部开轮事件
+    // 扫完才返回，大库冷缓存下卡住事件循环几十秒）：按 id 分批扫、批内过滤、批间让出。
+    const scan = this.db.prepare(
+      `SELECT id, prompt_hash, payload FROM hook_events
+       WHERE event_type = 'UserPromptSubmit' AND id > ?
        ORDER BY id LIMIT ?`,
     );
     const fill = this.db.prepare('UPDATE hook_events SET prompt_hash = ? WHERE id = ?');
+    const batchSize = 200;
     let afterId = 0;
     let filled = 0;
     for (;;) {
-      const rows = pick.all(afterId, 500) as Array<{ id: number; payload: string }>;
+      const rows = scan.all(afterId, batchSize) as Array<{
+        id: number;
+        prompt_hash: string | null;
+        payload: string;
+      }>;
       if (rows.length === 0) return filled;
-      // hash 在事务外算：事务只包住写，缩短持锁时间
-      const updates = rows.map(
-        (row) => [promptHashOf(promptOf(row.payload)), row.id] as const,
-      );
-      this.db.exec('BEGIN IMMEDIATE');
-      try {
-        for (const [hash, id] of updates) fill.run(hash, id);
-        this.db.exec('COMMIT');
-      } catch (e) {
-        this.db.exec('ROLLBACK');
-        throw e;
+      const pending = rows.filter((row) => row.prompt_hash === null);
+      if (pending.length > 0) {
+        // hash 在事务外算：事务只包住写，缩短持锁时间
+        const updates = pending.map(
+          (row) => [promptHashOf(promptOf(row.payload)), row.id] as const,
+        );
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const [hash, id] of updates) fill.run(hash, id);
+          this.db.exec('COMMIT');
+        } catch (e) {
+          this.db.exec('ROLLBACK');
+          throw e;
+        }
+        filled += pending.length;
       }
       afterId = Number(rows[rows.length - 1].id);
-      filled += rows.length;
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }

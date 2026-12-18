@@ -44,7 +44,10 @@ export function accessUrls(port: number): AccessUrl[] {
 
 export interface DaemonCert {
   key: string;
+  /** 服务器叶子证书（由 `ca` 签发；federation 指纹 / TLS 监听用）。 */
   cert: string;
+  /** 本机信任锚 CA 证书（`/cert` 下载、系统信任安装、`NODE_EXTRA_CA_CERTS` 用）。 */
+  ca: string;
 }
 
 /** SAN 集合（X509Certificate.subjectAltName 的 "DNS:localhost, IP Address:1.2.3.4" 形）。 */
@@ -59,9 +62,12 @@ function sanIps(cert: X509Certificate): Set<string> {
 }
 
 /**
- * 取自签证书：落盘件可直接复用（未过期 + 私钥匹配 + 当前 IP 仍在 SAN 内——
- * DHCP 换 IP 后重签，手机按旧 IP 授权过的一旦 IP 变更本来就得重新访问）；
- * 否则重新生成。纯 JS（selfsigned），不依赖 openssl。
+ * 取本机证书（CA + 叶子两件）：CA 是长期信任锚，叶子由 CA 签发、承载 SAN。
+ * 分开而不是自签单件——Claude Code 的 MCP 客户端在默认 CA store（bundled+system）
+ * 下会丢掉「自签即服务器证书」的 NODE_EXTRA_CA_CERTS 条目（2026-12-17 实测：
+ * 单件自签 → DEPTH_ZERO_SELF_SIGNED_CERT；CA 签叶子 → 通过），且证书续期/换 IP
+ * 只重签叶子、不必重新装信任。落盘件可直接复用（未过期 + 私钥匹配 + 当前 IP 仍在
+ * SAN 内）；否则重签叶子，CA 无效/缺失才重生成 CA。纯 JS（selfsigned），不依赖 openssl。
  */
 export async function ensureDaemonCert(
   dir: string = daemonCertsDir(),
@@ -72,48 +78,92 @@ export async function ensureDaemonCert(
   const now = opts.now ?? new Date();
   const keyPath = path.join(dir, 'host.key');
   const certPath = path.join(dir, 'host.crt');
+  const caKeyPath = path.join(dir, 'ca.key');
+  const caCertPath = path.join(dir, 'ca.crt');
 
-  if (existsSync(keyPath) && existsSync(certPath)) {
+  // 信任锚 CA 复用判据：CA:true + clientAuth EKU（Windows 双击导入向导按用途预检，
+  // 只有 serverAuth 会被判「无效的安全证书」，2026-12-02 实测）+ 私钥匹配 + 未临期。
+  let caKey: string | null = null;
+  let caCert: string | null = null;
+  if (existsSync(caKeyPath) && existsSync(caCertPath)) {
     try {
-      const key = readFileSync(keyPath, 'utf-8');
-      const x509 = new X509Certificate(readFileSync(certPath, 'utf-8'));
-      const coversIps = ips.every((ip) => sanIps(x509).has(ip));
-      // `x509.ca`：老版本签的是 CA:false 的叶子件，手机端装不进「CA 证书」槽位
-      // （Android 直接拒收）——见到就重签一次，让存量机器也换成可装锚。
-      // EKU 缺 clientAuth：Windows 双击导入向导按用途预检会把只有 serverAuth
-      // 的 CA 件判成「无效的安全证书」（2026-12-02 用户实测）——同样重签。
+      const k = readFileSync(caKeyPath, 'utf-8');
+      const c = readFileSync(caCertPath, 'utf-8');
+      const x509 = new X509Certificate(c);
       const hasClientAuth = (x509.keyUsage ?? []).includes('1.3.6.1.5.5.7.3.2');
       if (
         x509.ca &&
         hasClientAuth &&
+        x509.checkPrivateKey(createPrivateKey(k)) &&
+        Date.parse(x509.validTo) > now.getTime() + 7 * 86400_000
+      ) {
+        caKey = k;
+        caCert = c;
+      }
+    } catch {
+      // 坏 CA 文件 → 重生成
+    }
+  }
+
+  if (caKey && caCert && existsSync(keyPath) && existsSync(certPath)) {
+    try {
+      const key = readFileSync(keyPath, 'utf-8');
+      const cert = readFileSync(certPath, 'utf-8');
+      const x509 = new X509Certificate(cert);
+      const caX509 = new X509Certificate(caCert);
+      const hasClientAuth = (x509.keyUsage ?? []).includes('1.3.6.1.5.5.7.3.2');
+      const coversIps = ips.every((ip) => sanIps(x509).has(ip));
+      if (
+        !x509.ca &&
+        hasClientAuth &&
+        x509.checkIssued(caX509) &&
+        x509.verify(caX509.publicKey) &&
         x509.checkPrivateKey(createPrivateKey(key)) &&
         Date.parse(x509.validTo) > now.getTime() + 7 * 86400_000 &&
         coversIps
       ) {
-        return { key, cert: readFileSync(certPath, 'utf-8') };
+        return { key, cert, ca: caCert };
       }
     } catch {
-      // 坏文件（半个写入/被截断）→ 落到重签
+      // 坏叶子/老格式自签单件 → 重签叶子
     }
   }
 
-  const pems = await generate([{ name: 'commonName', value: 'weave-daemon' }], {
+  let caPems: { private: string; cert: string };
+  if (caKey && caCert) {
+    caPems = { private: caKey, cert: caCert };
+  } else {
+    caPems = await generate([{ name: 'commonName', value: 'weave-daemon-ca' }], {
+      keySize: 2048,
+      algorithm: 'sha256',
+      notAfterDate: new Date(now.getTime() + 3650 * 86400_000),
+      extensions: [
+        { name: 'basicConstraints', cA: true, critical: true },
+        {
+          name: 'keyUsage',
+          digitalSignature: true,
+          keyEncipherment: true,
+          keyCertSign: true,
+          cRLSign: true,
+          critical: true,
+        },
+        { name: 'extKeyUsage', serverAuth: true, clientAuth: true },
+      ],
+    });
+  }
+  const leaf = await generate([{ name: 'commonName', value: 'weave-daemon' }], {
     keySize: 2048,
     // sha256 必须显式给：selfsigned 缺省 sha1，Chromium 对 SHA-1 签名的证书
     // 直接判 ERR_CERT_INVALID（连「继续前往」都不给，其他主机打不开的真凶）。
     algorithm: 'sha256',
     notAfterDate: new Date(now.getTime() + 825 * 86400_000),
+    ca: { key: caPems.private, cert: caPems.cert },
     extensions: [
-      // 自签即信任锚：手机/其他主机手动装的那份证书必须本身是一张 CA 证书
-      // （Android 的「安装 CA 证书」直接拒收 basicConstraints 非 CA 的叶子件；
-      // iOS 同样按根证书对待）。keyUsage 补 keyCertSign/cRLSign 同为此。
-      { name: 'basicConstraints', cA: true, critical: true },
+      { name: 'basicConstraints', cA: false },
       {
         name: 'keyUsage',
         digitalSignature: true,
         keyEncipherment: true,
-        keyCertSign: true,
-        cRLSign: true,
         critical: true,
       },
       { name: 'extKeyUsage', serverAuth: true, clientAuth: true },
@@ -128,9 +178,45 @@ export async function ensureDaemonCert(
     ],
   });
   mkdirSync(dir, { recursive: true });
-  writeFileSync(keyPath, pems.private, { mode: 0o600 });
-  writeFileSync(certPath, pems.cert);
-  return { key: pems.private, cert: pems.cert };
+  if (!caKey || !caCert) {
+    writeFileSync(caKeyPath, caPems.private, { mode: 0o600 });
+    writeFileSync(caCertPath, caPems.cert);
+  }
+  writeFileSync(keyPath, leaf.private, { mode: 0o600 });
+  writeFileSync(certPath, leaf.cert);
+  return { key: leaf.private, cert: leaf.cert, ca: caPems.cert };
+}
+
+/**
+ * Node 系子进程（agent 的 MCP http 客户端）只认 `NODE_EXTRA_CA_CERTS` 指向的单个
+ * PEM 文件；用户可能已用它装了公司 CA 包。不能覆盖也不能忽略本机自签件——把两者
+ * 并成一份组合包（本机证书在前）再指过去；已有值不可读时退回本机证书单件。
+ */
+export function composeExtraCaBundle(certPath: string, existingPath?: string): string {
+  const bundlePath = path.join(path.dirname(certPath), 'ca-bundle.pem');
+  if (!existingPath || existingPath === bundlePath) return existingPath ?? certPath;
+  let existing: string;
+  try {
+    existing = readFileSync(existingPath, 'utf-8');
+  } catch {
+    return certPath;
+  }
+  let own: string;
+  try {
+    own = readFileSync(certPath, 'utf-8');
+  } catch {
+    return existingPath;
+  }
+  if (existing.includes(own.trim())) return existingPath;
+  const next = `${own.trim()}\n${existing.trim()}\n`;
+  try {
+    if (!existsSync(bundlePath) || readFileSync(bundlePath, 'utf-8') !== next) {
+      writeFileSync(bundlePath, next, 'utf-8');
+    }
+    return bundlePath;
+  } catch {
+    return existingPath;
+  }
 }
 
 /**
@@ -141,8 +227,8 @@ export async function createDaemonServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void,
   opts: { certDir?: string } = {},
 ): Promise<https.Server> {
-  const { key, cert } = await ensureDaemonCert(opts.certDir);
-  return https.createServer({ key, cert }, handler);
+  const { key, cert, ca } = await ensureDaemonCert(opts.certDir);
+  return https.createServer({ key, cert: `${cert.trim()}\n${ca.trim()}\n` }, handler);
 }
 
 // ---- 本机信任安装（用户级、无提权，daemon 启动期跑一次） ----

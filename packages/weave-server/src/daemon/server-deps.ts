@@ -193,8 +193,10 @@ export interface WeaveServerDeps {
   peers?: import('../repositories/peers.js').PeerRepository;
   /** per-peer token 落盘目录（<local>/peer-tokens）；缺省 = 不落 token 文件。 */
   peerTokensDir?: string;
-  /** 本机证书 PEM（pairing 要约带指纹 / TOFU 对齐用）；缺省 = pairing 503。 */
+  /** 本机服务器叶子证书 PEM（pairing 要约带指纹 / TOFU 对齐用）；缺省 = pairing 503。 */
   ownCertPem?: string;
+  /** 本机信任锚 CA 证书 PEM（`/cert` 下载、MCP 回环客户端校验用）。 */
+  ownCaPem?: string;
   /** 本机可读机器名（pairing 交换回对端）。 */
   ownHostname?: string;
   /** 本机证书指纹（SHA-256 hex；pairing 要约回给 web 展示）。 */

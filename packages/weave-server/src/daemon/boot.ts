@@ -60,7 +60,7 @@ import { createDaemonShutdown } from './boot-shutdown.js';
 import { buildServerDeps } from './boot-server-deps.js';
 import { createDaemonBackupEngines } from './boot-backup.js';
 import { createDaemonTrackers } from './boot-trackers.js';
-import { createDaemonServer, ensureDaemonCert, installCertTrust } from './tls.js';
+import { composeExtraCaBundle, createDaemonServer, ensureDaemonCert, installCertTrust } from './tls.js';
 import { DataBus } from './data-bus.js';
 import {
   SessionProbe,
@@ -131,14 +131,15 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   syncProcessInjectConfig();
   const bindHost = readDaemonSettingsSync().server?.bindHost ?? DEFAULT_BIND_HOST;
   // 单端口 HTTPS（2026-11-23 裁决）：证书是监听的前提，缺失/过期/IP 变了会重签。
-  const { cert: ownCertPem } = await ensureDaemonCert();
+  const { cert: ownCertPem, ca: ownCaPem } = await ensureDaemonCert();
   opts.step?.('ensureDaemonCert');
-  // 本机用户级受信任根（跨平台）：同证书只装一次（指纹标记），失败不拦启动。
-  const certPath = path.join(getCertsDir(), 'host.crt');
-  void installCertTrust(certPath);
+  // 本机用户级受信任根（跨平台）：信任锚是 CA 证书，同证书只装一次（指纹标记），失败不拦启动。
+  const caPath = path.join(getCertsDir(), 'ca.crt');
+  void installCertTrust(caPath);
   // Node 系子进程（agent 的 MCP http 客户端）默认不读 OS 信任库：把它注进本进程 env，
-  // 拉起的会话继承（用户自己设过就不覆盖）。codex（rustls）不走这条，见 §12 待办。
-  process.env.NODE_EXTRA_CA_CERTS ??= certPath;
+  // 拉起的会话继承。用户可能已设 NODE_EXTRA_CA_CERTS（公司 CA 包）——不能覆盖，并成组合包。
+  // codex（rustls）不走这条，见 §12 待办。
+  process.env.NODE_EXTRA_CA_CERTS = composeExtraCaBundle(caPath, process.env.NODE_EXTRA_CA_CERTS);
   // dashboard 认证（监听放开的配套）：口令材料落 <dataDir>/auth.json。首启生成的
   // 初始密码已写入 initial-password 标记文件——本进程 detached/stdio:ignore 启动，
   // 打印必丢，领取通道是 CLI（`weave dashboard`/`weave chpass` 读标记并显示一次）。
@@ -595,6 +596,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     extensionEngine,
     peers,
     ownCert,
+    ownCa: ownCaPem,
     ownFingerprint: ownFingerprint ?? undefined,
     pushSubscriptions,
     pushNotifier,

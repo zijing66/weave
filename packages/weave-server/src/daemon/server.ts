@@ -218,21 +218,22 @@ async function handleRequest(
     return;
   }
 
-  // /cert —— 自签证书下载（门豁免：手机/其他主机首次访问前要能拿到这份锚，
-  // 此时还没有凭据）。只出公钥件：`host.crt` 本身就是服务器证书兼信任锚，
-  // 私钥 host.key 绝不在这条路上。
+  // /cert —— 本机 CA 证书下载（门豁免：手机/其他主机首次访问前要能拿到这份锚，
+  // 此时还没有凭据）。只出公钥件：`ca.crt` 是信任锚（服务器叶子由它签发），
+  // 私钥 ca.key / host.key 绝不在这条路上。
   if (pathname === '/cert' && req.method === 'GET') {
-    if (!deps.ownCertPem) {
+    const caPem = deps.ownCaPem ?? deps.ownCertPem;
+    if (!caPem) {
       sendJson(res, 404, { error: 'Certificate not ready' });
       return;
     }
     res.writeHead(200, {
       'content-type': 'application/x-x509-ca-cert',
       'content-disposition': 'attachment; filename="weave-daemon.crt"',
-      'content-length': String(Buffer.byteLength(deps.ownCertPem)),
+      'content-length': String(Buffer.byteLength(caPem)),
       'cache-control': 'no-store',
     });
-    res.end(deps.ownCertPem);
+    res.end(caPem);
     return;
   }
 
@@ -274,7 +275,7 @@ async function handleRequest(
     await handleMcpServerRequest(def, req, res, {
       port: deps.port,
       token: deps.auth?.getLocalToken() ?? null,
-      ca: deps.ownCertPem,
+      ca: deps.ownCaPem ?? deps.ownCertPem,
       authorization: typeof req.headers.authorization === 'string' ? req.headers.authorization : null,
     });
     return;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generate } from 'selfsigned';
-import { accessUrls, createDaemonServer, ensureDaemonCert, installCertTrust, lanIps } from '../tls.js';
+import { accessUrls, composeExtraCaBundle, createDaemonServer, ensureDaemonCert, installCertTrust, lanIps } from '../tls.js';
 import { weaveRequestHandler } from '../server.js';
 
 /**
@@ -36,7 +36,7 @@ function sanIps(pem: string): string[] {
 }
 
 describe('ensureDaemonCert', () => {
-  it('生成即落盘（key 0600），SAN 覆盖 localhost/hostname/全部 IP', async () => {
+  it('生成 CA + 叶子两件并落盘，SAN 覆盖 localhost/hostname/全部 IP', async () => {
     const dir = tmpDir();
     const cert = await ensureDaemonCert(dir, { ips: ['127.0.0.1', '10.0.0.5'], hostname: 'box' });
     const x509 = new X509Certificate(cert.cert);
@@ -51,6 +51,8 @@ describe('ensureDaemonCert', () => {
     expect(der.includes(Buffer.from([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]))).toBe(true);
     // key 0600 写盘（POSIX 位；Windows 上 ACL 语义不同，只验证内容落盘）
     expect(readFileSync(path.join(dir, 'host.crt'), 'utf-8')).toBe(cert.cert);
+    expect(readFileSync(path.join(dir, 'ca.crt'), 'utf-8')).toBe(cert.ca);
+    expect(existsSync(path.join(dir, 'ca.key'))).toBe(true);
   });
 
   it('二次调用复用落盘件（证书字节不变，不重写）', async () => {
@@ -60,20 +62,26 @@ describe('ensureDaemonCert', () => {
     const second = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
     expect(second.cert).toBe(first.cert);
     expect(second.key).toBe(first.key);
+    expect(second.ca).toBe(first.ca);
     expect(statSync(path.join(dir, 'host.crt')).mtimeMs).toBe(before);
   });
 
-  it('签出来的是可当信任锚的 CA 证书（手机装 CA 槽位要 basicConstraints CA:true）', async () => {
+  it('CA 是信任锚（CA:true + serverAuth/clientAuth），叶子由 CA 签发且不是 CA', async () => {
     const dir = tmpDir();
     const cert = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
-    const x509 = new X509Certificate(cert.cert);
-    expect(x509.ca).toBe(true);
-    expect(x509.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.1'])); // serverAuth
+    const ca = new X509Certificate(cert.ca);
+    const leaf = new X509Certificate(cert.cert);
+    expect(ca.ca).toBe(true);
+    expect(ca.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.1'])); // serverAuth
     // Windows 双击导入向导按用途预检：EKU 缺 clientAuth 的 CA 件被拒「无效的安全证书」
-    expect(x509.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.2'])); // clientAuth
+    expect(ca.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.2'])); // clientAuth
+    expect(leaf.ca).toBe(false);
+    expect(leaf.checkIssued(ca)).toBe(true);
+    expect(leaf.verify(ca.publicKey)).toBe(true);
+    expect(leaf.keyUsage).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.1', '1.3.6.1.5.5.7.3.2']));
   });
 
-  it('存量 EKU 缺 clientAuth 的 CA 证书 → 重签', async () => {
+  it('存量单件自签证书（老格式）→ 重签成 CA + 叶子', async () => {
     const dir = tmpDir();
     const legacy = await generate([{ name: 'commonName', value: 'weave-daemon' }], {
       keySize: 2048,
@@ -89,10 +97,13 @@ describe('ensureDaemonCert', () => {
     writeFileSync(path.join(dir, 'host.crt'), legacy.cert);
     const renewed = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
     expect(renewed.cert).not.toBe(legacy.cert);
+    expect(new X509Certificate(renewed.cert).ca).toBe(false);
+    expect(new X509Certificate(renewed.ca).ca).toBe(true);
     expect(new X509Certificate(renewed.cert).keyUsage).toContain('1.3.6.1.5.5.7.3.2');
+    expect(new X509Certificate(renewed.ca).keyUsage).toContain('1.3.6.1.5.5.7.3.2');
   });
 
-  it('存量 CA:false 的叶子证书 → 重签成 CA 证书', async () => {
+  it('存量 CA:false 的叶子证书（无 CA 件）→ 重签成 CA + 叶子', async () => {
     const dir = tmpDir();
     const legacy = await generate([{ name: 'commonName', value: 'weave-daemon' }], {
       keySize: 2048,
@@ -103,20 +114,23 @@ describe('ensureDaemonCert', () => {
     writeFileSync(path.join(dir, 'host.crt'), legacy.cert);
     const renewed = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
     expect(renewed.cert).not.toBe(legacy.cert);
-    expect(new X509Certificate(renewed.cert).ca).toBe(true);
+    expect(new X509Certificate(renewed.cert).ca).toBe(false);
+    expect(new X509Certificate(renewed.ca).ca).toBe(true);
   });
 
-  it('当前 IP 不在 SAN 内（DHCP 换网）→ 重签', async () => {
+  it('当前 IP 不在 SAN 内（DHCP 换网）→ 只重签叶子，CA 不变', async () => {
     const dir = tmpDir();
     const first = await ensureDaemonCert(dir, { ips: ['127.0.0.1', '10.0.0.5'] });
     const second = await ensureDaemonCert(dir, { ips: ['127.0.0.1', '10.0.0.9'] });
     expect(second.cert).not.toBe(first.cert);
+    expect(second.ca).toBe(first.ca);
     expect(sanIps(second.cert)).toContain('10.0.0.9');
   });
 
-  it('临期（7 天缓冲内）→ 重签；坏证书文件 → 重签', async () => {
+  it('叶子临期（7 天缓冲内）→ 只重签叶子，CA 不变；坏证书文件 → 重签', async () => {
     const dir = tmpDir();
-    // 直接落一份 6 天后过期的证书（绕过 ensureDaemonCert 的 825 天）
+    const first = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
+    // 直接落一份 6 天后过期的叶子（绕过 ensureDaemonCert 的 825 天）
     const shortLived = await generate([{ name: 'commonName', value: 'weave-daemon' }], {
       keySize: 2048,
       notAfterDate: new Date(Date.now() + 6 * 86400_000),
@@ -126,6 +140,7 @@ describe('ensureDaemonCert', () => {
     writeFileSync(path.join(dir, 'host.crt'), shortLived.cert);
     const renewed = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
     expect(renewed.cert).not.toBe(shortLived.cert);
+    expect(renewed.ca).toBe(first.ca);
 
     // 坏文件（半个写入）
     const dir2 = tmpDir();
@@ -133,6 +148,7 @@ describe('ensureDaemonCert', () => {
     writeFileSync(path.join(dir2, 'host.crt'), 'not a cert');
     const healed = await ensureDaemonCert(dir2, { ips: ['127.0.0.1'] });
     expect(new X509Certificate(healed.cert).subject).toContain('weave-daemon');
+    expect(new X509Certificate(healed.ca).ca).toBe(true);
   });
 });
 
@@ -194,13 +210,13 @@ describe('createDaemonServer', () => {
     server.close();
   });
 
-  it('/cert 出服务器证书本体（手机装锚用），没证书时 404', async () => {
+  it('/cert 出 CA 证书本体（手机装锚用），没证书时 404', async () => {
     const port = await freePort();
-    const { cert } = await ensureDaemonCert(tmpDir(), { ips: ['127.0.0.1'] });
+    const { ca } = await ensureDaemonCert(tmpDir(), { ips: ['127.0.0.1'] });
     const handler = weaveRequestHandler({
       projects: { list: () => [], getById: () => undefined } as never,
       port,
-      ownCertPem: cert,
+      ownCaPem: ca,
     });
     const server = await createDaemonServer(handler, { certDir: tmpDir() });
     await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
@@ -225,7 +241,7 @@ describe('createDaemonServer', () => {
     expect(res.status).toBe(200);
     expect(res.type).toBe('application/x-x509-ca-cert');
     expect(res.disp).toContain('weave-daemon.crt');
-    expect(res.body).toBe(cert);
+    expect(res.body).toBe(ca);
     server.close();
 
     // 没配证书（老装配）→ 404，不给空文件
@@ -262,15 +278,15 @@ describe('installCertTrust', () => {
 
   it('首次：探测未命中 → 安装一次 → 写指纹标记；同证书再调直接跳过', async () => {
     const dir = tmpDir();
-    const { cert } = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
-    const certPath = path.join(dir, 'host.crt');
+    const { ca } = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
+    const certPath = path.join(dir, 'ca.crt');
     const { calls, run } = fakeRunner([1, 0]); // 探测说未信任，安装成功
     await installCertTrust(certPath, dir, { run, platform: 'win32' });
     expect(calls).toHaveLength(2);
     expect(calls[0]!.join(' ')).toContain('-verifystore');
     expect(calls[1]!.join(' ')).toContain('-addstore');
     const marker = readFileSync(path.join(dir, 'trust-installed'), 'utf8');
-    expect(marker.trim()).toBe(new X509Certificate(cert).fingerprint256);
+    expect(marker.trim()).toBe(new X509Certificate(ca).fingerprint256);
 
     const again = fakeRunner([1, 0]);
     await installCertTrust(certPath, dir, { run: again.run, platform: 'win32' });
@@ -280,7 +296,7 @@ describe('installCertTrust', () => {
   it('探测说已信任 → 不装，只补标记（授权框只在首次）', async () => {
     const dir = tmpDir();
     await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
-    const certPath = path.join(dir, 'host.crt');
+    const certPath = path.join(dir, 'ca.crt');
     const { calls, run } = fakeRunner([0]);
     await installCertTrust(certPath, dir, { run, platform: 'darwin' });
     expect(calls).toHaveLength(1);
@@ -291,9 +307,44 @@ describe('installCertTrust', () => {
   it('安装失败 → 不写标记（下次还会再试一次）', async () => {
     const dir = tmpDir();
     await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
-    const certPath = path.join(dir, 'host.crt');
+    const certPath = path.join(dir, 'ca.crt');
     const { run } = fakeRunner([1, 1]);
     await installCertTrust(certPath, dir, { run, platform: 'linux' });
     expect(existsSync(path.join(dir, 'trust-installed'))).toBe(false);
+  });
+});
+
+describe('composeExtraCaBundle', () => {
+  it('未设 NODE_EXTRA_CA_CERTS → 直接用本机 CA 证书', async () => {
+    const dir = tmpDir();
+    await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
+    const certPath = path.join(dir, 'ca.crt');
+    expect(composeExtraCaBundle(certPath, undefined)).toBe(certPath);
+  });
+
+  it('已有公司 CA 包 → 并成组合包（两段证书都在），幂等', async () => {
+    const dir = tmpDir();
+    const { ca } = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
+    const certPath = path.join(dir, 'ca.crt');
+    const company = path.join(dir, 'company-ca.pem');
+    writeFileSync(company, 'COMPANY-CA-PEM\n');
+    const out = composeExtraCaBundle(certPath, company);
+    expect(out).toBe(path.join(dir, 'ca-bundle.pem'));
+    const bundle = readFileSync(out, 'utf-8');
+    expect(bundle).toContain(ca.trim());
+    expect(bundle).toContain('COMPANY-CA-PEM');
+    expect(composeExtraCaBundle(certPath, company)).toBe(out);
+    // 再次以组合包为已有值（子进程再起 daemon 的继承链）→ 原样返回，不重复拼接
+    expect(composeExtraCaBundle(certPath, out)).toBe(out);
+  });
+
+  it('已有包里本来就有本机证书 → 原样返回；已有值不可读 → 退回本机证书', async () => {
+    const dir = tmpDir();
+    const { ca } = await ensureDaemonCert(dir, { ips: ['127.0.0.1'] });
+    const certPath = path.join(dir, 'ca.crt');
+    const withOwn = path.join(dir, 'with-own.pem');
+    writeFileSync(withOwn, `${ca.trim()}\nCOMPANY\n`);
+    expect(composeExtraCaBundle(certPath, withOwn)).toBe(withOwn);
+    expect(composeExtraCaBundle(certPath, path.join(dir, 'missing.pem'))).toBe(certPath);
   });
 });

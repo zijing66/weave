@@ -5,6 +5,7 @@ import { ProjectRepository } from '../../repositories/projects.js';
 import { OrchestrationRepository } from '../../repositories/orchestrations.js';
 import { RpgGrowthRepository, RpgRoleRepository, archetypeBaseline, APPEARANCE_SEED_MAX } from '../roles.js';
 import { factoryStatusOf, provisionRole, provisionRoleFromTemplate, scaffoldCoordinator } from '../provisioning.js';
+import { ensureBuiltinMcp } from '../provisioning-files.js';
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, mkdirSync, statSync, utimesSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -260,6 +261,50 @@ describe('provisionRole', () => {
       expect(merged.mcpServers['user-own']).toBeDefined();
       const ignoreLines = readFileSync(path.join(root, 'e4-keeper', '.gitignore'), 'utf-8').match(/\.mcp\.json/g);
       expect(ignoreLines).toHaveLength(1);
+
+      // Claude Code 项目 .mcp.json 服务器默认「待批准」：内置服务必须同时进项目
+      // settings 的批准名单（用户显式禁用的不覆盖）
+      const settingsFile = path.join(root, 'e4-keeper', '.claude', 'settings.json');
+      const settings = JSON.parse(readFileSync(settingsFile, 'utf-8')) as {
+        enabledMcpjsonServers?: string[];
+        disabledMcpjsonServers?: string[];
+        keepMe?: unknown;
+      };
+      expect(settings.enabledMcpjsonServers).toEqual(
+        expect.arrayContaining([
+          'weave-events',
+          'weave-launch',
+          'weave-notify',
+          'weave-orchestration',
+          'weave-process-inject',
+          'weave-projects',
+          'weave-sessions',
+        ]),
+      );
+      writeFileSync(
+        settingsFile,
+        JSON.stringify(
+          {
+            keepMe: true,
+            enabledMcpjsonServers: ['weave-sessions'],
+            disabledMcpjsonServers: ['weave-launch'],
+          },
+          null,
+          2,
+        ),
+      );
+      await ensureBuiltinMcp(path.join(root, 'e4-keeper'), { port: 6421, token: 'tok-1' });
+      const kept = JSON.parse(readFileSync(settingsFile, 'utf-8')) as {
+        enabledMcpjsonServers?: string[];
+        disabledMcpjsonServers?: string[];
+        keepMe?: unknown;
+      };
+      expect(kept.keepMe).toBe(true);
+      expect(kept.enabledMcpjsonServers).not.toContain('weave-launch');
+      expect(kept.disabledMcpjsonServers).toEqual(['weave-launch']);
+      expect(kept.enabledMcpjsonServers).toEqual(
+        expect.arrayContaining(['weave-sessions', 'weave-orchestration', 'weave-events']),
+      );
       db.close();
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -82,6 +82,13 @@ describe('启动生命周期（startup-lifecycle）', () => {
     expect(await exists(target)).toBe(false);
   });
 
+  it('prompt hash 回填跑完记戳，后续启动不再重扫', async () => {
+    await runStartupLifecycle(deps);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await runStartupLifecycle(deps);
+    expect(backfill).toHaveBeenCalledTimes(1);
+  });
+
   it('版本升级后重跑：补回缺失的 skill，副本形态重铺为最新源', async () => {
     await runStartupLifecycle({ ...deps, version: '0.0.1' });
     const relay = skillTarget('.claude', 'weave-relay');

@@ -90,6 +90,18 @@ export async function ensureBuiltinMcp(
   if (Object.keys(servers).length > 0) json.mcpServers = servers;
   const next = `${JSON.stringify(json, null, 2)}\n`;
   if ((await readFile(file, 'utf-8').catch(() => null)) !== next) await writeFile(file, next, 'utf-8');
+  // Claude Code 把项目 .mcp.json 里的服务器默认当「待批准」（Pending approval），
+  // 未批准就完全不连接——weave 自己物化的内置服务必须同时写进项目 settings 的
+  // 批准名单，否则会话里全部不可用。用户显式禁用的不覆盖。
+  const surface = assetSurfaceFor(coordinatorHarness(dir));
+  if (surface.mcpEnableRead && surface.mcpEnableWrite) {
+    const { overrides } = await surface.mcpEnableRead(dir);
+    for (const builtin of BUILTIN_MCP_SERVERS) {
+      const state = overrides[builtin.name];
+      if (state === 'enabled' || state === 'disabled') continue;
+      await surface.mcpEnableWrite(dir, builtin.name, 'enabled');
+    }
+  }
 }
 
 /** weave 写进内建仓库的机器本地文件：带本机凭据或纯运行期产物，永不进版本历史。 */
