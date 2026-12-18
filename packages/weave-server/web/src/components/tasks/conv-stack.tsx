@@ -13,7 +13,8 @@ import { VizSegments } from './VisualizationFrame';
 /**
  * 过程输出叠层（扑克牌堆）：两条最终消息之间的连续 narration 段收纳成一叠。
  * 顶卡 = 当前段完整正文；下层卡边从**左侧**露出（横向牌堆，与翻页同轴），
- * 每 5 张隐藏卡露一层；左右滑动（触屏）/ hover 箭头（桌面）翻页；页码 `n/N` 跟动。
+ * 每 5 张隐藏卡露一层；左右滑动（触屏）/ hover 箭头（桌面）/ 聚焦后滚轮与
+ * 左右方向键翻页；页码 `n/N` 跟动。
  *
  * **数据层不动**：thread 保持扁平，分组只发生在渲染前（`stackUnitsOf`）；
  * 多选态整叠摊平（SessionMessages 负责），翻页位置是组件内部状态、不进 URL。
@@ -135,6 +136,9 @@ const EDGE_Y = 2;
 const EDGE_LAYERS = 4;
 /** 触屏翻页的滑动门槛（px；低于它算轻点/滚动）。 */
 const SWIPE_X = 48;
+/** 聚焦态滚轮翻页：累计位移门槛与单次翻页冷却（防触控板连续事件连跳）。 */
+const WHEEL_PAGE_PX = 24;
+const WHEEL_COOLDOWN_MS = 220;
 
 /** 隐藏卡数 → 露边层数（不足一批也给 1 层：叠层得有「底下还有」的示意）。 */
 function edgeLayersOf(n: number): number {
@@ -209,6 +213,10 @@ export function NarrationStack({
    *  面板重开时从 pageMemo 恢复上次读到的位置（atLatest 语义 = 恢复值是否为
    *  最新段，不是最新段就不自动跟流）。 */
   const [idx, setIdx] = useState(() => Math.min(pageMemo.get(group.key) ?? n - 1, n - 1));
+  const [focused, setFocused] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const wheelAccum = useRef(0);
+  const wheelLock = useRef(0);
   /** 流式跟进：新段到达且此前正贴着最新段 → 跟到新最新段；翻在历史段不动。 */
   const atLatest = useRef((pageMemo.get(group.key) ?? n - 1) >= n - 1);
   useEffect(() => {
@@ -237,6 +245,47 @@ export function NarrationStack({
   useEffect(() => {
     setIdx((prev) => Math.min(prev, n - 1));
   }, [n]);
+
+  const onFocus = (): void => setFocused(true);
+  const onBlur = (e: React.FocusEvent<HTMLDivElement>): void => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setFocused(false);
+      wheelAccum.current = 0;
+      wheelLock.current = 0;
+    }
+  };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (!focused || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      go(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      go(1);
+    }
+  };
+  // React 的 onWheel 在根上是 passive，preventDefault 拦不住滚动；聚焦时挂原生非 passive 监听。
+  useEffect(() => {
+    if (!focused) return;
+    const el = rootRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent): void => {
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = Date.now();
+      if (now < wheelLock.current) return;
+      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+      wheelAccum.current += delta * scale;
+      if (Math.abs(wheelAccum.current) < WHEEL_PAGE_PX) return;
+      go(wheelAccum.current > 0 ? 1 : -1);
+      wheelAccum.current = 0;
+      wheelLock.current = now + WHEEL_COOLDOWN_MS;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [focused, n]);
 
   /** 触屏滑动（仅 coarse 指针）：容器 touch-action: pan-y——横向手势归我们
    *  （浏览器不再把它当滚动接管、也就不会中途 pointercancel），纵向滚动照常
@@ -293,10 +342,15 @@ export function NarrationStack({
   const segOn = segPickedKeys?.has(seg.key) ?? false;
   return (
     <div
+      ref={rootRef}
       // 只挂 touch-pan-y：横向手势归 JS（浏览器不当滚动接管、不发 pointercancel），
       // 纵向滚动照常还给页面。不能再叠 touch-manipulation——产物 CSS 里它排在
       // pan-y 之后，touch-action: manipulation 会把 pan-y 整个覆盖掉（滑动失效根因）。
-      className={cn('flex touch-pan-y justify-start', selecting && 'select-none')}
+      className={cn('flex touch-pan-y justify-start outline-none', selecting && 'select-none')}
+      tabIndex={0}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={settle}
@@ -349,6 +403,7 @@ export function NarrationStack({
                   : 'border-edge/[0.1] bg-neutral-900',
               seg.rewound === true && 'border-dashed border-red-500/70',
               selecting && segOn && 'ring-1 ring-blue-500/40',
+              focused && 'border-sky-400/70 ring-2 ring-sky-500/40',
             )}
           >
             {pickable && (
