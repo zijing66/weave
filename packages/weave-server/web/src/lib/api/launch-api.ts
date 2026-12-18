@@ -65,16 +65,19 @@ export interface SandboxCapabilities {
 
 /** 按进程发现的预览目标（全机 CDP 浏览器、会话/实例进程树下的窗口与 web 服务）。 */
 export interface PreviewCandidate {
-  kind: 'cdp' | 'pid' | 'url';
-  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>`；传输时整串再编码）。 */
+  kind: 'cdp' | 'pid' | 'url' | 'desktop';
+  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>` / `desktop:<displayId>`；传输时整串再编码）。 */
   key: string;
   label: string;
   pid?: number;
   port?: number;
   url?: string;
+  displayId?: number;
   /** 轻量探测 / 采集器状态；缺省视为可用。 */
   status?: 'ok' | 'unavailable';
   reason?: string;
+  /** weave = 会话/实例进程树内；external = 全机其他窗口/进程。 */
+  origin?: 'weave' | 'external';
 }
 
 export const launchApi = {

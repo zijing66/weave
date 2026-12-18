@@ -19,16 +19,19 @@ export type ScreenDiscoverDeps = Pick<WeaveServerDeps, 'projects' | 'agentInstan
 const run = promisify(execFile);
 
 export interface PreviewCandidate {
-  kind: 'cdp' | 'pid' | 'url';
-  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>`，传输时整串再编码）。 */
+  kind: 'cdp' | 'pid' | 'url' | 'desktop';
+  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>` / `desktop:<displayId>`，传输时整串再编码）。 */
   key: string;
   label: string;
   pid?: number;
   port?: number;
   url?: string;
+  displayId?: number;
   /** 轻量探测结果；缺省视为可用。 */
   status?: 'ok' | 'unavailable';
   reason?: string;
+  /** weave = 会话/实例进程树内；external = 全机其他窗口/进程。 */
+  origin?: 'weave' | 'external';
 }
 
 interface ProcRow {
@@ -241,18 +244,32 @@ interface WindowRow {
   title: string;
   pid: number;
   minimized?: boolean;
+  capturable?: boolean;
 }
 
-/** 进程树里的可见窗口（sidecar 一次问全部根：窗口全量枚举很贵，逐根问会拖到几十秒）。 */
-async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
+interface DisplayRow {
+  id: number;
+  title: string;
+  primary?: boolean;
+}
+
+interface SidecarListResult {
+  windows: WindowRow[];
+  displays: DisplayRow[];
+}
+
+/** 全机可见窗口与显示器（含非 weave 进程树；老 sidecar 只认 roots，降级为只列进程树内窗口）。 */
+async function allWindows(roots: readonly number[]): Promise<SidecarListResult> {
   const binary = sidecarBinaryPath();
-  if (!binary || roots.length === 0) return [];
+  if (!binary) return { windows: [], displays: [] };
   const { spawn } = await import('node:child_process');
   const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'] });
   child.stdin.on('error', () => {});
   const found = new Map<number, WindowRow>();
   let buffer = Buffer.alloc(0);
-  let pending: ((windows: Array<{ id: number; title?: string; pid?: number; minimized?: boolean }>) => void) | null = null;
+  type RawWindow = { id: number; title?: string; pid?: number; minimized?: boolean; capturable?: boolean };
+  type RawDisplay = { id?: number; title?: string; primary?: boolean };
+  let pending: ((result: { windows: RawWindow[]; displays: RawDisplay[] }) => void) | null = null;
   child.stdout.on('data', (chunk: Buffer) => {
     buffer = Buffer.concat([buffer, chunk]);
     while (buffer.length >= 5) {
@@ -263,54 +280,70 @@ async function windowsUnder(roots: readonly number[]): Promise<WindowRow[]> {
       buffer = buffer.subarray(5 + len);
       if (kind !== 0) continue;
       try {
-        const msg = JSON.parse(body.toString('utf8')) as { type?: string; windows?: Array<{ id: number; title?: string; pid?: number; minimized?: boolean }> };
+        const msg = JSON.parse(body.toString('utf8')) as {
+          type?: string;
+          windows?: RawWindow[];
+          displays?: RawDisplay[];
+        };
         if (msg.type === 'windows') {
           const resolve = pending;
           pending = null;
-          resolve?.(msg.windows ?? []);
+          resolve?.({ windows: msg.windows ?? [], displays: msg.displays ?? [] });
         }
       } catch {
         // 忽略坏帧
       }
     }
   });
-  const ask = (timeoutMs: number): Promise<Array<{ id: number; title?: string; pid?: number; minimized?: boolean }> | null> =>
+  const ask = (timeoutMs: number): Promise<{ windows: RawWindow[]; displays: RawDisplay[] } | null> =>
     new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending = null;
         resolve(null);
       }, timeoutMs);
-      pending = (windows) => {
+      pending = (result) => {
         clearTimeout(timer);
-        resolve(windows);
+        resolve(result);
       };
-      // 老 sidecar 只认 pid（取首个根，降级不报错）。
-      child.stdin.write(`${JSON.stringify({ type: 'windows', pids: [...roots], pid: roots[0] })}\n`);
+      child.stdin.write(`${JSON.stringify({ type: 'windows', all: true, pids: [...roots], pid: roots[0] })}\n`);
     });
+  const displays: DisplayRow[] = [];
   try {
-    for (const w of (await ask(12_000)) ?? []) {
+    const result = await ask(12_000);
+    for (const w of result?.windows ?? []) {
       if (typeof w.pid !== 'number' || !w.pid || isDevtoolsWindow(w.title)) continue;
-      found.set(w.id, { id: w.id, title: w.title || `#${w.id}`, pid: w.pid, minimized: w.minimized === true });
+      found.set(w.id, {
+        id: w.id,
+        title: w.title || `#${w.id}`,
+        pid: w.pid,
+        minimized: w.minimized === true,
+        capturable: w.capturable !== false,
+      });
+    }
+    for (const d of result?.displays ?? []) {
+      if (typeof d.id !== 'number') continue;
+      displays.push({ id: d.id, title: d.title || `Display ${d.id}`, primary: d.primary === true });
     }
   } finally {
     child.stdin.end();
     setTimeout(() => child.kill(), 300).unref();
   }
-  return [...found.values()];
+  return { windows: [...found.values()], displays };
 }
 
 /** 发现可预览的目标（CDP 优先，其次窗口，最后 web 端口）。不给 projectId = 全机：
- *  CDP 浏览器全机扫（含 weave 之外起的），窗口/端口仍只认会话与实例进程树。 */
+ *  CDP 浏览器全机扫（含 weave 之外起的），窗口全机列（外部窗口标 origin=external），端口仍只认进程树。 */
 export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId?: number): Promise<PreviewCandidate[]> {
   const roots = await rootPids(deps, projectId);
   const hostWide = projectId === undefined;
   if (roots.length === 0 && !hostWide) return [];
   // 三份现扫互不依赖：并行跑（进程表 ~2s、窗口枚举 ~3s、端口表 ~0.1s）。
-  const [rows, ports, windows] = await Promise.all([
+  const [rows, ports, sidecar] = await Promise.all([
     listProcesses(),
     listeningPorts(),
-    desktopReady() && roots.length > 0 ? windowsUnder(roots) : Promise.resolve([]),
+    desktopReady() ? allWindows(roots) : Promise.resolve({ windows: [], displays: [] }),
   ]);
+  const windows = sidecar.windows;
   const tree = descendants(rows, roots);
   const byPid = new Map(rows.map((r) => [r.pid, r]));
 
@@ -325,6 +358,7 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
     const probe = await cdpProbe(port);
     if (probe.reachable && !probe.label) continue;
     cdpPids.add(pid);
+    const origin = tree.has(pid) ? 'weave' : 'external';
     if (!probe.reachable) {
       out.push({
         kind: 'cdp',
@@ -334,16 +368,36 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
         port,
         status: 'unavailable',
         reason: 'cdp-unreachable',
+        origin,
       });
       continue;
     }
-    out.push({ kind: 'cdp', key: `cdp:${port}`, label: probe.label!, pid, port });
+    out.push({ kind: 'cdp', key: `cdp:${port}`, label: probe.label!, pid, port, origin });
+  }
+
+  if (desktopReady()) {
+    const displays = [...sidecar.displays].sort((a, b) => Number(b.primary === true) - Number(a.primary === true));
+    if (displays.length > 0) {
+      for (const d of displays) {
+        out.push({
+          kind: 'desktop',
+          key: `desktop:${d.id}`,
+          label: d.title,
+          displayId: d.id,
+        });
+      }
+    } else {
+      out.push({ kind: 'desktop', key: 'desktop', label: 'Desktop' });
+    }
   }
 
   const windowPids = new Set<number>();
-  const orderedWindows = [...windows].sort(
-    (a, b) => Number(a.minimized === true) - Number(b.minimized === true),
-  );
+  const orderedWindows = [...windows]
+    .map((w) => ({ ...w, origin: tree.has(w.pid) ? ('weave' as const) : ('external' as const) }))
+    .sort((a, b) => {
+      if (a.origin !== b.origin) return a.origin === 'weave' ? -1 : 1;
+      return Number(a.minimized === true) - Number(b.minimized === true);
+    });
   for (const w of orderedWindows) {
     if (cdpPids.has(w.pid) || windowPids.has(w.pid)) continue;
     windowPids.add(w.pid);
@@ -352,7 +406,12 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
       key: `pid:${w.pid}`,
       label: w.title,
       pid: w.pid,
-      ...(w.minimized ? { status: 'unavailable' as const, reason: 'window-minimized' } : {}),
+      origin: w.origin,
+      ...(w.minimized
+        ? { status: 'unavailable' as const, reason: 'window-minimized' }
+        : w.capturable === false
+          ? { status: 'unavailable' as const, reason: 'capture-unavailable' }
+          : {}),
     });
   }
 
@@ -367,7 +426,7 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
     for (const hit of probed) {
       if (!hit) continue;
       const url = `http://127.0.0.1:${hit.port}/`;
-      out.push({ kind: 'url', key: `url:${url}`, label: url, pid: hit.pid, port: hit.port, url });
+      out.push({ kind: 'url', key: `url:${url}`, label: url, pid: hit.pid, port: hit.port, url, origin: 'weave' });
     }
   }
   return out;

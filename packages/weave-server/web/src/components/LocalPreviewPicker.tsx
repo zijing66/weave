@@ -29,7 +29,13 @@ export function LocalPreviewPicker({
   }, [open]);
 
   const kindLabel = (kind: PreviewCandidate['kind']): string =>
-    kind === 'cdp' ? t('preview.kindBrowser') : kind === 'url' ? t('preview.kindWeb') : t('preview.kindWindow');
+    kind === 'cdp'
+      ? t('preview.kindBrowser')
+      : kind === 'url'
+        ? t('preview.kindWeb')
+        : kind === 'desktop'
+          ? t('preview.kindDesktop')
+          : t('preview.kindWindow');
 
   return (
     <PreviewPickerDialog
@@ -48,7 +54,13 @@ export function LocalPreviewPicker({
           ) : (
             <Monitor className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
           ),
-        label: c.label,
+        label:
+          c.kind === 'desktop'
+            ? c.displayId !== undefined
+              ? `${t('preview.desktop')} · ${c.label}`
+              : t('preview.desktop')
+            : c.label,
+        tag: c.origin === 'external' ? t('preview.externalWindow') : undefined,
         meta: kindLabel(c.kind),
         status: c.status ?? 'ok',
         statusText:

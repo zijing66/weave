@@ -14,12 +14,13 @@ export type CaptureStatus = 'starting' | 'streaming' | 'stalled' | 'failed' | 'c
 /** browser = 自起 headless 浏览器；cdp = 附着已有浏览器的调试口；desktop = 窗口。 */
 export type ScreenSource = 'browser' | 'cdp' | 'desktop';
 
-/** 预览目标：launch 实例，或按进程发现的 pid / CDP 口 / URL。 */
+/** 预览目标：launch 实例，或按进程发现的 pid / CDP 口 / URL / 整个桌面。 */
 export type ScreenTargetSpec =
   | { kind: 'instance'; instanceId: string }
   | { kind: 'pid'; pid: number }
   | { kind: 'cdp'; port: number }
-  | { kind: 'url'; url: string };
+  | { kind: 'url'; url: string }
+  | { kind: 'desktop'; displayId?: number };
 
 /** 目标的稳定键（registry 的账键 = projectId + 它）。 */
 export function targetKeyOf(spec: ScreenTargetSpec): string {
@@ -32,6 +33,8 @@ export function targetKeyOf(spec: ScreenTargetSpec): string {
       return `cdp:${spec.port}`;
     case 'url':
       return `url:${spec.url}`;
+    case 'desktop':
+      return spec.displayId !== undefined ? `desktop:${spec.displayId}` : 'desktop';
   }
 }
 

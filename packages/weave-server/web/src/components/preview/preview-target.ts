@@ -9,6 +9,7 @@ export const PREVIEW_SOURCE_OF: Record<PreviewCandidate['kind'], PreviewSource> 
   cdp: 'cdp',
   pid: 'desktop',
   url: 'browser',
+  desktop: 'desktop',
 };
 
 /** 本机可预览候选 → 画面目标（键与传输方式在此一次定死）。 */

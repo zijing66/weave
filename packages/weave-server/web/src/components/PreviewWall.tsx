@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Monitor, Plus, X } from 'lucide-react';
+import { Copy, ExternalLink, Monitor, Plus, Square, X } from 'lucide-react';
 import { ScreenPane } from '@/components/ScreenPane';
 import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
 import { getPreviewTargets } from '@/lib/preview-targets-store';
@@ -44,6 +44,7 @@ import { useUiMode } from '@/lib/ui-mode';
 import { useToast } from '@/components/Toast';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
+import { FloatingWindow } from '@/components/ui/floating-window';
 
 /**
  * 实时画面墙（监控大屏）：全机可预览目标统一在这里看，不绑项目/会话。
@@ -72,6 +73,22 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const state = usePreviewWall();
   const { show } = useToast();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [opacity, setOpacity] = useState(() => {
+    try {
+      const raw = Number(localStorage.getItem('weave:preview-wall-window:opacity'));
+      if (Number.isFinite(raw) && raw >= 30 && raw <= 100) return Math.round(raw);
+    } catch {
+      // 坏值回默认
+    }
+    return 100;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('weave:preview-wall-window:opacity', String(opacity));
+    } catch {
+      // 隐私模式禁写
+    }
+  }, [opacity]);
   const holder = useRef<HTMLDivElement | null>(null);
   const geo = useMemo(() => (state.layout ? layoutGeometry(state.layout) : null), [state.layout]);
 
@@ -239,105 +256,161 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     </button>
   );
 
-  return (
-    <Overlay
-      open
-      onClose={closePreviewWall}
-      dismissible={false}
-      backdrop="bg-neutral-950/95"
-      zIndex={60}
-      containerClassName="inset-0 z-[60] flex flex-col p-2 sm:p-4"
-      className="flex min-h-0 flex-1 flex-col"
-    >
-      <header className="flex shrink-0 items-center gap-2 pb-2">
-        <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
-        <span className="truncate text-sm font-semibold text-neutral-200">{t('preview.wallTitle')}</span>
-        {addButton}
-        {state.pending.length > 0 && (
+  const header = (controls?: { maximized: boolean; toggleMaximize: () => void }) => (
+    <>
+      <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
+      <span className="min-w-0 truncate text-sm font-semibold text-neutral-200">{t('preview.wallTitle')}</span>
+      {addButton}
+      {state.pending.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            const target = state.pending[0];
+            if (!target) return;
+            const result = addPreviewTarget(target, { gesture: true });
+            if (result.reason === 'blocked') {
+              show('error', t('preview.popoutBlocked'));
+              return;
+            }
+            if (!result.ok && result.reason !== 'duplicate') return;
+            takePendingPreviewTarget();
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-200 transition-colors hover:bg-amber-500/20"
+        >
+          {t('preview.pending', { n: state.pending.length })}
+        </button>
+      )}
+      <span className="flex-1" />
+      {!standalone && (
+        <span className="flex shrink-0 items-center gap-1.5" data-no-drag>
+          <span className="text-10 text-neutral-500">{t('preview.opacity')}</span>
+          <input
+            type="range"
+            min={30}
+            max={100}
+            step={5}
+            value={opacity}
+            onChange={(e) => setOpacity(Number(e.target.value))}
+            aria-label={t('preview.opacity')}
+            className="h-1 w-16 cursor-pointer accent-blue-500"
+          />
+          <span className="w-7 text-right font-mono text-10 text-neutral-400">{opacity}%</span>
+        </span>
+      )}
+      {!standalone && (
+        <Tooltip label={t('preview.popout')} side="bottom">
           <button
             type="button"
-            onClick={() => {
-              const target = state.pending[0];
-              if (!target) return;
-              const result = addPreviewTarget(target, { gesture: true });
-              if (result.reason === 'blocked') {
-                show('error', t('preview.popoutBlocked'));
-                return;
-              }
-              if (!result.ok && result.reason !== 'duplicate') return;
-              takePendingPreviewTarget();
-            }}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-200 transition-colors hover:bg-amber-500/20"
-          >
-            {t('preview.pending', { n: state.pending.length })}
-          </button>
-        )}
-        <span className="flex-1" />
-        {!standalone && (
-          <Tooltip label={t('preview.popout')} side="bottom">
-            <button
-              type="button"
-              aria-label={t('preview.popout')}
-              onClick={popout}
-              className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
-            >
-              <ExternalLink className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        )}
-        <Tooltip label={standalone ? t('preview.closeWindow') : t('preview.closeWall')} side="bottom">
-          <button
-            type="button"
-            aria-label={standalone ? t('preview.closeWindow') : t('preview.closeWall')}
-            onClick={() => {
-              if (standalone) {
-                closePreviewWall();
-                window.close();
-              } else {
-                closePreviewWall();
-              }
-            }}
+            aria-label={t('preview.popout')}
+            onClick={popout}
             className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
           >
-            <X className="h-4 w-4" />
+            <ExternalLink className="h-4 w-4" />
           </button>
         </Tooltip>
-      </header>
-      <PaneLayoutGrid
-        layout={state.layout}
-        holderRef={holder}
-        onAdjustWeights={(path, index, delta) => adjustPreviewWeights(path, index, delta)}
-        paneProps={(paneId) => ({
-          onPointerDown: (e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            if (e.clientY - box.top <= 34) beginDrag(paneId, e);
-          },
-          onPointerMove: (e) => onDragMove(paneId, e),
-          onPointerUp: (e) => onDragEnd(paneId, e),
-          onPointerCancel: (e) => onDragEnd(paneId, e),
-        })}
-        paneClassName={() =>
-          'rounded-lg border-2 border-neutral-500/80 bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8)]'
-        }
-        dragPaneId={drag?.paneId ?? null}
-        dragOver={drag?.over ?? null}
-        dragLabel={drag ? state.panes[drag.paneId]?.label : undefined}
-        remoteHit={remoteHit}
-        renderPane={(_rect, paneId) => {
-          const target = state.panes[paneId];
-          if (!target) return null;
-          return <ScreenPane target={target} onClose={() => removePreviewPane(paneId)} />;
-        }}
-        empty={
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-neutral-500">
-            <Monitor className="h-8 w-8 text-neutral-700" />
-            <p className="px-4 text-center text-xs">{t('preview.wallEmpty')}</p>
-            {addButton}
-          </div>
-        }
-      />
+      )}
+      {controls && (
+        <Tooltip label={controls.maximized ? t('app.restoreWindow') : t('app.maximizeWindow')} side="bottom">
+          <button
+            type="button"
+            aria-label={controls.maximized ? t('app.restoreWindow') : t('app.maximizeWindow')}
+            onClick={controls.toggleMaximize}
+            className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+          >
+            {controls.maximized ? <Copy className="h-4 w-4" /> : <Square className="h-4 w-4" />}
+          </button>
+        </Tooltip>
+      )}
+      <Tooltip label={standalone ? t('preview.closeWindow') : t('preview.closeWall')} side="bottom">
+        <button
+          type="button"
+          aria-label={standalone ? t('preview.closeWindow') : t('preview.closeWall')}
+          onClick={() => {
+            if (standalone) {
+              closePreviewWall();
+              window.close();
+            } else {
+              closePreviewWall();
+            }
+          }}
+          className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </Tooltip>
+    </>
+  );
+
+  const wall = (
+    <PaneLayoutGrid
+      layout={state.layout}
+      holderRef={holder}
+      onAdjustWeights={(path, index, delta) => adjustPreviewWeights(path, index, delta)}
+      paneProps={(paneId) => ({
+        onPointerDown: (e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          if (e.clientY - box.top <= 34) beginDrag(paneId, e);
+        },
+        onPointerMove: (e) => onDragMove(paneId, e),
+        onPointerUp: (e) => onDragEnd(paneId, e),
+        onPointerCancel: (e) => onDragEnd(paneId, e),
+      })}
+      paneClassName={() =>
+        'rounded-lg border-2 border-neutral-500/80 bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8)]'
+      }
+      dragPaneId={drag?.paneId ?? null}
+      dragOver={drag?.over ?? null}
+      dragLabel={drag ? state.panes[drag.paneId]?.label : undefined}
+      remoteHit={remoteHit}
+      renderPane={(_rect, paneId) => {
+        const target = state.panes[paneId];
+        if (!target) return null;
+        return <ScreenPane target={target} onClose={() => removePreviewPane(paneId)} />;
+      }}
+      empty={
+        <div className="flex h-full flex-col items-center justify-center gap-3 text-neutral-500">
+          <Monitor className="h-8 w-8 text-neutral-700" />
+          <p className="px-4 text-center text-xs">{t('preview.wallEmpty')}</p>
+          {addButton}
+        </div>
+      }
+    />
+  );
+
+  if (standalone) {
+    return (
+      <Overlay
+        open
+        onClose={closePreviewWall}
+        dismissible={false}
+        backdrop="bg-neutral-950/95"
+        zIndex={60}
+        containerClassName="inset-0 z-[60] flex flex-col p-2 sm:p-4"
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <header className="flex shrink-0 items-center gap-2 pb-2">{header()}</header>
+        {wall}
+        <LocalPreviewPicker open={pickerOpen} onPick={add} onClose={() => setPickerOpen(false)} />
+      </Overlay>
+    );
+  }
+
+  return (
+    <FloatingWindow
+      open
+      onClose={closePreviewWall}
+      storageKey="weave:preview-wall-window"
+      defaultSize={{ w: 1180, h: 760 }}
+      minSize={{ w: 360, h: 260 }}
+      fullscreen={layout === 'mobile'}
+      zIndex={60}
+      backdrop="bg-black/50"
+      opacity={opacity / 100}
+      header={header}
+    >
+      <div className="flex min-h-0 flex-1 flex-col p-2 sm:p-3">{wall}</div>
       <LocalPreviewPicker open={pickerOpen} onPick={add} onClose={() => setPickerOpen(false)} />
-    </Overlay>
+    </FloatingWindow>
   );
 }
 

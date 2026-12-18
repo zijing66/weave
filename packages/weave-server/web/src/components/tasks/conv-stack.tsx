@@ -567,10 +567,11 @@ export function NarrationStack({
               )}
             </span>
             {active ? (
+            // 展开态归整叠：翻页后保持同一展开/收起态
             <Collapsible
               text={seg.text}
-              open={isOpen(seg.key)}
-              onToggle={() => toggleOpen(seg.key)}
+              open={isOpen(group.key)}
+              onToggle={() => toggleOpen(group.key)}
               disabled={selecting}
               centerShift={-(edgeLayersOf(n) * EDGE_X) / 2}
             >

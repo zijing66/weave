@@ -27,6 +27,11 @@ describe('预览目标构造', () => {
     const pid = screenTargetOfCandidate({ key: 'pid:42', label: 'Window', kind: 'pid' });
     expect(pid.source).toBe('desktop');
     expect(pid.transport).toBeUndefined();
+
+    const desktop = screenTargetOfCandidate({ key: 'desktop', label: 'Desktop', kind: 'desktop' });
+    expect(desktop.source).toBe('desktop');
+    expect(desktop.transport).toBeUndefined();
+    expect(targetKeyOf(desktop)).toBe('|0|desktop');
   });
 
   it('远程实例带 peerId 且键形按 peer 区分', () => {
@@ -54,6 +59,7 @@ describe('预览目标构造', () => {
     expect(previewUnavailableKey('Debug port is not reachable')).toBe('preview.unavailableCdp');
     expect(previewUnavailableKey('Target process is not running')).toBe('preview.unavailableProcess');
     expect(previewUnavailableKey('capture-failed: boom')).toBe('preview.unavailableCapture');
+    expect(previewUnavailableKey('capture-unavailable')).toBe('preview.unavailableCapture');
     expect(previewUnavailableKey('No supported browser found')).toBe('preview.unavailableBrowser');
     expect(previewUnavailableKey('something else')).toBe('preview.unavailable');
 

@@ -46,6 +46,8 @@ interface OverlayProps {
   closeOnBackdrop?: boolean;
   /** 拦下从门户冒泡到 React 父链的合成事件（嵌在别的弹层里时用）。 */
   stopPropagation?: boolean;
+  /** 非模态浮层：不抢焦点、不拦 Esc/返回键、不铺遮罩（由调用方控制 pointer-events）。 */
+  modal?: boolean;
   children: ReactNode;
 }
 
@@ -63,15 +65,16 @@ export function Overlay({
   dismissible = true,
   closeOnBackdrop = dismissible,
   stopPropagation = false,
+  modal = true,
   children,
 }: OverlayProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  useBackPop(open && dismissible, () => {
+  useBackPop(open && dismissible && modal, () => {
     onClose();
     return true;
   });
   useEffect(() => {
-    if (!open || !dismissible) return;
+    if (!open || !dismissible || !modal) return;
     const pop = escStack.push(onClose);
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return;
@@ -82,9 +85,9 @@ export function Overlay({
       window.removeEventListener('keydown', onKey);
       pop();
     };
-  }, [open, onClose, dismissible]);
+  }, [open, onClose, dismissible, modal]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || !modal) return;
     const root = rootRef.current;
     if (!root) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -129,15 +132,15 @@ export function Overlay({
       if (at >= 0) focusStack.splice(at, 1);
       if (previous && previous.isConnected) previous.focus({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, modal]);
   if (!open) return null;
 
-  const backdropClass = backdrop === true ? 'bg-black/60' : backdrop || null;
+  const backdropClass = modal ? (backdrop === true ? 'bg-black/60' : backdrop || null) : null;
   return createPortal(
     <div
       ref={rootRef}
-      role="dialog"
-      aria-modal="true"
+      role={modal ? 'dialog' : undefined}
+      aria-modal={modal ? 'true' : undefined}
       className={cn('fixed', containerClassName ?? 'overlay-safe inset-0 flex items-center justify-center')}
       style={{ zIndex }}
       onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}

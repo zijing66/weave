@@ -27,8 +27,13 @@ export function isScreenUpgrade(pathname: string): boolean {
   return pathname === '/screen/ws' || pathname === '/screen/signal';
 }
 
-/** `target` 形：`pid:<pid>` / `cdp:<port>` / `url:<encoded>`；缺省回落 instanceId。 */
+/** `target` 形：`pid:<pid>` / `cdp:<port>` / `url:<encoded>` / `desktop` / `desktop:<displayId>`；缺省回落 instanceId。 */
 export function parseScreenTarget(raw: string, instanceId: string): ScreenTargetSpec | null {
+  if (raw === 'desktop') return { kind: 'desktop' };
+  if (raw.startsWith('desktop:')) {
+    const displayId = Number(raw.slice(8));
+    return Number.isInteger(displayId) && displayId >= 0 ? { kind: 'desktop', displayId } : null;
+  }
   if (raw.startsWith('pid:')) {
     const pid = Number(raw.slice(4));
     return Number.isInteger(pid) && pid > 0 ? { kind: 'pid', pid } : null;

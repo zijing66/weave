@@ -7,6 +7,7 @@ export interface PreviewPickerOption {
   key: string;
   icon?: ReactNode;
   label: string;
+  tag?: string;
   meta?: ReactNode;
   status?: 'ok' | 'unavailable';
   statusText?: string;
@@ -73,6 +74,9 @@ export function PreviewPickerDialog({
               >
                 {opt.icon}
                 <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                {opt.tag && (
+                  <span className="shrink-0 rounded bg-amber-500/10 px-1 text-10 text-amber-300">{opt.tag}</span>
+                )}
                 {opt.statusText && (
                   <span
                     className={cn(

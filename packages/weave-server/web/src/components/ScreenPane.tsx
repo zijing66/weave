@@ -310,8 +310,8 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
                 : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-black/95">
-      <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] bg-neutral-900/70 px-3 py-2">
+    <div className="flex h-full min-h-0 flex-col bg-black">
+      <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] bg-neutral-900 px-3 py-2">
         <Monitor className="h-4 w-4 shrink-0 text-neutral-300" />
         <span className="min-w-0 flex-1 truncate text-xs text-neutral-100">{target.label}</span>
         <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">

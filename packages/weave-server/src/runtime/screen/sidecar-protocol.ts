@@ -12,6 +12,7 @@ export interface WindowInfo {
   title: string;
   pid?: number;
   minimized?: boolean;
+  capturable?: boolean;
 }
 
 export interface SidecarEndpoint {
@@ -29,6 +30,7 @@ export interface SidecarMessage {
   message?: string;
   window?: { id?: number; pid?: number; title?: string } | null;
   windows?: WindowInfo[];
+  displays?: Array<{ id?: number; title?: string; primary?: boolean }>;
   candidates?: Array<{ id?: number; title?: string }>;
   state?: {
     rootPid?: number;

@@ -41,6 +41,7 @@ interface CaptureEntry {
   settings: { maxWidth: number; quality: number; fps: number };
   viewers: Map<string, ViewerState>;
   status: CaptureStatus;
+  failureDetail: string | null;
   pauseTimer: NodeJS.Timeout | null;
   killTimer: NodeJS.Timeout | null;
   tickTimer: NodeJS.Timeout | null;
@@ -123,6 +124,13 @@ export async function attachViewer(
   if (entry.viewers.size >= MAX_VIEWERS_PER_CAPTURE) {
     throw new ScreenError(429, 'too many viewers on this instance');
   }
+  if (entry.status === 'failed' || entry.status === 'closed') {
+    entries.delete(entry.key);
+    if (entry.tickTimer) clearInterval(entry.tickTimer);
+    if (entry.adaptTimer) clearInterval(entry.adaptTimer);
+    void entry.capture.destroy();
+    throw new ScreenError(502, entry.failureDetail ?? 'capture failed');
+  }
   if (entry.pauseTimer) {
     clearTimeout(entry.pauseTimer);
     entry.pauseTimer = null;
@@ -132,11 +140,6 @@ export async function attachViewer(
     entry.killTimer = null;
   }
   entry.viewers.set(viewer.id, { viewer, pending: false, latest: null });
-  if ((entry.status === 'failed' || entry.status === 'closed') && entry.capture === null) {
-    // 上一轮失败/已收且采集已销毁：重建（进程没了）。
-    entries.delete(entry.key);
-    return attachViewer(deps, projectId, key, spec, viewer);
-  }
   // 恒 resume：无观察者时采集被 pause，而 pause 不改 status（仍是 streaming），
   // 只按 status 判会让重新接上的观察端一帧都收不到。resume 自身幂等。
   void entry.capture.resume();
@@ -282,6 +285,10 @@ async function ensureEntry(
     if (!desktopReady()) throw new ScreenError(501, 'Window capture is unavailable on this platform');
     if (!pidAlive(spec.pid)) throw new ScreenError(409, 'Target process is not running');
     pid = spec.pid;
+  } else if (spec.kind === 'desktop') {
+    source = 'desktop';
+    if (!desktopReady()) throw new ScreenError(501, 'Window capture is unavailable on this platform');
+    pid = 0;
   } else if (spec.kind === 'cdp') {
     source = 'cdp';
     if (!(await portReachable(spec.port))) throw new ScreenError(409, 'Debug port is not reachable');
@@ -318,6 +325,7 @@ async function ensureEntry(
     settings: { maxWidth: sourceSettings.maxWidth, quality: sourceSettings.quality, fps: sourceSettings.fps },
     viewers: new Map(),
     status: 'starting',
+    failureDetail: null,
     pauseTimer: null,
     killTimer: null,
     tickTimer: null,
@@ -329,6 +337,8 @@ async function ensureEntry(
   };
   const onStatus = (status: CaptureStatus, detail?: string): void => {
     entry.status = status;
+    if (status === 'failed' || status === 'closed') entry.failureDetail = detail ?? status;
+    else if (status === 'starting' || status === 'streaming') entry.failureDetail = null;
     if (status === 'failed' || status === 'closed' || status === 'stalled') {
       setScreenTargetHealth(entry.instanceId, 'unavailable', detail ?? status);
     } else {
@@ -356,6 +366,7 @@ async function ensureEntry(
       (windows) => {
         for (const state of entry.viewers.values()) state.viewer.sendWindows?.(windows);
       },
+      spec.kind === 'desktop' ? spec.displayId : undefined,
     );
     entry.tickTimer = setInterval(() => {
       const capture = entry.capture as DesktopCapture;

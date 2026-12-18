@@ -154,19 +154,88 @@ fn capture_state_json(info: &Arc<Mutex<CaptureInfo>>) -> Value {
     })
 }
 
+fn window_value(t: &Target) -> Option<Value> {
+    let Target::Window(w) = t else { return None };
+    #[cfg(target_os = "windows")]
+    let capturable = matches!(platform::window_content_size(t), Some((width, height)) if width > 0 && height > 0);
+    #[cfg(not(target_os = "windows"))]
+    let capturable = true;
+    Some(json!({
+        "id": w.id,
+        "title": w.title,
+        "pid": platform::window_pid(t),
+        "minimized": platform::window_minimized(t),
+        "capturable": capturable,
+    }))
+}
+
 fn windows_json(roots: &[u32]) -> Vec<Value> {
     candidate_windows(roots)
         .into_iter()
-        .map(|(_, t)| {
-            let Target::Window(w) = &t else { return json!(null) };
-            json!({
-                "id": w.id,
-                "title": w.title,
-                "pid": platform::window_pid(&t),
-                "minimized": platform::window_minimized(&t),
-            })
-        })
+        .filter_map(|(_, t)| window_value(&t))
         .collect()
+}
+
+fn is_ignored_window_title(title: &str) -> bool {
+    matches!(
+        title.trim(),
+        "Microsoft Text Input Application"
+            | "Windows Input Experience"
+            | "Program Manager"
+            | "程序管理器"
+            | "weave-pet-window"
+            | "Weave Dashboard"
+    )
+}
+
+/// 全机可见窗口（非 weave 进程树也列，供选择器标记「非 weave 启动」）。
+fn all_windows_from(targets: &[Target]) -> Vec<Value> {
+    let mut found: Vec<(u64, Target)> = Vec::new();
+    for target in targets {
+        let Target::Window(w) = target else { continue };
+        if is_devtools_title(&w.title) || is_ignored_window_title(&w.title) || w.title.trim().is_empty() {
+            continue;
+        }
+        if platform::window_pid(target).is_none() {
+            continue;
+        }
+        let area = platform::window_area(target);
+        if area == 0 {
+            continue;
+        }
+        found.push((area, target.clone()));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().filter_map(|(_, t)| window_value(&t)).collect()
+}
+
+fn display_value(t: &Target, primary: Option<u32>) -> Option<Value> {
+    let Target::Display(d) = t else { return None };
+    Some(json!({
+        "id": d.id,
+        "title": d.title,
+        "primary": primary == Some(d.id),
+    }))
+}
+
+fn displays_from(targets: &[Target]) -> Vec<Value> {
+    let primary = platform::primary_display_id();
+    let mut out: Vec<Value> = targets.iter().filter_map(|t| display_value(t, primary)).collect();
+    out.sort_by_key(|v| if v["primary"].as_bool().unwrap_or(false) { 0 } else { 1 });
+    out
+}
+
+fn all_windows_and_displays() -> (Vec<Value>, Vec<Value>) {
+    let targets = scap::get_all_targets();
+    (all_windows_from(&targets), displays_from(&targets))
+}
+
+fn windows_for_msg(msg: &Value) -> (Vec<Value>, Vec<Value>) {
+    if msg["all"].as_bool().unwrap_or(false) {
+        all_windows_and_displays()
+    } else {
+        (windows_json(&roots_from_msg(msg)), Vec::new())
+    }
 }
 
 fn roots_from_msg(msg: &Value) -> Vec<u32> {
@@ -213,17 +282,18 @@ fn run_stdio() {
                 apply_config(&config, &msg);
                 let pid = msg["pid"].as_u64().unwrap_or(0) as u32;
                 let prefer = msg["windowId"].as_u64().map(|v| v as u32);
+                let display_id = msg["displayId"].as_u64().map(|v| v as u32);
                 {
                     let mut guard = info.lock().unwrap();
                     guard.root_pid = Some(pid);
                     guard.selected = None;
                     guard.candidates.clear();
                 }
-                capture = Some(start_capture(pid, prefer, config.clone(), Some(info.clone())));
+                capture = Some(start_capture(pid, prefer, display_id, config.clone(), Some(info.clone())));
             }
             "windows" => {
-                let roots = roots_from_msg(&msg);
-                emit_json(json!({ "type": "windows", "windows": windows_json(&roots) }));
+                let (windows, displays) = windows_for_msg(&msg);
+                emit_json(json!({ "type": "windows", "windows": windows, "displays": displays }));
             }
             "config" => apply_config(&config, &msg),
             "pause" => config.paused.store(true, Ordering::Relaxed),
@@ -334,17 +404,18 @@ fn run_server(data_dir: String, instance_id: String) {
                             apply_config(&config, &msg);
                             let pid = msg["pid"].as_u64().unwrap_or(0) as u32;
                             let prefer = msg["windowId"].as_u64().map(|v| v as u32);
+                            let display_id = msg["displayId"].as_u64().map(|v| v as u32);
                             {
                                 let mut guard = info.lock().unwrap();
                                 guard.root_pid = Some(pid);
                                 guard.selected = None;
                                 guard.candidates.clear();
                             }
-                            capture = Some(start_capture(pid, prefer, config.clone(), Some(info.clone())));
+                            capture = Some(start_capture(pid, prefer, display_id, config.clone(), Some(info.clone())));
                         }
                         "windows" => {
-                            let roots = roots_from_msg(&msg);
-                            emit_json(json!({ "type": "windows", "windows": windows_json(&roots) }));
+                            let (windows, displays) = windows_for_msg(&msg);
+                            emit_json(json!({ "type": "windows", "windows": windows, "displays": displays }));
                         }
                         "config" => apply_config(&config, &msg),
                         "pause" => config.paused.store(true, Ordering::Relaxed),
@@ -445,6 +516,7 @@ impl CaptureHandle {
 fn start_capture(
     root_pid: u32,
     prefer: Option<u32>,
+    display_id: Option<u32>,
     config: Arc<Config>,
     info: Option<Arc<Mutex<CaptureInfo>>>,
 ) -> CaptureHandle {
@@ -459,7 +531,7 @@ fn start_capture(
         // scap 内部多处 unwrap（start_capture 在断开的会话里会 panic）：整段兜住，
         // 把 panic 变成结构化失败面，不让线程静默死掉。
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_capture(root_pid, prefer, config, capture_stop, capture_picked, info);
+            run_capture(root_pid, prefer, display_id, config, capture_stop, capture_picked, info);
         }));
         if let Err(payload) = result {
             emit_json(json!({ "type": "error", "code": "capture-failed", "message": panic_message(&payload) }));
@@ -495,17 +567,56 @@ fn start_capture(
 fn run_capture(
     root_pid: u32,
     prefer: Option<u32>,
+    display_id: Option<u32>,
     config: Arc<Config>,
     stop: Arc<AtomicBool>,
     picked: Arc<Mutex<Option<u32>>>,
     info: Option<Arc<Mutex<CaptureInfo>>>,
 ) {
-    let candidates = candidate_windows(&[root_pid]);
-    let target = prefer
-        .and_then(|id| candidates.iter().find(|(_, t)| matches!(t, Target::Window(w) if w.id == id)))
-        .or_else(|| candidates.first())
-        .map(|(_, t)| t.clone());
-    if let Some(Target::Window(w)) = &target {
+    let desktop = root_pid == 0;
+    let candidates = if desktop {
+        Vec::new()
+    } else {
+        candidate_windows(&[root_pid])
+    };
+    let target = if desktop {
+        if cfg!(target_os = "linux") {
+            None
+        } else {
+            let displays: Vec<Target> = scap::get_all_targets()
+                .into_iter()
+                .filter(|t| matches!(t, Target::Display(_)))
+                .collect();
+            display_id
+                .and_then(|id| displays.iter().find(|t| matches!(t, Target::Display(d) if d.id == id)).cloned())
+                .or_else(|| displays.into_iter().next())
+        }
+    } else {
+        prefer
+            .and_then(|id| candidates.iter().find(|(_, t)| matches!(t, Target::Window(w) if w.id == id)))
+            .or_else(|| candidates.first())
+            .map(|(_, t)| t.clone())
+    };
+    if let Some(Target::Display(d)) = &target {
+        let selected_window = json!({
+            "id": d.id,
+            "displayId": d.id,
+            "pid": null,
+            "title": d.title,
+            "desktop": true,
+        });
+        if let Some(info) = &info {
+            let mut guard = info.lock().unwrap();
+            guard.root_pid = Some(root_pid);
+            guard.selected = Some(selected_window.clone());
+            guard.candidates.clear();
+        }
+        emit_json(json!({
+            "type": "selected",
+            "window": selected_window,
+            "candidates": [],
+        }));
+    } else if let Some(Target::Window(w)) = &target {
         *picked.lock().unwrap() = Some(w.id);
         let others: Vec<Value> = candidates
             .iter()
@@ -701,25 +812,33 @@ fn run_capture_windows(
     stop: Arc<AtomicBool>,
 ) -> Result<(), String> {
     use windows_capture::capture::GraphicsCaptureApiHandler;
+    use windows_capture::monitor::Monitor;
     use windows_capture::settings::{ColorFormat, CursorCaptureSettings, DrawBorderSettings, Settings};
     use windows_capture::window::Window;
 
-    let Target::Window(w) = target else {
-        return Err("not a window target".into());
-    };
     let (tx, rx) = mpsc::sync_channel::<Frame>(1);
-    let settings = Settings::new(
-        Window::from_raw_hwnd(w.raw_handle.0),
-        CursorCaptureSettings::WithCursor,
-        DrawBorderSettings::Default,
-        ColorFormat::Bgra8,
-        WinFlags {
-            tx,
-            config: config.clone(),
-            last: Instant::now(),
-        },
-    );
-    let control = WinHandler::start_free_threaded(settings).map_err(|e| e.to_string())?;
+    let flags = || WinFlags {
+        tx: tx.clone(),
+        config: config.clone(),
+        last: Instant::now(),
+    };
+    let control = match target {
+        Target::Window(w) => WinHandler::start_free_threaded(Settings::new(
+            Window::from_raw_hwnd(w.raw_handle.0),
+            CursorCaptureSettings::WithCursor,
+            DrawBorderSettings::Default,
+            ColorFormat::Bgra8,
+            flags(),
+        )),
+        Target::Display(d) => WinHandler::start_free_threaded(Settings::new(
+            Monitor::from_raw_hmonitor(d.raw_handle.0),
+            CursorCaptureSettings::WithCursor,
+            DrawBorderSettings::Default,
+            ColorFormat::Bgra8,
+            flags(),
+        )),
+    }
+    .map_err(|e| e.to_string())?;
     let mut control = Some(control);
     let mut error: Option<String> = None;
     while !stop.load(Ordering::Relaxed) {
@@ -893,6 +1012,12 @@ mod platform {
         let Target::Window(w) = target else { return false };
         unsafe { IsIconic(w.raw_handle).as_bool() }
     }
+
+    pub fn primary_display_id() -> Option<u32> {
+        windows_capture::monitor::Monitor::primary()
+            .ok()
+            .map(|m| m.as_raw_hmonitor() as u32)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -942,6 +1067,10 @@ mod platform {
         let height = dict.find(&key_h).and_then(|n| n.to_i64()).unwrap_or(0).max(0) as u64;
         width * height
     }
+
+    pub fn primary_display_id() -> Option<u32> {
+        Some(unsafe { core_graphics_helmer_fork::display::CGMainDisplayID() })
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -962,5 +1091,9 @@ mod platform {
 
     pub fn window_minimized(_target: &Target) -> bool {
         false
+    }
+
+    pub fn primary_display_id() -> Option<u32> {
+        None
     }
 }
