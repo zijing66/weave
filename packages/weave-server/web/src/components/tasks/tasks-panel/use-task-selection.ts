@@ -4,6 +4,7 @@ import { useBackPop } from '@/lib/back-pop';
 import { byActivity } from '../SessionList';
 import type { SessionStatus } from '../session-status';
 import { useArchivedPull } from './use-archived-pull';
+import { consumeShareOpenIntent } from '@/lib/share-target';
 
 export function useTaskSelection({
   projectId,
@@ -83,6 +84,13 @@ export function useTaskSelection({
       window.setTimeout(() => setHighlightId((cur) => (cur === next ? null : cur)), 3000);
     }
   }, [projectId, initialSessionId]);
+
+  // 系统分享落地页选中会话后，移动端要直接展开该会话的右栏抽屉。
+  useEffect(() => {
+    if (!selectedId) return;
+    if (!consumeShareOpenIntent(selectedId)) return;
+    if (!isDesktop) setPaneOpen(true);
+  }, [selectedId, isDesktop]);
 
   // 会话列表就绪后补默认选中（初始选中会话优先；用户点击后 prev 非空，不再覆盖）。
   // 「最新」= 活动序第一条（lastSeenAt 倒序），与服务端列表的 created_at 序区分。

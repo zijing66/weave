@@ -249,6 +249,15 @@ async function handleRequest(
   // 不豁免：门内的路由，只有已登录用户能花机主的 key。
   if (await handleAiRoutes(req, res, deps, pathname)) return;
 
+  // 系统分享目标兜底：Service Worker 未接管时 POST 会直接落到 daemon，回落地页
+  // 并带错误码（不读正文，避免裸 404 JSON）。
+  if (pathname === '/share-target' && req.method === 'POST' && !viaApi) {
+    req.resume();
+    res.writeHead(303, { location: '/share-target?error=sw' });
+    res.end();
+    return;
+  }
+
   // 认证门（装 auth 才生效）：公开端点与真实静态文件豁免（isPublicRequest）；
   // 未认证的浏览器导航回 SPA 外壳（外壳不含数据，应用加载后 API 401 进登录页），
   // 其余一律要凭据——浏览器 fetch/SSE、CLI 全部走同一条判定。分享访客的

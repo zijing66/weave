@@ -25,6 +25,8 @@ import { Sidebar } from './sidebar';
 import { ProjectHeader } from './project-header';
 import { OnboardingBanner } from './onboarding-banner';
 import { GlobalModals } from './global-modals';
+import { ShareTargetModal } from '@/components/ShareTargetModal';
+import { markShareOpenIntent, queueSharedFiles } from '@/lib/share-target';
 import { RpgChunkFallback } from './rpg-chunk-fallback';
 import { useDashboardNavigation } from './use-dashboard-route';
 import { useDashboardData } from './use-dashboard-data';
@@ -194,6 +196,29 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     selectedFile,
     drawerSkill,
   });
+
+  const handleSharePick = useCallback(
+    (sessionId: string, files: File[], shareId: string): boolean => {
+      const row = allSessions?.find((s) => s.sessionId === sessionId);
+      const project =
+        row?.projectId != null ? projects.find((p) => p.id === row.projectId) : undefined;
+      if (!row || row.projectId == null || !project || project.hidden || project.archivedAt) {
+        show('error', t('shareTarget.noProject'));
+        return false;
+      }
+      queueSharedFiles(sessionId, files, shareId);
+      markShareOpenIntent(sessionId);
+      navigate(
+        { kind: 'project', projectId: row.projectId, category: 'tasks', sessionId },
+        { replace: true },
+      );
+      return true;
+    },
+    [allSessions, projects, show, t],
+  );
+  const closeShareTarget = useCallback(() => {
+    navigate({ kind: 'global', category: 'tasks' }, { replace: true });
+  }, []);
 
   const selectCategory = useCallback(
     (c: MainCategory) => {
@@ -489,6 +514,15 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
       </div>
 
       <GlobalModals dialogs={dialogs} projects={projects} selected={nav.selected} />
+      {parseRoute(path).kind === 'share-target' && (
+        <ShareTargetModal
+          sessions={allSessions}
+          projects={projects}
+          statuses={sessionStatuses}
+          onPick={handleSharePick}
+          onClose={closeShareTarget}
+        />
+      )}
       <InitHarnessDialogHost flow={initFlow} />
       <AddProjectDialog flow={addFlow} projects={projects} />
       <MoveProjectFlowHost flow={moveFlow} projects={projects} />

@@ -97,10 +97,16 @@ export function useDashboardNavigation({
   // 它就是唯一站得住的地方）。「还没选中任何东西」（无项目且非全局）只可能是开机
   // 这一瞬——其余每条导航路径都会把两者之一置上——所以导航之后这里不会复发。
   useEffect(() => {
+    if (!shellReady) return;
+    const route = parseRoute(path);
+    if (route.kind === 'share-target') {
+      if (!globalMode && !selected) selectGlobal();
+      return;
+    }
     // 等列表落了定再落点：有项目时锚点要用它（0 号占位取不到插件/MCP/更新）
-    if (globalMode || selected || !shellReady) return;
+    if (globalMode || selected) return;
     // 深链还在落（地址已经指明去哪）就别抢，否则刷新 /p/3/tasks 会被拽回全局
-    if (parseRoute(path).kind !== 'none') return;
+    if (route.kind !== 'none') return;
     selectGlobal();
     navigate({ kind: 'global', category: mainCategory }, { replace: true });
   }, [globalMode, selected, shellReady, selectGlobal, path, mainCategory]);
@@ -110,7 +116,7 @@ export function useDashboardNavigation({
   useEffect(() => {
     if (!shellReady) return;
     const route = parseRoute(path);
-    if (route.kind === 'none' || route.kind === 'pane-frame' || route.kind === 'preview-wall') return;
+    if (route.kind === 'none' || route.kind === 'pane-frame' || route.kind === 'preview-wall' || route.kind === 'share-target') return;
     if (route.kind === 'rpg') {
       setRpgMode(true);
       setGlobalMode(false);

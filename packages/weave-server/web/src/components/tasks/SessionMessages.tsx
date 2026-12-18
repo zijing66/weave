@@ -21,6 +21,7 @@ import { useConvQueue } from './use-conv-queue';
 import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
 import { attachedFilesFrom, type StagedFile } from './attach';
+import { subscribeSharedFiles, takeSharedFiles } from '@/lib/share-target';
 import { editsWindowOf } from './conv-model';
 import type { CmdInfo, CmdSigil } from './draft-editor';
 import { useConvCommands } from './use-conv-commands';
@@ -249,6 +250,24 @@ function SessionMessagesContent({
     newestQueuedId,
   });
   const { stageFiles, unstage, send } = queue;
+  const stageFilesRef = useRef(stageFiles);
+  stageFilesRef.current = stageFiles;
+  useEffect(() => {
+    if (poppedOut) return;
+    let cancelled = false;
+    const deliver = (): void => {
+      void takeSharedFiles(sessionId).then((files) => {
+        if (cancelled || files.length === 0) return;
+        stageFilesRef.current(files);
+      });
+    };
+    deliver();
+    const unsubscribe = subscribeSharedFiles(sessionId, deliver);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [sessionId, poppedOut]);
 
   // 会话控制面（执行模式/模型/effort）：显示恒为「最后已知」，切换只标本地乐观态
   const controls = useSessionControls({

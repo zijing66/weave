@@ -48,6 +48,11 @@ describe('parseRoute', () => {
     expect(parseRoute('/rpg/classroom')).toEqual({ kind: 'rpg', scene: 'classroom' });
     expect(parseRoute('/rpg/home')).toEqual({ kind: 'rpg', scene: 'home' });
   });
+
+  it('系统分享目标落地页', () => {
+    expect(parseRoute('/share-target')).toEqual({ kind: 'share-target' });
+    expect(parseRoute('/share-target/extra')).toEqual({ kind: 'none' });
+  });
 });
 
 describe('routeToPath', () => {
@@ -55,6 +60,7 @@ describe('routeToPath', () => {
     expect(routeToPath({ kind: 'none' })).toBe('/');
     expect(routeToPath({ kind: 'rpg', scene: 'office' })).toBe('/rpg/office');
     expect(routeToPath({ kind: 'global', category: 'tasks' })).toBe('/g/tasks');
+    expect(routeToPath({ kind: 'share-target' })).toBe('/share-target');
     expect(
       routeToPath({ kind: 'project', projectId: 3, category: 'weave', sessionId: null }),
     ).toBe('/p/3/weave');

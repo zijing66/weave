@@ -8,11 +8,13 @@ export function ShuttleFooter({
   rightCount,
   pickedProjectsCount,
   pickedCount,
+  allowMultiPick = true,
   onConfirm,
 }: {
   rightCount: number;
   pickedProjectsCount: number;
   pickedCount: number;
+  allowMultiPick?: boolean;
   onConfirm: () => void;
 }) {
   const t = useT();
@@ -42,7 +44,7 @@ export function ShuttleFooter({
         </button>
       )}
       <span className={cn('ml-auto hidden items-center gap-1 lg:flex', total > 0 && 'ml-2')}>
-        {t('tasks.sessionPickerKeys')
+        {t(allowMultiPick ? 'tasks.sessionPickerKeys' : 'tasks.sessionPickerKeysSingle')
           .split(' · ')
           .map((chunk) => (
             <kbd

@@ -17,6 +17,8 @@ import { MAIN_CATEGORIES, type MainCategory } from '@/components/CategoryBar';
  *                                    内容读 schema 3 localStorage 记录，不进 URL）。
  * `/preview-wall`                     实时画面弹窗页（独立页面；无 `window.name`
  *                                    时为书签直开的主墙 fallback）。
+ * `/share-target`                     系统分享目标落地页（Service Worker 303 跳来，
+ *                                    `?id=` 指向 Cache 里的分享文件）。
  *
  * 只做**位置**：卡片内的开关（资源管理的视图、claude/codex 页签、文件预览、
  * 移动端抽屉）是页面内状态，不进 URL。深链能直接打开靠 daemon 的 SPA 兜底
@@ -31,6 +33,7 @@ export type Route =
   | { kind: 'market' }
   | { kind: 'pane-frame' }
   | { kind: 'preview-wall' }
+  | { kind: 'share-target' }
   | { kind: 'share'; shareId: string };
 
 const DEFAULT_CATEGORY: MainCategory = 'tasks';
@@ -48,6 +51,7 @@ export function parseRoute(pathname: string): Route {
   if (parts[0] === 'marketplace') return { kind: 'market' };
   if (parts[0] === 'pane-frame') return { kind: 'pane-frame' };
   if (parts[0] === 'preview-wall') return { kind: 'preview-wall' };
+  if (parts[0] === 'share-target' && parts.length === 1) return { kind: 'share-target' };
   // 会话只读分享（访客页；独立于 dashboard 登录门，凭据是 share cookie）。
   if (parts[0] === 'share' && parts[1]) return { kind: 'share', shareId: parts[1] };
   if (parts[0] === 'p') {
@@ -69,6 +73,7 @@ export function routeToPath(route: Route): string {
   if (route.kind === 'market') return '/marketplace';
   if (route.kind === 'pane-frame') return '/pane-frame';
   if (route.kind === 'preview-wall') return '/preview-wall';
+  if (route.kind === 'share-target') return '/share-target';
   if (route.kind === 'share') return `/share/${route.shareId}`;
   if (route.kind === 'global') return `/g/${route.category}`;
   const base = `/p/${route.projectId}/${route.category}`;

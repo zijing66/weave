@@ -58,6 +58,8 @@ export function SessionShuttlePicker({
   onPickProject,
   onPickProjectsBatch,
   superagentTitle,
+  title,
+  allowMultiPick = true,
   onClose,
 }: {
   /** 候选会话（调用方已排除当前会话）。 */
@@ -79,6 +81,10 @@ export function SessionShuttlePicker({
    *  同时是**项目 checkbox 的总闸**——只有 superagent 会话能勾项目（其他项目的
    *  会话只选会话），看的是「发起引用的会话属谁」，不是项目行本身。 */
   superagentTitle?: boolean;
+  /** 覆盖头部标题（如分享目标落地页）；缺省按 superagentTitle 取词条。 */
+  title?: string;
+  /** 关闭多选（分享目标落地页等单选场景）：不显示 checkbox，Space 不勾选。 */
+  allowMultiPick?: boolean;
   onClose: () => void;
 }) {
   const t = useT();
@@ -266,8 +272,8 @@ export function SessionShuttlePicker({
         else setCol('sessions');
         return;
       }
-      if (picked.length > 0) {
-        onPickBatch?.(picked);
+      if (picked.length > 0 && onPickBatch) {
+        onPickBatch(picked);
         return;
       }
       const hit = rightRows[sessIdx];
@@ -283,6 +289,7 @@ export function SessionShuttlePicker({
     // Space = 焦点栏当前行打勾/取消（项目/会话同款多选）。搜索框里也勾（检索中
     // 空格勾选是主路径，检索词要空格就粘贴）；其他输入控件/按钮上的空格归它们自己。
     if (e.key === ' ') {
+      if (!allowMultiPick) return;
       if (e.target instanceof HTMLElement && e.target.closest('button')) return;
       if (isTextInputTarget(e.target) && e.target !== searchRef.current) return;
       e.preventDefault();
@@ -299,6 +306,7 @@ export function SessionShuttlePicker({
         );
         return;
       }
+      if (!onPickBatch) return;
       const hit = rightRows[sessIdx];
       if (!hit) return;
       const name = refNameOf(hit as SessionRow);
@@ -386,8 +394,8 @@ export function SessionShuttlePicker({
           )}
           <p className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-200">
             {drilldown && screen === 'sessions'
-              ? (groups[projIdx]?.name ?? t('tasks.sessionPickerTitle'))
-              : t(superagentTitle ? 'tasks.sessionPickerTitleSuper' : 'tasks.sessionPickerTitle')}
+              ? (groups[projIdx]?.name ?? title ?? t('tasks.sessionPickerTitle'))
+              : (title ?? t(superagentTitle ? 'tasks.sessionPickerTitleSuper' : 'tasks.sessionPickerTitle'))}
           </p>
           <PickerSearchInput
             inputRef={searchRef}
@@ -472,6 +480,7 @@ export function SessionShuttlePicker({
             statuses={statuses}
             projectName={projectName}
             picked={picked}
+            allowMultiPick={allowMultiPick}
             onMouseMove={() => {
               kbdNav.current = false;
             }}
@@ -507,9 +516,10 @@ export function SessionShuttlePicker({
           rightCount={rightRows.length}
           pickedProjectsCount={pickedProjects.length}
           pickedCount={picked.length}
+          allowMultiPick={allowMultiPick}
           onConfirm={() => {
             if (pickedProjects.length > 0) onPickProjectsBatch?.(pickedProjects);
-            else if (picked.length > 0) onPickBatch?.(picked);
+            else if (picked.length > 0 && onPickBatch) onPickBatch(picked);
           }}
         />
       </div>

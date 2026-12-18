@@ -77,6 +77,7 @@ export const tipsZh = {
   'tips.boot.31': '启动条目运行后的窗口能实时预览：实例行点「预览」，对话头部也有同一个入口',
   'tips.boot.32': 'antigravity 的新会话会先以「新会话」卡片出现，发出第一条消息后转为正式会话',
   'tips.boot.33': '会话列表表头能按名称搜索会话，输入关键字即时过滤列表',
+  'tips.boot.34': '把文件从系统分享面板发给 weave 会话（Android Chrome 安装的 PWA）',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -150,4 +151,5 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.boot.31': 'Windows launched by an entry can be previewed live: use Preview on the instance row, or the same button in the conversation header',
   'tips.boot.32': 'A new antigravity session shows up as a "New session" card first and becomes a full session after you send the first message',
   'tips.boot.33': 'The session list header can search session names, filtering the list as you type',
+  'tips.boot.34': 'Share files from the system share sheet straight to a weave session (Android Chrome installed PWA)',
 };

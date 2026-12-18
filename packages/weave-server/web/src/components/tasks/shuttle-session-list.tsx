@@ -28,6 +28,7 @@ export function ShuttleSessionList({
   statuses,
   projectName,
   picked,
+  allowMultiPick = true,
   onMouseMove,
   onHover,
   onClickRow,
@@ -46,6 +47,7 @@ export function ShuttleSessionList({
   statuses: ReadonlyMap<string, SessionStatus>;
   projectName: ReadonlyMap<number, string>;
   picked: readonly ShuttlePickedSession[];
+  allowMultiPick?: boolean;
   onMouseMove: () => void;
   onHover: (i: number) => void;
   onClickRow: (i: number, pick: () => void) => void;
@@ -117,23 +119,25 @@ export function ShuttleSessionList({
                   （触屏单击落定、桌面双击落定），Space/Enter 批量落定照旧。
                   checkbox 即唯一勾选指示（旧 Check 标记退役——两个勾重复）。
                   2026-11-16 用户裁决：状态文案在前、checkbox 恒贴行尾——整齐。 */}
-              <span
-                role="checkbox"
-                aria-checked={isPicked}
-                aria-label={t('tasks.sessionPickerCheck')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onTogglePicked(s, i);
-                }}
-                className={cn(
-                  'shrink-0 rounded-[3px] border p-px transition-colors',
-                  isPicked
-                    ? 'border-violet-400 bg-violet-500/80 text-white'
-                    : 'border-neutral-600 text-transparent hover:border-violet-400/70',
-                )}
-              >
-                <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
-              </span>
+              {allowMultiPick && (
+                <span
+                  role="checkbox"
+                  aria-checked={isPicked}
+                  aria-label={t('tasks.sessionPickerCheck')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePicked(s, i);
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-[3px] border p-px transition-colors',
+                    isPicked
+                      ? 'border-violet-400 bg-violet-500/80 text-white'
+                      : 'border-neutral-600 text-transparent hover:border-violet-400/70',
+                  )}
+                >
+                  <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+                </span>
+              )}
             </button>
           </li>
         );

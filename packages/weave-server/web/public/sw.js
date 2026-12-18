@@ -42,7 +42,10 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k)));
+      await Promise.all(
+        keys.filter((k) => k !== SHELL && k !== SHARE_CACHE).map((k) => caches.delete(k)),
+      );
+      await pruneShareTargets(await caches.open(SHARE_CACHE), null).catch(() => {});
       await self.clients.claim();
     })(),
   );
@@ -119,10 +122,122 @@ function withTimeout(promise, ms) {
   });
 }
 
+/* ---- 系统分享目标（share_target） ---- */
+
+/** 分享文件先落 Cache（按 id 分组），落地页再读出来挂到会话输入框。 */
+const SHARE_CACHE = 'weave-share-target';
+const SHARE_PREFIX = '/__share-target/';
+const SHARE_TTL_MS = 24 * 60 * 60 * 1000;
+const SHARE_MAX_FILES = 8;
+const SHARE_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+const SHARE_FORM_OVERHEAD = 1024 * 1024;
+
+function shareUrl(id, part) {
+  return new URL(`${SHARE_PREFIX}${id}/${part}`, self.location.origin).href;
+}
+
+function shareErrorRedirect(code) {
+  return Response.redirect(
+    new URL(`/share-target?error=${encodeURIComponent(code)}`, self.location.origin).href,
+    303,
+  );
+}
+
+async function deleteShareEntries(cache, id) {
+  const prefix = `${SHARE_PREFIX}${id}/`;
+  for (const key of await cache.keys()) {
+    if (new URL(key.url).pathname.startsWith(prefix)) await cache.delete(key);
+  }
+}
+
+async function pruneShareTargets(cache, keepId) {
+  const keys = await cache.keys();
+  const ids = new Set();
+  for (const key of keys) {
+    const path = new URL(key.url).pathname;
+    if (!path.startsWith(SHARE_PREFIX)) continue;
+    const id = path.slice(SHARE_PREFIX.length).split('/')[0];
+    if (id && id !== keepId) ids.add(id);
+  }
+  for (const id of ids) {
+    const metaRes = await cache.match(shareUrl(id, 'meta'));
+    if (metaRes) {
+      try {
+        const meta = await metaRes.json();
+        if (Date.now() - (meta.createdAt || 0) < SHARE_TTL_MS) continue;
+      } catch {
+        /* 坏档直接清 */
+      }
+    }
+    await deleteShareEntries(cache, id);
+  }
+}
+
+async function handleShareTarget(request) {
+  let cache = null;
+  let id = null;
+  try {
+    const declared = Number(request.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > SHARE_MAX_TOTAL_BYTES + SHARE_FORM_OVERHEAD) {
+      return shareErrorRedirect('too-large');
+    }
+    const form = await request.formData();
+    const files = form.getAll('files').filter((f) => f instanceof File);
+    if (files.length > SHARE_MAX_FILES) return shareErrorRedirect('too-many');
+    let total = 0;
+    for (const file of files) {
+      total += file.size;
+      if (total > SHARE_MAX_TOTAL_BYTES) return shareErrorRedirect('too-large');
+    }
+    cache = await caches.open(SHARE_CACHE);
+    id = crypto.randomUUID();
+    const meta = {
+      id,
+      createdAt: Date.now(),
+      title: String(form.get('title') ?? ''),
+      text: String(form.get('text') ?? ''),
+      url: String(form.get('url') ?? ''),
+      files: [],
+    };
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const name = file.name || `file-${i + 1}`;
+      const type = file.type || 'application/octet-stream';
+      meta.files.push({
+        name,
+        type,
+        size: file.size,
+        lastModified: file.lastModified || Date.now(),
+        key: shareUrl(id, `file/${i}`),
+      });
+      await cache.put(
+        new Request(shareUrl(id, `file/${i}`)),
+        new Response(file, { headers: { 'content-type': type } }),
+      );
+    }
+    await cache.put(
+      new Request(shareUrl(id, 'meta')),
+      new Response(JSON.stringify(meta), { headers: { 'content-type': 'application/json' } }),
+    );
+    await pruneShareTargets(cache, id).catch(() => {});
+    return Response.redirect(
+      new URL(`/share-target?id=${encodeURIComponent(id)}`, self.location.origin).href,
+      303,
+    );
+  } catch {
+    if (cache && id) await deleteShareEntries(cache, id).catch(() => {});
+    return shareErrorRedirect('failed');
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (request.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share-target') {
+    event.respondWith(handleShareTarget(request));
+    return;
+  }
+  if (request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
