@@ -10,6 +10,8 @@ import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Dialog } from '@/components/ui/dialog';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Skeleton } from '@/components/ui/skeleton';
 import { subscribePush } from '@/lib/sse';
 
 /**
@@ -29,6 +31,7 @@ export function BackupSection(props: {
   const t = useT();
   const { show } = useToast();
   const [bundle, setBundle] = useState<BackupStatusBundle | null>(null);
+  const [loading, setLoading] = useState(true);
   const [available, setAvailable] = useState(true);
   const [running, setRunning] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
@@ -37,6 +40,7 @@ export function BackupSection(props: {
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setLoading(true);
     try {
       const b = await api.getBackupStatus();
       setBundle(b);
@@ -44,6 +48,8 @@ export function BackupSection(props: {
     } catch (e) {
       // 旧 daemon / CLI 装配没有引擎：面板收起，不给死开关
       if (String((e as Error).message ?? '').includes('503')) setAvailable(false);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -197,26 +203,57 @@ export function BackupSection(props: {
         )}
       </div>
 
-      {/* 包清单（新→旧；max-h + 滚动——包攒到 30+ 份时列表会顶爆设置弹窗） */}
-      {bundle && (bundle.packages?.length ?? 0) > 0 && (
-        <ul className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
-          {bundle.packages?.map((pkg) => (
-            <li key={pkg.name} className="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 text-10 text-neutral-500 odd:bg-neutral-950/40">
-              <span className="truncate font-mono">{pkg.name}</span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                <span className="tabular-nums">{fmtBytes(pkg.bytes)}</span>
-                <button
-                  type="button"
-                  onClick={() => openRestore(pkg.name)}
-                  disabled={running}
-                  className="rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
-                >
-                  {t('settings.restore')}
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
+      {/* 包清单（新→旧；表格 + 加载骨架；max-h + 滚动——包攒到 30+ 份时列表会顶爆设置弹窗） */}
+      {(loading || (bundle?.packages?.length ?? 0) > 0) && (
+        <div className="max-h-48 overflow-y-auto pr-1">
+          <Table aria-busy={loading}>
+            <TableHeader>
+              <TableRow className="bg-transparent">
+                <TableHead>{t('settings.backupColName')}</TableHead>
+                <TableHead className="w-20 text-right">{t('settings.backupColSize')}</TableHead>
+                <TableHead className="w-16 text-right">{t('settings.backupColAction')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loading
+                ? Array.from({ length: 3 }, (_, i) => (
+                    <TableRow key={i}>
+                      <TableCell>
+                        <Skeleton className="h-3 w-2/3" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="ml-auto h-3 w-10" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="ml-auto h-3 w-10" />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                : bundle?.packages?.map((pkg) => (
+                    <TableRow key={pkg.name}>
+                      <TableCell className="font-mono text-10 text-neutral-500">
+                        <Tooltip label={pkg.name} tap className="block w-full">
+                          <span className="block break-all leading-4">{pkg.name}</span>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums text-10 text-neutral-500">
+                        {fmtBytes(pkg.bytes)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <button
+                          type="button"
+                          onClick={() => openRestore(pkg.name)}
+                          disabled={running}
+                          className="rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-40"
+                        >
+                          {t('settings.restore')}
+                        </button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
 
       <RestoreConfirmDialog

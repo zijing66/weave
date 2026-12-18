@@ -201,7 +201,10 @@ export function ConvComposerActions({
                 disabled={sendDisabled}
                 aria-label={t('tasks.messagesSend')}
                 onClick={onSend}
-                className="h-6 w-6 shrink-0 rounded rounded-r-none bg-blue-600/80 px-0 text-white hover:bg-blue-500 disabled:opacity-40"
+                className={cn(
+                  'h-6 shrink-0 bg-blue-600/80 px-0 text-white hover:bg-blue-500 disabled:opacity-40',
+                  isDesktop ? 'w-6 rounded rounded-r-none' : 'w-10 rounded',
+                )}
               >
                 <FeedbackIcon
                   state={fb.stateOf(`sendMsg:${sessionId}`)}

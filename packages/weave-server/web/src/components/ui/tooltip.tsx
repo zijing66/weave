@@ -32,6 +32,8 @@ export function Tooltip(props: {
   align?: 'center' | 'end';
   /** 可交互（缺省 false = 纯提示、鼠标穿透）：弹层可选中复制，指针移入弹层不收起。 */
   interactive?: boolean;
+  /** 触屏点按切换显示（缺省 false = 触屏不显示；桌面仍走 hover/focus）。 */
+  tap?: boolean;
   children: ReactNode;
   className?: string;
 }) {
@@ -51,10 +53,9 @@ export function Tooltip(props: {
   };
   useEffect(() => cancelHide, []);
 
-  const show = (): void => {
+  const showAt = (): void => {
     // label 缺席 = 调用方此刻无话可说（如能力支持时不给理由）：不摆空壳框
     if (props.label == null || props.label === '') return;
-    if (coarse) return;
     cancelHide();
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
@@ -62,9 +63,21 @@ export function Tooltip(props: {
     const anchor = cssRect(r);
     setBox({ anchor, side: props.side ?? 'bottom', align: props.align ?? 'center', pos: null });
   };
+  const show = (): void => {
+    if (coarse) return;
+    showAt();
+  };
   const hideNow = (): void => {
     cancelHide();
     setBox(null);
+  };
+  const toggleTap = (): void => {
+    if (!coarse || !props.tap) return;
+    if (box) {
+      hideNow();
+      return;
+    }
+    showAt();
   };
   const hide = (): void => {
     if (!props.interactive) {
@@ -130,14 +143,27 @@ export function Tooltip(props: {
     };
   }, [box]);
 
+  // 触屏点按模式：点外面收起（点自身由 toggleTap 开关）
+  useEffect(() => {
+    if (!box || !coarse || !props.tap) return;
+    const onDown = (e: PointerEvent): void => {
+      const target = e.target as Node;
+      if (ref.current?.contains(target) || tipRef.current?.contains(target)) return;
+      setBox(null);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, [box, coarse, props.tap]);
+
   return (
     <>
       <span
         ref={ref}
-        onMouseEnter={show}
-        onFocus={show}
-        onMouseLeave={hide}
-        onBlur={hide}
+        onMouseEnter={coarse ? undefined : show}
+        onFocus={coarse ? undefined : show}
+        onMouseLeave={coarse ? undefined : hide}
+        onBlur={coarse ? undefined : hide}
+        onClick={props.tap ? toggleTap : undefined}
         className={cn('inline-flex min-w-0', props.className)}
       >
         {props.children}
