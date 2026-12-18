@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { WeaveLogo } from '@/components/WeaveLogo';
 import { navigate } from '@/lib/route';
 import { setThemePreference, useThemePreference } from '@/lib/theme';
@@ -46,6 +48,7 @@ export function TopBar({
   onOpenSettings: () => void;
 }) {
   const t = useT();
+  const [confirmLogout, setConfirmLogout] = useState(false);
   // 顶栏 GitHub 链接的 star 数（浏览器直取 + localStorage 缓存；未知 = null）
   const stars = useRepoStars();
   const themePref = useThemePreference();
@@ -167,12 +170,20 @@ export function TopBar({
       </Tooltip>
       <Tooltip label={t('auth.logout')} side="top">
         <button
-          onClick={() => void logout()}
+          onClick={() => setConfirmLogout(true)}
           className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800/60 transition-colors"
         >
           <LogOut className="h-4 w-4" />
         </button>
       </Tooltip>
+      <ConfirmDialog
+        open={confirmLogout}
+        title={t('auth.logoutConfirmTitle')}
+        message={t('auth.logoutConfirmMessage')}
+        confirmLabel={t('auth.logout')}
+        onConfirm={() => void logout()}
+        onClose={() => setConfirmLogout(false)}
+      />
     </div>
   );
 }
