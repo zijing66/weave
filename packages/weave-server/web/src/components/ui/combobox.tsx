@@ -34,6 +34,7 @@ export function Combobox({
   searchPlaceholder,
   emptyText,
   clearLabel,
+  clearable = true,
   creatable,
   disabled,
   title,
@@ -51,6 +52,8 @@ export function Combobox({
   emptyText?: string;
   /** 清空项的文案（缺省「未设置」）。 */
   clearLabel?: string;
+  /** 是否提供清空项（缺省 true；纯枚举选择可关掉）。 */
+  clearable?: boolean;
   /** 允许自由输入（候选外的值也接受）。 */
   creatable?: boolean;
   disabled?: boolean;
@@ -90,12 +93,12 @@ export function Combobox({
   const rows: Array<{ kind: 'option'; option: ComboboxOption } | { kind: 'create'; value: string } | { kind: 'clear' }> =
     useMemo(() => {
       const out: Array<{ kind: 'option'; option: ComboboxOption } | { kind: 'create'; value: string } | { kind: 'clear' }> = [];
-      if (value !== '') out.push({ kind: 'clear' });
+      if (clearable && value !== '') out.push({ kind: 'clear' });
       // creatable：输入的不是既有候选时，把输入本身当一行候选（Enter 即落值）
       if (creatable && !exactHit && query.trim() !== '') out.push({ kind: 'create', value: query.trim() });
       for (const option of filtered) out.push({ kind: 'option', option });
       return out;
-    }, [creatable, exactHit, filtered, query, value]);
+    }, [clearable, creatable, exactHit, filtered, query, value]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,

@@ -392,6 +392,7 @@ async function ensureEntry(
         for (const state of entry.viewers.values()) state.viewer.sendWindows?.(windows);
       },
       spec.kind === 'desktop' ? spec.displayId : undefined,
+      spec.kind === 'pid' ? spec.windowId : undefined,
     );
     entry.tickTimer = setInterval(() => {
       const capture = entry.capture as DesktopCapture;

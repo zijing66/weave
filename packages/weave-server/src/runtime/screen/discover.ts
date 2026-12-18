@@ -20,10 +20,11 @@ const run = promisify(execFile);
 
 export interface PreviewCandidate {
   kind: 'cdp' | 'pid' | 'url' | 'desktop';
-  /** 目标串（`cdp:<port>` / `pid:<pid>` / `url:<url>` / `desktop:<displayId>`，传输时整串再编码）。 */
+  /** 目标串（`cdp:<port>` / `pid:<pid>:<windowId>` / `url:<url>` / `desktop:<displayId>`，传输时整串再编码）。 */
   key: string;
   label: string;
   pid?: number;
+  windowId?: number;
   port?: number;
   url?: string;
   displayId?: number;
@@ -391,7 +392,7 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
     }
   }
 
-  const windowPids = new Set<number>();
+  const windowKeys = new Set<string>();
   const orderedWindows = [...windows]
     .map((w) => ({ ...w, origin: tree.has(w.pid) ? ('weave' as const) : ('external' as const) }))
     .sort((a, b) => {
@@ -399,13 +400,16 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
       return Number(a.minimized === true) - Number(b.minimized === true);
     });
   for (const w of orderedWindows) {
-    if (cdpPids.has(w.pid) || windowPids.has(w.pid)) continue;
-    windowPids.add(w.pid);
+    if (cdpPids.has(w.pid)) continue;
+    const key = `pid:${w.pid}:${w.id}`;
+    if (windowKeys.has(key)) continue;
+    windowKeys.add(key);
     out.push({
       kind: 'pid',
-      key: `pid:${w.pid}`,
+      key,
       label: w.title,
       pid: w.pid,
+      windowId: w.id,
       origin: w.origin,
       ...(w.minimized
         ? { status: 'unavailable' as const, reason: 'window-minimized' }

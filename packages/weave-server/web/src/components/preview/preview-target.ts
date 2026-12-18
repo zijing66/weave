@@ -33,7 +33,7 @@ export function previewableTargetCount(targets: readonly PreviewCandidate[] | nu
 /** 不可用原因 → i18n 文案键。 */
 export function previewUnavailableKey(reason?: string): MessageKey {
   const text = reason ?? '';
-  if (text.startsWith('window-minimized')) return 'preview.unavailableMinimized';
+  if (text.startsWith('window-minimized') || text.includes('window is minimized')) return 'preview.unavailableMinimized';
   if (text.startsWith('permission-denied')) return 'preview.unavailablePermission';
   if (text.startsWith('cdp-unreachable') || text.startsWith('Debug port is not reachable') || text.includes('CDP')) {
     return 'preview.unavailableCdp';
@@ -43,6 +43,8 @@ export function previewUnavailableKey(reason?: string): MessageKey {
   if (text.includes('browser')) return 'preview.unavailableBrowser';
   if (
     text.startsWith('capture-') ||
+    text.includes('Graphics capture') ||
+    text.includes('no frames received') ||
     text.startsWith('Window capture') ||
     text.startsWith('sidecar') ||
     text.includes('heartbeat') ||

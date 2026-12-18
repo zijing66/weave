@@ -17,7 +17,7 @@ export type ScreenSource = 'browser' | 'cdp' | 'desktop';
 /** 预览目标：launch 实例，或按进程发现的 pid / CDP 口 / URL / 整个桌面。 */
 export type ScreenTargetSpec =
   | { kind: 'instance'; instanceId: string }
-  | { kind: 'pid'; pid: number }
+  | { kind: 'pid'; pid: number; windowId?: number }
   | { kind: 'cdp'; port: number }
   | { kind: 'url'; url: string }
   | { kind: 'desktop'; displayId?: number };
@@ -28,7 +28,7 @@ export function targetKeyOf(spec: ScreenTargetSpec): string {
     case 'instance':
       return spec.instanceId;
     case 'pid':
-      return `pid:${spec.pid}`;
+      return spec.windowId !== undefined ? `pid:${spec.pid}:${spec.windowId}` : `pid:${spec.pid}`;
     case 'cdp':
       return `cdp:${spec.port}`;
     case 'url':

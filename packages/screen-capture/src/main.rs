@@ -591,9 +591,17 @@ fn run_capture(
                 .and_then(|id| displays.iter().find(|t| matches!(t, Target::Display(d) if d.id == id)).cloned())
                 .or_else(|| displays.into_iter().next())
         }
+    } else if let Some(id) = prefer {
+        candidates
+            .iter()
+            .find(|(_, t)| matches!(t, Target::Window(w) if w.id == id))
+            .map(|(_, t)| t.clone())
     } else {
-        prefer
-            .and_then(|id| candidates.iter().find(|(_, t)| matches!(t, Target::Window(w) if w.id == id)))
+        candidates
+            .iter()
+            .find(|(_, t)| platform::window_pid(t) == Some(root_pid) && !platform::window_minimized(t))
+            .or_else(|| candidates.iter().find(|(_, t)| platform::window_pid(t) == Some(root_pid)))
+            .or_else(|| candidates.iter().find(|(_, t)| !platform::window_minimized(t)))
             .or_else(|| candidates.first())
             .map(|(_, t)| t.clone())
     };
@@ -642,6 +650,15 @@ fn run_capture(
             "window": selected_window,
             "candidates": others,
         }));
+    } else if prefer.is_some() {
+        if let Some(info) = &info {
+            let mut guard = info.lock().unwrap();
+            guard.root_pid = Some(root_pid);
+            guard.selected = None;
+            guard.candidates.clear();
+        }
+        emit_json(json!({ "type": "error", "code": "no-window", "message": "selected window is gone" }));
+        return;
     } else if cfg!(target_os = "linux") {
         if let Some(info) = &info {
             let mut guard = info.lock().unwrap();
@@ -959,7 +976,7 @@ fn candidate_windows(roots: &[u32]) -> Vec<(u64, Target)> {
     let mut found: Vec<(u64, Target)> = Vec::new();
     for target in targets {
         let Target::Window(w) = &target else { continue };
-        if is_devtools_title(&w.title) {
+        if is_devtools_title(&w.title) || is_ignored_window_title(&w.title) || w.title.trim().is_empty() {
             continue;
         }
         let Some(pid) = platform::window_pid(&target) else { continue };

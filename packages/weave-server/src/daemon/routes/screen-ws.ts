@@ -27,7 +27,7 @@ export function isScreenUpgrade(pathname: string): boolean {
   return pathname === '/screen/ws' || pathname === '/screen/signal';
 }
 
-/** `target` 形：`pid:<pid>` / `cdp:<port>` / `url:<encoded>` / `desktop` / `desktop:<displayId>`；缺省回落 instanceId。 */
+/** `target` 形：`pid:<pid>` / `pid:<pid>:<windowId>` / `cdp:<port>` / `url:<encoded>` / `desktop` / `desktop:<displayId>`；缺省回落 instanceId。 */
 export function parseScreenTarget(raw: string, instanceId: string): ScreenTargetSpec | null {
   if (raw === 'desktop') return { kind: 'desktop' };
   if (raw.startsWith('desktop:')) {
@@ -35,8 +35,15 @@ export function parseScreenTarget(raw: string, instanceId: string): ScreenTarget
     return Number.isInteger(displayId) && displayId >= 0 ? { kind: 'desktop', displayId } : null;
   }
   if (raw.startsWith('pid:')) {
-    const pid = Number(raw.slice(4));
-    return Number.isInteger(pid) && pid > 0 ? { kind: 'pid', pid } : null;
+    const [pidRaw, windowRaw] = raw.slice(4).split(':');
+    const pid = Number(pidRaw);
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    if (windowRaw !== undefined) {
+      const windowId = Number(windowRaw);
+      if (!Number.isInteger(windowId) || windowId <= 0) return null;
+      return { kind: 'pid', pid, windowId };
+    }
+    return { kind: 'pid', pid };
   }
   if (raw.startsWith('cdp:')) {
     const port = Number(raw.slice(4));

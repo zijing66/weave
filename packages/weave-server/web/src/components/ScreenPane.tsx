@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2, Monitor, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Combobox } from '@/components/ui/combobox';
 import { cn } from '@/lib/utils';
 import type { ScreenTarget } from '@/components/popup/core/screen-target';
 
@@ -362,10 +363,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
             </button>
           )}
           {target.source === 'desktop' && windows.length > 1 && (
-            <select
-              value={windowId ?? ''}
-              onChange={(e) => {
-                const id = e.target.value ? Number(e.target.value) : null;
+            <Combobox
+              value={windowId === null ? '' : String(windowId)}
+              onChange={(value) => {
+                const id = value ? Number(value) : null;
                 setWindowId(id);
                 setDetail(null);
                 setState('starting');
@@ -375,28 +376,24 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
                   setNonce((n) => n + 1);
                 }
               }}
-              className="max-w-40 shrink-0 rounded bg-edge/[0.12] px-0.5 py-0.5 text-10 text-neutral-100"
-            >
-              <option value="">{t('preview.windowAuto')}</option>
-              {windows.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.title || `#${w.id}`}
-                </option>
-              ))}
-            </select>
+              options={windows.map((w) => ({ value: String(w.id), label: w.title || `#${w.id}` }))}
+              placeholder={t('preview.windowAuto')}
+              clearLabel={t('preview.windowAuto')}
+              className="max-w-40 shrink-0 px-1 py-0.5 text-10"
+            />
           )}
-          <Tooltip label={t('preview.resolution')}>
-            <select
-              aria-label={t('preview.resolution')}
-              value={resolution}
-              onChange={(e) => applyResolution(e.target.value as ResolutionValue)}
-              className="max-w-24 shrink-0 rounded bg-edge/[0.12] px-0.5 py-0.5 text-10 text-neutral-100"
-            >
-              <option value="smooth">{t('settings.previewSmooth')}</option>
-              <option value="standard">{t('settings.previewStandard')}</option>
-              <option value="sharp">{t('settings.previewSharp')}</option>
-            </select>
-          </Tooltip>
+          <Combobox
+            value={resolution}
+            onChange={(value) => applyResolution(value as ResolutionValue)}
+            options={[
+              { value: 'smooth', label: t('settings.previewSmooth') },
+              { value: 'standard', label: t('settings.previewStandard') },
+              { value: 'sharp', label: t('settings.previewSharp') },
+            ]}
+            clearable={false}
+            title={t('preview.resolution')}
+            className="max-w-24 shrink-0 px-1 py-0.5 text-10"
+          />
           <Tooltip label={fit ? t('preview.sizeActual') : t('preview.sizeFit')}>
             <button
               type="button"

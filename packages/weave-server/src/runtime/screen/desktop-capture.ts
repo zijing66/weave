@@ -32,6 +32,7 @@ const TICK_DEAD = 5;
 const SPAWN_WAIT_MS = 8_000;
 const RECONNECT_ATTEMPTS = 5;
 const IDLE_EXIT_MS = 60_000;
+const FIRST_FRAME_MS = 10_000;
 
 export class DesktopCapture implements ScreenCapture {
   private socket: Socket | null = null;
@@ -46,6 +47,8 @@ export class DesktopCapture implements ScreenCapture {
   private fatalError: string | null = null;
   private reconnecting = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private firstFrameTimer: NodeJS.Timeout | null = null;
+  private streaming = false;
   private endpointPid: number | null = null;
   private waiters = new Map<string, { resolve: (msg: SidecarMessage) => void; reject: (e: Error) => void }>();
 
@@ -59,8 +62,28 @@ export class DesktopCapture implements ScreenCapture {
     /** 自动定位命中多个窗口时上报其余候选（UI 的重选入口）。 */
     private readonly onCandidates?: (windows: WindowInfo[]) => void,
     private readonly displayId?: number,
+    private windowId?: number,
   ) {
     this.config = config;
+  }
+
+  private clearFirstFrameTimer(): void {
+    if (this.firstFrameTimer) {
+      clearTimeout(this.firstFrameTimer);
+      this.firstFrameTimer = null;
+    }
+  }
+
+  private armFirstFrameTimer(): void {
+    this.clearFirstFrameTimer();
+    if (this.destroyed || this.streaming) return;
+    this.firstFrameTimer = setTimeout(() => {
+      this.firstFrameTimer = null;
+      if (!this.destroyed && !this.streaming) {
+        this.onStatus('failed', 'capture-failed: no frames received');
+      }
+    }, FIRST_FRAME_MS);
+    this.firstFrameTimer.unref();
   }
 
   async start(): Promise<void> {
@@ -108,14 +131,16 @@ export class DesktopCapture implements ScreenCapture {
       this.emitCandidates(state.candidates);
       emitScreenLifecycle({ type: 'selected', instanceId: this.instanceId, window: selected });
       this.established = true;
-      this.onStatus('starting');
+      this.armFirstFrameTimer();
+      if (!this.streaming) this.onStatus('starting');
       return;
     }
     const selectedMsg = await this.select();
     if (selectedMsg.type === 'error') throw sidecarError(selectedMsg, 'window selection failed');
     if (this.fatalError) throw new Error(this.fatalError);
     this.established = true;
-    this.onStatus('starting');
+    this.armFirstFrameTimer();
+    if (!this.streaming) this.onStatus('starting');
   }
 
   private async spawnSidecar(): Promise<void> {
@@ -184,6 +209,8 @@ export class DesktopCapture implements ScreenCapture {
 
   private handleSocketGone(): void {
     if (this.destroyed) return;
+    this.clearFirstFrameTimer();
+    this.streaming = false;
     if (this.windowGone) {
       const detail = 'captured window is gone';
       this.onStatus('failed', detail);
@@ -223,6 +250,7 @@ export class DesktopCapture implements ScreenCapture {
           this.reconnecting = false;
           this.windowGone = false;
           this.missedTicks = 0;
+          this.streaming = false;
           this.send({ type: 'config', ...this.config });
           this.send({ type: 'resume' });
           const state = ready.state;
@@ -233,11 +261,13 @@ export class DesktopCapture implements ScreenCapture {
             this.send({
               type: 'select',
               pid: this.rootPid,
+              ...(this.windowId !== undefined ? { windowId: this.windowId } : {}),
               ...(this.displayId !== undefined ? { displayId: this.displayId } : {}),
               ...this.config,
             });
           }
           emitScreenLifecycle({ type: 'reconnected', instanceId: this.instanceId });
+          this.armFirstFrameTimer();
           this.onStatus('starting');
           return;
         } catch {
@@ -276,10 +306,11 @@ export class DesktopCapture implements ScreenCapture {
 
   private select(windowId?: number): Promise<SidecarMessage> {
     const pending = this.waitFor('selected', SELECT_MS);
+    const targetWindow = windowId ?? this.windowId;
     this.send({
       type: 'select',
       pid: this.rootPid,
-      ...(windowId ? { windowId } : {}),
+      ...(targetWindow !== undefined ? { windowId: targetWindow } : {}),
       ...(this.displayId !== undefined ? { displayId: this.displayId } : {}),
       ...this.config,
     });
@@ -297,10 +328,14 @@ export class DesktopCapture implements ScreenCapture {
   /** 换一个窗口重开采集（sidecar 内原地重启采集线程）。 */
   async selectWindow(windowId: number): Promise<void> {
     this.fatalError = null;
+    this.streaming = false;
+    this.clearFirstFrameTimer();
+    this.windowId = windowId;
     const msg = await this.select(windowId);
     if (msg.type === 'error') throw sidecarError(msg, 'window selection failed');
     if (this.fatalError) throw new Error(this.fatalError);
     this.windowGone = false;
+    this.armFirstFrameTimer();
     this.onStatus('starting');
   }
 
@@ -337,6 +372,11 @@ export class DesktopCapture implements ScreenCapture {
       onFrame: (payload) => {
         this.lastFrameAt = Date.now();
         this.lastAckAt = Date.now();
+        if (!this.streaming) {
+          this.streaming = true;
+          this.clearFirstFrameTimer();
+          this.onStatus('streaming');
+        }
         this.onFrame(payload);
       },
       onMessage: (msg) => this.onMessage(msg),
@@ -351,6 +391,8 @@ export class DesktopCapture implements ScreenCapture {
       if (pending.length > 0) {
         for (const w of pending) w.resolve(msg);
       } else {
+        this.clearFirstFrameTimer();
+        this.streaming = false;
         this.fatalError = detail;
         this.onStatus('failed', detail);
         emitScreenLifecycle({ type: 'failed', instanceId: this.instanceId, detail });
@@ -416,6 +458,7 @@ export class DesktopCapture implements ScreenCapture {
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearFirstFrameTimer();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

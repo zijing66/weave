@@ -400,9 +400,12 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
       open
       onClose={closePreviewWall}
       storageKey="weave:preview-wall-window"
-      defaultSize={{ w: 1180, h: 760 }}
+      defaultSize={
+        layout === 'mobile' && typeof window !== 'undefined'
+          ? { w: Math.round(window.innerWidth * 0.92), h: Math.round(window.innerHeight * 0.78) }
+          : { w: 1180, h: 760 }
+      }
       minSize={{ w: 360, h: 260 }}
-      fullscreen={layout === 'mobile'}
       zIndex={60}
       backdrop="bg-black/50"
       opacity={opacity / 100}

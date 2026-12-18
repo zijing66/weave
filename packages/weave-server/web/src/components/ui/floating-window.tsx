@@ -24,14 +24,24 @@ function viewportSize(): { vw: number; vh: number } {
   };
 }
 
-function clampSize(size: FloatingWindowSize, min: FloatingWindowSize): FloatingWindowSize {
-  const vw = typeof window === 'undefined' ? 1280 : window.innerWidth;
-  const vh = typeof window === 'undefined' ? 800 : window.innerHeight;
-  const maxW = Math.max(min.w + 40, vw - 32);
-  const maxH = Math.max(min.h + 40, vh - 32);
+function effectiveMin(min: FloatingWindowSize): FloatingWindowSize {
+  const { vw, vh } = viewportSize();
+  const maxW = Math.max(160, vw - 32);
+  const maxH = Math.max(160, vh - 32);
   return {
-    w: Math.min(Math.max(Math.round(size.w), min.w), maxW),
-    h: Math.min(Math.max(Math.round(size.h), min.h), maxH),
+    w: Math.min(min.w, Math.max(160, Math.min(maxW, Math.round(vw * 0.6)))),
+    h: Math.min(min.h, Math.max(160, Math.min(maxH, Math.round(vh * 0.5)))),
+  };
+}
+
+function clampSize(size: FloatingWindowSize, min: FloatingWindowSize): FloatingWindowSize {
+  const { vw, vh } = viewportSize();
+  const effMin = effectiveMin(min);
+  const maxW = Math.max(effMin.w, vw - 32);
+  const maxH = Math.max(effMin.h, vh - 32);
+  return {
+    w: Math.min(Math.max(Math.round(size.w), effMin.w), maxW),
+    h: Math.min(Math.max(Math.round(size.h), effMin.h), maxH),
   };
 }
 
@@ -147,8 +157,10 @@ export function FloatingWindow({
   useLayoutEffect(() => {
     if (effectiveFullscreen || !open) return;
     const clamp = (): void => {
-      setSize((s) => clampSize(s, minSize));
-      setPos((p) => clampPos(p.x, p.y, sizeRef.current));
+      const next = clampSize(sizeRef.current, minSize);
+      sizeRef.current = next;
+      setSize(next);
+      setPos((p) => clampPos(p.x, p.y, next));
     };
     clamp();
     window.addEventListener('resize', clamp);
@@ -195,6 +207,7 @@ export function FloatingWindow({
     const r = resizeRef.current;
     if (!r) return;
     const { vw, vh } = viewportSize();
+    const min = effectiveMin(minSize);
     const east = r.corner.includes('e');
     const south = r.corner.includes('s');
     const right = r.left + r.w;
@@ -203,20 +216,20 @@ export function FloatingWindow({
     let h = south ? r.h + (e.clientY - r.y) : r.h - (e.clientY - r.y);
     const maxW = east ? vw - r.left : right;
     const maxH = south ? vh - r.top : bottom;
-    w = Math.min(Math.max(w, minSize.w), Math.max(minSize.w, maxW));
-    h = Math.min(Math.max(h, minSize.h), Math.max(minSize.h, maxH));
+    w = Math.min(Math.max(w, min.w), Math.max(min.w, maxW));
+    h = Math.min(Math.max(h, min.h), Math.max(min.h, maxH));
     let left = east ? r.left : right - w;
     let top = south ? r.top : bottom - h;
     if (east) {
-      if (left + w >= vw - SNAP_PX) w = Math.max(minSize.w, vw - left);
+      if (left + w >= vw - SNAP_PX) w = Math.max(min.w, vw - left);
     } else if (left <= SNAP_PX) {
-      w = Math.max(minSize.w, right);
+      w = Math.max(min.w, right);
       left = right - w;
     }
     if (south) {
-      if (top + h >= vh - SNAP_PX) h = Math.max(minSize.h, vh - top);
+      if (top + h >= vh - SNAP_PX) h = Math.max(min.h, vh - top);
     } else if (top <= SNAP_PX) {
-      h = Math.max(minSize.h, bottom);
+      h = Math.max(min.h, bottom);
       top = bottom - h;
     }
     const next = { w: Math.round(w), h: Math.round(h) };
