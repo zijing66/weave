@@ -6,8 +6,9 @@ import type {
   SessionWidgets,
 } from '@/lib/api';
 import {
+  agentOf,
+  detailOf,
   diffPairOf,
-  parseDetail,
   promptOf,
   rawOf,
   stripPromptDecor,
@@ -83,19 +84,50 @@ export function conversationOf(
 }
 
 /** live 事件 → 过程输出同款气泡（复用 narration 叠层与气泡壳，独立成叠）：
- *  只认 live 事件型、摘要有正文的事件；工具类事件（payload 带 toolName）标
- *  toolCall，tag 走「工具调用」，Edit/MultiEdit/Write 带 diff 对。
- *  普通 UserPromptSubmit 不进（prompt 全文已是气泡内容；task-notification 例外）。 */
+ *  工具调用（PreToolUse/PostToolUse/PostToolUseFailure）标 toolCall，失败标
+ *  toolFailed；SubagentStop 的最终回复标 agentReply；子 agent 事件带 agentId/
+ *  agentType（raw.agent_id/raw.agent_type）供分组与配色。普通 UserPromptSubmit
+ *  不进（prompt 全文已是气泡内容；task-notification 与 SubagentStop 重复也不进）。 */
 export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
+  const typeByAgent = new Map<string, string>();
+  for (const e of events) {
+    const a = agentOf(e);
+    if (a?.agentType && !typeByAgent.has(a.agentId)) typeByAgent.set(a.agentId, a.agentType);
+  }
   const out: ConvEntry[] = [];
   for (const e of events) {
-    // 只收工具调用：非工具 live 事件（通知/子 agent 收尾/错误）不新增气泡，
-    // 过程输出气泡的范围保持只有转录补采的旁白。
-    if (e.eventType !== 'PreToolUse' && e.eventType !== 'PostToolUse') continue;
-    if (parseDetail(e.payload).toolName == null) continue;
+    const agent = agentOf(e);
+    const agentType = agent ? (agent.agentType ?? typeByAgent.get(agent.agentId)) : undefined;
+    const agentFields = agent
+      ? { agentId: agent.agentId, ...(agentType ? { agentType } : {}) }
+      : {};
+    if (e.eventType === 'SubagentStop') {
+      const msg = rawOf(e).last_assistant_message;
+      const text = typeof msg === 'string' ? msg.trim() : '';
+      if (!agent || !text) continue;
+      out.push({
+        key: `live:${e.id}`,
+        role: 'assistant',
+        at: e.createdAt,
+        text,
+        narration: true,
+        live: true,
+        agentReply: true,
+        ...agentFields,
+      });
+      continue;
+    }
+    if (
+      e.eventType !== 'PreToolUse' &&
+      e.eventType !== 'PostToolUse' &&
+      e.eventType !== 'PostToolUseFailure'
+    ) {
+      continue;
+    }
+    if (detailOf(e).toolName == null) continue;
     const text = summarizeEvent(e).trim();
     if (!text) continue;
-    const diff = diffPairOf(e);
+    const diff = e.eventType === 'PostToolUseFailure' ? null : diffPairOf(e);
     out.push({
       key: `live:${e.id}`,
       role: 'assistant',
@@ -104,7 +136,9 @@ export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
       narration: true,
       live: true,
       toolCall: true,
+      ...(e.eventType === 'PostToolUseFailure' ? { toolFailed: true } : {}),
       ...(diff ? { diff } : {}),
+      ...agentFields,
     });
   }
   return out;
@@ -117,7 +151,11 @@ export function insertLiveEntries(
 ): ConvEntry[] {
   if (live.length === 0) return [...entries];
   const out = [...entries];
-  for (const entry of live) {
+  for (let entry of live) {
+    if (entry.agentId && !entry.agentType) {
+      const known = out.find((e) => e.agentId === entry.agentId && e.agentType);
+      if (known?.agentType) entry = { ...entry, agentType: known.agentType };
+    }
     const i = out.findIndex((e) => e.key === entry.key);
     if (i >= 0) {
       out[i] = { ...out[i]!, ...entry };

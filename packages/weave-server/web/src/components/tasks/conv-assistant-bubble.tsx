@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { ConvRowGate } from './conv-row-gate';
-import { CheckBox, Collapsible, ConvDiff, RawTextButton } from './conv-widgets';
+import { AgentTag, CheckBox, Collapsible, ConvDiff, RawTextButton, agentToneOf } from './conv-widgets';
 import { VizSegments } from './VisualizationFrame';
 import { WidgetBubbles } from './WidgetFrame';
 
@@ -45,6 +45,7 @@ export function ConvAssistantBubble({
   rowProps: (key: string) => React.HTMLAttributes<HTMLDivElement>;
 }) {
   const t = useT();
+  const agentTone = m.agentId ? agentToneOf(m.agentId) : null;
   return (
     <ConvRowGate bodyText={m.failed ? null : m.text} eager={eager} rootRef={rootRef}>
       {({ rowRef, active, richable, mode, setMode }) => {
@@ -74,9 +75,11 @@ export function ConvAssistantBubble({
                 // 叠层的下层卡边）——半透明底色在白底上被读成「没上色」
                 m.failed
                   ? 'border-red-500/40 bg-red-950'
-                  : m.toolCall === true
-                    ? 'border-teal-500/30 bg-teal-950'
-                    : 'border-edge/[0.1] bg-neutral-900',
+                  : agentTone
+                    ? agentTone.card
+                    : m.toolCall === true
+                      ? 'border-teal-500/30 bg-teal-950'
+                      : 'border-edge/[0.1] bg-neutral-900',
                 // 被回退的段落：红虚线框 + 保留展示（一眼看出已退场）。整块不再降
                 // 不透明度（用户裁决：气泡不要半透明），只靠虚线认；线宽与普通气泡
                 // 同为 1px，靠颜色提亮而不是加粗
@@ -84,6 +87,11 @@ export function ConvAssistantBubble({
                 m.narration === true && 'weave-card-in',
               )}
             >
+              {m.agentId && (
+                <div className="mb-0.5 flex min-w-0 items-center">
+                  <AgentTag agentId={m.agentId} agentType={m.agentType} />
+                </div>
+              )}
               <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
                 {formatStamp(m.at)}
                 {m.plan === true && (
@@ -100,12 +108,24 @@ export function ConvAssistantBubble({
                   <span
                     className={cn(
                       'shrink-0 rounded px-1 py-px text-10 font-medium',
-                      m.toolCall === true
-                        ? 'bg-teal-500/15 text-teal-300'
-                        : 'bg-neutral-500/15 text-neutral-400',
+                      m.toolFailed === true
+                        ? 'bg-red-500/15 text-red-300'
+                        : agentTone && (m.toolCall === true || m.agentReply === true)
+                          ? agentTone.tag
+                          : m.toolCall === true
+                            ? 'bg-teal-500/15 text-teal-300'
+                            : 'bg-neutral-500/15 text-neutral-400',
                     )}
                   >
-                    {t(m.toolCall === true ? 'tasks.tool_call' : 'tasks.convNarration')}
+                    {t(
+                      m.agentReply === true
+                        ? 'tasks.subagentReply'
+                        : m.toolCall === true
+                          ? m.toolFailed === true
+                            ? 'tasks.tool_call_failed'
+                            : 'tasks.tool_call'
+                          : 'tasks.convNarration',
+                    )}
                   </span>
                 )}
                 {vizSegs && (

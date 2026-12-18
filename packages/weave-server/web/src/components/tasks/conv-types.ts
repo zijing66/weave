@@ -83,6 +83,13 @@ export interface ConvEntry {
   narration?: boolean;
   /** 工具调用（live 事件里的工具类事件）：tag 用「工具调用」，其余旁白仍是「过程输出」。 */
   toolCall?: boolean;
+  /** 工具调用失败（PostToolUseFailure）：tag 用「工具调用失败」。 */
+  toolFailed?: boolean;
+  /** 子 agent 最终回复（SubagentStop）：独立气泡，tag 用「子代理回复」。 */
+  agentReply?: boolean;
+  /** 子 agent 身份（raw.agent_id / raw.agent_type）；主 agent 条目缺省。 */
+  agentId?: string;
+  agentType?: string;
   /** live 事件条目（hook 事件直出，不是转录补采的旁白）：独立成叠、不进升格与对账。 */
   live?: boolean;
   /** 工具调用的改动对（Edit/MultiEdit/Write）：气泡里摆 diff。 */

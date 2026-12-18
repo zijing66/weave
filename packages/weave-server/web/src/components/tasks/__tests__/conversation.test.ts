@@ -2156,6 +2156,32 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
     ]);
     expect(stackUnitsOf([])).toEqual([]);
   });
+
+  it('⑤ 子 agent 按 agentId 分叠：同 agent 连续成叠，主 agent/不同 agent 不混叠', () => {
+    const tool = (id: number, agentId?: string): ConvEntry => ({
+      key: `live:${id}`,
+      role: 'assistant',
+      at: at(id),
+      text: `t${id}`,
+      narration: true,
+      live: true,
+      toolCall: true,
+      ...(agentId ? { agentId, agentType: 'Explore' } : {}),
+    });
+    const entries = [tool(1), tool(2), tool(3, 'a'), tool(4, 'a'), tool(5, 'b'), tool(6, 'a'), tool(7)];
+    const units = stackUnitsOf(entries);
+    expect(
+      units.map((u) =>
+        u.kind === 'group' ? [u.group.key, u.group.agentId, u.group.segs.length] : [u.entry.key],
+      ),
+    ).toEqual([
+      ['stk:live:1', undefined, 2],
+      ['stk:live:3', 'a', 2],
+      ['live:5'],
+      ['live:6'],
+      ['live:7'],
+    ]);
+  });
 });
 
 describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
@@ -2258,6 +2284,56 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     expect(reconciled.some((e) => e.key === 'n5')).toBe(true);
     const promoted = promoteNarration([...merged, { key: 'e10', eventId: 10, role: 'user', at: at(10), text: '下一问' }]);
     expect(promoted.find((e) => e.key === 'live:3')).toMatchObject({ live: true, narration: true });
+  });
+
+  it('⑤ 子 agent 工具调用带 agentId/agentType；SubagentStop 出回复气泡；PostToolUseFailure 标失败', () => {
+    const events = [
+      row(1, 'PreToolUse', {
+        toolName: 'Bash',
+        toolInput: { command: 'ls' },
+        raw: { agent_id: 'ag1', agent_type: 'Explore' },
+      }),
+      row(2, 'PostToolUseFailure', {
+        toolName: 'Read',
+        toolInput: { file_path: 'x' },
+        raw: { agent_id: 'ag1', error: 'boom' },
+      }),
+      row(3, 'SubagentStop', { raw: { agent_id: 'ag1', last_assistant_message: 'done' } }),
+      row(4, 'PostToolUse', { toolName: 'Agent', toolResponse: { agentId: 'ag1' } }),
+    ];
+    const out = liveEntriesOf(events);
+    expect(out.map((e) => e.key)).toEqual(['live:1', 'live:2', 'live:3', 'live:4']);
+    expect(out[0]).toMatchObject({ agentId: 'ag1', agentType: 'Explore', toolCall: true });
+    expect(out[1]).toMatchObject({
+      agentId: 'ag1',
+      agentType: 'Explore',
+      toolFailed: true,
+      text: 'Read x → boom',
+    });
+    expect(out[2]).toMatchObject({
+      agentId: 'ag1',
+      agentType: 'Explore',
+      agentReply: true,
+      text: 'done',
+    });
+    expect(out[3].agentId).toBeUndefined();
+  });
+
+  it('⑥ 增量 SubagentStop 缺 agent_type 时从已有条目回填', () => {
+    const base = liveEntriesOf([
+      row(1, 'PreToolUse', {
+        toolName: 'Bash',
+        raw: { agent_id: 'ag1', agent_type: 'Explore' },
+      }),
+    ]);
+    const stop = liveEntriesOf([
+      row(2, 'SubagentStop', { raw: { agent_id: 'ag1', last_assistant_message: 'done' } }),
+    ]);
+    expect(insertLiveEntries(base, stop).find((e) => e.key === 'live:2')).toMatchObject({
+      agentId: 'ag1',
+      agentType: 'Explore',
+      agentReply: true,
+    });
   });
 });
 

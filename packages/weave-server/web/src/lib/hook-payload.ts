@@ -15,6 +15,7 @@ export const LIVE_EVENT_TYPES: readonly string[] = [
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
   'Notification',
   'SubagentStop',
   'ErrorMessage',
@@ -37,10 +38,30 @@ export function parseDetail(payload: string): EventDetail {
   }
 }
 
+/** 同一事件的 detail（复用 parsedOf 的 WeakMap 缓存，避免重复 JSON.parse）。 */
+export function detailOf(event: HookEventRow): EventDetail {
+  const parsed = parsedOf(event);
+  return {
+    toolName: str(parsed.toolName),
+    toolInput: parsed.toolInput ?? null,
+    toolResponse: parsed.toolResponse ?? null,
+    cwd: str(parsed.cwd),
+    transcriptPath: str(parsed.transcriptPath),
+  };
+}
+
+/** 子 agent 身份（raw.agent_id / raw.agent_type）；主 agent 事件返回 null。 */
+export function agentOf(event: HookEventRow): { agentId: string; agentType: string | null } | null {
+  const raw = rawOf(event);
+  const agentId = str(raw.agent_id);
+  if (!agentId) return null;
+  return { agentId, agentType: str(raw.agent_type) };
+}
+
 /** tool_input 里抓 diff 对：Edit/MultiEdit 的 old_string/new_string、Write 的
  *  旧内容（toolResponse.prepend）与新 content。抓得到才出 diff 块。 */
 export function diffPairOf(event: HookEventRow): { before: string; after: string } | null {
-  const d = parseDetail(event.payload);
+  const d = detailOf(event);
   const input = (d.toolInput ?? {}) as Record<string, unknown>;
   const response = (d.toolResponse ?? {}) as Record<string, unknown>;
   const s = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -236,7 +257,7 @@ export function taskNotificationOf(event: HookEventRow): TaskNotification | null
  */
 export function summarizeEvent(event: HookEventRow): string {
   const raw = rawOf(event);
-  const detail = parseDetail(event.payload);
+  const detail = detailOf(event);
   switch (event.eventType) {
     case 'UserPromptSubmit': {
       // task-notification（子代理返回）：提取 status/summary，不展示整段 XML
@@ -247,7 +268,8 @@ export function summarizeEvent(event: HookEventRow): string {
       return flat(str(raw.prompt) ?? '');
     }
     case 'PreToolUse':
-    case 'PostToolUse': {
+    case 'PostToolUse':
+    case 'PostToolUseFailure': {
       const input = (detail.toolInput ?? {}) as Record<string, unknown>;
       const arg =
         str(input.file_path) ??
@@ -266,6 +288,10 @@ export function summarizeEvent(event: HookEventRow): string {
               str((r as Record<string, unknown>).type))
             : null;
         if (out) return `${head} → ${flat(out).slice(0, 90)}`;
+      }
+      if (event.eventType === 'PostToolUseFailure') {
+        const err = str(raw.error);
+        if (err) return `${head} → ${flat(err).slice(0, 90)}`;
       }
       return head;
     }

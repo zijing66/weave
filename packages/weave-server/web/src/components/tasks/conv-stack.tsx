@@ -4,7 +4,7 @@ import { hasPathLike } from '@/components/ui/path-links';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
-import { CheckBox, Collapsible, ConvDiff, RawTextButton } from './conv-widgets';
+import { AgentTag, CheckBox, Collapsible, ConvDiff, RawTextButton, agentToneOf } from './conv-widgets';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
@@ -24,6 +24,8 @@ export interface NarrationGroup {
   key: string;
   at: string;
   segs: ConvEntry[];
+  agentId?: string;
+  agentType?: string;
 }
 
 /**
@@ -37,7 +39,7 @@ export type StackUnit =
 export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
   const units: StackUnit[] = [];
   let cur: ConvEntry[] = [];
-  let curKind: 'narration' | 'live' | 'tool' | null = null;
+  let curKind: string | null = null;
   const flush = (): void => {
     if (cur.length === 0) return;
     if (cur.length === 1) {
@@ -45,23 +47,35 @@ export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
       // 收纳、顶卡带多选框 + 头部整叠全选（2026-11-28 用户裁决，摊平退役）。
       for (const e of cur) units.push({ kind: 'entry', entry: e });
     } else {
+      const first = cur[0]!;
+      const agentType = cur.find((e) => e.agentType)?.agentType;
       units.push({
         kind: 'group',
-        group: { key: `stk:${cur[0]!.key}`, at: cur[cur.length - 1]!.at, segs: cur },
+        group: {
+          key: `stk:${first.key}`,
+          at: cur[cur.length - 1]!.at,
+          segs: cur,
+          ...(first.agentId ? { agentId: first.agentId } : {}),
+          ...(agentType ? { agentType } : {}),
+        },
       });
     }
     cur = [];
     curKind = null;
   };
   for (const e of entries) {
-    // 工具调用单独成叠：非工具的 live 事件（任务通知/通知/子 agent 收尾）也是
-    // 「过程输出」面孔，和工具调用混在一叠会让过程输出顶卡盖住下面的工具调用。
+    // 工具调用按 agent 分叠：主 agent 一叠，每个子 agent 各自一叠（同 agent
+    // 连续成叠）；子 agent 最终回复独立成叠，不混进工具调用或过程输出。
     const kind =
       e.role === 'assistant' && e.narration === true
         ? e.live === true
           ? e.toolCall === true
-            ? 'tool'
-            : 'live'
+            ? e.agentId
+              ? `agent:${e.agentId}`
+              : 'tool'
+            : e.agentReply === true
+              ? `agent-reply:${e.agentId ?? ''}`
+              : 'live'
           : 'narration'
         : null;
     if (kind !== null && (cur.length === 0 || kind === curKind)) {
@@ -139,11 +153,6 @@ function rememberPage(key: string, idx: number, atLatest: boolean): void {
   } else {
     pageMemo.delete(key);
   }
-}
-
-/** 当前页对应的段（idx 越界夹回——组收缩瞬间渲染先于 effect）。 */
-function segKeyOf(group: NarrationGroup, idx: number): string {
-  return group.segs[Math.min(Math.max(idx, 0), group.segs.length - 1)]!.key;
 }
 
 /**
@@ -231,34 +240,47 @@ export function NarrationStack({
 
   /** 触屏滑动（仅 coarse 指针）：容器 touch-action: pan-y——横向手势归我们
    *  （浏览器不再把它当滚动接管、也就不会中途 pointercancel），纵向滚动照常
-   *  还给页面。桌面（fine）不挂手势：翻页只认箭头，拖选复制没有副作用。 */
+   *  还给页面。桌面（fine）不挂手势：翻页只认箭头，拖选复制没有副作用。
+   *  展开态同样可滑；横向占优且未在拖选文本时才翻页，避免和文本选择打架。 */
   const startX = useRef<number | null>(null);
+  const startY = useRef<number | null>(null);
   const pointerId = useRef<number | null>(null);
-  /** 顶卡展开（用户在读长文）时翻页手势停用——滑动会跟文本选择打架，
-   *  收起（收纳态）才可翻。 */
-  const swiping = coarse && !isOpen(segKeyOf(group, idx));
+  const swiping = coarse;
   const onPointerDown = (e: React.PointerEvent): void => {
     if (!swiping || pointerId.current !== null) return; // 多指只认第一根
     pointerId.current = e.pointerId;
     startX.current = e.clientX;
+    startY.current = e.clientY;
   };
   const onPointerMove = (e: React.PointerEvent): void => {
     // 起手后浏览器若接管了滚动（纵向为主）会发 pointercancel——清账即可，
     // 真正的翻页判定在 up/cancel 里按位移做。
-    if (pointerId.current !== e.pointerId) startX.current = null;
+    if (pointerId.current !== e.pointerId) {
+      startX.current = null;
+      startY.current = null;
+    }
   };
   const settle = (e: React.PointerEvent): void => {
     if (pointerId.current !== e.pointerId) return;
     pointerId.current = null;
     const x0 = startX.current;
+    const y0 = startY.current;
     startX.current = null;
+    startY.current = null;
     if (x0 === null || !swiping) return;
     const dx = e.clientX - x0;
+    const dy = e.clientY - (y0 ?? e.clientY);
+    if (Math.abs(dx) < SWIPE_X || Math.abs(dx) <= Math.abs(dy)) return;
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed) return;
     if (dx <= -SWIPE_X) go(1);
-    else if (dx >= SWIPE_X) go(-1);
+    else go(-1);
   };
 
   const seg = group.segs[Math.min(idx, n - 1)]!;
+  const agentId = seg.agentId ?? group.agentId;
+  const agentType = seg.agentType ?? group.agentType;
+  const agentTone = agentId ? agentToneOf(agentId) : null;
   // 只在激活后切引用行/识别路径（滚动期不做）
   const vizSegs = !active ? null : hasVisualizeRef(seg.text) ? visualizeSegments(seg.text) : null;
   const vizCount = vizSegs?.filter((s) => s.kind === 'viz').length ?? 0;
@@ -296,9 +318,11 @@ export function NarrationStack({
               aria-hidden
               className={cn(
                 'absolute rounded-lg border',
-                seg.toolCall === true
-                  ? 'border-teal-500/25 bg-teal-800/40'
-                  : 'border-edge/[0.14] bg-neutral-800/40',
+                agentTone
+                  ? agentTone.edge
+                  : seg.toolCall === true
+                    ? 'border-teal-500/25 bg-teal-800/40'
+                    : 'border-edge/[0.14] bg-neutral-800/40',
                 // 深层更淡：牌堆的远近感
                 i === 0 ? 'opacity-70' : i === 1 ? 'opacity-45' : i === 2 ? 'opacity-25' : 'opacity-15',
               )}
@@ -318,9 +342,11 @@ export function NarrationStack({
             {...bubbleGestures}
             className={cn(
               'relative rounded-lg border px-2 py-1.5 weave-card-in',
-              seg.toolCall === true
-                ? 'border-teal-500/30 bg-teal-950'
-                : 'border-edge/[0.1] bg-neutral-900',
+              agentTone
+                ? agentTone.card
+                : seg.toolCall === true
+                  ? 'border-teal-500/30 bg-teal-950'
+                  : 'border-edge/[0.1] bg-neutral-900',
               seg.rewound === true && 'border-dashed border-red-500/70',
               selecting && segOn && 'ring-1 ring-blue-500/40',
             )}
@@ -339,17 +365,34 @@ export function NarrationStack({
                 <CheckBox on={segOn} />
               </span>
             )}
+            {agentId && (
+              <div className="mb-0.5 flex min-w-0 items-center">
+                <AgentTag agentId={agentId} agentType={agentType} />
+              </div>
+            )}
             <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">
               {formatStamp(seg.at)}
               <span
                 className={cn(
                   'shrink-0 rounded px-1 py-px text-10 font-medium',
-                  seg.toolCall === true
-                    ? 'bg-teal-500/15 text-teal-300'
-                    : 'bg-neutral-500/15 text-neutral-400',
+                  seg.toolFailed === true
+                    ? 'bg-red-500/15 text-red-300'
+                    : agentTone && (seg.toolCall === true || seg.agentReply === true)
+                      ? agentTone.tag
+                      : seg.toolCall === true
+                        ? 'bg-teal-500/15 text-teal-300'
+                        : 'bg-neutral-500/15 text-neutral-400',
                 )}
               >
-                {t(seg.toolCall === true ? 'tasks.tool_call' : 'tasks.convNarration')}
+                {t(
+                  seg.agentReply === true
+                    ? 'tasks.subagentReply'
+                    : seg.toolCall === true
+                      ? seg.toolFailed === true
+                        ? 'tasks.tool_call_failed'
+                        : 'tasks.tool_call'
+                      : 'tasks.convNarration',
+                )}
               </span>
               {vizSegs && (
                 <span className="shrink-0 rounded bg-violet-500/15 px-1 py-px text-10 font-medium text-violet-300">

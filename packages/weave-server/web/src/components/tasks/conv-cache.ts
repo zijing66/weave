@@ -22,9 +22,10 @@ const CONV_STORE = 'chunks';
 
 const chunkKey = (sessionId: string, tailEventId: number): string => `${sessionId}|${tailEventId}`;
 
-/** 缓存只留工具调用类 live 条目：旧版写进缓存的非工具 live 事件（通知/子 agent
- *  收尾等）不再进对话，读到/写回时一并剔除。 */
-const keepLiveEntry = (e: ConvEntry): boolean => e.live !== true || e.toolCall === true;
+/** 缓存只留工具调用与子 agent 回复类 live 条目：旧版写进缓存的非工具 live 事件
+ *  （通知/错误等）不再进对话，读到/写回时一并剔除。 */
+const keepLiveEntry = (e: ConvEntry): boolean =>
+  e.live !== true || e.toolCall === true || e.agentReply === true;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 function convDb(): Promise<IDBDatabase | null> {

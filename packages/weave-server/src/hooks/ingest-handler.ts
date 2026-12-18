@@ -105,6 +105,7 @@ export const LIVE_EVENT_TYPES = [
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
   'Notification',
   'SubagentStop',
   'ErrorMessage',
