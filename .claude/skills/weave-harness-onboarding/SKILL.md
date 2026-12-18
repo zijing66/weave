@@ -10,7 +10,7 @@ metadata:
 
 把一个新的 coding-agent CLI（claude / codex / antigravity / 未来的任何工具）接入 weave。本 skill 是接入工作的通用操作手册：先读 §1 架构铁律（接什么都要守），再按 §3 走查清单执行，§4 是一个完整落地案例（antigravity，2026-12-05）。
 
-**动手写任何槽之前，先读 [`references/slots.md`](references/slots.md) 里该槽的接入规则**（判定 / 实现要点 / 坑）——逐槽的「做不做、怎么做、参照谁、坑在哪」都在那里；接口字段权威 = `packages/weave-harness/src/driver.ts` 的 interface 原文。
+**动手写任何槽之前，先读 [`references/slots.md`](references/slots.md) 里该槽的接入规则**（判定 / 实现要点 / 坑）——逐槽的「做不做、怎么做、参照谁、坑在哪」都在那里；接口字段权威 = `packages/weave-harness/src/driver.ts` 与按槽域拆分的 `driver/*.ts` 的 interface 原文（`driver.ts` 保留能力清单/驱动/注册表与 re-export）。全仓架构开发规范与提交前自检见 `weave-architecture-review` skill（不挂 git 钩子，人工按检查单执行）。
 
 ## 0. 本仓抽象纪律（接入与存量改动都适用）
 
@@ -23,7 +23,7 @@ metadata:
 - 缺上下文时由 `sessionId` / `projectId` 查库派生；**缺省由项目已接入 harness 派生（如 `/new-session` 取首个可启动），不回落 `claude`**；派生不出 → 400 并说明，不猜（`/new-session` 无可用可启动 → 501）。错误语义沿用 `/new-session` 口径：非法值 400、未接入 409、已接入但起不了 501；无 `.weave/config.yaml` 的老项目由 `projectHarnesses` 回落注册表首个（当前 claude，带 `inferred`）属存量兼容。
 - 字段名统一 `harness`；旧名 `agent` / `runtime` 已删除（P2 清理，无兼容读），新接口不得再起别名（`/assets`、`/widgets/fragment` 旧 `path`/`project` 参数同理）。
 - 「不支持也是面」：messaging 面内不支持通道为 null 时由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因；其余槽的置灰原因归能力矩阵/对应面字段，不得摆空壳；前端按能力矩阵渲染，不按 harness 名判。
-- **后端复用（细则见 §26）**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 只调 `daemon/boot.ts` 的 `bootDaemon`（启动生命周期与公共装配已收口；`runStartupLifecycle` / `UPGRADE_TASKS` 在 `daemon/startup-lifecycle.ts`）；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点（`hooks/delivery/*`）；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举；CLI 按槽装配；后端超大文件按计划 §2.5 拆分（≥800 行必须拆或登记豁免；I1 后 B1/B2 两组），拆分不改 API 路径与响应。
+- **后端复用（细则见 §26）**：`daemon/start.ts` 与 `daemon/dev-entry.ts` 只调 `daemon/boot.ts` 的 `bootDaemon`（启动生命周期与公共装配已收口；`runStartupLifecycle` / `UPGRADE_TASKS` 在 `daemon/startup-lifecycle.ts`；tracker 装配在 `boot-trackers.ts`）；`hooks/message-deliverer.ts` 按通道/职责拆分并保持唯一裁决单点（`hooks/delivery/*`）；`driver.ts` 能力槽接口按槽域拆在 `driver/*.ts`（`driver.ts` 保留能力清单/驱动/注册表与 re-export）；`daemon/claude-liveness.ts` re-export 壳删除、统一走 surfaces/registry；`install/global-config.ts` 的 skill/plugin 聚合按槽枚举；CLI 按槽装配；后端超大文件按计划 §2.5 按功能域拆分（≥800 行必须拆，登记豁免须用户批准；当前已清零），拆分不改 API 路径与响应。
 
 ### 0.2 API 上下文契约
 
@@ -39,14 +39,14 @@ metadata:
 - 弹窗/分屏/拖拽复用已落地的 `components/popup/core/*` 与 `PopupWindowPage` / `PopupWindowChooser` / `PopupWindowsPanel` / `PaneLayoutGrid` / `usePaneDrag`（`pane-layout.ts` 唯一实现在 `popup/core`），不另起窗口记录、布局或拖拽模型。
 - 不新增 harness 专属组件、硬编码 harness 列表或默认 claude；从会话/项目/能力矩阵取 harness。
 - 服务端状态统一 TanStack Query + SSE 失效；`useState + useEffect` 只留 UI 态（新增 `useEffect` 内调 API 即违规）。
-- 巨型组件按职责拆；picker / 文件浏览 / 预览脚手架合并为共享组件（计划 P1-2）；**超大文件口径（计划 §2.5）**：源码（不含测试/i18n 字典/生成物）≥500 行纳入盘点、≥800 行必须拆分或登记豁免，前端 25 个 ≥800 行文件按拆分组清单拆，后端 23 个按阶段 1 lane 顺带 + B1/B2 拆。
+- 巨型组件按职责拆；picker / 文件浏览 / 预览脚手架合并为共享组件（计划 P1-2）；**超大文件口径（计划 §2.5）**：源码（不含测试/i18n 字典/生成物）≥500 行纳入盘点、≥800 行必须按功能域拆分（登记豁免须用户批准，当前已清零）；域模块持有自己的状态与职责，主文件只做组合与公开入口，禁止整段方法外移 + 同名 wrapper、`xxxIn` 别名等机械搬迁。
 - web 数据镜像已退役（`harness-meta.tsx` / `lifecycle.ts` / `lifecycle-mirror.test.ts` 已删除）：元数据经 `/capabilities` 的 `harnesses` descriptor 下发（`lib/harness-catalog.ts` 统一消费），图标/动效/配色保留 web 展示资产（`lib/harness-visuals.tsx` 按 `styleToken` 索引，含 `HarnessIcon.tsx`、`index.css` 动效与 agy `runningIcon`）。statusline 类型直接 `import type` 自 `@weavecode/harness`，运行时词表随 `/capabilities` 的 `statuslineVocabulary` 下发。
 
 ### 0.4 改动自检（提交前）
 
 1. grep 本次改动：`=== 'claude'`、`!== 'claude'`、`?? 'claude'`、`|| 'claude'`、`harness: 'claude'`、`['claude','codex']`、`(asset|plugin|pluginState)Surface(For|Of)\('claude'\)`、`/.claude/`、`enum: ['claude','codex']`、`agent ??`、`runtime` 新字段（**存量 DB 迁移与测试夹具除外**）。
 2. 每个 harness 相关入口（读写）：有显式 `harness` 或实体上下文吗？缺上下文会 400 吗？错误语义 400/409/501 对吗？
-3. 组件：复用了既有基元/共享组件吗（`components/ui/` 含 `table.tsx`、`components/ConfirmDialog.tsx`、`components/popup/**` 共享弹窗模型）？有没有新起 harness 专属分支或硬编码列表？新增 `useEffect` 内是否调 API？是否出现 `fixed inset-0` + `createPortal` 或自建 Dialog/Overlay？改到的源码文件是否 ≥800 行且未拆/未登记豁免（计划 §2.5）？
+3. 组件：复用了既有基元/共享组件吗（`components/ui/` 含 `table.tsx`、`components/ConfirmDialog.tsx`、`components/popup/**` 共享弹窗模型）？有没有新起 harness 专属分支或硬编码列表？新增 `useEffect` 内是否调 API？是否出现 `fixed inset-0` + `createPortal` 或自建 Dialog/Overlay？改到的源码文件是否 ≥800 行且未按功能域拆（豁免须用户批准，计划 §2.5）？
 4. 元数据：改到 core `HARNESS_*` 表了吗？服务端 descriptor 自动跟随；web 展示资产按 `styleToken` 查表，不镜像数据表。
 5. 能力闸：新增/改动槽时 null 是否配齐原因（messaging 面内不支持通道 = `MessagingSurface.unsupportedReasons`，其余归能力矩阵/面字段）？前端是否只读能力矩阵？
 6. 活体验证：只读探针，**daemon 由用户手动启动**（会话不代启；需停必须优雅停机，不硬杀）；测试隔离，不碰真实配置/令牌/超级代理仓。
@@ -64,7 +64,7 @@ metadata:
 ### 1.2 24 槽能力面（driver.ts 是槽清单唯一权威）
 
 - `packages/weave-harness/src/driver.ts` 的 `HarnessCapability` 是槽清单唯一权威（init/events/assets/resume/detect/plugins/pluginState/messaging/questions/capture/statusline/logs/config/edits/images/promptOrigins/narration/commands/provision/liveness/rewind/activity/usage/widgets）。
-- **逐槽判定与实现规则见 [`references/slots.md`](references/slots.md)**——每槽三样：判定（什么事实决定做不做）/ 实现要点（接口关键项 + 参照谁）/ 坑（实测踩过的）。接口形状以 driver.ts 的 interface 原文为准，规则文件不复制定义。
+- **逐槽判定与实现规则见 [`references/slots.md`](references/slots.md)**——每槽三样：判定（什么事实决定做不做）/ 实现要点（接口关键项 + 参照谁）/ 坑（实测踩过的）。接口形状以 `driver.ts` 与 `driver/*.ts` 的 interface 原文为准（按槽域分文件），规则文件不复制定义。
 - **「不支持也是面」**：messaging 槽必须注册，面内不支持通道置 null 并由 `MessagingSurface.unsupportedReasons` 按 `MessagingChannel` 键给原因（前端才答得出「为什么置灰」）；其余槽的置灰原因归能力矩阵/对应面字段，不许摆空壳。
 - `HARNESS_DRIVERS satisfies Record<Harness, HarnessDriver>`（`registry-wiring.ts`）编译期催补——driver 不实现全部槽，capabilities 按实现清单声明。
 - server/cli/web 只做装配编排、不写 harness 硬编码（禁止项与自检见 §0）：harness 专属格式/路径/键形不得写进 server/cli/web，落 `weave-harness/src/<harness>/`。`HARNESS_INSTALL`（install.ts）、`HARNESS_INIT_FILES`（init/generated.ts）、cli 的 `HARNESS_INIT_TEMPLATES`（weave-cli/src/init/wiring.ts）各加一行。

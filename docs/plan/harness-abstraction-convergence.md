@@ -463,7 +463,8 @@ C0 契约冻结（串行，唯一前置）
 - `CLAUDE.md`（## Architecture）：已落「harness 抽象纪律与 API 上下文契约」站立规则，已将槽口径同步为二十四；启动生命周期、liveness 分账、弹窗统一模型、实时画面等基线后规则已由后续提交同步。
 - `docs/ARCHITECTURE-DETAIL.md` §26：机制细则（接入面边界、禁止项、API 上下文契约、组件复用、镜像债、验收 grep）；§14 启动生命周期、§27 弹窗统一模型已落档。
 - `docs/DECISIONS.md` 2026-12-16：评估结论与定案、skill 合并决定；同日及 2026-12-17 后续条目已记录启动生命周期、liveness 分账、弹窗统一、实时画面、问题确认、限流切面链、设置页拆分、实时画面共享快照等落地。
-- `.claude/skills/weave-harness-onboarding/`：合并为本仓唯一 harness 抽象 skill——SKILL.md 含「§0 本仓抽象纪律（接入与存量改动都适用）」，`references/slots.md` 横切规则 1/2/5/9/10/12–14 已同步（12 API 上下文、13 前端组件复用、14 改动自检）。实施期规则变更按 C0 单点同步；本次补齐 `ui/table.tsx`、popup 共享模型、启动生命周期已收口口径与 §2.5 超大文件拆分口径。
+- `.claude/skills/weave-harness-onboarding/`：harness 接入专用手册——SKILL.md 含「§0 本仓抽象纪律（接入与存量改动都适用）」，`references/slots.md` 横切规则 1/2/5/9/10/12–14 已同步（12 API 上下文、13 前端组件复用、14 改动自检）。实施期规则变更按 C0 单点同步；本次补齐 `ui/table.tsx`、popup 共享模型、启动生命周期已收口口径与 §2.5 超大文件拆分口径。
+- `.claude/skills/weave-architecture-review/`：全仓架构开发规范与提交前自检 skill（2026-12-18 新增）——覆盖 harness 抽象/API 上下文、前端复用与 TanStack Query、大文件按功能域拆分（≥800 行必须拆，豁免须用户批准）、后端装配与复用、数据目录三档、SSE/WS 单通道、弹窗统一模型、启动生命周期、安全隐私与测试隔离；规则源仍以 `CLAUDE.md ## Architecture` 与 `docs/ARCHITECTURE-DETAIL.md` 为准，skill 只提供检查单与验证命令，不另立第二套规则。**作为开发规范提供，不挂 git 钩子、不做架构约束扫描工具（自动化工具留待后续规划）**；提交前检查由开发流程人工执行。
 
 ## 8. 决策点与风险
 
