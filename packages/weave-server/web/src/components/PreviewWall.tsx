@@ -242,6 +242,11 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     </button>
   );
 
+  const iconBtnClass =
+    layout === 'mobile'
+      ? 'shrink-0 rounded-md p-2 text-neutral-400 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200'
+      : 'shrink-0 rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200';
+
   const header = (controls?: { maximized: boolean; toggleMaximize: () => void }) => (
     <>
       <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
@@ -267,7 +272,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         </button>
       )}
       <span className="flex-1" />
-      {!standalone && (
+      {!standalone && layout !== 'mobile' && (
         <span className="flex shrink-0 items-center gap-1.5" data-no-drag>
           <span className="text-10 text-neutral-500">{t('preview.opacity')}</span>
           <input
@@ -289,7 +294,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
             type="button"
             aria-label={t('preview.popout')}
             onClick={popout}
-            className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+            className={iconBtnClass}
           >
             <ExternalLink className="h-4 w-4" />
           </button>
@@ -301,7 +306,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
             type="button"
             aria-label={controls.maximized ? t('app.restoreWindow') : t('app.maximizeWindow')}
             onClick={controls.toggleMaximize}
-            className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+            className={iconBtnClass}
           >
             {controls.maximized ? <Copy className="h-4 w-4" /> : <Square className="h-4 w-4" />}
           </button>
@@ -319,7 +324,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
               closePreviewWall();
             }
           }}
-          className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200"
+          className={iconBtnClass}
         >
           <X className="h-4 w-4" />
         </button>

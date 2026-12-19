@@ -180,7 +180,7 @@ export function addPreviewTarget(target: ScreenTarget, opts?: { gesture?: boolea
   const key = targetKeyOf(target);
   const popup = findPreviewInPopups(listPopupWindows(), key);
   if (popup) {
-    if (isMobileViewport() && popup.state === 'minimized') {
+    if (isMobileViewport()) {
       const capacity = capacityFor('preview', viewport());
       if (Object.keys(state.panes).length < capacity) {
         for (const pane of Object.values(popup.panes)) {
