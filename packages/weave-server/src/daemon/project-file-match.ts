@@ -118,6 +118,7 @@ export function startMatch(index: FileIndex, query: string, limit: number, dir =
           path: s.path,
           kind: s.kind,
           ranges: rangesOf(s.path, s.rank, q),
+          rank: s.rank,
         })),
         total: capped ? best.length : seen,
         capped,

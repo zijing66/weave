@@ -100,6 +100,32 @@ export class SessionRepository {
     return rows.map(toSession);
   }
 
+  /** 全局搜索会话路：全部已生效标题的会话（联邦 ALS 范围下推 SQL）。 */
+  listAllForSearch(): SessionRow[] {
+    const scope = scopeProjectsFilter('project_id');
+    const rows = this.db
+      .prepare(`SELECT * FROM sessions WHERE title IS NOT NULL${scope.sql}`)
+      .all(...scope.params);
+    return rows.map(toSession);
+  }
+
+  /** 批量按 id 取会话行（搜索消息路补会话元数据，避免逐条 N+1）。 */
+  getBySessionIds(sessionIds: readonly string[]): Map<string, SessionRow> {
+    const out = new Map<string, SessionRow>();
+    const ids = [...new Set(sessionIds)];
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = this.db
+        .prepare(`SELECT * FROM sessions WHERE session_id IN (${chunk.map(() => '?').join(',')})`)
+        .all(...chunk);
+      for (const row of rows) {
+        const s = toSession(row);
+        out.set(s.sessionId, s);
+      }
+    }
+    return out;
+  }
+
   /**
    * 会话列表 + 事件计数（任务视图左栏用）：LEFT JOIN 一次查出避免 N+1。
    * 计数不过滤项目（会话可能有跨项目事件），与事件链的 sessionId-only 语义一致。

@@ -1,56 +1,123 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { isHarness } from '@weavecode/core';
+import { projectInScope } from '../caller-scope.js';
 import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
-import { matchPaths, peekCachedIndex } from '../project-files.js';
 import { parseSearchQuery, type ParsedQuery } from '../search-query.js';
 import {
-  contentSearch,
-  linePasses,
+  DEFAULT_BUDGET_MS,
+  DEFAULT_GROUP_LIMIT,
+  CursorExpiredError,
+  MAX_BUDGET_MS,
+  MAX_GROUP_LIMIT,
+  SEARCH_GROUPS,
+  SearchAbortedError,
+  searchSessionManagerFor,
+  type GroupPage,
+  type GroupRunner,
+  type GroupSink,
+  type PageMeta,
+  type SearchGroup,
+} from '../search-session.js';
+import {
+  GROUP_CONTENT_PER_PROJECT,
+  GROUP_FILES_PER_PROJECT,
+  LIMIT_CONTENT_PER_PROJECT,
   LIMIT_CONTENT_TOTAL,
+  LIMIT_FILES_PER_PROJECT,
+  LIMIT_FILES_TOTAL,
   LIMIT_MESSAGES,
-  MESSAGE_CONTEXT_CHARS,
-  transcriptSearch,
+  LIMIT_SESSIONS,
+  runContentGroup,
+  runFilesGroup,
+  runMessagesGroup,
+  runSessionsGroup,
   type SearchContentHit,
+  type SearchContext,
   type SearchDeps,
+  type SearchFileHit,
   type SearchMessageHit,
+  type SearchSessionHit,
+} from './search-scan.js';
+
+export type {
+  SearchContentHit,
+  SearchFileHit,
+  SearchMessageHit,
+  SearchSessionHit,
 } from './search-scan.js';
 
 /**
- * 全局搜索（dashboard Ctrl+K）：会话名 + 聊天记录 + 项目文件名 + 文件内容四路
- * 聚合，一次请求全回（前端一次防抖一枪，不拆四个）。查询语法解析归
- * search-query.ts 一处（本路由与联邦 call `search` 共用；纯文本查询行为不变）。
- * 全部只读旁路查询——不碰 ingest、不建索引、不加 SSE；文件名路只窥视就绪的
- * 索引（peekCachedIndex），冷项目跳过不阻塞。
+ * 全局搜索（dashboard Ctrl+K）：四路（会话名 / 聊天记录 / 文件名 / 文件内容）。
+ * 单路懒加载 = `GET /search?group=&cursor=&limit=&budgetMs=`（服务端有界会话缓冲 +
+ * 游标分页）；无 `group` 的聚合形态保留给联邦 call `search` 与兼容调用方。
+ * 查询语法解析归 search-query.ts 一处；全部只读旁路查询——不碰 ingest、不建索引、
+ * 不加 SSE；文件名路只窥视就绪的索引（peekSearchIndex），冷项目跳过不阻塞。
  */
-
-/** 每路结果上限（前端各组各渲染几条足够；更多靠细化关键词）。 */
-const LIMIT_SESSIONS = 8;
-const LIMIT_FILES_PER_PROJECT = 6;
-const LIMIT_FILES_TOTAL = 18;
-
-/** 文件路认陈旧快照的窗：文件名索引陈一天照样能用（git 指纹仍核），10 分钟硬窗
- *  是「粘贴认引用」的保真口径——不放宽它，搜索时快照基本全过期、文件路恒空。 */
-const FILE_INDEX_MAX_STALE_MS = 24 * 60 * 60_000;
 
 /** 预览上下文的锚点前后各取几条消息。 */
 const CONTEXT_AROUND = 3;
 
-export interface SearchFileHit {
-  projectId: number;
-  path: string;
-  kind: 'file' | 'dir';
-  /** 命中区间（对 `path` 而言），复用 PathHit 的形状。 */
-  ranges: [number, number][];
+export interface SearchGroupResponse<T = unknown> {
+  q: string;
+  group: SearchGroup;
+  searchId: string | null;
+  items: T[];
+  page: PageMeta;
 }
 
 export interface SearchResponse {
   q: string;
-  sessions: Array<{ sessionId: string; projectId: number | null; title: string | null }>;
+  sessions: SearchSessionHit[];
   messages: SearchMessageHit[];
   files: SearchFileHit[];
   content: SearchContentHit[];
   truncated: { messages: boolean; files: boolean; content: boolean };
+  pages: Record<SearchGroup, PageMeta>;
+}
+
+type SearchDepsFull = Pick<WeaveServerDeps, 'projects' | 'sessionProbe'> & {
+  hookEvents: NonNullable<WeaveServerDeps['hookEvents']>;
+  hookSessions: NonNullable<WeaveServerDeps['hookSessions']>;
+};
+
+function emptyPage(): PageMeta {
+  return {
+    hasMore: false,
+    nextCursor: null,
+    nextOffset: 0,
+    total: 0,
+    truncated: false,
+    pending: false,
+    skippedProjects: 0,
+  };
+}
+
+function emptyResponse(q: string): SearchResponse {
+  return {
+    q,
+    sessions: [],
+    messages: [],
+    files: [],
+    content: [],
+    truncated: { messages: false, files: false, content: false },
+    pages: {
+      sessions: emptyPage(),
+      messages: emptyPage(),
+      files: emptyPage(),
+      content: emptyPage(),
+    },
+  };
+}
+
+function intParam(raw: string | null, fallback: number, min: number, max: number): number {
+  if (raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+function isSearchGroup(v: string): v is SearchGroup {
+  return (SEARCH_GROUPS as readonly string[]).includes(v);
 }
 
 export async function handleSearchRoutes(
@@ -69,7 +136,46 @@ export async function handleSearchRoutes(
   }
   if (pathname === '/search' && req.method === 'GET') {
     const q = (url.searchParams.get('q') ?? '').trim();
-    sendJson(res, 200, await globalSearch(deps as Parameters<typeof globalSearch>[0], q));
+    const groupParam = url.searchParams.get('group');
+    if (groupParam) {
+      if (!isSearchGroup(groupParam)) {
+        sendJson(res, 400, { error: 'invalid group' });
+        return true;
+      }
+      const cursor = url.searchParams.get('cursor');
+      const limit = intParam(url.searchParams.get('limit'), DEFAULT_GROUP_LIMIT, 1, MAX_GROUP_LIMIT);
+      const budgetMs = intParam(url.searchParams.get('budgetMs'), DEFAULT_BUDGET_MS, 1, MAX_BUDGET_MS);
+      const abort = new AbortController();
+      const resAny = res as unknown as {
+        on?: (ev: string, fn: () => void) => void;
+        removeListener?: (ev: string, fn: () => void) => void;
+      };
+      const onClose = (): void => {
+        if (!res.writableEnded) abort.abort();
+      };
+      if (typeof resAny.on === 'function') resAny.on('close', onClose);
+      try {
+        const body = await searchGroup(
+          deps as SearchDepsFull,
+          q,
+          groupParam,
+          { cursor: cursor || null, limit, budgetMs, signal: abort.signal },
+        );
+        if (!abort.signal.aborted) sendJson(res, 200, body);
+      } catch (err) {
+        if (err instanceof SearchAbortedError) {
+          // 客户端已断开，不再写响应
+        } else if (err instanceof CursorExpiredError) {
+          sendJson(res, 410, { error: 'search cursor expired', code: 'cursor_expired' });
+        } else {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+        }
+      } finally {
+        if (typeof resAny.removeListener === 'function') resAny.removeListener('close', onClose);
+      }
+      return true;
+    }
+    sendJson(res, 200, await globalSearch(deps as SearchDepsFull, q));
     return true;
   }
   // 聊天命中的上下文预览（弹层行内展开；服务端按事件链现场找，web 不解事件语义）。
@@ -159,137 +265,143 @@ function strOf(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null;
 }
 
-/** 全局搜索查询核（HTTP 路由与联邦 call `search` 服务共用；caller 范围由 ALS 裁）。 */
-export async function globalSearch(
-  deps: Pick<WeaveServerDeps, 'projects' | 'sessionProbe'> & {
-    hookEvents: NonNullable<WeaveServerDeps['hookEvents']>;
-    hookSessions: NonNullable<WeaveServerDeps['hookSessions']>;
-  },
-  q: string,
-): Promise<SearchResponse> {
-  const empty: SearchResponse = {
-    q,
-    sessions: [],
-    messages: [],
-    files: [],
-    content: [],
-    truncated: { messages: false, files: false, content: false },
-  };
-  const parsed = parseSearchQuery(q);
-  // 无词（空 q 或只有过滤词）：过滤词没有可搜的主体，直接空（首版不定义列举语义）。
-  if (!q || parsed.terms.length === 0) return empty;
-
-  const projects = deps.projects.list().filter((p) => !p.archivedAt);
+async function buildSearchContext(deps: SearchDepsFull, parsed: ParsedQuery): Promise<SearchContext> {
+  const projects = deps.projects.list().filter((p) => !p.archivedAt && projectInScope(p.id));
   const projectFilter = resolveProjectFilter(projects, parsed);
   const sessionFilter = await resolveSessionFilter(deps as SearchDeps, parsed);
-  const allowedProjects = projectFilter
-    ? projects.filter((p) => projectFilter.has(p.id))
-    : projects;
-  if (projectFilter !== null && projectFilter.size === 0) return empty;
-  if (sessionFilter !== null && sessionFilter.size === 0) return empty;
-
-  const main = parsed.text;
-  // 会话名 + 聊天记录 + 文件内容：聊天路先走 rg 扫转录（完整原文、比 SQL LIKE
-  // 快一个量级），rg 不可用（二进制缺失/被杀软拦/超时）回落 SQL LIKE（残文）。
-  const sessions = parsed.scopes.sessions
-    ? deps.hookSessions
-        .searchByTitle(main, LIMIT_SESSIONS)
-        .filter(
-          (s) =>
-            (projectFilter === null || (s.projectId != null && projectFilter.has(s.projectId))) &&
-            (sessionFilter === null || sessionFilter.has(s.sessionId)),
-        )
-    : [];
-  const [textHits, content] = await Promise.all([
-    parsed.scopes.messages
-      ? transcriptSearch(deps as SearchDeps, parsed, sessionFilter, projectFilter).then(
-          (hits) =>
-            hits ??
-            deps.hookEvents
-              .searchConversationTexts(main, LIMIT_MESSAGES)
-              .filter(
-                (h) =>
-                  (projectFilter === null || projectFilter.has(h.projectId)) &&
-                  (sessionFilter === null || (h.sessionId != null && sessionFilter.has(h.sessionId))) &&
-                  linePasses(h.text, parsed.terms, parsed.excludes),
-              )
-              .map((h) => windowOf(h, parsed.terms)),
-        )
-      : Promise.resolve([]),
-    parsed.scopes.content ? contentSearch(allowedProjects, parsed.terms, parsed.excludes) : Promise.resolve([]),
-  ]);
-
-  // 项目文件：逐项目窥视就绪索引（不触发重建），并行匹配；冷项目跳过。
-  const perProject = parsed.scopes.files
-    ? await Promise.all(
-        allowedProjects.map(async (p) => {
-          const index = await peekCachedIndex(p.id, p.path, { maxStaleMs: FILE_INDEX_MAX_STALE_MS });
-          if (!index) return [];
-          const { hits } = await matchPaths(index, main, LIMIT_FILES_PER_PROJECT, '');
-          return hits
-            .filter((h) => linePasses(h.path, parsed.terms, parsed.excludes))
-            .map(
-              (h): SearchFileHit => ({ projectId: p.id, path: h.path, kind: h.kind, ranges: h.ranges }),
-            );
-        }),
-      )
-    : [];
-  const files = perProject.flat().slice(0, LIMIT_FILES_TOTAL);
-
+  const allowed = projectFilter ? projects.filter((p) => projectFilter.has(p.id)) : projects;
   return {
-    q,
-    sessions: sessions.map((s) => ({ sessionId: s.sessionId, projectId: s.projectId, title: s.title })),
-    messages: textHits,
-    files,
-    content,
-    truncated: {
-      messages: textHits.length >= LIMIT_MESSAGES,
-      files: files.length >= LIMIT_FILES_TOTAL,
-      content: content.length >= LIMIT_CONTENT_TOTAL,
-    },
+    deps: deps as SearchDeps,
+    parsed,
+    projectFilter,
+    sessionFilter,
+    allowedProjects: allowed.map((p) => ({ id: p.id, name: p.name, path: p.path })),
   };
 }
 
-/** SQL 路命中的窗口截取：terms 全词 AND 已由 linePasses 复核过，这里按首个
- *  命中词定位窗口（命中点前后各留 MESSAGE_CONTEXT_CHARS 字符）。 */
-function windowOf(
-  hit: import('../../repositories/hook-events.js').ConversationTextHit,
-  terms: readonly string[],
-): SearchMessageHit {
-  const lower = hit.text.toLowerCase();
-  let at = -1;
-  let len = 0;
-  for (const t of terms) {
-    const i = lower.indexOf(t.toLowerCase());
-    if (i >= 0 && (at < 0 || i < at)) {
-      at = i;
-      len = t.length;
+function aggregateLimit(group: SearchGroup): number {
+  switch (group) {
+    case 'sessions':
+      return LIMIT_SESSIONS;
+    case 'messages':
+      return LIMIT_MESSAGES;
+    case 'files':
+      return LIMIT_FILES_TOTAL;
+    case 'content':
+      return LIMIT_CONTENT_TOTAL;
+  }
+}
+
+function runnerFor(
+  group: SearchGroup,
+  ctx: SearchContext,
+  profile: 'group' | 'aggregate',
+): GroupRunner<any> {
+  if (profile === 'aggregate') {
+    switch (group) {
+      case 'sessions':
+        return (sink: GroupSink<SearchSessionHit>) => runSessionsGroup(ctx, sink, LIMIT_SESSIONS);
+      case 'messages':
+        return (sink: GroupSink<SearchMessageHit>) => runMessagesGroup(ctx, sink, LIMIT_MESSAGES);
+      case 'files':
+        return (sink: GroupSink<SearchFileHit>) =>
+          runFilesGroup(ctx, sink, { limit: LIMIT_FILES_TOTAL, perProjectLimit: LIMIT_FILES_PER_PROJECT });
+      case 'content':
+        return (sink: GroupSink<SearchContentHit>) =>
+          runContentGroup(ctx, sink, { limit: LIMIT_CONTENT_TOTAL, perProjectLimit: LIMIT_CONTENT_PER_PROJECT });
     }
   }
-  if (at < 0 || hit.text.length <= MESSAGE_CONTEXT_CHARS * 2) {
-    return {
-      eventId: hit.eventId,
-      sessionId: hit.sessionId,
-      projectId: hit.projectId,
-      harness: isHarness(hit.source) ? hit.source : null,
-      eventType: hit.eventType,
-      at: hit.at,
-      text: hit.text,
-      offset: Math.max(at, 0),
-      clipped: false,
-    };
+  switch (group) {
+    case 'sessions':
+      return (sink: GroupSink<SearchSessionHit>) => runSessionsGroup(ctx, sink, sink.cap);
+    case 'messages':
+      return (sink: GroupSink<SearchMessageHit>) => runMessagesGroup(ctx, sink, sink.cap);
+    case 'files':
+      return (sink: GroupSink<SearchFileHit>) =>
+        runFilesGroup(ctx, sink, { limit: sink.cap, perProjectLimit: GROUP_FILES_PER_PROJECT });
+    case 'content':
+      return (sink: GroupSink<SearchContentHit>) =>
+        runContentGroup(ctx, sink, { limit: sink.cap, perProjectLimit: GROUP_CONTENT_PER_PROJECT });
   }
-  const start = Math.max(0, at - MESSAGE_CONTEXT_CHARS);
-  const end = Math.min(hit.text.length, at + len + MESSAGE_CONTEXT_CHARS);
+}
+
+/** 单路懒加载查询（dashboard 四路各一条 useInfiniteQuery）。 */
+export async function searchGroup(
+  deps: SearchDepsFull,
+  q: string,
+  group: SearchGroup,
+  opts: { cursor: string | null; limit: number; budgetMs: number; signal?: AbortSignal },
+): Promise<SearchGroupResponse> {
+  const parsed = parseSearchQuery(q);
+  if (!q || parsed.terms.length === 0 || !parsed.scopes[group]) {
+    return { q, group, searchId: null, items: [], page: emptyPage() };
+  }
+  const ctx = await buildSearchContext(deps, parsed);
+  if (ctx.projectFilter !== null && ctx.projectFilter.size === 0) {
+    return { q, group, searchId: null, items: [], page: emptyPage() };
+  }
+  if (ctx.sessionFilter !== null && ctx.sessionFilter.size === 0) {
+    return { q, group, searchId: null, items: [], page: emptyPage() };
+  }
+  const manager = searchSessionManagerFor(deps.hookEvents);
+  const res = await manager.searchGroup({
+    q,
+    parsed,
+    group,
+    mode: 'group',
+    cursor: opts.cursor,
+    limit: opts.limit,
+    budgetMs: opts.budgetMs,
+    signal: opts.signal,
+    runner: runnerFor(group, ctx, 'group'),
+  });
+  return { q, group, searchId: res.searchId, items: res.items, page: res.page };
+}
+
+/** 全局搜索聚合形态（联邦 call `search` 与旧调用方共用；caller 范围由 ALS 裁）。 */
+export async function globalSearch(deps: SearchDepsFull, q: string): Promise<SearchResponse> {
+  const parsed = parseSearchQuery(q);
+  if (!q || parsed.terms.length === 0) return emptyResponse(q);
+  const ctx = await buildSearchContext(deps, parsed);
+  if (ctx.projectFilter !== null && ctx.projectFilter.size === 0) return emptyResponse(q);
+  if (ctx.sessionFilter !== null && ctx.sessionFilter.size === 0) return emptyResponse(q);
+  const manager = searchSessionManagerFor(deps.hookEvents);
+  const run = async <T>(group: SearchGroup): Promise<GroupPage<T> | null> => {
+    if (!parsed.scopes[group]) return null;
+    return manager.searchGroup<T>({
+      q,
+      parsed,
+      group,
+      mode: 'aggregate',
+      cursor: null,
+      limit: aggregateLimit(group),
+      budgetMs: 10_000,
+      runner: runnerFor(group, ctx, 'aggregate') as GroupRunner<T>,
+    });
+  };
+  const [sessions, messages, files, content] = await Promise.all([
+    run<SearchSessionHit>('sessions'),
+    run<SearchMessageHit>('messages'),
+    run<SearchFileHit>('files'),
+    run<SearchContentHit>('content'),
+  ]);
+  const pageOf = <T>(p: GroupPage<T> | null): PageMeta => p?.page ?? emptyPage();
   return {
-    eventId: hit.eventId,
-    sessionId: hit.sessionId,
-    projectId: hit.projectId,
-    harness: isHarness(hit.source) ? hit.source : null,
-    eventType: hit.eventType,
-    at: hit.at,
-    text: hit.text.slice(start, end),
-    offset: at - start,
-    clipped: start > 0 || end < hit.text.length,
+    q,
+    sessions: sessions?.items ?? [],
+    messages: messages?.items ?? [],
+    files: files?.items ?? [],
+    content: content?.items ?? [],
+    truncated: {
+      messages: !!(messages && (messages.page.hasMore || messages.page.truncated)),
+      files: !!(files && (files.page.hasMore || files.page.truncated)),
+      content: !!(content && (content.page.hasMore || content.page.truncated)),
+    },
+    pages: {
+      sessions: pageOf(sessions),
+      messages: pageOf(messages),
+      files: pageOf(files),
+      content: pageOf(content),
+    },
   };
 }

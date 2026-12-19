@@ -105,7 +105,7 @@ export function ProjectList({
             );
           })}
           {hitsTruncated && (
-            <li className="px-3 py-1.5 text-10 text-neutral-600">{t('search.more')}</li>
+            <li className="px-3 py-1.5 text-10 text-neutral-600">{t('search.truncatedHint')}</li>
           )}
         </>
       ) : (

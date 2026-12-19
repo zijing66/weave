@@ -322,12 +322,16 @@ export const SESSIONS_TOOLS = [
   {
     name: 'search',
     description:
-      "Global search across all projects with GitHub-search-style syntax: `:file` (filenames only), `:content` (file contents only), `:chat-message` (chat messages) content scopes; `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `:session:<name|id>` filters by session; `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Returns { q, sessions, messages, files, content, truncated }; message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
+      "Global search across all projects with GitHub-search-style syntax: `:file` (filenames only), `:content` (file contents only), `:chat-message` (chat messages) content scopes; `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `:session:<name|id>` filters by session; `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Omit group for the aggregate response { q, sessions, messages, files, content, truncated, pages }; pass group + optional cursor/limit/budgetMs for lazy paged results { q, group, searchId, items, page: { hasMore, nextCursor, nextOffset, total, truncated, pending, skippedProjects } } (cursor comes from page.nextCursor; 410 when expired). Message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
     inputSchema: {
       type: 'object',
       required: ['q'],
       properties: {
         q: { type: 'string', description: 'query string, e.g. `deploy :content :project:weave` or `"exact phrase" -:chat-message`' },
+        group: { type: 'string', enum: ['sessions', 'messages', 'files', 'content'], description: 'lazy paged single group; omit for aggregate response' },
+        cursor: { type: 'string', description: 'nextCursor from the previous page' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        budgetMs: { type: 'integer', minimum: 1, maximum: 5000 },
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },

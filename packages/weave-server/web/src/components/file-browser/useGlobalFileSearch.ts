@@ -1,6 +1,7 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { SearchFileHit } from '@/lib/api';
 import { useDebouncedQuery } from './useDebouncedQuery';
 
 export function useGlobalFileSearch({
@@ -17,7 +18,8 @@ export function useGlobalFileSearch({
 
   const searchQuery = useQuery({
     queryKey: ['search-files', effectiveQ],
-    queryFn: ({ signal }) => api.searchAll(effectiveQ, signal),
+    queryFn: ({ signal }) =>
+      api.searchGroup<SearchFileHit>('files', effectiveQ, { limit: 100 }, signal),
     enabled: projectListShown && effectiveQ !== '',
     staleTime: 0,
     gcTime: 0,
@@ -41,8 +43,10 @@ export function useGlobalFileSearch({
   }, [trimmed, projectListShown, setProjSelected]);
 
   const active = projectListShown && effectiveQ !== '';
-  const fileHits = active && !searchQuery.isError ? (searchQuery.data?.files ?? null) : null;
+  const fileHits = active && !searchQuery.isError ? (searchQuery.data?.items ?? null) : null;
   const hitsTruncated =
-    active && !searchQuery.isError ? (searchQuery.data?.truncated.files ?? false) : false;
+    active && !searchQuery.isError
+      ? (searchQuery.data?.page.hasMore ?? false) || (searchQuery.data?.page.truncated ?? false)
+      : false;
   return { fileHits, hitsTruncated };
 }

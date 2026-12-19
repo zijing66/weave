@@ -18,6 +18,11 @@ const MAX_CACHED_PROJECTS = 3;
 const cache = new Map<number, FileIndex>();
 const inflight = new Map<number, Promise<FileIndex>>();
 
+/** 搜索路独立 LRU（不挤占粘贴补全那 3 个名额；跨项目搜索要留得住十几份）。 */
+const SEARCH_CACHE_MAX = 16;
+const SEARCH_STAMP_CHECK_MS = 30_000;
+const searchCache = new Map<number, { index: FileIndex; checkedAt: number }>();
+
 /** 落盘根（测试注入临时目录；生产 = `<dataDir>/cache/index`）。 */
 let indexRoot: string | null = null;
 
@@ -198,13 +203,51 @@ export async function peekCachedIndex(
   if (hit && hit.root === root) {
     if (Date.now() - hit.at < INDEX_TTL_MS && (await gitStamp(root)) === hit.stamp) return hit;
     cache.delete(projectId);
-    return null;
   }
   const maxStale = opts.maxStaleMs ?? INDEX_MAX_STALE_MS;
   const snap = await readSnapshot(projectId, root);
   if (snap && Date.now() - snap.at < maxStale && (await gitStamp(root)) === snap.stamp) {
     const index = hydrateIndex(snap);
     remember(projectId, index);
+    return index;
+  }
+  return null;
+}
+
+/** 搜索路窥视：独立 LRU + git 指纹短验，miss 返回 null（绝不触发重建）。 */
+export async function peekSearchIndex(
+  projectId: number,
+  root: string,
+  opts: { maxStaleMs?: number } = {},
+): Promise<FileIndex | null> {
+  const hit = searchCache.get(projectId);
+  if (hit && hit.index.root === root) {
+    if (Date.now() - hit.checkedAt < SEARCH_STAMP_CHECK_MS) {
+      searchCache.delete(projectId);
+      searchCache.set(projectId, hit);
+      return hit.index;
+    }
+    if ((await gitStamp(root)) === hit.index.stamp) {
+      hit.checkedAt = Date.now();
+      searchCache.delete(projectId);
+      searchCache.set(projectId, hit);
+      return hit.index;
+    }
+    searchCache.delete(projectId);
+  } else if (hit) {
+    searchCache.delete(projectId);
+  }
+  const maxStale = opts.maxStaleMs ?? INDEX_MAX_STALE_MS;
+  const snap = await readSnapshot(projectId, root);
+  if (snap && Date.now() - snap.at < maxStale && (await gitStamp(root)) === snap.stamp) {
+    const index = hydrateIndex(snap);
+    searchCache.delete(projectId);
+    searchCache.set(projectId, { index, checkedAt: Date.now() });
+    while (searchCache.size > SEARCH_CACHE_MAX) {
+      const oldest = searchCache.keys().next().value;
+      if (oldest === undefined) break;
+      searchCache.delete(oldest);
+    }
     return index;
   }
   return null;
@@ -262,6 +305,7 @@ export async function refreshDir(
 /** 测试用：清空索引缓存。 */
 export function clearFileIndexCache(): void {
   cache.clear();
+  searchCache.clear();
 }
 
 /** 删掉已不在库里的项目的快照（大仓库一份按 MB 计），daemon 启动时清一次。 */

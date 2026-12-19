@@ -23,6 +23,7 @@ export {
   setFileIndexRoot,
   projectFileIndex,
   peekCachedIndex,
+  peekSearchIndex,
   refreshDir,
   clearFileIndexCache,
   pruneFileIndexes,

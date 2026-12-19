@@ -7,7 +7,12 @@ import type { WeaveServerDeps } from './server.js';
 import { readPeerToken } from './peer-tokens.js';
 import { tokenFileOf } from '../repositories/peers.js';
 import { projectInScope } from './caller-scope.js';
-import { globalSearch } from './routes/search.js';
+import { globalSearch, searchGroup } from './routes/search.js';
+import {
+  CursorExpiredError,
+  DEFAULT_BUDGET_MS,
+  DEFAULT_GROUP_LIMIT,
+} from './search-session.js';
 import { projectFileIndex, matchPaths, listDirOf } from './project-files.js';
 import { startSessionInProject } from './routes/projects.js';
 import { triggerOrchestration } from './routes/orchestration.js';
@@ -50,7 +55,13 @@ const SessionEventsParams = z
   .strict();
 
 const SearchParams = z
-  .object({ q: z.string().min(1).max(200) })
+  .object({
+    q: z.string().min(1).max(200),
+    group: z.enum(['sessions', 'messages', 'files', 'content']).optional(),
+    cursor: z.string().max(512).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    budgetMs: z.number().int().min(1).max(5000).optional(),
+  })
   .strict();
 
 const ProjectFilesParams = z
@@ -303,17 +314,34 @@ export async function handleFederationCall(
       json(503, { error: 'Hooks subsystem unavailable' });
       return;
     }
+    const searchDeps = {
+      projects: deps.projects,
+      hookEvents: deps.hookEvents,
+      hookSessions: deps.hookSessions,
+      sessionProbe: deps.sessionProbe,
+    };
+    if (p.data.group) {
+      try {
+        json(
+          200,
+          await searchGroup(searchDeps, p.data.q.trim(), p.data.group, {
+            cursor: p.data.cursor ?? null,
+            limit: p.data.limit ?? DEFAULT_GROUP_LIMIT,
+            budgetMs: p.data.budgetMs ?? DEFAULT_BUDGET_MS,
+          }),
+        );
+      } catch (err) {
+        if (err instanceof CursorExpiredError) {
+          json(410, { error: 'search cursor expired', code: 'cursor_expired' });
+        } else {
+          json(500, { error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return;
+    }
     json(
       200,
-      await globalSearch(
-        {
-          projects: deps.projects,
-          hookEvents: deps.hookEvents,
-          hookSessions: deps.hookSessions,
-          sessionProbe: deps.sessionProbe,
-        },
-        p.data.q.trim(),
-      ),
+      await globalSearch(searchDeps, p.data.q.trim()),
     );
     return;
   }

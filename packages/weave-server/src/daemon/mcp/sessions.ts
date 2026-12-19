@@ -48,6 +48,14 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
       };
     case 'search': {
       const params = new URLSearchParams({ q: String(args.q ?? '') });
+      const group = str(args.group);
+      if (group) params.set('group', group);
+      const cursor = str(args.cursor);
+      if (cursor) params.set('cursor', cursor);
+      const limit = num(args.limit);
+      if (limit !== undefined) params.set('limit', String(limit));
+      const budgetMs = num(args.budgetMs);
+      if (budgetMs !== undefined) params.set('budgetMs', String(budgetMs));
       return { method: 'GET', path: `/search?${params.toString()}` };
     }
     case 'list_questions':

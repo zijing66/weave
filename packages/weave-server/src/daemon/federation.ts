@@ -216,7 +216,7 @@ export const FEDERATION_SERVICES: readonly FederationServiceRow[] = [
     service: 'search',
     effect: 'readonly',
     description:
-      'Global search across session titles, conversation texts and project file names (q parameter) — results limited to the peer scope.',
+      'Global search across session titles, conversation texts, project file names and file contents (q parameter, same GitHub-style syntax as the dashboard). Optional group (sessions|messages|files|content) + cursor/limit/budgetMs for lazy paged results; omit group for the aggregate response. Results limited to the peer scope.',
   },
   {
     service: 'launch.state',

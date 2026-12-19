@@ -415,6 +415,103 @@ export class HookEventRepository {
   }
 
   /**
+   * 全局搜索聊天记录路的 SQL 兜底（转录 rg 不可用时）：terms/excludes/项目/会话
+   * 过滤全部下推 SQL，先过滤再 LIMIT，避免「先取最新 N 条再筛」漏结果。
+   */
+  searchConversationTextsPaged(opts: {
+    terms: readonly string[];
+    excludes: readonly string[];
+    projectIds: ReadonlySet<number> | null;
+    sessionIds: ReadonlySet<string> | null;
+    limit: number;
+  }): ConversationTextHit[] {
+    const types = new Set<string>();
+    for (const l of Object.values(HARNESS_LIFECYCLE)) {
+      types.add(l.open);
+      for (const t of l.close) types.add(t);
+    }
+    const typeList = [...types].map((t) => `'${t}'`).join(',');
+    const conds: string[] = [`event_type IN (${typeList})`];
+    const params: Array<string | number> = [];
+    for (const term of opts.terms) {
+      const like = likeEscape(term);
+      conds.push(
+        `(COALESCE(json_extract(payload, '$.raw.prompt'), '') LIKE '%' || ? || '%' ESCAPE '\\'
+          OR COALESCE(json_extract(payload, '$.raw.last_assistant_message'), '') LIKE '%' || ? || '%' ESCAPE '\\')`,
+      );
+      params.push(like, like);
+    }
+    for (const ex of opts.excludes) {
+      const like = likeEscape(ex);
+      conds.push(
+        `NOT (COALESCE(json_extract(payload, '$.raw.prompt'), '') LIKE '%' || ? || '%' ESCAPE '\\'
+          OR COALESCE(json_extract(payload, '$.raw.last_assistant_message'), '') LIKE '%' || ? || '%' ESCAPE '\\')`,
+      );
+      params.push(like, like);
+    }
+    if (opts.projectIds) {
+      if (opts.projectIds.size === 0) return [];
+      const arr = [...opts.projectIds];
+      conds.push(`project_id IN (${arr.map(() => '?').join(',')})`);
+      params.push(...arr);
+    }
+    if (opts.sessionIds) {
+      if (opts.sessionIds.size === 0) return [];
+      const arr = [...opts.sessionIds];
+      conds.push(`session_id IN (${arr.map(() => '?').join(',')})`);
+      params.push(...arr);
+    }
+    const scope = scopeProjectsFilter('project_id');
+    const rows = this.db
+      .prepare(
+        `SELECT id, project_id, source, event_type, session_id, payload, created_at
+         FROM hook_events
+         WHERE ${conds.join(' AND ')}${scope.sql}
+         ORDER BY id DESC
+         LIMIT ?`,
+      )
+      .all(...params, ...scope.params, opts.limit) as Array<Record<string, unknown>>;
+    return rows.map((row) => {
+      const payload = JSON.parse(String(row.payload)) as {
+        raw?: { prompt?: unknown; last_assistant_message?: unknown };
+      };
+      const text = strOf(payload.raw?.prompt) ?? strOf(payload.raw?.last_assistant_message) ?? '';
+      return {
+        eventId: Number(row.id),
+        projectId: Number(row.project_id),
+        source: String(row.source),
+        eventType: String(row.event_type),
+        sessionId: row.session_id == null ? null : String(row.session_id),
+        at: String(row.created_at),
+        text,
+      };
+    });
+  }
+
+  /** 批量取各会话最新一条事件的 source（搜索消息路补 harness，避免逐会话查询）。 */
+  latestSourcesBySessionIds(sessionIds: readonly string[]): Map<string, string> {
+    const out = new Map<string, string>();
+    const ids = [...new Set(sessionIds)];
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = this.db
+        .prepare(
+          `SELECT session_id, source FROM hook_events
+           WHERE id IN (
+             SELECT MAX(id) FROM hook_events
+             WHERE session_id IN (${chunk.map(() => '?').join(',')})
+             GROUP BY session_id
+           )`,
+        )
+        .all(...chunk) as Array<{ session_id: string | null; source: string }>;
+      for (const row of rows) {
+        if (row.session_id != null) out.set(String(row.session_id), String(row.source));
+      }
+    }
+    return out;
+  }
+
+  /**
    * 对话正文里含 needle 的全部文本（渲染块引用收集用）：事件类型与正文键同
    * searchConversationTexts，但不限条数、不排序——要的是「历史上提到过的每一个
    * 引用」。

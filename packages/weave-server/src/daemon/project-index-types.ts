@@ -50,6 +50,8 @@ export interface PathHit {
   kind: PathRefKind;
   /** 命中字符区间 `[起点, 长度]`（对 `path` 而言），供前端高亮。 */
   ranges: [number, number][];
+  /** 匹配质量档（3 前缀 / 2 包含 / 1 子序列），跨项目合并排序用。 */
+  rank: number;
 }
 
 /** 增量复用的上一份账（`FileIndex` 与盘上快照都满足这个形状）。 */

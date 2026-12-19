@@ -1,16 +1,20 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../../db/db.js';
 import { HookEventRepository } from '../../repositories/hook-events.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { SessionRepository } from '../../repositories/sessions.js';
+import { runWithCallerScope } from '../caller-scope.js';
 import { handleSearchRoutes } from '../routes/search.js';
 import type { WeaveServerDeps } from '../server.js';
 
 /** GET /search 三路聚合：会话名 / 聊天记录 / 项目文件（冷项目跳过）。 */
 
-const call = async (deps: WeaveServerDeps, q: string) => {
+const call = async (deps: WeaveServerDeps, q: string, params: Record<string, string> = {}) => {
   const req = Readable.from([Buffer.from('')]) as unknown as IncomingMessage;
   req.method = 'GET';
   let out: unknown = null;
@@ -24,7 +28,9 @@ const call = async (deps: WeaveServerDeps, q: string) => {
       out = typeof chunk === 'string' ? JSON.parse(chunk) : chunk;
     },
   };
-  const url = new URL(`/search?q=${encodeURIComponent(q)}`, 'http://x');
+  const search = new URLSearchParams({ q });
+  for (const [k, v] of Object.entries(params)) search.set(k, v);
+  const url = new URL(`/search?${search.toString()}`, 'http://x');
   await handleSearchRoutes(req, res as unknown as ServerResponse, deps, url.pathname, url);
   return { status: res.statusCode, body: out as Record<string, unknown> };
 };
@@ -120,6 +126,99 @@ describe('GET /search', () => {
       const { status } = await call(bare, 'x');
       expect(status).toBe(503);
     } finally {
+      db.close();
+    }
+  });
+
+  it('group 懒加载：分页游标、hasMore、过期游标 410、非法 group 400', async () => {
+    const { deps, db } = makeDeps();
+    try {
+      const project = deps.projects!.list()[0]!;
+      const sessions = deps.hookSessions!;
+      for (const [id, title] of [['s1', '编排一'], ['s2', '编排二'], ['s3', '编排三']] as const) {
+        sessions.touch(id, project.id);
+        sessions.setTitle(id, title);
+      }
+      const first = await call(deps, '编排', { group: 'sessions', limit: '2' });
+      expect(first.status).toBe(200);
+      expect(first.body.group).toBe('sessions');
+      const page1 = first.body.page as { hasMore: boolean; nextCursor: string | null; total: number };
+      expect(page1.hasMore).toBe(true);
+      expect(page1.total).toBe(3);
+      expect((first.body.items as unknown[]).length).toBe(2);
+      expect(page1.nextCursor).toBeTruthy();
+
+      const second = await call(deps, '编排', {
+        group: 'sessions',
+        limit: '2',
+        cursor: page1.nextCursor!,
+      });
+      expect(second.status).toBe(200);
+      expect((second.body.items as unknown[]).length).toBe(1);
+      expect((second.body.page as { hasMore: boolean }).hasMore).toBe(false);
+
+      const bad = await call(deps, '编排', { group: 'sessions', cursor: 'not-a-cursor' });
+      expect(bad.status).toBe(410);
+      expect(bad.body.code).toBe('cursor_expired');
+
+      const invalid = await call(deps, '编排', { group: 'nope' });
+      expect(invalid.status).toBe(400);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('group 懒加载：消息命中带稳定 hitId，内容范围限定只跑对应组', async () => {
+    const { deps, db } = makeDeps();
+    try {
+      const project = deps.projects!.list()[0]!;
+      deps.hookEvents!.insert({
+        projectId: project.id,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 'sess-1',
+        payload: JSON.stringify({ raw: { prompt: '定位关键词在这里' } }),
+      });
+      const msg = await call(deps, '关键词', { group: 'messages' });
+      expect(msg.status).toBe(200);
+      const items = msg.body.items as Array<{ hitId: string; eventId: number; text: string }>;
+      expect(items).toHaveLength(1);
+      expect(items[0]!.hitId).toMatch(/^event:\d+$/);
+      expect(items[0]!.text).toContain('关键词');
+
+      const fileOnly = await call(deps, '关键词 :file', { group: 'messages' });
+      expect(fileOnly.status).toBe(200);
+      expect(fileOnly.body.items).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('联邦 ALS 范围：转录 rg 路不泄露范围外项目的命中', async () => {
+    const { deps, db } = makeDeps();
+    const dir = mkdtempSync(path.join(tmpdir(), 'weave-search-'));
+    try {
+      const p1 = deps.projects!.list()[0]!;
+      const p2 = deps.projects!.register({ path: '/proj2', name: 'proj2', token: 't2', source: 'init' });
+      const transcript = path.join(dir, 't.jsonl');
+      writeFileSync(transcript, '{"type":"user","message":{"content":"secretterm in p2"}}\n', 'utf8');
+      deps.hookSessions!.touch('s2', p2.id);
+      deps.hookEvents!.insert({
+        projectId: p2.id,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's2',
+        payload: JSON.stringify({ transcriptPath: transcript, raw: { prompt: 'unrelated' } }),
+      });
+      const all = await call(deps, 'secretterm', { group: 'messages' });
+      expect((all.body.items as unknown[]).length).toBe(1);
+      const scoped = await runWithCallerScope({ scopeProjects: [p1.id] }, () =>
+        call(deps, 'secretterm', { group: 'messages' }),
+      );
+      expect(scoped.status).toBe(200);
+      expect(scoped.body.items).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
       db.close();
     }
   });

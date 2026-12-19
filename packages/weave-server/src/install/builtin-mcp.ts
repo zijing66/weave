@@ -27,7 +27,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-sessions',
     description:
-      '活会话的观察/投递/问答/中断/订阅/改动汇总（daemon 托管的 Streamable HTTP MCP；仅本机）。Observe/deliver/answer/interrupt/subscribe live sessions and summarize edits (local only).',
+      '活会话的观察/投递/问答/中断/订阅/改动汇总与全局检索（daemon 托管的 Streamable HTTP MCP；仅本机）。Observe/deliver/answer/interrupt/subscribe live sessions, summarize edits and search globally (local only).',
     path: '/mcp/sessions',
   },
   {
