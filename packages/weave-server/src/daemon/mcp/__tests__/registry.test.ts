@@ -89,6 +89,8 @@ describe('MCP 注册表', () => {
     expect(open.description).toContain('ack');
     const send = SESSIONS_TOOLS.find((t) => t.name === 'send_message')!;
     expect(send.description).toContain('SessionStart');
+    expect(send.description).toContain('for same-agent sessions always use the host');
+    expect(send.description).toContain('cross-machine, or the host');
   });
 
   it('/mcp/sessions 指向 weave-sessions；工具面全量、各自带 outputSchema', () => {
