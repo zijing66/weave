@@ -357,7 +357,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
           <div className="shrink-0 border-b border-edge/[0.06] px-2.5 py-1">
             {suggests.map((item, i) => (
               <button
-                key={item.insert}
+                key={item.key}
                 type="button"
                 onMouseEnter={() => setSuggestIdx(i)}
                 onClick={() => applySuggest(item)}

@@ -5,6 +5,7 @@ export type TFunc = ReturnType<typeof useT>;
 
 /** 语法补全候选：`:` 起头的未完 token 给一级候选，`:project:`/`:session:` 给值候选。 */
 export interface SuggestItem {
+  key: string;
   insert: string;
   label: string;
 }
@@ -47,11 +48,11 @@ export function suggestFor(token: string, t: TFunc): SuggestItem[] | null {
   if (token.startsWith(':') && !token.slice(1).includes(':')) {
     const typed = token.slice(1).toLowerCase();
     const items: SuggestItem[] = [
-      { insert: ':project:', label: t('search.filterProject') },
-      { insert: ':session:', label: t('search.filterSession') },
-      { insert: ':file ', label: t('search.scopeFile') },
-      { insert: ':content ', label: t('search.scopeContent') },
-      { insert: ':chat-message ', label: t('search.scopeChatMessage') },
+      { key: 'project', insert: ':project:', label: t('search.filterProject') },
+      { key: 'session', insert: ':session:', label: t('search.filterSession') },
+      { key: 'file', insert: ':file ', label: t('search.scopeFile') },
+      { key: 'content', insert: ':content ', label: t('search.scopeContent') },
+      { key: 'chat-message', insert: ':chat-message ', label: t('search.scopeChatMessage') },
     ];
     return items.filter((i) => i.insert.slice(1).startsWith(typed));
   }
@@ -72,7 +73,11 @@ export function valueSuggests(
     return projects
       .filter((p) => p.name.toLowerCase().includes(typed) || String(p.id) === typed)
       .slice(0, 8)
-      .map((p) => ({ insert: `:project:${quoteValue(p.name)} `, label: p.name }));
+      .map((p) => ({
+        key: `project:${p.id}`,
+        insert: `:project:${quoteValue(p.name)} `,
+        label: p.name,
+      }));
   }
   const sm = /^:session:(.*)$/i.exec(token);
   if (sm) {
@@ -92,6 +97,7 @@ export function valueSuggests(
         const proj = projects.find((p) => p.id === s.projectId);
         const value = s.title ?? s.sessionId;
         items.push({
+          key: `session:${s.sessionId}`,
           insert: `:session:${quoteValue(value)} `,
           label: proj ? `${label} · ${proj.name}` : label,
         });
