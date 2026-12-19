@@ -68,6 +68,7 @@ import {
   dbModelFactResolver,
   dbTranscriptPathResolver,
 } from './session-probe.js';
+import { TranscriptStoreService } from './transcript-store.js';
 import { NarrationWatcher } from './narration-watcher.js';
 import { combinedLivenessOf, setLiveInstanceSource } from './liveness.js';
 import { promptTerminalChannel } from './opener.js';
@@ -161,6 +162,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   //（== 旧 [new ClaudeCodeAdapter()]），resume 规格同源注入。
   const harnesses = createRuntimeRegistry();
   warmHarnessVersions(harnesses);
+  const transcriptStore = new TranscriptStoreService({ harnesses });
   const adapters = harnesses.byCapability('events').flatMap((d) => d.events ?? []);
   const hookRegistry = new HookRuleRegistry(new HookRuleRepository(db));
   const hookDispatches = new HookDispatchRepository(db);
@@ -524,6 +526,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     uploads,
     watchEngine,
     sessionProbe,
+    transcriptStore,
     agentInstances,
     runtimeSup,
     terminalRefresher,
@@ -568,6 +571,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     effortRefresher,
     livenessRefresher,
     sessionProbe,
+    transcriptStore,
     inflightRefresher,
     updatesRefresher,
     launchLiveSnapshotOf,
@@ -685,6 +689,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     stopFederationHeartbeat: () => federationHeartbeat?.stop(),
     hookPipeline,
     builtinMarketWatch,
+    transcriptStore,
   });
   shutdownRef.fn = () => shutdown(true);
   const killHostOnSignal = opts.killHostOnSignal ?? (() => true);

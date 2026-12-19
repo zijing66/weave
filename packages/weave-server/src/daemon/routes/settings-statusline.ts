@@ -161,6 +161,7 @@ export async function handleSettingsRoutes(
       // 保留期等事件策略改动即刻生效：重置被动清理天标记，下一条事件写入
       // 就按新配置重扫（否则要等次日跨天）。
       deps.hookEvents?.resetPrune();
+      deps.transcriptStore?.resetPrune();
       // 开机自启即刻注册/注销（内部吞错，不阻塞保存响应）。
       (deps.autoStart ?? applyLaunchOnLogin)(saved.startup?.launchOnLogin ?? false);
       // 宠物窗联动：enabled 开 → 拉起（已在跑则不动）；关 → 收窗。

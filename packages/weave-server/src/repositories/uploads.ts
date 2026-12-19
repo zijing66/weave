@@ -379,11 +379,13 @@ export class UploadRepository {
    */
   removeMany(ids: readonly string[]): number {
     const del = this.db.prepare('DELETE FROM uploads WHERE id = ?');
+    const delLinks = this.db.prepare('DELETE FROM event_images WHERE upload_id = ?');
     let removed = 0;
     for (const id of ids) {
       const row = this.getById(id);
       if (!row) continue;
       rmSync(this.pathOf(row), { force: true });
+      delLinks.run(id);
       removed += Number(del.run(id).changes);
     }
     return removed;

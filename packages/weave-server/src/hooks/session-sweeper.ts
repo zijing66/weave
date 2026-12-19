@@ -67,6 +67,12 @@ export class SessionSweeper {
       uploadSessions?: { sweep(): Promise<number> };
       /** 本轮清掉了会话行时回调（推 sessions 失效帧）。 */
       onPurged?: () => void;
+      /** 转录派生事实库：清会话 scope + 回收孤儿 scope + 按事件保留期清过期事实。 */
+      transcriptStore?: {
+        deleteScope(sessionId: string): void;
+        pruneOrphans?(validSessionIds: ReadonlySet<string>): number;
+        pruneExpired?(): number;
+      };
     },
     private readonly now: () => number = Date.now,
   ) {}
@@ -122,6 +128,8 @@ export class SessionSweeper {
     // 分块上传留下半截件的同理（异步扫，不吊这一拍）
     this.deps.uploads?.pruneUnreferenced();
     void this.deps.uploadSessions?.sweep();
+    this.deps.transcriptStore?.pruneOrphans?.(new Set(this.deps.sessions.allSessionIds()));
+    this.deps.transcriptStore?.pruneExpired?.();
     // 同一份会话行与存活图传给两个补射引擎，不再各自重查一遍
     const snapshot = liveness
       ? {

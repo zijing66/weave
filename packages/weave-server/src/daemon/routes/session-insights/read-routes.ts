@@ -114,15 +114,20 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(narrationMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
     const src = latestHarnessOf(deps, sessionId);
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = src && deps.transcriptStore
+      ? await deps.transcriptStore.narration(sessionId, src, transcriptPath)
+      : null;
+    if (stored !== null) {
+      sendJson(res, 200, { supported: true, narration: stored });
+      return true;
+    }
     const surface = src ? narrationSurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, { supported: false, narration: null });
       return true;
     }
-    const narration = await surface.sessionNarration({
-      sessionId,
-      transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-    });
+    const narration = await surface.sessionNarration({ sessionId, transcriptPath });
     sendJson(res, 200, { supported: narration !== null, narration });
     return true;
   }
@@ -134,15 +139,20 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(rewindMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
     const src = latestHarnessOf(deps, sessionId);
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = src && deps.transcriptStore
+      ? await deps.transcriptStore.rewinds(sessionId, src, transcriptPath)
+      : null;
+    if (stored !== null) {
+      sendJson(res, 200, { supported: true, rewinds: stored });
+      return true;
+    }
     const surface = src ? rewindSurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, { supported: false, rewinds: null });
       return true;
     }
-    const rewinds = await surface.sessionRewinds({
-      sessionId,
-      transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-    });
+    const rewinds = await surface.sessionRewinds({ sessionId, transcriptPath });
     sendJson(res, 200, { supported: rewinds !== null, rewinds });
     return true;
   }
@@ -153,15 +163,20 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(rewindPointsMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
     const src = latestHarnessOf(deps, sessionId);
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = src && deps.transcriptStore
+      ? await deps.transcriptStore.rewindPoints(sessionId, src, transcriptPath)
+      : null;
+    if (stored !== null) {
+      sendJson(res, 200, { supported: true, points: stored });
+      return true;
+    }
     const surface = src ? rewindSurfaceFor(src) : null;
     if (!surface?.sessionRewindPoints) {
       sendJson(res, 200, { supported: false, points: null });
       return true;
     }
-    const points = await surface.sessionRewindPoints({
-      sessionId,
-      transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-    });
+    const points = await surface.sessionRewindPoints({ sessionId, transcriptPath });
     sendJson(res, 200, { supported: points !== null, points });
     return true;
   }
@@ -213,12 +228,20 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(execMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
     const src = latestHarnessOf(deps, sessionId);
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = src && deps.transcriptStore
+      ? await deps.transcriptStore.commands(sessionId, src, transcriptPath)
+      : null;
+    if (stored !== null) {
+      sendJson(res, 200, { supported: true, executions: stored });
+      return true;
+    }
     const surface = src ? commandsSurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, { supported: false, executions: null });
       return true;
     }
-    const executions = await surface.executions(deps.sessionProbe?.transcriptPathOf(sessionId) ?? null);
+    const executions = await surface.executions(transcriptPath);
     sendJson(res, 200, { supported: executions !== null, executions });
     return true;
   }

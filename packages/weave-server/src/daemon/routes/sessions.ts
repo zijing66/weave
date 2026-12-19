@@ -356,6 +356,7 @@ export async function handleSessionRoutes(
         routingDecisions: deps.rpgRoles ? new RpgRoutingDecisionRepository(deps.rpgRoles.db) : undefined,
         probe: deps.sessionProbe,
         uploads: deps.uploads,
+        transcriptStore: deps.transcriptStore,
       },
       sessionId,
     );

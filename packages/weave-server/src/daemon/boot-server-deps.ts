@@ -28,6 +28,7 @@ export interface BootServerDepsInput {
   effortRefresher: WeaveServerDeps['effortRefresher'];
   livenessRefresher: WeaveServerDeps['livenessRefresher'];
   sessionProbe: WeaveServerDeps['sessionProbe'];
+  transcriptStore: WeaveServerDeps['transcriptStore'];
   inflightRefresher: WeaveServerDeps['inflightRefresher'];
   updatesRefresher: WeaveServerDeps['updatesRefresher'];
   launchLiveSnapshotOf: WeaveServerDeps['launchLiveSnapshotOf'];
@@ -104,6 +105,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     effortRefresher,
     livenessRefresher,
     sessionProbe,
+    transcriptStore,
     inflightRefresher,
     updatesRefresher,
     launchLiveSnapshotOf,
@@ -178,6 +180,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     effortRefresher,
     livenessRefresher,
     sessionProbe,
+    transcriptStore,
     inflightRefresher,
     updatesRefresher,
     launchLiveSnapshotOf,

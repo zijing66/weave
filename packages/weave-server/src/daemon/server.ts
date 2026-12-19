@@ -398,15 +398,20 @@ async function handleRequest(
       // `promptId`，同形同值实测）。只在对话视图拉事件时读，passive 不进 ingest。
       let origins: Map<string, string> | null = null;
       const src = harnessOf(events);
+      const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+      const storedOrigins = src && deps.transcriptStore
+        ? await deps.transcriptStore.promptOrigins(sessionId, src, transcriptPath)
+        : null;
       const originsSurface = src ? promptOriginsSurfaceFor(src) : null;
-      if (originsSurface) {
+      if (storedOrigins !== null) {
+        origins = storedOrigins.length
+          ? new Map(storedOrigins.map((r) => [r.promptId, r.origin]))
+          : null;
+      } else if (originsSurface) {
         origins = await cachedPromptOrigins(
           sessionId,
-          deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-          () => originsSurface.sessionPromptOrigins({
-            sessionId,
-            transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-          }),
+          transcriptPath,
+          () => originsSurface.sessionPromptOrigins({ sessionId, transcriptPath }),
         );
       }
       sendJson(res, 200, {

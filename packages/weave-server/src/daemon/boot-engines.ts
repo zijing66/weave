@@ -24,6 +24,7 @@ import type { SessionWatchRepository } from '../repositories/session-watches.js'
 import type { UploadRepository } from '../repositories/uploads.js';
 import type { WatchEngine } from '../hooks/watch-engine.js';
 import type { SessionProbe } from './session-probe.js';
+import type { TranscriptStoreService } from './transcript-store.js';
 import type { DataBus } from './data-bus.js';
 import type { TerminalTopologyRefresher } from './terminal-topology-refresher.js';
 import { claimSideAnswer } from '../hooks/side-questions.js';
@@ -88,6 +89,7 @@ export interface DaemonEnginesDeps {
   uploads: UploadRepository;
   watchEngine: WatchEngine;
   sessionProbe: SessionProbe;
+  transcriptStore?: TranscriptStoreService;
   agentInstances: AgentInstanceRepository;
   runtimeSup: RuntimeSupervisor;
   terminalRefresher: TerminalTopologyRefresher;
@@ -128,6 +130,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     uploads,
     watchEngine,
     sessionProbe,
+    transcriptStore,
     agentInstances,
     runtimeSup,
     terminalRefresher,
@@ -291,6 +294,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     extensionExecutions,
     routingDecisions: rpgRoles && new RpgRoutingDecisionRepository(rpgRoles.db),
     probe: sessionProbe,
+    transcriptStore,
     uploads,
     uploadSessions: defaultUploadSessions,
     livenessOf: combinedLivenessOf,

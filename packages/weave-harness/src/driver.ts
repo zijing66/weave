@@ -14,6 +14,7 @@ import type { LivenessSurface } from './driver/liveness.js';
 import type { RewindSurface } from './driver/rewind.js';
 import type { SessionTitleSurface, MemorySinkSurface, AuthProbeSurface, TranscriptProbeSurface } from './driver/session.js';
 import type { ActivitySurface } from './driver/activity.js';
+import type { TranscriptProjectorSurface } from './driver/transcript.js';
 
 
 /**
@@ -86,6 +87,8 @@ export interface HarnessDriver {
   authProbe?: AuthProbeSurface;
   /** 转录探测面（非能力槽）；缺席 = 该 harness 无转录事实探测。 */
   transcriptProbe?: TranscriptProbeSurface;
+  /** 转录投影面（非能力槽）；缺席 = 该 harness 不参与版本化事实索引。 */
+  transcriptProjector?: TranscriptProjectorSurface;
 }
 
 /**
@@ -156,3 +159,4 @@ export * from './driver/liveness.js';
 export * from './driver/rewind.js';
 export * from './driver/session.js';
 export * from './driver/activity.js';
+export * from './driver/transcript.js';

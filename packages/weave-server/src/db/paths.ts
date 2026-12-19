@@ -168,6 +168,11 @@ export function getLogsDir(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'logs');
 }
 
+/** 转录派生事实库（可重建缓存；`<cache>/transcript-store.sqlite`）。 */
+export function getTranscriptStorePath(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'transcript-store.sqlite');
+}
+
 /** 接口日志根（按小时 JSONL：`api-YYYY-MM-DDTHH.jsonl`，见 daemon/api-log.ts）。 */
 export function getApiLogsDir(dir?: string): string {
   return path.join(getLogsDir(dir), 'api');

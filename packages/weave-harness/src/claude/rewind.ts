@@ -134,18 +134,35 @@ export function stepRewind(state: RewindState, line: string): void {
 }
 
 /** 链账上限：更早的 fork 目标认不出（findIndex -1）就当没有——几千轮外的回退属极端。
- *  超长会话 2 万链行的 uuid 账 ≈ 几 MB，够用且不失控。 */
+ *  超长会话 2 万链行的 uuid 账 ≈ 几 MB，够用且不失控。批量裁剪到两倍上限再砍，
+ *  避免每行都 splice 头部（O(n²)）。 */
 const CHAIN_MAX = 20_000;
+const CHAIN_TRIM_AT = CHAIN_MAX * 2;
 
 const UUID_RE = /"uuid":"([0-9a-fA-F-]{36})"/;
 const PARENT_RE = /"parentUuid":"([0-9a-fA-F-]{36})"/;
+
+/** 初始回退状态（持久化投影器与内存游标共用）。 */
+export function createRewindState(): RewindState {
+  return {
+    turns: [],
+    messages: [],
+    prevP: null,
+    prevTi: null,
+    turnEnded: false,
+    chain: [],
+    tailUuid: null,
+    forkRewound: false,
+    marks: [],
+  };
+}
 
 /** 已 parse 行的链记账：记下该链行的 uuid 与「走到它时」的轮次/消息表计数——
  *  fork 时拿它把两张表截回 fork 点。 */
 function noteChainRow(state: RewindState, uuid: string | null): void {
   if (!uuid) return;
   state.chain.push({ uuid, t: state.turns.length, m: state.messages.length });
-  if (state.chain.length > CHAIN_MAX) state.chain.splice(0, state.chain.length - CHAIN_MAX);
+  if (state.chain.length > CHAIN_TRIM_AT) state.chain.splice(0, state.chain.length - CHAIN_MAX);
   state.tailUuid = uuid;
 }
 
@@ -160,6 +177,28 @@ function noteChainLine(state: RewindState, line: string): void {
   const parent = PARENT_RE.exec(line)?.[1] ?? null;
   if (parent === null || parent !== state.tailUuid) return;
   noteChainRow(state, UUID_RE.exec(line)?.[1] ?? null);
+}
+
+const N_UUID = Buffer.from('"uuid":"');
+const N_PARENT = Buffer.from('"parentUuid":"');
+
+function quotedAfter(buf: Buffer, marker: Buffer): string | null {
+  const idx = buf.indexOf(marker);
+  if (idx < 0) return null;
+  const start = idx + marker.length;
+  const end = buf.indexOf(0x22, start);
+  if (end < 0) return null;
+  return buf.toString('utf8', start, end);
+}
+
+/** 未 parse 行的链记账（Buffer 版，免整行解码）：语义同 noteChainLine。
+ *  parentUuid 恒在行首（前 1KiB），先小窗判它；命中链尾才全行取 uuid。 */
+export function noteRewindChainLineBuf(state: RewindState, buf: Buffer): void {
+  const prefix = buf.length > 1024 ? buf.subarray(0, 1024) : buf;
+  const parent = quotedAfter(prefix, N_PARENT);
+  if (parent === null || parent !== state.tailUuid) return;
+  const uuid = quotedAfter(buf, N_UUID);
+  noteChainRow(state, uuid !== null && UUID_RE.test(`"uuid":"${uuid}"`) ? uuid : null);
 }
 
 /** 排队消息（`attachment.queued_command`）：宿主把它当用户消息列进回退面板，但没有轮次号。
@@ -225,6 +264,8 @@ interface Turn {
   text: string;
   /** 该条链行的 uuid（revert 直退通道的执行键；排队行/未 parse 行可能缺）。 */
   uuid?: string;
+  /** 投影事实键（持久化投影器跨恢复认领/退休同一行用）。 */
+  key?: string;
 }
 
 export interface RewindState {

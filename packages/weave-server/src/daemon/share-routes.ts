@@ -345,17 +345,18 @@ export async function handleShareGuestRoutes(
     // narration 面是全转录，首条旁白可能远早于 tail 窗口——不裁会整屏堆头部。
     let narration: Array<{ at: string | null; text: string }> | null = null;
     if (harness) {
+      const transcriptPath = deps.sessionProbe?.transcriptPathOf(share.sessionId) ?? null;
+      const stored = deps.transcriptStore
+        ? await deps.transcriptStore.narration(share.sessionId, harness, transcriptPath)
+        : null;
       const surface = narrationSurfaceFor(harness);
-      if (surface) {
-        const segs = await surface.sessionNarration({
-          sessionId: share.sessionId,
-          transcriptPath: deps.sessionProbe?.transcriptPathOf(share.sessionId) ?? null,
-        });
+      const segs = stored ?? (surface ? await surface.sessionNarration({ sessionId: share.sessionId, transcriptPath }) : null);
+      if (segs) {
         const minAt = [fromAt, deps.hookEvents?.listBySession(share.sessionId, 300)[0]?.createdAt]
           .filter((v): v is string => v != null)
           .sort()
           .pop();
-        narration = segs && minAt ? segs.filter((s) => s.at != null && s.at >= minAt) : (segs ?? null);
+        narration = minAt ? segs.filter((s) => s.at != null && s.at >= minAt) : segs;
       }
     }
     // 消息随附图（气泡缩略图/内联）：与主对话同源（uploads + event_images）。

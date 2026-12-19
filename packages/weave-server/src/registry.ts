@@ -1,6 +1,8 @@
-import { basename, join } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { openTranscriptStore } from '@weavecode/transcript-store';
 import { openDatabase } from './db/db.js';
+import { getTranscriptStorePath } from './db/paths.js';
 import { ProjectRepository } from './repositories/projects.js';
 import { HookDispatchRepository } from './repositories/hook-dispatches.js';
 import { HookEventRepository } from './repositories/hook-events.js';
@@ -61,10 +63,29 @@ export interface UnregisterResult {
  *
  * 未注册返回 null；不触碰项目目录本身（本地生成物归 uninstall 流程管）。
  */
+function transcriptStorePathFor(dbPath?: string): string | undefined {
+  if (dbPath === undefined) return getTranscriptStorePath();
+  if (basename(dbPath) === 'weave.db' && basename(dirname(dbPath)) === 'data') {
+    return join(dirname(dirname(dbPath)), 'cache', 'transcript-store.sqlite');
+  }
+  return undefined;
+}
+
+function deleteTranscriptScopes(storePath: string | undefined, sessionIds: string[]): void {
+  if (!storePath || sessionIds.length === 0 || !existsSync(storePath)) return;
+  const store = openTranscriptStore(storePath, { synchronous: 'off' });
+  try {
+    for (const sessionId of sessionIds) store.deleteScope(sessionId);
+  } finally {
+    store.close();
+  }
+}
+
 export function unregisterProject(
   targetDir: string,
   dbPath?: string,
   hooksDir?: string,
+  transcriptStorePath?: string,
 ): UnregisterResult | null {
   const db = openDatabase(dbPath);
   try {
@@ -79,7 +100,16 @@ export function unregisterProject(
     new SideQuestionRepository(db).deleteByProject(row.id);
     // 项目没了，它的编排运行日志一并清（日志归项目）
     new OrchestrationRunRepository(db).clear('all', row.id);
+    const sessionIds = (
+      db.prepare('SELECT session_id FROM sessions WHERE project_id = ?').all(row.id) as Array<{
+        session_id: string;
+      }>
+    ).map((r) => String(r.session_id));
     const sessions = new SessionRepository(db).removeByProject(row.id);
+    deleteTranscriptScopes(
+      transcriptStorePath ?? transcriptStorePathFor(dbPath),
+      sessionIds,
+    );
     purgeProjectPipeline(hooksDir ?? hooksRoot(), row.token);
     projects.remove(row.id);
     return { id: row.id, name: row.name, path: row.path, purged: { events, dispatches, sessions } };

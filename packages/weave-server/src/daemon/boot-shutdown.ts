@@ -25,6 +25,7 @@ export interface DaemonShutdownDeps {
   stopFederationHeartbeat: () => void;
   hookPipeline: { stop(): Promise<void> };
   builtinMarketWatch: Promise<{ close(): void } | null>;
+  transcriptStore?: { close(): void };
 }
 
 export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boolean) => void {
@@ -44,6 +45,7 @@ export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boole
     stopFederationHeartbeat,
     hookPipeline,
     builtinMarketWatch,
+    transcriptStore,
   } = deps;
   return (killHost: boolean): void => {
     stopPluginWatcher(); // 取当前一代 watcher（「重新扫描」会换代，不能存启动时那个 stop）
@@ -75,6 +77,11 @@ export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boole
     // wal_checkpoint(TRUNCATE)——它会等写锁直到 busy_timeout，worker 尚未
     // 完全放手时反而把停机卡住、把 database is locked 甩给紧随的 start。
     const closeDb = (): void => {
+      try {
+        transcriptStore?.close();
+      } catch {
+        /* 已关/已坏：退出即可，句柄由 OS 收 */
+      }
       try {
         db.close();
       } catch {

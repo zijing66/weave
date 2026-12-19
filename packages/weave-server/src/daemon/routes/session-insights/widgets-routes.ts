@@ -39,15 +39,16 @@ export async function handleSessionWidgetRoutes(
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
     const src = latestHarnessOf(deps, sessionId);
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = src && deps.transcriptStore
+      ? await deps.transcriptStore.widgets(sessionId, src, transcriptPath)
+      : null;
     const surface = src ? widgetSurfaceFor(src) : null;
-    if (!surface) {
+    if (!stored && !surface) {
       sendJson(res, 200, { supported: false, calls: null });
       return true;
     }
-    const calls = await surface.sessionWidgets({
-      sessionId,
-      transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-    });
+    const calls = stored ?? (surface ? await surface.sessionWidgets({ sessionId, transcriptPath }) : null);
     if (!calls) {
       sendJson(res, 200, { supported: true, calls: null });
       return true;
@@ -92,13 +93,12 @@ export async function handleSessionWidgetRoutes(
       return true;
     }
     // 闸①：(server, tool) 必须在该会话的绑定表内——widget 不能借此面调任意工具
-    const surface = widgetSurfaceFor(src);
-    const calls = surface
-      ? await surface.sessionWidgets({
-          sessionId,
-          transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-        })
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = deps.transcriptStore
+      ? await deps.transcriptStore.widgets(sessionId, src, transcriptPath)
       : null;
+    const surface = widgetSurfaceFor(src);
+    const calls = stored ?? (surface ? await surface.sessionWidgets({ sessionId, transcriptPath }) : null);
     const bound = calls?.some((c) => c.server === server && c.tool === tool) ?? false;
     const bindings = bound ? await resolveBindings(calls!, src, project.path) : [];
     const declared = bindings.find((b) => b.server === server && b.tool === tool)?.widget != null;

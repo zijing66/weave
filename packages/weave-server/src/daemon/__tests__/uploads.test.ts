@@ -64,6 +64,9 @@ describe('UploadRepository 清理面（设置页「对话附件存储」）', ()
     expect(uploads.removeMany([a.id])).toBe(1);
     expect(uploads.getById(a.id)).toBeUndefined();
     expect(existsSync(file)).toBe(false);
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM event_images WHERE upload_id = ?').get(a.id) as { n: number }).n,
+    ).toBe(0);
     expect(uploads.removeMany([a.id])).toBe(0);
   });
 

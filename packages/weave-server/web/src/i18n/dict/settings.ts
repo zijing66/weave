@@ -141,7 +141,7 @@ export const settingsZh = {
   'settings.focusOnOpenHint':
     '调起会话或开新终端后，目标窗口若处于系统级隐藏态自动恢复显示——从 weave 调起必然看得见。项目配置里开了「打开后自动隐藏」的项目例外。',
   'settings.retentionDays': '事件日志保留天数',
-  'settings.retentionDaysHint': '超过该天数的事件日志会被自动清理；保存后下一条事件即生效。',
+  'settings.retentionDaysHint': '超过该天数的事件日志与转录派生缓存会被自动清理；保存后下一条事件即生效。',
   'settings.sessionIdleDays': '会话闲置保留天数',
   'settings.sessionIdleDaysHint':
     '收到过消息的会话无操作 {n} 天后自动移除；没有消息的新会话 1 小时后过期。会话行内标注剩余存活时间。',
@@ -426,7 +426,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
     'After opening a session or a new terminal, restore the target window if it is hidden system-wide — opening from weave is always visible. Projects with per-project “auto-hide on open” enabled are exempt.',
   'settings.retentionDays': 'Event log retention (days)',
   'settings.retentionDaysHint':
-    'Event logs older than this are cleaned up automatically; takes effect on the next event.',
+    'Event logs and derived transcript caches older than this are cleaned up automatically; takes effect on the next event.',
   'settings.sessionIdleDays': 'Session idle retention (days)',
   'settings.sessionIdleDaysHint':
     'Prompted sessions are removed after {n} idle days; new sessions with no prompt expire in 1 hour. Each row shows its remaining lifetime.',

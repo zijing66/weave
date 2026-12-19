@@ -8,6 +8,7 @@ import { ProjectRepository } from '../repositories/projects.js';
 import { SessionRepository } from '../repositories/sessions.js';
 import { SessionWatchRepository } from '../repositories/session-watches.js';
 import { SideQuestionRepository } from '../repositories/side-questions.js';
+import { openTranscriptStore } from '@weavecode/transcript-store';
 
 describe('unregisterProject', () => {
   let dir: string;
@@ -25,7 +26,7 @@ describe('unregisterProject', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('注销把会话的附属行一并带走（订阅 / 旁路会话）', () => {
+  it('注销把会话的附属行一并带走（订阅 / 旁路会话 / 转录派生 scope）', () => {
     const { id } = registerProject(target, 'init', dbPath);
     const db = openDatabase(dbPath);
     new SessionRepository(db).touch('sess-1', id);
@@ -38,14 +39,29 @@ describe('unregisterProject', () => {
     });
     new SideQuestionRepository(db).insert({ sessionId: 'sess-1', projectId: id, question: 'btw' });
     db.close();
+    const storePath = join(dir, 'transcript-store.sqlite');
+    const store = openTranscriptStore(storePath);
+    store.commitIngest({
+      scopeId: 'sess-1',
+      sourceKey: 'a.jsonl',
+      harness: 'claude',
+      fromOffset: 0,
+      toOffset: 10,
+      nextSeq: 2,
+      facts: [{ kind: 'narration', key: 'n1', bornSeq: 1, at: '2026-01-01T00:00:00.000Z' }],
+    });
+    store.close();
 
-    expect(unregisterProject(target, dbPath)).not.toBeNull();
+    expect(unregisterProject(target, dbPath, undefined, storePath)).not.toBeNull();
 
     const after = openDatabase(dbPath);
     expect(new SessionRepository(after).list(id)).toHaveLength(0);
     expect(new SessionWatchRepository(after).listPending()).toHaveLength(0);
     expect(new SideQuestionRepository(after).list('sess-1', { limit: 10 })).toHaveLength(0);
     after.close();
+    const reopened = openTranscriptStore(storePath);
+    expect(reopened.listSources('sess-1')).toEqual([]);
+    reopened.close();
   });
 });
 

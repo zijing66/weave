@@ -24,6 +24,7 @@ import { CLAUDE_ACTIVITY } from './activity.js';
 import { CLAUDE_USAGE } from './usage.js';
 import { CLAUDE_WIDGETS } from './widgets.js';
 import { CLAUDE_TRANSCRIPT_PROBE } from './transcript.js';
+import { CLAUDE_TRANSCRIPT_PROJECTOR } from './transcript-projector.js';
 
 export { ClaudeEventSource, CLAUDE_EVENT_SOURCE, frameFacts, expandPayloadRefs } from './event-source.js';
 export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact, SessionCronFact } from './event-source.js';
@@ -57,6 +58,7 @@ export { CLAUDE_NARRATION, turnAwareParser } from './narration.js';
 export { CLAUDE_USAGE } from './usage.js';
 export { CLAUDE_WIDGETS, splitMcpToolName } from './widgets.js';
 export { CLAUDE_REWIND, stepRewind, type RewindState } from './rewind.js';
+export { CLAUDE_TRANSCRIPT_PROJECTOR, ClaudeTranscriptProjector } from './transcript-projector.js';
 export {
   CLAUDE_REWIND_PICKER,
   parseRewindList,
@@ -161,6 +163,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   config: CLAUDE_CONFIG,
   authProbe: CLAUDE_AUTH_PROBE,
   transcriptProbe: CLAUDE_TRANSCRIPT_PROBE,
+  transcriptProjector: CLAUDE_TRANSCRIPT_PROJECTOR,
   edits: CLAUDE_EDITS,
   images: CLAUDE_IMAGES,
   promptOrigins: CLAUDE_PROMPT_ORIGINS,

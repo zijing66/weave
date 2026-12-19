@@ -34,6 +34,8 @@ export interface SessionPurgeDeps {
   routingDecisions?: Pick<import('../rpg/routing.js').RpgRoutingDecisionRepository, 'deleteBySession'>;
   /** 上传件（不计数）：事件清完顺带回收再没有人引用的图（文件 + 行）。 */
   uploads?: { pruneUnreferenced(): number };
+  /** 转录派生事实库：删会话时一并清掉该 scope（可重建缓存，不计数）。 */
+  transcriptStore?: { deleteScope(sessionId: string): void };
 }
 
 /**
@@ -58,6 +60,7 @@ export function purgeSession(
   deps.extensionBindings?.deleteSessionScoped(sessionId);
   deps.routingDecisions?.deleteBySession(sessionId);
   deps.probe?.forget(sessionId);
+  deps.transcriptStore?.deleteScope(sessionId);
   deps.sessions.remove(sessionId);
   return { events, dispatches, messages };
 }

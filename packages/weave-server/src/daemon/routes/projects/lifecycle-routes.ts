@@ -132,7 +132,11 @@ export async function handleProjectLifecycleRoutes(
     deps.extensionBindings?.deleteByProject(project.id);
     deps.extensionExecutions?.deleteByProject(project.id);
     deps.sideQuestions?.repo.deleteByProject(project.id);
+    for (const session of deps.hookSessions?.list(project.id) ?? []) {
+      deps.transcriptStore?.deleteScope(session.sessionId);
+    }
     const sessions = deps.hookSessions?.removeByProject(project.id) ?? 0;
+    deps.transcriptStore?.pruneOrphans(new Set(deps.hookSessions?.allSessionIds() ?? []));
     deps.projects.setArchived(project.id, true);
     purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), project.token);
     deps.watch?.reconcile();

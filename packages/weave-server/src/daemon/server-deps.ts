@@ -111,6 +111,8 @@ export interface WeaveServerDeps {
   livenessRefresher?: SnapshotRefresher;
   /** 会话转录探测（中断态判据）：GET /sessions 逐行现算；缺省不带该字段。 */
   sessionProbe?: SessionProbe;
+  /** 转录派生事实库（版本化投影索引）；缺省 = 各面走旧扫描路径。 */
+  transcriptStore?: import('./transcript-store.js').TranscriptStoreService;
   /** 在途消息角标（会话行）的推送器：新 SSE 客户端接入时补一份首帧快照。 */
   inflightRefresher?: InflightCountsRefresher;
   /** 项目行「有更新待同步」角标（含项目插件模板漂移）：源变更/同步落地后对账。 */

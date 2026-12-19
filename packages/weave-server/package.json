@@ -55,6 +55,7 @@
     "@weavecode/core": "workspace:^",
     "@weavecode/harness": "workspace:^",
     "@weavecode/templates": "workspace:^",
+    "@weavecode/transcript-store": "workspace:^",
     "@weavecode/transport": "workspace:^",
     "bonjour-service": "^1.4.4",
     "chokidar": "^4.0.0",

@@ -94,6 +94,34 @@ describe('自动移除期限（listWithCounts 的 autoDeleteAt，两档）', () 
 });
 
 describe('SessionSweeper.sweep', () => {
+  it('清会话时一并删转录派生事实库 scope 并回收孤儿 scope', () => {
+    seed('s-store', ['SessionStart']);
+    age('s-store', PROMPTLESS_GRACE_MS + 60_000);
+    const deleted: string[] = [];
+    let valid: ReadonlySet<string> | null = null;
+    let pruned = 0;
+    new SessionSweeper({
+      sessions,
+      events,
+      dispatches,
+      transcriptStore: {
+        deleteScope: (id) => deleted.push(id),
+        pruneOrphans: (ids) => {
+          valid = ids;
+          return 0;
+        },
+        pruneExpired: () => {
+          pruned += 1;
+          return 0;
+        },
+      },
+    }).sweep();
+    expect(deleted).toContain('s-store');
+    expect(valid).not.toBeNull();
+    expect(valid!.has('s-store')).toBe(false);
+    expect(pruned).toBe(1);
+  });
+
   it('各自窗口内的不清；过窗即清（无 prompt 走 1 小时、长会话走闲置窗）；幂等', () => {
     seed('a-idle', ['SessionStart']);
     seed('b-idle', ['SessionStart', 'Notification']);

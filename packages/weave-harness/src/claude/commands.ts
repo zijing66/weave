@@ -279,6 +279,16 @@ function argsOf(text: string): string {
   return /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim() ?? '';
 }
 
+/** 命令参数（投影器复用同一份文法）。 */
+export function commandArgsOf(text: string): string {
+  return argsOf(text);
+}
+
+/** 本地型内建命令（不等 stdout 也要落账）；投影器复用同一份表。 */
+export function isLocalBuiltinCommand(name: string): boolean {
+  return LOCAL_BUILTINS.has(name);
+}
+
 /** 命令回显的增量账（按转录路径），同 narration 的游标缓存。 */
 const execCursors = new Map<
   string,
