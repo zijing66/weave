@@ -113,7 +113,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
     const token = tokenAtCursor(query, caret);
     return (
       suggestFor(token, t) ??
-      valueSuggests(token, sessions, projects, projectFilterIds, sessionLabel) ??
+      valueSuggests(token, sessions, projects, projectFilterIds, t) ??
       []
     );
   }, [query, caret, t, sessions, projects, projectFilterIds, suggestDismissed]);
@@ -362,13 +362,18 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
                 onMouseEnter={() => setSuggestIdx(i)}
                 onClick={() => applySuggest(item)}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 text-left text-11',
+                  'flex w-full flex-col items-start rounded-md px-2 text-left text-11',
                   touch ? 'min-h-11 py-2' : 'py-1',
                   i === suggestIdx ? 'bg-edge/[0.1] text-neutral-100' : 'text-neutral-400',
                 )}
               >
-                <code className="font-mono text-neutral-200">{item.insert.trim()}</code>
-                <span className="text-neutral-500">{item.label}</span>
+                <span className="flex w-full min-w-0 items-center gap-2">
+                  {item.code && <code className="shrink-0 font-mono text-neutral-200">{item.code}</code>}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.hint && (
+                  <span className="w-full truncate text-10 text-neutral-500">{item.hint}</span>
+                )}
               </button>
             ))}
           </div>

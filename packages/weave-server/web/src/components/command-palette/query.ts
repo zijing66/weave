@@ -8,6 +8,10 @@ export interface SuggestItem {
   key: string;
   insert: string;
   label: string;
+  /** 一级候选的语法 token（显示在 label 前）。 */
+  code?: string;
+  /** 重名时的完整路径（灰色小字，显示在 label 下方）。 */
+  hint?: string;
 }
 
 export interface QueryToken {
@@ -48,11 +52,16 @@ export function suggestFor(token: string, t: TFunc): SuggestItem[] | null {
   if (token.startsWith(':') && !token.slice(1).includes(':')) {
     const typed = token.slice(1).toLowerCase();
     const items: SuggestItem[] = [
-      { key: 'project', insert: ':project:', label: t('search.filterProject') },
-      { key: 'session', insert: ':session:', label: t('search.filterSession') },
-      { key: 'file', insert: ':file ', label: t('search.scopeFile') },
-      { key: 'content', insert: ':content ', label: t('search.scopeContent') },
-      { key: 'chat-message', insert: ':chat-message ', label: t('search.scopeChatMessage') },
+      { key: 'project', insert: ':project:', code: ':project:', label: t('search.filterProject') },
+      { key: 'session', insert: ':session:', code: ':session:', label: t('search.filterSession') },
+      { key: 'file', insert: ':file ', code: ':file', label: t('search.scopeFile') },
+      { key: 'content', insert: ':content ', code: ':content', label: t('search.scopeContent') },
+      {
+        key: 'chat-message',
+        insert: ':chat-message ',
+        code: ':chat-message',
+        label: t('search.scopeChatMessage'),
+      },
     ];
     return items.filter((i) => i.insert.slice(1).startsWith(typed));
   }
@@ -65,11 +74,16 @@ export function valueSuggests(
   sessions: SessionRow[] | null,
   projects: ProjectRow[],
   projectFilterIds: ReadonlySet<number>,
-  sessionLabel: (title: string | null, sessionId: string) => string,
+  t: TFunc,
 ): SuggestItem[] | null {
   const pm = /^:project:(.*)$/i.exec(token);
   if (pm) {
     const typed = pm[1]!.replace(/^"/, '').toLowerCase();
+    const nameCount = new Map<string, number>();
+    for (const p of projects) {
+      const k = p.name.toLowerCase();
+      nameCount.set(k, (nameCount.get(k) ?? 0) + 1);
+    }
     return projects
       .filter((p) => p.name.toLowerCase().includes(typed) || String(p.id) === typed)
       .slice(0, 8)
@@ -77,21 +91,28 @@ export function valueSuggests(
         key: `project:${p.id}`,
         insert: `:project:${quoteValue(p.name)} `,
         label: p.name,
+        hint: (nameCount.get(p.name.toLowerCase()) ?? 0) > 1 ? p.path : undefined,
       }));
   }
   const sm = /^:session:(.*)$/i.exec(token);
   if (sm) {
     const typed = sm[1]!.replace(/^"/, '').toLowerCase();
+    const all = sessions ?? [];
+    const titleCount = new Map<string, number>();
+    for (const s of all) {
+      const k = (s.title ?? t('search.untitled')).toLowerCase();
+      titleCount.set(k, (titleCount.get(k) ?? 0) + 1);
+    }
     const pool =
       projectFilterIds.size > 0
-        ? (sessions ?? []).filter((s) => s.projectId != null && projectFilterIds.has(s.projectId))
-        : (sessions ?? []);
+        ? all.filter((s) => s.projectId != null && projectFilterIds.has(s.projectId))
+        : all;
     const items: SuggestItem[] = [];
     for (const s of pool) {
-      const label = sessionLabel(s.title, s.sessionId);
+      const display = s.title ?? t('search.untitled');
       if (
         (s.title ?? '').toLowerCase().includes(typed) ||
-        label.toLowerCase().includes(typed) ||
+        display.toLowerCase().includes(typed) ||
         s.sessionId.toLowerCase().includes(typed)
       ) {
         const proj = projects.find((p) => p.id === s.projectId);
@@ -99,7 +120,8 @@ export function valueSuggests(
         items.push({
           key: `session:${s.sessionId}`,
           insert: `:session:${quoteValue(value)} `,
-          label: proj ? `${label} · ${proj.name}` : label,
+          label: display,
+          hint: (titleCount.get(display.toLowerCase()) ?? 0) > 1 ? proj?.path : undefined,
         });
       }
       if (items.length >= 8) break;
