@@ -89,7 +89,7 @@ test('promptVersion：patch 确认 / 显式输入 / 后退强制 / 保持 / 取�
 
 function makeSandbox() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'weave-bump-'));
-  const packages = ['weave-core', 'weave-harness', 'weave-templates', 'weave-server', 'weave-cli', 'weave'];
+  const packages = ['weave-core', 'weave-harness', 'weave-templates', 'transcript-store', 'weave-server', 'weave-cli', 'weave-transport', 'weave'];
   mkdirSync(path.join(dir, 'scripts'));
   cpSync(path.join(here, 'bump-version.mjs'), path.join(dir, 'scripts', 'bump-version.mjs'));
   const targets = ['package.json', ...packages.map((p) => `packages/${p}/package.json`)];
