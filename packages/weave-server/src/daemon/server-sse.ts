@@ -92,7 +92,7 @@ export function handleSse(
 
   // 新客户端补一份在途消息角标快照：推送只在变化时发，首帧不该等到下一次消息事件。
   if (!opts.skipOnAttach) {
-    deps.inflightRefresher?.refreshNow();
+    deps.inflightRefresher?.onSubscriberJoin();
     // 终端角标同理：先补上次快照（无则跳过），再后台对一次账补差量——前端零轮询。
     deps.terminalRefresher?.onSubscriberJoin();
     // 预览目标角标/选择器同一份快照：新客户端先补上次快照，再后台对账。

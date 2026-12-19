@@ -47,7 +47,9 @@ export function useProjectSignals({
       if (s.projectId == null) continue;
       const signal = messageSignalOf({
         failedDeliveries: failedDeliveries.get(s.sessionId) ?? 0,
-        lastTurnFailed: s.lastTurnFailed === true,
+        // 会话卡红框判据是 status === 'failed'（回合报错 / 最新派发失败 / SSE 覆盖）；
+        // 项目卡边框与它对齐，不只看 lastTurnFailed。
+        lastTurnFailed: s.lastTurnFailed === true || statuses.get(s.sessionId) === 'failed',
         inflight: inflightCounts.get(s.sessionId) ?? 0,
         draftUnsent: draftIds.has(s.sessionId),
       });
@@ -55,7 +57,7 @@ export function useProjectSignals({
       map.set(s.projectId, mergeMessageSignal(map.get(s.projectId), signal));
     }
     return map;
-  }, [sessions, failedDeliveries, inflightCounts, draftIds]);
+  }, [sessions, failedDeliveries, inflightCounts, draftIds, statuses]);
 
   /** 有「有更新」会话的项目（会话卡同判据：服务端已读位置早于最新助手回复；
    *  右栏正打开着的会话与已关闭的会话不算）。 */

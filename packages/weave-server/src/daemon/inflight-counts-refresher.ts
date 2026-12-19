@@ -27,12 +27,13 @@ export class InflightCountsRefresher {
     });
   }
 
-  /** 新 SSE 客户端接入时补一份快照（否则首帧要等到下一次消息事件）。 */
-  refreshNow(): void {
-    this.push();
+  /** 新 SSE 客户端接入：无条件补一份当前快照（帧是广播，值没变也得补，
+   *  否则这个连接要等到下一次消息事件）。 */
+  onSubscriberJoin(): void {
+    this.push(true);
   }
 
-  private push(): void {
+  private push(force = false): void {
     // 键序排序：指纹去重靠稳定序列化，Map 的插入序会随落点变化而抖
     const sorted = (m: Map<string, number>): Record<string, number> => {
       const out: Record<string, number> = {};
@@ -42,7 +43,7 @@ export class InflightCountsRefresher {
     const counts = sorted(this.snapshot());
     const failed = sorted(this.failedSnapshot());
     const fingerprint = JSON.stringify({ counts, failed });
-    if (fingerprint === this.lastFingerprint) return;
+    if (!force && fingerprint === this.lastFingerprint) return;
     this.lastFingerprint = fingerprint;
     this.bus.emit({ key: 'inflightCounts', payload: { counts, failed } });
   }
