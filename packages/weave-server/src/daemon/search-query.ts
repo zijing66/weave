@@ -1,13 +1,11 @@
 /**
  * 全局搜索的查询语法解析（GitHub Search Syntax 风格，纯函数零 IO）：
  * 裸词（AND 隐含）、`"引号短语"`、`-排除`；限定词**统一冒号起头**——
- * `:chat`/`:file`/`:content`/`:session` 分类、`:project:<名或id>`（可多枚
- * = 多选）、`:session:<id或标题>`（冒号是限定触发符，`in`/`project:` 这类
- * 普通词不误触发）。
- * 分类语义（2026-11-28 用户裁决）：`:file` = 文件名+文件内容两路（「文件」
- * 一个词说清两种搜法）、`:session` = 会话标题+聊天内容两路；`:chat`/`:content`
- * 保留为单路细粒度。解析只此一处——`/search` 与联邦 call `search` 共用；
- * 无语法 token 的纯文本解析后 terms=[q]、scopes 全 true（联邦兼容基线）。
+ * 范围筛选 `:project:<名或id>`（可多枚 = 多选）、`:session:<名或id>`；
+ * 内容范围 `:file` 文件名、`:content` 文件内容、`:chat-message` 会话内容
+ * （2026-12-19 用户裁决）。限定值含空格时可加引号（`:project:"my app"`）。
+ * 解析只此一处——`/search` 与联邦 call `search` 共用；无语法 token 的纯文本
+ * 解析后 terms=[q]、scopes 全 true（联邦兼容基线）。
  * 未知 key/value 按普通词落 terms（容错：打错字仍能搜，只是不命中限定）。
  */
 
@@ -37,16 +35,11 @@ export interface ParsedQuery {
   text: string;
 }
 
-/** 分类限定值别名 → scope 键集（`:file`/`:session` 是双路主形）。 */
+/** 内容范围限定值 → scope 键集（`:session:` 归范围筛选，不再是内容范围）。 */
 const SCOPE_ALIASES: Record<string, (keyof SearchScopes)[]> = {
-  chat: ['messages'],
-  messages: ['messages'],
-  file: ['files', 'content'],
-  files: ['files', 'content'],
+  file: ['files'],
   content: ['content'],
-  code: ['content'],
-  session: ['sessions', 'messages'],
-  sessions: ['sessions', 'messages'],
+  'chat-message': ['messages'],
 };
 
 /** uuid / 长 hex 形（session: 值判精确 id 还是标题子串；uuid 含连字符）。 */
@@ -65,24 +58,34 @@ export function parseSearchQuery(q: string): ParsedQuery {
   let sessionId: string | null = null;
   let sessionTitle: string | null = null;
 
-  // 逐 token 扫描：引号段直接吞到闭引号（含空格算一个 term），其余按空格切。
+  // 逐 token 扫描：引号段直接吞到闭引号（含空格算一个 term），其余按空格切；
+  // 限定值里的引号（:project:"my app"）并入同一 token，引号内空格不切。
   const tokens: string[] = [];
   let buf = '';
   let quoted: string | null = null;
+  let inlineQuote = false;
   for (const ch of q) {
     if (quoted !== null) {
       if (ch === '"') {
-        tokens.push(`"${quoted}"`);
+        if (inlineQuote) {
+          buf += quoted;
+          inlineQuote = false;
+        } else {
+          tokens.push(`"${quoted}"`);
+          buf = '';
+        }
         quoted = null;
-        buf = '';
       } else {
         quoted += ch;
       }
       continue;
     }
     if (ch === '"') {
-      if (buf.trim()) tokens.push(buf.trim());
-      buf = '';
+      inlineQuote = buf.length > 0;
+      if (!inlineQuote) {
+        if (buf.trim()) tokens.push(buf.trim());
+        buf = '';
+      }
       quoted = '';
       continue;
     }
@@ -93,10 +96,12 @@ export function parseSearchQuery(q: string): ParsedQuery {
     }
     buf += ch;
   }
-  if (quoted !== null) tokens.push(`"${quoted}"`);
-  else if (buf.trim()) tokens.push(buf.trim());
+  if (quoted !== null) {
+    if (inlineQuote) tokens.push((buf + quoted).trim());
+    else tokens.push(`"${quoted}"`);
+  } else if (buf.trim()) tokens.push(buf.trim());
 
-  /** 分类限定 token（:chat / -in:chat）→ scope 键集；不命中返回 null。 */
+  /** 内容范围限定 token（:file / :content / :chat-message）→ scope 键集；不命中返回 null。 */
   const scopeOf = (value: string): (keyof SearchScopes)[] | null =>
     SCOPE_ALIASES[value.toLowerCase()] ?? null;
 
@@ -108,7 +113,7 @@ export function parseSearchQuery(q: string): ParsedQuery {
     }
     if (token.startsWith('-') && token.length > 1) {
       const rest = token.slice(1);
-      // -:chat / -:file = 排除限定（分类关掉它覆盖的路；项目/会话排除值暂不进
+      // -:file / -:chat-message = 排除限定（关掉它覆盖的路；项目/会话排除值暂不进
       // ParsedQuery，回落为普通排除词）
       if (rest.startsWith(':')) {
         const body = rest.slice(1);
@@ -125,7 +130,7 @@ export function parseSearchQuery(q: string): ParsedQuery {
       continue;
     }
     const lower = token.toLowerCase();
-    // 限定词统一冒号起头（:chat / :project: / :session:）；空值（光标停在冒号
+    // 限定词统一冒号起头（:file / :project: / :session:）；空值（光标停在冒号
     // 上）忽略，不当搜索词；未知值容错落 terms（打错字仍能搜）。
     // :project: 可多枚（用户裁决 2026-11-28：多选，不选 = 全局）——id 并进集合，
     // 名字并进名字集；projectId/projectName 保留首个（兼容旧单值读方）。

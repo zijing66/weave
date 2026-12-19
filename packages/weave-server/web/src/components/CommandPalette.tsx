@@ -18,9 +18,10 @@ import { Overlay } from '@/components/ui/overlay';
 
 /**
  * 全局搜索弹层（Ctrl/Cmd+K）：会话名 / 聊天记录 / 文件名 / 文件内容四路聚合。
- * 查询语法解析在服务端——筛选全部走 `:` 语法（2026-11-28 用户裁决：分类 chips
- * 与项目/会话下拉整排退役，`:project:` 多选、`:file` 文件名+内容、`:session`
- * 标题+聊天），补全面板辅助敲法。
+ * 查询语法解析在服务端——范围筛选 `:project:项目名` / `:session:会话名`（会话
+ * 与项目级联、更精确的会话优先，冲突时标红项目 token 且不检索），内容范围
+ * `:file` 文件名 / `:content` 文件内容 / `:chat-message` 会话内容；补全面板
+ * 辅助敲法（`:` 一级候选，`:project:`/`:session:` 二级值候选）。
  * 防抖三件套照 FilePicker 范式——setTimeout 防抖 + AbortController 掐旧波 +
  * seq 序号守卫（慢响应不覆盖新结果）。空查询只出本地会话候选，零请求。
  * 聊天结果点击 = 行内展开上下文预览（不再直接跳会话——历史太多滚不回去）；
@@ -29,69 +30,198 @@ import { Overlay } from '@/components/ui/overlay';
 
 const SEARCH_DEBOUNCE_MS = 150;
 
-/** 语法补全候选：`:` 起头的未完 token 给分类值，`project:`/`session:` 给提示。 */
+/** 语法补全候选：`:` 起头的未完 token 给一级候选，`:project:`/`:session:` 给值候选。 */
 interface SuggestItem {
   insert: string;
   label: string;
 }
 
-/** 当前光标所在 token（光标前最近的空格到光标之间的串）。 */
+/** 光标所在 token 起点（引号段内的空格不切 token）。 */
+function tokenStartAt(query: string, caret: number): number {
+  let start = 0;
+  let inQuote = false;
+  for (let i = 0; i < caret; i++) {
+    const ch = query[i]!;
+    if (ch === '"') inQuote = !inQuote;
+    else if (!inQuote && (ch === ' ' || ch === '\t')) start = i + 1;
+  }
+  return start;
+}
+
+/** 当前光标所在 token（光标前最近的 token 起点到光标之间的串）。 */
 function tokenAtCursor(query: string, caret: number): string {
-  const before = query.slice(0, caret);
-  const at = before.search(/\S+$/);
-  return at >= 0 ? before.slice(at) : '';
+  return query.slice(tokenStartAt(query, caret), caret);
+}
+
+/** 限定值含空白时加引号（服务端 tokenizer 认 `:project:"my app"` 形）。 */
+function quoteValue(value: string): string {
+  return /\s/.test(value) ? `"${value}"` : value;
 }
 
 function suggestFor(token: string, t: ReturnType<typeof useT>): SuggestItem[] | null {
-  // `:` 或 `:par` 形 → 分类候选（含按已敲前缀过滤）
+  // `:` 或 `:par` 形 → 一级候选（范围筛选 + 内容范围），按已敲前缀过滤
   if (token.startsWith(':') && !token.slice(1).includes(':')) {
     const typed = token.slice(1).toLowerCase();
     const items: SuggestItem[] = [
-      { insert: ':chat ', label: t('search.tabMessages') },
+      { insert: ':project:', label: t('search.filterProject') },
+      { insert: ':session:', label: t('search.filterSession') },
       { insert: ':file ', label: t('search.scopeFile') },
-      { insert: ':content ', label: t('search.tabContent') },
-      { insert: ':session ', label: t('search.scopeSession') },
+      { insert: ':content ', label: t('search.scopeContent') },
+      { insert: ':chat-message ', label: t('search.scopeChatMessage') },
     ];
     return items.filter((i) => i.insert.slice(1).startsWith(typed));
-  }
-  if (token === ':project' || token === ':project:') {
-    return [{ insert: ':project:', label: t('search.filterProject') }];
-  }
-  if (token === ':session' || token === ':session:') {
-    return [{ insert: ':session:', label: t('search.filterSession') }];
   }
   return null;
 }
 
-/** 限定值补全：`:project:<前缀>` / `:session:<前缀>` 给候选（落定成完整 token）。 */
+/** 二级选择：`:project:<前缀>` / `:session:<前缀>` 给值候选（落定成完整 token）。 */
 function valueSuggests(
   token: string,
   sessions: SessionRow[] | null,
   projects: ProjectRow[],
+  projectFilterIds: ReadonlySet<number>,
 ): SuggestItem[] | null {
   const pm = /^:project:(.*)$/i.exec(token);
   if (pm) {
-    const typed = pm[1]!.toLowerCase();
+    const typed = pm[1]!.replace(/^"/, '').toLowerCase();
     return projects
       .filter((p) => p.name.toLowerCase().includes(typed) || String(p.id) === typed)
       .slice(0, 8)
-      .map((p) => ({ insert: `:project:${p.id} `, label: p.name }));
+      .map((p) => ({ insert: `:project:${quoteValue(p.name)} `, label: p.name }));
   }
   const sm = /^:session:(.*)$/i.exec(token);
   if (sm) {
-    const typed = sm[1]!.toLowerCase();
+    const typed = sm[1]!.replace(/^"/, '').toLowerCase();
+    const pool =
+      projectFilterIds.size > 0
+        ? (sessions ?? []).filter((s) => s.projectId != null && projectFilterIds.has(s.projectId))
+        : (sessions ?? []);
     const items: SuggestItem[] = [];
-    for (const s of sessions ?? []) {
+    for (const s of pool) {
       const label = sessionLabel(s.title, s.sessionId);
-      if ((s.title ?? '').toLowerCase().includes(typed) || label.toLowerCase().includes(typed)) {
+      if (
+        (s.title ?? '').toLowerCase().includes(typed) ||
+        label.toLowerCase().includes(typed) ||
+        s.sessionId.toLowerCase().includes(typed)
+      ) {
         const proj = projects.find((p) => p.id === s.projectId);
-        items.push({ insert: `:session:${s.sessionId} `, label: proj ? `${label} · ${proj.name}` : label });
+        const value = s.title ?? s.sessionId;
+        items.push({
+          insert: `:session:${quoteValue(value)} `,
+          label: proj ? `${label} · ${proj.name}` : label,
+        });
       }
       if (items.length >= 8) break;
     }
     return items;
   }
   return null;
+}
+
+interface QueryToken {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** 按空白切 token（引号段内不切；text 去引号），带原始区间供标红。 */
+function tokenizeQuery(q: string): QueryToken[] {
+  const out: QueryToken[] = [];
+  let i = 0;
+  while (i < q.length) {
+    while (i < q.length && (q[i] === ' ' || q[i] === '\t')) i++;
+    if (i >= q.length) break;
+    const start = i;
+    let text = '';
+    let inQuote = false;
+    while (i < q.length) {
+      const ch = q[i]!;
+      if (ch === '"') {
+        inQuote = !inQuote;
+        i++;
+        continue;
+      }
+      if (!inQuote && (ch === ' ' || ch === '\t')) break;
+      text += ch;
+      i++;
+    }
+    out.push({ start, end: i, text });
+  }
+  return out;
+}
+
+/** 查询里的 :project: 值 → 命中的项目 id 集（与服务端 resolveProjectFilter 同口径）。 */
+function resolveProjectIds(tokens: QueryToken[], projects: ProjectRow[]): Set<number> {
+  const ids = new Set<number>();
+  for (const t of tokens) {
+    if (!/^:project:/i.test(t.text)) continue;
+    const v = t.text.slice(':project:'.length).toLowerCase();
+    if (!v) continue;
+    if (/^\d+$/.test(v)) {
+      ids.add(Number(v));
+      continue;
+    }
+    for (const p of projects) {
+      const last = p.path.replaceAll('\\', '/').split('/').pop()?.toLowerCase();
+      if (p.name.toLowerCase() === v || (last !== undefined && last.includes(v))) ids.add(p.id);
+    }
+  }
+  return ids;
+}
+
+interface ScopeConflict {
+  projectRanges: Array<[number, number]>;
+  sessionTitle: string;
+  projectName: string;
+}
+
+/** :project: 与 :session: 冲突判定：会话（更精确）不在所选项目内时标红项目 token。 */
+function findScopeConflict(
+  query: string,
+  projects: ProjectRow[],
+  sessions: SessionRow[] | null,
+): ScopeConflict | null {
+  const tokens = tokenizeQuery(query);
+  const projectTokens = tokens.filter((t) => /^:project:/i.test(t.text));
+  const sessionTokens = tokens.filter((t) => /^:session:/i.test(t.text));
+  if (projectTokens.length === 0 || sessionTokens.length === 0) return null;
+  const projectIds = resolveProjectIds(projectTokens, projects);
+  if (projectIds.size === 0) return null;
+  for (const st of sessionTokens) {
+    const v = st.text.slice(':session:'.length).toLowerCase();
+    if (!v) continue;
+    const idLike = /^[0-9a-f][0-9a-f-]{15,}$/i.test(v);
+    const matched = (sessions ?? []).filter((s) =>
+      idLike ? s.sessionId.toLowerCase() === v : (s.title ?? '').toLowerCase().includes(v),
+    );
+    if (matched.length === 0) continue;
+    if (matched.some((s) => s.projectId != null && projectIds.has(s.projectId))) continue;
+    const sample = matched[0]!;
+    const proj = projects.find((p) => p.id === sample.projectId);
+    return {
+      projectRanges: projectTokens.map((t): [number, number] => [t.start, t.end]),
+      sessionTitle: sessionLabel(sample.title, sample.sessionId),
+      projectName: proj?.name ?? String(sample.projectId ?? ''),
+    };
+  }
+  return null;
+}
+
+/** 冲突标红渲染：把冲突的 :project: token 染红。 */
+function renderMirror(query: string, ranges: Array<[number, number]>) {
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of ranges) {
+    if (start > at) parts.push(query.slice(at, start));
+    parts.push(
+      <span key={start} className="text-red-400">
+        {query.slice(start, end)}
+      </span>,
+    );
+    at = end;
+  }
+  if (at < query.length) parts.push(query.slice(at));
+  return parts;
 }
 
 /** 键盘可聚焦的一条扁平结果（四组摊平后统一 ↑↓/Enter）。 */
@@ -147,10 +277,23 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   /** 补全面板选中项（↑↓ 在补全与结果两序间不打架：补全开着时 ↑↓ 归补全）。 */
   const [suggestIdx, setSuggestIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   /** 防抖三件套（FilePicker 范式）：请求序号 + 每波一个 controller。 */
   const seq = useRef(0);
   const ctrlRef = useRef<AbortController | null>(null);
+
+  /** 项目候选（:project: 值补全 / 冲突判定用）：全量注册项目。 */
+  const projects = useQuery(PROJECTS_QUERY).data ?? [];
+  const queryTokens = useMemo(() => tokenizeQuery(query), [query]);
+  const projectFilterIds = useMemo(
+    () => resolveProjectIds(queryTokens, projects),
+    [queryTokens, projects],
+  );
+  const conflict = useMemo(
+    () => findScopeConflict(query, projects, sessions),
+    [query, projects, sessions],
+  );
 
   // 打开即聚焦并清点上次的输入（弹层是短命面，残留没有意义）。
   useEffect(() => {
@@ -176,17 +319,26 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       setLoading(false);
       return;
     }
-    // 裸限定词（: / :chat / :project: / -）还在敲的中间态：不构成可检索查询，
+    // 裸限定词（: / :file / :project: / -）还在敲的中间态：不构成可检索查询，
     // 不发枪——否则会出现「没有匹配」假空态（用户裁决 2026-11-25）。
     const bare = query
       .trim()
       .split(/\s+/)
       .every((tok) =>
         /^:?$|^-?$/.test(tok) ||
-        /^:(chat|file|content|session|messages|files|code|sessions)?$/i.test(tok) ||
+        /^:(file|content|chat-message)?$/i.test(tok) ||
         /^:(project|session):?$/i.test(tok),
       );
     if (bare) {
+      seq.current++;
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
+      setResult(null);
+      setLoading(false);
+      return;
+    }
+    // 项目与会话筛选冲突：不检索，标红项目 token 并提示。
+    if (conflict) {
       seq.current++;
       ctrlRef.current?.abort();
       ctrlRef.current = null;
@@ -216,7 +368,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, open]);
+  }, [query, open, conflict]);
 
   useEffect(() => () => ctrlRef.current?.abort(), []);
 
@@ -229,23 +381,21 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       .slice(0, 8);
   }, [query, sessions]);
 
-  /** 项目候选（:project: 值补全用）：全量注册项目。 */
-  const projects = useQuery(PROJECTS_QUERY).data ?? [];
-
-  // 语法补全：光标所在 token 敲到 `:`/`project:`/`session:` 时浮候选；
-  // `project:<前缀>` / `session:<前缀>` 再给值候选（落定成完整 token）。
+  // 语法补全：光标所在 token 敲到 `:` 时浮一级候选；
+  // `project:<前缀>` / `session:<前缀>` 再给二级值候选（落定成完整 token）。
   const suggests = useMemo(() => {
     const token = tokenAtCursor(query, caret);
-    return suggestFor(token, t) ?? valueSuggests(token, sessions, projects) ?? [];
-  }, [query, caret, t, sessions, projects]);
+    return (
+      suggestFor(token, t) ?? valueSuggests(token, sessions, projects, projectFilterIds) ?? []
+    );
+  }, [query, caret, t, sessions, projects, projectFilterIds]);
   useEffect(() => setSuggestIdx(0), [suggests.length]);
 
   /** 落一个补全候选：替换光标前的当前 token。 */
   const applySuggest = useCallback(
     (item: SuggestItem) => {
-      const before = query.slice(0, caret);
-      const at = before.search(/\S+$/);
-      const head = at >= 0 ? before.slice(0, at) : before;
+      const at = tokenStartAt(query, caret);
+      const head = query.slice(0, at);
       const next = head + item.insert + query.slice(caret);
       setQuery(next);
       const nextCaret = (head + item.insert).length;
@@ -441,6 +591,13 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       ?.scrollIntoView({ block: 'nearest' });
   }, [active, rows]);
 
+  // 冲突标红镜像层与输入框横向滚动对齐。
+  useEffect(() => {
+    if (mirrorRef.current && inputRef.current) {
+      mirrorRef.current.scrollLeft = inputRef.current.scrollLeft;
+    }
+  }, [query, conflict]);
+
   if (!open) return null;
 
   const groups: Array<{ id: PaletteRow['groupId']; title: string }> = [
@@ -461,22 +618,49 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       <div className="relative w-[640px] max-w-full rounded-2xl border border-edge/[0.08] bg-neutral-900 shadow-mac overflow-hidden flex flex-col max-h-[76vh]">
         <div className="shrink-0 flex items-center gap-2 px-3.5 h-11 border-b border-edge/[0.06]">
           <Search className="h-4 w-4 text-neutral-500 shrink-0" />
-          <Input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setCaret(e.target.selectionStart ?? e.target.value.length);
-            }}
-            onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-            onClick={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-            onKeyDown={onKeyDown}
-            placeholder={t('search.placeholder')}
-            className="min-w-0 flex-1 bg-transparent text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none"
-          />
+          <div className="relative min-w-0 flex-1">
+            {conflict && (
+              <div
+                ref={mirrorRef}
+                aria-hidden
+                className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre rounded-md border border-transparent px-2 py-1 text-xs text-neutral-200"
+              >
+                {renderMirror(query, conflict.projectRanges)}
+              </div>
+            )}
+            <Input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setCaret(e.target.selectionStart ?? e.target.value.length);
+              }}
+              onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+              onClick={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+              onScroll={(e) => {
+                if (mirrorRef.current) mirrorRef.current.scrollLeft = e.currentTarget.scrollLeft;
+              }}
+              onKeyDown={onKeyDown}
+              placeholder={t('search.placeholder')}
+              className={cn(
+                'w-full bg-transparent text-xs placeholder:text-neutral-600 focus:outline-none',
+                conflict
+                  ? 'text-transparent caret-neutral-200 selection:bg-blue-500/30 selection:text-neutral-100'
+                  : 'text-neutral-200',
+              )}
+            />
+          </div>
           {loading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-neutral-500" />}
         </div>
-        {/* 语法补全：光标 token 敲到 `:`/`project:`/`session:` 时浮候选（↑↓/Enter） */}
+        {conflict && (
+          <div className="shrink-0 border-b border-edge/[0.06] px-3.5 py-1.5 text-11 text-red-400">
+            {t('search.scopeConflict', {
+              session: conflict.sessionTitle,
+              project: conflict.projectName,
+            })}
+          </div>
+        )}
+        {/* 语法补全：光标 token 敲到 `:` 时浮一级候选，`:project:`/`:session:` 浮二级值候选（↑↓/Enter） */}
         {suggestsOpen && (
           <div className="shrink-0 border-b border-edge/[0.06] px-2.5 py-1">
             {suggests.map((item, i) => (
@@ -497,7 +681,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
           </div>
         )}
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {rows.length === 0 && !loading && query.trim() !== '' && !suggestsOpen && (
+          {rows.length === 0 && !loading && query.trim() !== '' && !suggestsOpen && !conflict && (
             <p className="px-3 py-6 text-center text-xs text-neutral-500">{t('search.empty')}</p>
           )}
           {groups.map((g) => {

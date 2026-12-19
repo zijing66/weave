@@ -90,6 +90,7 @@ export async function transcriptSearch(
   deps: SearchDeps,
   parsed: ParsedQuery,
   sessionIds: Set<string> | null,
+  projectIds: Set<number> | null,
 ): Promise<SearchMessageHit[] | null> {
   const byPath = new Map<string, { sessionId: string; projectId: number; harness: Harness | null }>();
   const seed = (transcriptPath: string, sessionId: string): void => {
@@ -98,7 +99,7 @@ export async function transcriptSearch(
     if (sessionIds && !sessionIds.has(sessionId)) return;
     const session = deps.hookSessions.getBySessionId(sessionId);
     const projectId = session?.projectId ?? -1;
-    if (parsed.projectIds && !parsed.projectIds.has(projectId)) return;
+    if (projectIds && !projectIds.has(projectId)) return;
     const latest = deps.hookEvents.listBySession(sessionId, 1)[0];
     const harness = latest && isHarness(latest.source) ? latest.source : null;
     byPath.set(key, { sessionId, projectId, harness });

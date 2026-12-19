@@ -202,7 +202,7 @@ export async function globalSearch(
     : [];
   const [textHits, content] = await Promise.all([
     parsed.scopes.messages
-      ? transcriptSearch(deps as SearchDeps, parsed, sessionFilter).then(
+      ? transcriptSearch(deps as SearchDeps, parsed, sessionFilter, projectFilter).then(
           (hits) =>
             hits ??
             deps.hookEvents

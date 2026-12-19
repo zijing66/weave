@@ -322,12 +322,12 @@ export const SESSIONS_TOOLS = [
   {
     name: 'search',
     description:
-      "Global search across all projects with GitHub-search-style syntax: `:chat` (chat history), `:file` (filenames + file contents), `:content` (file contents only), `:session` (session titles + chat) scope categories (`-:file` excludes both of its scopes); `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Returns { q, sessions, messages, files, content, truncated }; message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
+      "Global search across all projects with GitHub-search-style syntax: `:file` (filenames only), `:content` (file contents only), `:chat-message` (chat messages) content scopes; `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `:session:<name|id>` filters by session; `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Returns { q, sessions, messages, files, content, truncated }; message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
     inputSchema: {
       type: 'object',
       required: ['q'],
       properties: {
-        q: { type: 'string', description: 'query string, e.g. `deploy :content :project:weave` or `"exact phrase" -:chat`' },
+        q: { type: 'string', description: 'query string, e.g. `deploy :content :project:weave` or `"exact phrase" -:chat-message`' },
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },

@@ -20,8 +20,8 @@ describe('parseSearchQuery', () => {
     expect(p.scopes).toEqual({ sessions: true, messages: true, files: true, content: true });
   });
 
-  it(':主形分类限定；空值（光标停在冒号上）忽略', () => {
-    const p = parseSearchQuery('部署 :chat');
+  it(':主形内容范围限定；空值（光标停在冒号上）忽略', () => {
+    const p = parseSearchQuery('部署 :chat-message');
     expect(p.terms).toEqual(['部署']);
     expect(p.scopes.messages).toBe(true);
     expect(p.scopes.files).toBe(false);
@@ -43,20 +43,18 @@ describe('parseSearchQuery', () => {
     expect(p.text).toBe('exact phrase tail');
   });
 
-  it('-word 与 -:chat 进 excludes', () => {
-    const p = parseSearchQuery('deploy -draft -:messages');
+  it('-word 与 -:chat-message 进 excludes', () => {
+    const p = parseSearchQuery('deploy -draft -:chat-message');
     expect(p.terms).toEqual(['deploy']);
     expect(p.excludes).toEqual(['draft']);
     expect(p.scopes.messages).toBe(false);
     expect(p.scopes).toMatchObject({ sessions: true, files: true, content: true });
   });
 
-  it(': 叠加与别名；有任一限定时其余 scope 为 false', () => {
-    const p = parseSearchQuery('x :chat :content');
+  it(': 叠加；有任一限定时其余 scope 为 false', () => {
+    const p = parseSearchQuery('x :chat-message :content');
     expect(p.scopes).toEqual({ sessions: false, messages: true, files: false, content: true });
-    const code = parseSearchQuery('x :code');
-    expect(code.scopes.content).toBe(true);
-    const names = parseSearchQuery('x :chat');
+    const names = parseSearchQuery('x :chat-message');
     expect(names.scopes.messages).toBe(true);
   });
 
@@ -80,23 +78,31 @@ describe('parseSearchQuery', () => {
     expect(p.projectName).toBe('weave');
   });
 
-  it(':file = 文件名+文件内容两路；:session = 会话+聊天两路（2026-11-28 二合一裁决）', () => {
+  it(':file = 仅文件名；:content = 仅文件内容；:chat-message = 仅会话内容（2026-12-19 裁决）', () => {
     const f = parseSearchQuery('x :file');
-    expect(f.scopes).toEqual({ sessions: false, messages: false, files: true, content: true });
-    const s = parseSearchQuery('x :session');
-    expect(s.scopes).toEqual({ sessions: true, messages: true, files: false, content: false });
+    expect(f.scopes).toEqual({ sessions: false, messages: false, files: true, content: false });
+    const c = parseSearchQuery('x :content');
+    expect(c.scopes).toEqual({ sessions: false, messages: false, files: false, content: true });
+    const m = parseSearchQuery('x :chat-message');
+    expect(m.scopes).toEqual({ sessions: false, messages: true, files: false, content: false });
     const neg = parseSearchQuery('x -:file');
     expect(neg.scopes.files).toBe(false);
-    expect(neg.scopes.content).toBe(false);
+    expect(neg.scopes.content).toBe(true);
   });
 
-  it(':session: id 形 vs 标题形分流', () => {
+  it(':session: id 形 vs 标题形分流；引号值含空格算一个值', () => {
     const id = parseSearchQuery(':session:ffe252b3-4b95-400a-a6ef-0b6f5503d553');
     expect(id.sessionId).toBe('ffe252b3-4b95-400a-a6ef-0b6f5503d553');
     expect(id.sessionTitle).toBeNull();
     const title = parseSearchQuery(':session:串口调试');
     expect(title.sessionTitle).toBe('串口调试');
     expect(title.sessionId).toBeNull();
+    const quoted = parseSearchQuery(':session:"fix login race" x');
+    expect(quoted.sessionTitle).toBe('fix login race');
+    expect(quoted.terms).toEqual(['x']);
+    const projQuoted = parseSearchQuery(':project:"my app" x');
+    expect(projQuoted.projectNames).toEqual(new Set(['my app']));
+    expect(projQuoted.terms).toEqual(['x']);
   });
 
   it('空值限定符忽略（不当搜索词）', () => {
@@ -106,7 +112,7 @@ describe('parseSearchQuery', () => {
   });
 
   it('只有过滤词没有 terms：text 为空', () => {
-    const p = parseSearchQuery(':chat :project:weave');
+    const p = parseSearchQuery(':chat-message :project:weave');
     expect(p.terms).toEqual([]);
     expect(p.text).toBe('');
     expect(p.scopes.messages).toBe(true);
