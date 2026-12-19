@@ -36,7 +36,7 @@ import {
 import { capacityFor, parseWindowName } from '@/components/popup/core/policy';
 import { PopupWindowPage } from '@/components/popup/compose/PopupWindowPage';
 import { api } from '@/lib/api';
-import { screenTargetOfCandidate } from '@/components/preview/preview-target';
+import { isPreviewTool, screenTargetOfCandidate } from '@/components/preview/preview-target';
 import { subscribeHook } from '@/lib/sse';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
@@ -51,21 +51,6 @@ import { FloatingWindow } from '@/components/ui/floating-window';
  * 分屏复用分屏引擎（网格补位 / 分隔条拖拽 / 动态容量），
  * 目标在墙里现选（浏览器页面 / 窗口 / 本机网页服务）。
  */
-
-/** computer-use 类工具（computer / Playwright MCP / playwright-cli）按 toolInput 认。 */
-function isPreviewTool(frame: { tool?: string; livePayload?: string }): boolean {
-  if (frame.tool && (/computer/i.test(frame.tool) || frame.tool.startsWith('mcp__playwright__'))) return true;
-  if (frame.tool !== 'Skill' && frame.tool !== 'Bash') return false;
-  try {
-    const input = JSON.parse(frame.livePayload ?? '') as { skill?: unknown; command?: unknown };
-    return (
-      (typeof input.skill === 'string' && /playwright/i.test(input.skill)) ||
-      (typeof input.command === 'string' && /playwright-cli/.test(input.command))
-    );
-  } catch {
-    return false;
-  }
-}
 
 export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const t = useT();
@@ -112,12 +97,13 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
 
   // computer-use 类工具一开跑就把目标加进墙并打开；同一会话 60s 冷却
   // （用户手动关掉后不会被下一记工具立即顶开）。仅主窗运行。
+  // codex 只订阅 PostToolUse（未订阅 PreToolUse），两种事件都认。
   const autoAt = useRef<Record<string, number>>({});
   useEffect(() => {
     if (standalone) return;
     return subscribeHook(
       (frame) => {
-        if (frame.eventType !== 'PreToolUse' || !frame.sessionId) return;
+        if ((frame.eventType !== 'PreToolUse' && frame.eventType !== 'PostToolUse') || !frame.sessionId) return;
         if (!isPreviewTool(frame)) return;
         const now = Date.now();
         if (now - (autoAt.current[frame.sessionId] ?? 0) < 60_000) return;

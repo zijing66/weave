@@ -335,4 +335,20 @@ describe('CodexTurnBuffer + 0.163 TurnItem（rollout 兜底）', () => {
     expect(patch.toolName).toBe('apply_patch');
     expect(patch.toolInput).toEqual({ paths: ['src/a.ts'] });
   });
+
+  it('McpToolCall 的 server/tool 拼成 mcp__<server>__<tool>（与 hook 线名同形）', () => {
+    const out = normalize(
+      itemCompleted('McpToolCall', {
+        id: 'call-1',
+        server: 'cua_repl',
+        tool: 'js',
+        arguments: { title: 'Inspect page', code: 'await cua.getState()' },
+        status: 'completed',
+        result: { content: [{ type: 'text', text: 'ok' }] },
+      }),
+    );
+    expect(out.toolName).toBe('mcp__cua_repl__js');
+    expect(out.toolInput).toEqual({ title: 'Inspect page', code: 'await cua.getState()' });
+    expect(out.toolResponse).toEqual({ content: [{ type: 'text', text: 'ok' }] });
+  });
 });

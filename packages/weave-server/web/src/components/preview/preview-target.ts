@@ -56,6 +56,21 @@ export function previewUnavailableKey(reason?: string): MessageKey {
   return 'preview.unavailable';
 }
 
+/** computer-use 类工具（computer / cua_repl / Playwright MCP / playwright-cli）按 toolInput 认。 */
+export function isPreviewTool(frame: { tool?: string; livePayload?: string }): boolean {
+  if (frame.tool && (/computer|cua_repl/i.test(frame.tool) || frame.tool.startsWith('mcp__playwright__'))) return true;
+  if (frame.tool !== 'Skill' && frame.tool !== 'Bash') return false;
+  try {
+    const input = JSON.parse(frame.livePayload ?? '') as { skill?: unknown; command?: unknown };
+    return (
+      (typeof input.skill === 'string' && /playwright/i.test(input.skill)) ||
+      (typeof input.command === 'string' && /playwright-cli/.test(input.command))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** 远程预览实例 → 画面目标。 */
 export function screenTargetOfRemote(input: {
   peerId: string;

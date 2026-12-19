@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { targetKeyOf } from '@/components/popup/core/screen-target';
 import {
+  isPreviewTool,
   previewableTargetCount,
   previewUnavailableKey,
   screenTargetOfCandidate,
@@ -71,5 +72,23 @@ describe('预览目标构造', () => {
       ]),
     ).toBe(2);
     expect(previewableTargetCount(null)).toBe(0);
+  });
+});
+
+describe('computer-use 类工具判据', () => {
+  it('认 computer / cua_repl / Playwright MCP 工具名', () => {
+    expect(isPreviewTool({ tool: 'mcp__cua_repl__js' })).toBe(true);
+    expect(isPreviewTool({ tool: 'cua_repl.js' })).toBe(true);
+    expect(isPreviewTool({ tool: 'computer' })).toBe(true);
+    expect(isPreviewTool({ tool: 'mcp__computer-use__computer' })).toBe(true);
+    expect(isPreviewTool({ tool: 'mcp__playwright__browser_click' })).toBe(true);
+    expect(isPreviewTool({ tool: 'exec_command' })).toBe(false);
+  });
+
+  it('Skill / Bash 按 toolInput 认 playwright', () => {
+    expect(isPreviewTool({ tool: 'Skill', livePayload: JSON.stringify({ skill: 'playwright-cli' }) })).toBe(true);
+    expect(isPreviewTool({ tool: 'Bash', livePayload: JSON.stringify({ command: 'playwright-cli open' }) })).toBe(true);
+    expect(isPreviewTool({ tool: 'Bash', livePayload: JSON.stringify({ command: 'pnpm test' }) })).toBe(false);
+    expect(isPreviewTool({ tool: 'Bash', livePayload: 'not json' })).toBe(false);
   });
 });

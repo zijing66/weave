@@ -213,8 +213,15 @@ function toolOf(line: CodexLine): {
     };
   }
   if (item?.type === 'McpToolCall') {
+    const server = typeof item.item.server === 'string' ? item.item.server : null;
+    const tool = typeof item.item.tool === 'string' ? item.item.tool : null;
     return {
-      toolName: typeof item.item.name === 'string' ? item.item.name : 'mcp_tool_call',
+      toolName:
+        server && tool
+          ? `mcp__${server}__${tool}`
+          : typeof item.item.name === 'string'
+            ? item.item.name
+            : 'mcp_tool_call',
       toolInput: item.item.arguments ?? null,
       toolResponse: item.item.result ?? item.item.status ?? null,
     };
