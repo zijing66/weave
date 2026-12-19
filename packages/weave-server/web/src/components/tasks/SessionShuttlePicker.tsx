@@ -403,7 +403,6 @@ export function SessionShuttlePicker({
             onChange={setQuery}
             placeholder={t('tasks.sessionPickerSearch')}
             className="w-56 shrink-0 max-lg:w-40"
-            inputClassName="focus:border-violet-500/40"
             clearLabel={t('tasks.fileClearSearch')}
           />
           <Tooltip label={t('common.close')}>

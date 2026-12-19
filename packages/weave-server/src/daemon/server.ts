@@ -400,7 +400,7 @@ async function handleRequest(
       const src = harnessOf(events);
       const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
       const storedOrigins = src && deps.transcriptStore
-        ? await deps.transcriptStore.promptOrigins(sessionId, src, transcriptPath)
+        ? await deps.transcriptStore.promptOrigins(sessionId, src, transcriptPath, { wait: false })
         : null;
       const originsSurface = src ? promptOriginsSurfaceFor(src) : null;
       if (storedOrigins !== null) {

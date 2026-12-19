@@ -79,6 +79,8 @@ export function useConvThread(deps: {
 
   const [error, setError] = useState<string | null>(null);
   const fail = useCallback((e: unknown): void => {
+    const name = (e as { name?: unknown } | null)?.name;
+    if (name === 'TimeoutError' || name === 'AbortError') return;
     setError(e instanceof Error ? e.message : String(e));
   }, []);
 
@@ -176,6 +178,7 @@ export function useConvThread(deps: {
   useEffect(() => {
     const data = catchupQuery.data;
     if (!data) return;
+    setError(null);
     if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
     setEntries((prev) => {
       if (data.page.length === 0) return prev ?? [];

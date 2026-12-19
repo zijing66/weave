@@ -195,6 +195,35 @@ describe('TranscriptStoreService', () => {
     }
   });
 
+  it('returns prompt origins without blocking on cold ingestion when wait=false', async () => {
+    const file = tempTranscript([
+      humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),
+      {
+        type: 'user',
+        uuid: 'u5',
+        timestamp: '2026-01-01T00:00:06.000Z',
+        turnOrigin: 'scheduled',
+        promptId: 'pid1',
+        message: { content: 'scheduled' },
+      },
+    ]);
+    const service = new TranscriptStoreService({
+      harnesses: createRuntimeRegistry(),
+      dbPath: ':memory:',
+    });
+    try {
+      expect(await service.promptOrigins('s1', 'claude', file, { wait: false })).toBeNull();
+      expect(await service.promptOrigins('s1', 'claude', file)).toEqual([
+        { promptId: 'pid1', origin: 'scheduled' },
+      ]);
+      expect(await service.promptOrigins('s1', 'claude', file, { wait: false })).toEqual([
+        { promptId: 'pid1', origin: 'scheduled' },
+      ]);
+    } finally {
+      service.close();
+    }
+  });
+
   it('returns null when no projector exists for the harness', async () => {
     const file = tempTranscript([]);
     const service = new TranscriptStoreService({

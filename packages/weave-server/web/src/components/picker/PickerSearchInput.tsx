@@ -38,7 +38,7 @@ export function PickerSearchInput({
         autoFocus={autoFocus}
         onBlur={onBlur}
         className={cn(
-          'w-full rounded border border-edge/[0.1] bg-neutral-950 py-1 pl-7 pr-6 text-11 text-neutral-100 focus:outline-none',
+          'w-full rounded border border-edge/[0.1] bg-neutral-950 py-1 pl-7 pr-6 text-11 text-neutral-100 focus:border-edge/[0.1] focus:outline-none',
           inputClassName,
         )}
       />

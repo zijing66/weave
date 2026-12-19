@@ -134,7 +134,6 @@ export function FileBrowserHeader({
               // 窄屏：没输入也没焦点就收回图标（有词时保留展开，清词即收）
               if (!isDesktop && !e.target.value) setSearchOpen(false);
             }}
-            inputClassName="focus:border-blue-500/40"
             clearLabel={t('tasks.fileClearSearch')}
             onClear={() => {
               if (!isDesktop) setSearchOpen(false);

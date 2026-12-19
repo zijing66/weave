@@ -336,7 +336,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
               }}
               placeholder={t('search.placeholder')}
               className={cn(
-                'w-full bg-transparent text-xs placeholder:text-neutral-600 focus:outline-none',
+                'w-full bg-transparent text-xs placeholder:text-neutral-600 focus:border-edge/[0.08] focus:outline-none',
                 conflict
                   ? 'text-transparent caret-neutral-200 selection:bg-blue-500/30 selection:text-neutral-100'
                   : 'text-neutral-200',

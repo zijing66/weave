@@ -71,7 +71,6 @@ export function FilePickerHeader({
         onChange={onQueryChange}
         placeholder={t('tasks.fileSearchPlaceholder')}
         className="w-56 shrink-0 max-lg:w-40"
-        inputClassName="focus:border-blue-500/40"
         clearLabel={t('tasks.fileClearSearch')}
       />
       <Tooltip label={t('tasks.messagesClose')} side="top">

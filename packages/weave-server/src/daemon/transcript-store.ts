@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import type { Harness } from '@weavecode/core';
 import type {
   CommandExecution,
@@ -314,7 +315,33 @@ export class TranscriptStoreService {
     sessionId: string,
     harness: Harness,
     transcriptPath: string | null,
+    opts?: { wait?: boolean },
   ): Promise<PromptOriginSet[] | null> {
+    if (opts?.wait === false) {
+      if (!transcriptPath) return null;
+      const source = this.store
+        .listSources(sessionId)
+        .find((s) => s.sourceKey === transcriptPath && s.harness === harness);
+      let fresh = false;
+      if (source) {
+        try {
+          fresh = statSync(transcriptPath).size === source.ingestedOffset;
+        } catch {
+          fresh = false;
+        }
+      }
+      if (!fresh && !this.inflight.has(sessionId)) {
+        void this.ensureIngested(sessionId, harness, transcriptPath);
+      }
+      if (!fresh) return null;
+      try {
+        return mapPromptOrigins(
+          this.store.readFacts({ scopeId: sessionId, kinds: ['prompt_origin'] }),
+        );
+      } catch {
+        return null;
+      }
+    }
     if (!(await this.ensureIngested(sessionId, harness, transcriptPath))) return null;
     try {
       return mapPromptOrigins(

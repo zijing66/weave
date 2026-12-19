@@ -24,12 +24,12 @@ export function withTimeout(
   ms: number,
 ): { signal: AbortSignal; dispose: () => void } {
   const ctrl = new AbortController();
-  const onAbort = (): void => ctrl.abort();
+  const onAbort = (): void => ctrl.abort(signal?.reason);
   if (signal) {
-    if (signal.aborted) ctrl.abort();
+    if (signal.aborted) ctrl.abort(signal.reason);
     else signal.addEventListener('abort', onAbort, { once: true });
   }
-  const timer = setTimeout(() => ctrl.abort(), ms);
+  const timer = setTimeout(() => ctrl.abort(new DOMException('timeout', 'TimeoutError')), ms);
   return {
     signal: ctrl.signal,
     dispose: () => {
