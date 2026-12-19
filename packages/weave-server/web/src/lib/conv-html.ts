@@ -194,16 +194,7 @@ function bodyHtml(text: string, opts: HtmlExportOpts): string {
   return out.filter(Boolean).join('\n');
 }
 
-function entryHtml(
-  entry: ConvHtmlEntry,
-  opts: HtmlExportOpts,
-): string {
-  const tags: string[] = [];
-  if (entry.fromWeave) tags.push('<span class="tag">weave</span>');
-  else if (entry.fromName) tags.push(`<span class="tag">${escHtml(entry.fromName)}</span>`);
-  if (entry.plan) tags.push(`<span class="tag">${escHtml(opts.labels.plan)}</span>`);
-  if (entry.failed) tags.push('<span class="tag tag-failed">✕</span>');
-
+function entryContentHtml(entry: ConvHtmlEntry, opts: HtmlExportOpts): string {
   let imgN = 0;
   const images = (entry.attachments ?? [])
     .map((a) => {
@@ -216,17 +207,26 @@ function entryHtml(
         : `<p class="image-missing">[Image #${imgN}] ${escHtml(a.name)}</p>`;
     })
     .join('\n');
+  return [`<div class="body">${bodyHtml(entry.text, opts)}</div>`, images].filter(Boolean).join('\n');
+}
+
+function entryHtml(
+  entry: ConvHtmlEntry,
+  opts: HtmlExportOpts,
+): string {
+  const tags: string[] = [];
+  if (entry.fromWeave) tags.push('<span class="tag">weave</span>');
+  else if (entry.fromName) tags.push(`<span class="tag">${escHtml(entry.fromName)}</span>`);
+  if (entry.plan) tags.push(`<span class="tag">${escHtml(opts.labels.plan)}</span>`);
+  if (entry.failed) tags.push('<span class="tag tag-failed">✕</span>');
 
   const role = entry.role === 'user' ? opts.labels.user : opts.labels.assistant;
   return [
     `<article class="msg ${entry.role === 'user' ? 'from-user' : 'from-assistant'}${entry.failed ? ' failed' : ''}">`,
     `  <header><span class="role">${escHtml(role)}</span><time>${escHtml(stamp(entry.at))}</time>${tags.join('')}</header>`,
-    `  <div class="body">${bodyHtml(entry.text, opts)}</div>`,
-    images ? `  ${images}` : '',
+    `  ${entryContentHtml(entry, opts)}`,
     '</article>',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  ].join('\n');
 }
 
 /** 自包含样式：只用系统字体、无外链；深/浅色跟随系统。 */
@@ -289,15 +289,24 @@ main { max-width: min(96vw, 1600px); margin: 0 auto; }
 .image-missing { color: var(--muted); font-size: 12px; }
 `;
 
-/** 条目（压缩分隔跳过——它不是谁说的话，与文本/图片导出同口径）→ 完整单页文档。 */
+/** 条目（压缩分隔跳过——它不是谁说的话，与文本/图片导出同口径）→ 完整单页文档。
+ *  单条 = 只留正文（无文档头、无条目头/气泡壳，与文本/Markdown 单条同口径）。 */
 export function conversationHtml(
   entries: readonly ConvHtmlEntry[],
   opts: HtmlExportOpts,
 ): string {
   const at = opts.exportedAt ?? new Date();
   const shown = entries.filter((e) => e.role !== 'compaction');
-  const parts = shown.map((e) => entryHtml(e, opts));
+  const single = shown.length === 1;
+  const parts = shown.map((e) => (single ? entryContentHtml(e, opts) : entryHtml(e, opts)));
   const count = shown.length;
+  const docHead = single
+    ? ''
+    : `<header class="doc">
+<h1>${escHtml(opts.title)}</h1>
+<p class="meta">${escHtml(stamp(at.toISOString()))} · ${count}</p>
+</header>
+`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -309,11 +318,7 @@ ${opts.head ?? ''}
 </head>
 <body>
 <main>
-<header class="doc">
-<h1>${escHtml(opts.title)}</h1>
-<p class="meta">${escHtml(stamp(at.toISOString()))} · ${count}</p>
-</header>
-${parts.join('\n')}
+${docHead}${parts.join('\n')}
 </main>
 </body>
 </html>

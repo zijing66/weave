@@ -14,30 +14,30 @@ export function exportStamp(iso: string): string {
   );
 }
 
-/** 角色文案由调用方给（i18n 不写进纯函数），条目间空行分隔。压缩分隔不是对话
- *  内容，导出时略过（复制/导出的是「说了什么」，不是时间线排版）。随附图没法进
- *  纯文本，按 claude 自己的占位形态列在正文后（`[Image #N] 文件名`）。**取原文
- *  全量**（气泡里收着的也照全文），计划条目的角色行带上计划 tag。 */
+/** 角色文案由调用方给（i18n 不写进纯函数），条目间空行分隔。单条 = 纯正文
+ *  （不带时刻/角色行，与 Markdown 单条同口径）；多条 = 对话记录。压缩分隔不是
+ *  对话内容，导出时略过（复制/导出的是「说了什么」，不是时间线排版）。随附图
+ *  没法进纯文本，按 claude 自己的占位形态列在正文后（`[Image #N] 文件名`）。
+ *  **取原文全量**（气泡里收着的也照全文），计划条目的角色行带上计划 tag。 */
 export function exportConversationText(
   entries: readonly ConvEntry[],
   labels: { user: string; assistant: string; plan: string },
 ): string {
+  const shown = entries.filter((e) => e.role !== 'compaction');
+  const bodyOf = (e: ConvEntry): string => {
+    // 图片按宿主占位形态编号（`[Image #N]`），普通文件标 `[File]`
+    let imgN = 0;
+    const files = (e.attachments ?? [])
+      .map((a) => (isImageUpload(a) ? `[Image #${++imgN}] ${a.name}` : `[File] ${a.name}`))
+      .join('\n');
+    return [stripVisualizeRefs(e.text), files].filter(Boolean).join('\n');
+  };
+  if (shown.length === 1) return bodyOf(shown[0]!);
   const role = (e: ConvEntry): string => {
     const base = e.role === 'user' ? labels.user : labels.assistant;
     return e.plan === true ? `${base} · ${labels.plan}` : base;
   };
-  return entries
-    .filter((e) => e.role !== 'compaction')
-    .map((e) => {
-      // 图片按宿主占位形态编号（`[Image #N]`），普通文件标 `[File]`
-      let imgN = 0;
-      const files = (e.attachments ?? [])
-        .map((a) => (isImageUpload(a) ? `[Image #${++imgN}] ${a.name}` : `[File] ${a.name}`))
-        .join('\n');
-      const body = [stripVisualizeRefs(e.text), files].filter(Boolean).join('\n');
-      return `[${exportStamp(e.at)}] ${role(e)}\n${body}`;
-    })
-    .join('\n\n');
+  return shown.map((e) => `[${exportStamp(e.at)}] ${role(e)}\n${bodyOf(e)}`).join('\n\n');
 }
 
 /** 对话 → Markdown 文档：正文原样（本来就是 markdown），随附图按宿主占位形态列在

@@ -78,7 +78,8 @@ const shareImage = (to: 'clipboard' | 'share' | 'download'): void => {
       const render = (): Promise<Blob> =>
         renderConversationImage(
           toImageEntries(chosen, t('tasks.convPlan')),
-          { stamp: exportStamp, theme },
+          // 单选一条 = 只出气泡内容（无 meta 行、无页面背景，画布贴合气泡）
+          { stamp: exportStamp, theme, bare: chosen.length === 1 },
           (path) =>
             api.visualizationFragment(path).then((r) => {
               // 没取到正文就当这一块取不到（走占位行），不出一块空白的图

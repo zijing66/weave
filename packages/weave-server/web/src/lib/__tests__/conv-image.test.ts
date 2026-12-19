@@ -336,6 +336,64 @@ describe('drawConversation', () => {
   });
 });
 
+describe('单选气泡（bare）', () => {
+  const bareOpts = { ...opts, bare: true };
+
+  it('画布贴合气泡：无页边距、无 meta 行、无页面背景', () => {
+    const layout = layoutConversation(measure, [{ role: 'assistant', at: AT, text: '答案一行' }], bareOpts);
+    const b = layout.bubbles[0]!;
+    expect(layout.bare).toBe(true);
+    expect(layout.width).toBe(b.w);
+    expect(layout.height).toBe(b.h);
+    expect(b.x).toBe(0);
+    expect(b.y).toBe(0);
+    expect(b.metaH).toBe(0);
+    expect(metaText(b.meta)).toBe('');
+    expect(b.h).toBe(19 + 20);
+  });
+
+  it('绘制不铺页面背景、不画 meta 行', () => {
+    const layout = layoutConversation(measure, [{ role: 'assistant', at: AT, text: '答案' }], bareOpts);
+    const fills: string[] = [];
+    const texts: string[] = [];
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      font: '',
+      textBaseline: '',
+      textAlign: '',
+      lineWidth: 1,
+      fillRect: () => fills.push('rect'),
+      fillText: (t: string) => texts.push(t),
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arcTo: () => {},
+      closePath: () => {},
+      fill: () => fills.push('fill'),
+      stroke: () => {},
+      save: () => {},
+      restore: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    drawConversation(ctx, layout);
+    expect(fills).toEqual(['fill']);
+    expect(texts).toEqual(['答案']);
+  });
+
+  it('多条时 bare 不生效（保持对话图）', () => {
+    const layout = layoutConversation(
+      measure,
+      [
+        { role: 'user', at: AT, text: '问' },
+        { role: 'assistant', at: AT, text: '答' },
+      ],
+      bareOpts,
+    );
+    expect(layout.bare).toBe(false);
+    expect(layout.width).toBe(IMG_WIDTH);
+  });
+});
+
 describe('imageFileName', () => {
   it('剥掉路径不友好字符（无 weave 前缀：会话名+时间戳）', () => {
     const name = imageFileName('a/b:c*d', new Date(2026, 9, 16, 9, 8, 7));

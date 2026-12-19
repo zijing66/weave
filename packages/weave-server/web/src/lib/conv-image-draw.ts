@@ -5,7 +5,6 @@ import {
   CODE_PAD,
   FONTS,
   META_LH,
-  META_ROW_H,
   PAGE,
   QUOTE_BAR,
   SMALL_LH,
@@ -94,14 +93,18 @@ function drawLines(
 
 export function drawConversation(ctx: CanvasRenderingContext2D, layout: ConvImageLayout): void {
   const pal = TEXT[layout.theme];
-  ctx.fillStyle = PAGE[layout.theme];
-  ctx.fillRect(0, 0, layout.width, layout.height);
+  if (!layout.bare) {
+    ctx.fillStyle = PAGE[layout.theme];
+    ctx.fillRect(0, 0, layout.width, layout.height);
+  }
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.lineWidth = 1;
   for (const b of layout.bubbles) {
     const skin = BUBBLE_SKIN[layout.theme][b.variant];
-    roundRect(ctx, b.x, b.y, b.w, b.h, 8);
+    // bare 画布贴合气泡：描边内缩半像素，免得圆角框线被画布边缘裁掉一半
+    const inset = layout.bare ? 0.5 : 0;
+    roundRect(ctx, b.x + inset, b.y + inset, b.w - inset * 2, b.h - inset * 2, 8);
     ctx.fillStyle = skin.fill;
     ctx.fill();
     ctx.strokeStyle = skin.stroke;
@@ -118,7 +121,7 @@ export function drawConversation(ctx: CanvasRenderingContext2D, layout: ConvImag
       drawSpan(ctx, s, mx, b.y + BUBBLE_PAD, META_LH);
       mx += s.w;
     }
-    const y0 = b.y + BUBBLE_PAD + META_ROW_H;
+    const y0 = b.y + BUBBLE_PAD + b.metaH;
     for (const blk of b.blocks) {
       const by = y0 + blk.y;
       if (blk.kind === 'rule') {

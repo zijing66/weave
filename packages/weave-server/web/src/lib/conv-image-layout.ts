@@ -412,32 +412,38 @@ export function layoutConversation(
   diagrams?: Map<string, MermaidImage>,
 ): ConvImageLayout {
   const pal = TEXT[opts.theme];
+  const bare = opts.bare === true && entries.length === 1;
   let y = PAD;
   const bubbles: ConvImageBubble[] = [];
   for (const e of entries) {
     const blocks = layoutBlocks(measure, e.text, pal, diagrams, e.frags);
-    const meta = metaRow(measure, opts.theme, e.at, e.tags ?? [], e.role, opts);
+    const meta = bare ? { left: [], right: [], w: 0 } : metaRow(measure, opts.theme, e.at, e.tags ?? [], e.role, opts);
+    const metaH = bare ? 0 : META_ROW_H;
     const contentW = Math.max(meta.w, 0, ...blocks.map((b) => b.w));
     const contentH = blocks.reduce((n, b) => n + b.gap + b.h, 0);
     const w = Math.min(BUBBLE_MAX, contentW + BUBBLE_PAD * 2);
+    const h = metaH + contentH + BUBBLE_PAD * 2;
     bubbles.push({
       role: e.role,
       variant: variantOf(e),
       meta,
-      x: e.role === 'user' ? IMG_WIDTH - PAD - w : PAD,
-      y,
+      metaH,
+      x: bare ? 0 : e.role === 'user' ? IMG_WIDTH - PAD - w : PAD,
+      y: bare ? 0 : y,
       w,
-      h: META_ROW_H + contentH + BUBBLE_PAD * 2,
+      h,
       blocks,
     });
-    y += META_ROW_H + contentH + BUBBLE_PAD * 2 + BUBBLE_GAP;
+    y += h + BUBBLE_GAP;
   }
-  const height = Math.round(entries.length > 0 ? y - BUBBLE_GAP + PAD : y);
+  const width = bare ? (bubbles[0]?.w ?? 0) : IMG_WIDTH;
+  const height = bare ? (bubbles[0]?.h ?? 0) : Math.round(entries.length > 0 ? y - BUBBLE_GAP + PAD : y);
   return {
-    width: IMG_WIDTH,
+    width,
     height,
-    scale: pickScale(IMG_WIDTH, height, opts.scale),
+    scale: pickScale(width, height, opts.scale),
     theme: opts.theme,
+    bare,
     bubbles,
   };
 }

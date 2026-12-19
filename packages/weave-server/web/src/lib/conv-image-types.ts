@@ -88,6 +88,8 @@ export interface ConvImageOpts {
   /** 导出图跟随窗口当下的深浅模式（色值与 `tailwind.config.js` 的令牌表同源）。 */
   theme: Theme;
   scale?: number;
+  /** 单选气泡导出：只画气泡正文（无 meta 行、无页面背景），画布贴合气泡。 */
+  bare?: boolean;
 }
 
 export interface Palette {
@@ -293,6 +295,8 @@ export interface ConvImageBubble {
   role: ConvRole;
   variant: BubbleVariant;
   meta: ConvImageMeta;
+  /** meta 行占高（bare 导出 = 0）。 */
+  metaH: number;
   x: number;
   y: number;
   w: number;
@@ -305,6 +309,8 @@ export interface ConvImageLayout {
   height: number;
   scale: number;
   theme: Theme;
+  /** 只画气泡正文（无页面背景）。 */
+  bare: boolean;
   bubbles: ConvImageBubble[];
 }
 

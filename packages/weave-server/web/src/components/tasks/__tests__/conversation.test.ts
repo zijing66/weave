@@ -1277,18 +1277,19 @@ describe('导出到剪贴板', () => {
     );
   });
 
-  it('③ 正文原样（多行/装饰已剥的原文不再加工），空选集给空串', () => {
+  it('③ 单条 = 纯正文（不带时刻/角色行），多行原样，空选集给空串', () => {
     const text = exportConversationText(
       [{ key: 'e9', role: 'user', at: ts(1, 2, 3), text: '第一行\n第二行' }],
       { user: 'Me', assistant: 'Session', plan: 'Plan' },
     );
-    expect(text).toBe('[2026-10-16 01:02:03] Me\n第一行\n第二行');
+    expect(text).toBe('第一行\n第二行');
     expect(exportConversationText([], { user: '我', assistant: '会话', plan: '计划' })).toBe('');
   });
 
-  it('④ 计划条目在角色行带上计划 tag（收着的气泡也照全文导出）', () => {
+  it('④ 多条时计划条目在角色行带上计划 tag（收着的气泡也照全文导出）', () => {
     const text = exportConversationText(
       [
+        { key: 'u1', role: 'user', at: ts(1, 0, 0), text: '先出个计划' },
         {
           key: 'p5',
           role: 'assistant',
@@ -1300,7 +1301,8 @@ describe('导出到剪贴板', () => {
       { user: '我', assistant: '会话', plan: '计划' },
     );
     expect(text).toBe(
-      '[2026-10-16 02:00:00] 会话 · 计划\n' +
+      '[2026-10-16 01:00:00] 我\n先出个计划\n\n' +
+        '[2026-10-16 02:00:00] 会话 · 计划\n' +
         '# 计划\n第 1 步\n第 2 步\n第 3 步\n第 4 步\n第 5 步\n第 6 步\n第 7 步',
     );
   });
@@ -1323,7 +1325,7 @@ describe('导出到剪贴板', () => {
       [{ key: 'e1', role: 'assistant', at: ts(1, 0, 0), text: `结论如下\n\n${ref}\n\n完` }],
       { user: '我', assistant: '会话', plan: '计划' },
     );
-    expect(text).toBe('[2026-10-16 01:00:00] 会话\n结论如下\n\n完');
+    expect(text).toBe('结论如下\n\n完');
     expect(text).not.toContain('\u{e200}');
   });
 });
@@ -1533,9 +1535,7 @@ describe('随附图', () => {
       ],
       { user: '我', assistant: '会话', plan: '计划' },
     );
-    expect(text).toBe(
-      '[2026-10-16 09:00:00] 我\n' + '看看这个\n' + '[Image #1] shot.png\n' + '[Image #2] two.png',
-    );
+    expect(text).toBe('看看这个\n' + '[Image #1] shot.png\n' + '[Image #2] two.png');
   });
 
   it('imageMarkerSegments：记号处内联回图（按序对应），文本段原样', () => {

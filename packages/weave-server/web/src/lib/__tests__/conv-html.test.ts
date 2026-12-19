@@ -168,6 +168,17 @@ describe('conversationHtml', () => {
     expect(html).toContain('class="msg from-user"');
     expect(html).toContain('计划');
   });
+
+  it('单条 = 只留正文：无文档头、无条目头与气泡壳', () => {
+    const html = conversationHtml([{ role: 'assistant', at, text: '**答**' }], {
+      title: '会话 A',
+      labels,
+    });
+    expect(html).not.toContain('class="doc"');
+    expect(html).not.toContain('<article');
+    expect(html).not.toContain('<header>');
+    expect(html).toContain('<div class="body"><p><strong>答</strong></p></div>');
+  });
 });
 
 describe('htmlFileName', () => {
