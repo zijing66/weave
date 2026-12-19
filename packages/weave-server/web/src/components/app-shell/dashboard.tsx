@@ -25,8 +25,9 @@ import { Sidebar } from './sidebar';
 import { ProjectHeader } from './project-header';
 import { OnboardingBanner } from './onboarding-banner';
 import { GlobalModals } from './global-modals';
-import { ShareTargetModal } from '@/components/ShareTargetModal';
+import { OpenFileModal, ShareTargetModal } from '@/components/ShareTargetModal';
 import { markShareOpenIntent, queueSharedFiles } from '@/lib/share-target';
+import { initOpenFileHandling, subscribeOpenFiles } from '@/lib/open-file';
 import { RpgChunkFallback } from './rpg-chunk-fallback';
 import { useDashboardNavigation } from './use-dashboard-route';
 import { useDashboardData } from './use-dashboard-data';
@@ -77,6 +78,7 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const isDesktop = layout === 'desktop';
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [drawerSkill, setDrawerSkill] = useState<DrawerSkill | null>(null);
+  const [openFiles, setOpenFiles] = useState<File[] | null>(null);
   // 资源管理页视图（提升到此，切分类来回不丢）：'config' = 配置；'packs' = 以插件包为主；'files' = 只读文件视图
   const [resourceView, setResourceView] = useState<ResourceView>('config');
   const [statuslineNonce, setStatuslineNonce] = useState(0);
@@ -85,6 +87,11 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   useEffect(() => {
     if (isDesktop) setMobilePanel(null);
   }, [isDesktop]);
+  useEffect(() => {
+    const unsubscribe = subscribeOpenFiles((files) => setOpenFiles(files));
+    initOpenFileHandling();
+    return unsubscribe;
+  }, []);
 
   const onResetView = useCallback(() => {
     setSelectedFile(null);
@@ -219,6 +226,20 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const closeShareTarget = useCallback(() => {
     navigate({ kind: 'global', category: 'tasks' }, { replace: true });
   }, []);
+  const handleOpenFilePick = useCallback(
+    (sessionId: string, files: File[]): boolean => {
+      const ok = handleSharePick(sessionId, files, '');
+      if (ok) setOpenFiles(null);
+      return ok;
+    },
+    [handleSharePick],
+  );
+  const closeOpenFile = useCallback(() => {
+    setOpenFiles(null);
+    if (parseRoute(path).kind === 'open-file') {
+      navigate({ kind: 'global', category: 'tasks' }, { replace: true });
+    }
+  }, [path]);
 
   const selectCategory = useCallback(
     (c: MainCategory) => {
@@ -521,6 +542,16 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
           statuses={sessionStatuses}
           onPick={handleSharePick}
           onClose={closeShareTarget}
+        />
+      )}
+      {openFiles && (
+        <OpenFileModal
+          files={openFiles}
+          sessions={allSessions}
+          projects={projects}
+          statuses={sessionStatuses}
+          onPick={handleOpenFilePick}
+          onClose={closeOpenFile}
         />
       )}
       <InitHarnessDialogHost flow={initFlow} />

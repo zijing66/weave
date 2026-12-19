@@ -99,7 +99,7 @@ export function useDashboardNavigation({
   useEffect(() => {
     if (!shellReady) return;
     const route = parseRoute(path);
-    if (route.kind === 'share-target') {
+    if (route.kind === 'share-target' || route.kind === 'open-file') {
       if (!globalMode && !selected) selectGlobal();
       return;
     }
@@ -116,7 +116,7 @@ export function useDashboardNavigation({
   useEffect(() => {
     if (!shellReady) return;
     const route = parseRoute(path);
-    if (route.kind === 'none' || route.kind === 'pane-frame' || route.kind === 'preview-wall' || route.kind === 'share-target') return;
+    if (route.kind === 'none' || route.kind === 'pane-frame' || route.kind === 'preview-wall' || route.kind === 'share-target' || route.kind === 'open-file') return;
     if (route.kind === 'rpg') {
       setRpgMode(true);
       setGlobalMode(false);

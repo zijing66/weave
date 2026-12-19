@@ -13,6 +13,15 @@ import {
   type ShareTargetPayload,
 } from '@/lib/share-target';
 
+function activeShareSessions(sessions: SessionRow[] | null, projects: ProjectRow[]): SessionRow[] {
+  const activeProjects = new Set(
+    projects.filter((p) => !p.hidden && !p.archivedAt).map((p) => p.id),
+  );
+  return (sessions ?? []).filter(
+    (s) => s.projectId != null && activeProjects.has(s.projectId),
+  );
+}
+
 /**
  * 系统分享目标落地页：从 Cache 读 Service Worker 暂存的分享文件，弹出会话
  * 选择器；选定后把文件交给该会话输入框，关闭则丢弃本次分享。
@@ -61,14 +70,10 @@ export function ShareTargetModal({
     };
   }, [id, show, t]);
 
-  const activeSessions = useMemo(() => {
-    const activeProjects = new Set(
-      projects.filter((p) => !p.hidden && !p.archivedAt).map((p) => p.id),
-    );
-    return (sessions ?? []).filter(
-      (s) => s.projectId != null && activeProjects.has(s.projectId),
-    );
-  }, [sessions, projects]);
+  const activeSessions = useMemo(
+    () => activeShareSessions(sessions, projects),
+    [sessions, projects],
+  );
 
   const discard = (): void => {
     if (id) void deleteShareTarget(id);
@@ -130,6 +135,50 @@ export function ShareTargetModal({
         onPick(sessionId, payload.files, payload.id);
       }}
       onClose={close}
+    />
+  );
+}
+
+/** 桌面端「打开方式」落地：文件由 launchQueue 读好，选会话后走同一份暂存管线。 */
+export function OpenFileModal({
+  files,
+  sessions,
+  projects,
+  statuses,
+  onPick,
+  onClose,
+}: {
+  files: File[];
+  sessions: SessionRow[] | null;
+  projects: ProjectRow[];
+  statuses: ReadonlyMap<string, SessionStatus>;
+  onPick: (sessionId: string, files: File[]) => boolean;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const activeSessions = useMemo(
+    () => activeShareSessions(sessions, projects),
+    [sessions, projects],
+  );
+  if (sessions === null) {
+    return (
+      <Dialog open onClose={onClose} title={t('openFile.title')} zIndex={60}>
+        <p className="text-xs text-neutral-400">{t('shareTarget.loading')}</p>
+      </Dialog>
+    );
+  }
+  return (
+    <SessionShuttlePicker
+      title={t('openFile.titleWithCount', { count: files.length })}
+      sessions={activeSessions}
+      projects={projects}
+      statuses={statuses}
+      currentProjectId={null}
+      allowMultiPick={false}
+      onPick={(sessionId) => {
+        onPick(sessionId, files);
+      }}
+      onClose={onClose}
     />
   );
 }
