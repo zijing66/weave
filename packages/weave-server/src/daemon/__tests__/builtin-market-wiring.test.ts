@@ -12,7 +12,14 @@ import { readFile } from 'node:fs/promises';
 
 const ENTRIES = ['start.ts', 'dev-entry.ts'] as const;
 const BOOT = 'boot.ts';
-const BOOT_MODULES = ['boot.ts', 'boot-engines.ts', 'boot-refreshers.ts', 'boot-shutdown.ts', 'boot-server-deps.ts'] as const;
+const BOOT_MODULES = [
+  'boot.ts',
+  'boot-background.ts',
+  'boot-engines.ts',
+  'boot-refreshers.ts',
+  'boot-shutdown.ts',
+  'boot-server-deps.ts',
+] as const;
 
 async function sourceOf(file: string): Promise<string> {
   return readFile(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -27,7 +34,7 @@ describe('内置仓落地的装配守卫', () => {
     for (const entry of ENTRIES) {
       expect(await sourceOf(entry), `${entry} 必须委托 bootDaemon`).toContain('bootDaemon(');
     }
-    const src = await sourceOf(BOOT);
+    const src = await bootAssemblySource();
     const lifecycleAt = src.indexOf('runStartupLifecycle(');
     const loadAt = src.indexOf('loadAllPlugins(');
     expect(lifecycleAt, `${BOOT} 必须调用 runStartupLifecycle`).toBeGreaterThan(-1);

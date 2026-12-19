@@ -38,6 +38,7 @@ function cacheDirOf(libPath: string): string {
 
 const memory = new Map<string, LibraryScan>();
 const inflight = new Map<string, Promise<LibraryScan>>();
+const invalidating = new Map<string, Promise<void>>();
 
 /** 四扫描编排唯一出口：plugins 先行定 packRoots（包内资源排除），再三线并扫。 */
 export async function scanLibrary(libPath: string): Promise<LibraryScan> {
@@ -56,16 +57,23 @@ export async function scanLibrary(libPath: string): Promise<LibraryScan> {
  */
 export async function getLibraryScan(libPath: string): Promise<LibraryScan> {
   const key = path.resolve(libPath);
-  const hit = memory.get(key);
-  if (hit) return hit;
-  const pending = inflight.get(key);
-  if (pending) return pending;
-  const run = load(key);
-  inflight.set(key, run);
-  try {
-    return await run;
-  } finally {
-    inflight.delete(key);
+  for (;;) {
+    const inv = invalidating.get(key);
+    if (inv) {
+      await inv.catch(() => {});
+      continue;
+    }
+    const hit = memory.get(key);
+    if (hit) return hit;
+    const pending = inflight.get(key);
+    if (pending) return pending;
+    const run = load(key);
+    inflight.set(key, run);
+    try {
+      return await run;
+    } finally {
+      inflight.delete(key);
+    }
   }
 }
 
@@ -135,12 +143,23 @@ async function writeScanFile(libPath: string, scan: LibraryScan): Promise<void> 
 /** 热层删键 + 删该库的 `.weave-scans/<名>/`；等在途扫描落地再删，防旧结果回写。 */
 export async function invalidateScan(dir: string): Promise<void> {
   const key = path.resolve(dir);
+  const prev = invalidating.get(key);
+  const task = (async () => {
+    if (prev) await prev.catch(() => {});
+    memory.delete(key);
+    const pending = inflight.get(key);
+    if (pending) await pending.catch(() => {});
+    memory.delete(key);
+    if (!existsSync(cacheDirOf(key))) return;
+    await rm(cacheDirOf(key), { recursive: true, force: true });
+  })();
+  invalidating.set(key, task);
+  try {
+    await task;
+  } finally {
+    if (invalidating.get(key) === task) invalidating.delete(key);
+  }
   memory.delete(key);
-  const pending = inflight.get(key);
-  if (pending) await pending.catch(() => {});
-  memory.delete(key);
-  if (!existsSync(cacheDirOf(key))) return;
-  await rm(cacheDirOf(key), { recursive: true, force: true });
 }
 
 export function clearScanCache(): void {

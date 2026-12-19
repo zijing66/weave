@@ -276,34 +276,37 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     goalEngine: rpgGoalEngine,
     displace: { agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer },
   });
-  // 空会话自动清理：只残留一条 SessionStart 的会话（开了就 /resume 走掉的那种）
-  // 延迟清掉——真实场景里它们只是噪音，且父会话已经 /resume 到别处。
-  startSessionSweeper({
-    sessions: hookSessions,
-    events: hookEvents,
-    dispatches: hookDispatches,
-    deliverer: messageDeliverer,
-    watches: sessionWatches,
-    orchestrations,
-    watchEngine,
-    orchestrationEngine,
-    questions: questionTracker,
-    activity: activityTracker,
-    sideQuestions,
-    extensionBindings,
-    extensionExecutions,
-    routingDecisions: rpgRoles && new RpgRoutingDecisionRepository(rpgRoles.db),
-    probe: sessionProbe,
-    transcriptStore,
-    uploads,
-    uploadSessions: defaultUploadSessions,
-    livenessOf: combinedLivenessOf,
-    // 列表收纳的自动关 pane：超收纳天数还开着终端的会话收尾（会话行保留）
-    archiveCloser: messageDeliverer,
-    archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
-    terminalRefresher,
-    onPurged: () => dataBus.emit({ key: 'sessions' }),
-  });
+  // 空会话自动清理 + statusline 缓存回收：首轮 sweep 是同步重活，listen 后由
+  // boot 的后台任务调用（不拦首屏）。
+  const startBackgroundSweepers = (): void => {
+    startSessionSweeper({
+      sessions: hookSessions,
+      events: hookEvents,
+      dispatches: hookDispatches,
+      deliverer: messageDeliverer,
+      watches: sessionWatches,
+      orchestrations,
+      watchEngine,
+      orchestrationEngine,
+      questions: questionTracker,
+      activity: activityTracker,
+      sideQuestions,
+      extensionBindings,
+      extensionExecutions,
+      routingDecisions: rpgRoles && new RpgRoutingDecisionRepository(rpgRoles.db),
+      probe: sessionProbe,
+      transcriptStore,
+      uploads,
+      uploadSessions: defaultUploadSessions,
+      livenessOf: combinedLivenessOf,
+      // 列表收纳的自动关 pane：超收纳天数还开着终端的会话收尾（会话行保留）
+      archiveCloser: messageDeliverer,
+      archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
+      terminalRefresher,
+      onPurged: () => dataBus.emit({ key: 'sessions' }),
+    });
+    startStatuslineCacheSweeper();
+  };
   // 会话自动拉起（与 dev 入口同一装配点）：非正常结束 / 带定时任务的 Runtime
   // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。
   startSessionReviver({
@@ -315,9 +318,6 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     ensureOpen,
     livenessOf: combinedLivenessOf,
   });
-  // statusline 渲染缓存（<dataDir>/statusline/）：由短命 helper 进程写，没有常驻
-  // 进程知道它们何时作废 → 与空会话同处定期回收（含旧版散在系统临时目录的存量）。
-  startStatuslineCacheSweeper();
   // launch 条目 Host 自启（与 dev 入口同一装配点，2026-12-10 计划 §7）。
   startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);
   // B5 并回走合并梯（G6 前置小批；2026-11-10 裁决「并回同梯同规」）：临时
@@ -396,5 +396,6 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     periodics,
     worktreeMergeViaLadder,
     hookPipeline,
+    startBackgroundSweepers,
   };
 }

@@ -23,7 +23,7 @@ describe('hook 文件管道装配：单一实现点', () => {
   });
 
   it('入口不得自行 new MirrorWriter/startInboxWorker/sweep（否则又会漏一环）', () => {
-    for (const entry of ['start.ts', 'dev-entry.ts', 'boot.ts', 'boot-engines.ts', 'boot-refreshers.ts', 'boot-shutdown.ts', 'boot-server-deps.ts']) {
+    for (const entry of ['start.ts', 'dev-entry.ts', 'boot.ts', 'boot-background.ts', 'boot-engines.ts', 'boot-refreshers.ts', 'boot-shutdown.ts', 'boot-server-deps.ts']) {
       const src = read(entry);
       expect(src).not.toContain('new MirrorWriter');
       expect(src).not.toContain('startInboxWorker(');

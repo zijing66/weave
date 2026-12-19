@@ -214,6 +214,7 @@ async function handleRequest(
       pid: process.pid,
       port: deps.port,
       uptimeMs: Math.round(process.uptime() * 1000),
+      boot: deps.bootReadiness?.(),
     });
     return;
   }

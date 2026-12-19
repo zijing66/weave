@@ -87,6 +87,7 @@ find packages -path '*/node_modules' -prune -o -path '*/dist' -prune -o -type f 
 ### 2.4 后端装配与复用（§1 §2 §3 §4 §14 §16 §24 §25 §28）
 
 - `start.ts` / `dev-entry.ts` 只调 `daemon/boot.ts` 的 `bootDaemon`；启动生命周期与升级任务收口在 `daemon/startup-lifecycle.ts`（`runStartupLifecycle` / `UPGRADE_TASKS`），不在两个入口各抄一份；tracker 装配在 `daemon/boot-trackers.ts`。
+- **启动分层（2026-12-19）**：`listen` 只等硬前置（配置/路径、开库迁移、TLS、认证、路由/SSE、listen）；业务数据/插件装载/内置仓热更新/转录预热/旁白监视/清扫器首轮一律 listen 后经 `daemon/boot-background.ts` 按序后台跑（`setImmediate` 让出、任务间 yield），不得在 listen 前同步扫大目录或做同步重活；就绪态经 `/health` 的 `boot` 字段暴露（`warming|ready|degraded` + 逐任务状态），完成/失败用既有 `dataBus` 失效帧通知前端，不新增轮询；后台任务失败记 `degraded` 不拦核心面；`startBackgroundSweepers` 由后台任务调用，不在 `boot-engines.ts` 同步首扫。`boot.ts` 只做组合，后台编排归 `boot-background.ts`。
 - `MessageDeliverer` 是投递裁决唯一单点（`hooks/message-deliverer.ts` + `hooks/delivery/*` 功能域模块）；手动面队列优先/终端兜底；消息域纯递送管道不落 DB 行。
 - 判活统一走 `shared/liveness.ts` + `combinedLivenessOf`；harness 专属判据归 liveness 槽；`claude-liveness.ts` 壳不得复活。
 - 配置面键形/词表/托管判据归 `config` 槽；statusline 渲染器/词表归 harness 包；commands/capture/logs 面各自归口；server 不写 harness 专属格式/路径/键形。

@@ -852,6 +852,8 @@ dashboard 右下角浮层，配置齐才显示。走**服务端代理**——web
 
 daemon 启动时要做的事（含「升级后启动」的一次性补齐）收口在 `daemon/startup-lifecycle.ts` 的 `runStartupLifecycle`——两个入口（`start.ts` / `dev-entry.ts`）都只调它，后续新增生命周期逻辑加在 `UPGRADE_TASKS`（升级后跑一次）或 `runStartupLifecycle`（每次启动都跑），不再往两个入口各抄一份。
 
+**启动分层（2026-12-19）**：`bootDaemon` 的 `listen` 只等硬前置（配置/路径、开库迁移、TLS、认证、路由/SSE、listen）；业务数据装载/插件/内置仓热更新/转录预热/旁白监视/清扫器首轮在 listen 后经 `daemon/boot-background.ts` 的 `createBackgroundBoot` 按序后台跑（`setImmediate` 让出、任务间 yield）。就绪态经 `/health` 的 `boot` 字段暴露（`warming|ready|degraded` + 逐任务 `state/ms/error`），任务完成/失败用既有 `dataBus` 失效帧通知前端，不新增轮询；后台任务失败记 `degraded` 不拦核心面；`startBackgroundSweepers` 由后台任务调用。`boot.ts` 只做组合。
+
 - **每次启动**：`ensureBuiltinMarket`（内置仓落地，先于插件装载与升级任务）→ `hookEvents.backfillPromptHash()`（升级前入库的开轮事件补算正文 hash，fire-and-forget）→ `scaffoldCoordinator` + `syncProjectDirs`（超级代理仓出厂内容按 `factoryStamp` 按需更新，fire-and-forget）。
 - **升级后一次性任务（`UPGRADE_TASKS`）**：版本戳记在 settings 表 `lifecycle.appliedVersion` = `<WEAVE_VERSION>|<指纹>`（指纹 = 任务 id 清单 + 默认 skill 清单的 name/targets 的 sha256 前 16 位——开发模式版本号不动时，任务或清单变了也会重跑一次）。首次启动或戳不同才跑；全部成功才前移戳，失败不前移、下次启动重试；内置仓落地失败时跳过升级任务。
 - **默认用户级内置 skill**（`DEFAULT_USER_SKILLS`）：`weave-relay` / `weave-launch` / `weave-notify` / `weave-user-guide` 按各自包 `weave.json` 的 `targets` 装进各 harness 的全局 skill 根（claude `~/.claude/skills/`、codex `~/.agents/skills/`、antigravity `~/.gemini/antigravity-cli/skills/`，经 `AssetSurface.globalSkillsRoots` 取）。源 = `<dataDir>/market/weave/plugins/core-skills/<包>/skills/<skill>`（内置仓落地后的落点）。幂等：指向源的活链接不动；副本或悬空链接重铺；缺席才装。其余 weave-*（`weave-orchestration` / `weave-plugin-creator` / `weave-pet-hatcher`）与工作法包仍按需在资源管理启用，不默认装。

@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { open as openAsync, stat as statAsync } from 'node:fs/promises';
 import {
   bareModelName,
   effortLevelOf,
@@ -44,6 +45,32 @@ export function readTail(path: string, bytes = TAIL_BYTES): string | null {
     }
   } catch {
     return null;
+  }
+}
+
+/** 异步尾读（启动预热用：不阻塞事件循环，避免拖慢同拍的启动装配）。 */
+async function readTailAsync(
+  path: string,
+  bytes = TAIL_BYTES,
+): Promise<{ size: number; tail: string | null } | null> {
+  let size: number;
+  try {
+    size = (await statAsync(path)).size;
+  } catch {
+    return null;
+  }
+  try {
+    const start = Math.max(0, size - bytes);
+    const fh = await openAsync(path, 'r');
+    try {
+      const buf = Buffer.alloc(size - start);
+      await fh.read(buf, 0, buf.length, start);
+      return { size, tail: buf.toString('utf8') };
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return { size, tail: null };
   }
 }
 
@@ -569,10 +596,19 @@ export class SessionProbe {
   async warm(sessionIds: readonly string[], chunkSize = 20): Promise<void> {
     let n = 0;
     for (const id of sessionIds) {
-      if (this.pathOf(id)) this.factsOf(id);
+      const path = this.pathOf(id);
+      if (path) await this.warmOne(id, path);
       n++;
       if (n % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));
     }
+  }
+
+  private async warmOne(sessionId: string, path: string): Promise<void> {
+    const read = await readTailAsync(path);
+    if (!read) return;
+    const hit = this.marks.get(path);
+    if (hit && hit.size === read.size) return;
+    this.marks.set(path, this.factsFromTail(sessionId, read.size, read.tail));
   }
 
   /**
@@ -625,9 +661,15 @@ export class SessionProbe {
     const hit = this.marks.get(path);
     if (hit && hit.size === size) return hit;
     const tail = readTail(path);
+    const facts = this.factsFromTail(sessionId, size, tail);
+    this.marks.set(path, facts);
+    return facts;
+  }
+
+  private factsFromTail(sessionId: string, size: number, tail: string | null): TailFacts {
     const harness = this.harnessFor(sessionId);
     const probe = harness && isHarness(harness) ? transcriptProbeFor(harness) : null;
-    const facts: TailFacts = {
+    return {
       size,
       markerAt: tail === null ? null : probe?.interruptMarkerAt?.(tail) ?? null,
       markerEndsTail: tail !== null && (probe?.interruptMarkerEndsTail?.(tail) ?? false),
@@ -637,7 +679,5 @@ export class SessionProbe {
       contextTokens: tail === null ? null : probe?.contextTokensAt?.(tail) ?? null,
       lastAssistant: tail === null ? null : probe?.lastAssistantOutputAt?.(tail) ?? null,
     };
-    this.marks.set(path, facts);
-    return facts;
   }
 }

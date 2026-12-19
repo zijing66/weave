@@ -47,6 +47,7 @@ export interface BootServerDepsInput {
   sideQuestionDeps: WeaveServerDeps['sideQuestions'];
   sessionWatches: WeaveServerDeps['sessionWatches'];
   requestShutdown: () => void;
+  bootReadiness: NonNullable<WeaveServerDeps['bootReadiness']>;
   watchEngine: WeaveServerDeps['watchEngine'];
   orchestrations: WeaveServerDeps['orchestrations'];
   orchestrationRuns: WeaveServerDeps['orchestrationRuns'];
@@ -124,6 +125,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     sideQuestionDeps,
     sessionWatches,
     requestShutdown,
+    bootReadiness,
     watchEngine,
     orchestrations,
     orchestrationRuns,
@@ -205,6 +207,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     sideQuestions: sideQuestionDeps,
     sessionWatches,
     requestShutdown,
+    bootReadiness,
     watchEngine,
     orchestrations,
     orchestrationRuns,

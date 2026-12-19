@@ -28,7 +28,11 @@ describe('daemon server', () => {
     await writeFile(path.join(brokenDir, 'AGENTS.md'), '# Project\n');
     brokenId = projects.register({ path: brokenDir, name: 'broken', token: 'btoken', source: 'scan' })
       .id;
-    server = createWeaveServer({ projects, port: 0 });
+    server = createWeaveServer({
+      projects,
+      port: 0,
+      bootReadiness: () => ({ state: 'warming', tasks: { plugins: { state: 'running' } } }),
+    });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as { port: number }).port;
   });
@@ -42,8 +46,12 @@ describe('daemon server', () => {
   it('GET /health returns service info', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/health`);
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { service: string };
+    const data = (await res.json()) as {
+      service: string;
+      boot?: { state: string; tasks: Record<string, { state: string }> };
+    };
     expect(data.service).toBe('weave-daemon');
+    expect(data.boot).toEqual({ state: 'warming', tasks: { plugins: { state: 'running' } } });
   });
 
   it('GET /projects returns projects', async () => {

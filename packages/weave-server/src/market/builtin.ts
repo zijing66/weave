@@ -1,7 +1,16 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+  type Dirent,
+  type Stats,
+} from 'node:fs';
 import { watch } from 'chokidar';
 import { builtinMarketRoot } from '@weavecode/templates';
 import { WEAVE_MARKETPLACE } from '@weavecode/harness';
@@ -70,29 +79,46 @@ export async function ensureBuiltinMarket(deps: {
   // 行先登记（INSERT OR IGNORE 幂等）：DB 重建/落点被清后，仓库仍能被列出。
   deps.libraries.add({ path: target, kind: 'both' });
 
-  const want = await realpath(source);
+  // 启动热路径全部走同步 fs：内置仓很小，异步 fs 在启动期会被同步装配/预热
+  // 阻塞事件循环拖到几十秒（实测 2026-12-19 冷启动 57s）。
+  const want = realpathSync(source);
   // 源树指纹只变才作废扫描缓存：每次启动都删缓存会让首屏读账重扫。
-  const stamp = `${want}|${await treeStamp(want)}`;
+  const stamp = `${want}|${treeStamp(want)}`;
   const stampFile = path.join(path.dirname(target), '.weave-scans', `${path.basename(target)}.stamp`);
-  const prevStamp = await readFile(stampFile, 'utf8').catch(() => null);
+  let prevStamp: string | null = null;
+  try {
+    prevStamp = readFileSync(stampFile, 'utf8');
+  } catch {
+    prevStamp = null;
+  }
   const stampChanged = prevStamp !== stamp;
-  const saveStamp = async (): Promise<void> => {
+  const saveStamp = (): void => {
     try {
-      await mkdir(path.dirname(stampFile), { recursive: true });
-      await writeFile(stampFile, stamp, 'utf8');
+      mkdirSync(path.dirname(stampFile), { recursive: true });
+      writeFileSync(stampFile, stamp, 'utf8');
     } catch {
       // 写不了指纹只是下次再作废重扫
     }
   };
 
-  const stat = await lstat(target).catch(() => null);
+  let stat: Stats | null = null;
+  try {
+    stat = lstatSync(target);
+  } catch {
+    stat = null;
+  }
   if (stat) {
     if (stat.isSymbolicLink()) {
-      const have = await realpath(target).catch(() => null);
+      let have: string | null = null;
+      try {
+        have = realpathSync(target);
+      } catch {
+        have = null;
+      }
       if (have === want) {
         if (stampChanged) {
           await invalidateScan(target);
-          await saveStamp();
+          saveStamp();
         }
         return { changed: false, form: 'link' };
       }
@@ -102,34 +128,44 @@ export async function ensureBuiltinMarket(deps: {
   try {
     const form = await linkOrCopy(source, target);
     await invalidateScan(target);
-    await saveStamp();
+    saveStamp();
     return { changed: true, form };
   } catch (e) {
     await invalidateScan(target);
-    await saveStamp();
+    saveStamp();
     // 不抛：内置仓缺失只应降级（工具包列表少几项），不该拦住 daemon 启动。
     return { changed: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
 /** 源树指纹（相对路径 + 大小 + mtime 的哈希；内置仓目录小，启动扫一遍毫秒级）。 */
-async function treeStamp(root: string): Promise<string> {
+function treeStamp(root: string): string {
   const hash = createHash('sha256');
-  const walk = async (dir: string, rel: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const walk = (dir: string, rel: string): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        await walk(abs, childRel);
+        walk(abs, childRel);
         continue;
       }
-      const st = await lstat(abs).catch(() => null);
+      let st: Stats | null = null;
+      try {
+        st = lstatSync(abs);
+      } catch {
+        st = null;
+      }
       hash.update(`${childRel}|${st?.size ?? 0}|${st?.mtimeMs ?? 0}\n`);
     }
   };
-  await walk(root, '');
+  walk(root, '');
   return hash.digest('hex');
 }
 

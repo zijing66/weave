@@ -21,9 +21,8 @@ import { isHarness } from '@weavecode/core';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { createDaemonRefreshers } from './boot-refreshers.js';
 import { createDaemonEngines } from './boot-engines.js';
+import { createBackgroundBoot } from './boot-background.js';
 import { warmHarnessVersions } from './project-harnesses.js';
-import { startBuiltinMarketWatch } from '../market/builtin.js';
-import { runStartupLifecycle } from './startup-lifecycle.js';
 import { HookRuleRegistry } from '../hooks/registry.js';
 import { HookDispatcher } from '../hooks/dispatcher.js';
 import { HookEventBus } from '../hooks/bus.js';
@@ -50,8 +49,7 @@ import {
 import { RpgAchievementRepository, RpgXpRepository } from '../rpg/progress-store.js';
 import { RpgInvitationRepository } from '../rpg/invitations.js';
 import { WatchEngine } from '../hooks/watch-engine.js';
-import { loadAllPlugins, type PluginHost, type PluginManager, type WeavePluginLoader } from '../hooks/plugin-loader.js';
-import { registerPluginTransferMediums } from './clipboard-transfer.js';
+import { type PluginHost, type PluginManager, type WeavePluginLoader } from '../hooks/plugin-loader.js';
 import { ToolkitService } from '../hooks/toolkit.js';
 import { WatchService } from '../watch/watch-service.js';
 import { FingerprintCache } from '../install/fingerprint.js';
@@ -214,44 +212,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
       return isHarness(src) ? (harnesses.get(src)?.titles?.titleSourceOf?.(sessionId) ?? null) : null;
     },
   });
-  // 启动生命周期（内置仓落地 → 升级后一次性补齐 → 提示 hash 回填 → 超级代理脚手架）
-  // 收口在 startup-lifecycle.ts；内置仓落地必须先于装载（内置规则包装载根与工具包
-  // 扫描根都指向 <dataDir>/market/weave）。
-  const builtinMarketReady = runStartupLifecycle({
-    db,
-    libraries,
-    projects,
-    roles: rpgRoles,
-    orchestrations,
-    hookEvents,
-    sessions: hookSessions,
-    log: (line) => console.log(`[${tag}] ${line}`),
-  })
-    .then(() =>
-      loadAllPlugins(
-        {
-          rules: new HookRuleRepository(db),
-          registry: hookRegistry,
-          states: new PluginStateRepository(db),
-          bus: hookBus,
-          libraries,
-        },
-        projects.list(),
-      ),
-    )
-    .then(({ loader }) => {
-      pluginLoaderRef = loader;
-      pluginHostHolder.getHandler = (id, type) => loader.getHandler(id, type);
-      pluginHostHolder.getConfig = (id) => loader.getConfig(id);
-      // 扩展点⑧：插件声明的传输介质挂进「发送接收」服务（装载完成后一次性装配）
-      registerPluginTransferMediums(loader.listTransferMediums());
-      loader.watchRoots();
-      opts.step?.('loadAllPlugins');
-    })
-    .catch((err) => {
-      // 插件装载失败不拦 daemon：规则/工具包少装，核心面照常服务。
-      console.error(`[${tag}] plugin load failed:`, err instanceof Error ? err.message : err);
-    });
   // session-orchestration 批 1：dispatch 域（ResumeRunner）与 message 域
   // （MessageDeliverer）共享同一无头执行核 = 同会话并发闸跨域生效。
   const headlessRunner = new HeadlessRunner();
@@ -385,7 +345,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
   // 启动后台预热转录事实（分块让出事件循环）：首屏 GET /sessions 不用逐会话现读尾窗。
-  void sessionProbe.warm(hookSessions.list().map((s) => s.sessionId));
   // 旁白增量监视：hook 事件 = 「转录刚被写过」的信号，字节游标增量读、新段广播
   // narration.updated 帧（web 增量 append，不重拉不轮询）。harness 归属走
   // livenessRowOf（getBySessionId 的行没有 harness——那是计算字段，直接取恒 undefined）。
@@ -395,8 +354,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     (sessionId) => sessionProbe.transcriptPathOf(sessionId),
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
   );
-  narrationWatcher.start();
-  opts.step?.('narration watcher');
   // claude 命令面的内置 skill 探针：落盘账回灌（重启后首拍免 9s 重探），空账
   // 后台探一次。探到新账经 persist 口落盘——cache 档账面，丢了回落快照清单。
   {
@@ -426,19 +383,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
-  const builtinMarketWatch = builtinMarketReady.then(() => startBuiltinMarketWatch({
-    libraries,
-    onChange: async () => {
-      dataBus.emit({ key: 'market' });
-      dataBus.emit({ key: 'libraries' });
-      await pluginManager.rescan();
-      dataBus.emit({ key: 'toolkit' });
-    },
-    onError: (err) => console.error(`[${tag}] builtin market sync failed:`, err),
-  })).catch((err) => {
-    console.error(`[${tag}] builtin market watch failed:`, err);
-    return null;
-  });
   const {
     questionTracker,
     activityTracker,
@@ -503,6 +447,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     periodics,
     worktreeMergeViaLadder,
     hookPipeline,
+    startBackgroundSweepers,
   } = createDaemonEngines({
     db,
     step: opts.step,
@@ -539,6 +484,30 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     ingestGate: seedGate,
   });
   const staticDir = resolveStaticDir();
+  // 启动后台任务：listen 只等硬前置，业务数据/扫描/预热在 listen 后按序跑，
+  // 经 /health 的 boot 字段可查，完成时用 dataBus 失效帧通知前端。
+  const backgroundBoot = createBackgroundBoot({
+    db,
+    tag,
+    step: opts.step,
+    projects,
+    libraries,
+    roles: rpgRoles,
+    orchestrations,
+    hookEvents,
+    sessions: hookSessions,
+    hookRegistry,
+    hookBus,
+    dataBus,
+    pluginHostHolder,
+    setPluginLoader: (loader) => {
+      pluginLoaderRef = loader;
+    },
+    pluginManager,
+    sessionProbe,
+    narrationWatcher,
+    startBackgroundSweepers,
+  });
 
   // 本机身份（pairing 要约 / TOFU 对齐）：证书就是主监听那份（<local>/certs）。
   const ownCert = ownCertPem;
@@ -590,6 +559,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     sideQuestionDeps,
     sessionWatches,
     requestShutdown: () => shutdownRef.fn?.(),
+    bootReadiness: backgroundBoot.bootReadiness,
     watchEngine,
     orchestrations,
     orchestrationRuns,
@@ -688,19 +658,24 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     stopMdns: () => mdnsAdvertiser?.stop(),
     stopFederationHeartbeat: () => federationHeartbeat?.stop(),
     hookPipeline,
-    builtinMarketWatch,
+    builtinMarketWatch: backgroundBoot.builtinMarketWatch,
     transcriptStore,
   });
-  shutdownRef.fn = () => shutdown(true);
+  const stop = (killHost: boolean): void => {
+    backgroundBoot.requestShutdown();
+    shutdown(killHost);
+  };
+  shutdownRef.fn = () => stop(true);
   const killHostOnSignal = opts.killHostOnSignal ?? (() => true);
-  process.on('SIGTERM', () => shutdown(killHostOnSignal('SIGTERM')));
-  process.on('SIGINT', () => shutdown(killHostOnSignal('SIGINT')));
+  process.on('SIGTERM', () => stop(killHostOnSignal('SIGTERM')));
+  process.on('SIGINT', () => stop(killHostOnSignal('SIGINT')));
   // 系统关机/注销：Windows 关机路径不给控制台进程送 SIGTERM——哨兵（仅消息
   // 窗口的 .NET 小进程）代收 WM_ENDSESSION，stdout 一行触发同一条 shutdown 链。
-  startShutdownSentinel(() => shutdown(killHostOnSignal('sentinel')));
+  startShutdownSentinel(() => stop(killHostOnSignal('sentinel')));
 
   server.listen(port, bindHost, () => {
     opts.step?.('listening');
+    setImmediate(() => backgroundBoot.start());
     // Runtime Host 连接/对账放到 boot 同步装配之后：同步块会阻塞事件循环，
     // 之前 kick 的连接超时会先于 Host 应答触发，误判旧 Host 已死并把它杀掉。
     void runtimeSup

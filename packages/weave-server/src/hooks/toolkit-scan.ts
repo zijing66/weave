@@ -1,4 +1,5 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   WEAVE_PLUGIN_MANIFEST,
@@ -297,9 +298,9 @@ export function discoverToolkitSources(): ToolkitSource[] {
  */
 export async function discoverWeavePackDirs(root: string): Promise<string[]> {
   const out: string[] = [];
-  const walk = async (dir: string, level: number): Promise<void> => {
+  const walk = (dir: string, level: number): void => {
     try {
-      await stat(path.join(dir, WEAVE_PLUGIN_MANIFEST));
+      statSync(path.join(dir, WEAVE_PLUGIN_MANIFEST));
       out.push(dir);
       return; // 包不嵌套
     } catch {
@@ -308,15 +309,15 @@ export async function discoverWeavePackDirs(root: string): Promise<string[]> {
     if (level >= MAX_SCAN_LEVEL) return;
     let entries;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || skipEntry(entry.name)) continue;
-      await walk(path.join(dir, entry.name), level + 1);
+      walk(path.join(dir, entry.name), level + 1);
     }
   };
-  await walk(root, 0);
+  walk(root, 0);
   return out;
 }
