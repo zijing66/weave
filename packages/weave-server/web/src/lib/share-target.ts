@@ -150,6 +150,11 @@ export function queueSharedFiles(sessionId: string, files: readonly File[], shar
   if (shareId) channelOf()?.postMessage({ type: 'share', sessionId, shareId });
 }
 
+/** 取走后消费方未能交付（React StrictMode 双跑 effect / 组件提前卸载）时放回队列。 */
+export function requeueSharedFiles(sessionId: string, files: readonly File[]): void {
+  queueSharedFiles(sessionId, files);
+}
+
 export async function takeSharedFiles(sessionId: string): Promise<File[]> {
   const entries = pendingShares.get(sessionId);
   if (!entries || entries.length === 0) return [];

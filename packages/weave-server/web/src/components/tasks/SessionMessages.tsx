@@ -21,7 +21,7 @@ import { useConvQueue } from './use-conv-queue';
 import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
 import { attachedFilesFrom, type StagedFile } from './attach';
-import { subscribeSharedFiles, takeSharedFiles } from '@/lib/share-target';
+import { requeueSharedFiles, subscribeSharedFiles, takeSharedFiles } from '@/lib/share-target';
 import { editsWindowOf } from './conv-model';
 import type { CmdInfo, CmdSigil } from './draft-editor';
 import { useConvCommands } from './use-conv-commands';
@@ -257,7 +257,11 @@ function SessionMessagesContent({
     let cancelled = false;
     const deliver = (): void => {
       void takeSharedFiles(sessionId).then((files) => {
-        if (cancelled || files.length === 0) return;
+        if (files.length === 0) return;
+        if (cancelled) {
+          requeueSharedFiles(sessionId, files);
+          return;
+        }
         stageFilesRef.current(files);
       });
     };

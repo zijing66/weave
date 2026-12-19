@@ -4,6 +4,7 @@ import {
   markShareOpenIntent,
   queueSharedFiles,
   readShareTarget,
+  requeueSharedFiles,
   takeSharedFiles,
 } from '../share-target';
 
@@ -71,6 +72,16 @@ describe('share-target', () => {
     queueSharedFiles('share-session-1', [f]);
     expect((await takeSharedFiles('share-session-1')).map((x) => x.name)).toEqual(['a.txt']);
     expect(await takeSharedFiles('share-session-1')).toEqual([]);
+  });
+
+  it('取走后未交付可放回队列（StrictMode 双跑 / 提前卸载）', async () => {
+    const f = new File(['hi'], 'b.png', { type: 'image/png' });
+    queueSharedFiles('share-session-requeue', [f]);
+    const first = await takeSharedFiles('share-session-requeue');
+    expect(first.map((x) => x.name)).toEqual(['b.png']);
+    requeueSharedFiles('share-session-requeue', first);
+    expect((await takeSharedFiles('share-session-requeue')).map((x) => x.name)).toEqual(['b.png']);
+    expect(await takeSharedFiles('share-session-requeue')).toEqual([]);
   });
 
   it('打开意图只消费一次', () => {
