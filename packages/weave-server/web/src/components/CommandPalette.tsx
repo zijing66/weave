@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Search } from 'lucide-react';
 import { PROJECTS_QUERY } from '@/hooks/use-projects';
+import type { ProjectRow, SessionRow } from '@/lib/api';
 import { navigate } from '@/lib/route';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
@@ -14,6 +15,7 @@ import { useDebouncedQuery } from '@/components/file-browser/useDebouncedQuery';
 import { ResultGroups } from './command-palette/ResultGroups';
 import { buildRows } from './command-palette/rows';
 import {
+  completeConditionKindOf,
   findScopeConflict,
   isBareQuery,
   resolveProjectIds,
@@ -46,18 +48,42 @@ interface CommandPaletteProps {
   onOpenFile?: (row: { projectId: number; path: string; kind: 'file' | 'dir' }) => void;
 }
 
-/** 冲突标红渲染：把冲突的 :project: token 染红。 */
-function renderMirror(query: string, ranges: Array<[number, number]>) {
+/** 镜像层渲染：完整限定词画成胶囊（内边距用负外边距抵消，宽度与输入框文本一致，光标不偏）；冲突的 :project: 染红。 */
+function renderMirror(
+  query: string,
+  ranges: Array<[number, number]>,
+  projects: ProjectRow[],
+  sessions: SessionRow[] | null,
+) {
   const parts: React.ReactNode[] = [];
   let at = 0;
-  for (const [start, end] of ranges) {
-    if (start > at) parts.push(query.slice(at, start));
-    parts.push(
-      <span key={start} className="text-red-400">
-        {query.slice(start, end)}
-      </span>,
-    );
-    at = end;
+  for (const tok of tokenizeQuery(query)) {
+    if (tok.start > at) parts.push(query.slice(at, tok.start));
+    const raw = query.slice(tok.start, tok.end);
+    const kind = completeConditionKindOf(tok.text, projects, sessions);
+    if (kind) {
+      const conflict = ranges.some(([s, e]) => s <= tok.start && tok.end <= e);
+      parts.push(
+        <span
+          key={tok.start}
+          className={cn(
+            'rounded-full px-1 -mx-1 ring-1 ring-inset',
+            conflict
+              ? 'bg-red-500/15 text-red-300 ring-red-500/40'
+              : kind === 'project'
+                ? 'bg-cyan-500/15 text-cyan-200 ring-cyan-500/40'
+                : kind === 'session'
+                  ? 'bg-violet-500/20 text-violet-200 ring-violet-500/40'
+                  : 'bg-amber-500/15 text-amber-200 ring-amber-500/40',
+          )}
+        >
+          {raw}
+        </span>,
+      );
+    } else {
+      parts.push(raw);
+    }
+    at = tok.end;
   }
   if (at < query.length) parts.push(query.slice(at));
   return parts;
@@ -313,15 +339,13 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
         <div className="shrink-0 flex items-center gap-2 px-3.5 h-11 border-b border-edge/[0.06]">
           <Search className="h-4 w-4 text-neutral-500 shrink-0" />
           <div className="relative min-w-0 flex-1">
-            {conflict && (
-              <div
-                ref={mirrorRef}
-                aria-hidden
-                className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre rounded-md border border-transparent px-2 py-1 text-xs text-neutral-200"
-              >
-                {renderMirror(query, conflict.projectRanges)}
-              </div>
-            )}
+            <div
+              ref={mirrorRef}
+              aria-hidden
+              className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre rounded-md border border-transparent px-2 py-1 text-xs text-neutral-200"
+            >
+              {renderMirror(query, conflict?.projectRanges ?? [], projects, sessions ?? null)}
+            </div>
             <Input
               ref={inputRef}
               value={query}
@@ -329,18 +353,40 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
                 setQuery(e.target.value);
                 setCaret(e.target.selectionStart ?? e.target.value.length);
               }}
+              onKeyDown={(e) => {
+                if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                const el = e.currentTarget;
+                if (el.selectionStart !== el.selectionEnd) return;
+                const at = el.selectionStart ?? 0;
+                for (const tok of tokenizeQuery(query)) {
+                  if (!completeConditionKindOf(tok.text, projects, sessions ?? [])) continue;
+                  let start = tok.start;
+                  let end = tok.end;
+                  if (query[end] === ' ') end += 1;
+                  else if (start > 0 && query[start - 1] === ' ') start -= 1;
+                  const hit =
+                    e.key === 'Backspace'
+                      ? at > tok.start && at <= end
+                      : at >= tok.start && at < tok.end;
+                  if (!hit) continue;
+                  e.preventDefault();
+                  setQuery(query.slice(0, start) + query.slice(end));
+                  setCaret(start);
+                  requestAnimationFrame(() => {
+                    inputRef.current?.focus();
+                    inputRef.current?.setSelectionRange(start, start);
+                  });
+                  return;
+                }
+              }}
               onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
               onClick={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
               onScroll={(e) => {
                 if (mirrorRef.current) mirrorRef.current.scrollLeft = e.currentTarget.scrollLeft;
               }}
               placeholder={t('search.placeholder')}
-              className={cn(
-                'w-full bg-transparent text-xs placeholder:text-neutral-600 focus:border-edge/[0.08] focus:outline-none',
-                conflict
-                  ? 'text-transparent caret-neutral-200 selection:bg-blue-500/30 selection:text-neutral-100'
-                  : 'text-neutral-200',
-              )}
+              className="w-full bg-transparent text-xs text-transparent caret-neutral-200 placeholder:text-neutral-600 focus:border-edge/[0.08] focus:outline-none selection:bg-blue-500/30 selection:text-neutral-100"
             />
           </div>
           {searching && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-neutral-500" />}

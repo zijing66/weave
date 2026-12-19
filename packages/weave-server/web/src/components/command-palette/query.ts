@@ -209,6 +209,32 @@ export function findScopeConflict(
   return null;
 }
 
+/** 完整限定词归类（胶囊配色与整体删除用）：内容范围 token 即完整；project/session 需值命中已选项。 */
+export function completeConditionKindOf(
+  text: string,
+  projects: readonly ProjectRow[],
+  sessions: readonly SessionRow[] | null,
+): 'project' | 'session' | 'scope' | null {
+  if (/^-?:(file|content|chat-message)$/i.test(text)) return 'scope';
+  const pm = /^:project:(.+)$/i.exec(text);
+  if (pm) {
+    const v = pm[1]!.toLowerCase();
+    return projects.some((p) => p.name.toLowerCase() === v || String(p.id) === v)
+      ? 'project'
+      : null;
+  }
+  const sm = /^:session:(.+)$/i.exec(text);
+  if (sm) {
+    const v = sm[1]!.toLowerCase();
+    return (sessions ?? []).some(
+      (s) => s.sessionId.toLowerCase() === v || (s.title ?? '').toLowerCase() === v,
+    )
+      ? 'session'
+      : null;
+  }
+  return null;
+}
+
 /** 裸限定词（: / :file / :project: / -）还在敲的中间态：不构成可检索查询。 */
 export function isBareQuery(query: string): boolean {
   return query
