@@ -16,8 +16,8 @@ import {
   type DropSide,
   type LayoutNode,
 } from '@/components/popup/core/pane-layout';
-import { capacityFor, gridShapeFor } from '@/components/popup/core/policy';
-import { listPopupWindows } from '@/components/popup/core/records';
+import { capacityFor, gridShapeFor, isMobileViewport } from '@/components/popup/core/policy';
+import { detachPopupPane, listPopupWindows } from '@/components/popup/core/records';
 import {
   findPreviewInPopups,
   findPreviewInWall,
@@ -180,6 +180,18 @@ export function addPreviewTarget(target: ScreenTarget, opts?: { gesture?: boolea
   const key = targetKeyOf(target);
   const popup = findPreviewInPopups(listPopupWindows(), key);
   if (popup) {
+    if (isMobileViewport() && popup.state === 'minimized') {
+      const capacity = capacityFor('preview', viewport());
+      if (Object.keys(state.panes).length < capacity) {
+        for (const pane of Object.values(popup.panes)) {
+          if (pane.kind === 'preview' && pane.targetKey === key) {
+            detachPopupPane(popup.windowId, pane.paneId);
+            break;
+          }
+        }
+        return addPreviewTargetToWall(target);
+      }
+    }
     focusPopupRecord(popup, `preview:${key}`);
     return { ok: false, reason: 'duplicate', windowId: popup.windowId };
   }
