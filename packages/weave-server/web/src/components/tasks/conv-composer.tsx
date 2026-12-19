@@ -315,6 +315,17 @@ export function ConvComposer({
                 insertText('\n');
               }
             }}
+            onCopy={(e) => {
+              const el = e.currentTarget;
+              const sel = window.getSelection();
+              if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+              const range = sel.getRangeAt(0);
+              if (!el.contains(range.commonAncestorContainer)) return;
+              const tmp = document.createElement('div');
+              tmp.appendChild(range.cloneContents());
+              e.preventDefault();
+              e.clipboardData.setData('text/plain', serializeDraft(tmp));
+            }}
             onPaste={(e) => {
               // 只在真取到文件时才压默认：粘贴文字走纯文本
               const files = attachedFilesFrom(e.clipboardData);

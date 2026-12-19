@@ -1538,6 +1538,24 @@ describe('随附图', () => {
     expect(text).toBe('看看这个\n' + '[Image #1] shot.png\n' + '[Image #2] two.png');
   });
 
+  it('导出附件有落盘路径时用路径（胶囊复制成正常文本路径）', () => {
+    const a = img('a'.repeat(64), 'shot.png');
+    a.path = 'D:/up/shot.png';
+    const text = exportConversationText(
+      [
+        {
+          key: 'e1',
+          role: 'user',
+          at: new Date(2026, 9, 16, 9, 0, 0).toISOString(),
+          text: '看看这个',
+          attachments: [a],
+        },
+      ],
+      { user: '我', assistant: '会话', plan: '计划' },
+    );
+    expect(text).toBe('看看这个\n[Image #1] D:/up/shot.png');
+  });
+
   it('imageMarkerSegments：记号处内联回图（按序对应），文本段原样', () => {
     const a = img('a'.repeat(64), 'one.png');
     const b = img('b'.repeat(64), 'two.png');

@@ -137,7 +137,10 @@ const insertNodes = (nodes: Node[]): void => {
     // 追加到末尾：手上那截若不是空白结尾，先补一个空格——否则胶囊会粘在字上
     const last = el.lastChild;
     const tail = last?.nodeType === TEXT_NODE ? (last.nodeValue ?? '') : '';
-    if (tail && !/\s$/.test(tail)) el.appendChild(document.createTextNode(' '));
+    const first = nodes[0];
+    const firstIsSpace =
+      first?.nodeType === TEXT_NODE && /^\s/.test((first as Text).nodeValue ?? '');
+    if (tail && !/\s$/.test(tail) && !firstIsSpace) el.appendChild(document.createTextNode(' '));
     nodes.forEach((n) => el.appendChild(n));
   }
   setDraft(serializeDraft(el));
@@ -304,8 +307,8 @@ const insertTargetChip = (chip: HTMLElement): void => {
   if (!el) return;
   const saved = hashRange.current;
   hashRange.current = null;
-  const anchor = saved && el.contains(saved.startContainer) ? saved.startContainer : null;
-  const [lead, trail] = chipPad(saved, anchor?.previousSibling ?? null);
+  const range = saved && el.contains(saved.startContainer) ? saved : caretInDraft(el);
+  const [lead, trail] = chipPad(range);
   insertNodesUndoably(el, [...lead, chip, ...trail], saved);
 };
 
@@ -360,24 +363,85 @@ const buildAttachChip = (part: { a: string; p: string; n: string; m: string }): 
  *  那条路没有撤销，undo 会跳过粘贴直接撤更早的打字）；不支持时退回手插。 */
 /** 胶囊前后空格判据（**引用前后必须是空白**——服务端认引用/序列化出的是独立
  *  标注，粘着字就成了另一段文字）：看插入点两侧——文本邻居非空白侧要补；
- *  前邻居是胶囊（contenteditable=false 的 span）也当「粘着」补空格（背靠背
- *  两枚胶囊序列化会连串）。`textBefore` = 光标前那截文本，null = 不是文本邻居。
- *  返回 [前空格, 尾空格] 两枚节点（按需）。 */
-const chipPad = (
-  range: Range | null,
-  prevChip: Node | null,
-): [Node[], Node[]] => {
-  const space = (): Node[] => [document.createTextNode(' ')];
-  if (range?.startContainer.nodeType === TEXT_NODE) {
-    const value = range.startContainer.nodeValue ?? '';
-    const at = range.startOffset;
-    const lead = at > 0 && !/\s/.test(value[at - 1] ?? '');
-    const trail = at < value.length && !/\s/.test(value[at] ?? '');
-    return [lead ? space() : [], trail ? space() : []];
+ *  胶囊邻居也当「粘着」补空格（背靠背两枚胶囊序列化会连串）；开头/换行后不补
+ *  前空格，末尾补一记尾空格方便接着敲。 */
+const CHIP_ATTRS_EDGE = [REF_ATTR, CMD_ATTR, ATTACH_ATTR, SESSION_ATTR, PROJECT_ATTR];
+const isChipEdge = (node: Node | null): boolean =>
+  node?.nodeType === 1 &&
+  CHIP_ATTRS_EDGE.some((a) => (node as HTMLElement).getAttribute(a) != null);
+
+const edgeChar = (node: Node | null, fromEnd: boolean): string => {
+  if (!node) return '';
+  if (node.nodeType === TEXT_NODE) {
+    const v = node.nodeValue ?? '';
+    if (!v) return '';
+    return fromEnd ? v[v.length - 1]! : v[0]!;
   }
-  // 非文本邻居：前邻居是胶囊（或本次插入点前是另一枚胶囊）= 粘着，补；否则不补
-  const glued = prevChip != null;
-  return [glued ? space() : [], []];
+  if (node.nodeType !== 1) return '';
+  const el = node as HTMLElement;
+  if (el.tagName === 'BR') return '\n';
+  if (isChipEdge(el)) return 'x';
+  const kids = Array.from(el.childNodes);
+  if (fromEnd) {
+    for (let i = kids.length - 1; i >= 0; i -= 1) {
+      const c = edgeChar(kids[i]!, true);
+      if (c !== '') return c;
+    }
+  } else {
+    for (const kid of kids) {
+      const c = edgeChar(kid, false);
+      if (c !== '') return c;
+    }
+  }
+  return '';
+};
+
+const neighborChar = (range: Range | null, dir: 'prev' | 'next'): string => {
+  if (!range) return '';
+  const c = range.startContainer;
+  const off = range.startOffset;
+  if (c.nodeType === TEXT_NODE) {
+    const v = c.nodeValue ?? '';
+    if (dir === 'prev') {
+      if (off > 0) return v[off - 1] ?? '';
+      let sib = c.previousSibling;
+      while (sib) {
+        const ch = edgeChar(sib, true);
+        if (ch !== '') return ch;
+        sib = sib.previousSibling;
+      }
+      return '';
+    }
+    if (off < v.length) return v[off] ?? '';
+    let sib = c.nextSibling;
+    while (sib) {
+      const ch = edgeChar(sib, false);
+      if (ch !== '') return ch;
+      sib = sib.nextSibling;
+    }
+    return '';
+  }
+  const kids = c.childNodes;
+  if (dir === 'prev') {
+    for (let i = Math.min(off, kids.length) - 1; i >= 0; i -= 1) {
+      const ch = edgeChar(kids[i]!, true);
+      if (ch !== '') return ch;
+    }
+    return '';
+  }
+  for (let i = Math.max(0, off); i < kids.length; i += 1) {
+    const ch = edgeChar(kids[i]!, false);
+    if (ch !== '') return ch;
+  }
+  return '';
+};
+
+const chipPad = (range: Range | null): [Node[], Node[]] => {
+  const prev = neighborChar(range, 'prev');
+  const next = neighborChar(range, 'next');
+  const lead = prev !== '' && !/\s/.test(prev);
+  const trail = next === '' || !/\s/.test(next);
+  return [lead ? [document.createTextNode(' ')] : [], trail ? [document.createTextNode(' ')] : []];
 };
 
 /** 末尾追加时的「粘着」判据：最后一个子节点是非空白文本或胶囊（BR = 已换行不补）。 */
@@ -397,18 +461,14 @@ const insertAttach = (upload: UploadFile): void => {
     // 末尾追加：收尾粘着（非空白文本/胶囊）先补一个空格；BR 收尾 = 已换行不补
     if (tailGlued(el)) el.appendChild(document.createTextNode(' '));
     el.appendChild(chip);
+    el.appendChild(document.createTextNode(' '));
     setDraft(serializeDraft(el));
     return;
   }
-  const pad = !isImageUpload(upload);
-  const [lead, trail] = chipPad(caretInDraft(el), null);
-  const nodes: Node[] = [];
-  if (pad) nodes.push(...lead);
-  nodes.push(chip);
-  if (pad) nodes.push(...trail);
   const saved = atRange.current;
   atRange.current = null;
-  insertNodesUndoably(el, nodes, saved);
+  const [lead, trail] = chipPad(caretInDraft(el) ?? saved);
+  insertNodesUndoably(el, [...lead, chip, ...trail], saved);
 };
 
 /** 光标前是不是正在敲一条命令（空白后的 `/word` 或 `$word`）：是就把触发符、
@@ -449,12 +509,16 @@ const insertCommand = (name: string, sigil: CmdSigil): void => {
   r.setStart(node, start);
   r.setEnd(node, range.startOffset);
   r.deleteContents();
+  const [lead, trail] = chipPad(r);
   const chip = buildCmdChip(name, undefined, sigil);
-  r.insertNode(chip);
-  const space = document.createTextNode(' ');
-  chip.after(space);
+  const frag = document.createDocumentFragment();
+  lead.forEach((n) => frag.appendChild(n));
+  frag.appendChild(chip);
+  trail.forEach((n) => frag.appendChild(n));
+  r.insertNode(frag);
+  const tail = trail[trail.length - 1] ?? chip;
   const after = document.createRange();
-  after.setStart(space, 1);
+  after.setStartAfter(tail);
   after.collapse(true);
   const sel = window.getSelection();
   sel?.removeAllRanges();
@@ -519,21 +583,17 @@ const insertRefs = (items: PickItem[]): void => {
     return;
   }
   const el = draftRef.current;
-  let trail = true;
+  if (!el) return;
   const saved = atRange.current;
-  if (saved?.startContainer.nodeType === TEXT_NODE) {
-    const value = saved.startContainer.nodeValue ?? '';
-    const at = saved.startOffset;
-    if (at < value.length) trail = !/\s/.test(value[at] ?? '');
-  }
-  const anchor = saved && el?.contains(saved.startContainer) ? saved.startContainer : null;
-  const [lead] = chipPad(saved, anchor?.previousSibling ?? null);
+  const range = saved && el.contains(saved.startContainer) ? saved : caretInDraft(el);
+  const [lead, trail] = chipPad(range);
   const nodes: Node[] = [...lead];
   items.forEach((it, i) => {
     nodes.push(buildChip(it.ref, it.target));
     // 胶囊之间的空格恒补（背靠背两枚胶囊序列化会连串）；尾部按光标右侧判据
-    if (i < items.length - 1 || trail) nodes.push(document.createTextNode(' '));
+    if (i < items.length - 1) nodes.push(document.createTextNode(' '));
   });
+  nodes.push(...trail);
   insertNodes(nodes);
 };
 
@@ -557,23 +617,32 @@ const insertRichText = (text: string): void => {
   api.recognizeRefs(sessionId, text).then((refs) => {
     const saved = atRange.current;
     atRange.current = null;
-    // 胶囊前后必须是空白（与落定/粘贴同判据）：段落边界处按邻居补空格——
-    // 粘的文本贴着已有字时，第一枚胶囊前、最后一枚胶囊后各补一记
-    const [head, tail] = chipPad(saved, null);
+    const range = saved && el.contains(saved.startContainer) ? saved : caretInDraft(el);
+    const prev = neighborChar(range, 'prev');
+    const next = neighborChar(range, 'next');
     const segs = buildSegments(text, refs);
-    const lastIsChip = segs[segs.length - 1]?.kind !== 'text';
-    const nodes: Node[] = [...head];
-    segs.forEach((seg, i) => {
-      const isChip = seg.kind !== 'text';
-      nodes.push(
-        ...(seg.kind === 'text'
-          ? [document.createTextNode(seg.text)]
-          : [buildChip(seg.item.ref, seg.item.target)]),
-      );
-      if (isChip && (i < segs.length - 1 || (lastIsChip && tail.length > 0)))
-        nodes.push(document.createTextNode(' '));
+    const nodes: Node[] = [];
+    let lastChar = prev;
+    let lastWasChip = false;
+    segs.forEach((seg) => {
+      if (seg.kind === 'text') {
+        if (lastWasChip && seg.text !== '' && !/^\s/.test(seg.text)) {
+          nodes.push(document.createTextNode(' '));
+        }
+        nodes.push(document.createTextNode(seg.text));
+        if (seg.text !== '') lastChar = seg.text[seg.text.length - 1]!;
+        lastWasChip = false;
+        return;
+      }
+      if (lastChar !== '' && !/\s/.test(lastChar)) nodes.push(document.createTextNode(' '));
+      nodes.push(buildChip(seg.item.ref, seg.item.target));
+      lastChar = 'x';
+      lastWasChip = true;
     });
-    if (lastIsChip) nodes.push(...tail);
+    const lastIsChip = segs[segs.length - 1]?.kind !== 'text';
+    if (lastIsChip && (next === '' || !/\s/.test(next))) {
+      nodes.push(document.createTextNode(' '));
+    }
     insertNodesUndoably(el, nodes, saved);
   }, plain);
 };

@@ -25,10 +25,13 @@ export function exportConversationText(
 ): string {
   const shown = entries.filter((e) => e.role !== 'compaction');
   const bodyOf = (e: ConvEntry): string => {
-    // 图片按宿主占位形态编号（`[Image #N]`），普通文件标 `[File]`
+    // 图片按宿主占位形态编号（`[Image #N]`），普通文件标 `[File]`；有落盘路径用路径
     let imgN = 0;
     const files = (e.attachments ?? [])
-      .map((a) => (isImageUpload(a) ? `[Image #${++imgN}] ${a.name}` : `[File] ${a.name}`))
+      .map((a) => {
+        const label = a.path ?? a.name;
+        return isImageUpload(a) ? `[Image #${++imgN}] ${label}` : `[File] ${label}`;
+      })
       .join('\n');
     return [stripVisualizeRefs(e.text), files].filter(Boolean).join('\n');
   };
@@ -52,7 +55,10 @@ export function exportConversationMarkdown(
   const body = shown
     .map((e) => {
       const files = (e.attachments ?? [])
-        .map((a) => (isImageUpload(a) ? `[Image] ${a.name}` : `[File] ${a.name}`))
+        .map((a) => {
+          const label = a.path ?? a.name;
+          return isImageUpload(a) ? `[Image] ${label}` : `[File] ${label}`;
+        })
         .join('\n');
       const text = [stripVisualizeRefs(e.text), files].filter(Boolean).join('\n\n');
       if (shown.length === 1) return text;
