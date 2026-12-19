@@ -681,6 +681,15 @@ fn run_capture(
     // 断开的会话里 WGC 拿不到合成输出（item 尺寸 0x0，帧池创建必失败）：
     // 提前判出来给一句人话，比 scap 内部的 unwrap panic 好读。
     if let Some(t) = &target {
+        if platform::window_minimized(t) {
+            platform::restore_window(t);
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if !platform::window_minimized(t) {
+                    break;
+                }
+            }
+        }
         if let Some((0, _) | (_, 0)) = platform::window_content_size(t) {
             emit_json(json!({
                 "type": "error",
@@ -858,14 +867,27 @@ fn run_capture_windows(
     .map_err(|e| e.to_string())?;
     let mut control = Some(control);
     let mut error: Option<String> = None;
+    let started = Instant::now();
+    let mut got_frame = false;
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(frame) => {
+                got_frame = true;
                 if let Some(jpeg) = encode(&frame, &config) {
                     emit_frame(&jpeg);
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // 断开会话里 WGC 可能不产帧，退回 PrintWindow 抓窗口位图。
+                if !got_frame && started.elapsed() >= Duration::from_millis(1500) {
+                    if let Target::Window(w) = target {
+                        if let Some(c) = control.take() {
+                            let _ = c.stop();
+                        }
+                        return run_printwindow_fallback(w.raw_handle, config, stop);
+                    }
+                }
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if let Some(c) = control.take() {
                     error = Some(match c.wait() {
@@ -884,6 +906,129 @@ fn run_capture_windows(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+#[cfg(target_os = "windows")]
+fn capture_window_gdi(hwnd: windows::Win32::Foundation::HWND) -> Option<Frame> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
+    };
+    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return None;
+        }
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let screen = GetDC(HWND::default());
+        if screen.0.is_null() {
+            return None;
+        }
+        let mem = CreateCompatibleDC(screen);
+        if mem.0.is_null() {
+            ReleaseDC(HWND::default(), screen);
+            return None;
+        }
+        let bmp = CreateCompatibleBitmap(screen, width, height);
+        if bmp.0.is_null() {
+            let _ = DeleteDC(mem);
+            ReleaseDC(HWND::default(), screen);
+            return None;
+        }
+        let old = SelectObject(mem, bmp);
+        let ok = PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+        let mut data = vec![0u8; width as usize * height as usize * 4];
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [Default::default()],
+        };
+        let lines = if ok {
+            GetDIBits(
+                mem,
+                bmp,
+                0,
+                height as u32,
+                Some(data.as_mut_ptr() as *mut _),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            )
+        } else {
+            0
+        };
+        let _ = SelectObject(mem, old);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem);
+        ReleaseDC(HWND::default(), screen);
+        if lines == 0 {
+            return None;
+        }
+        let display_time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        Some(Frame::BGRA(BGRAFrame {
+            display_time,
+            width,
+            height,
+            data,
+        }))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_printwindow_fallback(
+    hwnd: windows::Win32::Foundation::HWND,
+    config: Arc<Config>,
+    stop: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let mut failures = 0u32;
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    while !stop.load(Ordering::Relaxed) {
+        if config.paused.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let fps = config.fps.load(Ordering::Relaxed).max(1) as u64;
+        if last_emit.elapsed() < Duration::from_millis(1000 / fps) {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        last_emit = Instant::now();
+        match capture_window_gdi(hwnd) {
+            Some(frame) => {
+                failures = 0;
+                if let Some(jpeg) = encode(&frame, &config) {
+                    emit_frame(&jpeg);
+                }
+            }
+            None => {
+                failures += 1;
+                if failures >= 30 {
+                    return Err("window capture unavailable (PrintWindow failed)".into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
@@ -997,7 +1142,9 @@ fn candidate_windows(roots: &[u32]) -> Vec<(u64, Target)> {
 mod platform {
     use scap::Target;
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowThreadProcessId, IsIconic};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
 
     pub fn window_pid(target: &Target) -> Option<u32> {
         let Target::Window(w) = target else { return None };
@@ -1028,6 +1175,15 @@ mod platform {
     pub fn window_minimized(target: &Target) -> bool {
         let Target::Window(w) = target else { return false };
         unsafe { IsIconic(w.raw_handle).as_bool() }
+    }
+
+    pub fn restore_window(target: &Target) -> bool {
+        let Target::Window(w) = target else { return false };
+        unsafe {
+            let _ = ShowWindow(w.raw_handle, SW_RESTORE);
+            let _ = SetForegroundWindow(w.raw_handle);
+        }
+        true
     }
 
     pub fn primary_display_id() -> Option<u32> {
@@ -1074,6 +1230,10 @@ mod platform {
         false
     }
 
+    pub fn restore_window(_target: &Target) -> bool {
+        false
+    }
+
     pub fn window_area(target: &Target) -> u64 {
         let Some(info) = info_of(target) else { return 0 };
         let Some(value) = value_of(info.as_CFTypeRef(), unsafe { kCGWindowBounds }) else { return 0 };
@@ -1107,6 +1267,10 @@ mod platform {
     }
 
     pub fn window_minimized(_target: &Target) -> bool {
+        false
+    }
+
+    pub fn restore_window(_target: &Target) -> bool {
         false
     }
 

@@ -62,9 +62,14 @@ export function LocalPreviewPicker({
             : c.label,
         tag: c.origin === 'external' ? t('preview.externalWindow') : undefined,
         meta: kindLabel(c.kind),
-        status: c.status ?? 'ok',
+        status: c.minimized ? 'warn' : (c.status ?? 'ok'),
+        previewable: c.minimized,
         statusText:
-          c.status === 'unavailable' ? t(previewUnavailableKey(c.reason)) : t('preview.available'),
+          c.status === 'unavailable'
+            ? t(previewUnavailableKey(c.reason))
+            : c.minimized
+              ? t('preview.unavailableMinimized')
+              : t('preview.available'),
         onClick: () => onPick(screenTargetOfCandidate(c)),
       }))}
       zIndex={70}

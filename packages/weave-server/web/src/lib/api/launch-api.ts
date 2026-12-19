@@ -77,6 +77,8 @@ export interface PreviewCandidate {
   /** 轻量探测 / 采集器状态；缺省视为可用。 */
   status?: 'ok' | 'unavailable';
   reason?: string;
+  /** 窗口当前最小化；点击预览时由采集器恢复。 */
+  minimized?: boolean;
   /** weave = 会话/实例进程树内；external = 全机其他窗口/进程。 */
   origin?: 'weave' | 'external';
 }

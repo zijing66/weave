@@ -9,8 +9,9 @@ export interface PreviewPickerOption {
   label: string;
   tag?: string;
   meta?: ReactNode;
-  status?: 'ok' | 'unavailable';
+  status?: 'ok' | 'unavailable' | 'warn';
   statusText?: string;
+  previewable?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }
@@ -77,11 +78,20 @@ export function PreviewPickerDialog({
                 {opt.tag && (
                   <span className="shrink-0 rounded bg-amber-500/10 px-1 text-10 text-amber-300">{opt.tag}</span>
                 )}
+                {opt.previewable && (
+                  <span className="shrink-0 rounded bg-emerald-500/10 px-1 text-10 text-emerald-300">
+                    {t('preview.available')}
+                  </span>
+                )}
                 {opt.statusText && (
                   <span
                     className={cn(
                       'max-w-[8rem] shrink-0 truncate text-10',
-                      opt.status === 'unavailable' ? 'text-red-300' : 'text-emerald-400',
+                      opt.status === 'unavailable'
+                        ? 'text-red-300'
+                        : opt.status === 'warn'
+                          ? 'text-amber-300'
+                          : 'text-emerald-400',
                     )}
                   >
                     {opt.statusText}

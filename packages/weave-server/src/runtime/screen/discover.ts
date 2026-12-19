@@ -31,6 +31,8 @@ export interface PreviewCandidate {
   /** 轻量探测结果；缺省视为可用。 */
   status?: 'ok' | 'unavailable';
   reason?: string;
+  /** 窗口当前最小化；点击预览时由采集器恢复。 */
+  minimized?: boolean;
   /** weave = 会话/实例进程树内；external = 全机其他窗口/进程。 */
   origin?: 'weave' | 'external';
 }
@@ -412,7 +414,7 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
       windowId: w.id,
       origin: w.origin,
       ...(w.minimized
-        ? { status: 'unavailable' as const, reason: 'window-minimized' }
+        ? { minimized: true }
         : w.capturable === false
           ? { status: 'unavailable' as const, reason: 'capture-unavailable' }
           : {}),
