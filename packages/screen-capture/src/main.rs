@@ -157,7 +157,7 @@ fn capture_state_json(info: &Arc<Mutex<CaptureInfo>>) -> Value {
 fn window_value(t: &Target) -> Option<Value> {
     let Target::Window(w) = t else { return None };
     #[cfg(target_os = "windows")]
-    let capturable = matches!(platform::window_content_size(t), Some((width, height)) if width > 0 && height > 0);
+    let capturable = platform::window_area(t) > 0;
     #[cfg(not(target_os = "windows"))]
     let capturable = true;
     Some(json!({
@@ -678,8 +678,6 @@ fn run_capture(
         return;
     }
 
-    // 断开的会话里 WGC 拿不到合成输出（item 尺寸 0x0，帧池创建必失败）：
-    // 提前判出来给一句人话，比 scap 内部的 unwrap panic 好读。
     if let Some(t) = &target {
         if platform::window_minimized(t) {
             platform::restore_window(t);
@@ -689,14 +687,6 @@ fn run_capture(
                     break;
                 }
             }
-        }
-        if let Some((0, _) | (_, 0)) = platform::window_content_size(t) {
-            emit_json(json!({
-                "type": "error",
-                "code": "capture-unavailable",
-                "message": "window has no content size (no display output, e.g. disconnected session)",
-            }));
-            return;
         }
         if platform::window_minimized(t) {
             emit_json(json!({
@@ -849,22 +839,25 @@ fn run_capture_windows(
         last: Instant::now(),
     };
     let control = match target {
-        Target::Window(w) => WinHandler::start_free_threaded(Settings::new(
+        Target::Window(w) => match WinHandler::start_free_threaded(Settings::new(
             Window::from_raw_hwnd(w.raw_handle.0),
             CursorCaptureSettings::WithCursor,
             DrawBorderSettings::Default,
             ColorFormat::Bgra8,
             flags(),
-        )),
+        )) {
+            Ok(c) => c,
+            Err(_) => return run_printwindow_fallback(w.raw_handle, config, stop),
+        },
         Target::Display(d) => WinHandler::start_free_threaded(Settings::new(
             Monitor::from_raw_hmonitor(d.raw_handle.0),
             CursorCaptureSettings::WithCursor,
             DrawBorderSettings::Default,
             ColorFormat::Bgra8,
             flags(),
-        )),
-    }
-    .map_err(|e| e.to_string())?;
+        ))
+        .map_err(|e| e.to_string())?,
+    };
     let mut control = Some(control);
     let mut error: Option<String> = None;
     let started = Instant::now();
@@ -1164,14 +1157,6 @@ mod platform {
         width * height
     }
 
-    pub fn window_content_size(target: &Target) -> Option<(i32, i32)> {
-        let Target::Window(w) = target else { return None };
-        let wc = windows_capture::window::Window::from_raw_hwnd(w.raw_handle.0);
-        let item: windows_capture::WindowsCaptureGraphicsCaptureItem = wc.try_into().ok()?;
-        let size = item.Size().ok()?;
-        Some((size.Width, size.Height))
-    }
-
     pub fn window_minimized(target: &Target) -> bool {
         let Target::Window(w) = target else { return false };
         unsafe { IsIconic(w.raw_handle).as_bool() }
@@ -1222,10 +1207,6 @@ mod platform {
         number.to_i64().map(|v| v as u32)
     }
 
-    pub fn window_content_size(_target: &Target) -> Option<(i32, i32)> {
-        None
-    }
-
     pub fn window_minimized(_target: &Target) -> bool {
         false
     }
@@ -1260,10 +1241,6 @@ mod platform {
 
     pub fn window_area(_target: &Target) -> u64 {
         0
-    }
-
-    pub fn window_content_size(_target: &Target) -> Option<(i32, i32)> {
-        None
     }
 
     pub fn window_minimized(_target: &Target) -> bool {
