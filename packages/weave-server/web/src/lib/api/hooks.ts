@@ -194,6 +194,7 @@ export function injectableEventsOf(
 export const hooksApi = {
   /** 按会话查事件（时间升序，任务视图事件链用）。projectId 仅作鉴权锚点。
    *  `beforeId` 游标翻页：只取比游更早的事件（组头「加载更早」向前翻）。
+   *  `afterId` 增量游标：只取比游更新的事件（缓存偏移量之后的新内容）。
    *  `types` 非空只取这些事件类型（对话视图只翻开/闭轮事件）。 */
   listSessionHooks: (
     projectId: number,
@@ -201,12 +202,29 @@ export const hooksApi = {
     limit = 300,
     beforeId?: number,
     types?: readonly string[],
+    afterId?: number,
+    signal?: AbortSignal,
   ): Promise<HookEventRow[]> =>
     apiFetch<{ events: HookEventRow[] }>(
       `/projects/${projectId}/hooks?sessionId=${encodeURIComponent(sessionId)}&limit=${limit}${
         beforeId === undefined ? '' : `&beforeId=${beforeId}`
-      }${types?.length ? `&types=${encodeURIComponent(types.join(','))}` : ''}`,
+      }${afterId === undefined ? '' : `&afterId=${afterId}`}${
+        types?.length ? `&types=${encodeURIComponent(types.join(','))}` : ''
+      }`,
+      signal ? { signal } : undefined,
     ).then((r) => r.events),
+
+  /** 对话水位线：打开对话框那一刻该会话最新的对话事件 id（无事件 = null）。 */
+  sessionConvWatermark: (
+    projectId: number,
+    sessionId: string,
+    types: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<number | null> =>
+    apiFetch<{ watermark: number | null }>(
+      `/projects/${projectId}/hooks?sessionId=${encodeURIComponent(sessionId)}&watermark=1&types=${encodeURIComponent(types.join(','))}`,
+      signal ? { signal } : undefined,
+    ).then((r) => r.watermark ?? null),
 
   /** 不带 projectId 返回全部规则；带 projectId 返回全局 + 该项目的规则。 */
   listHooksRules: (projectId?: number): Promise<HookRule[]> =>

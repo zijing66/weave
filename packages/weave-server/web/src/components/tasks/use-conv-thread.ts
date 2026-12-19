@@ -15,6 +15,7 @@ import {
   insertLiveEntries,
   insertNarrationSegs,
   liveEntriesOf,
+  mergeCatchupPage,
   mergeNewestPage,
   oldestLiveEventId,
   promoteNarration,
@@ -34,17 +35,24 @@ import {
   type NarrationSeg,
 } from './conv-model';
 import {
+  CONV_NETWORK_TIMEOUT_MS,
   CONV_PAGE,
   convKeys,
   LIVE_HISTORY_FETCH,
   LIVE_PAGE,
   useConvAuxQueries,
+  useConvCatchupQuery,
   useConvLiveQuery,
   useConvMessagesQuery,
   useConvNarrationQuery,
   useConvNewestQuery,
+  useConvWatermarkQuery,
+  withTimeout,
 } from './conv-thread-queries';
 import { useConvScroll } from './conv-thread-scroll';
+
+/** 缓存读落定上限：IndexedDB 事务迟迟不回调时按无缓存落定，蒙版照常揭走。 */
+const CACHE_SETTLE_TIMEOUT_MS = 3000;
 
 /**
  * 对话数据域：翻页加载（最新一页 + 向上取更早）、SSE 增量（三路共用一次防抖）、
@@ -85,51 +93,103 @@ export function useConvThread(deps: {
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   // 旁白段住在这同一份列表里（narration: true 条目），缓存只有一份数据。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
-  // 蒙版揭走 = 首屏气泡源到齐并画完：缓存读完结案 + 旁白首次落位 + live 历史
-  // 首次落位 + entries 首次落位（缓存读到或无缓存时网络页到）后连等两帧 rAF——
-  // 第一帧 commit、第二帧 paint。旁白（过程输出气泡）与 live 历史（工具调用/
-  // 子 agent 回复）都是独立异步源，不等它们蒙版揭走后气泡才插进流中部。之后的
-  // 实时增量（SSE/轮边界补采）不进揭幕判据，到货照常渲染。
-  const [renderReady, setRenderReady] = useState(false);
-  const [cacheSettled, setCacheSettled] = useState(false);
-  const [narrationReady, setNarrationReady] = useState(false);
-  const [liveReady, setLiveReady] = useState(false);
-  const sessionRef = useRef(sessionId);
-  sessionRef.current = sessionId;
-  useEffect(() => {
-    let alive = true;
-    setEntries(null);
-    setRenderReady(false);
-    setCacheSettled(false);
-    setNarrationReady(false);
-    setLiveReady(false);
-    void readConvCache(sessionId).then((cached) => {
-      if (!alive) return;
-      if (cached) {
-        setEntries((prev) => {
-          if (prev && prev.length > 0) {
-            // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
-            const seen = new Set(prev.map((e) => e.key));
-            return [...cached.filter((e) => !seen.has(e.key)), ...prev];
-          }
-          return cached;
-        });
-      }
-      setCacheSettled(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [sessionId]);
+  // 蒙版揭走：缓存读完结案 + 打开时刻水位线 + 从缓存偏移量补到水位线的补齐都
+  // 落定后，连等两帧 rAF（第一帧 commit、第二帧 paint），再由 ConvThreadView 等
+  // 行门落定即揭走。水位线 = 打开对话框那一刻该会话最新的对话事件 id；加载态
+  // 覆盖「缓存 → 水位线」，新消息等揭幕后才从水位线之后增量拉取。缓存读挂起
+  // （IDB 事务不回调等）也按超时落定：缓存是加速不是功能。
+  const [revealedFor, setRevealedFor] = useState<string | null>(null);
+  const [cacheSettledFor, setCacheSettledFor] = useState<string | null>(null);
+  /** 缓存快照的偏移量（缓存里最新对话事件 id）：补齐从它之后到水位线。 */
+  const [cacheOffsetFor, setCacheOffsetFor] = useState<{ sessionId: string; offset: number } | null>(null);
   /** 更早的那头翻到底了（事件保留期的起点）。 */
   const [headDone, setHeadDone] = useState(false);
   /** live 事件那一路还有更早的可翻（对话页到头也要放开向上翻页）。 */
   const liveMoreRef = useRef(false);
+  /** live 历史首次对账落定（成功或失败）。 */
+  const [liveSettledFor, setLiveSettledFor] = useState<string | null>(null);
+  const sessionKeyRef = useRef(sessionId);
+  if (sessionKeyRef.current !== sessionId) {
+    sessionKeyRef.current = sessionId;
+    setEntries(null);
+    setRevealedFor(null);
+    setCacheSettledFor(null);
+    setCacheOffsetFor(null);
+    setHeadDone(false);
+    setLiveSettledFor(null);
+    liveMoreRef.current = false;
+  }
+  const cacheSettled = cacheSettledFor === sessionId;
+  const renderReady = revealedFor === sessionId;
+  const liveSettled = liveSettledFor === sessionId;
+  const cacheOffset = cacheOffsetFor?.sessionId === sessionId ? cacheOffsetFor.offset : undefined;
+  const sessionRef = useRef(sessionId);
+  sessionRef.current = sessionId;
+  useEffect(() => {
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      if (alive) setCacheSettledFor(sessionId);
+    }, CACHE_SETTLE_TIMEOUT_MS);
+    void readConvCache(sessionId)
+      .catch(() => null)
+      .then((cached) => {
+        if (!alive) return;
+        window.clearTimeout(timer);
+        if (cached) {
+          setEntries((prev) => {
+            if (prev && prev.length > 0) {
+              // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
+              const seen = new Set(prev.map((e) => e.key));
+              return [...cached.filter((e) => !seen.has(e.key)), ...prev];
+            }
+            return cached;
+          });
+          let offset: number | undefined;
+          for (const e of cached) {
+            if (e.live === true || e.eventId === undefined) continue;
+            if (offset === undefined || e.eventId > offset) offset = e.eventId;
+          }
+          if (offset !== undefined) setCacheOffsetFor({ sessionId, offset });
+        }
+        setCacheSettledFor(sessionId);
+      });
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId]);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
+  const watermarkQuery = useConvWatermarkQuery({ projectId, sessionId, convTypes });
+  const watermarkSettled = watermarkQuery.isSuccess || watermarkQuery.isError;
+  const catchupQuery = useConvCatchupQuery({
+    projectId,
+    sessionId,
+    descriptor,
+    convTypes,
+    watermark: watermarkQuery.data?.watermark ?? null,
+    cacheOffset,
+    enabled: cacheSettled && watermarkSettled,
+  });
+  const catchupSettled = catchupQuery.isSuccess || catchupQuery.isError;
+  useEffect(() => {
+    const data = catchupQuery.data;
+    if (!data) return;
+    if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
+    setEntries((prev) => {
+      if (data.page.length === 0) return prev ?? [];
+      return mergeCatchupPage(prev ?? [], data.page);
+    });
+  }, [catchupQuery.data]);
+  useEffect(() => {
+    if (!catchupQuery.error) return;
+    fail(catchupQuery.error);
+    setEntries((prev) => prev ?? []);
+  }, [catchupQuery.error, fail]);
   /** live 事件历史对账：拉最近一窗 live 事件并进 entries（缓存与实时同一条链路）。 */
   const syncLive = useCallback(async (): Promise<void> => {
+    const t = withTimeout(undefined, CONV_NETWORK_TIMEOUT_MS);
     try {
       const rows = await api.listSessionHooks(
         projectId,
@@ -137,6 +197,8 @@ export function useConvThread(deps: {
         LIVE_HISTORY_FETCH,
         undefined,
         LIVE_EVENT_TYPES,
+        undefined,
+        t.signal,
       );
       if (sessionRef.current !== sessionId) return;
       const live = liveEntriesOf(rows);
@@ -145,9 +207,10 @@ export function useConvThread(deps: {
       liveMoreRef.current = rows.length >= LIVE_HISTORY_FETCH;
       if (liveMoreRef.current) setHeadDone(false);
     } catch {
-      // 取不到不报错：蒙版不能等一个失败源
+      // 取不到不报错：装饰面，不挡对话
     } finally {
-      if (sessionRef.current === sessionId) setLiveReady(true);
+      t.dispose();
+      if (sessionRef.current === sessionId) setLiveSettledFor(sessionId);
     }
   }, [projectId, sessionId]);
   useEffect(() => {
@@ -193,7 +256,28 @@ export function useConvThread(deps: {
     [],
   );
 
-  const newestQuery = useConvNewestQuery({ projectId, sessionId, descriptor, convTypes });
+  // 增量游标 = 手上最新对话事件 id（揭幕时 = 水位线或缓存偏移量；live 条目与无
+  // 事件补采条目不算——live 事件 id 可能远高于缓存偏移量，拿它当游标会跳过中间
+  // 的对话事件）。无游标（无缓存且水位线无事件）= 首屏最新页。
+  const entriesTailRef = useRef<number | undefined>(undefined);
+  {
+    let tail: number | undefined;
+    for (const e of entries ?? []) {
+      if (e.live === true || e.eventId === undefined) continue;
+      if (tail === undefined || e.eventId > tail) tail = e.eventId;
+    }
+    entriesTailRef.current = tail;
+  }
+  // 揭幕完成后才从水位线之后增量加载新内容（加载态已把缓存补到水位线）。
+  const newestEnabled = renderReady;
+  const newestQuery = useConvNewestQuery({
+    projectId,
+    sessionId,
+    descriptor,
+    convTypes,
+    afterIdRef: entriesTailRef,
+    enabled: newestEnabled,
+  });
   const aux = useConvAuxQueries(sessionId);
   const { messages, setMessages, refreshMessages, error: messagesError } = useConvMessagesQuery(sessionId);
   const { liveEvents, absorbLive, resetLive, refreshLive } = useConvLiveQuery({ projectId, sessionId, harness });
@@ -202,12 +286,18 @@ export function useConvThread(deps: {
   useEffect(() => {
     const data = newestQuery.data;
     if (!data) return;
-    setHeadDone(data.headDone && !liveMoreRef.current);
-    setEntries((prev) => mergeNewestPage(prev ?? [], data.page));
+    if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
+    setEntries((prev) => {
+      // 增量返回空 = 水位线之后没有新内容：原样保留现有条目
+      if (data.page.length === 0) return prev ?? [];
+      return mergeNewestPage(prev ?? [], data.page);
+    });
     setError(null);
   }, [newestQuery.data]);
   useEffect(() => {
-    if (newestQuery.error) fail(newestQuery.error);
+    if (!newestQuery.error) return;
+    fail(newestQuery.error);
+    setEntries((prev) => prev ?? []);
   }, [newestQuery.error, fail]);
   useEffect(() => {
     if (messagesError) fail(messagesError);
@@ -218,23 +308,30 @@ export function useConvThread(deps: {
   useEffect(() => {
     if (narrationQuery.segs) mergeNarration(narrationQuery.segs, true);
   }, [narrationQuery.segs, mergeNarration]);
+  // 揭幕闸：缓存读完结案 + 水位线已知 + 缓存到水位线的补齐落定（成功或失败）+
+  // 历史派生面（旁白/命令回显/widget/回退/计划/作答回显）与 live 历史首次落位后
+  // 连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（气泡已激活渲染）。
+  // 只依赖布尔闸：流式期间 entries 持续变化，若把 entries 放进依赖，每次增量都会
+  // 取消并重排双 rAF，高频率事件下蒙版永远等不到连续两帧。revealedFor 按会话记账：
+  // 切会话后旧会话的 rAF 落定不会顶掉新会话。
+  const revealGate =
+    cacheSettled &&
+    watermarkSettled &&
+    catchupSettled &&
+    liveSettled &&
+    narrationQuery.ready &&
+    aux.settled;
   useEffect(() => {
-    if (narrationQuery.ready) setNarrationReady(true);
-  }, [narrationQuery.ready]);
-
-  // 揭幕闸：缓存读完结案 + 旁白首次落位 + live 历史首次落位 + entries 首次落位，
-  // 齐了才开始连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（视口内已激活）。
-  useEffect(() => {
-    if (entries === null || !cacheSettled || !narrationReady || !liveReady || renderReady) return;
+    if (!revealGate || renderReady) return;
     let id2 = 0;
     const id1 = requestAnimationFrame(() => {
-      id2 = requestAnimationFrame(() => setRenderReady(true));
+      id2 = requestAnimationFrame(() => setRevealedFor(sessionId));
     });
     return () => {
       cancelAnimationFrame(id1);
       cancelAnimationFrame(id2);
     };
-  }, [entries, cacheSettled, narrationReady, liveReady, renderReady]);
+  }, [revealGate, renderReady, sessionId]);
 
   // 作答落定即回显：作答不发 UPS、PostToolUse 也没有自己的对话帧（Stop 要等
   // 整轮跑完）——待答面从有到无（作答送达或被摘）就补一拍，用户答完立刻能看到
@@ -275,6 +372,9 @@ export function useConvThread(deps: {
       subscribeSseConnection(() => {
         if (!sseConnected()) return;
         void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
+        // 首屏页首拉若撞上 daemon 重启窗口失败（retry:false），重连沿补拉自愈——
+        // 否则空闲会话没有新帧触发重拉，entries 恒空、蒙版一直不揭。
+        void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
         // 重连沿对账滚动带素材：断流期间的 event.ingested 帧可能漏（素材窗口现
         // 在靠帧直写增量维护），拉一页全量对齐——装饰面，一拍即回。
         void refreshLive();

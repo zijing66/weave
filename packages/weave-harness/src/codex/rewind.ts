@@ -1,7 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
 import type { RewindMark, RewindPoint, RewindSurface } from '../driver.js';
+import { readIncremental, type IncrementalState } from '../shared/transcript-cursor.js';
 import { codexCommandLine } from './plugins.js';
 
 /**
@@ -117,46 +116,87 @@ export function createCodexRevert(deps: { spawnImpl?: SpawnFn } = {}) {
     });
   };
 }
-async function readLines(path: string): Promise<string[]> {
-  const out: string[] = [];
-  const rl = createInterface({
-    input: createReadStream(path, { encoding: 'utf8' }),
-    crlfDelay: Infinity,
-  });
-  try {
-    for await (const line of rl) out.push(line);
-  } catch {
-    return [];
-  } finally {
-    rl.close();
-  }
-  return out;
+interface UserEvent {
+  ordinal: number;
+  at: string | null;
+  text: string | null;
+  turnId: string | null;
 }
 
-/** 该档头行的 `history_base`（非续写档 = null）；解析失败 → null。 */
-async function historyBaseOf(path: string): Promise<HistoryBase | null> {
-  const lines = await readLines(path);
-  if (lines.length === 0) return null;
-  try {
-    const meta = JSON.parse(lines[0]!) as { type?: unknown; payload?: { history_base?: unknown } };
-    if (meta.type !== 'session_meta') return null;
-    const hb = meta.payload?.history_base;
-    return hb && typeof hb === 'object' ? (hb as HistoryBase) : null;
-  } catch {
-    return null;
-  }
+interface FileFacts {
+  lines: number;
+  firstTs: string | null;
+  historyBase: HistoryBase | null;
+  userEvents: UserEvent[];
 }
 
-/** 该档第 N 行（ordinal）时刻；ordinal 从 0 计，越界/坏行 → null。 */
-function tsAt(lines: string[], ordinal: number): string | null {
-  const raw = lines[ordinal];
-  if (raw === undefined) return null;
-  try {
-    const j = JSON.parse(raw) as { timestamp?: unknown };
-    return str(j.timestamp);
-  } catch {
-    return null;
-  }
+interface BranchState {
+  lineCount: number;
+  userEvents: UserEvent[];
+}
+
+const fileFactsStates = new Map<string, IncrementalState<FileFacts>>();
+
+/**
+ * 每个 rollout 档的增量事实账：按字节游标只读新增行，只留回退判定要用的
+ * （首行时间戳 / history_base / UserMessage 序列），不把几十 MB 的行全留在内存。
+ */
+function factsOf(path: string): FileFacts | null {
+  return readIncremental(
+    path,
+    fileFactsStates,
+    () => ({ lines: 0, firstTs: null, historyBase: null, userEvents: [] }),
+    (s, line) => {
+      const ordinal = s.lines++;
+      if (ordinal === 0) {
+        try {
+          const meta = JSON.parse(line) as {
+            type?: unknown;
+            timestamp?: unknown;
+            payload?: { history_base?: unknown };
+          };
+          s.firstTs = str(meta.timestamp);
+          if (meta.type === 'session_meta') {
+            const hb = meta.payload?.history_base;
+            s.historyBase = hb && typeof hb === 'object' ? (hb as HistoryBase) : null;
+          }
+        } catch {
+          // 头行坏：没有首行时间戳与 history_base，照常计行
+        }
+      }
+      if (!line.includes('"UserMessage"')) return;
+      let j: {
+        timestamp?: unknown;
+        payload?: { type?: unknown; turn_id?: unknown; item?: { type?: unknown; content?: unknown } };
+      };
+      try {
+        j = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (j.payload?.type !== 'item_completed' || j.payload.item?.type !== 'UserMessage') return;
+      s.userEvents.push({
+        ordinal,
+        at: str(j.timestamp),
+        text: textOf(j.payload.item.content),
+        turnId: str(j.payload.turn_id),
+      });
+    },
+  );
+}
+
+function appendFacts(branch: BranchState, facts: FileFacts, offset: number): void {
+  branch.lineCount = offset + facts.lines;
+  for (const e of facts.userEvents) branch.userEvents.push({ ...e, ordinal: offset + e.ordinal });
+}
+
+function familyAnchor(transcriptPath: string): { dir: string; stem: string } {
+  const base = transcriptPath.replace(/\.jsonl$/i, '');
+  const slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+  return {
+    dir: slash >= 0 ? transcriptPath.slice(0, slash) : '.',
+    stem: slash >= 0 ? base.slice(slash + 1) : base,
+  };
 }
 
 export const CODEX_REWIND: RewindSurface = {
@@ -164,11 +204,9 @@ export const CODEX_REWIND: RewindSurface = {
     if (!transcriptPath) return null;
     // 主档 = 当前正被写的这份；续写档与其同 threadId、文件名带 `_windowId` 段，
     // 同目录找它的续写兄弟（`<stem>_<hex>.jsonl`，共享 threadId 段）。
-    const base = transcriptPath.replace(/\.jsonl$/i, '');
-    const slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
-    const dir = slash >= 0 ? transcriptPath.slice(0, slash) : '.';
-    const stem = slash >= 0 ? base.slice(slash + 1) : base;
-    return walk(dir, stem);
+    const { dir, stem } = familyAnchor(transcriptPath);
+    const walked = await walkFamily(dir, stem, false);
+    return walked ? walked.marks : null;
   },
 
   /**
@@ -178,29 +216,14 @@ export const CODEX_REWIND: RewindSurface = {
    */
   async sessionRewindPoints({ transcriptPath }) {
     if (!transcriptPath) return null;
-    const base = transcriptPath.replace(/\.jsonl$/i, '');
-    const slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
-    const dir = slash >= 0 ? transcriptPath.slice(0, slash) : '.';
-    const stem = slash >= 0 ? base.slice(slash + 1) : base;
-    const branch = await branchLines(dir, stem);
-    if (branch === null) return null;
+    const { dir, stem } = familyAnchor(transcriptPath);
+    const walked = await walkFamily(dir, stem, true);
+    if (!walked) return null;
     const out: RewindPoint[] = [];
-    for (const raw of branch) {
-      if (!raw.includes('"UserMessage"')) continue;
-      let j: {
-        timestamp?: unknown;
-        payload?: { type?: unknown; turn_id?: unknown; item?: { type?: unknown; content?: unknown } };
-      };
-      try {
-        j = JSON.parse(raw);
-      } catch {
-        continue;
+    for (const e of walked.branch.userEvents) {
+      if (e.at && e.text) {
+        out.push({ index: out.length, text: e.text, at: e.at, ...(e.turnId ? { turnId: e.turnId } : {}) });
       }
-      if (j.payload?.type !== 'item_completed' || j.payload.item?.type !== 'UserMessage') continue;
-      const at = str(j.timestamp);
-      const text = textOf(j.payload.item.content);
-      const turnId = str(j.payload.turn_id);
-      if (at && text) out.push({ index: out.length, text, at, ...(turnId ? { turnId } : {}) });
     }
     return out;
   },
@@ -229,11 +252,15 @@ function textOf(content: unknown): string | null {
 }
 
 /**
- * 家族档（主档 + 同 threadId 续写档）按时间序重放出的**当前分支行账**：
- * 续写档的 `history_base.end_ordinal_exclusive` 是对前档的截断点——分支账先裁到
- * 该处再拼上续写档。读不到目录 / 家族空 → null；途中不抛。
+ * 家族档（主档 + 同 threadId 续写档）按时间序重放出的**当前分支**：续写档的
+ * `history_base.end_ordinal_exclusive` 是对前档的截断点——分支账先裁到该处再拼
+ * 上续写档。读不到目录 → null；途中不抛。
  */
-async function branchLines(dir: string, stem: string): Promise<string[] | null> {
+async function walkFamily(
+  dir: string,
+  stem: string,
+  truncate: boolean,
+): Promise<{ marks: RewindMark[]; branch: BranchState } | null> {
   const fs = await import('node:fs/promises');
   let names: string[];
   try {
@@ -246,97 +273,41 @@ async function branchLines(dir: string, stem: string): Promise<string[] | null> 
     .filter((n) => n.endsWith('.jsonl') && (n === `${stem}.jsonl` || n.startsWith(`${stem}_`)))
     .sort(); // 文件名自带时间戳，字典序 = 时间序
   if (family.length === 0) return null;
-  let branch: string[] = [];
-  for (const name of family) {
-    const path = `${dir}/${name}`;
-    const lines = await readLines(path);
-    if (lines.length === 0) continue;
-    const hb = name === `${stem}.jsonl` ? null : await historyBaseOf(path);
-    if (!hb) {
-      if (name !== `${stem}.jsonl`) continue; // 认不出的旁支文件不碰
-      branch = branch.concat(lines);
-      continue;
-    }
-    const cut = num(hb.end_ordinal_exclusive);
-    if (cut === null || cut < 0 || cut > branch.length) {
-      branch = branch.concat(lines);
-      continue; // 截断点对不上前档（档序被外力打乱等）：不猜，跳过
-    }
-    branch = branch.slice(0, cut).concat(lines);
-  }
-  return branch;
-}
-
-async function walk(dir: string, stem: string): Promise<RewindMark[] | null> {
-  const family = await familyOf(dir, stem);
-  if (family === null) return null;
   const marks: RewindMark[] = [];
-  /** 当前分支的累计行账：续写档的 history_base 拿它判亏空、boundaryAt 从它倒找。 */
-  let branch: string[] = [];
-  for (const { name, lines } of family) {
-    const path = `${dir}/${name}`;
-    const hb = name === `${stem}.jsonl` ? null : await historyBaseOf(path);
+  let branch: BranchState = { lineCount: 0, userEvents: [] };
+  for (const name of family) {
+    const facts = factsOf(`${dir}/${name}`);
+    if (!facts || facts.lines === 0) continue;
+    const hb = name === `${stem}.jsonl` ? null : facts.historyBase;
     if (!hb) {
       if (name !== `${stem}.jsonl`) continue; // 认不出的旁支文件不碰
-      branch = branch.concat(lines);
+      appendFacts(branch, facts, branch.lineCount);
       continue;
     }
     const cut = num(hb.end_ordinal_exclusive);
-    if (cut === null || cut < 0 || cut > branch.length) {
-      branch = branch.concat(lines);
+    if (cut === null || cut < 0 || cut > branch.lineCount) {
+      appendFacts(branch, facts, branch.lineCount);
       continue; // 截断点对不上前档（档序被外力打乱等）：不猜，跳过
     }
     // boundaryAt：截断点之前**最后一条** UserMessage 的时刻——被退掉的第一条
-    // prompt 在它之后。倒序找 `item_completed` 的 UserMessage（与 edits/images 同族）。
+    // prompt 在它之后。
     let boundaryAt: string | null = null;
-    for (let i = cut - 1; i >= 0; i--) {
-      const raw = branch[i]!;
-      if (!raw.includes('"UserMessage"')) continue;
-      try {
-        const j = JSON.parse(raw) as {
-          timestamp?: unknown;
-          payload?: { type?: unknown; item?: { type?: unknown } };
-        };
-        if (
-          j.payload?.type === 'item_completed' &&
-          j.payload.item?.type === 'UserMessage' &&
-          str(j.timestamp)
-        ) {
-          boundaryAt = str(j.timestamp);
-          break;
-        }
-      } catch {
-        continue;
+    for (let i = branch.userEvents.length - 1; i >= 0; i--) {
+      const e = branch.userEvents[i]!;
+      if (e.ordinal >= cut) continue;
+      if (e.at) {
+        boundaryAt = e.at;
+        break;
       }
     }
-    const at = tsAt(lines, 0); // 续写档头行 timestamp = 新分支起点
+    const at = facts.firstTs; // 续写档头行 timestamp = 新分支起点
     if (at) marks.push({ at, boundaryAt });
-    // 续写档自己也成为「当前分支」的账，行位累加
-    branch = branch.concat(lines);
+    if (truncate) {
+      branch = { lineCount: cut, userEvents: branch.userEvents.filter((e) => e.ordinal < cut) };
+      appendFacts(branch, facts, cut);
+    } else {
+      appendFacts(branch, facts, branch.lineCount);
+    }
   }
-  return marks;
-}
-
-/** 家族档清单（名称 + 行账），文件名时间序；读不到 → null。 */
-async function familyOf(
-  dir: string,
-  stem: string,
-): Promise<Array<{ name: string; lines: string[] }> | null> {
-  const fs = await import('node:fs/promises');
-  let names: string[];
-  try {
-    names = await fs.readdir(dir);
-  } catch {
-    return null;
-  }
-  const family = names
-    .filter((n) => n.endsWith('.jsonl') && (n === `${stem}.jsonl` || n.startsWith(`${stem}_`)))
-    .sort();
-  if (family.length === 0) return null;
-  const out: Array<{ name: string; lines: string[] }> = [];
-  for (const name of family) {
-    const lines = await readLines(`${dir}/${name}`);
-    if (lines.length > 0) out.push({ name, lines });
-  }
-  return out;
+  return { marks, branch };
 }

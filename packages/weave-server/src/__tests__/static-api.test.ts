@@ -136,6 +136,74 @@ describe('daemon server — /api prefix, hooks listing, static hosting', () => {
     expect(((await missing.json()) as { events: unknown[] }).events).toHaveLength(0);
   });
 
+  it('GET /projects/:id/hooks?sessionId=&afterId= 只返回游标之后的新事件', async () => {
+    const first = hookEvents.insert({
+      projectId,
+      source: 'claude',
+      eventType: 'UserPromptSubmit',
+      sessionId: 's3',
+      payload: '{}',
+    });
+    hookEvents.insert({
+      projectId,
+      source: 'claude',
+      eventType: 'Stop',
+      sessionId: 's3',
+      payload: '{}',
+    });
+    const res = await fetch(
+      `http://127.0.0.1:${port}/projects/${projectId}/hooks?sessionId=s3&afterId=${first}`,
+    );
+    const data = (await res.json()) as { events: Array<{ eventType: string }> };
+    expect(data.events.map((e) => e.eventType)).toEqual(['Stop']);
+  });
+
+  it('GET /projects/:id/hooks?sessionId=&watermark=1 返回最新对话事件 id', async () => {
+    hookEvents.insert({
+      projectId,
+      source: 'claude',
+      eventType: 'UserPromptSubmit',
+      sessionId: 's4',
+      payload: '{}',
+    });
+    const stop = hookEvents.insert({
+      projectId,
+      source: 'claude',
+      eventType: 'Stop',
+      sessionId: 's4',
+      payload: '{}',
+    });
+    hookEvents.insert({
+      projectId,
+      source: 'claude',
+      eventType: 'PostToolUse',
+      sessionId: 's4',
+      payload: '{}',
+    });
+    const res = await fetch(
+      `http://127.0.0.1:${port}/projects/${projectId}/hooks?sessionId=s4&watermark=1&types=UserPromptSubmit,Stop`,
+    );
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { watermark: number | null };
+    expect(data.watermark).toBe(stop);
+    const empty = await fetch(
+      `http://127.0.0.1:${port}/projects/${projectId}/hooks?sessionId=nope&watermark=1&types=UserPromptSubmit,Stop`,
+    );
+    expect(((await empty.json()) as { watermark: number | null }).watermark).toBeNull();
+    const missing = await fetch(
+      `http://127.0.0.1:${port}/projects/${projectId}/hooks?watermark=1`,
+    );
+    expect(missing.status).toBe(400);
+    const noTypes = await fetch(
+      `http://127.0.0.1:${port}/projects/${projectId}/hooks?sessionId=s4&watermark=1`,
+    );
+    expect(noTypes.status).toBe(400);
+    const badCursor = await fetch(
+      `http://127.0.0.1:${port}/projects/${projectId}/hooks?sessionId=s4&afterId=abc`,
+    );
+    expect(badCursor.status).toBe(400);
+  });
+
   it('serves index.html at the root (SPA entrypoint)', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/`);
     expect(res.status).toBe(200);

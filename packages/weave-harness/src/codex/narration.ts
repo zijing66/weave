@@ -1,6 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
 import type { NarrationSurface, NarrationText } from '../driver.js';
+import { readIncremental, type IncrementalState } from '../shared/transcript-cursor.js';
 
 /**
  * 旁白（codex）：模型在一轮里的全部 assistant 正文——hook 域只有 Stop 的
@@ -9,26 +8,17 @@ import type { NarrationSurface, NarrationText } from '../driver.js';
  * rollout 的 assistant 输出 = `event_msg` 条目 `payload.type ===
  * 'AgentMessage'` 的 `payload.message`（与 images 面同一条目族；`UserMessage`
  * 是用户侧、`AgentMessage` 是模型侧）。文本原样保留，时刻取条目 timestamp。
+ *
+ * 按字节游标增量累积：rollout append-only，每拍只读新增那截。
  */
+const narrationStates = new Map<string, IncrementalState<NarrationText[]>>();
+
 export const CODEX_NARRATION: NarrationSurface = {
   async sessionNarration({ transcriptPath }) {
-    if (!transcriptPath) return null;
-    const out: NarrationText[] = [];
-    const rl = createInterface({
-      input: createReadStream(transcriptPath, { encoding: 'utf8' }),
-      crlfDelay: Infinity,
+    return readIncremental(transcriptPath, narrationStates, () => [], (out, line) => {
+      const seg = parseLine(line);
+      if (seg) out.push(seg);
     });
-    try {
-      for await (const line of rl) {
-        const seg = parseLine(line);
-        if (seg) out.push(seg);
-      }
-    } catch {
-      return null;
-    } finally {
-      rl.close();
-    }
-    return out;
   },
   lineParser: parseLine,
 };

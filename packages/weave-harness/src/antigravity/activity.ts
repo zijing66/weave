@@ -1,10 +1,11 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type {
   ActivityAgentRow,
   ActivitySurface,
   NarrationText,
 } from '../driver.js';
+import { readIncremental, readNewLines, transcriptSize, type IncrementalState, type LineCursor } from '../shared/transcript-cursor.js';
 import { agyHome } from './home.js';
 
 /**
@@ -47,72 +48,77 @@ function mtimeOf(path: string): string | null {
   }
 }
 
+interface SpawnReceiptRow {
+  agentId: string;
+  transcriptPath: string | null;
+  at: string | null;
+}
+
+const receiptStates = new Map<string, IncrementalState<{ rows: SpawnReceiptRow[]; seen: Set<string> }>>();
+
 /**
- * 从父转录全文扫出生回执。转录 append-only，逐行 JSON；GENERIC 行的 content 里
- * 回执头后跟一个多行 JSON 对象——按行累积到花括号配平再 parse。
+ * 从父转录扫出生回执（字节游标增量累积）。转录 append-only，逐行 JSON；GENERIC
+ * 行的 content 里回执头后跟一个多行 JSON 对象——按行累积到花括号配平再 parse。
  */
-function spawnReceiptsOf(transcriptPath: string): Array<{ agentId: string; transcriptPath: string | null; at: string | null }> {
-  let raw: string;
-  try {
-    raw = readFileSync(transcriptPath, 'utf8');
-  } catch {
-    return [];
-  }
-  const out: Array<{ agentId: string; transcriptPath: string | null; at: string | null }> = [];
-  const seen = new Set<string>();
-  for (const line of raw.split('\n')) {
-    if (!line.includes('"GENERIC"') || !line.includes(SPAWN_RECEIPT)) continue;
-    let entry: { type?: string; created_at?: string; content?: string };
-    try {
-      entry = JSON.parse(line) as typeof entry;
-    } catch {
-      continue;
-    }
-    if (entry.type !== 'GENERIC') continue;
-    const content = typeof entry.content === 'string' ? entry.content : '';
-    const head = content.indexOf(SPAWN_RECEIPT);
-    if (head < 0) continue;
-    const brace = content.indexOf('{', head);
-    if (brace < 0) continue;
-    // 花括号配平截出 JSON 块（回执块里无字符串花括号陷阱，深度计数足够）
-    let depth = 0;
-    let end = -1;
-    for (let i = brace; i < content.length; i++) {
-      if (content[i] === '{') depth++;
-      else if (content[i] === '}') {
-        depth--;
-        if (depth === 0) {
-          end = i;
-          break;
+function spawnReceiptsOf(transcriptPath: string): SpawnReceiptRow[] {
+  const state = readIncremental(
+    transcriptPath,
+    receiptStates,
+    () => ({ rows: [], seen: new Set<string>() }),
+    (s, line) => {
+      if (!line.includes('"GENERIC"') || !line.includes(SPAWN_RECEIPT)) return;
+      let entry: { type?: string; created_at?: string; content?: string };
+      try {
+        entry = JSON.parse(line) as typeof entry;
+      } catch {
+        return;
+      }
+      if (entry.type !== 'GENERIC') return;
+      const content = typeof entry.content === 'string' ? entry.content : '';
+      const head = content.indexOf(SPAWN_RECEIPT);
+      if (head < 0) return;
+      const brace = content.indexOf('{', head);
+      if (brace < 0) return;
+      // 花括号配平截出 JSON 块（回执块里无字符串花括号陷阱，深度计数足够）
+      let depth = 0;
+      let end = -1;
+      for (let i = brace; i < content.length; i++) {
+        if (content[i] === '{') depth++;
+        else if (content[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
         }
       }
-    }
-    if (end < 0) continue;
-    let receipt: SpawnReceipt;
-    try {
-      receipt = JSON.parse(content.slice(brace, end + 1)) as SpawnReceipt;
-    } catch {
-      continue;
-    }
-    const cid = str(receipt.conversationId);
-    if (!cid || seen.has(cid)) continue;
-    seen.add(cid);
-    // logAbsoluteUri = file:/// URL 指向子转录；路径判据以「brain/<子uuid>/」下的
-    // 同名文件为准（URI 的盘符大小写/斜杠方向随宿主，归一后再信）。
-    const logUri = str(receipt.logAbsoluteUri);
-    let subPath: string | null = null;
-    if (logUri && logUri.startsWith('file:///')) {
-      const candidate = decodeURIComponent(logUri.slice('file:///'.length)).replace(/\//g, '\\');
-      const norm = candidate.toLowerCase();
-      const brainSeg = norm.indexOf('\\brain\\');
-      if (brainSeg >= 0) {
-        subPath = join(agyHome(), 'brain', candidate.slice(brainSeg + '\\brain\\'.length));
+      if (end < 0) return;
+      let receipt: SpawnReceipt;
+      try {
+        receipt = JSON.parse(content.slice(brace, end + 1)) as SpawnReceipt;
+      } catch {
+        return;
       }
-    }
-    if (!subPath) subPath = join(agyHome(), 'brain', cid, '.system_generated', 'logs', 'transcript.jsonl');
-    out.push({ agentId: cid, transcriptPath: subPath, at: str(entry.created_at) });
-  }
-  return out;
+      const cid = str(receipt.conversationId);
+      if (!cid || s.seen.has(cid)) return;
+      s.seen.add(cid);
+      // logAbsoluteUri = file:/// URL 指向子转录；路径判据以「brain/<子uuid>/」下的
+      // 同名文件为准（URI 的盘符大小写/斜杠方向随宿主，归一后再信）。
+      const logUri = str(receipt.logAbsoluteUri);
+      let subPath: string | null = null;
+      if (logUri && logUri.startsWith('file:///')) {
+        const candidate = decodeURIComponent(logUri.slice('file:///'.length)).replace(/\//g, '\\');
+        const norm = candidate.toLowerCase();
+        const brainSeg = norm.indexOf('\\brain\\');
+        if (brainSeg >= 0) {
+          subPath = join(agyHome(), 'brain', candidate.slice(brainSeg + '\\brain\\'.length));
+        }
+      }
+      if (!subPath) subPath = join(agyHome(), 'brain', cid, '.system_generated', 'logs', 'transcript.jsonl');
+      s.rows.push({ agentId: cid, transcriptPath: subPath, at: str(entry.created_at) });
+    },
+  );
+  return state?.rows ?? [];
 }
 
 export const ANTIGRAVITY_ACTIVITY: ActivitySurface = {
@@ -143,38 +149,13 @@ export const ANTIGRAVITY_ACTIVITY: ActivitySurface = {
 
   async agentTranscript({ transcriptPath, offset }) {
     // 子转录与主转录同文法（行形一致），增量读 + PLANNER_RESPONSE 正文段。
-    const size = ((): number | null => {
-      try {
-        return statSync(transcriptPath).size;
-      } catch {
-        return null;
-      }
-    })();
+    const size = transcriptSize(transcriptPath);
     if (size === null) return null;
-    let cur = offset ?? 0;
-    if (size < cur) cur = 0;
-    if (size === cur) return { segs: [], nextOffset: null };
-    let text: string;
-    try {
-      const buf = Buffer.alloc(size - cur);
-      const { openSync, readSync, closeSync } = await import('node:fs');
-      const fd = openSync(transcriptPath, 'r');
-      try {
-        readSync(fd, buf, 0, buf.length, cur);
-      } finally {
-        closeSync(fd);
-      }
-      text = buf.toString('utf8');
-    } catch {
-      return null;
-    }
-    const nl = text.lastIndexOf('\n');
-    const complete = nl >= 0 ? text.slice(0, nl) : '';
-    // nextOffset 是字节位（readSync position / statSync size 同量纲）——中文行
-    // 的字符位 ≠ 字节位，按完整段（含换行）的字节数推进。
-    const nextOffset = nl >= 0 ? cur + Buffer.byteLength(text.slice(0, nl + 1), 'utf8') : null;
+    const cur: LineCursor = { offset: offset ?? 0 };
+    const lines = readNewLines(transcriptPath, cur, size);
+    if (lines === null) return null;
     const segs: NarrationText[] = [];
-    for (const line of complete.split('\n')) {
+    for (const line of lines) {
       if (!line.includes('"PLANNER_RESPONSE"')) continue;
       let entry: { type?: string; created_at?: string; content?: string };
       try {
@@ -187,7 +168,7 @@ export const ANTIGRAVITY_ACTIVITY: ActivitySurface = {
       if (!body.trim()) continue;
       segs.push({ at: typeof entry.created_at === 'string' ? entry.created_at : null, text: body });
     }
-    return { segs, nextOffset };
+    return { segs, nextOffset: lines.length > 0 ? cur.offset : null };
   },
 
   async shellOutput() {

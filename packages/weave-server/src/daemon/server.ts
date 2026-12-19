@@ -340,16 +340,40 @@ async function handleRequest(
     }
     const limit = clampLimit(url.searchParams.get('limit'));
     const sessionId = url.searchParams.get('sessionId');
-    const beforeIdRaw = url.searchParams.get('beforeId');
-    const beforeId = beforeIdRaw ? Number(beforeIdRaw) : undefined;
+    const parseCursor = (raw: string | null): number | undefined | null => {
+      if (raw === null || raw === '') return undefined;
+      const n = Number(raw);
+      return Number.isInteger(n) && n > 0 ? n : null;
+    };
+    const beforeId = parseCursor(url.searchParams.get('beforeId'));
+    const afterId = parseCursor(url.searchParams.get('afterId'));
+    if (beforeId === null || afterId === null) {
+      sendJson(res, 400, { error: 'beforeId/afterId must be positive integers' });
+      return;
+    }
     const types = (url.searchParams.get('types') ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    // 对话水位线：打开对话框那一刻该会话最新的对话事件 id（无 = null）。轻量读，
+    // 不走随后的补图/来源解析副作用；必须带 types（水位线按对话事件类型算）。
+    if (url.searchParams.get('watermark') === '1') {
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'sessionId required' });
+        return;
+      }
+      if (types.length === 0) {
+        sendJson(res, 400, { error: 'types required' });
+        return;
+      }
+      const rows = deps.hookEvents.listBySession(sessionId, 1, undefined, types);
+      sendJson(res, 200, { watermark: rows[0]?.id ?? null });
+      return;
+    }
     // sessionId 过滤语义（任务视图按会话画事件链）：projectId 仅作鉴权锚点——
     // 会话可能采集到跨项目事件，双条件过滤会丢事件。
     if (sessionId) {
-      const events = deps.hookEvents.listBySession(sessionId, limit ?? 300, beforeId, types);
+      const events = deps.hookEvents.listBySession(sessionId, limit ?? 300, beforeId, types, afterId);
       // 消息随附图（对话气泡缩略图）：挂在开轮事件上，逐行带回。
       let images = deps.uploads?.imagesBySession(sessionId);
       // 终端里粘的图只在转录里（hook 只有 `[Image #N]` 占位）：缺图就补采一次。

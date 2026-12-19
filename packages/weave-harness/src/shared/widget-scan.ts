@@ -27,18 +27,17 @@ export interface WidgetScanShapes {
   resultOf?: (line: string, calls: Map<string, WidgetCallRow>) => void;
 }
 
-/**
- * 扫描 widget 载体调用（时间序）。读不到 / 半路出错 → null（不猜）；
- * 同 callId 重放去重（先到者胜）。
- */
-export async function scanWidgetCalls(
-  lines: AsyncIterable<string>,
-  shapes: WidgetScanShapes,
-): Promise<WidgetCallRow[] | null> {
+export interface WidgetScanner {
+  feed(line: string): void;
+  rows(): WidgetCallRow[];
+}
+
+/** 有状态扫描器：逐行喂入、累积候选（增量读跨拍复用同一份状态）。 */
+export function createWidgetScanner(shapes: WidgetScanShapes): WidgetScanner {
   const calls = new Map<string, WidgetCallRow>();
-  try {
-    for await (const line of lines) {
-      if (!shapes.lineProbe(line)) continue;
+  return {
+    feed(line) {
+      if (!shapes.lineProbe(line)) return;
       const call = shapes.callOf(line);
       if (call && !calls.has(call.callId)) {
         calls.set(call.callId, {
@@ -49,9 +48,24 @@ export async function scanWidgetCalls(
         });
       }
       shapes.resultOf?.(line, calls);
-    }
+    },
+    rows: () => [...calls.values()],
+  };
+}
+
+/**
+ * 扫描 widget 载体调用（时间序）。读不到 / 半路出错 → null（不猜）；
+ * 同 callId 重放去重（先到者胜）。
+ */
+export async function scanWidgetCalls(
+  lines: AsyncIterable<string>,
+  shapes: WidgetScanShapes,
+): Promise<WidgetCallRow[] | null> {
+  const scanner = createWidgetScanner(shapes);
+  try {
+    for await (const line of lines) scanner.feed(line);
   } catch {
     return null; // 读到一半断了（文件被清、编码坏了）：不交半份
   }
-  return [...calls.values()];
+  return scanner.rows();
 }

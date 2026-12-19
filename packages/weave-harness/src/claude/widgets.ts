@@ -1,8 +1,7 @@
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
 import type { WidgetCallRow, WidgetRef, WidgetsSurface } from '../driver.js';
-import { scanWidgetCalls, type WidgetScanShapes } from '../shared/widget-scan.js';
+import { createWidgetScanner, type WidgetScanShapes, type WidgetScanner } from '../shared/widget-scan.js';
 import { capFields } from '../shared/json-cap.js';
+import { readIncremental, type IncrementalState } from '../shared/transcript-cursor.js';
 
 /**
  * 会话 widget 面（claude）：转录 tool_use / tool_result part 里 `mcp__` 形的
@@ -78,19 +77,18 @@ const shapes: WidgetScanShapes = {
   },
 };
 
+const widgetStates = new Map<string, IncrementalState<WidgetScanner>>();
+
 export const CLAUDE_WIDGETS: WidgetsSurface = {
   harness: 'claude',
   async sessionWidgets({ transcriptPath }) {
-    if (!transcriptPath) return null;
-    const lines = createInterface({
-      input: createReadStream(transcriptPath, { encoding: 'utf8' }),
-      crlfDelay: Infinity,
-    });
-    try {
-      return await scanWidgetCalls(lines, shapes);
-    } finally {
-      lines.close();
-    }
+    const scanner = readIncremental(
+      transcriptPath,
+      widgetStates,
+      () => createWidgetScanner(shapes),
+      (s, line) => s.feed(line),
+    );
+    return scanner ? scanner.rows() : null;
   },
 };
 

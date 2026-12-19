@@ -1,5 +1,5 @@
 import type { NarrationSurface, NarrationText } from '../driver.js';
-import { readNewLines, transcriptSize, type LineCursor } from './transcript-cursor.js';
+import { readNewLinesEach, transcriptSize, type LineCursor } from '../shared/transcript-cursor.js';
 
 /**
  * 旁白（claude）：模型在一轮里的全部 assistant 正文——hook 域只有 Stop 的
@@ -40,12 +40,11 @@ export const CLAUDE_NARRATION: NarrationSurface = {
       entry.segs = [];
       entry.parser = turnAwareParser();
     }
-    const lines = readNewLines(transcriptPath, entry.cur, size);
-    if (lines === null) return null;
-    for (const line of lines) {
+    const ok = readNewLinesEach(transcriptPath, entry.cur, size, (line) => {
       const seg = entry.parser(line);
       if (seg) entry.segs.push(seg);
-    }
+    });
+    if (!ok) return null;
     if (cursors.size >= CURSOR_MAX) {
       const oldest = cursors.keys().next().value;
       if (oldest !== undefined) cursors.delete(oldest);
@@ -114,7 +113,12 @@ function parseLine(line: string): NarrationText | null {
 export function turnAwareParser(): (line: string) => NarrationText | null {
   let lastTurn: { promptIndex?: number; turnIndex?: number } | undefined;
   return (line: string) => {
-    if (!line.includes('"type":')) return null;
+    if (
+      !line.includes('"type":"assistant"') &&
+      !(line.includes('"type":"user"') && line.includes('"turnOrigin":"human"'))
+    ) {
+      return null;
+    }
     let entry: Record<string, unknown>;
     try {
       entry = JSON.parse(line) as Record<string, unknown>;

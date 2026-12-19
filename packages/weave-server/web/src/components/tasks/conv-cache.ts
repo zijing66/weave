@@ -28,18 +28,33 @@ const keepLiveEntry = (e: ConvEntry): boolean =>
   e.live !== true || e.toolCall === true || e.agentReply === true;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+/** 缓存是加速不是功能：open 被阻塞（onblocked）或长时间不回调时必须落定 null，
+ *  否则所有缓存读写连同首屏揭幕闸一起永久挂起。 */
+const CONV_DB_OPEN_TIMEOUT_MS = 3000;
 function convDb(): Promise<IDBDatabase | null> {
   dbPromise ??= new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') return resolve(null);
+    let done = false;
+    const finish = (db: IDBDatabase | null): void => {
+      if (done) {
+        db?.close();
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = setTimeout(() => finish(null), CONV_DB_OPEN_TIMEOUT_MS);
     try {
-      if (typeof indexedDB === 'undefined') return resolve(null);
       const req = indexedDB.open(CONV_DB, 1);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(CONV_STORE)) req.result.createObjectStore(CONV_STORE);
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
   return dbPromise;
@@ -128,25 +143,30 @@ export async function readConvCache(sessionId: string): Promise<ConvEntry[] | nu
       .sort((a, b) => tailEventIdOf(a.key) - tailEventIdOf(b.key));
   });
   if (!chunks || chunks.length === 0) return null;
-  // 播种签名账：读回时记下盘上现存块的签名——重载后的首写才能按签名对账、
-  // 并删掉上一版页面留下的陈旧键（签名账是模块态，重载即空）。
-  const sigs = new Map<string, string>();
-  for (const c of chunks) sigs.set(c.key, chunkSigOf(c.chunk.entries));
-  chunkSigs.set(sessionId, sigs);
-  const seen = new Set<string>();
-  const out: ConvEntry[] = [];
-  for (const { chunk } of chunks) {
-    for (const e of chunk.entries) {
-      if (!keepLiveEntry(e)) continue;
-      if (seen.has(e.key)) continue;
-      seen.add(e.key);
-      out.push(e);
+  // 坏块/旧形状不能把读缓存变成 reject：调用方靠它落定首屏揭幕闸。
+  try {
+    // 播种签名账：读回时记下盘上现存块的签名——重载后的首写才能按签名对账、
+    // 并删掉上一版页面留下的陈旧键（签名账是模块态，重载即空）。
+    const sigs = new Map<string, string>();
+    for (const c of chunks) sigs.set(c.key, chunkSigOf(c.chunk.entries));
+    chunkSigs.set(sessionId, sigs);
+    const seen = new Set<string>();
+    const out: ConvEntry[] = [];
+    for (const { chunk } of chunks) {
+      for (const e of chunk.entries) {
+        if (!keepLiveEntry(e)) continue;
+        if (seen.has(e.key)) continue;
+        seen.add(e.key);
+        out.push(e);
+      }
     }
+    // 旁白条目（无 eventId 的补采段）不按事件序、按时刻归位：块序拼回只保证
+    // 事件段单调，旁白夹在中间，读回来重排一次才与写盘前的 entries 同序。
+    out.sort((a, b) => (a.eventId !== undefined && b.eventId !== undefined ? 0 : Date.parse(a.at) - Date.parse(b.at)));
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
   }
-  // 旁白条目（无 eventId 的补采段）不按事件序、按时刻归位：块序拼回只保证
-  // 事件段单调，旁白夹在中间，读回来重排一次才与写盘前的 entries 同序。
-  out.sort((a, b) => (a.eventId !== undefined && b.eventId !== undefined ? 0 : Date.parse(a.at) - Date.parse(b.at)));
-  return out.length > 0 ? out : null;
 }
 
 function tailEventIdOf(key: string): number {

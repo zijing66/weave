@@ -1,13 +1,15 @@
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
 import type { NarrationSurface, NarrationText } from '../driver.js';
+import { readIncremental, type IncrementalState } from '../shared/transcript-cursor.js';
 
 /**
  * 旁白（antigravity）：模型在一轮里的全部 assistant 正文——hook 域只有 Stop 一
  * 个事件、不带最终消息文本，中间输出只在 transcript.jsonl 的 `PLANNER_RESPONSE`
  * 行（行形 1.5.24 实测：`{step_index, source:'MODEL', type:'PLANNER_RESPONSE',
  * status, created_at, model, content}`）。GENERIC 行是工具/错误明细，不进旁白。
+ *
+ * 按字节游标增量累积：transcript append-only，每拍只读新增那截。
  */
+const narrationStates = new Map<string, IncrementalState<NarrationText[]>>();
 
 /** 一行 transcript → 一段旁白（全量读与增量监视共用这份文法）。 */
 export function narrationOfLine(line: string): NarrationText | null {
@@ -30,23 +32,10 @@ export function narrationOfLine(line: string): NarrationText | null {
 
 export const ANTIGRAVITY_NARRATION: NarrationSurface = {
   async sessionNarration({ transcriptPath }) {
-    if (!transcriptPath) return null;
-    const out: NarrationText[] = [];
-    const rl = createInterface({
-      input: createReadStream(transcriptPath, { encoding: 'utf8' }),
-      crlfDelay: Infinity,
+    return readIncremental(transcriptPath, narrationStates, () => [], (out, line) => {
+      const seg = narrationOfLine(line);
+      if (seg) out.push(seg);
     });
-    try {
-      for await (const line of rl) {
-        const seg = narrationOfLine(line);
-        if (seg) out.push(seg);
-      }
-    } catch {
-      return null;
-    } finally {
-      rl.close();
-    }
-    return out;
   },
   lineParser: narrationOfLine,
 };

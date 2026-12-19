@@ -62,6 +62,10 @@ describe('data layer', () => {
       ids[0],
     ]);
     expect(hooks.listBySession('s2', 300, undefined, ['UserPromptSubmit'])).toHaveLength(2);
+    // 增量游标：只取 afterId 之后的（缓存偏移量之后的新内容）
+    expect(hooks.listBySession('s2', 300, undefined, ['UserPromptSubmit'], ids[0]!).map((e) => e.id)).toEqual([
+      ids[3],
+    ]);
     db.close();
   });
 

@@ -11,7 +11,7 @@ import type {
   ActivityTaskRow,
   NarrationText,
 } from '../driver.js';
-import { readNewLines, readTail, transcriptSize, type LineCursor } from './transcript-cursor.js';
+import { readNewLines, readTail, transcriptSize, type LineCursor } from '../shared/transcript-cursor.js';
 import { assistantTextOf } from './narration.js';
 
 /**

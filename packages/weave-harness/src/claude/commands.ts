@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { CommandExecution, CommandsSurface, HarnessCommand } from '../driver.js';
 import { execCli as claudeExec, type PluginExecutor } from './plugins.js';
 import { cachedInitProbe, probeInit } from './init-probe.js';
-import { readNewLines, transcriptSize, type LineCursor } from './transcript-cursor.js';
+import { readNewLines, transcriptSize, type LineCursor } from '../shared/transcript-cursor.js';
 
 /**
  * Claude Code 的斜杠命令：`/` 提示的候选清单 + 命令执行的返显。

@@ -230,16 +230,22 @@ export const messageApi = {
       (r) => r.questions,
     ),
   /** 阻塞提问前模型写下的说明（转录里认的；没在提问 / 没写字 = null）。 */
-  sessionPreQuestion: (sessionId: string): Promise<{ at: string; text: string } | null> =>
+  sessionPreQuestion: (
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ at: string; text: string } | null> =>
     apiFetch<{ preQuestion: { at: string; text: string } | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/pre-question`,
+      signal ? { signal } : undefined,
     ).then((r) => r.preQuestion),
   /** 用户的作答回显（阻塞问答落定笔里解析的；无该面 = 空表）。 */
   sessionAnswers: (
     sessionId: string,
+    signal?: AbortSignal,
   ): Promise<Array<{ at: string; question: string; answer: string }>> =>
     apiFetch<{ answers: Array<{ at: string; question: string; answer: string }> }>(
       `/sessions/${encodeURIComponent(sessionId)}/answers`,
+      signal ? { signal } : undefined,
     ).then((r) => r.answers ?? []),
   /** 路径解析（气泡里识别出的路径，点击时验证 + 定基）：相对路径按会话 cwd 解析，
    *  stat 后回绝对路径与形态；不存在 404。 */
@@ -269,14 +275,19 @@ export const messageApi = {
     return { ok: true, local: true };
   },
   /** 旁白：模型在一轮里的全部 assistant 正文（转录里认的；无该面 / 读不到 = null）。 */
-  sessionNarration: (sessionId: string): Promise<NarrationSeg[] | null> =>
+  sessionNarration: (sessionId: string, signal?: AbortSignal): Promise<NarrationSeg[] | null> =>
     apiFetch<{ supported: boolean; narration: NarrationSeg[] | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/narration`,
+      signal ? { signal } : undefined,
     ).then((r) => r.narration),
   /** 对话回退锚点（宿主 rewind 在转录里留的；无该面 / 读不到 = null）。 */
-  sessionRewinds: (sessionId: string): Promise<Array<{ at: string; boundaryAt: string | null }> | null> =>
+  sessionRewinds: (
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<Array<{ at: string; boundaryAt: string | null }> | null> =>
     apiFetch<{ supported: boolean; rewinds: Array<{ at: string; boundaryAt: string | null }> | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/rewinds`,
+      signal ? { signal } : undefined,
     ).then((r) => r.rewinds),
   /** 远程作答：整 call 一次提交（只传问题键 + 选项下标，键序由服务端 harness
    *  规格拼装并白名单校验）。 */

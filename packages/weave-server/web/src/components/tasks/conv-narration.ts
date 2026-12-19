@@ -100,6 +100,47 @@ export function mergeNewestPage(
 }
 
 /**
+ * 补齐页（缓存偏移量 → 水位线）并入现有条目：区间内以补齐页为准，区间之前
+ * （缓存旧条目）与区间之后（揭幕后已拉到的更新条目）原样保留；无事件 id 的
+ * 条目（live / 旁白 / 投递行）按时间插回。
+ */
+export function mergeCatchupPage(
+  prev: readonly ConvEntry[],
+  page: readonly ConvEntry[],
+): ConvEntry[] {
+  if (page.length === 0) return [...prev];
+  if (prev.length === 0) return [...page];
+  const pageOldest = page[0]?.eventId;
+  let pageNewest: number | undefined;
+  for (const e of page) {
+    if (e.eventId !== undefined && (pageNewest === undefined || e.eventId > pageNewest)) {
+      pageNewest = e.eventId;
+    }
+  }
+  const inPage = new Set(page.map((e) => e.key));
+  if (pageOldest === undefined || pageNewest === undefined) return mergeNewestPage(prev, page);
+  const older: ConvEntry[] = [];
+  const newer: ConvEntry[] = [];
+  const floating: ConvEntry[] = [];
+  for (const e of prev) {
+    if (inPage.has(e.key)) continue;
+    if (e.eventId !== undefined) {
+      if (pageOldest !== undefined && e.eventId < pageOldest) older.push(e);
+      else if (pageNewest !== undefined && e.eventId > pageNewest) newer.push(e);
+    } else {
+      floating.push(e);
+    }
+  }
+  const merged: ConvEntry[] = [...older, ...page, ...newer];
+  for (const e of floating) {
+    const idx = merged.findIndex((x) => x.at > e.at || (x.at === e.at && x.role !== 'assistant'));
+    if (idx < 0) merged.push(e);
+    else merged.splice(idx, 0, e);
+  }
+  return merged;
+}
+
+/**
  * 旁白插进对话流（ShareView 只读面用）：= 并段 + 升格派生一次做完。主对话
  * （use-conv-thread）不走它——entries 直接收纳旁白段，升格在那边按 memo 派生。
  */

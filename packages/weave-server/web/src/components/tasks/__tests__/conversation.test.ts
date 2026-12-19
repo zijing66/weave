@@ -11,6 +11,7 @@ import {
   insertLiveEntries,
   insertNarrationSegs,
   liveEntriesOf,
+  mergeCatchupPage,
   mergeNewestPage,
   narrationKeyOf,
   oldestLiveEventId,
@@ -844,6 +845,41 @@ describe('mergeNewestPage（最新一页续接对账）', () => {
     ];
     const out = mergeNewestPage(prev, page);
     expect(out.map((e) => e.key)).toEqual(['n0', 'e5', 'e8']);
+  });
+});
+
+describe('mergeCatchupPage（补齐页并入）', () => {
+  it('区间内以补齐页为准，区间前缓存与区间后新条目都保留', () => {
+    const prev: ConvEntry[] = [
+      { key: 'e1', eventId: 1, role: 'user', at: at(1), text: '缓存旧问' },
+      { key: 'e5', eventId: 5, role: 'assistant', at: at(5), text: '缓存旧答' },
+      { key: 'e12', eventId: 12, role: 'user', at: at(12), text: '揭幕后新问' },
+    ];
+    const page: ConvEntry[] = [
+      { key: 'e6', eventId: 6, role: 'user', at: at(6), text: '补齐问' },
+      { key: 'e9', eventId: 9, role: 'assistant', at: at(9), text: '补齐答' },
+    ];
+    const out = mergeCatchupPage(prev, page);
+    expect(out.map((e) => e.key)).toEqual(['e1', 'e5', 'e6', 'e9', 'e12']);
+  });
+
+  it('无 eventId 的 live/旁白条目按时间插回，不丢', () => {
+    const prev: ConvEntry[] = [
+      { key: 'n2', role: 'assistant', at: at(2), text: '旧旁白', narration: true },
+      { key: 'live:20', role: 'assistant', at: at(20), text: 'live', narration: true, live: true },
+    ];
+    const page: ConvEntry[] = [
+      { key: 'e6', eventId: 6, role: 'user', at: at(6), text: '补齐问' },
+    ];
+    const out = mergeCatchupPage(prev, page);
+    expect(out.map((e) => e.key)).toEqual(['n2', 'e6', 'live:20']);
+  });
+
+  it('补齐页为空时原样返回现有条目', () => {
+    const prev: ConvEntry[] = [
+      { key: 'e1', eventId: 1, role: 'user', at: at(1), text: '旧问' },
+    ];
+    expect(mergeCatchupPage(prev, [])).toEqual(prev);
   });
 });
 

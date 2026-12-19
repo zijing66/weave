@@ -398,8 +398,12 @@ export const sessionApi = {
    *  该 harness 不记命令执行（前端如实说明）。 */
   listCommandExecutions: (
     sessionId: string,
+    signal?: AbortSignal,
   ): Promise<{ supported: boolean; executions: CommandExecutionRow[] | null }> =>
-    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/command-executions`),
+    apiFetch(
+      `/sessions/${encodeURIComponent(sessionId)}/command-executions`,
+      signal ? { signal } : undefined,
+    ),
   /** 会话活动（子 agent/任务/后台 shell 合账快照；supported=false = 该 harness 无此面）。 */
   sessionActivity: (sessionId: string): Promise<SessionActivity> =>
     apiFetch<SessionActivity>(`/sessions/${encodeURIComponent(sessionId)}/activity`),
@@ -420,9 +424,10 @@ export const sessionApi = {
       `/sessions/${encodeURIComponent(sessionId)}/shells/${encodeURIComponent(taskId)}/output`,
     ),
   /** 最近一次计划模式交出的计划正文（无计划 / 正文已不可得 = null）。 */
-  sessionPlan: (sessionId: string): Promise<SessionPlan | null> =>
+  sessionPlan: (sessionId: string, signal?: AbortSignal): Promise<SessionPlan | null> =>
     apiFetch<{ plan: SessionPlan | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/plan`,
+      signal ? { signal } : undefined,
     ).then((r) => r.plan),
   /** 会话的改动汇总（按文件聚合；diff 由前端算）。没有该 harness 的提取面 / 读不到
    *  转录时 `files` 为 null。`range` = 按轮取数的窗口（语义 (since, until]，服务端

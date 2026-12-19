@@ -41,8 +41,11 @@ export interface WidgetFragment {
 }
 
 export const widgetApi = {
-  sessionWidgets: (sessionId: string): Promise<SessionWidgets> =>
-    apiFetch<SessionWidgets>(`/sessions/${encodeURIComponent(sessionId)}/widgets`),
+  sessionWidgets: (sessionId: string, signal?: AbortSignal): Promise<SessionWidgets> =>
+    apiFetch<SessionWidgets>(
+      `/sessions/${encodeURIComponent(sessionId)}/widgets`,
+      signal ? { signal } : undefined,
+    ),
   /** 读 widget HTML（ui:// 缓存键）；带 `since` 时是 mtime 条件形。 */
   widgetFragment: (
     uri: string,

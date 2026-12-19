@@ -1,8 +1,7 @@
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
 import type { WidgetCallRow, WidgetRef, WidgetsSurface } from '../driver.js';
 import type { CodexLine } from './event-source.js';
-import { scanWidgetCalls, type WidgetScanShapes } from '../shared/widget-scan.js';
+import { createWidgetScanner, type WidgetScanShapes, type WidgetScanner } from '../shared/widget-scan.js';
+import { readIncremental, type IncrementalState } from '../shared/transcript-cursor.js';
 
 /**
  * 会话 widget 面（codex）：rollout `item_completed` 的 McpToolCall item。
@@ -67,19 +66,18 @@ const shapes: WidgetScanShapes = {
   },
 };
 
+const widgetStates = new Map<string, IncrementalState<WidgetScanner>>();
+
 export const CODEX_WIDGETS: WidgetsSurface = {
   harness: 'codex',
   async sessionWidgets({ transcriptPath }) {
-    if (!transcriptPath) return null;
-    const lines = createInterface({
-      input: createReadStream(transcriptPath, { encoding: 'utf8' }),
-      crlfDelay: Infinity,
-    });
-    try {
-      return await scanWidgetCalls(lines, shapes);
-    } finally {
-      lines.close();
-    }
+    const scanner = readIncremental(
+      transcriptPath,
+      widgetStates,
+      () => createWidgetScanner(shapes),
+      (s, line) => s.feed(line),
+    );
+    return scanner ? scanner.rows() : null;
   },
 };
 

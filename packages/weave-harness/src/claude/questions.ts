@@ -3,7 +3,7 @@ import type { BlockingPromptSpec, BlockingQuestion, BlockingQuestionOption } fro
 import { CLAUDE_PLAN } from './plan.js';
 import { defaultPermissionModeOf } from './model-aliases.js';
 import { preQuestionTextAt } from './transcript.js';
-import { readTail } from './transcript-cursor.js';
+import { readTail } from '../shared/transcript-cursor.js';
 
 /** 提问前说明的取数窗口：锚点（阻塞工具调用）恒在文件末尾附近。 */
 const PRE_QUESTION_TAIL_BYTES = 512 * 1024;

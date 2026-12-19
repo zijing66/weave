@@ -1,5 +1,5 @@
 import type { RewindSurface, RewindMark, RewindPoint } from '../driver.js';
-import { readNewLines, transcriptSize, type LineCursor } from './transcript-cursor.js';
+import { readNewLinesEach, transcriptSize, type LineCursor } from '../shared/transcript-cursor.js';
 import { CLAUDE_REWIND_PICKER } from './rewind-ui.js';
 import { execCli, type PluginExecutor } from './plugins.js';
 
@@ -291,9 +291,8 @@ function syncCursor(transcriptPath: string | null): RewindState | null {
     entry.forkRewound = false;
     entry.marks = [];
   }
-  const lines = readNewLines(transcriptPath, entry.cur, size);
-  if (lines === null) return null;
-  for (const line of lines) stepRewind(entry, line);
+  const ok = readNewLinesEach(transcriptPath, entry.cur, size, (line) => stepRewind(entry, line));
+  if (!ok) return null;
   if (cursors.size >= CURSOR_MAX) {
     const oldest = cursors.keys().next().value;
     if (oldest !== undefined) cursors.delete(oldest);

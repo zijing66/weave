@@ -12,7 +12,10 @@ import './index.css';
 // （如项目列表的后台 reconcile 兜底）按需在 useQuery 里覆写。
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: Infinity, refetchOnWindowFocus: false, retry: false },
+    // 数据源是本机 daemon，不是互联网：浏览器 offline 标记（Work Offline / DevTools
+    // offline）下默认的 networkMode:'online' 会把查询永久挂起在 pending，页面卡死在
+    // 加载中。恒发请求，失败按错误处理。
+    queries: { staleTime: Infinity, refetchOnWindowFocus: false, retry: false, networkMode: 'always' },
   },
 });
 
