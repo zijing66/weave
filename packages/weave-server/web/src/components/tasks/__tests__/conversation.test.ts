@@ -2211,7 +2211,7 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
     expect(stackUnitsOf([])).toEqual([]);
   });
 
-  it('⑤ 并行子 agent 交替输出各自归自己的叠：同 agent 跨交替持续追加，不同 agent 不混叠', () => {
+  it('⑤ 并行子 agent 交替输出各自归自己的叠：同 agent 跨交替持续追加，不同 agent 不混叠；主 agent 被穿插后另起气泡', () => {
     const tool = (id: number, agentId?: string): ConvEntry => ({
       key: `live:${id}`,
       role: 'assistant',
@@ -2231,9 +2231,54 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
           : [u.entry.key],
       ),
     ).toEqual([
-      ['stk:live:1', undefined, ['live:1', 'live:2', 'live:7']],
+      ['stk:live:1', undefined, ['live:1', 'live:2']],
       ['stk:live:3', 'a', ['live:3', 'live:4', 'live:6']],
       ['live:5'],
+      ['live:7'],
+    ]);
+  });
+
+  it('⑥ 主 agent 过程输出/工具调用穿插按实际顺序另起气泡，不并回旧叠', () => {
+    const tool = (id: number): ConvEntry => ({
+      key: `live:${id}`,
+      role: 'assistant',
+      at: at(id),
+      text: `t${id}`,
+      narration: true,
+      live: true,
+      toolCall: true,
+    });
+    const live = (id: number): ConvEntry => ({
+      key: `live:${id}`,
+      role: 'assistant',
+      at: at(id),
+      text: `l${id}`,
+      narration: true,
+      live: true,
+    });
+    const entries = [
+      narr(1, 'a'),
+      narr(2, 'b'),
+      tool(3),
+      tool(4),
+      narr(5, 'e'),
+      live(6),
+      tool(7),
+      tool(8),
+    ];
+    const units = stackUnitsOf(entries);
+    expect(
+      units.map((u) =>
+        u.kind === 'group'
+          ? [u.group.key, u.group.segs.map((e) => e.key)]
+          : [u.entry.key],
+      ),
+    ).toEqual([
+      ['stk:n1', ['n1', 'n2']],
+      ['stk:live:3', ['live:3', 'live:4']],
+      ['n5'],
+      ['live:6'],
+      ['stk:live:7', ['live:7', 'live:8']],
     ]);
   });
 });
@@ -2301,7 +2346,7 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     });
   });
 
-  it('③ 连续过程输出按类型分叠：工具调用跨非工具事件仍归同一叠', () => {
+  it('③ 连续过程输出按类型分叠：工具调用被非工具 live 穿插后另起气泡', () => {
     const entries: ConvEntry[] = [
       { key: 'n1', role: 'assistant', at: at(1), text: '旁白1', narration: true },
       { key: 'n2', role: 'assistant', at: at(2), text: '旁白2', narration: true },
@@ -2313,8 +2358,9 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     const units = stackUnitsOf(entries);
     expect(units).toEqual([
       { kind: 'group', group: { key: 'stk:n1', at: at(2), segs: [entries[0], entries[1]] } },
-      { kind: 'group', group: { key: 'stk:live:3', at: at(6), segs: [entries[2], entries[3], entries[5]] } },
+      { kind: 'group', group: { key: 'stk:live:3', at: at(4), segs: [entries[2], entries[3]] } },
       { kind: 'entry', entry: entries[4] },
+      { kind: 'entry', entry: entries[5] },
     ]);
   });
 

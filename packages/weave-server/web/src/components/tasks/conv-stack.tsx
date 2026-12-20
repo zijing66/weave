@@ -45,21 +45,17 @@ function stackKindOf(e: ConvEntry): string | null {
   return 'live';
 }
 
+function isAgentKind(kind: string): boolean {
+  return kind.startsWith('agent:') || kind.startsWith('agent-reply:');
+}
+
 export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
   const units: StackUnit[] = [];
-  let run: ConvEntry[] = [];
-  const flush = (): void => {
-    if (run.length === 0) return;
-    // 同一段连续过程输出内按 agent/类型分叠：并行子 agent 交替输出时，各自
-    // 仍往自己的叠层里追加（不轮流冒独立气泡），不同 agent 绝不混叠。
-    const byKind = new Map<string, ConvEntry[]>();
-    for (const e of run) {
-      const kind = stackKindOf(e)!;
-      const list = byKind.get(kind);
-      if (list) list.push(e);
-      else byKind.set(kind, [e]);
-    }
-    for (const segs of byKind.values()) {
+  let buckets: Array<{ kind: string; segs: ConvEntry[] }> = [];
+  let byAgent = new Map<string, { kind: string; segs: ConvEntry[] }>();
+  let main: { kind: string; segs: ConvEntry[] } | null = null;
+  const flushRun = (): void => {
+    for (const { segs } of buckets) {
       if (segs.length === 1) {
         // 单段不成叠（叠层 chrome 比一条普通气泡贵）。多选态不再摊平——牌堆保持
         // 收纳、顶卡带多选框 + 头部整叠全选（2026-11-28 用户裁决，摊平退役）。
@@ -79,17 +75,39 @@ export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
         },
       });
     }
-    run = [];
+    buckets = [];
+    byAgent = new Map();
+    main = null;
   };
   for (const e of entries) {
-    if (stackKindOf(e) !== null) {
-      run.push(e);
-    } else {
-      flush();
+    const kind = stackKindOf(e);
+    if (kind === null) {
+      flushRun();
       units.push({ kind: 'entry', entry: e });
+      continue;
     }
+    if (isAgentKind(kind)) {
+      // 并行子 agent 交替输出时各自仍往自己的叠层里追加，不同 agent 绝不混叠；
+      // 主 agent 段被它打断，后续主 agent 另起新气泡（不并回旧叠）。
+      main = null;
+      let bucket = byAgent.get(kind);
+      if (!bucket) {
+        bucket = { kind, segs: [] };
+        byAgent.set(kind, bucket);
+        buckets.push(bucket);
+      }
+      bucket.segs.push(e);
+      continue;
+    }
+    // 主 agent 的过程输出/工具调用按实际顺序分段：类型一变或被其他条目穿插
+    // 就另起新气泡，连续同类型才成叠。
+    if (!main || main.kind !== kind) {
+      main = { kind, segs: [] };
+      buckets.push(main);
+    }
+    main.segs.push(e);
   }
-  flush();
+  flushRun();
   return units;
 }
 

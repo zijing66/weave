@@ -2,6 +2,10 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-20
+
+- **主对话过程输出/工具调用按实际顺序另起气泡，子 agent 仍按 agent 累加**（用户原话：「当前对话的气泡，过程和输出和工具调用穿插写入的时候，应当按照实际的顺序生成新的气泡，而不是在原有叠层上面叠加。需要和子agent情况区分开」）。**根因**：`stackUnitsOf` 把一段连续 narration 整体按 kind 分桶后再按首次出现顺序输出，主 agent 的 `narration` / `tool` / `live` 穿插时被合并进各自旧叠层并重排。**定案**：主 agent 条目按实际顺序分段——同类型连续才成叠，类型变化或被其他条目穿插即另起新气泡；子 agent 条目（`agent:<id>` / `agent-reply:<id>`）仍跨交替持续归各自叠层、不同 agent 不混叠。**落地**：`web/src/components/tasks/conv-stack.tsx`、`conversation.test.ts`；web `tsc --noEmit` 与 `conversation.test.ts` 186 例绿。
+
 ## 2026-12-19
 
 - **启动分层：listen 只等硬前置，业务数据/插件/预热/清扫器移到 listen 后后台跑**（用户原话：「像这一类按照实际业务来加载的数据，可以不要在启动的生命周期里面加载。可以放到启动完成后，并且也不阻塞首页的加载。你评估一下这类的最佳实践」→「需要。 /weave-architecture-review 也更新一下」）。**定案**：① `bootDaemon` 的 listen 只等硬前置（配置/路径、开库迁移、TLS、认证、路由/SSE、listen）；② 新增 `daemon/boot-background.ts` 的 `createBackgroundBoot`，listen 回调经 `setImmediate` 启动，按序后台跑 `startup-lifecycle` → `plugins`（`loadAllPlugins` + watcher）→ `builtin-market-watch` → `session-probe-warm` → `narration-watcher` → `sweepers`（`startBackgroundSweepers`，含 `SessionSweeper` 首轮与 statusline 缓存回收），任务间 yield；③ 就绪态经 `/health` 的 `boot` 字段暴露（`warming|ready|degraded` + 逐任务 `state/ms/error`），完成/失败用既有 `dataBus` 失效帧通知前端，不新增轮询；后台任务失败记 `degraded` 不拦核心面；④ 停机先置 `shutdownRequested` 并结算 `builtinMarketWatch` 延迟 Promise，避免后台任务未起时 shutdown 挂起或 watcher 泄漏。**落地**：`daemon/boot.ts`、`daemon/boot-background.ts`、`daemon/boot-engines.ts`、`daemon/server-deps.ts`、`daemon/boot-server-deps.ts`、`daemon/server.ts`；同步 `CLAUDE.md`、`docs/ARCHITECTURE-DETAIL.md` §14、`.claude/skills/weave-architecture-review/SKILL.md` §2.4 与结构守卫测试。验证：server `tsc --noEmit`、`builtin-market-wiring.test.ts`、`hook-pipeline-wiring.test.ts`、`server.test.ts` 绿。
