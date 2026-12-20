@@ -70,13 +70,13 @@ describe('daemon server', () => {
     };
     expect(data.harnesses.map((d) => d.harness)).toEqual([...HARNESS_KEYS]);
     expect(data.harnesses.map((d) => d.order)).toEqual(HARNESS_KEYS.map((_, i) => i));
-    // workflow 仅项目（无 userDir）；mcp × codex 强制 user
+    // workflow 仅项目（无 userDir）；mcp × codex 项目 + 用户级
     expect(data.categories.workflow.surfaces).toEqual([
       { harness: 'claude', scopes: ['project'] },
     ]);
     expect(
       data.categories.mcp.surfaces.find((s) => s.harness === 'codex')?.scopes,
-    ).toEqual(['user']);
+    ).toEqual(['project', 'user']);
     // skill 面由资产面派生（加 harness 自动跟随），不写死闭式计数
     expect(
       data.categories.skill.surfaces.find((s) => s.harness === 'claude')?.scopes,

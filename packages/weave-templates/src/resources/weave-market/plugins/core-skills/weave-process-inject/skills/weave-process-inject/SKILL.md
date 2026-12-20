@@ -9,7 +9,7 @@ description: 需要给 agent 会话启动的进程统一补命令行参数或环
 
 ## 配置入口
 
-- **内置 MCP `weave-process-inject`**（装了就用，优先于手工 curl）：`process_inject_get` / `process_inject_save` / `process_inject_add_rule` / `process_inject_update_rule` / `process_inject_delete_rule` / `process_inject_reset_builtins`。
+- **内置 MCP `weave-process-inject`**（装了就用，优先于手工 curl）：`process_inject_get` / `process_inject_save` / `process_inject_reset_builtins`。改单条规则先 `get`，改完整份列表 `save`。
 - **REST**（普通项目会话可用）：先用 `weave env` 取得 `daemon.url`，读项目根 `.weave/token` 作 `Authorization: Bearer $TOKEN`。未受管或认证被拒时说明原因，不擅自改配置。
 
 ```bash

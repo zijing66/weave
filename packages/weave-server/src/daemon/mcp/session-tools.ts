@@ -11,7 +11,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'list_sessions',
     description:
-      'List sessions with full fields (status, harness, model, liveness, activity timestamps, terminal placement...). Unlike the minimal list_sessions in weave-orchestration (for picking graph nodes), this is the full observation view. Returns { sessions: SessionRow[], modelCatalog }.',
+      'List sessions with full fields (status, harness, model, liveness, activity timestamps, terminal placement...). Returns { sessions: SessionRow[], modelCatalog }.',
     inputSchema: { type: 'object', properties: { projectId: { type: 'number' } } },
     outputSchema: {
       type: 'object',

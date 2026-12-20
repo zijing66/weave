@@ -46,11 +46,11 @@ export async function readMcpRows(projectPath: string): Promise<McpToolRow[]> {
     }
   }
   // weave 自带目录（daemon 托管的 HTTP MCP）：**不补「未安装」占位行**——
-  // user 档安装入口已退役（E4），全集由 provisionRole/scaffoldCoordinator 写进
-  // 内建仓库项目档；只有真实存在的配置才成行（存量已装 user 档的行带 builtin
-  // 标记，web 据此给一次性迁移提示）。
+  // 普通项目默认不自动装，按需经 `POST /projects/:id/mcp/builtin` 写项目档；
+  // 内建仓库由 provisionRole/scaffoldCoordinator 写项目档。只有真实存在的
+  // 配置才成行；自带目录名的行不论档位都标 builtin。
   for (const row of rows) {
-    if (row.scope === 'user' && BUILTIN_MCP_SERVERS.some((b) => b.name === row.key)) {
+    if (BUILTIN_MCP_SERVERS.some((b) => b.name === row.key)) {
       row.builtin = true;
     }
   }

@@ -50,7 +50,7 @@ function needsProjectPath(
 ): boolean {
   if (scope === 'user') return false;
   if (category === 'plugin') return false;
-  // MCP 有没有项目档由 surface 答（codex 只有 user 档）。无 harness 上下文时
+  // MCP 有没有项目档由 surface 答（claude/codex 有 project 档）。无 harness 上下文时
   // 交给 resolveProjectHarness 报 400，不先吃 404。
   if (category === 'mcp') {
     if (!harness) return false;
@@ -236,8 +236,9 @@ export async function handleMarketInstallRoutes(
     }
     return true;
   }
-  // POST /projects/:id/mcp/builtin —— 安装 daemon 托管的内置 MCP。
-  // **只允许 user 档**（配置里带本机令牌，项目档会跟着仓库走）；令牌只写不回显。
+  // POST /projects/:id/mcp/builtin —— 按需安装 daemon 托管的内置 MCP（普通项目通用子集）。
+  // 写项目档（不落本机令牌），认证用项目 Bearer token，路由按项目作用域；编排归
+  // superagent 自动物化，不走这里。
   const builtinMcpMatch = pathname.match(/^\/projects\/(\d+)\/mcp\/builtin$/);
   if (builtinMcpMatch && req.method === 'POST') {
     const project = deps.projects.getById(Number(builtinMcpMatch[1]));
@@ -251,6 +252,10 @@ export async function handleMarketInstallRoutes(
     const builtin = BUILTIN_MCP_SERVERS.find((b) => b.name === body.name);
     if (!builtin) {
       sendJson(res, 404, { error: `Unknown built-in MCP server: ${body.name ?? ''}` });
+      return true;
+    }
+    if (builtin.audience !== 'universal') {
+      sendJson(res, 400, { error: `${builtin.name} is superagent-only (provisioned automatically)` });
       return true;
     }
     if (!project) {
@@ -269,19 +274,25 @@ export async function handleMarketInstallRoutes(
     }
     const harness = resolved.harness;
     const surface = mcpSurfaceOf(harness);
-    if (!surface || !surface.mcpScopes().includes('user')) {
-      sendJson(res, 400, { error: `MCP servers for ${harness} have no user scope` });
+    if (!surface || !surface.mcpScopes().includes('project')) {
+      sendJson(res, 400, { error: `MCP servers for ${harness} have no project scope` });
       return true;
     }
-    const token = deps.auth?.getLocalToken() ?? '';
     const config: McpServerConfig = {
       type: 'http',
-      url: `https://127.0.0.1:${deps.port}${builtin.path}`,
-      ...(token ? { headers: { 'x-weave-local': token } } : {}),
+      url: `https://127.0.0.1:${deps.port}/api${builtin.path}`,
+      headers: { authorization: `Bearer ${project.token}` },
     };
     try {
-      await surface.mcpWrite('user', project.path, homedir(), builtin.name, config);
-      sendJson(res, 201, { category: 'mcp', name: builtin.name, scope: 'user', harness });
+      await surface.mcpWrite('project', project.path, homedir(), builtin.name, config);
+      if (surface.mcpEnableRead && surface.mcpEnableWrite) {
+        const { overrides } = await surface.mcpEnableRead(project.path);
+        const state = overrides[builtin.name];
+        if (state !== 'enabled' && state !== 'disabled') {
+          await surface.mcpEnableWrite(project.path, builtin.name, 'enabled');
+        }
+      }
+      sendJson(res, 201, { category: 'mcp', name: builtin.name, scope: 'project', harness });
     } catch (e) {
       sendJson(res, 400, { error: e instanceof Error ? e.message : 'Install failed' });
     }

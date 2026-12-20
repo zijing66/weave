@@ -3,16 +3,23 @@ import type { AssetSurface } from '../driver.js';
 import { FILE_ASSET_SPECS } from '../shared/file-specs.js';
 import {
   codexConfigFile,
+  codexProjectConfigFile,
   readCodexMcpServers,
   removeCodexMcpServer,
   writeCodexMcpServer,
 } from './mcp.js';
 
 /**
- * Codex 资产表面（批 4a 迁入，能力矩阵 ⚠：仅 skills + 文件资产 user 面）：
+ * Codex 资产表面（skill 项目/用户面、文件资产仅 user 面、MCP 项目/用户面）：
  * 落点表（FILE_ASSET_SPECS.dirs.codex）目标目录、skills 项目/全局根（current + legacy 两根）、
  * config.toml 路径、路径归属与 watch 观测集。
  */
+function codexMcpFile(scope: string, projectPath: string, homedir: string): string {
+  if (scope === 'project') return codexProjectConfigFile(projectPath);
+  if (scope === 'user') return codexConfigFile(homedir);
+  throw new Error(`Codex MCP has no ${scope} scope`);
+}
+
 export const CODEX_ASSETS: AssetSurface = {
   harness: 'codex',
 
@@ -47,26 +54,28 @@ export const CODEX_ASSETS: AssetSurface = {
 
   userConfigFile: (homedir) => codexConfigFile(homedir),
 
-  // MCP 恒用户级（~/.codex/config.toml），无项目 .mcp.json 面。
-  mcpScopes: () => ['user'],
+  mcpScopes: () => ['project', 'user'],
 
-  mcpDest: (scope, homedir) => (scope === 'user' ? codexConfigFile(homedir) : undefined),
+  mcpDest: (scope, homedir) =>
+    scope === 'project'
+      ? '.codex/config.toml'
+      : scope === 'user'
+        ? codexConfigFile(homedir)
+        : undefined,
 
   pluginCacheDir: (homedir) => path.join(homedir, '.codex', 'plugins', 'cache'),
 
-  async mcpRead(scope, _projectPath, homedir) {
-    if (scope !== 'user') throw new Error('Codex MCP servers are user-level only (~/.codex/config.toml)');
-    return readCodexMcpServers(codexConfigFile(homedir));
+  async mcpRead(scope, projectPath, homedir) {
+    const file = codexMcpFile(scope, projectPath, homedir);
+    return readCodexMcpServers(file);
   },
 
-  async mcpWrite(scope, _projectPath, homedir, name, config) {
-    if (scope !== 'user') throw new Error('Codex MCP servers are user-level only (~/.codex/config.toml)');
-    await writeCodexMcpServer(name, config, codexConfigFile(homedir));
+  async mcpWrite(scope, projectPath, homedir, name, config) {
+    await writeCodexMcpServer(name, config, codexMcpFile(scope, projectPath, homedir));
   },
 
-  async mcpRemove(scope, _projectPath, homedir, name) {
-    if (scope !== 'user') throw new Error('Codex MCP servers are user-level only (~/.codex/config.toml)');
-    return removeCodexMcpServer(name, codexConfigFile(homedir));
+  async mcpRemove(scope, projectPath, homedir, name) {
+    return removeCodexMcpServer(name, codexMcpFile(scope, projectPath, homedir));
   },
 
   classify(relPath) {

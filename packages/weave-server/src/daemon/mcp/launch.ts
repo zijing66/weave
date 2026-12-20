@@ -3,9 +3,9 @@ import { api } from './api.js';
 
 /**
  * 启动条目域内置 MCP 服务 `weave-launch`：项目启动条目的增删改查/运行/停止/状态
- * 全景。工具面只转发 daemon 自己的 HTTP API（`/projects/:id/launch/*` dashboard
- * 门——MCP ctx 带本机令牌，项目 token 过不了 dashboard 门），执行裁决全在
- * launch/core.ts（cwd 校验、删除 409 闸、归属闸、spawn 前重读档）。
+ * 全景。工具面只转发 daemon 自己的 HTTP API（`/launch/*` 项目 token 面，projectId
+ * 只从 token 派生；superagent MCP 用本机令牌时走 `/projects/:id/launch/*` 同步
+ * 语义）。执行裁决全在 launch/core.ts（cwd 校验、删除 409 闸、归属闸、spawn 前重读档）。
  */
 
 const ENTRY_REF = { type: 'object', additionalProperties: true } as const;
@@ -107,7 +107,7 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : und
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 const pid = (args: Args): number => num(args.projectId) ?? 0;
 
-const base = (args: Args): string => `/projects/${pid(args)}/launch`;
+const base = (args: Args): string => (pid(args) > 0 ? `/projects/${pid(args)}/launch` : '/launch');
 
 /** 工具 → 它转发的 daemon 请求（对账测试遍历这张映射，逐条比对 daemon 路由表）。 */
 export function toolRequest(name: string, args: Args): McpToolRequest {

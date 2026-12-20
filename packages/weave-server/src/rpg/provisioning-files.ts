@@ -18,7 +18,7 @@ import {
   type PlatformInfo,
 } from '@weavecode/core';
 import { BUILTIN_ROLE_TEMPLATES, COORDINATOR_PERSONA, COORDINATOR_SKILLS } from '../install/role-manifests.js';
-import { BUILTIN_MCP_SERVERS } from '../install/builtin-mcp.js';
+import { BUILTIN_MCP_SERVERS, type BuiltinMcpServer } from '../install/builtin-mcp.js';
 import { generateStatuslineScript } from '../statusline/generator.js';
 import { readStatuslineConfig } from '../statusline/manager.js';
 import { projectHarnessIdsSync } from '../daemon/project-harnesses.js';
@@ -43,63 +43,74 @@ export function coordinatorInstructionFile(dir: string): string {
 
 // ---- 内建仓库项目档 MCP + 托管 ignore（E4 验收⑥）----
 
+export interface EnsureBuiltinMcpOptions {
+  /** 要下发/确保的内置服务子集；缺省全量（superagent 协调者仓）。 */
+  servers?: readonly BuiltinMcpServer[];
+  /** local = 内建仓库（带本机令牌；weave-notify 另带项目 token）；project = 普通项目（只带项目 Bearer）。 */
+  auth?: 'local' | 'project';
+}
+
 /**
- * 内建仓库的 `.mcp.json`：内置服务按 Streamable HTTP 形态写进项目档——
- * url 用 daemon 当前端口（安装面 mcp-rows 同口径），令牌进 `x-weave-local` 头
- * （值读 `<local>/auth.json`，与 market 路由装 user 档时的既有取数一致）。
- * `projectToken` 给定时，weave-notify 额外带 `authorization: Bearer <项目token>`
- * ——发送组经它解析会话/项目级联归属（REST 三分闸判，控制组非 superagent 403）。
- * 幂等合并：已有的键不覆盖（用户的），只补缺的服务键。
+ * 内置 MCP 项目档（Streamable HTTP）：按项目自己的每个 harness 经 `AssetSurface`
+ * 写入，不直接碰任何 harness 的配置文件形状。url 用 daemon 当前端口；令牌形态：
+ * - 内建仓库（auth=local）：值读 `<local>/auth.json` 进 `x-weave-local` 头；
+ *   `projectToken` 给定时 weave-notify 额外带 `authorization: Bearer <项目token>`
+ *   （发送组经它解析会话/项目级联归属；控制组非 superagent 403）。
+ * - 普通项目（auth=project）：只带 `authorization: Bearer <项目token>`，不落本机令牌；
+ *   路由按项目 token 做项目作用域。
+ * 幂等合并：已有名字不覆盖（用户的），只补缺的服务。
  */
 export async function ensureBuiltinMcp(
   dir: string,
   endpoint?: McpEndpoint,
   projectToken?: string,
+  opts: EnsureBuiltinMcpOptions = {},
 ): Promise<void> {
+  const servers = opts.servers ?? BUILTIN_MCP_SERVERS;
+  const auth = opts.auth ?? 'local';
   const port = endpoint?.port ?? readDaemonState()?.port ?? 6420;
   let token = endpoint?.token ?? null;
-  if (token == null) {
+  if (auth === 'local' && token == null) {
     try {
-      const auth = JSON.parse(await readFile(getAuthPath(), 'utf-8')) as { localToken?: unknown };
-      token = typeof auth.localToken === 'string' ? auth.localToken : null;
+      const parsed = JSON.parse(await readFile(getAuthPath(), 'utf-8')) as { localToken?: unknown };
+      token = typeof parsed.localToken === 'string' ? parsed.localToken : null;
     } catch {
       token = null;
     }
   }
-  const file = path.join(dir, '.mcp.json');
-  let json: { mcpServers?: Record<string, unknown> };
-  try {
-    json = JSON.parse(await readFile(file, 'utf-8')) as { mcpServers?: Record<string, unknown> };
-    if (json == null || typeof json !== 'object' || Array.isArray(json)) json = {};
-  } catch {
-    json = {};
-  }
-  const servers = { ...(json.mcpServers ?? {}) };
-  for (const builtin of BUILTIN_MCP_SERVERS) {
-    if (builtin.name in servers) continue;
-    const config: McpServerConfig = {
-      type: 'http',
-      url: `https://127.0.0.1:${port}/api${builtin.path}`,
-      ...(token ? { headers: { 'x-weave-local': token } } : {}),
-      ...(builtin.name === 'weave-notify' && projectToken
-        ? { headers: { ...(token ? { 'x-weave-local': token } : {}), authorization: `Bearer ${projectToken}` } }
-        : {}),
-    };
-    servers[builtin.name] = config;
-  }
-  if (Object.keys(servers).length > 0) json.mcpServers = servers;
-  const next = `${JSON.stringify(json, null, 2)}\n`;
-  if ((await readFile(file, 'utf-8').catch(() => null)) !== next) await writeFile(file, next, 'utf-8');
-  // Claude Code 把项目 .mcp.json 里的服务器默认当「待批准」（Pending approval），
-  // 未批准就完全不连接——weave 自己物化的内置服务必须同时写进项目 settings 的
-  // 批准名单，否则会话里全部不可用。用户显式禁用的不覆盖。
-  const surface = assetSurfaceFor(coordinatorHarness(dir));
-  if (surface.mcpEnableRead && surface.mcpEnableWrite) {
-    const { overrides } = await surface.mcpEnableRead(dir);
-    for (const builtin of BUILTIN_MCP_SERVERS) {
-      const state = overrides[builtin.name];
-      if (state === 'enabled' || state === 'disabled') continue;
-      await surface.mcpEnableWrite(dir, builtin.name, 'enabled');
+  if (auth === 'project' && !projectToken) return;
+  for (const harness of projectHarnessIdsSync(dir)) {
+    const surface = assetSurfaceFor(harness);
+    if (!surface.mcpScopes().includes('project')) continue;
+    const existing = await surface.mcpRead('project', dir, homedir());
+    for (const builtin of servers) {
+      if (builtin.name in existing) continue;
+      const headers: Record<string, string> = {};
+      if (auth === 'project') {
+        headers.authorization = `Bearer ${projectToken}`;
+      } else {
+        if (token) headers['x-weave-local'] = token;
+        if (builtin.name === 'weave-notify' && projectToken) {
+          headers.authorization = `Bearer ${projectToken}`;
+        }
+      }
+      const config: McpServerConfig = {
+        type: 'http',
+        url: `https://127.0.0.1:${port}/api${builtin.path}`,
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      };
+      await surface.mcpWrite('project', dir, homedir(), builtin.name, config);
+    }
+    // Claude Code 把项目 .mcp.json 里的服务器默认当「待批准」（Pending approval），
+    // 未批准就完全不连接——weave 自己物化的内置服务必须同时写进项目 settings 的
+    // 批准名单，否则会话里全部不可用。用户显式禁用的不覆盖。
+    if (surface.mcpEnableRead && surface.mcpEnableWrite) {
+      const { overrides } = await surface.mcpEnableRead(dir);
+      for (const builtin of servers) {
+        const state = overrides[builtin.name];
+        if (state === 'enabled' || state === 'disabled') continue;
+        await surface.mcpEnableWrite(dir, builtin.name, 'enabled');
+      }
     }
   }
 }
@@ -107,6 +118,7 @@ export async function ensureBuiltinMcp(
 /** weave 写进内建仓库的机器本地文件：带本机凭据或纯运行期产物，永不进版本历史。 */
 export const LOCAL_ONLY_IGNORES = [
   '.mcp.json',
+  '.codex/config.toml',
   '.weave/token',
   'scheduled_tasks.lock',
   '__pycache__/',
@@ -149,7 +161,7 @@ function computeFactoryFingerprint(): string {
           platform: { os: 'linux', arch: 'x64', nodeVersion: '', shell: 'sh', homeDir: '', configDir: '' },
           helpersDir: '<helpers>',
         }),
-        BUILTIN_MCP_SERVERS.map((s) => [s.name, s.path]),
+        BUILTIN_MCP_SERVERS.map((s) => [s.name, s.path, s.audience, s.roleRepo]),
         LOCAL_ONLY_IGNORES,
       ]),
     )

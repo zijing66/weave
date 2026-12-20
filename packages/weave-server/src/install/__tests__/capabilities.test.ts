@@ -51,9 +51,9 @@ describe('installCapabilities', () => {
     expect(scopesOf('skill', 'codex')).toEqual(['project', 'user']);
   });
 
-  it('mcp 面由资产面派生：claude 三范围（project/local/user）、codex 仅 user', () => {
+  it('mcp 面由资产面派生：claude 三范围（project/local/user）、codex 项目 + 用户级', () => {
     expect(scopesOf('mcp', 'claude')).toEqual(['project', 'local', 'user']);
-    expect(scopesOf('mcp', 'codex')).toEqual(['user']);
+    expect(scopesOf('mcp', 'codex')).toEqual(['project', 'user']);
   });
 
   it('类别表齐全（skill/mcp + 5 类文件资产）', () => {

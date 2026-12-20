@@ -21,9 +21,14 @@ import {
  * 这一形是 codex 自己的知识，调用方只传名字与 `McpServerConfig`。
  */
 
-/** `~/.codex/config.toml`：用户级配置，MCP 恒住这里。 */
+/** `~/.codex/config.toml`：用户级配置。 */
 export function codexConfigFile(home: string = homedir()): string {
   return path.join(home, '.codex', 'config.toml');
+}
+
+/** `<project>/.codex/config.toml`：项目级配置（mcp_servers 键形同用户级）。 */
+export function codexProjectConfigFile(projectPath: string): string {
+  return path.join(projectPath, '.codex', 'config.toml');
 }
 
 /** Read the `mcp_servers` map from config.toml text (empty when absent or

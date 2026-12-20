@@ -36,7 +36,6 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   list_runs: {},
   get_run: { id: 1 },
   cancel_run: { id: 1 },
-  list_sessions: {},
   get_decision_model: {},
   judge_condition: { condition: 'does the output mention deployment?' },
 };
@@ -69,7 +68,7 @@ describe('MCP 注册表', () => {
   it('/mcp 裸路径指向编排（存量已装配置不断）', () => {
     const def = mcpServerForPath('/mcp');
     expect(def?.name).toBe('weave-orchestration');
-    expect(def?.tools.length).toBe(12);
+    expect(def?.tools.length).toBe(11);
     expect(MCP_SERVERS.map((s) => s.path)).toContain('/mcp');
   });
 
@@ -301,7 +300,7 @@ describe('MCP 注册表', () => {
       expect(listed.status).toBe(200);
       const names = (listed.body.result.tools as Array<{ name: string }>).map((t) => t.name);
       expect(names).toContain('list_orchestrations');
-      expect(names).toHaveLength(12); // 编排面 12 工具（10 既有 + decision 两枚）
+      expect(names).toHaveLength(11); // 编排面 11 工具（重复 list_sessions 已收敛进 weave-sessions）
 
       const created = await call('tools/call', {
         name: 'create_orchestration',
@@ -690,13 +689,6 @@ describe('MCP 注册表', () => {
     const PROCESS_INJECT_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
       process_inject_get: {},
       process_inject_save: { enabled: true, rules: [] },
-      process_inject_add_rule: {
-        name: 'recon',
-        match: { command: 'echo' },
-        inject: { args: ['--x'] },
-      },
-      process_inject_update_rule: { id: 'builtin-cdp-chromium', enabled: false },
-      process_inject_delete_rule: { id: 'missing-rule' },
       process_inject_reset_builtins: {},
     };
     try {

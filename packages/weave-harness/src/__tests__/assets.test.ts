@@ -67,15 +67,17 @@ describe('skills / 配置路径', () => {
     expect(CODEX_ASSETS.userConfigFile(HOME)).toBe(join(HOME, '.codex', 'config.toml'));
   });
 
-  it('mcp 范围：Claude 三面（.mcp.json / ~/.claude.json projects 段 / 顶层）；Codex 仅用户级', () => {
+  it('mcp 范围：Claude 三面（.mcp.json / ~/.claude.json projects 段 / 顶层）；Codex 项目 + 用户级', () => {
     expect(CLAUDE_ASSETS.mcpScopes()).toEqual(['project', 'local', 'user']);
-    expect(CODEX_ASSETS.mcpScopes()).toEqual(['user']);
+    expect(CODEX_ASSETS.mcpScopes()).toEqual(['project', 'user']);
   });
 
-  it('mcp 落点：local 与 user 同住 ~/.claude.json', () => {
+  it('mcp 落点：local 与 user 同住 ~/.claude.json；Codex 项目档落项目内 .codex/config.toml', () => {
     expect(CLAUDE_ASSETS.mcpDest('local', HOME)).toBe(join(HOME, '.claude.json'));
     expect(CLAUDE_ASSETS.mcpDest('user', HOME)).toBe(join(HOME, '.claude.json'));
     expect(CLAUDE_ASSETS.mcpDest('project', HOME)).toBe('.mcp.json');
+    expect(CODEX_ASSETS.mcpDest('project', HOME)).toBe('.codex/config.toml');
+    expect(CODEX_ASSETS.mcpDest('user', HOME)).toBe(join(HOME, '.codex', 'config.toml'));
   });
 
   it('local 档 round-trip：读写 ~/.claude.json 的 projects 段，不碰其他键', async () => {

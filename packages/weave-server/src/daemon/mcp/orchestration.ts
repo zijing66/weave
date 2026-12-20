@@ -20,11 +20,14 @@ const nodeSchema = {
   type: 'object',
   required: ['id', 'kind'],
   properties: {
-    id: { type: 'string', description: 'session id, or "w:<uuid>" for a webhook node' },
-    kind: { type: 'string', enum: ['session', 'webhook'] },
+    id: { type: 'string', description: 'session id, "w:<uuid>" for a webhook node, "t:<name>" for a manual trigger entry, or "m:<name>" for a memory exit' },
+    kind: { type: 'string', enum: ['session', 'webhook', 'trigger', 'memory'] },
     webhookToken: { type: 'string' },
     url: { type: 'string', description: 'webhook exit: outbound URL' },
     secret: { type: 'string', description: 'webhook exit: optional HMAC secret' },
+    channelId: { type: 'string', description: 'webhook exit: send through a registered notify channel instead of url' },
+    autoFire: { type: 'boolean', description: 'intermediate session node: auto-start on natural turns' },
+    onBlocked: { type: 'boolean', description: 'memory node: write when blocked instead of dropping' },
   },
 } as const;
 
@@ -37,6 +40,8 @@ const edgeSchema = {
     to: { type: 'string' },
     text: { type: 'string', description: 'message body; {upstream}/{summary}/{session} are substituted' },
     extract: { type: 'string', description: 'optional extraction prompt for {summary}' },
+    condition: { type: 'string', description: 'condition-edge gate question; evaluated by the decision chain' },
+    when: { type: 'string', description: 'cheap keyword prefilter (comma/newline separated); hit skips the condition judge' },
   },
 } as const;
 
@@ -180,17 +185,6 @@ export const TOOLS = [
     },
   },
   {
-    name: 'list_sessions',
-    description:
-      'List sessions for picking graph nodes; minimal fields only (sessionId/projectId/title/harness/lastSeenAt/turnOpen/pidAlive). Returns { sessions }.',
-    inputSchema: { type: 'object', properties: { projectId: { type: 'number' } } },
-    outputSchema: {
-      type: 'object',
-      properties: { sessions: { type: 'array', items: { type: 'object', additionalProperties: true } } },
-      required: ['sessions'],
-    },
-  },
-  {
     name: 'get_decision_model',
     description:
       'Availability of the condition-edge decision model (Jev-compatible /v1/systemone caller; falls back to fork sub-agents when unconfigured or unsure). Returns { available, reason: string | null } — check this before relying on judge_condition.',
@@ -289,8 +283,6 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
       return { method: 'GET', path: `/messaging/orchestration-runs/${num(args.id)}` };
     case 'cancel_run':
       return { method: 'POST', path: `/messaging/orchestration-runs/${num(args.id)}/cancel` };
-    case 'list_sessions':
-      return { method: 'GET', path: `/sessions${qs({ projectId: num(args.projectId) })}` };
     case 'get_decision_model':
       return { method: 'GET', path: '/decision/status' };
     case 'judge_condition':
@@ -308,7 +300,7 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
   }
 }
 
-/** 转发回包的策展整形（get_orchestration 按 id 过滤、list_sessions 裁最小字段）。 */
+/** 转发回包的策展整形（get_orchestration 按 id 过滤）。 */
 function postProcess(name: string, data: unknown, args: Args): unknown {
   switch (name) {
     case 'get_orchestration': {
@@ -316,21 +308,6 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
       const found = all.orchestrations.find((o) => o.id === num(args.id));
       if (!found) throw new Error(`Orchestration not found: ${String(args.id)}`);
       return { orchestration: found };
-    }
-    case 'list_sessions': {
-      const rows = (data as { sessions: Array<Record<string, unknown>> }).sessions;
-      // 只回选节点要用的最小字段：完整行带着大量 UI 专用状态
-      return {
-        sessions: rows.map((s) => ({
-          sessionId: s.sessionId,
-          projectId: s.projectId,
-          title: s.title,
-          harness: s.harness,
-          lastSeenAt: s.lastSeenAt,
-          turnOpen: s.turnOpen,
-          pidAlive: s.pidAlive,
-        })),
-      };
     }
     default:
       return data;

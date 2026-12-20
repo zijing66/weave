@@ -204,7 +204,7 @@ describe('provisionRole', () => {
     db.close();
   });
 
-  it('内建仓库（E4）：hidden 登记 + .mcp.json 四内置服务 + .gitignore 收 .mcp.json', async () => {
+  it('内建仓库（E4）：hidden 登记 + .mcp.json 角色子集四服务 + .gitignore 收 .mcp.json', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'weave-rpg-e4-'));
     try {
       const db = openDatabase(':memory:');
@@ -223,19 +223,14 @@ describe('provisionRole', () => {
       ) as { mcpServers: Record<string, { type?: string; url?: string; headers?: Record<string, string> }> };
       expect(Object.keys(json.mcpServers).sort()).toEqual([
         'weave-events',
-        'weave-launch',
         'weave-notify',
-        'weave-orchestration',
-        'weave-process-inject',
         'weave-projects',
         'weave-sessions',
       ]);
-      const orch = json.mcpServers['weave-orchestration']!;
-      expect(orch.type).toBe('http');
-      expect(orch.url).toBe('https://127.0.0.1:6421/api/mcp');
-      expect(orch.headers).toEqual({ 'x-weave-local': 'tok-1' });
-      // 会话/事件等子服务走 /api/mcp/<server>（端口同源）
-      expect(json.mcpServers['weave-sessions']!.url).toBe('https://127.0.0.1:6421/api/mcp/sessions');
+      const sessions = json.mcpServers['weave-sessions']!;
+      expect(sessions.type).toBe('http');
+      expect(sessions.url).toBe('https://127.0.0.1:6421/api/mcp/sessions');
+      expect(sessions.headers).toEqual({ 'x-weave-local': 'tok-1' });
       // weave-notify 额外带项目 Bearer（发送组级联归属；控制组闸在 REST 三分）
       const projectToken = projects.getById(r.role.projectId)?.token;
       expect(json.mcpServers['weave-notify']!.headers).toEqual({
@@ -249,7 +244,7 @@ describe('provisionRole', () => {
       // 幂等：不覆盖用户已有键，ignore 不重复追加
       const serverFile = path.join(root, 'e4-keeper', '.mcp.json');
       const userJson = {
-        mcpServers: { 'weave-orchestration': { command: 'mine' }, 'user-own': { command: 'x' } },
+        mcpServers: { 'weave-sessions': { command: 'mine' }, 'user-own': { command: 'x' } },
       };
       writeFileSync(serverFile, JSON.stringify(userJson, null, 2));
       await provisionRole(
@@ -257,7 +252,7 @@ describe('provisionRole', () => {
         { name: 'e4-second', archetype: '执行' },
       );
       const merged = JSON.parse(readFileSync(serverFile, 'utf-8')) as { mcpServers: Record<string, unknown> };
-      expect(merged.mcpServers['weave-orchestration']).toEqual({ command: 'mine' });
+      expect(merged.mcpServers['weave-sessions']).toEqual({ command: 'mine' });
       expect(merged.mcpServers['user-own']).toBeDefined();
       const ignoreLines = readFileSync(path.join(root, 'e4-keeper', '.gitignore'), 'utf-8').match(/\.mcp\.json/g);
       expect(ignoreLines).toHaveLength(1);
@@ -271,15 +266,7 @@ describe('provisionRole', () => {
         keepMe?: unknown;
       };
       expect(settings.enabledMcpjsonServers).toEqual(
-        expect.arrayContaining([
-          'weave-events',
-          'weave-launch',
-          'weave-notify',
-          'weave-orchestration',
-          'weave-process-inject',
-          'weave-projects',
-          'weave-sessions',
-        ]),
+        expect.arrayContaining(['weave-events', 'weave-notify', 'weave-projects', 'weave-sessions']),
       );
       writeFileSync(
         settingsFile,
@@ -293,7 +280,17 @@ describe('provisionRole', () => {
           2,
         ),
       );
-      await ensureBuiltinMcp(path.join(root, 'e4-keeper'), { port: 6421, token: 'tok-1' });
+      await ensureBuiltinMcp(
+        path.join(root, 'e4-keeper'),
+        { port: 6421, token: 'tok-1' },
+        projectToken,
+        { servers: [
+          { name: 'weave-sessions', path: '/mcp/sessions', audience: 'universal', roleRepo: true, description: '' },
+          { name: 'weave-projects', path: '/mcp/projects', audience: 'universal', roleRepo: true, description: '' },
+          { name: 'weave-events', path: '/mcp/events', audience: 'universal', roleRepo: true, description: '' },
+          { name: 'weave-notify', path: '/mcp/notify', audience: 'universal', roleRepo: true, description: '' },
+        ] },
+      );
       const kept = JSON.parse(readFileSync(settingsFile, 'utf-8')) as {
         enabledMcpjsonServers?: string[];
         disabledMcpjsonServers?: string[];
@@ -303,7 +300,7 @@ describe('provisionRole', () => {
       expect(kept.enabledMcpjsonServers).not.toContain('weave-launch');
       expect(kept.disabledMcpjsonServers).toEqual(['weave-launch']);
       expect(kept.enabledMcpjsonServers).toEqual(
-        expect.arrayContaining(['weave-sessions', 'weave-orchestration', 'weave-events']),
+        expect.arrayContaining(['weave-sessions', 'weave-events', 'weave-projects', 'weave-notify']),
       );
       db.close();
     } finally {
@@ -649,6 +646,7 @@ describe('scaffoldCoordinator', () => {
       expect(ignore.split(/\r?\n/)).toEqual(
         expect.arrayContaining([
           '.mcp.json',
+          '.codex/config.toml',
           '.weave/token',
           'scheduled_tasks.lock',
           '__pycache__/',
@@ -657,7 +655,7 @@ describe('scaffoldCoordinator', () => {
         ]),
       );
       await scaffoldCoordinator({ projects, roles }, root);
-      expect(readFileSync(path.join(root, '.gitignore'), 'utf-8').match(/\S+/g)).toHaveLength(6);
+      expect(readFileSync(path.join(root, '.gitignore'), 'utf-8').match(/\S+/g)).toHaveLength(7);
       db.close();
     } finally {
       rmSync(root, { recursive: true, force: true });

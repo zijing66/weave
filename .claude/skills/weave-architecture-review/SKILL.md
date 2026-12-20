@@ -142,7 +142,7 @@ grep -rnE "from '@weavecode/(harness|server|cli)'" packages/weave-core/src --inc
 | 启动条目/进程注入 | `launch/core.ts`、`startLaunchAutostart`、`process-inject` hook、`GET /launch/sandbox-capabilities` | 双门各写执行核；web 自判 sandbox 能力；`harness='process'` 进 `HARNESS_NAMES` |
 | 实时画面 | `runtime/screen/registry.ts`、`subscribeScreenLifecycle`、Rust sidecar、`/screen/ws` `/screen/signal`、`FloatingWindow` | 采集降级链；另起 WS；web 自拼入口可用性 |
 | 首页仪表盘 | `/events` 的 `dashboard.*` 帧、`DashboardRateCache` | 第二条 EventSource；按请求扫 `hook_events` 时间窗 |
-| 内置 MCP | `BUILTIN_MCP_SERVERS`、`POST/GET /mcp` | 设 CLI 子命令；user 档安装入口复活 |
+| 内置 MCP | `BUILTIN_MCP_SERVERS`（audience/roleRepo 分面）、`POST/GET /mcp[/<server>]`、`POST /projects/:id/mcp/builtin` | 设 CLI 子命令；user 档安装入口复活；普通项目默认自动写配置 |
 | 超级代理仓 | `needsFactoryApply`、`meta.factoryStamp`、`refresh-factory` | 升级时无条件重写；碰用户自建文件；weave 代提交 |
 | 资源管理 | 市场副本/安装卸载/启停三层；`needsInit` / `initVersionBehind` | 越级删除；同步域代写 init |
 | 接口日志 | `daemon/api-log.ts` 挂 `weaveRequestHandler` 单点 | 同步写日志拖慢请求；凭据/请求头落盘 |

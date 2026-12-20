@@ -81,7 +81,7 @@ describe('readMcpRows — 工具行装配（模型协议 ToolStateRow）', () =>
     // codex user 面：config.toml
     const zeta = pick('codex', 'zeta');
     expect(zeta?.scope).toBe('user');
-    expect(zeta?.installScopes).toEqual(['user']);
+    expect(zeta?.installScopes).toEqual(['project', 'user']);
     expect(zeta?.detail).toEqual({ command: 'uvx' });
   });
 

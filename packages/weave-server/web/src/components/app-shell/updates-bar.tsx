@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { AssetScope, ProjectRow, UpdateReport } from '@/lib/api';
+import type { AssetAgent, AssetScope, ProjectRow, UpdateReport } from '@/lib/api';
 import type { ActionFeedback } from '@/lib/action-feedback';
 import { errorText } from '@/lib/action-feedback';
 import type { MessageKey } from '@/i18n/dict';
@@ -8,6 +8,7 @@ import { useToast } from '@/components/Toast';
 import { AnchorPopover } from '@/components/ui/anchor-popover';
 import { Tooltip } from '@/components/ui/tooltip';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
+import { AgentBadge } from '@/components/AgentBadge';
 import { cn } from '@/lib/utils';
 import { ChevronDown } from 'lucide-react';
 
@@ -16,6 +17,7 @@ interface UpdateRow {
   kind: MessageKey;
   name: string;
   scope: AssetScope | null;
+  harness?: AssetAgent;
   note: string | null;
 }
 const UPDATE_SCOPE_KEY = { project: 'skillGrid.scopeProject', local: 'skillGrid.scopeLocal', user: 'skillGrid.scopeUser' } as const;
@@ -53,10 +55,10 @@ export function UpdatesBar({
     return [
       ...updates.skills
         .filter((u) => !u.custom && u.outdated)
-        .map((u): UpdateRow => ({ kind: 'app.updateKindSkill', name: u.name, scope: u.scope, note: null })),
+        .map((u): UpdateRow => ({ kind: 'app.updateKindSkill', name: u.name, scope: u.scope, harness: u.harness, note: null })),
       ...updates.mcp
         .filter((u) => !u.custom && u.outdated)
-        .map((u): UpdateRow => ({ kind: 'app.updateKindMcp', name: u.name, scope: u.scope, note: null })),
+        .map((u): UpdateRow => ({ kind: 'app.updateKindMcp', name: u.name, scope: u.scope, harness: u.harness, note: null })),
       ...updates.files
         .filter((u) => !u.custom && u.outdated)
         .map((u): UpdateRow => ({ kind: 'app.updateKindFile', name: u.name, scope: u.scope, note: null })),
@@ -118,10 +120,11 @@ export function UpdatesBar({
               </p>
               <ul className="max-h-[320px] overflow-y-auto py-1">
                 {updateRows.map((row) => (
-                  <li key={`${row.kind}:${row.name}`} className="flex items-baseline gap-2 px-3 py-1">
+                  <li key={`${row.kind}:${row.name}:${row.harness ?? ''}:${row.scope ?? ''}`} className="flex items-baseline gap-2 px-3 py-1">
                     <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-10 text-neutral-400">
                       {t(row.kind)}
                     </span>
+                    {row.harness && <AgentBadge agent={row.harness} />}
                     <span className="min-w-0 flex-1 truncate text-xs text-neutral-200" title={row.name}>
                       {row.name}
                     </span>

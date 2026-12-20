@@ -13,6 +13,7 @@ import {
 } from '../../config/profiles.js';
 import { readBody } from '../http.js';
 import type { WeaveServerDeps } from '../server.js';
+import { projectInScope } from '../caller-scope.js';
 
 export const FILE_IDS: readonly ConfigFileId[] = ['user', 'project', 'projectLocal', 'global'];
 
@@ -115,6 +116,7 @@ export function resolveTarget(
     if (!Number.isInteger(id) || id <= 0) return '需要 projectId';
     const project = deps.projects.getById(id);
     if (!project) return '项目不存在';
+    if (!projectInScope(id)) return '项目不在当前调用方范围内';
     projectPath = project.path;
     projectId = id;
   }

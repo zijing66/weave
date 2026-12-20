@@ -5,6 +5,7 @@ import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
 import { composeAnswerAtoms } from '../../hooks/answer-keys.js';
 import { readSideQuestions } from '../../hooks/side-questions.js';
+import { projectInScope } from '../caller-scope.js';
 
 const SideQuestionBody = z.object({ question: z.string().min(1).max(4_000) });
 
@@ -291,7 +292,10 @@ export async function handleSessionControlRoutes(
       sendJson(res, 503, { error: 'Question tracking unavailable' });
       return true;
     }
-    sendJson(res, 200, { questions: deps.questionTracker.snapshot() });
+    const questions = deps.questionTracker
+      .snapshot()
+      .filter((q) => projectInScope(deps.hookSessions?.getBySessionId(q.sessionId)?.projectId));
+    sendJson(res, 200, { questions });
     return true;
   }
 

@@ -12,7 +12,7 @@ import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
 import { promptOriginsSurfaceFor } from '../surfaces.js';
 import { attachDaemonWebSockets } from './ws-router.js';
 import { sendJson } from './http.js';
-import { projectInScope } from './caller-scope.js';
+import { projectInScope, runWithCallerScope } from './caller-scope.js';
 import { FingerprintCache } from '../install/fingerprint.js';
 import { ApiLogger, type ApiLogOrigin } from './api-log.js';
 import { handleHooksRoutes } from './hooks-routes.js';
@@ -128,9 +128,19 @@ export function weaveRequestHandler(
     if (pathname.startsWith('/api/')) pathname = pathname.slice(4);
     else if (pathname === '/api') pathname = '/';
     const ctx: RequestContext = { req, res, url, pathname, viaApi, method: req.method ?? 'GET' };
+    const run = () => runAspects(ctx);
+    const dashboardAuth = !deps.auth || deps.auth.isAuthenticated(req.headers);
+    const bearer = bearerOf(req);
+    const tokenProject = !dashboardAuth && bearer ? deps.projects.getByToken(bearer) : undefined;
+    const scoped = tokenProject
+      ? runWithCallerScope(
+          { scopeProjects: tokenProject.superagent ? null : [tokenProject.id] },
+          run,
+        )
+      : run();
     // 兜底闸：切面或路由层任何抛错（readJson 的坏 JSON、zod parse 失败等）都落
     // 500——不接住就是 unhandledRejection，Node 直接崩进程（2026-11-10 实测）。
-    void runAspects(ctx).catch((err: unknown) => {
+    void scoped.catch((err: unknown) => {
       if (!res.headersSent) {
         sendJson(res, 500, {
           error: err instanceof Error ? err.message : 'Internal server error',
@@ -262,9 +272,13 @@ async function handleRequest(
   // 认证门（装 auth 才生效）：公开端点与真实静态文件豁免（isPublicRequest）；
   // 未认证的浏览器导航回 SPA 外壳（外壳不含数据，应用加载后 API 401 进登录页），
   // 其余一律要凭据——浏览器 fetch/SSE、CLI 全部走同一条判定。分享访客的
-  // /share/* 数据面走自己的门（share cookie，绑定 shareId）。
+  // /share/* 数据面走自己的门（share cookie，绑定 shareId）。项目 Bearer token
+  // 也是合法凭据（路由在 ALS 项目范围里跑，见 weaveRequestHandler）。
+  const dashboardAuth = !deps.auth || deps.auth.isAuthenticated(req.headers);
+  const projectBearer = dashboardAuth ? null : bearerOf(req);
+  const tokenProject = projectBearer ? deps.projects.getByToken(projectBearer) : undefined;
   if (deps.auth && !isPublicRequest(req, pathname, deps)) {
-    if (!deps.auth.isAuthenticated(req.headers) && !isShareRequest(req, pathname, deps)) {
+    if (!dashboardAuth && !tokenProject && !isShareRequest(req, pathname, deps)) {
       if (deps.staticDir && isNavigationRequest(req, pathname)) {
         serveStatic(res, pathname, deps.staticDir);
         return;
@@ -273,9 +287,29 @@ async function handleRequest(
       return;
     }
   }
+  if (tokenProject?.archivedAt) {
+    sendJson(res, 409, { error: 'Project is archived' });
+    return;
+  }
+  if (tokenProject && !tokenProject.superagent) {
+    const projectMatch = pathname.match(/^\/projects\/(\d+)(?:\/|$)/);
+    if (projectMatch && Number(projectMatch[1]) !== tokenProject.id) {
+      sendJson(res, 403, { error: 'project outside the scope of this token' });
+      return;
+    }
+    const sessionMatch = pathname.match(/^\/sessions\/([^/]+)(?:\/|$)/);
+    if (sessionMatch && sessionMatch[1] !== 'unread-counts') {
+      const session = deps.hookSessions?.getBySessionId(decodeURIComponent(sessionMatch[1]!));
+      if (!session || session.projectId !== tokenProject.id) {
+        sendJson(res, 404, { error: 'Session not found' });
+        return;
+      }
+    }
+  }
 
   // POST/GET /mcp[/<server>] —— 内置 MCP（Streamable HTTP，无状态）：注册表分发。
-  // 生命周期即 daemon 生命周期；认证沿用上面的门（MCP 客户端配置带本机令牌头）。
+  // 生命周期即 daemon 生命周期；认证沿用上面的门：dashboard 凭据走本机令牌，
+  // 项目 Bearer token 只透传项目凭据并由路由做项目作用域。
   if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
     const def = mcpServerForPath(pathname);
     if (!def) {
@@ -284,7 +318,7 @@ async function handleRequest(
     }
     await handleMcpServerRequest(def, req, res, {
       port: deps.port,
-      token: deps.auth?.getLocalToken() ?? null,
+      token: dashboardAuth ? deps.auth?.getLocalToken() ?? null : null,
       ca: deps.ownCaPem ?? deps.ownCertPem,
       authorization: typeof req.headers.authorization === 'string' ? req.headers.authorization : null,
     });
@@ -669,5 +703,12 @@ function clampLimit(raw: string | null): number {
   const n = Number(raw ?? '100');
   if (!Number.isFinite(n) || n <= 0) return 100;
   return Math.min(Math.floor(n), 500);
+}
+
+function bearerOf(req: IncomingMessage): string | null {
+  const header = req.headers['authorization'];
+  if (typeof header !== 'string') return null;
+  const m = header.match(/^Bearer\s+(.+)$/i);
+  return m ? m[1]!.trim() : null;
 }
 

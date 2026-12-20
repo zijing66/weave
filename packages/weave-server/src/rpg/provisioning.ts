@@ -11,6 +11,7 @@ import { RpgRoleRepository, archetypeBaseline, type Hexagon, type RpgRoleRow } f
 import { ROLE_MANIFEST_KEY, readRoleManifest, type RoleManifest } from './role-plugin.js';
 import { BUILTIN_ROLE_TEMPLATES, COORDINATOR_PERSONA, COORDINATOR_SKILLS, handbookPersonaSection } from '../install/role-manifests.js';
 import { assetSurfaceFor } from '../surfaces.js';
+import { builtinMcpForRole } from '../install/builtin-mcp.js';
 import {
   COORDINATOR_README,
   SCAFFOLD_STAMP_FILE,
@@ -130,11 +131,14 @@ export async function provisionRole(
   if (input.persona) {
     await writeFile(path.join(dir, coordinatorInstructionFile(dir)), input.persona + '\n', 'utf-8');
   }
-  // 内置 MCP 收口（E4 验收⑥）：编排/协调链的消费者只有角色仓库的会话——全集写
-  // 项目档（token 不进版本历史），任意项目不再每会话背一万+ token 的 schema 税。
-  // 项目 token 先生成再写档：weave-notify 的 authorization 头要它（发送组级联归属）。
+  // 内置 MCP 角色仓子集：会话/项目/事件/通知发送面即可，编排/启动条目/进程注入
+  // 归对应项目自己的会话与 superagent。项目 token 先生成再写档：weave-notify 的
+  // authorization 头要它（发送组级联归属）。
   const projectToken = generateToken();
-  await ensureBuiltinMcp(dir, deps.mcpEndpoint, projectToken).catch(() => {});
+  await ensureBuiltinMcp(dir, deps.mcpEndpoint, projectToken, {
+    servers: builtinMcpForRole(),
+    auth: 'local',
+  }).catch(() => {});
   await ensureGitignore(dir).catch(() => {});
   // 项目注册 = 既有域唯一实现（与 weave init/scan 同一份 registerProject 的仓储层）；
   // hidden = 起源头标记内建仓库（GET /projects 原样带出，过滤在 web 消费点）。

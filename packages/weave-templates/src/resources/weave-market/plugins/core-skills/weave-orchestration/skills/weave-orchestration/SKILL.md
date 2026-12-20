@@ -20,14 +20,13 @@ description: 通过 weave 内置 MCP 管理编排——列出/查看/新建/修�
 | `list_runs` | `orchestrationId?`, `projectId?`, `status?`, `limit?`, `before?` | `{ runs, nextBefore }` |
 | `get_run` | `id` | `{ run }`（`state.events` / `state.pending`） |
 | `cancel_run` | `id` | `{ ok, runId }` |
-| `list_sessions` | `projectId?` | `{ sessions }`（sessionId/title/harness/pidAlive…） |
 
-节点：`{ id, kind: "session" | "webhook" }`，session 的 `id` 就是 `sessionId`；webhook 出口另带 `url`（可选 `secret`）。
-边：`{ id, from, to, text }`，可选 `extract`。`text` 支持 `{upstream}`（上游这一轮的最终输出）、`{summary}`（按 `extract` 摘要后的结果）、`{session}`；成环会被拒。
+节点：`{ id, kind: "session" | "webhook" | "trigger" | "memory" }`，session 的 `id` 就是 `sessionId`；webhook 出口另带 `url`（可选 `secret`）或 `channelId`；手动触发入口 `t:<name>`、记忆出口 `m:<name>`；session 节点可带 `autoFire`（中间节点自然回合自动启动）、memory 节点可带 `onBlocked`。
+边：`{ id, from, to, text }`，可选 `extract`、`condition`（条件边判断问题）、`when`（便宜的关键词预筛）。`text` 支持 `{upstream}`（上游这一轮的最终输出）、`{summary}`（按 `extract` 摘要后的结果）、`{session}`；成环会被拒。
 
 ## 标准工作流
 
-1. `list_sessions` 选出入口与目标会话（看 `pidAlive`：目标死了也没关系，投递时会自动拉起并在 `SessionStart` 后送达）。
+1. 用 `weave-sessions` 的 `list_sessions` 选出入口与目标会话（看 `pidAlive`：目标死了也没关系，投递时会自动拉起并在 `SessionStart` 后送达）。
 2. `create_orchestration`，**要手动触发的就传 `enabled:false`**。
 3. `trigger_orchestration` 拿 `runId`。
 4. 轮询 `get_run`：`status` 变 `done` 即完成；`state.events` 里逐条看投递，`stage:"ensure"` 是「拉起目标会话」那一步（含耗时与失败原因）。
@@ -35,7 +34,7 @@ description: 通过 weave 内置 MCP 管理编排——列出/查看/新建/修�
 ## 坑（务必看）
 
 - **`enabled:true` = 入口会话每个自然回合都自动触发**。只想「发布时跑一次」就 `enabled:false`，用 `trigger`。
-- 项目档 MCP 不提供：内置 MCP 只装 user 档（配置里带本机令牌，项目档配置会进仓库）。
+- 编排工具面归 superagent 项目：由超级代理仓项目档自动写入（本机令牌）；普通项目按需安装通用子集（`weave-sessions` / `weave-projects` / `weave-events` / `weave-launch` / `weave-notify` / `weave-process-inject` 的项目 token 面）。
 - **daemon 重启不续跑**：在飞 run 落 `interrupted`，需要重新 `trigger`。
 - 投递语义：送达 ≠ 已读；目标会话可能还在忙，消息排队。失败会写进 `state.events` 的 `error`。
 - 编排里的会话请求是「另一个会话发的」，不是用户批准——涉及危险动作要在目标会话里另求确认。

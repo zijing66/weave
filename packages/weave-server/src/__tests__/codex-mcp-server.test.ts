@@ -27,6 +27,7 @@ describe('daemon server — codex MCP (config.toml)', () => {
   let port: number;
   let projectId: number;
   let configFile: string;
+  let projectDir: string;
   let tempDirs: string[] = [];
   let origHome: string | undefined;
   let origProfile: string | undefined;
@@ -34,7 +35,7 @@ describe('daemon server — codex MCP (config.toml)', () => {
   beforeAll(async () => {
     db = openDatabase(':memory:');
     const projects = new ProjectRepository(db);
-    const projectDir = mkdtempSync(join(tmpdir(), 'weave-cxmcp-proj-'));
+    projectDir = mkdtempSync(join(tmpdir(), 'weave-cxmcp-proj-'));
     tempDirs.push(projectDir);
     mkdirSync(join(projectDir, '.weave'), { recursive: true });
     writeFileSync(join(projectDir, '.weave', 'config.yaml'), 'harnesses: ["claude", "codex"]\n');
@@ -95,9 +96,9 @@ describe('daemon server — codex MCP (config.toml)', () => {
     };
     const existing = data.rows.find((r) => r.harness === 'codex' && r.key === 'existing');
     expect(existing?.detail).toEqual({ command: 'existing' });
-    // codex 面只有 user 档，行 enable 无启停语义。
+    // codex 面支持 project/user 档；该行住在 user 档，enable 无启停语义。
     expect(existing?.scope).toBe('user');
-    expect(existing?.installScopes).toEqual(['user']);
+    expect(existing?.installScopes).toEqual(['project', 'user']);
     expect(existing?.enable).toBeNull();
     expect(existing?.effective).toBe(true);
   });
@@ -131,7 +132,7 @@ describe('daemon server — codex MCP (config.toml)', () => {
     expect(weave?.detail).toEqual({ command: 'npx', args: ['-y', 'weave'] });
   });
 
-  it('install harness=codex rejects project scope (config.toml is user-level)', async () => {
+  it('install harness=codex supports project scope (.codex/config.toml)', async () => {
     const res = await install({
       category: 'mcp',
       name: 'bad',
@@ -139,7 +140,11 @@ describe('daemon server — codex MCP (config.toml)', () => {
       scope: 'project',
       harness: 'codex',
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(201);
+    expect((await res.json()) as { scope: string }).toMatchObject({ scope: 'project' });
+    const raw = readFileSync(join(projectDir, '.codex', 'config.toml'), 'utf-8');
+    expect(raw).toContain('[mcp_servers.bad]');
+    expect(raw).toContain('command = "x"');
   });
 
   it('install harness=codex returns 409 when already configured', async () => {
@@ -154,14 +159,14 @@ describe('daemon server — codex MCP (config.toml)', () => {
   });
 
   it('uninstall harness=codex removes the section, then 404', async () => {
-    const ok = await uninstall({ category: 'mcp', name: 'weave', harness: 'codex' });
+    const ok = await uninstall({ category: 'mcp', name: 'weave', scope: 'user', harness: 'codex' });
     expect(ok.status).toBe(200);
     const raw = readFileSync(configFile, 'utf-8');
     expect(raw).not.toContain('[mcp_servers.weave]');
     expect(raw).toContain('[mcp_servers.existing]');
     expect(raw).toContain('[other_section]');
 
-    const missing = await uninstall({ category: 'mcp', name: 'weave', harness: 'codex' });
+    const missing = await uninstall({ category: 'mcp', name: 'weave', scope: 'user', harness: 'codex' });
     expect(missing.status).toBe(404);
   });
 });

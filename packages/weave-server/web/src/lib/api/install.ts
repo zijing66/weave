@@ -146,7 +146,7 @@ export const installApi = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }),
-  /** 安装 daemon 托管的内置 MCP（只写 user 档；令牌由服务端填，不回显）。 */
+  /** 按需安装 daemon 托管的内置 MCP（写项目档，项目 Bearer 由服务端填，不回显）。 */
   installBuiltinMcp: (
     projectId: number,
     name: string,

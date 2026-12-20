@@ -4,7 +4,14 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ## 未发布
 
+### 新功能
+
+- **内置 MCP 边界与项目作用域**：七枚内置服务区分 superagent 专用（`weave-orchestration`）与通用面；角色仓自动配置四枚（sessions/projects/events/notify）、超级代理仓全量七枚，普通项目默认不写配置、按需 `POST /projects/:id/mcp/builtin` 安装通用子集。普通项目配置只带项目 Bearer token（不落本机令牌），项目 token 调 `/mcp` 时服务端按项目作用域过滤；Codex 支持项目级 MCP 配置（`.codex/config.toml`）。
+- **内置 MCP 工具面收敛**：`weave-orchestration` 移除与 `weave-sessions` 重复的 `list_sessions`；`weave-process-inject` 合并为 `process_inject_get` / `process_inject_save` / `process_inject_reset_builtins` 三工具（单条改动走读—改—存）；编排节点/边 schema 补齐 `trigger` / `memory` / `channelId` / `autoFire` / `onBlocked` / `condition` / `when`。
+
 ### 修复
+
+- **待更新列表同名 skill 重复显示**：同一 skill 跨 harness / 作用域的副本各自成行并带 harness 徽标，不再因 key 不含 harness 被去重成一条。
 
 - **主对话过程输出与工具调用穿插顺序**：主 agent 的过程输出、非工具 live 事件与工具调用穿插写入时，按实际顺序在类型变化处另起气泡，不再跨穿插合并回同一叠层；连续同类型仍成叠。并行子 agent 的工具调用/回复仍按 agent 各自持续累加、不混叠，主 agent 被其穿插后另起新气泡。
 

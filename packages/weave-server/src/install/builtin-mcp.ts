@@ -1,12 +1,13 @@
 /**
  * weave 自带、**由 daemon 托管**的 MCP 服务目录（Streamable HTTP）。
  *
- * **user 档安装入口已退役（E4）**：全集由 `rpg/provisioning.ts`（provisionRole /
- * scaffoldCoordinator）自动写进内建仓库的项目档 `.mcp.json`（令牌不进版本历史，
- * 托管 `.gitignore` 收 `.mcp.json` 一行）；资源管理里内置行只剩「随角色仓库自动
- * 配置」文案与存量 user 档装机的一次性迁移提示。端点 = daemon 的 `/mcp[/<server>]`
- * （`/mcp` 裸路径保留给编排，存量已装配置不断）。加一行前先在
- * `daemon/mcp/registry.ts` 注册实现。
+ * 归一档：daemon 托管的 HTTP MCP；编排域工具面只给 superagent 项目，其余为通用面。
+ * 内建仓库项目档由 `rpg/provisioning.ts` 自动写入对应子集（`weave-orchestration`
+ * 只给 superagent；角色仓拿 `weave-sessions` / `weave-projects` / `weave-events` /
+ * `weave-notify` 发送面）；普通项目默认走 skill/REST，需要时经
+ * `POST /projects/:id/mcp/builtin` 按项目安装通用子集（项目 token，不落本机令牌）。
+ * 端点 = daemon 的 `/mcp[/<server>]`（`/mcp` 裸路径保留给编排，存量已装配置不断）。
+ * 加一行前先在 `daemon/mcp/registry.ts` 注册实现。
  */
 export interface BuiltinMcpServer {
   /** MCP 服务器名（写进配置的键）。 */
@@ -15,49 +16,71 @@ export interface BuiltinMcpServer {
   description: string;
   /** daemon 上的 MCP 端点路径。 */
   path: string;
+  /** superagent 专用面（目前只有编排）；其余是通用面。 */
+  audience: 'superagent' | 'universal';
+  /** 内建角色仓自动物化时是否带上（发送面可通用，控制组仍由 REST 闸判 superagent）。 */
+  roleRepo: boolean;
 }
 
 export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-orchestration',
     description:
-      '编排的读写/校验/触发/运行日志（daemon 托管的 Streamable HTTP MCP；仅本机）。Orchestration read/write/validate/trigger/run logs (daemon-hosted Streamable HTTP MCP; local only).',
+      '编排的读写/校验/触发/运行日志（daemon 托管的 Streamable HTTP MCP；仅 superagent 项目）。Orchestration read/write/validate/trigger/run logs (daemon-hosted Streamable HTTP MCP; superagent only).',
     path: '/mcp',
+    audience: 'superagent',
+    roleRepo: false,
   },
   {
     name: 'weave-sessions',
     description:
-      '活会话的观察/投递/问答/中断/订阅/改动汇总与全局检索（daemon 托管的 Streamable HTTP MCP；仅本机）。Observe/deliver/answer/interrupt/subscribe live sessions, summarize edits and search globally (local only).',
+      '活会话的观察/投递/问答/中断/订阅/改动汇总与检索（项目 token 调用时只作用于本项目；superagent 可跨项目）。Observe/deliver/answer/interrupt/subscribe live sessions, summarize edits and search (project-scoped unless superagent).',
     path: '/mcp/sessions',
+    audience: 'universal',
+    roleRepo: true,
   },
   {
     name: 'weave-projects',
     description:
-      '项目/harness 配置（词表粒度读写）/weave 插件装卸/skill 清单/资源市场（daemon 托管的 Streamable HTTP MCP；仅本机）。Project/harness config at vocabulary granularity, plugin install/uninstall, skill listing, resource market (local only).',
+      '项目/harness 配置（词表粒度读写）/weave 插件装卸/skill 清单/资源市场（项目 token 调用时项目与会话资源限本项目；插件与市场为全局面）。Project/harness config at vocabulary granularity, plugin install/uninstall, skill listing, resource market (project-scoped unless superagent).',
     path: '/mcp/projects',
+    audience: 'universal',
+    roleRepo: true,
   },
   {
     name: 'weave-events',
     description:
-      '事件流查询/仪表盘总量与速率/接口日志/会话用量（daemon 托管的 Streamable HTTP MCP；仅本机）。Event stream queries, dashboard totals/rates, API logs, session usage (local only).',
+      '事件流查询/仪表盘总量与速率/接口日志/会话用量（项目 token 调用时事件与会话用量限本项目）。Event stream queries, dashboard totals/rates, API logs, session usage (project-scoped unless superagent).',
     path: '/mcp/events',
+    audience: 'universal',
+    roleRepo: true,
   },
   {
     name: 'weave-launch',
     description:
-      '项目启动条目的增删改查/运行/停止/状态全景（daemon 托管的 Streamable HTTP MCP；仅本机）。Project launch entries CRUD/run/stop/state (local only).',
+      '项目启动条目的增删改查/运行/停止/状态全景（项目 token 调用时只作用于本项目）。Project launch entries CRUD/run/stop/state (project-scoped unless superagent).',
     path: '/mcp/launch',
+    audience: 'universal',
+    roleRepo: false,
   },
   {
     name: 'weave-notify',
     description:
-      '外发通知：发送组（任意内容发企微/飞书/钉钉群、飞书/钉钉应用、邮件，文本/Markdown/图片/文件/链接/卡片）+ 控制组（通道与三级通道选择/目标群增删改，仅 superagent 项目）；daemon 托管的 Streamable HTTP MCP；仅本机。Outbound notify: send group (any content to WeCom/Lark/DingTalk groups, Lark/DingTalk app bots, email as text/markdown/image/file/link/card) + control group (channel & scope/target management, superagent project only).',
+      '外发通知：发送组（任意内容发企微/飞书/钉钉群、飞书/钉钉应用、邮件，文本/Markdown/图片/文件/链接/卡片，所有项目可用）+ 控制组（通道与三级通道选择/目标群增删改，仅 superagent 项目）；daemon 托管的 Streamable HTTP MCP。Outbound notify: send group (any content to WeCom/Lark/DingTalk groups, Lark/DingTalk app bots, email as text/markdown/image/file/link/card; all projects) + control group (channel & scope/target management; superagent only).',
     path: '/mcp/notify',
+    audience: 'universal',
+    roleRepo: true,
   },
   {
     name: 'weave-process-inject',
     description:
-      '进程注入规则：读取/保存/增删改规则与恢复内置规则（给 agent 会话启动的进程补参数或环境变量，内置 Chromium CDP 规则）；daemon 托管的 Streamable HTTP MCP；仅本机。Process injection rules: read/save/add/update/delete rules and restore built-ins (append args or set env on processes launched by agent sessions; built-in Chromium CDP rule).',
+      '进程注入规则：读取/保存/恢复内置规则（给 agent 会话启动的进程补参数或环境变量，内置 Chromium CDP 规则）；daemon 托管的 Streamable HTTP MCP。Process injection rules: read/save/restore built-ins (append args or set env on processes launched by agent sessions; built-in Chromium CDP rule).',
     path: '/mcp/process-inject',
+    audience: 'universal',
+    roleRepo: false,
   },
 ];
+
+export function builtinMcpForRole(): readonly BuiltinMcpServer[] {
+  return BUILTIN_MCP_SERVERS.filter((s) => s.roleRepo);
+}
