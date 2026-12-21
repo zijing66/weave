@@ -16,16 +16,16 @@ describe('projectCardBorderClass', () => {
     expect(cls).not.toContain('weave-breath-cyan');
   });
 
-  it('优先级：有更新 > 待答 > 在途 > 草稿', () => {
+  it('优先级：待答 > 在途 > 有更新 > 草稿（黄压过蓝）', () => {
     expect(
       projectCardBorderClass({ messageSignal: draft, hasUpdate: true, pendingQuestions: 1 }),
-    ).toContain('weave-breath-cyan');
-    expect(
-      projectCardBorderClass({ messageSignal: draft, hasUpdate: false, pendingQuestions: 1 }),
     ).toContain('border-amber-400/60');
     expect(
-      projectCardBorderClass({ messageSignal: inflight, hasUpdate: false, pendingQuestions: 0 }),
+      projectCardBorderClass({ messageSignal: inflight, hasUpdate: true, pendingQuestions: 0 }),
     ).toContain('border-amber-400/40');
+    expect(
+      projectCardBorderClass({ messageSignal: draft, hasUpdate: true, pendingQuestions: 0 }),
+    ).toContain('weave-breath-cyan');
     expect(
       projectCardBorderClass({ messageSignal: draft, hasUpdate: false, pendingQuestions: 0 }),
     ).toContain('weave-breath-blue');

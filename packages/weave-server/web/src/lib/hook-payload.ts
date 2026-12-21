@@ -200,6 +200,13 @@ export function rawOf(event: HookEventRow): Record<string, unknown> {
 }
 
 const flat = (v: string): string => v.replace(/\s+/g, ' ').trim();
+const firstLine = (v: string): string => {
+  for (const line of v.split(/\r?\n/)) {
+    const t = flat(line);
+    if (t) return t;
+  }
+  return '';
+};
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
 /**
@@ -287,11 +294,15 @@ export function summarizeEvent(event: HookEventRow): string {
             ? (str((r as Record<string, unknown>).stdout) ??
               str((r as Record<string, unknown>).type))
             : null;
-        if (out) return `${head} → ${flat(out).slice(0, 90)}`;
+        if (out) {
+          const line = firstLine(out);
+          if (line) return `${head} → ${line}`;
+        }
       }
       if (event.eventType === 'PostToolUseFailure') {
         const err = str(raw.error);
-        if (err) return `${head} → ${flat(err).slice(0, 90)}`;
+        const line = err ? firstLine(err) : '';
+        if (line) return `${head} → ${line}`;
       }
       return head;
     }

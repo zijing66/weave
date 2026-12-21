@@ -1,5 +1,28 @@
 import type { ConvEntry, NarrationSeg } from './conv-types';
 
+/** 按时刻归位：合并/缓存回来的条目可能把无 eventId 的 live/旁白插到错位，
+ *  派生渲染前统一按 at 归位（已有序时只做一趟校验并原样复制）。 */
+export function chronologicalEntries(entries: readonly ConvEntry[]): ConvEntry[] {
+  let ordered = true;
+  let prev = entries.length > 0 ? Date.parse(entries[0]!.at) : Number.NaN;
+  for (let i = 1; i < entries.length; i += 1) {
+    const at = Date.parse(entries[i]!.at);
+    if (Number.isFinite(prev) && Number.isFinite(at) && at < prev) {
+      ordered = false;
+      break;
+    }
+    prev = at;
+  }
+  if (ordered) return [...entries];
+  return [...entries].sort((a, b) => {
+    const ta = Date.parse(a.at);
+    const tb = Date.parse(b.at);
+    if (!Number.isFinite(ta)) return Number.isFinite(tb) ? 1 : 0;
+    if (!Number.isFinite(tb)) return -1;
+    return ta - tb;
+  });
+}
+
 /** 旁白段稳定键：uuid 优先；无 uuid（codex）按「时刻 + 归一文案」兜底——
  *  到达序数（n0/n1…）跨来路不稳定（SSE 先到拿 0、全量拉重拼拿 2），同一
  *  段两路各拿一个键就把去重打穿。时刻缺失 = null（插哪儿都是猜，不收）。 */

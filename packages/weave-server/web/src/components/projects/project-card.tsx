@@ -47,7 +47,8 @@ function SortableProjectLi({
 }
 
 /** 项目卡边框高亮：一次只亮一档（呼吸色是 CSS 变量，叠加时后定义的类会盖掉前者）。
- *  优先级：失败红 > 有更新青 > 待答 amber > 在途 amber > 草稿蓝。 */
+ *  优先级：失败红 > 待答 amber > 在途 amber > 有更新青 > 草稿蓝——多子会话信号
+ *  先按此序合并取最高档，再决定唯一边框色。 */
 export function projectCardBorderClass({
   messageSignal,
   hasUpdate,
@@ -60,14 +61,14 @@ export function projectCardBorderClass({
   if (messageSignal?.kind === 'failed') {
     return 'border-red-500/40 hover:border-red-500/50 weave-question-breath weave-breath-red';
   }
-  if (hasUpdate) {
-    return 'border-cyan-400/40 hover:border-cyan-400/50 weave-question-breath weave-breath-cyan';
-  }
   if (pendingQuestions > 0) {
     return 'border-amber-400/60 hover:border-amber-400/70 weave-question-breath';
   }
   if (messageSignal?.kind === 'inflight') {
     return 'border-amber-400/40 hover:border-amber-400/50 weave-question-breath';
+  }
+  if (hasUpdate) {
+    return 'border-cyan-400/40 hover:border-cyan-400/50 weave-question-breath weave-breath-cyan';
   }
   if (messageSignal?.kind === 'draft') {
     return 'border-blue-400/40 hover:border-blue-400/50 weave-question-breath weave-breath-blue';

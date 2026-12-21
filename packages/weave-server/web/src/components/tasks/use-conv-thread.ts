@@ -7,6 +7,7 @@ import { isCompactionEnd } from '@/lib/harness-catalog-core';
 import type { SessionStatus } from './session-status';
 import {
   attachDeliveries,
+  chronologicalEntries,
   conversationOf,
   filterThread,
   isGenerating,
@@ -142,7 +143,8 @@ export function useConvThread(deps: {
             if (prev && prev.length > 0) {
               // 已有 SSE 落地（缓存读到时页面已跑了一拍）：按 key 并入，缓存只补旧
               const seen = new Set(prev.map((e) => e.key));
-              return [...cached.filter((e) => !seen.has(e.key)), ...prev];
+              const missing = cached.filter((e) => !seen.has(e.key));
+              return missing.length > 0 ? chronologicalEntries([...missing, ...prev]) : prev;
             }
             return cached;
           });
@@ -535,19 +537,20 @@ export function useConvThread(deps: {
     () => (messages ?? []).filter((m) => m.mode === 'prompt'),
     [messages],
   );
+  const orderedEntries = useMemo(() => chronologicalEntries(entries ?? []), [entries]);
   const { thread, outbox } = useMemo(
     () =>
       attachDeliveries(
         withWidgets(
           withCommands(
-            withRewinds(withPlan(promoteNarration(withPreQuestion(withAnswers(entries ?? [], aux.answers), aux.preQuestion)), aux.plan), aux.rewinds),
+            withRewinds(withPlan(promoteNarration(withPreQuestion(withAnswers(orderedEntries, aux.answers), aux.preQuestion)), aux.plan), aux.rewinds),
             aux.executions,
           ),
           aux.widgets,
         ),
         manualDeliveries,
       ),
-    [aux.answers, aux.executions, aux.plan, aux.preQuestion, aux.rewinds, aux.widgets, entries, manualDeliveries],
+    [aux.answers, aux.executions, aux.plan, aux.preQuestion, aux.rewinds, aux.widgets, orderedEntries, manualDeliveries],
   );
   /** 最新那条回复（计划也算一条）：缺省只展开它，更早的回复在气泡里收成三行。 */
   const newestAssistantKey = useMemo(() => {

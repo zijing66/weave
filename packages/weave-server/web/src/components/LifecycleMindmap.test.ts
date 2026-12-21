@@ -413,6 +413,21 @@ describe('summarizeEvent — 按 hook 类型提取完整信息', () => {
     expect(summarizeEvent(e)).toBe('Bash pnpm test → 870 passed');
   });
 
+  it('PostToolUse 结果取首行不截 90 字（长告警完整保留，后续行忽略）', () => {
+    const warning =
+      "warning: in the working copy of 'docs/ARCHITECTURE-DETAIL.md', LF will be replaced by CRLF the next time Git touches it";
+    const e = ev(
+      6,
+      'PostToolUse',
+      JSON.stringify({
+        toolName: 'Bash',
+        toolInput: { command: 'git add docs/ARCHITECTURE-DETAIL.md' },
+        toolResponse: { stdout: `\n${warning}\nsecond line` },
+      }),
+    );
+    expect(summarizeEvent(e)).toBe(`Bash git add docs/ARCHITECTURE-DETAIL.md → ${warning}`);
+  });
+
   it('Notification 取 message；SubagentStop 取结束消息', () => {
     expect(
       summarizeEvent(

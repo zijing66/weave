@@ -1,4 +1,5 @@
 import type { ConvEntry } from './conv-types';
+import { chronologicalEntries } from './conv-narration';
 
 /**
  * 对话缓存（IndexedDB，分块）：重开弹窗先拿缓存即时出画，再被服务端那一页对账
@@ -160,10 +161,9 @@ export async function readConvCache(sessionId: string): Promise<ConvEntry[] | nu
         out.push(e);
       }
     }
-    // 旁白条目（无 eventId 的补采段）不按事件序、按时刻归位：块序拼回只保证
-    // 事件段单调，旁白夹在中间，读回来重排一次才与写盘前的 entries 同序。
-    out.sort((a, b) => (a.eventId !== undefined && b.eventId !== undefined ? 0 : Date.parse(a.at) - Date.parse(b.at)));
-    return out.length > 0 ? out : null;
+    // 旁白/live 条目（无 eventId 的补采段）不按事件序、按时刻归位：块序拼回只保证
+    // 事件段单调，补采条目夹在中间，读回来按时刻归一才与写盘前的 entries 同序。
+    return out.length > 0 ? chronologicalEntries(out) : null;
   } catch {
     return null;
   }

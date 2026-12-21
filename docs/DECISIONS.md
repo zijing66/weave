@@ -4,6 +4,10 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-21
 
+- **项目卡多子会话信号合并优先级：黄色（待答/在途 amber）高于青/蓝（有更新青、草稿蓝）**（用户原话：「项目卡片上多个子会话卡片的优先级应当在合并以后再显示高亮的边框，我现在发现项目卡蓝色的框被覆盖在了黄色的边框之上……但黄色优先级应该是在蓝色之上的」）。**根因**：`projectCardBorderClass` 先判 `hasUpdate`（青），再判待答/在途（amber），多子会话同时存在时青/蓝边框盖掉黄色。**定案**：单档优先级改为「失败红 > 待答 amber > 在途 amber > 有更新青 > 草稿蓝」，先合并取最高档再输出唯一呼吸边框。**落地**：`web/src/components/projects/project-card.tsx`、`project-card-border.test.ts`；web `tsc --noEmit`、`project-card-border.test.ts` 3 例、`message-signal.test.ts` 7 例绿。
+
+- **工具调用气泡摘要不再 90 字硬裁 + 对话气泡渲染前按时刻归一**（用户原话：「工具调用气泡怎么文字被截断了？」「这个的气泡顺序不对」）。**根因**：① `summarizeEvent` 的 PostToolUse/PostToolUseFailure 对结果做 `flat(...).slice(0, 90)`，把长告警截成半个单词；② 对话条目合并/缓存读回可能把无 `eventId` 的 live/旁白条目放到事件条目错误位置，且缓存读回的排序比较器对两个均有 eventId 的条目恒返回 0，存在非传递排序。**定案**：① 工具结果摘要改取首个非空行的完整文本（不截 90 字，后续行忽略）；② 新增 `chronologicalEntries`（已有序时只校验并复制，乱序时按 `at` 稳定排序），在 thread 派生链入口、缓存读回和缓存并入实时 entries 时统一归位。**落地**：`web/src/lib/hook-payload.ts`、`web/src/components/tasks/{conv-narration,conv-cache,use-conv-thread}.ts(x)`、`LifecycleMindmap.test.ts`、`conversation.test.ts`；web `tsc --noEmit`、`conversation.test.ts` 187 例、`LifecycleMindmap.test.ts` 17 例绿。
+
 - **后台会话幽灵项一直显示 working：活跃态超时按 stopped 兜底**（用户原话：「这个会话活动的后台会话，怎么一直在？实际应当没有了」）。**根因**：`~/.claude/jobs/32df0bc2/state.json` 是 2026-08-12 留下的旧账，`state` 停在 `working`、`tempo: blocked`、`updatedAt` 与文件 mtime 均为 4 个月前，宿主进程早已不在却因 `working/idle` 算活跃一直挂在 `avic-11` 的活动面板。**定案**：`readBackgroundSessions` 对 `working`/`idle` 行取 `updatedAt` 与 `state.json` mtime 的较新值，超过 24 小时未更新按 `stopped` 输出，前端自然移入「已停止」折叠组。**落地**：`weave-harness/src/claude/activity.ts`、`activity.test.ts`；harness `tsc --noEmit` 与 `activity.test.ts` 15 例绿。
 
 ## 2026-12-20

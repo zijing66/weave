@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   attachDeliveries,
+  chronologicalEntries,
   conversationOf,
   countdownLabel,
   editsWindowOf,
@@ -815,6 +816,32 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
       'u-a',
       'e9',
       'u-c',
+    ]);
+  });
+});
+
+describe('chronologicalEntries（派生渲染前按时刻归位）', () => {
+  it('助手回复在工具调用之前错位时按 at 归位，已有序时保持原引用顺序', () => {
+    const user: ConvEntry = { key: 'u', eventId: 1, role: 'user', at: at(1), text: '问' };
+    const tool: ConvEntry = {
+      key: 'live:2',
+      role: 'assistant',
+      at: at(2),
+      text: 'Bash',
+      narration: true,
+      live: true,
+      toolCall: true,
+    };
+    const reply: ConvEntry = { key: 'e3', eventId: 3, role: 'assistant', at: at(3), text: '答' };
+    expect(chronologicalEntries([user, reply, tool]).map((e) => e.key)).toEqual([
+      'u',
+      'live:2',
+      'e3',
+    ]);
+    expect(chronologicalEntries([user, tool, reply]).map((e) => e.key)).toEqual([
+      'u',
+      'live:2',
+      'e3',
     ]);
   });
 });
