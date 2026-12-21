@@ -82,6 +82,25 @@ describe('AgentInstanceRepository live counting', () => {
     expect(repo.unsettledBySession('sess-v1')).toBe(true);
   });
 
+  it('markRunning：created 与 starting 都推进到 running，已退出/失败的不复活', () => {
+    const statusOf = (id: string) =>
+      (db.prepare('select status from agent_instances where id = ?').get(id) as { status: string }).status;
+    create('r1', 1, 'created');
+    repo.markRunning('r1'); // started 事件先于 spawn 回执到达
+    expect(statusOf('r1')).toBe('running');
+    repo.markStarting('r1', 'host', 1); // 晚到的 markStarting 不把 running 拨回 starting
+    expect(statusOf('r1')).toBe('running');
+    create('r2', 1, 'starting');
+    repo.markRunning('r2');
+    expect(statusOf('r2')).toBe('running');
+    create('r3', 1, 'exited');
+    repo.markRunning('r3');
+    expect(statusOf('r3')).toBe('exited');
+    create('r4', 1, 'failed');
+    repo.markRunning('r4');
+    expect(statusOf('r4')).toBe('failed');
+  });
+
   it('unsettledBySession：活行与随 Host 丢失（对账判 failed）的行都算，exited 不算', () => {
     // 重启电脑后：旧实例行在 daemon 首连 Host 时被对账判 failed，早于拉起首轮扫描
     create('u1', 1, 'created');

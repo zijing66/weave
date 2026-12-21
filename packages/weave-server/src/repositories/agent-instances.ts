@@ -154,10 +154,11 @@ export class AgentInstanceRepository {
       .run(status, errorMessage ?? null, id);
   }
 
-  /** Host 确认 started：只推进仍处 starting 的行（已退出/失败的不复活）。 */
+  /** Host 确认 started：只推进未终结的行（已退出/失败的不复活）。
+   *  started 事件早于 spawn RPC 回执到达，这时行还是 created（markStarting 尚未落）。 */
   markRunning(id: string): void {
     this.db
-      .prepare(`UPDATE agent_instances SET status = 'running' WHERE id = ? AND status = 'starting'`)
+      .prepare(`UPDATE agent_instances SET status = 'running' WHERE id = ? AND status IN ('created', 'starting')`)
       .run(id);
   }
 

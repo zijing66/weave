@@ -343,4 +343,23 @@ describe('RuntimeSupervisor 守护', () => {
     await waitUntil(() => sup.connected);
     expect(sup.connected).toBe(true);
   });
+
+  it('事件泵写库抛错（如瞬时 SQLITE_BUSY）吞掉记日志，不抛成未处理 rejection', async () => {
+    const logs: string[] = [];
+    const sup = new RuntimeSupervisor(
+      {
+        markRunning: () => {
+          throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' });
+        },
+      } as unknown as AgentInstanceRepository,
+      dataDir,
+      (m) => logs.push(m),
+      async () => {},
+    );
+    current = sup;
+    await expect(
+      sup.handleEvent({ eventId: 'e1', timestamp: 0, type: 'instance.started', instanceId: 'i1' }),
+    ).resolves.toBeUndefined();
+    expect(logs.some((m) => m.includes('database is locked') && m.includes('i1'))).toBe(true);
+  });
 });

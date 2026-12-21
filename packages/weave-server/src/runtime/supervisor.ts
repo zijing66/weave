@@ -331,22 +331,30 @@ export class RuntimeSupervisor {
   async handleEvent(frame: HostEventFrame): Promise<void> {
     const instanceId = String(frame.instanceId ?? '');
     if (!instanceId) return;
-    switch (frame.type) {
-      case 'instance.started':
-        // spawn 流程里 markStarting 已落，这里把它推到 running（对账之外的正常路径）
-        this.repo.markRunning(instanceId);
-        this.onStatusChange?.();
-        break;
-      case 'instance.exited':
-        this.repo.markExited(instanceId, Number(frame.exitCode ?? 0));
-        this.onStatusChange?.();
-        break;
-      case 'instance.error':
-        this.repo.markFailed(instanceId, String(frame.error ?? 'instance error'));
-        this.onStatusChange?.();
-        break;
-      default:
-        break; // terminal.*：ring 在 Host，B3 Gateway 接管
+    try {
+      switch (frame.type) {
+        case 'instance.started':
+          // spawn 流程里 markStarting 已落，这里把它推到 running（对账之外的正常路径）
+          this.repo.markRunning(instanceId);
+          this.onStatusChange?.();
+          break;
+        case 'instance.exited':
+          this.repo.markExited(instanceId, Number(frame.exitCode ?? 0));
+          this.onStatusChange?.();
+          break;
+        case 'instance.error':
+          this.repo.markFailed(instanceId, String(frame.error ?? 'instance error'));
+          this.onStatusChange?.();
+          break;
+        default:
+          break; // terminal.*：ring 在 Host，B3 Gateway 接管
+      }
+    } catch (e) {
+      // 事件泵跑在 socket 回调上：写库撞上瞬时 SQLITE_BUSY 若是未处理 rejection
+      // 会直接炸 daemon；丢这一拍无害——状态由 60s 周期对账补回。
+      this.log(
+        `event handling failed (${frame.type}, ${instanceId}): ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   }
 
