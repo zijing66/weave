@@ -127,6 +127,8 @@ interface DurableCron {
 }
 
 const JOB_DIR = /^[0-9a-f]{8}$/;
+/** 活跃态兜底失效窗：宿主异常退出会把 state 留在 working/idle，超过一天没写就当已停。 */
+const BG_SESSION_STALE_MS = 24 * 60 * 60 * 1000;
 
 /** 后台会话目录（`~/.claude/jobs`）的轻指纹：根目录 mtime + 条目数拼接。 */
 function jobsStamp(): string {
@@ -187,10 +189,14 @@ function readBackgroundSessions(projectPath: string, sessionId: string): Activit
     if (!state) continue;
     const inFlight = j.inFlight && typeof j.inFlight === 'object' ? j.inFlight : null;
     const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const updatedMs = typeof j.updatedAt === 'number' ? j.updatedAt : stat.mtimeMs;
+    const lastTouched = Math.max(updatedMs, stat.mtimeMs);
+    const active = state === 'working' || state === 'idle';
+    const effectiveState = active && Date.now() - lastTouched > BG_SESSION_STALE_MS ? 'stopped' : state;
     rows.push({
       jobId: name,
       name: str(j.name),
-      state,
+      state: effectiveState,
       detail: str(j.detail),
       tempo: str(j.tempo),
       pending: { tasks: num(inFlight?.tasks), queued: num(inFlight?.queued) },

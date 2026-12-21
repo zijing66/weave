@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLAUDE_ACTIVITY } from '../activity.js';
@@ -199,6 +199,21 @@ describe('CLAUDE_ACTIVITY：jobs 后台会话与 durable crons', () => {
       pending: { tasks: 2, queued: 1 },
     });
     expect(rows.find((r) => r.jobId === 'bbbbbbbb')!.sessionId).toBeNull();
+  });
+
+  it('活跃态超过 24h 未更新按 stopped 兜底（宿主异常退出留下的幽灵 working）', async () => {
+    const jobs = join(dir, '.claude', 'jobs');
+    mkdirSync(join(jobs, 'eeeeeeee'), { recursive: true });
+    const p = join(jobs, 'eeeeeeee', 'state.json');
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    writeFileSync(p, JSON.stringify({ state: 'working', cwd: PROJ(), updatedAt: old.getTime() }));
+    utimesSync(p, old, old);
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: SESS,
+      transcriptPath: null,
+      projectPath: PROJ(),
+    });
+    expect(snap?.backgroundSessions?.[0]).toMatchObject({ jobId: 'eeeeeeee', state: 'stopped' });
   });
 
   it('durable crons：createdBySessionId 过滤（别的会话创建的行不认）', async () => {

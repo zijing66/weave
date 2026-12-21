@@ -2,6 +2,10 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-21
+
+- **后台会话幽灵项一直显示 working：活跃态超时按 stopped 兜底**（用户原话：「这个会话活动的后台会话，怎么一直在？实际应当没有了」）。**根因**：`~/.claude/jobs/32df0bc2/state.json` 是 2026-08-12 留下的旧账，`state` 停在 `working`、`tempo: blocked`、`updatedAt` 与文件 mtime 均为 4 个月前，宿主进程早已不在却因 `working/idle` 算活跃一直挂在 `avic-11` 的活动面板。**定案**：`readBackgroundSessions` 对 `working`/`idle` 行取 `updatedAt` 与 `state.json` mtime 的较新值，超过 24 小时未更新按 `stopped` 输出，前端自然移入「已停止」折叠组。**落地**：`weave-harness/src/claude/activity.ts`、`activity.test.ts`；harness `tsc --noEmit` 与 `activity.test.ts` 15 例绿。
+
 ## 2026-12-20
 
 - **主对话过程输出/工具调用按实际顺序另起气泡，子 agent 仍按 agent 累加**（用户原话：「当前对话的气泡，过程和输出和工具调用穿插写入的时候，应当按照实际的顺序生成新的气泡，而不是在原有叠层上面叠加。需要和子agent情况区分开」）。**根因**：`stackUnitsOf` 把一段连续 narration 整体按 kind 分桶后再按首次出现顺序输出，主 agent 的 `narration` / `tool` / `live` 穿插时被合并进各自旧叠层并重排。**定案**：主 agent 条目按实际顺序分段——同类型连续才成叠，类型变化或被其他条目穿插即另起新气泡；子 agent 条目（`agent:<id>` / `agent-reply:<id>`）仍跨交替持续归各自叠层、不同 agent 不混叠。**落地**：`web/src/components/tasks/conv-stack.tsx`、`conversation.test.ts`；web `tsc --noEmit` 与 `conversation.test.ts` 186 例绿。
