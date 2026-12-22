@@ -361,6 +361,19 @@ describe('architecture service pipeline and routes', () => {
     expect(existsSync(path.join(projectRoot, '.weave/architecture/modules/keep.yaml'))).toBe(true);
   });
 
+  it('aborts an in-flight build on archive and reopens cleanly afterwards', async () => {
+    const accepted = await service.reindex(projectId, 'full');
+    expect(accepted.accepted).toBe(true);
+    await service.onProjectArchived(projectId, projectRoot);
+    const cacheDir = path.join(projectRoot, '.weave/architecture/cache');
+    expect(existsSync(cacheDir)).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(existsSync(cacheDir)).toBe(false);
+    const rebuilt = await service.indexAndWait(projectId, 'full');
+    expect(rebuilt.snapshotId).toBeTruthy();
+    expect(existsSync(path.join(cacheDir, 'architecture.sqlite'))).toBe(true);
+  });
+
   it('supports global cache location and kill switch', async () => {
     const dataDir = mkdtempSync(path.join(tmpdir(), 'wai-data-'));
     const prev = process.env.WEAVE_DATA_DIR;

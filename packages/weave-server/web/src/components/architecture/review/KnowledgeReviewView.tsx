@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { FieldHint } from '@/components/ui/field-hint';
+import { SkeletonLines, SkeletonRows } from '@/components/ui/skeleton';
 import {
   useArchitectureExceptions,
   useArchitectureProposal,
@@ -168,7 +169,9 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
         <Card className="min-w-0">
           <CardHeader><CardTitle>{t('arch.review.queue')}</CardTitle></CardHeader>
           <CardContent className="p-0">
-            {items.length === 0 ? (
+            {review.isLoading && !review.data ? (
+              <SkeletonRows rows={6} className="p-0" />
+            ) : items.length === 0 ? (
               <p className="p-3 text-xs text-neutral-500">{t('arch.review.empty')}</p>
             ) : (
               <ReviewList items={items} selectedId={selectedId} onSelect={setSelectedId} />
@@ -200,7 +203,9 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
             )}
           </CardHeader>
           <CardContent className="space-y-3 text-xs">
-            {!selectedId || !detail ? (
+            {proposal.isLoading && selectedId && !detail ? (
+              <SkeletonLines lines={8} className="p-0" />
+            ) : !selectedId || !detail ? (
               <p className="text-neutral-500">{t('arch.review.select')}</p>
             ) : editing ? (
               <div className="space-y-2">
@@ -299,7 +304,9 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
         <Card>
           <CardHeader><CardTitle>{t('arch.section.rules')}</CardTitle></CardHeader>
           <CardContent className="space-y-2">
-            {(rules.data?.rules ?? []).length === 0 ? (
+            {rules.isLoading && !rules.data ? (
+              <SkeletonRows rows={4} className="p-0" />
+            ) : (rules.data?.rules ?? []).length === 0 ? (
               <p className="text-xs text-neutral-500">{t('arch.section.rulesEmpty')}</p>
             ) : (
               (rules.data?.rules ?? []).map((r) => (
@@ -317,7 +324,9 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
         <Card>
           <CardHeader><CardTitle>{t('arch.exceptions')}</CardTitle></CardHeader>
           <CardContent className="space-y-2">
-            {(exceptions.data?.exceptions ?? []).length === 0 ? (
+            {exceptions.isLoading && !exceptions.data ? (
+              <SkeletonRows rows={4} className="p-0" />
+            ) : (exceptions.data?.exceptions ?? []).length === 0 ? (
               <p className="text-xs text-neutral-500">{t('arch.exceptions.empty')}</p>
             ) : (
               (exceptions.data?.exceptions ?? []).map((ex) => (

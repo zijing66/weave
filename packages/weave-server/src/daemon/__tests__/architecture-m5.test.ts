@@ -9,7 +9,8 @@ import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { KnowledgeService } from '../architecture/knowledge/knowledge-service.js';
 import { LspClient } from '../architecture/providers/lsp-adapter.js';
-import { parseScipIndex } from '../architecture/providers/scip-adapter.js';
+import { parseScipIndex, parseScipBuffer } from '../architecture/providers/scip-adapter.js';
+import { resolveProviderRuntime } from '../architecture/providers/runtime.js';
 import { validateProviderPackage } from '../architecture/providers/manifest.js';
 import { ProviderHost } from '../architecture/providers/provider-host.js';
 import { handleIngestedRecords } from '../../hooks/ingest-handler.js';
@@ -108,6 +109,61 @@ process.stdin.on('data', (chunk) => {
     );
   });
 
+  it('cancels an in-flight LSP request, restarts after a crash, and leaves no child process', async () => {
+    const dir = mk('wai-lsp-crash-');
+    const server = path.join(dir, 'crash-lsp.mjs');
+    writeFileSync(
+      server,
+      `
+const CRLF = String.fromCharCode(13, 10, 13, 10);
+const respond = (msg) => {
+  const body = Buffer.from(JSON.stringify(msg), 'utf8');
+  process.stdout.write('Content-Length: ' + body.length + CRLF);
+  process.stdout.write(body);
+};
+let buf = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    const idx = buf.indexOf(CRLF);
+    if (idx < 0) return;
+    const header = buf.subarray(0, idx).toString('utf8');
+    const m = header.match(/Content-Length: *([0-9]+)/i);
+    if (!m) return;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString('utf8'));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === 'initialize') respond({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { documentSymbolProvider: true } } });
+    else if (msg.method === 'slow/test') continue;
+    else if (msg.method === 'crash/test') process.exit(1);
+    else if (msg.method === 'shutdown') respond({ jsonrpc: '2.0', id: msg.id, result: null });
+    else if (msg.method === 'exit') process.exit(0);
+  }
+});
+`,
+      'utf8',
+    );
+    const client = new LspClient({ command: process.execPath, args: [server], cwd: dir, timeoutMs: 2000 });
+    try {
+      await client.initialize(dir);
+      const controller = new AbortController();
+      const slow = client.request('slow/test', {}, 2000, controller.signal);
+      setTimeout(() => controller.abort(), 20);
+      await expect(slow).rejects.toThrow(/request-cancelled/);
+      const crashedPid = client.pid;
+      await expect(client.request('crash/test', {}, 2000)).rejects.toThrow(/lsp-exited/);
+      if (crashedPid) {
+        await new Promise((r) => setTimeout(r, 30));
+        expect(() => process.kill(crashedPid, 0)).toThrow();
+      }
+      const init = (await client.initialize(dir)) as { capabilities?: Record<string, unknown> };
+      expect(init.capabilities?.documentSymbolProvider).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('parses SCIP indexes with version evidence and rejects unsupported versions', () => {
     const parsed = parseScipIndex(
       {
@@ -129,6 +185,75 @@ process.stdin.on('data', (chunk) => {
     expect(file.symbols[0]).toMatchObject({ name: 'foo', kind: 'function', identityQuality: 'scip-symbol' });
     expect(file.edges).toEqual([]);
     expect(() => parseScipIndex({ metadata: { version: 99 } }, { contentHashes: new Map() })).toThrow(/unsupported-scip-version/);
+  });
+
+  it('decodes protobuf .scip bytes including typed ranges and symbol metadata', () => {
+    const varint = (value: number): number[] => {
+      const out: number[] = [];
+      let n = value;
+      while (n >= 0x80) {
+        out.push((n & 0x7f) | 0x80);
+        n = Math.floor(n / 128);
+      }
+      out.push(n);
+      return out;
+    };
+    const tag = (field: number, wire: number): number[] => varint(field * 8 + wire);
+    const fVarint = (field: number, value: number): number[] => [...tag(field, 0), ...varint(value)];
+    const fBytes = (field: number, bytes: number[]): number[] => [
+      ...tag(field, 2),
+      ...varint(bytes.length),
+      ...bytes,
+    ];
+    const fString = (field: number, value: string): number[] => fBytes(field, [...Buffer.from(value, 'utf8')]);
+    const packed = (field: number, values: number[]): number[] => fBytes(field, values.flatMap(varint));
+
+    const toolInfo = [...fString(1, 'scip-test'), ...fString(2, '1.2.4')];
+    const metadata = [...fVarint(1, 0), ...fBytes(2, toolInfo)];
+    const signature = fString(5, 'function foo()');
+    const symbol = [
+      ...fString(1, 'scip-typescript npm p 1.0 a.ts/foo().'),
+      ...fVarint(5, 17),
+      ...fString(6, 'foo'),
+      ...fBytes(7, signature),
+    ];
+    const definition = [
+      ...packed(1, [6, 0, 9]),
+      ...fString(2, 'scip-typescript npm p 1.0 a.ts/foo().'),
+      ...fVarint(3, 1),
+      ...packed(7, [6, 0, 16, 1]),
+    ];
+    const reference = [
+      ...fBytes(8, [...fVarint(1, 9), ...fVarint(2, 2), ...fVarint(3, 8)]),
+      ...fString(2, 'scip-typescript npm p 1.0 a.ts/foo().'),
+      ...fVarint(3, 8),
+    ];
+    const document = [
+      ...fString(1, 'src/a.ts'),
+      ...fString(4, 'typescript'),
+      ...fBytes(2, definition),
+      ...fBytes(2, reference),
+      ...fBytes(3, symbol),
+    ];
+    const bytes = Uint8Array.from([...fBytes(1, metadata), ...fBytes(2, document)]);
+    const parsed = parseScipBuffer(bytes, { contentHashes: new Map([['src/a.ts', 'd'.repeat(64)]]) });
+    expect(parsed).toMatchObject({ version: 0, tool: { name: 'scip-test', version: '1.2.4' } });
+    const file = parsed.results.get('src/a.ts')!;
+    expect(file.symbols[0]).toMatchObject({
+      name: 'foo',
+      kind: 'function',
+      signature: 'function foo()',
+      identityQuality: 'scip-symbol',
+      span: { startLine: 7, startColumn: 0 },
+    });
+    expect(file.edges).toEqual([
+      expect.objectContaining({
+        relation: 'references',
+        to: { ref: 'scip-typescript npm p 1.0 a.ts/foo().' },
+        evidence: { file: 'src/a.ts', line: 10, column: 2 },
+      }),
+    ]);
+    expect(() => parseScipBuffer(new Uint8Array([0xff]), { contentHashes: new Map() })).toThrow(/invalid-scip-protobuf/);
   });
 
   it('validates and runs the python provider through the shared provider host', async () => {
@@ -165,6 +290,36 @@ process.stdin.on('data', (chunk) => {
     expect((files[0].edges as Array<Record<string, unknown>>).some((e) => (e.to as { ref?: string })?.ref === 'os')).toBe(true);
     await host.shutdown();
   });
+
+  it('discovers and analyzes with the pyright LSP manifest package', async () => {
+    const pkgDir = path.resolve('packages/weave-provider-pyright');
+    const validated = await validateProviderPackage(pkgDir, { source: 'settings-path' });
+    expect(validated.diagnostic.status).toBe('available');
+    expect(validated.provider?.lspLaunch?.packageName).toBe('pyright');
+    const root = mk('wai-pyright-');
+    write(root, 'app.py', 'class Greeter:\n    def hello(self):\n        return 1\n');
+    const runtime = await resolveProviderRuntime(
+      root,
+      'baseline',
+      { extraPaths: [pkgDir], extraPackages: [], disabled: [] },
+      { force: true },
+    );
+    try {
+      const provider = runtime.activeProviderForLanguage('python', '.py');
+      expect(provider?.manifest.id).toBe('python-pyright');
+      const hash = 'c'.repeat(64);
+      const result = await runtime.analyze(
+        provider!,
+        [{ file: 'app.py', contentHash: hash, language: 'python', sizeBytes: 60 }],
+        [{ path: 'app.py', blobHash: hash, sizeBytes: 60 }],
+      );
+      const file = result.results.get('app.py');
+      expect(file?.symbols.some((s) => s.name === 'Greeter' && s.identityQuality === 'lsp-symbol')).toBe(true);
+      expect(file?.symbols.some((s) => s.name === 'hello')).toBe(true);
+    } finally {
+      await runtime.close();
+    }
+  }, 60000);
 });
 
 describe('M5 health/map/runtime evidence and M3-07 hook/prefilter', () => {

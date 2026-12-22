@@ -6,6 +6,8 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **Provider 模板与 LSP 支持**：新增零依赖可复制模板 `packages/weave-provider-template`（只改 manifest 与 `analyzeFile` 即可接入）；启用 `transport:'lsp'` 通用适配（Content-Length 帧、能力协商、documentSymbol/references 映射、每 workspace 进程、超时/取消/崩溃重启与回收），新增首个 LSP 包 `@weavecode/weave-provider-pyright` 与 `weave arch providers update [name]` 显式更新并重校验。
+- **架构 Map/Composition 联动与可访问性**：两视图共享选中节点并互相映射 id；Map 支持聚焦邻居/显示全图、节点与边证据展示；表格行支持键盘选择，Composition tab 支持方向键/Home/End，移动端展示选中详情。
 - **架构审阅与运行时证据补全**：Knowledge Review 提案详情显示当前目标值与提案值并排对照及变更字段；Overview 新增 Runtime Evidence 面板（runtime 证据列表 + `authorized:true` 显式上报表单，来源/分析等级独立标记）；Map Inspector 显示边置信度。
 - **Provider 开发热重载与调试**：Provider 入口指纹进入快照/分析缓存键，改代码不升版本也会失效旧缓存；架构设置新增 `providers.devWatch`（默认关），监听额外路径 Provider 产物并防抖触发全量重建；`WEAVE_PROVIDER_INSPECT` 透传 Node inspector；新增 `weave arch providers probe --project <path> --file <file>` 单文件调试；TypeScript Provider 增加 `dev` 编译 watch 脚本。
 - **架构工作区与健康/MCP 扩展（M4/M5）**：支持会话 worktree workspace 独立索引与相对 baseline 变更记录、A/B 比较与 Merge Preview（不改 git）、Workspaces 视图；新增可解释健康指标 `/health` 与 Overview HealthPanel、React Flow Architecture Map（关系过滤/Inspector/表格回落）与 Composition 联动；`weave arch check`（strict/strict-evidence/changed）与幂等 `weave arch hook install|uninstall`；MCP `weave-architecture` 扩至 12 个工具（新增 check/propose_change/dependencies/evidence/analyze_impact/provider_status/compare_workspaces）；新增 LSP/SCIP 适配层与 Python Provider；Runtime Evidence 显式授权通道（默认关）；Hook 上下文注入与语义审查 decision 预筛；审计成效（schema v4 审计记录、`/audit-outcomes`、Overview 审计成效卡片与 `/health` 新指标：Hook 拦截次数与代码修正率；pre-commit hook 需重跑 `weave arch hook install` 以标记 hook 来源）。
@@ -21,6 +23,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **进程注入 hook 破坏 `promisify(execFile)` 返回值**：注入 hook 包装 `child_process.execFile` 时丢失 `util.promisify.custom`，导致 Node 24 下 `promisify(execFile)` 解析为 stdout 字符串而非 `{stdout, stderr}`（worktree 并回/路由等调用方拿不到 stdout）；已保留自定义 promisify 并补回归测试。
 - **架构总览健康摘要全 N/A**：Overview 摘要不再写死 null，改为与 `/health` 同源计算循环依赖、违规、严重违规、知识陈旧项；`knowledge-staleness` 改为校验已批准知识的 docRefs，不再显示无意义的 N/A；审计成效无检查记录时收敛为单条空态提示而非四个 0/N/A 指标块。
 - **实时卡片 tabs 混入未触发渲染的卡片**：工具只声明了 MCP App UI 但该次调用未带出渲染结果（claude 结果行无 `mcpMeta._meta.ui.resourceUri` / codex 无 `mcpAppUi`）时，右栏 tabs 不再列出该卡片；chat 气泡实时卡片计数同步只算真正触发渲染的调用。
 - **项目卡边框优先级（黄色压过蓝色）**：项目卡有多个子会话信号时先按「失败红 > 待答 amber > 在途 amber > 有更新青 > 草稿蓝」合并取最高档再显示唯一边框，黄色优先级高于青色/蓝色。

@@ -1,6 +1,7 @@
 import type { ProviderDiagnostic, ProviderManifest } from '@weavecode/core';
 import { BUILTIN_PROTOCOL_VERSION, BUILTIN_PROVIDER_ID, BUILTIN_PROVIDER_VERSION, basicProviderSetHash } from './builtin-basic/index.js';
 import { sha256Hex } from '../index/discover.js';
+import type { LspLaunch } from './manifest.js';
 
 export interface ValidatedProvider {
   dir: string;
@@ -8,6 +9,7 @@ export interface ValidatedProvider {
   packageVersion: string;
   manifest: ProviderManifest;
   entryPath: string | null;
+  lspLaunch?: LspLaunch;
   entryFingerprint: string;
   diagnostic: ProviderDiagnostic;
 }

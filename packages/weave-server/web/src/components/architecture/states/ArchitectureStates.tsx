@@ -1,5 +1,6 @@
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Skeleton, SkeletonRows } from '@/components/ui/skeleton';
 import { useT } from '@/i18n/I18nProvider';
 import { AlertTriangle, Network } from 'lucide-react';
 
@@ -14,10 +15,22 @@ export function ArchitectureGlobalEmpty() {
 }
 
 export function ArchitectureLoading() {
-  const t = useT();
   return (
-    <Card className="flex items-center justify-center p-6 text-xs text-neutral-500">
-      {t('arch.loading')}
+    <Card className="space-y-3 p-3" aria-busy="true">
+      <div className="flex items-center gap-2">
+        <Skeleton className="h-5 w-24 rounded-full" />
+        <Skeleton className="ml-auto h-7 w-16 rounded-lg" />
+        <Skeleton className="h-7 w-20 rounded-lg" />
+      </div>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-5">
+        {Array.from({ length: 8 }, (_, index) => (
+          <div key={index} className="space-y-1.5 rounded-lg border border-edge/[0.08] p-3">
+            <Skeleton className="h-2.5 w-16" />
+            <Skeleton className="h-4 w-12" />
+          </div>
+        ))}
+      </div>
+      <SkeletonRows rows={5} className="p-0" />
     </Card>
   );
 }

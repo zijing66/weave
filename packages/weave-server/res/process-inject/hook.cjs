@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const util = require('node:util');
 
 let cached = { file: null, mtimeMs: -1, size: -1, config: null };
 
@@ -141,13 +142,28 @@ function patchChildProcess() {
   for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
     const orig = cp[name];
     if (typeof orig !== 'function') continue;
-    cp[name] = function patched(command, args, options, ...rest) {
+    const patched = function patched(command, args, options, ...rest) {
       const split = splitArgs(args, options, rest);
       const config = loadConfig(configPath);
       if (!config) return orig.call(this, command, split.args, split.options, ...split.rest);
       const applied = applyToSpawn(command, split.args, split.options, config);
       return orig.call(this, command, applied.args, applied.options, ...split.rest);
     };
+    if (typeof orig[util.promisify.custom] === 'function') {
+      patched[util.promisify.custom] = (...callArgs) =>
+        new Promise((resolve, reject) => {
+          patched(...callArgs, (err, stdout, stderr) => {
+            if (err) {
+              if (stdout !== undefined) err.stdout = stdout;
+              if (stderr !== undefined) err.stderr = stderr;
+              reject(err);
+              return;
+            }
+            resolve({ stdout, stderr });
+          });
+        });
+    }
+    cp[name] = patched;
   }
 }
 

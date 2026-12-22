@@ -9,6 +9,7 @@ import { validateProviderPackage } from '../architecture/providers/manifest.js';
 import { discoverProviders, resetDiscoveryCache } from '../architecture/providers/discovery.js';
 import { resolveProviderRuntime, providerSetHashOf } from '../architecture/providers/runtime.js';
 import { ProviderHost, buildProviderEnv, validateProviderFileResult } from '../architecture/providers/provider-host.js';
+import { LspProviderHost } from '../architecture/providers/lsp-adapter.js';
 import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
@@ -68,6 +69,110 @@ function makeProviderDir(root: string, manifestOverrides: Record<string, unknown
     }),
   );
   write(root, 'provider.js', providerCode ?? 'process.stdin.resume();\n');
+}
+
+const LSP_SERVER_SOURCE = `
+const CRLF = String.fromCharCode(13, 10, 13, 10);
+const respond = (msg) => {
+  const body = Buffer.from(JSON.stringify(msg), 'utf8');
+  process.stdout.write('Content-Length: ' + body.length + CRLF);
+  process.stdout.write(body);
+};
+let rootUri = '';
+let buf = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    const idx = buf.indexOf(CRLF);
+    if (idx < 0) return;
+    const header = buf.subarray(0, idx).toString('utf8');
+    const m = header.match(/Content-Length: *([0-9]+)/i);
+    if (!m) return;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString('utf8'));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === 'initialize') {
+      rootUri = msg.params.rootUri;
+      respond({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { documentSymbolProvider: true, referencesProvider: true, definitionProvider: true, workspaceSymbolProvider: true } } });
+    } else if (msg.method === 'textDocument/definition') {
+      respond({ jsonrpc: '2.0', id: msg.id, result: [{ uri: rootUri + '/src/b.py', range: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } } }] });
+    } else if (msg.method === 'workspace/symbol') {
+      respond({ jsonrpc: '2.0', id: msg.id, result: [{ name: 'Greeter', kind: 5, location: { uri: rootUri + '/src/a.py', range: { start: { line: 0, character: 6 }, end: { line: 0, character: 13 } } } }] });
+    } else if (msg.method === 'textDocument/documentSymbol') {
+      respond({ jsonrpc: '2.0', id: msg.id, result: [
+        { name: 'Greeter', kind: 5, range: { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } }, selectionRange: { start: { line: 0, character: 6 }, end: { line: 0, character: 13 } }, children: [
+          { name: '你好', kind: 12, range: { start: { line: 2, character: 0 }, end: { line: 3, character: 0 } }, selectionRange: { start: { line: 2, character: 4 }, end: { line: 2, character: 6 } } },
+        ] },
+      ] });
+    } else if (msg.method === 'textDocument/references') {
+      respond({ jsonrpc: '2.0', id: msg.id, result: [
+        { uri: rootUri + '/src/b.py', range: { start: { line: 3, character: 2 }, end: { line: 3, character: 5 } } },
+      ] });
+    } else if (msg.method === 'shutdown') {
+      respond({ jsonrpc: '2.0', id: msg.id, result: null });
+    } else if (msg.method === 'exit') {
+      process.exit(0);
+    }
+  }
+});
+`;
+
+const CRASH_LSP_SERVER_SOURCE = `
+const CRLF = String.fromCharCode(13, 10, 13, 10);
+const respond = (msg) => {
+  const body = Buffer.from(JSON.stringify(msg), 'utf8');
+  process.stdout.write('Content-Length: ' + body.length + CRLF);
+  process.stdout.write(body);
+};
+let buf = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    const idx = buf.indexOf(CRLF);
+    if (idx < 0) return;
+    const header = buf.subarray(0, idx).toString('utf8');
+    const m = header.match(/Content-Length: *([0-9]+)/i);
+    if (!m) return;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString('utf8'));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === 'initialize') respond({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { documentSymbolProvider: true } } });
+    else if (msg.method === 'textDocument/documentSymbol') process.exit(1);
+    else if (msg.method === 'shutdown') respond({ jsonrpc: '2.0', id: msg.id, result: null });
+    else if (msg.method === 'exit') process.exit(0);
+  }
+});
+`;
+
+function makeLspProviderDir(dir: string, serverSource = LSP_SERVER_SOURCE): void {
+  write(
+    dir,
+    'package.json',
+    JSON.stringify({
+      name: '@weavecode/weave-provider-fake-lsp',
+      version: '1.0.0',
+      type: 'module',
+      weave: {
+        provider: validManifest({
+          id: 'fake-lsp',
+          languages: ['python'],
+          extensions: ['.py'],
+          transport: 'lsp',
+          entry: undefined,
+          capabilities: { features: ['symbols', 'references', 'diagnostics'], incremental: false, workspaceIsolation: true },
+          lsp: { package: 'fake-lsp-dep', bin: 'fake-lsp-server', args: ['--stdio'], languageId: 'python' },
+        }),
+      },
+    }),
+  );
+  write(
+    dir,
+    'node_modules/fake-lsp-dep/package.json',
+    JSON.stringify({ name: 'fake-lsp-dep', version: '2.0.0', bin: { 'fake-lsp-server': 'server.js' } }),
+  );
+  write(dir, 'node_modules/fake-lsp-dep/server.js', serverSource);
 }
 
 describe('provider semver and framing', () => {
@@ -148,7 +253,7 @@ describe('provider manifest validation and discovery', () => {
     const lsp = path.join(root, 'lsp');
     makeProviderDir(lsp, { transport: 'lsp', entry: undefined });
     expect((await validateProviderPackage(lsp, { source: 'prefix' })).diagnostic.reasons.map((r) => r.code)).toContain(
-      'transport-not-enabled',
+      'lsp-config-invalid',
     );
   });
 
@@ -171,6 +276,136 @@ describe('provider manifest validation and discovery', () => {
     expect(required.diagnostic.status).toBe('incompatible');
     expect(required.diagnostic.reasons.map((r) => r.code)).toContain('external-bin-missing');
     expect(required.provider).toBeUndefined();
+  });
+
+  it('validates and runs the copyable provider template through ProviderHost', async () => {
+    const templateDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../weave-provider-template');
+
+    const validated = await validateProviderPackage(templateDir, { source: 'settings-path' });
+    expect(validated.diagnostic.status).toBe('available');
+    expect(validated.provider?.manifest.id).toBe('example-basic');
+    const root = mk('wai-template-run-');
+    write(root, 'a.example', 'symbol alpha\nuse beta\n');
+    const host = new ProviderHost(
+      {
+        manifest: validated.provider!.manifest,
+        entryPath: validated.provider!.entryPath,
+        packageVersion: validated.provider!.packageVersion,
+      },
+      { workspaceRoot: root },
+    );
+    try {
+      await host.start();
+      const detected = await host.detect();
+      expect(detected).toMatchObject({ available: true, analysisLevel: 'syntax' });
+      const hash = 'c'.repeat(64);
+      const analyzed = await host.analyze({
+        workspaceId: 'baseline',
+        root,
+        mode: 'syntax',
+        files: [{ path: 'a.example', contentHash: hash, language: 'example', sizeBytes: 20 }],
+        workspaceFiles: [{ path: 'a.example', contentHash: hash, sizeBytes: 20 }],
+      });
+      const file = (analyzed.files as Array<Record<string, unknown>>)[0]!;
+      expect(file).toMatchObject({ file: 'a.example', contentHash: hash, status: 'ok' });
+      const symbols = file.symbols as Array<Record<string, unknown>>;
+      expect(symbols.some((s) => s.name === 'alpha')).toBe(true);
+      const edges = file.edges as Array<Record<string, unknown>>;
+      expect(edges.some((e) => (e.to as { ref?: string })?.ref === 'beta')).toBe(true);
+    } finally {
+      await host.shutdown();
+    }
+  });
+
+  it('validates LSP manifests, resolves installed dependency bins, and analyzes through ProviderRuntime', async () => {
+    const root = mk('wai-lsp-provider-');
+    const providerDir = path.join(root, 'pkg');
+    makeLspProviderDir(providerDir);
+    const validated = await validateProviderPackage(providerDir, { source: 'settings-path' });
+    expect(validated.diagnostic.status).toBe('available');
+    expect(validated.provider?.manifest.transport).toBe('lsp');
+    expect(validated.provider?.lspLaunch?.command).toBe(process.execPath);
+    expect(validated.provider?.lspLaunch?.args[0]).toContain('server.js');
+
+    const missing = path.join(root, 'missing-dep');
+    makeProviderDir(missing, {
+      transport: 'lsp',
+      entry: undefined,
+      lsp: { package: 'not-installed-lsp-dep', bin: 'server', languageId: 'python' },
+    });
+    expect((await validateProviderPackage(missing, { source: 'settings-path' })).diagnostic.reasons.map((r) => r.code)).toContain(
+      'lsp-dependency-missing',
+    );
+
+    const project = mk('wai-lsp-project-');
+    write(project, 'src/a.py', 'class Greeter:\n\n\ndef hello():\n    return 1\n');
+    write(project, 'src/b.py', 'from a import Greeter\n\nGreeter()\n');
+    const host = new LspProviderHost(
+      {
+        manifest: validated.provider!.manifest,
+        lspLaunch: validated.provider!.lspLaunch!,
+        packageVersion: validated.provider!.packageVersion,
+      },
+      { workspaceRoot: project },
+    );
+    try {
+      await host.start();
+      const defs = (await host.definition('src/a.py', 0, 6)) as Array<{ uri: string }>;
+      expect(defs[0]?.uri).toContain('/src/b.py');
+      const workspaceSymbols = (await host.workspaceSymbols('Greeter')) as Array<{ name: string }>;
+      expect(workspaceSymbols[0]?.name).toBe('Greeter');
+      await host.didChange('src/a.py', 'class Greeter:\n    pass\n');
+    } finally {
+      await host.shutdown();
+    }
+    const runtime = await resolveProviderRuntime(
+      project,
+      'baseline',
+      { extraPaths: [providerDir], extraPackages: [], disabled: [] },
+      { force: true },
+    );
+    try {
+      const provider = runtime.activeProviderForLanguage('python', '.py');
+      expect(provider?.manifest.id).toBe('fake-lsp');
+      const hashA = 'a'.repeat(64);
+      const hashB = 'b'.repeat(64);
+      const result = await runtime.analyze(
+        provider!,
+        [{ file: 'src/a.py', contentHash: hashA, language: 'python', sizeBytes: 50 }],
+        [
+          { path: 'src/a.py', blobHash: hashA, sizeBytes: 50 },
+          { path: 'src/b.py', blobHash: hashB, sizeBytes: 35 },
+        ],
+      );
+      const file = result.results.get('src/a.py');
+      expect(file?.symbols.some((s) => s.name === 'Greeter' && s.kind === 'class' && s.identityQuality === 'lsp-symbol')).toBe(true);
+      expect(file?.symbols.some((s) => s.name === '你好' && s.qualifiedName === 'Greeter.你好')).toBe(true);
+      expect(file?.edges.some((e) => e.relation === 'references' && e.to.file === 'src/b.py' && e.resolution === 'resolved')).toBe(true);
+    } finally {
+      await runtime.close();
+    }
+
+    const crashDir = path.join(root, 'crash-pkg');
+    makeLspProviderDir(crashDir, CRASH_LSP_SERVER_SOURCE);
+    const crashRuntime = await resolveProviderRuntime(
+      project,
+      'baseline',
+      { extraPaths: [crashDir], extraPackages: [], disabled: [] },
+      { force: true },
+    );
+    try {
+      const crashing = crashRuntime.activeProviderForLanguage('python', '.py');
+      expect(crashing?.manifest.id).toBe('fake-lsp');
+      const failed = await crashRuntime.analyze(
+        crashing!,
+        [{ file: 'src/a.py', contentHash: 'a'.repeat(64), language: 'python', sizeBytes: 50 }],
+        [{ path: 'src/a.py', blobHash: 'a'.repeat(64), sizeBytes: 50 }],
+      );
+      expect(failed.errors.get('src/a.py')).toMatch(/lsp-exited|lsp-spawn-failed/);
+      expect(crashing?.diagnostic.status).toBe('error');
+    } finally {
+      await crashRuntime.close();
+    }
   });
 
   it('discovers prefix over settings path, records shadowing, and reports coverage', async () => {

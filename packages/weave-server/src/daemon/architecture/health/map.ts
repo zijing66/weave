@@ -12,6 +12,7 @@ export interface ArchitectureMapResponse {
     path?: string;
     status?: string;
     metrics?: Record<string, number>;
+    evidenceRefs?: string[];
   }>;
   edges: Array<{
     from: string;
@@ -20,6 +21,7 @@ export interface ArchitectureMapResponse {
     count: number;
     confidence: number;
     resolutionStatus: string;
+    evidenceRefs?: string[];
   }>;
   caps: { maxNodes: number; maxDepth: number; returnedNodes: number };
   truncated: boolean;
@@ -65,17 +67,28 @@ export function buildArchitectureMap(
       count: e.count,
       confidence: e.confidence,
       resolutionStatus: e.unresolved === 0 ? 'resolved' : e.resolved > 0 ? 'partially-resolved' : 'unresolved',
+      evidenceRefs: e.evidenceRefs.slice(0, 5),
     }));
   let nodes = dep.nodes.map((n) => {
     const isExternal = n.id.startsWith('external:');
     const isModule = n.id.startsWith('module:');
     const module = isModule ? modules.find((m) => `module:${m.id}` === n.id) : null;
+    const evidenceRefs: string[] = [];
+    for (const e of edges) {
+      if (e.from !== n.id && e.to !== n.id) continue;
+      for (const id of e.evidenceRefs) {
+        if (evidenceRefs.length >= 10) break;
+        if (!evidenceRefs.includes(id)) evidenceRefs.push(id);
+      }
+      if (evidenceRefs.length >= 10) break;
+    }
     return {
       id: n.id,
       kind: isExternal ? ('external' as const) : isModule ? ('module' as const) : ('package' as const),
       name: n.name,
       ...(n.path ? { path: n.path } : {}),
       ...(module ? { status: module.status } : {}),
+      evidenceRefs,
     };
   });
   let truncated = dep.truncated;

@@ -1,4 +1,4 @@
-import { installProvider, printProvidersList, removeProvider } from './install.js';
+import { installProvider, printProvidersList, removeProvider, updateProvider } from './install.js';
 import { withCliArchitecture } from './shared.js';
 import { t } from '../../i18n/index.js';
 import type { Command } from '../../parser.js';
@@ -50,6 +50,24 @@ export const removeProviderCommand: Command = {
       return;
     }
     const code = await removeProvider(name, { dryRun: ctx.flags.dryRun === true });
+    if (code !== 0) process.exitCode = code;
+  },
+};
+
+export const updateProviderCommand: Command = {
+  name: 'update',
+  description: 'cmd.arch.providers.update.desc',
+  maxPositionals: 1,
+  options: [
+    { name: 'registry', description: 'flag.arch.providers.registry', type: 'string' },
+    { name: 'dry-run', description: 'flag.arch.providers.dryRun', type: 'boolean', default: false },
+  ],
+  async action(ctx) {
+    const name = ctx.positional[0];
+    const code = await updateProvider(name, {
+      registry: typeof ctx.flags.registry === 'string' ? ctx.flags.registry : undefined,
+      dryRun: ctx.flags.dryRun === true,
+    });
     if (code !== 0) process.exitCode = code;
   },
 };
@@ -107,9 +125,9 @@ export const probeProviderCommand: Command = {
 export const providersCommand: Command = {
   name: 'providers',
   description: 'cmd.arch.providers.desc',
-  subcommands: [listProvidersCommand, installProviderCommand, removeProviderCommand, probeProviderCommand],
+  subcommands: [listProvidersCommand, installProviderCommand, removeProviderCommand, updateProviderCommand, probeProviderCommand],
   async action() {
-    console.error('usage: weave arch providers <list|install|remove|probe>');
+    console.error('usage: weave arch providers <list|install|remove|update|probe>');
     process.exitCode = 1;
   },
 };

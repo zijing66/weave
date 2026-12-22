@@ -1,6 +1,7 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import {
@@ -15,12 +16,23 @@ import { dataRoots } from '../../../db/paths.js';
 import { WEAVE_VERSION } from '../../../version.js';
 import { isValidSemver, satisfiesRange } from './semver-range.js';
 
+export interface LspLaunch {
+  command: string;
+  args: string[];
+  binPath: string;
+  packageName: string;
+  packageVersion: string;
+  languageId: string;
+  initializationOptions?: Record<string, unknown>;
+}
+
 export interface ValidatedProvider {
   dir: string;
   packageName: string;
   packageVersion: string;
   manifest: ProviderManifest;
   entryPath: string | null;
+  lspLaunch?: LspLaunch;
   entryFingerprint: string;
   diagnostic: ProviderDiagnostic;
 }
@@ -132,6 +144,99 @@ function validateEntry(entry: unknown, dir: string): Promise<{ entryPath?: strin
   })();
 }
 
+async function resolveLspLaunch(
+  manifest: Record<string, unknown>,
+  dir: string,
+): Promise<{ launch?: LspLaunch; reason?: ProviderReason }> {
+  const raw = manifest.lsp;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp transport requires lsp configuration' } };
+  }
+  const cfg = raw as Record<string, unknown>;
+  const pkgName = cfg.package;
+  if (typeof pkgName !== 'string' || !/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkgName)) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.package must be an npm package name' } };
+  }
+  if (typeof cfg.bin !== 'string' || !cfg.bin.trim()) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.bin must be a non-empty string' } };
+  }
+  if (typeof cfg.languageId !== 'string' || !cfg.languageId.trim()) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.languageId must be a non-empty string' } };
+  }
+  if (cfg.args !== undefined && !isStringArray(cfg.args)) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.args must be a string array' } };
+  }
+  if (
+    cfg.initializationOptions !== undefined &&
+    (!cfg.initializationOptions || typeof cfg.initializationOptions !== 'object' || Array.isArray(cfg.initializationOptions))
+  ) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.initializationOptions must be an object' } };
+  }
+  const req = createRequire(path.join(dir, 'package.json'));
+  let pkgJsonPath: string | null = null;
+  try {
+    pkgJsonPath = req.resolve(`${pkgName}/package.json`);
+  } catch {
+    const direct = path.join(dir, 'node_modules', ...pkgName.split('/'), 'package.json');
+    if (existsSync(direct)) pkgJsonPath = direct;
+  }
+  if (!pkgJsonPath) {
+    return { reason: { code: 'lsp-dependency-missing', message: `LSP dependency not installed: ${pkgName}` } };
+  }
+  const pkgReal = await realpath(pkgJsonPath).catch(() => null);
+  if (!pkgReal) {
+    return { reason: { code: 'lsp-dependency-missing', message: `LSP dependency not installed: ${pkgName}` } };
+  }
+  let depPkg: Record<string, unknown>;
+  try {
+    depPkg = JSON.parse(await readFile(pkgReal, 'utf-8')) as Record<string, unknown>;
+  } catch {
+    return { reason: { code: 'lsp-dependency-missing', message: `LSP dependency is unreadable: ${pkgName}` } };
+  }
+  const binField = depPkg.bin;
+  const binRel =
+    typeof binField === 'string'
+      ? binField
+      : binField && typeof binField === 'object' && !Array.isArray(binField)
+        ? (binField as Record<string, unknown>)[cfg.bin]
+        : undefined;
+  if (typeof binRel !== 'string' || !binRel.trim()) {
+    return { reason: { code: 'lsp-bin-missing', message: `LSP bin not declared: ${cfg.bin}` } };
+  }
+  const pkgDirReal = path.dirname(pkgReal);
+  const binAbs = path.resolve(pkgDirReal, binRel);
+  const binReal = await realpath(binAbs).catch(() => null);
+  if (!binReal || (binReal !== pkgDirReal && !binReal.startsWith(pkgDirReal + path.sep))) {
+    return { reason: { code: 'lsp-bin-invalid', message: 'LSP bin escapes dependency package' } };
+  }
+  const st = await stat(binReal).catch(() => null);
+  if (!st?.isFile()) return { reason: { code: 'lsp-bin-missing', message: `LSP bin entry not found: ${cfg.bin}` } };
+  if (/\.(?:cmd|bat)$/i.test(binReal)) {
+    return { reason: { code: 'lsp-bin-invalid', message: 'LSP bin must be a JS module or native executable' } };
+  }
+  const extraArgs = Array.isArray(cfg.args) ? cfg.args : [];
+  const isJs = /\.(?:js|mjs|cjs)$/i.test(binReal);
+  return {
+    launch: {
+      command: isJs ? process.execPath : binReal,
+      args: isJs ? [binReal, ...extraArgs] : extraArgs,
+      binPath: binReal,
+      packageName: pkgName,
+      packageVersion: typeof depPkg.version === 'string' ? depPkg.version : 'unknown',
+      languageId: cfg.languageId,
+      ...(cfg.initializationOptions && typeof cfg.initializationOptions === 'object'
+        ? { initializationOptions: cfg.initializationOptions as Record<string, unknown> }
+        : {}),
+    },
+  };
+}
+
+function lspFingerprint(manifest: Record<string, unknown>, launch: LspLaunch): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ lsp: manifest.lsp, bin: launch.binPath, dependency: launch.packageVersion }))
+    .digest('hex');
+}
+
 export interface ValidateOptions {
   source: ProviderDiagnostic['source'];
   disabledIds?: readonly string[];
@@ -147,6 +252,7 @@ export async function validateProviderPackage(
   let packageVersion = '0.0.0';
   let manifest: ProviderManifest | null = null;
   let entryPath: string | null = null;
+  let lspLaunch: LspLaunch | undefined;
   let entryFingerprint = '';
   const manifestPath = path.join(dir, 'package.json');
   const display = opts.packageDisplayPath ?? displayPathOf(dir);
@@ -207,8 +313,6 @@ export async function validateProviderPackage(
         }
         if (m.transport !== 'wai-jsonrpc' && m.transport !== 'lsp') {
           reasons.push({ code: 'transport-invalid', message: 'transport must be wai-jsonrpc or lsp' });
-        } else if (m.transport === 'lsp') {
-          reasons.push({ code: 'transport-not-enabled', message: 'lsp transport is not enabled in this build' });
         }
         if (typeof m.analysisLevel !== 'string' || !(ANALYSIS_LEVELS as readonly string[]).includes(m.analysisLevel)) {
           reasons.push({ code: 'analysis-level-invalid', message: 'analysisLevel is invalid' });
@@ -248,6 +352,14 @@ export async function validateProviderPackage(
           else {
             entryPath = checked.entryPath ?? null;
             if (entryPath) entryFingerprint = await fingerprintEntryDir(entryPath);
+          }
+        } else if (m.transport === 'lsp') {
+          const resolved = await resolveLspLaunch(m, dir);
+          if (resolved.reason) reasons.push(resolved.reason);
+          else if (resolved.launch) {
+            lspLaunch = resolved.launch;
+            entryPath = resolved.launch.binPath;
+            entryFingerprint = lspFingerprint(m, resolved.launch);
           }
         }
         manifest = m as unknown as ProviderManifest;
@@ -317,6 +429,7 @@ export async function validateProviderPackage(
       packageVersion,
       manifest,
       entryPath,
+      ...(lspLaunch ? { lspLaunch } : {}),
       entryFingerprint,
       diagnostic,
     },

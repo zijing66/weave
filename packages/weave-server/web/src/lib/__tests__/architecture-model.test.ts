@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compositionNodeIdToMap,
   coveragePercent,
   dependencyMatrixData,
   flattenComposition,
   formatMetricValue,
+  mapNodeIdToComposition,
   toChartNodes,
 } from '@/components/architecture/architecture-model';
 import type { ArchitectureCompositionNode, ArchitectureDependenciesResponse } from '@/lib/api';
@@ -73,9 +75,18 @@ describe('architecture model', () => {
   });
 
   it('formats metrics and coverage honesty', () => {
-    expect(formatMetricValue(1500)).toBe('1.5k');
+    expect(formatMetricValue(1500)).toBe('1,500');
+    expect(formatMetricValue(2_200_000)).toBe('2,200,000');
     expect(formatMetricValue(null)).toBe('N/A');
     expect(coveragePercent([{ language: 'typescript', status: 'available' }, { language: 'javascript', status: 'missing' }])).toBe('50%');
     expect(coveragePercent([])).toBeNull();
+  });
+
+  it('maps selection ids between Composition and Map views', () => {
+    expect(compositionNodeIdToMap('mod:mod:a')).toBe('module:mod:a');
+    expect(compositionNodeIdToMap('pkg:src')).toBe('unmapped:src');
+    expect(mapNodeIdToComposition('module:mod:a')).toBe('mod:mod:a');
+    expect(mapNodeIdToComposition('unmapped:src')).toBe('pkg:src');
+    expect(mapNodeIdToComposition('external:left-pad')).toBe('external:left-pad');
   });
 });

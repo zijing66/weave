@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldHint } from '@/components/ui/field-hint';
 import { Input } from '@/components/ui/input';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { useArchitectureRuntimeEvidence } from '../use-architecture-queries';
 
 export function RuntimeEvidencePanel({ projectId }: { projectId: number }) {
@@ -58,8 +59,8 @@ export function RuntimeEvidencePanel({ projectId }: { projectId: number }) {
         <FieldHint>{t('arch.runtime.hint')}</FieldHint>
       </CardHeader>
       <CardContent className="space-y-3">
-        {evidence.isLoading ? (
-          <p className="text-xs text-neutral-500">…</p>
+        {evidence.isLoading && !evidence.data ? (
+          <SkeletonRows rows={3} className="p-0" />
         ) : evidence.error && !evidence.data ? (
           <p className="break-all text-xs text-red-400">{String(evidence.error)}</p>
         ) : items.length === 0 ? (

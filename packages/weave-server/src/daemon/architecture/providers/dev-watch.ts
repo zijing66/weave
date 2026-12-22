@@ -28,9 +28,14 @@ export class ProviderDevWatcher {
       let entryPath: string | null = null;
       try {
         const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as {
-          weave?: { provider?: { entry?: unknown } };
+          weave?: { provider?: { entry?: unknown; transport?: unknown } };
         };
-        const entry = pkg.weave?.provider?.entry;
+        const provider = pkg.weave?.provider;
+        if (provider?.transport === 'lsp') {
+          this.watchDirectory(raw, false, (name) => name === 'package.json');
+          continue;
+        }
+        const entry = provider?.entry;
         if (typeof entry === 'string' && entry.startsWith('./') && /\.(?:js|mjs|cjs)$/.test(entry)) {
           entryPath = path.resolve(raw, entry);
         }

@@ -139,7 +139,7 @@ export interface ArchitectureDependenciesResponse {
   snapshotId: string | null;
   groupBy: 'module' | 'package';
   nodes: Array<{ id: string; name: string; kind: string; path?: string }>;
-  edges: Array<{ from: string; to: string; relation: string; count: number; resolved: number; unresolved: number; confidence: number }>;
+  edges: Array<{ from: string; to: string; relation: string; count: number; resolved: number; unresolved: number; confidence: number; evidenceRefs?: string[] }>;
   matrix: Array<{ from: string; to: string; count: number; byRelation: Record<string, number>; bidirectional: boolean }>;
   truncated: boolean;
 }
@@ -341,8 +341,8 @@ export interface ArchitectureAuditOutcomes {
 export interface ArchitectureMapResponse {
   workspaceId: string;
   snapshotId: string | null;
-  nodes: Array<{ id: string; kind: 'module' | 'package' | 'external' | 'entry'; name: string; path?: string; status?: string; metrics?: Record<string, number> }>;
-  edges: Array<{ from: string; to: string; relation: string; count: number; confidence: number; resolutionStatus: string }>;
+  nodes: Array<{ id: string; kind: 'module' | 'package' | 'external' | 'entry'; name: string; path?: string; status?: string; metrics?: Record<string, number>; evidenceRefs?: string[] }>;
+  edges: Array<{ from: string; to: string; relation: string; count: number; confidence: number; resolutionStatus: string; evidenceRefs?: string[] }>;
   caps: { maxNodes: number; maxDepth: number; returnedNodes: number };
   truncated: boolean;
   warnings: string[];

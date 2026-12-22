@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { FieldHint } from '@/components/ui/field-hint';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { useArchitectureSemanticJob, useArchitectureSemanticJobs } from './use-architecture-queries';
 
 export function SemanticReviewTrigger({ projectId }: { projectId: number }) {
@@ -62,7 +63,9 @@ export function SemanticReviewTrigger({ projectId }: { projectId: number }) {
       </div>
       {showJobs && (
         <div className="max-h-56 min-w-[220px] space-y-1 overflow-y-auto rounded-lg border border-edge/[0.08] p-2">
-          {list.length === 0 ? (
+          {jobs.isLoading && !jobs.data ? (
+            <SkeletonRows rows={3} className="p-0" />
+          ) : list.length === 0 ? (
             <p className="text-11 text-neutral-500">{t('arch.semantic.noJobs')}</p>
           ) : (
             list.map((j) => (

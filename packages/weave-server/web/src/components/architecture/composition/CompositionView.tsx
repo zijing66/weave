@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import type { EChartsOption } from 'echarts';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
@@ -8,14 +8,26 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
 import type { ArchitectureCompositionNode } from '@/lib/api';
 import { EChart } from '../EChart';
-import { dependencyMatrixData, flattenComposition, toChartNodes } from '../architecture-model';
+import { compositionNodeIdToMap, dependencyMatrixData, flattenComposition, mapNodeIdToComposition, toChartNodes } from '../architecture-model';
 import { useArchitectureComposition, useArchitectureDependencies } from '../use-architecture-queries';
 
 type ChartTab = 'treemap' | 'sunburst' | 'matrix';
+const COMPOSITION_TABS: ChartTab[] = ['treemap', 'sunburst', 'matrix'];
 
-export function CompositionView({ projectId, onOpenMap }: { projectId: number; onOpenMap?: () => void }) {
+export function CompositionView({
+  projectId,
+  onOpenMap,
+  selectedId: selectedIdProp,
+  onSelect,
+}: {
+  projectId: number;
+  onOpenMap?: () => void;
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
+}) {
   const t = useT();
   const { layout } = useUiMode();
   const mobile = layout === 'mobile';
@@ -24,7 +36,7 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
   const [color, setColor] = useState<string>('knowledge');
   const [depth, setDepth] = useState(5);
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const [groupBy, setGroupBy] = useState<'module' | 'package'>('package');
   const [relation, setRelation] = useState('');
   const [direction, setDirection] = useState('both');
@@ -32,13 +44,21 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
 
   const composition = useArchitectureComposition(projectId, area, color, depth, tab !== 'matrix');
   const dependencies = useArchitectureDependencies(projectId, groupBy, relation, direction, tab === 'matrix');
+  const compositionLoading = composition.isLoading && !composition.data;
   const root = composition.data?.root ?? null;
+  const selectedId = selectedIdProp !== undefined ? selectedIdProp : localSelectedId;
+  const selectedCompositionId = selectedId ? mapNodeIdToComposition(selectedId) : null;
+  const selectNodeId = (id: string | null) => {
+    if (onSelect) onSelect(id);
+    if (selectedIdProp === undefined) setLocalSelectedId(id);
+  };
   const selected = useMemo(
-    () => flattenComposition(root).find((n) => n.id === selectedId) ?? null,
-    [root, selectedId],
+    () => flattenComposition(root).find((n) => n.id === selectedCompositionId) ?? null,
+    [root, selectedCompositionId],
   );
   const filtered = useMemo(() => flattenComposition(root, search), [root, search]);
   const deps = dependencies.data;
+  const depsLoading = dependencies.isLoading && !deps;
   const chartData = useMemo(() => toChartNodes(root, color, search), [root, color, search]);
 
   const option = useMemo<EChartsOption | null>(() => {
@@ -88,14 +108,69 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
   }, [matrix]);
 
   const onSelectNode = (data: { id?: string }) => {
-    if (data.id) setSelectedId(data.id);
+    if (data.id) selectNodeId(compositionNodeIdToMap(data.id));
   };
-  const selectNode = (node: ArchitectureCompositionNode) => setSelectedId(node.id);
+  const selectNode = (node: ArchitectureCompositionNode) => selectNodeId(compositionNodeIdToMap(node.id));
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const next =
+      e.key === 'ArrowRight'
+        ? (index + 1) % COMPOSITION_TABS.length
+        : e.key === 'ArrowLeft'
+          ? (index + COMPOSITION_TABS.length - 1) % COMPOSITION_TABS.length
+          : e.key === 'Home'
+            ? 0
+            : COMPOSITION_TABS.length - 1;
+    setTab(COMPOSITION_TABS[next]!);
+    const tabs = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs?.[next]?.focus();
+  };
 
+  const selectedDepId = selectedId?.startsWith('unmapped:')
+    ? `${groupBy === 'package' ? 'package' : 'unmapped'}:${selectedId.slice(9)}`
+    : selectedId;
   const relatedDeps = useMemo(() => {
-    if (!deps || !selectedId) return [];
-    return deps.edges.filter((e) => e.from === selectedId || e.to === selectedId);
-  }, [deps, selectedId]);
+    if (!deps || !selectedDepId) return [];
+    return deps.edges.filter((e) => e.from === selectedDepId || e.to === selectedDepId);
+  }, [deps, selectedDepId]);
+
+  const inspectorCard = (
+    <Card className="min-w-0">
+      <CardHeader className="items-center">
+        <CardTitle>{t('arch.composition.inspector')}</CardTitle>
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setShowTable((v) => !v)}>
+          {t('arch.composition.tableFallback')}
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-2 text-xs">
+        {compositionLoading ? (
+          <SkeletonLines lines={6} className="p-0" />
+        ) : selected ? (
+          <>
+            <div>{t('arch.composition.node')}: <span className="break-all text-neutral-100">{selected.name}</span></div>
+            <div>{t('arch.composition.kind')}: {selected.kind}</div>
+            <div className="break-all">{t('arch.composition.path')}: {selected.path}</div>
+            <div>{t('arch.composition.value')}: {selected.value}</div>
+            {selected.colorLabel && <div>{t('arch.composition.colorValue')}: {selected.colorLabel}</div>}
+            {relatedDeps.length > 0 && (
+              <div className="space-y-1">
+                <div className="font-medium">{t('arch.composition.dependencies')}</div>
+                {relatedDeps.slice(0, 30).map((e, i) => (
+                  <div key={`${e.from}-${e.to}-${e.relation}-${i}`} className="break-all text-11 text-neutral-400">
+                    {e.from} → {e.to} ({e.relation}: {e.count}
+                    {(e.evidenceRefs?.length ?? 0) > 0 ? `, ${t('arch.map.edgeEvidence')} ${e.evidenceRefs!.length}` : ''})
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="text-neutral-500">{t('arch.review.select')}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
 
   return (
     <div className="space-y-3">
@@ -105,14 +180,16 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
         </div>
       )}
       <div className="flex flex-wrap items-end gap-2" role="tablist" aria-label={t('arch.tab.composition')}>
-        {(['treemap', 'sunburst', 'matrix'] as const).map((key) => (
+        {COMPOSITION_TABS.map((key, idx) => (
           <Button
             key={key}
             size="sm"
             role="tab"
             aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
             variant={tab === key ? 'default' : 'outline'}
             onClick={() => setTab(key)}
+            onKeyDown={(e) => onTabKeyDown(e, idx)}
           >
             {t(`arch.composition.${key}`)}
           </Button>
@@ -185,7 +262,7 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <Button size="sm" variant="ghost" onClick={() => { setSearch(''); setSelectedId(null); }}>
+        <Button size="sm" variant="ghost" onClick={() => { setSearch(''); selectNodeId(null); }}>
           {t('arch.composition.reset')}
         </Button>
       </div>
@@ -197,7 +274,9 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
         <div className={mobile ? 'space-y-3' : 'grid grid-cols-[minmax(0,1fr)_280px] gap-3'}>
           <Card className="min-w-0">
             <CardContent className="p-2">
-              {!root ? (
+              {compositionLoading ? (
+                <Skeleton className="h-[420px] w-full rounded-lg" />
+              ) : !root ? (
                 <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
               ) : showTable || mobile ? (
                 <Table>
@@ -210,7 +289,19 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
                   </TableHeader>
                   <TableBody>
                     {filtered.slice(0, 200).map((n) => (
-                      <TableRow key={n.id} className="cursor-pointer" onClick={() => selectNode(n)}>
+                      <TableRow
+                        key={n.id}
+                        tabIndex={0}
+                        aria-selected={selected?.id === n.id}
+                        className={selected?.id === n.id ? 'cursor-pointer bg-sky-500/10' : 'cursor-pointer'}
+                        onClick={() => selectNode(n)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            selectNode(n);
+                          }
+                        }}
+                      >
                         <TableCell className="break-all">{n.name}</TableCell>
                         <TableCell>{n.kind}</TableCell>
                         <TableCell>{n.value}</TableCell>
@@ -225,46 +316,17 @@ export function CompositionView({ projectId, onOpenMap }: { projectId: number; o
               ) : null}
             </CardContent>
           </Card>
-          {!mobile && (
-            <Card className="min-w-0">
-              <CardHeader className="items-center">
-                <CardTitle>{t('arch.composition.inspector')}</CardTitle>
-                <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setShowTable((v) => !v)}>
-                  {t('arch.composition.tableFallback')}
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-2 text-xs">
-                {selected ? (
-                  <>
-                    <div>{t('arch.composition.node')}: <span className="break-all text-neutral-100">{selected.name}</span></div>
-                    <div>{t('arch.composition.kind')}: {selected.kind}</div>
-                    <div className="break-all">{t('arch.composition.path')}: {selected.path}</div>
-                    <div>{t('arch.composition.value')}: {selected.value}</div>
-                    {selected.colorLabel && <div>{t('arch.composition.colorValue')}: {selected.colorLabel}</div>}
-                    {relatedDeps.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="font-medium">{t('arch.composition.dependencies')}</div>
-                        {relatedDeps.slice(0, 30).map((e, i) => (
-                          <div key={`${e.from}-${e.to}-${e.relation}-${i}`} className="break-all text-11 text-neutral-400">
-                            {e.from} → {e.to} ({e.relation}: {e.count})
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-neutral-500">{t('arch.review.select')}</p>
-                )}
-              </CardContent>
-            </Card>
-          )}
+          {!mobile && inspectorCard}
         </div>
       )}
+      {tab !== 'matrix' && mobile && inspectorCard}
 
       {tab === 'matrix' && (
         <Card>
           <CardContent className="space-y-3 p-2">
-            {!deps || deps.nodes.length === 0 ? (
+            {depsLoading ? (
+              <Skeleton className="h-[460px] w-full rounded-lg" />
+            ) : !deps || deps.nodes.length === 0 ? (
               <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
             ) : mobile || !matrixOption || (matrix?.rows.length ?? 0) > 120 || showTable ? (
               <Table>

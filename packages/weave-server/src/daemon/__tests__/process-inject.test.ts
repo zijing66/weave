@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -105,6 +106,35 @@ describe('process-inject hook rules', () => {
     };
     const res = hook.applyToSpawn('node', ['app.js'], { env: { BASE: '1' } }, config);
     expect(res.options.env).toEqual({ BASE: '1', FOO: 'bar' });
+  });
+
+  it('patched execFile keeps promisified {stdout, stderr} result', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weave-proc-inject-promisify-'));
+    try {
+      const configPath = join(dir, 'config.json');
+      writeFileSync(configPath, JSON.stringify({ enabled: true, rules: [] }));
+      const script = `
+        require(${JSON.stringify(processInjectHookPath())});
+        const { promisify } = require('node:util');
+        const { execFile } = require('node:child_process');
+        promisify(execFile)(process.execPath, ['-e', 'process.stdout.write("ok")']).then((r) => {
+          process.stdout.write(JSON.stringify({ stdout: r && r.stdout, stderr: r && r.stderr }));
+        });
+      `;
+      const res = spawnSync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          NODE_OPTIONS: '',
+          WEAVE_PROCESS_INJECT_ACTIVE: '1',
+          WEAVE_PROCESS_INJECT_CONFIG: configPath,
+        },
+      });
+      expect(res.status).toBe(0);
+      expect(JSON.parse(res.stdout)).toEqual({ stdout: 'ok', stderr: '' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
   });
 });
 

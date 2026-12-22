@@ -2,6 +2,7 @@ import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SkeletonCards, SkeletonRows } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useArchitectureAuditOutcomes } from '../use-architecture-queries';
 
@@ -30,8 +31,11 @@ export function AuditOutcomesPanel({ projectId }: { projectId: number }) {
         {data?.computedAt && <span className="ml-auto text-10 text-neutral-500">{formatStamp(data.computedAt)}</span>}
       </CardHeader>
       <CardContent className="space-y-3">
-        {outcomes.isLoading ? (
-          <p className="text-xs text-neutral-500">…</p>
+        {outcomes.isLoading && !data ? (
+          <div className="space-y-3" aria-busy="true">
+            <SkeletonCards count={4} />
+            <SkeletonRows rows={4} className="p-0" />
+          </div>
         ) : outcomes.error && !data ? (
           <p className="break-all text-xs text-red-400">{String(outcomes.error)}</p>
         ) : data ? (

@@ -1,0 +1,48 @@
+{
+  "name": "weave-provider-template",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal copyable WAI Provider template (replace manifest fields and analyzeFile)",
+  "scripts": {
+    "test": "node --test"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "example-basic",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "example"
+      ],
+      "extensions": [
+        ".example"
+      ],
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "syntax",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "entry": "./provider.js",
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  }
+}

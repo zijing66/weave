@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { SkeletonRows } from '@/components/ui/skeleton';
 
 function DiffSection({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -89,12 +90,15 @@ export function WorkspacesView({ projectId }: { projectId: number }) {
   }
 
   const list = workspaces.data?.workspaces ?? [];
+  const workspacesLoading = workspaces.isLoading && !workspaces.data;
   return (
     <div className="space-y-3">
       <Card>
         <CardHeader><CardTitle>{t('arch.workspaces.title')}</CardTitle></CardHeader>
         <CardContent className="space-y-2 p-0">
-          {list.length === 0 ? (
+          {workspacesLoading ? (
+            <SkeletonRows rows={4} className="p-0" />
+          ) : list.length === 0 ? (
             <p className="p-3 text-xs text-neutral-500">{t('arch.workspaces.empty')}</p>
           ) : (
             <div className="overflow-x-auto">

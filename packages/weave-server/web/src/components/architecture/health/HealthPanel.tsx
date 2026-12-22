@@ -2,6 +2,7 @@ import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SkeletonRows } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useArchitectureHealth } from '../use-architecture-queries';
 
@@ -16,8 +17,8 @@ export function HealthPanel({ projectId }: { projectId: number }) {
         {health.data?.computedAt && <span className="ml-auto text-10 text-neutral-500">{formatStamp(health.data.computedAt)}</span>}
       </CardHeader>
       <CardContent className="p-0">
-        {health.isLoading ? (
-          <p className="p-3 text-xs text-neutral-500">…</p>
+        {health.isLoading && !health.data ? (
+          <SkeletonRows rows={5} className="p-3" />
         ) : health.error && !health.data ? (
           <p className="p-3 text-xs text-red-400">{String(health.error)}</p>
         ) : (

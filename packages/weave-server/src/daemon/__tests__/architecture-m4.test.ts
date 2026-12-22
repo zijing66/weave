@@ -58,6 +58,35 @@ function registerWorktree(hooksDir: string, projectId: number, sessionId: string
   upsertWorktreeEntry(hooksDir, { sessionId, projectId, path: wtPath, branch, status: 'active', at: new Date().toISOString() });
 }
 
+function crashProviderDir(): string {
+  const dir = mk('wai-m4-crash-provider-');
+  write(
+    dir,
+    'package.json',
+    JSON.stringify({
+      name: '@weavecode/weave-provider-crash',
+      version: '1.0.0',
+      type: 'module',
+      weave: {
+        provider: {
+          schemaVersion: 1,
+          id: 'crash-provider',
+          protocolVersion: 1,
+          engines: { weave: '>=0.1.0 <1.0.0' },
+          languages: ['typescript'],
+          extensions: ['.ts'],
+          transport: 'wai-jsonrpc',
+          analysisLevel: 'static-semantic',
+          capabilities: { features: ['symbols'], incremental: false, workspaceIsolation: true },
+          entry: './provider.js',
+        },
+      },
+    }),
+  );
+  write(dir, 'provider.js', 'process.exit(2);\n');
+  return dir;
+}
+
 describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
   it('indexes isolated workspace overlays, records changes, compares, previews merge conflicts, and reconciles cleanup', async () => {
     const dataDir = mk('wai-m4-data-');
@@ -157,6 +186,120 @@ describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
     expect(Number(changesLeft.n)).toBe(0);
     expect(Number(snapsLeft.n)).toBe(0);
     verify.close();
+  });
+
+  it('keeps cleanup idempotent while list/detail/compare run concurrently', async () => {
+    const dataDir = mk('wai-m4-race-data-');
+    const prevData = process.env.WEAVE_DATA_DIR;
+    process.env.WEAVE_DATA_DIR = dataDir;
+    const hooksDir = hooksRoot();
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixture();
+    const projectId = projects.register({ path: root, name: 'm4r', token: 'tok', source: 'init' }).id;
+    const service = new ArchitectureService({ projects, getSettings: settings });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+      if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;
+      else process.env.WEAVE_DATA_DIR = prevData;
+    });
+    const baseline = await service.indexAndWait(projectId, 'full');
+    const wtA = path.join(root, '.weave', 'worktrees', 'race-a');
+    const wtB = path.join(root, '.weave', 'worktrees', 'race-b');
+    for (const [name, dir] of [['race-a', wtA], ['race-b', wtB]] as const) {
+      write(dir, 'package.json', JSON.stringify({ name: 'm4', version: '1.0.0' }));
+      write(dir, 'src/a.ts', "import { b } from './b.js';\nexport function alpha() { return b; }\n");
+      write(dir, 'src/b.ts', `export const b = ${name === 'race-b' ? 3 : 1};\n`);
+      registerWorktree(hooksDir, projectId, `sess-${name}`, dir, `weave/session-${name}`);
+    }
+    await service.workspaceOps.list(projectId, { lazy: false });
+    await Promise.all([
+      service.indexAndWait(projectId, 'incremental', 'wt:race-a'),
+      service.indexAndWait(projectId, 'incremental', 'wt:race-b'),
+    ]);
+    removeWorktreeEntry(hooksDir, 'sess-race-a');
+    rmSync(wtA, { recursive: true, force: true });
+    const settled = await Promise.allSettled([
+      service.workspaceOps.list(projectId, { lazy: false }),
+      service.workspaceOps.detail(projectId, 'wt:race-a'),
+      service.workspaceOps.compare(projectId, { a: { workspaceId: 'wt:race-a' }, b: { workspaceId: 'baseline' } }),
+      service.workspaceOps.list(projectId, { lazy: false }),
+    ]);
+    for (const index of [0, 3]) {
+      expect(settled[index]!.status).toBe('fulfilled');
+      const listed = (settled[index] as PromiseFulfilledResult<Record<string, unknown>>).value;
+      expect((listed.workspaces as Array<Record<string, unknown>>).some((w) => w.workspaceId === 'wt:race-b')).toBe(true);
+      expect((listed.workspaces as Array<Record<string, unknown>>).some((w) => w.workspaceId === 'wt:race-a')).toBe(false);
+    }
+    expect(settled[1]!.status).toBe('rejected');
+    expect((settled[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'workspace-not-in-project', status: 404 });
+    expect(settled[2]!.status).toBe('rejected');
+    expect((settled[2] as PromiseRejectedResult).reason).toMatchObject({ code: 'workspace-not-in-project', status: 404 });
+    const after = await service.workspaceOps.list(projectId, { lazy: false });
+    expect((after.workspaces as Array<Record<string, unknown>>).some((w) => w.workspaceId === 'baseline')).toBe(true);
+    const baselineStatus = await service.queries.status(projectId, { workspaceId: 'baseline', lazy: false });
+    expect((baselineStatus.index as Record<string, unknown>).activeSnapshotId).toBe(baseline.snapshotId);
+    const verify = openArchitectureDatabase(path.join(root, '.weave', 'architecture', 'cache', 'architecture.sqlite'));
+    try {
+      expect(Number((verify.db.prepare("SELECT COUNT(*) AS n FROM workspace_changes WHERE workspace_id = 'wt:race-a'").get() as { n: number }).n)).toBe(0);
+      expect(Number((verify.db.prepare("SELECT COUNT(*) AS n FROM workspace_changes WHERE workspace_id = 'wt:race-b'").get() as { n: number }).n)).toBeGreaterThan(0);
+    } finally {
+      verify.close();
+    }
+  });
+
+  it('isolates a crashing provider across concurrent worktree builds and cleans up', async () => {
+    const dataDir = mk('wai-m4-crash-data-');
+    const prevData = process.env.WEAVE_DATA_DIR;
+    process.env.WEAVE_DATA_DIR = dataDir;
+    const hooksDir = hooksRoot();
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixture();
+    const providerDir = crashProviderDir();
+    const projectId = projects.register({ path: root, name: 'm4crash', token: 'tok', source: 'init' }).id;
+    const baseSettings = settings();
+    const crashSettings: ArchitectureSettings = {
+      ...baseSettings,
+      providers: { ...baseSettings.providers, extraPaths: [providerDir] },
+    };
+    const service = new ArchitectureService({ projects, getSettings: () => crashSettings });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+      if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;
+      else process.env.WEAVE_DATA_DIR = prevData;
+    });
+    await service.indexAndWait(projectId, 'full');
+    const wtA = path.join(root, '.weave', 'worktrees', 'crash-a');
+    const wtB = path.join(root, '.weave', 'worktrees', 'crash-b');
+    write(wtA, 'package.json', JSON.stringify({ name: 'm4', version: '1.0.0' }));
+    write(wtA, 'src/a.ts', "import { b } from './b.js';\nexport const a = b + 1;\n");
+    write(wtA, 'src/b.ts', 'export const b = 1;\n');
+    write(wtB, 'package.json', JSON.stringify({ name: 'm4', version: '1.0.0' }));
+    write(wtB, 'src/a.ts', "import { b } from './b.js';\nexport const a = b + 2;\n");
+    write(wtB, 'src/b.ts', 'export const b = 2;\n');
+    registerWorktree(hooksDir, projectId, 'sess-crash-a', wtA, 'weave/session-crash-a');
+    registerWorktree(hooksDir, projectId, 'sess-crash-b', wtB, 'weave/session-crash-b');
+    await service.workspaceOps.list(projectId, { lazy: false });
+    const [buildA, buildB] = await Promise.all([
+      service.indexAndWait(projectId, 'full', 'wt:crash-a'),
+      service.indexAndWait(projectId, 'full', 'wt:crash-b'),
+    ]);
+    expect(buildA.snapshotId).not.toBe(buildB.snapshotId);
+    const cachePath = path.join(root, '.weave', 'architecture', 'cache', 'architecture.sqlite');
+    const verify = openArchitectureDatabase(cachePath);
+    try {
+      for (const snapshotId of [buildA.snapshotId, buildB.snapshotId]) {
+        const providers = verify.db
+          .prepare('SELECT DISTINCT provider_id FROM evidence WHERE snapshot_id = ?')
+          .all(snapshotId) as Array<{ provider_id: string }>;
+        expect(providers.map((p) => p.provider_id)).toContain('builtin-basic');
+      }
+    } finally {
+      verify.close();
+    }
   });
 
   it('builds multiple workspaces concurrently without cross-contamination and recovers building/running rows after restart', async () => {

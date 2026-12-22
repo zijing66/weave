@@ -99,9 +99,7 @@ export function dependencyMatrixData(dep: ArchitectureDependenciesResponse, filt
 
 export function formatMetricValue(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return 'N/A';
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-  return String(value);
+  return value.toLocaleString('en-US');
 }
 
 export function coveragePercent(
@@ -111,4 +109,16 @@ export function coveragePercent(
   if (ts.length === 0) return null;
   const available = ts.filter((c) => c.status === 'available' || c.status === 'degraded').length;
   return `${Math.round((available / ts.length) * 100)}%`;
+}
+
+export function compositionNodeIdToMap(id: string): string {
+  if (id.startsWith('mod:')) return `module:${id.slice(4)}`;
+  if (id.startsWith('pkg:')) return `unmapped:${id.slice(4)}`;
+  return id;
+}
+
+export function mapNodeIdToComposition(id: string): string {
+  if (id.startsWith('module:')) return `mod:${id.slice(7)}`;
+  if (id.startsWith('unmapped:')) return `pkg:${id.slice(9)}`;
+  return id;
 }

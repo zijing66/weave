@@ -39,6 +39,7 @@ export interface DependencyEdge {
   resolved: number;
   unresolved: number;
   confidence: number;
+  evidenceRefs: string[];
 }
 
 export interface DependencyMatrixCell {
@@ -254,7 +255,7 @@ export function buildDependencies(
   }
   const rows = db
     .prepare(
-      `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence,
+      `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
               fs.file_path AS from_file, ts.file_path AS to_file
        FROM edges e
        JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
@@ -266,6 +267,7 @@ export function buildDependencies(
     resolution_status: string;
     to_ref: string | null;
     confidence: number;
+    evidence_id: string | null;
     from_file: string;
     to_file: string | null;
   }>;
@@ -304,11 +306,18 @@ export function buildDependencies(
     const key = `${from.id}\0${to.id}\0${row.relation}`;
     const existing =
       agg.get(key) ??
-      ({ from: from.id, to: to.id, relation: row.relation, count: 0, resolved: 0, unresolved: 0, confidence: 0 } as DependencyEdge);
+      ({ from: from.id, to: to.id, relation: row.relation, count: 0, resolved: 0, unresolved: 0, confidence: 0, evidenceRefs: [] } as DependencyEdge);
     existing.count += 1;
     if (row.resolution_status === 'resolved') existing.resolved += 1;
     else existing.unresolved += 1;
     existing.confidence = Math.max(existing.confidence, Number(row.confidence) || 0);
+    if (
+      row.evidence_id &&
+      existing.evidenceRefs.length < 5 &&
+      !existing.evidenceRefs.includes(row.evidence_id)
+    ) {
+      existing.evidenceRefs.push(row.evidence_id);
+    }
     agg.set(key, existing);
   }
   let edges = [...agg.values()].sort((a, b) => b.count - a.count || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));

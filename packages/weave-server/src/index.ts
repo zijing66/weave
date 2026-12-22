@@ -348,5 +348,5 @@ export {
 export type { ProviderDiagnostic } from '@weavecode/core';
 export { DEFAULT_ARCHITECTURE_SETTINGS } from './daemon/settings/schema.js';
 export { LspClient, pathToFileUri } from './daemon/architecture/providers/lsp-adapter.js';
-export { parseScipIndex, SCIP_SUPPORTED_VERSIONS } from './daemon/architecture/providers/scip-adapter.js';
+export { parseScipIndex, parseScipBuffer, decodeScipIndex, SCIP_SUPPORTED_VERSIONS } from './daemon/architecture/providers/scip-adapter.js';
 export { buildArchitectureMap } from './daemon/architecture/health/map.js';

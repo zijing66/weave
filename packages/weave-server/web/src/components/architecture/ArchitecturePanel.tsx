@@ -36,6 +36,7 @@ export function ArchitecturePanel({
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<ArchitectureTab>('overview');
   const [reindexing, setReindexing] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const isGlobal = mode === 'global';
   useArchitectureInvalidator(isGlobal ? null : projectId);
   const overview = useArchitectureOverview(projectId, { enabled: !isGlobal });
@@ -104,8 +105,22 @@ export function ArchitecturePanel({
           onReindex={(m) => void reindex(m)}
         />
       )}
-      {tab === 'composition' && <CompositionView projectId={projectId} onOpenMap={() => setTab('map')} />}
-      {tab === 'map' && <ArchitectureMapView projectId={projectId} onOpenComposition={() => setTab('composition')} />}
+      {tab === 'composition' && (
+        <CompositionView
+          projectId={projectId}
+          onOpenMap={() => setTab('map')}
+          selectedId={selectedNodeId}
+          onSelect={setSelectedNodeId}
+        />
+      )}
+      {tab === 'map' && (
+        <ArchitectureMapView
+          projectId={projectId}
+          onOpenComposition={() => setTab('composition')}
+          selectedId={selectedNodeId}
+          onSelect={setSelectedNodeId}
+        />
+      )}
       {tab === 'workspaces' && <WorkspacesView projectId={projectId} />}
       {tab === 'review' && <KnowledgeReviewView projectId={projectId} onOpenFile={onOpenFile} />}
     </div>

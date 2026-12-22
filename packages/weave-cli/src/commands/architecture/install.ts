@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   discoverProviders,
@@ -194,6 +194,94 @@ export async function removeProvider(rawName: string, opts: { dryRun?: boolean }
   await discoverAfterChange(true);
   console.log(t('out.arch.providers.removed', { name: rawName }));
   return 0;
+}
+
+async function hasProviderManifest(dir: string): Promise<boolean> {
+  try {
+    const raw = await readFile(path.join(dir, 'package.json'), 'utf-8');
+    const pkg = JSON.parse(raw) as { weave?: { provider?: unknown } };
+    return Boolean(pkg?.weave?.provider && typeof pkg.weave.provider === 'object');
+  } catch {
+    return false;
+  }
+}
+
+async function installedProviderNames(prefix: string): Promise<string[]> {
+  const root = path.join(prefix, 'node_modules');
+  const out: string[] = [];
+  try {
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('@')) {
+        try {
+          for (const kid of await readdir(path.join(root, entry.name), { withFileTypes: true })) {
+            const dir = path.join(root, entry.name, kid.name);
+            if (await hasProviderManifest(dir)) out.push(`${entry.name}/${kid.name}`);
+          }
+        } catch {
+          /* ignore unreadable scope */
+        }
+      } else {
+        const dir = path.join(root, entry.name);
+        if (await hasProviderManifest(dir)) out.push(entry.name);
+      }
+    }
+  } catch {
+    /* prefix not created yet */
+  }
+  return out.sort();
+}
+
+export async function updateProvider(
+  rawName?: string,
+  opts: { registry?: string; dryRun?: boolean } = {},
+): Promise<number> {
+  if (rawName !== undefined) {
+    const nameError = validateProviderName(rawName);
+    if (nameError) {
+      console.error(`${t('out.arch.providers.invalid')}: ${nameError}`);
+      return 1;
+    }
+  }
+  if (opts.registry !== undefined) {
+    const regError = validateRegistry(opts.registry);
+    if (regError) {
+      console.error(`${t('out.arch.providers.invalid')}: ${regError}`);
+      return 1;
+    }
+  }
+  const prefix = providersInstallDir();
+  if (!opts.dryRun) ensureProvidersPrefix(prefix);
+  const names = rawName ? [rawName] : await installedProviderNames(prefix);
+  if (names.length === 0) {
+    console.log(t('out.arch.providers.none'));
+    return 0;
+  }
+  let exitCode = 0;
+  for (const name of names) {
+    const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund'];
+    if (opts.registry) args.push('--registry', opts.registry);
+    args.push(`${name}@latest`);
+    const code = await runNpm(args, { dryRun: opts.dryRun });
+    if (code !== 0) return code;
+    if (opts.dryRun) continue;
+    const discovery = await discoverAfterChange(true);
+    const updated = discovery.providers.find((p) => p.packageName === name);
+    if (!updated) {
+      console.error(t('out.arch.providers.installedUnknown'));
+      exitCode = 1;
+      continue;
+    }
+    printDiagnostic(updated);
+    if (updated.status !== 'available' && updated.status !== 'degraded') {
+      console.error(t('out.arch.providers.incompatible', { id: updated.id }));
+      exitCode = 1;
+    }
+  }
+  if (exitCode === 0 && !opts.dryRun) {
+    console.log(t('out.arch.providers.updated', { count: names.length }));
+  }
+  return exitCode;
 }
 
 export async function listProvidersJson(): Promise<{

@@ -8,11 +8,12 @@ import {
   providersInstallDir,
   removeProvider,
   resolveNpmInvocation,
+  updateProvider,
   validateProviderName,
   validateProviderSpec,
   validateRegistry,
 } from '../commands/architecture/install.js';
-import { providersCommand, listProvidersCommand, installProviderCommand, removeProviderCommand } from '../commands/architecture/providers.js';
+import { providersCommand, listProvidersCommand, installProviderCommand, removeProviderCommand, updateProviderCommand } from '../commands/architecture/providers.js';
 import type { CommandContext } from '../parser.js';
 
 const dirs: string[] = [];
@@ -73,8 +74,9 @@ if (cmd === 'install') {
 }
 
 describe('weave arch providers CLI', () => {
-  it('registers list/install/remove/probe under arch providers and validates arguments', async () => {
-    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove', 'probe']);
+  it('registers list/install/remove/update/probe under arch providers and validates arguments', async () => {
+    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove', 'update', 'probe']);
+    expect(updateProviderCommand.name).toBe('update');
     expect(validateProviderSpec('@weavecode/weave-provider-typescript@1.2.3')).toBeNull();
     expect(validateProviderSpec('../local.tgz')).toBe('tarball-not-found');
     expect(validateProviderSpec('--registry')).toBe('invalid-package-spec');
@@ -201,6 +203,56 @@ describe('weave arch providers CLI', () => {
       const payload = JSON.parse(logs.join('\n')) as { coverage: Array<{ language: string; status: string }> };
       expect(payload.coverage.find((c) => c.language === 'typescript')?.status).toBe('missing');
       process.exitCode = prevCode;
+    } finally {
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+      if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;
+      else process.env.WEAVE_DATA_DIR = prevData;
+      if (prevNpm === undefined) delete process.env.WEAVE_NPM_BIN;
+      else process.env.WEAVE_NPM_BIN = prevNpm;
+      if (prevLog === undefined) delete process.env.WEAVE_FAKE_NPM_LOG;
+      else process.env.WEAVE_FAKE_NPM_LOG = prevLog;
+      if (prevFail === undefined) delete process.env.WEAVE_FAKE_NPM_FAIL;
+      else process.env.WEAVE_FAKE_NPM_FAIL = prevFail;
+    }
+  });
+
+  it('updates installed providers to latest and revalidates without rollback', async () => {
+    const prevData = process.env.WEAVE_DATA_DIR;
+    const prevNpm = process.env.WEAVE_NPM_BIN;
+    const prevLog = process.env.WEAVE_FAKE_NPM_LOG;
+    const prevFail = process.env.WEAVE_FAKE_NPM_FAIL;
+    const dataDir = mk('weave-provider-cli-update-');
+    const toolDir = mk('weave-provider-cli-update-tool-');
+    process.env.WEAVE_DATA_DIR = dataDir;
+    process.env.WEAVE_NPM_BIN = makeFakeNpm(toolDir);
+    const logFile = path.join(toolDir, 'npm.log');
+    process.env.WEAVE_FAKE_NPM_LOG = logFile;
+    delete process.env.WEAVE_FAKE_NPM_FAIL;
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => logs.push(a.map(String).join(' ')));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => errors.push(a.map(String).join(' ')));
+    try {
+      const prefix = providersInstallDir();
+      expect(await installProvider('@weavecode/weave-provider-fake@1.2.3')).toBe(0);
+      const updated = await updateProvider();
+      expect(updated).toBe(0);
+      const lines = readFileSync(logFile, 'utf-8').trim().split('\n');
+      expect(JSON.parse(lines[lines.length - 1]!)).toEqual([
+        'install',
+        '--prefix',
+        prefix,
+        '--no-audit',
+        '--no-fund',
+        '@weavecode/weave-provider-fake@latest',
+      ]);
+      expect(logs.join('\n')).toContain('已更新 1 个 Provider 包');
+
+      const broken = await updateProvider('@weavecode/weave-provider-broken');
+      expect(broken).toBe(1);
+      expect(errors.join('\n')).toContain('已安装但不可用');
+      expect(existsSync(path.join(prefix, 'node_modules', '@weavecode', 'weave-provider-broken', 'package.json'))).toBe(true);
     } finally {
       logSpy.mockRestore();
       errSpy.mockRestore();

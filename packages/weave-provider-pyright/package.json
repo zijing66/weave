@@ -1,0 +1,78 @@
+{
+  "name": "@weavecode/weave-provider-pyright",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Python architecture Provider for weave using the pyright language server (LSP over stdio)",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "pyright": "1.1.414"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "python-pyright",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "python"
+      ],
+      "extensions": [
+        ".py"
+      ],
+      "transport": "lsp",
+      "analysisLevel": "static-semantic",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "references",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "lsp": {
+        "package": "pyright",
+        "bin": "pyright-langserver",
+        "args": [
+          "--stdio"
+        ],
+        "languageId": "python"
+      },
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  },
+  "scripts": {
+    "build": "node -e \"process.stdout.write('')\"",
+    "test": "node --test"
+  }
+}

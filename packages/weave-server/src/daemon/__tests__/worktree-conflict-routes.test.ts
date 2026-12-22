@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { SessionRepository } from '../../repositories/sessions.js';
@@ -59,6 +59,7 @@ describe('worktree 冲突闭环路由（重试 / 改派修补）', () => {
   let projectId: number;
   let ensureOpenCalls: Array<[string, unknown]>;
   let sentTexts: string[];
+  let reconcileAllWorkspaces: ReturnType<typeof vi.fn>;
 
   const SESSION = 'sess-conf-1';
 
@@ -104,6 +105,7 @@ describe('worktree 冲突闭环路由（重试 / 改派修补）', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'weave-wtcr-'));
     hooksDir = mkdtempSync(path.join(tmpdir(), 'weave-wtcr-hooks-'));
+    reconcileAllWorkspaces = vi.fn(async () => undefined);
     git(['init', '-b', 'main'], root);
     git(['config', 'user.email', 'test@example.invalid'], root);
     git(['config', 'user.name', 'weave-test'], root);
@@ -142,6 +144,7 @@ describe('worktree 冲突闭环路由（重试 / 改派修补）', () => {
         }) as WeaveServerDeps['messageDeliverer'],
         kickFlush: () => {},
       } as unknown as WeaveServerDeps['messageDeliverer'],
+      architecture: { reconcileAllWorkspaces } as WeaveServerDeps['architecture'],
     } as unknown as WeaveServerDeps;
   });
 
@@ -166,6 +169,7 @@ describe('worktree 冲突闭环路由（重试 / 改派修补）', () => {
     expect(hit.status).toBe(200);
     expect(hit.body).toMatchObject({ ok: true, merged: true });
     expect(readWorktreeRegistry(hooksDir)[SESSION]).toBeUndefined();
+    expect(reconcileAllWorkspaces).toHaveBeenCalledTimes(1);
     expect(git(['log', '--oneline'], root)).toContain('wt ok');
   });
 

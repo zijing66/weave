@@ -116,8 +116,15 @@ export function validateProviderDir(dir, weaveVersion) {
   if (typeof manifest.engines?.weave !== 'string' || !satisfiesRange(weaveVersion, manifest.engines.weave)) {
     fail(`manifest engines.weave (${manifest.engines?.weave}) does not cover current weave ${weaveVersion}`);
   }
-  if (typeof manifest.entry !== 'string' || !manifest.entry.startsWith('./') || manifest.entry.includes('..')) {
-    fail('manifest entry must be a ./ relative path without ..');
+  if (manifest.transport === 'wai-jsonrpc') {
+    if (typeof manifest.entry !== 'string' || !manifest.entry.startsWith('./') || manifest.entry.includes('..')) {
+      fail('manifest entry must be a ./ relative path without ..');
+    }
+  } else {
+    if (typeof manifest.lsp?.package !== 'string' || typeof manifest.lsp?.bin !== 'string' || typeof manifest.lsp?.languageId !== 'string') {
+      fail('lsp provider manifest requires lsp.package, lsp.bin and lsp.languageId');
+    }
+    if (!deps[manifest.lsp.package]) fail(`lsp package ${manifest.lsp.package} must be declared in dependencies`);
   }
   return pkg;
 }

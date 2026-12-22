@@ -3,6 +3,7 @@ import type { ProviderFileResult } from '@weavecode/core';
 import { discoverProviders, type DiscoveryResult } from './discovery.js';
 import { providerSetHashOf, type ValidatedProvider } from './provider-set.js';
 import { ProviderHost, validateProviderFileResult } from './provider-host.js';
+import { LspProviderHost } from './lsp-adapter.js';
 import { clearProviderLease, recordProviderLease } from './lease-ledger.js';
 import { defaultProviderScheduler } from './provider-scheduler.js';
 import { sha256Hex } from '../index/discover.js';
@@ -22,7 +23,7 @@ export interface ProviderBatchFailures {
 }
 
 export class ProviderRuntime {
-  private readonly hosts = new Map<string, ProviderHost>();
+  private readonly hosts = new Map<string, ProviderHost | LspProviderHost>();
   private readonly detectedLevels = new Map<string, string>();
   private readonly failedProviders = new Set<string>();
 
@@ -44,21 +45,34 @@ export class ProviderRuntime {
     );
   }
 
-  private hostFor(provider: ValidatedProvider): ProviderHost {
+  private hostFor(provider: ValidatedProvider): ProviderHost | LspProviderHost {
     const id = provider.manifest.id;
     let host = this.hosts.get(id);
     if (!host) {
-      host = new ProviderHost(
-        {
-          manifest: provider.manifest,
-          entryPath: provider.entryPath,
-          packageVersion: provider.packageVersion,
-        },
-        {
-          workspaceRoot: this.projectRoot,
-          workspaceId: this.workspaceId,
-        },
-      );
+      const opts = {
+        workspaceRoot: this.projectRoot,
+        workspaceId: this.workspaceId,
+      };
+      if (provider.manifest.transport === 'lsp') {
+        if (!provider.lspLaunch) throw new Error('provider-lsp-launch-missing');
+        host = new LspProviderHost(
+          {
+            manifest: provider.manifest,
+            lspLaunch: provider.lspLaunch,
+            packageVersion: provider.packageVersion,
+          },
+          opts,
+        );
+      } else {
+        host = new ProviderHost(
+          {
+            manifest: provider.manifest,
+            entryPath: provider.entryPath,
+            packageVersion: provider.packageVersion,
+          },
+          opts,
+        );
+      }
       this.hosts.set(id, host);
     }
     return host;
