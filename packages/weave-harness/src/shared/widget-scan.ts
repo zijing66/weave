@@ -14,6 +14,9 @@ export interface WidgetScanCall {
   server: string;
   tool: string;
   input: unknown;
+  /** 行内已带结果（codex item_completed）时直接带入。 */
+  status?: 'ok' | 'error' | null;
+  output?: unknown;
   widget: WidgetRef | null;
 }
 
@@ -43,8 +46,8 @@ export function createWidgetScanner(shapes: WidgetScanShapes): WidgetScanner {
         calls.set(call.callId, {
           ...call,
           input: capFields(call.input),
-          status: null,
-          output: null,
+          status: call.status ?? null,
+          output: call.output ?? null,
         });
       }
       shapes.resultOf?.(line, calls);

@@ -7,6 +7,7 @@ import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
 import { widgetCacheFileOf, widgetHtmlOf } from '../widgets/binding.js';
 import { getWidgetsCacheDir } from '../../db/paths.js';
+import { projectInScope } from '../caller-scope.js';
 
 /**
  * widget 只读端点：按 ui:// 资源 URI 回 HTML（JSON 包裹）。URI 只作缓存键
@@ -16,8 +17,8 @@ import { getWidgetsCacheDir } from '../../db/paths.js';
 
 const UI_SCHEME = 'ui://';
 
-async function cachedMtimeOf(uri: string): Promise<number | null> {
-  const file = path.join(getWidgetsCacheDir(), widgetCacheFileOf(uri));
+async function cachedMtimeOf(uri: string, scope: string): Promise<number | null> {
+  const file = path.join(getWidgetsCacheDir(), widgetCacheFileOf(uri, scope));
   try {
     const stat = await fsp.stat(file);
     return Math.floor(stat.mtimeMs);
@@ -62,6 +63,10 @@ export async function handleWidgetRoutes(
       sendJson(res, 404, { error: 'Project not found' });
       return true;
     }
+    if (!projectInScope(project.id)) {
+      sendJson(res, 403, { error: 'project outside the scope of this token' });
+      return true;
+    }
     projectPath = project.path;
   } else {
     sendJson(res, 400, { error: 'Missing "projectId" query parameter' });
@@ -85,25 +90,30 @@ export async function handleWidgetRoutes(
   }
 
   // mtime 条件轮询：缓存文件 mtime 与 since 相等 → 只回空壳（不触发重 read）
+  const scope = `${harness}\u0000${projectIdRaw}\u0000${server}`;
   const sinceRaw = url.searchParams.get('mtime');
   const since = sinceRaw == null ? NaN : Number(sinceRaw);
-  const cachedMtime = Number.isFinite(since) ? await cachedMtimeOf(uri) : null;
+  const cachedMtime = Number.isFinite(since) ? await cachedMtimeOf(uri, scope) : null;
   if (cachedMtime !== null && cachedMtime === since) {
     sendJson(res, 200, { unchanged: true, mtimeMs: cachedMtime });
     return true;
   }
 
-  const html = await widgetHtmlOf(uri, cfg, server);
+  const html = await widgetHtmlOf(uri, cfg, server, scope);
   if (!html) {
     sendJson(res, 404, { error: `Widget resource "${uri}" is unavailable (server offline?)` });
     return true;
   }
-  if (html.html.length > VISUALIZATION_PROTOCOL.maxFragmentBytes) {
+  if (Buffer.byteLength(html.html, 'utf8') > VISUALIZATION_PROTOCOL.maxFragmentBytes) {
     sendJson(res, 413, {
       error: `Widget exceeds the ${VISUALIZATION_PROTOCOL.maxFragmentBytes / (1024 * 1024)} MB size limit`,
     });
     return true;
   }
-  sendJson(res, 200, { html: html.html, mtimeMs: html.mtimeMs });
+  sendJson(res, 200, {
+    html: html.html,
+    mtimeMs: html.mtimeMs,
+    connectDomains: html.connectDomains,
+  });
   return true;
 }

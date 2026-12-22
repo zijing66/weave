@@ -1,4 +1,5 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import { RuntimeHostServer } from './host-server.js';
 import { getLogsDir } from '../db/paths.js';
 
@@ -24,6 +25,33 @@ function logFatal(msg: string): void {
   }
 }
 
+/** 主线程心跳看门狗：原生调用（ConPTY/方案外阻塞）卡死主线程时进程自己退，
+ *  由 daemon 的 supervisor 重拉（主线程卡死时 JS 定时器全不跑，只能靠 worker 线程）。 */
+function startWatchdog(logsDir: string, logPath: string): void {
+  try {
+    mkdirSync(logsDir, { recursive: true });
+  } catch {
+    /* 落不了盘也能跑 */
+  }
+  const worker = new Worker(
+    `const { parentPort, workerData } = require('node:worker_threads');
+     const fs = require('node:fs');
+     let lastPing = Date.now();
+     parentPort.on('message', () => { lastPing = Date.now(); });
+     setInterval(() => {
+       if (Date.now() - lastPing <= workerData.stallMs) return;
+       try {
+         fs.appendFileSync(workerData.logPath, new Date().toISOString() +
+           ' watchdog: main thread unresponsive > ' + workerData.stallMs + 'ms, terminating host\\n');
+       } catch {}
+       process.kill(process.pid, 'SIGKILL');
+     }, 1000);`,
+    { eval: true, execArgv: [], workerData: { logPath, stallMs: 15_000 } },
+  );
+  worker.unref();
+  setInterval(() => worker.postMessage('ping'), 1000).unref();
+}
+
 async function main(): Promise<void> {
   if (!dataDir) {
     logFatal('dataDir is required (argv[2] or WEAVE_DATA_DIR)');
@@ -31,6 +59,8 @@ async function main(): Promise<void> {
   }
   const server = new RuntimeHostServer(dataDir);
   await server.start();
+  const logsDir = getLogsDir(dataDir);
+  startWatchdog(logsDir, `${logsDir}/runtime-host.log`);
   const stop = (signal: string) => {
     console.log(`[weave-runtime] ${signal} — shutting down`);
     void server.shutdown(process.exit);

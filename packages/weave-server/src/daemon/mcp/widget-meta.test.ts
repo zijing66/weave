@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { widgetMetaOf, displayModeOf } from './widget-meta.js';
+import { connectDomainsOf, widgetMetaOf, displayModeOf } from './widget-meta.js';
 
 describe('widgetMetaOf', () => {
   it('SEP-1865 canonical 形：_meta.ui.resourceUri + visibility', () => {
@@ -46,11 +46,34 @@ describe('widgetMetaOf', () => {
     ]);
     expect(widgetMetaOf({ ui: { resourceUri: `ui://a/${'x'.repeat(5000)}.html` } })).toBeNull();
   });
+
+  it('cardTools 保真去重并限幅（缺省不带该字段）', () => {
+    expect(
+      widgetMetaOf({
+        ui: { resourceUri: 'ui://a/b.html', cardTools: ['serial.channels.list', 'serial.channels.list', '', 3] },
+      })?.cardTools,
+    ).toEqual(['serial.channels.list']);
+  });
 });
 
 describe('displayModeOf', () => {
   it('openai/ui 缺席 → null', () => {
     expect(displayModeOf({})).toBeNull();
     expect(displayModeOf({ 'openai/ui': 'junk' })).toBeNull();
+  });
+});
+
+describe('connectDomainsOf', () => {
+  it('只放行明确协议的 CSP 来源，过滤注入字符', () => {
+    expect(
+      connectDomainsOf({
+        ui: {
+          csp: {
+            connectDomains: ['ws://10.0.0.1:39120', 'wss://x/y', 'https://cdn.example', 'bad;script', 'ftp://x'],
+          },
+        },
+      }),
+    ).toEqual(['ws://10.0.0.1:39120', 'wss://x/y', 'https://cdn.example']);
+    expect(connectDomainsOf(null)).toEqual([]);
   });
 });

@@ -54,6 +54,17 @@ const shapes: WidgetScanShapes = {
     const tool = str(item.tool);
     if (!id || !server || !tool) return null;
     const at = str(parsed.timestamp) ?? null;
+    const result = item.result ?? null;
+    const rawStatus = str(item.status);
+    const isErr = result && typeof result === 'object' && (result as { isError?: unknown }).isError === true;
+    const status: 'ok' | 'error' | null =
+      result != null
+        ? isErr ? 'error' : 'ok'
+        : rawStatus === 'failed'
+          ? 'error'
+          : rawStatus === 'completed'
+            ? 'ok'
+            : null;
     return {
       callId: id,
       at,
@@ -61,6 +72,8 @@ const shapes: WidgetScanShapes = {
       server,
       tool,
       input: item.arguments ?? null,
+      status,
+      output: result,
       widget: widgetOfItem(item),
     };
   },

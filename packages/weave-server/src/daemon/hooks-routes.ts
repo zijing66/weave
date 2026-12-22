@@ -47,6 +47,7 @@ export async function handleHooksRoutes(
     pathname.startsWith('/uploads/') ||
     pathname.startsWith('/images/') ||
     pathname.startsWith('/visualizations/') ||
+    pathname.startsWith('/widgets/') ||
     pathname.startsWith('/extensions/') ||
     pathname === '/daemon/shutdown' ||
     pathname === '/runtime/host' ||

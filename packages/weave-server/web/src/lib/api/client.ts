@@ -9,6 +9,66 @@ import { bootRequests } from '../boot-requests';
 /** daemon API 前缀：dev 由 vite 代理剥离，prod 由 daemon 自剥（web 侧只此一处）。 */
 export const API_BASE = '/api';
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  data?: unknown;
+
+  constructor(message: string, status: number, code?: string, data?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.data = data;
+  }
+}
+
+async function errorOf(res: Response): Promise<ApiError> {
+  const text = await res.text();
+  try {
+    const parsed = JSON.parse(text) as {
+      error?: unknown;
+      message?: unknown;
+      code?: unknown;
+      retryAfterSeconds?: unknown;
+      httpStatus?: unknown;
+    };
+    const errObj =
+      parsed.error && typeof parsed.error === 'object'
+        ? (parsed.error as { code?: unknown; message?: unknown; httpStatus?: unknown; retryAfterSeconds?: unknown })
+        : null;
+    const message =
+      typeof parsed.error === 'string' && parsed.error
+        ? parsed.error
+        : typeof parsed.message === 'string' && parsed.message
+          ? parsed.message
+          : typeof errObj?.message === 'string' && errObj.message
+            ? errObj.message
+            : text || String(res.status);
+    const code =
+      typeof parsed.code === 'string'
+        ? parsed.code
+        : typeof errObj?.code === 'string'
+          ? errObj.code
+          : undefined;
+    const retryAfterSeconds =
+      typeof parsed.retryAfterSeconds === 'number'
+        ? parsed.retryAfterSeconds
+        : typeof errObj?.retryAfterSeconds === 'number'
+          ? errObj.retryAfterSeconds
+          : undefined;
+    const httpStatus =
+      typeof parsed.httpStatus === 'number'
+        ? parsed.httpStatus
+        : typeof errObj?.httpStatus === 'number'
+          ? errObj.httpStatus
+          : res.status;
+    return new ApiError(message, res.status, code, { code, httpStatus, retryAfterSeconds });
+  } catch {
+    return new ApiError(text ? `${res.status} ${text}` : String(res.status), res.status);
+  }
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   bootRequests.start();
   try {
@@ -23,9 +83,9 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     if (res.status === 401) {
       // 会话失效/未登录：置匿名 → App 随即渲染登录页；错误照抛（调用方仍可读文案）。
       markUnauthorized();
-      throw new Error(await errorText(res));
+      throw await errorOf(res);
     }
-    if (!res.ok) throw new Error(await errorText(res));
+    if (!res.ok) throw await errorOf(res);
     if (!(res.headers.get('content-type') ?? '').includes('json')) {
       throw new Error(`服务端响应异常（${res.status}），请确认 daemon 已更新并重启`);
     }

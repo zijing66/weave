@@ -149,6 +149,9 @@ export interface WidgetAttach {
         : never
       : never
     : never;
+  input?: unknown;
+  status?: 'ok' | 'error' | null;
+  output?: unknown;
 }
 
 /** 会话卡「有更新」判据：服务端已读位置早于最新一条助手侧消息（缺任一侧不亮）。

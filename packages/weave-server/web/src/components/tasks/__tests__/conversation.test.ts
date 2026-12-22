@@ -21,6 +21,8 @@ import {
   openTerminalStateOf,
   queueStatusKey,
   removableOf,
+  sessionWidgetCardsOf,
+  widgetCardKey,
   withCommands,
   withLocalOptimistic,
   withPlan,
@@ -2579,5 +2581,53 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
     const entries = [conv(1)];
     const out = withWidgets(entries, widgets('c1', 3));
     expect(out.every((e) => e.widgets === undefined)).toBe(true);
+  });
+
+  it('同轮同 server + 同 resourceUri 去重取最后一次成功调用（带上 input/result）', () => {
+    const entries = [conv(1), conv(9, { role: 'assistant' })];
+    const out = withWidgets(entries, {
+      supported: true,
+      calls: [
+        { callId: 'c1', at: at(3), toolKey: 'srv/a', server: 'srv', tool: 'a', input: { slot: 1 }, status: 'ok', output: 'old', widget },
+        { callId: 'c2', at: at(4), toolKey: 'srv/b', server: 'srv', tool: 'b', input: { slot: 2 }, status: 'error', output: 'bad', widget },
+        { callId: 'c3', at: at(5), toolKey: 'srv/c', server: 'srv', tool: 'c', input: { slot: 3 }, status: 'ok', output: 'new', widget },
+      ],
+      bindings: [
+        { callId: 'c1', server: 'srv', tool: 'a', widget },
+        { callId: 'c2', server: 'srv', tool: 'b', widget },
+        { callId: 'c3', server: 'srv', tool: 'c', widget },
+      ],
+    });
+    expect(out[1]?.widgets).toHaveLength(1);
+    expect(out[1]?.widgets?.[0]).toMatchObject({
+      callId: 'c3',
+      input: { slot: 3 },
+      status: 'ok',
+      output: 'new',
+    });
+  });
+});
+
+describe('sessionWidgetCardsOf（右列实时卡片页签）', () => {
+  const widget = { resourceUri: 'ui://x/y.html', visibility: ['model' as const], displayMode: null };
+  it('按 (server, resourceUri) 聚合取最近成功调用；标题随最新工具名、按时间排序', () => {
+    const cards = sessionWidgetCardsOf({
+      supported: true,
+      calls: [
+        { callId: 'a1', at: at(1), toolKey: 's/a', server: 's', tool: 'a', input: { n: 1 }, status: 'ok', output: 'old', widget },
+        { callId: 'b1', at: at(2), toolKey: 's/b', server: 's', tool: 'b', input: {}, status: 'ok', output: 'other', widget: { ...widget, resourceUri: 'ui://x/z.html' } },
+        { callId: 'a2', at: at(3), toolKey: 's/a2', server: 's', tool: 'a2', input: { n: 2 }, status: 'error', output: 'bad', widget },
+        { callId: 'a3', at: at(4), toolKey: 's/a3', server: 's', tool: 'a3', input: { n: 3 }, status: 'ok', output: 'new', widget },
+      ],
+      bindings: [
+        { callId: 'a1', server: 's', tool: 'a', widget },
+        { callId: 'b1', server: 's', tool: 'b', widget: { ...widget, resourceUri: 'ui://x/z.html' } },
+        { callId: 'a2', server: 's', tool: 'a2', widget },
+        { callId: 'a3', server: 's', tool: 'a3', widget },
+      ],
+    });
+    expect(cards.map((c) => c.key)).toEqual([widgetCardKey('s', 'ui://x/z.html'), widgetCardKey('s', 'ui://x/y.html')]);
+    expect(cards[0]).toMatchObject({ tool: 'b', binding: { output: 'other' } });
+    expect(cards[1]).toMatchObject({ tool: 'a3', binding: { input: { n: 3 }, status: 'ok', output: 'new' } });
   });
 });

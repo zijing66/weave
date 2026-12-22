@@ -22,7 +22,7 @@ import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
 import { attachedFilesFrom, type StagedFile } from './attach';
 import { requeueSharedFiles, subscribeSharedFiles, takeSharedFiles } from '@/lib/share-target';
-import { editsWindowOf } from './conv-model';
+import { editsWindowOf, sessionWidgetCardsOf } from './conv-model';
 import type { CmdInfo, CmdSigil } from './draft-editor';
 import { useConvCommands } from './use-conv-commands';
 import { useConvPanelLayout } from './use-conv-panel-layout';
@@ -34,7 +34,7 @@ import { useConvDraftHandoff } from './use-conv-draft-handoff';
 import { useConvInteractions } from './use-conv-interactions';
 import { ConvPanelMain } from './conv-panel-main';
 import { ConvPanelHeader } from './conv-panel-header';
-import { ConvActivityPane } from './conv-activity-pane';
+import { ConvActivityPane, type SidePaneTab } from './conv-activity-pane';
 import { ConvPanelOverlays } from './conv-panel-overlays';
 import type { SessionMessagesProps } from './session-messages-props';
 
@@ -177,6 +177,44 @@ function SessionMessagesContent({
   // 活动列所在整块。
   const terminalOpen = (embedded && !pane && panelPaneIds.length > 0) || (!!pane && !!paneTerminal);
   const activityShown = activityOpen && !terminalOpen;
+
+  /** 实时卡片：右列一级 tab（会话活动 / 实时卡片），卡片按 (server, resourceUri)
+   *  聚合；关掉的卡片记下当时最新调用时刻，后续再来新调用会重新露出。 */
+  const allWidgetCards = useMemo(() => sessionWidgetCardsOf(conv.widgets), [conv.widgets]);
+  const [closedWidgetAt, setClosedWidgetAt] = useState<Record<string, number>>({});
+  const widgetCards = useMemo(
+    () =>
+      allWidgetCards.filter(
+        (c) => closedWidgetAt[c.key] === undefined || c.latestAt > (closedWidgetAt[c.key] ?? Infinity),
+      ),
+    [allWidgetCards, closedWidgetAt],
+  );
+  const [sideTab, setSideTab] = useState<SidePaneTab>('activity');
+  const [activeWidgetKey, setActiveWidgetKey] = useState<string | null>(null);
+  const closeWidget = useCallback(
+    (key: string) => {
+      const card = allWidgetCards.find((c) => c.key === key);
+      setClosedWidgetAt((prev) => ({ ...prev, [key]: card?.latestAt ?? 0 }));
+      setActiveWidgetKey((prev) => (prev === key ? null : prev));
+    },
+    [allWidgetCards],
+  );
+  const openWidget = useCallback((key: string) => {
+    setClosedWidgetAt((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setActiveWidgetKey(key);
+    setSideTab('widgets');
+    setActivityOpen(true);
+  }, []);
+  useEffect(() => {
+    setClosedWidgetAt({});
+    setActiveWidgetKey(null);
+    setSideTab('activity');
+  }, [sessionId]);
 
   /** 本条待发的附件（上传中/已落盘/失败三态都在这一份里）；发走或关弹窗即清。 */
   const [staged, setStaged] = useState<StagedFile[]>([]);
@@ -525,7 +563,23 @@ function SessionMessagesContent({
             onOpenPaneChain={() => setPaneChainOpen(true)}
             onOpenExtExec={() => setExtExecOpen(true)}
             activityShown={activityShown}
-            onToggleActivity={() => setActivityOpen((v) => !v)}
+            onToggleActivity={() => {
+              if (activityShown && sideTab === 'activity') setActivityOpen(false);
+              else {
+                setSideTab('activity');
+                setActivityOpen(true);
+              }
+            }}
+            widgetsOpen={activityShown && sideTab === 'widgets'}
+            widgetCount={widgetCards.length}
+            onToggleWidgets={() => {
+              if (activityShown && sideTab === 'widgets') setActivityOpen(false);
+              else {
+                setSideTab('widgets');
+                setActivityOpen(true);
+              }
+            }}
+            onOpenWidget={openWidget}
             sessionActivity={sessionActivity}
             onMinimize={onMinimize}
             onOpenAnswer={() => (pane ? setPaneAnswerOpen(true) : onOpenAnswer?.())}
@@ -538,10 +592,18 @@ function SessionMessagesContent({
 
         <ConvActivityPane
           sessionId={sessionId}
+          harness={capability.harness}
+          projectId={projectId}
           activity={sessionActivity}
           phase={activityPhase}
           shown={activityShown}
           mobileModal={layoutMode === 'mobile'}
+          tab={sideTab}
+          onTabChange={setSideTab}
+          widgetCards={widgetCards}
+          activeWidgetKey={activeWidgetKey}
+          onSelectWidget={setActiveWidgetKey}
+          onCloseWidget={closeWidget}
           onClose={() => setActivityOpen(false)}
           mobileBackRef={activityMobileBackRef}
           onActGripDown={onActGripDown}

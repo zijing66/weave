@@ -78,6 +78,10 @@ export function ConvPanelMain({
   onOpenExtExec,
   activityShown,
   onToggleActivity,
+  widgetsOpen,
+  widgetCount,
+  onToggleWidgets,
+  onOpenWidget,
   sessionActivity,
   onMinimize,
   onOpenAnswer,
@@ -124,6 +128,10 @@ export function ConvPanelMain({
   onOpenExtExec: () => void;
   activityShown: boolean;
   onToggleActivity: () => void;
+  widgetsOpen: boolean;
+  widgetCount: number;
+  onToggleWidgets: () => void;
+  onOpenWidget: (key: string) => void;
   sessionActivity: SessionActivity | null;
   onMinimize?: () => void;
   onOpenAnswer: () => void;
@@ -260,6 +268,9 @@ export function ConvPanelMain({
         sessionId={sessionId}
         activityShown={activityShown}
         onToggleActivity={onToggleActivity}
+        widgetsOpen={widgetsOpen}
+        widgetCount={widgetCount}
+        onToggleWidgets={onToggleWidgets}
         sessionActivity={sessionActivity}
         onMinimize={onMinimize}
         onRequestClose={requestClose}
@@ -287,8 +298,6 @@ export function ConvPanelMain({
         showJump={showJump}
         setShowJump={setShowJump}
         sessionId={sessionId}
-        projectId={projectId}
-        harness={capability.harness}
         coarse={coarse}
         selecting={selecting}
         picked={picked}
@@ -322,6 +331,7 @@ export function ConvPanelMain({
         pull={pull}
         onOpenAnswer={onOpenAnswer}
         agentNames={agentNames}
+        onOpenWidget={onOpenWidget}
       />
 
       {/* 分界拖拽手柄：贴在**对话区的下边线**上（拖动 = 调对话区大小，输入区

@@ -1,9 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { capFields } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../../server.js';
 import { readBody, sendJson } from '../../http.js';
 import { widgetSurfaceFor } from '../../../surfaces.js';
-import { resolveBindings, widgetServerConfigOf, callMcpTool } from '../../widgets/binding.js';
+import { normalizedToolName, resolveBindings, widgetServerConfigOf, callMcpTool } from '../../widgets/binding.js';
 import { latestHarnessOf, projectOfSession } from './context.js';
 
 /** widget → host 工具调用代理的入参闸（widget 是第三方面，不该塞进无限体量）。 */
@@ -69,7 +68,7 @@ export async function handleSessionWidgetRoutes(
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
     }
-    let body: { server?: unknown; tool?: unknown; args?: unknown };
+    let body: { server?: unknown; tool?: unknown; args?: unknown; resourceUri?: unknown };
     try {
       body = JSON.parse(await readBody(req)) as typeof body;
     } catch {
@@ -78,6 +77,7 @@ export async function handleSessionWidgetRoutes(
     }
     const server = typeof body.server === 'string' ? body.server : '';
     const tool = typeof body.tool === 'string' ? body.tool : '';
+    const requestedResourceUri = typeof body.resourceUri === 'string' ? body.resourceUri : '';
     if (!server || !tool) {
       sendJson(res, 400, { error: 'Missing "server" or "tool"' });
       return true;
@@ -92,23 +92,34 @@ export async function handleSessionWidgetRoutes(
       sendJson(res, 404, { error: `MCP server "${server}" is not configured` });
       return true;
     }
-    // 闸①：(server, tool) 必须在该会话的绑定表内——widget 不能借此面调任意工具
+    // 闸①：(server, tool) 必须在该会话绑定的 widget 工具面内——绑定工具或该
+    // widget 声明的 cardTools；widget 不能借此面调任意工具。
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = deps.transcriptStore
       ? await deps.transcriptStore.widgets(sessionId, src, transcriptPath)
       : null;
     const surface = widgetSurfaceFor(src);
     const calls = stored ?? (surface ? await surface.sessionWidgets({ sessionId, transcriptPath }) : null);
-    const bound = calls?.some((c) => c.server === server && c.tool === tool) ?? false;
-    const bindings = bound ? await resolveBindings(calls!, src, project.path) : [];
-    const declared = bindings.find((b) => b.server === server && b.tool === tool)?.widget != null;
-    if (!bound || !declared) {
-      sendJson(res, 403, { error: `Tool "${server}/${tool}" is not a widget-bound tool of this session` });
+    const requestedNorm = normalizedToolName(tool);
+    const boundCall = calls?.find((c) => c.server === server && normalizedToolName(c.tool) === requestedNorm);
+    const bindings = calls ? await resolveBindings(calls, src, project.path) : [];
+    const widgetBindings = bindings.filter(
+      (b) => b.server === server && b.widget != null && (!requestedResourceUri || b.widget.resourceUri === requestedResourceUri),
+    );
+    const boundBinding = boundCall
+      ? widgetBindings.find((b) => b.callId === boundCall.callId) ?? null
+      : null;
+    const cardTool = widgetBindings
+      .flatMap((b) => b.widget?.cardTools ?? [])
+      .find((name) => normalizedToolName(name) === requestedNorm);
+    if (!boundBinding && !cardTool) {
+      sendJson(res, 403, { error: `Tool "${server}/${tool}" is not allowed for this widget` });
       return true;
     }
+    const canonicalTool = boundBinding?.tool ?? cardTool ?? tool;
     try {
-      const result = await callMcpTool(server, cfg, tool, body.args ?? {});
-      sendJson(res, 200, { result: capFields(result) });
+      const result = await callMcpTool(server, cfg, canonicalTool, body.args ?? {});
+      sendJson(res, 200, { result });
     } catch (err) {
       sendJson(res, 502, { error: err instanceof Error ? err.message : 'MCP tool call failed' });
     }

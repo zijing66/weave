@@ -2,7 +2,7 @@ import type React from 'react';
 import type { RefObject } from 'react';
 import { AlertTriangle, FileCode } from 'lucide-react';
 import type { ConvEntry } from './conv-model';
-import { hasVisualizeRef, visualizeSegments } from './conv-model';
+import { hasVisualizeRef, visualizeSegments, widgetCardKey } from './conv-model';
 import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -11,7 +11,6 @@ import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { ConvRowGate } from './conv-row-gate';
 import { AgentTag, CheckBox, Collapsible, ConvDiff, RawTextButton, agentToneOf } from './conv-widgets';
 import { VizSegments } from './VisualizationFrame';
-import { WidgetBubbles } from './WidgetFrame';
 
 /** token 读数的紧凑形（1.2k / 3.4m）：气泡头一行的空间只够短串。 */
 const fmtTokens = (n: number): string =>
@@ -22,8 +21,6 @@ const fmtTokens = (n: number): string =>
 export function ConvAssistantBubble({
   entry: m,
   sessionId,
-  projectId,
-  harness,
   eager,
   rootRef,
   selecting,
@@ -32,13 +29,12 @@ export function ConvAssistantBubble({
   toggleOpen,
   rowProps,
   agentName,
+  onOpenWidget,
 }: {
   entry: ConvEntry;
   /** 子 agent 名称（会话活动里的 description）。 */
   agentName?: string;
   sessionId: string;
-  projectId: number;
-  harness: string;
   eager: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   selecting: boolean;
@@ -46,9 +42,14 @@ export function ConvAssistantBubble({
   isOpen: (key: string) => boolean;
   toggleOpen: (key: string) => void;
   rowProps: (key: string) => React.HTMLAttributes<HTMLDivElement>;
+  onOpenWidget?: (key: string) => void;
 }) {
   const t = useT();
   const agentTone = m.agentId ? agentToneOf(m.agentId) : null;
+  const widgetCount = m.widgets?.length ?? 0;
+  const firstWidget = m.widgets?.[0];
+  const widgetOpenKey =
+    firstWidget?.widget != null ? widgetCardKey(firstWidget.server, firstWidget.widget.resourceUri) : null;
   return (
     <ConvRowGate bodyText={m.failed ? null : m.text} eager={eager} rootRef={rootRef}>
       {({ rowRef, active, richable, mode, setMode }) => {
@@ -149,6 +150,25 @@ export function ConvAssistantBubble({
                     {vizCount > 1 ? ` ×${vizCount}` : ''}
                   </span>
                 )}
+                {widgetCount > 0 && (
+                  widgetOpenKey && onOpenWidget ? (
+                    <Tooltip label={t('tasks.widgetOpenPanel')} className="shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWidget(widgetOpenKey)}
+                        className="shrink-0 rounded bg-cyan-500/15 px-1 py-px text-10 font-medium text-cyan-300 transition-colors hover:bg-cyan-500/25"
+                      >
+                        {t('tasks.convWidget')}
+                        {widgetCount > 1 ? ` ×${widgetCount}` : ''}
+                      </button>
+                    </Tooltip>
+                  ) : (
+                    <span className="shrink-0 rounded bg-cyan-500/15 px-1 py-px text-10 font-medium text-cyan-300">
+                      {t('tasks.convWidget')}
+                      {widgetCount > 1 ? ` ×${widgetCount}` : ''}
+                    </span>
+                  )
+                )}
                 {m.rewound === true && (
                   <span className="shrink-0 rounded bg-red-500/15 px-1 py-px text-10 font-medium text-red-300">
                     {t('tasks.convRewound')}
@@ -242,18 +262,6 @@ export function ConvAssistantBubble({
                   )}
                 </>
               )}
-              {/* MCP App widget 附着区（withWidgets 按时刻落轮）：该轮 MCP
-                  工具调用带 App 界面的内嵌在这里。 */}
-              {m.widgets && m.widgets.length > 0 ? (
-                <div className="mt-1.5">
-                  <WidgetBubbles
-                    bindings={m.widgets.map((w) => ({ callId: w.callId, server: w.server, tool: w.tool, widget: w.widget }))}
-                    sessionId={sessionId}
-                    harness={harness}
-                    projectId={projectId}
-                  />
-                </div>
-              ) : null}
             </div>
             {selecting && <CheckBox on={picked.has(m.key)} className="ml-1.5 mt-1" />}
           </div>

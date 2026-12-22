@@ -912,6 +912,14 @@ web 分块唯一实现 = `SessionList` 的 `groupByTerminal`（同屏会话聚�
 
 `runtime/terminal/ws-endpoint.ts` 独立 upgrade 监听（不进 HTTP 门，自带 token 判）：`/terminals/ws?instance=…&token=…` 双向字节流——上行 `input`/`resize` 注入、下行 `output`/`attached` 帧经 Gateway ring（重连带 `lastSequence` 补放）。前端客户端唯一实现 = `web/src/lib/terminal.ts`；它是「SSE 单通道」唯一的 WS 例外（§9）。
 
+### Runtime Host 的 Windows PTY 与自愈面
+
+- **PTY 后端**：Windows 一律用 node-pty 包内的 `conpty.dll`（`useConptyDll: true`）——系统 ConPTY 的 `ClosePseudoConsole` 在主线程同步等待客户端退出/输出排空，有输出回压时永久死锁（`ClosePseudoConsole` 等排空、JS 事件循环却被它自己阻塞、`_outSocket` 无人消费）。包内版关闭不阻塞、直接终止 shell 树，也不 fork `conpty_console_list_agent`。POSIX 走原有路径。
+- **Primary DA 兜底**：包内 ConPTY 初始化会向终端发 `ESC[c` 问能力并等答复（无终端应答会白等 ~3.5s 才起子进程）。`InstanceManager` 见 DA 查询后留 150ms 窗口，期间无客户端输入 DA 答复就由宿主代答 `ESC[?1;2c`（与 xterm.js 同款）；客户端已答则清定时器不重复。
+- **kill 语义**：`InstanceManager.kill/killAll` 对带 Job 的实例也执行 `pty.kill()`（Job 只杀进程树、伪控制台句柄仍要关）；退出时清掉该实例的 DA 定时器。
+- **自愈**：Host 主线程由 worker 线程看门狗心跳守护（15s 无 ping 写 `runtime-host.log` 后 `SIGKILL` 自退，daemon 由断线重连/下次操作重拉）；daemon 侧 `stopHost/shutdownHost` 在 graceful 请求后无条件走 `killStaleHostProcess`（扫命令行 `host-entry`+dataDir→请求 graceful→给 3s 退场→仍在才清），`ensureHost` 在 pipe 在位但 connect 连续超时（重试耗尽）时清僵尸重拉一次。
+- **沙箱数值注意**：sandbox 的 Job 只做资源限制，不是这条 PTY 生命周期的一部分。
+
 ## §16 数据目录三档与搬迁
 
 `<dataDir>`（Windows = `%APPDATA%\weave`）下按**能不能迁移**分三档，路径全部只从 `db/paths.ts` 取（`dataRoots()` 是唯一分档口径，下面每个 getter 都落定在一档里）：
@@ -1274,3 +1282,12 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 - **后端补充**：`GET /composition`（project→package→module→directory→file 层级、area/color/depth/limit 上限与 truncated）与 `GET /dependencies`（module/package 分组、relation/direction/moduleId 过滤、节点/边/矩阵聚合）；`overview` counts/health 已填治理计数。
 - **Web**：`CategoryBar` 第 6 卡 `architecture`（approved module 计数 + 待审提案 warning badge，数据复用 `useArchitectureOverview` 与 ArchitecturePanel 同 query key）；`CategoryDetail` 渲染 `ArchitecturePanel`（本地 tab：Overview / Composition / Knowledge Review，全部走 TanStack Query + `registerInvalidator('architecture')` SSE 失效）。`OverviewView` 展示索引/指标/健康/Provider/覆盖度与重索引入口；`CompositionView` 用动态加载 ECharts（Treemap/Sunburst/Heatmap 矩阵，按需注册、animation false、DPR≤2、ResizeObserver + dispose），移动端/大矩阵回落 `ui/table`，Inspector 显示节点与相关依赖；`KnowledgeReviewView` 提供队列筛选、提案详情/编辑/ConfirmDialog 审批（Accept/Reject/Defer）、规则列表与 Exception 授予/撤销（403 forbidden-approval 文案提示）。`GlobalSettingsModal` 新增架构设置段（enabled、cache.location、providers extraPaths/extraPackages/disabled、semanticReview.enabled），随统一草稿 `PUT /settings` 保存。全局 `/g/architecture` 显示项目级空态。
 - **未交付**：Workspaces（M4）、Map/Health 详情（M5）、完整虚拟化 Review 列表/语义审查任务 UI。
+
+## §33 MCP Apps 宿主（widget 实时卡片）
+
+2026-12-22 落地。weave dashboard 是 MCP Apps widget 的宿主，渲染与桥接与 harness 无关；harness 的 `WidgetsSurface` 只负责扫出工具调用。
+
+- **标准桥与兼容**：`web/src/components/tasks/WidgetFrame.tsx` 处理 iframe 的 JSON-RPC 2.0 `ui/initialize`（响应 `protocolVersion: 2026-01-26`、`hostInfo`、`hostCapabilities`、平铺与 `hostContext` 的 theme/locale/displayMode）、`ui/notifications/initialized` 后一次性发送 `ui/notifications/tool-input` / `tool-result`、`tools/call` 转发 `/sessions/:id/widgets/tool-call` 并将错误映射为带 `code/httpStatus/retryAfterSeconds` 的 JSON-RPC error、`ui/notifications/size-changed`、`host-context-changed`、`open-links`、`request-display-mode`；保留 `widget-ready/init/call-tool/tool-result/state` 与 `window.openai`/`window.weaveWidget` 旧桥。`materializeWidget` 把资源 `_meta.ui.csp.connectDomains` 校验后并入唯一 `connect-src`。
+- **服务端绑定与授权**：`daemon/widgets/binding.ts` 按 `(harness, server, project, 配置指纹)` 缓存 `tools/list`（失败 15s 短缓存 + in-flight 合并），工具名精确优先、归一后唯一命中（Claude 转录 `serial_status_read` ↔ server `serial.status.read`），同时解析 `_meta.ui.cardTools`；`resolveBindings` 返回 canonical 工具名与 `input/status/output`。`/sessions/:id/widgets/tool-call` 只允许会话绑定工具或指定 widget 的 `cardTools`（可带 `resourceUri` 限定），调用 server 用 canonical 名，保留 64KB/深度闸，响应保留原始 MCP `CallToolResult` 不裁 ticket。`readMcpResourceWithMeta` 保留 content `_meta`，HTML 与 meta sidecar 按 project/harness/server scope 缓存到 `cache/widgets/`；`/widgets/fragment` 返回 `connectDomains`、按字节判 2MB 上限、校验 project Bearer scope；`hooks-routes` 认领 `/widgets/` 前缀。Codex `CODEX_WIDGETS` 从 `item.result/status` 补输出与状态。
+- **对话展示**：`withWidgets` 同轮同 `(server,resourceUri)` 去重（只用于气泡 cyan「实时卡片 ×N」tag 计数，点击 tag 打开右栏并选中卡片）；实时卡片不再在气泡内渲染。右列固定面板（`ConvActivityPane`）顶部是浏览器式一级 tab「会话活动 / 实时卡片」（动态显示活动运行/总数、卡片数），右侧「—」收起整个右列；实时卡片 tab 内再按 `(server, resourceUri)` 列多枚卡片页签（标题 `server / tool`，随最新调用更新，每个页签可关闭；关闭后同一卡片有新调用会重新出现），同一时刻只挂当前选中卡片的一枚 iframe，刷新重挂前发 dispose。`sessionWidgetCardsOf` 聚合同会话卡片取最近成功调用；过滤栏有实时卡片开关（带数量），移动布局走全屏模态。右列在「实时卡片」tab 时桌面最小宽 460px，Web 终端打开时照旧让位。
+- **验证边界**：目标会话 `weave-mcp-verify` / `b773c597…` 已实测绑定、fragment/CSP、只读 `serial.channels.list` 与浏览器渲染；HTTPS 下卡片内 `ws://` 实时连接待设备会话启动后复测。

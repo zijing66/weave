@@ -4,6 +4,7 @@ import type {
   HookEventRow,
   SessionPlan,
   SessionWidgets,
+  WidgetBinding,
 } from '@/lib/api';
 import {
   agentOf,
@@ -351,6 +352,54 @@ export function withAnswers(
   return out;
 }
 
+export interface WidgetCard {
+  key: string;
+  server: string;
+  tool: string;
+  resourceUri: string;
+  binding: WidgetBinding;
+  latestAt: number;
+}
+
+export function widgetCardKey(server: string, resourceUri: string): string {
+  return `${server}\u0000${resourceUri}`;
+}
+
+/** 会话级实时卡片列表：按 (server, resourceUri) 聚合，取最近一次成功调用。 */
+export function sessionWidgetCardsOf(widgets: SessionWidgets | null): WidgetCard[] {
+  if (!widgets?.supported) return [];
+  const calls = new Map((widgets.calls ?? []).map((c) => [c.callId, c]));
+  const byKey = new Map<string, WidgetCard>();
+  for (const b of widgets.bindings ?? []) {
+    if (!b.widget) continue;
+    const call = calls.get(b.callId);
+    const status = call?.status ?? b.status ?? null;
+    const input = call?.input ?? b.input;
+    const output = call?.output ?? b.output;
+    const latestAt = call?.at ? Date.parse(call.at) : 0;
+    const key = widgetCardKey(b.server, b.widget.resourceUri);
+    const next: WidgetCard = {
+      key,
+      server: b.server,
+      tool: b.tool,
+      resourceUri: b.widget.resourceUri,
+      binding: { ...b, input, status, output },
+      latestAt,
+    };
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, next);
+      continue;
+    }
+    const nextOk = next.binding.status === 'ok';
+    const prevOk = prev.binding.status === 'ok';
+    if ((nextOk && !prevOk) || (nextOk === prevOk && latestAt >= prev.latestAt)) {
+      byKey.set(key, next);
+    }
+  }
+  return [...byKey.values()].sort((a, b) => a.latestAt - b.latestAt);
+}
+
 /**
  * widget 附着按时刻落轮（withCommands 同一条时间线）：MCP 工具调用发生在某一轮
  * 中途，挂到**该轮的收尾气泡**（时刻 ≤ 收尾时刻的最后一枚 assistant 条目）——
@@ -363,18 +412,47 @@ export function withWidgets(
   const bindings = widgets?.supported ? (widgets.bindings ?? []) : [];
   const usable = bindings.filter((b) => b.widget != null);
   if (usable.length === 0) return [...entries];
+  const callById = new Map((widgets?.calls ?? []).map((c) => [c.callId, c]));
   const out = [...entries];
+  const chosen = new Map<
+    string,
+    { index: number; atMs: number; attach: WidgetAttach }
+  >();
   for (const b of usable) {
-    const callAt = widgets?.calls?.find((c) => c.callId === b.callId)?.at ?? null;
+    const call = callById.get(b.callId);
+    const callAt = call?.at ?? null;
     // 落点 = 时刻晚于调用时刻的**第一枚 assistant 收尾气泡**（即所属轮的收尾）；
     // 找不到（调用轮还在跑）挂到流尾。
     const at = callAt
       ? out.findIndex((e) => e.role === 'assistant' && !e.narration && Date.parse(e.at) >= Date.parse(callAt))
       : -1;
     if (at < 0) continue; // 生成中：等收尾落地后的下一拍重并
-    const target = out[at]!;
-    const attach: WidgetAttach = { callId: b.callId, server: b.server, tool: b.tool, widget: b.widget };
-    out[at] = { ...target, widgets: [...(target.widgets ?? []), attach] };
+    const attach: WidgetAttach = {
+      callId: b.callId,
+      server: b.server,
+      tool: b.tool,
+      widget: b.widget,
+      input: call?.input ?? b.input,
+      status: call?.status ?? b.status ?? null,
+      output: call?.output ?? b.output,
+    };
+    const key = `${at}\u0000${b.server}\u0000${b.widget!.resourceUri}`;
+    const atMs = callAt ? Date.parse(callAt) : 0;
+    const prev = chosen.get(key);
+    if (!prev) {
+      chosen.set(key, { index: at, atMs, attach });
+      continue;
+    }
+    const ok = attach.status === 'ok';
+    const prevOk = prev.attach.status === 'ok';
+    if ((ok && !prevOk) || (ok === prevOk && atMs >= prev.atMs)) {
+      chosen.set(key, { index: at, atMs, attach });
+    }
+  }
+  const ordered = [...chosen.values()].sort((a, b) => a.atMs - b.atMs);
+  for (const item of ordered) {
+    const target = out[item.index]!;
+    out[item.index] = { ...target, widgets: [...(target.widgets ?? []), item.attach] };
   }
   return out;
 }

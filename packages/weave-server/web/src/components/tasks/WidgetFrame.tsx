@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2, RefreshCw, X } from 'lucide-react';
-import { api } from '@/lib/api';
-import type { WidgetRef, WidgetBinding } from '@/lib/api';
-import { themeVarsOf, visualizationHeightCap, CONV_SCROLLER_ATTR, VIZ_MIN_HEIGHT, VIZ_MAX_HEIGHT } from '@/lib/visualization';
-import { materializeWidget } from '@/lib/widget-runtime';
+import { api, ApiError } from '@/lib/api';
+import type { WidgetBinding } from '@/lib/api';
+import { themeVarsOf } from '@/lib/visualization';
+import {
+  materializeWidget,
+  mcpAppsInitializeResult,
+  widgetToolResultNotifyParams,
+} from '@/lib/widget-runtime';
 import { useTheme } from '@/lib/theme';
 import { useT } from '@/i18n/I18nProvider';
-import { Tooltip } from '@/components/ui/tooltip';
-import { Overlay } from '@/components/ui/overlay';
-import { BLOCK_FRAME, BLOCK_HEADER, BLOCK_HEADER_BUTTON, BLOCK_HEADER_TITLE } from '@/components/ui/block-header';
-import { cn } from '@/lib/utils';
 
 /**
- * MCP App widget 帧：SEP-1865 widget 的宿主渲染面。与 VisualizationFrame 同骨架
- * （srcdoc sandbox iframe + 主题注入 + 高度 clamp），但桥是双向的——widget 经
- * postMessage 调宿主工具（父页代理到 daemon）、读写 state、请求全屏。沙箱只有
- * allow-scripts（opaque origin），widget 拿不到 daemon 地址与令牌。
+ * MCP App widget 帧：固定右栏卡片页签内唯一内容区。标准 MCP Apps JSON-RPC 桥
+ * （2026-01-26）+ 既有 widget-* 自定义桥兼容；沙箱只有 allow-scripts。
  */
 
 const WIDGET_MSG_PREFIX = 'widget-';
@@ -32,35 +29,40 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
   const theme = useTheme();
   const widget = binding.widget!;
   const [html, setHtml] = useState<string | null>(null);
+  const [connectDomains, setConnectDomains] = useState<string[]>([]);
+  const [doc, setDoc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [height, setHeight] = useState<number | null>(null);
-  const [cap, setCap] = useState(VIZ_MAX_HEIGHT);
   const [nonce, setNonce] = useState(0);
-  const [expanded, setExpanded] = useState(false);
+  const [widgetReady, setWidgetReady] = useState(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const lastWindowRef = useRef<Window | null>(null);
   const stateRef = useRef<unknown>(null);
-
-  useEffect(() => {
-    const scroller =
-      wrapRef.current?.closest<HTMLElement>(`[${CONV_SCROLLER_ATTR}]`) ?? document.documentElement;
-    const measure = (): void => setCap(visualizationHeightCap(scroller.clientHeight));
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(scroller);
-    return () => ro.disconnect();
-  }, []);
+  const bindingRef = useRef(binding);
+  const themeRef = useRef(theme);
+  const sessionRef = useRef(sessionId);
+  const sentInputRef = useRef(false);
+  const sentResultRef = useRef<string | null>(null);
+  bindingRef.current = binding;
+  themeRef.current = theme;
+  sessionRef.current = sessionId;
 
   useEffect(() => {
     let cancelled = false;
     setError(null);
     setHtml(null);
+    setDoc(null);
+    setConnectDomains([]);
+    sentInputRef.current = false;
+    sentResultRef.current = null;
+    setWidgetReady(false);
     api
       .widgetFragment(widget.resourceUri, harness, binding.server, projectId)
       .then((res) => {
         if (cancelled) return;
-        if (res.html != null) setHtml(res.html);
-        else setError(t('tasks.widgetUnavailable'));
+        if (res.html != null) {
+          setHtml(res.html);
+          setConnectDomains(res.connectDomains ?? []);
+        } else setError(t('tasks.widgetUnavailable'));
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -70,7 +72,6 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
     };
   }, [widget.resourceUri, harness, binding.server, projectId, nonce, t]);
 
-  // 已有 state 预取：widget-init 时随 init 一起下发（widget 不用先 get 一轮）
   useEffect(() => {
     api
       .getWidgetState(sessionId, widget.resourceUri)
@@ -80,14 +81,83 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
       .catch(() => {});
   }, [sessionId, widget.resourceUri]);
 
+  useEffect(() => {
+    if (!html) {
+      setDoc(null);
+      return;
+    }
+    const current = bindingRef.current;
+    setDoc(
+      materializeWidget(html, {
+        theme: themeRef.current,
+        vars: themeVarsOf(),
+        init: {
+          displayMode: current.widget?.displayMode ?? null,
+          locale: navigator.language,
+          state: stateRef.current,
+        },
+        connectDomains,
+      }),
+    );
+  }, [html, connectDomains]);
+
   const postToWidget = useCallback((msg: Record<string, unknown>): void => {
-    frameRef.current?.contentWindow?.postMessage(msg, '*');
+    const win = frameRef.current?.contentWindow ?? lastWindowRef.current;
+    if (!win) return;
+    lastWindowRef.current = win;
+    win.postMessage(msg, '*');
   }, []);
+
+  const sendNotification = useCallback(
+    (method: string, params: Record<string, unknown>): void => {
+      postToWidget({ jsonrpc: '2.0', method, params });
+    },
+    [postToWidget],
+  );
+
+  const sendInitial = useCallback((): void => {
+    const b = bindingRef.current;
+    if (!sentInputRef.current) {
+      sendNotification('ui/notifications/tool-input', { arguments: b.input ?? {} });
+      sentInputRef.current = true;
+    }
+    if (b.status != null) {
+      const key = JSON.stringify([b.status, b.output ?? null]);
+      if (sentResultRef.current !== key) {
+        sendNotification('ui/notifications/tool-result', widgetToolResultNotifyParams(b.status, b.output));
+        sentResultRef.current = key;
+      }
+    }
+  }, [sendNotification]);
+
+  useEffect(() => {
+    if (!widgetReady) return;
+    sendInitial();
+  }, [widgetReady, binding.input, binding.status, binding.output, sendInitial]);
+
+  const refresh = useCallback(() => {
+    sendNotification('ui/notifications/dispose', {});
+    setNonce((n) => n + 1);
+  }, [sendNotification]);
+
+  useEffect(
+    () => () => {
+      lastWindowRef.current?.postMessage(
+        { jsonrpc: '2.0', method: 'ui/notifications/dispose', params: {} },
+        '*',
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     const onMessage = (e: MessageEvent): void => {
       if (e.source !== frameRef.current?.contentWindow) return;
       const data = e.data as {
+        jsonrpc?: unknown;
+        id?: unknown;
+        method?: unknown;
+        params?: Record<string, unknown>;
         type?: unknown;
         msgId?: unknown;
         height?: unknown;
@@ -99,33 +169,125 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
         message?: unknown;
         mode?: unknown;
       } | null;
-      if (!data || typeof data.type !== 'string' || !data.type.startsWith(WIDGET_MSG_PREFIX)) return;
+      if (!data || typeof data !== 'object') return;
+
+      if (data.jsonrpc === '2.0') {
+        const id = data.id;
+        const method = typeof data.method === 'string' ? data.method : '';
+        const params = data.params && typeof data.params === 'object' ? data.params : {};
+        if (method === 'ui/initialize') {
+          sentInputRef.current = false;
+          sentResultRef.current = null;
+          setWidgetReady(false);
+          if (id !== undefined) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              result: mcpAppsInitializeResult({
+                theme: themeRef.current,
+                locale: navigator.language,
+                displayMode: bindingRef.current.widget?.displayMode ?? null,
+              }),
+            });
+          }
+          return;
+        }
+        if (method === 'ui/notifications/initialized') {
+          setWidgetReady(true);
+          return;
+        }
+        if (method === 'ui/notifications/size-changed') return;
+        if (method === 'ui/notifications/open-links') {
+          const url = typeof params.url === 'string' ? params.url : '';
+          if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
+          if (id !== undefined) postToWidget({ jsonrpc: '2.0', id, result: null });
+          return;
+        }
+        if (method === 'ui/request-display-mode') {
+          if (id !== undefined) postToWidget({ jsonrpc: '2.0', id, result: { mode: 'inline' } });
+          return;
+        }
+        if (method === 'tools/call') {
+          if (id === undefined) return;
+          const name = typeof params.name === 'string' ? params.name : '';
+          if (!name) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32602, message: 'missing tool name', data: { code: 'invalid_params' } },
+            });
+            return;
+          }
+          const b = bindingRef.current;
+          api
+            .callWidgetTool(sessionRef.current, {
+              server: b.server,
+              tool: name,
+              args: params.arguments ?? {},
+              resourceUri: b.widget?.resourceUri,
+            })
+            .then((res) => postToWidget({ jsonrpc: '2.0', id, result: res.result }))
+            .catch((err: unknown) => {
+              const apiErr = err instanceof ApiError ? err : null;
+              const errData =
+                apiErr?.data && typeof apiErr.data === 'object'
+                  ? (apiErr.data as { code?: unknown; httpStatus?: unknown; retryAfterSeconds?: unknown })
+                  : {};
+              const retry = typeof errData.retryAfterSeconds === 'number' ? errData.retryAfterSeconds : 0;
+              postToWidget({
+                jsonrpc: '2.0',
+                id,
+                error: {
+                  code: -32000,
+                  message: err instanceof Error ? err.message : String(err),
+                  data: {
+                    code: typeof errData.code === 'string' ? errData.code : apiErr?.code ?? '',
+                    httpStatus:
+                      typeof errData.httpStatus === 'number' ? errData.httpStatus : apiErr?.status ?? 0,
+                    ...(retry > 0 ? { retryAfterSeconds: retry } : {}),
+                  },
+                },
+              });
+            });
+          return;
+        }
+        if (id !== undefined) {
+          postToWidget({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32601, message: `Method not found: ${method}` },
+          });
+        }
+        return;
+      }
+
+      if (typeof data.type !== 'string' || !data.type.startsWith(WIDGET_MSG_PREFIX)) return;
       const msgId = typeof data.msgId === 'number' ? data.msgId : null;
       switch (data.type) {
         case 'widget-ready':
           postToWidget({
             type: 'widget-init',
-            theme,
+            theme: themeRef.current,
             vars: {},
-            displayMode: widget.displayMode,
+            displayMode: bindingRef.current.widget?.displayMode ?? null,
             locale: navigator.language,
             state: stateRef.current,
           });
           break;
-        case 'widget-resize':
-          if (typeof data.height === 'number') {
-            setHeight(Math.min(Math.max(Math.round(data.height), VIZ_MIN_HEIGHT), VIZ_MAX_HEIGHT));
-          }
-          break;
         case 'widget-call-tool': {
-          const server = typeof data.server === 'string' ? data.server : binding.server;
+          const server = typeof data.server === 'string' ? data.server : bindingRef.current.server;
           const tool = typeof data.name === 'string' ? data.name : typeof data.tool === 'string' ? data.tool : '';
           if (!tool) {
             if (msgId != null) postToWidget({ type: 'widget-tool-result', msgId, ok: false, error: 'missing tool name' });
             break;
           }
           api
-            .callWidgetTool(sessionId, { server, tool, args: data.args ?? {} })
+            .callWidgetTool(sessionRef.current, {
+              server,
+              tool,
+              args: data.args ?? {},
+              resourceUri: bindingRef.current.widget?.resourceUri,
+            })
             .then((res) => postToWidget({ type: 'widget-tool-result', msgId, ok: true, result: res.result }))
             .catch((err: unknown) =>
               postToWidget({ type: 'widget-tool-result', msgId, ok: false, error: err instanceof Error ? err.message : String(err) }),
@@ -148,14 +310,10 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
           if (msgId != null) postToWidget({ type: 'widget-state-result', msgId, ok: true, result: stateRef.current });
           break;
         case 'widget-open-message':
-          // shim sendFollowUpMessage：只填输入框草稿不自动发送（v1 保守）
           window.dispatchEvent(
             new CustomEvent('weave:widget-draft', { detail: typeof data.message === 'string' ? data.message : JSON.stringify(data.message ?? '') }),
           );
           if (msgId != null) postToWidget({ type: 'widget-tool-result', msgId, ok: true, result: null });
-          break;
-        case 'widget-mode-request':
-          if (data.mode === 'fullscreen') setExpanded(true);
           break;
         default:
           break;
@@ -163,135 +321,51 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [theme, widget.displayMode, widget.resourceUri, binding.server, sessionId, postToWidget, t]);
+  }, [postToWidget, sessionId, widget.resourceUri]);
 
-  const refresh = useCallback(() => setNonce((n) => n + 1), []);
-
-  // 主题热翻：不重载 iframe（viz 是 key 重挂，widget 走桥广播）
   const prevTheme = useRef(theme);
   useEffect(() => {
     if (prevTheme.current === theme) return;
     prevTheme.current = theme;
     postToWidget({ type: 'widget-theme-changed', theme, vars: {} });
-  }, [theme, postToWidget]);
-
-  const doc = html
-    ? materializeWidget(html, {
-        theme,
-        vars: themeVarsOf(),
-        init: { displayMode: widget.displayMode, locale: navigator.language, state: stateRef.current },
-      })
-    : null;
-  const label = `${binding.server} / ${binding.tool}`;
+    sendNotification('ui/notifications/host-context-changed', {
+      hostContext: { theme, locale: navigator.language, displayMode: bindingRef.current.widget?.displayMode ?? 'inline' },
+    });
+  }, [theme, postToWidget, sendNotification]);
 
   return (
-    <div ref={wrapRef} className={cn('overflow-hidden', BLOCK_FRAME)}>
-      <div className={cn('flex items-center gap-2 px-2 py-1', BLOCK_HEADER)}>
-        <Tooltip label={widget.resourceUri} className="min-w-0">
-          <span className={cn('block truncate text-10 font-medium', BLOCK_HEADER_TITLE)}>{label}</span>
-        </Tooltip>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Tooltip label={t('tasks.vizExpand')}>
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              className={cn(BLOCK_HEADER_BUTTON, 'p-1')}
-            >
-              <Maximize2 className="h-3 w-3" />
-            </button>
-          </Tooltip>
-          <Tooltip label={t('tasks.vizRefresh')}>
-            <button type="button" onClick={refresh} className={cn(BLOCK_HEADER_BUTTON, 'p-1')}>
-              <RefreshCw className="h-3 w-3" />
-            </button>
-          </Tooltip>
-        </div>
-      </div>
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-neutral-900">
       {!doc && !error && (
-        <div className="flex items-center gap-2 px-3 py-4 text-11 text-neutral-500">
-          <RefreshCw className="h-3 w-3 animate-spin" />
+        <div className="flex items-center justify-center gap-2 p-6 text-11 text-neutral-500">
+          <span className="h-3 w-3 animate-spin rounded-full border border-neutral-600 border-t-neutral-300" />
           {t('tasks.vizLoading')}
         </div>
       )}
-      {error ? (
-        <div className="flex items-center justify-between gap-2 px-3 py-3">
-          <span className="min-w-0 text-11 text-red-300">
-            {t('tasks.widgetFailed')}
-            <span className="block truncate font-mono text-10 text-neutral-600">{widget.resourceUri}</span>
-          </span>
-          <button
-            type="button"
-            onClick={refresh}
-            className="shrink-0 rounded border border-edge/[0.12] px-1.5 py-0.5 text-10 text-neutral-400 hover:text-neutral-200"
-          >
-            {t('tasks.vizRetry')}
-          </button>
+      {error && (
+        <div className="flex flex-1 items-center justify-center p-4">
+          <div className="flex max-w-lg flex-col items-center gap-2 text-center">
+            <span className="text-11 text-red-300">{t('tasks.widgetFailed')}</span>
+            <span className="max-w-full truncate font-mono text-10 text-neutral-600">{widget.resourceUri}</span>
+            <button
+              type="button"
+              onClick={refresh}
+              className="rounded border border-edge/[0.12] px-2 py-0.5 text-10 text-neutral-300 hover:text-neutral-100"
+            >
+              {t('tasks.vizRetry')}
+            </button>
+          </div>
         </div>
-      ) : null}
+      )}
       {doc && (
         <iframe
           ref={frameRef}
-          key={`${nonce}-${theme}`}
-          title={label}
+          key={nonce}
+          title={`${binding.server} / ${binding.tool}`}
           sandbox="allow-scripts"
           srcDoc={doc}
-          className="block w-full border-0"
-          style={{ height: Math.min(Math.max(height ?? 160, VIZ_MIN_HEIGHT), cap) }}
+          className="block h-full min-h-0 w-full flex-1 border-0"
         />
       )}
-      <Overlay
-        open={expanded && !!doc}
-        onClose={() => setExpanded(false)}
-        zIndex={65}
-        containerClassName="inset-0 z-[65] flex items-center justify-center p-3"
-        backdrop="bg-black/60"
-        className="contents"
-      >
-        {doc && (
-          <div className="relative flex h-[88vh] w-[min(1024px,92vw)] flex-col overflow-hidden rounded-xl border border-edge/[0.12] bg-neutral-900 shadow-mac">
-            <div className={cn('flex h-10 shrink-0 items-center justify-between gap-2 px-3', BLOCK_HEADER)}>
-              <span className={cn('truncate text-11', BLOCK_HEADER_TITLE)}>{label}</span>
-              <Tooltip label={t('tasks.vizClose')}>
-                <button
-                  type="button"
-                  onClick={() => setExpanded(false)}
-                  className={cn('shrink-0 p-1', BLOCK_HEADER_BUTTON)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </Tooltip>
-            </div>
-            <iframe title={label} sandbox="allow-scripts" srcDoc={doc} className="min-h-0 w-full flex-1 border-0" />
-          </div>
-        )}
-      </Overlay>
     </div>
   );
 }
-
-/** 气泡附着区：只摆声明了 widget 的绑定（widget:null = 该工具本就没有 App
- *  界面，不是异常，不摆——占位是「声明了但 server 掉线」的场景，归 Frame 内部）。 */
-export function WidgetBubbles({ bindings, sessionId, harness, projectId }: {
-  bindings: readonly WidgetBinding[];
-  sessionId: string;
-  harness: string;
-  projectId: number;
-}) {
-  const rendered = bindings.filter((b) => b.widget != null);
-  if (rendered.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-1.5">
-      {rendered.map((b) => (
-        <WidgetFrame
-          key={b.callId}
-          binding={b}
-          sessionId={sessionId}
-          harness={harness}
-          projectId={projectId}
-        />
-      ))}
-    </div>
-  );
-}
-
-export type { WidgetRef };

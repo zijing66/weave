@@ -6,6 +6,7 @@ export interface WidgetRef {
   resourceUri: string;
   visibility: readonly ('model' | 'app')[];
   displayMode: 'inline' | 'fullscreen' | null;
+  cardTools?: readonly string[];
 }
 
 /** server 派生的一枚绑定（callId ↔ widget 声明，claude 侧由 daemon tools/list 补齐）。 */
@@ -14,6 +15,9 @@ export interface WidgetBinding {
   server: string;
   tool: string;
   widget: WidgetRef | null;
+  input?: unknown;
+  status?: 'ok' | 'error' | null;
+  output?: unknown;
 }
 
 export interface WidgetCallRow {
@@ -38,6 +42,7 @@ export interface WidgetFragment {
   html?: string;
   unchanged?: true;
   mtimeMs: number;
+  connectDomains?: string[];
 }
 
 export const widgetApi = {
@@ -59,7 +64,7 @@ export const widgetApi = {
     ),
   callWidgetTool: (
     sessionId: string,
-    body: { server: string; tool: string; args: unknown },
+    body: { server: string; tool: string; args: unknown; resourceUri?: string },
   ): Promise<{ result: unknown }> =>
     apiFetch<{ result: unknown }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/tool-call`, {
       method: 'POST',

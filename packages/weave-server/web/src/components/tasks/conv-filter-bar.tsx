@@ -1,5 +1,6 @@
 import {
   Activity,
+  AppWindow,
   GitMerge,
   MessageCircleQuestion,
   Minus,
@@ -13,6 +14,7 @@ import type { ActionFeedback } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
+import { Tooltip } from '@/components/ui/tooltip';
 import { CONV_FILTERS, type ConvFilter } from './conv-model';
 import { ActivityButton } from './activity-strip';
 import type { ConvWorktree } from './conv-panel-header';
@@ -39,6 +41,9 @@ export function ConvFilterBar({
   sessionId,
   activityShown,
   onToggleActivity,
+  widgetsOpen,
+  widgetCount,
+  onToggleWidgets,
   sessionActivity,
   onMinimize,
   onRequestClose,
@@ -62,6 +67,9 @@ export function ConvFilterBar({
   sessionId: string;
   activityShown: boolean;
   onToggleActivity: () => void;
+  widgetsOpen: boolean;
+  widgetCount: number;
+  onToggleWidgets: () => void;
   sessionActivity: SessionActivity | null;
   onMinimize?: () => void;
   onRequestClose: () => void;
@@ -183,10 +191,28 @@ export function ConvFilterBar({
             紧跟 worktree 通道之后、窗控之前。 */}
         <ActivityButton
           sessionId={sessionId}
-          open={activityShown}
+          open={activityShown && !widgetsOpen}
           onToggle={onToggleActivity}
           activity={sessionActivity}
         />
+        {widgetCount > 0 && (
+          <Tooltip label={t('tasks.convWidget')} className="shrink-0">
+            <button
+              type="button"
+              aria-label={t('tasks.convWidget')}
+              aria-expanded={widgetsOpen}
+              onClick={onToggleWidgets}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-300 max-lg:h-6 max-lg:px-1',
+                widgetsOpen && 'border-cyan-500/40 text-cyan-300',
+              )}
+            >
+              <AppWindow className="h-3 w-3 shrink-0 text-cyan-400" />
+              <span className="max-lg:hidden">{t('tasks.convWidget')}</span>
+              <span className="shrink-0 tabular-nums text-cyan-400">{widgetCount}</span>
+            </button>
+          </Tooltip>
+        )}
         {/* 嵌入形态没有挂起/关闭：右栏就是这扇对话，关掉等于把这块地方空出来 */}
         {!embedded && (
           <>

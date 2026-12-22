@@ -75,20 +75,33 @@ export async function listMcpTools(name: string, cfg: McpServerConfig): Promise<
   });
 }
 
+/** 读 ui:// 资源正文与内容级 _meta（CSP connectDomains 等）；失败抛 McpClientError。 */
+export async function readMcpResourceWithMeta(
+  name: string,
+  cfg: McpServerConfig,
+  uri: string,
+): Promise<{ html: string; meta: unknown }> {
+  return withClient(name, cfg, async (client) => {
+    const res = await client.readResource({ uri });
+    const content = res.contents.find(
+      (c) => typeof (c as { text?: unknown }).text === 'string' && (c as { text: string }).text.length > 0,
+    ) as { text: string; _meta?: unknown } | undefined;
+    if (!content) throw new McpClientError(`resource "${uri}" has no text content`);
+    const meta =
+      content._meta && typeof content._meta === 'object'
+        ? content._meta
+        : (res as { _meta?: unknown })._meta ?? null;
+    return { html: content.text, meta };
+  });
+}
+
 /** 读 ui:// 资源正文（text）；失败抛 McpClientError。 */
 export async function readMcpResource(
   name: string,
   cfg: McpServerConfig,
   uri: string,
 ): Promise<string> {
-  return withClient(name, cfg, async (client) => {
-    const res = await client.readResource({ uri });
-    const text = res.contents
-      .map((c) => (typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
-      .join('\n');
-    if (!text) throw new McpClientError(`resource "${uri}" has no text content`);
-    return text;
-  });
+  return (await readMcpResourceWithMeta(name, cfg, uri)).html;
 }
 
 /** 调一次工具；结构化与文本内容拼成中立形状返回。 */

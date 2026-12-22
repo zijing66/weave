@@ -149,6 +149,7 @@ export class RuntimeSupervisor {
     let spawned = false;
     let pollDelay = POLL_MIN_MS;
     let busyRetries = 0;
+    let healed = false;
     for (let tries = 0; ; tries++) {
       let client!: RuntimeHostClient;
       client = new RuntimeHostClient(this.pipePath, token, () => {
@@ -200,6 +201,18 @@ export class RuntimeSupervisor {
         }
         // 在位 Host 忙 / 超时 / 握手无应答：不 kill、不 spawn，退避重连。
         if (busyRetries >= BUSY_RETRY_ATTEMPTS) {
+          // 退避耗尽还是连不上 = 主线程卡死的僵尸 Host（pipe 占着但不 accept）：
+          // 清掉重拉一次，自愈而不是把错误甩给下一次用户操作。
+          if (!healed) {
+            healed = true;
+            this.log('runtime host unresponsive — killing stale host and respawning');
+            await killStaleHostProcess(this.dataDir, this.log);
+            spawned = true;
+            await (this.spawnImpl ? this.spawnImpl() : spawnHostProcess(this.dataDir, this.log));
+            busyRetries = 0;
+            pollDelay = POLL_MIN_MS;
+            continue;
+          }
           this.scheduleRetry();
           const msg = err instanceof Error ? err.message : String(err);
           throw new Error(`cannot reach the runtime host (${msg})`);
@@ -414,17 +427,17 @@ export class RuntimeSupervisor {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
-    if (!this.client?.connected) {
-      // 连不上但进程还在（僵尸 Host）：shutdown 送不进去，只能按 pid 清。
-      await killStaleHostProcess(this.dataDir, this.log);
-      return;
+    if (this.client?.connected) {
+      try {
+        await this.client.request('shutdown.graceful', undefined, undefined, 5_000);
+      } catch {
+        /* 不应答也走下面的兜底清 */
+      }
+      this.client.disconnect();
     }
-    try {
-      await this.client.request('shutdown.graceful', undefined, undefined, 5_000);
-    } catch {
-      /* Host 已死：无所谓 */
-    }
-    this.client.disconnect();
+    // graceful 的应答在 killAll 之前就回了——杀实例时主线程卡死（node-pty ConPTY
+    // 关闭死锁）Host 进程还活着、pipe 还占着；无论应答与否都按命令行核实清掉。
+    await killStaleHostProcess(this.dataDir, this.log);
   }
 
   /** 手启 Host（资源监控卡片「启动」）：解除手停闸 + ensureHost 拉起。 */
@@ -454,12 +467,15 @@ export class RuntimeSupervisor {
   /** daemon 停机时收 Host（实例全杀 + 进程退出）：Host 是 daemon 的守护进程，
    *  生命周期一致（2026-11-23 用户裁决）。Host 不在 = 已经死了或自退了，静默。 */
   async shutdownHost(): Promise<void> {
-    if (!this.client?.connected) return;
-    try {
-      await this.client.request('shutdown.graceful', undefined, undefined, 5_000);
-    } catch {
-      /* Host 已死：无所谓 */
+    if (this.client?.connected) {
+      try {
+        await this.client.request('shutdown.graceful', undefined, undefined, 5_000);
+      } catch {
+        /* 不应答也走下面的兜底清 */
+      }
+      this.client.disconnect();
     }
+    await killStaleHostProcess(this.dataDir, this.log);
   }
 
   resize(instanceId: string, cols: number, rows: number): Promise<unknown> {

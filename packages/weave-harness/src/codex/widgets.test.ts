@@ -43,7 +43,7 @@ describe('CODEX_WIDGETS.sessionWidgets', () => {
       toolKey: 'figma/use_figma',
       server: 'figma',
       tool: 'use_figma',
-      status: null,
+      status: 'ok',
       at: '2026-12-08T10:00:00.000Z',
     });
     expect(rows?.[0].widget).toEqual({

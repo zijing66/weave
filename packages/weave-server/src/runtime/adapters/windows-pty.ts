@@ -35,5 +35,9 @@ export async function spawnPty(file: string, args: string[], opts: PtySpawnOptio
     rows: opts.rows,
     cwd: opts.cwd,
     env: opts.env,
+    // Windows 自带 ConPTY 的 ClosePseudoConsole 会等控制台客户端退出/输出排空，
+    // 在主线程同步调用可能挂死；包内 conpty.dll（Windows Terminal 版）关闭不阻塞、
+    // 也不 fork 控制台进程枚举 agent。
+    ...(process.platform === 'win32' ? { useConptyDll: true } : {}),
   }) as unknown as PtyProcess;
 }

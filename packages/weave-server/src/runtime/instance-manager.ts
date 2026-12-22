@@ -34,6 +34,8 @@ export interface ManagedInstance {
   outputBytes: number;
   /** sandbox 的 Job（win32 strict/light 带；close = 整树终止）。 */
   job?: JobHandle;
+  /** 待应答的终端能力查询（DA）兜底定时器（无终端客户端附着时代答，见 noteDaProbe）。 */
+  daTimers: NodeJS.Timeout[];
 }
 
 export type InstanceEvent =
@@ -76,6 +78,7 @@ export class InstanceManager {
       ring: [],
       ringBytes: 0,
       outputBytes: 0,
+      daTimers: [],
     };
     this.instances.set(inst.id, inst);
     const pty = await this.spawnPty(payload.command, payload.args, {
@@ -109,6 +112,8 @@ export class InstanceManager {
       inst.exitedAt = Date.now();
       inst.exitCode = exitCode;
       inst.pty = null;
+      for (const t of inst.daTimers) clearTimeout(t);
+      inst.daTimers = [];
       inst.job?.close();
       inst.job = undefined;
       this.emit({ type: 'instance.exited', instanceId: inst.id, exitCode });
@@ -133,6 +138,25 @@ export class InstanceManager {
       timestamp: entry.timestamp,
       data,
     });
+    this.noteDaProbe(inst, data);
+  }
+
+  /** 包内 ConPTY（conpty.dll）起手会发 Primary DA（CSI c）向终端要能力答复，等不到
+   *  就卡 ~3.5s 才放行子进程。有 xterm.js 附着时它自己会答；无客户端附着（headless
+   *  会话 / 对话视图）没人答 → 兜底等一小拍后代答，客户端的答复到了就撤防。 */
+  private noteDaProbe(inst: ManagedInstance, data: string): void {
+    const count = data.match(/\x1b\[0?c/g)?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const timer = setTimeout(() => {
+        inst.daTimers = inst.daTimers.filter((t) => t !== timer);
+        try {
+          inst.pty?.write('\x1b[?1;2c');
+        } catch {
+          /* 已退出 */
+        }
+      }, 150);
+      inst.daTimers.push(timer);
+    }
   }
 
   private pushRing(inst: ManagedInstance, entry: RingEntry, bytes: number): void {
@@ -145,7 +169,12 @@ export class InstanceManager {
   }
 
   stdin(instanceId: string, data: string): void {
-    this.instance(instanceId, 'write').pty?.write(data);
+    const inst = this.instance(instanceId, 'write');
+    if (inst.daTimers.length > 0 && /\x1b\[[?>][0-9;]*c/.test(data)) {
+      for (const t of inst.daTimers) clearTimeout(t);
+      inst.daTimers = [];
+    }
+    inst.pty?.write(data);
   }
 
   resize(instanceId: string, cols: number, rows: number): void {
@@ -162,15 +191,24 @@ export class InstanceManager {
     this.emit({ type: 'terminal.resize', instanceId, sequence: entry.sequence, timestamp: entry.timestamp, cols, rows });
   }
 
-  /** 温和终止：先 kill，等 onExit（调用方再兜底硬清）。带 Job 的实例走
-   *  TerminateJobObject（整树收口——pty.kill 实测只关 stdin）。 */
+  /** 温和终止：带 Job 的实例走 TerminateJobObject（整树收口），其余走 pty.kill；
+   *  无论哪条都要关掉伪控制台句柄（Job 只杀进程树，pseudo console 仍占着）。 */
   kill(instanceId: string): void {
     const inst = this.instance(instanceId, 'kill');
-    if (inst.job) {
-      inst.job.terminate();
-      return;
+    this.terminate(inst);
+  }
+
+  private terminate(inst: ManagedInstance): void {
+    try {
+      inst.job?.terminate();
+    } catch {
+      /* 已死 */
     }
-    inst.pty?.kill();
+    try {
+      inst.pty?.kill();
+    } catch {
+      /* 已退出 */
+    }
   }
 
   /** 资源自报的吞吐快照（活实例的累计输出字节）。 */
@@ -221,29 +259,14 @@ export class InstanceManager {
       [...this.instances.values()].map(
         (inst) =>
           new Promise<void>((resolve) => {
-            if (!inst.pty) return resolve();
-            const hardKill = (): void => {
-              try {
-                if (inst.job) inst.job.terminate();
-                else inst.pty?.kill();
-              } catch {
-                /* 已死 */
-              }
-            };
-            const timer = setTimeout(() => {
-              hardKill();
-              resolve();
-            }, timeoutMs);
-            inst.pty.onExit(() => {
+            const pty = inst.pty;
+            if (!pty) return resolve();
+            const timer = setTimeout(resolve, timeoutMs);
+            pty.onExit(() => {
               clearTimeout(timer);
               resolve();
             });
-            try {
-              hardKill();
-            } catch {
-              clearTimeout(timer);
-              resolve();
-            }
+            this.terminate(inst);
           }),
       ),
     );

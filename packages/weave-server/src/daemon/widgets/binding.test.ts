@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { widgetCacheFileOf, widgetHtmlOf, resolveBindings } from './binding.js';
+import { widgetCacheFileOf, widgetHtmlOf, resolveBindings, normalizedToolName } from './binding.js';
 import type { WidgetCallRow, WidgetRef } from '@weavecode/harness';
 
 function tmpDataRoot(): string {
@@ -40,6 +40,14 @@ describe('widgetHtmlOf', () => {
     utimesSync(file, old, old);
     const stale = await widgetHtmlOf(uri, cfg, 'broken-server');
     expect(stale?.html).toBe(html);
+  });
+});
+
+describe('normalizedToolName', () => {
+  it('点号等非工具名安全字符折成下划线（Claude 转录 ↔ server 工具名）', () => {
+    expect(normalizedToolName('serial.status.read')).toBe('serial_status_read');
+    expect(normalizedToolName('serial_status_read')).toBe('serial_status_read');
+    expect(normalizedToolName('a:b/c')).toBe('a_b_c');
   });
 });
 

@@ -12,6 +12,8 @@ export interface WidgetRef {
   visibility: readonly ('model' | 'app')[];
   /** 宿主偏好的展示形态；宿主没给（claude 无此键）→ null（缺省 inline）。 */
   displayMode: 'inline' | 'fullscreen' | null;
+  /** 卡片可调用的工具名（MCP Apps `_meta.ui.cardTools`；缺省 = 只允许绑定工具）。 */
+  cardTools?: readonly string[];
 }
 
 /**

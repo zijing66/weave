@@ -1286,6 +1286,9 @@
     height: auto;
     min-height: 0;
   }
+  .conv-activity-aside.conv-widget-aside {
+    width: max(var(--act-w, 32%), 460px);
+  }
   .conv-activity-grip-v {
     display: flex;
   }

@@ -64,7 +64,7 @@ export const api = {
   runtimeHostStatus,
 };
 
-export { API_BASE } from './client';
+export { API_BASE, ApiError } from './client';
 export type { AssetAgent, AssetEntry, AssetChangeEvent } from './assets';
 export type {
   HookEventRow,

@@ -7,15 +7,87 @@
 
 import { THEME_ALIAS_TOKENS_SHARED } from './visualization';
 
-/** 与渲染块同一份 CDN 白名单（widget 的外部资源面照 viz 口径，v1 不放宽）。 */
-const WIDGET_CSP_META =
-  '<meta http-equiv="Content-Security-Policy" content="' +
-  "default-src 'none'; " +
-  "script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com; " +
-  "style-src 'unsafe-inline'; " +
-  'font-src https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net; ' +
-  'img-src data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; ' +
-  "connect-src https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com\">";
+export const MCP_APPS_PROTOCOL_VERSION = '2026-01-26';
+
+const CONNECT_DOMAIN_RE = /^(ws|wss|https?):\/\/[^\s"';]+$/i;
+
+/** 资源 `_meta.ui.csp.connectDomains` 校验：只放行明确协议来源，防 CSP 串烧。 */
+export function widgetConnectDomainsOf(raw: readonly string[] | undefined): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const value of raw) {
+    if (typeof value !== 'string' || value.length > 300) continue;
+    if (!CONNECT_DOMAIN_RE.test(value) || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+    if (out.length >= 64) break;
+  }
+  return out;
+}
+
+/** 标准 MCP Apps `ui/initialize` 响应（卡片 bridge 只取 resolve；兼容平铺与 hostContext 两形）。 */
+export function mcpAppsInitializeResult(ctx: {
+  theme: 'dark' | 'light';
+  locale: string;
+  displayMode: 'inline' | 'fullscreen' | null;
+}): Record<string, unknown> {
+  const hostContext = {
+    theme: ctx.theme,
+    locale: ctx.locale,
+    displayMode: ctx.displayMode ?? 'inline',
+  };
+  return {
+    protocolVersion: MCP_APPS_PROTOCOL_VERSION,
+    hostInfo: { name: 'weave', version: '1.0.0' },
+    hostCapabilities: {},
+    ...hostContext,
+    hostContext,
+  };
+}
+
+/** MCP CallToolResult 形状；字符串/对象/数组三种来源统一（初始 tool-result 用）。 */
+export function mcpToolResultOf(status: 'ok' | 'error' | null, output: unknown): Record<string, unknown> {
+  let base: Record<string, unknown>;
+  if (Array.isArray(output)) {
+    base = { content: output };
+  } else if (output && typeof output === 'object') {
+    const obj = output as Record<string, unknown>;
+    base =
+      'content' in obj || 'structuredContent' in obj || 'isError' in obj
+        ? { ...obj }
+        : { content: [], structuredContent: obj };
+  } else if (typeof output === 'string') {
+    base = { content: [{ type: 'text', text: output }] };
+  } else {
+    base = { content: [] };
+  }
+  if (status === 'error' && base.isError === undefined) base.isError = true;
+  return base;
+}
+
+/** `ui/notifications/tool-result` 载荷：标准字段 + 卡片 bridge 期望的 `result` 包裹。 */
+export function widgetToolResultNotifyParams(
+  status: 'ok' | 'error' | null,
+  output: unknown,
+): Record<string, unknown> {
+  const result = mcpToolResultOf(status, output);
+  return { ...result, result };
+}
+
+function widgetCspMeta(connectDomains: readonly string[] | undefined): string {
+  const domains = widgetConnectDomainsOf(connectDomains);
+  const connectSrc = ['https://cdnjs.cloudflare.com', 'https://esm.sh', 'https://cdn.jsdelivr.net', 'https://unpkg.com', ...domains].join(' ');
+  return (
+    '<meta http-equiv="Content-Security-Policy" content="' +
+    "default-src 'none'; " +
+    "script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com; " +
+    "style-src 'unsafe-inline'; " +
+    'font-src https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net; ' +
+    'img-src data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; ' +
+    `connect-src ${connectSrc}">`
+  );
+}
 
 export interface WidgetMaterializeOptions {
   theme: 'dark' | 'light';
@@ -23,6 +95,8 @@ export interface WidgetMaterializeOptions {
   vars: Record<string, string>;
   /** widget-init 初始数据：displayMode / locale / 已有 state。 */
   init: { displayMode: 'inline' | 'fullscreen' | null; locale: string; state: unknown };
+  /** 资源 `_meta.ui.csp.connectDomains`（实时卡片 WebSocket 来源）。 */
+  connectDomains?: readonly string[];
 }
 
 /**
@@ -43,7 +117,7 @@ export function materializeWidget(html: string, options: WidgetMaterializeOption
 <html>
 <head>
 <meta charset="utf-8">
-${WIDGET_CSP_META}
+${widgetCspMeta(options.connectDomains)}
 <style>
   :root {
     color-scheme: ${options.theme};

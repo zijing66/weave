@@ -31,6 +31,9 @@ export interface ActivityPanelProps {
   phase: ActivityPhase;
   /** 桌面同屏列 / 移动近全屏 modal（互斥渲染，JSX 共用）。 */
   variant: 'desktop' | 'mobile';
+  /** 嵌在右列一级 tab 内：列表态不自带头（标题/关闭由外层 tab 条出），
+   *  下钻详情保留返回键与标题。 */
+  tabbed?: boolean;
   onClose: () => void;
   /**
    * 移动端返回层级登记（spec §2.3）：详情态面板把「退回列表」函数填进 ref（返回 true =
@@ -39,7 +42,7 @@ export interface ActivityPanelProps {
   mobileBackRef?: MutableRefObject<(() => boolean) | null>;
 }
 
-export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackRef }: ActivityPanelProps) {
+export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mobileBackRef }: ActivityPanelProps) {
   const t = useT();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [openGroups, setOpenGroups] = useState<Record<GroupKey, boolean>>({
@@ -205,6 +208,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Header（固定 ~44px）：返回键（仅详情）· 标题 + 范围提示 · 刷新（仅 shell 详情）· 关闭 */}
+      {(!tabbed || detail) && (
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-edge/[0.08] px-2">
         {detail && (
           <button
@@ -236,7 +240,7 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
                 : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId)
             : t('tasks.activityTitle')}
         </span>
-        {!detail && <span className="shrink-0 text-10 text-neutral-600">{t('tasks.activityScope')}</span>}
+        {!detail && !tabbed && <span className="shrink-0 text-10 text-neutral-600">{t('tasks.activityScope')}</span>}
         {detail?.kind === 'shell' && (
           <button
             type="button"
@@ -247,15 +251,18 @@ export function ActivityPanel({ sessionId, activity, phase, onClose, mobileBackR
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         )}
-        <button
-          type="button"
-          aria-label={t('tasks.activityClose')}
-          onClick={onClose}
-          className={cn('rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200', !detail?.kind || detail.kind !== 'shell' ? 'ml-auto' : '')}
-        >
-          <span className="text-12 leading-none">✕</span>
-        </button>
+        {!tabbed && (
+          <button
+            type="button"
+            aria-label={t('tasks.activityClose')}
+            onClick={onClose}
+            className={cn('rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200', !detail?.kind || detail.kind !== 'shell' ? 'ml-auto' : '')}
+          >
+            <span className="text-12 leading-none">✕</span>
+          </button>
+        )}
       </div>
+      )}
       {phase === 'ready' && detail ? (
         detail.kind === 'workflow' ? (
           <WorkflowDetail workflow={detail.workflow} selected={wfPhase} onSelect={setWfPhase} />

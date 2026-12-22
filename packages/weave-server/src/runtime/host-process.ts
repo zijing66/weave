@@ -110,8 +110,11 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** 先走 pipe 请 Host 优雅退出（不硬杀活实例）；连不上/没响应才按命令行兜底清。 */
+/** 先走 pipe 请 Host 优雅退出（不硬杀活实例）；连不上/没响应/等不到退出才按命令行兜底清。 */
 export async function killStaleHostProcess(dataDir: string, log: (msg: string) => void): Promise<void> {
+  const pids = await scanHostPids(dataDir, log);
+  if (pids.length === 0) return;
+  let graceful = false;
   try {
     const client = new RuntimeHostClient(
       runtimePipePath(dataRoots(dataDir).data),
@@ -120,19 +123,25 @@ export async function killStaleHostProcess(dataDir: string, log: (msg: string) =
     try {
       await client.connect(1_000);
       await client.request('shutdown.graceful', undefined, undefined, 2_000);
+      graceful = true;
     } catch {
-      /* 连不上或没应答：走扫描兜底 */
+      /* 连不上或没应答：走兜底清 */
     } finally {
       client.disconnect();
     }
   } catch {
-    /* auth 缺失：直接走扫描 */
+    /* auth 缺失：直接走兜底清 */
   }
-  await delay(300);
-  const pids = await scanHostPids(dataDir, log);
-  if (pids.length === 0) return;
-  log(`killing unresponsive runtime host (pid ${pids.join(', ')})`);
-  for (const pid of pids) {
+  // graceful 应答早于 killAll 完成：给实例收尾留窗口，等不到退场再硬清。
+  const gracePolls = graceful ? 15 : 2;
+  for (let i = 0; i < gracePolls; i++) {
+    if (!pids.some(pidAlive)) return;
+    await delay(200);
+  }
+  const alive = pids.filter(pidAlive);
+  if (alive.length === 0) return;
+  log(`killing unresponsive runtime host (pid ${alive.join(', ')})`);
+  for (const pid of alive) {
     try {
       process.kill(pid);
     } catch {
@@ -141,6 +150,6 @@ export async function killStaleHostProcess(dataDir: string, log: (msg: string) =
   }
   for (let i = 0; i < 10; i++) {
     await delay(200);
-    if (!pids.some(pidAlive)) return;
+    if (!alive.some(pidAlive)) return;
   }
 }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { materializeWidget } from '@/lib/widget-runtime';
+import {
+  materializeWidget,
+  mcpAppsInitializeResult,
+  widgetConnectDomainsOf,
+  widgetToolResultNotifyParams,
+} from '@/lib/widget-runtime';
 
 const opts = {
   theme: 'dark' as const,
@@ -37,5 +42,21 @@ describe('materializeWidget', () => {
     const doc = materializeWidget('x', { ...opts, theme: 'light', vars: { '--w-neutral-50': '250 250 250' } });
     expect(doc).toContain('color-scheme: light');
     expect(doc).toContain('--background: rgb(250 250 250)');
+  });
+
+  it('connectDomains 并入 CSP connect-src，注入字符过滤', () => {
+    const domains = widgetConnectDomainsOf(['ws://10.0.0.1:39120', 'wss://x/y', 'bad;x']);
+    expect(domains).toEqual(['ws://10.0.0.1:39120', 'wss://x/y']);
+    const doc = materializeWidget('x', { ...opts, connectDomains: ['ws://10.0.0.1:39120'] });
+    expect(doc).toContain('connect-src https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com ws://10.0.0.1:39120');
+  });
+
+  it('标准 MCP Apps 初始化响应与初始 tool-result 归一', () => {
+    const init = mcpAppsInitializeResult({ theme: 'dark', locale: 'zh-CN', displayMode: 'inline' });
+    expect(init.protocolVersion).toBe('2026-01-26');
+    expect(init.hostContext).toMatchObject({ theme: 'dark', locale: 'zh-CN', displayMode: 'inline' });
+    const notify = widgetToolResultNotifyParams('ok', { content: [{ type: 'text', text: 'ok' }] });
+    expect(notify.isError).toBeUndefined();
+    expect(notify.result).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
   });
 });

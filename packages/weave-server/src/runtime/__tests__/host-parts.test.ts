@@ -115,12 +115,13 @@ describe('resolvePosixCommand', () => {
 });
 
 /** 假 PTY：按需手动触发 onExit / 不真开进程。 */
-function fakePty(pid: number): PtyProcess & { exitNow(code: number): void } {
+function fakePty(pid: number): PtyProcess & { exitNow(code: number): void; writes: string[] } {
   let dataCb: ((d: string) => void) | null = null;
   const exitCbs: Array<(e: { exitCode: number }) => void> = [];
+  const writes: string[] = [];
   return {
     pid,
-    write: () => {},
+    write: (d) => writes.push(d),
     resize: () => {},
     kill: () => {},
     onData: (cb) => (dataCb = cb),
@@ -128,6 +129,7 @@ function fakePty(pid: number): PtyProcess & { exitNow(code: number): void } {
     exitNow(code) {
       exitCbs.forEach((cb) => cb({ exitCode: code }));
     },
+    writes,
     get dataOut(): (d: string) => void {
       return (d: string) => dataCb?.(d);
     },
@@ -172,6 +174,21 @@ describe('InstanceManager', () => {
     expect(replay.some((e) => e.kind === 'gap')).toBe(true);
     expect(replay.filter((e) => e.kind === 'output').map((e) => e.sequence)).toEqual([2]);
     await mgr.killAll();
+  });
+
+  it('DA 查询无终端应答时代答；客户端已答则不再代答', async () => {
+    const { mgr, fake } = await makeManager();
+    fake.dataOut('\x1b[1t\x1b[c\x1b[?1004h');
+    await new Promise((r) => setTimeout(r, 250));
+    expect(fake.writes).toEqual(['\x1b[?1;2c']);
+    await mgr.killAll();
+
+    const second = await makeManager();
+    second.fake.dataOut('\x1b[c');
+    second.mgr.stdin('i1', '\x1b[?1;2c'); // xterm.js 客户端答复
+    await new Promise((r) => setTimeout(r, 250));
+    expect(second.fake.writes).toEqual(['\x1b[?1;2c']);
+    await second.mgr.killAll();
   });
 
   it('onExit 落 exited 事件，activeCount 归零', async () => {

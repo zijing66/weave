@@ -31,6 +31,8 @@ describe('RuntimeSupervisor 守护', () => {
   let helloDelayMs = 0;
   /** 假 Host 对 hello 回错误（测握手失败不杀不 spawn）；null = 正常 ack。 */
   let helloError: string | null = null;
+  /** 假 Host 收 shutdown.graceful 后的行为：silent = 不应答；ack-hang = 应答后卡住不退。 */
+  let shutdownBehavior: 'normal' | 'silent' | 'ack-hang' = 'normal';
 
   const startFakeHost = (): Promise<void> =>
     new Promise((resolve) => {
@@ -60,7 +62,9 @@ describe('RuntimeSupervisor 守护', () => {
                   : {};
             // 假 Host 模拟真 Host 的优雅退出：回 ack 后毁连接（真 Host shutdown 是 destroy）
             if (msg.type === 'shutdown.graceful') {
+              if (shutdownBehavior === 'silent') return;
               socket.write(JSON.stringify({ id: msg.id, success: true, payload: {} }) + '\n');
+              if (shutdownBehavior === 'ack-hang') return;
               socket.destroy();
               return;
             }
@@ -107,6 +111,20 @@ describe('RuntimeSupervisor 守护', () => {
     throw new Error('condition not met');
   };
 
+  /** stopHost 内会扫命令行清僵尸 Host（假定时器下 delay 要手动推进）。 */
+  const awaitWithTimers = async <T>(p: Promise<T>): Promise<T> => {
+    let settled = false;
+    p.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    while (!settled) {
+      await vi.advanceTimersByTimeAsync(500);
+      await new Promise((r) => setImmediate(r));
+    }
+    return p;
+  };
+
   beforeAll(() => {
     dataDir = mkdtempSync(join(tmpdir(), 'weave-sup-'));
     const local = dataRoots(dataDir).local;
@@ -130,6 +148,7 @@ describe('RuntimeSupervisor 守护', () => {
     fakeInstances = [];
     helloDelayMs = 0;
     helloError = null;
+    shutdownBehavior = 'normal';
     await startFakeHost();
   });
 
@@ -253,7 +272,7 @@ describe('RuntimeSupervisor 守护', () => {
     const sup = makeSupervisor();
     await sup.ensureHost();
     expect(sup.connected).toBe(true);
-    await sup.stopHost();
+    await awaitWithTimers(sup.stopHost());
     await waitUntil(() => !sup.connected);
     const before = connections;
     await vi.advanceTimersByTimeAsync(120_000);
@@ -275,7 +294,7 @@ describe('RuntimeSupervisor 守护', () => {
     const sup = makeSupervisor();
     await sup.ensureHost();
     const firstConnections = connections;
-    await sup.restartHost();
+    await awaitWithTimers(sup.restartHost());
     await waitUntil(() => sup.connected);
     expect(connections).toBeGreaterThanOrEqual(firstConnections + 1);
     expect(sup.connected).toBe(true);
@@ -317,6 +336,39 @@ describe('RuntimeSupervisor 守护', () => {
     await exited;
     expect(sup.connected).toBe(false);
   }, 20_000);
+
+  it('stopHost 连接在但 Host 不应答：请求超时后按命令行清掉僵尸 Host', async () => {
+    vi.useRealTimers();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    // 正式 pipe 上挂不应答的假 Host；另起一个命令行带 host-entry 的进程当被清对象
+    shutdownBehavior = 'silent';
+    await startFakeHost();
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'host-entry', dataDir], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    const sup = makeSupervisor();
+    await sup.ensureHost();
+    await sup.stopHost();
+    await exited;
+    expect(sup.connected).toBe(false);
+  }, 30_000);
+
+  it('stopHost：Host 回了 shutdown 应答但杀实例卡住不退 → 仍按命令行清掉', async () => {
+    vi.useRealTimers();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    shutdownBehavior = 'ack-hang';
+    await startFakeHost();
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'host-entry', dataDir], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    const sup = makeSupervisor();
+    await sup.ensureHost();
+    await sup.stopHost();
+    await exited;
+    expect(sup.connected).toBe(false);
+  }, 30_000);
 
   it('liveInstanceIds：不在线 = 空集，在线 = Host 实报集', async () => {
     const sup = makeSupervisor();

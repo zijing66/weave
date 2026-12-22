@@ -1,20 +1,33 @@
 import type { MutableRefObject, PointerEvent as ReactPointerEvent } from 'react';
+import { Minus } from 'lucide-react';
 import type { SessionActivity } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { Overlay } from '@/components/ui/overlay';
+import { Tooltip } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import { ActivityPanel } from './activity-panel';
+import { activityCountsOf, runningCountsOf } from './activity-strip';
+import { ConvWidgetPane } from './conv-widget-pane';
+import type { WidgetCard } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
 
-/** 活动右列：横向 = 面板自身够宽，右侧（宽 = actW% 可拖，见分界手柄）；
- *  不够宽 = 底部块（高 = actH% 可拖）。移动布局走全屏 modal；平板/桌面走
- *  inline/底部块（交互能力不参与形态判断）。终端开时让位（显隐走
- *  activityShown——activityOpen 不被终端改动，终端关掉列即回来）。 */
+export type SidePaneTab = 'activity' | 'widgets';
+
+/** 右侧固定面板：浏览器式一级 tab（会话活动 / 实时卡片）+ 实时卡片内二级卡片 tab。 */
 export function ConvActivityPane({
   sessionId,
+  harness,
+  projectId,
   activity,
   phase,
   shown,
   mobileModal,
+  tab,
+  onTabChange,
+  widgetCards,
+  activeWidgetKey,
+  onSelectWidget,
+  onCloseWidget,
   onClose,
   mobileBackRef,
   onActGripDown,
@@ -22,10 +35,18 @@ export function ConvActivityPane({
   onActGripUp,
 }: {
   sessionId: string;
+  harness: string;
+  projectId: number;
   activity: SessionActivity | null;
   phase: ActivityPhase;
   shown: boolean;
   mobileModal: boolean;
+  tab: SidePaneTab;
+  onTabChange: (tab: SidePaneTab) => void;
+  widgetCards: readonly WidgetCard[];
+  activeWidgetKey: string | null;
+  onSelectWidget: (key: string) => void;
+  onCloseWidget: (key: string) => void;
   onClose: () => void;
   mobileBackRef: MutableRefObject<(() => boolean) | null>;
   onActGripDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -33,15 +54,88 @@ export function ConvActivityPane({
   onActGripUp: () => void;
 }) {
   const t = useT();
+  const counts = activityCountsOf(activity);
+  const running = runningCountsOf(activity);
+  const runningTotal = running.agents + running.tasks + running.shells + running.workflows;
+  const activityCount = runningTotal > 0 ? runningTotal : counts.total;
+  const activityTitle = activityCount > 0 ? `${t('tasks.activityTitle')} ${activityCount}` : t('tasks.activityTitle');
+  const widgetTitle =
+    widgetCards.length > 0 ? `${t('tasks.convWidget')} ${widgetCards.length}` : t('tasks.convWidget');
+
+  const tabClass = (selected: boolean): string =>
+    cn(
+      'flex min-w-0 max-w-[220px] shrink-0 items-center gap-1 truncate rounded-t-md border border-b-0 px-2.5 py-1 text-11 transition-colors',
+      selected
+        ? 'border-edge/[0.12] bg-neutral-900 text-neutral-100'
+        : 'border-transparent text-neutral-500 hover:text-neutral-300',
+    );
+
+  const pane = (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-10 shrink-0 items-end gap-1 border-b border-edge/[0.08] bg-neutral-950/40 px-2 pt-1.5">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'activity'}
+          onClick={() => onTabChange('activity')}
+          className={tabClass(tab === 'activity')}
+        >
+          <span className="truncate">{activityTitle}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'widgets'}
+          onClick={() => onTabChange('widgets')}
+          className={tabClass(tab === 'widgets')}
+        >
+          <span className="truncate">{widgetTitle}</span>
+        </button>
+        <Tooltip label={t('tasks.activityClose')}>
+          <button
+            type="button"
+            aria-label={t('tasks.activityClose')}
+            onClick={onClose}
+            className="mb-1 ml-auto shrink-0 rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+        </Tooltip>
+      </div>
+      {tab === 'activity' ? (
+        <ActivityPanel
+          sessionId={sessionId}
+          activity={activity}
+          phase={phase}
+          variant={mobileModal ? 'mobile' : 'desktop'}
+          tabbed
+          onClose={onClose}
+          mobileBackRef={mobileModal ? mobileBackRef : undefined}
+        />
+      ) : (
+        <ConvWidgetPane
+          cards={widgetCards}
+          activeKey={activeWidgetKey}
+          onSelect={onSelectWidget}
+          onClose={onCloseWidget}
+          sessionId={sessionId}
+          harness={harness}
+          projectId={projectId}
+        />
+      )}
+    </div>
+  );
+
   return (
     <>
-      {!mobileModal && shown && phase !== 'unsupported' && (
+      {!mobileModal && shown && (
         <aside
           aria-label={t('tasks.activityTitle')}
-          className="conv-activity-aside relative flex shrink-0 flex-col overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900/60"
+          className={cn(
+            'conv-activity-aside relative flex shrink-0 flex-col overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900/60',
+            tab === 'widgets' && 'conv-widget-aside',
+          )}
         >
-          {/* 方向（横竖手柄显隐）由容器查询类接管——CSS 里定死，首帧无闪。
-              panelWide 只剩拖拽轴向判据（RO 同步值，mount 一拍后恒可用）。 */}
           <div
             role="separator"
             aria-label={t('tasks.activityResize')}
@@ -64,18 +158,10 @@ export function ConvActivityPane({
           >
             <span className="h-0.5 w-8 rounded-full bg-edge/[0.12] transition-colors group-hover:bg-blue-500/50" />
           </div>
-          <ActivityPanel
-            sessionId={sessionId}
-            activity={activity}
-            phase={phase}
-            variant="desktop"
-            onClose={onClose}
-          />
+          {pane}
         </aside>
       )}
 
-      {/* 活动面板（移动布局）：全屏 modal，portal + 蒙层 + useBackPop（返回键先退它）；
-          平板/桌面走上方 inline/底部块、不弹 modal。 */}
       <Overlay
         open={mobileModal && shown}
         onClose={onClose}
@@ -87,14 +173,7 @@ export function ConvActivityPane({
         className="contents"
       >
         <div className="relative m-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-edge/[0.08] bg-neutral-900 shadow-mac">
-          <ActivityPanel
-            sessionId={sessionId}
-            activity={activity}
-            phase={phase}
-            variant="mobile"
-            onClose={onClose}
-            mobileBackRef={mobileBackRef}
-          />
+          {pane}
         </div>
       </Overlay>
     </>
