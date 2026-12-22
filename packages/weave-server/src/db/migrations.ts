@@ -86,6 +86,7 @@ export function migrateDatabase(db: DatabaseSync, dbPath: string): void {
   migrateHookRulesColumns(db);
   migrateHookRuleSources(db);
   migrateHookEventsColumns(db);
+  migrateHookEventStats(db);
   migrateProjectsColumns(db);
   migrateSessionsColumns(db);
   migrateProjectPaths(db);
@@ -343,6 +344,16 @@ function migrateHookEventsColumns(db: DatabaseSync): void {
   if (!cols.has('prompt_hash')) db.exec('ALTER TABLE hook_events ADD COLUMN prompt_hash TEXT');
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_hook_events_session_prompt_hash ON hook_events(session_id, prompt_hash)',
+  );
+}
+
+/** hook_event_stats 首次建表时用存量事件回填（之后由触发器增量维护）。 */
+function migrateHookEventStats(db: DatabaseSync): void {
+  if (db.prepare('SELECT 1 AS x FROM hook_event_stats LIMIT 1').get()) return;
+  db.exec(
+    `INSERT INTO hook_event_stats (session_id, n, max_id)
+     SELECT session_id, COUNT(*), MAX(id) FROM hook_events
+     WHERE session_id IS NOT NULL GROUP BY session_id`,
   );
 }
 

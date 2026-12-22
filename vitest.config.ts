@@ -18,7 +18,9 @@ export default defineConfig({
     globals: true,
     // scripts/ 下的 *.test.mjs 是 node --test 自跑的（node --test scripts/…），
     // 不归 vitest——collection 阶段就会执行其模块级沙箱 git。
-    exclude: [...configDefaults.exclude, 'scripts/**'],
+    // .claude/worktrees 是并行会话的旧副本：根目录跑全仓测试会被收进来，旧版
+    // coordinator 测试没隔离超级代理仓根，会改写真实 .weave/token。
+    exclude: [...configDefaults.exclude, 'scripts/**', '**/.claude/worktrees/**'],
     server: {
       deps: {
         // node:sqlite was added to Node after vite 5's builtin-module list was

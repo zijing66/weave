@@ -49,6 +49,34 @@ CREATE INDEX IF NOT EXISTS idx_hook_events_session_type ON hook_events(session_i
 -- 再对 payload 做 json_extract + LIKE——没有这把索引就是 20 万行全表扫。
 CREATE INDEX IF NOT EXISTS idx_hook_events_type ON hook_events(event_type);
 
+-- 会话列表每拍都要每会话的事件数 + 最大事件 id（listWithCounts），事件账上百万行时
+-- GROUP BY 全索引扫描每次 ~350ms、刷新器叠加把主线程堵死。由触发器增量维护这账。
+CREATE TABLE IF NOT EXISTS hook_event_stats (
+  session_id TEXT PRIMARY KEY,
+  n          INTEGER NOT NULL,
+  max_id     INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_hook_events_stats_ai AFTER INSERT ON hook_events
+WHEN NEW.session_id IS NOT NULL
+BEGIN
+  INSERT INTO hook_event_stats (session_id, n, max_id) VALUES (NEW.session_id, 1, NEW.id)
+  ON CONFLICT(session_id) DO UPDATE SET
+    n = n + 1,
+    max_id = CASE WHEN excluded.max_id > max_id THEN excluded.max_id ELSE max_id END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_hook_events_stats_ad AFTER DELETE ON hook_events
+WHEN OLD.session_id IS NOT NULL
+BEGIN
+  UPDATE hook_event_stats
+  SET n = n - 1,
+      max_id = CASE
+        WHEN max_id = OLD.id THEN COALESCE((SELECT MAX(id) FROM hook_events WHERE session_id = OLD.session_id), 0)
+        ELSE max_id
+      END
+  WHERE session_id = OLD.session_id;
+  DELETE FROM hook_event_stats WHERE session_id = OLD.session_id AND n <= 0;
+END;
+
 CREATE TABLE IF NOT EXISTS libraries (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   path     TEXT NOT NULL UNIQUE,

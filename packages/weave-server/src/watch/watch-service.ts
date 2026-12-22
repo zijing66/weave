@@ -6,11 +6,12 @@ import {
   realpathSync,
   statSync,
   watch as fsWatch,
+  type Dirent,
+  type FSWatcher as NodeFSWatcher,
 } from 'node:fs';
-import type { FSWatcher as NodeFSWatcher } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { watch } from 'chokidar';
-import type { FSWatcher } from 'chokidar';
 import type { ProjectRepository } from '../repositories/projects.js';
 import { WatchCache } from './cache.js';
 import { classifyAgent, classifyAsset, normalizeRelPath } from './classifier.js';
@@ -77,7 +78,7 @@ interface GlobalRootRecord {
  */
 export class WatchService {
   private readonly emitter = new EventEmitter();
-  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly watchers = new Map<string, { close(): void | Promise<void> }>();
   private readonly cache = new WatchCache();
   private readonly debounceMs: number;
   private readonly reconcileMs: number;
@@ -200,6 +201,41 @@ export class WatchService {
     const project = this.projects.getByPath(projectPath);
     const projectName = project?.name ?? path.basename(projectPath);
 
+    // 原生递归监听一个句柄覆盖整棵项目树；chokidar 逐实体 fs.watch 在多数
+    // 项目上会开几千句柄、起监听本身就是几十秒的主线程阻塞。递归不可用时
+    // 才回退 chokidar。
+    try {
+      const handle = { close: () => {} };
+      const watcher = fsWatch(projectPath, { recursive: true }, (eventType, filename) => {
+        if (!filename) return;
+        const rel = normalizeRelPath(String(filename));
+        if (!rel || this.isIgnored(rel)) return;
+        const abs = path.join(projectPath, rel);
+        let st: ReturnType<typeof lstatSync> | null = null;
+        try {
+          st = lstatSync(abs);
+        } catch {
+          st = null;
+        }
+        if (st) {
+          if (st.isDirectory()) return;
+          const kind: AssetChangeKind =
+            eventType === 'change' || this.cache.has(projectPath, rel) ? 'change' : 'add';
+          this.onFile(projectPath, projectName, rel, kind);
+        } else {
+          this.cache.removeUnder(projectPath, rel);
+          this.onFile(projectPath, projectName, rel, 'unlink');
+        }
+      });
+      handle.close = () => watcher.close();
+      watcher.on('error', (err) => this.emitter.emit('watch-error', err));
+      this.watchers.set(projectPath, handle);
+      void this.scanProjectInitial(projectPath, projectName, handle);
+      return;
+    } catch {
+      /* 回退 chokidar */
+    }
+
     // chokidar v4 has no glob support: watch the project root and filter with
     // the ignore predicate. Note v4 invokes `ignored` with ABSOLUTE paths even
     // when `cwd` is set, while `add`/`change`/`unlink` report cwd-relative paths
@@ -219,6 +255,33 @@ export class WatchService {
     // Watch errors must never crash the daemon (EventEmitter throws on 'error'
     // with no listeners); route to a safe custom event.
     w.on('error', (err) => this.emitter.emit('watch-error', err));
+  }
+
+  private async scanProjectInitial(
+    projectPath: string,
+    projectName: string,
+    handle: { close(): void | Promise<void> },
+  ): Promise<void> {
+    const walk = async (relDir: string): Promise<void> => {
+      if (this.watchers.get(projectPath) !== handle) return;
+      let entries: Dirent[];
+      try {
+        entries = await readdir(path.join(projectPath, relDir), { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (this.watchers.get(projectPath) !== handle) return;
+        const rel = normalizeRelPath(relDir ? path.join(relDir, entry.name) : entry.name);
+        if (this.isIgnored(rel)) continue;
+        if (entry.isDirectory()) {
+          await walk(rel);
+          continue;
+        }
+        this.onFile(projectPath, projectName, rel, 'add');
+      }
+    };
+    await walk('');
   }
 
   private unwatchProject(projectPath: string): void {
@@ -413,7 +476,10 @@ export class WatchService {
       bucket = new Map();
       this.pending.set(projectPath, bucket);
     }
-    bucket.set(e.relPath, e); // last write wins for this file
+    const prior = bucket.get(e.relPath);
+    // 同拍内 add 后的 change（原生 watch 一次写入常连发 rename+change）仍算 add，
+    // 与 chokidar awaitWriteFinish 的稳定后定形一致。
+    bucket.set(e.relPath, prior?.kind === 'add' && e.kind === 'change' ? { ...e, kind: 'add' } : e);
 
     const existing = this.timers.get(projectPath);
     if (existing) clearTimeout(existing);

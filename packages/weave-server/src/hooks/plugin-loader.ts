@@ -1,7 +1,7 @@
-import { existsSync, type Dirent } from 'node:fs';
+import { existsSync, watch as nodeWatch, type Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { watch as fsWatch } from 'chokidar';
+import { watch as chokidarWatch } from 'chokidar';
 import type { HookRuleRepository } from '../repositories/hook-rules.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 import type { PluginStateRepository } from '../repositories/plugin-states.js';
@@ -198,32 +198,42 @@ export class WeavePluginLoader implements PluginHost {
     //（已删项目根上溯可达 %TEMP%，`<dataDir>/plugins` 上溯可达数据目录），祖先
     // 目录每变一次就被整目录重列一次。根后来被创建由安装/卸载 API 的 reloadAll
     // 兜底——与 WatchService 跳过磁盘上已消失的项目目录同口径。
+    const schedule = (root: string): void => {
+      const existing = timers.get(root);
+      if (existing) clearTimeout(existing);
+      timers.set(
+        root,
+        setTimeout(() => {
+          timers.delete(root);
+          const current = this.roots.get(root);
+          if (!current) return;
+          const scan = current.deep
+            ? this.loadToolkitRoot(root, current.scope, current.projectId)
+            : this.loadRoot(root, current.scope, current.projectId);
+          void scan.catch(() => {});
+        }, debounceMs),
+      );
+    };
     const watchers = [...this.roots.entries()]
       .filter(([root]) => existsSync(root))
       .map(([root, meta]) => {
-        // 浅根只需 2 层（manifest/rules 都在一二层）；项目根多要一层——模板源可落
-        // `skills/<name>/SKILL.md`（相对根深度 3），只到 2 会漏掉这类改动，项目行
-        // 的「有更新待同步」角标就不亮。
-        const depth = meta.deep ? 6 : meta.projectId !== null ? 3 : 2;
-        const w = fsWatch(root, { ignoreInitial: true, depth });
-        w.on('all', () => {
-          const existing = timers.get(root);
-          if (existing) clearTimeout(existing);
-          timers.set(
-            root,
-            setTimeout(() => {
-              timers.delete(root);
-              const current = this.roots.get(root);
-              if (!current) return;
-              const scan = current.deep
-                ? this.loadToolkitRoot(root, current.scope, current.projectId)
-                : this.loadRoot(root, current.scope, current.projectId);
-              void scan.catch(() => {});
-            }, debounceMs),
-          );
-        });
-        w.on('error', () => {}); // 监听失败不崩 daemon
-        return w;
+        // Windows/macOS 的原生递归监听一个句柄管全树；chokidar 是逐实体 fs.watch，
+        // 市场库根上万个文件会开上万句柄，单线程 daemon 启动后几十秒都在起
+        // FSWatcher（实测 8182 句柄、端点全被拖慢）。递归不可用时回退 chokidar。
+        try {
+          const w = nodeWatch(root, { recursive: true }, () => schedule(root));
+          w.on('error', () => {});
+          return { close: () => w.close() };
+        } catch {
+          // 浅根只需 2 层（manifest/rules 都在一二层）；项目根多要一层——模板源可落
+          // `skills/<name>/SKILL.md`（相对根深度 3），只到 2 会漏掉这类改动，项目行
+          // 的「有更新待同步」角标就不亮。
+          const depth = meta.deep ? 6 : meta.projectId !== null ? 3 : 2;
+          const w = chokidarWatch(root, { ignoreInitial: true, depth });
+          w.on('all', () => schedule(root));
+          w.on('error', () => {}); // 监听失败不崩 daemon
+          return w;
+        }
       });
     this.watchStop = () => {
       for (const t of timers.values()) clearTimeout(t);

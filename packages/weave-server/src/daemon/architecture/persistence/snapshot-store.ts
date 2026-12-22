@@ -77,7 +77,21 @@ export interface CreateBuildingInput {
 }
 
 export class ArchitectureSnapshotStore {
+  private txDepth = 0;
+
   constructor(private readonly db: DatabaseSync) {}
+
+  /** 批量写入口：外层事务里每次 COMMIT 都要落盘，逐文件开事务在 Windows 上
+   *  上万文件能把一次索引拖成几分钟；调用方把一批文件包进来共用一次提交。 */
+  transaction<T>(fn: () => T): T {
+    if (this.txDepth > 0) return fn();
+    this.txDepth += 1;
+    try {
+      return transaction(this.db, fn);
+    } finally {
+      this.txDepth -= 1;
+    }
+  }
 
   ensureBaselineWorkspace(projectId: number, canonicalPath: string): WorkspaceRow {
     const now = new Date().toISOString();
@@ -150,7 +164,7 @@ export class ArchitectureSnapshotStore {
     const providerVersion = meta?.version ?? BUILTIN_PROVIDER_VERSION;
     const analysisLevel = meta?.analysisLevel ?? 'syntax';
     const origin = meta?.origin ?? (analysisLevel === 'syntax' ? 'ast' : 'compiler');
-    transaction(this.db, () => {
+    this.transaction(() => {
       this.db
         .prepare(
           `INSERT INTO snapshot_files (snapshot_id, file_path, blob_hash, language, file_status, size_bytes, line_count, metrics_json)
@@ -270,104 +284,77 @@ export class ArchitectureSnapshotStore {
   }
 
   copyFileFromSnapshot(newSnapshotId: string, oldSnapshotId: string, filePath: string): { symbols: number; edges: number; evidence: number } {
+    return this.copyFilesFromSnapshot(newSnapshotId, oldSnapshotId, [filePath]);
+  }
+
+  copyFilesFromSnapshot(newSnapshotId: string, oldSnapshotId: string, filePaths: readonly string[]): { symbols: number; edges: number; evidence: number } {
     const counts = { symbols: 0, edges: 0, evidence: 0 };
-    transaction(this.db, () => {
+    if (filePaths.length === 0) return counts;
+    const marks = filePaths.map(() => '?').join(', ');
+    this.transaction(() => {
       this.db
         .prepare(
           `INSERT INTO snapshot_files (snapshot_id, file_path, blob_hash, language, file_status, size_bytes, line_count, metrics_json)
            SELECT ?, file_path, blob_hash, language, file_status, size_bytes, line_count, metrics_json
-           FROM snapshot_files WHERE snapshot_id = ? AND file_path = ?`,
+           FROM snapshot_files WHERE snapshot_id = ? AND file_path IN (${marks})`,
         )
-        .run(newSnapshotId, oldSnapshotId, filePath);
+        .run(newSnapshotId, oldSnapshotId, ...filePaths);
       const syms = this.db
-        .prepare('SELECT * FROM symbols WHERE snapshot_id = ? AND file_path = ?')
-        .all(oldSnapshotId, filePath) as unknown as Record<string, string | number | null>[];
-      const insSym = this.db.prepare(
-        `INSERT OR REPLACE INTO symbols
-           (snapshot_id, stable_symbol_key, provider_symbol_id, file_path, name, qualified_name, kind, signature,
-            start_line, start_column, end_line, end_column, analysis_level, resolution_status, identity_quality)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const row of syms) {
-        insSym.run(
-          newSnapshotId,
-          row.stable_symbol_key,
-          row.provider_symbol_id,
-          row.file_path,
-          row.name,
-          row.qualified_name,
-          row.kind,
-          row.signature,
-          row.start_line,
-          row.start_column,
-          row.end_line,
-          row.end_column,
-          row.analysis_level,
-          row.resolution_status,
-          row.identity_quality,
-        );
-        counts.symbols += 1;
-      }
-      const edgeRows = this.db
         .prepare(
-          `SELECT * FROM edges WHERE snapshot_id = ?
-           AND from_symbol_key IN (SELECT stable_symbol_key FROM symbols WHERE snapshot_id = ? AND file_path = ?)`,
+          `INSERT INTO symbols
+             (snapshot_id, stable_symbol_key, provider_symbol_id, file_path, name, qualified_name, kind, signature,
+              start_line, start_column, end_line, end_column, analysis_level, resolution_status, identity_quality)
+           SELECT ?, stable_symbol_key, provider_symbol_id, file_path, name, qualified_name, kind, signature,
+              start_line, start_column, end_line, end_column, analysis_level, resolution_status, identity_quality
+           FROM symbols WHERE snapshot_id = ? AND file_path IN (${marks})`,
         )
-        .all(oldSnapshotId, oldSnapshotId, filePath) as unknown as Record<string, string | number | null>[];
-      const insEdge = this.db.prepare(
-        `INSERT OR REPLACE INTO edges
-           (snapshot_id, edge_key, from_symbol_key, to_symbol_key, to_ref, relation, origin, confidence,
-            resolution_status, type_only, re_export, evidence_id, metadata_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      const insEv = this.db.prepare(
-        `INSERT OR REPLACE INTO evidence
-           (snapshot_id, evidence_id, subject_ref, predicate, object_ref, source, analysis_level, provider_id,
-            provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const row of edgeRows) {
-        insEdge.run(
-          newSnapshotId,
-          row.edge_key,
-          row.from_symbol_key,
-          row.to_symbol_key,
-          row.to_ref,
-          row.relation,
-          row.origin,
-          row.confidence,
-          row.resolution_status,
-          row.type_only,
-          row.re_export,
-          row.evidence_id,
-          row.metadata_json,
-        );
-        counts.edges += 1;
-        const evRows = this.db
-          .prepare('SELECT * FROM evidence WHERE snapshot_id = ? AND subject_ref = ?')
-          .all(oldSnapshotId, `edge:${String(row.edge_key)}`) as unknown as Record<string, string | number | null>[];
-        for (const ev of evRows) {
-          insEv.run(
-            newSnapshotId,
-            ev.evidence_id,
-            ev.subject_ref,
-            ev.predicate,
-            ev.object_ref,
-            ev.source,
-            ev.analysis_level,
-            ev.provider_id,
-            ev.provider_version,
-            ev.confidence,
-            ev.resolution_status,
-            ev.evidence_location,
-            ev.details_json,
-            ev.created_at,
-          );
-          counts.evidence += 1;
-        }
-      }
+        .run(newSnapshotId, oldSnapshotId, ...filePaths);
+      counts.symbols = Number(syms.changes);
+      const edges = this.db
+        .prepare(
+          `INSERT INTO edges
+             (snapshot_id, edge_key, from_symbol_key, to_symbol_key, to_ref, relation, origin, confidence,
+              resolution_status, type_only, re_export, evidence_id, metadata_json)
+           SELECT ?, edge_key, from_symbol_key, to_symbol_key, to_ref, relation, origin, confidence,
+              resolution_status, type_only, re_export, evidence_id, metadata_json
+           FROM edges WHERE snapshot_id = ?
+             AND from_symbol_key IN (
+               SELECT stable_symbol_key FROM symbols WHERE snapshot_id = ? AND file_path IN (${marks})
+             )`,
+        )
+        .run(newSnapshotId, oldSnapshotId, oldSnapshotId, ...filePaths);
+      counts.edges = Number(edges.changes);
+      const evidence = this.db
+        .prepare(
+          `INSERT INTO evidence
+             (snapshot_id, evidence_id, subject_ref, predicate, object_ref, source, analysis_level, provider_id,
+              provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
+           SELECT ?, ev.evidence_id, ev.subject_ref, ev.predicate, ev.object_ref, ev.source, ev.analysis_level,
+              ev.provider_id, ev.provider_version, ev.confidence, ev.resolution_status, ev.evidence_location,
+              ev.details_json, ev.created_at
+           FROM evidence ev WHERE ev.snapshot_id = ?
+             AND ev.subject_ref IN (
+               SELECT 'edge:' || e.edge_key FROM edges e
+               WHERE e.snapshot_id = ?
+                 AND e.from_symbol_key IN (
+                   SELECT stable_symbol_key FROM symbols WHERE snapshot_id = ? AND file_path IN (${marks})
+                 )
+             )`,
+        )
+        .run(newSnapshotId, oldSnapshotId, oldSnapshotId, oldSnapshotId, ...filePaths);
+      counts.evidence = Number(evidence.changes);
     });
     return counts;
+  }
+
+  /** 内容未变时只刷新工作区的最近核对时刻（不重写整份快照）。 */
+  touchWorkspace(workspaceId: string, git: WorkspaceGitFacts): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE workspaces SET dirty = 0, last_git_stamp = ?, last_checked_at = ? WHERE workspace_id = ?`,
+      )
+      .run(git.stamp, now, workspaceId);
   }
 
   publish(

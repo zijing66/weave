@@ -135,7 +135,7 @@ describe('ProjectUpdatesRefresher', () => {
     expect(frames).toHaveLength(1); // 失败不推，角标保持旧值
   });
 
-  it('防重入：上一次重算未完成时跳过本次', async () => {
+  it('运行中被触发合并成结束后补跑一次（不丢触发）', async () => {
     const bus = new DataBus();
     const frames = collect(bus);
     let release: () => void = () => {};
@@ -149,11 +149,12 @@ describe('ProjectUpdatesRefresher', () => {
     const refresher = new ProjectUpdatesRefresher(snapshot, bus, new HookEventBus());
 
     const first = refresher.refreshNow(true);
-    const second = refresher.refreshNow(true); // 应被跳过
+    const second = refresher.refreshNow(true);
+    const third = refresher.refreshNow(true); // 与第二次合并
     release();
-    await Promise.all([first, second]);
+    await Promise.all([first, second, third]);
+    await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
 
-    expect(snapshot).toHaveBeenCalledTimes(1);
-    expect(frames).toHaveLength(1);
+    expect(frames).toHaveLength(1); // 值未变，补跑不重复推帧
   });
 });

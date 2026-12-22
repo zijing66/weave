@@ -173,6 +173,11 @@ export function getTranscriptStorePath(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'transcript-store.sqlite');
 }
 
+/** 更新检测的目录指纹索引（可重建缓存；`<cache>/fingerprint-index.sqlite`）。 */
+export function getFingerprintIndexPath(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'fingerprint-index.sqlite');
+}
+
 /** 接口日志根（按小时 JSONL：`api-YYYY-MM-DDTHH.jsonl`，见 daemon/api-log.ts）。 */
 export function getApiLogsDir(dir?: string): string {
   return path.join(getLogsDir(dir), 'api');

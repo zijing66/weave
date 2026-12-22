@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { detectSkillUpdates } from '../updates.js';
+import { detectSkillUpdates, detectProjectUpdateCounts } from '../updates.js';
 import { FingerprintCache } from '../fingerprint.js';
 import { buildLibraryIndex } from '../library-index.js';
 import { openDatabase } from '../../db/db.js';
@@ -92,4 +92,35 @@ it('codex 全局 current 根（~/.agents/skills）内的 skill 被扫描到', as
   expect(entry).toBeDefined();
   expect(entry!.outdated).toBe(false);
   db.close();
+});
+
+it('detectProjectUpdateCounts 用户级 skill 一轮只算一次（跨项目复用）', async () => {
+  const src = makeSource('gskill-shared', '# G v2');
+  libs.add({ path: src, kind: 'skill' });
+  const installed = path.join(fakeHome, '.claude', 'skills', 'gskill-shared');
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(path.join(installed, 'SKILL.md'), '# G v1');
+
+  const p1 = mkdtempSync(path.join(tmpdir(), 'weave-upd-p1-'));
+  const p2 = mkdtempSync(path.join(tmpdir(), 'weave-upd-p2-'));
+  tempDirs.push(p1, p2);
+  const scans: string[] = [];
+  const cache = new FingerprintCache({ onScan: (root) => scans.push(root) });
+  try {
+    const counts = await detectProjectUpdateCounts(
+      [
+        { id: 1, path: p1 },
+        { id: 2, path: p2 },
+      ],
+      libs.list(),
+      cache,
+    );
+    expect(counts[1]!.available).toBe(1);
+    expect(counts[2]!.available).toBe(1);
+    const skillScans = scans.filter((r) => r.endsWith(`${path.sep}gskill-shared`));
+    expect(skillScans).toHaveLength(2); // installed + source 各一次，不按项目重算
+  } finally {
+    await cache.close();
+    db.close();
+  }
 });

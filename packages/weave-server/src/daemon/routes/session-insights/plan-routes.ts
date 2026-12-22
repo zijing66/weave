@@ -85,6 +85,12 @@ export async function handleSessionPlanRoute(
     sendJson(res, 200, { plan: cached.plan });
     return true;
   }
+  if (cached && events.listByTools(sessionId, [spec.tool], null, 1, cached.latestId).length === 0) {
+    if (planCache.size >= PLAN_CACHE_MAX) planCache.clear();
+    planCache.set(sessionId, { latestId, plan: cached.plan });
+    sendJson(res, 200, { plan: cached.plan });
+    return true;
+  }
   const remember = (plan: PlanPayload | null): true => {
     if (planCache.size >= PLAN_CACHE_MAX) planCache.clear();
     planCache.set(sessionId, { latestId, plan });

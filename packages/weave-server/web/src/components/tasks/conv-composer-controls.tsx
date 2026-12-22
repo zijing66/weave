@@ -75,6 +75,7 @@ export function ConvComposerControls({
   const fileRef = useRef<HTMLInputElement>(null);
   /** 图片选择器（移动端 `accept` 收窄成相册；文件选择器不带 accept 才能选任意类型）。 */
   const imageFileRef = useRef<HTMLInputElement>(null);
+  const fileUploading = staged.some((s) => !isImageUpload(s) && s.state === 'uploading');
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {/* 附件钮（图片/文件两枚）+ 两个预览区（图片区 / 文件区各自一段，
@@ -138,12 +139,12 @@ export function ConvComposerControls({
         >
           <button
             type="button"
-            disabled={!attachKinds.includes('file') || staged.length >= ATTACH_MAX_COUNT}
+            disabled={!attachKinds.includes('file') || staged.length >= ATTACH_MAX_COUNT || fileUploading}
             aria-label={t('tasks.msgAttachFile')}
             onClick={() => fileRef.current?.click()}
             className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
           >
-            {staged.some((s) => !isImageUpload(s) && s.state === 'uploading') ? (
+            {fileUploading ? (
               <Loader2 className="h-3 w-3 animate-spin" />
             ) : (
               <Paperclip className="h-3 w-3" />

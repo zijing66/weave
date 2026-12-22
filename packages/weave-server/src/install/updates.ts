@@ -116,12 +116,13 @@ export async function detectUpdates(
   libraries: LibraryRow[],
   cache: FingerprintCache,
   index?: LibraryIndex,
+  userSkills?: SkillUpdate[],
 ): Promise<UpdateReport> {
   const idx = index ?? (await buildLibraryIndex(libraries));
   // 四路各自独立（技能哈希的 stat 往返、init 文件的 git 子进程、配置读取），
   // 串起来就是四段耗时相加；并行后总耗时为最慢那一路。
-  const [skills, mcp, files, pluginTemplates, initFiles, versionLag] = await Promise.all([
-    detectSkillUpdates(projectPath, cache, idx),
+  const [projectSkills, mcp, files, pluginTemplates, initFiles, versionLag] = await Promise.all([
+    detectProjectSkillUpdates(projectPath, cache, idx),
     detectMcpUpdates(projectPath, idx),
     detectFileAssetUpdates(projectPath, cache, idx),
     // 项目自有 weave 源无账本（声明即期望态），不随 libraries 存亡——独立扫描。
@@ -131,6 +132,7 @@ export async function detectUpdates(
     // init 版本滞后（提醒口径）：只读 config.yaml，与前几路互不依赖。
     detectInitVersionLag(projectPath),
   ]);
+  const skills = [...projectSkills, ...(userSkills ?? (await detectUserSkillUpdates(cache, idx)))];
   // 账本补齐：报告是按盘面枚举的，"账上有、报告里没有"就等于盘上已被删除。
   await mergeMissingFromLedger(projectPath, { skills, mcp, files }, idx);
   const available = skills.filter((s) => !s.custom && s.outdated).length
@@ -188,9 +190,11 @@ export async function detectProjectUpdateCounts(
   cache: FingerprintCache,
 ): Promise<Record<number, ProjectUpdateSummary>> {
   const index = await buildLibraryIndex(libraries);
+  // 用户级 skill 与项目无关：整轮算一次，各项目复用（避免 24 个项目重复扫同一棵树）。
+  const userSkills = await detectUserSkillUpdates(cache, index);
   const out: Record<number, ProjectUpdateSummary> = {};
   for (const project of projects) {
-    const report = await detectUpdates(project.path, libraries, cache, index);
+    const report = await detectUpdates(project.path, libraries, cache, index, userSkills);
     out[project.id] = {
       available: report.available,
       needsInit: report.needsInit,
@@ -299,60 +303,76 @@ async function listSkillNames(dir: string): Promise<string[]> {
   return out;
 }
 
+async function detectSkillUpdatesAtSurface(
+  dir: string,
+  scope: 'project' | 'user',
+  harness: Harness,
+  cache: FingerprintCache,
+  idx: LibraryIndex,
+): Promise<SkillUpdate[]> {
+  const out: SkillUpdate[] = [];
+  for (const name of await listSkillNames(dir)) {
+    const installedDirName = path.join(dir, name);
+    const src = findSkillSource(idx, name);
+    if (!src) {
+      out.push({ name, scope, harness, outdated: false, custom: true });
+      continue;
+    }
+    const [installedHash, sourceHash] = await Promise.all([
+      cache.get(installedDirName),
+      cache.get(src.dirPath),
+    ]);
+    out.push({
+      name,
+      scope,
+      harness,
+      outdated: installedHash !== sourceHash,
+      custom: false,
+      sourceDir: src.dirPath,
+      libraryId: src.libraryId,
+    });
+  }
+  return out;
+}
+
+/** Project-surface skill updates only (不碰 user 级共享根). */
+export async function detectProjectSkillUpdates(
+  projectPath: string,
+  cache: FingerprintCache,
+  idx: LibraryIndex,
+): Promise<SkillUpdate[]> {
+  const out: SkillUpdate[] = [];
+  for (const surface of assetSurfaces()) {
+    const dir = path.join(projectPath, ...surface.projectSkillsRoots()[0].split('/'));
+    out.push(...(await detectSkillUpdatesAtSurface(dir, 'project', surface.harness, cache, idx)));
+  }
+  return out;
+}
+
+/** User-surface skill updates only (跨项目共享，整轮只算一次). */
+export async function detectUserSkillUpdates(
+  cache: FingerprintCache,
+  idx: LibraryIndex,
+): Promise<SkillUpdate[]> {
+  const home = homedir();
+  const out: SkillUpdate[] = [];
+  for (const surface of assetSurfaces()) {
+    const dir = surface.globalSkillsRoots(home)[0];
+    out.push(...(await detectSkillUpdatesAtSurface(dir, 'user', surface.harness, cache, idx)));
+  }
+  return out;
+}
+
 /** Detect skill updates (project + user, Claude + Codex) against the index. */
 export async function detectSkillUpdates(
   projectPath: string,
   cache: FingerprintCache,
   idx: LibraryIndex,
 ): Promise<SkillUpdate[]> {
-  const home = homedir();
-  // 项目面与 user 面皆由各 harness 的资产面派生（项目根 = projectSkillsRoots[0]，
-  // 全局根 = globalSkillsRoots[0]——只扫安装目标根，其后的只读根不入更新面：更新
-  // 会写回 [0]，把共用根里别人铺的那份再铺一遍只会被宿主遮住）。
   // 顺序与原硬编码一致：先全部项目面、再全部 user 面（按 harness 注册序）。
-  const surfaces: { dir: string; scope: 'project' | 'user'; harness: Harness }[] = [
-    ...assetSurfaces().map((s) => ({
-      dir: path.join(projectPath, ...s.projectSkillsRoots()[0].split('/')),
-      scope: 'project' as const,
-      harness: s.harness,
-    })),
-    ...assetSurfaces().map((s) => ({
-      dir: s.globalSkillsRoots(home)[0],
-      scope: 'user' as const,
-      harness: s.harness,
-    })),
-  ];
-  const out: SkillUpdate[] = [];
-  for (const surface of surfaces) {
-    for (const name of await listSkillNames(surface.dir)) {
-      const installedDirName = path.join(surface.dir, name);
-      const src = findSkillSource(idx, name);
-      if (!src) {
-        out.push({
-          name,
-          scope: surface.scope,
-          harness: surface.harness,
-          outdated: false,
-          custom: true,
-        });
-        continue;
-      }
-      const [installedHash, sourceHash] = await Promise.all([
-        cache.get(installedDirName),
-        cache.get(src.dirPath),
-      ]);
-      out.push({
-        name,
-        scope: surface.scope,
-        harness: surface.harness,
-        outdated: installedHash !== sourceHash,
-        custom: false,
-        sourceDir: src.dirPath,
-        libraryId: src.libraryId,
-      });
-    }
-  }
-  return out;
+  const projectSkills = await detectProjectSkillUpdates(projectPath, cache, idx);
+  const userSkills = await detectUserSkillUpdates(cache, idx);
+  return [...projectSkills, ...userSkills];
 }
 
 /** Detect single-file asset updates (commands/agents/workflows/rules/output-styles). */

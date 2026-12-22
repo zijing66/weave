@@ -94,9 +94,11 @@ function rules(): ClassifyRules {
 export function classifyAsset(relPath: string): AssetCategory {
   const p = normalizeRelPath(relPath);
   const r = rules();
-  if (r.mcpFiles.has(p)) return 'mcp';
   if (r.skillRoots.some((root) => p.startsWith(`${root}/`))) return 'skill';
+  // 先认 settings：Codex 的 config.toml 同时是配置档与项目 MCP 落点，
+  // 归 settings（与旧硬编码判据一致）。
   if (r.settingsFiles.has(p)) return 'settings';
+  if (r.mcpFiles.has(p)) return 'mcp';
   for (const { dir, category } of r.dirCategories) {
     if (p.startsWith(`${dir}/`)) return category;
   }

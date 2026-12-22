@@ -649,6 +649,7 @@ export async function handleMarketRoutes(
         },
         index,
       );
+      deps.fingerprintCache?.invalidatePath(project.path);
       sendJson(res, 200, { ok: true, category: body.category, name: body.name, scope: body.scope, harness });
     } catch (e) {
       sendJson(res, 400, { error: e instanceof Error ? e.message : 'Update failed' });
@@ -671,6 +672,7 @@ export async function handleMarketRoutes(
     try {
       const cache = deps.fingerprintCache ?? new FingerprintCache();
       const result = await syncAll(project.path, deps.libraries.list(), cache);
+      cache.invalidatePath(project.path);
       // 插件同步 additive 追加
       let payload: unknown = result;
       try {

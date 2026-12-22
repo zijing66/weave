@@ -114,11 +114,12 @@ export function StagedTile({
       >
         <button
           type="button"
+          disabled={item.state !== 'done' || !item.upload}
           onClick={() => {
             if (item.state === 'done' && item.upload) onOpen(item.upload);
           }}
         className={cn(
-          'relative flex shrink-0 items-center overflow-hidden rounded border bg-neutral-950',
+          'relative flex shrink-0 items-center overflow-hidden rounded border bg-neutral-950 disabled:cursor-default',
           isImage ? 'h-10 w-10 justify-center' : 'h-10 max-w-[10rem] gap-1 px-1.5',
           item.state === 'error'
             ? 'border-red-500/50'

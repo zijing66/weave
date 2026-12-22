@@ -4,6 +4,7 @@ import { openDatabase } from '../../db/db.js';
 import { promptHashOf } from '../../hooks/delivery/ack-gate.js';
 import { HookEventRepository } from '../hook-events.js';
 import { ProjectRepository } from '../projects.js';
+import { SessionRepository } from '../sessions.js';
 
 /** 仪表盘读侧的轻查询：总数 / 某时刻以来计数 / 回填用的逐秒分布。 */
 
@@ -16,6 +17,38 @@ const projectIds = (d: DatabaseSync, paths: string[]): number[] =>
 function insertAt(repo: HookEventRepository, projectId: number, createdAt: string): void {
   repo.insert({ projectId, source: 'claude', eventType: 'PostToolUse', sessionId: 's1', payload: '{}', createdAt });
 }
+
+describe('hook_event_stats', () => {
+  it('插入/批量插入/删除后会话计数与最大事件 id 同步', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const sessions = new SessionRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      sessions.touch('s1', p1!);
+      const a = repo.insert({ projectId: p1!, source: 'claude', eventType: 'SessionStart', sessionId: 's1', payload: '{}' });
+      const [b, c] = repo.insertMany([
+        { projectId: p1!, source: 'claude', eventType: 'UserPromptSubmit', sessionId: 's1', payload: '{}' },
+        { projectId: p1!, source: 'claude', eventType: 'Stop', sessionId: 's1', payload: '{}' },
+      ]);
+      const stat = () =>
+        d.prepare('SELECT n, max_id FROM hook_event_stats WHERE session_id = ?').get('s1') as
+          | { n: number; max_id: number }
+          | undefined;
+      expect(stat()).toEqual({ n: 3, max_id: c });
+      expect(sessions.listWithCounts()[0]).toMatchObject({ eventCount: 3, lastEventType: 'Stop' });
+      d.prepare('DELETE FROM hook_events WHERE id = ?').run(c);
+      expect(stat()).toEqual({ n: 2, max_id: b });
+      expect(sessions.listWithCounts()[0]).toMatchObject({ eventCount: 2, lastEventType: 'UserPromptSubmit' });
+      d.prepare('DELETE FROM hook_events WHERE id IN (?, ?)').run(a, b!);
+      expect(stat()).toBeUndefined();
+      expect(sessions.listWithCounts()[0]).toMatchObject({ eventCount: 0, lastEventType: null });
+      expect(d.prepare('SELECT 1 AS x FROM hook_event_stats WHERE session_id = ?').get('s1')).toBeUndefined();
+    } finally {
+      d.close();
+    }
+  });
+});
 
 describe('dashboard queries', () => {
   it('总数、时间窗计数与逐秒分布（跨项目合并）', () => {

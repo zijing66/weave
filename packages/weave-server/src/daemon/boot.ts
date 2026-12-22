@@ -84,7 +84,7 @@ import { resolveStaticDir } from './static.js';
 import { openPetWindow } from './pet-window.js';
 import { seedBuiltinPets } from './pet-seed.js';
 import { PeerRepository } from '../repositories/peers.js';
-import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath } from '../db/paths.js';
+import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath } from '../db/paths.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
@@ -407,7 +407,21 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   const watch = new WatchService(projects);
   watch.start();
   opts.step?.('watch.start');
-  const fingerprintCache = new FingerprintCache();
+  // 更新检测的目录指纹：持久化 manifest（跨重启复用）+ 独立 worker（同步 fs，
+  // 大技能树不占主线程/libuv 池）+ 短暂 fresh 窗（watcher 事件即时失效）。
+  const fingerprintCache = new FingerprintCache({
+    storePath: getFingerprintIndexPath(),
+    worker: true,
+    freshMs: 2000,
+    onScan: (root, stats) => {
+      if (stats.durationMs >= 1000 || stats.hashed >= 100) {
+        console.log(
+          `[${tag}] fingerprint scan ${root}: ${stats.files} files, ${stats.hashed} hashed, ${stats.reused} reused, ${stats.durationMs}ms`,
+        );
+      }
+    },
+  });
+  const unsubscribeFingerprint = watch.subscribe((e) => fingerprintCache.invalidatePath(e.absPath));
   const {
     updatesRefresher,
     syncScheduler,
@@ -653,6 +667,8 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
       () => launchLiveRefresher.stop(),
       () => syncScheduler?.stop(),
       () => watch.stop(),
+      () => unsubscribeFingerprint(),
+      () => fingerprintCache.close(),
       () => architecture.close(),
     ],
     headlessRunner,

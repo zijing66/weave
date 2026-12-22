@@ -320,11 +320,11 @@ export class HookEventRepository {
     const conds = [
       'session_id = ?',
       "event_type IN ('PreToolUse','PostToolUse')",
-      `(${tools.map(() => 'payload LIKE ?').join(' OR ')})`,
+      `(${tools.map(() => 'substr(payload, 1, 256) LIKE ?').join(' OR ')})`,
     ];
     const params: (string | number)[] = [sessionId, ...tools.map((t) => `%"toolName":"${t}"%`)];
     if (needle) {
-      conds.push('payload LIKE ?');
+      conds.push('substr(payload, 1, 8192) LIKE ?');
       params.push(`%${needle}%`);
     }
     // 扫描窗口（渐进扫描用）：`payload LIKE` 匹配不上索引，行数决定成本——

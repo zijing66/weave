@@ -90,6 +90,7 @@ export class SyncScheduler {
         const report = await detectUpdates(project.path, libs, this.cache, index);
         if (report.available === 0) continue;
         await syncAll(project.path, libs, this.cache, index);
+        this.cache.invalidatePath(project.path);
         await markSynced(project.path, new Date().toISOString());
         this.onSynced?.();
       }

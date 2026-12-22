@@ -163,7 +163,7 @@ export class SessionRepository {
     const stats = new Map<string, { n: number; maxId: number | null }>();
     const statRows = this.db
       .prepare(
-        `SELECT session_id, COUNT(*) AS n, MAX(id) AS max_id FROM hook_events WHERE session_id IN (${ids.map(() => '?').join(',')}) GROUP BY session_id`,
+        `SELECT session_id, n, max_id FROM hook_event_stats WHERE session_id IN (${ids.map(() => '?').join(',')})`,
       )
       .all(...ids) as Array<{ session_id: string; n: number; max_id: number | null }>;
     for (const s of statRows) {

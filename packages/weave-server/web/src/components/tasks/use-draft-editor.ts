@@ -297,19 +297,18 @@ const buildProjectChip = (projectId: string, name: string): HTMLElement => {
 /** 落定引用目标：**多目标**——与 `@` 引用胶囊同构，在触发 `#` 的位置追加一枚，
  *  已有的不摘（一处正文里可以标注多个收件人）。前邻居非空白时先补一个空格
  *  （胶囊粘在字上序列化出 `字#…` 会把标注并进正文）；胶囊后恒补一个空格，
- *  光标停其后（正文接着敲就行）。走 `insertNodesUndoably` 与 `@` 回填同一条
- *  撤销语义（独立撤销步，不并进打字组）。 */
+ *  光标停其后（正文接着敲就行）。走 `insertNodes`：`execCommand('insertHTML')`
+ *  会吞掉片段尾部的空格，胶囊后的分隔空格留不住。 */
 /** 落定的公共尾：前邻居非空白补空格 + 胶囊 + 尾随空格，光标停其后（正文接着敲
- *  就行）。走 `insertNodesUndoably` 与 `@` 回填同一条撤销语义（独立撤销步，不并
- *  进打字组）。会话/项目两枚胶囊共用，`hashRange` 消费一次（那枚 `#` 已被吃掉）。 */
+ *  就行）。会话/项目两枚胶囊共用，`hashRange` 消费一次（那枚 `#` 已被吃掉）。 */
 const insertTargetChip = (chip: HTMLElement): void => {
   const el = draftRef.current;
   if (!el) return;
   const saved = hashRange.current;
-  hashRange.current = null;
   const range = saved && el.contains(saved.startContainer) ? saved : caretInDraft(el);
+  hashRange.current = range && el.contains(range.startContainer) ? range : null;
   const [lead, trail] = chipPad(range);
-  insertNodesUndoably(el, [...lead, chip, ...trail], saved);
+  insertNodes([...lead, chip, ...trail]);
 };
 
 const insertSessionTarget = (sessionId: string, name: string): void => {
@@ -370,6 +369,9 @@ const isChipEdge = (node: Node | null): boolean =>
   node?.nodeType === 1 &&
   CHIP_ATTRS_EDGE.some((a) => (node as HTMLElement).getAttribute(a) != null);
 
+const isTrailingBr = (node: Node | null): boolean =>
+  node?.nodeType === 1 && (node as HTMLElement).tagName === 'BR' && node.parentNode?.lastChild === node;
+
 const edgeChar = (node: Node | null, fromEnd: boolean): string => {
   if (!node) return '';
   if (node.nodeType === TEXT_NODE) {
@@ -389,6 +391,7 @@ const edgeChar = (node: Node | null, fromEnd: boolean): string => {
     }
   } else {
     for (const kid of kids) {
+      if (isTrailingBr(kid)) continue;
       const c = edgeChar(kid, false);
       if (c !== '') return c;
     }
@@ -415,8 +418,10 @@ const neighborChar = (range: Range | null, dir: 'prev' | 'next'): string => {
     if (off < v.length) return v[off] ?? '';
     let sib = c.nextSibling;
     while (sib) {
-      const ch = edgeChar(sib, false);
-      if (ch !== '') return ch;
+      if (!isTrailingBr(sib)) {
+        const ch = edgeChar(sib, false);
+        if (ch !== '') return ch;
+      }
       sib = sib.nextSibling;
     }
     return '';
@@ -430,7 +435,9 @@ const neighborChar = (range: Range | null, dir: 'prev' | 'next'): string => {
     return '';
   }
   for (let i = Math.max(0, off); i < kids.length; i += 1) {
-    const ch = edgeChar(kids[i]!, false);
+    const kid = kids[i]!;
+    if (isTrailingBr(kid)) continue;
+    const ch = edgeChar(kid, false);
     if (ch !== '') return ch;
   }
   return '';

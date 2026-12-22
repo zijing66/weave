@@ -22,6 +22,18 @@ export class WatchCache {
     this.byProject.get(projectPath)?.delete(relPath);
   }
 
+  removeUnder(projectPath: string, relPath: string): void {
+    const bucket = this.byProject.get(projectPath);
+    if (!bucket) return;
+    for (const key of [...bucket.keys()]) {
+      if (key === relPath || key.startsWith(`${relPath}/`)) bucket.delete(key);
+    }
+  }
+
+  has(projectPath: string, relPath: string): boolean {
+    return this.byProject.get(projectPath)?.has(relPath) ?? false;
+  }
+
   list(projectPath: string): AssetEntry[] {
     const bucket = this.byProject.get(projectPath);
     if (!bucket) return [];

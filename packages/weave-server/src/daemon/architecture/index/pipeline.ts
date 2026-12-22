@@ -82,6 +82,7 @@ export async function buildArchitectureSnapshot(
   let runtime: ProviderRuntime | null = null;
   let created = false;
   let snapshotId = opts.snapshotId ?? '';
+  let bulkWal = false;
   try {
     runtime = await resolveProviderRuntime(opts.projectRoot, workspaceId, opts.settings.providers);
     const providerSetHash = providerSetHashOf(runtime.discovery.validated);
@@ -90,7 +91,42 @@ export async function buildArchitectureSnapshot(
     opts.onProgress?.({ stage: 'discover', processed: 0, total: 0 });
     const discovered = await discoverWorkspace(opts.projectRoot);
     opts.signal?.throwIfAborted();
+    const prevCanReuse =
+      opts.mode !== 'full' &&
+      previous !== null &&
+      previous.provider_set_hash === providerSetHash &&
+      previous.config_hash === configHash;
+    if (prevCanReuse && previous.manifest_hash === discovered.manifestHash) {
+      store.touchWorkspace(workspaceId, discovered.git);
+      const raw = previous.stats_json ? (JSON.parse(previous.stats_json) as Partial<SnapshotStats>) : {};
+      const stats: SnapshotStats = {
+        filesDiscovered: 0,
+        filesIndexed: 0,
+        filesParsed: 0,
+        filesFailed: 0,
+        filesSkipped: 0,
+        filesReused: 0,
+        cacheHits: 0,
+        symbols: 0,
+        edges: 0,
+        evidence: 0,
+        truncated: false,
+        peakRssBytes: process.memoryUsage().rss,
+        ...raw,
+        durationMs: Date.now() - startedAt,
+      };
+      return {
+        snapshotId: previous.snapshot_id,
+        status: previous.status === 'partial' ? 'partial' : 'ready',
+        stats,
+        degradedReasons: previous.degraded_reasons_json
+          ? (JSON.parse(previous.degraded_reasons_json) as string[])
+          : [],
+      };
+    }
 
+    db.exec('PRAGMA wal_autocheckpoint = 0');
+    bulkWal = true;
     const createdBuilding = store.createBuilding({
       workspaceId,
       projectId: opts.projectId,
@@ -129,11 +165,6 @@ export async function buildArchitectureSnapshot(
     );
     const aliases = graph.tsconfigAliases;
     const projectContextHash = sha256Hex(JSON.stringify(aliases));
-    const prevCanReuse =
-      opts.mode !== 'full' &&
-      previous !== null &&
-      previous.provider_set_hash === providerSetHash &&
-      previous.config_hash === configHash;
     const prevFileStmt = prevCanReuse
       ? db.prepare(
           'SELECT blob_hash, language, file_status FROM snapshot_files WHERE snapshot_id = ? AND file_path = ?',
@@ -148,90 +179,98 @@ export async function buildArchitectureSnapshot(
 
     const pending: PendingFile[] = [];
     const pendingByProvider = new Map<string, { provider: ValidatedProvider; files: PendingFile[] }>();
+    const CHUNK_SIZE = 25;
     let processed = 0;
-    for (const file of discovered.files) {
+    for (let offset = 0; offset < discovered.files.length; offset += CHUNK_SIZE) {
       opts.signal?.throwIfAborted();
-      processed += 1;
-      if (processed % 50 === 0) {
-        opts.onProgress?.({ stage: 'parse', processed, total: discovered.files.length });
-        await yieldEventLoop();
-      }
-      if (file.status !== 'present') {
-        store.writeDiscoveredFile(snapshotId, file);
-        stats.filesSkipped += 1;
-        continue;
-      }
-      stats.filesIndexed += 1;
-      const extension = path.posix.extname(file.file).toLowerCase();
-      const provider =
-        file.language && runtime
-          ? runtime.activeProviderForLanguage(file.language, extension)
-          : null;
-      const supportedByBuiltin =
-        file.language === 'typescript' || file.language === 'javascript';
-      if (!provider && !supportedByBuiltin) {
-        store.writeDiscoveredFile(snapshotId, file);
-        continue;
-      }
-      if (prevCanReuse && prevFileStmt) {
-        const prevRow = prevFileStmt.get(previous!.snapshot_id, file.file) as
-          | { blob_hash?: string; language?: string | null; file_status?: string }
-          | undefined;
-        if (
-          prevRow &&
-          prevRow.blob_hash === file.blobHash &&
-          prevRow.language === file.language &&
-          prevRow.file_status === 'present'
-        ) {
-          const copied = store.copyFileFromSnapshot(snapshotId, previous!.snapshot_id, file.file);
-          stats.filesReused += 1;
+      const chunk = discovered.files.slice(offset, offset + CHUNK_SIZE);
+      const reusedPaths: string[] = [];
+      store.transaction(() => {
+        for (const file of chunk) {
+          processed += 1;
+          if (file.status !== 'present') {
+            store.writeDiscoveredFile(snapshotId, file);
+            stats.filesSkipped += 1;
+            continue;
+          }
+          stats.filesIndexed += 1;
+          const extension = path.posix.extname(file.file).toLowerCase();
+          const provider =
+            file.language && runtime
+              ? runtime.activeProviderForLanguage(file.language, extension)
+              : null;
+          const supportedByBuiltin =
+            file.language === 'typescript' || file.language === 'javascript';
+          if (!provider && !supportedByBuiltin) {
+            store.writeDiscoveredFile(snapshotId, file);
+            continue;
+          }
+          if (prevCanReuse && prevFileStmt) {
+            const prevRow = prevFileStmt.get(previous!.snapshot_id, file.file) as
+              | { blob_hash?: string; language?: string | null; file_status?: string }
+              | undefined;
+            if (
+              prevRow &&
+              prevRow.blob_hash === file.blobHash &&
+              prevRow.language === file.language &&
+              prevRow.file_status === 'present'
+            ) {
+              reusedPaths.push(file.file);
+              stats.filesReused += 1;
+              continue;
+            }
+          }
+          const providerId = provider?.manifest.id ?? BUILTIN_PROVIDER_ID;
+          const providerVersion = provider?.packageVersion ?? BUILTIN_PROVIDER_VERSION;
+          const protocolVersion = provider?.manifest.protocolVersion ?? BUILTIN_PROTOCOL_VERSION;
+          const cacheKey = analysisCacheKey({
+            contentHash: file.blobHash,
+            providerId,
+            providerVersion,
+            protocolVersion,
+            configHash,
+            language: file.language ?? 'unknown',
+            projectContextHash,
+            workspaceContextHash: 'baseline',
+          });
+          const hit = opts.mode === 'full' ? null : cache.get(cacheKey);
+          if (hit) {
+            try {
+              const parsed = JSON.parse(hit.payloadJson) as ProviderFileResult;
+              if (parsed.file === file.file && parsed.contentHash === file.blobHash) {
+                const written = store.writeDiscoveredFile(snapshotId, file, parsed, providerMetaOf(provider));
+                stats.cacheHits += 1;
+                stats.filesReused += 1;
+                stats.symbols += written.symbols;
+                stats.edges += written.edges;
+                stats.evidence += written.evidence;
+                continue;
+              }
+            } catch {
+              /* bad cache payload falls through to parse */
+            }
+          }
+          const entry: PendingFile = { file, cacheKey, provider };
+          pending.push(entry);
+          if (provider) {
+            const key = provider.manifest.id;
+            let group = pendingByProvider.get(key);
+            if (!group) {
+              group = { provider, files: [] };
+              pendingByProvider.set(key, group);
+            }
+            group.files.push(entry);
+          }
+        }
+        if (reusedPaths.length > 0) {
+          const copied = store.copyFilesFromSnapshot(snapshotId, previous!.snapshot_id, reusedPaths);
           stats.symbols += copied.symbols;
           stats.edges += copied.edges;
           stats.evidence += copied.evidence;
-          continue;
         }
-      }
-      const providerId = provider?.manifest.id ?? BUILTIN_PROVIDER_ID;
-      const providerVersion = provider?.packageVersion ?? BUILTIN_PROVIDER_VERSION;
-      const protocolVersion = provider?.manifest.protocolVersion ?? BUILTIN_PROTOCOL_VERSION;
-      const cacheKey = analysisCacheKey({
-        contentHash: file.blobHash,
-        providerId,
-        providerVersion,
-        protocolVersion,
-        configHash,
-        language: file.language ?? 'unknown',
-        projectContextHash,
-        workspaceContextHash: 'baseline',
       });
-      const hit = opts.mode === 'full' ? null : cache.get(cacheKey);
-      if (hit) {
-        try {
-          const parsed = JSON.parse(hit.payloadJson) as ProviderFileResult;
-          if (parsed.file === file.file && parsed.contentHash === file.blobHash) {
-            const written = store.writeDiscoveredFile(snapshotId, file, parsed, providerMetaOf(provider));
-            stats.cacheHits += 1;
-            stats.filesReused += 1;
-            stats.symbols += written.symbols;
-            stats.edges += written.edges;
-            stats.evidence += written.evidence;
-            continue;
-          }
-        } catch {
-          /* bad cache payload falls through to parse */
-        }
-      }
-      const entry: PendingFile = { file, cacheKey, provider };
-      pending.push(entry);
-      if (provider) {
-        const key = provider.manifest.id;
-        let group = pendingByProvider.get(key);
-        if (!group) {
-          group = { provider, files: [] };
-          pendingByProvider.set(key, group);
-        }
-        group.files.push(entry);
-      }
+      opts.onProgress?.({ stage: 'parse', processed, total: discovered.files.length });
+      await yieldEventLoop();
     }
 
     const degraded = new Set<string>();
@@ -355,6 +394,14 @@ export async function buildArchitectureSnapshot(
     throw err;
   } finally {
     await runtime?.close().catch(() => undefined);
+    if (bulkWal) {
+      try {
+        db.exec('PRAGMA wal_autocheckpoint = 1000');
+        db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+      } catch {
+        /* 缓存库 checkpoint 失败不拦结果，下次提交自会再试 */
+      }
+    }
   }
 }
 

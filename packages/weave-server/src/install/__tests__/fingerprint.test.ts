@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -7,6 +7,7 @@ import {
   maxMtimeDir,
   hashMcpConfig,
   FingerprintCache,
+  type TreeScanStats,
 } from '../fingerprint.js';
 import type { McpServerConfig } from '../installer.js';
 
@@ -129,6 +130,139 @@ describe('FingerprintCache', () => {
       expect(await cache.get(d)).toBe(await hashSkillDir(d));
     } finally {
       rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('incremental scan reuses unchanged file hashes and rehashes only the changed file', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'weave-fpi-'));
+    const scans: TreeScanStats[] = [];
+    const cache = new FingerprintCache({ onScan: (_r, s) => scans.push(s) });
+    try {
+      writeFileSync(join(d, 'a.md'), 'A v1');
+      writeFileSync(join(d, 'b.md'), 'B v1');
+      const h1 = await cache.get(d);
+      expect(scans[0]).toMatchObject({ files: 2, hashed: 2, reused: 0 });
+
+      writeFileSync(join(d, 'a.md'), 'A v2 changed');
+      const h2 = await cache.get(d);
+      expect(h2).not.toBe(h1);
+      expect(scans[1]).toMatchObject({ files: 2, hashed: 1, reused: 1 });
+    } finally {
+      await cache.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('persists the manifest across cache instances and reuses all unchanged hashes', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpp-'));
+    const d = join(base, 'skill');
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'SKILL.md'), '# persisted');
+    const storePath = join(base, 'index.sqlite');
+    try {
+      const scans1: TreeScanStats[] = [];
+      const cache1 = new FingerprintCache({ storePath, onScan: (_r, s) => scans1.push(s) });
+      const h1 = await cache1.get(d);
+      expect(scans1[0]).toMatchObject({ hashed: 1, reused: 0 });
+      await cache1.close();
+
+      const scans2: TreeScanStats[] = [];
+      const cache2 = new FingerprintCache({ storePath, onScan: (_r, s) => scans2.push(s) });
+      const h2 = await cache2.get(d);
+      await cache2.close();
+      expect(h2).toBe(h1);
+      expect(scans2[0]).toMatchObject({ files: 1, hashed: 0, reused: 1 });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('coalesces concurrent get calls for the same directory', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'weave-fpsf-'));
+    let scans = 0;
+    const cache = new FingerprintCache({ onScan: () => scans++ });
+    try {
+      writeFileSync(join(d, 'SKILL.md'), '# one');
+      const hashes = await Promise.all([cache.get(d), cache.get(d), cache.get(d)]);
+      expect(new Set(hashes).size).toBe(1);
+      expect(scans).toBe(1);
+    } finally {
+      await cache.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('canonicalizes symlinks/junctions so the same real directory reuses one entry', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpl-'));
+    const real = join(base, 'real');
+    const link = join(base, 'link');
+    mkdirSync(real, { recursive: true });
+    writeFileSync(join(real, 'SKILL.md'), '# linked');
+    try {
+      symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      rmSync(base, { recursive: true, force: true });
+      return;
+    }
+    let scans = 0;
+    const cache = new FingerprintCache({ freshMs: 10_000, onScan: () => scans++ });
+    try {
+      const h1 = await cache.get(real);
+      const h2 = await cache.get(link);
+      expect(h2).toBe(h1);
+      expect(scans).toBe(1);
+    } finally {
+      await cache.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('invalidatePath drops the fresh window when a watched file changes', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'weave-fpv-'));
+    const cache = new FingerprintCache({ freshMs: 60_000 });
+    try {
+      const file = join(d, 'SKILL.md');
+      writeFileSync(file, '# v1');
+      const h1 = await cache.get(d);
+      writeFileSync(file, '# v2 changed');
+      cache.invalidatePath(file);
+      const h2 = await cache.get(d);
+      expect(h2).not.toBe(h1);
+    } finally {
+      await cache.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('runs scans in the dedicated worker and matches the in-process digest', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpw-'));
+    const d = join(base, 'skill');
+    mkdirSync(join(d, 'scripts'), { recursive: true });
+    writeFileSync(join(d, 'SKILL.md'), '# worker');
+    writeFileSync(join(d, 'scripts', 'run.py'), 'print(1)');
+    const cache = new FingerprintCache({ worker: true, storePath: join(base, 'index.sqlite') });
+    try {
+      const h = await cache.get(d);
+      expect(h).toBe(await hashSkillDir(d));
+    } finally {
+      await cache.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('rebuilds a corrupt persisted store instead of failing the scan', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpc3-'));
+    const d = join(base, 'skill');
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'SKILL.md'), '# recover');
+    const storePath = join(base, 'index.sqlite');
+    writeFileSync(storePath, 'not a sqlite database');
+    const cache = new FingerprintCache({ storePath });
+    try {
+      expect(await cache.get(d)).toBe(await hashSkillDir(d));
+    } finally {
+      await cache.close();
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

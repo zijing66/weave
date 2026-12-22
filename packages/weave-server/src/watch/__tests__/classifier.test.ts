@@ -19,6 +19,7 @@ describe('classifyAsset', () => {
     ['.mcp.json', 'mcp'],
     ['.claude/settings.json', 'settings'],
     ['.claude/settings.local.json', 'settings'],
+    ['.codex/config.toml', 'settings'],
     ['.claude/skills/foo/SKILL.md', 'skill'],
     ['.codex/skills/foo/SKILL.md', 'skill'],
     ['.agents/skills/foo/SKILL.md', 'skill'],

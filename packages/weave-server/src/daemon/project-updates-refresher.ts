@@ -20,6 +20,8 @@ export class ProjectUpdatesRefresher {
   private lastAt = 0;
   /** 重算要读盘/算指纹，防重入（并发重算会让快照乱序到达）。 */
   private running = false;
+  /** 运行中被触发：结束后补跑一次（合并成一拍，不能直接丢）。 */
+  private pending: { ignoreSubscribers: boolean } | null = null;
 
   constructor(
     /** 现算一份每项目更新摘要（含 0/false）；失败应 throw，由本类吞掉。 */
@@ -38,7 +40,10 @@ export class ProjectUpdatesRefresher {
 
   /** 显式对账（用户动作/同步落地）：无视「没人看」判定，仍只在值变化时推。 */
   async refreshNow(ignoreSubscribers = false): Promise<void> {
-    if (this.running) return;
+    if (this.running) {
+      this.pending = { ignoreSubscribers: (this.pending?.ignoreSubscribers ?? false) || ignoreSubscribers };
+      return;
+    }
     if (!ignoreSubscribers && !this.shouldRun()) return;
     this.running = true;
     try {
@@ -53,6 +58,11 @@ export class ProjectUpdatesRefresher {
       // 扫描失败不推不抛：角标保持旧值，下一次触发自会重试。
     } finally {
       this.running = false;
+      if (this.pending) {
+        const next = this.pending;
+        this.pending = null;
+        void this.refreshNow(next.ignoreSubscribers);
+      }
     }
   }
 
