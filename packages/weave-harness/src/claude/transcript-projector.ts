@@ -6,6 +6,7 @@ import type {
 } from '../driver.js';
 import { capFields } from '../shared/json-cap.js';
 import { assistantTextOf } from './narration.js';
+import { recapOfEntry } from './recap.js';
 import { splitMcpToolName } from './widgets.js';
 import { commandArgsOf, isLocalBuiltinCommand } from './commands.js';
 import {
@@ -23,6 +24,7 @@ const N_TYPE_ASSISTANT = Buffer.from('"type":"assistant"');
 const N_ROLE_ASSISTANT = Buffer.from('"role":"assistant"');
 const N_TYPE_USER = Buffer.from('"type":"user"');
 const N_TYPE_SYSTEM = Buffer.from('"type":"system"');
+const N_AWAY_SUMMARY = Buffer.from('"subtype":"away_summary"');
 const N_TYPE_ATTACHMENT = Buffer.from('"type":"attachment"');
 const N_TYPE_TEXT = Buffer.from('"type":"text"');
 const N_TOOL_USE = Buffer.from('"tool_use"');
@@ -124,6 +126,22 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
       this.applyRewind(seq, before, out);
     } else {
       noteRewindChainLineBuf(this.rewind, buf);
+    }
+
+    if (buf.includes(N_TYPE_SYSTEM) && buf.includes(N_AWAY_SUMMARY)) {
+      const entry = entryOf();
+      if (entry) {
+        const recap = recapOfEntry(entry);
+        if (recap) {
+          out.facts.push({
+            kind: 'recap',
+            key: recap.uuid ?? `recap-${seq}`,
+            bornSeq: seq,
+            at: recap.at,
+            payload: { text: recap.text, ...(recap.uuid ? { uuid: recap.uuid } : {}) },
+          });
+        }
+      }
     }
 
     if (isUser && !isToolResult && buf.includes(N_TURN_ORIGIN)) {
@@ -271,9 +289,16 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
         });
         if (mark.boundaryAt === null) {
           out.retire.push({ kind: 'narration', atTo: mark.at, retiredSeq: seq });
+          out.retire.push({ kind: 'recap', atTo: mark.at, retiredSeq: seq });
         } else if (mark.boundaryAt < mark.at) {
           out.retire.push({
             kind: 'narration',
+            atFrom: mark.boundaryAt,
+            atTo: mark.at,
+            retiredSeq: seq,
+          });
+          out.retire.push({
+            kind: 'recap',
             atFrom: mark.boundaryAt,
             atTo: mark.at,
             retiredSeq: seq,

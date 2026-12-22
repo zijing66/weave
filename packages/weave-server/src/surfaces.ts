@@ -16,6 +16,7 @@ import {
   type PluginStateSurface,
   type PluginSurface,
   type PromptOriginsSurface,
+  type RecapSurface,
   type ResumeCommandSpec,
   type RewindSurface,
   type SessionTitleSurface,
@@ -187,6 +188,11 @@ export function promptOriginsSurfaceFor(harness: Harness): PromptOriginsSurface 
 /** 按 harness 取旁白面；null = 该 harness 的中间输出无处可取（对话里只有每轮收尾那句）。 */
 export function narrationSurfaceFor(harness: Harness): NarrationSurface | null {
   return registry.get(harness)?.narration ?? null;
+}
+
+/** 按 harness 取会话 recap 面；null = 该 harness 无自动回顾。 */
+export function recapSurfaceFor(harness: Harness): RecapSurface | null {
+  return registry.get(harness)?.recap ?? null;
 }
 
 /** 按 harness 取转录探测面；null = 该 harness 无转录事实探测。 */

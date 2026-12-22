@@ -7,6 +7,7 @@ import {
   commandsSurfaceFor,
   editSurfaceFor,
   narrationSurfaceFor,
+  recapSurfaceFor,
   rewindSurfaceFor,
   usageSurfaceFor,
 } from '../../../surfaces.js';
@@ -129,6 +130,30 @@ export async function handleSessionReadRoutes(
     }
     const narration = await surface.sessionNarration({ sessionId, transcriptPath });
     sendJson(res, 200, { supported: narration !== null, narration });
+    return true;
+  }
+
+  // ---- 会话 recap：宿主自动生成的最近一条回顾（claude = away_summary）----
+  const recapMatch = pathname.match(/^\/sessions\/([^/]+)\/recap$/);
+  if (recapMatch && req.method === 'GET') {
+    const sessionId = decodeURIComponent(recapMatch[1]!);
+    if (!projectOfSession(res, deps, sessionId)) return true;
+    const src = latestHarnessOf(deps, sessionId);
+    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const stored = src && deps.transcriptStore
+      ? await deps.transcriptStore.recap(sessionId, src, transcriptPath)
+      : undefined;
+    if (stored !== undefined) {
+      sendJson(res, 200, { supported: true, recap: stored });
+      return true;
+    }
+    const surface = src ? recapSurfaceFor(src) : null;
+    if (!surface) {
+      sendJson(res, 200, { supported: false, recap: null });
+      return true;
+    }
+    const recap = await surface.sessionRecap({ sessionId, transcriptPath });
+    sendJson(res, 200, { supported: true, recap });
     return true;
   }
 

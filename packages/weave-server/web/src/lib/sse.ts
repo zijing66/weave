@@ -1,4 +1,4 @@
-import { api } from './api';
+import { api, type SessionRecap } from './api';
 import { authState, recheckAuth, subscribeAuth } from './auth';
 import { parseWindowName } from '../components/popup/core/policy';
 import type { NarrationSeg } from '../components/tasks/conv-model';
@@ -78,6 +78,8 @@ export interface HookFrame {
   /** narration.updated 帧：增量监视从转录新字节里认出的段（按稳定键并进对话
    *  entries；claude 带 uuid/turnIndex/tokens，codex 只有 at/text）。 */
   segs?: NarrationSeg[];
+  /** recap.updated 帧：宿主生成的最新一条会话回顾（整条替换）。 */
+  recap?: SessionRecap;
   /** message.* 帧：投递行的管道 id（就地改那一行，不等全量重拉）。 */
   messageId?: string;
   /** message.opening 帧：这一步要拉起的判死会话（目标会话 + 正文引用的会话）。 */

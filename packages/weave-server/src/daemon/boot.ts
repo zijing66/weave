@@ -18,7 +18,7 @@ import { PluginStateRepository } from '../repositories/plugin-states.js';
 import { SessionRepository } from '../repositories/sessions.js';
 import { createRuntimeRegistry, onInitProbePersisted, probeInit, seedInitProbe } from '@weavecode/harness';
 import { isHarness } from '@weavecode/core';
-import { narrationSurfaceFor } from '../surfaces.js';
+import { narrationSurfaceFor, recapSurfaceFor } from '../surfaces.js';
 import { createDaemonRefreshers } from './boot-refreshers.js';
 import { createDaemonEngines } from './boot-engines.js';
 import { createBackgroundBoot } from './boot-background.js';
@@ -354,6 +354,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     (harness) => (isHarness(harness) ? narrationSurfaceFor(harness) : null),
     (sessionId) => sessionProbe.transcriptPathOf(sessionId),
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
+    (harness) => (isHarness(harness) ? recapSurfaceFor(harness) : null),
   );
   // claude 命令面的内置 skill 探针：落盘账回灌（重启后首拍免 9s 重探），空账
   // 后台探一次。探到新账经 persist 口落盘——cache 档账面，丢了回落快照清单。

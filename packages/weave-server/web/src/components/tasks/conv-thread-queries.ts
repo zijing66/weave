@@ -93,6 +93,7 @@ export const convKeys = {
   answers: (sessionId: string) => ['conv', sessionId, 'answers'] as const,
   narration: (sessionId: string) => ['conv', sessionId, 'narration'] as const,
   rewinds: (sessionId: string) => ['conv', sessionId, 'rewinds'] as const,
+  recap: (sessionId: string) => ['conv', sessionId, 'recap'] as const,
 };
 
 /** 最新一页（可限定 beforeId 截止到水位线）：页尾落在叠层中间就往前补拉，
@@ -406,6 +407,22 @@ export function useConvLiveQuery(deps: { projectId: number; sessionId: string; h
  *  刷新恰逢 daemon 热重启时首拉失败，此后会话若没有新 hook 事件就永远不再
  *  拉，气泡永久缺失（2026-12-03 用户实测）。本失败段 5s 后补一记（窗口数秒
  *  级；成功即复位，不指数、不无限），与事件侧的三条自愈路对齐。 */
+export function useConvRecapQuery(sessionId: string) {
+  return useQuery({
+    queryKey: convKeys.recap(sessionId),
+    queryFn: async ({ signal }) => {
+      const t = withTimeout(signal, CONV_HISTORY_TIMEOUT_MS);
+      try {
+        return await api.sessionRecap(sessionId, t.signal);
+      } finally {
+        t.dispose();
+      }
+    },
+    retry: 1,
+    retryDelay: 5000,
+  });
+}
+
 export function useConvNarrationQuery(sessionId: string) {
   const query = useQuery({
     queryKey: convKeys.narration(sessionId),

@@ -156,6 +156,13 @@ export interface AnswerPick {
   text?: string;
 }
 
+/** 会话最近一条 recap（宿主自动生成的回顾；无 / 读不到 = null）。 */
+export interface SessionRecap {
+  at: string | null;
+  text: string;
+  uuid?: string;
+}
+
 /** mirror of `PendingQuestionEntry`（GET /messaging/questions 行）。 */
 export interface PendingQuestionEntry {
   sessionId: string;
@@ -274,6 +281,12 @@ export const messageApi = {
     if (!res.ok) throw new Error(await errorText(res));
     return { ok: true, local: true };
   },
+  /** 会话最近一条 recap（宿主自动生成的回顾；无该面 / 无内容 = null）。 */
+  sessionRecap: (sessionId: string, signal?: AbortSignal): Promise<SessionRecap | null> =>
+    apiFetch<{ supported: boolean; recap: SessionRecap | null }>(
+      `/sessions/${encodeURIComponent(sessionId)}/recap`,
+      signal ? { signal } : undefined,
+    ).then((r) => r.recap),
   /** 旁白：模型在一轮里的全部 assistant 正文（转录里认的；无该面 / 读不到 = null）。 */
   sessionNarration: (sessionId: string, signal?: AbortSignal): Promise<NarrationSeg[] | null> =>
     apiFetch<{ supported: boolean; narration: NarrationSeg[] | null }>(

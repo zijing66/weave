@@ -1,8 +1,8 @@
 # 接入可行性评分模板
 
-> 配套 skill §3 第 7 步。开评时**复制本文件两张表**到 `docs/HARNESS-ONBOARDING-SCORE.md`（或新评分文档），每接入/评估一个 harness 加一列。槽行序 = `driver.ts` 的 `HarnessCapability` 唯一清单（现 24 槽）；面清单变更时按 skill「联动维护」条款同步行集与分母。
+> 配套 skill §3 第 7 步。开评时**复制本文件两张表**到 `docs/HARNESS-ONBOARDING-SCORE.md`（或新评分文档），每接入/评估一个 harness 加一列。槽行序 = `driver.ts` 的 `HarnessCapability` 唯一清单（现 25 槽）；面清单变更时按 skill「联动维护」条款同步行集与分母。
 
-## 表 A：逐槽评分（唯一评分表，满分 = 槽数 × 2，现 48）
+## 表 A：逐槽评分（唯一评分表，满分 = 槽数 × 2，现 50）
 
 > 每格 = `分 | 依据`。分数：2=实测可用、1=有替代路径/未实测、0=缺失或不可达。**非 2 分必附证据与分级**（【实】实测 /【计】调研推定 /【未】未取证），0 分必须给「哪个命令、什么报错」。未接入的 harness 也全表评：装上试跑过的槽记实测证据，装不上的按调研取证（**官方文档 > 安装文件 > 网络搜索**，冲突以高优为准、冲突本身记进证据）。messaging 类「不支持也是面」的槽：全 null + unsupportedReasons = 1 分显式缺席，不是 0。
 
@@ -32,7 +32,8 @@
 | 22 | activity | 会话活动（七类运行态） | | | |
 | 23 | usage | 用量 | | | |
 | 24 | widgets | MCP App widget 载体（SEP-1865） | | | |
-| | **合计** | | **/48** | **/48** | **/48** |
+| 25 | recap | 会话自动回顾（最近一条） | | | |
+| | **合计** | | **/50** | **/50** | **/50** |
 
 关键槽判据速查（其余槽见 slots.md）：init = InitTemplate 可物化；events = 事件词表可归一（hook 域 + 转录兜底）；resume = `--resume` 类语义存在且续跑不重置模型/模式；detect = 独有 markers 可认不撞名；capture = hooks 声明可写且 trust 闸可通过；logs = 拉取式兜底可行（与 capture 部分让位）；liveness = pid 注册表/锁/spawn 自记至少一条；messaging = 程序化输入通道存在（全 null = 1）；narration = 转录行文法可解析（含 cwd 判据）；provision = 免交互认证或引导流可覆盖；config = 配置词表可派生。
 

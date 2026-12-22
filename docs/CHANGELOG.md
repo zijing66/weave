@@ -6,6 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **会话 recap 顶部跑马灯**：新增 `recap` 能力槽；claude 自动读取转录最近一条 `away_summary` 并剥掉 `/config` 提示后缀，经 `GET /sessions/:id/recap` 与 `recap.updated` SSE 下发；对话区顶部以 `※ recap:` 单行跑马灯展示最新一条（复用 `MarqueeText`，无回顾不占位）。其他 harness 实现 `RecapSurface` 即可接入。
 - **MCP Apps 实时卡片宿主**：对话里的 MCP App widget 支持标准 MCP Apps JSON-RPC 桥（`ui/initialize` / `tools/call` / `ui/notifications/*`，协议 `2026-01-26`），保留既有 `window.openai` 与 `widget-*` 兼容；解析 `_meta.ui.cardTools` 授权卡片工具调用、把资源 `_meta.ui.csp.connectDomains` 写入 iframe CSP；修复 Claude 转录下划线工具名与 MCP server 点号工具名的匹配。**实时卡片移入右侧固定面板**：顶部浏览器式一级 tab（会话活动 / 实时卡片，动态显示活动与卡片数量），实时卡片 tab 内再开多枚卡片页签（`server / tool` 标题、可关闭、同一时刻只挂一枚 iframe）；气泡只保留「实时卡片」 cyan tag（点击可打开右栏卡片）与过滤栏活动按钮/右栏 tab 共用的会话活动、实时卡片数量 tag（活跃/非空着色，空闲置灰），旧的卡内展开/懒挂载逻辑移除。验证目标会话 `MCP服务验证-176`（`vxdock-176` 串口 realtime 卡片）：iframe 初始化、`serial.channels.list` 等工具调用与 CSP `ws://…:3912x` 放行均通过。
 - **架构面板**：dashboard 新增「架构」分类卡（已批准模块计数/待审提案徽标）与三视图——总览（索引/指标/Provider/覆盖度/健康摘要）、结构与依赖（ECharts Treemap/Sunburst/依赖热力矩阵，移动端表格回落）、知识审阅（提案 Accept/Reject/Edit/Defer、例外授予/撤销）；全局设置新增架构分析段（启用开关、缓存位置、Provider 路径/禁用、语义审查开关）。
 - **架构治理后端**：支持 Module/Contract/Rule/Proposal/Exception 知识 YAML（CAS 原子写、docRef 校验、提案审批/例外状态机）与 5 条确定性规则（core 零外向依赖、web type-only、harness 无硬编码分支、SSE 单通道、MCP 注册闭环）；weave 仓库内置 5 条规则以 `proposed` 状态提交，经审批后才生效；新增治理 REST（modules/contracts/rules/proposals/review/check/violations/exceptions/coverage）。

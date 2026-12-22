@@ -1,6 +1,6 @@
 import { openSync, readSync, closeSync, statSync } from 'node:fs';
 import type { HookEventBus } from '../hooks/bus.js';
-import type { NarrationSurface, NarrationText } from '@weavecode/harness';
+import type { NarrationSurface, NarrationText, RecapSurface, SessionRecap } from '@weavecode/harness';
 import { getNarrationCursorsPath } from '../db/paths.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 
@@ -39,6 +39,13 @@ export interface NarrationUpdatedFrame {
   at: string;
 }
 
+export interface RecapUpdatedFrame {
+  kind: 'recap.updated';
+  sessionId: string;
+  recap: SessionRecap;
+  at: string;
+}
+
 export class NarrationWatcher {
   private readonly cursors = new Map<string, Cursor>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -49,6 +56,7 @@ export class NarrationWatcher {
     private readonly surfaceOf: (harness: string) => NarrationSurface | null,
     private readonly pathOf: (sessionId: string) => string | null,
     private readonly harnessOf: (sessionId: string) => string | null,
+    private readonly recapSurfaceOf: (harness: string) => RecapSurface | null = () => null,
   ) {
     const loaded = readJsonLedger<Record<string, Cursor>>(getNarrationCursorsPath());
     if (loaded && typeof loaded === 'object') {
@@ -104,12 +112,14 @@ export class NarrationWatcher {
     return surface.createLineParser?.() ?? surface.lineParser ?? null;
   }
 
-  /** 一拍：增量读该会话转录的新增字节，新段广播。 */
+  /** 一拍：增量读该会话转录的新增字节，新段与 recap 广播。 */
   private async pump(sessionId: string): Promise<void> {
     const harness = this.harnessOf(sessionId);
     const surface = harness ? this.surfaceOf(harness) : null;
+    const recapSurface = harness ? this.recapSurfaceOf(harness) : null;
     const path = this.pathOf(sessionId);
-    if (!surface || (!surface.createLineParser && !surface.lineParser) || !path) return;
+    if ((!surface || (!surface.createLineParser && !surface.lineParser)) && !recapSurface?.lineParser) return;
+    if (!path) return;
     let size: number;
     try {
       size = statSync(path).size;
@@ -153,10 +163,17 @@ export class NarrationWatcher {
     this.persistCursors();
     const segs: NarrationText[] = [];
     const parser = cur.parser ?? this.statefulParser(surface);
-    if (!parser) return;
+    const recapParser = recapSurface?.lineParser ?? null;
+    let recap: SessionRecap | null = null;
     for (const line of lines) {
-      const seg = parser(line);
-      if (seg) segs.push(seg);
+      if (parser) {
+        const seg = parser(line);
+        if (seg) segs.push(seg);
+      }
+      if (recapParser) {
+        const next = recapParser(line);
+        if (next) recap = next;
+      }
     }
     if (segs.length > 0) {
       this.bus.emit({
@@ -165,6 +182,14 @@ export class NarrationWatcher {
         segs,
         at: new Date().toISOString(),
       } satisfies NarrationUpdatedFrame);
+    }
+    if (recap) {
+      this.bus.emit({
+        kind: 'recap.updated',
+        sessionId,
+        recap,
+        at: new Date().toISOString(),
+      } satisfies RecapUpdatedFrame);
     }
   }
 }

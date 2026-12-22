@@ -67,15 +67,18 @@ export function useConvPanelLayout(deps: {
   const [actH, setActH] = useState<number>(() => pctOf(localStorage.getItem(ACT_H_KEY), 35));
   const actGrip = useRef<{ x: number; y: number; w: number; h: number; pw: number; ph: number } | null>(null);
   const onActGripDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    const panel = panelRef.current?.getBoundingClientRect();
-    const aside = (e.currentTarget.parentElement as HTMLElement | null)?.getBoundingClientRect();
+    const asideEl = e.currentTarget.parentElement as HTMLElement | null;
+    const aside = asideEl?.getBoundingClientRect();
+    // 百分比基准是 flex 容器 .conv-activity-split 的内容盒（不是带 padding 的面板壳），
+    // 否则换算值在窄拖拽里对不上 CSS 实际宽度而出现死区。
+    const split = asideEl?.parentElement?.getBoundingClientRect();
     actGrip.current = {
       x: e.clientX,
       y: e.clientY,
       w: aside?.width ?? 0,
       h: aside?.height ?? 0,
-      pw: panel?.width ?? 1,
-      ph: panel?.height ?? 1,
+      pw: split?.width ?? 1,
+      ph: split?.height ?? 1,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };

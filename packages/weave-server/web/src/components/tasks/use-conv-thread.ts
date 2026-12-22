@@ -46,6 +46,7 @@ import {
   useConvLiveQuery,
   useConvMessagesQuery,
   useConvNarrationQuery,
+  useConvRecapQuery,
   useConvNewestQuery,
   useConvWatermarkQuery,
   withTimeout,
@@ -287,6 +288,7 @@ export function useConvThread(deps: {
   const { messages, setMessages, refreshMessages, error: messagesError } = useConvMessagesQuery(sessionId);
   const { liveEvents, absorbLive, resetLive, refreshLive } = useConvLiveQuery({ projectId, sessionId, harness });
   const narrationQuery = useConvNarrationQuery(sessionId);
+  const recapQuery = useConvRecapQuery(sessionId);
 
   useEffect(() => {
     const data = newestQuery.data;
@@ -362,6 +364,7 @@ export function useConvThread(deps: {
       void queryClient.invalidateQueries({ queryKey: convKeys.messages(sessionId), exact: true });
       void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
       void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: convKeys.recap(sessionId), exact: true });
       void syncLive();
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -377,6 +380,7 @@ export function useConvThread(deps: {
       subscribeSseConnection(() => {
         if (!sseConnected()) return;
         void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
+        void queryClient.invalidateQueries({ queryKey: convKeys.recap(sessionId), exact: true });
         // 首屏页首拉若撞上 daemon 重启窗口失败（retry:false），重连沿补拉自愈——
         // 否则空闲会话没有新帧触发重拉，entries 恒空、蒙版一直不揭。
         void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
@@ -423,6 +427,7 @@ export function useConvThread(deps: {
           // 轮边界无条件补采（兜底压缩换文件等游标作废的场景）；轮中间的增量
           // 已由 narration.updated 帧推送（见下方订阅），不再节流重拉。
           void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
+          void queryClient.invalidateQueries({ queryKey: convKeys.recap(sessionId), exact: true });
           if (!convDirty) break;
         }
         convBusy = false;
@@ -518,6 +523,14 @@ export function useConvThread(deps: {
     }, ['narration.updated']);
     return off;
   }, [mergeNarration, sessionId]);
+
+  useEffect(() => {
+    const off = subscribeHook((f) => {
+      if (f.kind !== 'recap.updated' || f.sessionId !== sessionId || !f.recap) return;
+      queryClient.setQueryData(convKeys.recap(sessionId), f.recap);
+    }, ['recap.updated']);
+    return off;
+  }, [queryClient, sessionId]);
 
   // 档位快照帧（`/effort` 在 hook 域零事件，SSE 开闭轮那两条路全不通）：本会话的
   // 档位变了 = 转录里落了新的命令执行行（命令回显读的就是转录）——补一拍
@@ -725,6 +738,7 @@ export function useConvThread(deps: {
   }, [queryClient, sessionId]);
   const reloadRewinds = useCallback(async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: convKeys.rewinds(sessionId), exact: true });
+    await queryClient.invalidateQueries({ queryKey: convKeys.recap(sessionId), exact: true });
   }, [queryClient, sessionId]);
 
   return {
@@ -734,6 +748,7 @@ export function useConvThread(deps: {
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error, setError,
     widgets: aux.widgets,
+    recap: recapQuery.data ?? null,
     threadRef: scroll.threadRef, contentRef: scroll.contentRef,
     stick: scroll.stick, atBottom: scroll.atBottom, lastScroll: scroll.lastScroll,
     lastAnchor: scroll.lastAnchor, restoreAnchor: scroll.restoreAnchor, anchorAtTop: scroll.anchorAtTop,

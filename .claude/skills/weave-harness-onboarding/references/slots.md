@@ -1,4 +1,4 @@
-# weave 24 槽逐槽接入规则
+# weave 25 槽逐槽接入规则
 
 新 harness 接入时逐槽判定：这个槽**要不要实现、实现到什么深度、坑在哪**。
 每槽给三样：**判定**（什么事实决定做不做）/ **实现要点**（照哪个参照、接口形状关键项）/ **坑**（实测踩过的）。
@@ -120,6 +120,11 @@
 ### usage
 
 - **判定**：转录/输出里有每轮 token 计量条目？headless JSON 带 usage（agy）或转录 message.usage（claude）→ 实现；无 → 缺席。
+
+### recap
+
+- **判定**：宿主是否自动产出会话回顾（如 claude 转录 `system/away_summary`）→ 实现 `RecapSurface`（只回最近一条）；无 → 缺席。
+- **要点**：解析/清理本周宿主的格式归 harness；server 经 `GET /sessions/:id/recap` 读、`recap.updated` SSE 推增量；web 对话顶部单行 `※ recap:` 跑马灯，无内容不摆。回退若应淘汰旧回顾，由 projector 的退休操作处理（或 surface 自行按当前分支取）。
 
 ### statusline / edits / images / activity / rewind / widgets
 

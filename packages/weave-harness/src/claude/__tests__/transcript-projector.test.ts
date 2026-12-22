@@ -92,6 +92,17 @@ describe('ClaudeTranscriptProjector', () => {
     feed(
       p,
       {
+        type: 'system',
+        subtype: 'away_summary',
+        uuid: 'r1',
+        timestamp: '2026-01-01T00:00:06.500Z',
+        content: '上一轮摘要 (turn off recaps in /config)',
+      },
+      o,
+    );
+    feed(
+      p,
+      {
         type: 'user',
         uuid: 'u5',
         timestamp: '2026-01-01T00:00:07.000Z',
@@ -133,6 +144,11 @@ describe('ClaudeTranscriptProjector', () => {
     expect(o.facts.find((f) => f.kind === 'command_output')).toMatchObject({
       payload: { output: 'done' },
     });
+    expect(o.facts.find((f) => f.kind === 'recap')).toMatchObject({
+      key: 'r1',
+      at: '2026-01-01T00:00:06.500Z',
+      payload: { text: '上一轮摘要', uuid: 'r1' },
+    });
     expect(o.facts.find((f) => f.kind === 'prompt_origin')).toMatchObject({
       key: 'pid1',
       payload: { promptId: 'pid1', origin: 'scheduled' },
@@ -166,6 +182,38 @@ describe('ClaudeTranscriptProjector', () => {
           kind: 'narration',
           atFrom: '2026-01-01T00:00:00.000Z',
           atTo: '2026-01-01T00:00:04.000Z',
+          retiredSeq: 5,
+        },
+      ]),
+    );
+  });
+
+  it('retires recap on rewind', () => {
+    const p = new ClaudeTranscriptProjector();
+    const o = out();
+    feed(p, humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'), o);
+    feed(p, assistantText('a1', '2026-01-01T00:00:01.000Z', 'answer one'), o);
+    feed(
+      p,
+      {
+        type: 'system',
+        subtype: 'away_summary',
+        uuid: 'r1',
+        timestamp: '2026-01-01T00:00:01.500Z',
+        content: '旧摘要 (turn off recaps in /config)',
+      },
+      o,
+    );
+    feed(p, humanPrompt('p2', '2026-01-01T00:00:02.000Z', 2, 'two'), o);
+    o.facts.length = 0;
+    o.retire.length = 0;
+    feed(p, humanPrompt('p3', '2026-01-01T00:00:03.000Z', 1, 'again'), o);
+    expect(o.retire).toEqual(
+      expect.arrayContaining([
+        {
+          kind: 'recap',
+          atFrom: '2026-01-01T00:00:00.000Z',
+          atTo: '2026-01-01T00:00:03.000Z',
           retiredSeq: 5,
         },
       ]),

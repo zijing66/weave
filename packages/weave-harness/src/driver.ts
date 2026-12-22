@@ -9,6 +9,7 @@ import type { StatuslineSurface } from './driver/statusline.js';
 import type { ConfigSurface } from './driver/config.js';
 import type { EditsSurface, UsageSurface } from './driver/edits.js';
 import type { WidgetsSurface, ImagesSurface, PromptOriginsSurface, NarrationSurface } from './driver/widgets.js';
+import type { RecapSurface } from './driver/recap.js';
 import type { CommandsSurface, ProvisionSurface } from './driver/commands.js';
 import type { LivenessSurface } from './driver/liveness.js';
 import type { RewindSurface } from './driver/rewind.js';
@@ -48,7 +49,8 @@ export type HarnessCapability =
   | 'rewind'
   | 'activity'
   | 'usage'
-  | 'widgets';
+  | 'widgets'
+  | 'recap';
 
 /** 单个 harness 的驱动：id/displayName 必填，能力槽按批次补齐。 */
 export interface HarnessDriver {
@@ -79,6 +81,7 @@ export interface HarnessDriver {
   activity?: ActivitySurface;
   usage?: UsageSurface;
   widgets?: WidgetsSurface;
+  recap?: RecapSurface;
   /** 不入 capabilities 清单——无 web 面，消费点仅 server 两处（dispatcher diff 采纳 / PATCH rename RPC）。 */
   titles?: SessionTitleSurface;
   /** 不入 capabilities 清单——无 web 面，消费点仅编排引擎的记忆出口（memory-exit 分发）。 */
@@ -154,6 +157,7 @@ export * from './driver/statusline.js';
 export * from './driver/config.js';
 export * from './driver/edits.js';
 export * from './driver/widgets.js';
+export * from './driver/recap.js';
 export * from './driver/commands.js';
 export * from './driver/liveness.js';
 export * from './driver/rewind.js';

@@ -132,6 +132,7 @@ export type HookBusMessage =
   | { kind: 'sideQuestion.answered'; sessionId: string; sideQuestionId: number; at: string }
   // ---- 旁白域：增量监视从转录新字节里认出的段（web 增量 append，不重拉） ----
   | { kind: 'narration.updated'; sessionId: string; segs: Array<{ at: string | null; text: string }>; at: string }
+  | { kind: 'recap.updated'; sessionId: string; recap: { at: string | null; text: string; uuid?: string }; at: string }
   // ---- 首页仪表盘：连接时流式下发历史（分块），此后只在有事件时推增量 ----
   | {
       kind: 'dashboard.totals';

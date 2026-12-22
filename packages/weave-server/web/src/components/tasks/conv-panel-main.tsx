@@ -36,6 +36,7 @@ import { ConvFilterBar } from './conv-filter-bar';
 import { ConvThreadView } from './conv-thread-view';
 import { ConvComposer } from './conv-composer';
 import { ConvSelectToolbar } from './conv-select-toolbar';
+import { MarqueeText } from './conv-widgets';
 
 /** 对话面板主列：终端覆盖层、过滤行、气泡区、输入区与状态栏条（不含头部、
  *  活动列与浮层）。渲染单元、首屏预渲染起点、bash 队列账与展开账都在这里。 */
@@ -269,6 +270,16 @@ export function ConvPanelMain({
         onMinimize={onMinimize}
         onRequestClose={requestClose}
       />
+
+      {conv.recap && (
+        <div
+          className="flex shrink-0 items-center gap-1.5 border-b border-edge/[0.06] px-3 py-1 font-mono text-11 text-neutral-400"
+          title={conv.recap.text}
+        >
+          <span className="shrink-0 text-neutral-500">※ recap:</span>
+          <MarqueeText text={conv.recap.text} className="min-w-0 flex-1" />
+        </div>
+      )}
 
       <ConvThreadView
         embedded={embedded}

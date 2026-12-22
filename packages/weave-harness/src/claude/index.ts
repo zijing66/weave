@@ -23,6 +23,7 @@ import { CLAUDE_REWIND } from './rewind.js';
 import { CLAUDE_ACTIVITY } from './activity.js';
 import { CLAUDE_USAGE } from './usage.js';
 import { CLAUDE_WIDGETS } from './widgets.js';
+import { CLAUDE_RECAP } from './recap.js';
 import { CLAUDE_TRANSCRIPT_PROBE } from './transcript.js';
 import { CLAUDE_TRANSCRIPT_PROJECTOR } from './transcript-projector.js';
 
@@ -57,6 +58,7 @@ export { CLAUDE_PROMPT_ORIGINS } from './prompt-origins.js';
 export { CLAUDE_NARRATION, turnAwareParser } from './narration.js';
 export { CLAUDE_USAGE } from './usage.js';
 export { CLAUDE_WIDGETS, splitMcpToolName } from './widgets.js';
+export { CLAUDE_RECAP, recapOfLine, recapOfEntry } from './recap.js';
 export { CLAUDE_REWIND, stepRewind, type RewindState } from './rewind.js';
 export { CLAUDE_TRANSCRIPT_PROJECTOR, ClaudeTranscriptProjector } from './transcript-projector.js';
 export {
@@ -149,6 +151,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
     'activity',
     'usage',
     'widgets',
+    'recap',
   ],
   assets: CLAUDE_ASSETS,
   events: CLAUDE_EVENT_SOURCE,
@@ -175,6 +178,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   activity: CLAUDE_ACTIVITY,
   usage: CLAUDE_USAGE,
   widgets: CLAUDE_WIDGETS,
+  recap: CLAUDE_RECAP,
   titles: CLAUDE_TITLES,
   memorySink: CLAUDE_MEMORY,
 };

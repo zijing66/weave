@@ -112,6 +112,7 @@ export type {
 } from './sessions';
 export type {
   SessionMessageRow,
+  SessionRecap,
   MessagingCapability,
   PromptLimits,
   WatchOn,

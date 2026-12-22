@@ -136,6 +136,48 @@ describe('TranscriptStoreService', () => {
     }
   });
 
+  it('serves the latest recap and drops it after a rewind', async () => {
+    const file = tempTranscript([
+      humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),
+      assistantText('a1', '2026-01-01T00:00:01.000Z', 'answer one'),
+      {
+        type: 'system',
+        subtype: 'away_summary',
+        uuid: 'r1',
+        timestamp: '2026-01-01T00:00:01.500Z',
+        content: '第一条 (turn off recaps in /config)',
+      },
+      humanPrompt('p2', '2026-01-01T00:00:02.000Z', 2, 'two'),
+      assistantText('a2', '2026-01-01T00:00:03.000Z', 'answer two'),
+      {
+        type: 'system',
+        subtype: 'away_summary',
+        uuid: 'r2',
+        timestamp: '2026-01-01T00:00:03.500Z',
+        content: '第二条 (turn off recaps in /config)',
+      },
+    ]);
+    const service = new TranscriptStoreService({
+      harnesses: createRuntimeRegistry(),
+      dbPath: ':memory:',
+    });
+    try {
+      expect(await service.recap('s1', 'claude', file)).toEqual({
+        at: '2026-01-01T00:00:03.500Z',
+        text: '第二条',
+        uuid: 'r2',
+      });
+      appendFileSync(
+        file,
+        `${JSON.stringify(humanPrompt('p3', '2026-01-01T00:00:04.000Z', 1, 'again'))}
+`,
+      );
+      expect(await service.recap('s1', 'claude', file)).toBeNull();
+    } finally {
+      service.close();
+    }
+  });
+
   it('deletes a scope and prunes orphan scopes', async () => {
     const file = tempTranscript([
       humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),

@@ -7,6 +7,7 @@ import type {
   PromptOriginSet,
   RewindMark,
   RewindPoint,
+  SessionRecap,
   TranscriptProjector as HarnessProjector,
   WidgetCallRow,
 } from '@weavecode/harness';
@@ -42,6 +43,16 @@ function payloadOf(row: FactRow): Record<string, unknown> {
   return row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)
     ? (row.payload as Record<string, unknown>)
     : {};
+}
+
+function mapRecap(row: FactRow): SessionRecap {
+  const p = payloadOf(row);
+  const recap: SessionRecap = {
+    at: row.at,
+    text: typeof p.text === 'string' ? p.text : '',
+  };
+  if (typeof p.uuid === 'string') recap.uuid = p.uuid;
+  return recap;
 }
 
 function mapNarration(row: FactRow): NarrationText {
@@ -248,6 +259,22 @@ export class TranscriptStoreService {
         .map(mapNarration);
     } catch {
       return null;
+    }
+  }
+
+  /** 最近一条 recap；undefined = 该 harness 无转录投影/摄入失败（交回落面）。 */
+  async recap(
+    sessionId: string,
+    harness: Harness,
+    transcriptPath: string | null,
+  ): Promise<SessionRecap | null | undefined> {
+    if (!(await this.ensureIngested(sessionId, harness, transcriptPath))) return undefined;
+    try {
+      const rows = this.store.readFacts({ scopeId: sessionId, kinds: ['recap'] });
+      const last = rows[rows.length - 1];
+      return last ? mapRecap(last) : null;
+    } catch {
+      return undefined;
     }
   }
 

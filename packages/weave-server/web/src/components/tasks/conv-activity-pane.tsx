@@ -128,10 +128,7 @@ export function ConvActivityPane({
       {!mobileModal && shown && (
         <aside
           aria-label={t('tasks.activityTitle')}
-          className={cn(
-            'conv-activity-aside relative flex shrink-0 flex-col overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900/60',
-            tab === 'widgets' && 'conv-widget-aside',
-          )}
+          className="conv-activity-aside relative flex shrink-0 flex-col overflow-hidden rounded-lg border border-edge/[0.1] bg-neutral-900/60"
         >
           <div
             role="separator"
