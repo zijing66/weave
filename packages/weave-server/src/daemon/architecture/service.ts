@@ -42,6 +42,10 @@ import { KnowledgeService } from './knowledge/knowledge-service.js';
 import { runArchitectureCheck, type CheckRequest, type CheckResponse } from './rules/engine.js';
 import { buildComposition, buildDependencies, type CompositionResponse, type DependenciesResponse } from './composition.js';
 import { ArchitectureError } from './service-errors.js';
+import { buildChangeContext } from './intelligence/change-context.js';
+import { buildStaticImpact, type StaticImpactInput } from './intelligence/impact.js';
+import { SemanticReviewManager } from './intelligence/semantic-review.js';
+import { readAiKey } from '../ai-config.js';
 
 export { ArchitectureError } from './service-errors.js';
 
@@ -50,6 +54,8 @@ export interface ArchitectureServiceDeps {
   dataBus?: DataBus;
   hookBus?: HookEventBus;
   getSettings?: () => ArchitectureSettings;
+  getAiSettings?: () => { baseUrl: string; model: string };
+  getAiKey?: () => string | null;
 }
 
 interface InflightBuild {
@@ -70,6 +76,7 @@ interface ProjectEntry {
   writer: WriteQueue;
   lock: ArchitectureProjectLock;
   knowledge: KnowledgeService;
+  semanticReview: SemanticReviewManager;
   inflight: InflightBuild | null;
 }
 
@@ -171,6 +178,8 @@ export class ArchitectureService {
       store = new ArchitectureSnapshotStore(opened.db);
     }
     store.ensureBaselineWorkspace(projectId, path.resolve(project.path).split(path.sep).join('/'));
+    const knowledge = new KnowledgeService(project.path, projectId);
+    const cache = new ArchitectureAnalysisCache(opened.db);
     const entry: ProjectEntry = {
       projectId,
       root: project.path,
@@ -178,10 +187,21 @@ export class ArchitectureService {
       dbPath: opened.dbPath,
       paths,
       store,
-      cache: new ArchitectureAnalysisCache(opened.db),
+      cache,
       writer: new WriteQueue(),
       lock: new ArchitectureProjectLock(paths.dir),
-      knowledge: new KnowledgeService(project.path, projectId),
+      knowledge,
+      semanticReview: new SemanticReviewManager({
+        db: opened.db,
+        knowledge,
+        projectId,
+        projectRoot: project.path,
+        getSettings: () => this.settings().semanticReview,
+        getAi: () => this.deps.getAiSettings?.() ?? readDaemonSettingsSync().ai ?? { baseUrl: '', model: '' },
+        getAiKey: () => (this.deps.getAiKey ? this.deps.getAiKey() : readAiKey()),
+        activeSnapshot: () => store.activeSnapshot('baseline'),
+        emitInvalidate: () => this.emitInvalidate(project.path),
+      }),
       inflight: null,
     };
     this.entries.set(projectId, entry);
@@ -189,6 +209,7 @@ export class ArchitectureService {
   }
 
   private closeEntry(entry: ProjectEntry): void {
+    entry.semanticReview.close();
     entry.inflight?.abort.abort();
     entry.lock.release();
     try {
@@ -695,6 +716,109 @@ export class ArchitectureService {
     };
   }
 
+  async changeContext(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
+    const { project, entry } = await this.openEntry(projectId);
+    const workspaceId = raw.workspaceId ?? 'baseline';
+    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+    await this.lazyMaybe(project, entry);
+    const active = entry.store.activeSnapshot('baseline');
+    const budget = raw.budgetChars === null || raw.budgetChars === undefined ? undefined : Number(raw.budgetChars);
+    if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) {
+      throw new ArchitectureError('invalid-input', 400, 'budgetChars must be a positive number');
+    }
+    const modules = await entry.knowledge.listModules('approved');
+    const contracts = await entry.knowledge.listContracts('approved');
+    const rules = await entry.knowledge.listRules({ status: 'approved' });
+    const decisions = await entry.knowledge.listDecisions();
+    const errors = [
+      ...modules.errors,
+      ...contracts.errors,
+      ...rules.errors,
+      ...decisions.errors,
+    ];
+    return buildChangeContext(
+      entry.db,
+      active,
+      {
+        modules: modules.items,
+        contracts: contracts.items,
+        rules: rules.items,
+        decisions: decisions.items,
+        errors: errors.map((e) => `${e.file}:${e.message}`),
+      },
+      {
+        files: raw.files ? raw.files.split(',') : [],
+        symbols: raw.symbols ? raw.symbols.split(',') : [],
+        task: raw.task ?? undefined,
+        budgetChars: budget,
+        workspaceId,
+      },
+    );
+  }
+
+  async impact(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { project, entry } = await this.openEntry(projectId);
+    const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : 'baseline';
+    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+    if (body.projectId !== undefined && Number(body.projectId) !== projectId) {
+      throw new ArchitectureError('invalid-input', 400, 'projectId mismatch');
+    }
+    let snapshot: SnapshotRow | null;
+    if (typeof body.snapshotId === 'string' && body.snapshotId !== '') {
+      snapshot = this.requireSnapshot(projectId, body.snapshotId, entry);
+    } else {
+      await this.lazyMaybe(project, entry);
+      snapshot = entry.store.activeSnapshot('baseline');
+    }
+    const input: StaticImpactInput = { ...(body as StaticImpactInput), workspaceId };
+    return buildStaticImpact({
+      db: entry.db,
+      knowledge: entry.knowledge,
+      snapshot,
+      projectId,
+      projectRoot: project.path,
+      input,
+    }) as unknown as Record<string, unknown>;
+  }
+
+  async evidenceById(projectId: number, evidenceId: string): Promise<Record<string, unknown>> {
+    const { entry } = await this.openEntry(projectId);
+    const active = entry.store.activeSnapshot('baseline');
+    if (!active) throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
+    const result = queryEvidence(entry.db, active.snapshot_id, { ids: [evidenceId], limit: 1, cursor: null });
+    const evidence = result.items[0];
+    if (!evidence) throw new ArchitectureError('evidence-not-found', 404, 'Evidence not found');
+    return { evidence };
+  }
+
+  async enqueueSemanticReview(
+    projectId: number,
+    body: { targets?: unknown; forceRefresh?: unknown },
+    actor: { authType: import('@weavecode/core').AuthType; at: string },
+  ): Promise<{ jobId: string; status: 'queued' }> {
+    const { entry } = await this.openEntry(projectId);
+    return entry.semanticReview.enqueue(body, actor);
+  }
+
+  async semanticReviewJobs(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
+    const { entry } = await this.openEntry(projectId);
+    const limit = raw.limit ? Number(raw.limit) : 50;
+    if (raw.limit && (!Number.isInteger(limit) || limit <= 0)) {
+      throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
+    }
+    return entry.semanticReview.listJobs({ limit, cursor: raw.cursor ?? null });
+  }
+
+  async semanticReviewJob(projectId: number, jobId: string): Promise<Record<string, unknown>> {
+    const { entry } = await this.openEntry(projectId);
+    return entry.semanticReview.getJobStatus(jobId);
+  }
+
+  async cancelSemanticReviewJob(projectId: number, jobId: string): Promise<Record<string, unknown>> {
+    const { entry } = await this.openEntry(projectId);
+    return entry.semanticReview.cancelJob(jobId);
+  }
+
   markDirty(projectId: number): void {
     const entry = this.entries.get(projectId);
     if (!entry || !this.isEnabled()) return;
@@ -717,6 +841,7 @@ export class ArchitectureService {
       try {
         const { entry } = await this.openEntry(project.id);
         entry.store.recoverOnBoot();
+        entry.semanticReview.recoverOnBoot();
         entry.store.applyRetention(2);
         entry.cache.prune(settings.cache.analysisMaxBytes);
       } catch {

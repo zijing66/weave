@@ -1,3 +1,5 @@
+import type { AuthType, RuleSeverity } from './governance.js';
+
 export const ANALYSIS_LEVELS = [
   'syntax',
   'static-semantic',
@@ -229,4 +231,91 @@ export interface BaselineProposalDraft {
   source: 'baseline-scan';
   review: { decision: 'pending'; actor: null; at: null };
   revision: number;
+}
+
+export type ImpactLevel = 'direct' | 'transitive' | 'inferred';
+
+export interface ChangeImpactInput {
+  projectId: number;
+  workspaceId?: string | null;
+  snapshotId?: string | null;
+  files?: string[];
+  symbols?: string[];
+  baseCommit?: string | null;
+  headCommit?: string | null;
+  maxDepth?: number;
+  includeTests?: boolean;
+  budgetChars?: number;
+}
+
+export interface ImpactNode {
+  ref: string;
+  kind: 'file' | 'symbol' | 'module' | 'test';
+  level: ImpactLevel;
+  via?: string;
+  resolutionStatus: ResolutionStatus;
+  evidenceLevel: AnalysisLevel | null;
+  evidenceKeys: string[];
+  moduleId?: string | null;
+}
+
+export interface ChangeImpactResult {
+  projectId: number;
+  workspaceId: string | null;
+  snapshotId: string | null;
+  status: 'ready' | 'partial' | 'index-not-ready';
+  direct: ImpactNode[];
+  transitive: ImpactNode[];
+  inferred: ImpactNode[];
+  affectedModules: Array<{
+    moduleId: string;
+    name: string;
+    status: KnowledgeStatus;
+    directCount: number;
+    transitiveCount: number;
+  }>;
+  boundaryChanges: Array<{ moduleId: string; from: string; to: string; relation: string; level: ImpactLevel }>;
+  tests: ImpactNode[];
+  ruleRisks: Array<{
+    ruleId: string;
+    state: 'violation' | 'at-risk' | 'insufficient-evidence' | 'suppressed-by-exception';
+    severity?: RuleSeverity;
+    evidenceKeys: string[];
+    message?: string;
+  }>;
+  possibleCycles: Array<{ path: string[]; level: ImpactLevel }>;
+  coverage: {
+    snapshotFiles: number;
+    affectedFiles: number;
+    semanticCoverage: Partial<Record<AnalysisLevel, number>>;
+    degradedReasons: string[];
+  };
+  warnings: string[];
+  recommendedVerification: string[];
+}
+
+export interface SemanticReviewJob {
+  id: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  targets: {
+    files?: string[];
+    moduleIds?: string[];
+    ruleIds?: string[];
+    diff?: boolean;
+  };
+  model?: string | null;
+  promptVersion?: string;
+  snapshotId?: string | null;
+  actor?: { authType: AuthType; at: string } | null;
+  inputChars?: number;
+  fileCount?: number;
+  sourceSnippetsSent?: boolean;
+  cacheHit?: boolean;
+  prefilter?: Record<string, unknown> | null;
+  proposalIds?: string[];
+  usage?: Record<string, unknown> | null;
+  error?: string | null;
+  createdAt?: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
 }

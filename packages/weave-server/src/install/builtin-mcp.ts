@@ -79,6 +79,15 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
     audience: 'universal',
     roleRepo: false,
   },
+
+  {
+    name: 'weave-architecture',
+    description:
+      '架构索引只读面：概览/模块/符号检索/变更上下文/索引状态（项目 token 调用时只作用于本项目，5 个只读工具，不自动审批）。Read-only architecture index: overview, module, symbol search, change context, index status (project-scoped unless superagent; 5 read-only tools).',
+    path: '/mcp/architecture',
+    audience: 'universal',
+    roleRepo: false,
+  },
 ];
 
 export function builtinMcpForRole(): readonly BuiltinMcpServer[] {

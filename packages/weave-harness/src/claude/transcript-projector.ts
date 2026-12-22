@@ -7,7 +7,7 @@ import type {
 import { capFields } from '../shared/json-cap.js';
 import { assistantTextOf } from './narration.js';
 import { recapOfEntry } from './recap.js';
-import { splitMcpToolName } from './widgets.js';
+import { splitMcpToolName, widgetOfMcpMeta } from './widgets.js';
 import { commandArgsOf, isLocalBuiltinCommand } from './commands.js';
 import {
   createRewindState,
@@ -54,7 +54,7 @@ interface PendingCommand {
 }
 
 interface ProjectorSnapshot {
-  version: 1;
+  version: 2;
   seq: number;
   lastTurn: { promptIndex: number; turnIndex: number } | null;
   rewind: RewindState;
@@ -233,6 +233,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
         const content = (entry?.message as { content?: unknown } | undefined)?.content;
         if (Array.isArray(content)) {
           const at = str(entry?.timestamp);
+          const widget = widgetOfMcpMeta((entry as { mcpMeta?: unknown } | null)?.mcpMeta);
           for (const raw of content) {
             const part = raw as {
               type?: unknown;
@@ -250,6 +251,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
               payload: {
                 status: part.is_error === true ? 'error' : 'ok',
                 output: part.content === undefined ? null : capFields(part.content),
+                widget,
               },
             });
           }
@@ -416,7 +418,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
 
   serialize(): unknown {
     const snapshot: ProjectorSnapshot = {
-      version: 1,
+      version: 2,
       seq: this.seq,
       lastTurn: this.lastTurn ?? null,
       rewind: {
@@ -434,7 +436,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
   restore(state: unknown): void {
     if (!state || typeof state !== 'object') throw new Error('invalid transcript projector state');
     const s = state as Partial<ProjectorSnapshot>;
-    if (s.version !== 1 || typeof s.seq !== 'number' || !s.rewind) {
+    if (s.version !== 2 || typeof s.seq !== 'number' || !s.rewind) {
       throw new Error('unsupported transcript projector state');
     }
     const r = s.rewind;

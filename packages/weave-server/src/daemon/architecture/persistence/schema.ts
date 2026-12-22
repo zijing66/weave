@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 1;
+export const ARCHITECTURE_SCHEMA_VERSION = 2;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -215,6 +215,37 @@ CREATE TABLE IF NOT EXISTS analysis_cache (
 CREATE INDEX IF NOT EXISTS idx_analysis_cache_lru ON analysis_cache(last_used_at);
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V2 = `
+CREATE TABLE IF NOT EXISTS semantic_review_jobs (
+  job_id         TEXT PRIMARY KEY CHECK (length(job_id) > 0),
+  project_id     INTEGER NOT NULL CHECK (project_id > 0),
+  workspace_id   TEXT,
+  snapshot_id    TEXT,
+  status         TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
+  targets_json   TEXT NOT NULL,
+  cache_key      TEXT NOT NULL CHECK (length(cache_key) = 64),
+  model          TEXT,
+  prompt_version TEXT NOT NULL,
+  actor_json     TEXT,
+  input_chars    INTEGER NOT NULL DEFAULT 0,
+  file_count     INTEGER NOT NULL DEFAULT 0,
+  budget_json    TEXT,
+  force_refresh  INTEGER NOT NULL DEFAULT 0 CHECK (force_refresh IN (0, 1)),
+  source_snippets_sent INTEGER NOT NULL DEFAULT 0 CHECK (source_snippets_sent IN (0, 1)),
+  cache_hit      INTEGER NOT NULL DEFAULT 0 CHECK (cache_hit IN (0, 1)),
+  prefilter_json TEXT,
+  proposal_ids_json TEXT,
+  usage_json     TEXT,
+  error          TEXT,
+  created_at     TEXT NOT NULL,
+  started_at     TEXT,
+  finished_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_semantic_jobs_project_created
+  ON semantic_review_jobs(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_semantic_jobs_status ON semantic_review_jobs(status);
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -227,7 +258,8 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
   }
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec(ARCHITECTURE_SCHEMA_SQL);
+    if (version === 0) db.exec(ARCHITECTURE_SCHEMA_SQL);
+    if (version < 2) db.exec(ARCHITECTURE_SCHEMA_SQL_V2);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

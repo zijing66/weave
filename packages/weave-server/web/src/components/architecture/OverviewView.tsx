@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { CopyPathButton } from '@/components/ui/copy-button';
 import { formatMetricValue } from './architecture-model';
 import { ArchitectureEmptyState } from './states/ArchitectureStates';
+import { SemanticReviewTrigger } from './SemanticReviewTrigger';
 
 function MetricCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -66,7 +67,8 @@ export function OverviewView({
         </Badge>
         {overview.baseline?.stale && <Badge variant="warning">{t('arch.stale')}</Badge>}
         <span className="text-11 text-neutral-500">{overview.baseline?.completedAt ?? ''}</span>
-        <div className="ml-auto flex flex-wrap gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <SemanticReviewTrigger projectId={projectId} />
           <Button size="sm" variant="outline" onClick={() => onReindex('incremental')} disabled={reindexing}>
             {reindexing ? t('arch.indexing') : t('arch.reindex')}
           </Button>

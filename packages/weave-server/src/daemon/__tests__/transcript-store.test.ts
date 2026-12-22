@@ -136,6 +136,49 @@ describe('TranscriptStoreService', () => {
     }
   });
 
+  it('serves widget only when the result carried ui resourceUri', async () => {
+    const file = tempTranscript([
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        message: {
+          content: [
+            { type: 'tool_use', id: 'c1', name: 'mcp__srv__with_ui', input: {} },
+            { type: 'tool_use', id: 'c2', name: 'mcp__srv__no_ui', input: {} },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'u1',
+        timestamp: '2026-01-01T00:00:01.000Z',
+        mcpMeta: { _meta: { ui: { resourceUri: 'ui://srv/panel.html' } }, structuredContent: {} },
+        message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }] },
+      },
+      {
+        type: 'user',
+        uuid: 'u2',
+        timestamp: '2026-01-01T00:00:02.000Z',
+        mcpMeta: { structuredContent: {} },
+        message: { content: [{ type: 'tool_result', tool_use_id: 'c2', content: 'ok' }] },
+      },
+    ]);
+    const service = new TranscriptStoreService({
+      harnesses: createRuntimeRegistry(),
+      dbPath: ':memory:',
+    });
+    try {
+      const rows = await service.widgets('s1', 'claude', file);
+      expect(rows?.find((r) => r.callId === 'c1')?.widget).toMatchObject({
+        resourceUri: 'ui://srv/panel.html',
+      });
+      expect(rows?.find((r) => r.callId === 'c2')?.widget).toBeNull();
+    } finally {
+      service.close();
+    }
+  });
+
   it('serves the latest recap and drops it after a rewind', async () => {
     const file = tempTranscript([
       humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),

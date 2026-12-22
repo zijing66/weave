@@ -17,6 +17,7 @@ export const architectureKeys = {
   proposal: (projectId: number, proposalId: string) => ['architecture', 'proposal', projectId, proposalId] as const,
   rules: (projectId: number) => ['architecture', 'rules', projectId] as const,
   exceptions: (projectId: number) => ['architecture', 'exceptions', projectId] as const,
+  semanticJob: (projectId: number, jobId: string) => ['architecture', 'semantic-job', projectId, jobId] as const,
 };
 
 export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
@@ -96,6 +97,16 @@ export function useArchitectureProposal(projectId: number | null, proposalId: st
     queryKey: architectureKeys.proposal(projectId ?? 0, proposalId ?? ''),
     queryFn: () => api.getArchitectureProposal(projectId!, proposalId!),
     enabled: projectId !== null && proposalId !== null,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+export function useArchitectureSemanticJob(projectId: number | null, jobId: string | null) {
+  return useQuery({
+    queryKey: architectureKeys.semanticJob(projectId ?? 0, jobId ?? ''),
+    queryFn: () => api.getArchitectureSemanticJob(projectId!, jobId!),
+    enabled: projectId !== null && jobId !== null,
     staleTime: 0,
     retry: false,
   });

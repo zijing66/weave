@@ -361,4 +361,8 @@ export const architectureApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  getArchitectureSemanticJob: (projectId: number, jobId: string) =>
+    apiFetch<{ job: { id: string; status: string; error?: string | null; proposalIds?: string[]; cacheHit?: boolean } }>(
+      `${base(projectId)}/semantic-review/jobs/${encodeURIComponent(jobId)}`,
+    ),
 };

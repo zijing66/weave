@@ -18,11 +18,12 @@ import { loadAllPlugins } from '../hooks/plugin-loader.js';
 import { registerPluginTransferMediums } from './clipboard-transfer.js';
 import { HookRuleRepository } from '../repositories/hook-rules.js';
 import { PluginStateRepository } from '../repositories/plugin-states.js';
+import type { BootScope, BootTree } from './boot-tree.js';
 
 export interface BackgroundBootDeps {
   db: DatabaseSync;
   tag: string;
-  step?: (label: string) => void;
+  tree?: BootTree;
   projects: ProjectRepository;
   libraries: LibraryRepository;
   roles: RpgRoleRepository;
@@ -71,11 +72,17 @@ export function createBackgroundBoot(deps: BackgroundBootDeps) {
     resolveBuiltinMarketWatch(w);
   };
 
-  const runBootTask = async (name: string, fn: () => Promise<void> | void): Promise<void> => {
+  const runBootTask = async (
+    scope: BootScope | undefined,
+    name: string,
+    label: string,
+    fn: (child?: BootScope) => Promise<void> | void,
+  ): Promise<void> => {
     bootTasks[name] = { state: 'running' };
     const started = Date.now();
     try {
-      await fn();
+      if (scope) await scope.node(name, label, (child) => fn(child));
+      else await fn();
       bootTasks[name] = { state: 'ready', ms: Date.now() - started };
     } catch (err) {
       bootTasks[name] = {
@@ -89,94 +96,99 @@ export function createBackgroundBoot(deps: BackgroundBootDeps) {
   const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   const runBackgroundBoot = async (): Promise<void> => {
-    await yieldToEventLoop();
-    if (shutdownRequested) return settleMarketWatch(null);
-    await runBootTask('startup-lifecycle', async () => {
-      await runStartupLifecycle({
-        db,
-        libraries,
-        projects,
-        roles: deps.roles,
-        orchestrations: deps.orchestrations,
-        hookEvents,
-        sessions,
-        log: (line) => console.log(`[${tag}] ${line}`),
-      });
-      dataBus.emit({ key: 'libraries' });
-      dataBus.emit({ key: 'market' });
-    });
-    if (shutdownRequested) return settleMarketWatch(null);
-    const lifecycleReady = bootTasks['startup-lifecycle']?.state === 'ready';
-    if (lifecycleReady) {
-      await runBootTask('plugins', async () => {
-        const { loader } = await loadAllPlugins(
-          {
-            rules: new HookRuleRepository(db),
-            registry: deps.hookRegistry,
-            states: new PluginStateRepository(db),
-            bus: deps.hookBus,
-            libraries,
-          },
-          projects.list(),
-        );
-        deps.setPluginLoader(loader);
-        deps.pluginHostHolder.getHandler = (id, type) => loader.getHandler(id, type);
-        deps.pluginHostHolder.getConfig = (id) => loader.getConfig(id);
-        registerPluginTransferMediums(loader.listTransferMediums());
-        loader.watchRoots();
-        deps.step?.('loadAllPlugins');
-        dataBus.emit({ key: 'toolkit' });
-        dataBus.emit({ key: 'libraries' });
-      });
-    }
-    if (shutdownRequested) return settleMarketWatch(null);
-    if (lifecycleReady) {
-      await runBootTask('builtin-market-watch', async () => {
-        const watcher = await startBuiltinMarketWatch({
+    const scope = deps.tree?.scope('background', '后台启动');
+    try {
+      await yieldToEventLoop();
+      if (shutdownRequested) return settleMarketWatch(null);
+      await runBootTask(scope, 'startup-lifecycle', '启动生命周期', async (child) => {
+        await runStartupLifecycle({
+          db,
           libraries,
-          onChange: async () => {
-            dataBus.emit({ key: 'market' });
-            dataBus.emit({ key: 'libraries' });
-            await deps.pluginManager.rescan();
-            dataBus.emit({ key: 'toolkit' });
-          },
-          onError: (err) => console.error(`[${tag}] builtin market sync failed:`, err),
+          projects,
+          roles: deps.roles,
+          orchestrations: deps.orchestrations,
+          hookEvents,
+          sessions,
+          log: (line) => console.log(`[${tag}] ${line}`),
+          tree: child,
         });
-        if (shutdownRequested) {
-          await watcher.close();
-          settleMarketWatch(null);
-          return;
-        }
-        settleMarketWatch(watcher);
+        dataBus.emit({ key: 'libraries' });
+        dataBus.emit({ key: 'market' });
       });
-    }
-    if (shutdownRequested) return settleMarketWatch(null);
-    await runBootTask('session-probe-warm', async () => {
-      await deps.sessionProbe.warm(sessions.list().map((s) => s.sessionId));
-      dataBus.emit({ key: 'sessions' });
-    });
-    if (shutdownRequested) return settleMarketWatch(null);
-    if (deps.architecture) {
-      await runBootTask('architecture-recovery', async () => {
-        await deps.architecture!.recoverOnBoot();
+      if (shutdownRequested) return settleMarketWatch(null);
+      const lifecycleReady = bootTasks['startup-lifecycle']?.state === 'ready';
+      if (lifecycleReady) {
+        await runBootTask(scope, 'plugins', '加载插件', async () => {
+          const { loader } = await loadAllPlugins(
+            {
+              rules: new HookRuleRepository(db),
+              registry: deps.hookRegistry,
+              states: new PluginStateRepository(db),
+              bus: deps.hookBus,
+              libraries,
+            },
+            projects.list(),
+          );
+          deps.setPluginLoader(loader);
+          deps.pluginHostHolder.getHandler = (id, type) => loader.getHandler(id, type);
+          deps.pluginHostHolder.getConfig = (id) => loader.getConfig(id);
+          registerPluginTransferMediums(loader.listTransferMediums());
+          loader.watchRoots();
+          dataBus.emit({ key: 'toolkit' });
+          dataBus.emit({ key: 'libraries' });
+        });
+      }
+      if (shutdownRequested) return settleMarketWatch(null);
+      if (lifecycleReady) {
+        await runBootTask(scope, 'builtin-market-watch', '内置市场监视', async () => {
+          const watcher = await startBuiltinMarketWatch({
+            libraries,
+            onChange: async () => {
+              dataBus.emit({ key: 'market' });
+              dataBus.emit({ key: 'libraries' });
+              await deps.pluginManager.rescan();
+              dataBus.emit({ key: 'toolkit' });
+            },
+            onError: (err) => console.error(`[${tag}] builtin market sync failed:`, err),
+          });
+          if (shutdownRequested) {
+            await watcher.close();
+            settleMarketWatch(null);
+            return;
+          }
+          settleMarketWatch(watcher);
+        });
+      }
+      if (shutdownRequested) return settleMarketWatch(null);
+      await runBootTask(scope, 'session-probe-warm', '会话探针预热', async () => {
+        await deps.sessionProbe.warm(sessions.list().map((s) => s.sessionId));
+        dataBus.emit({ key: 'sessions' });
       });
+      if (shutdownRequested) return settleMarketWatch(null);
+      if (deps.architecture) {
+        await runBootTask(scope, 'architecture-recovery', '架构状态恢复', async () => {
+          await deps.architecture!.recoverOnBoot();
+        });
+      }
+      if (shutdownRequested) return settleMarketWatch(null);
+      await runBootTask(scope, 'narration-watcher', '旁白监视器', () => {
+        deps.narrationWatcher.start();
+      });
+      if (shutdownRequested) return settleMarketWatch(null);
+      await runBootTask(scope, 'sweepers', '后台清扫器', () => {
+        deps.startBackgroundSweepers();
+        dataBus.emit({ key: 'sessions' });
+      });
+      settleMarketWatch(null);
+    } finally {
+      scope?.end();
     }
-    if (shutdownRequested) return settleMarketWatch(null);
-    await runBootTask('narration-watcher', () => {
-      deps.narrationWatcher.start();
-    });
-    if (shutdownRequested) return settleMarketWatch(null);
-    await runBootTask('sweepers', () => {
-      deps.startBackgroundSweepers();
-      dataBus.emit({ key: 'sessions' });
-    });
-    settleMarketWatch(null);
   };
 
   return {
     bootReadiness,
     builtinMarketWatch,
-    start: () => void runBackgroundBoot(),
+    start: () => runBackgroundBoot(),
     requestShutdown: () => {
       shutdownRequested = true;
       settleMarketWatch(null);

@@ -405,7 +405,7 @@ describe('MCP 注册表', () => {
     }
   });
 
-  it('内置 MCP 目录 = 七枚内置服务（user 档）', () => {
+  it('内置 MCP 目录 = 八枚内置服务（user 档）', () => {
     expect(MCP_SERVERS.map((s) => s.path)).toEqual([
       '/mcp',
       '/mcp/sessions',
@@ -414,6 +414,7 @@ describe('MCP 注册表', () => {
       '/mcp/launch',
       '/mcp/notify',
       '/mcp/process-inject',
+      '/mcp/architecture',
     ]);
   });
 

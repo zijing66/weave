@@ -6,6 +6,7 @@ import { ArchitectureError } from '../../architecture/service.js';
 import { decodeCursor } from '../../architecture/persistence/query.js';
 import { handleArchitectureGovernanceRoutes } from './governance.js';
 import { handleArchitectureCompositionRoutes } from './composition.js';
+import { handleArchitectureIntelligenceRoutes } from './intelligence.js';
 
 function sendError(res: ServerResponse, err: unknown): void {
   if (err instanceof ArchitectureError) {
@@ -88,6 +89,7 @@ export async function handleArchitectureRoutes(
 
   try {
     if (await handleArchitectureCompositionRoutes(req, res, deps, projectId, suffix, url)) return true;
+    if (await handleArchitectureIntelligenceRoutes(req, res, deps, projectId, suffix, url)) return true;
     if (await handleArchitectureGovernanceRoutes(req, res, deps, projectId, suffix, url)) return true;
     if (suffix === '/status' && req.method === 'GET') {
       validateCommonQuery(url);

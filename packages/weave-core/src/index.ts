@@ -114,6 +114,13 @@ export {
   type ProviderCoverageItem,
 } from './architecture/provider.js';
 export type {
+  ChangeImpactInput,
+  ChangeImpactResult,
+  ImpactLevel,
+  ImpactNode,
+  SemanticReviewJob,
+} from './architecture/model.js';
+export type {
   ActorRef,
   ArchitectureContract,
   ArchitectureException,

@@ -64,11 +64,12 @@ import {
   type SessionWorktreeEntry,
 } from './worktree.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
+import type { BootScope } from './boot-tree.js';
 
 /** 启动装配的引擎/管线族（boot.ts 拆出；编排/扩展/RPG 引擎、清扫器与 hook 管道）。 */
 export interface DaemonEnginesDeps {
   db: DatabaseSync;
-  step?: (label: string) => void;
+  tree?: BootScope;
   projects: ProjectRepository;
   hookEvents: HookEventRepository;
   hookSessions: SessionRepository;
@@ -144,6 +145,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
 
   // 编排边级提取（fork 无头回合）：合成名单经 hookPipeline 推给消费线程过滤；
   // pipeline 在引擎之后装配，用引用占位（提取跑起来时必然已赋值）。
+  const enginesMark = deps.tree?.section('engines', '编排/扩展/RPG 引擎装配');
   let hookPipelineRef: ReturnType<typeof wireHookFilePipeline> | null = null;
   const edgeExtract = createEdgeExtract({
     sessions: hookSessions,
@@ -270,12 +272,13 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     livenessOf: combinedLivenessOf,
     profile: new RpgProfileRepository(db),
   });
-  deps.step?.('engines wired');
+  enginesMark?.end();
   const periodics = wireDaemonPeriodics({
     orchestrationEngine,
     goalEngine: rpgGoalEngine,
     displace: { agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer },
   });
+  const backgroundWiringMark = deps.tree?.section('background-wiring', '清扫器与自动拉起装配');
   // 空会话自动清理 + statusline 缓存回收：首轮 sweep 是同步重活，listen 后由
   // boot 的后台任务调用（不拦首屏）。
   const startBackgroundSweepers = (): void => {
@@ -350,8 +353,9 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       ),
     mergeViaLadder: worktreeMergeViaLadder,
   });
-  deps.step?.('sweepers start');
+  backgroundWiringMark?.end();
   // hook 文件管道（mirror 镜像 + inbox 消费线程）：与 dev-entry 共用同一装配
+  const hookPipelineMark = deps.tree?.section('hook-pipeline', 'hook 文件管道装配');
   const hookPipeline = wireHookFilePipeline({
     projects,
     rules: hookRegistry,
@@ -383,7 +387,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     ingestGate: deps.ingestGate,
   });
   hookPipelineRef = hookPipeline;
-  deps.step?.('hook pipeline wired');
+  hookPipelineMark?.end();
   return {
     conditionJudge,
     ensureOpen,

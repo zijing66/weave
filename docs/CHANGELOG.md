@@ -6,16 +6,19 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **daemon 启动日志树**：启动日志改为生命周期树（`--start: 开始` → `prepare` / `listen` / `background` 各阶段及子节点，节点带自身耗时与累计耗时），启动期普通日志统一收成 `[weave-log]:` 行，后台就绪/降级后收尾为 `--ready` / `--degraded`；dev 与生产入口共用同一实现，旧的 `[dev-timing]` 线性打点退役。
+- **架构智能（M3）**：新增修改上下文与静态影响分析 REST（字符预算裁剪、知识状态/证据等级标注、直接/传递/推断分离、规则风险与测试覆盖）；AI 语义审查异步任务（队列/取消/缓存/脱敏/预算，默认不外发源码，只产 `inferred` 待审提案，未配置返回 `semantic-review-unavailable`）；新增内置 MCP `weave-architecture`（5 个只读工具）；总览与知识审阅页提供语义审查触发入口。
 - **会话 recap 顶部跑马灯**：新增 `recap` 能力槽；claude 自动读取转录最近一条 `away_summary` 并剥掉 `/config` 提示后缀，经 `GET /sessions/:id/recap` 与 `recap.updated` SSE 下发；对话区顶部以 `※ recap:` 单行跑马灯展示最新一条（复用 `MarqueeText`，无回顾不占位）。其他 harness 实现 `RecapSurface` 即可接入。
 - **MCP Apps 实时卡片宿主**：对话里的 MCP App widget 支持标准 MCP Apps JSON-RPC 桥（`ui/initialize` / `tools/call` / `ui/notifications/*`，协议 `2026-01-26`），保留既有 `window.openai` 与 `widget-*` 兼容；解析 `_meta.ui.cardTools` 授权卡片工具调用、把资源 `_meta.ui.csp.connectDomains` 写入 iframe CSP；修复 Claude 转录下划线工具名与 MCP server 点号工具名的匹配。**实时卡片移入右侧固定面板**：顶部浏览器式一级 tab（会话活动 / 实时卡片，动态显示活动与卡片数量），实时卡片 tab 内再开多枚卡片页签（`server / tool` 标题、可关闭、同一时刻只挂一枚 iframe）；气泡只保留「实时卡片」 cyan tag（点击可打开右栏卡片）与过滤栏活动按钮/右栏 tab 共用的会话活动、实时卡片数量 tag（活跃/非空着色，空闲置灰），旧的卡内展开/懒挂载逻辑移除。验证目标会话 `MCP服务验证-176`（`vxdock-176` 串口 realtime 卡片）：iframe 初始化、`serial.channels.list` 等工具调用与 CSP `ws://…:3912x` 放行均通过。
 - **架构面板**：dashboard 新增「架构」分类卡（已批准模块计数/待审提案徽标）与三视图——总览（索引/指标/Provider/覆盖度/健康摘要）、结构与依赖（ECharts Treemap/Sunburst/依赖热力矩阵，移动端表格回落）、知识审阅（提案 Accept/Reject/Edit/Defer、例外授予/撤销）；全局设置新增架构分析段（启用开关、缓存位置、Provider 路径/禁用、语义审查开关）。
 - **架构治理后端**：支持 Module/Contract/Rule/Proposal/Exception 知识 YAML（CAS 原子写、docRef 校验、提案审批/例外状态机）与 5 条确定性规则（core 零外向依赖、web type-only、harness 无硬编码分支、SSE 单通道、MCP 注册闭环）；weave 仓库内置 5 条规则以 `proposed` 状态提交，经审批后才生效；新增治理 REST（modules/contracts/rules/proposals/review/check/violations/exceptions/coverage）。
 - **架构分析 CLI 与本地索引**：新增 `weave arch baseline/index/status/reindex/providers`（短命令 `weave arch`），只读基线、项目内可重建缓存索引、原子快照与只读 REST；Provider 独立 npm 包装在专用 prefix，`@weavecode/weave-provider-typescript` 提供 TypeScript/JavaScript 语义分析，未安装时回落内置语法扫描并如实标 partial。
-- **内置 MCP 边界与项目作用域**：七枚内置服务区分 superagent 专用（`weave-orchestration`）与通用面；角色仓自动配置四枚（sessions/projects/events/notify）、超级代理仓全量七枚，普通项目默认不写配置、按需 `POST /projects/:id/mcp/builtin` 安装通用子集。普通项目配置只带项目 Bearer token（不落本机令牌），项目 token 调 `/mcp` 时服务端按项目作用域过滤；Codex 支持项目级 MCP 配置（`.codex/config.toml`）。
+- **内置 MCP 边界与项目作用域**：八枚内置服务区分 superagent 专用（`weave-orchestration`）与通用面（含 `weave-architecture`）；角色仓自动配置四枚（sessions/projects/events/notify）、超级代理仓全量八枚，普通项目默认不写配置、按需 `POST /projects/:id/mcp/builtin` 安装通用子集。普通项目配置只带项目 Bearer token（不落本机令牌），项目 token 调 `/mcp` 时服务端按项目作用域过滤；Codex 支持项目级 MCP 配置（`.codex/config.toml`）。
 - **内置 MCP 工具面收敛**：`weave-orchestration` 移除与 `weave-sessions` 重复的 `list_sessions`；`weave-process-inject` 合并为 `process_inject_get` / `process_inject_save` / `process_inject_reset_builtins` 三工具（单条改动走读—改—存）；编排节点/边 schema 补齐 `trigger` / `memory` / `channelId` / `autoFire` / `onBlocked` / `condition` / `when`。
 
 ### 修复
 
+- **实时卡片 tabs 混入未触发渲染的卡片**：工具只声明了 MCP App UI 但该次调用未带出渲染结果（claude 结果行无 `mcpMeta._meta.ui.resourceUri` / codex 无 `mcpAppUi`）时，右栏 tabs 不再列出该卡片；chat 气泡实时卡片计数同步只算真正触发渲染的调用。
 - **项目卡边框优先级（黄色压过蓝色）**：项目卡有多个子会话信号时先按「失败红 > 待答 amber > 在途 amber > 有更新青 > 草稿蓝」合并取最高档再显示唯一边框，黄色优先级高于青色/蓝色。
 - **工具调用气泡摘要被截断在 90 字符**：工具结果摘要改为取首行完整展示（后续行忽略），不再在 90 字处硬裁导致句子断在半个单词上。
 - **对话气泡偶发顺序错位**：合并缓存/实时条目时可能把无 eventId 的 live/旁白条目插到助手回复之后；渲染派生统一按时刻归位，缓存读回也改用一致的时刻排序，修复工具调用气泡出现在回复之后的问题。

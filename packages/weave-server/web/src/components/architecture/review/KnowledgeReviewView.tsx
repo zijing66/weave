@@ -17,6 +17,7 @@ import {
   useArchitectureReview,
   useArchitectureRules,
 } from '../use-architecture-queries';
+import { SemanticReviewTrigger } from '../SemanticReviewTrigger';
 
 type Decision = 'accept' | 'reject' | 'defer';
 
@@ -150,6 +151,7 @@ export function KnowledgeReviewView({ projectId }: { projectId: number }) {
           onChange={setType}
         />
         <Input className="w-44" placeholder={t('arch.composition.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="ml-auto"><SemanticReviewTrigger projectId={projectId} /></div>
       </div>
 
       {actionError && <p className="break-all text-11 text-red-400">{actionError}</p>}

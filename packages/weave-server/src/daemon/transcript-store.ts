@@ -119,13 +119,14 @@ function mapCommands(rows: FactRow[]): CommandExecution[] {
 }
 
 function mapWidgets(rows: FactRow[]): WidgetCallRow[] {
-  const results = new Map<string, { status: 'ok' | 'error'; output: unknown }>();
+  const results = new Map<string, { status: 'ok' | 'error'; output: unknown; widget: WidgetCallRow['widget'] }>();
   for (const row of rows) {
     if (row.kind !== 'widget_result') continue;
     const p = payloadOf(row);
     results.set(row.key, {
       status: p.status === 'error' ? 'error' : 'ok',
       output: p.output ?? null,
+      widget: p.widget && typeof p.widget === 'object' ? (p.widget as WidgetCallRow['widget']) : null,
     });
   }
   const out: WidgetCallRow[] = [];
@@ -142,7 +143,9 @@ function mapWidgets(rows: FactRow[]): WidgetCallRow[] {
       input: p.input ?? null,
       status: result?.status ?? null,
       output: result?.output ?? null,
-      widget: p.widget && typeof p.widget === 'object' ? (p.widget as WidgetCallRow['widget']) : null,
+      widget:
+        result?.widget ??
+        (p.widget && typeof p.widget === 'object' ? (p.widget as WidgetCallRow['widget']) : null),
     });
   }
   return out;

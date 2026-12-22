@@ -31,7 +31,7 @@ export async function handleSessionWidgetRoutes(
   pathname: string,
   url: URL,
 ): Promise<boolean> {
-  // ---- MCP App widget：载体调用清单（绑定解析归 daemon，claude 转录不落 _meta）----
+  // ---- MCP App widget：载体调用清单（只列宿主结果带 widget 证据、确实触发渲染的调用）----
   const widgetsMatch = pathname.match(/^\/sessions\/([^/]+)\/widgets$/);
   if (widgetsMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(widgetsMatch[1]!);

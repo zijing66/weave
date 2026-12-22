@@ -17,6 +17,7 @@ import type { ProjectRepository } from '../repositories/projects.js';
 import type { SessionRepository } from '../repositories/sessions.js';
 import type { RpgRoleRepository } from '../rpg/roles.js';
 import { backfillVisualRefs } from '../hooks/visualizations.js';
+import type { BootScope } from './boot-tree.js';
 
 /**
  * daemon 启动生命周期——两个入口共用（start.ts 生产 / dev-entry.ts 开发）。
@@ -65,6 +66,7 @@ export interface StartupLifecycleDeps {
   /** 测试注入：跳过超级代理脚手架。 */
   skipScaffold?: boolean;
   log?: (line: string) => void;
+  tree?: BootScope;
 }
 
 export interface UpgradeContext {
@@ -167,20 +169,30 @@ function writeSetting(db: DatabaseSync, key: string, value: string): void {
   ).run(key, value);
 }
 
-async function runUpgradeTasks(deps: StartupLifecycleDeps, log: (line: string) => void): Promise<void> {
+async function runUpgradeTasks(
+  deps: StartupLifecycleDeps,
+  log: (line: string) => void,
+  tree?: BootScope,
+): Promise<void> {
   const specs = await resolveDefaultSkillSpecs(deps);
   const stamp = stampOf(deps.version ?? WEAVE_VERSION, specs);
   if (readSetting(deps.db, LIFECYCLE_STAMP_KEY) === stamp) return;
-  for (const task of UPGRADE_TASKS) await task.run({ deps, defaultSkills: specs });
+  for (const task of UPGRADE_TASKS) {
+    if (tree) await tree.node(task.id, '升级任务', () => task.run({ deps, defaultSkills: specs }));
+    else await task.run({ deps, defaultSkills: specs });
+  }
   writeSetting(deps.db, LIFECYCLE_STAMP_KEY, stamp);
   log(`startup upgrade tasks applied (${stamp})`);
 }
 
 export async function runStartupLifecycle(deps: StartupLifecycleDeps): Promise<void> {
   const log = deps.log ?? ((line: string) => console.log(`[weave] ${line}`));
+  const tree = deps.tree;
   // 内置仓落地必须先于装载与升级任务：内置规则包装载根、工具包扫描根与默认 skill
   // 源都指向 <dataDir>/market/weave。
-  const market = await ensureBuiltinMarket({ libraries: deps.libraries });
+  const market = tree
+    ? await tree.node('builtin-market', '内置市场落地', () => ensureBuiltinMarket({ libraries: deps.libraries }))
+    : await ensureBuiltinMarket({ libraries: deps.libraries });
   if (market.error) {
     log(`builtin market unavailable: ${market.error}`);
   } else if (market.changed) {
@@ -188,7 +200,8 @@ export async function runStartupLifecycle(deps: StartupLifecycleDeps): Promise<v
   }
   if (!market.error) {
     try {
-      await runUpgradeTasks(deps, log);
+      if (tree) await tree.node('upgrade-tasks', '升级任务', (child) => runUpgradeTasks(deps, log, child));
+      else await runUpgradeTasks(deps, log);
     } catch (err) {
       log(`startup upgrade tasks failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -196,21 +209,29 @@ export async function runStartupLifecycle(deps: StartupLifecycleDeps): Promise<v
   // 升级前入库的开轮事件补算正文 hash：只跑一次（跑完记戳），分批让出事件循环，
   // 失败不影响启动、下次启动续跑。
   if (readSetting(deps.db, PROMPT_HASH_BACKFILL_KEY) === null) {
-    void deps.hookEvents
-      .backfillPromptHash()
-      .then(() => writeSetting(deps.db, PROMPT_HASH_BACKFILL_KEY, '1'))
-      .catch(() => {});
+    const backfill = (): Promise<void> =>
+      deps.hookEvents
+        .backfillPromptHash()
+        .then(() => writeSetting(deps.db, PROMPT_HASH_BACKFILL_KEY, '1'))
+        .catch(() => {});
+    if (tree) void tree.node('prompt-hash-backfill', '回填 prompt hash', backfill);
+    else void backfill();
   }
   if (!deps.skipScaffold) {
     // 超级代理项目物化 = 首装脚手架 + weave 版本变化时重写出厂文件（用户自建文件不碰）；
     // 失败不拦 daemon（项目面少一座房，其余照常）。
-    void scaffoldCoordinator(
-      { projects: deps.projects, roles: deps.roles, orchestrations: deps.orchestrations },
-      deps.superagentRoot,
-    )
-      .catch((err) => {
+    const scaffold = async (): Promise<void> => {
+      try {
+        await scaffoldCoordinator(
+          { projects: deps.projects, roles: deps.roles, orchestrations: deps.orchestrations },
+          deps.superagentRoot,
+        );
+      } catch (err) {
         log(`superagent scaffold failed: ${err instanceof Error ? err.message : String(err)}`);
-      })
-      .then(() => syncProjectDirs(deps.projects, deps.superagentRoot).catch(() => {}));
+      }
+      await syncProjectDirs(deps.projects, deps.superagentRoot).catch(() => {});
+    };
+    if (tree) void tree.node('superagent-scaffold', '超级代理脚手架', scaffold);
+    else void scaffold();
   }
 }

@@ -1,0 +1,640 @@
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { chatCompletion } from '../ai/chat.js';
+import { ArchitectureService, ArchitectureError } from '../architecture/service.js';
+import { KnowledgeService } from '../architecture/knowledge/knowledge-service.js';
+import { buildChangeContext } from '../architecture/intelligence/change-context.js';
+import { openArchitectureDatabase } from '../architecture/persistence/database.js';
+import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../settings/schema.js';
+import { openDatabase } from '../../db/db.js';
+import { ProjectRepository } from '../../repositories/projects.js';
+import { MCP_SERVERS, mcpServerForPath } from '../mcp/registry.js';
+import { ARCHITECTURE_TOOLS, toolRequest as architectureToolRequest } from '../mcp/architecture.js';
+import { BUILTIN_MCP_SERVERS } from '../../install/builtin-mcp.js';
+import type { ArchitectureContract, ArchitectureModule, ArchitectureRule, DocRef } from '@weavecode/core';
+
+const dirs: string[] = [];
+const cleanups: Array<() => void> = [];
+
+function mk(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+function write(root: string, rel: string, content: string): void {
+  const file = path.join(root, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content, 'utf-8');
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const fn of cleanups.splice(0)) {
+    try {
+      fn();
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const DOC_REF: DocRef = { file: 'CLAUDE.md', section: '## Architecture', quote: '架构规则' };
+
+function baseSettings(overrides: Partial<ArchitectureSettings['semanticReview']> = {}): ArchitectureSettings {
+  return {
+    ...DEFAULT_ARCHITECTURE_SETTINGS,
+    cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
+    providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
+    semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview, ...overrides },
+    hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
+  };
+}
+
+function fixtureProject(): string {
+  const root = mk('wai-m3-');
+  write(root, 'CLAUDE.md', '# x\n\n## Architecture\n\n- **架构规则**：src 不得引用 forbidden-pkg。\n');
+  write(root, 'package.json', JSON.stringify({ name: 'fixture', version: '1.0.0' }, null, 2));
+  write(root, 'src/b.ts', 'export const b = 1;\nexport function beta() { return b; }\n');
+  write(root, 'src/a.ts', "import { b } from './b.js';\nexport function alpha() { return b; }\n");
+  write(root, 'src/c.ts', "import { alpha } from './a.js';\nexport function gamma() { return alpha(); }\n");
+  write(root, 'src/a.test.ts', "import { alpha } from './a.js';\nexport const check = alpha;\n");
+  write(root, 'src/b.test.ts', 'export const spec = 1;\n');
+  write(root, 'src/sensitive.ts', 'export const token = "supersecret-value-123";\n');
+  return root;
+}
+
+async function approve(
+  knowledge: KnowledgeService,
+  kind: 'module' | 'rule' | 'contract',
+  id: string,
+  value: Record<string, unknown>,
+): Promise<void> {
+  const created = await knowledge.createProposal({
+    kind,
+    title: id,
+    summary: id,
+    targetRef: `${kind}:${id}`,
+    proposedValue: value,
+    rationale: 'fixture',
+    docRefs: [DOC_REF],
+    source: 'human',
+  });
+  await knowledge.decideProposal(created.proposal.id, {
+    decision: 'accept',
+    etag: created.etag,
+    actor: { authType: 'local-token' },
+  });
+}
+
+function moduleValue(): ArchitectureModule {
+  const t = '2026-12-22T00:00:00.000Z';
+  return {
+    schemaVersion: 1,
+    id: 'mod:core',
+    name: 'Core',
+    description: 'core module',
+    responsibility: ['core logic'],
+    includedPaths: ['src/**'],
+    allowedDependencies: [],
+    forbiddenDependencies: ['forbidden-pkg'],
+    status: 'approved',
+    evidenceRefs: [],
+    docRefs: [DOC_REF],
+    decisionRefs: [],
+    revision: 1,
+    createdAt: t,
+    updatedAt: t,
+  };
+}
+
+function ruleValue(): ArchitectureRule {
+  const t = '2026-12-22T00:00:00.000Z';
+  return {
+    schemaVersion: 1,
+    id: 'test.no-forbidden',
+    name: 'No forbidden import',
+    description: 'src must not import forbidden-pkg',
+    severity: 'error',
+    enforcement: 'mandatory',
+    minimumEvidenceLevel: 'syntax',
+    mode: 'deterministic',
+    status: 'approved',
+    scope: ['src/**'],
+    condition: { kind: 'import-boundary', importers: ['src/**'], forbiddenTargets: ['forbidden-pkg'] },
+    docRefs: [DOC_REF],
+    revision: 1,
+    createdAt: t,
+    updatedAt: t,
+  };
+}
+
+function contractValue(): ArchitectureContract {
+  const t = '2026-12-22T00:00:00.000Z';
+  return {
+    schemaVersion: 1,
+    id: 'contract.no-forbidden',
+    name: 'No forbidden contract',
+    description: 'forbid dependency',
+    spec: { kind: 'forbidden-dependencies', from: 'mod:core', to: ['forbidden-pkg'] },
+    status: 'approved',
+    docRefs: [DOC_REF],
+    evidenceRefs: [],
+    revision: 1,
+    createdAt: t,
+    updatedAt: t,
+  };
+}
+
+describe('M3 chatCompletion', () => {
+  it('returns content and usage, and never logs or echoes the API key', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }], usage: { total_tokens: 3 } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await chatCompletion({
+      baseUrl: 'https://ai.example/v1/',
+      apiKey: 'secret-key-xyz',
+      model: 'm1',
+      messages: [{ role: 'user', content: 'hi' }],
+      timeoutMs: 1000,
+    });
+    expect(result).toMatchObject({ ok: true, content: 'ok', usage: { total_tokens: 3 } });
+    const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(call[0]).toBe('https://ai.example/v1/chat/completions');
+    expect((call[1].headers as Record<string, string>).authorization).toBe('Bearer secret-key-xyz');
+  });
+
+  it('classifies timeout, upstream 401, and empty/bad responses', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      }),
+    ));
+    const timeout = await chatCompletion({
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'k',
+      model: 'm',
+      messages: [{ role: 'user', content: 'hi' }],
+      timeoutMs: 10,
+    });
+    expect(timeout).toMatchObject({ ok: false, code: 'timeout' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('unauthorized secret-key-xyz', { status: 401 })));
+    const upstream = await chatCompletion({
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'secret-key-xyz',
+      model: 'm',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(upstream).toMatchObject({ ok: false, code: 'upstream' });
+    if (!upstream.ok) {
+      expect(upstream.error.length).toBeLessThanOrEqual(300);
+      expect(upstream.error).toContain('401');
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [] }), { status: 200 })));
+    const empty = await chatCompletion({
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'k',
+      model: 'm',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(empty).toMatchObject({ ok: false, code: 'empty' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('not json', { status: 200 })));
+    const bad = await chatCompletion({
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'k',
+      model: 'm',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(bad).toMatchObject({ ok: false, code: 'empty' });
+  });
+});
+
+describe('M3 change-context and static impact', () => {
+  let mainDb: ReturnType<typeof openDatabase>;
+  let projectRoot: string;
+  let projectId: number;
+  let service: ArchitectureService;
+  let settings: ArchitectureSettings;
+
+  async function setup(semanticEnabled = false): Promise<void> {
+    mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    projectRoot = fixtureProject();
+    projectId = projects.register({ path: projectRoot, name: 'fixture', token: 'tok', source: 'init' }).id;
+    settings = baseSettings({ enabled: semanticEnabled });
+    service = new ArchitectureService({ projects, getSettings: () => settings });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    const knowledge = await service.knowledgeFor(projectId);
+    await approve(knowledge, 'module', 'mod:core', moduleValue() as unknown as Record<string, unknown>);
+    await approve(knowledge, 'rule', 'test.no-forbidden', ruleValue() as unknown as Record<string, unknown>);
+    await approve(knowledge, 'contract', 'contract.no-forbidden', contractValue() as unknown as Record<string, unknown>);
+  }
+
+  it('change-context returns approved knowledge with statuses and trims deterministically under a small budget', async () => {
+    await setup();
+    const full = await service.changeContext(projectId, { files: 'src/b.ts', symbols: 'beta', task: 'refactor core' });
+    expect((full.moduleHints as Array<Record<string, unknown>>).length).toBeGreaterThan(0);
+    expect((full.moduleHints as Array<Record<string, unknown>>)[0]).toMatchObject({ knowledgeStatus: 'approved', evidenceLevel: null });
+    expect((full.rules as Array<Record<string, unknown>>).some((r) => r.ruleId === 'test.no-forbidden' && r.knowledgeStatus === 'approved')).toBe(true);
+    expect(full.dependencies).toMatchObject({ upstream: expect.any(Array), downstream: expect.any(Array) });
+    expect(full.relatedTests).toEqual(expect.any(Array));
+    expect(full.forbiddenDependencies).toEqual(expect.any(Array));
+    expect(full.budget).toMatchObject({ truncated: false });
+    const small = await service.changeContext(projectId, { files: 'src/b.ts', budgetChars: '500' });
+    expect(small.budget).toMatchObject({ truncated: true });
+    expect(JSON.stringify(small).length).toBeLessThanOrEqual(700);
+    expect(small.dependencies).toMatchObject({ upstream: expect.any(Array), downstream: expect.any(Array) });
+    expect((small.coverage as Record<string, unknown>).indexed).toBe(true);
+  });
+
+  it('change-context empty snapshot returns empty arrays', () => {
+    const root = mk('wai-empty-');
+    const opened = openArchitectureDatabase(path.join(root, 'arch.sqlite'));
+    const result = buildChangeContext(
+      opened.db,
+      null,
+      { modules: [moduleValue()], contracts: [contractValue()], rules: [ruleValue()], decisions: [], errors: [] },
+      { files: ['src/b.ts'] },
+    );
+    opened.close();
+    expect(result).toMatchObject({
+      moduleHints: [],
+      relatedSymbols: [],
+      contracts: [],
+      relatedTests: [],
+      recentDecisions: [],
+      rules: [],
+      currentWorkspaceDiff: null,
+    });
+    expect(result.dependencies).toEqual({ upstream: [], downstream: [] });
+    expect((result.budget as Record<string, unknown>).truncated).toBe(false);
+  });
+
+  it('static impact separates direct and transitive, marks heuristic tests inferred, and reports module coverage', async () => {
+    await setup();
+    const impact = await service.impact(projectId, { files: ['src/b.ts'], maxDepth: 3 });
+    expect(impact).toMatchObject({ projectId, workspaceId: 'baseline', status: 'partial' });
+    const direct = impact.direct as Array<Record<string, unknown>>;
+    const transitive = impact.transitive as Array<Record<string, unknown>>;
+    const inferred = impact.inferred as Array<Record<string, unknown>>;
+    expect(direct.some((n) => n.ref === 'src/b.ts' && n.level === 'direct' && n.resolutionStatus === 'resolved')).toBe(true);
+    expect(direct.some((n) => n.ref === 'src/a.ts' && n.level === 'direct')).toBe(true);
+    expect(transitive.some((n) => n.ref === 'src/c.ts' && n.level === 'transitive' && n.via)).toBe(true);
+    expect(direct.some((n) => n.ref === 'src/c.ts')).toBe(false);
+    const tests = impact.tests as Array<Record<string, unknown>>;
+    expect(tests.some((n) => n.ref === 'src/a.test.ts')).toBe(true);
+    expect(tests.some((n) => n.ref === 'src/b.test.ts' && n.level === 'inferred' && n.resolutionStatus !== 'resolved')).toBe(true);
+    expect(inferred.every((n) => n.level === 'inferred')).toBe(true);
+    expect((impact.affectedModules as Array<Record<string, unknown>>)[0]).toMatchObject({ moduleId: 'mod:core', status: 'approved' });
+    expect(impact.coverage).toMatchObject({ snapshotFiles: expect.any(Number), affectedFiles: expect.any(Number) });
+    expect(Array.isArray(impact.recommendedVerification)).toBe(true);
+    const truncated = await service.impact(projectId, { files: ['src/b.ts'], budgetChars: 1000 });
+    expect((truncated.warnings as string[]).some((w) => w.includes('truncated'))).toBe(true);
+  });
+
+  it('evidence by id returns one record or 404', async () => {
+    await setup();
+    const list = await service.evidence(projectId, { limit: '1' });
+    const id = (list.items as Array<Record<string, unknown>>)[0]?.evidenceId as string;
+    expect(id).toBeTruthy();
+    const one = await service.evidenceById(projectId, id);
+    expect((one.evidence as Record<string, unknown>).evidenceId).toBe(id);
+    await expect(service.evidenceById(projectId, 'nope')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('M3 MCP weave-architecture', () => {
+  it('registers 5 read-only tools with input/output schemas and rewrites args to REST queries', () => {
+    expect(MCP_SERVERS.map((s) => s.path)).toEqual([
+      '/mcp',
+      '/mcp/sessions',
+      '/mcp/projects',
+      '/mcp/events',
+      '/mcp/launch',
+      '/mcp/notify',
+      '/mcp/process-inject',
+      '/mcp/architecture',
+    ]);
+    const def = mcpServerForPath('/mcp/architecture');
+    expect(def?.name).toBe('weave-architecture');
+    expect(def?.tools).toBe(ARCHITECTURE_TOOLS);
+    expect(ARCHITECTURE_TOOLS.map((t) => t.name)).toEqual([
+      'architecture_overview',
+      'architecture_get_module',
+      'architecture_find_symbol',
+      'architecture_change_context',
+      'architecture_index_status',
+    ]);
+    for (const tool of ARCHITECTURE_TOOLS) {
+      expect(tool.inputSchema.type).toBe('object');
+      expect(tool.outputSchema.type).toBe('object');
+      expect((tool.outputSchema as { required?: string[] }).required?.length).toBeGreaterThan(0);
+    }
+    const builtin = BUILTIN_MCP_SERVERS.find((b) => b.name === 'weave-architecture');
+    expect(builtin).toMatchObject({ path: '/mcp/architecture', audience: 'universal', roleRepo: false });
+    expect(architectureToolRequest('architecture_overview', { projectId: 7 })).toEqual({
+      method: 'GET',
+      path: '/projects/7/architecture/overview',
+    });
+    expect(architectureToolRequest('architecture_get_module', { projectId: 7, moduleId: 'mod:a b' }).path).toBe(
+      '/projects/7/architecture/modules/mod%3Aa%20b',
+    );
+    expect(architectureToolRequest('architecture_find_symbol', { projectId: 7, query: 'alpha', limit: 5 }).path).toBe(
+      '/projects/7/architecture/symbols?q=alpha&limit=5',
+    );
+    expect(
+      architectureToolRequest('architecture_change_context', {
+        projectId: 7,
+        files: ['a.ts', 'b.ts'],
+        symbols: ['k1', 'k2'],
+        budgetChars: 1234,
+      }).path,
+    ).toBe('/projects/7/architecture/change-context?files=a.ts%2Cb.ts&symbols=k1%2Ck2&budgetChars=1234');
+    expect(architectureToolRequest('architecture_index_status', { projectId: 7 }).path).toBe('/projects/7/architecture/status');
+    expect(() => architectureToolRequest('architecture_overview', {})).toThrow(/projectId/);
+  });
+
+  it('forwards the 5 tools through /mcp/architecture to REST with project scoping', { timeout: 30_000 }, async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const rootA = fixtureProject();
+    const rootB = fixtureProject();
+    const a = projects.register({ path: rootA, name: 'a', token: 'tok-a', source: 'init' });
+    const b = projects.register({ path: rootB, name: 'b', token: 'tok-b', source: 'init' });
+    const settings = baseSettings();
+    const service = new ArchitectureService({ projects, getSettings: () => settings });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(a.id);
+    await service.indexAndWait(b.id);
+    const knowledge = await service.knowledgeFor(a.id);
+    await approve(knowledge, 'module', 'mod:core', moduleValue() as unknown as Record<string, unknown>);
+    const { createWeaveServer } = await import('../../daemon/server.js');
+    const { createServer: netCreate } = await import('node:net');
+    const probe = netCreate();
+    const port = await new Promise<number>((resolve) => {
+      probe.listen(0, '127.0.0.1', () => resolve((probe.address() as { port: number }).port));
+    }).finally(() => new Promise<void>((resolve) => probe.close(() => resolve())));
+    const httpServer = createWeaveServer({
+      projects,
+      port,
+      architecture: service,
+      auth: { isAuthenticated: () => false, getLocalToken: () => null } as never,
+    });
+    await new Promise<void>((resolve) => httpServer.listen(port, '127.0.0.1', resolve));
+    cleanups.push(() => {
+      httpServer.close();
+    });
+    const call = async (method: string, params: unknown, auth?: string): Promise<{ body: any }> => {
+      const res = await fetch(`http://127.0.0.1:${port}/mcp/architecture`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(auth ? { authorization: `Bearer ${auth}` } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) }),
+      });
+      return { body: await res.json() };
+    };
+    const listed = await call('tools/list', {}, 'tok-a');
+    expect(listed.body.result.tools.map((t: { name: string }) => t.name)).toEqual(ARCHITECTURE_TOOLS.map((t) => t.name));
+    const overview = await call('tools/call', { name: 'architecture_overview', arguments: { projectId: a.id } }, 'tok-a');
+    expect(overview.body.result.isError).toBeUndefined();
+    expect(overview.body.result.structuredContent).toMatchObject({ projectId: a.id, indexed: true });
+    const mod = await call('tools/call', { name: 'architecture_get_module', arguments: { projectId: a.id, moduleId: 'mod:core' } }, 'tok-a');
+    expect(mod.body.result.structuredContent.module.id).toBe('mod:core');
+    const symbol = await call('tools/call', { name: 'architecture_find_symbol', arguments: { projectId: a.id, query: 'alpha' } }, 'tok-a');
+    expect(symbol.body.result.structuredContent.items.length).toBeGreaterThan(0);
+    const ctx = await call(
+      'tools/call',
+      { name: 'architecture_change_context', arguments: { projectId: a.id, files: ['src/b.ts'], budgetChars: 500 } },
+      'tok-a',
+    );
+    expect(ctx.body.result.structuredContent.budget.truncated).toBe(true);
+    const st = await call('tools/call', { name: 'architecture_index_status', arguments: { projectId: a.id } }, 'tok-a');
+    expect(st.body.result.structuredContent.index.activeSnapshotId).toBeTruthy();
+    const cross = await call('tools/call', { name: 'architecture_overview', arguments: { projectId: a.id } }, 'tok-b');
+    expect(cross.body.result.isError).toBe(true);
+    expect(cross.body.result.content[0].text).toMatch(/forbidden|scope|403/i);
+    const ownB = await call('tools/call', { name: 'architecture_overview', arguments: { projectId: b.id } }, 'tok-b');
+    expect(ownB.body.result.structuredContent.projectId).toBe(b.id);
+  });
+});
+
+describe('M3 semantic review jobs', () => {
+  it('returns semantic-review-unavailable when disabled or unconfigured', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixtureProject();
+    const projectId = projects.register({ path: root, name: 'fixture', token: 'tok', source: 'init' }).id;
+    const service = new ArchitectureService({ projects, getSettings: () => baseSettings({ enabled: false }) });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    await expect(
+      service.enqueueSemanticReview(projectId, {}, { authType: 'local-token', at: new Date().toISOString() }),
+    ).rejects.toMatchObject({ code: 'semantic-review-unavailable', status: 409 });
+  });
+
+  it('runs a mocked review, writes only inferred pending proposals with audit fields, caches, and redacts', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixtureProject();
+    const projectId = projects.register({ path: root, name: 'fixture', token: 'tok', source: 'init' }).id;
+    const settings = baseSettings({ enabled: true, sendSourceSnippets: true, cacheTtlMs: 86_400_000 });
+    const emitted: unknown[] = [];
+    const service = new ArchitectureService({
+      projects,
+      getSettings: () => settings,
+      getAiSettings: () => ({ baseUrl: 'https://ai.example/v1', model: 'mock-model' }),
+      getAiKey: () => 'mock-key-123',
+      dataBus: { emit: (frame: unknown) => emitted.push(frame) } as never,
+    });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    const evidence = await service.evidence(projectId, { limit: '1' });
+    const evidenceId = (evidence.items as Array<Record<string, unknown>>)[0]?.evidenceId as string;
+    let calls = 0;
+    let capturedBody = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        calls += 1;
+        capturedBody = String(init.body ?? '');
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    proposals: [
+                      {
+                        kind: 'doc-sync',
+                        title: 'Document core boundary',
+                        summary: 'suggest doc update',
+                        rationale: 'based on evidence',
+                        evidenceRefs: [{ key: evidenceId }, { key: 'missing-evidence' }],
+                        docRefs: [DOC_REF],
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+            usage: { total_tokens: 42 },
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const first = await service.enqueueSemanticReview(
+      projectId,
+      { targets: { files: ['src/sensitive.ts'] } },
+      { authType: 'local-token', at: '2026-12-22T00:00:00.000Z' },
+    );
+    await service.waitForIdle(projectId);
+    // job runs asynchronously; wait until settled
+    let job = (await service.semanticReviewJob(projectId, first.jobId)).job as Record<string, unknown>;
+    for (let i = 0; i < 100 && (job.status === 'queued' || job.status === 'running'); i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      job = (await service.semanticReviewJob(projectId, first.jobId)).job as Record<string, unknown>;
+    }
+    expect(job.status).toBe('succeeded');
+    expect(job.model).toBe('mock-model');
+    expect(job.promptVersion).toBe('arch-review-v1');
+    expect(job.snapshotId).toBeTruthy();
+    expect(job.sourceSnippetsSent).toBe(true);
+    expect(job.inputChars).toBeGreaterThan(0);
+    expect((job.proposalIds as string[]).length).toBe(1);
+    expect(calls).toBe(1);
+    // sensitive values and absolute root must not leak in the outbound prompt
+    expect(capturedBody).not.toContain('supersecret-value-123');
+    expect(capturedBody).not.toContain('mock-key-123');
+    expect(capturedBody).not.toContain(root.replace(/\\/g, '\\\\'));
+
+    const knowledge = await service.knowledgeFor(projectId);
+    const proposal = await knowledge.getProposal((job.proposalIds as string[])[0]!);
+    expect(proposal.proposal.status).toBe('inferred');
+    expect(proposal.proposal.source).toBe('ai-review');
+    expect(proposal.proposal.review.decision).toBe('pending');
+    expect(proposal.proposal.model).toBe('mock-model');
+    expect(proposal.proposal.promptVersion).toBe('arch-review-v1');
+    expect(proposal.proposal.snapshotId).toBe(job.snapshotId);
+    expect(proposal.proposal.rationale).toContain('missing-evidence');
+
+    const second = await service.enqueueSemanticReview(
+      projectId,
+      { targets: { files: ['src/sensitive.ts'] } },
+      { authType: 'local-token', at: '2026-12-22T00:01:00.000Z' },
+    );
+    let secondJob = (await service.semanticReviewJob(projectId, second.jobId)).job as Record<string, unknown>;
+    for (let i = 0; i < 100 && (secondJob.status === 'queued' || secondJob.status === 'running'); i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      secondJob = (await service.semanticReviewJob(projectId, second.jobId)).job as Record<string, unknown>;
+    }
+    expect(secondJob.status).toBe('succeeded');
+    expect(secondJob.cacheHit).toBe(true);
+    expect(calls).toBe(1);
+    expect(emitted.length).toBeGreaterThan(0);
+
+    const forced = await service.enqueueSemanticReview(
+      projectId,
+      { targets: { files: ['src/sensitive.ts'] }, forceRefresh: true },
+      { authType: 'local-token', at: '2026-12-22T00:02:00.000Z' },
+    );
+    let forcedJob = (await service.semanticReviewJob(projectId, forced.jobId)).job as Record<string, unknown>;
+    for (let i = 0; i < 100 && (forcedJob.status === 'queued' || forcedJob.status === 'running'); i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      forcedJob = (await service.semanticReviewJob(projectId, forced.jobId)).job as Record<string, unknown>;
+    }
+    expect(forcedJob.status).toBe('succeeded');
+    expect(forcedJob.cacheHit).toBe(false);
+    expect(calls).toBe(2);
+    const list = await service.semanticReviewJobs(projectId, {});
+    expect((list.jobs as unknown[]).length).toBe(3);
+  });
+
+  it('fails safely on invalid JSON and supports cancellation of running jobs', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixtureProject();
+    const projectId = projects.register({ path: root, name: 'fixture', token: 'tok', source: 'init' }).id;
+    const settings = baseSettings({ enabled: true });
+    const service = new ArchitectureService({
+      projects,
+      getSettings: () => settings,
+      getAiSettings: () => ({ baseUrl: 'https://ai.example/v1', model: 'mock-model' }),
+      getAiKey: () => 'mock-key-123',
+    });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'not-json' } }] }))));
+    const bad = await service.enqueueSemanticReview(projectId, { targets: { files: ['src/b.ts'] } }, { authType: 'local-token', at: new Date().toISOString() });
+    let job = (await service.semanticReviewJob(projectId, bad.jobId)).job as Record<string, unknown>;
+    for (let i = 0; i < 100 && (job.status === 'queued' || job.status === 'running'); i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      job = (await service.semanticReviewJob(projectId, bad.jobId)).job as Record<string, unknown>;
+    }
+    expect(job.status).toBe('failed');
+    expect(job.error).toBe('invalid-json-response');
+
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      }),
+    ));
+    const running = await service.enqueueSemanticReview(projectId, { targets: { files: ['src/b.ts'] }, forceRefresh: true }, { authType: 'local-token', at: new Date().toISOString() });
+    for (let i = 0; i < 100; i += 1) {
+      const current = (await service.semanticReviewJob(projectId, running.jobId)).job as Record<string, unknown>;
+      if (current.status === 'running') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const cancelled = await service.cancelSemanticReviewJob(projectId, running.jobId);
+    expect((cancelled.job as Record<string, unknown>).status).toBe('cancelled');
+  });
+
+  it('enforces queue cap and rate limit with semantic-review-budget-exceeded', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixtureProject();
+    const projectId = projects.register({ path: root, name: 'fixture', token: 'tok', source: 'init' }).id;
+    const settings = baseSettings({ enabled: true, maxRunsPerHour: 1 });
+    const service = new ArchitectureService({
+      projects,
+      getSettings: () => settings,
+      getAiSettings: () => ({ baseUrl: 'https://ai.example/v1', model: 'mock-model' }),
+      getAiKey: () => 'mock-key-123',
+    });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: '{"proposals":[]}' } }] }))));
+    const first = await service.enqueueSemanticReview(projectId, { targets: { files: ['src/b.ts'] } }, { authType: 'local-token', at: new Date().toISOString() });
+    expect(first.status).toBe('queued');
+    await expect(
+      service.enqueueSemanticReview(projectId, { targets: { files: ['src/b.ts'] } }, { authType: 'local-token', at: new Date().toISOString() }),
+    ).rejects.toMatchObject({ code: 'semantic-review-budget-exceeded', status: 429 });
+  });
+});

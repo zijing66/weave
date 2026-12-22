@@ -155,6 +155,58 @@ describe('ClaudeTranscriptProjector', () => {
     });
   });
 
+  it('records widget only when tool_result mcpMeta has ui resourceUri', () => {
+    const p = new ClaudeTranscriptProjector();
+    const o = out();
+    feed(
+      p,
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        message: {
+          content: [
+            { type: 'tool_use', id: 'c1', name: 'mcp__srv__with_ui', input: {} },
+            { type: 'tool_use', id: 'c2', name: 'mcp__srv__no_ui', input: {} },
+          ],
+        },
+      },
+      o,
+    );
+    feed(
+      p,
+      {
+        type: 'user',
+        uuid: 'u1',
+        timestamp: '2026-01-01T00:00:01.000Z',
+        mcpMeta: { _meta: { ui: { resourceUri: 'ui://srv/panel.html' } }, structuredContent: {} },
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }],
+        },
+      },
+      o,
+    );
+    feed(
+      p,
+      {
+        type: 'user',
+        uuid: 'u2',
+        timestamp: '2026-01-01T00:00:02.000Z',
+        mcpMeta: { structuredContent: {} },
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'c2', content: 'ok' }],
+        },
+      },
+      o,
+    );
+    expect(o.facts.find((f) => f.kind === 'widget_result' && f.key === 'c1')?.payload).toMatchObject({
+      widget: { resourceUri: 'ui://srv/panel.html', visibility: ['model', 'app'], displayMode: null },
+    });
+    expect(o.facts.find((f) => f.kind === 'widget_result' && f.key === 'c2')?.payload).toMatchObject({
+      widget: null,
+    });
+  });
+
   it('retires narration and rewind points on rewind', () => {
     const p = new ClaudeTranscriptProjector();
     const o = out();

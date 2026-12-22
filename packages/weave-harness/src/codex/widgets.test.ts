@@ -74,7 +74,7 @@ describe('CODEX_WIDGETS.sessionWidgets', () => {
     });
   });
 
-  it('无 widget 声明的调用也扫出（widget null，server 侧补齐）', async () => {
+  it('未带 mcpAppUi 的调用也扫出（widget null，表示未触发 App 渲染）', async () => {
     const file = tmpRollout([mcpItemLine(baseItem)]);
     const rows = await CODEX_WIDGETS.sessionWidgets({ sessionId: 's', transcriptPath: file });
     expect(rows?.[0].widget).toBeNull();

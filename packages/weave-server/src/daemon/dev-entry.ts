@@ -25,15 +25,6 @@ delete process.env.CLAUDE_CODE_CHILD_SESSION;
 // 从不在任何 pane 里（wezterm 后端新 pane 的 WEZTERM_* 由 wezterm 自己注入）。
 for (const key of TERMINAL_LOCATOR_ENV_KEYS) delete process.env[key];
 
-// 冷启动耗时打点（诊断用）：main() 各装配段之间的墙钟差，重启一次日志即出真凶。
-const T0 = Date.now();
-let lastStep = T0;
-function step(label: string): void {
-  const now = Date.now();
-  console.log(`[dev-timing] +${now - lastStep}ms (累计 ${((now - T0) / 1000).toFixed(1)}s) ${label}`);
-  lastStep = now;
-}
-
 /**
  * 端口语义（dev）：6420 被占不静默漂到 6421——漂走会与占着 6420 的 daemon
  * 开同一个 SQLite（双写者）。占用多半是 tsx watch 热重载窗口里旧进程还在收尾
@@ -59,7 +50,6 @@ async function acquirePort(): Promise<number> {
 async function main(): Promise<void> {
   await bootDaemon({
     logPrefix: 'dev',
-    step,
     syncScheduler: false,
     // SIGTERM = tsx watch 改码重启（热重载，终端要续——不杀 Host）；
     // SIGINT = 用户 Ctrl+C（`pnpm dev:server` 的收工手势，= 显式停机，杀）。

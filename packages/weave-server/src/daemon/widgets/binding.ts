@@ -11,9 +11,10 @@ import { connectDomainsOf, widgetMetaOf } from '../mcp/widget-meta.js';
 
 /**
  * widget 绑定解析 + HTML 缓存（server 侧公共管线）：
- * 载体自带 widget 声明的（codex）直接用；转录不落 _meta 的（claude 实测定案）
- * 由 daemon 对 MCP server 做 tools/list 补齐。HTML 是确定性可重取产物 →
- * cache 档落盘，`sha256(resourceUri).html` 文件名寻址。
+ * 只有宿主结果自带 widget 证据的调用（claude = 结果行 `mcpMeta._meta.ui.resourceUri`，
+ * codex = `mcpAppUi`）才产生绑定；工具声明只用来补 cardTools/规范名，不再给
+ * 未触发 App 的调用兜底。HTML 是确定性可重取产物 → cache 档落盘，
+ * `sha256(resourceUri).html` 文件名寻址。
  */
 
 const BINDING_TTL_MS = 5 * 60 * 1000;
@@ -122,8 +123,11 @@ export interface WidgetBinding {
 }
 
 /**
- * 给一批载体调用补 widget 绑定：`call.widget` 非空时仍查 tools/list 补
- * cardTools/canonical 名（查不到就保留载体声明）；否则查缓存/现拉。
+ * 给一批载体调用补 widget 绑定与工具声明信息：`call.widget` 非空 = 本次调用
+ * 已触发宿主渲染（claude = 结果行 `mcpMeta._meta.ui.resourceUri`，codex = `mcpAppUi`），
+ * 再查 tools/list 补 cardTools/规范名（查不到保留载体声明）；`call.widget` null =
+ * 本次调用未触发 App，不再按工具声明兜底（否则只调用过工具、没渲染的卡片会混进
+ * tabs）。
  */
 export async function resolveBindings(
   calls: WidgetCallRow[],
@@ -132,12 +136,16 @@ export async function resolveBindings(
 ): Promise<WidgetBinding[]> {
   return Promise.all(
     calls.map(async (call) => {
-      const looked = await widgetRefOf(harness, call.server, call.tool, projectPath);
+      const looked = call.widget ? await widgetRefOf(harness, call.server, call.tool, projectPath) : null;
+      const decl = looked?.widget ?? null;
       const widget = call.widget
-        ? looked?.widget?.cardTools
-          ? { ...call.widget, cardTools: looked.widget.cardTools }
-          : call.widget
-        : looked?.widget ?? null;
+        ? {
+            ...call.widget,
+            ...(decl?.visibility ? { visibility: decl.visibility } : {}),
+            ...(decl?.displayMode ? { displayMode: decl.displayMode } : {}),
+            ...(decl?.cardTools ? { cardTools: decl.cardTools } : {}),
+          }
+        : null;
       return {
         callId: call.callId,
         server: call.server,

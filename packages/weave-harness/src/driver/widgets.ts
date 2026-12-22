@@ -17,9 +17,9 @@ export interface WidgetRef {
 }
 
 /**
- * 转录/rollout 里一次「带 widget 面」的 MCP 工具调用（时间序）。
- * 载体自带 widget 声明的（codex rollout 的 mcpAppUi）直接带出；转录不落
- * _meta 的（claude 实测定案）恒 null，由 server 侧对 MCP server 做 tools/list 补齐。
+ * 转录/rollout 里一次 MCP 工具调用（时间序）。`widget` 只在本次调用触发了
+ * MCP App 渲染时非 null（claude = 结果行 `mcpMeta._meta.ui.resourceUri`；
+ * codex = `mcpAppUi`）；null = 未触发渲染，不再按工具声明兜底。
  */
 export interface WidgetCallRow {
   /** 调用标识（claude = tool_use id；codex = item id）——与结果段配对用。 */
@@ -41,7 +41,8 @@ export interface WidgetCallRow {
 
 /**
  * 会话 widget 面：SEP-1865 widget 载体调用的只读扫描，恒被动（打开会话时
- * 按需读一遍转录/rollout），不落库、不在 ingest 里扫。widget 声明本体
+ * 按需读一遍转录/rollout），不落库、不在 ingest 里扫。`widget` 非空表示该次
+ * 调用确实触发了 App 渲染（null = 普通 MCP 调用/未渲染）；声明本体
  * （resourceUri → HTML）归 server 侧 daemon MCP client，本槽只答载体事实。
  */
 export interface WidgetsSurface {

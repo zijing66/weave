@@ -1,0 +1,106 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { AnalysisLevel, ArchitectureModule, KnowledgeStatus, ResolutionStatus } from '@weavecode/core';
+import { matchesAnyGlob } from '../knowledge/glob.js';
+import type { SnapshotRow } from '../persistence/snapshot-store.js';
+import { ArchitectureError } from '../service-errors.js';
+
+export interface EdgeRow {
+  edge_key: string;
+  from_symbol_key: string;
+  to_symbol_key: string | null;
+  to_ref: string | null;
+  relation: string;
+  confidence: number;
+  resolution_status: ResolutionStatus;
+  evidence_id: string | null;
+  from_file: string | null;
+  to_file: string | null;
+  from_level: string | null;
+  to_level: string | null;
+}
+
+export function normalizeRelPath(raw: string): string {
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned || cleaned.startsWith('/') || cleaned.split('/').includes('..')) {
+    throw new ArchitectureError('unsupported-path', 400, 'Unsupported path');
+  }
+  return cleaned;
+}
+
+export function normalizeRelPaths(raw: readonly unknown[] | undefined): string[] {
+  if (!raw) return [];
+  return [...new Set(raw.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map(normalizeRelPath))];
+}
+
+export function moduleForFile(file: string, modules: readonly ArchitectureModule[]): ArchitectureModule | null {
+  return modules.find((m) => matchesAnyGlob(file, m.includedPaths) && !matchesAnyGlob(file, m.excludedPaths)) ?? null;
+}
+
+export function parseDegraded(row: SnapshotRow): string[] {
+  if (!row.degraded_reasons_json) return [];
+  try {
+    const parsed: unknown = JSON.parse(row.degraded_reasons_json);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function edgeLevel(row: EdgeRow): AnalysisLevel | null {
+  const level = row.from_level ?? row.to_level;
+  return level === 'syntax' || level === 'static-semantic' || level === 'build-aware' || level === 'runtime-evidence'
+    ? level
+    : null;
+}
+
+export function loadEdges(db: DatabaseSync, snapshotId: string, limit = 20_000): EdgeRow[] {
+  return db
+    .prepare(
+      `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.confidence,
+              e.resolution_status, e.evidence_id,
+              fs.file_path AS from_file, ts.file_path AS to_file,
+              fs.analysis_level AS from_level, ts.analysis_level AS to_level
+       FROM edges e
+       LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+       WHERE e.snapshot_id = ?
+       ORDER BY e.relation ASC, e.edge_key ASC
+       LIMIT ?`,
+    )
+    .all(snapshotId, limit) as unknown as EdgeRow[];
+}
+
+export function semanticCoverageByLevel(db: DatabaseSync, snapshotId: string): Partial<Record<AnalysisLevel, number>> {
+  const rows = db
+    .prepare(
+      `SELECT COALESCE(analysis_level, 'syntax') AS level, COUNT(*) AS n
+       FROM evidence WHERE snapshot_id = ? GROUP BY COALESCE(analysis_level, 'syntax')`,
+    )
+    .all(snapshotId) as Array<{ level: string; n: number }>;
+  const out: Partial<Record<AnalysisLevel, number>> = {};
+  for (const row of rows) {
+    if (row.level === 'syntax' || row.level === 'static-semantic' || row.level === 'build-aware' || row.level === 'runtime-evidence') {
+      out[row.level] = Number(row.n);
+    }
+  }
+  return out;
+}
+
+export function evidenceRefOf(row: EdgeRow): { key: string; source: string; location?: { file: string; line?: number } } | null {
+  if (!row.evidence_id) return null;
+  return {
+    key: row.evidence_id,
+    source: row.from_level === 'syntax' || row.from_level === null ? 'ast' : 'compiler',
+    ...(row.from_file ? { location: { file: row.from_file } } : {}),
+  };
+}
+
+export function knowledgeStatusOf(value: string | undefined | null): KnowledgeStatus {
+  return value === 'approved' ||
+    value === 'proposed' ||
+    value === 'inferred' ||
+    value === 'deprecated' ||
+    value === 'observed'
+    ? value
+    : 'observed';
+}

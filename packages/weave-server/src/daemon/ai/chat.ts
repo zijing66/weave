@@ -108,6 +108,74 @@ export async function fetchModels(
   }
 }
 
+export interface ChatCompletionArgs {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: Array<{ role: string; content: string }>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export type ChatCompletionResult =
+  | { ok: true; content: string; usage?: Record<string, unknown> }
+  | { ok: false; error: string; code: 'timeout' | 'upstream' | 'empty' | 'network' };
+
+function clipError(text: string): string {
+  return text.length > 300 ? `${text.slice(0, 297)}...` : text;
+}
+
+export async function chatCompletion(args: ChatCompletionArgs): Promise<ChatCompletionResult> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutMs = args.timeoutMs ?? AI_TIMEOUT_MS;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const external = args.signal;
+  const onAbort = (): void => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const res = await fetch(`${args.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${args.apiKey}` },
+      body: JSON.stringify({ model: args.model, stream: false, messages: args.messages }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      return {
+        ok: false,
+        code: 'upstream',
+        error: clipError(`upstream ${res.status}${detail ? `: ${detail}` : ''}`),
+      };
+    }
+    const payload = await res.json().catch(() => null);
+    const content = completionText(payload);
+    if (content === null) {
+      return { ok: false, code: 'empty', error: 'upstream returned no content' };
+    }
+    const usage = (payload as { usage?: unknown } | null)?.usage;
+    return typeof usage === 'object' && usage !== null && !Array.isArray(usage)
+      ? { ok: true, content, usage: usage as Record<string, unknown> }
+      : { ok: true, content };
+  } catch (e) {
+    if (timedOut) return { ok: false, code: 'timeout', error: 'request timed out' };
+    return {
+      ok: false,
+      code: 'network',
+      error: clipError(e instanceof Error ? e.message : String(e)),
+    };
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * 非流式补一次（`stream:false`）：有的网关对 `stream:true` 直接报错
  * （实测 LiteLLM 会甩 `'async for' requires … got ModelResponse` 的 500），
@@ -120,22 +188,15 @@ async function completeOnce(args: {
   messages: Array<{ role: string; content: string }>;
   signal: AbortSignal;
 }): Promise<{ ok: true; content: string } | { ok: false; error: string }> {
-  try {
-    const res = await fetch(args.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${args.apiKey}` },
-      body: JSON.stringify({ model: args.model, stream: false, messages: args.messages }),
-      signal: args.signal,
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      return { ok: false, error: `upstream ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ''}` };
-    }
-    const content = completionText(await res.json().catch(() => null));
-    return content === null ? { ok: false, error: 'upstream returned no content' } : { ok: true, content };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  const baseUrl = args.url.replace(/\/chat\/completions$/, '');
+  const result = await chatCompletion({
+    baseUrl,
+    apiKey: args.apiKey,
+    model: args.model,
+    messages: args.messages,
+    signal: args.signal,
+  });
+  return result.ok ? { ok: true, content: result.content } : { ok: false, error: result.error };
 }
 
 /** 调供应商并把增量转发成自家帧：`{delta}` … `{done:true}` / `{error}`。 */

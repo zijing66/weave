@@ -19,12 +19,13 @@ function toolUseLine(name: string, id: string, input: unknown): string {
   });
 }
 
-function toolResultLine(id: string, content: unknown, isError?: boolean): string {
+function toolResultLine(id: string, content: unknown, isError?: boolean, mcpMeta?: unknown): string {
   const part: Record<string, unknown> = { type: 'tool_result', tool_use_id: id, content };
   if (isError) part.is_error = true;
   return JSON.stringify({
     type: 'user',
     message: { content: [part] },
+    ...(mcpMeta !== undefined ? { mcpMeta } : {}),
   });
 }
 
@@ -80,6 +81,25 @@ describe('CLAUDE_WIDGETS.sessionWidgets', () => {
     const rows = await CLAUDE_WIDGETS.sessionWidgets({ sessionId: 's', transcriptPath: file });
     expect(rows?.[0].status).toBe('error');
     expect((rows?.[0].output as { text: string }).text.endsWith('…')).toBe(true);
+  });
+
+  it('只有结果行 mcpMeta._meta.ui.resourceUri 才标成已触发 App 渲染', async () => {
+    const file = tmpTranscript([
+      toolUseLine('mcp__vxdock__serial_status_read', 'tu_1', {}),
+      toolResultLine('tu_1', { ok: true }, false, {
+        _meta: { ui: { resourceUri: 'ui://vxspace/mcp-ui/serial-realtime' } },
+        structuredContent: { ok: true },
+      }),
+      toolUseLine('mcp__vxdock__device_time_read', 'tu_2', {}),
+      toolResultLine('tu_2', { ok: true }, false, { structuredContent: { ok: true } }),
+    ]);
+    const rows = await CLAUDE_WIDGETS.sessionWidgets({ sessionId: 's', transcriptPath: file });
+    expect(rows?.find((r) => r.callId === 'tu_1')?.widget).toEqual({
+      resourceUri: 'ui://vxspace/mcp-ui/serial-realtime',
+      visibility: ['model', 'app'],
+      displayMode: null,
+    });
+    expect(rows?.find((r) => r.callId === 'tu_2')?.widget).toBeNull();
   });
 
   it('无 mcp 调用 → 空数组；transcriptPath null → null', async () => {
