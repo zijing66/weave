@@ -18,8 +18,8 @@ export class ArchitectureProjectLock {
   private readonly lockPath: string;
   private held = false;
 
-  constructor(cacheDir: string) {
-    this.lockPath = path.join(cacheDir, '.lock');
+  constructor(cacheDir: string, lockName = '.lock') {
+    this.lockPath = path.join(cacheDir, lockName);
   }
 
   acquire(): void {

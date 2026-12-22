@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
+import { formatStamp } from '@/lib/hook-payload';
 import { useUiMode } from '@/lib/ui-mode';
 import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -18,6 +19,7 @@ import {
   useArchitectureRules,
 } from '../use-architecture-queries';
 import { SemanticReviewTrigger } from '../SemanticReviewTrigger';
+import { ReviewList } from './ReviewList';
 
 type Decision = 'accept' | 'reject' | 'defer';
 
@@ -25,7 +27,7 @@ function errorMessageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function KnowledgeReviewView({ projectId }: { projectId: number }) {
+export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: number; onOpenFile?: (relPath: string) => void }) {
   const t = useT();
   const { layout } = useUiMode();
   const mobile = layout === 'mobile';
@@ -56,7 +58,13 @@ export function KnowledgeReviewView({ projectId }: { projectId: number }) {
     [review.data, search],
   );
   const detail = proposal.data?.proposal;
+  const currentValue = proposal.data?.currentValue ?? null;
   const etag = proposal.data?.etag ?? '';
+  const changedKeys = currentValue && detail
+    ? [...new Set([...Object.keys(currentValue), ...Object.keys(detail.proposedValue)])]
+        .filter((key) => JSON.stringify(currentValue[key]) !== JSON.stringify(detail.proposedValue[key]))
+        .sort()
+    : [];
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['architecture'] });
@@ -159,26 +167,11 @@ export function KnowledgeReviewView({ projectId }: { projectId: number }) {
       <div className={mobile ? 'space-y-3' : 'grid grid-cols-[minmax(0,320px)_minmax(0,1fr)] gap-3'}>
         <Card className="min-w-0">
           <CardHeader><CardTitle>{t('arch.review.queue')}</CardTitle></CardHeader>
-          <CardContent className="max-h-[520px] space-y-1 overflow-y-auto p-2">
+          <CardContent className="p-0">
             {items.length === 0 ? (
               <p className="p-3 text-xs text-neutral-500">{t('arch.review.empty')}</p>
             ) : (
-              items.map((it) => (
-                <button
-                  key={it.id}
-                  type="button"
-                  onClick={() => setSelectedId(it.id)}
-                  className={`w-full rounded-lg border p-2 text-left transition-colors ${selectedId === it.id ? 'border-blue-500/60 bg-blue-900/20' : 'border-edge/[0.06] hover:bg-neutral-800/60'}`}
-                >
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Badge variant="skill">{it.type}</Badge>
-                    <Badge variant={it.status === 'pending' ? 'warning' : 'other'}>{it.status}</Badge>
-                    <span className="text-10 text-neutral-500">{it.source}</span>
-                  </div>
-                  <div className="mt-1 break-all text-xs text-neutral-200">{it.summary || it.id}</div>
-                  <div className="text-10 text-neutral-500">{it.createdAt}</div>
-                </button>
-              ))
+              <ReviewList items={items} selectedId={selectedId} onSelect={setSelectedId} />
             )}
           </CardContent>
         </Card>
@@ -240,16 +233,52 @@ export function KnowledgeReviewView({ projectId }: { projectId: number }) {
                 <h4 className="break-all text-sm font-semibold text-neutral-100">{detail.title}</h4>
                 <p className="break-words text-neutral-300">{detail.summary}</p>
                 {detail.rationale && <p className="break-words text-neutral-400">{detail.rationale}</p>}
+                {(detail.model || detail.promptVersion || detail.snapshotId) && (
+                  <div className="space-y-1 rounded-lg border border-edge/[0.06] p-2 text-11 text-neutral-400">
+                    <div className="font-medium text-neutral-300">{t('arch.review.audit')}</div>
+                    {detail.model && <div>{t('arch.review.model')}: {detail.model}</div>}
+                    {detail.promptVersion && <div>{t('arch.review.promptVersion')}: {detail.promptVersion}</div>}
+                    {detail.snapshotId && <div className="break-all">{t('arch.review.snapshotId')}: {detail.snapshotId}</div>}
+                  </div>
+                )}
                 <div>
-                  <div className="mb-1 font-medium text-neutral-300">{t('arch.review.proposedValue')}</div>
-                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-neutral-900/70 p-2 text-10 text-neutral-400">
-                    {JSON.stringify(detail.proposedValue, null, 2)}
-                  </pre>
+                  <div className="mb-1 font-medium text-neutral-300">
+                    {currentValue ? t('arch.review.compareTitle') : t('arch.review.proposedValue')}
+                  </div>
+                  {currentValue && (
+                    <div className="mb-2 break-all text-11 text-amber-300">
+                      {t('arch.review.changedKeys')}: {changedKeys.length > 0 ? changedKeys.join(', ') : '—'}
+                    </div>
+                  )}
+                  <div className={currentValue ? 'grid grid-cols-1 gap-2 xl:grid-cols-2' : ''}>
+                    {currentValue && (
+                      <div>
+                        <div className="mb-1 text-11 text-neutral-500">{t('arch.review.currentValue')}</div>
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-neutral-900/70 p-2 text-10 text-neutral-400">
+                          {JSON.stringify(currentValue, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                    <div>
+                      {currentValue && <div className="mb-1 text-11 text-neutral-500">{t('arch.review.proposedValue')}</div>}
+                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-neutral-900/70 p-2 text-10 text-neutral-400">
+                        {JSON.stringify(detail.proposedValue, null, 2)}
+                      </pre>
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <div className="mb-1 font-medium text-neutral-300">{t('arch.review.docRefs')}</div>
                   {detail.docRefs.length === 0 ? <span className="text-neutral-500">—</span> : detail.docRefs.map((d, i) => (
-                    <div key={i} className="break-all text-11 text-neutral-400">{d.file} {d.section ?? ''} {d.quote ? `“${d.quote}”` : ''}</div>
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={!onOpenFile}
+                      onClick={() => onOpenFile?.(d.file)}
+                      className="block w-full break-all text-left text-11 text-neutral-400 enabled:hover:text-blue-300"
+                    >
+                      {d.file} {d.section ?? ''} {d.quote ? `“${d.quote}”` : ''}
+                    </button>
                   ))}
                 </div>
                 <div>
@@ -296,7 +325,7 @@ export function KnowledgeReviewView({ projectId }: { projectId: number }) {
                   <Badge variant={ex.active ? 'skill' : 'other'}>{ex.active ? t('arch.exceptions.active') : t('arch.exceptions.inactive')}</Badge>
                   <span className="font-medium text-neutral-200">{ex.ruleId}</span>
                   <span className="break-all text-11 text-neutral-400">{ex.reason}</span>
-                  <span className="text-10 text-neutral-500">{ex.expiresAt ?? t('arch.exceptions.permanent')}</span>
+                  <span className="text-10 text-neutral-500">{ex.expiresAt ? formatStamp(ex.expiresAt) : t('arch.exceptions.permanent')}</span>
                   {!ex.revokedAt && (
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => void revokeException(ex.id)}>
                       {t('arch.exceptions.revoke')}

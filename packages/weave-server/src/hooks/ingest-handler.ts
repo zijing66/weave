@@ -7,7 +7,7 @@ import {
   switchedModelOf,
   type PaneEnvSource,
 } from '@weavecode/harness';
-import { HARNESS_LIFECYCLE, RUNTIME_INSTANCE_ENV, isHarness, type Harness } from '@weavecode/core';
+import { HARNESS_LIFECYCLE, INJECTABLE_EVENTS, RUNTIME_INSTANCE_ENV, isHarness, type Harness } from '@weavecode/core';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { HookEventBus } from './bus.js';
 import type { HookDispatcher } from './dispatcher.js';
@@ -91,6 +91,8 @@ export interface IngestedHandlerDeps {
   killInstancesOfSession?: (harnessSessionId: string) => void;
   /** 仪表盘速率快照：每条入库事件往当前 10 秒桶 +1（读侧不再扫时间窗口）。 */
   dashboardRate?: { record(): void };
+  /** 架构上下文注入（M3-07，默认关）：仅对 harness 白名单事件取受控摘要。 */
+  hookContext?: (input: { projectId: number; sessionId: string; eventType: string; source: string }) => Promise<string | null> | string | null;
 }
 
 /**
@@ -318,6 +320,31 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       const raw = (payload as { raw?: Record<string, unknown> } | null)?.raw;
       const text = typeof raw?.last_assistant_message === 'string' ? raw.last_assistant_message : '';
       if (text && visualizeRefsIn(text).length > 0) deps.onVisualization?.(project.id);
+    }
+    if (deps.hookContext && record.input.sessionId && isHarness(record.input.source)) {
+      const allowed = INJECTABLE_EVENTS[record.input.source] as readonly string[];
+      if (allowed.includes(record.input.eventType)) {
+        try {
+          void Promise.resolve(
+            deps.hookContext({
+              projectId: project.id,
+              sessionId: record.input.sessionId,
+              eventType: record.input.eventType,
+              source: record.input.source,
+            }),
+          )
+            .then((text) => {
+              if (text) {
+                appendOutbox(deps.hooksDir, project.token, [
+                  { sessionId: record.input.sessionId!, text },
+                ]);
+              }
+            })
+            .catch(() => {});
+        } catch {
+          /* hook context failure must never block ingest */
+        }
+      }
     }
     if (!deps.dispatcher) return;
     void deps.dispatcher

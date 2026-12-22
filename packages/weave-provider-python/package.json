@@ -1,0 +1,68 @@
+{
+  "name": "@weavecode/weave-provider-python",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Python architecture Provider for weave (syntax-level symbols/imports, Batch JSON-RPC over stdio)",
+  "main": "./provider.js",
+  "exports": {
+    ".": "./provider.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "provider.js",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "python-basic",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "python"
+      ],
+      "extensions": [
+        ".py"
+      ],
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "syntax",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "entry": "./provider.js",
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  },
+  "scripts": {
+    "build": "node -e \"process.stdout.write('')\"",
+    "test": "node --test"
+  }
+}

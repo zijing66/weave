@@ -73,8 +73,8 @@ if (cmd === 'install') {
 }
 
 describe('weave arch providers CLI', () => {
-  it('registers list/install/remove under arch providers and validates arguments', async () => {
-    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove']);
+  it('registers list/install/remove/probe under arch providers and validates arguments', async () => {
+    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove', 'probe']);
     expect(validateProviderSpec('@weavecode/weave-provider-typescript@1.2.3')).toBeNull();
     expect(validateProviderSpec('../local.tgz')).toBe('tarball-not-found');
     expect(validateProviderSpec('--registry')).toBe('invalid-package-spec');

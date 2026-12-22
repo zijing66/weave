@@ -22,7 +22,7 @@ export const indexCommand: Command = {
     const json = ctx.flags.json === true;
     await withCliArchitecture(project, async ({ projectId, service }) => {
       const result = await service.indexAndWait(projectId, mode);
-      const providers = (await service.providers(projectId)) as {
+      const providers = (await service.queries.providers(projectId)) as {
         providers?: Array<{ id: string; status: string }>;
       };
       const activeProviders = (providers.providers ?? [])

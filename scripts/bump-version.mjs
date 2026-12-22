@@ -198,8 +198,9 @@ function doCheck(entries) {
     process.exit(1);
   }
   log(`一致: ${unique[0]}（根 + 六包锁步）`);
-  const providerPkgPath = path.join(root, 'packages', 'weave-provider-typescript', 'package.json');
-  if (existsSync(providerPkgPath)) {
+  for (const providerName of ['weave-provider-typescript', 'weave-provider-python']) {
+    const providerPkgPath = path.join(root, 'packages', providerName, 'package.json');
+    if (!existsSync(providerPkgPath)) continue;
     try {
       const pkg = JSON.parse(readFileSync(providerPkgPath, 'utf8'));
       if (pkg.private !== false) die('Provider 包必须 private:false（独立 semver 发布）');

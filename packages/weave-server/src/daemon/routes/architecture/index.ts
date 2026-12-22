@@ -7,6 +7,7 @@ import { decodeCursor } from '../../architecture/persistence/query.js';
 import { handleArchitectureGovernanceRoutes } from './governance.js';
 import { handleArchitectureCompositionRoutes } from './composition.js';
 import { handleArchitectureIntelligenceRoutes } from './intelligence.js';
+import { handleArchitectureWorkspaceRoutes } from './workspaces.js';
 
 function sendError(res: ServerResponse, err: unknown): void {
   if (err instanceof ArchitectureError) {
@@ -88,28 +89,29 @@ export async function handleArchitectureRoutes(
   const service = deps.architecture;
 
   try {
+    if (await handleArchitectureWorkspaceRoutes(req, res, deps, projectId, suffix, url)) return true;
     if (await handleArchitectureCompositionRoutes(req, res, deps, projectId, suffix, url)) return true;
     if (await handleArchitectureIntelligenceRoutes(req, res, deps, projectId, suffix, url)) return true;
     if (await handleArchitectureGovernanceRoutes(req, res, deps, projectId, suffix, url)) return true;
     if (suffix === '/status' && req.method === 'GET') {
       validateCommonQuery(url);
-      sendJson(res, 200, await service.status(projectId, {
+      sendJson(res, 200, await service.queries.status(projectId, {
         workspaceId: url.searchParams.get('workspaceId') ?? undefined,
       }));
       return true;
     }
     if (suffix === '/overview' && req.method === 'GET') {
       validateCommonQuery(url);
-      sendJson(res, 200, await service.overview(projectId, {
+      sendJson(res, 200, await service.queries.overview(projectId, {
         workspaceId: url.searchParams.get('workspaceId') ?? undefined,
       }));
       return true;
     }
     if (suffix === '/reindex' && req.method === 'POST') {
       const body = await parseJsonBody(req);
-      const workspaceId = body.workspaceId;
-      if (workspaceId !== undefined && workspaceId !== 'baseline') {
-        sendJson(res, 404, { error: 'Workspace not found in project', code: 'workspace-not-in-project' });
+      const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : undefined;
+      if (body.workspaceId !== undefined && typeof body.workspaceId !== 'string') {
+        sendJson(res, 400, { error: 'workspaceId must be a string', code: 'invalid-input' });
         return true;
       }
       const mode = body.mode === undefined ? 'incremental' : body.mode;
@@ -117,7 +119,7 @@ export async function handleArchitectureRoutes(
         sendJson(res, 400, { error: 'mode must be incremental or full', code: 'invalid-input' });
         return true;
       }
-      sendJson(res, 202, await service.reindex(projectId, mode));
+      sendJson(res, 202, await service.reindex(projectId, mode, workspaceId));
       return true;
     }
     if (suffix === '/symbols' && req.method === 'GET') {
@@ -136,11 +138,11 @@ export async function handleArchitectureRoutes(
       return true;
     }
     if (suffix === '/providers' && req.method === 'GET') {
-      sendJson(res, 200, await service.providers(projectId));
+      sendJson(res, 200, await service.queries.providers(projectId));
       return true;
     }
     if (suffix === '/providers/rescan' && req.method === 'POST') {
-      sendJson(res, 200, await service.providersRescan(projectId));
+      sendJson(res, 200, await service.queries.providersRescan(projectId));
       return true;
     }
     if (suffix === '/snapshots' && req.method === 'GET') {

@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   closeExitedPanes,
   closePane,
+  faceKeyOf,
   focusPane,
+  focusSessionPanes,
   getTermPaneState,
   minimizePane,
   openPane,
@@ -125,9 +127,26 @@ describe('终端 pane 的最小化', () => {
     const paneId = Object.keys(getTermPaneState().panes)[0]!;
     minimizePane(paneId);
     expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvi-1', minimized: true });
-    expect(getTermPaneState().layouts.panel).toEqual({ kind: 'pane', paneId });
+    expect(getTermPaneState().layouts[faceKeyOf('panel', 'sess-1')]).toEqual({ kind: 'pane', paneId });
     focusPane(paneId);
     expect(getTermPaneState().panes[paneId]!.minimized).toBe(false);
+  });
+
+  it('切会话保留各会话的面板终端与收起态，不自动展开', () => {
+    openPane({ instanceId: 'wvi-1', label: 'claude', slot: 'panel', sessionId: 'sess-1' });
+    const paneA = Object.keys(getTermPaneState().panes)[0]!;
+    minimizePane(paneA);
+    openPane({ instanceId: 'wvi-2', label: 'claude', slot: 'panel', sessionId: 'sess-2' });
+    const paneB = Object.values(getTermPaneState().panes).find((p) => p.sessionId === 'sess-2')!.paneId;
+    focusSessionPanes('sess-1');
+    focusSessionPanes('sess-2');
+    expect(getTermPaneState().panes[paneA]!.minimized).toBe(true);
+    expect(getTermPaneState().panes[paneB]).toBeDefined();
+    focusSessionPanes('sess-1');
+    expect(getTermPaneState().panes[paneA]!.minimized).toBe(true);
+    // 收起态下再点终端按钮（同实例重复开）= 恢复显示
+    openPane({ instanceId: 'wvi-1', label: 'claude', slot: 'panel', sessionId: 'sess-1' });
+    expect(getTermPaneState().panes[paneA]!.minimized).toBe(false);
   });
 
   it('全屏终端层：pane 直接移出这一层，不留账', () => {

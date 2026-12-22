@@ -13,6 +13,8 @@ import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
 import { ArchitectureService } from '../architecture/service.js';
+import { openDatabase } from '../../db/db.js';
+import { ProjectRepository } from '../../repositories/projects.js';
 
 const dirs: string[] = [];
 function mk(prefix: string): string {
@@ -395,7 +397,7 @@ describe('TypeScript provider end-to-end', () => {
     try {
       const first = await service.indexAndWait(1, 'full');
       expect(first.degradedReasons).toContain('semantic-provider-missing');
-      const status1 = (await service.status(1, { lazy: false })) as { index: { stale: boolean } };
+      const status1 = (await service.queries.status(1, { lazy: false })) as { index: { stale: boolean } };
       expect(status1.index.stale).toBe(false);
       const snapshotsBefore = (await service.listSnapshots(1, '10')) as {
         snapshots: Array<{ snapshotId: string; providerSetHash?: string }>;
@@ -404,7 +406,7 @@ describe('TypeScript provider end-to-end', () => {
         ...settings,
         providers: { extraPaths: [providerRoot], extraPackages: [], disabled: [] },
       };
-      const status2 = (await service.status(1, { lazy: false })) as {
+      const status2 = (await service.queries.status(1, { lazy: false })) as {
         index: { stale: boolean };
         providerCoverage: Array<{ language: string; status: string; providerId?: string }>;
       };
@@ -415,7 +417,7 @@ describe('TypeScript provider end-to-end', () => {
       });
       const second = await service.indexAndWait(1, 'full');
       expect(second.snapshotId).not.toBe(first.snapshotId);
-      const status3 = (await service.status(1, { lazy: false })) as { index: { stale: boolean } };
+      const status3 = (await service.queries.status(1, { lazy: false })) as { index: { stale: boolean } };
       expect(status3.index.stale).toBe(false);
       const snapshotsAfter = (await service.listSnapshots(1, '10')) as {
         snapshots: Array<{ snapshotId: string }>;
@@ -424,6 +426,70 @@ describe('TypeScript provider end-to-end', () => {
       expect(snapshotsBefore.snapshots.some((s) => s.snapshotId === first.snapshotId)).toBe(true);
     } finally {
       service.close();
+    }
+  });
+
+  it('hot-reloads provider code with devWatch and probes one file without full index', { timeout: 20_000 }, async () => {
+    const dataDir = mk('wai-provider-watch-data-');
+    process.env.WEAVE_DATA_DIR = dataDir;
+    const project = mk('wai-provider-watch-project-');
+    write(project, 'package.json', JSON.stringify({ name: 'watch-fixture', version: '1.0.0' }));
+    write(project, 'src/a.ts', 'export const value = 1;\n');
+    const providerCode = (version: string) =>
+      [
+        "import readline from 'node:readline';",
+        'const rl = readline.createInterface({ input: process.stdin });',
+        "const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');",
+        `const VERSION = '${version}';`,
+        "rl.on('line', (line) => {",
+        '  const msg = JSON.parse(line);',
+        "  if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });",
+        "  else if (msg.method === 'detect') send({ jsonrpc: '2.0', id: msg.id, result: { available: true, analysisLevel: 'static-semantic', reasons: [] } });",
+        "  else if (msg.method === 'analyze') {",
+        '    const files = (msg.params.files ?? []).map((f) => ({',
+        '      file: f.path, contentHash: f.contentHash, status: \'ok\',',
+        '      symbols: [{ key: `fake-${VERSION}`, kind: \'function\', name: `fn_${VERSION}`, span: { startLine: 1, startColumn: 0, endLine: 1, endColumn: 1 } }],',
+        '      edges: [],',
+        '    }));',
+        "    send({ jsonrpc: '2.0', id: msg.id, result: { files } });",
+        "  } else if (msg.method === 'shutdown') send({ jsonrpc: '2.0', id: msg.id, result: null });",
+        "  else if (msg.method === 'exit') process.exit(0);",
+        '});',
+      ].join('\n');
+    const provider = mk('wai-provider-watch-pkg-');
+    makeProviderDir(provider, {}, providerCode('v1'));
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const projectId = projects.register({ path: project, name: 'watch', token: 'tok', source: 'init' }).id;
+    const settings = {
+      ...DEFAULT_ARCHITECTURE_SETTINGS,
+      providers: { extraPaths: [provider], extraPackages: [], disabled: [], devWatch: true },
+    };
+    const service = new ArchitectureService({ projects, getSettings: () => settings });
+    try {
+      const first = await service.indexAndWait(projectId, 'full');
+      expect(first.status).toBe('ready');
+      const probe1 = await service.workspaceOps.probeProvider(projectId, ['src/a.ts']);
+      const result1 = (probe1.results as Array<Record<string, unknown>>)[0]!;
+      const symbols1 = (result1.result as { symbols: Array<{ name: string }> }).symbols;
+      expect(symbols1.some((s) => s.name === 'fn_v1')).toBe(true);
+      const fingerprint1 = result1.providerFingerprint;
+      writeFileSync(path.join(provider, 'provider.js'), providerCode('v2'), 'utf-8');
+      let activeId = first.snapshotId;
+      for (let i = 0; i < 120 && activeId === first.snapshotId; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const status = (await service.queries.status(projectId, { lazy: false })) as { index: Record<string, unknown> };
+        const id = typeof status.index.activeSnapshotId === 'string' ? status.index.activeSnapshotId : '';
+        if (id && id !== first.snapshotId) activeId = id;
+      }
+      expect(activeId).not.toBe(first.snapshotId);
+      const probe2 = await service.workspaceOps.probeProvider(projectId, ['src/a.ts']);
+      const result2 = (probe2.results as Array<Record<string, unknown>>)[0]!;
+      expect((result2.result as { symbols: Array<{ name: string }> }).symbols.some((s) => s.name === 'fn_v2')).toBe(true);
+      expect(result2.providerFingerprint).not.toBe(fingerprint1);
+    } finally {
+      service.close();
+      mainDb.close();
     }
   });
 

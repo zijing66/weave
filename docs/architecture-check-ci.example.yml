@@ -1,0 +1,22 @@
+# Example CI job (GitHub Actions style): build/index the project, then run the
+# deterministic architecture gate without a daemon. Copy into your repository
+# CI config and adjust paths/package manager.
+name: architecture-check
+on: [pull_request]
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g @weavecode/weave
+      - run: weave arch index --project . --json
+      - name: Approved architecture rules
+        run: weave arch check --project . --strict --json
+      - name: Changed files only (optional)
+        run: weave arch check --project . --changed
+# Git hook alternative (idempotent, preserves existing user hook lines):
+#   weave arch hook install --project .
+#   weave arch hook uninstall --project .

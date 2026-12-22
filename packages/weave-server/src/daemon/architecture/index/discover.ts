@@ -54,6 +54,7 @@ const LANGUAGE_BY_EXT: Record<string, string> = {
   '.mjs': 'javascript',
   '.cjs': 'javascript',
   '.json': 'json',
+  '.py': 'python',
 };
 
 export function languageOf(file: string): string | null {

@@ -15,7 +15,7 @@ import { useArchitectureComposition, useArchitectureDependencies } from '../use-
 
 type ChartTab = 'treemap' | 'sunburst' | 'matrix';
 
-export function CompositionView({ projectId }: { projectId: number }) {
+export function CompositionView({ projectId, onOpenMap }: { projectId: number; onOpenMap?: () => void }) {
   const t = useT();
   const { layout } = useUiMode();
   const mobile = layout === 'mobile';
@@ -99,6 +99,11 @@ export function CompositionView({ projectId }: { projectId: number }) {
 
   return (
     <div className="space-y-3">
+      {onOpenMap && (
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" onClick={onOpenMap}>{t('arch.map.title')}</Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-2" role="tablist" aria-label={t('arch.tab.composition')}>
         {(['treemap', 'sunburst', 'matrix'] as const).map((key) => (
           <Button

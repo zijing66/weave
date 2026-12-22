@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 2;
+export const ARCHITECTURE_SCHEMA_VERSION = 4;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -246,6 +246,54 @@ CREATE INDEX IF NOT EXISTS idx_semantic_jobs_project_created
 CREATE INDEX IF NOT EXISTS idx_semantic_jobs_status ON semantic_review_jobs(status);
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V3 = `
+CREATE TABLE IF NOT EXISTS workspace_changes (
+  snapshot_id          TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                         ON UPDATE CASCADE ON DELETE CASCADE,
+  workspace_id         TEXT NOT NULL REFERENCES workspaces(workspace_id)
+                         ON UPDATE CASCADE ON DELETE CASCADE,
+  baseline_snapshot_id TEXT,
+  file_path            TEXT NOT NULL CHECK (length(file_path) > 0),
+  change_kind          TEXT NOT NULL CHECK (change_kind IN ('added','modified','deleted','renamed')),
+  old_path             TEXT,
+  old_blob_hash        TEXT,
+  new_blob_hash        TEXT,
+  PRIMARY KEY (snapshot_id, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_changes_ws
+  ON workspace_changes(workspace_id, snapshot_id);
+`;
+
+export const ARCHITECTURE_SCHEMA_SQL_V4 = `
+CREATE TABLE IF NOT EXISTS audit_checks (
+  check_id            TEXT PRIMARY KEY CHECK (length(check_id) > 0),
+  project_id          INTEGER NOT NULL CHECK (project_id > 0),
+  workspace_id        TEXT NOT NULL CHECK (length(workspace_id) > 0),
+  snapshot_id         TEXT,
+  trigger             TEXT NOT NULL CHECK (trigger IN ('hook','cli','api','mcp','other')),
+  scope_kind          TEXT NOT NULL CHECK (scope_kind IN ('full','changed','rules','scoped')),
+  evaluated_rules     INTEGER NOT NULL DEFAULT 0 CHECK (evaluated_rules >= 0),
+  violation_count     INTEGER NOT NULL DEFAULT 0 CHECK (violation_count >= 0),
+  observation_count   INTEGER NOT NULL DEFAULT 0 CHECK (observation_count >= 0),
+  insufficient_count  INTEGER NOT NULL DEFAULT 0 CHECK (insufficient_count >= 0),
+  suppressed_count    INTEGER NOT NULL DEFAULT 0 CHECK (suppressed_count >= 0),
+  blocked             INTEGER NOT NULL DEFAULT 0 CHECK (blocked IN (0,1)),
+  at                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_checks_project_ws_at
+  ON audit_checks(project_id, workspace_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_checks_project_trigger
+  ON audit_checks(project_id, trigger, blocked);
+
+CREATE TABLE IF NOT EXISTS audit_check_violations (
+  check_id    TEXT NOT NULL REFERENCES audit_checks(check_id) ON DELETE CASCADE,
+  rule_id     TEXT NOT NULL,
+  subject_ref TEXT NOT NULL,
+  object_ref  TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (check_id, rule_id, subject_ref, object_ref)
+);
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -260,6 +308,8 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
   try {
     if (version === 0) db.exec(ARCHITECTURE_SCHEMA_SQL);
     if (version < 2) db.exec(ARCHITECTURE_SCHEMA_SQL_V2);
+    if (version < 3) db.exec(ARCHITECTURE_SCHEMA_SQL_V3);
+    if (version < 4) db.exec(ARCHITECTURE_SCHEMA_SQL_V4);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

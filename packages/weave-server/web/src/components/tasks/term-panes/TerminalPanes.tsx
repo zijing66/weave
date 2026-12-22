@@ -21,6 +21,7 @@ import { openPopupWindow } from '@/components/popup/core/window';
 import {
   adjustPaneWeights,
   closePane,
+  faceKeyOf,
   focusPane,
   minimizePane,
   movePane,
@@ -37,20 +38,34 @@ import {
   reclaimTerminalPopupPane,
 } from './pane-transfer';
 
-export function TerminalPanes({ slot, projectId, projectLabel }: { slot: PaneSlot; projectId?: number; projectLabel?: string }) {
+export function TerminalPanes({
+  slot,
+  projectId,
+  projectLabel,
+  sessionId,
+}: {
+  slot: PaneSlot;
+  projectId?: number;
+  projectLabel?: string;
+  sessionId?: string;
+}) {
   const t = useT();
   const { show } = useToast();
   const state = useTermPanes();
   const holder = useRef<HTMLDivElement | null>(null);
+  const faceKey = faceKeyOf(slot, sessionId);
 
   const panes = useMemo(
     () =>
       Object.values(state.panes).filter(
-        (p) => p.slot === slot && (projectId === undefined || p.projectId === undefined || p.projectId === projectId),
+        (p) =>
+          p.slot === slot &&
+          (projectId === undefined || p.projectId === undefined || p.projectId === projectId) &&
+          (sessionId === undefined || p.sessionId === sessionId),
       ),
-    [state.panes, slot, projectId],
+    [state.panes, slot, projectId, sessionId],
   );
-  const layout = state.layouts[slot];
+  const layout = state.layouts[faceKey] ?? null;
   const geo = useMemo(() => (layout ? layoutGeometry(layout) : null), [layout]);
 
   useEffect(() => {
@@ -193,7 +208,9 @@ export function TerminalPanes({ slot, projectId, projectLabel }: { slot: PaneSlo
       if (projectId !== undefined && pane.projectId !== undefined && pane.projectId !== projectId) {
         return { ok: false, reason: 'kind-mismatch' };
       }
-      const count = Object.values(state.panes).filter((p) => p.slot === slot).length;
+      const count = Object.values(state.panes).filter(
+        (p) => faceKeyOf(p.slot, p.sessionId) === faceKeyOf(slot, pane.sessionId ?? sessionId),
+      ).length;
       if (count >= MAX_PANES) return { ok: false, reason: 'limit' };
       return {
         ok: true,
@@ -213,17 +230,17 @@ export function TerminalPanes({ slot, projectId, projectLabel }: { slot: PaneSlo
         abort: () => {},
       };
     });
-  }, [slot, projectId, state.panes]);
+  }, [slot, projectId, sessionId, state.panes]);
 
   if (!layout || panes.length === 0) return null;
 
-  const activePane = state.active[slot];
+  const activePane = state.active[faceKey];
 
   return (
     <PaneLayoutGrid
       layout={layout}
       holderRef={holder}
-      onAdjustWeights={(path, index, delta) => adjustPaneWeights(slot, path, index, delta)}
+      onAdjustWeights={(path, index, delta) => adjustPaneWeights(faceKey, path, index, delta)}
       paneProps={(paneId) => ({ onPointerDown: () => focusPane(paneId) })}
       paneClassName={(paneId) =>
         cn(

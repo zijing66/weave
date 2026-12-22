@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n/I18nProvider';
+import { AuditOutcomesPanel } from '@/components/architecture/health/AuditOutcomesPanel';
+import { architectureKeys } from '@/components/architecture/use-architecture-queries';
 import { ArchitectureGlobalEmpty, ArchitectureEmptyState } from '@/components/architecture/states/ArchitectureStates';
 import { MainCategory as CategoryType, MAIN_CATEGORIES } from '@/components/CategoryBar';
 import { toChartNodes } from '@/components/architecture/architecture-model';
 import { GlobalArchitectureSection } from '@/components/settings/GlobalArchitectureSection';
+import { ReviewList } from '@/components/architecture/review/ReviewList';
+import { formatStamp } from '@/lib/hook-payload';
 
 describe('architecture web structure anchors', () => {
   it('registers the sixth architecture category in CategoryBar', () => {
@@ -41,6 +46,88 @@ describe('architecture web structure anchors', () => {
       children: [{ id: 'file:a.ts', name: 'a.ts', path: 'a.ts', kind: 'file', value: 1, colorValue: null, colorLabel: null }],
     }, 'none');
     expect(JSON.stringify(data)).toContain('file:a.ts');
+  });
+
+  it('renders review list rows for small queues', () => {
+    const html = renderToString(
+      <ReviewList
+        items={[
+          { id: 'p1', type: 'module', status: 'pending', summary: 'module proposal alpha', source: 'ai', createdAt: '2026-12-22T00:00:00.000Z' },
+          { id: 'p2', type: 'rule', status: 'approved', summary: 'rule proposal beta', source: 'manual', createdAt: '2026-12-22T00:00:01.000Z' },
+        ]}
+        selectedId="p1"
+        onSelect={() => {}}
+      />,
+    );
+    expect(html).toContain('module proposal alpha');
+    expect(html).toContain('rule proposal beta');
+    expect(html).toContain(formatStamp('2026-12-22T00:00:00.000Z'));
+    expect(html).not.toContain('2026-12-22T00:00:00.000Z');
+  });
+
+  it('renders audit outcome tiles and recent audit checks', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(architectureKeys.auditOutcomes(1, 'baseline'), {
+      projectId: 1,
+      workspaceId: 'baseline',
+      computedAt: '2026-12-22T01:00:00.000Z',
+      hooks: { checks: 4, blocked: 2, interceptionRate: 0.5, lastCheckedAt: '2026-12-22T01:00:00.000Z', lastBlockedAt: '2026-12-22T01:00:00.000Z', blockedCheckIds: [] },
+      checks: { total: 5, blocked: 2, byTrigger: { hook: 4, cli: 1 }, lastCheckAt: '2026-12-22T01:00:00.000Z' },
+      codeFix: { rate: 0.75, resolved: 3, stillOpen: 1, newViolations: 1, previousCheckId: 'a', latestCheckId: 'b', reasonCode: null },
+      proposals: { total: 3, pending: 1, accepted: 1, rejected: 1, deferred: 0, acceptanceRate: 0.5 },
+      recent: [
+        {
+          checkId: 'c1',
+          at: '2026-12-22T01:00:00.000Z',
+          trigger: 'hook',
+          scopeKind: 'changed',
+          blocked: true,
+          snapshotId: 's1',
+          evaluatedRules: 2,
+          violations: 2,
+          observations: 0,
+          insufficientEvidence: 0,
+          suppressedByException: 0,
+          resolved: null,
+          stillOpen: null,
+          newViolations: null,
+        },
+      ],
+    });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <AuditOutcomesPanel projectId={1} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('审计成效');
+    expect(html).toContain('Hook 拦截次数');
+    expect(html).toContain('75%');
+    expect(html).toContain('已拦截');
+  });
+
+  it('renders a single empty-state hint for audit outcomes when no checks were recorded', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(architectureKeys.auditOutcomes(1, 'baseline'), {
+      projectId: 1,
+      workspaceId: 'baseline',
+      computedAt: '2026-12-22T01:00:00.000Z',
+      hooks: { checks: 0, blocked: 0, interceptionRate: null, lastCheckedAt: null, lastBlockedAt: null, blockedCheckIds: [] },
+      checks: { total: 0, blocked: 0, byTrigger: {}, lastCheckAt: null },
+      codeFix: { rate: null, resolved: 0, stillOpen: 0, newViolations: 0, previousCheckId: null, latestCheckId: null, reasonCode: 'need-two-full-checks' },
+      proposals: { total: 0, pending: 0, accepted: 0, rejected: 0, deferred: 0, acceptanceRate: null },
+      recent: [],
+    });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <AuditOutcomesPanel projectId={1} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('尚无审计检查记录');
+    expect(html).not.toContain('Hook 拦截次数');
   });
 
   it('renders architecture settings section controls', () => {

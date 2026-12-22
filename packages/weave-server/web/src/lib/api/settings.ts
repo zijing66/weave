@@ -96,7 +96,7 @@ export interface DaemonSettings {
 export interface ArchitectureSettings {
   enabled: boolean;
   cache: { location: 'project' | 'global'; analysisMaxBytes: number };
-  providers: { extraPaths: string[]; extraPackages: string[]; disabled: string[] };
+  providers: { extraPaths: string[]; extraPackages: string[]; disabled: string[]; devWatch?: boolean };
   semanticReview: {
     enabled: boolean;
     sendSourceSnippets: boolean;
@@ -109,6 +109,7 @@ export interface ArchitectureSettings {
     promptVersion: string;
   };
   hookContext: { enabled: boolean; maxChars: number };
+  runtimeEvidence?: { enabled: boolean; maxEntries: number };
 }
 
 export interface HtmlExportProfile {

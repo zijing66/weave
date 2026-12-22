@@ -348,6 +348,32 @@ export class ArchitectureSnapshotStore {
   }
 
   /** 内容未变时只刷新工作区的最近核对时刻（不重写整份快照）。 */
+  ensureWorkspace(input: {
+    workspaceId: string;
+    projectId: number;
+    kind: 'session-worktree';
+    adminName: string;
+    sessionId: string | null;
+    canonicalPath: string;
+    branch: string | null;
+  }): WorkspaceRow {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO workspaces (workspace_id, project_id, kind, admin_name, session_id, canonical_path, branch, state, dirty, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           admin_name = excluded.admin_name,
+           session_id = excluded.session_id,
+           canonical_path = excluded.canonical_path,
+           branch = excluded.branch,
+           state = 'active',
+           last_seen_at = excluded.last_seen_at`,
+      )
+      .run(input.workspaceId, input.projectId, input.kind, input.adminName, input.sessionId, input.canonicalPath, input.branch, now, now);
+    return this.getWorkspace(input.workspaceId)!;
+  }
+
   touchWorkspace(workspaceId: string, git: WorkspaceGitFacts): void {
     const now = new Date().toISOString();
     this.db
@@ -363,6 +389,7 @@ export class ArchitectureSnapshotStore {
     stats: SnapshotStats,
     degradedReasons: string[],
     git: WorkspaceGitFacts,
+    changes?: { workspaceId: string; baselineSnapshotId: string | null; rows: Array<{ filePath: string; changeKind: 'added' | 'modified' | 'deleted' | 'renamed'; oldPath?: string | null; oldBlobHash?: string | null; newBlobHash?: string | null }> },
   ): boolean {
     const now = new Date().toISOString();
     const snapshot = this.getSnapshot(snapshotId);
@@ -395,6 +422,26 @@ export class ArchitectureSnapshotStore {
            WHERE workspace_id = ?`,
         )
         .run(git.stamp, now, now, snapshot.workspace_id);
+      if (changes) {
+        this.db.prepare('DELETE FROM workspace_changes WHERE snapshot_id = ?').run(snapshotId);
+        const insertChange = this.db.prepare(
+          `INSERT INTO workspace_changes
+             (snapshot_id, workspace_id, baseline_snapshot_id, file_path, change_kind, old_path, old_blob_hash, new_blob_hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const row of changes.rows) {
+          insertChange.run(
+            snapshotId,
+            changes.workspaceId,
+            changes.baselineSnapshotId,
+            row.filePath,
+            row.changeKind,
+            row.oldPath ?? null,
+            row.oldBlobHash ?? null,
+            row.newBlobHash ?? null,
+          );
+        }
+      }
       published = true;
     });
     return published;

@@ -319,3 +319,99 @@ export interface SemanticReviewJob {
   startedAt?: string | null;
   finishedAt?: string | null;
 }
+
+
+export interface WorkspaceRef {
+  workspaceId?: string;
+  snapshotId?: string;
+}
+
+export interface WorkspaceCompareInput {
+  a?: WorkspaceRef;
+  b?: WorkspaceRef;
+  includeRules?: boolean;
+  includeEvidence?: boolean;
+}
+
+export interface WorkspaceCompareResponse {
+  a: { workspaceId: string; snapshotId: string | null; kind: 'baseline' | 'session-worktree' };
+  b: { workspaceId: string; snapshotId: string | null; kind: 'baseline' | 'session-worktree' };
+  diff: {
+    files: {
+      added: Array<{ filePath: string; blobHash: string }>;
+      removed: Array<{ filePath: string; blobHash: string }>;
+      modified: Array<{ filePath: string; beforeHash: string; afterHash: string }>;
+      renamed: Array<{ from: string; to: string }>;
+    };
+    symbols: {
+      added: Array<{ key: string; file: string; name: string; kind: string; identityQuality: string }>;
+      removed: Array<{ key: string; file: string; name: string; kind: string; identityQuality: string }>;
+      changed: Array<{
+        key: string;
+        file: string;
+        before: { qualifiedName?: string | null; signature?: string | null; kind?: string };
+        after: { qualifiedName?: string | null; signature?: string | null; kind?: string };
+        identityQuality: string;
+      }>;
+    };
+    edges: {
+      added: Array<Record<string, unknown>>;
+      removed: Array<Record<string, unknown>>;
+      changed: Array<{ before: Record<string, unknown>; after: Record<string, unknown> }>;
+    };
+    modules: { added: string[]; removed: string[]; changed: string[] };
+    publicApi: { changed: Array<{ key: string; file: string; name: string; moduleId: string }> };
+    rules: { newViolations: Array<Record<string, unknown>>; resolvedViolations: Array<Record<string, unknown>> };
+    risks: { items: Array<{ kind: string; severity: string; description: string; evidenceRefs: string[] }> };
+    coverage: { a: Record<string, unknown>; b: Record<string, unknown> };
+  };
+  identityQuality: { a: Record<string, number>; b: Record<string, number>; uncertain: boolean };
+  truncated: boolean;
+  warnings: string[];
+}
+
+export interface MergePreviewInput {
+  target?: WorkspaceRef;
+  source?: WorkspaceRef;
+}
+
+export interface MergePreviewResponse {
+  target: { workspaceId: string; snapshotId: string | null };
+  source: { workspaceId: string; snapshotId: string | null };
+  mergedRisks: Array<{
+    kind: 'cycle' | 'contract' | 'module-conflict' | 'api-break';
+    severity: 'warning' | 'error' | 'critical';
+    description: string;
+    evidenceRefs: string[];
+    confidence: number;
+  }>;
+  truncated: boolean;
+  warnings: string[];
+}
+
+export interface ArchitectureHealthMetric {
+  id:
+    | 'forbidden-dependency'
+    | 'circular-dependency'
+    | 'contract-violation'
+    | 'module-coupling'
+    | 'api-instability'
+    | 'test-health'
+    | 'architecture-drift'
+    | 'knowledge-staleness'
+    | 'audit-hook-interceptions'
+    | 'audit-code-fix-rate';
+  value: number | null;
+  unit?: string;
+  status: 'ok' | 'warning' | 'error' | 'na';
+  formulaVersion: string;
+  evidenceRefs: string[];
+  reason?: string;
+}
+
+export interface ArchitectureHealthResponse {
+  projectId: number;
+  snapshotId: string | null;
+  computedAt: string;
+  metrics: ArchitectureHealthMetric[];
+}

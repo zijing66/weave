@@ -1,4 +1,4 @@
-import { existsSync, renameSync, statSync } from 'node:fs';
+import { existsSync, renameSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -8,9 +8,8 @@ import type { HookEventBus } from '../../hooks/bus.js';
 import { readDaemonSettingsSync } from '../settings.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../settings/schema.js';
 import { gitStamp } from '../project-git-meta.js';
-import { MAX_INDEX_FILES, MAX_INDEX_FILE_BYTES, clampLimit } from './limits.js';
+import { clampLimit } from './limits.js';
 import {
-  architectureLocationWarnings,
   ensureArchitectureCacheDir,
   removeArchitectureCaches,
   resolveArchitectureCachePaths,
@@ -18,7 +17,7 @@ import {
 } from './paths.js';
 import { openArchitectureDatabase } from './persistence/database.js';
 import { ArchitectureAnalysisCache } from './persistence/analysis-cache.js';
-import { ArchitectureSnapshotStore, type SnapshotRow, type SnapshotStats } from './persistence/snapshot-store.js';
+import { ArchitectureSnapshotStore, type SnapshotRow } from './persistence/snapshot-store.js';
 import { WriteQueue } from './persistence/writer.js';
 import {
   listSnapshotEdges,
@@ -34,14 +33,18 @@ import {
   buildArchitectureSnapshot,
   type PipelineResult,
 } from './index/pipeline.js';
-import { discoverProviders, providerInstallPrefixDisplay } from './providers/discovery.js';
+import { discoverProviders, resetDiscoveryCache } from './providers/discovery.js';
 import { providerSetHashOf } from './providers/provider-set.js';
-import { pruneProviderLeases, readProviderLeases } from './providers/lease-ledger.js';
+import { ProviderDevWatcher } from './providers/dev-watch.js';
+import { pruneProviderLeases } from './providers/lease-ledger.js';
 import { ArchitectureProjectLock } from './lock.js';
 import { KnowledgeService } from './knowledge/knowledge-service.js';
 import { runArchitectureCheck, type CheckRequest, type CheckResponse } from './rules/engine.js';
 import { buildComposition, buildDependencies, type CompositionResponse, type DependenciesResponse } from './composition.js';
 import { ArchitectureError } from './service-errors.js';
+import { reconcileProjectWorkspaces, resolveWorkspaceRow, type WorkspaceInfo } from './workspaces/registry.js';
+import { WorkspaceOps } from './workspaces/ops.js';
+import { QueryOps } from './queries/query-ops.js';
 import { buildChangeContext } from './intelligence/change-context.js';
 import { buildStaticImpact, type StaticImpactInput } from './intelligence/impact.js';
 import { SemanticReviewManager } from './intelligence/semantic-review.js';
@@ -56,6 +59,13 @@ export interface ArchitectureServiceDeps {
   getSettings?: () => ArchitectureSettings;
   getAiSettings?: () => { baseUrl: string; model: string };
   getAiKey?: () => string | null;
+  decisionModel?: {
+    ask(input: {
+      questions: Record<string, { type: 'noul'; instructions: string }>;
+      upstream: string;
+    }): Promise<Record<string, number> | null>;
+  };
+  hooksDir?: string;
 }
 
 interface InflightBuild {
@@ -65,7 +75,7 @@ interface InflightBuild {
   progress: { stage: string; processed: number; total: number };
 }
 
-interface ProjectEntry {
+export interface ProjectEntry {
   projectId: number;
   root: string;
   db: DatabaseSync;
@@ -75,56 +85,48 @@ interface ProjectEntry {
   cache: ArchitectureAnalysisCache;
   writer: WriteQueue;
   lock: ArchitectureProjectLock;
+  wsLocks: Map<string, ArchitectureProjectLock>;
+  wsInflight: Map<string, InflightBuild>;
   knowledge: KnowledgeService;
   semanticReview: SemanticReviewManager;
   inflight: InflightBuild | null;
-}
-
-const ZERO_STATS: SnapshotStats = {
-  filesDiscovered: 0,
-  filesIndexed: 0,
-  filesParsed: 0,
-  filesFailed: 0,
-  filesSkipped: 0,
-  filesReused: 0,
-  cacheHits: 0,
-  symbols: 0,
-  edges: 0,
-  evidence: 0,
-  durationMs: 0,
-  truncated: false,
-  peakRssBytes: 0,
-};
-
-function parseStats(row: SnapshotRow | null): SnapshotStats {
-  if (!row?.stats_json) return ZERO_STATS;
-  try {
-    return { ...ZERO_STATS, ...(JSON.parse(row.stats_json) as Partial<SnapshotStats>) };
-  } catch {
-    return ZERO_STATS;
-  }
-}
-
-function parseReasons(row: SnapshotRow | null | undefined): string[] {
-  if (!row?.degraded_reasons_json) return [];
-  try {
-    const parsed: unknown = JSON.parse(row.degraded_reasons_json);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function providerCoverage(discovery: { coverage: unknown[] }): unknown[] {
-  return discovery.coverage;
+  providerReloadPending: boolean;
 }
 
 export class ArchitectureService {
+  readonly workspaceOps: WorkspaceOps;
+  readonly queries: QueryOps;
   private readonly entries = new Map<number, ProjectEntry>();
+  private readonly providerWatch: ProviderDevWatcher;
   private unsubscribeHookBus: (() => void) | null = null;
   private closed = false;
+  private decisionModel: ArchitectureServiceDeps['decisionModel'];
 
   constructor(private readonly deps: ArchitectureServiceDeps) {
+    this.decisionModel = deps.decisionModel;
+    this.providerWatch = new ProviderDevWatcher({ onReload: () => this.onProviderCodeChanged() });
+    this.workspaceOps = new WorkspaceOps({
+      openEntry: (projectId) => this.openEntry(projectId),
+      resolveWorkspace: (project, entry, ref) => this.resolveWorkspace(project, entry, ref),
+      workspaceRoot: (project, info) => this.workspaceRoot(project, info),
+      lazyMaybe: (project, entry, workspaceId, workspaceRoot) =>
+        this.lazyMaybe(project, entry, workspaceId, workspaceRoot),
+      requireSnapshot: (projectId, snapshotId, entry) => this.requireSnapshot(projectId, snapshotId, entry),
+      settings: () => this.settings(),
+      emitInvalidate: (projectPath) => this.emitInvalidate(projectPath),
+      hooksDir: deps.hooksDir,
+    });
+    this.queries = new QueryOps({
+      openEntry: (projectId) => this.openEntry(projectId),
+      resolveWorkspace: (project, entry, ref) => this.resolveWorkspace(project, entry, ref),
+      workspaceRoot: (project, info) => this.workspaceRoot(project, info),
+      lazyMaybe: (project, entry, workspaceId, workspaceRoot) =>
+        this.lazyMaybe(project, entry, workspaceId, workspaceRoot),
+      inflightOf: (entry, workspaceId) => this.inflightOf(entry, workspaceId),
+      isStale: (project, entry, active, workspaceId, workspaceRoot) =>
+        this.isStale(project, entry, active, workspaceId, workspaceRoot),
+      settings: () => this.settings(),
+    });
     if (deps.hookBus) {
       this.unsubscribeHookBus = deps.hookBus.subscribe((msg) => {
         if (msg.kind === 'event.ingested') this.markDirty(msg.projectId);
@@ -151,6 +153,7 @@ export class ArchitectureService {
     if (!this.isEnabled()) throw new ArchitectureError('architecture-disabled', 503, 'Architecture analysis is disabled');
     const project = this.projectOf(projectId);
     const settings = this.settings();
+    this.providerWatch.setExtraPaths(settings.providers.devWatch === true ? settings.providers.extraPaths : []);
     const paths = resolveArchitectureCachePaths(project.path, projectId, settings);
     const existing = this.entries.get(projectId);
     if (existing && existing.paths.location === paths.location) return { project, entry: existing };
@@ -178,6 +181,7 @@ export class ArchitectureService {
       store = new ArchitectureSnapshotStore(opened.db);
     }
     store.ensureBaselineWorkspace(projectId, path.resolve(project.path).split(path.sep).join('/'));
+    reconcileProjectWorkspaces(opened.db, projectId, project.path, this.deps.hooksDir);
     const knowledge = new KnowledgeService(project.path, projectId);
     const cache = new ArchitectureAnalysisCache(opened.db);
     const entry: ProjectEntry = {
@@ -190,6 +194,8 @@ export class ArchitectureService {
       cache,
       writer: new WriteQueue(),
       lock: new ArchitectureProjectLock(paths.dir),
+      wsLocks: new Map(),
+      wsInflight: new Map(),
       knowledge,
       semanticReview: new SemanticReviewManager({
         db: opened.db,
@@ -201,8 +207,10 @@ export class ArchitectureService {
         getAiKey: () => (this.deps.getAiKey ? this.deps.getAiKey() : readAiKey()),
         activeSnapshot: () => store.activeSnapshot('baseline'),
         emitInvalidate: () => this.emitInvalidate(project.path),
+        decisionModel: this.decisionModel,
       }),
       inflight: null,
+      providerReloadPending: false,
     };
     this.entries.set(projectId, entry);
     return { project, entry };
@@ -211,6 +219,10 @@ export class ArchitectureService {
   private closeEntry(entry: ProjectEntry): void {
     entry.semanticReview.close();
     entry.inflight?.abort.abort();
+    for (const inflight of entry.wsInflight.values()) inflight.abort.abort();
+    entry.wsInflight.clear();
+    for (const lock of entry.wsLocks.values()) lock.release();
+    entry.wsLocks.clear();
     entry.lock.release();
     try {
       entry.db.close();
@@ -224,16 +236,53 @@ export class ArchitectureService {
     this.deps.dataBus?.emit({ key: 'architecture', projectPath });
   }
 
-  private startBuild(project: ProjectRow, entry: ProjectEntry, mode: 'incremental' | 'full'): InflightBuild {
-    if (entry.inflight) return entry.inflight;
-    entry.lock.acquire();
+  private inflightOf(entry: ProjectEntry, workspaceId: string): InflightBuild | null {
+    return workspaceId === 'baseline' ? entry.inflight : entry.wsInflight.get(workspaceId) ?? null;
+  }
+
+  private resolveWorkspace(project: ProjectRow, entry: ProjectEntry, ref: string | null | undefined): WorkspaceInfo {
+    reconcileProjectWorkspaces(entry.db, project.id, project.path, this.deps.hooksDir);
+    const resolved = resolveWorkspaceRow(entry.db, project.id, ref);
+    if (!resolved) throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+    return resolved;
+  }
+
+  private workspaceRoot(project: ProjectRow, info: WorkspaceInfo): string {
+    return info.kind === 'baseline' ? project.path : info.canonicalPath;
+  }
+
+  private startBuild(
+    project: ProjectRow,
+    entry: ProjectEntry,
+    mode: 'incremental' | 'full',
+    workspaceId = 'baseline',
+    workspaceRoot = project.path,
+  ): InflightBuild {
+    const existing = this.inflightOf(entry, workspaceId);
+    if (existing) return existing;
+    let lock: ArchitectureProjectLock;
+    if (workspaceId === 'baseline') {
+      lock = entry.lock;
+    } else {
+      let wsLock = entry.wsLocks.get(workspaceId);
+      if (!wsLock) {
+        wsLock = new ArchitectureProjectLock(
+          entry.paths.dir,
+          `.lock-${workspaceId.replace(/[^A-Za-z0-9._-]/g, '_')}`,
+        );
+        entry.wsLocks.set(workspaceId, wsLock);
+      }
+      lock = wsLock;
+    }
+    lock.acquire();
     const snapshotId = randomUUID();
     const abort = new AbortController();
     const progress = { stage: 'discover', processed: 0, total: 0 };
     const settings = this.settings();
     const promise = buildArchitectureSnapshot(entry.db, {
       projectId: project.id,
-      projectRoot: project.path,
+      projectRoot: workspaceRoot,
+      workspaceId,
       settings,
       snapshotId,
       mode,
@@ -254,24 +303,39 @@ export class ArchitectureService {
         throw err;
       })
       .finally(() => {
-        if (entry.inflight?.snapshotId === snapshotId) entry.inflight = null;
-        entry.lock.release();
+        if (workspaceId === 'baseline') {
+          if (entry.inflight?.snapshotId === snapshotId) entry.inflight = null;
+        } else if (entry.wsInflight.get(workspaceId)?.snapshotId === snapshotId) {
+          entry.wsInflight.delete(workspaceId);
+        }
+        lock.release();
+        if (workspaceId === 'baseline' && entry.providerReloadPending && !this.closed) {
+          entry.providerReloadPending = false;
+          try { this.startBuild(project, entry, 'full'); } catch { /* retry on next request */ }
+        }
       });
     void promise.catch(() => undefined);
     const inflight: InflightBuild = { snapshotId, abort, promise, progress };
-    entry.inflight = inflight;
+    if (workspaceId === 'baseline') entry.inflight = inflight;
+    else entry.wsInflight.set(workspaceId, inflight);
     this.emitInvalidate(project.path);
     return inflight;
   }
 
-  private async isStale(project: ProjectRow, entry: ProjectEntry, active: SnapshotRow | null): Promise<boolean> {
+  private async isStale(
+    project: ProjectRow,
+    entry: ProjectEntry,
+    active: SnapshotRow | null,
+    workspaceId = 'baseline',
+    workspaceRoot = project.path,
+  ): Promise<boolean> {
     if (!active) return false;
     const settings = this.settings();
     const discovery = await discoverProviders(settings.providers);
     if (active.provider_set_hash !== providerSetHashOf(discovery.validated)) return true;
     if (active.config_hash !== architectureConfigHash(settings)) return true;
-    const stamp = await gitStamp(project.path);
-    const ws = entry.store.getWorkspace('baseline');
+    const stamp = await gitStamp(workspaceRoot);
+    const ws = entry.store.getWorkspace(workspaceId);
     if ((ws?.last_git_stamp ?? null) !== stamp) return true;
     if (ws?.last_checked_at) {
       const checked = Date.parse(ws.last_checked_at);
@@ -280,19 +344,28 @@ export class ArchitectureService {
     return false;
   }
 
-  private async lazyMaybe(project: ProjectRow, entry: ProjectEntry): Promise<void> {
-    if (entry.inflight) return;
-    const active = entry.store.activeSnapshot('baseline');
-    if (!active || (await this.isStale(project, entry, active))) {
+  private async lazyMaybe(
+    project: ProjectRow,
+    entry: ProjectEntry,
+    workspaceId = 'baseline',
+    workspaceRoot = project.path,
+  ): Promise<void> {
+    if (this.inflightOf(entry, workspaceId)) return;
+    const active = entry.store.activeSnapshot(workspaceId);
+    if (!active || (await this.isStale(project, entry, active, workspaceId, workspaceRoot))) {
       try {
-        this.startBuild(project, entry, 'incremental');
+        this.startBuild(project, entry, 'incremental', workspaceId, workspaceRoot);
       } catch {
         /* another process holds the project lock; leave status as-is */
       }
     }
   }
 
-  async reindex(projectId: number, mode: 'incremental' | 'full' = 'incremental'): Promise<{
+  async reindex(
+    projectId: number,
+    mode: 'incremental' | 'full' = 'incremental',
+    workspaceRef: string | null | undefined = 'baseline',
+  ): Promise<{
     accepted: true;
     deduped: boolean;
     workspaceId: string;
@@ -300,172 +373,44 @@ export class ArchitectureService {
     status: 'building';
   }> {
     const { project, entry } = await this.openEntry(projectId);
-    if (entry.inflight) {
+    const info = this.resolveWorkspace(project, entry, workspaceRef);
+    const existing = this.inflightOf(entry, info.workspaceId);
+    if (existing) {
       return {
         accepted: true,
         deduped: true,
-        workspaceId: 'baseline',
-        snapshotId: entry.inflight.snapshotId,
+        workspaceId: info.workspaceId,
+        snapshotId: existing.snapshotId,
         status: 'building',
       };
     }
-    const inflight = this.startBuild(project, entry, mode);
+    const inflight = this.startBuild(project, entry, mode, info.workspaceId, this.workspaceRoot(project, info));
     return {
       accepted: true,
       deduped: false,
-      workspaceId: 'baseline',
+      workspaceId: info.workspaceId,
       snapshotId: inflight.snapshotId,
       status: 'building',
     };
   }
 
-  async indexAndWait(projectId: number, mode: 'incremental' | 'full' = 'incremental'): Promise<PipelineResult> {
+  async indexAndWait(
+    projectId: number,
+    mode: 'incremental' | 'full' = 'incremental',
+    workspaceRef: string | null | undefined = 'baseline',
+  ): Promise<PipelineResult> {
     const { project, entry } = await this.openEntry(projectId);
-    const inflight = this.startBuild(project, entry, mode);
+    const info = this.resolveWorkspace(project, entry, workspaceRef);
+    const inflight = this.startBuild(project, entry, mode, info.workspaceId, this.workspaceRoot(project, info));
     return inflight.promise;
   }
 
-  async waitForIdle(projectId: number): Promise<void> {
+  async waitForIdle(projectId: number, workspaceRef: string | null | undefined = 'baseline'): Promise<void> {
     const entry = this.entries.get(projectId);
-    if (entry?.inflight) await entry.inflight.promise.catch(() => undefined);
-  }
-
-  async status(projectId: number, opts: { workspaceId?: string; lazy?: boolean } = {}): Promise<Record<string, unknown>> {
-    const { project, entry } = await this.openEntry(projectId);
-    if (opts.workspaceId && opts.workspaceId !== 'baseline') {
-      throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-    }
-    if (opts.lazy !== false) await this.lazyMaybe(project, entry);
-    const active = entry.store.activeSnapshot('baseline');
-    const building = entry.inflight ? null : entry.store.buildingSnapshot('baseline');
-    const latest = entry.store.listSnapshots('baseline', 1)[0] ?? null;
-    const stale = await this.isStale(project, entry, active);
-    const ws = entry.store.getWorkspace('baseline');
-    const baseRow = active ?? building ?? latest;
-    const stats = parseStats(active);
-    const inflight = entry.inflight;
-    const state = inflight || building
-      ? 'indexing'
-      : active
-        ? active.status === 'partial'
-          ? 'partial'
-          : 'ready'
-        : latest?.status === 'failed'
-          ? 'failed'
-          : 'empty';
-    const dbBytes = ['', '-wal', '-shm'].reduce((sum, suffix) => {
-      try {
-        return sum + (existsSync(entry.dbPath + suffix) ? statSync(entry.dbPath + suffix).size : 0);
-      } catch {
-        return sum;
-      }
-    }, 0);
-    const warnings = architectureLocationWarnings(project.path, entry.paths);
-    const discovery = await discoverProviders(this.settings().providers);
-    return {
-      projectId,
-      workspaceId: 'baseline',
-      schemaVersion: 1,
-      index: {
-        state,
-        stage: inflight?.progress.stage ?? (building ? 'discover' : null),
-        progress: inflight
-          ? { processed: inflight.progress.processed, total: inflight.progress.total }
-          : null,
-        activeSnapshotId: active?.snapshot_id ?? null,
-        buildingSnapshotId: inflight?.snapshotId ?? building?.snapshot_id ?? null,
-        status: active?.status ?? building?.status ?? latest?.status ?? null,
-        stale,
-        dirty: Boolean(ws?.dirty),
-        baseCommit: baseRow?.base_commit ?? null,
-        headCommit: baseRow?.head_commit ?? null,
-        gitTreeOid: baseRow?.git_tree_oid ?? null,
-        dirtyTree: Boolean(baseRow?.dirty_tree),
-        manifestHash: baseRow?.manifest_hash ?? null,
-        createdAt: baseRow?.created_at ?? null,
-        completedAt: active?.completed_at ?? null,
-        failureReason: latest?.status === 'failed' ? latest.failure_reason : null,
-        degradedReasons: parseReasons(active ?? latest),
-        stats,
-      },
-      limits: { maxIndexFiles: MAX_INDEX_FILES, maxIndexFileBytes: MAX_INDEX_FILE_BYTES },
-      cache: {
-        location: entry.paths.location,
-        path:
-          entry.paths.location === 'project'
-            ? '.weave/architecture/cache'
-            : `<cache>/architecture/${projectId}`,
-        dbBytes,
-        analysisCacheBytes: entry.cache.totalBytes(),
-        analysisCacheMaxBytes: this.settings().cache.analysisMaxBytes,
-      },
-      providerCoverage: providerCoverage(discovery),
-      warnings,
-    };
-  }
-
-  async overview(projectId: number, opts: { workspaceId?: string; lazy?: boolean } = {}): Promise<Record<string, unknown>> {
-    const { project, entry } = await this.openEntry(projectId);
-    if (opts.workspaceId && opts.workspaceId !== 'baseline') {
-      throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-    }
-    if (opts.lazy !== false) await this.lazyMaybe(project, entry);
-    const active = entry.store.activeSnapshot('baseline');
-    const stale = await this.isStale(project, entry, active);
-    const counts = active ? snapshotCounts(entry.db, active.snapshot_id) : null;
-    const languages = active
-      ? (
-          entry.db
-            .prepare(
-              "SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language",
-            )
-            .all(active.snapshot_id) as { language: string; n: number }[]
-        ).map((r) => ({ language: r.language, files: Number(r.n) }))
-      : [];
-    const warnings = architectureLocationWarnings(project.path, entry.paths);
-    const discovery = await discoverProviders(this.settings().providers);
-    return {
-      projectId,
-      workspaceId: 'baseline',
-      indexed: active !== null,
-      state: entry.inflight ? 'indexing' : active ? (active.status === 'partial' ? 'partial' : 'ready') : 'empty',
-      baseline: active
-        ? {
-            snapshotId: active.snapshot_id,
-            status: active.status,
-            createdAt: active.created_at,
-            completedAt: active.completed_at,
-            headCommit: active.head_commit,
-            manifestHash: active.manifest_hash,
-            stale,
-          }
-        : null,
-      counts: {
-        files: counts?.files ?? 0,
-        packages: counts?.packages ?? 0,
-        symbols: counts?.symbols ?? 0,
-        edges: counts?.edges ?? 0,
-        unresolvedEdges: counts?.unresolvedEdges ?? 0,
-        parseFailures: counts?.parseFailures ?? 0,
-        modules: (await entry.knowledge.listModules('approved')).items.length,
-        rules: (await entry.knowledge.listRules({ status: 'approved' })).items.length,
-        proposals: entry.knowledge.listProposals({ decision: 'pending' }).items.length,
-      },
-      coverage: providerCoverage(discovery),
-      languages,
-      providers: discovery.providers,
-      health: {
-        cycleCount: null,
-        violationCount: null,
-        criticalViolations: null,
-        pendingProposals: entry.knowledge.listProposals({ decision: 'pending' }).items.length,
-        approvedModules: (await entry.knowledge.listModules('approved')).items.length,
-        approvedRules: (await entry.knowledge.listRules({ status: 'approved' })).items.length,
-        staleKnowledge: (await entry.knowledge.listRules()).errors.length + (await entry.knowledge.listModules()).errors.length,
-      },
-      rulesEvaluatedAt: null,
-      warnings,
-    };
+    if (!entry) return;
+    const id = workspaceRef === 'baseline' || !workspaceRef ? 'baseline' : workspaceRef.startsWith('wt:') ? workspaceRef : workspaceRef;
+    const inflight = this.inflightOf(entry, id);
+    if (inflight) await inflight.promise.catch(() => undefined);
   }
 
   private requireSnapshot(projectId: number, snapshotId: string, entry: ProjectEntry): SnapshotRow {
@@ -481,10 +426,11 @@ export class ArchitectureService {
     raw: Record<string, string | null>,
   ): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
-    await this.lazyMaybe(project, entry);
+    const info = this.resolveWorkspace(project, entry, raw.workspaceId);
+    await this.lazyMaybe(project, entry, info.workspaceId, this.workspaceRoot(project, info));
     const query = raw.q?.trim() ?? '';
     if (!query) throw new ArchitectureError('invalid-input', 400, 'q is required');
-    const active = entry.store.activeSnapshot('baseline');
+    const active = entry.store.activeSnapshot(info.workspaceId);
     if (!active) {
       return { projectId, snapshotId: null, stale: false, items: [], nextCursor: null };
     }
@@ -548,8 +494,9 @@ export class ArchitectureService {
 
   async evidence(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
-    await this.lazyMaybe(project, entry);
-    const active = entry.store.activeSnapshot('baseline');
+    const info = this.resolveWorkspace(project, entry, raw.workspaceId);
+    await this.lazyMaybe(project, entry, info.workspaceId, this.workspaceRoot(project, info));
+    const active = entry.store.activeSnapshot(info.workspaceId);
     const snapshot = raw.snapshotId
       ? this.requireSnapshot(projectId, raw.snapshotId, entry)
       : active;
@@ -570,31 +517,6 @@ export class ArchitectureService {
     };
   }
 
-  async providers(projectId: number, opts: { force?: boolean } = {}): Promise<Record<string, unknown>> {
-    await this.openEntry(projectId);
-    const discovery = await discoverProviders(this.settings().providers, { force: opts.force });
-    const leases = readProviderLeases();
-    const providers = discovery.providers.map((p) => ({
-      ...p,
-      activeLeaseCount: leases.filter((lease) => lease.providerId === p.id).length,
-    }));
-    return {
-      installDir: providerInstallPrefixDisplay(),
-      installPrefix: providerInstallPrefixDisplay(),
-      discovery: {
-        scannedAt: discovery.scannedAt,
-        durationMs: discovery.durationMs,
-        sources: discovery.sources,
-      },
-      providers,
-      coverage: discovery.coverage,
-    };
-  }
-
-  async providersRescan(projectId: number): Promise<Record<string, unknown>> {
-    return this.providers(projectId, { force: true });
-  }
-
   async knowledgeFor(projectId: number): Promise<KnowledgeService> {
     const { entry } = await this.openEntry(projectId);
     return entry.knowledge;
@@ -602,9 +524,10 @@ export class ArchitectureService {
 
   async checkRules(projectId: number, body: Record<string, unknown> = {}): Promise<CheckResponse> {
     const { project, entry } = await this.openEntry(projectId);
-    const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : 'baseline';
-    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-    const active = entry.store.activeSnapshot('baseline');
+    const info = this.resolveWorkspace(project, entry, typeof body.workspaceId === 'string' ? body.workspaceId : 'baseline');
+    const workspaceId = info.workspaceId;
+    const root = this.workspaceRoot(project, info);
+    const active = entry.store.activeSnapshot(workspaceId);
     if (!active) throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
     const req: CheckRequest = {
       workspaceId,
@@ -615,7 +538,7 @@ export class ArchitectureService {
           ? (body.scope as CheckRequest['scope'])
           : undefined,
     };
-    return runArchitectureCheck(entry.knowledge, entry.db, projectId, project.path, active.snapshot_id, req);
+    return runArchitectureCheck(entry.knowledge, entry.db, projectId, root, active.snapshot_id, req);
   }
 
   async violations(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
@@ -642,7 +565,6 @@ export class ArchitectureService {
   }
 
   async composition(projectId: number, raw: Record<string, string | null>): Promise<CompositionResponse> {
-    const { project, entry } = await this.openEntry(projectId);
     const area = raw.area ?? 'loc';
     if (!['loc', 'files', 'symbols', 'dependencies'].includes(area)) {
       throw new ArchitectureError('invalid-input', 400, 'invalid area metric');
@@ -655,17 +577,18 @@ export class ArchitectureService {
     if (!Number.isInteger(depth) || depth <= 0) throw new ArchitectureError('invalid-input', 400, 'depth must be a positive integer');
     const limit = raw.limit === null || raw.limit === undefined ? 2000 : Number(raw.limit);
     if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
-    const workspaceId = raw.workspaceId ?? 'baseline';
-    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-    const active = entry.store.activeSnapshot('baseline');
+    const { project, entry } = await this.openEntry(projectId);
+    const info = this.resolveWorkspace(project, entry, raw.workspaceId);
+    const workspaceId = info.workspaceId;
+    const active = entry.store.activeSnapshot(workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
     return buildComposition(entry.db, active?.snapshot_id ?? null, project.name, modules, { workspaceId, area, color, depth, limit });
   }
 
   async dependencies(projectId: number, raw: Record<string, string | null>): Promise<DependenciesResponse> {
-    const { entry } = await this.openEntry(projectId);
-    const workspaceId = raw.workspaceId ?? 'baseline';
-    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+    const { project, entry } = await this.openEntry(projectId);
+    const info = this.resolveWorkspace(project, entry, raw.workspaceId);
+    const workspaceId = info.workspaceId;
     const groupBy = raw.groupBy === 'module' ? 'module' : 'package';
     if (raw.groupBy && raw.groupBy !== 'module' && raw.groupBy !== 'package') {
       throw new ArchitectureError('invalid-input', 400, 'groupBy must be module or package');
@@ -673,7 +596,7 @@ export class ArchitectureService {
     const direction = raw.direction === 'in' || raw.direction === 'out' ? raw.direction : 'both';
     const depth = raw.depth === null || raw.depth === undefined ? 1 : Number(raw.depth);
     if (!Number.isInteger(depth) || depth <= 0) throw new ArchitectureError('invalid-input', 400, 'depth must be a positive integer');
-    const active = entry.store.activeSnapshot('baseline');
+    const active = entry.store.activeSnapshot(workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
     return buildDependencies(entry.db, active?.snapshot_id ?? null, modules, {
       workspaceId,
@@ -685,43 +608,21 @@ export class ArchitectureService {
     });
   }
 
-  async architectureCoverage(projectId: number): Promise<Record<string, unknown>> {
-    const { entry } = await this.openEntry(projectId);
-    const active = entry.store.activeSnapshot('baseline');
-    const discovery = await discoverProviders(this.settings().providers);
-    if (!active) {
-      return {
-        byLevel: [],
-        missingReasons: [],
-        providerVersions: discovery.providers.map((p) => ({ id: p.id, version: p.version, status: p.status })),
-        languages: [],
-      };
-    }
-    const byLevel = (
-      entry.db
-        .prepare('SELECT COALESCE(analysis_level, ?) AS level, COUNT(*) AS n FROM evidence WHERE snapshot_id = ? GROUP BY level ORDER BY level')
-        .all('unknown', active.snapshot_id) as Array<{ level: string; n: number }>
-    ).map((r) => ({ level: r.level, count: Number(r.n) }));
-    const missingReasons = parseReasons(active);
-    const languages = (
-      entry.db
-        .prepare("SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language")
-        .all(active.snapshot_id) as Array<{ language: string; n: number }>
-    ).map((r) => ({ language: r.language, files: Number(r.n) }));
-    return {
-      byLevel,
-      missingReasons,
-      providerVersions: discovery.providers.map((p) => ({ id: p.id, version: p.version, status: p.status })),
-      languages,
-    };
+  async reconcileAllWorkspaces(): Promise<void> {
+    this.workspaceOps.reconcileOpen(this.deps.projects.list(), this.entries);
+  }
+
+  setDecisionModel(model: ArchitectureServiceDeps['decisionModel']): void {
+    this.decisionModel = model;
+    for (const entry of this.entries.values()) entry.semanticReview.setDecisionModel(model);
   }
 
   async changeContext(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
-    const workspaceId = raw.workspaceId ?? 'baseline';
-    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-    await this.lazyMaybe(project, entry);
-    const active = entry.store.activeSnapshot('baseline');
+    const info = this.resolveWorkspace(project, entry, raw.workspaceId);
+    const workspaceId = info.workspaceId;
+    await this.lazyMaybe(project, entry, workspaceId, this.workspaceRoot(project, info));
+    const active = entry.store.activeSnapshot(workspaceId);
     const budget = raw.budgetChars === null || raw.budgetChars === undefined ? undefined : Number(raw.budgetChars);
     if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) {
       throw new ArchitectureError('invalid-input', 400, 'budgetChars must be a positive number');
@@ -758,8 +659,9 @@ export class ArchitectureService {
 
   async impact(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
-    const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : 'baseline';
-    if (workspaceId !== 'baseline') throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+    const info = this.resolveWorkspace(project, entry, typeof body.workspaceId === 'string' ? body.workspaceId : 'baseline');
+    const workspaceId = info.workspaceId;
+    const root = this.workspaceRoot(project, info);
     if (body.projectId !== undefined && Number(body.projectId) !== projectId) {
       throw new ArchitectureError('invalid-input', 400, 'projectId mismatch');
     }
@@ -767,8 +669,8 @@ export class ArchitectureService {
     if (typeof body.snapshotId === 'string' && body.snapshotId !== '') {
       snapshot = this.requireSnapshot(projectId, body.snapshotId, entry);
     } else {
-      await this.lazyMaybe(project, entry);
-      snapshot = entry.store.activeSnapshot('baseline');
+      await this.lazyMaybe(project, entry, workspaceId, root);
+      snapshot = entry.store.activeSnapshot(workspaceId);
     }
     const input: StaticImpactInput = { ...(body as StaticImpactInput), workspaceId };
     return buildStaticImpact({
@@ -776,7 +678,7 @@ export class ArchitectureService {
       knowledge: entry.knowledge,
       snapshot,
       projectId,
-      projectRoot: project.path,
+      projectRoot: root,
       input,
     }) as unknown as Record<string, unknown>;
   }
@@ -829,6 +731,20 @@ export class ArchitectureService {
     }
   }
 
+  private onProviderCodeChanged(): void {
+    if (this.closed || !this.isEnabled()) return;
+    resetDiscoveryCache();
+    for (const entry of this.entries.values()) {
+      if (this.inflightOf(entry, 'baseline')) {
+        entry.providerReloadPending = true;
+        continue;
+      }
+      const project = this.deps.projects.getById(entry.projectId);
+      if (!project) continue;
+      try { this.startBuild(project, entry, 'full'); } catch { /* retry on next change */ }
+    }
+  }
+
   async recoverOnBoot(): Promise<void> {
     if (!this.isEnabled()) return;
     try {
@@ -842,6 +758,10 @@ export class ArchitectureService {
         const { entry } = await this.openEntry(project.id);
         entry.store.recoverOnBoot();
         entry.semanticReview.recoverOnBoot();
+        reconcileProjectWorkspaces(entry.db, project.id, project.path, this.deps.hooksDir);
+        const cutoff = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+        entry.db.prepare('DELETE FROM semantic_review_jobs WHERE project_id = ? AND created_at < ?').run(project.id, cutoff);
+        entry.db.prepare(`DELETE FROM semantic_review_jobs WHERE project_id = ? AND job_id NOT IN (SELECT job_id FROM semantic_review_jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 200)`).run(project.id, project.id);
         entry.store.applyRetention(2);
         entry.cache.prune(settings.cache.analysisMaxBytes);
       } catch {
@@ -868,6 +788,7 @@ export class ArchitectureService {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.providerWatch.close();
     this.unsubscribeHookBus?.();
     this.unsubscribeHookBus = null;
     for (const entry of [...this.entries.values()]) this.closeEntry(entry);

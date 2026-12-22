@@ -1,0 +1,402 @@
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { ArchitectureService } from '../architecture/service.js';
+import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../settings/schema.js';
+import { openDatabase } from '../../db/db.js';
+import { ProjectRepository } from '../../repositories/projects.js';
+import { KnowledgeService } from '../architecture/knowledge/knowledge-service.js';
+import { LspClient } from '../architecture/providers/lsp-adapter.js';
+import { parseScipIndex } from '../architecture/providers/scip-adapter.js';
+import { validateProviderPackage } from '../architecture/providers/manifest.js';
+import { ProviderHost } from '../architecture/providers/provider-host.js';
+import { handleIngestedRecords } from '../../hooks/ingest-handler.js';
+import { outboxPathOf, hookShardId } from '../../hooks/mirror.js';
+import type { ArchitectureModule, DocRef } from '@weavecode/core';
+
+const dirs: string[] = [];
+const cleanups: Array<() => void> = [];
+
+function mk(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+function write(root: string, rel: string, content: string): void {
+  const file = path.join(root, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content, 'utf-8');
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const fn of cleanups.splice(0)) {
+    try {
+      fn();
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const DOC_REF: DocRef = { file: 'CLAUDE.md', section: '## Architecture', quote: '架构规则' };
+
+function settings(overrides: Partial<ArchitectureSettings> = {}): ArchitectureSettings {
+  return {
+    ...DEFAULT_ARCHITECTURE_SETTINGS,
+    cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
+    providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
+    semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview },
+    hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
+    runtimeEvidence: { ...(DEFAULT_ARCHITECTURE_SETTINGS.runtimeEvidence ?? { enabled: false, maxEntries: 1000 }) },
+    ...overrides,
+  };
+}
+
+function fixture(): string {
+  const root = mk('wai-m5-');
+  write(root, 'CLAUDE.md', '# x\n\n## Architecture\n\n- **架构规则**：src 不得引用 forbidden-pkg。\n');
+  write(root, 'package.json', JSON.stringify({ name: 'm5', version: '1.0.0' }));
+  write(root, 'src/a.ts', "import { b } from './b.js';\nexport function alpha() { return b; }\n");
+  write(root, 'src/b.ts', 'export const b = 1;\n');
+  return root;
+}
+
+describe('M5 LSP/SCIP adapters and multi-language provider', () => {
+  it('speaks Content-Length LSP over stdio, handles timeout, and closes cleanly', async () => {
+    const dir = mk('wai-lsp-');
+    const server = path.join(dir, 'fake-lsp.mjs');
+    writeFileSync(
+      server,
+      `
+const CRLF = String.fromCharCode(13, 10, 13, 10);
+const respond = (msg) => {
+  const body = Buffer.from(JSON.stringify(msg), 'utf8');
+  process.stdout.write('Content-Length: ' + body.length + CRLF);
+  process.stdout.write(body);
+};
+let buf = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    const idx = buf.indexOf(CRLF);
+    if (idx < 0) return;
+    const header = buf.subarray(0, idx).toString('utf8');
+    const m = header.match(/Content-Length: *([0-9]+)/i);
+    if (!m) return;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString('utf8'));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === 'initialize') respond({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { documentSymbolProvider: true } } });
+    else if (msg.method === 'shutdown') respond({ jsonrpc: '2.0', id: msg.id, result: null });
+    else if (msg.method === 'exit') process.exit(0);
+  }
+});
+`,
+      'utf8',
+    );
+    const client = new LspClient({ command: process.execPath, args: [server], cwd: dir, timeoutMs: 2000 });
+    const init = (await client.initialize(dir)) as { capabilities?: Record<string, unknown> };
+    expect(init.capabilities?.documentSymbolProvider).toBe(true);
+    await expect(client.request('slow/test', {}, 30)).rejects.toThrow(/lsp-timeout/);
+    await client.close();
+    await expect(new LspClient({ command: 'definitely-not-a-real-lsp-binary-xyz', cwd: dir }).start()).rejects.toThrow(
+      /lsp-spawn-failed/,
+    );
+  });
+
+  it('parses SCIP indexes with version evidence and rejects unsupported versions', () => {
+    const parsed = parseScipIndex(
+      {
+        metadata: { version: 0, tool_info: { name: 'scip-test', version: '1.2.3' } },
+        documents: [
+          {
+            relative_path: 'src/a.ts',
+            symbols: [{ symbol: 'scip-typescript npm p 1.0 a.ts/foo().', kind: 'Function', display_name: 'foo', signature_documentation: { text: 'function foo()' } }],
+            occurrences: [
+              { symbol: 'scip-typescript npm p 1.0 a.ts/foo().', range: [6, 0, 9], symbol_roles: 1, enclosing_range: [6, 0, 16, 1] },
+            ],
+          },
+        ],
+      },
+      { contentHashes: new Map([['src/a.ts', 'a'.repeat(64)]]) },
+    );
+    expect(parsed).toMatchObject({ version: 0, tool: { name: 'scip-test', version: '1.2.3' } });
+    const file = parsed.results.get('src/a.ts')!;
+    expect(file.symbols[0]).toMatchObject({ name: 'foo', kind: 'function', identityQuality: 'scip-symbol' });
+    expect(file.edges).toEqual([]);
+    expect(() => parseScipIndex({ metadata: { version: 99 } }, { contentHashes: new Map() })).toThrow(/unsupported-scip-version/);
+  });
+
+  it('validates and runs the python provider through the shared provider host', async () => {
+    const pkgDir = path.resolve('packages/weave-provider-python');
+    const validated = await validateProviderPackage(pkgDir, { source: 'prefix' });
+    expect(validated.diagnostic.status).toBe('available');
+    expect(validated.provider).toBeTruthy();
+    const root = mk('wai-py-');
+    write(root, 'app.py', 'import os\n\nclass Greeter:\n    pass\n\ndef hello():\n    return 1\n');
+    const host = new ProviderHost(
+      {
+        manifest: validated.provider!.manifest,
+        entryPath: validated.provider!.entryPath,
+        packageVersion: validated.provider!.packageVersion,
+      },
+      { workspaceRoot: root },
+    );
+    await host.start();
+    const detected = await host.detect();
+    expect(detected).toMatchObject({ available: true, analysisLevel: 'syntax' });
+    const hash = 'b'.repeat(64);
+    const analyzed = await host.analyze({
+      workspaceId: 'baseline',
+      root,
+      mode: 'syntax',
+      files: [{ path: 'app.py', contentHash: hash, language: 'python' }],
+      workspaceFiles: [{ path: 'app.py', contentHash: hash, sizeBytes: 80 }],
+    });
+    const files = analyzed.files as Array<Record<string, unknown>>;
+    expect(files[0]).toMatchObject({ file: 'app.py', status: 'ok' });
+    const symbols = files[0].symbols as Array<Record<string, unknown>>;
+    expect(symbols.some((s) => s.name === 'Greeter' && s.kind === 'class')).toBe(true);
+    expect(symbols.some((s) => s.name === 'hello' && s.kind === 'function')).toBe(true);
+    expect((files[0].edges as Array<Record<string, unknown>>).some((e) => (e.to as { ref?: string })?.ref === 'os')).toBe(true);
+    await host.shutdown();
+  });
+});
+
+describe('M5 health/map/runtime evidence and M3-07 hook/prefilter', () => {
+  it('serves health/map, enforces runtime evidence authorization and labeling, and injects only approved hook context', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixture();
+    const projectId = projects.register({ path: root, name: 'm5', token: 'tok', source: 'init' }).id;
+    const svcSettings = settings({ hookContext: { enabled: true, maxChars: 260 } });
+    const service = new ArchitectureService({
+      projects,
+      getSettings: () => svcSettings,
+      getAiSettings: () => ({ baseUrl: 'https://ai.example/v1', model: 'mock' }),
+      getAiKey: () => 'k',
+    });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    const knowledge = await service.knowledgeFor(projectId);
+    const t = '2026-12-22T00:00:00.000Z';
+    const module: ArchitectureModule = {
+      schemaVersion: 1,
+      id: 'mod:a',
+      name: 'A',
+      description: 'a',
+      responsibility: [],
+      includedPaths: ['src/**'],
+      allowedDependencies: [],
+      forbiddenDependencies: ['forbidden-pkg'],
+      status: 'approved',
+      evidenceRefs: [],
+      docRefs: [DOC_REF],
+      decisionRefs: [],
+      revision: 1,
+      createdAt: t,
+      updatedAt: t,
+    };
+    const created = await knowledge.createProposal({
+      kind: 'module',
+      title: 'A',
+      summary: 'a',
+      proposedValue: module as unknown as Record<string, unknown>,
+      rationale: 'r',
+      docRefs: [DOC_REF],
+    });
+    await knowledge.decideProposal(created.proposal.id, { decision: 'accept', etag: created.etag, actor: { authType: 'local-token' } });
+    const update = await knowledge.createProposal({
+      kind: 'module',
+      title: 'A update',
+      summary: 'update',
+      targetRef: 'module:mod:a',
+      proposedValue: { ...module, description: 'changed' } as unknown as Record<string, unknown>,
+      rationale: 'r',
+      docRefs: [DOC_REF],
+    });
+    expect(knowledge.currentTargetValue(update.proposal)).toMatchObject({ id: 'mod:a', description: 'a' });
+    // unapproved proposal must not leak into hook context
+    await knowledge.createProposal({
+      kind: 'module',
+      title: 'PendingModule',
+      summary: 'pending',
+      proposedValue: { schemaVersion: 1, id: 'mod:pending', name: 'PendingModule' },
+      rationale: 'r',
+      docRefs: [DOC_REF],
+    });
+    const ctx = await service.workspaceOps.hookContextFor(projectId);
+    expect(ctx).toContain('[wai]');
+    expect(ctx).toContain('mod:a');
+    expect(ctx).not.toContain('PendingModule');
+    expect(ctx!.length).toBeLessThanOrEqual(260);
+
+    const health = await service.workspaceOps.health(projectId);
+    expect((health.metrics as Array<Record<string, unknown>>).every((m) => 'formulaVersion' in m)).toBe(true);
+    const map = await service.workspaceOps.map(projectId, { limit: '1', depth: '2' });
+    expect(map).toMatchObject({ workspaceId: 'baseline', caps: expect.any(Object), truncated: expect.any(Boolean) });
+    expect(map.nodes).toEqual(expect.any(Array));
+
+    await expect(service.workspaceOps.ingestRuntimeEvidence(projectId, { authorized: true, entries: [{ subjectRef: 'x' }] })).rejects.toMatchObject({
+      code: 'runtime-evidence-disabled',
+    });
+    svcSettings.runtimeEvidence = { enabled: true, maxEntries: 10 };
+    await expect(service.workspaceOps.ingestRuntimeEvidence(projectId, { entries: [{ subjectRef: 'x' }] })).rejects.toMatchObject({
+      code: 'runtime-evidence-unauthorized',
+      status: 403,
+    });
+    const ingested = await service.workspaceOps.ingestRuntimeEvidence(projectId, {
+      authorized: true,
+      entries: [{ subjectRef: 'runtime:a', predicate: 'observed-runtime', objectRef: 'x', confidence: 0.9 }],
+    });
+    expect(ingested.inserted).toBe(1);
+    const ev = await service.evidence(projectId, { source: 'runtime' });
+    const items = ev.items as Array<Record<string, unknown>>;
+    expect(items.length).toBe(1);
+    expect(items[0]).toMatchObject({ source: 'runtime', analysisLevel: 'runtime-evidence' });
+  });
+
+  it('records audit outcomes with hook interceptions, code fix rate, and explainable health metrics', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixture();
+    const projectId = projects.register({ path: root, name: 'm5a', token: 'tok-audit', source: 'init' }).id;
+    const service = new ArchitectureService({ projects, getSettings: () => settings() });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    const snapshot = (await service.queries.status(projectId, { lazy: false })).index as Record<string, unknown>;
+    const snapshotId = String(snapshot.activeSnapshotId);
+    const make = (violations: Array<Record<string, unknown>>) => ({
+      projectId,
+      snapshotId,
+      workspaceId: 'baseline',
+      evaluatedRuleIds: ['bad.import'],
+      status: 'completed' as const,
+      violations: violations as never,
+      observations: [],
+      insufficientEvidence: [],
+      suppressedByException: [],
+      notApplicableRuleIds: [],
+    });
+    const violation = {
+      ruleId: 'bad.import',
+      severity: 'error',
+      enforcement: 'mandatory',
+      subjectRef: 'file:src/a.ts:1',
+      location: { file: 'src/a.ts', line: 1 },
+      evidenceKeys: ['e1'],
+      message: 'forbidden import',
+    };
+    const before = await service.workspaceOps.auditOutcomes(projectId);
+    expect(before.hooks).toMatchObject({ checks: 0, blocked: 0, interceptionRate: null });
+    expect(before.codeFix).toMatchObject({ rate: null, reasonCode: 'need-two-full-checks' });
+    const healthBefore = await service.workspaceOps.health(projectId);
+    expect((healthBefore.metrics as Array<Record<string, unknown>>).find((m) => m.id === 'audit-hook-interceptions')).toMatchObject({
+      value: null,
+      status: 'na',
+    });
+    await service.workspaceOps.recordAuditCheck(projectId, make([violation]), { trigger: 'hook', scopeKind: 'full', blocked: true });
+    const first = await service.workspaceOps.auditOutcomes(projectId);
+    expect(first.hooks).toMatchObject({ checks: 1, blocked: 1, interceptionRate: 1 });
+    expect(first.codeFix).toMatchObject({ rate: null, reasonCode: 'need-two-full-checks' });
+    await service.workspaceOps.recordAuditCheck(projectId, make([]), { trigger: 'cli', scopeKind: 'full', blocked: false });
+    const second = await service.workspaceOps.auditOutcomes(projectId);
+    expect(second.codeFix).toMatchObject({ rate: 1, resolved: 1, stillOpen: 0, newViolations: 0, reasonCode: null });
+    expect(second.recent[0]).toMatchObject({ trigger: 'cli', resolved: 1, stillOpen: 0, newViolations: 0 });
+    const health = await service.workspaceOps.health(projectId);
+    const metrics = health.metrics as Array<Record<string, unknown>>;
+    expect(metrics.find((m) => m.id === 'audit-hook-interceptions')).toMatchObject({ value: 1, status: 'ok' });
+    expect(metrics.find((m) => m.id === 'audit-code-fix-rate')).toMatchObject({ value: 1, status: 'ok' });
+    expect(metrics.every((m) => typeof m.formulaVersion === 'string')).toBe(true);
+    await service.workspaceOps.recordAuditCheck(projectId, make([violation]), { trigger: 'hook', scopeKind: 'changed', blocked: true });
+    const third = await service.workspaceOps.auditOutcomes(projectId);
+    expect(third.hooks).toMatchObject({ checks: 2, blocked: 2, interceptionRate: 1 });
+    expect(third.codeFix.rate).toBe(1);
+    expect(third.recent[0]).toMatchObject({ trigger: 'hook', scopeKind: 'changed', blocked: true, resolved: null });
+  });
+
+  it('injects hook context only on injectable events and decision prefilter can skip expensive review', async () => {
+    const hooksDir = mk('wai-hooks-');
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixture();
+    const project = projects.register({ path: root, name: 'm5h', token: 'tok-hook', source: 'init' });
+    const sent: string[] = [];
+    const rec = (eventType: string, source: string) => ({
+      eventId: 1,
+      projectId: project.id,
+      input: { projectId: project.id, source, eventType, sessionId: 's1', payload: JSON.stringify({ eventType, raw: {} }) },
+    });
+    handleIngestedRecords(
+      {
+        projects,
+        hooksDir,
+        hookContext: () => '[wai] approved only',
+      },
+      [rec('UserPromptSubmit', 'claude'), rec('PreToolUse', 'codex')],
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    const outbox = outboxPathOf(hooksDir, hookShardId(project.token));
+    const text = readdirSync(path.dirname(outbox)).includes(path.basename(outbox)) ? readFileSync(outbox, 'utf8') : '';
+    expect(text).toContain('[wai] approved only');
+    expect(text.split('\n').filter(Boolean).length).toBe(1);
+    // failure isolation: throwing hook context does not throw ingest
+    expect(() =>
+      handleIngestedRecords(
+        {
+          projects,
+          hooksDir,
+          hookContext: () => {
+            throw new Error('boom');
+          },
+        },
+        [rec('UserPromptSubmit', 'claude')],
+      ),
+    ).not.toThrow();
+
+    const svcSettings = settings({
+      semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview, enabled: true, maxRunsPerHour: 5 },
+    });
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"proposals":[]}' } }] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new ArchitectureService({
+      projects,
+      getSettings: () => svcSettings,
+      getAiSettings: () => ({ baseUrl: 'https://ai.example/v1', model: 'mock' }),
+      getAiKey: () => 'k',
+      decisionModel: { ask: async () => ({ boundary: 0.1 }) },
+    });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(project.id);
+    const enq = await service.enqueueSemanticReview(
+      project.id,
+      { targets: { files: ['src/a.ts'] } },
+      { authType: 'local-token', at: new Date().toISOString() },
+    );
+    let job = (await service.semanticReviewJob(project.id, enq.jobId)).job as Record<string, unknown>;
+    for (let i = 0; i < 100 && (job.status === 'queued' || job.status === 'running'); i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      job = (await service.semanticReviewJob(project.id, enq.jobId)).job as Record<string, unknown>;
+    }
+    expect(job.status).toBe('succeeded');
+    expect(job.prefilter).toMatchObject({ decision: 'skipped-by-prefilter' });
+    expect(calls).toBe(0);
+  });
+});

@@ -248,7 +248,7 @@ export function CategoryDetail({
         ))}
 
       {category === 'architecture' && (
-        <ArchitecturePanel projectId={projectId} mode={isGlobal ? 'global' : 'project'} />
+        <ArchitecturePanel projectId={projectId} mode={isGlobal ? 'global' : 'project'} onOpenFile={onOpenFile} />
       )}
 
       {/* 编排：全局 = 全部编排（节点跨项目、按项目分组）；项目 = 该项目起的那些（全局的子集）。 */}

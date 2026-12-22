@@ -39,6 +39,23 @@ export async function handleArchitectureIntelligenceRoutes(
   const service = deps.architecture!;
   const method = req.method ?? 'GET';
 
+  if (suffix === '/runtime-evidence' && method === 'POST') {
+    const body = await parseJsonBody(req);
+    sendJson(res, 200, await service.workspaceOps.ingestRuntimeEvidence(projectId, body));
+    return true;
+  }
+  if (suffix === '/health' && method === 'GET') {
+    sendJson(res, 200, await service.workspaceOps.health(projectId, queryRecord(url)));
+    return true;
+  }
+  if (suffix === '/map' && method === 'GET') {
+    sendJson(res, 200, await service.workspaceOps.map(projectId, queryRecord(url)));
+    return true;
+  }
+  if (suffix === '/audit-outcomes' && method === 'GET') {
+    sendJson(res, 200, await service.workspaceOps.auditOutcomes(projectId, queryRecord(url)));
+    return true;
+  }
   if (suffix === '/change-context' && method === 'GET') {
     sendJson(res, 200, await service.changeContext(projectId, queryRecord(url)));
     return true;

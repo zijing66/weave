@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { api, type ArchitectureOverviewResponse } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
+import { formatStamp } from '@/lib/hook-payload';
 import { useToast } from '@/components/Toast';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +11,9 @@ import { CopyPathButton } from '@/components/ui/copy-button';
 import { formatMetricValue } from './architecture-model';
 import { ArchitectureEmptyState } from './states/ArchitectureStates';
 import { SemanticReviewTrigger } from './SemanticReviewTrigger';
+import { HealthPanel } from './health/HealthPanel';
+import { AuditOutcomesPanel } from './health/AuditOutcomesPanel';
+import { RuntimeEvidencePanel } from './runtime/RuntimeEvidencePanel';
 
 function MetricCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -66,7 +70,7 @@ export function OverviewView({
           {t(`arch.status.${(statusLabel as 'ready' | 'partial' | 'failed' | 'indexing' | 'empty') ?? 'empty'}`)}
         </Badge>
         {overview.baseline?.stale && <Badge variant="warning">{t('arch.stale')}</Badge>}
-        <span className="text-11 text-neutral-500">{overview.baseline?.completedAt ?? ''}</span>
+        <span className="text-11 text-neutral-500">{overview.baseline?.completedAt ? formatStamp(overview.baseline.completedAt) : ''}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <SemanticReviewTrigger projectId={projectId} />
           <Button size="sm" variant="outline" onClick={() => onReindex('incremental')} disabled={reindexing}>
@@ -149,6 +153,10 @@ export function OverviewView({
           </CardContent>
         </Card>
       </div>
+
+      <AuditOutcomesPanel projectId={projectId} />
+      <RuntimeEvidencePanel projectId={projectId} />
+      <HealthPanel projectId={projectId} />
 
       {overview.languages.length > 0 && (
         <Card>

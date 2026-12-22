@@ -77,7 +77,9 @@ export async function buildArchitectureSnapshot(
   const workspaceId = opts.workspaceId ?? 'baseline';
   const store = new ArchitectureSnapshotStore(db);
   const cache = new ArchitectureAnalysisCache(db);
-  store.ensureBaselineWorkspace(opts.projectId, path.resolve(opts.projectRoot).split(path.sep).join('/'));
+  if (workspaceId === 'baseline') {
+    store.ensureBaselineWorkspace(opts.projectId, path.resolve(opts.projectRoot).split(path.sep).join('/'));
+  }
   const previous = store.activeSnapshot(workspaceId);
   let runtime: ProviderRuntime | null = null;
   let created = false;
@@ -227,6 +229,7 @@ export async function buildArchitectureSnapshot(
             contentHash: file.blobHash,
             providerId,
             providerVersion,
+            providerFingerprint: provider?.entryFingerprint ?? '',
             protocolVersion,
             configHash,
             language: file.language ?? 'unknown',
@@ -376,7 +379,56 @@ export async function buildArchitectureSnapshot(
     const degradedReasons = [...degraded].sort();
     const status: 'ready' | 'partial' = degradedReasons.length > 0 ? 'partial' : 'ready';
     opts.onProgress?.({ stage: 'publish', processed: discovered.files.length, total: discovered.files.length });
-    const published = store.publish(snapshotId, status, stats, degradedReasons, discovered.git);
+    let workspaceChanges:
+      | {
+          workspaceId: string;
+          baselineSnapshotId: string | null;
+          rows: Array<{
+            filePath: string;
+            changeKind: 'added' | 'modified' | 'deleted' | 'renamed';
+            oldPath?: string | null;
+            oldBlobHash?: string | null;
+            newBlobHash?: string | null;
+          }>;
+        }
+      | undefined;
+    if (workspaceId !== 'baseline') {
+      const baseline = store.activeSnapshot('baseline');
+      const baseRows = baseline
+        ? (db.prepare("SELECT file_path, blob_hash FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present'").all(baseline.snapshot_id) as Array<{ file_path: string; blob_hash: string }>)
+        : [];
+      const baseMap = new Map(baseRows.map((r) => [r.file_path, r.blob_hash]));
+      const newMap = new Map(
+        discovered.files.filter((f) => f.status === 'present').map((f) => [f.file, f.blobHash]),
+      );
+      const rows: NonNullable<typeof workspaceChanges>['rows'] = [];
+      const added: Array<{ file: string; hash: string }> = [];
+      for (const [file, hash] of newMap) {
+        const old = baseMap.get(file);
+        if (old === undefined) added.push({ file, hash });
+        else if (old !== hash) rows.push({ filePath: file, changeKind: 'modified', oldBlobHash: old, newBlobHash: hash });
+      }
+      const removed: Array<{ file: string; hash: string }> = [];
+      for (const [file, hash] of baseMap) {
+        if (!newMap.has(file)) removed.push({ file, hash });
+      }
+      const renamedFrom = new Set<string>();
+      for (const a of added) {
+        const match = removed.find((r) => r.hash === a.hash && !renamedFrom.has(r.file));
+        if (match) {
+          renamedFrom.add(match.file);
+          rows.push({ filePath: a.file, changeKind: 'renamed', oldPath: match.file, oldBlobHash: match.hash, newBlobHash: a.hash });
+        } else {
+          rows.push({ filePath: a.file, changeKind: 'added', newBlobHash: a.hash });
+        }
+      }
+      for (const r of removed) {
+        if (!renamedFrom.has(r.file)) rows.push({ filePath: r.file, changeKind: 'deleted', oldBlobHash: r.hash });
+      }
+      rows.sort((a, b) => a.filePath.localeCompare(b.filePath));
+      workspaceChanges = { workspaceId, baselineSnapshotId: baseline?.snapshot_id ?? null, rows };
+    }
+    const published = store.publish(snapshotId, status, stats, degradedReasons, discovered.git, workspaceChanges);
     if (!published) throw new Error('snapshot publish failed (status changed)');
     store.applyRetention(2);
     cache.prune(opts.settings.cache.analysisMaxBytes);

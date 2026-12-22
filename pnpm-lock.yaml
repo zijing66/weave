@@ -111,6 +111,8 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@1.21.7)(tsx@4.23.12)
 
+  packages/weave-provider-python: {}
+
   packages/weave-provider-typescript:
     dependencies:
       typescript:

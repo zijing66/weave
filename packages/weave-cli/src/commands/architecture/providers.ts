@@ -1,4 +1,6 @@
 import { installProvider, printProvidersList, removeProvider } from './install.js';
+import { withCliArchitecture } from './shared.js';
+import { t } from '../../i18n/index.js';
 import type { Command } from '../../parser.js';
 
 export const listProvidersCommand: Command = {
@@ -52,12 +54,62 @@ export const removeProviderCommand: Command = {
   },
 };
 
+export const probeProviderCommand: Command = {
+  name: 'probe',
+  description: 'cmd.arch.providers.probe.desc',
+  maxPositionals: 1,
+  options: [
+    { name: 'project', description: 'flag.arch.project', type: 'string', default: process.cwd() },
+    { name: 'file', description: 'flag.arch.providers.probeFile', type: 'string' },
+    { name: 'json', description: 'flag.arch.json', type: 'boolean', default: false },
+  ],
+  async action(ctx) {
+    const fileArg = typeof ctx.flags.file === 'string' && ctx.flags.file ? ctx.flags.file : ctx.positional[0];
+    const files = fileArg ? fileArg.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    if (files.length === 0) {
+      console.error('usage: weave arch providers probe --project <path> --file <file1,file2>');
+      process.exitCode = 1;
+      return;
+    }
+    await withCliArchitecture(
+      String(ctx.flags.project ?? process.cwd()),
+      async ({ projectId, service }) => {
+        const result = await service.workspaceOps.probeProvider(projectId, files);
+        if (ctx.flags.json === true) {
+          console.log(JSON.stringify(result, null, 2));
+          return;
+        }
+        const results = (result.results as Array<Record<string, unknown>>) ?? [];
+        const errors = (result.errors as Array<Record<string, unknown>>) ?? [];
+        console.log(t('out.arch.providers.probeSummary', { results: results.length, errors: errors.length }));
+        for (const item of results) {
+          const content = item.result as Record<string, unknown> | undefined;
+          const symbols = Array.isArray(content?.symbols) ? content.symbols.length : 0;
+          const edges = Array.isArray(content?.edges) ? content.edges.length : 0;
+          console.log(
+            t('out.arch.providers.probeItem', {
+              file: String(item.file),
+              provider: `${String(item.providerId)}@${String(item.providerVersion)}`,
+              symbols,
+              edges,
+            }),
+          );
+        }
+        for (const item of errors) {
+          console.log(`${String(item.file)}: ${String(item.error)}${item.providerId ? ` (${String(item.providerId)})` : ''}`);
+        }
+      },
+      { needCache: true },
+    );
+  },
+};
+
 export const providersCommand: Command = {
   name: 'providers',
   description: 'cmd.arch.providers.desc',
-  subcommands: [listProvidersCommand, installProviderCommand, removeProviderCommand],
+  subcommands: [listProvidersCommand, installProviderCommand, removeProviderCommand, probeProviderCommand],
   async action() {
-    console.error('usage: weave arch providers <list|install|remove>');
+    console.error('usage: weave arch providers <list|install|remove|probe>');
     process.exitCode = 1;
   },
 };

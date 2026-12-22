@@ -332,6 +332,7 @@ export {
 } from './daemon/architecture/baseline/index.js';
 export type { BaselineOptions, WriteProposalsResult } from './daemon/architecture/baseline/index.js';
 export { ArchitectureService, ArchitectureError } from './daemon/architecture/service.js';
+export { KnowledgeService } from './daemon/architecture/knowledge/knowledge-service.js';
 export {
   discoverProviders,
   resetDiscoveryCache,
@@ -346,3 +347,6 @@ export {
 } from './daemon/architecture/providers/lease-ledger.js';
 export type { ProviderDiagnostic } from '@weavecode/core';
 export { DEFAULT_ARCHITECTURE_SETTINGS } from './daemon/settings/schema.js';
+export { LspClient, pathToFileUri } from './daemon/architecture/providers/lsp-adapter.js';
+export { parseScipIndex, SCIP_SUPPORTED_VERSIONS } from './daemon/architecture/providers/scip-adapter.js';
+export { buildArchitectureMap } from './daemon/architecture/health/map.js';

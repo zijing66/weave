@@ -526,6 +526,8 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     classifyRef,
     questionBlockedRef,
     ingestGate: seedGate,
+    architectureHookContext: (projectId) => architecture.workspaceOps.hookContextFor(projectId),
+    architecture,
   });
   const staticDir = resolveStaticDir();
   // 启动后台任务：listen 只等硬前置，业务数据/扫描/预热在 listen 后按序跑，

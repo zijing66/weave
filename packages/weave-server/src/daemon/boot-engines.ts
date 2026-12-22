@@ -106,7 +106,9 @@ export interface DaemonEnginesDeps {
   };
   /** tracker seed 完成闸：hook ingest 等它跑完再处理（不重放/新事件交错）。 */
   ingestGate?: Promise<void>;
-}
+  architectureHookContext?: (projectId: number) => Promise<string | null>;
+  architecture?: { setDecisionModel(model: unknown): void; reconcileAllWorkspaces(): Promise<void>; };
+  }
 
 export function createDaemonEngines(deps: DaemonEnginesDeps) {
   const {
@@ -193,6 +195,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     }),
   });
   const decisionModel = createDecisionModelTier({ config: readDecisionConfig });
+  deps.architecture?.setDecisionModel(decisionModel);
   // 判死拉起 = 共享工厂（session-open.ts）：编排引擎的「目标会话没开就拉起来」
   // 用它（判据、预算、单飞只有一处；路由侧 openSessionTerminal 同源）。
   const ensureOpen = createEnsureOpen({
@@ -341,16 +344,21 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
         .listByProject(projectId, 50)
         .map((e) => ({ sessionId: e.sessionId, payload: e.payload })),
     hooksDir: hooksRoot(),
-    onChange: () => dataBus.emit({ key: 'sessions' }),
+    onChange: () => {
+      dataBus.emit({ key: 'sessions' });
+      void deps.architecture?.reconcileAllWorkspaces();
+    },
     // 出征账本同一拍改绑（G3）：占位键 → 真实会话 id（rpg_expeditions.session_key）。
     // 命名铁则（G6）：认领这一拍把出征的 [weave] 身份牌落到会话行（见
     // rebindExpeditionOnClaim——只写这一拍，手动改名在后、weave 不再覆盖）。
-    onClaim: (pendingKey, sessionId) =>
+    onClaim: (pendingKey, sessionId) => {
       rebindExpeditionOnClaim(
         { expeditions: new RpgExpeditionRepository(db), sessions: hookSessions },
         pendingKey,
         sessionId,
-      ),
+      );
+      void deps.architecture?.reconcileAllWorkspaces();
+    },
     mergeViaLadder: worktreeMergeViaLadder,
   });
   backgroundWiringMark?.end();
@@ -385,6 +393,9 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       }
     },
     ingestGate: deps.ingestGate,
+    hookContext: deps.architectureHookContext
+      ? ({ projectId }) => deps.architectureHookContext!(projectId)
+      : undefined,
   });
   hookPipelineRef = hookPipeline;
   hookPipelineMark?.end();

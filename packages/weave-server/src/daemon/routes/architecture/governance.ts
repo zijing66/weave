@@ -159,7 +159,7 @@ export async function handleArchitectureGovernanceRoutes(
   if (proposalMatch && method === 'GET') {
     const knowledge = await service.knowledgeFor(projectId);
     const prop = await knowledge.getProposal(decodeURIComponent(proposalMatch[1]!));
-    sendJson(res, 200, prop);
+    sendJson(res, 200, { ...prop, currentValue: knowledge.currentTargetValue(prop.proposal) });
     return true;
   }
   if (proposalMatch && method === 'PATCH') {
@@ -218,7 +218,20 @@ export async function handleArchitectureGovernanceRoutes(
   }
   if (suffix === '/check' && method === 'POST') {
     const body = await parseJsonBody(req);
-    sendJson(res, 200, await service.checkRules(projectId, body));
+    const result = await service.checkRules(projectId, body);
+    const scope = body.scope && typeof body.scope === 'object' ? (body.scope as { files?: unknown[]; modules?: unknown[] }) : null;
+    const scopeKind =
+      Array.isArray(body.ruleIds) && body.ruleIds.length > 0
+        ? 'rules'
+        : scope && ((scope.files?.length ?? 0) > 0 || (scope.modules?.length ?? 0) > 0)
+          ? 'scoped'
+          : 'full';
+    await service.workspaceOps.recordAuditCheck(projectId, result, {
+      trigger: body.trigger === 'mcp' ? 'mcp' : 'api',
+      scopeKind,
+      blocked: result.violations.length > 0,
+    });
+    sendJson(res, 200, result);
     return true;
   }
   if (suffix === '/violations' && method === 'GET') {
@@ -269,7 +282,7 @@ export async function handleArchitectureGovernanceRoutes(
     return true;
   }
   if (suffix === '/coverage' && method === 'GET') {
-    sendJson(res, 200, await service.architectureCoverage(projectId));
+    sendJson(res, 200, await service.queries.architectureCoverage(projectId));
     return true;
   }
   if (suffix === '/semantic-review' && method === 'POST') {

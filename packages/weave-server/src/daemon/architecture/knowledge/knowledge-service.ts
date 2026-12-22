@@ -177,6 +177,32 @@ export class KnowledgeService {
     }
   }
 
+  currentTargetValue(proposal: ArchitectureProposal): Record<string, unknown> | null {
+    const value = proposal.proposedValue;
+    const rawId =
+      (typeof value.id === 'string' && value.id) ||
+      (proposal.targetRef ? proposal.targetRef : '');
+    if (proposal.kind === 'module' || proposal.kind === 'contract' || proposal.kind === 'rule') {
+      const id = rawId.replace(/^(?:module|contract|rule):/, '');
+      if (!id) return null;
+      try {
+        if (proposal.kind === 'module') {
+          const parsed = this.store.readYamlFile<{ modules?: ArchitectureModule[] }>(this.store.idPath('modules', id));
+          return (parsed?.value?.modules?.find((m) => m.id === id) as unknown as Record<string, unknown>) ?? null;
+        }
+        if (proposal.kind === 'contract') {
+          const parsed = this.store.readYamlFile<{ contracts?: ArchitectureContract[] }>(this.store.idPath('contracts', id));
+          return (parsed?.value?.contracts?.find((c) => c.id === id) as unknown as Record<string, unknown>) ?? null;
+        }
+        const parsed = this.store.readYamlFile<{ rules?: ArchitectureRule[] }>(this.store.idPath('rules', id));
+        return (parsed?.value?.rules?.find((r) => r.id === id) as unknown as Record<string, unknown>) ?? null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
   async createProposal(input: CreateProposalInput): Promise<{ proposal: ArchitectureProposal; etag: string }> {
     return this.withLock(async () => {
       const now = nowIso();

@@ -327,13 +327,14 @@ describe('M3 MCP weave-architecture', () => {
     const def = mcpServerForPath('/mcp/architecture');
     expect(def?.name).toBe('weave-architecture');
     expect(def?.tools).toBe(ARCHITECTURE_TOOLS);
-    expect(ARCHITECTURE_TOOLS.map((t) => t.name)).toEqual([
+    expect(ARCHITECTURE_TOOLS.map((t) => t.name).slice(0, 5)).toEqual([
       'architecture_overview',
       'architecture_get_module',
       'architecture_find_symbol',
       'architecture_change_context',
       'architecture_index_status',
     ]);
+    expect(ARCHITECTURE_TOOLS).toHaveLength(12);
     for (const tool of ARCHITECTURE_TOOLS) {
       expect(tool.inputSchema.type).toBe('object');
       expect(tool.outputSchema.type).toBe('object');
@@ -363,7 +364,7 @@ describe('M3 MCP weave-architecture', () => {
     expect(() => architectureToolRequest('architecture_overview', {})).toThrow(/projectId/);
   });
 
-  it('forwards the 5 tools through /mcp/architecture to REST with project scoping', { timeout: 30_000 }, async () => {
+  it('forwards the 12 tools through /mcp/architecture to REST with project scoping', { timeout: 120_000 }, async () => {
     const mainDb = openDatabase(':memory:');
     const projects = new ProjectRepository(mainDb);
     const rootA = fixtureProject();
@@ -430,6 +431,26 @@ describe('M3 MCP weave-architecture', () => {
     expect(cross.body.result.content[0].text).toMatch(/forbidden|scope|403/i);
     const ownB = await call('tools/call', { name: 'architecture_overview', arguments: { projectId: b.id } }, 'tok-b');
     expect(ownB.body.result.structuredContent.projectId).toBe(b.id);
+
+    const check = await call('tools/call', { name: 'architecture_check', arguments: { projectId: a.id, scope: { files: ['src/b.ts'] } } }, 'tok-a');
+    expect(check.body.result.structuredContent).toMatchObject({ projectId: a.id, violations: expect.any(Array) });
+    const deps = await call('tools/call', { name: 'architecture_dependencies', arguments: { projectId: a.id, groupBy: 'package' } }, 'tok-a');
+    expect(deps.body.result.structuredContent).toMatchObject({ nodes: expect.any(Array), edges: expect.any(Array), matrix: expect.any(Array) });
+    const ev = await call('tools/call', { name: 'architecture_evidence', arguments: { projectId: a.id, limit: 1 } }, 'tok-a');
+    expect(ev.body.result.structuredContent).toMatchObject({ items: expect.any(Array), stale: expect.any(Boolean) });
+    const impact = await call('tools/call', { name: 'architecture_analyze_impact', arguments: { projectId: a.id, files: ['src/b.ts'] } }, 'tok-a');
+    expect(impact.body.result.structuredContent).toMatchObject({ projectId: a.id, direct: expect.any(Array), status: expect.any(String) });
+    const providers = await call('tools/call', { name: 'architecture_provider_status', arguments: { projectId: a.id } }, 'tok-a');
+    expect(providers.body.result.structuredContent).toMatchObject({ providers: expect.any(Array), coverage: expect.any(Array) });
+    const cmp = await call('tools/call', { name: 'architecture_compare_workspaces', arguments: { projectId: a.id, a: { workspaceId: 'baseline' }, b: { workspaceId: 'baseline' } } }, 'tok-a');
+    expect(cmp.body.result.structuredContent).toMatchObject({ diff: expect.any(Object), identityQuality: expect.any(Object) });
+    const prop = await call(
+      'tools/call',
+      { name: 'architecture_propose_change', arguments: { projectId: a.id, kind: 'doc-sync', title: 'MCP proposal', summary: 's', proposedValue: {} } },
+      'tok-a',
+    );
+    expect(prop.body.result.structuredContent.proposal).toMatchObject({ status: 'proposed', review: { decision: 'pending' } });
+    expect(prop.body.result.structuredContent.proposal.source).toBe('mcp');
   });
 });
 

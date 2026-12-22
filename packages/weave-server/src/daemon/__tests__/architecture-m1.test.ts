@@ -89,7 +89,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(2);
+      expect(version.user_version).toBe(4);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];
@@ -275,7 +275,7 @@ describe('architecture service pipeline and routes', () => {
     expect(existsSync(path.join(projectRoot, '.weave/architecture/cache/architecture.sqlite'))).toBe(true);
     expect(existsSync(path.join(projectRoot, 'marker'))).toBe(false);
 
-    const status = await service.status(projectId, { lazy: false });
+    const status = await service.queries.status(projectId, { lazy: false });
     expect(status.index).toMatchObject({ state: 'partial', stale: false, dirty: false });
     expect((status.cache as Record<string, unknown>).location).toBe('project');
     expect((status.cache as Record<string, unknown>).path).toBe('.weave/architecture/cache');
@@ -288,7 +288,7 @@ describe('architecture service pipeline and routes', () => {
     });
     const evidence = await service.evidence(projectId, {});
     expect((evidence.items as unknown[]).length).toBeGreaterThan(0);
-    const overview = await service.overview(projectId, { lazy: false });
+    const overview = await service.queries.overview(projectId, { lazy: false });
     expect(overview).toMatchObject({ indexed: true, state: 'partial' });
     expect((overview.counts as Record<string, unknown>).modules).toBe(0);
     expect((overview.counts as Record<string, unknown>).rules).toBe(0);
@@ -373,12 +373,12 @@ describe('architecture service pipeline and routes', () => {
       await service.indexAndWait(projectId);
       expect(existsSync(path.join(dataDir, 'cache', 'architecture', String(projectId), 'architecture.sqlite'))).toBe(true);
       expect(existsSync(path.join(projectRoot, '.weave/architecture/cache'))).toBe(false);
-      const status = await service.status(projectId, { lazy: false });
+      const status = await service.queries.status(projectId, { lazy: false });
       expect((status.cache as Record<string, unknown>).location).toBe('global');
       expect((status.cache as Record<string, unknown>).path).toBe(`<cache>/architecture/${projectId}`);
 
       settings = { ...settings, enabled: false };
-      await expect(service.status(projectId)).rejects.toMatchObject({ code: 'architecture-disabled', status: 503 });
+      await expect(service.queries.status(projectId)).rejects.toMatchObject({ code: 'architecture-disabled', status: 503 });
     } finally {
       service.close();
       if (prev === undefined) delete process.env.WEAVE_DATA_DIR;

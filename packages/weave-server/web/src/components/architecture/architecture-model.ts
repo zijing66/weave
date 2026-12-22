@@ -3,7 +3,7 @@ import type {
   ArchitectureDependenciesResponse,
 } from '@/lib/api';
 
-export const ARCHITECTURE_TABS = ['overview', 'composition', 'review'] as const;
+export const ARCHITECTURE_TABS = ['overview', 'composition', 'map', 'workspaces', 'review'] as const;
 export type ArchitectureTab = (typeof ARCHITECTURE_TABS)[number];
 
 export function flattenComposition(

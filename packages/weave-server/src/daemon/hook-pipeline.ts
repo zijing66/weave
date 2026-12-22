@@ -48,6 +48,7 @@ export interface HookPipelineDeps {
   goalEngine?: Pick<import('../rpg/goal-engine.js').RpgGoalEngine, 'onEvent'>;
   /** 仪表盘速率快照（ingest 路径累加；读侧见 /dashboard/stats）。 */
   dashboardRate?: { record(): void };
+  hookContext?: (input: { projectId: number; sessionId: string; eventType: string; source: string }) => Promise<string | null> | string | null;
   /** 会话转录路径上报（中断态探测；同 pane env 口径）+ 换模型落定（`PostModelSwitch`）+ 推理档位。 */
   sessionProbe?: {
     noteTranscript(sessionId: string, path: string | null): void;
@@ -200,6 +201,7 @@ export function wireHookFilePipeline(deps: HookPipelineDeps): HookPipeline {
         extensionEngine: deps.extensionEngine,
         goalEngine: deps.goalEngine,
         dashboardRate: deps.dashboardRate,
+        hookContext: deps.hookContext,
         sessionProbe: deps.sessionProbe,
         uploads: deps.uploads,
         terminalTopologyKick: deps.terminalTopologyKick,

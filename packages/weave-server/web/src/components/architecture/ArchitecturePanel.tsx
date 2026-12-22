@@ -14,6 +14,8 @@ import {
 import { OverviewView } from './OverviewView';
 import { CompositionView } from './composition/CompositionView';
 import { KnowledgeReviewView } from './review/KnowledgeReviewView';
+import { WorkspacesView } from './workspaces/WorkspacesView';
+import { ArchitectureMapView } from './map/ArchitectureMapView';
 import {
   ArchitectureErrorState,
   ArchitectureGlobalEmpty,
@@ -23,9 +25,11 @@ import {
 export function ArchitecturePanel({
   projectId,
   mode,
+  onOpenFile,
 }: {
   projectId: number;
   mode: 'project' | 'global';
+  onOpenFile?: (relPath: string) => void;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -100,8 +104,10 @@ export function ArchitecturePanel({
           onReindex={(m) => void reindex(m)}
         />
       )}
-      {tab === 'composition' && <CompositionView projectId={projectId} />}
-      {tab === 'review' && <KnowledgeReviewView projectId={projectId} />}
+      {tab === 'composition' && <CompositionView projectId={projectId} onOpenMap={() => setTab('map')} />}
+      {tab === 'map' && <ArchitectureMapView projectId={projectId} onOpenComposition={() => setTab('composition')} />}
+      {tab === 'workspaces' && <WorkspacesView projectId={projectId} />}
+      {tab === 'review' && <KnowledgeReviewView projectId={projectId} onOpenFile={onOpenFile} />}
     </div>
   );
 }

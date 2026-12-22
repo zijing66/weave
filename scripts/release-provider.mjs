@@ -163,7 +163,8 @@ async function main() {
     run(`pnpm pack --pack-destination ${JSON.stringify(tmp)}`, { cwd: dir });
     const tgz = path.join(tmp, tgzName);
     if (!existsSync(tgz)) fail(`pack did not produce ${tgzName}`);
-    const files = await listDist(path.join(dir, 'dist'));
+    const distDir = path.join(dir, 'dist');
+    const files = existsSync(distDir) ? await listDist(distDir) : Array.isArray(pkg.files) ? pkg.files : [];
     console.log(`[release-provider] dist contents (${files.length}): ${files.join(', ')}`);
     const tag = `provider-${pkg.name.replace(/^@weavecode\/weave-provider-/, '')}-v${pkg.version}`;
     const env = proxy ? { ...process.env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1' } : process.env;

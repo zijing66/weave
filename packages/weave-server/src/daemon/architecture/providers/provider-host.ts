@@ -89,7 +89,11 @@ export class ProviderHost {
     if (!this.provider.entryPath) throw new Error('provider-entry-missing');
     this.startedAt = Date.now();
     const maxOldSpaceMb = this.opts.maxOldSpaceMb ?? 1024;
-    const child = spawn(process.execPath, [`--max-old-space-size=${maxOldSpaceMb}`, this.provider.entryPath], {
+    const args = [`--max-old-space-size=${maxOldSpaceMb}`];
+    const inspect = process.env.WEAVE_PROVIDER_INSPECT;
+    if (inspect) args.push(`--inspect=${inspect === '1' ? '127.0.0.1:9229' : inspect}`);
+    args.push(this.provider.entryPath);
+    const child = spawn(process.execPath, args, {
       cwd: this.opts.workspaceRoot,
       env: buildProviderEnv(this.opts.workspaceId),
       shell: false,

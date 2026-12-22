@@ -8,13 +8,14 @@ export interface ValidatedProvider {
   packageVersion: string;
   manifest: ProviderManifest;
   entryPath: string | null;
+  entryFingerprint: string;
   diagnostic: ProviderDiagnostic;
 }
 
 export function providerSetHashOf(validated: readonly ValidatedProvider[]): string {
   const available = validated
     .filter((v) => v.diagnostic.status === 'available' || v.diagnostic.status === 'degraded' || v.diagnostic.status === 'error')
-    .map((v) => `${v.manifest.id}@${v.packageVersion}@${v.manifest.protocolVersion}`)
+    .map((v) => `${v.manifest.id}@${v.packageVersion}@${v.manifest.protocolVersion}@${v.entryFingerprint}`)
     .sort();
   if (available.length === 0) return basicProviderSetHash();
   return sha256Hex(

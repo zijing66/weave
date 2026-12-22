@@ -18,6 +18,11 @@ export const architectureKeys = {
   rules: (projectId: number) => ['architecture', 'rules', projectId] as const,
   exceptions: (projectId: number) => ['architecture', 'exceptions', projectId] as const,
   semanticJob: (projectId: number, jobId: string) => ['architecture', 'semantic-job', projectId, jobId] as const,
+  semanticJobs: (projectId: number) => ['architecture', 'semantic-jobs', projectId] as const,
+  health: (projectId: number, workspaceId = 'baseline') => ['architecture', 'health', projectId, workspaceId] as const,
+  auditOutcomes: (projectId: number, workspaceId = 'baseline') => ['architecture', 'audit-outcomes', projectId, workspaceId] as const,
+  runtimeEvidence: (projectId: number) => ['architecture', 'runtime-evidence', projectId] as const,
+  map: (projectId: number, relations: string, limit: number, depth: number) => ['architecture', 'map', projectId, relations, limit, depth] as const,
 };
 
 export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
@@ -36,6 +41,46 @@ export function useArchitectureStatus(projectId: number | null, options: { enabl
     queryFn: () => api.getArchitectureStatus(projectId!),
     enabled: projectId !== null && options.enabled !== false,
     staleTime: 5000,
+    retry: false,
+  });
+}
+
+export function useArchitectureHealth(projectId: number | null, workspaceId = 'baseline') {
+  return useQuery({
+    queryKey: architectureKeys.health(projectId ?? 0, workspaceId),
+    queryFn: () => api.getArchitectureHealth(projectId!, workspaceId),
+    enabled: projectId !== null,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export function useArchitectureAuditOutcomes(projectId: number | null, workspaceId = 'baseline') {
+  return useQuery({
+    queryKey: architectureKeys.auditOutcomes(projectId ?? 0, workspaceId),
+    queryFn: () => api.getArchitectureAuditOutcomes(projectId!, workspaceId),
+    enabled: projectId !== null,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export function useArchitectureRuntimeEvidence(projectId: number | null) {
+  return useQuery({
+    queryKey: architectureKeys.runtimeEvidence(projectId ?? 0),
+    queryFn: () => api.getArchitectureEvidence(projectId!, { source: 'runtime', limit: 50 }),
+    enabled: projectId !== null,
+    staleTime: 5000,
+    retry: false,
+  });
+}
+
+export function useArchitectureMap(projectId: number | null, relations: string, limit = 200, depth = 2) {
+  return useQuery({
+    queryKey: architectureKeys.map(projectId ?? 0, relations, limit, depth),
+    queryFn: () => api.getArchitectureMap(projectId!, { relations: relations || undefined, limit, depth }),
+    enabled: projectId !== null,
+    staleTime: 10_000,
     retry: false,
   });
 }
@@ -98,6 +143,16 @@ export function useArchitectureProposal(projectId: number | null, proposalId: st
     queryFn: () => api.getArchitectureProposal(projectId!, proposalId!),
     enabled: projectId !== null && proposalId !== null,
     staleTime: 0,
+    retry: false,
+  });
+}
+
+export function useArchitectureSemanticJobs(projectId: number | null, limit = 10) {
+  return useQuery({
+    queryKey: architectureKeys.semanticJobs(projectId ?? 0),
+    queryFn: () => api.listArchitectureSemanticJobs(projectId!, limit),
+    enabled: projectId !== null,
+    staleTime: 5000,
     retry: false,
   });
 }

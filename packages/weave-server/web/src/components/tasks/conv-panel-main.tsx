@@ -225,7 +225,7 @@ export function ConvPanelMain({
     <>
       {embedded && !pane && !poppedOut && hasPanelPanes && (
         <div className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded bg-neutral-900">
-          <TerminalPanes slot="panel" projectId={projectId} projectLabel={projectLabel} />
+          <TerminalPanes slot="panel" projectId={projectId} projectLabel={projectLabel} sessionId={sessionId} />
         </div>
       )}
       {pane && paneTerminal && (

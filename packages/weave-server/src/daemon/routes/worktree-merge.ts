@@ -50,6 +50,7 @@ export async function handleWorktreeMergeRoutes(
       onChange: () => deps.dataBus?.emit({ key: 'sessions' }),
       mergeViaLadder: deps.mergeViaLadder,
     });
+    await deps.architecture?.reconcileAllWorkspaces?.();
     // 登记没了 = 并回成功清账；还在 = 如实报当前态（conflict 原样、error 换文案）。
     const after = readWorktreeRegistry(hooksDir)[sessionId];
     if (!after) {

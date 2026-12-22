@@ -25,7 +25,7 @@
  */
 import { execSync } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,10 +112,19 @@ export function prebuildDirsToPrune(dirNames, keep) {
 export function assertNoProviderInUmbrella(stageDir) {
   const banned = [
     path.join(stageDir, 'node_modules', '@weavecode', 'weave-provider-typescript'),
+    path.join(stageDir, 'node_modules', '@weavecode', 'weave-provider-python'),
     path.join(stageDir, 'node_modules', 'typescript'),
   ];
   for (const dir of banned) {
     if (existsSync(dir)) throw new Error(`umbrella bundle must not contain ${path.relative(stageDir, dir)}`);
+  }
+  const scopeDir = path.join(stageDir, 'node_modules', '@weavecode');
+  if (existsSync(scopeDir)) {
+    for (const name of readdirSync(scopeDir)) {
+      if (name.startsWith('weave-provider-')) {
+        throw new Error(`umbrella bundle must not contain @weavecode/${name}`);
+      }
+    }
   }
   const umbrellaManifest = path.join(stageDir, 'package.json');
   if (existsSync(umbrellaManifest)) {

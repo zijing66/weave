@@ -40,6 +40,12 @@ export interface SemanticReviewManagerDeps {
   getAiKey: () => string | null;
   activeSnapshot: () => SnapshotRow | null;
   emitInvalidate: () => void;
+  decisionModel?: {
+    ask(input: {
+      questions: Record<string, { type: 'noul'; instructions: string }>;
+      upstream: string;
+    }): Promise<Record<string, number> | null>;
+  };
 }
 
 interface JobRow {
@@ -442,6 +448,38 @@ export class SemanticReviewManager {
         this.deps.emitInvalidate();
         return;
       }
+      let prefilter: Record<string, unknown> | null = null;
+      if (this.deps.decisionModel && targets.files && targets.files.length > 0) {
+        try {
+          const answers = await this.deps.decisionModel.ask({
+            questions: {
+              boundary: {
+                type: 'noul',
+                instructions:
+                  'Does this planned change touch module boundaries, public contracts, or introduce responsibility drift? Answer yes with probability.',
+              },
+            },
+            upstream: `files: ${targets.files.join(', ')}; modules: ${(targets.moduleIds ?? []).join(', ')}; rules: ${(targets.ruleIds ?? []).join(', ')}`,
+          });
+          const p = answers?.boundary;
+          if (typeof p === 'number' && Number.isFinite(p)) {
+            prefilter = p <= 0.3 ? { decision: 'skipped-by-prefilter', p } : { decision: 'proceed', p };
+          }
+        } catch {
+          prefilter = null;
+        }
+      }
+      if (prefilter?.decision === 'skipped-by-prefilter') {
+        this.deps.db
+          .prepare(
+            `UPDATE semantic_review_jobs
+             SET status = 'succeeded', prefilter_json = ?, finished_at = ?, file_count = ?, budget_json = ?
+             WHERE job_id = ? AND status = 'running'`,
+          )
+          .run(JSON.stringify(prefilter), nowIso(), targets.files?.length ?? 0, JSON.stringify({ truncated: false }), jobId);
+        this.deps.emitInvalidate();
+        return;
+      }
       const prepared = await this.buildPrompt(row.snapshot_id, targets, settings, ai.model);
       if (controller.signal.aborted) return;
       this.deps.db
@@ -530,10 +568,16 @@ export class SemanticReviewManager {
       this.deps.db
         .prepare(
           `UPDATE semantic_review_jobs
-           SET status = 'succeeded', proposal_ids_json = ?, usage_json = ?, finished_at = ?
+           SET status = 'succeeded', proposal_ids_json = ?, usage_json = ?, prefilter_json = ?, finished_at = ?
            WHERE job_id = ? AND status = 'running'`,
         )
-        .run(JSON.stringify(proposalIds), result.usage ? JSON.stringify(result.usage) : null, nowIso(), jobId);
+        .run(
+          JSON.stringify(proposalIds),
+          result.usage ? JSON.stringify(result.usage) : null,
+          prefilter ? JSON.stringify(prefilter) : null,
+          nowIso(),
+          jobId,
+        );
       this.writeCache(row.cache_key, row, proposalIds);
       this.deps.emitInvalidate();
     } catch (err) {
@@ -707,6 +751,10 @@ export class SemanticReviewManager {
       fileCount: files.length,
       truncated,
     };
+  }
+
+  setDecisionModel(model: SemanticReviewManagerDeps['decisionModel']): void {
+    this.deps.decisionModel = model;
   }
 
   close(): void {

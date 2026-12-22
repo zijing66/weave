@@ -143,6 +143,7 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
   const providers = (obj.providers ?? {}) as Partial<ArchitectureSettings['providers']>;
   const review = (obj.semanticReview ?? {}) as Partial<ArchitectureSettings['semanticReview']>;
   const hook = (obj.hookContext ?? {}) as Partial<ArchitectureSettings['hookContext']>;
+  const runtimeEvidence = (obj.runtimeEvidence ?? {}) as Partial<NonNullable<ArchitectureSettings['runtimeEvidence']>>;
   const d = DEFAULT_ARCHITECTURE_SETTINGS;
   return {
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : d.enabled,
@@ -154,6 +155,7 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
       extraPaths: normalizeStringList(providers.extraPaths),
       extraPackages: normalizeStringList(providers.extraPackages),
       disabled: normalizeStringList(providers.disabled),
+      devWatch: providers.devWatch === true,
     },
     semanticReview: {
       enabled: typeof review.enabled === 'boolean' ? review.enabled : d.semanticReview.enabled,
@@ -175,6 +177,11 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
     hookContext: {
       enabled: typeof hook.enabled === 'boolean' ? hook.enabled : d.hookContext.enabled,
       maxChars: normalizePositiveInt(hook.maxChars, d.hookContext.maxChars),
+    },
+    runtimeEvidence: {
+      enabled:
+        typeof runtimeEvidence.enabled === 'boolean' ? runtimeEvidence.enabled : d.runtimeEvidence!.enabled,
+      maxEntries: normalizePositiveInt(runtimeEvidence.maxEntries, d.runtimeEvidence!.maxEntries),
     },
   };
 }

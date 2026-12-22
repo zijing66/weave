@@ -15,7 +15,7 @@ export const archStatusCommand: Command = {
     await withCliArchitecture(
       project,
       async ({ projectId, service }) => {
-        const status = await service.status(projectId, { lazy: false });
+        const status = await service.queries.status(projectId, { lazy: false });
         if (json) console.log(JSON.stringify(status, null, 2));
         else {
           const index = (status as { index?: { state?: string; activeSnapshotId?: string | null } }).index;

@@ -195,6 +195,9 @@ export interface ArchitectureProposal {
   evidenceRefs: Array<{ key: string; source: string; location?: { file: string; line?: number; column?: number } }>;
   docRefs: Array<{ file: string; section?: string; quote?: string }>;
   source: string;
+  model?: string;
+  promptVersion?: string;
+  snapshotId?: string;
   review: { decision: string; actor: { authType: string; at: string } | null; at: string | null; note?: string };
   revision: number;
   createdAt: string;
@@ -245,6 +248,146 @@ export interface ArchitectureReviewItem {
 
 const base = (projectId: number) => `/projects/${projectId}/architecture`;
 
+export interface ArchitectureSemanticJob {
+  id: string;
+  status: string;
+  targets?: Record<string, unknown>;
+  model?: string | null;
+  promptVersion?: string;
+  snapshotId?: string | null;
+  error?: string | null;
+  proposalIds?: string[];
+  cacheHit?: boolean;
+  createdAt?: string;
+  finishedAt?: string | null;
+}
+export interface ArchitectureHealthMetric {
+  id: string;
+  value: number | null;
+  unit?: string;
+  status: 'ok' | 'warning' | 'error' | 'na';
+  formulaVersion: string;
+  evidenceRefs: string[];
+  reason?: string;
+}
+export interface ArchitectureEvidenceItem {
+  evidenceId: string;
+  subjectRef: string;
+  predicate: string;
+  objectRef: string | null;
+  source: string;
+  analysisLevel: string | null;
+  providerId: string | null;
+  providerVersion: string | null;
+  confidence: number;
+  resolutionStatus: string;
+  evidenceLocation: string | null;
+  details?: Record<string, unknown> | null;
+  createdAt: string;
+}
+export interface ArchitectureEvidenceResponse {
+  snapshotId: string | null;
+  stale: boolean;
+  items: ArchitectureEvidenceItem[];
+  nextCursor: string | null;
+}
+export interface ArchitectureHealthResponse {
+  projectId: number;
+  snapshotId: string | null;
+  computedAt: string;
+  metrics: ArchitectureHealthMetric[];
+}
+export interface ArchitectureAuditOutcomes {
+  projectId: number;
+  workspaceId: string;
+  computedAt: string;
+  hooks: {
+    checks: number;
+    blocked: number;
+    interceptionRate: number | null;
+    lastCheckedAt: string | null;
+    lastBlockedAt: string | null;
+    blockedCheckIds: string[];
+  };
+  checks: { total: number; blocked: number; byTrigger: Record<string, number>; lastCheckAt: string | null };
+  codeFix: {
+    rate: number | null;
+    resolved: number;
+    stillOpen: number;
+    newViolations: number;
+    previousCheckId: string | null;
+    latestCheckId: string | null;
+    reason?: string;
+    reasonCode: 'need-two-full-checks' | 'no-previous-violations' | null;
+  };
+  proposals: { total: number; pending: number; accepted: number; rejected: number; deferred: number; acceptanceRate: number | null };
+  recent: Array<{
+    checkId: string;
+    at: string;
+    trigger: string;
+    scopeKind: string;
+    blocked: boolean;
+    snapshotId: string | null;
+    evaluatedRules: number;
+    violations: number;
+    observations: number;
+    insufficientEvidence: number;
+    suppressedByException: number;
+    resolved: number | null;
+    stillOpen: number | null;
+    newViolations: number | null;
+  }>;
+}
+export interface ArchitectureMapResponse {
+  workspaceId: string;
+  snapshotId: string | null;
+  nodes: Array<{ id: string; kind: 'module' | 'package' | 'external' | 'entry'; name: string; path?: string; status?: string; metrics?: Record<string, number> }>;
+  edges: Array<{ from: string; to: string; relation: string; count: number; confidence: number; resolutionStatus: string }>;
+  caps: { maxNodes: number; maxDepth: number; returnedNodes: number };
+  truncated: boolean;
+  warnings: string[];
+}
+export interface ArchitectureWorkspace {
+  workspaceId: string;
+  kind: 'baseline' | 'session-worktree';
+  sessionId?: string;
+  path: string;
+  branch?: string | null;
+  state: string;
+  baseSnapshotId?: string | null;
+  activeSnapshotId?: string | null;
+  updatedAt?: string;
+}
+export interface ArchitectureWorkspaceDetail {
+  workspace: ArchitectureWorkspace & { adminName?: string; baseCommit?: string | null; headCommit?: string | null };
+  changedFiles: Array<{ filePath: string; changeKind: 'added' | 'modified' | 'deleted' | 'renamed'; oldPath?: string; oldBlobHash?: string; newBlobHash?: string }>;
+  overlayStats: { filesChanged: number; filesAdded: number; filesDeleted: number; symbols: number; edges: number };
+  truncated: boolean;
+}
+export interface ArchitectureWorkspaceCompare {
+  a: { workspaceId: string; snapshotId: string | null; kind: string };
+  b: { workspaceId: string; snapshotId: string | null; kind: string };
+  diff: {
+    files: { added: Array<{ filePath: string }>; removed: Array<{ filePath: string }>; modified: Array<{ filePath: string }>; renamed: Array<{ from: string; to: string }> };
+    symbols: { added: Array<{ key: string; name: string; file: string }>; removed: Array<{ key: string; name: string; file: string }>; changed: Array<{ key: string; file: string; identityQuality: string }> };
+    edges: { added: Array<Record<string, unknown>>; removed: Array<Record<string, unknown>>; changed: Array<Record<string, unknown>> };
+    modules: { added: string[]; removed: string[]; changed: string[] };
+    publicApi: { changed: Array<{ key: string; file: string; name: string; moduleId: string }> };
+    rules: { newViolations: Array<Record<string, unknown>>; resolvedViolations: Array<Record<string, unknown>> };
+    risks: { items: Array<{ kind: string; severity: string; description: string; evidenceRefs: string[] }> };
+    coverage: Record<string, unknown>;
+  };
+  identityQuality: { a: Record<string, number>; b: Record<string, number>; uncertain: boolean };
+  truncated: boolean;
+  warnings: string[];
+}
+export interface ArchitectureMergePreview {
+  target: { workspaceId: string; snapshotId: string | null };
+  source: { workspaceId: string; snapshotId: string | null };
+  mergedRisks: Array<{ kind: string; severity: string; description: string; evidenceRefs: string[]; confidence: number }>;
+  truncated: boolean;
+  warnings: string[];
+}
 export const architectureApi = {
   getArchitectureStatus: (projectId: number, workspaceId = 'baseline') =>
     apiFetch<ArchitectureStatusResponse>(`${base(projectId)}/status?workspaceId=${encodeURIComponent(workspaceId)}`),
@@ -297,7 +440,9 @@ export const architectureApi = {
     );
   },
   getArchitectureProposal: (projectId: number, proposalId: string) =>
-    apiFetch<{ proposal: ArchitectureProposal; etag: string }>(`${base(projectId)}/proposals/${encodeURIComponent(proposalId)}`),
+    apiFetch<{ proposal: ArchitectureProposal; etag: string; currentValue?: Record<string, unknown> | null }>(
+      `${base(projectId)}/proposals/${encodeURIComponent(proposalId)}`,
+    ),
   createArchitectureProposal: (
     projectId: number,
     body: Record<string, unknown>,
@@ -356,13 +501,60 @@ export const architectureApi = {
     ),
   getArchitectureCoverage: (projectId: number) =>
     apiFetch<Record<string, unknown>>(`${base(projectId)}/coverage`),
+  getArchitectureHealth: (projectId: number, workspaceId = 'baseline') =>
+    apiFetch<ArchitectureHealthResponse>(`${base(projectId)}/health?workspaceId=${encodeURIComponent(workspaceId)}`),
+  getArchitectureEvidence: (
+    projectId: number,
+    params: { source?: string; subjectRef?: string; limit?: number; workspaceId?: string } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+    return apiFetch<ArchitectureEvidenceResponse>(`${base(projectId)}/evidence${qs.size ? `?${qs}` : ''}`);
+  },
+  ingestArchitectureRuntimeEvidence: (
+    projectId: number,
+    entries: Array<{ subjectRef: string; predicate?: string; objectRef?: string; location?: string; confidence?: number }>,
+  ) =>
+    apiFetch<{ snapshotId: string; inserted: number }>(`${base(projectId)}/runtime-evidence`, {
+      method: 'POST',
+      body: JSON.stringify({ authorized: true, entries }),
+    }),
+  getArchitectureAuditOutcomes: (projectId: number, workspaceId = 'baseline') =>
+    apiFetch<ArchitectureAuditOutcomes>(`${base(projectId)}/audit-outcomes?workspaceId=${encodeURIComponent(workspaceId)}`),
+  getArchitectureMap: (projectId: number, params: { workspaceId?: string; relations?: string; limit?: number; depth?: number } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+    return apiFetch<ArchitectureMapResponse>(`${base(projectId)}/map${qs.size ? `?${qs}` : ''}`);
+  },
+  listArchitectureWorkspaces: (projectId: number, lazy = false) =>
+    apiFetch<{ workspaces: ArchitectureWorkspace[] }>(`${base(projectId)}/workspaces${lazy ? '' : '?lazy=false'}`),
+  getArchitectureWorkspace: (projectId: number, workspaceId: string) =>
+    apiFetch<ArchitectureWorkspaceDetail>(`${base(projectId)}/workspaces/${encodeURIComponent(workspaceId)}`),
+  compareArchitectureWorkspaces: (projectId: number, body: Record<string, unknown>) =>
+    apiFetch<ArchitectureWorkspaceCompare>(`${base(projectId)}/workspaces/compare`, { method: 'POST', body: JSON.stringify(body) }),
+  mergePreviewArchitecture: (projectId: number, body: Record<string, unknown>) =>
+    apiFetch<ArchitectureMergePreview>(`${base(projectId)}/workspaces/merge-preview`, { method: 'POST', body: JSON.stringify(body) }),
+  reindexArchitectureWorkspace: (projectId: number, workspaceId: string, mode: 'incremental' | 'full' = 'incremental') =>
+    apiFetch<{ accepted: boolean; workspaceId: string; snapshotId: string }>(
+      `${base(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/reindex`,
+      { method: 'POST', body: JSON.stringify({ mode }) },
+    ),
   startArchitectureSemanticReview: (projectId: number, body: Record<string, unknown> = {}) =>
     apiFetch<{ jobId: string; status: string }>(`${base(projectId)}/semantic-review`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  listArchitectureSemanticJobs: (projectId: number, limit = 20) =>
+    apiFetch<{ jobs: ArchitectureSemanticJob[]; nextCursor: string | null }>(
+      `${base(projectId)}/semantic-review/jobs?limit=${limit}`,
+    ),
+  cancelArchitectureSemanticJob: (projectId: number, jobId: string) =>
+    apiFetch<{ job: ArchitectureSemanticJob }>(
+      `${base(projectId)}/semantic-review/jobs/${encodeURIComponent(jobId)}/cancel`,
+      { method: 'POST' },
+    ),
   getArchitectureSemanticJob: (projectId: number, jobId: string) =>
-    apiFetch<{ job: { id: string; status: string; error?: string | null; proposalIds?: string[]; cacheHit?: boolean } }>(
+    apiFetch<{ job: ArchitectureSemanticJob }>(
       `${base(projectId)}/semantic-review/jobs/${encodeURIComponent(jobId)}`,
     ),
 };

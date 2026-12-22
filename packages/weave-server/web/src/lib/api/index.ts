@@ -138,6 +138,17 @@ export type {
   ArchitectureReviewItem,
   ArchitectureRule,
   ArchitectureStatusResponse,
+  ArchitectureHealthMetric,
+  ArchitectureHealthResponse,
+  ArchitectureAuditOutcomes,
+  ArchitectureEvidenceItem,
+  ArchitectureEvidenceResponse,
+  ArchitectureMapResponse,
+  ArchitectureMergePreview,
+  ArchitectureSemanticJob,
+  ArchitectureWorkspace,
+  ArchitectureWorkspaceCompare,
+  ArchitectureWorkspaceDetail,
 } from './architecture';
 export type {
   OrchestrationEdge,

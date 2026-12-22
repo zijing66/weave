@@ -114,6 +114,15 @@ export {
   type ProviderCoverageItem,
 } from './architecture/provider.js';
 export type {
+  ArchitectureHealthMetric,
+  ArchitectureHealthResponse,
+  MergePreviewInput,
+  MergePreviewResponse,
+  WorkspaceCompareInput,
+  WorkspaceCompareResponse,
+  WorkspaceRef,
+} from './architecture/model.js';
+export type {
   ChangeImpactInput,
   ChangeImpactResult,
   ImpactLevel,

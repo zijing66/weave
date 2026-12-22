@@ -11,7 +11,7 @@ import { Network } from 'lucide-react';
 const DEFAULT_ARCH: ArchitectureSettings = {
   enabled: true,
   cache: { location: 'project', analysisMaxBytes: 256 * 1024 * 1024 },
-  providers: { extraPaths: [], extraPackages: [], disabled: [] },
+  providers: { extraPaths: [], extraPackages: [], disabled: [], devWatch: false },
   semanticReview: {
     enabled: false,
     sendSourceSnippets: false,
@@ -24,6 +24,7 @@ const DEFAULT_ARCH: ArchitectureSettings = {
     promptVersion: 'arch-review-v1',
   },
   hookContext: { enabled: false, maxChars: 4000 },
+  runtimeEvidence: { enabled: false, maxEntries: 1000 },
 };
 
 function splitList(raw: string): string[] {
@@ -101,6 +102,19 @@ export function GlobalArchitectureSection({
         </label>
         <div className="flex items-center gap-1.5">
           <label className="flex items-center text-xs font-medium text-neutral-300">
+            {t('arch.settings.providerDevWatch')}
+            <FieldHint>{t('arch.settings.providerDevWatchHint')}</FieldHint>
+          </label>
+          <span className="ml-auto">
+            <Switch
+              checked={arch.providers.devWatch === true}
+              onChange={(v) => patch({ providers: { ...arch.providers, devWatch: v } })}
+              title={t('arch.settings.providerDevWatch')}
+            />
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center text-xs font-medium text-neutral-300">
             {t('arch.settings.semanticReview')}
           </label>
           <span className="ml-auto">
@@ -108,6 +122,32 @@ export function GlobalArchitectureSection({
               checked={arch.semanticReview.enabled}
               onChange={(v) => patch({ semanticReview: { ...arch.semanticReview, enabled: v } })}
               title={t('arch.settings.semanticReview')}
+            />
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center text-xs font-medium text-neutral-300">
+            {t('arch.settings.hookContext')}
+          </label>
+          <span className="ml-auto">
+            <Switch
+              checked={arch.hookContext.enabled}
+              onChange={(v) => patch({ hookContext: { ...arch.hookContext, enabled: v } })}
+              title={t('arch.settings.hookContext')}
+            />
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center text-xs font-medium text-neutral-300">
+            {t('arch.settings.runtimeEvidence')}
+          </label>
+          <span className="ml-auto">
+            <Switch
+              checked={arch.runtimeEvidence?.enabled ?? false}
+              onChange={(v) =>
+                patch({ runtimeEvidence: { enabled: v, maxEntries: arch.runtimeEvidence?.maxEntries ?? 1000 } })
+              }
+              title={t('arch.settings.runtimeEvidence')}
             />
           </span>
         </div>

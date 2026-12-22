@@ -1,4 +1,5 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -20,7 +21,46 @@ export interface ValidatedProvider {
   packageVersion: string;
   manifest: ProviderManifest;
   entryPath: string | null;
+  entryFingerprint: string;
   diagnostic: ProviderDiagnostic;
+}
+
+async function fingerprintEntryDir(entryPath: string): Promise<string> {
+  const root = path.dirname(entryPath);
+  const hash = createHash('sha256');
+  let count = 0;
+  const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
+    if (depth > 3 || count >= 200) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(full, relPath, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || !/\.(?:js|mjs|cjs|json)$/.test(entry.name)) continue;
+      const st = await stat(full).catch(() => null);
+      if (!st || st.size > 2 * 1024 * 1024) continue;
+      count += 1;
+      if (count > 200) break;
+      const content = await readFile(full).catch(() => null);
+      if (!content) continue;
+      hash.update(relPath);
+      hash.update('\0');
+      hash.update(content);
+      hash.update('\0');
+    }
+  };
+  await walk(root, '', 0);
+  return hash.digest('hex');
 }
 
 function displayPathOf(dir: string): string {
@@ -107,6 +147,7 @@ export async function validateProviderPackage(
   let packageVersion = '0.0.0';
   let manifest: ProviderManifest | null = null;
   let entryPath: string | null = null;
+  let entryFingerprint = '';
   const manifestPath = path.join(dir, 'package.json');
   const display = opts.packageDisplayPath ?? displayPathOf(dir);
 
@@ -204,7 +245,10 @@ export async function validateProviderPackage(
         if (m.transport === 'wai-jsonrpc') {
           const checked = await validateEntry(m.entry, dir);
           if (checked.reason) reasons.push(checked.reason);
-          else entryPath = checked.entryPath ?? null;
+          else {
+            entryPath = checked.entryPath ?? null;
+            if (entryPath) entryFingerprint = await fingerprintEntryDir(entryPath);
+          }
         }
         manifest = m as unknown as ProviderManifest;
       }
@@ -273,6 +317,7 @@ export async function validateProviderPackage(
       packageVersion,
       manifest,
       entryPath,
+      entryFingerprint,
       diagnostic,
     },
   };

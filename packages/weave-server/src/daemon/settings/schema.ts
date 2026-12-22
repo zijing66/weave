@@ -79,6 +79,7 @@ export interface ArchitectureProvidersSettings {
   extraPaths: string[];
   extraPackages: string[];
   disabled: string[];
+  devWatch?: boolean;
 }
 
 export interface ArchitectureSemanticReviewSettings {
@@ -98,12 +99,18 @@ export interface ArchitectureHookContextSettings {
   maxChars: number;
 }
 
+export interface ArchitectureRuntimeEvidenceSettings {
+  enabled: boolean;
+  maxEntries: number;
+}
+
 export interface ArchitectureSettings {
   enabled: boolean;
   cache: ArchitectureCacheSettings;
   providers: ArchitectureProvidersSettings;
   semanticReview: ArchitectureSemanticReviewSettings;
   hookContext: ArchitectureHookContextSettings;
+  runtimeEvidence?: ArchitectureRuntimeEvidenceSettings;
 }
 
 export interface HooksSettings {
@@ -301,6 +308,7 @@ export const DEFAULT_ARCHITECTURE_SETTINGS: ArchitectureSettings = {
     extraPaths: [],
     extraPackages: [],
     disabled: [],
+    devWatch: false,
   },
   semanticReview: {
     enabled: false,
@@ -316,6 +324,10 @@ export const DEFAULT_ARCHITECTURE_SETTINGS: ArchitectureSettings = {
   hookContext: {
     enabled: false,
     maxChars: 4000,
+  },
+  runtimeEvidence: {
+    enabled: false,
+    maxEntries: 1000,
   },
 };
 

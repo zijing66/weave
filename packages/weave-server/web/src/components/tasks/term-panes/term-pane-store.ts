@@ -52,10 +52,20 @@ export interface PaneRecord {
 
 export interface TermPaneState {
   panes: Record<string, PaneRecord>;
-  layouts: Record<PaneSlot, LayoutNode | null>;
-  /** 每个摆放面的焦点 pane（键盘/输入权提示用）。 */
-  active: Record<PaneSlot, string | null>;
+  /** 面键 → 布局：panel 面按会话各一份（panel:<sessionId>），overlay 共用一份。 */
+  layouts: Record<string, LayoutNode | null>;
+  /** 面键 → 焦点 pane（键盘/输入权提示用）。 */
+  active: Record<string, string | null>;
 }
+
+/** 摆放面键：会话面板面按会话分账（切会话时各会话的终端与收起态互不影响），
+ *  全屏终端层（overlay）与无会话 pane 共用原槽位键。 */
+export function faceKeyOf(slot: PaneSlot, sessionId?: string): string {
+  return slot === 'panel' && sessionId ? `panel:${sessionId}` : slot;
+}
+
+const faceKeyOfPane = (pane: Pick<PaneRecord, 'slot' | 'sessionId'>): string =>
+  faceKeyOf(pane.slot, pane.sessionId);
 
 const STORAGE_KEY = 'weave:term-panes';
 
@@ -65,7 +75,7 @@ function newPaneId(): string {
 }
 
 function emptyState(): TermPaneState {
-  return { panes: {}, layouts: { panel: null, overlay: null }, active: { panel: null, overlay: null } };
+  return { panes: {}, layouts: {}, active: {} };
 }
 
 function loadState(): TermPaneState {
@@ -78,26 +88,38 @@ function loadState(): TermPaneState {
       layouts?: Record<string, string>;
       active?: Record<string, string | null>;
     };
-    for (const slot of ['panel', 'overlay'] as PaneSlot[]) {
-      const layout = decodeLayout(parsed.layouts?.[slot] ?? null);
-      const ids = layout ? paneIdsOf(layout) : [];
-      for (const paneId of ids) {
+    const decoded: Array<[string, LayoutNode]> = [];
+    for (const [key, encoded] of Object.entries(parsed.layouts ?? {})) {
+      const layout = decodeLayout(encoded ?? null);
+      if (layout) decoded.push([key, layout]);
+    }
+    for (const [, layout] of decoded) {
+      for (const paneId of paneIdsOf(layout)) {
         const pane = parsed.panes?.[paneId];
         if (pane && typeof pane.instanceId === 'string') {
+          const slot: PaneSlot = pane.slot === 'overlay' ? 'overlay' : 'panel';
           // 全屏终端层的「—」不留账：存量账里带收起标记的 pane 读回来即恢复显示。
           state.panes[paneId] = { ...pane, paneId, slot, minimized: slot === 'overlay' ? undefined : pane.minimized };
         }
       }
-      // 布局里引用了缺失 pane 的叶子剔除（孤儿清扫）
-      let node = layout;
-      const valid = new Set(Object.keys(state.panes).filter((id) => state.panes[id]!.slot === slot));
+    }
+    for (const [key, layout] of decoded) {
+      const ids = paneIdsOf(layout);
+      const faces = new Set(
+        ids.map((id) => state.panes[id] && faceKeyOfPane(state.panes[id]!)).filter((f): f is string => !!f),
+      );
+      // 新格式键即面键；旧格式（panel/overlay）按 pane 归属摊开（旧账同面只有一个会话）。
+      const face = faces.has(key) ? key : [...faces][0];
+      if (!face || state.layouts[face]) continue;
+      const valid = new Set(ids.filter((id) => state.panes[id] && faceKeyOfPane(state.panes[id]!) === face));
+      let node: LayoutNode | null = layout;
       while (node) {
-        const orphans = paneIdsOf(node).filter((id) => !valid.has(id));
-        if (orphans.length === 0) break;
-        node = removePane(node, orphans[0]!);
+        const orphan = paneIdsOf(node).find((id) => !valid.has(id));
+        if (orphan === undefined) break;
+        node = removePane(node, orphan);
       }
-      state.layouts[slot] = node;
-      state.active[slot] = null;
+      state.layouts[face] = node;
+      state.active[face] = null;
     }
   } catch {
     return emptyState();
@@ -115,8 +137,8 @@ function set(next: TermPaneState): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const layouts: Record<string, string> = {};
-    for (const slot of ['panel', 'overlay'] as PaneSlot[]) {
-      if (state.layouts[slot]) layouts[slot] = encodeLayout(state.layouts[slot]!);
+    for (const [key, layout] of Object.entries(state.layouts)) {
+      if (layout) layouts[key] = encodeLayout(layout);
     }
     try {
       // poppedOut 不持久化：主窗刷新后 pane 回到本地显示（弹窗若还开着，两边同显
@@ -177,17 +199,18 @@ export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean; recl
     set({
       ...state,
       panes: { ...state.panes, [dup.paneId]: { ...dup, minimized: false } },
-      active: { ...state.active, [dup.slot]: dup.paneId },
+      active: { ...state.active, [faceKeyOfPane(dup)]: dup.paneId },
     });
     return { ok: false, reason: 'duplicate', paneId: dup.paneId };
   }
   // 跨窗投放进来时来源窗还挂着该实例（ack 后马上下）——presence 闸此时必假，跳过
   if (!opts?.fromDrop && !opts?.reclaim && popupSync.instanceShownElsewhere(input.instanceId)) return { ok: false, reason: 'other-window' };
-  const panesOfSlot = Object.values(state.panes).filter((p) => p.slot === input.slot);
-  if (panesOfSlot.length >= MAX_PANES) return { ok: false, reason: 'limit' };
+  const face = faceKeyOf(input.slot, input.sessionId);
+  const panesOfFace = Object.values(state.panes).filter((p) => faceKeyOfPane(p) === face);
+  if (panesOfFace.length >= MAX_PANES) return { ok: false, reason: 'limit' };
   const paneId = newPaneId();
   const pane: PaneRecord = { paneId, ...input };
-  const layout = state.layouts[input.slot];
+  const layout = state.layouts[face] ?? null;
   // 落位（用户裁决 2026-12-08「以现状为准、按顺序补齐缺失 pane 的位置」）：
   // 标准网格形 → 行优先补第一个空格（1 2 / 3 4 …；半行如 1 2 / 3 补成 1 2 / 4 3，
   // 已有 pane 不动）；手排过的树（拖拽换位/调权）不碰，沿用原「末位右侧」落位。
@@ -198,8 +221,8 @@ export function openPane(input: OpenPaneInput, opts?: { fromDrop?: boolean; recl
   set({
     ...state,
     panes: { ...state.panes, [paneId]: pane },
-    layouts: { ...state.layouts, [input.slot]: nextLayout },
-    active: { ...state.active, [input.slot]: paneId },
+    layouts: { ...state.layouts, [face]: nextLayout },
+    active: { ...state.active, [face]: paneId },
   });
   return { ok: true, paneId };
 }
@@ -209,13 +232,14 @@ export function closePane(paneId: string): void {
   if (!pane) return;
   const panes = { ...state.panes };
   delete panes[paneId];
-  const layout = removePane(state.layouts[pane.slot] ?? ({ kind: 'pane', paneId } as LayoutNode), paneId);
+  const face = faceKeyOfPane(pane);
+  const layout = removePane(state.layouts[face] ?? ({ kind: 'pane', paneId } as LayoutNode), paneId);
   const active = { ...state.active };
-  if (active[pane.slot] === paneId) {
+  if (active[face] === paneId) {
     const rest = layout ? paneIdsOf(layout) : [];
-    active[pane.slot] = rest[0] ?? null;
+    active[face] = rest[0] ?? null;
   }
-  set({ ...state, panes, layouts: { ...state.layouts, [pane.slot]: layout }, active });
+  set({ ...state, panes, layouts: { ...state.layouts, [face]: layout }, active });
 }
 
 /** 按服务端实例快照对账（push 'webInstance' 帧，15s 指纹变化才推）：
@@ -234,7 +258,22 @@ export function reconcileWebInstances(bySession: Record<string, string>): void {
         ? Object.keys(bySession).find((sid) => bySession[sid] === pane.instanceId)
         : undefined;
       if (sessionId) {
-        set({ ...state, panes: { ...state.panes, [pane.paneId]: { ...pane, sessionId } } });
+        const next = { ...pane, sessionId };
+        const from = faceKeyOfPane(pane);
+        const to = faceKeyOfPane(next);
+        if (from === to) {
+          set({ ...state, panes: { ...state.panes, [pane.paneId]: next } });
+          continue;
+        }
+        const layouts = { ...state.layouts };
+        const active = { ...state.active };
+        const fromLayout = layouts[from] ?? ({ kind: 'pane', paneId: pane.paneId } as LayoutNode);
+        delete layouts[from];
+        const existing = layouts[to] ?? null;
+        layouts[to] = existing ? gridFill(existing, pane.paneId) ?? existing : fromLayout;
+        if (active[from] === pane.paneId) active[to] = pane.paneId;
+        delete active[from];
+        set({ ...state, panes: { ...state.panes, [pane.paneId]: next }, layouts, active });
         continue;
       }
       if (unbound) continue;
@@ -305,27 +344,31 @@ export function paneOfInstance(instanceId: string): PaneRecord | null {
 export function movePane(dragPaneId: string, targetPaneId: string, side: DropSide): void {
   const drag = state.panes[dragPaneId];
   const target = state.panes[targetPaneId];
-  if (!drag || !target || drag.slot !== target.slot) return;
-  const layout = state.layouts[drag.slot];
+  if (!drag || !target || faceKeyOfPane(drag) !== faceKeyOfPane(target)) return;
+  const face = faceKeyOfPane(drag);
+  const layout = state.layouts[face];
   if (!layout) return;
   const next = placePane(layout, targetPaneId, dragPaneId, side);
   if (!next) return;
-  set({ ...state, layouts: { ...state.layouts, [drag.slot]: next } });
+  set({ ...state, layouts: { ...state.layouts, [face]: next } });
 }
 
 /** 把已有 pane 换到指定 slot（面板 ↔ 弹层）。 */
 export function setPaneSlot(paneId: string, slot: PaneSlot): void {
   const pane = state.panes[paneId];
   if (!pane || pane.slot === slot) return;
-  if (Object.values(state.panes).filter((p) => p.slot === slot).length >= MAX_PANES) return;
+  const targetFace = faceKeyOf(slot, pane.sessionId);
+  if (Object.values(state.panes).filter((p) => faceKeyOfPane(p) === targetFace).length >= MAX_PANES) return;
   movePaneBetweenSlots(paneId, slot);
 }
 
 function movePaneBetweenSlots(paneId: string, slot: PaneSlot): void {
   const pane = state.panes[paneId]!;
-  const from = pane.slot;
+  const moved = { ...pane, slot };
+  const from = faceKeyOfPane(pane);
+  const to = faceKeyOfPane(moved);
   const fromLayout = removePane(state.layouts[from] ?? ({ kind: 'pane', paneId } as LayoutNode), paneId);
-  const toLayout = state.layouts[slot];
+  const toLayout = state.layouts[to];
   const nextTo = toLayout
     ? placePane(toLayout, paneIdsOf(toLayout).at(-1)!, null, 'right', paneId)
     : ({ kind: 'pane', paneId } as LayoutNode);
@@ -333,34 +376,35 @@ function movePaneBetweenSlots(paneId: string, slot: PaneSlot): void {
   const active = { ...state.active };
   const rest = fromLayout ? paneIdsOf(fromLayout) : [];
   if (active[from] === paneId) active[from] = rest[0] ?? null;
-  active[slot] = paneId;
+  active[to] = paneId;
   set({
-    panes: { ...state.panes, [paneId]: { ...pane, slot } },
-    layouts: { ...state.layouts, [from]: fromLayout, [slot]: nextTo },
+    panes: { ...state.panes, [paneId]: moved },
+    layouts: { ...state.layouts, [from]: fromLayout, [to]: nextTo },
     active,
   });
 }
 
 /** 分隔条拖动：path/index 来自 layoutGeometry 的 sep。 */
-export function adjustPaneWeights(slot: PaneSlot, path: number[], index: number, delta: number): void {
-  const layout = state.layouts[slot];
+export function adjustPaneWeights(faceKey: string, path: number[], index: number, delta: number): void {
+  const layout = state.layouts[faceKey];
   if (!layout) return;
-  set({ ...state, layouts: { ...state.layouts, [slot]: adjustWeightsTree(layout, path, index, delta) } });
+  set({ ...state, layouts: { ...state.layouts, [faceKey]: adjustWeightsTree(layout, path, index, delta) } });
 }
 
 export function focusPane(paneId: string): void {
   const pane = state.panes[paneId];
   if (!pane) return;
+  const face = faceKeyOfPane(pane);
   if (pane.minimized) {
     set({
       ...state,
       panes: { ...state.panes, [paneId]: { ...pane, minimized: false } },
-      active: { ...state.active, [pane.slot]: paneId },
+      active: { ...state.active, [face]: paneId },
     });
     return;
   }
-  if (state.active[pane.slot] === paneId) return;
-  set({ ...state, active: { ...state.active, [pane.slot]: paneId } });
+  if (state.active[face] === paneId) return;
+  set({ ...state, active: { ...state.active, [face]: paneId } });
 }
 
 /** 最小化（「—」收起不关，用户裁决 2026-12-12 / 2026-12-15：只隐藏终端视图的按钮
@@ -398,18 +442,15 @@ export function closeExitedPanes(slot: PaneSlot): void {
   }
 }
 
-/** 会话面板（panel）与对话同区：切到别的会话时，不属于它的 pane 让位（detach，
- *  TUI 进程照跑——回来再点终端按钮即恢复）。恢复这条会话自己的 pane（有 = 聚焦，
- *  没有 = 调用方照常走 openPane）。 */
+/** 会话面板（panel）与对话同区：切会话只切各会话自己的面账，别的会话的 pane 与
+ *  收起态原样保留（TUI 进程照跑）；切换不把收起中的终端自动展开。 */
 export function focusSessionPanes(sessionId: string): void {
-  const mine: string[] = [];
-  const others: string[] = [];
-  for (const pane of Object.values(state.panes)) {
-    if (pane.slot !== 'panel') continue;
-    (pane.sessionId === sessionId || !pane.sessionId ? mine : others).push(pane.paneId);
-  }
-  // 存量 pane（无 sessionId）不赶：旧账无法归属，仍按窗口级保活
-  if (others.length > 0) for (const paneId of others) closePane(paneId);
-  const focus = mine[0];
-  if (focus && state.active.panel !== focus) focusPane(focus);
+  const face = faceKeyOf('panel', sessionId);
+  const mine = Object.values(state.panes).filter(
+    (p) => p.slot === 'panel' && p.sessionId === sessionId,
+  );
+  if (mine.length === 0) return;
+  if (mine.some((p) => p.paneId === state.active[face])) return;
+  const next = mine.find((p) => !p.minimized);
+  if (next) set({ ...state, active: { ...state.active, [face]: next.paneId } });
 }

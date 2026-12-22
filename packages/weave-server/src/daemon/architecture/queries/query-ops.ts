@@ -1,0 +1,286 @@
+import { existsSync, statSync } from 'node:fs';
+import type { ProjectRow } from '../../../repositories/projects.js';
+import type { ProjectEntry } from '../service.js';
+import type { SnapshotRow, SnapshotStats } from '../persistence/snapshot-store.js';
+import type { ArchitectureSettings } from '../../settings/schema.js';
+import { MAX_INDEX_FILES, MAX_INDEX_FILE_BYTES } from '../limits.js';
+import { architectureLocationWarnings } from '../paths.js';
+import { snapshotCounts } from '../persistence/query.js';
+import { discoverProviders, providerInstallPrefixDisplay } from '../providers/discovery.js';
+import { readProviderLeases } from '../providers/lease-ledger.js';
+import type { WorkspaceInfo } from '../workspaces/registry.js';
+import { healthMetrics } from '../workspaces/compare.js';
+import { runArchitectureCheck } from '../rules/engine.js';
+
+const ZERO_STATS: SnapshotStats = {
+  filesDiscovered: 0,
+  filesIndexed: 0,
+  filesParsed: 0,
+  filesFailed: 0,
+  filesSkipped: 0,
+  filesReused: 0,
+  cacheHits: 0,
+  symbols: 0,
+  edges: 0,
+  evidence: 0,
+  durationMs: 0,
+  truncated: false,
+  peakRssBytes: 0,
+};
+
+function parseStats(row: SnapshotRow | null): SnapshotStats {
+  if (!row?.stats_json) return ZERO_STATS;
+  try {
+    return { ...ZERO_STATS, ...(JSON.parse(row.stats_json) as Partial<SnapshotStats>) };
+  } catch {
+    return ZERO_STATS;
+  }
+}
+
+function parseReasons(row: SnapshotRow | null | undefined): string[] {
+  if (!row?.degraded_reasons_json) return [];
+  try {
+    const parsed: unknown = JSON.parse(row.degraded_reasons_json);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function providerCoverage(discovery: { coverage: unknown[] }): unknown[] {
+  return discovery.coverage;
+}
+
+export interface QueryOpsContext {
+  openEntry(projectId: number): Promise<{ project: ProjectRow; entry: ProjectEntry }>;
+  resolveWorkspace(project: ProjectRow, entry: ProjectEntry, ref: string | null | undefined): WorkspaceInfo;
+  workspaceRoot(project: ProjectRow, info: WorkspaceInfo): string;
+  lazyMaybe(project: ProjectRow, entry: ProjectEntry, workspaceId: string, workspaceRoot: string): Promise<void>;
+  inflightOf(entry: ProjectEntry, workspaceId: string): { snapshotId: string; progress: { stage: string; processed: number; total: number } } | null;
+  isStale(
+    project: ProjectRow,
+    entry: ProjectEntry,
+    active: SnapshotRow | null,
+    workspaceId: string,
+    workspaceRoot: string,
+  ): Promise<boolean>;
+  settings(): ArchitectureSettings;
+}
+
+export class QueryOps {
+  constructor(private readonly ctx: QueryOpsContext) {}
+
+  async status(projectId: number, opts: { workspaceId?: string; lazy?: boolean } = {}): Promise<Record<string, unknown>> {
+    const { project, entry } = await this.ctx.openEntry(projectId);
+    const info = this.ctx.resolveWorkspace(project, entry, opts.workspaceId);
+    const workspaceId = info.workspaceId;
+    const root = this.ctx.workspaceRoot(project, info);
+    if (opts.lazy !== false) await this.ctx.lazyMaybe(project, entry, workspaceId, root);
+    const active = entry.store.activeSnapshot(workspaceId);
+    const inflight = this.ctx.inflightOf(entry, workspaceId);
+    const building = inflight ? null : entry.store.buildingSnapshot(workspaceId);
+    const latest = entry.store.listSnapshots(workspaceId, 1)[0] ?? null;
+    const stale = await this.ctx.isStale(project, entry, active, workspaceId, root);
+    const ws = entry.store.getWorkspace(workspaceId);
+    const baseRow = active ?? building ?? latest;
+    const stats = parseStats(active);
+    const state = inflight || building
+      ? 'indexing'
+      : active
+        ? active.status === 'partial'
+          ? 'partial'
+          : 'ready'
+        : latest?.status === 'failed'
+          ? 'failed'
+          : 'empty';
+    const dbBytes = ['', '-wal', '-shm'].reduce((sum, suffix) => {
+      try {
+        return sum + (existsSync(entry.dbPath + suffix) ? statSync(entry.dbPath + suffix).size : 0);
+      } catch {
+        return sum;
+      }
+    }, 0);
+    const warnings = architectureLocationWarnings(project.path, entry.paths);
+    const discovery = await discoverProviders(this.ctx.settings().providers);
+    return {
+      projectId,
+      workspaceId,
+      schemaVersion: 1,
+      index: {
+        state,
+        stage: inflight?.progress.stage ?? (building ? 'discover' : null),
+        progress: inflight ? { processed: inflight.progress.processed, total: inflight.progress.total } : null,
+        activeSnapshotId: active?.snapshot_id ?? null,
+        buildingSnapshotId: inflight?.snapshotId ?? building?.snapshot_id ?? null,
+        status: active?.status ?? building?.status ?? latest?.status ?? null,
+        stale,
+        dirty: Boolean(ws?.dirty),
+        baseCommit: baseRow?.base_commit ?? null,
+        headCommit: baseRow?.head_commit ?? null,
+        gitTreeOid: baseRow?.git_tree_oid ?? null,
+        dirtyTree: Boolean(baseRow?.dirty_tree),
+        manifestHash: baseRow?.manifest_hash ?? null,
+        createdAt: baseRow?.created_at ?? null,
+        completedAt: active?.completed_at ?? null,
+        failureReason: latest?.status === 'failed' ? latest.failure_reason : null,
+        degradedReasons: parseReasons(active ?? latest),
+        stats,
+      },
+      limits: { maxIndexFiles: MAX_INDEX_FILES, maxIndexFileBytes: MAX_INDEX_FILE_BYTES },
+      cache: {
+        location: entry.paths.location,
+        path: entry.paths.location === 'project' ? '.weave/architecture/cache' : `<cache>/architecture/${projectId}`,
+        dbBytes,
+        analysisCacheBytes: entry.cache.totalBytes(),
+        analysisCacheMaxBytes: this.ctx.settings().cache.analysisMaxBytes,
+      },
+      providerCoverage: providerCoverage(discovery),
+      warnings,
+    };
+  }
+
+  async overview(projectId: number, opts: { workspaceId?: string; lazy?: boolean } = {}): Promise<Record<string, unknown>> {
+    const { project, entry } = await this.ctx.openEntry(projectId);
+    const info = this.ctx.resolveWorkspace(project, entry, opts.workspaceId);
+    const workspaceId = info.workspaceId;
+    const root = this.ctx.workspaceRoot(project, info);
+    if (opts.lazy !== false) await this.ctx.lazyMaybe(project, entry, workspaceId, root);
+    const active = entry.store.activeSnapshot(workspaceId);
+    const inflight = this.ctx.inflightOf(entry, workspaceId);
+    const stale = await this.ctx.isStale(project, entry, active, workspaceId, root);
+    const counts = active ? snapshotCounts(entry.db, active.snapshot_id) : null;
+    const languages = active
+      ? (
+          entry.db
+            .prepare(
+              "SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language",
+            )
+            .all(active.snapshot_id) as { language: string; n: number }[]
+        ).map((r) => ({ language: r.language, files: Number(r.n) }))
+      : [];
+    const warnings = architectureLocationWarnings(project.path, entry.paths);
+    const discovery = await discoverProviders(this.ctx.settings().providers);
+    const approvedModules = (await entry.knowledge.listModules('approved')).items;
+    const approvedRules = (await entry.knowledge.listRules({ status: 'approved' })).items;
+    const approvedContracts = (await entry.knowledge.listContracts('approved')).items;
+    const pendingProposals = entry.knowledge.listProposals({ decision: 'pending' }).items.length;
+    const metrics = healthMetrics(
+      entry.db,
+      active?.snapshot_id ?? null,
+      { modules: approvedModules, rules: approvedRules, contracts: approvedContracts },
+      project.path,
+    );
+    const metricValue = (id: string): number | null => {
+      const metric = metrics.find((item) => item.id === id);
+      return typeof metric?.value === 'number' ? metric.value : null;
+    };
+    const forbiddenCount = metricValue('forbidden-dependency');
+    const contractCount = metricValue('contract-violation');
+    const violationsBase = forbiddenCount === null && contractCount === null ? null : (forbiddenCount ?? 0) + (contractCount ?? 0);
+    const check =
+      active && approvedRules.length > 0
+        ? await runArchitectureCheck(entry.knowledge, entry.db, projectId, project.path, active.snapshot_id, {
+            workspaceId,
+            includeObservations: false,
+          })
+        : null;
+    const ruleViolationCount = active ? (check?.violations.length ?? 0) : null;
+    const violationCount = active ? (ruleViolationCount ?? 0) + (violationsBase ?? 0) : null;
+    const criticalViolations = active ? (check?.violations.filter((v) => v.severity === 'critical').length ?? 0) : null;
+    const staleKnowledge = metricValue('knowledge-staleness');
+    return {
+      projectId,
+      workspaceId,
+      indexed: active !== null,
+      state: inflight ? 'indexing' : active ? (active.status === 'partial' ? 'partial' : 'ready') : 'empty',
+      baseline: active
+        ? {
+            snapshotId: active.snapshot_id,
+            status: active.status,
+            createdAt: active.created_at,
+            completedAt: active.completed_at,
+            headCommit: active.head_commit,
+            manifestHash: active.manifest_hash,
+            stale,
+          }
+        : null,
+      counts: {
+        files: counts?.files ?? 0,
+        packages: counts?.packages ?? 0,
+        symbols: counts?.symbols ?? 0,
+        edges: counts?.edges ?? 0,
+        unresolvedEdges: counts?.unresolvedEdges ?? 0,
+        parseFailures: counts?.parseFailures ?? 0,
+        modules: approvedModules.length,
+        rules: approvedRules.length,
+        proposals: pendingProposals,
+      },
+      coverage: providerCoverage(discovery),
+      languages,
+      providers: discovery.providers,
+      health: {
+        cycleCount: metricValue('circular-dependency'),
+        violationCount,
+        criticalViolations,
+        pendingProposals,
+        approvedModules: approvedModules.length,
+        approvedRules: approvedRules.length,
+        staleKnowledge: staleKnowledge ?? 0,
+      },
+      rulesEvaluatedAt: check ? new Date().toISOString() : null,
+      warnings,
+    };
+  }
+
+  async providers(projectId: number, opts: { force?: boolean } = {}): Promise<Record<string, unknown>> {
+    await this.ctx.openEntry(projectId);
+    const discovery = await discoverProviders(this.ctx.settings().providers, { force: opts.force });
+    const leases = readProviderLeases();
+    const providers = discovery.providers.map((p) => ({
+      ...p,
+      activeLeaseCount: leases.filter((lease) => lease.providerId === p.id).length,
+    }));
+    return {
+      installDir: providerInstallPrefixDisplay(),
+      installPrefix: providerInstallPrefixDisplay(),
+      discovery: { scannedAt: discovery.scannedAt, durationMs: discovery.durationMs, sources: discovery.sources },
+      providers,
+      coverage: discovery.coverage,
+    };
+  }
+
+  async providersRescan(projectId: number): Promise<Record<string, unknown>> {
+    return this.providers(projectId, { force: true });
+  }
+
+  async architectureCoverage(projectId: number): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    const active = entry.store.activeSnapshot('baseline');
+    const discovery = await discoverProviders(this.ctx.settings().providers);
+    if (!active) {
+      return {
+        byLevel: [],
+        missingReasons: [],
+        providerVersions: discovery.providers.map((p) => ({ id: p.id, version: p.version, status: p.status })),
+        languages: [],
+      };
+    }
+    const byLevel = (
+      entry.db
+        .prepare('SELECT COALESCE(analysis_level, ?) AS level, COUNT(*) AS n FROM evidence WHERE snapshot_id = ? GROUP BY level ORDER BY level')
+        .all('unknown', active.snapshot_id) as Array<{ level: string; n: number }>
+    ).map((r) => ({ level: r.level, count: Number(r.n) }));
+    const missingReasons = parseReasons(active);
+    const languages = (
+      entry.db
+        .prepare("SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language")
+        .all(active.snapshot_id) as Array<{ language: string; n: number }>
+    ).map((r) => ({ language: r.language, files: Number(r.n) }));
+    return {
+      byLevel,
+      missingReasons,
+      providerVersions: discovery.providers.map((p) => ({ id: p.id, version: p.version, status: p.status })),
+      languages,
+    };
+  }
+}

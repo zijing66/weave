@@ -5,6 +5,7 @@ export interface AnalysisCacheKeyInput {
   contentHash: string;
   providerId: string;
   providerVersion: string;
+  providerFingerprint: string;
   protocolVersion: number;
   configHash: string;
   language: string;
@@ -14,10 +15,11 @@ export interface AnalysisCacheKeyInput {
 
 export function analysisCacheKey(input: AnalysisCacheKeyInput): string {
   const raw = JSON.stringify({
-    v: 1,
+    v: 2,
     content_hash: input.contentHash,
     provider_id: input.providerId,
     provider_version: input.providerVersion,
+    provider_fingerprint: input.providerFingerprint,
     protocol_version: input.protocolVersion,
     config_hash: input.configHash,
     language: input.language,

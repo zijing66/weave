@@ -33,6 +33,7 @@ export {
   type ArchitectureProvidersSettings,
   type ArchitectureSemanticReviewSettings,
   type ArchitectureHookContextSettings,
+  type ArchitectureRuntimeEvidenceSettings,
   DEFAULT_ARCHITECTURE_SETTINGS,
 } from './settings/schema.js';
 export {
