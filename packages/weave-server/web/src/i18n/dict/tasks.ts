@@ -180,6 +180,7 @@ export const tasksZh = {
   'tasks.convFilterSent': '我',
   'tasks.convFilterRemote': '其他会话',
   'tasks.convFilterEmpty': '当前过滤下没有消息',
+  'tasks.convRecapTag': '※ 回顾:',
   'tasks.outboxBlockedByQuestion': '会话正卡在问题确认上——先作答，消息才会送达',
   'tasks.msgBlockedByQuestion': '会话正等你回答上面的问题——答完才能继续输入',
   'tasks.convCount': '共 {n} 条',
@@ -1027,6 +1028,7 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.convFilterSent': 'Me',
   'tasks.convFilterRemote': 'Other sessions',
   'tasks.convFilterEmpty': 'No messages under this filter',
+  'tasks.convRecapTag': '※ recap:',
   'tasks.outboxBlockedByQuestion':
     'The session is blocked on a pending question — answer it first, then messages go through',
   'tasks.msgBlockedByQuestion':

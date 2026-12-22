@@ -28,7 +28,7 @@
 
 ### recap 槽（会话自动回顾）
 
-`RecapSurface`（`weave-harness/src/driver/recap.ts`）答「宿主最近一条自动生成的会话回顾」：`sessionRecap` 只回最近一条 `{ at, text, uuid? }`，可选 `lineParser` 供增量监视。claude 读转录 `system/away_summary`（`claude/recap.ts`）并摘掉末尾 `(turn off|disable recaps in /config)`，同时作为 `recap` 事实进 `transcript-store`（回退时随旧分支退休）；server `GET /sessions/:id/recap` 先读 store、缺席回落 surface，`NarrationWatcher` 对新增行广播 `recap.updated`；web 对话顶部只摆最近一条 `※ recap:` 单行跑马灯（复用 `MarqueeText`，无则隐藏）。其他 harness 实现 `recap` 槽即可接入，server/web 不认宿主格式。
+`RecapSurface`（`weave-harness/src/driver/recap.ts`）答「宿主最近一条自动生成的会话回顾」：`sessionRecap` 只回最近一条 `{ at, text, uuid? }`，可选 `lineParser` 供增量监视。claude 读转录 `system/away_summary`（`claude/recap.ts`）并摘掉末尾 `(turn off|disable recaps in /config)`，同时作为 `recap` 事实进 `transcript-store`（回退时随旧分支退休）；server `GET /sessions/:id/recap` 先读 store、缺席回落 surface，`NarrationWatcher` 对新增行广播 `recap.updated`；web 对话顶部只摆最近一条带本地化标签（zh `※ 回顾:` / en `※ recap:`）的单行跑马灯（复用 `MarqueeText`，无则隐藏），点击展开完整多行文本、点外部收起。其他 harness 实现 `recap` 槽即可接入，server/web 不认宿主格式。
 
 ### capture 槽（hook 脚本的安装面）
 
