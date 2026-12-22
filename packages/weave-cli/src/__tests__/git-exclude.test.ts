@@ -22,6 +22,7 @@ describe('excludeEntries', () => {
     const entries = excludeEntries();
     expect(entries).toContain('.weave/token');
     expect(entries).toContain('.weave/architecture/cache/');
+    expect(entries).toContain('.weave/cache/');
     expect(entries).not.toContain('.weave/');
     expect(entries).toContain('CLAUDE.local.md');
     expect(entries).toContain('AGENTS.override.md');

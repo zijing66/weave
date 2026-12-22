@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync, utimesSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -244,6 +244,66 @@ describe('FingerprintCache', () => {
     try {
       const h = await cache.get(d);
       expect(h).toBe(await hashSkillDir(d));
+    } finally {
+      await cache.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('project roots are persisted under <project>/.weave/cache, global roots keep the global store', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpq-'));
+    const project = join(base, 'project');
+    const skill = join(project, '.claude', 'skills', 'demo');
+    const globalSkill = join(base, 'global-skill');
+    mkdirSync(skill, { recursive: true });
+    mkdirSync(join(project, '.weave'), { recursive: true });
+    mkdirSync(globalSkill, { recursive: true });
+    writeFileSync(join(skill, 'SKILL.md'), '# project');
+    writeFileSync(join(globalSkill, 'SKILL.md'), '# global');
+    const storePath = join(base, 'global', 'fingerprint-index.sqlite');
+    const cache = new FingerprintCache({ storePath });
+    try {
+      await cache.get(skill, { projectRoot: project });
+      await cache.get(globalSkill);
+      expect(existsSync(join(project, '.weave', 'cache', 'fingerprint-index.sqlite'))).toBe(true);
+      expect(existsSync(storePath)).toBe(true);
+    } finally {
+      await cache.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('project roots without .weave fall back to an isolated global cache file', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpf-'));
+    const project = join(base, 'project');
+    const skill = join(project, '.claude', 'skills', 'demo');
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, 'SKILL.md'), '# fallback');
+    const storePath = join(base, 'global', 'fingerprint-index.sqlite');
+    const cache = new FingerprintCache({ storePath });
+    try {
+      await cache.get(skill, { projectRoot: project });
+      const files = readdirSync(join(base, 'global', 'fingerprint-projects'));
+      expect(files).toHaveLength(1);
+      expect(files[0]).toMatch(/\.sqlite$/);
+      expect(existsSync(join(project, '.weave'))).toBe(false);
+    } finally {
+      await cache.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('worker mode routes project stores independently from the global store', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'weave-fpwq-'));
+    const project = join(base, 'project');
+    const skill = join(project, '.claude', 'skills', 'demo');
+    mkdirSync(skill, { recursive: true });
+    mkdirSync(join(project, '.weave'), { recursive: true });
+    writeFileSync(join(skill, 'SKILL.md'), '# worker project');
+    const cache = new FingerprintCache({ worker: true, storePath: join(base, 'global.sqlite') });
+    try {
+      expect(await cache.get(skill, { projectRoot: project })).toBe(await hashSkillDir(skill));
+      expect(existsSync(join(project, '.weave', 'cache', 'fingerprint-index.sqlite'))).toBe(true);
     } finally {
       await cache.close();
       rmSync(base, { recursive: true, force: true });

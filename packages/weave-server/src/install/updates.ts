@@ -309,6 +309,7 @@ async function detectSkillUpdatesAtSurface(
   harness: Harness,
   cache: FingerprintCache,
   idx: LibraryIndex,
+  projectRoot?: string,
 ): Promise<SkillUpdate[]> {
   const out: SkillUpdate[] = [];
   for (const name of await listSkillNames(dir)) {
@@ -319,7 +320,7 @@ async function detectSkillUpdatesAtSurface(
       continue;
     }
     const [installedHash, sourceHash] = await Promise.all([
-      cache.get(installedDirName),
+      cache.get(installedDirName, projectRoot ? { projectRoot } : undefined),
       cache.get(src.dirPath),
     ]);
     out.push({
@@ -344,7 +345,7 @@ export async function detectProjectSkillUpdates(
   const out: SkillUpdate[] = [];
   for (const surface of assetSurfaces()) {
     const dir = path.join(projectPath, ...surface.projectSkillsRoots()[0].split('/'));
-    out.push(...(await detectSkillUpdatesAtSurface(dir, 'project', surface.harness, cache, idx)));
+    out.push(...(await detectSkillUpdatesAtSurface(dir, 'project', surface.harness, cache, idx, projectPath)));
   }
   return out;
 }

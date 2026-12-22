@@ -120,7 +120,10 @@ export async function detectPluginTemplateUpdates(
       for (const entry of resolveTemplates(projectPath, dir, manifest, harness)) {
         const [src, dst] =
           entry.category === 'skill'
-            ? await Promise.all([cache.get(entry.sourcePath), cache.get(entry.targetPath)])
+            ? await Promise.all([
+                cache.get(entry.sourcePath, { projectRoot: projectPath }),
+                cache.get(entry.targetPath, { projectRoot: projectPath }),
+              ])
             : await Promise.all([
                 cache.getFile(entry.sourcePath),
                 cache.getFile(entry.targetPath),

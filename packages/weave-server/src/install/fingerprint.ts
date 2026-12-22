@@ -1,8 +1,11 @@
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   realpathSync,
   rmSync,
+  unlinkSync,
+  writeFileSync,
   type Dirent,
 } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -51,7 +54,7 @@ interface FingerprintFileRow {
 }
 
 export interface FingerprintCacheOptions {
-  /** Persistent manifest SQLite path; omitted = in-memory only. */
+  /** Persistent manifest SQLite path for non-project roots; omitted = in-memory only. */
   storePath?: string;
   /** Run tree scans in a dedicated worker thread (sync fs, isolated from HTTP/libuv pool). */
   worker?: boolean;
@@ -59,6 +62,32 @@ export interface FingerprintCacheOptions {
   freshMs?: number;
   /** Per-scan stats hook (observability + tests). */
   onScan?: (root: string, stats: TreeScanStats) => void;
+}
+
+export interface FingerprintGetOptions {
+  /** Project owning this root: persist under `<project>/.weave/cache/` when possible. */
+  projectRoot?: string;
+}
+
+function isUncPath(p: string): boolean {
+  return /^\\\\[^\\]+\\[^\\]+/.test(p) || /^\/\/[^/]+\/[^/]+/.test(p);
+}
+
+/** Project-local store path; null when `.weave` is absent / UNC / unwritable. */
+function projectLocalFingerprintStorePath(projectRoot: string): string | null {
+  if (isUncPath(projectRoot)) return null;
+  const weaveDir = path.join(projectRoot, '.weave');
+  if (!existsSync(weaveDir)) return null;
+  const dir = path.join(weaveDir, 'cache');
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, `.write-probe-${process.pid}`);
+    writeFileSync(probe, '');
+    unlinkSync(probe);
+  } catch {
+    return null;
+  }
+  return path.join(dir, 'fingerprint-index.sqlite');
 }
 
 function sha256Hex(buf: Buffer): string {
@@ -429,6 +458,7 @@ interface FingerprintWorkerRequest {
   id: number;
   type: 'get' | 'clear';
   root?: string;
+  storePath?: string;
 }
 
 interface FingerprintWorkerResponse {
@@ -468,13 +498,14 @@ export class FingerprintCache {
   private readonly useWorker: boolean;
   private readonly storePath?: string;
   private readonly onScan?: (root: string, stats: TreeScanStats) => void;
+  private readonly projectStorePaths = new Map<string, string | undefined>();
+  private readonly localEngines = new Map<string, LocalFingerprintEngine>();
   private worker: Worker | null = null;
   private workerPending = new Map<
     number,
     { resolve: (r: { hash: string; stats: TreeScanStats }) => void; reject: (e: Error) => void }
   >();
   private nextWorkerId = 1;
-  private localEngine: LocalFingerprintEngine | null = null;
 
   constructor(options: FingerprintCacheOptions = {}) {
     this.storePath = options.storePath;
@@ -484,7 +515,7 @@ export class FingerprintCache {
   }
 
   /** Get the hash for `dir`, revalidating only when stale or invalidated. */
-  async get(dir: string): Promise<string> {
+  async get(dir: string, opts?: FingerprintGetOptions): Promise<string> {
     const rawResolved = path.resolve(dir);
     let canonical: string;
     try {
@@ -498,21 +529,49 @@ export class FingerprintCache {
     const existing = this.inflight.get(canonical);
     if (existing) return existing;
     const gen = this.generations.get(canonical) ?? 0;
+    const storePath = opts?.projectRoot ? this.projectStorePathFor(opts.projectRoot) : this.storePath;
     let pending!: Promise<string>;
-    pending = this.compute(canonical, gen).finally(() => {
+    pending = this.compute(canonical, gen, storePath).finally(() => {
       if (this.inflight.get(canonical) === pending) this.inflight.delete(canonical);
     });
     this.inflight.set(canonical, pending);
     return pending;
   }
 
-  private async compute(canonical: string, gen: number): Promise<string> {
+  private projectStorePathFor(projectRoot: string): string | undefined {
+    if (!this.storePath) return undefined;
+    let canonicalProject: string;
+    try {
+      canonicalProject = realpathSync(projectRoot);
+    } catch {
+      canonicalProject = path.resolve(projectRoot);
+    }
+    const key = process.platform === 'win32' ? canonicalProject.toLowerCase() : canonicalProject;
+    if (this.projectStorePaths.has(key)) return this.projectStorePaths.get(key);
+    const local = projectLocalFingerprintStorePath(canonicalProject);
+    const store =
+      local ??
+      path.join(
+        path.dirname(this.storePath),
+        'fingerprint-projects',
+        `${createHash('sha256').update(key).digest('hex').slice(0, 16)}.sqlite`,
+      );
+    this.projectStorePaths.set(key, store);
+    return store;
+  }
+
+  private async compute(canonical: string, gen: number, storePath?: string): Promise<string> {
     let result: { hash: string; stats: TreeScanStats };
     if (this.useWorker) {
-      result = await this.requestWorker({ type: 'get', root: canonical });
+      result = await this.requestWorker({ type: 'get', root: canonical, storePath });
     } else {
-      if (!this.localEngine) this.localEngine = new LocalFingerprintEngine(this.storePath);
-      result = await this.localEngine.scan(canonical);
+      const key = storePath ?? '';
+      let engine = this.localEngines.get(key);
+      if (!engine) {
+        engine = new LocalFingerprintEngine(storePath);
+        this.localEngines.set(key, engine);
+      }
+      result = await engine.scan(canonical);
     }
     if ((this.generations.get(canonical) ?? 0) === gen) {
       this.recent.set(canonical, { hash: result.hash, at: Date.now() });
@@ -583,7 +642,7 @@ export class FingerprintCache {
     this.knownRoots.clear();
     this.generations.clear();
     this.fileCache.clear();
-    if (this.localEngine) this.localEngine.clear();
+    for (const engine of this.localEngines.values()) engine.clear();
     if (this.worker) void this.requestWorker({ type: 'clear' }).catch(() => {});
   }
 
@@ -592,8 +651,8 @@ export class FingerprintCache {
     this.worker = null;
     for (const p of this.workerPending.values()) p.reject(new Error('fingerprint cache closed'));
     this.workerPending.clear();
-    this.localEngine?.close();
-    this.localEngine = null;
+    for (const engine of this.localEngines.values()) engine.close();
+    this.localEngines.clear();
     this.recent.clear();
     this.inflight.clear();
     this.pathAliases.clear();
@@ -650,18 +709,26 @@ export class FingerprintCache {
 }
 
 if (!isMainThread && (workerData as FingerprintWorkerData | undefined)?.fingerprintWorker === true) {
-  const data = workerData as FingerprintWorkerData;
-  const engine = new LocalFingerprintEngine(data.storePath);
+  const engines = new Map<string, LocalFingerprintEngine>();
+  const engineFor = (storePath?: string): LocalFingerprintEngine => {
+    const key = storePath ?? '';
+    let engine = engines.get(key);
+    if (!engine) {
+      engine = new LocalFingerprintEngine(storePath);
+      engines.set(key, engine);
+    }
+    return engine;
+  };
   let chain: Promise<void> = Promise.resolve();
   parentPort?.on('message', (msg: FingerprintWorkerRequest) => {
     if (!msg || typeof msg.id !== 'number') return;
     chain = chain.then(async () => {
       try {
         if (msg.type === 'get') {
-          const result = await engine.scan(msg.root ?? '');
+          const result = await engineFor(msg.storePath).scan(msg.root ?? '');
           parentPort?.postMessage({ id: msg.id, hash: result.hash, stats: result.stats });
         } else if (msg.type === 'clear') {
-          engine.clear();
+          for (const engine of engines.values()) engine.clear();
           parentPort?.postMessage({ id: msg.id, ok: true });
         }
       } catch (err) {

@@ -64,6 +64,43 @@ export function runningCountsOf(activity: SessionActivity | null): {
   };
 }
 
+/** 活动 tag 的取值与态：有运行中按运行总数标蓝，没有运行中退回总数并置灰。 */
+export function activityTagState(activity: SessionActivity | null): { count: number; active: boolean } {
+  const counts = activityCountsOf(activity);
+  const running = runningCountsOf(activity);
+  const runningTotal = running.agents + running.tasks + running.shells + running.workflows;
+  return {
+    count: runningTotal > 0 ? runningTotal : counts.total,
+    active: runningTotal > 0,
+  };
+}
+
+/** 活动按钮与右栏 tab 共用的数量 tag（蓝=会话活动活跃、青=有实时卡片、灰=无活跃）。 */
+export function CountTag({
+  kind,
+  active,
+  count,
+}: {
+  kind: 'activity' | 'widget';
+  active: boolean;
+  count: number;
+}) {
+  return (
+    <span
+      className={cn(
+        'rounded px-1 leading-4 text-10 tabular-nums',
+        active
+          ? kind === 'activity'
+            ? 'bg-blue-500/15 text-blue-300'
+            : 'bg-cyan-500/15 text-cyan-300'
+          : 'bg-neutral-500/15 text-neutral-400',
+      )}
+    >
+      {count}
+    </span>
+  );
+}
+
 /** 有时间的行按时间倒序（任务清单没有时间，秩由宿主管，不参与）。 */
 export function recentFirst<T extends Timed>(rows: readonly T[]): T[] {
   const ms = (r: T): number => {
@@ -179,6 +216,7 @@ export function ActivityButton({
   open,
   onToggle,
   activity,
+  widgetCount,
 }: {
   sessionId: string;
   /** 右栏开关态（宿主持有——活动列的显隐是 SessionMessages 布局的一部分）。 */
@@ -186,6 +224,8 @@ export function ActivityButton({
   onToggle: () => void;
   /** 共享数据（useSessionActivity 单点拉取，按钮与面板同一份）。 */
   activity: SessionActivity | null;
+  /** 实时卡片数量（与「会话活动」并排挂在按钮上）。 */
+  widgetCount: number;
 }) {
   const t = useT();
   const counts = activityCountsOf(activity);
@@ -193,45 +233,49 @@ export function ActivityButton({
   const running = runningCountsOf(activity);
   const runningTotal =
     running.agents + running.tasks + running.shells + running.workflows;
+  const { count: activityCount, active: activityActive } = activityTagState(activity);
+  const hasAny = hasActivity || widgetCount > 0;
 
   return (
-    <Tooltip label={hasActivity ? t('tasks.activityTitle') : t('tasks.activityNone')} className="shrink-0">
+    <Tooltip
+      label={
+        hasAny
+          ? `${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}`
+          : t('tasks.activityNone')
+      }
+      className="shrink-0"
+    >
       <button
         type="button"
-        disabled={!hasActivity}
-        aria-label={t('tasks.activityTitle')}
+        disabled={!hasAny}
+        aria-label={`${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}`}
         aria-expanded={open}
         onClick={onToggle}
         className={cn(
           // 图标与图片/文件那两个同尺寸（12px、gap-1）；宽度恒按内容长（窄屏也
-          // 不压成方钮——这枚按钮后面还挂着运行中的计数）
+          // 不压成方钮——这枚按钮后面还挂着两类计数 tag）
           'inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:px-1',
           open && 'border-blue-500/40 text-blue-300',
         )}
       >
         {/* 图标随活动态变：有运行中 → 蓝色脉动；有活动但全停 → 高亮静态；
-            无活动 → 默认灰（按钮此时 disabled）。 */}
+            无活动但挂着实时卡片 → 默认亮；都没有 → 默认灰（按钮 disabled）。 */}
         <Bot
           className={cn(
             'h-3 w-3 shrink-0 transition-colors',
             runningTotal > 0
               ? 'text-blue-400'
-              : hasActivity
+              : hasAny
                 ? 'text-neutral-100'
                 : undefined,
             runningTotal > 0 && 'animate-pulse',
           )}
         />
         <span className="max-lg:hidden">{t('tasks.activityButton')}</span>
-        {/* 正在活动的数量按类别分色（子 agent 蓝 / 任务琥珀 / shell 紫 / workflow 青）；
-            都在停就退回总数。 */}
-        {hasActivity && (
+        {hasAny && (
           <span className="flex shrink-0 items-center gap-1 tabular-nums">
-            {running.agents > 0 && <span className="text-blue-400">{running.agents}</span>}
-            {running.tasks > 0 && <span className="text-amber-400">{running.tasks}</span>}
-            {running.shells > 0 && <span className="text-purple-400">{running.shells}</span>}
-            {running.workflows > 0 && <span className="text-cyan-400">{running.workflows}</span>}
-            {runningTotal === 0 && <span className="text-neutral-500">{counts.total}</span>}
+            <CountTag kind="activity" active={activityActive} count={activityCount} />
+            <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
           </span>
         )}
       </button>

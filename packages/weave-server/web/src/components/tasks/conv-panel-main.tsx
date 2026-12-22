@@ -78,9 +78,7 @@ export function ConvPanelMain({
   onOpenExtExec,
   activityShown,
   onToggleActivity,
-  widgetsOpen,
   widgetCount,
-  onToggleWidgets,
   onOpenWidget,
   sessionActivity,
   onMinimize,
@@ -128,9 +126,7 @@ export function ConvPanelMain({
   onOpenExtExec: () => void;
   activityShown: boolean;
   onToggleActivity: () => void;
-  widgetsOpen: boolean;
   widgetCount: number;
-  onToggleWidgets: () => void;
   onOpenWidget: (key: string) => void;
   sessionActivity: SessionActivity | null;
   onMinimize?: () => void;
@@ -268,9 +264,7 @@ export function ConvPanelMain({
         sessionId={sessionId}
         activityShown={activityShown}
         onToggleActivity={onToggleActivity}
-        widgetsOpen={widgetsOpen}
         widgetCount={widgetCount}
-        onToggleWidgets={onToggleWidgets}
         sessionActivity={sessionActivity}
         onMinimize={onMinimize}
         onRequestClose={requestClose}

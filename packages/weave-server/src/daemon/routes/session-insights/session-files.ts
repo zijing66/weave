@@ -259,12 +259,12 @@ export async function handleSessionFileRoutes(
       sendJson(res, 404, { error: 'Path not found' });
       return true;
     }
-    const { openInExplorer, openInDefaultApp } = await import('../../opener/facade.js');
-    // 目录 = 平台文件管理器进入；文件 = 默认软件直接打开（用户 2026-11-26 口径）。
+    const { openInExplorer, revealInExplorer } = await import('../../opener/facade.js');
+    // 目录 = 进入；文件 = 打开所在文件夹（平台支持时选中该文件）。
     if (st.isDirectory()) {
       await openInExplorer(abs);
     } else {
-      await openInDefaultApp(abs);
+      await revealInExplorer(abs);
     }
     sendJson(res, 200, { ok: true });
     return true;

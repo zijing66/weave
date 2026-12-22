@@ -25,6 +25,8 @@ describe('shouldIgnore', () => {
     ['.claude', false],
     ['.claude/skills/foo/SKILL.md', false],
     ['.weave/token', false],
+    ['.weave/cache', true],
+    ['.weave/cache/fingerprint-index.sqlite', true],
     ['node_modules', true],
     ['node_modules/x', true],
     ['.git', true],

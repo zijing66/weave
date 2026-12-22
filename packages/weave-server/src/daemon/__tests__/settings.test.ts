@@ -15,6 +15,7 @@ import {
   quotePath,
   resolveTerminalLaunch,
   resolveExplorerLaunch,
+  resolveRevealLaunch,
   parseWeztermPanes,
   planWeztermReuse,
   planWeztermNewWindow,
@@ -556,6 +557,23 @@ describe('resolveExplorerLaunch', () => {
     expect(resolveExplorerLaunch('D:\\p', 'win32')).toEqual({ command: 'explorer.exe', args: ['D:\\p'] });
     expect(resolveExplorerLaunch('/tmp/p', 'darwin')).toEqual({ command: 'open', args: ['/tmp/p'] });
     expect(resolveExplorerLaunch('/tmp/p', 'linux')).toEqual({ command: 'xdg-open', args: ['/tmp/p'] });
+  });
+});
+
+describe('resolveRevealLaunch', () => {
+  it('opens the containing folder on every platform', () => {
+    expect(resolveRevealLaunch('D:\\p\\a b.txt', 'win32')).toEqual({
+      command: 'explorer.exe',
+      args: ['/select,', 'D:\\p\\a b.txt'],
+    });
+    expect(resolveRevealLaunch('/tmp/p/a b.txt', 'darwin')).toEqual({
+      command: 'open',
+      args: ['-R', '/tmp/p/a b.txt'],
+    });
+    expect(resolveRevealLaunch('/tmp/p/a b.txt', 'linux')).toEqual({
+      command: 'xdg-open',
+      args: ['/tmp/p'],
+    });
   });
 });
 

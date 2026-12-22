@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { getIndexDir } from '../db/paths.js';
 import { INDEX_VERSION, type FileIndex, type FileIndexSnapshot, type PrevIndex } from './project-index-types.js';
@@ -23,16 +23,44 @@ const SEARCH_CACHE_MAX = 16;
 const SEARCH_STAMP_CHECK_MS = 30_000;
 const searchCache = new Map<number, { index: FileIndex; checkedAt: number }>();
 
-/** 落盘根（测试注入临时目录；生产 = `<dataDir>/cache/index`）。 */
+/** 测试注入的落盘根（不设时走项目本地 `.weave/cache/`，不可用时回落 `<data>/cache/index`）。 */
 let indexRoot: string | null = null;
+const localSnapshotPaths = new Map<string, string | null>();
 
 /** 测试用：把落盘根改到临时目录（null = 回到生产口径）。 */
 export function setFileIndexRoot(dir: string | null): void {
   indexRoot = dir;
+  localSnapshotPaths.clear();
 }
 
-function indexPathOf(projectId: number): string {
-  return path.join(indexRoot ?? getIndexDir(), `${projectId}.json`);
+function isUncPath(p: string): boolean {
+  return /^\\\\[^\\]+\\[^\\]+/.test(p) || /^\/\/[^/]+\/[^/]+/.test(p);
+}
+
+function localSnapshotPath(root: string): string | null {
+  const key = process.platform === 'win32' ? path.resolve(root).toLowerCase() : path.resolve(root);
+  if (localSnapshotPaths.has(key)) return localSnapshotPaths.get(key) ?? null;
+  let resolved: string | null = null;
+  const weaveDir = path.join(root, '.weave');
+  if (!isUncPath(root) && existsSync(weaveDir)) {
+    const dir = path.join(weaveDir, 'cache');
+    try {
+      mkdirSync(dir, { recursive: true });
+      const probe = path.join(dir, `.write-probe-${process.pid}`);
+      writeFileSync(probe, '');
+      unlinkSync(probe);
+      resolved = path.join(dir, 'file-index.json');
+    } catch {
+      resolved = null;
+    }
+  }
+  localSnapshotPaths.set(key, resolved);
+  return resolved;
+}
+
+function indexPathOf(projectId: number, root: string): string {
+  if (indexRoot) return path.join(indexRoot, `${projectId}.json`);
+  return localSnapshotPath(root) ?? path.join(getIndexDir(), `${projectId}.json`);
 }
 
 /** 只挑可序列化那些字段：`FileIndex` 上的派生表（小写 / 子项）绝不进盘。 */
@@ -51,7 +79,7 @@ function snapshotOf(index: FileIndex): FileIndexSnapshot {
 
 /** 落盘（tmp + rename 原子换）。写不进去不影响这次结果——下次重建就是。 */
 async function writeSnapshot(projectId: number, index: FileIndex): Promise<void> {
-  const file = indexPathOf(projectId);
+  const file = indexPathOf(projectId, index.root);
   const tmp = `${file}.tmp`;
   try {
     await mkdir(path.dirname(file), { recursive: true });
@@ -65,7 +93,7 @@ async function writeSnapshot(projectId: number, index: FileIndex): Promise<void>
 /** 读盘上的快照：版本与根对不上就作废（项目换了路径、旧格式）。 */
 async function readSnapshot(projectId: number, root: string): Promise<FileIndexSnapshot | null> {
   try {
-    const snap = JSON.parse(await readFile(indexPathOf(projectId), 'utf8')) as FileIndexSnapshot;
+    const snap = JSON.parse(await readFile(indexPathOf(projectId, root), 'utf8')) as FileIndexSnapshot;
     if (snap?.v !== INDEX_VERSION || snap.root !== root) return null;
     if (!Array.isArray(snap.files) || !Array.isArray(snap.dirs)) return null;
     return snap;
@@ -306,6 +334,20 @@ export async function refreshDir(
 export function clearFileIndexCache(): void {
   cache.clear();
   searchCache.clear();
+}
+
+/** 项目归档/删除时摘掉该项目落盘的快照（本地与全局回落位置都清）。 */
+export function removeProjectFileIndex(projectId: number, root: string): void {
+  const file = indexPathOf(projectId, root);
+  for (const p of [file, `${file}.tmp`]) {
+    try {
+      rmSync(p, { force: true });
+    } catch {
+      /* 删不掉只留下可弃档 */
+    }
+  }
+  const key = process.platform === 'win32' ? path.resolve(root).toLowerCase() : path.resolve(root);
+  localSnapshotPaths.delete(key);
 }
 
 /** 删掉已不在库里的项目的快照（大仓库一份按 MB 计），daemon 启动时清一次。 */

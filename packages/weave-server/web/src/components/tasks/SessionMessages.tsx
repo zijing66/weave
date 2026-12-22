@@ -564,21 +564,13 @@ function SessionMessagesContent({
             onOpenExtExec={() => setExtExecOpen(true)}
             activityShown={activityShown}
             onToggleActivity={() => {
-              if (activityShown && sideTab === 'activity') setActivityOpen(false);
+              if (activityShown) setActivityOpen(false);
               else {
                 setSideTab('activity');
                 setActivityOpen(true);
               }
             }}
-            widgetsOpen={activityShown && sideTab === 'widgets'}
             widgetCount={widgetCards.length}
-            onToggleWidgets={() => {
-              if (activityShown && sideTab === 'widgets') setActivityOpen(false);
-              else {
-                setSideTab('widgets');
-                setActivityOpen(true);
-              }
-            }}
             onOpenWidget={openWidget}
             sessionActivity={sessionActivity}
             onMinimize={onMinimize}

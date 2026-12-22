@@ -24,10 +24,15 @@ function dirsOf(files: readonly string[]): string[] {
   return [...set].sort();
 }
 
+/** weave 自己的项目级缓存目录不进文件索引（否则索引文件会把自己列进去）。 */
+export function isProjectCachePath(relDir: string): boolean {
+  return relDir === '.weave/cache' || relDir.startsWith('.weave/cache/');
+}
+
 /** 枚举 → 快照（这一层只落可序列化的东西）。`prev` 给出时走增量（见 expandFolded）。 */
 async function enumerateIndex(root: string, prev: PrevIndex | null): Promise<FileIndexSnapshot> {
-  const fromGit = await listViaGit(root, prev);
-  const files = fromGit?.files ?? (await listViaWalk(root));
+  const fromGit = await listViaGit(root, prev, '', [], isProjectCachePath);
+  const files = fromGit?.files ?? (await listViaWalk(root, isProjectCachePath));
   const truncated = files.length > MAX_INDEX_FILES;
   const kept = truncated ? files.slice(0, MAX_INDEX_FILES) : files;
   kept.sort();

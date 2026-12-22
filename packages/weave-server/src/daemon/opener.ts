@@ -108,7 +108,9 @@ export type { ProjectOpener } from './opener/facade.js';
 export {
   resolveTerminalLaunch,
   resolveExplorerLaunch,
+  resolveRevealLaunch,
   openInExplorer,
+  revealInExplorer,
   openInTerminal,
   defaultProjectOpener,
 } from './opener/facade.js';

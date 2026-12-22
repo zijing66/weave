@@ -2,6 +2,7 @@
  * 门面尾段：候选解析兼容入口 + 资源管理器/终端打开 + ProjectOpener 装配
  * （routes 的 opener 缺省值）。工厂/世界读取分属 backend-registry.ts / world.ts。
  */
+import { dirname } from 'node:path';
 import type { TerminalSettings } from '../settings.js';
 import {
   backendForTargetId,
@@ -46,6 +47,25 @@ export function resolveExplorerLaunch(
 /** Open the OS file manager at `dir`. */
 export async function openInExplorer(dir: string): Promise<void> {
   const launch = resolveExplorerLaunch(dir);
+  if (!(await trySpawn(launch))) {
+    throw new Error(`Failed to open file manager (${launch.command})`);
+  }
+}
+
+/** File-manager command that opens `path`'s containing folder (selecting the
+ *  file where the platform supports it). */
+export function resolveRevealLaunch(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): TerminalLaunch {
+  if (platform === 'win32') return { command: 'explorer.exe', args: ['/select,', path] };
+  if (platform === 'darwin') return { command: 'open', args: ['-R', path] };
+  return { command: 'xdg-open', args: [dirname(path)] };
+}
+
+/** Open the OS file manager at the folder containing `path`. */
+export async function revealInExplorer(path: string): Promise<void> {
+  const launch = resolveRevealLaunch(path);
   if (!(await trySpawn(launch))) {
     throw new Error(`Failed to open file manager (${launch.command})`);
   }

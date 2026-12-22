@@ -91,7 +91,9 @@ export type {
 export {
   resolveTerminalLaunch,
   resolveExplorerLaunch,
+  resolveRevealLaunch,
   openInExplorer,
+  revealInExplorer,
   openInTerminal,
   runInTerminal,
   defaultProjectOpener,

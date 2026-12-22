@@ -6,7 +6,7 @@ import { Overlay } from '@/components/ui/overlay';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { ActivityPanel } from './activity-panel';
-import { activityCountsOf, runningCountsOf } from './activity-strip';
+import { activityTagState, CountTag } from './activity-strip';
 import { ConvWidgetPane } from './conv-widget-pane';
 import type { WidgetCard } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
@@ -54,13 +54,8 @@ export function ConvActivityPane({
   onActGripUp: () => void;
 }) {
   const t = useT();
-  const counts = activityCountsOf(activity);
-  const running = runningCountsOf(activity);
-  const runningTotal = running.agents + running.tasks + running.shells + running.workflows;
-  const activityCount = runningTotal > 0 ? runningTotal : counts.total;
-  const activityTitle = activityCount > 0 ? `${t('tasks.activityTitle')} ${activityCount}` : t('tasks.activityTitle');
-  const widgetTitle =
-    widgetCards.length > 0 ? `${t('tasks.convWidget')} ${widgetCards.length}` : t('tasks.convWidget');
+  const { count: activityCount, active: activityActive } = activityTagState(activity);
+  const widgetCount = widgetCards.length;
 
   const tabClass = (selected: boolean): string =>
     cn(
@@ -80,7 +75,8 @@ export function ConvActivityPane({
           onClick={() => onTabChange('activity')}
           className={tabClass(tab === 'activity')}
         >
-          <span className="truncate">{activityTitle}</span>
+          <span className="truncate">{t('tasks.activityTitle')}</span>
+          <CountTag kind="activity" active={activityActive} count={activityCount} />
         </button>
         <button
           type="button"
@@ -89,7 +85,8 @@ export function ConvActivityPane({
           onClick={() => onTabChange('widgets')}
           className={tabClass(tab === 'widgets')}
         >
-          <span className="truncate">{widgetTitle}</span>
+          <span className="truncate">{t('tasks.convWidget')}</span>
+          <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
         </button>
         <Tooltip label={t('tasks.activityClose')}>
           <button

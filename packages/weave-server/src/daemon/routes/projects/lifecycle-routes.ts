@@ -9,6 +9,7 @@ import { purgeProjectPipeline } from '../../hook-pipeline.js';
 import { hooksRoot } from '../../../hooks/mirror.js';
 import { withProjectHarnessesPeek } from '../../project-harnesses.js';
 import { getUploadsDir } from '../../../db/paths.js';
+import { removeProjectFileIndex } from '../../project-file-service.js';
 import type { ProjectStorage } from './storage.js';
 
 /**
@@ -139,6 +140,12 @@ export async function handleProjectLifecycleRoutes(
     deps.transcriptStore?.pruneOrphans(new Set(deps.hookSessions?.allSessionIds() ?? []));
     deps.projects.setArchived(project.id, true);
     await deps.architecture?.onProjectArchived(project.id, project.path);
+    removeProjectFileIndex(project.id, project.path);
+    try {
+      fs.rmSync(path.join(project.path, '.weave', 'cache'), { recursive: true, force: true, maxRetries: 2 });
+    } catch {
+      /* 项目缓存可重建；删失败不拦归档 */
+    }
     purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), project.token);
     deps.watch?.reconcile();
     deps.dataBus?.emit({ key: 'projects' });

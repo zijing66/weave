@@ -697,4 +697,20 @@ describe('projectFileIndex（落盘）', () => {
     expect(existsSync(path.join(indexDir, '1.json'))).toBe(false);
     expect(existsSync(path.join(indexDir, '2.json'))).toBe(true);
   });
+
+  it('⑪ 项目有 .weave 时快照落项目 .weave/cache/file-index.json，且索引不含自身缓存', async () => {
+    setFileIndexRoot(null);
+    try {
+      mkdirSync(path.join(root, '.weave', 'cache'), { recursive: true });
+      write(root, '.weave/cache/fingerprint-index.sqlite', 'cache');
+      write(root, 'a.ts');
+      const first = await projectFileIndex(1, root);
+      const localFile = path.join(root, '.weave', 'cache', 'file-index.json');
+      await waitForFile(localFile);
+      expect(first.files).toEqual(['a.ts']);
+      expect(first.files.some((f) => f.startsWith('.weave/cache'))).toBe(false);
+    } finally {
+      setFileIndexRoot(indexDir);
+    }
+  });
 });

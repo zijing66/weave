@@ -18,6 +18,7 @@ export const WEAVE_RUNTIME_EXCLUDES = [
   '.weave/plugins/',
   '.weave/.gitignore',
   '.weave/architecture/cache/',
+  '.weave/cache/',
 ] as const;
 
 export const WEAVE_ARCHITECTURE_KNOWLEDGE_PREFIX = '.weave/architecture/';

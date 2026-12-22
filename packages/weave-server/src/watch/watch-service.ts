@@ -44,6 +44,7 @@ const pluginModsSniffer = new PluginModsSniffer();
  */
 export function shouldIgnore(rel: string): boolean {
   if (rel === '' || rel === '.') return false; // project root itself
+  if (rel === '.weave/cache' || rel.startsWith('.weave/cache/')) return true;
   if (rel === '.weave' || rel.startsWith('.weave/')) return false; // weave 自身面
   return assetSurfaces().every((s) => s.ignore(rel));
 }
