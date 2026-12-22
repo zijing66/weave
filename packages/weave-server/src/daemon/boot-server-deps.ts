@@ -82,6 +82,7 @@ export interface BootServerDepsInput {
   backupEngine: WeaveServerDeps['backupEngine'];
   moveEngine: WeaveServerDeps['moveEngine'];
   auth: WeaveServerDeps['auth'];
+  architecture: WeaveServerDeps['architecture'];
 }
 
 export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
@@ -160,6 +161,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     backupEngine,
     moveEngine,
     auth,
+    architecture,
   } = input;
   return {
     projects,
@@ -250,6 +252,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     backupEngine,
     moveEngine,
     auth,
+    architecture,
     // 未建档实例（占位会话）解析：读端点会话归属闸与投递器同一份（活实例即会话）。
     unboundInstanceOf: messageDeliverer.unboundInstanceOf,
   };

@@ -266,3 +266,18 @@ export function getInitProbeLedgerPath(dir?: string): string {
 export function getBackupsDir(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'backups');
 }
+
+/** Architecture Provider 安装前缀（data 档，随迁移；npm prefix）。 */
+export function getArchitectureProvidersDir(dir?: string): string {
+  return path.join(dataRoots(dir).data, 'architecture', 'providers');
+}
+
+/** Architecture 全局 cache 根（cache 档；租约与显式 global 缓存）。 */
+export function getArchitectureCacheDir(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'architecture');
+}
+
+/** 显式 global 缓存落点（`<cache>/architecture/<projectId>/`）。 */
+export function getArchitectureProjectCacheDir(projectId: number, dir?: string): string {
+  return path.join(getArchitectureCacheDir(dir), String(projectId));
+}

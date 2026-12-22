@@ -1,0 +1,38 @@
+schemaVersion: 1
+rules:
+  - schemaVersion: 1
+    id: arch.sse-single-channel
+    name: SSE 单通道
+    description: 前端只能通过 web/src/lib/sse.ts 使用 EventSource。
+    severity: error
+    enforcement: mandatory
+    minimumEvidenceLevel: syntax
+    mode: deterministic
+    status: proposed
+    scope:
+      - packages/weave-server/web/src/**
+    condition:
+      kind: string-literal-pattern
+      pathGlobs:
+        - packages/weave-server/web/src/**/*.ts
+        - packages/weave-server/web/src/**/*.tsx
+      contexts:
+        - string-literal
+      patterns:
+        - new\s+EventSource\s*\(
+      excludePathGlobs:
+        - packages/weave-server/web/src/lib/sse.ts
+        - packages/weave-server/web/src/**/__tests__/**
+        - packages/weave-server/web/src/**/*.test.ts
+        - packages/weave-server/web/src/**/*.test.tsx
+        - packages/weave-server/web/src/components/share/use-share-data.ts
+    docRefs:
+      - file: CLAUDE.md
+        section: '## Architecture'
+        quote: SSE 单通道
+      - file: docs/ARCHITECTURE-DETAIL.md
+        section: §9
+    owner: weave
+    revision: 1
+    createdAt: '2026-12-22T00:00:00.000Z'
+    updatedAt: '2026-12-22T00:00:00.000Z'

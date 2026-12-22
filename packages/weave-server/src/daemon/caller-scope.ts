@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { AuthType } from '@weavecode/core';
 
 /**
  * 联邦 caller 级项目范围（AsyncLocalStorage 切面）。
@@ -15,6 +16,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 
 const callerScopeAls = new AsyncLocalStorage<{ scopeProjects: number[] | null }>();
+const callerAuthAls = new AsyncLocalStorage<AuthType>();
+
+export function runWithCallerAuth<T>(authType: AuthType | undefined, fn: () => T): T {
+  return authType ? callerAuthAls.run(authType, fn) : fn();
+}
+
+export function callerAuthType(): AuthType | null {
+  return callerAuthAls.getStore() ?? null;
+}
 
 export interface CallerScope {
   scopeProjects: number[] | null;

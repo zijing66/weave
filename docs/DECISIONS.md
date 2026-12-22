@@ -2,6 +2,14 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-22
+
+- **M2 前端（Architecture 面板）与 Composition/Dependencies 端点落地**：新增 `/composition`、`/dependencies`（层级聚合/依赖矩阵/上限 truncated）；Web 第 6 卡 `architecture` + ArchitecturePanel 三视图（Overview、ECharts Treemap/Sunburst/Heatmap 矩阵 Composition、Knowledge Review 审批/例外），全部复用 TanStack Query + `registerInvalidator('architecture')`，移动端表格回落；GlobalSettingsModal 增架构设置段。细则 §32.1。验证：web/server `tsc --noEmit`、`architecture-panel.test.tsx` + `dict.test.ts` + `architecture-model.test.ts` 与 governance server 测试绿。
+
+- **M2 治理后端与 5 条规则 seed 落地**：按 `WAI-Implementation-Plan.md` M2-01/02/03/04/05 后端与 M2-13 实现知识 YAML/CAS/docRef、提案与例外状态机、确定性规则引擎、治理 REST；5 条规则以 `status: proposed` 写入仓库 `.weave/architecture/rules/*.yaml`（不自动批准），现有 web 运行期 import/分享/迁移白名单入各自 `excludePathGlobs`。细则 `docs/ARCHITECTURE-DETAIL.md` §32。验证：根 `tsc -b`、server `tsc --noEmit`、`architecture-governance.test.ts` 8 例、architecture M1/provider 相关测试绿。
+
+- **WAI 架构分析 M0/M1 落地裁决**（用户裁决：CLI 短名 `weave arch`；三项待确认按建议——缓存落点显式 `architecture.cache.location: project|global` 默认 project、不自动探测/切换；5 条规则待 M2 校验后再以 `proposed` 提交、不自动批准；从 M0 起直接实施）。**定案**：M0 只读基线 CLI（`baseline.json/md`、`--write` 只落提案草稿）；M1a 项目缓存 SQLite + 原子快照/保留 2 代/增量缓存 + `builtin-basic` 语法 fallback + 懒索引与只读 REST/CLI；M1b Provider 平台（manifest/discovery/NDJSON JSON-RPC 子进程/env allowlist/超时取消/租约/诊断）与独立 npm 包 `@weavecode/weave-provider-typescript`（独立 semver、TypeScript Compiler API L1/L2、`ts1_`/`ts1f_` 稳定键、边含 imports/exports/extends/implements），不进伞包/全仓锁步，伞包加断言；`weave arch providers list|install|remove` 走专用 prefix `<data>/architecture/providers/` 显式 npm；Provider 安装/配置变化使快照 `stale`，失败按文件回退 builtin 并标 `provider-failed`；daemon 不自动下载/安装/联网，M1 不启 LSP/SCIP/治理/MCP/Web。细则见 `docs/ARCHITECTURE-DETAIL.md` §31 与 `WAI-Implementation-Plan.md`。
+
 ## 2026-12-21
 
 - **项目卡多子会话信号合并优先级：黄色（待答/在途 amber）高于青/蓝（有更新青、草稿蓝）**（用户原话：「项目卡片上多个子会话卡片的优先级应当在合并以后再显示高亮的边框，我现在发现项目卡蓝色的框被覆盖在了黄色的边框之上……但黄色优先级应该是在蓝色之上的」）。**根因**：`projectCardBorderClass` 先判 `hasUpdate`（青），再判待答/在途（amber），多子会话同时存在时青/蓝边框盖掉黄色。**定案**：单档优先级改为「失败红 > 待答 amber > 在途 amber > 有更新青 > 草稿蓝」，先合并取最高档再输出唯一呼吸边框。**落地**：`web/src/components/projects/project-card.tsx`、`project-card-border.test.ts`；web `tsc --noEmit`、`project-card-border.test.ts` 3 例、`message-signal.test.ts` 7 例绿。

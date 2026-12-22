@@ -12,7 +12,7 @@ import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
 import { promptOriginsSurfaceFor } from '../surfaces.js';
 import { attachDaemonWebSockets } from './ws-router.js';
 import { sendJson } from './http.js';
-import { projectInScope, runWithCallerScope } from './caller-scope.js';
+import { projectInScope, runWithCallerAuth, runWithCallerScope } from './caller-scope.js';
 import { FingerprintCache } from '../install/fingerprint.js';
 import { ApiLogger, type ApiLogOrigin } from './api-log.js';
 import { handleHooksRoutes } from './hooks-routes.js';
@@ -31,6 +31,7 @@ import { handleBackupRoutes } from './routes/backup.js';
 import { handleNotifyChannelRoutes } from './routes/notify-channels.js';
 import { handleSearchRoutes } from './routes/search.js';
 import { handleProjectFileRoutes } from './routes/project-files.js';
+import { handleArchitectureRoutes } from './routes/architecture/index.js';
 import { handleRpgRoutes } from '../rpg/routes.js';
 import { handleFederationRoutes } from './federation-routes.js';
 import { DAEMON_HOST } from './port.js';
@@ -132,12 +133,15 @@ export function weaveRequestHandler(
     const dashboardAuth = !deps.auth || deps.auth.isAuthenticated(req.headers);
     const bearer = bearerOf(req);
     const tokenProject = !dashboardAuth && bearer ? deps.projects.getByToken(bearer) : undefined;
-    const scoped = tokenProject
-      ? runWithCallerScope(
-          { scopeProjects: tokenProject.superagent ? null : [tokenProject.id] },
-          run,
-        )
-      : run();
+    const scoped =
+      tokenProject
+        ? runWithCallerAuth('project-token', () =>
+            runWithCallerScope(
+              { scopeProjects: tokenProject.superagent ? null : [tokenProject.id] },
+              run,
+            ),
+          )
+        : runWithCallerAuth(dashboardAuth ? 'local-token' : undefined, run);
     // 兜底闸：切面或路由层任何抛错（readJson 的坏 JSON、zod parse 失败等）都落
     // 500——不接住就是 unhandledRejection，Node 直接崩进程（2026-11-10 实测）。
     void scoped.catch((err: unknown) => {
@@ -515,6 +519,8 @@ async function handleRequest(
 
   // --- 项目文件数据面 → routes/project-files.ts（索引浏览/搜索 + 根内只读预览）---
   if (await handleProjectFileRoutes(req, res, deps, pathname, url)) return;
+
+  if (await handleArchitectureRoutes(req, res, deps, pathname, url)) return;
 
   // /share/:id/images/:imageId — 访客取气泡图：凭据 = share cookie 绑定该
   // shareId，且**该图必须挂在本分享会话的事件上**（event_images ⋈ hook_events

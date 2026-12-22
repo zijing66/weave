@@ -1,0 +1,40 @@
+schemaVersion: 1
+rules:
+  - schemaVersion: 1
+    id: arch.server-no-harness-branches
+    name: server/cli/web 禁止按 harness 名分支
+    description: server/cli/web 不得以字符串字面量硬编码 harness 名分支或列表。
+    severity: warning
+    enforcement: mandatory
+    minimumEvidenceLevel: syntax
+    mode: deterministic
+    status: proposed
+    scope:
+      - packages/weave-server/src/**
+      - packages/weave-cli/src/**
+      - packages/weave-server/web/src/**
+    condition:
+      kind: harness-branch
+      pathGlobs:
+        - packages/weave-server/src/**/*.ts
+        - packages/weave-cli/src/**/*.ts
+        - packages/weave-server/web/src/**/*.ts
+        - packages/weave-server/web/src/**/*.tsx
+      excludePathGlobs:
+        - '**/__tests__/**'
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/i18n/**'
+        - packages/weave-server/src/db/migrations.ts
+    docRefs:
+      - file: CLAUDE.md
+        section: '## Architecture'
+        quote: harness 抽象纪律与 API 上下文契约
+      - file: docs/ARCHITECTURE-DETAIL.md
+        section: §26
+      - file: .claude/skills/weave-architecture-review/SKILL.md
+        section: '### 2.1 harness 抽象与 API 上下文契约（§26）'
+    owner: weave
+    revision: 1
+    createdAt: '2026-12-22T00:00:00.000Z'
+    updatedAt: '2026-12-22T00:00:00.000Z'

@@ -1,0 +1,165 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { WeaveServerDeps } from '../../server.js';
+import { readBody, sendJson } from '../../http.js';
+import { projectInScope } from '../../caller-scope.js';
+import { ArchitectureError } from '../../architecture/service.js';
+import { decodeCursor } from '../../architecture/persistence/query.js';
+import { handleArchitectureGovernanceRoutes } from './governance.js';
+import { handleArchitectureCompositionRoutes } from './composition.js';
+
+function sendError(res: ServerResponse, err: unknown): void {
+  if (err instanceof ArchitectureError) {
+    sendJson(res, err.status, { error: err.message, code: err.code });
+    return;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  sendJson(res, 500, { error: message, code: 'architecture-error' });
+}
+
+function queryRecord(url: URL): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const [key, value] of url.searchParams.entries()) out[key] = value;
+  return out;
+}
+
+function validateCommonQuery(url: URL): { workspaceId?: string; cursor?: string | null; limit?: string | null } {
+  const workspaceId = url.searchParams.get('workspaceId') ?? undefined;
+  if (workspaceId && workspaceId !== 'baseline') {
+    throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+  }
+  const cursor = url.searchParams.get('cursor');
+  if (cursor && decodeCursor(cursor) === null) {
+    throw new ArchitectureError('invalid-input', 400, 'Invalid cursor');
+  }
+  const limit = url.searchParams.get('limit');
+  if (limit !== null) {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n <= 0) {
+      throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
+    }
+  }
+  return { workspaceId, cursor, limit };
+}
+
+async function parseJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = '';
+  try {
+    raw = await readBody(req);
+  } catch {
+    throw new ArchitectureError('invalid-input', 400, 'Invalid request body');
+  }
+  if (!raw.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('body must be an object');
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new ArchitectureError('invalid-input', 400, 'Invalid JSON body');
+  }
+}
+
+export async function handleArchitectureRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: WeaveServerDeps,
+  pathname: string,
+  url: URL,
+): Promise<boolean> {
+  const match = pathname.match(/^\/projects\/(\d+)\/architecture(\/.*)?$/);
+  if (!match) return false;
+  if (!deps.architecture) {
+    sendJson(res, 503, { error: 'Architecture service unavailable', code: 'architecture-disabled' });
+    return true;
+  }
+  const projectId = Number(match[1]);
+  const suffix = match[2] ?? '';
+  const project = deps.projects.getById(projectId);
+  if (!project) {
+    sendJson(res, 404, { error: 'Project not found', code: 'project-not-found' });
+    return true;
+  }
+  if (!projectInScope(projectId)) {
+    sendJson(res, 403, { error: 'project outside the sharing scope of this peer', code: 'forbidden' });
+    return true;
+  }
+  const service = deps.architecture;
+
+  try {
+    if (await handleArchitectureCompositionRoutes(req, res, deps, projectId, suffix, url)) return true;
+    if (await handleArchitectureGovernanceRoutes(req, res, deps, projectId, suffix, url)) return true;
+    if (suffix === '/status' && req.method === 'GET') {
+      validateCommonQuery(url);
+      sendJson(res, 200, await service.status(projectId, {
+        workspaceId: url.searchParams.get('workspaceId') ?? undefined,
+      }));
+      return true;
+    }
+    if (suffix === '/overview' && req.method === 'GET') {
+      validateCommonQuery(url);
+      sendJson(res, 200, await service.overview(projectId, {
+        workspaceId: url.searchParams.get('workspaceId') ?? undefined,
+      }));
+      return true;
+    }
+    if (suffix === '/reindex' && req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      const workspaceId = body.workspaceId;
+      if (workspaceId !== undefined && workspaceId !== 'baseline') {
+        sendJson(res, 404, { error: 'Workspace not found in project', code: 'workspace-not-in-project' });
+        return true;
+      }
+      const mode = body.mode === undefined ? 'incremental' : body.mode;
+      if (mode !== 'incremental' && mode !== 'full') {
+        sendJson(res, 400, { error: 'mode must be incremental or full', code: 'invalid-input' });
+        return true;
+      }
+      sendJson(res, 202, await service.reindex(projectId, mode));
+      return true;
+    }
+    if (suffix === '/symbols' && req.method === 'GET') {
+      validateCommonQuery(url);
+      const q = url.searchParams.get('q');
+      if (!q || !q.trim()) {
+        sendJson(res, 400, { error: 'q is required', code: 'invalid-input' });
+        return true;
+      }
+      sendJson(res, 200, await service.symbols(projectId, queryRecord(url)));
+      return true;
+    }
+    if (suffix === '/evidence' && req.method === 'GET') {
+      validateCommonQuery(url);
+      sendJson(res, 200, await service.evidence(projectId, queryRecord(url)));
+      return true;
+    }
+    if (suffix === '/providers' && req.method === 'GET') {
+      sendJson(res, 200, await service.providers(projectId));
+      return true;
+    }
+    if (suffix === '/providers/rescan' && req.method === 'POST') {
+      sendJson(res, 200, await service.providersRescan(projectId));
+      return true;
+    }
+    if (suffix === '/snapshots' && req.method === 'GET') {
+      validateCommonQuery(url);
+      sendJson(res, 200, await service.listSnapshots(projectId, url.searchParams.get('limit')));
+      return true;
+    }
+    const snapMatch = suffix.match(/^\/snapshots\/([^/]+)(\/files|\/symbols|\/edges)?$/);
+    if (snapMatch && req.method === 'GET') {
+      validateCommonQuery(url);
+      const snapshotId = decodeURIComponent(snapMatch[1]!);
+      const sub = snapMatch[2];
+      if (!sub) sendJson(res, 200, await service.getSnapshot(projectId, snapshotId));
+      else if (sub === '/files') sendJson(res, 200, await service.snapshotFiles(projectId, snapshotId, queryRecord(url)));
+      else if (sub === '/symbols') sendJson(res, 200, await service.snapshotSymbols(projectId, snapshotId, queryRecord(url)));
+      else sendJson(res, 200, await service.snapshotEdges(projectId, snapshotId, queryRecord(url)));
+      return true;
+    }
+  } catch (err) {
+    sendError(res, err);
+    return true;
+  }
+  return false;
+}

@@ -1,0 +1,365 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import type { ProviderFileResult } from '@weavecode/core';
+import { buildPackageGraph } from '../baseline/package-graph.js';
+import { createWorkspaceReader } from '../baseline/scan-files.js';
+import type { ArchitectureSettings } from '../../settings/schema.js';
+import { ArchitectureAnalysisCache, analysisCacheKey } from '../persistence/analysis-cache.js';
+import {
+  ArchitectureSnapshotStore,
+  type ProviderWriteMeta,
+  type SnapshotStats,
+} from '../persistence/snapshot-store.js';
+import {
+  BUILTIN_PROTOCOL_VERSION,
+  BUILTIN_PROVIDER_ID,
+  BUILTIN_PROVIDER_VERSION,
+  isBasicSourceFile,
+  parseBasicFile,
+} from '../providers/builtin-basic/index.js';
+import { resolveProviderRuntime, providerSetHashOf, type ProviderRuntime } from '../providers/runtime.js';
+import type { ValidatedProvider } from '../providers/provider-set.js';
+import { discoverWorkspace, sha256Hex, type DiscoveredFile } from './discover.js';
+import { yieldEventLoop } from '../persistence/writer.js';
+
+export interface PipelineOptions {
+  projectId: number;
+  projectRoot: string;
+  workspaceId?: string;
+  settings: ArchitectureSettings;
+  snapshotId?: string;
+  mode?: 'incremental' | 'full';
+  signal?: AbortSignal;
+  onProgress?: (progress: { stage: string; processed: number; total: number }) => void;
+}
+
+export interface PipelineResult {
+  snapshotId: string;
+  status: 'ready' | 'partial';
+  stats: SnapshotStats;
+  degradedReasons: string[];
+}
+
+function providerMetaOf(provider: ValidatedProvider | null): ProviderWriteMeta | undefined {
+  if (!provider) return undefined;
+  const level = provider.manifest.analysisLevel;
+  return {
+    id: provider.manifest.id,
+    version: provider.packageVersion,
+    analysisLevel: level,
+    origin: level === 'static-semantic' ? 'compiler' : 'ast',
+  };
+}
+
+export function architectureConfigHash(settings: ArchitectureSettings): string {
+  return sha256Hex(
+    JSON.stringify({
+      provider: BUILTIN_PROVIDER_ID,
+      version: BUILTIN_PROVIDER_VERSION,
+      maxFileBytes: 1_048_576,
+      location: settings.cache.location,
+    }),
+  );
+}
+
+interface PendingFile {
+  file: DiscoveredFile;
+  cacheKey: string;
+  provider: ValidatedProvider | null;
+}
+
+export async function buildArchitectureSnapshot(
+  db: DatabaseSync,
+  opts: PipelineOptions,
+): Promise<PipelineResult> {
+  const startedAt = Date.now();
+  const workspaceId = opts.workspaceId ?? 'baseline';
+  const store = new ArchitectureSnapshotStore(db);
+  const cache = new ArchitectureAnalysisCache(db);
+  store.ensureBaselineWorkspace(opts.projectId, path.resolve(opts.projectRoot).split(path.sep).join('/'));
+  const previous = store.activeSnapshot(workspaceId);
+  let runtime: ProviderRuntime | null = null;
+  let created = false;
+  let snapshotId = opts.snapshotId ?? '';
+  try {
+    runtime = await resolveProviderRuntime(opts.projectRoot, workspaceId, opts.settings.providers);
+    const providerSetHash = providerSetHashOf(runtime.discovery.validated);
+    const configHash = architectureConfigHash(opts.settings);
+
+    opts.onProgress?.({ stage: 'discover', processed: 0, total: 0 });
+    const discovered = await discoverWorkspace(opts.projectRoot);
+    opts.signal?.throwIfAborted();
+
+    const createdBuilding = store.createBuilding({
+      workspaceId,
+      projectId: opts.projectId,
+      manifestHash: discovered.manifestHash,
+      providerSetHash,
+      configHash,
+      git: discovered.git,
+      indexVersion: 1,
+      snapshotId: opts.snapshotId,
+    });
+    snapshotId = createdBuilding.snapshotId;
+    created = true;
+
+    const stats: SnapshotStats = {
+      filesDiscovered: discovered.files.length,
+      filesIndexed: 0,
+      filesParsed: 0,
+      filesFailed: 0,
+      filesSkipped: 0,
+      filesReused: 0,
+      cacheHits: 0,
+      symbols: 0,
+      edges: 0,
+      evidence: 0,
+      durationMs: 0,
+      truncated: discovered.truncated,
+      peakRssBytes: process.memoryUsage().rss,
+    };
+    let peakRss = stats.peakRssBytes;
+
+    const fileSet = new Set(discovered.files.map((f) => f.file));
+    const reader = await createWorkspaceReader(opts.projectRoot);
+    const graph = await buildPackageGraph(
+      discovered.files.filter((f) => f.status === 'present').map((f) => f.file),
+      reader,
+    );
+    const aliases = graph.tsconfigAliases;
+    const projectContextHash = sha256Hex(JSON.stringify(aliases));
+    const prevCanReuse =
+      opts.mode !== 'full' &&
+      previous !== null &&
+      previous.provider_set_hash === providerSetHash &&
+      previous.config_hash === configHash;
+    const prevFileStmt = prevCanReuse
+      ? db.prepare(
+          'SELECT blob_hash, language, file_status FROM snapshot_files WHERE snapshot_id = ? AND file_path = ?',
+        )
+      : null;
+    const presentFiles = discovered.files.filter((f) => f.status === 'present');
+    const workspaceFilesForProviders = presentFiles.map((f) => ({
+      path: f.file,
+      blobHash: f.blobHash,
+      sizeBytes: f.sizeBytes,
+    }));
+
+    const pending: PendingFile[] = [];
+    const pendingByProvider = new Map<string, { provider: ValidatedProvider; files: PendingFile[] }>();
+    let processed = 0;
+    for (const file of discovered.files) {
+      opts.signal?.throwIfAborted();
+      processed += 1;
+      if (processed % 50 === 0) {
+        opts.onProgress?.({ stage: 'parse', processed, total: discovered.files.length });
+        await yieldEventLoop();
+      }
+      if (file.status !== 'present') {
+        store.writeDiscoveredFile(snapshotId, file);
+        stats.filesSkipped += 1;
+        continue;
+      }
+      stats.filesIndexed += 1;
+      const extension = path.posix.extname(file.file).toLowerCase();
+      const provider =
+        file.language && runtime
+          ? runtime.activeProviderForLanguage(file.language, extension)
+          : null;
+      const supportedByBuiltin =
+        file.language === 'typescript' || file.language === 'javascript';
+      if (!provider && !supportedByBuiltin) {
+        store.writeDiscoveredFile(snapshotId, file);
+        continue;
+      }
+      if (prevCanReuse && prevFileStmt) {
+        const prevRow = prevFileStmt.get(previous!.snapshot_id, file.file) as
+          | { blob_hash?: string; language?: string | null; file_status?: string }
+          | undefined;
+        if (
+          prevRow &&
+          prevRow.blob_hash === file.blobHash &&
+          prevRow.language === file.language &&
+          prevRow.file_status === 'present'
+        ) {
+          const copied = store.copyFileFromSnapshot(snapshotId, previous!.snapshot_id, file.file);
+          stats.filesReused += 1;
+          stats.symbols += copied.symbols;
+          stats.edges += copied.edges;
+          stats.evidence += copied.evidence;
+          continue;
+        }
+      }
+      const providerId = provider?.manifest.id ?? BUILTIN_PROVIDER_ID;
+      const providerVersion = provider?.packageVersion ?? BUILTIN_PROVIDER_VERSION;
+      const protocolVersion = provider?.manifest.protocolVersion ?? BUILTIN_PROTOCOL_VERSION;
+      const cacheKey = analysisCacheKey({
+        contentHash: file.blobHash,
+        providerId,
+        providerVersion,
+        protocolVersion,
+        configHash,
+        language: file.language ?? 'unknown',
+        projectContextHash,
+        workspaceContextHash: 'baseline',
+      });
+      const hit = opts.mode === 'full' ? null : cache.get(cacheKey);
+      if (hit) {
+        try {
+          const parsed = JSON.parse(hit.payloadJson) as ProviderFileResult;
+          if (parsed.file === file.file && parsed.contentHash === file.blobHash) {
+            const written = store.writeDiscoveredFile(snapshotId, file, parsed, providerMetaOf(provider));
+            stats.cacheHits += 1;
+            stats.filesReused += 1;
+            stats.symbols += written.symbols;
+            stats.edges += written.edges;
+            stats.evidence += written.evidence;
+            continue;
+          }
+        } catch {
+          /* bad cache payload falls through to parse */
+        }
+      }
+      const entry: PendingFile = { file, cacheKey, provider };
+      pending.push(entry);
+      if (provider) {
+        const key = provider.manifest.id;
+        let group = pendingByProvider.get(key);
+        if (!group) {
+          group = { provider, files: [] };
+          pendingByProvider.set(key, group);
+        }
+        group.files.push(entry);
+      }
+    }
+
+    const degraded = new Set<string>();
+    let providerPartial = 0;
+    const providerLanguages = new Set<string>();
+    for (const provider of runtime.discovery.validated) {
+      if (provider.diagnostic.status !== 'available') continue;
+      for (const lang of provider.manifest.languages) providerLanguages.add(lang.toLowerCase());
+    }
+    const hasTsJsFiles = presentFiles.some((f) => f.language === 'typescript' || f.language === 'javascript');
+    if (hasTsJsFiles && !providerLanguages.has('typescript') && !providerLanguages.has('javascript')) {
+      degraded.add('semantic-provider-missing');
+    }
+
+    const processBuiltin = async (entry: PendingFile): Promise<void> => {
+      try {
+        const content = await readFile(path.join(opts.projectRoot, entry.file.file), 'utf-8');
+        const parsed = parseBasicFile(entry.file.file, content, entry.file.blobHash, entry.file.language, {
+          fileSet,
+          aliases,
+        });
+        const written = store.writeDiscoveredFile(snapshotId, entry.file, parsed);
+        stats.filesParsed += 1;
+        stats.symbols += written.symbols;
+        stats.edges += written.edges;
+        stats.evidence += written.evidence;
+        cache.set(
+          entry.cacheKey,
+          {
+            contentHash: entry.file.blobHash,
+            providerId: BUILTIN_PROVIDER_ID,
+            providerVersion: BUILTIN_PROVIDER_VERSION,
+            configHash,
+            language: entry.file.language ?? 'unknown',
+          },
+          JSON.stringify(parsed),
+        );
+      } catch {
+        stats.filesFailed += 1;
+        store.writeDiscoveredFile(snapshotId, entry.file);
+      }
+    };
+
+    let parseIndex = 0;
+    for (const entry of pending) {
+      if (entry.provider) continue;
+      opts.signal?.throwIfAborted();
+      parseIndex += 1;
+      if (parseIndex % 50 === 0) {
+        opts.onProgress?.({ stage: 'parse', processed: parseIndex, total: pending.length });
+        await yieldEventLoop();
+      }
+      await processBuiltin(entry);
+      peakRss = Math.max(peakRss, process.memoryUsage().rss);
+    }
+
+    for (const group of pendingByProvider.values()) {
+      opts.signal?.throwIfAborted();
+      const inputs = group.files.map((p) => ({
+        file: p.file.file,
+        contentHash: p.file.blobHash,
+        language: p.file.language ?? 'unknown',
+        sizeBytes: p.file.sizeBytes,
+      }));
+      const analyzed = await runtime.analyze(group.provider, inputs, workspaceFilesForProviders, opts.signal);
+      for (const reason of analyzed.degraded) degraded.add(reason);
+      const meta = providerMetaOf(group.provider);
+      for (const entry of group.files) {
+        opts.signal?.throwIfAborted();
+        const parsed = analyzed.results.get(entry.file.file);
+        if (parsed) {
+          const written = store.writeDiscoveredFile(snapshotId, entry.file, parsed, meta);
+          stats.filesParsed += 1;
+          stats.symbols += written.symbols;
+          stats.edges += written.edges;
+          stats.evidence += written.evidence;
+          if (parsed.status === 'partial' || parsed.truncated) providerPartial += 1;
+          cache.set(
+            entry.cacheKey,
+            {
+              contentHash: entry.file.blobHash,
+              providerId: group.provider.manifest.id,
+              providerVersion: group.provider.packageVersion,
+              configHash,
+              language: entry.file.language ?? 'unknown',
+            },
+            JSON.stringify(parsed),
+          );
+        } else {
+          degraded.add(`provider-failed:${group.provider.manifest.id}`);
+          await processBuiltin(entry);
+        }
+        peakRss = Math.max(peakRss, process.memoryUsage().rss);
+      }
+    }
+
+    if (discovered.truncated) degraded.add('file-limit');
+    if (discovered.files.some((f) => f.status === 'skipped-binary')) degraded.add('binary-skipped');
+    if (stats.filesFailed > 0) degraded.add('parse-failed-file');
+    if (providerPartial > 0) degraded.add('parse-partial-file');
+    stats.durationMs = Date.now() - startedAt;
+    stats.peakRssBytes = Math.max(peakRss, process.memoryUsage().rss);
+    const degradedReasons = [...degraded].sort();
+    const status: 'ready' | 'partial' = degradedReasons.length > 0 ? 'partial' : 'ready';
+    opts.onProgress?.({ stage: 'publish', processed: discovered.files.length, total: discovered.files.length });
+    const published = store.publish(snapshotId, status, stats, degradedReasons, discovered.git);
+    if (!published) throw new Error('snapshot publish failed (status changed)');
+    store.applyRetention(2);
+    cache.prune(opts.settings.cache.analysisMaxBytes);
+    return { snapshotId, status, stats, degradedReasons };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const reason = opts.signal?.aborted ? 'cancelled' : message;
+    if (created && snapshotId) {
+      try {
+        store.fail(snapshotId, reason);
+      } catch {
+        /* best-effort */
+      }
+    }
+    throw err;
+  } finally {
+    await runtime?.close().catch(() => undefined);
+  }
+}
+
+export function isBasicSource(file: string): boolean {
+  return isBasicSourceFile(file);
+}
+
+export type { DiscoveredFile };

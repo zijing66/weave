@@ -62,6 +62,8 @@ const KEYS = {
   preview: 'preview.config',
   /** 整段 JSON：进程注入规则。 */
   processInject: 'processInject.config',
+  /** 整段 JSON：架构分析设置。 */
+  architecture: 'architecture.config',
 } as const;
 
 /** 测试注入（内存库）；null = 未注入。 */
@@ -178,6 +180,9 @@ function fromMap(map: Map<string, string>): DaemonSettings {
     ...(jsonOf(map.get(KEYS.processInject)) != null
       ? { processInject: jsonOf(map.get(KEYS.processInject)) as Partial<ProcessInjectSettings> }
       : {}),
+    ...(jsonOf(map.get(KEYS.architecture)) != null
+      ? { architecture: jsonOf(map.get(KEYS.architecture)) as Partial<NonNullable<DaemonSettings['architecture']>> }
+      : {}),
   });
 }
 
@@ -244,6 +249,10 @@ function toEntries(settings: DaemonSettings): [string, string][] {
     [
       KEYS.processInject,
       JSON.stringify(settings.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS),
+    ],
+    [
+      KEYS.architecture,
+      JSON.stringify(settings.architecture ?? DEFAULT_DAEMON_SETTINGS.architecture),
     ],
   ];
 }

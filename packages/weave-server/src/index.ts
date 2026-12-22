@@ -18,6 +18,9 @@ export {
   getInitialPasswordPath,
   getVisualizationsDir,
   getPluginsDir,
+  getArchitectureProvidersDir,
+  getArchitectureCacheDir,
+  getArchitectureProjectCacheDir,
 } from './db/paths.js';
 export { ensureDataLayout, migrateDataLayout } from './db/layout.js';
 export type { LayoutMigration } from './db/layout.js';
@@ -77,7 +80,14 @@ export {
   SUPPORTED_LOCALES,
   DEFAULT_LOCALE,
 } from './daemon/settings.js';
-export type { DaemonSettings, TerminalSettings, TerminalPreset, TerminalPresetMeta, Locale } from './daemon/settings.js';
+export type {
+  DaemonSettings,
+  TerminalSettings,
+  TerminalPreset,
+  TerminalPresetMeta,
+  Locale,
+  ArchitectureSettings,
+} from './daemon/settings.js';
 export {
   resolveTerminalLaunch,
   resolveExplorerLaunch,
@@ -312,3 +322,25 @@ export { readRoleManifest, readRolePlugin, readPersonaFile, ROLE_MANIFEST_KEY } 
 export { RoleManifestSchema } from './rpg/role-plugin.js';
 export type { RoleManifest } from './rpg/role-plugin.js';
 export { handleRpgRoutes } from './rpg/routes.js';
+export {
+  runBaseline,
+  renderBaselineMarkdown,
+  writeBaselineProposals,
+  MAX_BASELINE_FILE_BYTES,
+} from './daemon/architecture/baseline/index.js';
+export type { BaselineOptions, WriteProposalsResult } from './daemon/architecture/baseline/index.js';
+export { ArchitectureService, ArchitectureError } from './daemon/architecture/service.js';
+export {
+  discoverProviders,
+  resetDiscoveryCache,
+  providerInstallPrefixDisplay,
+} from './daemon/architecture/providers/discovery.js';
+export {
+  readProviderLeases,
+  writeProviderLeases,
+  pruneProviderLeases,
+  recordProviderLease,
+  clearProviderLease,
+} from './daemon/architecture/providers/lease-ledger.js';
+export type { ProviderDiagnostic } from '@weavecode/core';
+export { DEFAULT_ARCHITECTURE_SETTINGS } from './daemon/settings/schema.js';

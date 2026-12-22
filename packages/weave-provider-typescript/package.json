@@ -1,0 +1,88 @@
+{
+  "name": "@weavecode/weave-provider-typescript",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "TypeScript/JavaScript architecture Provider for weave (Batch JSON-RPC over stdio)",
+  "main": "./dist/provider.js",
+  "exports": {
+    ".": "./dist/provider.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc && node ../../scripts/minify-dist.mjs dist",
+    "test": "vitest run",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "typescript": ">=5.6.0 <6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "typescript",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "typescript",
+        "javascript"
+      ],
+      "extensions": [
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs"
+      ],
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "static-semantic",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "exports",
+          "extends",
+          "implements",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "entry": "./dist/provider.js",
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 2097152,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  }
+}

@@ -28,6 +28,14 @@ export {
   normalizeProcessInject,
 } from './settings/process-inject.js';
 export {
+  type ArchitectureSettings,
+  type ArchitectureCacheSettings,
+  type ArchitectureProvidersSettings,
+  type ArchitectureSemanticReviewSettings,
+  type ArchitectureHookContextSettings,
+  DEFAULT_ARCHITECTURE_SETTINGS,
+} from './settings/schema.js';
+export {
   type Locale,
   type DaemonSettings,
   type HooksSettings,

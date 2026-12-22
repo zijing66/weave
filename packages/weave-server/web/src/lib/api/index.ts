@@ -30,6 +30,7 @@ import { extensionApi } from './extensions';
 import { rpgApi } from './rpg';
 import { federationApi } from './federation';
 import { launchApi } from './launch-api';
+import { architectureApi } from './architecture';
 import { refreshDashboard, eventsUrl, runtimeHostAction, runtimeHostStatus } from './client';
 
 export const api = {
@@ -55,6 +56,7 @@ export const api = {
   ...extensionApi,
   ...rpgApi,
   ...federationApi,
+  ...architectureApi,
   ...launchApi,
   refreshDashboard,
   eventsUrl,
@@ -120,6 +122,22 @@ export type {
   PendingQuestionEntry,
 } from './messages';
 export type { ProjectFileEntry, ProjectFileListing } from './projects';
+export type {
+  ArchitectureCheckResponse,
+  ArchitectureCompositionNode,
+  ArchitectureCompositionResponse,
+  ArchitectureDependenciesResponse,
+  ArchitectureException,
+  ArchitectureIndexStats,
+  ArchitectureModule,
+  ArchitectureOverviewResponse,
+  ArchitectureProposal,
+  ArchitectureProviderDiagnostic,
+  ArchitectureProvidersResponse,
+  ArchitectureReviewItem,
+  ArchitectureRule,
+  ArchitectureStatusResponse,
+} from './architecture';
 export type {
   OrchestrationEdge,
   OrchestrationNodeKind,
@@ -220,6 +238,7 @@ export type {
   TerminalSettings,
   Locale,
   DaemonSettings,
+  ArchitectureSettings,
   HtmlExportProfile,
   HtmlExportSettings,
   TerminalPresetMeta,

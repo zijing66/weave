@@ -1,0 +1,26 @@
+schemaVersion: 1
+rules:
+  - schemaVersion: 1
+    id: arch.mcp-registry-closure
+    name: 内置 MCP 注册闭环
+    description: MCP_SERVERS 与 BUILTIN_MCP_SERVERS 对齐，toolRequest 路由命中 daemon 路由。
+    severity: error
+    enforcement: mandatory
+    minimumEvidenceLevel: syntax
+    mode: deterministic
+    status: proposed
+    scope:
+      - packages/weave-server/src/**
+    condition:
+      kind: structure-check
+      checker: mcp-registry-closure
+    docRefs:
+      - file: CLAUDE.md
+        section: '## Architecture'
+        quote: 内置 MCP 由 daemon 托管
+      - file: packages/weave-server/src/daemon/mcp/registry.ts
+        line: 63
+    owner: weave
+    revision: 1
+    createdAt: '2026-12-22T00:00:00.000Z'
+    updatedAt: '2026-12-22T00:00:00.000Z'

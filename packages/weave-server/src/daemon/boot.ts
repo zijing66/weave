@@ -89,6 +89,7 @@ import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
 import { startFederationHeartbeat, type FederationHeartbeat } from './federation-heartbeat.js';
+import { ArchitectureService } from './architecture/service.js';
 
 /** 启动装配入口参数（生产 start.ts 与开发 dev-entry.ts 共用同一份装配）。 */
 export interface BootDaemonOptions {
@@ -383,6 +384,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
+  const architecture = new ArchitectureService({ projects, dataBus, hookBus });
   const {
     questionTracker,
     activityTracker,
@@ -506,6 +508,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     pluginManager,
     sessionProbe,
     narrationWatcher,
+    architecture,
     startBackgroundSweepers,
   });
 
@@ -594,6 +597,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     backupEngine,
     moveEngine,
     auth,
+    architecture,
   });
   const requestHandler = weaveRequestHandler(serverDeps);
   beginDrain = requestHandler.beginDrain;
@@ -649,6 +653,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
       () => launchLiveRefresher.stop(),
       () => syncScheduler?.stop(),
       () => watch.stop(),
+      () => architecture.close(),
     ],
     headlessRunner,
     periodics,

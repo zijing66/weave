@@ -128,6 +128,7 @@ export function useGlobalSettings({
       dirtySections.add('ai');
     }
     if (!eq(settings.htmlExport, baseline.htmlExport)) dirtySections.add('export');
+    if (!eq(settings.architecture, baseline.architecture)) dirtySections.add('architecture');
   }
   const anyDirty = dirtySections.size > 0;
   const displayError = error ?? (settingsQuery.error ? String(settingsQuery.error) : null);
@@ -144,6 +145,7 @@ export function useGlobalSettings({
         pet: settings.pet,
         federation: settings.federation,
         htmlExport: settings.htmlExport,
+        architecture: settings.architecture,
         ...(settings.ai
           ? {
               ai: {

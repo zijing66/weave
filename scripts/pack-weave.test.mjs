@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { manifestGaps, prebuildDirsToPrune, resolvePackTargetPlatform } from './pack-weave.mjs';
+import { assertNoProviderInUmbrella, manifestGaps, prebuildDirsToPrune, resolvePackTargetPlatform } from './pack-weave.mjs';
 
 test('resolvePackTargetPlatform 默认 = 当前平台', () => {
   assert.equal(resolvePackTargetPlatform(undefined, 'win32', 'x64'), 'win32-x64');
@@ -68,6 +68,22 @@ test('manifestGaps：exports 的 development 条件（本地直引 src）不算�
     writeFileSync(path.join(dir, 'dist', 'index.d.ts'), '');
     writeFileSync(path.join(dir, 'dist', 'harness.js'), '');
     assert.deepEqual(manifestGaps(manifest, dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('assertNoProviderInUmbrella 拒绝伞包夹带 Provider/typescript', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pack-provider-'));
+  try {
+    mkdirSync(path.join(dir, 'node_modules', '@weavecode'), { recursive: true });
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ dependencies: {}, bundleDependencies: [] }));
+    assert.equal(assertNoProviderInUmbrella(dir), true);
+    mkdirSync(path.join(dir, 'node_modules', 'typescript'), { recursive: true });
+    assert.throws(() => assertNoProviderInUmbrella(dir), /typescript/);
+    rmSync(path.join(dir, 'node_modules', 'typescript'), { recursive: true, force: true });
+    mkdirSync(path.join(dir, 'node_modules', '@weavecode', 'weave-provider-typescript'), { recursive: true });
+    assert.throws(() => assertNoProviderInUmbrella(dir), /weave-provider-typescript/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

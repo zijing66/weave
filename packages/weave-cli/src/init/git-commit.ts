@@ -57,13 +57,21 @@ const execFileAsync = promisify(execFile);
 
 export const defaultGitExec: GitExec = async (file, args, options) => {
   try {
-    const { stdout, stderr } = await execFileAsync(file, args, {
+    const result = (await execFileAsync(file, args, {
       cwd: options.cwd,
       windowsHide: true,
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
-    });
-    return { stdout: String(stdout), stderr: String(stderr), code: 0 };
+    })) as unknown;
+    const stdout =
+      typeof result === 'string'
+        ? result
+        : String((result as { stdout?: unknown }).stdout ?? '');
+    const stderr =
+      typeof result === 'string'
+        ? ''
+        : String((result as { stderr?: unknown }).stderr ?? '');
+    return { stdout, stderr, code: 0 };
   } catch (err) {
     const e = err as NodeJS.ErrnoException & {
       code?: number | string;

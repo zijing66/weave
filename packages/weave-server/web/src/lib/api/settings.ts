@@ -75,6 +75,8 @@ export interface DaemonSettings {
     browser: { maxWidth: number; quality: number; fps: number; transport: 'webrtc' | 'jpeg' };
     desktop: { maxWidth: number; quality: number; fps: number };
   };
+  /** 架构分析设置（mirror of daemon settings；M1/M2）。 */
+  architecture?: ArchitectureSettings;
   /** 进程注入规则（mirror of daemon settings；全局管理入口读写 /process-inject）。 */
   processInject?: ProcessInjectSettings;
   /** 每日自动备份设置（mirror of daemon settings；统一保存走 PUT /settings）。 */
@@ -90,6 +92,25 @@ export interface DaemonSettings {
 }
 
 /** 一份自定义头（原样注入导出 HTML 的 `</head>` 之前；只在导出文件里生效）。 */
+
+export interface ArchitectureSettings {
+  enabled: boolean;
+  cache: { location: 'project' | 'global'; analysisMaxBytes: number };
+  providers: { extraPaths: string[]; extraPackages: string[]; disabled: string[] };
+  semanticReview: {
+    enabled: boolean;
+    sendSourceSnippets: boolean;
+    maxCharsPerFile: number;
+    maxFilesPerRun: number;
+    maxCharsPerRun: number;
+    timeoutMs: number;
+    maxRunsPerHour: number;
+    cacheTtlMs: number;
+    promptVersion: string;
+  };
+  hookContext: { enabled: boolean; maxChars: number };
+}
+
 export interface HtmlExportProfile {
   id: string;
   name: string;

@@ -66,6 +66,44 @@ export interface DaemonSettings {
   preview?: PreviewSettings;
   /** 进程注入口（按规则给子进程补参数/环境变量——读时归一化）。 */
   processInject?: ProcessInjectSettings;
+  /** 架构分析（缓存位置/Provider/AI 审查/Hook 注入——读时归一化）。 */
+  architecture?: ArchitectureSettings;
+}
+
+export interface ArchitectureCacheSettings {
+  location: 'project' | 'global';
+  analysisMaxBytes: number;
+}
+
+export interface ArchitectureProvidersSettings {
+  extraPaths: string[];
+  extraPackages: string[];
+  disabled: string[];
+}
+
+export interface ArchitectureSemanticReviewSettings {
+  enabled: boolean;
+  sendSourceSnippets: boolean;
+  maxCharsPerFile: number;
+  maxFilesPerRun: number;
+  maxCharsPerRun: number;
+  timeoutMs: number;
+  maxRunsPerHour: number;
+  cacheTtlMs: number;
+  promptVersion: string;
+}
+
+export interface ArchitectureHookContextSettings {
+  enabled: boolean;
+  maxChars: number;
+}
+
+export interface ArchitectureSettings {
+  enabled: boolean;
+  cache: ArchitectureCacheSettings;
+  providers: ArchitectureProvidersSettings;
+  semanticReview: ArchitectureSemanticReviewSettings;
+  hookContext: ArchitectureHookContextSettings;
 }
 
 export interface HooksSettings {
@@ -253,6 +291,34 @@ export const PET_SIZE_PRESETS: Record<PetSettings['size'], { width: number; heig
   large: { width: 280, height: 336 },
 };
 
+export const DEFAULT_ARCHITECTURE_SETTINGS: ArchitectureSettings = {
+  enabled: true,
+  cache: {
+    location: 'project',
+    analysisMaxBytes: 256 * 1024 * 1024,
+  },
+  providers: {
+    extraPaths: [],
+    extraPackages: [],
+    disabled: [],
+  },
+  semanticReview: {
+    enabled: false,
+    sendSourceSnippets: false,
+    maxCharsPerFile: 8000,
+    maxFilesPerRun: 20,
+    maxCharsPerRun: 60000,
+    timeoutMs: 60000,
+    maxRunsPerHour: 10,
+    cacheTtlMs: 86_400_000,
+    promptVersion: 'arch-review-v1',
+  },
+  hookContext: {
+    enabled: false,
+    maxChars: 4000,
+  },
+};
+
 export const DEFAULT_DAEMON_SETTINGS: DaemonSettings = {
   terminal: DEFAULT_TERMINAL_SETTINGS,
   locale: DEFAULT_LOCALE,
@@ -271,6 +337,7 @@ export const DEFAULT_DAEMON_SETTINGS: DaemonSettings = {
   terminalFocus: DEFAULT_TERMINAL_FOCUS_SETTINGS,
   preview: DEFAULT_PREVIEW_SETTINGS,
   processInject: DEFAULT_PROCESS_INJECT_SETTINGS,
+  architecture: DEFAULT_ARCHITECTURE_SETTINGS,
 };
 
 /** Coerce a stored locale to a supported one (whitelist, never throws). */

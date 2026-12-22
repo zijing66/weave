@@ -9,10 +9,11 @@ import {
   Workflow,
   ListTodo,
   Waypoints,
+  Network,
   type LucideIcon,
 } from 'lucide-react';
 
-export type MainCategory = 'files' | 'personalization' | 'tasks' | 'orchestrate' | 'weave';
+export type MainCategory = 'files' | 'personalization' | 'tasks' | 'orchestrate' | 'weave' | 'architecture';
 
 export const MAIN_CATEGORIES: {
   key: MainCategory;
@@ -28,6 +29,7 @@ export const MAIN_CATEGORIES: {
   { key: 'files', labelKey: 'catbar.files', icon: Terminal },
   { key: 'personalization', labelKey: 'catbar.personalization', icon: Sparkles },
   { key: 'weave', labelKey: 'catbar.hooks', icon: Workflow },
+  { key: 'architecture', labelKey: 'catbar.architecture', icon: Network },
 ];
 
 export interface CategoryBarData {
@@ -43,6 +45,10 @@ export interface CategoryBarData {
   orchestrations: number;
   /** Statusline source; null while not loaded (Claude card badge). */
   statuslineSource: 'global' | 'custom' | null;
+  /** 已批准 Module 数（未知/未索引为 0）。 */
+  architecture: number;
+  /** 待审提案数（>0 显示 warning badge）。 */
+  architecturePending: number;
 }
 
 export function CategoryBar({
@@ -68,6 +74,8 @@ export function CategoryBar({
       // 计数 = 编排的份数，不是画布里的会话节点数（两者不是一回事）。
       case 'orchestrate':
         return data.orchestrations;
+      case 'architecture':
+        return data.architecture;
     }
   };
 
@@ -82,6 +90,10 @@ export function CategoryBar({
           <Badge variant={data.statuslineSource === 'custom' ? 'skill' : 'default'}>
             {data.statuslineSource === 'custom' ? t('catbar.custom') : t('catbar.followGlobal')}
           </Badge>
+        ) : null;
+      case 'architecture':
+        return data.architecturePending > 0 ? (
+          <Badge variant="warning">{data.architecturePending}</Badge>
         ) : null;
       default:
         return null;
@@ -120,6 +132,7 @@ export function CategoryBar({
                 key === 'tasks' && 'text-rose-400',
                 key === 'orchestrate' && 'text-teal-400',
                 key === 'weave' && 'text-amber-400',
+                key === 'architecture' && 'text-sky-400',
               )}
             />
             {/* `flex-auto` (basis: auto) rather than `flex-1` (basis: 0) is

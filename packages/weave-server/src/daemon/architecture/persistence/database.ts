@@ -1,0 +1,90 @@
+import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { isCorruptionError } from '../../../db/recovery.js';
+import { applyArchitectureSchema } from './schema.js';
+
+export interface ArchitectureDatabase {
+  db: DatabaseSync;
+  dbPath: string;
+  close(): void;
+}
+
+function cleanupCorruptFiles(dir: string, keep: string): void {
+  try {
+    const files = readdirSync(dir)
+      .filter((name) => name.startsWith('architecture.sqlite.corrupt-'))
+      .sort();
+    for (const name of files) {
+      const full = path.join(dir, name);
+      if (full === keep || full === `${keep}-wal` || full === `${keep}-shm`) continue;
+      try {
+        unlinkSync(full);
+      } catch {
+        /* best-effort */
+      }
+    }
+  } catch {
+    /* best-effort */
+  }
+}
+
+function openRaw(dbPath: string): DatabaseSync {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA journal_mode = WAL');
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec('PRAGMA synchronous = NORMAL');
+    applyArchitectureSchema(db);
+    return db;
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      /* already closed */
+    }
+    throw err;
+  }
+}
+
+function quarantine(dbPath: string, keepLatest = 1): void {
+  const dir = path.dirname(dbPath);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const quarantine = `${dbPath}.corrupt-${stamp}`;
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      if (existsSync(dbPath + suffix)) renameSync(dbPath + suffix, quarantine + suffix);
+    } catch {
+      /* leave for next attempt */
+    }
+  }
+  void keepLatest;
+  cleanupCorruptFiles(dir, quarantine);
+}
+
+export function openArchitectureDatabase(dbPath: string): ArchitectureDatabase {
+  if (dbPath !== ':memory:') mkdirSync(path.dirname(dbPath), { recursive: true });
+  let db: DatabaseSync;
+  try {
+    db = openRaw(dbPath);
+  } catch (err) {
+    if (!isCorruptionError(err)) throw err;
+    quarantine(dbPath);
+    db = openRaw(dbPath);
+  }
+  let closed = false;
+  return {
+    db,
+    dbPath,
+    close(): void {
+      if (closed) return;
+      closed = true;
+      try {
+        db.close();
+      } catch {
+        /* already closed */
+      }
+    },
+  };
+}

@@ -156,6 +156,19 @@ export async function handleSettingsRoutes(
         processInject: body.processInject
           ? normalizeProcessInject(body.processInject)
           : current.processInject,
+        architecture: body.architecture
+          ? {
+              ...current.architecture,
+              ...body.architecture,
+              cache: { ...current.architecture?.cache, ...body.architecture.cache },
+              providers: { ...current.architecture?.providers, ...body.architecture.providers },
+              semanticReview: {
+                ...current.architecture?.semanticReview,
+                ...body.architecture.semanticReview,
+              },
+              hookContext: { ...current.architecture?.hookContext, ...body.architecture.hookContext },
+            }
+          : current.architecture,
       } as DaemonSettings);
       writeProcessInjectConfig(saved.processInject ?? DEFAULT_PROCESS_INJECT_SETTINGS);
       // 保留期等事件策略改动即刻生效：重置被动清理天标记，下一条事件写入

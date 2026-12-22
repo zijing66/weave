@@ -1,0 +1,31 @@
+schemaVersion: 1
+rules:
+  - schemaVersion: 1
+    id: arch.core-no-outbound
+    name: core 零外向依赖
+    description: packages/weave-core/src 不得 import harness/server/cli。
+    severity: error
+    enforcement: mandatory
+    minimumEvidenceLevel: syntax
+    mode: deterministic
+    status: proposed
+    scope:
+      - packages/weave-core/src/**
+    condition:
+      kind: import-boundary
+      importers:
+        - packages/weave-core/src/**/*.ts
+      forbiddenTargets:
+        - '@weavecode/harness'
+        - '@weavecode/server'
+        - '@weavecode/cli'
+    docRefs:
+      - file: CLAUDE.md
+        section: '## Architecture'
+        quote: 依赖硬约束
+      - file: docs/ARCHITECTURE.md
+        section: '## 一、包结构与依赖'
+    owner: weave
+    revision: 1
+    createdAt: '2026-12-22T00:00:00.000Z'
+    updatedAt: '2026-12-22T00:00:00.000Z'

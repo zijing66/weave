@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import {
   type InitOptions,
   type InitResult,
@@ -24,6 +24,8 @@ import { type SurfacePipeline } from './types.js';
 import { createPromptPort, type PromptPort } from './prompt.js';
 import { commitInitOutputs, defaultGitExec, findGitRepoRoot } from './git-commit.js';
 import { ensureGitExcludes } from './git-exclude.js';
+import { ensureArchitectureGitignore } from './architecture-gitignore.js';
+import { isKnownWeaveGitignore, MIGRATED_WEAVE_GITIGNORE } from './weave-runtime-paths.js';
 import { ensureHarnessInstalled, prewriteTrust } from './provision.js';
 import { t } from '../i18n/index.js';
 
@@ -181,8 +183,10 @@ export async function executeInit(
   // 也留着不拆（已提交的文件拆掉反而制造 diff）。
 
   // ---- Step 10.5: 本机私有指令文件（CLAUDE.local.md / AGENTS.override.md）与
-  // .weave/token 登记 `.git/info/exclude`——先于提交询问，git status 才不把它们
+  // 运行态文件登记 `.git/info/exclude`——先于提交询问，git status 才不把它们
   // 列进待提交清单（细节见 git-exclude.ts）----
+  await migrateLegacyWeaveGitignore(targetDir);
+  await ensureArchitectureGitignore(targetDir);
   await ensureGitExcludes(targetDir);
 
   // ---- Step 10.6: git rerere 默认开（项目级配置、双 harness 共享）----
@@ -240,6 +244,22 @@ export const NESTED_GITIGNORE = `# weave — generated; do not commit
 *
 !.gitignore
 `;
+
+async function migrateLegacyWeaveGitignore(targetDir: string): Promise<void> {
+  const file = path.join(targetDir, '.weave', '.gitignore');
+  const existing = await readFile(file, 'utf-8').catch(() => null);
+  if (existing === null) return;
+  if (isKnownWeaveGitignore(existing)) {
+    if (existing !== MIGRATED_WEAVE_GITIGNORE) {
+      await writeFile(file, MIGRATED_WEAVE_GITIGNORE, 'utf-8');
+      logger.dim(t('init.weaveGitignore.migrated', { file: path.relative(targetDir, file) }));
+    }
+    return;
+  }
+  if (!existing.includes('!architecture/')) {
+    logger.dim(t('init.weaveGitignore.custom', { file: path.relative(targetDir, file) }));
+  }
+}
 
 /**
  * Enable `git rerere` in the project's repo config (design 6.5-1: rerere

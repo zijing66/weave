@@ -19,6 +19,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import readline from 'node:readline';
@@ -197,6 +198,17 @@ function doCheck(entries) {
     process.exit(1);
   }
   log(`一致: ${unique[0]}（根 + 六包锁步）`);
+  const providerPkgPath = path.join(root, 'packages', 'weave-provider-typescript', 'package.json');
+  if (existsSync(providerPkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(providerPkgPath, 'utf8'));
+      if (pkg.private !== false) die('Provider 包必须 private:false（独立 semver 发布）');
+      if (!parseVersion(pkg.version)) die(`Provider 包版本非法: ${pkg.version}`);
+      log(`provider（独立 semver，不参与锁步）: ${pkg.name}@${pkg.version}`);
+    } catch (err) {
+      die(`读取 Provider 包版本失败: ${err.message}`);
+    }
+  }
 }
 
 // ── 交互（行缓冲队列：管道/EOF 不挂死；多问共用一个 readline） ──

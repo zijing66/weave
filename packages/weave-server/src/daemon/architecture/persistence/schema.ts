@@ -1,0 +1,237 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+export const ARCHITECTURE_SCHEMA_VERSION = 1;
+
+export const ARCHITECTURE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS workspaces (
+  workspace_id   TEXT PRIMARY KEY CHECK (length(workspace_id) > 0),
+  project_id     INTEGER NOT NULL CHECK (project_id > 0),
+  kind           TEXT NOT NULL CHECK (kind IN ('baseline', 'session-worktree')),
+  admin_name     TEXT,
+  session_id     TEXT,
+  canonical_path TEXT NOT NULL CHECK (length(canonical_path) > 0),
+  branch         TEXT,
+  base_commit    TEXT,
+  head_commit    TEXT,
+  state          TEXT NOT NULL DEFAULT 'active'
+                   CHECK (state IN ('active', 'orphaned', 'deleting')),
+  dirty          INTEGER NOT NULL DEFAULT 1 CHECK (dirty IN (0, 1)),
+  last_git_stamp TEXT,
+  last_checked_at TEXT,
+  last_indexed_at TEXT,
+  created_at     TEXT NOT NULL,
+  last_seen_at   TEXT NOT NULL,
+  deleted_at     TEXT,
+  CHECK (
+    (kind = 'baseline' AND admin_name IS NULL AND session_id IS NULL AND state = 'active')
+    OR (kind = 'session-worktree' AND admin_name IS NOT NULL)
+  )
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_workspaces_admin
+  ON workspaces(project_id, admin_name) WHERE admin_name IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_workspaces_session
+  ON workspaces(project_id, session_id) WHERE session_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workspaces_state ON workspaces(state, deleted_at);
+
+CREATE TABLE IF NOT EXISTS index_snapshots (
+  snapshot_id            TEXT PRIMARY KEY CHECK (length(snapshot_id) > 0),
+  workspace_id           TEXT NOT NULL REFERENCES workspaces(workspace_id)
+                           ON UPDATE CASCADE ON DELETE CASCADE,
+  project_id             INTEGER NOT NULL CHECK (project_id > 0),
+  base_commit            TEXT,
+  head_commit            TEXT,
+  git_tree_oid           TEXT,
+  dirty_tree             INTEGER NOT NULL DEFAULT 0 CHECK (dirty_tree IN (0, 1)),
+  manifest_hash          TEXT NOT NULL CHECK (length(manifest_hash) = 64),
+  provider_set_hash      TEXT NOT NULL CHECK (length(provider_set_hash) > 0),
+  config_hash            TEXT NOT NULL CHECK (length(config_hash) > 0),
+  index_version          INTEGER NOT NULL CHECK (index_version >= 1),
+  status                 TEXT NOT NULL
+                           CHECK (status IN ('building', 'ready', 'partial', 'failed')),
+  failure_reason         TEXT,
+  degraded_reasons_json  TEXT,
+  stats_json             TEXT,
+  created_at             TEXT NOT NULL,
+  completed_at           TEXT,
+  CHECK (status <> 'failed' OR failure_reason IS NOT NULL),
+  CHECK (status NOT IN ('ready', 'partial') OR completed_at IS NOT NULL),
+  CHECK (status <> 'partial' OR degraded_reasons_json IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_snapshots_one_building
+  ON index_snapshots(workspace_id) WHERE status = 'building';
+CREATE INDEX IF NOT EXISTS idx_snapshots_ws_created
+  ON index_snapshots(workspace_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_snapshots_status_created
+  ON index_snapshots(status, created_at);
+
+CREATE TABLE IF NOT EXISTS active_snapshots (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(workspace_id)
+                 ON UPDATE CASCADE ON DELETE CASCADE,
+  snapshot_id  TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                 ON UPDATE CASCADE ON DELETE CASCADE,
+  updated_at   TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_active_snapshot_insert
+BEFORE INSERT ON active_snapshots BEGIN
+  SELECT CASE
+    WHEN (SELECT status FROM index_snapshots WHERE snapshot_id = NEW.snapshot_id)
+         NOT IN ('ready', 'partial') THEN RAISE(ABORT, 'active snapshot must be ready or partial')
+    WHEN (SELECT workspace_id FROM index_snapshots WHERE snapshot_id = NEW.snapshot_id)
+         IS NOT NEW.workspace_id THEN RAISE(ABORT, 'active snapshot must belong to workspace')
+  END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_active_snapshot_update
+BEFORE UPDATE OF workspace_id, snapshot_id ON active_snapshots BEGIN
+  SELECT CASE
+    WHEN (SELECT status FROM index_snapshots WHERE snapshot_id = NEW.snapshot_id)
+         NOT IN ('ready', 'partial') THEN RAISE(ABORT, 'active snapshot must be ready or partial')
+    WHEN (SELECT workspace_id FROM index_snapshots WHERE snapshot_id = NEW.snapshot_id)
+         IS NOT NEW.workspace_id THEN RAISE(ABORT, 'active snapshot must belong to workspace')
+  END;
+END;
+
+CREATE TABLE IF NOT EXISTS snapshot_files (
+  snapshot_id       TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                      ON UPDATE CASCADE ON DELETE CASCADE,
+  file_path         TEXT NOT NULL CHECK (
+                      length(file_path) > 0 AND file_path NOT LIKE '/%' AND instr(file_path, char(92)) = 0
+                    ),
+  blob_hash         TEXT NOT NULL CHECK (length(blob_hash) = 64),
+  language          TEXT,
+  file_status       TEXT NOT NULL CHECK (file_status IN (
+                      'present', 'deleted', 'unreadable', 'error',
+                      'skipped-large', 'skipped-binary', 'skipped-sensitive'
+                    )),
+  size_bytes        INTEGER NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+  line_count        INTEGER CHECK (line_count IS NULL OR line_count >= 0),
+  metrics_json      TEXT,
+  PRIMARY KEY (snapshot_id, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_snapshot_files_hash ON snapshot_files(blob_hash);
+
+CREATE TABLE IF NOT EXISTS symbols (
+  snapshot_id        TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                       ON UPDATE CASCADE ON DELETE CASCADE,
+  stable_symbol_key  TEXT NOT NULL CHECK (length(stable_symbol_key) > 0),
+  provider_symbol_id TEXT,
+  file_path          TEXT NOT NULL CHECK (length(file_path) > 0),
+  name               TEXT NOT NULL,
+  qualified_name     TEXT,
+  kind               TEXT NOT NULL CHECK (kind IN (
+                       'module', 'namespace', 'class', 'interface', 'type', 'enum',
+                       'function', 'method', 'variable', 'property', 'unknown'
+                     )),
+  signature          TEXT,
+  start_line         INTEGER NOT NULL CHECK (start_line >= 1),
+  start_column       INTEGER NOT NULL CHECK (start_column >= 0),
+  end_line           INTEGER NOT NULL CHECK (end_line >= 1),
+  end_column         INTEGER NOT NULL CHECK (end_column >= 0),
+  analysis_level     TEXT NOT NULL CHECK (analysis_level IN (
+                       'syntax', 'static-semantic', 'build-aware', 'runtime-evidence'
+                     )),
+  resolution_status  TEXT NOT NULL CHECK (resolution_status IN (
+                       'resolved', 'partially-resolved', 'unresolved', 'ambiguous'
+                     )),
+  identity_quality   TEXT NOT NULL DEFAULT 'syntax-location-v1' CHECK (identity_quality IN (
+                       'syntax-location-v1', 'compiler-symbol', 'lsp-symbol', 'scip-symbol'
+                     )),
+  PRIMARY KEY (snapshot_id, stable_symbol_key)
+);
+CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(snapshot_id, name);
+CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(snapshot_id, file_path, start_line);
+CREATE INDEX IF NOT EXISTS idx_symbols_qualified ON symbols(snapshot_id, qualified_name);
+
+CREATE TABLE IF NOT EXISTS edges (
+  snapshot_id       TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                      ON UPDATE CASCADE ON DELETE CASCADE,
+  edge_key          TEXT NOT NULL CHECK (length(edge_key) > 0),
+  from_symbol_key   TEXT NOT NULL,
+  to_symbol_key     TEXT,
+  to_ref            TEXT,
+  relation          TEXT NOT NULL CHECK (relation IN (
+                      'imports', 'exports', 'calls', 'references', 'extends', 'implements',
+                      'injects', 'registers', 'reflects', 'loads-dynamically',
+                      'subscribes', 'publishes', 'generates', 'tests'
+                    )),
+  origin            TEXT NOT NULL CHECK (origin IN (
+                      'ast', 'lsp', 'scip', 'compiler', 'build',
+                      'runtime', 'configuration', 'documentation', 'human', 'inferred'
+                    )),
+  confidence        REAL NOT NULL CHECK (confidence >= 0.0 AND confidence <= 1.0),
+  resolution_status TEXT NOT NULL CHECK (resolution_status IN (
+                      'resolved', 'partially-resolved', 'unresolved', 'ambiguous'
+                    )),
+  type_only         INTEGER NOT NULL DEFAULT 0 CHECK (type_only IN (0, 1)),
+  re_export         INTEGER NOT NULL DEFAULT 0 CHECK (re_export IN (0, 1)),
+  evidence_id       TEXT,
+  metadata_json     TEXT,
+  PRIMARY KEY (snapshot_id, edge_key)
+);
+CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(snapshot_id, from_symbol_key, relation);
+CREATE INDEX IF NOT EXISTS idx_edges_to ON edges(snapshot_id, to_symbol_key, relation);
+CREATE INDEX IF NOT EXISTS idx_edges_unresolved
+  ON edges(snapshot_id, resolution_status) WHERE resolution_status <> 'resolved';
+
+CREATE TABLE IF NOT EXISTS evidence (
+  snapshot_id       TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                      ON UPDATE CASCADE ON DELETE CASCADE,
+  evidence_id       TEXT NOT NULL CHECK (length(evidence_id) > 0),
+  subject_ref       TEXT NOT NULL,
+  predicate         TEXT NOT NULL,
+  object_ref        TEXT,
+  source            TEXT NOT NULL CHECK (source IN (
+                      'ast', 'lsp', 'scip', 'compiler', 'build',
+                      'runtime', 'configuration', 'documentation', 'human', 'inferred'
+                    )),
+  analysis_level    TEXT CHECK (analysis_level IS NULL OR analysis_level IN (
+                      'syntax', 'static-semantic', 'build-aware', 'runtime-evidence'
+                    )),
+  provider_id       TEXT,
+  provider_version  TEXT,
+  confidence        REAL NOT NULL CHECK (confidence >= 0.0 AND confidence <= 1.0),
+  resolution_status TEXT NOT NULL CHECK (resolution_status IN (
+                      'resolved', 'partially-resolved', 'unresolved', 'ambiguous'
+                    )),
+  evidence_location TEXT,
+  details_json      TEXT,
+  created_at        TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, evidence_id)
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_snapshot_subject ON evidence(snapshot_id, subject_ref);
+CREATE INDEX IF NOT EXISTS idx_evidence_snapshot_predicate ON evidence(snapshot_id, predicate);
+
+CREATE TABLE IF NOT EXISTS analysis_cache (
+  cache_key        TEXT PRIMARY KEY CHECK (length(cache_key) = 64),
+  content_hash     TEXT NOT NULL CHECK (length(content_hash) = 64),
+  provider_id      TEXT NOT NULL,
+  provider_version TEXT NOT NULL,
+  config_hash      TEXT NOT NULL,
+  language         TEXT NOT NULL,
+  payload_json     TEXT NOT NULL,
+  payload_bytes    INTEGER NOT NULL CHECK (payload_bytes >= 0),
+  created_at       TEXT NOT NULL,
+  last_used_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analysis_cache_lru ON analysis_cache(last_used_at);
+`;
+
+export function applyArchitectureSchema(db: DatabaseSync): void {
+  const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
+  const version = Number(row?.user_version ?? 0);
+  if (version > ARCHITECTURE_SCHEMA_VERSION) {
+    throw new Error(`architecture schema version ${version} is newer than supported ${ARCHITECTURE_SCHEMA_VERSION}`);
+  }
+  if (version === ARCHITECTURE_SCHEMA_VERSION) return;
+  if (version < 0 || version > ARCHITECTURE_SCHEMA_VERSION) {
+    throw new Error(`unsupported architecture schema version ${version}`);
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(ARCHITECTURE_SCHEMA_SQL);
+    db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}

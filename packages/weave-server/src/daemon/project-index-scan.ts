@@ -307,6 +307,7 @@ export async function listViaGit(
   prev: PrevIndex | null = null,
   prefix = '',
   excludeArgs: string[] = [],
+  skipDir?: (relDir: string) => boolean,
 ): Promise<{ files: string[]; links: string[]; heads: Record<string, string> } | null> {
   // 个人排除文件（.git/info/exclude）里的未跟踪文件也进索引（用户的收纳区，
   // 日常还要引用）——不用 --exclude-standard（它把 info/exclude 也算上），改
@@ -350,8 +351,11 @@ export async function listViaGit(
   // 边界自身不是文件——它由 links 当目录给出，留在 files 里会让同一行出现两次
   const files = [...new Set(collected)]
     .filter((f) => !nested.has(f) && !dirLinks.has(f))
+    .filter((f) => !pathSkippedBy(f, skipDir))
     .map((f) => prefix + f);
-  const links = [...nested, ...dirLinks].map((p) => prefix + p);
+  const links = [...nested, ...dirLinks]
+    .filter((p) => !pathSkippedBy(p, skipDir))
+    .map((p) => prefix + p);
   const heads: Record<string, string> = {};
   const inners = await mapLimit([...nested], NESTED_CONCURRENCY, async (p) => {
     const dir = path.join(root, p);
@@ -359,7 +363,7 @@ export async function listViaGit(
     // 会一路上溯找到外层仓库，把外层文件挂到子模块名下
     if (!(await hasGitDir(dir))) return null;
     const head = await nestedHeadOf(dir);
-    const inner = await listViaGit(dir, prev, `${prefix}${p}/`, excludeArgs);
+    const inner = await listViaGit(dir, prev, `${prefix}${p}/`, excludeArgs, skipDir);
     return { p, head, inner };
   });
   for (const r of inners) {
@@ -384,9 +388,9 @@ export async function listViaGit(
     for (let i = files.length - 1; i >= 0; i--) {
       if (files[i]!.startsWith(withPrefix)) files.splice(i, 1);
     }
-    const inner = (await listViaGit(dir, prev, withPrefix, excludeArgs)) ?? {
+    const inner = (await listViaGit(dir, prev, withPrefix, excludeArgs, skipDir)) ?? {
       // walk 给的是相对链接目标的路径，挂回本项目要补前缀
-      files: (await listViaWalk(dir)).map((f) => withPrefix + f),
+      files: (await listViaWalk(dir, skipDir)).map((f) => withPrefix + f),
       links: [] as string[],
       heads: {} as Record<string, string>,
     };
@@ -397,7 +401,21 @@ export async function listViaGit(
   return { files, links, heads };
 }
 
-export async function listViaWalk(root: string): Promise<string[]> {
+function pathSkippedBy(rel: string, skipDir?: (relDir: string) => boolean): boolean {
+  if (!skipDir) return false;
+  const parts = rel.split('/');
+  let dir = '';
+  for (let i = 0; i < parts.length - 1; i++) {
+    dir = dir ? `${dir}/${parts[i]}` : parts[i]!;
+    if (skipDir(dir)) return true;
+  }
+  return false;
+}
+
+export async function listViaWalk(
+  root: string,
+  skipDir?: (relDir: string) => boolean,
+): Promise<string[]> {
   const out: string[] = [];
   // 目录型符号链接也递归（用户建链就是为了把别处的目录挂进项目里）；环防护 =
   // 递归链上的祖先 realpath 集（起点 root 也在内：指回根的链接第一次就拦下）——
@@ -416,6 +434,7 @@ export async function listViaWalk(root: string): Promise<string[]> {
       const child = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory() || e.isSymbolicLink()) {
         if (SKIP_DIRS.has(e.name)) continue;
+        if (skipDir?.(child)) continue;
         // symlink 穿透判型：目标是目录才递归（文件链接/失效链接落成叶子）
         if (e.isSymbolicLink()) {
           let targetIsDir: boolean;

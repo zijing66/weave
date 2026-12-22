@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { LOCAL_INSTRUCTION_FILES, logger } from '@weavecode/core';
 import { t } from '../i18n/index.js';
 import { findGitRepoRoot } from './git-commit.js';
+import { WEAVE_RUNTIME_EXCLUDES } from './weave-runtime-paths.js';
 
 /**
  * weave 生成物的 git 免登记（`.git/info/exclude`，2026-11-13 用户裁决「init
@@ -24,7 +25,7 @@ export const EXCLUDE_BLOCK_END = '# weave:end';
 
 /** 免登记名单：weave 运行态目录 + local 指令文件（不含 harness 生成目录）。 */
 export function excludeEntries(): readonly string[] {
-  return ['.weave/', ...LOCAL_INSTRUCTION_FILES];
+  return [...WEAVE_RUNTIME_EXCLUDES, ...LOCAL_INSTRUCTION_FILES];
 }
 
 /**

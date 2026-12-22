@@ -1,0 +1,172 @@
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { listViaGit } from '../../project-index-scan.js';
+import { MAX_INDEX_FILES } from '../../project-index-types.js';
+
+export const MAX_BASELINE_FILE_BYTES = 1_048_576;
+
+const SKIP_SEGMENTS = new Set([
+  '.weave',
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  'target',
+  'coverage',
+  '.turbo',
+  '.cache',
+]);
+
+export function isSafeRelPath(rel: string): boolean {
+  if (!rel || rel.includes('\0') || rel.includes('\\')) return false;
+  if (rel.startsWith('/') || /^[a-zA-Z]:/.test(rel)) return false;
+  const parts = rel.split('/');
+  return parts.every((p) => p !== '' && p !== '.' && p !== '..');
+}
+
+export function isInsideRoot(target: string, root: string): boolean {
+  const rel = path.relative(root, target);
+  if (path.isAbsolute(rel)) return false;
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`));
+}
+
+function skippedPath(rel: string): boolean {
+  if (rel === '.claude/worktrees' || rel.startsWith('.claude/worktrees/')) return true;
+  return rel.split('/').some((part) => SKIP_SEGMENTS.has(part));
+}
+
+export interface ScanFilesOptions {
+  maxFiles?: number;
+}
+
+export interface ScanFilesResult {
+  files: string[];
+  truncated: boolean;
+  warnings: string[];
+}
+
+async function walkFallback(root: string, rootReal: string, maxFiles: number): Promise<ScanFilesResult> {
+  const collected: string[] = [];
+  let truncated = false;
+  const ancestors = new Set<string>([rootReal]);
+
+  const walk = async (relDir: string): Promise<void> => {
+    if (truncated) return;
+    let entries;
+    try {
+      entries = await readdir(path.join(root, relDir), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (truncated) return;
+      if (SKIP_SEGMENTS.has(entry.name)) continue;
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (skippedPath(rel)) continue;
+      const abs = path.join(root, relDir, entry.name);
+      if (entry.isSymbolicLink()) {
+        const real = await realpath(abs).catch(() => null);
+        if (real === null || !isInsideRoot(real, rootReal)) continue;
+        const target = await stat(abs).catch(() => null);
+        if (!target) continue;
+        if (target.isDirectory()) {
+          if (ancestors.has(real)) continue;
+          ancestors.add(real);
+          try {
+            await walk(rel);
+          } finally {
+            ancestors.delete(real);
+          }
+        } else if (target.isFile()) {
+          collected.push(rel);
+        }
+      } else if (entry.isDirectory()) {
+        await walk(rel);
+      } else if (entry.isFile()) {
+        collected.push(rel);
+      }
+      if (collected.length > maxFiles) {
+        truncated = true;
+        return;
+      }
+    }
+  };
+
+  await walk('');
+  return finish(collected, truncated, maxFiles, []);
+}
+
+function finish(
+  collected: string[],
+  truncatedIn: boolean,
+  maxFiles: number,
+  warnings: string[],
+): ScanFilesResult {
+  const files = [...new Set(collected.filter(isSafeRelPath))].sort();
+  const truncated = truncatedIn || files.length > maxFiles;
+  return {
+    files: truncated ? files.slice(0, maxFiles) : files,
+    truncated,
+    warnings,
+  };
+}
+
+export async function scanProjectFiles(
+  rootInput: string,
+  opts: ScanFilesOptions = {},
+): Promise<ScanFilesResult> {
+  const maxFiles = opts.maxFiles ?? MAX_INDEX_FILES;
+  const root = path.resolve(rootInput);
+  const st = await lstat(root);
+  if (!st.isDirectory()) throw new Error('project root is not a directory');
+  const rootReal = await realpath(root);
+
+  let gitResult: Awaited<ReturnType<typeof listViaGit>> = null;
+  try {
+    gitResult = await listViaGit(root, null, '', [], (relDir) => {
+      if (relDir === '.claude/worktrees') return true;
+      return relDir.split('/').some((seg) => SKIP_SEGMENTS.has(seg));
+    });
+  } catch {
+    gitResult = null;
+  }
+
+  if (gitResult) {
+    const links = gitResult.links.map((l) => l.replace(/\/+$/, ''));
+    const files = gitResult.files.filter((f) => {
+      if (!isSafeRelPath(f) || skippedPath(f)) return false;
+      return !links.some((link) => f === link || f.startsWith(`${link}/`));
+    });
+    const warnings: string[] = [];
+    if (links.length > 0) warnings.push(`linked-boundaries-skipped:${links.length}`);
+    return finish(files, false, maxFiles, warnings);
+  }
+
+  return walkFallback(root, rootReal, maxFiles);
+}
+
+export interface WorkspaceReader {
+  read(rel: string, maxBytes?: number): Promise<string | null>;
+}
+
+export async function createWorkspaceReader(rootInput: string): Promise<WorkspaceReader> {
+  const root = path.resolve(rootInput);
+  const rootReal = await realpath(root);
+  return {
+    async read(rel: string, maxBytes = MAX_BASELINE_FILE_BYTES): Promise<string | null> {
+      if (!isSafeRelPath(rel)) return null;
+      const abs = path.join(root, rel);
+      const real = await realpath(abs).catch(() => null);
+      if (real === null || !isInsideRoot(real, rootReal)) return null;
+      const st = await stat(real).catch(() => null);
+      if (!st || !st.isFile() || st.size > maxBytes) return null;
+      const buf = await readFile(real).catch(() => null);
+      if (!buf) return null;
+      if (buf.subarray(0, 8192).includes(0)) return null;
+      return buf.toString('utf8');
+    },
+  };
+}

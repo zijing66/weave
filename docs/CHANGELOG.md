@@ -6,6 +6,9 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **架构面板**：dashboard 新增「架构」分类卡（已批准模块计数/待审提案徽标）与三视图——总览（索引/指标/Provider/覆盖度/健康摘要）、结构与依赖（ECharts Treemap/Sunburst/依赖热力矩阵，移动端表格回落）、知识审阅（提案 Accept/Reject/Edit/Defer、例外授予/撤销）；全局设置新增架构分析段（启用开关、缓存位置、Provider 路径/禁用、语义审查开关）。
+- **架构治理后端**：支持 Module/Contract/Rule/Proposal/Exception 知识 YAML（CAS 原子写、docRef 校验、提案审批/例外状态机）与 5 条确定性规则（core 零外向依赖、web type-only、harness 无硬编码分支、SSE 单通道、MCP 注册闭环）；weave 仓库内置 5 条规则以 `proposed` 状态提交，经审批后才生效；新增治理 REST（modules/contracts/rules/proposals/review/check/violations/exceptions/coverage）。
+- **架构分析 CLI 与本地索引**：新增 `weave arch baseline/index/status/reindex/providers`（短命令 `weave arch`），只读基线、项目内可重建缓存索引、原子快照与只读 REST；Provider 独立 npm 包装在专用 prefix，`@weavecode/weave-provider-typescript` 提供 TypeScript/JavaScript 语义分析，未安装时回落内置语法扫描并如实标 partial。
 - **内置 MCP 边界与项目作用域**：七枚内置服务区分 superagent 专用（`weave-orchestration`）与通用面；角色仓自动配置四枚（sessions/projects/events/notify）、超级代理仓全量七枚，普通项目默认不写配置、按需 `POST /projects/:id/mcp/builtin` 安装通用子集。普通项目配置只带项目 Bearer token（不落本机令牌），项目 token 调 `/mcp` 时服务端按项目作用域过滤；Codex 支持项目级 MCP 配置（`.codex/config.toml`）。
 - **内置 MCP 工具面收敛**：`weave-orchestration` 移除与 `weave-sessions` 重复的 `list_sessions`；`weave-process-inject` 合并为 `process_inject_get` / `process_inject_save` / `process_inject_reset_builtins` 三工具（单条改动走读—改—存）；编排节点/边 schema 补齐 `trigger` / `memory` / `channelId` / `autoFire` / `onBlocked` / `condition` / `when`。
 

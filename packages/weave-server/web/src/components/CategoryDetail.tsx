@@ -23,6 +23,7 @@ import { ConfigSetupSteps } from '@/components/config/ConfigSetupSteps';
 import { TasksPanel } from '@/components/tasks/TasksPanel';
 import { GlobalTasksOverview } from '@/components/tasks/GlobalTasksOverview';
 import { OrchestrationCanvas } from '@/components/tasks/OrchestrationCanvas';
+import { ArchitecturePanel } from '@/components/architecture/ArchitecturePanel';
 import { type MainCategory } from '@/components/CategoryBar';
 import { RuntimePlaceholder, ResourceViewTabs, RuntimeTabs } from './assets/CategoryTabs';
 import { CategoryFilesView } from './assets/CategoryFilesView';
@@ -245,6 +246,10 @@ export function CategoryDetail({
             harnesses={projects.find((p) => p.id === projectId)?.harnesses ?? []}
           />
         ))}
+
+      {category === 'architecture' && (
+        <ArchitecturePanel projectId={projectId} mode={isGlobal ? 'global' : 'project'} />
+      )}
 
       {/* 编排：全局 = 全部编排（节点跨项目、按项目分组）；项目 = 该项目起的那些（全局的子集）。 */}
       {category === 'orchestrate' && (

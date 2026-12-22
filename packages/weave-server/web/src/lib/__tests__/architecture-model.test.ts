@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import {
+  coveragePercent,
+  dependencyMatrixData,
+  flattenComposition,
+  formatMetricValue,
+  toChartNodes,
+} from '@/components/architecture/architecture-model';
+import type { ArchitectureCompositionNode, ArchitectureDependenciesResponse } from '@/lib/api';
+
+const root: ArchitectureCompositionNode = {
+  id: 'project',
+  name: 'demo',
+  path: '',
+  kind: 'project',
+  value: 10,
+  colorValue: null,
+  colorLabel: null,
+  children: [
+    {
+      id: 'pkg:packages/a',
+      name: 'a',
+      path: 'packages/a',
+      kind: 'package',
+      value: 5,
+      colorValue: null,
+      colorLabel: null,
+      children: [
+        { id: 'file:packages/a/x.ts', name: 'x.ts', path: 'packages/a/x.ts', kind: 'file', value: 5, colorValue: null, colorLabel: 'approved' },
+      ],
+    },
+  ],
+};
+
+describe('architecture model', () => {
+  it('flattens and filters composition tree', () => {
+    expect(flattenComposition(root).length).toBe(3);
+    expect(flattenComposition(root, 'x.ts').map((n) => n.id)).toEqual(['file:packages/a/x.ts']);
+    expect(flattenComposition(null)).toEqual([]);
+  });
+
+  it('maps tree to chart data with knowledge colors and search filter', () => {
+    const nodes = toChartNodes(root, 'knowledge');
+    expect(nodes[0]?.children?.[0]?.itemStyle?.color).toBe('#22c55e');
+    const filtered = toChartNodes(root, 'knowledge', 'x.ts');
+    expect(JSON.stringify(filtered)).toContain('x.ts');
+    expect(JSON.stringify(toChartNodes(root, 'complexity'))).not.toContain('itemStyle');
+  });
+
+  it('aggregates dependency matrix and supports search', () => {
+    const deps: ArchitectureDependenciesResponse = {
+      workspaceId: 'baseline',
+      snapshotId: 's',
+      groupBy: 'package',
+      nodes: [
+        { id: 'package:a', name: 'a', kind: 'package' },
+        { id: 'package:b', name: 'b', kind: 'package' },
+      ],
+      edges: [
+        { from: 'package:a', to: 'package:b', relation: 'imports', count: 2, resolved: 2, unresolved: 0, confidence: 1 },
+        { from: 'package:b', to: 'package:a', relation: 'imports', count: 1, resolved: 1, unresolved: 0, confidence: 1 },
+      ],
+      matrix: [
+        { from: 'package:a', to: 'package:b', count: 2, byRelation: { imports: 2 }, bidirectional: true },
+        { from: 'package:b', to: 'package:a', count: 1, byRelation: { imports: 1 }, bidirectional: true },
+      ],
+      truncated: false,
+    };
+    const m = dependencyMatrixData(deps);
+    expect(m.rows.map((r) => r.name)).toEqual(['a', 'b']);
+    expect(m.cells.every((c) => c.bidirectional)).toBe(true);
+    expect(dependencyMatrixData(deps, 'a').rows.map((r) => r.name)).toEqual(['a']);
+  });
+
+  it('formats metrics and coverage honesty', () => {
+    expect(formatMetricValue(1500)).toBe('1.5k');
+    expect(formatMetricValue(null)).toBe('N/A');
+    expect(coveragePercent([{ language: 'typescript', status: 'available' }, { language: 'javascript', status: 'missing' }])).toBe('50%');
+    expect(coveragePercent([])).toBeNull();
+  });
+});

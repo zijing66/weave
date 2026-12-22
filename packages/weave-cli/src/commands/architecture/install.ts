@@ -1,0 +1,246 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  discoverProviders,
+  DEFAULT_ARCHITECTURE_SETTINGS,
+  getArchitectureProvidersDir,
+  readDaemonSettings,
+  readProviderLeases,
+  resetDiscoveryCache,
+  writeProviderLeases,
+  type ProviderDiagnostic,
+} from '@weavecode/server';
+import { t } from '../../i18n/index.js';
+
+const PACKAGE_NAME_RE = /^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const PACKAGE_SPEC_RE = /^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*(?:@[^\s/@]+)?$/;
+
+export function validateProviderSpec(raw: string): string | null {
+  if (!raw || raw.startsWith('-') || raw.includes('--') || /[\s\0\r\n]/.test(raw)) return 'invalid-package-spec';
+  if (raw.endsWith('.tgz')) {
+    const abs = path.resolve(raw);
+    return existsSync(abs) ? null : 'tarball-not-found';
+  }
+  return PACKAGE_SPEC_RE.test(raw) ? null : 'invalid-package-spec';
+}
+
+export function validateProviderName(raw: string): string | null {
+  if (!raw || raw.startsWith('-') || raw.includes('--') || /[\s\0\r\n]/.test(raw)) return 'invalid-package-name';
+  return PACKAGE_NAME_RE.test(raw) ? null : 'invalid-package-name';
+}
+
+export function validateRegistry(raw: string): string | null {
+  if (!/^https?:\/\//.test(raw) || /[\s\0\r\n]/.test(raw)) return 'invalid-registry';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'invalid-registry';
+    return null;
+  } catch {
+    return 'invalid-registry';
+  }
+}
+
+function basePackageName(spec: string): string {
+  if (spec.endsWith('.tgz')) return '';
+  if (spec.startsWith('@')) {
+    const at = spec.indexOf('@', 1);
+    return at > 0 ? spec.slice(0, at) : spec;
+  }
+  const at = spec.indexOf('@');
+  return at > 0 ? spec.slice(0, at) : spec;
+}
+
+export function providersInstallDir(): string {
+  return getArchitectureProvidersDir();
+}
+
+export function ensureProvidersPrefix(prefix = providersInstallDir()): void {
+  mkdirSync(path.join(prefix, 'node_modules'), { recursive: true });
+  const manifest = path.join(prefix, 'package.json');
+  if (!existsSync(manifest)) {
+    writeFileSync(manifest, JSON.stringify({ name: 'weave-architecture-providers', private: true, dependencies: {} }, null, 2), 'utf-8');
+  }
+}
+
+export function resolveNpmInvocation(npmArgs: string[]): { command: string; args: string[] } {
+  const override = process.env.WEAVE_NPM_BIN;
+  if (override) {
+    if (/\.(?:js|mjs|cjs)$/i.test(override)) return { command: process.execPath, args: [override, ...npmArgs] };
+    return { command: override, args: npmArgs };
+  }
+  if (process.platform === 'win32') {
+    const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (existsSync(npmCli)) return { command: process.execPath, args: [npmCli, ...npmArgs] };
+    return { command: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', 'npm', ...npmArgs] };
+  }
+  return { command: 'npm', args: npmArgs };
+}
+
+export function formatNpmCommand(invocation: { command: string; args: string[] }): string {
+  const quote = (value: string): string => (/\s/.test(value) ? JSON.stringify(value) : value);
+  return [invocation.command, ...invocation.args].map(quote).join(' ');
+}
+
+export async function runNpm(npmArgs: string[], opts: { dryRun?: boolean } = {}): Promise<number> {
+  const invocation = resolveNpmInvocation(npmArgs);
+  if (opts.dryRun) {
+    console.log(formatNpmCommand(invocation));
+    return 0;
+  }
+  return new Promise((resolve) => {
+    const child = spawn(invocation.command, invocation.args, {
+      shell: false,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', (chunk: Buffer) => process.stdout.write(chunk));
+    child.stderr.on('data', (chunk: Buffer) => process.stderr.write(chunk));
+    child.on('error', (err) => {
+      console.error(err.message);
+      resolve(1);
+    });
+    child.on('exit', (code) => resolve(code ?? 1));
+  });
+}
+
+async function discoverAfterChange(force = true) {
+  resetDiscoveryCache();
+  const settings = await readDaemonSettings();
+  const providersSettings = settings.architecture?.providers ?? DEFAULT_ARCHITECTURE_SETTINGS.providers;
+  return discoverProviders(providersSettings, { force });
+}
+
+function printDiagnostic(diag: ProviderDiagnostic): void {
+  const reasons = diag.reasons.map((r) => `${r.code}: ${r.message}`).join('; ');
+  console.log(
+    `${diag.id}@${diag.version} [${diag.status}] ${diag.source} ${diag.packageDisplayPath}${reasons ? ` — ${reasons}` : ''}`,
+  );
+}
+
+export async function installProvider(
+  rawSpec: string,
+  opts: { registry?: string; saveExact?: boolean; dryRun?: boolean } = {},
+): Promise<number> {
+  const specError = validateProviderSpec(rawSpec);
+  if (specError) {
+    console.error(`${t('out.arch.providers.invalid')}: ${specError}`);
+    return 1;
+  }
+  if (opts.registry !== undefined) {
+    const regError = validateRegistry(opts.registry);
+    if (regError) {
+      console.error(`${t('out.arch.providers.invalid')}: ${regError}`);
+      return 1;
+    }
+  }
+  const prefix = providersInstallDir();
+  if (!opts.dryRun) ensureProvidersPrefix(prefix);
+  const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund'];
+  if (opts.saveExact) args.push('--save-exact');
+  if (opts.registry) args.push('--registry', opts.registry);
+  args.push(rawSpec);
+  const code = await runNpm(args, { dryRun: opts.dryRun });
+  if (code !== 0) return code;
+  if (opts.dryRun) return 0;
+
+  const discovery = await discoverAfterChange(true);
+  const baseName = basePackageName(rawSpec);
+  const matches = baseName
+    ? discovery.providers.filter((p) => p.packageName === baseName)
+    : discovery.providers.filter((p) => p.source === 'prefix');
+  const installed = matches[0];
+  if (!installed) {
+    console.error(t('out.arch.providers.installedUnknown'));
+    return 1;
+  }
+  printDiagnostic(installed);
+  if (installed.status === 'available' || installed.status === 'degraded') {
+    console.log(t('out.arch.providers.installed', { id: installed.id, version: installed.version }));
+    return 0;
+  }
+  console.error(t('out.arch.providers.incompatible', { id: installed.id }));
+  return 1;
+}
+
+function providerIdOfInstalled(packageName: string, prefix: string): string | null {
+  try {
+    const pkgPath = path.join(prefix, 'node_modules', ...packageName.split('/'), 'package.json');
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { weave?: { provider?: { id?: string } } };
+    return pkg?.weave?.provider?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function removeProvider(rawName: string, opts: { dryRun?: boolean } = {}): Promise<number> {
+  const nameError = validateProviderName(rawName);
+  if (nameError) {
+    console.error(`${t('out.arch.providers.invalid')}: ${nameError}`);
+    return 1;
+  }
+  const prefix = providersInstallDir();
+  const providerId = providerIdOfInstalled(rawName, prefix);
+  if (!opts.dryRun) ensureProvidersPrefix(prefix);
+  const args = ['uninstall', '--prefix', prefix, '--no-audit', '--no-fund', rawName];
+  const code = await runNpm(args, { dryRun: opts.dryRun });
+  if (code !== 0) return code;
+  if (opts.dryRun) return 0;
+  if (providerId) {
+    const remaining = readProviderLeases().filter((lease) => lease.providerId !== providerId);
+    writeProviderLeases(remaining);
+  }
+  await discoverAfterChange(true);
+  console.log(t('out.arch.providers.removed', { name: rawName }));
+  return 0;
+}
+
+export async function listProvidersJson(): Promise<{
+  installDir: string;
+  installPrefix: string;
+  discovery: { scannedAt: string; durationMs: number; sources: string[] };
+  providers: ProviderDiagnostic[];
+  coverage: unknown[];
+}> {
+  const settings = await readDaemonSettings();
+  const providersSettings = settings.architecture?.providers ?? DEFAULT_ARCHITECTURE_SETTINGS.providers;
+  const discovery = await discoverProviders(providersSettings, { force: true });
+  const prefix = providersInstallDir();
+  return {
+    installDir: prefix,
+    installPrefix: prefix,
+    discovery: {
+      scannedAt: discovery.scannedAt,
+      durationMs: discovery.durationMs,
+      sources: discovery.sources,
+    },
+    providers: discovery.providers,
+    coverage: discovery.coverage,
+  };
+}
+
+export async function printProvidersList(json: boolean): Promise<void> {
+  const payload = await listProvidersJson();
+  if (json) {
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+  console.log(`${t('out.arch.providers.installDir')}: ${payload.installDir}`);
+  if (payload.providers.length === 0) console.log(t('out.arch.providers.none'));
+  for (const provider of payload.providers) printDiagnostic(provider);
+  for (const item of payload.coverage as Array<{ language: string; status: string; providerId?: string | null; reason?: string; installCommand?: string }>) {
+    console.log(
+      `${item.language}: ${item.status}${item.providerId ? ` (${item.providerId})` : ''}${item.reason ? ` — ${item.reason}` : ''}${item.installCommand ? ` — ${item.installCommand}` : ''}`,
+    );
+  }
+}
+
+export async function readInstalledProviderPackage(packageName: string): Promise<Record<string, unknown> | null> {
+  try {
+    const pkgPath = path.join(providersInstallDir(), 'node_modules', ...packageName.split('/'), 'package.json');
+    return JSON.parse(await readFile(pkgPath, 'utf-8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}

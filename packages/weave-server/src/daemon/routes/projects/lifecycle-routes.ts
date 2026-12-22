@@ -138,6 +138,7 @@ export async function handleProjectLifecycleRoutes(
     const sessions = deps.hookSessions?.removeByProject(project.id) ?? 0;
     deps.transcriptStore?.pruneOrphans(new Set(deps.hookSessions?.allSessionIds() ?? []));
     deps.projects.setArchived(project.id, true);
+    await deps.architecture?.onProjectArchived(project.id, project.path);
     purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), project.token);
     deps.watch?.reconcile();
     deps.dataBus?.emit({ key: 'projects' });
@@ -183,6 +184,7 @@ export async function handleProjectLifecycleRoutes(
       return true;
     }
     purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), project.token);
+    await deps.architecture?.onProjectDeleted(project.id, project.path);
     deps.projects.remove(project.id);
     deps.watch?.reconcile();
     deps.dataBus?.emit({ key: 'projects' });
@@ -218,6 +220,7 @@ export async function handleProjectLifecycleRoutes(
     for (const row of rows) {
       if (!row) continue;
       purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), row.token);
+      await deps.architecture?.onProjectDeleted(row.id, row.path);
       deps.projects.remove(row.id);
       deleted += 1;
     }

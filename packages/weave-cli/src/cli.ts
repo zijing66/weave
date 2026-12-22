@@ -9,6 +9,7 @@ import { doctorCommand } from './commands/doctor.js';
 import { uninstallCommand } from './commands/uninstall.js';
 import { attachCommand } from './commands/attach.js';
 import { envCommand } from './commands/env.js';
+import { archCommand } from './commands/architecture/index.js';
 import type { Command, CommandContext } from './parser.js';
 import { initCliLocale, t } from './i18n/index.js';
 import type { MessageKey } from './i18n/dict/index.js';
@@ -84,6 +85,7 @@ export class CLI {
     this.parser.registerCommand(doctorCommand);
     this.parser.registerCommand(attachCommand);
     this.parser.registerCommand(envCommand);
+    this.parser.registerCommand(archCommand);
   }
 
   async run(argv: string[] = process.argv.slice(2)): Promise<void> {

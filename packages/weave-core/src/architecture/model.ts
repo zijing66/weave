@@ -1,0 +1,232 @@
+export const ANALYSIS_LEVELS = [
+  'syntax',
+  'static-semantic',
+  'build-aware',
+  'runtime-evidence',
+] as const;
+export type AnalysisLevel = (typeof ANALYSIS_LEVELS)[number];
+
+export const RESOLUTION_STATUSES = [
+  'resolved',
+  'partially-resolved',
+  'unresolved',
+  'ambiguous',
+] as const;
+export type ResolutionStatus = (typeof RESOLUTION_STATUSES)[number];
+
+export const EDGE_RELATIONS = [
+  'imports',
+  'exports',
+  'calls',
+  'references',
+  'extends',
+  'implements',
+  'injects',
+  'registers',
+  'reflects',
+  'loads-dynamically',
+  'subscribes',
+  'publishes',
+  'generates',
+  'tests',
+] as const;
+export type EdgeRelation = (typeof EDGE_RELATIONS)[number];
+
+export const KNOWLEDGE_STATUSES = [
+  'observed',
+  'inferred',
+  'proposed',
+  'approved',
+  'deprecated',
+] as const;
+export type KnowledgeStatus = (typeof KNOWLEDGE_STATUSES)[number];
+
+export interface Evidence {
+  file: string;
+  line: number;
+  column?: number;
+  kind?: string;
+  detail?: string;
+}
+
+export type SymbolKind =
+  | 'module'
+  | 'namespace'
+  | 'class'
+  | 'interface'
+  | 'type'
+  | 'enum'
+  | 'function'
+  | 'method'
+  | 'variable'
+  | 'property'
+  | 'unknown';
+
+export interface ProviderSpan {
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+}
+
+export interface ProviderSymbol {
+  key: string;
+  kind: SymbolKind;
+  name: string;
+  qualifiedName: string;
+  container?: string;
+  exported?: boolean;
+  span: ProviderSpan;
+  signature?: string;
+  identityQuality: 'syntax-location-v1' | 'compiler-symbol' | 'lsp-symbol' | 'scip-symbol';
+}
+
+export interface ProviderEdge {
+  relation: EdgeRelation;
+  from: { file: string; symbolKey?: string };
+  to: { file?: string; symbolKey?: string; ref?: string };
+  resolution: 'resolved' | 'external' | 'unresolved' | 'inferred';
+  typeOnly?: boolean;
+  reExport?: boolean;
+  evidence: { file: string; line: number; column?: number };
+}
+
+export interface ProviderFileResult {
+  file: string;
+  contentHash: string;
+  language?: string;
+  status: 'ok' | 'partial' | 'skipped' | 'error';
+  reason?: string;
+  symbols: ProviderSymbol[];
+  edges: ProviderEdge[];
+  diagnostics?: Array<{ severity: 'error' | 'warning' | 'info'; message: string; line?: number; column?: number }>;
+  truncated?: boolean;
+}
+
+export interface DocRef {
+  file: string;
+  section?: string;
+  quote?: string;
+  line?: number;
+}
+
+export interface BaselinePackage {
+  name: string;
+  version: string | null;
+  root: string;
+  private: boolean;
+  evidence: Evidence;
+}
+
+export interface BaselinePackageEdge {
+  from: string;
+  to: string;
+  kind: 'dependency' | 'devDependency' | 'peerDependency' | 'optionalDependency' | 'tsconfig-reference';
+  evidence: Evidence;
+}
+
+export interface BaselineTsconfigAlias {
+  file: string;
+  alias: string;
+  targets: string[];
+  evidence: Evidence;
+}
+
+export interface BaselineKeyFile {
+  file: string;
+  kind: 'package' | 'workspace' | 'tsconfig';
+}
+
+export interface BaselineImportEdge {
+  from: string;
+  to: string | null;
+  specifier: string;
+  kind: 'import' | 'export' | 'require' | 'dynamic-import';
+  typeOnly: boolean;
+  resolution: 'resolved' | 'external' | 'unresolved';
+  confidence: number;
+  evidence: Evidence;
+}
+
+export interface BaselineDocHeading {
+  line: number;
+  level: number;
+  text: string;
+}
+
+export interface BaselineDocEntry {
+  file: string;
+  lineCount: number;
+  headings: BaselineDocHeading[];
+}
+
+export interface BaselineModuleCandidate {
+  id: string;
+  name: string;
+  root: string;
+  kind: 'package' | 'directory';
+  status: KnowledgeStatus;
+  fileCount: number;
+  evidence: Evidence;
+}
+
+export interface BaselineRuleCandidate {
+  id: string;
+  title: string;
+  status: KnowledgeStatus;
+  docRefs: DocRef[];
+}
+
+export interface BaselineEnvTool {
+  name: string;
+  available: boolean;
+  version: string | null;
+}
+
+export interface BaselineEnvProbe {
+  node: { version: string; platform: string; arch: string };
+  tools: BaselineEnvTool[];
+}
+
+export interface BaselineCounts {
+  files: number;
+  packages: number;
+  packageEdges: number;
+  importEdges: number;
+  docs: number;
+  moduleCandidates: number;
+}
+
+export interface BaselineReport {
+  schemaVersion: 1;
+  generatedAt: string;
+  projectRoot: string;
+  packages: BaselinePackage[];
+  packageEdges: BaselinePackageEdge[];
+  tsconfigAliases: BaselineTsconfigAlias[];
+  keyFiles: BaselineKeyFile[];
+  importEdges: BaselineImportEdge[];
+  docRefs: BaselineDocEntry[];
+  moduleCandidates: BaselineModuleCandidate[];
+  ruleCandidates: BaselineRuleCandidate[];
+  envProbe: BaselineEnvProbe;
+  counts: BaselineCounts;
+  truncated: boolean;
+  warnings: string[];
+}
+
+export interface BaselineProposalDraft {
+  schemaVersion: 1;
+  id: string;
+  projectId: number | null;
+  kind: 'module' | 'rule';
+  status: KnowledgeStatus;
+  title: string;
+  summary: string;
+  proposedValue: Record<string, unknown>;
+  evidenceRefs: Evidence[];
+  docRefs: DocRef[];
+  source: 'baseline-scan';
+  review: { decision: 'pending'; actor: null; at: null };
+  revision: number;
+}

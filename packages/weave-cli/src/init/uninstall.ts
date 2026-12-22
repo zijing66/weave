@@ -16,6 +16,11 @@ import { WEAVE_HELPER_MARKER } from './harnesses/claude.js';
 import { registerPluginTemplates } from './plugin-templates.js';
 import { NESTED_GITIGNORE } from './executor.js';
 import {
+  isKnownWeaveGitignore,
+  WEAVE_ARCHITECTURE_GITIGNORE,
+  WEAVE_RUNTIME_EXCLUDES,
+} from './weave-runtime-paths.js';
+import {
   COMMIT_MESSAGE,
   findGitRepoRoot,
   type GitExec,
@@ -75,6 +80,7 @@ export interface UninstallResult {
   modifiedFiles: string[];
   /** weave 生成位但内容与来源不一致（疑似用户修改）——保守保留。 */
   keptUserFiles: string[];
+  keptDirs?: string[];
   restoredFromBackup?: string;
   git: UninstallGitOutcome;
   gitSha?: string;
@@ -99,7 +105,8 @@ const WEAVE_MANAGED_PATHS = [
   ...LOCAL_INSTRUCTION_FILE_NAMES,
   '.mcp.json',
   ...HARNESS_KEYS.map((h) => HARNESS_DIRS[h].projectDir),
-  '.weave',
+  ...WEAVE_RUNTIME_EXCLUDES.map((entry) => entry.replace(/\/$/, '')),
+  '.weave/architecture/.gitignore',
 ];
 
 async function pathExists(p: string): Promise<boolean> {
@@ -170,6 +177,27 @@ async function pruneEmptyDirs(startDir: string, stopDir: string, removed: string
   }
 }
 
+async function pruneEmptyTree(dir: string, stopDir: string, removed: string[]): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) await pruneEmptyTree(path.join(dir, entry.name), stopDir, removed);
+  }
+  const resolved = path.resolve(dir);
+  const stop = path.resolve(stopDir);
+  if (resolved === stop || !resolved.startsWith(stop + path.sep)) return;
+  try {
+    await rmdir(dir);
+    removed.push(dir);
+  } catch {
+    /* non-empty: keep directory */
+  }
+}
+
 class Uninstaller {
   private readonly targetDir: string;
   private readonly execGit: GitExec;
@@ -220,13 +248,51 @@ class Uninstaller {
     await this.sweepInstructionFiles(agentsBackup);
     await this.sweepPackFiles(packFiles);
 
-    // `.weave` 整目录（含 backup/config.yaml/toolkit/嵌套 gitignore）
-    await rm(weaveDir, { recursive: true, force: true });
-    this.result.removedDirs.push(weaveDir);
+    await this.sweepRuntime(weaveDir);
 
     await this.runGit();
     this.unregisterFromServer();
     return this.result;
+  }
+
+  private async sweepRuntime(weaveDir: string): Promise<void> {
+    for (const rel of WEAVE_RUNTIME_EXCLUDES) {
+      const abs = path.join(this.targetDir, rel);
+      if (!(await pathExists(abs))) continue;
+      if (rel === '.weave/.gitignore') {
+        const content = await readTextIfPresent(abs);
+        if (content !== null && isKnownWeaveGitignore(content)) {
+          await unlink(abs);
+          this.result.removedFiles.push(abs);
+        } else {
+          this.result.keptUserFiles.push(abs);
+        }
+        continue;
+      }
+      const st = await lstat(abs);
+      if (st.isDirectory()) {
+        await rm(abs, { recursive: true, force: true });
+        this.result.removedDirs.push(abs);
+      } else {
+        await unlink(abs);
+        this.result.removedFiles.push(abs);
+      }
+    }
+    const archGi = path.join(weaveDir, 'architecture', '.gitignore');
+    if (await pathExists(archGi)) {
+      if ((await readTextIfPresent(archGi)) === WEAVE_ARCHITECTURE_GITIGNORE) {
+        await unlink(archGi);
+        this.result.removedFiles.push(archGi);
+      } else {
+        this.result.keptUserFiles.push(archGi);
+      }
+    }
+    await pruneEmptyTree(weaveDir, this.targetDir, this.result.removedDirs);
+    const archDir = path.join(weaveDir, 'architecture');
+    if (await pathExists(archDir)) {
+      this.result.keptDirs = [...(this.result.keptDirs ?? []), archDir];
+      logger.dim(t('uninstall.keptArchitecture', { dir: path.relative(this.targetDir, archDir) }));
+    }
   }
 
   /** server 注册表注销：行删掉 + 运行数据清掉；失败不牵连本地已完成的清理。 */
@@ -472,7 +538,8 @@ class Uninstaller {
         ...this.result.removedFiles,
         ...this.result.modifiedFiles,
         ...(this.result.restoredFromBackup ? [this.result.restoredFromBackup] : []),
-        path.join(this.targetDir, '.weave'),
+        ...WEAVE_RUNTIME_EXCLUDES.map((entry) => path.join(this.targetDir, entry)),
+        path.join(this.targetDir, '.weave', 'architecture', '.gitignore'),
       ];
       const unique = [...new Set(touched.map((p) => path.relative(this.targetDir, p).replace(/\\/g, '/')))];
       const chunkSize = 50;

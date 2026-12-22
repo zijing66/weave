@@ -25,7 +25,7 @@
  */
 import { execSync } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,6 +109,26 @@ export function prebuildDirsToPrune(dirNames, keep) {
  * 在 pack 前就报出来，而不是装完运行时才 ERR_MODULE_NOT_FOUND。
  * 返回缺失路径列表（相对包根）。
  */
+export function assertNoProviderInUmbrella(stageDir) {
+  const banned = [
+    path.join(stageDir, 'node_modules', '@weavecode', 'weave-provider-typescript'),
+    path.join(stageDir, 'node_modules', 'typescript'),
+  ];
+  for (const dir of banned) {
+    if (existsSync(dir)) throw new Error(`umbrella bundle must not contain ${path.relative(stageDir, dir)}`);
+  }
+  const umbrellaManifest = path.join(stageDir, 'package.json');
+  if (existsSync(umbrellaManifest)) {
+    const pkg = JSON.parse(readFileSync(umbrellaManifest, 'utf8'));
+    for (const name of Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.bundleDependencies ? Object.fromEntries(pkg.bundleDependencies.map((n) => [n, true])) : {}) })) {
+      if (name === 'typescript' || name.startsWith('@weavecode/weave-provider-')) {
+        throw new Error(`umbrella bundle must not declare ${name}`);
+      }
+    }
+  }
+  return true;
+}
+
 export function manifestGaps(manifest, pkgDir, names = ['main', 'types']) {
   const refs = [];
   for (const key of names) {
@@ -301,6 +321,7 @@ export async function packWeaveTgz({ skipBuild = false } = {}) {
   const pruned = await pruneStaged(path.join(stage, 'node_modules'));
   console.log(`
 pruned ${pruned} non-runtime entries (.map / demo / test)`);
+  assertNoProviderInUmbrella(stage);
 
   // Windows: spawning 'npm.cmd' without a shell is refused outright
   // (CVE-2024-27980 guard), so this one call goes through a shell — as a

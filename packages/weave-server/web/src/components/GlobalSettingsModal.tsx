@@ -6,6 +6,7 @@ import {
   Clock,
   FileCode,
   Globe,
+  Network,
   Monitor,
   SlidersHorizontal,
   Sparkles,
@@ -23,9 +24,11 @@ import { GlobalSessionsSection } from './settings/GlobalSessionsSection';
 import { GlobalPetSection } from './settings/GlobalPetSection';
 import { GlobalAiSection } from './settings/GlobalAiSection';
 import { useGlobalSettings } from './settings/use-global-settings';
+import { GlobalArchitectureSection } from './settings/GlobalArchitectureSection';
 
 const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
   { id: 'processInject', key: 'processInject.title', icon: SlidersHorizontal },
+  { id: 'architecture', key: 'catbar.architecture', icon: Network },
   { id: 'preview', key: 'settings.sectionPreview', icon: Monitor },
   { id: 'sessions', key: 'settings.sectionSessions', icon: Clock },
   { id: 'pet', key: 'settings.sectionPet', icon: Cat },
@@ -147,6 +150,8 @@ export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSet
                 builtins={processInjectBuiltins ?? []}
               />
             </SettingsSection>
+
+            <GlobalArchitectureSection settings={settings} setSettings={setSettings} dirty={dirtySections.has('architecture')} />
 
             <GlobalPreviewSection settings={settings} setSettings={setSettings} dirty={dirtySections.has('preview')} />
 

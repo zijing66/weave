@@ -233,6 +233,8 @@ export interface WeaveServerDeps {
   pluginSurface?: PluginSurface;
   /** dashboard 平面认证（见 auth.ts）。缺省不装 = 开放（存量测试口径），生产由 start/dev-entry 装配。 */
   auth?: AuthService;
+  /** Architecture analysis service; optional so unrelated tests can omit it. */
+  architecture?: import('./architecture/service.js').ArchitectureService;
   /** AI key 文件路径（测试注入）；缺省 `<local>/ai.json`（见 daemon/ai-config.ts）。 */
   aiKeyPath?: string;
   /** Decision-model key file override (tests); default `<local>/decision.json`. */

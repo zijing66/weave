@@ -11,6 +11,7 @@ import type { PluginHost, PluginManager, WeavePluginLoader } from '../hooks/plug
 import type { DataBus } from './data-bus.js';
 import type { SessionProbe } from './session-probe.js';
 import type { NarrationWatcher } from './narration-watcher.js';
+import type { ArchitectureService } from './architecture/service.js';
 import { startBuiltinMarketWatch } from '../market/builtin.js';
 import { runStartupLifecycle } from './startup-lifecycle.js';
 import { loadAllPlugins } from '../hooks/plugin-loader.js';
@@ -36,6 +37,7 @@ export interface BackgroundBootDeps {
   pluginManager: PluginManager;
   sessionProbe: SessionProbe;
   narrationWatcher: NarrationWatcher;
+  architecture?: ArchitectureService;
   startBackgroundSweepers: () => void;
 }
 
@@ -153,6 +155,12 @@ export function createBackgroundBoot(deps: BackgroundBootDeps) {
       await deps.sessionProbe.warm(sessions.list().map((s) => s.sessionId));
       dataBus.emit({ key: 'sessions' });
     });
+    if (shutdownRequested) return settleMarketWatch(null);
+    if (deps.architecture) {
+      await runBootTask('architecture-recovery', async () => {
+        await deps.architecture!.recoverOnBoot();
+      });
+    }
     if (shutdownRequested) return settleMarketWatch(null);
     await runBootTask('narration-watcher', () => {
       deps.narrationWatcher.start();

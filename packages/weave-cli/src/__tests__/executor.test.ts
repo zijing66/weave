@@ -129,21 +129,22 @@ describe('executeInit', () => {
 
   // ---- Step 10（2026-11-13 无污染裁决）：生成目录免登记全走 info/exclude，
   // 新装不再写嵌套 .gitignore（它本身是待提交项）----
-  it('writes no nested .gitignore; generated dirs go to .git/info/exclude', async () => {
+  it('writes no nested .claude/.gitignore; runtime state goes to .git/info/exclude', async () => {
     await mkdir(path.join(tmpDir, '.git'), { recursive: true });
 
     await executeInit({ ...BASE_OPTIONS, targetDir: tmpDir });
-    for (const dir of ['.claude', '.weave']) {
-      await expect(readFile(path.join(tmpDir, dir, '.gitignore'), 'utf-8')).rejects.toThrow();
-    }
+    await expect(readFile(path.join(tmpDir, '.claude', '.gitignore'), 'utf-8')).rejects.toThrow();
+    expect(await readFile(path.join(tmpDir, '.weave', 'architecture', '.gitignore'), 'utf-8')).toContain('cache/');
+    await expect(readFile(path.join(tmpDir, '.weave', '.gitignore'), 'utf-8')).rejects.toThrow();
     const exclude = await readFile(path.join(tmpDir, '.git', 'info', 'exclude'), 'utf-8');
-    // 2026-11-27 收窄：.claude/ 内容是可提交资产，不整目录排除
+    // .claude/ 内容是可提交资产，不整目录排除；.weave 运行态细粒度排除
     expect(exclude).not.toContain('.claude/');
-    expect(exclude).toContain('.weave/');
-    expect(exclude).not.toContain('.weave/token');
+    expect(exclude).not.toContain('\n.weave/\n');
+    expect(exclude).toContain('.weave/token');
+    expect(exclude).toContain('.weave/architecture/cache/');
   });
 
-  it('keeps a user-edited nested .gitignore (narrow exceptions survive re-init)', async () => {
+  it('migrates a generated legacy .weave/.gitignore to allow architecture/ commits', async () => {
     await mkdir(path.join(tmpDir, '.git'), { recursive: true });
     const edited = '# weave — generated; do not commit\n*\n!.gitignore\n!plugins/\n!plugins/**\n';
     const nested = path.join(tmpDir, '.weave');
@@ -151,7 +152,19 @@ describe('executeInit', () => {
     await writeFile(path.join(nested, '.gitignore'), edited);
 
     await executeInit({ ...BASE_OPTIONS, targetDir: tmpDir });
-    expect(await readFile(path.join(nested, '.gitignore'), 'utf-8')).toBe(edited);
+    const migrated = await readFile(path.join(nested, '.gitignore'), 'utf-8');
+    expect(migrated).toBe(edited + '!architecture/\n!architecture/**\n');
+  });
+
+  it('keeps a custom .weave/.gitignore untouched', async () => {
+    await mkdir(path.join(tmpDir, '.git'), { recursive: true });
+    const custom = '# mine\n*\n!.gitignore\n!my-notes.md\n';
+    const nested = path.join(tmpDir, '.weave');
+    await mkdir(nested, { recursive: true });
+    await writeFile(path.join(nested, '.gitignore'), custom);
+
+    await executeInit({ ...BASE_OPTIONS, targetDir: tmpDir });
+    expect(await readFile(path.join(nested, '.gitignore'), 'utf-8')).toBe(custom);
   });
 
   it('still never creates or touches the root .gitignore', async () => {

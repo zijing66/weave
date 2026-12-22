@@ -20,7 +20,9 @@ const excludeOf = async (repo = tmpDir): Promise<string> =>
 describe('excludeEntries', () => {
   it('lists weave runtime state only — harness dirs stay visible to the user', () => {
     const entries = excludeEntries();
-    expect(entries).toContain('.weave/');
+    expect(entries).toContain('.weave/token');
+    expect(entries).toContain('.weave/architecture/cache/');
+    expect(entries).not.toContain('.weave/');
     expect(entries).toContain('CLAUDE.local.md');
     expect(entries).toContain('AGENTS.override.md');
     // 2026-11-27 收窄裁决：.claude/.codex 里的 skills/commands 是可提交资产，
@@ -78,7 +80,7 @@ describe('ensureGitExcludes', () => {
     const text = await excludeOf();
     expect(text.startsWith('user rule\n')).toBe(true);
     expect(text.endsWith('trailing\n')).toBe(true);
-    expect(text).toContain('.weave/'); // 段内已换成当前名单
+    expect(text).toContain('.weave/token'); // 段内已换成当前名单
   });
 
   it('upgrades a legacy block in place (whole-dir lines narrowed, user content kept)', async () => {
@@ -88,7 +90,7 @@ describe('ensureGitExcludes', () => {
     await ensureGitExcludes(tmpDir);
     const text = await excludeOf();
     expect(text.startsWith('user rule\n\n')).toBe(true); // 用户内容原样
-    expect(text).toContain('.weave/');
+    expect(text).toContain('.weave/token');
     expect(text).not.toContain('.claude/'); // 旧整目录行被替换
     expect(text.endsWith('# weave:end\n')).toBe(true); // 块后无残留
   });

@@ -8,4 +8,5 @@ export type GlobalDirtySections =
   | 'pet'
   | 'federation'
   | 'ai'
-  | 'export';
+  | 'export'
+  | 'architecture';

@@ -1,0 +1,132 @@
+import { useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import { registerInvalidator } from '@/lib/sse';
+
+export const architectureKeys = {
+  all: (projectId: number) => ['architecture', projectId] as const,
+  overview: (projectId: number, workspaceId = 'baseline') => ['architecture', 'overview', projectId, workspaceId] as const,
+  status: (projectId: number) => ['architecture', 'status', projectId] as const,
+  providers: (projectId: number) => ['architecture', 'providers', projectId] as const,
+  composition: (projectId: number, area: string, color: string, depth: number) =>
+    ['architecture', 'composition', projectId, 'baseline', area, color, depth] as const,
+  dependencies: (projectId: number, groupBy: string, relation: string, direction: string) =>
+    ['architecture', 'dependencies', projectId, 'baseline', groupBy, relation, direction] as const,
+  review: (projectId: number, status: string, type: string) =>
+    ['architecture', 'review', projectId, status, type] as const,
+  proposal: (projectId: number, proposalId: string) => ['architecture', 'proposal', projectId, proposalId] as const,
+  rules: (projectId: number) => ['architecture', 'rules', projectId] as const,
+  exceptions: (projectId: number) => ['architecture', 'exceptions', projectId] as const,
+};
+
+export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: architectureKeys.overview(projectId ?? 0),
+    queryFn: () => api.getArchitectureOverview(projectId!),
+    enabled: projectId !== null && options.enabled !== false,
+    staleTime: 5000,
+    retry: false,
+  });
+}
+
+export function useArchitectureStatus(projectId: number | null, options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: architectureKeys.status(projectId ?? 0),
+    queryFn: () => api.getArchitectureStatus(projectId!),
+    enabled: projectId !== null && options.enabled !== false,
+    staleTime: 5000,
+    retry: false,
+  });
+}
+
+export function useArchitectureProviders(projectId: number | null) {
+  return useQuery({
+    queryKey: architectureKeys.providers(projectId ?? 0),
+    queryFn: () => api.getArchitectureProviders(projectId!),
+    enabled: projectId !== null,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export function useArchitectureComposition(
+  projectId: number | null,
+  area: string,
+  color: string,
+  depth: number,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: architectureKeys.composition(projectId ?? 0, area, color, depth),
+    queryFn: () => api.getArchitectureComposition(projectId!, { area, color, depth }),
+    enabled: projectId !== null && enabled,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export function useArchitectureDependencies(
+  projectId: number | null,
+  groupBy: 'module' | 'package',
+  relation: string,
+  direction: string,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: architectureKeys.dependencies(projectId ?? 0, groupBy, relation, direction),
+    queryFn: () => api.getArchitectureDependencies(projectId!, { groupBy, relation: relation || undefined, direction }),
+    enabled: projectId !== null && enabled,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export function useArchitectureReview(projectId: number | null, status: string, type: string) {
+  return useQuery({
+    queryKey: architectureKeys.review(projectId ?? 0, status, type),
+    queryFn: () => api.getArchitectureReview(projectId!, { status: status === 'all' ? undefined : status, type: type === 'all' ? undefined : type }),
+    enabled: projectId !== null,
+    staleTime: 5000,
+    retry: false,
+  });
+}
+
+export function useArchitectureProposal(projectId: number | null, proposalId: string | null) {
+  return useQuery({
+    queryKey: architectureKeys.proposal(projectId ?? 0, proposalId ?? ''),
+    queryFn: () => api.getArchitectureProposal(projectId!, proposalId!),
+    enabled: projectId !== null && proposalId !== null,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+export function useArchitectureRules(projectId: number | null) {
+  return useQuery({
+    queryKey: architectureKeys.rules(projectId ?? 0),
+    queryFn: () => api.getArchitectureRules(projectId!),
+    enabled: projectId !== null,
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export function useArchitectureExceptions(projectId: number | null, includeInactive = true) {
+  return useQuery({
+    queryKey: architectureKeys.exceptions(projectId ?? 0),
+    queryFn: () => api.getArchitectureExceptions(projectId!, { includeInactive }),
+    enabled: projectId !== null,
+    staleTime: 5000,
+    retry: false,
+  });
+}
+
+export function useArchitectureInvalidator(projectId: number | null) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (projectId === null) return;
+    return registerInvalidator('architecture', () => {
+      void queryClient.invalidateQueries({ queryKey: ['architecture'] });
+    });
+  }, [projectId, queryClient]);
+}

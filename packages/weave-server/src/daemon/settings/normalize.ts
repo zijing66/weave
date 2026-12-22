@@ -9,6 +9,7 @@ import { normalizePreview } from './preview.js';
 import { normalizeProcessInject } from './process-inject.js';
 import {
   DEFAULT_AUTO_REVIVE_SETTINGS,
+  DEFAULT_ARCHITECTURE_SETTINGS,
   DEFAULT_BACKUP_SETTINGS,
   DEFAULT_EVENTS_SETTINGS,
   DEFAULT_EXTENSIONS_SETTINGS,
@@ -21,6 +22,7 @@ import {
   DEFAULT_STARTUP_SETTINGS,
   resolveLocale,
   type AiSettings,
+  type ArchitectureSettings,
   type AutoReviveReason,
   type AutoReviveSettings,
   type BackupSettings,
@@ -115,6 +117,65 @@ function normalizeBackup(raw: unknown): BackupSettings {
       (obj.retentionDays as number) <= 365
         ? (obj.retentionDays as number)
         : DEFAULT_BACKUP_SETTINGS.retentionDays,
+  };
+}
+
+function normalizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const value = item.trim();
+    if (!value) continue;
+    seen.add(value);
+    if (seen.size >= 100) break;
+  }
+  return [...seen];
+}
+
+function normalizePositiveInt(raw: unknown, fallback: number): number {
+  return Number.isInteger(raw) && (raw as number) > 0 ? (raw as number) : fallback;
+}
+
+function normalizeArchitecture(raw: unknown): ArchitectureSettings {
+  const obj = (raw ?? {}) as Partial<ArchitectureSettings>;
+  const cache = (obj.cache ?? {}) as Partial<ArchitectureSettings['cache']>;
+  const providers = (obj.providers ?? {}) as Partial<ArchitectureSettings['providers']>;
+  const review = (obj.semanticReview ?? {}) as Partial<ArchitectureSettings['semanticReview']>;
+  const hook = (obj.hookContext ?? {}) as Partial<ArchitectureSettings['hookContext']>;
+  const d = DEFAULT_ARCHITECTURE_SETTINGS;
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : d.enabled,
+    cache: {
+      location: cache.location === 'global' ? 'global' : 'project',
+      analysisMaxBytes: normalizePositiveInt(cache.analysisMaxBytes, d.cache.analysisMaxBytes),
+    },
+    providers: {
+      extraPaths: normalizeStringList(providers.extraPaths),
+      extraPackages: normalizeStringList(providers.extraPackages),
+      disabled: normalizeStringList(providers.disabled),
+    },
+    semanticReview: {
+      enabled: typeof review.enabled === 'boolean' ? review.enabled : d.semanticReview.enabled,
+      sendSourceSnippets:
+        typeof review.sendSourceSnippets === 'boolean'
+          ? review.sendSourceSnippets
+          : d.semanticReview.sendSourceSnippets,
+      maxCharsPerFile: normalizePositiveInt(review.maxCharsPerFile, d.semanticReview.maxCharsPerFile),
+      maxFilesPerRun: normalizePositiveInt(review.maxFilesPerRun, d.semanticReview.maxFilesPerRun),
+      maxCharsPerRun: normalizePositiveInt(review.maxCharsPerRun, d.semanticReview.maxCharsPerRun),
+      timeoutMs: normalizePositiveInt(review.timeoutMs, d.semanticReview.timeoutMs),
+      maxRunsPerHour: normalizePositiveInt(review.maxRunsPerHour, d.semanticReview.maxRunsPerHour),
+      cacheTtlMs: normalizePositiveInt(review.cacheTtlMs, d.semanticReview.cacheTtlMs),
+      promptVersion:
+        typeof review.promptVersion === 'string' && review.promptVersion.trim()
+          ? review.promptVersion.trim()
+          : d.semanticReview.promptVersion,
+    },
+    hookContext: {
+      enabled: typeof hook.enabled === 'boolean' ? hook.enabled : d.hookContext.enabled,
+      maxChars: normalizePositiveInt(hook.maxChars, d.hookContext.maxChars),
+    },
   };
 }
 
@@ -218,5 +279,6 @@ export function mergeDefaults(raw: unknown): DaemonSettings {
     terminalFocus: normalizeTerminalFocus(obj.terminalFocus),
     preview: normalizePreview(obj.preview),
     processInject: normalizeProcessInject(obj.processInject),
+    architecture: normalizeArchitecture(obj.architecture),
   };
 }

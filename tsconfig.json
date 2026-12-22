@@ -6,6 +6,7 @@
     { "path": "packages/weave-harness" },
     { "path": "packages/transcript-store" },
     { "path": "packages/weave-server" },
-    { "path": "packages/weave-cli" }
+    { "path": "packages/weave-cli" },
+    { "path": "packages/weave-provider-typescript" }
   ]
 }

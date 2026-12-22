@@ -17,6 +17,7 @@ import {
 import { countEffectiveSkills } from '@/lib/skill-stats';
 import { pluginEffective } from '@/hooks/use-asset-mutations';
 import type { CategoryBarData } from '@/components/CategoryBar';
+import { useArchitectureOverview } from '@/components/architecture/use-architecture-queries';
 
 export interface DrawerSkill {
   name: string;
@@ -90,6 +91,12 @@ export function useDashboardCategory({
     [globalSkillGroups, pluginRows],
   );
 
+  const architectureOverview = useArchitectureOverview(globalMode ? null : (selected?.id ?? null));
+  const architectureCounts = {
+    architecture: architectureOverview.data?.counts.modules ?? 0,
+    architecturePending: architectureOverview.data?.health?.pendingProposals ?? 0,
+  };
+
   const categoryData = useMemo<CategoryBarData>(() => {
     // 无 project 档的 harness MCP 行属机器级，两个视图都计数（其页签
     // 两视图可见）；判据 = 行随身带的 installScopes（§4 收编：不再点名 harness）。
@@ -117,6 +124,8 @@ export function useDashboardCategory({
         hooksRules: hookRules.length,
         sessions: allSessions?.length ?? 0,
         orchestrations: orchestrations.length,
+        architecture: 0,
+        architecturePending: 0,
       };
     }
     const otherCount = assets.filter((a) => a.category !== 'skill' && a.category !== 'mcp').length;
@@ -141,6 +150,7 @@ export function useDashboardCategory({
       sessions: (allSessions ?? []).filter((s) => s.projectId === selected?.id).length,
       // 项目编排 = 起点在该项目的那些（与画布的服务端过滤同口径）。
       orchestrations: orchestrations.filter((o) => o.projectId === selected?.id).length,
+      ...architectureCounts,
     };
   }, [globalMode, globalSkillGroups, mcpRows, updates, assets, globalAssets, assetCounts, pluginRows, effectiveGlobalSkills, statuslineSource, hookRules, selected, allSessions, orchestrations]);
 
