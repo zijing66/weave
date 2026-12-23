@@ -242,12 +242,49 @@ export async function peekCachedIndex(
   return null;
 }
 
-/** 搜索路窥视：独立 LRU + git 指纹短验，miss 返回 null（绝不触发重建）。 */
+function rememberSearch(projectId: number, index: FileIndex): void {
+  searchCache.delete(projectId);
+  searchCache.set(projectId, { index, checkedAt: Date.now() });
+  while (searchCache.size > SEARCH_CACHE_MAX) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest === undefined) break;
+    searchCache.delete(oldest);
+  }
+}
+
+/** 搜索路后台刷新：旧账先端，重建完换成新账（在飞去重、限并发，免得一次搜索同时重建十几个项目）。 */
+const SEARCH_REFRESH_CONCURRENCY = 2;
+const searchRefreshing = new Set<number>();
+const searchRefreshQueue: Array<{ projectId: number; root: string }> = [];
+function pumpSearchRefresh(): void {
+  while (searchRefreshing.size < SEARCH_REFRESH_CONCURRENCY && searchRefreshQueue.length > 0) {
+    const job = searchRefreshQueue.shift()!;
+    if (searchRefreshing.has(job.projectId)) continue;
+    searchRefreshing.add(job.projectId);
+    void projectFileIndex(job.projectId, job.root)
+      .then((index) => {
+        if (index.root === job.root) rememberSearch(job.projectId, index);
+      })
+      .catch(() => {})
+      .finally(() => {
+        searchRefreshing.delete(job.projectId);
+        pumpSearchRefresh();
+      });
+  }
+}
+function refreshSearchIndex(projectId: number, root: string): void {
+  if (searchRefreshing.has(projectId) || searchRefreshQueue.some((j) => j.projectId === projectId)) return;
+  searchRefreshQueue.push({ projectId, root });
+  pumpSearchRefresh();
+}
+
+/** 搜索路窥视：有快照就先端出去，指纹/年纪不符在后台重建换新账；从没建过返回 null。 */
 export async function peekSearchIndex(
   projectId: number,
   root: string,
   opts: { maxStaleMs?: number } = {},
 ): Promise<FileIndex | null> {
+  const maxStale = opts.maxStaleMs ?? INDEX_MAX_STALE_MS;
   const hit = searchCache.get(projectId);
   if (hit && hit.index.root === root) {
     if (Date.now() - hit.checkedAt < SEARCH_STAMP_CHECK_MS) {
@@ -261,24 +298,32 @@ export async function peekSearchIndex(
       searchCache.set(projectId, hit);
       return hit.index;
     }
-    searchCache.delete(projectId);
+    refreshSearchIndex(projectId, root);
+    return hit.index;
   } else if (hit) {
     searchCache.delete(projectId);
   }
-  const maxStale = opts.maxStaleMs ?? INDEX_MAX_STALE_MS;
   const snap = await readSnapshot(projectId, root);
-  if (snap && Date.now() - snap.at < maxStale && (await gitStamp(root)) === snap.stamp) {
-    const index = hydrateIndex(snap);
-    searchCache.delete(projectId);
-    searchCache.set(projectId, { index, checkedAt: Date.now() });
-    while (searchCache.size > SEARCH_CACHE_MAX) {
-      const oldest = searchCache.keys().next().value;
-      if (oldest === undefined) break;
-      searchCache.delete(oldest);
-    }
-    return index;
+  if (!snap) return null;
+  const index = hydrateIndex(snap);
+  rememberSearch(projectId, index);
+  if (Date.now() - snap.at >= maxStale || (await gitStamp(root)) !== snap.stamp) {
+    refreshSearchIndex(projectId, root);
   }
-  return null;
+  return index;
+}
+
+/** 搜索路取索引：有快照先端（旧账后台刷新），从没建过才现建；建不出来抛错。 */
+export async function searchIndexFor(
+  projectId: number,
+  root: string,
+  opts: { maxStaleMs?: number } = {},
+): Promise<FileIndex> {
+  const peeked = await peekSearchIndex(projectId, root, opts);
+  if (peeked) return peeked;
+  const index = await projectFileIndex(projectId, root);
+  rememberSearch(projectId, index);
+  return index;
 }
 
 /**

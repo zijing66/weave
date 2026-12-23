@@ -17,6 +17,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 - **Provider 开发热重载与调试**：Provider 入口指纹进入快照/分析缓存键，改代码不升版本也会失效旧缓存；架构设置新增 `providers.devWatch`（默认关），监听额外路径 Provider 产物并防抖触发全量重建；`WEAVE_PROVIDER_INSPECT` 透传 Node inspector；新增 `weave arch providers probe --project <path> --file <file>` 单文件调试；TypeScript Provider 增加 `dev` 编译 watch 脚本。
 - **架构工作区与健康/MCP 扩展（M4/M5）**：支持会话 worktree workspace 独立索引与相对 baseline 变更记录、A/B 比较与 Merge Preview（不改 git）、Workspaces 视图；新增可解释健康指标 `/health` 与 Overview HealthPanel、React Flow Architecture Map（关系过滤/Inspector/表格回落）与 Composition 联动；`weave arch check`（strict/strict-evidence/changed）与幂等 `weave arch hook install|uninstall`；MCP `weave-architecture` 扩至 12 个工具（新增 check/propose_change/dependencies/evidence/analyze_impact/provider_status/compare_workspaces）；新增 LSP/SCIP 适配层与 Python Provider；Runtime Evidence 显式授权通道（默认关）；Hook 上下文注入与语义审查 decision 预筛；审计成效（schema v4 审计记录、`/audit-outcomes`、Overview 审计成效卡片与 `/health` 新指标：Hook 拦截次数与代码修正率；pre-commit hook 需重跑 `weave arch hook install` 以标记 hook 来源）。
 - **daemon 启动日志树**：启动日志改为生命周期树（`--start: 开始` → `prepare` / `listen` / `background` 各阶段及子节点，节点带自身耗时与累计耗时），启动期普通日志统一收成 `[weave-log]:` 行，后台就绪/降级后收尾为 `--ready` / `--degraded`；dev 与生产入口共用同一实现，旧的 `[dev-timing]` 线性打点退役。
+- **daemon 启动加速**：tracker seed 的 `recentBySessions` 改异步分片让出主线程，`SessionProbe.warm` 有界并发预热转录尾部；plugins 之后的独立后台任务（内置仓热更新、探针预热、架构恢复、旁白监视、清扫器注册）改并发执行，首轮会话/statusline 缓存清扫延后 10s；启动树补默认 skill 逐包、插件根分组与脚手架阶段子节点耗时。
 - **架构智能（M3）**：新增修改上下文与静态影响分析 REST（字符预算裁剪、知识状态/证据等级标注、直接/传递/推断分离、规则风险与测试覆盖）；AI 语义审查异步任务（队列/取消/缓存/脱敏/预算，默认不外发源码，只产 `inferred` 待审提案，未配置返回 `semantic-review-unavailable`）；新增内置 MCP `weave-architecture`（5 个只读工具）；总览与知识审阅页提供语义审查触发入口。
 - **会话 recap 顶部跑马灯**：新增 `recap` 能力槽；claude 自动读取转录最近一条 `away_summary` 并剥掉 `/config` 提示后缀，经 `GET /sessions/:id/recap` 与 `recap.updated` SSE 下发；气泡区顶部以浮层单行跑马灯展示最新一条（中文标签 `※ 回顾:`，不挤占气泡布局、无回顾不占位），点击展开完整多行、点外部收起。其他 harness 实现 `RecapSurface` 即可接入。
 - **MCP Apps 实时卡片宿主**：对话里的 MCP App widget 支持标准 MCP Apps JSON-RPC 桥（`ui/initialize` / `tools/call` / `ui/notifications/*`，协议 `2026-01-26`），保留既有 `window.openai` 与 `widget-*` 兼容；解析 `_meta.ui.cardTools` 授权卡片工具调用、把资源 `_meta.ui.csp.connectDomains` 写入 iframe CSP；修复 Claude 转录下划线工具名与 MCP server 点号工具名的匹配。**实时卡片移入右侧固定面板**：顶部浏览器式一级 tab（会话活动 / 实时卡片，动态显示活动与卡片数量），实时卡片 tab 内再开多枚卡片页签（`server / tool` 标题，超宽时跑马灯滚动；可关闭、同一时刻只挂一枚 iframe）；气泡只保留「实时卡片」 cyan tag（点击可打开右栏卡片）与过滤栏活动按钮/右栏 tab 共用的会话活动、实时卡片数量 tag（活跃/非空着色，空闲置灰），旧的卡内展开/懒挂载逻辑移除。验证目标会话 `MCP服务验证-176`（`vxdock-176` 串口 realtime 卡片）：iframe 初始化、`serial.channels.list` 等工具调用与 CSP `ws://…:3912x` 放行均通过。
@@ -28,6 +29,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **全局搜索文件名路跳过项目**：索引快照过龄或 git 指纹变化时不再整项目跳过，改为先返回旧账并在后台增量刷新；从没建过索引的项目现建；只有构建失败的项目才计入「未建索引，已跳过」。
 - **会话弹窗气泡文字无法选定复制**：分屏容器 `PaneLayoutGrid` 不再常驻 `select-none`，只在拖动分隔条/拖拽 pane 时禁选，弹窗内对话气泡恢复正常划选与复制。
 - **recap 在对话流里重复显示为「子代理返回」气泡**：claude 生成 away summary 时附带一条内部摘要子代理的 `SubagentStop`（`agent_type` 为空串），前端不再把它渲染成子代理返回气泡，只保留顶部回顾条。
 - **进程注入 hook 破坏 `promisify(execFile)` 返回值**：注入 hook 包装 `child_process.execFile` 时丢失 `util.promisify.custom`，导致 Node 24 下 `promisify(execFile)` 解析为 stdout 字符串而非 `{stdout, stderr}`（worktree 并回/路由等调用方拿不到 stdout）；已保留自定义 promisify 并补回归测试。

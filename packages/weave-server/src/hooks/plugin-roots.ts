@@ -5,6 +5,7 @@ import type { LibraryRepository } from '../repositories/libraries.js';
 import { marketLibraryRoots } from '../market/resolve.js';
 import { discoverToolkitSources } from './toolkit-scan.js';
 import type { LoadedPluginInfo } from './plugin-types.js';
+import type { BootScope } from '../daemon/boot-tree.js';
 
 /** 根登记只需要 loader 的两个扫描入口（测试可注入替身）。 */
 export interface PluginRootLoader {
@@ -24,8 +25,11 @@ export async function registerPluginRoots(
   loader: PluginRootLoader,
   deps: { libraries?: Pick<LibraryRepository, 'list'> },
   projects: ReadonlyArray<{ id: number; path: string }>,
+  tree?: BootScope,
 ): Promise<LoadedPluginInfo[]> {
   const loaded: LoadedPluginInfo[] = [];
+  const timed = async <T>(name: string, label: string, fn: () => Promise<T>): Promise<T> =>
+    tree ? tree.node(name, label, fn) : fn();
 
   // 批 10：工具包深度根（内置 + 市场）——weave 成分走本加载器，天然停用待开关。
   const toolkitSources = discoverToolkitSources();
@@ -35,31 +39,43 @@ export async function registerPluginRoots(
     }
   }
   const seenRoots = new Set<string>(); // 幂等：同根只装一次
-  for (const source of toolkitSources) {
-    const key = path.resolve(source.root);
-    if (seenRoots.has(key)) continue;
-    seenRoots.add(key);
-    loaded.push(
-      ...(await loader.loadToolkitRoot(
-        source.root,
-        source.provenance === 'builtin' ? 'builtin' : 'user',
-        null,
-      )),
-    );
-  }
+  await timed('plugin-toolkit-roots', '工具包扫描根', async () => {
+    for (const source of toolkitSources) {
+      const key = path.resolve(source.root);
+      if (seenRoots.has(key)) continue;
+      seenRoots.add(key);
+      loaded.push(
+        ...(await loader.loadToolkitRoot(
+          source.root,
+          source.provenance === 'builtin' ? 'builtin' : 'user',
+          null,
+        )),
+      );
+    }
+  });
 
   // 内置规则包随 `@weavecode/templates` 的仓发货，启动时落地到数据目录
   // （见 market/builtin.ts 的 ensureBuiltinMarket）。
-  loaded.push(...(await loader.loadRoot(builtinRulesDir(getDataRoot()), 'builtin', null)));
-  loaded.push(...(await loader.loadRoot(getPluginsDir(), 'user', null)));
-  for (const project of projects) {
-    loaded.push(
-      ...(await loader.loadRoot(
-        path.join(project.path, '.weave', 'plugins'),
-        'project',
-        project.id,
-      )),
-    );
-  }
+  loaded.push(
+    ...(await timed('plugin-builtin-rules', '内置规则包', () =>
+      loader.loadRoot(builtinRulesDir(getDataRoot()), 'builtin', null),
+    )),
+  );
+  loaded.push(
+    ...(await timed('plugin-global-plugins', '全局插件', () =>
+      loader.loadRoot(getPluginsDir(), 'user', null),
+    )),
+  );
+  await timed('plugin-project-roots', '项目插件根', async () => {
+    for (const project of projects) {
+      loaded.push(
+        ...(await loader.loadRoot(
+          path.join(project.path, '.weave', 'plugins'),
+          'project',
+          project.id,
+        )),
+      );
+    }
+  });
   return loaded;
 }

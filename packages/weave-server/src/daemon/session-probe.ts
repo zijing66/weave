@@ -592,15 +592,23 @@ export class SessionProbe {
     return next;
   }
 
-  /** 启动后台预热：分块让出事件循环，把列表会用到的转录事实先读进缓存。 */
+  /** 启动后台预热：有界并发读转录尾部，分块让出事件循环，把列表会用到的转录事实先读进缓存。 */
   async warm(sessionIds: readonly string[], chunkSize = 20): Promise<void> {
-    let n = 0;
-    for (const id of sessionIds) {
-      const path = this.pathOf(id);
-      if (path) await this.warmOne(id, path);
-      n++;
-      if (n % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));
-    }
+    let next = 0;
+    let done = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const index = next++;
+        if (index >= sessionIds.length) return;
+        const id = sessionIds[index]!;
+        const path = this.pathOf(id);
+        if (path) await this.warmOne(id, path);
+        done++;
+        if (done % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    };
+    const concurrency = Math.min(4, sessionIds.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
   }
 
   private async warmOne(sessionId: string, path: string): Promise<void> {

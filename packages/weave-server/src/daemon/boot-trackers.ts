@@ -78,12 +78,12 @@ export function createDaemonTrackers(deps: DaemonTrackerDeps) {
   // 挪到 setImmediate 让出启动同步路径，ingest 经 seedGate 等它跑完再处理
   // （不重放/新事件交错）。
   const seedGate = new Promise<void>((resolve) => setImmediate(resolve))
-    .then(() => {
-      const seedRows = hookEvents.recentBySessions(
+    .then(async () => {
+      const seedRows = await hookEvents.recentBySessions(
         hookSessions.list().map((s) => s.sessionId),
         50,
       );
-      return Promise.all([
+      await Promise.all([
         questionTracker.seedFromDb(seedRows),
         activityTracker.seedFromDb(seedRows),
       ]);

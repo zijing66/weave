@@ -4,7 +4,7 @@ import path from 'node:path';
 import { rgPath } from '@vscode/ripgrep';
 import { isHarness, type Harness } from '@weavecode/core';
 import { projectInScope } from '../caller-scope.js';
-import { matchPaths, peekSearchIndex } from '../project-files.js';
+import { matchPaths, searchIndexFor, type FileIndex } from '../project-files.js';
 import type { WeaveServerDeps } from '../server.js';
 import type { ParsedQuery } from '../search-query.js';
 import type { GroupSink } from '../search-session.js';
@@ -491,8 +491,10 @@ export async function runFilesGroup(
   const main = parsed.text;
   const perProject = await Promise.all(
     allowedProjects.map(async (p) => {
-      const index = await peekSearchIndex(p.id, p.path, { maxStaleMs: FILE_INDEX_MAX_STALE_MS });
-      if (!index) {
+      let index: FileIndex;
+      try {
+        index = await searchIndexFor(p.id, p.path, { maxStaleMs: FILE_INDEX_MAX_STALE_MS });
+      } catch {
         return { projectId: p.id, skipped: true, hits: [] as SearchFileHit[], total: 0, capped: false, truncated: false };
       }
       const res = await matchPaths(index, main, opts.perProjectLimit, '');

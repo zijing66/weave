@@ -354,7 +354,7 @@ describe('QuestionTracker 状态机', () => {
     expect(seen).toEqual([SESSION, SESSION]);
   });
 
-  it('seedFromDb 重放重建不广播 onPending（重建不是新发生）', () => {
+  it('seedFromDb 重放重建不广播 onPending（重建不是新发生）', async () => {
     events.insert({
       projectId,
       source: 'claude',
@@ -368,7 +368,7 @@ describe('QuestionTracker 状态机', () => {
       hookEvents: events,
       onPending: (e) => seen.push(e.sessionId),
     });
-    t2.seedFromDb();
+    await t2.seedFromDb();
     expect(seen).toEqual([]);
     expect(t2.get(SESSION)).not.toBeNull();
   });
@@ -400,7 +400,7 @@ describe('QuestionTracker 状态机', () => {
     expect(tracker.snapshot()).toHaveLength(0);
   });
 
-  it('seedFromDb：重放最近事件窗口重建待答面（含已答的中间事件）', () => {
+  it('seedFromDb：重放最近事件窗口重建待答面（含已答的中间事件）', async () => {
     const insert = (p: NormalizedHookPayload): void => {
       events.insert({
         projectId,
@@ -414,7 +414,7 @@ describe('QuestionTracker 状态机', () => {
     insert(preTool('Bash', { command: 'ls' }));
     insert(preTool('AskUserQuestion', AUA_INPUT)); // 挂起中（最后一条）
     const fresh = new QuestionTracker({ sessions, hookEvents: events });
-    fresh.seedFromDb();
+    await fresh.seedFromDb();
     const entry = fresh.get(SESSION)!;
     expect(entry).not.toBeNull();
     expect(entry.questions[0]!.question).toBe('Which library?');
@@ -422,7 +422,7 @@ describe('QuestionTracker 状态机', () => {
     // 末条是 PostToolUse（答完了）→ 重放后无待答
     insert(postTool('AskUserQuestion'));
     const settled = new QuestionTracker({ sessions, hookEvents: events });
-    settled.seedFromDb();
+    await settled.seedFromDb();
     expect(settled.get(SESSION)).toBeNull();
   });
 

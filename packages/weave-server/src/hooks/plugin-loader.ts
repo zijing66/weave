@@ -7,6 +7,7 @@ import type { LibraryRepository } from '../repositories/libraries.js';
 import type { PluginStateRepository } from '../repositories/plugin-states.js';
 import type { HookEventBus } from './bus.js';
 import type { HookRuleRegistry } from './registry.js';
+import type { BootScope } from '../daemon/boot-tree.js';
 import { builtinToolkitRoot, discoverWeavePackDirs } from './toolkit-scan.js';
 import { PluginStore } from './plugin-store.js';
 import { loadPluginPackage } from './plugin-package.js';
@@ -323,8 +324,9 @@ export async function loadAllPlugins(
     libraries?: Pick<LibraryRepository, 'list'>;
   },
   projects: ReadonlyArray<{ id: number; path: string }>,
+  tree?: BootScope,
 ): Promise<{ loader: WeavePluginLoader; loaded: LoadedPluginInfo[] }> {
   const loader = new WeavePluginLoader(deps);
-  const loaded = await registerPluginRoots(loader, deps, projects);
+  const loaded = await registerPluginRoots(loader, deps, projects, tree);
   return { loader, loaded };
 }

@@ -134,7 +134,7 @@ describe('ActivityTracker 状态机', () => {
     expect([...tracker.shellsOf(SESSION).keys()]).toEqual(['sh1', 'sh2']);
   });
 
-  it('seedFromDb：从库里重放 background_tasks 快照', () => {
+  it('seedFromDb：从库里重放 background_tasks 快照', async () => {
     const events = new HookEventRepository(db);
     const stop = JSON.stringify(
       payload({
@@ -150,7 +150,7 @@ describe('ActivityTracker 状态机', () => {
     events.insert({ projectId: 1, source: 'claude', eventType: 'Stop', sessionId: SESSION, payload: stop });
 
     const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
-    fresh.seedFromDb();
+    await fresh.seedFromDb();
     expect(fresh.agentsOf(SESSION).get('ag9')).toMatchObject({ status: 'completed', description: 'done thing' });
     expect(fresh.shellsOf(SESSION).get('sh9')).toMatchObject({ status: 'running', command: 'npm run dev' });
   });
@@ -276,7 +276,7 @@ describe('ActivityTracker 状态机', () => {
     expect(tracker.workflowsOf(SESSION).get('wf_plain')).toMatchObject({ status: 'running' });
   });
 
-  it('seedFromDb 重放 session_crons 与 messages', () => {
+  it('seedFromDb 重放 session_crons 与 messages', async () => {
     const events = new HookEventRepository(db);
     events.insert({
       projectId: 1,
@@ -304,7 +304,7 @@ describe('ActivityTracker 状态机', () => {
       ),
     });
     const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
-    fresh.seedFromDb();
+    await fresh.seedFromDb();
     expect(fresh.cronsOf(SESSION)).toHaveLength(1);
     expect(fresh.messagesOf(SESSION)).toMatchObject([{ direction: 'out', peer: 'peer-x', ok: false }]);
   });
@@ -327,7 +327,7 @@ describe('ActivityTracker 状态机', () => {
     expect(tracker.messagesOf(SESSION)).toHaveLength(0);
   });
 
-  it('seed 重放传 created_at：消息 at 是事件真实时刻而非重放墙钟', () => {
+  it('seed 重放传 created_at：消息 at 是事件真实时刻而非重放墙钟', async () => {
     const events = new HookEventRepository(db);
     const old = '2026-12-01T02:03:04.000Z';
     events.insert({
@@ -341,7 +341,7 @@ describe('ActivityTracker 状态机', () => {
       ),
     });
     const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
-    fresh.seedFromDb();
+    await fresh.seedFromDb();
     const rows = fresh.messagesOf(SESSION);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.at).toBe(old);

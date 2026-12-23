@@ -128,20 +128,29 @@ export class StatuslineCacheSweeper {
   }
 
   /**
-   * 起定时器。同 SessionSweeper：启动即扫一轮（dev 下 tsx watch 重启周期常短于
-   * 间隔，只靠间隔的清扫器赶不上第一拍），unref 不吊住 daemon 退出。
+   * 起定时器。同 SessionSweeper：首轮可延后（启动即扫会连同 os.tmpdir 全目录
+   * 遍历一起占住主线程），定时器 unref 不吊住 daemon 退出。
    */
-  start(): NodeJS.Timeout {
-    this.sweep();
+  start(options?: { initialDelayMs?: number }): NodeJS.Timeout {
+    const delay = options?.initialDelayMs;
+    if (delay != null) {
+      const initial = setTimeout(() => this.sweep(), delay);
+      initial.unref();
+    } else {
+      this.sweep();
+    }
     const timer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
     timer.unref();
     return timer;
   }
 }
 
+/** 首轮清扫延后：启动只登记定时器，别把启动就绪拖到清扫完成。 */
+const INITIAL_SWEEP_DELAY_MS = 10_000;
+
 /** 两个 daemon 入口（start.ts / dev-entry.ts）共用的装配点——防入口漂移。 */
 export function startStatuslineCacheSweeper(): NodeJS.Timeout {
-  return new StatuslineCacheSweeper().start();
+  return new StatuslineCacheSweeper().start({ initialDelayMs: INITIAL_SWEEP_DELAY_MS });
 }
 
 function safeReaddir(dir: string): string[] {

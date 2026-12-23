@@ -204,34 +204,40 @@ export class HookEventRepository {
   /**
    * seed 重放用：预编译语句扫各会话最近 N 条事件，payload 解析一次供多个
    * tracker 共用（question 取尾部 12 条、activity 用全窗 50）。
+   * 每 4 个会话让出一拍事件循环——冷缓存下逐会话读+解析动辄数秒，不能一口气
+   * 占住主线程把启动链上的异步任务全拖住。
    */
-  recentBySessions(
+  async recentBySessions(
     sessionIds: readonly string[],
     limitPerSession: number,
-  ): Map<string, SeedEventRow[]> {
+  ): Promise<Map<string, SeedEventRow[]>> {
     const stmt = this.db.prepare(
       'SELECT source, payload, created_at FROM hook_events WHERE session_id = ? ORDER BY id DESC LIMIT ?',
     );
     const out = new Map<string, SeedEventRow[]>();
+    let scanned = 0;
     for (const sessionId of sessionIds) {
       const rows = stmt.all(sessionId, limitPerSession) as Array<{
         source: string;
         payload: string;
         created_at: string;
       }>;
-      if (rows.length === 0) continue;
-      const list: SeedEventRow[] = [];
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const row = rows[i]!;
-        let payload: NormalizedHookPayload | null = null;
-        try {
-          payload = JSON.parse(row.payload) as NormalizedHookPayload;
-        } catch {
-          payload = null;
+      if (rows.length > 0) {
+        const list: SeedEventRow[] = [];
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const row = rows[i]!;
+          let payload: NormalizedHookPayload | null = null;
+          try {
+            payload = JSON.parse(row.payload) as NormalizedHookPayload;
+          } catch {
+            payload = null;
+          }
+          list.push({ source: String(row.source), payload, createdAt: String(row.created_at) });
         }
-        list.push({ source: String(row.source), payload, createdAt: String(row.created_at) });
+        out.set(sessionId, list);
       }
-      out.set(sessionId, list);
+      scanned++;
+      if (scanned % 4 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
     }
     return out;
   }

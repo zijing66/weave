@@ -143,12 +143,17 @@ export class SessionSweeper {
     return purged;
   }
 
-  /** 起定时器。unref：定时器不吊住 daemon 退出。 */
-  start(): NodeJS.Timeout {
-    // 启动即扫一轮：首个 tick 要等完整间隔，而 dev 下 tsx watch 随文件改动
-    // 频繁重启（重启周期常短于间隔）→ 只靠间隔的清扫器永远赶不上第一拍，
-    // 存量过期行一直挂在会话列表。清理判据按 autoDeleteAt 算，起手扫安全。
-    this.sweep();
+  /** 起定时器（可把首轮延后，避免启动路径上同步清整库）。unref：定时器不吊住 daemon 退出。 */
+  start(options?: { initialDelayMs?: number }): NodeJS.Timeout {
+    // 立即扫或按 initialDelayMs 延后首轮：dev 下 tsx watch 重启周期常短于间隔，
+    // 只靠间隔赶不上第一拍；清理判据按 autoDeleteAt 算，起手扫安全。
+    const delay = options?.initialDelayMs;
+    if (delay != null) {
+      const initial = setTimeout(() => this.sweep(), delay);
+      initial.unref();
+    } else {
+      this.sweep();
+    }
     const timer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
     timer.unref();
     return timer;
@@ -177,5 +182,10 @@ export function startSessionSweeper(
     onPurged?: () => void;
   },
 ): NodeJS.Timeout {
-  return new SessionSweeper({ ...deps, livenessOf: deps.livenessOf ?? combinedLivenessOf }).start();
+  return new SessionSweeper({ ...deps, livenessOf: deps.livenessOf ?? combinedLivenessOf }).start({
+    initialDelayMs: INITIAL_SWEEP_DELAY_MS,
+  });
 }
+
+/** 启动后首轮清扫延后：listen 后立刻全量扫会占住主线程数秒，把就绪态拖到清扫完。 */
+export const INITIAL_SWEEP_DELAY_MS = 10_000;

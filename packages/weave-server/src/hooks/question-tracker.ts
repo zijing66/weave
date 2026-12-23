@@ -280,7 +280,7 @@ export class QuestionTracker {
   ): Promise<void> {
     const rows =
       rowsBySession ??
-      this.deps.hookEvents.recentBySessions(this.deps.sessions.allSessionIds(), 50);
+      (await this.deps.hookEvents.recentBySessions(this.deps.sessions.allSessionIds(), 50));
     this.seeding = true;
     try {
       let n = 0;

@@ -22,8 +22,10 @@ import {
   listDirLayer,
   listDirOf,
   matchPaths,
+  peekSearchIndex,
   projectFileIndex,
   pruneFileIndexes,
+  searchIndexFor,
   setFileIndexRoot,
   startMatch,
   updateIndexFrom,
@@ -686,6 +688,31 @@ describe('projectFileIndex（落盘）', () => {
     clearFileIndexCache();
     const served = await projectFileIndex(1, root, { fresh: true });
     expect(served.files).toEqual(['a.ts']); // 过龄也先出旧账
+  });
+
+  it('⑨-c 搜索路窥视：指纹不符照端旧账，后台重建后换新账', async () => {
+    execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' });
+    write(root, 'a.ts');
+    commit(root);
+    await projectFileIndex(1, root);
+    await waitForFile(path.join(indexDir, '1.json'));
+    write(root, 'b.ts');
+    commit(root);
+    clearFileIndexCache();
+    const stale = await peekSearchIndex(1, root, { maxStaleMs: 24 * 60 * 60_000 });
+    expect(stale?.files).toEqual(['a.ts']);
+    for (let i = 0; i < 200; i++) {
+      const again = await peekSearchIndex(1, root, { maxStaleMs: 24 * 60 * 60_000 });
+      if (again?.files.includes('b.ts')) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('background refresh did not update search index');
+  });
+
+  it('⑨-d 搜索路取索引：没快照也能现建', async () => {
+    write(root, 'src/app.ts');
+    const idx = await searchIndexFor(1, root);
+    expect(idx.files).toContain('src/app.ts');
   });
 
   it('⑩ pruneFileIndexes 只留还在库里的项目', async () => {

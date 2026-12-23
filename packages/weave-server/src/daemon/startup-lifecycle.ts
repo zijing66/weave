@@ -93,18 +93,24 @@ export const UPGRADE_TASKS: readonly UpgradeTask[] = [
   },
 ];
 
-async function resolveDefaultSkillSpecs(deps: StartupLifecycleDeps): Promise<DefaultSkillSpec[]> {
+async function resolveDefaultSkillSpecs(
+  deps: StartupLifecycleDeps,
+  tree?: BootScope,
+): Promise<DefaultSkillSpec[]> {
   const packsRoot = builtinPacksDir(deps.libraries.dataRoot);
   const specs: DefaultSkillSpec[] = [];
   for (const name of DEFAULT_USER_SKILLS) {
-    const packDir = path.join(packsRoot, 'core-skills', name);
-    const pack = await parseToolkitPack(packDir, { root: packsRoot, provenance: 'builtin' }, 'core-skills');
-    const sourceDir = path.join(packDir, 'skills', name);
-    const dirOk = await stat(sourceDir).then((s) => s.isDirectory(), () => false);
-    if (!pack || !pack.skills.includes(name) || !dirOk) {
-      throw new Error(`builtin skill pack missing: ${name}`);
-    }
-    specs.push({ name, sourceDir, targets: pack.targets });
+    const read = async (): Promise<DefaultSkillSpec> => {
+      const packDir = path.join(packsRoot, 'core-skills', name);
+      const pack = await parseToolkitPack(packDir, { root: packsRoot, provenance: 'builtin' }, 'core-skills');
+      const sourceDir = path.join(packDir, 'skills', name);
+      const dirOk = await stat(sourceDir).then((s) => s.isDirectory(), () => false);
+      if (!pack || !pack.skills.includes(name) || !dirOk) {
+        throw new Error(`builtin skill pack missing: ${name}`);
+      }
+      return { name, sourceDir, targets: pack.targets };
+    };
+    specs.push(tree ? await tree.node(`skill-${name}`, '解析默认 skill', read) : await read());
   }
   return specs;
 }
@@ -174,7 +180,11 @@ async function runUpgradeTasks(
   log: (line: string) => void,
   tree?: BootScope,
 ): Promise<void> {
-  const specs = await resolveDefaultSkillSpecs(deps);
+  const specs = tree
+    ? await tree.node('resolve-skill-specs', '解析默认 skill 规格', (child) =>
+        resolveDefaultSkillSpecs(deps, child),
+      )
+    : await resolveDefaultSkillSpecs(deps);
   const stamp = stampOf(deps.version ?? WEAVE_VERSION, specs);
   if (readSetting(deps.db, LIFECYCLE_STAMP_KEY) === stamp) return;
   for (const task of UPGRADE_TASKS) {
@@ -220,18 +230,24 @@ export async function runStartupLifecycle(deps: StartupLifecycleDeps): Promise<v
   if (!deps.skipScaffold) {
     // 超级代理项目物化 = 首装脚手架 + weave 版本变化时重写出厂文件（用户自建文件不碰）；
     // 失败不拦 daemon（项目面少一座房，其余照常）。
-    const scaffold = async (): Promise<void> => {
-      try {
-        await scaffoldCoordinator(
-          { projects: deps.projects, roles: deps.roles, orchestrations: deps.orchestrations },
-          deps.superagentRoot,
-        );
-      } catch (err) {
-        log(`superagent scaffold failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      await syncProjectDirs(deps.projects, deps.superagentRoot).catch(() => {});
+    const scaffold = async (child?: BootScope): Promise<void> => {
+      const materialize = async (): Promise<void> => {
+        try {
+          await scaffoldCoordinator(
+            { projects: deps.projects, roles: deps.roles, orchestrations: deps.orchestrations },
+            deps.superagentRoot,
+          );
+        } catch (err) {
+          log(`superagent scaffold failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      };
+      if (child) await child.node('scaffold-coordinator', '物化协调者仓', materialize);
+      else await materialize();
+      const syncDirs = () => syncProjectDirs(deps.projects, deps.superagentRoot).catch(() => {});
+      if (child) await child.node('sync-project-dirs', '同步项目目录', syncDirs);
+      else await syncDirs();
     };
-    if (tree) void tree.node('superagent-scaffold', '超级代理脚手架', scaffold);
+    if (tree) void tree.node('superagent-scaffold', '超级代理脚手架', (child) => scaffold(child));
     else void scaffold();
   }
 }
