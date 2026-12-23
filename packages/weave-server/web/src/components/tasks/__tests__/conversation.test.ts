@@ -16,6 +16,7 @@ import {
   mergeNewestPage,
   narrationKeyOf,
   oldestLiveEventId,
+  oldestConversationEventId,
   promoteNarration,
   reconcileNarrationSegs,
   openTerminalStateOf,
@@ -2417,6 +2418,8 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     expect(insertLiveEntries(merged, live)).toEqual(merged);
     expect(oldestLiveEventId(merged)).toBe(3);
     expect(oldestLiveEventId(base)).toBeUndefined();
+    expect(oldestConversationEventId(merged)).toBe(1);
+    expect(oldestConversationEventId(live)).toBeUndefined();
     const reconciled = reconcileNarrationSegs(merged, [
       { at: at(5), text: '旁白段', uuid: 'n5' },
     ]);

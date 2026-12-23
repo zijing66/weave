@@ -184,6 +184,16 @@ export function oldestLiveEventId(entries: readonly ConvEntry[]): number | undef
   return min;
 }
 
+/** 手上最旧的对话事件 id（非 live 条目）：live 事件窗口按它对齐，不按固定条数。 */
+export function oldestConversationEventId(entries: readonly ConvEntry[]): number | undefined {
+  let min: number | undefined;
+  for (const e of entries) {
+    if (e.live === true || e.eventId === undefined) continue;
+    if (min === undefined || e.eventId < min) min = e.eventId;
+  }
+  return min;
+}
+
 /** 按轮取数的窗口（改动汇总的取数范围）：锚及其后第一条回复的 `at` 为上界、
  *  锚之前最近一条回复的 `at` 为下界——同一轮里的气泡算出同一个窗口。全程没有
  *  回复条目 → 双 null = 退化为「全部」。轮界只认**带事件的**回复（Stop 收尾，

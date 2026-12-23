@@ -18,6 +18,7 @@ import {
   liveEntriesOf,
   mergeCatchupPage,
   mergeNewestPage,
+  oldestConversationEventId,
   oldestLiveEventId,
   promoteNarration,
   reconcileNarrationSegs,
@@ -49,6 +50,7 @@ import {
   useConvRecapQuery,
   useConvNewestQuery,
   useConvWatermarkQuery,
+  fetchEventsAfter,
   withTimeout,
 } from './conv-thread-queries';
 import { useConvScroll } from './conv-thread-scroll';
@@ -110,6 +112,8 @@ export function useConvThread(deps: {
   const [headDone, setHeadDone] = useState(false);
   /** live 事件那一路还有更早的可翻（对话页到头也要放开向上翻页）。 */
   const liveMoreRef = useRef(false);
+  /** live 事件已覆盖到的最旧对话事件 id（按已加载对话范围对齐 live 窗口）。 */
+  const liveCoverageRef = useRef<{ sessionId: string; from: number | null }>({ sessionId: '', from: null });
   /** live 历史首次对账落定（成功或失败）。 */
   const [liveSettledFor, setLiveSettledFor] = useState<string | null>(null);
   const sessionKeyRef = useRef(sessionId);
@@ -122,6 +126,7 @@ export function useConvThread(deps: {
     setHeadDone(false);
     setLiveSettledFor(null);
     liveMoreRef.current = false;
+    liveCoverageRef.current = { sessionId, from: null };
   }
   const cacheSettled = cacheSettledFor === sessionId;
   const renderReady = revealedFor === sessionId;
@@ -222,6 +227,45 @@ export function useConvThread(deps: {
   useEffect(() => {
     void syncLive();
   }, [syncLive]);
+
+  /** live 事件按已加载对话范围对齐：最近 N 条 live 事件（条数固定）覆盖不到对话
+   *  页里的工具调用/子 agent 事件（live 事件比开闭轮密得多），按最旧对话事件 id
+   *  补齐缺口；向上翻页加载更早对话页时只补新增的那段区间。 */
+  const oldestConvId = useMemo(() => oldestConversationEventId(entries ?? []), [entries]);
+  useEffect(() => {
+    if (oldestConvId === undefined) return;
+    if (liveCoverageRef.current.sessionId !== sessionId) {
+      liveCoverageRef.current = { sessionId, from: null };
+    }
+    const coveredFrom = liveCoverageRef.current.from;
+    if (coveredFrom !== null && oldestConvId >= coveredFrom) return;
+    const beforeId = coveredFrom ?? undefined;
+    const t = withTimeout(undefined, CONV_NETWORK_TIMEOUT_MS);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await fetchEventsAfter(
+          projectId,
+          sessionId,
+          [...LIVE_EVENT_TYPES],
+          oldestConvId,
+          beforeId,
+          t.signal,
+        );
+        if (cancelled || sessionRef.current !== sessionId) return;
+        const live = liveEntriesOf(rows);
+        if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
+        liveCoverageRef.current = { sessionId, from: oldestConvId };
+      } catch {
+        // 装饰面，不挡对话；下次翻页/重连再补
+      } finally {
+        t.dispose();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [oldestConvId, projectId, sessionId]);
 
   // 旁白：转录补采的中间 assistant 输出——并进 entries（narration 条目），
   // 这里只留全量对账的合并入口（SSE 增量与缓存同走 entries）。
