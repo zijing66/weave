@@ -25,6 +25,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **会话弹窗气泡文字无法选定复制**：分屏容器 `PaneLayoutGrid` 不再常驻 `select-none`，只在拖动分隔条/拖拽 pane 时禁选，弹窗内对话气泡恢复正常划选与复制。
 - **recap 在对话流里重复显示为「子代理返回」气泡**：claude 生成 away summary 时附带一条内部摘要子代理的 `SubagentStop`（`agent_type` 为空串），前端不再把它渲染成子代理返回气泡，只保留顶部回顾条。
 - **进程注入 hook 破坏 `promisify(execFile)` 返回值**：注入 hook 包装 `child_process.execFile` 时丢失 `util.promisify.custom`，导致 Node 24 下 `promisify(execFile)` 解析为 stdout 字符串而非 `{stdout, stderr}`（worktree 并回/路由等调用方拿不到 stdout）；已保留自定义 promisify 并补回归测试。
 - **架构总览健康摘要全 N/A**：Overview 摘要不再写死 null，改为与 `/health` 同源计算循环依赖、违规、严重违规、知识陈旧项；`knowledge-staleness` 改为校验已批准知识的 docRefs，不再显示无意义的 N/A；审计成效无检查记录时收敛为单条空态提示而非四个 0/N/A 指标块。

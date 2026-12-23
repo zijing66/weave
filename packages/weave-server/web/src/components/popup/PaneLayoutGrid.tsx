@@ -41,7 +41,15 @@ export function PaneLayoutGrid({
   const geo = useMemo(() => (layout ? layoutGeometry(layout) : null), [layout]);
 
   return (
-    <div ref={holder} className={cn('relative min-h-0 min-w-0 flex-1 select-none', className)}>
+    <div
+      ref={holder}
+      className={cn(
+        'relative min-h-0 min-w-0 flex-1',
+        // 只在拖分隔条/拖 pane 时禁选，平时要让 pane 内文字（对话气泡等）可选可复制
+        (sepDrag || !!dragPaneId) && 'select-none',
+        className,
+      )}
+    >
       {geo?.panes.map((rect) => (
         <div
           key={rect.paneId}
