@@ -18,11 +18,75 @@ import { ConvAssistantBubble } from './conv-assistant-bubble';
 import { ConvUserBubble } from './conv-user-bubble';
 import { ConvOutbox } from './conv-outbox';
 import { ConvStatusStrip } from './conv-status-strip';
+import { MarqueeText } from './conv-widgets';
 
 /** 对话气泡区：加载蒙版、滚动容器（贴底/翻页锚/拉动加载手势）、渲染单元列表
  *  （回退点/过程输出叠层/压缩分隔/回复与发送气泡/发送队列）、回底按钮与状态条。 */
+/** 会话回顾条：悬浮在气泡区顶部（同状态条：absolute 挂外层 relative 壳，
+ *  不占布局、不随内容滚走）。收起 = 单行跑马灯，点击展开多行，点外部收起。 */
+function ConvRecapStrip({
+  sessionId,
+  text,
+  embedded,
+}: {
+  sessionId: string;
+  text: string;
+  embedded?: boolean;
+}) {
+  const t = useT();
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const open = openFor === sessionId;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent): void => {
+      const host = ref.current;
+      if (host && e.target instanceof Node && host.contains(e.target)) return;
+      setOpenFor(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, [open]);
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        'absolute inset-x-0 top-0 z-20 font-mono text-11 text-neutral-200',
+        embedded ? 'px-1' : 'px-0.5',
+        !open && 'bg-gradient-to-b from-neutral-950/90 via-neutral-950/50 to-transparent pb-3 pt-1.5',
+      )}
+    >
+      {open ? (
+        <div className="mt-1 max-h-[320px] overflow-y-auto rounded-lg border border-edge/[0.15] bg-neutral-900 px-2 py-1.5 shadow-mac">
+          <div className="flex items-start gap-1.5">
+            <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-10 font-medium text-amber-300">
+              {t('tasks.convRecapTag')}
+            </span>
+            <div className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed text-neutral-200">
+              {text}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpenFor(sessionId)}
+          className="flex w-full items-center gap-1.5 rounded-lg border border-edge/[0.12] bg-neutral-900/95 px-2 py-1 text-left text-neutral-200 shadow-sm"
+          title={text}
+        >
+          <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-10 font-medium text-amber-300">
+            {t('tasks.convRecapTag')}
+          </span>
+          <MarqueeText text={text} className="min-w-0 flex-1" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ConvThreadView({
   embedded,
+  recap,
   cacheReady,
   entries,
   thread,
@@ -79,6 +143,8 @@ export function ConvThreadView({
   onOpenWidget,
 }: {
   embedded?: boolean;
+  /** 会话回顾正文（无 / 无该面 = null）：悬浮在气泡区顶部，不占布局。 */
+  recap: string | null;
   /** 子 agent 名称（agentId → 会话活动里的 description）。 */
   agentNames?: ReadonlyMap<string, string>;
   onOpenWidget?: (key: string) => void;
@@ -259,8 +325,8 @@ export function ConvThreadView({
           ref={contentRef}
           className="flex min-h-full flex-col space-y-2"
           style={{
-            // 悬浮状态条在场时内容尾部让位：最后一条气泡不被状态条盖住
-            //（状态条高度约 30px + 边距）。
+            // 悬浮状态条/回顾条在场时内容首尾让位，不被浮层盖住。
+            paddingTop: recap ? 30 : undefined,
             paddingBottom: answerPending || generating || interrupted ? 38 : undefined,
             ...(pull.px > 0 ? { transform: `translateY(${pull.px}px)` } : {}),
           }}
@@ -413,6 +479,8 @@ export function ConvThreadView({
           <ChevronDown className="h-4 w-4" />
         </button>
       )}
+
+      {recap && <ConvRecapStrip sessionId={sessionId} text={recap} embedded={embedded} />}
 
       <ConvStatusStrip
         answerPending={answerPending}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { Minus } from 'lucide-react';
 import type {
   CommandInputModeRow,
@@ -36,7 +36,6 @@ import { ConvFilterBar } from './conv-filter-bar';
 import { ConvThreadView } from './conv-thread-view';
 import { ConvComposer } from './conv-composer';
 import { ConvSelectToolbar } from './conv-select-toolbar';
-import { MarqueeText } from './conv-widgets';
 
 /** 对话面板主列：终端覆盖层、过滤行、气泡区、输入区与状态栏条（不含头部、
  *  活动列与浮层）。渲染单元、首屏预渲染起点、bash 队列账与展开账都在这里。 */
@@ -138,19 +137,6 @@ export function ConvPanelMain({
   coarse: boolean;
 }) {
   const t = useT();
-  const [recapOpenFor, setRecapOpenFor] = useState<string | null>(null);
-  const recapOpen = recapOpenFor === sessionId;
-  const recapRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!recapOpen) return;
-    const onPointerDown = (e: PointerEvent): void => {
-      const host = recapRef.current;
-      if (host && e.target instanceof Node && host.contains(e.target)) return;
-      setRecapOpenFor(null);
-    };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    return () => window.removeEventListener('pointerdown', onPointerDown, true);
-  }, [recapOpen]);
   const agentNames = useMemo(() => {
     const map = new Map<string, string>();
     for (const a of sessionActivity?.agents ?? []) {
@@ -284,34 +270,9 @@ export function ConvPanelMain({
         onRequestClose={requestClose}
       />
 
-      {conv.recap && (
-        <div
-          ref={recapRef}
-          className="shrink-0 border-b border-edge/[0.06] px-3 py-1 font-mono text-11 text-neutral-400"
-        >
-          {recapOpen ? (
-            <div className="flex items-start gap-1.5">
-              <span className="shrink-0 text-neutral-500">{t('tasks.convRecapTag')}</span>
-              <div className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed text-neutral-300">
-                {conv.recap.text}
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setRecapOpenFor(sessionId)}
-              className="flex w-full items-center gap-1.5 text-left"
-              title={conv.recap.text}
-            >
-              <span className="shrink-0 text-neutral-500">{t('tasks.convRecapTag')}</span>
-              <MarqueeText text={conv.recap.text} className="min-w-0 flex-1" />
-            </button>
-          )}
-        </div>
-      )}
-
       <ConvThreadView
         embedded={embedded}
+        recap={conv.recap?.text ?? null}
         cacheReady={cacheReady}
         entries={entries}
         thread={thread}

@@ -3,6 +3,7 @@ import { RefreshCw, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { MarqueeText } from './conv-widgets';
 import { WidgetFrame } from './WidgetFrame';
 import type { WidgetCard } from './conv-model';
 
@@ -55,9 +56,12 @@ export function ConvWidgetPane({
                 <button
                   type="button"
                   onClick={() => onSelect(card.key)}
-                  className="min-w-0 truncate text-left"
+                  className="flex min-w-0 items-center text-left"
                 >
-                  {card.server} / {card.tool}
+                  <MarqueeText
+                    text={`${card.server} / ${card.tool}`}
+                    className="min-w-0 flex-1"
+                  />
                 </button>
               </Tooltip>
               <Tooltip label={t('tasks.widgetTabClose')}>
