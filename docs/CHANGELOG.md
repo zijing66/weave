@@ -25,6 +25,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **recap 在对话流里重复显示为「子代理返回」气泡**：claude 生成 away summary 时附带一条内部摘要子代理的 `SubagentStop`（`agent_type` 为空串），前端不再把它渲染成子代理返回气泡，只保留顶部回顾条。
 - **进程注入 hook 破坏 `promisify(execFile)` 返回值**：注入 hook 包装 `child_process.execFile` 时丢失 `util.promisify.custom`，导致 Node 24 下 `promisify(execFile)` 解析为 stdout 字符串而非 `{stdout, stderr}`（worktree 并回/路由等调用方拿不到 stdout）；已保留自定义 promisify 并补回归测试。
 - **架构总览健康摘要全 N/A**：Overview 摘要不再写死 null，改为与 `/health` 同源计算循环依赖、违规、严重违规、知识陈旧项；`knowledge-staleness` 改为校验已批准知识的 docRefs，不再显示无意义的 N/A；审计成效无检查记录时收敛为单条空态提示而非四个 0/N/A 指标块。
 - **实时卡片 tabs 混入未触发渲染的卡片**：工具只声明了 MCP App UI 但该次调用未带出渲染结果（claude 结果行无 `mcpMeta._meta.ui.resourceUri` / codex 无 `mcpAppUi`）时，右栏 tabs 不再列出该卡片；chat 气泡实时卡片计数同步只算真正触发渲染的调用。

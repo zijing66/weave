@@ -103,7 +103,11 @@ export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
       ? { agentId: agent.agentId, ...(agentType ? { agentType } : {}) }
       : {};
     if (e.eventType === 'SubagentStop') {
-      const msg = rawOf(e).last_assistant_message;
+      const raw = rawOf(e);
+      // claude 内部摘要子代理（away summary / 上下文压缩）的 agent_type 恒为空串，
+      // 不是用户可见的子代理返回；recap 另有顶部回顾条，别再当气泡重复展示。
+      if (raw.agent_type === '') continue;
+      const msg = raw.last_assistant_message;
       const text = typeof msg === 'string' ? msg.trim() : '';
       if (!agent || !text) continue;
       out.push({

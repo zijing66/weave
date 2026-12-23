@@ -2464,6 +2464,19 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
       agentReply: true,
     });
   });
+
+  it('⑦ 内部摘要子代理（agent_type 为空串）的 SubagentStop 不进对话气泡', () => {
+    const out = liveEntriesOf([
+      row(1, 'SubagentStop', {
+        raw: { agent_id: 'ag-recap', agent_type: '', last_assistant_message: '上一轮做了很多事' },
+      }),
+      row(2, 'SubagentStop', {
+        raw: { agent_id: 'ag-real', agent_type: 'Explore', last_assistant_message: '真实子代理返回' },
+      }),
+    ]);
+    expect(out.map((e) => e.key)).toEqual(['live:2']);
+    expect(out[0]).toMatchObject({ agentId: 'ag-real', agentReply: true, text: '真实子代理返回' });
+  });
 });
 
 describe('isRewindCommand（`/rewind` 拦截）', () => {
