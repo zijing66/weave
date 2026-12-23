@@ -390,7 +390,9 @@ export function NarrationStack({
       onPointerCancel={settle}
     >
       <div
-        className="relative min-w-0 max-w-[92%]"
+        ref={bubbleRef}
+        tabIndex={0}
+        className="relative min-w-0 max-w-[92%] outline-none"
         // 缩进 = 层数 × 每层位移：最深层卡边（left: -层数×8）恰好贴回容器左缘，
         // 与普通气泡左缘对齐（用户裁决）；层数少时顶卡缩进也随之变小。
         style={{ paddingLeft: edgeLayersOf(n) * EDGE_X }}
@@ -426,11 +428,9 @@ export function NarrationStack({
               （2026-11-28 用户裁决）；点框只勾选，不触发翻页/展开。 */}
           <div
             key={seg.key}
-            ref={bubbleRef}
-            tabIndex={0}
             {...bubbleGestures}
             className={cn(
-              'relative rounded-lg border px-2 py-1.5 outline-none weave-card-in',
+              'relative rounded-lg border px-2 py-1.5 weave-card-in',
               !agentTone &&
                 (seg.toolCall === true
                   ? 'border-teal-500/30 bg-teal-950'
