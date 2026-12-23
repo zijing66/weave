@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
@@ -37,6 +37,7 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
   const [status, setStatus] = useState('pending');
   const [type, setType] = useState('all');
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ decision: Decision; proposalId: string; etag: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,8 +56,8 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
   const rules = useArchitectureRules(projectId);
   const exceptions = useArchitectureExceptions(projectId, true);
   const items = useMemo(
-    () => (review.data?.items ?? []).filter((it) => !search.trim() || it.summary.toLowerCase().includes(search.trim().toLowerCase()) || it.id.toLowerCase().includes(search.trim().toLowerCase())),
-    [review.data, search],
+    () => (review.data?.items ?? []).filter((it) => !deferredSearch.trim() || it.summary.toLowerCase().includes(deferredSearch.trim().toLowerCase()) || it.id.toLowerCase().includes(deferredSearch.trim().toLowerCase())),
+    [review.data, deferredSearch],
   );
   const detail = proposal.data?.proposal;
   const currentValue = proposal.data?.currentValue ?? null;

@@ -389,34 +389,36 @@ export interface ArchitectureMergePreview {
   warnings: string[];
 }
 export const architectureApi = {
-  getArchitectureStatus: (projectId: number, workspaceId = 'baseline') =>
-    apiFetch<ArchitectureStatusResponse>(`${base(projectId)}/status?workspaceId=${encodeURIComponent(workspaceId)}`),
-  getArchitectureOverview: (projectId: number, workspaceId = 'baseline') =>
-    apiFetch<ArchitectureOverviewResponse>(`${base(projectId)}/overview?workspaceId=${encodeURIComponent(workspaceId)}`),
+  getArchitectureStatus: (projectId: number, workspaceId = 'baseline', signal?: AbortSignal) =>
+    apiFetch<ArchitectureStatusResponse>(`${base(projectId)}/status?workspaceId=${encodeURIComponent(workspaceId)}`, { signal }),
+  getArchitectureOverview: (projectId: number, workspaceId = 'baseline', signal?: AbortSignal) =>
+    apiFetch<ArchitectureOverviewResponse>(`${base(projectId)}/overview?workspaceId=${encodeURIComponent(workspaceId)}`, { signal }),
   reindexArchitecture: (projectId: number, mode: 'incremental' | 'full' = 'incremental') =>
     apiFetch<{ accepted: boolean; deduped: boolean; workspaceId: string; snapshotId: string; status: string }>(
       `${base(projectId)}/reindex`,
       { method: 'POST', body: JSON.stringify({ mode }) },
     ),
-  getArchitectureProviders: (projectId: number) =>
-    apiFetch<ArchitectureProvidersResponse>(`${base(projectId)}/providers`),
+  getArchitectureProviders: (projectId: number, signal?: AbortSignal) =>
+    apiFetch<ArchitectureProvidersResponse>(`${base(projectId)}/providers`, { signal }),
   rescanArchitectureProviders: (projectId: number) =>
     apiFetch<ArchitectureProvidersResponse>(`${base(projectId)}/providers/rescan`, { method: 'POST' }),
   getArchitectureComposition: (
     projectId: number,
     params: { area?: string; color?: string; depth?: number; limit?: number; workspaceId?: string } = {},
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, String(v));
-    return apiFetch<ArchitectureCompositionResponse>(`${base(projectId)}/composition?${qs}`);
+    return apiFetch<ArchitectureCompositionResponse>(`${base(projectId)}/composition?${qs}`, { signal });
   },
   getArchitectureDependencies: (
     projectId: number,
     params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string } = {},
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
-    return apiFetch<ArchitectureDependenciesResponse>(`${base(projectId)}/dependencies?${qs}`);
+    return apiFetch<ArchitectureDependenciesResponse>(`${base(projectId)}/dependencies?${qs}`, { signal });
   },
   getArchitectureModules: (projectId: number, status?: string) =>
     apiFetch<{ modules: ArchitectureModule[]; warnings: unknown[] }>(
@@ -424,10 +426,10 @@ export const architectureApi = {
     ),
   getArchitectureContracts: (projectId: number) =>
     apiFetch<{ contracts: Array<Record<string, unknown>> }>(`${base(projectId)}/contracts`),
-  getArchitectureRules: (projectId: number, params: { status?: string; mode?: string } = {}) => {
+  getArchitectureRules: (projectId: number, params: { status?: string; mode?: string } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
-    return apiFetch<{ rules: ArchitectureRule[] }>(`${base(projectId)}/rules${qs.size ? `?${qs}` : ''}`);
+    return apiFetch<{ rules: ArchitectureRule[] }>(`${base(projectId)}/rules${qs.size ? `?${qs}` : ''}`, { signal });
   },
   getArchitectureProposals: (
     projectId: number,
@@ -439,9 +441,10 @@ export const architectureApi = {
       `${base(projectId)}/proposals${qs.size ? `?${qs}` : ''}`,
     );
   },
-  getArchitectureProposal: (projectId: number, proposalId: string) =>
+  getArchitectureProposal: (projectId: number, proposalId: string, signal?: AbortSignal) =>
     apiFetch<{ proposal: ArchitectureProposal; etag: string; currentValue?: Record<string, unknown> | null }>(
       `${base(projectId)}/proposals/${encodeURIComponent(proposalId)}`,
+      { signal },
     ),
   createArchitectureProposal: (
     projectId: number,
@@ -465,11 +468,12 @@ export const architectureApi = {
       `${base(projectId)}/proposals/${encodeURIComponent(proposalId)}/decide`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
-  getArchitectureReview: (projectId: number, params: { status?: string; type?: string; limit?: number; cursor?: string } = {}) => {
+  getArchitectureReview: (projectId: number, params: { status?: string; type?: string; limit?: number; cursor?: string } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
     return apiFetch<{ items: ArchitectureReviewItem[]; nextCursor: string | null }>(
       `${base(projectId)}/review${qs.size ? `?${qs}` : ''}`,
+      { signal },
     );
   },
   checkArchitecture: (projectId: number, body: Record<string, unknown> = {}) =>
@@ -481,10 +485,10 @@ export const architectureApi = {
       `${base(projectId)}/violations${qs.size ? `?${qs}` : ''}`,
     );
   },
-  getArchitectureExceptions: (projectId: number, params: { ruleId?: string; status?: string; includeInactive?: boolean } = {}) => {
+  getArchitectureExceptions: (projectId: number, params: { ruleId?: string; status?: string; includeInactive?: boolean } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
-    return apiFetch<{ exceptions: ArchitectureException[] }>(`${base(projectId)}/exceptions${qs.size ? `?${qs}` : ''}`);
+    return apiFetch<{ exceptions: ArchitectureException[] }>(`${base(projectId)}/exceptions${qs.size ? `?${qs}` : ''}`, { signal });
   },
   grantArchitectureException: (
     projectId: number,
@@ -501,15 +505,16 @@ export const architectureApi = {
     ),
   getArchitectureCoverage: (projectId: number) =>
     apiFetch<Record<string, unknown>>(`${base(projectId)}/coverage`),
-  getArchitectureHealth: (projectId: number, workspaceId = 'baseline') =>
-    apiFetch<ArchitectureHealthResponse>(`${base(projectId)}/health?workspaceId=${encodeURIComponent(workspaceId)}`),
+  getArchitectureHealth: (projectId: number, workspaceId = 'baseline', signal?: AbortSignal) =>
+    apiFetch<ArchitectureHealthResponse>(`${base(projectId)}/health?workspaceId=${encodeURIComponent(workspaceId)}`, { signal }),
   getArchitectureEvidence: (
     projectId: number,
     params: { source?: string; subjectRef?: string; limit?: number; workspaceId?: string } = {},
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
-    return apiFetch<ArchitectureEvidenceResponse>(`${base(projectId)}/evidence${qs.size ? `?${qs}` : ''}`);
+    return apiFetch<ArchitectureEvidenceResponse>(`${base(projectId)}/evidence${qs.size ? `?${qs}` : ''}`, { signal });
   },
   ingestArchitectureRuntimeEvidence: (
     projectId: number,
@@ -519,15 +524,15 @@ export const architectureApi = {
       method: 'POST',
       body: JSON.stringify({ authorized: true, entries }),
     }),
-  getArchitectureAuditOutcomes: (projectId: number, workspaceId = 'baseline') =>
-    apiFetch<ArchitectureAuditOutcomes>(`${base(projectId)}/audit-outcomes?workspaceId=${encodeURIComponent(workspaceId)}`),
-  getArchitectureMap: (projectId: number, params: { workspaceId?: string; relations?: string; limit?: number; depth?: number } = {}) => {
+  getArchitectureAuditOutcomes: (projectId: number, workspaceId = 'baseline', signal?: AbortSignal) =>
+    apiFetch<ArchitectureAuditOutcomes>(`${base(projectId)}/audit-outcomes?workspaceId=${encodeURIComponent(workspaceId)}`, { signal }),
+  getArchitectureMap: (projectId: number, params: { workspaceId?: string; relations?: string; limit?: number; depth?: number } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
-    return apiFetch<ArchitectureMapResponse>(`${base(projectId)}/map${qs.size ? `?${qs}` : ''}`);
+    return apiFetch<ArchitectureMapResponse>(`${base(projectId)}/map${qs.size ? `?${qs}` : ''}`, { signal });
   },
-  listArchitectureWorkspaces: (projectId: number, lazy = false) =>
-    apiFetch<{ workspaces: ArchitectureWorkspace[] }>(`${base(projectId)}/workspaces${lazy ? '' : '?lazy=false'}`),
+  listArchitectureWorkspaces: (projectId: number, lazy = false, signal?: AbortSignal) =>
+    apiFetch<{ workspaces: ArchitectureWorkspace[] }>(`${base(projectId)}/workspaces${lazy ? '' : '?lazy=false'}`, { signal }),
   getArchitectureWorkspace: (projectId: number, workspaceId: string) =>
     apiFetch<ArchitectureWorkspaceDetail>(`${base(projectId)}/workspaces/${encodeURIComponent(workspaceId)}`),
   compareArchitectureWorkspaces: (projectId: number, body: Record<string, unknown>) =>
@@ -544,17 +549,19 @@ export const architectureApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  listArchitectureSemanticJobs: (projectId: number, limit = 20) =>
+  listArchitectureSemanticJobs: (projectId: number, limit = 20, signal?: AbortSignal) =>
     apiFetch<{ jobs: ArchitectureSemanticJob[]; nextCursor: string | null }>(
       `${base(projectId)}/semantic-review/jobs?limit=${limit}`,
+      { signal },
     ),
   cancelArchitectureSemanticJob: (projectId: number, jobId: string) =>
     apiFetch<{ job: ArchitectureSemanticJob }>(
       `${base(projectId)}/semantic-review/jobs/${encodeURIComponent(jobId)}/cancel`,
       { method: 'POST' },
     ),
-  getArchitectureSemanticJob: (projectId: number, jobId: string) =>
+  getArchitectureSemanticJob: (projectId: number, jobId: string, signal?: AbortSignal) =>
     apiFetch<{ job: ArchitectureSemanticJob }>(
       `${base(projectId)}/semantic-review/jobs/${encodeURIComponent(jobId)}`,
+      { signal },
     ),
 };

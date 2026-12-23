@@ -4,7 +4,7 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-23
 
-- **WAI 收口（骨架屏、SCIP protobuf、归档竞态）**：架构面板局部首拉全部改用共享骨架屏原语（Overview 整卡、Health/Audit/Runtime 子面板、Composition/Map 图表与 Inspector、Review 队列/详情/规则/例外、Workspaces 列表、语义审查任务列表），保留既有数据并在刷新时不闪；指标数值改为精确千分位展示（不再缩写为 `2.2k`）；`scip-adapter` 增加零依赖 protobuf `.scip` 解码（metadata/tool_info/documents/symbols/occurrences/typed range）并导出 `parseScipBuffer`/`decodeScipIndex`；补归档期间在飞构建中止与重新打开测试。验证：web tsc + architecture 测试 12 例、server tsc + M5 9 例 + M1 11 例。docs/ARCHITECTURE-DETAIL、CHANGELOG、FEATURES 的相应文案待并行会话提交后同步。
+- **WAI 收口（骨架屏、SCIP protobuf、归档竞态）**：架构面板局部首拉全部改用共享骨架屏原语（Overview 整卡、Health/Audit/Runtime 子面板、Composition/Map 图表与 Inspector、Review 队列/详情/规则/例外、Workspaces 列表、语义审查任务列表），保留既有数据并在刷新时不闪；指标数值改为精确千分位展示（不再缩写为 `2.2k`）；`scip-adapter` 增加零依赖 protobuf `.scip` 解码（metadata/tool_info/documents/symbols/occurrences/typed range）并导出 `parseScipBuffer`/`decodeScipIndex`；补归档期间在飞构建中止与重新打开测试。验证：web tsc + architecture 测试 12 例、server tsc + M5 9 例 + M1 11 例。**数据加载与图形性能**（2026-12-23 追加）：架构查询带 `AbortSignal` 取消过期请求、`placeholderData: keepPreviousData` 保旧数据不闪、staleTime 60s 减少 tab 往返重拉、SSE `architecture` 失效帧 300ms 尾随去抖合并突发进度帧；Composition/Review 搜索用 `useDeferredValue`；Map 开启 `onlyRenderVisibleElements` 且节点数 >150 自动表格回落；文档已同步至 ARCHITECTURE-DETAIL/CHANGELOG/FEATURES。
 
 ## 2026-12-22
 

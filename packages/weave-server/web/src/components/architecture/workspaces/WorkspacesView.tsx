@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ArchitectureWorkspaceCompare, type ArchitectureMergePreview } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
@@ -33,8 +33,9 @@ export function WorkspacesView({ projectId }: { projectId: number }) {
 
   const workspaces = useQuery({
     queryKey: ['architecture', 'workspaces', projectId],
-    queryFn: () => api.listArchitectureWorkspaces(projectId, false),
-    staleTime: 5000,
+    queryFn: ({ signal }) => api.listArchitectureWorkspaces(projectId, false, signal),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
     retry: false,
   });
   const options = useMemo(

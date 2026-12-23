@@ -92,7 +92,7 @@ export function ArchitectureMapView({
   const selectedEdges = selected
     ? data?.edges.filter((e) => e.from === selected.id || e.to === selected.id) ?? []
     : [];
-  const useTable = mobile || showTable;
+  const useTable = mobile || showTable || (data?.nodes.length ?? 0) > 150;
 
   const inspector = (
     <div className="min-w-0 space-y-1 rounded border border-edge/[0.08] p-2">
@@ -174,6 +174,7 @@ export function ArchitectureMapView({
           </div>
         )}
         {data?.truncated && <Badge variant="warning">{t('arch.map.truncated')}</Badge>}
+        {(data?.nodes.length ?? 0) > 150 && <Badge variant="warning">{t('arch.map.denseFallback')}</Badge>}
         {activeFocusId && (
           <div className="flex items-center gap-2">
             <Badge variant="default">{t('arch.map.focus')}</Badge>
@@ -191,6 +192,10 @@ export function ArchitectureMapView({
                 nodes={nodes}
                 edges={edges}
                 fitView
+                fitViewOptions={{ padding: 0.1 }}
+                minZoom={0.2}
+                maxZoom={2}
+                onlyRenderVisibleElements
                 nodesDraggable={false}
                 nodesConnectable={false}
                 proOptions={{ hideAttribution: true }}

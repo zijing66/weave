@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { registerInvalidator } from '@/lib/sse';
+
+const ARCHITECTURE_STALE_MS = 60_000;
 
 export const architectureKeys = {
   all: (projectId: number) => ['architecture', projectId] as const,
@@ -28,9 +30,9 @@ export const architectureKeys = {
 export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: architectureKeys.overview(projectId ?? 0),
-    queryFn: () => api.getArchitectureOverview(projectId!),
+    queryFn: ({ signal }) => api.getArchitectureOverview(projectId!, 'baseline', signal),
     enabled: projectId !== null && options.enabled !== false,
-    staleTime: 5000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -38,9 +40,9 @@ export function useArchitectureOverview(projectId: number | null, options: { ena
 export function useArchitectureStatus(projectId: number | null, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: architectureKeys.status(projectId ?? 0),
-    queryFn: () => api.getArchitectureStatus(projectId!),
+    queryFn: ({ signal }) => api.getArchitectureStatus(projectId!, 'baseline', signal),
     enabled: projectId !== null && options.enabled !== false,
-    staleTime: 5000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -48,9 +50,9 @@ export function useArchitectureStatus(projectId: number | null, options: { enabl
 export function useArchitectureHealth(projectId: number | null, workspaceId = 'baseline') {
   return useQuery({
     queryKey: architectureKeys.health(projectId ?? 0, workspaceId),
-    queryFn: () => api.getArchitectureHealth(projectId!, workspaceId),
+    queryFn: ({ signal }) => api.getArchitectureHealth(projectId!, workspaceId, signal),
     enabled: projectId !== null,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -58,9 +60,9 @@ export function useArchitectureHealth(projectId: number | null, workspaceId = 'b
 export function useArchitectureAuditOutcomes(projectId: number | null, workspaceId = 'baseline') {
   return useQuery({
     queryKey: architectureKeys.auditOutcomes(projectId ?? 0, workspaceId),
-    queryFn: () => api.getArchitectureAuditOutcomes(projectId!, workspaceId),
+    queryFn: ({ signal }) => api.getArchitectureAuditOutcomes(projectId!, workspaceId, signal),
     enabled: projectId !== null,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -68,9 +70,9 @@ export function useArchitectureAuditOutcomes(projectId: number | null, workspace
 export function useArchitectureRuntimeEvidence(projectId: number | null) {
   return useQuery({
     queryKey: architectureKeys.runtimeEvidence(projectId ?? 0),
-    queryFn: () => api.getArchitectureEvidence(projectId!, { source: 'runtime', limit: 50 }),
+    queryFn: ({ signal }) => api.getArchitectureEvidence(projectId!, { source: 'runtime', limit: 50 }, signal),
     enabled: projectId !== null,
-    staleTime: 5000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -78,9 +80,11 @@ export function useArchitectureRuntimeEvidence(projectId: number | null) {
 export function useArchitectureMap(projectId: number | null, relations: string, limit = 200, depth = 2) {
   return useQuery({
     queryKey: architectureKeys.map(projectId ?? 0, relations, limit, depth),
-    queryFn: () => api.getArchitectureMap(projectId!, { relations: relations || undefined, limit, depth }),
+    queryFn: ({ signal }) =>
+      api.getArchitectureMap(projectId!, { relations: relations || undefined, limit, depth }, signal),
     enabled: projectId !== null,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -88,9 +92,9 @@ export function useArchitectureMap(projectId: number | null, relations: string, 
 export function useArchitectureProviders(projectId: number | null) {
   return useQuery({
     queryKey: architectureKeys.providers(projectId ?? 0),
-    queryFn: () => api.getArchitectureProviders(projectId!),
+    queryFn: ({ signal }) => api.getArchitectureProviders(projectId!, signal),
     enabled: projectId !== null,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -104,9 +108,10 @@ export function useArchitectureComposition(
 ) {
   return useQuery({
     queryKey: architectureKeys.composition(projectId ?? 0, area, color, depth),
-    queryFn: () => api.getArchitectureComposition(projectId!, { area, color, depth }),
+    queryFn: ({ signal }) => api.getArchitectureComposition(projectId!, { area, color, depth }, signal),
     enabled: projectId !== null && enabled,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -120,9 +125,11 @@ export function useArchitectureDependencies(
 ) {
   return useQuery({
     queryKey: architectureKeys.dependencies(projectId ?? 0, groupBy, relation, direction),
-    queryFn: () => api.getArchitectureDependencies(projectId!, { groupBy, relation: relation || undefined, direction }),
+    queryFn: ({ signal }) =>
+      api.getArchitectureDependencies(projectId!, { groupBy, relation: relation || undefined, direction }, signal),
     enabled: projectId !== null && enabled,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -130,9 +137,15 @@ export function useArchitectureDependencies(
 export function useArchitectureReview(projectId: number | null, status: string, type: string) {
   return useQuery({
     queryKey: architectureKeys.review(projectId ?? 0, status, type),
-    queryFn: () => api.getArchitectureReview(projectId!, { status: status === 'all' ? undefined : status, type: type === 'all' ? undefined : type }),
+    queryFn: ({ signal }) =>
+      api.getArchitectureReview(
+        projectId!,
+        { status: status === 'all' ? undefined : status, type: type === 'all' ? undefined : type },
+        signal,
+      ),
     enabled: projectId !== null,
-    staleTime: 5000,
+    staleTime: ARCHITECTURE_STALE_MS,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -140,7 +153,7 @@ export function useArchitectureReview(projectId: number | null, status: string, 
 export function useArchitectureProposal(projectId: number | null, proposalId: string | null) {
   return useQuery({
     queryKey: architectureKeys.proposal(projectId ?? 0, proposalId ?? ''),
-    queryFn: () => api.getArchitectureProposal(projectId!, proposalId!),
+    queryFn: ({ signal }) => api.getArchitectureProposal(projectId!, proposalId!, signal),
     enabled: projectId !== null && proposalId !== null,
     staleTime: 0,
     retry: false,
@@ -150,9 +163,9 @@ export function useArchitectureProposal(projectId: number | null, proposalId: st
 export function useArchitectureSemanticJobs(projectId: number | null, limit = 10) {
   return useQuery({
     queryKey: architectureKeys.semanticJobs(projectId ?? 0),
-    queryFn: () => api.listArchitectureSemanticJobs(projectId!, limit),
+    queryFn: ({ signal }) => api.listArchitectureSemanticJobs(projectId!, limit, signal),
     enabled: projectId !== null,
-    staleTime: 5000,
+    staleTime: 30_000,
     retry: false,
   });
 }
@@ -160,7 +173,7 @@ export function useArchitectureSemanticJobs(projectId: number | null, limit = 10
 export function useArchitectureSemanticJob(projectId: number | null, jobId: string | null) {
   return useQuery({
     queryKey: architectureKeys.semanticJob(projectId ?? 0, jobId ?? ''),
-    queryFn: () => api.getArchitectureSemanticJob(projectId!, jobId!),
+    queryFn: ({ signal }) => api.getArchitectureSemanticJob(projectId!, jobId!, signal),
     enabled: projectId !== null && jobId !== null,
     staleTime: 0,
     retry: false,
@@ -170,9 +183,9 @@ export function useArchitectureSemanticJob(projectId: number | null, jobId: stri
 export function useArchitectureRules(projectId: number | null) {
   return useQuery({
     queryKey: architectureKeys.rules(projectId ?? 0),
-    queryFn: () => api.getArchitectureRules(projectId!),
+    queryFn: ({ signal }) => api.getArchitectureRules(projectId!, {}, signal),
     enabled: projectId !== null,
-    staleTime: 10_000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -180,9 +193,9 @@ export function useArchitectureRules(projectId: number | null) {
 export function useArchitectureExceptions(projectId: number | null, includeInactive = true) {
   return useQuery({
     queryKey: architectureKeys.exceptions(projectId ?? 0),
-    queryFn: () => api.getArchitectureExceptions(projectId!, { includeInactive }),
+    queryFn: ({ signal }) => api.getArchitectureExceptions(projectId!, { includeInactive }, signal),
     enabled: projectId !== null,
-    staleTime: 5000,
+    staleTime: ARCHITECTURE_STALE_MS,
     retry: false,
   });
 }
@@ -191,8 +204,17 @@ export function useArchitectureInvalidator(projectId: number | null) {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (projectId === null) return;
-    return registerInvalidator('architecture', () => {
-      void queryClient.invalidateQueries({ queryKey: ['architecture'] });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = registerInvalidator('architecture', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void queryClient.invalidateQueries({ queryKey: architectureKeys.all(projectId) });
+      }, 300);
     });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
   }, [projectId, queryClient]);
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useDeferredValue, useMemo, useState, type KeyboardEvent } from 'react';
 import type { EChartsOption } from 'echarts';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
@@ -41,6 +41,7 @@ export function CompositionView({
   const [relation, setRelation] = useState('');
   const [direction, setDirection] = useState('both');
   const [showTable, setShowTable] = useState(false);
+  const deferredSearch = useDeferredValue(search);
 
   const composition = useArchitectureComposition(projectId, area, color, depth, tab !== 'matrix');
   const dependencies = useArchitectureDependencies(projectId, groupBy, relation, direction, tab === 'matrix');
@@ -52,14 +53,15 @@ export function CompositionView({
     if (onSelect) onSelect(id);
     if (selectedIdProp === undefined) setLocalSelectedId(id);
   };
+  const allNodes = useMemo(() => flattenComposition(root), [root]);
   const selected = useMemo(
-    () => flattenComposition(root).find((n) => n.id === selectedCompositionId) ?? null,
-    [root, selectedCompositionId],
+    () => allNodes.find((n) => n.id === selectedCompositionId) ?? null,
+    [allNodes, selectedCompositionId],
   );
-  const filtered = useMemo(() => flattenComposition(root, search), [root, search]);
+  const filtered = useMemo(() => flattenComposition(root, deferredSearch), [root, deferredSearch]);
   const deps = dependencies.data;
   const depsLoading = dependencies.isLoading && !deps;
-  const chartData = useMemo(() => toChartNodes(root, color, search), [root, color, search]);
+  const chartData = useMemo(() => toChartNodes(root, color, deferredSearch), [root, color, deferredSearch]);
 
   const option = useMemo<EChartsOption | null>(() => {
     if (!root) return null;
@@ -92,7 +94,7 @@ export function CompositionView({
     return null;
   }, [root, tab, chartData]);
 
-  const matrix = useMemo(() => (deps ? dependencyMatrixData(deps, search) : null), [deps, search]);
+  const matrix = useMemo(() => (deps ? dependencyMatrixData(deps, deferredSearch) : null), [deps, deferredSearch]);
   const matrixOption = useMemo<EChartsOption | null>(() => {
     if (!matrix || matrix.rows.length === 0) return null;
     const data = matrix.cells.map((c) => [c.col, c.row, c.count]);
