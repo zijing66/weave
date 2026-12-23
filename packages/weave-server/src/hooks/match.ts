@@ -65,6 +65,26 @@ export function extractFilePath(toolInput: unknown): string | null {
   return null;
 }
 
+/** PostToolUse 的文件写入/编辑信号（工具名或入参形状任一命中，harness 无关）。 */
+export function editedFilePathOf(payload: {
+  eventType?: string | null;
+  toolName?: string | null;
+  toolInput?: unknown;
+} | null): string | null {
+  if (!payload || payload.eventType !== 'PostToolUse') return null;
+  const filePath = extractFilePath(payload.toolInput);
+  if (!filePath) return null;
+  const input =
+    typeof payload.toolInput === 'object' && payload.toolInput !== null
+      ? (payload.toolInput as Record<string, unknown>)
+      : null;
+  const hasWriteShape =
+    input !== null && ['content', 'old_string', 'new_string', 'edits'].some((key) => key in input);
+  const writeTool = /write|edit|patch|create|apply/i.test(payload.toolName ?? '');
+  if (!hasWriteShape && !writeTool) return null;
+  return normalizePosix(filePath);
+}
+
 function isWithin(target: string, base: string): boolean {
   const t = foldCase(normalizePosix(target));
   const b = foldCase(normalizePosix(base).replace(/\/+$/, ''));

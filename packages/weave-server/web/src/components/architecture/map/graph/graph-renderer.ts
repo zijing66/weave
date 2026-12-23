@@ -12,8 +12,9 @@ export interface GraphRendererOptions {
 }
 
 export interface GraphRenderer {
-  setData(data: GraphRenderData): void;
+  setData(data: GraphRenderData, positions?: Record<string, { x: number; y: number }>): void;
   setSelected(id: string | null): void;
+  setFlash(ids: string[]): void;
   resize(): void;
   destroy(): void;
 }

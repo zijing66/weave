@@ -1,4 +1,9 @@
+const REGEX_CACHE = new Map<string, RegExp>();
+const MAX_REGEX_CACHE = 20_000;
+
 export function globToRegExp(glob: string): RegExp {
+  const cached = REGEX_CACHE.get(glob);
+  if (cached) return cached;
   let out = '^';
   for (let i = 0; i < glob.length; i += 1) {
     const ch = glob[i]!;
@@ -20,7 +25,9 @@ export function globToRegExp(glob: string): RegExp {
       out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
     }
   }
-  return new RegExp(`${out}$`);
+  const regex = new RegExp(`${out}$`);
+  if (REGEX_CACHE.size < MAX_REGEX_CACHE) REGEX_CACHE.set(glob, regex);
+  return regex;
 }
 
 export function matchesGlob(file: string, glob: string): boolean {

@@ -16,6 +16,7 @@ import { CompositionView } from './composition/CompositionView';
 import { KnowledgeReviewView } from './review/KnowledgeReviewView';
 import { WorkspacesView } from './workspaces/WorkspacesView';
 import { ArchitectureMapView } from './map/ArchitectureMapView';
+import { clearGraphCache } from './map/graph/graph-cache';
 import {
   ArchitectureErrorState,
   ArchitectureGlobalEmpty,
@@ -53,6 +54,7 @@ export function ArchitecturePanel({
     setReindexing(true);
     try {
       await api.reindexArchitecture(projectId, reindexMode);
+      await clearGraphCache();
       void queryClient.invalidateQueries({ queryKey: ['architecture'] });
     } catch (err) {
       show('error', err instanceof Error ? err.message : String(err));

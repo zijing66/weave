@@ -13,7 +13,7 @@ import {
   queryDependencyProjection,
 } from '../architecture/persistence/graph-projection.js';
 import { buildComposition, buildDependencies } from '../architecture/composition.js';
-import { buildGraphBootstrap, buildGraphExpand } from '../architecture/graph-query.js';
+import { buildGraphBootstrap, buildGraphExpand, buildGraphPatch } from '../architecture/graph-query.js';
 
 const git = { headCommit: null, treeOid: null, dirtyTree: false, stamp: null };
 const stats: SnapshotStats = {
@@ -268,6 +268,53 @@ describe('graph projection foundation', () => {
       expect(() =>
         buildGraphBootstrap(opened.db, snapshotId, modules, { workspaceId: 'baseline', cursor: 'bad-cursor' }),
       ).toThrow(expect.objectContaining({ code: 'invalid-input', status: 400 }));
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('builds incremental graph patch between two snapshots and resets unknown bases', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-patch-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const modules = [moduleFixture('a', 'packages/a/**'), moduleFixture('b', 'packages/b/**')];
+      const s1 = writeFixtureSnapshot(store, 'baseline', 1, [
+        { path: 'packages/a/src/a.ts', symbols: [{ key: 'a:fn', name: 'fn' }], imports: [{ to: 'packages/b/src/b.ts', toSymbolKey: 'b:fn' }] },
+        { path: 'packages/b/src/b.ts', symbols: [{ key: 'b:fn', name: 'fn' }] },
+      ]);
+      const first = buildGraphBootstrap(opened.db, s1, modules, { workspaceId: 'baseline', limit: 10 });
+      expect(first.projectionId).toBeTruthy();
+      const s2 = writeFixtureSnapshot(store, 'baseline', 1, [
+        { path: 'packages/a/src/a.ts', symbols: [{ key: 'a:fn', name: 'fn' }], imports: [{ ref: 'react' }] },
+      ]);
+      const patch = buildGraphPatch(opened.db, s2, modules, {
+        workspaceId: 'baseline',
+        baseProjectionId: first.projectionId!,
+      });
+      expect(patch.resetRequired).toBe(false);
+      expect(patch.baseSnapshotId).toBe(s1);
+      expect(patch.targetSnapshotId).toBe(s2);
+      expect(patch.operations.removeNodeIds).toContain('module:b');
+      expect(patch.operations.removeEdgeIds.length).toBeGreaterThan(0);
+      expect(patch.operations.upsertEdges.map((e) => `${e.from}->${e.to}`)).toContain('module:a->external:react');
+      expect(patch.operations.upsertNodes.map((n) => n.id)).toContain('external:react');
+
+      const idempotent = buildGraphPatch(opened.db, s2, modules, {
+        workspaceId: 'baseline',
+        baseProjectionId: patch.targetProjectionId!,
+      });
+      expect(idempotent.resetRequired).toBe(false);
+      expect(idempotent.operations).toEqual({ upsertNodes: [], removeNodeIds: [], upsertEdges: [], removeEdgeIds: [] });
+
+      const missing = buildGraphPatch(opened.db, s2, modules, {
+        workspaceId: 'baseline',
+        baseProjectionId: 'f'.repeat(64),
+      });
+      expect(missing.resetRequired).toBe(true);
+      expect(missing.reason).toBe('base-projection-not-found');
     } finally {
       opened.close();
       rmSync(root, { recursive: true, force: true });

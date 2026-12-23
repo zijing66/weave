@@ -26,6 +26,8 @@ export type HookBusMessage =
       crossSessionMessage?: boolean;
       /** 任务清单工具触发位（文件面账的补拉触发）。 */
       taskTools?: boolean;
+      /** 本次工具调用写入/编辑的文件（架构图实时活动高亮用，归一为 posix 路径）。 */
+      editedFile?: string;
       /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
       rawSource?: string;
       /** live 滚动带素材：入库的归一化 payload 原文（capFields 已裁，非明文/raw 大字段

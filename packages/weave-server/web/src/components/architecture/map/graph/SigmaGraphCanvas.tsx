@@ -22,13 +22,20 @@ function patternStyle(pattern: CanvasPattern): CSSProperties | undefined {
   };
 }
 
+interface LayoutResponse {
+  requestId: number;
+  positions: Record<string, { x: number; y: number }>;
+}
+
 export function SigmaGraphCanvas({
   data,
   selectedId,
+  flashIds,
   onSelect,
 }: {
   data: GraphRenderData;
   selectedId: string | null;
+  flashIds?: string[];
   onSelect: (id: string | null) => void;
 }) {
   const theme = useTheme();
@@ -36,6 +43,8 @@ export function SigmaGraphCanvas({
   const tintClass = useCanvasTintClass();
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<GraphRenderer | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const layoutRequestRef = useRef(0);
   const onSelectRef = useRef(onSelect);
   const selectedRef = useRef(selectedId);
   const dataRef = useRef(data);
@@ -56,28 +65,60 @@ export function SigmaGraphCanvas({
         selectedId: selectedRef.current,
         onSelect: (id) => onSelectRef.current(id),
       });
-      renderer.setData(dataRef.current);
       rendererRef.current = renderer;
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+    if (typeof Worker !== 'undefined') {
+      try {
+        const worker = new Worker(new URL('./layout.worker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = (event: MessageEvent<LayoutResponse>) => {
+          if (event.data.requestId !== layoutRequestRef.current) return;
+          rendererRef.current?.setData(dataRef.current, event.data.positions);
+        };
+        worker.onerror = () => {
+          worker.terminate();
+          workerRef.current = null;
+          rendererRef.current?.setData(dataRef.current);
+        };
+        workerRef.current = worker;
+      } catch {
+        workerRef.current = null;
+      }
+    }
     const observer = new ResizeObserver(() => rendererRef.current?.resize());
     observer.observe(container);
     return () => {
       observer.disconnect();
+      workerRef.current?.terminate();
+      workerRef.current = null;
       rendererRef.current?.destroy();
       rendererRef.current = null;
     };
   }, [theme]);
 
   useEffect(() => {
+    const worker = workerRef.current;
+    if (worker) {
+      const requestId = layoutRequestRef.current + 1;
+      layoutRequestRef.current = requestId;
+      worker.postMessage({
+        requestId,
+        nodes: data.nodes.map((node) => ({ id: node.id, kind: node.kind })),
+      });
+      return;
+    }
     rendererRef.current?.setData(data);
   }, [data, theme]);
 
   useEffect(() => {
     rendererRef.current?.setSelected(selectedId);
   }, [selectedId, theme]);
+
+  useEffect(() => {
+    rendererRef.current?.setFlash(flashIds ?? []);
+  }, [flashIds, theme]);
 
   return (
     <div className={`relative h-full w-full ${tintClass}`} style={patternStyle(canvasBg.pattern)}>

@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -222,6 +224,49 @@ describe('generateHookHandler 版本标记', () => {
     expect(script).toContain('if (owner !==');
     // 缺省 = claude（存量调用点不必逐个改）
     expect(generateHookHandler('3.2.1')).toContain('const OWN_HARNESS = "claude";');
+  });
+});
+
+describe('生成的 hook-handler 消费 outbox 注入 additionalContext', () => {
+  it('只取本会话条目并随可注入事件响应下发，消费后删行', () => {
+    const home = tempHome();
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'weave-proj-'));
+    try {
+      const token = 'tok-outbox';
+      const shard = createHash('sha256').update(token).digest('hex').slice(0, 16);
+      const outboxDir = path.join(home, 'weave', 'cache', 'hooks', 'outbox');
+      mkdirSync(outboxDir, { recursive: true });
+      mkdirSync(path.join(projectDir, '.weave'), { recursive: true });
+      writeFileSync(path.join(projectDir, '.weave', 'token'), token, 'utf8');
+      const outbox = path.join(outboxDir, `${shard}.jsonl`);
+      writeFileSync(
+        outbox,
+        `${JSON.stringify({ sessionId: 's1', text: '[wai] approved context' })}\n${JSON.stringify({ sessionId: 's2', text: '[wai] other session' })}\n`,
+        'utf8',
+      );
+      const script = path.join(projectDir, 'hook-handler.cjs');
+      writeFileSync(script, generateHookHandler('0.0.0-test'), 'utf8');
+      const env = {
+        ...process.env,
+        APPDATA: home,
+        XDG_CONFIG_HOME: home,
+        HOME: home,
+      };
+      const res = spawnSync(process.execPath, [script], {
+        input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: projectDir }),
+        encoding: 'utf8',
+        env,
+      });
+      expect(res.status).toBe(0);
+      const output = JSON.parse(res.stdout) as { hookSpecificOutput?: { additionalContext?: string } };
+      expect(output.hookSpecificOutput?.additionalContext).toBe('[wai] approved context');
+      const remaining = readFileSync(outbox, 'utf8');
+      expect(remaining).not.toContain('approved context');
+      expect(remaining).toContain('other session');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(projectDir, { recursive: true, force: true });
+    }
   });
 });
 

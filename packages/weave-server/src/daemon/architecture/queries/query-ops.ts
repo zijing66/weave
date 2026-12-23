@@ -11,7 +11,7 @@ import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
 import { healthMetrics } from '../workspaces/compare.js';
 import { runArchitectureCheck } from '../rules/engine.js';
-import { buildGraphBootstrap, buildGraphExpand, type GraphBootstrapResponse, type GraphExpandResponse } from '../graph-query.js';
+import { buildGraphBootstrap, buildGraphExpand, buildGraphPatch, type GraphBootstrapResponse, type GraphExpandResponse, type GraphPatchResponse } from '../graph-query.js';
 import { ArchitectureError } from '../service-errors.js';
 
 const ZERO_STATS: SnapshotStats = {
@@ -137,6 +137,21 @@ export class QueryOps {
       relations: raw.relations ?? undefined,
       limit,
       cursor: raw.cursor ?? null,
+    });
+  }
+
+  async graphPatch(projectId: number, raw: Record<string, string | null>): Promise<GraphPatchResponse> {
+    const { project, entry } = await this.ctx.openEntry(projectId);
+    const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
+    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
+    const baseProjectionId = raw.baseProjectionId?.trim();
+    if (!baseProjectionId) throw new ArchitectureError('invalid-input', 400, 'baseProjectionId is required');
+    const active = entry.store.activeSnapshot(info.workspaceId);
+    const modules = (await entry.knowledge.listModules('approved')).items;
+    return buildGraphPatch(entry.db, active?.snapshot_id ?? null, modules, {
+      workspaceId: info.workspaceId,
+      baseProjectionId,
+      relations: raw.relations ?? undefined,
     });
   }
 

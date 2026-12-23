@@ -90,9 +90,27 @@ export function aggregateDependencyRows(
 ): { nodes: DependencyNode[]; edges: DependencyEdge[] } {
   const nodeMap = new Map<string, DependencyNode>();
   const agg = new Map<string, DependencyEdge>();
+  const fileGroups = new Map<string, ReturnType<typeof groupOfDependencyFile>>();
+  const refGroups = new Map<string, ReturnType<typeof groupOfDependencyRef>>();
+  const groupOfFile = (file: string) => {
+    let group = fileGroups.get(file);
+    if (!group) {
+      group = groupOfDependencyFile(file, modules, groupBy);
+      fileGroups.set(file, group);
+    }
+    return group;
+  };
+  const groupOfRef = (ref: string) => {
+    let group = refGroups.get(ref);
+    if (!group) {
+      group = groupOfDependencyRef(ref);
+      refGroups.set(ref, group);
+    }
+    return group;
+  };
   for (const row of rows) {
-    const from = groupOfDependencyFile(row.from_file, modules, groupBy);
-    const to = row.to_file ? groupOfDependencyFile(row.to_file, modules, groupBy) : groupOfDependencyRef(row.to_ref ?? '(unresolved)');
+    const from = groupOfFile(row.from_file);
+    const to = row.to_file ? groupOfFile(row.to_file) : groupOfRef(row.to_ref ?? '(unresolved)');
     if (from.id === to.id) continue;
     nodeMap.set(from.id, { id: from.id, name: from.name, kind: from.kind, ...(from.path ? { path: from.path } : {}) });
     nodeMap.set(to.id, { id: to.id, name: to.name, kind: to.kind, ...(to.path ? { path: to.path } : {}) });

@@ -1889,6 +1889,7 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 2. 能力清单对照：多语言覆盖（当前 30+ AST）、符号/调用边、`codegraph_explore` 一次性返回源码 + callers/callees + 调用路径 + blast radius、文件 watcher/增量刷新、缓存与资源占用、MCP 工具形态与调用体验、性能边界。
 3. 与 WAI 现状差距：语言 Provider 覆盖、调用图查询、源码片段读取能力、调用路径遍历、实时/增量刷新、单机/daemon 运行形态、权限与作用域、性能/低配表现。
 4. 选型结论：优先扩展 WAI 原生 Provider + 图查询 + MCP 工具；对外部工具仅在有合规许可与明确收益时评估适配器，不作为最终依赖。输出调研报告到 `docs/plan/wai-codegraph-replacement.md`（或用户指定落点）。
+5. Provider 架构偏差一并收敛（用户裁决 2026-12-23）：服务器内 TS/JS 硬编码分支（`pipeline.supportedByBuiltin` 等）逐步收敛为 Provider 能力声明/优先级路由，`builtin-basic` 保留为声明式 syntax 兜底；不得借此把更多语言解析塞回 server。
 
 **WBS 草案**：
 
@@ -1901,10 +1902,54 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 | WAI-M6-05 | 语言 Provider 覆盖扩展与优先级评估（至少覆盖当前 codegraph 在目标仓库使用的语言；其余按需/显式安装） | M6-02 | 未覆盖语言显示 degraded/missing 与原因；Provider 可独立安装/升级/禁用 |
 | WAI-M6-06 | MCP/CLI 探索工具对齐与性能验收（`architecture_explore` 类工具、REST、分页/限额、只读安全） | M6-03/04/05 | 工具契约与测试；对照 codegraph 常用场景不降级；低配机器记录基准 |
 | WAI-M6-07 | 并行运行对照与切换收尾（WAI 与 codegraph 双跑对照、差异清单、回退开关、下线清单） | M6-06 | 用户确认通过后移除对 codegraph 的工作流依赖（本地 `.codegraph` 索引与 MCP 配置由用户确认清理）；文档与默认配置同步更新 |
+| WAI-M6-08 | Provider 架构偏差收敛（移除 server 内语言硬编码，manifest 驱动语言/扩展名/优先级路由，builtin-basic 保持声明式 syntax 兜底） | M6-02、M6-05 | server/pipeline 不再写 TS/JS 判断；Provider 不可用/越界状态如实标 degraded；既有 TS/JS 行为与证据等级不倒退 |
 
 **非目标（本阶段暂不做）**：不在前序未收尾时提前启动 M6；不复制 codegraph 源码；不引入与许可证不相容的依赖；不因此破坏 WAI 现有 Graph Projection/治理/架构图边界。
 
 **最终验收目标**：在目标真实仓库上，WAI 能提供 codegraph 的核心代码探索能力（源码上下文、符号/调用关系、调用路径、影响面与证据查询），并具备可接受的增量刷新与低配性能；经用户确认后下线 codegraph 工作流依赖。
+
+---
+
+## 12. 后续里程碑 M7：Runtime Evidence 采集体验与架构图实时修改高亮（用户补充，2026-12-23）
+
+### 12.1 评估：Runtime Evidence 怎么填、谁写、谁批
+
+**现状问题**：`RuntimeEvidencePanel` 直接暴露 `subjectRef/predicate/objectRef/location/confidence` 五个原始字段，用户不知道填什么；`POST /projects/:id/runtime-evidence` 只校验 `authorized === true`（客户端自报）即写入 active snapshot 的 `evidence` 表；没有待审区、没有配套 skill，`weave-architecture` MCP 也没有写入入口；项目 token 与人工审批权限没有区分。
+
+**最佳实践结论**：
+
+1. **显式 opt-in 仍是硬闸**：`architecture.runtimeEvidence.enabled` 默认关闭，关闭时写入/提案都返回 `409 runtime-evidence-disabled`；证据必须标 `source:'runtime'`、`analysis_level:'runtime-evidence'`，不得混入静态结论，也不因写入而自动改 knowledge YAML。
+2. **Agent 只提案、用户审批**：MCP/CLI/skill 只能把候选证据写成「待审提案」，不直接进 `evidence`；用户必须在 dashboard 内逐条（或勾选批量）批准才写入 active snapshot，拒绝则丢弃。审批动作只认本机令牌（项目 Bearer token 只可提议/查询，不可批准）；批准/拒绝记录提案人、会话、时间、理由，便于追溯。
+3. **字段结构化，不让用户猜**：面板与提案工具都提供字段说明、候选项和示例——`subjectRef` 从当前模块/符号/文件/包候选选择（或手输），`predicate` 给出常用预设（`runtime-observed`、`runtime-entrypoint`、`runtime-calls`、`runtime-config`、`runtime-boundary` 等）并允许自定义，`objectRef` 可空，`location` 提示为 `命令/环境/日志/URL`，`confidence` 展示 0–1 含义，提交前预览 JSON。原始表单保留给高级用户但不作为默认入口。
+4. **Skill 随架构工具分发**：新增内置核心 skill `weave-architecture`（放 `core-skills`，与 `weave-user-guide` 同机制，`weave.json` 声明 `targets`），并让 `POST /projects/:id/mcp/builtin` 安装 `weave-architecture` 时同步提示/提供项目级 skill 集成（或由 toolkit 按项目启用）；skill 说明完整工作流：先读 `architecture_overview`/`architecture_change_context`/`architecture_evidence`，再逐条向用户提问确认架构方向、边界、约定、运行时行为，整理成候选证据/规则提案，经用户确认后提交待审，不自动批准、不把猜测写进规则。支持 Claude/Codex/Antigravity 目标（按 `weave.json` 配置）。
+5. **MCP 交互方式**：以「skill 提问 + dashboard 待审卡片」为主——skill 提问在所有 harness 可用；MCP 工具保持无状态、可测试、可审计；若宿主支持 MCP elicitation 可作为可选加速层，但不得作为唯一路径。MCP 返回 `proposalId` 与 dashboard 链接/提示，前端经 SSE `invalidate` 实时出现待审卡片。
+6. **可选规则确认**：与架构方向/细节规则相关的回答，可经同一待审流程生成 `status:'proposed'` 的 knowledge 提案（规则/模块/契约），用户批准后才生效，保持「未批准提案不是生效规则」口径。
+
+### 12.2 评估：架构图实时修改状态高亮
+
+**现状**：架构图只有快照级 Graph Projection 与 SSE invalidate；没有文件级修改活动流，Sigma 渲染器只有选中高亮，没有脉冲动画；daemon 不 watch 源文件（CLAUDE 明确禁止用 chokidar 刷源文件）。
+
+**最佳实践结论**：
+
+1. **事件驱动，不加全仓文件 watcher**：复用现有 hook 事件流（`PostToolUse` 的写入/编辑工具、`file_path`/`notebook_path`）作为「正在被更新的代码」信号；由 ArchitectureService 把相对文件路径映射到 approved module（`module:<id>`）或 package 分组（`unmapped:<package>`），经既有 DataBus 发临时 `architectureActivity` push 帧（不落库、不写快照、不触发重索引）。单条事件只做 TTL 高亮，不阻塞 hook 主链，失败隔离。
+2. **前端脉冲高亮**：Sigma 渲染器新增脉冲节点集合（`GraphRenderer.setFlash`），约 2.5–3s 内闪烁强调（放大、亮色、强制标签），同节点重复事件合并计时；表格视图对应行同步高亮；顶部范围条显示最近更新时间/文件名。事件里带 `projectId/filePath/nodeId/at`，前端按项目过滤；节点尚未加载时仅更新提示，切到该节点或刷新后可见。
+3. **外部编辑器/磁盘改动**：不默认全局 watch；后续可选「手动刷新/tab 聚焦时读 git dirty 或增量索引 diff，把变更模块高亮」或按需开启的轻量 watcher（仅 SSE 有人看时、防抖、可关闭），作为 opt-in 能力，不破坏低配与无常驻 watcher 约束。
+4. **与 GraphPatch 协同**：快照重建后应用 GraphPatch 的节点变更也可触发一次短暂闪烁（区分「写入中」与「已更新」两种状态色/动效），但不得伪造实时性；无事件时不高亮。
+
+### 12.3 WBS
+
+| 编号 | 工作项 | 依赖 | 验收 |
+|---|---|---|---|
+| WAI-M7-01 | Runtime Evidence 待审提案模型与审批 API（schema 迁移、create/list/approve/reject、仅本机令牌审批、项目 token 仅提议） | 无 | 迁移/回滚测试；未启用 409、未授权 403、项目 token 批准 403；批准后写入 active snapshot 且证据带 runtime 等级；拒绝不写入；SSE 失效 |
+| WAI-M7-02 | Runtime Evidence 面板结构化表单与待审卡片（候选 subject/predicate/location 预设、字段说明、预览、逐条/批量批准拒绝、实时刷新） | M7-01 | 组件结构测试；桌面/移动无横向溢出；键盘可达；空/禁用/错误态；无 useEffect 直接 API |
+| WAI-M7-03 | `weave-architecture` MCP 待审/采集工具（propose/list/schema 说明，只提案不可批准，预算/限额/脱敏；路由对账与 outputSchema 测试） | M7-01 | MCP e2e/结构断言；项目 token 作用域；未启用/索引未就绪状态如实返回；不自动批准 |
+| WAI-M7-04 | 内置 `weave-architecture` skill（放 core-skills，架构工具安装/项目 toolkit 可集成；面试式提问、字段模板、提案流程与确认闸） | M7-03 | 内置树/市场清单/冒烟断言；skill 可安装到项目；内容覆盖采集与审批流程，不教自动批准 |
+| WAI-M7-05 | M7 验收与文档同步（只读探针、权限/审计/隐私检查、DECISIONS/CHANGELOG/ARCHITECTURE-DETAIL/CLAUDE 同步） | M7-01..04 | 全闸绿；记录未覆盖限制 |
+| WAI-M7-06 | 后端架构修改活动流（hook 事件提取 edited file → module/package 映射 → DataBus `architectureActivity` 临时 push，限流/TTL/失败隔离，不落库） | 无 | 单测覆盖路径映射/非法路径/非写事件忽略/无入口安全；不阻塞 ingest；既有 hook 测试回归 |
+| WAI-M7-07 | 架构图脉冲高亮（Sigma `setFlash` + GraphRenderer 接口、表格行高亮、范围条最近更新提示、TTL 清理、项目过滤） | M7-06 | 单测/组件锚点；桌面/移动活体探针无 pageerror；无 WebGL 回落表格仍高亮；重复事件合并 |
+| WAI-M7-08 | 可选外部改动高亮与 GraphPatch 更新闪烁（git dirty/增量 diff 手动刷新高亮、GraphPatch 变更节点短暂闪烁） | M7-07 | 手动刷新/重建后可见；无 watch 常驻；可关闭、无性能回退 |
+
+**非目标**：不做全仓常驻源文件 watcher；不让 agent 自动批准/自动改写生效规则；不把 Runtime Evidence 混入静态证据等级；不要求所有 harness 支持 MCP elicitation。
 
 ---
 

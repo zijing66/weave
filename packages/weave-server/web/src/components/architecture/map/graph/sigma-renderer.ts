@@ -14,6 +14,8 @@ const PALETTE = {
     edge: 'rgba(100,116,139,0.55)',
     edgeUnresolved: 'rgba(100,116,139,0.25)',
     edgeActive: '#38bdf8',
+    flash: '#f59e0b',
+    flashDim: '#b45309',
     label: '#e5e7eb',
   },
   light: {
@@ -25,6 +27,8 @@ const PALETTE = {
     edge: 'rgba(100,116,139,0.45)',
     edgeUnresolved: 'rgba(100,116,139,0.2)',
     edgeActive: '#0284c7',
+    flash: '#d97706',
+    flashDim: '#f59e0b',
     label: '#1f2937',
   },
 };
@@ -45,6 +49,11 @@ export class SigmaGraphRenderer implements GraphRenderer {
   private nodeKind = new Map<string, ArchitectureGraphNode['kind']>();
   private edgeRelation = new Map<string, string>();
   private edgeResolved = new Map<string, boolean>();
+  private lod: 0 | 1 | 2 = 2;
+  private flashIds = new Set<string>();
+  private flashOn = false;
+  private flashTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly onCamera = () => this.updateLod();
 
   constructor(container: HTMLElement, options: GraphRendererOptions) {
     this.theme = options.theme;
@@ -61,14 +70,25 @@ export class SigmaGraphRenderer implements GraphRenderer {
       nodeReducer: (node, data) => {
         const kind = this.nodeKind.get(node) ?? 'package';
         const selected = this.selectedId === node;
+        const flashing = this.flashIds.has(node);
         const hasSelected = this.selectedId !== null && this.graph.hasNode(this.selectedId);
         const neighbors = hasSelected ? new Set(this.graph.neighbors(this.selectedId!)) : null;
         const adjacent = selected || (neighbors ? neighbors.has(node) : true);
+        const showLabel =
+          selected ||
+          flashing ||
+          (neighbors ? neighbors.has(node) : this.lod === 2 || (this.lod === 1 && kind === 'module'));
         return {
           ...data,
-          color: selected ? PALETTE[this.theme].selected : nodeColor(kind, this.theme),
-          size: selected ? (data.size ?? 8) + 5 : data.size,
-          label: adjacent ? data.label : '',
+          color: selected
+            ? PALETTE[this.theme].selected
+            : flashing
+              ? this.flashOn
+                ? PALETTE[this.theme].flash
+                : PALETTE[this.theme].flashDim
+              : nodeColor(kind, this.theme),
+          size: selected ? (data.size ?? 8) + 5 : flashing ? (data.size ?? 8) + 4 : data.size,
+          label: adjacent && showLabel ? data.label : '',
         };
       },
       edgeReducer: (edge, data) => {
@@ -85,23 +105,32 @@ export class SigmaGraphRenderer implements GraphRenderer {
         };
       },
     });
+    this.sigma.getCamera().on('updated', this.onCamera);
     this.sigma.on('clickNode', ({ node }) => options.onSelect(node));
     this.sigma.on('clickStage', () => options.onSelect(null));
   }
 
-  setData(data: GraphRenderData): void {
+  private updateLod(): void {
+    const ratio = this.sigma.getCamera().ratio;
+    const next: 0 | 1 | 2 = ratio <= 1.3 ? 2 : ratio <= 2.8 ? 1 : 0;
+    if (next === this.lod) return;
+    this.lod = next;
+    this.sigma.refresh();
+  }
+
+  setData(data: GraphRenderData, positions?: Record<string, { x: number; y: number }>): void {
     const nextGraph = new Graph({ multi: true, type: 'directed' });
     const nodeKind = new Map<string, ArchitectureGraphNode['kind']>();
     const edgeRelation = new Map<string, string>();
     const edgeResolved = new Map<string, boolean>();
-    const positions = layoutGraphNodes(data.nodes);
+    const layout = positions ?? Object.fromEntries(layoutGraphNodes(data.nodes));
     const degree = new Map<string, number>();
     for (const edge of data.edges) {
       degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1);
       degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1);
     }
     for (const node of data.nodes) {
-      const position = positions.get(node.id) ?? { x: 0, y: 0 };
+      const position = layout[node.id] ?? { x: 0, y: 0 };
       nodeKind.set(node.id, node.kind);
       nextGraph.addNode(node.id, {
         x: position.x,
@@ -137,11 +166,35 @@ export class SigmaGraphRenderer implements GraphRenderer {
     this.sigma.refresh();
   }
 
+  setFlash(ids: string[]): void {
+    const next = new Set(ids);
+    if (next.size === 0) {
+      this.flashIds = next;
+      this.flashOn = false;
+      if (this.flashTimer) clearInterval(this.flashTimer);
+      this.flashTimer = null;
+      this.sigma.refresh();
+      return;
+    }
+    this.flashIds = next;
+    this.flashOn = true;
+    if (!this.flashTimer) {
+      this.flashTimer = setInterval(() => {
+        this.flashOn = !this.flashOn;
+        this.sigma.refresh();
+      }, 260);
+    }
+    this.sigma.refresh();
+  }
+
   resize(): void {
     this.sigma.refresh();
   }
 
   destroy(): void {
+    if (this.flashTimer) clearInterval(this.flashTimer);
+    this.flashTimer = null;
+    this.sigma.getCamera().off('updated', this.onCamera);
     this.sigma.kill();
   }
 }

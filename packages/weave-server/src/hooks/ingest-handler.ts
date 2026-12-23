@@ -12,6 +12,7 @@ import type { ProjectRepository } from '../repositories/projects.js';
 import type { HookEventBus } from './bus.js';
 import type { HookDispatcher } from './dispatcher.js';
 import { appendOutbox } from './mirror.js';
+import { editedFilePathOf } from './match.js';
 import type { NormalizedHookPayload } from './types.js';
 import type { WatchEngine } from './watch-engine.js';
 import type { OrchestrationEngine } from './orchestration-engine.js';
@@ -140,12 +141,14 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
     } catch {
       payload = null;
     }
+    const editedFile = editedFilePathOf(payload);
     deps.bus?.emit({
       kind: 'event.ingested',
       eventId: record.eventId,
       projectId: project.id,
       sessionId: record.input.sessionId ?? null,
       eventType: record.input.eventType,
+      ...(editedFile ? { editedFile } : {}),
       ...frameFacts(payload),
       ...(LIVE_EVENT_TYPE_SET.has(record.input.eventType) ? { livePayload: record.input.payload } : {}),
       at: record.input.createdAt ?? new Date().toISOString(),

@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
+import { subscribePush } from '@/lib/sse';
+import type { ArchitectureActivityPayload } from '@/lib/api';
 import { useUiMode } from '@/lib/ui-mode';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -39,7 +41,37 @@ export function ArchitectureMapView({
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [expandedNodes, setExpandedNodes] = useState<string[]>([]);
+  const [flashNodes, setFlashNodes] = useState<Record<string, number>>({});
+  const [lastEdit, setLastEdit] = useState<{ filePath: string; nodeName: string } | null>(null);
+  const flashTimersRef = useRef<Map<string, number>>(new Map());
   const selectedId = selectedIdProp !== undefined ? selectedIdProp : localSelectedId;
+
+  useEffect(() => {
+    const timers = flashTimersRef.current;
+    const off = subscribePush<ArchitectureActivityPayload>('architectureActivity', (payload) => {
+      if (!payload || payload.projectId !== projectId || !payload.nodeId) return;
+      setLastEdit({ filePath: payload.filePath, nodeName: payload.nodeName });
+      const nodeId = payload.nodeId;
+      setFlashNodes((prev) => ({ ...prev, [nodeId]: Date.now() }));
+      const existing = timers.get(nodeId);
+      if (existing) window.clearTimeout(existing);
+      const timer = window.setTimeout(() => {
+        timers.delete(nodeId);
+        setFlashNodes((prev) => {
+          if (!(nodeId in prev)) return prev;
+          const next = { ...prev };
+          delete next[nodeId];
+          return next;
+        });
+      }, 3000);
+      timers.set(nodeId, timer);
+    });
+    return () => {
+      off();
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, [projectId]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -92,6 +124,7 @@ export function ArchitectureMapView({
     () => ({ nodes: visibleNodes, edges: visibleEdges }),
     [visibleNodes, visibleEdges],
   );
+  const flashNodeIds = useMemo(() => Object.keys(flashNodes), [flashNodes]);
 
   const incidentEdges = useMemo(() => {
     const map = new Map<string, typeof visibleEdges>();
@@ -193,6 +226,11 @@ export function ArchitectureMapView({
         {bootstrap.hasNextPage ? ` · ${t('arch.map.scopeMore')}` : ''}
       </span>
       {snapshotShort && <span className="font-mono">{t('arch.map.scopeSnapshot', { snapshot: snapshotShort })}</span>}
+      {lastEdit && flashNodeIds.length > 0 && (
+        <span className="min-w-0 break-all text-amber-400">
+          {t('arch.map.editing', { file: lastEdit.filePath, node: lastEdit.nodeName })}
+        </span>
+      )}
       {truncated && <Badge variant="warning">{t('arch.map.truncated')}</Badge>}
     </div>
   );
@@ -290,7 +328,11 @@ export function ArchitectureMapView({
                         key={n.id}
                         tabIndex={0}
                         aria-selected={selectedId === n.id}
-                        className={selectedId === n.id ? 'cursor-pointer bg-sky-500/10' : 'cursor-pointer'}
+                        className={cn(
+                          'cursor-pointer',
+                          selectedId === n.id && 'bg-sky-500/10',
+                          flashNodes[n.id] !== undefined && 'animate-pulse bg-amber-500/10',
+                        )}
                         onClick={() => selectNode(n.id)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -315,7 +357,7 @@ export function ArchitectureMapView({
               </div>
             ) : (
               <div className="h-full min-h-0 min-w-0 overflow-hidden rounded border border-edge/[0.08]">
-                <SigmaGraphCanvas data={renderData} selectedId={selectedId} onSelect={selectNode} />
+                <SigmaGraphCanvas data={renderData} selectedId={selectedId} flashIds={flashNodeIds} onSelect={selectNode} />
               </div>
             )}
             {!mobile && <div className="min-h-0 overflow-y-auto">{inspector}</div>}

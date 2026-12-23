@@ -8,7 +8,8 @@ import {
   mapNodeIdToComposition,
   toChartNodes,
 } from '@/components/architecture/architecture-model';
-import type { ArchitectureCompositionNode, ArchitectureDependenciesResponse } from '@/lib/api';
+import { applyGraphPatchToPages } from '@/components/architecture/map/graph/graph-model';
+import type { ArchitectureCompositionNode, ArchitectureDependenciesResponse, ArchitectureGraphBootstrapResponse, ArchitectureGraphPatchResponse } from '@/lib/api';
 
 const root: ArchitectureCompositionNode = {
   id: 'project',
@@ -88,5 +89,50 @@ describe('architecture model', () => {
     expect(mapNodeIdToComposition('module:mod:a')).toBe('mod:mod:a');
     expect(mapNodeIdToComposition('unmapped:src')).toBe('pkg:src');
     expect(mapNodeIdToComposition('external:left-pad')).toBe('external:left-pad');
+  });
+
+  it('applies graph patch pages and leaves resetRequired pages unchanged', () => {
+    const page: ArchitectureGraphBootstrapResponse = {
+      workspaceId: 'baseline',
+      snapshotId: 's1',
+      projectionId: 'p1',
+      nodes: [
+        { id: 'module:a', kind: 'module', name: 'A', evidenceRefs: [] },
+        { id: 'module:b', kind: 'module', name: 'B', evidenceRefs: [] },
+      ],
+      edges: [
+        { id: 'e1', from: 'module:a', to: 'module:b', relation: 'imports', count: 1, confidence: 1, resolutionStatus: 'resolved', evidenceRefs: [] },
+      ],
+      nextCursor: null,
+      hasMore: false,
+      truncated: false,
+      caps: { maxLimit: 500, returnedNodes: 2, returnedEdges: 1 },
+      warnings: [],
+    };
+    const patch: ArchitectureGraphPatchResponse = {
+      workspaceId: 'baseline',
+      baseProjectionId: 'p1',
+      targetProjectionId: 'p2',
+      baseSnapshotId: 's1',
+      targetSnapshotId: 's2',
+      baseSequence: 1,
+      sequence: 2,
+      resetRequired: false,
+      operations: {
+        upsertNodes: [{ id: 'external:react', kind: 'external', name: 'react', evidenceRefs: [] }],
+        removeNodeIds: ['module:b'],
+        upsertEdges: [
+          { id: 'e2', from: 'module:a', to: 'external:react', relation: 'imports', count: 1, confidence: 1, resolutionStatus: 'resolved', evidenceRefs: [] },
+        ],
+        removeEdgeIds: ['e1'],
+      },
+      truncated: false,
+    };
+    const patched = applyGraphPatchToPages([page], patch);
+    expect(patched[0]).toMatchObject({ projectionId: 'p2', snapshotId: 's2' });
+    expect(patched[0]!.nodes.map((n) => n.id).sort()).toEqual(['external:react', 'module:a']);
+    expect(patched[0]!.edges.map((e) => e.id)).toEqual(['e2']);
+    const reset = applyGraphPatchToPages([page], { ...patch, resetRequired: true });
+    expect(reset).toEqual([page]);
   });
 });

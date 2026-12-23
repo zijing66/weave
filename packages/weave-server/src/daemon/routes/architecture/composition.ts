@@ -33,5 +33,9 @@ export async function handleArchitectureCompositionRoutes(
     sendJson(res, 200, await deps.architecture!.queries.graphExpand(projectId, queryRecord(url)));
     return true;
   }
+  if (suffix === '/graph/patch') {
+    sendJson(res, 200, await deps.architecture!.queries.graphPatch(projectId, queryRecord(url)));
+    return true;
+  }
   return false;
 }

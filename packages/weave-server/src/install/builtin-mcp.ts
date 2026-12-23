@@ -83,7 +83,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-architecture',
     description:
-      '架构索引只读面：概览/模块/符号检索/变更上下文/索引状态（项目 token 调用时只作用于本项目，5 个只读工具，不自动审批）。Read-only architecture index: overview, module, symbol search, change context, index status (project-scoped unless superagent; 5 read-only tools).',
+      '架构索引面：概览/模块/符号检索/变更上下文/索引状态/依赖/证据/影响/校验/提案/Provider/工作区比较（项目 token 调用时只作用于本项目，提案仅建 proposed、不自动审批）。Architecture index surface: overview, modules, symbol search, change context, status, dependencies, evidence, impact, check, proposals, providers and workspace compare (project-scoped unless superagent; proposals are proposed-only).',
     path: '/mcp/architecture',
     audience: 'universal',
     roleRepo: false,

@@ -57,6 +57,25 @@ export interface GraphExpandResponse {
   warnings: string[];
 }
 
+export interface GraphPatchResponse {
+  workspaceId: string;
+  baseProjectionId: string;
+  targetProjectionId: string | null;
+  baseSnapshotId: string | null;
+  targetSnapshotId: string | null;
+  baseSequence: number | null;
+  sequence: number;
+  resetRequired: boolean;
+  reason?: string;
+  operations: {
+    upsertNodes: GraphNodeDto[];
+    removeNodeIds: string[];
+    upsertEdges: GraphEdgeDto[];
+    removeEdgeIds: string[];
+  };
+  truncated: boolean;
+}
+
 interface EdgeRow {
   edge_id: string;
   from_node_id: string;
@@ -327,5 +346,211 @@ export function buildGraphExpand(
     hasMore,
     caps: { maxLimit, returnedNodes: nodes.length, returnedEdges: edges.length },
     warnings: hasMore ? ['truncated'] : [],
+  };
+}
+
+interface ProjectionMetaRow {
+  projection_id: string;
+  project_id: number;
+  workspace_id: string;
+  snapshot_id: string;
+  projection_type: string;
+  config_hash: string;
+  created_at: string;
+}
+
+interface ProjectionNodeRow {
+  node_id: string;
+  payload_json: string;
+}
+
+interface ProjectionEdgeRow extends EdgeRow {
+  edge_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  relation: string;
+  count: number;
+  confidence: number;
+  payload_json: string;
+}
+
+function projectionSequence(createdAt: string | null | undefined): number {
+  const parsed = createdAt ? Date.parse(createdAt) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function buildGraphPatch(
+  db: DatabaseSync,
+  snapshotId: string | null,
+  modules: ArchitectureModule[],
+  opts: { workspaceId: string; baseProjectionId: string; relations?: string },
+): GraphPatchResponse {
+  const target = ensureProjectionForSnapshot(db, snapshotId, modules);
+  if (!target) {
+    return {
+      workspaceId: opts.workspaceId,
+      baseProjectionId: opts.baseProjectionId,
+      targetProjectionId: null,
+      baseSnapshotId: null,
+      targetSnapshotId: null,
+      baseSequence: null,
+      sequence: 0,
+      resetRequired: true,
+      reason: 'index-not-ready',
+      operations: { upsertNodes: [], removeNodeIds: [], upsertEdges: [], removeEdgeIds: [] },
+      truncated: false,
+    };
+  }
+  const base = db
+    .prepare(
+      `SELECT projection_id, project_id, workspace_id, snapshot_id, projection_type, config_hash, created_at
+       FROM graph_projections WHERE projection_id = ?`,
+    )
+    .get(opts.baseProjectionId) as ProjectionMetaRow | undefined;
+  const targetSequence = (() => {
+    const row = db
+      .prepare('SELECT created_at FROM graph_projections WHERE projection_id = ?')
+      .get(target.projectionId) as { created_at?: string } | undefined;
+    return projectionSequence(row?.created_at);
+  })();
+  const empty = {
+    upsertNodes: [] as GraphNodeDto[],
+    removeNodeIds: [] as string[],
+    upsertEdges: [] as GraphEdgeDto[],
+    removeEdgeIds: [] as string[],
+  };
+  if (
+    !base ||
+    base.project_id !== target.ref.project_id ||
+    base.workspace_id !== target.ref.workspace_id ||
+    base.projection_type !== 'module-deps'
+  ) {
+    return {
+      workspaceId: opts.workspaceId,
+      baseProjectionId: opts.baseProjectionId,
+      targetProjectionId: target.projectionId,
+      baseSnapshotId: base?.snapshot_id ?? null,
+      targetSnapshotId: target.ref.snapshot_id,
+      baseSequence: base ? projectionSequence(base.created_at) : null,
+      sequence: targetSequence,
+      resetRequired: true,
+      reason: 'base-projection-not-found',
+      operations: empty,
+      truncated: false,
+    };
+  }
+  if (opts.baseProjectionId === target.projectionId) {
+    return {
+      workspaceId: opts.workspaceId,
+      baseProjectionId: opts.baseProjectionId,
+      targetProjectionId: target.projectionId,
+      baseSnapshotId: base.snapshot_id,
+      targetSnapshotId: target.ref.snapshot_id,
+      baseSequence: projectionSequence(base.created_at),
+      sequence: targetSequence,
+      resetRequired: false,
+      operations: empty,
+      truncated: false,
+    };
+  }
+
+  const loadNodes = (projectionId: string): Map<string, ProjectionNodeRow> =>
+    new Map(
+      (
+        db
+          .prepare('SELECT node_id, payload_json FROM graph_projection_nodes WHERE projection_id = ?')
+          .all(projectionId) as unknown as ProjectionNodeRow[]
+      ).map((row) => [row.node_id, row]),
+    );
+  const loadEdges = (projectionId: string): Map<string, ProjectionEdgeRow> => {
+    const relationSet = new Set(parseRelations(opts.relations) ?? []);
+    const rows = (
+      db
+        .prepare(
+          `SELECT edge_id, from_node_id, to_node_id, relation, count, confidence, payload_json
+           FROM graph_projection_edges WHERE projection_id = ?`,
+        )
+        .all(projectionId) as unknown as ProjectionEdgeRow[]
+    ).filter((row) => relationSet.size === 0 || relationSet.has(row.relation));
+    return new Map(rows.map((row) => [row.edge_id, row]));
+  };
+  const baseNodes = loadNodes(base.projection_id);
+  const targetNodes = loadNodes(target.projectionId);
+  const baseEdges = loadEdges(base.projection_id);
+  const targetEdges = loadEdges(target.projectionId);
+
+  const removeNodeIds: string[] = [];
+  const upsertNodeIds: string[] = [];
+  for (const [id, node] of baseNodes) {
+    const next = targetNodes.get(id);
+    if (!next) removeNodeIds.push(id);
+    else if (next.payload_json !== node.payload_json) upsertNodeIds.push(id);
+  }
+  for (const id of targetNodes.keys()) {
+    if (!baseNodes.has(id)) upsertNodeIds.push(id);
+  }
+  const upsertEdgeIds: string[] = [];
+  const removeEdgeSet = new Set<string>();
+  for (const [id, edge] of baseEdges) {
+    const next = targetEdges.get(id);
+    if (!next) removeEdgeSet.add(id);
+    else if (next.payload_json !== edge.payload_json) upsertEdgeIds.push(id);
+  }
+  for (const [id, edge] of targetEdges) {
+    if (!baseEdges.has(id)) upsertEdgeIds.push(id);
+    else if (baseEdges.get(id)!.payload_json !== edge.payload_json) {
+      if (!upsertEdgeIds.includes(id)) upsertEdgeIds.push(id);
+    }
+  }
+  const removedNodes = new Set(removeNodeIds);
+  for (const edge of baseEdges.values()) {
+    if (removedNodes.has(edge.from_node_id) || removedNodes.has(edge.to_node_id)) {
+      removeEdgeSet.add(edge.edge_id);
+    }
+  }
+  const operationsCount = upsertNodeIds.length + removeNodeIds.length + upsertEdgeIds.length + removeEdgeSet.size;
+  if (operationsCount > 5000) {
+    return {
+      workspaceId: opts.workspaceId,
+      baseProjectionId: opts.baseProjectionId,
+      targetProjectionId: target.projectionId,
+      baseSnapshotId: base.snapshot_id,
+      targetSnapshotId: target.ref.snapshot_id,
+      baseSequence: projectionSequence(base.created_at),
+      sequence: targetSequence,
+      resetRequired: true,
+      reason: 'too-many-operations',
+      operations: empty,
+      truncated: true,
+    };
+  }
+  const allTargetEdgeDtos = [...targetEdges.values()].map(toEdgeDto);
+  const upsertEdges = upsertEdgeIds
+    .map((id) => targetEdges.get(id))
+    .filter((row): row is ProjectionEdgeRow => Boolean(row))
+    .map(toEdgeDto);
+  const upsertNodes = toNodeDtos(
+    db,
+    target.projectionId,
+    new Set(upsertNodeIds),
+    allTargetEdgeDtos,
+    modules,
+  );
+  return {
+    workspaceId: opts.workspaceId,
+    baseProjectionId: opts.baseProjectionId,
+    targetProjectionId: target.projectionId,
+    baseSnapshotId: base.snapshot_id,
+    targetSnapshotId: target.ref.snapshot_id,
+    baseSequence: projectionSequence(base.created_at),
+    sequence: targetSequence,
+    resetRequired: false,
+    operations: {
+      upsertNodes,
+      removeNodeIds: [...removeNodeIds].sort(),
+      upsertEdges,
+      removeEdgeIds: [...removeEdgeSet].sort(),
+    },
+    truncated: false,
   };
 }

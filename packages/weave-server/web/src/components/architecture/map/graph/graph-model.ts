@@ -3,6 +3,7 @@ import type {
   ArchitectureGraphEdge,
   ArchitectureGraphExpandResponse,
   ArchitectureGraphNode,
+  ArchitectureGraphPatchResponse,
 } from '@/lib/api';
 
 export interface GraphData {
@@ -47,7 +48,38 @@ export function edgeKey(edge: Pick<ArchitectureGraphEdge, 'from' | 'to' | 'relat
   return edge.id ?? `${edge.from}\u0000${edge.to}\u0000${edge.relation}`;
 }
 
-export function layoutGraphNodes(nodes: ArchitectureGraphNode[]): Map<string, { x: number; y: number }> {
+export function applyGraphPatchToPages(
+  pages: ArchitectureGraphBootstrapResponse[],
+  patch: ArchitectureGraphPatchResponse,
+): ArchitectureGraphBootstrapResponse[] {
+  if (patch.resetRequired) return pages;
+  const removedNodes = new Set(patch.operations.removeNodeIds);
+  const upsertNodes = new Map(patch.operations.upsertNodes.map((node) => [node.id, node]));
+  const removedEdges = new Set(patch.operations.removeEdgeIds);
+  const upsertEdges = new Map(patch.operations.upsertEdges.map((edge) => [edgeKey(edge), edge]));
+  return pages.map((page) => {
+    const nodes = new Map(page.nodes.filter((node) => !removedNodes.has(node.id)).map((node) => [node.id, node]));
+    for (const node of upsertNodes.values()) {
+      if (!removedNodes.has(node.id)) nodes.set(node.id, node);
+    }
+    const edges = new Map(
+      page.edges
+        .filter((edge) => !removedEdges.has(edge.id ?? edgeKey(edge)))
+        .filter((edge) => !upsertEdges.has(edgeKey(edge)))
+        .map((edge) => [edgeKey(edge), edge]),
+    );
+    for (const edge of upsertEdges.values()) edges.set(edgeKey(edge), edge);
+    return {
+      ...page,
+      projectionId: patch.targetProjectionId ?? page.projectionId,
+      snapshotId: patch.targetSnapshotId ?? page.snapshotId,
+      nodes: [...nodes.values()],
+      edges: [...edges.values()],
+    };
+  });
+}
+
+export function layoutGraphNodes(nodes: Array<Pick<ArchitectureGraphNode, 'id' | 'kind'>>): Map<string, { x: number; y: number }> {
   const positions = new Map<string, { x: number; y: number }>();
   const ordered = [...nodes].sort((a, b) => kindRank(a.kind) - kindRank(b.kind) || a.id.localeCompare(b.id));
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));

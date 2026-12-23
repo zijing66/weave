@@ -1,7 +1,13 @@
 import { useEffect } from 'react';
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, type ArchitectureGraphBootstrapResponse, type ArchitectureGraphExpandResponse } from '@/lib/api';
 import { registerInvalidator } from '@/lib/sse';
+import {
+  clearGraphCache,
+  readGraphCache,
+  writeGraphCache,
+} from './map/graph/graph-cache';
+import { applyGraphPatchToPages } from './map/graph/graph-model';
 
 const ARCHITECTURE_STALE_MS = 60_000;
 
@@ -94,14 +100,48 @@ export function useArchitectureMap(projectId: number | null, relations: string, 
 }
 
 export function useArchitectureGraphBootstrap(projectId: number | null, relations: string, limit = 200) {
+  const queryKey = architectureKeys.graphBootstrap(projectId ?? 0, relations, limit);
   return useInfiniteQuery({
-    queryKey: architectureKeys.graphBootstrap(projectId ?? 0, relations, limit),
-    queryFn: ({ pageParam, signal }) =>
-      api.getArchitectureGraphBootstrap(
+    queryKey,
+    queryFn: async ({ pageParam, signal, client }) => {
+      const cacheKey = `bootstrap:${projectId}:${relations}:${limit}:${pageParam ?? ''}`;
+      const cached = await readGraphCache<ArchitectureGraphBootstrapResponse>(cacheKey);
+      if (cached) return cached;
+      if (pageParam === null) {
+        const current = client.getQueryData<{
+          pages: ArchitectureGraphBootstrapResponse[];
+          pageParams: unknown[];
+        }>(queryKey);
+        const baseProjectionId = current?.pages[0]?.projectionId;
+        if (current && baseProjectionId) {
+          try {
+            const patch = await api.getArchitectureGraphPatch(
+              projectId!,
+              { baseProjectionId, relations: relations || undefined },
+              signal,
+            );
+            if (!patch.resetRequired && patch.targetProjectionId) {
+              const patched = applyGraphPatchToPages(current.pages, patch);
+              if (patch.targetProjectionId !== baseProjectionId || patched !== current.pages) {
+                client.setQueryData(queryKey, { ...current, pages: patched });
+              }
+              const firstPage = patched[0] ?? current.pages[0]!;
+              void writeGraphCache(cacheKey, firstPage);
+              return firstPage;
+            }
+          } catch {
+            /* fall through to full bootstrap */
+          }
+        }
+      }
+      const result = await api.getArchitectureGraphBootstrap(
         projectId!,
         { relations: relations || undefined, limit, cursor: pageParam },
         signal,
-      ),
+      );
+      void writeGraphCache(cacheKey, result);
+      return result;
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: projectId !== null,
@@ -115,12 +155,18 @@ export function useArchitectureGraphExpands(projectId: number | null, nodeIds: s
   return useQueries({
     queries: nodeIds.map((nodeId) => ({
       queryKey: architectureKeys.graphExpand(projectId ?? 0, nodeId, relations),
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.getArchitectureGraphExpand(
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const cacheKey = `expand:${projectId}:${relations}:${nodeId}`;
+        const cached = await readGraphCache<ArchitectureGraphExpandResponse>(cacheKey);
+        if (cached) return cached;
+        const result = await api.getArchitectureGraphExpand(
           projectId!,
           { nodeId, relations: relations || undefined },
           signal,
-        ),
+        );
+        void writeGraphCache(cacheKey, result);
+        return result;
+      },
       enabled: projectId !== null,
       staleTime: ARCHITECTURE_STALE_MS,
       retry: false,
@@ -248,7 +294,9 @@ export function useArchitectureInvalidator(projectId: number | null) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        void queryClient.invalidateQueries({ queryKey: architectureKeys.all(projectId) });
+        void clearGraphCache().finally(() => {
+          void queryClient.invalidateQueries({ queryKey: architectureKeys.all(projectId) });
+        });
       }, 300);
     });
     return () => {

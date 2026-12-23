@@ -40,7 +40,8 @@ export type DataKey =
   | 'capture'
   | 'federation'
   | 'installations'
-  | 'architecture';
+  | 'architecture'
+  | 'architectureActivity';
 
 /** 一帧数据变更通知。 */
 export interface DataFrame {

@@ -15,6 +15,8 @@ import { validateProviderPackage } from '../architecture/providers/manifest.js';
 import { ProviderHost } from '../architecture/providers/provider-host.js';
 import { handleIngestedRecords } from '../../hooks/ingest-handler.js';
 import { outboxPathOf, hookShardId } from '../../hooks/mirror.js';
+import { DataBus } from '../data-bus.js';
+import { HookEventBus } from '../../hooks/bus.js';
 import type { ArchitectureModule, DocRef } from '@weavecode/core';
 
 const dirs: string[] = [];
@@ -416,6 +418,52 @@ describe('M5 health/map/runtime evidence and M3-07 hook/prefilter', () => {
     const items = ev.items as Array<Record<string, unknown>>;
     expect(items.length).toBe(1);
     expect(items[0]).toMatchObject({ source: 'runtime', analysisLevel: 'runtime-evidence' });
+  });
+
+  it('publishes ephemeral architecture activity for edited files mapped to graph nodes', async () => {
+    const mainDb = openDatabase(':memory:');
+    const projects = new ProjectRepository(mainDb);
+    const root = fixture();
+    const projectId = projects.register({ path: root, name: 'm5act', token: 'tok-act', source: 'init' }).id;
+    const dataBus = new DataBus();
+    const hookBus = new HookEventBus();
+    const service = new ArchitectureService({ projects, getSettings: () => settings(), dataBus, hookBus });
+    cleanups.push(() => {
+      service.close();
+      mainDb.close();
+    });
+    await service.indexAndWait(projectId);
+    const frames: Array<{ key: string; payload?: unknown }> = [];
+    dataBus.subscribe((frame) => frames.push(frame));
+    hookBus.emit({
+      kind: 'event.ingested',
+      eventId: 1,
+      projectId,
+      sessionId: null,
+      eventType: 'PostToolUse',
+      editedFile: path.join(root, 'src', 'a.ts'),
+      at: new Date().toISOString(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const activity = frames.filter((f) => f.key === 'architectureActivity');
+    expect(activity).toHaveLength(1);
+    expect(activity[0]!.payload).toMatchObject({
+      projectId,
+      filePath: 'src/a.ts',
+      nodeId: 'unmapped:src',
+      nodeKind: 'module',
+    });
+    hookBus.emit({
+      kind: 'event.ingested',
+      eventId: 2,
+      projectId,
+      sessionId: null,
+      eventType: 'PostToolUse',
+      editedFile: path.join(path.dirname(root), 'outside.ts'),
+      at: new Date().toISOString(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(frames.filter((f) => f.key === 'architectureActivity')).toHaveLength(1);
   });
 
   it('records audit outcomes with hook interceptions, code fix rate, and explainable health metrics', async () => {

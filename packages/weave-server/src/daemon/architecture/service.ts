@@ -49,6 +49,7 @@ import { buildChangeContext } from './intelligence/change-context.js';
 import { buildStaticImpact, type StaticImpactInput } from './intelligence/impact.js';
 import { SemanticReviewManager } from './intelligence/semantic-review.js';
 import { readAiKey } from '../ai-config.js';
+import { groupOfDependencyFile } from './graph-grouping.js';
 
 export { ArchitectureError } from './service-errors.js';
 
@@ -127,7 +128,9 @@ export class ArchitectureService {
     });
     if (deps.hookBus) {
       this.unsubscribeHookBus = deps.hookBus.subscribe((msg) => {
-        if (msg.kind === 'event.ingested') this.markDirty(msg.projectId);
+        if (msg.kind !== 'event.ingested') return;
+        this.markDirty(msg.projectId);
+        if (msg.editedFile) void this.publishFileActivity(msg.projectId, msg.editedFile);
       });
     }
   }
@@ -232,6 +235,49 @@ export class ArchitectureService {
 
   private emitInvalidate(projectPath: string): void {
     this.deps.dataBus?.emit({ key: 'architecture', projectPath });
+  }
+
+  private readonly activityAt = new Map<string, number>();
+
+  private async publishFileActivity(projectId: number, filePath: string): Promise<void> {
+    try {
+      const dataBus = this.deps.dataBus;
+      if (!this.isEnabled() || !dataBus?.hasSubscribers()) return;
+      const entry = this.entries.get(projectId);
+      if (!entry) return;
+      const project = this.deps.projects.getById(projectId);
+      if (!project) return;
+      const abs = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(project.path, filePath);
+      const rel = path.relative(path.resolve(project.path), abs).split(path.sep).join('/');
+      if (!rel || rel.startsWith('../') || path.isAbsolute(rel)) return;
+      const active = entry.store.activeSnapshot('baseline');
+      if (!active) return;
+      const present = entry.db
+        .prepare("SELECT 1 AS ok FROM snapshot_files WHERE snapshot_id = ? AND file_path = ? AND file_status = 'present' LIMIT 1")
+        .get(active.snapshot_id, rel);
+      if (!present) return;
+      const now = Date.now();
+      const throttleKey = `${projectId}:${rel}`;
+      if (now - (this.activityAt.get(throttleKey) ?? 0) < 250) return;
+      if (this.activityAt.size > 1000) this.activityAt.clear();
+      this.activityAt.set(throttleKey, now);
+      const modules = (await entry.knowledge.listModules('approved')).items;
+      const group = groupOfDependencyFile(rel, modules, 'module');
+      dataBus.emit({
+        key: 'architectureActivity',
+        projectPath: project.path,
+        payload: {
+          projectId,
+          filePath: rel,
+          nodeId: group.id,
+          nodeName: group.name,
+          nodeKind: group.kind,
+          at: new Date(now).toISOString(),
+        },
+      });
+    } catch {
+      /* best-effort activity highlight */
+    }
   }
 
   private inflightOf(entry: ProjectEntry, workspaceId: string): InflightBuild | null {

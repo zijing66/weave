@@ -372,6 +372,15 @@ export interface ArchitectureGraphEdge {
   resolutionStatus: string;
   evidenceRefs: string[];
 }
+export interface ArchitectureActivityPayload {
+  projectId: number;
+  filePath: string;
+  nodeId: string;
+  nodeName: string;
+  nodeKind: 'module' | 'package';
+  at: string;
+}
+
 export interface ArchitectureGraphBootstrapResponse {
   workspaceId: string;
   snapshotId: string | null;
@@ -397,6 +406,24 @@ export interface ArchitectureGraphExpandResponse {
   hasMore: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+}
+export interface ArchitectureGraphPatchResponse {
+  workspaceId: string;
+  baseProjectionId: string;
+  targetProjectionId: string | null;
+  baseSnapshotId: string | null;
+  targetSnapshotId: string | null;
+  baseSequence: number | null;
+  sequence: number;
+  resetRequired: boolean;
+  reason?: string;
+  operations: {
+    upsertNodes: ArchitectureGraphNode[];
+    removeNodeIds: string[];
+    upsertEdges: ArchitectureGraphEdge[];
+    removeEdgeIds: string[];
+  };
+  truncated: boolean;
 }
 export interface ArchitectureWorkspace {
   workspaceId: string;
@@ -601,6 +628,15 @@ export const architectureApi = {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
     return apiFetch<ArchitectureGraphExpandResponse>(`${base(projectId)}/graph/expand?${qs}`, { signal });
+  },
+  getArchitectureGraphPatch: (
+    projectId: number,
+    params: { baseProjectionId: string; workspaceId?: string; relations?: string },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+    return apiFetch<ArchitectureGraphPatchResponse>(`${base(projectId)}/graph/patch?${qs}`, { signal });
   },
   listArchitectureWorkspaces: (projectId: number, lazy = false, signal?: AbortSignal) =>
     apiFetch<{ workspaces: ArchitectureWorkspace[] }>(`${base(projectId)}/workspaces${lazy ? '' : '?lazy=false'}`, { signal }),

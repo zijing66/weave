@@ -390,6 +390,50 @@ describe('handleIngestedRecords：SSE + 规则分发 + outbox 顺延', () => {
     expect(frames[0]).toMatchObject({ eventId: id, projectId: project.id, eventType: 'Stop' });
   });
 
+  it('PostToolUse 写入/编辑工具携带 editedFile，只读工具不携带', () => {
+    const projects = new ProjectRepository(db);
+    const project = projects.register({ path: '/proj', name: 'p2', token: TOKEN, source: 'init' });
+    const hookEvents = new HookEventRepository(db);
+    const recordOf = (payload: Record<string, unknown>) => {
+      const text = JSON.stringify(payload);
+      const eventType = String(payload.eventType);
+      return {
+        eventId: hookEvents.insert({
+          projectId: project.id,
+          source: 'claude',
+          eventType,
+          sessionId: 's1',
+          payload: text,
+        }),
+        projectId: project.id,
+        input: { projectId: project.id, source: 'claude' as const, eventType, sessionId: 's1', payload: text },
+      };
+    };
+    handleIngestedRecords(
+      { projects, hooksDir, bus },
+      [
+        recordOf({
+          eventType: 'PostToolUse',
+          toolName: 'Write',
+          toolInput: { file_path: 'D:/proj/src\\a.ts', content: 'x' },
+          toolResponse: null,
+          raw: {},
+        }),
+        recordOf({
+          eventType: 'PostToolUse',
+          toolName: 'Read',
+          toolInput: { file_path: 'D:/proj/src/b.ts' },
+          toolResponse: null,
+          raw: {},
+        }),
+      ],
+    );
+    const frames = messages.filter((m) => m.kind === 'event.ingested');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toMatchObject({ editedFile: 'D:/proj/src/a.ts' });
+    expect(frames[1]).not.toHaveProperty('editedFile');
+  });
+
   it('Stop 最终回复带渲染块引用行 → 通知镜像重投影（别的事件/无引用行不通知）', () => {
     const projects = new ProjectRepository(db);
     const project = projects.register({ path: '/proj', name: 'p', token: TOKEN, source: 'init' });
