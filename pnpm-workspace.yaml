@@ -4,3 +4,5 @@ allowBuilds:
   esbuild: true
   koffi: true
   node-pty: true
+minimumReleaseAgeExclude:
+  - sigma@4.1.4

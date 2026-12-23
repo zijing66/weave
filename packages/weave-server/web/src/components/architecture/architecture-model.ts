@@ -122,3 +122,12 @@ export function mapNodeIdToComposition(id: string): string {
   if (id.startsWith('unmapped:')) return `pkg:${id.slice(9)}`;
   return id;
 }
+
+export function formatEtaSeconds(seconds: number | null | undefined): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.max(1, Math.round(seconds));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+}

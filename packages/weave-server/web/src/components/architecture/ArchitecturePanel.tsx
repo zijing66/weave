@@ -62,6 +62,7 @@ export function ArchitecturePanel({
   };
 
   const currentIndexState = status.data?.index.state ?? overview.data.state;
+  const currentPercent = status.data?.index.progress?.percent ?? overview.data.progress?.percent ?? null;
   const pendingProposals = overview.data.health?.pendingProposals ?? overview.data.counts.proposals ?? 0;
 
   const onTabKeyDown = (e: KeyboardEvent, index: number) => {
@@ -77,6 +78,7 @@ export function ArchitecturePanel({
         <h2 className="text-sm font-semibold text-neutral-100">{t('arch.title')}</h2>
         <Badge variant={currentIndexState === 'ready' ? 'skill' : currentIndexState === 'partial' || currentIndexState === 'failed' ? 'warning' : 'default'}>
           {t(`arch.status.${(currentIndexState as 'ready' | 'partial' | 'failed' | 'indexing' | 'empty') ?? 'empty'}`)}
+          {currentIndexState === 'indexing' && currentPercent !== null ? ` ${currentPercent}%` : ''}
         </Badge>
         {status.data?.index.stale && <Badge variant="warning">{t('arch.stale')}</Badge>}
         <div className="ml-auto flex flex-wrap gap-1" role="tablist" aria-label={t('arch.title')}>

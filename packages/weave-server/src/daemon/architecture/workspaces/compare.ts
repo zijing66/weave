@@ -583,15 +583,24 @@ export function healthMetrics(
   const modules = knowledge.modules;
   let forbidden = 0;
   const forbiddenEvidence: string[] = [];
+  const unresolvedEvidence: string[] = [];
   const boundaries = new Map<string, number>();
+  const couplingEvidence = new Map<string, string[]>();
   for (const edge of edges) {
     const fromFile = typeof edge.from_file === 'string' ? edge.from_file : null;
     const toFile = typeof edge.to_file === 'string' ? edge.to_file : null;
     if (!fromFile) continue;
+    if (edge.resolution_status !== 'resolved' && unresolvedEvidence.length < 50) {
+      const toRef = typeof edge.to_ref === 'string' ? edge.to_ref : null;
+      unresolvedEvidence.push(`${fromFile} -> ${toFile ?? toRef ?? '?'} (${String(edge.relation)})`);
+    }
     const fromMod = moduleFor(fromFile, modules);
     const toMod = toFile ? moduleFor(toFile, modules) : null;
     if (fromMod && toMod && fromMod.id !== toMod.id) {
       boundaries.set(fromMod.id, (boundaries.get(fromMod.id) ?? 0) + 1);
+      const list = couplingEvidence.get(fromMod.id) ?? [];
+      if (list.length < 50) list.push(`${fromFile} -> ${toFile}`);
+      couplingEvidence.set(fromMod.id, list);
       if (fromMod.forbiddenDependencies.includes(toMod.id)) {
         forbidden += 1;
         if (typeof edge.evidence_id === 'string') forbiddenEvidence.push(edge.evidence_id);
@@ -600,6 +609,10 @@ export function healthMetrics(
   }
   const cycles = detectCycles(edges);
   const contractViolations = forbidden;
+  let topModule: string | null = null;
+  for (const [id, count] of boundaries) {
+    if (topModule === null || count > (boundaries.get(topModule) ?? 0)) topModule = id;
+  }
   const maxCoupling = Math.max(0, ...boundaries.values());
   const unresolved = edges.filter((e) => e.resolution_status !== 'resolved').length;
   const totalEdges = edges.length;
@@ -637,8 +650,8 @@ export function healthMetrics(
       value: boundaries.size === 0 ? 0 : maxCoupling,
       unit: 'cross-module edges',
       status: maxCoupling > 20 ? 'warning' : 'ok',
-      evidenceRefs: [],
-      reason: 'max cross-module edge count per module',
+      evidenceRefs: topModule ? (couplingEvidence.get(topModule) ?? []) : [],
+      reason: `max cross-module edge count per module${topModule ? ` (${topModule})` : ''}`,
     },
     {
       ...base,
@@ -662,7 +675,7 @@ export function healthMetrics(
       value: unresolvedRatio,
       unit: 'ratio',
       status: unresolvedRatio === null ? 'na' : unresolvedRatio > 0.5 ? 'warning' : 'ok',
-      evidenceRefs: [],
+      evidenceRefs: unresolvedEvidence,
       reason: unresolvedRatio === null ? 'no edges' : 'unresolved edge ratio (proxy for architectural drift)',
     },
     {

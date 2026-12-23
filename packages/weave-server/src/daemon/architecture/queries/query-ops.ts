@@ -53,12 +53,40 @@ function providerCoverage(discovery: { coverage: unknown[] }): unknown[] {
   return discovery.coverage;
 }
 
+export interface IndexProgressView {
+  stage: string;
+  processed: number;
+  total: number;
+  percent: number | null;
+  etaSeconds: number | null;
+}
+
+function progressView(
+  progress: { stage: string; processed: number; total: number; startedAt: number },
+  now = Date.now(),
+): IndexProgressView {
+  const total = Math.max(0, Number(progress.total) || 0);
+  const processed = Math.max(0, Math.min(total || Number(progress.processed) || 0, Number(progress.processed) || 0));
+  const percent =
+    progress.stage === 'publish'
+      ? 100
+      : total > 0
+        ? Math.max(0, Math.min(100, Math.floor((processed / total) * 100)))
+        : null;
+  const elapsed = Math.max(0, now - progress.startedAt);
+  const etaSeconds =
+    progress.stage === 'parse' && total > 0 && processed > 0 && processed < total && elapsed >= 1500
+      ? Math.max(1, Math.ceil(((elapsed / processed) * (total - processed)) / 1000))
+      : null;
+  return { stage: progress.stage, processed, total, percent, etaSeconds };
+}
+
 export interface QueryOpsContext {
   openEntry(projectId: number): Promise<{ project: ProjectRow; entry: ProjectEntry }>;
   resolveWorkspace(project: ProjectRow, entry: ProjectEntry, ref: string | null | undefined): WorkspaceInfo;
   workspaceRoot(project: ProjectRow, info: WorkspaceInfo): string;
   lazyMaybe(project: ProjectRow, entry: ProjectEntry, workspaceId: string, workspaceRoot: string): Promise<void>;
-  inflightOf(entry: ProjectEntry, workspaceId: string): { snapshotId: string; progress: { stage: string; processed: number; total: number } } | null;
+  inflightOf(entry: ProjectEntry, workspaceId: string): { snapshotId: string; progress: { stage: string; processed: number; total: number; startedAt: number; lastEmitAt: number } } | null;
   isStale(
     project: ProjectRow,
     entry: ProjectEntry,
@@ -151,7 +179,7 @@ export class QueryOps {
       index: {
         state,
         stage: inflight?.progress.stage ?? (building ? 'discover' : null),
-        progress: inflight ? { processed: inflight.progress.processed, total: inflight.progress.total } : null,
+        progress: inflight ? progressView(inflight.progress) : null,
         activeSnapshotId: active?.snapshot_id ?? null,
         buildingSnapshotId: inflight?.snapshotId ?? building?.snapshot_id ?? null,
         status: active?.status ?? building?.status ?? latest?.status ?? null,
@@ -235,6 +263,7 @@ export class QueryOps {
       workspaceId,
       indexed: active !== null,
       state: inflight ? 'indexing' : active ? (active.status === 'partial' ? 'partial' : 'ready') : 'empty',
+      progress: inflight ? progressView(inflight.progress) : null,
       baseline: active
         ? {
             snapshotId: active.snapshot_id,

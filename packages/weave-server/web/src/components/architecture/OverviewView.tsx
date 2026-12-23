@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CopyPathButton } from '@/components/ui/copy-button';
-import { formatMetricValue } from './architecture-model';
+import { formatEtaSeconds, formatMetricValue } from './architecture-model';
 import { ArchitectureEmptyState } from './states/ArchitectureStates';
 import { SemanticReviewTrigger } from './SemanticReviewTrigger';
 import { HealthPanel } from './health/HealthPanel';
@@ -60,8 +60,16 @@ export function OverviewView({
   };
 
   if (!overview.indexed) {
-    return <ArchitectureEmptyState onReindex={() => onReindex('incremental')} pending={reindexing} />;
+    return (
+      <ArchitectureEmptyState
+        onReindex={() => onReindex('incremental')}
+        pending={reindexing}
+        progress={overview.progress}
+      />
+    );
   }
+  const progressPercent = overview.state === 'indexing' ? overview.progress?.percent ?? null : null;
+  const progressEta = formatEtaSeconds(overview.progress?.etaSeconds ?? null);
 
   return (
     <div className="space-y-3">
@@ -81,6 +89,24 @@ export function OverviewView({
           </Button>
         </div>
       </div>
+
+      {overview.state === 'indexing' && (
+        <div className="flex items-center gap-2 rounded-md border border-edge/[0.08] px-2 py-1.5">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-800">
+            <div
+              className="h-full rounded-full bg-sky-500 transition-[width] duration-500"
+              style={{ width: `${progressPercent ?? 0}%` }}
+            />
+          </div>
+          <span className="shrink-0 text-10 text-neutral-400">
+            {progressPercent === null
+              ? t('arch.progress.discovering')
+              : progressEta
+                ? t('arch.progress.summary', { percent: progressPercent, eta: progressEta })
+                : t('arch.progress.summaryNoEta', { percent: progressPercent })}
+          </span>
+        </div>
+      )}
 
       {overview.warnings.length > 0 && (
         <div className="flex flex-wrap gap-1">

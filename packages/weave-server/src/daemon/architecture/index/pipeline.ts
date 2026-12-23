@@ -182,17 +182,18 @@ export async function buildArchitectureSnapshot(
     const pending: PendingFile[] = [];
     const pendingByProvider = new Map<string, { provider: ValidatedProvider; files: PendingFile[] }>();
     const CHUNK_SIZE = 25;
-    let processed = 0;
+    const totalFiles = discovered.files.length;
+    let completedFiles = 0;
     for (let offset = 0; offset < discovered.files.length; offset += CHUNK_SIZE) {
       opts.signal?.throwIfAborted();
       const chunk = discovered.files.slice(offset, offset + CHUNK_SIZE);
       const reusedPaths: string[] = [];
       store.transaction(() => {
         for (const file of chunk) {
-          processed += 1;
           if (file.status !== 'present') {
             store.writeDiscoveredFile(snapshotId, file);
             stats.filesSkipped += 1;
+            completedFiles += 1;
             continue;
           }
           stats.filesIndexed += 1;
@@ -205,6 +206,7 @@ export async function buildArchitectureSnapshot(
             file.language === 'typescript' || file.language === 'javascript';
           if (!provider && !supportedByBuiltin) {
             store.writeDiscoveredFile(snapshotId, file);
+            completedFiles += 1;
             continue;
           }
           if (prevCanReuse && prevFileStmt) {
@@ -219,6 +221,7 @@ export async function buildArchitectureSnapshot(
             ) {
               reusedPaths.push(file.file);
               stats.filesReused += 1;
+              completedFiles += 1;
               continue;
             }
           }
@@ -247,6 +250,7 @@ export async function buildArchitectureSnapshot(
                 stats.symbols += written.symbols;
                 stats.edges += written.edges;
                 stats.evidence += written.evidence;
+                completedFiles += 1;
                 continue;
               }
             } catch {
@@ -272,7 +276,7 @@ export async function buildArchitectureSnapshot(
           stats.evidence += copied.evidence;
         }
       });
-      opts.onProgress?.({ stage: 'parse', processed, total: discovered.files.length });
+      opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
       await yieldEventLoop();
     }
 
@@ -315,6 +319,7 @@ export async function buildArchitectureSnapshot(
         stats.filesFailed += 1;
         store.writeDiscoveredFile(snapshotId, entry.file);
       }
+      completedFiles += 1;
     };
 
     let parseIndex = 0;
@@ -322,12 +327,15 @@ export async function buildArchitectureSnapshot(
       if (entry.provider) continue;
       opts.signal?.throwIfAborted();
       parseIndex += 1;
-      if (parseIndex % 50 === 0) {
-        opts.onProgress?.({ stage: 'parse', processed: parseIndex, total: pending.length });
+      if (parseIndex % 25 === 0) {
+        opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
         await yieldEventLoop();
       }
       await processBuiltin(entry);
       peakRss = Math.max(peakRss, process.memoryUsage().rss);
+    }
+    if (pending.length > 0) {
+      opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
     }
 
     for (const group of pendingByProvider.values()) {
@@ -350,6 +358,7 @@ export async function buildArchitectureSnapshot(
           stats.symbols += written.symbols;
           stats.edges += written.edges;
           stats.evidence += written.evidence;
+          completedFiles += 1;
           if (parsed.status === 'partial' || parsed.truncated) providerPartial += 1;
           cache.set(
             entry.cacheKey,
@@ -366,6 +375,7 @@ export async function buildArchitectureSnapshot(
           degraded.add(`provider-failed:${group.provider.manifest.id}`);
           await processBuiltin(entry);
         }
+        opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
         peakRss = Math.max(peakRss, process.memoryUsage().rss);
       }
     }
@@ -378,7 +388,7 @@ export async function buildArchitectureSnapshot(
     stats.peakRssBytes = Math.max(peakRss, process.memoryUsage().rss);
     const degradedReasons = [...degraded].sort();
     const status: 'ready' | 'partial' = degradedReasons.length > 0 ? 'partial' : 'ready';
-    opts.onProgress?.({ stage: 'publish', processed: discovered.files.length, total: discovered.files.length });
+    opts.onProgress?.({ stage: 'publish', processed: totalFiles, total: totalFiles });
     let workspaceChanges:
       | {
           workspaceId: string;

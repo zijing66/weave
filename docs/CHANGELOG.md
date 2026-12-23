@@ -6,8 +6,8 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **架构 Graph Projection 基础层**：架构缓存库 schema v5 新增按 project/workspace/snapshot 隔离的不可变图投影表（节点/边/邻接/文件指标），依赖与 Composition 查询命中投影后不再逐请求重扫全量边与符号；投影按需构建、模块知识变化自动失效重建、快照删除级联清理；缓存库 WAL 增加体积上限与索引后截断 checkpoint；新增 `/architecture/graph/bootstrap` 与 `/graph/expand` 分页/邻接查询 API（`/map` 兼容不变）。
-- **架构数据加载与图形性能**：架构面板局部首拉改用共享骨架屏；查询取消旧请求、`keepPreviousData` 保留旧数据、SSE 失效帧 300ms 去抖合并、staleTime 60s；Composition/Review 搜索走 `useDeferredValue`；Map 开启 `onlyRenderVisibleElements`（表格视图保留为显式可访问视图）；Composition 文件指标改 SQL 预聚合消除逐文件相关子查询（weave 仓 live 探测 105.8s→0.73s）；指标数值改为精确千分位展示。
+- **架构 Graph Projection 基础层**：架构缓存库 schema v5 新增按 project/workspace/snapshot 隔离的不可变图投影表（节点/边/邻接/文件指标），依赖与 Composition 查询命中投影后不再逐请求重扫全量边与符号；投影按需构建、模块知识变化自动失效重建、快照删除级联清理；缓存库 WAL 增加体积上限与索引后截断 checkpoint；新增 `/architecture/graph/bootstrap` 与 `/graph/expand` 分页/邻接查询 API（`/map` 兼容不变）；架构图迁移至 Sigma.js + Graphology（React Flow 保留工作流/编辑图），图区自适应容器并可全屏、复用共享画布底纹、顶部常驻当前展示范围摘要（视图/关系/节点边数/分页/快照）；索引时显示百分比进度与预计剩余时间（服务端 ≤1s 节流）；文件扫描遵循 git `--exclude-standard`，排除 `.gitignore`/`.git/info/exclude`/全局 excludes 下的非 git 管理文件。
+- **架构数据加载与图形性能**：架构面板局部首拉改用共享骨架屏；查询取消旧请求、`keepPreviousData` 保留旧数据、SSE 失效帧 300ms 去抖合并、staleTime 60s；Composition/Review 搜索走 `useDeferredValue`；Map 开启 `onlyRenderVisibleElements`（表格视图保留为显式可访问视图）；Composition 文件指标改 SQL 预聚合消除逐文件相关子查询（weave 仓 live 探测 105.8s→0.73s）；指标数值改为精确千分位展示；HealthPanel 证据列可展开查看证据明细（证据 id 可按需加载详情），`module-coupling`/`architecture-drift` 补齐证据引用。
 - **SCIP protobuf 导入**：`scip-adapter` 新增零依赖 `.scip` protobuf 解码（metadata/tool_info、symbols、occurrences、typed range），保留版本/tool 证据。
 - **Provider 模板与 LSP 支持**：新增零依赖可复制模板 `packages/weave-provider-template`（只改 manifest 与 `analyzeFile` 即可接入）；启用 `transport:'lsp'` 通用适配（Content-Length 帧、能力协商、documentSymbol/references 映射、每 workspace 进程、超时/取消/崩溃重启与回收），新增首个 LSP 包 `@weavecode/weave-provider-pyright` 与 `weave arch providers update [name]` 显式更新并重校验。
 - **架构 Map/Composition 联动与可访问性**：两视图共享选中节点并互相映射 id；Map 支持聚焦邻居/显示全图、节点与边证据展示；表格行支持键盘选择，Composition tab 支持方向键/Home/End，移动端展示选中详情。

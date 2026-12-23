@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -152,6 +153,24 @@ describe('architecture baseline', () => {
     expect(second.written).not.toContain(moduleFile);
     expect(second.skipped).toContain(moduleFile);
     expect(readFileSync(abs, 'utf-8')).toBe('sentinel: keep\n');
+  });
+
+  it('respects git ignore sources including info/exclude and keeps untracked non-ignored sources', async () => {
+    const root = mk();
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    put(root, 'src/a.ts', 'export const a = 1;\n');
+    put(root, 'src/local.ts', 'export const local = 1;\n');
+    put(root, 'src/new.ts', 'export const fresh = 1;\n');
+    put(root, '.gitignore', 'dist/\n*.log\n');
+    put(root, 'dist/gen.js', 'export const gen = 1;\n');
+    put(root, 'debug.log', 'debug\n');
+    put(root, '.git/info/exclude', 'src/local.ts\n');
+    const scan = await scanProjectFiles(root);
+    expect(scan.files).toContain('src/a.ts');
+    expect(scan.files).toContain('src/new.ts');
+    expect(scan.files).not.toContain('src/local.ts');
+    expect(scan.files).not.toContain('dist/gen.js');
+    expect(scan.files).not.toContain('debug.log');
   });
 
   it('falls back to walking non-git projects and skips the architecture runtime directory', async () => {

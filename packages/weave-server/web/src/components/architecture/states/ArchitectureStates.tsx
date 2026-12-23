@@ -3,6 +3,10 @@ import { Button } from '@/components/ui/button';
 import { Skeleton, SkeletonRows } from '@/components/ui/skeleton';
 import { useT } from '@/i18n/I18nProvider';
 import { AlertTriangle, Network } from 'lucide-react';
+import type { ArchitectureOverviewResponse } from '@/lib/api';
+import { formatEtaSeconds } from '../architecture-model';
+
+type IndexProgress = NonNullable<ArchitectureOverviewResponse['progress']>;
 
 export function ArchitectureGlobalEmpty() {
   const t = useT();
@@ -49,13 +53,42 @@ export function ArchitectureErrorState({ message, onRetry }: { message: string; 
   );
 }
 
-export function ArchitectureEmptyState({ onReindex, pending }: { onReindex: () => void; pending: boolean }) {
+export function ArchitectureEmptyState({
+  onReindex,
+  pending,
+  progress,
+}: {
+  onReindex: () => void;
+  pending: boolean;
+  progress?: IndexProgress | null;
+}) {
   const t = useT();
+  const percent = progress?.percent ?? null;
+  const eta = formatEtaSeconds(progress?.etaSeconds ?? null);
+  const progressText =
+    percent === null
+      ? pending
+        ? t('arch.progress.discovering')
+        : null
+      : eta
+        ? t('arch.progress.summary', { percent, eta })
+        : t('arch.progress.summaryNoEta', { percent });
   return (
     <Card className="flex flex-col items-center gap-2 p-6 text-center">
       <Network className="h-6 w-6 text-neutral-500" />
       <p className="text-sm text-neutral-300">{t('arch.notIndexed')}</p>
       <p className="max-w-md text-xs text-neutral-500">{t('arch.notIndexedHint')}</p>
+      {pending && progressText && (
+        <div className="w-full max-w-xs space-y-1">
+          <div className="h-1.5 overflow-hidden rounded-full bg-neutral-800">
+            <div
+              className="h-full rounded-full bg-sky-500 transition-[width] duration-500"
+              style={{ width: `${percent ?? 0}%` }}
+            />
+          </div>
+          <p className="text-11 text-neutral-400">{progressText}</p>
+        </div>
+      )}
       <Button size="sm" onClick={onReindex} disabled={pending}>
         {pending ? t('arch.indexing') : t('arch.reindex')}
       </Button>

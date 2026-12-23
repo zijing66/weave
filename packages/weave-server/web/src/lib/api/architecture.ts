@@ -24,7 +24,7 @@ export interface ArchitectureStatusResponse {
   index: {
     state: 'empty' | 'indexing' | 'ready' | 'partial' | 'failed';
     stage: string | null;
-    progress: { processed: number; total: number } | null;
+    progress: { stage: string; processed: number; total: number; percent: number | null; etaSeconds: number | null } | null;
     activeSnapshotId: string | null;
     buildingSnapshotId: string | null;
     status: string | null;
@@ -52,6 +52,13 @@ export interface ArchitectureOverviewResponse {
   workspaceId: string;
   indexed: boolean;
   state: string;
+  progress?: {
+    stage: string;
+    processed: number;
+    total: number;
+    percent: number | null;
+    etaSeconds: number | null;
+  } | null;
   baseline: {
     snapshotId: string;
     status: string;
@@ -347,6 +354,50 @@ export interface ArchitectureMapResponse {
   truncated: boolean;
   warnings: string[];
 }
+export interface ArchitectureGraphNode {
+  id: string;
+  kind: 'module' | 'package' | 'external' | 'entry';
+  name: string;
+  path?: string;
+  status?: string;
+  evidenceRefs: string[];
+}
+export interface ArchitectureGraphEdge {
+  id?: string;
+  from: string;
+  to: string;
+  relation: string;
+  count: number;
+  confidence: number;
+  resolutionStatus: string;
+  evidenceRefs: string[];
+}
+export interface ArchitectureGraphBootstrapResponse {
+  workspaceId: string;
+  snapshotId: string | null;
+  projectionId: string | null;
+  nodes: ArchitectureGraphNode[];
+  edges: ArchitectureGraphEdge[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  truncated: boolean;
+  caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
+  warnings: string[];
+}
+export interface ArchitectureGraphExpandResponse {
+  workspaceId: string;
+  snapshotId: string | null;
+  projectionId: string | null;
+  nodeId: string;
+  direction: 'in' | 'out' | 'both';
+  center: ArchitectureGraphNode | null;
+  nodes: ArchitectureGraphNode[];
+  edges: ArchitectureGraphEdge[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
+  warnings: string[];
+}
 export interface ArchitectureWorkspace {
   workspaceId: string;
   kind: 'baseline' | 'session-worktree';
@@ -516,6 +567,8 @@ export const architectureApi = {
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
     return apiFetch<ArchitectureEvidenceResponse>(`${base(projectId)}/evidence${qs.size ? `?${qs}` : ''}`, { signal });
   },
+  getArchitectureEvidenceById: (projectId: number, evidenceId: string, signal?: AbortSignal) =>
+    apiFetch<{ evidence: ArchitectureEvidenceItem }>(`${base(projectId)}/evidence/${encodeURIComponent(evidenceId)}`, { signal }),
   ingestArchitectureRuntimeEvidence: (
     projectId: number,
     entries: Array<{ subjectRef: string; predicate?: string; objectRef?: string; location?: string; confidence?: number }>,
@@ -530,6 +583,24 @@ export const architectureApi = {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
     return apiFetch<ArchitectureMapResponse>(`${base(projectId)}/map${qs.size ? `?${qs}` : ''}`, { signal });
+  },
+  getArchitectureGraphBootstrap: (
+    projectId: number,
+    params: { workspaceId?: string; relations?: string; limit?: number; cursor?: string | null } = {},
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    return apiFetch<ArchitectureGraphBootstrapResponse>(`${base(projectId)}/graph/bootstrap${qs.size ? `?${qs}` : ''}`, { signal });
+  },
+  getArchitectureGraphExpand: (
+    projectId: number,
+    params: { nodeId: string; workspaceId?: string; relations?: string; direction?: 'in' | 'out' | 'both'; limit?: number; cursor?: string | null },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    return apiFetch<ArchitectureGraphExpandResponse>(`${base(projectId)}/graph/expand?${qs}`, { signal });
   },
   listArchitectureWorkspaces: (projectId: number, lazy = false, signal?: AbortSignal) =>
     apiFetch<{ workspaces: ArchitectureWorkspace[] }>(`${base(projectId)}/workspaces${lazy ? '' : '?lazy=false'}`, { signal }),

@@ -1,15 +1,21 @@
-import { useMemo, useState } from 'react';
-import { Controls, ReactFlow, type Edge, type Node } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
+import { useEffect, useMemo, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useArchitectureMap } from '../use-architecture-queries';
+import { Tooltip } from '@/components/ui/tooltip';
+import {
+  useArchitectureGraphBootstrap,
+  useArchitectureGraphExpands,
+} from '../use-architecture-queries';
+import { mergeGraphData } from './graph/graph-model';
+import { SigmaGraphCanvas } from './graph/SigmaGraphCanvas';
 
 const RELATIONS = ['', 'imports', 'exports', 'calls', 'references', 'extends', 'implements', 'loads-dynamically'];
 
@@ -29,12 +35,32 @@ export function ArchitectureMapView({
   const mobile = layout === 'mobile';
   const [relations, setRelations] = useState('');
   const [showTable, setShowTable] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [expandedNodes, setExpandedNodes] = useState<string[]>([]);
   const selectedId = selectedIdProp !== undefined ? selectedIdProp : localSelectedId;
-  const map = useArchitectureMap(projectId, relations, 200, 2);
-  const data = map.data;
-  const loading = map.isLoading && !data;
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen]);
+
+  const bootstrap = useArchitectureGraphBootstrap(projectId, relations, 200);
+  const expands = useArchitectureGraphExpands(projectId, expandedNodes, relations);
+  const pages = bootstrap.data?.pages ?? [];
+  const expandKey = expands
+    .map((q) => `${q.dataUpdatedAt}:${q.data?.edges.length ?? 0}:${q.data?.nodes.length ?? 0}`)
+    .join('|');
+  const graphData = useMemo(
+    () => mergeGraphData(pages, expands.map((q) => q.data)),
+    [pages, expandKey],
+  );
+  const loading = bootstrap.isLoading && !bootstrap.data;
 
   const selectNode = (id: string | null) => {
     if (onSelect) onSelect(id);
@@ -42,57 +68,57 @@ export function ArchitectureMapView({
   };
 
   const activeFocusId = useMemo(() => {
-    if (!focusId || !data) return null;
-    return data.nodes.some((n) => n.id === focusId) ? focusId : null;
-  }, [data, focusId]);
+    if (!focusId || !graphData.nodes.some((n) => n.id === focusId)) return null;
+    return focusId;
+  }, [graphData, focusId]);
 
   const visibleNodes = useMemo(() => {
-    if (!data) return [];
-    if (!activeFocusId) return data.nodes;
+    if (!activeFocusId) return graphData.nodes;
     const keep = new Set([activeFocusId]);
-    for (const e of data.edges) {
+    for (const e of graphData.edges) {
       if (e.from === activeFocusId) keep.add(e.to);
       else if (e.to === activeFocusId) keep.add(e.from);
     }
-    return data.nodes.filter((n) => keep.has(n.id));
-  }, [data, activeFocusId]);
+    return graphData.nodes.filter((n) => keep.has(n.id));
+  }, [graphData, activeFocusId]);
 
   const visibleEdges = useMemo(() => {
-    if (!data) return [];
-    if (!activeFocusId) return data.edges;
+    if (!activeFocusId) return graphData.edges;
     const keep = new Set(visibleNodes.map((n) => n.id));
-    return data.edges.filter((e) => keep.has(e.from) && keep.has(e.to));
-  }, [data, activeFocusId, visibleNodes]);
+    return graphData.edges.filter((e) => keep.has(e.from) && keep.has(e.to));
+  }, [graphData, activeFocusId, visibleNodes]);
 
-  const nodes = useMemo<Node[]>(() => {
-    return visibleNodes.map((n, index) => ({
-      id: n.id,
-      position: { x: (index % 4) * 220, y: Math.floor(index / 4) * 120 },
-      data: { label: `${n.name}${n.status ? ` · ${n.status}` : ''}` },
-      style: {
-        fontSize: 11,
-        minWidth: 140,
-        borderColor: n.kind === 'module' ? '#38bdf8' : n.kind === 'external' ? '#94a3b8' : '#475569',
-        borderWidth: selectedId === n.id ? 2 : 1,
-      },
-    }));
-  }, [visibleNodes, selectedId]);
-  const edges = useMemo<Edge[]>(
-    () =>
-      visibleEdges.map((e, index) => ({
-        id: `e-${index}`,
-        source: e.from,
-        target: e.to,
-        label: e.relation,
-        style: { opacity: e.resolutionStatus === 'resolved' ? 0.9 : 0.4 },
-      })),
-    [visibleEdges],
+  const renderData = useMemo(
+    () => ({ nodes: visibleNodes, edges: visibleEdges }),
+    [visibleNodes, visibleEdges],
   );
-  const selected = data?.nodes.find((n) => n.id === selectedId) ?? null;
-  const selectedEdges = selected
-    ? data?.edges.filter((e) => e.from === selected.id || e.to === selected.id) ?? []
-    : [];
-  const useTable = mobile || showTable;
+
+  const incidentEdges = useMemo(() => {
+    const map = new Map<string, typeof visibleEdges>();
+    for (const edge of visibleEdges) {
+      for (const id of [edge.from, edge.to]) {
+        const list = map.get(id);
+        if (list) list.push(edge);
+        else map.set(id, [edge]);
+      }
+    }
+    return map;
+  }, [visibleEdges]);
+
+  const selected = graphData.nodes.find((n) => n.id === selectedId) ?? null;
+  const selectedEdges = useMemo(
+    () => (selected ? graphData.edges.filter((e) => e.from === selected.id || e.to === selected.id) : []),
+    [graphData, selected],
+  );
+  const selectedExpanded = selected ? expandedNodes.includes(selected.id) : false;
+  const selectedExpanding = selected ? expands[expandedNodes.indexOf(selected.id)]?.isLoading ?? false : false;
+  const truncated = pages.some((page) => page.truncated);
+  const snapshotShort = pages[0]?.snapshotId?.slice(0, 8) ?? '';
+
+  const expandSelected = () => {
+    if (!selected || expandedNodes.includes(selected.id)) return;
+    setExpandedNodes((prev) => [...prev, selected.id]);
+  };
 
   const inspector = (
     <div className="min-w-0 space-y-1 rounded border border-edge/[0.08] p-2">
@@ -113,6 +139,18 @@ export function ArchitectureMapView({
             >
               {activeFocusId === selected.id ? t('arch.map.clearFocus') : t('arch.map.focus')}
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selectedExpanded || selectedExpanding}
+              onClick={expandSelected}
+            >
+              {selectedExpanded
+                ? t('arch.map.neighborsLoaded')
+                : selectedExpanding
+                  ? t('arch.map.loading')
+                  : t('arch.map.loadNeighbors')}
+            </Button>
           </div>
           {(selected.evidenceRefs?.length ?? 0) > 0 && (
             <div className="space-y-1">
@@ -129,7 +167,7 @@ export function ArchitectureMapView({
           {selectedEdges.length > 0 && (
             <div>
               {selectedEdges.slice(0, 20).map((e, i) => (
-                <div key={i}>
+                <div key={`${e.from}-${e.to}-${e.relation}-${i}`}>
                   {e.from === selected.id ? '→' : '←'} {e.relation} {e.from === selected.id ? e.to : e.from} (
                   {e.resolutionStatus}, {Math.round(e.confidence * 100)}%
                   {(e.evidenceRefs?.length ?? 0) > 0 ? `, ${t('arch.map.edgeEvidence')} ${e.evidenceRefs!.length}` : ''})
@@ -142,19 +180,56 @@ export function ArchitectureMapView({
     </div>
   );
 
+  const relationLabel = relations || t('arch.map.allRelations');
+  const scopeDescription = (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-edge/[0.08] bg-neutral-900/40 px-2 py-1 text-10 text-neutral-400">
+      <span className="font-medium text-neutral-300">{t('arch.map.scope')}</span>
+      <span>{showTable ? t('arch.map.scopeTable') : t('arch.map.scopeGraph')}</span>
+      <span>{t('arch.map.scopeRelations', { relations: relationLabel })}</span>
+      <span>{t('arch.map.scopeCounts', { nodes: visibleNodes.length, edges: visibleEdges.length })}</span>
+      {activeFocusId && <span>{t('arch.map.scopeFocus', { node: activeFocusId })}</span>}
+      <span>
+        {t('arch.map.scopeLoaded', { pages: pages.length })}
+        {bootstrap.hasNextPage ? ` · ${t('arch.map.scopeMore')}` : ''}
+      </span>
+      {snapshotShort && <span className="font-mono">{t('arch.map.scopeSnapshot', { snapshot: snapshotShort })}</span>}
+      {truncated && <Badge variant="warning">{t('arch.map.truncated')}</Badge>}
+    </div>
+  );
+
   return (
-    <Card>
-      <CardHeader className="flex-wrap">
+    <Card
+      className={cn(
+        'flex flex-col overflow-hidden',
+        fullscreen
+          ? 'fixed inset-0 z-[80] rounded-none border-0 bg-neutral-950'
+          : 'h-[calc(100vh-200px)] min-h-[460px]',
+      )}
+    >
+      <CardHeader className="flex shrink-0 flex-wrap items-center">
         <CardTitle>{t('arch.map.title')}</CardTitle>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Combobox
             value={relations}
             options={RELATIONS.map((r) => ({ value: r, label: r || t('arch.map.allRelations') }))}
-            onChange={setRelations}
+            onChange={(value) => {
+              setRelations(value);
+              setExpandedNodes([]);
+            }}
           />
           <Button size="sm" variant="outline" onClick={() => setShowTable((v) => !v)}>
             {t('arch.map.tableFallback')}
           </Button>
+          <Tooltip label={fullscreen ? t('arch.map.exitFullscreen') : t('arch.map.fullscreen')}>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={fullscreen ? t('arch.map.exitFullscreen') : t('arch.map.fullscreen')}
+              onClick={() => setFullscreen((v) => !v)}
+            >
+              {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </Button>
+          </Tooltip>
           {onOpenComposition && (
             <Button size="sm" variant="outline" onClick={onOpenComposition}>
               {t('arch.map.toComposition')}
@@ -162,89 +237,105 @@ export function ArchitectureMapView({
           )}
         </div>
       </CardHeader>
-      <CardContent className="space-y-2">
-        {loading && (
-          <div className={mobile ? 'space-y-2' : 'grid grid-cols-[minmax(0,1fr)_260px] gap-2'}>
-            <Skeleton className="h-[420px] w-full rounded-lg" />
-            {!mobile && (
-              <div className="min-w-0 rounded border border-edge/[0.08] p-2">
-                <SkeletonLines lines={6} className="p-0" />
-              </div>
-            )}
-          </div>
-        )}
-        {data?.truncated && <Badge variant="warning">{t('arch.map.truncated')}</Badge>}
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+        {scopeDescription}
         {activeFocusId && (
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Badge variant="default">{t('arch.map.focus')}</Badge>
             <Button size="sm" variant="ghost" onClick={() => setFocusId(null)}>
               {t('arch.map.clearFocus')}
             </Button>
           </div>
         )}
-        {map.error && !data && <p className="text-xs text-red-400">{String(map.error)}</p>}
-        {data && data.nodes.length === 0 && <p className="text-xs text-neutral-500">{t('arch.workspaces.empty')}</p>}
-        {data && data.nodes.length > 0 && !useTable && (
-          <div className={mobile ? 'h-[420px] w-full' : 'grid grid-cols-[minmax(0,1fr)_260px] gap-2'}>
-            <div className="h-[420px] min-w-0 overflow-hidden rounded border border-edge/[0.08]">
-              <ReactFlow
-                nodes={nodes}
-                edges={edges}
-                fitView
-                fitViewOptions={{ padding: 0.1 }}
-                minZoom={0.2}
-                maxZoom={2}
-                onlyRenderVisibleElements
-                nodesDraggable={false}
-                nodesConnectable={false}
-                proOptions={{ hideAttribution: true }}
-                onNodeClick={(_event, node) => selectNode(node.id)}
-              >
-                <Controls showInteractive={false} />
-              </ReactFlow>
-            </div>
-            {!mobile && inspector}
+        {loading && (
+          <div className={cn('min-h-0 flex-1 overflow-hidden', mobile ? 'flex flex-col gap-2' : 'grid grid-cols-[minmax(0,1fr)_280px] gap-2')}>
+            <Skeleton className="h-full min-h-[300px] w-full rounded-lg" />
+            {!mobile && (
+              <div className="min-h-0 rounded border border-edge/[0.08] p-2">
+                <SkeletonLines lines={6} className="p-0" />
+              </div>
+            )}
           </div>
         )}
-        {data && data.nodes.length > 0 && useTable && (
-          <div className="max-w-full overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Node</TableHead>
-                  <TableHead>Kind</TableHead>
-                  <TableHead>Edges</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleNodes.map((n) => (
-                  <TableRow
-                    key={n.id}
-                    tabIndex={0}
-                    aria-selected={selectedId === n.id}
-                    className={selectedId === n.id ? 'cursor-pointer bg-sky-500/10' : 'cursor-pointer'}
-                    onClick={() => selectNode(n.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        selectNode(n.id);
-                      }
-                    }}
-                  >
-                    <TableCell className="break-all text-11">{n.name}</TableCell>
-                    <TableCell className="text-11">{n.kind}{n.status ? ` · ${n.status}` : ''}</TableCell>
-                    <TableCell className="break-all text-10">
-                      {data.edges.filter((e) => e.from === n.id || e.to === n.id).map((e, i) => (
-                        <span key={i} className="mr-1">{e.from === n.id ? `→${e.to}` : `←${e.from}`}({e.relation})</span>
-                      ))}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+        {bootstrap.error && !bootstrap.data && (
+          <p className="text-xs text-red-400">{String(bootstrap.error)}</p>
+        )}
+        {!loading && bootstrap.data && graphData.nodes.length === 0 && (
+          <div className="flex min-h-0 flex-1 items-center justify-center">
+            <p className="text-xs text-neutral-500">{t('arch.workspaces.empty')}</p>
           </div>
         )}
-        {data && data.nodes.length > 0 && useTable && inspector}
+        {!loading && bootstrap.data && graphData.nodes.length > 0 && (
+          <div
+            className={cn(
+              'min-h-0 flex-1 overflow-hidden',
+              mobile
+                ? 'flex flex-col gap-2'
+                : 'grid grid-cols-[minmax(0,1fr)_280px] gap-2',
+            )}
+          >
+            {showTable ? (
+              <div className="min-h-0 min-w-0 overflow-auto rounded border border-edge/[0.08]">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Node</TableHead>
+                      <TableHead>Kind</TableHead>
+                      <TableHead>Edges</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {visibleNodes.map((n) => (
+                      <TableRow
+                        key={n.id}
+                        tabIndex={0}
+                        aria-selected={selectedId === n.id}
+                        className={selectedId === n.id ? 'cursor-pointer bg-sky-500/10' : 'cursor-pointer'}
+                        onClick={() => selectNode(n.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            selectNode(n.id);
+                          }
+                        }}
+                      >
+                        <TableCell className="break-all text-11">{n.name}</TableCell>
+                        <TableCell className="text-11">{n.kind}{n.status ? ` · ${n.status}` : ''}</TableCell>
+                        <TableCell className="break-all text-10">
+                          {(incidentEdges.get(n.id) ?? []).map((e, i) => (
+                            <span key={`${e.from}-${e.to}-${e.relation}-${i}`} className="mr-1">
+                              {e.from === n.id ? `→${e.to}` : `←${e.from}`}({e.relation})
+                            </span>
+                          ))}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            ) : (
+              <div className="h-full min-h-0 min-w-0 overflow-hidden rounded border border-edge/[0.08]">
+                <SigmaGraphCanvas data={renderData} selectedId={selectedId} onSelect={selectNode} />
+              </div>
+            )}
+            {!mobile && <div className="min-h-0 overflow-y-auto">{inspector}</div>}
+          </div>
+        )}
+        {!loading && bootstrap.data && graphData.nodes.length > 0 && mobile && (
+          <div className="max-h-[45%] shrink-0 overflow-y-auto">{inspector}</div>
+        )}
+        {bootstrap.hasNextPage && (
+          <div className="flex shrink-0 justify-center">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bootstrap.isFetchingNextPage}
+              onClick={() => void bootstrap.fetchNextPage()}
+            >
+              {bootstrap.isFetchingNextPage ? t('arch.map.loading') : t('arch.map.loadMore')}
+            </Button>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

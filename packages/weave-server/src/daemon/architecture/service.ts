@@ -69,10 +69,8 @@ export interface ArchitectureServiceDeps {
 }
 
 interface InflightBuild {
-  snapshotId: string;
-  abort: AbortController;
-  promise: Promise<PipelineResult>;
-  progress: { stage: string; processed: number; total: number };
+  snapshotId: string; abort: AbortController; promise: Promise<PipelineResult>;
+  progress: { stage: string; processed: number; total: number; startedAt: number; lastEmitAt: number };
 }
 
 export interface ProjectEntry {
@@ -277,7 +275,7 @@ export class ArchitectureService {
     lock.acquire();
     const snapshotId = randomUUID();
     const abort = new AbortController();
-    const progress = { stage: 'discover', processed: 0, total: 0 };
+    const progress = { stage: 'discover', processed: 0, total: 0, startedAt: Date.now(), lastEmitAt: 0 };
     const settings = this.settings();
     const promise = buildArchitectureSnapshot(entry.db, {
       projectId: project.id,
@@ -288,10 +286,12 @@ export class ArchitectureService {
       mode,
       signal: abort.signal,
       onProgress: (p) => {
-        progress.stage = p.stage;
-        progress.processed = p.processed;
-        progress.total = p.total;
-        if (p.stage === 'parse' && p.processed % 50 === 0) this.emitInvalidate(project.path);
+        const now = Date.now();
+        const stageChanged = p.stage !== progress.stage;
+        progress.stage = p.stage; progress.processed = p.processed; progress.total = p.total;
+        if (stageChanged || p.stage === 'publish' || now - progress.lastEmitAt >= 1000) {
+          progress.lastEmitAt = now; this.emitInvalidate(project.path);
+        }
       },
     })
       .then((result) => {

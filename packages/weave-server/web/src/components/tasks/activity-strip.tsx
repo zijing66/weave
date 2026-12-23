@@ -254,7 +254,7 @@ export function ActivityButton({
         className={cn(
           // 图标与图片/文件那两个同尺寸（12px、gap-1）；宽度恒按内容长（窄屏也
           // 不压成方钮——这枚按钮后面还挂着两类计数 tag）
-          'inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:px-1',
+          'conv-activity-btn inline-flex h-[21px] shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:px-1',
           open && 'border-blue-500/40 text-blue-300',
         )}
       >

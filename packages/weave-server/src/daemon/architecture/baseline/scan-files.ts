@@ -126,7 +126,7 @@ export async function scanProjectFiles(
 
   let gitResult: Awaited<ReturnType<typeof listViaGit>> = null;
   try {
-    gitResult = await listViaGit(root, null, '', [], (relDir) => {
+    gitResult = await listViaGit(root, null, '', ['--exclude-standard'], (relDir) => {
       if (relDir === '.claude/worktrees') return true;
       return relDir.split('/').some((seg) => SKIP_SEGMENTS.has(seg));
     });

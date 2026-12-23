@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { registerInvalidator } from '@/lib/sse';
 
@@ -25,6 +25,10 @@ export const architectureKeys = {
   auditOutcomes: (projectId: number, workspaceId = 'baseline') => ['architecture', 'audit-outcomes', projectId, workspaceId] as const,
   runtimeEvidence: (projectId: number) => ['architecture', 'runtime-evidence', projectId] as const,
   map: (projectId: number, relations: string, limit: number, depth: number) => ['architecture', 'map', projectId, relations, limit, depth] as const,
+  graphBootstrap: (projectId: number, relations: string, limit: number) =>
+    ['architecture', 'graph-bootstrap', projectId, relations, limit] as const,
+  graphExpand: (projectId: number, nodeId: string, relations: string) =>
+    ['architecture', 'graph-expand', projectId, nodeId, relations] as const,
 };
 
 export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
@@ -86,6 +90,41 @@ export function useArchitectureMap(projectId: number | null, relations: string, 
     staleTime: ARCHITECTURE_STALE_MS,
     placeholderData: keepPreviousData,
     retry: false,
+  });
+}
+
+export function useArchitectureGraphBootstrap(projectId: number | null, relations: string, limit = 200) {
+  return useInfiniteQuery({
+    queryKey: architectureKeys.graphBootstrap(projectId ?? 0, relations, limit),
+    queryFn: ({ pageParam, signal }) =>
+      api.getArchitectureGraphBootstrap(
+        projectId!,
+        { relations: relations || undefined, limit, cursor: pageParam },
+        signal,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled: projectId !== null,
+    staleTime: ARCHITECTURE_STALE_MS,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function useArchitectureGraphExpands(projectId: number | null, nodeIds: string[], relations: string) {
+  return useQueries({
+    queries: nodeIds.map((nodeId) => ({
+      queryKey: architectureKeys.graphExpand(projectId ?? 0, nodeId, relations),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.getArchitectureGraphExpand(
+          projectId!,
+          { nodeId, relations: relations || undefined },
+          signal,
+        ),
+      enabled: projectId !== null,
+      staleTime: ARCHITECTURE_STALE_MS,
+      retry: false,
+    })),
   });
 }
 

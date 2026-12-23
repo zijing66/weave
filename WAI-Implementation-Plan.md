@@ -1871,6 +1871,43 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 
 ---
 
+## 11. 后续里程碑 M6：代码探索与 codegraph 替代（待前序收尾后启动）
+
+**用户裁决（2026-12-23）**：将「参考 codegraph、调研分析并最终替换现有 codegraph」列入计划，但排在当前前序内容收尾之后；目标是最终用 WAI 原生能力替代 codegraph，而不是长期保留两套索引。
+
+**启动门槛（前序全部收尾后）**：
+
+- WAI M0–M5 核心实现与回归稳定；
+- Graph Projection（PR-1/PR-2）、Sigma 架构图（PR-3）已落地；
+- PR-4（GraphPatch、IndexedDB/LRU、Worker 布局、低配/WebGL 基准、许可证/SBOM CI）完成；
+- M5-09 桌面/移动真实浏览器验收、M3-07 TUI hook 注入验收完成；
+- 未跟踪基线产物（`WAI-M0-Baseline.json` / `WAI-M0-Baseline.md` / `wai-bench-2026-12-22.json`）决定提交/归档/忽略。
+
+**调研范围（只读审计先行，不直接抄 codegraph 代码）**：
+
+1. 核实当前 codegraph 的版本、许可证、依赖与索引格式（许可证/合规先于实现，参考算法与数据模型不复制源码）。
+2. 能力清单对照：多语言覆盖（当前 30+ AST）、符号/调用边、`codegraph_explore` 一次性返回源码 + callers/callees + 调用路径 + blast radius、文件 watcher/增量刷新、缓存与资源占用、MCP 工具形态与调用体验、性能边界。
+3. 与 WAI 现状差距：语言 Provider 覆盖、调用图查询、源码片段读取能力、调用路径遍历、实时/增量刷新、单机/daemon 运行形态、权限与作用域、性能/低配表现。
+4. 选型结论：优先扩展 WAI 原生 Provider + 图查询 + MCP 工具；对外部工具仅在有合规许可与明确收益时评估适配器，不作为最终依赖。输出调研报告到 `docs/plan/wai-codegraph-replacement.md`（或用户指定落点）。
+
+**WBS 草案**：
+
+| 编号 | 工作项 | 依赖 | 验收 |
+|---|---|---|---|
+| WAI-M6-01 | codegraph 能力/性能/许可证只读审计与调研报告 | 启动门槛全部完成 | 记录版本/许可证/依赖/能力矩阵/已知限制/实测数据；不修改产品行为 |
+| WAI-M6-02 | WAI 差距分析与替代架构方案评审（数据模型、调用图、源码检索、增量策略、MCP 契约） | M6-01 | 方案经用户确认；不新增第二事实源；不引入不合规依赖 |
+| WAI-M6-03 | 调用图与代码探索查询能力（symbol source slice、callers/callees、call path、blast radius、evidence 关联） | M6-02 | 真实仓验证：输入符号/文件可返回源码 + 调用关系 + 路径 + 影响；未解析/不确定结果如实标注 |
+| WAI-M6-04 | 探索面增量刷新与缓存策略（复用 GraphPatch/PR-4 机制，按需/事件驱动，不破坏现有懒索引模型） | M6-03 | 变更后查询结果及时更新；缓存可重建；不成为第二事实源；性能基准记录 |
+| WAI-M6-05 | 语言 Provider 覆盖扩展与优先级评估（至少覆盖当前 codegraph 在目标仓库使用的语言；其余按需/显式安装） | M6-02 | 未覆盖语言显示 degraded/missing 与原因；Provider 可独立安装/升级/禁用 |
+| WAI-M6-06 | MCP/CLI 探索工具对齐与性能验收（`architecture_explore` 类工具、REST、分页/限额、只读安全） | M6-03/04/05 | 工具契约与测试；对照 codegraph 常用场景不降级；低配机器记录基准 |
+| WAI-M6-07 | 并行运行对照与切换收尾（WAI 与 codegraph 双跑对照、差异清单、回退开关、下线清单） | M6-06 | 用户确认通过后移除对 codegraph 的工作流依赖（本地 `.codegraph` 索引与 MCP 配置由用户确认清理）；文档与默认配置同步更新 |
+
+**非目标（本阶段暂不做）**：不在前序未收尾时提前启动 M6；不复制 codegraph 源码；不引入与许可证不相容的依赖；不因此破坏 WAI 现有 Graph Projection/治理/架构图边界。
+
+**最终验收目标**：在目标真实仓库上，WAI 能提供 codegraph 的核心代码探索能力（源码上下文、符号/调用关系、调用路径、影响面与证据查询），并具备可接受的增量刷新与低配性能；经用户确认后下线 codegraph 工作流依赖。
+
+---
+
 ## 附录 A：与原设计的主要差异/取代清单
 
 | 原设计章节 | 原设计说法 | 本文裁决/取代 |
