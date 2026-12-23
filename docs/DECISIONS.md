@@ -2,6 +2,10 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论一律记录在这里。append-only，新的在上。
 
+## 2026-12-24
+
+- **子 agent 输出不再打断主 agent 过程输出叠层**（用户要求：「子agent工具调用输出后，主agent的工具调用输出在没有穿插主agent其他消息时，也应当合并」）。**根因**：`stackUnitsOf` 遇到 `agent:*` / `agent-reply:*` 条目时把 `main = null`，子 agent 事件视觉上虽收进自己的叠层，但插在主 agent 工具调用序列里会把主叠层切成一段段单条气泡。**定案**：去掉该重置——主 agent 的连段只被主 agent 自己的其他类型输出（narration/live/narration 等）或非过程输出断组；子 agent 与主 agent 各自按 kind 分桶、互不混叠，主 agent 工具调用跨子 agent 事件继续并进同一叠。**落地**：`web/src/components/tasks/conv-stack.tsx`、`conversation.test.ts`（⑤ 断言对齐）；web `tsc --noEmit` 与 conversation 191 例绿。
+
 ## 2026-12-23
 
 - **WAI 边缺口排查与多语言 LSP Provider 扩展（2026-12-23）**：weave 仓对比缺口的两个原因：1) codegraph 115k edges 中约 36k 为 `contains`（WAI 当前关系模型未包含），且 WAI provider 的 TS 项目使用 solution-style root tsconfig（空 `files`/`references`），`tsconfigOptions` 没合并默认 options 导致 `allowJs/jsx/moduleResolution` 缺失；已改为 `normalizedOptions` 合并默认 ES2022/ESNext/Bundler/allowJs/ReactJSX 与 tsconfig options，同仓 benchmark edges 43,778→44,139（仍差主要为 contains 与跨语言/未解析边）。2) 多语言覆盖采用现成开源 LSP 服务器，不自己写语法解析：LSP manifest 支持 `lsp.command`+`args` 外部命令（校验存在、禁止 `.cmd/.bat`），新增 manifest-only provider 包 `weave-provider-gopls`(Go)、`weave-provider-rust-analyzer`(Rust)、`weave-provider-csharp-ls`(C#)、`weave-provider-jdtls`(Java)、`weave-provider-clangd`(C++)，均要求对应 externalBin。未引入 SDK 新包：manifest-only LSP 无需代码；JSON-RPC provider 复用 `@weavecode/core` 类型与 `weave-provider-template`，等代码型 provider 数量稳定后再抽公共 SDK。验证：server tsc、architecture-providers 15 例。

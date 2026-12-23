@@ -88,8 +88,8 @@ export function stackUnitsOf(entries: readonly ConvEntry[]): StackUnit[] {
     }
     if (isAgentKind(kind)) {
       // 并行子 agent 交替输出时各自仍往自己的叠层里追加，不同 agent 绝不混叠；
-      // 主 agent 段被它打断，后续主 agent 另起新气泡（不并回旧叠）。
-      main = null;
+      // 子 agent 输出不打断主 agent 的叠层：没有穿插主 agent 自己的其他类型
+      // 输出时，前后两段主 agent 工具调用继续并进同一叠。
       let bucket = byAgent.get(kind);
       if (!bucket) {
         bucket = { kind, segs: [] };

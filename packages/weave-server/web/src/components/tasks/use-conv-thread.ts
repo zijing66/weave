@@ -9,6 +9,7 @@ import {
   attachDeliveries,
   chronologicalEntries,
   conversationOf,
+  currentRecapOf,
   filterThread,
   isGenerating,
   isNarrating,
@@ -777,6 +778,10 @@ export function useConvThread(deps: {
   }, [entries, sessionId]);
 
   const visible = useMemo(() => filterThread(thread, filter), [thread, filter]);
+  const currentRecap = useMemo(
+    () => (entries === null ? null : currentRecapOf(recapQuery.data ?? null, entries)),
+    [entries, recapQuery.data],
+  );
   const reloadConversation = useCallback(async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
   }, [queryClient, sessionId]);
@@ -792,7 +797,7 @@ export function useConvThread(deps: {
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error, setError,
     widgets: aux.widgets,
-    recap: recapQuery.data ?? null,
+    recap: currentRecap,
     threadRef: scroll.threadRef, contentRef: scroll.contentRef,
     stick: scroll.stick, atBottom: scroll.atBottom, lastScroll: scroll.lastScroll,
     lastAnchor: scroll.lastAnchor, restoreAnchor: scroll.restoreAnchor, anchorAtTop: scroll.anchorAtTop,

@@ -3,6 +3,7 @@ import {
   attachDeliveries,
   chronologicalEntries,
   conversationOf,
+  currentRecapOf,
   countdownLabel,
   editsWindowOf,
   failedTail,
@@ -2241,7 +2242,7 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
     expect(stackUnitsOf([])).toEqual([]);
   });
 
-  it('⑤ 并行子 agent 交替输出各自归自己的叠：同 agent 跨交替持续追加，不同 agent 不混叠；主 agent 被穿插后另起气泡', () => {
+  it('⑤ 并行子 agent 交替输出各自归自己的叠；子 agent 不打断主 agent 叠层（主工具调用跨子 agent 继续合并）', () => {
     const tool = (id: number, agentId?: string): ConvEntry => ({
       key: `live:${id}`,
       role: 'assistant',
@@ -2261,10 +2262,9 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
           : [u.entry.key],
       ),
     ).toEqual([
-      ['stk:live:1', undefined, ['live:1', 'live:2']],
+      ['stk:live:1', undefined, ['live:1', 'live:2', 'live:7']],
       ['stk:live:3', 'a', ['live:3', 'live:4', 'live:6']],
       ['live:5'],
-      ['live:7'],
     ]);
   });
 
@@ -2310,6 +2310,22 @@ describe('stackUnitsOf（连续过程输出折成叠层）', () => {
       ['live:6'],
       ['stk:live:7', ['live:7', 'live:8']],
     ]);
+  });
+});
+
+describe('currentRecapOf（只展示仍是会话最新状态的 recap）', () => {
+  const entry = (at: string): ConvEntry => ({ key: `e${at}`, role: 'user', at, text: '问' });
+
+  it('recap 晚于最后一条对话 → 展示；其后已有新对话 → 过时隐藏', () => {
+    const recap = { at: '2026-12-23T10:05:47.000Z', text: '回顾', uuid: 'r1' };
+    expect(currentRecapOf(recap, [entry('2026-12-23T10:02:45.000Z')])).toEqual(recap);
+    expect(currentRecapOf(recap, [entry('2026-12-23T10:05:52.000Z')])).toBeNull();
+    expect(currentRecapOf(recap, [])).toEqual(recap);
+  });
+
+  it('无 recap / 无时间戳 → null', () => {
+    expect(currentRecapOf(null, [])).toBeNull();
+    expect(currentRecapOf({ at: null, text: '回顾' }, [])).toBeNull();
   });
 });
 

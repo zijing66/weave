@@ -59,7 +59,7 @@ export function ConvActivityPane({
 
   const tabClass = (selected: boolean): string =>
     cn(
-      'flex min-w-0 max-w-[220px] shrink-0 items-center gap-1 truncate rounded-t-md border border-b-0 px-2.5 py-1 text-11 transition-colors',
+      'flex min-w-0 max-w-[220px] shrink items-center gap-1 truncate rounded-t-md border border-b-0 px-2.5 py-1 text-11 transition-colors',
       selected
         ? 'border-edge/[0.12] bg-neutral-900 text-neutral-100'
         : 'border-transparent text-neutral-500 hover:text-neutral-300',
@@ -88,12 +88,12 @@ export function ConvActivityPane({
           <span className="truncate">{t('tasks.convWidget')}</span>
           <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
         </button>
-        <Tooltip label={t('tasks.activityClose')}>
+        <Tooltip label={t('tasks.activityClose')} className="mb-1 ml-auto shrink-0">
           <button
             type="button"
             aria-label={t('tasks.activityClose')}
             onClick={onClose}
-            className="mb-1 ml-auto shrink-0 rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+            className="shrink-0 rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>

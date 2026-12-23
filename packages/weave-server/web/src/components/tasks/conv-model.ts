@@ -3,6 +3,7 @@ import type {
   CommandExecutionRow,
   HookEventRow,
   SessionPlan,
+  SessionRecap,
   SessionWidgets,
   WidgetBinding,
 } from '@/lib/api';
@@ -182,6 +183,23 @@ export function oldestLiveEventId(entries: readonly ConvEntry[]): number | undef
     if (Number.isFinite(id) && (min === undefined || id < min)) min = id;
   }
   return min;
+}
+
+/** 只展示仍是会话最新状态的 recap：away_summary 是「离开后回来」那一刻的回顾，
+ *  其后只要出现过对话/过程活动即过时（与 TUI 一致）；无时间戳无法判新 → 不展示。 */
+export function currentRecapOf(
+  recap: SessionRecap | null,
+  entries: readonly ConvEntry[],
+): SessionRecap | null {
+  if (!recap) return null;
+  const recapAt = Date.parse(recap.at ?? '');
+  if (!Number.isFinite(recapAt)) return null;
+  let latest = -Infinity;
+  for (const e of entries) {
+    const at = Date.parse(e.at);
+    if (Number.isFinite(at) && at > latest) latest = at;
+  }
+  return recapAt > latest ? recap : null;
 }
 
 /** 手上最旧的对话事件 id（非 live 条目）：live 事件窗口按它对齐，不按固定条数。 */
