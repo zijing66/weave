@@ -1,0 +1,30 @@
+{
+  "name": "@weavecode/weave-provider-sdk",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Public SDK for WAI architecture Providers (JSON-RPC server loop, protocol types, safe workspace file helpers)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "README.md"],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": { "node": ">=22.5.0" },
+  "scripts": {
+    "build": "tsc && node ../../scripts/minify-dist.mjs dist",
+    "test": "node --test",
+    "prepack": "pnpm build"
+  }
+}

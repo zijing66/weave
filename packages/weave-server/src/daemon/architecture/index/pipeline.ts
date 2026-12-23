@@ -96,12 +96,12 @@ export async function buildArchitectureSnapshot(
 
     opts.onProgress?.({ stage: 'discover', processed: 0, total: 0 });
     const previousFiles =
-      previous && opts.mode !== 'full' && opts.changedFiles && opts.changedFiles.length > 0
+      previous && opts.mode !== 'full'
         ? new Map(
             (
               db
                 .prepare(
-                  `SELECT file_path, blob_hash, size_bytes, line_count, language, file_status
+                  `SELECT file_path, blob_hash, size_bytes, line_count, language, file_status, metrics_json
                    FROM snapshot_files WHERE snapshot_id = ?`,
                 )
                 .all(previous.snapshot_id) as Array<{
@@ -111,23 +111,44 @@ export async function buildArchitectureSnapshot(
                 line_count: number | null;
                 language: string | null;
                 file_status: DiscoveredFile['status'];
+                metrics_json: string | null;
               }>
-            ).map((row) => [
-              row.file_path,
-              {
-                blobHash: row.blob_hash,
-                sizeBytes: Number(row.size_bytes),
-                lineCount: row.line_count,
-                language: row.language,
-                status: row.file_status,
-              } satisfies PreviousDiscoveredFile,
-            ]),
+            ).map((row) => {
+              let mtimeMs: number | undefined;
+              if (row.metrics_json) {
+                try {
+                  const parsed = JSON.parse(row.metrics_json) as { mtimeMs?: unknown };
+                  if (typeof parsed.mtimeMs === 'number' && Number.isFinite(parsed.mtimeMs)) mtimeMs = parsed.mtimeMs;
+                } catch {
+                  /* ignore corrupt metrics */
+                }
+              }
+              return [
+                row.file_path,
+                {
+                  blobHash: row.blob_hash,
+                  sizeBytes: Number(row.size_bytes),
+                  lineCount: row.line_count,
+                  language: row.language,
+                  status: row.file_status,
+                  ...(mtimeMs !== undefined ? { mtimeMs } : {}),
+                } satisfies PreviousDiscoveredFile,
+              ] as const;
+            }),
           )
         : undefined;
+    const languageByExtension = new Map<string, string>();
+    for (const provider of runtime.discovery.validated) {
+      if (provider.diagnostic.status !== 'available' && provider.diagnostic.status !== 'degraded') continue;
+      if (provider.manifest.languages.length !== 1) continue;
+      const language = provider.manifest.languages[0]!.toLowerCase();
+      for (const ext of provider.manifest.extensions) languageByExtension.set(ext.toLowerCase(), language);
+    }
     const discovered = await discoverWorkspace(opts.projectRoot, {
       changedFiles: opts.changedFiles,
       refresh: opts.refreshDiscovery,
       previousFiles,
+      languageByExtension,
     });
     opts.signal?.throwIfAborted();
     const prevCanReuse =
@@ -225,6 +246,7 @@ export async function buildArchitectureSnapshot(
       opts.signal?.throwIfAborted();
       const chunk = discovered.files.slice(offset, offset + CHUNK_SIZE);
       const reusedPaths: string[] = [];
+      const reusedMtimes = new Map<string, number>();
       store.transaction(() => {
         for (const file of chunk) {
           if (file.status !== 'present') {
@@ -256,6 +278,7 @@ export async function buildArchitectureSnapshot(
               prevRow.file_status === 'present'
             ) {
               reusedPaths.push(file.file);
+              if (file.mtimeMs !== undefined) reusedMtimes.set(file.file, file.mtimeMs);
               stats.filesReused += 1;
               completedFiles += 1;
               continue;
@@ -306,7 +329,7 @@ export async function buildArchitectureSnapshot(
           }
         }
         if (reusedPaths.length > 0) {
-          const copied = store.copyFilesFromSnapshot(snapshotId, previous!.snapshot_id, reusedPaths);
+          const copied = store.copyFilesFromSnapshot(snapshotId, previous!.snapshot_id, reusedPaths, reusedMtimes);
           stats.symbols += copied.symbols;
           stats.edges += copied.edges;
           stats.evidence += copied.evidence;

@@ -198,7 +198,7 @@ function doCheck(entries) {
     process.exit(1);
   }
   log(`一致: ${unique[0]}（根 + 六包锁步）`);
-  for (const providerName of ['weave-provider-typescript', 'weave-provider-python']) {
+  for (const providerName of ['weave-provider-sdk', 'weave-provider-typescript', 'weave-provider-python']) {
     const providerPkgPath = path.join(root, 'packages', providerName, 'package.json');
     if (!existsSync(providerPkgPath)) continue;
     try {

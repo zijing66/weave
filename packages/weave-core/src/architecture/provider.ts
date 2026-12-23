@@ -8,12 +8,14 @@ export const PROVIDER_FEATURE_NAMES = [
   'exports',
   'extends',
   'implements',
+  'calls',
   'references',
+  'instantiates',
   'diagnostics',
 ] as const;
 export type ProviderFeature = (typeof PROVIDER_FEATURE_NAMES)[number];
 
-export const PROVIDER_RELATION_NAMES = ['imports', 'exports', 'extends', 'implements'] as const;
+export const PROVIDER_RELATION_NAMES = ['imports', 'exports', 'extends', 'implements', 'calls', 'references', 'instantiates'] as const;
 
 export const PROVIDER_STATUSES = [
   'available',
@@ -44,8 +46,9 @@ export interface ProviderManifest {
   capabilities: ProviderCapabilities;
   entry?: string;
   lsp?: {
-    package: string;
-    bin: string;
+    command?: string;
+    package?: string;
+    bin?: string;
     args?: string[];
     languageId: string;
     initializationOptions?: Record<string, unknown>;

@@ -101,8 +101,13 @@ export function validateProviderDir(dir, weaveVersion) {
   if (!pkg.exports || typeof pkg.exports !== 'object' || !pkg.exports['.']) fail('package.json exports must define "."');
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.optionalDependencies ?? {}) };
   for (const [name, range] of Object.entries(deps)) {
-    if (name.startsWith('@weavecode/')) fail(`runtime dependency on private package ${name}`);
-    if (String(range).startsWith('workspace:')) fail(`runtime dependency ${name} uses workspace: range`);
+    const sdk = name === '@weavecode/weave-provider-sdk';
+    if (name.startsWith('@weavecode/') && !sdk) fail(`runtime dependency on private package ${name}`);
+    if (!sdk && String(range).startsWith('workspace:')) fail(`runtime dependency ${name} uses workspace: range`);
+  }
+  if (pkg.name === '@weavecode/weave-provider-sdk') {
+    if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) fail('provider SDK must stay dependency-free');
+    return pkg;
   }
   const manifest = pkg.weave?.provider;
   if (!manifest || typeof manifest !== 'object') fail('weave.provider manifest missing');
@@ -121,10 +126,17 @@ export function validateProviderDir(dir, weaveVersion) {
       fail('manifest entry must be a ./ relative path without ..');
     }
   } else {
-    if (typeof manifest.lsp?.package !== 'string' || typeof manifest.lsp?.bin !== 'string' || typeof manifest.lsp?.languageId !== 'string') {
-      fail('lsp provider manifest requires lsp.package, lsp.bin and lsp.languageId');
+    if (typeof manifest.lsp?.languageId !== 'string') {
+      fail('lsp provider manifest requires lsp.languageId');
     }
-    if (!deps[manifest.lsp.package]) fail(`lsp package ${manifest.lsp.package} must be declared in dependencies`);
+    if (typeof manifest.lsp?.command === 'string' && manifest.lsp.command.trim()) {
+      /* external language server binary (gopls/rust-analyzer/...): declared via requires.externalBins */
+    } else {
+      if (typeof manifest.lsp?.package !== 'string' || typeof manifest.lsp?.bin !== 'string') {
+        fail('lsp provider manifest requires lsp.command or lsp.package + lsp.bin');
+      }
+      if (!deps[manifest.lsp.package]) fail(`lsp package ${manifest.lsp.package} must be declared in dependencies`);
+    }
   }
   return pkg;
 }

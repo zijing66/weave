@@ -1,0 +1,77 @@
+{
+  "name": "@weavecode/weave-provider-csharp-ls",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "C# architecture Provider for weave using csharp-ls (LSP over stdio)",
+  "main": "./package.json",
+  "files": [
+    "package.json",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "csharp-csharp-ls",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "csharp"
+      ],
+      "extensions": [
+        ".cs"
+      ],
+      "transport": "lsp",
+      "analysisLevel": "static-semantic",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "references",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "lsp": {
+        "command": "csharp-ls",
+        "args": [],
+        "languageId": "csharp"
+      },
+      "requires": {
+        "externalBins": [
+          {
+            "bin": "csharp-ls",
+            "reason": "C# language server"
+          }
+        ]
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  },
+  "exports": {
+    ".": "./package.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node -e \"process.stdout.write('')\"",
+    "test": "node -e \"process.stdout.write('')\""
+  }
+}

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 6;
+export const ARCHITECTURE_SCHEMA_VERSION = 7;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -149,7 +149,7 @@ CREATE TABLE IF NOT EXISTS edges (
   to_symbol_key     TEXT,
   to_ref            TEXT,
   relation          TEXT NOT NULL CHECK (relation IN (
-                      'imports', 'exports', 'calls', 'references', 'extends', 'implements',
+                      'imports', 'exports', 'calls', 'references', 'instantiates', 'extends', 'implements',
                       'injects', 'registers', 'reflects', 'loads-dynamically',
                       'subscribes', 'publishes', 'generates', 'tests'
                     )),
@@ -392,6 +392,47 @@ CREATE INDEX IF NOT EXISTS idx_runtime_evidence_proposals_status
   ON runtime_evidence_proposals(status, created_at);
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V7 = `
+CREATE TABLE edges_v7 (
+  snapshot_id       TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                      ON UPDATE CASCADE ON DELETE CASCADE,
+  edge_key          TEXT NOT NULL CHECK (length(edge_key) > 0),
+  from_symbol_key   TEXT NOT NULL,
+  to_symbol_key     TEXT,
+  to_ref            TEXT,
+  relation          TEXT NOT NULL CHECK (relation IN (
+                      'imports', 'exports', 'calls', 'references', 'instantiates', 'extends', 'implements',
+                      'injects', 'registers', 'reflects', 'loads-dynamically',
+                      'subscribes', 'publishes', 'generates', 'tests'
+                    )),
+  origin            TEXT NOT NULL CHECK (origin IN (
+                      'ast', 'lsp', 'scip', 'compiler', 'build',
+                      'runtime', 'configuration', 'documentation', 'human', 'inferred'
+                    )),
+  confidence        REAL NOT NULL CHECK (confidence >= 0.0 AND confidence <= 1.0),
+  resolution_status TEXT NOT NULL CHECK (resolution_status IN (
+                      'resolved', 'partially-resolved', 'unresolved', 'ambiguous'
+                    )),
+  type_only         INTEGER NOT NULL DEFAULT 0 CHECK (type_only IN (0, 1)),
+  re_export         INTEGER NOT NULL DEFAULT 0 CHECK (re_export IN (0, 1)),
+  evidence_id       TEXT,
+  metadata_json     TEXT,
+  PRIMARY KEY (snapshot_id, edge_key)
+);
+INSERT INTO edges_v7
+  (snapshot_id, edge_key, from_symbol_key, to_symbol_key, to_ref, relation, origin, confidence,
+   resolution_status, type_only, re_export, evidence_id, metadata_json)
+SELECT snapshot_id, edge_key, from_symbol_key, to_symbol_key, to_ref, relation, origin, confidence,
+       resolution_status, type_only, re_export, evidence_id, metadata_json
+FROM edges;
+DROP TABLE edges;
+ALTER TABLE edges_v7 RENAME TO edges;
+CREATE INDEX IF NOT EXISTS idx_edges_from ON edges(snapshot_id, from_symbol_key, relation);
+CREATE INDEX IF NOT EXISTS idx_edges_to ON edges(snapshot_id, to_symbol_key, relation);
+CREATE INDEX IF NOT EXISTS idx_edges_unresolved
+  ON edges(snapshot_id, resolution_status) WHERE resolution_status <> 'resolved';
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -410,6 +451,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 4) db.exec(ARCHITECTURE_SCHEMA_SQL_V4);
     if (version < 5) db.exec(ARCHITECTURE_SCHEMA_SQL_V5);
     if (version < 6) db.exec(ARCHITECTURE_SCHEMA_SQL_V6);
+    if (version < 7 && version !== 0) db.exec(ARCHITECTURE_SCHEMA_SQL_V7);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

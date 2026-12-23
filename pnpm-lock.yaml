@@ -111,6 +111,14 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@1.21.7)(tsx@4.23.12)
 
+  packages/weave-provider-clangd: {}
+
+  packages/weave-provider-csharp-ls: {}
+
+  packages/weave-provider-gopls: {}
+
+  packages/weave-provider-jdtls: {}
+
   packages/weave-provider-pyright:
     dependencies:
       pyright:
@@ -119,10 +127,17 @@ importers:
 
   packages/weave-provider-python: {}
 
+  packages/weave-provider-rust-analyzer: {}
+
+  packages/weave-provider-sdk: {}
+
   packages/weave-provider-template: {}
 
   packages/weave-provider-typescript:
     dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: workspace:^
+        version: link:../weave-provider-sdk
       typescript:
         specifier: '>=5.6.0 <6.0.0'
         version: 5.6.2
@@ -4167,14 +4182,6 @@ snapshots:
     optionalDependencies:
       vite: 7.3.6(@types/node@20.19.43)(jiti@1.21.7)(tsx@4.23.12)
 
-  '@vitest/mocker@3.2.7(vite@7.3.6(@types/node@22.20.1)(jiti@1.21.7)(tsx@4.23.12))':
-    dependencies:
-      '@vitest/spy': 3.2.7
-      estree-walker: 3.0.3
-      magic-string: 0.30.17
-    optionalDependencies:
-      vite: 7.3.6(@types/node@22.20.1)(jiti@1.21.7)(tsx@4.23.12)
-
   '@vitest/pretty-format@3.2.7':
     dependencies:
       tinyrainbow: 2.0.0
@@ -6377,7 +6384,7 @@ snapshots:
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/expect': 3.2.7
-      '@vitest/mocker': 3.2.7(vite@7.3.6(@types/node@22.20.1)(jiti@1.21.7)(tsx@4.23.12))
+      '@vitest/mocker': 3.2.7(vite@7.3.6(@types/node@20.19.43)(jiti@1.21.7)(tsx@4.23.12))
       '@vitest/pretty-format': 3.2.7
       '@vitest/runner': 3.2.7
       '@vitest/snapshot': 3.2.7

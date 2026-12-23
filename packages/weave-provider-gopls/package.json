@@ -1,0 +1,79 @@
+{
+  "name": "@weavecode/weave-provider-gopls",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Go architecture Provider for weave using gopls (LSP over stdio)",
+  "main": "./package.json",
+  "files": [
+    "package.json",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "go-gopls",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "go"
+      ],
+      "extensions": [
+        ".go"
+      ],
+      "transport": "lsp",
+      "analysisLevel": "static-semantic",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "references",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "lsp": {
+        "command": "gopls",
+        "args": [
+          "serve"
+        ],
+        "languageId": "go"
+      },
+      "requires": {
+        "externalBins": [
+          {
+            "bin": "gopls",
+            "reason": "Go language server"
+          }
+        ]
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  },
+  "exports": {
+    ".": "./package.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node -e \"process.stdout.write('')\"",
+    "test": "node -e \"process.stdout.write('')\""
+  }
+}

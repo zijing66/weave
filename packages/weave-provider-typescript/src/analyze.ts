@@ -2,67 +2,27 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
+import type {
+  AnalyzeRequest,
+  AnalyzeResponse,
+  ProviderEdge,
+  ProviderFileResult,
+  ProviderSymbol,
+} from '@weavecode/weave-provider-sdk';
+
+export type {
+  AnalyzeRequest,
+  AnalyzeResponse,
+  ProviderEdge,
+  ProviderFileResult,
+  ProviderSymbol,
+} from '@weavecode/weave-provider-sdk';
 
 const MAX_FILES = 5000;
 const MAX_PROGRAM_BYTES = 64 * 1024 * 1024;
 const MAX_SYMBOLS = 5000;
 const MAX_EDGES = 10000;
 const SOURCE_EXT = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
-
-export interface AnalyzeRequest {
-  workspaceId?: string;
-  root?: string;
-  mode?: 'syntax' | 'semantic';
-  files: Array<{ path: string; contentHash: string; language?: string; mode?: 'syntax' | 'semantic' }>;
-  deleted?: string[];
-  workspaceFiles?: Array<{ path: string; contentHash?: string; sizeBytes?: number }>;
-  workspaceSetHash?: string;
-  reset?: boolean;
-  options?: { tsconfigPath?: string; includeDiagnostics?: boolean };
-}
-
-export interface AnalyzeResponse {
-  workspaceId: string;
-  files: ProviderFileResult[];
-  deleted?: string[];
-  stats: { files: number; symbols: number; edges: number; elapsedMs: number };
-  truncated: boolean;
-  degradedReasons?: string[];
-}
-
-export interface ProviderSymbol {
-  key: string;
-  kind: string;
-  name: string;
-  qualifiedName: string;
-  container?: string;
-  exported?: boolean;
-  span: { startLine: number; startColumn: number; endLine: number; endColumn: number };
-  signature?: string;
-  identityQuality: 'syntax-location-v1';
-}
-
-export interface ProviderEdge {
-  relation: string;
-  from: { file: string; symbolKey?: string };
-  to: { file?: string; symbolKey?: string; ref?: string };
-  resolution: 'resolved' | 'external' | 'unresolved' | 'inferred';
-  typeOnly?: boolean;
-  reExport?: boolean;
-  evidence: { file: string; line: number; column?: number };
-}
-
-export interface ProviderFileResult {
-  file: string;
-  contentHash: string;
-  language?: string;
-  status: 'ok' | 'partial' | 'skipped' | 'error';
-  reason?: string;
-  symbols: ProviderSymbol[];
-  edges: ProviderEdge[];
-  diagnostics?: Array<{ severity: 'error' | 'warning' | 'info'; message: string; line?: number; column?: number }>;
-  truncated?: boolean;
-}
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -85,7 +45,7 @@ function isInside(root: string, abs: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-function kindOfNode(node: ts.Node): string | null {
+function kindOfNode(node: ts.Node): ProviderSymbol['kind'] | null {
   if (ts.isClassDeclaration(node)) return 'class';
   if (ts.isInterfaceDeclaration(node)) return 'interface';
   if (ts.isTypeAliasDeclaration(node)) return 'type';
@@ -187,6 +147,28 @@ interface ProgramCache {
 
 let programCache: ProgramCache | null = null;
 
+const DEFAULT_TS_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  allowJs: true,
+  checkJs: false,
+  jsx: ts.JsxEmit.ReactJSX,
+  esModuleInterop: true,
+  resolveJsonModule: true,
+};
+
+function normalizedOptions(options: ts.CompilerOptions): ts.CompilerOptions {
+  return {
+    ...DEFAULT_TS_OPTIONS,
+    ...options,
+    noEmit: true,
+    skipLibCheck: true,
+    incremental: false,
+    composite: false,
+  };
+}
+
 function tsconfigOptions(root: string, requestedPath?: string): { options: ts.CompilerOptions; files: string[] } | null {
   const configPath =
     requestedPath && path.isAbsolute(requestedPath)
@@ -198,13 +180,7 @@ function tsconfigOptions(root: string, requestedPath?: string): { options: ts.Co
   const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(configPath));
   if (parsed.errors.length > 0 && parsed.fileNames.length === 0) return null;
   return {
-    options: {
-      ...parsed.options,
-      noEmit: true,
-      skipLibCheck: true,
-      incremental: false,
-      composite: false,
-    },
+    options: normalizedOptions(parsed.options),
     files: parsed.fileNames,
   };
 }
@@ -229,18 +205,7 @@ function buildProgram(
     workspaceFiles.length > 0
       ? workspaceFiles.map((p) => path.resolve(root, p)).filter((p) => SOURCE_EXT.has(path.extname(p).toLowerCase()))
       : (cfg?.files ?? []);
-  const options: ts.CompilerOptions = cfg?.options ?? {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    allowJs: true,
-    checkJs: false,
-    jsx: ts.JsxEmit.ReactJSX,
-    noEmit: true,
-    skipLibCheck: true,
-    incremental: false,
-    composite: false,
-  };
+  const options: ts.CompilerOptions = cfg?.options ?? normalizedOptions({});
   const host = ts.createCompilerHost(options, true);
   const originalRead = host.readFile.bind(host);
   const tsLibDir = path.dirname(ts.sys.getExecutingFilePath());
@@ -312,6 +277,75 @@ function typeOnlyImport(node: ts.ImportDeclaration): boolean {
   return false;
 }
 
+function resolvedTargetAt(
+  root: string,
+  expr: ts.Node,
+  checker: ts.TypeChecker,
+  workspaceFiles: Set<string>,
+): { file: string; key: string } | null {
+  let sym = checker.getSymbolAtLocation(expr);
+  if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+  if (!sym) return null;
+  const decl = sym.declarations?.find((d) => d.getSourceFile());
+  if (!decl) return null;
+  const declSource = decl.getSourceFile();
+  const rel = relPosix(root, path.resolve(declSource.fileName));
+  if (!workspaceFiles.has(rel)) return null;
+  const target = makeSymbol(rel, decl, declSource);
+  if (!target) return null;
+  return { file: rel, key: target.key };
+}
+
+function isDeclarationNameNode(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (!parent) return false;
+  if ('name' in parent && (parent as { name?: ts.Node }).name === node) return true;
+  return (
+    ts.isImportSpecifier(parent) ||
+    ts.isExportSpecifier(parent) ||
+    ts.isImportClause(parent) ||
+    ts.isNamespaceImport(parent) ||
+    ts.isNamespaceExport(parent)
+  );
+}
+
+function enclosingOwnerKey(
+  file: string,
+  sourceFile: ts.SourceFile,
+  node: ts.Node,
+  cache: Map<string, string>,
+): string {
+  let current = node.parent;
+  while (current) {
+    const pos = current.getStart(sourceFile);
+    const cached = cache.get(`${pos}`);
+    if (cached) return cached;
+    let owner: ProviderSymbol | null = null;
+    if (ts.isMethodDeclaration(current) || ts.isPropertyDeclaration(current)) {
+      let parent: ts.Node | undefined = current.parent;
+      while (parent && !ts.isClassDeclaration(parent) && !ts.isInterfaceDeclaration(parent)) parent = parent.parent;
+      const container =
+        parent && (ts.isClassDeclaration(parent) || ts.isInterfaceDeclaration(parent))
+          ? parent.name?.text
+          : undefined;
+      owner = makeSymbol(file, current, sourceFile, container);
+    } else if (
+      ts.isFunctionDeclaration(current) ||
+      ts.isClassDeclaration(current) ||
+      ts.isInterfaceDeclaration(current) ||
+      ts.isVariableDeclaration(current)
+    ) {
+      owner = makeSymbol(file, current, sourceFile);
+    }
+    if (owner) {
+      cache.set(`${pos}`, owner.key);
+      return owner.key;
+    }
+    current = current.parent;
+  }
+  return moduleSymbolKey(file);
+}
+
 function collectEdges(
   root: string,
   file: string,
@@ -322,6 +356,8 @@ function collectEdges(
 ): ProviderEdge[] {
   const edges: ProviderEdge[] = [];
   const moduleKey = moduleSymbolKey(file);
+  const ownerKeyCache = new Map<string, string>();
+  const checker = program?.getTypeChecker() ?? null;
   const push = (edge: ProviderEdge): void => {
     if (edges.length < MAX_EDGES) edges.push(edge);
   };
@@ -366,10 +402,46 @@ function collectEdges(
         });
       }
     } else if (
+      checker &&
+      (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+      !(ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+    ) {
+      const target = resolvedTargetAt(root, node.expression, checker, workspaceFiles);
+      if (target) {
+        const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache);
+        push({
+          relation: ts.isNewExpression(node) ? 'instantiates' : 'calls',
+          from: { file, symbolKey: ownerKey },
+          to: { file: target.file, symbolKey: target.key },
+          resolution: 'resolved',
+          evidence: { file, line: pos.line + 1, column: pos.character },
+        });
+      }
+    } else if (checker && ts.isIdentifier(node) && !isDeclarationNameNode(node)) {
+      const parent = node.parent;
+      const isCallee =
+        parent &&
+        ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+          parent.expression === node);
+      if (!isCallee) {
+        const target = resolvedTargetAt(root, node, checker, workspaceFiles);
+        const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache);
+        if (target && target.key !== ownerKey && target.key !== moduleKey) {
+          const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+          push({
+            relation: 'references',
+            from: { file, symbolKey: ownerKey },
+            to: { file: target.file, symbolKey: target.key },
+            resolution: 'resolved',
+            evidence: { file, line: pos.line + 1, column: pos.character },
+          });
+        }
+      }
+    } else if (
       (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node)) &&
       node.heritageClauses
     ) {
-      const checker = program?.getTypeChecker();
       for (const clause of node.heritageClauses) {
         const relation = clause.token === ts.SyntaxKind.ExtendsKeyword ? 'extends' : 'implements';
         for (const type of clause.types) {

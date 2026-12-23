@@ -344,6 +344,7 @@ const ALLOWED_EDGE_RELATIONS = new Set([
   'loads-dynamically',
   'calls',
   'references',
+  'instantiates',
 ]);
 const ALLOWED_RESOLUTIONS = new Set(['resolved', 'external', 'unresolved', 'inferred']);
 

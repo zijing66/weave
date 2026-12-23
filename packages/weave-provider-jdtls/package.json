@@ -1,0 +1,77 @@
+{
+  "name": "@weavecode/weave-provider-jdtls",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Java architecture Provider for weave using Eclipse JDT LS (LSP over stdio)",
+  "main": "./package.json",
+  "files": [
+    "package.json",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "java-jdtls",
+      "protocolVersion": 1,
+      "engines": {
+        "weave": ">=0.1.21",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "java"
+      ],
+      "extensions": [
+        ".java"
+      ],
+      "transport": "lsp",
+      "analysisLevel": "static-semantic",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "references",
+          "diagnostics"
+        ],
+        "incremental": true,
+        "workspaceIsolation": true,
+        "workspaceIndex": true
+      },
+      "lsp": {
+        "command": "jdtls",
+        "args": [],
+        "languageId": "java"
+      },
+      "requires": {
+        "externalBins": [
+          {
+            "bin": "jdtls",
+            "reason": "Eclipse JDT language server"
+          }
+        ]
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200
+      },
+      "license": "Apache-2.0"
+    }
+  },
+  "exports": {
+    ".": "./package.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node -e \"process.stdout.write('')\"",
+    "test": "node -e \"process.stdout.write('')\""
+  }
+}

@@ -301,6 +301,30 @@ describe('M3 change-context and static impact', () => {
     expect((truncated.warnings as string[]).some((w) => w.includes('truncated'))).toBe(true);
   });
 
+  it('explore returns bounded source slices, callers/callees, call paths and blast radius', async () => {
+    await setup();
+    const explored = await service.explore(projectId, {
+      files: ['src/a.ts'],
+      maxSymbols: 4,
+      maxDepth: 2,
+      budgetChars: 8000,
+    });
+    expect(explored).toMatchObject({ projectId, workspaceId: 'baseline', snapshotId: expect.any(String) });
+    expect((explored.symbols as Array<Record<string, unknown>>).some((s) => s.name === 'alpha' && s.filePath === 'src/a.ts')).toBe(true);
+    const slices = explored.sourceSlices as Array<Record<string, unknown>>;
+    expect(slices.some((s) => s.filePath === 'src/a.ts' && String(s.content).includes('alpha'))).toBe(true);
+    expect(Array.isArray(explored.callers)).toBe(true);
+    expect(Array.isArray(explored.callees)).toBe(true);
+    expect(Array.isArray(explored.callPaths)).toBe(true);
+    const radius = explored.blastRadius as { directFiles: string[]; transitiveFiles: string[] };
+    expect(radius.directFiles).toContain('src/a.ts');
+    expect(radius.transitiveFiles).toContain('src/c.ts');
+    expect((explored.budget as Record<string, unknown>).truncated).toBe(false);
+    const small = await service.explore(projectId, { files: ['src/a.ts'], budgetChars: 500, maxSliceLines: 200 });
+    expect(JSON.stringify(small).length).toBeLessThanOrEqual(900);
+    expect((small.budget as Record<string, unknown>).truncated).toBe(true);
+  });
+
   it('evidence by id returns one record or 404', async () => {
     await setup();
     const list = await service.evidence(projectId, { limit: '1' });
@@ -334,7 +358,7 @@ describe('M3 MCP weave-architecture', () => {
       'architecture_change_context',
       'architecture_index_status',
     ]);
-    expect(ARCHITECTURE_TOOLS).toHaveLength(18);
+    expect(ARCHITECTURE_TOOLS).toHaveLength(19);
     for (const tool of ARCHITECTURE_TOOLS) {
       expect(tool.inputSchema.type).toBe('object');
       expect(tool.outputSchema.type).toBe('object');
@@ -382,7 +406,7 @@ describe('M3 MCP weave-architecture', () => {
     expect(() => architectureToolRequest('architecture_overview', {})).toThrow(/projectId/);
   });
 
-  it('forwards the 18 tools through /mcp/architecture to REST with project scoping', { timeout: 120_000 }, async () => {
+  it('forwards the 19 tools through /mcp/architecture to REST with project scoping', { timeout: 120_000 }, async () => {
     const mainDb = openDatabase(':memory:');
     const projects = new ProjectRepository(mainDb);
     const rootA = fixtureProject();
@@ -443,6 +467,18 @@ describe('M3 MCP weave-architecture', () => {
       'tok-a',
     );
     expect(ctx.body.result.structuredContent.budget.truncated).toBe(true);
+    const explored = await call(
+      'tools/call',
+      { name: 'architecture_explore', arguments: { projectId: a.id, query: 'alpha', budgetChars: 1200 } },
+      'tok-a',
+    );
+    expect(explored.body.result.structuredContent).toMatchObject({
+      projectId: a.id,
+      workspaceId: 'baseline',
+      sourceSlices: expect.any(Array),
+      blastRadius: expect.any(Object),
+      budget: expect.objectContaining({ truncated: expect.any(Boolean) }),
+    });
     const st = await call('tools/call', { name: 'architecture_index_status', arguments: { projectId: a.id } }, 'tok-a');
     expect(st.body.result.structuredContent.index.activeSnapshotId).toBeTruthy();
     const cross = await call('tools/call', { name: 'architecture_overview', arguments: { projectId: a.id } }, 'tok-b');

@@ -90,6 +90,11 @@ export async function handleArchitectureIntelligenceRoutes(
     sendJson(res, 200, await service.changeContext(projectId, queryRecord(url)));
     return true;
   }
+  if (suffix === '/explore' && method === 'POST') {
+    const body = await parseJsonBody(req);
+    sendJson(res, 200, await service.explore(projectId, body));
+    return true;
+  }
   if (suffix === '/impact' && method === 'POST') {
     const body = await parseJsonBody(req);
     sendJson(res, 200, await service.impact(projectId, body));

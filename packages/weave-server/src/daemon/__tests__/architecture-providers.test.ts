@@ -317,6 +317,39 @@ describe('provider manifest validation and discovery', () => {
     }
   });
 
+  it('resolves external-command LSP manifests without provider code', async () => {
+    const root = mk('wai-lsp-command-');
+    const dir = path.join(root, 'pkg');
+    makeProviderDir(dir, {
+      transport: 'lsp',
+      entry: undefined,
+      languages: ['go'],
+      extensions: ['.go'],
+      capabilities: { features: ['symbols', 'references', 'diagnostics'], incremental: true, workspaceIsolation: true },
+      lsp: { command: process.execPath, args: ['--version'], languageId: 'go' },
+    });
+    const validated = await validateProviderPackage(dir, { source: 'settings-path' });
+    expect(validated.diagnostic.status).toBe('available');
+    expect(validated.provider?.lspLaunch).toMatchObject({
+      command: process.execPath,
+      args: ['--version'],
+      packageName: `external:${process.execPath}`,
+      languageId: 'go',
+    });
+    const missing = path.join(root, 'missing-command');
+    makeProviderDir(missing, {
+      transport: 'lsp',
+      entry: undefined,
+      languages: ['go'],
+      extensions: ['.go'],
+      capabilities: { features: ['symbols'], incremental: true, workspaceIsolation: true },
+      lsp: { command: 'wai-definitely-missing-lsp-xyz', languageId: 'go' },
+    });
+    expect((await validateProviderPackage(missing, { source: 'settings-path' })).diagnostic.reasons.map((r) => r.code)).toContain(
+      'lsp-bin-missing',
+    );
+  });
+
   it('validates LSP manifests, resolves installed dependency bins, and analyzes through ProviderRuntime', async () => {
     const root = mk('wai-lsp-provider-');
     const providerDir = path.join(root, 'pkg');
@@ -601,6 +634,8 @@ describe('TypeScript provider end-to-end', () => {
         .all(result.snapshotId) as Array<{ relation: string; resolution_status: string }>;
       expect(edges.some((e) => e.relation === 'implements' && e.resolution_status === 'resolved')).toBe(true);
       expect(edges.some((e) => e.relation === 'imports' && e.resolution_status === 'resolved')).toBe(true);
+      expect(edges.some((e) => e.relation === 'calls' && e.resolution_status === 'resolved')).toBe(true);
+      expect(edges.some((e) => e.relation === 'instantiates' && e.resolution_status === 'resolved')).toBe(true);
       const evidence = opened.db
         .prepare("SELECT provider_id, analysis_level, source FROM evidence WHERE snapshot_id = ? LIMIT 1")
         .get(result.snapshotId) as { provider_id: string; analysis_level: string; source: string };

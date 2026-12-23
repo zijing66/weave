@@ -23,6 +23,7 @@ export interface DiscoveredFile {
   lineCount: number | null;
   language: string | null;
   status: DiscoveredFileStatus;
+  mtimeMs?: number;
 }
 
 export interface WorkspaceGitFacts {
@@ -138,16 +139,19 @@ function composeStamp(baseStamp: string, statusOut: string | null, dirtyStats: s
 
 export async function workspaceGitStamp(rootInput: string): Promise<string | null> {
   const root = path.resolve(rootInput);
-  const baseStamp = await gitStamp(root);
-  if (baseStamp === null) return null;
+  const initialStamp = await gitStamp(root);
+  if (initialStamp === null) return null;
   const statusOut = await execGitStatus(root);
+  const baseStamp = (await gitStamp(root)) ?? initialStamp;
   if (statusOut === null) return baseStamp;
   return composeStamp(baseStamp, statusOut, await dirtyStatusPaths(root, statusOut));
 }
 
 async function readGitFacts(root: string): Promise<WorkspaceGitFacts> {
-  const baseStamp = await gitStamp(root);
-  if (baseStamp === null) return { headCommit: null, treeOid: null, dirtyTree: false, stamp: null };
+  const initialStamp = await gitStamp(root);
+  if (initialStamp === null) return { headCommit: null, treeOid: null, dirtyTree: false, stamp: null };
+  const statusOut = await execGitStatus(root);
+  const baseStamp = (await gitStamp(root)) ?? initialStamp;
   const key = gitFactsKey(root);
   const cached = gitFactsCache.get(key);
   let headCommit: string | null;
@@ -170,7 +174,6 @@ async function readGitFacts(root: string): Promise<WorkspaceGitFacts> {
       gitFactsCache.delete(oldest);
     }
   }
-  const statusOut = await execGitStatus(root);
   return {
     headCommit,
     treeOid,
@@ -190,6 +193,7 @@ export async function discoverWorkspace(
     changedFiles?: readonly string[];
     refresh?: boolean;
     previousFiles?: ReadonlyMap<string, PreviousDiscoveredFile>;
+    languageByExtension?: ReadonlyMap<string, string>;
   } = {},
 ): Promise<DiscoverResult> {
   const root = path.resolve(rootInput);
@@ -204,13 +208,6 @@ export async function discoverWorkspace(
 
   for (const rel of scan.files) {
     if (!isSafeRelPath(rel)) continue;
-    if (changedSet && opts.previousFiles) {
-      const prev = opts.previousFiles.get(rel);
-      if (prev && !changedSet.has(rel)) {
-        files.push({ file: rel, ...prev });
-        continue;
-      }
-    }
     const abs = path.join(root, rel);
     const real = await realpath(abs).catch(() => null);
     if (real === null || !isInsideRoot(real, rootReal)) {
@@ -219,7 +216,21 @@ export async function discoverWorkspace(
     }
     const st = await stat(real).catch(() => null);
     if (!st || !st.isFile()) continue;
-    const language = languageOf(rel);
+    const prev = opts.previousFiles?.get(rel);
+    const hintedChange = changedSet?.has(rel) ?? false;
+    if (prev && !hintedChange) {
+      if (prev.mtimeMs !== undefined) {
+        if (prev.sizeBytes === st.size && prev.mtimeMs === st.mtimeMs) {
+          files.push({ file: rel, ...prev, mtimeMs: st.mtimeMs });
+          continue;
+        }
+      } else if (changedSet) {
+        files.push({ file: rel, ...prev, mtimeMs: st.mtimeMs });
+        continue;
+      }
+    }
+    const language =
+      opts.languageByExtension?.get(path.posix.extname(rel).toLowerCase()) ?? languageOf(rel);
     let blobHash = sha256Hex('');
     let status: DiscoveredFileStatus = 'present';
     let lineCount: number | null = null;
@@ -244,7 +255,7 @@ export async function discoverWorkspace(
         }
       }
     }
-    files.push({ file: rel, blobHash, sizeBytes: st.size, lineCount, language, status });
+    files.push({ file: rel, blobHash, sizeBytes: st.size, lineCount, language, status, mtimeMs: st.mtimeMs });
   }
 
   files.sort((a, b) => a.file.localeCompare(b.file));

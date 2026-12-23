@@ -227,27 +227,39 @@ export async function discoverProviders(
   diagnostics.sort((a, b) => a.id.localeCompare(b.id) || a.packageName.localeCompare(b.packageName));
   validated.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
 
-  const coverage: ProviderCoverageItem[] = ['typescript', 'javascript'].map((language) => {
-    const available = validated.find(
-      (v) =>
-        (v.diagnostic.status === 'available' || v.diagnostic.status === 'degraded') &&
-        v.manifest.languages.map((l) => l.toLowerCase()).includes(language),
-    );
-    if (available) {
+  const coverageLanguages = new Set<string>(['typescript', 'javascript']);
+  for (const provider of validated) {
+    for (const language of provider.manifest.languages) coverageLanguages.add(language.toLowerCase());
+  }
+  const coverage: ProviderCoverageItem[] = [...coverageLanguages]
+    .sort((a, b) => {
+      if (a === 'typescript') return -1;
+      if (b === 'typescript') return 1;
+      if (a === 'javascript') return -1;
+      if (b === 'javascript') return 1;
+      return a.localeCompare(b);
+    })
+    .map((language) => {
+      const available = validated.find(
+        (v) =>
+          (v.diagnostic.status === 'available' || v.diagnostic.status === 'degraded') &&
+          v.manifest.languages.map((l) => l.toLowerCase()).includes(language),
+      );
+      if (available) {
+        return {
+          language,
+          status: 'available',
+          providerId: available.manifest.id,
+        };
+      }
       return {
         language,
-        status: 'available',
-        providerId: available.manifest.id,
+        status: 'missing',
+        providerId: null,
+        reason: 'provider-missing',
+        installCommand: MIN_PROVIDER_INSTALL_COMMAND,
       };
-    }
-    return {
-      language,
-      status: 'missing',
-      providerId: null,
-      reason: 'provider-missing',
-      installCommand: MIN_PROVIDER_INSTALL_COMMAND,
-    };
-  });
+    });
   const result: DiscoveryResult = {
     providers: diagnostics,
     validated,

@@ -179,7 +179,12 @@ export class ArchitectureSnapshotStore {
           file.status,
           file.sizeBytes,
           file.lineCount,
-          result ? JSON.stringify({ symbols: result.symbols.length, edges: result.edges.length }) : null,
+          result || file.mtimeMs !== undefined
+            ? JSON.stringify({
+                ...(result ? { symbols: result.symbols.length, edges: result.edges.length } : {}),
+                ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
+              })
+            : null,
         );
       if (!result || (result.status !== 'ok' && result.status !== 'partial')) return;
       const insertSymbol = this.db.prepare(
@@ -288,7 +293,12 @@ export class ArchitectureSnapshotStore {
     return this.copyFilesFromSnapshot(newSnapshotId, oldSnapshotId, [filePath]);
   }
 
-  copyFilesFromSnapshot(newSnapshotId: string, oldSnapshotId: string, filePaths: readonly string[]): { symbols: number; edges: number; evidence: number } {
+  copyFilesFromSnapshot(
+    newSnapshotId: string,
+    oldSnapshotId: string,
+    filePaths: readonly string[],
+    mtimeMsByFile?: ReadonlyMap<string, number>,
+  ): { symbols: number; edges: number; evidence: number } {
     const counts = { symbols: 0, edges: 0, evidence: 0 };
     if (filePaths.length === 0) return counts;
     const marks = filePaths.map(() => '?').join(', ');
@@ -300,6 +310,16 @@ export class ArchitectureSnapshotStore {
            FROM snapshot_files WHERE snapshot_id = ? AND file_path IN (${marks})`,
         )
         .run(newSnapshotId, oldSnapshotId, ...filePaths);
+      if (mtimeMsByFile && mtimeMsByFile.size > 0) {
+        const updateMtime = this.db.prepare(
+          `UPDATE snapshot_files SET metrics_json = json_set(COALESCE(metrics_json, '{}'), '$.mtimeMs', ?)
+           WHERE snapshot_id = ? AND file_path = ?`,
+        );
+        for (const filePath of filePaths) {
+          const mtimeMs = mtimeMsByFile.get(filePath);
+          if (mtimeMs !== undefined) updateMtime.run(mtimeMs, newSnapshotId, filePath);
+        }
+      }
       const syms = this.db
         .prepare(
           `INSERT INTO symbols

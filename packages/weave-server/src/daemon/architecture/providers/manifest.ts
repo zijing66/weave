@@ -153,13 +153,6 @@ async function resolveLspLaunch(
     return { reason: { code: 'lsp-config-invalid', message: 'lsp transport requires lsp configuration' } };
   }
   const cfg = raw as Record<string, unknown>;
-  const pkgName = cfg.package;
-  if (typeof pkgName !== 'string' || !/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkgName)) {
-    return { reason: { code: 'lsp-config-invalid', message: 'lsp.package must be an npm package name' } };
-  }
-  if (typeof cfg.bin !== 'string' || !cfg.bin.trim()) {
-    return { reason: { code: 'lsp-config-invalid', message: 'lsp.bin must be a non-empty string' } };
-  }
   if (typeof cfg.languageId !== 'string' || !cfg.languageId.trim()) {
     return { reason: { code: 'lsp-config-invalid', message: 'lsp.languageId must be a non-empty string' } };
   }
@@ -171,6 +164,35 @@ async function resolveLspLaunch(
     (!cfg.initializationOptions || typeof cfg.initializationOptions !== 'object' || Array.isArray(cfg.initializationOptions))
   ) {
     return { reason: { code: 'lsp-config-invalid', message: 'lsp.initializationOptions must be an object' } };
+  }
+  const command = typeof cfg.command === 'string' ? cfg.command.trim() : '';
+  if (command) {
+    if (command.includes('\0') || /\.(?:cmd|bat)$/i.test(command)) {
+      return { reason: { code: 'lsp-bin-invalid', message: 'lsp.command must be an executable or a bare binary name' } };
+    }
+    if (!externalBinExists(command)) {
+      return { reason: { code: 'lsp-bin-missing', message: `LSP command not found: ${command}` } };
+    }
+    return {
+      launch: {
+        command,
+        args: Array.isArray(cfg.args) ? cfg.args : [],
+        binPath: command,
+        packageName: `external:${command}`,
+        packageVersion: 'external',
+        languageId: cfg.languageId,
+        ...(cfg.initializationOptions && typeof cfg.initializationOptions === 'object'
+          ? { initializationOptions: cfg.initializationOptions as Record<string, unknown> }
+          : {}),
+      },
+    };
+  }
+  const pkgName = cfg.package;
+  if (typeof pkgName !== 'string' || !/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkgName)) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.package must be an npm package name' } };
+  }
+  if (typeof cfg.bin !== 'string' || !cfg.bin.trim()) {
+    return { reason: { code: 'lsp-config-invalid', message: 'lsp.bin must be a non-empty string' } };
   }
   const req = createRequire(path.join(dir, 'package.json'));
   let pkgJsonPath: string | null = null;

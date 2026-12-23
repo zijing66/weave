@@ -240,6 +240,47 @@ export const ARCHITECTURE_TOOLS = [
     },
   },
   {
+    name: 'architecture_explore',
+    description:
+      'Unified read-only exploration: match symbols by files/symbols/query, return bounded source slices, callers/callees, call paths, blast radius, unresolved edges, evidenceRefs and explicit budget/truncation. Never executes project scripts or uses the network.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId'],
+      properties: {
+        projectId: { type: 'number' },
+        files: { type: 'array', items: { type: 'string' } },
+        symbols: { type: 'array', items: { type: 'string' } },
+        query: { type: 'string', description: 'Symbol/file/keyword query' },
+        workspaceId: { type: 'string' },
+        snapshotId: { type: 'string' },
+        maxSymbols: { type: 'number', description: 'Default 8, max 30' },
+        maxDepth: { type: 'number', description: 'Default 2, max 4' },
+        budgetChars: { type: 'number', description: 'Default 12000, max 24000' },
+        maxSliceLines: { type: 'number', description: 'Default 80, max 200' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'number' },
+        workspaceId: { type: 'string' },
+        snapshotId: { type: 'string' },
+        symbols: REF_ARRAY,
+        sourceSlices: REF_ARRAY,
+        callers: REF_ARRAY,
+        callees: REF_ARRAY,
+        callPaths: REF_ARRAY,
+        blastRadius: OBJECT,
+        unresolvedEdges: REF_ARRAY,
+        evidenceRefs: STRING_ARRAY,
+        coverage: OBJECT,
+        warnings: STRING_ARRAY,
+        budget: OBJECT,
+      },
+      required: ['projectId', 'workspaceId', 'snapshotId', 'symbols', 'sourceSlices', 'callers', 'callees', 'callPaths', 'blastRadius', 'warnings', 'budget'],
+    },
+  },
+  {
     name: 'architecture_propose_change',
     description:
       'Create a pending architecture knowledge proposal (status forced to proposed; source=mcp). Returns { proposal, etag }. Use architecture_proposal_list/get/decide to review and decide the closed loop.',
@@ -606,6 +647,22 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           ...(Array.isArray(args.ruleIds) ? { ruleIds: args.ruleIds } : {}),
           ...(args.scope && typeof args.scope === 'object' ? { scope: args.scope } : {}),
           ...(typeof args.includeObservations === 'boolean' ? { includeObservations: args.includeObservations } : {}),
+        },
+      };
+    case 'architecture_explore':
+      return {
+        method: 'POST',
+        path: `${base}/explore`,
+        body: {
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(str(args.snapshotId) ? { snapshotId: str(args.snapshotId) } : {}),
+          ...(Array.isArray(args.files) ? { files: args.files } : {}),
+          ...(Array.isArray(args.symbols) ? { symbols: args.symbols } : {}),
+          ...(str(args.query) ? { query: str(args.query) } : {}),
+          ...(num(args.maxSymbols) !== undefined ? { maxSymbols: num(args.maxSymbols) } : {}),
+          ...(num(args.maxDepth) !== undefined ? { maxDepth: num(args.maxDepth) } : {}),
+          ...(num(args.budgetChars) !== undefined ? { budgetChars: num(args.budgetChars) } : {}),
+          ...(num(args.maxSliceLines) !== undefined ? { maxSliceLines: num(args.maxSliceLines) } : {}),
         },
       };
     case 'architecture_propose_change':

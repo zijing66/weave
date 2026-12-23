@@ -38,6 +38,7 @@ import { reconcileProjectWorkspaces, resolveWorkspaceRow, type WorkspaceInfo } f
 import { WorkspaceOps } from './workspaces/ops.js';
 import { QueryOps } from './queries/query-ops.js';
 import { buildChangeContext } from './intelligence/change-context.js';
+import { buildExplore } from './intelligence/explore.js';
 import { buildStaticImpact, type StaticImpactInput } from './intelligence/impact.js';
 import { SemanticReviewManager } from './intelligence/semantic-review.js';
 import { readAiKey } from '../ai-config.js';
@@ -642,6 +643,30 @@ export class ArchitectureService {
         workspaceId,
       },
     );
+  }
+
+  async explore(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { project, entry } = await this.openEntry(projectId);
+    const info = this.resolveWorkspace(project, entry, typeof body.workspaceId === 'string' ? body.workspaceId : 'baseline');
+    const workspaceId = info.workspaceId;
+    const root = this.workspaceRoot(project, info);
+    let snapshot: SnapshotRow | null;
+    if (typeof body.snapshotId === 'string' && body.snapshotId !== '') {
+      snapshot = this.requireSnapshot(projectId, body.snapshotId, entry);
+    } else {
+      await this.lazyMaybe(project, entry, workspaceId, root);
+      snapshot = entry.store.activeSnapshot(workspaceId);
+    }
+    if (!snapshot) throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
+    const modules = (await entry.knowledge.listModules('approved')).items;
+    return buildExplore({
+      db: entry.db,
+      snapshot,
+      projectRoot: root,
+      workspaceId,
+      modules,
+      input: body,
+    });
   }
 
   async impact(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {

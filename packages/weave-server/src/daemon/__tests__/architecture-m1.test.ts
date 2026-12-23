@@ -90,7 +90,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(6);
+      expect(version.user_version).toBe(7);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];
@@ -281,6 +281,16 @@ describe('architecture service pipeline and routes', () => {
     await service.indexAndWait(projectId);
     const rebuilt = await service.queries.status(projectId, { lazy: false });
     expect(rebuilt.index.stale).toBe(false);
+  });
+
+  it('reuses unchanged files by stat metadata on incremental rebuild and reparses changed ones', async () => {
+    await service.indexAndWait(projectId, 'full');
+    write(projectRoot, 'src/a.ts', "import { b } from './b.js';\nexport function alpha(n: number) { return b + n + 2; }\n");
+    const result = await service.indexAndWait(projectId, 'incremental');
+    expect(result.stats.filesParsed).toBeLessThanOrEqual(1);
+    expect(result.stats.filesReused).toBeGreaterThanOrEqual(1);
+    const symbols = await service.symbols(projectId, { q: 'alpha' });
+    expect((symbols.items as Array<Record<string, unknown>>)[0]).toMatchObject({ name: 'alpha', filePath: 'src/a.ts' });
   });
 
   it('indexes syntax symbols/edges, marks partial without provider, and does not execute scripts', async () => {

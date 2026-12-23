@@ -27,6 +27,7 @@
     "prepack": "pnpm build"
   },
   "dependencies": {
+    "@weavecode/weave-provider-sdk": "workspace:^",
     "typescript": ">=5.6.0 <6.0.0"
   },
   "devDependencies": {
@@ -69,6 +70,9 @@
           "exports",
           "extends",
           "implements",
+          "calls",
+          "references",
+          "instantiates",
           "diagnostics"
         ],
         "incremental": true,

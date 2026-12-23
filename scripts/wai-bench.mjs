@@ -24,6 +24,8 @@ function parseArgs(argv) {
     else if (arg === '--files') out.files = Number(argv[++i]) || out.files;
     else if (arg === '--packages') out.packages = Number(argv[++i]) || out.packages;
     else if (arg === '--keep') out.keep = true;
+    else if (arg === '--global-cache') out.globalCache = true;
+    else if (arg === '--with-ts-provider') out.withTsProvider = true;
   }
   return out;
 }
@@ -59,8 +61,16 @@ process.env.WEAVE_DATA_DIR = dataDir;
 const projectRoot = args.project ? path.resolve(args.project) : makeFixture(args.files, args.packages);
 const settings = {
   ...DEFAULT_ARCHITECTURE_SETTINGS,
-  cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
-  providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
+  cache: {
+    ...DEFAULT_ARCHITECTURE_SETTINGS.cache,
+    ...(args.globalCache ? { location: 'global' } : {}),
+  },
+  providers: {
+    ...DEFAULT_ARCHITECTURE_SETTINGS.providers,
+    ...(args.withTsProvider
+      ? { extraPaths: [path.resolve('packages/weave-provider-typescript')] }
+      : {}),
+  },
   semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview },
   hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
   runtimeEvidence: { ...(DEFAULT_ARCHITECTURE_SETTINGS.runtimeEvidence ?? { enabled: false, maxEntries: 1000 }) },
@@ -114,6 +124,7 @@ try {
     ['compositionMs', () => service.composition(projectId, { area: 'loc', color: 'knowledge', depth: String(args.depth) })],
     ['dependenciesMs', () => service.dependencies(projectId, { groupBy: 'package', direction: 'both' })],
     ['changeContextMs', () => service.changeContext(projectId, { files: 'packages/pkg-0/src/file-0.ts', budgetChars: '8000' })],
+    ['exploreMs', () => service.explore(projectId, { query: 'f1', budgetChars: '8000' })],
     ['impactMs', () => service.impact(projectId, { files: ['packages/pkg-0/src/file-0.ts'] })],
     ['healthMs', () => service.workspaceOps.health(projectId)],
     ['mapMs', () => service.workspaceOps.map(projectId, { limit: '200', depth: '2' })],

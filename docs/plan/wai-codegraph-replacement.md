@@ -36,8 +36,8 @@
 
 | 能力 | WAI 现状 | 差距 |
 |---|---|---|
-| 符号与依赖图 | 有 symbols/edges 与快照/证据模型；TS Provider 输出 imports / exports / loads-dynamically | 缺细粒度 `calls` / `references` / `instantiates` / `extends` / `implements` 边，无法支撑调用图 |
-| 源码探索 | `architecture_find_symbol` 等 18 个只读/提案/审批 MCP 工具、REST 查询、Architecture Map/Composition/Impact | 缺 codegraph_explore 式「按问题/符号一次返回源码切片 + callers/callees + 调用路径 + blast radius」的统一探索面 |
+| 符号与依赖图 | 有 symbols/edges 与快照/证据模型；TS Provider 输出 imports / exports / loads-dynamically / extends / implements / calls / references / instantiates（2026-12-23 起，schema v7） | 多语言 Provider 覆盖仍有限 |
+| 源码探索 | `architecture_find_symbol` 等 19 个只读/提案/审批 MCP 工具、`POST /architecture/explore` + `architecture_explore`（源码切片/callers/callees/callPaths/blastRadius/预算） | 已落地；Provider `instantiates` 与 M6-04 stat 增量已补；待同仓 codegraph 对比与更全语言覆盖 |
 | 源码切片 | 证据模型存路径/行号；未提供按符号返回原文的安全读取接口 | 需新增只读 source slice 查询与行号校验、预算截断 |
 | 多语言 | TS Provider + `builtin-basic`（TS/JS 语法兜底）+ pyright LSP + SCIP 导入 | 未安装 Provider 的语言只到基础扫描/少符号；需按语言补齐独立 Provider，且把 server 内 TS/JS 硬编码收敛为 manifest 路由 |
 | 增量刷新 | 手动 reindex + 后端 hook 编辑事件防抖 autoIndex（合并批次后增量重建，读页面不触发）、快照版本化、Graph Projection、GraphPatch、SSE 失效 | 外部编辑器等无 hook 改动不在自动同步范围；探索面缓存复用现有增量与 GraphPatch，不另建第二事实源 |
@@ -52,6 +52,14 @@
 4. **增量刷新**：复用现有快照增量/GraphPatch/SSE 失效/后端事件防抖 autoIndex；读查询不触发索引，保持手动 reindex + 事件驱动自动增量与可重建缓存。
 5. **离线与低配**：探索查询不触发网络、不执行项目脚本；在低配/无 WebGL 环境记录基准；索引与查询路径设预算。
 6. **切换门槛**：并行双跑（WAI 与 codegraph）对照常用场景（源码定位、调用关系、调用路径、影响面、增量更新）无降级后，再由用户确认下线 `.codegraph` 索引与 MCP 配置。
+
+## 5.1 同仓对比基准（2026-12-23，weave 仓）
+
+- 命令：`node scripts/wai-bench.mjs --project . --global-cache [--with-ts-provider]`（临时 data 目录 + 全局 cache，不改项目缓存）
+- WAI（builtin-basic 语法兜底）：full 32.1s，files 2177 / symbols 45,700 / edges 11,980（partial）；incrementalNoChange 2.0s，incrementalOneFile 2.2s；explore 688ms；overview 596ms；status 270ms。
+- WAI（TS Provider + 临时 data 目录）：full 85.3s，symbols 38,462 / edges 43,778（partial）；incrementalNoChange 2.4s，incrementalOneFile 2.0s；explore 1,179ms；overview 1,302ms；status 281ms。
+- codegraph（既有 `.codegraph` 索引只读）：status 38,355 nodes / 115,318 edges / 1,941 files；query 1,261ms，explore 2,053ms，callers 1,063ms（CLI 进程启动含在内）。
+- 评估：查询面耗时已可对比（explore 1.2s vs 2.1s），但 WAI provider 快照仍 partial、边规模与覆盖语言明显少于 codegraph；**尚未达到移除 codegraph 的门槛**，继续补多语言 Provider 覆盖、TS Provider 边解析/去重与低配增量。
 
 ## 6. 本阶段结论
 
