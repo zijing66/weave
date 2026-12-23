@@ -1,0 +1,319 @@
+import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { ArchitectureModule, ProviderFileResult } from '@weavecode/core';
+import { openArchitectureDatabase } from '../architecture/persistence/database.js';
+import { ArchitectureSnapshotStore, type SnapshotStats } from '../architecture/persistence/snapshot-store.js';
+import {
+  dependencyProjectionConfigHash,
+  ensureDependencyProjection,
+  fileMetricsConfigHash,
+  graphProjectionId,
+  queryDependencyProjection,
+} from '../architecture/persistence/graph-projection.js';
+import { buildComposition, buildDependencies } from '../architecture/composition.js';
+import { buildGraphBootstrap, buildGraphExpand } from '../architecture/graph-query.js';
+
+const git = { headCommit: null, treeOid: null, dirtyTree: false, stamp: null };
+const stats: SnapshotStats = {
+  filesDiscovered: 2,
+  filesIndexed: 2,
+  filesParsed: 2,
+  filesFailed: 0,
+  filesSkipped: 0,
+  filesReused: 0,
+  cacheHits: 0,
+  symbols: 3,
+  edges: 2,
+  evidence: 2,
+  durationMs: 0,
+  truncated: false,
+  peakRssBytes: 0,
+};
+
+function moduleFixture(id: string, include: string): ArchitectureModule {
+  return {
+    schemaVersion: 1,
+    id,
+    name: `Module ${id}`,
+    description: '',
+    responsibility: [],
+    includedPaths: [include],
+    allowedDependencies: [],
+    forbiddenDependencies: [],
+    status: 'approved',
+    evidenceRefs: [],
+    docRefs: [],
+    decisionRefs: [],
+    revision: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+function writeFixtureSnapshot(
+  store: ArchitectureSnapshotStore,
+  workspaceId: string,
+  projectId: number,
+  files: Array<{
+    path: string;
+    symbols: Array<{ key: string; name: string }>;
+    imports?: Array<{ to?: string; toSymbolKey?: string; ref?: string }>;
+  }>,
+): string {
+  const built = store.createBuilding({
+    workspaceId,
+    projectId,
+    manifestHash: 'a'.repeat(64),
+    providerSetHash: 'p',
+    configHash: 'c',
+    git,
+    indexVersion: 1,
+  });
+  for (const file of files) {
+    const result: ProviderFileResult = {
+      file: file.path,
+      contentHash: 'b'.repeat(64),
+      language: 'typescript',
+      status: 'ok',
+      symbols: file.symbols.map((s, i) => ({
+        key: s.key,
+        kind: 'function',
+        name: s.name,
+        qualifiedName: s.name,
+        span: { startLine: i + 1, startColumn: 0, endLine: i + 1, endColumn: 1 },
+        identityQuality: 'syntax-location-v1',
+      })),
+      edges: (file.imports ?? []).map((imp, i) => ({
+        relation: 'imports',
+        from: { file: file.path, symbolKey: file.symbols[0]?.key },
+        to: imp.to ? { file: imp.to, symbolKey: imp.toSymbolKey } : { ref: imp.ref },
+        resolution: imp.to ? 'resolved' : 'external',
+        evidence: { file: file.path, line: i + 1 },
+      })),
+    };
+    store.writeDiscoveredFile(
+      built.snapshotId,
+      { file: file.path, blobHash: 'b'.repeat(64), language: 'typescript', status: 'present', sizeBytes: 10, lineCount: 2 },
+      result,
+    );
+  }
+  store.publish(built.snapshotId, 'ready', stats, [], git);
+  return built.snapshotId;
+}
+
+describe('graph projection foundation', () => {
+  it('persists a snapshot-scoped module dependency projection and reuses it', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const snapshotId = writeFixtureSnapshot(store, 'baseline', 1, [
+        { path: 'packages/a/src/a.ts', symbols: [{ key: 'a:fn', name: 'fn' }], imports: [{ to: 'packages/b/src/b.ts', toSymbolKey: 'b:fn' }] },
+        { path: 'packages/b/src/b.ts', symbols: [{ key: 'b:fn', name: 'fn' }], imports: [{ ref: 'react' }] },
+      ]);
+      const modules = [moduleFixture('a', 'packages/a/**'), moduleFixture('b', 'packages/b/**')];
+      const first = buildDependencies(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        groupBy: 'module',
+        direction: 'both',
+        depth: 1,
+      });
+      expect(first.nodes.map((n) => n.id).sort()).toEqual(['external:react', 'module:a', 'module:b']);
+      expect(first.edges.map((e) => `${e.from}->${e.to}`)).toContain('module:a->module:b');
+
+      const rows = opened.db
+        .prepare('SELECT projection_id, project_id, workspace_id, snapshot_id, projection_type, config_hash FROM graph_projections')
+        .all() as Array<{ projection_id: string; project_id: number; workspace_id: string; snapshot_id: string; projection_type: string; config_hash: string }>;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        project_id: 1,
+        workspace_id: 'baseline',
+        snapshot_id: snapshotId,
+        projection_type: 'module-deps',
+        config_hash: dependencyProjectionConfigHash(modules, 'module'),
+      });
+      expect(rows[0]!.projection_id).toBe(
+        graphProjectionId({
+          projectId: 1,
+          workspaceId: 'baseline',
+          snapshotId,
+          projectionType: 'module-deps',
+          configHash: dependencyProjectionConfigHash(modules, 'module'),
+        }),
+      );
+      const nodeCount = (opened.db.prepare('SELECT COUNT(*) AS n FROM graph_projection_nodes').get() as { n: number }).n;
+      const edgeCount = (opened.db.prepare('SELECT COUNT(*) AS n FROM graph_projection_edges').get() as { n: number }).n;
+      const adjCount = (opened.db.prepare('SELECT COUNT(*) AS n FROM graph_projection_adjacency').get() as { n: number }).n;
+      expect(nodeCount).toBe(3);
+      expect(edgeCount).toBe(2);
+      expect(adjCount).toBe(4);
+
+      buildDependencies(opened.db, snapshotId, modules, { workspaceId: 'baseline', groupBy: 'module', depth: 1 });
+      expect((opened.db.prepare('SELECT COUNT(*) AS n FROM graph_projections').get() as { n: number }).n).toBe(1);
+
+      const changedModules = [moduleFixture('a', 'packages/a/**'), moduleFixture('b2', 'packages/b/**')];
+      buildDependencies(opened.db, snapshotId, changedModules, { workspaceId: 'baseline', groupBy: 'module', depth: 1 });
+      const rowsAfter = opened.db
+        .prepare('SELECT config_hash FROM graph_projections')
+        .all() as Array<{ config_hash: string }>;
+      expect(rowsAfter).toHaveLength(1);
+      expect(rowsAfter[0]!.config_hash).toBe(dependencyProjectionConfigHash(changedModules, 'module'));
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps workspace projections isolated and cascades on snapshot deletion', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-ws-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const worktree = store.ensureWorkspace({
+        workspaceId: 'wt:test',
+        projectId: 1,
+        kind: 'session-worktree',
+        adminName: 'test',
+        sessionId: 'sess-1',
+        canonicalPath: path.join(root, 'wt'),
+        branch: 'feat',
+      });
+      expect(worktree.workspace_id).toBe('wt:test');
+      const modules = [moduleFixture('a', 'packages/a/**'), moduleFixture('b', 'packages/b/**')];
+      const baseSnapshot = writeFixtureSnapshot(store, 'baseline', 1, [
+        { path: 'packages/a/src/a.ts', symbols: [{ key: 'a:fn', name: 'fn' }], imports: [{ to: 'packages/b/src/b.ts', toSymbolKey: 'b:fn' }] },
+        { path: 'packages/b/src/b.ts', symbols: [{ key: 'b:fn', name: 'fn' }] },
+      ]);
+      const wtSnapshot = writeFixtureSnapshot(store, 'wt:test', 1, [
+        { path: 'packages/b/src/b.ts', symbols: [{ key: 'b:fn', name: 'fn' }], imports: [{ ref: 'react' }] },
+      ]);
+      const base = buildDependencies(opened.db, baseSnapshot, modules, { workspaceId: 'baseline', groupBy: 'module', depth: 1 });
+      const wt = buildDependencies(opened.db, wtSnapshot, modules, { workspaceId: 'wt:test', groupBy: 'module', depth: 1 });
+      expect(base.nodes.map((n) => n.id).sort()).toEqual(['module:a', 'module:b']);
+      expect(wt.nodes.map((n) => n.id).sort()).toEqual(['external:react', 'module:b']);
+
+      const baseProjection = ensureDependencyProjection(
+        opened.db,
+        { snapshot_id: baseSnapshot, project_id: 1, workspace_id: 'baseline' },
+        modules,
+        'module',
+      );
+      const baseView = queryDependencyProjection(opened.db, baseProjection, { direction: 'both' });
+      expect(baseView.edges.map((e) => `${e.from}->${e.to}`)).toEqual(['module:a->module:b']);
+      const wtProjection = ensureDependencyProjection(
+        opened.db,
+        { snapshot_id: wtSnapshot, project_id: 1, workspace_id: 'wt:test' },
+        modules,
+        'module',
+      );
+      expect(wtProjection).not.toBe(baseProjection);
+
+      opened.db.prepare('DELETE FROM index_snapshots WHERE snapshot_id = ?').run(wtSnapshot);
+      const remaining = opened.db
+        .prepare('SELECT workspace_id, snapshot_id FROM graph_projections')
+        .all() as Array<{ workspace_id: string; snapshot_id: string }>;
+      expect(remaining).toEqual([{ workspace_id: 'baseline', snapshot_id: baseSnapshot }]);
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('serves bounded bootstrap pages and node-scoped expand from the projection', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-graph-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const snapshotId = writeFixtureSnapshot(store, 'baseline', 1, [
+        {
+          path: 'packages/a/src/a.ts',
+          symbols: [{ key: 'a:fn', name: 'fn' }],
+          imports: [{ to: 'packages/b/src/b.ts', toSymbolKey: 'b:fn' }, { ref: 'react' }],
+        },
+        { path: 'packages/b/src/b.ts', symbols: [{ key: 'b:fn', name: 'fn' }], imports: [{ ref: 'node:fs' }] },
+      ]);
+      const modules = [moduleFixture('a', 'packages/a/**'), moduleFixture('b', 'packages/b/**')];
+      const first = buildGraphBootstrap(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        limit: 1,
+      });
+      expect(first.edges).toHaveLength(1);
+      expect(first.hasMore).toBe(true);
+      expect(first.nextCursor).toBeTruthy();
+      expect(first.nodes.map((n) => n.id)).toEqual(expect.arrayContaining([first.edges[0]!.from, first.edges[0]!.to]));
+      const second = buildGraphBootstrap(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        limit: 10,
+        cursor: first.nextCursor,
+      });
+      expect(second.hasMore).toBe(false);
+      expect(second.edges.length).toBeGreaterThan(0);
+
+      const expanded = buildGraphExpand(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        nodeId: 'module:a',
+        direction: 'out',
+      });
+      expect(expanded.center?.id).toBe('module:a');
+      expect(expanded.edges.every((e) => e.from === 'module:a')).toBe(true);
+      expect(expanded.nodes.map((n) => n.id)).toContain('module:b');
+      expect(() =>
+        buildGraphExpand(opened.db, snapshotId, modules, { workspaceId: 'baseline', nodeId: 'module:missing' }),
+      ).toThrow(expect.objectContaining({ code: 'graph-node-not-found', status: 404 }));
+      expect(() =>
+        buildGraphBootstrap(opened.db, snapshotId, modules, { workspaceId: 'baseline', cursor: 'bad-cursor' }),
+      ).toThrow(expect.objectContaining({ code: 'invalid-input', status: 400 }));
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('builds file metrics projection for composition and leaves snapshot intact when projection write fails', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-fail-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const snapshotId = writeFixtureSnapshot(store, 'baseline', 1, [
+        { path: 'packages/a/src/a.ts', symbols: [{ key: 'a:fn', name: 'fn' }], imports: [{ ref: 'react' }] },
+      ]);
+      const composition = buildComposition(opened.db, snapshotId, 'proj', [], {
+        workspaceId: 'baseline',
+        area: 'files',
+        color: 'none',
+        depth: 5,
+        limit: 200,
+      });
+      expect(composition.root?.children?.length).toBeGreaterThan(0);
+      const metrics = opened.db
+        .prepare("SELECT projection_type, config_hash FROM graph_projections WHERE projection_type = 'file-metrics'")
+        .get() as { projection_type: string; config_hash: string } | undefined;
+      expect(metrics?.config_hash).toBe(fileMetricsConfigHash());
+
+      opened.db.exec(`
+        CREATE TRIGGER fail_projection_insert BEFORE INSERT ON graph_projections
+        BEGIN SELECT RAISE(ABORT, 'projection write failed'); END;
+      `);
+      expect(() =>
+        buildDependencies(opened.db, snapshotId, [], { workspaceId: 'baseline', groupBy: 'package', depth: 1 }),
+      ).toThrow(/projection write failed/);
+      expect(store.activeSnapshot('baseline')?.snapshot_id).toBe(snapshotId);
+      opened.db.exec('DROP TRIGGER fail_projection_insert');
+      const recovered = buildDependencies(opened.db, snapshotId, [], {
+        workspaceId: 'baseline',
+        groupBy: 'package',
+        depth: 1,
+      });
+      expect(recovered.nodes.length).toBeGreaterThan(0);
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

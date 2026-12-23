@@ -1,6 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ArchitectureModule } from '@weavecode/core';
-import { matchesAnyGlob } from './knowledge/glob.js';
+import {
+  moduleForFile,
+  packageGroup,
+} from './graph-grouping.js';
+import {
+  ensureDependencyProjection,
+  ensureFileMetricsProjection,
+  aggregateDependencyRows,
+  queryDependencyProjection,
+  queryFileMetricsProjection,
+  snapshotProjectionRef,
+  type FileMetricRow,
+} from './persistence/graph-projection.js';
 
 export interface CompositionNode {
   id: string;
@@ -60,16 +72,6 @@ export interface DependenciesResponse {
   truncated: boolean;
 }
 
-function packageGroup(file: string): string {
-  const parts = file.split('/');
-  if (parts[0] === 'packages' && parts.length >= 3) return `${parts[0]}/${parts[1]}`;
-  return parts.length > 1 ? parts[0]! : '(root)';
-}
-
-function moduleForFile(file: string, modules: ArchitectureModule[]): ArchitectureModule | null {
-  return modules.find((m) => matchesAnyGlob(file, m.includedPaths) && !matchesAnyGlob(file, m.excludedPaths)) ?? null;
-}
-
 function formatNodeValue(metric: string, file: { lines: number; symbols: number; deps: number }): number {
   if (metric === 'files') return 1;
   if (metric === 'symbols') return file.symbols;
@@ -104,27 +106,30 @@ export function buildComposition(
       caps: { maxDepth, maxNodes, returnedNodes: 0 },
     };
   }
-  const files = db
-    .prepare(
-      `WITH symbol_counts AS (
-         SELECT file_path, COUNT(*) AS n FROM symbols WHERE snapshot_id = ? GROUP BY file_path
-       ),
-       edge_counts AS (
-         SELECT fs.file_path AS file_path, COUNT(*) AS n
-         FROM edges e
-         JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-         WHERE e.snapshot_id = ?
-         GROUP BY fs.file_path
-       )
-       SELECT sf.file_path, COALESCE(sf.line_count, 0) AS lines, sf.size_bytes,
-              COALESCE(sc.n, 0) AS symbols, COALESCE(ec.n, 0) AS deps
-       FROM snapshot_files sf
-       LEFT JOIN symbol_counts sc ON sc.file_path = sf.file_path
-       LEFT JOIN edge_counts ec ON ec.file_path = sf.file_path
-       WHERE sf.snapshot_id = ? AND sf.file_status = 'present'
-       ORDER BY sf.file_path`,
-    )
-    .all(snapshotId, snapshotId, snapshotId) as Array<{ file_path: string; lines: number; size_bytes: number; symbols: number; deps: number }>;
+  const snapshotRef = snapshotProjectionRef(db, snapshotId);
+  const files: FileMetricRow[] = snapshotRef
+    ? queryFileMetricsProjection(db, ensureFileMetricsProjection(db, snapshotRef))
+    : (db
+        .prepare(
+          `WITH symbol_counts AS (
+             SELECT file_path, COUNT(*) AS n FROM symbols WHERE snapshot_id = ? GROUP BY file_path
+           ),
+           edge_counts AS (
+             SELECT fs.file_path AS file_path, COUNT(*) AS n
+             FROM edges e
+             JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+             WHERE e.snapshot_id = ?
+             GROUP BY fs.file_path
+           )
+           SELECT sf.file_path, COALESCE(sf.line_count, 0) AS lines, sf.size_bytes,
+                  COALESCE(sc.n, 0) AS symbols, COALESCE(ec.n, 0) AS deps
+           FROM snapshot_files sf
+           LEFT JOIN symbol_counts sc ON sc.file_path = sf.file_path
+           LEFT JOIN edge_counts ec ON ec.file_path = sf.file_path
+           WHERE sf.snapshot_id = ? AND sf.file_status = 'present'
+           ORDER BY sf.file_path`,
+        )
+        .all(snapshotId, snapshotId, snapshotId) as unknown as FileMetricRow[]);
 
   const nodes = new Map<string, CompositionNode>();
   const root: CompositionNode = {
@@ -265,85 +270,61 @@ export function buildDependencies(
   if (!snapshotId) {
     return { workspaceId: opts.workspaceId, snapshotId: null, groupBy: opts.groupBy, nodes: [], edges: [], matrix: [], truncated: false };
   }
-  const rows = db
-    .prepare(
-      `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
-              fs.file_path AS from_file, ts.file_path AS to_file
-       FROM edges e
-       JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-       WHERE e.snapshot_id = ? ${opts.relation ? 'AND e.relation = ?' : ''}`,
-    )
-    .all(...(opts.relation ? [snapshotId, opts.relation] : [snapshotId])) as Array<{
-    relation: string;
-    resolution_status: string;
-    to_ref: string | null;
-    confidence: number;
-    evidence_id: string | null;
-    from_file: string;
-    to_file: string | null;
-  }>;
-
-  const groupOfFile = (file: string): { id: string; name: string; kind: 'module' | 'package'; path?: string } => {
-    const mod = moduleForFile(file, modules);
-    if (opts.groupBy === 'module' && mod) return { id: `module:${mod.id}`, name: mod.name, kind: 'module', path: mod.includedPaths[0] };
-    const pkg = packageGroup(file);
-    return { id: `${opts.groupBy === 'module' ? 'unmapped' : 'package'}:${pkg}`, name: pkg, kind: opts.groupBy === 'module' ? 'module' : 'package', path: pkg };
-  };
-  const groupOfRef = (ref: string): { id: string; name: string; kind: 'module' | 'package'; path?: string } => {
-    let name = ref;
-    if (ref.startsWith('@')) {
-      const parts = ref.split('/');
-      name = parts.length >= 2 ? `${parts[0]}/${parts[1]}` : ref;
-    } else if (!ref.startsWith('.')) {
-      name = ref.split('/')[0] ?? ref;
-    }
-    return { id: `external:${name}`, name, kind: 'package', path: name };
-  };
-
-  const nodeMap = new Map<string, DependencyNode>();
-  const agg = new Map<string, DependencyEdge>();
-  for (const row of rows) {
-    const from = groupOfFile(row.from_file);
-    const to = row.to_file ? groupOfFile(row.to_file) : groupOfRef(row.to_ref ?? '(unresolved)');
-    if (from.id === to.id) continue;
+  const snapshotRef = snapshotProjectionRef(db, snapshotId);
+  let nodes: DependencyNode[];
+  let edges: DependencyEdge[];
+  let truncated = false;
+  if (snapshotRef) {
+    const projectionId = ensureDependencyProjection(db, snapshotRef, modules, opts.groupBy);
+    ({ nodes, edges, truncated } = queryDependencyProjection(db, projectionId, {
+      relation: opts.relation,
+      direction: opts.direction ?? 'both',
+      moduleId: opts.moduleId,
+    }));
+  } else {
+    const rows = db
+      .prepare(
+        `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
+                fs.file_path AS from_file, ts.file_path AS to_file
+         FROM edges e
+         JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+         LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+         WHERE e.snapshot_id = ? ${opts.relation ? 'AND e.relation = ?' : ''}`,
+      )
+      .all(...(opts.relation ? [snapshotId, opts.relation] : [snapshotId])) as Array<{
+      relation: string;
+      resolution_status: string;
+      to_ref: string | null;
+      confidence: number;
+      evidence_id: string | null;
+      from_file: string;
+      to_file: string | null;
+    }>;
+    const full = aggregateDependencyRows(rows, modules, opts.groupBy);
+    nodes = full.nodes;
+    edges = full.edges;
     if (opts.moduleId) {
       const target = `module:${opts.moduleId}`;
-      const isFrom = from.id === target;
-      const isTo = to.id === target;
-      if (opts.direction === 'out' ? !isFrom : opts.direction === 'in' ? !isTo : !isFrom && !isTo) continue;
+      edges = edges.filter((e) =>
+        opts.direction === 'out' ? e.from === target : opts.direction === 'in' ? e.to === target : e.from === target || e.to === target,
+      );
+      const used = new Set<string>();
+      for (const edge of edges) {
+        used.add(edge.from);
+        used.add(edge.to);
+      }
+      nodes = nodes.filter((n) => used.has(n.id));
     }
-    nodeMap.set(from.id, { id: from.id, name: from.name, kind: from.kind, ...(from.path ? { path: from.path } : {}) });
-    nodeMap.set(to.id, { id: to.id, name: to.name, kind: to.kind, ...(to.path ? { path: to.path } : {}) });
-    const key = `${from.id}\0${to.id}\0${row.relation}`;
-    const existing =
-      agg.get(key) ??
-      ({ from: from.id, to: to.id, relation: row.relation, count: 0, resolved: 0, unresolved: 0, confidence: 0, evidenceRefs: [] } as DependencyEdge);
-    existing.count += 1;
-    if (row.resolution_status === 'resolved') existing.resolved += 1;
-    else existing.unresolved += 1;
-    existing.confidence = Math.max(existing.confidence, Number(row.confidence) || 0);
-    if (
-      row.evidence_id &&
-      existing.evidenceRefs.length < 5 &&
-      !existing.evidenceRefs.includes(row.evidence_id)
-    ) {
-      existing.evidenceRefs.push(row.evidence_id);
+    if (nodes.length > maxNodes) {
+      const keep = new Set(nodes.slice(0, maxNodes).map((n) => n.id));
+      nodes = nodes.filter((n) => keep.has(n.id));
+      edges = edges.filter((e) => keep.has(e.from) && keep.has(e.to));
+      truncated = true;
     }
-    agg.set(key, existing);
-  }
-  let edges = [...agg.values()].sort((a, b) => b.count - a.count || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
-  let nodes = [...nodeMap.values()].sort((a, b) => a.name.localeCompare(b.name));
-  let truncated = false;
-  if (nodes.length > maxNodes) {
-    const keep = new Set(nodes.slice(0, maxNodes).map((n) => n.id));
-    nodes = nodes.filter((n) => keep.has(n.id));
-    edges = edges.filter((e) => keep.has(e.from) && keep.has(e.to));
-    truncated = true;
-  }
-  if (edges.length > maxEdges) {
-    edges = edges.slice(0, maxEdges);
-    truncated = true;
+    if (edges.length > maxEdges) {
+      edges = edges.slice(0, maxEdges);
+      truncated = true;
+    }
   }
   const matrixMap = new Map<string, DependencyMatrixCell>();
   for (const edge of edges) {

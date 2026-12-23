@@ -449,7 +449,7 @@ export async function buildArchitectureSnapshot(
     if (bulkWal) {
       try {
         db.exec('PRAGMA wal_autocheckpoint = 1000');
-        db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       } catch {
         /* 缓存库 checkpoint 失败不拦结果，下次提交自会再试 */
       }

@@ -69,13 +69,21 @@ export function buildArchitectureMap(
       resolutionStatus: e.unresolved === 0 ? 'resolved' : e.resolved > 0 ? 'partially-resolved' : 'unresolved',
       evidenceRefs: e.evidenceRefs.slice(0, 5),
     }));
+  const incidentEdges = new Map<string, typeof edges>();
+  for (const e of edges) {
+    for (const id of [e.from, e.to]) {
+      const list = incidentEdges.get(id);
+      if (list) list.push(e);
+      else incidentEdges.set(id, [e]);
+    }
+  }
+  const moduleById = new Map(modules.map((m) => [`module:${m.id}`, m]));
   let nodes = dep.nodes.map((n) => {
     const isExternal = n.id.startsWith('external:');
     const isModule = n.id.startsWith('module:');
-    const module = isModule ? modules.find((m) => `module:${m.id}` === n.id) : null;
+    const module = isModule ? moduleById.get(n.id) ?? null : null;
     const evidenceRefs: string[] = [];
-    for (const e of edges) {
-      if (e.from !== n.id && e.to !== n.id) continue;
+    for (const e of incidentEdges.get(n.id) ?? []) {
       for (const id of e.evidenceRefs) {
         if (evidenceRefs.length >= 10) break;
         if (!evidenceRefs.includes(id)) evidenceRefs.push(id);

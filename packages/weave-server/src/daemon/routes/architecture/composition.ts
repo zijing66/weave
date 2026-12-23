@@ -25,5 +25,13 @@ export async function handleArchitectureCompositionRoutes(
     sendJson(res, 200, await deps.architecture!.dependencies(projectId, queryRecord(url)));
     return true;
   }
+  if (suffix === '/graph/bootstrap') {
+    sendJson(res, 200, await deps.architecture!.queries.graphBootstrap(projectId, queryRecord(url)));
+    return true;
+  }
+  if (suffix === '/graph/expand') {
+    sendJson(res, 200, await deps.architecture!.queries.graphExpand(projectId, queryRecord(url)));
+    return true;
+  }
   return false;
 }

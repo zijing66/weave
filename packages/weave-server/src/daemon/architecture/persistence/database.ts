@@ -36,6 +36,7 @@ function openRaw(dbPath: string): DatabaseSync {
     db.exec('PRAGMA journal_mode = WAL');
     db.exec('PRAGMA foreign_keys = ON');
     db.exec('PRAGMA synchronous = NORMAL');
+    db.exec('PRAGMA journal_size_limit = 67108864');
     applyArchitectureSchema(db);
     return db;
   } catch (err) {

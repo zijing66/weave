@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 4;
+export const ARCHITECTURE_SCHEMA_VERSION = 5;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -294,6 +294,81 @@ CREATE TABLE IF NOT EXISTS audit_check_violations (
 );
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V5 = `
+CREATE TABLE IF NOT EXISTS graph_projections (
+  projection_id    TEXT PRIMARY KEY CHECK (length(projection_id) = 64),
+  project_id       INTEGER NOT NULL CHECK (project_id > 0),
+  workspace_id     TEXT NOT NULL REFERENCES workspaces(workspace_id)
+                     ON UPDATE CASCADE ON DELETE CASCADE,
+  snapshot_id      TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                     ON UPDATE CASCADE ON DELETE CASCADE,
+  projection_type  TEXT NOT NULL CHECK (projection_type IN ('module-deps', 'package-deps', 'file-metrics')),
+  config_hash      TEXT NOT NULL CHECK (length(config_hash) > 0),
+  stats_json       TEXT,
+  created_at       TEXT NOT NULL,
+  last_accessed_at TEXT NOT NULL,
+  UNIQUE (project_id, workspace_id, snapshot_id, projection_type, config_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_graph_projections_snapshot
+  ON graph_projections(project_id, workspace_id, snapshot_id, projection_type);
+
+CREATE TABLE IF NOT EXISTS graph_projection_nodes (
+  projection_id      TEXT NOT NULL REFERENCES graph_projections(projection_id)
+                       ON UPDATE CASCADE ON DELETE CASCADE,
+  node_id            TEXT NOT NULL CHECK (length(node_id) > 0),
+  kind               TEXT NOT NULL,
+  name               TEXT NOT NULL,
+  path               TEXT,
+  payload_json       TEXT NOT NULL,
+  PRIMARY KEY (projection_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS idx_graph_projection_nodes_name
+  ON graph_projection_nodes(projection_id, name);
+
+CREATE TABLE IF NOT EXISTS graph_projection_edges (
+  projection_id     TEXT NOT NULL REFERENCES graph_projections(projection_id)
+                      ON UPDATE CASCADE ON DELETE CASCADE,
+  edge_id           TEXT NOT NULL CHECK (length(edge_id) > 0),
+  from_node_id      TEXT NOT NULL,
+  to_node_id        TEXT NOT NULL,
+  relation          TEXT NOT NULL,
+  count             INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+  resolved          INTEGER NOT NULL DEFAULT 0 CHECK (resolved >= 0),
+  unresolved        INTEGER NOT NULL DEFAULT 0 CHECK (unresolved >= 0),
+  confidence        REAL NOT NULL DEFAULT 0,
+  evidence_refs_json TEXT,
+  payload_json      TEXT NOT NULL,
+  PRIMARY KEY (projection_id, edge_id)
+);
+CREATE INDEX IF NOT EXISTS idx_graph_projection_edges_from
+  ON graph_projection_edges(projection_id, from_node_id, relation);
+CREATE INDEX IF NOT EXISTS idx_graph_projection_edges_to
+  ON graph_projection_edges(projection_id, to_node_id, relation);
+CREATE INDEX IF NOT EXISTS idx_graph_projection_edges_relation
+  ON graph_projection_edges(projection_id, relation);
+
+CREATE TABLE IF NOT EXISTS graph_projection_adjacency (
+  projection_id     TEXT NOT NULL REFERENCES graph_projections(projection_id)
+                      ON UPDATE CASCADE ON DELETE CASCADE,
+  node_id           TEXT NOT NULL,
+  direction         TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+  neighbor_node_id  TEXT NOT NULL,
+  edge_id           TEXT NOT NULL,
+  relation          TEXT NOT NULL,
+  PRIMARY KEY (projection_id, node_id, direction, edge_id)
+);
+CREATE INDEX IF NOT EXISTS idx_graph_projection_adjacency_neighbor
+  ON graph_projection_adjacency(projection_id, neighbor_node_id, direction);
+
+CREATE TABLE IF NOT EXISTS graph_projection_metrics (
+  projection_id  TEXT NOT NULL REFERENCES graph_projections(projection_id)
+                   ON UPDATE CASCADE ON DELETE CASCADE,
+  metric_key     TEXT NOT NULL CHECK (length(metric_key) > 0),
+  payload_json   TEXT NOT NULL,
+  PRIMARY KEY (projection_id, metric_key)
+);
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -310,6 +385,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 2) db.exec(ARCHITECTURE_SCHEMA_SQL_V2);
     if (version < 3) db.exec(ARCHITECTURE_SCHEMA_SQL_V3);
     if (version < 4) db.exec(ARCHITECTURE_SCHEMA_SQL_V4);
+    if (version < 5) db.exec(ARCHITECTURE_SCHEMA_SQL_V5);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

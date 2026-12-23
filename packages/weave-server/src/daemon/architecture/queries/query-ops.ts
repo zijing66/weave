@@ -11,6 +11,8 @@ import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
 import { healthMetrics } from '../workspaces/compare.js';
 import { runArchitectureCheck } from '../rules/engine.js';
+import { buildGraphBootstrap, buildGraphExpand, type GraphBootstrapResponse, type GraphExpandResponse } from '../graph-query.js';
+import { ArchitectureError } from '../service-errors.js';
 
 const ZERO_STATS: SnapshotStats = {
   filesDiscovered: 0,
@@ -69,6 +71,46 @@ export interface QueryOpsContext {
 
 export class QueryOps {
   constructor(private readonly ctx: QueryOpsContext) {}
+
+  async graphBootstrap(projectId: number, raw: Record<string, string | null>): Promise<GraphBootstrapResponse> {
+    const { project, entry } = await this.ctx.openEntry(projectId);
+    const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
+    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
+    const limit = raw.limit === null || raw.limit === undefined ? 200 : Number(raw.limit);
+    if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
+    const active = entry.store.activeSnapshot(info.workspaceId);
+    const modules = (await entry.knowledge.listModules('approved')).items;
+    return buildGraphBootstrap(entry.db, active?.snapshot_id ?? null, modules, {
+      workspaceId: info.workspaceId,
+      relations: raw.relations ?? undefined,
+      limit,
+      cursor: raw.cursor ?? null,
+    });
+  }
+
+  async graphExpand(projectId: number, raw: Record<string, string | null>): Promise<GraphExpandResponse> {
+    const { project, entry } = await this.ctx.openEntry(projectId);
+    const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
+    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
+    const nodeId = raw.nodeId?.trim();
+    if (!nodeId) throw new ArchitectureError('invalid-input', 400, 'nodeId is required');
+    const direction = raw.direction === null || raw.direction === undefined ? 'both' : raw.direction;
+    if (direction !== 'in' && direction !== 'out' && direction !== 'both') {
+      throw new ArchitectureError('invalid-input', 400, 'direction must be in, out, or both');
+    }
+    const limit = raw.limit === null || raw.limit === undefined ? 100 : Number(raw.limit);
+    if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
+    const active = entry.store.activeSnapshot(info.workspaceId);
+    const modules = (await entry.knowledge.listModules('approved')).items;
+    return buildGraphExpand(entry.db, active?.snapshot_id ?? null, modules, {
+      workspaceId: info.workspaceId,
+      nodeId,
+      direction,
+      relations: raw.relations ?? undefined,
+      limit,
+      cursor: raw.cursor ?? null,
+    });
+  }
 
   async status(projectId: number, opts: { workspaceId?: string; lazy?: boolean } = {}): Promise<Record<string, unknown>> {
     const { project, entry } = await this.ctx.openEntry(projectId);

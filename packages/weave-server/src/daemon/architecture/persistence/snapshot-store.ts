@@ -4,6 +4,7 @@ import type { ProviderFileResult } from '@weavecode/core';
 import type { DiscoveredFile, WorkspaceGitFacts } from '../index/discover.js';
 import { BUILTIN_PROVIDER_ID, BUILTIN_PROVIDER_VERSION } from '../providers/builtin-basic/index.js';
 import { transaction } from './writer.js';
+import { pruneGraphProjections } from './graph-projection.js';
 
 const SNAPSHOT_ID_RE = /^[A-Za-z0-9._:-]+$/;
 
@@ -525,5 +526,6 @@ export class ArchitectureSnapshotStore {
     this.db
       .prepare("DELETE FROM index_snapshots WHERE status IN ('failed','building') AND created_at < ?")
       .run(cutoff);
+    pruneGraphProjections(this.db);
   }
 }
