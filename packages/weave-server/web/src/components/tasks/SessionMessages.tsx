@@ -524,7 +524,7 @@ function SessionMessagesContent({
             就地覆盖（ConversationPane 自持实例，不进 term-pane-store——跨窗共享
             账会在主窗再渲染一份）。 */}
         <div className={cn('conv-activity-split flex min-h-0 flex-1', panelWide ? 'flex-row' : 'flex-col')}>
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="conv-main-col relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <ConvPanelMain
             sessionId={sessionId}
             projectId={projectId}

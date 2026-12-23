@@ -233,6 +233,7 @@ export function NarrationStack({
   const [idx, setIdx] = useState(() => Math.min(pageMemo.get(group.key) ?? n - 1, n - 1));
   const [focused, setFocused] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const bubbleRef = useRef<HTMLDivElement | null>(null);
   const wheelAccum = useRef(0);
   const wheelLock = useRef(0);
   /** 流式跟进：新段到达且此前正贴着最新段 → 跟到新最新段；翻在历史段不动。 */
@@ -285,7 +286,7 @@ export function NarrationStack({
   // React 的 onWheel 在根上是 passive，preventDefault 拦不住滚动；聚焦时挂原生非 passive 监听。
   useEffect(() => {
     if (!focused) return;
-    const el = rootRef.current;
+    const el = bubbleRef.current ?? rootRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent): void => {
       const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -304,6 +305,21 @@ export function NarrationStack({
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [focused, n]);
+
+  // 点击气泡（顶卡）外任意位置（含同一行空白）即取消聚焦：根容器撑满整行，
+  // 判界必须以顶卡为界，不能以根为界。
+  useEffect(() => {
+    if (!focused) return;
+    const onOutside = (e: PointerEvent): void => {
+      const bubble = bubbleRef.current;
+      if (!bubble) return;
+      if (e.target instanceof Node && bubble.contains(e.target)) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && rootRef.current?.contains(active)) active.blur();
+    };
+    document.addEventListener('pointerdown', onOutside, true);
+    return () => document.removeEventListener('pointerdown', onOutside, true);
+  }, [focused]);
 
   /** 触屏滑动（仅 coarse 指针）：容器 touch-action: pan-y——横向手势归我们
    *  （浏览器不再把它当滚动接管、也就不会中途 pointercancel），纵向滚动照常
@@ -365,7 +381,6 @@ export function NarrationStack({
       // 纵向滚动照常还给页面。不能再叠 touch-manipulation——产物 CSS 里它排在
       // pan-y 之后，touch-action: manipulation 会把 pan-y 整个覆盖掉（滑动失效根因）。
       className={cn('flex touch-pan-y justify-start outline-none', selecting && 'select-none')}
-      tabIndex={0}
       onFocus={onFocus}
       onBlur={onBlur}
       onKeyDown={onKeyDown}
@@ -411,9 +426,11 @@ export function NarrationStack({
               （2026-11-28 用户裁决）；点框只勾选，不触发翻页/展开。 */}
           <div
             key={seg.key}
+            ref={bubbleRef}
+            tabIndex={0}
             {...bubbleGestures}
             className={cn(
-              'relative rounded-lg border px-2 py-1.5 weave-card-in',
+              'relative rounded-lg border px-2 py-1.5 outline-none weave-card-in',
               !agentTone &&
                 (seg.toolCall === true
                   ? 'border-teal-500/30 bg-teal-950'

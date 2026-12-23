@@ -262,7 +262,10 @@ export function taskNotificationOf(event: HookEventRow): TaskNotification | null
  * tool 参数与结果首行 / 通知消息 / 子代理结束消息 / 会话标记。
  * 空串 = 该类型无正文（展示方退化为类型 tag + 时间）。事件链与思维导图共用。
  */
-export function summarizeEvent(event: HookEventRow): string {
+export function summarizeEvent(
+  event: HookEventRow,
+  opts?: { fullResult?: boolean },
+): string {
   const raw = rawOf(event);
   const detail = detailOf(event);
   switch (event.eventType) {
@@ -295,13 +298,13 @@ export function summarizeEvent(event: HookEventRow): string {
               str((r as Record<string, unknown>).type))
             : null;
         if (out) {
-          const line = firstLine(out);
+          const line = opts?.fullResult === true ? flat(out) : firstLine(out);
           if (line) return `${head} → ${line}`;
         }
       }
       if (event.eventType === 'PostToolUseFailure') {
         const err = str(raw.error);
-        const line = err ? firstLine(err) : '';
+        const line = err ? (opts?.fullResult === true ? flat(err) : firstLine(err)) : '';
         if (line) return `${head} → ${line}`;
       }
       return head;

@@ -1310,3 +1310,24 @@
     display: flex;
   }
 }
+
+/* 对话列窄（侧栏/活动列挤占，容器宽 ≠ 视口宽）时，工具栏按钮按移动端口径收成
+   纯图标：隐藏文字、方形按钮，过滤行可横向滚动，避免标签竖排/溢出。 */
+.conv-main-col {
+  container-type: inline-size;
+}
+@container (max-width: 640px) {
+  .conv-main-col .conv-toolbar-label {
+    display: none;
+  }
+  .conv-main-col .conv-icon-btn {
+    width: 1.5rem;
+    height: 1.5rem;
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .conv-main-col .conv-filter-bar {
+    overflow-x: auto;
+  }
+}

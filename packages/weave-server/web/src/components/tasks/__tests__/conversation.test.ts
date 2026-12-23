@@ -2375,6 +2375,17 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     });
   });
 
+  it('②b PostToolUse 结果展示完整输出，不只截首行', () => {
+    const out = liveEntriesOf([
+      row(1, 'PostToolUse', {
+        toolName: 'Bash',
+        toolInput: { command: "sed -n '300,460p' a.ts" },
+        toolResponse: { stdout: '<button\n  type="button"\n  onClick={go}\n>' },
+      }),
+    ]);
+    expect(out[0]!.text).toBe('Bash sed -n \'300,460p\' a.ts → <button type="button" onClick={go} >');
+  });
+
   it('③ 连续过程输出按类型分叠：工具调用被非工具 live 穿插后另起气泡', () => {
     const entries: ConvEntry[] = [
       { key: 'n1', role: 'assistant', at: at(1), text: '旁白1', narration: true },

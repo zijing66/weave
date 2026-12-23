@@ -130,7 +130,7 @@ export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
       continue;
     }
     if (detailOf(e).toolName == null) continue;
-    const text = summarizeEvent(e).trim();
+    const text = summarizeEvent(e, { fullResult: true }).trim();
     if (!text) continue;
     const diff = e.eventType === 'PostToolUseFailure' ? null : diffPairOf(e);
     out.push({

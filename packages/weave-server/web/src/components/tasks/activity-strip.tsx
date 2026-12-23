@@ -271,7 +271,7 @@ export function ActivityButton({
             runningTotal > 0 && 'animate-pulse',
           )}
         />
-        <span className="max-lg:hidden">{t('tasks.activityButton')}</span>
+        <span className="conv-toolbar-label max-lg:hidden">{t('tasks.activityButton')}</span>
         {hasAny && (
           <span className="flex shrink-0 items-center gap-1 tabular-nums">
             <CountTag kind="activity" active={activityActive} count={activityCount} />

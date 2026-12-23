@@ -70,14 +70,14 @@ export function ConvFilterBar({
 }) {
   const t = useT();
   return (
-    <div className="mt-1 mb-2 flex shrink-0 items-center gap-1 max-lg:overflow-x-auto">
+    <div className="conv-filter-bar mt-1 mb-2 flex shrink-0 items-center gap-1 max-lg:overflow-x-auto">
       {CONV_FILTERS.map((f) => (
         <button
           key={f}
           type="button"
           onClick={() => setFilter(f)}
           className={cn(
-            'rounded border px-1.5 py-0.5 text-10 transition-colors',
+            'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-10 transition-colors',
             filter === f
               ? 'border-blue-500/40 bg-blue-500/10 text-blue-300'
               : 'border-edge/[0.08] text-neutral-500 hover:text-neutral-300',
@@ -92,7 +92,7 @@ export function ConvFilterBar({
                 : harness}
         </button>
       ))}
-      <span className="ml-auto shrink-0 text-10 text-neutral-600">
+      <span className="ml-auto shrink-0 whitespace-nowrap text-10 text-neutral-600">
         {t('tasks.convCount', { n: unitCount })}
       </span>
       <div className="flex shrink-0 items-center gap-1">
@@ -105,10 +105,10 @@ export function ConvFilterBar({
                 type="button"
                 aria-label={t('tasks.sideTitle')}
                 onClick={onOpenSide}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                className="conv-icon-btn inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
               >
                 <MessageCircleQuestion className="h-3 w-3 text-violet-400" />
-                <span className="max-lg:hidden">{t('tasks.sideTitle')}</span>
+                <span className="conv-toolbar-label max-lg:hidden">{t('tasks.sideTitle')}</span>
               </button>
             )}
             {webTerminal && (
@@ -117,30 +117,30 @@ export function ConvFilterBar({
                 aria-label={t('tasks.openWebTerminal')}
                 disabled={!webTerminal.available}
                 onClick={webTerminal.onOpen}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 disabled:cursor-not-allowed disabled:hover:border-edge/[0.08] disabled:hover:text-neutral-400 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                className="conv-icon-btn inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 disabled:cursor-not-allowed disabled:hover:border-edge/[0.08] disabled:hover:text-neutral-400 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
               >
                 <SquareTerminal className="h-3 w-3 text-emerald-400" />
-                <span className="max-lg:hidden">{t('tasks.webTerminalShort')}</span>
+                <span className="conv-toolbar-label max-lg:hidden">{t('tasks.webTerminalShort')}</span>
               </button>
             )}
             <button
               type="button"
               aria-label={t('tasks.chainTitle')}
               onClick={pane ? onOpenPaneChain : onOpenChain}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+              className="conv-icon-btn inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
             >
               <Activity className="h-3 w-3 text-rose-400" />
-              <span className="max-lg:hidden">{t('tasks.chainTitle')}</span>
+              <span className="conv-toolbar-label max-lg:hidden">{t('tasks.chainTitle')}</span>
             </button>
             {/* 扩展执行日志（该会话生效的绑定 + 逐拍记录；SSE 帧驱动） */}
             <button
               type="button"
               aria-label={t('ext.execTitle')}
               onClick={onOpenExtExec}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+              className="conv-icon-btn inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.08] px-1.5 py-0.5 text-10 text-neutral-400 transition-colors hover:border-edge/[0.16] hover:text-neutral-200 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
             >
               <Workflow className="h-3 w-3 text-cyan-400" />
-              <span className="max-lg:hidden">{t('ext.execTitle')}</span>
+              <span className="conv-toolbar-label max-lg:hidden">{t('ext.execTitle')}</span>
             </button>
           </>
         )}
@@ -154,14 +154,14 @@ export function ConvFilterBar({
                 aria-label={t('tasks.worktreeRetry')}
                 disabled={fb.stateOf('wt-retry') === 'loading'}
                 onClick={onRetryWorktree}
-                className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/30 px-1.5 py-0.5 text-10 text-amber-300 transition-colors hover:border-amber-500/50 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                className="conv-icon-btn inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/30 px-1.5 py-0.5 text-10 text-amber-300 transition-colors hover:border-amber-500/50 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
               >
                 <FeedbackIcon
                   state={fb.stateOf('wt-retry')}
                   className="h-3 w-3"
                   icon={<RotateCcw className="h-3 w-3" />}
                 />
-                <span className="max-lg:hidden">{t('tasks.worktreeRetry')}</span>
+                <span className="conv-toolbar-label max-lg:hidden">{t('tasks.worktreeRetry')}</span>
               </button>
               {worktree.status === 'conflict' && (
                 <button
@@ -169,14 +169,14 @@ export function ConvFilterBar({
                   aria-label={t('tasks.worktreeRepair')}
                   disabled={fb.stateOf('wt-repair') === 'loading'}
                   onClick={onRepairWorktree}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/30 px-1.5 py-0.5 text-10 text-amber-300 transition-colors hover:border-amber-500/50 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
+                  className="conv-icon-btn inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/30 px-1.5 py-0.5 text-10 text-amber-300 transition-colors hover:border-amber-500/50 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
                 >
                   <FeedbackIcon
                     state={fb.stateOf('wt-repair')}
                     className="h-3 w-3"
                     icon={<GitMerge className="h-3 w-3" />}
                   />
-                  <span className="max-lg:hidden">{t('tasks.worktreeRepair')}</span>
+                  <span className="conv-toolbar-label max-lg:hidden">{t('tasks.worktreeRepair')}</span>
                 </button>
               )}
             </>
