@@ -14,13 +14,15 @@ import {
 import {
   BUILTIN_PROTOCOL_VERSION,
   BUILTIN_PROVIDER_ID,
+  BUILTIN_PROVIDER_LANGUAGES,
   BUILTIN_PROVIDER_VERSION,
+  isBasicLanguage,
   isBasicSourceFile,
   parseBasicFile,
 } from '../providers/builtin-basic/index.js';
 import { resolveProviderRuntime, providerSetHashOf, type ProviderRuntime } from '../providers/runtime.js';
 import type { ValidatedProvider } from '../providers/provider-set.js';
-import { discoverWorkspace, sha256Hex, type DiscoveredFile } from './discover.js';
+import { discoverWorkspace, sha256Hex, type DiscoveredFile, type PreviousDiscoveredFile } from './discover.js';
 import { yieldEventLoop } from '../persistence/writer.js';
 
 export interface PipelineOptions {
@@ -30,6 +32,8 @@ export interface PipelineOptions {
   settings: ArchitectureSettings;
   snapshotId?: string;
   mode?: 'incremental' | 'full';
+  changedFiles?: readonly string[];
+  refreshDiscovery?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: { stage: string; processed: number; total: number }) => void;
 }
@@ -91,7 +95,40 @@ export async function buildArchitectureSnapshot(
     const configHash = architectureConfigHash(opts.settings);
 
     opts.onProgress?.({ stage: 'discover', processed: 0, total: 0 });
-    const discovered = await discoverWorkspace(opts.projectRoot);
+    const previousFiles =
+      previous && opts.mode !== 'full' && opts.changedFiles && opts.changedFiles.length > 0
+        ? new Map(
+            (
+              db
+                .prepare(
+                  `SELECT file_path, blob_hash, size_bytes, line_count, language, file_status
+                   FROM snapshot_files WHERE snapshot_id = ?`,
+                )
+                .all(previous.snapshot_id) as Array<{
+                file_path: string;
+                blob_hash: string;
+                size_bytes: number;
+                line_count: number | null;
+                language: string | null;
+                file_status: DiscoveredFile['status'];
+              }>
+            ).map((row) => [
+              row.file_path,
+              {
+                blobHash: row.blob_hash,
+                sizeBytes: Number(row.size_bytes),
+                lineCount: row.line_count,
+                language: row.language,
+                status: row.file_status,
+              } satisfies PreviousDiscoveredFile,
+            ]),
+          )
+        : undefined;
+    const discovered = await discoverWorkspace(opts.projectRoot, {
+      changedFiles: opts.changedFiles,
+      refresh: opts.refreshDiscovery,
+      previousFiles,
+    });
     opts.signal?.throwIfAborted();
     const prevCanReuse =
       opts.mode !== 'full' &&
@@ -202,8 +239,7 @@ export async function buildArchitectureSnapshot(
             file.language && runtime
               ? runtime.activeProviderForLanguage(file.language, extension)
               : null;
-          const supportedByBuiltin =
-            file.language === 'typescript' || file.language === 'javascript';
+          const supportedByBuiltin = isBasicSourceFile(file.file) && isBasicLanguage(file.language);
           if (!provider && !supportedByBuiltin) {
             store.writeDiscoveredFile(snapshotId, file);
             completedFiles += 1;
@@ -287,8 +323,9 @@ export async function buildArchitectureSnapshot(
       if (provider.diagnostic.status !== 'available') continue;
       for (const lang of provider.manifest.languages) providerLanguages.add(lang.toLowerCase());
     }
-    const hasTsJsFiles = presentFiles.some((f) => f.language === 'typescript' || f.language === 'javascript');
-    if (hasTsJsFiles && !providerLanguages.has('typescript') && !providerLanguages.has('javascript')) {
+    const basicLanguages = new Set<string>(BUILTIN_PROVIDER_LANGUAGES.map((lang) => lang.toLowerCase()));
+    const hasBasicFiles = presentFiles.some((f) => isBasicSourceFile(f.file) && isBasicLanguage(f.language));
+    if (hasBasicFiles && ![...basicLanguages].some((lang) => providerLanguages.has(lang))) {
       degraded.add('semantic-provider-missing');
     }
 

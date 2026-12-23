@@ -40,8 +40,38 @@ export async function handleArchitectureIntelligenceRoutes(
   const method = req.method ?? 'GET';
 
   if (suffix === '/runtime-evidence' && method === 'POST') {
+    const authType: AuthType = callerAuthType() ?? 'local-token';
+    if (authType === 'project-token') {
+      throw new ArchitectureError('forbidden-direct-write', 403, 'Project token must submit runtime evidence proposals for approval');
+    }
     const body = await parseJsonBody(req);
     sendJson(res, 200, await service.workspaceOps.ingestRuntimeEvidence(projectId, body));
+    return true;
+  }
+  if (suffix === '/runtime-evidence/proposals' && method === 'POST') {
+    const body = await parseJsonBody(req);
+    const authType: AuthType = callerAuthType() ?? 'local-token';
+    sendJson(res, 201, await service.workspaceOps.proposeRuntimeEvidence(projectId, body, authType));
+    return true;
+  }
+  if (suffix === '/runtime-evidence/proposals' && method === 'GET') {
+    sendJson(res, 200, await service.workspaceOps.listRuntimeEvidenceProposals(projectId, queryRecord(url)));
+    return true;
+  }
+  const runtimeDecideMatch = suffix.match(/^\/runtime-evidence\/proposals\/([^/]+)\/decide$/);
+  if (runtimeDecideMatch && method === 'POST') {
+    const body = await parseJsonBody(req);
+    const authType: AuthType = callerAuthType() ?? 'local-token';
+    sendJson(
+      res,
+      200,
+      await service.workspaceOps.decideRuntimeEvidenceProposal(
+        projectId,
+        decodeURIComponent(runtimeDecideMatch[1]!),
+        body,
+        authType,
+      ),
+    );
     return true;
   }
   if (suffix === '/health' && method === 'GET') {

@@ -1,6 +1,6 @@
 # WAI 代码探索能力与 codegraph 替代调研
 
-> 状态：M6-01 只读审计完成（2026-12-23）。未修改产品行为，未复制 codegraph 源码。
+> 状态：M6-01 只读审计完成（2026-12-23），M6-02 方案经用户确认（2026-12-23）：采集归 Provider（builtin-basic 早期试验性兜底）、前期支持导出筛选后的提示词手动贴入 Agent、提案/审批项目域 Agent MCP/skill 闭环（同项目跨会话可信）、同代码索引与性能对比通过后移除 codegraph。未复制 codegraph 源码。
 > 计划入口：`WAI-Implementation-Plan.md` §11。
 
 ## 1. 审计对象
@@ -37,10 +37,10 @@
 | 能力 | WAI 现状 | 差距 |
 |---|---|---|
 | 符号与依赖图 | 有 symbols/edges 与快照/证据模型；TS Provider 输出 imports / exports / loads-dynamically | 缺细粒度 `calls` / `references` / `instantiates` / `extends` / `implements` 边，无法支撑调用图 |
-| 源码探索 | `architecture_find_symbol` 等 12 个只读/提案 MCP 工具、REST 查询、Architecture Map/Composition/Impact | 缺 codegraph_explore 式「按问题/符号一次返回源码切片 + callers/callees + 调用路径 + blast radius」的统一探索面 |
+| 源码探索 | `architecture_find_symbol` 等 18 个只读/提案/审批 MCP 工具、REST 查询、Architecture Map/Composition/Impact | 缺 codegraph_explore 式「按问题/符号一次返回源码切片 + callers/callees + 调用路径 + blast radius」的统一探索面 |
 | 源码切片 | 证据模型存路径/行号；未提供按符号返回原文的安全读取接口 | 需新增只读 source slice 查询与行号校验、预算截断 |
 | 多语言 | TS Provider + `builtin-basic`（TS/JS 语法兜底）+ pyright LSP + SCIP 导入 | 未安装 Provider 的语言只到基础扫描/少符号；需按语言补齐独立 Provider，且把 server 内 TS/JS 硬编码收敛为 manifest 路由 |
-| 增量刷新 | 懒索引、快照版本化、Graph Projection、GraphPatch、SSE 失效 | 缺文件保存后的细粒度自动同步与「查询前新鲜度」策略；需复用 GraphPatch/按需刷新，不另建第二事实源 |
+| 增量刷新 | 手动 reindex + 后端 hook 编辑事件防抖 autoIndex（合并批次后增量重建，读页面不触发）、快照版本化、Graph Projection、GraphPatch、SSE 失效 | 外部编辑器等无 hook 改动不在自动同步范围；探索面缓存复用现有增量与 GraphPatch，不另建第二事实源 |
 | 索引形态 | 治理知识 + 快照 + 投影分层，可重建；WAI 自身 `.weave/architecture/cache` | 不复制 codegraph 的 `.codegraph` 独立索引与 daemon；统一收敛到 WAI 快照/投影 |
 | 许可证/依赖 | 现有依赖已过许可证检查（PR-4 CI） | 继续坚持只参考数据模型/算法思想，不复制源码，不引入不相容依赖 |
 
@@ -49,11 +49,16 @@
 1. **单一事实源**：继续以 WAI 快照 `symbols` / `edges` / `evidence` 为唯一图事实源；调用图边进入快照，探索查询基于投影/缓存，不引入 `.codegraph` 式并行索引。
 2. **Provider 扩展**：增强 `@weavecode/weave-provider-typescript` 输出 `calls` / `references` / `instantiates` / `implements` / `extends`（带行号与证据）；语言路由改为 manifest 驱动，`builtin-basic` 只保留声明式 syntax 兜底（M6-08）。
 3. **统一探索面**：新增 `POST /projects/:id/architecture/explore` 与 MCP `architecture_explore`，输入符号/文件/自然语言关键词 + 预算，输出源码切片、callers/callees、调用路径、blast radius、未解析/不确定标注与 evidenceRefs；分页/字符预算/只读安全与现有 MCP 对账规则一致。
-4. **增量刷新**：复用快照增量/GraphPatch 与 SSE 失效；可选文件变更事件驱动按需重索引，保持默认懒索引与可重建缓存。
+4. **增量刷新**：复用现有快照增量/GraphPatch/SSE 失效/后端事件防抖 autoIndex；读查询不触发索引，保持手动 reindex + 事件驱动自动增量与可重建缓存。
 5. **离线与低配**：探索查询不触发网络、不执行项目脚本；在低配/无 WebGL 环境记录基准；索引与查询路径设预算。
 6. **切换门槛**：并行双跑（WAI 与 codegraph）对照常用场景（源码定位、调用关系、调用路径、影响面、增量更新）无降级后，再由用户确认下线 `.codegraph` 索引与 MCP 配置。
 
 ## 6. 本阶段结论
+
+用户确认（2026-12-23）：
+- `builtin-basic` 采集效率/准确度有限、支持语言有限，定位为早期试验性语法兜底；语义采集与多语言覆盖交给 Provider，server/pipeline 不再硬编码语言路由。
+- 前期提供筛选后的架构/证据提示词导出，用户可手动贴入 Agent；Runtime Evidence 与知识提案在项目作用域内由 Agent 通过 MCP/skill 完成提案与审批闭环（同一项目跨会话身份可信）。
+- codegraph 移除门槛：对同一代码库做索引与性能测试对比，通过后移除 `.codegraph` 索引与 MCP 配置。
 
 - codegraph 可被 WAI 替代的关键缺口不是图可视化，而是：**细粒度调用边、统一源码探索接口、按需增量刷新、多语言 Provider 覆盖与 manifest 路由**。
 - 许可证与运行形态不构成阻塞；按计划先完成 M6-02 方案评审，再进入 M6-03/04/05/06/07/08 实施。

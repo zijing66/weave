@@ -95,6 +95,70 @@ export function evidenceRefOf(row: EdgeRow): { key: string; source: string; loca
   };
 }
 
+export interface RuntimeEvidenceRow {
+  evidence_id: string;
+  subject_ref: string;
+  predicate: string;
+  object_ref: string | null;
+  evidence_location: string | null;
+  confidence: number;
+  created_at: string;
+}
+
+export interface RuntimeEvidenceSummary {
+  evidenceId: string;
+  subjectRef: string;
+  predicate: string;
+  objectRef: string | null;
+  location: string | null;
+  confidence: number;
+  analysisLevel: 'runtime-evidence';
+  evidenceLevel: 'runtime-evidence';
+  createdAt: string;
+}
+
+export function loadRuntimeEvidence(db: DatabaseSync, snapshotId: string, limit = 500): RuntimeEvidenceRow[] {
+  return db
+    .prepare(
+      `SELECT evidence_id, subject_ref, predicate, object_ref, evidence_location, confidence, created_at
+       FROM evidence WHERE snapshot_id = ? AND source = 'runtime'
+       ORDER BY created_at DESC, evidence_id ASC LIMIT ?`,
+    )
+    .all(snapshotId, limit) as unknown as RuntimeEvidenceRow[];
+}
+
+export function relevantRuntimeEvidence(
+  rows: readonly RuntimeEvidenceRow[],
+  hints: Iterable<string>,
+): RuntimeEvidenceSummary[] {
+  const normalized = [...new Set([...hints].map((hint) => hint.trim().toLowerCase()).filter(Boolean))];
+  if (normalized.length === 0) return [];
+  const matches = (row: RuntimeEvidenceRow): boolean => {
+    const refs = [row.subject_ref, row.object_ref ?? ''].map((ref) => ref.toLowerCase());
+    for (const hint of normalized) {
+      for (const ref of refs) {
+        if (!ref) continue;
+        if (ref === hint || ref.startsWith(`${hint}:`) || ref.startsWith(`${hint}#`)) return true;
+      }
+    }
+    return false;
+  };
+  return rows
+    .filter(matches)
+    .slice(0, 80)
+    .map((row) => ({
+      evidenceId: row.evidence_id,
+      subjectRef: row.subject_ref,
+      predicate: row.predicate,
+      objectRef: row.object_ref,
+      location: row.evidence_location,
+      confidence: row.confidence,
+      analysisLevel: 'runtime-evidence',
+      evidenceLevel: 'runtime-evidence',
+      createdAt: row.created_at,
+    }));
+}
+
 export function knowledgeStatusOf(value: string | undefined | null): KnowledgeStatus {
   return value === 'approved' ||
     value === 'proposed' ||

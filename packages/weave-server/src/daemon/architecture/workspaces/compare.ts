@@ -232,7 +232,7 @@ export async function compareSnapshots(args: {
   }
   const identityA = identityStats(db, a.snapshot.snapshot_id);
   const identityB = identityStats(db, b.snapshot.snapshot_id);
-  const uncertain = [...symbolChanged, ...symbolChanged].some((s) => s.identityQuality === 'syntax-location-v1');
+  const uncertain = [...symbolAdded, ...symbolRemoved, ...symbolChanged].some((s) => s.identityQuality === 'syntax-location-v1');
   return {
     a: { workspaceId: a.workspaceId, snapshotId: a.snapshot.snapshot_id, kind: a.kind },
     b: { workspaceId: b.workspaceId, snapshotId: b.snapshot.snapshot_id, kind: b.kind },

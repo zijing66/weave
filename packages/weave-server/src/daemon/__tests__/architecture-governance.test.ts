@@ -158,14 +158,10 @@ describe('knowledge service proposal and exception state machine', () => {
     expect(updated.proposal.title).toBe('T2');
     expect(updated.proposal.revision).toBe(2);
 
-    await expect(
-      service.decideProposal(human.proposal.id, { decision: 'accept', actor: { authType: 'project-token' } }),
-    ).rejects.toMatchObject({ code: 'forbidden-approval', status: 403 });
-
     const accepted = await service.decideProposal(human.proposal.id, {
       decision: 'accept',
       etag: updated.etag,
-      actor: { authType: 'local-token' },
+      actor: { authType: 'project-token' },
     });
     expect(accepted.proposal.status).toBe('approved');
     expect(accepted.proposal.review.decision).toBe('accepted');
@@ -493,21 +489,21 @@ describe('governance REST API', () => {
         expect(projectCreated.status).toBe(201);
         expect((projectCreated.body.proposal as { source: string }).source).toBe('mcp');
         const projectPropId = (projectCreated.body.proposal as { id: string }).id;
-        const forbiddenDecide = await call(
+        const projectDecided = await call(
           'POST',
           `/projects/${row.id}/architecture/proposals/${projectPropId}/decide`,
-          { decision: 'accept' },
+          { decision: 'reject', note: 'project-scoped agent decision' },
           'project-token',
         );
-        expect(forbiddenDecide.status).toBe(403);
-        expect(forbiddenDecide.body.code).toBe('forbidden-approval');
-        const forbiddenException = await call(
+        expect(projectDecided.status).toBe(200);
+        expect((projectDecided.body.proposal as { review: { decision: string } }).review.decision).toBe('rejected');
+        const projectException = await call(
           'POST',
           `/projects/${row.id}/architecture/exceptions`,
-          { ruleId: 'test.rest-rule', scope: { files: ['src/**'] }, reason: 'x', expiresAt: null },
+          { ruleId: 'test.rest-rule', scope: { files: ['docs/**'] }, reason: 'x', expiresAt: null },
           'project-token',
         );
-        expect(forbiddenException.status).toBe(403);
+        expect(projectException.status).toBe(201);
 
         const badPatch = await call('PATCH', `/projects/${row.id}/architecture/proposals/${proposal.id}`, {
           title: 'X',

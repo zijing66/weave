@@ -31,15 +31,21 @@ export function EChart({
   option,
   className,
   onClick,
+  onDoubleClick,
 }: {
   option: EChartsOption;
   className?: string;
   onClick?: (data: { id?: string; name?: string; value?: unknown }) => void;
+  onDoubleClick?: (data: { id?: string; name?: string; value?: unknown }) => void;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<EChartsType | null>(null);
   const clickRef = useRef(onClick);
+  const doubleClickRef = useRef(onDoubleClick);
+  const optionRef = useRef(option);
   clickRef.current = onClick;
+  doubleClickRef.current = onDoubleClick;
+  optionRef.current = option;
 
   useEffect(() => {
     let disposed = false;
@@ -48,10 +54,14 @@ export function EChart({
       const el = elRef.current;
       if (disposed || !el) return;
       chartRef.current = echarts.init(el, undefined, { renderer: 'canvas', devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2) });
-      chartRef.current.setOption({ animation: false, ...option });
+      chartRef.current.setOption({ animation: false, ...optionRef.current });
       chartRef.current.on('click', (params: unknown) => {
         const p = params as { data?: { id?: string; name?: string; value?: unknown } };
         clickRef.current?.(p.data ?? {});
+      });
+      chartRef.current.on('dblclick', (params: unknown) => {
+        const p = params as { data?: { id?: string; name?: string; value?: unknown } };
+        doubleClickRef.current?.(p.data ?? {});
       });
       observer = new ResizeObserver(() => chartRef.current?.resize());
       observer.observe(el);

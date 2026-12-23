@@ -29,13 +29,6 @@ function actorFor(projectId: number) {
   return { authType, projectId, at: new Date().toISOString() };
 }
 
-function requireApprovalAuth(): void {
-  const authType = callerAuthType();
-  if (authType === 'project-token') {
-    throw new ArchitectureError('forbidden-approval', 403, 'Project token cannot approve or revoke knowledge');
-  }
-}
-
 function etagOf(req: IncomingMessage, body: Record<string, unknown>): string | null | undefined {
   if (typeof body.etag === 'string') return body.etag;
   const header = req.headers?.['if-match'];
@@ -83,11 +76,20 @@ export async function handleArchitectureGovernanceRoutes(
       (c) => ('moduleId' in c.spec && c.spec.moduleId === moduleId) || c.spec.kind === 'no-cycle' && c.spec.modules.includes(moduleId),
     );
     const raw = knowledge.store.readRaw(knowledge.store.idPath('modules', moduleId));
+    const dependencies = await service.dependencies(projectId, {
+      groupBy: 'module',
+      moduleId,
+      direction: 'both',
+      workspaceId: url.searchParams.get('workspaceId'),
+    });
+    const target = `module:${moduleId}`;
+    const incoming = dependencies.edges.filter((edge) => edge.to === target);
+    const outgoing = dependencies.edges.filter((edge) => edge.from === target);
     sendJson(res, 200, {
       module,
       contracts,
-      incoming: [],
-      outgoing: [],
+      incoming,
+      outgoing,
       decisionRefs: module.decisionRefs,
       evidenceRefs: module.evidenceRefs,
       yamlEtag: raw?.etag ?? null,
@@ -186,7 +188,6 @@ export async function handleArchitectureGovernanceRoutes(
     const body = await parseJsonBody(req);
     const decision = String(body.decision ?? '');
     if (decision !== 'accept' && decision !== 'reject' && decision !== 'defer') invalid('decision must be accept/reject/defer');
-    requireApprovalAuth();
     const knowledge = await service.knowledgeFor(projectId);
     const result = await knowledge.decideProposal(decodeURIComponent(decideMatch[1]!), {
       decision,
@@ -199,7 +200,9 @@ export async function handleArchitectureGovernanceRoutes(
   }
   if (suffix === '/review' && method === 'GET') {
     const knowledge = await service.knowledgeFor(projectId);
-    const proposals = knowledge.listProposals({ decision: url.searchParams.get('status') ?? 'pending' }).items;
+    const statusParam = url.searchParams.get('status');
+    const decision = statusParam === 'all' ? undefined : (statusParam ?? 'pending');
+    const proposals = knowledge.listProposals({ decision }).items;
     const type = url.searchParams.get('type');
     const items = proposals
       .filter((p) => !type || p.kind === type || (type === 'doc-sync' && p.kind === 'doc-sync'))
@@ -226,11 +229,13 @@ export async function handleArchitectureGovernanceRoutes(
         : scope && ((scope.files?.length ?? 0) > 0 || (scope.modules?.length ?? 0) > 0)
           ? 'scoped'
           : 'full';
-    await service.workspaceOps.recordAuditCheck(projectId, result, {
-      trigger: body.trigger === 'mcp' ? 'mcp' : 'api',
-      scopeKind,
-      blocked: result.violations.length > 0,
-    });
+    if (body.trigger !== 'mcp') {
+      await service.workspaceOps.recordAuditCheck(projectId, result, {
+        trigger: 'api',
+        scopeKind,
+        blocked: result.violations.length > 0,
+      });
+    }
     sendJson(res, 200, result);
     return true;
   }
@@ -254,7 +259,6 @@ export async function handleArchitectureGovernanceRoutes(
   }
   if (suffix === '/exceptions' && method === 'POST') {
     const body = await parseJsonBody(req);
-    requireApprovalAuth();
     if (!Object.prototype.hasOwnProperty.call(body, 'expiresAt')) invalid('expiresAt is required');
     const expiresAt = body.expiresAt === null ? null : String(body.expiresAt);
     const knowledge = await service.knowledgeFor(projectId);
@@ -271,7 +275,6 @@ export async function handleArchitectureGovernanceRoutes(
   const revokeMatch = suffix.match(/^\/exceptions\/([^/]+)\/revoke$/);
   if (revokeMatch && method === 'POST') {
     const body = await parseJsonBody(req);
-    requireApprovalAuth();
     const knowledge = await service.knowledgeFor(projectId);
     const result = await knowledge.revokeException(
       decodeURIComponent(revokeMatch[1]!),

@@ -14,9 +14,11 @@ import { runArchitectureCheck, type CheckResponse } from '../rules/engine.js';
 import {
   edgeLevel,
   loadEdges,
+  loadRuntimeEvidence,
   moduleForFile,
   normalizeRelPaths,
   parseDegraded,
+  relevantRuntimeEvidence,
   semanticCoverageByLevel,
   type EdgeRow,
 } from './common.js';
@@ -56,6 +58,7 @@ function emptyResult(projectId: number, workspaceId: string, snapshotId: string 
     tests: [],
     ruleRisks: [],
     possibleCycles: [],
+    runtimeEvidence: [],
     coverage: { snapshotFiles: 0, affectedFiles: 0, semanticCoverage: {}, degradedReasons: [] },
     warnings: [],
     recommendedVerification: [],
@@ -373,6 +376,17 @@ export async function buildStaticImpact(args: {
     .filter((m) => m.directCount > 0 || m.transitiveCount > 0)
     .sort((a, b) => b.directCount - a.directCount || b.transitiveCount - a.transitiveCount || a.moduleId.localeCompare(b.moduleId));
 
+  const runtimeEvidence = relevantRuntimeEvidence(
+    loadRuntimeEvidence(db, snapshot.snapshot_id),
+    new Set([
+      ...affectedFiles,
+      ...files,
+      ...affectedModules.flatMap((m) => [m.moduleId, `module:${m.moduleId}`, `mod:${m.moduleId}`, m.name]),
+      ...[...affectedFiles].map((file) => `file:${file}`),
+      ...symbols.flatMap((symbol) => [symbol, `symbol:${symbol}`]),
+    ]),
+  );
+
   const boundaryChanges: ChangeImpactResult['boundaryChanges'] = [];
   for (const edge of edges) {
     if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
@@ -506,6 +520,7 @@ export async function buildStaticImpact(args: {
     tests,
     ruleRisks,
     possibleCycles,
+    runtimeEvidence,
     coverage,
     warnings,
     recommendedVerification,
@@ -523,6 +538,7 @@ function applyBudget(result: ChangeImpactResult, budgetChars: number): ChangeImp
     }
     if (truncated && !result.warnings.includes('budget-truncated')) result.warnings.push(label);
   };
+  if (measure() > budgetChars) reduce(result.runtimeEvidence as unknown[], 'runtime-evidence-truncated');
   if (measure() > budgetChars) {
     reduce(result.inferred as unknown[], 'inferred-truncated');
   }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ArchitectureWorkspaceCompare, type ArchitectureMergePreview } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
@@ -28,8 +28,30 @@ export function WorkspacesView({ projectId }: { projectId: number }) {
   const queryClient = useQueryClient();
   const [a, setA] = useState('baseline');
   const [b, setB] = useState('baseline');
-  const [compare, setCompare] = useState<ArchitectureWorkspaceCompare | null>(null);
-  const [preview, setPreview] = useState<ArchitectureMergePreview | null>(null);
+  const [compare, setCompare] = useState<{ key: string; value: ArchitectureWorkspaceCompare } | null>(null);
+  const [preview, setPreview] = useState<{ key: string; value: ArchitectureMergePreview } | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const compareSeq = useRef(0);
+  const previewSeq = useRef(0);
+  const compareKey = `${a}\u0000${b}`;
+
+  const resetResults = () => {
+    compareSeq.current += 1;
+    previewSeq.current += 1;
+    setCompare(null);
+    setPreview(null);
+    setComparing(false);
+    setPreviewing(false);
+  };
+  const changeA = (value: string) => {
+    resetResults();
+    setA(value);
+  };
+  const changeB = (value: string) => {
+    resetResults();
+    setB(value);
+  };
 
   const workspaces = useQuery({
     queryKey: ['architecture', 'workspaces', projectId],
@@ -50,6 +72,7 @@ export function WorkspacesView({ projectId }: { projectId: number }) {
   const reindex = useMutation({
     mutationFn: (workspaceId: string) => api.reindexArchitectureWorkspace(projectId, workspaceId),
     onSuccess: () => {
+      resetResults();
       show('success', t('arch.workspaces.reindex'));
       void queryClient.invalidateQueries({ queryKey: ['architecture'] });
     },
@@ -57,28 +80,40 @@ export function WorkspacesView({ projectId }: { projectId: number }) {
   });
 
   const runCompare = async () => {
+    const key = compareKey;
+    const seq = ++compareSeq.current;
+    setComparing(true);
     try {
       const result = await api.compareArchitectureWorkspaces(projectId, {
         a: { workspaceId: a },
         b: { workspaceId: b },
         includeRules: true,
       });
-      setCompare(result);
+      if (seq === compareSeq.current) setCompare({ key, value: result });
     } catch (e) {
-      show('error', e instanceof Error ? e.message : String(e));
+      if (seq === compareSeq.current) show('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === compareSeq.current) setComparing(false);
     }
   };
   const runPreview = async () => {
+    const key = compareKey;
+    const seq = ++previewSeq.current;
+    setPreviewing(true);
     try {
       const result = await api.mergePreviewArchitecture(projectId, {
         target: { workspaceId: a },
         source: { workspaceId: b },
       });
-      setPreview(result);
+      if (seq === previewSeq.current) setPreview({ key, value: result });
     } catch (e) {
-      show('error', e instanceof Error ? e.message : String(e));
+      if (seq === previewSeq.current) show('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === previewSeq.current) setPreviewing(false);
     }
   };
+  const currentCompare = compare?.key === compareKey ? compare.value : null;
+  const currentPreview = preview?.key === compareKey ? preview.value : null;
 
   if (workspaces.error && !workspaces.data) {
     return (
@@ -142,62 +177,63 @@ export function WorkspacesView({ projectId }: { projectId: number }) {
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-[180px]">
               <div className="mb-1 text-11 text-neutral-500">{t('arch.workspaces.a')}</div>
-              <Combobox value={a} options={options} onChange={setA} />
+              <Combobox value={a} options={options} onChange={changeA} />
             </div>
             <div className="min-w-[180px]">
               <div className="mb-1 text-11 text-neutral-500">{t('arch.workspaces.b')}</div>
-              <Combobox value={b} options={options} onChange={setB} />
+              <Combobox value={b} options={options} onChange={changeB} />
             </div>
-            <Button size="sm" onClick={() => void runCompare()}>{t('arch.workspaces.compare')}</Button>
-            <Button size="sm" variant="outline" onClick={() => void runPreview()}>{t('arch.workspaces.mergePreview')}</Button>
+            <Button size="sm" disabled={comparing} onClick={() => void runCompare()}>{comparing ? t('arch.map.loading') : t('arch.workspaces.compare')}</Button>
+            <Button size="sm" variant="outline" disabled={previewing} onClick={() => void runPreview()}>{previewing ? t('arch.map.loading') : t('arch.workspaces.mergePreview')}</Button>
           </div>
           <p className="text-11 text-neutral-500">{t('arch.workspaces.selectHint')}</p>
-          {compare && (
+          {currentCompare && (
             <div className={mobile ? 'space-y-3' : 'grid grid-cols-2 gap-3'}>
+              <p className="col-span-full text-10 text-neutral-500">{currentCompare.a.workspaceId} ({currentCompare.a.snapshotId?.slice(0, 8) ?? '-'}) → {currentCompare.b.workspaceId} ({currentCompare.b.snapshotId?.slice(0, 8) ?? '-'})</p>
               <DiffSection title={t('arch.workspaces.files')}>
-                <div>{t('arch.workspaces.added')}: {compare.diff.files.added.map((f) => f.filePath).join(', ') || '-'}</div>
-                <div>{t('arch.workspaces.modified')}: {compare.diff.files.modified.map((f) => f.filePath).join(', ') || '-'}</div>
-                <div>{t('arch.workspaces.removed')}: {compare.diff.files.removed.map((f) => f.filePath).join(', ') || '-'}</div>
-                <div>{t('arch.workspaces.renamed')}: {compare.diff.files.renamed.map((f) => `${f.from} -> ${f.to}`).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.added')}: {currentCompare.diff.files.added.map((f) => f.filePath).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.modified')}: {currentCompare.diff.files.modified.map((f) => f.filePath).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.removed')}: {currentCompare.diff.files.removed.map((f) => f.filePath).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.renamed')}: {currentCompare.diff.files.renamed.map((f) => `${f.from} -> ${f.to}`).join(', ') || '-'}</div>
               </DiffSection>
               <DiffSection title={t('arch.workspaces.symbols')}>
-                <div>{t('arch.workspaces.added')}: {compare.diff.symbols.added.map((s) => s.name).join(', ') || '-'}</div>
-                <div>{t('arch.workspaces.modified')}: {compare.diff.symbols.changed.map((s) => `${s.key} (${s.identityQuality})`).join(', ') || '-'}</div>
-                <div>{t('arch.workspaces.removed')}: {compare.diff.symbols.removed.map((s) => s.name).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.added')}: {currentCompare.diff.symbols.added.map((s) => s.name).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.modified')}: {currentCompare.diff.symbols.changed.map((s) => `${s.key} (${s.identityQuality})`).join(', ') || '-'}</div>
+                <div>{t('arch.workspaces.removed')}: {currentCompare.diff.symbols.removed.map((s) => s.name).join(', ') || '-'}</div>
               </DiffSection>
               <DiffSection title={t('arch.workspaces.edges')}>
-                <div>{t('arch.workspaces.added')}: {compare.diff.edges.added.length}; {t('arch.workspaces.removed')}: {compare.diff.edges.removed.length}; {t('arch.workspaces.modified')}: {compare.diff.edges.changed.length}</div>
+                <div>{t('arch.workspaces.added')}: {currentCompare.diff.edges.added.length}; {t('arch.workspaces.removed')}: {currentCompare.diff.edges.removed.length}; {t('arch.workspaces.modified')}: {currentCompare.diff.edges.changed.length}</div>
               </DiffSection>
               <DiffSection title={t('arch.workspaces.modules')}>
-                <div>{compare.diff.modules.changed.join(', ') || '-'}</div>
+                <div>{currentCompare.diff.modules.changed.join(', ') || '-'}</div>
               </DiffSection>
               <DiffSection title={t('arch.workspaces.rules')}>
-                <div>{t('arch.workspaces.added')}: {compare.diff.rules.newViolations.length}; {t('arch.workspaces.removed')}: {compare.diff.rules.resolvedViolations.length}</div>
+                <div>{t('arch.workspaces.added')}: {currentCompare.diff.rules.newViolations.length}; {t('arch.workspaces.removed')}: {currentCompare.diff.rules.resolvedViolations.length}</div>
               </DiffSection>
-              {compare.diff.risks.items.length > 0 && (
+              {currentCompare.diff.risks.items.length > 0 && (
                 <DiffSection title={t('arch.workspaces.risks')}>
-                  {compare.diff.risks.items.map((r, i) => (
+                  {currentCompare.diff.risks.items.map((r, i) => (
                     <div key={i} className="break-all">{r.severity}: {r.description}</div>
                   ))}
                 </DiffSection>
               )}
-              {compare.diff.files.added.length + compare.diff.files.removed.length + compare.diff.files.modified.length + compare.diff.files.renamed.length === 0 &&
-                compare.diff.symbols.added.length + compare.diff.symbols.removed.length + compare.diff.symbols.changed.length === 0 &&
-                compare.diff.edges.added.length + compare.diff.edges.removed.length + compare.diff.edges.changed.length === 0 && (
+              {currentCompare.diff.files.added.length + currentCompare.diff.files.removed.length + currentCompare.diff.files.modified.length + currentCompare.diff.files.renamed.length === 0 &&
+                currentCompare.diff.symbols.added.length + currentCompare.diff.symbols.removed.length + currentCompare.diff.symbols.changed.length === 0 &&
+                currentCompare.diff.edges.added.length + currentCompare.diff.edges.removed.length + currentCompare.diff.edges.changed.length === 0 && (
                   <p className="text-xs text-neutral-500">{t('arch.workspaces.emptyDiff')}</p>
                 )}
               <p className="text-10 text-neutral-500">
-                {t('arch.workspaces.identityQuality')}: {compare.identityQuality.uncertain ? 'uncertain' : 'stable'}
+                {t('arch.workspaces.identityQuality')}: {currentCompare.identityQuality.uncertain ? 'uncertain' : 'stable'}
               </p>
             </div>
           )}
-          {preview && (
+          {currentPreview && (
             <div className="space-y-1">
               <h4 className="text-xs font-semibold text-neutral-200">{t('arch.workspaces.risks')}</h4>
-              {preview.mergedRisks.length === 0 ? (
+              {currentPreview.mergedRisks.length === 0 ? (
                 <p className="text-11 text-neutral-500">{t('arch.workspaces.noRisks')}</p>
               ) : (
-                preview.mergedRisks.map((r, i) => (
+                currentPreview.mergedRisks.map((r, i) => (
                   <div key={i} className="flex flex-wrap items-center gap-2 text-11 text-neutral-300">
                     <Badge variant={r.severity === 'critical' || r.severity === 'error' ? 'warning' : 'default'}>{r.kind}</Badge>
                     <span className="break-all">{r.description}</span>

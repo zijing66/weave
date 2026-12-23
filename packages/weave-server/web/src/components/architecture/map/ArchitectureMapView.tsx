@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { subscribePush } from '@/lib/sse';
@@ -9,10 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
+import { Overlay } from '@/components/ui/overlay';
 import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip } from '@/components/ui/tooltip';
 import {
+  subscribeGraphPatchChanges,
   useArchitectureGraphBootstrap,
   useArchitectureGraphExpands,
 } from '../use-architecture-queries';
@@ -42,45 +44,65 @@ export function ArchitectureMapView({
   const [focusId, setFocusId] = useState<string | null>(null);
   const [expandedNodes, setExpandedNodes] = useState<string[]>([]);
   const [flashNodes, setFlashNodes] = useState<Record<string, number>>({});
-  const [lastEdit, setLastEdit] = useState<{ filePath: string; nodeName: string } | null>(null);
+  const [lastActivity, setLastActivity] = useState<
+    { kind: 'edit'; filePath: string; nodeName: string } | { kind: 'update'; count: number } | null
+  >(null);
   const flashTimersRef = useRef<Map<string, number>>(new Map());
   const selectedId = selectedIdProp !== undefined ? selectedIdProp : localSelectedId;
+
+  const flashNodesFor = useCallback(
+    (
+      nodeIds: string[],
+      notice: { kind: 'edit'; filePath: string; nodeName: string } | { kind: 'update'; count: number },
+    ) => {
+      if (nodeIds.length === 0) return;
+      const timers = flashTimersRef.current;
+      setLastActivity(notice);
+      setFlashNodes((prev) => {
+        const next = { ...prev };
+        for (const id of nodeIds) next[id] = Date.now();
+        return next;
+      });
+      for (const nodeId of nodeIds) {
+        const existing = timers.get(nodeId);
+        if (existing) window.clearTimeout(existing);
+        const timer = window.setTimeout(() => {
+          timers.delete(nodeId);
+          setFlashNodes((prev) => {
+            if (!(nodeId in prev)) return prev;
+            const next = { ...prev };
+            delete next[nodeId];
+            return next;
+          });
+        }, 3000);
+        timers.set(nodeId, timer);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const timers = flashTimersRef.current;
     const off = subscribePush<ArchitectureActivityPayload>('architectureActivity', (payload) => {
       if (!payload || payload.projectId !== projectId || !payload.nodeId) return;
-      setLastEdit({ filePath: payload.filePath, nodeName: payload.nodeName });
-      const nodeId = payload.nodeId;
-      setFlashNodes((prev) => ({ ...prev, [nodeId]: Date.now() }));
-      const existing = timers.get(nodeId);
-      if (existing) window.clearTimeout(existing);
-      const timer = window.setTimeout(() => {
-        timers.delete(nodeId);
-        setFlashNodes((prev) => {
-          if (!(nodeId in prev)) return prev;
-          const next = { ...prev };
-          delete next[nodeId];
-          return next;
-        });
-      }, 3000);
-      timers.set(nodeId, timer);
+      flashNodesFor([payload.nodeId], {
+        kind: 'edit',
+        filePath: payload.filePath,
+        nodeName: payload.nodeName,
+      });
     });
     return () => {
       off();
       for (const timer of timers.values()) window.clearTimeout(timer);
       timers.clear();
     };
-  }, [projectId]);
+  }, [projectId, flashNodesFor]);
 
   useEffect(() => {
-    if (!fullscreen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [fullscreen]);
+    return subscribeGraphPatchChanges(projectId, (_pid, nodeIds) => {
+      flashNodesFor(nodeIds, { kind: 'update', count: nodeIds.length });
+    });
+  }, [projectId, flashNodesFor]);
 
   const bootstrap = useArchitectureGraphBootstrap(projectId, relations, 200);
   const expands = useArchitectureGraphExpands(projectId, expandedNodes, relations);
@@ -143,13 +165,22 @@ export function ArchitectureMapView({
     () => (selected ? graphData.edges.filter((e) => e.from === selected.id || e.to === selected.id) : []),
     [graphData, selected],
   );
-  const selectedExpanded = selected ? expandedNodes.includes(selected.id) : false;
-  const selectedExpanding = selected ? expands[expandedNodes.indexOf(selected.id)]?.isLoading ?? false : false;
+  const selectedExpandIndex = selected ? expandedNodes.indexOf(selected.id) : -1;
+  const selectedExpandQuery = selectedExpandIndex >= 0 ? expands[selectedExpandIndex] : undefined;
+  const selectedExpanded = selectedExpandIndex >= 0 && selectedExpandQuery?.isSuccess === true;
+  const selectedExpanding =
+    selectedExpandIndex >= 0 && selectedExpandQuery?.isLoading === true;
+  const selectedExpandError =
+    selectedExpandIndex >= 0 && selectedExpandQuery?.isError === true;
   const truncated = pages.some((page) => page.truncated);
   const snapshotShort = pages[0]?.snapshotId?.slice(0, 8) ?? '';
 
   const expandSelected = () => {
-    if (!selected || expandedNodes.includes(selected.id)) return;
+    if (!selected || selectedExpanded) return;
+    if (selectedExpandIndex >= 0) {
+      void selectedExpandQuery?.refetch();
+      return;
+    }
     setExpandedNodes((prev) => [...prev, selected.id]);
   };
 
@@ -182,9 +213,12 @@ export function ArchitectureMapView({
                 ? t('arch.map.neighborsLoaded')
                 : selectedExpanding
                   ? t('arch.map.loading')
-                  : t('arch.map.loadNeighbors')}
+                  : selectedExpandError
+                    ? t('arch.map.retryNeighbors')
+                    : t('arch.map.loadNeighbors')}
             </Button>
           </div>
+          {selectedExpandError && <div className="text-red-400">{t('arch.map.neighborsError')}</div>}
           {(selected.evidenceRefs?.length ?? 0) > 0 && (
             <div className="space-y-1">
               <div className="font-medium">{t('arch.map.evidence')}</div>
@@ -226,22 +260,22 @@ export function ArchitectureMapView({
         {bootstrap.hasNextPage ? ` · ${t('arch.map.scopeMore')}` : ''}
       </span>
       {snapshotShort && <span className="font-mono">{t('arch.map.scopeSnapshot', { snapshot: snapshotShort })}</span>}
-      {lastEdit && flashNodeIds.length > 0 && (
+      {lastActivity && flashNodeIds.length > 0 && (
         <span className="min-w-0 break-all text-amber-400">
-          {t('arch.map.editing', { file: lastEdit.filePath, node: lastEdit.nodeName })}
+          {lastActivity.kind === 'edit'
+            ? t('arch.map.editing', { file: lastActivity.filePath, node: lastActivity.nodeName })
+            : t('arch.map.updatedNodes', { count: lastActivity.count })}
         </span>
       )}
       {truncated && <Badge variant="warning">{t('arch.map.truncated')}</Badge>}
     </div>
   );
 
-  return (
+  const card = (
     <Card
       className={cn(
         'flex flex-col overflow-hidden',
-        fullscreen
-          ? 'fixed inset-0 z-[80] rounded-none border-0 bg-neutral-950'
-          : 'h-[calc(100vh-200px)] min-h-[460px]',
+        fullscreen ? 'h-full w-full rounded-none border-0 bg-neutral-950' : 'min-h-0 flex-1',
       )}
     >
       <CardHeader className="flex shrink-0 flex-wrap items-center">
@@ -256,7 +290,7 @@ export function ArchitectureMapView({
             }}
           />
           <Button size="sm" variant="outline" onClick={() => setShowTable((v) => !v)}>
-            {t('arch.map.tableFallback')}
+            {showTable ? t('arch.map.graphView') : t('arch.map.tableFallback')}
           </Button>
           <Tooltip label={fullscreen ? t('arch.map.exitFullscreen') : t('arch.map.fullscreen')}>
             <Button
@@ -296,11 +330,14 @@ export function ArchitectureMapView({
           </div>
         )}
         {bootstrap.error && !bootstrap.data && (
-          <p className="text-xs text-red-400">{String(bootstrap.error)}</p>
+          <div className="space-y-2 p-2 text-xs">
+            <p className="break-all text-red-400">{t('arch.loadFailed')}: {String(bootstrap.error)}</p>
+            <Button size="sm" variant="outline" onClick={() => void bootstrap.refetch()}>{t('arch.retry')}</Button>
+          </div>
         )}
         {!loading && bootstrap.data && graphData.nodes.length === 0 && (
           <div className="flex min-h-0 flex-1 items-center justify-center">
-            <p className="text-xs text-neutral-500">{t('arch.workspaces.empty')}</p>
+            <p className="text-xs text-neutral-500">{t('arch.map.empty')}</p>
           </div>
         )}
         {!loading && bootstrap.data && graphData.nodes.length > 0 && (
@@ -317,9 +354,9 @@ export function ArchitectureMapView({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Node</TableHead>
-                      <TableHead>Kind</TableHead>
-                      <TableHead>Edges</TableHead>
+                      <TableHead>{t('arch.map.colNode')}</TableHead>
+                      <TableHead>{t('arch.map.colKind')}</TableHead>
+                      <TableHead>{t('arch.map.colEdges')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -380,5 +417,18 @@ export function ArchitectureMapView({
         )}
       </CardContent>
     </Card>
+  );
+
+  if (!fullscreen) return card;
+  return (
+    <Overlay
+      open
+      onClose={() => setFullscreen(false)}
+      zIndex={80}
+      backdrop={false}
+      containerClassName="inset-0 flex"
+    >
+      {card}
+    </Overlay>
   );
 }

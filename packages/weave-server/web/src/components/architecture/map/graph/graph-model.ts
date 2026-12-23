@@ -19,12 +19,14 @@ export function mergeGraphData(
 ): GraphData {
   const nodes = new Map<string, ArchitectureGraphNode>();
   const edges = new Map<string, ArchitectureGraphEdge>();
+  const projectionId = bootstrapPages[0]?.projectionId ?? null;
   for (const page of bootstrapPages) {
     for (const node of page.nodes) nodes.set(node.id, node);
     for (const edge of page.edges) edges.set(edgeKey(edge), edge);
   }
   for (const expanded of expands) {
     if (!expanded) continue;
+    if (projectionId && expanded.projectionId && expanded.projectionId !== projectionId) continue;
     if (expanded.center) nodes.set(expanded.center.id, expanded.center);
     for (const node of expanded.nodes) nodes.set(node.id, node);
     for (const edge of expanded.edges) edges.set(edgeKey(edge), edge);
@@ -53,6 +55,9 @@ export function applyGraphPatchToPages(
   patch: ArchitectureGraphPatchResponse,
 ): ArchitectureGraphBootstrapResponse[] {
   if (patch.resetRequired) return pages;
+  if (pages.some((page) => page.projectionId && patch.baseProjectionId && page.projectionId !== patch.baseProjectionId)) {
+    return pages;
+  }
   const removedNodes = new Set(patch.operations.removeNodeIds);
   const upsertNodes = new Map(patch.operations.upsertNodes.map((node) => [node.id, node]));
   const removedEdges = new Set(patch.operations.removeEdgeIds);

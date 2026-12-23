@@ -89,6 +89,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
               : nodeColor(kind, this.theme),
           size: selected ? (data.size ?? 8) + 5 : flashing ? (data.size ?? 8) + 4 : data.size,
           label: adjacent && showLabel ? data.label : '',
+          labelColor: PALETTE[this.theme].label,
         };
       },
       edgeReducer: (edge, data) => {
@@ -102,6 +103,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
           color: active && this.selectedId ? PALETTE[this.theme].edgeActive : resolved ? PALETTE[this.theme].edge : PALETTE[this.theme].edgeUnresolved,
           size: active && this.selectedId ? 2 : 1,
           label: this.selectedId ? this.edgeRelation.get(edge) ?? '' : '',
+          labelColor: PALETTE[this.theme].label,
         };
       },
     });
@@ -138,6 +140,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
         label: node.status ? `${node.name} · ${node.status}` : node.name,
         size: 6 + Math.min(8, (degree.get(node.id) ?? 0) * 0.8),
         color: nodeColor(node.kind, this.theme),
+        labelColor: PALETTE[this.theme].label,
         forceLabel: node.kind === 'module',
       });
     }
@@ -152,6 +155,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
         color: edgeTone(edge, this.theme),
         size: 1,
         label: edge.relation,
+        labelColor: PALETTE[this.theme].label,
       });
     }
     this.graph = nextGraph;

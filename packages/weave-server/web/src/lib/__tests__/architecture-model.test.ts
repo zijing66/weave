@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildRuntimeEvidencePrompt,
   compositionNodeIdToMap,
+  compositionNodePath,
   coveragePercent,
   dependencyMatrixData,
   flattenComposition,
@@ -44,10 +46,22 @@ describe('architecture model', () => {
 
   it('maps tree to chart data with knowledge colors and search filter', () => {
     const nodes = toChartNodes(root, 'knowledge');
+    expect(nodes[0]?.itemStyle?.color).toBe('#4e79a7');
     expect(nodes[0]?.children?.[0]?.itemStyle?.color).toBe('#22c55e');
     const filtered = toChartNodes(root, 'knowledge', 'x.ts');
     expect(JSON.stringify(filtered)).toContain('x.ts');
-    expect(JSON.stringify(toChartNodes(root, 'complexity'))).not.toContain('itemStyle');
+    const colorless = toChartNodes(root, 'complexity');
+    expect(colorless[0]?.itemStyle?.color).toBeTruthy();
+    expect(colorless[0]?.children?.[0]?.itemStyle?.color).toBeTruthy();
+  });
+
+  it('finds the composition path to a node', () => {
+    expect(compositionNodePath(root, 'file:packages/a/x.ts').map((n) => n.id)).toEqual([
+      'project',
+      'pkg:packages/a',
+      'file:packages/a/x.ts',
+    ]);
+    expect(compositionNodePath(root, 'missing')).toEqual([]);
   });
 
   it('aggregates dependency matrix and supports search', () => {
@@ -81,6 +95,20 @@ describe('architecture model', () => {
     expect(formatMetricValue(null)).toBe('N/A');
     expect(coveragePercent([{ language: 'typescript', status: 'available' }, { language: 'javascript', status: 'missing' }])).toBe('50%');
     expect(coveragePercent([])).toBeNull();
+  });
+
+  it('builds a filtered runtime-evidence prompt with project-scoped closed loop instructions', () => {
+    const prompt = buildRuntimeEvidencePrompt({
+      projectId: 7,
+      filter: 'entrypoint',
+      pending: [{ id: 'p1', subjectRef: 'module:mod:core', predicate: 'runtime-entrypoint', location: 'cmd:pnpm dev' }],
+      active: [{ id: 'e1', subjectRef: 'module:mod:core', predicate: 'runtime-observed' }],
+    });
+    expect(prompt).toContain('项目 ID: 7');
+    expect(prompt).toContain('筛选条件: entrypoint');
+    expect(prompt).toContain('proposalId=p1');
+    expect(prompt).toContain('evidenceId=e1');
+    expect(prompt).toContain('architecture_runtime_evidence_decide');
   });
 
   it('maps selection ids between Composition and Map views', () => {

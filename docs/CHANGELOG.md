@@ -6,7 +6,9 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **架构图实时修改高亮**：`PostToolUse` 写入/编辑文件经架构服务映射到 module/package 节点，通过 SSE `architectureActivity` push 即时通知（不落库、不触发重索引、无文件 watcher）；架构图 Sigma 节点脉冲闪烁、表格行同步高亮、范围摘要显示正在更新的文件与节点，3 秒自动消退。另将 Runtime Evidence 采集体验（待审提案/审批、结构化表单、配套 skill/MCP）与可选外部改动高亮、GraphPatch 更新闪烁纳入 WAI-M7 计划。
+- **架构索引改为手动 + 后端事件驱动防抖**：进入页面/读取查询不再自动建索引（`lazyMaybe` 空操作、stale 不再按 30s 强判）；hook 写入/编辑事件按项目合并为文件变更批次，静默期（`architecture.autoIndex.delayMs` 默认 3000ms，可配 200–300000ms）到点只触发一次增量重建，连续编辑超时强制落一次，构建忙碌时保留批次重试；未建快照项目仍需手动 reindex，已有快照项目自动增量且只复用/重解析变更文件；设置页新增自动索引开关与延迟输入。
+- **Runtime Evidence 提案审批与配套 skill**：架构缓存 schema v6 新增待审提案表；项目 token / Agent 只能提交待审 Runtime Evidence 提案（`POST /runtime-evidence/proposals` 与 MCP `architecture_runtime_evidence_propose`/`architecture_runtime_evidence_list`），本机审批后才写入 active snapshot（`POST .../proposals/:id/decide`，项目 token 403，直写入口对项目 token 关闭）；Overview 面板改为结构化表单（subjectRef 候选/预设 predicate/字段提示）与待审卡片逐条批准/拒绝；新增内置 `weave-architecture` skill（面试式确认架构方向与运行时事实，随 core-skills 分发，安装架构 MCP 时自动启用配套 skill），不自动批准；修正架构 SSE 失效 key 前缀使全部查询可刷新。
+- **架构图实时修改高亮**：`PostToolUse` 写入/编辑文件经架构服务映射到 module/package 节点，通过 SSE `architectureActivity` push 即时通知（不落库、不触发重索引、无文件 watcher）；架构图 Sigma 节点脉冲闪烁、表格行同步高亮、范围摘要显示正在更新的文件与节点，3 秒自动消退；GraphPatch 应用后对变更节点触发同样脉冲并显示「已更新 N 个节点」。Runtime Evidence 采集体验（待审提案/审批、结构化表单、配套 skill/MCP）已纳入 WAI-M7 并落地。
 - **架构图 PR-4 增量与工程护栏**：图布局迁入 Web Worker（带过期响应防护与同步回落），Sigma 相机 ratio 驱动语义缩放/LOD，bootstrap/expand 响应进入 IndexedDB/LRU 缓存（TTL/容量上限，SSE 与手动 reindex 清缓存）；新增 `scripts/wai-graph-bench.mjs` 五档压测矩阵脚本，优化依赖分组缓存与 glob 正则缓存（L 级 projection 构建 17.2s→0.6s，XL 19.2s→3.8s，XXL 203s→33.3s）；新增 `scripts/check-licenses.mjs` 许可证策略检查与 licenses CI/SBOM 报告；新增 `/architecture/graph/patch` GraphPatch 协议（投影间节点/边差量、节点删除级联边清理、幂等与 resetRequired 兜底）。
 - **架构 Graph Projection 基础层**：架构缓存库 schema v5 新增按 project/workspace/snapshot 隔离的不可变图投影表（节点/边/邻接/文件指标），依赖与 Composition 查询命中投影后不再逐请求重扫全量边与符号；投影按需构建、模块知识变化自动失效重建、快照删除级联清理；缓存库 WAL 增加体积上限与索引后截断 checkpoint；新增 `/architecture/graph/bootstrap` 与 `/graph/expand` 分页/邻接查询 API（`/map` 兼容不变）；架构图迁移至 Sigma.js + Graphology（React Flow 保留工作流/编辑图），图区自适应容器并可全屏、复用共享画布底纹、顶部常驻当前展示范围摘要（视图/关系/节点边数/分页/快照）；索引时显示百分比进度与预计剩余时间（服务端 ≤1s 节流）；文件扫描遵循 git `--exclude-standard`，排除 `.gitignore`/`.git/info/exclude`/全局 excludes 下的非 git 管理文件。
 - **架构数据加载与图形性能**：架构面板局部首拉改用共享骨架屏；查询取消旧请求、`keepPreviousData` 保留旧数据、SSE 失效帧 300ms 去抖合并、staleTime 60s；Composition/Review 搜索走 `useDeferredValue`；Map 开启 `onlyRenderVisibleElements`（表格视图保留为显式可访问视图）；Composition 文件指标改 SQL 预聚合消除逐文件相关子查询（weave 仓 live 探测 105.8s→0.73s）；指标数值改为精确千分位展示；HealthPanel 证据列可展开查看证据明细（证据 id 可按需加载详情），`module-coupling`/`architecture-drift` 补齐证据引用。
@@ -29,6 +31,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **Runtime Evidence 字段下拉与架构图表高度**：运行时证据面板的 `subjectRef`/`predicate` 改用共享 `Combobox`（候选 + 可输入自定义），不再使用浏览器原生 datalist；Composition 的 Treemap/Sunburst/依赖热力矩阵及表格回落改为填满可用高度（`calc(100vh-200px)` 自适应容器、内部滚动），消除下方大片空白。
 - **全局搜索文件名路跳过项目**：索引快照过龄或 git 指纹变化时不再整项目跳过，改为先返回旧账并在后台增量刷新；从没建过索引的项目现建；只有构建失败的项目才计入「未建索引，已跳过」。
 - **会话弹窗气泡文字无法选定复制**：分屏容器 `PaneLayoutGrid` 不再常驻 `select-none`，只在拖动分隔条/拖拽 pane 时禁选，弹窗内对话气泡恢复正常划选与复制。
 - **recap 在对话流里重复显示为「子代理返回」气泡**：claude 生成 away summary 时附带一条内部摘要子代理的 `SubagentStop`（`agent_type` 为空串），前端不再把它渲染成子代理返回气泡，只保留顶部回顾条。

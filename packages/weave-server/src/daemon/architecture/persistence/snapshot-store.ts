@@ -411,6 +411,21 @@ export class ArchitectureSnapshotStore {
           snapshotId,
         );
       if (Number(res.changes) === 0) return;
+      const previousActive = this.db
+        .prepare('SELECT snapshot_id FROM active_snapshots WHERE workspace_id = ?')
+        .get(snapshot.workspace_id) as { snapshot_id?: string } | undefined;
+      if (previousActive?.snapshot_id && previousActive.snapshot_id !== snapshotId) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO evidence
+               (snapshot_id, evidence_id, subject_ref, predicate, object_ref, source, analysis_level,
+                provider_id, provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
+             SELECT ?, evidence_id, subject_ref, predicate, object_ref, source, analysis_level,
+                    provider_id, provider_version, confidence, resolution_status, evidence_location, details_json, created_at
+             FROM evidence WHERE snapshot_id = ? AND source = 'runtime'`,
+          )
+          .run(snapshotId, previousActive.snapshot_id);
+      }
       this.db
         .prepare(
           `INSERT INTO active_snapshots (workspace_id, snapshot_id, updated_at) VALUES (?, ?, ?)

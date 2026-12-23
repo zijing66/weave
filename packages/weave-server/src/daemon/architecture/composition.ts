@@ -93,7 +93,7 @@ export function buildComposition(
   opts: { workspaceId: string; area: string; color: string; depth: number; limit: number },
 ): CompositionResponse {
   const maxDepth = Math.max(1, Math.min(Math.trunc(opts.depth) || 5, 8));
-  const maxNodes = Math.max(10, Math.min(Math.trunc(opts.limit) || 2000, 5000));
+  const maxNodes = Math.max(10, Math.min(Math.trunc(opts.limit) || 5000, 5000));
   if (!snapshotId) {
     return {
       workspaceId: opts.workspaceId,
@@ -157,10 +157,11 @@ export function buildComposition(
   ): CompositionNode | null => {
     const existing = nodes.get(id);
     if (existing) return existing;
-    if (nodeCount >= maxNodes || depth > maxDepth) {
+    if (nodeCount >= maxNodes) {
       truncated = true;
       return null;
     }
+    if (depth > maxDepth) return null;
     const k = knowledgeScore(module);
     const node: CompositionNode = {
       id,
@@ -214,8 +215,12 @@ export function buildComposition(
       symbols: Number(f.symbols),
       deps: Number(f.deps),
     });
-    if (nodeCount >= maxNodes || leafDepth > maxDepth) {
+    if (nodeCount >= maxNodes) {
       truncated = true;
+      container.value += value;
+      continue;
+    }
+    if (leafDepth > maxDepth) {
       container.value += value;
       continue;
     }

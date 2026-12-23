@@ -25,6 +25,7 @@ const DEFAULT_ARCH: ArchitectureSettings = {
   },
   hookContext: { enabled: false, maxChars: 4000 },
   runtimeEvidence: { enabled: false, maxEntries: 1000 },
+  autoIndex: { enabled: true, delayMs: 3000 },
 };
 
 function splitList(raw: string): string[] {
@@ -151,6 +152,42 @@ export function GlobalArchitectureSection({
             />
           </span>
         </div>
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center text-xs font-medium text-neutral-300">
+            {t('arch.settings.autoIndex')}
+            <FieldHint>{t('arch.settings.autoIndexHint')}</FieldHint>
+          </label>
+          <span className="ml-auto">
+            <Switch
+              checked={arch.autoIndex?.enabled ?? true}
+              onChange={(v) =>
+                patch({ autoIndex: { enabled: v, delayMs: arch.autoIndex?.delayMs ?? 3000 } })
+              }
+              title={t('arch.settings.autoIndex')}
+            />
+          </span>
+        </div>
+        <label className="flex flex-col gap-1 text-xs text-neutral-300">
+          <span className="flex items-center">
+            {t('arch.settings.autoIndexDelay')}
+            <FieldHint>{t('arch.settings.autoIndexDelayHint')}</FieldHint>
+          </span>
+          <Input
+            type="number"
+            min={200}
+            step={100}
+            value={arch.autoIndex?.delayMs ?? 3000}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              patch({
+                autoIndex: {
+                  enabled: arch.autoIndex?.enabled ?? true,
+                  delayMs: Number.isFinite(n) && n >= 200 ? Math.floor(n) : 3000,
+                },
+              });
+            }}
+          />
+        </label>
       </div>
     </SettingsSection>
   );

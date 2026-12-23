@@ -144,6 +144,7 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
   const review = (obj.semanticReview ?? {}) as Partial<ArchitectureSettings['semanticReview']>;
   const hook = (obj.hookContext ?? {}) as Partial<ArchitectureSettings['hookContext']>;
   const runtimeEvidence = (obj.runtimeEvidence ?? {}) as Partial<NonNullable<ArchitectureSettings['runtimeEvidence']>>;
+  const autoIndex = (obj.autoIndex ?? {}) as Partial<NonNullable<ArchitectureSettings['autoIndex']>>;
   const d = DEFAULT_ARCHITECTURE_SETTINGS;
   return {
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : d.enabled,
@@ -182,6 +183,10 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
       enabled:
         typeof runtimeEvidence.enabled === 'boolean' ? runtimeEvidence.enabled : d.runtimeEvidence!.enabled,
       maxEntries: normalizePositiveInt(runtimeEvidence.maxEntries, d.runtimeEvidence!.maxEntries),
+    },
+    autoIndex: {
+      enabled: typeof autoIndex.enabled === 'boolean' ? autoIndex.enabled : d.autoIndex!.enabled,
+      delayMs: normalizePositiveInt(autoIndex.delayMs, d.autoIndex!.delayMs),
     },
   };
 }

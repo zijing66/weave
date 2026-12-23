@@ -298,6 +298,32 @@ export interface ArchitectureEvidenceResponse {
   items: ArchitectureEvidenceItem[];
   nextCursor: string | null;
 }
+export interface ArchitectureRuntimeEvidenceProposal {
+  proposalId: string;
+  subjectRef: string;
+  predicate: string;
+  objectRef: string | null;
+  location: string | null;
+  confidence: number;
+  rationale: string;
+  sourceSessionId: string | null;
+  sourceHarness: string | null;
+  createdBy: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionReason: string | null;
+  approvedEvidenceId: string | null;
+}
+export interface ArchitectureRuntimeEvidenceProposalList {
+  items: ArchitectureRuntimeEvidenceProposal[];
+  counts: { pending: number; approved: number; rejected: number };
+}
+export interface ArchitectureRuntimeEvidenceProposalResponse {
+  proposal: ArchitectureRuntimeEvidenceProposal;
+  evidenceId?: string;
+}
 export interface ArchitectureHealthResponse {
   projectId: number;
   snapshotId: string | null;
@@ -596,6 +622,44 @@ export const architectureApi = {
   },
   getArchitectureEvidenceById: (projectId: number, evidenceId: string, signal?: AbortSignal) =>
     apiFetch<{ evidence: ArchitectureEvidenceItem }>(`${base(projectId)}/evidence/${encodeURIComponent(evidenceId)}`, { signal }),
+  getArchitectureRuntimeEvidenceProposals: (
+    projectId: number,
+    params: { status?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+    return apiFetch<ArchitectureRuntimeEvidenceProposalList>(
+      `${base(projectId)}/runtime-evidence/proposals${qs.size ? `?${qs}` : ''}`,
+      { signal },
+    );
+  },
+  proposeArchitectureRuntimeEvidence: (
+    projectId: number,
+    body: {
+      subjectRef: string;
+      predicate?: string;
+      objectRef?: string;
+      location?: string;
+      confidence?: number;
+      rationale?: string;
+      sourceSessionId?: string;
+      sourceHarness?: string;
+    },
+  ) =>
+    apiFetch<ArchitectureRuntimeEvidenceProposalResponse>(`${base(projectId)}/runtime-evidence/proposals`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  decideArchitectureRuntimeEvidenceProposal: (
+    projectId: number,
+    proposalId: string,
+    body: { decision: 'approve' | 'reject'; reason?: string },
+  ) =>
+    apiFetch<ArchitectureRuntimeEvidenceProposalResponse>(
+      `${base(projectId)}/runtime-evidence/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   ingestArchitectureRuntimeEvidence: (
     projectId: number,
     entries: Array<{ subjectRef: string; predicate?: string; objectRef?: string; location?: string; confidence?: number }>,

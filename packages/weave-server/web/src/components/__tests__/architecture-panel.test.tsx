@@ -3,6 +3,8 @@ import { renderToString } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { AuditOutcomesPanel } from '@/components/architecture/health/AuditOutcomesPanel';
+import { ToastProvider } from '@/components/Toast';
+import { RuntimeEvidencePanel } from '@/components/architecture/runtime/RuntimeEvidencePanel';
 import { architectureKeys } from '@/components/architecture/use-architecture-queries';
 import { ArchitectureGlobalEmpty, ArchitectureEmptyState } from '@/components/architecture/states/ArchitectureStates';
 import { MainCategory as CategoryType, MAIN_CATEGORIES } from '@/components/CategoryBar';
@@ -63,6 +65,48 @@ describe('architecture web structure anchors', () => {
     expect(html).toContain('rule proposal beta');
     expect(html).toContain(formatStamp('2026-12-22T00:00:00.000Z'));
     expect(html).not.toContain('2026-12-22T00:00:00.000Z');
+  });
+
+  it('renders runtime evidence pending proposals with approve/reject actions and guided form', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(architectureKeys.runtimeProposals(1, 'pending'), {
+      items: [
+        {
+          proposalId: 'p1',
+          subjectRef: 'module:mod:core',
+          predicate: 'runtime-entrypoint',
+          objectRef: null,
+          location: 'cmd:pnpm dev',
+          confidence: 0.9,
+          rationale: 'confirmed by user',
+          sourceSessionId: null,
+          sourceHarness: null,
+          createdBy: 'project-token',
+          status: 'pending',
+          createdAt: '2026-12-23T00:00:00.000Z',
+          decidedAt: null,
+          decidedBy: null,
+          decisionReason: null,
+          approvedEvidenceId: null,
+        },
+      ],
+      counts: { pending: 1, approved: 0, rejected: 0 },
+    });
+    client.setQueryData(architectureKeys.runtimeEvidence(1), { snapshotId: 's1', stale: false, items: [], nextCursor: null });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <ToastProvider>
+            <RuntimeEvidencePanel projectId={1} />
+          </ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('待审提案');
+    expect(html).toContain('module:mod:core');
+    expect(html).toContain('批准');
+    expect(html).toContain('拒绝');
+    expect(html).toContain('提交待审');
   });
 
   it('renders audit outcome tiles and recent audit checks', () => {

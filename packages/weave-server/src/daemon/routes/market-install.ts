@@ -292,6 +292,14 @@ export async function handleMarketInstallRoutes(
           await surface.mcpEnableWrite(project.path, builtin.name, 'enabled');
         }
       }
+      if (builtin.name === 'weave-architecture' && deps.toolkit) {
+        try {
+          await deps.toolkit.enable(project.id, 'weave-architecture');
+          deps.dataBus?.emit({ key: 'toolkit' });
+        } catch {
+          /* companion skill is best-effort; MCP install still succeeds */
+        }
+      }
       sendJson(res, 201, { category: 'mcp', name: builtin.name, scope: 'project', harness });
     } catch (e) {
       sendJson(res, 400, { error: e instanceof Error ? e.message : 'Install failed' });

@@ -242,7 +242,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_propose_change',
     description:
-      'Create a pending architecture proposal (status forced to proposed; project tokens cannot approve). Returns { proposal, etag }.',
+      'Create a pending architecture knowledge proposal (status forced to proposed; source=mcp). Returns { proposal, etag }. Use architecture_proposal_list/get/decide to review and decide the closed loop.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'kind', 'title'],
@@ -261,6 +261,66 @@ export const ARCHITECTURE_TOOLS = [
     outputSchema: {
       type: 'object',
       properties: { proposal: OBJECT, etag: { type: 'string' } },
+      required: ['proposal', 'etag'],
+    },
+  },
+  {
+    name: 'architecture_proposal_list',
+    description:
+      'List architecture knowledge proposals with optional decision/kind/status/cursor filters. Read-only.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId'],
+      properties: {
+        projectId: { type: 'number' },
+        decision: { type: 'string', description: 'pending, accepted, rejected, deferred' },
+        kind: { type: 'string' },
+        status: { type: 'string' },
+        limit: { type: 'number' },
+        cursor: { type: 'string' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { proposals: REF_ARRAY, nextCursor: NULLABLE_STRING, warnings: STRING_ARRAY },
+      required: ['proposals', 'nextCursor'],
+    },
+  },
+  {
+    name: 'architecture_proposal_get',
+    description: 'Get one architecture knowledge proposal with its current etag and currentValue diff base. Read-only.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId', 'proposalId'],
+      properties: {
+        projectId: { type: 'number' },
+        proposalId: { type: 'string' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { proposal: OBJECT, etag: { type: 'string' }, currentValue: OBJECT },
+      required: ['proposal', 'etag'],
+    },
+  },
+  {
+    name: 'architecture_proposal_decide',
+    description:
+      'Accept, reject, or defer an architecture knowledge proposal (project token scoped to its own project). Accept writes the approved knowledge YAML. Pass etag from architecture_proposal_get/list.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId', 'proposalId', 'decision'],
+      properties: {
+        projectId: { type: 'number' },
+        proposalId: { type: 'string' },
+        decision: { type: 'string', enum: ['accept', 'reject', 'defer'] },
+        note: { type: 'string' },
+        etag: { type: 'string' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { proposal: OBJECT, writtenFiles: STRING_ARRAY, etag: { type: 'string' } },
       required: ['proposal', 'etag'],
     },
   },
@@ -418,6 +478,73 @@ export const ARCHITECTURE_TOOLS = [
       required: ['a', 'b', 'diff', 'identityQuality', 'truncated', 'warnings'],
     },
   },
+  {
+    name: 'architecture_runtime_evidence_propose',
+    description:
+      'Submit a pending runtime-evidence proposal (does NOT write active evidence; channel must be enabled; approve with architecture_runtime_evidence_decide for the project-scoped closed loop). subjectRef can be a module/symbol/file/package ref; predicate defaults to runtime-observed; location describes where it was observed (command/log/env/URL).',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId', 'subjectRef'],
+      properties: {
+        projectId: { type: 'number' },
+        subjectRef: { type: 'string', description: 'Subject reference, e.g. module:mod:core, symbol key, file path, package name' },
+        predicate: { type: 'string', description: 'Defaults to runtime-observed' },
+        objectRef: { type: 'string' },
+        location: { type: 'string', description: 'Where observed: command, log, env, URL' },
+        confidence: { type: 'number', description: '0..1, default 0.8' },
+        rationale: { type: 'string', description: 'Why this observation matters / what the user confirmed' },
+        sourceSessionId: { type: 'string' },
+        sourceHarness: { type: 'string' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { proposal: OBJECT },
+      required: ['proposal'],
+    },
+  },
+  {
+    name: 'architecture_runtime_evidence_list',
+    description:
+      'List runtime-evidence proposals and counts (pending/approved/rejected). Read-only; use architecture_runtime_evidence_decide to approve or reject.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId'],
+      properties: {
+        projectId: { type: 'number' },
+        status: { type: 'string', description: 'pending (default), approved, rejected, or all' },
+        limit: { type: 'number', description: 'Default 50, max 200' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        items: REF_ARRAY,
+        counts: OBJECT,
+      },
+      required: ['items', 'counts'],
+    },
+  },
+  {
+    name: 'architecture_runtime_evidence_decide',
+    description:
+      'Approve or reject a pending runtime-evidence proposal (project token scoped to its own project). Approval writes runtime evidence into the active snapshot and claims the proposal.',
+    inputSchema: {
+      type: 'object',
+      required: ['projectId', 'proposalId', 'decision'],
+      properties: {
+        projectId: { type: 'number' },
+        proposalId: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+        reason: { type: 'string' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { proposal: OBJECT, evidenceId: { type: 'string' } },
+      required: ['proposal'],
+    },
+  },
 ] satisfies readonly McpToolDef[];
 
 type Args = Record<string, unknown>;
@@ -497,6 +624,39 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           source: 'mcp',
         },
       };
+    case 'architecture_proposal_list':
+      return {
+        method: 'GET',
+        path: `${base}/proposals${qs({
+          decision: str(args.decision),
+          kind: str(args.kind),
+          status: str(args.status),
+          limit: num(args.limit),
+          cursor: str(args.cursor),
+        })}`,
+      };
+    case 'architecture_proposal_get': {
+      const proposalId = str(args.proposalId)?.trim();
+      if (!proposalId) throw new Error('invalid-input: proposalId is required');
+      return { method: 'GET', path: `${base}/proposals/${encodeURIComponent(proposalId)}` };
+    }
+    case 'architecture_proposal_decide': {
+      const proposalId = str(args.proposalId)?.trim();
+      const decision = str(args.decision);
+      if (!proposalId) throw new Error('invalid-input: proposalId is required');
+      if (decision !== 'accept' && decision !== 'reject' && decision !== 'defer') {
+        throw new Error('invalid-input: decision must be accept, reject, or defer');
+      }
+      return {
+        method: 'POST',
+        path: `${base}/proposals/${encodeURIComponent(proposalId)}/decide`,
+        body: {
+          decision,
+          ...(str(args.note) ? { note: str(args.note) } : {}),
+          ...(str(args.etag) ? { etag: str(args.etag) } : {}),
+        },
+      };
+    }
     case 'architecture_dependencies':
       return {
         method: 'GET',
@@ -550,6 +710,45 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           ...(typeof args.includeEvidence === 'boolean' ? { includeEvidence: args.includeEvidence } : {}),
         },
       };
+    case 'architecture_runtime_evidence_propose': {
+      const subjectRef = str(args.subjectRef)?.trim();
+      if (!subjectRef) throw new Error('invalid-input: subjectRef is required');
+      return {
+        method: 'POST',
+        path: `${base}/runtime-evidence/proposals`,
+        body: {
+          subjectRef,
+          ...(str(args.predicate) ? { predicate: str(args.predicate) } : {}),
+          ...(str(args.objectRef) ? { objectRef: str(args.objectRef) } : {}),
+          ...(str(args.location) ? { location: str(args.location) } : {}),
+          ...(num(args.confidence) !== undefined ? { confidence: num(args.confidence) } : {}),
+          ...(str(args.rationale) ? { rationale: str(args.rationale) } : {}),
+          ...(str(args.sourceSessionId) ? { sourceSessionId: str(args.sourceSessionId) } : {}),
+          ...(str(args.sourceHarness) ? { sourceHarness: str(args.sourceHarness) } : {}),
+        },
+      };
+    }
+    case 'architecture_runtime_evidence_list':
+      return {
+        method: 'GET',
+        path: `${base}/runtime-evidence/proposals${qs({ status: str(args.status), limit: num(args.limit) })}`,
+      };
+    case 'architecture_runtime_evidence_decide': {
+      const proposalId = str(args.proposalId)?.trim();
+      const decision = str(args.decision);
+      if (!proposalId) throw new Error('invalid-input: proposalId is required');
+      if (decision !== 'approve' && decision !== 'reject') {
+        throw new Error('invalid-input: decision must be approve or reject');
+      }
+      return {
+        method: 'POST',
+        path: `${base}/runtime-evidence/proposals/${encodeURIComponent(proposalId)}/decide`,
+        body: {
+          decision,
+          ...(str(args.reason) ? { reason: str(args.reason) } : {}),
+        },
+      };
+    }
     default:
       throw new Error(`unknown tool: ${name}`);
   }

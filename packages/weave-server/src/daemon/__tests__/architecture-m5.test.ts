@@ -404,6 +404,9 @@ describe('M5 health/map/runtime evidence and M3-07 hook/prefilter', () => {
     await expect(service.workspaceOps.ingestRuntimeEvidence(projectId, { authorized: true, entries: [{ subjectRef: 'x' }] })).rejects.toMatchObject({
       code: 'runtime-evidence-disabled',
     });
+    await expect(service.workspaceOps.proposeRuntimeEvidence(projectId, { subjectRef: 'x' })).rejects.toMatchObject({
+      code: 'runtime-evidence-disabled',
+    });
     svcSettings.runtimeEvidence = { enabled: true, maxEntries: 10 };
     await expect(service.workspaceOps.ingestRuntimeEvidence(projectId, { entries: [{ subjectRef: 'x' }] })).rejects.toMatchObject({
       code: 'runtime-evidence-unauthorized',
@@ -418,6 +421,51 @@ describe('M5 health/map/runtime evidence and M3-07 hook/prefilter', () => {
     const items = ev.items as Array<Record<string, unknown>>;
     expect(items.length).toBe(1);
     expect(items[0]).toMatchObject({ source: 'runtime', analysisLevel: 'runtime-evidence' });
+
+    const proposed = await service.workspaceOps.proposeRuntimeEvidence(
+      projectId,
+      { subjectRef: 'module:mod:a', predicate: 'runtime-entrypoint', location: 'cmd:pnpm dev', rationale: 'user confirmed' },
+      'project-token',
+    );
+    const pending = proposed.proposal as Record<string, unknown>;
+    expect(pending).toMatchObject({ status: 'pending', createdBy: 'project-token', subjectRef: 'module:mod:a' });
+    const proposalId = String(pending.proposalId);
+    const list = await service.workspaceOps.listRuntimeEvidenceProposals(projectId, { status: 'pending' });
+    expect((list.items as unknown[]).length).toBe(1);
+    expect(list.counts).toMatchObject({ pending: 1, approved: 0, rejected: 0 });
+    const approved = await service.workspaceOps.decideRuntimeEvidenceProposal(
+      projectId,
+      proposalId,
+      { decision: 'approve', reason: 'verified' },
+      'project-token',
+    );
+    expect(approved.proposal).toMatchObject({ status: 'approved', decidedBy: 'project-token' });
+    expect(typeof approved.evidenceId).toBe('string');
+    const evAfter = await service.evidence(projectId, { source: 'runtime' });
+    expect((evAfter.items as unknown[]).length).toBe(2);
+    await expect(
+      service.workspaceOps.decideRuntimeEvidenceProposal(projectId, proposalId, { decision: 'reject' }, 'local-token'),
+    ).rejects.toMatchObject({ code: 'proposal-already-decided', status: 409 });
+    const rejectedProposal = await service.workspaceOps.proposeRuntimeEvidence(projectId, { subjectRef: 'src/a.ts' }, 'project-token');
+    const rejectedId = String((rejectedProposal.proposal as Record<string, unknown>).proposalId);
+    const rejected = await service.workspaceOps.decideRuntimeEvidenceProposal(
+      projectId,
+      rejectedId,
+      { decision: 'reject', reason: 'not reliable' },
+      'local-token',
+    );
+    expect(rejected.proposal).toMatchObject({ status: 'rejected', decisionReason: 'not reliable' });
+    expect((await service.evidence(projectId, { source: 'runtime' })).items as unknown[]).toHaveLength(2);
+    await service.indexAndWait(projectId, 'full');
+    expect((await service.evidence(projectId, { source: 'runtime' })).items as unknown[]).toHaveLength(2);
+    const ctxAfter = await service.changeContext(projectId, { files: 'src/a.ts' });
+    expect(ctxAfter.runtimeEvidence).toEqual(
+      expect.arrayContaining([expect.objectContaining({ subjectRef: 'module:mod:a', predicate: 'runtime-entrypoint' })]),
+    );
+    const impactAfter = await service.impact(projectId, { files: ['src/a.ts'] });
+    expect(impactAfter.runtimeEvidence).toEqual(
+      expect.arrayContaining([expect.objectContaining({ subjectRef: 'module:mod:a', predicate: 'runtime-entrypoint' })]),
+    );
   });
 
   it('publishes ephemeral architecture activity for edited files mapped to graph nodes', async () => {

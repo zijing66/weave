@@ -334,7 +334,7 @@ describe('M3 MCP weave-architecture', () => {
       'architecture_change_context',
       'architecture_index_status',
     ]);
-    expect(ARCHITECTURE_TOOLS).toHaveLength(12);
+    expect(ARCHITECTURE_TOOLS).toHaveLength(18);
     for (const tool of ARCHITECTURE_TOOLS) {
       expect(tool.inputSchema.type).toBe('object');
       expect(tool.outputSchema.type).toBe('object');
@@ -361,10 +361,28 @@ describe('M3 MCP weave-architecture', () => {
       }).path,
     ).toBe('/projects/7/architecture/change-context?files=a.ts%2Cb.ts&symbols=k1%2Ck2&budgetChars=1234');
     expect(architectureToolRequest('architecture_index_status', { projectId: 7 }).path).toBe('/projects/7/architecture/status');
+    expect(
+      architectureToolRequest('architecture_runtime_evidence_propose', {
+        projectId: 7,
+        subjectRef: 'module:mod:core',
+        predicate: 'runtime-observed',
+        confidence: 0.9,
+      }),
+    ).toMatchObject({
+      method: 'POST',
+      path: '/projects/7/architecture/runtime-evidence/proposals',
+      body: { subjectRef: 'module:mod:core', predicate: 'runtime-observed', confidence: 0.9 },
+    });
+    expect(
+      architectureToolRequest('architecture_runtime_evidence_list', { projectId: 7, status: 'pending', limit: 5 }),
+    ).toEqual({
+      method: 'GET',
+      path: '/projects/7/architecture/runtime-evidence/proposals?status=pending&limit=5',
+    });
     expect(() => architectureToolRequest('architecture_overview', {})).toThrow(/projectId/);
   });
 
-  it('forwards the 12 tools through /mcp/architecture to REST with project scoping', { timeout: 120_000 }, async () => {
+  it('forwards the 18 tools through /mcp/architecture to REST with project scoping', { timeout: 120_000 }, async () => {
     const mainDb = openDatabase(':memory:');
     const projects = new ProjectRepository(mainDb);
     const rootA = fixtureProject();
@@ -372,6 +390,7 @@ describe('M3 MCP weave-architecture', () => {
     const a = projects.register({ path: rootA, name: 'a', token: 'tok-a', source: 'init' });
     const b = projects.register({ path: rootB, name: 'b', token: 'tok-b', source: 'init' });
     const settings = baseSettings();
+    settings.runtimeEvidence = { enabled: true, maxEntries: 10 };
     const service = new ArchitectureService({ projects, getSettings: () => settings });
     cleanups.push(() => {
       service.close();
@@ -451,6 +470,69 @@ describe('M3 MCP weave-architecture', () => {
     );
     expect(prop.body.result.structuredContent.proposal).toMatchObject({ status: 'proposed', review: { decision: 'pending' } });
     expect(prop.body.result.structuredContent.proposal.source).toBe('mcp');
+    const proposedRuntime = await call(
+      'tools/call',
+      {
+        name: 'architecture_runtime_evidence_propose',
+        arguments: { projectId: a.id, subjectRef: 'module:mod:core', rationale: 'confirmed with user' },
+      },
+      'tok-a',
+    );
+    expect(proposedRuntime.body.result.structuredContent.proposal).toMatchObject({
+      subjectRef: 'module:mod:core',
+      status: 'pending',
+      createdBy: 'project-token',
+    });
+    const listedRuntime = await call(
+      'tools/call',
+      { name: 'architecture_runtime_evidence_list', arguments: { projectId: a.id } },
+      'tok-a',
+    );
+    expect(listedRuntime.body.result.structuredContent.items).toHaveLength(1);
+    expect(listedRuntime.body.result.structuredContent.counts.pending).toBe(1);
+    const runtimeProposalId = (proposedRuntime.body.result.structuredContent.proposal as { proposalId: string }).proposalId;
+    const decidedRuntime = await call(
+      'tools/call',
+      {
+        name: 'architecture_runtime_evidence_decide',
+        arguments: { projectId: a.id, proposalId: runtimeProposalId, decision: 'approve', reason: 'agent verified' },
+      },
+      'tok-a',
+    );
+    expect(decidedRuntime.body.result.structuredContent.proposal).toMatchObject({
+      status: 'approved',
+      decidedBy: 'project-token',
+    });
+    const propId = (prop.body.result.structuredContent.proposal as { id: string }).id;
+    const propEtag = prop.body.result.structuredContent.etag as string;
+    const listedProps = await call(
+      'tools/call',
+      { name: 'architecture_proposal_list', arguments: { projectId: a.id, decision: 'pending' } },
+      'tok-a',
+    );
+    expect(listedProps.body.result.structuredContent.proposals.some((p: { id: string }) => p.id === propId)).toBe(true);
+    const gotProp = await call(
+      'tools/call',
+      { name: 'architecture_proposal_get', arguments: { projectId: a.id, proposalId: propId } },
+      'tok-a',
+    );
+    expect(gotProp.body.result.structuredContent.proposal.id).toBe(propId);
+    expect(gotProp.body.result.structuredContent.etag).toBe(propEtag);
+    const decidedProp = await call(
+      'tools/call',
+      {
+        name: 'architecture_proposal_decide',
+        arguments: { projectId: a.id, proposalId: propId, decision: 'reject', note: 'agent review', etag: propEtag },
+      },
+      'tok-a',
+    );
+    expect(decidedProp.body.result.structuredContent.proposal.review.decision).toBe('rejected');
+    const directWrite = await fetch(`http://127.0.0.1:${port}/api/projects/${a.id}/architecture/runtime-evidence`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-a' },
+      body: JSON.stringify({ authorized: true, entries: [{ subjectRef: 'direct' }] }),
+    });
+    expect(directWrite.status).toBe(403);
   });
 });
 

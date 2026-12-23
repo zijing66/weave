@@ -13,7 +13,12 @@ export const BUILTIN_PROVIDER_ID = 'builtin-basic';
 export const BUILTIN_PROVIDER_VERSION = '1';
 export const BUILTIN_PROTOCOL_VERSION = 1;
 const MAX_SYMBOLS_PER_FILE = 20_000;
+export const BUILTIN_PROVIDER_LANGUAGES = ['typescript', 'javascript'] as const;
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+
+export function isBasicLanguage(language: string | null | undefined): boolean {
+  return Boolean(language) && BUILTIN_PROVIDER_LANGUAGES.includes(language!.toLowerCase() as (typeof BUILTIN_PROVIDER_LANGUAGES)[number]);
+}
 
 export function isBasicSourceFile(file: string): boolean {
   return SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext));
@@ -138,7 +143,7 @@ export function parseBasicFile(
   language: string | null,
   opts: ParseBasicOptions,
 ): ProviderFileResult {
-  if (!isBasicSourceFile(file) || language !== 'typescript' && language !== 'javascript') {
+  if (!isBasicSourceFile(file) || !isBasicLanguage(language)) {
     return { file, contentHash, language: language ?? undefined, status: 'skipped', symbols: [], edges: [] };
   }
   const symbols = extractSymbols(file, content, contentHash);
@@ -146,7 +151,7 @@ export function parseBasicFile(
   return {
     file,
     contentHash,
-    language,
+    language: language ?? undefined,
     status: 'ok',
     symbols: symbols.slice(0, MAX_SYMBOLS_PER_FILE),
     edges,

@@ -1392,7 +1392,7 @@ packages/weave-server/web/src/i18n/dict/architecture.ts # architectureZh/archite
 
 ## 8. 里程碑与任务拆分（M0–M5）
 
-> 约定：任务 ID 稳定；`依赖` 指向前置任务或里程碑；每个任务可独立评审/提交（路径限定提交）。每个里程碑结束按 §10.3 交付检查单销项并更新 `docs/ARCHITECTURE-DETAIL.md`/`docs/DECISIONS.md`（站立规则变化才改 `CLAUDE.md`）。
+> 约定：任务 ID 稳定；`依赖` 指向前置任务或里程碑；每个任务可独立评审/提交（路径限定提交）。每个里程碑结束同步 `docs/ARCHITECTURE-DETAIL.md`/`docs/DECISIONS.md`（站立规则变化才改 `CLAUDE.md`）。
 
 ### 8.1 M0 — 只读 Architecture Baseline Scanner
 
@@ -1643,7 +1643,7 @@ node scripts/privacy-scan.mjs --staged
 | WAI-M5-05 | CLI `check` + Git Hook + CI 示例（退出码/JSON/strict/strict-evidence/changed；hook 幂等） | M2-03、M1-02/09 | 违规 fixture 1、通过 0、strict 对 warning 1、insufficient-evidence 区分；hook install/uninstall 不破坏用户 hook；不自动提交/改代码 |
 | WAI-M5-06 | 多语言 Provider 包 + LSP/SCIP 通用适配（§3.8 演进；若 M1.5 未实施则本任务含 `lsp-adapter.ts` 实现） | M1-04/05；M15-01/02（若并行） | 至少一个多语言 LSP manifest 包走同一发现/安装/诊断/卸载；Content-Length/超时/取消/崩溃隔离/回收测试；SCIP 导入带版本证据；系统工具缺失 missing/degraded；不加载项目 node_modules 代码 |
 | WAI-M5-07 | Runtime Evidence 可选通道（独立来源/等级、显式授权、默认关、与静态分开展示） | M5-02/06 | 默认关闭不影响静态；开启后标 runtime/runtime-evidence 不混淆；失败隔离；未交付则如实列限制不阻塞 |
-| WAI-M5-08 | GitNexus ADR/评估（核实 URL/commit/license；仅算法参考或可选外部只读 CLI Provider，不依赖其内部 DB） | 无 | `docs/DECISIONS.md` 记录核实证据与结论；离线未能核实处标待办不猜测；不加默认依赖 |
+| WAI-M5-08 | GitNexus ADR/评估（核实 URL/commit/license；仅算法参考，不作依赖） | 无 | `docs/DECISIONS.md` 记录核实证据与结论；不加默认依赖 |
 | WAI-M5-09 | 性能/安全/跨平台收口与文档同步（只读探针、移动降级、privacy-scan） | 全部 | §9 全部矩阵通过或如实记录限制；性能基线记录；文档一致；无新增原生依赖；无敏感串 |
 | WAI-M5-10 | MCP 第二批工具（`architecture_check`、`architecture_propose_change`、`architecture_dependencies`、`architecture_evidence`、`architecture_analyze_impact`、`architecture_provider_status`、`architecture_compare_workspaces`；outputSchema = REST 响应、路由对账与结构断言、项目 Bearer 写仅 proposed） | M4-06、M5-02/05、M3-05 | 工具表条目/双 schema/路由对账/响应结构断言全过；工具数 5→12 与文档/对账测试一致；跨项目 403、审批仍不在 MCP；`propose_change` 只能建 `proposed` |
 
@@ -1787,7 +1787,7 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 
 ---
 
-## 10. 风险、ADR/待办与交付清单
+## 10. 风险、ADR 与已知限制
 
 ### 10.1 风险登记与缓解
 
@@ -1814,97 +1814,67 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 | 测试污染活库/超代仓 | 事件丢失/库污染 | 临时 `WEAVE_DATA_DIR` + mkdtemp + mock homedir；不代启/不停活 daemon；清理断言 | 全部 |
 | 范围膨胀 | 交付延期/质量下降 | 首版严格 3 视图 + M4 Workspaces + M5 Map/Health；其余合并/后置；按 WBS 销项 | 全部 |
 
-### 10.2 决策记录与待办/ADR
+### 10.2 决策记录（ADR）
 
-| 编号 | 议题 | 定案 | 待办/验证 | 落点 |
-|---|---|---|---|---|
-| ADR-001 | GitNexus 集成 | 不进关键路径；默认算法/数据模型参考 + 可选外部只读 CLI Provider，不依赖其内部 DB | 人工核实目标仓库 URL（`github.com/nxpatterns/gitnexus` 待确认）、commit SHA、license、Windows/WSL；做只读 Spike；结论写 `docs/DECISIONS.md` | M5 / `docs/DECISIONS.md` |
-| ADR-002 | Graph Storage | SQLite 关系表 + SQL 聚合/内存聚合；不引入 Kuzu/图数据库 | 性能基线驱动后续评估 | M1/M2 基准 |
-| ADR-003 | Provider Protocol | 独立 npm 包 + `protocolVersion` 整数握手 + `engines.weave`；Batch NDJSON / LSP Content-Length；子进程隔离 | 固化协议文档/测试；新语言 Provider 复用同一握手 | §3 / M1 |
-| ADR-004 | Symbol Identity | M1 `syntax-location-v1`；后续优先 Provider 稳定键；低 quality 不作确定结论 | 多语言 Provider 评估稳定键；比较/impact 标 identity quality | M1/M4/M5 |
-| ADR-005 | Treemap/Sunburst/Matrix 渲染 | 零新依赖：现有 ECharts（canvas）+ 表格回落；Map 用现有 React Flow | 记录性能基线后再评估更重渲染器 | M2/M5 |
-| ADR-006 | 存储布局 | 项目内 `.weave/architecture/cache/architecture.sqlite` 单库 + `workspace_id` 列；worktree 不独立库；`architecture.cache.location` 默认 `project`，显式选 `global` 落 `<cache>/architecture/<projectId>/`（不自动探测切换） | 实现设置读写、状态回显、两处归档删除清理与测试 | M1/M4 || ADR-007 | Provider 分发 | 独立 npm 包、独立 semver、专用 prefix 为主 + 全局兼容发现、CLI 显式安装、无运行期下载/伞包 | 独立发布脚本/CI 与公司 registry 镜像路径验证；本地 tgz 验证 | M1/M5 |
-| ADR-008 | Baseline 选择 | Baseline = 项目主工作区当前快照（manifestHash/commit 身份）；M4 支持 workspaceId 选 worktree | 多 Baseline Profile/指定分支 commit 作为后续扩展 | M1/M4 |
-| ADR-009 | AI 语义审查 | 复用 `ai.*` 非流式内部调用；仅 inferred/proposed；未配置 `semantic-review-unavailable`；`decision.*` 仅预筛 | 脱敏规则/预算/超时/并发/模型版本记录固化；是否需供应商开关 | M3 |
-| ADR-010 | Hook 上下文注入 | 可选后置，`INJECTABLE_EVENTS` 白名单、默认关闭、预算裁剪、失败隔离 | 按 harness 实际事件 spike（claude 5 / codex·agy 3）；不阻塞 M3 | M3 可选 |
-| 已定 | 网络盘 fallback | `architecture.cache.location: 'project' \| 'global'`（默认 `project`），显式设置、不自动探测；诊断 `wal-unreliable`/`cache-unwritable` 并提示切换 | 随 M1 实现设置/路径/清理与测试 | §2.1 |
-| 待办 | Provider 发布/版本同步 | 独立 semver、不进 lockstep；`release-provider.mjs` | 建立独立 tag/CI；验证 npm 安装与全局发现；诊断版本矩阵 | §3.7 |
-| 待办 | 文档权威同步 | docs/CLAUDE 人手写；YAML 只 docRef | 每里程碑收尾同步 ARCHITECTURE-DETAIL/DECISIONS；docRef 锚点测试 | M2/M5 |
-| 待办 | 非 git 项目展示 | 允许注册，manifest hash 为身份 | UI/报告不误导 commit 身份；fixture 覆盖 | M0/M1/M4 |
-| 待办 | 命令/配置命名终审 | 本文定案：路由 `/status`、`/overview`、`/check`、`/review`、`/proposals/:id/decide`、`/providers`（项目级）、设置段 `architecture.*`、Provider 发布脚本 `release-provider.mjs` | 实施前如团队有不同约定，先改本文再写代码 | 全部 |
+| 编号 | 议题 | 定案 | 状态 |
+|---|---|---|---|
+| ADR-001 | GitNexus 集成 | 已核实 v1.6.12 / PolyForm Noncommercial 1.0.0；不进关键路径，仅算法参考，不作默认依赖 | 已定 |
+| ADR-002 | Graph Storage | SQLite 关系表 + SQL 聚合/内存聚合；不引入 Kuzu/图数据库 | 已定 |
+| ADR-003 | Provider Protocol | 独立 npm 包 + `protocolVersion` 整数握手 + `engines.weave`；Batch NDJSON / LSP Content-Length；子进程隔离 | 已定 |
+| ADR-004 | Symbol Identity | M1 `syntax-location-v1`；Provider 稳定键按需扩展；低 quality 不作确定结论 | 已定 |
+| ADR-005 | 图形渲染 | Composition ECharts（canvas）+ 表格回落；架构图 Sigma.js + Graphology；React Flow 保留给工作流/编辑图 | 已定 |
+| ADR-006 | 存储布局 | 项目内 `.weave/architecture/cache/architecture.sqlite` 单库 + `workspace_id` 列；worktree 不独立库；`architecture.cache.location` 默认 `project`，显式选 `global` 落 `<cache>/architecture/<projectId>/`（不自动探测切换） | 已定 |
+| ADR-007 | Provider 分发 | 独立 npm 包、独立 semver、专用 prefix 为主 + 全局兼容发现、CLI 显式安装、无运行期下载/伞包 | 已定 |
+| ADR-008 | Baseline 选择 | Baseline = 项目主工作区当前快照（manifestHash/commit 身份）；M4 支持 workspaceId 选 worktree | 已定 |
+| ADR-009 | AI 语义审查 | 复用 `ai.*` 非流式内部调用；仅 inferred/proposed；未配置 `semantic-review-unavailable`；`decision.*` 仅预筛 | 已定 |
+| ADR-010 | Hook 上下文注入 | 已落地 M3-07：`INJECTABLE_EVENTS` 白名单、默认关闭、预算裁剪、outbox 顺延、失败隔离 | 已完成 |
+| — | 网络盘 fallback | `architecture.cache.location: 'project' \| 'global'`（默认 `project`），显式设置、不自动探测；诊断 `wal-unreliable`/`cache-unwritable` 并提示切换 | 已定 |
 
-### 10.3 最终交付检查单（每里程碑与最终交付）
+### 10.3 已知限制与明确取舍
 
-逐项勾选并附证据路径（命令输出/测试报告/记录文件；不贴敏感原文）：
-
-- [ ] 当前仓库实现与设计差异说明（含冲突裁决：项目内索引库、init exclude、workspace 身份、无运行期下载、独立 npm Provider、里程碑收敛）。
-- [ ] 新增/修改模块列表（真实路径，新建/修改；无新顶层目录、无越界修改）。
-- [ ] 数据库迁移与回滚说明（WAI `PRAGMA user_version`、删建步骤、WAL/锁注意事项、无主库迁移）。
-- [ ] Provider 版本/能力清单（TS Provider 版本/protocolVersion/engines；多语言如交付；未安装/不兼容状态呈现；伞包不含 Provider 断言）。
-- [ ] 规则与知识模型清单（规则 ID/severity/enforcement/minimumEvidenceLevel/docRef；YAML schema；审批/例外语义）。
-- [ ] API / MCP 工具清单（REST 路径/方法/权限/错误码；MCP 服务/路径/5 工具/双 schema/路由对账）。
-- [ ] 测试结果（tsc 全命令、各包/web/Provider/CLI vitest 输出；失败项及解释）。
-- [ ] 性能基准（规模/耗时/内存/DB 大小/缓存命中/前端首屏；只记录不写死阈值）。
-- [ ] 安全检查（§9.6 结果；路径/symlink/命令注入/作用域/脱敏/privacy-scan）。
-- [ ] 活体验证记录（只读探针步骤与响应摘要；daemon 由用户手动启动；未碰真实凭据/超代仓）。
-- [ ] 未完成项与已知限制（可选 Hook 注入、Runtime Evidence、GitNexus 待核实、Build-aware/Tree-sitter 范围、子模块/嵌套仓、Antigravity 无 MCP 走 REST 等）。
-- [ ] 下一阶段建议（基于风险/基准，不擅自扩范围）。
-- [ ] 文档同步（ARCHITECTURE-DETAIL/DECISIONS/ARCHITECTURE/CLAUDE.md 按仓库归属；`docs/FEATURES.md` 保留；不新建并行权威文档）。
-- [ ] 仓库纪律自检（无 harness 名分支/`?? 'claude'`/`['claude','codex']`；web 复用共享基元、无裸 matchMedia、无新 EventSource、无原生 confirm/alert、无 `fixed inset-0`+createPortal、新增 useEffect 不直接调 API；源码 <800 行；无新顶层目录；不改 uploads；产物落 cwd；privacy-scan 通过）。
-
-### 10.4 已知限制与明确取舍（交付时如实列示）
-
-| 项 | 当前裁决 | 影响/后续 |
+| 项 | 当前裁决 | 影响 |
 |---|---|---|
-| Build-aware（构建/类型检查级）分析 | M1–M5 仅到 `static-semantic`；Provider manifest 预留 `build-aware` 等级，不调用项目 `tsc`/构建脚本，不隐式生成 `dist`；后续独立 Provider/显式模式评估 | 依赖构建产物才能解析的项目会标 `unresolved`/`insufficient-evidence`，不伪造 resolved |
-| Runtime Evidence | M5-07 可选；默认关闭；开启后必须独立来源/等级、显式授权并与静态证据分开展示；未交付时在 UI/API 标 N/A | 不把运行时观测混入静态结论；不阻塞 M5 验收 |
-| Tree-sitter / 通用 AST 回退 | 不引入 tree-sitter 作为 core/host 依赖；`builtin-basic` 只做轻量词法/正则级扫描；需要 AST 的语言由独立 Provider 包自带依赖（如 `web-tree-sitter`） | 非 TS 语言无 Provider 时仅基础扫描/`provider-missing`，不承诺语义边 |
-| Change Impact UI | M3 交付 `POST /impact` 与 `architecture_analyze_impact` MCP/REST；不单独建 Impact 页面，结果在 Overview/Review/Agent 调用中呈现；独立页面不设独立 URL | 用户无专门 Impact 视图；后续数据/反馈驱动再评估 |
-| Diff Treemap / 独立 Diff 页 | Workspaces 比较页提供差异分栏；不单独做 Diff Treemap 页；Composition 现有 Treemap/Sunburst/Matrix 不做 diff 着色 | 视觉化 diff 后续扩展 |
+| Build-aware（构建/类型检查级）分析 | 仅到 `static-semantic`；Provider manifest 预留 `build-aware` 等级，不调用项目 `tsc`/构建脚本，不隐式生成 `dist` | 依赖构建产物才能解析的项目会标 `unresolved`/`insufficient-evidence`，不伪造 resolved |
+| Runtime Evidence | 显式通道默认关闭；开启后 Agent/项目 token 只能提交待审提案，本机批准才进 active snapshot，来源/等级独立标记 | 不把运行时观测混入静态结论 |
+| Tree-sitter / 通用 AST 回退 | 不引入 tree-sitter 作为 core/host 依赖；`builtin-basic` 只做轻量词法/正则级扫描；需要 AST 的语言由独立 Provider 包自带依赖 | 非 TS 语言无 Provider 时仅基础扫描/`provider-missing`，不承诺语义边 |
+| Change Impact UI | 交付 `POST /impact` 与 `architecture_analyze_impact` MCP/REST；不单独建 Impact 页面，结果在 Overview/Review/Agent 调用中呈现 | 无专门 Impact 视图 |
+| Diff Treemap / 独立 Diff 页 | Workspaces 比较页提供差异分栏；不单独做 Diff Treemap 页；Composition 现有 Treemap/Sunburst/Matrix 不做 diff 着色 | 视觉化 diff 不在当前范围 |
 | Module Explorer | 合并进 Composition Inspector + Knowledge Review 模块详情，不单独建页 | 模块浏览经现有三视图完成 |
-| Agent Skill | 不单独交付 WAI 内置 skill；Agent 访问统一走 `weave-architecture` MCP（Antigravity 等无 MCP 面走 REST） | 不增加默认用户级 skill 安装面 |
-| Baseline 提升/任意 commit 对比 | Baseline 随主工作区下一次快照隐式更新；`promoteBaseline` 与任意 commit 对比列为后续扩展；M4 仅比较已索引 workspace/snapshot | 不能对未索引历史 commit 直接比较 |
-| SCIP / 多语言 / 工具 fixture 范围 | LSP/SCIP 适配以 mock server + 至少一个真 Provider 包 fixture 验收；SCIP 以 `.scip` 导入与版本证据验收，不承诺全语言覆盖；生态无 npm 包的系统工具只探测 `externalBins`/启动，不分发 | 未覆盖语言显示 degraded/missing 与原因，不伪装 available |
-| 子模块 / 嵌套仓库 | 基础扫描按父仓文件清单（不自动递归 git submodule 内部）；子模块目录作为包/目录边界；嵌套独立仓不重复索引，Provider 可按需报告 | 子模块内部符号不进入父项目基线；后续可加显式嵌套仓策略 |
+| Agent Skill | 内置 core skill `weave-architecture` 随架构工具分发；Agent 执行面仍走 `weave-architecture` MCP/REST | 不增加其他默认技能 |
+| Baseline 提升 / 任意 commit 对比 | Baseline 随主工作区下一次快照更新；M4 仅比较已索引 workspace/snapshot | 不能对未索引历史 commit 直接比较 |
+| SCIP / 多语言 / 工具 fixture 范围 | LSP/SCIP 适配以 mock server + 至少一个真 Provider 包 fixture 验收；SCIP 以 `.scip` 导入与版本证据验收；生态无 npm 包的系统工具只探测 `externalBins`/启动，不分发 | 未覆盖语言显示 degraded/missing 与原因 |
+| 子模块 / 嵌套仓库 | 基础扫描按父仓文件清单（不自动递归 git submodule 内部）；子模块目录作为包/目录边界；嵌套独立仓不重复索引 | 子模块内部符号不进入父项目基线 |
 | Provider checksum / 签名 | 记录 manifest/包 integrity（npm integrity 或 tarball 摘要）与诊断展示；不做独立签名体系/证书校验 | 供应链信任依赖 npm registry + 用户显式安装；不宣称已签名验证 |
-| 网络盘 WAL fallback | M1 诊断 `wal-unreliable`/`cache-unwritable`；缓存位置由 `architecture.cache.location`（默认 `project`，可选 `global` 落 `<cache>/architecture/<projectId>/`）显式控制，不自动探测/切换 | 网络盘上仍可能性能/锁异常，用户需自行切 `global`；只读项目切 global 后知识审批仍不可写 |
+| 网络盘 WAL fallback | 诊断 `wal-unreliable`/`cache-unwritable`；缓存位置由 `architecture.cache.location` 显式控制，不自动探测/切换 | 网络盘上仍可能性能/锁异常，用户需自行切 `global` |
 
 ---
 
-## 11. 后续里程碑 M6：代码探索与 codegraph 替代（待前序收尾后启动）
+## 11. 后续里程碑 M6：代码探索与 codegraph 替代
 
-**用户裁决（2026-12-23）**：将「参考 codegraph、调研分析并最终替换现有 codegraph」列入计划，但排在当前前序内容收尾之后；目标是最终用 WAI 原生能力替代 codegraph，而不是长期保留两套索引。
-
-**启动门槛（前序全部收尾后）**：
-
-- WAI M0–M5 核心实现与回归稳定；
-- Graph Projection（PR-1/PR-2）、Sigma 架构图（PR-3）已落地；
-- PR-4（GraphPatch、IndexedDB/LRU、Worker 布局、低配/WebGL 基准、许可证/SBOM CI）完成；
-- M5-09 桌面/移动真实浏览器验收、M3-07 TUI hook 注入验收完成；
-- 未跟踪基线产物（`WAI-M0-Baseline.json` / `WAI-M0-Baseline.md` / `wai-bench-2026-12-22.json`）决定提交/归档/忽略。
+**用户裁决（2026-12-23）**：参考 codegraph，调研分析并最终用 WAI 原生能力替换现有 codegraph，而不是长期保留两套索引。**前置已收尾**：M0–M5、PR-1~PR-4、M7 均已落地，基线产物已移除；M6-01 审计已完成，当前待办 = **M6-02 方案确认**后进入实施。
 
 **调研范围（只读审计先行，不直接抄 codegraph 代码）**：
 
-1. 核实当前 codegraph 的版本、许可证、依赖与索引格式（许可证/合规先于实现，参考算法与数据模型不复制源码）。
-2. 能力清单对照：多语言覆盖（当前 30+ AST）、符号/调用边、`codegraph_explore` 一次性返回源码 + callers/callees + 调用路径 + blast radius、文件 watcher/增量刷新、缓存与资源占用、MCP 工具形态与调用体验、性能边界。
-3. 与 WAI 现状差距：语言 Provider 覆盖、调用图查询、源码片段读取能力、调用路径遍历、实时/增量刷新、单机/daemon 运行形态、权限与作用域、性能/低配表现。
-4. 选型结论：优先扩展 WAI 原生 Provider + 图查询 + MCP 工具；对外部工具仅在有合规许可与明确收益时评估适配器，不作为最终依赖。输出调研报告到 `docs/plan/wai-codegraph-replacement.md`（或用户指定落点）。
-5. Provider 架构偏差一并收敛（用户裁决 2026-12-23）：服务器内 TS/JS 硬编码分支（`pipeline.supportedByBuiltin` 等）逐步收敛为 Provider 能力声明/优先级路由，`builtin-basic` 保留为声明式 syntax 兜底；不得借此把更多语言解析塞回 server。
+1. 核实当前 codegraph 的版本、许可证、依赖与索引格式（参考算法与数据模型，不复制源码）。
+2. 能力清单对照：多语言覆盖、符号/调用边、源码 + callers/callees + 调用路径 + blast radius、增量刷新、缓存与资源占用、MCP 工具形态与性能边界。
+3. 与 WAI 现状差距：语言 Provider 覆盖、调用图查询、源码片段读取、调用路径遍历、增量刷新、权限作用域与低配表现。
+4. 选型结论：优先扩展 WAI 原生 Provider + 图查询 + MCP 工具；不引入外部工具作为最终依赖。审计与方案落 `docs/plan/wai-codegraph-replacement.md`。
+5. Provider 架构偏差一并收敛（M6-08）：移除服务器内 TS/JS 硬编码分支，改为 Provider manifest 能力声明/优先级路由，`builtin-basic` 保留声明式 syntax 兜底；不得把更多语言解析塞回 server。
 
-**WBS 草案**：
+**WBS**：
 
-| 编号 | 工作项 | 依赖 | 验收 |
+| 编号 | 工作项 | 依赖 | 状态/验收 |
 |---|---|---|---|
-| WAI-M6-01 | codegraph 能力/性能/许可证只读审计与调研报告 | 启动门槛全部完成 | 记录版本/许可证/依赖/能力矩阵/已知限制/实测数据；不修改产品行为 |
+| WAI-M6-01 | codegraph 能力/性能/许可证只读审计与调研报告 | — | ✅ 已完成（`docs/plan/wai-codegraph-replacement.md`） |
 | WAI-M6-02 | WAI 差距分析与替代架构方案评审（数据模型、调用图、源码检索、增量策略、MCP 契约） | M6-01 | 方案经用户确认；不新增第二事实源；不引入不合规依赖 |
 | WAI-M6-03 | 调用图与代码探索查询能力（symbol source slice、callers/callees、call path、blast radius、evidence 关联） | M6-02 | 真实仓验证：输入符号/文件可返回源码 + 调用关系 + 路径 + 影响；未解析/不确定结果如实标注 |
-| WAI-M6-04 | 探索面增量刷新与缓存策略（复用 GraphPatch/PR-4 机制，按需/事件驱动，不破坏现有懒索引模型） | M6-03 | 变更后查询结果及时更新；缓存可重建；不成为第二事实源；性能基准记录 |
-| WAI-M6-05 | 语言 Provider 覆盖扩展与优先级评估（至少覆盖当前 codegraph 在目标仓库使用的语言；其余按需/显式安装） | M6-02 | 未覆盖语言显示 degraded/missing 与原因；Provider 可独立安装/升级/禁用 |
+| WAI-M6-04 | 探索面增量刷新与缓存策略（复用现有快照/GraphPatch/防抖 autoIndex 事件链，按需/事件驱动，不建第二事实源） | M6-03 | 变更后查询结果及时更新；缓存可重建；性能基准记录 |
+| WAI-M6-05 | 语言 Provider 覆盖扩展与优先级评估（至少覆盖目标仓库实际使用语言；其余按需/显式安装） | M6-02 | 未覆盖语言显示 degraded/missing 与原因；Provider 可独立安装/升级/禁用 |
 | WAI-M6-06 | MCP/CLI 探索工具对齐与性能验收（`architecture_explore` 类工具、REST、分页/限额、只读安全） | M6-03/04/05 | 工具契约与测试；对照 codegraph 常用场景不降级；低配机器记录基准 |
 | WAI-M6-07 | 并行运行对照与切换收尾（WAI 与 codegraph 双跑对照、差异清单、回退开关、下线清单） | M6-06 | 用户确认通过后移除对 codegraph 的工作流依赖（本地 `.codegraph` 索引与 MCP 配置由用户确认清理）；文档与默认配置同步更新 |
 | WAI-M6-08 | Provider 架构偏差收敛（移除 server 内语言硬编码，manifest 驱动语言/扩展名/优先级路由，builtin-basic 保持声明式 syntax 兜底） | M6-02、M6-05 | server/pipeline 不再写 TS/JS 判断；Provider 不可用/越界状态如实标 degraded；既有 TS/JS 行为与证据等级不倒退 |
 
-**非目标（本阶段暂不做）**：不在前序未收尾时提前启动 M6；不复制 codegraph 源码；不引入与许可证不相容的依赖；不因此破坏 WAI 现有 Graph Projection/治理/架构图边界。
+**非目标**：不复制 codegraph 源码；不引入与许可证不相容的依赖；不破坏 WAI 现有 Graph Projection/治理/架构图边界。
 
 **最终验收目标**：在目标真实仓库上，WAI 能提供 codegraph 的核心代码探索能力（源码上下文、符号/调用关系、调用路径、影响面与证据查询），并具备可接受的增量刷新与低配性能；经用户确认后下线 codegraph 工作流依赖。
 
@@ -1922,8 +1892,8 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 2. **Agent 只提案、用户审批**：MCP/CLI/skill 只能把候选证据写成「待审提案」，不直接进 `evidence`；用户必须在 dashboard 内逐条（或勾选批量）批准才写入 active snapshot，拒绝则丢弃。审批动作只认本机令牌（项目 Bearer token 只可提议/查询，不可批准）；批准/拒绝记录提案人、会话、时间、理由，便于追溯。
 3. **字段结构化，不让用户猜**：面板与提案工具都提供字段说明、候选项和示例——`subjectRef` 从当前模块/符号/文件/包候选选择（或手输），`predicate` 给出常用预设（`runtime-observed`、`runtime-entrypoint`、`runtime-calls`、`runtime-config`、`runtime-boundary` 等）并允许自定义，`objectRef` 可空，`location` 提示为 `命令/环境/日志/URL`，`confidence` 展示 0–1 含义，提交前预览 JSON。原始表单保留给高级用户但不作为默认入口。
 4. **Skill 随架构工具分发**：新增内置核心 skill `weave-architecture`（放 `core-skills`，与 `weave-user-guide` 同机制，`weave.json` 声明 `targets`），并让 `POST /projects/:id/mcp/builtin` 安装 `weave-architecture` 时同步提示/提供项目级 skill 集成（或由 toolkit 按项目启用）；skill 说明完整工作流：先读 `architecture_overview`/`architecture_change_context`/`architecture_evidence`，再逐条向用户提问确认架构方向、边界、约定、运行时行为，整理成候选证据/规则提案，经用户确认后提交待审，不自动批准、不把猜测写进规则。支持 Claude/Codex/Antigravity 目标（按 `weave.json` 配置）。
-5. **MCP 交互方式**：以「skill 提问 + dashboard 待审卡片」为主——skill 提问在所有 harness 可用；MCP 工具保持无状态、可测试、可审计；若宿主支持 MCP elicitation 可作为可选加速层，但不得作为唯一路径。MCP 返回 `proposalId` 与 dashboard 链接/提示，前端经 SSE `invalidate` 实时出现待审卡片。
-6. **可选规则确认**：与架构方向/细节规则相关的回答，可经同一待审流程生成 `status:'proposed'` 的 knowledge 提案（规则/模块/契约），用户批准后才生效，保持「未批准提案不是生效规则」口径。
+5. **MCP 交互方式**：以「skill 提问 + dashboard 待审卡片」为主——skill 提问在所有 harness 可用；MCP 工具保持无状态、可测试、可审计；MCP 返回 `proposalId` 与 dashboard 提示，前端经 SSE `invalidate` 实时出现待审卡片。
+6. **规则确认**：与架构方向/细节规则相关的回答，可经同一待审流程生成 `status:'proposed'` 的 knowledge 提案（规则/模块/契约），用户批准后才生效，保持「未批准提案不是生效规则」口径。
 
 ### 12.2 评估：架构图实时修改状态高亮
 
@@ -1933,8 +1903,8 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 
 1. **事件驱动，不加全仓文件 watcher**：复用现有 hook 事件流（`PostToolUse` 的写入/编辑工具、`file_path`/`notebook_path`）作为「正在被更新的代码」信号；由 ArchitectureService 把相对文件路径映射到 approved module（`module:<id>`）或 package 分组（`unmapped:<package>`），经既有 DataBus 发临时 `architectureActivity` push 帧（不落库、不写快照、不触发重索引）。单条事件只做 TTL 高亮，不阻塞 hook 主链，失败隔离。
 2. **前端脉冲高亮**：Sigma 渲染器新增脉冲节点集合（`GraphRenderer.setFlash`），约 2.5–3s 内闪烁强调（放大、亮色、强制标签），同节点重复事件合并计时；表格视图对应行同步高亮；顶部范围条显示最近更新时间/文件名。事件里带 `projectId/filePath/nodeId/at`，前端按项目过滤；节点尚未加载时仅更新提示，切到该节点或刷新后可见。
-3. **外部编辑器/磁盘改动**：不默认全局 watch；后续可选「手动刷新/tab 聚焦时读 git dirty 或增量索引 diff，把变更模块高亮」或按需开启的轻量 watcher（仅 SSE 有人看时、防抖、可关闭），作为 opt-in 能力，不破坏低配与无常驻 watcher 约束。
-4. **与 GraphPatch 协同**：快照重建后应用 GraphPatch 的节点变更也可触发一次短暂闪烁（区分「写入中」与「已更新」两种状态色/动效），但不得伪造实时性；无事件时不高亮。
+3. **外部编辑器/磁盘改动**：不在计划内——无 watch 时读 git status/manifest diff 非实时且违背无自动工作/低配约束；现有 stale 徽标提示未索引改动，重建后 GraphPatch 闪烁标出变更节点。
+4. **与 GraphPatch 协同**：快照重建后应用 GraphPatch 的节点变更触发一次短暂闪烁（范围摘要显示「已更新 N 个节点」），无事件时不高亮。
 
 ### 12.3 WBS
 
@@ -1947,9 +1917,29 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 | WAI-M7-05 | M7 验收与文档同步（只读探针、权限/审计/隐私检查、DECISIONS/CHANGELOG/ARCHITECTURE-DETAIL/CLAUDE 同步） | M7-01..04 | 全闸绿；记录未覆盖限制 |
 | WAI-M7-06 | 后端架构修改活动流（hook 事件提取 edited file → module/package 映射 → DataBus `architectureActivity` 临时 push，限流/TTL/失败隔离，不落库） | 无 | 单测覆盖路径映射/非法路径/非写事件忽略/无入口安全；不阻塞 ingest；既有 hook 测试回归 |
 | WAI-M7-07 | 架构图脉冲高亮（Sigma `setFlash` + GraphRenderer 接口、表格行高亮、范围条最近更新提示、TTL 清理、项目过滤） | M7-06 | 单测/组件锚点；桌面/移动活体探针无 pageerror；无 WebGL 回落表格仍高亮；重复事件合并 |
-| WAI-M7-08 | 可选外部改动高亮与 GraphPatch 更新闪烁（git dirty/增量 diff 手动刷新高亮、GraphPatch 变更节点短暂闪烁） | M7-07 | 手动刷新/重建后可见；无 watch 常驻；可关闭、无性能回退 |
+| WAI-M7-08 | GraphPatch 更新闪烁（快照重建后应用差量的变更节点短暂脉冲，3s TTL） | M7-07 | 重建/手动刷新后可见；无 watch 常驻；无性能回退 |
+| WAI-M7-09 | 架构索引触发策略（进入页面不自动索引，仅手动；后端 hook 写入事件按项目分批防抖触发增量重建，`autoIndex.delayMs` 可配，忙碌保留批次重试） | M7-06 | 读页面不建快照；一批编辑只触发一次增量；关闭自动索引不构建；既有索引只复用/重解析变更文件；设置页可配开关与延迟 |
 
-**非目标**：不做全仓常驻源文件 watcher；不让 agent 自动批准/自动改写生效规则；不把 Runtime Evidence 混入静态证据等级；不要求所有 harness 支持 MCP elicitation。
+**非目标**：不做全仓常驻源文件 watcher；不让 agent 自动批准/自动改写生效规则；不把 Runtime Evidence 混入静态证据等级。
+
+**已落地（2026-12-23）**：M7-01（schema v6 提案表 + 审批 API）、M7-02（结构化表单 + 待审卡片）、M7-03（MCP propose/list 共 14 工具）、M7-04（内置 `weave-architecture` skill + 安装架构 MCP 时联动启用）、M7-05（文档/回归收口）、M7-06/M7-07（hook 编辑活动 → SSE push → Sigma/表格实时高亮）、M7-08（GraphPatch 变更节点闪烁）、M7-09（进入页面不自动索引；手动 + 后端事件驱动防抖 autoIndex）。
+
+---
+
+## 13. 后续扩展实施条件（非当前计划，触发后另立 WBS）
+
+以下事项均不排期、不进入当前计划；只有满足「启动条件」才另立 WBS 与验收，不在日常改动中顺手扩范围。
+
+| 扩展项 | 启动条件（何时才立项） | 实施前置 / 落点约束 |
+|---|---|---|
+| Build-aware / 构建产物级分析 | 出现必须依赖 `tsc`/构建产物才能解析的真实项目需求，且用户接受显式授权构建命令 | Provider manifest `build-aware` 等级 + opt-in 命令白名单/超时/隔离；不默认调用项目 scripts、不隐式生成 `dist`；证据等级如实标注 |
+| Change Impact 独立 UI | 用户反馈现有 Overview/Review/Agent 调用不足以决策影响面 | 后端 `POST /impact` 已存在；仅补前端路由/卡片与移动端表格回落，不新造后端事实源 |
+| Diff Treemap / 独立 Diff 页 | Workspaces 比较与 Composition 现有 Treemap/Sunburst/Matrix 无法满足差异浏览需求 | 先定义 diff 数据语义与大树预算；复用 Workspaces 比较数据，不改现有 API 契约 |
+| Baseline 提升 / 任意 commit 对比 | 用户需要直接比较未索引历史 commit 或显式切换 baseline | 先设计按 commit 的只读 git 对象快照 + 保留/GC 身份 + API/UI；当前 M4 仅比较已索引 workspace/snapshot |
+| 子模块 / 嵌套仓库索引 | 目标项目依赖 submodule 内部符号做架构分析 | 显式仓库边界配置 + 递归扫描上限 + `workspace_id` 隔离；不默认递归 git submodule |
+| Provider 独立发布 tag/CI 与 registry 镜像 | 首个外部语言 Provider 准备对外发布 | 独立 semver/tag/发布 workflow + npm integrity 校验 + 诊断版本矩阵；Provider 不进伞包 |
+| Tree-sitter / 通用 AST 回退 | 多种未覆盖语言都需要 AST 且无可用 Provider 包 | 由独立 Provider 包自带依赖（不进 core/host）；复用现有 manifest/protocol；`builtin-basic` 保持轻量语法兜底 |
+| 外部编辑器实时同步 | 用户明确提出外部 IDE/磁盘改动需实时同步且接受 opt-in watcher 的资源约束 | 仅架构启用 + 有 SSE 订阅者时监听、防抖、可关闭、复用 `editedFile` 事件链；不做 git 轮询 |
 
 ---
 
@@ -1969,7 +1959,7 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 | §46–48/§53 | 13 阶段流水线、watcher 触发、资源硬限 | M1 六段流水线；无 watcher（gitStamp+30s TTL+内容 hash）；资源硬限 M1 只做超时/并发/输出上限/上限常量，Windows Job 硬限后续可选 |
 | §56–61 | M1 同时 LSP/SCIP/AST/多 Worktree；M5 才 UI | M1 基础设施+基础扫描+TS Provider 包；M1.5 可选 LSP/SCIP；M2 治理+首版 UI；M3 MCP/影响/AI；M4 Worktree；M5 Map/Health/check/多语言 |
 | §67 | GitNexus 链接视为事实 | 离线未核实 URL/license；不进关键路径；ADR-001 先核实（外部只读 CLI Provider 或参考算法） |
-| 附录 C | 通用交付清单 | 本文 §10.3 更细化，含测试隔离/活体探针/无假数据/纪律自检 |
+| 附录 C | 通用交付清单 | 以本文 §10.1/§10.2 与 CLAUDE.md 工程纪律为准 |
 
 ## 附录 B：快速索引
 
@@ -1980,7 +1970,7 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 - **接口**：§5.1 REST 总表、§5.2 MCP 工具、§5.3 CLI、§5.4 SSE。
 - **UI**：§6.1–6.7（组件/视图/复用/响应式/i18n/性能/状态）。
 - **init**：§7.1/7.2。
-- **WBS/验收**：§8.1–8.7、§9.1–9.10、§10.1–10.4。
+- **WBS/验收**：§8.1–8.7、§9.1–9.10、§10.1–10.3、§13（非计划扩展条件）。
 - **关键常量**：`WAI_PROVIDER_PROTOCOL_VERSION=1`、`KNOWLEDGE_STATUSES` 5 态、`ANALYSIS_LEVELS` 4 级、`PROVIDER_STATUSES` 6 态；`MAX_INDEX_FILES=300_000`、`MAX_INDEX_FILE_BYTES=1_048_576`（基础）/Provider `2_097_152`、`maxMessageBytes=8MiB`、`maxFilesPerRequest=200`（批默认 50）、`maxSymbolsPerFile=5000`、`maxEdgesPerFile=10000`、`maxProgramFiles=5000`、`maxProgramBytes=64MiB`、`analysisCacheMaxBytes=256MiB`、`TTL=30s`、`idleExit=60s`、`retainReadyPerScope=2`（active 例外 ≤3）、`failed/building 24h`。
 - **设置键**：`architecture.enabled`、`architecture.cache.location`、`architecture.cache.analysisMaxBytes`、`architecture.providers.{extraPaths,extraPackages,disabled}`、`architecture.semanticReview.{enabled,sendSourceSnippets,maxCharsPerFile,maxFilesPerRun,maxCharsPerRun,timeoutMs,maxRunsPerHour,cacheTtlMs,promptVersion}`、`architecture.hookContext.{enabled,maxChars}`。
 - **文件落点**：项目缓存 `<project>/.weave/architecture/cache/architecture.sqlite`（默认）；设置 `architecture.cache.location='global'` 时 `<cache>/architecture/<projectId>/architecture.sqlite`；项目知识 `<project>/.weave/architecture/*.yaml`；Provider 安装 `<data>/architecture/providers/`；Provider 运行租约 `<cache>/architecture/provider-leases.json`。

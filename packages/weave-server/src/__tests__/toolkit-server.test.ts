@@ -114,6 +114,7 @@ describe('daemon /toolkit routes', () => {
       'residue-sweep',
       'scope-discipline',
       'state-accuracy',
+      'weave-architecture',
       'weave-launch',
       'weave-notify',
       'weave-orchestration',

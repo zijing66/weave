@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 5;
+export const ARCHITECTURE_SCHEMA_VERSION = 6;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -369,6 +369,29 @@ CREATE TABLE IF NOT EXISTS graph_projection_metrics (
 );
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V6 = `
+CREATE TABLE IF NOT EXISTS runtime_evidence_proposals (
+  proposal_id          TEXT PRIMARY KEY CHECK (length(proposal_id) = 36),
+  subject_ref          TEXT NOT NULL CHECK (length(subject_ref) > 0),
+  predicate            TEXT NOT NULL CHECK (length(predicate) > 0),
+  object_ref           TEXT,
+  evidence_location    TEXT,
+  confidence           REAL NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
+  rationale            TEXT NOT NULL DEFAULT '',
+  source_session_id    TEXT,
+  source_harness       TEXT,
+  created_by           TEXT NOT NULL,
+  status               TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  created_at           TEXT NOT NULL,
+  decided_at           TEXT,
+  decided_by           TEXT,
+  decision_reason      TEXT,
+  approved_evidence_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_evidence_proposals_status
+  ON runtime_evidence_proposals(status, created_at);
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -386,6 +409,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 3) db.exec(ARCHITECTURE_SCHEMA_SQL_V3);
     if (version < 4) db.exec(ARCHITECTURE_SCHEMA_SQL_V4);
     if (version < 5) db.exec(ARCHITECTURE_SCHEMA_SQL_V5);
+    if (version < 6) db.exec(ARCHITECTURE_SCHEMA_SQL_V6);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

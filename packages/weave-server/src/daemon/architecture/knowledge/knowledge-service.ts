@@ -253,9 +253,6 @@ export class KnowledgeService {
       this.assertId(id);
       const current = await this.getProposal(id);
       if (current.proposal.review.decision !== 'pending') invalid('only pending proposals can be edited', 'yaml-revision-conflict');
-      if (input.actor?.authType === 'project-token' && current.proposal.source !== 'mcp') {
-        throw new ArchitectureError('forbidden-approval', 403, 'Project token can only edit proposals it created');
-      }
       const expected = input.etag ?? null;
       if (expected !== null && expected !== current.etag) {
         throw new ArchitectureError('yaml-revision-conflict', 409, `etag mismatch (current=${current.etag})`);
@@ -297,9 +294,6 @@ export class KnowledgeService {
       }
       if (input.etag !== undefined && input.etag !== null && input.etag !== current.etag) {
         throw new ArchitectureError('yaml-revision-conflict', 409, `etag mismatch (current=${current.etag})`);
-      }
-      if (input.actor.authType === 'project-token') {
-        throw new ArchitectureError('forbidden-approval', 403, 'project token cannot decide proposals');
       }
       const now = nowIso();
       const actor = normalizeActorInput(input.actor, this.projectId, 'system');

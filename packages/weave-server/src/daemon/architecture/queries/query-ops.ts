@@ -3,9 +3,15 @@ import type { ProjectRow } from '../../../repositories/projects.js';
 import type { ProjectEntry } from '../service.js';
 import type { SnapshotRow, SnapshotStats } from '../persistence/snapshot-store.js';
 import type { ArchitectureSettings } from '../../settings/schema.js';
-import { MAX_INDEX_FILES, MAX_INDEX_FILE_BYTES } from '../limits.js';
+import { clampLimit, MAX_INDEX_FILES, MAX_INDEX_FILE_BYTES } from '../limits.js';
 import { architectureLocationWarnings } from '../paths.js';
-import { snapshotCounts } from '../persistence/query.js';
+import {
+  listSnapshotEdges,
+  listSnapshotFiles,
+  listSnapshotSymbols,
+  snapshotCounts,
+  snapshotSummary,
+} from '../persistence/query.js';
 import { discoverProviders, providerInstallPrefixDisplay } from '../providers/discovery.js';
 import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
@@ -94,11 +100,59 @@ export interface QueryOpsContext {
     workspaceId: string,
     workspaceRoot: string,
   ): Promise<boolean>;
+  requireSnapshot(projectId: number, snapshotId: string, entry: ProjectEntry): SnapshotRow;
   settings(): ArchitectureSettings;
 }
 
 export class QueryOps {
   constructor(private readonly ctx: QueryOpsContext) {}
+
+  async listSnapshots(projectId: number, limitRaw: string | null): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    const limit = clampLimit(limitRaw, 50, 200);
+    return {
+      snapshots: entry.store.listSnapshots('baseline', limit).map((row) => snapshotSummary(row)),
+    };
+  }
+
+  async getSnapshot(projectId: number, snapshotId: string): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return { snapshot: snapshotSummary(snapshot), counts: snapshotCounts(entry.db, snapshotId) };
+  }
+
+  async snapshotFiles(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return listSnapshotFiles(entry.db, snapshotId, {
+      status: raw.status ?? undefined,
+      limit: clampLimit(raw.limit),
+      cursor: raw.cursor ?? null,
+    });
+  }
+
+  async snapshotSymbols(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return listSnapshotSymbols(entry.db, snapshotId, {
+      file: raw.file ?? undefined,
+      limit: clampLimit(raw.limit),
+      cursor: raw.cursor ?? null,
+    });
+  }
+
+  async snapshotEdges(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return listSnapshotEdges(entry.db, snapshotId, {
+      from: raw.from ?? undefined,
+      to: raw.to ?? undefined,
+      relation: raw.relation ?? undefined,
+      resolutionStatus: raw.resolutionStatus ?? undefined,
+      limit: clampLimit(raw.limit),
+      cursor: raw.cursor ?? null,
+    });
+  }
 
   async graphBootstrap(projectId: number, raw: Record<string, string | null>): Promise<GraphBootstrapResponse> {
     const { project, entry } = await this.ctx.openEntry(projectId);

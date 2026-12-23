@@ -7,7 +7,6 @@ import type { DataBus } from '../data-bus.js';
 import type { HookEventBus } from '../../hooks/bus.js';
 import { readDaemonSettingsSync } from '../settings.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../settings/schema.js';
-import { gitStamp } from '../project-git-meta.js';
 import { clampLimit } from './limits.js';
 import {
   ensureArchitectureCacheDir,
@@ -19,20 +18,13 @@ import { openArchitectureDatabase } from './persistence/database.js';
 import { ArchitectureAnalysisCache } from './persistence/analysis-cache.js';
 import { ArchitectureSnapshotStore, type SnapshotRow } from './persistence/snapshot-store.js';
 import { WriteQueue } from './persistence/writer.js';
-import {
-  listSnapshotEdges,
-  listSnapshotFiles,
-  listSnapshotSymbols,
-  queryEvidence,
-  searchSymbols,
-  snapshotCounts,
-  snapshotSummary,
-} from './persistence/query.js';
+import { queryEvidence, searchSymbols } from './persistence/query.js';
 import {
   architectureConfigHash,
   buildArchitectureSnapshot,
   type PipelineResult,
 } from './index/pipeline.js';
+import { workspaceGitStamp } from './index/discover.js';
 import { discoverProviders, resetDiscoveryCache } from './providers/discovery.js';
 import { providerSetHashOf } from './providers/provider-set.js';
 import { ProviderDevWatcher } from './providers/dev-watch.js';
@@ -49,7 +41,8 @@ import { buildChangeContext } from './intelligence/change-context.js';
 import { buildStaticImpact, type StaticImpactInput } from './intelligence/impact.js';
 import { SemanticReviewManager } from './intelligence/semantic-review.js';
 import { readAiKey } from '../ai-config.js';
-import { groupOfDependencyFile } from './graph-grouping.js';
+import { ArchitectureActivityPublisher, relativeProjectFile } from './activity.js';
+import { ArchitectureAutoIndexScheduler } from './auto-index.js';
 
 export { ArchitectureError } from './service-errors.js';
 
@@ -97,6 +90,8 @@ export class ArchitectureService {
   readonly queries: QueryOps;
   private readonly entries = new Map<number, ProjectEntry>();
   private readonly providerWatch: ProviderDevWatcher;
+  private readonly activity: ArchitectureActivityPublisher;
+  private readonly autoIndex: ArchitectureAutoIndexScheduler;
   private unsubscribeHookBus: (() => void) | null = null;
   private closed = false;
   private decisionModel: ArchitectureServiceDeps['decisionModel'];
@@ -104,6 +99,17 @@ export class ArchitectureService {
   constructor(private readonly deps: ArchitectureServiceDeps) {
     this.decisionModel = deps.decisionModel;
     this.providerWatch = new ProviderDevWatcher({ onReload: () => this.onProviderCodeChanged() });
+    this.activity = new ArchitectureActivityPublisher({
+      isEnabled: () => this.isEnabled(),
+      hasSubscribers: () => this.deps.dataBus?.hasSubscribers() === true,
+      getEntry: (projectId) => this.entries.get(projectId),
+      getProject: (projectId) => this.deps.projects.getById(projectId),
+      emit: (frame) => this.deps.dataBus?.emit(frame),
+    });
+    this.autoIndex = new ArchitectureAutoIndexScheduler({
+      config: () => this.settings().autoIndex ?? { enabled: true, delayMs: 3000 },
+      onFlush: (projectId, changedFiles) => this.onAutoIndexFlush(projectId, changedFiles),
+    });
     this.workspaceOps = new WorkspaceOps({
       openEntry: (projectId) => this.openEntry(projectId),
       resolveWorkspace: (project, entry, ref) => this.resolveWorkspace(project, entry, ref),
@@ -124,13 +130,17 @@ export class ArchitectureService {
       inflightOf: (entry, workspaceId) => this.inflightOf(entry, workspaceId),
       isStale: (project, entry, active, workspaceId, workspaceRoot) =>
         this.isStale(project, entry, active, workspaceId, workspaceRoot),
+      requireSnapshot: (projectId, snapshotId, entry) => this.requireSnapshot(projectId, snapshotId, entry),
       settings: () => this.settings(),
     });
     if (deps.hookBus) {
       this.unsubscribeHookBus = deps.hookBus.subscribe((msg) => {
-        if (msg.kind !== 'event.ingested') return;
+        if (msg.kind !== 'event.ingested' || !msg.editedFile) return;
         this.markDirty(msg.projectId);
-        if (msg.editedFile) void this.publishFileActivity(msg.projectId, msg.editedFile);
+        void this.activity.publish(msg.projectId, msg.editedFile);
+        const project = this.deps.projects.getById(msg.projectId);
+        const rel = project ? relativeProjectFile(project.path, msg.editedFile) : null;
+        if (rel) this.autoIndex.record(msg.projectId, rel);
       });
     }
   }
@@ -237,47 +247,35 @@ export class ArchitectureService {
     this.deps.dataBus?.emit({ key: 'architecture', projectPath });
   }
 
-  private readonly activityAt = new Map<string, number>();
-
-  private async publishFileActivity(projectId: number, filePath: string): Promise<void> {
-    try {
-      const dataBus = this.deps.dataBus;
-      if (!this.isEnabled() || !dataBus?.hasSubscribers()) return;
-      const entry = this.entries.get(projectId);
-      if (!entry) return;
-      const project = this.deps.projects.getById(projectId);
-      if (!project) return;
-      const abs = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(project.path, filePath);
-      const rel = path.relative(path.resolve(project.path), abs).split(path.sep).join('/');
-      if (!rel || rel.startsWith('../') || path.isAbsolute(rel)) return;
-      const active = entry.store.activeSnapshot('baseline');
-      if (!active) return;
-      const present = entry.db
-        .prepare("SELECT 1 AS ok FROM snapshot_files WHERE snapshot_id = ? AND file_path = ? AND file_status = 'present' LIMIT 1")
-        .get(active.snapshot_id, rel);
-      if (!present) return;
-      const now = Date.now();
-      const throttleKey = `${projectId}:${rel}`;
-      if (now - (this.activityAt.get(throttleKey) ?? 0) < 250) return;
-      if (this.activityAt.size > 1000) this.activityAt.clear();
-      this.activityAt.set(throttleKey, now);
-      const modules = (await entry.knowledge.listModules('approved')).items;
-      const group = groupOfDependencyFile(rel, modules, 'module');
-      dataBus.emit({
-        key: 'architectureActivity',
-        projectPath: project.path,
-        payload: {
-          projectId,
-          filePath: rel,
-          nodeId: group.id,
-          nodeName: group.name,
-          nodeKind: group.kind,
-          at: new Date(now).toISOString(),
-        },
-      });
-    } catch {
-      /* best-effort activity highlight */
+  private onAutoIndexFlush(projectId: number, changedFiles: readonly string[]): boolean {
+    if (this.closed || !this.isEnabled()) return true;
+    const project = this.deps.projects.getById(projectId);
+    if (!project || project.archivedAt) return true;
+    const entry = this.entries.get(projectId);
+    if (entry) {
+      if (!entry.store.activeSnapshot('baseline')) return true;
+      if (this.inflightOf(entry, 'baseline')) return false;
+      try {
+        this.startBuild(project, entry, 'incremental', 'baseline', project.path, { changedFiles });
+        return true;
+      } catch {
+        return false;
+      }
     }
+    const paths = resolveArchitectureCachePaths(project.path, projectId, this.settings());
+    if (!existsSync(paths.dbPath)) return true;
+    void this.openEntry(projectId)
+      .then(({ project: openedProject, entry: openedEntry }) => {
+        if (this.closed || !this.isEnabled() || this.inflightOf(openedEntry, 'baseline')) return;
+        if (!openedEntry.store.activeSnapshot('baseline')) return;
+        try {
+          this.startBuild(openedProject, openedEntry, 'incremental', 'baseline', openedProject.path, { changedFiles });
+        } catch {
+          /* another process holds the project lock */
+        }
+      })
+      .catch(() => undefined);
+    return true;
   }
 
   private inflightOf(entry: ProjectEntry, workspaceId: string): InflightBuild | null {
@@ -301,6 +299,7 @@ export class ArchitectureService {
     mode: 'incremental' | 'full',
     workspaceId = 'baseline',
     workspaceRoot = project.path,
+    discovery: { changedFiles?: readonly string[]; refresh?: boolean } = {},
   ): InflightBuild {
     const existing = this.inflightOf(entry, workspaceId);
     if (existing) return existing;
@@ -330,6 +329,8 @@ export class ArchitectureService {
       settings,
       snapshotId,
       mode,
+      changedFiles: discovery.changedFiles,
+      refreshDiscovery: discovery.refresh ?? discovery.changedFiles === undefined,
       signal: abort.signal,
       onProgress: (p) => {
         const now = Date.now();
@@ -380,31 +381,18 @@ export class ArchitectureService {
     const discovery = await discoverProviders(settings.providers);
     if (active.provider_set_hash !== providerSetHashOf(discovery.validated)) return true;
     if (active.config_hash !== architectureConfigHash(settings)) return true;
-    const stamp = await gitStamp(workspaceRoot);
+    const stamp = await workspaceGitStamp(workspaceRoot);
     const ws = entry.store.getWorkspace(workspaceId);
-    if ((ws?.last_git_stamp ?? null) !== stamp) return true;
-    if (ws?.last_checked_at) {
-      const checked = Date.parse(ws.last_checked_at);
-      if (Number.isFinite(checked) && Date.now() - checked > 30_000) return true;
-    }
-    return false;
+    return (ws?.last_git_stamp ?? null) !== stamp;
   }
 
   private async lazyMaybe(
-    project: ProjectRow,
-    entry: ProjectEntry,
-    workspaceId = 'baseline',
-    workspaceRoot = project.path,
+    _project: ProjectRow,
+    _entry: ProjectEntry,
+    _workspaceId = 'baseline',
+    _workspaceRoot = '',
   ): Promise<void> {
-    if (this.inflightOf(entry, workspaceId)) return;
-    const active = entry.store.activeSnapshot(workspaceId);
-    if (!active || (await this.isStale(project, entry, active, workspaceId, workspaceRoot))) {
-      try {
-        this.startBuild(project, entry, 'incremental', workspaceId, workspaceRoot);
-      } catch {
-        /* another process holds the project lock; leave status as-is */
-      }
-    }
+    /* Reads never trigger indexing; manual reindex or event-driven autoIndex owns builds. */
   }
 
   async reindex(
@@ -491,53 +479,6 @@ export class ArchitectureService {
     return { projectId, snapshotId: active.snapshot_id, stale: await this.isStale(project, entry, active), ...result };
   }
 
-  async listSnapshots(projectId: number, limitRaw: string | null): Promise<Record<string, unknown>> {
-    const { entry } = await this.openEntry(projectId);
-    const limit = clampLimit(limitRaw, 50, 200);
-    return {
-      snapshots: entry.store.listSnapshots('baseline', limit).map((row) => snapshotSummary(row)),
-    };
-  }
-
-  async getSnapshot(projectId: number, snapshotId: string): Promise<Record<string, unknown>> {
-    const { entry } = await this.openEntry(projectId);
-    const snapshot = this.requireSnapshot(projectId, snapshotId, entry);
-    return { snapshot: snapshotSummary(snapshot), counts: snapshotCounts(entry.db, snapshotId) };
-  }
-
-  async snapshotFiles(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
-    const { entry } = await this.openEntry(projectId);
-    this.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotFiles(entry.db, snapshotId, {
-      status: raw.status ?? undefined,
-      limit: clampLimit(raw.limit),
-      cursor: raw.cursor ?? null,
-    });
-  }
-
-  async snapshotSymbols(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
-    const { entry } = await this.openEntry(projectId);
-    this.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotSymbols(entry.db, snapshotId, {
-      file: raw.file ?? undefined,
-      limit: clampLimit(raw.limit),
-      cursor: raw.cursor ?? null,
-    });
-  }
-
-  async snapshotEdges(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
-    const { entry } = await this.openEntry(projectId);
-    this.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotEdges(entry.db, snapshotId, {
-      from: raw.from ?? undefined,
-      to: raw.to ?? undefined,
-      relation: raw.relation ?? undefined,
-      resolutionStatus: raw.resolutionStatus ?? undefined,
-      limit: clampLimit(raw.limit),
-      cursor: raw.cursor ?? null,
-    });
-  }
-
   async evidence(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, raw.workspaceId);
@@ -621,7 +562,7 @@ export class ArchitectureService {
     }
     const depth = raw.depth === null || raw.depth === undefined ? 5 : Number(raw.depth);
     if (!Number.isInteger(depth) || depth <= 0) throw new ArchitectureError('invalid-input', 400, 'depth must be a positive integer');
-    const limit = raw.limit === null || raw.limit === undefined ? 2000 : Number(raw.limit);
+    const limit = raw.limit === null || raw.limit === undefined ? 5000 : Number(raw.limit);
     if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, raw.workspaceId);
@@ -835,6 +776,7 @@ export class ArchitectureService {
     if (this.closed) return;
     this.closed = true;
     this.providerWatch.close();
+    this.autoIndex.close();
     this.unsubscribeHookBus?.();
     this.unsubscribeHookBus = null;
     for (const entry of [...this.entries.values()]) this.closeEntry(entry);

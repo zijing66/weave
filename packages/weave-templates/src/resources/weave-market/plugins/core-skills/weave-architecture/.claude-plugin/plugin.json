@@ -1,0 +1,8 @@
+{
+  "name": "weave-architecture",
+  "version": "0.1.0",
+  "description": "架构工具配套技能——面试式确认架构方向与运行时事实，提交待审的 Runtime Evidence / 知识提案，由用户在 dashboard 批准。Companion skill for the architecture tool: interview the user and submit pending Runtime Evidence or knowledge proposals for human approval in the dashboard.",
+  "author": {
+    "name": "weave"
+  }
+}

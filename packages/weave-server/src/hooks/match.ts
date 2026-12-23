@@ -62,6 +62,11 @@ export function extractFilePath(toolInput: unknown): string | null {
     const v = obj[key];
     if (typeof v === 'string' && v.length > 0) return v;
   }
+  if (Array.isArray(obj.paths)) {
+    for (const v of obj.paths) {
+      if (typeof v === 'string' && v.length > 0) return v;
+    }
+  }
   return null;
 }
 
@@ -79,7 +84,7 @@ export function editedFilePathOf(payload: {
       ? (payload.toolInput as Record<string, unknown>)
       : null;
   const hasWriteShape =
-    input !== null && ['content', 'old_string', 'new_string', 'edits'].some((key) => key in input);
+    input !== null && ['content', 'old_string', 'new_string', 'edits', 'paths'].some((key) => key in input);
   const writeTool = /write|edit|patch|create|apply/i.test(payload.toolName ?? '');
   if (!hasWriteShape && !writeTool) return null;
   return normalizePosix(filePath);

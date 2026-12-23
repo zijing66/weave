@@ -157,6 +157,7 @@ async function scanGit(root: string, excludeArgs: string[]): Promise<GitScan | n
   for (const p of ignored ?? []) {
     if (!p.endsWith('/')) continue;
     const dir = p.slice(0, -1);
+    if (!dir || dir === '.' || dir.startsWith('../')) continue;
     if (await hasGitDir(path.join(root, dir))) scan.ignoredRepos.push(dir);
   }
   return scan;
@@ -302,12 +303,17 @@ async function mapLimit<T, R>(
  * 没动过）或定向重扫那一个目录（见 expandFolded）。嵌套仓本身按用户裁决每次全扫，
  * 但递归改并发（串行十仓 ~2s → 并发 ~0.3s）。
  */
+export interface ListViaGitOptions {
+  ignoreIgnoredRepos?: boolean;
+}
+
 export async function listViaGit(
   root: string,
   prev: PrevIndex | null = null,
   prefix = '',
   excludeArgs: string[] = [],
   skipDir?: (relDir: string) => boolean,
+  opts: ListViaGitOptions = {},
 ): Promise<{ files: string[]; links: string[]; heads: Record<string, string> } | null> {
   // 个人排除文件（.git/info/exclude）里的未跟踪文件也进索引（用户的收纳区，
   // 日常还要引用）——不用 --exclude-standard（它把 info/exclude 也算上），改
@@ -319,7 +325,7 @@ export async function listViaGit(
   // gitlink 直接认 `--stage` 的 160000 行——不门在 `.gitmodules` 上（子模块可以
   // 没登记进它，avic/aadl-adapter 实测：gitlink 在、.gitmodules 无，门住就进不去）
   for (const p of scan.links) nested.add(p);
-  for (const p of scan.ignoredRepos) nested.add(p);
+  if (!opts.ignoreIgnoredRepos) for (const p of scan.ignoredRepos) nested.add(p);
   const collected: string[] = [...scan.tracked, ...scan.untracked];
   // 折叠出来的未跟踪目录：自己就是仓库边界（没 add 的嵌套仓）→ 递归；否则展开。
   // 并发跑（每个展开都要么走树要么起 git 子进程，串行四五个就是大半秒）
@@ -363,7 +369,7 @@ export async function listViaGit(
     // 会一路上溯找到外层仓库，把外层文件挂到子模块名下
     if (!(await hasGitDir(dir))) return null;
     const head = await nestedHeadOf(dir);
-    const inner = await listViaGit(dir, prev, `${prefix}${p}/`, excludeArgs, skipDir);
+    const inner = await listViaGit(dir, prev, `${prefix}${p}/`, excludeArgs, skipDir, opts);
     return { p, head, inner };
   });
   for (const r of inners) {
@@ -388,7 +394,7 @@ export async function listViaGit(
     for (let i = files.length - 1; i >= 0; i--) {
       if (files[i]!.startsWith(withPrefix)) files.splice(i, 1);
     }
-    const inner = (await listViaGit(dir, prev, withPrefix, excludeArgs, skipDir)) ?? {
+    const inner = (await listViaGit(dir, prev, withPrefix, excludeArgs, skipDir, opts)) ?? {
       // walk 给的是相对链接目标的路径，挂回本项目要补前缀
       files: (await listViaWalk(dir, skipDir)).map((f) => withPrefix + f),
       links: [] as string[],

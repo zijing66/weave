@@ -634,7 +634,7 @@ describe('TypeScript provider end-to-end', () => {
       expect(first.degradedReasons).toContain('semantic-provider-missing');
       const status1 = (await service.queries.status(1, { lazy: false })) as { index: { stale: boolean } };
       expect(status1.index.stale).toBe(false);
-      const snapshotsBefore = (await service.listSnapshots(1, '10')) as {
+      const snapshotsBefore = (await service.queries.listSnapshots(1, '10')) as {
         snapshots: Array<{ snapshotId: string; providerSetHash?: string }>;
       };
       settings = {
@@ -654,7 +654,7 @@ describe('TypeScript provider end-to-end', () => {
       expect(second.snapshotId).not.toBe(first.snapshotId);
       const status3 = (await service.queries.status(1, { lazy: false })) as { index: { stale: boolean } };
       expect(status3.index.stale).toBe(false);
-      const snapshotsAfter = (await service.listSnapshots(1, '10')) as {
+      const snapshotsAfter = (await service.queries.listSnapshots(1, '10')) as {
         snapshots: Array<{ snapshotId: string }>;
       };
       expect(snapshotsAfter.snapshots.length).toBeGreaterThanOrEqual(2);

@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import type { AuthType } from '@weavecode/core';
 import type { ProjectRow } from '../../../repositories/projects.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import type { ProjectEntry } from '../service.js';
@@ -25,6 +26,46 @@ export interface WorkspaceOpsContext {
   settings(): ArchitectureSettings;
   emitInvalidate(projectPath: string): void;
   hooksDir?: string;
+}
+
+interface RuntimeEvidenceProposalRow {
+  proposal_id: string;
+  subject_ref: string;
+  predicate: string;
+  object_ref: string | null;
+  evidence_location: string | null;
+  confidence: number;
+  rationale: string;
+  source_session_id: string | null;
+  source_harness: string | null;
+  created_by: string;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+  decision_reason: string | null;
+  approved_evidence_id: string | null;
+}
+
+function runtimeEvidenceProposalDto(row: RuntimeEvidenceProposalRow): Record<string, unknown> {
+  return {
+    proposalId: row.proposal_id,
+    subjectRef: row.subject_ref,
+    predicate: row.predicate,
+    objectRef: row.object_ref,
+    location: row.evidence_location,
+    confidence: row.confidence,
+    rationale: row.rationale,
+    sourceSessionId: row.source_session_id,
+    sourceHarness: row.source_harness,
+    createdBy: row.created_by,
+    status: row.status,
+    createdAt: row.created_at,
+    decidedAt: row.decided_at,
+    decidedBy: row.decided_by,
+    decisionReason: row.decision_reason,
+    approvedEvidenceId: row.approved_evidence_id,
+  };
 }
 
 export class WorkspaceOps {
@@ -216,21 +257,63 @@ export class WorkspaceOps {
     }) as unknown as Record<string, unknown>;
   }
 
-  async ingestRuntimeEvidence(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private runtimeEvidenceSettings(): { enabled: boolean; maxEntries: number } {
     const settings = this.ctx.settings().runtimeEvidence ?? { enabled: false, maxEntries: 1000 };
     if (!settings.enabled) throw new ArchitectureError('runtime-evidence-disabled', 409, 'Runtime evidence channel is disabled');
+    return settings;
+  }
+
+  private assertRuntimeProposalCapacity(entry: ProjectEntry): void {
+    const row = entry.db
+      .prepare("SELECT COUNT(*) AS n FROM runtime_evidence_proposals WHERE status = 'pending'")
+      .get() as { n: number } | undefined;
+    if (Number(row?.n ?? 0) >= 500) {
+      throw new ArchitectureError('runtime-evidence-limit', 429, 'Too many pending runtime evidence proposals (max 500)');
+    }
+  }
+
+  private insertRuntimeEvidenceRow(
+    entry: ProjectEntry,
+    snapshotId: string,
+    item: {
+      subjectRef: string;
+      predicate: string;
+      objectRef: string | null;
+      location: string | null;
+      confidence: number;
+      proposalId?: string;
+    },
+  ): string {
+    const evidenceId = randomUUID();
+    const now = new Date().toISOString();
+    entry.db
+      .prepare(
+        `INSERT OR REPLACE INTO evidence
+           (snapshot_id, evidence_id, subject_ref, predicate, object_ref, source, analysis_level, provider_id,
+            provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
+         VALUES (?, ?, ?, ?, ?, 'runtime', 'runtime-evidence', 'runtime-evidence-report', '1', ?, 'resolved', ?, ?, ?)`,
+      )
+      .run(
+        snapshotId,
+        evidenceId,
+        item.subjectRef,
+        item.predicate,
+        item.objectRef,
+        item.confidence,
+        item.location,
+        JSON.stringify({ runtimeEvidence: true, ...(item.proposalId ? { proposalId: item.proposalId } : {}) }),
+        now,
+      );
+    return evidenceId;
+  }
+
+  async ingestRuntimeEvidence(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const settings = this.runtimeEvidenceSettings();
     if (body.authorized !== true) throw new ArchitectureError('runtime-evidence-unauthorized', 403, 'Explicit authorization is required');
     const { entry } = await this.ctx.openEntry(projectId);
     const active = entry.store.activeSnapshot('baseline');
     if (!active) throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
     const entries = Array.isArray(body.entries) ? body.entries.slice(0, settings.maxEntries) : [];
-    const insert = entry.db.prepare(
-      `INSERT OR REPLACE INTO evidence
-         (snapshot_id, evidence_id, subject_ref, predicate, object_ref, source, analysis_level, provider_id,
-          provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
-       VALUES (?, ?, ?, ?, ?, 'runtime', 'runtime-evidence', 'runtime-evidence-report', '1', ?, 'resolved', ?, ?, ?)`,
-    );
-    const now = new Date().toISOString();
     let inserted = 0;
     for (const raw of entries) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
@@ -244,11 +327,158 @@ export class WorkspaceOps {
         typeof item.confidence === 'number' && Number.isFinite(item.confidence)
           ? Math.max(0, Math.min(1, item.confidence))
           : 0.8;
-      insert.run(active.snapshot_id, randomUUID(), subjectRef, predicate, objectRef, confidence, location, JSON.stringify({ runtimeEvidence: true }), now);
+      this.insertRuntimeEvidenceRow(entry, active.snapshot_id, { subjectRef, predicate, objectRef, location, confidence });
       inserted += 1;
     }
     this.ctx.emitInvalidate(entry.root);
     return { snapshotId: active.snapshot_id, inserted };
+  }
+
+  async proposeRuntimeEvidence(
+    projectId: number,
+    body: Record<string, unknown>,
+    actorAuthType: AuthType = 'local-token',
+  ): Promise<Record<string, unknown>> {
+    this.runtimeEvidenceSettings();
+    const { entry } = await this.ctx.openEntry(projectId);
+    if (!entry.store.activeSnapshot('baseline')) {
+      throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
+    }
+    if (typeof body.subjectRef !== 'string' || !body.subjectRef.trim()) {
+      throw new ArchitectureError('invalid-input', 400, 'subjectRef is required');
+    }
+    this.assertRuntimeProposalCapacity(entry);
+    const subjectRef = body.subjectRef.trim().slice(0, 500);
+    const predicate =
+      typeof body.predicate === 'string' && body.predicate.trim()
+        ? body.predicate.trim().slice(0, 200)
+        : 'runtime-observed';
+    const objectRef = typeof body.objectRef === 'string' && body.objectRef.trim() ? body.objectRef.trim().slice(0, 500) : null;
+    const location = typeof body.location === 'string' && body.location.trim() ? body.location.trim().slice(0, 500) : null;
+    const confidence =
+      typeof body.confidence === 'number' && Number.isFinite(body.confidence)
+        ? Math.max(0, Math.min(1, body.confidence))
+        : 0.8;
+    const rationale = typeof body.rationale === 'string' ? body.rationale.trim().slice(0, 2000) : '';
+    const sourceSessionId =
+      typeof body.sourceSessionId === 'string' && body.sourceSessionId ? body.sourceSessionId.slice(0, 200) : null;
+    const sourceHarness =
+      typeof body.sourceHarness === 'string' && body.sourceHarness ? body.sourceHarness.slice(0, 100) : null;
+    const proposalId = randomUUID();
+    const now = new Date().toISOString();
+    entry.db
+      .prepare(
+        `INSERT INTO runtime_evidence_proposals
+           (proposal_id, subject_ref, predicate, object_ref, evidence_location, confidence, rationale,
+            source_session_id, source_harness, created_by, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      )
+      .run(
+        proposalId,
+        subjectRef,
+        predicate,
+        objectRef,
+        location,
+        confidence,
+        rationale,
+        sourceSessionId,
+        sourceHarness,
+        actorAuthType,
+        now,
+      );
+    this.ctx.emitInvalidate(entry.root);
+    const row = entry.db.prepare('SELECT * FROM runtime_evidence_proposals WHERE proposal_id = ?').get(proposalId);
+    return { proposal: runtimeEvidenceProposalDto(row as unknown as RuntimeEvidenceProposalRow) };
+  }
+
+  async listRuntimeEvidenceProposals(
+    projectId: number,
+    raw: Record<string, string | null> = {},
+  ): Promise<Record<string, unknown>> {
+    const { entry } = await this.ctx.openEntry(projectId);
+    const status = raw.status ?? 'pending';
+    if (!['pending', 'approved', 'rejected', 'all'].includes(status)) {
+      throw new ArchitectureError('invalid-input', 400, 'status must be pending, approved, rejected, or all');
+    }
+    const rawLimit = raw.limit === null || raw.limit === undefined ? 50 : Number(raw.limit);
+    if (!Number.isInteger(rawLimit) || rawLimit <= 0) {
+      throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
+    }
+    const limit = Math.min(rawLimit, 200);
+    const rows = (
+      status === 'all'
+        ? entry.db.prepare('SELECT * FROM runtime_evidence_proposals ORDER BY created_at DESC LIMIT ?').all(limit)
+        : entry.db
+            .prepare('SELECT * FROM runtime_evidence_proposals WHERE status = ? ORDER BY created_at DESC LIMIT ?')
+            .all(status, limit)
+    ) as unknown as RuntimeEvidenceProposalRow[];
+    const countsRows = entry.db
+      .prepare('SELECT status, COUNT(*) AS n FROM runtime_evidence_proposals GROUP BY status')
+      .all() as Array<{ status: string; n: number }>;
+    const counts = { pending: 0, approved: 0, rejected: 0 };
+    for (const row of countsRows) {
+      if (row.status === 'pending' || row.status === 'approved' || row.status === 'rejected') counts[row.status] = Number(row.n);
+    }
+    return { items: rows.map(runtimeEvidenceProposalDto), counts };
+  }
+
+  async decideRuntimeEvidenceProposal(
+    projectId: number,
+    proposalId: string,
+    body: Record<string, unknown>,
+    actorAuthType: AuthType = 'local-token',
+  ): Promise<Record<string, unknown>> {
+    const decision = body.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new ArchitectureError('invalid-input', 400, 'decision must be approve or reject');
+    }
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : null;
+    const { entry } = await this.ctx.openEntry(projectId);
+    const row = entry.db
+      .prepare('SELECT * FROM runtime_evidence_proposals WHERE proposal_id = ?')
+      .get(proposalId) as unknown as RuntimeEvidenceProposalRow | undefined;
+    if (!row) throw new ArchitectureError('proposal-not-found', 404, 'Runtime evidence proposal not found');
+    if (row.status !== 'pending') {
+      throw new ArchitectureError('proposal-already-decided', 409, 'Runtime evidence proposal is already decided');
+    }
+    const now = new Date().toISOString();
+    if (decision === 'approve') {
+      this.runtimeEvidenceSettings();
+      const active = entry.store.activeSnapshot('baseline');
+      if (!active) throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
+      const evidenceId = this.insertRuntimeEvidenceRow(entry, active.snapshot_id, {
+        subjectRef: row.subject_ref,
+        predicate: row.predicate,
+        objectRef: row.object_ref,
+        location: row.evidence_location,
+        confidence: row.confidence,
+        proposalId: row.proposal_id,
+      });
+      entry.db
+        .prepare(
+          `UPDATE runtime_evidence_proposals
+             SET status = 'approved', decided_at = ?, decided_by = ?, decision_reason = ?, approved_evidence_id = ?
+           WHERE proposal_id = ?`,
+        )
+        .run(now, actorAuthType, reason, evidenceId, proposalId);
+      this.ctx.emitInvalidate(entry.root);
+      const updated = entry.db
+        .prepare('SELECT * FROM runtime_evidence_proposals WHERE proposal_id = ?')
+        .get(proposalId) as unknown as RuntimeEvidenceProposalRow;
+      return { proposal: runtimeEvidenceProposalDto(updated), evidenceId };
+    }
+    entry.db
+      .prepare(
+        `UPDATE runtime_evidence_proposals
+           SET status = 'rejected', decided_at = ?, decided_by = ?, decision_reason = ?
+         WHERE proposal_id = ?`,
+      )
+      .run(now, actorAuthType, reason, proposalId);
+    this.ctx.emitInvalidate(entry.root);
+    const updated = entry.db
+      .prepare('SELECT * FROM runtime_evidence_proposals WHERE proposal_id = ?')
+      .get(proposalId) as unknown as RuntimeEvidenceProposalRow;
+    return { proposal: runtimeEvidenceProposalDto(updated) };
   }
 
   async probeProvider(projectId: number, rawFiles: string[]): Promise<Record<string, unknown>> {

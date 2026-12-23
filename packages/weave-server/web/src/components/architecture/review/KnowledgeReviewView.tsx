@@ -43,6 +43,7 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const [editRationale, setEditRationale] = useState('');
@@ -55,9 +56,13 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
   const proposal = useArchitectureProposal(projectId, selectedId);
   const rules = useArchitectureRules(projectId);
   const exceptions = useArchitectureExceptions(projectId, true);
+  const reviewItems = useMemo(
+    () => (review.data?.pages ?? []).flatMap((page) => page.items),
+    [review.data],
+  );
   const items = useMemo(
-    () => (review.data?.items ?? []).filter((it) => !deferredSearch.trim() || it.summary.toLowerCase().includes(deferredSearch.trim().toLowerCase()) || it.id.toLowerCase().includes(deferredSearch.trim().toLowerCase())),
-    [review.data, deferredSearch],
+    () => reviewItems.filter((it) => !deferredSearch.trim() || it.summary.toLowerCase().includes(deferredSearch.trim().toLowerCase()) || it.id.toLowerCase().includes(deferredSearch.trim().toLowerCase())),
+    [reviewItems, deferredSearch],
   );
   const detail = proposal.data?.proposal;
   const currentValue = proposal.data?.currentValue ?? null;
@@ -90,18 +95,28 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
     }
   };
 
+  const selectProposal = (id: string) => {
+    if (id !== selectedId) {
+      setEditing(false);
+      setEditId(null);
+      setActionError(null);
+    }
+    setSelectedId(id);
+  };
+
   const saveEdit = async () => {
-    if (!selectedId || !detail) return;
+    if (!editId || !detail || detail.id !== editId || selectedId !== editId) return;
     setBusy(true);
     setActionError(null);
     try {
-      await api.updateArchitectureProposal(projectId, selectedId, {
+      await api.updateArchitectureProposal(projectId, editId, {
         title: editTitle,
         summary: editSummary,
         rationale: editRationale,
-        etag,
+        etag: proposal.data?.etag ?? '',
       });
       setEditing(false);
+      setEditId(null);
       invalidate();
     } catch (err) {
       setActionError(errorMessageOf(err));
@@ -152,7 +167,7 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
       <div className="flex flex-wrap items-center gap-2">
         <Combobox
           value={status}
-          options={['pending', 'accepted', 'rejected', 'deferred', 'all'].map((v) => ({ value: v, label: t(`arch.review.decision.${v === 'all' ? 'pending' : v}` as never) }))}
+          options={['pending', 'accepted', 'rejected', 'deferred', 'all'].map((v) => ({ value: v, label: t(`arch.review.decision.${v}` as never) }))}
           onChange={setStatus}
         />
         <Combobox
@@ -172,10 +187,29 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
           <CardContent className="p-0">
             {review.isLoading && !review.data ? (
               <SkeletonRows rows={6} className="p-0" />
+            ) : review.error && !review.data ? (
+              <div className="space-y-2 p-3 text-xs">
+                <p className="break-all text-red-400">{t('arch.loadFailed')}: {errorMessageOf(review.error)}</p>
+                <Button size="sm" variant="outline" onClick={() => void review.refetch()}>{t('arch.retry')}</Button>
+              </div>
             ) : items.length === 0 ? (
               <p className="p-3 text-xs text-neutral-500">{t('arch.review.empty')}</p>
             ) : (
-              <ReviewList items={items} selectedId={selectedId} onSelect={setSelectedId} />
+              <>
+                <ReviewList items={items} selectedId={selectedId} onSelect={selectProposal} />
+                {review.hasNextPage && (
+                  <div className="border-t border-edge/[0.08] p-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={review.isFetchingNextPage}
+                      onClick={() => void review.fetchNextPage()}
+                    >
+                      {review.isFetchingNextPage ? t('arch.map.loading') : t('arch.map.loadMore')}
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </CardContent>
         </Card>
@@ -187,6 +221,7 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
               <div className="ml-auto flex flex-wrap gap-1">
                 <Button size="sm" variant="ghost" onClick={() => {
                   setEditing(true);
+                  setEditId(detail.id);
                   setEditTitle(detail.title);
                   setEditSummary(detail.summary);
                   setEditRationale(detail.rationale);
@@ -206,9 +241,14 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
           <CardContent className="space-y-3 text-xs">
             {proposal.isLoading && selectedId && !detail ? (
               <SkeletonLines lines={8} className="p-0" />
+            ) : proposal.error && selectedId ? (
+              <div className="space-y-2">
+                <p className="break-all text-red-400">{errorMessageOf(proposal.error)}</p>
+                <Button size="sm" variant="outline" onClick={() => void proposal.refetch()}>{t('arch.retry')}</Button>
+              </div>
             ) : !selectedId || !detail ? (
               <p className="text-neutral-500">{t('arch.review.select')}</p>
-            ) : editing ? (
+            ) : editing && editId === detail.id ? (
               <div className="space-y-2">
                 <label className="block space-y-1">
                   <span className="text-11 text-neutral-500">{t('arch.review.title')}</span>
@@ -224,7 +264,7 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
                 </label>
                 <div className="flex gap-2">
                   <Button size="sm" disabled={busy} onClick={() => void saveEdit()}>{t('arch.review.save')}</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>{t('arch.review.cancel')}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setEditId(null); }}>{t('arch.review.cancel')}</Button>
                 </div>
               </div>
             ) : (
@@ -346,9 +386,18 @@ export function KnowledgeReviewView({ projectId, onOpenFile }: { projectId: numb
             )}
             <div className="space-y-2 border-t border-edge/[0.06] pt-2">
               <div className="text-11 font-medium text-neutral-300">{t('arch.exceptions.grant')}</div>
-              <Input className="w-full" placeholder={t('arch.exceptions.ruleId')} value={excRuleId} onChange={(e) => setExcRuleId(e.target.value)} />
-              <Input className="w-full" placeholder={t('arch.exceptions.files')} value={excFiles} onChange={(e) => setExcFiles(e.target.value)} />
-              <Input className="w-full" placeholder={t('arch.exceptions.reason')} value={excReason} onChange={(e) => setExcReason(e.target.value)} />
+              <label className="flex flex-col gap-1 text-11 text-neutral-500">
+                <span>{t('arch.exceptions.ruleId')}</span>
+                <Input className="w-full" value={excRuleId} onChange={(e) => setExcRuleId(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1 text-11 text-neutral-500">
+                <span>{t('arch.exceptions.files')}</span>
+                <Input className="w-full" value={excFiles} onChange={(e) => setExcFiles(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1 text-11 text-neutral-500">
+                <span>{t('arch.exceptions.reason')}</span>
+                <Input className="w-full" value={excReason} onChange={(e) => setExcReason(e.target.value)} />
+              </label>
               <label className="flex flex-col gap-1 text-11 text-neutral-500">
                 <span className="flex items-center">{t('arch.exceptions.expiresAt')}<FieldHint>{t('arch.exceptions.expiresHint')}</FieldHint></span>
                 <Input className="w-full" placeholder="2026-12-31T00:00:00Z" value={excExpires} onChange={(e) => setExcExpires(e.target.value)} />

@@ -44,6 +44,38 @@ const KNOWLEDGE_COLORS: Record<string, string> = {
   unmodeled: '#525252',
 };
 
+const CONTAINER_LEVEL_COLORS = [
+  '#4e79a7',
+  '#f28e2b',
+  '#59a14f',
+  '#b07aa1',
+  '#76b7b2',
+  '#e15759',
+  '#edc948',
+  '#ff9da7',
+];
+const DEFAULT_LEAF_COLOR = '#475569';
+
+function chartNodeColor(
+  n: ArchitectureCompositionNode,
+  hasChildren: boolean,
+  colorMetric: string,
+  depth: number,
+): string {
+  if (hasChildren) {
+    const level = Math.max(0, depth - 1);
+    return CONTAINER_LEVEL_COLORS[Math.min(level, CONTAINER_LEVEL_COLORS.length - 1)]!;
+  }
+  if (colorMetric === 'knowledge') {
+    return KNOWLEDGE_COLORS[n.colorLabel ?? 'unmodeled'] ?? DEFAULT_LEAF_COLOR;
+  }
+  if (colorMetric === 'complexity' && n.colorValue !== null) {
+    const v = Math.min(1, n.colorValue / 2000);
+    return `hsl(${Math.round(120 - v * 120)} 70% 45%)`;
+  }
+  return DEFAULT_LEAF_COLOR;
+}
+
 export function toChartNodes(
   node: ArchitectureCompositionNode | null,
   colorMetric: string,
@@ -51,17 +83,10 @@ export function toChartNodes(
 ): ChartNode[] {
   if (!node) return [];
   const q = filter.trim().toLowerCase();
-  const convert = (n: ArchitectureCompositionNode): ChartNode => {
+  const convert = (n: ArchitectureCompositionNode, depth: number): ChartNode => {
     const children = (n.children ?? [])
-      .map(convert)
+      .map((child) => convert(child, depth + 1))
       .filter((c) => !q || c.name.toLowerCase().includes(q) || c.path.toLowerCase().includes(q) || (c.children?.length ?? 0) > 0);
-    let itemStyle: { color?: string } | undefined;
-    if (colorMetric === 'knowledge' && n.kind !== 'project' && n.kind !== 'package' && n.kind !== 'directory') {
-      itemStyle = { color: KNOWLEDGE_COLORS[n.colorLabel ?? 'unmodeled'] ?? '#525252' };
-    } else if (colorMetric === 'complexity' && n.colorValue !== null) {
-      const v = Math.min(1, n.colorValue / 2000);
-      itemStyle = { color: `hsl(${Math.round(120 - v * 120)} 70% 45%)` };
-    }
     return {
       name: n.name,
       value: q ? Math.max(1, n.value) : n.value,
@@ -70,11 +95,34 @@ export function toChartNodes(
       kind: n.kind,
       ...(n.colorValue !== null ? { colorValue: n.colorValue } : {}),
       ...(n.colorLabel ? { colorLabel: n.colorLabel } : {}),
-      ...(itemStyle ? { itemStyle } : {}),
+      itemStyle: { color: chartNodeColor(n, children.length > 0, colorMetric, depth) },
       ...(children.length > 0 ? { children } : {}),
     };
   };
-  return convert(node).children ?? [convert(node)];
+  const converted = convert(node, 0);
+  if (converted.children) return converted.children;
+  if (q) {
+    const hay = [converted.name, converted.path, converted.id].map((value) => value.toLowerCase());
+    if (!hay.some((value) => value.includes(q))) return [];
+  }
+  return [converted];
+}
+
+export function compositionNodePath(
+  root: ArchitectureCompositionNode | null,
+  id: string,
+): ArchitectureCompositionNode[] {
+  if (!root) return [];
+  const walk = (node: ArchitectureCompositionNode, trail: ArchitectureCompositionNode[]): ArchitectureCompositionNode[] | null => {
+    const next = [...trail, node];
+    if (node.id === id) return next;
+    for (const child of node.children ?? []) {
+      const found = walk(child, next);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root, []) ?? [];
 }
 
 export function dependencyMatrixData(dep: ArchitectureDependenciesResponse, filter = '') {
@@ -121,6 +169,70 @@ export function mapNodeIdToComposition(id: string): string {
   if (id.startsWith('module:')) return `mod:${id.slice(7)}`;
   if (id.startsWith('unmapped:')) return `pkg:${id.slice(9)}`;
   return id;
+}
+
+export interface RuntimeEvidencePromptItem {
+  id: string;
+  subjectRef: string;
+  predicate: string;
+  objectRef?: string | null;
+  location?: string | null;
+  confidence?: number | null;
+  rationale?: string | null;
+  createdBy?: string | null;
+  createdAt?: string | null;
+}
+
+export function buildRuntimeEvidencePrompt(input: {
+  projectId: number;
+  filter: string;
+  pending: RuntimeEvidencePromptItem[];
+  active: RuntimeEvidencePromptItem[];
+}): string {
+  const lines: string[] = [
+    '# Weave 架构运行时证据协作',
+    `项目 ID: ${input.projectId}`,
+    `筛选条件: ${input.filter.trim() || '无'}`,
+    '',
+    '同一项目内跨会话身份可信；以下操作全部通过项目作用域（项目 .weave/token）的 `weave-architecture` MCP 或 REST 完成。',
+    '',
+    '## 待审提案',
+  ];
+  if (input.pending.length === 0) lines.push('- （无）');
+  for (const item of input.pending) {
+    const bits = [
+      `subject=${item.subjectRef}`,
+      `predicate=${item.predicate}`,
+      ...(item.objectRef ? [`object=${item.objectRef}`] : []),
+      ...(item.location ? [`location=${item.location}`] : []),
+      ...(item.confidence != null ? [`confidence=${item.confidence}`] : []),
+      ...(item.rationale ? [`rationale=${item.rationale}`] : []),
+      `proposalId=${item.id}`,
+    ];
+    lines.push(`- ${bits.join(' | ')}`);
+  }
+  lines.push('', '## 已生效运行时证据');
+  if (input.active.length === 0) lines.push('- （无）');
+  for (const item of input.active) {
+    const bits = [
+      `subject=${item.subjectRef}`,
+      `predicate=${item.predicate}`,
+      ...(item.objectRef ? [`object=${item.objectRef}`] : []),
+      ...(item.location ? [`location=${item.location}`] : []),
+      ...(item.confidence != null ? [`confidence=${item.confidence}`] : []),
+      `evidenceId=${item.id}`,
+    ];
+    lines.push(`- ${bits.join(' | ')}`);
+  }
+  lines.push(
+    '',
+    '## 请执行',
+    '1. 核对上述事实与当前代码/运行行为是否一致。',
+    '2. 对尚未记录且得到我确认的运行时事实，调用 `architecture_runtime_evidence_propose` 提交提案。',
+    '3. 对确认的待审提案调用 `architecture_runtime_evidence_decide`（approve/reject）完成闭环，并回报生效的 evidenceId。',
+    '4. 不确定或超出以上范围时先向我确认，不要编造。',
+  );
+  return lines.join('\n');
 }
 
 export function formatEtaSeconds(seconds: number | null | undefined): string | null {

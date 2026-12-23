@@ -110,6 +110,7 @@ export interface ArchitectureSettings {
   };
   hookContext: { enabled: boolean; maxChars: number };
   runtimeEvidence?: { enabled: boolean; maxEntries: number };
+  autoIndex?: { enabled: boolean; delayMs: number };
 }
 
 export interface HtmlExportProfile {

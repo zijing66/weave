@@ -284,6 +284,17 @@ export interface ChangeImpactResult {
     message?: string;
   }>;
   possibleCycles: Array<{ path: string[]; level: ImpactLevel }>;
+  runtimeEvidence: Array<{
+    evidenceId: string;
+    subjectRef: string;
+    predicate: string;
+    objectRef: string | null;
+    location: string | null;
+    confidence: number;
+    analysisLevel: 'runtime-evidence';
+    evidenceLevel: 'runtime-evidence';
+    createdAt: string;
+  }>;
   coverage: {
     snapshotFiles: number;
     affectedFiles: number;

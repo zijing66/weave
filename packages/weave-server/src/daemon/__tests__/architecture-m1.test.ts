@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { openDatabase } from '../../db/db.js';
@@ -89,7 +90,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(5);
+      expect(version.user_version).toBe(6);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];
@@ -262,6 +263,24 @@ describe('architecture service pipeline and routes', () => {
     service.close();
     mainDb.close();
     rmSync(projectRoot, { recursive: true, force: true });
+  });
+
+  it('marks un-staged worktree edits stale and clears them after reindex', async () => {
+    write(projectRoot, '.gitignore', '.weave/architecture/cache/\n');
+    execFileSync('git', ['init'], { cwd: projectRoot });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectRoot });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectRoot });
+    execFileSync('git', ['add', '.'], { cwd: projectRoot });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', 'init'], { cwd: projectRoot });
+    await service.indexAndWait(projectId);
+    const fresh = await service.queries.status(projectId, { lazy: false });
+    expect(fresh.index.stale).toBe(false);
+    write(projectRoot, 'src/a.ts', "import { b } from './b.js';\nexport function alpha(n: number) { return b + n + 1; }\n");
+    const dirty = await service.queries.status(projectId, { lazy: false });
+    expect(dirty.index.stale).toBe(true);
+    await service.indexAndWait(projectId);
+    const rebuilt = await service.queries.status(projectId, { lazy: false });
+    expect(rebuilt.index.stale).toBe(false);
   });
 
   it('indexes syntax symbols/edges, marks partial without provider, and does not execute scripts', async () => {

@@ -26,9 +26,6 @@ function queryRecord(url: URL): Record<string, string | null> {
 
 function validateCommonQuery(url: URL): { workspaceId?: string; cursor?: string | null; limit?: string | null } {
   const workspaceId = url.searchParams.get('workspaceId') ?? undefined;
-  if (workspaceId && workspaceId !== 'baseline') {
-    throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-  }
   const cursor = url.searchParams.get('cursor');
   if (cursor && decodeCursor(cursor) === null) {
     throw new ArchitectureError('invalid-input', 400, 'Invalid cursor');
@@ -147,7 +144,7 @@ export async function handleArchitectureRoutes(
     }
     if (suffix === '/snapshots' && req.method === 'GET') {
       validateCommonQuery(url);
-      sendJson(res, 200, await service.listSnapshots(projectId, url.searchParams.get('limit')));
+      sendJson(res, 200, await service.queries.listSnapshots(projectId, url.searchParams.get('limit')));
       return true;
     }
     const snapMatch = suffix.match(/^\/snapshots\/([^/]+)(\/files|\/symbols|\/edges)?$/);
@@ -155,10 +152,10 @@ export async function handleArchitectureRoutes(
       validateCommonQuery(url);
       const snapshotId = decodeURIComponent(snapMatch[1]!);
       const sub = snapMatch[2];
-      if (!sub) sendJson(res, 200, await service.getSnapshot(projectId, snapshotId));
-      else if (sub === '/files') sendJson(res, 200, await service.snapshotFiles(projectId, snapshotId, queryRecord(url)));
-      else if (sub === '/symbols') sendJson(res, 200, await service.snapshotSymbols(projectId, snapshotId, queryRecord(url)));
-      else sendJson(res, 200, await service.snapshotEdges(projectId, snapshotId, queryRecord(url)));
+      if (!sub) sendJson(res, 200, await service.queries.getSnapshot(projectId, snapshotId));
+      else if (sub === '/files') sendJson(res, 200, await service.queries.snapshotFiles(projectId, snapshotId, queryRecord(url)));
+      else if (sub === '/symbols') sendJson(res, 200, await service.queries.snapshotSymbols(projectId, snapshotId, queryRecord(url)));
+      else sendJson(res, 200, await service.queries.snapshotEdges(projectId, snapshotId, queryRecord(url)));
       return true;
     }
   } catch (err) {

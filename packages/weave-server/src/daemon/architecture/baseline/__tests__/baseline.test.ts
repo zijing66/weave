@@ -157,20 +157,45 @@ describe('architecture baseline', () => {
 
   it('respects git ignore sources including info/exclude and keeps untracked non-ignored sources', async () => {
     const root = mk();
+    const globalIgnoreDir = mk();
+    const globalIgnore = path.join(globalIgnoreDir, 'ignore');
+    writeFileSync(globalIgnore, 'src/globally.ts\n');
     execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['config', 'core.excludesFile', globalIgnore], { cwd: root });
     put(root, 'src/a.ts', 'export const a = 1;\n');
     put(root, 'src/local.ts', 'export const local = 1;\n');
+    put(root, 'src/globally.ts', 'export const global = 1;\n');
+    put(root, 'src/sub/.gitignore', 'gen/\n');
+    put(root, 'src/sub/gen/x.ts', 'export const generated = 1;\n');
+    put(root, 'vendor/ignored-repo/.git/HEAD', 'ref: refs/heads/main\n');
+    put(root, 'vendor/ignored-repo/secret.ts', 'export const hidden = 1;\n');
     put(root, 'src/new.ts', 'export const fresh = 1;\n');
-    put(root, '.gitignore', 'dist/\n*.log\n');
+    put(root, '.gitignore', 'dist/\n*.log\nvendor/ignored-repo/\n');
     put(root, 'dist/gen.js', 'export const gen = 1;\n');
     put(root, 'debug.log', 'debug\n');
     put(root, '.git/info/exclude', 'src/local.ts\n');
-    const scan = await scanProjectFiles(root);
+    const scan = await scanProjectFiles(root, { refresh: true });
     expect(scan.files).toContain('src/a.ts');
     expect(scan.files).toContain('src/new.ts');
     expect(scan.files).not.toContain('src/local.ts');
+    expect(scan.files).not.toContain('src/globally.ts');
+    expect(scan.files).not.toContain('src/sub/gen/x.ts');
+    expect(scan.files).not.toContain('vendor/ignored-repo/secret.ts');
     expect(scan.files).not.toContain('dist/gen.js');
     expect(scan.files).not.toContain('debug.log');
+  });
+
+  it('reuses cached file listing and refreshes when a new edited file appears', async () => {
+    const root = mk();
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    put(root, 'src/a.ts', 'export const a = 1;\n');
+    const first = await scanProjectFiles(root, { refresh: true });
+    expect(first.files).toEqual(['src/a.ts']);
+    put(root, 'src/new.ts', 'export const added = 1;\n');
+    const cached = await scanProjectFiles(root, { changedFiles: ['src/a.ts'] });
+    expect(cached.files).toEqual(['src/a.ts']);
+    const refreshed = await scanProjectFiles(root, { changedFiles: ['src/new.ts'] });
+    expect(refreshed.files).toEqual(['src/a.ts', 'src/new.ts']);
   });
 
   it('falls back to walking non-git projects and skips the architecture runtime directory', async () => {

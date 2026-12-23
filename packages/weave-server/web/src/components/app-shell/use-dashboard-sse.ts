@@ -11,6 +11,7 @@ import {
   subscribeHook,
 } from '@/lib/sse';
 import { sessionLabel } from '@/lib/hook-payload';
+import { clearGraphCache } from '@/components/architecture/map/graph/graph-cache';
 import { notifyBrowser } from '@/lib/browser-notify';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
@@ -51,6 +52,24 @@ export function useDashboardSse({
   // 服务端写操作后推 invalidate('projects')（如 PUT /projects/order 排序落定），
   // 接到既有的重拉函数上——不再写「成功后手动 refresh」的胶水。
   useEffect(() => registerInvalidator('projects', refreshProjects), [refreshProjects]);
+
+  // 架构域失效挂在 dashboard 常驻订阅上，架构面板未挂载时类别徽标与后续查询也能刷新。
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = registerInvalidator('architecture', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void clearGraphCache().finally(() => {
+          void queryClient.invalidateQueries({ queryKey: ['architecture'] });
+        });
+      }, 300);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [queryClient]);
 
   // 插件启停/安装域变化（invalidate('toolkit')：toolkit 路由 + /plugins/state 与
   // plugin 安装路由）→ 重拉工具行——SkillGrid 徽标与计数同源刷新。

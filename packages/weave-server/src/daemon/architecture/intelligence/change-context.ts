@@ -7,8 +7,10 @@ import {
   evidenceRefOf,
   knowledgeStatusOf,
   loadEdges,
+  loadRuntimeEvidence,
   normalizeRelPaths,
   parseDegraded,
+  relevantRuntimeEvidence,
   semanticCoverageByLevel,
   type EdgeRow,
 } from './common.js';
@@ -77,6 +79,7 @@ export function buildChangeContext(
     relatedTests: [] as unknown[],
     currentWorkspaceDiff: null,
     recentDecisions: [] as unknown[],
+    runtimeEvidence: [] as unknown[],
     rules: [] as unknown[],
     warnings: [] as string[],
     coverage: {
@@ -303,16 +306,24 @@ export function buildChangeContext(
     }))
     .slice(0, 60);
 
+  const runtimeRows = loadRuntimeEvidence(db, snapshot.snapshot_id);
+  const runtimeHints = new Set<string>([
+    ...matchedModules.flatMap((m) => [m.id, `module:${m.id}`, `mod:${m.id}`, m.name]),
+    ...[...inputFileSet].flatMap((file) => [file, `file:${file}`]),
+    ...requestedSymbols.flatMap((symbol) => [symbol, `symbol:${symbol}`]),
+  ]);
+  const runtimeEvidence = relevantRuntimeEvidence(runtimeRows, runtimeHints);
   const evidenceRefs = [
-    ...new Map(
-      [...upstream, ...downstream].length === 0
+    ...new Map([
+      ...[...upstream, ...downstream].length === 0
         ? []
         : edges
             .filter((e) => (e.from_file && inputFileSet.has(e.from_file)) || (e.to_file && inputFileSet.has(e.to_file)))
             .slice(0, 200)
             .map((e) => [e.evidence_id ?? e.edge_key, evidenceRefOf(e)])
             .filter((entry): entry is [string, NonNullable<ReturnType<typeof evidenceRefOf>>] => entry[1] !== null),
-    ).values(),
+      ...runtimeEvidence.map((item) => [item.evidenceId, { key: item.evidenceId, source: 'runtime' }] as const),
+    ]).values(),
   ].slice(0, 100);
 
   if (knowledge.errors.length > 0) warnings.push('knowledge-has-invalid-files');
@@ -327,6 +338,7 @@ export function buildChangeContext(
     relatedTests,
     currentWorkspaceDiff: null,
     recentDecisions,
+    runtimeEvidence,
     rules,
     warnings,
     evidenceRefs,
@@ -334,6 +346,7 @@ export function buildChangeContext(
   const trimOrder: Array<{ section: string; key: string; nested?: string }> = [
     { section: 'relatedTests', key: 'relatedTests' },
     { section: 'recentDecisions', key: 'recentDecisions' },
+    { section: 'runtimeEvidence', key: 'runtimeEvidence' },
     { section: 'dependencies.upstream', key: 'dependencies', nested: 'upstream' },
     { section: 'dependencies.downstream', key: 'dependencies', nested: 'downstream' },
     { section: 'contracts', key: 'contracts' },

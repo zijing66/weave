@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ARCHITECTURE_TABS, type ArchitectureTab } from './architecture-model';
 import {
-  useArchitectureInvalidator,
   useArchitectureOverview,
   useArchitectureStatus,
 } from './use-architecture-queries';
@@ -39,7 +38,6 @@ export function ArchitecturePanel({
   const [reindexing, setReindexing] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const isGlobal = mode === 'global';
-  useArchitectureInvalidator(isGlobal ? null : projectId);
   const overview = useArchitectureOverview(projectId, { enabled: !isGlobal });
   const status = useArchitectureStatus(projectId, { enabled: !isGlobal });
 
@@ -67,16 +65,25 @@ export function ArchitecturePanel({
   const currentPercent = status.data?.index.progress?.percent ?? overview.data.progress?.percent ?? null;
   const pendingProposals = overview.data.health?.pendingProposals ?? overview.data.counts.proposals ?? 0;
 
-  const onTabKeyDown = (e: KeyboardEvent, index: number) => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
-    const next = (index + (e.key === 'ArrowRight' ? 1 : -1) + ARCHITECTURE_TABS.length) % ARCHITECTURE_TABS.length;
+    const next =
+      e.key === 'ArrowRight'
+        ? (index + 1) % ARCHITECTURE_TABS.length
+        : e.key === 'ArrowLeft'
+          ? (index + ARCHITECTURE_TABS.length - 1) % ARCHITECTURE_TABS.length
+          : e.key === 'Home'
+            ? 0
+            : ARCHITECTURE_TABS.length - 1;
     setTab(ARCHITECTURE_TABS[next]!);
+    const tabs = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs?.[next]?.focus();
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-neutral-100">{t('arch.title')}</h2>
         <Badge variant={currentIndexState === 'ready' ? 'skill' : currentIndexState === 'partial' || currentIndexState === 'failed' ? 'warning' : 'default'}>
           {t(`arch.status.${(currentIndexState as 'ready' | 'partial' | 'failed' | 'indexing' | 'empty') ?? 'empty'}`)}
@@ -90,6 +97,8 @@ export function ArchitecturePanel({
               size="sm"
               role="tab"
               aria-selected={tab === key}
+              aria-controls="arch-panel-content"
+              tabIndex={tab === key ? 0 : -1}
               variant={tab === key ? 'default' : 'outline'}
               onClick={() => setTab(key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
@@ -101,32 +110,34 @@ export function ArchitecturePanel({
         </div>
       </div>
 
-      {tab === 'overview' && (
-        <OverviewView
-          projectId={projectId}
-          overview={overview.data}
-          reindexing={reindexing || status.data?.index.state === 'indexing'}
-          onReindex={(m) => void reindex(m)}
-        />
-      )}
-      {tab === 'composition' && (
-        <CompositionView
-          projectId={projectId}
-          onOpenMap={() => setTab('map')}
-          selectedId={selectedNodeId}
-          onSelect={setSelectedNodeId}
-        />
-      )}
-      {tab === 'map' && (
-        <ArchitectureMapView
-          projectId={projectId}
-          onOpenComposition={() => setTab('composition')}
-          selectedId={selectedNodeId}
-          onSelect={setSelectedNodeId}
-        />
-      )}
-      {tab === 'workspaces' && <WorkspacesView projectId={projectId} />}
-      {tab === 'review' && <KnowledgeReviewView projectId={projectId} onOpenFile={onOpenFile} />}
+      <div id="arch-panel-content" role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+        {tab === 'overview' && (
+          <OverviewView
+            projectId={projectId}
+            overview={overview.data}
+            reindexing={reindexing || status.data?.index.state === 'indexing'}
+            onReindex={(m) => void reindex(m)}
+          />
+        )}
+        {tab === 'composition' && (
+          <CompositionView
+            projectId={projectId}
+            onOpenMap={() => setTab('map')}
+            selectedId={selectedNodeId}
+            onSelect={setSelectedNodeId}
+          />
+        )}
+        {tab === 'map' && (
+          <ArchitectureMapView
+            projectId={projectId}
+            onOpenComposition={() => setTab('composition')}
+            selectedId={selectedNodeId}
+            onSelect={setSelectedNodeId}
+          />
+        )}
+        {tab === 'workspaces' && <WorkspacesView projectId={projectId} />}
+        {tab === 'review' && <KnowledgeReviewView projectId={projectId} onOpenFile={onOpenFile} />}
+      </div>
     </div>
   );
 }

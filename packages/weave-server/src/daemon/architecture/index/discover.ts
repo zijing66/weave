@@ -88,33 +88,129 @@ function execText(file: string, args: string[], cwd: string): Promise<string | n
   });
 }
 
+const GIT_FACTS_TTL_MS = 30_000;
+const MAX_GIT_FACTS_ENTRIES = 8;
+const gitFactsCache = new Map<string, { baseStamp: string | null; at: number; headCommit: string | null; treeOid: string | null }>();
+
+function gitFactsKey(root: string): string {
+  return process.platform === 'win32' ? root.toLowerCase() : root;
+}
+
+const DIRTY_STATUS_ARGS = ['status', '--porcelain=v1', '-z', '--untracked-files=all'];
+
+function execGitStatus(root: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      DIRTY_STATUS_ARGS,
+      { cwd: root, timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+      (err, stdout) => {
+        resolve(err ? null : String(stdout));
+      },
+    );
+  });
+}
+
+async function dirtyStatusPaths(root: string, statusOut: string): Promise<string> {
+  const parts = statusOut.split('\0').filter(Boolean);
+  const paths = new Set<string>();
+  for (let i = 0; i < parts.length; i += 1) {
+    const entry = parts[i]!;
+    const xy = entry.slice(0, 2);
+    const rel = entry.slice(3);
+    if (rel) paths.add(rel);
+    if (xy.includes('R') || xy.includes('C')) {
+      const orig = parts[++i];
+      if (orig) paths.add(orig);
+    }
+  }
+  const rows: string[] = [];
+  for (const rel of [...paths].sort()) {
+    const st = await stat(path.join(root, rel)).catch(() => null);
+    rows.push(st && st.isFile() ? `${rel}:${st.mtimeMs}:${st.size}` : `${rel}:missing`);
+  }
+  return rows.join('\n');
+}
+
+function composeStamp(baseStamp: string, statusOut: string | null, dirtyStats: string): string {
+  return `${baseStamp}|${sha256Hex(statusOut ?? '')}|${sha256Hex(dirtyStats)}`;
+}
+
+export async function workspaceGitStamp(rootInput: string): Promise<string | null> {
+  const root = path.resolve(rootInput);
+  const baseStamp = await gitStamp(root);
+  if (baseStamp === null) return null;
+  const statusOut = await execGitStatus(root);
+  if (statusOut === null) return baseStamp;
+  return composeStamp(baseStamp, statusOut, await dirtyStatusPaths(root, statusOut));
+}
+
 async function readGitFacts(root: string): Promise<WorkspaceGitFacts> {
-  const stamp = await gitStamp(root);
-  if (stamp === null) return { headCommit: null, treeOid: null, dirtyTree: false, stamp: null };
-  const [head, tree, statusOut] = await Promise.all([
-    execText('git', ['rev-parse', 'HEAD'], root),
-    execText('git', ['rev-parse', 'HEAD^{tree}'], root),
-    execText('git', ['status', '--porcelain'], root),
-  ]);
-  const headCommit = head && /^[0-9a-f]{40}$/i.test(head) ? head : null;
-  const treeOid = tree && /^[0-9a-f]{40}$/i.test(tree) ? tree : null;
+  const baseStamp = await gitStamp(root);
+  if (baseStamp === null) return { headCommit: null, treeOid: null, dirtyTree: false, stamp: null };
+  const key = gitFactsKey(root);
+  const cached = gitFactsCache.get(key);
+  let headCommit: string | null;
+  let treeOid: string | null;
+  if (cached && cached.baseStamp === baseStamp && Date.now() - cached.at < GIT_FACTS_TTL_MS) {
+    headCommit = cached.headCommit;
+    treeOid = cached.treeOid;
+  } else {
+    const [head, tree] = await Promise.all([
+      execText('git', ['rev-parse', 'HEAD'], root),
+      execText('git', ['rev-parse', 'HEAD^{tree}'], root),
+    ]);
+    headCommit = head && /^[0-9a-f]{40}$/i.test(head) ? head : null;
+    treeOid = tree && /^[0-9a-f]{40}$/i.test(tree) ? tree : null;
+    gitFactsCache.delete(key);
+    gitFactsCache.set(key, { baseStamp, at: Date.now(), headCommit, treeOid });
+    while (gitFactsCache.size > MAX_GIT_FACTS_ENTRIES) {
+      const oldest = gitFactsCache.keys().next().value;
+      if (oldest === undefined) break;
+      gitFactsCache.delete(oldest);
+    }
+  }
+  const statusOut = await execGitStatus(root);
   return {
     headCommit,
     treeOid,
     dirtyTree: statusOut !== null && statusOut.length > 0,
-    stamp,
+    stamp:
+      statusOut === null
+        ? baseStamp
+        : composeStamp(baseStamp, statusOut, await dirtyStatusPaths(root, statusOut)),
   };
 }
 
-export async function discoverWorkspace(rootInput: string): Promise<DiscoverResult> {
+export type PreviousDiscoveredFile = Omit<DiscoveredFile, 'file'>;
+
+export async function discoverWorkspace(
+  rootInput: string,
+  opts: {
+    changedFiles?: readonly string[];
+    refresh?: boolean;
+    previousFiles?: ReadonlyMap<string, PreviousDiscoveredFile>;
+  } = {},
+): Promise<DiscoverResult> {
   const root = path.resolve(rootInput);
   const rootReal = await realpath(root);
-  const scan = await scanProjectFiles(root);
+  const scan = await scanProjectFiles(root, { changedFiles: opts.changedFiles, refresh: opts.refresh });
   const files: DiscoveredFile[] = [];
   const warnings = [...scan.warnings];
+  const changedSet =
+    opts.changedFiles && opts.changedFiles.length > 0
+      ? new Set(opts.changedFiles.map((rel) => rel.replaceAll('\\', '/').replace(/^\.\//, '')))
+      : null;
 
   for (const rel of scan.files) {
     if (!isSafeRelPath(rel)) continue;
+    if (changedSet && opts.previousFiles) {
+      const prev = opts.previousFiles.get(rel);
+      if (prev && !changedSet.has(rel)) {
+        files.push({ file: rel, ...prev });
+        continue;
+      }
+    }
     const abs = path.join(root, rel);
     const real = await realpath(abs).catch(() => null);
     if (real === null || !isInsideRoot(real, rootReal)) {

@@ -1,9 +1,6 @@
-import { useEffect } from 'react';
-import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { api, type ArchitectureGraphBootstrapResponse, type ArchitectureGraphExpandResponse } from '@/lib/api';
-import { registerInvalidator } from '@/lib/sse';
 import {
-  clearGraphCache,
   readGraphCache,
   writeGraphCache,
 } from './map/graph/graph-cache';
@@ -11,13 +8,33 @@ import { applyGraphPatchToPages } from './map/graph/graph-model';
 
 const ARCHITECTURE_STALE_MS = 60_000;
 
+type GraphPatchListener = (projectId: number, nodeIds: string[]) => void;
+const graphPatchListeners = new Map<number, Set<GraphPatchListener>>();
+
+export function subscribeGraphPatchChanges(projectId: number, listener: GraphPatchListener): () => void {
+  const set = graphPatchListeners.get(projectId) ?? new Set<GraphPatchListener>();
+  set.add(listener);
+  graphPatchListeners.set(projectId, set);
+  return () => {
+    const current = graphPatchListeners.get(projectId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) graphPatchListeners.delete(projectId);
+  };
+}
+
+function emitGraphPatchChanges(projectId: number, nodeIds: string[]): void {
+  for (const listener of graphPatchListeners.get(projectId) ?? []) listener(projectId, nodeIds);
+}
+
 export const architectureKeys = {
-  all: (projectId: number) => ['architecture', projectId] as const,
+  all: (_projectId: number) => ['architecture'] as const,
   overview: (projectId: number, workspaceId = 'baseline') => ['architecture', 'overview', projectId, workspaceId] as const,
   status: (projectId: number) => ['architecture', 'status', projectId] as const,
   providers: (projectId: number) => ['architecture', 'providers', projectId] as const,
   composition: (projectId: number, area: string, color: string, depth: number) =>
     ['architecture', 'composition', projectId, 'baseline', area, color, depth] as const,
+  modules: (projectId: number, status: string) => ['architecture', 'modules', projectId, status] as const,
   dependencies: (projectId: number, groupBy: string, relation: string, direction: string) =>
     ['architecture', 'dependencies', projectId, 'baseline', groupBy, relation, direction] as const,
   review: (projectId: number, status: string, type: string) =>
@@ -30,6 +47,7 @@ export const architectureKeys = {
   health: (projectId: number, workspaceId = 'baseline') => ['architecture', 'health', projectId, workspaceId] as const,
   auditOutcomes: (projectId: number, workspaceId = 'baseline') => ['architecture', 'audit-outcomes', projectId, workspaceId] as const,
   runtimeEvidence: (projectId: number) => ['architecture', 'runtime-evidence', projectId] as const,
+  runtimeProposals: (projectId: number, status: string) => ['architecture', 'runtime-proposals', projectId, status] as const,
   map: (projectId: number, relations: string, limit: number, depth: number) => ['architecture', 'map', projectId, relations, limit, depth] as const,
   graphBootstrap: (projectId: number, relations: string, limit: number) =>
     ['architecture', 'graph-bootstrap', projectId, relations, limit] as const,
@@ -87,6 +105,27 @@ export function useArchitectureRuntimeEvidence(projectId: number | null) {
   });
 }
 
+export function useArchitectureRuntimeProposals(projectId: number | null, status = 'pending') {
+  return useQuery({
+    queryKey: architectureKeys.runtimeProposals(projectId ?? 0, status),
+    queryFn: ({ signal }) =>
+      api.getArchitectureRuntimeEvidenceProposals(projectId!, { status, limit: 100 }, signal),
+    enabled: projectId !== null,
+    staleTime: ARCHITECTURE_STALE_MS,
+    retry: false,
+  });
+}
+
+export function useArchitectureModules(projectId: number | null, status = 'approved') {
+  return useQuery({
+    queryKey: architectureKeys.modules(projectId ?? 0, status),
+    queryFn: () => api.getArchitectureModules(projectId!, status),
+    enabled: projectId !== null,
+    staleTime: ARCHITECTURE_STALE_MS,
+    retry: false,
+  });
+}
+
 export function useArchitectureMap(projectId: number | null, relations: string, limit = 200, depth = 2) {
   return useQuery({
     queryKey: architectureKeys.map(projectId ?? 0, relations, limit, depth),
@@ -125,6 +164,13 @@ export function useArchitectureGraphBootstrap(projectId: number | null, relation
               if (patch.targetProjectionId !== baseProjectionId || patched !== current.pages) {
                 client.setQueryData(queryKey, { ...current, pages: patched });
               }
+              const changedNodeIds = new Set<string>();
+              for (const node of patch.operations.upsertNodes) changedNodeIds.add(node.id);
+              for (const edge of patch.operations.upsertEdges) {
+                changedNodeIds.add(edge.from);
+                changedNodeIds.add(edge.to);
+              }
+              if (changedNodeIds.size > 0) emitGraphPatchChanges(projectId!, [...changedNodeIds]);
               const firstPage = patched[0] ?? current.pages[0]!;
               void writeGraphCache(cacheKey, firstPage);
               return firstPage;
@@ -220,14 +266,16 @@ export function useArchitectureDependencies(
 }
 
 export function useArchitectureReview(projectId: number | null, status: string, type: string) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: architectureKeys.review(projectId ?? 0, status, type),
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal, pageParam }) =>
       api.getArchitectureReview(
         projectId!,
-        { status: status === 'all' ? undefined : status, type: type === 'all' ? undefined : type },
+        { status, type: type === 'all' ? undefined : type, ...(pageParam ? { cursor: pageParam } : {}) },
         signal,
       ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: projectId !== null,
     staleTime: ARCHITECTURE_STALE_MS,
     placeholderData: keepPreviousData,
@@ -285,23 +333,3 @@ export function useArchitectureExceptions(projectId: number | null, includeInact
   });
 }
 
-export function useArchitectureInvalidator(projectId: number | null) {
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    if (projectId === null) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = registerInvalidator('architecture', () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        void clearGraphCache().finally(() => {
-          void queryClient.invalidateQueries({ queryKey: architectureKeys.all(projectId) });
-        });
-      }, 300);
-    });
-    return () => {
-      off();
-      if (timer) clearTimeout(timer);
-    };
-  }, [projectId, queryClient]);
-}

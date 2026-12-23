@@ -104,6 +104,11 @@ export interface ArchitectureRuntimeEvidenceSettings {
   maxEntries: number;
 }
 
+export interface ArchitectureAutoIndexSettings {
+  enabled: boolean;
+  delayMs: number;
+}
+
 export interface ArchitectureSettings {
   enabled: boolean;
   cache: ArchitectureCacheSettings;
@@ -111,6 +116,7 @@ export interface ArchitectureSettings {
   semanticReview: ArchitectureSemanticReviewSettings;
   hookContext: ArchitectureHookContextSettings;
   runtimeEvidence?: ArchitectureRuntimeEvidenceSettings;
+  autoIndex?: ArchitectureAutoIndexSettings;
 }
 
 export interface HooksSettings {
@@ -328,6 +334,10 @@ export const DEFAULT_ARCHITECTURE_SETTINGS: ArchitectureSettings = {
   runtimeEvidence: {
     enabled: false,
     maxEntries: 1000,
+  },
+  autoIndex: {
+    enabled: true,
+    delayMs: 3000,
   },
 };
 

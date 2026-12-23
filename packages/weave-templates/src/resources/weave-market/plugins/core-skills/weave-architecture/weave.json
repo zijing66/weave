@@ -1,0 +1,4 @@
+{
+  "targets": ["claude", "codex", "antigravity"],
+  "kind": "skill"
+}
