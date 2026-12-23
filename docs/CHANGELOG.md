@@ -6,7 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **架构数据加载与图形性能**：架构面板局部首拉改用共享骨架屏；查询取消旧请求、`keepPreviousData` 保留旧数据、SSE 失效帧 300ms 去抖合并、staleTime 60s；Composition/Review 搜索走 `useDeferredValue`；Map 开启 `onlyRenderVisibleElements`，节点超过 150 自动落表格视图；指标数值改为精确千分位展示。
+- **架构数据加载与图形性能**：架构面板局部首拉改用共享骨架屏；查询取消旧请求、`keepPreviousData` 保留旧数据、SSE 失效帧 300ms 去抖合并、staleTime 60s；Composition/Review 搜索走 `useDeferredValue`；Map 开启 `onlyRenderVisibleElements`（表格视图保留为显式可访问视图）；Composition 文件指标改 SQL 预聚合消除逐文件相关子查询（weave 仓 live 探测 105.8s→0.73s）；指标数值改为精确千分位展示。
 - **SCIP protobuf 导入**：`scip-adapter` 新增零依赖 `.scip` protobuf 解码（metadata/tool_info、symbols、occurrences、typed range），保留版本/tool 证据。
 - **Provider 模板与 LSP 支持**：新增零依赖可复制模板 `packages/weave-provider-template`（只改 manifest 与 `analyzeFile` 即可接入）；启用 `transport:'lsp'` 通用适配（Content-Length 帧、能力协商、documentSymbol/references 映射、每 workspace 进程、超时/取消/崩溃重启与回收），新增首个 LSP 包 `@weavecode/weave-provider-pyright` 与 `weave arch providers update [name]` 显式更新并重校验。
 - **架构 Map/Composition 联动与可访问性**：两视图共享选中节点并互相映射 id；Map 支持聚焦邻居/显示全图、节点与边证据展示；表格行支持键盘选择，Composition tab 支持方向键/Home/End，移动端展示选中详情。

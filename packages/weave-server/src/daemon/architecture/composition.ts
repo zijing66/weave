@@ -106,13 +106,25 @@ export function buildComposition(
   }
   const files = db
     .prepare(
-      `SELECT sf.file_path, COALESCE(sf.line_count, 0) AS lines, sf.size_bytes,
-              (SELECT COUNT(*) FROM symbols s WHERE s.snapshot_id = sf.snapshot_id AND s.file_path = sf.file_path) AS symbols,
-              (SELECT COUNT(*) FROM edges e JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-                 WHERE e.snapshot_id = sf.snapshot_id AND fs.file_path = sf.file_path) AS deps
-       FROM snapshot_files sf WHERE sf.snapshot_id = ? AND sf.file_status = 'present' ORDER BY sf.file_path`,
+      `WITH symbol_counts AS (
+         SELECT file_path, COUNT(*) AS n FROM symbols WHERE snapshot_id = ? GROUP BY file_path
+       ),
+       edge_counts AS (
+         SELECT fs.file_path AS file_path, COUNT(*) AS n
+         FROM edges e
+         JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+         WHERE e.snapshot_id = ?
+         GROUP BY fs.file_path
+       )
+       SELECT sf.file_path, COALESCE(sf.line_count, 0) AS lines, sf.size_bytes,
+              COALESCE(sc.n, 0) AS symbols, COALESCE(ec.n, 0) AS deps
+       FROM snapshot_files sf
+       LEFT JOIN symbol_counts sc ON sc.file_path = sf.file_path
+       LEFT JOIN edge_counts ec ON ec.file_path = sf.file_path
+       WHERE sf.snapshot_id = ? AND sf.file_status = 'present'
+       ORDER BY sf.file_path`,
     )
-    .all(snapshotId) as Array<{ file_path: string; lines: number; size_bytes: number; symbols: number; deps: number }>;
+    .all(snapshotId, snapshotId, snapshotId) as Array<{ file_path: string; lines: number; size_bytes: number; symbols: number; deps: number }>;
 
   const nodes = new Map<string, CompositionNode>();
   const root: CompositionNode = {
