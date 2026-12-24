@@ -6,7 +6,7 @@ import {
   edgeLevel,
   evidenceRefOf,
   knowledgeStatusOf,
-  loadEdges,
+  loadEdgesFor,
   loadRuntimeEvidence,
   normalizeRelPaths,
   parseDegraded,
@@ -132,12 +132,7 @@ export function buildChangeContext(
     ...symbolRows.map((s) => s.stable_symbol_key),
   ]);
 
-  const allSymbols = db
-    .prepare(
-      `SELECT stable_symbol_key, file_path, name, qualified_name, kind, signature, analysis_level
-       FROM symbols WHERE snapshot_id = ? ORDER BY file_path ASC, start_line ASC LIMIT 3000`,
-    )
-    .all(snapshot.snapshot_id) as Array<{
+  const allSymbols: Array<{
     stable_symbol_key: string;
     file_path: string;
     name: string;
@@ -145,7 +140,19 @@ export function buildChangeContext(
     kind: string;
     signature: string | null;
     analysis_level: string;
-  }>;
+  }> = [];
+  const inputFilesForSymbols = [...inputFileSet];
+  for (let i = 0; i < inputFilesForSymbols.length && allSymbols.length < 3000; i += 300) {
+    const chunk = inputFilesForSymbols.slice(i, i + 300);
+    const rows = db
+      .prepare(
+        `SELECT stable_symbol_key, file_path, name, qualified_name, kind, signature, analysis_level
+         FROM symbols WHERE snapshot_id = ? AND file_path IN (${chunk.map(() => '?').join(',')})
+         ORDER BY file_path ASC, start_line ASC LIMIT 3000`,
+      )
+      .all(snapshot.snapshot_id, ...chunk) as typeof allSymbols;
+    allSymbols.push(...rows);
+  }
 
   const matchedModules = relevantModules(knowledge.modules, [...inputFileSet], input.task);
   const matchedModuleIds = new Set(matchedModules.map((m) => m.id));
@@ -188,7 +195,10 @@ export function buildChangeContext(
       })),
   ].slice(0, 80);
 
-  const edges = loadEdges(db, snapshot.snapshot_id);
+  const edges = inputFileSet.size === 0 ? [] : loadEdgesFor(db, snapshot.snapshot_id, {
+    fromFiles: [...inputFileSet],
+    toFiles: [...inputFileSet],
+  });
   const edgeItem = (row: EdgeRow) => ({
     fromFile: row.from_file,
     fromSymbolKey: row.from_symbol_key,

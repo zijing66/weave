@@ -326,6 +326,34 @@ describe('M3 change-context and static impact', () => {
     expect((small.budget as Record<string, unknown>).truncated).toBe(true);
   });
 
+  it('explore scopes symbol callers and callees to matched symbols', async () => {
+    const root = mk('wai-m3-symbol-explore-');
+    write(root, 'package.json', JSON.stringify({ name: 'symbol-fixture', version: '1.0.0' }, null, 2));
+    write(
+      root,
+      'tsconfig.json',
+      JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'] }),
+    );
+    write(root, 'src/b.ts', 'export const b = 1;\nexport function beta() { return b; }\n');
+    write(root, 'src/a.ts', "import { b } from './b.js';\nexport function alpha() { return b; }\n");
+    write(root, 'src/c.ts', "import { alpha } from './a.js';\nexport function gamma() { return alpha(); }\n");
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const service = new ArchitectureService({ projects, getSettings: () => baseSettings() });
+    cleanups.push(() => {
+      service.close();
+      db.close();
+    });
+    const id = projects.register({ path: root, name: 'symbol-fixture', token: 'tok-symbol', source: 'init' }).id;
+    await service.indexAndWait(id);
+    const result = await service.explore(id, { symbols: ['alpha'], budgetChars: 8000 });
+    const callers = result.callers as Array<{ fromName?: string }>;
+    expect(callers.some((c) => c.fromName === 'gamma')).toBe(true);
+    const callees = result.callees as Array<{ fromName?: string }>;
+    expect(callees.length).toBeGreaterThan(0);
+    expect(callees.every((c) => c.fromName === 'alpha')).toBe(true);
+  });
+
   it('evidence by id returns one record or 404', async () => {
     await setup();
     const list = await service.evidence(projectId, { limit: '1' });

@@ -13,8 +13,9 @@ import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import { runArchitectureCheck, type CheckResponse } from '../rules/engine.js';
 import {
   edgeLevel,
-  loadEdges,
+  loadEdgesFor,
   loadRuntimeEvidence,
+  loadUnresolvedEdges,
   moduleForFile,
   normalizeRelPaths,
   parseDegraded,
@@ -186,10 +187,15 @@ export async function buildStaticImpact(args: {
     });
   }
 
-  const loadedEdges = loadEdges(db, snapshot.snapshot_id);
-  const edges = input.includeDocs === true
-    ? loadedEdges
-    : loadedEdges.filter((edge) => edge.origin !== 'documentation');
+  const excludeDocumentation = input.includeDocs !== true;
+  const inputFileList = [...inputFileSet];
+  const directEdges = inputFileList.length === 0
+    ? []
+    : loadEdgesFor(db, snapshot.snapshot_id, {
+        fromFiles: inputFileList,
+        toFiles: inputFileList,
+        excludeDocumentation,
+      });
   const nodeForEdgeSource = (edge: EdgeRow, level: ImpactLevel, via: string): ImpactNode | null => {
     if (!edge.from_file || !presentFiles.has(edge.from_file)) return null;
     return {
@@ -221,7 +227,7 @@ export async function buildStaticImpact(args: {
     (edge.from_file !== null && inputFileSet.has(edge.from_file)) ||
     (edge.to_file !== null && (inputFileSet.has(edge.to_file) || [...inputSymbolSet].some((k) => symbolByKey.get(k)?.file_path === edge.to_file)));
 
-  for (const edge of edges) {
+  for (const edge of directEdges) {
     if (edge.resolution_status === 'resolved') {
       if (touchesInput(edge)) {
         const source = nodeForEdgeSource(edge, 'direct', `${edge.from_file} -> ${edge.to_file ?? edge.to_ref ?? '?'}`);
@@ -253,8 +259,8 @@ export async function buildStaticImpact(args: {
       if (inferredMap.size >= 80) break;
     }
   }
-  for (const edge of edges) {
-    if (edge.resolution_status === 'resolved' || !edge.to_ref) continue;
+  for (const edge of loadUnresolvedEdges(db, snapshot.snapshot_id, excludeDocumentation)) {
+    if (!edge.to_ref) continue;
     const targetIsInput = inputFileSet.has(edge.to_ref) ||
       [...inputFileSet].some((f) => f.endsWith(`/${edge.to_ref!.replace(/^\.\//, '')}`)) ||
       inputFileStems.has(edge.to_ref.replace(/^\.\//, '').split('/').pop() ?? '');
@@ -272,30 +278,21 @@ export async function buildStaticImpact(args: {
       if (sym) affectedDirectFiles.add(sym.file_path);
     }
   }
-  const resolvedIncoming = new Map<string, EdgeRow[]>();
-  for (const edge of edges) {
-    if (edge.resolution_status !== 'resolved' || !edge.to_file || !edge.from_file) continue;
-    let list = resolvedIncoming.get(edge.to_file);
-    if (!list) {
-      list = [];
-      resolvedIncoming.set(edge.to_file, list);
-    }
-    list.push(edge);
-  }
-  interface QueueItem {
-    file: string;
-    depth: number;
-    path: string[];
-  }
-  const queue: QueueItem[] = [...affectedDirectFiles].map((file) => ({ file, depth: 0, path: [file] }));
+  let frontier = new Map<string, string[]>();
+  for (const file of affectedDirectFiles) frontier.set(file, [file]);
   const visitedTransitive = new Set<string>(affectedDirectFiles);
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    if (current.depth >= maxDepth) continue;
-    for (const edge of resolvedIncoming.get(current.file) ?? []) {
+  for (let depth = 0; depth < maxDepth && frontier.size > 0; depth += 1) {
+    const incoming = loadEdgesFor(db, snapshot.snapshot_id, {
+      toFiles: [...frontier.keys()],
+      excludeDocumentation,
+    }).filter((edge) => edge.resolution_status === 'resolved' && edge.to_file && edge.from_file);
+    const next = new Map<string, string[]>();
+    for (const edge of incoming) {
+      const currentPath = frontier.get(edge.to_file!);
+      if (!currentPath) continue;
       const dep = edge.from_file!;
       if (affectedDirectFiles.has(dep)) continue;
-      const nextPath = [...current.path, dep];
+      const nextPath = [...currentPath, dep];
       const existing = transitiveMap.get(dep);
       if (existing) {
         if ((existing.via?.split(' <- ').length ?? 99) > nextPath.length) existing.via = nextPath.join(' <- ');
@@ -313,9 +310,10 @@ export async function buildStaticImpact(args: {
       });
       if (!visitedTransitive.has(dep)) {
         visitedTransitive.add(dep);
-        queue.push({ file: dep, depth: current.depth + 1, path: nextPath });
+        next.set(dep, nextPath);
       }
     }
+    frontier = next;
   }
 
   const affectedFiles = new Set<string>([...affectedDirectFiles, ...[...transitiveMap.values()].map((n) => n.ref)]);
@@ -323,7 +321,10 @@ export async function buildStaticImpact(args: {
   const testAdded = new Set<string>();
   if (includeTests) {
     const directTargetSet = new Set(affectedDirectFiles);
-    for (const edge of edges) {
+    const resolvedIntoAffected = affectedFiles.size === 0
+      ? []
+      : loadEdgesFor(db, snapshot.snapshot_id, { toFiles: [...affectedFiles], excludeDocumentation });
+    for (const edge of resolvedIntoAffected) {
       if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
       if (!isTestPath(edge.from_file) || !affectedFiles.has(edge.to_file)) continue;
       if (testAdded.has(edge.from_file)) continue;
@@ -392,7 +393,14 @@ export async function buildStaticImpact(args: {
   );
 
   const boundaryChanges: ChangeImpactResult['boundaryChanges'] = [];
-  for (const edge of edges) {
+  const boundaryEdges = affectedFiles.size === 0
+    ? []
+    : loadEdgesFor(db, snapshot.snapshot_id, {
+        fromFiles: [...affectedFiles],
+        toFiles: [...affectedFiles],
+        excludeDocumentation,
+      });
+  for (const edge of boundaryEdges) {
     if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
     if (!affectedFiles.has(edge.from_file) && !affectedFiles.has(edge.to_file)) continue;
     const fromModule = moduleForFile(edge.from_file, modules);
@@ -467,11 +475,25 @@ export async function buildStaticImpact(args: {
 
   const possibleCycles: ChangeImpactResult['possibleCycles'] = [];
   const resolvedOut = new Map<string, string[]>();
-  for (const edge of edges) {
-    if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
-    const list = resolvedOut.get(edge.from_file) ?? [];
-    if (!list.includes(edge.to_file)) list.push(edge.to_file);
-    resolvedOut.set(edge.from_file, list);
+  let cycleFrontier = new Set<string>(affectedFiles);
+  const cycleLoaded = new Set<string>(affectedFiles);
+  for (let depth = 0; depth <= maxDepth && cycleFrontier.size > 0; depth += 1) {
+    const outgoing = loadEdgesFor(db, snapshot.snapshot_id, {
+      fromFiles: [...cycleFrontier],
+      excludeDocumentation,
+    });
+    const nextFrontier = new Set<string>();
+    for (const edge of outgoing) {
+      if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
+      const list = resolvedOut.get(edge.from_file) ?? [];
+      if (!list.includes(edge.to_file)) list.push(edge.to_file);
+      resolvedOut.set(edge.from_file, list);
+      if (!cycleLoaded.has(edge.to_file)) {
+        cycleLoaded.add(edge.to_file);
+        nextFrontier.add(edge.to_file);
+      }
+    }
+    cycleFrontier = nextFrontier;
   }
   const cycleSeen = new Set<string>();
   const dfs = (start: string, current: string, path: string[], seen: Set<string>): void => {

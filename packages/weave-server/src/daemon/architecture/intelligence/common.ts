@@ -54,7 +54,7 @@ export function edgeLevel(row: EdgeRow): AnalysisLevel | null {
     : null;
 }
 
-export function loadEdges(db: DatabaseSync, snapshotId: string, limit = 20_000): EdgeRow[] {
+export function loadEdges(db: DatabaseSync, snapshotId: string, limit = 200_000): EdgeRow[] {
   return db
     .prepare(
       `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
@@ -65,10 +65,83 @@ export function loadEdges(db: DatabaseSync, snapshotId: string, limit = 20_000):
        LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
        LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
        WHERE e.snapshot_id = ?
-       ORDER BY e.relation ASC, e.edge_key ASC
+       ORDER BY e.edge_key ASC
        LIMIT ?`,
     )
     .all(snapshotId, limit) as unknown as EdgeRow[];
+}
+
+export interface EdgeMatchFilter {
+  fromSymbolKeys?: string[];
+  toSymbolKeys?: string[];
+  fromFiles?: string[];
+  toFiles?: string[];
+  excludeDocumentation?: boolean;
+}
+
+function symbolKeysInFiles(db: DatabaseSync, snapshotId: string, files: string[] | undefined): string[] {
+  if (!files || files.length === 0) return [];
+  const unique = [...new Set(files.filter((v) => v.length > 0))];
+  const keys: string[] = [];
+  for (let i = 0; i < unique.length; i += 300) {
+    const chunk = unique.slice(i, i + 300);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT stable_symbol_key FROM symbols WHERE snapshot_id = ? AND file_path IN (${placeholders})`)
+      .all(snapshotId, ...chunk) as Array<{ stable_symbol_key: string }>;
+    for (const row of rows) keys.push(row.stable_symbol_key);
+  }
+  return keys;
+}
+
+export function loadEdgesFor(db: DatabaseSync, snapshotId: string, filter: EdgeMatchFilter): EdgeRow[] {
+  const out = new Map<string, EdgeRow>();
+  const docClause = filter.excludeDocumentation ? " AND COALESCE(e.origin, '') <> 'documentation'" : '';
+  const select = `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
+              e.resolution_status, e.evidence_id,
+              fs.file_path AS from_file, ts.file_path AS to_file,
+              fs.analysis_level AS from_level, ts.analysis_level AS to_level
+       FROM edges e
+       LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key`;
+  const add = (column: string, values: string[]): void => {
+    if (values.length === 0) return;
+    const unique = [...new Set(values)];
+    for (let i = 0; i < unique.length; i += 300) {
+      const chunk = unique.slice(i, i + 300);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = db
+        .prepare(`${select} WHERE e.snapshot_id = ? AND ${column} IN (${placeholders})${docClause}`)
+        .all(snapshotId, ...chunk) as unknown as EdgeRow[];
+      for (const row of rows) out.set(row.edge_key, row);
+    }
+  };
+  add('e.from_symbol_key', [
+    ...(filter.fromSymbolKeys ?? []),
+    ...symbolKeysInFiles(db, snapshotId, filter.fromFiles),
+  ]);
+  add('e.to_symbol_key', [
+    ...(filter.toSymbolKeys ?? []),
+    ...symbolKeysInFiles(db, snapshotId, filter.toFiles),
+  ]);
+  return [...out.values()].sort((a, b) => a.edge_key.localeCompare(b.edge_key));
+}
+
+export function loadUnresolvedEdges(db: DatabaseSync, snapshotId: string, excludeDocumentation = false): EdgeRow[] {
+  const docClause = excludeDocumentation ? " AND COALESCE(e.origin, '') <> 'documentation'" : '';
+  return db
+    .prepare(
+      `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
+              e.resolution_status, e.evidence_id,
+              fs.file_path AS from_file, ts.file_path AS to_file,
+              fs.analysis_level AS from_level, ts.analysis_level AS to_level
+       FROM edges e
+       LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+       WHERE e.snapshot_id = ? AND e.resolution_status <> 'resolved' AND e.to_ref IS NOT NULL${docClause}
+       ORDER BY e.edge_key ASC`,
+    )
+    .all(snapshotId) as unknown as EdgeRow[];
 }
 
 export function semanticCoverageByLevel(db: DatabaseSync, snapshotId: string): Partial<Record<AnalysisLevel, number>> {

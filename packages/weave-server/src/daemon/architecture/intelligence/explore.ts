@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { ArchitectureModule } from '@weavecode/core';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
-  loadEdges,
+  loadEdgesFor,
   moduleForFile,
   normalizeRelPaths,
   parseDegraded,
@@ -40,17 +40,14 @@ interface SymbolInfo {
 }
 
 interface EdgeRef {
-  fromSymbolKey: string;
-  toSymbolKey: string | null;
-  toRef: string | null;
-  fromFile: string | null;
-  toFile: string | null;
-  relation: string;
-  resolutionStatus: string;
-  confidence: number;
-  evidenceKeys: string[];
-  fromName?: string;
+  fromName: string;
+  fromFile?: string;
   toName?: string;
+  toFile?: string;
+  toRef?: string;
+  relation: string;
+  resolutionStatus?: string;
+  confidence?: number;
 }
 
 const MAX_INPUT_SYMBOLS = 30;
@@ -194,19 +191,41 @@ function resolveSymbols(
   return [...selected.values()];
 }
 
+const SYMBOL_COLUMNS = `stable_symbol_key, file_path, name, qualified_name, kind, signature, start_line, start_column,
+  end_line, end_column, analysis_level, resolution_status`;
+
+function hydrateSymbols(
+  db: DatabaseSync,
+  snapshotId: string,
+  keys: Iterable<string>,
+  symbolMap: Map<string, SymbolInfo>,
+): void {
+  const missing = [...new Set(keys)].filter((key) => !symbolMap.has(key));
+  for (let i = 0; i < missing.length; i += 400) {
+    const chunk = missing.slice(i, i + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT ${SYMBOL_COLUMNS} FROM symbols WHERE snapshot_id = ? AND stable_symbol_key IN (${placeholders})`)
+      .all(snapshotId, ...chunk) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+      const sym = rowToSymbol(row);
+      symbolMap.set(sym.key, sym);
+    }
+  }
+}
+
 function toEdgeRef(row: EdgeRow, symbols: ReadonlyMap<string, SymbolInfo>): EdgeRef {
+  const from = symbols.get(row.from_symbol_key);
+  const to = row.to_symbol_key ? symbols.get(row.to_symbol_key) : undefined;
   return {
-    fromSymbolKey: row.from_symbol_key,
-    toSymbolKey: row.to_symbol_key,
-    toRef: row.to_ref,
-    fromFile: row.from_file,
-    toFile: row.to_file,
+    fromName: from?.name ?? row.from_symbol_key,
+    ...(row.from_file ? { fromFile: row.from_file } : {}),
+    ...(to ? { toName: to.name } : row.to_symbol_key ? { toName: row.to_symbol_key } : {}),
+    ...(row.to_file ? { toFile: row.to_file } : {}),
+    ...(!row.to_symbol_key && row.to_ref ? { toRef: row.to_ref } : {}),
     relation: row.relation,
-    resolutionStatus: row.resolution_status,
-    confidence: row.confidence,
-    evidenceKeys: row.evidence_id ? [row.evidence_id] : [],
-    ...(symbols.get(row.from_symbol_key) ? { fromName: symbols.get(row.from_symbol_key)!.name } : {}),
-    ...(row.to_symbol_key && symbols.get(row.to_symbol_key) ? { toName: symbols.get(row.to_symbol_key)!.name } : {}),
+    ...(row.resolution_status !== 'resolved' ? { resolutionStatus: row.resolution_status } : {}),
+    ...(row.confidence < 1 ? { confidence: row.confidence } : {}),
   };
 }
 
@@ -214,41 +233,41 @@ function collectRelatedEdges(
   edges: EdgeRow[],
   matchedKeys: Set<string>,
   matchedFiles: Set<string>,
-  symbols: ReadonlyMap<string, SymbolInfo>,
-): { callers: EdgeRef[]; callees: EdgeRef[]; all: EdgeRow[] } {
+): { callers: EdgeRow[]; callees: EdgeRow[]; all: EdgeRow[] } {
   const related = edges.filter((edge) => {
+    if (edge.origin === 'documentation') return false;
     if (matchedKeys.has(edge.from_symbol_key) || (edge.to_symbol_key && matchedKeys.has(edge.to_symbol_key))) return true;
-    if (edge.from_file && matchedFiles.has(edge.from_file)) return true;
-    if (edge.to_file && matchedFiles.has(edge.to_file)) return true;
+    if (matchedFiles.size > 0) {
+      if (edge.from_file && matchedFiles.has(edge.from_file)) return true;
+      if (edge.to_file && matchedFiles.has(edge.to_file)) return true;
+    }
     return false;
   });
   return {
     callers: related
-      .filter((edge) => (edge.to_symbol_key && matchedKeys.has(edge.to_symbol_key)) || (edge.to_file && matchedFiles.has(edge.to_file)))
-      .slice(0, 120)
-      .map((edge) => toEdgeRef(edge, symbols)),
+      .filter(
+        (edge) =>
+          (edge.to_symbol_key && matchedKeys.has(edge.to_symbol_key)) ||
+          (matchedFiles.size > 0 && edge.to_file && matchedFiles.has(edge.to_file)),
+      )
+      .slice(0, 120),
     callees: related
-      .filter((edge) => matchedKeys.has(edge.from_symbol_key) || (edge.from_file && matchedFiles.has(edge.from_file)))
-      .slice(0, 120)
-      .map((edge) => toEdgeRef(edge, symbols)),
+      .filter(
+        (edge) =>
+          matchedKeys.has(edge.from_symbol_key) ||
+          (matchedFiles.size > 0 && edge.from_file && matchedFiles.has(edge.from_file)),
+      )
+      .slice(0, 120),
     all: related,
   };
 }
 
 function buildCallPaths(
   symbols: SymbolInfo[],
-  edges: EdgeRow[],
-  symbolMap: ReadonlyMap<string, SymbolInfo>,
+  outgoingOf: (key: string) => EdgeRow[],
   maxDepth: number,
-): Array<{ nodes: Array<{ symbolKey: string; filePath: string; name: string }>; relations: string[] }> {
-  const outgoing = new Map<string, EdgeRow[]>();
-  for (const edge of edges) {
-    if (!edge.to_symbol_key) continue;
-    const list = outgoing.get(edge.from_symbol_key) ?? [];
-    list.push(edge);
-    outgoing.set(edge.from_symbol_key, list);
-  }
-  const paths: Array<{ nodes: Array<{ symbolKey: string; filePath: string; name: string }>; relations: string[] }> = [];
+): Array<{ nodeKeys: string[]; relations: string[] }> {
+  const paths: Array<{ nodeKeys: string[]; relations: string[] }> = [];
   const seen = new Set<string>();
   const visit = (
     startKey: string,
@@ -258,7 +277,7 @@ function buildCallPaths(
     visited: Set<string>,
   ): void => {
     if (paths.length >= 12 || relations.length >= maxDepth) return;
-    for (const edge of outgoing.get(currentKey) ?? []) {
+    for (const edge of outgoingOf(currentKey)) {
       if (paths.length >= 12) return;
       const next = edge.to_symbol_key;
       if (!next || visited.has(next)) continue;
@@ -267,15 +286,7 @@ function buildCallPaths(
       const pathKey = `${startKey}:${nextNodes.join('>')}:${nextRelations.join('>')}`;
       if (!seen.has(pathKey)) {
         seen.add(pathKey);
-        const nodeDetails = nextNodes.map((key) => {
-          const sym = symbolMap.get(key);
-          return {
-            symbolKey: key,
-            filePath: sym?.filePath ?? '',
-            name: sym?.name ?? key,
-          };
-        });
-        paths.push({ nodes: nodeDetails, relations: nextRelations });
+        paths.push({ nodeKeys: nextNodes, relations: nextRelations });
       }
       visited.add(next);
       visit(startKey, next, nextNodes, nextRelations, visited);
@@ -290,9 +301,10 @@ function buildCallPaths(
 }
 
 function buildBlastRadius(
+  db: DatabaseSync,
+  snapshotId: string,
   symbols: SymbolInfo[],
   matchedFiles: Set<string>,
-  edges: EdgeRow[],
   modules: ArchitectureModule[],
   maxDepth: number,
 ): {
@@ -305,33 +317,30 @@ function buildBlastRadius(
   const directSymbols = new Set(symbols.map((s) => s.key));
   const transitiveFiles = new Set<string>();
   const transitiveSymbols = new Set<string>();
-  const reverseByFile = new Map<string, Set<string>>();
-  const reverseBySymbol = new Map<string, Set<string>>();
-  for (const edge of edges) {
-    if (edge.to_file && edge.from_file) {
-      const set = reverseByFile.get(edge.to_file) ?? new Set<string>();
-      set.add(edge.from_file);
-      reverseByFile.set(edge.to_file, set);
-    }
-    if (edge.to_symbol_key) {
-      const set = reverseBySymbol.get(edge.to_symbol_key) ?? new Set<string>();
-      set.add(edge.from_symbol_key);
-      reverseBySymbol.set(edge.to_symbol_key, set);
-    }
-  }
   let frontierFiles = new Set(directFiles);
   let frontierSymbols = new Set(directSymbols);
   for (let depth = 1; depth <= maxDepth; depth += 1) {
     const nextFiles = new Set<string>();
     const nextSymbols = new Set<string>();
-    for (const file of frontierFiles) {
-      for (const dependent of reverseByFile.get(file) ?? []) {
-        if (!directFiles.has(dependent) && !transitiveFiles.has(dependent)) nextFiles.add(dependent);
+    if (frontierFiles.size > 0) {
+      const incoming = loadEdgesFor(db, snapshotId, {
+        toFiles: [...frontierFiles],
+        excludeDocumentation: true,
+      });
+      for (const edge of incoming) {
+        if (!edge.from_file) continue;
+        if (!directFiles.has(edge.from_file) && !transitiveFiles.has(edge.from_file)) nextFiles.add(edge.from_file);
       }
     }
-    for (const key of frontierSymbols) {
-      for (const dependent of reverseBySymbol.get(key) ?? []) {
-        if (!directSymbols.has(dependent) && !transitiveSymbols.has(dependent)) nextSymbols.add(dependent);
+    if (frontierSymbols.size > 0) {
+      const incoming = loadEdgesFor(db, snapshotId, {
+        toSymbolKeys: [...frontierSymbols],
+        excludeDocumentation: true,
+      });
+      for (const edge of incoming) {
+        if (edge.to_symbol_key && !directSymbols.has(edge.from_symbol_key) && !transitiveSymbols.has(edge.from_symbol_key)) {
+          nextSymbols.add(edge.from_symbol_key);
+        }
       }
     }
     for (const file of nextFiles) transitiveFiles.add(file);
@@ -425,21 +434,52 @@ export async function buildExplore(args: {
 
   const matched = resolveSymbols(db, snapshot.snapshot_id, files, symbolNames, query, maxSymbols);
   const matchedKeys = new Set(matched.map((s) => s.key));
-  const matchedFiles = new Set([...files.filter((file) => presentFiles.has(file)), ...matched.map((s) => s.filePath)]);
-  const allSymbols = db
-    .prepare(
-      `SELECT stable_symbol_key, file_path, name, qualified_name, kind, signature, start_line, start_column,
-              end_line, end_column, analysis_level, resolution_status
-       FROM symbols WHERE snapshot_id = ? ORDER BY file_path ASC, start_line ASC LIMIT 5000`,
-    )
-    .all(snapshot.snapshot_id) as Array<Record<string, unknown>>;
-  const symbolMap = new Map(allSymbols.map((row) => [String(row.stable_symbol_key), rowToSymbol(row)]));
-  for (const sym of matched) symbolMap.set(sym.key, sym);
+  const explicitFiles = new Set(files.filter((file) => presentFiles.has(file)));
+  const blastDirectFiles = new Set([...explicitFiles, ...matched.map((s) => s.filePath)]);
+  const symbolMap = new Map(matched.map((sym) => [sym.key, sym]));
 
-  const edges = loadEdges(db, snapshot.snapshot_id);
-  const related = collectRelatedEdges(edges, matchedKeys, matchedFiles, symbolMap);
-  const callPaths = buildCallPaths(matched, edges, symbolMap, maxDepth);
-  const blastRadius = buildBlastRadius(matched, matchedFiles, edges, modules, maxDepth);
+  const relatedEdges =
+    matchedKeys.size === 0 && explicitFiles.size === 0
+      ? []
+      : loadEdgesFor(db, snapshot.snapshot_id, {
+          fromSymbolKeys: [...matchedKeys],
+          toSymbolKeys: [...matchedKeys],
+          fromFiles: [...explicitFiles],
+          toFiles: [...explicitFiles],
+          excludeDocumentation: true,
+        });
+  const related = collectRelatedEdges(relatedEdges, matchedKeys, explicitFiles);
+  const relatedKeys = new Set<string>();
+  for (const edge of related.all) {
+    relatedKeys.add(edge.from_symbol_key);
+    if (edge.to_symbol_key) relatedKeys.add(edge.to_symbol_key);
+  }
+  hydrateSymbols(db, snapshot.snapshot_id, relatedKeys, symbolMap);
+  const callers = related.callers.map((edge) => toEdgeRef(edge, symbolMap));
+  const callees = related.callees.map((edge) => toEdgeRef(edge, symbolMap));
+  const outgoingCache = new Map<string, EdgeRow[]>();
+  const outgoingOf = (key: string): EdgeRow[] => {
+    let rows = outgoingCache.get(key);
+    if (!rows) {
+      rows = loadEdgesFor(db, snapshot.snapshot_id, { fromSymbolKeys: [key], excludeDocumentation: true }).filter((edge) =>
+        Boolean(edge.to_symbol_key),
+      );
+      outgoingCache.set(key, rows);
+    }
+    return rows;
+  };
+  const rawCallPaths = buildCallPaths(matched, outgoingOf, maxDepth);
+  const pathKeys = new Set<string>();
+  for (const path of rawCallPaths) for (const key of path.nodeKeys) pathKeys.add(key);
+  hydrateSymbols(db, snapshot.snapshot_id, pathKeys, symbolMap);
+  const callPaths = rawCallPaths.map((path) => ({
+    nodes: path.nodeKeys.map((key) => {
+      const sym = symbolMap.get(key);
+      return { name: sym?.name ?? key, filePath: sym?.filePath ?? '' };
+    }),
+    relations: path.relations,
+  }));
+  const blastRadius = buildBlastRadius(db, snapshot.snapshot_id, matched, blastDirectFiles, modules, maxDepth);
   const rootReal = await realpath(projectRoot).catch(() => null);
   const sourceSlices = await readSlices(projectRoot, rootReal, matched, presentFiles, maxSliceLines);
   if (matched.length === 0 && files.length === 0 && symbolNames.length === 0 && query === '') {
@@ -471,18 +511,18 @@ export async function buildExplore(args: {
     files,
     symbols: publicSymbols,
     sourceSlices,
-    callers: related.callers,
-    callees: related.callees,
+    callers,
+    callees,
     callPaths,
     blastRadius,
-    unresolvedEdges: unresolvedEdges.slice(0, 50).map((edge) => ({
+    unresolvedEdges: unresolvedEdges.slice(0, 20).map((edge) => ({
       fromSymbolKey: edge.from_symbol_key,
       toSymbolKey: edge.to_symbol_key,
       relation: edge.relation,
       resolutionStatus: edge.resolution_status,
       confidence: edge.confidence,
     })),
-    evidenceRefs: evidenceRefs.slice(0, 200),
+    evidenceRefs: evidenceRefs.slice(0, 40),
     coverage: {
       snapshotId: snapshot.snapshot_id,
       byLevel: semanticCoverageByLevel(db, snapshot.snapshot_id),
@@ -492,7 +532,16 @@ export async function buildExplore(args: {
     budget: { usedChars: 0, truncated: false, budgetChars },
   };
 
-  const trimOrder = ['sourceSlices', 'callPaths', 'callers', 'callees', 'symbols', 'blastRadius'] as const;
+  const trimOrder = [
+    'evidenceRefs',
+    'unresolvedEdges',
+    'callPaths',
+    'callers',
+    'callees',
+    'blastRadius',
+    'symbols',
+    'sourceSlices',
+  ] as const;
   const measure = (): number => JSON.stringify(response).length;
   let truncated = false;
   const trimList = (key: string): void => {

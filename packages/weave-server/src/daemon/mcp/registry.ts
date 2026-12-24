@@ -140,7 +140,7 @@ function buildServer(def: McpServerDef, ctx: McpHttpContext): Server {
       const result = await def.callTool(ctx, name, (args ?? {}) as Record<string, unknown>);
       // text 留给老客户端；structuredContent 给声明了 outputSchema 的宿主
       return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify(result) }],
         structuredContent: result as Record<string, unknown>,
       };
     } catch (error) {

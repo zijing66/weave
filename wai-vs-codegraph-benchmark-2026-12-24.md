@@ -50,3 +50,30 @@
 - **全量索引：WAI 慢于 CodeGraph**（82.9s vs 56.5s；CodeGraph 带 Rust native kernel，WAI 当前仍走 WASM tree-sitter + TS Compiler API）；WAI 全量产出完整 1,974 个 TS/JS 文件语义图（15,223 symbols / 66,843 edges）。
 - **增量索引：WAI 热态已反超**（叶子 1.43s vs 5.4s、中心 3.26s vs 16.0s）；冷进程首次增量经 scoped Program 优化后约 3.0–3.1s。
 - **剩余待办**：P3-06 Rust native extraction kernel 尚未落地（无跨平台 native 二进制与打包通道）；当前保持 WASM/Node 回退路径，不以此报告声称 native 加速已完成。
+
+## MCP 搜索对比：定位「图表 loading 蒙版渲染完成回调」关键修改（2026-12-24）
+
+任务：找出 `ChartLoadingMask` 的渲染完成退出链路（定义、调用方、`onRendered` / `scheduleRendered` / `renderedCompositionKey` 的衔接）。当前仓库同一份代码上直接调用两套 MCP（WAI `/mcp/architecture` 项目 10，snapshot `a0545380…`；CodeGraph MCP / CLI 同仓 index，CLI 与 MCP 输出同源），未另开 worktree（两套索引均绑定当前项目路径，同版本对比更一致）。
+
+| 路径 | 调用 | 耗时（warm 中位） | 返回量 | 定位结果 |
+|---|---|---:|---:|---|
+| WAI MCP | `architecture_find_symbol("ChartLoadingMask")` | **0.22s** | 1.4KB | 精确命中唯一函数 `ChartCanvas.tsx:208-235`，带 stableSymbolKey/span |
+| WAI MCP | `architecture_explore(symbols:[key], budget=12000)` | **1.67s** | 8.6KB | 源码切片 + callers=2 + callees=1 + blastRadius（direct/transitive）+ budget 明细，无噪声 |
+| WAI MCP 合计 | 两步 | **~1.9s**（首次冷启动 explore 10.6s） | **~10KB** | 直接得到调用链答案 |
+| CodeGraph MCP/CLI | `explore "ChartLoadingMask onRendered scheduleRendered renderedCompositionKey ..."` | **~2.4s**（首次 6.1s） | 13.8KB | 命中 EChart/SigmaGraphCanvas/ChartCanvas 源码与动态渲染链接，但 45 symbols/7 files 混入 `LoadedPluginInfo`、pet/stage、SideQuestionDialog、conv-loading-tip 等 4 个无关文件，且 CompositionView/MapView 只给动态链接未给源码 |
+| CodeGraph CLI | `context "ChartLoadingMask render completion loading mask"` | **~2.1s** | 3.4KB | 入口点摘要，信息少于源码+调用链 |
+| 纯 ripgrep（无 MCP） | `rg` 六个关键字 | 1.08s | 50 行/6 文件 | 只能定位候选文件，仍需逐文件阅读拼调用链 |
+
+结论：该任务下 WAI MCP 组合（符号检索 + explore）热态略快（~1.9s vs ~2.4s）、返回量更小且精确，带 callers/callees/blastRadius/budget，无无关符号噪声；CodeGraph 输出更偏源码原文、会跨词泛化召回无关文件；纯 rg 只适合做粗定位。WAI 首次 explore 冷启动 10.6s 是当前明显短板（后续可观察 query worker/DB mmap 预热）。
+
+**实测暴露的 explore 缺陷与修复**：首轮 explore 返回 callers=`TreemapChart→useChartZoomPan`、callees=`useChartZoomPan→clampScale`，并非 `ChartLoadingMask` 的调用关系——`loadEdges` 20k 上限按 relation 排序在 74k 边仓库裁掉 references/imports，且 symbol-only 查询误按整个文件匹配。已修复（见 2026-12-24 DECISIONS / ARCHITECTURE-DETAIL）：symbol 检索与源码切片结果仍可直接使用；explore 的 callers/callees 修复前不可直接交给 Agent，修复后带正确 relation/fromName/toName，调用方为 CompositionView、ArchitectureMapView（references）。M3 14 例含 symbol-only 回归用例通过。
+
+
+## WAI 输出体量与查询定向化（2026-12-24 追加）
+
+追问「返回的内容是否太多，是否会占用太多上下文」后的实测与修复：
+
+- 修复前 `architecture_explore(query:"TreemapChart", maxSymbols:3)`：MCP 响应 27,058B，其中 text 14,150B（pretty JSON，约 4.0k tokens）；`budget.truncated=true` 且 `sourceSlices` 被先裁剪为空，剩下的主要是含 40 位 symbolKey/evidenceKey 的 callers/callees；同时全量 `loadEdges` 在 74k 边快照上约 7.9s（daemon 与自动增量索引并发时体感更慢）。
+- 修复后同一查询（默认 budgetChars=12000）：MCP 响应 24,731B，text 11,925B（紧凑 JSON，约 3.4k tokens），含 3 段 `sourceSlices`（function 体 + 截断头段 + 引用片段）、callers=4、callees=9（紧凑对象）、callPaths=5、blastRadius；REST explore warm 0.30–0.61s。
+- 同轮把 change-context/impact 也改为定向边查询：change-context 3.8s→0.25s；impact 9.9s→~3.5s（其中 `runArchitectureCheck` 约 2.4s、未解析 to_ref 扫描约 1.1s，其余为定向查询）。
+- 结论：WAI explore 的模型可见上下文降到 ~3.4k tokens（低于 CodeGraph explore 的 13.8KB ≈4k tokens），且本轮在 12k budget 内优先保留源码切片；需要更省上下文时可显式传更小 `budgetChars`（如 8000 → text 约 8.0KB ≈2.3k tokens）。
