@@ -414,6 +414,16 @@ export class ArchitectureService {
     return true;
   }
 
+  async ensureProviderAvailable(): Promise<void> {
+    const discovery = await discoverProviders(this.settings().providers);
+    const usable = discovery.validated.some(
+      (provider) => provider.diagnostic.status === 'available' || provider.diagnostic.status === 'degraded',
+    );
+    if (!usable) {
+      throw new ArchitectureError('provider-required', 409, 'Install at least one language provider before indexing');
+    }
+  }
+
   async reindex(
     projectId: number,
     mode: 'incremental' | 'full' = 'incremental',
@@ -425,6 +435,7 @@ export class ArchitectureService {
     snapshotId: string;
     status: 'building';
   }> {
+    await this.ensureProviderAvailable();
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, workspaceRef);
     const existing = this.inflightOf(entry, info.workspaceId);
@@ -452,6 +463,7 @@ export class ArchitectureService {
     mode: 'incremental' | 'full' = 'incremental',
     workspaceRef: string | null | undefined = 'baseline',
   ): Promise<PipelineResult> {
+    await this.ensureProviderAvailable();
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, workspaceRef);
     const inflight = this.startBuild(project, entry, mode, info.workspaceId, this.workspaceRoot(project, info));
@@ -635,6 +647,9 @@ export class ArchitectureService {
       depth,
       includeExternal: raw.includeExternal !== '0' && raw.includeExternal !== 'false',
       includeDocumentation: raw.includeDocs === '1' || raw.includeDocs === 'true',
+      ...(raw.includeUnresolved !== null && raw.includeUnresolved !== undefined
+        ? { includeUnresolved: raw.includeUnresolved === '1' || raw.includeUnresolved === 'true' }
+        : {}),
     };
     const remote = await this.runQueryJob<DependenciesResponse>({
       kind: 'dependencies',

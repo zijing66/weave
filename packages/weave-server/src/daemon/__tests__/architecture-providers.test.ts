@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import './provider-fixture.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -468,9 +469,18 @@ describe('provider manifest validation and discovery', () => {
     expect(fake?.source).toBe('prefix');
     expect(fake?.shadowed?.length).toBeGreaterThan(0);
     expect(result.coverage.find((c) => c.language === 'typescript')?.status).toBe('available');
-    expect(result.coverage.find((c) => c.language === 'javascript')?.status).toBe('missing');
+    expect(result.coverage.find((c) => c.language === 'javascript')).toBeUndefined();
     const projectCoverage = projectProviderCoverage(result.coverage, ['c', 'python', 'typescript', 'markdown', 'json']);
-    expect(projectCoverage.map((c) => c.language).sort()).toEqual(['c', 'python', 'typescript']);
+    expect(projectCoverage.map((c) => c.language).sort()).toEqual(['c', 'markdown', 'python', 'typescript']);
+    expect(projectCoverage.find((c) => c.language === 'markdown')).toMatchObject({
+      status: 'available',
+      providerId: 'builtin-document',
+    });
+    expect(result.providers.find((p) => p.id === 'builtin-document')).toMatchObject({
+      source: 'builtin',
+      status: 'available',
+      languages: ['markdown'],
+    });
     expect(projectCoverage.find((c) => c.language === 'typescript')?.status).toBe('available');
     expect(projectCoverage.find((c) => c.language === 'c')).toMatchObject({
       status: 'missing',
@@ -676,9 +686,17 @@ describe('TypeScript provider end-to-end', () => {
     const project = mk('wai-provider-stale-project-');
     write(project, 'src/a.ts', 'export function alpha() { return 1; }\n');
     const providerRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../weave-provider-typescript');
+    const dummyRoot = mk('wai-provider-stale-dummy-');
+    makeProviderDir(dummyRoot, {
+      id: 'dummy-python',
+      languages: ['python'],
+      extensions: ['.py'],
+      analysisLevel: 'syntax',
+      role: 'syntax',
+    });
     let settings = {
       ...DEFAULT_ARCHITECTURE_SETTINGS,
-      providers: { extraPaths: [], extraPackages: [], disabled: [] },
+      providers: { extraPaths: [dummyRoot], extraPackages: [], disabled: [] },
     };
     const service = new ArchitectureService({
       projects: {
@@ -787,7 +805,7 @@ describe('TypeScript provider end-to-end', () => {
     }
   });
 
-  it('falls back to builtin-basic when a provider process fails', { timeout: 20_000 }, async () => {
+  it('records provider failure and leaves files unparsed when a provider process fails', { timeout: 20_000 }, async () => {
     const dataDir = mk('wai-provider-fallback-data-');
     process.env.WEAVE_DATA_DIR = dataDir;
     const project = mk('wai-provider-fallback-project-');
@@ -810,7 +828,8 @@ describe('TypeScript provider end-to-end', () => {
       const ev = opened.db
         .prepare('SELECT DISTINCT provider_id FROM evidence WHERE snapshot_id = ?')
         .all(result.snapshotId) as Array<{ provider_id: string }>;
-      expect(ev.map((e) => e.provider_id)).toContain('builtin-basic');
+      expect(ev.map((e) => e.provider_id)).not.toContain('builtin-basic');
+      expect(result.stats.filesParsed).toBe(0);
     } finally {
       opened.close();
     }

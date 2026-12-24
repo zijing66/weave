@@ -13,7 +13,7 @@ import { runArchitectureCheck } from '../architecture/rules/engine.js';
 import { SEED_ARCHITECTURE_RULES } from '../architecture/rules/rules-seed.js';
 import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
-import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
+import { TS_PROVIDER_SETTINGS } from './provider-fixture.js';
 
 const dirs: string[] = [];
 function mk(prefix: string): string {
@@ -273,7 +273,7 @@ async function buildFixtureSnapshot(root: string) {
   const result = await buildArchitectureSnapshot(opened.db, {
     projectId: 1,
     projectRoot: root,
-    settings: { ...DEFAULT_ARCHITECTURE_SETTINGS, providers: { extraPaths: [], extraPackages: [], disabled: [] } },
+    settings: TS_PROVIDER_SETTINGS,
     mode: 'full',
   });
   return { opened, result };
@@ -441,7 +441,7 @@ describe('governance REST API', () => {
       const mainDb = openDatabase(':memory:');
       const projects = new ProjectRepository(mainDb);
       const row = projects.register({ path: root, name: 'gov', token: 'tok', source: 'init' });
-      const service = new ArchitectureService({ projects });
+      const service = new ArchitectureService({ projects, getSettings: () => TS_PROVIDER_SETTINGS });
       const call = async (method: string, urlPath: string, body?: unknown, auth: 'local-token' | 'project-token' = 'local-token') => {
         const req = Readable.from([Buffer.from(body === undefined ? '' : JSON.stringify(body))]) as unknown as import('node:http').IncomingMessage;
         req.method = method;

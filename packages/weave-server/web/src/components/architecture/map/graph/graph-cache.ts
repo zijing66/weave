@@ -2,9 +2,9 @@ const DB_NAME = 'weave:architecture-graph-cache';
 const STORE = 'entries';
 const DB_VERSION = 1;
 const TTL_MS = 60_000;
-const MAX_ENTRIES = 32;
-const MAX_TOTAL_BYTES = 5_000_000;
-const MAX_ENTRY_BYTES = 1_000_000;
+const MAX_ENTRIES = 24;
+const MAX_TOTAL_BYTES = 24_000_000;
+const MAX_ENTRY_BYTES = 3_000_000;
 
 interface CacheEntry {
   key: string;

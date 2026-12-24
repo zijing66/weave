@@ -16,6 +16,7 @@ import { runWithCallerScope } from '../caller-scope.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../settings/schema.js';
 import { mergeDefaults } from '../settings/normalize.js';
 import { ArchitectureProjectLock } from '../architecture/lock.js';
+import { withTsProvider } from './provider-fixture.js';
 import {
   setDaemonSettingsDb,
   readDaemonSettings,
@@ -249,13 +250,13 @@ describe('architecture service pipeline and routes', () => {
     write(projectRoot, '.weave/architecture/modules/keep.yaml', 'keep: true\n');
     const row = projects.register({ path: projectRoot, name: 'fixture', token: 'tok', source: 'init' });
     projectId = row.id;
-    settings = {
+    settings = withTsProvider({
       ...DEFAULT_ARCHITECTURE_SETTINGS,
       cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
       providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
       semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview },
       hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
-    };
+    });
     service = new ArchitectureService({ projects, getSettings: () => settings });
   });
 
@@ -338,6 +339,13 @@ describe('architecture service pipeline and routes', () => {
 
   it('reports project languages with missing providers and marks unsupported-language projects partial', async () => {
     write(projectRoot, 'src/legacy.c', 'int add(int a, int b) { return a + b; }\n');
+    const beforeIndex = (await service.queries.providers(projectId)) as {
+      coverage: Array<{ language: string; status: string; installCommand?: string }>;
+      recommended?: Array<{ package: string; languages: string[] }>;
+    };
+    expect(beforeIndex.coverage.find((c) => c.language === 'c')).toMatchObject({ status: 'missing', installCommand: 'weave arch providers install @weavecode/weave-provider-tree-sitter-c' });
+    expect(beforeIndex.coverage.find((c) => c.language === 'typescript')?.status).toBe('available');
+    expect(beforeIndex.recommended?.some((r) => r.languages.includes('c'))).toBe(true);
     await service.indexAndWait(projectId, 'full');
     const providers = (await service.queries.providers(projectId)) as {
       coverage: Array<{ language: string; status: string; reason?: string; installCommand?: string }>;
@@ -359,10 +367,10 @@ describe('architecture service pipeline and routes', () => {
     expect(cOnly.degradedReasons).toContain('semantic-provider-missing');
   });
 
-  it('indexes syntax symbols/edges, marks partial without provider, and does not execute scripts', async () => {
+  it('indexes syntax symbols/edges when semantic analysis is degraded and does not execute scripts', async () => {
     const result = await service.indexAndWait(projectId);
     expect(result.status).toBe('partial');
-    expect(result.degradedReasons).toContain('semantic-provider-missing');
+    expect(result.degradedReasons).toContain('provider-degraded:typescript:no-tsconfig');
     expect(result.degradedReasons).toContain('binary-skipped');
     expect(result.stats.filesParsed).toBe(2);
     expect(result.stats.symbols).toBeGreaterThanOrEqual(4);
@@ -426,10 +434,10 @@ describe('architecture service pipeline and routes', () => {
 
     const providers = await callRoute(deps, 'GET', `/projects/${projectId}/architecture/providers`);
     expect(providers.status).toBe(200);
-    expect((providers.body.coverage as Array<Record<string, unknown>>)[0]).toMatchObject({
+    expect((providers.body.coverage as Array<Record<string, unknown>>).find((item) => item.language === 'typescript')).toMatchObject({
       language: 'typescript',
-      status: 'missing',
-      reason: 'provider-missing',
+      status: 'available',
+      providerId: 'typescript',
     });
 
     const snapshots = await callRoute(deps, 'GET', `/projects/${projectId}/architecture/snapshots`);

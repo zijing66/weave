@@ -7,7 +7,7 @@ import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { buildGraphBootstrap } from '../architecture/graph-query.js';
 import { buildDependencies } from '../architecture/composition.js';
-import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
+import { TS_PROVIDER_SETTINGS } from './provider-fixture.js';
 import { resetDiscoveryCache } from '../architecture/providers/discovery.js';
 
 const dirs: string[] = [];
@@ -78,7 +78,7 @@ describe('markdown document relations', () => {
       const result = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const docFile = opened.db
@@ -138,7 +138,7 @@ describe('markdown document relations', () => {
       const first = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const before = opened.db
@@ -156,7 +156,7 @@ describe('markdown document relations', () => {
       const second = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'incremental',
       });
       const after = opened.db

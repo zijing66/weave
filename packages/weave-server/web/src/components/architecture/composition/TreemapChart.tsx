@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import { formatMetricValue, type ChartNode } from '../architecture-model';
 import { ChartCanvas, useChartZoomPan, type ChartView } from '../ChartCanvas';
 import { layoutTreemap, type TreemapCell } from './treemap-layout';
@@ -30,6 +30,7 @@ function TreemapSvg({
   size,
   view,
   hostRef,
+  onRendered,
 }: {
   data: ChartNode[];
   selectedId?: string | null;
@@ -38,11 +39,20 @@ function TreemapSvg({
   size: { width: number; height: number };
   view: ChartView;
   hostRef: (node: HTMLDivElement | null) => void;
+  onRendered?: () => void;
 }) {
   const cells = useMemo(
     () => layoutTreemap(data, Math.max(0, size.width - 4), Math.max(0, size.height - 4)),
     [data, size.width, size.height],
   );
+  const onRenderedRef = useRef(onRendered);
+  onRenderedRef.current = onRendered;
+
+  useEffect(() => {
+    const notify = onRenderedRef.current;
+    const timer = window.requestAnimationFrame(() => notify?.());
+    return () => window.cancelAnimationFrame(timer);
+  }, [cells, onRendered]);
 
   const nodeIdOf = (event: MouseEvent<SVGSVGElement>): string | null => {
     const target = (event.target as Element | null)?.closest('[data-node-id]');
@@ -89,7 +99,8 @@ function TreemapSvg({
             x={cell.x + 4}
             y={cell.y + cell.headerHeight / 2}
             dominantBaseline="middle"
-            fontSize={11}
+            fontSize={cell.depth === 0 ? 12 : 11}
+            fontWeight={cell.depth === 0 ? 600 : 400}
             fontFamily="ui-sans-serif, system-ui, sans-serif"
             {...labelProps}
           >
@@ -155,12 +166,14 @@ export function TreemapChart({
   onSelect,
   onZoom,
   resetKey,
+  onRendered,
 }: {
   data: ChartNode[];
   selectedId?: string | null;
   onSelect?: (id: string) => void;
   onZoom?: (id: string) => void;
   resetKey?: unknown;
+  onRendered?: () => void;
 }) {
   const viewport = useChartZoomPan(resetKey);
   return (
@@ -178,6 +191,7 @@ export function TreemapChart({
           size={size}
           view={viewport.view}
           hostRef={viewport.hostRef}
+          onRendered={onRendered}
         />
       )}
     </ChartCanvas>

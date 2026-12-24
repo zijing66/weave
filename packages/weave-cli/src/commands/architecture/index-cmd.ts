@@ -33,7 +33,7 @@ export const indexCommand: Command = {
         snapshotId: result.snapshotId,
         status: result.status,
         counts: result.stats,
-        providerSet: activeProviders.length > 0 ? activeProviders : ['builtin-basic'],
+        providerSet: activeProviders,
         durationMs: result.stats.durationMs,
       };
       if (json) console.log(JSON.stringify(payload, null, 2));

@@ -2,7 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../../server.js';
 import { readBody, sendJson } from '../../http.js';
 import { projectInScope } from '../../caller-scope.js';
+import { callerAuthType } from '../../caller-scope.js';
 import { ArchitectureError } from '../../architecture/service.js';
+import { installProvidersForLanguages } from '../../architecture/providers/installer.js';
 import { decodeCursor } from '../../architecture/persistence/query.js';
 import { handleArchitectureGovernanceRoutes } from './governance.js';
 import { handleArchitectureCompositionRoutes } from './composition.js';
@@ -140,6 +142,25 @@ export async function handleArchitectureRoutes(
     }
     if (suffix === '/providers/rescan' && req.method === 'POST') {
       sendJson(res, 200, await service.queries.providersRescan(projectId));
+      return true;
+    }
+    if (suffix === '/providers/install' && req.method === 'POST') {
+      const authType = callerAuthType() ?? 'local-token';
+      if (authType === 'project-token') {
+        throw new ArchitectureError('forbidden', 403, 'Provider installation requires local dashboard credentials');
+      }
+      const body = await parseJsonBody(req);
+      const languages = Array.isArray(body.languages)
+        ? body.languages.filter((item): item is string => typeof item === 'string')
+        : typeof body.language === 'string'
+          ? [body.language]
+          : [];
+      if (languages.length === 0) {
+        throw new ArchitectureError('invalid-input', 400, 'languages is required');
+      }
+      const installed = await installProvidersForLanguages(languages);
+      const providers = await service.queries.providersRescan(projectId);
+      sendJson(res, 200, { ...providers, installResult: installed });
       return true;
     }
     if (suffix === '/snapshots' && req.method === 'GET') {

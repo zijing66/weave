@@ -115,9 +115,12 @@ export interface ArchitectureProviderDiagnostic {
 export interface ArchitectureProvidersResponse {
   installDir: string;
   installPrefix?: string;
+  installMode?: 'workspace' | 'registry';
   discovery: { scannedAt: string; durationMs: number; sources: string[] };
   providers: ArchitectureProviderDiagnostic[];
   coverage: ArchitectureStatusResponse['providerCoverage'];
+  recommended?: Array<{ package: string; languages: string[] }>;
+  installResult?: { mode: 'workspace' | 'registry'; languages: string[]; packages: string[]; installed: string[] };
 }
 
 export interface ArchitectureCompositionNode {
@@ -152,6 +155,8 @@ export interface ArchitectureDependenciesResponse {
   truncated: boolean;
   hiddenExternalNodes?: number;
   hiddenExternalEdges?: number;
+  hiddenUnresolvedNodes?: number;
+  hiddenUnresolvedEdges?: number;
 }
 
 export interface ArchitectureModule {
@@ -389,11 +394,12 @@ export interface ArchitectureMapResponse {
 }
 export interface ArchitectureGraphNode {
   id: string;
-  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol' | 'route';
+  kind: 'project' | 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol' | 'route';
   category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation' | 'route';
   name: string;
   path?: string;
   status?: string;
+  level?: number;
   evidenceRefs: string[];
 }
 export interface ArchitectureSymbolSearchItem {
@@ -447,6 +453,7 @@ export interface ArchitectureGraphBootstrapResponse {
   truncated: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+  depth?: number;
   hiddenExternalNodes?: number;
   hiddenExternalEdges?: number;
 }
@@ -539,6 +546,11 @@ export const architectureApi = {
     apiFetch<ArchitectureProvidersResponse>(`${base(projectId)}/providers`, { signal }),
   rescanArchitectureProviders: (projectId: number) =>
     apiFetch<ArchitectureProvidersResponse>(`${base(projectId)}/providers/rescan`, { method: 'POST' }),
+  installArchitectureProviders: (projectId: number, languages: string[]) =>
+    apiFetch<ArchitectureProvidersResponse>(`${base(projectId)}/providers/install`, {
+      method: 'POST',
+      body: JSON.stringify({ languages }),
+    }),
   getArchitectureComposition: (
     projectId: number,
     params: { area?: string; color?: string; depth?: number; limit?: number; workspaceId?: string } = {},
@@ -550,7 +562,7 @@ export const architectureApi = {
   },
   getArchitectureDependencies: (
     projectId: number,
-    params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string; includeExternal?: boolean; includeDocs?: boolean } = {},
+    params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string; includeExternal?: boolean; includeDocs?: boolean; includeUnresolved?: boolean } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -721,7 +733,7 @@ export const architectureApi = {
   },
   getArchitectureGraphBootstrap: (
     projectId: number,
-    params: { workspaceId?: string; relations?: string; limit?: number; cursor?: string | null; includeExternal?: boolean } = {},
+    params: { workspaceId?: string; relations?: string; limit?: number; cursor?: string | null; includeExternal?: boolean; depth?: number } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();

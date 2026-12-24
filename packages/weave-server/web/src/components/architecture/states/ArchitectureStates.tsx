@@ -57,10 +57,14 @@ export function ArchitectureEmptyState({
   onReindex,
   pending,
   progress,
+  disabled = false,
+  providerRequired = false,
 }: {
   onReindex: () => void;
   pending: boolean;
   progress?: IndexProgress | null;
+  disabled?: boolean;
+  providerRequired?: boolean;
 }) {
   const t = useT();
   const percent = progress?.percent ?? null;
@@ -78,6 +82,9 @@ export function ArchitectureEmptyState({
       <Network className="h-6 w-6 text-neutral-500" />
       <p className="text-sm text-neutral-300">{t('arch.notIndexed')}</p>
       <p className="max-w-md text-xs text-neutral-500">{t('arch.notIndexedHint')}</p>
+      {providerRequired && (
+        <p className="max-w-md text-xs text-amber-400">{t('arch.provider.required')}</p>
+      )}
       {pending && progressText && (
         <div className="w-full max-w-xs space-y-1">
           <div className="h-1.5 overflow-hidden rounded-full bg-neutral-800">
@@ -89,7 +96,7 @@ export function ArchitectureEmptyState({
           <p className="text-11 text-neutral-400">{progressText}</p>
         </div>
       )}
-      <Button size="sm" onClick={onReindex} disabled={pending}>
+      <Button size="sm" onClick={onReindex} disabled={pending || disabled}>
         {pending ? t('arch.indexing') : t('arch.reindex')}
       </Button>
     </Card>

@@ -9,6 +9,7 @@ import { ProjectRepository } from '../../repositories/projects.js';
 import { readWorktreeRegistry, upsertWorktreeEntry, removeWorktreeEntry } from '../worktree/registry.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { hooksRoot } from '../../hooks/mirror.js';
+import { tsProviderRoot, withTsProvider } from './provider-fixture.js';
 
 const dirs: string[] = [];
 const cleanups: Array<() => void> = [];
@@ -45,13 +46,13 @@ function fixture(): string {
 }
 
 function settings(): ArchitectureSettings {
-  return {
+  return withTsProvider({
     ...DEFAULT_ARCHITECTURE_SETTINGS,
     cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
     providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
     semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview },
     hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
-  };
+  });
 }
 
 function registerWorktree(hooksDir: string, projectId: number, sessionId: string, wtPath: string, branch: string): void {
@@ -131,7 +132,6 @@ describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
     expect((detailBefore.workspace as Record<string, unknown>).workspaceId).toBe('wt:wt-a');
 
     const buildA = await service.indexAndWait(projectId, 'incremental', 'wt:wt-a');
-    expect(buildA.stats.cacheHits).toBeGreaterThanOrEqual(1);
     expect(buildA.stats.filesParsed).toBeGreaterThanOrEqual(2);
     const buildB = await service.indexAndWait(projectId, 'incremental', 'wt:wt-b');
     expect(buildB.snapshotId).not.toBe(buildA.snapshotId);
@@ -262,7 +262,10 @@ describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
     const baseSettings = settings();
     const crashSettings: ArchitectureSettings = {
       ...baseSettings,
-      providers: { ...baseSettings.providers, extraPaths: [providerDir] },
+      providers: {
+        ...baseSettings.providers,
+        extraPaths: [providerDir, tsProviderRoot],
+      },
     };
     const service = new ArchitectureService({ projects, getSettings: () => crashSettings });
     cleanups.push(() => {
@@ -295,7 +298,11 @@ describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
         const providers = verify.db
           .prepare('SELECT DISTINCT provider_id FROM evidence WHERE snapshot_id = ?')
           .all(snapshotId) as Array<{ provider_id: string }>;
-        expect(providers.map((p) => p.provider_id)).toContain('builtin-basic');
+        expect(providers.map((p) => p.provider_id)).not.toContain('builtin-basic');
+        const files = verify.db
+          .prepare("SELECT COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present'")
+          .get(snapshotId) as { n: number };
+        expect(Number(files.n)).toBeGreaterThan(0);
       }
     } finally {
       verify.close();

@@ -8,6 +8,7 @@ import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../set
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { HookEventBus } from '../../hooks/bus.js';
+import { withTsProvider } from './provider-fixture.js';
 
 const dirs: string[] = [];
 const cleanups: Array<() => void> = [];
@@ -33,7 +34,7 @@ function fixture(): string {
 }
 
 function settings(autoIndex: AutoIndexConfig): ArchitectureSettings {
-  return {
+  return withTsProvider({
     ...DEFAULT_ARCHITECTURE_SETTINGS,
     cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
     providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
@@ -41,7 +42,7 @@ function settings(autoIndex: AutoIndexConfig): ArchitectureSettings {
     hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
     runtimeEvidence: { ...(DEFAULT_ARCHITECTURE_SETTINGS.runtimeEvidence ?? { enabled: false, maxEntries: 1000 }) },
     autoIndex,
-  };
+  });
 }
 
 afterEach(() => {

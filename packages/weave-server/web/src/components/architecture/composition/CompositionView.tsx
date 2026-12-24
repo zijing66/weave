@@ -1,8 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { EChartsOption } from 'echarts';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
 import { useTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,11 +11,13 @@ import { Combobox } from '@/components/ui/combobox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
+import { CopyPathButton } from '@/components/ui/copy-button';
 import type { ArchitectureCompositionNode } from '@/lib/api';
-import { ChartCanvas, useChartZoomPan, type ChartSize } from '../ChartCanvas';
+import { useDebouncedValue } from '@/components/file-browser/useDebouncedQuery';
+import { ChartCanvas, ChartLoadingMask, useChartZoomPan, type ChartSize } from '../ChartCanvas';
 import { EChart, type EChartClickData, type EChartController } from '../EChart';
 import { TreemapChart } from './TreemapChart';
-import { compositionNodeIdToMap, compositionNodePath, dependencyMatrixData, flattenComposition, mapNodeIdToComposition, toChartNodes } from '../architecture-model';
+import { compositionNodeIdToMap, compositionNodePath, dependencyMatrixData, flattenComposition, formatMetricValue, mapNodeIdToComposition, toChartNodes } from '../architecture-model';
 import { useArchitectureComposition, useArchitectureDependencies } from '../use-architecture-queries';
 
 type ChartTab = 'treemap' | 'sunburst' | 'matrix';
@@ -142,12 +145,14 @@ function MatrixCanvas({
   chartTheme,
   size,
   onReady,
+  onRendered,
 }: {
   matrix: DependencyMatrix;
   theme: 'light' | 'dark';
   chartTheme: ChartTheme;
   size: ChartSize;
   onReady: (controller: EChartController | null) => void;
+  onRendered?: () => void;
 }) {
   const option = useMemo(
     () => buildMatrixOption(matrix, theme, chartTheme, size),
@@ -182,6 +187,7 @@ function MatrixCanvas({
         onBackgroundClick={() => setActiveCell(null)}
         onViewportChange={() => setActiveCell(null)}
         onReady={onReady}
+        onRendered={onRendered}
         preserveZoom
       />
       {activeCell && (
@@ -202,11 +208,13 @@ function MatrixChart({
   theme,
   chartTheme,
   onReady,
+  onRendered,
 }: {
   matrix: DependencyMatrix;
   theme: 'light' | 'dark';
   chartTheme: ChartTheme;
   onReady: (controller: EChartController | null) => void;
+  onRendered?: () => void;
 }) {
   const controllerRef = useRef<EChartController | null>(null);
   const ready = (controller: EChartController | null) => {
@@ -226,6 +234,7 @@ function MatrixChart({
           chartTheme={chartTheme}
           size={size}
           onReady={ready}
+          onRendered={onRendered}
         />
       )}
     </ChartCanvas>
@@ -237,11 +246,13 @@ function SunburstChartView({
   resetKey,
   onClick,
   onDoubleClick,
+  onRendered,
 }: {
   option: EChartsOption;
   resetKey: unknown;
   onClick: (data: { id?: string; name?: string; value?: unknown }) => void;
   onDoubleClick: (data: { id?: string; name?: string; value?: unknown }) => void;
+  onRendered?: () => void;
 }) {
   const viewport = useChartZoomPan(resetKey);
   return (
@@ -263,7 +274,13 @@ function SunburstChartView({
               transformOrigin: '0 0',
             }}
           >
-            <EChart option={option} onClick={onClick} onDoubleClick={onDoubleClick} className="h-full w-full" />
+            <EChart
+              option={option}
+              onClick={onClick}
+              onDoubleClick={onDoubleClick}
+              onRendered={onRendered}
+              className="h-full w-full"
+            />
           </div>
         </div>
       )}
@@ -289,7 +306,7 @@ export function CompositionView({
   const [tab, setTab] = useState<ChartTab>('treemap');
   const [area, setArea] = useState<string>('loc');
   const [color, setColor] = useState<string>('knowledge');
-  const [depth, setDepth] = useState(8);
+  const [depth, setDepth] = useState(3);
   const [search, setSearch] = useState('');
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const [zoomNodeId, setZoomNodeId] = useState<string | null>(null);
@@ -298,13 +315,44 @@ export function CompositionView({
   const [direction, setDirection] = useState('both');
   const [showTable, setShowTable] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [renderedCompositionKey, setRenderedCompositionKey] = useState<string | null>(null);
+  const [renderedDepsKey, setRenderedDepsKey] = useState<string | null>(null);
   const matrixControllerRef = useRef<EChartController | null>(null);
   const deferredSearch = useDeferredValue(search);
+  const debouncedArea = useDebouncedValue(area);
+  const debouncedColor = useDebouncedValue(color);
+  const debouncedDepth = useDebouncedValue(depth);
+  const debouncedGroupBy = useDebouncedValue(groupBy);
+  const debouncedRelation = useDebouncedValue(relation);
+  const debouncedDirection = useDebouncedValue(direction);
+  const debouncedShowLibrary = useDebouncedValue(showLibrary);
 
-  const composition = useArchitectureComposition(projectId, area, color, depth, tab !== 'matrix');
-  const dependencies = useArchitectureDependencies(projectId, groupBy, relation, direction, showLibrary, tab === 'matrix');
+  const composition = useArchitectureComposition(projectId, debouncedArea, debouncedColor, debouncedDepth, tab !== 'matrix');
+  const dependencies = useArchitectureDependencies(
+    projectId,
+    debouncedGroupBy,
+    debouncedRelation,
+    debouncedDirection,
+    debouncedShowLibrary,
+    tab === 'matrix',
+  );
   const compositionLoading = composition.isLoading && !composition.data;
-  const root = composition.data?.root ?? null;
+  const rawRoot = composition.data?.root ?? null;
+  const rootGroupLabel = t('arch.rootGroup');
+  const root = useMemo(() => {
+    if (!rawRoot) return null;
+    const rename = (node: ArchitectureCompositionNode): ArchitectureCompositionNode => {
+      const children = node.children?.map(rename);
+      const isRootGroup = node.path === '(root)' && node.name === '(root)';
+      if (!children && !isRootGroup) return node;
+      return {
+        ...node,
+        ...(isRootGroup ? { name: rootGroupLabel } : {}),
+        ...(children ? { children } : {}),
+      };
+    };
+    return rename(rawRoot);
+  }, [rawRoot, rootGroupLabel]);
   const selectedId = selectedIdProp !== undefined ? selectedIdProp : localSelectedId;
   const selectedCompositionId = selectedId ? mapNodeIdToComposition(selectedId) : null;
   const selectNodeId = (id: string | null) => {
@@ -348,7 +396,10 @@ export function CompositionView({
       edge.relation.toLowerCase().includes(depFilter),
     );
   }, [deps, depFilter]);
-  const chartData = useMemo(() => toChartNodes(scopeNode, color, deferredSearch), [scopeNode, color, deferredSearch]);
+  const chartData = useMemo(
+    () => toChartNodes(scopeNode, debouncedColor, deferredSearch),
+    [scopeNode, debouncedColor, deferredSearch],
+  );
 
   const chartTheme = useMemo<ChartTheme>(() => {
     const dark = theme === 'dark';
@@ -397,10 +448,35 @@ export function CompositionView({
         ? dependencyMatrixData(deps, deferredSearch, {
             maxNodes: mobile ? 40 : 96,
             otherLabel: t('arch.composition.other'),
+            rootGroupLabel,
           })
         : null,
-    [deps, deferredSearch, mobile, t],
+    [deps, deferredSearch, mobile, t, rootGroupLabel],
   );
+  const compositionChartKey = composition.data
+    ? `${tab}|${composition.dataUpdatedAt}|${debouncedArea}|${debouncedColor}|${debouncedDepth}`
+    : '';
+  const compositionChartVisible =
+    tab !== 'matrix' &&
+    !showTable &&
+    root !== null &&
+    (tab === 'treemap' ? chartData.length > 0 : option !== null);
+  const compositionRenderPending =
+    compositionChartVisible &&
+    compositionChartKey !== '' &&
+    renderedCompositionKey !== compositionChartKey &&
+    !composition.isError;
+  const depsChartVisible = tab === 'matrix' && !showTable && matrix !== null && matrix.rows.length > 0;
+  const depsChartKey = deps
+    ? `${dependencies.dataUpdatedAt}|${debouncedGroupBy}|${debouncedRelation}|${debouncedDirection}|${debouncedShowLibrary}`
+    : '';
+  const depsRenderPending =
+    depsChartVisible && depsChartKey !== '' && renderedDepsKey !== depsChartKey && !dependencies.isError;
+  const markCompositionRendered = useCallback(
+    () => setRenderedCompositionKey(compositionChartKey),
+    [compositionChartKey],
+  );
+  const markDepsRendered = useCallback(() => setRenderedDepsKey(depsChartKey), [depsChartKey]);
   useEffect(() => {
     matrixControllerRef.current?.resetZoom();
   }, [groupBy, relation, direction, deferredSearch, showLibrary]);
@@ -435,6 +511,16 @@ export function CompositionView({
     if (!deps || !selectedDepId) return [];
     return deps.edges.filter((e) => e.from === selectedDepId || e.to === selectedDepId);
   }, [deps, selectedDepId]);
+  const depNodeName = useMemo(
+    () =>
+      new Map(
+        (deps?.nodes ?? []).map((node) => [
+          node.id,
+          node.name === '(root)' || node.path === '(root)' ? rootGroupLabel : node.name,
+        ]),
+      ),
+    [deps, rootGroupLabel],
+  );
 
   const inspectorCard = (
     <Card className="min-w-0">
@@ -444,13 +530,43 @@ export function CompositionView({
           {t('arch.composition.tableFallback')}
         </Button>
       </CardHeader>
-      <CardContent className="space-y-2 text-xs">
+      <CardContent className="space-y-3 text-xs">
         {compositionLoading ? (
           <SkeletonLines lines={6} className="p-0" />
         ) : selected ? (
           <>
-            <div>{t('arch.composition.node')}: <span className="break-all text-neutral-100">{selected.name}</span></div>
-            <div>{t('arch.composition.kind')}: {selected.kind}</div>
+            <div className="min-w-0 space-y-1.5">
+              <div className="break-words text-sm font-semibold leading-snug text-neutral-100">{selected.name}</div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Badge variant="other">{selected.kind}</Badge>
+                {selected.colorLabel && <Badge variant="default">{selected.colorLabel}</Badge>}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-md border border-edge/[0.06] bg-neutral-900/40 px-2 py-1.5">
+                <div className="text-10 text-neutral-500">{t('arch.composition.value')}</div>
+                <div className="mt-0.5 break-all font-mono text-11 text-neutral-100">
+                  {formatMetricValue(selected.value)}
+                </div>
+              </div>
+              {selected.colorLabel && (
+                <div className="rounded-md border border-edge/[0.06] bg-neutral-900/40 px-2 py-1.5">
+                  <div className="text-10 text-neutral-500">{t('arch.composition.colorValue')}</div>
+                  <div className="mt-0.5 break-all text-11 text-neutral-100">{selected.colorLabel}</div>
+                </div>
+              )}
+            </div>
+            {selected.path && (
+              <div className="rounded-md border border-edge/[0.08] bg-neutral-950/40 px-2 py-1.5">
+                <div className="mb-1 text-10 font-medium text-neutral-500">{t('arch.composition.path')}</div>
+                <div className="flex items-start gap-1.5">
+                  <code className="min-w-0 flex-1 break-all font-mono text-10 leading-relaxed text-neutral-300">
+                    {selected.path}
+                  </code>
+                  <CopyPathButton path={selected.path} label="arch.copyPath" />
+                </div>
+              </div>
+            )}
             {selectedHasChildren && selected.id !== zoomNode?.id && (
               <div className="flex flex-wrap gap-1">
                 <Button size="sm" variant="outline" onClick={() => zoomIntoNodeId(selected.id)}>
@@ -458,18 +574,41 @@ export function CompositionView({
                 </Button>
               </div>
             )}
-            <div className="break-all">{t('arch.composition.path')}: {selected.path}</div>
-            <div>{t('arch.composition.value')}: {selected.value}</div>
-            {selected.colorLabel && <div>{t('arch.composition.colorValue')}: {selected.colorLabel}</div>}
             {relatedDeps.length > 0 && (
-              <div className="space-y-1">
-                <div className="font-medium">{t('arch.composition.dependencies')}</div>
-                {relatedDeps.slice(0, 30).map((e, i) => (
-                  <div key={`${e.from}-${e.to}-${e.relation}-${i}`} className="break-all text-11 text-neutral-400">
-                    {e.from} → {e.to} ({e.relation}: {e.count}
-                    {(e.evidenceRefs?.length ?? 0) > 0 ? `, ${t('arch.map.edgeEvidence')} ${e.evidenceRefs!.length}` : ''})
-                  </div>
-                ))}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-10 font-medium text-neutral-500">
+                  <span>{t('arch.composition.dependencies')}</span>
+                  <span>{relatedDeps.length}</span>
+                </div>
+                <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                  {relatedDeps.slice(0, 30).map((e, i) => {
+                    const outgoing = e.from === selectedDepId;
+                    const otherId = outgoing ? e.to : e.from;
+                    const otherName = depNodeName.get(otherId) ?? otherId;
+                    return (
+                      <div
+                        key={`${e.from}-${e.to}-${e.relation}-${i}`}
+                        className="rounded-md border border-edge/[0.06] bg-neutral-900/40 px-2 py-1.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={cn('font-mono text-10', outgoing ? 'text-sky-400' : 'text-violet-400')}>
+                            {outgoing ? '→' : '←'}
+                          </span>
+                          <Badge variant="other">{e.relation}</Badge>
+                          {e.count > 1 && (
+                            <span className="ml-auto shrink-0 text-10 text-neutral-500">×{e.count}</span>
+                          )}
+                        </div>
+                        <div className="mt-1 break-all text-11 text-neutral-200">{otherName}</div>
+                        {(e.evidenceRefs?.length ?? 0) > 0 && (
+                          <div className="mt-0.5 text-10 text-neutral-500">
+                            {t('arch.map.edgeEvidence')} {e.evidenceRefs!.length}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </>
@@ -521,10 +660,10 @@ export function CompositionView({
               />
             </label>
             <label className="flex flex-col gap-1 text-11 text-neutral-500">
-              depth
+              {t('arch.composition.depth')}
               <Combobox
                 value={String(depth)}
-                options={['3', '5', '8'].map((v) => ({ value: v, label: v }))}
+                options={['1', '2', '3', '4', '5', '6', '8'].map((v) => ({ value: v, label: v }))}
                 onChange={(v) => setDepth(Number(v))}
               />
             </label>
@@ -615,14 +754,20 @@ export function CompositionView({
         <div
           className={
             mobile
-              ? 'flex min-h-0 flex-1 flex-col gap-3'
+              ? 'flex min-h-0 flex-1 flex-col gap-3 overflow-hidden'
               : 'grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] gap-3'
           }
         >
-          <Card className="flex min-h-[240px] min-w-0 flex-1 flex-col">
-            <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+          <Card
+            className={
+              mobile
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col'
+                : 'flex min-h-[240px] min-w-0 flex-1 flex-col'
+            }
+          >
+            <CardContent className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-0">
               {compositionLoading ? (
-                <Skeleton className="h-full min-h-[240px] w-full rounded-lg" />
+                <Skeleton className={mobile ? 'h-full min-h-0 w-full rounded-lg' : 'h-full min-h-[240px] w-full rounded-lg'} />
               ) : composition.error && !composition.data ? (
                 <div className="space-y-2 p-4 text-xs">
                   <p className="break-all text-red-400">{t('arch.loadFailed')}: {String(composition.error)}</p>
@@ -672,27 +817,32 @@ export function CompositionView({
                     selectedId={selectedCompositionId}
                     onSelect={(id) => selectNodeId(compositionNodeIdToMap(id))}
                     onZoom={zoomIntoNodeId}
-                    resetKey={`${scopeNode?.id ?? 'root'}|${deferredSearch}|${color}`}
+                    resetKey={`${scopeNode?.id ?? 'root'}|${deferredSearch}|${debouncedColor}`}
+                    onRendered={markCompositionRendered}
                   />
                 )
               ) : option ? (
                 <SunburstChartView
                   option={option}
-                  resetKey={`${scopeNode?.id ?? 'root'}|${deferredSearch}|${color}`}
+                  resetKey={`${scopeNode?.id ?? 'root'}|${deferredSearch}|${debouncedColor}`}
                   onClick={onSelectNode}
                   onDoubleClick={onDoubleClickNode}
+                  onRendered={markCompositionRendered}
                 />
               ) : null}
+              <ChartLoadingMask loading={(composition.isFetching && !compositionLoading) || compositionRenderPending} />
             </CardContent>
           </Card>
           {!mobile && <div className="min-h-0 overflow-y-auto">{inspectorCard}</div>}
+          {mobile && (
+            <div className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto">{inspectorCard}</div>
+          )}
         </div>
       )}
-      {tab !== 'matrix' && mobile && <div className="max-h-[45%] shrink-0 overflow-y-auto">{inspectorCard}</div>}
 
       {tab === 'matrix' && (
         <Card className="flex min-h-[240px] flex-1 flex-col">
-          <CardContent className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+          <CardContent className="relative flex min-h-0 flex-1 flex-col gap-2 p-2">
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {matrix && matrix.groupedCount > 0 && !showTable && (
@@ -700,6 +850,11 @@ export function CompositionView({
                 )}
                 {!showTable && !showLibrary && deps && (deps.hiddenExternalNodes ?? 0) > 0 && (
                   <Badge variant="other">{t('arch.dependencies.hiddenCount', { count: deps.hiddenExternalNodes ?? 0 })}</Badge>
+                )}
+                {!showTable && deps && (deps.hiddenUnresolvedNodes ?? 0) > 0 && (
+                  <Badge variant="other">
+                    {t('arch.dependencies.hiddenUnresolved', { count: deps.hiddenUnresolvedNodes ?? 0 })}
+                  </Badge>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-1">
@@ -764,8 +919,10 @@ export function CompositionView({
                 onReady={(controller) => {
                   matrixControllerRef.current = controller;
                 }}
+                onRendered={markDepsRendered}
               />
             )}
+            <ChartLoadingMask loading={(dependencies.isFetching && !depsLoading) || depsRenderPending} />
           </CardContent>
         </Card>
       )}

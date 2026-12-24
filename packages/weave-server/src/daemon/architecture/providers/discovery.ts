@@ -8,9 +8,9 @@ import {
   type ProviderDiagnostic,
 } from '@weavecode/core';
 import { dataRoots } from '../../../db/paths.js';
-import { BUILTIN_PROVIDER_LANGUAGES } from './builtin-basic/index.js';
 import type { ArchitectureSettings } from '../../settings/schema.js';
 import { validateProviderPackage, type ValidatedProvider } from './manifest.js';
+import { DOCUMENT_PROVIDER_ID, DOCUMENT_PROVIDER_VERSION } from './builtin-document/markdown.js';
 
 export interface DiscoveryResult {
   providers: ProviderDiagnostic[];
@@ -156,7 +156,7 @@ export async function discoverProviders(
   if (!opts.force && cache && cache.key === key && Date.now() - cache.at < 30_000) {
     return cache.result;
   }
-  const sources: string[] = [];
+  const sources: string[] = ['builtin'];
   const candidates: Candidate[] = [];
   const prefixRoot = path.join(dataRoots().data, 'architecture', 'providers');
   const prefixNodeModules = path.join(prefixRoot, 'node_modules');
@@ -228,27 +228,36 @@ export async function discoverProviders(
     diagnostics.push(item.diagnostic);
     validated.push(item.provider);
   }
+  const builtinDisabled = providersSettings.disabled.includes(DOCUMENT_PROVIDER_ID);
+  const builtinDiagnostic: ProviderDiagnostic = {
+    id: DOCUMENT_PROVIDER_ID,
+    packageName: 'builtin-document',
+    version: DOCUMENT_PROVIDER_VERSION,
+    protocolVersion: null,
+    manifestPath: null,
+    packageDisplayPath: 'builtin',
+    source: 'builtin',
+    status: builtinDisabled ? 'disabled' : 'available',
+    reasons: builtinDisabled ? [{ code: 'disabled', message: 'Disabled by settings' }] : [],
+    languages: ['markdown'],
+    extensions: ['.md', '.mdx'],
+    transport: null,
+    analysisLevel: 'syntax',
+    capabilities: { features: ['symbols', 'references'], incremental: false, workspaceIsolation: true },
+    license: 'builtin',
+    lifecycle: 'stable',
+    detectedAt: new Date().toISOString(),
+  };
+  diagnostics.push(builtinDiagnostic);
   diagnostics.sort((a, b) => a.id.localeCompare(b.id) || a.packageName.localeCompare(b.packageName));
   validated.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
 
-  const coverageLanguages = new Set<string>(
-    BUILTIN_PROVIDER_LANGUAGES.map((language) => language.toLowerCase()),
-  );
+  const coverageLanguages = new Set<string>();
   for (const provider of validated) {
     for (const language of provider.manifest.languages) coverageLanguages.add(language.toLowerCase());
   }
   const coverage: ProviderCoverageItem[] = [...coverageLanguages]
-    .sort((a, b) => {
-      const builtin = BUILTIN_PROVIDER_LANGUAGES.map((l) => l.toLowerCase());
-      const ia = builtin.indexOf(a);
-      const ib = builtin.indexOf(b);
-      if (ia !== -1 || ib !== -1) {
-        if (ia === -1) return 1;
-        if (ib === -1) return -1;
-        return ia - ib;
-      }
-      return a.localeCompare(b);
-    })
+    .sort((a, b) => a.localeCompare(b))
     .map((language) => {
       const candidates = validated.filter(
         (v) =>
@@ -305,6 +314,17 @@ export async function discoverProviders(
         effectiveAnalysisLevel: null,
       };
     });
+  if (!coverageLanguages.has('markdown')) {
+    coverage.push({
+      language: 'markdown',
+      status: builtinDiagnostic.status,
+      providerId: DOCUMENT_PROVIDER_ID,
+      layer: 'syntax',
+      effectiveAnalysisLevel: 'syntax',
+      ...(builtinDisabled ? { reason: 'disabled' } : {}),
+    });
+    coverage.sort((a, b) => a.language.localeCompare(b.language));
+  }
   const result: DiscoveryResult = {
     providers: diagnostics,
     validated,

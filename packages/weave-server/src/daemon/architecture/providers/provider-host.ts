@@ -1,4 +1,5 @@
 import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { dirname } from 'node:path';
 import { WAI_PROVIDER_PROTOCOL_VERSION, type ProviderManifest } from '@weavecode/core';
 import { LineFramer, MAX_PROVIDER_MESSAGE_BYTES, encodeJsonRpc } from './batch-framing.js';
 
@@ -104,7 +105,7 @@ export class ProviderHost {
     else if (inspect && /^127\.0\.0\.1:\d{1,5}$/.test(inspect)) args.push(`--inspect=${inspect}`);
     args.push(this.provider.entryPath);
     const child = spawn(process.execPath, args, {
-      cwd: this.opts.workspaceRoot,
+      cwd: dirname(this.provider.entryPath),
       env: buildProviderEnv(this.opts.workspaceId),
       shell: false,
       windowsHide: true,

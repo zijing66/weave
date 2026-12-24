@@ -15,3 +15,12 @@ export function useDebouncedQuery(query: string, delay = SEARCH_DEBOUNCE_MS): st
   }, [query, delay]);
   return query.trim() === '' ? '' : debounced;
 }
+
+export function useDebouncedValue<T>(value: T, delay = SEARCH_DEBOUNCE_MS): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}

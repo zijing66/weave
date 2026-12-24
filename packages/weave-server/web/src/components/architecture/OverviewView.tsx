@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, type ArchitectureOverviewResponse, type ArchitectureStatusResponse } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
@@ -14,7 +15,7 @@ import { SemanticReviewTrigger } from './SemanticReviewTrigger';
 import { HealthPanel } from './health/HealthPanel';
 import { AuditOutcomesPanel } from './health/AuditOutcomesPanel';
 import { RuntimeEvidencePanel } from './runtime/RuntimeEvidencePanel';
-import { useArchitectureProviders } from './use-architecture-queries';
+import { useArchitectureProviders, architectureKeys } from './use-architecture-queries';
 
 function MetricCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -44,14 +45,36 @@ export function OverviewView({
   const t = useT();
   const { show } = useToast();
   const queryClient = useQueryClient();
+  const [installing, setInstalling] = useState(false);
   const counts = overview.counts;
   const health = overview.health;
-  const coverage = overview.coverage;
   const providersQuery = useArchitectureProviders(projectId);
   const providers = providersQuery.data?.providers ?? overview.providers;
+  const coverage = providersQuery.data?.coverage ?? overview.coverage;
   const discovery = providersQuery.data?.discovery;
   const installDir = providersQuery.data?.installDir ?? providersQuery.data?.installPrefix;
+  const installMode = providersQuery.data?.installMode;
+  const recommended = providersQuery.data?.recommended ?? [];
+  const hasUsableProvider =
+    providers.some(
+      (p) => p.source !== 'builtin' && (p.status === 'available' || p.status === 'degraded'),
+    ) ||
+    coverage.some(
+      (c) =>
+        c.providerId &&
+        c.providerId !== 'builtin-document' &&
+        (c.status === 'available' || c.status === 'degraded'),
+    );
+  const missingInstallLanguages = [...new Set(
+    coverage
+      .filter((c) => (c.status === 'missing' || c.status === 'incompatible' || c.status === 'error') && c.installCommand)
+      .map((c) => c.language),
+  )];
   const projectLanguages = new Set(overview.languages.map((item) => item.language));
+  const filesByLanguage = new Map(
+    overview.languages.map((item) => [item.language.toLowerCase(), Number(item.files) || 0]),
+  );
+  const hasInstallCommand = coverage.some((c) => Boolean(c.installCommand));
   const projectCoverage = coverage.filter((c) => projectLanguages.has(c.language));
   const covered = projectCoverage.filter((c) => c.status === 'available' || c.status === 'degraded').length;
   const coverageLabel = projectCoverage.length ? `${covered}/${projectCoverage.length}` : 'N/A';
@@ -67,13 +90,192 @@ export function OverviewView({
     }
   };
 
+  const installProviders = async (languages: string[]) => {
+    if (languages.length === 0 || installing) return;
+    setInstalling(true);
+    try {
+      const result = await api.installArchitectureProviders(projectId, languages);
+      queryClient.setQueryData(architectureKeys.providers(projectId), result);
+      show('success', t('arch.provider.installed', { packages: (result.installResult?.installed ?? languages).join(', ') }));
+      void queryClient.invalidateQueries({ queryKey: ['architecture'] });
+    } catch (e) {
+      show('error', `${t('arch.provider.installFailed')}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const providerCard = (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('arch.providers')}</CardTitle>
+        {missingInstallLanguages.length > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            disabled={installing}
+            onClick={() => void installProviders(missingInstallLanguages)}
+          >
+            {installing ? t('arch.provider.installing') : t('arch.provider.installAll')}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" className={missingInstallLanguages.length > 0 ? '' : 'ml-auto'} onClick={() => void rescan()}>
+          {t('arch.provider.rescan')}
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {installDir && (
+          <div className="break-all text-11 text-neutral-500">
+            {t('arch.provider.installDir')}: <span className="font-mono">{installDir}</span>
+            {installMode && (
+              <span className="ml-2">
+                · {installMode === 'workspace' ? t('arch.provider.installModeWorkspace') : t('arch.provider.installModeRegistry')}
+              </span>
+            )}
+          </div>
+        )}
+        {discovery && (
+          <div className="break-all text-11 text-neutral-500">
+            {t('arch.provider.discovery')}: {discovery.sources.join(', ')} · {discovery.durationMs}ms
+          </div>
+        )}
+        {!hasUsableProvider && (
+          <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-11 text-amber-300">
+            {t('arch.provider.required')}
+          </div>
+        )}
+        {!hasUsableProvider && missingInstallLanguages.length === 0 && recommended.length > 0 && (
+          <div className="flex max-h-28 flex-wrap items-center gap-1 overflow-y-auto pt-1">
+            {recommended.map((option) => (
+              <Button
+                key={option.package}
+                size="sm"
+                variant="outline"
+                disabled={installing}
+                onClick={() => void installProviders(option.languages)}
+              >
+                {installing ? t('arch.provider.installing') : t('arch.provider.installRecommended', { languages: option.languages.join(', ') })}
+              </Button>
+            ))}
+          </div>
+        )}
+        {providers.length === 0 ? (
+          <p className="text-xs text-neutral-500">{t('arch.provider.none')}</p>
+        ) : (
+          <div className="max-h-64 overflow-auto rounded border border-edge/[0.08]">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-[28%]">{t('arch.provider.colProvider')}</TableHead>
+                  <TableHead className="w-20">{t('arch.provider.colStatus')}</TableHead>
+                  <TableHead className="w-[22%]">{t('arch.provider.colLanguages')}</TableHead>
+                  <TableHead>{t('arch.provider.colDetails')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {providers.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell className="break-all text-11">
+                      <div className="font-medium text-neutral-200">{p.id}@{p.version}</div>
+                      <div className="truncate text-10 text-neutral-500" title={p.packageDisplayPath}>{p.packageDisplayPath}</div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <Badge variant={p.status === 'available' ? 'skill' : p.status === 'degraded' ? 'warning' : 'other'}>{p.status}</Badge>
+                    </TableCell>
+                    <TableCell className="break-all text-11 text-neutral-300">
+                      {p.languages.length > 0 ? p.languages.join(', ') : '-'}
+                      {p.extensions.length > 0 && (
+                        <div className="text-10 text-neutral-500">{p.extensions.join(' ')}</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="break-all text-10 text-neutral-400">
+                      <div>
+                        {p.source}
+                        {p.analysisLevel ? ` · ${p.analysisLevel}` : ''}
+                        {p.protocolVersion != null ? ` · protocol ${p.protocolVersion}` : ''}
+                        {typeof p.activeLeaseCount === 'number' && p.activeLeaseCount > 0
+                          ? ` · ${t('arch.provider.leases')}: ${p.activeLeaseCount}`
+                          : ''}
+                      </div>
+                      {p.shadowed && p.shadowed.length > 0 && <div>shadowed: {p.shadowed.join(', ')}</div>}
+                      {p.lastError && <div className="text-amber-400">error: {p.lastError}</div>}
+                      {p.reasons.map((r) => <div key={r.code} className="text-amber-400">{r.code}: {r.message}</div>)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        <div className="space-y-1 pt-1">
+          <div className="text-11 font-medium text-neutral-400">{t('arch.provider.coverageTitle')}</div>
+          <div className="max-h-48 overflow-auto rounded border border-edge/[0.08]">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-[18%]">{t('arch.coverage.language')}</TableHead>
+                  <TableHead className="w-20">{t('arch.coverage.status')}</TableHead>
+                  <TableHead className="w-16">{t('arch.metric.files')}</TableHead>
+                  <TableHead className="w-[18%]">{t('arch.coverage.provider')}</TableHead>
+                  {hasInstallCommand && <TableHead>{t('arch.provider.colAction')}</TableHead>}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {coverage.map((c) => (
+                  <TableRow key={c.language}>
+                    <TableCell className="break-all text-11 font-medium text-neutral-300">{c.language}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <Badge variant={c.status === 'available' ? 'skill' : 'warning'}>{c.status}</Badge>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-11 text-neutral-400">
+                      {formatMetricValue(filesByLanguage.get(c.language.toLowerCase()) ?? null)}
+                    </TableCell>
+                    <TableCell className="break-all text-11 text-neutral-400">
+                      {c.providerId ?? '-'}
+                      {c.reason && <div className="text-10">{c.reason}</div>}
+                    </TableCell>
+                    {hasInstallCommand && (
+                      <TableCell className="text-10 text-neutral-400">
+                        {c.installCommand ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {c.status !== 'available' && c.status !== 'degraded' && (
+                              <Button size="sm" variant="outline" disabled={installing} onClick={() => void installProviders([c.language])}>
+                                {installing ? t('arch.provider.installing') : t('arch.provider.installAction')}
+                              </Button>
+                            )}
+                            <span className="flex items-center gap-1 break-all font-mono text-10 text-neutral-500">
+                              {c.installCommand}
+                              <CopyPathButton path={c.installCommand} label="arch.copyCommand" />
+                            </span>
+                          </div>
+                        ) : (
+                          '-'
+                        )}
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+
   if (!overview.indexed) {
     return (
-      <ArchitectureEmptyState
-        onReindex={() => onReindex('incremental')}
-        pending={reindexing}
-        progress={overview.progress}
-      />
+      <div className="space-y-3">
+        <ArchitectureEmptyState
+          onReindex={() => onReindex('incremental')}
+          pending={reindexing}
+          progress={overview.progress}
+          disabled={!hasUsableProvider}
+          providerRequired={!hasUsableProvider}
+        />
+        {providerCard}
+      </div>
     );
   }
   const progressPercent = overview.state === 'indexing' ? overview.progress?.percent ?? null : null;
@@ -89,10 +291,10 @@ export function OverviewView({
         <span className="text-11 text-neutral-500">{overview.baseline?.completedAt ? formatStamp(overview.baseline.completedAt) : ''}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <SemanticReviewTrigger projectId={projectId} />
-          <Button size="sm" variant="outline" onClick={() => onReindex('incremental')} disabled={reindexing}>
+          <Button size="sm" variant="outline" onClick={() => onReindex('incremental')} disabled={reindexing || !hasUsableProvider}>
             {reindexing ? t('arch.indexing') : t('arch.reindex')}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => onReindex('full')} disabled={reindexing}>
+          <Button size="sm" variant="outline" onClick={() => onReindex('full')} disabled={reindexing || !hasUsableProvider}>
             {t('arch.reindexFull')}
           </Button>
         </div>
@@ -161,108 +363,26 @@ export function OverviewView({
         </details>
       )}
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-        <Card>
-          <CardHeader><CardTitle>{t('arch.health')}</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2 text-xs">
-            <div>{t('arch.health.cycles')}: {health?.cycleCount === null || health?.cycleCount === undefined ? 'N/A' : health.cycleCount}</div>
-            <div>{t('arch.health.violations')}: {health?.violationCount === null || health?.violationCount === undefined ? 'N/A' : health.violationCount}</div>
-            <div>{t('arch.health.critical')}: {health?.criticalViolations === null || health?.criticalViolations === undefined ? 'N/A' : health.criticalViolations}</div>
-            <div>{t('arch.health.pending')}: {health?.pendingProposals ?? 0}</div>
-            <div>{t('arch.health.staleKnowledge')}: {health?.staleKnowledge ?? 0}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('arch.providers')}</CardTitle>
-            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void rescan()}>
-              {t('arch.provider.rescan')}
-            </Button>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {installDir && (
-              <div className="break-all text-11 text-neutral-500">
-                {t('arch.provider.installDir')}: <span className="font-mono">{installDir}</span>
-              </div>
-            )}
-            {discovery && (
-              <div className="break-all text-11 text-neutral-500">
-                {t('arch.provider.discovery')}: {discovery.sources.join(', ')} · {discovery.durationMs}ms
-              </div>
-            )}
-            {providers.length === 0 ? (
-              <p className="text-xs text-neutral-500">{t('arch.provider.none')}</p>
-            ) : (
-              <div className="space-y-2">
-                {providers.map((p) => (
-                  <details key={p.id} className="rounded border border-edge/[0.08] px-2 py-1 text-xs">
-                    <summary className="flex cursor-pointer flex-wrap items-center gap-2">
-                      <span className="font-medium text-neutral-200">{p.id}@{p.version}</span>
-                      <Badge variant={p.status === 'available' ? 'skill' : p.status === 'degraded' ? 'warning' : 'other'}>{p.status}</Badge>
-                      {typeof p.activeLeaseCount === 'number' && p.activeLeaseCount > 0 && (
-                        <span className="text-11 text-neutral-500">{t('arch.provider.leases')}: {p.activeLeaseCount}</span>
-                      )}
-                      <span className="truncate text-11 text-neutral-500">{p.packageDisplayPath}</span>
-                    </summary>
-                    <div className="mt-1 space-y-0.5 break-all text-11 text-neutral-400">
-                      <div>source: {p.source}{p.analysisLevel ? ` · ${p.analysisLevel}` : ''}{p.protocolVersion != null ? ` · protocol ${p.protocolVersion}` : ''}</div>
-                      {p.languages.length > 0 && <div>languages: {p.languages.join(', ')}</div>}
-                      {p.extensions.length > 0 && <div>extensions: {p.extensions.join(', ')}</div>}
-                      {p.shadowed && p.shadowed.length > 0 && <div>shadowed: {p.shadowed.join(', ')}</div>}
-                      {p.lastError && <div className="text-amber-400">error: {p.lastError}</div>}
-                      {p.reasons.map((r) => <div key={r.code} className="text-amber-400">{r.code}: {r.message}</div>)}
-                    </div>
-                  </details>
-                ))}
-              </div>
-            )}
-            <div className="space-y-1 pt-1">
-              {coverage.map((c) => (
-                <div key={c.language} className="flex flex-wrap items-center gap-2 text-11 text-neutral-400">
-                  <span className="font-medium text-neutral-300">{c.language}</span>
-                  <Badge variant={c.status === 'available' ? 'skill' : c.status === 'degraded' ? 'warning' : 'warning'}>{c.status}</Badge>
-                  {c.providerId && <span>{c.providerId}</span>}
-                  {c.reason && <span>{c.reason}</span>}
-                  {c.installCommand && (
-                    <span className="flex items-center gap-1 break-all font-mono text-10 text-neutral-500">
-                      {c.installCommand}
-                      <CopyPathButton path={c.installCommand} label="arch.copyCommand" />
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('arch.health')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+            <MetricCard label={t('arch.health.cycles')} value={formatMetricValue(health?.cycleCount ?? null)} />
+            <MetricCard label={t('arch.health.violations')} value={formatMetricValue(health?.violationCount ?? null)} />
+            <MetricCard label={t('arch.health.critical')} value={formatMetricValue(health?.criticalViolations ?? null)} />
+            <MetricCard label={t('arch.health.pending')} value={formatMetricValue(health?.pendingProposals ?? 0)} />
+            <MetricCard label={t('arch.health.staleKnowledge')} value={formatMetricValue(health?.staleKnowledge ?? 0)} />
+          </div>
+        </CardContent>
+      </Card>
+
+      {providerCard}
 
       <AuditOutcomesPanel projectId={projectId} />
       <RuntimeEvidencePanel projectId={projectId} />
       <HealthPanel projectId={projectId} />
-
-      {overview.languages.length > 0 && (
-        <Card>
-          <CardHeader><CardTitle>{t('arch.coverage.language')}</CardTitle></CardHeader>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('arch.coverage.language')}</TableHead>
-                  <TableHead>{t('arch.metric.files')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {overview.languages.map((l) => (
-                  <TableRow key={l.language}>
-                    <TableCell>{l.language}</TableCell>
-                    <TableCell>{l.files}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

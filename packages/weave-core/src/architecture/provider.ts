@@ -101,7 +101,7 @@ export interface ProviderDiagnostic {
   protocolVersion: number | null;
   manifestPath: string | null;
   packageDisplayPath: string;
-  source: 'prefix' | 'settings-path' | 'settings-package' | 'global-sibling' | 'npm-root-g';
+  source: 'builtin' | 'prefix' | 'settings-path' | 'settings-package' | 'global-sibling' | 'npm-root-g';
   status: ProviderStatus;
   reasons: ProviderReason[];
   languages: string[];

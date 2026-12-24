@@ -89,15 +89,19 @@ export function layoutGraphNodes(nodes: Array<Pick<ArchitectureGraphNode, 'id' |
   const positions = new Map<string, { x: number; y: number }>();
   const ordered = [...nodes].sort((a, b) => kindRank(a.kind) - kindRank(b.kind) || a.id.localeCompare(b.id));
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < ordered.length; i += 1) {
-    const radius = 40 + 26 * Math.sqrt(i);
+  const root = ordered.find((node) => node.kind === 'project');
+  if (root) positions.set(root.id, { x: 0, y: 0 });
+  const ring = root ? ordered.filter((node) => node !== root) : ordered;
+  for (let i = 0; i < ring.length; i += 1) {
+    const radius = (root ? 72 : 40) + 26 * Math.sqrt(i);
     const angle = i * goldenAngle;
-    positions.set(ordered[i]!.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius });
+    positions.set(ring[i]!.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius });
   }
   return positions;
 }
 
 function kindRank(kind: ArchitectureGraphNode['kind']): number {
+  if (kind === 'project') return -1;
   if (kind === 'module') return 0;
   if (kind === 'entry') return 1;
   if (kind === 'package') return 2;

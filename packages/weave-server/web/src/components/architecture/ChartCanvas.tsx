@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Loader2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -203,6 +203,35 @@ export function useChartZoomPan(resetKey?: unknown): {
     zoomBy,
     transformed: view.scale > MIN_SCALE + 1e-3 || Math.abs(view.x) > 0.5 || Math.abs(view.y) > 0.5,
   };
+}
+
+export function ChartLoadingMask({
+  loading,
+  label,
+  className,
+}: {
+  loading: boolean;
+  label?: string;
+  className?: string;
+}) {
+  const t = useT();
+  if (!loading) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className={cn(
+        'absolute inset-0 z-20 flex items-center justify-center bg-neutral-950/45 p-2 backdrop-blur-[1px]',
+        className,
+      )}
+    >
+      <span className="inline-flex items-center gap-2 rounded-full border border-edge/20 bg-neutral-900/90 px-3 py-1.5 text-11 font-medium text-neutral-100 shadow-lg">
+        <Loader2 size={14} className="animate-spin text-sky-400" />
+        {label ?? t('arch.loading')}
+      </span>
+    </div>
+  );
 }
 
 export function ChartCanvas({

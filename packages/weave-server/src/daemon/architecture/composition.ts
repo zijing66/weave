@@ -73,6 +73,8 @@ export interface DependenciesResponse {
   truncated: boolean;
   hiddenExternalNodes?: number;
   hiddenExternalEdges?: number;
+  hiddenUnresolvedNodes?: number;
+  hiddenUnresolvedEdges?: number;
 }
 
 function formatNodeValue(metric: string, file: { lines: number; symbols: number; deps: number }): number {
@@ -274,6 +276,7 @@ export function buildDependencies(
     readOnly?: boolean;
     includeExternal?: boolean;
     includeDocumentation?: boolean;
+    includeUnresolved?: boolean;
   },
 ): DependenciesResponse {
   const maxNodes = 500;
@@ -287,15 +290,26 @@ export function buildDependencies(
   let truncated = false;
   let hiddenExternalNodes = 0;
   let hiddenExternalEdges = 0;
+  let hiddenUnresolvedNodes = 0;
+  let hiddenUnresolvedEdges = 0;
   if (snapshotRef) {
     const projectionId = ensureDependencyProjection(db, snapshotRef, modules, opts.groupBy, opts.readOnly === true);
-    ({ nodes, edges, truncated, hiddenExternalNodes, hiddenExternalEdges } = queryDependencyProjection(db, projectionId, {
+    ({
+      nodes,
+      edges,
+      truncated,
+      hiddenExternalNodes,
+      hiddenExternalEdges,
+      hiddenUnresolvedNodes,
+      hiddenUnresolvedEdges,
+    } = queryDependencyProjection(db, projectionId, {
       relation: opts.relation,
       direction: opts.direction ?? 'both',
       moduleId: opts.moduleId,
       includeExternal: opts.includeExternal !== false,
       includeDocumentation: opts.includeDocumentation === true,
       includeRoutes: false,
+      includeUnresolved: opts.includeUnresolved !== false,
     }));
   } else {
     const rows = db
@@ -364,6 +378,18 @@ export function buildDependencies(
       }
       nodes = nodes.filter((node) => !externalIds.has(node.id) && used.has(node.id));
     }
+    if (opts.includeUnresolved === false) {
+      const unresolvedIds = new Set(nodes.filter((node) => node.kind === 'unresolved').map((node) => node.id));
+      hiddenUnresolvedEdges = edges.filter((edge) => unresolvedIds.has(edge.from) || unresolvedIds.has(edge.to)).length;
+      hiddenUnresolvedNodes = nodes.filter((node) => unresolvedIds.has(node.id)).length;
+      edges = edges.filter((edge) => !unresolvedIds.has(edge.from) && !unresolvedIds.has(edge.to));
+      const used = new Set<string>();
+      for (const edge of edges) {
+        used.add(edge.from);
+        used.add(edge.to);
+      }
+      nodes = nodes.filter((node) => !unresolvedIds.has(node.id) && used.has(node.id));
+    }
     if (nodes.length > maxNodes) {
       const keep = new Set(nodes.slice(0, maxNodes).map((n) => n.id));
       nodes = nodes.filter((n) => keep.has(n.id));
@@ -394,5 +420,6 @@ export function buildDependencies(
     matrix,
     truncated,
     ...(opts.includeExternal === false ? { hiddenExternalNodes, hiddenExternalEdges } : {}),
+    ...(opts.includeUnresolved === false ? { hiddenUnresolvedNodes, hiddenUnresolvedEdges } : {}),
   };
 }

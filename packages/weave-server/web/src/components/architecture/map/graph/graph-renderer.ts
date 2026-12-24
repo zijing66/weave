@@ -18,5 +18,6 @@ export interface GraphRenderer {
   resize(): void;
   zoomBy(factor: number): void;
   resetView(): void;
+  fitView(): void;
   destroy(): void;
 }

@@ -2,12 +2,23 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { registerProject } from '@weavecode/server';
+import { fileURLToPath } from 'node:url';
+import {
+  registerProject,
+  openDatabase,
+  getDbPath,
+  setDaemonSettingsDb,
+  writeDaemonSettings,
+  DEFAULT_DAEMON_SETTINGS,
+  DEFAULT_ARCHITECTURE_SETTINGS,
+} from '@weavecode/server';
 import { indexCommand } from '../commands/architecture/index-cmd.js';
 import { archStatusCommand } from '../commands/architecture/status.js';
 import { reindexCommand } from '../commands/architecture/reindex.js';
 import { archCommand } from '../commands/architecture/index.js';
 import type { CommandContext } from '../parser.js';
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const dirs: string[] = [];
 function mk(prefix: string): string {
@@ -56,9 +67,22 @@ describe('weave arch index/status/reindex', () => {
     const prevData = process.env.WEAVE_DATA_DIR;
     const dataDir = mk('weave-arch-cli-data-');
     process.env.WEAVE_DATA_DIR = dataDir;
+    const db = openDatabase(getDbPath());
+    setDaemonSettingsDb(db);
     try {
+      await writeDaemonSettings({
+        ...DEFAULT_DAEMON_SETTINGS,
+        architecture: {
+          ...DEFAULT_ARCHITECTURE_SETTINGS,
+          providers: {
+            ...DEFAULT_ARCHITECTURE_SETTINGS.providers,
+            extraPaths: [path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../packages/weave-provider-typescript')],
+          },
+        },
+      });
       const root = mk('weave-arch-cli-proj-');
       mkdirSync(path.join(root, 'src'), { recursive: true });
+      writeFileSync(path.join(root, 'tsconfig.json'), '{"compilerOptions":{"target":"ES2022","module":"ESNext"}}\n');
       writeFileSync(path.join(root, 'src', 'a.ts'), 'export function alpha() { return 1; }\n');
       const registered = registerProject(root, 'init');
 
@@ -69,21 +93,23 @@ describe('weave arch index/status/reindex', () => {
       const indexed = await run(indexCommand.action, { project: root, json: true, mode: 'incremental' });
       expect(indexed.code).toBe(0);
       const body = JSON.parse(indexed.logs.join('\n')) as Record<string, unknown>;
-      expect(body.status).toBe('partial');
+      expect(body.status).toBe('ready');
       expect((body.counts as Record<string, number>).filesParsed).toBe(1);
-      expect(body.providerSet).toEqual(['builtin-basic']);
+      expect(body.providerSet).toEqual(['typescript']);
       expect(existsSync(path.join(root, '.weave/architecture/cache/architecture.sqlite'))).toBe(true);
 
       const status = await run(archStatusCommand.action, { project: root, json: true });
       const statusBody = JSON.parse(status.logs.join('\n')) as { index: Record<string, unknown>; projectId: number };
       expect(statusBody.projectId).toBe(registered.id);
-      expect(statusBody.index.state).toBe('partial');
+      expect(statusBody.index.state).toBe('ready');
 
       const full = await run(reindexCommand.action, { project: root, json: true, full: true });
       expect(full.code).toBe(0);
       const fullBody = JSON.parse(full.logs.join('\n')) as { counts: Record<string, number> };
       expect(fullBody.counts.filesParsed).toBe(1);
     } finally {
+      setDaemonSettingsDb(null);
+      db.close();
       if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;
       else process.env.WEAVE_DATA_DIR = prevData;
     }

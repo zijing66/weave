@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProviderFileResult } from '@weavecode/core';
-import { languageForExtension, mergeLanguageExtensions } from '@weavecode/core';
+import { languageForExtension, mergeLanguageExtensions, providerInstallCommandForLanguage } from '@weavecode/core';
 import { buildPackageGraph } from '../baseline/package-graph.js';
 import { createWorkspaceReader } from '../baseline/scan-files.js';
 import type { ArchitectureSettings } from '../../settings/schema.js';
@@ -12,15 +12,6 @@ import {
   type ProviderWriteMeta,
   type SnapshotStats,
 } from '../persistence/snapshot-store.js';
-import {
-  BUILTIN_PROTOCOL_VERSION,
-  BUILTIN_PROVIDER_ID,
-  BUILTIN_PROVIDER_LANGUAGES,
-  BUILTIN_PROVIDER_VERSION,
-  isBasicLanguage,
-  isBasicSourceFile,
-  parseBasicFile,
-} from '../providers/builtin-basic/index.js';
 import { resolveProviderRuntime, providerSetHashOf, type ProviderRuntime } from '../providers/runtime.js';
 import type { ProviderPool } from '../providers/provider-pool.js';
 import type { ValidatedProvider } from '../providers/provider-set.js';
@@ -92,8 +83,6 @@ export function architectureConfigHash(settings: ArchitectureSettings): string {
   const providers = settings.providers;
   return sha256Hex(
     JSON.stringify({
-      provider: BUILTIN_PROVIDER_ID,
-      version: BUILTIN_PROVIDER_VERSION,
       maxFileBytes: 1_048_576,
       providers: {
         extraPaths: [...(providers?.extraPaths ?? [])].sort(),
@@ -144,6 +133,12 @@ export async function buildArchitectureSnapshot(
       runtime = await resolveProviderRuntime(opts.projectRoot, workspaceId, opts.settings.providers);
     }
     const providerSetHash = providerSetHashOf(runtime.discovery.validated);
+    const usableProviders = runtime.discovery.validated.filter(
+      (provider) => provider.diagnostic.status === 'available' || provider.diagnostic.status === 'degraded',
+    );
+    if (usableProviders.length === 0) {
+      throw new Error('provider-required: install at least one language provider before indexing');
+    }
     const configHash = architectureConfigHash(opts.settings);
 
     opts.onProgress?.({ stage: 'discover', processed: 0, total: 0 });
@@ -419,6 +414,7 @@ export async function buildArchitectureSnapshot(
     const pending: PendingFile[] = [];
     const pendingByProvider = new Map<string, { provider: ValidatedProvider; files: PendingFile[] }>();
     const missingProviderLanguages = new Set<string>();
+    const documentDisabled = (opts.settings.providers?.disabled ?? []).includes(DOCUMENT_PROVIDER_ID);
     const allReusedPaths: string[] = [];
     const allReusedMtimes = new Map<string, number>();
     const CHUNK_SIZE = 25;
@@ -442,10 +438,11 @@ export async function buildArchitectureSnapshot(
             file.language && runtime
               ? runtime.activeProviderForLanguage(file.language, extension)
               : null;
-          const supportedByBuiltin = isBasicSourceFile(file.file) && isBasicLanguage(file.language);
-          const supportedByDocument = isDocumentFile(file.file, file.language);
-          if (!provider && !supportedByBuiltin && !supportedByDocument) {
-            if (file.language) missingProviderLanguages.add(file.language.toLowerCase());
+          const supportedByDocument = !documentDisabled && isDocumentFile(file.file, file.language);
+          if (!provider && !supportedByDocument) {
+            if (file.language && providerInstallCommandForLanguage(file.language)) {
+              missingProviderLanguages.add(file.language.toLowerCase());
+            }
             store.writeDiscoveredFile(snapshotId, file);
             completedFiles += 1;
             continue;
@@ -470,9 +467,10 @@ export async function buildArchitectureSnapshot(
             }
           }
           const docFile = !provider && supportedByDocument;
-          const providerId = provider?.manifest.id ?? (docFile ? DOCUMENT_PROVIDER_ID : BUILTIN_PROVIDER_ID);
-          const providerVersion = provider?.packageVersion ?? (docFile ? DOCUMENT_PROVIDER_VERSION : BUILTIN_PROVIDER_VERSION);
-          const protocolVersion = provider?.manifest.protocolVersion ?? BUILTIN_PROTOCOL_VERSION;
+          if (!provider && !docFile) continue;
+          const providerId = provider?.manifest.id ?? DOCUMENT_PROVIDER_ID;
+          const providerVersion = provider?.packageVersion ?? DOCUMENT_PROVIDER_VERSION;
+          const protocolVersion = provider?.manifest.protocolVersion ?? 1;
           const cacheKey = analysisCacheKey({
             contentHash: file.blobHash,
             providerId,
@@ -533,41 +531,31 @@ export async function buildArchitectureSnapshot(
 
     const degraded = new Set<string>();
     let providerPartial = 0;
-    const providerLanguages = new Set<string>();
-    for (const provider of runtime.discovery.validated) {
-      if (provider.diagnostic.status !== 'available') continue;
-      for (const lang of provider.manifest.languages) providerLanguages.add(lang.toLowerCase());
-    }
-    const basicLanguages = new Set<string>(BUILTIN_PROVIDER_LANGUAGES.map((lang) => lang.toLowerCase()));
-    const hasBasicFiles = presentFiles.some((f) => isBasicSourceFile(f.file) && isBasicLanguage(f.language));
-    if ((hasBasicFiles && ![...basicLanguages].some((lang) => providerLanguages.has(lang))) || missingProviderLanguages.size > 0) {
+    if (missingProviderLanguages.size > 0) {
       degraded.add('semantic-provider-missing');
     }
 
-    const processBuiltin = async (entry: PendingFile): Promise<void> => {
+    const markUnparsed = async (entry: PendingFile, failed: boolean): Promise<void> => {
+      if (failed) stats.filesFailed += 1;
+      await writer.enqueue(() => store.writeDiscoveredFile(snapshotId, entry.file));
+      completedFiles += 1;
+    };
+
+    const processDocument = async (entry: PendingFile): Promise<void> => {
       try {
         const content = await readFile(path.join(opts.projectRoot, entry.file.file), 'utf-8');
-        const docFile = isDocumentFile(entry.file.file, entry.file.language);
-        const providerId = docFile ? DOCUMENT_PROVIDER_ID : BUILTIN_PROVIDER_ID;
-        const providerVersion = docFile ? DOCUMENT_PROVIDER_VERSION : BUILTIN_PROVIDER_VERSION;
-        const origin = docFile ? 'documentation' : 'ast';
         const parsed = validateProviderFileResult(
-          docFile
-            ? parseMarkdownFile(entry.file.file, content, entry.file.blobHash, entry.file.language, { fileSet })
-            : parseBasicFile(entry.file.file, content, entry.file.blobHash, entry.file.language, {
-                fileSet,
-                aliases,
-              }),
+          parseMarkdownFile(entry.file.file, content, entry.file.blobHash, entry.file.language, { fileSet }),
           entry.file.file,
           entry.file.blobHash,
-          { analysisLevel: 'syntax', origin },
+          { analysisLevel: 'syntax', origin: 'documentation' },
         );
         const written = await writer.enqueue(() =>
           store.writeDiscoveredFile(snapshotId, entry.file, parsed, {
-            id: providerId,
-            version: providerVersion,
+            id: DOCUMENT_PROVIDER_ID,
+            version: DOCUMENT_PROVIDER_VERSION,
             analysisLevel: 'syntax',
-            origin,
+            origin: 'documentation',
           }),
         );
         stats.filesParsed += 1;
@@ -579,8 +567,8 @@ export async function buildArchitectureSnapshot(
             entry.cacheKey,
             {
               contentHash: entry.file.blobHash,
-              providerId,
-              providerVersion,
+              providerId: DOCUMENT_PROVIDER_ID,
+              providerVersion: DOCUMENT_PROVIDER_VERSION,
               configHash,
               language: entry.file.language ?? 'unknown',
             },
@@ -589,11 +577,10 @@ export async function buildArchitectureSnapshot(
           cache.pin(entry.cacheKey);
         });
         pinnedCacheKeys.add(entry.cacheKey);
+        completedFiles += 1;
       } catch {
-        stats.filesFailed += 1;
-        store.writeDiscoveredFile(snapshotId, entry.file);
+        await markUnparsed(entry, true);
       }
-      completedFiles += 1;
     };
 
     let parseIndex = 0;
@@ -605,7 +592,7 @@ export async function buildArchitectureSnapshot(
         opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
         await yieldEventLoop();
       }
-      await processBuiltin(entry);
+      await processDocument(entry);
       peakRss = Math.max(peakRss, process.memoryUsage().rss);
     }
     if (pending.length > 0) {
@@ -623,6 +610,13 @@ export async function buildArchitectureSnapshot(
       const analyzed = await runtime.analyze(group.provider, inputs, workspaceFilesForProviders, opts.signal, {
         deleted: deletedFiles,
         reset: opts.mode === 'full',
+        onProgress: (done) => {
+          opts.onProgress?.({
+            stage: 'parse',
+            processed: Math.min(totalFiles, completedFiles + done),
+            total: totalFiles,
+          });
+        },
       });
       for (const reason of analyzed.degraded) degraded.add(reason);
       const meta = providerMetaOf(group.provider);
@@ -683,7 +677,7 @@ export async function buildArchitectureSnapshot(
               },
             });
           } else {
-            await processBuiltin(entry);
+            await markUnparsed(entry, false);
           }
         }
         opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
@@ -931,10 +925,6 @@ export async function buildArchitectureSnapshot(
       }
     }
   }
-}
-
-export function isBasicSource(file: string): boolean {
-  return isBasicSourceFile(file);
 }
 
 export type { DiscoveredFile };

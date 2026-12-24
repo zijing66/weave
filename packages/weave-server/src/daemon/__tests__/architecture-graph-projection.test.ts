@@ -340,6 +340,66 @@ describe('graph projection foundation', () => {
     }
   });
 
+  it('loads graph by absolute depth layers rooted at the project node', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-depth-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const snapshotId = writeFixtureSnapshot(store, 'baseline', 1, [
+        {
+          path: 'packages/a/src/a.ts',
+          symbols: [{ key: 'a:fn', name: 'fn' }],
+          imports: [{ to: 'packages/b/src/b.ts', toSymbolKey: 'b:fn' }, { ref: 'react' }],
+        },
+        { path: 'packages/b/src/b.ts', symbols: [{ key: 'b:fn', name: 'fn' }], imports: [{ ref: 'node:fs' }] },
+      ]);
+      const modules = [moduleFixture('a', 'packages/a/**'), moduleFixture('b', 'packages/b/**')];
+      const shallow = buildGraphBootstrap(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        depth: 1,
+        projectName: 'demo',
+      });
+      expect(shallow.depth).toBe(1);
+      const rootNode = shallow.nodes.find((n) => n.kind === 'project');
+      expect(rootNode).toMatchObject({ id: 'project:root', name: 'demo', level: 0 });
+      expect(shallow.nodes.filter((n) => n.kind === 'module').map((n) => [n.id, n.level])).toEqual([
+        ['module:a', 1],
+        ['module:b', 1],
+      ]);
+      expect(shallow.nodes.some((n) => n.kind === 'external')).toBe(false);
+      expect(shallow.edges.filter((e) => e.relation === 'contains').map((e) => e.to).sort()).toEqual(['module:a', 'module:b']);
+      expect(shallow.edges.some((e) => e.from === 'module:a' && e.to === 'module:b')).toBe(true);
+      expect(shallow.nextCursor).toBeNull();
+      expect(shallow.hasMore).toBe(false);
+
+      const deeper = buildGraphBootstrap(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        depth: 2,
+        projectName: 'demo',
+      });
+      expect(deeper.nodes.filter((n) => n.kind === 'external').map((n) => [n.id, n.level]).sort()).toEqual([
+        ['external:node:fs', 2],
+        ['external:react', 2],
+      ]);
+      expect(deeper.edges.some((e) => e.to === 'external:react')).toBe(true);
+      const hidden = buildGraphBootstrap(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        depth: 2,
+        includeExternal: false,
+        projectName: 'demo',
+      });
+      expect(hidden.nodes.some((n) => n.kind === 'external')).toBe(false);
+      expect(hidden.hiddenExternalNodes).toBe(2);
+      expect(() =>
+        buildGraphBootstrap(opened.db, snapshotId, modules, { workspaceId: 'baseline', depth: 0 }),
+      ).toThrow(expect.objectContaining({ code: 'invalid-input', status: 400 }));
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('builds incremental graph patch between two snapshots and resets unknown bases', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-patch-'));
     const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));

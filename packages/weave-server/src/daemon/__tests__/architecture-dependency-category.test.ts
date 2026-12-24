@@ -143,6 +143,16 @@ describe('dependency category classification', () => {
       const all = queryDependencyProjection(db, projectionId, { direction: 'both', includeExternal: true });
       expect(all.nodes).toHaveLength(5);
       expect(all.edges).toHaveLength(4);
+
+      const noUnresolved = queryDependencyProjection(db, projectionId, {
+        direction: 'both',
+        includeExternal: false,
+        includeUnresolved: false,
+      });
+      expect(noUnresolved.nodes.map((n) => n.id).sort()).toEqual(['package:a', 'package:b']);
+      expect(noUnresolved.edges.map((e) => `${e.from}->${e.to}`)).toEqual(['package:a->package:b']);
+      expect(noUnresolved.hiddenUnresolvedNodes).toBe(2);
+      expect(noUnresolved.hiddenUnresolvedEdges).toBe(2);
     } finally {
       archDb.close();
     }

@@ -1,31 +1,11 @@
-import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
-import { api, type ArchitectureGraphBootstrapResponse, type ArchitectureGraphExpandResponse } from '@/lib/api';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { api, type ArchitectureGraphBootstrapResponse } from '@/lib/api';
 import {
   readGraphCache,
   writeGraphCache,
 } from './map/graph/graph-cache';
-import { applyGraphPatchToPages } from './map/graph/graph-model';
 
 const ARCHITECTURE_STALE_MS = 60_000;
-
-type GraphPatchListener = (projectId: number, nodeIds: string[]) => void;
-const graphPatchListeners = new Map<number, Set<GraphPatchListener>>();
-
-export function subscribeGraphPatchChanges(projectId: number, listener: GraphPatchListener): () => void {
-  const set = graphPatchListeners.get(projectId) ?? new Set<GraphPatchListener>();
-  set.add(listener);
-  graphPatchListeners.set(projectId, set);
-  return () => {
-    const current = graphPatchListeners.get(projectId);
-    if (!current) return;
-    current.delete(listener);
-    if (current.size === 0) graphPatchListeners.delete(projectId);
-  };
-}
-
-function emitGraphPatchChanges(projectId: number, nodeIds: string[]): void {
-  for (const listener of graphPatchListeners.get(projectId) ?? []) listener(projectId, nodeIds);
-}
 
 export const architectureKeys = {
   all: (_projectId: number) => ['architecture'] as const,
@@ -49,10 +29,8 @@ export const architectureKeys = {
   runtimeEvidence: (projectId: number) => ['architecture', 'runtime-evidence', projectId] as const,
   runtimeProposals: (projectId: number, status: string) => ['architecture', 'runtime-proposals', projectId, status] as const,
   map: (projectId: number, relations: string, limit: number, depth: number) => ['architecture', 'map', projectId, relations, limit, depth] as const,
-  graphBootstrap: (projectId: number, relations: string, includeExternal: boolean, limit: number) =>
-    ['architecture', 'graph-bootstrap', projectId, relations, includeExternal, limit] as const,
-  graphExpand: (projectId: number, nodeId: string, relations: string, includeExternal: boolean) =>
-    ['architecture', 'graph-expand', projectId, nodeId, relations, includeExternal] as const,
+  graphBootstrap: (projectId: number, relations: string, includeExternal: boolean, depth: number, limit: number) =>
+    ['architecture', 'graph-bootstrap', projectId, relations, includeExternal, depth, limit] as const,
   symbols: (projectId: number, query: string) => ['architecture', 'symbols', projectId, query] as const,
 };
 
@@ -151,85 +129,32 @@ export function useArchitectureMap(projectId: number | null, relations: string, 
   });
 }
 
-export function useArchitectureGraphBootstrap(projectId: number | null, relations: string, includeExternal = false, limit = 200) {
-  const queryKey = architectureKeys.graphBootstrap(projectId ?? 0, relations, includeExternal, limit);
-  return useInfiniteQuery({
+export function useArchitectureGraphBootstrap(
+  projectId: number | null,
+  relations: string,
+  includeExternal = false,
+  depth = 3,
+  limit = 2000,
+) {
+  const queryKey = architectureKeys.graphBootstrap(projectId ?? 0, relations, includeExternal, depth, limit);
+  return useQuery({
     queryKey,
-    queryFn: async ({ pageParam, signal, client }) => {
-      const cacheKey = `bootstrap:${projectId}:${relations}:${includeExternal ? 'lib' : 'src'}:${limit}:${pageParam ?? ''}`;
+    queryFn: async ({ signal }) => {
+      const cacheKey = `bootstrap:${projectId}:${relations}:${includeExternal ? 'lib' : 'src'}:${depth}:${limit}`;
       const cached = await readGraphCache<ArchitectureGraphBootstrapResponse>(cacheKey);
       if (cached) return cached;
-      if (pageParam === null) {
-        const current = client.getQueryData<{
-          pages: ArchitectureGraphBootstrapResponse[];
-          pageParams: unknown[];
-        }>(queryKey);
-        const baseProjectionId = current?.pages[0]?.projectionId;
-        if (current && baseProjectionId) {
-          try {
-            const patch = await api.getArchitectureGraphPatch(
-              projectId!,
-              { baseProjectionId, relations: relations || undefined, includeExternal },
-              signal,
-            );
-            if (!patch.resetRequired && patch.targetProjectionId) {
-              const patched = applyGraphPatchToPages(current.pages, patch);
-              if (patch.targetProjectionId !== baseProjectionId || patched !== current.pages) {
-                client.setQueryData(queryKey, { ...current, pages: patched });
-              }
-              const changedNodeIds = new Set<string>();
-              for (const node of patch.operations.upsertNodes) changedNodeIds.add(node.id);
-              for (const edge of patch.operations.upsertEdges) {
-                changedNodeIds.add(edge.from);
-                changedNodeIds.add(edge.to);
-              }
-              if (changedNodeIds.size > 0) emitGraphPatchChanges(projectId!, [...changedNodeIds]);
-              const firstPage = patched[0] ?? current.pages[0]!;
-              void writeGraphCache(cacheKey, firstPage);
-              return firstPage;
-            }
-          } catch {
-            /* fall through to full bootstrap */
-          }
-        }
-      }
       const result = await api.getArchitectureGraphBootstrap(
         projectId!,
-        { relations: relations || undefined, limit, cursor: pageParam, includeExternal },
+        { relations: relations || undefined, depth, limit, includeExternal },
         signal,
       );
       void writeGraphCache(cacheKey, result);
       return result;
     },
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: projectId !== null,
     staleTime: ARCHITECTURE_STALE_MS,
     placeholderData: keepPreviousData,
     retry: false,
-  });
-}
-
-export function useArchitectureGraphExpands(projectId: number | null, nodeIds: string[], relations: string, includeExternal = false) {
-  return useQueries({
-    queries: nodeIds.map((nodeId) => ({
-      queryKey: architectureKeys.graphExpand(projectId ?? 0, nodeId, relations, includeExternal),
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const cacheKey = `expand:${projectId}:${relations}:${includeExternal ? 'lib' : 'src'}:${nodeId}`;
-        const cached = await readGraphCache<ArchitectureGraphExpandResponse>(cacheKey);
-        if (cached) return cached;
-        const result = await api.getArchitectureGraphExpand(
-          projectId!,
-          { nodeId, relations: relations || undefined, includeExternal },
-          signal,
-        );
-        void writeGraphCache(cacheKey, result);
-        return result;
-      },
-      enabled: projectId !== null,
-      staleTime: ARCHITECTURE_STALE_MS,
-      retry: false,
-    })),
   });
 }
 
@@ -271,7 +196,11 @@ export function useArchitectureDependencies(
   return useQuery({
     queryKey: architectureKeys.dependencies(projectId ?? 0, groupBy, relation, direction, includeExternal),
     queryFn: ({ signal }) =>
-      api.getArchitectureDependencies(projectId!, { groupBy, relation: relation || undefined, direction, includeExternal }, signal),
+      api.getArchitectureDependencies(
+        projectId!,
+        { groupBy, relation: relation || undefined, direction, includeExternal, includeUnresolved: false },
+        signal,
+      ),
     enabled: projectId !== null && enabled,
     staleTime: ARCHITECTURE_STALE_MS,
     placeholderData: keepPreviousData,

@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProviderFileResult } from '@weavecode/core';
 import type { DiscoveredFile, WorkspaceGitFacts } from '../index/discover.js';
-import { BUILTIN_PROVIDER_ID, BUILTIN_PROVIDER_VERSION } from '../providers/builtin-basic/index.js';
+const DEFAULT_PROVIDER_ID = 'unknown';
+const DEFAULT_PROVIDER_VERSION = '0';
 import { transaction } from './writer.js';
 import { pruneGraphProjections } from './graph-projection.js';
 import { edgeResolutionDefaults } from '../providers/normalizer.js';
@@ -219,8 +220,8 @@ export class ArchitectureSnapshotStore {
     now = new Date().toISOString(),
   ): { symbols: number; edges: number; evidence: number } {
     const counts = { symbols: 0, edges: 0, evidence: 0 };
-    const providerId = meta?.id ?? BUILTIN_PROVIDER_ID;
-    const providerVersion = meta?.version ?? BUILTIN_PROVIDER_VERSION;
+    const providerId = meta?.id ?? DEFAULT_PROVIDER_ID;
+    const providerVersion = meta?.version ?? DEFAULT_PROVIDER_VERSION;
     const analysisLevel =
       result?.analysisLevel && ALLOWED_ANALYSIS_LEVELS.has(result.analysisLevel)
         ? result.analysisLevel

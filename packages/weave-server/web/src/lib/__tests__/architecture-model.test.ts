@@ -46,8 +46,10 @@ describe('architecture model', () => {
 
   it('maps tree to chart data with knowledge colors and search filter', () => {
     const nodes = toChartNodes(root, 'knowledge');
-    expect(nodes[0]?.itemStyle?.color).toBe('#4e79a7');
-    expect(nodes[0]?.children?.[0]?.itemStyle?.color).toBe('#22c55e');
+    expect(nodes[0]?.id).toBe('project');
+    expect(nodes[0]?.itemStyle?.color).toBe('#2563eb');
+    expect(nodes[0]?.children?.[0]?.itemStyle?.color).toBe('#4e79a7');
+    expect(nodes[0]?.children?.[0]?.children?.[0]?.itemStyle?.color).toBe('#22c55e');
     const filtered = toChartNodes(root, 'knowledge', 'x.ts');
     expect(JSON.stringify(filtered)).toContain('x.ts');
     const colorless = toChartNodes(root, 'complexity');

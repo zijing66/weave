@@ -220,7 +220,11 @@ export class ProviderRuntime {
     files: ProviderFileInput[],
     allFiles: Array<{ path: string; blobHash: string; sizeBytes: number }>,
     signal?: AbortSignal,
-    incremental?: { deleted?: readonly string[]; reset?: boolean },
+    incremental?: {
+      deleted?: readonly string[];
+      reset?: boolean;
+      onProgress?: (done: number, total: number) => void;
+    },
   ): Promise<{ results: Map<string, ProviderFileResult> } & ProviderBatchFailures> {
     const results = new Map<string, ProviderFileResult>();
     const errors = new Map<string, string>();
@@ -350,6 +354,11 @@ export class ProviderRuntime {
         for (const f of current) errors.set(f.file, message);
       }
     };
+    let processed = 0;
+    const reportProgress = (count: number): void => {
+      processed += count;
+      incremental?.onProgress?.(processed, files.length);
+    };
     for (const file of files) {
       signal?.throwIfAborted();
       const size = Math.max(0, file.sizeBytes ?? 0);
@@ -358,11 +367,16 @@ export class ProviderRuntime {
         batch = [];
         batchBytes = 0;
         await executeBatch(current);
+        reportProgress(current.length);
       }
       batch.push(file);
       batchBytes += size;
     }
-    if (batch.length > 0) await executeBatch(batch);
+    if (batch.length > 0) {
+      const current = batch;
+      await executeBatch(current);
+      reportProgress(current.length);
+    }
     return { results, errors, degraded };
   }
 

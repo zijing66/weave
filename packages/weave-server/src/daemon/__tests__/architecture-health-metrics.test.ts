@@ -6,7 +6,7 @@ import type { ArchitectureContract, ArchitectureModule, ArchitectureRule } from 
 import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { buildHealthMetrics } from '../architecture/health/metrics/index.js';
-import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
+import { TS_PROVIDER_SETTINGS } from './provider-fixture.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -116,7 +116,7 @@ describe('language-agnostic health metrics', () => {
       const result = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const knowledge = {
@@ -178,7 +178,7 @@ describe('language-agnostic health metrics', () => {
       const result = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const metrics = buildHealthMetrics(opened.db, result.snapshotId, {
@@ -204,7 +204,7 @@ describe('language-agnostic health metrics', () => {
       const first = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const withoutBaseline = buildHealthMetrics(opened.db, first.snapshotId, {
@@ -224,7 +224,7 @@ describe('language-agnostic health metrics', () => {
       const second = await buildArchitectureSnapshot(opened.db, {
         projectId: 1,
         projectRoot: root,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const metrics = buildHealthMetrics(opened.db, second.snapshotId, {
@@ -258,13 +258,13 @@ describe('language-agnostic health metrics', () => {
       const tsResult = await buildArchitectureSnapshot(openedTs.db, {
         projectId: 1,
         projectRoot: roots[0]!,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const jsResult = await buildArchitectureSnapshot(openedJs.db, {
         projectId: 1,
         projectRoot: roots[1]!,
-        settings: DEFAULT_ARCHITECTURE_SETTINGS,
+        settings: TS_PROVIDER_SETTINGS,
         mode: 'full',
       });
       const ids = [

@@ -74,6 +74,7 @@ export type { AccessUrl, DaemonCert } from './daemon/tls.js';
 export {
   readDaemonSettings,
   writeDaemonSettings,
+  setDaemonSettingsDb,
   terminalPresetsFor,
   resolveLocale,
   DEFAULT_DAEMON_SETTINGS,

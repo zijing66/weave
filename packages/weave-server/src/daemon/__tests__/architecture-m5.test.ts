@@ -17,6 +17,7 @@ import { outboxPathOf, hookShardId } from '../../hooks/mirror.js';
 import { DataBus } from '../data-bus.js';
 import { HookEventBus } from '../../hooks/bus.js';
 import type { ArchitectureModule, DocRef } from '@weavecode/core';
+import { withTsProvider } from './provider-fixture.js';
 
 const dirs: string[] = [];
 const cleanups: Array<() => void> = [];
@@ -46,7 +47,7 @@ afterEach(() => {
 const DOC_REF: DocRef = { file: 'CLAUDE.md', section: '## Architecture', quote: '架构规则' };
 
 function settings(overrides: Partial<ArchitectureSettings> = {}): ArchitectureSettings {
-  return {
+  return withTsProvider({
     ...DEFAULT_ARCHITECTURE_SETTINGS,
     cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
     providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
@@ -54,7 +55,7 @@ function settings(overrides: Partial<ArchitectureSettings> = {}): ArchitectureSe
     hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
     runtimeEvidence: { ...(DEFAULT_ARCHITECTURE_SETTINGS.runtimeEvidence ?? { enabled: false, maxEntries: 1000 }) },
     ...overrides,
-  };
+  });
 }
 
 function fixture(): string {

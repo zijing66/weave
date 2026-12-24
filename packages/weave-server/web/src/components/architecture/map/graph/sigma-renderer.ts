@@ -6,6 +6,7 @@ import type { GraphRenderData, GraphRenderer, GraphRendererOptions } from './gra
 
 const PALETTE = {
   dark: {
+    project: '#f8fafc',
     module: '#38bdf8',
     package: '#94a3b8',
     external: '#64748b',
@@ -22,6 +23,7 @@ const PALETTE = {
     label: '#e5e7eb',
   },
   light: {
+    project: '#0f172a',
     module: '#0284c7',
     package: '#64748b',
     external: '#94a3b8',
@@ -40,6 +42,7 @@ const PALETTE = {
 };
 
 function nodeColor(kind: ArchitectureGraphNode['kind'], theme: 'light' | 'dark'): string {
+  if (kind === 'project') return PALETTE[theme].project;
   if (kind === 'module') return PALETTE[theme].module;
   if (kind === 'entry') return PALETTE[theme].entry;
   if (kind === 'doc') return PALETTE[theme].doc;
@@ -58,6 +61,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
   private readonly sigma: Sigma;
   private readonly theme: 'light' | 'dark';
   private selectedId: string | null;
+  private selectedNeighbors: Set<string> | null = null;
   private nodeKind = new Map<string, ArchitectureGraphNode['kind']>();
   private edgeRelation = new Map<string, string>();
   private edgeResolved = new Map<string, boolean>();
@@ -80,19 +84,20 @@ export class SigmaGraphRenderer implements GraphRenderer {
         labelRenderedSizeThreshold: 6,
         minCameraRatio: 0.05,
         maxCameraRatio: 4,
-        autoRescaleContent: 'positions',
+        autoRescaleContent: 'nodes',
+        stagePadding: 24,
         allowInvalidContainer: true,
       },
       nodeReducer: (node, data) => {
         const kind = this.nodeKind.get(node) ?? 'package';
         const selected = this.selectedId === node;
         const flashing = this.flashIds.has(node);
-        const hasSelected = this.selectedId !== null && this.graph.hasNode(this.selectedId);
-        const neighbors = hasSelected ? new Set(this.graph.neighbors(this.selectedId!)) : null;
+        const neighbors = this.selectedNeighbors;
         const adjacent = selected || (neighbors ? neighbors.has(node) : true);
         const showLabel =
           selected ||
           flashing ||
+          kind === 'project' ||
           (neighbors ? neighbors.has(node) : this.lod === 2 || (this.lod === 1 && kind === 'module'));
         return {
           ...data,
@@ -103,7 +108,14 @@ export class SigmaGraphRenderer implements GraphRenderer {
                 ? PALETTE[this.theme].flash
                 : PALETTE[this.theme].flashDim
               : nodeColor(kind, this.theme),
-          size: selected ? (data.size ?? 8) + 5 : flashing ? (data.size ?? 8) + 4 : data.size,
+          size:
+            selected
+              ? (data.size ?? 8) + 5
+              : flashing
+                ? (data.size ?? 8) + 4
+                : kind === 'project'
+                  ? (data.size ?? 8) + 16
+                  : data.size,
           label: adjacent && showLabel ? data.label : '',
           labelColor: PALETTE[this.theme].label,
         };
@@ -126,6 +138,13 @@ export class SigmaGraphRenderer implements GraphRenderer {
     this.sigma.getCamera().on('updated', this.onCamera);
     this.sigma.on('clickNode', ({ node }) => options.onSelect(node));
     this.sigma.on('clickStage', () => options.onSelect(null));
+  }
+
+  private updateSelectedNeighbors(): void {
+    this.selectedNeighbors =
+      this.selectedId !== null && this.graph.hasNode(this.selectedId)
+        ? new Set(this.graph.neighbors(this.selectedId))
+        : null;
   }
 
   private updateLod(): void {
@@ -154,10 +173,10 @@ export class SigmaGraphRenderer implements GraphRenderer {
         x: position.x,
         y: position.y,
         label: node.status ? `${node.name} · ${node.status}` : node.name,
-        size: 6 + Math.min(8, (degree.get(node.id) ?? 0) * 0.8),
+        size: node.kind === 'project' ? 18 + Math.min(8, (degree.get(node.id) ?? 0) * 0.2) : 6 + Math.min(8, (degree.get(node.id) ?? 0) * 0.8),
         color: nodeColor(node.kind, this.theme),
         labelColor: PALETTE[this.theme].label,
-        forceLabel: node.kind === 'module',
+        forceLabel: node.kind === 'project' || node.kind === 'module',
       });
     }
     let fallback = 0;
@@ -178,6 +197,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
     this.nodeKind = nodeKind;
     this.edgeRelation = edgeRelation;
     this.edgeResolved = edgeResolved;
+    this.updateSelectedNeighbors();
     this.sigma.setGraph(nextGraph);
     if (!this.homeState && this.homeTimer === null) {
       this.homeTimer = window.requestAnimationFrame(() => {
@@ -190,6 +210,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
 
   setSelected(id: string | null): void {
     this.selectedId = id;
+    this.updateSelectedNeighbors();
     this.sigma.refresh();
   }
 
@@ -227,6 +248,11 @@ export class SigmaGraphRenderer implements GraphRenderer {
   resetView(): void {
     const state = this.homeState ?? { x: 0.5, y: 0.5, ratio: 1, angle: 0 };
     void this.sigma.getCamera().animate(state, { duration: 180 });
+  }
+
+  fitView(): void {
+    const state = this.homeState ?? { x: 0.5, y: 0.5, ratio: 1, angle: 0 };
+    this.sigma.getCamera().setState(state);
   }
 
   destroy(): void {

@@ -13,6 +13,10 @@ import {
   snapshotSummary,
 } from '../persistence/query.js';
 import { discoverProviders, projectProviderCoverage, providerInstallPrefixDisplay } from '../providers/discovery.js';
+import { RECOMMENDED_PROVIDER_PACKAGE } from '@weavecode/core';
+import { scanProjectFiles } from '../baseline/scan-files.js';
+import { languageOf } from '../index/discover.js';
+import { providerInstallMode } from '../providers/installer.js';
 import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
 import { healthMetrics } from '../workspaces/compare.js';
@@ -72,6 +76,28 @@ function snapshotProjectLanguages(db: ProjectEntry['db'], snapshotId: string | n
   } catch {
     return [];
   }
+}
+
+async function detectProjectLanguages(root: string): Promise<string[]> {
+  const scan = await scanProjectFiles(root).catch(() => ({ files: [] as string[] }));
+  const languages = new Set<string>();
+  for (const file of scan.files) {
+    const language = languageOf(file);
+    if (language) languages.add(language.toLowerCase());
+  }
+  return [...languages];
+}
+
+function recommendedProviderOptions(): Array<{ package: string; languages: string[] }> {
+  const byPackage = new Map<string, string[]>();
+  for (const [language, pkg] of Object.entries(RECOMMENDED_PROVIDER_PACKAGE)) {
+    const list = byPackage.get(pkg) ?? [];
+    list.push(language);
+    byPackage.set(pkg, list);
+  }
+  return [...byPackage.entries()]
+    .map(([pkg, languages]) => ({ package: pkg, languages: languages.sort() }))
+    .sort((a, b) => a.package.localeCompare(b.package));
 }
 
 export interface IndexProgressView {
@@ -172,7 +198,14 @@ export class QueryOps {
   async graphBootstrap(projectId: number, raw: Record<string, string | null>): Promise<GraphBootstrapResponse> {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
-    const limit = raw.limit === null || raw.limit === undefined ? 200 : Number(raw.limit);
+    let depth: number | undefined;
+    if (raw.depth !== null && raw.depth !== undefined && raw.depth !== '') {
+      depth = Number(raw.depth);
+      if (!Number.isInteger(depth) || depth <= 0 || depth > 10) {
+        throw new ArchitectureError('invalid-input', 400, 'depth must be an integer between 1 and 10');
+      }
+    }
+    const limit = raw.limit === null || raw.limit === undefined ? (depth ? 2000 : 200) : Number(raw.limit);
     if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
     const active = entry.store.activeSnapshot(info.workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
@@ -182,6 +215,8 @@ export class QueryOps {
       limit,
       cursor: raw.cursor ?? null,
       includeExternal: raw.includeExternal !== '0' && raw.includeExternal !== 'false',
+      ...(depth !== undefined ? { depth } : {}),
+      projectName: project.name,
     };
     const remote = await this.ctx.runQuery<GraphBootstrapResponse>({
       kind: 'graph-bootstrap',
@@ -345,6 +380,7 @@ export class QueryOps {
     const stale = await this.ctx.isStale(project, entry, active, workspaceId, root);
     const warnings = architectureLocationWarnings(project.path, entry.paths);
     const discovery = await discoverProviders(this.ctx.settings().providers);
+    const detectedLanguages = active ? [] : await detectProjectLanguages(root);
     const approvedModules = (await entry.knowledge.listModules('approved')).items;
     const approvedRules = (await entry.knowledge.listRules({ status: 'approved' })).items;
     const approvedContracts = (await entry.knowledge.listContracts('approved')).items;
@@ -447,7 +483,10 @@ export class QueryOps {
         rules: approvedRules.length,
         proposals: pendingProposals,
       },
-      coverage: providerCoverage(discovery, languages.map((item) => item.language)),
+      coverage: providerCoverage(
+        discovery,
+        active ? languages.map((item) => item.language) : detectedLanguages,
+      ),
       languages,
       providers: discovery.providers,
       health: {
@@ -465,19 +504,27 @@ export class QueryOps {
   }
 
   async providers(projectId: number, opts: { force?: boolean } = {}): Promise<Record<string, unknown>> {
-    const { entry } = await this.ctx.openEntry(projectId);
+    const { project, entry } = await this.ctx.openEntry(projectId);
     const discovery = await discoverProviders(this.ctx.settings().providers, { force: opts.force });
     const leases = readProviderLeases();
     const providers = discovery.providers.map((p) => ({
       ...p,
       activeLeaseCount: leases.filter((lease) => lease.providerId === p.id).length,
     }));
+    const languages = [
+      ...new Set([
+        ...snapshotProjectLanguages(entry.db, entry.store.activeSnapshot('baseline')?.snapshot_id),
+        ...(await detectProjectLanguages(project.path)),
+      ]),
+    ];
     return {
       installDir: providerInstallPrefixDisplay(),
       installPrefix: providerInstallPrefixDisplay(),
+      installMode: providerInstallMode(),
       discovery: { scannedAt: discovery.scannedAt, durationMs: discovery.durationMs, sources: discovery.sources },
       providers,
-      coverage: providerCoverage(discovery, snapshotProjectLanguages(entry.db, entry.store.activeSnapshot('baseline')?.snapshot_id)),
+      coverage: providerCoverage(discovery, languages),
+      recommended: recommendedProviderOptions(),
     };
   }
 

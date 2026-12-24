@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ArchitectureModule } from '@weavecode/core';
-import type { DependencyEdge, DependencyNode } from './composition.js';
+import type { DependencyNode } from './composition.js';
 import {
   ensureDependencyProjection,
   snapshotProjectionRef,
@@ -11,11 +11,12 @@ import { ArchitectureError } from './service-errors.js';
 
 export interface GraphNodeDto {
   id: string;
-  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol' | 'route';
+  kind: 'project' | 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol' | 'route';
   category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation' | 'route';
   name: string;
   path?: string;
   status?: string;
+  level?: number;
   evidenceRefs: string[];
 }
 
@@ -41,6 +42,7 @@ export interface GraphBootstrapResponse {
   truncated: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+  depth?: number;
   hiddenExternalNodes?: number;
   hiddenExternalEdges?: number;
 }
@@ -87,8 +89,10 @@ interface EdgeRow {
   to_node_id: string;
   relation: string;
   count: number;
+  resolved: number;
+  unresolved: number;
   confidence: number;
-  payload_json: string;
+  evidence_refs_json: string | null;
 }
 
 interface NodePayloadRow {
@@ -96,7 +100,18 @@ interface NodePayloadRow {
   payload_json: string;
 }
 
+interface NodeSummaryRow {
+  node_id: string;
+  kind: DependencyNode['kind'];
+  name: string;
+  path: string | null;
+  category: DependencyNode['category'] | null;
+}
+
 const MAX_GRAPH_LIMIT = 500;
+const MAX_DEPTH_NODES = 1500;
+const MAX_DEPTH_EDGES = 4000;
+const ROOT_NODE_ID = 'project:root';
 
 function parseRelations(raw: string | undefined): string[] | undefined {
   const list = raw
@@ -117,7 +132,15 @@ function parseCursorOffset(cursor: string | null | undefined): number {
 }
 
 function toEdgeDto(row: EdgeRow): GraphEdgeDto {
-  const payload = JSON.parse(row.payload_json) as DependencyEdge;
+  let evidenceRefs: string[] = [];
+  if (row.evidence_refs_json) {
+    try {
+      const parsed = JSON.parse(row.evidence_refs_json) as unknown;
+      if (Array.isArray(parsed)) evidenceRefs = parsed.filter((ref): ref is string => typeof ref === 'string');
+    } catch {
+      /* keep empty evidence for corrupt payloads */
+    }
+  }
   return {
     id: row.edge_id,
     from: row.from_node_id,
@@ -125,9 +148,8 @@ function toEdgeDto(row: EdgeRow): GraphEdgeDto {
     relation: row.relation,
     count: row.count,
     confidence: row.confidence,
-    resolutionStatus:
-      payload.unresolved === 0 ? 'resolved' : payload.resolved > 0 ? 'partially-resolved' : 'unresolved',
-    evidenceRefs: payload.evidenceRefs.slice(0, 5),
+    resolutionStatus: row.unresolved === 0 ? 'resolved' : row.resolved > 0 ? 'partially-resolved' : 'unresolved',
+    evidenceRefs: evidenceRefs.slice(0, 5),
   };
 }
 
@@ -137,23 +159,29 @@ function toNodeDtos(
   ids: Set<string>,
   edges: GraphEdgeDto[],
   modules: ArchitectureModule[],
+  preloadedNodes?: Map<string, DependencyNode>,
 ): GraphNodeDto[] {
   if (ids.size === 0) return [];
-  const rows: NodePayloadRow[] = [];
-  const list = [...ids];
-  for (let i = 0; i < list.length; i += 400) {
-    const chunk = list.slice(i, i + 400);
-    const placeholders = chunk.map(() => '?').join(',');
-    rows.push(
-      ...(db
-        .prepare(
-          `SELECT node_id, payload_json FROM graph_projection_nodes
-           WHERE projection_id = ? AND node_id IN (${placeholders})`,
-        )
-        .all(projectionId, ...chunk) as unknown as NodePayloadRow[]),
-    );
+  let nodeMap: Map<string, DependencyNode>;
+  if (preloadedNodes) {
+    nodeMap = preloadedNodes;
+  } else {
+    const rows: NodePayloadRow[] = [];
+    const list = [...ids];
+    for (let i = 0; i < list.length; i += 400) {
+      const chunk = list.slice(i, i + 400);
+      const placeholders = chunk.map(() => '?').join(',');
+      rows.push(
+        ...(db
+          .prepare(
+            `SELECT node_id, payload_json FROM graph_projection_nodes
+             WHERE projection_id = ? AND node_id IN (${placeholders})`,
+          )
+          .all(projectionId, ...chunk) as unknown as NodePayloadRow[]),
+      );
+    }
+    nodeMap = new Map(rows.map((row) => [row.node_id, JSON.parse(row.payload_json) as DependencyNode]));
   }
-  const nodeMap = new Map(rows.map((row) => [row.node_id, JSON.parse(row.payload_json) as DependencyNode]));
   const incident = new Map<string, GraphEdgeDto[]>();
   for (const edge of edges) {
     for (const id of [edge.from, edge.to]) {
@@ -225,13 +253,185 @@ function hiddenExternalCounts(
   return { nodes: Number(nodeRow?.n ?? 0), edges: Number(edgeRow?.n ?? 0) };
 }
 
+function buildDepthGraphBootstrap(
+  db: DatabaseSync,
+  projection: { ref: SnapshotProjectionRef; projectionId: string },
+  opts: {
+    workspaceId: string;
+    relations?: string;
+    limit?: number;
+    includeExternal?: boolean;
+    depth: number;
+    projectName?: string;
+  },
+): GraphBootstrapResponse {
+  const relations = parseRelations(opts.relations);
+  const maxEdges = Math.min(MAX_DEPTH_EDGES, Math.max(50, opts.limit ?? 2000));
+  const nodeRows = db
+    .prepare(
+      `SELECT node_id, kind, name, path, json_extract(payload_json, '$.category') AS category
+       FROM graph_projection_nodes WHERE projection_id = ?`,
+    )
+    .all(projection.projectionId) as unknown as NodeSummaryRow[];
+  const nodeMap = new Map<string, DependencyNode>();
+  for (const row of nodeRows) {
+    nodeMap.set(row.node_id, {
+      id: row.node_id,
+      kind: row.kind,
+      name: row.name,
+      ...(row.path ? { path: row.path } : {}),
+      ...(row.category ? { category: row.category } : {}),
+    });
+  }
+  const edgeWhere = ['projection_id = ?'];
+  const edgeParams: Array<string | number> = [projection.projectionId];
+  if (relations) {
+    edgeWhere.push(`relation IN (${relations.map(() => '?').join(',')})`);
+    edgeParams.push(...relations);
+  }
+  const allEdgeRows = db
+    .prepare(
+      `SELECT edge_id, from_node_id, to_node_id, relation, count, resolved, unresolved, confidence, evidence_refs_json
+       FROM graph_projection_edges
+       WHERE ${edgeWhere.join(' AND ')}
+       ORDER BY count DESC, from_node_id, to_node_id, relation, edge_id`,
+    )
+    .all(...edgeParams) as unknown as EdgeRow[];
+  const isExternal = (id: string): boolean => nodeMap.get(id)?.kind === 'external';
+  const hiddenExternalEdges =
+    opts.includeExternal === false
+      ? allEdgeRows.filter((row) => isExternal(row.from_node_id) || isExternal(row.to_node_id)).length
+      : 0;
+  const depEdges =
+    opts.includeExternal === false
+      ? allEdgeRows.filter((row) => !isExternal(row.from_node_id) && !isExternal(row.to_node_id))
+      : allEdgeRows;
+  const sourceIds = [...nodeMap.entries()]
+    .filter(([, node]) => (node.kind === 'module' || node.kind === 'package') && node.category !== 'external-library')
+    .map(([id]) => id)
+    .sort();
+  const adjacency = new Map<string, string[]>();
+  const link = (from: string, to: string): void => {
+    const list = adjacency.get(from);
+    if (list) list.push(to);
+    else adjacency.set(from, [to]);
+  };
+  for (const edge of depEdges) {
+    link(edge.from_node_id, edge.to_node_id);
+    link(edge.to_node_id, edge.from_node_id);
+  }
+  const levels = new Map<string, number>();
+  const queue: string[] = [];
+  if (sourceIds.length > 0) {
+    for (const id of sourceIds) {
+      levels.set(id, 1);
+      queue.push(id);
+    }
+  } else {
+    for (const [id, node] of nodeMap) {
+      if (node.kind === 'external' && opts.includeExternal === false) continue;
+      levels.set(id, 1);
+      queue.push(id);
+    }
+  }
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head]!;
+    const level = levels.get(current)!;
+    if (level >= opts.depth) continue;
+    for (const next of adjacency.get(current) ?? []) {
+      if (levels.has(next)) continue;
+      levels.set(next, level + 1);
+      queue.push(next);
+    }
+  }
+  const included = [...levels.entries()]
+    .filter(([id, level]) => level <= opts.depth && (opts.includeExternal !== false || !isExternal(id)))
+    .sort(([idA, levelA], [idB, levelB]) => levelA - levelB || (nodeMap.get(idA)?.name ?? idA).localeCompare(nodeMap.get(idB)?.name ?? idB) || idA.localeCompare(idB));
+  let truncated = false;
+  let kept = included;
+  if (kept.length > MAX_DEPTH_NODES) {
+    kept = kept.slice(0, MAX_DEPTH_NODES);
+    truncated = true;
+  }
+  const keptIds = new Set(kept.map(([id]) => id));
+  const pickedDepEdges = depEdges.filter((edge) => keptIds.has(edge.from_node_id) && keptIds.has(edge.to_node_id));
+  const depDtos = pickedDepEdges.map(toEdgeDto);
+  const nodes = toNodeDtos(db, projection.projectionId, keptIds, depDtos, [], nodeMap);
+  const levelById = new Map(kept);
+  for (const node of nodes) node.level = levelById.get(node.id);
+  nodes.sort((a, b) => (a.level ?? 0) - (b.level ?? 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const rootName = opts.projectName?.trim() || 'project';
+  const rootNode: GraphNodeDto = {
+    id: ROOT_NODE_ID,
+    kind: 'project',
+    category: 'source',
+    name: rootName,
+    path: '',
+    level: 0,
+    evidenceRefs: [],
+  };
+  const rootEdges: GraphEdgeDto[] = sourceIds
+    .filter((id) => keptIds.has(id))
+    .map((id) => ({
+      id: `contains:${id}`,
+      from: ROOT_NODE_ID,
+      to: id,
+      relation: 'contains',
+      count: 1,
+      confidence: 1,
+      resolutionStatus: 'resolved',
+      evidenceRefs: [],
+    }));
+  let edges = [...rootEdges, ...depDtos];
+  if (edges.length > maxEdges) {
+    edges = edges.slice(0, maxEdges);
+    truncated = true;
+  }
+  const hiddenExternalNodes =
+    opts.includeExternal === false
+      ? [...nodeMap.values()].filter((node) => node.kind === 'external').length
+      : undefined;
+  return {
+    workspaceId: opts.workspaceId,
+    snapshotId: projection.ref.snapshot_id,
+    projectionId: projection.projectionId,
+    nodes: [rootNode, ...nodes],
+    edges,
+    nextCursor: null,
+    hasMore: false,
+    truncated,
+    caps: { maxLimit: maxEdges, returnedNodes: nodes.length + 1, returnedEdges: edges.length },
+    warnings: truncated ? ['truncated'] : [],
+    depth: opts.depth,
+    ...(opts.includeExternal === false && hiddenExternalNodes !== undefined
+      ? { hiddenExternalNodes, hiddenExternalEdges }
+      : {}),
+  };
+}
+
 export function buildGraphBootstrap(
   db: DatabaseSync,
   snapshotId: string | null,
   modules: ArchitectureModule[],
-  opts: { workspaceId: string; relations?: string; limit?: number; cursor?: string | null; readOnly?: boolean; includeExternal?: boolean },
+  opts: {
+    workspaceId: string;
+    relations?: string;
+    limit?: number;
+    cursor?: string | null;
+    readOnly?: boolean;
+    includeExternal?: boolean;
+    depth?: number;
+    projectName?: string;
+  },
 ): GraphBootstrapResponse {
   const maxLimit = MAX_GRAPH_LIMIT;
+  let depth: number | null = null;
+  if (opts.depth !== undefined) {
+    if (!Number.isInteger(opts.depth) || opts.depth <= 0 || opts.depth > 10) {
+      throw new ArchitectureError('invalid-input', 400, 'depth must be an integer between 1 and 10');
+    }
+    depth = opts.depth;
+  }
   const limit = Math.max(1, Math.min(opts.limit ?? 200, maxLimit));
   const projection = ensureProjectionForSnapshot(db, snapshotId, modules, opts.readOnly === true);
   if (!projection) {
@@ -246,7 +446,11 @@ export function buildGraphBootstrap(
       truncated: false,
       caps: { maxLimit, returnedNodes: 0, returnedEdges: 0 },
       warnings: ['index-not-ready'],
+      ...(depth !== null ? { depth } : {}),
     };
+  }
+  if (depth !== null) {
+    return buildDepthGraphBootstrap(db, projection, { ...opts, depth });
   }
   const offset = parseCursorOffset(opts.cursor);
   const relations = parseRelations(opts.relations);
@@ -266,7 +470,7 @@ export function buildGraphBootstrap(
   }
   const rows = db
     .prepare(
-      `SELECT edge_id, from_node_id, to_node_id, relation, count, confidence, payload_json
+      `SELECT edge_id, from_node_id, to_node_id, relation, count, resolved, unresolved, confidence, evidence_refs_json
        FROM graph_projection_edges
        WHERE ${where.join(' AND ')}
        ORDER BY count DESC, from_node_id, to_node_id, relation, edge_id
@@ -362,7 +566,7 @@ export function buildGraphExpand(
   }
   const rows = db
     .prepare(
-      `SELECT e.edge_id, e.from_node_id, e.to_node_id, e.relation, e.count, e.confidence, e.payload_json
+      `SELECT e.edge_id, e.from_node_id, e.to_node_id, e.relation, e.count, e.resolved, e.unresolved, e.confidence, e.evidence_refs_json
        FROM graph_projection_adjacency a
        JOIN graph_projection_edges e
          ON e.projection_id = a.projection_id AND e.edge_id = a.edge_id
@@ -416,12 +620,6 @@ interface ProjectionNodeRow {
 }
 
 interface ProjectionEdgeRow extends EdgeRow {
-  edge_id: string;
-  from_node_id: string;
-  to_node_id: string;
-  relation: string;
-  count: number;
-  confidence: number;
   payload_json: string;
 }
 
@@ -518,7 +716,7 @@ export function buildGraphPatch(
     const rows = (
       db
         .prepare(
-          `SELECT edge_id, from_node_id, to_node_id, relation, count, confidence, payload_json
+          `SELECT edge_id, from_node_id, to_node_id, relation, count, resolved, unresolved, confidence, evidence_refs_json, payload_json
            FROM graph_projection_edges WHERE projection_id = ?`,
         )
         .all(projectionId) as unknown as ProjectionEdgeRow[]

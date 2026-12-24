@@ -8,6 +8,7 @@ import { KnowledgeService } from '../architecture/knowledge/knowledge-service.js
 import { buildChangeContext } from '../architecture/intelligence/change-context.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../settings/schema.js';
+import { withTsProvider } from './provider-fixture.js';
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { MCP_SERVERS, mcpServerForPath } from '../mcp/registry.js';
@@ -45,13 +46,13 @@ afterEach(() => {
 const DOC_REF: DocRef = { file: 'CLAUDE.md', section: '## Architecture', quote: '架构规则' };
 
 function baseSettings(overrides: Partial<ArchitectureSettings['semanticReview']> = {}): ArchitectureSettings {
-  return {
+  return withTsProvider({
     ...DEFAULT_ARCHITECTURE_SETTINGS,
     cache: { ...DEFAULT_ARCHITECTURE_SETTINGS.cache },
     providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
     semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview, ...overrides },
     hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
-  };
+  });
 }
 
 function fixtureProject(): string {

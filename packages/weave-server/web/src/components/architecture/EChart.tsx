@@ -76,6 +76,7 @@ export function EChart({
   onBackgroundClick,
   onViewportChange,
   onReady,
+  onRendered,
   preserveZoom = false,
 }: {
   option: EChartsOption;
@@ -85,6 +86,7 @@ export function EChart({
   onBackgroundClick?: () => void;
   onViewportChange?: () => void;
   onReady?: (controller: EChartController | null) => void;
+  onRendered?: () => void;
   preserveZoom?: boolean;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
@@ -94,6 +96,8 @@ export function EChart({
   const backgroundRef = useRef(onBackgroundClick);
   const viewportRef = useRef(onViewportChange);
   const readyRef = useRef(onReady);
+  const renderedRef = useRef(onRendered);
+  const renderedRafRef = useRef<number | null>(null);
   const preserveZoomRef = useRef(preserveZoom);
   const optionRef = useRef(option);
   clickRef.current = onClick;
@@ -101,8 +105,18 @@ export function EChart({
   backgroundRef.current = onBackgroundClick;
   viewportRef.current = onViewportChange;
   readyRef.current = onReady;
+  renderedRef.current = onRendered;
   preserveZoomRef.current = preserveZoom;
   optionRef.current = option;
+
+  const scheduleRendered = (): void => {
+    const notify = renderedRef.current;
+    if (renderedRafRef.current !== null) window.cancelAnimationFrame(renderedRafRef.current);
+    renderedRafRef.current = window.requestAnimationFrame(() => {
+      renderedRafRef.current = null;
+      notify?.();
+    });
+  };
 
   useEffect(() => {
     let disposed = false;
@@ -112,6 +126,7 @@ export function EChart({
       if (disposed || !el) return;
       chartRef.current = echarts.init(el, undefined, { renderer: 'canvas', devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2) });
       chartRef.current.setOption({ animation: false, ...optionRef.current });
+      scheduleRendered();
       readyRef.current?.(makeController(chartRef.current));
       chartRef.current.on('click', (params: unknown) => {
         const p = params as {
@@ -148,6 +163,8 @@ export function EChart({
     });
     return () => {
       disposed = true;
+      if (renderedRafRef.current !== null) window.cancelAnimationFrame(renderedRafRef.current);
+      renderedRafRef.current = null;
       observer?.disconnect();
       readyRef.current?.(null);
       chartRef.current?.dispose();
@@ -171,7 +188,13 @@ export function EChart({
         }
       });
     }
+    scheduleRendered();
   }, [option]);
+
+  useEffect(() => {
+    if (!onRendered || !chartRef.current) return;
+    scheduleRendered();
+  }, [onRendered]);
 
   return <div ref={elRef} className={className ?? 'h-full min-h-[280px] w-full'} />;
 }

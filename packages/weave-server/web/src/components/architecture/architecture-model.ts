@@ -62,6 +62,7 @@ function chartNodeColor(
   colorMetric: string,
   depth: number,
 ): string {
+  if (n.kind === 'project') return '#2563eb';
   if (hasChildren) {
     const level = Math.max(0, depth - 1);
     return CONTAINER_LEVEL_COLORS[Math.min(level, CONTAINER_LEVEL_COLORS.length - 1)]!;
@@ -100,7 +101,7 @@ export function toChartNodes(
     };
   };
   const converted = convert(node, 0);
-  if (converted.children) return converted.children;
+  if (converted.children) return [converted];
   if (q) {
     const hay = [converted.name, converted.path, converted.id].map((value) => value.toLowerCase());
     if (!hay.some((value) => value.includes(q))) return [];
@@ -128,11 +129,13 @@ export function compositionNodePath(
 export function dependencyMatrixData(
   dep: ArchitectureDependenciesResponse,
   filter = '',
-  opts: { maxNodes?: number; otherLabel?: string } = {},
+  opts: { maxNodes?: number; otherLabel?: string; rootGroupLabel?: string } = {},
 ) {
   const q = filter.trim().toLowerCase();
-  const nodeName = new Map(dep.nodes.map((n) => [n.id, n.name]));
-  const matched = dep.nodes.filter((n) => !q || n.name.toLowerCase().includes(q));
+  const nameOf = (n: { name: string; path?: string }): string =>
+    opts.rootGroupLabel && (n.name === '(root)' || n.path === '(root)') ? opts.rootGroupLabel : n.name;
+  const nodeName = new Map(dep.nodes.map((n) => [n.id, nameOf(n)]));
+  const matched = dep.nodes.filter((n) => !q || nameOf(n).toLowerCase().includes(q));
   const maxNodes = opts.maxNodes && opts.maxNodes > 0 ? opts.maxNodes : 0;
   let selected = matched;
   let groupedIds = new Set<string>();
@@ -144,13 +147,17 @@ export function dependencyMatrixData(
       degree.set(m.from, (degree.get(m.from) ?? 0) + m.count);
       degree.set(m.to, (degree.get(m.to) ?? 0) + m.count);
     }
-    const sorted = [...matched].sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || a.name.localeCompare(b.name));
+    const sorted = [...matched].sort(
+      (a, b) =>
+        (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) ||
+        nameOf(a).localeCompare(nameOf(b)),
+    );
     selected = sorted.slice(0, maxNodes);
     groupedIds = new Set(sorted.slice(maxNodes).map((n) => n.id));
   }
   const allowed = new Set(selected.map((n) => n.id));
-  const rows = selected.map((n) => ({ id: n.id, name: n.name }));
-  const cols = selected.map((n) => ({ id: n.id, name: n.name }));
+  const rows = selected.map((n) => ({ id: n.id, name: nameOf(n) }));
+  const cols = selected.map((n) => ({ id: n.id, name: nameOf(n) }));
   if (groupedIds.size > 0) {
     rows.push({ id: otherId, name: otherLabel });
     cols.push({ id: otherId, name: otherLabel });

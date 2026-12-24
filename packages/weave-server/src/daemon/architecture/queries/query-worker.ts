@@ -59,13 +59,25 @@ export type ArchitectureQueryJob =
         moduleId?: string;
         depth: number;
         readOnly?: boolean;
+        includeExternal?: boolean;
+        includeDocumentation?: boolean;
+        includeUnresolved?: boolean;
       };
     })
   | (QueryJobBase & {
       kind: 'graph-bootstrap';
       snapshotId: string | null;
       modules: ArchitectureModule[];
-      opts: { workspaceId: string; relations?: string; limit?: number; cursor?: string | null; readOnly?: boolean };
+      opts: {
+        workspaceId: string;
+        relations?: string;
+        limit?: number;
+        cursor?: string | null;
+        readOnly?: boolean;
+        includeExternal?: boolean;
+        depth?: number;
+        projectName?: string;
+      };
     })
   | (QueryJobBase & {
       kind: 'graph-expand';

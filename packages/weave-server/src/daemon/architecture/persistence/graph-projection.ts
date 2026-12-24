@@ -175,7 +175,7 @@ export function aggregateDependencyRows(
       } else if (row.to_file) {
         to = groupOfFile(row.to_file);
       } else {
-        to = groupOfRef(row.to_ref ?? '(unresolved)', row.relation);
+        continue;
       }
     } else {
       from = groupOfFile(row.from_file);
@@ -327,8 +327,17 @@ export function queryDependencyProjection(
     includeExternal?: boolean;
     includeDocumentation?: boolean;
     includeRoutes?: boolean;
+    includeUnresolved?: boolean;
   },
-): { nodes: DependencyNode[]; edges: DependencyEdge[]; truncated: boolean; hiddenExternalNodes: number; hiddenExternalEdges: number } {
+): {
+  nodes: DependencyNode[];
+  edges: DependencyEdge[];
+  truncated: boolean;
+  hiddenExternalNodes: number;
+  hiddenExternalEdges: number;
+  hiddenUnresolvedNodes: number;
+  hiddenUnresolvedEdges: number;
+} {
   const maxNodes = 500;
   const maxEdges = 5000;
   const where: string[] = ['projection_id = ?'];
@@ -400,6 +409,8 @@ export function queryDependencyProjection(
   const externalIds = new Set(allNodes.filter((node) => node.kind === 'external').map((node) => node.id));
   let hiddenExternalNodes = 0;
   let hiddenExternalEdges = 0;
+  let hiddenUnresolvedNodes = 0;
+  let hiddenUnresolvedEdges = 0;
   const usedIds = new Set<string>();
   for (const edge of edges) {
     usedIds.add(edge.from);
@@ -417,6 +428,18 @@ export function queryDependencyProjection(
     }
     nodes = nodes.filter((node) => !externalIds.has(node.id) && visibleUsed.has(node.id));
   }
+  if (opts.includeUnresolved === false) {
+    const unresolvedIds = new Set(allNodes.filter((node) => node.kind === 'unresolved').map((node) => node.id));
+    hiddenUnresolvedEdges = edges.filter((edge) => unresolvedIds.has(edge.from) || unresolvedIds.has(edge.to)).length;
+    hiddenUnresolvedNodes = nodes.filter((node) => unresolvedIds.has(node.id)).length;
+    edges = edges.filter((edge) => !unresolvedIds.has(edge.from) && !unresolvedIds.has(edge.to));
+    const visibleUsed = new Set<string>();
+    for (const edge of edges) {
+      visibleUsed.add(edge.from);
+      visibleUsed.add(edge.to);
+    }
+    nodes = nodes.filter((node) => !unresolvedIds.has(node.id) && visibleUsed.has(node.id));
+  }
   nodes.sort((a, b) => a.name.localeCompare(b.name));
   let truncated = false;
   if (nodes.length > maxNodes) {
@@ -429,7 +452,15 @@ export function queryDependencyProjection(
     edges = edges.slice(0, maxEdges);
     truncated = true;
   }
-  return { nodes, edges, truncated, hiddenExternalNodes, hiddenExternalEdges };
+  return {
+    nodes,
+    edges,
+    truncated,
+    hiddenExternalNodes,
+    hiddenExternalEdges,
+    hiddenUnresolvedNodes,
+    hiddenUnresolvedEdges,
+  };
 }
 
 export function ensureFileMetricsProjection(db: DatabaseSync, snapshot: SnapshotProjectionRef, readOnly = false): string {

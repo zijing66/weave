@@ -16,11 +16,18 @@ export const reindexCommand: Command = {
     const mode = ctx.flags.full === true ? 'full' : 'incremental';
     await withCliArchitecture(project, async ({ projectId, service }) => {
       const result = await service.indexAndWait(projectId, mode);
+      const providers = (await service.queries.providers(projectId)) as {
+        providers?: Array<{ id: string; status: string }>;
+      };
+      const activeProviders = (providers.providers ?? [])
+        .filter((p) => p.status === 'available' || p.status === 'degraded')
+        .map((p) => p.id)
+        .sort();
       const payload = {
         snapshotId: result.snapshotId,
         status: result.status,
         counts: result.stats,
-        providerSet: ['builtin-basic'],
+        providerSet: activeProviders,
         durationMs: result.stats.durationMs,
       };
       if (json) console.log(JSON.stringify(payload, null, 2));

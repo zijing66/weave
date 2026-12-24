@@ -32,11 +32,17 @@ export function SigmaGraphCanvas({
   data,
   selectedId,
   flashIds,
+  fitKey,
+  onError,
+  onRendered,
   onSelect,
 }: {
   data: GraphRenderData;
   selectedId: string | null;
   flashIds?: string[];
+  fitKey?: string;
+  onError?: (message: string | null) => void;
+  onRendered?: (data: GraphRenderData) => void;
   onSelect: (id: string | null) => void;
 }) {
   const theme = useTheme();
@@ -46,16 +52,40 @@ export function SigmaGraphCanvas({
   const rendererRef = useRef<GraphRenderer | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const layoutRequestRef = useRef(0);
+  const fitKeyRef = useRef(fitKey);
+  const pendingFitRef = useRef(false);
+  const renderedRafRef = useRef<number | null>(null);
   const onSelectRef = useRef(onSelect);
+  const onErrorRef = useRef(onError);
+  const onRenderedRef = useRef(onRendered);
   const selectedRef = useRef(selectedId);
   const dataRef = useRef(data);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
+    onErrorRef.current = onError;
+    onRenderedRef.current = onRendered;
     selectedRef.current = selectedId;
     dataRef.current = data;
   });
+
+  const scheduleRendered = (requestId: number, rendered: GraphRenderData): void => {
+    if (renderedRafRef.current !== null) window.cancelAnimationFrame(renderedRafRef.current);
+    const notify = onRenderedRef.current;
+    const step = (remaining: number): void => {
+      renderedRafRef.current = window.requestAnimationFrame(() => {
+        renderedRafRef.current = null;
+        if (layoutRequestRef.current !== requestId) return;
+        if (remaining > 1) {
+          step(remaining - 1);
+          return;
+        }
+        notify?.(rendered);
+      });
+    };
+    step(2);
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -68,8 +98,11 @@ export function SigmaGraphCanvas({
       });
       rendererRef.current = renderer;
       setError(null);
+      onErrorRef.current?.(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      onErrorRef.current?.(message);
     }
     if (typeof Worker !== 'undefined') {
       try {
@@ -77,11 +110,21 @@ export function SigmaGraphCanvas({
         worker.onmessage = (event: MessageEvent<LayoutResponse>) => {
           if (event.data.requestId !== layoutRequestRef.current) return;
           rendererRef.current?.setData(dataRef.current, event.data.positions);
+          if (pendingFitRef.current) {
+            pendingFitRef.current = false;
+            rendererRef.current?.fitView();
+          }
+          scheduleRendered(event.data.requestId, dataRef.current);
         };
         worker.onerror = () => {
           worker.terminate();
           workerRef.current = null;
           rendererRef.current?.setData(dataRef.current);
+          if (pendingFitRef.current) {
+            pendingFitRef.current = false;
+            rendererRef.current?.fitView();
+          }
+          scheduleRendered(layoutRequestRef.current, dataRef.current);
         };
         workerRef.current = worker;
       } catch {
@@ -92,6 +135,8 @@ export function SigmaGraphCanvas({
     observer.observe(container);
     return () => {
       observer.disconnect();
+      if (renderedRafRef.current !== null) window.cancelAnimationFrame(renderedRafRef.current);
+      renderedRafRef.current = null;
       workerRef.current?.terminate();
       workerRef.current = null;
       rendererRef.current?.destroy();
@@ -100,10 +145,16 @@ export function SigmaGraphCanvas({
   }, [theme]);
 
   useEffect(() => {
+    if (fitKeyRef.current === fitKey) return;
+    fitKeyRef.current = fitKey;
+    pendingFitRef.current = true;
+  }, [fitKey]);
+
+  useEffect(() => {
     const worker = workerRef.current;
+    const requestId = layoutRequestRef.current + 1;
+    layoutRequestRef.current = requestId;
     if (worker) {
-      const requestId = layoutRequestRef.current + 1;
-      layoutRequestRef.current = requestId;
       worker.postMessage({
         requestId,
         nodes: data.nodes.map((node) => ({ id: node.id, kind: node.kind })),
@@ -111,6 +162,11 @@ export function SigmaGraphCanvas({
       return;
     }
     rendererRef.current?.setData(data);
+    if (pendingFitRef.current) {
+      pendingFitRef.current = false;
+      rendererRef.current?.fitView();
+    }
+    scheduleRendered(requestId, data);
   }, [data, theme]);
 
   useEffect(() => {

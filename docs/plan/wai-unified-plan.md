@@ -86,3 +86,5 @@
 | 2026-12-24 | Wave 1 / H-2 | 核心已完成：健康面板按族分组显示本地化名称/口径/阈值/覆盖率/降级原因；阈值设置与运行态指标留 Wave 2 |
 | 2026-12-24 | Wave 2 | 核心已完成：`architecture.healthThresholds` 设置贯通与生效；架构图 doc/symbol 节点打开源码；Impact 默认过滤 documentation、依赖 API 增 `includeDocs` |
 | 2026-12-24 | Wave 3 | 已完成：框架路由复用 `registers` + `metadata.route`；Python（FastAPI/Flask）、Java（Spring）、Go（Gin/chi）、TS（Express/NestJS）抽取；投影 v4 生成 route/symbol 节点，图可见、依赖/耦合/循环默认排除 |
+| 2026-12-24 | Provider 收口 | 已完成：移除 `builtin-basic`，无可用 Provider 禁止索引（`provider-required`）；未索引项目扫描语言并下发推荐安装项，Web 一键安装；开发模式本地包闭包 tarball 安装 / 发布模式 npm registry 安装 |
+| 2026-12-24 | 图形体验 | 已完成：架构关系图绝对层级加载（根节点 `project:root`、默认 3 层、聚焦后可加层、移除分页）；根节点显著样式；组合 treemap/sunburst 纳入根节点并默认 3 层；图搜索防抖直接过滤节点（无结果列表）；`builtin-document` 作为内置 Provider 展示与覆盖统计 |

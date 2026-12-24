@@ -112,7 +112,7 @@ function layoutNodes(items: ChartNode[], box: Box, depth: number, cells: Treemap
   for (const positioned of placeNodes(items, box)) {
     const children = positioned.node.children ?? [];
     const hasChildren = children.length > 0;
-    const headerHeight = hasChildren ? Math.min(18, positioned.height * 0.4) : 0;
+    const headerHeight = hasChildren ? Math.min(depth === 0 ? 24 : 18, positioned.height * 0.4) : 0;
     cells.push({
       node: positioned.node,
       x: positioned.x,
