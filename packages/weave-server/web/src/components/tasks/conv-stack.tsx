@@ -266,12 +266,13 @@ export function NarrationStack({
   }, [n]);
 
   const onFocus = (): void => setFocused(true);
+  const clearFocus = (): void => {
+    setFocused(false);
+    wheelAccum.current = 0;
+    wheelLock.current = 0;
+  };
   const onBlur = (e: React.FocusEvent<HTMLDivElement>): void => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-      setFocused(false);
-      wheelAccum.current = 0;
-      wheelLock.current = 0;
-    }
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) clearFocus();
   };
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (!focused || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -307,7 +308,8 @@ export function NarrationStack({
   }, [focused, n]);
 
   // 点击气泡（顶卡）外任意位置（含同一行空白）即取消聚焦：根容器撑满整行，
-  // 判界必须以顶卡为界，不能以根为界。
+  // 判界必须以顶卡为界，不能以根为界；焦点被 DOM 重排/新增叠层挤掉时 activeElement
+  // 可能已在根外，仍要清掉 focused 状态，否则高亮会卡死在气泡上。
   useEffect(() => {
     if (!focused) return;
     const onOutside = (e: PointerEvent): void => {
@@ -316,9 +318,18 @@ export function NarrationStack({
       if (e.target instanceof Node && bubble.contains(e.target)) return;
       const active = document.activeElement;
       if (active instanceof HTMLElement && rootRef.current?.contains(active)) active.blur();
+      else clearFocus();
+    };
+    const onFocusIn = (e: FocusEvent): void => {
+      const root = rootRef.current;
+      if (root && !(e.target instanceof Node && root.contains(e.target))) clearFocus();
     };
     document.addEventListener('pointerdown', onOutside, true);
-    return () => document.removeEventListener('pointerdown', onOutside, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
   }, [focused]);
 
   /** 触屏滑动（仅 coarse 指针）：容器 touch-action: pan-y——横向手势归我们
