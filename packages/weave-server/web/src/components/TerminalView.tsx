@@ -19,8 +19,8 @@ interface TerminalViewProps {
   interactive?: boolean;
   /** 连上后一次性注入的命令（带 \r 结尾；只发一拍，重连不再补发）。 */
   initialCommand?: string;
-  /** 实例已退出 / 已不存在（终端流终态）时回调。 */
-  onExited?: () => void;
+  /** 实例已退出 / 已不存在（终端流终态）时回调；`exitCode` 仅实例正常退出帧携带。 */
+  onExited?: (exitCode?: number) => void;
   /** 实例已退出时状态行的说明；缺省是会话终端的 resume 引导。 */
   exitedHint?: string;
 }
@@ -291,7 +291,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
             setLease('pending');
             flushOut();
             term.write('\r\n\x1b[90m── 实例已退出 ──\x1b[0m\r\n');
-            onExitedRef.current?.();
+            onExitedRef.current?.(typeof frame.exitCode === 'number' ? frame.exitCode : undefined);
             break;
           case 'error':
             if (frame.fatal) {

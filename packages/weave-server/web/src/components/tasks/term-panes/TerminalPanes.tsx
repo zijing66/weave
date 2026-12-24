@@ -351,7 +351,7 @@ export function TerminalPanes({
                 <TerminalView
                   instanceId={pane.instanceId}
                   initialCommand={pane.initialCommand}
-                  onExited={() => paneStreamEnded(pane.paneId)}
+                  onExited={(exitCode) => paneStreamEnded(pane.paneId, exitCode)}
                   exitedHint={pane.sessionId ? undefined : t('tasks.webTerminalExited')}
                 />
               </div>

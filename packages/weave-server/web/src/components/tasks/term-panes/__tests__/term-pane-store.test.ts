@@ -60,8 +60,9 @@ describe('未建档实例的 pane 对账', () => {
 
 /**
  * 实例已退出的 pane（启动条目 / 项目 shell 的 overlay pane 不绑会话，没有实例快照
- * 替它清账）：终端流报终态才算数——全屏终端层的 pane 即移除，会话面板面的 pane 记下
- * exited（此后 X 是关闭）；「查看退出现场」打开的 pane 留着看输出，弹层收起时一并移除。
+ * 替它清账）：终端流报终态才算数——全屏终端层正常退出（码 0）即移除，异常退出保留
+ * 退出现场；会话面板面的 pane 记下 exited（此后 X 是关闭）；「查看退出现场」打开的
+ * pane 留着看输出，弹层收起时一并移除。
  */
 describe('实例已退出的 pane', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -72,18 +73,25 @@ describe('实例已退出的 pane', () => {
 
   const ids = () => Object.values(getTermPaneState().panes).map((p) => p.instanceId);
 
-  it('全屏终端层：终端流报终态即移除（已退出的终端不留在启动窗口里）', () => {
+  it('全屏终端层：终端流报正常退出（码 0）即移除', () => {
     openPane({ instanceId: 'wvp-1', label: 'dev', slot: 'overlay' });
     const paneId = Object.keys(getTermPaneState().panes)[0]!;
-    paneStreamEnded(paneId);
-    paneStreamEnded(paneId);
+    paneStreamEnded(paneId, 0);
+    paneStreamEnded(paneId, 0);
     expect(ids()).toEqual([]);
+  });
+
+  it('全屏终端层：启动命令异常退出（非 0 / 未知）保留 pane 并记下 exited', () => {
+    openPane({ instanceId: 'wvp-1', label: 'dev', slot: 'overlay' });
+    const paneId = Object.keys(getTermPaneState().panes)[0]!;
+    paneStreamEnded(paneId, 1);
+    expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvp-1', exited: true });
   });
 
   it('「查看退出现场」打开的 pane：报终态不移除，只记下 exited', () => {
     openPane({ instanceId: 'wvp-1', label: '#1', slot: 'overlay', viewExit: true });
     const paneId = Object.keys(getTermPaneState().panes)[0]!;
-    paneStreamEnded(paneId);
+    paneStreamEnded(paneId, 0);
     expect(getTermPaneState().panes[paneId]).toMatchObject({ instanceId: 'wvp-1', exited: true });
   });
 

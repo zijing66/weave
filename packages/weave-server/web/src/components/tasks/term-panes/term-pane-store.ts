@@ -421,14 +421,13 @@ export function minimizePane(paneId: string): void {
   set({ ...state, panes: { ...state.panes, [paneId]: { ...pane, minimized: true } } });
 }
 
-/** 终端流报了终态（实例退出 / Host 已不报它）。全屏终端层的 pane 到此即移除——已退出
- *  的终端不再留在启动窗口里；「查看退出现场」打开的 pane 例外（它是来看退出输出的），
- *  与会话面板面的 pane 一样只记下 exited（此后 pane 头是 X = 关闭；退出现场：全屏层
- *  收起时清掉）。 */
-export function paneStreamEnded(paneId: string): void {
+/** 终端流报了终态（实例退出 / Host 已不报它）。全屏终端层的 pane：正常退出（exitCode 0）
+ *  即移除；异常退出（非 0 / 未知）保留退出现场（记下 exited，pane 头 X 关闭）。「查看退出
+ *  现场」打开的 pane 照旧保留；会话面板面的 pane 一样只记下 exited，弹层收起时清掉已退出。 */
+export function paneStreamEnded(paneId: string, exitCode?: number): void {
   const pane = state.panes[paneId];
   if (!pane || pane.exited) return;
-  if (pane.slot === 'overlay' && !pane.viewExit) {
+  if (pane.slot === 'overlay' && !pane.viewExit && exitCode === 0) {
     closePane(paneId);
     return;
   }

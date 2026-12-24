@@ -64,9 +64,9 @@ export function GlobalModals({
           overlay pane 面（主窗内可分屏），里面只有终端。这一层只隐藏、不结束进程，
           按钮一律「—」：pane 头「—」把这块终端移出这一层（进程照跑，再看它走启动
           菜单 / 终端卡片列表），弹层右上角「—」收起整个弹层（在跑的 pane 账保留，
-          再点终端按钮即恢复）。实例一退出 pane 即移除（「查看退出现场」打开的除外
-          ——那些已退出，pane 头是 X，弹层收起时清掉）。真正停掉进程在启动菜单的
-          「停止」/ 终端卡片列表的 X。 */}
+          再点终端按钮即恢复）。实例正常退出（码 0）pane 即移除；异常退出/实例失联
+          保留退出现场（pane 头 X 关闭，弹层收起时清掉；「查看退出现场」同此）。真正
+          停掉进程在启动菜单的「停止」/ 终端卡片列表的 X。 */}
       <TerminalPanesOverlay open={dialogs.overlayOpen} onClose={dialogs.closeOverlay} />
       <RemotePreviewPicker
         open={dialogs.remotePreviewOpen}
