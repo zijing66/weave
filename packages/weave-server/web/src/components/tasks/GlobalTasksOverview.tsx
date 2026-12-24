@@ -225,17 +225,17 @@ export function GlobalTasksOverview({
         <Table>
           <TableHeader>
             <TableRow className="bg-transparent">
-              <TableHead className="w-32 max-lg:w-24">{t('tasks.overviewProject')}</TableHead>
-              <TableHead className="w-64 max-lg:w-auto">{t('tasks.overviewSession')}</TableHead>
-              <TableHead className="w-36">{t('tasks.overviewStatus')}</TableHead>
+              <TableHead className="w-24 lg:w-32">{t('tasks.overviewProject')}</TableHead>
+              <TableHead className="w-auto lg:w-64">{t('tasks.overviewSession')}</TableHead>
+              <TableHead className="w-32 lg:w-36">{t('tasks.overviewStatus')}</TableHead>
               <TableHead className="hidden w-20 whitespace-nowrap text-right lg:table-cell">
                 {t('tasks.overviewEvents')}
               </TableHead>
               <TableHead className="hidden w-16 whitespace-nowrap text-right lg:table-cell">
                 {t('tasks.overviewTime')}
               </TableHead>
-              {/* 余量吸收列：会话列封顶后，状态/事件/时间紧跟其后，不摊到最右 */}
-              <TableHead />
+              {/* 余量吸收列：会话列封顶后，状态/事件/时间紧跟其后，不摊到最右；移动端隐藏把宽度留给会话列 */}
+              <TableHead className="hidden lg:table-cell" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -284,20 +284,20 @@ export function GlobalTasksOverview({
                         {sessionLabel(s.title, s.sessionId)}
                       </span>
                     </Tooltip>
-                    {/* <lg：事件/时间折进本格第二行，数据不丢 */}
-                    <span className="mt-0.5 flex gap-3 text-10 text-neutral-500 lg:hidden">
-                      <span>{t('tasks.events', { n: s.eventCount ?? 0 })}</span>
-                      <span>{lastSeenLabel(t, s.lastSeenAt, Date.now())}</span>
+                    {/* <lg：事件/时间折进本格第二行，数据不丢；窄屏放不下折行不串进邻列 */}
+                    <span className="mt-0.5 flex flex-wrap gap-x-3 text-10 text-neutral-500 lg:hidden">
+                      <span className="whitespace-nowrap">{t('tasks.events', { n: s.eventCount ?? 0 })}</span>
+                      <span className="whitespace-nowrap">{lastSeenLabel(t, s.lastSeenAt, Date.now())}</span>
                     </span>
                   </TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-1.5">
+                  <TableCell className="min-w-0">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       {s.harness && (
                         <AgentBadge agent={s.harness} className="shrink-0 px-1 text-10" />
                       )}
                       <SessionStatusIcon status={status} harness={s.harness} />
                       {/* STATUS_BADGE 形如 'bg-x text-y'——取字色段做行内文字色 */}
-                      <span className={cn('truncate text-10', STATUS_BADGE[status].split(' ')[1])}>
+                      <span className={cn('min-w-0 truncate text-10', STATUS_BADGE[status].split(' ')[1])}>
                         {t(STATUS_KEY[status])}
                       </span>
                     </span>
@@ -308,7 +308,7 @@ export function GlobalTasksOverview({
                   <TableCell className="hidden whitespace-nowrap text-right text-10 text-neutral-500 lg:table-cell">
                     {lastSeenLabel(t, s.lastSeenAt, Date.now())}
                   </TableCell>
-                  <TableCell />
+                  <TableCell className="hidden lg:table-cell" />
                 </TableRow>
               );
             })}
