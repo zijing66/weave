@@ -109,6 +109,7 @@ export interface ArchitectureProviderDiagnostic {
   analysisLevel: string | null;
   lastError?: string | null;
   shadowed?: string[];
+  activeLeaseCount?: number;
 }
 
 export interface ArchitectureProvidersResponse {
@@ -145,10 +146,12 @@ export interface ArchitectureDependenciesResponse {
   workspaceId: string;
   snapshotId: string | null;
   groupBy: 'module' | 'package';
-  nodes: Array<{ id: string; name: string; kind: string; path?: string }>;
+  nodes: Array<{ id: string; name: string; kind: string; category?: string; path?: string }>;
   edges: Array<{ from: string; to: string; relation: string; count: number; resolved: number; unresolved: number; confidence: number; evidenceRefs?: string[] }>;
   matrix: Array<{ from: string; to: string; count: number; byRelation: Record<string, number>; bidirectional: boolean }>;
   truncated: boolean;
+  hiddenExternalNodes?: number;
+  hiddenExternalEdges?: number;
 }
 
 export interface ArchitectureModule {
@@ -374,7 +377,7 @@ export interface ArchitectureAuditOutcomes {
 export interface ArchitectureMapResponse {
   workspaceId: string;
   snapshotId: string | null;
-  nodes: Array<{ id: string; kind: 'module' | 'package' | 'external' | 'entry'; name: string; path?: string; status?: string; metrics?: Record<string, number>; evidenceRefs?: string[] }>;
+  nodes: Array<{ id: string; kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved'; category?: string; name: string; path?: string; status?: string; metrics?: Record<string, number>; evidenceRefs?: string[] }>;
   edges: Array<{ from: string; to: string; relation: string; count: number; confidence: number; resolutionStatus: string; evidenceRefs?: string[] }>;
   caps: { maxNodes: number; maxDepth: number; returnedNodes: number };
   truncated: boolean;
@@ -382,7 +385,8 @@ export interface ArchitectureMapResponse {
 }
 export interface ArchitectureGraphNode {
   id: string;
-  kind: 'module' | 'package' | 'external' | 'entry';
+  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol';
+  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation';
   name: string;
   path?: string;
   status?: string;
@@ -418,6 +422,8 @@ export interface ArchitectureGraphBootstrapResponse {
   truncated: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+  hiddenExternalNodes?: number;
+  hiddenExternalEdges?: number;
 }
 export interface ArchitectureGraphExpandResponse {
   workspaceId: string;
@@ -432,6 +438,8 @@ export interface ArchitectureGraphExpandResponse {
   hasMore: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+  hiddenExternalNodes?: number;
+  hiddenExternalEdges?: number;
 }
 export interface ArchitectureGraphPatchResponse {
   workspaceId: string;
@@ -517,7 +525,7 @@ export const architectureApi = {
   },
   getArchitectureDependencies: (
     projectId: number,
-    params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string } = {},
+    params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string; includeExternal?: boolean } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -677,7 +685,7 @@ export const architectureApi = {
   },
   getArchitectureGraphBootstrap: (
     projectId: number,
-    params: { workspaceId?: string; relations?: string; limit?: number; cursor?: string | null } = {},
+    params: { workspaceId?: string; relations?: string; limit?: number; cursor?: string | null; includeExternal?: boolean } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -686,7 +694,7 @@ export const architectureApi = {
   },
   getArchitectureGraphExpand: (
     projectId: number,
-    params: { nodeId: string; workspaceId?: string; relations?: string; direction?: 'in' | 'out' | 'both'; limit?: number; cursor?: string | null },
+    params: { nodeId: string; workspaceId?: string; relations?: string; direction?: 'in' | 'out' | 'both'; limit?: number; cursor?: string | null; includeExternal?: boolean },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -695,7 +703,7 @@ export const architectureApi = {
   },
   getArchitectureGraphPatch: (
     projectId: number,
-    params: { baseProjectionId: string; workspaceId?: string; relations?: string },
+    params: { baseProjectionId: string; workspaceId?: string; relations?: string; includeExternal?: boolean },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();

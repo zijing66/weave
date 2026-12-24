@@ -45,8 +45,12 @@ export interface CategoryBarData {
   orchestrations: number;
   /** Statusline source; null while not loaded (Claude card badge). */
   statuslineSource: 'global' | 'custom' | null;
-  /** 已批准 Module 数（未知/未索引为 0）。 */
-  architecture: number;
+  /** 架构总览状态：全局无项目 / 加载中 / 未索引 / 已索引。 */
+  architectureState: 'global' | 'loading' | 'unindexed' | 'ready';
+  /** 已索引文件数（未就绪为 null）。 */
+  architectureFiles: number | null;
+  /** 不合规数量（未就绪/未知为 null）。 */
+  architectureViolations: number | null;
   /** 待审提案数（>0 显示 warning badge）。 */
   architecturePending: number;
 }
@@ -75,8 +79,19 @@ export function CategoryBar({
       case 'orchestrate':
         return data.orchestrations;
       case 'architecture':
-        return data.architecture;
+        return data.architectureFiles ?? 0;
     }
+  };
+
+  const subtitleFor = (c: MainCategory): string => {
+    if (c !== 'architecture') return t('catbar.items', { n: countFor(c) });
+    if (data.architectureState === 'global') return t('catbar.architectureProjectOnly');
+    if (data.architectureState === 'loading') return '—';
+    if (data.architectureState === 'unindexed') return t('catbar.architectureUnindexed');
+    const files = (data.architectureFiles ?? 0).toLocaleString('en-US');
+    const violations =
+      data.architectureViolations === null ? 'N/A' : data.architectureViolations.toLocaleString('en-US');
+    return t('catbar.architectureSummary', { files, violations });
   };
 
   const badgeFor = (c: MainCategory): ReactNode => {
@@ -142,7 +157,7 @@ export function CategoryBar({
             <span className="min-w-0 flex-auto">
               <span className="block truncate text-sm font-medium">{t(labelKey)}</span>
               <span className="block truncate text-11 text-neutral-500">
-                {t('catbar.items', { n: countFor(key) })}
+                {subtitleFor(key)}
               </span>
             </span>
             <span className="flex flex-wrap items-center gap-1">{badgeFor(key)}</span>

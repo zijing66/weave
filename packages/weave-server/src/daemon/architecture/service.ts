@@ -24,7 +24,7 @@ import {
   buildArchitectureSnapshot,
   type PipelineResult,
 } from './index/pipeline.js';
-import { workspaceGitStamp } from './index/discover.js';
+import { discoverWorkspace, snapshotPreviousFiles, workspaceGitStamp } from './index/discover.js';
 import { discoverProviders, resetDiscoveryCache } from './providers/discovery.js';
 import { providerSetHashOf } from './providers/provider-set.js';
 import { ProviderDevWatcher } from './providers/dev-watch.js';
@@ -395,7 +395,23 @@ export class ArchitectureService {
     if (active.config_hash !== architectureConfigHash(settings)) return true;
     const stamp = await workspaceGitStamp(workspaceRoot);
     const ws = entry.store.getWorkspace(workspaceId);
-    return (ws?.last_git_stamp ?? null) !== stamp;
+    if ((ws?.last_git_stamp ?? null) === stamp) return false;
+    if (ws && ws.dirty === 0 && active.manifest_hash) {
+      try {
+        const previousFiles = snapshotPreviousFiles(
+          entry.db,
+          active.storage_snapshot_id ?? active.snapshot_id,
+        );
+        const discovered = await discoverWorkspace(workspaceRoot, { previousFiles });
+        if (discovered.manifestHash === active.manifest_hash) {
+          entry.store.touchWorkspace(workspaceId, discovered.git);
+          return false;
+        }
+      } catch {
+        /* fall through to stale */
+      }
+    }
+    return true;
   }
 
   async reindex(
@@ -617,6 +633,8 @@ export class ArchitectureService {
       direction,
       moduleId: raw.moduleId ?? undefined,
       depth,
+      includeExternal: raw.includeExternal !== '0' && raw.includeExternal !== 'false',
+      includeDocumentation: raw.includeDocs === '1' || raw.includeDocs === 'true',
     };
     const remote = await this.runQueryJob<DependenciesResponse>({
       kind: 'dependencies',

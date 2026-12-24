@@ -92,10 +92,17 @@ export function useDashboardCategory({
   );
 
   const architectureOverview = useArchitectureOverview(globalMode ? null : (selected?.id ?? null));
-  const architectureCounts = {
-    architecture: architectureOverview.data?.counts.modules ?? 0,
-    architecturePending: architectureOverview.data?.health?.pendingProposals ?? 0,
-  };
+  const architectureState: CategoryBarData['architectureState'] = globalMode
+    ? 'global'
+    : architectureOverview.data === undefined
+      ? 'loading'
+      : architectureOverview.data.indexed
+        ? 'ready'
+        : 'unindexed';
+  const architectureFiles = architectureState === 'ready' ? architectureOverview.data!.counts.files : null;
+  const architectureViolations =
+    architectureState === 'ready' ? (architectureOverview.data!.health?.violationCount ?? null) : null;
+  const architecturePending = architectureOverview.data?.health?.pendingProposals ?? 0;
 
   const categoryData = useMemo<CategoryBarData>(() => {
     // 无 project 档的 harness MCP 行属机器级，两个视图都计数（其页签
@@ -124,7 +131,9 @@ export function useDashboardCategory({
         hooksRules: hookRules.length,
         sessions: allSessions?.length ?? 0,
         orchestrations: orchestrations.length,
-        architecture: 0,
+        architectureState: 'global',
+        architectureFiles: null,
+        architectureViolations: null,
         architecturePending: 0,
       };
     }
@@ -150,9 +159,31 @@ export function useDashboardCategory({
       sessions: (allSessions ?? []).filter((s) => s.projectId === selected?.id).length,
       // 项目编排 = 起点在该项目的那些（与画布的服务端过滤同口径）。
       orchestrations: orchestrations.filter((o) => o.projectId === selected?.id).length,
-      ...architectureCounts,
+      architectureState,
+      architectureFiles,
+      architectureViolations,
+      architecturePending,
     };
-  }, [globalMode, globalSkillGroups, mcpRows, updates, assets, globalAssets, assetCounts, pluginRows, effectiveGlobalSkills, statuslineSource, hookRules, selected, allSessions, orchestrations]);
+  }, [
+    globalMode,
+    globalSkillGroups,
+    mcpRows,
+    updates,
+    assets,
+    globalAssets,
+    assetCounts,
+    pluginRows,
+    effectiveGlobalSkills,
+    statuslineSource,
+    hookRules,
+    selected,
+    allSessions,
+    orchestrations,
+    architectureState,
+    architectureFiles,
+    architectureViolations,
+    architecturePending,
+  ]);
 
   // Asset entry backing the open file preview — supplies the agent badge in
   // the drawer header. Missing rows (cache lag) leave the agent badge unset.

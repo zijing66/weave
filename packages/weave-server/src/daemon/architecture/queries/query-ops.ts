@@ -167,6 +167,7 @@ export class QueryOps {
       relations: raw.relations ?? undefined,
       limit,
       cursor: raw.cursor ?? null,
+      includeExternal: raw.includeExternal !== '0' && raw.includeExternal !== 'false',
     };
     const remote = await this.ctx.runQuery<GraphBootstrapResponse>({
       kind: 'graph-bootstrap',
@@ -205,6 +206,7 @@ export class QueryOps {
       relations: raw.relations ?? undefined,
       limit,
       cursor: raw.cursor ?? null,
+      includeExternal: raw.includeExternal !== '0' && raw.includeExternal !== 'false',
     };
     const remote = await this.ctx.runQuery<GraphExpandResponse>({
       kind: 'graph-expand',
@@ -233,6 +235,7 @@ export class QueryOps {
       workspaceId: info.workspaceId,
       baseProjectionId,
       relations: raw.relations ?? undefined,
+      includeExternal: raw.includeExternal !== '0' && raw.includeExternal !== 'false',
     };
     const remote = await this.ctx.runQuery<GraphPatchResponse>({
       kind: 'graph-patch',

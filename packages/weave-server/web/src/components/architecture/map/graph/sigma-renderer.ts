@@ -10,6 +10,8 @@ const PALETTE = {
     package: '#94a3b8',
     external: '#64748b',
     entry: '#a78bfa',
+    doc: '#22c55e',
+    symbol: '#f472b6',
     selected: '#f59e0b',
     edge: 'rgba(100,116,139,0.55)',
     edgeUnresolved: 'rgba(100,116,139,0.25)',
@@ -23,6 +25,8 @@ const PALETTE = {
     package: '#64748b',
     external: '#94a3b8',
     entry: '#7c3aed',
+    doc: '#16a34a',
+    symbol: '#db2777',
     selected: '#d97706',
     edge: 'rgba(100,116,139,0.45)',
     edgeUnresolved: 'rgba(100,116,139,0.2)',
@@ -34,7 +38,12 @@ const PALETTE = {
 };
 
 function nodeColor(kind: ArchitectureGraphNode['kind'], theme: 'light' | 'dark'): string {
-  return PALETTE[theme][kind] ?? PALETTE[theme].package;
+  if (kind === 'module') return PALETTE[theme].module;
+  if (kind === 'entry') return PALETTE[theme].entry;
+  if (kind === 'doc') return PALETTE[theme].doc;
+  if (kind === 'symbol') return PALETTE[theme].symbol;
+  if (kind === 'external' || kind === 'unresolved') return PALETTE[theme].external;
+  return PALETTE[theme].package;
 }
 
 function edgeTone(edge: ArchitectureGraphEdge, theme: 'light' | 'dark'): string {

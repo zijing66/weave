@@ -35,8 +35,8 @@ export const architectureKeys = {
   composition: (projectId: number, area: string, color: string, depth: number) =>
     ['architecture', 'composition', projectId, 'baseline', area, color, depth] as const,
   modules: (projectId: number, status: string) => ['architecture', 'modules', projectId, status] as const,
-  dependencies: (projectId: number, groupBy: string, relation: string, direction: string) =>
-    ['architecture', 'dependencies', projectId, 'baseline', groupBy, relation, direction] as const,
+  dependencies: (projectId: number, groupBy: string, relation: string, direction: string, includeExternal: boolean) =>
+    ['architecture', 'dependencies', projectId, 'baseline', groupBy, relation, direction, includeExternal] as const,
   review: (projectId: number, status: string, type: string) =>
     ['architecture', 'review', projectId, status, type] as const,
   proposal: (projectId: number, proposalId: string) => ['architecture', 'proposal', projectId, proposalId] as const,
@@ -49,10 +49,10 @@ export const architectureKeys = {
   runtimeEvidence: (projectId: number) => ['architecture', 'runtime-evidence', projectId] as const,
   runtimeProposals: (projectId: number, status: string) => ['architecture', 'runtime-proposals', projectId, status] as const,
   map: (projectId: number, relations: string, limit: number, depth: number) => ['architecture', 'map', projectId, relations, limit, depth] as const,
-  graphBootstrap: (projectId: number, relations: string, limit: number) =>
-    ['architecture', 'graph-bootstrap', projectId, relations, limit] as const,
-  graphExpand: (projectId: number, nodeId: string, relations: string) =>
-    ['architecture', 'graph-expand', projectId, nodeId, relations] as const,
+  graphBootstrap: (projectId: number, relations: string, includeExternal: boolean, limit: number) =>
+    ['architecture', 'graph-bootstrap', projectId, relations, includeExternal, limit] as const,
+  graphExpand: (projectId: number, nodeId: string, relations: string, includeExternal: boolean) =>
+    ['architecture', 'graph-expand', projectId, nodeId, relations, includeExternal] as const,
 };
 
 export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
@@ -138,12 +138,12 @@ export function useArchitectureMap(projectId: number | null, relations: string, 
   });
 }
 
-export function useArchitectureGraphBootstrap(projectId: number | null, relations: string, limit = 200) {
-  const queryKey = architectureKeys.graphBootstrap(projectId ?? 0, relations, limit);
+export function useArchitectureGraphBootstrap(projectId: number | null, relations: string, includeExternal = false, limit = 200) {
+  const queryKey = architectureKeys.graphBootstrap(projectId ?? 0, relations, includeExternal, limit);
   return useInfiniteQuery({
     queryKey,
     queryFn: async ({ pageParam, signal, client }) => {
-      const cacheKey = `bootstrap:${projectId}:${relations}:${limit}:${pageParam ?? ''}`;
+      const cacheKey = `bootstrap:${projectId}:${relations}:${includeExternal ? 'lib' : 'src'}:${limit}:${pageParam ?? ''}`;
       const cached = await readGraphCache<ArchitectureGraphBootstrapResponse>(cacheKey);
       if (cached) return cached;
       if (pageParam === null) {
@@ -156,7 +156,7 @@ export function useArchitectureGraphBootstrap(projectId: number | null, relation
           try {
             const patch = await api.getArchitectureGraphPatch(
               projectId!,
-              { baseProjectionId, relations: relations || undefined },
+              { baseProjectionId, relations: relations || undefined, includeExternal },
               signal,
             );
             if (!patch.resetRequired && patch.targetProjectionId) {
@@ -182,7 +182,7 @@ export function useArchitectureGraphBootstrap(projectId: number | null, relation
       }
       const result = await api.getArchitectureGraphBootstrap(
         projectId!,
-        { relations: relations || undefined, limit, cursor: pageParam },
+        { relations: relations || undefined, limit, cursor: pageParam, includeExternal },
         signal,
       );
       void writeGraphCache(cacheKey, result);
@@ -197,17 +197,17 @@ export function useArchitectureGraphBootstrap(projectId: number | null, relation
   });
 }
 
-export function useArchitectureGraphExpands(projectId: number | null, nodeIds: string[], relations: string) {
+export function useArchitectureGraphExpands(projectId: number | null, nodeIds: string[], relations: string, includeExternal = false) {
   return useQueries({
     queries: nodeIds.map((nodeId) => ({
-      queryKey: architectureKeys.graphExpand(projectId ?? 0, nodeId, relations),
+      queryKey: architectureKeys.graphExpand(projectId ?? 0, nodeId, relations, includeExternal),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const cacheKey = `expand:${projectId}:${relations}:${nodeId}`;
+        const cacheKey = `expand:${projectId}:${relations}:${includeExternal ? 'lib' : 'src'}:${nodeId}`;
         const cached = await readGraphCache<ArchitectureGraphExpandResponse>(cacheKey);
         if (cached) return cached;
         const result = await api.getArchitectureGraphExpand(
           projectId!,
-          { nodeId, relations: relations || undefined },
+          { nodeId, relations: relations || undefined, includeExternal },
           signal,
         );
         void writeGraphCache(cacheKey, result);
@@ -252,12 +252,13 @@ export function useArchitectureDependencies(
   groupBy: 'module' | 'package',
   relation: string,
   direction: string,
+  includeExternal = false,
   enabled = true,
 ) {
   return useQuery({
-    queryKey: architectureKeys.dependencies(projectId ?? 0, groupBy, relation, direction),
+    queryKey: architectureKeys.dependencies(projectId ?? 0, groupBy, relation, direction, includeExternal),
     queryFn: ({ signal }) =>
-      api.getArchitectureDependencies(projectId!, { groupBy, relation: relation || undefined, direction }, signal),
+      api.getArchitectureDependencies(projectId!, { groupBy, relation: relation || undefined, direction, includeExternal }, signal),
     enabled: projectId !== null && enabled,
     staleTime: ARCHITECTURE_STALE_MS,
     placeholderData: keepPreviousData,

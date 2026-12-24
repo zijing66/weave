@@ -163,6 +163,19 @@ importers:
       web-tree-sitter:
         specifier: ^0.25.3
         version: 0.25.3
+    optionalDependencies:
+      '@weavecode/weave-provider-tree-sitter-native-darwin-arm64':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-native-darwin-arm64
+      '@weavecode/weave-provider-tree-sitter-native-darwin-x64':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-native-darwin-x64
+      '@weavecode/weave-provider-tree-sitter-native-linux-x64':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-native-linux-x64
+      '@weavecode/weave-provider-tree-sitter-native-win32-x64':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-native-win32-x64
 
   packages/weave-provider-tree-sitter-cpp:
     dependencies:
@@ -217,6 +230,14 @@ importers:
       '@weavecode/weave-provider-tree-sitter-core':
         specifier: 0.1.0
         version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-native-darwin-arm64: {}
+
+  packages/weave-provider-tree-sitter-native-darwin-x64: {}
+
+  packages/weave-provider-tree-sitter-native-linux-x64: {}
+
+  packages/weave-provider-tree-sitter-native-win32-x64: {}
 
   packages/weave-provider-tree-sitter-objc:
     dependencies:

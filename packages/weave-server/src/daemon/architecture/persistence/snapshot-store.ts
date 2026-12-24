@@ -66,7 +66,7 @@ export interface ProviderWriteMeta {
   id: string;
   version: string;
   analysisLevel?: 'syntax' | 'static-semantic' | 'build-aware' | 'runtime-evidence';
-  origin?: 'ast' | 'compiler' | 'lsp' | 'scip' | 'build' | 'runtime' | 'configuration' | 'inferred';
+  origin?: 'ast' | 'compiler' | 'lsp' | 'scip' | 'build' | 'runtime' | 'configuration' | 'documentation' | 'inferred';
 }
 
 const ALLOWED_ORIGINS = new Set([
@@ -470,10 +470,15 @@ export class ArchitectureSnapshotStore {
           const refName = edge.to.ref ?? edge.to.file ?? edge.to.symbolKey ?? '';
           if (refName) {
             const refId = `u_${sha256(JSON.stringify([edgeKey, providerId, edge.relation, refName])).slice(0, 40)}`;
+            const docTarget =
+              edge.metadata?.documentReference &&
+              typeof (edge.metadata.documentReference as { targetFile?: unknown }).targetFile === 'string'
+                ? ((edge.metadata.documentReference as { targetFile: string }).targetFile)
+                : null;
             const moduleSpecifier =
               edge.relation === 'imports' || edge.relation === 'loads-dynamically'
                 ? (edge.to.ref ?? edge.to.file ?? null)
-                : null;
+                : docTarget;
             const refStatus =
               resolutionStatus === 'ambiguous'
                 ? 'ambiguous'

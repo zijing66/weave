@@ -1,6 +1,6 @@
 # WAI 多语言语言解析 Provider 独立计划
 
-> 状态：实施中（2026-12-24：P3-01/P3-02/P3-03/P3-04/P3-05 与 P3-07 基准已落地：Provider 协议 v2 状态化工作区、自适应批次、TS Program + SourceFile 复用与冷进程 scoped Program、并发发现、存储快照别名/低写放大增量合并、只读查询 worker 池 + FTS trigram 符号检索、WAL 被动 checkpoint；P3-06 Rust native kernel 仍待接，保持 WASM/Node 回退路径；见 docs/ARCHITECTURE-DETAIL.md §36）
+> 状态：实施中（2026-12-24：P3-01/P3-02/P3-03/P3-04/P3-05 与 P3-07 基准已落地：Provider 协议 v2 状态化工作区、自适应批次、TS Program + SourceFile 复用与冷进程 scoped Program、并发发现、存储快照别名/低写放大增量合并、只读查询 worker 池 + FTS trigram 符号检索、WAL 被动 checkpoint；P3-06 Rust native kernel 已落地（常驻 NDJSON 子进程 + 四平台包 + GitHub Actions 矩阵 + WASM 自动回退）；见 docs/ARCHITECTURE-DETAIL.md §36）
 > 输入：`WAI-Architecture-Design-0c62836dfb0c47fa.md`（§11–18、§46–55、§56–69）与当前仓库实现审计。
 > 定位：WAI 主计划之外的多语言解析子计划，不改写既有里程碑；与 `WAI-Implementation-Plan.md` §13 的 Tree-sitter/通用 AST 回退触发条件衔接；涉及 core/schema/协议/生命周期改造须经 LP-0 立项门禁与主计划/ADR 登记。
 > 原则：Static-first、Provider-first、Workspace-isolated、Evidence-driven、No implicit execution、Rebuildable projection、Cross-platform。
@@ -419,7 +419,7 @@ packages/
 
 **退出条件**：上述七个工作包全部有代码、测试、基准证据；默认路径无旧协议/旧快照双轨；任何降级都进入 `analysisLevel/resolutionStatus/degradedReasons`，不得静默丢失语义边。
 
-**第二轮落地状态（2026-12-24）**：P3-04 新增 `index_snapshots.storage_snapshot_id` 存储别名与 `mergeSnapshotIntoStorage`（只删/移变更与非复用文件的行，复用文件原地保留；`applyRetention` 保留 storage root；FTS trigram 触发器随 symbols 增删改同步）；P3-03 增 TS Provider `SourceFile` 内容哈希缓存与冷进程 scoped Program（非 reset 增量只以请求文件 + tsconfig `.d.ts` 为 roots，后续批次扩展 roots 复用旧 Program；实测冷进程叶子 3.0s / 中心 3.1s，热态 1.43s / 3.26s）；P3-05 新增只读 `ArchitectureQueryPool` query worker（overview/explore/impact/graph/composition/dependencies，只读连接 + `busy_timeout` + `query_only`，缺投影时回落主线程建投影后 worker 续读）、`symbols_fts` trigram 符号检索（短于 3 字符/特殊字符回落 LIKE）、pipeline 末尾 checkpoint 改 `PASSIVE`。P3-06（Rust native extraction kernel）未落地，仍为待接项；当前全链路保持 WASM tree-sitter + Node/TS Provider 回退。
+**第二轮落地状态（2026-12-24）**：P3-04 新增 `index_snapshots.storage_snapshot_id` 存储别名与 `mergeSnapshotIntoStorage`（只删/移变更与非复用文件的行，复用文件原地保留；`applyRetention` 保留 storage root；FTS trigram 触发器随 symbols 增删改同步）；P3-03 增 TS Provider `SourceFile` 内容哈希缓存与冷进程 scoped Program（非 reset 增量只以请求文件 + tsconfig `.d.ts` 为 roots，后续批次扩展 roots 复用旧 Program；实测冷进程叶子 3.0s / 中心 3.1s，热态 1.43s / 3.26s）；P3-05 新增只读 `ArchitectureQueryPool` query worker（overview/explore/impact/graph/composition/dependencies，只读连接 + `busy_timeout` + `query_only`，缺投影时回落主线程建投影后 worker 续读）、`symbols_fts` trigram 符号检索（短于 3 字符/特殊字符回落 LIKE）、pipeline 末尾 checkpoint 改 `PASSIVE`。P3-06（Rust native extraction kernel）已落地（2026-12-24）：`packages/wai-tree-sitter-native` 常驻 NDJSON 子进程在 Rust 内完成 16 语言解析与归一化抽取，Kotlin 用上游兼容 `tree-sitter-kotlin-sg`；`weave-provider-tree-sitter-core/src/native.ts` 按 `WEAVE_WAI_NATIVE_BIN` / 平台 optionalDependency / 本地 target 解析二进制，缺二进制、崩溃或单文件 error 自动回退 WASM/Node；四平台平台包与 `.github/workflows/wai-native.yml` 构建上传；样例 16/16 输出一致、conformance/回退校验通过。
 
 ### 5.1 调度与生命周期
 

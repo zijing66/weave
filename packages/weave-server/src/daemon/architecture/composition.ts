@@ -39,7 +39,8 @@ export interface CompositionResponse {
 export interface DependencyNode {
   id: string;
   name: string;
-  kind: 'module' | 'package';
+  kind: 'module' | 'package' | 'external' | 'unresolved' | 'doc' | 'symbol';
+  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation';
   path?: string;
 }
 
@@ -70,6 +71,8 @@ export interface DependenciesResponse {
   edges: DependencyEdge[];
   matrix: DependencyMatrixCell[];
   truncated: boolean;
+  hiddenExternalNodes?: number;
+  hiddenExternalEdges?: number;
 }
 
 function formatNodeValue(metric: string, file: { lines: number; symbols: number; deps: number }): number {
@@ -269,6 +272,8 @@ export function buildDependencies(
     moduleId?: string;
     depth: number;
     readOnly?: boolean;
+    includeExternal?: boolean;
+    includeDocumentation?: boolean;
   },
 ): DependenciesResponse {
   const maxNodes = 500;
@@ -280,18 +285,23 @@ export function buildDependencies(
   let nodes: DependencyNode[];
   let edges: DependencyEdge[];
   let truncated = false;
+  let hiddenExternalNodes = 0;
+  let hiddenExternalEdges = 0;
   if (snapshotRef) {
     const projectionId = ensureDependencyProjection(db, snapshotRef, modules, opts.groupBy, opts.readOnly === true);
-    ({ nodes, edges, truncated } = queryDependencyProjection(db, projectionId, {
+    ({ nodes, edges, truncated, hiddenExternalNodes, hiddenExternalEdges } = queryDependencyProjection(db, projectionId, {
       relation: opts.relation,
       direction: opts.direction ?? 'both',
       moduleId: opts.moduleId,
+      includeExternal: opts.includeExternal !== false,
+      includeDocumentation: opts.includeDocumentation === true,
     }));
   } else {
     const rows = db
       .prepare(
         `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
-                fs.file_path AS from_file, ts.file_path AS to_file
+                fs.file_path AS from_file, ts.file_path AS to_file,
+                e.origin, e.to_symbol_key, ts.name AS to_symbol_name, ts.kind AS to_symbol_kind
          FROM edges e
          JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
          LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
@@ -305,10 +315,22 @@ export function buildDependencies(
       evidence_id: string | null;
       from_file: string;
       to_file: string | null;
+      origin: string | null;
+      to_symbol_key: string | null;
+      to_symbol_name: string | null;
+      to_symbol_kind: string | null;
     }>;
     const full = aggregateDependencyRows(rows, modules, opts.groupBy);
     nodes = full.nodes;
     edges = full.edges;
+    if (opts.includeDocumentation !== true) {
+      const docIds = new Set(
+        nodes
+          .filter((node) => node.kind === 'doc' || node.category === 'documentation' || node.kind === 'symbol')
+          .map((node) => node.id),
+      );
+      edges = edges.filter((edge) => !docIds.has(edge.from) && !docIds.has(edge.to));
+    }
     if (opts.moduleId) {
       const target = `module:${opts.moduleId}`;
       edges = edges.filter((e) =>
@@ -320,6 +342,18 @@ export function buildDependencies(
         used.add(edge.to);
       }
       nodes = nodes.filter((n) => used.has(n.id));
+    }
+    if (opts.includeExternal === false) {
+      const externalIds = new Set(nodes.filter((node) => node.kind === 'external').map((node) => node.id));
+      hiddenExternalEdges = edges.filter((edge) => externalIds.has(edge.from) || externalIds.has(edge.to)).length;
+      hiddenExternalNodes = nodes.filter((node) => externalIds.has(node.id)).length;
+      edges = edges.filter((edge) => !externalIds.has(edge.from) && !externalIds.has(edge.to));
+      const used = new Set<string>();
+      for (const edge of edges) {
+        used.add(edge.from);
+        used.add(edge.to);
+      }
+      nodes = nodes.filter((node) => !externalIds.has(node.id) && used.has(node.id));
     }
     if (nodes.length > maxNodes) {
       const keep = new Set(nodes.slice(0, maxNodes).map((n) => n.id));
@@ -342,5 +376,14 @@ export function buildDependencies(
   }
   for (const cell of matrixMap.values()) cell.bidirectional = matrixMap.has(`${cell.to}\0${cell.from}`);
   const matrix = [...matrixMap.values()].sort((a, b) => b.count - a.count);
-  return { workspaceId: opts.workspaceId, snapshotId, groupBy: opts.groupBy, nodes, edges, matrix, truncated };
+  return {
+    workspaceId: opts.workspaceId,
+    snapshotId,
+    groupBy: opts.groupBy,
+    nodes,
+    edges,
+    matrix,
+    truncated,
+    ...(opts.includeExternal === false ? { hiddenExternalNodes, hiddenExternalEdges } : {}),
+  };
 }

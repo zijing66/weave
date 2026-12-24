@@ -13,6 +13,7 @@ import {
   type ProviderSymbol,
   type ProviderSymbolKind,
 } from '@weavecode/weave-provider-sdk';
+import { analyzeWithNative } from './native.js';
 
 export interface TreeSitterLanguageSpec {
   id: string;
@@ -485,6 +486,46 @@ export async function parseWithSpec(
   }
 }
 
+async function analyzeFileWithWasm(
+  spec: TreeSitterLanguageSpec,
+  file: AnalyzeRequest['files'][number],
+  workspaceRoot: string,
+  maxFileBytes: number,
+): Promise<ProviderFileResult> {
+  const content = readWorkspaceFile(workspaceRoot, file.path, maxFileBytes);
+  if (content === null) {
+    return { file: file.path, contentHash: file.contentHash, status: 'skipped', reason: 'read-failed-or-too-large', symbols: [], edges: [] };
+  }
+  const prepared = applyPreParse(spec, content);
+  if (prepared.rejected) {
+    return {
+      file: file.path,
+      contentHash: file.contentHash,
+      status: 'partial',
+      reason: 'preparse-length-changed',
+      analysisLevel: 'syntax',
+      origin: 'ast',
+      symbols: [],
+      edges: [],
+      degradedReasons: ['preparse-length-changed'],
+    };
+  }
+  const parser = await loadParser(spec, file.path);
+  const tree = parser.parse(prepared.content);
+  if (!tree) {
+    return { file: file.path, contentHash: file.contentHash, status: 'error', reason: 'parse-failed', symbols: [], edges: [] };
+  }
+  try {
+    return extractTreeSitterFile(spec, file.path, file.contentHash, tree.rootNode as unknown as SyntaxNodeLike, prepared.content);
+  } finally {
+    try {
+      tree.delete();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export function runTreeSitterProvider(options: TreeSitterProviderOptions): void {
   const { spec } = options;
   const maxFileBytes = spec.maxFileBytes ?? 1_048_576;
@@ -501,50 +542,56 @@ export function runTreeSitterProvider(options: TreeSitterProviderOptions): void 
     }),
     analyze: async ({ request, workspaceRoot }): Promise<AnalyzeResponse> => {
       const started = Date.now();
-      const files: ProviderFileResult[] = [];
+      const maxFileBytes = spec.maxFileBytes ?? 1_048_576;
+      const slots: Array<ProviderFileResult | null> = request.files.map(() => null);
+      const nativeIndexes: number[] = [];
+      const fallbackIndexes: number[] = [];
+      request.files.forEach((file, index) => {
+        if (!spec.extensions.some((ext) => file.path.toLowerCase().endsWith(ext.toLowerCase()))) {
+          slots[index] = { file: file.path, contentHash: file.contentHash, status: 'skipped', reason: 'unsupported-extension', symbols: [], edges: [] };
+        } else if (spec.preParse) {
+          fallbackIndexes.push(index);
+        } else {
+          nativeIndexes.push(index);
+        }
+      });
+      if (nativeIndexes.length > 0) {
+        const nativeFiles = nativeIndexes.map((index) => request.files[index]!);
+        const nativeResults = await analyzeWithNative(spec, {
+          workspaceId: request.workspaceId,
+          root: workspaceRoot,
+          files: nativeFiles.map((file) => ({ path: file.path, contentHash: file.contentHash })),
+          maxFileBytes,
+        });
+        nativeIndexes.forEach((slotIndex, nativeIndex) => {
+          const file = request.files[slotIndex]!;
+          const result = nativeResults?.[nativeIndex];
+          if (
+            result &&
+            result.file === file.path &&
+            result.contentHash === file.contentHash &&
+            result.status !== 'error' &&
+            Array.isArray(result.symbols) &&
+            Array.isArray(result.edges)
+          ) {
+            slots[slotIndex] = result;
+          } else {
+            fallbackIndexes.push(slotIndex);
+          }
+        });
+      }
+      fallbackIndexes.sort((a, b) => a - b);
+      for (const index of fallbackIndexes) {
+        slots[index] = await analyzeFileWithWasm(spec, request.files[index]!, workspaceRoot, maxFileBytes);
+      }
       let symbolCount = 0;
       let edgeCount = 0;
-      for (const file of request.files) {
-        if (!spec.extensions.some((ext) => file.path.toLowerCase().endsWith(ext.toLowerCase()))) {
-          files.push({ file: file.path, contentHash: file.contentHash, status: 'skipped', reason: 'unsupported-extension', symbols: [], edges: [] });
-          continue;
-        }
-        const content = readWorkspaceFile(workspaceRoot, file.path, maxFileBytes);
-        if (content === null) {
-          files.push({ file: file.path, contentHash: file.contentHash, status: 'skipped', reason: 'read-failed-or-too-large', symbols: [], edges: [] });
-          continue;
-        }
-        const prepared = applyPreParse(spec, content);
-        if (prepared.rejected) {
-          files.push({
-            file: file.path,
-            contentHash: file.contentHash,
-            status: 'partial',
-            reason: 'preparse-length-changed',
-            analysisLevel: 'syntax',
-            origin: 'ast',
-            symbols: [],
-            edges: [],
-            degradedReasons: ['preparse-length-changed'],
-          });
-          continue;
-        }
-        const parser = await loadParser(spec, file.path);
-        const tree = parser.parse(prepared.content);
-        if (!tree) {
-          files.push({ file: file.path, contentHash: file.contentHash, status: 'error', reason: 'parse-failed', symbols: [], edges: [] });
-          continue;
-        }
-        const result = extractTreeSitterFile(spec, file.path, file.contentHash, tree.rootNode as unknown as SyntaxNodeLike, prepared.content);
-        files.push(result);
+      for (const result of slots) {
+        if (!result) continue;
         symbolCount += result.symbols.length;
         edgeCount += result.edges.length;
-        try {
-          tree.delete();
-        } catch {
-          /* ignore */
-        }
       }
+      const files = slots.map((file, index) => file ?? { file: request.files[index]!.path, contentHash: request.files[index]!.contentHash, status: 'error' as const, reason: 'native-missing-result', symbols: [], edges: [] });
       return {
         workspaceId: request.workspaceId ?? 'baseline',
         files,

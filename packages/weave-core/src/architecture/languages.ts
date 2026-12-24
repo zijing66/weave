@@ -17,6 +17,7 @@ export const LANGUAGE_EXTENSIONS: Readonly<Record<string, readonly string[]>> = 
   dart: ['.dart'],
   'objective-c': ['.m', '.mm'],
   bash: ['.sh', '.bash'],
+  markdown: ['.md', '.mdx'],
 };
 
 export function languageForExtension(extension: string): string | null {

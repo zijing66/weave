@@ -7,7 +7,7 @@ import { ToastProvider } from '@/components/Toast';
 import { RuntimeEvidencePanel } from '@/components/architecture/runtime/RuntimeEvidencePanel';
 import { architectureKeys } from '@/components/architecture/use-architecture-queries';
 import { ArchitectureGlobalEmpty, ArchitectureEmptyState } from '@/components/architecture/states/ArchitectureStates';
-import { MainCategory as CategoryType, MAIN_CATEGORIES } from '@/components/CategoryBar';
+import { CategoryBar, MainCategory as CategoryType, MAIN_CATEGORIES } from '@/components/CategoryBar';
 import { toChartNodes } from '@/components/architecture/architecture-model';
 import { GlobalArchitectureSection } from '@/components/settings/GlobalArchitectureSection';
 import { ReviewList } from '@/components/architecture/review/ReviewList';
@@ -18,6 +18,37 @@ describe('architecture web structure anchors', () => {
     expect(MAIN_CATEGORIES.map((c) => c.key)).toContain('architecture');
     const key: CategoryType = 'architecture';
     expect(key).toBe('architecture');
+  });
+
+  it('shows architecture overview summary on the category card', () => {
+    const baseData = {
+      files: 12,
+      outdated: 0,
+      hooksRules: 1,
+      sessions: 2,
+      orchestrations: 1,
+      statuslineSource: null,
+      architectureState: 'ready' as const,
+      architectureFiles: 2382,
+      architectureViolations: 3,
+      architecturePending: 0,
+    };
+    const html = renderToString(
+      <I18nProvider>
+        <CategoryBar category="architecture" onSelect={() => {}} data={baseData} />
+      </I18nProvider>,
+    );
+    expect(html).toContain('2,382 文件 · 3 不合规');
+    const globalHtml = renderToString(
+      <I18nProvider>
+        <CategoryBar
+          category="architecture"
+          onSelect={() => {}}
+          data={{ ...baseData, architectureState: 'global', architectureFiles: null, architectureViolations: null }}
+        />
+      </I18nProvider>,
+    );
+    expect(globalHtml).toContain('项目级');
   });
 
   it('renders global empty and not-indexed states with translated text', () => {

@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
 import type { ArchitectureCompositionNode } from '@/lib/api';
 import { ChartCanvas, useChartZoomPan, type ChartSize } from '../ChartCanvas';
-import { EChart, type EChartController } from '../EChart';
+import { EChart, type EChartClickData, type EChartController } from '../EChart';
 import { TreemapChart } from './TreemapChart';
 import { compositionNodeIdToMap, compositionNodePath, dependencyMatrixData, flattenComposition, mapNodeIdToComposition, toChartNodes } from '../architecture-model';
 import { useArchitectureComposition, useArchitectureDependencies } from '../use-architecture-queries';
@@ -153,7 +153,48 @@ function MatrixCanvas({
     () => buildMatrixOption(matrix, theme, chartTheme, size),
     [matrix, theme, chartTheme, size.width, size.height],
   );
-  return <EChart option={option} className="h-full w-full" onReady={onReady} />;
+  const [activeCell, setActiveCell] = useState<{ row: number; col: number; count: number; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    setActiveCell(null);
+  }, [matrix]);
+
+  const handleClick = (data: EChartClickData) => {
+    if (!Array.isArray(data.value) || !data.pixel) return;
+    const [col, row, count] = data.value as [number, number, number];
+    if (typeof col !== 'number' || typeof row !== 'number') return;
+    if (activeCell && activeCell.row === row && activeCell.col === col) {
+      setActiveCell(null);
+      return;
+    }
+    setActiveCell({ row, col, count: Number(count) || 0, x: data.pixel.x, y: data.pixel.y });
+  };
+
+  const rowName = activeCell ? matrix.rows[activeCell.row]?.name ?? String(activeCell.row) : '';
+  const colName = activeCell ? matrix.cols[activeCell.col]?.name ?? String(activeCell.col) : '';
+
+  return (
+    <div className="relative h-full w-full">
+      <EChart
+        option={option}
+        className="h-full w-full"
+        onClick={handleClick}
+        onBackgroundClick={() => setActiveCell(null)}
+        onViewportChange={() => setActiveCell(null)}
+        onReady={onReady}
+        preserveZoom
+      />
+      {activeCell && (
+        <>
+          <div className="pointer-events-none absolute inset-y-0 z-[1] w-px bg-sky-400/80" style={{ left: activeCell.x }} />
+          <div className="pointer-events-none absolute inset-x-0 z-[1] h-px bg-sky-400/80" style={{ top: activeCell.y }} />
+          <div className="pointer-events-none absolute left-2 top-2 z-[2] max-w-[calc(100%-96px)] break-all rounded border border-edge/20 bg-neutral-900/90 px-2 py-1 text-10 text-neutral-100 shadow" role="status">
+            {rowName} → {colName}: {activeCell.count}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function MatrixChart({
@@ -256,11 +297,12 @@ export function CompositionView({
   const [relation, setRelation] = useState('');
   const [direction, setDirection] = useState('both');
   const [showTable, setShowTable] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
   const matrixControllerRef = useRef<EChartController | null>(null);
   const deferredSearch = useDeferredValue(search);
 
   const composition = useArchitectureComposition(projectId, area, color, depth, tab !== 'matrix');
-  const dependencies = useArchitectureDependencies(projectId, groupBy, relation, direction, tab === 'matrix');
+  const dependencies = useArchitectureDependencies(projectId, groupBy, relation, direction, showLibrary, tab === 'matrix');
   const compositionLoading = composition.isLoading && !composition.data;
   const root = composition.data?.root ?? null;
   const selectedId = selectedIdProp !== undefined ? selectedIdProp : localSelectedId;
@@ -361,7 +403,7 @@ export function CompositionView({
   );
   useEffect(() => {
     matrixControllerRef.current?.resetZoom();
-  }, [groupBy, relation, direction, deferredSearch]);
+  }, [groupBy, relation, direction, deferredSearch, showLibrary]);
 
   const onSelectNode = (data: { id?: string }) => {
     if (data.id) selectNodeId(compositionNodeIdToMap(data.id));
@@ -651,15 +693,30 @@ export function CompositionView({
       {tab === 'matrix' && (
         <Card className="flex min-h-[240px] flex-1 flex-col">
           <CardContent className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-            <div className="flex shrink-0 items-center justify-between gap-2">
-              <div>
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {matrix && matrix.groupedCount > 0 && !showTable && (
                   <Badge variant="default">{t('arch.composition.aggregated', { count: matrix.groupedCount })}</Badge>
                 )}
+                {!showTable && !showLibrary && deps && (deps.hiddenExternalNodes ?? 0) > 0 && (
+                  <Badge variant="other">{t('arch.dependencies.hiddenCount', { count: deps.hiddenExternalNodes ?? 0 })}</Badge>
+                )}
               </div>
-              <Button size="sm" variant="ghost" onClick={() => setShowTable((v) => !v)}>
-                {showTable ? t('arch.composition.chartView') : t('arch.composition.tableFallback')}
-              </Button>
+              <div className="flex flex-wrap items-center gap-1">
+                {!showTable && (
+                  <Button
+                    size="sm"
+                    variant={showLibrary ? 'default' : 'outline'}
+                    aria-pressed={showLibrary}
+                    onClick={() => setShowLibrary((v) => !v)}
+                  >
+                    {t('arch.dependencies.includeLibrary')}
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={() => setShowTable((v) => !v)}>
+                  {showTable ? t('arch.composition.chartView') : t('arch.composition.tableFallback')}
+                </Button>
+              </div>
             </div>
             {depsLoading ? (
               <Skeleton className="h-full min-h-[240px] w-full rounded-lg" />

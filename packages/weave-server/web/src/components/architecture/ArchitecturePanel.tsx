@@ -115,6 +115,7 @@ export function ArchitecturePanel({
           <OverviewView
             projectId={projectId}
             overview={overview.data}
+            status={status.data}
             reindexing={reindexing || status.data?.index.state === 'indexing'}
             onReindex={(m) => void reindex(m)}
           />

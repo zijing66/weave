@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { api, type ArchitectureOverviewResponse } from '@/lib/api';
+import { api, type ArchitectureOverviewResponse, type ArchitectureStatusResponse } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
 import { useToast } from '@/components/Toast';
@@ -14,6 +14,7 @@ import { SemanticReviewTrigger } from './SemanticReviewTrigger';
 import { HealthPanel } from './health/HealthPanel';
 import { AuditOutcomesPanel } from './health/AuditOutcomesPanel';
 import { RuntimeEvidencePanel } from './runtime/RuntimeEvidencePanel';
+import { useArchitectureProviders } from './use-architecture-queries';
 
 function MetricCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -30,11 +31,13 @@ function MetricCard({ label, value, sub }: { label: string; value: string; sub?:
 export function OverviewView({
   projectId,
   overview,
+  status,
   reindexing,
   onReindex,
 }: {
   projectId: number;
   overview: ArchitectureOverviewResponse;
+  status?: ArchitectureStatusResponse | null;
   reindexing: boolean;
   onReindex: (mode: 'incremental' | 'full') => void;
 }) {
@@ -44,6 +47,10 @@ export function OverviewView({
   const counts = overview.counts;
   const health = overview.health;
   const coverage = overview.coverage;
+  const providersQuery = useArchitectureProviders(projectId);
+  const providers = providersQuery.data?.providers ?? overview.providers;
+  const discovery = providersQuery.data?.discovery;
+  const installDir = providersQuery.data?.installDir ?? providersQuery.data?.installPrefix;
   const tsCoverage = coverage.filter((c) => c.language === 'typescript' || c.language === 'javascript');
   const covered = tsCoverage.filter((c) => c.status === 'available' || c.status === 'degraded').length;
   const coverageLabel = tsCoverage.length ? `${covered}/${tsCoverage.length}` : 'N/A';
@@ -125,7 +132,33 @@ export function OverviewView({
         <MetricCard label={t('arch.metric.rules')} value={counts.rules === null ? 'N/A' : formatMetricValue(counts.rules)} />
         <MetricCard label={t('arch.metric.proposals')} value={counts.proposals === null ? 'N/A' : formatMetricValue(counts.proposals)} />
         <MetricCard label={t('arch.metric.coverage')} value={coverageLabel} />
+        <MetricCard label={t('arch.metric.unresolvedEdges')} value={formatMetricValue(counts.unresolvedEdges)} />
+        <MetricCard label={t('arch.metric.parseFailures')} value={formatMetricValue(counts.parseFailures)} />
       </div>
+
+      {status && (
+        <details className="rounded-lg border border-edge/[0.08] bg-neutral-900/30 px-3 py-2 text-11 text-neutral-400">
+          <summary className="cursor-pointer select-none text-xs font-medium text-neutral-300">{t('arch.status.stats')}</summary>
+          <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-4">
+            <span>{t('arch.metric.files')}: {formatMetricValue(status.index.stats.filesParsed)} parsed / {formatMetricValue(status.index.stats.filesFailed)} failed</span>
+            <span>reused: {formatMetricValue(status.index.stats.filesReused)}</span>
+            <span>cache hits: {formatMetricValue(status.index.stats.cacheHits)}</span>
+            <span>duration: {formatMetricValue(status.index.stats.durationMs)} ms</span>
+            <span>peak RSS: {(status.index.stats.peakRssBytes / 1048576).toFixed(1)} MB</span>
+            <span>files: {formatMetricValue(status.index.stats.filesDiscovered)}/{formatMetricValue(status.index.stats.filesIndexed)}</span>
+            <span>limit: {formatMetricValue(status.limits.maxIndexFiles)} files / {formatMetricValue(status.limits.maxIndexFileBytes)} bytes</span>
+            <span className="break-all">cache: {status.cache.path} ({formatMetricValue(status.cache.dbBytes)} B)</span>
+            <span>analysis cache: {formatMetricValue(status.cache.analysisCacheBytes)} / {formatMetricValue(status.cache.analysisCacheMaxBytes)}</span>
+          </div>
+          {status.index.degradedReasons.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {status.index.degradedReasons.map((reason) => (
+                <Badge key={reason} variant="warning">{reason}</Badge>
+              ))}
+            </div>
+          )}
+        </details>
+      )}
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <Card>
@@ -146,17 +179,39 @@ export function OverviewView({
             </Button>
           </CardHeader>
           <CardContent className="space-y-2">
-            {overview.providers.length === 0 ? (
+            {installDir && (
+              <div className="break-all text-11 text-neutral-500">
+                {t('arch.provider.installDir')}: <span className="font-mono">{installDir}</span>
+              </div>
+            )}
+            {discovery && (
+              <div className="break-all text-11 text-neutral-500">
+                {t('arch.provider.discovery')}: {discovery.sources.join(', ')} · {discovery.durationMs}ms
+              </div>
+            )}
+            {providers.length === 0 ? (
               <p className="text-xs text-neutral-500">{t('arch.provider.none')}</p>
             ) : (
               <div className="space-y-2">
-                {overview.providers.map((p) => (
-                  <div key={p.id} className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-medium text-neutral-200">{p.id}@{p.version}</span>
-                    <Badge variant={p.status === 'available' ? 'skill' : p.status === 'degraded' ? 'warning' : 'other'}>{p.status}</Badge>
-                    <span className="text-11 text-neutral-500">{p.packageDisplayPath}</span>
-                    {p.reasons.map((r) => <span key={r.code} className="text-11 text-amber-400">{r.code}</span>)}
-                  </div>
+                {providers.map((p) => (
+                  <details key={p.id} className="rounded border border-edge/[0.08] px-2 py-1 text-xs">
+                    <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+                      <span className="font-medium text-neutral-200">{p.id}@{p.version}</span>
+                      <Badge variant={p.status === 'available' ? 'skill' : p.status === 'degraded' ? 'warning' : 'other'}>{p.status}</Badge>
+                      {typeof p.activeLeaseCount === 'number' && p.activeLeaseCount > 0 && (
+                        <span className="text-11 text-neutral-500">{t('arch.provider.leases')}: {p.activeLeaseCount}</span>
+                      )}
+                      <span className="truncate text-11 text-neutral-500">{p.packageDisplayPath}</span>
+                    </summary>
+                    <div className="mt-1 space-y-0.5 break-all text-11 text-neutral-400">
+                      <div>source: {p.source}{p.analysisLevel ? ` · ${p.analysisLevel}` : ''}{p.protocolVersion != null ? ` · protocol ${p.protocolVersion}` : ''}</div>
+                      {p.languages.length > 0 && <div>languages: {p.languages.join(', ')}</div>}
+                      {p.extensions.length > 0 && <div>extensions: {p.extensions.join(', ')}</div>}
+                      {p.shadowed && p.shadowed.length > 0 && <div>shadowed: {p.shadowed.join(', ')}</div>}
+                      {p.lastError && <div className="text-amber-400">error: {p.lastError}</div>}
+                      {p.reasons.map((r) => <div key={r.code} className="text-amber-400">{r.code}: {r.message}</div>)}
+                    </div>
+                  </details>
                 ))}
               </div>
             )}

@@ -7,6 +7,15 @@ export interface EChartController {
   zoomBy: (factor: number) => void;
 }
 
+export interface EChartClickData {
+  id?: string;
+  name?: string;
+  value?: unknown;
+  dataIndex?: number;
+  seriesIndex?: number;
+  pixel?: { x: number; y: number };
+}
+
 let echartsPromise: Promise<typeof import('echarts/core')> | null = null;
 
 async function loadECharts() {
@@ -64,23 +73,35 @@ export function EChart({
   className,
   onClick,
   onDoubleClick,
+  onBackgroundClick,
+  onViewportChange,
   onReady,
+  preserveZoom = false,
 }: {
   option: EChartsOption;
   className?: string;
-  onClick?: (data: { id?: string; name?: string; value?: unknown }) => void;
+  onClick?: (data: EChartClickData) => void;
   onDoubleClick?: (data: { id?: string; name?: string; value?: unknown }) => void;
+  onBackgroundClick?: () => void;
+  onViewportChange?: () => void;
   onReady?: (controller: EChartController | null) => void;
+  preserveZoom?: boolean;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<EChartsType | null>(null);
   const clickRef = useRef(onClick);
   const doubleClickRef = useRef(onDoubleClick);
+  const backgroundRef = useRef(onBackgroundClick);
+  const viewportRef = useRef(onViewportChange);
   const readyRef = useRef(onReady);
+  const preserveZoomRef = useRef(preserveZoom);
   const optionRef = useRef(option);
   clickRef.current = onClick;
   doubleClickRef.current = onDoubleClick;
+  backgroundRef.current = onBackgroundClick;
+  viewportRef.current = onViewportChange;
   readyRef.current = onReady;
+  preserveZoomRef.current = preserveZoom;
   optionRef.current = option;
 
   useEffect(() => {
@@ -93,14 +114,36 @@ export function EChart({
       chartRef.current.setOption({ animation: false, ...optionRef.current });
       readyRef.current?.(makeController(chartRef.current));
       chartRef.current.on('click', (params: unknown) => {
-        const p = params as { data?: { id?: string; name?: string; value?: unknown } };
-        clickRef.current?.(p.data ?? {});
+        const p = params as {
+          data?: unknown;
+          dataIndex?: number;
+          seriesIndex?: number;
+          event?: { offsetX?: number; offsetY?: number };
+        };
+        const pixel =
+          typeof p.event?.offsetX === 'number' && typeof p.event?.offsetY === 'number'
+            ? { x: p.event.offsetX, y: p.event.offsetY }
+            : undefined;
+        const raw = p.data;
+        const base =
+          raw && typeof raw === 'object' && !Array.isArray(raw)
+            ? (raw as { id?: string; name?: string; value?: unknown })
+            : { value: raw };
+        clickRef.current?.({ ...base, dataIndex: p.dataIndex, seriesIndex: p.seriesIndex, ...(pixel ? { pixel } : {}) });
       });
       chartRef.current.on('dblclick', (params: unknown) => {
         const p = params as { data?: { id?: string; name?: string; value?: unknown } };
         doubleClickRef.current?.(p.data ?? {});
       });
-      observer = new ResizeObserver(() => chartRef.current?.resize());
+      chartRef.current.on('datazoom', () => viewportRef.current?.());
+      chartRef.current.getZr().on('click', (event: unknown) => {
+        const target = (event as { target?: unknown } | null)?.target;
+        if (!target) backgroundRef.current?.();
+      });
+      observer = new ResizeObserver(() => {
+        chartRef.current?.resize();
+        viewportRef.current?.();
+      });
       observer.observe(el);
     });
     return () => {
@@ -114,7 +157,20 @@ export function EChart({
   }, []);
 
   useEffect(() => {
-    chartRef.current?.setOption({ animation: false, ...option }, { notMerge: true });
+    const chart = chartRef.current;
+    if (!chart) return;
+    const preserve = preserveZoomRef.current;
+    const previous = preserve
+      ? (chart.getOption() as { dataZoom?: Array<{ start?: number; end?: number }> } | undefined)
+      : undefined;
+    chart.setOption({ animation: false, ...option }, { notMerge: true });
+    if (preserve && Array.isArray(previous?.dataZoom)) {
+      previous.dataZoom.forEach((zoom, index) => {
+        if (typeof zoom.start === 'number' && typeof zoom.end === 'number') {
+          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: index, start: zoom.start, end: zoom.end });
+        }
+      });
+    }
   }, [option]);
 
   return <div ref={elRef} className={className ?? 'h-full min-h-[280px] w-full'} />;

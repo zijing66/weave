@@ -38,5 +38,11 @@
   },
   "weave": {
     "packageType": "library"
+  },
+  "optionalDependencies": {
+    "@weavecode/weave-provider-tree-sitter-native-win32-x64": "0.1.0",
+    "@weavecode/weave-provider-tree-sitter-native-darwin-arm64": "0.1.0",
+    "@weavecode/weave-provider-tree-sitter-native-darwin-x64": "0.1.0",
+    "@weavecode/weave-provider-tree-sitter-native-linux-x64": "0.1.0"
   }
 }

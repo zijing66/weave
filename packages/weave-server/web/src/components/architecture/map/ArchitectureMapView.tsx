@@ -18,7 +18,7 @@ import {
   useArchitectureGraphBootstrap,
   useArchitectureGraphExpands,
 } from '../use-architecture-queries';
-import { mergeGraphData } from './graph/graph-model';
+import { edgeKey, mergeGraphData } from './graph/graph-model';
 import { SigmaGraphCanvas } from './graph/SigmaGraphCanvas';
 
 const RELATIONS = ['', 'imports', 'exports', 'calls', 'references', 'extends', 'implements', 'loads-dynamically'];
@@ -39,6 +39,7 @@ export function ArchitectureMapView({
   const mobile = layout === 'mobile';
   const [relations, setRelations] = useState('');
   const [showTable, setShowTable] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -104,22 +105,36 @@ export function ArchitectureMapView({
     });
   }, [projectId, flashNodesFor]);
 
-  const bootstrap = useArchitectureGraphBootstrap(projectId, relations, 200);
-  const expands = useArchitectureGraphExpands(projectId, expandedNodes, relations);
+  const bootstrap = useArchitectureGraphBootstrap(projectId, relations, showLibrary, 200);
+  const expands = useArchitectureGraphExpands(projectId, expandedNodes, relations, showLibrary);
   const pages = bootstrap.data?.pages ?? [];
   const expandKey = expands
     .map((q) => `${q.dataUpdatedAt}:${q.data?.edges.length ?? 0}:${q.data?.nodes.length ?? 0}`)
     .join('|');
-  const graphData = useMemo(
+  const mergedGraphData = useMemo(
     () => mergeGraphData(pages, expands.map((q) => q.data)),
     [pages, expandKey],
   );
+  const graphData = useMemo(() => {
+    if (showLibrary) return mergedGraphData;
+    const nodes = mergedGraphData.nodes.filter((node) => node.kind !== 'external' && node.category !== 'external-library');
+    const keep = new Set(nodes.map((node) => node.id));
+    const edges = mergedGraphData.edges.filter((edge) => keep.has(edge.from) && keep.has(edge.to));
+    return { nodes, edges, nodeIds: nodes.map((node) => node.id), edgeIds: edges.map((edge) => edgeKey(edge)) };
+  }, [mergedGraphData, showLibrary]);
   const loading = bootstrap.isLoading && !bootstrap.data;
 
   const selectNode = (id: string | null) => {
     if (onSelect) onSelect(id);
     if (selectedIdProp === undefined) setLocalSelectedId(id);
   };
+
+  useEffect(() => {
+    if (showLibrary) return;
+    setFocusId((prev) => (prev && !graphData.nodes.some((node) => node.id === prev) ? null : prev));
+    setExpandedNodes((prev) => prev.filter((id) => graphData.nodes.some((node) => node.id === id)));
+    if (selectedId && !graphData.nodes.some((node) => node.id === selectedId)) selectNode(null);
+  }, [showLibrary, graphData, selectedId, selectedIdProp]);
 
   const activeFocusId = useMemo(() => {
     if (!focusId || !graphData.nodes.some((n) => n.id === focusId)) return null;
@@ -267,6 +282,9 @@ export function ArchitectureMapView({
             : t('arch.map.updatedNodes', { count: lastActivity.count })}
         </span>
       )}
+      {!showLibrary && (pages[0]?.hiddenExternalNodes ?? 0) > 0 && (
+        <Badge variant="other">{t('arch.dependencies.hiddenCount', { count: pages[0]?.hiddenExternalNodes ?? 0 })}</Badge>
+      )}
       {truncated && <Badge variant="warning">{t('arch.map.truncated')}</Badge>}
     </div>
   );
@@ -289,6 +307,14 @@ export function ArchitectureMapView({
               setExpandedNodes([]);
             }}
           />
+          <Button
+            size="sm"
+            variant={showLibrary ? 'default' : 'outline'}
+            aria-pressed={showLibrary}
+            onClick={() => setShowLibrary((v) => !v)}
+          >
+            {t('arch.dependencies.includeLibrary')}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setShowTable((v) => !v)}>
             {showTable ? t('arch.map.graphView') : t('arch.map.tableFallback')}
           </Button>

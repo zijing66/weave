@@ -25,7 +25,14 @@ import { resolveProviderRuntime, providerSetHashOf, type ProviderRuntime } from 
 import type { ProviderPool } from '../providers/provider-pool.js';
 import type { ValidatedProvider } from '../providers/provider-set.js';
 import { validateProviderFileResult } from '../providers/normalizer.js';
-import { discoverWorkspace, sha256Hex, type DiscoveredFile, type PreviousDiscoveredFile } from './discover.js';
+import {
+  DOCUMENT_PROVIDER_ID,
+  DOCUMENT_PROVIDER_VERSION,
+  isDocumentFile,
+  parseMarkdownFile,
+} from '../providers/builtin-document/markdown.js';
+import { resolveDocumentReferences } from '../persistence/document-resolver.js';
+import { discoverWorkspace, sha256Hex, snapshotPreviousFiles, type DiscoveredFile } from './discover.js';
 import { WriteQueue, yieldEventLoop } from '../persistence/writer.js';
 
 export interface PipelineOptions {
@@ -68,6 +75,16 @@ function providerMetaOf(provider: ValidatedProvider | null): ProviderWriteMeta |
     version: provider.packageVersion,
     analysisLevel: level,
     origin,
+  };
+}
+
+function builtinWriteMetaFor(file: DiscoveredFile): ProviderWriteMeta | undefined {
+  if (!isDocumentFile(file.file, file.language)) return undefined;
+  return {
+    id: DOCUMENT_PROVIDER_ID,
+    version: DOCUMENT_PROVIDER_VERSION,
+    analysisLevel: 'syntax',
+    origin: 'documentation',
   };
 }
 
@@ -132,45 +149,7 @@ export async function buildArchitectureSnapshot(
     opts.onProgress?.({ stage: 'discover', processed: 0, total: 0 });
     const previousFiles =
       previous && opts.mode !== 'full'
-        ? new Map(
-            (
-              db
-                .prepare(
-                  `SELECT file_path, blob_hash, size_bytes, line_count, language, file_status, metrics_json
-                   FROM snapshot_files WHERE snapshot_id = ?`,
-                )
-                .all(previous.snapshot_id) as Array<{
-                file_path: string;
-                blob_hash: string;
-                size_bytes: number;
-                line_count: number | null;
-                language: string | null;
-                file_status: DiscoveredFile['status'];
-                metrics_json: string | null;
-              }>
-            ).map((row) => {
-              let mtimeMs: number | undefined;
-              if (row.metrics_json) {
-                try {
-                  const parsed = JSON.parse(row.metrics_json) as { mtimeMs?: unknown };
-                  if (typeof parsed.mtimeMs === 'number' && Number.isFinite(parsed.mtimeMs)) mtimeMs = parsed.mtimeMs;
-                } catch {
-                  /* ignore corrupt metrics */
-                }
-              }
-              return [
-                row.file_path,
-                {
-                  blobHash: row.blob_hash,
-                  sizeBytes: Number(row.size_bytes),
-                  lineCount: row.line_count,
-                  language: row.language,
-                  status: row.file_status,
-                  ...(mtimeMs !== undefined ? { mtimeMs } : {}),
-                } satisfies PreviousDiscoveredFile,
-              ] as const;
-            }),
-          )
+        ? snapshotPreviousFiles(db, previous.snapshot_id)
         : undefined;
     const manifestMappings: Array<Record<string, string[]>> = [];
     for (const provider of runtime.discovery.validated) {
@@ -209,7 +188,14 @@ export async function buildArchitectureSnapshot(
       previous !== null &&
       previous.provider_set_hash === providerSetHash &&
       previous.config_hash === configHash;
-    if (prevCanReuse && previous.manifest_hash === discovered.manifestHash) {
+    const languagesChanged = previousFiles
+      ? discovered.files.some((file) => {
+          if (file.status !== 'present') return false;
+          const prev = previousFiles.get(file.file);
+          return !prev || prev.language !== file.language;
+        })
+      : false;
+    if (prevCanReuse && previous.manifest_hash === discovered.manifestHash && !languagesChanged) {
       store.touchWorkspace(workspaceId, discovered.git);
       const raw = previous.stats_json ? (JSON.parse(previous.stats_json) as Partial<SnapshotStats>) : {};
       const stats: SnapshotStats = {
@@ -417,6 +403,13 @@ export async function buildArchitectureSnapshot(
           }
         }
       }
+      const pendingDocRows = db
+        .prepare(
+          `SELECT DISTINCT from_file FROM unresolved_refs
+           WHERE snapshot_id = ? AND language = 'markdown' AND status IN ('pending', 'unresolved')`,
+        )
+        .all(prevId) as Array<{ from_file: string }>;
+      for (const row of pendingDocRows) invalidatedConsumers.add(row.from_file);
       for (const file of changedSincePrevious) invalidatedConsumers.delete(file);
       for (const file of [...invalidatedConsumers]) {
         if (!fileSet.has(file)) invalidatedConsumers.delete(file);
@@ -449,7 +442,8 @@ export async function buildArchitectureSnapshot(
               ? runtime.activeProviderForLanguage(file.language, extension)
               : null;
           const supportedByBuiltin = isBasicSourceFile(file.file) && isBasicLanguage(file.language);
-          if (!provider && !supportedByBuiltin) {
+          const supportedByDocument = isDocumentFile(file.file, file.language);
+          if (!provider && !supportedByBuiltin && !supportedByDocument) {
             store.writeDiscoveredFile(snapshotId, file);
             completedFiles += 1;
             continue;
@@ -473,8 +467,9 @@ export async function buildArchitectureSnapshot(
               continue;
             }
           }
-          const providerId = provider?.manifest.id ?? BUILTIN_PROVIDER_ID;
-          const providerVersion = provider?.packageVersion ?? BUILTIN_PROVIDER_VERSION;
+          const docFile = !provider && supportedByDocument;
+          const providerId = provider?.manifest.id ?? (docFile ? DOCUMENT_PROVIDER_ID : BUILTIN_PROVIDER_ID);
+          const providerVersion = provider?.packageVersion ?? (docFile ? DOCUMENT_PROVIDER_VERSION : BUILTIN_PROVIDER_VERSION);
           const protocolVersion = provider?.manifest.protocolVersion ?? BUILTIN_PROTOCOL_VERSION;
           const cacheKey = analysisCacheKey({
             contentHash: file.blobHash,
@@ -496,7 +491,12 @@ export async function buildArchitectureSnapshot(
             try {
               const parsed = JSON.parse(hit.payloadJson) as ProviderFileResult;
               if (parsed.file === file.file && parsed.contentHash === file.blobHash) {
-                const written = store.writeDiscoveredFile(snapshotId, file, parsed, providerMetaOf(provider));
+                const written = store.writeDiscoveredFile(
+                  snapshotId,
+                  file,
+                  parsed,
+                  provider ? providerMetaOf(provider) : builtinWriteMetaFor(file),
+                );
                 cache.pin(cacheKey);
                 pinnedCacheKeys.add(cacheKey);
                 stats.cacheHits += 1;
@@ -545,21 +545,27 @@ export async function buildArchitectureSnapshot(
     const processBuiltin = async (entry: PendingFile): Promise<void> => {
       try {
         const content = await readFile(path.join(opts.projectRoot, entry.file.file), 'utf-8');
+        const docFile = isDocumentFile(entry.file.file, entry.file.language);
+        const providerId = docFile ? DOCUMENT_PROVIDER_ID : BUILTIN_PROVIDER_ID;
+        const providerVersion = docFile ? DOCUMENT_PROVIDER_VERSION : BUILTIN_PROVIDER_VERSION;
+        const origin = docFile ? 'documentation' : 'ast';
         const parsed = validateProviderFileResult(
-          parseBasicFile(entry.file.file, content, entry.file.blobHash, entry.file.language, {
-            fileSet,
-            aliases,
-          }),
+          docFile
+            ? parseMarkdownFile(entry.file.file, content, entry.file.blobHash, entry.file.language, { fileSet })
+            : parseBasicFile(entry.file.file, content, entry.file.blobHash, entry.file.language, {
+                fileSet,
+                aliases,
+              }),
           entry.file.file,
           entry.file.blobHash,
-          { analysisLevel: 'syntax', origin: 'ast' },
+          { analysisLevel: 'syntax', origin },
         );
         const written = await writer.enqueue(() =>
           store.writeDiscoveredFile(snapshotId, entry.file, parsed, {
-            id: BUILTIN_PROVIDER_ID,
-            version: BUILTIN_PROVIDER_VERSION,
+            id: providerId,
+            version: providerVersion,
             analysisLevel: 'syntax',
-            origin: 'ast',
+            origin,
           }),
         );
         stats.filesParsed += 1;
@@ -571,8 +577,8 @@ export async function buildArchitectureSnapshot(
             entry.cacheKey,
             {
               contentHash: entry.file.blobHash,
-              providerId: BUILTIN_PROVIDER_ID,
-              providerVersion: BUILTIN_PROVIDER_VERSION,
+              providerId,
+              providerVersion,
               configHash,
               language: entry.file.language ?? 'unknown',
             },
@@ -871,6 +877,7 @@ export async function buildArchitectureSnapshot(
           );
           dataSnapshotId = previous.snapshot_id;
           store.resolveTargetRanges(dataSnapshotId);
+          resolveDocumentReferences(db, dataSnapshotId);
           store.pruneStaleResolvedEdges(dataSnapshotId, merged.removedSymbolKeys);
           const totals = store.snapshotDataCounts(dataSnapshotId);
           stats.symbols = totals.symbols;
@@ -878,6 +885,7 @@ export async function buildArchitectureSnapshot(
           stats.evidence = totals.evidence;
         } else {
           store.resolveTargetRanges(snapshotId);
+          resolveDocumentReferences(db, snapshotId);
           store.pruneStaleResolvedEdges(snapshotId);
         }
         const ok = store.publish(snapshotId, status, stats, degradedReasons, discovered.git, workspaceChanges);

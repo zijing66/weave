@@ -11,7 +11,8 @@ import { ArchitectureError } from './service-errors.js';
 
 export interface GraphNodeDto {
   id: string;
-  kind: 'module' | 'package' | 'external' | 'entry';
+  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol';
+  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation';
   name: string;
   path?: string;
   status?: string;
@@ -40,6 +41,8 @@ export interface GraphBootstrapResponse {
   truncated: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+  hiddenExternalNodes?: number;
+  hiddenExternalEdges?: number;
 }
 
 export interface GraphExpandResponse {
@@ -55,6 +58,8 @@ export interface GraphExpandResponse {
   hasMore: boolean;
   caps: { maxLimit: number; returnedNodes: number; returnedEdges: number };
   warnings: string[];
+  hiddenExternalNodes?: number;
+  hiddenExternalEdges?: number;
 }
 
 export interface GraphPatchResponse {
@@ -173,7 +178,8 @@ function toNodeDtos(
     const module = node.kind === 'module' ? moduleById.get(node.id) : undefined;
     dtos.push({
       id: node.id,
-      kind: node.id.startsWith('external:') ? 'external' : node.kind,
+      kind: node.kind,
+      ...(node.category ? { category: node.category } : {}),
       name: node.name,
       ...(node.path ? { path: node.path } : {}),
       ...(module ? { status: module.status } : {}),
@@ -197,11 +203,33 @@ function ensureProjectionForSnapshot(
   return { ref, projectionId };
 }
 
+function hiddenExternalCounts(
+  db: DatabaseSync,
+  projectionId: string,
+  relations: string[] | undefined,
+): { nodes: number; edges: number } {
+  const nodeRow = db
+    .prepare("SELECT COUNT(*) AS n FROM graph_projection_nodes WHERE projection_id = ? AND kind = 'external'")
+    .get(projectionId) as { n: number } | undefined;
+  const relationSql = relations ? ` AND e.relation IN (${relations.map(() => '?').join(',')})` : '';
+  const edgeRow = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM graph_projection_edges e
+       WHERE e.projection_id = ?${relationSql}
+         AND (
+           EXISTS (SELECT 1 FROM graph_projection_nodes n WHERE n.projection_id = e.projection_id AND n.node_id = e.from_node_id AND n.kind = 'external')
+           OR EXISTS (SELECT 1 FROM graph_projection_nodes n WHERE n.projection_id = e.projection_id AND n.node_id = e.to_node_id AND n.kind = 'external')
+         )`,
+    )
+    .get(projectionId, ...(relations ?? [])) as { n: number } | undefined;
+  return { nodes: Number(nodeRow?.n ?? 0), edges: Number(edgeRow?.n ?? 0) };
+}
+
 export function buildGraphBootstrap(
   db: DatabaseSync,
   snapshotId: string | null,
   modules: ArchitectureModule[],
-  opts: { workspaceId: string; relations?: string; limit?: number; cursor?: string | null; readOnly?: boolean },
+  opts: { workspaceId: string; relations?: string; limit?: number; cursor?: string | null; readOnly?: boolean; includeExternal?: boolean },
 ): GraphBootstrapResponse {
   const maxLimit = MAX_GRAPH_LIMIT;
   const limit = Math.max(1, Math.min(opts.limit ?? 200, maxLimit));
@@ -228,6 +256,14 @@ export function buildGraphBootstrap(
     where.push(`relation IN (${relations.map(() => '?').join(',')})`);
     params.push(...relations);
   }
+  if (opts.includeExternal === false) {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM graph_projection_nodes n WHERE n.projection_id = graph_projection_edges.projection_id AND n.node_id = graph_projection_edges.from_node_id AND n.kind = 'external')",
+    );
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM graph_projection_nodes n WHERE n.projection_id = graph_projection_edges.projection_id AND n.node_id = graph_projection_edges.to_node_id AND n.kind = 'external')",
+    );
+  }
   const rows = db
     .prepare(
       `SELECT edge_id, from_node_id, to_node_id, relation, count, confidence, payload_json
@@ -246,6 +282,7 @@ export function buildGraphBootstrap(
     nodeIds.add(edge.to);
   }
   const nodes = toNodeDtos(db, projection.projectionId, nodeIds, edges, modules);
+  const hidden = opts.includeExternal === false ? hiddenExternalCounts(db, projection.projectionId, relations) : null;
   return {
     workspaceId: opts.workspaceId,
     snapshotId: projection.ref.snapshot_id,
@@ -257,6 +294,7 @@ export function buildGraphBootstrap(
     truncated: hasMore,
     caps: { maxLimit, returnedNodes: nodes.length, returnedEdges: edges.length },
     warnings: hasMore ? ['truncated'] : [],
+    ...(hidden ? { hiddenExternalNodes: hidden.nodes, hiddenExternalEdges: hidden.edges } : {}),
   };
 }
 
@@ -272,6 +310,7 @@ export function buildGraphExpand(
     limit?: number;
     cursor?: string | null;
     readOnly?: boolean;
+    includeExternal?: boolean;
   },
 ): GraphExpandResponse {
   const direction = opts.direction ?? 'both';
@@ -313,6 +352,14 @@ export function buildGraphExpand(
     where.push(`a.relation IN (${relations.map(() => '?').join(',')})`);
     params.push(...relations);
   }
+  if (opts.includeExternal === false) {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM graph_projection_nodes n WHERE n.projection_id = e.projection_id AND n.node_id = e.from_node_id AND n.kind = 'external')",
+    );
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM graph_projection_nodes n WHERE n.projection_id = e.projection_id AND n.node_id = e.to_node_id AND n.kind = 'external')",
+    );
+  }
   const rows = db
     .prepare(
       `SELECT e.edge_id, e.from_node_id, e.to_node_id, e.relation, e.count, e.confidence, e.payload_json
@@ -335,6 +382,7 @@ export function buildGraphExpand(
   const dtos = toNodeDtos(db, projection.projectionId, nodeIds, edges, modules);
   const center = dtos.find((n) => n.id === opts.nodeId) ?? null;
   const nodes = dtos.filter((n) => n.id !== opts.nodeId);
+  const hidden = opts.includeExternal === false ? hiddenExternalCounts(db, projection.projectionId, relations) : null;
   return {
     workspaceId: opts.workspaceId,
     snapshotId: projection.ref.snapshot_id,
@@ -348,6 +396,7 @@ export function buildGraphExpand(
     hasMore,
     caps: { maxLimit, returnedNodes: nodes.length, returnedEdges: edges.length },
     warnings: hasMore ? ['truncated'] : [],
+    ...(hidden ? { hiddenExternalNodes: hidden.nodes, hiddenExternalEdges: hidden.edges } : {}),
   };
 }
 
@@ -385,7 +434,7 @@ export function buildGraphPatch(
   db: DatabaseSync,
   snapshotId: string | null,
   modules: ArchitectureModule[],
-  opts: { workspaceId: string; baseProjectionId: string; relations?: string; readOnly?: boolean },
+  opts: { workspaceId: string; baseProjectionId: string; relations?: string; readOnly?: boolean; includeExternal?: boolean },
 ): GraphPatchResponse {
   const target = ensureProjectionForSnapshot(db, snapshotId, modules, opts.readOnly === true);
   if (!target) {
@@ -476,10 +525,32 @@ export function buildGraphPatch(
     ).filter((row) => relationSet.size === 0 || relationSet.has(row.relation));
     return new Map(rows.map((row) => [row.edge_id, row]));
   };
+  const isExternalNode = (row: ProjectionNodeRow): boolean => {
+    try {
+      const payload = JSON.parse(row.payload_json) as { kind?: string; category?: string };
+      return payload.kind === 'external' || payload.category === 'external-library';
+    } catch {
+      return false;
+    }
+  };
+  const filterHidden = (
+    nodes: Map<string, ProjectionNodeRow>,
+    edges: Map<string, ProjectionEdgeRow>,
+  ): void => {
+    if (opts.includeExternal !== false) return;
+    for (const [id, node] of nodes) {
+      if (isExternalNode(node)) nodes.delete(id);
+    }
+    for (const [id, edge] of edges) {
+      if (!nodes.has(edge.from_node_id) || !nodes.has(edge.to_node_id)) edges.delete(id);
+    }
+  };
   const baseNodes = loadNodes(base.projection_id);
   const targetNodes = loadNodes(target.projectionId);
   const baseEdges = loadEdges(base.projection_id);
   const targetEdges = loadEdges(target.projectionId);
+  filterHidden(baseNodes, baseEdges);
+  filterHidden(targetNodes, targetEdges);
 
   const removeNodeIds: string[] = [];
   const upsertNodeIds: string[] = [];

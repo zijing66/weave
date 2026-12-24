@@ -24,6 +24,10 @@ interface RawDependencyRow {
   evidence_id: string | null;
   from_file: string;
   to_file: string | null;
+  origin?: string | null;
+  to_symbol_key?: string | null;
+  to_symbol_name?: string | null;
+  to_symbol_kind?: string | null;
 }
 
 export interface FileMetricRow {
@@ -58,7 +62,7 @@ export function dependencyProjectionConfigHash(modules: ArchitectureModule[], gr
       excludedPaths: [...(m.excludedPaths ?? [])].sort(),
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
-  return sha256(JSON.stringify({ builder: 'dependency-projection-v1', groupBy, modules: normalized }));
+  return sha256(JSON.stringify({ builder: 'dependency-projection-v3', groupBy, modules: normalized }));
 }
 
 export function fileMetricsConfigHash(): string {
@@ -100,20 +104,49 @@ export function aggregateDependencyRows(
     }
     return group;
   };
-  const groupOfRef = (ref: string) => {
-    let group = refGroups.get(ref);
+  const groupOfRef = (ref: string, relation: string) => {
+    const key = `${relation}\0${ref}`;
+    let group = refGroups.get(key);
     if (!group) {
-      group = groupOfDependencyRef(ref);
-      refGroups.set(ref, group);
+      group = groupOfDependencyRef(ref, relation);
+      refGroups.set(key, group);
     }
     return group;
   };
+  const docNode = (file: string) => ({
+    id: `doc:${file}`,
+    name: file,
+    kind: 'doc' as const,
+    category: 'documentation' as const,
+    path: file,
+  });
   for (const row of rows) {
-    const from = groupOfFile(row.from_file);
-    const to = row.to_file ? groupOfFile(row.to_file) : groupOfRef(row.to_ref ?? '(unresolved)');
+    let from: ReturnType<typeof groupOfFile>;
+    let to: ReturnType<typeof groupOfFile>;
+    if (row.origin === 'documentation') {
+      from = docNode(row.from_file);
+      if (row.to_file && /\.(?:md|mdx)$/i.test(row.to_file)) {
+        to = docNode(row.to_file);
+      } else if (row.to_symbol_key && row.to_symbol_kind && row.to_symbol_kind !== 'module' && row.to_file) {
+        to = {
+          id: `symbol:${row.to_symbol_key}`,
+          name: row.to_symbol_name ?? row.to_ref ?? row.to_symbol_key,
+          kind: 'symbol',
+          category: 'documentation',
+          path: row.to_file,
+        };
+      } else if (row.to_file) {
+        to = groupOfFile(row.to_file);
+      } else {
+        to = groupOfRef(row.to_ref ?? '(unresolved)', row.relation);
+      }
+    } else {
+      from = groupOfFile(row.from_file);
+      to = row.to_file ? groupOfFile(row.to_file) : groupOfRef(row.to_ref ?? '(unresolved)', row.relation);
+    }
     if (from.id === to.id) continue;
-    nodeMap.set(from.id, { id: from.id, name: from.name, kind: from.kind, ...(from.path ? { path: from.path } : {}) });
-    nodeMap.set(to.id, { id: to.id, name: to.name, kind: to.kind, ...(to.path ? { path: to.path } : {}) });
+    nodeMap.set(from.id, { id: from.id, name: from.name, kind: from.kind, category: from.category, ...(from.path ? { path: from.path } : {}) });
+    nodeMap.set(to.id, { id: to.id, name: to.name, kind: to.kind, category: to.category, ...(to.path ? { path: to.path } : {}) });
     const key = `${from.id}\0${to.id}\0${row.relation}`;
     const existing =
       agg.get(key) ??
@@ -142,7 +175,8 @@ function rawDependencyRows(db: DatabaseSync, snapshotId: string): RawDependencyR
   return db
     .prepare(
       `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
-              fs.file_path AS from_file, ts.file_path AS to_file
+              fs.file_path AS from_file, ts.file_path AS to_file,
+              e.origin, e.to_symbol_key, ts.name AS to_symbol_name, ts.kind AS to_symbol_kind
        FROM edges e
        JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
        LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
@@ -252,8 +286,10 @@ export function queryDependencyProjection(
     relation?: string;
     direction: 'in' | 'out' | 'both';
     moduleId?: string;
+    includeExternal?: boolean;
+    includeDocumentation?: boolean;
   },
-): { nodes: DependencyNode[]; edges: DependencyEdge[]; truncated: boolean } {
+): { nodes: DependencyNode[]; edges: DependencyEdge[]; truncated: boolean; hiddenExternalNodes: number; hiddenExternalEdges: number } {
   const maxNodes = 500;
   const maxEdges = 5000;
   const where: string[] = ['projection_id = ?'];
@@ -302,18 +338,37 @@ export function queryDependencyProjection(
     confidence: row.confidence,
     evidenceRefs: row.evidence_refs_json ? (JSON.parse(row.evidence_refs_json) as string[]) : [],
   }));
+  const nodeRows = db
+    .prepare('SELECT payload_json FROM graph_projection_nodes WHERE projection_id = ?')
+    .all(projectionId) as Array<{ payload_json: string }>;
+  const allNodes = nodeRows.map((row) => JSON.parse(row.payload_json) as DependencyNode);
+  if (opts.includeDocumentation === false) {
+    const docIds = new Set(
+      allNodes
+        .filter((node) => node.kind === 'doc' || node.category === 'documentation' || node.kind === 'symbol')
+        .map((node) => node.id),
+    );
+    edges = edges.filter((edge) => !docIds.has(edge.from) && !docIds.has(edge.to));
+  }
+  const externalIds = new Set(allNodes.filter((node) => node.kind === 'external').map((node) => node.id));
+  let hiddenExternalNodes = 0;
+  let hiddenExternalEdges = 0;
   const usedIds = new Set<string>();
   for (const edge of edges) {
     usedIds.add(edge.from);
     usedIds.add(edge.to);
   }
-  const nodeRows = db
-    .prepare('SELECT payload_json FROM graph_projection_nodes WHERE projection_id = ?')
-    .all(projectionId) as Array<{ payload_json: string }>;
-  let nodes: DependencyNode[] = [];
-  for (const row of nodeRows) {
-    const node = JSON.parse(row.payload_json) as DependencyNode;
-    if (usedIds.has(node.id)) nodes.push(node);
+  let nodes: DependencyNode[] = allNodes.filter((node) => usedIds.has(node.id));
+  if (opts.includeExternal === false) {
+    hiddenExternalEdges = edges.filter((edge) => externalIds.has(edge.from) || externalIds.has(edge.to)).length;
+    hiddenExternalNodes = nodes.filter((node) => externalIds.has(node.id)).length;
+    edges = edges.filter((edge) => !externalIds.has(edge.from) && !externalIds.has(edge.to));
+    const visibleUsed = new Set<string>();
+    for (const edge of edges) {
+      visibleUsed.add(edge.from);
+      visibleUsed.add(edge.to);
+    }
+    nodes = nodes.filter((node) => !externalIds.has(node.id) && visibleUsed.has(node.id));
   }
   nodes.sort((a, b) => a.name.localeCompare(b.name));
   let truncated = false;
@@ -327,7 +382,7 @@ export function queryDependencyProjection(
     edges = edges.slice(0, maxEdges);
     truncated = true;
   }
-  return { nodes, edges, truncated };
+  return { nodes, edges, truncated, hiddenExternalNodes, hiddenExternalEdges };
 }
 
 export function ensureFileMetricsProjection(db: DatabaseSync, snapshot: SnapshotProjectionRef, readOnly = false): string {

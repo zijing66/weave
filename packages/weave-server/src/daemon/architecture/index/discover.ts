@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
@@ -175,6 +176,50 @@ async function readGitFacts(root: string): Promise<WorkspaceGitFacts> {
 }
 
 export type PreviousDiscoveredFile = Omit<DiscoveredFile, 'file'>;
+
+export function snapshotPreviousFiles(
+  db: DatabaseSync,
+  snapshotId: string,
+): Map<string, PreviousDiscoveredFile> {
+  const rows = db
+    .prepare(
+      `SELECT file_path, blob_hash, size_bytes, line_count, language, file_status, metrics_json
+       FROM snapshot_files WHERE snapshot_id = ?`,
+    )
+    .all(snapshotId) as Array<{
+    file_path: string;
+    blob_hash: string;
+    size_bytes: number;
+    line_count: number | null;
+    language: string | null;
+    file_status: DiscoveredFile['status'];
+    metrics_json: string | null;
+  }>;
+  return new Map(
+    rows.map((row) => {
+      let mtimeMs: number | undefined;
+      if (row.metrics_json) {
+        try {
+          const parsed = JSON.parse(row.metrics_json) as { mtimeMs?: unknown };
+          if (typeof parsed.mtimeMs === 'number' && Number.isFinite(parsed.mtimeMs)) mtimeMs = parsed.mtimeMs;
+        } catch {
+          /* ignore corrupt metrics */
+        }
+      }
+      return [
+        row.file_path,
+        {
+          blobHash: row.blob_hash,
+          sizeBytes: Number(row.size_bytes),
+          lineCount: row.line_count,
+          language: row.language,
+          status: row.file_status,
+          ...(mtimeMs !== undefined ? { mtimeMs } : {}),
+        } satisfies PreviousDiscoveredFile,
+      ] as const;
+    }),
+  );
+}
 
 export async function discoverWorkspace(
   rootInput: string,

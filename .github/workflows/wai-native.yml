@@ -1,0 +1,70 @@
+name: wai-native
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packages/wai-tree-sitter-native/**'
+      - 'packages/weave-provider-tree-sitter-core/src/native.ts'
+      - 'scripts/copy-wai-native.mjs'
+      - '.github/workflows/wai-native.yml'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win32-x64
+            bin: weave-wai-native.exe
+          - os: macos-14
+            target: darwin-arm64
+            bin: weave-wai-native
+          - os: macos-13
+            target: darwin-x64
+            bin: weave-wai-native
+          - os: ubuntu-22.04
+            target: linux-x64
+            bin: weave-wai-native
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: cargo build --release --manifest-path packages/wai-tree-sitter-native/Cargo.toml --bin weave-wai-native
+      - run: node scripts/copy-wai-native.mjs
+      - run: pnpm --filter @weavecode/weave-provider-tree-sitter-core build
+      - run: pnpm --filter "./packages/weave-provider-tree-sitter-*" build
+      - name: Native provider conformance
+        run: |
+          node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-python --fixtures packages/weave-provider-tree-sitter-python/fixtures --json
+          node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-kotlin --fixtures packages/weave-provider-tree-sitter-kotlin/fixtures --json
+          node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-go --fixtures packages/weave-provider-tree-sitter-go/fixtures --json
+          node scripts/wai-native-parity.mjs --provider packages/weave-provider-tree-sitter-python --fixtures packages/weave-provider-tree-sitter-python/fixtures --json
+          node scripts/wai-native-parity.mjs --provider packages/weave-provider-tree-sitter-kotlin --fixtures packages/weave-provider-tree-sitter-kotlin/fixtures --json
+          node scripts/wai-native-parity.mjs --provider packages/weave-provider-tree-sitter-go --fixtures packages/weave-provider-tree-sitter-go/fixtures --json
+      - name: WASM fallback conformance
+        env:
+          WEAVE_WAI_NATIVE_DISABLED: '1'
+        run: |
+          node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-python --fixtures packages/weave-provider-tree-sitter-python/fixtures --json
+      - name: Pack platform package
+        shell: bash
+        run: |
+          cd "packages/weave-provider-tree-sitter-native-${{ matrix.target }}"
+          npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wai-native-${{ matrix.target }}
+          path: |
+            packages/weave-provider-tree-sitter-native-${{ matrix.target }}/bin/${{ matrix.bin }}
+            packages/weave-provider-tree-sitter-native-${{ matrix.target }}/*.tgz
+          if-no-files-found: error

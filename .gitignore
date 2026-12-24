@@ -34,3 +34,6 @@ tools/packages/
 packages/weave-server/res/pet-window/*.xml
 packages/weave-server/res/pet-window/*.pdb
 packages/weave-server/res/pet-window/*.new
+
+packages/wai-tree-sitter-native/target/
+packages/weave-provider-tree-sitter-native-*/bin/

@@ -1,0 +1,24 @@
+{
+  "name": "@weavecode/weave-provider-tree-sitter-native-win32-x64",
+  "version": "0.1.0",
+  "private": false,
+  "license": "Apache-2.0",
+  "description": "WAI native tree-sitter extraction kernel binary for win32-x64",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "weave": {
+    "packageType": "library"
+  }
+}

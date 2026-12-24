@@ -11,10 +11,19 @@ export function moduleForFile(file: string, modules: ArchitectureModule[]): Arch
   return modules.find((m) => matchesAnyGlob(file, m.includedPaths) && !matchesAnyGlob(file, m.excludedPaths)) ?? null;
 }
 
+export type DependencyGroupKind = 'module' | 'package' | 'external' | 'unresolved' | 'doc' | 'symbol';
+export type DependencyGroupCategory =
+  | 'source'
+  | 'external-library'
+  | 'unresolved-local'
+  | 'unresolved-symbol'
+  | 'documentation';
+
 export interface DependencyGroup {
   id: string;
   name: string;
-  kind: 'module' | 'package';
+  kind: DependencyGroupKind;
+  category: DependencyGroupCategory;
   path?: string;
 }
 
@@ -25,21 +34,57 @@ export function groupOfDependencyFile(
 ): DependencyGroup {
   if (groupBy === 'module') {
     const mod = moduleForFile(file, modules);
-    if (mod) return { id: `module:${mod.id}`, name: mod.name, kind: 'module', path: mod.includedPaths[0] };
+    if (mod) return { id: `module:${mod.id}`, name: mod.name, kind: 'module', category: 'source', path: mod.includedPaths[0] };
     const pkg = packageGroup(file);
-    return { id: `unmapped:${pkg}`, name: pkg, kind: 'module', path: pkg };
+    return { id: `unmapped:${pkg}`, name: pkg, kind: 'module', category: 'source', path: pkg };
   }
   const pkg = packageGroup(file);
-  return { id: `package:${pkg}`, name: pkg, kind: 'package', path: pkg };
+  return { id: `package:${pkg}`, name: pkg, kind: 'package', category: 'source', path: pkg };
 }
 
-export function groupOfDependencyRef(ref: string): DependencyGroup {
-  let name = ref;
+const LIBRARY_RELATIONS = new Set(['imports', 'exports', 'loads-dynamically']);
+
+function isLocalSpecifier(ref: string): boolean {
+  return (
+    ref.startsWith('.') ||
+    ref.startsWith('/') ||
+    ref.startsWith('\\') ||
+    ref.startsWith('@/') ||
+    ref.startsWith('~/') ||
+    ref.startsWith('#') ||
+    /^[A-Za-z]:[\\/]/.test(ref)
+  );
+}
+
+function normalizeExternalRef(ref: string): string {
   if (ref.startsWith('@')) {
     const parts = ref.split('/');
-    name = parts.length >= 2 ? `${parts[0]}/${parts[1]}` : ref;
-  } else if (!ref.startsWith('.')) {
-    name = ref.split('/')[0] ?? ref;
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : ref;
   }
-  return { id: `external:${name}`, name, kind: 'package', path: name };
+  return ref.split('/')[0] ?? ref;
+}
+
+export function groupOfDependencyRef(ref: string, relation = 'references'): DependencyGroup {
+  const normalizedRef = ref.trim();
+  if (!normalizedRef || normalizedRef === '(unresolved)') {
+    return {
+      id: 'unresolved-symbol:(unresolved)',
+      name: normalizedRef || '(unresolved)',
+      kind: 'unresolved',
+      category: 'unresolved-symbol',
+      path: normalizedRef,
+    };
+  }
+  if (!LIBRARY_RELATIONS.has(relation) || isLocalSpecifier(normalizedRef)) {
+    const category = LIBRARY_RELATIONS.has(relation) ? 'unresolved-local' : 'unresolved-symbol';
+    return {
+      id: `${category}:${normalizedRef}`,
+      name: normalizedRef,
+      kind: 'unresolved',
+      category,
+      path: normalizedRef,
+    };
+  }
+  const name = normalizeExternalRef(normalizedRef);
+  return { id: `external:${name}`, name, kind: 'external', category: 'external-library', path: name };
 }

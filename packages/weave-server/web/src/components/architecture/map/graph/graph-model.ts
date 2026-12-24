@@ -100,5 +100,7 @@ function kindRank(kind: ArchitectureGraphNode['kind']): number {
   if (kind === 'module') return 0;
   if (kind === 'entry') return 1;
   if (kind === 'package') return 2;
-  return 3;
+  if (kind === 'doc') return 3;
+  if (kind === 'symbol') return 4;
+  return 5;
 }

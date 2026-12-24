@@ -283,6 +283,22 @@ describe('architecture service pipeline and routes', () => {
     expect(rebuilt.index.stale).toBe(false);
   });
 
+  it('treats git-only stamp changes as fresh when the worktree manifest matches', async () => {
+    write(projectRoot, '.gitignore', '.weave/architecture/cache/\n');
+    execFileSync('git', ['init'], { cwd: projectRoot });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projectRoot });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: projectRoot });
+    execFileSync('git', ['add', '.'], { cwd: projectRoot });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', 'init'], { cwd: projectRoot });
+    await service.indexAndWait(projectId);
+    write(projectRoot, 'src/a.ts', "import { b } from './b.js';\nexport function alpha(n: number) { return b + n + 5; }\n");
+    await service.indexAndWait(projectId, 'incremental');
+    execFileSync('git', ['add', 'src/a.ts'], { cwd: projectRoot });
+    execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', 'update'], { cwd: projectRoot });
+    const committed = await service.queries.status(projectId, { lazy: false });
+    expect(committed.index.stale).toBe(false);
+  });
+
   it('reuses unchanged files by stat metadata on incremental rebuild and reparses changed ones', async () => {
     await service.indexAndWait(projectId, 'full');
     write(projectRoot, 'src/a.ts', "import { b } from './b.js';\nexport function alpha(n: number) { return b + n + 2; }\n");

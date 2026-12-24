@@ -39,7 +39,8 @@
     "version:bump": "node scripts/bump-version.mjs",
     "version:check": "node scripts/bump-version.mjs --check",
     "release": "node scripts/release.mjs",
-    "clean": "rimraf packages/weave-core/dist packages/weave-harness/dist packages/weave-templates/dist packages/weave-cli/dist packages/weave-server/dist packages/weave-server/web/dist"
+    "clean": "rimraf packages/weave-core/dist packages/weave-harness/dist packages/weave-templates/dist packages/weave-cli/dist packages/weave-server/dist packages/weave-server/web/dist",
+    "build:wai-native": "cargo build --release --manifest-path packages/wai-tree-sitter-native/Cargo.toml --bin weave-wai-native && node scripts/copy-wai-native.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
