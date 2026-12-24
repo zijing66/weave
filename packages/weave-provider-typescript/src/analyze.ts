@@ -148,6 +148,8 @@ interface WorkspaceState {
   workspaceFilesList: string[];
   tooLarge: boolean;
   options: ts.CompilerOptions;
+  configFiles: Set<string>;
+  configOptions: Map<string, ts.CompilerOptions | null>;
   rootNames: string[];
   scopedRoots: string[] | null;
   includeDiagnostics: boolean;
@@ -198,6 +200,36 @@ function tsconfigOptions(root: string, requestedPath?: string): { options: ts.Co
     options: normalizedOptions(parsed.options),
     files: parsed.fileNames,
   };
+}
+
+function fileTsconfigOptions(
+  root: string,
+  file: string,
+  configFiles: Set<string>,
+  cache: Map<string, ts.CompilerOptions | null>,
+): ts.CompilerOptions | null {
+  let dir = path.posix.dirname(file);
+  if (dir === '.') dir = '';
+  while (true) {
+    const candidate = dir ? `${dir}/tsconfig.json` : 'tsconfig.json';
+    if (configFiles.has(candidate)) {
+      if (!cache.has(candidate)) {
+        const abs = path.resolve(root, candidate);
+        const read = ts.readConfigFile(abs, ts.sys.readFile);
+        if (read.error) {
+          cache.set(candidate, null);
+        } else {
+          const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(abs));
+          cache.set(candidate, normalizedOptions(parsed.options));
+        }
+      }
+      const opts = cache.get(candidate);
+      if (opts) return opts;
+    }
+    if (!dir) return null;
+    const parent = path.posix.dirname(dir);
+    dir = parent === '.' ? '' : parent;
+  }
 }
 
 export async function openWorkspace(
@@ -251,6 +283,8 @@ export async function openWorkspace(
     workspaceFilesList,
     tooLarge,
     options: cfg?.options ?? normalizedOptions({}),
+    configFiles: new Set(workspaceFilesList.filter((f) => /(^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(f))),
+    configOptions: new Map(),
     rootNames,
     scopedRoots,
     includeDiagnostics: Boolean(req.options?.includeDiagnostics),
@@ -308,6 +342,24 @@ function ensureProgram(state: WorkspaceState, mode: 'syntax' | 'semantic', reque
     }
     return originalGetSourceFile(fileName, languageVersion, onError, shouldCreateNew);
   };
+  const resolutionCache = new Map<string, ts.ResolvedModuleFull | undefined>();
+  host.resolveModuleNames = (moduleNames, containingFile) => {
+    const absContaining = path.resolve(containingFile);
+    const inRoot = isInside(state.root, absContaining);
+    const fromRel = inRoot ? relPosix(state.root, absContaining) : '';
+    const fileOptions = inRoot
+      ? fileTsconfigOptions(state.root, fromRel, state.configFiles, state.configOptions) ?? state.options
+      : state.options;
+    return moduleNames.map((name) => {
+      const key = `${containingFile}\0${name}`;
+      if (resolutionCache.has(key)) return resolutionCache.get(key);
+      const resolved = inRoot
+        ? resolveSpecifier(state.root, fromRel, name, fileOptions, state.workspaceFiles).resolvedModule
+        : ts.resolveModuleName(name, containingFile, state.options, ts.sys).resolvedModule;
+      resolutionCache.set(key, resolved);
+      return resolved;
+    });
+  };
   let program: ts.Program | null = null;
   try {
     const oldProgram = state.oldProgram && !state.tooLarge ? state.oldProgram : undefined;
@@ -328,6 +380,102 @@ function ensureProgram(state: WorkspaceState, mode: 'syntax' | 'semantic', reque
   return program;
 }
 
+function workspaceSourceForDeclaration(
+  root: string,
+  resolvedFileName: string,
+  workspaceFiles: Set<string>,
+): string | null {
+  const real = ts.sys.realpath ? ts.sys.realpath(resolvedFileName) : resolvedFileName;
+  const rel = relPosix(root, path.resolve(real));
+  if (workspaceFiles.has(rel)) return rel;
+  if (!resolvedFileName.endsWith('.d.ts') && !resolvedFileName.endsWith('.d.mts') && !resolvedFileName.endsWith('.d.cts')) {
+    return null;
+  }
+  const stem = rel
+    .replace(/\.d\.(?:m|c)?ts$/i, '')
+    .replace(/(^|\/)dist\//, '$1src/');
+  if (stem === rel) return null;
+  for (const ext of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']) {
+    if (workspaceFiles.has(`${stem}${ext}`)) return `${stem}${ext}`;
+  }
+  for (const suffix of ['/index.ts', '/index.tsx', '/index.js']) {
+    if (workspaceFiles.has(`${stem}${suffix}`)) return `${stem}${suffix}`;
+  }
+  return null;
+}
+
+function extensionOfPath(file: string): ts.Extension {
+  const lower = file.toLowerCase();
+  if (lower.endsWith('.tsx')) return ts.Extension.Tsx;
+  if (lower.endsWith('.mts')) return ts.Extension.Mts;
+  if (lower.endsWith('.cts')) return ts.Extension.Cts;
+  if (lower.endsWith('.jsx')) return ts.Extension.Jsx;
+  if (lower.endsWith('.mjs')) return ts.Extension.Mjs;
+  if (lower.endsWith('.cjs')) return ts.Extension.Cjs;
+  if (lower.endsWith('.ts')) return ts.Extension.Ts;
+  return ts.Extension.Js;
+}
+
+function resolveSpecifier(
+  root: string,
+  fromFile: string,
+  specifier: string,
+  options: ts.CompilerOptions,
+  workspaceFiles: Set<string>,
+): {
+  resolution: 'resolved' | 'external' | 'unresolved';
+  to?: string;
+  resolvedModule?: ts.ResolvedModuleFull;
+} {
+  const fromAbs = path.resolve(root, fromFile);
+  if (!specifier.startsWith('.') && !specifier.startsWith('/')) {
+    const resolved = ts.resolveModuleName(specifier, fromAbs, options, ts.sys).resolvedModule;
+    if (!resolved) return { resolution: 'external' };
+    const real = ts.sys.realpath ? ts.sys.realpath(resolved.resolvedFileName) : resolved.resolvedFileName;
+    const rel = relPosix(root, path.resolve(real));
+    if (workspaceFiles.has(rel)) {
+      return { resolution: 'resolved', to: rel, resolvedModule: { ...resolved, resolvedFileName: path.resolve(root, rel) } };
+    }
+    if (resolved.isExternalLibraryImport) {
+      const mapped = workspaceSourceForDeclaration(root, resolved.resolvedFileName, workspaceFiles);
+      if (mapped) {
+        const abs = path.resolve(root, mapped);
+        return {
+          resolution: 'resolved',
+          to: mapped,
+          resolvedModule: {
+            resolvedFileName: abs,
+            extension: extensionOfPath(mapped),
+            isExternalLibraryImport: false,
+            ...(resolved.packageId ? { packageId: resolved.packageId } : {}),
+          },
+        };
+      }
+    }
+    if (resolved.isExternalLibraryImport || rel.includes('node_modules/') || !rel.startsWith('..')) {
+      return { resolution: 'external', resolvedModule: resolved };
+    }
+    if (rel.startsWith('..')) return { resolution: 'external', resolvedModule: resolved };
+    return { resolution: 'unresolved', resolvedModule: resolved };
+  }
+  const candidate = path.resolve(path.dirname(fromAbs), specifier);
+  const candidates = [candidate, candidate.replace(/\.(?:mjs|cjs|js)$/, '.ts'), candidate.replace(/\.(?:mjs|cjs|js)$/, '.tsx')];
+  for (const ext of ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.js']) {
+    for (const base of candidates) {
+      const abs = base + ext;
+      const rel = relPosix(root, abs);
+      if (workspaceFiles.has(rel)) {
+        return {
+          resolution: 'resolved',
+          to: rel,
+          resolvedModule: { resolvedFileName: abs, extension: extensionOfPath(rel) },
+        };
+      }
+    }
+  }
+  return { resolution: 'unresolved' };
+}
+
 function resolveModule(
   root: string,
   fromFile: string,
@@ -336,32 +484,11 @@ function resolveModule(
   options: ts.CompilerOptions,
   workspaceFiles: Set<string>,
 ): { resolution: 'resolved' | 'external' | 'unresolved'; to?: string } {
-  const fromAbs = path.resolve(root, fromFile);
-  if (!specifier.startsWith('.') && !specifier.startsWith('/')) {
-    if (program) {
-      const resolved = ts.resolveModuleName(specifier, fromAbs, options, ts.sys).resolvedModule;
-      if (resolved) {
-        const rel = relPosix(root, path.resolve(resolved.resolvedFileName));
-        if (workspaceFiles.has(rel)) return { resolution: 'resolved', to: rel };
-        if (resolved.isExternalLibraryImport || rel.includes('node_modules/') || !rel.startsWith('..')) {
-          return { resolution: 'external' };
-        }
-        if (rel.startsWith('..')) return { resolution: 'external' };
-        return { resolution: 'unresolved' };
-      }
-    }
+  if (!program && !specifier.startsWith('.') && !specifier.startsWith('/')) {
     return { resolution: 'external' };
   }
-  const candidate = path.resolve(path.dirname(fromAbs), specifier);
-  const candidates = [candidate, candidate.replace(/\.(?:mjs|cjs|js)$/, '.ts'), candidate.replace(/\.(?:mjs|cjs|js)$/, '.tsx')];
-  for (const ext of ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.js']) {
-    for (const base of candidates) {
-      const abs = base + ext;
-      const rel = relPosix(root, abs);
-      if (workspaceFiles.has(rel)) return { resolution: 'resolved', to: rel };
-    }
-  }
-  return { resolution: 'unresolved' };
+  const resolved = resolveSpecifier(root, fromFile, specifier, options, workspaceFiles);
+  return { resolution: resolved.resolution, ...(resolved.to ? { to: resolved.to } : {}) };
 }
 
 function typeOnlyImport(node: ts.ImportDeclaration): boolean {
@@ -671,13 +798,15 @@ export async function analyzeWorkspace(req: AnalyzeRequest, rootOverride?: strin
       ? program.getSourceFile(abs) ?? ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true)
       : ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true);
     const symbols = collectSymbols(rel, sourceFile);
+    const fileOptions =
+      fileTsconfigOptions(root, rel, state.configFiles, state.configOptions) ?? state.options;
     const edges = collectEdges(
       root,
       rel,
       sourceFile,
       fileSemantic ? program : null,
       fileSemantic ? checker : null,
-      state.options,
+      fileOptions,
       state.workspaceFiles,
       state.targetCache,
     );

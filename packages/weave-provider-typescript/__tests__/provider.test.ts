@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { analyzeWorkspace, clearProgramCache, moduleSymbolKey, openWorkspace } from '../src/analyze.js';
@@ -120,6 +120,63 @@ describe('typescript provider analyze', () => {
     expect(nestRoutes[0]?.metadata?.route).toEqual({ framework: 'nestjs', method: 'GET', path: '/users/:id' });
     expect(nestRoutes[0]?.to.symbolKey).toBe(nest.symbols.find((s) => s.qualifiedName === 'UsersController.findOne')?.key);
     expect(nestRoutes[1]?.metadata?.route).toEqual({ framework: 'nestjs', method: 'POST', path: '/users' });
+  });
+
+  it('resolves nested tsconfig aliases and workspace package source declarations', async () => {
+    const root = mk('wai-ts-provider-workspace-');
+    write(
+      root,
+      'packages/lib/package.json',
+      JSON.stringify({
+        name: '@demo/lib',
+        version: '1.0.0',
+        types: './dist/index.d.ts',
+        exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' } },
+      }),
+    );
+    write(root, 'packages/lib/dist/index.d.ts', 'export declare function libFn(x: number): number;\n');
+    const libHash = write(root, 'packages/lib/src/index.ts', 'export function libFn(x: number) { return x + 1; }\n');
+    mkdirSync(path.join(root, 'node_modules/@demo'), { recursive: true });
+    symlinkSync(path.join(root, 'packages/lib'), path.join(root, 'node_modules/@demo/lib'), 'junction');
+    const config = JSON.stringify({
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'ESNext',
+        moduleResolution: 'Bundler',
+        baseUrl: '.',
+        paths: { '@/*': ['src/*'] },
+      },
+    });
+    write(root, 'packages/web/tsconfig.json', config);
+    const utilHash = write(root, 'packages/web/src/util.ts', 'export function helper() { return 2; }\n');
+    const mainHash = write(
+      root,
+      'packages/web/src/main.ts',
+      "import { libFn } from '@demo/lib';\nimport { helper } from '@/util';\nexport const total = libFn(1) + helper();\n",
+    );
+    const response = await runAnalysis({
+      root,
+      mode: 'semantic',
+      files: [
+        { path: 'packages/lib/src/index.ts', contentHash: libHash, language: 'typescript' },
+        { path: 'packages/web/src/util.ts', contentHash: utilHash, language: 'typescript' },
+        { path: 'packages/web/src/main.ts', contentHash: mainHash, language: 'typescript' },
+      ],
+      workspaceFiles: [
+        { path: 'packages/lib/src/index.ts', contentHash: libHash, sizeBytes: 60 },
+        { path: 'packages/web/tsconfig.json', contentHash: 'cfg', sizeBytes: config.length },
+        { path: 'packages/web/src/util.ts', contentHash: utilHash, sizeBytes: 40 },
+        { path: 'packages/web/src/main.ts', contentHash: mainHash, sizeBytes: 120 },
+      ],
+      workspaceSetHash: 'set-workspace',
+    });
+    const main = response.files.find((f) => f.file === 'packages/web/src/main.ts')!;
+    const imports = main.edges.filter((e) => e.relation === 'imports');
+    expect(imports.find((e) => e.to.file === 'packages/lib/src/index.ts')?.resolution).toBe('resolved');
+    expect(imports.find((e) => e.to.file === 'packages/web/src/util.ts')?.resolution).toBe('resolved');
+    const calls = main.edges.filter((e) => e.relation === 'calls');
+    expect(calls.some((e) => e.resolution === 'resolved' && e.to.file === 'packages/lib/src/index.ts')).toBe(true);
+    expect(calls.some((e) => e.resolution === 'resolved' && e.to.file === 'packages/web/src/util.ts')).toBe(true);
   });
 
   it('emits static-semantic symbols and heritage edges with tsconfig', async () => {
