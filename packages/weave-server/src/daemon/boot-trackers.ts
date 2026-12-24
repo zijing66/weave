@@ -31,6 +31,8 @@ export interface DaemonTrackerDeps {
   sessionProbe: SessionProbe;
   messageDeliverer: MessageDeliverer;
   questionBlockedRef: QuestionBlockedRef;
+  /** 重查询走读 worker（缺省回落主线程分片查询，测试/无 worker 场景）。 */
+  recentBySessions?: HookEventRepository['recentBySessions'];
 }
 
 export function createDaemonTrackers(deps: DaemonTrackerDeps) {
@@ -74,12 +76,12 @@ export function createDaemonTrackers(deps: DaemonTrackerDeps) {
   );
   // 会话活动跟踪（子 agent/后台 shell/任务清单的事件账；文件面在 activity 槽）。
   const activityTracker = new ActivityTracker({ sessions: hookSessions, hookEvents });
-  // 两个 tracker 共用一份每会话 50 条扫描与解析（question 取尾部 12 条）；扫描
-  // 挪到 setImmediate 让出启动同步路径，ingest 经 seedGate 等它跑完再处理
-  // （不重放/新事件交错）。
+  // 两个 tracker 共用一份每会话 50 条扫描与解析（question 取尾部 12 条）；重查询
+  // 走独立读线程，ingest 经 seedGate 等它跑完再处理（不重放/新事件交错）。
+  const recentBySessions = deps.recentBySessions ?? ((ids, limit) => hookEvents.recentBySessions(ids, limit));
   const seedGate = new Promise<void>((resolve) => setImmediate(resolve))
     .then(async () => {
-      const seedRows = await hookEvents.recentBySessions(
+      const seedRows = await recentBySessions(
         hookSessions.list().map((s) => s.sessionId),
         50,
       );

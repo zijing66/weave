@@ -862,7 +862,7 @@ daemon 启动时要做的事（含「升级后启动」的一次性补齐）收�
 
 **启动分层（2026-12-19）**：`bootDaemon` 的 `listen` 只等硬前置（配置/路径、开库迁移、TLS、认证、路由/SSE、listen）；业务数据装载/插件在 listen 后经 `daemon/boot-background.ts` 的 `createBackgroundBoot` 先串行跑完（`setImmediate` 让出），其余互不依赖的后台任务（内置仓热更新 / 转录预热 / 架构恢复 / 旁白监视 / 清扫器注册）并发执行、各自起手 yield；首轮会话清扫与 statusline 缓存清扫延后 10s 启动（不在 listen/就绪路径上空转）。就绪态经 `/health` 的 `boot` 字段暴露（`warming|ready|degraded` + 逐任务 `state/ms/error`），任务完成/失败用既有 `dataBus` 失效帧通知前端，不新增轮询；后台任务失败记 `degraded` 不拦核心面；`startBackgroundSweepers` 由后台任务调用。`boot.ts` 只做组合。
 
-**启动期耗时治理（2026-12-23）**：tracker seed 的 `recentBySessions` 改异步分片（每 4 个会话让出一拍事件循环），不再同步解析全会话窗口堵住主线程；`SessionProbe.warm` 有界并发（4 路）读转录尾部；启动树细化子节点（默认 skill 解析逐包、插件根分组、脚手架分阶段）用于定位异常墙钟；并发后台任务下各任务起手 yield。
+**启动期耗时治理（2026-12-23）**：tracker seed 的 `recentBySessions` 改由独立读线程执行（`db/read-worker.ts`，懒启动、自带 `DatabaseSync` 连接，WAL 下并发读，主线程只收解析好的行）；`SessionProbe.warm` 有界并发（4 路）读转录尾部；启动树细化子节点（默认 skill 解析逐包、插件根分组、脚手架分阶段）用于定位异常墙钟；并发后台任务下各任务起手 yield。
 
 **启动日志树（2026-12-22）**：`daemon/boot-tree.ts` 的 `createBootTree` 打印 `--start: 开始` 根，按 `prepare` → `listen` → `background` 生命周期分层缩进，每个子节点带自身耗时与相对启动的累计耗时；启动期间 `console` 输出统一收成 `[weave-log]:` 行，后台任务完结打印 `--ready` / `--degraded` 后恢复 `console`。dev / prod 入口同一实现。
 

@@ -84,7 +84,8 @@ import { resolveStaticDir } from './static.js';
 import { openPetWindow } from './pet-window.js';
 import { seedBuiltinPets } from './pet-seed.js';
 import { PeerRepository } from '../repositories/peers.js';
-import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath } from '../db/paths.js';
+import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath } from '../db/paths.js';
+import { startDbReadWorker } from '../db/read-worker.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
@@ -411,6 +412,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
   const architecture = new ArchitectureService({ projects, dataBus, hookBus });
+  const dbReadWorker = startDbReadWorker(getDbPath());
   const {
     questionTracker,
     activityTracker,
@@ -429,6 +431,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     sessionProbe,
     messageDeliverer,
     questionBlockedRef,
+    recentBySessions: (ids, limit) => dbReadWorker.recentBySessions(ids, limit),
   });
   trackersMark.end();
   const watchMark = prepare.section('watch', '项目监听与刷新器装配');
@@ -706,6 +709,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
       () => watch.stop(),
       () => unsubscribeFingerprint(),
       () => fingerprintCache.close(),
+      () => void dbReadWorker.close(),
       () => architecture.close(),
     ],
     headlessRunner,
