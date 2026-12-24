@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
+import type { Harness } from '@weavecode/core/harness';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
@@ -26,10 +27,12 @@ export function ArchitecturePanel({
   projectId,
   mode,
   onOpenFile,
+  mcpHarnesses = [],
 }: {
   projectId: number;
   mode: 'project' | 'global';
   onOpenFile?: (relPath: string) => void;
+  mcpHarnesses?: Harness[];
 }) {
   const t = useT();
   const { show } = useToast();
@@ -118,6 +121,7 @@ export function ArchitecturePanel({
             status={status.data}
             reindexing={reindexing || status.data?.index.state === 'indexing'}
             onReindex={(m) => void reindex(m)}
+            mcpHarnesses={mcpHarnesses}
           />
         )}
         {tab === 'composition' && (

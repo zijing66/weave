@@ -250,9 +250,48 @@ describe('QuestionTracker 状态机', () => {
     expect(tracker.get(SESSION)).toBeNull();
   });
 
-  it('权限确认无前导工具事件 → 通用文案（不瞎猜工具）', () => {
+  it('没有进行中的 PreToolUse 时的 permission_prompt → 宿主自身弹框，不冒充工具权限面', () => {
     feed(SESSION, notification('permission_prompt'));
-    expect(tracker.get(SESSION)!.questions[0]!.question).toBe('Claude needs your permission');
+    expect(tracker.get(SESSION)).toBeNull();
+  });
+
+  it('工具调用已收尾（PostToolUse/Stop）后停滞的 permission_prompt → 不拿旧工具上下文误识别（2026-12-24 多会话实测）', () => {
+    const preBypass = payload({
+      eventType: 'PreToolUse',
+      toolName: 'Bash',
+      toolInput: { command: 'echo old' },
+      raw: { permission_mode: 'bypassPermissions', tool_use_id: 'call_old' },
+    });
+    const postBypass = payload({
+      eventType: 'PostToolUse',
+      toolName: 'Bash',
+      raw: { permission_mode: 'bypassPermissions', tool_use_id: 'call_old' },
+    });
+    const stopBypass = payload({ eventType: 'Stop', raw: { permission_mode: 'bypassPermissions' } });
+    feed(SESSION, preBypass);
+    feed(SESSION, postBypass);
+    feed(SESSION, notification('permission_prompt'));
+    expect(tracker.get(SESSION)).toBeNull();
+    feed(SESSION, preBypass);
+    feed(SESSION, stopBypass);
+    feed(SESSION, notification('permission_prompt'));
+    expect(tracker.get(SESSION)).toBeNull();
+  });
+
+  it('并行工具调用：只关掉已回执的那个，仍进行中的工具可正常识别权限确认', () => {
+    feed(
+      SESSION,
+      payload({ eventType: 'PreToolUse', toolName: 'Bash', toolInput: { command: 'a' }, raw: { tool_use_id: 'c1' } }),
+    );
+    feed(
+      SESSION,
+      payload({ eventType: 'PreToolUse', toolName: 'PowerShell', toolInput: { command: 'rm -rf x' }, raw: { tool_use_id: 'c2' } }),
+    );
+    feed(SESSION, payload({ eventType: 'PostToolUse', toolName: 'Bash', raw: { tool_use_id: 'c1' } }));
+    feed(SESSION, notification('permission_prompt'));
+    const entry = tracker.get(SESSION)!;
+    expect(entry.kind).toBe('permission');
+    expect(entry.questions[0]!.question).toContain('PowerShell');
   });
 
   it('permission 态：任何非 Notification 事件即清（对话框了结必有下文）', () => {

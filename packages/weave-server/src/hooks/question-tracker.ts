@@ -76,6 +76,8 @@ export class QuestionTracker {
   private readonly pending = new Map<string, PendingQuestionEntry>();
   /** 权限确认的上下文（最近一次 PreToolUse）：Notification 不带工具面，从这补。 */
   private readonly lastPreTool = new Map<string, { toolName: string; toolInput: unknown }>();
+  /** 进行中的工具调用（PreToolUse 已到、Post 未到）：permission_prompt 只认它。 */
+  private readonly openTools = new Map<string, Map<string, { toolName: string; toolInput: unknown }>>();
   /** 会话当前权限模式（最近一条带 raw.permission_mode 的事件）。 */
   private readonly permissionMode = new Map<string, string>();
   /** seedFromDb 重放期间不广播（重建不是新发生）。 */
@@ -134,9 +136,26 @@ export class QuestionTracker {
     const mode = permissionModeOf(payload.raw);
     if (mode) this.permissionMode.set(sessionId, mode);
 
+    if (payload.eventType === 'PostToolUse' || payload.eventType === 'PostToolUseFailure') {
+      this.closeOpenTool(sessionId, toolName, toolUseIdOf(payload.raw));
+    } else if (
+      payload.eventType === 'Stop' ||
+      payload.eventType === 'UserPromptSubmit' ||
+      payload.eventType === 'SessionEnd' ||
+      payload.eventType === 'StopFailure'
+    ) {
+      this.openTools.delete(sessionId);
+    }
+
     if (payload.eventType === 'PreToolUse') {
       if (toolName) {
         this.lastPreTool.set(sessionId, { toolName, toolInput: payload.toolInput });
+        let open = this.openTools.get(sessionId);
+        if (!open) {
+          open = new Map();
+          this.openTools.set(sessionId, open);
+        }
+        open.set(toolUseIdOf(payload.raw) ?? toolName, { toolName, toolInput: payload.toolInput });
       }
       if (toolName && spec.blockingTools.includes(toolName)) {
         const prev = this.pending.get(sessionId);
@@ -171,17 +190,23 @@ export class QuestionTracker {
         // 事件混入 → permission_prompt 覆盖 → 下一拍 PostToolUse 又把面清空，
         // 模态框还开着、待答面已没了）。
         if (this.pending.get(sessionId)?.kind === 'question') return;
-        // 判据② = lastPreTool 是阻塞工具：真权限对话框归属的是要批的那个工具
-        // （PreToolUse(PowerShell) → permission_prompt → PostToolUse(PowerShell)），
-        // 归属非阻塞工具，照常置位，不会被误吞。不要求 pending 里还是 question 态——
-        // daemon 重启重放（SEED_WINDOW 截窗）或中断摘面之后，噪声提醒一到就会把
-        // AskUserQuestion 的 JSON 预览当成工具参数盖上合成权限面（2026-11-11 实测：
-        // bypass 会话问答中途弹「Permission (bypass mode) + Yes/No」，真问答面被顶掉）。
-        const last = this.lastPreTool.get(sessionId);
-        if (last != null && spec.blockingTools.includes(last.toolName)) {
+        // 判据② = 有进行中的工具调用且其中没有阻塞工具：真权限对话框归属的是
+        // 要批的那个工具（PreToolUse(PowerShell) → permission_prompt → PostToolUse），
+        // 归属非阻塞工具，照常置位，不会被误吞。没有进行中的工具调用时到达的
+        // permission_prompt 是宿主自身弹框（如装插件/改全局配置后各会话弹的确认），
+        // 不是工具权限面，不能拿旧 lastPreTool 冒充（2026-12-24 实测多会话）。
+        const open = this.openTools.get(sessionId);
+        if (!open || open.size === 0) {
+          if (this.pending.get(sessionId)?.kind === 'permission') {
+            this.pending.delete(sessionId);
+            this.persistPending();
+            this.notifyChange();
+          }
           return;
         }
-        const ctx = this.lastPreTool.get(sessionId) ?? { toolName: null, toolInput: null };
+        const openTools = [...open.values()];
+        if (openTools.some((t) => spec.blockingTools.includes(t.toolName))) return;
+        const ctx = openTools.at(-1)!;
         this.pending.set(sessionId, {
           sessionId,
           harness: this.harnessOf(input.source),
@@ -382,11 +407,30 @@ export class QuestionTracker {
   forgetSession(sessionId: string): void {
     const had = this.pending.delete(sessionId);
     this.lastPreTool.delete(sessionId);
+    this.openTools.delete(sessionId);
     this.permissionMode.delete(sessionId);
     if (had) {
       this.persistPending();
       this.notifyChange();
     }
+  }
+
+  private closeOpenTool(sessionId: string, toolName: string | null, toolUseId: string | null): void {
+    const open = this.openTools.get(sessionId);
+    if (!open) return;
+    if (toolUseId && open.delete(toolUseId)) {
+      if (open.size === 0) this.openTools.delete(sessionId);
+      return;
+    }
+    if (toolName) {
+      for (const [key, tool] of open) {
+        if (tool.toolName === toolName) {
+          open.delete(key);
+          break;
+        }
+      }
+    }
+    if (open.size === 0) this.openTools.delete(sessionId);
   }
 
   private harnessOf(source: string): Harness {
@@ -406,4 +450,11 @@ function notificationTypeOf(raw: unknown): string | null {
   if (!raw || typeof raw !== 'object') return null;
   const type = (raw as { notification_type?: unknown }).notification_type;
   return typeof type === 'string' && type ? type : null;
+}
+
+/** raw.tool_use_id（Pre/Post 配对键）；缺失 = null。 */
+function toolUseIdOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = (raw as { tool_use_id?: unknown }).tool_use_id;
+  return typeof id === 'string' && id ? id : null;
 }

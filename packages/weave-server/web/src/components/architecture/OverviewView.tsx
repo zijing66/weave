@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import type { Harness } from '@weavecode/core/harness';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ArchitectureOverviewResponse, type ArchitectureStatusResponse } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
 import { useToast } from '@/components/Toast';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -16,6 +18,7 @@ import { HealthPanel } from './health/HealthPanel';
 import { AuditOutcomesPanel } from './health/AuditOutcomesPanel';
 import { RuntimeEvidencePanel } from './runtime/RuntimeEvidencePanel';
 import { useArchitectureProviders, architectureKeys } from './use-architecture-queries';
+import { projectMcpKey } from '@/components/app-shell/use-dashboard-data';
 
 function MetricCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -35,17 +38,30 @@ export function OverviewView({
   status,
   reindexing,
   onReindex,
+  mcpHarnesses,
 }: {
   projectId: number;
   overview: ArchitectureOverviewResponse;
   status?: ArchitectureStatusResponse | null;
   reindexing: boolean;
   onReindex: (mode: 'incremental' | 'full') => void;
+  mcpHarnesses: Harness[];
 }) {
   const t = useT();
   const { show } = useToast();
   const queryClient = useQueryClient();
   const [installing, setInstalling] = useState(false);
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const mcpQuery = useQuery({
+    queryKey: projectMcpKey(projectId),
+    queryFn: () => api.listMcp(projectId),
+    staleTime: 0,
+    retry: false,
+  });
+  const archMcpRows = (mcpQuery.data ?? []).filter((row) => row.key === 'weave-architecture' && row.scope === 'project');
+  const installedHarnesses = new Set(archMcpRows.map((row) => row.harness));
+  const mcpChecked = archMcpRows.length > 0;
+  const installedCount = mcpHarnesses.filter((harness) => installedHarnesses.has(harness)).length;
   const counts = overview.counts;
   const health = overview.health;
   const providersQuery = useArchitectureProviders(projectId);
@@ -70,6 +86,12 @@ export function OverviewView({
       .filter((c) => (c.status === 'missing' || c.status === 'incompatible' || c.status === 'error') && c.installCommand)
       .map((c) => c.language),
   )];
+  const reinstallLanguages = [...new Set(
+    providers
+      .filter((p) => p.source !== 'builtin' && recommended.some((option) => option.package === p.packageName))
+      .flatMap((p) => p.languages)
+      .filter((language) => recommended.some((option) => option.languages.includes(language))),
+  )];
   const projectLanguages = new Set(overview.languages.map((item) => item.language));
   const filesByLanguage = new Map(
     overview.languages.map((item) => [item.language.toLowerCase(), Number(item.files) || 0]),
@@ -90,13 +112,18 @@ export function OverviewView({
     }
   };
 
-  const installProviders = async (languages: string[]) => {
+  const installProviders = async (languages: string[], reinstall = false) => {
     if (languages.length === 0 || installing) return;
     setInstalling(true);
     try {
       const result = await api.installArchitectureProviders(projectId, languages);
       queryClient.setQueryData(architectureKeys.providers(projectId), result);
-      show('success', t('arch.provider.installed', { packages: (result.installResult?.installed ?? languages).join(', ') }));
+      show(
+        'success',
+        t(reinstall ? 'arch.provider.reinstalled' : 'arch.provider.installed', {
+          packages: (result.installResult?.installed ?? languages).join(', '),
+        }),
+      );
       void queryClient.invalidateQueries({ queryKey: ['architecture'] });
     } catch (e) {
       show('error', `${t('arch.provider.installFailed')}: ${e instanceof Error ? e.message : String(e)}`);
@@ -105,24 +132,105 @@ export function OverviewView({
     }
   };
 
+  const toggleArchitectureMcp = async (next: boolean) => {
+    if (mcpBusy) return;
+    if (next && mcpHarnesses.length === 0) return;
+    setMcpBusy(true);
+    try {
+      if (next) {
+        for (const harness of mcpHarnesses) {
+          if (!installedHarnesses.has(harness)) {
+            await api.installBuiltinMcp(projectId, 'weave-architecture', harness);
+          }
+        }
+      } else {
+        for (const row of archMcpRows) {
+          const res = await api.uninstall(projectId, {
+            category: 'mcp',
+            name: 'weave-architecture',
+            scope: 'project',
+            harness: row.harness,
+          });
+          if (!res.ok) {
+            const body = await res.text().catch(() => '');
+            let message = body;
+            try {
+              const parsed = JSON.parse(body) as { error?: unknown };
+              if (typeof parsed.error === 'string') message = parsed.error;
+            } catch {
+              /* non-JSON error body */
+            }
+            throw new Error(message || `HTTP ${res.status}`);
+          }
+        }
+      }
+      show('success', t(next ? 'arch.mcp.installed' : 'arch.mcp.removed'));
+    } catch (e) {
+      show('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setMcpBusy(false);
+      await queryClient.invalidateQueries({ queryKey: projectMcpKey(projectId) });
+      void queryClient.invalidateQueries({ queryKey: ['architecture'] });
+    }
+  };
+
+  const mcpStatus =
+    mcpHarnesses.length === 0
+      ? mcpChecked
+        ? t('arch.mcp.label')
+        : t('arch.mcp.unsupported')
+      : t('arch.mcp.status', { installed: installedCount, total: mcpHarnesses.length });
+  const mcpCard = (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('arch.mcp.title')}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex items-start gap-2">
+        <div className="pt-0.5">
+          <Switch
+            checked={mcpChecked}
+            disabled={mcpBusy || (mcpHarnesses.length === 0 && !mcpChecked)}
+            onChange={(next) => void toggleArchitectureMcp(next)}
+            title={t('arch.mcp.desc')}
+          />
+        </div>
+        <div className="min-w-0 space-y-1">
+          <div className="text-11 text-neutral-300">{t('arch.mcp.label')}</div>
+          <div className="text-10 text-neutral-500">{mcpBusy ? t('arch.provider.installing') : mcpStatus}</div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+
   const providerCard = (
     <Card>
       <CardHeader>
         <CardTitle>{t('arch.providers')}</CardTitle>
-        {missingInstallLanguages.length > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            disabled={installing}
-            onClick={() => void installProviders(missingInstallLanguages)}
-          >
-            {installing ? t('arch.provider.installing') : t('arch.provider.installAll')}
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          {missingInstallLanguages.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={installing}
+              onClick={() => void installProviders(missingInstallLanguages)}
+            >
+              {installing ? t('arch.provider.installing') : t('arch.provider.installAll')}
+            </Button>
+          )}
+          {reinstallLanguages.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={installing}
+              onClick={() => void installProviders(reinstallLanguages, true)}
+            >
+              {installing ? t('arch.provider.installing') : t('arch.provider.reinstallAll')}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => void rescan()}>
+            {t('arch.provider.rescan')}
           </Button>
-        )}
-        <Button size="sm" variant="ghost" className={missingInstallLanguages.length > 0 ? '' : 'ml-auto'} onClick={() => void rescan()}>
-          {t('arch.provider.rescan')}
-        </Button>
+        </div>
       </CardHeader>
       <CardContent className="space-y-2">
         {installDir && (
@@ -178,7 +286,9 @@ export function OverviewView({
                   <TableRow key={p.id}>
                     <TableCell className="break-all text-11">
                       <div className="font-medium text-neutral-200">{p.id}@{p.version}</div>
-                      <div className="truncate text-10 text-neutral-500" title={p.packageDisplayPath}>{p.packageDisplayPath}</div>
+                      {p.packageDisplayPath && (
+                        <div className="truncate text-10 text-neutral-500" title={p.packageDisplayPath}>{p.packageDisplayPath}</div>
+                      )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       <Badge variant={p.status === 'available' ? 'skill' : p.status === 'degraded' ? 'warning' : 'other'}>{p.status}</Badge>
@@ -274,6 +384,7 @@ export function OverviewView({
           disabled={!hasUsableProvider}
           providerRequired={!hasUsableProvider}
         />
+        {mcpCard}
         {providerCard}
       </div>
     );
@@ -325,6 +436,8 @@ export function OverviewView({
           ))}
         </div>
       )}
+
+      {mcpCard}
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-5">
         <MetricCard label={t('arch.metric.files')} value={formatMetricValue(counts.files)} />

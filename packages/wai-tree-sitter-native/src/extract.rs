@@ -74,6 +74,8 @@ pub struct ProviderEdge {
     pub resolution: &'static str,
     pub origin: &'static str,
     pub analysis_level: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Value>,
     pub evidence: Evidence,
 }
 
@@ -492,7 +494,7 @@ fn extract_import_specifiers(spec: &LanguageSpec, node_text: &str) -> Vec<String
     generic_import_specifiers(trimmed)
 }
 
-fn extract_call_name(node: Node<'_>, source: &str) -> Option<String> {
+fn extract_call_target(node: Node<'_>, source: &str) -> Option<(String, bool)> {
     let callee = node
         .child_by_field_name("function")
         .or_else(|| node.child_by_field_name("callee"))
@@ -506,6 +508,7 @@ fn extract_call_name(node: Node<'_>, source: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
+    let qualified = raw.contains('.') || raw.contains(':') || raw.contains("->");
     let last = raw
         .split(|c| c == '.' || c == '(' || c == ':')
         .filter(|part| !part.is_empty())
@@ -516,7 +519,15 @@ fn extract_call_name(node: Node<'_>, source: &str) -> Option<String> {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$' || (*c as u32) >= 0x80)
         .collect();
     let cleaned = slice_utf16(&cleaned, 512);
-    if cleaned.is_empty() { None } else { Some(cleaned) }
+    if cleaned.is_empty() {
+        return None;
+    }
+    let name = if qualified {
+        raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        cleaned
+    };
+    Some((slice_utf16(&name, 512), qualified))
 }
 
 pub fn extract_file(
@@ -597,7 +608,7 @@ pub fn extract_file(
                             kind,
                             name: slice_utf16(&name, 512),
                             qualified_name: slice_utf16(&qualified_name, 1024),
-                            container: container.map(|parent| slice_utf16(&parent.name, 512)),
+                            container: container.map(|parent| slice_utf16(&parent.qualified_name, 512)),
                             parent_symbol_key: container.map(|parent| parent.key.clone()),
                             exported,
                             span,
@@ -628,12 +639,13 @@ pub fn extract_file(
                     resolution: "unresolved",
                     origin: "ast",
                     analysis_level: "syntax",
+                    metadata: None,
                     evidence: Evidence { file: file.to_string(), line, column },
                 });
             }
         }
         if contains(spec.call, node.kind()) && !is_import_node && edges.len() < MAX_EDGES_PER_FILE {
-            if let Some(name) = extract_call_name(node, source) {
+            if let Some((name, qualified)) = extract_call_target(node, source) {
                 let (line, column) = lines.line_col(source, node.start_byte());
                 edges.push(ProviderEdge {
                     relation: "calls",
@@ -645,6 +657,33 @@ pub fn extract_file(
                     resolution: "unresolved",
                     origin: "ast",
                     analysis_level: "syntax",
+                    metadata: if qualified {
+                        Some(serde_json::json!({ "qualifiedCallee": true }))
+                    } else {
+                        None
+                    },
+                    evidence: Evidence { file: file.to_string(), line, column },
+                });
+            }
+        }
+        if contains(spec.instantiate, node.kind()) && !is_import_node && edges.len() < MAX_EDGES_PER_FILE {
+            if let Some((name, qualified)) = extract_call_target(node, source) {
+                let (line, column) = lines.line_col(source, node.start_byte());
+                edges.push(ProviderEdge {
+                    relation: "instantiates",
+                    from: EdgeFrom {
+                        file: file.to_string(),
+                        symbol_key: Some(container_ref.map(|c| c.key.clone()).unwrap_or_else(|| module_key.to_string())),
+                    },
+                    to: EdgeTo { file: None, symbol_key: None, r#ref: Some(name) },
+                    resolution: "unresolved",
+                    origin: "ast",
+                    analysis_level: "syntax",
+                    metadata: if qualified {
+                        Some(serde_json::json!({ "qualifiedCallee": true }))
+                    } else {
+                        None
+                    },
                     evidence: Evidence { file: file.to_string(), line, column },
                 });
             }

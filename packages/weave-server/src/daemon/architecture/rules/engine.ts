@@ -42,6 +42,19 @@ export interface CheckResponse {
   notApplicableRuleIds: string[];
 }
 
+const EVALUABLE_KINDS = new Set<string>([
+  'import-boundary',
+  'import-type-only',
+  'string-literal-pattern',
+  'harness-branch',
+  'file-metric',
+  'structure-check',
+]);
+
+function isEvaluableRule(rule: ArchitectureRule): boolean {
+  return rule.mode === 'deterministic' && EVALUABLE_KINDS.has(rule.condition.kind);
+}
+
 function modulesForFiles(modules: ArchitectureModule[], files: string[]): string[] {
   const out: string[] = [];
   for (const m of modules) {
@@ -69,11 +82,6 @@ export async function runArchitectureCheck(
   req: CheckRequest = {},
 ): Promise<CheckResponse> {
   const rulesResult = await knowledge.listRules({ status: 'approved' });
-  const modulesResult = await knowledge.listModules('approved');
-  const exceptionsResult = await knowledge.listExceptions();
-  const facts = loadRuleFacts(db, projectId, projectRoot, snapshotId);
-  const modules = modulesResult.items;
-  const exceptions = exceptionsResult.items;
   const selectedRules = rulesResult.items
     .filter((r) => r.mode === 'deterministic')
     .filter((r) => !req.ruleIds?.length || req.ruleIds.includes(r.id));
@@ -90,8 +98,30 @@ export async function runArchitectureCheck(
     suppressedByException: [],
     notApplicableRuleIds: [],
   };
+  if (selectedRules.length === 0) return response;
+
+  let facts: RuleFacts | null = null;
+  let context: { modules: ArchitectureModule[]; exceptions: ArchitectureException[] } | null = null;
+  const ensureContext = async () => {
+    if (!context) {
+      const [modulesResult, exceptionsResult] = await Promise.all([
+        knowledge.listModules('approved'),
+        knowledge.listExceptions(),
+      ]);
+      context = { modules: modulesResult.items, exceptions: exceptionsResult.items };
+    }
+    return context;
+  };
 
   for (const rule of selectedRules) {
+    if (!isEvaluableRule(rule)) {
+      response.notApplicableRuleIds.push(rule.id);
+      continue;
+    }
+    if (!facts) {
+      // Edge rule handlers only inspect import/export edges.
+      facts = loadRuleFacts(db, projectId, projectRoot, snapshotId, { edgeRelations: ['imports', 'exports'] });
+    }
     const evaluation = await evaluateRule(rule, facts);
     if (evaluation.status === 'not-applicable' && evaluation.findings.length === 0) {
       response.notApplicableRuleIds.push(rule.id);
@@ -107,6 +137,7 @@ export async function runArchitectureCheck(
       response.status = 'partial';
     }
     for (const finding of evaluation.findings) {
+      const { modules, exceptions } = await ensureContext();
       const ruleModules = modulesForFiles(modules, finding.files);
       if (!inScope(finding, ruleModules, req.scope)) continue;
       const matchedException = findActiveException(

@@ -424,6 +424,14 @@ describe('architecture service pipeline and routes', () => {
     const overview = await callRoute(deps, 'GET', `/projects/${projectId}/architecture/overview`);
     expect(overview.status).toBe(200);
     expect(overview.body.indexed).toBe(true);
+    const overviewProviders = overview.body.providers as Array<Record<string, unknown>>;
+    expect(overviewProviders.find((p) => p.id === 'builtin-document')).toMatchObject({
+      source: 'builtin',
+      status: 'available',
+      languages: ['markdown'],
+      extensions: ['.md', '.mdx'],
+    });
+    expect(overviewProviders.every((p) => !('manifestPath' in p) && !('capabilities' in p) && !('checksum' in p))).toBe(true);
 
     const badLimit = await callRoute(deps, 'GET', `/projects/${projectId}/architecture/snapshots?limit=abc`);
     expect(badLimit.status).toBe(400);

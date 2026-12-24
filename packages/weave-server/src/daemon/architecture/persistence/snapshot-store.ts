@@ -603,7 +603,7 @@ export class ArchitectureSnapshotStore {
         ? this.prep(
             `UPDATE edges SET to_symbol_key = NULL, resolution_status = 'unresolved', confidence = MIN(confidence, 0.4),
                metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.staleTargetRemoved', 1)
-             WHERE snapshot_id = ? AND resolution_status = 'resolved'
+             WHERE snapshot_id = ? AND resolution_status IN ('resolved', 'partially-resolved')
                AND to_symbol_key IN (SELECT value FROM json_each(?))
                AND NOT EXISTS (
                  SELECT 1 FROM symbols s WHERE s.snapshot_id = edges.snapshot_id AND s.stable_symbol_key = edges.to_symbol_key
@@ -612,7 +612,7 @@ export class ArchitectureSnapshotStore {
         : this.prep(
             `UPDATE edges SET to_symbol_key = NULL, resolution_status = 'unresolved', confidence = MIN(confidence, 0.4),
                metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.staleTargetRemoved', 1)
-             WHERE snapshot_id = ? AND resolution_status = 'resolved'
+             WHERE snapshot_id = ? AND resolution_status IN ('resolved', 'partially-resolved')
                AND to_symbol_key IS NOT NULL
                AND NOT EXISTS (
                  SELECT 1 FROM symbols s WHERE s.snapshot_id = edges.snapshot_id AND s.stable_symbol_key = edges.to_symbol_key

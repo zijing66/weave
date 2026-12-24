@@ -403,6 +403,60 @@ describe('deterministic contract engine', () => {
       opened.close();
     }
   }, 20_000);
+
+  it('short-circuits before loading facts when no approved deterministic rule applies', async () => {
+    const root = fixtureProject();
+    write(root, 'src/a.ts', 'export const a = 1;\n');
+    const service = new KnowledgeService(root, 1);
+    const { opened, result } = await buildFixtureSnapshot(root);
+    try {
+      const missingRoot = path.join(root, 'missing-root');
+      const check = await runArchitectureCheck(service, opened.db, 1, missingRoot, result.snapshotId);
+      expect(check).toEqual({
+        projectId: 1,
+        snapshotId: result.snapshotId,
+        workspaceId: 'baseline',
+        evaluatedRuleIds: [],
+        status: 'completed',
+        violations: [],
+        observations: [],
+        insufficientEvidence: [],
+        suppressedByException: [],
+        notApplicableRuleIds: [],
+      });
+
+      await approveRule(service, baseRule({ id: 'test.approved' }));
+      const filtered = await runArchitectureCheck(service, opened.db, 1, missingRoot, result.snapshotId, {
+        ruleIds: ['does-not-exist'],
+      });
+      expect(filtered.evaluatedRuleIds).toEqual([]);
+      expect(filtered.notApplicableRuleIds).toEqual([]);
+    } finally {
+      opened.close();
+    }
+  }, 20_000);
+
+  it('evaluates file-metric rules from lazy snapshot facts', async () => {
+    const root = fixtureProject();
+    write(root, 'src/big.ts', 'export function a() { return 1; }\nexport function b() { return 2; }\nexport function c() { return 3; }\nexport function d() { return 4; }\n');
+    write(root, 'src/small.ts', 'export const x = 1;\n');
+    const service = new KnowledgeService(root, 1);
+    await approveRule(
+      service,
+      baseRule({
+        id: 'test.symbol-metric',
+        condition: { kind: 'file-metric', pathGlobs: ['src/**/*.ts'], metric: 'symbols', op: '>', value: 2 },
+      }),
+    );
+    const { opened, result } = await buildFixtureSnapshot(root);
+    try {
+      const check = await runArchitectureCheck(service, opened.db, 1, root, result.snapshotId);
+      expect(check.violations.map((v) => v.subjectRef)).toContain('file:src/big.ts');
+      expect(check.violations.map((v) => v.subjectRef)).not.toContain('file:src/small.ts');
+    } finally {
+      opened.close();
+    }
+  }, 20_000);
 });
 
 describe('seed rules and repository YAML', () => {

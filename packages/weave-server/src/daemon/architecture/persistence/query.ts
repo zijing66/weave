@@ -132,26 +132,53 @@ export function searchSymbols(
     args.push(params.kind);
   }
   const cursor = decodeCursor(params.cursor);
-  if (cursor && typeof cursor.file === 'string' && typeof cursor.key === 'string' && typeof cursor.line === 'number') {
-    clauses.push(
-      `(${prefix}file_path > ? OR (${prefix}file_path = ? AND ${prefix}start_line > ?) OR (${prefix}file_path = ? AND ${prefix}start_line = ? AND ${prefix}stable_symbol_key > ?))`,
-    );
-    args.push(cursor.file, cursor.file, cursor.line, cursor.file, cursor.line, cursor.key);
-  }
   const from = useFts ? 'symbols_fts JOIN symbols s ON s.rowid = symbols_fts.rowid' : 'symbols';
+  const rankExpr = `CASE WHEN ${prefix}name = ? THEN 0 WHEN ${prefix}qualified_name = ? THEN 1 ELSE 2 END`;
+  const outerClauses: string[] = [];
+  const outerArgs: Array<string | number> = [];
+  if (cursor && typeof cursor.file === 'string' && typeof cursor.key === 'string' && typeof cursor.line === 'number') {
+    if (typeof cursor.rank === 'number') {
+      outerClauses.push(
+        '(_rank > ? OR (_rank = ? AND (file_path > ? OR (file_path = ? AND start_line > ?) OR (file_path = ? AND start_line = ? AND stable_symbol_key > ?))))',
+      );
+      outerArgs.push(
+        cursor.rank,
+        cursor.rank,
+        cursor.file,
+        cursor.file,
+        cursor.line,
+        cursor.file,
+        cursor.line,
+        cursor.key,
+      );
+    } else {
+      outerClauses.push(
+        '(file_path > ? OR (file_path = ? AND start_line > ?) OR (file_path = ? AND start_line = ? AND stable_symbol_key > ?))',
+      );
+      outerArgs.push(cursor.file, cursor.file, cursor.line, cursor.file, cursor.line, cursor.key);
+    }
+  }
+  const where = outerClauses.length > 0 ? ` WHERE ${outerClauses.join(' AND ')}` : '';
   const rows = db
     .prepare(
-      `SELECT ${useFts ? 's.*' : '*'} FROM ${from} WHERE ${clauses.join(' AND ')}
-       ORDER BY ${prefix}file_path ASC, ${prefix}start_line ASC, ${prefix}stable_symbol_key ASC LIMIT ?`,
+      `SELECT * FROM (
+         SELECT ${useFts ? 's.*' : '*'}, ${rankExpr} AS _rank
+         FROM ${from} WHERE ${clauses.join(' AND ')}
+       ) sub${where}
+       ORDER BY _rank ASC, file_path ASC, start_line ASC, stable_symbol_key ASC LIMIT ?`,
     )
-    .all(...args, params.limit + 1) as unknown as SymbolRow[];
+    .all(params.query, params.query, ...args, ...outerArgs, params.limit + 1) as unknown as Array<
+    SymbolRow & { _rank?: number }
+  >;
   const page = rows.slice(0, params.limit);
+  const last = page[page.length - 1];
   const nextCursor =
-    rows.length > params.limit && page.length > 0
+    rows.length > params.limit && last
       ? encodeCursor({
-          file: page[page.length - 1]!.file_path,
-          line: page[page.length - 1]!.start_line,
-          key: page[page.length - 1]!.stable_symbol_key,
+          ...(typeof last._rank === 'number' ? { rank: last._rank } : {}),
+          file: last.file_path,
+          line: last.start_line,
+          key: last.stable_symbol_key,
         })
       : null;
   return { items: page.map(toSymbolItem), nextCursor };

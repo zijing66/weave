@@ -13,7 +13,7 @@ import {
   snapshotSummary,
 } from '../persistence/query.js';
 import { discoverProviders, projectProviderCoverage, providerInstallPrefixDisplay } from '../providers/discovery.js';
-import { RECOMMENDED_PROVIDER_PACKAGE } from '@weavecode/core';
+import { RECOMMENDED_PROVIDER_PACKAGE, type ProviderDiagnostic } from '@weavecode/core';
 import { scanProjectFiles } from '../baseline/scan-files.js';
 import { languageOf } from '../index/discover.js';
 import { providerInstallMode } from '../providers/installer.js';
@@ -62,6 +62,22 @@ function parseReasons(row: SnapshotRow | null | undefined): string[] {
 
 function providerCoverage(discovery: { coverage: Parameters<typeof projectProviderCoverage>[0] }, languages: readonly string[] = []): unknown[] {
   return projectProviderCoverage(discovery.coverage, languages);
+}
+
+function overviewProviders(providers: readonly ProviderDiagnostic[]): Array<Record<string, unknown>> {
+  return providers.map((p) => ({
+    id: p.id,
+    packageName: p.packageName,
+    version: p.version,
+    source: p.source,
+    status: p.status,
+    reasons: p.reasons,
+    languages: p.languages,
+    extensions: p.extensions,
+    analysisLevel: p.analysisLevel,
+    ...(p.lastError !== undefined ? { lastError: p.lastError } : {}),
+    ...(p.shadowed !== undefined ? { shadowed: p.shadowed } : {}),
+  }));
 }
 
 function snapshotProjectLanguages(db: ProjectEntry['db'], snapshotId: string | null | undefined): string[] {
@@ -488,7 +504,7 @@ export class QueryOps {
         active ? languages.map((item) => item.language) : detectedLanguages,
       ),
       languages,
-      providers: discovery.providers,
+      providers: overviewProviders(discovery.providers),
       health: {
         cycleCount: metricValue('circular-dependency'),
         violationCount,

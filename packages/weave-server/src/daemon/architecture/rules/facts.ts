@@ -44,84 +44,150 @@ export interface RuleFacts {
 
 const MAX_SOURCE_BYTES = 1_048_576;
 
-export function loadRuleFacts(db: DatabaseSync, projectId: number, projectRoot: string, snapshotId: string): RuleFacts {
-  const files = (
-    db
-      .prepare(
-        `SELECT sf.file_path, sf.language, sf.file_status, sf.blob_hash, sf.size_bytes, sf.line_count,
-                (SELECT COUNT(*) FROM symbols s WHERE s.snapshot_id = sf.snapshot_id AND s.file_path = sf.file_path) AS symbol_count
-         FROM snapshot_files sf WHERE sf.snapshot_id = ?`,
-      )
-      .all(snapshotId) as Array<{
-      file_path: string;
-      language: string | null;
-      file_status: string;
-      blob_hash: string;
-      size_bytes: number;
-      line_count: number | null;
-      symbol_count: number;
-    }>
-  ).map((r) => ({
-    file: r.file_path,
-    language: r.language,
-    status: r.file_status,
-    blobHash: r.blob_hash,
-    sizeBytes: Number(r.size_bytes),
-    lineCount: r.line_count === null ? null : Number(r.line_count),
-    symbolCount: Number(r.symbol_count),
-  }));
-  const edges = (
-    db
-      .prepare(
-        `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.type_only,
-                e.re_export, e.resolution_status, e.origin, e.metadata_json, e.evidence_id,
-                fs.file_path AS from_file, ts.file_path AS to_file,
-                ev.analysis_level, ev.evidence_location
-         FROM edges e
-         LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-         LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-         LEFT JOIN evidence ev ON ev.snapshot_id = e.snapshot_id AND ev.evidence_id = e.evidence_id
-         WHERE e.snapshot_id = ?`,
-      )
-      .all(snapshotId) as Array<Record<string, unknown>>
-  )
-    .filter((r) => typeof r.from_file === 'string')
-    .map((r) => ({
-      edgeKey: String(r.edge_key),
-      fromFile: String(r.from_file),
-      fromSymbolKey: String(r.from_symbol_key),
-      toFile: typeof r.to_file === 'string' ? r.to_file : null,
-      toRef: typeof r.to_ref === 'string' ? r.to_ref : null,
-      relation: String(r.relation),
-      typeOnly: Number(r.type_only) === 1,
-      reExport: Number(r.re_export) === 1,
-      resolutionStatus: String(r.resolution_status),
-      analysisLevel: typeof r.analysis_level === 'string' ? (r.analysis_level as AnalysisLevel) : null,
-      origin: String(r.origin),
-      evidenceKey: typeof r.evidence_id === 'string' ? r.evidence_id : null,
-      location: typeof r.evidence_location === 'string' ? r.evidence_location : null,
-      metadata: typeof r.metadata_json === 'string' ? safeJson(r.metadata_json) : null,
-    }));
+export interface LoadRuleFactsOptions {
+  edgeRelations?: readonly string[];
+}
 
-  const fileByPath = new Map(files.map((f) => [f.file, f]));
+export function loadRuleFacts(
+  db: DatabaseSync,
+  projectId: number,
+  projectRoot: string,
+  snapshotId: string,
+  opts: LoadRuleFactsOptions = {},
+): RuleFacts {
+  const metaRows = db
+    .prepare(
+      `SELECT file_path, language, file_status, blob_hash, size_bytes, line_count
+       FROM snapshot_files WHERE snapshot_id = ?`,
+    )
+    .all(snapshotId) as Array<{
+    file_path: string;
+    language: string | null;
+    file_status: string;
+    blob_hash: string;
+    size_bytes: number;
+    line_count: number | null;
+  }>;
+  const metaByPath = new Map(metaRows.map((r) => [r.file_path, r]));
+  let filesCache: SnapshotFactFile[] | null = null;
+  let edgesCache: SnapshotFactEdge[] | null = null;
+  let symbolsByFile: Map<string, string[]> | null = null;
+  let symbolFileByKey: Map<string, string> | null = null;
+
+  const loadSymbols = () => {
+    if (symbolFileByKey && symbolsByFile) return;
+    const symbols = db
+      .prepare('SELECT stable_symbol_key, file_path FROM symbols WHERE snapshot_id = ?')
+      .all(snapshotId) as Array<{ stable_symbol_key: string; file_path: string }>;
+    const byFile = new Map<string, string[]>();
+    const fileByKey = new Map<string, string>();
+    for (const s of symbols) {
+      fileByKey.set(s.stable_symbol_key, s.file_path);
+      const arr = byFile.get(s.file_path) ?? [];
+      arr.push(s.stable_symbol_key);
+      byFile.set(s.file_path, arr);
+    }
+    symbolsByFile = byFile;
+    symbolFileByKey = fileByKey;
+  };
+
+  const getFiles = (): SnapshotFactFile[] => {
+    if (filesCache) return filesCache;
+    const counts = new Map<string, number>();
+    const rows = db
+      .prepare('SELECT file_path, COUNT(*) AS n FROM symbols WHERE snapshot_id = ? GROUP BY file_path')
+      .all(snapshotId) as Array<{ file_path: string; n: number }>;
+    for (const r of rows) counts.set(r.file_path, Number(r.n));
+    filesCache = metaRows.map((r) => ({
+      file: r.file_path,
+      language: r.language,
+      status: r.file_status,
+      blobHash: r.blob_hash,
+      sizeBytes: Number(r.size_bytes),
+      lineCount: r.line_count === null ? null : Number(r.line_count),
+      symbolCount: counts.get(r.file_path) ?? 0,
+    }));
+    return filesCache;
+  };
+
+  const getEdges = (): SnapshotFactEdge[] => {
+    if (edgesCache) return edgesCache;
+    const relations = opts.edgeRelations;
+    if (relations && relations.length === 0) {
+      edgesCache = [];
+      return edgesCache;
+    }
+    const relFilter = relations ? ` AND relation IN (${relations.map(() => '?').join(', ')})` : '';
+    const edgeParams: Array<string> = relations ? [snapshotId, ...relations] : [snapshotId];
+    const rows = db
+      .prepare(
+        `SELECT edge_key, from_symbol_key, to_symbol_key, to_ref, relation, type_only,
+                re_export, resolution_status, origin, metadata_json, evidence_id
+         FROM edges WHERE snapshot_id = ?${relFilter}`,
+      )
+      .all(...edgeParams) as Array<Record<string, unknown>>;
+    if (rows.length === 0) {
+      edgesCache = [];
+      return edgesCache;
+    }
+    const evidenceRows = relations
+      ? (db
+          .prepare(
+            `SELECT evidence_id, analysis_level, evidence_location FROM evidence
+             WHERE snapshot_id = ? AND evidence_id IN (
+               SELECT evidence_id FROM edges WHERE snapshot_id = ? AND evidence_id IS NOT NULL${relFilter}
+             )`,
+          )
+          .all(snapshotId, snapshotId, ...relations) as Array<Record<string, unknown>>)
+      : (db
+          .prepare('SELECT evidence_id, analysis_level, evidence_location FROM evidence WHERE snapshot_id = ?')
+          .all(snapshotId) as Array<Record<string, unknown>>);
+    const evidenceByKey = new Map<string, { level: AnalysisLevel | null; location: string | null }>();
+    for (const ev of evidenceRows) {
+      evidenceByKey.set(String(ev.evidence_id), {
+        level: typeof ev.analysis_level === 'string' ? (ev.analysis_level as AnalysisLevel) : null,
+        location: typeof ev.evidence_location === 'string' ? ev.evidence_location : null,
+      });
+    }
+    loadSymbols();
+    const symbolFiles = symbolFileByKey!;
+    edgesCache = [];
+    for (const r of rows) {
+      const fromFile = symbolFiles.get(String(r.from_symbol_key));
+      if (typeof fromFile !== 'string') continue;
+      const toKey = typeof r.to_symbol_key === 'string' ? r.to_symbol_key : null;
+      const toFile = toKey === null ? null : symbolFiles.get(toKey) ?? null;
+      const evidenceKey = typeof r.evidence_id === 'string' ? r.evidence_id : null;
+      const evidence = evidenceKey !== null ? evidenceByKey.get(evidenceKey) : undefined;
+      edgesCache.push({
+        edgeKey: String(r.edge_key),
+        fromFile,
+        fromSymbolKey: String(r.from_symbol_key),
+        toFile,
+        toRef: typeof r.to_ref === 'string' ? r.to_ref : null,
+        relation: String(r.relation),
+        typeOnly: Number(r.type_only) === 1,
+        reExport: Number(r.re_export) === 1,
+        resolutionStatus: String(r.resolution_status),
+        analysisLevel: evidence?.level ?? null,
+        origin: String(r.origin),
+        evidenceKey,
+        location: evidence?.location ?? null,
+        metadata: typeof r.metadata_json === 'string' ? safeJson(r.metadata_json) : null,
+      });
+    }
+    return edgesCache;
+  };
+
   const sourceCache = new Map<string, Promise<string | null>>();
-  const symbols = db
-    .prepare('SELECT stable_symbol_key, file_path FROM symbols WHERE snapshot_id = ?')
-    .all(snapshotId) as Array<{ stable_symbol_key: string; file_path: string }>;
-  const symbolsByFile = new Map<string, string[]>();
-  for (const s of symbols) {
-    const arr = symbolsByFile.get(s.file_path) ?? [];
-    arr.push(s.stable_symbol_key);
-    symbolsByFile.set(s.file_path, arr);
-  }
   const rootReal = realpathSync(projectRoot);
 
   const readSource = (file: string): Promise<string | null> => {
     const cached = sourceCache.get(file);
     if (cached) return cached;
     const p = (async () => {
-      const meta = fileByPath.get(file);
-      if (!meta || meta.status !== 'present' || meta.sizeBytes > MAX_SOURCE_BYTES) return null;
+      const meta = metaByPath.get(file);
+      if (!meta || meta.file_status !== 'present' || Number(meta.size_bytes) > MAX_SOURCE_BYTES) return null;
       const abs = path.resolve(rootReal, file);
       if (!isInsideRoot(abs, rootReal)) return null;
       try {
@@ -139,10 +205,17 @@ export function loadRuleFacts(db: DatabaseSync, projectId: number, projectRoot: 
     projectId,
     snapshotId,
     projectRoot: rootReal,
-    files,
-    edges,
+    get files() {
+      return getFiles();
+    },
+    get edges() {
+      return getEdges();
+    },
     readSource,
-    symbolsForFile: (file) => symbolsByFile.get(file) ?? [],
+    symbolsForFile: (file) => {
+      loadSymbols();
+      return symbolsByFile!.get(file) ?? [];
+    },
   };
 }
 

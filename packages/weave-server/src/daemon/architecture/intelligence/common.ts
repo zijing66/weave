@@ -18,6 +18,15 @@ export interface EdgeRow {
   to_file: string | null;
   from_level: string | null;
   to_level: string | null;
+  evidence_location?: string | null;
+}
+
+export function isTestPath(file: string): boolean {
+  return /(^|\/)(__tests__\/|.*\.(test|spec)\.[cm]?[jt]sx?$)/.test(file);
+}
+
+export function testStem(file: string): string {
+  return file.replace(/\.(test|spec)\.[cm]?[jt]sx?$/, '').replace(/^(.+)\/__tests__\//, '$1/');
 }
 
 export function normalizeRelPath(raw: string): string {
@@ -54,23 +63,6 @@ export function edgeLevel(row: EdgeRow): AnalysisLevel | null {
     : null;
 }
 
-export function loadEdges(db: DatabaseSync, snapshotId: string, limit = 200_000): EdgeRow[] {
-  return db
-    .prepare(
-      `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
-              e.resolution_status, e.evidence_id,
-              fs.file_path AS from_file, ts.file_path AS to_file,
-              fs.analysis_level AS from_level, ts.analysis_level AS to_level
-       FROM edges e
-       LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-       WHERE e.snapshot_id = ?
-       ORDER BY e.edge_key ASC
-       LIMIT ?`,
-    )
-    .all(snapshotId, limit) as unknown as EdgeRow[];
-}
-
 export interface EdgeMatchFilter {
   fromSymbolKeys?: string[];
   toSymbolKeys?: string[];
@@ -100,10 +92,12 @@ export function loadEdgesFor(db: DatabaseSync, snapshotId: string, filter: EdgeM
   const select = `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
               e.resolution_status, e.evidence_id,
               fs.file_path AS from_file, ts.file_path AS to_file,
-              fs.analysis_level AS from_level, ts.analysis_level AS to_level
+              fs.analysis_level AS from_level, ts.analysis_level AS to_level,
+              ev.evidence_location AS evidence_location
        FROM edges e
        LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key`;
+       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+       LEFT JOIN evidence ev ON ev.snapshot_id = e.snapshot_id AND ev.evidence_id = e.evidence_id`;
   const add = (column: string, values: string[]): void => {
     if (values.length === 0) return;
     const unique = [...new Set(values)];
@@ -127,21 +121,97 @@ export function loadEdgesFor(db: DatabaseSync, snapshotId: string, filter: EdgeM
   return [...out.values()].sort((a, b) => a.edge_key.localeCompare(b.edge_key));
 }
 
-export function loadUnresolvedEdges(db: DatabaseSync, snapshotId: string, excludeDocumentation = false): EdgeRow[] {
-  const docClause = excludeDocumentation ? " AND COALESCE(e.origin, '') <> 'documentation'" : '';
-  return db
+const UNRESOLVED_PREFILTER_STEM_LIMIT = 32;
+
+export function loadUnresolvedEdgesTargetingFiles(
+  db: DatabaseSync,
+  snapshotId: string,
+  files: readonly string[],
+  excludeDocumentation = false,
+): EdgeRow[] {
+  const uniqueFiles = [...new Set(files)];
+  if (uniqueFiles.length === 0) return [];
+  const inputFiles = new Set(uniqueFiles);
+  const stems = new Set(uniqueFiles.map((f) => f.replace(/\.[^./]+$/, '').split('/').pop() ?? f));
+  const suffixes = new Set<string>();
+  for (const file of uniqueFiles) {
+    for (let i = file.indexOf('/'); i !== -1; i = file.indexOf('/', i + 1)) {
+      suffixes.add(file.slice(i + 1));
+    }
+  }
+  const docClause = excludeDocumentation ? " AND COALESCE(u.origin, '') <> 'documentation'" : '';
+  const params: Array<string | number> = [snapshotId];
+  let prefilter = '';
+  const stemList = [...stems];
+  if (stemList.length <= UNRESOLVED_PREFILTER_STEM_LIMIT) {
+    const normalizedRef = "CASE WHEN substr(u.to_ref, 1, 2) = './' THEN substr(u.to_ref, 3) ELSE u.to_ref END";
+    const haystack = `/${uniqueFiles.join('//')}/`;
+    const stemClauses = stemList.map(() => `${normalizedRef} = ? OR substr(${normalizedRef}, ?) = ?`);
+    prefilter = ` AND (instr(?, '/' || u.to_ref || '/') > 0 OR instr(?, '/' || ${normalizedRef} || '/') > 0${stemClauses.length > 0 ? ` OR ${stemClauses.join(' OR ')}` : ''})`;
+    params.push(haystack, haystack);
+    for (const stem of stemList) params.push(stem, -(stem.length + 1), `/${stem}`);
+  }
+  const rows = db
     .prepare(
-      `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
-              e.resolution_status, e.evidence_id,
-              fs.file_path AS from_file, ts.file_path AS to_file,
-              fs.analysis_level AS from_level, ts.analysis_level AS to_level
-       FROM edges e
-       LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-       WHERE e.snapshot_id = ? AND e.resolution_status <> 'resolved' AND e.to_ref IS NOT NULL${docClause}
-       ORDER BY e.edge_key ASC`,
+      `SELECT u.edge_key, u.from_symbol_key, u.to_ref, u.relation, u.origin, u.confidence,
+              u.resolution_status, u.evidence_id
+       FROM edges u INDEXED BY idx_edges_unresolved
+       WHERE u.snapshot_id = ? AND u.resolution_status <> 'resolved' AND u.to_ref IS NOT NULL${docClause}${prefilter}`,
     )
-    .all(snapshotId) as unknown as EdgeRow[];
+    .all(...params) as unknown as Array<{
+    edge_key: string;
+    from_symbol_key: string;
+    to_ref: string;
+    relation: string;
+    origin: string | null;
+    confidence: number;
+    resolution_status: ResolutionStatus;
+    evidence_id: string | null;
+  }>;
+  const matched = rows.filter((row) => {
+    const normalized = row.to_ref.replace(/^\.\//, '');
+    return inputFiles.has(row.to_ref) ||
+      suffixes.has(normalized) ||
+      stems.has(normalized.split('/').pop() ?? '');
+  });
+  if (matched.length === 0) return [];
+  const symbols = new Map<string, { file_path: string; analysis_level: string }>();
+  const symbolKeys = [...new Set(matched.map((row) => row.from_symbol_key))];
+  for (let i = 0; i < symbolKeys.length; i += 300) {
+    const chunk = symbolKeys.slice(i, i + 300);
+    const placeholders = chunk.map(() => '?').join(',');
+    const symbolRows = db
+      .prepare(
+        `SELECT stable_symbol_key, file_path, analysis_level
+         FROM symbols WHERE snapshot_id = ? AND stable_symbol_key IN (${placeholders})`,
+      )
+      .all(snapshotId, ...chunk) as unknown as Array<{
+      stable_symbol_key: string;
+      file_path: string;
+      analysis_level: string;
+    }>;
+    for (const symbol of symbolRows) symbols.set(symbol.stable_symbol_key, symbol);
+  }
+  return matched
+    .map((row): EdgeRow => {
+      const symbol = symbols.get(row.from_symbol_key);
+      return {
+        edge_key: row.edge_key,
+        from_symbol_key: row.from_symbol_key,
+        to_symbol_key: null,
+        to_ref: row.to_ref,
+        relation: row.relation,
+        origin: row.origin,
+        confidence: row.confidence,
+        resolution_status: row.resolution_status,
+        evidence_id: row.evidence_id,
+        from_file: symbol?.file_path ?? null,
+        to_file: null,
+        from_level: symbol?.analysis_level ?? null,
+        to_level: null,
+      };
+    })
+    .sort((a, b) => (a.edge_key < b.edge_key ? -1 : a.edge_key > b.edge_key ? 1 : 0));
 }
 
 export function semanticCoverageByLevel(db: DatabaseSync, snapshotId: string): Partial<Record<AnalysisLevel, number>> {

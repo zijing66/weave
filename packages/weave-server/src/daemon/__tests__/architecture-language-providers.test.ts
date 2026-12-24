@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -6,8 +6,25 @@ import { fileURLToPath } from 'node:url';
 import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
 import { openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
+import { withTsProvider } from './provider-fixture.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+
+let savedDataDir: string | undefined;
+let isolatedDataDir: string | undefined;
+
+beforeEach(() => {
+  savedDataDir = process.env.WEAVE_DATA_DIR;
+  isolatedDataDir = mkdtempSync(path.join(tmpdir(), 'wai-ts-lang-data-'));
+  process.env.WEAVE_DATA_DIR = isolatedDataDir;
+});
+
+afterEach(() => {
+  if (savedDataDir === undefined) delete process.env.WEAVE_DATA_DIR;
+  else process.env.WEAVE_DATA_DIR = savedDataDir;
+  if (isolatedDataDir) rmSync(isolatedDataDir, { recursive: true, force: true, maxRetries: 5 });
+  isolatedDataDir = undefined;
+});
 
 function write(root: string, rel: string, content: string): void {
   const file = path.join(root, rel);
@@ -23,19 +40,31 @@ function dataSnapshotId(db: { prepare: (sql: string) => { get: (...args: unknown
 }
 
 describe('tree-sitter language providers', () => {
-  it('routes multi-language syntax providers through the pipeline with unresolved call candidates', async () => {
+  it('routes multi-language syntax providers through the pipeline with unresolved call candidates', { timeout: 30_000 }, async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'wai-ts-lang-project-'));
     const cacheRoot = mkdtempSync(path.join(tmpdir(), 'wai-ts-lang-cache-'));
     try {
       write(
         root,
         'src/app.py',
-        'from .util import helper\nclass Greeter:\n    def greet(self):\n        return helper()\n\ndef run():\n    return Greeter().greet()\n',
+        'from .util import helper, unique_helper\nclass Greeter:\n    def greet(self):\n        return helper() + unique_helper()\n\ndef outer():\n    def inner():\n        return unique_helper()\n    return inner()\n\ndef run():\n    return Greeter().greet()\n',
       );
-      write(root, 'src/util.py', 'def helper():\n    return 1\n');
+      write(root, 'src/util.py', 'def helper():\n    return 1\ndef unique_helper():\n    return 2\n');
+      write(root, 'src/other.py', 'def helper():\n    return 3\n');
       write(root, 'service/main.go', 'package main\nimport "fmt"\nfunc Run() string { return fmt.Sprint(1) }\n');
       write(root, 'src/view.tsx', 'export function View() { return <div />; }\n');
       write(root, 'script/run.rb', "require 'json'\nclass Runner\n  def run\n    helper\n  end\nend\n");
+      write(
+        root,
+        'rust/extract.rs',
+        'pub struct ResultBox { pub value: i32 }\nimpl ResultBox {\n    pub fn new() -> ResultBox { ResultBox { value: 1 } }\n}\npub fn make_box() -> ResultBox { ResultBox { value: 1 } }\npub fn holder() -> Vec<i32> { Vec::new() }\npub fn skipped_result() -> i32 { 1 }\npub fn dup() -> i32 { 1 }\n',
+      );
+      write(root, 'rust/main.rs', 'pub fn dup() -> i32 { 2 }\nfn main() { let _ = skipped_result(); let _ = dup(); }\n');
+      write(
+        root,
+        'src/Local.cs',
+        'namespace Demo {\n  public class Runner {\n    public int Run() {\n      int helper() { return 1; }\n      return helper();\n    }\n  }\n}\n',
+      );
       const opened = openArchitectureDatabase(path.join(cacheRoot, 'architecture.sqlite'));
       try {
         const settings = {
@@ -47,6 +76,8 @@ describe('tree-sitter language providers', () => {
               path.join(repoRoot, 'packages/weave-provider-tree-sitter-go'),
               path.join(repoRoot, 'packages/weave-provider-tree-sitter-typescript'),
               path.join(repoRoot, 'packages/weave-provider-tree-sitter-ruby'),
+              path.join(repoRoot, 'packages/weave-provider-tree-sitter-rust'),
+              path.join(repoRoot, 'packages/weave-provider-tree-sitter-csharp'),
             ],
           },
         };
@@ -66,13 +97,37 @@ describe('tree-sitter language providers', () => {
 
         const pythonSymbols = opened.db
           .prepare(
-            "SELECT name, kind, analysis_level FROM symbols WHERE snapshot_id = ? AND file_path = 'src/app.py' ORDER BY name",
+            "SELECT name, kind, qualified_name, analysis_level FROM symbols WHERE snapshot_id = ? AND file_path = 'src/app.py' ORDER BY name",
           )
-          .all(result.snapshotId) as Array<{ name: string; kind: string; analysis_level: string }>;
+          .all(result.snapshotId) as Array<{ name: string; kind: string; qualified_name: string | null; analysis_level: string }>;
         expect(pythonSymbols.some((s) => s.name === 'Greeter' && s.kind === 'class')).toBe(true);
         expect(pythonSymbols.some((s) => s.name === 'greet' && s.kind === 'method')).toBe(true);
         expect(pythonSymbols.some((s) => s.name === 'run' && s.kind === 'function')).toBe(true);
+        expect(pythonSymbols.find((s) => s.qualified_name === 'outer.inner')).toMatchObject({ name: 'inner', kind: 'function' });
         expect(pythonSymbols.every((s) => s.analysis_level === 'syntax')).toBe(true);
+        const pythonInnerContainer = opened.db
+          .prepare(
+            `SELECT json_extract(ss.details_json, '$.container') AS container
+             FROM symbol_sources ss
+             JOIN symbols s ON s.snapshot_id = ss.snapshot_id AND s.stable_symbol_key = ss.symbol_key
+             WHERE ss.snapshot_id = ? AND s.file_path = 'src/app.py' AND s.qualified_name = 'outer.inner'`,
+          )
+          .get(result.snapshotId) as { container: string | null } | undefined;
+        expect(pythonInnerContainer?.container).toBe('outer');
+
+        const csharpSymbols = opened.db
+          .prepare("SELECT name, kind, qualified_name FROM symbols WHERE snapshot_id = ? AND file_path = 'src/Local.cs'")
+          .all(result.snapshotId) as Array<{ name: string; kind: string; qualified_name: string | null }>;
+        expect(csharpSymbols.some((s) => s.qualified_name === 'Demo.Runner.Run.helper' && s.kind === 'function')).toBe(true);
+        const csharpHelperContainer = opened.db
+          .prepare(
+            `SELECT json_extract(ss.details_json, '$.container') AS container
+             FROM symbol_sources ss
+             JOIN symbols s ON s.snapshot_id = ss.snapshot_id AND s.stable_symbol_key = ss.symbol_key
+             WHERE ss.snapshot_id = ? AND s.file_path = 'src/Local.cs' AND s.qualified_name = 'Demo.Runner.Run.helper'`,
+          )
+          .get(result.snapshotId) as { container: string | null } | undefined;
+        expect(csharpHelperContainer?.container).toBe('Demo.Runner.Run');
 
         const goSymbols = opened.db
           .prepare("SELECT name, kind FROM symbols WHERE snapshot_id = ? AND file_path = 'service/main.go'")
@@ -92,22 +147,89 @@ describe('tree-sitter language providers', () => {
 
         const edges = opened.db
           .prepare(
-            `SELECT e.relation, e.resolution_status, e.origin, ev.analysis_level
+            `SELECT e.relation, e.resolution_status, e.to_ref, e.origin, ev.analysis_level, s.name AS from_name, ts.file_path AS to_file
              FROM edges e
              JOIN symbols s ON s.snapshot_id = e.snapshot_id AND s.stable_symbol_key = e.from_symbol_key
+             LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
              LEFT JOIN evidence ev ON ev.snapshot_id = e.snapshot_id AND ev.evidence_id = e.evidence_id
              WHERE e.snapshot_id = ? AND s.file_path = 'src/app.py'`,
           )
           .all(result.snapshotId) as Array<{
           relation: string;
           resolution_status: string;
+          to_ref: string | null;
           origin: string;
           analysis_level: string;
+          from_name: string;
+          to_file: string | null;
         }>;
         expect(edges.some((e) => e.relation === 'imports')).toBe(true);
         expect(edges.some((e) => e.relation === 'calls')).toBe(true);
         expect(edges.every((e) => e.origin === 'ast' && e.analysis_level === 'syntax')).toBe(true);
-        expect(edges.filter((e) => e.relation === 'calls').every((e) => e.resolution_status === 'unresolved')).toBe(true);
+        const calls = edges.filter((e) => e.relation === 'calls');
+        expect(calls.find((e) => e.to_ref === 'helper')?.resolution_status).toBe('unresolved');
+        const greetCalls = calls.filter((e) => e.to_ref?.includes('greet'));
+        expect(greetCalls.length).toBeGreaterThan(0);
+        expect(greetCalls.every((e) => e.resolution_status === 'unresolved')).toBe(true);
+        expect(calls.find((e) => e.to_ref === 'unique_helper')).toMatchObject({
+          resolution_status: 'partially-resolved',
+          to_file: 'src/util.py',
+        });
+        expect(calls.some((e) => e.from_name === 'inner' && e.to_ref === 'unique_helper')).toBe(true);
+
+        const rustCalls = opened.db
+          .prepare(
+            `SELECT e.resolution_status, e.to_ref, ts.file_path AS to_file
+             FROM edges e
+             JOIN symbols s ON s.snapshot_id = e.snapshot_id AND s.stable_symbol_key = e.from_symbol_key
+             LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+             WHERE e.snapshot_id = ? AND s.file_path = 'rust/main.rs' AND e.relation = 'calls'`,
+          )
+          .all(result.snapshotId) as Array<{ resolution_status: string; to_ref: string | null; to_file: string | null }>;
+        expect(rustCalls).toContainEqual({
+          resolution_status: 'partially-resolved',
+          to_ref: 'skipped_result',
+          to_file: 'rust/extract.rs',
+        });
+        expect(rustCalls).toContainEqual({
+          resolution_status: 'partially-resolved',
+          to_ref: 'dup',
+          to_file: 'rust/main.rs',
+        });
+        const extractCalls = opened.db
+          .prepare(
+            `SELECT e.resolution_status, e.to_ref, ts.file_path AS to_file
+             FROM edges e
+             JOIN symbols s ON s.snapshot_id = e.snapshot_id AND s.stable_symbol_key = e.from_symbol_key
+             LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+             WHERE e.snapshot_id = ? AND s.file_path = 'rust/extract.rs' AND e.relation = 'calls'`,
+          )
+          .all(result.snapshotId) as Array<{ resolution_status: string; to_ref: string | null; to_file: string | null }>;
+        expect(extractCalls).toContainEqual({
+          resolution_status: 'unresolved',
+          to_ref: 'Vec::new',
+          to_file: null,
+        });
+        const rustInstantiates = opened.db
+          .prepare(
+            `SELECT e.resolution_status, e.to_ref, ts.file_path AS to_file, ts.kind AS to_kind
+             FROM edges e
+             JOIN symbols s ON s.snapshot_id = e.snapshot_id AND s.stable_symbol_key = e.from_symbol_key
+             LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
+             WHERE e.snapshot_id = ? AND s.file_path = 'rust/extract.rs' AND e.relation = 'instantiates'`,
+          )
+          .all(result.snapshotId) as Array<{
+          resolution_status: string;
+          to_ref: string | null;
+          to_file: string | null;
+          to_kind: string | null;
+        }>;
+        expect(rustInstantiates).toContainEqual({
+          resolution_status: 'partially-resolved',
+          to_ref: 'ResultBox',
+          to_file: 'rust/extract.rs',
+          to_kind: 'class',
+        });
       } finally {
         opened.close();
       }
@@ -212,7 +334,7 @@ describe('tree-sitter language providers', () => {
       write(root, 'src/b.ts', 'export const b = 1;\n');
       const opened = openArchitectureDatabase(path.join(cacheRoot, 'architecture.sqlite'));
       try {
-        const settings = DEFAULT_ARCHITECTURE_SETTINGS;
+        const settings = withTsProvider(DEFAULT_ARCHITECTURE_SETTINGS);
         const first = await buildArchitectureSnapshot(opened.db, {
           projectId: 1,
           projectRoot: root,

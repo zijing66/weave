@@ -250,7 +250,14 @@ export function CategoryDetail({
         ))}
 
       {category === 'architecture' && (
-        <ArchitecturePanel projectId={projectId} mode={isGlobal ? 'global' : 'project'} onOpenFile={onOpenSourceFile ?? onOpenFile} />
+        <ArchitecturePanel
+          projectId={projectId}
+          mode={isGlobal ? 'global' : 'project'}
+          onOpenFile={onOpenSourceFile ?? onOpenFile}
+          mcpHarnesses={(projects.find((p) => p.id === projectId)?.harnesses ?? [])
+            .map((h) => h.id)
+            .filter((h) => installCaps?.categories.mcp.surfaces.some((s) => s.harness === h && s.scopes.includes('project')))}
+        />
       )}
 
       {/* 编排：全局 = 全部编排（节点跨项目、按项目分组）；项目 = 该项目起的那些（全局的子集）。 */}

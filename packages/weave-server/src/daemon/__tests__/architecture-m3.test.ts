@@ -354,6 +354,191 @@ describe('M3 change-context and static impact', () => {
     expect(callees.every((c) => c.fromName === 'alpha')).toBe(true);
   });
 
+  it('aggregates repeated callers with evidence lines and lists non-test callers first', async () => {
+    const root = mk('wai-m3-caller-aggregate-');
+    write(root, 'package.json', JSON.stringify({ name: 'caller-aggregate', version: '1.0.0' }, null, 2));
+    write(
+      root,
+      'tsconfig.json',
+      JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'] }),
+    );
+    write(root, 'src/core.ts', 'export function core() { return 1; }\n');
+    write(
+      root,
+      'src/caller.ts',
+      "import { core } from './core.js';\nexport function caller() {\n  const a = core();\n  return a + core();\n}\n",
+    );
+    write(
+      root,
+      'src/aaa.test.ts',
+      "import { core } from './core.js';\nexport function testCaller() {\n  return core();\n}\n",
+    );
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const service = new ArchitectureService({ projects, getSettings: () => baseSettings() });
+    cleanups.push(() => {
+      service.close();
+      db.close();
+    });
+    const id = projects.register({ path: root, name: 'caller-aggregate', token: 'tok-caller-aggregate', source: 'init' }).id;
+    await service.indexAndWait(id);
+    const result = await service.explore(id, { symbols: ['core'], budgetChars: 8000 });
+    const callers = result.callers as Array<{
+      fromName: string;
+      fromFile?: string;
+      relation: string;
+      lines?: number[];
+    }>;
+    expect(callers).toHaveLength(2);
+    expect(callers[0]).toMatchObject({ fromName: 'caller', fromFile: 'src/caller.ts', relation: 'calls', lines: [3, 4] });
+    expect(callers[1]).toMatchObject({ fromName: 'testCaller', fromFile: 'src/aaa.test.ts', relation: 'calls', lines: [3] });
+  });
+
+  it('ranks exact symbol names ahead of substring matches and paginates with the cursor', async () => {
+    const root = mk('wai-m3-symbol-rank-');
+    write(root, 'package.json', JSON.stringify({ name: 'symbol-rank', version: '1.0.0' }, null, 2));
+    write(
+      root,
+      'tsconfig.json',
+      JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'] }),
+    );
+    write(
+      root,
+      'src/loader.ts',
+      'export interface LoadRuleFactsOptions { enabled: boolean; }\nexport function loadRuleFacts(options: LoadRuleFactsOptions) { return options.enabled; }\n',
+    );
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const service = new ArchitectureService({ projects, getSettings: () => baseSettings() });
+    cleanups.push(() => {
+      service.close();
+      db.close();
+    });
+    const id = projects.register({ path: root, name: 'symbol-rank', token: 'tok-symbol-rank', source: 'init' }).id;
+    await service.indexAndWait(id);
+    const first = await service.symbols(id, { q: 'loadRuleFacts', limit: '1' });
+    const firstItems = first.items as Array<{ name: string }>;
+    expect(firstItems.map((s) => s.name)).toEqual(['loadRuleFacts']);
+    expect(typeof first.nextCursor).toBe('string');
+    const second = await service.symbols(id, { q: 'loadRuleFacts', limit: '1', cursor: String(first.nextCursor) });
+    const secondItems = second.items as Array<{ name: string }>;
+    expect(secondItems.map((s) => s.name)).toEqual(['LoadRuleFactsOptions']);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it('explore trims metadata sections fairly and truncates source slices under tight budgets', async () => {
+    const root = mk('wai-explore-rich-');
+    const leaves = Array.from({ length: 6 }, (_, i) => `export function leaf${i + 1}() { return ${i + 1}; }`).join('\n');
+    const sum = Array.from({ length: 6 }, (_, i) => `  const l${i + 1} = leaf${i + 1}();`).join('\n');
+    write(root, 'package.json', JSON.stringify({ name: 'rich', version: '1.0.0' }, null, 2));
+    write(
+      root,
+      'tsconfig.json',
+      JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'] }),
+    );
+    write(root, 'src/hub.ts', `${leaves}\nexport function hub(input: number) {\n${sum}\n  return input + l1 + l2 + l3 + l4 + l5 + l6;\n}\n`);
+    for (let i = 1; i <= 6; i += 1) {
+      write(root, `src/c${i}.ts`, `import { hub } from './hub.js';\nexport function caller${i}() { return hub(${i}); }\n`);
+    }
+    const longLines = Array.from({ length: 70 }, (_, i) => `  const step${i + 1} = ${i + 1} + ${i + 2} + ${i + 3};`).join('\n');
+    write(root, 'src/long.ts', `export function longFn(input: number) {\n${longLines}\n  return input + step1 + step70;\n}\n`);
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const service = new ArchitectureService({ projects, getSettings: () => baseSettings() });
+    cleanups.push(() => {
+      service.close();
+      db.close();
+    });
+    const id = projects.register({ path: root, name: 'rich', token: 'tok-rich', source: 'init' }).id;
+    await service.indexAndWait(id);
+
+    const query = { files: ['src/hub.ts'], maxSymbols: 10, maxDepth: 3, maxSliceLines: 200 };
+    const full = await service.explore(id, { ...query, budgetChars: 24000 });
+    expect((full.budget as Record<string, unknown>).truncated).toBe(false);
+    const tight = await service.explore(id, { ...query, budgetChars: 6000 });
+    expect(JSON.stringify(tight).length).toBeLessThanOrEqual(6000);
+    expect(tight.budget).toMatchObject({ truncated: true, budgetChars: 6000 });
+    expect((tight.budget as Record<string, unknown>).usedChars).toBe(JSON.stringify(tight).length);
+    expect(tight.warnings as string[]).toContain('budget-truncated');
+
+    const sectionCounts = (result: Record<string, unknown>) => ({
+      symbols: (result.symbols as unknown[]).length,
+      callers: (result.callers as unknown[]).length,
+      callees: (result.callees as unknown[]).length,
+      callPaths: (result.callPaths as unknown[]).length,
+      transitiveFiles: (result.blastRadius as { transitiveFiles: string[] }).transitiveFiles.length,
+    });
+    const fullCounts = sectionCounts(full);
+    const tightCounts = sectionCounts(tight);
+    expect(Object.values(fullCounts).every((count) => count > 0)).toBe(true);
+    expect(Object.values(tightCounts).every((count) => count > 0)).toBe(true);
+    expect(Object.values(tightCounts).every((count, index) => count <= Object.values(fullCounts)[index])).toBe(true);
+    expect(Object.values(tightCounts).some((count, index) => count < Object.values(fullCounts)[index])).toBe(true);
+    const fullSymbolKeys = new Set((full.symbols as Array<{ stableSymbolKey: string }>).map((s) => s.stableSymbolKey));
+    const tightSymbolKeys = new Set((tight.symbols as Array<{ stableSymbolKey: string }>).map((s) => s.stableSymbolKey));
+    expect([...tightSymbolKeys].every((key) => fullSymbolKeys.has(key))).toBe(true);
+    const fullSlices = full.sourceSlices as Array<{ symbolKey: string }>;
+    const tightSlices = tight.sourceSlices as Array<{ symbolKey: string }>;
+    expect(tightSlices.every((slice) => tightSymbolKeys.has(slice.symbolKey))).toBe(true);
+    expect(tightSlices).toEqual(fullSlices.filter((slice) => tightSymbolKeys.has(slice.symbolKey)).slice(0, tightSlices.length));
+    expect(tight.callers).toEqual((full.callers as unknown[]).slice(0, tightCounts.callers));
+    expect(tight.callees).toEqual((full.callees as unknown[]).slice(0, tightCounts.callees));
+    expect(tight.callPaths).toEqual((full.callPaths as unknown[]).slice(0, tightCounts.callPaths));
+
+    const longFull = await service.explore(id, { symbols: ['longFn'], budgetChars: 4000, maxSliceLines: 200 });
+    const fullSlice = (longFull.sourceSlices as Array<{ content: string; truncated: boolean }>)[0];
+    expect(fullSlice.truncated).toBe(false);
+    expect(fullSlice.content.split('\n').length).toBeGreaterThan(10);
+    const longTight = await service.explore(id, { symbols: ['longFn'], budgetChars: 1600, maxSliceLines: 200 });
+    expect(JSON.stringify(longTight).length).toBeLessThanOrEqual(1600);
+    expect(longTight.budget).toMatchObject({ truncated: true, budgetChars: 1600 });
+    const truncatedSlices = longTight.sourceSlices as Array<{
+      filePath: string;
+      startLine: number;
+      endLine: number;
+      content: string;
+      truncated: boolean;
+    }>;
+    expect(truncatedSlices).toHaveLength(1);
+    expect(truncatedSlices[0].filePath).toBe('src/long.ts');
+    expect(truncatedSlices[0].truncated).toBe(true);
+    expect(truncatedSlices[0].content).toContain('export function longFn(input: number) {');
+    expect(truncatedSlices[0].content.split('\n').length).toBeGreaterThan(1);
+    expect(truncatedSlices[0].content.split('\n').length).toBeLessThan(fullSlice.content.split('\n').length);
+    expect(fullSlice.content.startsWith(`${truncatedSlices[0].content}\n`)).toBe(true);
+
+    const tiny = await service.explore(id, { symbols: ['longFn'], budgetChars: 500, maxSliceLines: 200 });
+    expect(tiny.budget).toMatchObject({ truncated: true, budgetChars: 500 });
+    expect(tiny.sourceSlices).toEqual([]);
+  });
+
+  it('explore query drops low-scoring unrelated symbols', async () => {
+    const root = mk('wai-m3-query-scope-');
+    write(root, 'package.json', JSON.stringify({ name: 'query-scope', version: '1.0.0' }, null, 2));
+    write(
+      root,
+      'tsconfig.json',
+      JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'] }),
+    );
+    write(
+      root,
+      'src/main.ts',
+      'export function alphaLoadingMask() { return 1; }\nexport function mask() { return 2; }\nexport function loading() { return 3; }\n',
+    );
+    const db = openDatabase(':memory:');
+    const projects = new ProjectRepository(db);
+    const service = new ArchitectureService({ projects, getSettings: () => baseSettings() });
+    cleanups.push(() => {
+      service.close();
+      db.close();
+    });
+    const id = projects.register({ path: root, name: 'query-scope', token: 'tok-query-scope', source: 'init' }).id;
+    await service.indexAndWait(id);
+    const result = await service.explore(id, { query: 'alphaLoadingMask loading mask', budgetChars: 8000 });
+    expect((result.symbols as Array<{ name: string }>).map((s) => s.name)).toEqual(['alphaLoadingMask']);
+    expect((result.sourceSlices as Array<{ filePath: string }>).every((s) => s.filePath === 'src/main.ts')).toBe(true);
+  });
+
   it('evidence by id returns one record or 404', async () => {
     await setup();
     const list = await service.evidence(projectId, { limit: '1' });

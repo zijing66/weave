@@ -27,6 +27,7 @@ const spec: TreeSitterLanguageSpec = {
     namespace: ['mod_item'],
     import: ['use_declaration'],
     call: ['call_expression', 'macro_invocation'],
+    instantiate: ['struct_expression'],
   },
   fields: {
     name: 'name',

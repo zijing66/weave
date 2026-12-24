@@ -101,13 +101,71 @@ function makeSymbol(file: string, node: ts.Node, sourceFile: ts.SourceFile, cont
   };
 }
 
-function collectSymbols(file: string, sourceFile: ts.SourceFile): ProviderSymbol[] {
+function isFunctionValuedVariable(node: ts.VariableDeclaration, checker?: ts.TypeChecker | null): boolean {
+  if (checker) {
+    try {
+      if (checker.getTypeAtLocation(node.name).getCallSignatures().length > 0) return true;
+    } catch {
+      /* fall back to syntax heuristic */
+    }
+  }
+  const init = node.initializer;
+  if (!init) return false;
+  if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) return true;
+  return ts.isCallExpression(init) && init.arguments.some((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+}
+
+function isTopLevelDeclaration(node: ts.Node): boolean {
+  if (ts.isVariableDeclaration(node)) {
+    const list = node.parent;
+    const statement = list?.parent;
+    return Boolean(statement && ts.isVariableStatement(statement) && statement.parent && ts.isSourceFile(statement.parent));
+  }
+  return Boolean(node.parent && ts.isSourceFile(node.parent));
+}
+
+function isSymbolNode(node: ts.Node, checker?: ts.TypeChecker | null): boolean {
+  if (ts.isFunctionDeclaration(node)) return true;
+  if (ts.isVariableDeclaration(node)) return isTopLevelDeclaration(node) || isFunctionValuedVariable(node, checker);
+  if (
+    ts.isClassDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isModuleDeclaration(node)
+  ) {
+    return true;
+  }
+  if (ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node)) {
+    const parent = node.parent;
+    return Boolean(parent && (ts.isClassDeclaration(parent) || ts.isInterfaceDeclaration(parent)));
+  }
+  return false;
+}
+
+function containerPathOf(node: ts.Node, checker?: ts.TypeChecker | null): string | null {
+  const names: string[] = [];
+  let current = node.parent;
+  while (current && !ts.isSourceFile(current)) {
+    if (
+      ts.isClassDeclaration(current) ||
+      ts.isInterfaceDeclaration(current) ||
+      ts.isModuleDeclaration(current) ||
+      ts.isFunctionDeclaration(current) ||
+      ts.isMethodDeclaration(current) ||
+      ts.isPropertyDeclaration(current) ||
+      (ts.isVariableDeclaration(current) && isFunctionValuedVariable(current, checker))
+    ) {
+      const name = declarationName(current);
+      if (name) names.push(name);
+    }
+    current = current.parent;
+  }
+  return names.length > 0 ? names.reverse().join('.') : null;
+}
+
+function collectSymbols(file: string, sourceFile: ts.SourceFile, checker?: ts.TypeChecker | null): ProviderSymbol[] {
   const symbols: ProviderSymbol[] = [];
-  const add = (node: ts.Node, container?: string): void => {
-    if (symbols.length >= MAX_SYMBOLS) return;
-    const sym = makeSymbol(file, node, sourceFile, container);
-    if (sym) symbols.push(sym);
-  };
   const moduleSymbol: ProviderSymbol = {
     key: moduleSymbolKey(file),
     kind: 'module',
@@ -122,21 +180,16 @@ function collectSymbols(file: string, sourceFile: ts.SourceFile): ProviderSymbol
     identityQuality: 'syntax-location-v1',
   };
   symbols.push(moduleSymbol);
-  for (const stmt of sourceFile.statements) {
-    if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) add(decl);
-      continue;
+  const walk = (node: ts.Node): void => {
+    if (symbols.length >= MAX_SYMBOLS) return;
+    if (isSymbolNode(node, checker)) {
+      const sym = makeSymbol(file, node, sourceFile, containerPathOf(node, checker) ?? undefined);
+      if (sym) symbols.push(sym);
     }
-    if (ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt)) {
-      const className = stmt.name?.text;
-      add(stmt);
-      for (const member of stmt.members) {
-        if (ts.isMethodDeclaration(member) || ts.isPropertyDeclaration(member)) add(member, className);
-      }
-      continue;
-    }
-    add(stmt);
-  }
+    if (symbols.length >= MAX_SYMBOLS) return;
+    ts.forEachChild(node, walk);
+  };
+  ts.forEachChild(sourceFile, walk);
   return symbols.slice(0, MAX_SYMBOLS);
 }
 
@@ -502,43 +555,15 @@ function typeOnlyImport(node: ts.ImportDeclaration): boolean {
   return false;
 }
 
-function declarationContainer(node: ts.Node): string | null | undefined {
-  const parent = node.parent;
-  if (!parent) return undefined;
-  if (ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node)) {
-    if ((ts.isClassDeclaration(parent) || ts.isInterfaceDeclaration(parent)) && declarationContainer(parent) !== undefined) {
-      return parent.name?.text ?? null;
-    }
-    return undefined;
-  }
-  if (
-    ts.isFunctionDeclaration(node) ||
-    ts.isClassDeclaration(node) ||
-    ts.isInterfaceDeclaration(node) ||
-    ts.isTypeAliasDeclaration(node) ||
-    ts.isEnumDeclaration(node) ||
-    ts.isModuleDeclaration(node)
-  ) {
-    return ts.isSourceFile(parent) ? null : undefined;
-  }
-  if (ts.isVariableDeclaration(node)) {
-    const list = parent;
-    const statement = list.parent;
-    return statement && ts.isVariableStatement(statement) && statement.parent && ts.isSourceFile(statement.parent)
-      ? null
-      : undefined;
-  }
-  return undefined;
-}
-
 function symbolForDeclaration(
   root: string,
   decl: ts.Declaration,
+  checker?: ts.TypeChecker | null,
 ): { file: string; symbol: ProviderSymbol } | null {
+  if (!isSymbolNode(decl, checker)) return null;
   const declSource = decl.getSourceFile();
   const rel = relPosix(root, path.resolve(declSource.fileName));
-  const container = declarationContainer(decl);
-  if (container === undefined) return null;
+  const container = containerPathOf(decl, checker);
   const symbol = makeSymbol(rel, decl, declSource, container ?? undefined);
   return symbol ? { file: rel, symbol } : null;
 }
@@ -550,7 +575,10 @@ function resolvedTargetAt(
   workspaceFiles: Set<string>,
   targetCache: WeakMap<ts.Symbol, { file: string; key: string } | null>,
 ): { file: string; key: string } | null {
-  const located = checker.getSymbolAtLocation(expr);
+  let located = checker.getSymbolAtLocation(expr);
+  if (expr.parent && ts.isShorthandPropertyAssignment(expr.parent) && expr.parent.name === expr) {
+    located = checker.getShorthandAssignmentValueSymbol(expr.parent) ?? located;
+  }
   if (!located) return null;
   if (targetCache.has(located)) return targetCache.get(located) ?? null;
   let sym = located;
@@ -561,7 +589,7 @@ function resolvedTargetAt(
     const declSource = decl.getSourceFile();
     const rel = relPosix(root, path.resolve(declSource.fileName));
     if (workspaceFiles.has(rel)) {
-      const target = symbolForDeclaration(root, decl);
+      const target = symbolForDeclaration(root, decl, checker);
       if (target) resolved = { file: rel, key: target.symbol.key };
     }
   }
@@ -572,6 +600,7 @@ function resolvedTargetAt(
 function isDeclarationNameNode(node: ts.Identifier): boolean {
   const parent = node.parent;
   if (!parent) return false;
+  if (ts.isShorthandPropertyAssignment(parent)) return false;
   if ('name' in parent && (parent as { name?: ts.Node }).name === node) return true;
   return (
     ts.isImportSpecifier(parent) ||
@@ -587,26 +616,19 @@ function enclosingOwnerKey(
   sourceFile: ts.SourceFile,
   node: ts.Node,
   cache: Map<string, string>,
+  checker?: ts.TypeChecker | null,
 ): string {
   let current = node.parent;
   while (current) {
     const pos = current.getStart(sourceFile);
     const cached = cache.get(`${pos}`);
     if (cached) return cached;
-    const container = declarationContainer(current);
-    const owner =
-      container !== undefined &&
-      (ts.isMethodDeclaration(current) ||
-        ts.isPropertyDeclaration(current) ||
-        ts.isFunctionDeclaration(current) ||
-        ts.isClassDeclaration(current) ||
-        ts.isInterfaceDeclaration(current) ||
-        ts.isVariableDeclaration(current))
-        ? makeSymbol(file, current, sourceFile, container ?? undefined)
-        : null;
-    if (owner) {
-      cache.set(`${pos}`, owner.key);
-      return owner.key;
+    if (isSymbolNode(current, checker)) {
+      const owner = makeSymbol(file, current, sourceFile, containerPathOf(current, checker) ?? undefined);
+      if (owner) {
+        cache.set(`${pos}`, owner.key);
+        return owner.key;
+      }
     }
     current = current.parent;
   }
@@ -677,7 +699,7 @@ function collectEdges(
       const target = resolvedTargetAt(root, node.expression, checker, workspaceFiles, targetCache);
       if (target) {
         const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-        const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache);
+        const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache, checker);
         push({
           relation: ts.isNewExpression(node) ? 'instantiates' : 'calls',
           from: { file, symbolKey: ownerKey },
@@ -694,7 +716,7 @@ function collectEdges(
           parent.expression === node);
       if (!isCallee) {
         const target = resolvedTargetAt(root, node, checker, workspaceFiles, targetCache);
-        const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache);
+        const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache, checker);
         if (target && target.key !== ownerKey && target.key !== moduleKey) {
           const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
           push({
@@ -725,7 +747,7 @@ function collectEdges(
             if (decl && decl.getSourceFile()) {
               const rel = relPosix(root, path.resolve(decl.getSourceFile().fileName));
               if (workspaceFiles.has(rel)) {
-                const target = symbolForDeclaration(root, decl);
+                const target = symbolForDeclaration(root, decl, checker);
                 if (target) {
                   targetFile = rel;
                   targetKey = target.symbol.key;
@@ -797,7 +819,7 @@ export async function analyzeWorkspace(req: AnalyzeRequest, rootOverride?: strin
     const sourceFile = fileSemantic
       ? program.getSourceFile(abs) ?? ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true)
       : ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true);
-    const symbols = collectSymbols(rel, sourceFile);
+    const symbols = collectSymbols(rel, sourceFile, fileSemantic ? checker : null);
     const fileOptions =
       fileTsconfigOptions(root, rel, state.configFiles, state.configOptions) ?? state.options;
     const edges = collectEdges(

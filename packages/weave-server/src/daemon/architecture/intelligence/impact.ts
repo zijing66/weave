@@ -13,14 +13,16 @@ import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import { runArchitectureCheck, type CheckResponse } from '../rules/engine.js';
 import {
   edgeLevel,
+  isTestPath,
   loadEdgesFor,
   loadRuntimeEvidence,
-  loadUnresolvedEdges,
+  loadUnresolvedEdgesTargetingFiles,
   moduleForFile,
   normalizeRelPaths,
   parseDegraded,
   relevantRuntimeEvidence,
   semanticCoverageByLevel,
+  testStem,
   type EdgeRow,
 } from './common.js';
 
@@ -36,14 +38,6 @@ export interface StaticImpactInput {
   includeTests?: unknown;
   includeDocs?: unknown;
   budgetChars?: unknown;
-}
-
-function isTestPath(file: string): boolean {
-  return /(^|\/)(__tests__\/|.*\.(test|spec)\.[cm]?[jt]sx?$)/.test(file);
-}
-
-function testStem(file: string): string {
-  return file.replace(/\.(test|spec)\.[cm]?[jt]sx?$/, '').replace(/^(.+)\/__tests__\//, '$1/');
 }
 
 function emptyResult(projectId: number, workspaceId: string, snapshotId: string | null, indexed: boolean): ChangeImpactResult {
@@ -242,7 +236,6 @@ export async function buildStaticImpact(args: {
     }
   }
 
-  const inputFileStems = new Set([...inputFileSet].map((f) => f.replace(/\.[^./]+$/, '').split('/').pop() ?? f));
   const inputSymbolNames = new Set([...inputSymbolSet].map((k) => symbolByKey.get(k)?.name).filter((x): x is string => Boolean(x)));
   for (const sym of allSymbols) {
     if (inputSymbolSet.has(sym.stable_symbol_key) || inputFileSet.has(sym.file_path)) continue;
@@ -259,12 +252,8 @@ export async function buildStaticImpact(args: {
       if (inferredMap.size >= 80) break;
     }
   }
-  for (const edge of loadUnresolvedEdges(db, snapshot.snapshot_id, excludeDocumentation)) {
+  for (const edge of loadUnresolvedEdgesTargetingFiles(db, snapshot.snapshot_id, inputFileList, excludeDocumentation)) {
     if (!edge.to_ref) continue;
-    const targetIsInput = inputFileSet.has(edge.to_ref) ||
-      [...inputFileSet].some((f) => f.endsWith(`/${edge.to_ref!.replace(/^\.\//, '')}`)) ||
-      inputFileStems.has(edge.to_ref.replace(/^\.\//, '').split('/').pop() ?? '');
-    if (!targetIsInput) continue;
     const source = nodeForEdgeSource(edge, 'inferred', `${edge.from_file} -${edge.relation}-> ${edge.to_ref}`);
     if (source) addNode(inferredMap, source);
   }

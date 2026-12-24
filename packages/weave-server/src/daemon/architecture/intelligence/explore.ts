@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ArchitectureModule } from '@weavecode/core';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
+  isTestPath,
   loadEdgesFor,
   moduleForFile,
   normalizeRelPaths,
@@ -46,6 +47,8 @@ interface EdgeRef {
   toFile?: string;
   toRef?: string;
   relation: string;
+  relations?: string[];
+  lines?: number[];
   resolutionStatus?: string;
   confidence?: number;
 }
@@ -180,11 +183,13 @@ function resolveSymbols(
         }
       }
     }
-    const ranked = [...candidates.values()]
+    const scored = [...candidates.values()]
       .map((sym) => ({ sym, score: symbolScore(sym, tokens, query) }))
       .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score || a.sym.filePath.localeCompare(b.sym.filePath) || a.sym.startLine - b.sym.startLine)
-      .slice(0, maxSymbols - selected.size);
+      .sort((a, b) => b.score - a.score || a.sym.filePath.localeCompare(b.sym.filePath) || a.sym.startLine - b.sym.startLine);
+    const topScore = scored[0]?.score ?? 0;
+    const minScore = Math.max(1, Math.ceil(topScore * 0.6));
+    const ranked = scored.filter((entry) => entry.score >= minScore).slice(0, maxSymbols - selected.size);
     for (const entry of ranked) selected.set(entry.sym.key, entry.sym);
   }
 
@@ -214,19 +219,89 @@ function hydrateSymbols(
   }
 }
 
-function toEdgeRef(row: EdgeRow, symbols: ReadonlyMap<string, SymbolInfo>): EdgeRef {
-  const from = symbols.get(row.from_symbol_key);
-  const to = row.to_symbol_key ? symbols.get(row.to_symbol_key) : undefined;
-  return {
-    fromName: from?.name ?? row.from_symbol_key,
-    ...(row.from_file ? { fromFile: row.from_file } : {}),
-    ...(to ? { toName: to.name } : row.to_symbol_key ? { toName: row.to_symbol_key } : {}),
-    ...(row.to_file ? { toFile: row.to_file } : {}),
-    ...(!row.to_symbol_key && row.to_ref ? { toRef: row.to_ref } : {}),
-    relation: row.relation,
-    ...(row.resolution_status !== 'resolved' ? { resolutionStatus: row.resolution_status } : {}),
-    ...(row.confidence < 1 ? { confidence: row.confidence } : {}),
-  };
+function evidenceLineOf(row: EdgeRow): number | null {
+  const location = row.evidence_location;
+  if (!location) return null;
+  const parts = location.split(':');
+  const line = parts.length >= 3 ? Number(parts[parts.length - 2]) : Number(parts[parts.length - 1]);
+  return Number.isInteger(line) && line > 0 ? line : null;
+}
+
+const RELATION_PRIORITY = [
+  'calls',
+  'instantiates',
+  'references',
+  'extends',
+  'implements',
+  'imports',
+  'exports',
+  'loads-dynamically',
+];
+
+function aggregateEdgeRefs(rows: readonly EdgeRow[], symbols: ReadonlyMap<string, SymbolInfo>): EdgeRef[] {
+  const groups = new Map<
+    string,
+    {
+      row: EdgeRow;
+      relations: Set<string>;
+      lines: Set<number>;
+      statuses: Set<string>;
+      confidence: number;
+    }
+  >();
+  for (const row of rows) {
+    const key = `${row.from_symbol_key}|${row.to_symbol_key ?? `ref:${row.to_ref ?? ''}`}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { row, relations: new Set(), lines: new Set(), statuses: new Set(), confidence: row.confidence };
+      groups.set(key, group);
+    }
+    group.relations.add(row.relation);
+    group.statuses.add(row.resolution_status);
+    group.confidence = Math.min(group.confidence, row.confidence);
+    const line = evidenceLineOf(row);
+    if (line !== null) group.lines.add(line);
+  }
+  const refs: EdgeRef[] = [];
+  for (const group of groups.values()) {
+    const { row } = group;
+    const from = symbols.get(row.from_symbol_key);
+    const to = row.to_symbol_key ? symbols.get(row.to_symbol_key) : undefined;
+    const relations = [...group.relations].sort((a, b) => {
+      const ai = RELATION_PRIORITY.indexOf(a);
+      const bi = RELATION_PRIORITY.indexOf(b);
+      if (ai !== bi) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      return a.localeCompare(b);
+    });
+    const lines = [...group.lines].sort((a, b) => a - b).slice(0, 100);
+    const unresolvedStatus = ['unresolved', 'ambiguous', 'partially-resolved'].find((status) =>
+      group.statuses.has(status),
+    );
+    refs.push({
+      fromName: from?.name ?? row.from_symbol_key,
+      ...(row.from_file ? { fromFile: row.from_file } : {}),
+      ...(to ? { toName: to.name } : row.to_symbol_key ? { toName: row.to_symbol_key } : {}),
+      ...(row.to_file ? { toFile: row.to_file } : {}),
+      ...(!row.to_symbol_key && row.to_ref ? { toRef: row.to_ref } : {}),
+      relation: relations[0] ?? row.relation,
+      ...(relations.length > 1 ? { relations } : {}),
+      ...(lines.length > 0 ? { lines } : {}),
+      ...(unresolvedStatus ? { resolutionStatus: unresolvedStatus } : {}),
+      ...(group.confidence < 1 ? { confidence: group.confidence } : {}),
+    });
+  }
+  const isTestRef = (ref: EdgeRef): boolean =>
+    (ref.fromFile ? isTestPath(ref.fromFile) : false) || (ref.toFile ? isTestPath(ref.toFile) : false);
+  refs.sort(
+    (a, b) =>
+      Number(isTestRef(a)) - Number(isTestRef(b)) ||
+      (a.fromFile ?? '').localeCompare(b.fromFile ?? '') ||
+      a.fromName.localeCompare(b.fromName) ||
+      (a.toFile ?? '').localeCompare(b.toFile ?? '') ||
+      (a.toName ?? '').localeCompare(b.toName ?? '') ||
+      (a.toRef ?? '').localeCompare(b.toRef ?? ''),
+  );
+  return refs;
 }
 
 function collectRelatedEdges(
@@ -244,20 +319,16 @@ function collectRelatedEdges(
     return false;
   });
   return {
-    callers: related
-      .filter(
-        (edge) =>
-          (edge.to_symbol_key && matchedKeys.has(edge.to_symbol_key)) ||
-          (matchedFiles.size > 0 && edge.to_file && matchedFiles.has(edge.to_file)),
-      )
-      .slice(0, 120),
-    callees: related
-      .filter(
-        (edge) =>
-          matchedKeys.has(edge.from_symbol_key) ||
-          (matchedFiles.size > 0 && edge.from_file && matchedFiles.has(edge.from_file)),
-      )
-      .slice(0, 120),
+    callers: related.filter(
+      (edge) =>
+        (edge.to_symbol_key && matchedKeys.has(edge.to_symbol_key)) ||
+        (matchedFiles.size > 0 && edge.to_file && matchedFiles.has(edge.to_file)),
+    ),
+    callees: related.filter(
+      (edge) =>
+        matchedKeys.has(edge.from_symbol_key) ||
+        (matchedFiles.size > 0 && edge.from_file && matchedFiles.has(edge.from_file)),
+    ),
     all: related,
   };
 }
@@ -455,8 +526,8 @@ export async function buildExplore(args: {
     if (edge.to_symbol_key) relatedKeys.add(edge.to_symbol_key);
   }
   hydrateSymbols(db, snapshot.snapshot_id, relatedKeys, symbolMap);
-  const callers = related.callers.map((edge) => toEdgeRef(edge, symbolMap));
-  const callees = related.callees.map((edge) => toEdgeRef(edge, symbolMap));
+  const callers = aggregateEdgeRefs(related.callers, symbolMap).slice(0, 120);
+  const callees = aggregateEdgeRefs(related.callees, symbolMap).slice(0, 120);
   const outgoingCache = new Map<string, EdgeRow[]>();
   const outgoingOf = (key: string): EdgeRow[] => {
     let rows = outgoingCache.get(key);
@@ -532,52 +603,178 @@ export async function buildExplore(args: {
     budget: { usedChars: 0, truncated: false, budgetChars },
   };
 
-  const trimOrder = [
-    'evidenceRefs',
-    'unresolvedEdges',
-    'callPaths',
-    'callers',
-    'callees',
-    'blastRadius',
-    'symbols',
-    'sourceSlices',
-  ] as const;
-  const measure = (): number => JSON.stringify(response).length;
+  const budget = response.budget as { usedChars: number; truncated: boolean; budgetChars: number };
   let truncated = false;
-  const trimList = (key: string): void => {
-    const value = response[key];
-    if (Array.isArray(value)) {
-      while (measure() > budgetChars && value.length > 0) {
-        value.pop();
-        truncated = true;
-      }
-      return;
-    }
-    if (key === 'blastRadius' && value && typeof value === 'object') {
-      const radius = value as { directFiles: string[]; transitiveFiles: string[]; affectedModules: unknown[]; symbolCount: number };
-      while (measure() > budgetChars && radius.transitiveFiles.length > 0) {
-        radius.transitiveFiles.pop();
-        truncated = true;
-      }
-      while (measure() > budgetChars && radius.directFiles.length > 0) {
-        radius.directFiles.pop();
-        truncated = true;
-      }
-      while (measure() > budgetChars && radius.affectedModules.length > 0) {
-        radius.affectedModules.pop();
-        truncated = true;
-      }
-    }
-  };
-  for (const key of trimOrder) {
-    if (measure() <= budgetChars) break;
-    trimList(key);
-  }
-  if (truncated) {
+  const markTruncated = (): void => {
+    if (truncated) return;
+    truncated = true;
     warnings.push('budget-truncated');
-    response.warnings = warnings;
+  };
+  const measure = (truncatedFlag = false): number => {
+    budget.usedChars = budgetChars;
+    budget.truncated = truncatedFlag;
+    return JSON.stringify(response).length;
+  };
+  const trimArray = (key: string): boolean => {
+    const value = response[key];
+    if (!Array.isArray(value) || value.length === 0) return false;
+    value.pop();
+    markTruncated();
+    return true;
+  };
+  const trimBlastRadius = (): boolean => {
+    const radius = response.blastRadius as {
+      directFiles: string[];
+      transitiveFiles: string[];
+      affectedModules: unknown[];
+    };
+    if (radius.transitiveFiles.length > 0) radius.transitiveFiles.pop();
+    else if (radius.directFiles.length > 0) radius.directFiles.pop();
+    else if (radius.affectedModules.length > 0) radius.affectedModules.pop();
+    else return false;
+    markTruncated();
+    return true;
+  };
+  const trimSymbols = (): boolean => {
+    const symbols = response.symbols as Array<{ stableSymbolKey: string; name: string; filePath: string }>;
+    if (symbols.length === 0) return false;
+    const slices = response.sourceSlices as Array<{ symbolKey: string }>;
+    const callers = response.callers as EdgeRef[];
+    const callees = response.callees as EdgeRef[];
+    const rawPaths = response.callPaths as Array<{
+      nodes: Array<{ name: string; filePath: string }>;
+      relations: string[];
+    }>;
+    const refOf = (sym: { name: string; filePath: string }): string => `${sym.filePath}#${sym.name}`;
+    const weightOf = (sym: { stableSymbolKey: string; name: string; filePath: string }): number => {
+      const ref = refOf(sym);
+      let weight = slices.filter((slice) => slice.symbolKey === sym.stableSymbolKey).length * 2;
+      for (const edge of [...callers, ...callees]) {
+        if (
+          (edge.fromFile && `${edge.fromFile}#${edge.fromName}` === ref) ||
+          (edge.toFile && edge.toName && `${edge.toFile}#${edge.toName}` === ref)
+        ) {
+          weight += 1;
+        }
+      }
+      weight += rawPaths.filter((path) => path.nodes.length > 0 && refOf(path.nodes[0]!) === ref).length;
+      if (explicitFiles.has(sym.filePath)) weight += 1;
+      return weight;
+    };
+    let dropIndex = symbols.length - 1;
+    let lowest = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < symbols.length; i += 1) {
+      const weight = weightOf(symbols[i]!);
+      if (weight <= lowest) {
+        lowest = weight;
+        dropIndex = i;
+      }
+    }
+    symbols.splice(dropIndex, 1);
+    markTruncated();
+    const keptKeys = new Set(symbols.map((s) => s.stableSymbolKey));
+    const keptRefs = new Set(symbols.map(refOf));
+    response.sourceSlices = slices.filter((slice) => keptKeys.has(slice.symbolKey));
+    const edgeMatches = (edge: EdgeRef): boolean =>
+      Boolean(
+        (edge.fromFile && keptRefs.has(`${edge.fromFile}#${edge.fromName}`)) ||
+        (edge.toFile && edge.toName && keptRefs.has(`${edge.toFile}#${edge.toName}`)),
+      );
+    response.callers = callers.filter(edgeMatches);
+    response.callees = callees.filter(edgeMatches);
+    response.callPaths = rawPaths.filter((path) => path.nodes.length > 0 && keptRefs.has(refOf(path.nodes[0]!)));
+    const keptFiles = new Set(symbols.map((s) => s.filePath));
+    const radius = response.blastRadius as { directFiles: string[] };
+    radius.directFiles = radius.directFiles.filter((file) => keptFiles.has(file) || explicitFiles.has(file));
+    return true;
+  };
+  let over = measure() > budgetChars;
+  for (const key of ['evidenceRefs', 'unresolvedEdges']) {
+    while (over && trimArray(key)) over = measure() > budgetChars;
   }
-  const usedChars = measure();
-  response.budget = { usedChars: Math.min(usedChars, budgetChars), truncated, budgetChars };
+  const radius = response.blastRadius as {
+    directFiles: string[];
+    transitiveFiles: string[];
+    affectedModules: unknown[];
+  };
+  const sections = [
+    {
+      key: 'callPaths',
+      size: () => JSON.stringify(response.callPaths).length,
+      count: () => (response.callPaths as unknown[]).length,
+      trim: () => trimArray('callPaths'),
+    },
+    {
+      key: 'callers',
+      size: () => JSON.stringify(response.callers).length,
+      count: () => (response.callers as unknown[]).length,
+      trim: () => trimArray('callers'),
+    },
+    {
+      key: 'callees',
+      size: () => JSON.stringify(response.callees).length,
+      count: () => (response.callees as unknown[]).length,
+      trim: () => trimArray('callees'),
+    },
+    {
+      key: 'blastRadius',
+      size: () => JSON.stringify(radius).length,
+      count: () => radius.transitiveFiles.length + radius.directFiles.length + radius.affectedModules.length,
+      trim: trimBlastRadius,
+    },
+    {
+      key: 'symbols',
+      size: () => JSON.stringify(response.symbols).length,
+      count: () => (response.symbols as unknown[]).length,
+      trim: trimSymbols,
+    },
+  ];
+  const trimLargest = (minCount: number): boolean => {
+    const candidates = sections.filter((section) => section.count() >= minCount && section.count() > 0);
+    if (candidates.length === 0) return false;
+    let best = candidates[0];
+    let bestSize = best.size();
+    for (const section of candidates.slice(1)) {
+      const size = section.size();
+      if (size > bestSize) {
+        best = section;
+        bestSize = size;
+      }
+    }
+    return best.trim();
+  };
+  while (over) {
+    if (!trimLargest(2)) break;
+    over = measure() > budgetChars;
+  }
+  const slices = response.sourceSlices as Array<{ content: string; truncated: boolean }>;
+  while (over && slices.length > 0) {
+    const slice = slices[slices.length - 1];
+    const lines = slice.content.split('\n');
+    if (lines.length > 1) {
+      lines.pop();
+      slice.content = lines.join('\n');
+      slice.truncated = true;
+      markTruncated();
+      over = measure() > budgetChars;
+      continue;
+    }
+    slices.pop();
+    markTruncated();
+    over = measure() > budgetChars;
+  }
+  while (over) {
+    if (!trimLargest(1)) break;
+    over = measure() > budgetChars;
+  }
+  let usedChars = budgetChars;
+  for (let i = 0; i < 5; i += 1) {
+    budget.usedChars = usedChars;
+    budget.truncated = truncated;
+    const len = JSON.stringify(response).length;
+    if (len === usedChars) break;
+    usedChars = len;
+  }
+  budget.usedChars = usedChars;
   return response;
 }

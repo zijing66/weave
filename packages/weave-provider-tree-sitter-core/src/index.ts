@@ -53,6 +53,7 @@ export interface TreeSitterLanguageSpec {
     namespace?: string[];
     import?: string[];
     call?: string[];
+    instantiate?: string[];
   };
   fields?: {
     name?: string;
@@ -317,7 +318,7 @@ function extractImportSpecifiers(node: SyntaxNodeLike, hooks?: TreeSitterLanguag
   return quoteMatch ? [quoteMatch[1]!] : [];
 }
 
-function extractCallName(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['hooks']): string | null {
+function extractCallTarget(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['hooks']): { name: string; qualified: boolean } | null {
   const fn =
     node.childForFieldName('function') ??
     node.childForFieldName('callee') ??
@@ -330,9 +331,12 @@ function extractCallName(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['h
   if (!raw) return null;
   const hooked = hooks?.extractCallName?.(raw, node.type);
   const text = hooked ?? raw;
+  const qualified = /[.:]|->/.test(text);
   const last = text.split(/[.(:]+/).filter(Boolean).pop() ?? text;
   const cleaned = last.replace(/[^A-Za-z0-9_$\u0080-￿]/g, '').slice(0, 512);
-  return cleaned || null;
+  if (!cleaned) return null;
+  const name = qualified ? text.trim().replace(/\s+/g, ' ').slice(0, 512) : cleaned;
+  return { name, qualified };
 }
 
 export function extractTreeSitterFile(
@@ -386,7 +390,7 @@ export function extractTreeSitterFile(
             kind,
             name: name.slice(0, 512),
             qualifiedName: qualifiedName.slice(0, 1024),
-            ...(container ? { container: container.name, parentSymbolKey: container.key } : {}),
+            ...(container ? { container: container.qualifiedName, parentSymbolKey: container.key } : {}),
             ...(exported !== undefined ? { exported } : {}),
             span,
             identityQuality: 'syntax-location-v1',
@@ -420,8 +424,8 @@ export function extractTreeSitterFile(
       }
     }
     if (spec.nodes.call?.includes(node.type) && !isImportNode && edges.length < MAX_EDGES_PER_FILE) {
-      const name = extractCallName(node, spec.hooks);
-      if (name) {
+      const target = extractCallTarget(node, spec.hooks);
+      if (target) {
         const position =
           source && typeof node.startIndex === 'number'
             ? lineColAt(source, node.startIndex)
@@ -429,10 +433,30 @@ export function extractTreeSitterFile(
         edges.push({
           relation: 'calls',
           from: { file, symbolKey: nextContainer?.key ?? moduleKey },
-          to: { ref: name },
+          to: { ref: target.name },
           resolution: 'unresolved',
           origin: 'ast',
           analysisLevel: 'syntax',
+          ...(target.qualified ? { metadata: { qualifiedCallee: true } } : {}),
+          evidence: { file, line: position.line, column: position.column },
+        });
+      }
+    }
+    if (spec.nodes.instantiate?.includes(node.type) && !isImportNode && edges.length < MAX_EDGES_PER_FILE) {
+      const target = extractCallTarget(node);
+      if (target) {
+        const position =
+          source && typeof node.startIndex === 'number'
+            ? lineColAt(source, node.startIndex)
+            : { line: node.startPosition.row + 1, column: node.startPosition.column };
+        edges.push({
+          relation: 'instantiates',
+          from: { file, symbolKey: nextContainer?.key ?? moduleKey },
+          to: { ref: target.name },
+          resolution: 'unresolved',
+          origin: 'ast',
+          analysisLevel: 'syntax',
+          ...(target.qualified ? { metadata: { qualifiedCallee: true } } : {}),
           evidence: { file, line: position.line, column: position.column },
         });
       }

@@ -81,7 +81,7 @@ export interface ArchitectureOverviewResponse {
   };
   coverage: ArchitectureStatusResponse['providerCoverage'];
   languages: Array<{ language: string; files: number }>;
-  providers: ArchitectureProviderDiagnostic[];
+  providers: ArchitectureOverviewProviderDiagnostic[];
   health?: {
     cycleCount: number | null;
     violationCount: number | null;
@@ -109,6 +109,13 @@ export interface ArchitectureProviderDiagnostic {
   analysisLevel: string | null;
   lastError?: string | null;
   shadowed?: string[];
+  activeLeaseCount?: number;
+}
+
+export interface ArchitectureOverviewProviderDiagnostic
+  extends Omit<ArchitectureProviderDiagnostic, 'packageDisplayPath' | 'protocolVersion' | 'activeLeaseCount'> {
+  packageDisplayPath?: string;
+  protocolVersion?: number | null;
   activeLeaseCount?: number;
 }
 

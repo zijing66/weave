@@ -5,6 +5,7 @@ import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
   edgeLevel,
   evidenceRefOf,
+  isTestPath,
   knowledgeStatusOf,
   loadEdgesFor,
   loadRuntimeEvidence,
@@ -12,6 +13,7 @@ import {
   parseDegraded,
   relevantRuntimeEvidence,
   semanticCoverageByLevel,
+  testStem,
   type EdgeRow,
 } from './common.js';
 
@@ -25,14 +27,6 @@ export interface ChangeContextInput {
 
 const MAX_BUDGET = 24_000;
 const DEFAULT_BUDGET = 8_000;
-
-function isTestPath(file: string): boolean {
-  return /(^|\/)(__tests__\/|.*\.(test|spec)\.[cm]?[jt]sx?$)/.test(file);
-}
-
-function testStem(file: string): string {
-  return file.replace(/\.(test|spec)\.[cm]?[jt]sx?$/, '').replace(/^(.+)\/__tests__\//, '$1/');
-}
 
 function mentionMatches(text: string | undefined, value: string): boolean {
   if (!text) return false;

@@ -23,6 +23,7 @@ import {
   parseMarkdownFile,
 } from '../providers/builtin-document/markdown.js';
 import { resolveDocumentReferences } from '../persistence/document-resolver.js';
+import { resolveSyntaxCallReferences } from '../persistence/syntax-call-resolver.js';
 import { discoverWorkspace, sha256Hex, snapshotPreviousFiles, type DiscoveredFile } from './discover.js';
 import { WriteQueue, yieldEventLoop } from '../persistence/writer.js';
 
@@ -420,6 +421,11 @@ export async function buildArchitectureSnapshot(
     const CHUNK_SIZE = 25;
     const totalFiles = discovered.files.length;
     let completedFiles = 0;
+    let reportedProcessed = 0;
+    const emitParseProgress = (processed = completedFiles): void => {
+      reportedProcessed = Math.max(reportedProcessed, Math.min(totalFiles, processed));
+      opts.onProgress?.({ stage: 'parse', processed: reportedProcessed, total: totalFiles });
+    };
     for (let offset = 0; offset < discovered.files.length; offset += CHUNK_SIZE) {
       opts.signal?.throwIfAborted();
       const chunk = discovered.files.slice(offset, offset + CHUNK_SIZE);
@@ -525,7 +531,7 @@ export async function buildArchitectureSnapshot(
         }
         if (reusedPaths.length > 0) allReusedPaths.push(...reusedPaths);
       }));
-      opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
+      emitParseProgress();
       await yieldEventLoop();
     }
 
@@ -589,14 +595,14 @@ export async function buildArchitectureSnapshot(
       opts.signal?.throwIfAborted();
       parseIndex += 1;
       if (parseIndex % 25 === 0) {
-        opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
+        emitParseProgress();
         await yieldEventLoop();
       }
       await processDocument(entry);
       peakRss = Math.max(peakRss, process.memoryUsage().rss);
     }
     if (pending.length > 0) {
-      opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
+      emitParseProgress();
     }
 
     for (const group of pendingByProvider.values()) {
@@ -611,11 +617,7 @@ export async function buildArchitectureSnapshot(
         deleted: deletedFiles,
         reset: opts.mode === 'full',
         onProgress: (done) => {
-          opts.onProgress?.({
-            stage: 'parse',
-            processed: Math.min(totalFiles, completedFiles + done),
-            total: totalFiles,
-          });
+          emitParseProgress(completedFiles + done);
         },
       });
       for (const reason of analyzed.degraded) degraded.add(reason);
@@ -680,7 +682,7 @@ export async function buildArchitectureSnapshot(
             await markUnparsed(entry, false);
           }
         }
-        opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
+        emitParseProgress(completedFiles + readyWrites.length);
         peakRss = Math.max(peakRss, process.memoryUsage().rss);
       }
       if (readyWrites.length > 0) {
@@ -874,6 +876,7 @@ export async function buildArchitectureSnapshot(
           dataSnapshotId = previous.snapshot_id;
           store.resolveTargetRanges(dataSnapshotId);
           resolveDocumentReferences(db, dataSnapshotId);
+          resolveSyntaxCallReferences(db, dataSnapshotId);
           store.pruneStaleResolvedEdges(dataSnapshotId, merged.removedSymbolKeys);
           const totals = store.snapshotDataCounts(dataSnapshotId);
           stats.symbols = totals.symbols;
@@ -882,6 +885,7 @@ export async function buildArchitectureSnapshot(
         } else {
           store.resolveTargetRanges(snapshotId);
           resolveDocumentReferences(db, snapshotId);
+          resolveSyntaxCallReferences(db, snapshotId);
           store.pruneStaleResolvedEdges(snapshotId);
         }
         const ok = store.publish(snapshotId, status, stats, degradedReasons, discovered.git, workspaceChanges);

@@ -18,8 +18,8 @@ const spec: TreeSitterLanguageSpec = {
   grammarPath,
   grammarVersion: 'tree-sitter-wasms@0.1.13/tree-sitter-c-sharp',
   nodes: {
-    function: ['constructor_declaration', 'destructor_declaration'],
-    method: ['method_declaration', 'local_function_statement'],
+    function: ['constructor_declaration', 'destructor_declaration', 'local_function_statement'],
+    method: ['method_declaration'],
     class: ['class_declaration', 'record_declaration'],
     interface: ['interface_declaration'],
     struct: ['struct_declaration'],

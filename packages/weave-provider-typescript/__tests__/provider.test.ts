@@ -292,6 +292,73 @@ describe('typescript provider analyze', () => {
     expect(d.edges.find((e) => e.relation === 'calls')?.resolution).toBe('resolved');
   });
 
+  it('collects nested function symbols and attributes calls to their enclosing function', async () => {
+    const root = mk('wai-ts-provider-nested-');
+    write(root, 'tsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext' }, include: ['src'] }));
+    const zoomHash = write(
+      root,
+      'src/zoom.ts',
+      [
+        'declare function useCallback<T>(fn: T, deps: unknown[]): T;',
+        'export function helper() { return 1; }',
+        'export function useZoom() {',
+        '  const clamp = (x: number) => x;',
+        '  const clampView = () => clamp(1);',
+        '  function helper() {',
+        '    return clampView();',
+        '  }',
+        '  return helper;',
+        '}',
+        'export function useThing() {',
+        '  const inner = useCallback(() => helper(), []);',
+        '  return inner;',
+        '}',
+        'export function useShorthand() {',
+        '  const inner = () => 1;',
+        '  return { inner };',
+        '}',
+      ].join(String.fromCharCode(10)),
+    );
+    const response = await runAnalysis({
+      root,
+      mode: 'semantic',
+      files: [{ path: 'src/zoom.ts', contentHash: zoomHash, language: 'typescript' }],
+      workspaceFiles: [
+        { path: 'src/zoom.ts', contentHash: zoomHash, sizeBytes: 400 },
+        { path: 'tsconfig.json', contentHash: 'cfg', sizeBytes: 90 },
+      ],
+      workspaceSetHash: 'set-nested',
+    });
+    const file = response.files.find((f) => f.file === 'src/zoom.ts')!;
+    const byQualified = (name: string) => file.symbols.find((s) => s.qualifiedName === name);
+    expect(byQualified('useZoom.clamp')).toMatchObject({ kind: 'variable', container: 'useZoom' });
+    expect(byQualified('useZoom.clampView')).toMatchObject({ kind: 'variable', container: 'useZoom' });
+    expect(byQualified('useZoom.helper')).toMatchObject({ kind: 'function', container: 'useZoom' });
+    expect(byQualified('useThing.inner')).toMatchObject({ kind: 'variable', container: 'useThing' });
+    expect(file.symbols.filter((s) => s.name === 'helper')).toHaveLength(2);
+
+    const calls = file.edges.filter((e) => e.relation === 'calls');
+    const clampKey = byQualified('useZoom.clamp')!.key;
+    const clampViewKey = byQualified('useZoom.clampView')!.key;
+    const nestedHelperKey = byQualified('useZoom.helper')!.key;
+    const innerKey = byQualified('useThing.inner')!.key;
+    const topHelperKey = byQualified('helper')!.key;
+    expect(calls.some((e) => e.resolution === 'resolved' && e.from.symbolKey === clampViewKey && e.to.symbolKey === clampKey)).toBe(true);
+    expect(calls.some((e) => e.resolution === 'resolved' && e.from.symbolKey === nestedHelperKey && e.to.symbolKey === clampViewKey)).toBe(true);
+    expect(calls.some((e) => e.resolution === 'resolved' && e.from.symbolKey === innerKey && e.to.symbolKey === topHelperKey)).toBe(true);
+    expect(calls.some((e) => e.from.symbolKey === file.symbols.find((s) => s.kind === 'module')!.key)).toBe(false);
+    const shorthandFnKey = byQualified('useShorthand')!.key;
+    const shorthandInnerKey = byQualified('useShorthand.inner')!.key;
+    expect(
+      file.edges.some(
+        (e) =>
+          e.relation === 'references' &&
+          e.from.symbolKey === shorthandFnKey &&
+          e.to.symbolKey === shorthandInnerKey,
+      ),
+    ).toBe(true);
+  });
+
   it('marks missing files and workspace escapes without throwing', async () => {
     const root = mk('wai-ts-provider-errors-');
     const response = await runAnalysis({
