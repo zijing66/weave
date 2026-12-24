@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isValidSemver, satisfiesRange } from '../architecture/providers/semver-range.js';
 import { ContentLengthFramer, LineFramer, MAX_PROVIDER_MESSAGE_BYTES } from '../architecture/providers/batch-framing.js';
 import { validateProviderPackage } from '../architecture/providers/manifest.js';
-import { discoverProviders, resetDiscoveryCache } from '../architecture/providers/discovery.js';
+import { discoverProviders, projectProviderCoverage, resetDiscoveryCache } from '../architecture/providers/discovery.js';
 import { resolveProviderRuntime, providerSetHashOf } from '../architecture/providers/runtime.js';
 import { ProviderHost, buildProviderEnv, validateProviderFileResult } from '../architecture/providers/provider-host.js';
 import { LspProviderHost } from '../architecture/providers/lsp-adapter.js';
@@ -469,6 +469,14 @@ describe('provider manifest validation and discovery', () => {
     expect(fake?.shadowed?.length).toBeGreaterThan(0);
     expect(result.coverage.find((c) => c.language === 'typescript')?.status).toBe('available');
     expect(result.coverage.find((c) => c.language === 'javascript')?.status).toBe('missing');
+    const projectCoverage = projectProviderCoverage(result.coverage, ['c', 'python', 'typescript', 'markdown', 'json']);
+    expect(projectCoverage.map((c) => c.language).sort()).toEqual(['c', 'python', 'typescript']);
+    expect(projectCoverage.find((c) => c.language === 'typescript')?.status).toBe('available');
+    expect(projectCoverage.find((c) => c.language === 'c')).toMatchObject({
+      status: 'missing',
+      reason: 'provider-missing',
+      installCommand: 'weave arch providers install @weavecode/weave-provider-tree-sitter-c',
+    });
     expect(providerSetHashOf(result.validated)).not.toBe(providerSetHashOf([]));
   });
 });

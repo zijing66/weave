@@ -10,6 +10,7 @@ export interface EdgeRow {
   to_symbol_key: string | null;
   to_ref: string | null;
   relation: string;
+  origin: string | null;
   confidence: number;
   resolution_status: ResolutionStatus;
   evidence_id: string | null;
@@ -56,7 +57,7 @@ export function edgeLevel(row: EdgeRow): AnalysisLevel | null {
 export function loadEdges(db: DatabaseSync, snapshotId: string, limit = 20_000): EdgeRow[] {
   return db
     .prepare(
-      `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.confidence,
+      `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
               e.resolution_status, e.evidence_id,
               fs.file_path AS from_file, ts.file_path AS to_file,
               fs.analysis_level AS from_level, ts.analysis_level AS to_level

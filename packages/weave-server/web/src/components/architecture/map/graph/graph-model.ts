@@ -4,6 +4,7 @@ import type {
   ArchitectureGraphExpandResponse,
   ArchitectureGraphNode,
   ArchitectureGraphPatchResponse,
+  ArchitectureSymbolSearchItem,
 } from '@/lib/api';
 
 export interface GraphData {
@@ -101,6 +102,34 @@ function kindRank(kind: ArchitectureGraphNode['kind']): number {
   if (kind === 'entry') return 1;
   if (kind === 'package') return 2;
   if (kind === 'doc') return 3;
-  if (kind === 'symbol') return 4;
+  if (kind === 'route') return 4;
+  if (kind === 'symbol') return 5;
   return 5;
+}
+
+function prefixOfNodePath(path: string | undefined): string | null {
+  if (!path) return null;
+  const prefix = path.replace(/\/\*\*?$/, '').replace(/\/\*$/, '');
+  return prefix.length > 0 ? prefix : null;
+}
+
+export function findGraphNodeForSymbol(
+  nodes: ArchitectureGraphNode[],
+  item: Pick<ArchitectureSymbolSearchItem, 'stableSymbolKey' | 'filePath' | 'kind'>,
+): ArchitectureGraphNode | null {
+  const exact = nodes.find((node) => node.id === `symbol:${item.stableSymbolKey}`);
+  if (exact) return exact;
+  const doc = nodes.find((node) => node.id === `doc:${item.filePath}`);
+  if (doc) return doc;
+  let best: { node: ArchitectureGraphNode; length: number } | null = null;
+  for (const node of nodes) {
+    if (node.kind !== 'module' && node.kind !== 'package') continue;
+    const prefix = prefixOfNodePath(node.path);
+    if (!prefix) continue;
+    if (item.filePath !== prefix && !item.filePath.startsWith(`${prefix}/`)) continue;
+    if (!best || prefix.length > best.length) best = { node, length: prefix.length };
+  }
+  if (best) return best.node;
+  const route = nodes.find((node) => node.kind === 'route' && node.path === item.filePath);
+  return route ?? null;
 }

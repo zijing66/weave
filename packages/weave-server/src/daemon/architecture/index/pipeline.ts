@@ -418,6 +418,7 @@ export async function buildArchitectureSnapshot(
 
     const pending: PendingFile[] = [];
     const pendingByProvider = new Map<string, { provider: ValidatedProvider; files: PendingFile[] }>();
+    const missingProviderLanguages = new Set<string>();
     const allReusedPaths: string[] = [];
     const allReusedMtimes = new Map<string, number>();
     const CHUNK_SIZE = 25;
@@ -444,6 +445,7 @@ export async function buildArchitectureSnapshot(
           const supportedByBuiltin = isBasicSourceFile(file.file) && isBasicLanguage(file.language);
           const supportedByDocument = isDocumentFile(file.file, file.language);
           if (!provider && !supportedByBuiltin && !supportedByDocument) {
+            if (file.language) missingProviderLanguages.add(file.language.toLowerCase());
             store.writeDiscoveredFile(snapshotId, file);
             completedFiles += 1;
             continue;
@@ -538,7 +540,7 @@ export async function buildArchitectureSnapshot(
     }
     const basicLanguages = new Set<string>(BUILTIN_PROVIDER_LANGUAGES.map((lang) => lang.toLowerCase()));
     const hasBasicFiles = presentFiles.some((f) => isBasicSourceFile(f.file) && isBasicLanguage(f.language));
-    if (hasBasicFiles && ![...basicLanguages].some((lang) => providerLanguages.has(lang))) {
+    if ((hasBasicFiles && ![...basicLanguages].some((lang) => providerLanguages.has(lang))) || missingProviderLanguages.size > 0) {
       degraded.add('semantic-provider-missing');
     }
 

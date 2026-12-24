@@ -28,6 +28,7 @@ interface RawDependencyRow {
   to_symbol_key?: string | null;
   to_symbol_name?: string | null;
   to_symbol_kind?: string | null;
+  metadata_json?: string | null;
 }
 
 export interface FileMetricRow {
@@ -62,7 +63,7 @@ export function dependencyProjectionConfigHash(modules: ArchitectureModule[], gr
       excludedPaths: [...(m.excludedPaths ?? [])].sort(),
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
-  return sha256(JSON.stringify({ builder: 'dependency-projection-v3', groupBy, modules: normalized }));
+  return sha256(JSON.stringify({ builder: 'dependency-projection-v4', groupBy, modules: normalized }));
 }
 
 export function fileMetricsConfigHash(): string {
@@ -120,10 +121,46 @@ export function aggregateDependencyRows(
     category: 'documentation' as const,
     path: file,
   });
+  const routeOf = (row: RawDependencyRow): { framework: string; method: string; path: string } | null => {
+    if (row.relation !== 'registers' || !row.metadata_json) return null;
+    try {
+      const parsed = JSON.parse(row.metadata_json) as { route?: { framework?: unknown; method?: unknown; path?: unknown } };
+      const route = parsed.route;
+      if (!route || typeof route.method !== 'string' || typeof route.path !== 'string') return null;
+      return {
+        framework: typeof route.framework === 'string' ? route.framework : 'unknown',
+        method: route.method.toUpperCase(),
+        path: route.path,
+      };
+    } catch {
+      return null;
+    }
+  };
   for (const row of rows) {
     let from: ReturnType<typeof groupOfFile>;
     let to: ReturnType<typeof groupOfFile>;
-    if (row.origin === 'documentation') {
+    const route = routeOf(row);
+    if (route) {
+      const routeId = `route:${sha256(JSON.stringify([row.from_file, route.framework, route.method, route.path])).slice(0, 20)}`;
+      from = {
+        id: routeId,
+        name: `${route.method} ${route.path}`,
+        kind: 'route',
+        category: 'route',
+        path: row.from_file,
+      };
+      if (row.to_file && row.to_symbol_key && row.to_symbol_kind && row.to_symbol_kind !== 'module') {
+        to = {
+          id: `symbol:${row.to_symbol_key}`,
+          name: row.to_symbol_name ?? row.to_ref ?? row.to_symbol_key,
+          kind: 'symbol',
+          category: 'route',
+          path: row.to_file,
+        };
+      } else {
+        to = groupOfRef(row.to_ref ?? '(unresolved)', row.relation);
+      }
+    } else if (row.origin === 'documentation') {
       from = docNode(row.from_file);
       if (row.to_file && /\.(?:md|mdx)$/i.test(row.to_file)) {
         to = docNode(row.to_file);
@@ -176,7 +213,8 @@ function rawDependencyRows(db: DatabaseSync, snapshotId: string): RawDependencyR
     .prepare(
       `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
               fs.file_path AS from_file, ts.file_path AS to_file,
-              e.origin, e.to_symbol_key, ts.name AS to_symbol_name, ts.kind AS to_symbol_kind
+              e.origin, e.to_symbol_key, ts.name AS to_symbol_name, ts.kind AS to_symbol_kind,
+              e.metadata_json
        FROM edges e
        JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
        LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
@@ -288,6 +326,7 @@ export function queryDependencyProjection(
     moduleId?: string;
     includeExternal?: boolean;
     includeDocumentation?: boolean;
+    includeRoutes?: boolean;
   },
 ): { nodes: DependencyNode[]; edges: DependencyEdge[]; truncated: boolean; hiddenExternalNodes: number; hiddenExternalEdges: number } {
   const maxNodes = 500;
@@ -345,10 +384,18 @@ export function queryDependencyProjection(
   if (opts.includeDocumentation === false) {
     const docIds = new Set(
       allNodes
-        .filter((node) => node.kind === 'doc' || node.category === 'documentation' || node.kind === 'symbol')
+        .filter((node) => node.kind === 'doc' || node.category === 'documentation')
         .map((node) => node.id),
     );
     edges = edges.filter((edge) => !docIds.has(edge.from) && !docIds.has(edge.to));
+  }
+  if (opts.includeRoutes !== true) {
+    const routeIds = new Set(
+      allNodes
+        .filter((node) => node.kind === 'route' || node.category === 'route')
+        .map((node) => node.id),
+    );
+    edges = edges.filter((edge) => !routeIds.has(edge.from) && !routeIds.has(edge.to));
   }
   const externalIds = new Set(allNodes.filter((node) => node.kind === 'external').map((node) => node.id));
   let hiddenExternalNodes = 0;

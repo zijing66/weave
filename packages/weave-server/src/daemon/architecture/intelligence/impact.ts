@@ -33,6 +33,7 @@ export interface StaticImpactInput {
   headCommit?: unknown;
   maxDepth?: unknown;
   includeTests?: unknown;
+  includeDocs?: unknown;
   budgetChars?: unknown;
 }
 
@@ -185,7 +186,10 @@ export async function buildStaticImpact(args: {
     });
   }
 
-  const edges = loadEdges(db, snapshot.snapshot_id);
+  const loadedEdges = loadEdges(db, snapshot.snapshot_id);
+  const edges = input.includeDocs === true
+    ? loadedEdges
+    : loadedEdges.filter((edge) => edge.origin !== 'documentation');
   const nodeForEdgeSource = (edge: EdgeRow, level: ImpactLevel, via: string): ImpactNode | null => {
     if (!edge.from_file || !presentFiles.has(edge.from_file)) return null;
     return {

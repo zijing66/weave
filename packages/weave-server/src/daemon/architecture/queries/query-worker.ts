@@ -4,6 +4,7 @@ import { openArchitectureReadDatabase } from '../persistence/database.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import { snapshotCounts } from '../persistence/query.js';
 import { healthMetrics } from '../workspaces/compare.js';
+import type { HealthMetricThresholds } from '../health/metrics/model.js';
 import { runArchitectureCheck } from '../rules/engine.js';
 import { KnowledgeService } from '../knowledge/knowledge-service.js';
 import { buildExplore } from '../intelligence/explore.js';
@@ -25,6 +26,7 @@ export type ArchitectureQueryJob =
       modules: ArchitectureModule[];
       rules: ArchitectureRule[];
       contracts: ArchitectureContract[];
+      thresholds?: Record<string, HealthMetricThresholds>;
     })
   | (QueryJobBase & {
       kind: 'explore';
@@ -204,12 +206,6 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
               )
               .all(job.active.snapshot_id) as Array<{ language: string; n: number }>
           ).map((r) => ({ language: r.language, files: Number(r.n) }));
-          const metrics = healthMetrics(
-            db,
-            job.active.snapshot_id,
-            { modules: job.modules, rules: job.rules, contracts: job.contracts },
-            job.projectRoot,
-          );
           const check =
             job.rules.length > 0
               ? await runArchitectureCheck(knowledge, db, job.projectId, job.projectRoot, job.active.snapshot_id, {
@@ -217,6 +213,13 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
                   includeObservations: false,
                 })
               : null;
+          const metrics = healthMetrics(
+            db,
+            job.active.snapshot_id,
+            { modules: job.modules, rules: job.rules, contracts: job.contracts },
+            job.projectRoot,
+            { ruleCheck: check, workspaceId: job.workspaceId, thresholds: job.thresholds },
+          );
           return {
             counts,
             languages,

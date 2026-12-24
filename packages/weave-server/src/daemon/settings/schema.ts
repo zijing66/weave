@@ -110,6 +110,12 @@ export interface ArchitectureAutoIndexSettings {
   delayMs: number;
 }
 
+export interface ArchitectureHealthThreshold {
+  warning?: number;
+  error?: number;
+  comparator?: 'gt' | 'gte' | 'lt' | 'lte';
+}
+
 export interface ArchitectureSettings {
   enabled: boolean;
   cache: ArchitectureCacheSettings;
@@ -118,6 +124,7 @@ export interface ArchitectureSettings {
   hookContext: ArchitectureHookContextSettings;
   runtimeEvidence?: ArchitectureRuntimeEvidenceSettings;
   autoIndex?: ArchitectureAutoIndexSettings;
+  healthThresholds?: Record<string, ArchitectureHealthThreshold>;
 }
 
 export interface HooksSettings {
@@ -341,6 +348,7 @@ export const DEFAULT_ARCHITECTURE_SETTINGS: ArchitectureSettings = {
     enabled: true,
     delayMs: 3000,
   },
+  healthThresholds: {},
 };
 
 export const DEFAULT_DAEMON_SETTINGS: DaemonSettings = {

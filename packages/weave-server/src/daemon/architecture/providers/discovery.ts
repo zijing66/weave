@@ -321,6 +321,36 @@ export function providerInstallPrefixDisplay(): string {
   return 'data/architecture/providers';
 }
 
+/** 项目语言视角的 Provider 覆盖：只列项目实际出现且可由 Provider 处理的语种（文档/JSON 等内置语言跳过）。 */
+export function projectProviderCoverage(
+  coverage: readonly ProviderCoverageItem[],
+  languages: readonly string[],
+): ProviderCoverageItem[] {
+  const byLanguage = new Map(coverage.map((item) => [item.language.toLowerCase(), item]));
+  const requested = [...new Set(languages.map((lang) => lang.trim().toLowerCase()).filter((lang) => lang && lang !== 'other'))];
+  if (requested.length === 0) return [...coverage];
+  const out: ProviderCoverageItem[] = [];
+  for (const language of requested) {
+    const existing = byLanguage.get(language);
+    if (existing) {
+      out.push(existing);
+      continue;
+    }
+    const installCommand = providerInstallCommandForLanguage(language);
+    if (!installCommand) continue;
+    out.push({
+      language,
+      status: 'missing',
+      providerId: null,
+      reason: 'provider-missing',
+      installCommand,
+      layer: 'syntax',
+      effectiveAnalysisLevel: null,
+    });
+  }
+  return out;
+}
+
 export function homeDisplayPath(dir: string): string {
   const home = path.resolve(homedir());
   const abs = path.resolve(dir);

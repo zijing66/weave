@@ -7,11 +7,11 @@ import type {
 } from '@weavecode/core';
 import type { KnowledgeService } from '../knowledge/knowledge-service.js';
 import { matchesAnyGlob } from '../knowledge/glob.js';
-import { runArchitectureCheck } from '../rules/engine.js';
+import { runArchitectureCheck, type CheckResponse } from '../rules/engine.js';
 import { loadRuleFacts, type RuleFacts, type SnapshotFactEdge, type SnapshotFactFile } from '../rules/facts.js';
 import { evaluateRule } from '../rules/rules.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
-import { checkDocRef } from '../knowledge/doc-refs.js';
+import { buildHealthMetrics, type HealthMetricThresholds } from '../health/metrics/index.js';
 
 interface FileRow {
   file_path: string;
@@ -509,38 +509,6 @@ export async function mergePreviewSnapshots(args: {
   return { mergedRisks: risks.slice(0, 200), truncated: risks.length > 200, warnings };
 }
 
-function knowledgeStaleness(
-  projectRoot: string | undefined,
-  knowledge: { modules: ArchitectureModule[]; rules: ArchitectureRule[] },
-): { value: number; evidenceRefs: string[]; reason: string; status: 'ok' | 'warning' } {
-  const staleItems = new Set<string>();
-  const failedRefs: string[] = [];
-  let checked = 0;
-  if (projectRoot) {
-    for (const item of [...knowledge.modules, ...knowledge.rules]) {
-      for (const docRef of item.docRefs) {
-        checked += 1;
-        const result = checkDocRef(projectRoot, docRef);
-        if (!result.ok) {
-          staleItems.add(item.id);
-          failedRefs.push(`${item.id}:${docRef.file}#${docRef.section ?? docRef.line ?? ''}:${result.reason ?? 'invalid'}`);
-        }
-      }
-    }
-  }
-  return {
-    value: staleItems.size,
-    evidenceRefs: failedRefs.slice(0, 50),
-    status: staleItems.size > 0 ? 'warning' : 'ok',
-    reason:
-      checked === 0
-        ? 'no approved knowledge docRefs to validate'
-        : staleItems.size > 0
-          ? `${staleItems.size} approved knowledge items have unresolved docRefs (${checked} refs checked)`
-          : `${checked} approved knowledge docRefs resolved`,
-  };
-}
-
 export function healthMetrics(
   db: DatabaseSync,
   snapshotId: string | null,
@@ -550,142 +518,11 @@ export function healthMetrics(
     contracts: ArchitectureContract[];
   },
   projectRoot?: string,
+  opts?: {
+    ruleCheck?: CheckResponse | null;
+    thresholds?: Record<string, HealthMetricThresholds>;
+    workspaceId?: string;
+  },
 ): Array<Record<string, unknown>> {
-  const base = { formulaVersion: 'wai-health-v1' };
-  const staleness = knowledgeStaleness(projectRoot, knowledge);
-  if (!snapshotId) {
-    return [
-      { ...base, id: 'forbidden-dependency', value: null, status: 'na', evidenceRefs: [], reason: 'no active snapshot' },
-      { ...base, id: 'circular-dependency', value: null, status: 'na', evidenceRefs: [], reason: 'no active snapshot' },
-      { ...base, id: 'contract-violation', value: null, status: 'na', evidenceRefs: [], reason: 'no active snapshot' },
-      { ...base, id: 'module-coupling', value: null, status: 'na', evidenceRefs: [], reason: 'no active snapshot' },
-      {
-        ...base,
-        id: 'knowledge-staleness',
-        value: staleness.value,
-        unit: 'items',
-        status: staleness.status === 'warning' ? 'warning' : 'na',
-        evidenceRefs: staleness.evidenceRefs,
-        reason: staleness.status === 'warning' ? staleness.reason : 'no active snapshot',
-      },
-      { ...base, id: 'architecture-drift', value: null, status: 'na', evidenceRefs: [], reason: 'no active snapshot' },
-    ];
-  }
-  const edges = db
-    .prepare(
-      `SELECT e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.resolution_status, e.evidence_id,
-              fs.file_path AS from_file, ts.file_path AS to_file
-       FROM edges e LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-       WHERE e.snapshot_id = ?`,
-    )
-    .all(snapshotId) as Array<Record<string, unknown>>;
-  const modules = knowledge.modules;
-  let forbidden = 0;
-  const forbiddenEvidence: string[] = [];
-  const unresolvedEvidence: string[] = [];
-  const boundaries = new Map<string, number>();
-  const couplingEvidence = new Map<string, string[]>();
-  for (const edge of edges) {
-    const fromFile = typeof edge.from_file === 'string' ? edge.from_file : null;
-    const toFile = typeof edge.to_file === 'string' ? edge.to_file : null;
-    if (!fromFile) continue;
-    if (edge.resolution_status !== 'resolved' && unresolvedEvidence.length < 50) {
-      const toRef = typeof edge.to_ref === 'string' ? edge.to_ref : null;
-      unresolvedEvidence.push(`${fromFile} -> ${toFile ?? toRef ?? '?'} (${String(edge.relation)})`);
-    }
-    const fromMod = moduleFor(fromFile, modules);
-    const toMod = toFile ? moduleFor(toFile, modules) : null;
-    if (fromMod && toMod && fromMod.id !== toMod.id) {
-      boundaries.set(fromMod.id, (boundaries.get(fromMod.id) ?? 0) + 1);
-      const list = couplingEvidence.get(fromMod.id) ?? [];
-      if (list.length < 50) list.push(`${fromFile} -> ${toFile}`);
-      couplingEvidence.set(fromMod.id, list);
-      if (fromMod.forbiddenDependencies.includes(toMod.id)) {
-        forbidden += 1;
-        if (typeof edge.evidence_id === 'string') forbiddenEvidence.push(edge.evidence_id);
-      }
-    }
-  }
-  const cycles = detectCycles(edges);
-  const contractViolations = forbidden;
-  let topModule: string | null = null;
-  for (const [id, count] of boundaries) {
-    if (topModule === null || count > (boundaries.get(topModule) ?? 0)) topModule = id;
-  }
-  const maxCoupling = Math.max(0, ...boundaries.values());
-  const unresolved = edges.filter((e) => e.resolution_status !== 'resolved').length;
-  const totalEdges = edges.length;
-  const unresolvedRatio = totalEdges > 0 ? Number((unresolved / totalEdges).toFixed(4)) : null;
-  return [
-    {
-      ...base,
-      id: 'forbidden-dependency',
-      value: forbidden,
-      unit: 'edges',
-      status: forbidden > 0 ? 'error' : 'ok',
-      evidenceRefs: forbiddenEvidence.slice(0, 50),
-      ...(modules.length === 0 ? { reason: 'no approved modules; measured against module forbiddenDependencies only' } : {}),
-    },
-    {
-      ...base,
-      id: 'circular-dependency',
-      value: cycles.length,
-      unit: 'cycles',
-      status: cycles.length > 0 ? 'warning' : 'ok',
-      evidenceRefs: cycles.slice(0, 10).map((c) => c.join(' -> ')),
-      reason: 'detected across resolved file import edges (bounded DFS)',
-    },
-    {
-      ...base,
-      id: 'contract-violation',
-      value: contractViolations,
-      unit: 'violations',
-      status: contractViolations > 0 ? 'error' : 'ok',
-      evidenceRefs: forbiddenEvidence.slice(0, 50),
-    },
-    {
-      ...base,
-      id: 'module-coupling',
-      value: boundaries.size === 0 ? 0 : maxCoupling,
-      unit: 'cross-module edges',
-      status: maxCoupling > 20 ? 'warning' : 'ok',
-      evidenceRefs: topModule ? (couplingEvidence.get(topModule) ?? []) : [],
-      reason: `max cross-module edge count per module${topModule ? ` (${topModule})` : ''}`,
-    },
-    {
-      ...base,
-      id: 'api-instability',
-      value: null,
-      status: 'na',
-      evidenceRefs: [],
-      reason: 'no historical comparison baseline in this snapshot',
-    },
-    {
-      ...base,
-      id: 'test-health',
-      value: null,
-      status: 'na',
-      evidenceRefs: [],
-      reason: 'test execution evidence not collected',
-    },
-    {
-      ...base,
-      id: 'architecture-drift',
-      value: unresolvedRatio,
-      unit: 'ratio',
-      status: unresolvedRatio === null ? 'na' : unresolvedRatio > 0.5 ? 'warning' : 'ok',
-      evidenceRefs: unresolvedEvidence,
-      reason: unresolvedRatio === null ? 'no edges' : 'unresolved edge ratio (proxy for architectural drift)',
-    },
-    {
-      ...base,
-      id: 'knowledge-staleness',
-      value: staleness.value,
-      unit: 'items',
-      status: staleness.status,
-      evidenceRefs: staleness.evidenceRefs,
-      reason: staleness.reason,
-    },
-  ];
+  return buildHealthMetrics(db, snapshotId, knowledge, projectRoot, opts) as unknown as Array<Record<string, unknown>>;
 }

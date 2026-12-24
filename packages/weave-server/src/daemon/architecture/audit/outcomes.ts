@@ -298,7 +298,11 @@ export async function auditOutcomes(
 }
 
 export function auditHealthMetrics(outcomes: AuditOutcomes): Array<Record<string, unknown>> {
-  const base = { formulaVersion: 'wai-audit-v1' };
+  const base = {
+    formulaVersion: 'wai-audit-v1',
+    family: 'governance',
+    basis: { sources: ['audit'] },
+  };
   const hookHasData = outcomes.hooks.checks > 0;
   const rateText =
     outcomes.hooks.interceptionRate === null ? 'n/a' : `${(outcomes.hooks.interceptionRate * 100).toFixed(1)}%`;
@@ -309,6 +313,13 @@ export function auditHealthMetrics(outcomes: AuditOutcomes): Array<Record<string
       value: hookHasData ? outcomes.hooks.blocked : null,
       unit: 'interceptions',
       status: hookHasData ? 'ok' : 'na',
+      thresholds: { warning: 0, comparator: 'gt' },
+      coverage: {
+        evaluated: outcomes.hooks.checks,
+        total: outcomes.hooks.checks,
+        ...(outcomes.hooks.checks > 0 ? { ratio: 1 } : {}),
+        degradedReasons: hookHasData ? [] : ['no-hook-audit-checks'],
+      },
       evidenceRefs: outcomes.hooks.blockedCheckIds,
       reason: hookHasData
         ? `blocked ${outcomes.hooks.blocked} of ${outcomes.hooks.checks} hook checks (rate ${rateText})`
@@ -325,6 +336,12 @@ export function auditHealthMetrics(outcomes: AuditOutcomes): Array<Record<string
           : outcomes.codeFix.rate >= 0.5
             ? 'ok'
             : 'warning',
+      thresholds: { warning: 0.5, comparator: 'lt' },
+      coverage: {
+        evaluated: outcomes.codeFix.rate === null ? 0 : outcomes.codeFix.resolved + outcomes.codeFix.stillOpen,
+        total: outcomes.codeFix.rate === null ? 0 : outcomes.codeFix.resolved + outcomes.codeFix.stillOpen,
+        degradedReasons: outcomes.codeFix.rate === null ? [outcomes.codeFix.reasonCode ?? 'insufficient-audit-history'] : [],
+      },
       evidenceRefs: [outcomes.codeFix.previousCheckId, outcomes.codeFix.latestCheckId]
         .filter((id): id is string => Boolean(id))
         .map((id) => `audit-check:${id}`),

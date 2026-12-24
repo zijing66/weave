@@ -132,6 +132,7 @@ export function ArchitecturePanel({
           <ArchitectureMapView
             projectId={projectId}
             onOpenComposition={() => setTab('composition')}
+            onOpenFile={onOpenFile}
             selectedId={selectedNodeId}
             onSelect={setSelectedNodeId}
           />

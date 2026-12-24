@@ -26,7 +26,7 @@ async function rpc(proc, pending, message) {
 test('python syntax provider extracts symbols and unresolved candidates', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'weave-ts-python-'));
   try {
-    writeFileSync(path.join(root, 'sample.py'), 'import os\nfrom .util import helper\nclass Greeter:\n    def greet(self, name):\n        return helper(name)\n\ndef run():\n    return Greeter().greet("x")\n');
+    writeFileSync(path.join(root, 'sample.py'), 'import os\nfrom .util import helper\nfrom fastapi import FastAPI\napp = FastAPI()\n@app.get("/items/{item_id}")\ndef read_item(item_id):\n    return item_id\n@app.route("/health", methods=["GET", "POST"])\ndef health():\n    return "ok"\nclass Greeter:\n    def greet(self, name):\n        return helper(name)\n\ndef run():\n    return Greeter().greet("x")\n');
     const proc = spawn(process.execPath, [entry], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
     let buffer = '';
     const pending = new Map();
@@ -51,7 +51,7 @@ test('python syntax provider extracts symbols and unresolved candidates', async 
         jsonrpc: '2.0', id: 1, method: 'initialize',
         params: { protocolVersion: 2, client: { name: 'test', version: '0' }, workspace: { root, workspaceId: 'baseline' } },
       });
-      assert.equal(init.protocolVersion, 1);
+      assert.equal(init.protocolVersion, 2);
       const analyzed = await rpc(proc, pending, {
         jsonrpc: '2.0', id: 2, method: 'analyze',
         params: {
@@ -69,6 +69,17 @@ test('python syntax provider extracts symbols and unresolved candidates', async 
       assert.ok(file.symbols.some((s) => s.name === 'run' && s.kind === 'function'));
       assert.ok(file.edges.some((e) => e.relation === 'imports' && e.to.ref === '.util'));
       assert.ok(file.edges.every((e) => e.relation !== 'calls' || e.resolution === 'unresolved'));
+      const route = file.edges.find((e) => e.relation === 'registers');
+      assert.equal(route?.resolution, 'resolved');
+      assert.deepEqual(route?.metadata?.route, { framework: 'fastapi', method: 'GET', path: '/items/{item_id}' });
+      assert.equal(route?.evidence?.line, 5);
+      assert.equal(route?.to?.symbolKey, file.symbols.find((s) => s.name === 'read_item')?.key);
+      const flaskRoutes = file.edges.filter((e) => e.relation === 'registers' && e.metadata?.route?.framework === 'flask');
+      assert.deepEqual(
+        flaskRoutes.map((e) => `${e.metadata.route.method} ${e.metadata.route.path}`).sort(),
+        ['GET /health', 'POST /health'],
+      );
+      assert.ok(flaskRoutes.every((e) => e.resolution === 'resolved'));
     } finally {
       const exited = proc.exitCode === null ? once(proc, 'exit') : Promise.resolve();
       proc.kill();

@@ -39,8 +39,8 @@ export interface CompositionResponse {
 export interface DependencyNode {
   id: string;
   name: string;
-  kind: 'module' | 'package' | 'external' | 'unresolved' | 'doc' | 'symbol';
-  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation';
+  kind: 'module' | 'package' | 'external' | 'unresolved' | 'doc' | 'symbol' | 'route';
+  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation' | 'route';
   path?: string;
 }
 
@@ -295,13 +295,15 @@ export function buildDependencies(
       moduleId: opts.moduleId,
       includeExternal: opts.includeExternal !== false,
       includeDocumentation: opts.includeDocumentation === true,
+      includeRoutes: false,
     }));
   } else {
     const rows = db
       .prepare(
         `SELECT e.relation, e.resolution_status, e.to_ref, e.confidence, e.evidence_id,
                 fs.file_path AS from_file, ts.file_path AS to_file,
-                e.origin, e.to_symbol_key, ts.name AS to_symbol_name, ts.kind AS to_symbol_kind
+                e.origin, e.to_symbol_key, ts.name AS to_symbol_name, ts.kind AS to_symbol_kind,
+                e.metadata_json
          FROM edges e
          JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
          LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
@@ -319,6 +321,7 @@ export function buildDependencies(
       to_symbol_key: string | null;
       to_symbol_name: string | null;
       to_symbol_kind: string | null;
+      metadata_json: string | null;
     }>;
     const full = aggregateDependencyRows(rows, modules, opts.groupBy);
     nodes = full.nodes;
@@ -326,11 +329,17 @@ export function buildDependencies(
     if (opts.includeDocumentation !== true) {
       const docIds = new Set(
         nodes
-          .filter((node) => node.kind === 'doc' || node.category === 'documentation' || node.kind === 'symbol')
+          .filter((node) => node.kind === 'doc' || node.category === 'documentation')
           .map((node) => node.id),
       );
       edges = edges.filter((edge) => !docIds.has(edge.from) && !docIds.has(edge.to));
     }
+    const routeIds = new Set(
+      nodes
+        .filter((node) => node.kind === 'route' || node.category === 'route')
+        .map((node) => node.id),
+    );
+    edges = edges.filter((edge) => !routeIds.has(edge.from) && !routeIds.has(edge.to));
     if (opts.moduleId) {
       const target = `module:${opts.moduleId}`;
       edges = edges.filter((e) =>

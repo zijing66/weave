@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Search } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { subscribePush } from '@/lib/sse';
-import type { ArchitectureActivityPayload } from '@/lib/api';
+import type { ArchitectureActivityPayload, ArchitectureSymbolSearchItem } from '@/lib/api';
 import { useUiMode } from '@/lib/ui-mode';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
+import { Input } from '@/components/ui/input';
 import { Overlay } from '@/components/ui/overlay';
 import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -17,20 +18,23 @@ import {
   subscribeGraphPatchChanges,
   useArchitectureGraphBootstrap,
   useArchitectureGraphExpands,
+  useArchitectureSymbolSearch,
 } from '../use-architecture-queries';
-import { edgeKey, mergeGraphData } from './graph/graph-model';
+import { edgeKey, findGraphNodeForSymbol, mergeGraphData } from './graph/graph-model';
 import { SigmaGraphCanvas } from './graph/SigmaGraphCanvas';
 
-const RELATIONS = ['', 'imports', 'exports', 'calls', 'references', 'extends', 'implements', 'loads-dynamically'];
+const RELATIONS = ['', 'imports', 'exports', 'calls', 'references', 'extends', 'implements', 'loads-dynamically', 'registers'];
 
 export function ArchitectureMapView({
   projectId,
   onOpenComposition,
+  onOpenFile,
   selectedId: selectedIdProp,
   onSelect,
 }: {
   projectId: number;
   onOpenComposition?: () => void;
+  onOpenFile?: (relPath: string) => void;
   selectedId?: string | null;
   onSelect?: (id: string | null) => void;
 }) {
@@ -38,6 +42,8 @@ export function ArchitectureMapView({
   const { layout } = useUiMode();
   const mobile = layout === 'mobile';
   const [relations, setRelations] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [showTable, setShowTable] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -107,6 +113,8 @@ export function ArchitectureMapView({
 
   const bootstrap = useArchitectureGraphBootstrap(projectId, relations, showLibrary, 200);
   const expands = useArchitectureGraphExpands(projectId, expandedNodes, relations, showLibrary);
+  const symbolSearch = useArchitectureSymbolSearch(projectId, deferredSearchQuery);
+  const searchItems = symbolSearch.data?.items ?? [];
   const pages = bootstrap.data?.pages ?? [];
   const expandKey = expands
     .map((q) => `${q.dataUpdatedAt}:${q.data?.edges.length ?? 0}:${q.data?.nodes.length ?? 0}`)
@@ -199,6 +207,17 @@ export function ArchitectureMapView({
     setExpandedNodes((prev) => [...prev, selected.id]);
   };
 
+  const selectSearchItem = (item: ArchitectureSymbolSearchItem) => {
+    const node = findGraphNodeForSymbol(graphData.nodes, item);
+    if (node) {
+      setFocusId(null);
+      selectNode(node.id);
+    } else if (onOpenFile) {
+      onOpenFile(item.filePath);
+    }
+    setSearchQuery('');
+  };
+
   const inspector = (
     <div className="min-w-0 space-y-1 rounded border border-edge/[0.08] p-2">
       <h4 className="text-xs font-semibold text-neutral-200">{t('arch.map.inspector')}</h4>
@@ -211,6 +230,11 @@ export function ArchitectureMapView({
           {selected.status && <div>{selected.status}</div>}
           {selected.path && <div className="font-mono text-10">{selected.path}</div>}
           <div className="flex flex-wrap gap-1">
+            {onOpenFile && selected.path && (selected.kind === 'doc' || selected.kind === 'symbol' || selected.kind === 'route') && (
+              <Button size="sm" variant="outline" onClick={() => onOpenFile(selected.path!)}>
+                {t('arch.map.openFile')}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -299,6 +323,20 @@ export function ArchitectureMapView({
       <CardHeader className="flex shrink-0 flex-wrap items-center">
         <CardTitle>{t('arch.map.title')}</CardTitle>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setSearchQuery('');
+                else if (e.key === 'Enter' && searchItems[0]) selectSearchItem(searchItems[0]);
+              }}
+              placeholder={t('arch.map.search')}
+              aria-label={t('arch.map.search')}
+              className="w-36 pl-7 sm:w-44"
+            />
+          </div>
           <Combobox
             value={relations}
             options={RELATIONS.map((r) => ({ value: r, label: r || t('arch.map.allRelations') }))}
@@ -337,6 +375,49 @@ export function ArchitectureMapView({
       </CardHeader>
       <CardContent className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
         {scopeDescription}
+        {searchQuery.trim() !== '' && (
+          <div className="max-h-48 shrink-0 overflow-y-auto rounded border border-edge/[0.08] bg-neutral-900/60">
+            {symbolSearch.isLoading && searchItems.length === 0 && (
+              <div className="px-2 py-2 text-11 text-neutral-500">{t('arch.map.searchLoading')}</div>
+            )}
+            {symbolSearch.isError && (
+              <div className="px-2 py-2 text-11 text-red-400">{t('arch.map.searchFailed')}</div>
+            )}
+            {!symbolSearch.isLoading && !symbolSearch.isError && searchItems.length === 0 && (
+              <div className="px-2 py-2 text-11 text-neutral-500">{t('arch.map.searchEmpty')}</div>
+            )}
+            {searchItems.map((item) => {
+              const node = findGraphNodeForSymbol(graphData.nodes, item);
+              return (
+                <div key={item.stableSymbolKey} className="flex items-center gap-2 border-b border-edge/[0.04] px-2 py-1 last:border-b-0">
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() => selectSearchItem(item)}
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-1 text-11 text-neutral-200">
+                      <span className="break-all font-medium">{item.qualifiedName ?? item.name}</span>
+                      <span className="text-10 text-neutral-500">{item.kind}</span>
+                      {node ? (
+                        <Badge variant="other">{t('arch.map.searchNode', { node: `${node.kind} · ${node.name}` })}</Badge>
+                      ) : (
+                        <span className="text-10 text-neutral-500">{t('arch.map.searchNoNode')}</span>
+                      )}
+                    </div>
+                    <div className="break-all font-mono text-10 text-neutral-500">
+                      {item.filePath}:{item.startLine}
+                    </div>
+                  </button>
+                  {onOpenFile && (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenFile(item.filePath)}>
+                      {t('arch.map.openFile')}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {activeFocusId && (
           <div className="flex shrink-0 items-center gap-2">
             <Badge variant="default">{t('arch.map.focus')}</Badge>

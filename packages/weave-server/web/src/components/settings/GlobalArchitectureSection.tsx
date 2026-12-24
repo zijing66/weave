@@ -26,6 +26,7 @@ const DEFAULT_ARCH: ArchitectureSettings = {
   hookContext: { enabled: false, maxChars: 4000 },
   runtimeEvidence: { enabled: false, maxEntries: 1000 },
   autoIndex: { enabled: true, delayMs: 3000 },
+  healthThresholds: {},
 };
 
 function splitList(raw: string): string[] {

@@ -63,6 +63,7 @@ export function CategoryDetail({
   onCyclePluginState,
   onUninstallPlugin,
   onOpenFile,
+  onOpenSourceFile,
   onOpenSkillDetail,
   projects,
   onOpenSession,
@@ -105,6 +106,7 @@ export function CategoryDetail({
   /** 卸载插件包（harness 级，按注册键；市场副本保留）。 */
   onUninstallPlugin: (harness: PluginRuntime, key: string) => void | Promise<void>;
   onOpenFile: (relPath: string) => void;
+  onOpenSourceFile?: (relPath: string) => void;
   onOpenSkillDetail: OpenDetailFn;
   /** 全局任务总览的项目名映射与跳转入口。 */
   projects: ProjectRow[];
@@ -248,7 +250,7 @@ export function CategoryDetail({
         ))}
 
       {category === 'architecture' && (
-        <ArchitecturePanel projectId={projectId} mode={isGlobal ? 'global' : 'project'} onOpenFile={onOpenFile} />
+        <ArchitecturePanel projectId={projectId} mode={isGlobal ? 'global' : 'project'} onOpenFile={onOpenSourceFile ?? onOpenFile} />
       )}
 
       {/* 编排：全局 = 全部编排（节点跨项目、按项目分组）；项目 = 该项目起的那些（全局的子集）。 */}

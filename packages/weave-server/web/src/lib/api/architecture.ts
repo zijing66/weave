@@ -273,10 +273,14 @@ export interface ArchitectureSemanticJob {
 }
 export interface ArchitectureHealthMetric {
   id: string;
+  family?: 'coverage' | 'boundary' | 'cycle' | 'governance' | 'evolution' | 'api' | 'external';
   value: number | null;
   unit?: string;
-  status: 'ok' | 'warning' | 'error' | 'na';
+  status: 'ok' | 'warning' | 'error' | 'partial' | 'na';
   formulaVersion: string;
+  thresholds?: { warning?: number; error?: number; comparator?: 'gt' | 'gte' | 'lt' | 'lte' };
+  coverage?: { evaluated: number; total: number; ratio?: number; degradedReasons: string[] };
+  basis?: { sources: string[]; proxy?: boolean };
   evidenceRefs: string[];
   reason?: string;
 }
@@ -385,12 +389,33 @@ export interface ArchitectureMapResponse {
 }
 export interface ArchitectureGraphNode {
   id: string;
-  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol';
-  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation';
+  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol' | 'route';
+  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation' | 'route';
   name: string;
   path?: string;
   status?: string;
   evidenceRefs: string[];
+}
+export interface ArchitectureSymbolSearchItem {
+  stableSymbolKey: string;
+  filePath: string;
+  name: string;
+  qualifiedName: string | null;
+  kind: string;
+  signature: string | null;
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+  analysisLevel: string;
+  resolutionStatus: string;
+}
+export interface ArchitectureSymbolSearchResponse {
+  projectId: number;
+  snapshotId: string | null;
+  stale: boolean;
+  items: ArchitectureSymbolSearchItem[];
+  nextCursor: string | null;
 }
 export interface ArchitectureGraphEdge {
   id?: string;
@@ -525,7 +550,7 @@ export const architectureApi = {
   },
   getArchitectureDependencies: (
     projectId: number,
-    params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string; includeExternal?: boolean } = {},
+    params: { groupBy?: 'module' | 'package'; relation?: string; direction?: string; moduleId?: string; workspaceId?: string; includeExternal?: boolean; includeDocs?: boolean } = {},
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -682,6 +707,17 @@ export const architectureApi = {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
     return apiFetch<ArchitectureMapResponse>(`${base(projectId)}/map${qs.size ? `?${qs}` : ''}`, { signal });
+  },
+  findArchitectureSymbols: (
+    projectId: number,
+    params: { query: string; file?: string; kind?: string; limit?: number; workspaceId?: string; cursor?: string | null },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({ q: params.query });
+    for (const [k, v] of Object.entries(params)) {
+      if (k !== 'query' && v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    }
+    return apiFetch<ArchitectureSymbolSearchResponse>(`${base(projectId)}/symbols?${qs.toString()}`, { signal });
   },
   getArchitectureGraphBootstrap: (
     projectId: number,

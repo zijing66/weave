@@ -111,6 +111,7 @@ export interface ArchitectureSettings {
   hookContext: { enabled: boolean; maxChars: number };
   runtimeEvidence?: { enabled: boolean; maxEntries: number };
   autoIndex?: { enabled: boolean; delayMs: number };
+  healthThresholds?: Record<string, { warning?: number; error?: number; comparator?: 'gt' | 'gte' | 'lt' | 'lte' }>;
 }
 
 export interface HtmlExportProfile {

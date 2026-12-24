@@ -150,6 +150,25 @@ function normalizeLanguageOverrides(raw: unknown): Record<string, string[]> {
   return out;
 }
 
+function normalizeHealthThresholds(raw: unknown): ArchitectureSettings['healthThresholds'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, { warning?: number; error?: number; comparator?: 'gt' | 'gte' | 'lt' | 'lte' }> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(id)) continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const v = value as Record<string, unknown>;
+    const entry: { warning?: number; error?: number; comparator?: 'gt' | 'gte' | 'lt' | 'lte' } = {};
+    if (typeof v.warning === 'number' && Number.isFinite(v.warning)) entry.warning = v.warning;
+    if (typeof v.error === 'number' && Number.isFinite(v.error)) entry.error = v.error;
+    if (v.comparator === 'gt' || v.comparator === 'gte' || v.comparator === 'lt' || v.comparator === 'lte') {
+      entry.comparator = v.comparator;
+    }
+    if (Object.keys(entry).length > 0) out[id] = entry;
+    if (Object.keys(out).length >= 100) break;
+  }
+  return out;
+}
+
 function normalizeArchitecture(raw: unknown): ArchitectureSettings {
   const obj = (raw ?? {}) as Partial<ArchitectureSettings>;
   const cache = (obj.cache ?? {}) as Partial<ArchitectureSettings['cache']>;
@@ -202,6 +221,7 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
       enabled: typeof autoIndex.enabled === 'boolean' ? autoIndex.enabled : d.autoIndex!.enabled,
       delayMs: normalizePositiveInt(autoIndex.delayMs, d.autoIndex!.delayMs),
     },
+    healthThresholds: normalizeHealthThresholds(obj.healthThresholds),
   };
 }
 

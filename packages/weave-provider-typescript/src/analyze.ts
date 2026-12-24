@@ -10,6 +10,7 @@ import type {
   ProviderSymbol,
   WorkspaceOpenRequest,
 } from '@weavecode/weave-provider-sdk';
+import { extractTypeScriptRouteEdges } from './framework-routes.js';
 
 export type {
   AnalyzeRequest,
@@ -680,6 +681,7 @@ export async function analyzeWorkspace(req: AnalyzeRequest, rootOverride?: strin
       state.workspaceFiles,
       state.targetCache,
     );
+    edges.push(...extractTypeScriptRouteEdges(rel, content, symbols, moduleSymbolKey(rel)));
     let diagnostics: ProviderFileResult['diagnostics'];
     let status: ProviderFileResult['status'] = 'ok';
     if (fileSemantic && program) {

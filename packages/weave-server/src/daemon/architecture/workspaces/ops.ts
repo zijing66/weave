@@ -13,7 +13,7 @@ import { compareSnapshots, healthMetrics, mergePreviewSnapshots } from './compar
 import { listWorkspaceInfos, reconcileProjectWorkspaces, resolveWorkspaceRow, type WorkspaceInfo } from './registry.js';
 import { buildArchitectureMap } from '../health/map.js';
 import { auditHealthMetrics, auditOutcomes, recordAuditCheck, type AuditCheckMeta } from '../audit/outcomes.js';
-import type { CheckResponse } from '../rules/engine.js';
+import { runArchitectureCheck, type CheckResponse } from '../rules/engine.js';
 import { resolveProviderRuntime, type ProviderFileInput } from '../providers/runtime.js';
 import { languageOf, sha256Hex } from '../index/discover.js';
 
@@ -220,7 +220,18 @@ export class WorkspaceOps {
     const modules = (await entry.knowledge.listModules('approved')).items;
     const rules = (await entry.knowledge.listRules({ status: 'approved' })).items;
     const contracts = (await entry.knowledge.listContracts('approved')).items;
-    const metrics = healthMetrics(entry.db, active?.snapshot_id ?? null, { modules, rules, contracts }, project.path);
+    const check =
+      active && rules.some((rule) => rule.mode === 'deterministic')
+        ? await runArchitectureCheck(entry.knowledge, entry.db, projectId, project.path, active.snapshot_id, {
+            workspaceId: info.workspaceId,
+            includeObservations: false,
+          })
+        : null;
+    const metrics = healthMetrics(entry.db, active?.snapshot_id ?? null, { modules, rules, contracts }, project.path, {
+      ruleCheck: check,
+      workspaceId: info.workspaceId,
+      thresholds: this.ctx.settings().healthThresholds,
+    });
     const outcomes = await auditOutcomes(entry.db, entry.knowledge, projectId, info.workspaceId);
     return {
       projectId,

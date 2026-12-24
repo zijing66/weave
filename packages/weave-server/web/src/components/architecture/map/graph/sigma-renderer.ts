@@ -12,6 +12,7 @@ const PALETTE = {
     entry: '#a78bfa',
     doc: '#22c55e',
     symbol: '#f472b6',
+    route: '#f59e0b',
     selected: '#f59e0b',
     edge: 'rgba(100,116,139,0.55)',
     edgeUnresolved: 'rgba(100,116,139,0.25)',
@@ -27,6 +28,7 @@ const PALETTE = {
     entry: '#7c3aed',
     doc: '#16a34a',
     symbol: '#db2777',
+    route: '#d97706',
     selected: '#d97706',
     edge: 'rgba(100,116,139,0.45)',
     edgeUnresolved: 'rgba(100,116,139,0.2)',
@@ -41,6 +43,7 @@ function nodeColor(kind: ArchitectureGraphNode['kind'], theme: 'light' | 'dark')
   if (kind === 'module') return PALETTE[theme].module;
   if (kind === 'entry') return PALETTE[theme].entry;
   if (kind === 'doc') return PALETTE[theme].doc;
+  if (kind === 'route') return PALETTE[theme].route;
   if (kind === 'symbol') return PALETTE[theme].symbol;
   if (kind === 'external' || kind === 'unresolved') return PALETTE[theme].external;
   return PALETTE[theme].package;
@@ -62,6 +65,9 @@ export class SigmaGraphRenderer implements GraphRenderer {
   private flashIds = new Set<string>();
   private flashOn = false;
   private flashTimer: ReturnType<typeof setInterval> | null = null;
+  private homeState: { x: number; y: number; ratio: number; angle: number } | null = null;
+  private homeTimer: number | null = null;
+  private destroyed = false;
   private readonly onCamera = () => this.updateLod();
 
   constructor(container: HTMLElement, options: GraphRendererOptions) {
@@ -74,6 +80,7 @@ export class SigmaGraphRenderer implements GraphRenderer {
         labelRenderedSizeThreshold: 6,
         minCameraRatio: 0.05,
         maxCameraRatio: 4,
+        autoRescaleContent: 'positions',
         allowInvalidContainer: true,
       },
       nodeReducer: (node, data) => {
@@ -172,6 +179,13 @@ export class SigmaGraphRenderer implements GraphRenderer {
     this.edgeRelation = edgeRelation;
     this.edgeResolved = edgeResolved;
     this.sigma.setGraph(nextGraph);
+    if (!this.homeState && this.homeTimer === null) {
+      this.homeTimer = window.requestAnimationFrame(() => {
+        this.homeTimer = null;
+        if (this.destroyed || this.homeState) return;
+        this.homeState = this.sigma.getCamera().getState();
+      });
+    }
   }
 
   setSelected(id: string | null): void {
@@ -211,10 +225,14 @@ export class SigmaGraphRenderer implements GraphRenderer {
   }
 
   resetView(): void {
-    void this.sigma.getCamera().reset({ duration: 180 });
+    const state = this.homeState ?? { x: 0.5, y: 0.5, ratio: 1, angle: 0 };
+    void this.sigma.getCamera().animate(state, { duration: 180 });
   }
 
   destroy(): void {
+    this.destroyed = true;
+    if (this.homeTimer !== null) window.cancelAnimationFrame(this.homeTimer);
+    this.homeTimer = null;
     if (this.flashTimer) clearInterval(this.flashTimer);
     this.flashTimer = null;
     this.sigma.getCamera().off('updated', this.onCamera);

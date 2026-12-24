@@ -51,9 +51,10 @@ export function OverviewView({
   const providers = providersQuery.data?.providers ?? overview.providers;
   const discovery = providersQuery.data?.discovery;
   const installDir = providersQuery.data?.installDir ?? providersQuery.data?.installPrefix;
-  const tsCoverage = coverage.filter((c) => c.language === 'typescript' || c.language === 'javascript');
-  const covered = tsCoverage.filter((c) => c.status === 'available' || c.status === 'degraded').length;
-  const coverageLabel = tsCoverage.length ? `${covered}/${tsCoverage.length}` : 'N/A';
+  const projectLanguages = new Set(overview.languages.map((item) => item.language));
+  const projectCoverage = coverage.filter((c) => projectLanguages.has(c.language));
+  const covered = projectCoverage.filter((c) => c.status === 'available' || c.status === 'degraded').length;
+  const coverageLabel = projectCoverage.length ? `${covered}/${projectCoverage.length}` : 'N/A';
   const statusLabel = overview.baseline?.status ?? overview.state;
 
   const rescan = async () => {

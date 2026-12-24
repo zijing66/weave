@@ -83,6 +83,45 @@ describe('typescript provider analyze', () => {
     expect(again.files[0]!.symbols.some((s) => s.key === a.symbols.find((x) => x.kind === 'function')?.key)).toBe(true);
   });
 
+  it('extracts express and nestjs routes as registers edges with evidence', async () => {
+    const root = mk('wai-ts-provider-routes-');
+    const expressHash = write(
+      root,
+      'src/app.ts',
+      "const app = express();\nfunction listUsers(req: any, res: any) {}\napp.get('/users', listUsers);\napp.post('/users', (req: any, res: any) => {});\n",
+    );
+    const nestHash = write(
+      root,
+      'src/users.controller.ts',
+      "@Controller('users')\nexport class UsersController {\n  @Get(':id')\n  findOne() {}\n  @Post()\n  create() {}\n}\n",
+    );
+    const files = [
+      { path: 'src/app.ts', contentHash: expressHash, language: 'typescript' },
+      { path: 'src/users.controller.ts', contentHash: nestHash, language: 'typescript' },
+    ];
+    const response = await runAnalysis({
+      root,
+      mode: 'syntax',
+      files,
+      workspaceFiles: files.map((f) => ({ path: f.path, contentHash: f.contentHash, sizeBytes: 120 })),
+      workspaceSetHash: 'set-routes',
+    });
+    const app = response.files.find((f) => f.file === 'src/app.ts')!;
+    const expressRoute = app.edges.find((e) => e.relation === 'registers' && e.metadata?.route);
+    expect(expressRoute?.metadata?.route).toEqual({ framework: 'express', method: 'GET', path: '/users' });
+    expect(expressRoute?.resolution).toBe('resolved');
+    expect(expressRoute?.to.symbolKey).toBe(app.symbols.find((s) => s.name === 'listUsers')?.key);
+    expect(expressRoute?.evidence).toMatchObject({ file: 'src/app.ts', line: 3 });
+    expect(app.edges.filter((e) => e.relation === 'registers')).toHaveLength(1);
+
+    const nest = response.files.find((f) => f.file === 'src/users.controller.ts')!;
+    const nestRoutes = nest.edges.filter((e) => e.relation === 'registers');
+    expect(nestRoutes).toHaveLength(2);
+    expect(nestRoutes[0]?.metadata?.route).toEqual({ framework: 'nestjs', method: 'GET', path: '/users/:id' });
+    expect(nestRoutes[0]?.to.symbolKey).toBe(nest.symbols.find((s) => s.qualifiedName === 'UsersController.findOne')?.key);
+    expect(nestRoutes[1]?.metadata?.route).toEqual({ framework: 'nestjs', method: 'POST', path: '/users' });
+  });
+
   it('emits static-semantic symbols and heritage edges with tsconfig', async () => {
     const root = mk('wai-ts-provider-semantic-');
     write(root, 'tsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext' }, include: ['src'] }));

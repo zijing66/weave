@@ -336,6 +336,29 @@ describe('architecture service pipeline and routes', () => {
     expect((short.items as Array<Record<string, unknown>>).some((item) => item.name === 'alpha')).toBe(true);
   });
 
+  it('reports project languages with missing providers and marks unsupported-language projects partial', async () => {
+    write(projectRoot, 'src/legacy.c', 'int add(int a, int b) { return a + b; }\n');
+    await service.indexAndWait(projectId, 'full');
+    const providers = (await service.queries.providers(projectId)) as {
+      coverage: Array<{ language: string; status: string; reason?: string; installCommand?: string }>;
+    };
+    expect(providers.coverage.find((c) => c.language === 'c')).toMatchObject({
+      status: 'missing',
+      reason: 'provider-missing',
+      installCommand: 'weave arch providers install @weavecode/weave-provider-tree-sitter-c',
+    });
+    const overview = (await service.queries.overview(projectId)) as {
+      coverage: Array<{ language: string; status: string }>;
+    };
+    expect(overview.coverage.find((c) => c.language === 'c')?.status).toBe('missing');
+
+    rmSync(path.join(projectRoot, 'src/a.ts'));
+    rmSync(path.join(projectRoot, 'src/b.ts'));
+    const cOnly = await service.indexAndWait(projectId, 'full');
+    expect(cOnly.status).toBe('partial');
+    expect(cOnly.degradedReasons).toContain('semantic-provider-missing');
+  });
+
   it('indexes syntax symbols/edges, marks partial without provider, and does not execute scripts', async () => {
     const result = await service.indexAndWait(projectId);
     expect(result.status).toBe('partial');

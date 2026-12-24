@@ -19,6 +19,7 @@ export function FileViewer({
   projectId,
   relPath,
   global,
+  mode = 'asset',
   agent,
   onClose,
 }: {
@@ -26,6 +27,8 @@ export function FileViewer({
   relPath: string;
   /** Machine-level file (~/.claude, ~/.codex) — read via the global route. */
   global?: boolean;
+  /** `asset` 走资产白名单读口；`source` 读项目根内任意源码文件（架构图/知识引用）。 */
+  mode?: 'asset' | 'source';
   /** Runtime surface of the file — shown as an agent badge when known. */
   agent?: AssetAgent;
   onClose: () => void;
@@ -36,11 +39,16 @@ export function FileViewer({
   useEffect(() => {
     setContent(null);
     setError(null);
-    const req = global ? api.readGlobalFile(relPath) : api.readFile(projectId, relPath);
+    const req =
+      mode === 'source'
+        ? api.projectFileText(projectId, relPath).then((f) => ({ content: f.text, size: f.text.length }))
+        : global
+          ? api.readGlobalFile(relPath)
+          : api.readFile(projectId, relPath);
     req
       .then((f) => setContent(f.content))
       .catch((e) => setError(String(e)));
-  }, [projectId, relPath, global]);
+  }, [projectId, relPath, global, mode]);
 
   const isMarkdown = relPath.endsWith('.md') || relPath.endsWith('.markdown');
   const parsed = content != null && isMarkdown ? splitFrontmatter(content) : null;

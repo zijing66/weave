@@ -53,6 +53,7 @@ export const architectureKeys = {
     ['architecture', 'graph-bootstrap', projectId, relations, includeExternal, limit] as const,
   graphExpand: (projectId: number, nodeId: string, relations: string, includeExternal: boolean) =>
     ['architecture', 'graph-expand', projectId, nodeId, relations, includeExternal] as const,
+  symbols: (projectId: number, query: string) => ['architecture', 'symbols', projectId, query] as const,
 };
 
 export function useArchitectureOverview(projectId: number | null, options: { enabled?: boolean } = {}) {
@@ -122,6 +123,18 @@ export function useArchitectureModules(projectId: number | null, status = 'appro
     queryFn: () => api.getArchitectureModules(projectId!, status),
     enabled: projectId !== null,
     staleTime: ARCHITECTURE_STALE_MS,
+    retry: false,
+  });
+}
+
+export function useArchitectureSymbolSearch(projectId: number | null, query: string) {
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: architectureKeys.symbols(projectId ?? 0, trimmed),
+    queryFn: ({ signal }) => api.findArchitectureSymbols(projectId!, { query: trimmed, limit: 20 }, signal),
+    enabled: projectId !== null && trimmed.length > 0,
+    staleTime: ARCHITECTURE_STALE_MS,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }

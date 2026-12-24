@@ -11,6 +11,7 @@ import { CategoryBar, MainCategory as CategoryType, MAIN_CATEGORIES } from '@/co
 import { toChartNodes } from '@/components/architecture/architecture-model';
 import { GlobalArchitectureSection } from '@/components/settings/GlobalArchitectureSection';
 import { ReviewList } from '@/components/architecture/review/ReviewList';
+import { HealthPanel } from '@/components/architecture/health/HealthPanel';
 import { formatStamp } from '@/lib/hook-payload';
 
 describe('architecture web structure anchors', () => {
@@ -96,6 +97,41 @@ describe('architecture web structure anchors', () => {
     expect(html).toContain('rule proposal beta');
     expect(html).toContain(formatStamp('2026-12-22T00:00:00.000Z'));
     expect(html).not.toContain('2026-12-22T00:00:00.000Z');
+  });
+
+  it('renders health metrics grouped by family with localized names and coverage', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(architectureKeys.health(1, 'baseline'), {
+      projectId: 1,
+      snapshotId: 's1',
+      computedAt: '2026-12-24T00:00:00.000Z',
+      metrics: [
+        {
+          id: 'contract-violation',
+          family: 'governance',
+          value: 1,
+          unit: 'violations',
+          status: 'error',
+          formulaVersion: 'wai-health-v2',
+          thresholds: { warning: 0, error: 0, comparator: 'gt' },
+          coverage: { evaluated: 1, total: 1, ratio: 1, degradedReasons: [] },
+          basis: { sources: ['contracts', 'graph'] },
+          evidenceRefs: [],
+          reason: 'forbidden: 1, allowed: 0',
+        },
+      ],
+    });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <HealthPanel projectId={1} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('治理与知识');
+    expect(html).toContain('契约违规');
+    expect(html).toContain('wai-health-v2');
+    expect(html).toContain('coverage 1/1');
   });
 
   it('renders runtime evidence pending proposals with approve/reject actions and guided form', () => {

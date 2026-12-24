@@ -11,13 +11,14 @@ export function moduleForFile(file: string, modules: ArchitectureModule[]): Arch
   return modules.find((m) => matchesAnyGlob(file, m.includedPaths) && !matchesAnyGlob(file, m.excludedPaths)) ?? null;
 }
 
-export type DependencyGroupKind = 'module' | 'package' | 'external' | 'unresolved' | 'doc' | 'symbol';
+export type DependencyGroupKind = 'module' | 'package' | 'external' | 'unresolved' | 'doc' | 'symbol' | 'route';
 export type DependencyGroupCategory =
   | 'source'
   | 'external-library'
   | 'unresolved-local'
   | 'unresolved-symbol'
-  | 'documentation';
+  | 'documentation'
+  | 'route';
 
 export interface DependencyGroup {
   id: string;

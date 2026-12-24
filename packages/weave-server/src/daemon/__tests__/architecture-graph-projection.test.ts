@@ -60,6 +60,7 @@ function writeFixtureSnapshot(
     path: string;
     symbols: Array<{ key: string; name: string }>;
     imports?: Array<{ to?: string; toSymbolKey?: string; ref?: string }>;
+    routes?: Array<{ framework: string; method: string; path: string; handler: string; toSymbolKey?: string; toRef?: string }>;
   }>,
 ): string {
   const built = store.createBuilding({
@@ -85,13 +86,23 @@ function writeFixtureSnapshot(
         span: { startLine: i + 1, startColumn: 0, endLine: i + 1, endColumn: 1 },
         identityQuality: 'syntax-location-v1',
       })),
-      edges: (file.imports ?? []).map((imp, i) => ({
-        relation: 'imports',
-        from: { file: file.path, symbolKey: file.symbols[0]?.key },
-        to: imp.to ? { file: imp.to, symbolKey: imp.toSymbolKey } : { ref: imp.ref },
-        resolution: imp.to ? 'resolved' : 'external',
-        evidence: { file: file.path, line: i + 1 },
-      })),
+      edges: [
+        ...(file.imports ?? []).map((imp, i) => ({
+          relation: 'imports',
+          from: { file: file.path, symbolKey: file.symbols[0]?.key },
+          to: imp.to ? { file: imp.to, symbolKey: imp.toSymbolKey } : { ref: imp.ref },
+          resolution: imp.to ? 'resolved' : 'external',
+          evidence: { file: file.path, line: i + 1 },
+        })),
+        ...(file.routes ?? []).map((route, i) => ({
+          relation: 'registers',
+          from: { file: file.path, symbolKey: file.symbols[0]?.key },
+          to: route.toSymbolKey ? { file: file.path, symbolKey: route.toSymbolKey } : { ref: route.toRef ?? route.handler },
+          resolution: route.toSymbolKey ? 'resolved' : 'unresolved',
+          metadata: { route: { framework: route.framework, method: route.method, path: route.path } },
+          evidence: { file: file.path, line: i + 1 },
+        })),
+      ],
     };
     store.writeDiscoveredFile(
       built.snapshotId,
@@ -217,6 +228,61 @@ describe('graph projection foundation', () => {
         .prepare('SELECT workspace_id, snapshot_id FROM graph_projections')
         .all() as Array<{ workspace_id: string; snapshot_id: string }>;
       expect(remaining).toEqual([{ workspace_id: 'baseline', snapshot_id: baseSnapshot }]);
+    } finally {
+      opened.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes route nodes in graph projection while keeping them out of dependency views', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-projection-route-'));
+    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    try {
+      const store = new ArchitectureSnapshotStore(opened.db);
+      store.ensureBaselineWorkspace(1, root);
+      const snapshotId = writeFixtureSnapshot(store, 'baseline', 1, [
+        {
+          path: 'packages/a/src/routes.ts',
+          symbols: [
+            { key: 'a:handler', name: 'listUsers' },
+            { key: 'a:other', name: 'other' },
+          ],
+          routes: [
+            { framework: 'express', method: 'GET', path: '/users', handler: 'listUsers', toSymbolKey: 'a:handler' },
+            { framework: 'express', method: 'POST', path: '/users', handler: 'createUser', toRef: 'createUser' },
+          ],
+        },
+      ]);
+      const modules = [moduleFixture('a', 'packages/a/**')];
+      const bootstrap = buildGraphBootstrap(opened.db, snapshotId, modules, { workspaceId: 'baseline', limit: 20 });
+      const routeNodes = bootstrap.nodes.filter((n) => n.kind === 'route');
+      expect(routeNodes.map((n) => n.name).sort()).toEqual(['GET /users', 'POST /users']);
+      expect(routeNodes.every((n) => n.category === 'route' && n.path === 'packages/a/src/routes.ts')).toBe(true);
+      expect(bootstrap.edges.filter((e) => e.relation === 'registers')).toHaveLength(2);
+      const handler = bootstrap.nodes.find((n) => n.kind === 'symbol' && n.name === 'listUsers');
+      expect(handler?.category).toBe('route');
+      expect(bootstrap.edges.some((e) => e.from.startsWith('route:') && e.to === handler?.id)).toBe(true);
+
+      const deps = buildDependencies(opened.db, snapshotId, modules, {
+        workspaceId: 'baseline',
+        groupBy: 'module',
+        direction: 'both',
+        depth: 1,
+      });
+      expect(deps.nodes.some((n) => n.kind === 'route' || n.category === 'route')).toBe(false);
+      expect(deps.edges.some((e) => e.relation === 'registers')).toBe(false);
+
+      const projectionId = ensureDependencyProjection(
+        opened.db,
+        { snapshot_id: snapshotId, project_id: 1, workspace_id: 'baseline' },
+        modules,
+        'module',
+      );
+      const withRoutes = queryDependencyProjection(opened.db, projectionId, {
+        direction: 'both',
+        includeRoutes: true,
+      });
+      expect(withRoutes.nodes.some((n) => n.kind === 'route')).toBe(true);
     } finally {
       opened.close();
       rmSync(root, { recursive: true, force: true });

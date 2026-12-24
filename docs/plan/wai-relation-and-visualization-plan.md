@@ -1,6 +1,6 @@
 # WAI 关系图谱与可视化增强计划
 
-> 状态：P0 全部完成（含分类卡摘要与 stale 修复，2026-12-24）；P1-2 Markdown 文档关系首版已落地，P1-1 框架路由与 P2 待后续实施。
+> 状态：P0 全部完成（含分类卡摘要与 stale 修复，2026-12-24）；P1-2 Markdown 文档关系首版已落地，P1-1 框架路由与 P2 待后续实施；健康指标语言无关化与补全评估已排入 §5（2026-12-24）。统一计划入口与总排期见 `docs/plan/wai-unified-plan.md`。
 > 当前基线：P3-06 Rust native kernel 已落地（commit `61f13475`）；依赖图事实源仍为 `snapshots/symbols/edges/evidence` + Graph Projection。
 
 ## 1. 目标与范围
@@ -173,3 +173,73 @@
 - **文档链接噪声**：只自动确认能定位到文件/符号的引用；模糊名称标 ambiguous/inferred，不能制造假 resolved 边。
 - **跨语言串边成本**：静态跨语言调用不可靠；无契约/运行时证据时宁缺毋滥。
 - **架构纪律**：schema/枚举变更同步 core/server/web/schema 迁移/清理守卫测试；web 不写框架/语言特判；新增逻辑按功能域拆分。
+
+## 5. 健康指标语言无关化与补全（2026-12-24 评估）
+
+### 5.1 评估结论
+
+当前健康指标是 `healthMetrics()` 中固定写死的 8 项（另加 2 项审计指标），按 `wai-health-v1` 计算。问题不在于指标数量少，而在于**口径绑定在临时实现上、缺少语言无关的抽象定义与完整性声明**：
+
+1. **计算误合并**：`contract-violation` 直接复用 `forbidden-dependency` 的值（`knowledge.contracts` 未参与计算），Overview 又把两者相加导致重复计数；`allowed-dependencies` 契约未生效。
+2. **循环检测口径失真**：`circular-dependency` 使用所有 `resolved` 文件边做有界 DFS，不区分 `imports`/`calls`/`references`/`documentation`，调用边和 Markdown 文档互链都会被算成循环依赖；路径长度 ≤7、最多 10 个循环会漏报。
+3. **占位 / 伪 0**：`api-instability`、`test-health` 永远 N/A；无已批准模块时 `forbidden-dependency`/`module-coupling` 返回 `ok 0` 而不是「无测量基础」；无快照返回列表还少了 2 项。
+4. **缺覆盖语义**：Provider 缺失、解析失败、未解析边分类、分析等级、证据覆盖度都没有进入健康指标；Provider 覆盖不足时仍可能显示绿色指标，违背“健康”含义。
+5. **阈值/文案硬编码**：耦合阈值 20、drift 阈值 0.5 写死在函数里；UI 直接显示原始 id 与 `formulaVersion`，无指标名称、阈值、口径说明。
+6. **不可扩展**：没有指标注册表与统一上下文，新增场景只能往 `healthMetrics()` 里塞分支，容易继续长成语言或 Provider 特判。
+
+**目标原则**：指标定义是**抽象架构事实的度量**，必须跨语言成立——只消费 WAI 归一化模型（`symbols`、`edges`、`relation`、`resolution_status`、`origin`、`analysis_level`、`symbol.kind`、`exported`、`signature`、`evidence`）、已批准知识（modules/contracts/rules）与快照/Provider 元数据；**不得**按扩展名、宿主语言、Provider id 或具体语法节点写指标分支。语言特有的只是 Provider 产出这些归一化事实的能力差异，应体现在指标的 `coverage`/`degraded`/`na` 语义里，而不是另写指标。
+
+### 5.2 抽象指标模型
+
+每项指标统一声明并返回：
+
+```
+{
+  id, family, formulaVersion,
+  scope: 'snapshot' | 'module' | 'file' | 'symbol',
+  value: number | null, unit?: string,
+  status: 'ok' | 'warning' | 'error' | 'partial' | 'na',
+  thresholds?: { warning?: number; error?: number; comparator?: 'gt'|'gte'|'lt'|'lte' },
+  coverage: { evaluated: number; total: number; ratio?: number; degradedReasons: string[] },
+  basis: { sources: Array<'graph'|'modules'|'contracts'|'rules'|'snapshots'|'providers'|'runtime'|'test-evidence'>; proxy?: boolean },
+  reason?: string, evidenceRefs: string[]
+}
+```
+
+- **诚实性规则**：缺必需数据源 → `na` + reason；数据源可用但覆盖不足 → `partial`（不得 `ok`）；占位/代理指标显式 `proxy:true`；未测量绝不伪装成 0。
+- **语言无关规则**：`architecture/health/metrics/*` 目录内禁止出现扩展名、语言名、Provider id、具体 AST 节点判断；需要的新语义事实先进 core 归一化模型/Provider 契约，再由指标统一消费；守卫测试用合成快照验证同一结构在 TS/Python/Rust 等不同语言 fixture 上输出一致。
+- **阈值规则**：默认档案 + 项目/workspace 配置覆盖；返回值携带实际使用的阈值，前端不猜。
+
+### 5.3 指标族与覆盖范围
+
+| 指标族 | 指标（均语言无关） | 数据源与说明 |
+|---|---|---|
+| **覆盖与可信度** | provider-coverage、parse-failure-rate、resolution-coverage（resolved/partially-resolved/unresolved 分布）、analysis-level-coverage、evidence-coverage | `/status`、snapshot_files、edges、providers；缺 Provider / 解析失败必须反映为 `partial`/`na` 与 degradedReasons |
+| **边界与耦合** | forbidden-dependency、allowed-boundary-violation、module-coupling（max/avg 跨模块边）、coupling-concentration（fan-in/out）、unmodeled-files-ratio | modules + 归一化边；只按模块配置与关系图计算，不按语言；无 approved modules → `na` |
+| **循环与可达** | dependency-cycle-count/size（仅 imports/exports/loads-dynamically，排除 documentation origin；SCC，非有界 DFS）、layer-direction-violation（若配置允许方向） | 归一化依赖图；所有循环基于 SCC 统计并返回截断计数 |
+| **契约与规则** | contract-violation（forbidden + allowed 契约分开计数，复用 Contract Engine）、rule-violation（mandatory 阻断 / deterministic）、advisory-observation、exception-suppressed | contracts、rules、exceptions；修掉与 forbidden 的重复计数 |
+| **知识治理** | knowledge-staleness、knowledge-coverage（已批准模块覆盖文件比例）、pending-proposals、rule-coverage | knowledge + 项目文件；现状 docRef 校验保留 |
+| **演进与漂移** | architecture-drift（相对 approved modules/contracts 的结构漂移）、new-cross-boundary-edges、removed-boundary-edges、snapshot-age | 需基线快照（上一快照或选定基线）；无基线时 `na` 或明确 `proxy:true` 的未解析边占比代理，不混用 |
+| **API 稳定性** | api-surface-change-rate、breaking-api-changes（导出符号删除/签名变化/可见性变化）、api-fan-in-impact | 需要两次快照 diff + `exported`/`signature` 归一化字段；单快照 `na` |
+| **测试健康（可选外部）** | test-link-coverage、test-evidence-staleness | 只消费归一化 test 关系或显式 CI 证据输入；无证据源 `na`，不按语言框架特判 |
+| **运行态（可选）** | runtime-evidence-coverage、runtime-evidence-staleness | 仅 runtime-evidence 通道开启且有数据时计算，否则 `na` |
+
+> 表中的“无数据源”项保留 N/A，不以假计算补位；后续可通过 Provider/外部采集器扩展**事实来源**，指标定义本身不变。
+
+### 5.4 分阶段实施
+
+> 实施状态（2026-12-24）：H-0、H-1 已完成，H-2 核心已完成（17 项 `wai-health-v2` 指标 + HealthPanel 族分组）；阈值设置/可选运行态指标留 Wave 2，详见 `docs/plan/wai-unified-plan.md`。
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| **H-0 纠错与诚实性（P1，先做）** | 修 `contract-violation`（接 Contract Engine，allowed/forbidden 分开；Overview 不再重复相加）；循环检测改依赖关系 + 排除 documentation + SCC 统计与截断；无快照返回全量注册指标均为 `na`；无 approved modules 时 boundary 指标 `na` 并说明；扩展结果字段（family/status partial/coverage/basis/thresholds）；统一指标单元测试 | contract/cycle/overview 断言通过；无重复计数；无快照/无模块/无 Provider 均不伪装 `ok`；tsc + 相关 vitest 全绿 |
+| **H-1 抽象指标框架（P1）** | 在 `architecture/health/metrics/` 建指标注册表与统一 `HealthContext`（快照/边/模块/契约/规则/Provider 覆盖/基线），每指标独立评估器；落覆盖与可信度、边界与耦合、循环、契约与规则、知识治理族；阈值档案进设置；语言无关守卫测试与多语言等价 fixture | 指标定义无语言/扩展名/Provider-id 分支；同一归一化图在 TS/Python/Rust fixture 输出一致；每项都有 coverage/na/thresholds/formulaVersion；query worker 路径与主线程同源 |
+| **H-2 演进与 UI 对齐（P2）** | 增加需基线的演进/API 稳定性指标（复用 snapshot diff/definition_deltas；无基线 `na`）；可选测试/运行态指标按事实源接入；HealthPanel 按族分组显示本地化名称、口径、阈值、覆盖率与证据，Overview 摘要同源；默认阈值设置 UI/配置 | 单快照 N/A 正确；有基线时 API 变化可复现；无原始 id 裸显示；移动端表格可读；SSE 失效一致 |
+| **H-3 扩展边界（如需要）** | 评估项目级自定义指标配置/插件；只在明确需求后开，不默认引入脚本执行或网络 | 另行 WBS，不阻塞 H-0..H-2 |
+
+### 5.5 风险与约束
+
+- **不要制造“全绿”假象**：缺 Provider、解析失败、无模块知识时健康摘要应显式 `partial/na`，并在 Overview 引导补 Provider/补知识。
+- **文档/跨语言边不污染基础健康**：`documentation` origin 的边默认不参与循环/耦合/漂移强指标，需要文档指标时单独一族；`calls/references` 与 dependency relations 分离。
+- **历史指标成本**：API 稳定性/漂移需选基线与快照保留策略，避免每次请求扫全量快照；复用现有 projection/query worker，必要时缓存派生结果。
+- **兼容性**：`/architecture/health` 返回字段扩展保持旧字段可用；新增 `partial` 状态前端向后兼容（未知状态按 warning/other 呈现）；`formulaVersion` 升 v2 时旧客户端仍可读。

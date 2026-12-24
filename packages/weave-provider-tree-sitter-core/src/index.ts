@@ -15,6 +15,22 @@ import {
 } from '@weavecode/weave-provider-sdk';
 import { analyzeWithNative } from './native.js';
 
+export interface FrameworkRouteSpec {
+  framework: string;
+  method: string;
+  path: string;
+  handler: string;
+  line: number;
+  column?: number;
+}
+
+export interface RouteExtractionContext {
+  file: string;
+  source: string;
+  symbols: ProviderSymbol[];
+  moduleKey: string;
+}
+
 export interface TreeSitterLanguageSpec {
   id: string;
   extensions: string[];
@@ -54,8 +70,68 @@ export interface TreeSitterLanguageSpec {
     isExported?: (nodeText: string) => boolean;
     resolveName?: (node: TreeSitterNodeLike) => string | null;
     isImport?: (nodeText: string, nodeType: string) => boolean;
+    extractRoutes?: (ctx: RouteExtractionContext) => FrameworkRouteSpec[];
   };
   maxFileBytes?: number;
+}
+
+const MAX_EDGES_PER_FILE = 10_000;
+
+function handlerSymbolFor(
+  symbols: ProviderSymbol[],
+  handler: string,
+  line: number,
+): ProviderSymbol | null {
+  const candidates = symbols.filter(
+    (symbol) =>
+      symbol.kind !== 'module' &&
+      symbol.kind !== 'namespace' &&
+      (symbol.name === handler ||
+        symbol.qualifiedName === handler ||
+        symbol.qualifiedName.endsWith(`.${handler}`)),
+  );
+  if (candidates.length === 0) return null;
+  return [...candidates].sort(
+    (a, b) => Math.abs(a.span.startLine - line) - Math.abs(b.span.startLine - line),
+  )[0]!;
+}
+
+export function routeEdgesFromSpecs(
+  specs: readonly FrameworkRouteSpec[],
+  file: string,
+  symbols: ProviderSymbol[],
+  moduleKey: string,
+): ProviderEdge[] {
+  const out: ProviderEdge[] = [];
+  for (const spec of specs) {
+    if (out.length >= MAX_EDGES_PER_FILE) break;
+    const method = spec.method.trim().toUpperCase() || 'GET';
+    const routePath = spec.path.trim().slice(0, 512) || '/';
+    const handler = spec.handler.trim().slice(0, 512);
+    if (!handler) continue;
+    const target = handlerSymbolFor(symbols, handler, spec.line);
+    out.push({
+      relation: 'registers',
+      from: { file, symbolKey: moduleKey },
+      to: target ? { file, symbolKey: target.key } : { ref: handler },
+      resolution: target ? 'resolved' : 'unresolved',
+      origin: 'ast',
+      analysisLevel: 'syntax',
+      metadata: {
+        route: {
+          framework: spec.framework.slice(0, 64),
+          method,
+          path: routePath,
+        },
+      },
+      evidence: {
+        file,
+        line: Math.max(1, Math.trunc(spec.line)),
+        column: Math.max(0, Math.trunc(spec.column ?? 0)),
+      },
+    });
+  }
+  return out;
 }
 
 export interface TreeSitterProviderOptions {
@@ -259,8 +335,6 @@ function extractCallName(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['h
   return cleaned || null;
 }
 
-const MAX_EDGES_PER_FILE = 10_000;
-
 export function extractTreeSitterFile(
   spec: TreeSitterLanguageSpec,
   file: string,
@@ -366,6 +440,13 @@ export function extractTreeSitterFile(
     for (const child of node.namedChildren) walk(child, nextContainer);
   };
   walk(root, null);
+  if (spec.hooks?.extractRoutes) {
+    const routeSpecs = spec.hooks.extractRoutes({ file, source: source ?? '', symbols, moduleKey });
+    for (const edge of routeEdgesFromSpecs(routeSpecs, file, symbols, moduleKey)) {
+      if (edges.length >= MAX_EDGES_PER_FILE) break;
+      edges.push(edge);
+    }
+  }
   const truncated = symbols.length >= maxSymbols || edges.length >= MAX_EDGES_PER_FILE;
   return {
     file,
@@ -574,6 +655,24 @@ export function runTreeSitterProvider(options: TreeSitterProviderOptions): void 
             Array.isArray(result.symbols) &&
             Array.isArray(result.edges)
           ) {
+            if (spec.hooks?.extractRoutes) {
+              const source = readWorkspaceFile(workspaceRoot, file.path, maxFileBytes);
+              if (source !== null) {
+                const moduleKey =
+                  result.symbols.find((symbol) => symbol.kind === 'module')?.key ??
+                  stableSymbolKey(spec.id, 'module', file.path);
+                const routeSpecs = spec.hooks.extractRoutes({
+                  file: file.path,
+                  source,
+                  symbols: result.symbols,
+                  moduleKey,
+                });
+                for (const edge of routeEdgesFromSpecs(routeSpecs, file.path, result.symbols, moduleKey)) {
+                  if (result.edges.length >= MAX_EDGES_PER_FILE) break;
+                  result.edges.push(edge);
+                }
+              }
+            }
             slots[slotIndex] = result;
           } else {
             fallbackIndexes.push(slotIndex);

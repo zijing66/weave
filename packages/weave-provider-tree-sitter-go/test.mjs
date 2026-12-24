@@ -28,7 +28,7 @@ test('go syntax provider extracts symbols, imports and unresolved calls', async 
   try {
     writeFileSync(
       path.join(root, 'main.go'),
-      'package main\n\nimport (\n\t"fmt"\n\t"./util"\n)\n\ntype Greeter struct {\n\tName string\n}\n\nfunc (g *Greeter) Greet() string {\n\treturn util.Helper(fmt.Sprint(g.Name))\n}\n\nfunc Run() string {\n\treturn (&Greeter{Name: "x"}).Greet()\n}\n',
+      'package main\n\nimport (\n\t"fmt"\n\t"./util"\n\t"github.com/gin-gonic/gin"\n)\n\ntype Greeter struct {\n\tName string\n}\n\nfunc (g *Greeter) Greet() string {\n\treturn util.Helper(fmt.Sprint(g.Name))\n}\n\nfunc ListUsers(c *gin.Context) {}\n\nfunc Register(r *gin.Engine) {\n\tg := r.Group("/api")\n\tg.GET("/users", ListUsers)\n}\n\nfunc Run() string {\n\treturn (&Greeter{Name: "x"}).Greet()\n}\n',
     );
     const proc = spawn(process.execPath, [entry], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
     let buffer = '';
@@ -54,7 +54,7 @@ test('go syntax provider extracts symbols, imports and unresolved calls', async 
         jsonrpc: '2.0', id: 1, method: 'initialize',
         params: { protocolVersion: 2, client: { name: 'test', version: '0' }, workspace: { root, workspaceId: 'baseline' } },
       });
-      assert.equal(init.protocolVersion, 1);
+      assert.equal(init.protocolVersion, 2);
       const analyzed = await rpc(proc, pending, {
         jsonrpc: '2.0', id: 2, method: 'analyze',
         params: {
@@ -73,6 +73,11 @@ test('go syntax provider extracts symbols, imports and unresolved calls', async 
       assert.ok(file.edges.some((e) => e.relation === 'imports' && e.to.ref === 'fmt'));
       assert.ok(file.edges.some((e) => e.relation === 'imports' && e.to.ref === './util'));
       assert.ok(file.edges.every((e) => e.relation !== 'calls' || e.resolution === 'unresolved'));
+      const route = file.edges.find((e) => e.relation === 'registers');
+      assert.equal(route?.resolution, 'resolved');
+      assert.deepEqual(route?.metadata?.route, { framework: 'gin', method: 'GET', path: '/api/users' });
+      assert.equal(route?.evidence?.line, 21);
+      assert.equal(route?.to?.symbolKey, file.symbols.find((s) => s.name === 'ListUsers')?.key);
     } finally {
       const exited = proc.exitCode === null ? once(proc, 'exit') : Promise.resolve();
       proc.kill();

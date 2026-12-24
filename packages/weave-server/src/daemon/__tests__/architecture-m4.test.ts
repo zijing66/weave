@@ -398,7 +398,8 @@ describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
     const metrics = health.metrics as Array<Record<string, unknown>>;
     expect(metrics.length).toBeGreaterThan(0);
     expect(metrics.every((m) => typeof m.formulaVersion === 'string')).toBe(true);
-    expect(metrics.find((m) => m.id === 'forbidden-dependency')).toMatchObject({ status: 'ok', value: 0 });
+    expect(metrics.find((m) => m.id === 'forbidden-dependency')).toMatchObject({ status: 'na', value: null });
+    expect(metrics.every((m) => typeof m.family === 'string' && typeof m.coverage === 'object')).toBe(true);
     expect(metrics.find((m) => m.id === 'test-health')).toMatchObject({ status: 'na' });
     expect(metrics.find((m) => m.id === 'knowledge-staleness')).toMatchObject({ status: 'ok', value: 0 });
     const overview = await service.queries.overview(projectId, { lazy: false });

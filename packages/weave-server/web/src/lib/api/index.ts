@@ -153,6 +153,8 @@ export type {
   ArchitectureGraphBootstrapResponse,
   ArchitectureGraphExpandResponse,
   ArchitectureGraphPatchResponse,
+  ArchitectureSymbolSearchItem,
+  ArchitectureSymbolSearchResponse,
   ArchitectureMergePreview,
   ArchitectureSemanticJob,
   ArchitectureWorkspace,

@@ -77,6 +77,7 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
   const { layout } = useUiMode();
   const isDesktop = layout === 'desktop';
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [selectedSourceFile, setSelectedSourceFile] = useState<string | null>(null);
   const [drawerSkill, setDrawerSkill] = useState<DrawerSkill | null>(null);
   const [openFiles, setOpenFiles] = useState<File[] | null>(null);
   // 资源管理页视图（提升到此，切分类来回不丢）：'config' = 配置；'packs' = 以插件包为主；'files' = 只读文件视图
@@ -95,6 +96,7 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
 
   const onResetView = useCallback(() => {
     setSelectedFile(null);
+    setSelectedSourceFile(null);
     setDrawerSkill(null);
   }, []);
   const nav = useDashboardNavigation({
@@ -470,11 +472,18 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                           onCyclePluginState={handleCyclePluginState}
                           onUninstallPlugin={handleUninstallPlugin}
                           onOpenFile={(relPath) => {
+                            setSelectedSourceFile(null);
                             setSelectedFile(relPath);
                             setDrawerSkill(null);
                           }}
+                          onOpenSourceFile={(relPath) => {
+                            setSelectedFile(null);
+                            setDrawerSkill(null);
+                            setSelectedSourceFile(relPath);
+                          }}
                           onOpenSkillDetail={(name, sc, source, pluginKey, harness) => {
                             setSelectedFile(null);
+                            setSelectedSourceFile(null);
                             setDrawerSkill({ name, scope: sc, source, pluginKey, harness });
                           }}
                           projects={projects}
@@ -494,6 +503,14 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                       global={nav.globalMode}
                       agent={category.selectedAsset?.harness}
                       onClose={() => setSelectedFile(null)}
+                    />
+                  )}
+                  {selectedSourceFile && nav.activeProject && (
+                    <FileViewer
+                      projectId={nav.activeProject.id}
+                      relPath={selectedSourceFile}
+                      mode="source"
+                      onClose={() => setSelectedSourceFile(null)}
                     />
                   )}
 

@@ -10,7 +10,7 @@ import {
   mapNodeIdToComposition,
   toChartNodes,
 } from '@/components/architecture/architecture-model';
-import { applyGraphPatchToPages } from '@/components/architecture/map/graph/graph-model';
+import { applyGraphPatchToPages, findGraphNodeForSymbol } from '@/components/architecture/map/graph/graph-model';
 import type { ArchitectureCompositionNode, ArchitectureDependenciesResponse, ArchitectureGraphBootstrapResponse, ArchitectureGraphPatchResponse } from '@/lib/api';
 
 const root: ArchitectureCompositionNode = {
@@ -147,6 +147,30 @@ describe('architecture model', () => {
     expect(mapNodeIdToComposition('module:mod:a')).toBe('mod:mod:a');
     expect(mapNodeIdToComposition('unmapped:src')).toBe('pkg:src');
     expect(mapNodeIdToComposition('external:left-pad')).toBe('external:left-pad');
+  });
+
+  it('maps MCP-style symbol search results to graph nodes', () => {
+    const nodes = [
+      { id: 'module:core', kind: 'module' as const, name: 'core', path: 'packages/core/**', evidenceRefs: [] },
+      { id: 'package:apps', kind: 'package' as const, name: 'apps', path: 'apps', evidenceRefs: [] },
+      { id: 'symbol:k-route', kind: 'symbol' as const, name: 'listUsers', path: 'apps/api/routes.ts', evidenceRefs: [] },
+      { id: 'doc:docs/a.md', kind: 'doc' as const, name: 'docs/a.md', path: 'docs/a.md', evidenceRefs: [] },
+    ];
+    expect(
+      findGraphNodeForSymbol(nodes, { stableSymbolKey: 'k-route', filePath: 'apps/api/routes.ts', kind: 'function' })?.id,
+    ).toBe('symbol:k-route');
+    expect(
+      findGraphNodeForSymbol(nodes, { stableSymbolKey: 'k-doc', filePath: 'docs/a.md', kind: 'namespace' })?.id,
+    ).toBe('doc:docs/a.md');
+    expect(
+      findGraphNodeForSymbol(nodes, { stableSymbolKey: 'k-module', filePath: 'packages/core/src/a.ts', kind: 'function' })?.id,
+    ).toBe('module:core');
+    expect(
+      findGraphNodeForSymbol(nodes, { stableSymbolKey: 'k-package', filePath: 'apps/web/main.ts', kind: 'function' })?.id,
+    ).toBe('package:apps');
+    expect(
+      findGraphNodeForSymbol(nodes, { stableSymbolKey: 'k-missing', filePath: 'other/file.ts', kind: 'function' }),
+    ).toBeNull();
   });
 
   it('applies graph patch pages and leaves resetRequired pages unchanged', () => {

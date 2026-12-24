@@ -11,8 +11,8 @@ import { ArchitectureError } from './service-errors.js';
 
 export interface GraphNodeDto {
   id: string;
-  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol';
-  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation';
+  kind: 'module' | 'package' | 'external' | 'entry' | 'unresolved' | 'doc' | 'symbol' | 'route';
+  category?: 'source' | 'external-library' | 'unresolved-local' | 'unresolved-symbol' | 'documentation' | 'route';
   name: string;
   path?: string;
   status?: string;

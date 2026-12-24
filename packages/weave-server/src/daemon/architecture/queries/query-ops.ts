@@ -12,7 +12,7 @@ import {
   snapshotCounts,
   snapshotSummary,
 } from '../persistence/query.js';
-import { discoverProviders, providerInstallPrefixDisplay } from '../providers/discovery.js';
+import { discoverProviders, projectProviderCoverage, providerInstallPrefixDisplay } from '../providers/discovery.js';
 import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
 import { healthMetrics } from '../workspaces/compare.js';
@@ -56,8 +56,22 @@ function parseReasons(row: SnapshotRow | null | undefined): string[] {
   }
 }
 
-function providerCoverage(discovery: { coverage: unknown[] }): unknown[] {
-  return discovery.coverage;
+function providerCoverage(discovery: { coverage: Parameters<typeof projectProviderCoverage>[0] }, languages: readonly string[] = []): unknown[] {
+  return projectProviderCoverage(discovery.coverage, languages);
+}
+
+function snapshotProjectLanguages(db: ProjectEntry['db'], snapshotId: string | null | undefined): string[] {
+  if (!snapshotId) return [];
+  try {
+    const rows = db
+      .prepare(
+        "SELECT DISTINCT language FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' AND language IS NOT NULL",
+      )
+      .all(snapshotId) as Array<{ language: string | null }>;
+    return rows.map((row) => row.language).filter((lang): lang is string => Boolean(lang));
+  } catch {
+    return [];
+  }
 }
 
 export interface IndexProgressView {
@@ -313,7 +327,10 @@ export class QueryOps {
         analysisCacheBytes: entry.cache.totalBytes(),
         analysisCacheMaxBytes: this.ctx.settings().cache.analysisMaxBytes,
       },
-      providerCoverage: providerCoverage(discovery),
+      providerCoverage: providerCoverage(
+        discovery,
+        snapshotProjectLanguages(entry.db, active?.snapshot_id ?? latest?.storage_snapshot_id ?? latest?.snapshot_id),
+      ),
       warnings,
     };
   }
@@ -349,6 +366,7 @@ export class QueryOps {
         modules: approvedModules,
         rules: approvedRules,
         contracts: approvedContracts,
+        thresholds: this.ctx.settings().healthThresholds,
       });
       if (remote) {
         counts = remote.counts;
@@ -365,12 +383,6 @@ export class QueryOps {
             )
             .all(active.snapshot_id) as { language: string; n: number }[]
         ).map((r) => ({ language: r.language, files: Number(r.n) }));
-        metrics = healthMetrics(
-          entry.db,
-          active.snapshot_id,
-          { modules: approvedModules, rules: approvedRules, contracts: approvedContracts },
-          project.path,
-        );
         const check =
           approvedRules.length > 0
             ? await runArchitectureCheck(entry.knowledge, entry.db, projectId, project.path, active.snapshot_id, {
@@ -378,11 +390,24 @@ export class QueryOps {
                 includeObservations: false,
               })
             : null;
+        metrics = healthMetrics(
+          entry.db,
+          active.snapshot_id,
+          { modules: approvedModules, rules: approvedRules, contracts: approvedContracts },
+          project.path,
+          { ruleCheck: check, workspaceId, thresholds: this.ctx.settings().healthThresholds },
+        );
         ruleViolationCount = check?.violations.length ?? 0;
         criticalViolations = check ? check.violations.filter((v) => v.severity === 'critical').length : 0;
       }
     } else {
-      metrics = healthMetrics(entry.db, null, { modules: approvedModules, rules: approvedRules, contracts: approvedContracts }, project.path);
+      metrics = healthMetrics(
+        entry.db,
+        null,
+        { modules: approvedModules, rules: approvedRules, contracts: approvedContracts },
+        project.path,
+        { workspaceId, thresholds: this.ctx.settings().healthThresholds },
+      );
     }
     const resolvedMetrics = metrics ?? [];
     const metricValue = (id: string): number | null => {
@@ -422,7 +447,7 @@ export class QueryOps {
         rules: approvedRules.length,
         proposals: pendingProposals,
       },
-      coverage: providerCoverage(discovery),
+      coverage: providerCoverage(discovery, languages.map((item) => item.language)),
       languages,
       providers: discovery.providers,
       health: {
@@ -440,7 +465,7 @@ export class QueryOps {
   }
 
   async providers(projectId: number, opts: { force?: boolean } = {}): Promise<Record<string, unknown>> {
-    await this.ctx.openEntry(projectId);
+    const { entry } = await this.ctx.openEntry(projectId);
     const discovery = await discoverProviders(this.ctx.settings().providers, { force: opts.force });
     const leases = readProviderLeases();
     const providers = discovery.providers.map((p) => ({
@@ -452,7 +477,7 @@ export class QueryOps {
       installPrefix: providerInstallPrefixDisplay(),
       discovery: { scannedAt: discovery.scannedAt, durationMs: discovery.durationMs, sources: discovery.sources },
       providers,
-      coverage: discovery.coverage,
+      coverage: providerCoverage(discovery, snapshotProjectLanguages(entry.db, entry.store.activeSnapshot('baseline')?.snapshot_id)),
     };
   }
 
