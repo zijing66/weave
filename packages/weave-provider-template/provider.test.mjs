@@ -33,7 +33,7 @@ test('template provider answers initialize/detect/analyze', async () => {
   const send = (msg) => child.stdin.write(`${JSON.stringify(msg)}\n`);
   try {
     writeFileSync(path.join(root, 'a.example'), 'symbol alpha\nuse beta\n');
-    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, workspace: { root, workspaceId: 'baseline' } } });
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, workspace: { root, workspaceId: 'baseline' } } });
     assert.equal((await waitFor(1)).result.protocolVersion, 1);
     send({ jsonrpc: '2.0', id: 2, method: 'detect', params: {} });
     assert.equal((await waitFor(2)).result.available, true);

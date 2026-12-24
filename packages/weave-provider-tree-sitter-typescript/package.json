@@ -1,0 +1,112 @@
+{
+  "name": "@weavecode/weave-provider-tree-sitter-typescript",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "TypeScript/JavaScript syntax pilot Provider for WAI using tree-sitter",
+  "main": "./dist/provider.js",
+  "types": "./dist/provider.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/provider.d.ts",
+      "import": "./dist/provider.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "grammar",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@weavecode/weave-provider-tree-sitter-core": "0.1.0",
+    "@weavecode/weave-provider-sdk": "0.1.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "tree-sitter-typescript",
+      "protocolVersion": 2,
+      "engines": {
+        "weave": ">=0.1.21 <0.2.0",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "typescript",
+        "javascript"
+      ],
+      "extensions": [
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs"
+      ],
+      "extensionsByLanguage": {
+        "typescript": [
+          ".ts",
+          ".tsx",
+          ".mts",
+          ".cts"
+        ],
+        "javascript": [
+          ".js",
+          ".jsx",
+          ".mjs",
+          ".cjs"
+        ]
+      },
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "syntax",
+      "role": "syntax",
+      "priority": 1,
+      "lifecycle": "experimental",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "calls",
+          "diagnostics"
+        ],
+        "incremental": false,
+        "workspaceIsolation": true,
+        "statefulness": "stateless"
+      },
+      "entry": "./dist/provider.js",
+      "grammar": {
+        "id": "typescript",
+        "version": "tree-sitter-wasms@0.1.13",
+        "sha256": "8515404dceed38e1ed86aa34b09fcf3379fff1b4ff9dd3967bcd6d1eb5ac3d8f",
+        "license": "MIT",
+        "source": "npm"
+      },
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200,
+        "maxSymbolsPerFile": 5000,
+        "maxEdgesPerFile": 10000
+      }
+    }
+  }
+}

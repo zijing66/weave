@@ -21,6 +21,7 @@ export const EDGE_RELATIONS = [
   'exports',
   'calls',
   'references',
+  'instantiates',
   'extends',
   'implements',
   'injects',
@@ -71,16 +72,29 @@ export interface ProviderSpan {
   endColumn: number;
 }
 
+export const IDENTITY_QUALITIES = [
+  'syntax-location-v1',
+  'compiler-symbol',
+  'lsp-symbol',
+  'scip-symbol',
+] as const;
+export type IdentityQuality = (typeof IDENTITY_QUALITIES)[number];
+
 export interface ProviderSymbol {
   key: string;
+  providerSymbolId?: string;
   kind: SymbolKind;
   name: string;
   qualifiedName: string;
   container?: string;
+  parentSymbolKey?: string;
   exported?: boolean;
   span: ProviderSpan;
   signature?: string;
-  identityQuality: 'syntax-location-v1' | 'compiler-symbol' | 'lsp-symbol' | 'scip-symbol';
+  identityQuality: IdentityQuality;
+  origin?: string;
+  analysisLevel?: AnalysisLevel;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ProviderEdge {
@@ -88,6 +102,12 @@ export interface ProviderEdge {
   from: { file: string; symbolKey?: string };
   to: { file?: string; symbolKey?: string; ref?: string };
   resolution: 'resolved' | 'external' | 'unresolved' | 'inferred';
+  resolutionStatus?: ResolutionStatus;
+  confidence?: number;
+  origin?: string;
+  analysisLevel?: AnalysisLevel;
+  candidates?: Array<{ file?: string; symbolKey?: string; ref?: string }>;
+  metadata?: Record<string, unknown>;
   typeOnly?: boolean;
   reExport?: boolean;
   evidence: { file: string; line: number; column?: number };
@@ -99,10 +119,14 @@ export interface ProviderFileResult {
   language?: string;
   status: 'ok' | 'partial' | 'skipped' | 'error';
   reason?: string;
+  analysisLevel?: AnalysisLevel;
+  origin?: string;
   symbols: ProviderSymbol[];
   edges: ProviderEdge[];
   diagnostics?: Array<{ severity: 'error' | 'warning' | 'info'; message: string; line?: number; column?: number }>;
   truncated?: boolean;
+  degradedReasons?: string[];
+  grammar?: { id: string; version?: string; abi?: number };
 }
 
 export interface DocRef {

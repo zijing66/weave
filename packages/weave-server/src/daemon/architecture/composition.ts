@@ -90,7 +90,7 @@ export function buildComposition(
   snapshotId: string | null,
   projectName: string,
   modules: ArchitectureModule[],
-  opts: { workspaceId: string; area: string; color: string; depth: number; limit: number },
+  opts: { workspaceId: string; area: string; color: string; depth: number; limit: number; readOnly?: boolean },
 ): CompositionResponse {
   const maxDepth = Math.max(1, Math.min(Math.trunc(opts.depth) || 5, 8));
   const maxNodes = Math.max(10, Math.min(Math.trunc(opts.limit) || 5000, 5000));
@@ -108,7 +108,7 @@ export function buildComposition(
   }
   const snapshotRef = snapshotProjectionRef(db, snapshotId);
   const files: FileMetricRow[] = snapshotRef
-    ? queryFileMetricsProjection(db, ensureFileMetricsProjection(db, snapshotRef))
+    ? queryFileMetricsProjection(db, ensureFileMetricsProjection(db, snapshotRef, opts.readOnly === true))
     : (db
         .prepare(
           `WITH symbol_counts AS (
@@ -268,6 +268,7 @@ export function buildDependencies(
     direction?: 'in' | 'out' | 'both';
     moduleId?: string;
     depth: number;
+    readOnly?: boolean;
   },
 ): DependenciesResponse {
   const maxNodes = 500;
@@ -280,7 +281,7 @@ export function buildDependencies(
   let edges: DependencyEdge[];
   let truncated = false;
   if (snapshotRef) {
-    const projectionId = ensureDependencyProjection(db, snapshotRef, modules, opts.groupBy);
+    const projectionId = ensureDependencyProjection(db, snapshotRef, modules, opts.groupBy, opts.readOnly === true);
     ({ nodes, edges, truncated } = queryDependencyProjection(db, projectionId, {
       relation: opts.relation,
       direction: opts.direction ?? 'both',

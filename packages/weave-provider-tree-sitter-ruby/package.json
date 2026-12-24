@@ -1,0 +1,93 @@
+{
+  "name": "@weavecode/weave-provider-tree-sitter-ruby",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Ruby syntax Provider for WAI architecture analysis using tree-sitter",
+  "main": "./dist/provider.js",
+  "types": "./dist/provider.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/provider.d.ts",
+      "import": "./dist/provider.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "grammar",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@weavecode/weave-provider-tree-sitter-core": "0.1.0",
+    "@weavecode/weave-provider-sdk": "0.1.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "tree-sitter-ruby",
+      "protocolVersion": 2,
+      "engines": {
+        "weave": ">=0.1.21 <0.2.0",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "ruby"
+      ],
+      "extensions": [
+        ".rb",
+        ".rake",
+        ".gemspec",
+        ".ru"
+      ],
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "syntax",
+      "role": "syntax",
+      "priority": 10,
+      "lifecycle": "experimental",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "calls",
+          "diagnostics"
+        ],
+        "incremental": false,
+        "workspaceIsolation": true,
+        "statefulness": "stateless"
+      },
+      "entry": "./dist/provider.js",
+      "grammar": {
+        "id": "ruby",
+        "version": "tree-sitter-wasms@0.1.13",
+        "sha256": "93a5022855314cdb45458c7bb026a24a0ebc3a5ff6439e542e881f14dfa13a39",
+        "license": "MIT",
+        "source": "npm"
+      },
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200,
+        "maxSymbolsPerFile": 5000,
+        "maxEdgesPerFile": 10000
+      }
+    }
+  }
+}

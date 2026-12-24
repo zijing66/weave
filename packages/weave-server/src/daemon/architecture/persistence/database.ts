@@ -37,6 +37,13 @@ function openRaw(dbPath: string): DatabaseSync {
     db.exec('PRAGMA foreign_keys = ON');
     db.exec('PRAGMA synchronous = NORMAL');
     db.exec('PRAGMA journal_size_limit = 67108864');
+    db.exec('PRAGMA cache_size = -64000');
+    db.exec('PRAGMA temp_store = MEMORY');
+    try {
+      db.exec('PRAGMA mmap_size = 268435456');
+    } catch {
+      /* optional on restricted filesystems */
+    }
     applyArchitectureSchema(db);
     return db;
   } catch (err) {
@@ -73,6 +80,42 @@ export function openArchitectureDatabase(dbPath: string): ArchitectureDatabase {
     if (!isCorruptionError(err)) throw err;
     quarantine(dbPath);
     db = openRaw(dbPath);
+  }
+  let closed = false;
+  return {
+    db,
+    dbPath,
+    close(): void {
+      if (closed) return;
+      closed = true;
+      try {
+        db.close();
+      } catch {
+        /* already closed */
+      }
+    },
+  };
+}
+
+export function openArchitectureReadDatabase(dbPath: string): ArchitectureDatabase {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA query_only = ON');
+    db.exec('PRAGMA cache_size = -16000');
+    db.exec('PRAGMA temp_store = MEMORY');
+    try {
+      db.exec('PRAGMA mmap_size = 268435456');
+    } catch {
+      /* optional on restricted filesystems */
+    }
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+      /* already closed */
+    }
+    throw err;
   }
   let closed = false;
   return {

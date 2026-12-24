@@ -11,11 +11,15 @@ export interface AnalysisCacheKeyInput {
   language: string;
   projectContextHash: string;
   workspaceContextHash: string;
+  cacheKind?: 'syntax' | 'resolution';
+  payloadVersion?: number;
 }
 
 export function analysisCacheKey(input: AnalysisCacheKeyInput): string {
   const raw = JSON.stringify({
-    v: 2,
+    v: 3,
+    cache_kind: input.cacheKind ?? 'syntax',
+    payload_version: input.payloadVersion ?? 1,
     content_hash: input.contentHash,
     provider_id: input.providerId,
     provider_version: input.providerVersion,
@@ -52,21 +56,36 @@ export class ArchitectureAnalysisCache {
       .run(new Date().toISOString(), cacheKey);
   }
 
+  pin(cacheKey: string): void {
+    this.db.prepare('UPDATE analysis_cache SET pinned = 1 WHERE cache_key = ?').run(cacheKey);
+  }
+
+  unpin(cacheKey: string): void {
+    this.db.prepare('UPDATE analysis_cache SET pinned = 0 WHERE cache_key = ?').run(cacheKey);
+  }
+
+  setPinned(cacheKey: string, pinned: boolean): void {
+    this.db.prepare('UPDATE analysis_cache SET pinned = ? WHERE cache_key = ?').run(pinned ? 1 : 0, cacheKey);
+  }
+
   set(cacheKey: string, meta: {
     contentHash: string;
     providerId: string;
     providerVersion: string;
     configHash: string;
     language: string;
+    cacheKind?: 'syntax' | 'resolution';
+    payloadVersion?: number;
   }, payloadJson: string): void {
     const now = new Date().toISOString();
     this.db
       .prepare(
         `INSERT INTO analysis_cache
-           (cache_key, content_hash, provider_id, provider_version, config_hash, language, payload_json, payload_bytes, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (cache_key, content_hash, provider_id, provider_version, config_hash, language, payload_json, payload_bytes, created_at, last_used_at, cache_kind, payload_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(cache_key) DO UPDATE SET
-           payload_json = excluded.payload_json, payload_bytes = excluded.payload_bytes, last_used_at = excluded.last_used_at`,
+           payload_json = excluded.payload_json, payload_bytes = excluded.payload_bytes, last_used_at = excluded.last_used_at,
+           cache_kind = excluded.cache_kind, payload_version = excluded.payload_version`,
       )
       .run(
         cacheKey,
@@ -79,6 +98,8 @@ export class ArchitectureAnalysisCache {
         Buffer.byteLength(payloadJson, 'utf8'),
         now,
         now,
+        meta.cacheKind ?? 'syntax',
+        meta.payloadVersion ?? 1,
       );
   }
 
@@ -94,7 +115,7 @@ export class ArchitectureAnalysisCache {
     if (total <= maxBytes) return 0;
     let removed = 0;
     const rows = this.db
-      .prepare('SELECT cache_key, payload_bytes FROM analysis_cache ORDER BY last_used_at ASC, cache_key ASC')
+      .prepare('SELECT cache_key, payload_bytes FROM analysis_cache WHERE pinned = 0 ORDER BY last_used_at ASC, cache_key ASC')
       .all() as { cache_key: string; payload_bytes: number }[];
     const del = this.db.prepare('DELETE FROM analysis_cache WHERE cache_key = ?');
     for (const row of rows) {

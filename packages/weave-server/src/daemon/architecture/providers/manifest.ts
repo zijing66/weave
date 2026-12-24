@@ -37,8 +37,8 @@ export interface ValidatedProvider {
   diagnostic: ProviderDiagnostic;
 }
 
-async function fingerprintEntryDir(entryPath: string): Promise<string> {
-  const root = path.dirname(entryPath);
+async function fingerprintEntryDir(packageDir: string): Promise<string> {
+  const root = packageDir;
   const hash = createHash('sha256');
   let count = 0;
   const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
@@ -58,11 +58,11 @@ async function fingerprintEntryDir(entryPath: string): Promise<string> {
         await walk(full, relPath, depth + 1);
         continue;
       }
-      if (!entry.isFile() || !/\.(?:js|mjs|cjs|json)$/.test(entry.name)) continue;
+      if (!entry.isFile() || !/\.(?:js|mjs|cjs|json|wasm|scm)$/.test(entry.name)) continue;
       const st = await stat(full).catch(() => null);
-      if (!st || st.size > 2 * 1024 * 1024) continue;
+      if (!st || st.size > 20 * 1024 * 1024) continue;
       count += 1;
-      if (count > 200) break;
+      if (count > 500) break;
       const content = await readFile(full).catch(() => null);
       if (!content) continue;
       hash.update(relPath);
@@ -276,6 +276,11 @@ export async function validateProviderPackage(
   let entryPath: string | null = null;
   let lspLaunch: LspLaunch | undefined;
   let entryFingerprint = '';
+  let contentFingerprint = '';
+  let expectedChecksum: string | null = null;
+  let installScripts: string[] = [];
+  let manifestLicense: string | null = null;
+  let manifestLifecycle: string | null = null;
   const manifestPath = path.join(dir, 'package.json');
   const display = opts.packageDisplayPath ?? displayPathOf(dir);
 
@@ -289,6 +294,10 @@ export async function validateProviderPackage(
       else reasons.push({ code: 'package-name-invalid', message: 'package name is missing' });
       if (typeof pkg.version === 'string' && isValidSemver(pkg.version)) packageVersion = pkg.version;
       else reasons.push({ code: 'package-version-invalid', message: 'package version is not valid semver' });
+      const scripts = pkg.scripts as Record<string, unknown> | undefined;
+      if (scripts && typeof scripts === 'object') {
+        installScripts = ['preinstall', 'install', 'postinstall'].filter((key) => typeof scripts[key] === 'string');
+      }
       const manifestRaw = (pkg.weave as Record<string, unknown> | undefined)?.provider;
       if (!manifestRaw || typeof manifestRaw !== 'object' || Array.isArray(manifestRaw)) {
         reasons.push({ code: 'manifest-missing', message: 'package weave.provider manifest is missing' });
@@ -333,6 +342,97 @@ export async function validateProviderPackage(
         if (!isStringArray(extensions) || extensions.length === 0 || extensions.some((e) => !/^\.[A-Za-z0-9]+$/.test(e))) {
           reasons.push({ code: 'extensions-invalid', message: 'extensions must be non-empty dot-prefixed strings' });
         }
+        if (m.extensionsByLanguage !== undefined) {
+          const map = m.extensionsByLanguage;
+          if (!map || typeof map !== 'object' || Array.isArray(map)) {
+            reasons.push({ code: 'extensions-invalid', message: 'extensionsByLanguage must be an object' });
+          } else {
+            const langs = new Set(isStringArray(languages) ? languages.map((l) => l.toLowerCase()) : []);
+            for (const [lang, exts] of Object.entries(map as Record<string, unknown>)) {
+              if (langs.size > 0 && !langs.has(lang.toLowerCase())) {
+                reasons.push({ code: 'extensions-invalid', message: `extensionsByLanguage key not in languages: ${lang}` });
+              }
+              if (!isStringArray(exts) || exts.length === 0 || exts.some((e) => !/^\.[A-Za-z0-9]+$/.test(e))) {
+                reasons.push({ code: 'extensions-invalid', message: `extensionsByLanguage.${lang} invalid` });
+              }
+            }
+          }
+        }
+        if (m.priority !== undefined && (typeof m.priority !== 'number' || !Number.isFinite(m.priority))) {
+          reasons.push({ code: 'manifest-priority-invalid', message: 'priority must be a finite number' });
+        }
+        if (m.role !== undefined && !['syntax', 'semantic', 'build', 'runtime'].includes(String(m.role))) {
+          reasons.push({ code: 'manifest-role-invalid', message: 'role is invalid' });
+        }
+        if (m.lifecycle !== undefined && !['experimental', 'stable', 'deprecated'].includes(String(m.lifecycle))) {
+          reasons.push({ code: 'manifest-lifecycle-invalid', message: 'lifecycle is invalid' });
+        }
+        if (typeof m.lifecycle === 'string') manifestLifecycle = m.lifecycle;
+        if (typeof m.license === 'string') {
+          manifestLicense = m.license;
+          if (!/^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i.test(m.license)) {
+            reasons.push({ code: 'manifest-license-invalid', message: `license not allowed: ${m.license}` });
+          }
+        } else if (typeof pkg.license === 'string') {
+          manifestLicense = pkg.license;
+        }
+        if (m.grammar && typeof m.grammar === 'object') {
+          const grammar = m.grammar as Record<string, unknown>;
+          if (grammar.sha256 !== undefined) {
+            if (typeof grammar.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(grammar.sha256)) {
+              reasons.push({ code: 'grammar-invalid', message: 'grammar.sha256 must be sha256 hex' });
+            } else {
+              const grammarDir = path.join(dir, 'grammar');
+              const expected = grammar.sha256.toLowerCase();
+              let matched = false;
+              const candidates: string[] = [];
+              try {
+                for (const entry of await readdir(grammarDir, { withFileTypes: true })) {
+                  if (entry.isFile() && entry.name.endsWith('.wasm')) candidates.push(path.join(grammarDir, entry.name));
+                }
+              } catch {
+                /* grammar dir is optional */
+              }
+              const wasmDir = path.join(dir, 'node_modules', 'tree-sitter-wasms', 'out');
+              const wasmName = typeof grammar.id === 'string' ? `tree-sitter-${grammar.id}.wasm` : null;
+              if (wasmName) candidates.push(path.join(wasmDir, wasmName));
+              for (const candidate of candidates) {
+                try {
+                  const bytes = await readFile(candidate);
+                  if (createHash('sha256').update(bytes).digest('hex') === expected) {
+                    matched = true;
+                    break;
+                  }
+                } catch {
+                  /* try next */
+                }
+              }
+              if (!matched) {
+                reasons.push({ code: 'grammar-checksum-mismatch', message: 'grammar wasm checksum does not match manifest' });
+              }
+            }
+          }
+        }
+        if (m.checksum !== undefined) {
+          if (typeof m.checksum !== 'string' || !/^[0-9a-f]{64}$/i.test(m.checksum)) {
+            reasons.push({ code: 'manifest-checksum-invalid', message: 'checksum must be sha256 hex' });
+          } else {
+            expectedChecksum = m.checksum.toLowerCase();
+          }
+        }
+        if (m.runtime !== undefined) {
+          const runtime = m.runtime as { nodeArgs?: unknown };
+          if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) {
+            reasons.push({ code: 'manifest-runtime-invalid', message: 'runtime must be an object' });
+          } else if (runtime.nodeArgs !== undefined) {
+            if (
+              !isStringArray(runtime.nodeArgs) ||
+              runtime.nodeArgs.some((arg) => arg !== '--liftoff-only' && !/^--max-old-space-size=\d+$/.test(arg))
+            ) {
+              reasons.push({ code: 'manifest-runtime-invalid', message: 'runtime.nodeArgs contains unsupported argument' });
+            }
+          }
+        }
         if (m.transport !== 'wai-jsonrpc' && m.transport !== 'lsp') {
           reasons.push({ code: 'transport-invalid', message: 'transport must be wai-jsonrpc or lsp' });
         }
@@ -373,7 +473,10 @@ export async function validateProviderPackage(
           if (checked.reason) reasons.push(checked.reason);
           else {
             entryPath = checked.entryPath ?? null;
-            if (entryPath) entryFingerprint = await fingerprintEntryDir(entryPath);
+            if (entryPath) {
+              entryFingerprint = await fingerprintEntryDir(dir);
+              contentFingerprint = entryFingerprint;
+            }
           }
         } else if (m.transport === 'lsp') {
           const resolved = await resolveLspLaunch(m, dir);
@@ -382,9 +485,34 @@ export async function validateProviderPackage(
             lspLaunch = resolved.launch;
             entryPath = resolved.launch.binPath;
             entryFingerprint = lspFingerprint(m, resolved.launch);
+            contentFingerprint = entryFingerprint;
           }
         }
         manifest = m as unknown as ProviderManifest;
+        if (entryFingerprint) {
+          const manifestHash = createHash('sha256')
+            .update(JSON.stringify({
+              id: m.id,
+              languages: m.languages,
+              extensions: m.extensions,
+              extensionsByLanguage: m.extensionsByLanguage,
+              transport: m.transport,
+              analysisLevel: m.analysisLevel,
+              capabilities: m.capabilities,
+              role: m.role,
+              priority: m.priority,
+              lifecycle: m.lifecycle,
+              grammar: m.grammar,
+              lsp: m.lsp,
+              runtime: m.runtime,
+              limits: m.limits,
+            }))
+            .digest('hex');
+          entryFingerprint = createHash('sha256').update(`${entryFingerprint}\0${manifestHash}`).digest('hex');
+          if (expectedChecksum && contentFingerprint && expectedChecksum !== contentFingerprint) {
+            reasons.push({ code: 'checksum-mismatch', message: 'provider content checksum does not match manifest' });
+          }
+        }
       }
     } catch {
       reasons.push({ code: 'package-json-invalid', message: 'package.json is not valid JSON' });
@@ -400,6 +528,15 @@ export async function validateProviderPackage(
         if (!entry || typeof entry !== 'object' || typeof entry.bin !== 'string' || !entry.bin.trim()) {
           reasons.push({ code: 'requires-invalid', message: 'requires.externalBins entries need a bin string' });
           continue;
+        }
+        const external = entry as Record<string, unknown>;
+        if (external.sha256 !== undefined && (typeof external.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(external.sha256))) {
+          reasons.push({ code: 'requires-invalid', message: `externalBin ${entry.bin} sha256 must be sha256 hex` });
+        }
+        for (const key of ['version', 'source', 'license', 'reason'] as const) {
+          if (external[key] !== undefined && typeof external[key] !== 'string') {
+            reasons.push({ code: 'requires-invalid', message: `externalBin ${entry.bin} ${key} must be a string` });
+          }
         }
         if (!externalBinExists(entry.bin)) {
           if (entry.optional) {
@@ -435,8 +572,15 @@ export async function validateProviderPackage(
     transport: typeof manifest?.transport === 'string' ? manifest.transport : null,
     analysisLevel: typeof manifest?.analysisLevel === 'string' ? manifest.analysisLevel : null,
     capabilities: manifest?.capabilities ?? null,
-    license: manifest?.license ?? null,
-    checksum: null,
+    license: manifest?.license ?? manifestLicense ?? null,
+    checksum: entryFingerprint || null,
+    expectedChecksum,
+    observedChecksum: entryFingerprint || null,
+    installScripts,
+    lifecycle:
+      manifestLifecycle === 'experimental' || manifestLifecycle === 'stable' || manifestLifecycle === 'deprecated'
+        ? manifestLifecycle
+        : null,
     executable: entryPath,
     lastError: allReasons.length > 0 ? allReasons[0]!.code : null,
     errorCount: 0,

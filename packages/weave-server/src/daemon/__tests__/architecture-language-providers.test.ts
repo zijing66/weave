@@ -1,0 +1,250 @@
+import { describe, it, expect } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildArchitectureSnapshot } from '../architecture/index/pipeline.js';
+import { openArchitectureDatabase } from '../architecture/persistence/database.js';
+import { DEFAULT_ARCHITECTURE_SETTINGS } from '../settings/schema.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+
+function write(root: string, rel: string, content: string): void {
+  const file = path.join(root, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content, 'utf-8');
+}
+
+function dataSnapshotId(db: { prepare: (sql: string) => { get: (...args: unknown[]) => unknown } }, snapshotId: string): string {
+  const row = db
+    .prepare('SELECT COALESCE(storage_snapshot_id, snapshot_id) AS id FROM index_snapshots WHERE snapshot_id = ?')
+    .get(snapshotId) as { id?: string } | undefined;
+  return row?.id ?? snapshotId;
+}
+
+describe('tree-sitter language providers', () => {
+  it('routes multi-language syntax providers through the pipeline with unresolved call candidates', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-ts-lang-project-'));
+    const cacheRoot = mkdtempSync(path.join(tmpdir(), 'wai-ts-lang-cache-'));
+    try {
+      write(
+        root,
+        'src/app.py',
+        'from .util import helper\nclass Greeter:\n    def greet(self):\n        return helper()\n\ndef run():\n    return Greeter().greet()\n',
+      );
+      write(root, 'src/util.py', 'def helper():\n    return 1\n');
+      write(root, 'service/main.go', 'package main\nimport "fmt"\nfunc Run() string { return fmt.Sprint(1) }\n');
+      write(root, 'src/view.tsx', 'export function View() { return <div />; }\n');
+      write(root, 'script/run.rb', "require 'json'\nclass Runner\n  def run\n    helper\n  end\nend\n");
+      const opened = openArchitectureDatabase(path.join(cacheRoot, 'architecture.sqlite'));
+      try {
+        const settings = {
+          ...DEFAULT_ARCHITECTURE_SETTINGS,
+          providers: {
+            ...DEFAULT_ARCHITECTURE_SETTINGS.providers,
+            extraPaths: [
+              path.join(repoRoot, 'packages/weave-provider-tree-sitter-python'),
+              path.join(repoRoot, 'packages/weave-provider-tree-sitter-go'),
+              path.join(repoRoot, 'packages/weave-provider-tree-sitter-typescript'),
+              path.join(repoRoot, 'packages/weave-provider-tree-sitter-ruby'),
+            ],
+          },
+        };
+        const result = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'full',
+        });
+        const files = opened.db
+          .prepare('SELECT file_path, language FROM snapshot_files WHERE snapshot_id = ? ORDER BY file_path')
+          .all(result.snapshotId) as Array<{ file_path: string; language: string | null }>;
+        expect(files.find((f) => f.file_path === 'src/app.py')?.language).toBe('python');
+        expect(files.find((f) => f.file_path === 'service/main.go')?.language).toBe('go');
+        expect(files.find((f) => f.file_path === 'src/view.tsx')?.language).toBe('typescript');
+        expect(files.find((f) => f.file_path === 'script/run.rb')?.language).toBe('ruby');
+
+        const pythonSymbols = opened.db
+          .prepare(
+            "SELECT name, kind, analysis_level FROM symbols WHERE snapshot_id = ? AND file_path = 'src/app.py' ORDER BY name",
+          )
+          .all(result.snapshotId) as Array<{ name: string; kind: string; analysis_level: string }>;
+        expect(pythonSymbols.some((s) => s.name === 'Greeter' && s.kind === 'class')).toBe(true);
+        expect(pythonSymbols.some((s) => s.name === 'greet' && s.kind === 'method')).toBe(true);
+        expect(pythonSymbols.some((s) => s.name === 'run' && s.kind === 'function')).toBe(true);
+        expect(pythonSymbols.every((s) => s.analysis_level === 'syntax')).toBe(true);
+
+        const goSymbols = opened.db
+          .prepare("SELECT name, kind FROM symbols WHERE snapshot_id = ? AND file_path = 'service/main.go'")
+          .all(result.snapshotId) as Array<{ name: string; kind: string }>;
+        expect(goSymbols.some((s) => s.name === 'Run' && s.kind === 'function')).toBe(true);
+
+        const tsSymbols = opened.db
+          .prepare("SELECT name, kind FROM symbols WHERE snapshot_id = ? AND file_path = 'src/view.tsx'")
+          .all(result.snapshotId) as Array<{ name: string; kind: string }>;
+        expect(tsSymbols.some((s) => s.name === 'View' && s.kind === 'function')).toBe(true);
+
+        const rubySymbols = opened.db
+          .prepare("SELECT name, kind FROM symbols WHERE snapshot_id = ? AND file_path = 'script/run.rb'")
+          .all(result.snapshotId) as Array<{ name: string; kind: string }>;
+        expect(rubySymbols.some((s) => s.name === 'Runner' && s.kind === 'class')).toBe(true);
+        expect(rubySymbols.some((s) => s.name === 'run' && s.kind === 'method')).toBe(true);
+
+        const edges = opened.db
+          .prepare(
+            `SELECT e.relation, e.resolution_status, e.origin, ev.analysis_level
+             FROM edges e
+             JOIN symbols s ON s.snapshot_id = e.snapshot_id AND s.stable_symbol_key = e.from_symbol_key
+             LEFT JOIN evidence ev ON ev.snapshot_id = e.snapshot_id AND ev.evidence_id = e.evidence_id
+             WHERE e.snapshot_id = ? AND s.file_path = 'src/app.py'`,
+          )
+          .all(result.snapshotId) as Array<{
+          relation: string;
+          resolution_status: string;
+          origin: string;
+          analysis_level: string;
+        }>;
+        expect(edges.some((e) => e.relation === 'imports')).toBe(true);
+        expect(edges.some((e) => e.relation === 'calls')).toBe(true);
+        expect(edges.every((e) => e.origin === 'ast' && e.analysis_level === 'syntax')).toBe(true);
+        expect(edges.filter((e) => e.relation === 'calls').every((e) => e.resolution_status === 'unresolved')).toBe(true);
+      } finally {
+        opened.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+      rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
+  it('records unresolved references and definition deltas and invalidates consumers on target changes', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-unresolved-project-'));
+    const cacheRoot = mkdtempSync(path.join(tmpdir(), 'wai-unresolved-cache-'));
+    try {
+      write(root, 'src/app.py', 'from .util import helper\ndef run():\n    return helper()\n');
+      write(root, 'src/util.py', 'def helper():\n    return 1\n');
+      write(root, 'src/other.py', 'def other():\n    return 2\n');
+      const opened = openArchitectureDatabase(path.join(cacheRoot, 'architecture.sqlite'));
+      try {
+        const settings = {
+          ...DEFAULT_ARCHITECTURE_SETTINGS,
+          providers: {
+            ...DEFAULT_ARCHITECTURE_SETTINGS.providers,
+            extraPaths: [path.join(repoRoot, 'packages/weave-provider-tree-sitter-python')],
+          },
+        };
+        const first = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'full',
+        });
+        const unresolved = opened.db
+          .prepare(
+            `SELECT relation, ref_name, status, module_specifier FROM unresolved_refs
+             WHERE snapshot_id = ? AND from_file = 'src/app.py' AND relation = 'calls'`,
+          )
+          .all(first.snapshotId) as Array<{
+          relation: string;
+          ref_name: string;
+          status: string;
+          module_specifier: string | null;
+        }>;
+        expect(unresolved.some((r) => r.ref_name === 'helper' && r.status === 'pending')).toBe(true);
+
+        write(root, 'src/util.py', 'def helper():\n    return 1\ndef extra():\n    return 2\n');
+        const second = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'incremental',
+        });
+        expect(second.snapshotId).not.toBe(first.snapshotId);
+        expect(second.stats.filesParsed).toBeGreaterThanOrEqual(2);
+        expect(second.stats.filesReused).toBe(1);
+        const delta = opened.db
+          .prepare(
+            `SELECT kind, changed_symbol_names_json FROM definition_deltas
+             WHERE snapshot_id = ? AND file_path = 'src/util.py'`,
+          )
+          .get(second.snapshotId) as { kind: string; changed_symbol_names_json: string } | undefined;
+        expect(delta?.kind).toBe('modified');
+        expect(delta?.changed_symbol_names_json).toContain('extra');
+
+        const secondUnresolved = opened.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM unresolved_refs WHERE snapshot_id = ? AND from_file = 'src/app.py'",
+          )
+          .get(dataSnapshotId(opened.db, second.snapshotId)) as { n: number };
+        expect(Number(secondUnresolved.n)).toBeGreaterThan(0);
+
+        rmSync(path.join(root, 'src/util.py'));
+        const third = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'incremental',
+        });
+        expect(third.stats.filesParsed).toBeGreaterThanOrEqual(1);
+        expect(third.stats.filesReused).toBe(1);
+        const deleted = opened.db
+          .prepare(
+            `SELECT kind, changed_symbol_names_json FROM definition_deltas
+             WHERE snapshot_id = ? AND file_path = 'src/util.py'`,
+          )
+          .get(third.snapshotId) as { kind: string; changed_symbol_names_json: string } | undefined;
+        expect(deleted?.kind).toBe('deleted');
+        expect(deleted?.changed_symbol_names_json).toContain('helper');
+      } finally {
+        opened.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+      rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
+  it('downgrades reused cross-file resolved edges when the target file is deleted', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-stale-edge-project-'));
+    const cacheRoot = mkdtempSync(path.join(tmpdir(), 'wai-stale-edge-cache-'));
+    try {
+      write(root, 'src/a.ts', "import { b } from './b';\nexport const a = b;\n");
+      write(root, 'src/b.ts', 'export const b = 1;\n');
+      const opened = openArchitectureDatabase(path.join(cacheRoot, 'architecture.sqlite'));
+      try {
+        const settings = DEFAULT_ARCHITECTURE_SETTINGS;
+        const first = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'full',
+        });
+        const resolvedBefore = opened.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM edges WHERE snapshot_id = ? AND relation = 'imports' AND resolution_status = 'resolved'",
+          )
+          .get(first.snapshotId) as { n: number };
+        expect(Number(resolvedBefore.n)).toBeGreaterThan(0);
+        rmSync(path.join(root, 'src/b.ts'));
+        const second = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'incremental',
+        });
+        expect(second.snapshotId).not.toBe(first.snapshotId);
+        const stale = opened.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM edges WHERE snapshot_id = ? AND relation = 'imports' AND resolution_status = 'resolved'",
+          )
+          .get(dataSnapshotId(opened.db, second.snapshotId)) as { n: number };
+        expect(Number(stale.n)).toBe(0);
+      } finally {
+        opened.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+      rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+});

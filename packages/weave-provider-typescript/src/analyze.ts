@@ -8,6 +8,7 @@ import type {
   ProviderEdge,
   ProviderFileResult,
   ProviderSymbol,
+  WorkspaceOpenRequest,
 } from '@weavecode/weave-provider-sdk';
 
 export type {
@@ -16,6 +17,7 @@ export type {
   ProviderEdge,
   ProviderFileResult,
   ProviderSymbol,
+  WorkspaceOpenRequest,
 } from '@weavecode/weave-provider-sdk';
 
 const MAX_FILES = 5000;
@@ -137,15 +139,27 @@ function collectSymbols(file: string, sourceFile: ts.SourceFile): ProviderSymbol
   return symbols.slice(0, MAX_SYMBOLS);
 }
 
-interface ProgramCache {
+interface WorkspaceState {
   root: string;
+  workspaceId: string;
   workspaceSetHash: string;
-  program: ts.Program | null;
+  workspaceFiles: Set<string>;
+  workspaceFilesList: string[];
+  tooLarge: boolean;
   options: ts.CompilerOptions;
-  files: Set<string>;
+  rootNames: string[];
+  scopedRoots: string[] | null;
+  includeDiagnostics: boolean;
+  program: ts.Program | null;
+  oldProgram: ts.Program | null;
+  checker: ts.TypeChecker | null;
+  targetCache: WeakMap<ts.Symbol, { file: string; key: string } | null>;
+  programBuiltForSemantic: boolean;
+  hashesByAbs: Map<string, string>;
+  sourceCache: Map<string, { hash: string; sourceFile: ts.SourceFile }>;
 }
 
-let programCache: ProgramCache | null = null;
+let workspaceState: WorkspaceState | null = null;
 
 const DEFAULT_TS_OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022,
@@ -185,49 +199,132 @@ function tsconfigOptions(root: string, requestedPath?: string): { options: ts.Co
   };
 }
 
-function buildProgram(
-  root: string,
-  workspaceFiles: string[],
-  workspaceSetHash: string,
-  req: AnalyzeRequest,
-  semantic: boolean,
-  reset: boolean,
-): ProgramCache {
-  if (!reset && programCache && programCache.root === root && programCache.workspaceSetHash === workspaceSetHash) {
-    return programCache;
-  }
-  if (!semantic) {
-    programCache = { root, workspaceSetHash, program: null, options: {}, files: new Set() };
-    return programCache;
-  }
+export async function openWorkspace(
+  req: WorkspaceOpenRequest,
+  rootOverride?: string,
+): Promise<{ workspaceId: string; files: number; workspaceSetHash: string }> {
+  const root = path.resolve(req.root ?? rootOverride ?? process.cwd());
+  const workspaceId = req.workspaceId ?? 'baseline';
+  const workspaceFilesList = (req.files ?? []).map((f) => f.path.replace(/\\/g, '/'));
+  const workspaceFiles = new Set(workspaceFilesList);
+  const totalBytes = (req.files ?? []).reduce((sum, f) => sum + (f.sizeBytes ?? 0), 0);
+  const tooLarge = workspaceFilesList.length > MAX_FILES || totalBytes > MAX_PROGRAM_BYTES;
   const cfg = tsconfigOptions(root, req.options?.tsconfigPath);
   const rootNames =
-    workspaceFiles.length > 0
-      ? workspaceFiles.map((p) => path.resolve(root, p)).filter((p) => SOURCE_EXT.has(path.extname(p).toLowerCase()))
+    workspaceFilesList.length > 0
+      ? workspaceFilesList.map((p) => path.resolve(root, p)).filter((p) => SOURCE_EXT.has(path.extname(p).toLowerCase()))
       : (cfg?.files ?? []);
-  const options: ts.CompilerOptions = cfg?.options ?? normalizedOptions({});
-  const host = ts.createCompilerHost(options, true);
+  const prior = workspaceState && workspaceState.root === root ? workspaceState : null;
+  const previous =
+    prior &&
+    !req.reset &&
+    prior.workspaceId === workspaceId &&
+    prior.workspaceSetHash === req.workspaceSetHash &&
+    prior.programBuiltForSemantic
+      ? prior
+      : null;
+  const declarationRoots = rootNames.filter((p) => p.toLowerCase().endsWith('.d.ts')).map((p) => path.resolve(p));
+  const priorHasFullProgram = prior?.scopedRoots === null && prior.programBuiltForSemantic === true;
+  const scopedRoots = req.reset
+    ? null
+    : previous
+      ? previous.scopedRoots
+      : priorHasFullProgram
+        ? null
+        : prior?.scopedRoots != null
+          ? [...prior.scopedRoots]
+          : [...declarationRoots];
+  const hashesByAbs = new Map<string, string>();
+  for (const file of req.files ?? []) {
+    hashesByAbs.set(file.path.replace(/\\/g, '/').replace(/^\.\//, ''), file.contentHash ?? '');
+  }
+  const sourceCache =
+    prior
+      ? prior.sourceCache
+      : new Map<string, { hash: string; sourceFile: ts.SourceFile }>();
+  workspaceState = {
+    root,
+    workspaceId,
+    workspaceSetHash: req.workspaceSetHash,
+    workspaceFiles,
+    workspaceFilesList,
+    tooLarge,
+    options: cfg?.options ?? normalizedOptions({}),
+    rootNames,
+    scopedRoots,
+    includeDiagnostics: Boolean(req.options?.includeDiagnostics),
+    program: previous?.program ?? null,
+    oldProgram: req.reset ? null : previous ? null : (prior?.program ?? null),
+    checker: previous?.checker ?? null,
+    targetCache: previous?.targetCache ?? new WeakMap(),
+    programBuiltForSemantic: Boolean(previous),
+    hashesByAbs,
+    sourceCache,
+  };
+  return { workspaceId, files: workspaceFilesList.length, workspaceSetHash: req.workspaceSetHash };
+}
+
+function ensureProgram(state: WorkspaceState, mode: 'syntax' | 'semantic', requestedRoots: string[]): ts.Program | null {
+  if (mode !== 'semantic' || state.tooLarge) return state.program;
+  if (state.scopedRoots !== null) {
+    for (const abs of requestedRoots) {
+      if (!state.scopedRoots.includes(abs)) state.scopedRoots.push(abs);
+    }
+  }
+  if (state.programBuiltForSemantic && state.program) {
+    if (state.scopedRoots === null) return state.program;
+    const missing = requestedRoots.some((abs) => !state.program!.getSourceFile(abs));
+    if (!missing) return state.program;
+    state.oldProgram = state.program;
+    state.program = null;
+    state.checker = null;
+    state.targetCache = new WeakMap();
+    state.programBuiltForSemantic = false;
+  }
+  const host = ts.createCompilerHost(state.options, true);
   const originalRead = host.readFile.bind(host);
+  const originalGetSourceFile = host.getSourceFile.bind(host);
   const tsLibDir = path.dirname(ts.sys.getExecutingFilePath());
   host.readFile = (fileName: string): string | undefined => {
     const resolved = path.resolve(fileName);
-    if (isInside(root, resolved) || resolved.startsWith(tsLibDir)) return originalRead(fileName);
+    if (isInside(state.root, resolved) || resolved.startsWith(tsLibDir)) return originalRead(fileName);
     return undefined;
+  };
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNew) => {
+    const resolved = path.resolve(fileName);
+    const inRoot = isInside(state.root, resolved);
+    if (inRoot || resolved.startsWith(tsLibDir)) {
+      const hash = inRoot ? state.hashesByAbs.get(relPosix(state.root, resolved)) : `lib:${resolved}`;
+      if (hash !== undefined) {
+        const cached = state.sourceCache.get(resolved);
+        if (cached && cached.hash === hash) return cached.sourceFile;
+        const text = originalRead(fileName);
+        if (text === undefined) return undefined;
+        const sourceFile = ts.createSourceFile(fileName, text, languageVersion, true);
+        state.sourceCache.set(resolved, { hash, sourceFile });
+        return sourceFile;
+      }
+    }
+    return originalGetSourceFile(fileName, languageVersion, onError, shouldCreateNew);
   };
   let program: ts.Program | null = null;
   try {
-    program = ts.createProgram({ rootNames, options, host });
+    const oldProgram = state.oldProgram && !state.tooLarge ? state.oldProgram : undefined;
+    program = ts.createProgram({
+      rootNames: state.scopedRoots === null ? state.rootNames : state.scopedRoots,
+      options: state.options,
+      host,
+      ...(oldProgram ? { oldProgram } : {}),
+    });
   } catch {
     program = null;
   }
-  programCache = {
-    root,
-    workspaceSetHash,
-    program,
-    options,
-    files: new Set(rootNames.map((p) => relPosix(root, p))),
-  };
-  return programCache;
+  state.program = program;
+  state.oldProgram = null;
+  state.checker = program?.getTypeChecker() ?? null;
+  state.targetCache = new WeakMap();
+  state.programBuiltForSemantic = true;
+  return program;
 }
 
 function resolveModule(
@@ -277,23 +374,71 @@ function typeOnlyImport(node: ts.ImportDeclaration): boolean {
   return false;
 }
 
+function declarationContainer(node: ts.Node): string | null | undefined {
+  const parent = node.parent;
+  if (!parent) return undefined;
+  if (ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node)) {
+    if ((ts.isClassDeclaration(parent) || ts.isInterfaceDeclaration(parent)) && declarationContainer(parent) !== undefined) {
+      return parent.name?.text ?? null;
+    }
+    return undefined;
+  }
+  if (
+    ts.isFunctionDeclaration(node) ||
+    ts.isClassDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isModuleDeclaration(node)
+  ) {
+    return ts.isSourceFile(parent) ? null : undefined;
+  }
+  if (ts.isVariableDeclaration(node)) {
+    const list = parent;
+    const statement = list.parent;
+    return statement && ts.isVariableStatement(statement) && statement.parent && ts.isSourceFile(statement.parent)
+      ? null
+      : undefined;
+  }
+  return undefined;
+}
+
+function symbolForDeclaration(
+  root: string,
+  decl: ts.Declaration,
+): { file: string; symbol: ProviderSymbol } | null {
+  const declSource = decl.getSourceFile();
+  const rel = relPosix(root, path.resolve(declSource.fileName));
+  const container = declarationContainer(decl);
+  if (container === undefined) return null;
+  const symbol = makeSymbol(rel, decl, declSource, container ?? undefined);
+  return symbol ? { file: rel, symbol } : null;
+}
+
 function resolvedTargetAt(
   root: string,
   expr: ts.Node,
   checker: ts.TypeChecker,
   workspaceFiles: Set<string>,
+  targetCache: WeakMap<ts.Symbol, { file: string; key: string } | null>,
 ): { file: string; key: string } | null {
-  let sym = checker.getSymbolAtLocation(expr);
-  if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
-  if (!sym) return null;
+  const located = checker.getSymbolAtLocation(expr);
+  if (!located) return null;
+  if (targetCache.has(located)) return targetCache.get(located) ?? null;
+  let sym = located;
+  if (sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
   const decl = sym.declarations?.find((d) => d.getSourceFile());
-  if (!decl) return null;
-  const declSource = decl.getSourceFile();
-  const rel = relPosix(root, path.resolve(declSource.fileName));
-  if (!workspaceFiles.has(rel)) return null;
-  const target = makeSymbol(rel, decl, declSource);
-  if (!target) return null;
-  return { file: rel, key: target.key };
+  let resolved: { file: string; key: string } | null = null;
+  if (decl) {
+    const declSource = decl.getSourceFile();
+    const rel = relPosix(root, path.resolve(declSource.fileName));
+    if (workspaceFiles.has(rel)) {
+      const target = symbolForDeclaration(root, decl);
+      if (target) resolved = { file: rel, key: target.symbol.key };
+    }
+  }
+  targetCache.set(located, resolved);
+  return resolved;
 }
 
 function isDeclarationNameNode(node: ts.Identifier): boolean {
@@ -320,23 +465,17 @@ function enclosingOwnerKey(
     const pos = current.getStart(sourceFile);
     const cached = cache.get(`${pos}`);
     if (cached) return cached;
-    let owner: ProviderSymbol | null = null;
-    if (ts.isMethodDeclaration(current) || ts.isPropertyDeclaration(current)) {
-      let parent: ts.Node | undefined = current.parent;
-      while (parent && !ts.isClassDeclaration(parent) && !ts.isInterfaceDeclaration(parent)) parent = parent.parent;
-      const container =
-        parent && (ts.isClassDeclaration(parent) || ts.isInterfaceDeclaration(parent))
-          ? parent.name?.text
-          : undefined;
-      owner = makeSymbol(file, current, sourceFile, container);
-    } else if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isClassDeclaration(current) ||
-      ts.isInterfaceDeclaration(current) ||
-      ts.isVariableDeclaration(current)
-    ) {
-      owner = makeSymbol(file, current, sourceFile);
-    }
+    const container = declarationContainer(current);
+    const owner =
+      container !== undefined &&
+      (ts.isMethodDeclaration(current) ||
+        ts.isPropertyDeclaration(current) ||
+        ts.isFunctionDeclaration(current) ||
+        ts.isClassDeclaration(current) ||
+        ts.isInterfaceDeclaration(current) ||
+        ts.isVariableDeclaration(current))
+        ? makeSymbol(file, current, sourceFile, container ?? undefined)
+        : null;
     if (owner) {
       cache.set(`${pos}`, owner.key);
       return owner.key;
@@ -351,13 +490,14 @@ function collectEdges(
   file: string,
   sourceFile: ts.SourceFile,
   program: ts.Program | null,
+  checker: ts.TypeChecker | null,
   options: ts.CompilerOptions,
   workspaceFiles: Set<string>,
+  targetCache: WeakMap<ts.Symbol, { file: string; key: string } | null>,
 ): ProviderEdge[] {
   const edges: ProviderEdge[] = [];
   const moduleKey = moduleSymbolKey(file);
   const ownerKeyCache = new Map<string, string>();
-  const checker = program?.getTypeChecker() ?? null;
   const push = (edge: ProviderEdge): void => {
     if (edges.length < MAX_EDGES) edges.push(edge);
   };
@@ -406,7 +546,7 @@ function collectEdges(
       (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
       !(ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
     ) {
-      const target = resolvedTargetAt(root, node.expression, checker, workspaceFiles);
+      const target = resolvedTargetAt(root, node.expression, checker, workspaceFiles, targetCache);
       if (target) {
         const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
         const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache);
@@ -425,7 +565,7 @@ function collectEdges(
         ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
           parent.expression === node);
       if (!isCallee) {
-        const target = resolvedTargetAt(root, node, checker, workspaceFiles);
+        const target = resolvedTargetAt(root, node, checker, workspaceFiles, targetCache);
         const ownerKey = enclosingOwnerKey(file, sourceFile, node, ownerKeyCache);
         if (target && target.key !== ownerKey && target.key !== moduleKey) {
           const pos = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
@@ -457,8 +597,11 @@ function collectEdges(
             if (decl && decl.getSourceFile()) {
               const rel = relPosix(root, path.resolve(decl.getSourceFile().fileName));
               if (workspaceFiles.has(rel)) {
-                targetFile = rel;
-                targetKey = makeSymbol(rel, decl, decl.getSourceFile())?.key ?? moduleSymbolKey(rel);
+                const target = symbolForDeclaration(root, decl);
+                if (target) {
+                  targetFile = rel;
+                  targetKey = target.symbol.key;
+                }
               } else if (rel.includes('node_modules/') || rel.startsWith('..') || decl.getSourceFile().fileName.includes('typescript/lib/')) {
                 external = true;
               }
@@ -482,49 +625,70 @@ function collectEdges(
 
 export async function analyzeWorkspace(req: AnalyzeRequest, rootOverride?: string): Promise<AnalyzeResponse> {
   const started = Date.now();
-  const root = path.resolve(req.root ?? rootOverride ?? process.cwd());
-  const workspaceFilesList = (req.workspaceFiles ?? []).map((f) => f.path.replace(/\\/g, '/'));
-  const workspaceFiles = new Set(workspaceFilesList);
-  const workspaceSetHash = req.workspaceSetHash ?? '';
-  const totalBytes = (req.workspaceFiles ?? []).reduce((sum, f) => sum + (f.sizeBytes ?? 0), 0);
-  const tooLarge = workspaceFilesList.length > MAX_FILES || totalBytes > MAX_PROGRAM_BYTES;
-  const wantsSemantic = req.mode === 'semantic' && !tooLarge;
-  let cache = buildProgram(root, workspaceFilesList, workspaceSetHash, req, wantsSemantic, Boolean(req.reset));
-  const semantic = wantsSemantic && cache.program !== null;
+  if (!workspaceState) {
+    await openWorkspace({ workspaceId: req.workspaceId ?? 'baseline', root: rootOverride, files: [], workspaceSetHash: '' });
+  }
+  const state = workspaceState!;
+  const root = state.root;
+  const mode = req.mode ?? 'semantic';
+  const requestedRoots = req.files
+    .map((file) => path.resolve(root, file.path.replace(/\\/g, '/')))
+    .filter((abs) => SOURCE_EXT.has(path.extname(abs).toLowerCase()));
+  const program = ensureProgram(state, mode, requestedRoots);
+  const semantic = mode === 'semantic' && !state.tooLarge && program !== null;
+  const checker = semantic ? (state.checker ?? program.getTypeChecker()) : null;
   const degraded: string[] = [];
-  if (req.mode === 'semantic' && tooLarge) degraded.push('workspace-too-large-for-program');
-  if (req.mode === 'semantic' && !tooLarge && cache.program === null) degraded.push('semantic-program-failed');
+  if (mode === 'semantic' && state.tooLarge) degraded.push('workspace-too-large-for-program');
+  if (mode === 'semantic' && !state.tooLarge && program === null) degraded.push('semantic-program-failed');
+
+  const loaded = await Promise.all(
+    req.files.map(async (file) => {
+      const rel = file.path.replace(/\\/g, '/');
+      const abs = path.resolve(root, rel);
+      if (!isInside(root, abs)) return { file, rel, abs, content: null as string | null, error: 'workspace-escaped' as const };
+      try {
+        return { file, rel, abs, content: await readFile(abs, 'utf-8'), error: null };
+      } catch {
+        return { file, rel, abs, content: null, error: 'file-missing' as const };
+      }
+    }),
+  );
 
   const results: ProviderFileResult[] = [];
   let totalSymbols = 0;
   let totalEdges = 0;
   let truncated = false;
-  for (const file of req.files) {
-    const rel = file.path.replace(/\\/g, '/');
-    const abs = path.resolve(root, rel);
-    if (!isInside(root, abs)) {
-      results.push({ file: rel, contentHash: file.contentHash, status: 'error', reason: 'workspace-escaped', symbols: [], edges: [] });
-      continue;
-    }
-    let content: string;
-    try {
-      content = await readFile(abs, 'utf-8');
-    } catch {
-      results.push({ file: rel, contentHash: file.contentHash, status: 'error', reason: 'file-missing', symbols: [], edges: [] });
+  for (const item of loaded) {
+    const { file, rel, abs, content, error } = item;
+    if (error !== null || content === null) {
+      results.push({ file: rel, contentHash: file.contentHash, status: 'error', reason: error ?? 'file-missing', symbols: [], edges: [] });
       continue;
     }
     const actualHash = sha256(content);
-    const fileSemantic = semantic && file.mode !== 'syntax' && cache.program !== null;
+    const fileSemantic = semantic && file.mode !== 'syntax' && program !== null;
     const sourceFile = fileSemantic
-      ? cache.program!.getSourceFile(abs) ?? ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true)
+      ? program.getSourceFile(abs) ?? ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true)
       : ts.createSourceFile(abs, content, ts.ScriptTarget.ES2022, true);
     const symbols = collectSymbols(rel, sourceFile);
-    const edges = collectEdges(root, rel, sourceFile, fileSemantic ? cache.program : null, cache.options, workspaceFiles);
+    const edges = collectEdges(
+      root,
+      rel,
+      sourceFile,
+      fileSemantic ? program : null,
+      fileSemantic ? checker : null,
+      state.options,
+      state.workspaceFiles,
+      state.targetCache,
+    );
     let diagnostics: ProviderFileResult['diagnostics'];
     let status: ProviderFileResult['status'] = 'ok';
-    if (fileSemantic && cache.program) {
-      const syntactic = cache.program.getSyntacticDiagnostics(sourceFile);
-      const semanticDiags = req.options?.includeDiagnostics ? cache.program.getSemanticDiagnostics(sourceFile) : [];
+    if (fileSemantic && program) {
+      const parseDiagnostics = (sourceFile as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics;
+      const syntactic =
+        state.includeDiagnostics || (parseDiagnostics?.length ?? 0) > 0
+          ? program.getSyntacticDiagnostics(sourceFile)
+          : [];
+      const semanticDiags = state.includeDiagnostics ? program.getSemanticDiagnostics(sourceFile) : [];
       diagnostics = [...syntactic, ...semanticDiags].slice(0, 50).map((d) => ({
         severity: 'error' as const,
         message: ts.flattenDiagnosticMessageText(d.messageText, ' ').slice(0, 512),
@@ -547,7 +711,7 @@ export async function analyzeWorkspace(req: AnalyzeRequest, rootOverride?: strin
     });
   }
   return {
-    workspaceId: req.workspaceId ?? 'baseline',
+    workspaceId: req.workspaceId ?? state.workspaceId,
     files: results,
     deleted: req.deleted,
     stats: { files: results.length, symbols: totalSymbols, edges: totalEdges, elapsedMs: Date.now() - started },
@@ -557,5 +721,5 @@ export async function analyzeWorkspace(req: AnalyzeRequest, rootOverride?: strin
 }
 
 export function clearProgramCache(): void {
-  programCache = null;
+  workspaceState = null;
 }

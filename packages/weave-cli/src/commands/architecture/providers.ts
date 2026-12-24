@@ -1,4 +1,4 @@
-import { installProvider, printProvidersList, removeProvider, updateProvider } from './install.js';
+import { installProvider, printProvidersList, removeProvider, updateProvider, verifyProvider } from './install.js';
 import { withCliArchitecture } from './shared.js';
 import { t } from '../../i18n/index.js';
 import type { Command } from '../../parser.js';
@@ -20,18 +20,20 @@ export const installProviderCommand: Command = {
     { name: 'registry', description: 'flag.arch.providers.registry', type: 'string' },
     { name: 'save-exact', description: 'flag.arch.providers.saveExact', type: 'boolean', default: false },
     { name: 'dry-run', description: 'flag.arch.providers.dryRun', type: 'boolean', default: false },
+    { name: 'offline', description: 'flag.arch.providers.offline', type: 'string' },
   ],
   async action(ctx) {
     const spec = ctx.positional[0];
-    if (!spec) {
-      console.error('usage: weave arch providers install <pkg[@version] | ./local.tgz>');
+    if (!spec && typeof ctx.flags.offline !== 'string') {
+      console.error('usage: weave arch providers install <pkg[@version] | ./local.tgz> | --offline <lock.json>');
       process.exitCode = 1;
       return;
     }
-    const code = await installProvider(spec, {
+    const code = await installProvider(spec ?? '', {
       registry: typeof ctx.flags.registry === 'string' ? ctx.flags.registry : undefined,
       saveExact: ctx.flags.saveExact === true,
       dryRun: ctx.flags.dryRun === true,
+      offline: typeof ctx.flags.offline === 'string' ? ctx.flags.offline : undefined,
     });
     if (code !== 0) process.exitCode = code;
   },
@@ -61,12 +63,14 @@ export const updateProviderCommand: Command = {
   options: [
     { name: 'registry', description: 'flag.arch.providers.registry', type: 'string' },
     { name: 'dry-run', description: 'flag.arch.providers.dryRun', type: 'boolean', default: false },
+    { name: 'latest', description: 'flag.arch.providers.latest', type: 'boolean', default: false },
   ],
   async action(ctx) {
     const name = ctx.positional[0];
     const code = await updateProvider(name, {
       registry: typeof ctx.flags.registry === 'string' ? ctx.flags.registry : undefined,
       dryRun: ctx.flags.dryRun === true,
+      latest: ctx.flags.latest === true,
     });
     if (code !== 0) process.exitCode = code;
   },
@@ -122,12 +126,36 @@ export const probeProviderCommand: Command = {
   },
 };
 
+export const verifyProviderCommand: Command = {
+  name: 'verify',
+  description: 'cmd.arch.providers.verify.desc',
+  maxPositionals: 1,
+  options: [{ name: 'json', description: 'flag.arch.json', type: 'boolean', default: false }],
+  async action(ctx) {
+    const target = ctx.positional[0];
+    if (!target) {
+      console.error('usage: weave arch providers verify <packageName | dir | .tgz>');
+      process.exitCode = 1;
+      return;
+    }
+    const code = await verifyProvider(target, { json: ctx.flags.json === true });
+    if (code !== 0) process.exitCode = code;
+  },
+};
+
 export const providersCommand: Command = {
   name: 'providers',
   description: 'cmd.arch.providers.desc',
-  subcommands: [listProvidersCommand, installProviderCommand, removeProviderCommand, updateProviderCommand, probeProviderCommand],
+  subcommands: [
+    listProvidersCommand,
+    installProviderCommand,
+    removeProviderCommand,
+    updateProviderCommand,
+    probeProviderCommand,
+    verifyProviderCommand,
+  ],
   async action() {
-    console.error('usage: weave arch providers <list|install|remove|update|probe>');
+    console.error('usage: weave arch providers <list|install|remove|update|probe|verify>');
     process.exitCode = 1;
   },
 };

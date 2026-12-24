@@ -80,6 +80,7 @@ export interface ArchitectureProvidersSettings {
   extraPackages: string[];
   disabled: string[];
   devWatch?: boolean;
+  languageOverrides?: Record<string, string[]>;
 }
 
 export interface ArchitectureSemanticReviewSettings {
@@ -315,6 +316,7 @@ export const DEFAULT_ARCHITECTURE_SETTINGS: ArchitectureSettings = {
     extraPackages: [],
     disabled: [],
     devWatch: false,
+    languageOverrides: {},
   },
   semanticReview: {
     enabled: false,

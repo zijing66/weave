@@ -137,6 +137,19 @@ function normalizePositiveInt(raw: unknown, fallback: number): number {
   return Number.isInteger(raw) && (raw as number) > 0 ? (raw as number) : fallback;
 }
 
+function normalizeLanguageOverrides(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [language, value] of Object.entries(raw as Record<string, unknown>)) {
+    const key = language.trim().toLowerCase();
+    if (!key || !/^[a-z0-9._-]{1,64}$/.test(key)) continue;
+    if (!Array.isArray(value)) continue;
+    out[key] = normalizeStringList(value);
+    if (Object.keys(out).length >= 100) break;
+  }
+  return out;
+}
+
 function normalizeArchitecture(raw: unknown): ArchitectureSettings {
   const obj = (raw ?? {}) as Partial<ArchitectureSettings>;
   const cache = (obj.cache ?? {}) as Partial<ArchitectureSettings['cache']>;
@@ -157,6 +170,7 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
       extraPackages: normalizeStringList(providers.extraPackages),
       disabled: normalizeStringList(providers.disabled),
       devWatch: providers.devWatch === true,
+      languageOverrides: normalizeLanguageOverrides(providers.languageOverrides),
     },
     semanticReview: {
       enabled: typeof review.enabled === 'boolean' ? review.enabled : d.semanticReview.enabled,

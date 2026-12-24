@@ -8,15 +8,21 @@
  * Validates the package is publishable and self-contained, runs build + tests,
  * packs the tarball, and publishes it to npm (or lists contents on --dry-run).
  */
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGISTRY = 'https://registry.npmjs.org/';
+const ALLOWED_PUBLIC_DEPS = new Set([
+  '@weavecode/weave-provider-sdk',
+  '@weavecode/weave-provider-tree-sitter-core',
+]);
+const ALLOWED_LICENSES = /^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i;
 
 function fail(message) {
   console.error(`[release-provider] ${message}`);
@@ -92,8 +98,12 @@ export function validateProviderDir(dir, weaveVersion) {
   if (pkg.private !== false) fail('package.json must set private:false');
   if (!/^@weavecode\/weave-provider-[a-z0-9._-]+$/.test(pkg.name ?? '')) fail('package name must be @weavecode/weave-provider-*');
   if (!parseVersion(pkg.version)) fail(`invalid provider semver: ${pkg.version}`);
+  if (!pkg.license || !ALLOWED_LICENSES.test(String(pkg.license))) fail(`package license not allowed: ${pkg.license ?? 'missing'}`);
   if (typeof pkg.scripts?.build !== 'string' || typeof pkg.scripts?.test !== 'string') {
     fail('package.json must define scripts.build and scripts.test');
+  }
+  for (const key of ['preinstall', 'install', 'postinstall']) {
+    if (pkg.scripts?.[key]) fail(`install lifecycle script not allowed: ${key}`);
   }
   if (pkg.publishConfig?.access !== 'public' || pkg.publishConfig?.registry !== REGISTRY) {
     fail('publishConfig must be {access:"public", registry:"https://registry.npmjs.org/"}');
@@ -101,9 +111,16 @@ export function validateProviderDir(dir, weaveVersion) {
   if (!pkg.exports || typeof pkg.exports !== 'object' || !pkg.exports['.']) fail('package.json exports must define "."');
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.optionalDependencies ?? {}) };
   for (const [name, range] of Object.entries(deps)) {
-    const sdk = name === '@weavecode/weave-provider-sdk';
-    if (name.startsWith('@weavecode/') && !sdk) fail(`runtime dependency on private package ${name}`);
-    if (!sdk && String(range).startsWith('workspace:')) fail(`runtime dependency ${name} uses workspace: range`);
+    if (name.startsWith('@weavecode/') && !ALLOWED_PUBLIC_DEPS.has(name)) {
+      fail(`runtime dependency on non-public/unsupported package ${name}`);
+    }
+    if (String(range).startsWith('workspace:')) fail(`runtime dependency ${name} uses workspace: range`);
+    if (/^(latest|\*|>)/.test(String(range).trim())) fail(`runtime dependency ${name} must use a pinned/controlled range`);
+  }
+  const packageType = pkg.weave?.packageType ?? (pkg.weave?.provider ? 'provider' : 'provider');
+  if (packageType === 'library') {
+    if (pkg.weave?.provider) fail('library package must not declare weave.provider');
+    return pkg;
   }
   if (pkg.name === '@weavecode/weave-provider-sdk') {
     if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) fail('provider SDK must stay dependency-free');
@@ -111,13 +128,28 @@ export function validateProviderDir(dir, weaveVersion) {
   }
   const manifest = pkg.weave?.provider;
   if (!manifest || typeof manifest !== 'object') fail('weave.provider manifest missing');
-  if (manifest.schemaVersion !== 1 || manifest.protocolVersion !== 1) fail('manifest schemaVersion/protocolVersion must be 1');
+  if (manifest.schemaVersion !== 1 || manifest.protocolVersion !== 2) fail('manifest schemaVersion/protocolVersion must be 1/2');
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(manifest.id ?? '')) fail('manifest id invalid');
   if (!Array.isArray(manifest.languages) || manifest.languages.length === 0) fail('manifest languages missing');
   if (!Array.isArray(manifest.extensions) || manifest.extensions.length === 0) fail('manifest extensions missing');
   if (manifest.transport !== 'wai-jsonrpc' && manifest.transport !== 'lsp') fail('manifest transport invalid');
   if (!manifest.capabilities?.features?.includes?.('symbols')) fail('manifest capabilities.features must include symbols');
   if (manifest.capabilities?.workspaceIsolation !== true) fail('manifest capabilities.workspaceIsolation must be true');
+  if (manifest.lifecycle !== undefined && !['experimental', 'stable', 'deprecated'].includes(manifest.lifecycle)) {
+    fail(`manifest lifecycle invalid: ${manifest.lifecycle}`);
+  }
+  if (manifest.grammar?.sha256) {
+    if (!/^[0-9a-f]{64}$/.test(manifest.grammar.sha256)) fail('manifest grammar.sha256 must be sha256 hex');
+    const grammarDir = path.join(dir, 'grammar');
+    const candidates = existsSync(grammarDir)
+      ? readdirSync(grammarDir).filter((n) => n.endsWith('.wasm')).map((n) => path.join(grammarDir, n))
+      : [];
+    const matched = candidates.some((file) => createHash('sha256').update(readFileSync(file)).digest('hex') === manifest.grammar.sha256);
+    if (!matched) fail('manifest grammar.sha256 does not match a packaged grammar file');
+  }
+  if (typeof manifest.grammar?.license === 'string' && !ALLOWED_LICENSES.test(manifest.grammar.license)) {
+    fail(`manifest grammar license not allowed: ${manifest.grammar.license}`);
+  }
   if (typeof manifest.engines?.weave !== 'string' || !satisfiesRange(weaveVersion, manifest.engines.weave)) {
     fail(`manifest engines.weave (${manifest.engines?.weave}) does not cover current weave ${weaveVersion}`);
   }
@@ -185,6 +217,35 @@ async function main() {
     const distDir = path.join(dir, 'dist');
     const files = existsSync(distDir) ? await listDist(distDir) : Array.isArray(pkg.files) ? pkg.files : [];
     console.log(`[release-provider] dist contents (${files.length}): ${files.join(', ')}`);
+    let tarEntries = [];
+    try {
+      tarEntries = execFileSync('tar', ['-tzf', tgzName], { cwd: tmp, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => line.replace(/^package\//, ''));
+    } catch {
+      fail('unable to inspect packed tarball with tar');
+    }
+    const tarSize = statSync(tgz).size;
+    if (tarEntries.length > 400) fail(`tarball has too many files: ${tarEntries.length}`);
+    if (tarSize > 20 * 1024 * 1024) fail(`tarball exceeds 20MiB budget: ${tarSize} bytes`);
+    const forbidden = tarEntries.filter((entry) => /(^|\/)(?:test|tests|fixtures|__tests__)(\/|$)|\.test\.|\.spec\./.test(entry));
+    if (forbidden.length > 0) fail(`tarball includes tests/fixtures: ${forbidden.slice(0, 5).join(', ')}`);
+    if (pkg.weave?.packageType === 'library' || pkg.name === '@weavecode/weave-provider-sdk') {
+      if (!tarEntries.some((entry) => entry.startsWith('dist/'))) fail('library tarball must include dist/');
+    } else {
+      if (!tarEntries.some((entry) => entry === 'THIRD_PARTY_NOTICES.md' || entry === 'LICENSE')) {
+        fail('provider tarball must include THIRD_PARTY_NOTICES.md or LICENSE');
+      }
+      const manifest = pkg.weave.provider;
+      if (manifest.grammar?.sha256 && !tarEntries.some((entry) => entry.startsWith('grammar/') && entry.endsWith('.wasm'))) {
+        fail('provider tarball must include grammar/*.wasm when grammar.sha256 is declared');
+      }
+      if (manifest.lifecycle === undefined) fail('provider manifest must declare lifecycle');
+    }
+    const tarballSha256 = createHash('sha256').update(readFileSync(tgz)).digest('hex');
+    console.log(`[release-provider] tarball: ${tarSize} bytes, ${tarEntries.length} files, sha256=${tarballSha256}`);
     const tag = `provider-${pkg.name.replace(/^@weavecode\/weave-provider-/, '')}-v${pkg.version}`;
     const env = proxy ? { ...process.env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1' } : process.env;
     if (dryRun) {

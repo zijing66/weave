@@ -13,7 +13,8 @@
   },
   "files": [
     "provider.js",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": false,
   "publishConfig": {
@@ -27,7 +28,7 @@
     "provider": {
       "schemaVersion": 1,
       "id": "python-basic",
-      "protocolVersion": 1,
+      "protocolVersion": 2,
       "engines": {
         "weave": ">=0.1.21",
         "node": ">=22.5.0"
@@ -58,7 +59,10 @@
         "maxFileBytes": 1048576,
         "maxFilesPerRequest": 200
       },
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "role": "syntax",
+      "lifecycle": "deprecated",
+      "priority": -10
     }
   },
   "scripts": {

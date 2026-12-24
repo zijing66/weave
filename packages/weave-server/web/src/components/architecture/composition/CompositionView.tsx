@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState, type KeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { EChartsOption } from 'echarts';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
@@ -11,13 +11,224 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { Skeleton, SkeletonLines } from '@/components/ui/skeleton';
 import type { ArchitectureCompositionNode } from '@/lib/api';
-import { EChart } from '../EChart';
+import { ChartCanvas, useChartZoomPan, type ChartSize } from '../ChartCanvas';
+import { EChart, type EChartController } from '../EChart';
 import { TreemapChart } from './TreemapChart';
 import { compositionNodeIdToMap, compositionNodePath, dependencyMatrixData, flattenComposition, mapNodeIdToComposition, toChartNodes } from '../architecture-model';
 import { useArchitectureComposition, useArchitectureDependencies } from '../use-architecture-queries';
 
 type ChartTab = 'treemap' | 'sunburst' | 'matrix';
 const COMPOSITION_TABS: ChartTab[] = ['treemap', 'sunburst', 'matrix'];
+
+interface ChartTheme {
+  text: string;
+  muted: string;
+  axis: string;
+  split: string;
+  tooltipBg: string;
+  tooltipBorder: string;
+  cellBorder: string;
+  border: string;
+}
+
+type DependencyMatrix = ReturnType<typeof dependencyMatrixData>;
+
+function shortenLabel(value: string, maxChars: number): string {
+  return value.length <= maxChars ? value : `${value.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+function buildMatrixOption(
+  matrix: DependencyMatrix,
+  theme: 'light' | 'dark',
+  chartTheme: ChartTheme,
+  size: ChartSize,
+): EChartsOption {
+  const compact = size.width < 560 || size.height < 340;
+  const maxLabel = compact ? 10 : 18;
+  const data = matrix.cells.map((c) => [c.col, c.row, c.count]);
+  const max = Math.max(1, ...matrix.cells.map((c) => c.count));
+  const rowNames = matrix.rows.map((r) => r.name);
+  const colNames = matrix.cols.map((c) => c.name);
+  return {
+    backgroundColor: 'transparent',
+    tooltip: {
+      position: 'top',
+      backgroundColor: chartTheme.tooltipBg,
+      borderColor: chartTheme.tooltipBorder,
+      textStyle: { color: chartTheme.text },
+      formatter: (params: unknown) => {
+        const value = (params as { value?: [number, number, number] }).value;
+        if (!value) return '';
+        const [col, row, count] = value;
+        return `${rowNames[row] ?? row} → ${colNames[col] ?? col}: ${count}`;
+      },
+    },
+    grid: {
+      left: compact ? 8 : 12,
+      right: compact ? 8 : 14,
+      top: compact ? 8 : 12,
+      bottom: compact ? 42 : 28,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
+    xAxis: {
+      type: 'category',
+      data: colNames,
+      axisLabel: {
+        rotate: compact ? 60 : 45,
+        fontSize: compact ? 9 : 10,
+        color: chartTheme.text,
+        interval: 0,
+        formatter: (value: string) => shortenLabel(value, maxLabel),
+      },
+      axisLine: { lineStyle: { color: chartTheme.axis } },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      type: 'category',
+      data: rowNames,
+      axisLabel: {
+        fontSize: compact ? 9 : 10,
+        color: chartTheme.text,
+        formatter: (value: string) => shortenLabel(value, compact ? 12 : 22),
+      },
+      axisLine: { lineStyle: { color: chartTheme.axis } },
+      splitLine: { lineStyle: { color: chartTheme.split } },
+    },
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        filterMode: 'filter',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+        preventDefaultMouseMove: true,
+      },
+      {
+        type: 'inside',
+        yAxisIndex: 0,
+        filterMode: 'filter',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+        preventDefaultMouseMove: true,
+      },
+    ],
+    visualMap: {
+      min: 0,
+      max,
+      calculable: false,
+      orient: 'horizontal',
+      left: 'center',
+      bottom: 0,
+      itemHeight: compact ? 70 : 90,
+      textStyle: { color: chartTheme.muted, fontSize: compact ? 9 : 10 },
+      inRange: { color: theme === 'dark' ? ['#1e293b', '#38bdf8'] : ['#e2e8f0', '#0284c7'] },
+    },
+    series: [
+      {
+        type: 'heatmap',
+        itemStyle: { borderColor: chartTheme.cellBorder, borderWidth: 1 },
+        data,
+      },
+    ],
+  };
+}
+
+function MatrixCanvas({
+  matrix,
+  theme,
+  chartTheme,
+  size,
+  onReady,
+}: {
+  matrix: DependencyMatrix;
+  theme: 'light' | 'dark';
+  chartTheme: ChartTheme;
+  size: ChartSize;
+  onReady: (controller: EChartController | null) => void;
+}) {
+  const option = useMemo(
+    () => buildMatrixOption(matrix, theme, chartTheme, size),
+    [matrix, theme, chartTheme, size.width, size.height],
+  );
+  return <EChart option={option} className="h-full w-full" onReady={onReady} />;
+}
+
+function MatrixChart({
+  matrix,
+  theme,
+  chartTheme,
+  onReady,
+}: {
+  matrix: DependencyMatrix;
+  theme: 'light' | 'dark';
+  chartTheme: ChartTheme;
+  onReady: (controller: EChartController | null) => void;
+}) {
+  const controllerRef = useRef<EChartController | null>(null);
+  const ready = (controller: EChartController | null) => {
+    controllerRef.current = controller;
+    onReady(controller);
+  };
+  return (
+    <ChartCanvas
+      onZoomIn={() => controllerRef.current?.zoomBy(1.4)}
+      onZoomOut={() => controllerRef.current?.zoomBy(1 / 1.4)}
+      onResetView={() => controllerRef.current?.resetZoom()}
+    >
+      {(size) => (
+        <MatrixCanvas
+          matrix={matrix}
+          theme={theme}
+          chartTheme={chartTheme}
+          size={size}
+          onReady={ready}
+        />
+      )}
+    </ChartCanvas>
+  );
+}
+
+function SunburstChartView({
+  option,
+  resetKey,
+  onClick,
+  onDoubleClick,
+}: {
+  option: EChartsOption;
+  resetKey: unknown;
+  onClick: (data: { id?: string; name?: string; value?: unknown }) => void;
+  onDoubleClick: (data: { id?: string; name?: string; value?: unknown }) => void;
+}) {
+  const viewport = useChartZoomPan(resetKey);
+  return (
+    <ChartCanvas
+      onZoomIn={() => viewport.zoomBy(1.4)}
+      onZoomOut={() => viewport.zoomBy(1 / 1.4)}
+      onResetView={viewport.reset}
+    >
+      {() => (
+        <div
+          ref={viewport.hostRef}
+          className="h-full min-h-0 w-full overflow-hidden"
+          style={{ touchAction: 'none' }}
+        >
+          <div
+            className="h-full w-full"
+            style={{
+              transform: `translate(${viewport.view.x}px, ${viewport.view.y}px) scale(${viewport.view.scale})`,
+              transformOrigin: '0 0',
+            }}
+          >
+            <EChart option={option} onClick={onClick} onDoubleClick={onDoubleClick} className="h-full w-full" />
+          </div>
+        </div>
+      )}
+    </ChartCanvas>
+  );
+}
 
 export function CompositionView({
   projectId,
@@ -45,6 +256,7 @@ export function CompositionView({
   const [relation, setRelation] = useState('');
   const [direction, setDirection] = useState('both');
   const [showTable, setShowTable] = useState(false);
+  const matrixControllerRef = useRef<EChartController | null>(null);
   const deferredSearch = useDeferredValue(search);
 
   const composition = useArchitectureComposition(projectId, area, color, depth, tab !== 'matrix');
@@ -96,7 +308,7 @@ export function CompositionView({
   }, [deps, depFilter]);
   const chartData = useMemo(() => toChartNodes(scopeNode, color, deferredSearch), [scopeNode, color, deferredSearch]);
 
-  const chartTheme = useMemo(() => {
+  const chartTheme = useMemo<ChartTheme>(() => {
     const dark = theme === 'dark';
     return {
       text: dark ? '#e5e7eb' : '#334155',
@@ -137,51 +349,19 @@ export function CompositionView({
     };
   }, [root, tab, chartData, chartTheme]);
 
-  const matrix = useMemo(() => (deps ? dependencyMatrixData(deps, deferredSearch) : null), [deps, deferredSearch]);
-  const matrixOption = useMemo<EChartsOption | null>(() => {
-    if (!matrix || matrix.rows.length === 0) return null;
-    const data = matrix.cells.map((c) => [c.col, c.row, c.count]);
-    const max = Math.max(1, ...matrix.cells.map((c) => c.count));
-    return {
-      backgroundColor: 'transparent',
-      tooltip: {
-        position: 'top',
-        backgroundColor: chartTheme.tooltipBg,
-        borderColor: chartTheme.tooltipBorder,
-        textStyle: { color: chartTheme.text },
-      },
-      grid: { left: 110, right: 16, top: 16, bottom: 90 },
-      xAxis: {
-        type: 'category',
-        data: matrix.cols.map((c) => c.name),
-        axisLabel: { rotate: 45, fontSize: 10, color: chartTheme.text },
-        axisLine: { lineStyle: { color: chartTheme.axis } },
-        splitLine: { show: false },
-      },
-      yAxis: {
-        type: 'category',
-        data: matrix.rows.map((r) => r.name),
-        axisLabel: { fontSize: 10, color: chartTheme.text },
-        axisLine: { lineStyle: { color: chartTheme.axis } },
-        splitLine: { lineStyle: { color: chartTheme.split } },
-      },
-      visualMap: {
-        min: 0,
-        max,
-        calculable: false,
-        orient: 'horizontal',
-        left: 'center',
-        bottom: 0,
-        textStyle: { color: chartTheme.muted },
-        inRange: { color: theme === 'dark' ? ['#1e293b', '#38bdf8'] : ['#e2e8f0', '#0284c7'] },
-      },
-      series: [{
-        type: 'heatmap',
-        itemStyle: { borderColor: chartTheme.cellBorder, borderWidth: 1 },
-        data,
-      }],
-    };
-  }, [matrix, chartTheme, theme]);
+  const matrix = useMemo(
+    () =>
+      deps
+        ? dependencyMatrixData(deps, deferredSearch, {
+            maxNodes: mobile ? 40 : 96,
+            otherLabel: t('arch.composition.other'),
+          })
+        : null,
+    [deps, deferredSearch, mobile, t],
+  );
+  useEffect(() => {
+    matrixControllerRef.current?.resetZoom();
+  }, [groupBy, relation, direction, deferredSearch]);
 
   const onSelectNode = (data: { id?: string }) => {
     if (data.id) selectNodeId(compositionNodeIdToMap(data.id));
@@ -397,10 +577,10 @@ export function CompositionView({
               : 'grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] gap-3'
           }
         >
-          <Card className="flex min-h-0 min-w-0 flex-col">
-            <CardContent className="min-h-0 flex-1 overflow-hidden p-2">
+          <Card className="flex min-h-[240px] min-w-0 flex-1 flex-col">
+            <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
               {compositionLoading ? (
-                <Skeleton className="h-full min-h-[300px] w-full rounded-lg" />
+                <Skeleton className="h-full min-h-[240px] w-full rounded-lg" />
               ) : composition.error && !composition.data ? (
                 <div className="space-y-2 p-4 text-xs">
                   <p className="break-all text-red-400">{t('arch.loadFailed')}: {String(composition.error)}</p>
@@ -409,7 +589,7 @@ export function CompositionView({
               ) : !root ? (
                 <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
               ) : showTable ? (
-                <div className="h-full min-h-0 overflow-auto">
+                <div className="h-full min-h-0 overflow-auto p-2">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -445,37 +625,44 @@ export function CompositionView({
                 chartData.length === 0 ? (
                   <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
                 ) : (
-                <div className="h-full min-h-[300px] w-full">
                   <TreemapChart
                     data={chartData}
                     selectedId={selectedCompositionId}
                     onSelect={(id) => selectNodeId(compositionNodeIdToMap(id))}
                     onZoom={zoomIntoNodeId}
+                    resetKey={`${scopeNode?.id ?? 'root'}|${deferredSearch}|${color}`}
                   />
-                </div>
                 )
               ) : option ? (
-                <div className="h-full min-h-[300px] w-full">
-                  <EChart option={option} onClick={onSelectNode} onDoubleClick={onDoubleClickNode} className="h-full w-full" />
-                </div>
+                <SunburstChartView
+                  option={option}
+                  resetKey={`${scopeNode?.id ?? 'root'}|${deferredSearch}|${color}`}
+                  onClick={onSelectNode}
+                  onDoubleClick={onDoubleClickNode}
+                />
               ) : null}
             </CardContent>
           </Card>
           {!mobile && <div className="min-h-0 overflow-y-auto">{inspectorCard}</div>}
         </div>
       )}
-      {tab !== 'matrix' && mobile && inspectorCard}
+      {tab !== 'matrix' && mobile && <div className="max-h-[45%] shrink-0 overflow-y-auto">{inspectorCard}</div>}
 
       {tab === 'matrix' && (
-        <Card className="flex min-h-0 flex-1 flex-col">
+        <Card className="flex min-h-[240px] flex-1 flex-col">
           <CardContent className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-            <div className="flex shrink-0 justify-end">
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <div>
+                {matrix && matrix.groupedCount > 0 && !showTable && (
+                  <Badge variant="default">{t('arch.composition.aggregated', { count: matrix.groupedCount })}</Badge>
+                )}
+              </div>
               <Button size="sm" variant="ghost" onClick={() => setShowTable((v) => !v)}>
                 {showTable ? t('arch.composition.chartView') : t('arch.composition.tableFallback')}
               </Button>
             </div>
             {depsLoading ? (
-              <Skeleton className="h-full min-h-[300px] w-full rounded-lg" />
+              <Skeleton className="h-full min-h-[240px] w-full rounded-lg" />
             ) : dependencies.error && !deps ? (
               <div className="space-y-2 p-2 text-xs">
                 <p className="break-all text-red-400">{t('arch.loadFailed')}: {String(dependencies.error)}</p>
@@ -483,37 +670,44 @@ export function CompositionView({
               </div>
             ) : !deps || deps.nodes.length === 0 ? (
               <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
-            ) : !matrixOption || (matrix?.rows.length ?? 0) > 120 || showTable ? (
+            ) : showTable ? (
               filteredDepsEdges.length === 0 ? (
                 <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
               ) : (
-              <div className="min-h-0 flex-1 overflow-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t('arch.composition.from')}</TableHead>
-                      <TableHead>{t('arch.composition.to')}</TableHead>
-                      <TableHead>{t('arch.composition.relation')}</TableHead>
-                      <TableHead>{t('arch.composition.count')}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredDepsEdges.slice(0, 300).map((e, i) => (
-                      <TableRow key={`${e.from}-${e.to}-${e.relation}-${i}`}>
-                        <TableCell className="break-all">{e.from}</TableCell>
-                        <TableCell className="break-all">{e.to}</TableCell>
-                        <TableCell>{e.relation}</TableCell>
-                        <TableCell>{e.count}</TableCell>
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('arch.composition.from')}</TableHead>
+                        <TableHead>{t('arch.composition.to')}</TableHead>
+                        <TableHead>{t('arch.composition.relation')}</TableHead>
+                        <TableHead>{t('arch.composition.count')}</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredDepsEdges.slice(0, 300).map((e, i) => (
+                        <TableRow key={`${e.from}-${e.to}-${e.relation}-${i}`}>
+                          <TableCell className="break-all">{e.from}</TableCell>
+                          <TableCell className="break-all">{e.to}</TableCell>
+                          <TableCell>{e.relation}</TableCell>
+                          <TableCell>{e.count}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
               )
+            ) : !matrix || matrix.rows.length === 0 ? (
+              <p className="p-4 text-xs text-neutral-500">{t('arch.composition.noData')}</p>
             ) : (
-              <div className="min-h-[300px] flex-1 w-full">
-                <EChart option={matrixOption} className="h-full w-full" />
-              </div>
+              <MatrixChart
+                matrix={matrix}
+                theme={theme}
+                chartTheme={chartTheme}
+                onReady={(controller) => {
+                  matrixControllerRef.current = controller;
+                }}
+              />
             )}
           </CardContent>
         </Card>

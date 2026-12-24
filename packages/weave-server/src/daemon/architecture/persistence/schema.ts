@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 7;
+export const ARCHITECTURE_SCHEMA_VERSION = 10;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -433,6 +433,134 @@ CREATE INDEX IF NOT EXISTS idx_edges_unresolved
   ON edges(snapshot_id, resolution_status) WHERE resolution_status <> 'resolved';
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V8 = `
+ALTER TABLE symbols ADD COLUMN parent_symbol_key TEXT;
+ALTER TABLE symbols ADD COLUMN exported INTEGER CHECK (exported IS NULL OR exported IN (0, 1));
+ALTER TABLE symbols ADD COLUMN metadata_json TEXT;
+CREATE INDEX IF NOT EXISTS idx_symbols_parent ON symbols(snapshot_id, parent_symbol_key);
+
+ALTER TABLE analysis_cache ADD COLUMN cache_kind TEXT NOT NULL DEFAULT 'syntax';
+ALTER TABLE analysis_cache ADD COLUMN payload_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE analysis_cache ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1));
+CREATE INDEX IF NOT EXISTS idx_analysis_cache_pin ON analysis_cache(pinned, last_used_at);
+
+CREATE TABLE IF NOT EXISTS symbol_sources (
+  snapshot_id         TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                        ON UPDATE CASCADE ON DELETE CASCADE,
+  symbol_key          TEXT NOT NULL CHECK (length(symbol_key) > 0),
+  provider_id         TEXT NOT NULL CHECK (length(provider_id) > 0),
+  provider_version    TEXT NOT NULL,
+  provider_symbol_id  TEXT,
+  origin              TEXT NOT NULL CHECK (origin IN (
+                        'ast', 'lsp', 'scip', 'compiler', 'build',
+                        'runtime', 'configuration', 'documentation', 'human', 'inferred'
+                      )),
+  analysis_level      TEXT NOT NULL CHECK (analysis_level IN (
+                        'syntax', 'static-semantic', 'build-aware', 'runtime-evidence'
+                      )),
+  identity_quality    TEXT NOT NULL CHECK (identity_quality IN (
+                        'syntax-location-v1', 'compiler-symbol', 'lsp-symbol', 'scip-symbol'
+                      )),
+  evidence_id         TEXT,
+  details_json        TEXT,
+  PRIMARY KEY (snapshot_id, symbol_key, provider_id, provider_symbol_id)
+);
+CREATE INDEX IF NOT EXISTS idx_symbol_sources_symbol ON symbol_sources(snapshot_id, symbol_key);
+
+CREATE TABLE IF NOT EXISTS edge_evidence (
+  snapshot_id         TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                        ON UPDATE CASCADE ON DELETE CASCADE,
+  edge_key            TEXT NOT NULL CHECK (length(edge_key) > 0),
+  evidence_id         TEXT NOT NULL CHECK (length(evidence_id) > 0),
+  provider_id         TEXT NOT NULL,
+  provider_version    TEXT NOT NULL,
+  origin              TEXT NOT NULL CHECK (origin IN (
+                        'ast', 'lsp', 'scip', 'compiler', 'build',
+                        'runtime', 'configuration', 'documentation', 'human', 'inferred'
+                      )),
+  analysis_level      TEXT NOT NULL CHECK (analysis_level IN (
+                        'syntax', 'static-semantic', 'build-aware', 'runtime-evidence'
+                      )),
+  resolution_status   TEXT NOT NULL CHECK (resolution_status IN (
+                        'resolved', 'partially-resolved', 'unresolved', 'ambiguous'
+                      )),
+  confidence          REAL NOT NULL CHECK (confidence >= 0.0 AND confidence <= 1.0),
+  evidence_location   TEXT,
+  details_json        TEXT,
+  PRIMARY KEY (snapshot_id, edge_key, evidence_id)
+);
+CREATE INDEX IF NOT EXISTS idx_edge_evidence_edge ON edge_evidence(snapshot_id, edge_key);
+
+CREATE TABLE IF NOT EXISTS unresolved_refs (
+  snapshot_id         TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                        ON UPDATE CASCADE ON DELETE CASCADE,
+  ref_id              TEXT NOT NULL CHECK (length(ref_id) > 0),
+  from_symbol_key     TEXT NOT NULL,
+  from_file           TEXT NOT NULL,
+  language            TEXT,
+  relation            TEXT NOT NULL CHECK (relation IN (
+                        'imports', 'exports', 'calls', 'references', 'instantiates', 'extends', 'implements',
+                        'injects', 'registers', 'reflects', 'loads-dynamically',
+                        'subscribes', 'publishes', 'generates', 'tests'
+                      )),
+  ref_name            TEXT NOT NULL,
+  ref_qualifier       TEXT,
+  module_specifier    TEXT,
+  line                INTEGER NOT NULL CHECK (line >= 1),
+  column              INTEGER NOT NULL DEFAULT 0 CHECK (column >= 0),
+  candidates_json     TEXT,
+  status              TEXT NOT NULL CHECK (status IN ('pending', 'resolved', 'ambiguous', 'external', 'unresolved')),
+  provider_id         TEXT,
+  evidence_id         TEXT,
+  PRIMARY KEY (snapshot_id, ref_id)
+);
+CREATE INDEX IF NOT EXISTS idx_unresolved_name ON unresolved_refs(snapshot_id, ref_name);
+CREATE INDEX IF NOT EXISTS idx_unresolved_module ON unresolved_refs(snapshot_id, module_specifier);
+CREATE INDEX IF NOT EXISTS idx_unresolved_file ON unresolved_refs(snapshot_id, from_file);
+
+CREATE TABLE IF NOT EXISTS definition_deltas (
+  snapshot_id                  TEXT NOT NULL REFERENCES index_snapshots(snapshot_id)
+                                 ON UPDATE CASCADE ON DELETE CASCADE,
+  file_path                    TEXT NOT NULL,
+  old_blob_hash                TEXT,
+  new_blob_hash                TEXT,
+  changed_symbol_names_json    TEXT NOT NULL,
+  kind                         TEXT NOT NULL CHECK (kind IN ('added', 'modified', 'deleted', 'renamed')),
+  PRIMARY KEY (snapshot_id, file_path)
+);
+`;
+
+export const ARCHITECTURE_SCHEMA_SQL_V9 = `
+ALTER TABLE index_snapshots ADD COLUMN storage_snapshot_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_snapshots_storage ON index_snapshots(storage_snapshot_id);
+`;
+
+export const ARCHITECTURE_SCHEMA_SQL_V10 = `
+CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
+  snapshot_id UNINDEXED,
+  stable_symbol_key UNINDEXED,
+  file_path UNINDEXED,
+  name,
+  qualified_name,
+  tokenize='trigram'
+);
+INSERT INTO symbols_fts(rowid, snapshot_id, stable_symbol_key, file_path, name, qualified_name)
+SELECT rowid, snapshot_id, stable_symbol_key, file_path, name, qualified_name FROM symbols;
+CREATE TRIGGER IF NOT EXISTS trg_symbols_fts_insert AFTER INSERT ON symbols BEGIN
+  INSERT INTO symbols_fts(rowid, snapshot_id, stable_symbol_key, file_path, name, qualified_name)
+  VALUES (NEW.rowid, NEW.snapshot_id, NEW.stable_symbol_key, NEW.file_path, NEW.name, NEW.qualified_name);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_symbols_fts_delete AFTER DELETE ON symbols BEGIN
+  DELETE FROM symbols_fts WHERE rowid = OLD.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_symbols_fts_update
+AFTER UPDATE OF snapshot_id, stable_symbol_key, file_path, name, qualified_name ON symbols BEGIN
+  DELETE FROM symbols_fts WHERE rowid = OLD.rowid;
+  INSERT INTO symbols_fts(rowid, snapshot_id, stable_symbol_key, file_path, name, qualified_name)
+  VALUES (NEW.rowid, NEW.snapshot_id, NEW.stable_symbol_key, NEW.file_path, NEW.name, NEW.qualified_name);
+END;
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -452,6 +580,9 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 5) db.exec(ARCHITECTURE_SCHEMA_SQL_V5);
     if (version < 6) db.exec(ARCHITECTURE_SCHEMA_SQL_V6);
     if (version < 7 && version !== 0) db.exec(ARCHITECTURE_SCHEMA_SQL_V7);
+    if (version < 8) db.exec(ARCHITECTURE_SCHEMA_SQL_V8);
+    if (version < 9) db.exec(ARCHITECTURE_SCHEMA_SQL_V9);
+    if (version < 10) db.exec(ARCHITECTURE_SCHEMA_SQL_V10);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

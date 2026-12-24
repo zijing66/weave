@@ -131,7 +131,155 @@ importers:
 
   packages/weave-provider-sdk: {}
 
-  packages/weave-provider-template: {}
+  packages/weave-provider-template:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+
+  packages/weave-provider-tree-sitter-bash:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-c:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-core:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      web-tree-sitter:
+        specifier: ^0.25.3
+        version: 0.25.3
+
+  packages/weave-provider-tree-sitter-cpp:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-csharp:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-dart:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-go:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-java:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-kotlin:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-objc:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-php:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-python:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-ruby:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-rust:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-swift:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
+
+  packages/weave-provider-tree-sitter-typescript:
+    dependencies:
+      '@weavecode/weave-provider-sdk':
+        specifier: 0.1.0
+        version: link:../weave-provider-sdk
+      '@weavecode/weave-provider-tree-sitter-core':
+        specifier: 0.1.0
+        version: link:../weave-provider-tree-sitter-core
 
   packages/weave-provider-typescript:
     dependencies:
@@ -3207,6 +3355,9 @@ packages:
     resolution: {integrity: sha512-OpiIUe8cuGjrj3mMBFWY+e4MMIkW3SVT+7vEIjvD9kejGUypv8GPDf84JdPWskK8zMRIJ6xYGm+Kxr8YkPyA0A==}
     engines: {node: '>= 16'}
     hasBin: true
+
+  web-tree-sitter@0.25.3:
+    resolution: {integrity: sha512-e0hdXG+nJ18Zd/QJFhSx0DNTSMz7miwUjKyJ/lglTnZo6ke08++BQzXkaeaqnGJFi9qq+nPJg2L8hYAjduToHQ==}
 
   which@2.0.1:
     resolution: {integrity: sha512-N7GBZOTswtB9lkQBZA4+zAXrjEIWAUOB93AvzUiudRzRxhUdLURQ7D/gAIMY1gatT/LTbmbcv8SiYazy3eYB7w==}
@@ -6433,6 +6584,8 @@ snapshots:
       minimist: 1.2.8
     transitivePeerDependencies:
       - supports-color
+
+  web-tree-sitter@0.25.3: {}
 
   which@2.0.1:
     dependencies:

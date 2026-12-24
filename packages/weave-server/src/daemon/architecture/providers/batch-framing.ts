@@ -71,6 +71,7 @@ export class ContentLengthFramer {
       }
       const length = Number(match[1]);
       if (length > this.maxBytes) {
+        this.buffer = Buffer.alloc(0);
         this.onError(new Error('provider-message-too-large'));
         return;
       }

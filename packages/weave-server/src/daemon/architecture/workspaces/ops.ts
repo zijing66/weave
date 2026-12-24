@@ -21,7 +21,6 @@ export interface WorkspaceOpsContext {
   openEntry(projectId: number): Promise<{ project: ProjectRow; entry: ProjectEntry }>;
   resolveWorkspace(project: ProjectRow, entry: ProjectEntry, ref: string | null | undefined): WorkspaceInfo;
   workspaceRoot(project: ProjectRow, info: WorkspaceInfo): string;
-  lazyMaybe(project: ProjectRow, entry: ProjectEntry, workspaceId: string, workspaceRoot: string): Promise<void>;
   requireSnapshot(projectId: number, snapshotId: string, entry: ProjectEntry): SnapshotRow;
   settings(): ArchitectureSettings;
   emitInvalidate(projectPath: string): void;
@@ -97,14 +96,9 @@ export class WorkspaceOps {
     return rel && !rel.startsWith('..') ? rel : path.basename(info.canonicalPath);
   }
 
-  async list(projectId: number, opts: { lazy?: boolean } = {}): Promise<Record<string, unknown>> {
+  async list(projectId: number, _opts: { lazy?: boolean } = {}): Promise<Record<string, unknown>> {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const infos = listWorkspaceInfos(entry.db, projectId, project.path);
-    if (opts.lazy !== false) {
-      for (const info of infos) {
-        await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
-      }
-    }
     const workspaces = infos.map((info) => {
       const active = entry.store.activeSnapshot(info.workspaceId);
       return {
@@ -115,8 +109,13 @@ export class WorkspaceOps {
         branch: info.branch,
         state: info.state,
         baseSnapshotId:
-          info.kind === 'baseline' ? (active?.snapshot_id ?? null) : (entry.store.activeSnapshot('baseline')?.snapshot_id ?? null),
-        activeSnapshotId: active?.snapshot_id ?? null,
+          info.kind === 'baseline'
+            ? (active?.public_snapshot_id ?? active?.snapshot_id ?? null)
+            : (() => {
+                const baseline = entry.store.activeSnapshot('baseline');
+                return baseline ? (baseline.public_snapshot_id ?? baseline.snapshot_id) : null;
+              })(),
+        activeSnapshotId: active ? (active.public_snapshot_id ?? active.snapshot_id) : null,
         updatedAt: active?.completed_at ?? info.lastIndexedAt ?? info.createdAt,
       };
     });
@@ -155,7 +154,7 @@ export class WorkspaceOps {
         state: info.state,
         baseCommit: wsRow?.last_git_stamp ? null : (snapshot?.base_commit ?? null),
         headCommit: snapshot?.head_commit ?? null,
-        activeSnapshotId: snapshot?.snapshot_id ?? null,
+        activeSnapshotId: snapshot ? (snapshot.public_snapshot_id ?? snapshot.snapshot_id) : null,
         updatedAt: snapshot?.completed_at ?? info.lastIndexedAt ?? info.createdAt,
       },
       changedFiles,
@@ -202,8 +201,14 @@ export class WorkspaceOps {
       source: { workspaceId: source.workspaceId, snapshot: source.snapshot, root: source.root },
     });
     return {
-      target: { workspaceId: target.workspaceId, snapshotId: target.snapshot.snapshot_id },
-      source: { workspaceId: source.workspaceId, snapshotId: source.snapshot.snapshot_id },
+      target: {
+        workspaceId: target.workspaceId,
+        snapshotId: target.snapshot.public_snapshot_id ?? target.snapshot.snapshot_id,
+      },
+      source: {
+        workspaceId: source.workspaceId,
+        snapshotId: source.snapshot.public_snapshot_id ?? source.snapshot.snapshot_id,
+      },
       ...result,
     };
   }
@@ -219,7 +224,7 @@ export class WorkspaceOps {
     const outcomes = await auditOutcomes(entry.db, entry.knowledge, projectId, info.workspaceId);
     return {
       projectId,
-      snapshotId: active?.snapshot_id ?? null,
+      snapshotId: active ? (active.public_snapshot_id ?? active.snapshot_id) : null,
       computedAt: new Date().toISOString(),
       metrics: [...metrics, ...auditHealthMetrics(outcomes)],
     };
@@ -242,7 +247,6 @@ export class WorkspaceOps {
   async map(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
-    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
     const active = entry.store.activeSnapshot(info.workspaceId);
     const limit = raw.limit === null || raw.limit === undefined ? 200 : Number(raw.limit);
     if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
@@ -331,7 +335,7 @@ export class WorkspaceOps {
       inserted += 1;
     }
     this.ctx.emitInvalidate(entry.root);
-    return { snapshotId: active.snapshot_id, inserted };
+    return { snapshotId: active.public_snapshot_id ?? active.snapshot_id, inserted };
   }
 
   async proposeRuntimeEvidence(
@@ -550,7 +554,7 @@ export class WorkspaceOps {
       }
       return {
         projectId,
-        snapshotId: active.snapshot_id,
+        snapshotId: active.public_snapshot_id ?? active.snapshot_id,
         providers: runtime.discovery.providers.map((p) => ({
           id: p.id,
           version: p.version,

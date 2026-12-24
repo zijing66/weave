@@ -45,7 +45,7 @@ function validManifest(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 1,
     id: 'fake',
-    protocolVersion: 1,
+    protocolVersion: 2,
     engines: { weave: '>=0.1.0 <1.0.0', node: '>=20.0.0' },
     languages: ['typescript'],
     extensions: ['.ts'],
@@ -233,7 +233,7 @@ describe('provider manifest validation and discovery', () => {
     expect(disabled.diagnostic.status).toBe('disabled');
 
     const badProto = path.join(root, 'bad-proto');
-    makeProviderDir(badProto, { protocolVersion: 2 });
+    makeProviderDir(badProto, { protocolVersion: 3 });
     expect((await validateProviderPackage(badProto, { source: 'prefix' })).diagnostic.reasons.map((r) => r.code)).toContain(
       'protocol-version-mismatch',
     );
@@ -299,12 +299,16 @@ describe('provider manifest validation and discovery', () => {
       const detected = await host.detect();
       expect(detected).toMatchObject({ available: true, analysisLevel: 'syntax' });
       const hash = 'c'.repeat(64);
+      await host.openWorkspace({
+        workspaceSetHash: 'template-test',
+        files: [{ path: 'a.example', contentHash: hash, sizeBytes: 20 }],
+        reset: true,
+      });
       const analyzed = await host.analyze({
         workspaceId: 'baseline',
         root,
         mode: 'syntax',
         files: [{ path: 'a.example', contentHash: hash, language: 'example', sizeBytes: 20 }],
-        workspaceFiles: [{ path: 'a.example', contentHash: hash, sizeBytes: 20 }],
       });
       const file = (analyzed.files as Array<Record<string, unknown>>)[0]!;
       expect(file).toMatchObject({ file: 'a.example', contentHash: hash, status: 'ok' });
@@ -413,7 +417,15 @@ describe('provider manifest validation and discovery', () => {
       const file = result.results.get('src/a.py');
       expect(file?.symbols.some((s) => s.name === 'Greeter' && s.kind === 'class' && s.identityQuality === 'lsp-symbol')).toBe(true);
       expect(file?.symbols.some((s) => s.name === '你好' && s.qualifiedName === 'Greeter.你好')).toBe(true);
-      expect(file?.edges.some((e) => e.relation === 'references' && e.to.file === 'src/b.py' && e.resolution === 'resolved')).toBe(true);
+      expect(
+        file?.edges.some(
+          (e) =>
+            e.relation === 'references' &&
+            e.to.file === 'src/b.py' &&
+            e.resolutionStatus === 'partially-resolved' &&
+            e.origin === 'lsp',
+        ),
+      ).toBe(true);
     } finally {
       await runtime.close();
     }
@@ -471,7 +483,9 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.method === '$/cancelRequest') { cancelled.add(msg.params.id); return; }
   if (msg.method === 'initialize') {
-    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, provider: { id: 'fake', version: '1.2.3' } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, provider: { id: 'fake', version: '1.2.3' } } });
+  } else if (msg.method === 'workspace/open') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { workspaceId: 'baseline', files: (msg.params.files ?? []).length } });
   } else if (msg.method === 'detect') {
     send({ jsonrpc: '2.0', id: msg.id, result: { available: true, analysisLevel: 'static-semantic', reasons: [] } });
   } else if (msg.method === 'analyze') {
@@ -516,8 +530,9 @@ rl.on('line', (line) => {
         { workspaceRoot: root, workspaceId: 'baseline', analyzeTimeoutMs: 300 },
       );
       const init = (await host.start()) as { protocolVersion: number };
-      expect(init.protocolVersion).toBe(1);
+      expect(init.protocolVersion).toBe(2);
       expect((await host.detect()).analysisLevel).toBe('static-semantic');
+      await host.openWorkspace({ workspaceSetHash: 's', files: [{ path: 'a.ts', contentHash: 'h1' }], reset: true });
       const result = await host.analyze({
         workspaceId: 'baseline',
         root,
@@ -713,7 +728,8 @@ describe('TypeScript provider end-to-end', () => {
         `const VERSION = '${version}';`,
         "rl.on('line', (line) => {",
         '  const msg = JSON.parse(line);',
-        "  if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });",
+        "  if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2 } });",
+        "  else if (msg.method === 'workspace/open') send({ jsonrpc: '2.0', id: msg.id, result: { workspaceId: 'baseline', files: (msg.params.files ?? []).length } });",
         "  else if (msg.method === 'detect') send({ jsonrpc: '2.0', id: msg.id, result: { available: true, analysisLevel: 'static-semantic', reasons: [] } });",
         "  else if (msg.method === 'analyze') {",
         '    const files = (msg.params.files ?? []).map((f) => ({',

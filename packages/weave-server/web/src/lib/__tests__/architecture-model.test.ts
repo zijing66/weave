@@ -89,6 +89,36 @@ describe('architecture model', () => {
     expect(dependencyMatrixData(deps, 'a').rows.map((r) => r.name)).toEqual(['a']);
   });
 
+  it('groups lower-degree matrix nodes into an aggregated Other bucket', () => {
+    const deps: ArchitectureDependenciesResponse = {
+      workspaceId: 'baseline',
+      snapshotId: 's',
+      groupBy: 'package',
+      nodes: ['a', 'b', 'c', 'd'].map((id) => ({ id: `package:${id}`, name: id, kind: 'package' })),
+      edges: [],
+      matrix: [
+        { from: 'package:a', to: 'package:b', count: 5, byRelation: { imports: 5 }, bidirectional: false },
+        { from: 'package:a', to: 'package:c', count: 3, byRelation: { imports: 3 }, bidirectional: false },
+        { from: 'package:b', to: 'package:d', count: 2, byRelation: { imports: 2 }, bidirectional: false },
+        { from: 'package:c', to: 'package:d', count: 4, byRelation: { imports: 4 }, bidirectional: false },
+      ],
+      truncated: false,
+    };
+    const m = dependencyMatrixData(deps, '', { maxNodes: 2, otherLabel: 'Other' });
+    expect(m.groupedCount).toBe(2);
+    expect(m.rows.map((r) => r.name)).toEqual(['a', 'b', 'Other']);
+    expect(m.cols.map((c) => c.name)).toEqual(['a', 'b', 'Other']);
+    const cell = (r: string, c: string) => {
+      const row = m.rows.findIndex((x) => x.name === r);
+      const col = m.cols.findIndex((x) => x.name === c);
+      return m.cells.find((x) => x.row === row && x.col === col)?.count;
+    };
+    expect(cell('a', 'b')).toBe(5);
+    expect(cell('a', 'Other')).toBe(3);
+    expect(cell('b', 'Other')).toBe(2);
+    expect(cell('Other', 'Other')).toBe(4);
+  });
+
   it('formats metrics and coverage honesty', () => {
     expect(formatMetricValue(1500)).toBe('1,500');
     expect(formatMetricValue(2_200_000)).toBe('2,200,000');

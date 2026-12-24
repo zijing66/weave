@@ -1,6 +1,8 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   discoverProviders,
@@ -9,6 +11,7 @@ import {
   readDaemonSettings,
   readProviderLeases,
   resetDiscoveryCache,
+  validateProviderPackage,
   writeProviderLeases,
   type ProviderDiagnostic,
 } from '@weavecode/server';
@@ -119,10 +122,73 @@ function printDiagnostic(diag: ProviderDiagnostic): void {
   );
 }
 
+interface OfflineLockEntry {
+  path: string;
+  sha256?: string;
+  license?: string;
+}
+
+export function readOfflineLock(lockPath: string): { tarballs: string[]; error?: string } {
+  const abs = path.resolve(lockPath);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(abs, 'utf-8'));
+  } catch {
+    return { tarballs: [], error: 'offline-lock-invalid' };
+  }
+  const entries: unknown =
+    Array.isArray(parsed) ? parsed : (parsed as { tarballs?: unknown; packages?: unknown })?.tarballs ?? (parsed as { packages?: unknown })?.packages;
+  if (!Array.isArray(entries) || entries.length === 0) return { tarballs: [], error: 'offline-lock-empty' };
+  const dir = path.dirname(abs);
+  const tarballs: string[] = [];
+  for (const raw of entries as Array<Partial<OfflineLockEntry> | string>) {
+    if (typeof raw === 'string') {
+      const file = path.resolve(dir, raw);
+      if (!existsSync(file) || !file.endsWith('.tgz')) return { tarballs: [], error: 'offline-tarball-missing' };
+      tarballs.push(file);
+      continue;
+    }
+    if (!raw || typeof raw !== 'object' || typeof raw.path !== 'string') return { tarballs: [], error: 'offline-lock-invalid' };
+    const file = path.resolve(dir, raw.path);
+    if (!existsSync(file) || !file.endsWith('.tgz')) return { tarballs: [], error: 'offline-tarball-missing' };
+    if (raw.sha256 !== undefined) {
+      if (!/^[0-9a-f]{64}$/i.test(String(raw.sha256))) return { tarballs: [], error: 'offline-lock-invalid' };
+      const actual = createHash('sha256').update(readFileSync(file)).digest('hex');
+      if (actual !== String(raw.sha256).toLowerCase()) return { tarballs: [], error: 'offline-checksum-mismatch' };
+    }
+    if (raw.license !== undefined) {
+      if (!/^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i.test(String(raw.license))) {
+        return { tarballs: [], error: 'offline-license-not-allowed' };
+      }
+    }
+    tarballs.push(file);
+  }
+  return { tarballs };
+}
+
 export async function installProvider(
   rawSpec: string,
-  opts: { registry?: string; saveExact?: boolean; dryRun?: boolean } = {},
+  opts: { registry?: string; saveExact?: boolean; dryRun?: boolean; offline?: string } = {},
 ): Promise<number> {
+  if (opts.offline) {
+    const lock = readOfflineLock(opts.offline);
+    if (lock.error) {
+      console.error(`${t('out.arch.providers.invalid')}: ${lock.error}`);
+      return 1;
+    }
+    const prefix = providersInstallDir();
+    if (!opts.dryRun) ensureProvidersPrefix(prefix);
+    const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts', '--offline', ...lock.tarballs];
+    const code = await runNpm(args, { dryRun: opts.dryRun });
+    if (code !== 0) return code;
+    if (opts.dryRun) return 0;
+    const discovery = await discoverAfterChange(true);
+    const installed = discovery.providers.filter((p) => p.source === 'prefix');
+    for (const item of installed) printDiagnostic(item);
+    if (installed.some((p) => p.status === 'incompatible')) return 1;
+    console.log(t('out.arch.providers.installed', { id: installed.map((p) => p.id).join(','), version: 'offline' }));
+    return 0;
+  }
   const specError = validateProviderSpec(rawSpec);
   if (specError) {
     console.error(`${t('out.arch.providers.invalid')}: ${specError}`);
@@ -137,7 +203,7 @@ export async function installProvider(
   }
   const prefix = providersInstallDir();
   if (!opts.dryRun) ensureProvidersPrefix(prefix);
-  const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund'];
+  const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts'];
   if (opts.saveExact) args.push('--save-exact');
   if (opts.registry) args.push('--registry', opts.registry);
   args.push(rawSpec);
@@ -232,12 +298,41 @@ async function installedProviderNames(prefix: string): Promise<string[]> {
   return out.sort();
 }
 
+function installedProviderVersion(packageName: string, prefix: string): string | null {
+  try {
+    const pkgPath = path.join(prefix, 'node_modules', ...packageName.split('/'), 'package.json');
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version?: unknown };
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function splitProviderSpec(spec: string): { name: string; version: string | null } | null {
+  const at = spec.startsWith('@') ? spec.indexOf('@', 1) : spec.indexOf('@');
+  if (at < 0) return { name: spec, version: null };
+  const name = spec.slice(0, at);
+  const version = spec.slice(at + 1);
+  if (!version || validateProviderName(name) || /[\s\0\r\n]/.test(version)) return null;
+  return { name, version };
+}
+
 export async function updateProvider(
-  rawName?: string,
-  opts: { registry?: string; dryRun?: boolean } = {},
+  rawSpec?: string,
+  opts: { registry?: string; dryRun?: boolean; latest?: boolean } = {},
 ): Promise<number> {
-  if (rawName !== undefined) {
-    const nameError = validateProviderName(rawName);
+  let explicitName: string | null = null;
+  let explicitVersion: string | null = null;
+  if (rawSpec !== undefined) {
+    const split = splitProviderSpec(rawSpec);
+    if (!split) {
+      const nameError = validateProviderName(rawSpec);
+      console.error(`${t('out.arch.providers.invalid')}: ${nameError ?? 'invalid-package-spec'}`);
+      return 1;
+    }
+    explicitName = split.name;
+    explicitVersion = split.version;
+    const nameError = validateProviderName(explicitName);
     if (nameError) {
       console.error(`${t('out.arch.providers.invalid')}: ${nameError}`);
       return 1;
@@ -252,16 +347,22 @@ export async function updateProvider(
   }
   const prefix = providersInstallDir();
   if (!opts.dryRun) ensureProvidersPrefix(prefix);
-  const names = rawName ? [rawName] : await installedProviderNames(prefix);
+  const names = explicitName ? [explicitName] : await installedProviderNames(prefix);
   if (names.length === 0) {
     console.log(t('out.arch.providers.none'));
     return 0;
   }
   let exitCode = 0;
   for (const name of names) {
-    const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund'];
+    const pinned =
+      explicitVersion ?? (opts.latest ? 'latest' : installedProviderVersion(name, prefix));
+    if (!pinned) {
+      console.error(`${t('out.arch.providers.invalid')}: ${name} is not installed; specify ${name}@<version> or --latest`);
+      return 1;
+    }
+    const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts'];
     if (opts.registry) args.push('--registry', opts.registry);
-    args.push(`${name}@latest`);
+    args.push(`${name}@${pinned}`);
     const code = await runNpm(args, { dryRun: opts.dryRun });
     if (code !== 0) return code;
     if (opts.dryRun) continue;
@@ -330,5 +431,66 @@ export async function readInstalledProviderPackage(packageName: string): Promise
     return JSON.parse(await readFile(pkgPath, 'utf-8')) as Record<string, unknown>;
   } catch {
     return null;
+  }
+}
+
+export async function verifyProvider(
+  rawTarget: string,
+  opts: { json?: boolean } = {},
+): Promise<number> {
+  let cleanup: (() => void) | null = null;
+  let dir: string;
+  try {
+    if (rawTarget.endsWith('.tgz')) {
+      const tgz = path.resolve(rawTarget);
+      if (!existsSync(tgz)) {
+        console.error('tarball-not-found');
+        return 1;
+      }
+      const tmp = mkdtempSync(path.join(tmpdir(), 'weave-provider-verify-'));
+      cleanup = () => rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+      const tar = spawnSync('tar', ['-xzf', tgz, '-C', tmp], { stdio: 'ignore', windowsHide: true });
+      if (tar.status !== 0) {
+        console.error('tarball-extract-failed');
+        return 1;
+      }
+      dir = existsSync(path.join(tmp, 'package', 'package.json')) ? path.join(tmp, 'package') : tmp;
+    } else if (existsSync(rawTarget)) {
+      dir = path.resolve(rawTarget);
+    } else {
+      const nameError = validateProviderName(rawTarget);
+      if (nameError) {
+        console.error(`${t('out.arch.providers.invalid')}: ${nameError}`);
+        return 1;
+      }
+      dir = path.join(providersInstallDir(), 'node_modules', ...rawTarget.split('/'));
+      if (!existsSync(dir)) {
+        console.error(`provider-not-installed: ${rawTarget}`);
+        return 1;
+      }
+    }
+    const { provider, diagnostic } = await validateProviderPackage(dir, { source: 'settings-path' });
+    const payload = {
+      ok: Boolean(provider) && (diagnostic.status === 'available' || diagnostic.status === 'degraded'),
+      diagnostic,
+      provider: provider
+        ? {
+            id: provider.manifest.id,
+            version: provider.packageVersion,
+            languages: provider.manifest.languages,
+            extensions: provider.manifest.extensions,
+            analysisLevel: provider.manifest.analysisLevel,
+            checksum: provider.entryFingerprint,
+          }
+        : null,
+    };
+    if (opts.json) console.log(JSON.stringify(payload, null, 2));
+    else {
+      printDiagnostic(diagnostic);
+      console.log(payload.ok ? 'verify: PASS' : 'verify: FAIL');
+    }
+    return payload.ok ? 0 : 1;
+  } finally {
+    cleanup?.();
   }
 }

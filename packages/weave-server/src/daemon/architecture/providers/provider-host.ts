@@ -1,11 +1,6 @@
 import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import type {
-  ProviderEdge,
-  ProviderFileResult,
-  ProviderManifest,
-  ProviderSymbol,
-} from '@weavecode/core';
-import { LineFramer, encodeJsonRpc } from './batch-framing.js';
+import { WAI_PROVIDER_PROTOCOL_VERSION, type ProviderManifest } from '@weavecode/core';
+import { LineFramer, MAX_PROVIDER_MESSAGE_BYTES, encodeJsonRpc } from './batch-framing.js';
 
 export interface ProviderHostOptions {
   workspaceRoot: string;
@@ -61,6 +56,7 @@ export class ProviderHost {
   private lastAnalyzeMs: number | null = null;
   private exited = false;
   private lastExitCode: number | null = null;
+  private openedWorkspaceSetHash: string | null = null;
   initialized: unknown = null;
 
   constructor(
@@ -85,13 +81,27 @@ export class ProviderHost {
   }
 
   async start(): Promise<unknown> {
-    if (this.child) return this.initialized;
+    if (this.child && !this.exited) return this.initialized;
+    if (this.exited) {
+      this.child = null;
+      this.initialized = null;
+      this.openedWorkspaceSetHash = null;
+    }
     if (!this.provider.entryPath) throw new Error('provider-entry-missing');
     this.startedAt = Date.now();
-    const maxOldSpaceMb = this.opts.maxOldSpaceMb ?? 1024;
+    const manifestHeap = this.provider.manifest.runtime?.nodeArgs
+      ?.map((arg) => /^--max-old-space-size=(\d+)$/.exec(arg)?.[1])
+      .find((value): value is string => value !== undefined);
+    const maxOldSpaceMb = this.opts.maxOldSpaceMb ?? (manifestHeap ? Number(manifestHeap) : 1024);
     const args = [`--max-old-space-size=${maxOldSpaceMb}`];
+    for (const arg of this.provider.manifest.runtime?.nodeArgs ?? []) {
+      if (arg === '--liftoff-only') {
+        if (!args.includes(arg)) args.push(arg);
+      }
+    }
     const inspect = process.env.WEAVE_PROVIDER_INSPECT;
-    if (inspect) args.push(`--inspect=${inspect === '1' ? '127.0.0.1:9229' : inspect}`);
+    if (inspect === '1') args.push('--inspect=127.0.0.1:9229');
+    else if (inspect && /^127\.0\.0\.1:\d{1,5}$/.test(inspect)) args.push(`--inspect=${inspect}`);
     args.push(this.provider.entryPath);
     const child = spawn(process.execPath, args, {
       cwd: this.opts.workspaceRoot,
@@ -102,9 +112,12 @@ export class ProviderHost {
     });
     this.child = child;
     this.exited = false;
+    const configuredMax = this.provider.manifest.limits?.maxResponseBytes ?? MAX_PROVIDER_MESSAGE_BYTES;
+    const maxMessageBytes = Math.max(1024 * 1024, Math.min(configuredMax, 64 * 1024 * 1024));
     const framer = new LineFramer(
       (line) => this.onStdoutLine(line),
       (err) => this.protocolError(err.message),
+      maxMessageBytes,
     );
     child.stdout.on('data', (chunk: Buffer) => framer.push(chunk));
     child.stdout.on('end', () => framer.end());
@@ -112,26 +125,55 @@ export class ProviderHost {
       const text = chunk.toString('utf8').replace(/\x1b\[[0-9;]*m/g, '');
       this.stderrTail = (this.stderrTail + text).slice(-8192);
     });
-    child.on('error', (err) => this.onExit(null, `spawn-error:${err.message}`));
-    child.on('exit', (code) => this.onExit(code, 'provider-exited'));
+    child.on('error', (err) => {
+      if (this.child === child) this.onExit(null, `spawn-error:${err.message}`);
+    });
+    child.on('exit', (code) => {
+      if (this.child === child) this.onExit(code, 'provider-exited');
+    });
     const result = await this.request<Record<string, unknown>>(
       'initialize',
       {
-        protocolVersion: 1,
+        protocolVersion: WAI_PROVIDER_PROTOCOL_VERSION,
         client: { name: 'weave', version: '1' },
         workspace: { root: this.opts.workspaceRoot, workspaceId: this.opts.workspaceId ?? 'baseline' },
         limits: {
           maxFileBytes: this.provider.manifest.limits?.maxFileBytes ?? 2_097_152,
           maxFilesPerRequest: this.provider.manifest.limits?.maxFilesPerRequest ?? 200,
+          maxBytesPerRequest: this.provider.manifest.limits?.maxBytesPerRequest,
+          maxResponseBytes: this.provider.manifest.limits?.maxResponseBytes,
         },
       },
       this.opts.initializeTimeoutMs ?? 10_000,
     );
-    if (Number(result?.protocolVersion) !== 1) {
+    if (Number(result?.protocolVersion) !== WAI_PROVIDER_PROTOCOL_VERSION) {
       await this.kill();
       throw new Error('unsupported-protocol-version');
     }
     this.initialized = result;
+    return result;
+  }
+
+  async openWorkspace(
+    params: { workspaceSetHash: string; files: Array<{ path: string; contentHash?: string; sizeBytes?: number }>; reset?: boolean; options?: Record<string, unknown> },
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<Record<string, unknown>> {
+    await this.start();
+    if (!params.reset && this.openedWorkspaceSetHash === params.workspaceSetHash) return { workspaceSetHash: params.workspaceSetHash };
+    const result = await this.request<Record<string, unknown>>(
+      'workspace/open',
+      {
+        workspaceId: this.opts.workspaceId ?? 'baseline',
+        root: this.opts.workspaceRoot,
+        files: params.files,
+        workspaceSetHash: params.workspaceSetHash,
+        ...(params.reset ? { reset: true } : {}),
+        ...(params.options ? { options: params.options } : {}),
+      },
+      opts.timeoutMs ?? this.opts.detectTimeoutMs ?? 30_000,
+      opts.signal,
+    );
+    this.openedWorkspaceSetHash = params.workspaceSetHash;
     return result;
   }
 
@@ -174,8 +216,16 @@ export class ProviderHost {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        this.send({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } });
+        try {
+          this.send({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } });
+        } catch {
+          /* child may already be gone */
+        }
         reject(new Error(`provider-timeout:${method}`));
+        const grace = setTimeout(() => {
+          if (this.pending.size === 0) this.killSync();
+        }, 2_000);
+        grace.unref?.();
       }, timeoutMs);
       const onAbort = (): void => {
         const pending = this.pending.get(id);
@@ -258,11 +308,13 @@ export class ProviderHost {
       this.pending.delete(id);
       pending.reject(new Error(`provider-protocol-error:${code}`));
     }
+    this.killSync();
   }
 
   private onExit(code: number | null, reason: string): void {
     if (this.exited) return;
     this.exited = true;
+    this.openedWorkspaceSetHash = null;
     this.lastExitCode = code;
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
@@ -321,89 +373,26 @@ export class ProviderHost {
       /* ignore */
     }
   }
+
+  killSync(): void {
+    const child = this.child;
+    if (!child) return;
+    this.child = null;
+    this.exited = true;
+    try {
+      if (process.platform === 'win32' && child.pid) {
+        execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 2_000, windowsHide: true });
+      } else {
+        child.kill('SIGKILL');
+      }
+    } catch {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 }
 
-const ALLOWED_SYMBOL_KINDS = new Set([
-  'module',
-  'namespace',
-  'class',
-  'interface',
-  'type',
-  'enum',
-  'function',
-  'method',
-  'variable',
-  'property',
-  'unknown',
-]);
-const ALLOWED_EDGE_RELATIONS = new Set([
-  'imports',
-  'exports',
-  'extends',
-  'implements',
-  'loads-dynamically',
-  'calls',
-  'references',
-  'instantiates',
-]);
-const ALLOWED_RESOLUTIONS = new Set(['resolved', 'external', 'unresolved', 'inferred']);
-
-export function validateProviderFileResult(result: unknown, file: string, contentHash: string): ProviderFileResult {
-  if (!result || typeof result !== 'object') throw new Error('provider-result-invalid');
-  const r = result as Partial<ProviderFileResult>;
-  if (r.file !== file) throw new Error('provider-result-file-mismatch');
-  if (r.contentHash !== contentHash) throw new Error('content-hash-mismatch');
-  if (!Array.isArray(r.symbols) || !Array.isArray(r.edges)) throw new Error('provider-result-invalid');
-  const symbols: ProviderSymbol[] = r.symbols
-    .filter((s) => s && typeof s.key === 'string' && s.key.length > 0 && typeof s.name === 'string' && s.span)
-    .map((s) => ({
-      key: s.key.slice(0, 256),
-      kind: ALLOWED_SYMBOL_KINDS.has(String(s.kind)) ? s.kind : 'unknown',
-      name: s.name.slice(0, 512),
-      qualifiedName: (s.qualifiedName ?? s.name).slice(0, 1024),
-      container: s.container?.slice(0, 512),
-      exported: s.exported,
-      span: {
-        startLine: Math.max(1, Math.trunc(Number(s.span?.startLine) || 1)),
-        startColumn: Math.max(0, Math.trunc(Number(s.span?.startColumn) || 0)),
-        endLine: Math.max(1, Math.trunc(Number(s.span?.endLine) || 1)),
-        endColumn: Math.max(0, Math.trunc(Number(s.span?.endColumn) || 0)),
-      },
-      signature: s.signature?.slice(0, 512),
-      identityQuality: s.identityQuality ?? 'syntax-location-v1',
-    }));
-  const edges: ProviderEdge[] = r.edges
-    .filter(
-      (e) =>
-        e &&
-        e.from?.file === file &&
-        e.evidence?.file === file &&
-        ALLOWED_EDGE_RELATIONS.has(String(e.relation)) &&
-        ALLOWED_RESOLUTIONS.has(String(e.resolution)) &&
-        Number.isFinite(Number(e.evidence.line)),
-    )
-    .map((e) => ({
-      relation: e.relation,
-      from: e.from,
-      to: e.to ?? {},
-      resolution: e.resolution,
-      typeOnly: e.typeOnly,
-      reExport: e.reExport,
-      evidence: {
-        file: file,
-        line: Math.max(1, Math.trunc(Number(e.evidence.line))),
-        column: Number.isFinite(Number(e.evidence.column)) ? Math.max(0, Math.trunc(Number(e.evidence.column))) : undefined,
-      },
-    }));
-  return {
-    file,
-    contentHash,
-    language: r.language,
-    status: r.status === 'partial' || r.status === 'skipped' || r.status === 'error' ? r.status : 'ok',
-    reason: r.reason,
-    symbols,
-    edges,
-    diagnostics: Array.isArray(r.diagnostics) ? r.diagnostics.slice(0, 50) : undefined,
-    truncated: r.truncated,
-  };
-}
+export { validateProviderFileResult, normalizeProviderFileResult } from './normalizer.js';

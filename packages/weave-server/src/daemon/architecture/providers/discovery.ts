@@ -2,9 +2,13 @@ import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { ProviderCoverageItem, ProviderDiagnostic } from '@weavecode/core';
+import {
+  providerInstallCommandForLanguage,
+  type ProviderCoverageItem,
+  type ProviderDiagnostic,
+} from '@weavecode/core';
 import { dataRoots } from '../../../db/paths.js';
-import { MIN_PROVIDER_INSTALL_COMMAND } from '../limits.js';
+import { BUILTIN_PROVIDER_LANGUAGES } from './builtin-basic/index.js';
 import type { ArchitectureSettings } from '../../settings/schema.js';
 import { validateProviderPackage, type ValidatedProvider } from './manifest.js';
 
@@ -227,29 +231,68 @@ export async function discoverProviders(
   diagnostics.sort((a, b) => a.id.localeCompare(b.id) || a.packageName.localeCompare(b.packageName));
   validated.sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
 
-  const coverageLanguages = new Set<string>(['typescript', 'javascript']);
+  const coverageLanguages = new Set<string>(
+    BUILTIN_PROVIDER_LANGUAGES.map((language) => language.toLowerCase()),
+  );
   for (const provider of validated) {
     for (const language of provider.manifest.languages) coverageLanguages.add(language.toLowerCase());
   }
   const coverage: ProviderCoverageItem[] = [...coverageLanguages]
     .sort((a, b) => {
-      if (a === 'typescript') return -1;
-      if (b === 'typescript') return 1;
-      if (a === 'javascript') return -1;
-      if (b === 'javascript') return 1;
+      const builtin = BUILTIN_PROVIDER_LANGUAGES.map((l) => l.toLowerCase());
+      const ia = builtin.indexOf(a);
+      const ib = builtin.indexOf(b);
+      if (ia !== -1 || ib !== -1) {
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+      }
       return a.localeCompare(b);
     })
     .map((language) => {
-      const available = validated.find(
+      const candidates = validated.filter(
         (v) =>
           (v.diagnostic.status === 'available' || v.diagnostic.status === 'degraded') &&
           v.manifest.languages.map((l) => l.toLowerCase()).includes(language),
       );
+      const available = candidates.sort((a, b) => {
+        const rank = (v: typeof a): number =>
+          v.manifest.role === 'runtime'
+            ? 4
+            : v.manifest.role === 'build'
+              ? 3
+              : v.manifest.role === 'semantic' || v.manifest.analysisLevel !== 'syntax'
+                ? 2
+                : 1;
+        return (
+          rank(b) - rank(a) ||
+          (b.manifest.priority ?? 0) - (a.manifest.priority ?? 0) ||
+          a.manifest.id.localeCompare(b.manifest.id)
+        );
+      })[0];
       if (available) {
+        const role =
+          available.manifest.role ??
+          (available.manifest.analysisLevel === 'syntax'
+            ? 'syntax'
+            : available.manifest.analysisLevel === 'static-semantic'
+              ? 'semantic'
+              : available.manifest.analysisLevel === 'build-aware'
+                ? 'build'
+                : 'runtime');
+        const degradedReasons = available.diagnostic.reasons
+          .filter((r) => r.code !== 'provider-missing')
+          .map((r) => r.code);
         return {
           language,
-          status: 'available',
+          status: available.diagnostic.status,
           providerId: available.manifest.id,
+          layer: role,
+          effectiveAnalysisLevel: available.manifest.analysisLevel,
+          ...(degradedReasons.length > 0 ? { degradedReasons } : {}),
+          ...(available.diagnostic.reasons.length > 0
+            ? { reason: available.diagnostic.reasons[0]!.code }
+            : {}),
         };
       }
       return {
@@ -257,7 +300,9 @@ export async function discoverProviders(
         status: 'missing',
         providerId: null,
         reason: 'provider-missing',
-        installCommand: MIN_PROVIDER_INSTALL_COMMAND,
+        installCommand: providerInstallCommandForLanguage(language),
+        layer: 'syntax',
+        effectiveAnalysisLevel: null,
       };
     });
   const result: DiscoveryResult = {

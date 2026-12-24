@@ -9,7 +9,8 @@
   "main": "./package.json",
   "files": [
     "package.json",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": false,
   "publishConfig": {
@@ -23,7 +24,7 @@
     "provider": {
       "schemaVersion": 1,
       "id": "csharp-csharp-ls",
-      "protocolVersion": 1,
+      "protocolVersion": 2,
       "engines": {
         "weave": ">=0.1.21",
         "node": ">=22.5.0"
@@ -63,7 +64,9 @@
         "maxFileBytes": 1048576,
         "maxFilesPerRequest": 200
       },
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "role": "semantic",
+      "lifecycle": "experimental"
     }
   },
   "exports": {

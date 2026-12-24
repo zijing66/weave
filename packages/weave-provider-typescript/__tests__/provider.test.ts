@@ -3,7 +3,31 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { analyzeWorkspace, clearProgramCache, moduleSymbolKey } from '../src/analyze.js';
+import { analyzeWorkspace, clearProgramCache, moduleSymbolKey, openWorkspace } from '../src/analyze.js';
+
+async function runAnalysis(args: {
+  workspaceId?: string;
+  root: string;
+  mode?: 'syntax' | 'semantic';
+  files: Array<{ path: string; contentHash: string; language?: string }>;
+  workspaceFiles: Array<{ path: string; contentHash?: string; sizeBytes?: number }>;
+  workspaceSetHash?: string;
+  options?: { tsconfigPath?: string; includeDiagnostics?: boolean };
+}) {
+  await openWorkspace({
+    workspaceId: args.workspaceId ?? 'baseline',
+    root: args.root,
+    files: args.workspaceFiles,
+    workspaceSetHash: args.workspaceSetHash ?? '',
+    reset: true,
+    ...(args.options ? { options: args.options } : {}),
+  });
+  return analyzeWorkspace({
+    workspaceId: args.workspaceId ?? 'baseline',
+    mode: args.mode,
+    files: args.files,
+  });
+}
 
 const dirs: string[] = [];
 function mk(prefix: string): string {
@@ -27,8 +51,7 @@ describe('typescript provider analyze', () => {
     const root = mk('wai-ts-provider-syntax-');
     const aHash = write(root, 'src/a.ts', 'export function alpha(x: number) { return x + 1; }\n');
     const bHash = write(root, 'src/b.ts', "import { alpha } from './a';\nexport const beta = alpha(1);\n");
-    const response = await analyzeWorkspace({
-      workspaceId: 'baseline',
+    const response = await runAnalysis({
       root,
       mode: 'syntax',
       files: [
@@ -49,8 +72,7 @@ describe('typescript provider analyze', () => {
     const edge = b.edges.find((e) => e.relation === 'imports');
     expect(edge?.resolution).toBe('resolved');
     expect(edge?.to.file).toBe('src/a.ts');
-    const again = await analyzeWorkspace({
-      workspaceId: 'baseline',
+    const again = await runAnalysis({
       root,
       mode: 'syntax',
       files: [{ path: 'src/a.ts', contentHash: aHash, language: 'typescript' }],
@@ -74,8 +96,7 @@ describe('typescript provider analyze', () => {
       { path: 'src/types.ts', contentHash: typesHash, language: 'typescript' },
       { path: 'src/a.ts', contentHash: classHash, language: 'typescript' },
     ];
-    const response = await analyzeWorkspace({
-      workspaceId: 'baseline',
+    const response = await runAnalysis({
       root,
       mode: 'semantic',
       files,
@@ -113,8 +134,7 @@ describe('typescript provider analyze', () => {
     const mathHash = write(root, 'src/utils/math.ts', 'export function add(a: number, b: number) { return a + b; }\n');
     const mainHash = write(root, 'src/main.ts', "import { add } from '@utils/math';\nexport const x = add(1, 2);\n");
     const brokenHash = write(root, 'src/broken.ts', 'export function broken( {\n');
-    const response = await analyzeWorkspace({
-      workspaceId: 'baseline',
+    const response = await runAnalysis({
       root,
       mode: 'semantic',
       files: [
@@ -138,10 +158,47 @@ describe('typescript provider analyze', () => {
     expect(broken.diagnostics?.length).toBeGreaterThan(0);
   });
 
+  it('cold incremental analyzes requested roots with a scoped semantic program', async () => {
+    const root = mk('wai-ts-provider-cold-');
+    const aHash = write(root, 'src/a.ts', 'export function alpha(x: number) { return x + 1; }\n');
+    const bHash = write(root, 'src/b.ts', "import { alpha } from './a';\nexport const beta = alpha(1);\n");
+    const cHash = write(root, 'src/c.ts', 'export function gamma() { return 1; }\n');
+    const dHash = write(root, 'src/d.ts', "import { gamma } from './c';\nexport const delta = gamma();\n");
+    const workspaceFiles = [
+      { path: 'src/a.ts', contentHash: aHash, sizeBytes: 48 },
+      { path: 'src/b.ts', contentHash: bHash, sizeBytes: 60 },
+      { path: 'src/c.ts', contentHash: cHash, sizeBytes: 40 },
+      { path: 'src/d.ts', contentHash: dHash, sizeBytes: 48 },
+    ];
+    clearProgramCache();
+    await openWorkspace({
+      workspaceId: 'baseline',
+      root,
+      files: workspaceFiles,
+      workspaceSetHash: 'cold-set',
+      reset: false,
+    });
+    const first = await analyzeWorkspace({
+      workspaceId: 'baseline',
+      mode: 'semantic',
+      files: [{ path: 'src/b.ts', contentHash: bHash, language: 'typescript' }],
+    });
+    const b = first.files[0]!;
+    expect(b.edges.find((e) => e.relation === 'imports')?.resolution).toBe('resolved');
+    expect(b.edges.find((e) => e.relation === 'calls')?.resolution).toBe('resolved');
+    const second = await analyzeWorkspace({
+      workspaceId: 'baseline',
+      mode: 'semantic',
+      files: [{ path: 'src/d.ts', contentHash: dHash, language: 'typescript' }],
+    });
+    const d = second.files[0]!;
+    expect(d.edges.find((e) => e.relation === 'imports')?.resolution).toBe('resolved');
+    expect(d.edges.find((e) => e.relation === 'calls')?.resolution).toBe('resolved');
+  });
+
   it('marks missing files and workspace escapes without throwing', async () => {
     const root = mk('wai-ts-provider-errors-');
-    const response = await analyzeWorkspace({
-      workspaceId: 'baseline',
+    const response = await runAnalysis({
       root,
       mode: 'syntax',
       files: [

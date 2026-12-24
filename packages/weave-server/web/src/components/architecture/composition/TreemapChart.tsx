@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useMemo, type MouseEvent } from 'react';
 import { formatMetricValue, type ChartNode } from '../architecture-model';
+import { ChartCanvas, useChartZoomPan, type ChartView } from '../ChartCanvas';
 import { layoutTreemap, type TreemapCell } from './treemap-layout';
 
 function truncateLabel(name: string, maxWidth: number): string {
@@ -21,45 +22,32 @@ function labelColorsFor(fill: string): { fill: string; stroke: string } {
   return { fill: '#f8fafc', stroke: 'rgba(15,23,42,0.85)' };
 }
 
-export function TreemapChart({
+function TreemapSvg({
   data,
   selectedId,
   onSelect,
   onZoom,
+  size,
+  view,
+  hostRef,
 }: {
   data: ChartNode[];
   selectedId?: string | null;
   onSelect?: (id: string) => void;
   onZoom?: (id: string) => void;
+  size: { width: number; height: number };
+  view: ChartView;
+  hostRef: (node: HTMLDivElement | null) => void;
 }) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
-      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
   const cells = useMemo(
-    () => (size.width > 0 && size.height > 0 ? layoutTreemap(data, size.width, size.height) : []),
-    [data, size],
+    () => layoutTreemap(data, Math.max(0, size.width - 4), Math.max(0, size.height - 4)),
+    [data, size.width, size.height],
   );
 
   const nodeIdOf = (event: MouseEvent<SVGSVGElement>): string | null => {
     const target = (event.target as Element | null)?.closest('[data-node-id]');
     return target?.getAttribute('data-node-id') ?? null;
   };
-
   const handleClick = (event: MouseEvent<SVGSVGElement>) => {
     const id = nodeIdOf(event);
     if (id) onSelect?.(id);
@@ -68,7 +56,6 @@ export function TreemapChart({
     const id = nodeIdOf(event);
     if (id) onZoom?.(id);
   };
-
   const selectedCell = selectedId ? cells.find((cell) => cell.node.id === selectedId) ?? null : null;
 
   const renderCell = (cell: TreemapCell) => {
@@ -130,7 +117,7 @@ export function TreemapChart({
   };
 
   return (
-    <div ref={hostRef} className="h-full min-h-0 w-full overflow-hidden">
+    <div ref={hostRef} className="h-full min-h-0 w-full overflow-hidden" style={{ touchAction: 'none' }}>
       {cells.length > 0 && (
         <svg
           width={size.width}
@@ -139,21 +126,60 @@ export function TreemapChart({
           onClick={handleClick}
           onDoubleClick={handleDoubleClick}
         >
-          {cells.map(renderCell)}
-          {selectedCell && (
-            <rect
-              x={selectedCell.x}
-              y={selectedCell.y}
-              width={Math.max(0, selectedCell.width)}
-              height={Math.max(0, selectedCell.height)}
-              fill="none"
-              stroke="#38bdf8"
-              strokeWidth={2.5}
-              pointerEvents="none"
-            />
-          )}
+          <g transform={`translate(${view.x}, ${view.y}) scale(${view.scale})`}>
+            <g transform="translate(2, 2)">{cells.map(renderCell)}</g>
+            {selectedCell && (
+              <g transform="translate(2, 2)">
+                <rect
+                  x={selectedCell.x}
+                  y={selectedCell.y}
+                  width={Math.max(0, selectedCell.width)}
+                  height={Math.max(0, selectedCell.height)}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth={2.5}
+                  pointerEvents="none"
+                />
+              </g>
+            )}
+          </g>
         </svg>
       )}
     </div>
+  );
+}
+
+export function TreemapChart({
+  data,
+  selectedId,
+  onSelect,
+  onZoom,
+  resetKey,
+}: {
+  data: ChartNode[];
+  selectedId?: string | null;
+  onSelect?: (id: string) => void;
+  onZoom?: (id: string) => void;
+  resetKey?: unknown;
+}) {
+  const viewport = useChartZoomPan(resetKey);
+  return (
+    <ChartCanvas
+      onZoomIn={() => viewport.zoomBy(1.4)}
+      onZoomOut={() => viewport.zoomBy(1 / 1.4)}
+      onResetView={viewport.reset}
+    >
+      {(size) => (
+        <TreemapSvg
+          data={data}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          onZoom={onZoom}
+          size={size}
+          view={viewport.view}
+          hostRef={viewport.hostRef}
+        />
+      )}
+    </ChartCanvas>
   );
 }

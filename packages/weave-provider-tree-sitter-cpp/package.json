@@ -1,0 +1,90 @@
+{
+  "name": "@weavecode/weave-provider-tree-sitter-cpp",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "C++ syntax Provider for WAI architecture analysis using tree-sitter (experimental/partial)",
+  "main": "./dist/provider.js",
+  "types": "./dist/provider.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/provider.d.ts",
+      "import": "./dist/provider.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "grammar",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@weavecode/weave-provider-tree-sitter-core": "0.1.0",
+    "@weavecode/weave-provider-sdk": "0.1.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "tree-sitter-cpp",
+      "protocolVersion": 2,
+      "engines": {
+        "weave": ">=0.1.21 <0.2.0",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "cpp"
+      ],
+      "extensions": [
+        ".cpp"
+      ],
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "syntax",
+      "role": "syntax",
+      "priority": 10,
+      "lifecycle": "experimental",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "calls",
+          "diagnostics"
+        ],
+        "incremental": false,
+        "workspaceIsolation": true,
+        "statefulness": "stateless"
+      },
+      "entry": "./dist/provider.js",
+      "grammar": {
+        "id": "cpp",
+        "version": "tree-sitter-wasms@0.1.13",
+        "sha256": "f6afdf53bfd6de76557bb7edb624a3a3869e14d9a83b78433f93617ecee42527",
+        "license": "MIT",
+        "source": "npm"
+      },
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200,
+        "maxSymbolsPerFile": 5000,
+        "maxEdgesPerFile": 10000
+      }
+    }
+  }
+}

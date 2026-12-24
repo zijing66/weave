@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
+import { languageForExtension } from '@weavecode/core';
 import { scanProjectFiles, isInsideRoot, isSafeRelPath, MAX_BASELINE_FILE_BYTES } from '../baseline/scan-files.js';
 import { gitStamp } from '../../project-git-meta.js';
 
@@ -45,21 +47,8 @@ export interface DiscoverResult {
 const SENSITIVE_RE =
   /^(?:\.env(?:\..+)?|.*\.(?:pem|key|p12|pfx|keystore|jks)|id_rsa.*|id_ed25519.*|credentials.*|secrets.*|\.npmrc|\.netrc)$/i;
 
-const LANGUAGE_BY_EXT: Record<string, string> = {
-  '.ts': 'typescript',
-  '.tsx': 'typescript',
-  '.mts': 'typescript',
-  '.cts': 'typescript',
-  '.js': 'javascript',
-  '.jsx': 'javascript',
-  '.mjs': 'javascript',
-  '.cjs': 'javascript',
-  '.json': 'json',
-  '.py': 'python',
-};
-
 export function languageOf(file: string): string | null {
-  return LANGUAGE_BY_EXT[path.posix.extname(file).toLowerCase()] ?? null;
+  return languageForExtension(path.posix.extname(file).toLowerCase());
 }
 
 export function isSensitiveFile(file: string): boolean {
@@ -206,57 +195,90 @@ export async function discoverWorkspace(
       ? new Set(opts.changedFiles.map((rel) => rel.replaceAll('\\', '/').replace(/^\.\//, '')))
       : null;
 
-  for (const rel of scan.files) {
-    if (!isSafeRelPath(rel)) continue;
-    const abs = path.join(root, rel);
-    const real = await realpath(abs).catch(() => null);
-    if (real === null || !isInsideRoot(real, rootReal)) {
-      warnings.push(`path-escaped:${rel}`);
-      continue;
+  const scanFiles = scan.files;
+  const discovered: Array<DiscoveredFile | null> = new Array(scanFiles.length).fill(null);
+  const realDirCache = new Map<string, Promise<string | null>>();
+  const realDirOf = (rel: string): Promise<string | null> => {
+    const dirRel = path.posix.dirname(rel);
+    const key = dirRel === '.' ? '' : dirRel;
+    let cached = realDirCache.get(key);
+    if (!cached) {
+      cached = realpath(path.join(root, key)).catch(() => null);
+      realDirCache.set(key, cached);
     }
-    const st = await stat(real).catch(() => null);
-    if (!st || !st.isFile()) continue;
-    const prev = opts.previousFiles?.get(rel);
-    const hintedChange = changedSet?.has(rel) ?? false;
-    if (prev && !hintedChange) {
-      if (prev.mtimeMs !== undefined) {
-        if (prev.sizeBytes === st.size && prev.mtimeMs === st.mtimeMs) {
-          files.push({ file: rel, ...prev, mtimeMs: st.mtimeMs });
-          continue;
-        }
-      } else if (changedSet) {
-        files.push({ file: rel, ...prev, mtimeMs: st.mtimeMs });
+    return cached;
+  };
+  let nextFileIndex = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = nextFileIndex++;
+      if (index >= scanFiles.length) return;
+      const rel = scanFiles[index]!;
+      if (!isSafeRelPath(rel)) continue;
+      const abs = path.join(root, rel);
+      const realDir = await realDirOf(rel);
+      if (realDir === null || !isInsideRoot(realDir, rootReal)) {
+        warnings.push(`path-escaped:${rel}`);
         continue;
       }
-    }
-    const language =
-      opts.languageByExtension?.get(path.posix.extname(rel).toLowerCase()) ?? languageOf(rel);
-    let blobHash = sha256Hex('');
-    let status: DiscoveredFileStatus = 'present';
-    let lineCount: number | null = null;
-
-    if (isSensitiveFile(rel)) {
-      status = 'skipped-sensitive';
-      blobHash = await hashFileStream(real).catch(() => sha256Hex(''));
-    } else if (st.size > MAX_INDEX_FILE_BYTES) {
-      status = 'skipped-large';
-      blobHash = await hashFileStream(real).catch(() => sha256Hex(''));
-    } else {
-      const buf = await readFile(real).catch(() => null);
-      if (!buf) {
-        status = 'unreadable';
-      } else {
-        blobHash = sha256Hex(buf);
-        if (buf.subarray(0, 8192).includes(0)) {
-          status = 'skipped-binary';
-        } else {
-          const text = buf.toString('utf8');
-          lineCount = text.length === 0 ? 0 : text.split('\n').length;
+      let lstatResult = await lstat(abs).catch(() => null);
+      if (!lstatResult) continue;
+      let st: Stats = lstatResult;
+      let real = path.join(realDir, path.posix.basename(rel));
+      if (lstatResult.isSymbolicLink()) {
+        const target = await realpath(abs).catch(() => null);
+        if (target === null || !isInsideRoot(target, rootReal)) {
+          warnings.push(`path-escaped:${rel}`);
+          continue;
+        }
+        const targetStat = await stat(target).catch(() => null);
+        if (!targetStat) continue;
+        real = target;
+        st = targetStat;
+      }
+      if (!st.isFile()) continue;
+      const prev = opts.previousFiles?.get(rel);
+      const hintedChange = changedSet?.has(rel) ?? false;
+      if (prev && !hintedChange) {
+        if (prev.mtimeMs !== undefined) {
+          if (prev.sizeBytes === st.size && prev.mtimeMs === st.mtimeMs) {
+            discovered[index] = { file: rel, ...prev, mtimeMs: st.mtimeMs };
+            continue;
+          }
+        } else if (changedSet) {
+          discovered[index] = { file: rel, ...prev, mtimeMs: st.mtimeMs };
+          continue;
         }
       }
+      const language = opts.languageByExtension?.get(path.posix.extname(rel).toLowerCase()) ?? languageOf(rel);
+      let blobHash = sha256Hex('');
+      let status: DiscoveredFileStatus = 'present';
+      let lineCount: number | null = null;
+      if (isSensitiveFile(rel)) {
+        status = 'skipped-sensitive';
+        blobHash = await hashFileStream(real).catch(() => sha256Hex(''));
+      } else if (st.size > MAX_INDEX_FILE_BYTES) {
+        status = 'skipped-large';
+        blobHash = await hashFileStream(real).catch(() => sha256Hex(''));
+      } else {
+        const buf = await readFile(real).catch(() => null);
+        if (!buf) {
+          status = 'unreadable';
+        } else {
+          blobHash = sha256Hex(buf);
+          if (buf.subarray(0, 8192).includes(0)) {
+            status = 'skipped-binary';
+          } else {
+            const text = buf.toString('utf8');
+            lineCount = text.length === 0 ? 0 : text.split('\n').length;
+          }
+        }
+      }
+      discovered[index] = { file: rel, blobHash, sizeBytes: st.size, lineCount, language, status, mtimeMs: st.mtimeMs };
     }
-    files.push({ file: rel, blobHash, sizeBytes: st.size, lineCount, language, status, mtimeMs: st.mtimeMs });
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(64, Math.max(1, scanFiles.length)) }, () => worker()));
+  for (const file of discovered) if (file) files.push(file);
 
   files.sort((a, b) => a.file.localeCompare(b.file));
   const manifest = files.map((f) => `${f.file}\0${f.blobHash}\0${f.status}`).join('\n');

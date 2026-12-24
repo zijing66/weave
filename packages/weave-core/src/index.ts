@@ -72,10 +72,12 @@ export {
   ANALYSIS_LEVELS,
   RESOLUTION_STATUSES,
   EDGE_RELATIONS,
+  IDENTITY_QUALITIES,
   KNOWLEDGE_STATUSES,
   type AnalysisLevel,
   type ResolutionStatus,
   type EdgeRelation,
+  type IdentityQuality,
   type KnowledgeStatus,
   type Evidence,
   type DocRef,
@@ -108,11 +110,20 @@ export {
   type ProviderFeature,
   type ProviderManifest,
   type ProviderCapabilities,
+  type ProviderLifecycle,
   type ProviderStatus,
   type ProviderReason,
   type ProviderDiagnostic,
   type ProviderCoverageItem,
 } from './architecture/provider.js';
+export {
+  LANGUAGE_EXTENSIONS,
+  RECOMMENDED_PROVIDER_PACKAGE,
+  languageForExtension,
+  extensionsForLanguage,
+  providerInstallCommandForLanguage,
+  mergeLanguageExtensions,
+} from './architecture/languages.js';
 export type {
   ArchitectureHealthMetric,
   ArchitectureHealthResponse,

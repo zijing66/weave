@@ -1,6 +1,6 @@
-import type { AnalysisLevel } from './model.js';
+import { EDGE_RELATIONS, type AnalysisLevel } from './model.js';
 
-export const WAI_PROVIDER_PROTOCOL_VERSION = 1;
+export const WAI_PROVIDER_PROTOCOL_VERSION = 2;
 
 export const PROVIDER_FEATURE_NAMES = [
   'symbols',
@@ -15,7 +15,7 @@ export const PROVIDER_FEATURE_NAMES = [
 ] as const;
 export type ProviderFeature = (typeof PROVIDER_FEATURE_NAMES)[number];
 
-export const PROVIDER_RELATION_NAMES = ['imports', 'exports', 'extends', 'implements', 'calls', 'references', 'instantiates'] as const;
+export const PROVIDER_RELATION_NAMES = EDGE_RELATIONS;
 
 export const PROVIDER_STATUSES = [
   'available',
@@ -32,7 +32,12 @@ export interface ProviderCapabilities {
   incremental: boolean;
   workspaceIsolation: boolean;
   workspaceIndex?: boolean;
+  workspaceManifest?: boolean;
+  statefulness?: 'stateless' | 'workspace-stateful';
+  maxConcurrentRequests?: number;
 }
+
+export type ProviderLifecycle = 'experimental' | 'stable' | 'deprecated';
 
 export interface ProviderManifest {
   schemaVersion: 1;
@@ -41,10 +46,16 @@ export interface ProviderManifest {
   engines: { weave: string; node?: string };
   languages: string[];
   extensions: string[];
+  extensionsByLanguage?: Record<string, string[]>;
   transport: 'wai-jsonrpc' | 'lsp';
   analysisLevel: AnalysisLevel;
   capabilities: ProviderCapabilities;
+  role?: 'syntax' | 'semantic' | 'build' | 'runtime';
+  priority?: number;
+  lifecycle?: ProviderLifecycle;
   entry?: string;
+  grammar?: { id: string; version?: string; abi?: number; sha256?: string; license?: string; source?: string; preParseVersion?: string };
+  runtime?: { nodeArgs?: string[] };
   lsp?: {
     command?: string;
     package?: string;
@@ -53,13 +64,26 @@ export interface ProviderManifest {
     languageId: string;
     initializationOptions?: Record<string, unknown>;
   };
-  requires?: { externalBins?: Array<{ bin: string; reason?: string; optional?: boolean }> };
+  requires?: {
+    externalBins?: Array<{
+      bin: string;
+      reason?: string;
+      optional?: boolean;
+      version?: string;
+      source?: string;
+      sha256?: string;
+      license?: string;
+    }>;
+  };
   limits?: {
     maxFileBytes?: number;
     maxFilesPerRequest?: number;
+    maxBytesPerRequest?: number;
+    maxResponseBytes?: number;
     maxSymbolsPerFile?: number;
     maxEdgesPerFile?: number;
   };
+  checksum?: string;
   license?: string;
   description?: string;
 }
@@ -87,6 +111,10 @@ export interface ProviderDiagnostic {
   capabilities: ProviderCapabilities | null;
   license: string | null;
   checksum?: string | null;
+  expectedChecksum?: string | null;
+  observedChecksum?: string | null;
+  installScripts?: string[];
+  lifecycle?: ProviderLifecycle | null;
   executable?: string | null;
   installCommand?: string;
   shadowed?: string[];
@@ -107,6 +135,9 @@ export interface ProviderCoverageItem {
   providerId?: string | null;
   reason?: string;
   installCommand?: string;
+  layer?: 'syntax' | 'semantic' | 'build' | 'runtime';
+  effectiveAnalysisLevel?: AnalysisLevel | null;
+  degradedReasons?: string[];
 }
 
 export function isProviderStatus(value: unknown): value is ProviderStatus {

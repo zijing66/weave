@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTheme } from '@/lib/theme';
 import { useCanvasBg, useCanvasTintClass, type CanvasPattern } from '@/components/CanvasBackground';
+import { ChartToolbar, chartViewKeyDown } from '../../ChartCanvas';
 import { SigmaGraphRenderer } from './sigma-renderer';
 import type { GraphRenderData, GraphRenderer } from './graph-renderer';
 
@@ -120,9 +121,19 @@ export function SigmaGraphCanvas({
     rendererRef.current?.setFlash(flashIds ?? []);
   }, [flashIds, theme]);
 
+  const zoomIn = (): void => rendererRef.current?.zoomBy(1.4);
+  const zoomOut = (): void => rendererRef.current?.zoomBy(1 / 1.4);
+  const resetView = (): void => rendererRef.current?.resetView();
+
   return (
-    <div className={`relative h-full w-full ${tintClass}`} style={patternStyle(canvasBg.pattern)}>
+    <div
+      className={`relative h-full w-full outline-none focus-visible:ring-1 focus-visible:ring-mac-accent/40 ${tintClass}`}
+      style={patternStyle(canvasBg.pattern)}
+      tabIndex={0}
+      onKeyDown={(event) => chartViewKeyDown(event, { onZoomIn: zoomIn, onZoomOut: zoomOut, onResetView: resetView })}
+    >
       <div ref={containerRef} className="h-full w-full" />
+      <ChartToolbar onZoomIn={zoomIn} onZoomOut={zoomOut} onResetView={resetView} />
       {error && (
         <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-red-400">
           {error}

@@ -188,11 +188,12 @@ function ensureProjectionForSnapshot(
   db: DatabaseSync,
   snapshotId: string | null,
   modules: ArchitectureModule[],
+  readOnly = false,
 ): { ref: SnapshotProjectionRef; projectionId: string } | null {
   if (!snapshotId) return null;
   const ref = snapshotProjectionRef(db, snapshotId);
   if (!ref) return null;
-  const projectionId = ensureDependencyProjection(db, ref, modules, 'module');
+  const projectionId = ensureDependencyProjection(db, ref, modules, 'module', readOnly);
   return { ref, projectionId };
 }
 
@@ -200,11 +201,11 @@ export function buildGraphBootstrap(
   db: DatabaseSync,
   snapshotId: string | null,
   modules: ArchitectureModule[],
-  opts: { workspaceId: string; relations?: string; limit?: number; cursor?: string | null },
+  opts: { workspaceId: string; relations?: string; limit?: number; cursor?: string | null; readOnly?: boolean },
 ): GraphBootstrapResponse {
   const maxLimit = MAX_GRAPH_LIMIT;
   const limit = Math.max(1, Math.min(opts.limit ?? 200, maxLimit));
-  const projection = ensureProjectionForSnapshot(db, snapshotId, modules);
+  const projection = ensureProjectionForSnapshot(db, snapshotId, modules, opts.readOnly === true);
   if (!projection) {
     return {
       workspaceId: opts.workspaceId,
@@ -270,12 +271,13 @@ export function buildGraphExpand(
     relations?: string;
     limit?: number;
     cursor?: string | null;
+    readOnly?: boolean;
   },
 ): GraphExpandResponse {
   const direction = opts.direction ?? 'both';
   const maxLimit = MAX_GRAPH_LIMIT;
   const limit = Math.max(1, Math.min(opts.limit ?? 100, maxLimit));
-  const projection = ensureProjectionForSnapshot(db, snapshotId, modules);
+  const projection = ensureProjectionForSnapshot(db, snapshotId, modules, opts.readOnly === true);
   if (!projection) {
     return {
       workspaceId: opts.workspaceId,
@@ -383,9 +385,9 @@ export function buildGraphPatch(
   db: DatabaseSync,
   snapshotId: string | null,
   modules: ArchitectureModule[],
-  opts: { workspaceId: string; baseProjectionId: string; relations?: string },
+  opts: { workspaceId: string; baseProjectionId: string; relations?: string; readOnly?: boolean },
 ): GraphPatchResponse {
-  const target = ensureProjectionForSnapshot(db, snapshotId, modules);
+  const target = ensureProjectionForSnapshot(db, snapshotId, modules, opts.readOnly === true);
   if (!target) {
     return {
       workspaceId: opts.workspaceId,

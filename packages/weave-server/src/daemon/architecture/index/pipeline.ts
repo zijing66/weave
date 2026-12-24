@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProviderFileResult } from '@weavecode/core';
+import { languageForExtension, mergeLanguageExtensions } from '@weavecode/core';
 import { buildPackageGraph } from '../baseline/package-graph.js';
 import { createWorkspaceReader } from '../baseline/scan-files.js';
 import type { ArchitectureSettings } from '../../settings/schema.js';
@@ -21,9 +22,11 @@ import {
   parseBasicFile,
 } from '../providers/builtin-basic/index.js';
 import { resolveProviderRuntime, providerSetHashOf, type ProviderRuntime } from '../providers/runtime.js';
+import type { ProviderPool } from '../providers/provider-pool.js';
 import type { ValidatedProvider } from '../providers/provider-set.js';
+import { validateProviderFileResult } from '../providers/normalizer.js';
 import { discoverWorkspace, sha256Hex, type DiscoveredFile, type PreviousDiscoveredFile } from './discover.js';
-import { yieldEventLoop } from '../persistence/writer.js';
+import { WriteQueue, yieldEventLoop } from '../persistence/writer.js';
 
 export interface PipelineOptions {
   projectId: number;
@@ -35,6 +38,8 @@ export interface PipelineOptions {
   changedFiles?: readonly string[];
   refreshDiscovery?: boolean;
   signal?: AbortSignal;
+  writer?: WriteQueue;
+  providerPool?: ProviderPool;
   onProgress?: (progress: { stage: string; processed: number; total: number }) => void;
 }
 
@@ -48,21 +53,42 @@ export interface PipelineResult {
 function providerMetaOf(provider: ValidatedProvider | null): ProviderWriteMeta | undefined {
   if (!provider) return undefined;
   const level = provider.manifest.analysisLevel;
+  const origin =
+    provider.manifest.transport === 'lsp'
+      ? 'lsp'
+      : level === 'static-semantic'
+        ? 'compiler'
+        : level === 'build-aware'
+          ? 'build'
+          : level === 'runtime-evidence'
+            ? 'runtime'
+            : 'ast';
   return {
     id: provider.manifest.id,
     version: provider.packageVersion,
     analysisLevel: level,
-    origin: level === 'static-semantic' ? 'compiler' : 'ast',
+    origin,
   };
 }
 
 export function architectureConfigHash(settings: ArchitectureSettings): string {
+  const providers = settings.providers;
   return sha256Hex(
     JSON.stringify({
       provider: BUILTIN_PROVIDER_ID,
       version: BUILTIN_PROVIDER_VERSION,
       maxFileBytes: 1_048_576,
-      location: settings.cache.location,
+      providers: {
+        extraPaths: [...(providers?.extraPaths ?? [])].sort(),
+        extraPackages: [...(providers?.extraPackages ?? [])].sort(),
+        disabled: [...(providers?.disabled ?? [])].sort(),
+        devWatch: providers?.devWatch === true,
+        languageOverrides: Object.fromEntries(
+          Object.entries(providers?.languageOverrides ?? {})
+            .map(([language, ids]) => [language.toLowerCase(), [...ids]] as [string, string[]])
+            .sort((a, b) => a[0].localeCompare(b[0])),
+        ),
+      },
     }),
   );
 }
@@ -81,16 +107,25 @@ export async function buildArchitectureSnapshot(
   const workspaceId = opts.workspaceId ?? 'baseline';
   const store = new ArchitectureSnapshotStore(db);
   const cache = new ArchitectureAnalysisCache(db);
+  const writer = opts.writer ?? new WriteQueue();
+  const pinnedCacheKeys = new Set<string>();
   if (workspaceId === 'baseline') {
     store.ensureBaselineWorkspace(opts.projectId, path.resolve(opts.projectRoot).split(path.sep).join('/'));
   }
   const previous = store.activeSnapshot(workspaceId);
   let runtime: ProviderRuntime | null = null;
+  let releaseRuntime: (() => void) | null = null;
   let created = false;
   let snapshotId = opts.snapshotId ?? '';
   let bulkWal = false;
   try {
-    runtime = await resolveProviderRuntime(opts.projectRoot, workspaceId, opts.settings.providers);
+    if (opts.providerPool) {
+      const lease = await opts.providerPool.acquire(opts.projectRoot, workspaceId, opts.settings.providers);
+      runtime = lease.runtime;
+      releaseRuntime = lease.release;
+    } else {
+      runtime = await resolveProviderRuntime(opts.projectRoot, workspaceId, opts.settings.providers);
+    }
     const providerSetHash = providerSetHashOf(runtime.discovery.validated);
     const configHash = architectureConfigHash(opts.settings);
 
@@ -137,13 +172,31 @@ export async function buildArchitectureSnapshot(
             }),
           )
         : undefined;
-    const languageByExtension = new Map<string, string>();
+    const manifestMappings: Array<Record<string, string[]>> = [];
     for (const provider of runtime.discovery.validated) {
       if (provider.diagnostic.status !== 'available' && provider.diagnostic.status !== 'degraded') continue;
-      if (provider.manifest.languages.length !== 1) continue;
-      const language = provider.manifest.languages[0]!.toLowerCase();
-      for (const ext of provider.manifest.extensions) languageByExtension.set(ext.toLowerCase(), language);
+      const byLanguage = provider.manifest.extensionsByLanguage;
+      if (byLanguage) {
+        manifestMappings.push(byLanguage);
+        continue;
+      }
+      const [onlyLanguage, ...otherLanguages] = provider.manifest.languages;
+      if (onlyLanguage && otherLanguages.length === 0) {
+        manifestMappings.push({
+          [onlyLanguage.toLowerCase()]: [...provider.manifest.extensions],
+        });
+        continue;
+      }
+      const inferred: Record<string, string[]> = {};
+      const declared = new Set(provider.manifest.languages.map((l) => l.toLowerCase()));
+      for (const ext of provider.manifest.extensions) {
+        const language = languageForExtension(ext);
+        if (!language || !declared.has(language)) continue;
+        (inferred[language] ??= []).push(ext.toLowerCase());
+      }
+      if (Object.keys(inferred).length > 0) manifestMappings.push(inferred);
     }
+    const languageByExtension = mergeLanguageExtensions(manifestMappings);
     const discovered = await discoverWorkspace(opts.projectRoot, {
       changedFiles: opts.changedFiles,
       refresh: opts.refreshDiscovery,
@@ -176,7 +229,7 @@ export async function buildArchitectureSnapshot(
         durationMs: Date.now() - startedAt,
       };
       return {
-        snapshotId: previous.snapshot_id,
+        snapshotId: previous.public_snapshot_id ?? previous.snapshot_id,
         status: previous.status === 'partial' ? 'partial' : 'ready',
         stats,
         degradedReasons: previous.degraded_reasons_json
@@ -185,9 +238,9 @@ export async function buildArchitectureSnapshot(
       };
     }
 
-    db.exec('PRAGMA wal_autocheckpoint = 0');
+    await writer.enqueue(() => db.exec('PRAGMA wal_autocheckpoint = 0'));
     bulkWal = true;
-    const createdBuilding = store.createBuilding({
+    const createdBuilding = await writer.enqueue(() => store.createBuilding({
       workspaceId,
       projectId: opts.projectId,
       manifestHash: discovered.manifestHash,
@@ -196,7 +249,7 @@ export async function buildArchitectureSnapshot(
       git: discovered.git,
       indexVersion: 1,
       snapshotId: opts.snapshotId,
-    });
+    }));
     snapshotId = createdBuilding.snapshotId;
     created = true;
 
@@ -224,7 +277,17 @@ export async function buildArchitectureSnapshot(
       reader,
     );
     const aliases = graph.tsconfigAliases;
-    const projectContextHash = sha256Hex(JSON.stringify(aliases));
+    const configDigest = discovered.files
+      .filter(
+        (f) =>
+          f.status === 'present' &&
+          /(?:^|\/)(?:package\.json|go\.mod|go\.sum|Cargo\.toml|compile_commands\.json|pom\.xml|build\.gradle(?:\.kts)?|[^/]+\.csproj)$/.test(
+            f.file,
+          ),
+      )
+      .map((f) => [f.file, f.blobHash])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    const projectContextHash = sha256Hex(JSON.stringify({ aliases, configDigest }));
     const prevFileStmt = prevCanReuse
       ? db.prepare(
           'SELECT blob_hash, language, file_status FROM snapshot_files WHERE snapshot_id = ? AND file_path = ?',
@@ -236,9 +299,134 @@ export async function buildArchitectureSnapshot(
       blobHash: f.blobHash,
       sizeBytes: f.sizeBytes,
     }));
+    const deletedFiles = previous
+      ? (
+          db
+            .prepare(
+              "SELECT file_path FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present'",
+            )
+            .all(previous.snapshot_id) as Array<{ file_path: string }>
+        )
+          .map((r) => r.file_path)
+          .filter((file) => !fileSet.has(file))
+      : [];
+
+    const changedSincePrevious = new Set<string>();
+    if (previous && prevCanReuse && previousFiles) {
+      for (const file of presentFiles) {
+        const prev = previousFiles.get(file.file);
+        if (!prev || prev.blobHash !== file.blobHash || prev.language !== file.language) {
+          changedSincePrevious.add(file.file);
+        }
+      }
+      for (const file of deletedFiles) changedSincePrevious.add(file);
+    }
+    const invalidatedConsumers = new Set<string>();
+    if (previous && changedSincePrevious.size > 0) {
+      const prevId = previous.snapshot_id;
+      const chunks = (items: string[]): string[][] => {
+        const out: string[][] = [];
+        for (let i = 0; i < items.length; i += 400) out.push(items.slice(i, i + 400));
+        return out;
+      };
+      const changedList = [...changedSincePrevious];
+      const targetKeys: string[] = [];
+      const changedNames = new Set<string>();
+      for (const keyChunk of chunks(changedList)) {
+        const rows = db
+          .prepare(
+            `SELECT stable_symbol_key, name, kind FROM symbols WHERE snapshot_id = ? AND file_path IN (${keyChunk.map(() => '?').join(',')})`,
+          )
+          .all(prevId, ...keyChunk) as Array<{ stable_symbol_key: string; name: string; kind: string }>;
+        for (const row of rows) {
+          targetKeys.push(row.stable_symbol_key);
+          if (row.kind !== 'module' && row.name) changedNames.add(row.name);
+        }
+      }
+      const specifiers = new Set<string>();
+      const addSpecifierVariants = (value: string): void => {
+        if (!value) return;
+        const normalized = value.replace(/\\/g, '/').replace(/^\.\//, '');
+        if (!normalized) return;
+        specifiers.add(value);
+        specifiers.add(normalized);
+        const withoutExt = normalized.replace(/\.[^/.]+$/, '');
+        if (withoutExt) specifiers.add(withoutExt);
+        const parts = normalized.split('/');
+        const base = parts[parts.length - 1] ?? normalized;
+        const baseWithoutExt = base.replace(/\.[^/.]+$/, '');
+        if (base) {
+          specifiers.add(base);
+          specifiers.add('./' + base);
+        }
+        if (baseWithoutExt) {
+          specifiers.add(baseWithoutExt);
+          specifiers.add('./' + baseWithoutExt);
+        }
+      };
+      for (const file of changedList) addSpecifierVariants(file);
+      const namesList = [...changedNames];
+      for (const keyChunk of chunks(targetKeys)) {
+        const rows = db
+          .prepare(
+            `SELECT DISTINCT fs.file_path AS from_file
+             FROM edges e
+             JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+             WHERE e.snapshot_id = ? AND e.to_symbol_key IN (${keyChunk.map(() => '?').join(',')})`,
+          )
+          .all(prevId, ...keyChunk) as Array<{ from_file: string }>;
+        for (const row of rows) invalidatedConsumers.add(row.from_file);
+      }
+      for (const nameChunk of chunks(namesList)) {
+        const rows = db
+          .prepare(
+            `SELECT DISTINCT from_file FROM unresolved_refs
+             WHERE snapshot_id = ? AND ref_name IN (${nameChunk.map(() => '?').join(',')})`,
+          )
+          .all(prevId, ...nameChunk) as Array<{ from_file: string }>;
+        for (const row of rows) invalidatedConsumers.add(row.from_file);
+      }
+      const specList = [...specifiers];
+      for (const specChunk of chunks(specList)) {
+        const rows = db
+          .prepare(
+            `SELECT DISTINCT from_file FROM unresolved_refs
+             WHERE snapshot_id = ? AND module_specifier IN (${specChunk.map(() => '?').join(',')})`,
+          )
+          .all(prevId, ...specChunk) as Array<{ from_file: string }>;
+        for (const row of rows) invalidatedConsumers.add(row.from_file);
+      }
+      const importEdges = db
+        .prepare(
+          `SELECT DISTINCT fs.file_path AS from_file, e.to_ref AS to_ref
+           FROM edges e
+           JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
+           WHERE e.snapshot_id = ? AND e.relation IN ('imports', 'loads-dynamically') AND e.to_ref IS NOT NULL`,
+        )
+        .all(prevId) as Array<{ from_file: string; to_ref: string }>;
+      for (const row of importEdges) {
+        if (specifiers.has(row.to_ref)) invalidatedConsumers.add(row.from_file);
+        else {
+          const normalized = row.to_ref.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\.[^/.]+$/, '');
+          for (const spec of specList) {
+            if (!spec.includes('/')) continue;
+            if (normalized.endsWith('/' + spec) || spec.endsWith('/' + normalized)) {
+              invalidatedConsumers.add(row.from_file);
+              break;
+            }
+          }
+        }
+      }
+      for (const file of changedSincePrevious) invalidatedConsumers.delete(file);
+      for (const file of [...invalidatedConsumers]) {
+        if (!fileSet.has(file)) invalidatedConsumers.delete(file);
+      }
+    }
 
     const pending: PendingFile[] = [];
     const pendingByProvider = new Map<string, { provider: ValidatedProvider; files: PendingFile[] }>();
+    const allReusedPaths: string[] = [];
+    const allReusedMtimes = new Map<string, number>();
     const CHUNK_SIZE = 25;
     const totalFiles = discovered.files.length;
     let completedFiles = 0;
@@ -246,8 +434,7 @@ export async function buildArchitectureSnapshot(
       opts.signal?.throwIfAborted();
       const chunk = discovered.files.slice(offset, offset + CHUNK_SIZE);
       const reusedPaths: string[] = [];
-      const reusedMtimes = new Map<string, number>();
-      store.transaction(() => {
+      await writer.enqueue(() => store.transaction(() => {
         for (const file of chunk) {
           if (file.status !== 'present') {
             store.writeDiscoveredFile(snapshotId, file);
@@ -267,7 +454,7 @@ export async function buildArchitectureSnapshot(
             completedFiles += 1;
             continue;
           }
-          if (prevCanReuse && prevFileStmt) {
+          if (prevCanReuse && prevFileStmt && !invalidatedConsumers.has(file.file)) {
             const prevRow = prevFileStmt.get(previous!.snapshot_id, file.file) as
               | { blob_hash?: string; language?: string | null; file_status?: string }
               | undefined;
@@ -278,7 +465,9 @@ export async function buildArchitectureSnapshot(
               prevRow.file_status === 'present'
             ) {
               reusedPaths.push(file.file);
-              if (file.mtimeMs !== undefined) reusedMtimes.set(file.file, file.mtimeMs);
+              if (file.mtimeMs !== undefined && file.mtimeMs !== previousFiles?.get(file.file)?.mtimeMs) {
+                allReusedMtimes.set(file.file, file.mtimeMs);
+              }
               stats.filesReused += 1;
               completedFiles += 1;
               continue;
@@ -296,14 +485,20 @@ export async function buildArchitectureSnapshot(
             configHash,
             language: file.language ?? 'unknown',
             projectContextHash,
-            workspaceContextHash: 'baseline',
+            workspaceContextHash:
+              provider && provider.manifest.analysisLevel !== 'syntax'
+                ? sha256Hex(JSON.stringify({ workspaceId }))
+                : sha256Hex(JSON.stringify({ cacheKind: 'syntax' })),
           });
-          const hit = opts.mode === 'full' ? null : cache.get(cacheKey);
+          const hit =
+            opts.mode === 'full' || invalidatedConsumers.has(file.file) ? null : cache.get(cacheKey);
           if (hit) {
             try {
               const parsed = JSON.parse(hit.payloadJson) as ProviderFileResult;
               if (parsed.file === file.file && parsed.contentHash === file.blobHash) {
                 const written = store.writeDiscoveredFile(snapshotId, file, parsed, providerMetaOf(provider));
+                cache.pin(cacheKey);
+                pinnedCacheKeys.add(cacheKey);
                 stats.cacheHits += 1;
                 stats.filesReused += 1;
                 stats.symbols += written.symbols;
@@ -328,13 +523,8 @@ export async function buildArchitectureSnapshot(
             group.files.push(entry);
           }
         }
-        if (reusedPaths.length > 0) {
-          const copied = store.copyFilesFromSnapshot(snapshotId, previous!.snapshot_id, reusedPaths, reusedMtimes);
-          stats.symbols += copied.symbols;
-          stats.edges += copied.edges;
-          stats.evidence += copied.evidence;
-        }
-      });
+        if (reusedPaths.length > 0) allReusedPaths.push(...reusedPaths);
+      }));
       opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
       await yieldEventLoop();
     }
@@ -355,26 +545,42 @@ export async function buildArchitectureSnapshot(
     const processBuiltin = async (entry: PendingFile): Promise<void> => {
       try {
         const content = await readFile(path.join(opts.projectRoot, entry.file.file), 'utf-8');
-        const parsed = parseBasicFile(entry.file.file, content, entry.file.blobHash, entry.file.language, {
-          fileSet,
-          aliases,
-        });
-        const written = store.writeDiscoveredFile(snapshotId, entry.file, parsed);
+        const parsed = validateProviderFileResult(
+          parseBasicFile(entry.file.file, content, entry.file.blobHash, entry.file.language, {
+            fileSet,
+            aliases,
+          }),
+          entry.file.file,
+          entry.file.blobHash,
+          { analysisLevel: 'syntax', origin: 'ast' },
+        );
+        const written = await writer.enqueue(() =>
+          store.writeDiscoveredFile(snapshotId, entry.file, parsed, {
+            id: BUILTIN_PROVIDER_ID,
+            version: BUILTIN_PROVIDER_VERSION,
+            analysisLevel: 'syntax',
+            origin: 'ast',
+          }),
+        );
         stats.filesParsed += 1;
         stats.symbols += written.symbols;
         stats.edges += written.edges;
         stats.evidence += written.evidence;
-        cache.set(
-          entry.cacheKey,
-          {
-            contentHash: entry.file.blobHash,
-            providerId: BUILTIN_PROVIDER_ID,
-            providerVersion: BUILTIN_PROVIDER_VERSION,
-            configHash,
-            language: entry.file.language ?? 'unknown',
-          },
-          JSON.stringify(parsed),
-        );
+        await writer.enqueue(() => {
+          cache.set(
+            entry.cacheKey,
+            {
+              contentHash: entry.file.blobHash,
+              providerId: BUILTIN_PROVIDER_ID,
+              providerVersion: BUILTIN_PROVIDER_VERSION,
+              configHash,
+              language: entry.file.language ?? 'unknown',
+            },
+            JSON.stringify(parsed),
+          );
+          cache.pin(entry.cacheKey);
+        });
+        pinnedCacheKeys.add(entry.cacheKey);
       } catch {
         stats.filesFailed += 1;
         store.writeDiscoveredFile(snapshotId, entry.file);
@@ -406,38 +612,193 @@ export async function buildArchitectureSnapshot(
         language: p.file.language ?? 'unknown',
         sizeBytes: p.file.sizeBytes,
       }));
-      const analyzed = await runtime.analyze(group.provider, inputs, workspaceFilesForProviders, opts.signal);
+      const analyzed = await runtime.analyze(group.provider, inputs, workspaceFilesForProviders, opts.signal, {
+        deleted: deletedFiles,
+        reset: opts.mode === 'full',
+      });
       for (const reason of analyzed.degraded) degraded.add(reason);
       const meta = providerMetaOf(group.provider);
+      const readyWrites: Array<{
+        entry: PendingFile;
+        parsed: ProviderFileResult;
+        writeMeta: ProviderWriteMeta | undefined;
+        providerMeta: { id: string; version: string; language: string; contentHash: string };
+      }> = [];
       for (const entry of group.files) {
         opts.signal?.throwIfAborted();
         const parsed = analyzed.results.get(entry.file.file);
         if (parsed) {
-          const written = store.writeDiscoveredFile(snapshotId, entry.file, parsed, meta);
-          stats.filesParsed += 1;
-          stats.symbols += written.symbols;
-          stats.edges += written.edges;
-          stats.evidence += written.evidence;
-          completedFiles += 1;
-          if (parsed.status === 'partial' || parsed.truncated) providerPartial += 1;
-          cache.set(
-            entry.cacheKey,
-            {
-              contentHash: entry.file.blobHash,
-              providerId: group.provider.manifest.id,
-              providerVersion: group.provider.packageVersion,
-              configHash,
+          readyWrites.push({
+            entry,
+            parsed,
+            writeMeta: meta,
+            providerMeta: {
+              id: group.provider.manifest.id,
+              version: group.provider.packageVersion,
               language: entry.file.language ?? 'unknown',
+              contentHash: entry.file.blobHash,
             },
-            JSON.stringify(parsed),
-          );
+          });
         } else {
           degraded.add(`provider-failed:${group.provider.manifest.id}`);
-          await processBuiltin(entry);
+          let fallbackParsed: ProviderFileResult | undefined;
+          let fallbackProvider: ValidatedProvider | undefined;
+          const language = entry.file.language;
+          const extension = path.posix.extname(entry.file.file).toLowerCase();
+          const input = inputs[group.files.indexOf(entry)];
+          if (runtime && language && input) {
+            for (const candidate of runtime.candidatesForLanguage(language, extension)) {
+              if (candidate.manifest.id === group.provider.manifest.id) continue;
+              const alt = await runtime.analyze(candidate, [input], workspaceFilesForProviders, opts.signal, {
+                deleted: deletedFiles,
+                reset: opts.mode === 'full',
+              });
+              for (const reason of alt.degraded) degraded.add(reason);
+              const altResult = alt.results.get(entry.file.file);
+              if (altResult) {
+                fallbackParsed = altResult;
+                fallbackProvider = candidate;
+                break;
+              }
+            }
+          }
+          if (fallbackParsed && fallbackProvider) {
+            readyWrites.push({
+              entry,
+              parsed: fallbackParsed,
+              writeMeta: providerMetaOf(fallbackProvider),
+              providerMeta: {
+                id: fallbackProvider.manifest.id,
+                version: fallbackProvider.packageVersion,
+                language: entry.file.language ?? 'unknown',
+                contentHash: entry.file.blobHash,
+              },
+            });
+          } else {
+            await processBuiltin(entry);
+          }
         }
         opts.onProgress?.({ stage: 'parse', processed: completedFiles, total: totalFiles });
         peakRss = Math.max(peakRss, process.memoryUsage().rss);
       }
+      if (readyWrites.length > 0) {
+        await writer.enqueue(() =>
+          store.transaction(() => {
+            for (const item of readyWrites) {
+              const written = store.writeDiscoveredFile(snapshotId, item.entry.file, item.parsed, item.writeMeta);
+              stats.filesParsed += 1;
+              stats.symbols += written.symbols;
+              stats.edges += written.edges;
+              stats.evidence += written.evidence;
+              completedFiles += 1;
+              if (item.parsed.status === 'partial' || item.parsed.truncated) providerPartial += 1;
+              cache.set(
+                item.entry.cacheKey,
+                {
+                  contentHash: item.providerMeta.contentHash,
+                  providerId: item.providerMeta.id,
+                  providerVersion: item.providerMeta.version,
+                  configHash,
+                  language: item.providerMeta.language,
+                },
+                JSON.stringify(item.parsed),
+              );
+              cache.pin(item.entry.cacheKey);
+              pinnedCacheKeys.add(item.entry.cacheKey);
+            }
+          }),
+        );
+      }
+    }
+
+
+    if (previous) {
+      const prevId = previous.snapshot_id;
+      const prevRows = db
+        .prepare("SELECT file_path, blob_hash FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present'")
+        .all(prevId) as Array<{ file_path: string; blob_hash: string }>;
+      const prevHashByFile = new Map(prevRows.map((r) => [r.file_path, r.blob_hash]));
+      const currentHashByFile = new Map(presentFiles.map((f) => [f.file, f.blobHash]));
+      const removedByHash = new Map<string, string[]>();
+      for (const row of prevRows) {
+        if (currentHashByFile.has(row.file_path)) continue;
+        const list = removedByHash.get(row.blob_hash) ?? [];
+        list.push(row.file_path);
+        removedByHash.set(row.blob_hash, list);
+      }
+      const renamedFrom = new Map<string, string>();
+      for (const file of presentFiles) {
+        if (prevHashByFile.has(file.file)) continue;
+        const candidates = removedByHash.get(file.blobHash);
+        if (candidates && candidates.length > 0) {
+          renamedFrom.set(file.file, candidates.shift()!);
+        }
+      }
+      const symbolMapFor = (sid: string, filePath: string): Map<string, string> => {
+        const rows = db
+          .prepare(
+            'SELECT name, qualified_name, kind, signature FROM symbols WHERE snapshot_id = ? AND file_path = ?',
+          )
+          .all(sid, filePath) as Array<{
+          name: string;
+          qualified_name: string | null;
+          kind: string;
+          signature: string | null;
+        }>;
+        const map = new Map<string, string>();
+        for (const row of rows) {
+          map.set(`${row.kind}:${row.qualified_name ?? row.name}`, row.signature ?? '');
+        }
+        return map;
+      };
+      const diffNames = (oldMap: Map<string, string>, newMap: Map<string, string>) => {
+        const added: string[] = [];
+        const removed: string[] = [];
+        const modifiedNames: string[] = [];
+        for (const [key, value] of newMap) {
+          if (!oldMap.has(key)) added.push(key);
+          else if (oldMap.get(key) !== value) modifiedNames.push(key);
+        }
+        for (const key of oldMap.keys()) {
+          if (!newMap.has(key)) removed.push(key);
+        }
+        const nameOf = (key: string): string => key.slice(key.indexOf(':') + 1).split('.').pop() || key;
+        return { added, removed, modifiedNames, changedNames: [...added, ...removed, ...modifiedNames].map(nameOf) };
+      };
+      await writer.enqueue(() => {
+        for (const file of presentFiles) {
+          const oldHash = prevHashByFile.get(file.file);
+          if (oldHash === file.blobHash && !renamedFrom.has(file.file)) continue;
+          const renamedOldPath = renamedFrom.get(file.file);
+          const oldPath = renamedOldPath ?? file.file;
+          const oldMap = prevHashByFile.has(oldPath) ? symbolMapFor(prevId, oldPath) : new Map<string, string>();
+          const newMap = symbolMapFor(snapshotId, file.file);
+          const diff = diffNames(oldMap, newMap);
+          const kind: 'added' | 'modified' | 'deleted' | 'renamed' = renamedOldPath
+            ? 'renamed'
+            : oldHash === undefined
+              ? 'added'
+              : 'modified';
+          const changed = renamedOldPath
+            ? [...new Set([...diff.changedNames, ...newMap.keys()].map((n) => n.split(':').pop()!.split('.').pop() || n))]
+            : diff.changedNames;
+          store.writeDefinitionDeltas(
+            snapshotId,
+            file.file,
+            renamedOldPath ? prevHashByFile.get(renamedOldPath) ?? null : oldHash ?? null,
+            file.blobHash,
+            changed,
+            kind,
+          );
+        }
+        for (const [oldPath, oldHash] of prevHashByFile) {
+          if (currentHashByFile.has(oldPath)) continue;
+          if ([...renamedFrom.values()].includes(oldPath)) continue;
+          const oldMap = symbolMapFor(prevId, oldPath);
+          const names = [...oldMap.keys()].map((key) => key.slice(key.indexOf(':') + 1).split('.').pop() || key);
+          store.writeDefinitionDeltas(snapshotId, oldPath, oldHash, null, names, 'deleted');
+        }
+      });
     }
 
     if (discovered.truncated) degraded.add('file-limit');
@@ -498,28 +859,63 @@ export async function buildArchitectureSnapshot(
       rows.sort((a, b) => a.filePath.localeCompare(b.filePath));
       workspaceChanges = { workspaceId, baselineSnapshotId: baseline?.snapshot_id ?? null, rows };
     }
-    const published = store.publish(snapshotId, status, stats, degradedReasons, discovered.git, workspaceChanges);
-    if (!published) throw new Error('snapshot publish failed (status changed)');
-    store.applyRetention(2);
-    cache.prune(opts.settings.cache.analysisMaxBytes);
+    await writer.enqueue(() =>
+      store.transaction(() => {
+        let dataSnapshotId = snapshotId;
+        if (previous && prevCanReuse && allReusedPaths.length > 0) {
+          const merged = store.mergeSnapshotIntoStorage(
+            snapshotId,
+            previous.snapshot_id,
+            allReusedPaths,
+            allReusedMtimes,
+          );
+          dataSnapshotId = previous.snapshot_id;
+          store.resolveTargetRanges(dataSnapshotId);
+          store.pruneStaleResolvedEdges(dataSnapshotId, merged.removedSymbolKeys);
+          const totals = store.snapshotDataCounts(dataSnapshotId);
+          stats.symbols = totals.symbols;
+          stats.edges = totals.edges;
+          stats.evidence = totals.evidence;
+        } else {
+          store.resolveTargetRanges(snapshotId);
+          store.pruneStaleResolvedEdges(snapshotId);
+        }
+        const ok = store.publish(snapshotId, status, stats, degradedReasons, discovered.git, workspaceChanges);
+        if (!ok) throw new Error('snapshot publish failed (status changed)');
+        store.applyRetention(2);
+        for (const key of pinnedCacheKeys) cache.unpin(key);
+        cache.prune(opts.settings.cache.analysisMaxBytes);
+        return ok;
+      }),
+    );
     return { snapshotId, status, stats, degradedReasons };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const reason = opts.signal?.aborted ? 'cancelled' : message;
     if (created && snapshotId) {
       try {
-        store.fail(snapshotId, reason);
+        await writer.enqueue(() => store.fail(snapshotId, reason));
       } catch {
         /* best-effort */
       }
     }
     throw err;
   } finally {
-    await runtime?.close().catch(() => undefined);
+    if (pinnedCacheKeys.size > 0) {
+      await writer
+        .enqueue(() => {
+          for (const key of pinnedCacheKeys) cache.unpin(key);
+        })
+        .catch(() => undefined);
+    }
+    if (releaseRuntime) releaseRuntime();
+    else await runtime?.close().catch(() => undefined);
     if (bulkWal) {
       try {
-        db.exec('PRAGMA wal_autocheckpoint = 1000');
-        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        await writer.enqueue(() => {
+          db.exec('PRAGMA wal_autocheckpoint = 1000');
+          db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+        });
       } catch {
         /* 缓存库 checkpoint 失败不拦结果，下次提交自会再试 */
       }

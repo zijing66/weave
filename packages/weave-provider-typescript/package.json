@@ -13,7 +13,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": false,
   "publishConfig": {
@@ -42,7 +43,7 @@
     "provider": {
       "schemaVersion": 1,
       "id": "typescript",
-      "protocolVersion": 1,
+      "protocolVersion": 2,
       "engines": {
         "weave": ">=0.1.21",
         "node": ">=22.5.0"
@@ -77,17 +78,30 @@
         ],
         "incremental": true,
         "workspaceIsolation": true,
-        "workspaceIndex": true
+        "workspaceIndex": true,
+        "workspaceManifest": true,
+        "statefulness": "workspace-stateful"
       },
       "entry": "./dist/provider.js",
+      "runtime": {
+        "nodeArgs": [
+          "--max-old-space-size=2048"
+        ]
+      },
       "requires": {
         "externalBins": []
       },
       "limits": {
         "maxFileBytes": 2097152,
-        "maxFilesPerRequest": 200
+        "maxFilesPerRequest": 200,
+        "maxBytesPerRequest": 4194304,
+        "maxResponseBytes": 33554432,
+        "maxSymbolsPerFile": 5000,
+        "maxEdgesPerFile": 10000
       },
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "role": "semantic",
+      "lifecycle": "stable"
     }
   }
 }

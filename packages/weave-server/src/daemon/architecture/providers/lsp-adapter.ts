@@ -109,6 +109,10 @@ export class LspClient {
             documentSymbol: { hierarchicalDocumentSymbolSupport: true },
             references: { dynamicRegistration: false },
             definition: { dynamicRegistration: false },
+            implementation: { dynamicRegistration: false },
+            typeDefinition: { dynamicRegistration: false },
+            typeHierarchy: { dynamicRegistration: false },
+            callHierarchy: { dynamicRegistration: false },
           },
           workspace: { symbol: { dynamicRegistration: false } },
         },
@@ -209,6 +213,13 @@ export class LspClient {
 
   private protocolError(message: string): void {
     this.stderrTail = `${this.stderrTail}\n${message}`.slice(-4096);
+    try {
+      this.child?.kill();
+    } catch {
+      /* ignore */
+    }
+    this.child = null;
+    this.onExit(`lsp-protocol-error:${message}`);
   }
 
   private onExit(reason: string): void {
@@ -409,7 +420,10 @@ export class LspProviderHost {
     const caps = this.capabilities;
     const features: string[] = [];
     if (caps.documentSymbolProvider) features.push('symbols');
-    if (caps.referencesProvider || caps.definitionProvider) features.push('references');
+    if (caps.referencesProvider || caps.definitionProvider || caps.typeDefinitionProvider) features.push('references');
+    if (caps.implementationProvider) features.push('implements');
+    if (caps.callHierarchyProvider) features.push('calls');
+    if (caps.typeHierarchyProvider) features.push('extends');
     if (caps.diagnosticProvider) features.push('diagnostics');
     const available = features.includes('symbols');
     return {
@@ -516,11 +530,14 @@ export class LspProviderHost {
               span: { startLine, startColumn, endLine, endColumn },
               signature: s.detail,
               identityQuality: 'lsp-symbol',
+              origin: 'lsp',
+              analysisLevel: 'static-semantic',
             };
           });
           if (this.capabilities.referencesProvider) {
             const seen = new Set<string>();
-            for (const sym of symbols.slice(0, 30)) {
+            const referenceSymbolLimit = Math.min(symbols.length, 100);
+            for (const sym of symbols.slice(0, referenceSymbolLimit)) {
               if (signal?.aborted) throw new Error('request-cancelled');
               const refs = await this.client.request(
                 'textDocument/references',
@@ -551,7 +568,20 @@ export class LspProviderHost {
                   relation: 'references',
                   from: { file: rel, symbolKey: sym.key },
                   to: target ? { file: target } : { ref: l.uri },
-                  resolution: target ? 'resolved' : 'external',
+                  resolution: target ? 'unresolved' : 'external',
+                  resolutionStatus: target ? 'partially-resolved' : 'unresolved',
+                  confidence: target ? 0.7 : 0.5,
+                  origin: 'lsp',
+                  analysisLevel: 'static-semantic',
+                  metadata: {
+                    targetUri: l.uri,
+                    targetRange: {
+                      startLine: Math.max(1, range.start.line + 1),
+                      startColumn: Math.max(0, range.start.character),
+                      endLine: Math.max(1, range.end.line + 1),
+                      endColumn: Math.max(0, range.end.character),
+                    },
+                  },
                   evidence: { file: rel, line: sym.span.startLine, column: sym.span.startColumn },
                 });
               }
@@ -561,11 +591,152 @@ export class LspProviderHost {
               }
             }
           }
+          if (
+            !truncated &&
+            (this.capabilities.implementationProvider ||
+              this.capabilities.callHierarchyProvider ||
+              this.capabilities.typeHierarchyProvider ||
+              this.capabilities.typeDefinitionProvider)
+          ) {
+            const seen = new Set<string>();
+            const semanticSymbolLimit = Math.min(symbols.length, 50);
+            const pushLocationEdge = (
+              sym: ProviderSymbol,
+              relation: ProviderEdge['relation'],
+              targetUri: string,
+              range: LspRange,
+              confidence: number,
+              metadata: Record<string, unknown> = {},
+            ): void => {
+              const target = uriToProjectPath(targetUri, path.resolve(this.opts.workspaceRoot));
+              if (!target) return;
+              if (target === rel && Math.max(1, range.start.line + 1) === sym.span.startLine) return;
+              const dedupe = `${sym.key}|${relation}|${target}|${range.start.line}:${range.start.character}`;
+              if (seen.has(dedupe)) return;
+              seen.add(dedupe);
+              if (edges.length >= maxEdges) {
+                truncated = true;
+                return;
+              }
+              edges.push({
+                relation,
+                from: { file: rel, symbolKey: sym.key },
+                to: { file: target },
+                resolution: 'unresolved',
+                resolutionStatus: 'partially-resolved',
+                confidence,
+                origin: 'lsp',
+                analysisLevel: 'static-semantic',
+                metadata: {
+                  targetUri,
+                  targetRange: {
+                    startLine: Math.max(1, range.start.line + 1),
+                    startColumn: Math.max(0, range.start.character),
+                    endLine: Math.max(1, range.end.line + 1),
+                    endColumn: Math.max(0, range.end.character),
+                  },
+                  ...metadata,
+                },
+                evidence: { file: rel, line: sym.span.startLine, column: sym.span.startColumn },
+              });
+            };
+            const optionalRequest = async (
+              method: string,
+              requestParams: Record<string, unknown>,
+            ): Promise<unknown> => {
+              try {
+                return await this.client.request(method, requestParams, timeoutMs, signal);
+              } catch (err) {
+                if (signal?.aborted) throw err;
+                return null;
+              }
+            };
+            const targetLocationOf = (item: Record<string, unknown>): { uri: string; range: LspRange } | null => {
+              const targetUri = item.targetUri ?? item.uri;
+              const targetRange = asRange(item.targetSelectionRange ?? item.targetRange ?? item.selectionRange ?? item.range);
+              if (typeof targetUri !== 'string' || !targetRange) return null;
+              return { uri: targetUri, range: targetRange };
+            };
+            for (const sym of symbols.slice(0, semanticSymbolLimit)) {
+              if (signal?.aborted) throw new Error('request-cancelled');
+              if (edges.length >= maxEdges) {
+                truncated = true;
+                break;
+              }
+              const position = { line: sym.span.startLine - 1, character: sym.span.startColumn };
+              if (this.capabilities.implementationProvider) {
+                const result = await optionalRequest('textDocument/implementation', {
+                  textDocument: { uri },
+                  position,
+                });
+                if (Array.isArray(result)) {
+                  for (const item of result) {
+                    if (!item || typeof item !== 'object') continue;
+                    const loc = targetLocationOf(item as Record<string, unknown>);
+                    if (loc) pushLocationEdge(sym, 'implements', loc.uri, loc.range, 0.8, { lspMethod: 'implementation' });
+                  }
+                }
+              }
+              if (this.capabilities.typeDefinitionProvider) {
+                const result = await optionalRequest('textDocument/typeDefinition', {
+                  textDocument: { uri },
+                  position,
+                });
+                if (Array.isArray(result)) {
+                  for (const item of result) {
+                    if (!item || typeof item !== 'object') continue;
+                    const loc = targetLocationOf(item as Record<string, unknown>);
+                    if (loc) pushLocationEdge(sym, 'references', loc.uri, loc.range, 0.7, { lspMethod: 'typeDefinition' });
+                  }
+                }
+              }
+              if (this.capabilities.typeHierarchyProvider) {
+                const prepared = await optionalRequest('textDocument/prepareTypeHierarchy', {
+                  textDocument: { uri },
+                  position,
+                });
+                if (Array.isArray(prepared)) {
+                  for (const item of prepared) {
+                    if (!item || typeof item !== 'object') continue;
+                    const supers = await optionalRequest('typeHierarchy/supertypes', { item });
+                    if (!Array.isArray(supers)) continue;
+                    for (const sup of supers) {
+                      if (!sup || typeof sup !== 'object') continue;
+                      const loc = targetLocationOf(sup as Record<string, unknown>);
+                      if (loc) pushLocationEdge(sym, 'extends', loc.uri, loc.range, 0.8, { lspMethod: 'typeHierarchy' });
+                    }
+                  }
+                }
+              }
+              if (this.capabilities.callHierarchyProvider) {
+                const prepared = await optionalRequest('textDocument/prepareCallHierarchy', {
+                  textDocument: { uri },
+                  position,
+                });
+                if (Array.isArray(prepared)) {
+                  for (const item of prepared) {
+                    if (!item || typeof item !== 'object') continue;
+                    const outgoing = await optionalRequest('callHierarchy/outgoingCalls', { item });
+                    if (!Array.isArray(outgoing)) continue;
+                    for (const entry of outgoing) {
+                      if (!entry || typeof entry !== 'object') continue;
+                      const to = (entry as { to?: unknown }).to;
+                      if (!to || typeof to !== 'object') continue;
+                      const loc = targetLocationOf(to as Record<string, unknown>);
+                      if (loc) pushLocationEdge(sym, 'calls', loc.uri, loc.range, 0.8, { lspMethod: 'callHierarchy' });
+                    }
+                  }
+                }
+              }
+            }
+          }
           out.push({
             file: rel,
             contentHash,
             language,
             status: 'ok',
+            analysisLevel: 'static-semantic',
+            origin: 'lsp',
             symbols,
             edges,
             ...(truncated ? { truncated: true } : {}),

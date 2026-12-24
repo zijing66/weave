@@ -19,6 +19,7 @@ import { healthMetrics } from '../workspaces/compare.js';
 import { runArchitectureCheck } from '../rules/engine.js';
 import { buildGraphBootstrap, buildGraphExpand, buildGraphPatch, type GraphBootstrapResponse, type GraphExpandResponse, type GraphPatchResponse } from '../graph-query.js';
 import { ArchitectureError } from '../service-errors.js';
+import type { ArchitectureQueryJob, OverviewWorkerResult } from './query-worker.js';
 
 const ZERO_STATS: SnapshotStats = {
   filesDiscovered: 0,
@@ -91,7 +92,6 @@ export interface QueryOpsContext {
   openEntry(projectId: number): Promise<{ project: ProjectRow; entry: ProjectEntry }>;
   resolveWorkspace(project: ProjectRow, entry: ProjectEntry, ref: string | null | undefined): WorkspaceInfo;
   workspaceRoot(project: ProjectRow, info: WorkspaceInfo): string;
-  lazyMaybe(project: ProjectRow, entry: ProjectEntry, workspaceId: string, workspaceRoot: string): Promise<void>;
   inflightOf(entry: ProjectEntry, workspaceId: string): { snapshotId: string; progress: { stage: string; processed: number; total: number; startedAt: number; lastEmitAt: number } } | null;
   isStale(
     project: ProjectRow,
@@ -102,6 +102,7 @@ export interface QueryOpsContext {
   ): Promise<boolean>;
   requireSnapshot(projectId: number, snapshotId: string, entry: ProjectEntry): SnapshotRow;
   settings(): ArchitectureSettings;
+  runQuery<T>(job: ArchitectureQueryJob): Promise<T | null>;
 }
 
 export class QueryOps {
@@ -118,13 +119,13 @@ export class QueryOps {
   async getSnapshot(projectId: number, snapshotId: string): Promise<Record<string, unknown>> {
     const { entry } = await this.ctx.openEntry(projectId);
     const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return { snapshot: snapshotSummary(snapshot), counts: snapshotCounts(entry.db, snapshotId) };
+    return { snapshot: snapshotSummary(snapshot), counts: snapshotCounts(entry.db, snapshot.snapshot_id) };
   }
 
   async snapshotFiles(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { entry } = await this.ctx.openEntry(projectId);
-    this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotFiles(entry.db, snapshotId, {
+    const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return listSnapshotFiles(entry.db, snapshot.snapshot_id, {
       status: raw.status ?? undefined,
       limit: clampLimit(raw.limit),
       cursor: raw.cursor ?? null,
@@ -133,8 +134,8 @@ export class QueryOps {
 
   async snapshotSymbols(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { entry } = await this.ctx.openEntry(projectId);
-    this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotSymbols(entry.db, snapshotId, {
+    const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return listSnapshotSymbols(entry.db, snapshot.snapshot_id, {
       file: raw.file ?? undefined,
       limit: clampLimit(raw.limit),
       cursor: raw.cursor ?? null,
@@ -143,8 +144,8 @@ export class QueryOps {
 
   async snapshotEdges(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { entry } = await this.ctx.openEntry(projectId);
-    this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotEdges(entry.db, snapshotId, {
+    const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
+    return listSnapshotEdges(entry.db, snapshot.snapshot_id, {
       from: raw.from ?? undefined,
       to: raw.to ?? undefined,
       relation: raw.relation ?? undefined,
@@ -157,56 +158,93 @@ export class QueryOps {
   async graphBootstrap(projectId: number, raw: Record<string, string | null>): Promise<GraphBootstrapResponse> {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
-    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
     const limit = raw.limit === null || raw.limit === undefined ? 200 : Number(raw.limit);
     if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
     const active = entry.store.activeSnapshot(info.workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
-    return buildGraphBootstrap(entry.db, active?.snapshot_id ?? null, modules, {
+    const opts = {
       workspaceId: info.workspaceId,
       relations: raw.relations ?? undefined,
       limit,
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.ctx.runQuery<GraphBootstrapResponse>({
+      kind: 'graph-bootstrap',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active?.snapshot_id ?? null,
+      modules,
+      opts,
     });
+    const result = remote ?? buildGraphBootstrap(entry.db, active?.snapshot_id ?? null, modules, opts);
+    if (active && result.snapshotId === active.snapshot_id) {
+      result.snapshotId = active.public_snapshot_id ?? active.snapshot_id;
+    }
+    return result;
   }
 
   async graphExpand(projectId: number, raw: Record<string, string | null>): Promise<GraphExpandResponse> {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
-    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
     const nodeId = raw.nodeId?.trim();
     if (!nodeId) throw new ArchitectureError('invalid-input', 400, 'nodeId is required');
-    const direction = raw.direction === null || raw.direction === undefined ? 'both' : raw.direction;
-    if (direction !== 'in' && direction !== 'out' && direction !== 'both') {
+    const rawDirection = raw.direction === null || raw.direction === undefined ? 'both' : raw.direction;
+    if (rawDirection !== 'in' && rawDirection !== 'out' && rawDirection !== 'both') {
       throw new ArchitectureError('invalid-input', 400, 'direction must be in, out, or both');
     }
+    const direction: 'in' | 'out' | 'both' = rawDirection;
     const limit = raw.limit === null || raw.limit === undefined ? 100 : Number(raw.limit);
     if (!Number.isInteger(limit) || limit <= 0) throw new ArchitectureError('invalid-input', 400, 'limit must be a positive integer');
     const active = entry.store.activeSnapshot(info.workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
-    return buildGraphExpand(entry.db, active?.snapshot_id ?? null, modules, {
+    const opts = {
       workspaceId: info.workspaceId,
       nodeId,
       direction,
       relations: raw.relations ?? undefined,
       limit,
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.ctx.runQuery<GraphExpandResponse>({
+      kind: 'graph-expand',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active?.snapshot_id ?? null,
+      modules,
+      opts,
     });
+    const result = remote ?? buildGraphExpand(entry.db, active?.snapshot_id ?? null, modules, opts);
+    if (active && result.snapshotId === active.snapshot_id) {
+      result.snapshotId = active.public_snapshot_id ?? active.snapshot_id;
+    }
+    return result;
   }
 
   async graphPatch(projectId: number, raw: Record<string, string | null>): Promise<GraphPatchResponse> {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const info = this.ctx.resolveWorkspace(project, entry, raw.workspaceId);
-    await this.ctx.lazyMaybe(project, entry, info.workspaceId, this.ctx.workspaceRoot(project, info));
     const baseProjectionId = raw.baseProjectionId?.trim();
     if (!baseProjectionId) throw new ArchitectureError('invalid-input', 400, 'baseProjectionId is required');
     const active = entry.store.activeSnapshot(info.workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
-    return buildGraphPatch(entry.db, active?.snapshot_id ?? null, modules, {
+    const opts = {
       workspaceId: info.workspaceId,
       baseProjectionId,
       relations: raw.relations ?? undefined,
+    };
+    const remote = await this.ctx.runQuery<GraphPatchResponse>({
+      kind: 'graph-patch',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active?.snapshot_id ?? null,
+      modules,
+      opts,
     });
+    if (remote) return remote;
+    return buildGraphPatch(entry.db, active?.snapshot_id ?? null, modules, opts);
   }
 
   async status(projectId: number, opts: { workspaceId?: string; lazy?: boolean } = {}): Promise<Record<string, unknown>> {
@@ -214,7 +252,6 @@ export class QueryOps {
     const info = this.ctx.resolveWorkspace(project, entry, opts.workspaceId);
     const workspaceId = info.workspaceId;
     const root = this.ctx.workspaceRoot(project, info);
-    if (opts.lazy !== false) await this.ctx.lazyMaybe(project, entry, workspaceId, root);
     const active = entry.store.activeSnapshot(workspaceId);
     const inflight = this.ctx.inflightOf(entry, workspaceId);
     const building = inflight ? null : entry.store.buildingSnapshot(workspaceId);
@@ -249,7 +286,7 @@ export class QueryOps {
         state,
         stage: inflight?.progress.stage ?? (building ? 'discover' : null),
         progress: inflight ? progressView(inflight.progress) : null,
-        activeSnapshotId: active?.snapshot_id ?? null,
+        activeSnapshotId: active ? (active.public_snapshot_id ?? active.snapshot_id) : null,
         buildingSnapshotId: inflight?.snapshotId ?? building?.snapshot_id ?? null,
         status: active?.status ?? building?.status ?? latest?.status ?? null,
         stale,
@@ -283,49 +320,76 @@ export class QueryOps {
     const info = this.ctx.resolveWorkspace(project, entry, opts.workspaceId);
     const workspaceId = info.workspaceId;
     const root = this.ctx.workspaceRoot(project, info);
-    if (opts.lazy !== false) await this.ctx.lazyMaybe(project, entry, workspaceId, root);
     const active = entry.store.activeSnapshot(workspaceId);
     const inflight = this.ctx.inflightOf(entry, workspaceId);
     const stale = await this.ctx.isStale(project, entry, active, workspaceId, root);
-    const counts = active ? snapshotCounts(entry.db, active.snapshot_id) : null;
-    const languages = active
-      ? (
-          entry.db
-            .prepare(
-              "SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language",
-            )
-            .all(active.snapshot_id) as { language: string; n: number }[]
-        ).map((r) => ({ language: r.language, files: Number(r.n) }))
-      : [];
     const warnings = architectureLocationWarnings(project.path, entry.paths);
     const discovery = await discoverProviders(this.ctx.settings().providers);
     const approvedModules = (await entry.knowledge.listModules('approved')).items;
     const approvedRules = (await entry.knowledge.listRules({ status: 'approved' })).items;
     const approvedContracts = (await entry.knowledge.listContracts('approved')).items;
     const pendingProposals = entry.knowledge.listProposals({ decision: 'pending' }).items.length;
-    const metrics = healthMetrics(
-      entry.db,
-      active?.snapshot_id ?? null,
-      { modules: approvedModules, rules: approvedRules, contracts: approvedContracts },
-      project.path,
-    );
+    let counts: ReturnType<typeof snapshotCounts> | null = null;
+    let languages: Array<{ language: string; files: number }> = [];
+    let metrics: ReturnType<typeof healthMetrics> | null = null;
+    let ruleViolationCount: number | null = null;
+    let criticalViolations: number | null = null;
+    const evaluatedRules = active !== null && approvedRules.length > 0;
+    if (active) {
+      const remote = await this.ctx.runQuery<OverviewWorkerResult>({
+        kind: 'overview',
+        dbPath: entry.dbPath,
+        projectId,
+        projectRoot: project.path,
+        workspaceId,
+        active,
+        modules: approvedModules,
+        rules: approvedRules,
+        contracts: approvedContracts,
+      });
+      if (remote) {
+        counts = remote.counts;
+        languages = remote.languages;
+        metrics = remote.metrics;
+        ruleViolationCount = remote.ruleViolationCount;
+        criticalViolations = remote.criticalViolations;
+      } else {
+        counts = snapshotCounts(entry.db, active.snapshot_id);
+        languages = (
+          entry.db
+            .prepare(
+              "SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language",
+            )
+            .all(active.snapshot_id) as { language: string; n: number }[]
+        ).map((r) => ({ language: r.language, files: Number(r.n) }));
+        metrics = healthMetrics(
+          entry.db,
+          active.snapshot_id,
+          { modules: approvedModules, rules: approvedRules, contracts: approvedContracts },
+          project.path,
+        );
+        const check =
+          approvedRules.length > 0
+            ? await runArchitectureCheck(entry.knowledge, entry.db, projectId, project.path, active.snapshot_id, {
+                workspaceId,
+                includeObservations: false,
+              })
+            : null;
+        ruleViolationCount = check?.violations.length ?? 0;
+        criticalViolations = check ? check.violations.filter((v) => v.severity === 'critical').length : 0;
+      }
+    } else {
+      metrics = healthMetrics(entry.db, null, { modules: approvedModules, rules: approvedRules, contracts: approvedContracts }, project.path);
+    }
+    const resolvedMetrics = metrics ?? [];
     const metricValue = (id: string): number | null => {
-      const metric = metrics.find((item) => item.id === id);
+      const metric = resolvedMetrics.find((item) => item.id === id);
       return typeof metric?.value === 'number' ? metric.value : null;
     };
     const forbiddenCount = metricValue('forbidden-dependency');
     const contractCount = metricValue('contract-violation');
     const violationsBase = forbiddenCount === null && contractCount === null ? null : (forbiddenCount ?? 0) + (contractCount ?? 0);
-    const check =
-      active && approvedRules.length > 0
-        ? await runArchitectureCheck(entry.knowledge, entry.db, projectId, project.path, active.snapshot_id, {
-            workspaceId,
-            includeObservations: false,
-          })
-        : null;
-    const ruleViolationCount = active ? (check?.violations.length ?? 0) : null;
     const violationCount = active ? (ruleViolationCount ?? 0) + (violationsBase ?? 0) : null;
-    const criticalViolations = active ? (check?.violations.filter((v) => v.severity === 'critical').length ?? 0) : null;
     const staleKnowledge = metricValue('knowledge-staleness');
     return {
       projectId,
@@ -335,7 +399,7 @@ export class QueryOps {
       progress: inflight ? progressView(inflight.progress) : null,
       baseline: active
         ? {
-            snapshotId: active.snapshot_id,
+            snapshotId: active.public_snapshot_id ?? active.snapshot_id,
             status: active.status,
             createdAt: active.created_at,
             completedAt: active.completed_at,
@@ -367,7 +431,7 @@ export class QueryOps {
         approvedRules: approvedRules.length,
         staleKnowledge: staleKnowledge ?? 0,
       },
-      rulesEvaluatedAt: check ? new Date().toISOString() : null,
+      rulesEvaluatedAt: evaluatedRules ? new Date().toISOString() : null,
       warnings,
     };
   }

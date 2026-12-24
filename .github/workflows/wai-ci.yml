@@ -1,0 +1,60 @@
+name: wai-ci
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  typecheck-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npx tsc -b
+      - run: npx tsc -p packages/weave-server/web/tsconfig.json --noEmit
+      - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-cleanup-guard.test.ts
+      - run: npx vitest run --maxWorkers=1 --dir packages/weave-cli src/__tests__/architecture-providers-cli.test.ts
+      - run: node scripts/check-licenses.mjs
+
+  privacy-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/privacy-scan.mjs --staged
+
+  provider-release-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node scripts/check-wai-grammar.mjs --provider packages/weave-provider-tree-sitter-python --json
+      - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-python --fixtures packages/weave-provider-tree-sitter-python/fixtures --json
+      - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-go --fixtures packages/weave-provider-tree-sitter-go/fixtures --json
+      - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-typescript --fixtures packages/weave-provider-tree-sitter-typescript/fixtures --json
+      - run: node scripts/release-provider.mjs packages/weave-provider-tree-sitter-go --dry-run

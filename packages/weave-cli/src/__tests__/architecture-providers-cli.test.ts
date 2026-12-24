@@ -9,6 +9,8 @@ import {
   removeProvider,
   resolveNpmInvocation,
   updateProvider,
+  verifyProvider,
+  readOfflineLock,
   validateProviderName,
   validateProviderSpec,
   validateRegistry,
@@ -75,7 +77,7 @@ if (cmd === 'install') {
 
 describe('weave arch providers CLI', () => {
   it('registers list/install/remove/update/probe under arch providers and validates arguments', async () => {
-    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove', 'update', 'probe']);
+    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove', 'update', 'probe', 'verify']);
     expect(updateProviderCommand.name).toBe('update');
     expect(validateProviderSpec('@weavecode/weave-provider-typescript@1.2.3')).toBeNull();
     expect(validateProviderSpec('../local.tgz')).toBe('tarball-not-found');
@@ -163,6 +165,7 @@ describe('weave arch providers CLI', () => {
         prefix,
         '--no-audit',
         '--no-fund',
+        '--ignore-scripts',
         '--save-exact',
         '--registry',
         'https://registry.example/',
@@ -245,11 +248,12 @@ describe('weave arch providers CLI', () => {
         prefix,
         '--no-audit',
         '--no-fund',
-        '@weavecode/weave-provider-fake@latest',
+        '--ignore-scripts',
+        '@weavecode/weave-provider-fake@1.2.3',
       ]);
       expect(logs.join('\n')).toContain('已更新 1 个 Provider 包');
 
-      const broken = await updateProvider('@weavecode/weave-provider-broken');
+      const broken = await updateProvider('@weavecode/weave-provider-broken@2.0.0');
       expect(broken).toBe(1);
       expect(errors.join('\n')).toContain('已安装但不可用');
       expect(existsSync(path.join(prefix, 'node_modules', '@weavecode', 'weave-provider-broken', 'package.json'))).toBe(true);
@@ -264,6 +268,27 @@ describe('weave arch providers CLI', () => {
       else process.env.WEAVE_FAKE_NPM_LOG = prevLog;
       if (prevFail === undefined) delete process.env.WEAVE_FAKE_NPM_FAIL;
       else process.env.WEAVE_FAKE_NPM_FAIL = prevFail;
+    }
+  });
+  it('verifies provider packages and validates offline lock checksums', async () => {
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => logs.push(a.map(String).join(' ')));
+    const toolDir = mk('weave-provider-offline-lock-');
+    try {
+      const pythonProvider = path.resolve('packages/weave-provider-tree-sitter-python');
+      expect(await verifyProvider(pythonProvider, { json: true })).toBe(0);
+      expect(logs.join('\n')).toContain('tree-sitter-python');
+      const tgz = path.join(toolDir, 'fake.tgz');
+      writeFileSync(tgz, 'fake');
+      const lock = path.join(toolDir, 'lock.json');
+      writeFileSync(lock, JSON.stringify({ tarballs: [{ path: 'fake.tgz', sha256: '0'.repeat(64), license: 'Apache-2.0' }] }));
+      expect(readOfflineLock(lock).error).toBe('offline-checksum-mismatch');
+      writeFileSync(lock, JSON.stringify({ tarballs: [{ path: 'fake.tgz', license: 'Proprietary' }] }));
+      expect(readOfflineLock(lock).error).toBe('offline-license-not-allowed');
+      writeFileSync(lock, JSON.stringify({ tarballs: [{ path: 'fake.tgz', license: 'Apache-2.0' }] }));
+      expect(readOfflineLock(lock).tarballs).toEqual([tgz]);
+    } finally {
+      logSpy.mockRestore();
     }
   });
 });

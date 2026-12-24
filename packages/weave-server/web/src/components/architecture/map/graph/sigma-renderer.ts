@@ -195,6 +195,16 @@ export class SigmaGraphRenderer implements GraphRenderer {
     this.sigma.refresh();
   }
 
+  zoomBy(factor: number): void {
+    const camera = this.sigma.getCamera();
+    if (factor >= 1) void camera.zoomIn({ factor, duration: 140 });
+    else void camera.zoomOut({ factor: 1 / factor, duration: 140 });
+  }
+
+  resetView(): void {
+    void this.sigma.getCamera().reset({ duration: 180 });
+  }
+
   destroy(): void {
     if (this.flashTimer) clearInterval(this.flashTimer);
     this.flashTimer = null;

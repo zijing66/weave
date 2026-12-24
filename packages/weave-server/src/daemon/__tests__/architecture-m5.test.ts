@@ -8,8 +8,7 @@ import { DEFAULT_ARCHITECTURE_SETTINGS, type ArchitectureSettings } from '../set
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { KnowledgeService } from '../architecture/knowledge/knowledge-service.js';
-import { LspClient } from '../architecture/providers/lsp-adapter.js';
-import { parseScipIndex, parseScipBuffer } from '../architecture/providers/scip-adapter.js';
+import { LspClient, LspProviderHost } from '../architecture/providers/lsp-adapter.js';
 import { resolveProviderRuntime } from '../architecture/providers/runtime.js';
 import { validateProviderPackage } from '../architecture/providers/manifest.js';
 import { ProviderHost } from '../architecture/providers/provider-host.js';
@@ -67,7 +66,7 @@ function fixture(): string {
   return root;
 }
 
-describe('M5 LSP/SCIP adapters and multi-language provider', () => {
+describe('M5 LSP adapter and multi-language provider', () => {
   it('speaks Content-Length LSP over stdio, handles timeout, and closes cleanly', async () => {
     const dir = mk('wai-lsp-');
     const server = path.join(dir, 'fake-lsp.mjs');
@@ -109,6 +108,116 @@ process.stdin.on('data', (chunk) => {
     await expect(new LspClient({ command: 'definitely-not-a-real-lsp-binary-xyz', cwd: dir }).start()).rejects.toThrow(
       /lsp-spawn-failed/,
     );
+  });
+
+  it('collects semantic edges from implementation, type, hierarchy, and call-hierarchy LSP requests', async () => {
+    const dir = mk('wai-lsp-semantic-');
+    const server = path.join(dir, 'semantic-lsp.mjs');
+    writeFileSync(
+      server,
+      `
+const CRLF = String.fromCharCode(13, 10, 13, 10);
+const send = (msg) => {
+  const body = Buffer.from(JSON.stringify(msg), 'utf8');
+  process.stdout.write('Content-Length: ' + body.length + CRLF);
+  process.stdout.write(body);
+};
+let sourceUri = '';
+let targetUri = '';
+const symbol = (name, kind, line, uri) => ({
+  name, kind, uri,
+  range: { start: { line, character: 0 }, end: { line: line + 1, character: 1 } },
+  selectionRange: { start: { line, character: 0 }, end: { line, character: 4 } },
+});
+let buf = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    const idx = buf.indexOf(CRLF);
+    if (idx < 0) return;
+    const header = buf.subarray(0, idx).toString('utf8');
+    const m = header.match(/Content-Length: *([0-9]+)/i);
+    if (!m) return;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString('utf8'));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {
+        documentSymbolProvider: true,
+        implementationProvider: true,
+        typeDefinitionProvider: true,
+        typeHierarchyProvider: true,
+        callHierarchyProvider: true,
+      } } });
+    } else if (msg.method === 'textDocument/didOpen') {
+      sourceUri = msg.params.textDocument.uri;
+      targetUri = sourceUri.replace('source.ts', 'target.ts');
+    } else if (msg.method === 'textDocument/documentSymbol') {
+      send({ jsonrpc: '2.0', id: msg.id, result: [
+        { name: 'ClassA', kind: 5, range: { start: { line: 0, character: 0 }, end: { line: 5, character: 0 } }, selectionRange: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } } },
+        { name: 'methodA', kind: 6, range: { start: { line: 2, character: 2 }, end: { line: 4, character: 3 } }, selectionRange: { start: { line: 2, character: 2 }, end: { line: 2, character: 9 } } },
+      ] });
+    } else if (msg.method === 'textDocument/implementation' || msg.method === 'textDocument/typeDefinition') {
+      send({ jsonrpc: '2.0', id: msg.id, result: [{ uri: targetUri, range: { start: { line: 1, character: 0 }, end: { line: 1, character: 8 } } }] });
+    } else if (msg.method === 'textDocument/prepareTypeHierarchy') {
+      send({ jsonrpc: '2.0', id: msg.id, result: [symbol('ClassA', 5, 0, sourceUri)] });
+    } else if (msg.method === 'typeHierarchy/supertypes') {
+      send({ jsonrpc: '2.0', id: msg.id, result: [symbol('Base', 5, 1, targetUri)] });
+    } else if (msg.method === 'textDocument/prepareCallHierarchy') {
+      send({ jsonrpc: '2.0', id: msg.id, result: [symbol('methodA', 6, 2, sourceUri)] });
+    } else if (msg.method === 'callHierarchy/outgoingCalls') {
+      send({ jsonrpc: '2.0', id: msg.id, result: [{ to: symbol('callee', 12, 3, targetUri) }] });
+    } else if (msg.method === 'shutdown') {
+      send({ jsonrpc: '2.0', id: msg.id, result: null });
+    } else if (msg.method === 'exit') process.exit(0);
+  }
+});
+`,
+      'utf8',
+    );
+    write(dir, 'source.ts', 'class ClassA {\n  methodA() { return 1; }\n}\n');
+    write(dir, 'target.ts', 'class Base {\n  callee() {}\n}\n');
+    const host = new LspProviderHost(
+      {
+        manifest: {
+          id: 'test-semantic-lsp',
+          languages: ['typescript'],
+          analysisLevel: 'static-semantic',
+          limits: { maxSymbolsPerFile: 100, maxEdgesPerFile: 100 },
+        } as never,
+        lspLaunch: { command: process.execPath, args: [server], packageName: 'fake', packageVersion: '1.0.0', languageId: 'typescript' },
+        packageVersion: '1.0.0',
+      },
+      { workspaceRoot: dir, workspaceId: 'baseline' },
+    );
+    try {
+      const detected = await host.detect();
+      expect(detected.capabilities).toMatchObject({
+        features: ['symbols', 'references', 'implements', 'calls', 'extends'],
+      });
+      const analyzed = await host.analyze({
+        workspaceId: 'baseline',
+        root: dir,
+        files: [{ path: 'source.ts', contentHash: 'a'.repeat(64), language: 'typescript' }],
+        workspaceFiles: [{ path: 'source.ts', contentHash: 'a'.repeat(64), sizeBytes: 40 }],
+      });
+      const files = analyzed.files as Array<{ edges: Array<Record<string, any>> }>;
+      const edges = files[0].edges;
+      const byRelation = (relation: string) => edges.find((e) => e.relation === relation);
+      expect(byRelation('implements')?.resolutionStatus).toBe('partially-resolved');
+      expect(byRelation('references')?.metadata?.lspMethod).toBe('typeDefinition');
+      expect(byRelation('extends')?.metadata?.lspMethod).toBe('typeHierarchy');
+      expect(byRelation('calls')?.metadata?.lspMethod).toBe('callHierarchy');
+      for (const relation of ['implements', 'references', 'extends', 'calls']) {
+        const edge = byRelation(relation);
+        expect(edge?.origin).toBe('lsp');
+        expect(edge?.to?.file).toBe('target.ts');
+        expect(edge?.metadata?.targetRange?.startLine).toBeGreaterThan(0);
+      }
+    } finally {
+      await host.shutdown();
+    }
   });
 
   it('cancels an in-flight LSP request, restarts after a crash, and leaves no child process', async () => {
@@ -166,97 +275,6 @@ process.stdin.on('data', (chunk) => {
     }
   });
 
-  it('parses SCIP indexes with version evidence and rejects unsupported versions', () => {
-    const parsed = parseScipIndex(
-      {
-        metadata: { version: 0, tool_info: { name: 'scip-test', version: '1.2.3' } },
-        documents: [
-          {
-            relative_path: 'src/a.ts',
-            symbols: [{ symbol: 'scip-typescript npm p 1.0 a.ts/foo().', kind: 'Function', display_name: 'foo', signature_documentation: { text: 'function foo()' } }],
-            occurrences: [
-              { symbol: 'scip-typescript npm p 1.0 a.ts/foo().', range: [6, 0, 9], symbol_roles: 1, enclosing_range: [6, 0, 16, 1] },
-            ],
-          },
-        ],
-      },
-      { contentHashes: new Map([['src/a.ts', 'a'.repeat(64)]]) },
-    );
-    expect(parsed).toMatchObject({ version: 0, tool: { name: 'scip-test', version: '1.2.3' } });
-    const file = parsed.results.get('src/a.ts')!;
-    expect(file.symbols[0]).toMatchObject({ name: 'foo', kind: 'function', identityQuality: 'scip-symbol' });
-    expect(file.edges).toEqual([]);
-    expect(() => parseScipIndex({ metadata: { version: 99 } }, { contentHashes: new Map() })).toThrow(/unsupported-scip-version/);
-  });
-
-  it('decodes protobuf .scip bytes including typed ranges and symbol metadata', () => {
-    const varint = (value: number): number[] => {
-      const out: number[] = [];
-      let n = value;
-      while (n >= 0x80) {
-        out.push((n & 0x7f) | 0x80);
-        n = Math.floor(n / 128);
-      }
-      out.push(n);
-      return out;
-    };
-    const tag = (field: number, wire: number): number[] => varint(field * 8 + wire);
-    const fVarint = (field: number, value: number): number[] => [...tag(field, 0), ...varint(value)];
-    const fBytes = (field: number, bytes: number[]): number[] => [
-      ...tag(field, 2),
-      ...varint(bytes.length),
-      ...bytes,
-    ];
-    const fString = (field: number, value: string): number[] => fBytes(field, [...Buffer.from(value, 'utf8')]);
-    const packed = (field: number, values: number[]): number[] => fBytes(field, values.flatMap(varint));
-
-    const toolInfo = [...fString(1, 'scip-test'), ...fString(2, '1.2.4')];
-    const metadata = [...fVarint(1, 0), ...fBytes(2, toolInfo)];
-    const signature = fString(5, 'function foo()');
-    const symbol = [
-      ...fString(1, 'scip-typescript npm p 1.0 a.ts/foo().'),
-      ...fVarint(5, 17),
-      ...fString(6, 'foo'),
-      ...fBytes(7, signature),
-    ];
-    const definition = [
-      ...packed(1, [6, 0, 9]),
-      ...fString(2, 'scip-typescript npm p 1.0 a.ts/foo().'),
-      ...fVarint(3, 1),
-      ...packed(7, [6, 0, 16, 1]),
-    ];
-    const reference = [
-      ...fBytes(8, [...fVarint(1, 9), ...fVarint(2, 2), ...fVarint(3, 8)]),
-      ...fString(2, 'scip-typescript npm p 1.0 a.ts/foo().'),
-      ...fVarint(3, 8),
-    ];
-    const document = [
-      ...fString(1, 'src/a.ts'),
-      ...fString(4, 'typescript'),
-      ...fBytes(2, definition),
-      ...fBytes(2, reference),
-      ...fBytes(3, symbol),
-    ];
-    const bytes = Uint8Array.from([...fBytes(1, metadata), ...fBytes(2, document)]);
-    const parsed = parseScipBuffer(bytes, { contentHashes: new Map([['src/a.ts', 'd'.repeat(64)]]) });
-    expect(parsed).toMatchObject({ version: 0, tool: { name: 'scip-test', version: '1.2.4' } });
-    const file = parsed.results.get('src/a.ts')!;
-    expect(file.symbols[0]).toMatchObject({
-      name: 'foo',
-      kind: 'function',
-      signature: 'function foo()',
-      identityQuality: 'scip-symbol',
-      span: { startLine: 7, startColumn: 0 },
-    });
-    expect(file.edges).toEqual([
-      expect.objectContaining({
-        relation: 'references',
-        to: { ref: 'scip-typescript npm p 1.0 a.ts/foo().' },
-        evidence: { file: 'src/a.ts', line: 10, column: 2 },
-      }),
-    ]);
-    expect(() => parseScipBuffer(new Uint8Array([0xff]), { contentHashes: new Map() })).toThrow(/invalid-scip-protobuf/);
-  });
 
   it('validates and runs the python provider through the shared provider host', async () => {
     const pkgDir = path.resolve('packages/weave-provider-python');
@@ -277,12 +295,16 @@ process.stdin.on('data', (chunk) => {
     const detected = await host.detect();
     expect(detected).toMatchObject({ available: true, analysisLevel: 'syntax' });
     const hash = 'b'.repeat(64);
+    await host.openWorkspace({
+      workspaceSetHash: 'py-test',
+      files: [{ path: 'app.py', contentHash: hash, sizeBytes: 80 }],
+      reset: true,
+    });
     const analyzed = await host.analyze({
       workspaceId: 'baseline',
       root,
       mode: 'syntax',
       files: [{ path: 'app.py', contentHash: hash, language: 'python' }],
-      workspaceFiles: [{ path: 'app.py', contentHash: hash, sizeBytes: 80 }],
     });
     const files = analyzed.files as Array<Record<string, unknown>>;
     expect(files[0]).toMatchObject({ file: 'app.py', status: 'ok' });

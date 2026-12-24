@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 let workspaceRoot = process.cwd();
 let workspaceId = 'baseline';
+let workspaceOpened = false;
 let version = '0.1.0';
 try {
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -80,12 +81,20 @@ async function handle(msg) {
     }
     if (params.workspace && typeof params.workspace.root === 'string') workspaceRoot = path.resolve(params.workspace.root);
     if (params.workspace && typeof params.workspace.workspaceId === 'string') workspaceId = params.workspace.workspaceId;
+    workspaceOpened = false;
     reply(id, {
       protocolVersion: PROTOCOL_VERSION,
       provider: { id: 'python-basic', version },
-      capabilities: { features: ['symbols', 'imports', 'diagnostics'], incremental: true, workspaceIsolation: true, workspaceIndex: true },
-      limits: { maxFileBytes: 1048576, maxFilesPerRequest: 200 },
+      capabilities: { features: ['symbols', 'imports', 'diagnostics'], incremental: true, workspaceIsolation: true, workspaceIndex: true, workspaceManifest: true },
+      limits: { maxFileBytes: 1048576, maxFilesPerRequest: 200, maxResponseBytes: 16777216 },
     });
+    return;
+  }
+  if (msg.method === 'workspace/open') {
+    if (params.root) workspaceRoot = path.resolve(String(params.root));
+    if (params.workspaceId) workspaceId = String(params.workspaceId);
+    workspaceOpened = true;
+    reply(id, { workspaceId, files: Array.isArray(params.files) ? params.files.length : 0 });
     return;
   }
   if (msg.method === 'detect') {
@@ -100,6 +109,10 @@ async function handle(msg) {
     return;
   }
   if (msg.method === 'analyze') {
+    if (!workspaceOpened) {
+      replyError(id, -32001, 'workspace/open must be called before analyze');
+      return;
+    }
     const files = Array.isArray(params.files) ? params.files : [];
     const out = [];
     for (const f of files) {

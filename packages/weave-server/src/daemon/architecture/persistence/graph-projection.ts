@@ -151,13 +151,15 @@ function rawDependencyRows(db: DatabaseSync, snapshotId: string): RawDependencyR
     .all(snapshotId) as unknown as RawDependencyRow[];
 }
 
-function existingProjection(db: DatabaseSync, projectionId: string): boolean {
+function existingProjection(db: DatabaseSync, projectionId: string, readOnly = false): boolean {
   const row = db.prepare('SELECT projection_id FROM graph_projections WHERE projection_id = ?').get(projectionId);
   if (!row) return false;
-  db.prepare('UPDATE graph_projections SET last_accessed_at = ? WHERE projection_id = ?').run(
-    new Date().toISOString(),
-    projectionId,
-  );
+  if (!readOnly) {
+    db.prepare('UPDATE graph_projections SET last_accessed_at = ? WHERE projection_id = ?').run(
+      new Date().toISOString(),
+      projectionId,
+    );
+  }
   return true;
 }
 
@@ -166,6 +168,7 @@ export function ensureDependencyProjection(
   snapshot: SnapshotProjectionRef,
   modules: ArchitectureModule[],
   groupBy: 'module' | 'package',
+  readOnly = false,
 ): string {
   const projectionType = dependencyProjectionType(groupBy);
   const configHash = dependencyProjectionConfigHash(modules, groupBy);
@@ -176,7 +179,8 @@ export function ensureDependencyProjection(
     projectionType,
     configHash,
   });
-  if (existingProjection(db, projectionId)) return projectionId;
+  if (existingProjection(db, projectionId, readOnly)) return projectionId;
+  if (readOnly) throw new Error('projection-missing-readonly');
 
   const startedAt = Date.now();
   const rows = rawDependencyRows(db, snapshot.snapshot_id);
@@ -326,7 +330,7 @@ export function queryDependencyProjection(
   return { nodes, edges, truncated };
 }
 
-export function ensureFileMetricsProjection(db: DatabaseSync, snapshot: SnapshotProjectionRef): string {
+export function ensureFileMetricsProjection(db: DatabaseSync, snapshot: SnapshotProjectionRef, readOnly = false): string {
   const configHash = fileMetricsConfigHash();
   const projectionId = graphProjectionId({
     projectId: snapshot.project_id,
@@ -335,7 +339,8 @@ export function ensureFileMetricsProjection(db: DatabaseSync, snapshot: Snapshot
     projectionType: 'file-metrics',
     configHash,
   });
-  if (existingProjection(db, projectionId)) return projectionId;
+  if (existingProjection(db, projectionId, readOnly)) return projectionId;
+  if (readOnly) throw new Error('projection-missing-readonly');
 
   const startedAt = Date.now();
   const rows = db

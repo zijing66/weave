@@ -7,11 +7,14 @@
   "scripts": {
     "test": "node --test"
   },
+  "dependencies": {
+    "@weavecode/weave-provider-sdk": "0.1.0"
+  },
   "weave": {
     "provider": {
       "schemaVersion": 1,
       "id": "example-basic",
-      "protocolVersion": 1,
+      "protocolVersion": 2,
       "engines": {
         "weave": ">=0.1.21",
         "node": ">=22.5.0"
@@ -24,15 +27,18 @@
       ],
       "transport": "wai-jsonrpc",
       "analysisLevel": "syntax",
+      "role": "syntax",
+      "lifecycle": "experimental",
       "capabilities": {
         "features": [
           "symbols",
           "imports",
           "diagnostics"
         ],
-        "incremental": true,
+        "incremental": false,
         "workspaceIsolation": true,
-        "workspaceIndex": true
+        "workspaceIndex": false,
+        "statefulness": "stateless"
       },
       "entry": "./provider.js",
       "requires": {

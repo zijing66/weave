@@ -29,6 +29,7 @@ import { discoverProviders, resetDiscoveryCache } from './providers/discovery.js
 import { providerSetHashOf } from './providers/provider-set.js';
 import { ProviderDevWatcher } from './providers/dev-watch.js';
 import { pruneProviderLeases } from './providers/lease-ledger.js';
+import { ProviderPool } from './providers/provider-pool.js';
 import { ArchitectureProjectLock } from './lock.js';
 import { KnowledgeService } from './knowledge/knowledge-service.js';
 import { runArchitectureCheck, type CheckRequest, type CheckResponse } from './rules/engine.js';
@@ -37,6 +38,7 @@ import { ArchitectureError } from './service-errors.js';
 import { reconcileProjectWorkspaces, resolveWorkspaceRow, type WorkspaceInfo } from './workspaces/registry.js';
 import { WorkspaceOps } from './workspaces/ops.js';
 import { QueryOps } from './queries/query-ops.js';
+import { ArchitectureQueryPool, type ArchitectureQueryJob } from './queries/query-worker.js';
 import { buildChangeContext } from './intelligence/change-context.js';
 import { buildExplore } from './intelligence/explore.js';
 import { buildStaticImpact, type StaticImpactInput } from './intelligence/impact.js';
@@ -93,6 +95,8 @@ export class ArchitectureService {
   private readonly providerWatch: ProviderDevWatcher;
   private readonly activity: ArchitectureActivityPublisher;
   private readonly autoIndex: ArchitectureAutoIndexScheduler;
+  private readonly providerPool = new ProviderPool();
+  private readonly queryPool = new ArchitectureQueryPool();
   private unsubscribeHookBus: (() => void) | null = null;
   private closed = false;
   private decisionModel: ArchitectureServiceDeps['decisionModel'];
@@ -115,8 +119,6 @@ export class ArchitectureService {
       openEntry: (projectId) => this.openEntry(projectId),
       resolveWorkspace: (project, entry, ref) => this.resolveWorkspace(project, entry, ref),
       workspaceRoot: (project, info) => this.workspaceRoot(project, info),
-      lazyMaybe: (project, entry, workspaceId, workspaceRoot) =>
-        this.lazyMaybe(project, entry, workspaceId, workspaceRoot),
       requireSnapshot: (projectId, snapshotId, entry) => this.requireSnapshot(projectId, snapshotId, entry),
       settings: () => this.settings(),
       emitInvalidate: (projectPath) => this.emitInvalidate(projectPath),
@@ -126,13 +128,12 @@ export class ArchitectureService {
       openEntry: (projectId) => this.openEntry(projectId),
       resolveWorkspace: (project, entry, ref) => this.resolveWorkspace(project, entry, ref),
       workspaceRoot: (project, info) => this.workspaceRoot(project, info),
-      lazyMaybe: (project, entry, workspaceId, workspaceRoot) =>
-        this.lazyMaybe(project, entry, workspaceId, workspaceRoot),
       inflightOf: (entry, workspaceId) => this.inflightOf(entry, workspaceId),
       isStale: (project, entry, active, workspaceId, workspaceRoot) =>
         this.isStale(project, entry, active, workspaceId, workspaceRoot),
       requireSnapshot: (projectId, snapshotId, entry) => this.requireSnapshot(projectId, snapshotId, entry),
       settings: () => this.settings(),
+      runQuery: (job) => this.runQueryJob(job),
     });
     if (deps.hookBus) {
       this.unsubscribeHookBus = deps.hookBus.subscribe((msg) => {
@@ -148,6 +149,14 @@ export class ArchitectureService {
 
   private settings(): ArchitectureSettings {
     return this.deps.getSettings?.() ?? readDaemonSettingsSync().architecture ?? DEFAULT_ARCHITECTURE_SETTINGS;
+  }
+
+  private async runQueryJob<T>(job: ArchitectureQueryJob): Promise<T | null> {
+    try {
+      return await this.queryPool.run<T>(job);
+    } catch {
+      return null;
+    }
   }
 
   private isEnabled(): boolean {
@@ -333,6 +342,8 @@ export class ArchitectureService {
       changedFiles: discovery.changedFiles,
       refreshDiscovery: discovery.refresh ?? discovery.changedFiles === undefined,
       signal: abort.signal,
+      writer: entry.writer,
+      providerPool: this.providerPool,
       onProgress: (p) => {
         const now = Date.now();
         const stageChanged = p.stage !== progress.stage;
@@ -385,15 +396,6 @@ export class ArchitectureService {
     const stamp = await workspaceGitStamp(workspaceRoot);
     const ws = entry.store.getWorkspace(workspaceId);
     return (ws?.last_git_stamp ?? null) !== stamp;
-  }
-
-  private async lazyMaybe(
-    _project: ProjectRow,
-    _entry: ProjectEntry,
-    _workspaceId = 'baseline',
-    _workspaceRoot = '',
-  ): Promise<void> {
-    /* Reads never trigger indexing; manual reindex or event-driven autoIndex owns builds. */
   }
 
   async reindex(
@@ -453,7 +455,7 @@ export class ArchitectureService {
     if (!snapshot || snapshot.project_id !== projectId) {
       throw new ArchitectureError('snapshot-not-found', 404, 'Snapshot not found');
     }
-    return snapshot;
+    return entry.store.withDataSnapshot(snapshot);
   }
 
   async symbols(
@@ -462,7 +464,6 @@ export class ArchitectureService {
   ): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, raw.workspaceId);
-    await this.lazyMaybe(project, entry, info.workspaceId, this.workspaceRoot(project, info));
     const query = raw.q?.trim() ?? '';
     if (!query) throw new ArchitectureError('invalid-input', 400, 'q is required');
     const active = entry.store.activeSnapshot(info.workspaceId);
@@ -477,13 +478,17 @@ export class ArchitectureService {
       limit,
       cursor: raw.cursor ?? null,
     });
-    return { projectId, snapshotId: active.snapshot_id, stale: await this.isStale(project, entry, active), ...result };
+    return {
+      projectId,
+      snapshotId: active.public_snapshot_id ?? active.snapshot_id,
+      stale: await this.isStale(project, entry, active),
+      ...result,
+    };
   }
 
   async evidence(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, raw.workspaceId);
-    await this.lazyMaybe(project, entry, info.workspaceId, this.workspaceRoot(project, info));
     const active = entry.store.activeSnapshot(info.workspaceId);
     const snapshot = raw.snapshotId
       ? this.requireSnapshot(projectId, raw.snapshotId, entry)
@@ -499,7 +504,7 @@ export class ArchitectureService {
       cursor: raw.cursor ?? null,
     });
     return {
-      snapshotId: snapshot.snapshot_id,
+      snapshotId: snapshot.public_snapshot_id ?? snapshot.snapshot_id,
       stale: await this.isStale(project, entry, active),
       ...result,
     };
@@ -549,7 +554,11 @@ export class ArchitectureService {
         items.push({ ...s, status: 'suppressed' });
       }
     }
-    return { snapshotId: active.snapshot_id, items, computedAt: new Date().toISOString() };
+    return {
+      snapshotId: active.public_snapshot_id ?? active.snapshot_id,
+      items,
+      computedAt: new Date().toISOString(),
+    };
   }
 
   async composition(projectId: number, raw: Record<string, string | null>): Promise<CompositionResponse> {
@@ -570,30 +579,59 @@ export class ArchitectureService {
     const workspaceId = info.workspaceId;
     const active = entry.store.activeSnapshot(workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
-    return buildComposition(entry.db, active?.snapshot_id ?? null, project.name, modules, { workspaceId, area, color, depth, limit });
+    const opts = { workspaceId, area, color, depth, limit };
+    const remote = await this.runQueryJob<CompositionResponse>({
+      kind: 'composition',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active?.snapshot_id ?? null,
+      projectName: project.name,
+      modules,
+      opts,
+    });
+    const result = remote ?? buildComposition(entry.db, active?.snapshot_id ?? null, project.name, modules, opts);
+    if (active && result.snapshotId === active.snapshot_id) {
+      result.snapshotId = active.public_snapshot_id ?? active.snapshot_id;
+    }
+    return result;
   }
 
   async dependencies(projectId: number, raw: Record<string, string | null>): Promise<DependenciesResponse> {
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, raw.workspaceId);
     const workspaceId = info.workspaceId;
-    const groupBy = raw.groupBy === 'module' ? 'module' : 'package';
+    const groupBy: 'module' | 'package' = raw.groupBy === 'module' ? 'module' : 'package';
     if (raw.groupBy && raw.groupBy !== 'module' && raw.groupBy !== 'package') {
       throw new ArchitectureError('invalid-input', 400, 'groupBy must be module or package');
     }
-    const direction = raw.direction === 'in' || raw.direction === 'out' ? raw.direction : 'both';
+    const direction: 'in' | 'out' | 'both' = raw.direction === 'in' || raw.direction === 'out' ? raw.direction : 'both';
     const depth = raw.depth === null || raw.depth === undefined ? 1 : Number(raw.depth);
     if (!Number.isInteger(depth) || depth <= 0) throw new ArchitectureError('invalid-input', 400, 'depth must be a positive integer');
     const active = entry.store.activeSnapshot(workspaceId);
     const modules = (await entry.knowledge.listModules('approved')).items;
-    return buildDependencies(entry.db, active?.snapshot_id ?? null, modules, {
+    const opts = {
       workspaceId,
       groupBy,
       relation: raw.relation ?? undefined,
       direction,
       moduleId: raw.moduleId ?? undefined,
       depth,
+    };
+    const remote = await this.runQueryJob<DependenciesResponse>({
+      kind: 'dependencies',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active?.snapshot_id ?? null,
+      modules,
+      opts,
     });
+    const result = remote ?? buildDependencies(entry.db, active?.snapshot_id ?? null, modules, opts);
+    if (active && result.snapshotId === active.snapshot_id) {
+      result.snapshotId = active.public_snapshot_id ?? active.snapshot_id;
+    }
+    return result;
   }
 
   async reconcileAllWorkspaces(): Promise<void> {
@@ -609,7 +647,6 @@ export class ArchitectureService {
     const { project, entry } = await this.openEntry(projectId);
     const info = this.resolveWorkspace(project, entry, raw.workspaceId);
     const workspaceId = info.workspaceId;
-    await this.lazyMaybe(project, entry, workspaceId, this.workspaceRoot(project, info));
     const active = entry.store.activeSnapshot(workspaceId);
     const budget = raw.budgetChars === null || raw.budgetChars === undefined ? undefined : Number(raw.budgetChars);
     if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) {
@@ -654,19 +691,35 @@ export class ArchitectureService {
     if (typeof body.snapshotId === 'string' && body.snapshotId !== '') {
       snapshot = this.requireSnapshot(projectId, body.snapshotId, entry);
     } else {
-      await this.lazyMaybe(project, entry, workspaceId, root);
       snapshot = entry.store.activeSnapshot(workspaceId);
     }
     if (!snapshot) throw new ArchitectureError('index-not-ready', 409, 'Architecture index is not ready');
     const modules = (await entry.knowledge.listModules('approved')).items;
-    return buildExplore({
-      db: entry.db,
-      snapshot,
+    const remote = await this.runQueryJob<Record<string, unknown>>({
+      kind: 'explore',
+      dbPath: entry.dbPath,
+      projectId,
       projectRoot: root,
+      snapshot,
       workspaceId,
       modules,
       input: body,
     });
+    const result =
+      remote ??
+      (await buildExplore({
+        db: entry.db,
+        snapshot,
+        projectRoot: root,
+        workspaceId,
+        modules,
+        input: body,
+      }));
+    const publicId = snapshot.public_snapshot_id ?? snapshot.snapshot_id;
+    if (result.snapshotId === snapshot.snapshot_id) result.snapshotId = publicId;
+    const coverage = result.coverage as Record<string, unknown> | undefined;
+    if (coverage && coverage.snapshotId === snapshot.snapshot_id) coverage.snapshotId = publicId;
+    return result;
   }
 
   async impact(projectId: number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -681,18 +734,31 @@ export class ArchitectureService {
     if (typeof body.snapshotId === 'string' && body.snapshotId !== '') {
       snapshot = this.requireSnapshot(projectId, body.snapshotId, entry);
     } else {
-      await this.lazyMaybe(project, entry, workspaceId, root);
       snapshot = entry.store.activeSnapshot(workspaceId);
     }
     const input: StaticImpactInput = { ...(body as StaticImpactInput), workspaceId };
-    return buildStaticImpact({
-      db: entry.db,
-      knowledge: entry.knowledge,
-      snapshot,
+    const remote = await this.runQueryJob<Record<string, unknown>>({
+      kind: 'impact',
+      dbPath: entry.dbPath,
       projectId,
       projectRoot: root,
+      snapshot,
       input,
-    }) as unknown as Record<string, unknown>;
+    });
+    const result =
+      remote ??
+      (buildStaticImpact({
+        db: entry.db,
+        knowledge: entry.knowledge,
+        snapshot,
+        projectId,
+        projectRoot: root,
+        input,
+      }) as unknown as Record<string, unknown>);
+    if (snapshot && result.snapshotId === snapshot.snapshot_id) {
+      result.snapshotId = snapshot.public_snapshot_id ?? snapshot.snapshot_id;
+    }
+    return result;
   }
 
   async evidenceById(projectId: number, evidenceId: string): Promise<Record<string, unknown>> {
@@ -805,6 +871,8 @@ export class ArchitectureService {
     this.unsubscribeHookBus?.();
     this.unsubscribeHookBus = null;
     for (const entry of [...this.entries.values()]) this.closeEntry(entry);
+    this.providerPool.closeAllSync();
+    this.queryPool.close();
   }
 }
 

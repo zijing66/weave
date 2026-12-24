@@ -90,7 +90,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(7);
+      expect(version.user_version).toBe(10);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];
@@ -293,6 +293,33 @@ describe('architecture service pipeline and routes', () => {
     expect((symbols.items as Array<Record<string, unknown>>)[0]).toMatchObject({ name: 'alpha', filePath: 'src/a.ts' });
   });
 
+  it('keeps one storage snapshot across repeated incremental builds and retains the storage root', async () => {
+    const first = await service.indexAndWait(projectId, 'full');
+    const ids = [first.snapshotId];
+    for (let i = 0; i < 4; i += 1) {
+      write(
+        projectRoot,
+        'src/a.ts',
+        `import { b } from './b.js';\nexport function alpha(n: number) { return b + n + ${i + 3}; }\n`,
+      );
+      ids.push((await service.indexAndWait(projectId, 'incremental')).snapshotId);
+    }
+    expect(new Set(ids).size).toBe(5);
+    const latest = await service.queries.getSnapshot(projectId, ids[4]!);
+    expect((latest.snapshot as Record<string, unknown>).snapshotId).toBe(ids[4]);
+    const firstViewed = await service.queries.getSnapshot(projectId, ids[0]!);
+    expect((firstViewed.counts as Record<string, unknown>).symbols).toBeGreaterThan(0);
+    expect(firstViewed.counts).toMatchObject(latest.counts as Record<string, unknown>);
+    const status = await service.queries.status(projectId, { lazy: false });
+    expect((status.index as Record<string, unknown>).activeSnapshotId).toBe(ids[4]);
+    const files = await service.queries.snapshotFiles(projectId, ids[4]!, { limit: '50' });
+    expect((files.items as Array<Record<string, unknown>>).some((f) => f.filePath === 'src/a.ts')).toBe(true);
+    const found = await service.symbols(projectId, { q: 'alpha' });
+    expect((found.items as Array<Record<string, unknown>>).some((item) => item.name === 'alpha')).toBe(true);
+    const short = await service.symbols(projectId, { q: 'al' });
+    expect((short.items as Array<Record<string, unknown>>).some((item) => item.name === 'alpha')).toBe(true);
+  });
+
   it('indexes syntax symbols/edges, marks partial without provider, and does not execute scripts', async () => {
     const result = await service.indexAndWait(projectId);
     expect(result.status).toBe('partial');
@@ -324,19 +351,18 @@ describe('architecture service pipeline and routes', () => {
     expect((overview.counts as Record<string, unknown>).proposals).toBe(0);
   });
 
-  it('reuses unchanged files, parses only the changed file, and hits cache on revert', async () => {
+  it('parses the changed file and its consumers and hits cache on revert', async () => {
     await service.indexAndWait(projectId);
     write(projectRoot, 'src/b.ts', 'export const b = 2;\nexport function gamma() { return b; }\n');
     const second = await service.indexAndWait(projectId);
-    expect(second.stats.filesParsed).toBe(1);
-    expect(second.stats.filesReused).toBeGreaterThanOrEqual(1);
+    expect(second.stats.filesParsed).toBe(2);
     const symbols2 = await service.symbols(projectId, { q: 'gamma' });
     expect((symbols2.items as unknown[]).length).toBe(1);
 
     write(projectRoot, 'src/b.ts', 'export const b = 1;\nexport class Beta {}\n');
     const third = await service.indexAndWait(projectId);
     expect(third.stats.cacheHits).toBeGreaterThanOrEqual(1);
-    expect(third.stats.filesParsed).toBe(0);
+    expect(third.stats.filesParsed).toBeLessThanOrEqual(1);
   });
 
   it('serves read-only routes with scoping, validation, and archive cache cleanup', async () => {

@@ -71,7 +71,7 @@ function crashProviderDir(): string {
         provider: {
           schemaVersion: 1,
           id: 'crash-provider',
-          protocolVersion: 1,
+          protocolVersion: 2,
           engines: { weave: '>=0.1.0 <1.0.0' },
           languages: ['typescript'],
           extensions: ['.ts'],

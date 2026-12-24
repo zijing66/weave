@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,7 +32,7 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const { ArchitectureService, DEFAULT_ARCHITECTURE_SETTINGS, ProjectRepository, getDbPath, openDatabase } = await import(
+const { ArchitectureService, DEFAULT_ARCHITECTURE_SETTINGS, ProjectRepository, getDbPath, openDatabase, WEAVE_VERSION } = await import(
   '../packages/weave-server/src/index.ts'
 );
 
@@ -94,10 +95,22 @@ const timed = async (fn) => {
 
 const report = {
   generatedAt: new Date().toISOString(),
+  environment: {
+    platform: process.platform,
+    arch: process.arch,
+    node: process.version,
+    cpus: os.cpus().length,
+    totalMemoryBytes: os.totalmem(),
+    weaveVersion: WEAVE_VERSION,
+  },
+  corpus: args.project
+    ? { kind: 'project', path: projectRoot }
+    : { kind: 'synthetic', generator: 'wai-bench-fixture', files: args.files, packages: args.packages, seed: 1 },
   project: args.project ? projectRoot : `temp-fixture:${args.files}files/${args.packages}packages`,
   scale: {},
   timings: {},
   memory: {},
+  providerProcess: { maxRssBytes: process.resourceUsage().maxRSS * 1024 },
   notes: [],
 };
 

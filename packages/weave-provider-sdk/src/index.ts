@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-export const WAI_PROVIDER_PROTOCOL_VERSION = 1;
+export const WAI_PROVIDER_PROTOCOL_VERSION = 2;
 export const WAI_PROVIDER_ERRORS = {
   parse: -32700,
   methodNotFound: -32601,
@@ -26,16 +26,24 @@ export type ProviderSymbolKind =
   | 'property'
   | 'unknown';
 
+export type AnalysisLevel = 'syntax' | 'static-semantic' | 'build-aware' | 'runtime-evidence';
+export type IdentityQuality = 'syntax-location-v1' | 'compiler-symbol' | 'lsp-symbol' | 'scip-symbol';
+
 export interface ProviderSymbol {
   key: string;
+  providerSymbolId?: string;
   kind: ProviderSymbolKind;
   name: string;
   qualifiedName: string;
   container?: string;
+  parentSymbolKey?: string;
   exported?: boolean;
   span: { startLine: number; startColumn: number; endLine: number; endColumn: number };
   signature?: string;
-  identityQuality: 'syntax-location-v1' | 'compiler-symbol' | 'lsp-symbol' | 'scip-symbol';
+  identityQuality: IdentityQuality;
+  origin?: string;
+  analysisLevel?: AnalysisLevel;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ProviderEdge {
@@ -43,6 +51,12 @@ export interface ProviderEdge {
   from: { file: string; symbolKey?: string };
   to: { file?: string; symbolKey?: string; ref?: string };
   resolution: 'resolved' | 'external' | 'unresolved' | 'inferred';
+  resolutionStatus?: 'resolved' | 'partially-resolved' | 'unresolved' | 'ambiguous';
+  confidence?: number;
+  origin?: string;
+  analysisLevel?: AnalysisLevel;
+  candidates?: Array<{ file?: string; symbolKey?: string; ref?: string }>;
+  metadata?: Record<string, unknown>;
   typeOnly?: boolean;
   reExport?: boolean;
   evidence: { file: string; line: number; column?: number };
@@ -54,10 +68,14 @@ export interface ProviderFileResult {
   language?: string;
   status: 'ok' | 'partial' | 'skipped' | 'error';
   reason?: string;
+  analysisLevel?: AnalysisLevel;
+  origin?: string;
   symbols: ProviderSymbol[];
   edges: ProviderEdge[];
   diagnostics?: Array<{ severity: 'error' | 'warning' | 'info'; message: string; line?: number; column?: number }>;
   truncated?: boolean;
+  degradedReasons?: string[];
+  grammar?: { id: string; version?: string; abi?: number };
 }
 
 export interface AnalyzeFileRequest {
@@ -67,16 +85,27 @@ export interface AnalyzeFileRequest {
   mode?: 'syntax' | 'semantic';
 }
 
-export interface AnalyzeRequest {
+export interface WorkspaceFileRequest {
+  path: string;
+  contentHash?: string;
+  sizeBytes?: number;
+}
+
+export interface WorkspaceOpenRequest {
   workspaceId?: string;
   root?: string;
+  files: WorkspaceFileRequest[];
+  workspaceSetHash: string;
+  reset?: boolean;
+  options?: { tsconfigPath?: string; includeDiagnostics?: boolean };
+}
+
+export interface AnalyzeRequest {
+  workspaceId?: string;
   mode?: 'syntax' | 'semantic';
   files: AnalyzeFileRequest[];
   deleted?: string[];
-  workspaceFiles?: Array<{ path: string; contentHash?: string; sizeBytes?: number }>;
-  workspaceSetHash?: string;
   reset?: boolean;
-  options?: { tsconfigPath?: string; includeDiagnostics?: boolean };
 }
 
 export interface AnalyzeResponse {
@@ -93,11 +122,16 @@ export interface ProviderCapabilities {
   incremental: boolean;
   workspaceIsolation: boolean;
   workspaceIndex?: boolean;
+  workspaceManifest?: boolean;
+  statefulness?: 'stateless' | 'workspace-stateful';
+  maxConcurrentRequests?: number;
 }
 
 export interface ProviderLimits {
   maxFileBytes?: number;
   maxFilesPerRequest?: number;
+  maxBytesPerRequest?: number;
+  maxResponseBytes?: number;
 }
 
 export interface ProviderReason {
@@ -108,7 +142,7 @@ export interface ProviderReason {
 
 export interface ProviderDetectResult {
   available: boolean;
-  analysisLevel?: 'syntax' | 'static-semantic' | 'build-aware';
+  analysisLevel?: AnalysisLevel;
   capabilities?: ProviderCapabilities;
   reasons?: ProviderReason[];
   environment?: Record<string, unknown>;
@@ -119,8 +153,13 @@ export interface ProviderServerOptions {
   version: string;
   capabilities: ProviderCapabilities;
   limits?: ProviderLimits;
-  analysisLevel?: 'syntax' | 'static-semantic' | 'build-aware';
+  analysisLevel?: AnalysisLevel;
   onInitialize?: (ctx: { workspaceRoot: string; workspaceId: string }) => void | Promise<void>;
+  onWorkspaceOpen?: (ctx: {
+    request: WorkspaceOpenRequest;
+    workspaceRoot: string;
+    workspaceId: string;
+  }) => void | Promise<void>;
   detect?: (ctx: { workspaceRoot: string; workspaceId: string }) => ProviderDetectResult | Promise<ProviderDetectResult>;
   analyze: (ctx: {
     request: AnalyzeRequest;
@@ -186,6 +225,7 @@ export function readWorkspaceFile(root: string, rel: string, maxBytes = 1_048_57
 export function runProviderServer(options: ProviderServerOptions): void {
   let workspaceRoot = process.cwd();
   let workspaceId = 'baseline';
+  let workspaceOpened = false;
   const cancelled = new Set<number>();
   let shuttingDown = false;
 
@@ -217,12 +257,31 @@ export function runProviderServer(options: ProviderServerOptions): void {
         replyError(id, WAI_PROVIDER_ERRORS.internal, err instanceof Error ? err.message : String(err));
         return;
       }
+      workspaceOpened =
+        !options.onWorkspaceOpen && options.capabilities.statefulness !== 'workspace-stateful';
       reply(id, {
         protocolVersion: WAI_PROVIDER_PROTOCOL_VERSION,
         provider: { id: options.id, version: options.version },
         capabilities: options.capabilities,
         limits: options.limits ?? { maxFileBytes: 1_048_576, maxFilesPerRequest: 200 },
       });
+      return;
+    }
+    if (msg.method === 'workspace/open') {
+      try {
+        const request = params as unknown as WorkspaceOpenRequest;
+        if (request.root) workspaceRoot = path.resolve(request.root);
+        if (request.workspaceId) workspaceId = request.workspaceId;
+        if (!Array.isArray(request.files)) {
+          replyError(id, WAI_PROVIDER_ERRORS.protocol, 'workspace files must be an array');
+          return;
+        }
+        await options.onWorkspaceOpen?.({ request, workspaceRoot, workspaceId });
+        workspaceOpened = true;
+        reply(id, { workspaceId, files: request.files.length, workspaceSetHash: request.workspaceSetHash });
+      } catch (err) {
+        replyError(id, WAI_PROVIDER_ERRORS.internal, err instanceof Error ? err.message : String(err));
+      }
       return;
     }
     if (msg.method === 'detect') {
@@ -244,6 +303,10 @@ export function runProviderServer(options: ProviderServerOptions): void {
       return;
     }
     if (msg.method === 'analyze') {
+      if (!workspaceOpened) {
+        replyError(id, WAI_PROVIDER_ERRORS.protocol, 'workspace/open must be called before analyze');
+        return;
+      }
       if (cancelled.has(id)) {
         cancelled.delete(id);
         replyError(id, WAI_PROVIDER_ERRORS.cancelled, 'Request cancelled');

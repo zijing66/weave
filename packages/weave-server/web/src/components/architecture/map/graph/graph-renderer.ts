@@ -16,5 +16,7 @@ export interface GraphRenderer {
   setSelected(id: string | null): void;
   setFlash(ids: string[]): void;
   resize(): void;
+  zoomBy(factor: number): void;
+  resetView(): void;
   destroy(): void;
 }

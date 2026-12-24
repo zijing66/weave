@@ -125,24 +125,61 @@ export function compositionNodePath(
   return walk(root, []) ?? [];
 }
 
-export function dependencyMatrixData(dep: ArchitectureDependenciesResponse, filter = '') {
+export function dependencyMatrixData(
+  dep: ArchitectureDependenciesResponse,
+  filter = '',
+  opts: { maxNodes?: number; otherLabel?: string } = {},
+) {
   const q = filter.trim().toLowerCase();
   const nodeName = new Map(dep.nodes.map((n) => [n.id, n.name]));
-  const nodes = dep.nodes.filter((n) => !q || n.name.toLowerCase().includes(q));
-  const allowed = new Set(nodes.map((n) => n.id));
-  const rows = nodes.map((n) => ({ id: n.id, name: n.name }));
-  const cols = rows.filter((n) => allowed.has(n.id)).map((n) => ({ id: n.id, name: n.name }));
-  const cells: Array<{ row: number; col: number; from: string; to: string; count: number; bidirectional: boolean }> = [];
+  const matched = dep.nodes.filter((n) => !q || n.name.toLowerCase().includes(q));
+  const maxNodes = opts.maxNodes && opts.maxNodes > 0 ? opts.maxNodes : 0;
+  let selected = matched;
+  let groupedIds = new Set<string>();
+  const otherId = '__other__';
+  const otherLabel = opts.otherLabel ?? 'Other';
+  if (maxNodes > 0 && matched.length > maxNodes) {
+    const degree = new Map<string, number>();
+    for (const m of dep.matrix) {
+      degree.set(m.from, (degree.get(m.from) ?? 0) + m.count);
+      degree.set(m.to, (degree.get(m.to) ?? 0) + m.count);
+    }
+    const sorted = [...matched].sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || a.name.localeCompare(b.name));
+    selected = sorted.slice(0, maxNodes);
+    groupedIds = new Set(sorted.slice(maxNodes).map((n) => n.id));
+  }
+  const allowed = new Set(selected.map((n) => n.id));
+  const rows = selected.map((n) => ({ id: n.id, name: n.name }));
+  const cols = selected.map((n) => ({ id: n.id, name: n.name }));
+  if (groupedIds.size > 0) {
+    rows.push({ id: otherId, name: otherLabel });
+    cols.push({ id: otherId, name: otherLabel });
+  }
+  const aggregate = new Map<string, { row: number; col: number; from: string; to: string; count: number; bidirectional: boolean }>();
   const rowIdx = new Map(rows.map((r, i) => [r.id, i]));
   const colIdx = new Map(cols.map((c, i) => [c.id, i]));
   for (const m of dep.matrix) {
-    if (!allowed.has(m.from) || !allowed.has(m.to)) continue;
-    const r = rowIdx.get(m.from);
-    const c = colIdx.get(m.to);
+    const fromAllowed = allowed.has(m.from);
+    const toAllowed = allowed.has(m.to);
+    if (!fromAllowed && !groupedIds.has(m.from)) continue;
+    if (!toAllowed && !groupedIds.has(m.to)) continue;
+    const fromId = fromAllowed ? m.from : otherId;
+    const toId = toAllowed ? m.to : otherId;
+    const r = rowIdx.get(fromId);
+    const c = colIdx.get(toId);
     if (r === undefined || c === undefined) continue;
-    cells.push({ row: r, col: c, from: nodeName.get(m.from) ?? m.from, to: nodeName.get(m.to) ?? m.to, count: m.count, bidirectional: m.bidirectional });
+    const key = `${r}:${c}`;
+    const from = nodeName.get(m.from) ?? m.from;
+    const to = nodeName.get(m.to) ?? m.to;
+    const existing = aggregate.get(key);
+    if (existing) {
+      existing.count += m.count;
+      existing.bidirectional = existing.bidirectional || m.bidirectional;
+    } else {
+      aggregate.set(key, { row: r, col: c, from, to, count: m.count, bidirectional: m.bidirectional });
+    }
   }
-  return { rows, cols, cells };
+  return { rows, cols, cells: [...aggregate.values()], groupedCount: groupedIds.size };
 }
 
 export function formatMetricValue(value: number | null | undefined): string {

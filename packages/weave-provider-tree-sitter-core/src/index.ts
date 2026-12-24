@@ -1,0 +1,558 @@
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { Parser, Language } from 'web-tree-sitter';
+import {
+  readWorkspaceFile,
+  runProviderServer,
+  stableSymbolKey,
+  type AnalyzeRequest,
+  type AnalyzeResponse,
+  type ProviderCapabilities,
+  type ProviderEdge,
+  type ProviderFileResult,
+  type ProviderSymbol,
+  type ProviderSymbolKind,
+} from '@weavecode/weave-provider-sdk';
+
+export interface TreeSitterLanguageSpec {
+  id: string;
+  extensions: string[];
+  grammarPath: string;
+  grammarPathByExtension?: Record<string, string>;
+  grammarVersion?: string;
+  preParseVersion?: string;
+  preParse?: (source: string) => string;
+  nodes: {
+    function?: string[];
+    method?: string[];
+    class?: string[];
+    interface?: string[];
+    struct?: string[];
+    enum?: string[];
+    typeAlias?: string[];
+    variable?: string[];
+    field?: string[];
+    property?: string[];
+    namespace?: string[];
+    import?: string[];
+    call?: string[];
+  };
+  fields?: {
+    name?: string;
+    body?: string;
+    params?: string;
+    returnType?: string;
+    type?: string;
+    value?: string;
+    superclass?: string;
+    interfaces?: string;
+  };
+  hooks?: {
+    extractImport?: (nodeText: string, nodeType: string) => string[] | null;
+    extractCallName?: (calleeText: string, nodeType: string) => string | null;
+    isExported?: (nodeText: string) => boolean;
+    resolveName?: (node: TreeSitterNodeLike) => string | null;
+    isImport?: (nodeText: string, nodeType: string) => boolean;
+  };
+  maxFileBytes?: number;
+}
+
+export interface TreeSitterProviderOptions {
+  id: string;
+  version: string;
+  capabilities: ProviderCapabilities;
+  spec: TreeSitterLanguageSpec;
+}
+
+let parserInit: Promise<void> | null = null;
+const languageCache = new Map<string, Promise<Language>>();
+const parserCache = new Map<string, Promise<Parser>>();
+
+async function ensureParserInit(): Promise<void> {
+  if (!parserInit) parserInit = Parser.init();
+  await parserInit;
+}
+
+function loadLanguage(grammarPath: string): Promise<Language> {
+  let cached = languageCache.get(grammarPath);
+  if (!cached) {
+    cached = (async () => {
+      await ensureParserInit();
+      const bytes = await readFile(grammarPath);
+      return Language.load(new Uint8Array(bytes));
+    })();
+    cached = cached.catch((err) => {
+      languageCache.delete(grammarPath);
+      throw err;
+    });
+    languageCache.set(grammarPath, cached);
+  }
+  return cached;
+}
+
+async function parserFor(grammarPath: string): Promise<Parser> {
+  let cached = parserCache.get(grammarPath);
+  if (!cached) {
+    cached = (async () => {
+      const language = await loadLanguage(grammarPath);
+      const parser = new Parser();
+      parser.setLanguage(language);
+      return parser;
+    })();
+    cached = cached.catch((err) => {
+      parserCache.delete(grammarPath);
+      throw err;
+    });
+    parserCache.set(grammarPath, cached);
+  }
+  return cached;
+}
+
+export function releaseTreeSitterParsers(): void {
+  for (const pending of parserCache.values()) {
+    void pending.then((parser) => parser.delete()).catch(() => undefined);
+  }
+  parserCache.clear();
+}
+
+export function applyPreParse(spec: TreeSitterLanguageSpec, source: string): { content: string; rejected: boolean } {
+  if (!spec.preParse) return { content: source, rejected: false };
+  const prepared = spec.preParse(source);
+  if (prepared.length !== source.length) return { content: source, rejected: true };
+  return { content: prepared, rejected: false };
+}
+
+export interface LineCol {
+  line: number;
+  column: number;
+}
+
+export function lineColAt(source: string, index: number): LineCol {
+  const clamped = Math.max(0, Math.min(source.length, index));
+  let line = 1;
+  let lineStart = 0;
+  for (let i = 0; i < clamped; i += 1) {
+    if (source.charCodeAt(i) === 10) {
+      line += 1;
+      lineStart = i + 1;
+    }
+  }
+  return { line, column: clamped - lineStart };
+}
+
+function nodeSpan(node: SyntaxNodeLike, source?: string) {
+  if (source && typeof node.startIndex === 'number' && typeof node.endIndex === 'number') {
+    const start = lineColAt(source, node.startIndex);
+    const end = lineColAt(source, node.endIndex);
+    return {
+      startLine: start.line,
+      startColumn: start.column,
+      endLine: end.line,
+      endColumn: end.column,
+    };
+  }
+  return {
+    startLine: node.startPosition.row + 1,
+    startColumn: node.startPosition.column,
+    endLine: node.endPosition.row + 1,
+    endColumn: node.endPosition.column,
+  };
+}
+
+function symbolKindFor(
+  nodeType: string,
+  spec: TreeSitterLanguageSpec,
+  containerKind?: ProviderSymbolKind,
+): ProviderSymbolKind | null {
+  if (spec.nodes.method?.includes(nodeType)) return 'method';
+  if (spec.nodes.function?.includes(nodeType)) return containerKind === 'class' || containerKind === 'interface' ? 'method' : 'function';
+  if (spec.nodes.class?.includes(nodeType)) return 'class';
+  if (spec.nodes.interface?.includes(nodeType)) return 'interface';
+  if (spec.nodes.struct?.includes(nodeType)) return 'class';
+  if (spec.nodes.enum?.includes(nodeType)) return 'enum';
+  if (spec.nodes.typeAlias?.includes(nodeType)) return 'type';
+  if (spec.nodes.namespace?.includes(nodeType)) return 'namespace';
+  if (spec.nodes.field?.includes(nodeType)) return 'property';
+  if (spec.nodes.property?.includes(nodeType)) return 'property';
+  if (spec.nodes.variable?.includes(nodeType)) return 'variable';
+  return null;
+}
+
+export interface TreeSitterNodeLike {
+  type: string;
+  text: string;
+  startIndex?: number;
+  endIndex?: number;
+  startPosition: { row: number; column: number };
+  endPosition: { row: number; column: number };
+  namedChildren: TreeSitterNodeLike[];
+  hasError?: boolean;
+  isError?: boolean;
+  isMissing?: boolean;
+  childForFieldName(name: string): TreeSitterNodeLike | null;
+}
+
+type SyntaxNodeLike = TreeSitterNodeLike;
+
+function extractImportSpecifiers(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['hooks']): string[] {
+  const hooked = hooks?.extractImport?.(node.text, node.type);
+  if (hooked) return hooked;
+  const trimmed = node.text.trim();
+  const includeMatch = trimmed.match(/^#\s*(?:include|import)\s*[<"]([^>"]+)[>"]/);
+  if (includeMatch) return [includeMatch[1]!];
+  const fromMatch = trimmed.match(/\bfrom\s+['"]([^'"]+)['"]/);
+  if (fromMatch) return [fromMatch[1]!];
+  const pyFrom = trimmed.match(/^from\s+([.\w]+)\s+import\b/);
+  if (pyFrom) return [pyFrom[1]!];
+  if (/^import\b/.test(trimmed)) {
+    const quoted = [...trimmed.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]!).filter(Boolean);
+    if (quoted.length > 0) return quoted;
+    const rest = trimmed.replace(/^import\b/, '').replace(/;+\s*$/, '').trim();
+    if (rest.includes(',')) {
+      const names = rest
+        .split(',')
+        .map((part) => part.trim().split(/\s+as\s+/)[0]!.trim())
+        .filter(Boolean);
+      if (names.length > 0) return names;
+    }
+    const bare = rest.match(/^(?:static\s+)?([A-Za-z_][\w.:*]*)/);
+    if (bare) return [bare[1]!];
+    const names = rest
+      .split(',')
+      .map((part) => part.trim().split(/\s+as\s+/)[0]!.trim())
+      .filter(Boolean);
+    if (names.length > 0) return names;
+  }
+  if (/^using\b/.test(trimmed)) {
+    const using = trimmed.match(/^using\s+(?:alias\s*=\s*)?[A-Za-z_][\w.]*\s*=\s*([A-Za-z_][\w.]*)/);
+    if (using) return [using[1]!];
+    const direct = trimmed.match(/^using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;/);
+    if (direct) return [direct[1]!];
+  }
+  if (/^use\b/.test(trimmed)) {
+    const rustUse = trimmed.match(/^use\s+([^;]+);?/s);
+    if (rustUse) {
+      const cleaned = rustUse[1]!.replace(/\s+/g, '').replace(/^::/, '');
+      if (cleaned) return [cleaned];
+    }
+  }
+  const quoteMatch = trimmed.match(/['"]([^'"]+)['"]/);
+  return quoteMatch ? [quoteMatch[1]!] : [];
+}
+
+function extractCallName(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['hooks']): string | null {
+  const fn =
+    node.childForFieldName('function') ??
+    node.childForFieldName('callee') ??
+    node.childForFieldName('name') ??
+    node.childForFieldName('method') ??
+    node.namedChildren[0] ??
+    null;
+  if (!fn) return null;
+  const raw = fn.text.trim();
+  if (!raw) return null;
+  const hooked = hooks?.extractCallName?.(raw, node.type);
+  const text = hooked ?? raw;
+  const last = text.split(/[.(:]+/).filter(Boolean).pop() ?? text;
+  const cleaned = last.replace(/[^A-Za-z0-9_$\u0080-￿]/g, '').slice(0, 512);
+  return cleaned || null;
+}
+
+const MAX_EDGES_PER_FILE = 10_000;
+
+export function extractTreeSitterFile(
+  spec: TreeSitterLanguageSpec,
+  file: string,
+  contentHash: string,
+  root: SyntaxNodeLike,
+  source?: string,
+): ProviderFileResult {
+  const symbols: ProviderSymbol[] = [];
+  const edges: ProviderEdge[] = [];
+  const moduleKey = stableSymbolKey(spec.id, 'module', file);
+  const maxSymbols = 5_000;
+  symbols.push({
+    key: moduleKey,
+    kind: 'module',
+    name: path.posix.basename(file),
+    qualifiedName: file,
+    span: nodeSpan(root, source),
+    identityQuality: 'syntax-location-v1',
+    origin: 'ast',
+    analysisLevel: 'syntax',
+  });
+  const seenKeys = new Set<string>();
+  const nameField = spec.fields?.name ?? 'name';
+  let parseError = Boolean(root.hasError);
+
+  const walk = (node: SyntaxNodeLike, container: ProviderSymbol | null): void => {
+    if (node.isMissing || node.isError || node.type === 'ERROR') {
+      parseError = true;
+      return;
+    }
+    if (node.type === 'MISSING') {
+      parseError = true;
+      return;
+    }
+    const kind = symbolKindFor(node.type, spec, container?.kind);
+    let nextContainer = container;
+    if (kind && symbols.length < maxSymbols) {
+      const nameNode = node.childForFieldName(nameField);
+      const name = spec.hooks?.resolveName?.(node) ?? (nameNode?.text.trim() || null);
+      if (name) {
+        const qualifiedName = container ? `${container.qualifiedName}.${name}` : name;
+        const span = nodeSpan(node, source);
+        const key = stableSymbolKey(spec.id, file, kind, qualifiedName, span.startLine, span.startColumn);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          const exported = spec.hooks?.isExported ? spec.hooks.isExported(node.text) : undefined;
+          const symbol: ProviderSymbol = {
+            key,
+            kind,
+            name: name.slice(0, 512),
+            qualifiedName: qualifiedName.slice(0, 1024),
+            ...(container ? { container: container.name, parentSymbolKey: container.key } : {}),
+            ...(exported !== undefined ? { exported } : {}),
+            span,
+            identityQuality: 'syntax-location-v1',
+            origin: 'ast',
+            analysisLevel: 'syntax',
+          };
+          symbols.push(symbol);
+          nextContainer = symbol;
+        }
+      }
+    }
+    const isImportNode =
+      spec.nodes.import?.includes(node.type) ||
+      (spec.nodes.call?.includes(node.type) &&
+        spec.hooks?.isImport?.(node.text, node.type) === true);
+    if (isImportNode && edges.length < MAX_EDGES_PER_FILE) {
+      const line = lineColAt(source ?? '', node.startIndex ?? 0).line;
+      const evidenceLine = source && typeof node.startIndex === 'number' ? line : node.startPosition.row + 1;
+      const evidenceColumn = source && typeof node.startIndex === 'number' ? lineColAt(source, node.startIndex).column : node.startPosition.column;
+      for (const specifier of extractImportSpecifiers(node, spec.hooks)) {
+        if (!specifier || edges.length >= MAX_EDGES_PER_FILE) continue;
+        edges.push({
+          relation: 'imports',
+          from: { file, symbolKey: moduleKey },
+          to: { ref: specifier.slice(0, 512) },
+          resolution: 'unresolved',
+          origin: 'ast',
+          analysisLevel: 'syntax',
+          evidence: { file, line: evidenceLine, column: evidenceColumn },
+        });
+      }
+    }
+    if (spec.nodes.call?.includes(node.type) && !isImportNode && edges.length < MAX_EDGES_PER_FILE) {
+      const name = extractCallName(node, spec.hooks);
+      if (name) {
+        const position =
+          source && typeof node.startIndex === 'number'
+            ? lineColAt(source, node.startIndex)
+            : { line: node.startPosition.row + 1, column: node.startPosition.column };
+        edges.push({
+          relation: 'calls',
+          from: { file, symbolKey: nextContainer?.key ?? moduleKey },
+          to: { ref: name },
+          resolution: 'unresolved',
+          origin: 'ast',
+          analysisLevel: 'syntax',
+          evidence: { file, line: position.line, column: position.column },
+        });
+      }
+    }
+    for (const child of node.namedChildren) walk(child, nextContainer);
+  };
+  walk(root, null);
+  const truncated = symbols.length >= maxSymbols || edges.length >= MAX_EDGES_PER_FILE;
+  return {
+    file,
+    contentHash,
+    status: parseError ? 'partial' : 'ok',
+    reason: parseError ? 'parse-errors' : undefined,
+    analysisLevel: 'syntax',
+    origin: 'ast',
+    symbols: symbols.slice(0, maxSymbols),
+    edges: edges.slice(0, MAX_EDGES_PER_FILE),
+    diagnostics: parseError ? [{ severity: 'warning', message: 'parse produced ERROR/MISSING nodes' }] : undefined,
+    ...(truncated ? { truncated: true } : {}),
+    grammar: {
+      id: spec.id,
+      ...(spec.grammarVersion ? { version: spec.grammarVersion } : {}),
+    },
+  };
+}
+
+export interface GrammarHealthResult {
+  ok: boolean;
+  treeShapeHash?: string;
+  error?: string;
+  elapsedMs: number;
+}
+
+function grammarPathForFile(spec: TreeSitterLanguageSpec, file: string): string {
+  if (spec.grammarPathByExtension) {
+    const ext = path.posix.extname(file).toLowerCase();
+    const mapped = spec.grammarPathByExtension[ext];
+    if (mapped) return mapped;
+  }
+  return spec.grammarPath;
+}
+
+async function loadParser(spec: TreeSitterLanguageSpec, file?: string): Promise<Parser> {
+  return parserFor(file ? grammarPathForFile(spec, file) : spec.grammarPath);
+}
+
+function treeShape(root: SyntaxNodeLike): string {
+  const parts: string[] = [];
+  const walk = (node: SyntaxNodeLike): void => {
+    parts.push(node.type, String(node.isMissing ?? false));
+    for (const child of node.namedChildren) walk(child);
+  };
+  walk(root);
+  return parts.join('|');
+}
+
+export async function verifyTreeSitterGrammar(
+  spec: TreeSitterLanguageSpec,
+  opts: { sample: string; repeats?: number; largeBytes?: number; budgetMs?: number },
+): Promise<GrammarHealthResult> {
+  const started = Date.now();
+  const budgetMs = opts.budgetMs ?? 10_000;
+  try {
+    const parser = await loadParser(spec);
+    const prepared = applyPreParse(spec, opts.sample);
+    if (prepared.rejected) return { ok: false, error: 'preparse-length-changed', elapsedMs: Date.now() - started };
+    let expectedShape: string | null = null;
+    for (let i = 0; i < (opts.repeats ?? 20); i += 1) {
+      const tree = parser.parse(prepared.content);
+      if (!tree) return { ok: false, error: 'parse-returned-null', elapsedMs: Date.now() - started };
+      const root = tree.rootNode as unknown as SyntaxNodeLike;
+      if (root.hasError) {
+        tree.delete();
+        return { ok: false, error: 'sample-has-parse-errors', elapsedMs: Date.now() - started };
+      }
+      const shape = treeShape(root);
+      if (expectedShape === null) expectedShape = shape;
+      else if (shape !== expectedShape) {
+        tree.delete();
+        return { ok: false, error: 'non-deterministic-tree', elapsedMs: Date.now() - started };
+      }
+      tree.delete();
+    }
+    const largeBytes = opts.largeBytes ?? 1_048_576;
+    if (largeBytes >= 1_048_576) {
+      const line = 'x = 1\n';
+      const large = line.repeat(Math.ceil(largeBytes / line.length)).slice(0, largeBytes);
+      const tree = parser.parse(applyPreParse(spec, large).content);
+      if (!tree) return { ok: false, error: 'large-parse-failed', elapsedMs: Date.now() - started };
+      tree.delete();
+    }
+    const elapsed = Date.now() - started;
+    if (elapsed > budgetMs) return { ok: false, treeShapeHash: expectedShape ?? undefined, error: 'budget-exceeded', elapsedMs: elapsed };
+    return { ok: true, treeShapeHash: expectedShape ?? undefined, elapsedMs: elapsed };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+      elapsedMs: Date.now() - started,
+    };
+  }
+}
+
+export async function parseWithSpec(
+  spec: TreeSitterLanguageSpec,
+  source: string,
+): Promise<{ result: ProviderFileResult | null; rejectedPreParse: boolean }> {
+  const prepared = applyPreParse(spec, source);
+  if (prepared.rejected) return { result: null, rejectedPreParse: true };
+  const parser = await loadParser(spec);
+  const tree = parser.parse(prepared.content);
+  if (!tree) return { result: null, rejectedPreParse: false };
+  try {
+    const root = tree.rootNode as unknown as SyntaxNodeLike;
+    return {
+      result: extractTreeSitterFile(spec, 'input', '', root, prepared.content),
+      rejectedPreParse: false,
+    };
+  } finally {
+    try {
+      tree.delete();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function runTreeSitterProvider(options: TreeSitterProviderOptions): void {
+  const { spec } = options;
+  const maxFileBytes = spec.maxFileBytes ?? 1_048_576;
+  runProviderServer({
+    id: options.id,
+    version: options.version,
+    capabilities: options.capabilities,
+    analysisLevel: 'syntax',
+    limits: { maxFileBytes, maxFilesPerRequest: 200 },
+    detect: () => ({
+      available: true,
+      analysisLevel: 'syntax',
+      capabilities: options.capabilities,
+    }),
+    analyze: async ({ request, workspaceRoot }): Promise<AnalyzeResponse> => {
+      const started = Date.now();
+      const files: ProviderFileResult[] = [];
+      let symbolCount = 0;
+      let edgeCount = 0;
+      for (const file of request.files) {
+        if (!spec.extensions.some((ext) => file.path.toLowerCase().endsWith(ext.toLowerCase()))) {
+          files.push({ file: file.path, contentHash: file.contentHash, status: 'skipped', reason: 'unsupported-extension', symbols: [], edges: [] });
+          continue;
+        }
+        const content = readWorkspaceFile(workspaceRoot, file.path, maxFileBytes);
+        if (content === null) {
+          files.push({ file: file.path, contentHash: file.contentHash, status: 'skipped', reason: 'read-failed-or-too-large', symbols: [], edges: [] });
+          continue;
+        }
+        const prepared = applyPreParse(spec, content);
+        if (prepared.rejected) {
+          files.push({
+            file: file.path,
+            contentHash: file.contentHash,
+            status: 'partial',
+            reason: 'preparse-length-changed',
+            analysisLevel: 'syntax',
+            origin: 'ast',
+            symbols: [],
+            edges: [],
+            degradedReasons: ['preparse-length-changed'],
+          });
+          continue;
+        }
+        const parser = await loadParser(spec, file.path);
+        const tree = parser.parse(prepared.content);
+        if (!tree) {
+          files.push({ file: file.path, contentHash: file.contentHash, status: 'error', reason: 'parse-failed', symbols: [], edges: [] });
+          continue;
+        }
+        const result = extractTreeSitterFile(spec, file.path, file.contentHash, tree.rootNode as unknown as SyntaxNodeLike, prepared.content);
+        files.push(result);
+        symbolCount += result.symbols.length;
+        edgeCount += result.edges.length;
+        try {
+          tree.delete();
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        workspaceId: request.workspaceId ?? 'baseline',
+        files,
+        stats: { files: files.length, symbols: symbolCount, edges: edgeCount, elapsedMs: Date.now() - started },
+        truncated: files.some((f) => f.truncated === true),
+      };
+    },
+  });
+}
+
+export type { AnalyzeRequest };

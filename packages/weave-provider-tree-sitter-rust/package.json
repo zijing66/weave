@@ -1,0 +1,90 @@
+{
+  "name": "@weavecode/weave-provider-tree-sitter-rust",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": "zijing66",
+  "license": "Apache-2.0",
+  "description": "Rust syntax Provider for WAI architecture analysis using tree-sitter",
+  "main": "./dist/provider.js",
+  "types": "./dist/provider.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/provider.d.ts",
+      "import": "./dist/provider.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "grammar",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@weavecode/weave-provider-tree-sitter-core": "0.1.0",
+    "@weavecode/weave-provider-sdk": "0.1.0"
+  },
+  "weave": {
+    "provider": {
+      "schemaVersion": 1,
+      "id": "tree-sitter-rust",
+      "protocolVersion": 2,
+      "engines": {
+        "weave": ">=0.1.21 <0.2.0",
+        "node": ">=22.5.0"
+      },
+      "languages": [
+        "rust"
+      ],
+      "extensions": [
+        ".rs"
+      ],
+      "transport": "wai-jsonrpc",
+      "analysisLevel": "syntax",
+      "role": "syntax",
+      "priority": 10,
+      "lifecycle": "experimental",
+      "capabilities": {
+        "features": [
+          "symbols",
+          "imports",
+          "calls",
+          "diagnostics"
+        ],
+        "incremental": false,
+        "workspaceIsolation": true,
+        "statefulness": "stateless"
+      },
+      "entry": "./dist/provider.js",
+      "grammar": {
+        "id": "rust",
+        "version": "tree-sitter-wasms@0.1.13",
+        "sha256": "4409921a70d0aa5bec7d1d7ce809a557a8ee1cf6ace901e3ac6a76e62cfea903",
+        "license": "MIT",
+        "source": "npm"
+      },
+      "requires": {
+        "externalBins": []
+      },
+      "limits": {
+        "maxFileBytes": 1048576,
+        "maxFilesPerRequest": 200,
+        "maxSymbolsPerFile": 5000,
+        "maxEdgesPerFile": 10000
+      }
+    }
+  }
+}

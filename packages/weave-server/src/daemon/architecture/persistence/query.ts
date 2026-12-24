@@ -112,25 +112,37 @@ export function searchSymbols(
   snapshotId: string,
   params: SymbolSearchParams,
 ): { items: Record<string, unknown>[]; nextCursor: string | null } {
-  const clauses = ['snapshot_id = ?', '(name LIKE ? OR qualified_name LIKE ?)'];
-  const args: Array<string | number> = [snapshotId, `%${params.query}%`, `%${params.query}%`];
+  const useFts = params.query.length >= 3 && /^[A-Za-z0-9_$.]+$/.test(params.query);
+  const prefix = useFts ? 's.' : '';
+  const clauses: string[] = [];
+  const args: Array<string | number> = [];
+  if (useFts) {
+    clauses.push('symbols_fts.snapshot_id = ?', 'symbols_fts MATCH ?');
+    args.push(snapshotId, `{name qualified_name} : "${params.query}"`);
+  } else {
+    clauses.push('snapshot_id = ?', '(name LIKE ? OR qualified_name LIKE ?)');
+    args.push(snapshotId, `%${params.query}%`, `%${params.query}%`);
+  }
   if (params.file) {
-    clauses.push('file_path = ?');
+    clauses.push(`${prefix}file_path = ?`);
     args.push(params.file);
   }
   if (params.kind) {
-    clauses.push('kind = ?');
+    clauses.push(`${prefix}kind = ?`);
     args.push(params.kind);
   }
   const cursor = decodeCursor(params.cursor);
   if (cursor && typeof cursor.file === 'string' && typeof cursor.key === 'string' && typeof cursor.line === 'number') {
-    clauses.push('(file_path > ? OR (file_path = ? AND start_line > ?) OR (file_path = ? AND start_line = ? AND stable_symbol_key > ?))');
+    clauses.push(
+      `(${prefix}file_path > ? OR (${prefix}file_path = ? AND ${prefix}start_line > ?) OR (${prefix}file_path = ? AND ${prefix}start_line = ? AND ${prefix}stable_symbol_key > ?))`,
+    );
     args.push(cursor.file, cursor.file, cursor.line, cursor.file, cursor.line, cursor.key);
   }
+  const from = useFts ? 'symbols_fts JOIN symbols s ON s.rowid = symbols_fts.rowid' : 'symbols';
   const rows = db
     .prepare(
-      `SELECT * FROM symbols WHERE ${clauses.join(' AND ')}
-       ORDER BY file_path ASC, start_line ASC, stable_symbol_key ASC LIMIT ?`,
+      `SELECT ${useFts ? 's.*' : '*'} FROM ${from} WHERE ${clauses.join(' AND ')}
+       ORDER BY ${prefix}file_path ASC, ${prefix}start_line ASC, ${prefix}stable_symbol_key ASC LIMIT ?`,
     )
     .all(...args, params.limit + 1) as unknown as SymbolRow[];
   const page = rows.slice(0, params.limit);
@@ -340,7 +352,7 @@ export function queryEvidence(
 
 export function snapshotSummary(row: SnapshotRow): Record<string, unknown> {
   return {
-    snapshotId: row.snapshot_id,
+    snapshotId: row.public_snapshot_id ?? row.snapshot_id,
     workspaceId: row.workspace_id,
     status: row.status,
     createdAt: row.created_at,
