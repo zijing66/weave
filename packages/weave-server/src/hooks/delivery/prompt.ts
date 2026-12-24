@@ -7,7 +7,7 @@ import type { InboxSocketRegistry } from '../inbox-socket.js';
 import { isImageMediaType } from '../../repositories/uploads.js';
 import { combinedLivenessOf } from '../../daemon/liveness.js';
 import { deliverViaInboxSocket } from '../inbox-socket.js';
-import { ACK_STALL_RELEASE_MS, type AckGate } from './ack-gate.js';
+import { ACK_STALL_RELEASE_MS, dropInlineImagePaths, type AckGate } from './ack-gate.js';
 import { hasImages, settleDelivered, spawnOnce, terminalImagePasteOf, type ChannelAttemptDeps } from './channels.js';
 import { sleep } from './keys.js';
 import type { MessageDelivererDeps, PipeMessage, PromptTerminal, SendResult } from './types.js';
@@ -256,18 +256,19 @@ export async function runTerminalPrompt(host: PromptHost, messageId: string, pan
   const entry = host.memory.get(messageId);
   const surface = entry ? host.surfaceOfSession(entry.sessionId) : null;
   const images = entry?.attachments?.filter((a) => isImageMediaType(a.mediaType)) ?? [];
-  // 剪贴板通道：面声明了键序（claude）且终端有实现（headless）才走——宿主只认
-  // 「剪贴板 + 粘贴键」进图片，路径文本粘贴转换管线不跑（2026-12-04 实测定案）。
-  // 正文用原文（不带图片路径行），文件附件照旧走 composePrompt 的路径行。
+  // 剪贴板通道：面声明了键序（claude）且终端有实现（headless）才走。宿主把
+  // bracketed paste 里的图片路径行也转成 image block（2026-12-24 实测 2.1.337），
+  // 正文须先剥掉图片路径行，否则和粘贴键进的图叠成两张；文件附件照旧走 composePrompt。
   const clipboardPaste =
     entry && images.length > 0 && terminalImagePasteOf(surface) !== null;
   await runTerminal(host, messageId, (terminal) => {
     if (clipboardPaste && terminal.pasteImages && entry) {
       const files = (entry.attachments ?? []).filter((a) => !isImageMediaType(a.mediaType));
+      const text = dropInlineImagePaths(entry.text, entry.attachments).trim();
       const body =
         files.length > 0 && surface?.attach
-          ? surface.attach.composePrompt(entry.text, files)
-          : entry.text;
+          ? surface.attach.composePrompt(text, files)
+          : text;
       return terminal.pasteImages(paneId, images, body);
     }
     return terminal.sendText(paneId, text);

@@ -4591,6 +4591,37 @@ describe('MessageDeliverer 裁决表', () => {
     expect(sendText).not.toHaveBeenCalled();
   });
 
+  it('带图剪贴板通道：web 原文内联的图片路径行先剥掉再贴正文（防宿主二次转图）', async () => {
+    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+    const sendText = vi.fn().mockResolvedValue(undefined);
+    const pasteImages = vi.fn().mockResolvedValue(undefined);
+    const { surface } = surfaceWithImages();
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        surfaceFor: () => surface,
+        terminal: {
+          available: () => true,
+          listPanes: async () => [{ id: 'pane-1', title: 'msg-target', cwd: PROJECT_PATH }],
+          sendText,
+          pasteImages,
+          sendKeys: vi.fn(),
+          closePane: vi.fn(),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop');
+    await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: 'D:/up/aa.png\n\n  176 固件升级按钮没出现？',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+      attachments: oneImage(),
+    });
+    expect(pasteImages).toHaveBeenCalledWith('pane-1', [expect.objectContaining({ path: 'D:/up/aa.png' })], '176 固件升级按钮没出现？');
+    expect(sendText).not.toHaveBeenCalled();
+  });
+
   it('带图回落：面没声明 terminalImagePaste（或终端无 pasteImages）→ 照旧路径行粘贴', async () => {
     db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
     const sendText = vi.fn().mockResolvedValue(undefined);
