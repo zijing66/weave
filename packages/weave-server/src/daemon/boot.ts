@@ -411,7 +411,13 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
-  const architecture = new ArchitectureService({ projects, dataBus, hookBus });
+  let backgroundBootDone = false;
+  const architecture = new ArchitectureService({
+    projects,
+    dataBus,
+    hookBus,
+    canAutoIndex: () => backgroundBootDone,
+  });
   const dbReadWorker = startDbReadWorker(getDbPath());
   const {
     questionTracker,
@@ -781,6 +787,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   setImmediate(() => {
     void backgroundBoot.start().then(
       () => {
+        backgroundBootDone = true;
         const readiness = backgroundBoot.bootReadiness().state;
         tree.finish(
           readiness === 'ready' ? 'ready' : readiness === 'degraded' ? 'degraded' : 'stopped',
@@ -788,6 +795,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
         );
       },
       (err) => {
+        backgroundBootDone = true;
         console.error(`[${tag}] background boot failed:`, err);
         tree.finish('degraded', '降级');
       },

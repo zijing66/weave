@@ -14,7 +14,7 @@ import {
   resolveArchitectureCachePaths,
   type ArchitectureCachePaths,
 } from './paths.js';
-import { openArchitectureDatabase } from './persistence/database.js';
+import { openArchitectureDatabase, openArchitectureReadDatabase } from './persistence/database.js';
 import { ArchitectureAnalysisCache } from './persistence/analysis-cache.js';
 import { ArchitectureSnapshotStore, type SnapshotRow } from './persistence/snapshot-store.js';
 import { WriteQueue } from './persistence/writer.js';
@@ -63,6 +63,8 @@ export interface ArchitectureServiceDeps {
     }): Promise<Record<string, number> | null>;
   };
   hooksDir?: string;
+  /** 后台启动完成前不让自动增量索引抢主线程（缺省恒可运行，测试/独立装配）。 */
+  canAutoIndex?: () => boolean;
 }
 
 interface InflightBuild {
@@ -259,6 +261,7 @@ export class ArchitectureService {
 
   private onAutoIndexFlush(projectId: number, changedFiles: readonly string[]): boolean {
     if (this.closed || !this.isEnabled()) return true;
+    if (this.deps.canAutoIndex && !this.deps.canAutoIndex()) return false;
     const project = this.deps.projects.getById(projectId);
     if (!project || project.archivedAt) return true;
     const entry = this.entries.get(projectId);
@@ -866,15 +869,34 @@ export class ArchitectureService {
     const settings = this.settings();
     for (const project of this.deps.projects.list()) {
       try {
+        const paths = resolveArchitectureCachePaths(project.path, project.id, settings);
+        if (!existsSync(paths.dbPath)) continue;
+        let interrupted = false;
+        const probe = openArchitectureReadDatabase(paths.dbPath);
+        try {
+          const building = probe.db
+            .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
+            .get();
+          let runningReview = false;
+          try {
+            runningReview = Boolean(
+              probe.db
+                .prepare(
+                  "SELECT 1 AS hit FROM semantic_review_jobs WHERE project_id = ? AND status = 'running' LIMIT 1",
+                )
+                .get(project.id),
+            );
+          } catch {
+            /* older cache schema without semantic_review_jobs */
+          }
+          interrupted = Boolean(building) || runningReview;
+        } finally {
+          probe.close();
+        }
+        if (!interrupted) continue;
         const { entry } = await this.openEntry(project.id);
         entry.store.recoverOnBoot();
         entry.semanticReview.recoverOnBoot();
-        reconcileProjectWorkspaces(entry.db, project.id, project.path, this.deps.hooksDir);
-        const cutoff = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
-        entry.db.prepare('DELETE FROM semantic_review_jobs WHERE project_id = ? AND created_at < ?').run(project.id, cutoff);
-        entry.db.prepare(`DELETE FROM semantic_review_jobs WHERE project_id = ? AND job_id NOT IN (SELECT job_id FROM semantic_review_jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 200)`).run(project.id, project.id);
-        entry.store.applyRetention(2);
-        entry.cache.prune(settings.cache.analysisMaxBytes);
       } catch {
         /* per-project failure must not block boot */
       }

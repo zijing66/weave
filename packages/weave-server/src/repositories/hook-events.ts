@@ -50,7 +50,7 @@ export class HookEventRepository {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     this.pruneByCutoff = db.prepare(
-      'DELETE FROM hook_events WHERE id IN (SELECT id FROM hook_events WHERE created_at < ? LIMIT ?)',
+      'DELETE FROM hook_events WHERE id IN (SELECT id FROM hook_events WHERE project_id = ? AND created_at < ? LIMIT ?)',
     );
   }
 
@@ -193,10 +193,14 @@ export class HookEventRepository {
     const retentionDays =
       readDaemonSettingsSync().events?.retentionDays ?? DEFAULT_EVENT_RETENTION_DAYS;
     const cutoff = new Date((day - retentionDays) * 86_400_000).toISOString();
-    // 分批删：单条大 DELETE 长时间占写锁；中途失败不记天标记，下条写入重试
-    for (;;) {
-      const n = Number(this.pruneByCutoff.run(cutoff, 2_000).changes);
-      if (n < 2_000) break;
+    // 分批删：单条大 DELETE 长时间占写锁；中途失败不记天标记，下条写入重试。
+    // 按项目走 (project_id, created_at) 索引：裸 created_at 条件会全表扫大库并读穿 payload。
+    const projects = this.db.prepare('SELECT id FROM projects').all() as Array<{ id?: unknown }>;
+    for (const project of projects) {
+      for (;;) {
+        const n = Number(this.pruneByCutoff.run(Number(project.id), cutoff, 2_000).changes);
+        if (n < 2_000) break;
+      }
     }
     this.lastPruneDay = day;
   }
