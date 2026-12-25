@@ -66,6 +66,22 @@ function handle(msg) {
     return;
   }
   if (method === 'resources/read') {
+    if (params.uri === 'ui://test/data.json') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: '{"a":1}' }] },
+      });
+      return;
+    }
+    if (params.uri === 'ui://test/image.png') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: { contents: [{ uri: params.uri, mimeType: 'image/png', text: 'not html' }] },
+      });
+      return;
+    }
     if (params.uri !== 'ui://test/panel.html') {
       send({ jsonrpc: '2.0', id, error: { code: -32602, message: `unknown resource: ${params.uri}` } });
       return;

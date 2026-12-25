@@ -841,6 +841,9 @@ export const tasksZh = {
   'tasks.activityMore': '加载更多',
   'tasks.activityShellClamp': '仅显示最后 32KB 输出',
   'tasks.activityShellEmpty': '（暂无输出）',
+  'tasks.widgetDownloadTitle': '下载文件',
+  'tasks.widgetDownloadMessage': 'MCP App 请求下载：{files}',
+  'tasks.widgetDownloadConfirm': '下载',
 };
 
 export const tasksEn: Record<keyof typeof tasksZh, string> = {
@@ -1696,4 +1699,7 @@ export const tasksEn: Record<keyof typeof tasksZh, string> = {
   'tasks.activityMore': 'Load more',
   'tasks.activityShellClamp': 'Showing the last 32KB of output',
   'tasks.activityShellEmpty': '(no output yet)',
+  'tasks.widgetDownloadTitle': 'Download files',
+  'tasks.widgetDownloadMessage': 'MCP App requested download: {files}',
+  'tasks.widgetDownloadConfirm': 'Download',
 };

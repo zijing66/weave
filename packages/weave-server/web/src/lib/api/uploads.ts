@@ -27,6 +27,18 @@ export interface UploadsOverview {
 }
 
 export const uploadApi = {
+  /** 一次性上传（base64）；MCP App 的 ui/message 图片内容走这里落成附件。 */
+  uploadInline: (body: {
+    name: string;
+    mediaType: string;
+    data: string;
+    projectId?: number;
+  }): Promise<UploadFile> =>
+    apiFetch<{ upload: UploadFile }>('/uploads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then((r) => r.upload),
   /** 某会话随附的上传件（设置页「对话附件存储」按会话清理的统计面）。 */
   getSessionUploads: (sessionId: string): Promise<SessionUploadsResult> =>
     apiFetch<SessionUploadsResult>(`/sessions/${encodeURIComponent(sessionId)}/uploads`),

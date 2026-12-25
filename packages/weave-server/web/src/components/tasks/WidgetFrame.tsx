@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
-import type { WidgetBinding } from '@/lib/api';
+import type { WidgetBinding, WidgetDownloadFile } from '@/lib/api';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { themeVarsOf } from '@/lib/visualization';
 import {
   HOST_DISPLAY_MODES,
@@ -8,6 +9,7 @@ import {
   clampWidgetInlineHeight,
   materializeWidget,
   mcpAppsInitializeResult,
+  widgetMessageContentOf,
   widgetToolResultNotifyParams,
 } from '@/lib/widget-runtime';
 import { useTheme } from '@/lib/theme';
@@ -45,8 +47,10 @@ export function WidgetFrame({
   const [nonce, setNonce] = useState(0);
   const [inlineHeight, setInlineHeight] = useState(WIDGET_INLINE_DEFAULT_HEIGHT);
   const [widgetReady, setWidgetReady] = useState(false);
+  const [downloadFiles, setDownloadFiles] = useState<WidgetDownloadFile[] | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const lastWindowRef = useRef<Window | null>(null);
+  const pendingDownloadRef = useRef<{ id: unknown; files: WidgetDownloadFile[] } | null>(null);
   const bindingRef = useRef(binding);
   const themeRef = useRef(theme);
   const sessionRef = useRef(sessionId);
@@ -112,6 +116,37 @@ export function WidgetFrame({
     [postToWidget],
   );
 
+  const finishDownload = useCallback(
+    (approved: boolean): void => {
+      const pending = pendingDownloadRef.current;
+      if (!pending) return;
+      pendingDownloadRef.current = null;
+      setDownloadFiles(null);
+      if (!approved) {
+        postToWidget({ jsonrpc: '2.0', id: pending.id, result: { isError: true } });
+        return;
+      }
+      for (const file of pending.files) {
+        const bin = atob(file.data);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(
+          new Blob([bytes], { type: file.mimeType || 'application/octet-stream' }),
+        );
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = file.name;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      postToWidget({ jsonrpc: '2.0', id: pending.id, result: {} });
+    },
+    [postToWidget],
+  );
+
   const sendInitial = useCallback((): void => {
     const b = bindingRef.current;
     if (!sentInputRef.current) {
@@ -132,20 +167,26 @@ export function WidgetFrame({
     sendInitial();
   }, [widgetReady, binding.input, binding.status, binding.output, sendInitial]);
 
-  const refresh = useCallback(() => {
-    sendNotification('ui/notifications/dispose', {});
-    setNonce((n) => n + 1);
-  }, [sendNotification]);
+  const teardownWidget = useCallback((reason: string): void => {
+    const win = frameRef.current?.contentWindow ?? lastWindowRef.current;
+    if (!win) return;
+    win.postMessage(
+      {
+        jsonrpc: '2.0',
+        id: `teardown-${Date.now()}`,
+        method: 'ui/resource-teardown',
+        params: { reason },
+      },
+      '*',
+    );
+  }, []);
 
-  useEffect(
-    () => () => {
-      lastWindowRef.current?.postMessage(
-        { jsonrpc: '2.0', method: 'ui/notifications/dispose', params: {} },
-        '*',
-      );
-    },
-    [],
-  );
+  const refresh = useCallback(() => {
+    teardownWidget('refresh');
+    setNonce((n) => n + 1);
+  }, [teardownWidget]);
+
+  useEffect(() => () => teardownWidget('host-unmount'), [teardownWidget]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent): void => {
@@ -162,6 +203,10 @@ export function WidgetFrame({
         const id = data.id;
         const method = typeof data.method === 'string' ? data.method : '';
         const params = data.params && typeof data.params === 'object' ? data.params : {};
+        if (method === 'ping') {
+          if (id !== undefined) postToWidget({ jsonrpc: '2.0', id, result: {} });
+          return;
+        }
         if (method === 'ui/initialize') {
           sentInputRef.current = false;
           sentResultRef.current = null;
@@ -195,10 +240,20 @@ export function WidgetFrame({
           if (height != null && displayModeRef.current === 'inline') setInlineHeight(clampWidgetInlineHeight(height));
           return;
         }
-        if (method === 'ui/notifications/open-links') {
+        if (method === 'ui/open-link') {
           const url = typeof params.url === 'string' ? params.url : '';
-          if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
-          if (id !== undefined) postToWidget({ jsonrpc: '2.0', id, result: null });
+          if (!/^https?:\/\//i.test(url)) {
+            if (id !== undefined) {
+              postToWidget({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32000, message: 'Invalid URL' },
+              });
+            }
+            return;
+          }
+          window.open(url, '_blank', 'noopener,noreferrer');
+          if (id !== undefined) postToWidget({ jsonrpc: '2.0', id, result: {} });
           return;
         }
         if (method === 'ui/request-display-mode') {
@@ -206,6 +261,119 @@ export function WidgetFrame({
           if (id !== undefined) {
             postToWidget({ jsonrpc: '2.0', id, result: { mode: displayModeRef.current } });
           }
+          return;
+        }
+        if (method === 'ui/message') {
+          if (id === undefined) return;
+          if (params.role !== undefined && params.role !== 'user') {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32602, message: 'Only role "user" is supported' },
+            });
+            return;
+          }
+          const parsed = widgetMessageContentOf(params.content);
+          if (!parsed.ok) {
+            postToWidget({ jsonrpc: '2.0', id, error: { code: -32602, message: parsed.error } });
+            return;
+          }
+          void (async () => {
+            try {
+              const uploads = await Promise.all(
+                parsed.images.map((image) =>
+                  api.uploadInline({ ...image, projectId }),
+                ),
+              );
+              await api.sendSessionMessage(sessionRef.current, {
+                text: parsed.text,
+                ...(uploads.length > 0 ? { attachments: uploads.map((u) => u.id) } : {}),
+                forceTerminal: true,
+              });
+              postToWidget({ jsonrpc: '2.0', id, result: {} });
+            } catch {
+              postToWidget({ jsonrpc: '2.0', id, result: { isError: true } });
+            }
+          })();
+          return;
+        }
+        if (method === 'ui/update-model-context') {
+          if (id === undefined) return;
+          const b = bindingRef.current;
+          void api
+            .updateWidgetModelContext(sessionRef.current, {
+              server: b.server,
+              resourceUri: b.widget?.resourceUri ?? widget.resourceUri,
+              ...(params.content !== undefined ? { content: params.content } : {}),
+              ...(params.structuredContent !== undefined
+                ? { structuredContent: params.structuredContent }
+                : {}),
+            })
+            .then(() => postToWidget({ jsonrpc: '2.0', id, result: {} }))
+            .catch((err: unknown) => {
+              postToWidget({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+              });
+            });
+          return;
+        }
+        if (method === 'ui/download-file') {
+          if (id === undefined) return;
+          const contents = Array.isArray(params.contents) ? params.contents : null;
+          if (!contents || contents.length === 0) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32602, message: 'Missing "contents" array' },
+            });
+            return;
+          }
+          if (pendingDownloadRef.current) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32000, message: 'Another download is pending' },
+            });
+            return;
+          }
+          const b = bindingRef.current;
+          void api
+            .downloadWidgetFiles(sessionRef.current, {
+              server: b.server,
+              resourceUri: b.widget?.resourceUri ?? widget.resourceUri,
+              contents,
+            })
+            .then((res) => {
+              pendingDownloadRef.current = { id, files: res.files };
+              setDownloadFiles(res.files);
+            })
+            .catch((err: unknown) => {
+              postToWidget({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+              });
+            });
+          return;
+        }
+        if (method === 'tools/list') {
+          if (id === undefined) return;
+          const b = bindingRef.current;
+          void api
+            .listWidgetTools(sessionRef.current, {
+              server: b.server,
+              resourceUri: b.widget?.resourceUri ?? widget.resourceUri,
+            })
+            .then((res) => postToWidget({ jsonrpc: '2.0', id, result: { tools: res.tools } }))
+            .catch((err: unknown) => {
+              postToWidget({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+              });
+            });
           return;
         }
         if (method === 'tools/call') {
@@ -265,20 +433,13 @@ export function WidgetFrame({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postToWidget, sessionId, widget.resourceUri]);
+  }, [postToWidget, sessionId, projectId, widget.resourceUri, finishDownload]);
 
   const prevTheme = useRef(theme);
   useEffect(() => {
     if (prevTheme.current === theme) return;
     prevTheme.current = theme;
-    sendNotification('ui/notifications/host-context-changed', {
-      hostContext: {
-        theme,
-        locale: navigator.language,
-        displayMode: displayModeRef.current,
-        availableDisplayModes: [...HOST_DISPLAY_MODES],
-      },
-    });
+    sendNotification('ui/notifications/host-context-changed', { theme });
   }, [theme, postToWidget, sendNotification]);
 
   return (
@@ -315,6 +476,18 @@ export function WidgetFrame({
           sandbox="allow-scripts"
           srcDoc={doc}
           className="block h-full min-h-0 w-full flex-1 border-0"
+        />
+      )}
+      {downloadFiles && (
+        <ConfirmDialog
+          open
+          title={t('tasks.widgetDownloadTitle')}
+          message={t('tasks.widgetDownloadMessage', {
+            files: downloadFiles.map((f) => f.name).join(', '),
+          })}
+          confirmLabel={t('tasks.widgetDownloadConfirm')}
+          onConfirm={() => finishDownload(true)}
+          onClose={() => finishDownload(false)}
         />
       )}
     </div>

@@ -11,9 +11,9 @@ import { connectDomainsOf, displayModeOf, displayModesOf, toolVisibilityOf, widg
 
 /**
  * widget 绑定解析 + HTML 缓存（server 侧公共管线）：
- * 只有宿主结果自带 widget 证据的调用（claude = 结果行 `mcpMeta._meta.ui.resourceUri`，
- * codex = `mcpAppUi`）才产生绑定；工具声明只用来补规范名/显示元，不再给
- * 未触发 App 的调用兜底。HTML 是确定性可重取产物 → cache 档落盘，
+ * 标准绑定点 = tools/list 工具定义 `_meta.ui.resourceUri`；宿主结果自带证据
+ * （claude = `mcpMeta._meta.ui.resourceUri`，codex = `mcpAppUi`）仅在声明查不到时
+ * 兜底（tools/list 不可达/未配置）。HTML 是确定性可重取产物 → cache 档落盘，
  * `sha256(resourceUri).html` 文件名寻址。
  */
 
@@ -148,6 +148,26 @@ export async function appCallableToolOf(
   };
 }
 
+/** View 的 `tools/list` 代理：只吐 tools/list 里 visibility 含 app 的工具定义。 */
+export async function appToolsOf(
+  harness: Harness,
+  server: string,
+  projectPath: string,
+): Promise<Record<string, unknown>[] | null> {
+  let rows: McpToolRow[] = [];
+  try {
+    rows = (await readMcpRows(projectPath)).filter((row) => row.harness === harness);
+  } catch {
+    return null;
+  }
+  const cfg = rows.find((r) => r.key === server)?.detail;
+  if (!cfg) return null;
+  const tools = await toolsOf(harness, server, cfg, projectPath);
+  return tools
+    .filter((entry) => toolVisibilityOf(entry.meta).includes('app'))
+    .map((entry) => entry.tool);
+}
+
 export interface WidgetBinding {
   callId: string;
   server: string;
@@ -160,11 +180,10 @@ export interface WidgetBinding {
 }
 
 /**
- * 给一批载体调用补 widget 绑定与工具声明信息：`call.widget` 非空 = 本次调用
- * 已触发宿主渲染（claude = 结果行 `mcpMeta._meta.ui.resourceUri`，codex = `mcpAppUi`），
- * 再查 tools/list 补规范名/显示元（查不到保留载体声明）；`call.widget` null =
- * 本次调用未触发 App，不再按工具声明兜底（否则只调用过工具、没渲染的卡片会混进
- * tabs）。
+ * 给一批载体调用补 widget 绑定与工具声明信息：标准绑定点 = tools/list 的工具
+ * 定义 `_meta.ui.resourceUri`（规范 SEP-1865），查不到才回落宿主结果证据
+ * （claude = `mcpMeta._meta.ui.resourceUri`，codex = `mcpAppUi`）。工具名归一后
+ * 的 canonical 名与显示元一并返回。
  */
 export async function resolveBindings(
   calls: WidgetCallRow[],
@@ -173,14 +192,14 @@ export async function resolveBindings(
 ): Promise<WidgetBinding[]> {
   return Promise.all(
     calls.map(async (call) => {
-      const looked = call.widget ? await widgetRefOf(harness, call.server, call.tool, projectPath) : null;
+      const looked = await widgetRefOf(harness, call.server, call.tool, projectPath);
       const decl = looked?.widget ?? null;
-      const widget = call.widget
+      const evidence = call.widget;
+      const base = decl ?? evidence;
+      const widget = base
         ? {
-            ...call.widget,
-            ...(decl?.visibility ? { visibility: decl.visibility } : {}),
-            ...(decl?.displayMode ? { displayMode: decl.displayMode } : {}),
-            ...(decl?.availableDisplayModes ? { availableDisplayModes: decl.availableDisplayModes } : {}),
+            ...base,
+            displayMode: decl?.displayMode ?? evidence?.displayMode ?? base.displayMode,
           }
         : null;
       return {

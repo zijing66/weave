@@ -11,10 +11,13 @@ import { HookRuleRegistry } from '../registry.js';
 import { HookEventBus } from '../bus.js';
 import {
   MirrorWriter,
+  appendOutbox,
   buildMirrorDoc,
   hookShardId,
   hooksRoot,
   mirrorPathOf,
+  outboxPathOf,
+  removeOutboxKey,
   type HookMirrorDoc,
 } from '../mirror.js';
 
@@ -199,6 +202,30 @@ describe('buildMirrorDoc：只投影 hook 本地可裁决的 inject 规则', () 
       expect((await read(dataDir, 'tok-m')).pendingTitles).toEqual({});
     } finally {
       await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('outbox key last-write-wins', () => {
+  it('同会话同 key 替换旧条目；removeOutboxKey 只清指定 key', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'weave-outbox-'));
+    try {
+      appendOutbox(dir, 'tok', [{ sessionId: 's1', key: 'ctx', text: 'first' }]);
+      appendOutbox(dir, 'tok', [
+        { sessionId: 's1', key: 'ctx', text: 'second' },
+        { sessionId: 's1', text: 'other' },
+      ]);
+      const file = outboxPathOf(dir, hookShardId('tok'));
+      const readLines = async (): Promise<Array<{ text: string; key?: string }>> =>
+        (await readFile(file, 'utf8'))
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as { text: string; key?: string });
+      expect((await readLines()).map((l) => l.text)).toEqual(['second', 'other']);
+      removeOutboxKey(dir, 'tok', 's1', 'ctx');
+      expect((await readLines()).map((l) => l.text)).toEqual(['other']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

@@ -4,6 +4,7 @@ import {
   materializeWidget,
   mcpAppsInitializeResult,
   widgetConnectDomainsOf,
+  widgetMessageContentOf,
   widgetToolResultNotifyParams,
 } from '@/lib/widget-runtime';
 
@@ -42,6 +43,13 @@ describe('materializeWidget', () => {
   it('标准 MCP Apps 初始化响应与初始 tool-result 归一', () => {
     const init = mcpAppsInitializeResult({ theme: 'dark', locale: 'zh-CN', displayMode: 'inline' });
     expect(init.protocolVersion).toBe('2026-01-26');
+    expect(init.hostCapabilities).toEqual({
+      serverTools: {},
+      openLinks: {},
+      downloadFile: {},
+      message: { text: {}, image: {}, resource: {} },
+      updateModelContext: { text: {}, resource: {}, structuredContent: {} },
+    });
     expect(init.displayMode).toBe('inline');
     expect(init.hostContext).toMatchObject({
       theme: 'dark',
@@ -62,5 +70,29 @@ describe('materializeWidget', () => {
     expect(clampWidgetInlineHeight(400, 1000)).toBe(400);
     expect(clampWidgetInlineHeight(1200, 1000)).toBe(640);
     expect(clampWidgetInlineHeight(1200, 600)).toBe(420);
+  });
+});
+
+describe('widgetMessageContentOf', () => {
+  it('文本 + 图片混合 → 文本保留、图片转待上传 base64', () => {
+    const parsed = widgetMessageContentOf([
+      { type: 'text', text: '看这张图' },
+      { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+    ]);
+    expect(parsed).toEqual({
+      ok: true,
+      text: '看这张图',
+      images: [{ name: 'widget-image-1.png', mediaType: 'image/png', data: 'aGVsbG8=' }],
+    });
+  });
+
+  it('支持单个 content 对象、剥 data: 前缀、拒绝坏图与空消息', () => {
+    expect(widgetMessageContentOf({ type: 'text', text: 'hi' })).toEqual({ ok: true, text: 'hi', images: [] });
+    expect(
+      widgetMessageContentOf({ type: 'image', mimeType: 'image/jpeg', data: 'data:image/jpeg;base64,/9j/' }),
+    ).toMatchObject({ ok: true, images: [{ name: 'widget-image-1.jpg', mediaType: 'image/jpeg' }] });
+    expect(widgetMessageContentOf([{ type: 'image', mimeType: 'image/png', data: 'not base64!' }]).ok).toBe(false);
+    expect(widgetMessageContentOf([{ type: 'text', text: '   ' }]).ok).toBe(false);
+    expect(widgetMessageContentOf([{ type: 'video', data: 'x' }]).ok).toBe(false);
   });
 });

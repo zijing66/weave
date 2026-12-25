@@ -49,6 +49,13 @@ export interface WidgetFragment {
   preferredDisplayMode?: WidgetDisplayMode | null;
 }
 
+export interface WidgetDownloadFile {
+  name: string;
+  mimeType: string;
+  /** base64 编码的文件内容（无 data: 前缀）。 */
+  data: string;
+}
+
 export const widgetApi = {
   sessionWidgets: (sessionId: string, signal?: AbortSignal): Promise<SessionWidgets> =>
     apiFetch<SessionWidgets>(
@@ -71,6 +78,33 @@ export const widgetApi = {
     body: { server: string; tool: string; args: unknown; resourceUri?: string },
   ): Promise<{ result: unknown }> =>
     apiFetch<{ result: unknown }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/tool-call`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  updateWidgetModelContext: (
+    sessionId: string,
+    body: { server: string; resourceUri: string; content?: unknown; structuredContent?: unknown },
+  ): Promise<{ ok: boolean }> =>
+    apiFetch<{ ok: boolean }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/model-context`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  listWidgetTools: (
+    sessionId: string,
+    body: { server: string; resourceUri: string },
+  ): Promise<{ tools: Record<string, unknown>[] }> =>
+    apiFetch<{ tools: Record<string, unknown>[] }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/tools`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  downloadWidgetFiles: (
+    sessionId: string,
+    body: { server: string; resourceUri: string; contents: unknown[] },
+  ): Promise<{ files: WidgetDownloadFile[] }> =>
+    apiFetch<{ files: WidgetDownloadFile[] }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/download`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

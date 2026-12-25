@@ -17,6 +17,8 @@ export interface McpToolListEntry {
   name: string;
   /** tools/list 原样 _meta（widget 声明解析归 widget-meta.ts）。 */
   meta: unknown;
+  /** tools/list 原样工具定义（供 View 的 tools/list 代理转发）。 */
+  tool: Record<string, unknown>;
 }
 
 export class McpClientError extends Error {}
@@ -71,8 +73,18 @@ async function withClient<T>(
 export async function listMcpTools(name: string, cfg: McpServerConfig): Promise<McpToolListEntry[]> {
   return withClient(name, cfg, async (client) => {
     const res = await client.listTools();
-    return (res.tools ?? []).map((t) => ({ name: t.name, meta: (t as { _meta?: unknown })._meta ?? null }));
+    return (res.tools ?? []).map((t) => {
+      const tool = t as unknown as Record<string, unknown>;
+      return { name: t.name, meta: tool._meta ?? null, tool };
+    });
   });
+}
+
+function isWidgetHtmlMime(mimeType: unknown): boolean {
+  if (mimeType == null) return true;
+  if (typeof mimeType !== 'string') return false;
+  const mime = mimeType.trim().toLowerCase();
+  return mime === 'text/html' || mime === 'text/html+mcp' || mime.startsWith('text/html;');
 }
 
 /** 读 ui:// 资源正文与内容级 _meta（CSP connectDomains 等）；失败抛 McpClientError。 */
@@ -84,14 +96,37 @@ export async function readMcpResourceWithMeta(
   return withClient(name, cfg, async (client) => {
     const res = await client.readResource({ uri });
     const content = res.contents.find(
-      (c) => typeof (c as { text?: unknown }).text === 'string' && (c as { text: string }).text.length > 0,
+      (c) =>
+        typeof (c as { text?: unknown }).text === 'string' &&
+        (c as { text: string }).text.length > 0 &&
+        isWidgetHtmlMime((c as { mimeType?: unknown }).mimeType),
     ) as { text: string; _meta?: unknown } | undefined;
-    if (!content) throw new McpClientError(`resource "${uri}" has no text content`);
+    if (!content) throw new McpClientError(`resource "${uri}" has no HTML text content`);
     const meta =
       content._meta && typeof content._meta === 'object'
         ? content._meta
         : (res as { _meta?: unknown })._meta ?? null;
     return { html: content.text, meta };
+  });
+}
+
+/** 读资源字节（text 或 base64 blob）；供 `ui/download-file` 解析 resource_link。 */
+export async function readMcpResourceBytes(
+  name: string,
+  cfg: McpServerConfig,
+  uri: string,
+): Promise<{ data: Buffer; mimeType: string | null }> {
+  return withClient(name, cfg, async (client) => {
+    const res = await client.readResource({ uri });
+    const content = res.contents.find((c) => {
+      const item = c as { text?: unknown; blob?: unknown };
+      return typeof item.text === 'string' || typeof item.blob === 'string';
+    }) as { text?: string; blob?: string; mimeType?: string } | undefined;
+    if (!content) throw new McpClientError(`resource "${uri}" has no content`);
+    const data = typeof content.blob === 'string'
+      ? Buffer.from(content.blob, 'base64')
+      : Buffer.from(content.text ?? '', 'utf8');
+    return { data, mimeType: typeof content.mimeType === 'string' ? content.mimeType : null };
   });
 }
 

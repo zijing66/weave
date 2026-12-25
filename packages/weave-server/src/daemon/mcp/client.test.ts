@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listMcpTools, readMcpResource, callMcpTool } from './client.js';
+import { listMcpTools, readMcpResource, readMcpResourceBytes, callMcpTool } from './client.js';
 import { widgetMetaOf } from './widget-meta.js';
 
 /** 夹具 server（零依赖 stdio MCP）：tools/list 带 widget 声明 + resources/read + echo。 */
@@ -34,5 +34,21 @@ describe('daemon MCP client（真子进程全链）', () => {
     await expect(
       readMcpResource('widget-test', { command: stdioCfg.command, args: [...stdioCfg.args] }, 'ui://test/nope.html'),
     ).rejects.toThrow(/resource/i);
+  });
+
+  it('拒绝非 HTML MIME 的 ui 资源', async () => {
+    await expect(
+      readMcpResource('widget-test', { command: stdioCfg.command, args: [...stdioCfg.args] }, 'ui://test/image.png'),
+    ).rejects.toThrow(/HTML/i);
+  });
+
+  it('readMcpResourceBytes 读取任意资源（供 ui/download-file 的 resource_link）', async () => {
+    const res = await readMcpResourceBytes(
+      'widget-test',
+      { command: stdioCfg.command, args: [...stdioCfg.args] },
+      'ui://test/data.json',
+    );
+    expect(res.mimeType).toBe('application/json');
+    expect(res.data.toString('utf8')).toBe('{"a":1}');
   });
 });

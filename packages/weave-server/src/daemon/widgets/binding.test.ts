@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { widgetCacheFileOf, widgetHtmlOf, resolveBindings, normalizedToolName } from './binding.js';
 import type { WidgetCallRow, WidgetRef } from '@weavecode/harness';
+
+const FIXTURE = fileURLToPath(new URL('../__tests__/fixtures/widget-mcp-server.cjs', import.meta.url));
 
 function tmpDataRoot(): string {
   return mkdtempSync(join(tmpdir(), 'widgets-binding-'));
@@ -74,5 +77,40 @@ describe('resolveBindings', () => {
     );
     expect(rows[0]?.widget).toEqual(builtIn);
     expect(rows[1]?.widget).toBeNull();
+  });
+
+  it('标准绑定：结果无 widget 证据时按 tools/list 的工具定义资源声明出绑定', async () => {
+    process.env.WEAVE_DATA_DIR = tmpDataRoot();
+    const projectPath = tmpDataRoot();
+    writeFileSync(
+      join(projectPath, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          'widget-bind-test': { command: process.execPath, args: [FIXTURE] },
+        },
+      }),
+    );
+    const rows = await resolveBindings(
+      [
+        {
+          callId: 'decl-1',
+          at: null,
+          toolKey: 'widget-bind-test/echo',
+          server: 'widget-bind-test',
+          tool: 'echo',
+          input: {},
+          status: 'ok',
+          output: null,
+          widget: null,
+        },
+      ],
+      'claude',
+      projectPath,
+    );
+    expect(rows[0]?.widget).toMatchObject({
+      resourceUri: 'ui://test/panel.html',
+      visibility: ['model', 'app'],
+      displayMode: null,
+    });
   });
 });

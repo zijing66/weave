@@ -178,6 +178,8 @@ export class MirrorWriter {
 export interface OutboxEntry {
   sessionId: string;
   text: string;
+  /** 同会话同 key 只保留最新一条（last-write-wins，如 MCP App model context）。 */
+  key?: string;
 }
 
 /**
@@ -195,30 +197,66 @@ export function appendInbox(hooksDir: string, token: string, report: unknown): v
   );
 }
 
-/**
- * 顺延注入追加（消费侧：dispatcher 产出的 plugin / 未镜像规则注入，交给同一
- * 会话的下一次 hook 事件带进会话）。有界：超过行上限丢最旧。
- */
-export function appendOutbox(hooksDir: string, token: string, entries: OutboxEntry[]): void {
-  if (entries.length === 0) return;
+function rewriteOutbox(
+  hooksDir: string,
+  token: string,
+  mutate: (lines: string[]) => string[],
+): void {
   try {
     const file = outboxPathOf(hooksDir, hookShardId(token));
     mkdirSync(join(hooksDir, 'outbox'), { recursive: true });
-    let kept: string[] = [];
+    let lines: string[] = [];
     try {
-      kept = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim());
+      lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim());
     } catch {
-      kept = [];
+      lines = [];
     }
-    for (const entry of entries) {
-      kept.push(JSON.stringify({ ...entry, at: new Date().toISOString() }));
-    }
-    const bounded = kept.slice(-OUTBOX_MAX_LINES);
+    const next = mutate(lines).slice(-OUTBOX_MAX_LINES);
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, bounded.length ? bounded.join('\n') + '\n' : '', { mode: 0o600 });
+    writeFileSync(tmp, next.length ? next.join('\n') + '\n' : '', { mode: 0o600 });
     renameSync(tmp, file);
     chmodSync(file, 0o600); // Windows rename 可能丢写时 mode，落定后补一记
   } catch {
     // outbox 写失败只损失一次顺延注入
   }
+}
+
+function outboxKeyMatches(line: string, sessionId: string, key: string): boolean {
+  try {
+    const value = JSON.parse(line) as { sessionId?: unknown; key?: unknown };
+    return value.sessionId === sessionId && value.key === key;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 顺延注入追加（消费侧：dispatcher 产出的 plugin / 未镜像规则注入，交给同一
+ * 会话的下一次 hook 事件带进会话）。有界：超过行上限丢最旧；带 key 的条目会先
+ * 替换同会话同 key 的旧条目（last-write-wins）。
+ */
+export function appendOutbox(hooksDir: string, token: string, entries: OutboxEntry[]): void {
+  if (entries.length === 0) return;
+  rewriteOutbox(hooksDir, token, (lines) => {
+    let next = [...lines];
+    for (const entry of entries) {
+      if (entry.key) {
+        next = next.filter((line) => !outboxKeyMatches(line, entry.sessionId, entry.key!));
+      }
+      next.push(JSON.stringify({ ...entry, at: new Date().toISOString() }));
+    }
+    return next;
+  });
+}
+
+/** 清掉某会话该 key 的待注入上下文（如 MCP App 清空 model context）。 */
+export function removeOutboxKey(
+  hooksDir: string,
+  token: string,
+  sessionId: string,
+  key: string,
+): void {
+  rewriteOutbox(hooksDir, token, (lines) =>
+    lines.filter((line) => !outboxKeyMatches(line, sessionId, key)),
+  );
 }

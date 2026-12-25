@@ -64,7 +64,13 @@ export function mcpAppsInitializeResult(ctx: {
   return {
     protocolVersion: MCP_APPS_PROTOCOL_VERSION,
     hostInfo: { name: 'weave', version: '1.0.0' },
-    hostCapabilities: {},
+    hostCapabilities: {
+      serverTools: {},
+      openLinks: {},
+      downloadFile: {},
+      message: { text: {}, image: {}, resource: {} },
+      updateModelContext: { text: {}, resource: {}, structuredContent: {} },
+    },
     ...hostContext,
     hostContext,
   };
@@ -96,6 +102,68 @@ export function widgetToolResultNotifyParams(
   output: unknown,
 ): Record<string, unknown> {
   return mcpToolResultOf(status, output);
+}
+
+const WIDGET_IMAGE_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+const WIDGET_MESSAGE_MAX_IMAGES = 8;
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export interface WidgetMessageImage {
+  name: string;
+  mediaType: string;
+  data: string;
+}
+
+export type WidgetMessageContent =
+  | { ok: true; text: string; images: WidgetMessageImage[] }
+  | { ok: false; error: string };
+
+/** `ui/message` 的 MCP ContentBlock[] → 宿主消息文本 + 待上传图片。 */
+export function widgetMessageContentOf(content: unknown): WidgetMessageContent {
+  const blocks = Array.isArray(content) ? content : content && typeof content === 'object' ? [content] : [];
+  if (blocks.length === 0) return { ok: false, error: 'content must be a ContentBlock array' };
+  const texts: string[] = [];
+  const images: WidgetMessageImage[] = [];
+  for (const raw of blocks) {
+    if (!raw || typeof raw !== 'object') return { ok: false, error: 'Invalid content block' };
+    const block = raw as Record<string, unknown>;
+    if (block.type === 'text') {
+      if (typeof block.text !== 'string') return { ok: false, error: 'Invalid text content block' };
+      if (block.text) texts.push(block.text);
+      continue;
+    }
+    if (block.type === 'image') {
+      const mediaType = typeof block.mimeType === 'string' ? block.mimeType.toLowerCase() : '';
+      const ext = WIDGET_IMAGE_EXT[mediaType];
+      if (!ext) return { ok: false, error: `Unsupported image mimeType: ${mediaType || '(missing)'}` };
+      if (images.length >= WIDGET_MESSAGE_MAX_IMAGES) {
+        return { ok: false, error: `Too many images (max ${WIDGET_MESSAGE_MAX_IMAGES})` };
+      }
+      const data = typeof block.data === 'string' ? block.data.replace(/^data:[^,]*,/, '').replace(/\s+/g, '') : '';
+      if (!data || data.length % 4 !== 0 || !BASE64_RE.test(data)) {
+        return { ok: false, error: 'Invalid image base64 data' };
+      }
+      images.push({ name: `widget-image-${images.length + 1}.${ext}`, mediaType, data });
+      continue;
+    }
+    if (block.type === 'resource') {
+      const resource = block.resource as Record<string, unknown> | undefined;
+      if (resource && typeof resource.text === 'string') {
+        if (resource.text) texts.push(resource.text);
+        continue;
+      }
+      return { ok: false, error: 'Unsupported resource content block' };
+    }
+    return { ok: false, error: `Unsupported content block type: ${String(block.type ?? '')}` };
+  }
+  const text = texts.join('\n\n');
+  if (!text.trim() && images.length === 0) return { ok: false, error: 'Message is empty' };
+  return { ok: true, text, images };
 }
 
 function widgetCspMeta(connectDomains: readonly string[] | undefined): string {
