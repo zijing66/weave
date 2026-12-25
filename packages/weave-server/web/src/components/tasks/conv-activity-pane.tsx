@@ -1,4 +1,4 @@
-import type { MutableRefObject, PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
 import { Minus } from 'lucide-react';
 import type { SessionActivity } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
@@ -56,6 +56,10 @@ export function ConvActivityPane({
   const t = useT();
   const { count: activityCount, active: activityActive } = activityTagState(activity);
   const widgetCount = widgetCards.length;
+  const [widgetPaneVisited, setWidgetPaneVisited] = useState(tab === 'widgets');
+  useEffect(() => {
+    if (tab === 'widgets') setWidgetPaneVisited(true);
+  }, [tab]);
 
   const tabClass = (selected: boolean): string =>
     cn(
@@ -111,15 +115,17 @@ export function ConvActivityPane({
         />
       </div>
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'widgets' && 'hidden')}>
-        <ConvWidgetPane
-          cards={widgetCards}
-          activeKey={activeWidgetKey}
-          onSelect={onSelectWidget}
-          onClose={onCloseWidget}
-          sessionId={sessionId}
-          harness={harness}
-          projectId={projectId}
-        />
+        {(widgetPaneVisited || tab === 'widgets') && (
+          <ConvWidgetPane
+            cards={widgetCards}
+            activeKey={activeWidgetKey}
+            onSelect={onSelectWidget}
+            onClose={onCloseWidget}
+            sessionId={sessionId}
+            harness={harness}
+            projectId={projectId}
+          />
+        )}
       </div>
     </div>
   );

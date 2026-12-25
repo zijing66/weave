@@ -7,12 +7,12 @@ import { readMcpRows, type McpToolRow } from '../../install/mcp-rows.js';
 import { getWidgetsCacheDir } from '../../db/paths.js';
 import { listMcpTools, readMcpResourceWithMeta, callMcpTool as callToolViaClient } from '../mcp/client.js';
 import type { McpToolListEntry } from '../mcp/client.js';
-import { connectDomainsOf, displayModeOf, displayModesOf, widgetMetaOf } from '../mcp/widget-meta.js';
+import { connectDomainsOf, displayModeOf, displayModesOf, toolVisibilityOf, widgetMetaOf } from '../mcp/widget-meta.js';
 
 /**
  * widget 绑定解析 + HTML 缓存（server 侧公共管线）：
  * 只有宿主结果自带 widget 证据的调用（claude = 结果行 `mcpMeta._meta.ui.resourceUri`，
- * codex = `mcpAppUi`）才产生绑定；工具声明只用来补 cardTools/规范名，不再给
+ * codex = `mcpAppUi`）才产生绑定；工具声明只用来补规范名/显示元，不再给
  * 未触发 App 的调用兜底。HTML 是确定性可重取产物 → cache 档落盘，
  * `sha256(resourceUri).html` 文件名寻址。
  */
@@ -93,16 +93,12 @@ async function toolsOf(
   return fetch;
 }
 
-/**
- * 按工具键查 widget 声明：tools/list 按 server 缓存（TTL + 配置指纹双闸），
- * 精确名优先、归一后唯一命中次之。拉不到 → null（渲染降级占位，不猜）。
- */
-async function widgetRefOf(
+async function toolEntryOf(
   harness: Harness,
   server: string,
   tool: string,
   projectPath: string,
-): Promise<{ widget: WidgetRef | null; canonicalTool: string } | null> {
+): Promise<{ entry: McpToolListEntry | null; canonicalTool: string } | null> {
   let rows: McpToolRow[] = [];
   try {
     rows = (await readMcpRows(projectPath)).filter((row) => row.harness === harness);
@@ -113,8 +109,43 @@ async function widgetRefOf(
   if (!cfg) return null;
   const tools = await toolsOf(harness, server, cfg, projectPath);
   const entry = matchToolEntry(tools, tool);
-  if (!entry) return { widget: null, canonicalTool: tool };
-  return { widget: widgetMetaOf(entry.meta), canonicalTool: entry.name };
+  return { entry, canonicalTool: entry?.name ?? tool };
+}
+
+/**
+ * 按工具键查 widget 声明：tools/list 按 server 缓存（TTL + 配置指纹双闸），
+ * 精确名优先、归一后唯一命中次之。拉不到 → null（渲染降级占位，不猜）。
+ */
+async function widgetRefOf(
+  harness: Harness,
+  server: string,
+  tool: string,
+  projectPath: string,
+): Promise<{ widget: WidgetRef | null; canonicalTool: string } | null> {
+  const looked = await toolEntryOf(harness, server, tool, projectPath);
+  if (!looked) return null;
+  return {
+    widget: looked.entry ? widgetMetaOf(looked.entry.meta) : null,
+    canonicalTool: looked.canonicalTool,
+  };
+}
+
+/**
+ * View 工具调用授权（SEP-1865）：工具 `_meta.ui.visibility` 必须含 `"app"`
+ * （缺省双可见；非法/空数组 fail closed）；同名解析出 canonical 工具名。
+ */
+export async function appCallableToolOf(
+  harness: Harness,
+  server: string,
+  tool: string,
+  projectPath: string,
+): Promise<{ canonicalTool: string; allowed: boolean } | null> {
+  const looked = await toolEntryOf(harness, server, tool, projectPath);
+  if (!looked) return null;
+  return {
+    canonicalTool: looked.canonicalTool,
+    allowed: looked.entry ? toolVisibilityOf(looked.entry.meta).includes('app') : false,
+  };
 }
 
 export interface WidgetBinding {
@@ -131,7 +162,7 @@ export interface WidgetBinding {
 /**
  * 给一批载体调用补 widget 绑定与工具声明信息：`call.widget` 非空 = 本次调用
  * 已触发宿主渲染（claude = 结果行 `mcpMeta._meta.ui.resourceUri`，codex = `mcpAppUi`），
- * 再查 tools/list 补 cardTools/规范名（查不到保留载体声明）；`call.widget` null =
+ * 再查 tools/list 补规范名/显示元（查不到保留载体声明）；`call.widget` null =
  * 本次调用未触发 App，不再按工具声明兜底（否则只调用过工具、没渲染的卡片会混进
  * tabs）。
  */
@@ -150,7 +181,6 @@ export async function resolveBindings(
             ...(decl?.visibility ? { visibility: decl.visibility } : {}),
             ...(decl?.displayMode ? { displayMode: decl.displayMode } : {}),
             ...(decl?.availableDisplayModes ? { availableDisplayModes: decl.availableDisplayModes } : {}),
-            ...(decl?.cardTools ? { cardTools: decl.cardTools } : {}),
           }
         : null;
       return {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectDomainsOf, widgetMetaOf, displayModeOf } from './widget-meta.js';
+import { toolVisibilityOf, connectDomainsOf, widgetMetaOf, displayModeOf } from './widget-meta.js';
 
 describe('widgetMetaOf', () => {
   it('SEP-1865 canonical 形：_meta.ui.resourceUri + visibility', () => {
@@ -65,23 +65,32 @@ describe('widgetMetaOf', () => {
     expect(widgetMetaOf('str')).toBeNull();
   });
 
-  it('visibility 非法值过滤、空数组回全量；超长 URI 拒收', () => {
+  it('visibility 非法值过滤、空数组 fail closed；超长 URI 拒收', () => {
     expect(widgetMetaOf({ ui: { resourceUri: 'ui://a/b.html', visibility: ['model', 'junk'] } })?.visibility).toEqual([
       'model',
     ]);
-    expect(widgetMetaOf({ ui: { resourceUri: 'ui://a/b.html', visibility: [] } })?.visibility).toEqual([
-      'model',
-      'app',
-    ]);
+    expect(widgetMetaOf({ ui: { resourceUri: 'ui://a/b.html', visibility: [] } })?.visibility).toEqual([]);
     expect(widgetMetaOf({ ui: { resourceUri: `ui://a/${'x'.repeat(5000)}.html` } })).toBeNull();
   });
 
-  it('cardTools 保真去重并限幅（缺省不带该字段）', () => {
-    expect(
-      widgetMetaOf({
-        ui: { resourceUri: 'ui://a/b.html', cardTools: ['serial.channels.list', 'serial.channels.list', '', 3] },
-      })?.cardTools,
-    ).toEqual(['serial.channels.list']);
+  it('cardTools 不是规范字段：缺 resourceUri 只带 cardTools → null', () => {
+    expect(widgetMetaOf({ ui: { cardTools: ['serial.channels.list'] } })).toBeNull();
+  });
+});
+
+describe('toolVisibilityOf', () => {
+  it('缺省（无 _meta / 无 ui / 无 visibility）→ model+app', () => {
+    expect(toolVisibilityOf(null)).toEqual(['model', 'app']);
+    expect(toolVisibilityOf({})).toEqual(['model', 'app']);
+    expect(toolVisibilityOf({ ui: { resourceUri: 'ui://a/b.html' } })).toEqual(['model', 'app']);
+  });
+
+  it('app-only 辅助工具可无 resourceUri；非法/空数组 fail closed', () => {
+    expect(toolVisibilityOf({ ui: { visibility: ['app'], cardTools: ['serial.channels.list'] } })).toEqual(['app']);
+    expect(toolVisibilityOf({ ui: { visibility: ['model', 'junk', 'model'] } })).toEqual(['model']);
+    expect(toolVisibilityOf({ ui: { visibility: [] } })).toEqual([]);
+    expect(toolVisibilityOf({ ui: { visibility: 'app' } })).toEqual([]);
+    expect(toolVisibilityOf({ ui: 'junk' })).toEqual([]);
   });
 });
 

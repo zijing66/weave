@@ -9,7 +9,6 @@ export interface WidgetRef {
   visibility: readonly ('model' | 'app')[];
   displayMode: WidgetDisplayMode | null;
   availableDisplayModes?: readonly WidgetDisplayMode[];
-  cardTools?: readonly string[];
 }
 
 /** server 派生的一枚绑定（callId ↔ widget 声明，claude 侧由 daemon tools/list 补齐）。 */

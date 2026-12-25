@@ -3,4 +3,4 @@
  * （tools/list 工具声明与转录 `tool_result.mcpMeta._meta` 共用）；此文件保留
  * 旧引用路径做 re-export。
  */
-export { connectDomainsOf, displayModeOf, displayModesOf, widgetMetaOf } from '@weavecode/harness';
+export { connectDomainsOf, displayModeOf, displayModesOf, toolVisibilityOf, widgetMetaOf } from '@weavecode/harness';

@@ -13,22 +13,29 @@ const isDisplayMode = (v: unknown): v is WidgetDisplayMode =>
  */
 
 const MAX_UI_META_CHARS = 4096;
-const MAX_CARD_TOOLS = 128;
-const MAX_TOOL_NAME_CHARS = 200;
 const MAX_CONNECT_DOMAINS = 64;
 const MAX_DOMAIN_CHARS = 300;
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
-function cardToolsOf(ui: Record<string, unknown> | null): string[] {
-  if (!ui || !Array.isArray(ui.cardTools)) return [];
-  const seen = new Set<string>();
-  for (const value of ui.cardTools) {
-    if (typeof value !== 'string' || !value || value.length > MAX_TOOL_NAME_CHARS) continue;
-    seen.add(value);
-    if (seen.size >= MAX_CARD_TOOLS) break;
+export type ToolVisibility = 'model' | 'app';
+const DEFAULT_VISIBILITY: readonly ToolVisibility[] = ['model', 'app'];
+
+/** SEP-1865 工具可见域：缺省/无 ui → 双可见；非法、空数组或无可识别值 → []（fail closed）。 */
+export function toolVisibilityOf(meta: unknown): ToolVisibility[] {
+  if (meta == null) return [...DEFAULT_VISIBILITY];
+  if (typeof meta !== 'object') return [];
+  const metaObj = meta as Record<string, unknown>;
+  if (metaObj.ui === undefined) return [...DEFAULT_VISIBILITY];
+  if (!metaObj.ui || typeof metaObj.ui !== 'object') return [];
+  const raw = (metaObj.ui as Record<string, unknown>).visibility;
+  if (raw === undefined) return [...DEFAULT_VISIBILITY];
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: ToolVisibility[] = [];
+  for (const value of raw) {
+    if ((value === 'model' || value === 'app') && !out.includes(value)) out.push(value);
   }
-  return [...seen];
+  return out;
 }
 
 const CONNECT_DOMAIN_RE = /^(ws|wss|https?):\/\/[^\s"';]+$/i;
@@ -91,17 +98,12 @@ export function widgetMetaOf(toolMeta: unknown): WidgetRef | null {
   const resourceUri = canonical ?? legacy;
   if (!resourceUri || !resourceUri.startsWith('ui://')) return null;
   if (resourceUri.length > MAX_UI_META_CHARS) return null;
-  const rawVisibility = ui && Array.isArray(ui.visibility) ? ui.visibility : null;
-  const visibility = (rawVisibility ?? ['model', 'app']).filter(
-    (v): v is 'model' | 'app' => v === 'model' || v === 'app',
-  );
-  const cardTools = cardToolsOf(ui);
+  const visibility = toolVisibilityOf(meta);
   const availableDisplayModes = displayModesOf(meta);
   return {
     resourceUri,
-    visibility: visibility.length > 0 ? visibility : ['model', 'app'],
+    visibility,
     displayMode: canonical ? displayModeOf(meta) : null,
     ...(availableDisplayModes.length > 0 ? { availableDisplayModes } : {}),
-    ...(cardTools.length > 0 ? { cardTools } : {}),
   };
 }

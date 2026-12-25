@@ -2,7 +2,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../../server.js';
 import { readBody, sendJson } from '../../http.js';
 import { widgetSurfaceFor } from '../../../surfaces.js';
-import { normalizedToolName, resolveBindings, widgetServerConfigOf, callMcpTool } from '../../widgets/binding.js';
+import {
+  appCallableToolOf,
+  resolveBindings,
+  widgetServerConfigOf,
+  callMcpTool,
+} from '../../widgets/binding.js';
 import { latestHarnessOf, projectOfSession } from './context.js';
 
 /** widget → host 工具调用代理的入参闸（widget 是第三方面，不该塞进无限体量）。 */
@@ -57,7 +62,7 @@ export async function handleSessionWidgetRoutes(
     return true;
   }
 
-  // ---- widget → host 工具调用代理：widget 只能调自己绑定过的 (server, tool) ----
+  // ---- widget → host 工具调用代理：同 server 且工具 _meta.ui.visibility 含 app ----
   const widgetToolCallMatch = pathname.match(/^\/sessions\/([^/]+)\/widgets\/tool-call$/);
   if (widgetToolCallMatch && req.method === 'POST') {
     const sessionId = decodeURIComponent(widgetToolCallMatch[1]!);
@@ -78,8 +83,8 @@ export async function handleSessionWidgetRoutes(
     const server = typeof body.server === 'string' ? body.server : '';
     const tool = typeof body.tool === 'string' ? body.tool : '';
     const requestedResourceUri = typeof body.resourceUri === 'string' ? body.resourceUri : '';
-    if (!server || !tool) {
-      sendJson(res, 400, { error: 'Missing "server" or "tool"' });
+    if (!server || !tool || !requestedResourceUri) {
+      sendJson(res, 400, { error: 'Missing "server", "tool" or "resourceUri"' });
       return true;
     }
     const argsStr = JSON.stringify(body.args ?? {});
@@ -92,31 +97,26 @@ export async function handleSessionWidgetRoutes(
       sendJson(res, 404, { error: `MCP server "${server}" is not configured` });
       return true;
     }
-    // 闸①：(server, tool) 必须在该会话绑定的 widget 工具面内——绑定工具或该
-    // widget 声明的 cardTools；widget 不能借此面调任意工具。
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = deps.transcriptStore
       ? await deps.transcriptStore.widgets(sessionId, src, transcriptPath)
       : null;
     const surface = widgetSurfaceFor(src);
     const calls = stored ?? (surface ? await surface.sessionWidgets({ sessionId, transcriptPath }) : null);
-    const requestedNorm = normalizedToolName(tool);
-    const boundCall = calls?.find((c) => c.server === server && normalizedToolName(c.tool) === requestedNorm);
     const bindings = calls ? await resolveBindings(calls, src, project.path) : [];
-    const widgetBindings = bindings.filter(
-      (b) => b.server === server && b.widget != null && (!requestedResourceUri || b.widget.resourceUri === requestedResourceUri),
+    const originBound = bindings.some(
+      (b) => b.server === server && b.widget?.resourceUri === requestedResourceUri,
     );
-    const boundBinding = boundCall
-      ? widgetBindings.find((b) => b.callId === boundCall.callId) ?? null
-      : null;
-    const cardTool = widgetBindings
-      .flatMap((b) => b.widget?.cardTools ?? [])
-      .find((name) => normalizedToolName(name) === requestedNorm);
-    if (!boundBinding && !cardTool) {
-      sendJson(res, 403, { error: `Tool "${server}/${tool}" is not allowed for this widget` });
+    if (!originBound) {
+      sendJson(res, 403, { error: `Widget "${requestedResourceUri}" is not bound to server "${server}"` });
       return true;
     }
-    const canonicalTool = boundBinding?.tool ?? cardTool ?? tool;
+    const callable = await appCallableToolOf(src, server, tool, project.path);
+    if (!callable || !callable.allowed) {
+      sendJson(res, 403, { error: `Tool "${server}/${tool}" is not visible to apps` });
+      return true;
+    }
+    const canonicalTool = callable.canonicalTool;
     try {
       const result = await callMcpTool(server, cfg, canonicalTool, body.args ?? {});
       sendJson(res, 200, { result });

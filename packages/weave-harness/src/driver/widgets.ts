@@ -11,14 +11,12 @@ export type WidgetDisplayMode = 'inline' | 'fullscreen' | 'pip';
 export interface WidgetRef {
   /** ui:// scheme 的资源 URI。 */
   resourceUri: string;
-  /** 宿主透传的可见域；weave 是 host，'app' 与否 v1 不门控，字段保真。 */
+  /** SEP-1865 工具可见域（缺省 model+app；View tools/call 要求含 app）。 */
   visibility: readonly ('model' | 'app')[];
   /** 宿主偏好的展示形态；宿主没给（claude 无此键）→ null（缺省 inline）。 */
   displayMode: WidgetDisplayMode | null;
   /** 卡片声明支持的展示模式（资源 _meta.ui.availableDisplayModes）；缺省未声明。 */
   availableDisplayModes?: readonly WidgetDisplayMode[];
-  /** 卡片可调用的工具名（MCP Apps `_meta.ui.cardTools`；缺省 = 只允许绑定工具）。 */
-  cardTools?: readonly string[];
 }
 
 /**
