@@ -94,6 +94,9 @@ export interface PromptOriginSet {
   /** 转录行 promptId（= hook UPS 载荷的 `raw.prompt_id`，对齐键实测同形）。 */
   promptId: string;
   origin: string;
+  /** origin 行的正文指纹：排队的补充消息会复用当前轮 promptId，必须再比正文
+   *  才能把「定时任务回合里用户插话」与真正的定时任务 prompt 分开。 */
+  promptDigest: string;
 }
 
 /**

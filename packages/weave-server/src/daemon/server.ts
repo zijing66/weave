@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -55,6 +56,23 @@ export type { WeaveServerDeps } from './server-deps.js';
 
 export const DAEMON_VERSION = WEAVE_VERSION;
 
+type PromptOriginIndex = Map<string, PromptOriginSet[]>;
+
+function originIndexOf(rows: PromptOriginSet[] | null): PromptOriginIndex | null {
+  if (!rows?.length) return null;
+  const idx: PromptOriginIndex = new Map();
+  for (const row of rows) {
+    const list = idx.get(row.promptId);
+    if (list) list.push(row);
+    else idx.set(row.promptId, [row]);
+  }
+  return idx;
+}
+
+function promptDigestOf(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
 /**
  * prompt 来源（turnOrigin）的进程内缓存，键 = 转录路径 + mtimeMs：对话页每个
  * 请求都要它，而 claude 的实现是**全量流读转录**（大会话 59MB 实测 0.6s+）——
@@ -62,13 +80,13 @@ export const DAEMON_VERSION = WEAVE_VERSION;
  * 转录 mtime 没变 = 内容没变（append-only），直接复用上一份；读失败（被清/占用）
  * 不缓存，下一拍重扫。字号随会话数有界（每会话一条小账）。
  */
-const promptOriginsCache = new Map<string, { path: string; mtimeMs: number; rows: Map<string, string> }>();
+const promptOriginsCache = new Map<string, { path: string; mtimeMs: number; rows: PromptOriginIndex }>();
 
 async function cachedPromptOrigins(
   sessionId: string,
   transcriptPath: string | null,
   scan: () => Promise<PromptOriginSet[] | null>,
-): Promise<Map<string, string> | null> {
+): Promise<PromptOriginIndex | null> {
   const hit = transcriptPath ? promptOriginsCache.get(sessionId) : undefined;
   if (hit && hit.path === transcriptPath) {
     try {
@@ -79,16 +97,19 @@ async function cachedPromptOrigins(
     }
   }
   const rows = await scan();
+  const indexed = originIndexOf(rows);
   if (rows && transcriptPath) {
     try {
-      promptOriginsCache.set(sessionId, { path: transcriptPath, mtimeMs: statSync(transcriptPath).mtimeMs, rows: new Map(rows.map((r) => [r.promptId, r.origin])) });
+      if (indexed) {
+        promptOriginsCache.set(sessionId, { path: transcriptPath, mtimeMs: statSync(transcriptPath).mtimeMs, rows: indexed });
+      }
     } catch {
       // stat 失败就不记缓存，结果照常返回
     }
   } else if (rows === null && transcriptPath === null) {
     promptOriginsCache.delete(sessionId);
   }
-  return rows?.length ? new Map(rows.map((r) => [r.promptId, r.origin])) : null;
+  return indexed;
 }
 
 /**
@@ -435,7 +456,7 @@ async function handleRequest(
       // 开轮 prompt 的来源（定时任务/跨会话注入）：hook 载荷没带，转录 user 行顶层
       // 才有（turnOrigin）——按 promptId 对齐（hook `raw.prompt_id` = 转录行
       // `promptId`，同形同值实测）。只在对话视图拉事件时读，passive 不进 ingest。
-      let origins: Map<string, string> | null = null;
+      let origins: PromptOriginIndex | null = null;
       const src = harnessOf(events);
       const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
       const storedOrigins = src && deps.transcriptStore
@@ -443,9 +464,7 @@ async function handleRequest(
         : null;
       const originsSurface = src ? promptOriginsSurfaceFor(src) : null;
       if (storedOrigins !== null) {
-        origins = storedOrigins.length
-          ? new Map(storedOrigins.map((r) => [r.promptId, r.origin]))
-          : null;
+        origins = originIndexOf(storedOrigins);
       } else if (originsSurface) {
         origins = await cachedPromptOrigins(
           sessionId,
@@ -456,12 +475,19 @@ async function handleRequest(
       sendJson(res, 200, {
         events: events.map((e) => {
           const rows = images?.get(e.id);
-          // 开轮事件按 prompt_id 对齐带来源（scheduled/peer…；human 不带 = 缺省形态）
+          // 开轮事件按 prompt_id + 正文指纹对齐带来源（scheduled/peer…；human 不带 = 缺省形态）
           let turnOrigin: string | undefined;
           if (origins && e.eventType === 'UserPromptSubmit') {
             try {
-              const pid = (JSON.parse(e.payload) as { raw?: { prompt_id?: unknown } }).raw?.prompt_id;
-              if (typeof pid === 'string') turnOrigin = origins.get(pid);
+              const raw = (JSON.parse(e.payload) as { raw?: { prompt_id?: unknown; prompt?: unknown } }).raw;
+              const pid = raw?.prompt_id;
+              if (typeof pid === 'string') {
+                const candidates = origins.get(pid);
+                if (candidates) {
+                  const digest = promptDigestOf(typeof raw?.prompt === 'string' ? raw.prompt : '');
+                  turnOrigin = candidates.find((c) => c.promptDigest === digest)?.origin;
+                }
+              }
             } catch {
               // 坏载荷无来源，照常
             }

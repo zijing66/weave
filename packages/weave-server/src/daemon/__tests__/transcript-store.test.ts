@@ -109,7 +109,7 @@ describe('TranscriptStoreService', () => {
         { callId: 'call1', toolKey: 'mcp__srv__tool', server: 'srv', tool: 'tool', status: 'ok', output: 'ok' },
       ]);
       expect(await service.promptOrigins('s1', 'claude', file)).toEqual([
-        { promptId: 'pid1', origin: 'scheduled' },
+        { promptId: 'pid1', origin: 'scheduled', promptDigest: expect.any(String) },
       ]);
 
       appendFileSync(
@@ -299,10 +299,10 @@ describe('TranscriptStoreService', () => {
     try {
       expect(await service.promptOrigins('s1', 'claude', file, { wait: false })).toBeNull();
       expect(await service.promptOrigins('s1', 'claude', file)).toEqual([
-        { promptId: 'pid1', origin: 'scheduled' },
+        { promptId: 'pid1', origin: 'scheduled', promptDigest: expect.any(String) },
       ]);
       expect(await service.promptOrigins('s1', 'claude', file, { wait: false })).toEqual([
-        { promptId: 'pid1', origin: 'scheduled' },
+        { promptId: 'pid1', origin: 'scheduled', promptDigest: expect.any(String) },
       ]);
     } finally {
       service.close();

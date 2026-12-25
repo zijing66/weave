@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { TranscriptProjectorOutput } from '../../driver.js';
 import { ClaudeTranscriptProjector } from '../transcript-projector.js';
+import { promptOriginDigestOf } from '../prompt-origins.js';
 
 function out(): TranscriptProjectorOutput {
   return { events: [], facts: [], retire: [] };
@@ -290,5 +292,21 @@ describe('ClaudeTranscriptProjector', () => {
       key: 'a2',
       payload: { promptIndex: 2, turnIndex: 0 },
     });
+  });
+});
+
+describe('promptOriginDigestOf', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+  it('普通正文直接取 sha256；跨会话消息剥掉外围说明头尾后取信封本体', () => {
+    expect(promptOriginDigestOf({ message: { content: 'scheduled' } })).toBe(sha('scheduled'));
+    const raw = '<cross-session-message from="uds:x">hi</cross-session-message>';
+    expect(
+      promptOriginDigestOf({
+        message: {
+          content: `[Image #1]Another Claude session sent a message:\n${raw}\n\nThis came from another Claude session`,
+        },
+      }),
+    ).toBe(sha(raw));
   });
 });

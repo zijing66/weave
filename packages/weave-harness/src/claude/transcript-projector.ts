@@ -7,6 +7,7 @@ import type {
 import { capFields } from '../shared/json-cap.js';
 import { assistantTextOf } from './narration.js';
 import { recapOfEntry } from './recap.js';
+import { promptOriginDigestOf } from './prompt-origins.js';
 import { splitMcpToolName, widgetOfMcpMeta } from './widgets.js';
 import { commandArgsOf, isLocalBuiltinCommand } from './commands.js';
 import {
@@ -54,7 +55,7 @@ interface PendingCommand {
 }
 
 interface ProjectorSnapshot {
-  version: 2;
+  version: 3;
   seq: number;
   lastTurn: { promptIndex: number; turnIndex: number } | null;
   rewind: RewindState;
@@ -164,7 +165,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
               key: promptId,
               bornSeq: seq,
               at: str(entry.timestamp),
-              payload: { promptId, origin },
+              payload: { promptId, origin, promptDigest: promptOriginDigestOf(entry) },
             });
           }
         }
@@ -418,7 +419,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
 
   serialize(): unknown {
     const snapshot: ProjectorSnapshot = {
-      version: 2,
+      version: 3,
       seq: this.seq,
       lastTurn: this.lastTurn ?? null,
       rewind: {
@@ -436,7 +437,7 @@ export class ClaudeTranscriptProjector implements TranscriptProjector {
   restore(state: unknown): void {
     if (!state || typeof state !== 'object') throw new Error('invalid transcript projector state');
     const s = state as Partial<ProjectorSnapshot>;
-    if (s.version !== 2 || typeof s.seq !== 'number' || !s.rewind) {
+    if (s.version !== 3 || typeof s.seq !== 'number' || !s.rewind) {
       throw new Error('unsupported transcript projector state');
     }
     const r = s.rewind;

@@ -157,7 +157,8 @@ function mapPromptOrigins(rows: FactRow[]): PromptOriginSet[] {
     const p = payloadOf(row);
     const promptId = typeof p.promptId === 'string' ? p.promptId : row.key;
     const origin = typeof p.origin === 'string' ? p.origin : '';
-    if (origin) out.push({ promptId, origin });
+    const promptDigest = typeof p.promptDigest === 'string' ? p.promptDigest : '';
+    if (origin) out.push({ promptId, origin, promptDigest });
   }
   return out;
 }
