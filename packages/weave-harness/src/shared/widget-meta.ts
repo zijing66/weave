@@ -1,10 +1,15 @@
-import type { WidgetRef } from '../driver.js';
+import type { WidgetDisplayMode, WidgetRef } from '../driver.js';
+
+const DISPLAY_MODES: readonly WidgetDisplayMode[] = ['inline', 'fullscreen', 'pip'];
+const isDisplayMode = (v: unknown): v is WidgetDisplayMode =>
+  typeof v === 'string' && (DISPLAY_MODES as readonly string[]).includes(v);
 
 /**
- * MCP Apps `_meta` 的 widget 声明解析（三形态，键形语义对齐 claude 宿主注册期解析）：
- * SEP-1865 canonical `_meta.ui.resourceUri`（必须 ui:// 前缀）→ 旧形
- * `_meta["ui/resourceUri"]` → visibility 由 resourceUri 派生。
- * tools/list 的工具 `_meta` 与转录 `tool_result.mcpMeta._meta` 共用这份解析。
+ * MCP Apps `_meta` 的 widget 声明解析（SEP-1865）：
+ * canonical `_meta.ui.resourceUri`（必须 ui:// 前缀）优先，旧规范 deprecated
+ * 平铺形 `_meta["ui/resourceUri"]` 兜底（spec 2026-01-26 仍保留）；visibility
+ * 由 resourceUri 派生。tools/list 的工具 `_meta` 与转录 `tool_result.mcpMeta._meta`
+ * 共用这份解析。
  */
 
 const MAX_UI_META_CHARS = 4096;
@@ -47,12 +52,31 @@ export function connectDomainsOf(meta: unknown): string[] {
   return out;
 }
 
-/** displayMode 取值无据 → null（宿主缺省 inline）。 */
-export function displayModeOf(meta: Record<string, unknown>): 'inline' | 'fullscreen' | null {
+/** 展示模式数组去重（只收合法词表；空 = 未声明）。 */
+export function displayModesOf(meta: unknown): WidgetDisplayMode[] {
+  if (!meta || typeof meta !== 'object') return [];
+  const ui = (meta as Record<string, unknown>).ui;
+  if (!ui || typeof ui !== 'object') return [];
+  const raw = (ui as Record<string, unknown>).availableDisplayModes;
+  if (!Array.isArray(raw)) return [];
+  const out: WidgetDisplayMode[] = [];
+  for (const v of raw) {
+    if (!isDisplayMode(v) || out.includes(v)) continue;
+    out.push(v);
+  }
+  return out;
+}
+
+/** displayMode 取值无据 → null（宿主缺省 inline）。canonical `_meta.ui.preferredDisplayMode`
+ *  优先，旧规范 `_meta["openai/ui"].preferredModelDisplayMode` 兜底。 */
+export function displayModeOf(meta: Record<string, unknown>): WidgetDisplayMode | null {
+  const ui = meta.ui && typeof meta.ui === 'object' ? (meta.ui as Record<string, unknown>) : null;
+  const preferred = ui?.preferredDisplayMode;
+  if (isDisplayMode(preferred)) return preferred;
   const openai = meta['openai/ui'];
   if (openai && typeof openai === 'object') {
     const mode = (openai as { preferredModelDisplayMode?: unknown }).preferredModelDisplayMode;
-    if (mode === 'inline' || mode === 'fullscreen') return mode;
+    if (isDisplayMode(mode)) return mode;
   }
   return null;
 }
@@ -72,10 +96,12 @@ export function widgetMetaOf(toolMeta: unknown): WidgetRef | null {
     (v): v is 'model' | 'app' => v === 'model' || v === 'app',
   );
   const cardTools = cardToolsOf(ui);
+  const availableDisplayModes = displayModesOf(meta);
   return {
     resourceUri,
     visibility: visibility.length > 0 ? visibility : ['model', 'app'],
     displayMode: canonical ? displayModeOf(meta) : null,
+    ...(availableDisplayModes.length > 0 ? { availableDisplayModes } : {}),
     ...(cardTools.length > 0 ? { cardTools } : {}),
   };
 }

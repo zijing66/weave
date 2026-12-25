@@ -8,8 +8,12 @@
 const WIDGET_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>test widget</title></head>
 <body><h1 id="t">widget panel</h1><script>
 window.addEventListener('message', function (e) {
-  if (e.data && e.data.type === 'widget-init') {
-    document.getElementById('t').textContent = 'theme:' + e.data.theme;
+  var d = e.data || {};
+  if (d.jsonrpc === '2.0' && d.method === 'ui/initialize') {
+    parent.postMessage({ jsonrpc: '2.0', id: d.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test' }, hostCapabilities: {}, hostContext: { theme: 'dark', displayMode: 'inline', availableDisplayModes: ['inline', 'pip'] } } }, '*');
+  }
+  if (d.jsonrpc === '2.0' && d.method === 'ui/notifications/tool-result') {
+    document.getElementById('t').textContent = 'tool-result';
   }
 });
 </script></body></html>`;

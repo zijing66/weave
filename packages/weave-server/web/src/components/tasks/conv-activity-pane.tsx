@@ -99,7 +99,7 @@ export function ConvActivityPane({
           </button>
         </Tooltip>
       </div>
-      {tab === 'activity' ? (
+      <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'activity' && 'hidden')}>
         <ActivityPanel
           sessionId={sessionId}
           activity={activity}
@@ -109,7 +109,8 @@ export function ConvActivityPane({
           onClose={onClose}
           mobileBackRef={mobileModal ? mobileBackRef : undefined}
         />
-      ) : (
+      </div>
+      <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'widgets' && 'hidden')}>
         <ConvWidgetPane
           cards={widgetCards}
           activeKey={activeWidgetKey}
@@ -119,7 +120,7 @@ export function ConvActivityPane({
           harness={harness}
           projectId={projectId}
         />
-      )}
+      </div>
     </div>
   );
 

@@ -2,10 +2,13 @@
 
 import { apiFetch } from './client';
 
+export type WidgetDisplayMode = 'inline' | 'fullscreen' | 'pip';
+
 export interface WidgetRef {
   resourceUri: string;
   visibility: readonly ('model' | 'app')[];
-  displayMode: 'inline' | 'fullscreen' | null;
+  displayMode: WidgetDisplayMode | null;
+  availableDisplayModes?: readonly WidgetDisplayMode[];
   cardTools?: readonly string[];
 }
 
@@ -43,6 +46,8 @@ export interface WidgetFragment {
   unchanged?: true;
   mtimeMs: number;
   connectDomains?: string[];
+  availableDisplayModes?: WidgetDisplayMode[];
+  preferredDisplayMode?: WidgetDisplayMode | null;
 }
 
 export const widgetApi = {

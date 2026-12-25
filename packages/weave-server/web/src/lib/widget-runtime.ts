@@ -1,13 +1,34 @@
 /**
  * widget materialize：把 MCP App HTML 包成完整文档喂 sandbox iframe。
- * 与渲染块（visualization.ts）同骨架——CSP meta + 主题注入——但桥是双向的：
- * widget 可调宿主工具（经父页代理到 daemon）、读写会话级 state、请求全屏、
- * 主题热翻。`window.openai` 是 SEP-1865 兼容层：现有 widget 生态的调用零改造。
+ * 与渲染块（visualization.ts）同骨架——CSP meta + 主题注入；View 与宿主之间
+ * 只走 MCP Apps 标准 JSON-RPC 2.0 桥。
  */
 
 import { THEME_ALIAS_TOKENS_SHARED } from './visualization';
+import type { WidgetDisplayMode } from '@/lib/api';
 
 export const MCP_APPS_PROTOCOL_VERSION = '2026-01-26';
+
+/** 宿主实际提供的展示形态：会话气泡内联 + 右栏固定常驻（pip 语义）。 */
+export const HOST_DISPLAY_MODES: readonly WidgetDisplayMode[] = ['inline', 'pip'];
+
+/** 内联卡片默认高度 / 钳位范围（View 通过 ui/notifications/size-changed 报内容高度）。 */
+export const WIDGET_INLINE_DEFAULT_HEIGHT = 320;
+export const WIDGET_INLINE_MIN_HEIGHT = 180;
+export const WIDGET_INLINE_MAX_HEIGHT = 640;
+
+/** 内联卡片高度钳位：非法值回默认，上限 min(640, 70vh)、下限 180（宿主自定，非规范硬值）。 */
+export function clampWidgetInlineHeight(
+  raw: number,
+  viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 900,
+): number {
+  if (!Number.isFinite(raw) || raw <= 0) return WIDGET_INLINE_DEFAULT_HEIGHT;
+  const cap = Math.max(
+    WIDGET_INLINE_MIN_HEIGHT,
+    Math.min(WIDGET_INLINE_MAX_HEIGHT, Math.round(viewportHeight * 0.7)),
+  );
+  return Math.max(WIDGET_INLINE_MIN_HEIGHT, Math.min(cap, Math.round(raw)));
+}
 
 const CONNECT_DOMAIN_RE = /^(ws|wss|https?):\/\/[^\s"';]+$/i;
 
@@ -26,16 +47,19 @@ export function widgetConnectDomainsOf(raw: readonly string[] | undefined): stri
   return out;
 }
 
-/** 标准 MCP Apps `ui/initialize` 响应（卡片 bridge 只取 resolve；兼容平铺与 hostContext 两形）。 */
+/** 标准 MCP Apps `ui/initialize` 响应。 */
 export function mcpAppsInitializeResult(ctx: {
   theme: 'dark' | 'light';
   locale: string;
-  displayMode: 'inline' | 'fullscreen' | null;
+  displayMode: WidgetDisplayMode | null;
+  availableDisplayModes?: readonly WidgetDisplayMode[];
 }): Record<string, unknown> {
+  const availableDisplayModes = [...(ctx.availableDisplayModes ?? HOST_DISPLAY_MODES)];
   const hostContext = {
     theme: ctx.theme,
     locale: ctx.locale,
     displayMode: ctx.displayMode ?? 'inline',
+    availableDisplayModes,
   };
   return {
     protocolVersion: MCP_APPS_PROTOCOL_VERSION,
@@ -66,13 +90,12 @@ export function mcpToolResultOf(status: 'ok' | 'error' | null, output: unknown):
   return base;
 }
 
-/** `ui/notifications/tool-result` 载荷：标准字段 + 卡片 bridge 期望的 `result` 包裹。 */
+/** `ui/notifications/tool-result` 载荷 = 标准 CallToolResult。 */
 export function widgetToolResultNotifyParams(
   status: 'ok' | 'error' | null,
   output: unknown,
 ): Record<string, unknown> {
-  const result = mcpToolResultOf(status, output);
-  return { ...result, result };
+  return mcpToolResultOf(status, output);
 }
 
 function widgetCspMeta(connectDomains: readonly string[] | undefined): string {
@@ -93,15 +116,13 @@ export interface WidgetMaterializeOptions {
   theme: 'dark' | 'light';
   /** weave 令牌名 → 实际色值（themeVarsOf 的产物）。 */
   vars: Record<string, string>;
-  /** widget-init 初始数据：displayMode / locale / 已有 state。 */
-  init: { displayMode: 'inline' | 'fullscreen' | null; locale: string; state: unknown };
   /** 资源 `_meta.ui.csp.connectDomains`（实时卡片 WebSocket 来源）。 */
   connectDomains?: readonly string[];
 }
 
 /**
- * widget HTML → 完整文档。桥脚本只认 `window.parent`；请求响应以 msgId 关联，
- * 父页按 `widget-*` 前缀分发。
+ * widget HTML → 完整文档：只加 CSP 与主题变量；MCP App View 自带标准 JSON-RPC
+ * 桥脚本，宿主不注入任何非规范 API。
  */
 export function materializeWidget(html: string, options: WidgetMaterializeOptions): string {
   const aliasTokens = THEME_ALIAS_TOKENS_SHARED[options.theme];
@@ -112,7 +133,6 @@ export function materializeWidget(html: string, options: WidgetMaterializeOption
       return `${name}: ${value};`;
     })
     .join('\n    ');
-  const initJson = JSON.stringify(options.init);
   return `<!doctype html>
 <html>
 <head>
@@ -126,69 +146,6 @@ ${widgetCspMeta(options.connectDomains)}
   html, body { margin: 0; padding: 0; background: transparent; }
   body { color: var(--foreground); }
 </style>
-<script>
-  (function () {
-    var seq = 0;
-    var pending = {};
-    function post(msg) { parent.postMessage(Object.assign({ source: 'weave-widget' }, msg), '*'); }
-    function request(type, payload) {
-      return new Promise(function (resolve, reject) {
-        var id = ++seq;
-        pending[id] = { resolve: resolve, reject: reject };
-        post(Object.assign({ type: type, msgId: id }, payload || {}));
-      });
-    }
-    window.addEventListener('message', function (e) {
-      var data = e.data || {};
-      if (data.type === 'widget-init') {
-        window.__weaveWidgetInit = data;
-        document.dispatchEvent(new CustomEvent('weave:widget-init', { detail: data }));
-        return;
-      }
-      if (data.type === 'widget-theme-changed') {
-        document.dispatchEvent(new CustomEvent('weave:theme', { detail: data }));
-        return;
-      }
-      if (data.msgId && pending[data.msgId]) {
-        var p = pending[data.msgId];
-        delete pending[data.msgId];
-        if (data.ok === false) p.reject(new Error(data.error || 'widget request failed'));
-        else p.resolve(data.result);
-      }
-    });
-    window.openai = {
-      setWidgetState: function (state) { return request('widget-set-state', { state: state }); },
-      getWidgetState: function () { return request('widget-get-state', {}); },
-      sendFollowUpMessage: function (message) { return request('widget-open-message', { message: message }); },
-      callTool: function (name, args) { return request('widget-call-tool', { name: name, args: args }); }
-    };
-    window.weaveWidget = {
-      callTool: function (server, tool, args) { return request('widget-call-tool', { server: server, tool: tool, args: args }); },
-      requestFullscreen: function () { post({ type: 'widget-mode-request', mode: 'fullscreen' }); },
-      postResize: function (height) { post({ type: 'widget-resize', height: height }); }
-    };
-    post({ type: 'widget-ready' });
-  })();
-</script>
-<script>
-  (function () {
-    var last = -1;
-    function post() {
-      var h = Math.max(
-        document.documentElement ? document.documentElement.scrollHeight : 0,
-        document.body ? document.body.scrollHeight : 0
-      );
-      if (h > 0 && h !== last) {
-        last = h;
-        parent.postMessage({ source: 'weave-widget', type: 'widget-resize', height: h }, '*');
-      }
-    }
-    window.addEventListener('load', post);
-    window.addEventListener('resize', post);
-    setInterval(post, 400);
-  })();
-</script>
-<script>window.__WEAVE_WIDGET_BOOT = ${initJson.replace(/</g, '\\u003c')};</script>
 </head>
 <body>
 ${html}

@@ -140,6 +140,8 @@ export function ConvThreadView({
   pull,
   onOpenAnswer,
   agentNames,
+  harness,
+  projectId,
   onOpenWidget,
 }: {
   embedded?: boolean;
@@ -147,6 +149,8 @@ export function ConvThreadView({
   recap: string | null;
   /** 子 agent 名称（agentId → 会话活动里的 description）。 */
   agentNames?: ReadonlyMap<string, string>;
+  harness: string;
+  projectId: number;
   onOpenWidget?: (key: string) => void;
   cacheReady: boolean;
   entries: ConvEntry[] | null;
@@ -416,6 +420,8 @@ export function ConvThreadView({
                     toggleOpen={toggleOpen}
                     rowProps={rowProps}
                     agentName={m.agentId ? agentNames?.get(m.agentId) : undefined}
+                    harness={harness}
+                    projectId={projectId}
                     onOpenWidget={onOpenWidget}
                   />
                 );

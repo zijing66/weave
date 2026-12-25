@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { Harness } from '@weavecode/core';
-import type { McpServerConfig, WidgetRef, WidgetCallRow } from '@weavecode/harness';
+import type { McpServerConfig, WidgetDisplayMode, WidgetRef, WidgetCallRow } from '@weavecode/harness';
 import { readMcpRows, type McpToolRow } from '../../install/mcp-rows.js';
 import { getWidgetsCacheDir } from '../../db/paths.js';
 import { listMcpTools, readMcpResourceWithMeta, callMcpTool as callToolViaClient } from '../mcp/client.js';
 import type { McpToolListEntry } from '../mcp/client.js';
-import { connectDomainsOf, widgetMetaOf } from '../mcp/widget-meta.js';
+import { connectDomainsOf, displayModeOf, displayModesOf, widgetMetaOf } from '../mcp/widget-meta.js';
 
 /**
  * widget 绑定解析 + HTML 缓存（server 侧公共管线）：
@@ -32,7 +32,13 @@ interface CachedHtml {
   html: string;
   mtimeMs: number;
   connectDomains: string[];
+  availableDisplayModes: WidgetDisplayMode[];
+  preferredDisplayMode: WidgetDisplayMode | null;
 }
+
+const DISPLAY_MODES: readonly WidgetDisplayMode[] = ['inline', 'fullscreen', 'pip'];
+const isDisplayMode = (v: unknown): v is WidgetDisplayMode =>
+  typeof v === 'string' && (DISPLAY_MODES as readonly string[]).includes(v);
 
 const toolsCache = new Map<string, CachedTools>();
 const toolsInflight = new Map<string, Promise<McpToolListEntry[]>>();
@@ -143,6 +149,7 @@ export async function resolveBindings(
             ...call.widget,
             ...(decl?.visibility ? { visibility: decl.visibility } : {}),
             ...(decl?.displayMode ? { displayMode: decl.displayMode } : {}),
+            ...(decl?.availableDisplayModes ? { availableDisplayModes: decl.availableDisplayModes } : {}),
             ...(decl?.cardTools ? { cardTools: decl.cardTools } : {}),
           }
         : null;
@@ -175,15 +182,31 @@ async function cachedHtmlOf(resourceUri: string, scope: string): Promise<CachedH
     const stat = await fsp.stat(file);
     const html = await fsp.readFile(file, 'utf8');
     let connectDomains: string[] = [];
+    let availableDisplayModes: WidgetDisplayMode[] = [];
+    let preferredDisplayMode: WidgetDisplayMode | null = null;
     try {
-      const meta = JSON.parse(await fsp.readFile(metaFileOf(file), 'utf8')) as { connectDomains?: unknown };
+      const meta = JSON.parse(await fsp.readFile(metaFileOf(file), 'utf8')) as {
+        connectDomains?: unknown;
+        availableDisplayModes?: unknown;
+        preferredDisplayMode?: unknown;
+      };
       connectDomains = Array.isArray(meta.connectDomains)
         ? meta.connectDomains.filter((v): v is string => typeof v === 'string')
         : [];
+      availableDisplayModes = Array.isArray(meta.availableDisplayModes)
+        ? meta.availableDisplayModes.filter(isDisplayMode)
+        : [];
+      preferredDisplayMode = isDisplayMode(meta.preferredDisplayMode) ? meta.preferredDisplayMode : null;
     } catch {
       connectDomains = [];
     }
-    return { html, mtimeMs: Math.floor(stat.mtimeMs), connectDomains };
+    return {
+      html,
+      mtimeMs: Math.floor(stat.mtimeMs),
+      connectDomains,
+      availableDisplayModes,
+      preferredDisplayMode,
+    };
   } catch {
     return null;
   }
@@ -194,8 +217,15 @@ async function writeCachedHtml(resourceUri: string, scope: string, html: string,
   await fsp.mkdir(dir, { recursive: true });
   const file = path.join(dir, widgetCacheFileOf(resourceUri, scope));
   const connectDomains = connectDomainsOf(meta);
+  const availableDisplayModes = displayModesOf(meta);
+  const preferredDisplayMode =
+    meta && typeof meta === 'object' ? displayModeOf(meta as Record<string, unknown>) : null;
   await fsp.writeFile(file, html, 'utf8');
-  await fsp.writeFile(metaFileOf(file), JSON.stringify({ connectDomains }), 'utf8');
+  await fsp.writeFile(
+    metaFileOf(file),
+    JSON.stringify({ connectDomains, availableDisplayModes, preferredDisplayMode }),
+    'utf8',
+  );
   const stat = await fsp.stat(file);
   return Math.floor(stat.mtimeMs);
 }
@@ -212,7 +242,14 @@ export async function widgetHtmlOf(
   try {
     const res = await readMcpResourceWithMeta(serverName, cfg, resourceUri);
     const mtimeMs = await writeCachedHtml(resourceUri, scope, res.html, res.meta);
-    return { html: res.html, mtimeMs, connectDomains: connectDomainsOf(res.meta) };
+    return {
+      html: res.html,
+      mtimeMs,
+      connectDomains: connectDomainsOf(res.meta),
+      availableDisplayModes: displayModesOf(res.meta),
+      preferredDisplayMode:
+        res.meta && typeof res.meta === 'object' ? displayModeOf(res.meta as Record<string, unknown>) : null,
+    };
   } catch {
     return cached; // 拉不到就交旧缓存（可能过期，好过没有）
   }

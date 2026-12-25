@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampWidgetInlineHeight,
   materializeWidget,
   mcpAppsInitializeResult,
   widgetConnectDomainsOf,
@@ -9,33 +10,20 @@ import {
 const opts = {
   theme: 'dark' as const,
   vars: { '--w-neutral-950': '23 23 23' },
-  init: { displayMode: 'inline' as const, locale: 'zh-CN', state: { a: 1 } },
 };
 
 describe('materializeWidget', () => {
-  it('产出完整文档：CSP meta + 主题别名 + openai shim + 双向桥 + init 引导', () => {
+  it('产出完整文档：只加 CSP meta + 主题别名，不注入旧兼容桥', () => {
     const doc = materializeWidget('<b>hi</b>', opts);
     expect(doc).toContain('<!doctype html>');
     expect(doc).toContain('Content-Security-Policy');
     expect(doc).toContain('--background: rgb(23 23 23)');
-    expect(doc).toContain('window.openai');
-    expect(doc).toContain('setWidgetState');
-    expect(doc).toContain('sendFollowUpMessage');
-    expect(doc).toContain('callTool');
-    expect(doc).toContain('widget-ready');
-    expect(doc).toContain('__WEAVE_WIDGET_BOOT');
+    expect(doc).not.toContain('window.openai');
+    expect(doc).not.toContain('weaveWidget');
+    expect(doc).not.toContain('widget-ready');
+    expect(doc).not.toContain('widget-resize');
+    expect(doc).not.toContain('__WEAVE_WIDGET_BOOT');
     expect(doc).toContain('<b>hi</b>');
-  });
-
-  it('init 载荷 JSON 安全（`</script>` 转义后注不破文档）', () => {
-    const doc = materializeWidget('x', {
-      ...opts,
-      init: { displayMode: null, locale: 'en', state: { s: '</script><script>alert(1)</script>' } },
-    });
-    const bootLine = doc.split('\n').find((l) => l.includes('__WEAVE_WIDGET_BOOT')) ?? '';
-    const payload = bootLine.replace(/<\/script>$/, '');
-    expect(payload).toContain('\\u003c');
-    expect(payload).not.toContain('</script>');
   });
 
   it('主题 light 时注入 light 别名值', () => {
@@ -54,9 +42,25 @@ describe('materializeWidget', () => {
   it('标准 MCP Apps 初始化响应与初始 tool-result 归一', () => {
     const init = mcpAppsInitializeResult({ theme: 'dark', locale: 'zh-CN', displayMode: 'inline' });
     expect(init.protocolVersion).toBe('2026-01-26');
-    expect(init.hostContext).toMatchObject({ theme: 'dark', locale: 'zh-CN', displayMode: 'inline' });
+    expect(init.displayMode).toBe('inline');
+    expect(init.hostContext).toMatchObject({
+      theme: 'dark',
+      locale: 'zh-CN',
+      displayMode: 'inline',
+      availableDisplayModes: ['inline', 'pip'],
+    });
     const notify = widgetToolResultNotifyParams('ok', { content: [{ type: 'text', text: 'ok' }] });
     expect(notify.isError).toBeUndefined();
-    expect(notify.result).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
+    expect(notify.content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(notify.result).toBeUndefined();
+  });
+
+  it('内联高度钳位：非法回默认 320，合法夹在 180 与 min(640, 70vh)', () => {
+    expect(clampWidgetInlineHeight(0)).toBe(320);
+    expect(clampWidgetInlineHeight(NaN)).toBe(320);
+    expect(clampWidgetInlineHeight(80)).toBe(180);
+    expect(clampWidgetInlineHeight(400, 1000)).toBe(400);
+    expect(clampWidgetInlineHeight(1200, 1000)).toBe(640);
+    expect(clampWidgetInlineHeight(1200, 600)).toBe(420);
   });
 });

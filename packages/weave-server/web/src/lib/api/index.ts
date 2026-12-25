@@ -282,7 +282,7 @@ export type {
 } from './settings';
 export type { SearchSessionHit, SearchMessageHit, SearchFileHit, SearchContentHit, SearchGroup, SearchPageMeta, SearchGroupResponse, SearchResult, MessageContextResult } from './search';
 export type { VisualizationFragment } from './visualizations';
-export type { WidgetRef, WidgetBinding, WidgetCallRow, SessionWidgets, WidgetFragment } from './widgets';
+export type { WidgetDisplayMode, WidgetRef, WidgetBinding, WidgetCallRow, SessionWidgets, WidgetFragment } from './widgets';
 export type { PetRow } from './pets';
 export type {
   NotifyChannelKind,

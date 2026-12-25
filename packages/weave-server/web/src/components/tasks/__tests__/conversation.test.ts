@@ -2626,7 +2626,7 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
     expect(out.every((e) => e.widgets === undefined)).toBe(true);
   });
 
-  it('同轮同 server + 同 resourceUri 去重取最后一次成功调用（带上 input/result）', () => {
+  it('同轮多次调用各自保留一个 widget 实例（按调用时刻排序，不按 server+uri 折叠）', () => {
     const entries = [conv(1), conv(9, { role: 'assistant' })];
     const out = withWidgets(entries, {
       supported: true,
@@ -2641,8 +2641,15 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
         { callId: 'c3', server: 'srv', tool: 'c', widget },
       ],
     });
-    expect(out[1]?.widgets).toHaveLength(1);
+    expect(out[1]?.widgets).toHaveLength(3);
+    expect(out[1]?.widgets?.map((w) => w.callId)).toEqual(['c1', 'c2', 'c3']);
     expect(out[1]?.widgets?.[0]).toMatchObject({
+      callId: 'c1',
+      input: { slot: 1 },
+      status: 'ok',
+      output: 'old',
+    });
+    expect(out[1]?.widgets?.[2]).toMatchObject({
       callId: 'c3',
       input: { slot: 3 },
       status: 'ok',

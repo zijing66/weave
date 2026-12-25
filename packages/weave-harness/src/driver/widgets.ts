@@ -4,6 +4,9 @@
 
 import type { Harness } from '@weavecode/core';
 
+/** MCP Apps 展示模式（SEP-1865：inline 默认，fullscreen / pip 可选）。 */
+export type WidgetDisplayMode = 'inline' | 'fullscreen' | 'pip';
+
 /** 一枚 MCP App widget 的宿主中立声明（SEP-1865 io.modelcontextprotocol/ui）。 */
 export interface WidgetRef {
   /** ui:// scheme 的资源 URI。 */
@@ -11,7 +14,9 @@ export interface WidgetRef {
   /** 宿主透传的可见域；weave 是 host，'app' 与否 v1 不门控，字段保真。 */
   visibility: readonly ('model' | 'app')[];
   /** 宿主偏好的展示形态；宿主没给（claude 无此键）→ null（缺省 inline）。 */
-  displayMode: 'inline' | 'fullscreen' | null;
+  displayMode: WidgetDisplayMode | null;
+  /** 卡片声明支持的展示模式（资源 _meta.ui.availableDisplayModes）；缺省未声明。 */
+  availableDisplayModes?: readonly WidgetDisplayMode[];
   /** 卡片可调用的工具名（MCP Apps `_meta.ui.cardTools`；缺省 = 只允许绑定工具）。 */
   cardTools?: readonly string[];
 }

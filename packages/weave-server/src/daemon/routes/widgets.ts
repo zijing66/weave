@@ -114,6 +114,8 @@ export async function handleWidgetRoutes(
     html: html.html,
     mtimeMs: html.mtimeMs,
     connectDomains: html.connectDomains,
+    availableDisplayModes: html.availableDisplayModes,
+    preferredDisplayMode: html.preferredDisplayMode,
   });
   return true;
 }

@@ -326,6 +326,8 @@ export function ConvPanelMain({
         pull={pull}
         onOpenAnswer={onOpenAnswer}
         agentNames={agentNames}
+        harness={capability.harness}
+        projectId={projectId}
         onOpenWidget={onOpenWidget}
       />
 

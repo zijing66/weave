@@ -3,6 +3,9 @@ import { api, ApiError } from '@/lib/api';
 import type { WidgetBinding } from '@/lib/api';
 import { themeVarsOf } from '@/lib/visualization';
 import {
+  HOST_DISPLAY_MODES,
+  WIDGET_INLINE_DEFAULT_HEIGHT,
+  clampWidgetInlineHeight,
   materializeWidget,
   mcpAppsInitializeResult,
   widgetToolResultNotifyParams,
@@ -11,40 +14,49 @@ import { useTheme } from '@/lib/theme';
 import { useT } from '@/i18n/I18nProvider';
 
 /**
- * MCP App widget 帧：固定右栏卡片页签内唯一内容区。标准 MCP Apps JSON-RPC 桥
- * （2026-01-26）+ 既有 widget-* 自定义桥兼容；沙箱只有 allow-scripts。
+ * MCP App widget 帧：气泡内联 / 右栏固定面板共用。只走 MCP Apps 标准 JSON-RPC 2.0 桥
+ * （2026-01-26）；沙箱只有 allow-scripts。
  */
-
-const WIDGET_MSG_PREFIX = 'widget-';
 
 export interface WidgetFrameProps {
   binding: WidgetBinding;
   sessionId: string;
   harness: string;
   projectId: number;
+  /** 实际宿主展示形态：会话气泡内联 = inline；右栏固定/常驻 = pip。 */
+  displayMode?: 'inline' | 'pip';
 }
 
-export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFrameProps) {
+export function WidgetFrame({
+  binding,
+  sessionId,
+  harness,
+  projectId,
+  displayMode = 'inline',
+}: WidgetFrameProps) {
   const t = useT();
   const theme = useTheme();
   const widget = binding.widget!;
+  const hostMode = displayMode;
   const [html, setHtml] = useState<string | null>(null);
   const [connectDomains, setConnectDomains] = useState<string[]>([]);
   const [doc, setDoc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [inlineHeight, setInlineHeight] = useState(WIDGET_INLINE_DEFAULT_HEIGHT);
   const [widgetReady, setWidgetReady] = useState(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const lastWindowRef = useRef<Window | null>(null);
-  const stateRef = useRef<unknown>(null);
   const bindingRef = useRef(binding);
   const themeRef = useRef(theme);
   const sessionRef = useRef(sessionId);
   const sentInputRef = useRef(false);
   const sentResultRef = useRef<string | null>(null);
+  const displayModeRef = useRef<'inline' | 'pip'>(hostMode);
   bindingRef.current = binding;
   themeRef.current = theme;
   sessionRef.current = sessionId;
+  displayModeRef.current = hostMode;
 
   useEffect(() => {
     let cancelled = false;
@@ -73,29 +85,14 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
   }, [widget.resourceUri, harness, binding.server, projectId, nonce, t]);
 
   useEffect(() => {
-    api
-      .getWidgetState(sessionId, widget.resourceUri)
-      .then((res) => {
-        stateRef.current = res.state;
-      })
-      .catch(() => {});
-  }, [sessionId, widget.resourceUri]);
-
-  useEffect(() => {
     if (!html) {
       setDoc(null);
       return;
     }
-    const current = bindingRef.current;
     setDoc(
       materializeWidget(html, {
         theme: themeRef.current,
         vars: themeVarsOf(),
-        init: {
-          displayMode: current.widget?.displayMode ?? null,
-          locale: navigator.language,
-          state: stateRef.current,
-        },
         connectDomains,
       }),
     );
@@ -158,20 +155,10 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
         id?: unknown;
         method?: unknown;
         params?: Record<string, unknown>;
-        type?: unknown;
-        msgId?: unknown;
-        height?: unknown;
-        server?: unknown;
-        tool?: unknown;
-        name?: unknown;
-        args?: unknown;
-        state?: unknown;
-        message?: unknown;
-        mode?: unknown;
       } | null;
-      if (!data || typeof data !== 'object') return;
+      if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0') return;
 
-      if (data.jsonrpc === '2.0') {
+      {
         const id = data.id;
         const method = typeof data.method === 'string' ? data.method : '';
         const params = data.params && typeof data.params === 'object' ? data.params : {};
@@ -186,7 +173,8 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
               result: mcpAppsInitializeResult({
                 theme: themeRef.current,
                 locale: navigator.language,
-                displayMode: bindingRef.current.widget?.displayMode ?? null,
+                displayMode: displayModeRef.current,
+                availableDisplayModes: HOST_DISPLAY_MODES,
               }),
             });
           }
@@ -196,7 +184,17 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
           setWidgetReady(true);
           return;
         }
-        if (method === 'ui/notifications/size-changed') return;
+        if (method === 'ui/notifications/size-changed') {
+          const size = params.size && typeof params.size === 'object' ? (params.size as Record<string, unknown>) : null;
+          const height =
+            typeof params.height === 'number'
+              ? params.height
+              : typeof size?.height === 'number'
+                ? size.height
+                : null;
+          if (height != null && displayModeRef.current === 'inline') setInlineHeight(clampWidgetInlineHeight(height));
+          return;
+        }
         if (method === 'ui/notifications/open-links') {
           const url = typeof params.url === 'string' ? params.url : '';
           if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
@@ -204,7 +202,10 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
           return;
         }
         if (method === 'ui/request-display-mode') {
-          if (id !== undefined) postToWidget({ jsonrpc: '2.0', id, result: { mode: 'inline' } });
+          // 运行时不切布局（内联卡片 / 右栏固定由用户入口决定），按规范回当前实际模式。
+          if (id !== undefined) {
+            postToWidget({ jsonrpc: '2.0', id, result: { mode: displayModeRef.current } });
+          }
           return;
         }
         if (method === 'tools/call') {
@@ -261,63 +262,6 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
         return;
       }
 
-      if (typeof data.type !== 'string' || !data.type.startsWith(WIDGET_MSG_PREFIX)) return;
-      const msgId = typeof data.msgId === 'number' ? data.msgId : null;
-      switch (data.type) {
-        case 'widget-ready':
-          postToWidget({
-            type: 'widget-init',
-            theme: themeRef.current,
-            vars: {},
-            displayMode: bindingRef.current.widget?.displayMode ?? null,
-            locale: navigator.language,
-            state: stateRef.current,
-          });
-          break;
-        case 'widget-call-tool': {
-          const server = typeof data.server === 'string' ? data.server : bindingRef.current.server;
-          const tool = typeof data.name === 'string' ? data.name : typeof data.tool === 'string' ? data.tool : '';
-          if (!tool) {
-            if (msgId != null) postToWidget({ type: 'widget-tool-result', msgId, ok: false, error: 'missing tool name' });
-            break;
-          }
-          api
-            .callWidgetTool(sessionRef.current, {
-              server,
-              tool,
-              args: data.args ?? {},
-              resourceUri: bindingRef.current.widget?.resourceUri,
-            })
-            .then((res) => postToWidget({ type: 'widget-tool-result', msgId, ok: true, result: res.result }))
-            .catch((err: unknown) =>
-              postToWidget({ type: 'widget-tool-result', msgId, ok: false, error: err instanceof Error ? err.message : String(err) }),
-            );
-          break;
-        }
-        case 'widget-set-state': {
-          stateRef.current = data.state;
-          if (msgId != null) {
-            api
-              .putWidgetState(sessionId, widget.resourceUri, data.state)
-              .then(() => postToWidget({ type: 'widget-state-result', msgId, ok: true, result: data.state }))
-              .catch((err: unknown) =>
-                postToWidget({ type: 'widget-state-result', msgId, ok: false, error: err instanceof Error ? err.message : String(err) }),
-              );
-          }
-          break;
-        }
-        case 'widget-get-state':
-          if (msgId != null) postToWidget({ type: 'widget-state-result', msgId, ok: true, result: stateRef.current });
-          break;
-        case 'widget-open-message':
-          window.dispatchEvent(
-            new CustomEvent('weave:widget-draft', { detail: typeof data.message === 'string' ? data.message : JSON.stringify(data.message ?? '') }),
-          );
-          if (msgId != null) postToWidget({ type: 'widget-tool-result', msgId, ok: true, result: null });
-          break;
-        default:
-          break;
-      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -327,14 +271,21 @@ export function WidgetFrame({ binding, sessionId, harness, projectId }: WidgetFr
   useEffect(() => {
     if (prevTheme.current === theme) return;
     prevTheme.current = theme;
-    postToWidget({ type: 'widget-theme-changed', theme, vars: {} });
     sendNotification('ui/notifications/host-context-changed', {
-      hostContext: { theme, locale: navigator.language, displayMode: bindingRef.current.widget?.displayMode ?? 'inline' },
+      hostContext: {
+        theme,
+        locale: navigator.language,
+        displayMode: displayModeRef.current,
+        availableDisplayModes: [...HOST_DISPLAY_MODES],
+      },
     });
   }, [theme, postToWidget, sendNotification]);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-neutral-900">
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-neutral-900"
+      style={hostMode === 'inline' ? { height: inlineHeight } : undefined}
+    >
       {!doc && !error && (
         <div className="flex items-center justify-center gap-2 p-6 text-11 text-neutral-500">
           <span className="h-3 w-3 animate-spin rounded-full border border-neutral-600 border-t-neutral-300" />

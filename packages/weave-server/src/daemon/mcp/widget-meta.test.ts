@@ -8,7 +8,7 @@ describe('widgetMetaOf', () => {
     ).toEqual({ resourceUri: 'ui://figma/panel.html', visibility: ['model', 'app'], displayMode: null });
   });
 
-  it('旧形 ui/resourceUri 兜底（visibility 派生全量）', () => {
+  it('旧规范 deprecated 平铺形 ui/resourceUri 兜底（visibility 派生全量）', () => {
     expect(widgetMetaOf({ 'ui/resourceUri': 'ui://old/x.html' })).toEqual({
       resourceUri: 'ui://old/x.html',
       visibility: ['model', 'app'],
@@ -16,7 +16,7 @@ describe('widgetMetaOf', () => {
     });
   });
 
-  it('canonical 带展示模式（openai/ui.preferredModelDisplayMode）', () => {
+  it('旧规范 openai/ui.preferredModelDisplayMode 兜底（canonical preferredDisplayMode 优先）', () => {
     expect(
       widgetMetaOf({
         ui: { resourceUri: 'ui://a/b.html' },
@@ -27,6 +27,35 @@ describe('widgetMetaOf', () => {
       visibility: ['model', 'app'],
       displayMode: 'fullscreen',
     });
+    expect(
+      widgetMetaOf({
+        ui: { resourceUri: 'ui://a/b.html', preferredDisplayMode: 'pip' },
+        'openai/ui': { preferredModelDisplayMode: 'fullscreen' },
+      })?.displayMode,
+    ).toBe('pip');
+  });
+
+  it('canonical 展示模式：_meta.ui.preferredDisplayMode 与 availableDisplayModes（含 pip）', () => {
+    expect(
+      widgetMetaOf({
+        ui: {
+          resourceUri: 'ui://a/b.html',
+          preferredDisplayMode: 'pip',
+          availableDisplayModes: ['inline', 'pip', 'inline', 'junk'],
+        },
+      }),
+    ).toEqual({
+      resourceUri: 'ui://a/b.html',
+      visibility: ['model', 'app'],
+      displayMode: 'pip',
+      availableDisplayModes: ['inline', 'pip'],
+    });
+    expect(
+      displayModeOf({ ui: { preferredDisplayMode: 'pip' } }),
+    ).toBe('pip');
+    expect(
+      displayModeOf({ 'openai/ui': { preferredModelDisplayMode: 'fullscreen' } }),
+    ).toBe('fullscreen');
   });
 
   it('非 ui:// scheme / 无声明 / 非法输入 → null', () => {

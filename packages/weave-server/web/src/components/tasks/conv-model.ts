@@ -468,18 +468,9 @@ export function withWidgets(
       status: call?.status ?? b.status ?? null,
       output: call?.output ?? b.output,
     };
-    const key = `${at}\u0000${b.server}\u0000${b.widget!.resourceUri}`;
+    const key = `${at}\u0000${b.callId}`;
     const atMs = callAt ? Date.parse(callAt) : 0;
-    const prev = chosen.get(key);
-    if (!prev) {
-      chosen.set(key, { index: at, atMs, attach });
-      continue;
-    }
-    const ok = attach.status === 'ok';
-    const prevOk = prev.attach.status === 'ok';
-    if ((ok && !prevOk) || (ok === prevOk && atMs >= prev.atMs)) {
-      chosen.set(key, { index: at, atMs, attach });
-    }
+    chosen.set(key, { index: at, atMs, attach });
   }
   const ordered = [...chosen.values()].sort((a, b) => a.atMs - b.atMs);
   for (const item of ordered) {
