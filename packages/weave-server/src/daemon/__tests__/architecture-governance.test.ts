@@ -58,7 +58,7 @@ function fixtureProject(): string {
   write(root, 'CLAUDE.md', '# x\n\n## Architecture\n\n- **依赖硬约束**：core 不得引入其他包。\n- **SSE 单通道**：只能有一个 EventSource。\n');
   write(root, 'docs/ARCHITECTURE.md', '# 总览\n\n## 一、包结构与依赖\n\n内容。\n');
   write(root, 'docs/DETAIL.md', '# 细节\n\n## §26 harness 抽象纪律\n\n内容。\n');
-  write(root, '.claude/skills/weave-architecture-review/SKILL.md', '# skill\n\n### 2.1 harness 抽象与 API 上下文契约（§26）\n\n内容。\n');
+  write(root, '.claude/skills/weave-repo-architecture-review/SKILL.md', '# skill\n\n### 2.1 harness 抽象与 API 上下文契约（§26）\n\n内容。\n');
   return root;
 }
 

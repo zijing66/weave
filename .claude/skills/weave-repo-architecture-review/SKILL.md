@@ -1,12 +1,14 @@
 ---
-name: weave-architecture-review
-description: "weave 全仓架构开发规范与核查手册（不是只查 harness 接入；作为开发规范使用，不挂 git 钩子，架构约束工具留待后续规划）：从 CLAUDE.md ## Architecture 与 docs/ARCHITECTURE-DETAIL.md §1–§28 提炼可机械核对的检查单，约束 harness 抽象/API 上下文契约、前端组件复用与 TanStack Query、大文件按功能域拆分（≥800 行必须拆，豁免须用户批准）、后端装配与复用、数据目录三档、SSE/WS 单通道、弹窗统一模型、启动生命周期、安全隐私与测试隔离；产出 file:line findings、根因、影响面、修复顺序，并按「根因修复、禁止打补丁」纪律动手修。用于用户说 架构核查 / 架构评审 / 架构体检 / 规则偏差盘点 / 提交前架构自检 / 开发规范 / 开发约束 / 架构约束 / 提交前检查 / 大文件拆分核查 / 功能域拆分 / 检查有没有违反架构纪律 / 重构后核查 / 新增大文件是否合规 / 改路由 / 改前端组件 等场景。接入新 harness 的逐槽规则用 weave-harness-onboarding；本 skill 覆盖全仓架构，二者互补。"
+name: weave-repo-architecture-review
+description: "【仅 weave 仓自身】weave 仓库源码的架构开发规范与提交前核查/修复手册（不是业务项目的架构知识采集；项目运行时事实/待审提案走内置 skill weave-architecture；不挂 git 钩子）：对照 CLAUDE.md ## Architecture、docs/ARCHITECTURE-DETAIL.md、docs/DECISIONS.md 提炼可机械核对检查单，盘点 harness 抽象/API 上下文契约、前端组件复用与 TanStack Query、大文件按功能域拆分（≥800 行必须拆，豁免须用户批准）、后端装配与复用、数据目录三档、SSE/WS 单通道、弹窗统一模型、启动生命周期、安全隐私与测试隔离的实况偏差，产出 file:line findings、根因、影响面、修复顺序，并按「根因修复、禁止打补丁」纪律动手修。用于 weave 仓内说 架构核查 / 架构评审 / 架构体检 / 规则偏差盘点 / 提交前架构自检 / 开发规范 / 开发约束 / 架构约束 / 提交前检查 / 大文件拆分核查 / 功能域拆分 / 检查有没有违反架构纪律 / 重构后核查 / 新增大文件是否合规 / 改路由 / 改前端组件 等场景。接入新 harness 的逐槽规则用 weave-harness-onboarding；本 skill 覆盖全仓架构，二者互补。"
 metadata:
   version: "0.1"
   author: weave
 ---
 
-# weave 架构核查与修复
+# weave 仓架构核查与修复
+
+**适用范围**：只用于 weave 仓库自身的开发规范与提交前核查/修复；业务项目的运行时事实采集、Runtime Evidence 与架构知识提案用内置 skill `weave-architecture`（配 MCP `weave-architecture`），不要用本 skill。
 
 本 skill 是 weave 全仓架构纪律的核查手册。**接入新 harness** 的逐槽规则在 `weave-harness-onboarding`（本 skill 不重复槽清单）；本 skill 负责「整个仓的代码 vs 站立规则」的偏差盘点与按根因修复。
 
@@ -181,6 +183,7 @@ node scripts/privacy-scan.mjs --staged
 ## 5. 与其他 skill 分工
 
 - 接入新 harness / 补槽 / 改 harness 能力面 → `weave-harness-onboarding`（本 skill 只做全仓架构核查与修复）。
+- 业务项目运行时事实 / Runtime Evidence / 架构知识提案 → 内置 skill `weave-architecture`（MCP `/mcp/architecture`）。
 - AI 助手提示词 / 内置 MCP 面保鲜 → `weave-ai-context`。
 - dashboard tips 增删改 → `weave-tips`。
 - 本机个人架构评审 skill（`zj-code-arch-review-repair`）不入库；项目级架构核查以本 skill 为准。

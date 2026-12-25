@@ -87,7 +87,7 @@
 - M1 最小表 7-8 张：`workspaces`、`index_snapshots`、`active_snapshots`、`snapshot_files`、`symbols`、`edges`、`evidence`、可选 `analysis_cache`（不要 `ref_count`，按 LRU/可达集 GC）。删/推迟 `projects`、`workspace_baselines`、`cleanup_tombstones`、`provider_*`、`snapshot_artifacts`、`index_jobs`、`workspace_changes`、`architecture_*`（M2 读 YAML）。
 - Snapshot 符号/边表以 `snapshot_id` 为前缀意味着每 Workspace 整份物化，与 §19.2「不复制整份 Baseline 图谱」矛盾——文档需明确 M1 是先物化，delta/CoW 后置。
 - 补上缺失的落地约束：单项目/单文件/单快照磁盘与行数上限（可借 `MAX_INDEX_FILES = 300_000`）、忽略规则（node_modules/dist/生成目录/`.weave/` 自身）、daemon 重启把残留 `building` 置 `failed`、WAL checkpoint 与小事务发布（发布事务只切指针）、快照/缓存保留代数。
-- 规则不要与现有 `CLAUDE.md ## Architecture` 和 `.claude/skills/weave-architecture-review` 重复，规则应带 `docRef` 指向现有文档锚点。
+- 规则不要与现有 `CLAUDE.md ## Architecture` 和 `.claude/skills/weave-repo-architecture-review` 重复，规则应带 `docRef` 指向现有文档锚点。
 
 ---
 

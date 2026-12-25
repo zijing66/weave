@@ -32,7 +32,7 @@ rules:
         quote: harness 抽象纪律与 API 上下文契约
       - file: docs/ARCHITECTURE-DETAIL.md
         section: §26
-      - file: .claude/skills/weave-architecture-review/SKILL.md
+      - file: .claude/skills/weave-repo-architecture-review/SKILL.md
         section: '### 2.1 harness 抽象与 API 上下文契约（§26）'
     owner: weave
     revision: 1
