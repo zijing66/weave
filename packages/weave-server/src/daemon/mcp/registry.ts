@@ -59,6 +59,7 @@ export interface McpServerDef {
   path: string;
   tools: readonly McpToolDef[];
   callTool: (ctx: McpHttpContext, name: string, args: Record<string, unknown>) => Promise<unknown>;
+  formatText?: (result: unknown) => string;
 }
 
 /** 唯一注册点：加内置 MCP 服务 = 这里加一条（`BUILTIN_MCP_SERVERS` 同步一行）。 */
@@ -119,6 +120,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     path: '/mcp/architecture',
     tools: architectureNs.ARCHITECTURE_TOOLS,
     callTool: architectureNs.callTool,
+    formatText: architectureNs.formatArchitectureToolText,
   },
 ];
 export function mcpServerForPath(pathname: string): McpServerDef | null {
@@ -140,7 +142,7 @@ function buildServer(def: McpServerDef, ctx: McpHttpContext): Server {
       const result = await def.callTool(ctx, name, (args ?? {}) as Record<string, unknown>);
       // text 留给老客户端；structuredContent 给声明了 outputSchema 的宿主
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: def.formatText ? def.formatText(result) : JSON.stringify(result) }],
         structuredContent: result as Record<string, unknown>,
       };
     } catch (error) {

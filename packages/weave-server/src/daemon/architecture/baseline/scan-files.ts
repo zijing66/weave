@@ -38,6 +38,10 @@ function skippedPath(rel: string): boolean {
   return rel.split('/').some((part) => SKIP_SEGMENTS.has(part));
 }
 
+export function isSkippedArchitecturePath(rel: string): boolean {
+  return skippedPath(rel);
+}
+
 export interface ScanFilesOptions {
   maxFiles?: number;
   /** 事件驱动的调用方带上本批变更文件：已存在则复用文件清单，出现新路径才刷新。 */

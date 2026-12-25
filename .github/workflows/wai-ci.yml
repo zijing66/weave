@@ -7,6 +7,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: wai-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   typecheck-and-tests:
     runs-on: ubuntu-latest
@@ -21,9 +25,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: npx tsc -b
+      - run: npx tsc -p packages/weave-core/tsconfig.json --noEmit
+      - run: npx tsc -p packages/weave-harness/tsconfig.json --noEmit
+      - run: npx tsc -p packages/weave-server/tsconfig.json --noEmit
       - run: npx tsc -p packages/weave-server/web/tsconfig.json --noEmit
-      - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-cleanup-guard.test.ts
+      - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-*.test.ts
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-cli src/__tests__/architecture-providers-cli.test.ts
+      - run: npx vitest run --maxWorkers=1 --dir packages/weave-provider-typescript
       - run: node scripts/check-licenses.mjs
 
   privacy-scan:
@@ -57,4 +65,65 @@ jobs:
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-python --fixtures packages/weave-provider-tree-sitter-python/fixtures --json
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-go --fixtures packages/weave-provider-tree-sitter-go/fixtures --json
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-typescript --fixtures packages/weave-provider-tree-sitter-typescript/fixtures --json
-      - run: node scripts/release-provider.mjs packages/weave-provider-tree-sitter-go --dry-run
+
+  provider-release-dry-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dist: ubuntu-latest
+            pkg: packages/weave-provider-sdk
+          - dist: ubuntu-latest
+            pkg: packages/weave-provider-typescript
+          - dist: ubuntu-latest
+            pkg: packages/weave-provider-tree-sitter-python
+          - dist: ubuntu-latest
+            pkg: packages/weave-provider-tree-sitter-go
+          - dist: ubuntu-latest
+            pkg: packages/weave-provider-tree-sitter-rust
+    runs-on: ${{ matrix.dist }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node scripts/release-provider.mjs ${{ matrix.pkg }} --dry-run
+
+  install-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node scripts/wai-install-smoke.mjs
+
+  bench-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node scripts/wai-bench.mjs --files 20 --packages 2 --with-ts-provider --out bench-report.json
+      - run: |
+          node -e "const r=require('./bench-report.json'); const fail=(m)=>{console.error(m);process.exit(1)}; if(!['ready','partial'].includes(r.scale?.snapshotStatus)) fail('bad snapshot status'); if(!(r.scale?.filesIndexed>=20)||!(r.scale?.symbols>0)) fail('empty scale'); for (const k of ['firstFullMs','incrementalNoChangeMs','incrementalOneFileMs','statusMs','exploreMs']) if(!Number.isFinite(r.timings?.[k])||r.timings[k]<=0) fail('bad timing '+k); console.log('bench smoke: PASS');"

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -56,7 +57,7 @@ if (cmd === 'install') {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
     name, version: ver === 'latest' ? '1.2.3' : ver, type: 'module',
     weave: { provider: {
-      schemaVersion: 1, id: 'fake', protocolVersion: bad ? 2 : 1,
+      schemaVersion: 1, id: 'fake', protocolVersion: bad ? 1 : 2,
       engines: { weave: '>=0.1.0 <1.0.0' },
       languages: ['typescript'], extensions: ['.ts'], transport: 'wai-jsonrpc',
       analysisLevel: 'static-semantic',
@@ -204,7 +205,7 @@ describe('weave arch providers CLI', () => {
         raw: [],
       } as CommandContext);
       const payload = JSON.parse(logs.join('\n')) as { coverage: Array<{ language: string; status: string }> };
-      expect(payload.coverage.find((c) => c.language === 'typescript')?.status).toBe('missing');
+      expect(payload.coverage.some((c) => c.language === 'typescript')).toBe(false);
       process.exitCode = prevCode;
     } finally {
       logSpy.mockRestore();
@@ -290,5 +291,33 @@ describe('weave arch providers CLI', () => {
     } finally {
       logSpy.mockRestore();
     }
+  });
+
+  it('validates offline lock v2 checksums and filters platform packages', () => {
+    const toolDir = mk('weave-provider-offline-v2-');
+    const file = path.join(toolDir, 'pkg.tgz');
+    writeFileSync(file, 'fake-v2');
+    const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
+    const lock = path.join(toolDir, 'lock.json');
+    writeFileSync(lock, JSON.stringify({
+      version: 2,
+      tarballs: [{ name: '@weavecode/fake', version: '1.0.0', path: 'pkg.tgz', license: 'Apache-2.0' }],
+    }));
+    expect(readOfflineLock(lock).error).toBe('offline-lock-checksum-required');
+
+    const otherPlatform = process.platform === 'win32' ? 'linux-x64' : 'win32-x64';
+    writeFileSync(lock, JSON.stringify({
+      version: 2,
+      providers: ['@weavecode/fake'],
+      tarballs: [
+        { name: '@weavecode/fake', version: '1.0.0', path: 'pkg.tgz', sha256, license: 'Apache-2.0', kind: 'provider' },
+        { name: '@weavecode/other', version: '1.0.0', path: 'pkg.tgz', sha256, license: 'Apache-2.0', platform: otherPlatform },
+      ],
+    }));
+    const parsed = readOfflineLock(lock);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.version).toBe(2);
+    expect(parsed.entries).toHaveLength(1);
+    expect(parsed.entries[0]!.name).toBe('@weavecode/fake');
   });
 });

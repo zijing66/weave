@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ArchitectureException, ArchitectureModule, ArchitectureRule } from '@weavecode/core';
+import type { FreshnessReport } from '../queries/freshness.js';
 import type { KnowledgeService } from '../knowledge/knowledge-service.js';
 import { matchesAnyGlob, matchesGlob } from '../knowledge/glob.js';
 import { findActiveException } from './exceptions.js';
@@ -29,6 +30,7 @@ export interface CheckResponse {
   projectId: number;
   snapshotId: string;
   workspaceId: string;
+  freshness?: FreshnessReport;
   evaluatedRuleIds: string[];
   status: 'completed' | 'partial';
   violations: CheckViolation[];

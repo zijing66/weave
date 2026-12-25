@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -126,44 +126,182 @@ interface OfflineLockEntry {
   path: string;
   sha256?: string;
   license?: string;
+  name?: string;
+  version?: string;
+  kind?: string;
+  platform?: string;
+  optional?: boolean;
 }
 
-export function readOfflineLock(lockPath: string): { tarballs: string[]; error?: string } {
+export interface OfflineLockResult {
+  tarballs: string[];
+  entries: OfflineLockEntryResolved[];
+  version: number;
+  target?: string;
+  providers: string[];
+  error?: string;
+}
+
+export interface OfflineLockEntryResolved extends OfflineLockEntry {
+  file: string;
+}
+
+function licenseAllowed(value: string): boolean {
+  return /^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i.test(value);
+}
+
+export function readOfflineLock(lockPath: string): OfflineLockResult {
   const abs = path.resolve(lockPath);
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(abs, 'utf-8'));
   } catch {
-    return { tarballs: [], error: 'offline-lock-invalid' };
+    return { tarballs: [], entries: [], version: 1, providers: [], error: 'offline-lock-invalid' };
   }
-  const entries: unknown =
-    Array.isArray(parsed) ? parsed : (parsed as { tarballs?: unknown; packages?: unknown })?.tarballs ?? (parsed as { packages?: unknown })?.packages;
-  if (!Array.isArray(entries) || entries.length === 0) return { tarballs: [], error: 'offline-lock-empty' };
+  const record = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  const version = record && Number(record.version) === 2 ? 2 : 1;
+  const target = record && typeof record.target === 'string' ? record.target : undefined;
+  const providers = record && Array.isArray(record.providers)
+    ? record.providers.filter((name): name is string => typeof name === 'string')
+    : [];
+  const entries: unknown = Array.isArray(parsed) ? parsed : record?.tarballs ?? record?.packages;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return { tarballs: [], entries: [], version, target, providers, error: 'offline-lock-empty' };
+  }
   const dir = path.dirname(abs);
   const tarballs: string[] = [];
+  const resolved: OfflineLockEntryResolved[] = [];
   for (const raw of entries as Array<Partial<OfflineLockEntry> | string>) {
     if (typeof raw === 'string') {
+      if (version === 2) return { tarballs: [], entries: [], version, target, providers, error: 'offline-lock-checksum-required' };
       const file = path.resolve(dir, raw);
-      if (!existsSync(file) || !file.endsWith('.tgz')) return { tarballs: [], error: 'offline-tarball-missing' };
+      if (!existsSync(file) || !file.endsWith('.tgz')) {
+        return { tarballs: [], entries: [], version, target, providers, error: 'offline-tarball-missing' };
+      }
       tarballs.push(file);
+      resolved.push({ path: raw, file });
       continue;
     }
-    if (!raw || typeof raw !== 'object' || typeof raw.path !== 'string') return { tarballs: [], error: 'offline-lock-invalid' };
-    const file = path.resolve(dir, raw.path);
-    if (!existsSync(file) || !file.endsWith('.tgz')) return { tarballs: [], error: 'offline-tarball-missing' };
-    if (raw.sha256 !== undefined) {
-      if (!/^[0-9a-f]{64}$/i.test(String(raw.sha256))) return { tarballs: [], error: 'offline-lock-invalid' };
-      const actual = createHash('sha256').update(readFileSync(file)).digest('hex');
-      if (actual !== String(raw.sha256).toLowerCase()) return { tarballs: [], error: 'offline-checksum-mismatch' };
+    if (!raw || typeof raw !== 'object' || typeof raw.path !== 'string') {
+      return { tarballs: [], entries: [], version, target, providers, error: 'offline-lock-invalid' };
     }
-    if (raw.license !== undefined) {
-      if (!/^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i.test(String(raw.license))) {
-        return { tarballs: [], error: 'offline-license-not-allowed' };
+    const file = path.resolve(dir, raw.path);
+    if (!existsSync(file) || !file.endsWith('.tgz')) {
+      return { tarballs: [], entries: [], version, target, providers, error: 'offline-tarball-missing' };
+    }
+    if (raw.sha256 === undefined && version === 2) {
+      return { tarballs: [], entries: [], version, target, providers, error: 'offline-lock-checksum-required' };
+    }
+    if (raw.sha256 !== undefined) {
+      if (!/^[0-9a-f]{64}$/i.test(String(raw.sha256))) {
+        return { tarballs: [], entries: [], version, target, providers, error: 'offline-lock-invalid' };
+      }
+      const actual = createHash('sha256').update(readFileSync(file)).digest('hex');
+      if (actual !== String(raw.sha256).toLowerCase()) {
+        return { tarballs: [], entries: [], version, target, providers, error: 'offline-checksum-mismatch' };
       }
     }
+    if (raw.license !== undefined && !licenseAllowed(String(raw.license))) {
+      return { tarballs: [], entries: [], version, target, providers, error: 'offline-license-not-allowed' };
+    }
+    if (raw.platform !== undefined && typeof raw.platform === 'string') {
+      const current = `${process.platform}-${process.arch}`;
+      if (raw.platform !== current) continue;
+    }
     tarballs.push(file);
+    resolved.push({ ...raw, path: raw.path, file });
   }
-  return { tarballs };
+  if (tarballs.length === 0) {
+    return { tarballs: [], entries: [], version, target, providers, error: 'offline-lock-empty' };
+  }
+  return { tarballs, entries: resolved, version, target, providers };
+}
+
+function tarballPackageJson(file: string): { name?: string; version?: string } | null {
+  try {
+    const out = spawnSync('tar', ['-xOf', file, 'package/package.json'], { encoding: 'utf-8', windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+    if (out.status !== 0) return null;
+    return JSON.parse(out.stdout) as { name?: string; version?: string };
+  } catch {
+    return null;
+  }
+}
+
+async function installOfflineLockV2(prefix: string, lock: OfflineLockResult): Promise<number> {
+  const named = lock.entries.filter((entry) => typeof entry.name === 'string' && entry.name !== '');
+  if (named.length !== lock.entries.length) {
+    console.error(`${t('out.arch.providers.invalid')}: offline-lock-invalid`);
+    return 1;
+  }
+  for (const entry of lock.entries) {
+    const pkg = tarballPackageJson(entry.file);
+    if (pkg && ((pkg.name && pkg.name !== entry.name) || (pkg.version && entry.version && pkg.version !== entry.version))) {
+      console.error(`${t('out.arch.providers.invalid')}: offline-lock-mismatch:${entry.name}`);
+      return 1;
+    }
+  }
+  const parent = path.dirname(prefix);
+  mkdirSync(parent, { recursive: true });
+  const existing = existsSync(prefix);
+  const staging = mkdtempSync(path.join(parent, '.install-'));
+  try {
+    if (existing) cpSync(prefix, staging, { recursive: true });
+    let existingDeps: Record<string, string> = {};
+    const existingManifest = path.join(staging, 'package.json');
+    if (existsSync(existingManifest)) {
+      try {
+        const parsed = JSON.parse(readFileSync(existingManifest, 'utf-8')) as { dependencies?: Record<string, string> };
+        existingDeps = parsed.dependencies ?? {};
+      } catch {
+        existingDeps = {};
+      }
+    }
+    const deps: Record<string, string> = { ...existingDeps };
+    for (const entry of lock.entries) {
+      deps[entry.name!] = `file:${entry.file.replaceAll('\\', '/')}`;
+    }
+    writeFileSync(
+      existingManifest,
+      JSON.stringify({ name: 'weave-architecture-providers', private: true, dependencies: deps }, null, 2),
+      'utf-8',
+    );
+    const code = await runNpm(['install', '--prefix', staging, '--offline', '--ignore-scripts', '--no-audit', '--no-fund']);
+    if (code !== 0) {
+      console.error(`${t('out.arch.providers.installedUnknown')}`);
+      return code;
+    }
+    for (const entry of lock.entries.filter((item) => item.kind === 'provider')) {
+      const dir = path.join(staging, 'node_modules', ...entry.name!.split('/'));
+      const { provider } = await validateProviderPackage(dir, { source: 'prefix' });
+      if (!provider) {
+        console.error(`${t('out.arch.providers.incompatible')}: ${entry.name}`);
+        return 1;
+      }
+    }
+    const finalDeps: Record<string, string> = { ...existingDeps };
+    for (const entry of lock.entries) finalDeps[entry.name!] = entry.version ?? '';
+    writeFileSync(
+      existingManifest,
+      JSON.stringify({ name: 'weave-architecture-providers', private: true, dependencies: finalDeps }, null, 2),
+      'utf-8',
+    );
+    const backup = `${prefix}.bak-${Date.now()}`;
+    const hadPrefix = existing;
+    if (hadPrefix) renameSync(prefix, backup);
+    try {
+      renameSync(staging, prefix);
+    } catch (err) {
+      if (hadPrefix && existsSync(backup)) renameSync(backup, prefix);
+      throw err;
+    }
+    if (hadPrefix) rmSync(backup, { recursive: true, force: true });
+    return 0;
+  } catch (err) {
+    console.error(`${t('out.arch.providers.invalid')}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  } finally {
+    if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 export async function installProvider(
@@ -177,11 +315,24 @@ export async function installProvider(
       return 1;
     }
     const prefix = providersInstallDir();
-    if (!opts.dryRun) ensureProvidersPrefix(prefix);
-    const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts', '--offline', ...lock.tarballs];
-    const code = await runNpm(args, { dryRun: opts.dryRun });
-    if (code !== 0) return code;
-    if (opts.dryRun) return 0;
+    if (opts.dryRun) {
+      if (lock.version === 2 && lock.entries.some((entry) => entry.name)) {
+        console.log(`npm install --prefix ${prefix} --offline --ignore-scripts --no-audit --no-fund (${lock.entries.length} local tarballs)`);
+        return 0;
+      }
+      const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts', '--offline', ...lock.tarballs];
+      console.log(formatNpmCommand(resolveNpmInvocation(args)));
+      return 0;
+    }
+    if (lock.version === 2 && lock.entries.some((entry) => entry.name)) {
+      const code = await installOfflineLockV2(prefix, lock);
+      if (code !== 0) return code;
+    } else {
+      ensureProvidersPrefix(prefix);
+      const args = ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--ignore-scripts', '--offline', ...lock.tarballs];
+      const code = await runNpm(args);
+      if (code !== 0) return code;
+    }
     const discovery = await discoverAfterChange(true);
     const installed = discovery.providers.filter((p) => p.source === 'prefix');
     for (const item of installed) printDiagnostic(item);

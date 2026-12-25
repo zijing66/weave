@@ -1,5 +1,8 @@
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
+import { formatArchitectureToolText } from '../architecture/queries/freshness.js';
+
+export { formatArchitectureToolText };
 
 function qs(params: Record<string, string | number | boolean | undefined>): string {
   const search = new URLSearchParams();

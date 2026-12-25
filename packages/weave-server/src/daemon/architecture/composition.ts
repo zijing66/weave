@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ArchitectureModule } from '@weavecode/core';
+import type { FreshnessReport } from './queries/freshness.js';
 import {
   moduleForFile,
   packageGroup,
@@ -34,6 +35,7 @@ export interface CompositionResponse {
   root: CompositionNode | null;
   truncated: boolean;
   caps: { maxDepth: number; maxNodes: number; returnedNodes: number };
+  freshness?: FreshnessReport;
 }
 
 export interface DependencyNode {
@@ -75,6 +77,7 @@ export interface DependenciesResponse {
   hiddenExternalEdges?: number;
   hiddenUnresolvedNodes?: number;
   hiddenUnresolvedEdges?: number;
+  freshness?: FreshnessReport;
 }
 
 function formatNodeValue(metric: string, file: { lines: number; symbols: number; deps: number }): number {

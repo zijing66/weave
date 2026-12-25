@@ -13,6 +13,7 @@ import {
   snapshotSummary,
 } from '../persistence/query.js';
 import { discoverProviders, projectProviderCoverage, providerInstallPrefixDisplay } from '../providers/discovery.js';
+import type { FreshnessReport } from './freshness.js';
 import { RECOMMENDED_PROVIDER_PACKAGE, type ProviderDiagnostic } from '@weavecode/core';
 import { scanProjectFiles } from '../baseline/scan-files.js';
 import { languageOf } from '../index/discover.js';
@@ -156,6 +157,13 @@ export interface QueryOpsContext {
     workspaceId: string,
     workspaceRoot: string,
   ): Promise<boolean>;
+  freshnessOf?(
+    project: ProjectRow,
+    entry: ProjectEntry,
+    active: SnapshotRow | null,
+    workspaceId: string,
+    workspaceRoot: string,
+  ): Promise<FreshnessReport>;
   requireSnapshot(projectId: number, snapshotId: string, entry: ProjectEntry): SnapshotRow;
   settings(): ArchitectureSettings;
   runQuery<T>(job: ArchitectureQueryJob): Promise<T | null>;
@@ -361,7 +369,10 @@ export class QueryOps {
     const inflight = this.ctx.inflightOf(entry, workspaceId);
     const building = inflight ? null : entry.store.buildingSnapshot(workspaceId);
     const latest = entry.store.listSnapshots(workspaceId, 1)[0] ?? null;
-    const stale = await this.ctx.isStale(project, entry, active, workspaceId, root);
+    const freshness = this.ctx.freshnessOf
+      ? await this.ctx.freshnessOf(project, entry, active, workspaceId, root)
+      : null;
+    const stale = freshness ? freshness.stale : await this.ctx.isStale(project, entry, active, workspaceId, root);
     const ws = entry.store.getWorkspace(workspaceId);
     const baseRow = active ?? building ?? latest;
     const stats = parseStats(active);
@@ -406,6 +417,7 @@ export class QueryOps {
         buildingSnapshotId: inflight?.snapshotId ?? building?.snapshot_id ?? null,
         status: active?.status ?? building?.status ?? latest?.status ?? null,
         stale,
+        ...(freshness ? { freshness } : {}),
         dirty: Boolean(ws?.dirty),
         baseCommit: baseRow?.base_commit ?? null,
         headCommit: baseRow?.head_commit ?? null,
@@ -438,7 +450,10 @@ export class QueryOps {
     const root = this.ctx.workspaceRoot(project, info);
     const active = entry.store.activeSnapshot(workspaceId);
     const inflight = this.ctx.inflightOf(entry, workspaceId);
-    const stale = await this.ctx.isStale(project, entry, active, workspaceId, root);
+    const freshness = this.ctx.freshnessOf
+      ? await this.ctx.freshnessOf(project, entry, active, workspaceId, root)
+      : null;
+    const stale = freshness ? freshness.stale : await this.ctx.isStale(project, entry, active, workspaceId, root);
     const warnings = architectureLocationWarnings(project.path, entry.paths);
     const discovery = await discoverProviders(this.ctx.settings().providers);
     const detectedLanguages = active ? [] : await detectProjectLanguages(root);
@@ -531,6 +546,7 @@ export class QueryOps {
             headCommit: active.head_commit,
             manifestHash: active.manifest_hash,
             stale,
+            ...(freshness ? { freshness } : {}),
           }
         : null,
       counts: {

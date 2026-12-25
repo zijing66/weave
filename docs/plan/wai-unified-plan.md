@@ -70,7 +70,7 @@
 - 验收：显式契约 fixture 串联成功（TS client → Rust handler 仅在有契约且两端含 key 时出现 inferred 边）；无契约/缺 key 零跨语言推断边；ADR 与 DECISIONS/ARCHITECTURE-DETAIL 落档。
 - H-3 评估（同批完成）：自定义指标暂不引入执行型扩展，沿用内置指标注册表与 `architecture.healthThresholds` 声明式阈值；脚本/插件型指标待独立沙箱方案立项。
 
-### Wave 5：新鲜度 / CI / 分发 / 静态解析与受管 LSP（定版，2026-12-25；待实现）
+### Wave 5：新鲜度 / CI / 分发 / 静态解析与受管 LSP（定版，2026-12-25；进行中：LP-43/LP-41 已落地，LP-44 部分）
 
 > 依据：已核对 CodeGraph 1.6.7 源码（`D:\GitRepo\AIRepo\codegraph\`）。其新鲜度机制 = 有界文件监听（mac/win 单递归流、Linux 按目录 inotify，scope 与索引共用 ignore 规则，≤2 pending 走 300ms 快切、大爆发走 2s debounce、≤500 文件走 scoped sync 否则全量对账）+ pending 逐文件台账（同步开始不清，成功后才移除 `lastSeen <= syncStarted`，失败保留）+ 查询期内容漂移校验（stat 快速路径、必要时 sha256；bounded budget；drifted 源码不切片/省略）+ MCP 逐文件 stale banner / footer / degraded banner + 5 次失败退避后降级明示。其语言支持无 LSP、无编译器/工具链进程：内嵌 tree-sitter 抽取 + 语言专用 extractor + 静态读 `tsconfig/jsconfig`、`go.mod`、`Cargo.toml`、`compile_commands.json` 等项目配置 + 语言 name-matcher/框架 resolver/合成器，覆盖率靠真值语料衡量。
 
@@ -128,3 +128,6 @@
 | 2026-12-25 | Wave 4 / X-1 | 已完成：`explicit-contract` 契约 + `contract-linker` 后置 pass，显式 key 两端校验，只产 inferred/partially-resolved 跨语言边；fixture 验证有契约命中、无契约/缺 key 零边 |
 | 2026-12-25 | Wave 4 / X-2 | 已完成：ADR-X-01（`docs/plan/wai-sidecar-ipc-adr.md`），显式契约优先、运行时观测默认关闭、证据分级；不按名字猜边，原型默认不实现 |
 | 2026-12-25 | H-3 评估 | 已完成评估：不默认引入执行型自定义指标/网络；沿用内置指标 + 声明式 `healthThresholds`，脚本/插件型待沙箱另立项 |
+| 2026-12-25 | Wave 5 / LP-43 | 已落地（`165dddcb`）：`freshness.ts` 统一新鲜度账 + 查询期引用文件 stat/hash 校验（有界预算）；有界 `fs.watch`（win/mac 单递归、Linux 按目录+上限）；pending 台账与自适应 debounce、失败退避/降级；MCP `⚠️` banner/footer；非 git manifest 对账与 workspace 参数修复；auto-index 3 + freshness 4 + M1 16 + providers 15 + cleanup guard 7 例通过 |
+| 2026-12-25 | Wave 5 / LP-44 | 部分落地：`wai-ci.yml` 扩架构测试 glob、Provider TS 测试、各包 tsc、SDK/Python/Go/Rust provider release dry-run、并发取消；平台 `install-smoke`、bench 相对门禁与主包 pack 检查随 LP-41/LP-04 后续接入（TS provider dry-run 受 `workspace:^` 发布整形阻塞，归 LP-41 修） |
+| 2026-12-26 | Wave 5 / LP-41 + LP-44 | LP-41 已落地：离线 bundle 生成器（本地闭包 + 外部依赖闭包 + lock v2 + NOTICE）、CLI lock v2 校验/平台过滤/staging 原子安装与既有 prefix 保留、`release-provider` workspace 范围整形与 platform-optional、TS provider dry-run 恢复；LP-44 补三平台 `install-smoke`（`scripts/wai-install-smoke.mjs`），真实空 cache/不可达 registry 离线安装与重复安装通过；补 `bench-smoke` 硬不变量。剩余：bench 相对阈值门禁、主包 pack 检查 |

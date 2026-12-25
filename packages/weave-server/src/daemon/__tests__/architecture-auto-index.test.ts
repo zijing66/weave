@@ -70,34 +70,45 @@ function emitEdit(bus: HookEventBus, projectId: number, filePath: string): void 
 }
 
 describe('architecture event-driven auto indexing', () => {
-  it('coalesces a batch of edits into one flush and requeues while busy', () => {
+  it('coalesces a batch of edits, keeps pending until commit, and requeues while busy', () => {
     vi.useFakeTimers();
-    const calls: Array<{ projectId: number; files: string[] }> = [];
+    const calls: Array<{ projectId: number; files: string[]; startedAt: number }> = [];
     let busy = false;
     const scheduler = new ArchitectureAutoIndexScheduler({
       config: () => ({ enabled: true, delayMs: 1000 }),
-      onFlush: (projectId, files) => {
-        calls.push({ projectId, files });
+      onFlush: (projectId, files, startedAt) => {
+        calls.push({ projectId, files, startedAt });
         return !busy;
       },
     });
     scheduler.record(1, 'src/a.ts');
-    vi.advanceTimersByTime(500);
     scheduler.record(1, 'src/b.ts');
+    scheduler.record(1, 'src/c.ts');
     scheduler.record(1, 'src/a.ts');
     vi.advanceTimersByTime(999);
     expect(calls).toHaveLength(0);
     vi.advanceTimersByTime(1);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.files.sort()).toEqual(['src/a.ts', 'src/b.ts']);
-    busy = true;
-    scheduler.record(2, 'src/c.ts');
+    expect(calls[0]!.files.sort()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    expect(scheduler.getPending(1).map((p) => p.path).sort()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    expect(scheduler.getPending(1).every((p) => p.indexing)).toBe(true);
+    vi.advanceTimersByTime(1);
+    scheduler.record(1, 'src/a.ts');
+    scheduler.complete(1, calls[0]!.startedAt, true);
+    expect(scheduler.getPending(1).map((p) => p.path)).toEqual(['src/a.ts']);
     vi.advanceTimersByTime(1000);
     expect(calls).toHaveLength(2);
+    scheduler.complete(1, calls[1]!.startedAt, true);
+    expect(scheduler.getPending(1)).toEqual([]);
+
+    busy = true;
+    scheduler.record(2, 'src/c.ts');
+    vi.advanceTimersByTime(400);
+    expect(calls).toHaveLength(3);
     busy = false;
     vi.advanceTimersByTime(1000);
-    expect(calls).toHaveLength(3);
-    expect(calls[2]).toEqual({ projectId: 2, files: ['src/c.ts'] });
+    expect(calls).toHaveLength(4);
+    expect(calls[3]).toMatchObject({ projectId: 2, files: ['src/c.ts'] });
     scheduler.close();
   });
 

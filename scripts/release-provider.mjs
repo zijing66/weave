@@ -11,7 +11,7 @@
 import { execFileSync, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,50 @@ const ALLOWED_PUBLIC_DEPS = new Set([
   '@weavecode/weave-provider-tree-sitter-core',
 ]);
 const ALLOWED_LICENSES = /^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i;
+const PROVIDER_LICENSE_ALLOWED = ALLOWED_LICENSES;
+
+function workspacePackageMap() {
+  const map = new Map();
+  const base = path.join(root, 'packages');
+  for (const entry of readdirSync(base, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(path.join(base, entry.name, 'package.json'), 'utf8'));
+      if (typeof pkg.name === 'string') map.set(pkg.name, { dir: path.join(base, entry.name), version: pkg.version });
+    } catch {
+      /* not a package */
+    }
+  }
+  return map;
+}
+
+function resolveWorkspaceRange(name, range, workspaceMap) {
+  const text = String(range);
+  if (!text.startsWith('workspace:')) return text;
+  const local = workspaceMap.get(name);
+  if (!local) fail(`workspace dependency ${name} is missing from local packages`);
+  return local.version;
+}
+
+function rewriteWorkspaceManifest(pkg, workspaceMap) {
+  const rewritten = { ...pkg };
+  for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+    if (!pkg[key] || typeof pkg[key] !== 'object') continue;
+    const next = {};
+    for (const [name, range] of Object.entries(pkg[key])) {
+      next[name] = resolveWorkspaceRange(name, range, workspaceMap);
+    }
+    rewritten[key] = next;
+  }
+  return rewritten;
+}
+
+function hasWorkspaceRange(pkg) {
+  for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+    if (pkg[key] && Object.values(pkg[key]).some((value) => String(value).startsWith('workspace:'))) return true;
+  }
+  return false;
+}
 
 function fail(message) {
   console.error(`[release-provider] ${message}`);
@@ -91,22 +135,30 @@ export function satisfiesRange(version, range) {
     });
 }
 
-export function validateProviderDir(dir, weaveVersion) {
+export function validateProviderDir(dir, weaveVersion, workspaceMap = workspacePackageMap()) {
   const pkgPath = path.join(dir, 'package.json');
   if (!existsSync(pkgPath)) fail(`missing ${pkgPath}`);
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  const pkg = rewriteWorkspaceManifest(JSON.parse(readFileSync(pkgPath, 'utf8')), workspaceMap);
   if (pkg.private !== false) fail('package.json must set private:false');
   if (!/^@weavecode\/weave-provider-[a-z0-9._-]+$/.test(pkg.name ?? '')) fail('package name must be @weavecode/weave-provider-*');
   if (!parseVersion(pkg.version)) fail(`invalid provider semver: ${pkg.version}`);
   if (!pkg.license || !ALLOWED_LICENSES.test(String(pkg.license))) fail(`package license not allowed: ${pkg.license ?? 'missing'}`);
-  if (typeof pkg.scripts?.build !== 'string' || typeof pkg.scripts?.test !== 'string') {
-    fail('package.json must define scripts.build and scripts.test');
-  }
   for (const key of ['preinstall', 'install', 'postinstall']) {
     if (pkg.scripts?.[key]) fail(`install lifecycle script not allowed: ${key}`);
   }
   if (pkg.publishConfig?.access !== 'public' || pkg.publishConfig?.registry !== REGISTRY) {
     fail('publishConfig must be {access:"public", registry:"https://registry.npmjs.org/"}');
+  }
+  const packageType = pkg.weave?.packageType ?? (pkg.weave?.provider ? 'provider' : 'provider');
+  const platformOptional = packageType === 'platform-optional' || /^@weavecode\/weave-provider-tree-sitter-native-/.test(pkg.name ?? '');
+  if (platformOptional) {
+    if (!Array.isArray(pkg.os) || pkg.os.length === 0) fail('platform package must declare os');
+    if (!Array.isArray(pkg.cpu) || pkg.cpu.length === 0) fail('platform package must declare cpu');
+    if (pkg.weave?.provider) fail('platform package must not declare weave.provider');
+    return pkg;
+  }
+  if (typeof pkg.scripts?.build !== 'string' || typeof pkg.scripts?.test !== 'string') {
+    fail('package.json must define scripts.build and scripts.test');
   }
   if (!pkg.exports || typeof pkg.exports !== 'object' || !pkg.exports['.']) fail('package.json exports must define "."');
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.optionalDependencies ?? {}) };
@@ -115,9 +167,11 @@ export function validateProviderDir(dir, weaveVersion) {
       fail(`runtime dependency on non-public/unsupported package ${name}`);
     }
     if (String(range).startsWith('workspace:')) fail(`runtime dependency ${name} uses workspace: range`);
-    if (/^(latest|\*|>)/.test(String(range).trim())) fail(`runtime dependency ${name} must use a pinned/controlled range`);
+    const rangeText = String(range).trim();
+    if (rangeText === 'latest' || rangeText === '*' || (rangeText.startsWith('>') && !rangeText.includes('<'))) {
+      fail(`runtime dependency ${name} must use a pinned/controlled range`);
+    }
   }
-  const packageType = pkg.weave?.packageType ?? (pkg.weave?.provider ? 'provider' : 'provider');
   if (packageType === 'library') {
     if (pkg.weave?.provider) fail('library package must not declare weave.provider');
     return pkg;
@@ -173,6 +227,35 @@ export function validateProviderDir(dir, weaveVersion) {
   return pkg;
 }
 
+async function stagePackageForPack(dir, pkg, tmp) {
+  const stage = path.join(tmp, 'stage');
+  mkdirSync(stage, { recursive: true });
+  const entries = Array.isArray(pkg.files) && pkg.files.length
+    ? pkg.files
+    : ['dist', 'bin', 'grammar', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
+  for (const entry of entries) {
+    if (!entry || entry.includes('..')) continue;
+    const from = path.join(dir, entry);
+    if (!existsSync(from)) continue;
+    const to = path.join(stage, entry);
+    mkdirSync(path.dirname(to), { recursive: true });
+    cpSync(from, to, { recursive: true });
+  }
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md']) {
+    if (existsSync(path.join(dir, name)) && !existsSync(path.join(stage, name))) {
+      cpSync(path.join(dir, name), path.join(stage, name));
+    }
+  }
+  const stagedPkg = { ...pkg };
+  if (stagedPkg.scripts && typeof stagedPkg.scripts === 'object') {
+    const scripts = { ...stagedPkg.scripts };
+    delete scripts.prepack;
+    stagedPkg.scripts = scripts;
+  }
+  writeFileSync(path.join(stage, 'package.json'), JSON.stringify(stagedPkg, null, 2));
+  return stage;
+}
+
 async function listDist(rootDir) {
   const out = [];
   const walk = async (dir, prefix) => {
@@ -198,20 +281,30 @@ async function main() {
   }
   const dir = path.resolve(root, targetArg);
   const weavePkg = JSON.parse(await readFile(path.join(root, 'packages', 'weave', 'package.json'), 'utf8'));
-  const pkg = validateProviderDir(dir, weavePkg.version);
+  const workspaceMap = workspacePackageMap();
+  const rawPkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  const pkg = validateProviderDir(dir, weavePkg.version, workspaceMap);
+  const packageType = pkg.weave?.packageType ?? (pkg.weave?.provider ? 'provider' : 'provider');
+  const platformOptional = packageType === 'platform-optional' || /^@weavecode\/weave-provider-tree-sitter-native-/.test(pkg.name ?? '');
   console.log(`[release-provider] ${pkg.name}@${pkg.version}`);
 
   const run = (cmd, opts = {}) => {
     console.log(`\n$ ${cmd}`);
     execSync(cmd, { cwd: opts.cwd ?? dir, stdio: 'inherit', env: opts.env ?? process.env });
   };
-  run('pnpm build', { cwd: dir });
-  run('pnpm test', { cwd: dir });
+  if (!platformOptional) {
+    if (typeof pkg.scripts?.build === 'string') run('pnpm build', { cwd: dir });
+    if (typeof pkg.scripts?.test === 'string') run('pnpm test', { cwd: dir });
+  }
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'weave-provider-release-'));
   try {
     const tgzName = `${pkg.name.replace(/^@/, '').replace(/\//g, '-')}-${pkg.version}.tgz`;
-    run(`pnpm pack --pack-destination ${JSON.stringify(tmp)}`, { cwd: dir });
+    const stageDir = hasWorkspaceRange(rawPkg) || platformOptional ? await stagePackageForPack(dir, pkg, tmp) : dir;
+    run(`pnpm pack --pack-destination ${JSON.stringify(tmp)}`, {
+      cwd: stageDir,
+      env: { ...process.env, npm_config_ignore_scripts: 'true' },
+    });
     const tgz = path.join(tmp, tgzName);
     if (!existsSync(tgz)) fail(`pack did not produce ${tgzName}`);
     const distDir = path.join(dir, 'dist');
@@ -232,7 +325,12 @@ async function main() {
     if (tarSize > 20 * 1024 * 1024) fail(`tarball exceeds 20MiB budget: ${tarSize} bytes`);
     const forbidden = tarEntries.filter((entry) => /(^|\/)(?:test|tests|fixtures|__tests__)(\/|$)|\.test\.|\.spec\./.test(entry));
     if (forbidden.length > 0) fail(`tarball includes tests/fixtures: ${forbidden.slice(0, 5).join(', ')}`);
-    if (pkg.weave?.packageType === 'library' || pkg.name === '@weavecode/weave-provider-sdk') {
+    if (platformOptional) {
+      if (!tarEntries.some((entry) => entry === 'THIRD_PARTY_NOTICES.md' || entry === 'LICENSE')) {
+        fail('platform package tarball must include THIRD_PARTY_NOTICES.md or LICENSE');
+      }
+      if (!tarEntries.some((entry) => entry.startsWith('bin/'))) fail('platform package tarball must include bin/');
+    } else if (pkg.weave?.packageType === 'library' || pkg.name === '@weavecode/weave-provider-sdk') {
       if (!tarEntries.some((entry) => entry.startsWith('dist/'))) fail('library tarball must include dist/');
     } else {
       if (!tarEntries.some((entry) => entry === 'THIRD_PARTY_NOTICES.md' || entry === 'LICENSE')) {
