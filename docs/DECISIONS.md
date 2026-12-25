@@ -4,6 +4,7 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-26
 
+- **WAI LP-45 静态跨文件解析基础层落地（Provider 事实 + 通用 resolver，不依赖 LSP/编译环境）**：`weave-provider-tree-sitter-core` 新增 `moduleInfo`、`extractImportBindingsFromSource` 源级 hook，并在 native kernel 与 WASM 两条路径统一后处理模块 metadata 与 importBindings（native 不因新增事实被迫退回 WASM）；Python/Go/Rust/Java/C#/C/C++ Provider 各自产出模块路径、包/命名空间信息、import 绑定与局部声明类型提示（Python 赋值/注解、Rust let、C# var/explicit new），Go 静态读最近 `go.mod`、Rust 静态读最近 `Cargo.toml` 包名、C/C++ 静态读 `compile_commands.json` include 目录；server 新增通用 `persistence/module-reference-resolver.ts`（模块路径前缀索引、符号缓存、namespace/wildcard/named 绑定、局部类型别名与子模块回落，无语言名分支），import 与 calls/instantiates 仅升为 `partially-resolved`（0.80–0.85）并写 `edge_evidence`，解析不上的保持 `unresolved`；pipeline 在 document resolver 之后、syntax call resolver 之前调用。新增 `architecture-static-resolution.test.ts` 覆盖七语言导入解析、局部实例方法调用与未导入调用保持 unresolved，`architecture-language-providers.test.ts` 增加 Python 别名与 `from . import util` 断言。验证：8 个 Provider/core/CLI 包 build，根 tsc -b、server tsc --noEmit、Python/Go conformance、language-providers 4 + static 1 + providers 15 + M1 16 例通过。剩余：继承/作用域细化、同仓真值集对比与性能基线、受管 LSP（LP-42）。
 验证：本地真实离线安装（空 cache/不可达 registry）TS、再叠装 Python 后两者均 available 且重复安装 1s 幂等；`wai-install-smoke` 通过；CLI providers 测试 6 例通过（顺带修正 fake manifest protocolVersion 2 与过期 coverage 断言）；server/cli tsc 通过。补 `bench-smoke` CI（`wai-bench --with-ts-provider` + snapshot/规模/关键耗时正数不变量）。未完成：bench 相对阈值门禁、主包 pack 检查、LP-45 静态解析、LP-42 受管 LSP。
 - **WAI LP-43 外部编辑新鲜度与 LP-44 最小 CI 门禁落地（按定版 Wave 5 开始实施）**：新增 `architecture/queries/freshness.ts`
 

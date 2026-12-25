@@ -3,6 +3,8 @@ import { readPackageVersion, type ProviderCapabilities } from '@weavecode/weave-
 import {
   runTreeSitterProvider,
   type FrameworkRouteSpec,
+  type TreeSitterImportBinding,
+  type TreeSitterImportSpec,
   type TreeSitterLanguageSpec,
 } from '@weavecode/weave-provider-tree-sitter-core';
 
@@ -62,6 +64,93 @@ function extractPythonRoutes(source: string): FrameworkRouteSpec[] {
   return routes;
 }
 
+function pythonModuleInfo(file: string): Record<string, unknown> {
+  const normalized = file.replaceAll('\\', '/').replace(/^\.\//, '');
+  const withoutExt = normalized.replace(/\.(?:py|pyi)$/i, '');
+  const parts = withoutExt.split('/').filter(Boolean);
+  const isPackage = parts.length > 0 && parts[parts.length - 1] === '__init__';
+  if (isPackage) parts.pop();
+  return { modulePath: parts, isPackage, moduleKind: 'python-module' };
+}
+
+function parseFromImportBindings(body: string): NonNullable<TreeSitterImportSpec['bindings']> {
+  const bindings: NonNullable<TreeSitterImportSpec['bindings']> = [];
+  const cleaned = body.replace(/\(/g, ' ').replace(/\)/g, ' ').replace(/#[^\n]*/g, ' ');
+  for (const part of cleaned.split(',')) {
+    const item = part.trim();
+    if (!item) continue;
+    if (item === '*') {
+      bindings.push({ kind: 'wildcard' });
+      continue;
+    }
+    const match = item.match(/^([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?$/);
+    if (!match) continue;
+    const imported = match[1]!;
+    bindings.push({ local: match[2] ?? imported, imported, kind: 'named' });
+  }
+  return bindings;
+}
+
+function parsePlainImportSpecs(body: string): TreeSitterImportSpec[] {
+  const specs: TreeSitterImportSpec[] = [];
+  const cleaned = body.replace(/#[^\n]*/g, '');
+  for (const part of cleaned.split(',')) {
+    const item = part.trim();
+    const match = item.match(/^([A-Za-z_][\w.]*)(?:\s+as\s+([A-Za-z_]\w*))?$/);
+    if (!match) continue;
+    const module = match[1]!;
+    const local = match[2] ?? module.split('.')[0]!;
+    specs.push({ specifier: module, bindings: [{ local, module, kind: 'module' }] });
+  }
+  return specs;
+}
+
+function parsePythonImports(nodeText: string): TreeSitterImportSpec[] | null {
+  const text = nodeText.replace(/\r?\n/g, ' ').replace(/#.*$/, '').trim();
+  const fromMatch = text.match(/^from\s+([.\w]+)\s+import\s+(.+)$/);
+  if (fromMatch) {
+    const specifier = fromMatch[1]!;
+    return [{ specifier, bindings: parseFromImportBindings(fromMatch[2]!) }];
+  }
+  const importMatch = text.match(/^import\s+(.+)$/);
+  if (!importMatch) return null;
+  const specs = parsePlainImportSpecs(importMatch[1]!);
+  return specs.length > 0 ? specs : null;
+}
+
+function parsePythonImportsFromSource(source: string): TreeSitterImportSpec[] {
+  const text = source.replace(/\r\n?/g, '\n');
+  const specs: TreeSitterImportSpec[] = [];
+  const fromRe = /^[ \t]*from[ \t]+([.\w]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)/gm;
+  for (const match of text.matchAll(fromRe)) {
+    const specifier = match[1]!;
+    const bindings = parseFromImportBindings(match[2]!);
+    if (bindings.length > 0) specs.push({ specifier, bindings });
+  }
+  const importRe = /^[ \t]*import[ \t]+([^\n#]+)/gm;
+  for (const match of text.matchAll(importRe)) {
+    specs.push(...parsePlainImportSpecs(match[1]!));
+  }
+  return specs;
+}
+
+function pythonLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
+  const bindings: TreeSitterImportBinding[] = [];
+  const seen = new Set<string>();
+  const add = (local: string, imported: string): void => {
+    if (!local || !imported || seen.has(local)) return;
+    seen.add(local);
+    bindings.push({ local, imported, kind: 'named' });
+  };
+  for (const match of source.matchAll(/\b([a-z_]\w*)\s*:\s*([A-Z][A-Za-z0-9_]*)\b/g)) {
+    add(match[1]!, match[2]!);
+  }
+  for (const match of source.matchAll(/^\s*([a-z_]\w*)\s*=\s*([A-Z][A-Za-z0-9_]*)\s*\(/gm)) {
+    add(match[1]!, match[2]!);
+  }
+  return bindings;
+}
+
 const spec: TreeSitterLanguageSpec = {
   id: 'python',
   extensions: ['.py', '.pyi'],
@@ -80,6 +169,13 @@ const spec: TreeSitterLanguageSpec = {
     returnType: 'return_type',
   },
   hooks: {
+    extractImportBindings: (nodeText) => parsePythonImports(nodeText),
+    extractImportBindingsFromSource: (source) => parsePythonImportsFromSource(source),
+    moduleInfo: ({ file, source }) => {
+      const info = pythonModuleInfo(file);
+      const localBindings = pythonLocalBindingsFromSource(source);
+      return localBindings.length > 0 ? { ...info, localBindings } : info;
+    },
     extractRoutes: ({ source }) => extractPythonRoutes(source),
   },
 };

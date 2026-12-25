@@ -1,6 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion, type ProviderCapabilities } from '@weavecode/weave-provider-sdk';
-import { runTreeSitterProvider, type TreeSitterLanguageSpec } from '@weavecode/weave-provider-tree-sitter-core';
+import {
+  runTreeSitterProvider,
+  type TreeSitterImportBinding,
+  type TreeSitterImportSpec,
+  type TreeSitterLanguageSpec,
+} from '@weavecode/weave-provider-tree-sitter-core';
 
 const grammarPath = fileURLToPath(new URL('../grammar/tree-sitter-csharp.wasm', import.meta.url));
 
@@ -11,6 +16,64 @@ const capabilities: ProviderCapabilities = {
   workspaceIndex: false,
   statefulness: 'stateless',
 };
+
+function csharpModuleInfo(file: string, source: string): Record<string, unknown> {
+  const normalized = file.replaceAll('\\', '/').replace(/^\.\//, '');
+  const base = (normalized.split('/').pop() ?? normalized).replace(/\.cs$/i, '');
+  const ns = source.match(/\bnamespace\s+([A-Za-z_][\w.]*)/)?.[1];
+  const parts = ns ? ns.split('.').filter(Boolean) : [base];
+  return {
+    modulePath: parts,
+    isPackage: true,
+    moduleKind: 'csharp-namespace',
+    ...(ns ? { packageName: ns } : {}),
+  };
+}
+
+function parseCsharpImportsFromSource(source: string): TreeSitterImportSpec[] {
+  const cleaned = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const specs: TreeSitterImportSpec[] = [];
+  const usingRe = /^\s*using\s+(?:(static)\s+)?(?:([A-Za-z_]\w*)\s*=\s*)?([A-Za-z_][\w.]*)\s*;/gm;
+  for (const match of cleaned.matchAll(usingRe)) {
+    const alias = match[2];
+    const target = match[3]!;
+    if (alias) {
+      specs.push({ specifier: target, bindings: [{ local: alias, module: target, kind: 'namespace' }] });
+    } else {
+      specs.push({ specifier: target, bindings: [{ kind: 'wildcard', module: target }] });
+    }
+  }
+  return specs;
+}
+
+function csharpLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
+  const bindings: TreeSitterImportBinding[] = [];
+  const seen = new Set<string>();
+  const add = (local: string, typePath: string): void => {
+    if (!local || !typePath || seen.has(local)) return;
+    const tokens = typePath.split('.').filter(Boolean);
+    const imported = tokens[tokens.length - 1];
+    if (!imported) return;
+    seen.add(local);
+    const module = tokens.length > 1 ? tokens.slice(0, -1).join('.') : undefined;
+    bindings.push({
+      local,
+      imported,
+      kind: 'named',
+      ...(module ? { module } : {}),
+    });
+  };
+  for (const match of source.matchAll(/\bvar\s+([a-z_]\w*)\s*=\s*new\s+([A-Z][A-Za-z0-9_.]*)\s*\(/g)) {
+    add(match[1]!, match[2]!);
+  }
+  for (const match of source.matchAll(/\b([A-Z][A-Za-z0-9_.]*)\s+([a-z_]\w*)\s*=\s*new\s+([A-Z][A-Za-z0-9_.]*)\s*\(/g)) {
+    add(match[2]!, match[3]!);
+  }
+  for (const match of source.matchAll(/\b([A-Z][A-Za-z0-9_.]*)\s+([a-z_]\w*)\s*=/g)) {
+    add(match[2]!, match[1]!);
+  }
+  return bindings;
+}
 
 const spec: TreeSitterLanguageSpec = {
   id: 'csharp',
@@ -36,6 +99,12 @@ const spec: TreeSitterLanguageSpec = {
   },
   hooks: {
     isExported: (nodeText) => /\bpublic\b/.test(nodeText),
+    extractImportBindingsFromSource: (source) => parseCsharpImportsFromSource(source),
+    moduleInfo: ({ file, source }) => {
+      const info = csharpModuleInfo(file, source);
+      const localBindings = csharpLocalBindingsFromSource(source);
+      return localBindings.length > 0 ? { ...info, localBindings } : info;
+    },
   },
 };
 

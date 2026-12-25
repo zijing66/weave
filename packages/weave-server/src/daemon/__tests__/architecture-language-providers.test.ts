@@ -47,7 +47,7 @@ describe('tree-sitter language providers', () => {
       write(
         root,
         'src/app.py',
-        'from .util import helper, unique_helper\nclass Greeter:\n    def greet(self):\n        return helper() + unique_helper()\n\ndef outer():\n    def inner():\n        return unique_helper()\n    return inner()\n\ndef run():\n    return Greeter().greet()\n',
+        'from .util import helper, unique_helper, helper as aliased_helper\nfrom . import util as u\ndef run_imports():\n    return u.helper() + aliased_helper()\nclass Greeter:\n    def greet(self):\n        return helper() + unique_helper()\n\ndef outer():\n    def inner():\n        return unique_helper()\n    return inner()\n\ndef run():\n    return Greeter().greet()\n',
       );
       write(root, 'src/util.py', 'def helper():\n    return 1\ndef unique_helper():\n    return 2\n');
       write(root, 'src/other.py', 'def helper():\n    return 3\n');
@@ -167,7 +167,18 @@ describe('tree-sitter language providers', () => {
         expect(edges.some((e) => e.relation === 'calls')).toBe(true);
         expect(edges.every((e) => e.origin === 'ast' && e.analysis_level === 'syntax')).toBe(true);
         const calls = edges.filter((e) => e.relation === 'calls');
-        expect(calls.find((e) => e.to_ref === 'helper')?.resolution_status).toBe('unresolved');
+        expect(calls.find((e) => e.to_ref === 'helper')).toMatchObject({
+          resolution_status: 'partially-resolved',
+          to_file: 'src/util.py',
+        });
+        expect(calls.find((e) => e.to_ref === 'aliased_helper')).toMatchObject({
+          resolution_status: 'partially-resolved',
+          to_file: 'src/util.py',
+        });
+        expect(calls.find((e) => e.from_name === 'run_imports' && e.to_ref?.endsWith('.helper'))).toMatchObject({
+          resolution_status: 'partially-resolved',
+          to_file: 'src/util.py',
+        });
         const greetCalls = calls.filter((e) => e.to_ref?.includes('greet'));
         expect(greetCalls.length).toBeGreaterThan(0);
         expect(greetCalls.every((e) => e.resolution_status === 'unresolved')).toBe(true);

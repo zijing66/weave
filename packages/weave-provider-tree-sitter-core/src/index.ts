@@ -31,6 +31,18 @@ export interface RouteExtractionContext {
   moduleKey: string;
 }
 
+export interface TreeSitterImportBinding {
+  local?: string;
+  imported?: string;
+  module?: string;
+  kind?: 'named' | 'module' | 'namespace' | 'wildcard' | 'default';
+}
+
+export interface TreeSitterImportSpec {
+  specifier: string;
+  bindings?: TreeSitterImportBinding[];
+}
+
 export interface TreeSitterLanguageSpec {
   id: string;
   extensions: string[];
@@ -67,6 +79,12 @@ export interface TreeSitterLanguageSpec {
   };
   hooks?: {
     extractImport?: (nodeText: string, nodeType: string) => string[] | null;
+    extractImportBindings?: (nodeText: string, nodeType: string) => TreeSitterImportSpec[] | null;
+    extractImportBindingsFromSource?: (
+      source: string,
+      ctx: { file: string; workspaceRoot: string },
+    ) => TreeSitterImportSpec[];
+    moduleInfo?: (ctx: { file: string; source: string; workspaceRoot?: string }) => Record<string, unknown> | undefined;
     extractCallName?: (calleeText: string, nodeType: string) => string | null;
     isExported?: (nodeText: string) => boolean;
     resolveName?: (node: TreeSitterNodeLike) => string | null;
@@ -350,6 +368,7 @@ export function extractTreeSitterFile(
   const edges: ProviderEdge[] = [];
   const moduleKey = stableSymbolKey(spec.id, 'module', file);
   const maxSymbols = 5_000;
+  const moduleInfo = spec.hooks?.moduleInfo?.({ file, source: source ?? '' });
   symbols.push({
     key: moduleKey,
     kind: 'module',
@@ -359,6 +378,7 @@ export function extractTreeSitterFile(
     identityQuality: 'syntax-location-v1',
     origin: 'ast',
     analysisLevel: 'syntax',
+    ...(moduleInfo ? { metadata: moduleInfo } : {}),
   });
   const seenKeys = new Set<string>();
   const nameField = spec.fields?.name ?? 'name';
@@ -410,15 +430,20 @@ export function extractTreeSitterFile(
       const line = lineColAt(source ?? '', node.startIndex ?? 0).line;
       const evidenceLine = source && typeof node.startIndex === 'number' ? line : node.startPosition.row + 1;
       const evidenceColumn = source && typeof node.startIndex === 'number' ? lineColAt(source, node.startIndex).column : node.startPosition.column;
-      for (const specifier of extractImportSpecifiers(node, spec.hooks)) {
-        if (!specifier || edges.length >= MAX_EDGES_PER_FILE) continue;
+      const importSpecs: TreeSitterImportSpec[] = spec.hooks?.extractImportBindings?.(node.text, node.type) ?? [];
+      const pendingImports: TreeSitterImportSpec[] = importSpecs.length > 0
+        ? importSpecs
+        : extractImportSpecifiers(node, spec.hooks).map((specifier) => ({ specifier }));
+      for (const item of pendingImports) {
+        if (!item.specifier || edges.length >= MAX_EDGES_PER_FILE) continue;
         edges.push({
           relation: 'imports',
           from: { file, symbolKey: moduleKey },
-          to: { ref: specifier.slice(0, 512) },
+          to: { ref: item.specifier.slice(0, 512) },
           resolution: 'unresolved',
           origin: 'ast',
           analysisLevel: 'syntax',
+          ...(item.bindings && item.bindings.length > 0 ? { metadata: { importBindings: item.bindings } } : {}),
           evidence: { file, line: evidenceLine, column: evidenceColumn },
         });
       }
@@ -631,6 +656,36 @@ async function analyzeFileWithWasm(
   }
 }
 
+function applySourceProviderHooks(
+  spec: TreeSitterLanguageSpec,
+  result: ProviderFileResult,
+  source: string,
+  workspaceRoot: string,
+): void {
+  const moduleInfo = spec.hooks?.moduleInfo?.({ file: result.file, source, workspaceRoot });
+  if (moduleInfo) {
+    const moduleSymbol = result.symbols.find((symbol) => symbol.kind === 'module');
+    if (moduleSymbol) moduleSymbol.metadata = { ...(moduleSymbol.metadata ?? {}), ...moduleInfo };
+  }
+  const sourceHook = spec.hooks?.extractImportBindingsFromSource;
+  if (!sourceHook) return;
+  const bySpecifier = new Map<string, TreeSitterImportSpec[]>();
+  for (const item of sourceHook(source, { file: result.file, workspaceRoot })) {
+    if (!item.specifier) continue;
+    const list = bySpecifier.get(item.specifier) ?? [];
+    list.push(item);
+    bySpecifier.set(item.specifier, list);
+  }
+  for (const edge of result.edges) {
+    if (edge.relation !== 'imports' || !edge.to?.ref) continue;
+    const list = bySpecifier.get(edge.to.ref);
+    const item = list?.shift();
+    if (item?.bindings && item.bindings.length > 0) {
+      edge.metadata = { ...(edge.metadata ?? {}), importBindings: item.bindings };
+    }
+  }
+}
+
 export function runTreeSitterProvider(options: TreeSitterProviderOptions): void {
   const { spec } = options;
   const maxFileBytes = spec.maxFileBytes ?? 1_048_576;
@@ -706,6 +761,14 @@ export function runTreeSitterProvider(options: TreeSitterProviderOptions): void 
       fallbackIndexes.sort((a, b) => a - b);
       for (const index of fallbackIndexes) {
         slots[index] = await analyzeFileWithWasm(spec, request.files[index]!, workspaceRoot, maxFileBytes);
+      }
+      if (spec.hooks?.moduleInfo || spec.hooks?.extractImportBindingsFromSource) {
+        for (const result of slots) {
+          if (!result || result.status === 'skipped' || result.status === 'error') continue;
+          const source = readWorkspaceFile(workspaceRoot, result.file, maxFileBytes);
+          if (source === null) continue;
+          applySourceProviderHooks(spec, result, source, workspaceRoot);
+        }
       }
       let symbolCount = 0;
       let edgeCount = 0;

@@ -3,6 +3,7 @@ import { readPackageVersion, type ProviderCapabilities } from '@weavecode/weave-
 import {
   runTreeSitterProvider,
   type FrameworkRouteSpec,
+  type TreeSitterImportSpec,
   type TreeSitterLanguageSpec,
 } from '@weavecode/weave-provider-tree-sitter-core';
 
@@ -80,6 +81,51 @@ function extractJavaRoutes(source: string): FrameworkRouteSpec[] {
   return routes;
 }
 
+function javaModuleInfo(file: string, source: string): Record<string, unknown> {
+  const normalized = file.replaceAll('\\', '/').replace(/^\.\//, '');
+  const base = (normalized.split('/').pop() ?? normalized).replace(/\.java$/i, '');
+  const pkg = source.match(/\bpackage\s+([A-Za-z_][\w.]*)\s*;/)?.[1];
+  const pkgParts = pkg ? pkg.split('.').filter(Boolean) : [];
+  return {
+    modulePath: [...pkgParts, base],
+    isPackage: true,
+    moduleKind: 'java-class',
+    ...(pkg ? { packageName: pkg } : {}),
+  };
+}
+
+function parseJavaImportsFromSource(source: string): TreeSitterImportSpec[] {
+  const cleaned = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const specs: TreeSitterImportSpec[] = [];
+  const importRe = /^\s*import\s+(static\s+)?([A-Za-z_][\w.]*(?:\.\*)?)\s*;/gm;
+  for (const match of cleaned.matchAll(importRe)) {
+    const isStatic = Boolean(match[1]);
+    const raw = match[2]!;
+    if (raw.endsWith('.*')) {
+      const module = raw.slice(0, -2);
+      specs.push({ specifier: raw, bindings: [{ kind: 'wildcard', module }] });
+      continue;
+    }
+    const tokens = raw.split('.').filter(Boolean);
+    if (tokens.length === 0) continue;
+    const imported = tokens[tokens.length - 1]!;
+    if (isStatic) {
+      const module = tokens.slice(0, -1).join('.');
+      if (!module) continue;
+      specs.push({
+        specifier: raw,
+        bindings: [{ local: imported, imported, module, kind: 'named' }],
+      });
+    } else {
+      specs.push({
+        specifier: raw,
+        bindings: [{ local: imported, imported, module: raw, kind: 'named' }],
+      });
+    }
+  }
+  return specs;
+}
+
 const spec: TreeSitterLanguageSpec = {
   id: 'java',
   extensions: ['.java'],
@@ -103,6 +149,8 @@ const spec: TreeSitterLanguageSpec = {
   },
   hooks: {
     isExported: (nodeText) => /\bpublic\b/.test(nodeText),
+    extractImportBindingsFromSource: (source) => parseJavaImportsFromSource(source),
+    moduleInfo: ({ file, source }) => javaModuleInfo(file, source),
     extractRoutes: ({ source }) => extractJavaRoutes(source),
   },
 };

@@ -1,6 +1,13 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion, type ProviderCapabilities } from '@weavecode/weave-provider-sdk';
-import { runTreeSitterProvider, type TreeSitterLanguageSpec } from '@weavecode/weave-provider-tree-sitter-core';
+import {
+  runTreeSitterProvider,
+  type TreeSitterImportBinding,
+  type TreeSitterImportSpec,
+  type TreeSitterLanguageSpec,
+} from '@weavecode/weave-provider-tree-sitter-core';
 
 const grammarPath = fileURLToPath(new URL('../grammar/tree-sitter-rust.wasm', import.meta.url));
 
@@ -11,6 +18,198 @@ const capabilities: ProviderCapabilities = {
   workspaceIndex: false,
   statefulness: 'stateless',
 };
+
+interface RustModuleInfo {
+  [key: string]: unknown;
+  modulePath: string[];
+  isPackage: boolean;
+  moduleKind: string;
+}
+
+interface RustUseLeaf {
+  segments: string[];
+  alias?: string;
+  glob?: boolean;
+}
+
+const cargoNameCache = new Map<string, { mtimeMs: number; name: string | null }>();
+
+function cargoPackageName(file: string, workspaceRoot: string | undefined): string | null {
+  if (!workspaceRoot) return null;
+  let dir = path.posix.dirname(file.replaceAll('\\', '/'));
+  for (;;) {
+    const rel = path.posix.join(dir === '.' ? '' : dir, 'Cargo.toml');
+    const full = path.join(workspaceRoot, rel);
+    let stat;
+    try {
+      stat = statSync(full);
+    } catch {
+      stat = null;
+    }
+    if (stat) {
+      const cached = cargoNameCache.get(full);
+      if (cached && cached.mtimeMs === stat.mtimeMs) return cached.name;
+      let name: string | null = null;
+      try {
+        const content = readFileSync(full, 'utf-8');
+        const start = content.search(/^\[package\]/m);
+        if (start >= 0) {
+          const rest = content.slice(start);
+          const nextSection = rest.slice(1).search(/^\[/m);
+          const packageSection = nextSection >= 0 ? rest.slice(0, nextSection + 1) : rest;
+          const match = packageSection.match(/^\s*name\s*=\s*"([^"]+)"/m);
+          if (match) name = match[1]!.replaceAll('-', '_');
+        }
+      } catch {
+        name = null;
+      }
+      cargoNameCache.set(full, { mtimeMs: stat.mtimeMs, name });
+      if (name) return name;
+    }
+    if (!dir || dir === '.' || dir === '/') return null;
+    const parent = path.posix.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function rustModuleInfo(file: string, workspaceRoot?: string): RustModuleInfo {
+  const normalized = file.replaceAll('\\', '/').replace(/^\.\//, '');
+  const withoutExt = normalized.replace(/\.rs$/i, '');
+  const parts = withoutExt.split('/').filter(Boolean);
+  const srcPos = parts.lastIndexOf('src');
+  let crateName = 'crate';
+  let within: string[];
+  if (srcPos >= 0) {
+    crateName = srcPos > 0 ? parts[srcPos - 1]! : 'crate';
+    within = parts.slice(srcPos + 1);
+  } else {
+    within = parts;
+  }
+  const last = within[within.length - 1];
+  if (last === 'lib' || last === 'main') within = [];
+  else if (last === 'mod') within.pop();
+  const manifestName = cargoPackageName(file, workspaceRoot);
+  if (manifestName) crateName = manifestName;
+  return { modulePath: [crateName, ...within], isPackage: true, moduleKind: 'rust-module' };
+}
+
+function splitRustUseItems(text: string): string[] {
+  const items: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    else if (ch === ',' && depth === 0) {
+      items.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  items.push(text.slice(start));
+  return items.map((item) => item.trim()).filter(Boolean);
+}
+
+function parseRustUseTree(raw: string, prefix: string[]): RustUseLeaf[] {
+  const text = raw.trim();
+  if (!text) return [];
+  const brace = text.indexOf('{');
+  if (brace >= 0) {
+    const before = text.slice(0, brace).replace(/::$/, '').trim();
+    const close = text.lastIndexOf('}');
+    const inside = close > brace ? text.slice(brace + 1, close) : '';
+    const base = before ? [...prefix, ...before.split('::').map((part) => part.trim()).filter(Boolean)] : prefix;
+    const leaves: RustUseLeaf[] = [];
+    for (const item of splitRustUseItems(inside)) leaves.push(...parseRustUseTree(item, base));
+    return leaves;
+  }
+  let body = text;
+  let alias: string | undefined;
+  const asMatch = body.match(/\s+as\s+([A-Za-z_]\w*)$/);
+  if (asMatch) {
+    alias = asMatch[1];
+    body = body.slice(0, asMatch.index).trim();
+  }
+  const segments = [...prefix, ...body.split('::').map((part) => part.trim()).filter(Boolean)];
+  if (segments.length > 0 && segments[segments.length - 1] === '*') {
+    segments.pop();
+    return [{ segments, glob: true, alias }];
+  }
+  return segments.length > 0 ? [{ segments, alias }] : [];
+}
+
+function canonicalRustSegments(segments: readonly string[], info: RustModuleInfo): string[] {
+  const parts = [...segments];
+  const crateName = info.modulePath[0] ?? 'crate';
+  if (parts[0] === 'crate') return [crateName, ...parts.slice(1)];
+  if (parts[0] === 'self') return [...info.modulePath, ...parts.slice(1)];
+  if (parts[0] === 'super') {
+    const base = [...info.modulePath];
+    while (parts[0] === 'super') {
+      parts.shift();
+      base.pop();
+    }
+    return [...base, ...parts];
+  }
+  return parts;
+}
+
+function parseRustImportsFromSource(source: string, file: string, workspaceRoot?: string): TreeSitterImportSpec[] {
+  const info = rustModuleInfo(file, workspaceRoot);
+  const specs: TreeSitterImportSpec[] = [];
+  const cleanedSource = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const useRe = /(?:^|\n)\s*(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);/g;
+  for (const match of cleanedSource.matchAll(useRe)) {
+    const body = match[1]!.trim();
+    if (!body) continue;
+    const specifier = body.replace(/\s+/g, '').replace(/^::/, '');
+    const bindings: NonNullable<TreeSitterImportSpec['bindings']> = [];
+    for (const leaf of parseRustUseTree(body, [])) {
+      const segments = canonicalRustSegments(leaf.segments, info);
+      if (segments.length === 0) continue;
+      if (leaf.glob) {
+        bindings.push({ kind: 'wildcard', module: segments.join('.') });
+        continue;
+      }
+      const imported = segments[segments.length - 1]!;
+      const parent = segments.slice(0, -1);
+      if (imported === 'self' && parent.length > 0) {
+        bindings.push({ local: leaf.alias ?? parent[parent.length - 1], module: parent.join('.'), kind: 'namespace' });
+        continue;
+      }
+      if (parent.length === 0) continue;
+      bindings.push({
+        local: leaf.alias ?? imported,
+        imported,
+        module: parent.join('.'),
+        kind: 'named',
+      });
+    }
+    if (bindings.length > 0) specs.push({ specifier, bindings });
+  }
+  return specs;
+}
+
+function rustLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
+  const bindings: TreeSitterImportBinding[] = [];
+  const seen = new Set<string>();
+  const add = (local: string, typePath: string): void => {
+    if (!local || !typePath || seen.has(local)) return;
+    const segments = typePath.split('::').filter(Boolean);
+    const imported = segments[segments.length - 1];
+    if (!imported) return;
+    seen.add(local);
+    bindings.push({ local, imported, kind: 'named' });
+  };
+  for (const match of source.matchAll(/\blet\s+(?:mut\s+)?([a-z_]\w*)\s*:\s*([A-Z][A-Za-z0-9_:]*)/g)) {
+    add(match[1]!, match[2]!);
+  }
+  for (const match of source.matchAll(/\blet\s+(?:mut\s+)?([a-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*::)*([A-Z][A-Za-z0-9_]*)/g)) {
+    add(match[1]!, match[2]!);
+  }
+  return bindings;
+}
 
 const spec: TreeSitterLanguageSpec = {
   id: 'rust',
@@ -37,6 +236,13 @@ const spec: TreeSitterLanguageSpec = {
   },
   hooks: {
     isExported: (nodeText) => /\bpub\b/.test(nodeText),
+    extractImportBindingsFromSource: (source, ctx) =>
+      parseRustImportsFromSource(source, ctx.file, ctx.workspaceRoot),
+    moduleInfo: ({ file, source, workspaceRoot }) => {
+      const info = rustModuleInfo(file, workspaceRoot);
+      const localBindings = rustLocalBindingsFromSource(source);
+      return localBindings.length > 0 ? { ...info, localBindings } : info;
+    },
   },
 };
 

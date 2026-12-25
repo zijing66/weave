@@ -24,6 +24,7 @@ import {
 } from '../providers/builtin-document/markdown.js';
 import { resolveDocumentReferences } from '../persistence/document-resolver.js';
 import { resolveSyntaxCallReferences } from '../persistence/syntax-call-resolver.js';
+import { resolveModuleReferences } from '../persistence/module-reference-resolver.js';
 import { resolveExplicitContracts } from '../persistence/contract-linker.js';
 import { discoverWorkspace, sha256Hex, snapshotPreviousFiles, type DiscoveredFile } from './discover.js';
 import { WriteQueue, yieldEventLoop } from '../persistence/writer.js';
@@ -877,6 +878,7 @@ export async function buildArchitectureSnapshot(
           dataSnapshotId = previous.snapshot_id;
           store.resolveTargetRanges(dataSnapshotId);
           resolveDocumentReferences(db, dataSnapshotId);
+          resolveModuleReferences(db, dataSnapshotId);
           resolveSyntaxCallReferences(db, dataSnapshotId);
           store.pruneStaleResolvedEdges(dataSnapshotId, merged.removedSymbolKeys);
           resolveExplicitContracts(db, opts.projectRoot, dataSnapshotId);
@@ -887,6 +889,7 @@ export async function buildArchitectureSnapshot(
         } else {
           store.resolveTargetRanges(snapshotId);
           resolveDocumentReferences(db, snapshotId);
+          resolveModuleReferences(db, snapshotId);
           resolveSyntaxCallReferences(db, snapshotId);
           store.pruneStaleResolvedEdges(snapshotId);
           resolveExplicitContracts(db, opts.projectRoot, snapshotId);
