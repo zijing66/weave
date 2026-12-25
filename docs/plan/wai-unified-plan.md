@@ -17,11 +17,11 @@
 | **H-0** | P1 | 健康指标纠错与诚实性：修 `contract-violation`（接 Contract Engine，allowed/forbidden 分开；Overview 不重复计数）；循环检测改依赖关系 + 排除 documentation + SCC；无快照/无模块/无 Provider 诚实 `na/partial`；结果字段统一（family/coverage/basis/thresholds） | 无 | 已完成（2026-12-24，Wave 1） |
 | **H-1** | P1 | 健康指标语言无关框架：`architecture/health/metrics/` 注册表 + `HealthContext`；覆盖与可信度、边界与耦合、循环、治理与规则族；阈值档案；语言无关守卫测试 | H-0 | 已完成（2026-12-24，Wave 1） |
 | **H-2** | P2 | 健康指标演进与 UI 对齐：基线相关的 `architecture-drift`/`api-instability`；`HealthPanel` 按族分组显示本地化名称/口径/阈值/覆盖率；无基线 N/A；可选外部证据指标保持诚实 N/A | H-1 | 已完成核心 + Wave 2 阈值配置（`architecture.healthThresholds`）；可选运行态指标按需后置 |
-| **H-3** | P3 | 自定义指标扩展（项目级配置/插件）：先评估，不默认引入脚本执行/网络 | H-2 | 未启动 |
+| **H-3** | P3 | 自定义指标扩展（项目级配置/插件）：先评估，不默认引入脚本执行/网络 | H-2 | 已完成评估（2026-12-25）：不默认引入脚本/网络；沿用内置指标注册表 + `architecture.healthThresholds` 声明式阈值；执行型自定义指标待插件沙箱另立项 |
 | **D-1** | P2 | Markdown 关系收尾：图节点跳源码位置、impact/doc 过滤、代码围栏符号引用（可选）、多语言等价 fixture 扩展到 Markdown | 无 | 核心已完成（图节点打开源码、impact includeDocs、依赖 API includeDocs）；代码围栏/额外 fixture 可选后置 |
 | **R-1** | P1 | 框架路由识别首批：统一 route 符号/边表达（复用 `registers`+metadata 或新 kind + schema/投影粒度）；先试点 3–4 个同文件可判框架（FastAPI/Flask、NestJS、Spring、Express/Gin 中选），延迟 Django/Elysia/Rails/Laravel/Drupal/CodeIgniter/Play | H-0/独立 | 已完成（2026-12-24，Wave 3：FastAPI/Flask、Spring、Gin、Express/NestJS） |
-| **X-1** | P2 | 跨语言显式契约：显式路径/命令/JSON-RPC method/IDL 引用产 `inferred`/带证据边，不凭名字猜 | 无 | 待排 |
-| **X-2** | P2 | Sidecar IPC ADR 与原型：显式 IPC 契约映射优先，运行时观测可选、默认关闭、证据分级 | X-1 | 待排 |
+| **X-1** | P2 | 跨语言显式契约：显式路径/命令/JSON-RPC method/IDL 引用产 `inferred`/带证据边，不凭名字猜 | 无 | 已完成（2026-12-25）：`explicit-contract` 治理契约 + `contract-linker` 后置 pass，显式 key 两端校验，只产 inferred/partially-resolved 边 |
+| **X-2** | P2 | Sidecar IPC ADR 与原型：显式 IPC 契约映射优先，运行时观测可选、默认关闭、证据分级 | X-1 | ADR 已完成（2026-12-25，`wai-sidecar-ipc-adr.md`）；原型按 ADR 默认不做，确有需求再启动 |
 
 ## 3. 统一排期
 
@@ -63,11 +63,12 @@
 - Web：图节点类型与配色增加 `route`，节点详情可打开源文件，关系筛选增加 `registers`。
 - 验收：各框架 fixture 断言 route metadata/行号/handler 符号键；投影测试断言图可见且依赖视图隐藏；不使用语言分支的健康指标与既有回归通过。
 
-### Wave 4：跨语言显式契约与 sidecar（X-1/X-2）
+### Wave 4：跨语言显式契约与 sidecar（X-1/X-2）（已完成，2026-12-25）
 
-- X-1：先实现显式契约检测（JSON-RPC method / CLI 命令名 / 明确路径/生成产物引用），只产 `inferred`/带证据边；不按函数名跨语言猜边。
-- X-2：提交 sidecar IPC ADR，明确契约优先、运行时观测默认关闭与证据分级；确有用户需求再实现原型（不进入静态默认依赖图）。
-- 验收：显式契约 fixture 串联成功；无契约时无虚假跨语言 resolved 边；ADR 与 DECISIONS 落档。
+- X-1：治理契约新增 `spec.kind: explicit-contract`（`contractKind` = jsonrpc-method/cli-command/ipc-method/path/generated-artifact，显式 `key` + `from`/`to` 符号选择器，需 approved）；`persistence/contract-linker.ts` 在快照发布后仅当两端符号源码 span 都含该 key 的字面量时写入边（`origin:'inferred'`、`resolution_status:'partially-resolved'`、默认 confidence 0.8、带契约文件/行与 key 行 metadata），契约变更/删除时清理旧推断边；不按名字猜边。
+- X-2：提交 `docs/plan/wai-sidecar-ipc-adr.md`（ADR-X-01）：显式契约优先、运行时观测默认关闭且证据分级、不按 spawn/字符串/同名猜边；原型默认不实现，确有需求再按 ADR 接入。
+- 验收：显式契约 fixture 串联成功（TS client → Rust handler 仅在有契约且两端含 key 时出现 inferred 边）；无契约/缺 key 零跨语言推断边；ADR 与 DECISIONS/ARCHITECTURE-DETAIL 落档。
+- H-3 评估（同批完成）：自定义指标暂不引入执行型扩展，沿用内置指标注册表与 `architecture.healthThresholds` 声明式阈值；脚本/插件型指标待独立沙箱方案立项。
 
 ## 4. 全局约束
 
@@ -88,3 +89,6 @@
 | 2026-12-24 | Wave 3 | 已完成：框架路由复用 `registers` + `metadata.route`；Python（FastAPI/Flask）、Java（Spring）、Go（Gin/chi）、TS（Express/NestJS）抽取；投影 v4 生成 route/symbol 节点，图可见、依赖/耦合/循环默认排除 |
 | 2026-12-24 | Provider 收口 | 已完成：移除 `builtin-basic`，无可用 Provider 禁止索引（`provider-required`）；未索引项目扫描语言并下发推荐安装项，Web 一键安装；开发模式本地包闭包 tarball 安装 / 发布模式 npm registry 安装 |
 | 2026-12-24 | 图形体验 | 已完成：架构关系图绝对层级加载（根节点 `project:root`、默认 3 层、聚焦后可加层、移除分页）；根节点显著样式；组合 treemap/sunburst 纳入根节点并默认 3 层；图搜索防抖直接过滤节点（无结果列表）；`builtin-document` 作为内置 Provider 展示与覆盖统计 |
+| 2026-12-25 | Wave 4 / X-1 | 已完成：`explicit-contract` 契约 + `contract-linker` 后置 pass，显式 key 两端校验，只产 inferred/partially-resolved 跨语言边；fixture 验证有契约命中、无契约/缺 key 零边 |
+| 2026-12-25 | Wave 4 / X-2 | 已完成：ADR-X-01（`docs/plan/wai-sidecar-ipc-adr.md`），显式契约优先、运行时观测默认关闭、证据分级；不按名字猜边，原型默认不实现 |
+| 2026-12-25 | H-3 评估 | 已完成评估：不默认引入执行型自定义指标/网络；沿用内置指标 + 声明式 `healthThresholds`，脚本/插件型待沙箱另立项 |

@@ -1,6 +1,6 @@
 # WAI 关系图谱与可视化增强计划
 
-> 状态：P0 全部完成（含分类卡摘要与 stale 修复，2026-12-24）；P1-2 Markdown 文档关系首版已落地，P1-1 框架路由与 P2 待后续实施；健康指标语言无关化与补全评估已排入 §5（2026-12-24）。统一计划入口与总排期见 `docs/plan/wai-unified-plan.md`。
+> 状态：P0 全部完成（含分类卡摘要与 stale 修复，2026-12-24）；P1-2 Markdown 文档关系首版已落地，P1-1 框架路由已完成首批；显式跨语言契约（X-1）与 Sidecar IPC ADR（X-2，ADR-X-01）已于 2026-12-25 落地；健康指标语言无关化与补全评估已排入 §5（2026-12-24）。统一计划入口与总排期见 `docs/plan/wai-unified-plan.md`。
 > 当前基线：P3-06 Rust native kernel 已落地（commit `61f13475`）；依赖图事实源仍为 `snapshots/symbols/edges/evidence` + Graph Projection。
 
 ## 1. 目标与范围
@@ -129,7 +129,8 @@
    - `persistence/document-resolver.ts` 在快照发布前统一解析文档边：目标文件 module、文件内符号/标题 slug、全局唯一符号；解析不到时回落目标文件 module 标 `partially-resolved`，多候选标 `ambiguous`，不伪造 resolved。`snapshot-store` 为文档边把目标文件写入 `unresolved_refs.module_specifier` 供增量失效；pipeline 对 pending 文档引用在目标变更时重解析。
    - 图投影（builder v3）把文档边表达为 `doc:<file>` 节点（绿色）与 `symbol:<key>` 目标节点（粉色），架构图默认展示文档→代码/符号关联；依赖矩阵/`/dependencies` 默认隐藏文档节点（`includeDocs=1` 可展开）。文档语言首次落库由 pipeline 的 `languagesChanged` 检查触发，不改 configHash，避免升级后强制全量标 stale。
 
-4. **Sidecar 跨进程调用（P2 评估）**
+4. **Sidecar 跨进程调用（P2 评估，2026-12-25 已定案）**
+   - 2026-12-25：X-1 显式契约落地（治理契约 `explicit-contract` + `persistence/contract-linker.ts`，只产 inferred/partially-resolved 边）；X-2 见 `docs/plan/wai-sidecar-ipc-adr.md`（ADR-X-01），运行时观测默认关闭、原型默认不实现。
    - 现状：Node spawn Rust sidecar 经 stdio JSON，静态模型无跨进程边；`runtime-evidence` 只是旁路事实，不形成可遍历调用链。
    - 候选方案（评估后择一）：
      - 显式 IPC 契约（方法名 ↔ handler 符号映射，产出 `calls`/`references` 带 `origin: 'ipc-contract'`）；

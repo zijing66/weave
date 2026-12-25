@@ -221,7 +221,10 @@ export function buildChangeContext(
       const spec = c.spec;
       if ('moduleId' in spec) return matchedModuleIds.has(spec.moduleId);
       if (spec.kind === 'no-cycle') return spec.modules.some((id) => matchedModuleIds.has(id));
-      return matchedModuleIds.has(spec.from) || spec.to.some((id) => matchedModuleIds.has(id));
+      if (spec.kind === 'forbidden-dependencies' || spec.kind === 'allowed-dependencies') {
+        return matchedModuleIds.has(spec.from) || spec.to.some((id) => matchedModuleIds.has(id));
+      }
+      return false;
     })
     .map((c) => ({
       id: c.id,

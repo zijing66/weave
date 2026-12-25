@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ANALYSIS_LEVELS, KNOWLEDGE_STATUSES } from '@weavecode/core';
+import { ANALYSIS_LEVELS, EXPLICIT_CONTRACT_KINDS, EXPLICIT_CONTRACT_RELATIONS, KNOWLEDGE_STATUSES } from '@weavecode/core';
 
 const knowledgeStatus = z.enum(KNOWLEDGE_STATUSES);
 const docRef = z.object({
@@ -52,6 +52,15 @@ export const contractSchema = z.object({
     z.object({ kind: z.literal('forbidden-dependencies'), from: z.string(), to: z.array(z.string()) }),
     z.object({ kind: z.literal('public-api'), moduleId: z.string(), symbols: z.array(z.string()) }),
     z.object({ kind: z.literal('no-cycle'), modules: z.array(z.string()) }),
+    z.object({
+      kind: z.literal('explicit-contract'),
+      contractKind: z.enum(EXPLICIT_CONTRACT_KINDS),
+      key: z.string().min(1),
+      from: z.string().min(1),
+      to: z.string().min(1),
+      relation: z.enum(EXPLICIT_CONTRACT_RELATIONS).optional(),
+      confidence: z.number().min(0).max(1).optional(),
+    }),
   ]),
   status: knowledgeStatus,
   docRefs: z.array(docRef),

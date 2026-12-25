@@ -369,4 +369,115 @@ describe('tree-sitter language providers', () => {
       rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5 });
     }
   });
+
+  it('links cross-language explicit contracts only when the declared key is present in both symbols', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wai-explicit-contract-'));
+    const cacheRoot = mkdtempSync(path.join(tmpdir(), 'wai-explicit-contract-cache-'));
+    try {
+      write(root, 'package.json', JSON.stringify({ name: 'explicit-contract-fixture', version: '1.0.0' }));
+      write(
+        root,
+        'tsconfig.json',
+        JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext' }, include: ['src'] }),
+      );
+      write(root, 'src/client.ts', "export function sendAnalyze() {\n  return request({ method: 'analyze' });\n}\n");
+      write(root, 'src/handler.rs', 'pub fn handle(req: &str) {\n    if req == "analyze" {\n        run();\n    }\n}\n');
+      const settings = withTsProvider({
+        ...DEFAULT_ARCHITECTURE_SETTINGS,
+        providers: {
+          ...DEFAULT_ARCHITECTURE_SETTINGS.providers,
+          extraPaths: [path.join(repoRoot, 'packages/weave-provider-tree-sitter-rust')],
+        },
+      });
+      const contractText = (key: string) =>
+        [
+          'schemaVersion: 1',
+          'contracts:',
+          '  - schemaVersion: 1',
+          '    id: ipc-analyze',
+          '    name: analyze ipc',
+          '    description: explicit jsonrpc contract',
+          '    spec:',
+          '      kind: explicit-contract',
+          '      contractKind: jsonrpc-method',
+          `      key: ${key}`,
+          '      from: src/client.ts#sendAnalyze',
+          '      to: src/handler.rs#handle',
+          '    status: approved',
+          '    docRefs: []',
+          '    evidenceRefs: []',
+          '    revision: 1',
+          '    createdAt: "2026-12-25T00:00:00.000Z"',
+          '    updatedAt: "2026-12-25T00:00:00.000Z"',
+          '',
+        ].join('\n');
+      const opened = openArchitectureDatabase(path.join(cacheRoot, 'architecture.sqlite'));
+      try {
+        const inferredEdges = (snapshotId: string) =>
+          opened.db
+            .prepare(
+              `SELECT e.relation, e.origin, e.confidence, e.resolution_status, e.metadata_json
+               FROM edges e
+               JOIN symbols s ON s.snapshot_id = e.snapshot_id AND s.stable_symbol_key = e.from_symbol_key
+               JOIN symbols t ON t.snapshot_id = e.snapshot_id AND t.stable_symbol_key = e.to_symbol_key
+               WHERE e.snapshot_id = ? AND e.origin = 'inferred'
+                 AND s.file_path = 'src/client.ts' AND s.name = 'sendAnalyze'
+                 AND t.file_path = 'src/handler.rs' AND t.name = 'handle'`,
+            )
+            .all(dataSnapshotId(opened.db, snapshotId)) as Array<{
+            relation: string;
+            origin: string;
+            confidence: number;
+            resolution_status: string;
+            metadata_json: string | null;
+          }>;
+        const withoutContract = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'full',
+        });
+        expect(inferredEdges(withoutContract.snapshotId)).toHaveLength(0);
+
+        write(root, '.weave/architecture/contracts/ipc-analyze.yaml', contractText('analyze'));
+        const withContract = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'full',
+        });
+        const edges = inferredEdges(withContract.snapshotId);
+        expect(edges).toHaveLength(1);
+        expect(edges[0]).toMatchObject({
+          relation: 'calls',
+          origin: 'inferred',
+          confidence: 0.8,
+          resolution_status: 'partially-resolved',
+        });
+        expect(JSON.parse(edges[0]!.metadata_json ?? '{}')).toMatchObject({
+          explicitContract: {
+            contractId: 'ipc-analyze',
+            contractKind: 'jsonrpc-method',
+            key: 'analyze',
+            fromKeyLine: 2,
+            toKeyLine: 2,
+          },
+        });
+
+        write(root, '.weave/architecture/contracts/ipc-analyze.yaml', contractText('analyze-missing'));
+        const withoutKey = await buildArchitectureSnapshot(opened.db, {
+          projectId: 1,
+          projectRoot: root,
+          settings,
+          mode: 'full',
+        });
+        expect(inferredEdges(withoutKey.snapshotId)).toHaveLength(0);
+      } finally {
+        opened.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+      rmSync(cacheRoot, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
 });

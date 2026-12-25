@@ -150,6 +150,8 @@ export type {
   ArchitectureRule,
   AuthType,
   ContractRuleSpec,
+  ExplicitContractKind,
+  ExplicitContractRelation,
   DecisionIndexEntry,
   DeterministicCondition,
   EvidenceRef,
@@ -164,5 +166,7 @@ export type {
 export {
   ARCHITECTURE_GOVERNANCE_SCHEMA_VERSION,
   EVIDENCE_SOURCES,
+  EXPLICIT_CONTRACT_KINDS,
+  EXPLICIT_CONTRACT_RELATIONS,
 } from './architecture/governance.js';
 export { logger, formatTable } from './utils/logger.js';

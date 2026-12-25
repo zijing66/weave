@@ -24,6 +24,7 @@ import {
 } from '../providers/builtin-document/markdown.js';
 import { resolveDocumentReferences } from '../persistence/document-resolver.js';
 import { resolveSyntaxCallReferences } from '../persistence/syntax-call-resolver.js';
+import { resolveExplicitContracts } from '../persistence/contract-linker.js';
 import { discoverWorkspace, sha256Hex, snapshotPreviousFiles, type DiscoveredFile } from './discover.js';
 import { WriteQueue, yieldEventLoop } from '../persistence/writer.js';
 
@@ -878,6 +879,7 @@ export async function buildArchitectureSnapshot(
           resolveDocumentReferences(db, dataSnapshotId);
           resolveSyntaxCallReferences(db, dataSnapshotId);
           store.pruneStaleResolvedEdges(dataSnapshotId, merged.removedSymbolKeys);
+          resolveExplicitContracts(db, opts.projectRoot, dataSnapshotId);
           const totals = store.snapshotDataCounts(dataSnapshotId);
           stats.symbols = totals.symbols;
           stats.edges = totals.edges;
@@ -887,6 +889,11 @@ export async function buildArchitectureSnapshot(
           resolveDocumentReferences(db, snapshotId);
           resolveSyntaxCallReferences(db, snapshotId);
           store.pruneStaleResolvedEdges(snapshotId);
+          resolveExplicitContracts(db, opts.projectRoot, snapshotId);
+          const totals = store.snapshotDataCounts(snapshotId);
+          stats.symbols = totals.symbols;
+          stats.edges = totals.edges;
+          stats.evidence = totals.evidence;
         }
         const ok = store.publish(snapshotId, status, stats, degradedReasons, discovered.git, workspaceChanges);
         if (!ok) throw new Error('snapshot publish failed (status changed)');

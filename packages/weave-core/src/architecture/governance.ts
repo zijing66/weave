@@ -50,11 +50,32 @@ export interface ArchitectureModule {
   updatedAt: string;
 }
 
+export const EXPLICIT_CONTRACT_KINDS = [
+  'jsonrpc-method',
+  'cli-command',
+  'ipc-method',
+  'path',
+  'generated-artifact',
+] as const;
+export type ExplicitContractKind = (typeof EXPLICIT_CONTRACT_KINDS)[number];
+
+export const EXPLICIT_CONTRACT_RELATIONS = ['calls', 'references', 'generates'] as const;
+export type ExplicitContractRelation = (typeof EXPLICIT_CONTRACT_RELATIONS)[number];
+
 export type ContractRuleSpec =
   | { kind: 'allowed-dependencies'; from: string; to: string[] }
   | { kind: 'forbidden-dependencies'; from: string; to: string[] }
   | { kind: 'public-api'; moduleId: string; symbols: string[] }
-  | { kind: 'no-cycle'; modules: string[] };
+  | { kind: 'no-cycle'; modules: string[] }
+  | {
+      kind: 'explicit-contract';
+      contractKind: ExplicitContractKind;
+      key: string;
+      from: string;
+      to: string;
+      relation?: ExplicitContractRelation;
+      confidence?: number;
+    };
 
 export interface ArchitectureContract {
   schemaVersion: 1;
