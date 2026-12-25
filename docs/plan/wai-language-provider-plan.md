@@ -551,6 +551,7 @@ packages/
 | LP-31 | 基于 LP-21 schema v8 优化 unresolved_refs/definition_deltas、反向 consumer 选择性重算、重载/同名/多语言误判测试 | 修改/删除/重命名/跨文件 fixture 增量正确；选择性/成本预算通过 |
 | LP-32 | 在 Python/Go 稳定并评审后再推进 Java/C#/Rust/C/C++（先评估语言族包合并/模板化）；单语言独立验收 | 每语言独立 G1–G6；C++ 标 experimental/partial；不并行铺 7 套发布资产 |
 | LP-33 | LSP 语义边增强（callHierarchy/typeHierarchy/implementation/references 批量）与 SCIP 显式导入路径二选一：排期则接显式 CLI 导入，否则删除 scip-adapter/导出/测试并在 coverage 标未启用 | 语义证据/置信度正确；性能不退化；未启用可见 |
+| LP-45 | 静态跨文件解析增强（定版 2026-12-25，见 `wai-unified-plan.md` Wave 5）：Provider 输出/声明模块/类型/作用域解析提示 + 通用 resolver 消费，静态读 `go.mod`/`Cargo.toml`/`tsconfig`/compile_commands 等配置，不调用 LSP/编译器/SDK；优先 Go/Rust/Java/C#/C/C++，以 CodeGraph 同仓真值集驱动 | 无编译环境，imports/模块/成员/继承调用解析覆盖提升；不按语言写 server 分支；证据与置信度分级、误报漏报可度量 |
 | LP-34 | 执行 LP-C07/C10：Python tree-sitter 到位后退役/降级 python-basic；builtin-basic 仅 manifest 化兜底；删除旧 regex 默认路径与过时兼容分支 | 默认路由唯一；旧路径不再参与覆盖统计；相关测试/文档清理完成 |
 
 退出：首批语言按 G5 阈值通过并登记到基线文件（不要求与 codegraph 对比）；不能把推断当 resolved；禁用任意 Provider 后基础索引仍成立；旧临时/实验路径完成清理（或经批准延期且非旧路径/数据可信项并带 owner/到期版本）。
@@ -560,10 +561,10 @@ packages/
 | 工作项 | 内容 | 验收 |
 |---|---|---|
 | LP-40 | 大仓性能调优：worker 预读/回收、并发/内存/超时/取消、低配降级（不重复实现 LP-12 worker 池） | 固定语料按 LP-04 阈值门禁通过；无 OOM/孤儿进程；记录基准 JSON |
-| LP-41 | 分发：core+语言包发布类型与矩阵、离线闭包（多 tgz/lock/checksum/NOTICE）、平台矩阵（daemon host 平台 + WSL daemon in WSL）、`release-provider` 扩展、`providers verify` | 各平台离线安装/升级/回滚烟雾；主包仍禁止 Provider；包内容/许可/NOTICE/hash 门禁通过 |
-| LP-42 | 可选 native sidecar ADR 与试点（仅数据证明必要）；受管 LSP 二进制显式安装/校验（默认不下载）；平台包缺失回退 | 失败回退 WASM/基础层；无 runtime 下载；许可/校验闭环；平台包解析/缺失测试 |
-| LP-43 | 新鲜度：在 LP-4 开工前关闭 ADR-LP-05；按批准策略实现 Hook/手动刷新与外部编辑对账/监听 | 陈旧状态可见且在批准窗口内；不静默返回旧结果；两种更新路径测试 |
-| LP-44 | CI 落地：typecheck、vitest、privacy-scan、release-provider/verify dry-run、平台 install-smoke 矩阵、bench 相对门禁 | workflow 合并/发布必需检查生效；失败阻断 |
+| LP-41 | 分发：core+语言包发布类型与矩阵、离线闭包（多 tgz/lock/checksum/NOTICE）、平台矩阵（daemon host 平台 + WSL daemon in WSL）、`release-provider` 扩展、`providers verify`（2026-12-25 落地方案定版见 `wai-unified-plan.md` Wave 5） | 各平台离线安装/升级/回滚烟雾；主包仍禁止 Provider；包内容/许可/NOTICE/hash 门禁通过 |
+| LP-42 | 可选 native sidecar ADR 与试点（仅数据证明必要）；受管 LSP 二进制显式安装/校验（默认不下载）；平台包缺失回退（2026-12-25 改范围：LP-45 静态解析优先，受管 LSP 降为可选语义增强，详见 `wai-unified-plan.md` Wave 5） | 失败回退 WASM/基础层；无 runtime 下载；许可/校验闭环；平台包解析/缺失测试 |
+| LP-43 | 新鲜度：在 LP-4 开工前关闭 ADR-LP-05；按批准策略实现 Hook/手动刷新与外部编辑对账/监听（2026-12-25 定版见 `wai-unified-plan.md` Wave 5） | 陈旧状态可见且在批准窗口内；不静默返回旧结果；两种更新路径测试 |
+| LP-44 | CI 落地：typecheck、vitest、privacy-scan、release-provider/verify dry-run、平台 install-smoke 矩阵、bench 相对门禁（2026-12-25 落地方案定版见 `wai-unified-plan.md` Wave 5） | workflow 合并/发布必需检查生效；失败阻断 |
 
 退出：平台矩阵与基准阈值通过；升级/回滚可逆；离线安装与运行期零网络测试通过；CI 必需检查生效。
 
@@ -660,7 +661,7 @@ LP-5 完成前（最迟发布版前）必须同时满足：
 | ADR-LP-02 语法运行时 | A. WASM-first，后续可选 native；B. 直接 native 平台包 | 推荐 A；先用同一试点对照，native 仅数据证明后立 ADR |
 | ADR-LP-03 协议/关系演进 | 新开发阶段采用单一新协议 | 2026-12-24 用户裁决：不兼容旧 Provider；宿主、SDK、Provider、测试和制品同批升级，旧协议 fail-closed，不保留双读 |
 | ADR-LP-04 路由/合并 | A. 分层 syntax + semantic，合并证据；B. 每语言单 Provider 独占 | 推荐 A（支持 graceful degradation），但 LP-1/2 先落单 Provider + 降级，合并规则渐进 |
-| ADR-LP-05 外部编辑新鲜度 | A. 仅 Hook/手动刷新；B. 活跃 Workspace 对账/监听 | 若 CodeGraph 要退场且用户用普通编辑器，需要 B 或明确的陈旧窗口；先确认可接受窗口 |
+| ADR-LP-05 外部编辑新鲜度 | A. 仅 Hook/手动刷新；B. 活跃 Workspace 对账/监听 | 2026-12-25 定版（见 `wai-unified-plan.md` Wave 5）：活跃 Workspace 有界监听 + pending 逐文件台账 + 查询期内容漂移校验 + 显式 stale banner/footer，监听降级明示并回退手动刷新；不新增轮询 |
 | ADR-LP-06 CodeGraph 退场标准 | 以真值场景覆盖/错误/性能/新鲜度 + 用户签核 | 不以节点/边总数持平作标准；对比通过前不移除 |
 
 ---

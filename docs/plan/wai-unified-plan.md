@@ -70,6 +70,42 @@
 - 验收：显式契约 fixture 串联成功（TS client → Rust handler 仅在有契约且两端含 key 时出现 inferred 边）；无契约/缺 key 零跨语言推断边；ADR 与 DECISIONS/ARCHITECTURE-DETAIL 落档。
 - H-3 评估（同批完成）：自定义指标暂不引入执行型扩展，沿用内置指标注册表与 `architecture.healthThresholds` 声明式阈值；脚本/插件型指标待独立沙箱方案立项。
 
+### Wave 5：新鲜度 / CI / 分发 / 静态解析与受管 LSP（定版，2026-12-25；待实现）
+
+> 依据：已核对 CodeGraph 1.6.7 源码（`D:\GitRepo\AIRepo\codegraph\`）。其新鲜度机制 = 有界文件监听（mac/win 单递归流、Linux 按目录 inotify，scope 与索引共用 ignore 规则，≤2 pending 走 300ms 快切、大爆发走 2s debounce、≤500 文件走 scoped sync 否则全量对账）+ pending 逐文件台账（同步开始不清，成功后才移除 `lastSeen <= syncStarted`，失败保留）+ 查询期内容漂移校验（stat 快速路径、必要时 sha256；bounded budget；drifted 源码不切片/省略）+ MCP 逐文件 stale banner / footer / degraded banner + 5 次失败退避后降级明示。其语言支持无 LSP、无编译器/工具链进程：内嵌 tree-sitter 抽取 + 语言专用 extractor + 静态读 `tsconfig/jsconfig`、`go.mod`、`Cargo.toml`、`compile_commands.json` 等项目配置 + 语言 name-matcher/框架 resolver/合成器，覆盖率靠真值语料衡量。
+
+**5.1 LP-43 外部编辑新鲜度（P0）**
+
+- **根治边界与性能分层**（不得在每次读查询跑 `git status`/manifest 全量对账）：新鲜度分三层——① 权威台账 = 活跃 Workspace watcher 事件 + hook pending（内存 O(1) 查询）；② 响应校验 = 只对本次返回实际引用的文件做 stat/sha256（有界预算，stat 快路径为主）；③ 对账 = git/manifest 全量比对只在 lease 启动、status/overview 显式查询、watcher 降级恢复、手动刷新时执行。索引时于 `snapshot_files` 记录 `mtime_ms/size_bytes`（schema 随版本迁移一次，不每次读盘哈希）；watcher 与增量构建共用已装 Provider 扩展与 ignore 单点，不新增轮询/EventSource。
+- **统一新鲜度账**：新增单一实现（`architecture/queries/freshness.ts` 或 `architecture/freshness.ts`），返回 `freshness = { state: fresh|stale|indexing|degraded|unknown, reason, changedFiles, pendingFiles[{ path, firstSeenMs, lastSeenMs, indexing }], oldestEditAgeMs, checkedAt }`；替换 `service.isStale` 内部逻辑，所有读查询（`symbols/explore/impact/change-context/dependencies/composition/check` 及 status/overview/evidence）统一携带，保留既有 `stale` 布尔字段兼容。
+- **修正现有误判**：修复 `symbols` 未传 `workspaceId/workspaceRoot` 的 workspace 判断；非 git 项目不得用 `null === null` 判 fresh，改走 manifest 对比 / 内容漂移校验，验不了返回 `unknown/stale`。
+- **活跃 Workspace 有界监听（ADR-LP-05 定版）**：按项目访问 lease 启动（有 active snapshot、未归档、架构启用；无 MCP/UI 访问后空闲 TTL 停；随项目关闭/daemon 退出释放）；mac/win 单递归 `fs.watch` + 有界 symlink 流，Linux 按目录 inotify + 上限与降级提示；过滤到已装 Provider 扩展名并复用索引 ignore 规则；scope 配置（`.gitignore`/项目配置）变化强制全量对账；`size/mtime` 与已索引元数据一致的事件忽略（防 Windows 读访问噪声）；目录删除/根消失走全量对账或停监听。
+- **Scheduler 改造（待处理台账）**：`ArchitectureAutoIndexScheduler` 合并 hook 与 watcher 事件；pending 在同步开始不清、成功提交后仅移除 `lastSeen <= buildStarted` 的文件，同步中到达的编辑留给下一轮，失败保留；带 `indexing` 位；小批次允许 300ms 快窗（受 `autoIndex.delayMs` 约束），大批次维持原 debounce + maxWait。构建失败/锁竞争指数退避，连续失败达到阈值（5 次）后**明确降级**（`degraded` 原因可见、停止自动同步），有界恢复要等一次完整对账成功。
+- **查询期漂移校验**：对响应中实际引用的文件按 snapshot 记录做 stat/hash 校验（有界预算：如 ≤50 文件 / 4MB / 200ms；超预算标 unchecked）；drifted 文件的源码切片不返回错误行号（整文件当前源码或省略并提示直接 Read）；用作非 git/监听不可用时的兜底。前端只展示新鲜度状态与刷新入口，不新增轮询。
+- **MCP 呈现**：结果引用到 pending/changed 文件时顶部 `⚠️` banner 点名文件（含编辑时长、pending/indexing、建议直接读文件）；未被引用的 pending 文件放 footer；watcher 降级/恢复中输出全索引告警。结构化 `freshness` 同时保留在 JSON 摘要中。
+- **验收/测试**：hook 编辑 pending 生命周期、watcher 事件与快速/大批量 debounce、同步中编辑保留、失败升级降级与恢复、scope 变化全量对账、非 git/workspace 正确性、查询期 drift 校验（stat 快路径/哈希/预算/省略源码）、MCP banner/footer、Web stale 展示。
+
+**5.2 LP-44 CI 门禁（P0）**
+
+- 扩 `.github/workflows/wai-ci.yml`：根 `tsc -b` + 各包/web `tsc --noEmit`；跑全部 `architecture-*.test.ts`、CLI architecture tests、核心 Provider 包测试；`check-licenses`、`privacy-scan --staged`、`architecture-cleanup-guard`；`pack-weave --skip-build` dry-run 并断言主包不含 Provider/语言依赖。
+- Provider release dry-run 覆盖 provider、公共库（core/SDK）、平台 optional 包；PR 只跑变更相关包，main/定时全量；补齐 `platform-optional` 类型校验（`os`/`cpu`、精确版本 pin、无 install/postinstall、NOTICE/许可、大小/文件数）。
+- 平台 install-smoke 矩阵（与 LP-41 共用脚本）在 ubuntu/windows/macos 跑：空 npm cache + 不可达 registry 的离线安装、缺失可选平台包降级、升级/回滚、checksum/许可/缺 tarball 失败不污染旧 prefix。
+- bench：PR 先跑硬不变量（无 OOM/孤儿进程、snapshot ready、resolved 目标存在、增量成本异常斜率）；相对耗时/RSS 门禁按 LP-04 基线获批后在固定 runner 阻断，普通 PR 可先 advisory；加 concurrency cancel 与分支保护必需检查。
+
+**5.3 LP-41 分发 / 离线闭包 / 平台矩阵（P1）**
+
+- `release-provider.mjs` 支持 `platform-optional` 包类型与统一发布矩阵（由 package.json 枚举，不手写硬编码清单）。
+- 新增离线 bundle 生成器（如 `scripts/wai-offline-bundle.mjs`）：输出 Provider + `@weavecode/*` 闭包 + 平台 optional + 公共 npm 依赖闭包（typescript/pyright/tree-sitter-wasms 等）+ `lock.json` v2（每个包 name/version/path/sha256/integrity/license/platform/optional）+ NOTICE/许可清单；生成时全量内容/许可/checksum 检查。
+- CLI `providers install --offline` 升级：lock v2 强制 sha256/integrity；预检包名/平台/许可/tarball；临时 staging prefix 安装（本地 tarball 解析依赖，`--offline --ignore-scripts`）→ `validateProviderPackage` → 原子替换正式 prefix，保留备份供失败回滚；缺可选平台包诚实降级并给诊断，缺必需包预检失败不动旧安装；安装互斥 + 完成后刷新 discovery。
+- 平台 smoke 同 LP-44；先在 TS + Python/Go tree-sitter + 本平台 native 包上闭环，再扩语言；WSL 等 CI 难覆盖项列为发布前手工矩阵项，不假装 CI 覆盖。
+
+**5.4 LP-45 静态跨文件解析（新增，P1）与 LP-42 受管 LSP（P2，改范围）**
+
+- **新增 LP-45（参考 CodeGraph 语言解析路线，不照搬其单文件大分支）**：根治前提 = 语言知识绝不回灌 server，也不把特例塞进现有 `syntax-call-resolver` 打补丁：Provider 输出/声明解析事实（module/import/package/namespace/include 路径、文件/符号作用域、接收者声明类型/容器、继承/实现、静态读取 `go.mod`/`Cargo.toml`/`tsconfig`/compile_commands 等配置），通用 resolver 只做作用域候选、优先级、证据与 `resolution_status` 裁决；协议扩展沿用可选能力/fail-closed，禁止 server 按语言分支。解析走批量索引 + 候选表/索引（qualified name、module、container、supertype），不在查询路径全表扫名；增量只失效 `definition_deltas` 影响的 consumer，复用既有 query worker/缓存预算。以 CodeGraph 同仓同场景做静态覆盖/误报漏报真值评测与性能基线（查询延迟/增量成本），边际收益不足时不强追。**不依赖 LSP/编译器/语言 SDK。**
+- **LP-42 改范围为可选语义增强**：保留系统 PATH 优先；manifest 增加受管外部工具声明（版本、license/notice、按平台/架构的源 URL、sha256、archive、bin、verifyArgs），新增通用外部工具管理器（校验、安全解压、版本探测、账本、原子安装/回滚）；CLI/API/Web 仅显式授权安装（ConfirmDialog 展示源/版本/许可/校验和；离线条目本地归档校验；运行期零下载；project token 拒绝）；诊断区分 `external-bin-missing` / `runtime-environment-missing` / `build-metadata-missing` / `dependencies-unresolved`；缺工具降级且不影响 tree-sitter 基础索引；补齐 `jdtls` 参数/workspace 或明确不可用。首期只选一个依赖面小的工具（gopls）跑通，native sidecar 不做（X-2 ADR 已定运行时观测默认关闭）。
+
+**建议实施顺序**：LP-44 最小门禁先接 → LP-43 → LP-41 → LP-45（按真值集驱动，优先级高于受管 LSP）→ LP-42 可选试点。
+
 ## 4. 全局约束
 
 - 指标/关系抽取必须抽象于归一化模型，不按语言、扩展名、Provider id 或具体 AST 节点写指标分支；语言差异只影响 Provider 的事实覆盖率与 `partial/na`。
