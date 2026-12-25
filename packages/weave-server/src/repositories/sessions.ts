@@ -406,28 +406,28 @@ export class SessionRepository {
   } | null {
     const row = this.db
       .prepare(
-        'SELECT s.session_id, s.last_seen_at, COUNT(e.id) AS event_count, ' +
-          "(SELECT e2.source FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS harness, " +
-          "(SELECT e5.event_type FROM hook_events e5 WHERE e5.session_id = s.session_id ORDER BY e5.id DESC LIMIT 1) AS last_event_type " +
-          'FROM sessions s LEFT JOIN hook_events e ON e.session_id = s.session_id ' +
-          'WHERE s.session_id = ? GROUP BY s.session_id',
+        'SELECT s.session_id, s.last_seen_at, COALESCE(st.n, 0) AS event_count, ' +
+          "(SELECT e2.source || char(31) || e2.event_type FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS last_event " +
+          'FROM sessions s LEFT JOIN hook_event_stats st ON st.session_id = s.session_id ' +
+          'WHERE s.session_id = ?',
       )
       .get(sessionId) as
       | {
           session_id?: unknown;
           last_seen_at?: unknown;
           event_count?: unknown;
-          harness?: unknown;
-          last_event_type?: unknown;
+          last_event?: unknown;
         }
       | undefined;
     if (!row) return null;
-    const harness = row.harness;
+    const lastEvent = typeof row.last_event === 'string' ? row.last_event : null;
+    const sep = lastEvent ? lastEvent.indexOf(String.fromCharCode(31)) : -1;
+    const harness = sep >= 0 ? lastEvent!.slice(0, sep) : lastEvent;
     return {
       sessionId: String(row.session_id),
       harness: isHarness(harness) ? harness : null,
       lastSeenAt: String(row.last_seen_at),
-      lastEventType: row.last_event_type == null ? null : String(row.last_event_type),
+      lastEventType: sep >= 0 ? lastEvent!.slice(sep + 1) : null,
       eventCount: Number(row.event_count ?? 0),
     };
   }

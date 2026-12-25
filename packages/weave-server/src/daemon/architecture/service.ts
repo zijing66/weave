@@ -17,19 +17,17 @@ import {
 import { openArchitectureDatabase, openArchitectureReadDatabase } from './persistence/database.js';
 import { ArchitectureAnalysisCache } from './persistence/analysis-cache.js';
 import { ArchitectureSnapshotStore, type SnapshotRow } from './persistence/snapshot-store.js';
-import { WriteQueue } from './persistence/writer.js';
 import { queryEvidence, searchSymbols } from './persistence/query.js';
 import {
   architectureConfigHash,
-  buildArchitectureSnapshot,
   type PipelineResult,
 } from './index/pipeline.js';
+import { ArchitectureBuildPool, type ArchitectureBuildJob } from './index/build-worker.js';
 import { discoverWorkspace, snapshotPreviousFiles, workspaceGitStamp } from './index/discover.js';
 import { discoverProviders, resetDiscoveryCache } from './providers/discovery.js';
 import { providerSetHashOf } from './providers/provider-set.js';
 import { ProviderDevWatcher } from './providers/dev-watch.js';
 import { pruneProviderLeases } from './providers/lease-ledger.js';
-import { ProviderPool } from './providers/provider-pool.js';
 import { ArchitectureProjectLock } from './lock.js';
 import { KnowledgeService } from './knowledge/knowledge-service.js';
 import { runArchitectureCheck, type CheckRequest, type CheckResponse } from './rules/engine.js';
@@ -80,7 +78,6 @@ export interface ProjectEntry {
   paths: ArchitectureCachePaths;
   store: ArchitectureSnapshotStore;
   cache: ArchitectureAnalysisCache;
-  writer: WriteQueue;
   lock: ArchitectureProjectLock;
   wsLocks: Map<string, ArchitectureProjectLock>;
   wsInflight: Map<string, InflightBuild>;
@@ -97,10 +94,11 @@ export class ArchitectureService {
   private readonly providerWatch: ProviderDevWatcher;
   private readonly activity: ArchitectureActivityPublisher;
   private readonly autoIndex: ArchitectureAutoIndexScheduler;
-  private readonly providerPool = new ProviderPool();
+  private readonly buildPool = new ArchitectureBuildPool();
   private readonly queryPool = new ArchitectureQueryPool();
   private unsubscribeHookBus: (() => void) | null = null;
   private closed = false;
+  private closePromise: Promise<void> | null = null;
   private decisionModel: ArchitectureServiceDeps['decisionModel'];
 
   constructor(private readonly deps: ArchitectureServiceDeps) {
@@ -215,7 +213,6 @@ export class ArchitectureService {
       paths,
       store,
       cache,
-      writer: new WriteQueue(),
       lock: new ArchitectureProjectLock(paths.dir),
       wsLocks: new Map(),
       wsInflight: new Map(),
@@ -312,7 +309,7 @@ export class ArchitectureService {
     mode: 'incremental' | 'full',
     workspaceId = 'baseline',
     workspaceRoot = project.path,
-    discovery: { changedFiles?: readonly string[]; refresh?: boolean } = {},
+    discovery: { changedFiles?: readonly string[]; refresh?: boolean; refreshProviders?: boolean } = {},
   ): InflightBuild {
     const existing = this.inflightOf(entry, workspaceId);
     if (existing) return existing;
@@ -334,28 +331,30 @@ export class ArchitectureService {
     const snapshotId = randomUUID();
     const abort = new AbortController();
     const progress = { stage: 'discover', processed: 0, total: 0, startedAt: Date.now(), lastEmitAt: 0 };
-    const settings = this.settings();
-    const promise = buildArchitectureSnapshot(entry.db, {
+    const job: ArchitectureBuildJob = {
+      dbPath: entry.dbPath,
       projectId: project.id,
       projectRoot: workspaceRoot,
       workspaceId,
-      settings,
+      settings: this.settings(),
       snapshotId,
       mode,
-      changedFiles: discovery.changedFiles,
+      changedFiles: discovery.changedFiles ? [...discovery.changedFiles] : undefined,
       refreshDiscovery: discovery.refresh ?? discovery.changedFiles === undefined,
-      signal: abort.signal,
-      writer: entry.writer,
-      providerPool: this.providerPool,
-      onProgress: (p) => {
-        const now = Date.now();
-        const stageChanged = p.stage !== progress.stage;
-        progress.stage = p.stage; progress.processed = p.processed; progress.total = p.total;
-        if (stageChanged || p.stage === 'publish' || now - progress.lastEmitAt >= 1000) {
-          progress.lastEmitAt = now; this.emitInvalidate(project.path);
-        }
-      },
-    })
+      resetDiscovery: discovery.refreshProviders === true,
+    };
+    const promise = this.buildPool
+      .run(job, {
+        signal: abort.signal,
+        onProgress: (p) => {
+          const now = Date.now();
+          const stageChanged = p.stage !== progress.stage;
+          progress.stage = p.stage; progress.processed = p.processed; progress.total = p.total;
+          if (stageChanged || p.stage === 'publish' || now - progress.lastEmitAt >= 1000) {
+            progress.lastEmitAt = now; this.emitInvalidate(project.path);
+          }
+        },
+      })
       .then((result) => {
         this.emitInvalidate(project.path);
         return result;
@@ -371,9 +370,18 @@ export class ArchitectureService {
           entry.wsInflight.delete(workspaceId);
         }
         lock.release();
-        if (workspaceId === 'baseline' && entry.providerReloadPending && !this.closed) {
+        if (
+          workspaceId === 'baseline' &&
+          entry.providerReloadPending &&
+          !this.closed &&
+          this.entries.get(entry.projectId) === entry
+        ) {
           entry.providerReloadPending = false;
-          try { this.startBuild(project, entry, 'full'); } catch { /* retry on next request */ }
+          try {
+            this.startBuild(project, entry, 'full', 'baseline', project.path, { refreshProviders: true });
+          } catch {
+            /* retry on next request */
+          }
         }
       });
     void promise.catch(() => undefined);
@@ -502,13 +510,22 @@ export class ArchitectureService {
       return { projectId, snapshotId: null, stale: false, items: [], nextCursor: null };
     }
     const limit = clampLimit(raw.limit, 20, 50);
-    const result = searchSymbols(entry.db, active.snapshot_id, {
+    const params = {
       query,
       file: raw.file ?? undefined,
       kind: raw.kind ?? undefined,
       limit,
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.runQueryJob<{ items: Record<string, unknown>[]; nextCursor: string | null }>({
+      kind: 'symbol-search',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active.snapshot_id,
+      params,
     });
+    const result = remote ?? searchSymbols(entry.db, active.snapshot_id, params);
     return {
       projectId,
       snapshotId: active.public_snapshot_id ?? active.snapshot_id,
@@ -526,14 +543,23 @@ export class ArchitectureService {
       : active;
     if (!snapshot) return { snapshotId: null, stale: false, items: [], nextCursor: null };
     const ids = raw.ids ? raw.ids.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
-    const result = queryEvidence(entry.db, snapshot.snapshot_id, {
+    const opts = {
       subjectRef: raw.subjectRef ?? undefined,
       predicate: raw.predicate ?? undefined,
       source: raw.source ?? undefined,
       ids,
       limit: clampLimit(raw.limit),
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.runQueryJob<{ items: Record<string, unknown>[]; nextCursor: string | null }>({
+      kind: 'evidence-query',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: snapshot.snapshot_id,
+      opts,
     });
+    const result = remote ?? queryEvidence(entry.db, snapshot.snapshot_id, opts);
     return {
       snapshotId: snapshot.public_snapshot_id ?? snapshot.snapshot_id,
       stale: await this.isStale(project, entry, active),
@@ -855,7 +881,11 @@ export class ArchitectureService {
       }
       const project = this.deps.projects.getById(entry.projectId);
       if (!project) continue;
-      try { this.startBuild(project, entry, 'full'); } catch { /* retry on next change */ }
+      try {
+        this.startBuild(project, entry, 'full', 'baseline', project.path, { refreshProviders: true });
+      } catch {
+        /* retry on next change */
+      }
     }
   }
 
@@ -867,33 +897,52 @@ export class ArchitectureService {
       /* lease ledger is best-effort cache */
     }
     const settings = this.settings();
-    for (const project of this.deps.projects.list()) {
-      try {
-        const paths = resolveArchitectureCachePaths(project.path, project.id, settings);
-        if (!existsSync(paths.dbPath)) continue;
-        let interrupted = false;
-        const probe = openArchitectureReadDatabase(paths.dbPath);
+    const targets = this.deps.projects
+      .list()
+      .map((project) => ({
+        project,
+        paths: resolveArchitectureCachePaths(project.path, project.id, settings),
+      }))
+      .filter(({ paths }) => existsSync(paths.dbPath));
+    const probed = await Promise.all(
+      targets.map(async ({ project, paths }) => {
         try {
-          const building = probe.db
-            .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
-            .get();
-          let runningReview = false;
+          const remote = await this.runQueryJob<{ interrupted: boolean }>({
+            kind: 'recover-probe',
+            dbPath: paths.dbPath,
+            projectId: project.id,
+            projectRoot: project.path,
+          });
+          if (remote) return { project, interrupted: remote.interrupted };
+          const probe = openArchitectureReadDatabase(paths.dbPath);
           try {
-            runningReview = Boolean(
-              probe.db
-                .prepare(
-                  "SELECT 1 AS hit FROM semantic_review_jobs WHERE project_id = ? AND status = 'running' LIMIT 1",
-                )
-                .get(project.id),
-            );
-          } catch {
-            /* older cache schema without semantic_review_jobs */
+            const building = probe.db
+              .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
+              .get();
+            let runningReview = false;
+            try {
+              runningReview = Boolean(
+                probe.db
+                  .prepare(
+                    "SELECT 1 AS hit FROM semantic_review_jobs WHERE project_id = ? AND status = 'running' LIMIT 1",
+                  )
+                  .get(project.id),
+              );
+            } catch {
+              /* older cache schema without semantic_review_jobs */
+            }
+            return { project, interrupted: Boolean(building) || runningReview };
+          } finally {
+            probe.close();
           }
-          interrupted = Boolean(building) || runningReview;
-        } finally {
-          probe.close();
+        } catch {
+          return { project, interrupted: false };
         }
-        if (!interrupted) continue;
+      }),
+    );
+    for (const { project, interrupted } of probed) {
+      if (!interrupted) continue;
+      try {
         const { entry } = await this.openEntry(project.id);
         entry.store.recoverOnBoot();
         entry.semanticReview.recoverOnBoot();
@@ -905,7 +954,14 @@ export class ArchitectureService {
 
   async onProjectArchived(projectId: number, projectPath: string): Promise<void> {
     const entry = this.entries.get(projectId);
-    if (entry) this.closeEntry(entry);
+    if (entry) {
+      const pending = [
+        ...(entry.inflight ? [entry.inflight.promise] : []),
+        ...[...entry.wsInflight.values()].map((inflight) => inflight.promise),
+      ];
+      this.closeEntry(entry);
+      await Promise.all(pending.map((promise) => promise.catch(() => undefined)));
+    }
     try {
       await removeArchitectureCaches(projectPath, projectId);
     } catch {
@@ -918,16 +974,17 @@ export class ArchitectureService {
     await this.onProjectArchived(projectId, projectPath);
   }
 
-  close(): void {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
     this.closed = true;
     this.providerWatch.close();
     this.autoIndex.close();
     this.unsubscribeHookBus?.();
     this.unsubscribeHookBus = null;
     for (const entry of [...this.entries.values()]) this.closeEntry(entry);
-    this.providerPool.closeAllSync();
     this.queryPool.close();
+    this.closePromise = this.buildPool.close();
+    return this.closePromise;
   }
 }
 

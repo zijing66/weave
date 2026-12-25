@@ -411,12 +411,12 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
-  let backgroundBootDone = false;
+  let backgroundBoot!: ReturnType<typeof createBackgroundBoot>;
   const architecture = new ArchitectureService({
     projects,
     dataBus,
     hookBus,
-    canAutoIndex: () => backgroundBootDone,
+    canAutoIndex: () => backgroundBoot?.isSettled() === true,
   });
   const dbReadWorker = startDbReadWorker(getDbPath());
   const {
@@ -541,7 +541,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   const staticDir = resolveStaticDir();
   // 启动后台任务：listen 只等硬前置，业务数据/扫描/预热在 listen 后按序跑，
   // 经 /health 的 boot 字段可查，完成时用 dataBus 失效帧通知前端。
-  const backgroundBoot = createBackgroundBoot({
+  backgroundBoot = createBackgroundBoot({
     db,
     tag,
     tree,
@@ -787,7 +787,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   setImmediate(() => {
     void backgroundBoot.start().then(
       () => {
-        backgroundBootDone = true;
         const readiness = backgroundBoot.bootReadiness().state;
         tree.finish(
           readiness === 'ready' ? 'ready' : readiness === 'degraded' ? 'degraded' : 'stopped',
@@ -795,7 +794,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
         );
       },
       (err) => {
-        backgroundBootDone = true;
         console.error(`[${tag}] background boot failed:`, err);
         tree.finish('degraded', '降级');
       },

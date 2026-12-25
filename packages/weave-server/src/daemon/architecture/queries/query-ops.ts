@@ -173,42 +173,79 @@ export class QueryOps {
   }
 
   async getSnapshot(projectId: number, snapshotId: string): Promise<Record<string, unknown>> {
-    const { entry } = await this.ctx.openEntry(projectId);
+    const { project, entry } = await this.ctx.openEntry(projectId);
     const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return { snapshot: snapshotSummary(snapshot), counts: snapshotCounts(entry.db, snapshot.snapshot_id) };
+    const counts = await this.ctx.runQuery<ReturnType<typeof snapshotCounts>>({
+      kind: 'snapshot-counts',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: snapshot.snapshot_id,
+    });
+    return {
+      snapshot: snapshotSummary(snapshot),
+      counts: counts ?? snapshotCounts(entry.db, snapshot.snapshot_id),
+    };
   }
 
   async snapshotFiles(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
-    const { entry } = await this.ctx.openEntry(projectId);
+    const { project, entry } = await this.ctx.openEntry(projectId);
     const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotFiles(entry.db, snapshot.snapshot_id, {
+    const opts = {
       status: raw.status ?? undefined,
       limit: clampLimit(raw.limit),
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.ctx.runQuery<{ items: Record<string, unknown>[]; nextCursor: string | null }>({
+      kind: 'snapshot-files',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: snapshot.snapshot_id,
+      opts,
     });
+    return remote ?? listSnapshotFiles(entry.db, snapshot.snapshot_id, opts);
   }
 
   async snapshotSymbols(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
-    const { entry } = await this.ctx.openEntry(projectId);
+    const { project, entry } = await this.ctx.openEntry(projectId);
     const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotSymbols(entry.db, snapshot.snapshot_id, {
+    const opts = {
       file: raw.file ?? undefined,
       limit: clampLimit(raw.limit),
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.ctx.runQuery<{ items: Record<string, unknown>[]; nextCursor: string | null }>({
+      kind: 'snapshot-symbols',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: snapshot.snapshot_id,
+      opts,
     });
+    return remote ?? listSnapshotSymbols(entry.db, snapshot.snapshot_id, opts);
   }
 
   async snapshotEdges(projectId: number, snapshotId: string, raw: Record<string, string | null>): Promise<Record<string, unknown>> {
-    const { entry } = await this.ctx.openEntry(projectId);
+    const { project, entry } = await this.ctx.openEntry(projectId);
     const snapshot = this.ctx.requireSnapshot(projectId, snapshotId, entry);
-    return listSnapshotEdges(entry.db, snapshot.snapshot_id, {
+    const opts = {
       from: raw.from ?? undefined,
       to: raw.to ?? undefined,
       relation: raw.relation ?? undefined,
       resolutionStatus: raw.resolutionStatus ?? undefined,
       limit: clampLimit(raw.limit),
       cursor: raw.cursor ?? null,
+    };
+    const remote = await this.ctx.runQuery<{ items: Record<string, unknown>[]; nextCursor: string | null }>({
+      kind: 'snapshot-edges',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: snapshot.snapshot_id,
+      opts,
     });
+    return remote ?? listSnapshotEdges(entry.db, snapshot.snapshot_id, opts);
   }
 
   async graphBootstrap(projectId: number, raw: Record<string, string | null>): Promise<GraphBootstrapResponse> {
@@ -346,6 +383,17 @@ export class QueryOps {
     }, 0);
     const warnings = architectureLocationWarnings(project.path, entry.paths);
     const discovery = await discoverProviders(this.ctx.settings().providers);
+    const cacheSnapshotId = active?.snapshot_id ?? latest?.storage_snapshot_id ?? latest?.snapshot_id ?? null;
+    const remoteStatus = await this.ctx.runQuery<{ analysisCacheBytes: number; languages: string[] }>({
+      kind: 'status-cache',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: cacheSnapshotId,
+    });
+    const analysisCacheBytes = remoteStatus?.analysisCacheBytes ?? entry.cache.totalBytes();
+    const projectLanguages =
+      remoteStatus?.languages ?? snapshotProjectLanguages(entry.db, cacheSnapshotId);
     return {
       projectId,
       workspaceId,
@@ -375,13 +423,10 @@ export class QueryOps {
         location: entry.paths.location,
         path: entry.paths.location === 'project' ? '.weave/architecture/cache' : `<cache>/architecture/${projectId}`,
         dbBytes,
-        analysisCacheBytes: entry.cache.totalBytes(),
+        analysisCacheBytes,
         analysisCacheMaxBytes: this.ctx.settings().cache.analysisMaxBytes,
       },
-      providerCoverage: providerCoverage(
-        discovery,
-        snapshotProjectLanguages(entry.db, active?.snapshot_id ?? latest?.storage_snapshot_id ?? latest?.snapshot_id),
-      ),
+      providerCoverage: providerCoverage(discovery, projectLanguages),
       warnings,
     };
   }
@@ -549,7 +594,7 @@ export class QueryOps {
   }
 
   async architectureCoverage(projectId: number): Promise<Record<string, unknown>> {
-    const { entry } = await this.ctx.openEntry(projectId);
+    const { project, entry } = await this.ctx.openEntry(projectId);
     const active = entry.store.activeSnapshot('baseline');
     const discovery = await discoverProviders(this.ctx.settings().providers);
     if (!active) {
@@ -560,22 +605,29 @@ export class QueryOps {
         languages: [],
       };
     }
+    const missingReasons = parseReasons(active);
+    const providerVersions = discovery.providers.map((p) => ({ id: p.id, version: p.version, status: p.status }));
+    const remote = await this.ctx.runQuery<{
+      byLevel: Array<{ level: string; count: number }>;
+      languages: Array<{ language: string; files: number }>;
+    }>({
+      kind: 'coverage',
+      dbPath: entry.dbPath,
+      projectId,
+      projectRoot: project.path,
+      snapshotId: active.snapshot_id,
+    });
+    if (remote) return { ...remote, missingReasons, providerVersions };
     const byLevel = (
       entry.db
         .prepare('SELECT COALESCE(analysis_level, ?) AS level, COUNT(*) AS n FROM evidence WHERE snapshot_id = ? GROUP BY level ORDER BY level')
         .all('unknown', active.snapshot_id) as Array<{ level: string; n: number }>
     ).map((r) => ({ level: r.level, count: Number(r.n) }));
-    const missingReasons = parseReasons(active);
     const languages = (
       entry.db
         .prepare("SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language")
         .all(active.snapshot_id) as Array<{ language: string; n: number }>
     ).map((r) => ({ language: r.language, files: Number(r.n) }));
-    return {
-      byLevel,
-      missingReasons,
-      providerVersions: discovery.providers.map((p) => ({ id: p.id, version: p.version, status: p.status })),
-      languages,
-    };
+    return { byLevel, missingReasons, providerVersions, languages };
   }
 }

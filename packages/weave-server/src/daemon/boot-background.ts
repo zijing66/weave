@@ -61,6 +61,7 @@ export function createBackgroundBoot(deps: BackgroundBootDeps) {
     };
   };
   let shutdownRequested = false;
+  let backgroundSettled = false;
   let marketWatchSettled = false;
   let resolveBuiltinMarketWatch: (w: { close(): Promise<void> } | null) => void = () => {};
   const builtinMarketWatch = new Promise<{ close(): Promise<void> } | null>((resolve) => {
@@ -201,6 +202,7 @@ export function createBackgroundBoot(deps: BackgroundBootDeps) {
       await Promise.all(deferred);
       settleMarketWatch(null);
     } finally {
+      backgroundSettled = true;
       scope?.end();
     }
   };
@@ -208,6 +210,7 @@ export function createBackgroundBoot(deps: BackgroundBootDeps) {
   return {
     bootReadiness,
     builtinMarketWatch,
+    isSettled: () => backgroundSettled,
     start: () => runBackgroundBoot(),
     requestShutdown: () => {
       shutdownRequested = true;

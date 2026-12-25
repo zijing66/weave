@@ -11,7 +11,7 @@ import { HookEventBus } from '../../hooks/bus.js';
 import { withTsProvider } from './provider-fixture.js';
 
 const dirs: string[] = [];
-const cleanups: Array<() => void> = [];
+const cleanups: Array<() => void | Promise<void>> = [];
 
 function mk(prefix: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
@@ -45,11 +45,11 @@ function settings(autoIndex: AutoIndexConfig): ArchitectureSettings {
   });
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
   for (const fn of cleanups.splice(0)) {
     try {
-      fn();
+      await fn();
     } catch {
       /* ignore */
     }
@@ -113,8 +113,8 @@ describe('architecture event-driven auto indexing', () => {
       getSettings: () => svcSettings,
       hookBus: bus,
     });
-    cleanups.push(() => {
-      service.close();
+    cleanups.push(async () => {
+      await service.close();
       mainDb.close();
     });
 
@@ -134,6 +134,7 @@ describe('architecture event-driven auto indexing', () => {
     emitEdit(bus, projectId, path.join(root, 'src/a.ts'));
     emitEdit(bus, projectId, path.join(root, 'src/b.ts'));
     await new Promise((resolve) => setTimeout(resolve, 350));
+    await service.waitForIdle(projectId);
     expect(await snapshots()).toBe(2);
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(await snapshots()).toBe(2);
@@ -150,8 +151,8 @@ describe('architecture event-driven auto indexing', () => {
       getSettings: () => settings({ enabled: false, delayMs: 100 }),
       hookBus: bus,
     });
-    cleanups.push(() => {
-      service.close();
+    cleanups.push(async () => {
+      await service.close();
       mainDb.close();
     });
     await service.indexAndWait(projectId);

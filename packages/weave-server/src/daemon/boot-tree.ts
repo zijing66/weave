@@ -43,7 +43,7 @@ export function createBootTree(tag: string): BootTree {
   };
   const emit = (depth: number, name: string, label: string, ms: number, failed = false): void => {
     origLog(
-      `[${tag}]: ${indentOf(depth)}|-${name}: ${label}${failed ? ' !failed' : ''} +${ms}ms 累计${secs(Date.now())}`,
+      `[${tag}]: ${indentOf(depth)}└─${name}: ${label}${failed ? ' !failed' : ''} +${ms}ms 累计${secs(Date.now())}`,
     );
   };
   const header = (depth: number, name: string, label: string): void => {

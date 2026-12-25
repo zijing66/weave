@@ -2,7 +2,14 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import type { ArchitectureContract, ArchitectureModule, ArchitectureRule } from '@weavecode/core';
 import { openArchitectureReadDatabase } from '../persistence/database.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
-import { snapshotCounts } from '../persistence/query.js';
+import {
+  listSnapshotEdges,
+  listSnapshotFiles,
+  listSnapshotSymbols,
+  queryEvidence,
+  searchSymbols,
+  snapshotCounts,
+} from '../persistence/query.js';
 import { healthMetrics } from '../workspaces/compare.js';
 import type { HealthMetricThresholds } from '../health/metrics/model.js';
 import { runArchitectureCheck } from '../rules/engine.js';
@@ -98,6 +105,66 @@ export type ArchitectureQueryJob =
       snapshotId: string | null;
       modules: ArchitectureModule[];
       opts: { workspaceId: string; baseProjectionId: string; relations?: string; readOnly?: boolean };
+    })
+  | (QueryJobBase & {
+      kind: 'status-cache';
+      snapshotId: string | null;
+    })
+  | (QueryJobBase & {
+      kind: 'snapshot-files';
+      snapshotId: string;
+      opts: { status?: string; limit: number; cursor?: string | null };
+    })
+  | (QueryJobBase & {
+      kind: 'snapshot-symbols';
+      snapshotId: string;
+      opts: { file?: string; limit: number; cursor?: string | null };
+    })
+  | (QueryJobBase & {
+      kind: 'snapshot-edges';
+      snapshotId: string;
+      opts: {
+        from?: string;
+        to?: string;
+        relation?: string;
+        resolutionStatus?: string;
+        limit: number;
+        cursor?: string | null;
+      };
+    })
+  | (QueryJobBase & {
+      kind: 'symbol-search';
+      snapshotId: string;
+      params: {
+        query: string;
+        file?: string;
+        kind?: string;
+        limit: number;
+        cursor?: string | null;
+      };
+    })
+  | (QueryJobBase & {
+      kind: 'evidence-query';
+      snapshotId: string;
+      opts: {
+        subjectRef?: string;
+        predicate?: string;
+        source?: string;
+        ids?: string[];
+        limit: number;
+        cursor?: string | null;
+      };
+    })
+  | (QueryJobBase & {
+      kind: 'coverage';
+      snapshotId: string;
+    })
+  | (QueryJobBase & {
+      kind: 'snapshot-counts';
+      snapshotId: string;
+    })
+  | (QueryJobBase & {
+      kind: 'recover-probe';
     });
 
 interface QueryWorkerRequest {
@@ -121,7 +188,10 @@ export interface OverviewWorkerResult {
 
 export class ArchitectureQueryPool {
   private workers: Worker[] = [];
-  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
+  private pending = new Map<
+    number,
+    { worker: Worker; resolve: (value: unknown) => void; reject: (err: Error) => void }
+  >();
   private nextId = 1;
   private nextWorker = 0;
   private disabled = false;
@@ -131,37 +201,50 @@ export class ArchitectureQueryPool {
     if (process.env.WEAVE_ARCH_QUERY_WORKERS === '0') this.disabled = true;
   }
 
-  private workerList(): Worker[] {
-    if (this.workers.length > 0) return this.workers;
-    if (this.disabled) throw new Error('architecture query worker unavailable');
-    for (let i = 0; i < Math.max(1, this.size); i += 1) {
-      const worker = new Worker(new URL(import.meta.url), {
-        workerData: { architectureQueryWorker: true },
-        name: `weave-architecture-query-${i}`,
-      });
-      worker.on('message', (msg: QueryWorkerResponse) => {
-        const pending = this.pending.get(msg.id);
-        if (!pending) return;
-        this.pending.delete(msg.id);
-        if (msg.error !== undefined) pending.reject(new Error(msg.error));
-        else pending.resolve(msg.result);
-      });
-      const fail = (err: Error): void => {
-        this.disabled = true;
+  private spawnWorker(slot: number): void {
+    const tsSource = import.meta.url.endsWith('.ts');
+    const hasTsxLoader = process.execArgv.some((arg) => arg.includes('tsx'));
+    const execArgv =
+      tsSource && !hasTsxLoader
+        ? [...process.execArgv.filter((arg) => arg.startsWith('--conditions=')), '--import', 'tsx']
+        : undefined;
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { architectureQueryWorker: true },
+      name: `weave-architecture-query-${slot}`,
+      ...(execArgv ? { execArgv } : {}),
+    });
+    worker.on('message', (msg: QueryWorkerResponse) => {
+      const pending = this.pending.get(msg.id);
+      if (!pending) return;
+      this.pending.delete(msg.id);
+      if (msg.error !== undefined) pending.reject(new Error(msg.error));
+      else pending.resolve(msg.result);
+    });
+    const fail = (err: Error): void => {
+      if (this.closed || !this.workers.includes(worker)) return;
+      this.workers = this.workers.filter((w) => w !== worker);
+      for (const [id, pending] of [...this.pending.entries()]) {
+        if (pending.worker !== worker) continue;
+        this.pending.delete(id);
+        pending.reject(err);
+      }
+      void worker.terminate().catch(() => undefined);
+    };
+    worker.on('error', fail);
+    worker.on('exit', (code) => {
+      if (this.closed) {
         this.workers = this.workers.filter((w) => w !== worker);
-        for (const [id, pending] of this.pending) {
-          this.pending.delete(id);
-          pending.reject(err);
-        }
-        void worker.terminate().catch(() => undefined);
-      };
-      worker.on('error', fail);
-      worker.on('exit', (code) => {
-        if (code !== 0) fail(new Error(`architecture query worker exited with code ${code}`));
-        else this.workers = this.workers.filter((w) => w !== worker);
-      });
-      this.workers.push(worker);
-    }
+        return;
+      }
+      fail(new Error(`architecture query worker exited with code ${code}`));
+    });
+    this.workers.push(worker);
+  }
+
+  private workerList(): Worker[] {
+    if (this.disabled) throw new Error('architecture query worker unavailable');
+    const target = Math.max(1, this.size);
+    for (let slot = 0; this.workers.length < target; slot += 1) this.spawnWorker(slot);
     return this.workers;
   }
 
@@ -171,7 +254,7 @@ export class ArchitectureQueryPool {
     const worker = workers[this.nextWorker++ % workers.length]!;
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.pending.set(id, { worker, resolve: resolve as (value: unknown) => void, reject });
       try {
         worker.postMessage({ id, job } satisfies QueryWorkerRequest);
       } catch (err) {
@@ -271,6 +354,70 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
           return buildGraphExpand(db, job.snapshotId, job.modules, { ...job.opts, readOnly: true });
         case 'graph-patch':
           return buildGraphPatch(db, job.snapshotId, job.modules, { ...job.opts, readOnly: true });
+        case 'status-cache': {
+          const row = db
+            .prepare('SELECT COALESCE(SUM(payload_bytes), 0) AS total FROM analysis_cache')
+            .get() as { total?: number } | undefined;
+          const languages = job.snapshotId
+            ? (
+                db
+                  .prepare(
+                    "SELECT DISTINCT language FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' AND language IS NOT NULL",
+                  )
+                  .all(job.snapshotId) as Array<{ language: string | null }>
+              )
+                .map((item) => item.language)
+                .filter((language): language is string => Boolean(language))
+            : [];
+          return { analysisCacheBytes: Number(row?.total ?? 0), languages };
+        }
+        case 'snapshot-files':
+          return listSnapshotFiles(db, job.snapshotId, job.opts);
+        case 'snapshot-symbols':
+          return listSnapshotSymbols(db, job.snapshotId, job.opts);
+        case 'snapshot-edges':
+          return listSnapshotEdges(db, job.snapshotId, job.opts);
+        case 'symbol-search':
+          return searchSymbols(db, job.snapshotId, job.params);
+        case 'evidence-query':
+          return queryEvidence(db, job.snapshotId, job.opts);
+        case 'coverage': {
+          const byLevel = (
+            db
+              .prepare(
+                'SELECT COALESCE(analysis_level, ?) AS level, COUNT(*) AS n FROM evidence WHERE snapshot_id = ? GROUP BY level ORDER BY level',
+              )
+              .all('unknown', job.snapshotId) as Array<{ level: string; n: number }>
+          ).map((row) => ({ level: row.level, count: Number(row.n) }));
+          const languages = (
+            db
+              .prepare(
+                "SELECT COALESCE(language, 'other') AS language, COUNT(*) AS n FROM snapshot_files WHERE snapshot_id = ? AND file_status = 'present' GROUP BY COALESCE(language, 'other') ORDER BY language",
+              )
+              .all(job.snapshotId) as Array<{ language: string; n: number }>
+          ).map((row) => ({ language: row.language, files: Number(row.n) }));
+          return { byLevel, languages };
+        }
+        case 'snapshot-counts':
+          return snapshotCounts(db, job.snapshotId);
+        case 'recover-probe': {
+          const building = db
+            .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
+            .get();
+          let runningReview = false;
+          try {
+            runningReview = Boolean(
+              db
+                .prepare(
+                  "SELECT 1 AS hit FROM semantic_review_jobs WHERE project_id = ? AND status = 'running' LIMIT 1",
+                )
+                .get(job.projectId),
+            );
+          } catch {
+            /* older cache schema without semantic_review_jobs */
+          }
+          return { interrupted: Boolean(building) || runningReview };
+        }
       }
     } finally {
       database.close();

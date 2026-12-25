@@ -15,7 +15,7 @@ export interface DaemonShutdownDeps {
   beginDrain: () => void;
   runtimeSup: RuntimeSupervisor;
   stopPluginWatcher: () => void;
-  stoppers: Array<() => void>;
+  stoppers: Array<() => void | Promise<void>>;
   headlessRunner: HeadlessRunner;
   periodics: { stop(): void };
   narrationWatcher: NarrationWatcher;
@@ -53,7 +53,13 @@ export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boole
     // 的 SIGTERM 不杀（杀 Host 终端会全断）。
     if (killHost) void runtimeSup.shutdownHost();
     runtimeSup.stop();
-    for (const stop of stoppers) stop();
+    const stopperTasks = stoppers.map((stop) => {
+      try {
+        return Promise.resolve(stop()).catch(() => undefined);
+      } catch {
+        return Promise.resolve();
+      }
+    });
     shutdownPetWindow();
     stopShutdownSentinel();
     // 在飞子进程（中继 / headless 回合）随 daemon 一起收：不留孤儿占资源
@@ -95,6 +101,7 @@ export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boole
     Promise.all([
       hookPipeline.stop().catch(() => {}),
       builtinMarketWatch.then((watcher) => watcher?.close()).catch(() => {}),
+      ...stopperTasks,
     ]).finally(() => {
         clearTimeout(forceExit);
         closeDb();
