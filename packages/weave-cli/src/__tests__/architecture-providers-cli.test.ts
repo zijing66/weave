@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   installProvider,
+  installProviderTool,
   listProvidersJson,
   providersInstallDir,
   removeProvider,
@@ -78,7 +79,7 @@ if (cmd === 'install') {
 
 describe('weave arch providers CLI', () => {
   it('registers list/install/remove/update/probe under arch providers and validates arguments', async () => {
-    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'remove', 'update', 'probe', 'verify']);
+    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'install-tool', 'remove', 'update', 'probe', 'verify']);
     expect(updateProviderCommand.name).toBe('update');
     expect(validateProviderSpec('@weavecode/weave-provider-typescript@1.2.3')).toBeNull();
     expect(validateProviderSpec('../local.tgz')).toBe('tarball-not-found');
@@ -104,6 +105,74 @@ describe('weave arch providers CLI', () => {
     } finally {
       err.mockRestore();
       process.exitCode = prev;
+    }
+  });
+
+  it('installs a managed external tool from an explicit local archive via CLI', { timeout: 30_000 }, async () => {
+    const prevData = process.env.WEAVE_DATA_DIR;
+    const root = mk('weave-provider-cli-tool-');
+    process.env.WEAVE_DATA_DIR = root;
+    const prevLog = console.log;
+    const logs: string[] = [];
+    console.log = (line: unknown) => {
+      logs.push(String(line));
+    };
+    try {
+      const prefix = providersInstallDir();
+      const pkgDir = path.join(prefix, 'node_modules', '@weavecode', 'weave-provider-managed-cli');
+      mkdirSync(pkgDir, { recursive: true });
+      const payload = Buffer.from('managed cli payload');
+      const sha = createHash('sha256').update(payload).digest('hex');
+      const platformKey = `${process.platform}-${process.arch}`;
+      const tool = 'wai-cli-managed-tool';
+      writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: '@weavecode/weave-provider-managed-cli',
+          version: '1.0.0',
+          weave: {
+            provider: {
+              schemaVersion: 1,
+              id: 'managed-cli-test',
+              protocolVersion: 2,
+              engines: { weave: '>=0.1.0', node: '>=22.5.0' },
+              languages: ['go'],
+              extensions: ['.go'],
+              transport: 'lsp',
+              analysisLevel: 'static-semantic',
+              capabilities: { features: ['symbols'], incremental: false, workspaceIsolation: true },
+              lsp: { command: tool, languageId: 'go' },
+              requires: {
+                externalBins: [
+                  {
+                    bin: tool,
+                    managed: {
+                      version: '0.1.0',
+                      license: 'Apache-2.0',
+                      archive: 'none',
+                      platforms: { [platformKey]: { sha256: sha, archive: 'none', bin: tool } },
+                    },
+                  },
+                ],
+              },
+              limits: { maxFileBytes: 1_048_576, maxFilesPerRequest: 200 },
+            },
+          },
+        }),
+      );
+      const archive = path.join(root, 'payload.bin');
+      writeFileSync(archive, payload);
+      const code = await installProviderTool(tool, { archivePath: archive, json: true });
+      expect(code).toBe(0);
+      const result = JSON.parse(logs.join('\n')) as { bin: string; version: string; binPath: string };
+      expect(result).toMatchObject({ bin: tool, version: '0.1.0' });
+      expect(existsSync(result.binPath)).toBe(true);
+      const listed = await listProvidersJson();
+      expect(listed.providers.find((p) => p.id === 'managed-cli-test')?.status).toBe('available');
+    } finally {
+      console.log = prevLog;
+      if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;
+      else process.env.WEAVE_DATA_DIR = prevData;
     }
   });
 

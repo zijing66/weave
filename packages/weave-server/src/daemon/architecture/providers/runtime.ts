@@ -85,6 +85,7 @@ export class ProviderRuntime {
     const candidates = this.discovery.validated.filter(
       (v) =>
         (v.diagnostic.status === 'available' || v.diagnostic.status === 'degraded') &&
+        (v.manifest.transport !== 'lsp' || Boolean(v.lspLaunch)) &&
         !this.failureOpen(v.manifest.id) &&
         v.manifest.languages.some((l) => l.toLowerCase() === langLower) &&
         (v.manifest.extensionsByLanguage?.[langLower] ?? v.manifest.extensions).some(
@@ -152,6 +153,15 @@ export class ProviderRuntime {
     provider.diagnostic.status = 'error';
     provider.diagnostic.lastError = error.slice(0, 512);
     provider.diagnostic.errorCount = (provider.diagnostic.errorCount ?? 0) + 1;
+    if (/lsp-spawn-failed/.test(error)) {
+      const reason = {
+        code: 'runtime-environment-missing',
+        message: 'LSP process failed to start in the current runtime environment',
+      };
+      if (!provider.diagnostic.reasons.some((existing) => existing.code === reason.code)) {
+        provider.diagnostic.reasons.push(reason);
+      }
+    }
     provider.diagnostic.stderrSummary = this.hosts.get(id)?.stderrSummary ?? null;
     const host = this.hosts.get(id);
     if (host) {

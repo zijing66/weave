@@ -95,6 +95,25 @@ export interface ArchitectureOverviewResponse {
   warnings: string[];
 }
 
+export interface ArchitectureManagedToolInfo {
+  bin: string;
+  version: string;
+  license?: string;
+  notice?: string;
+  archive?: string;
+  installed: boolean;
+  platform: string;
+  platformSupported: boolean;
+  platformInfo?: {
+    url?: string;
+    sha256: string;
+    archive?: string;
+    bin?: string;
+    verifyArgs?: string[];
+    sizeBytes?: number;
+  };
+}
+
 export interface ArchitectureProviderDiagnostic {
   id: string;
   packageName: string;
@@ -110,6 +129,7 @@ export interface ArchitectureProviderDiagnostic {
   lastError?: string | null;
   shadowed?: string[];
   activeLeaseCount?: number;
+  managedTools?: ArchitectureManagedToolInfo[];
 }
 
 export interface ArchitectureOverviewProviderDiagnostic
@@ -558,6 +578,14 @@ export const architectureApi = {
       method: 'POST',
       body: JSON.stringify({ languages }),
     }),
+  installArchitectureProviderTool: (
+    projectId: number,
+    input: { bin: string; providerId?: string; archivePath?: string; allowDownload?: boolean },
+  ) =>
+    apiFetch<ArchitectureProvidersResponse>(
+      `${base(projectId)}/providers/tools/install`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   getArchitectureComposition: (
     projectId: number,
     params: { area?: string; color?: string; depth?: number; limit?: number; workspaceId?: string } = {},

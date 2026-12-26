@@ -134,6 +134,7 @@ export type {
   ArchitectureOverviewResponse,
   ArchitectureProposal,
   ArchitectureProviderDiagnostic,
+  ArchitectureManagedToolInfo,
   ArchitectureProvidersResponse,
   ArchitectureReviewItem,
   ArchitectureRule,

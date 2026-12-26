@@ -351,7 +351,7 @@ describe('provider manifest validation and discovery', () => {
       lsp: { command: 'wai-definitely-missing-lsp-xyz', languageId: 'go' },
     });
     expect((await validateProviderPackage(missing, { source: 'settings-path' })).diagnostic.reasons.map((r) => r.code)).toContain(
-      'lsp-bin-missing',
+      'external-bin-missing',
     );
   });
 
@@ -372,7 +372,7 @@ describe('provider manifest validation and discovery', () => {
       lsp: { package: 'not-installed-lsp-dep', bin: 'server', languageId: 'python' },
     });
     expect((await validateProviderPackage(missing, { source: 'settings-path' })).diagnostic.reasons.map((r) => r.code)).toContain(
-      'lsp-dependency-missing',
+      'dependencies-unresolved',
     );
 
     const project = mk('wai-lsp-project-');

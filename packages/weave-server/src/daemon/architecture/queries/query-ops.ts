@@ -14,10 +14,11 @@ import {
 } from '../persistence/query.js';
 import { discoverProviders, projectProviderCoverage, providerInstallPrefixDisplay } from '../providers/discovery.js';
 import type { FreshnessReport } from './freshness.js';
-import { RECOMMENDED_PROVIDER_PACKAGE, type ProviderDiagnostic } from '@weavecode/core';
+import { RECOMMENDED_PROVIDER_PACKAGE, type ManagedExternalTool, type ProviderDiagnostic } from '@weavecode/core';
 import { scanProjectFiles } from '../baseline/scan-files.js';
 import { languageOf } from '../index/discover.js';
 import { providerInstallMode } from '../providers/installer.js';
+import { installManagedTool, managedToolPlatformKey, resolveManagedToolBin } from '../providers/managed-tools.js';
 import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
 import { healthMetrics } from '../workspaces/compare.js';
@@ -607,6 +608,53 @@ export class QueryOps {
 
   async providersRescan(projectId: number): Promise<Record<string, unknown>> {
     return this.providers(projectId, { force: true });
+  }
+
+  async installProviderTool(
+    projectId: number,
+    input: { bin: string; providerId?: string; archivePath?: string; allowDownload?: boolean },
+  ): Promise<Record<string, unknown>> {
+    if (!input.archivePath && !input.allowDownload) {
+      throw new ArchitectureError('invalid-input', 400, 'installation requires archivePath or explicit allowDownload');
+    }
+    const discovery = await discoverProviders(this.ctx.settings().providers, { force: true });
+    const candidates = discovery.validated.filter((provider) => {
+      if (input.providerId && provider.manifest.id !== input.providerId) return false;
+      return Boolean(
+        provider.manifest.requires?.externalBins?.some((entry) => entry.bin === input.bin && entry.managed),
+      );
+    });
+    if (candidates.length === 0) {
+      throw new ArchitectureError('invalid-input', 400, `no managed tool declaration found for ${input.bin}`);
+    }
+    if (candidates.length > 1) {
+      throw new ArchitectureError('invalid-input', 400, 'providerId is required when multiple providers declare this tool');
+    }
+    const provider = candidates[0]!;
+    const declaration = provider.manifest.requires!.externalBins!.find((entry) => entry.bin === input.bin);
+    const managed = declaration?.managed as ManagedExternalTool | undefined;
+    if (!managed) throw new ArchitectureError('invalid-input', 400, `no managed tool declaration found for ${input.bin}`);
+    try {
+      const result = await installManagedTool({
+        bin: input.bin,
+        managed,
+        archivePath: input.archivePath,
+        allowDownload: input.allowDownload === true,
+      });
+      const providers = await this.providersRescan(projectId);
+      return { ...providers, installedTool: result, providerId: provider.manifest.id };
+    } catch (err) {
+      throw new ArchitectureError('install-failed', 400, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async managedToolStatus(providerId: string, bin: string): Promise<{ installed: boolean; binPath?: string; platform: string }> {
+    const discovery = await discoverProviders(this.ctx.settings().providers);
+    const provider = discovery.validated.find((item) => item.manifest.id === providerId);
+    const managed = provider?.manifest.requires?.externalBins?.find((entry) => entry.bin === bin)?.managed;
+    const platform = managedToolPlatformKey();
+    const binPath = managed ? resolveManagedToolBin(bin, { version: managed.version, platform }) : null;
+    return { installed: Boolean(binPath), ...(binPath ? { binPath } : {}), platform };
   }
 
   async architectureCoverage(projectId: number): Promise<Record<string, unknown>> {

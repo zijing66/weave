@@ -4,10 +4,12 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, r
 import { readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { ManagedExternalTool } from '@weavecode/core';
 import {
   discoverProviders,
   DEFAULT_ARCHITECTURE_SETTINGS,
   getArchitectureProvidersDir,
+  installManagedTool,
   readDaemonSettings,
   readProviderLeases,
   resetDiscoveryCache,
@@ -534,6 +536,65 @@ export async function updateProvider(
     console.log(t('out.arch.providers.updated', { count: names.length }));
   }
   return exitCode;
+}
+
+export async function installProviderTool(
+  rawBin: string,
+  opts: { providerId?: string; archivePath?: string; allowDownload?: boolean; json?: boolean } = {},
+): Promise<number> {
+  const bin = rawBin.trim();
+  if (!bin) {
+    console.error('usage: weave arch providers install-tool <bin> --archive <path> | --download');
+    return 1;
+  }
+  if (!opts.archivePath && !opts.allowDownload) {
+    console.error('managed tool install requires --archive <path> or explicit --download');
+    return 1;
+  }
+  if (opts.archivePath && !path.isAbsolute(opts.archivePath)) {
+    console.error('--archive must be an absolute path');
+    return 1;
+  }
+  const settings = await readDaemonSettings();
+  const providersSettings = settings.architecture?.providers ?? DEFAULT_ARCHITECTURE_SETTINGS.providers;
+  const discovery = await discoverProviders(providersSettings, { force: true });
+  const candidates = discovery.validated.filter((provider) => {
+    if (opts.providerId && provider.manifest.id !== opts.providerId) return false;
+    return Boolean(provider.manifest.requires?.externalBins?.some((entry) => entry.bin === bin && entry.managed));
+  });
+  if (candidates.length === 0) {
+    console.error(`no managed tool declaration found for ${bin}`);
+    return 1;
+  }
+  if (candidates.length > 1) {
+    console.error(`multiple providers declare ${bin}; pass --provider <id>`);
+    return 1;
+  }
+  const provider = candidates[0]!;
+  const declaration = provider.manifest.requires?.externalBins?.find((entry) => entry.bin === bin);
+  const managed = declaration?.managed as ManagedExternalTool | undefined;
+  if (!managed) {
+    console.error(`no managed tool declaration found for ${bin}`);
+    return 1;
+  }
+  try {
+    const result = await installManagedTool({
+      bin,
+      managed,
+      archivePath: opts.archivePath,
+      allowDownload: opts.allowDownload === true,
+    });
+    resetDiscoveryCache();
+    if (opts.json) {
+      console.log(JSON.stringify({ ...result, providerId: provider.manifest.id }, null, 2));
+    } else {
+      console.log(t('out.arch.providers.installTool.done', { bin: result.bin, version: result.version, binPath: result.binPath }));
+    }
+    return 0;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
 }
 
 export async function listProvidersJson(): Promise<{

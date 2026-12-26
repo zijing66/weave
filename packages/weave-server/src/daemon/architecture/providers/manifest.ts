@@ -8,13 +8,20 @@ import {
   ANALYSIS_LEVELS,
   PROVIDER_FEATURE_NAMES,
   WAI_PROVIDER_PROTOCOL_VERSION,
+  type ManagedExternalTool,
   type ProviderDiagnostic,
+  type ProviderManagedToolInfo,
   type ProviderManifest,
   type ProviderReason,
 } from '@weavecode/core';
 import { dataRoots } from '../../../db/paths.js';
 import { WEAVE_VERSION } from '../../../version.js';
 import { isValidSemver, satisfiesRange } from './semver-range.js';
+import {
+  managedToolPlatformKey,
+  resolveManagedToolBin,
+  validateManagedDeclaration,
+} from './managed-tools.js';
 
 export interface LspLaunch {
   command: string;
@@ -147,7 +154,7 @@ function validateEntry(entry: unknown, dir: string): Promise<{ entryPath?: strin
 async function resolveLspLaunch(
   manifest: Record<string, unknown>,
   dir: string,
-): Promise<{ launch?: LspLaunch; reason?: ProviderReason }> {
+): Promise<{ launch?: LspLaunch; reason?: ProviderReason; degraded?: boolean }> {
   const raw = manifest.lsp;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { reason: { code: 'lsp-config-invalid', message: 'lsp transport requires lsp configuration' } };
@@ -170,16 +177,31 @@ async function resolveLspLaunch(
     if (command.includes('\0') || /\.(?:cmd|bat)$/i.test(command)) {
       return { reason: { code: 'lsp-bin-invalid', message: 'lsp.command must be an executable or a bare binary name' } };
     }
+    const requires = manifest.requires as { externalBins?: unknown } | undefined;
+    const managedEntry = Array.isArray(requires?.externalBins)
+      ? (requires.externalBins as Array<{ bin?: unknown; managed?: unknown }>).find((entry) => entry?.bin === command)
+      : undefined;
+    const managed = managedEntry?.managed as ManagedExternalTool | undefined;
+    let launchCommand = command;
+    let packageVersion = 'external';
     if (!externalBinExists(command)) {
-      return { reason: { code: 'lsp-bin-missing', message: `LSP command not found: ${command}` } };
+      const installed = managed ? resolveManagedToolBin(command, { version: managed.version }) : null;
+      if (!installed) {
+        return {
+          reason: { code: 'external-bin-missing', message: `LSP command not found: ${command}` },
+          degraded: Boolean(managed),
+        };
+      }
+      launchCommand = installed;
+      packageVersion = managed!.version;
     }
     return {
       launch: {
-        command,
+        command: launchCommand,
         args: Array.isArray(cfg.args) ? cfg.args : [],
-        binPath: command,
+        binPath: launchCommand,
         packageName: `external:${command}`,
-        packageVersion: 'external',
+        packageVersion,
         languageId: cfg.languageId,
         ...(cfg.initializationOptions && typeof cfg.initializationOptions === 'object'
           ? { initializationOptions: cfg.initializationOptions as Record<string, unknown> }
@@ -203,17 +225,17 @@ async function resolveLspLaunch(
     if (existsSync(direct)) pkgJsonPath = direct;
   }
   if (!pkgJsonPath) {
-    return { reason: { code: 'lsp-dependency-missing', message: `LSP dependency not installed: ${pkgName}` } };
+    return { reason: { code: 'dependencies-unresolved', message: `LSP dependency not installed: ${pkgName}` } };
   }
   const pkgReal = await realpath(pkgJsonPath).catch(() => null);
   if (!pkgReal) {
-    return { reason: { code: 'lsp-dependency-missing', message: `LSP dependency not installed: ${pkgName}` } };
+    return { reason: { code: 'dependencies-unresolved', message: `LSP dependency not installed: ${pkgName}` } };
   }
   let depPkg: Record<string, unknown>;
   try {
     depPkg = JSON.parse(await readFile(pkgReal, 'utf-8')) as Record<string, unknown>;
   } catch {
-    return { reason: { code: 'lsp-dependency-missing', message: `LSP dependency is unreadable: ${pkgName}` } };
+    return { reason: { code: 'dependencies-unresolved', message: `LSP dependency is unreadable: ${pkgName}` } };
   }
   const binField = depPkg.bin;
   const binRel =
@@ -223,7 +245,7 @@ async function resolveLspLaunch(
         ? (binField as Record<string, unknown>)[cfg.bin]
         : undefined;
   if (typeof binRel !== 'string' || !binRel.trim()) {
-    return { reason: { code: 'lsp-bin-missing', message: `LSP bin not declared: ${cfg.bin}` } };
+    return { reason: { code: 'dependencies-unresolved', message: `LSP bin not declared: ${cfg.bin}` } };
   }
   const pkgDirReal = path.dirname(pkgReal);
   const binAbs = path.resolve(pkgDirReal, binRel);
@@ -232,7 +254,7 @@ async function resolveLspLaunch(
     return { reason: { code: 'lsp-bin-invalid', message: 'LSP bin escapes dependency package' } };
   }
   const st = await stat(binReal).catch(() => null);
-  if (!st?.isFile()) return { reason: { code: 'lsp-bin-missing', message: `LSP bin entry not found: ${cfg.bin}` } };
+  if (!st?.isFile()) return { reason: { code: 'dependencies-unresolved', message: `LSP bin entry not found: ${cfg.bin}` } };
   if (/\.(?:cmd|bat)$/i.test(binReal)) {
     return { reason: { code: 'lsp-bin-invalid', message: 'LSP bin must be a JS module or native executable' } };
   }
@@ -270,6 +292,7 @@ export async function validateProviderPackage(
   opts: ValidateOptions,
 ): Promise<{ provider?: ValidatedProvider; diagnostic: ProviderDiagnostic }> {
   const reasons: ProviderReason[] = [];
+  const degradedReasons: ProviderReason[] = [];
   let packageName = path.basename(dir);
   let packageVersion = '0.0.0';
   let manifest: ProviderManifest | null = null;
@@ -480,8 +503,10 @@ export async function validateProviderPackage(
           }
         } else if (m.transport === 'lsp') {
           const resolved = await resolveLspLaunch(m, dir);
-          if (resolved.reason) reasons.push(resolved.reason);
-          else if (resolved.launch) {
+          if (resolved.reason) {
+            if (resolved.degraded) degradedReasons.push(resolved.reason);
+            else reasons.push(resolved.reason);
+          } else if (resolved.launch) {
             lspLaunch = resolved.launch;
             entryPath = resolved.launch.binPath;
             entryFingerprint = lspFingerprint(m, resolved.launch);
@@ -519,7 +544,6 @@ export async function validateProviderPackage(
     }
   }
 
-  const degradedReasons: ProviderReason[] = [];
   if (manifest?.requires?.externalBins !== undefined) {
     if (!Array.isArray(manifest.requires.externalBins)) {
       reasons.push({ code: 'requires-invalid', message: 'requires.externalBins must be an array' });
@@ -529,7 +553,7 @@ export async function validateProviderPackage(
           reasons.push({ code: 'requires-invalid', message: 'requires.externalBins entries need a bin string' });
           continue;
         }
-        const external = entry as Record<string, unknown>;
+        const external = entry as unknown as Record<string, unknown>;
         if (external.sha256 !== undefined && (typeof external.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(external.sha256))) {
           reasons.push({ code: 'requires-invalid', message: `externalBin ${entry.bin} sha256 must be sha256 hex` });
         }
@@ -538,14 +562,69 @@ export async function validateProviderPackage(
             reasons.push({ code: 'requires-invalid', message: `externalBin ${entry.bin} ${key} must be a string` });
           }
         }
+        const managedReasons =
+          external.managed !== undefined ? validateManagedDeclaration(entry.bin, external.managed) : [];
+        reasons.push(...managedReasons);
         if (!externalBinExists(entry.bin)) {
-          if (entry.optional) {
-            degradedReasons.push({ code: 'external-bin-missing', message: `optional tool not found: ${entry.bin}` });
-          } else {
-            reasons.push({ code: 'external-bin-missing', message: `required tool not found: ${entry.bin}` });
+          let missingMessage = `tool not found: ${entry.bin}`;
+          if (external.managed !== undefined && managedReasons.length === 0) {
+            const managed = external.managed as ManagedExternalTool;
+            const platformKey = managedToolPlatformKey();
+            if (!managed.platforms[platformKey]) {
+              missingMessage = `managed tool platform not declared: ${entry.bin} (${platformKey})`;
+            } else if (!resolveManagedToolBin(entry.bin, { version: managed.version, platform: platformKey })) {
+              missingMessage = `managed tool not installed: ${entry.bin}@${managed.version} (${platformKey})`;
+            } else {
+              missingMessage = '';
+            }
+          }
+          if (missingMessage) {
+            const managedDegradable = external.managed !== undefined && managedReasons.length === 0;
+            if (!degradedReasons.some((reason) => reason.code === 'external-bin-missing')) {
+              if (entry.optional || managedDegradable) {
+                degradedReasons.push({ code: 'external-bin-missing', message: missingMessage });
+              } else {
+                reasons.push({ code: 'external-bin-missing', message: missingMessage });
+              }
+            }
           }
         }
       }
+    }
+  }
+  const managedTools: ProviderManagedToolInfo[] = [];
+  if (manifest?.requires?.externalBins) {
+    const platform = managedToolPlatformKey();
+    for (const entry of manifest.requires.externalBins) {
+      const managed = entry.managed;
+      if (!managed || typeof entry.bin !== 'string') continue;
+      if (typeof managed.version !== 'string') continue;
+      const platformInfo = managed.platforms?.[platform];
+      const installedPath =
+        resolveManagedToolBin(entry.bin, { version: managed.version, platform }) ??
+        (externalBinExists(entry.bin) ? entry.bin : null);
+      managedTools.push({
+        bin: entry.bin,
+        version: managed.version,
+        ...(typeof managed.license === 'string' ? { license: managed.license } : {}),
+        ...(typeof managed.notice === 'string' ? { notice: managed.notice } : {}),
+        ...(managed.archive ? { archive: managed.archive } : {}),
+        installed: Boolean(installedPath),
+        platform,
+        platformSupported: Boolean(platformInfo),
+        ...(platformInfo
+          ? {
+              platformInfo: {
+                ...(typeof platformInfo.url === 'string' ? { url: platformInfo.url } : {}),
+                sha256: platformInfo.sha256,
+                ...(platformInfo.archive ? { archive: platformInfo.archive } : {}),
+                ...(typeof platformInfo.bin === 'string' ? { bin: platformInfo.bin } : {}),
+                ...(Array.isArray(platformInfo.verifyArgs) ? { verifyArgs: platformInfo.verifyArgs } : {}),
+                ...(typeof platformInfo.sizeBytes === 'number' ? { sizeBytes: platformInfo.sizeBytes } : {}),
+              },
+            }
+          : {}),
+      });
     }
   }
   const disabled = manifest && typeof manifest.id === 'string' && opts.disabledIds?.includes(manifest.id);
@@ -584,6 +663,7 @@ export async function validateProviderPackage(
     executable: entryPath,
     lastError: allReasons.length > 0 ? allReasons[0]!.code : null,
     errorCount: 0,
+    ...(managedTools.length > 0 ? { managedTools } : {}),
     detectedAt: new Date().toISOString(),
   };
   if ((status !== 'available' && status !== 'degraded') || !manifest) return { diagnostic };

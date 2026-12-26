@@ -39,6 +39,60 @@ export interface ProviderCapabilities {
 
 export type ProviderLifecycle = 'experimental' | 'stable' | 'deprecated';
 
+export const MANAGED_TOOL_ARCHIVES = ['zip', 'tar.gz', 'tgz', 'none'] as const;
+export type ManagedToolArchive = (typeof MANAGED_TOOL_ARCHIVES)[number];
+
+export interface ManagedToolPlatform {
+  url?: string;
+  sha256: string;
+  archive?: ManagedToolArchive;
+  bin?: string;
+  verifyArgs?: string[];
+  sizeBytes?: number;
+}
+
+export interface ManagedExternalTool {
+  version: string;
+  license?: string;
+  notice?: string;
+  archive?: ManagedToolArchive;
+  bin?: string;
+  verifyArgs?: string[];
+  platforms: Record<string, ManagedToolPlatform>;
+}
+
+export interface ProviderManagedToolPlatformInfo {
+  url?: string;
+  sha256: string;
+  archive?: ManagedToolArchive;
+  bin?: string;
+  verifyArgs?: string[];
+  sizeBytes?: number;
+}
+
+export interface ProviderManagedToolInfo {
+  bin: string;
+  version: string;
+  license?: string;
+  notice?: string;
+  archive?: ManagedToolArchive;
+  installed: boolean;
+  platform: string;
+  platformSupported: boolean;
+  platformInfo?: ProviderManagedToolPlatformInfo;
+}
+
+export interface ExternalBinRequirement {
+  bin: string;
+  reason?: string;
+  optional?: boolean;
+  version?: string;
+  source?: string;
+  sha256?: string;
+  license?: string;
+  managed?: ManagedExternalTool;
+}
+
 export interface ProviderManifest {
   schemaVersion: 1;
   id: string;
@@ -65,15 +119,7 @@ export interface ProviderManifest {
     initializationOptions?: Record<string, unknown>;
   };
   requires?: {
-    externalBins?: Array<{
-      bin: string;
-      reason?: string;
-      optional?: boolean;
-      version?: string;
-      source?: string;
-      sha256?: string;
-      license?: string;
-    }>;
+    externalBins?: ExternalBinRequirement[];
   };
   limits?: {
     maxFileBytes?: number;
@@ -126,6 +172,7 @@ export interface ProviderDiagnostic {
   activeLeaseCount?: number;
   resourceUsage?: { rssBytes?: number | null } | null;
   stderrSummary?: string | null;
+  managedTools?: ProviderManagedToolInfo[];
   detectedAt?: string;
 }
 

@@ -347,6 +347,14 @@ export {
   clearProviderLease,
 } from './daemon/architecture/providers/lease-ledger.js';
 export { validateProviderPackage } from './daemon/architecture/providers/manifest.js';
+export {
+  installManagedTool,
+  uninstallManagedTool,
+  resolveManagedToolBin,
+  readManagedToolLedger,
+  managedToolPlatformKey,
+  validateManagedDeclaration,
+} from './daemon/architecture/providers/managed-tools.js';
 export type { ProviderDiagnostic } from '@weavecode/core';
 export { DEFAULT_ARCHITECTURE_SETTINGS } from './daemon/settings/schema.js';
 export { LspClient, pathToFileUri } from './daemon/architecture/providers/lsp-adapter.js';

@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import type { Harness } from '@weavecode/core/harness';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type ArchitectureOverviewResponse, type ArchitectureStatusResponse } from '@/lib/api';
+import {
+  api,
+  type ArchitectureManagedToolInfo,
+  type ArchitectureOverviewResponse,
+  type ArchitectureStatusResponse,
+} from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
 import { useToast } from '@/components/Toast';
@@ -11,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CopyPathButton } from '@/components/ui/copy-button';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { formatEtaSeconds, formatMetricValue } from './architecture-model';
 import { ArchitectureEmptyState } from './states/ArchitectureStates';
 import { SemanticReviewTrigger } from './SemanticReviewTrigger';
@@ -52,6 +58,14 @@ export function OverviewView({
   const queryClient = useQueryClient();
   const [installing, setInstalling] = useState(false);
   const [mcpBusy, setMcpBusy] = useState(false);
+  const [toolConfirm, setToolConfirm] = useState<{
+    providerId: string;
+    bin: string;
+    version: string;
+    url: string;
+    license?: string;
+    checksum: string;
+  } | null>(null);
   const mcpQuery = useQuery({
     queryKey: projectMcpKey(projectId),
     queryFn: () => api.listMcp(projectId),
@@ -129,6 +143,26 @@ export function OverviewView({
       show('error', `${t('arch.provider.installFailed')}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setInstalling(false);
+    }
+  };
+
+  const installManagedTool = async (target: NonNullable<typeof toolConfirm>) => {
+    if (installing) return;
+    setInstalling(true);
+    try {
+      const result = await api.installArchitectureProviderTool(projectId, {
+        bin: target.bin,
+        providerId: target.providerId,
+        allowDownload: true,
+      });
+      queryClient.setQueryData(architectureKeys.providers(projectId), result);
+      show('success', t('arch.provider.toolInstallDone', { bin: target.bin, version: target.version }));
+      void queryClient.invalidateQueries({ queryKey: ['architecture'] });
+    } catch (e) {
+      show('error', `${t('arch.provider.toolInstallFailed')}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setInstalling(false);
+      setToolConfirm(null);
     }
   };
 
@@ -311,6 +345,43 @@ export function OverviewView({
                       {p.shadowed && p.shadowed.length > 0 && <div>shadowed: {p.shadowed.join(', ')}</div>}
                       {p.lastError && <div className="text-amber-400">error: {p.lastError}</div>}
                       {p.reasons.map((r) => <div key={r.code} className="text-amber-400">{r.code}: {r.message}</div>)}
+                      {(p.managedTools ?? []).map((tool: ArchitectureManagedToolInfo) => (
+                        <div key={`${tool.bin}@${tool.version}`} className="mt-1 rounded border border-edge/[0.08] px-2 py-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-mono text-10 text-neutral-300">{tool.bin}@{tool.version}</span>
+                            <Badge variant={tool.installed ? 'skill' : 'warning'}>
+                              {tool.installed ? t('arch.provider.toolInstalled') : t('arch.provider.toolMissing')}
+                            </Badge>
+                            {!tool.installed && tool.platformSupported && tool.platformInfo?.url && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={installing}
+                                onClick={() =>
+                                  setToolConfirm({
+                                    providerId: p.id,
+                                    bin: tool.bin,
+                                    version: tool.version,
+                                    url: tool.platformInfo!.url!,
+                                    license: tool.license,
+                                    checksum: tool.platformInfo!.sha256,
+                                  })
+                                }
+                              >
+                                {t('arch.provider.toolInstall')}
+                              </Button>
+                            )}
+                          </div>
+                          {tool.license && (
+                            <div className="text-10 text-neutral-500">
+                              {t('arch.provider.toolLicense')}: {tool.license}
+                            </div>
+                          )}
+                          {!tool.installed && !tool.platformInfo?.url && (
+                            <div className="text-10 text-neutral-500">{t('arch.provider.toolCliHint')}</div>
+                          )}
+                        </div>
+                      ))}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -370,6 +441,26 @@ export function OverviewView({
             </Table>
           </div>
         </div>
+        <ConfirmDialog
+          open={toolConfirm !== null}
+          title={t('arch.provider.toolConfirmTitle')}
+          message={
+            toolConfirm
+              ? t('arch.provider.toolConfirmMessage', {
+                  bin: toolConfirm.bin,
+                  version: toolConfirm.version,
+                  source: toolConfirm.url,
+                  license: toolConfirm.license ?? '-',
+                  checksum: toolConfirm.checksum,
+                })
+              : ''
+          }
+          confirmLabel={t('arch.provider.toolConfirmAction')}
+          onConfirm={() => {
+            if (toolConfirm) void installManagedTool(toolConfirm);
+          }}
+          onClose={() => setToolConfirm(null)}
+        />
       </CardContent>
     </Card>
   );

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
 import type { WeaveServerDeps } from '../../server.js';
 import { readBody, sendJson } from '../../http.js';
 import { projectInScope } from '../../caller-scope.js';
@@ -161,6 +162,30 @@ export async function handleArchitectureRoutes(
       const installed = await installProvidersForLanguages(languages);
       const providers = await service.queries.providersRescan(projectId);
       sendJson(res, 200, { ...providers, installResult: installed });
+      return true;
+    }
+    if (suffix === '/providers/tools/install' && req.method === 'POST') {
+      const authType = callerAuthType() ?? 'local-token';
+      if (authType === 'project-token') {
+        throw new ArchitectureError('forbidden', 403, 'Managed tool installation requires local dashboard credentials');
+      }
+      const body = await parseJsonBody(req);
+      const bin = typeof body.bin === 'string' ? body.bin.trim() : '';
+      if (!bin) throw new ArchitectureError('invalid-input', 400, 'bin is required');
+      const providerId = typeof body.providerId === 'string' && body.providerId.trim() ? body.providerId.trim() : undefined;
+      const archivePath =
+        typeof body.archivePath === 'string' && body.archivePath.trim() ? body.archivePath.trim() : undefined;
+      if (archivePath && !path.isAbsolute(archivePath)) {
+        throw new ArchitectureError('invalid-input', 400, 'archivePath must be absolute');
+      }
+      const allowDownload = body.allowDownload === true;
+      const installed = await service.queries.installProviderTool(projectId, {
+        bin,
+        providerId,
+        archivePath,
+        allowDownload,
+      });
+      sendJson(res, 200, installed);
       return true;
     }
     if (suffix === '/snapshots' && req.method === 'GET') {

@@ -1,4 +1,11 @@
-import { installProvider, printProvidersList, removeProvider, updateProvider, verifyProvider } from './install.js';
+import {
+  installProvider,
+  installProviderTool,
+  printProvidersList,
+  removeProvider,
+  updateProvider,
+  verifyProvider,
+} from './install.js';
 import { withCliArchitecture } from './shared.js';
 import { t } from '../../i18n/index.js';
 import type { Command } from '../../parser.js';
@@ -34,6 +41,33 @@ export const installProviderCommand: Command = {
       saveExact: ctx.flags.saveExact === true,
       dryRun: ctx.flags.dryRun === true,
       offline: typeof ctx.flags.offline === 'string' ? ctx.flags.offline : undefined,
+    });
+    if (code !== 0) process.exitCode = code;
+  },
+};
+
+export const installProviderToolCommand: Command = {
+  name: 'install-tool',
+  description: 'cmd.arch.providers.installTool.desc',
+  maxPositionals: 1,
+  options: [
+    { name: 'provider', description: 'flag.arch.providers.installTool.provider', type: 'string' },
+    { name: 'archive', description: 'flag.arch.providers.installTool.archive', type: 'string' },
+    { name: 'download', description: 'flag.arch.providers.installTool.download', type: 'boolean', default: false },
+    { name: 'json', description: 'flag.arch.json', type: 'boolean', default: false },
+  ],
+  async action(ctx) {
+    const bin = ctx.positional[0];
+    if (!bin) {
+      console.error('usage: weave arch providers install-tool <bin> --archive <path> | --download');
+      process.exitCode = 1;
+      return;
+    }
+    const code = await installProviderTool(bin, {
+      providerId: typeof ctx.flags.provider === 'string' ? ctx.flags.provider : undefined,
+      archivePath: typeof ctx.flags.archive === 'string' ? ctx.flags.archive : undefined,
+      allowDownload: ctx.flags.download === true,
+      json: ctx.flags.json === true,
     });
     if (code !== 0) process.exitCode = code;
   },
@@ -149,13 +183,14 @@ export const providersCommand: Command = {
   subcommands: [
     listProvidersCommand,
     installProviderCommand,
+    installProviderToolCommand,
     removeProviderCommand,
     updateProviderCommand,
     probeProviderCommand,
     verifyProviderCommand,
   ],
   async action() {
-    console.error('usage: weave arch providers <list|install|remove|update|probe|verify>');
+    console.error('usage: weave arch providers <list|install|install-tool|remove|update|probe|verify>');
     process.exitCode = 1;
   },
 };
