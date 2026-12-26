@@ -383,6 +383,19 @@ describe('SessionProbe', () => {
     });
   });
 
+  it('peekModel 只读缓存：未探测为 null，探测后取到最后已知模型', () => {
+    const file = tmpFile();
+    writeFileSync(
+      file,
+      JSON.stringify({ type: 'assistant', message: { model: 'opus', usage: { input_tokens: 1 } } }) + '\n',
+    );
+    const probe = claudeProbe();
+    probe.noteTranscript('s1', file);
+    expect(probe.peekModel('s1')).toBeNull();
+    expect(probe.snapshotOf('s1').model).toBe('opus');
+    expect(probe.peekModel('s1')).toBe('opus');
+  });
+
   it('lightSnapshotOf 只查转录存在与中断态，重字段恒 null', () => {
     const file = tmpFile();
     const at = '2026-01-02T03:00:00.000Z';

@@ -1,3 +1,4 @@
+import type { ModelAliasTarget } from '@weavecode/harness';
 import type { SessionRow, SessionTerminal } from '@/lib/api';
 import { sessionLabel } from '@/lib/hook-payload';
 import type { TFunc } from '@/i18n/t';
@@ -8,6 +9,16 @@ import type { SessionStatus } from './session-status';
 export const RESORT_INTERVAL_MS = 60_000;
 /** FLIP 位移动画时长：周期重排时卡片从旧位滑到新位。 */
 export const FLIP_DURATION_MS = 450;
+
+/** 展示用模型真名（会话卡 / 状态栏共用）：别名有映射取真名，认不出回落转录真名。 */
+export function modelDisplayOf(
+  row: { model?: string | null; modelAlias?: string | null } | null | undefined,
+  targets: readonly ModelAliasTarget[],
+): string | null {
+  const model = row?.model ?? null;
+  const value = row?.modelAlias ?? model ?? '';
+  return targets.find((t) => t.alias === value)?.actual ?? model ?? (value || null);
+}
 
 /** 剩余存活（ms）：期限 − 现在。now 会落后于刚写入的 lastSeenAt（30s tick、时钟差），
  *  直接相减就把整窗算多一截（90 天显示成 91、1 小时显示成 2 小时）⇒ 封顶到本行自己的窗。 */

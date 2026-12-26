@@ -155,7 +155,7 @@ export function SessionList({
   /** 窗口可见性（全局总线 terminalTopology 帧随推）+ 本地切换在途的目标：块头
    *  「眼睛」与网格背景同源读它——切换打完 API 后由下一帧对账回来（30s 内的
    *  在途态用 visBusy 摆）。 */
-  const { terminalVisibility } = useSessionStatus();
+  const { terminalVisibility, modelCatalog } = useSessionStatus();
   const [visBusy, setVisBusy] = useState<string[]>([]);
   /** 切换落定覆盖：**回包才写**（loading 期间斜纹/图标保持原态——切换的感知 =
    *  「点下去 → 转圈 → 落定一拍翻」，不提前变）；全局帧追上同值后由 effect 让位。 */
@@ -393,6 +393,7 @@ export function SessionList({
       draftUnsent={draftIds.has(s.sessionId)}
       now={now}
       webMode={webMode}
+      modelCatalog={modelCatalog}
       inputRef={inputRef}
       shareMenuOpen={shareMenuId === s.sessionId}
       onSelect={() => onSelect(s.sessionId)}

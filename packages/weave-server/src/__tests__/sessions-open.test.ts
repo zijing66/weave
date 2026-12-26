@@ -277,7 +277,7 @@ describe('POST /sessions/:id/open-terminal', () => {
     expect(byId.get('sess-no-events')).toBe(false);
   });
 
-  it('GET /sessions?light=1 不下发重字段，其余字段照旧', async () => {
+  it('GET /sessions?light=1 模型取已缓存值，其余重字段不下发', async () => {
     type Row = {
       model: string | null;
       modelAlias: string | null;
@@ -296,8 +296,8 @@ describe('POST /sessions/:id/open-terminal', () => {
     expect(full.mode).toBe('plan');
     expect(full.contextTokens).toBe(15);
     const light = await read('&light=1');
-    expect(light.model).toBeNull();
-    expect(light.modelAlias).toBeNull();
+    expect(light.model).toBe('opus');
+    expect(light.modelAlias).toBe(full.modelAlias);
     expect(light.mode).toBeNull();
     expect(light.effort).toBeNull();
     expect(light.contextTokens).toBeNull();

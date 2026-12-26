@@ -521,6 +521,15 @@ export class SessionProbe {
     return this.latched(sessionId).model;
   }
 
+  /** light 列表用的模型读数：只读 warm / 上次快照留下的缓存事实，不读盘不查库。 */
+  peekModel(sessionId: string): string | null {
+    const path = this.paths.get(sessionId);
+    const fromTranscript = (path ? this.marks.get(path)?.model : null) ?? null;
+    const switched = this.switched.get(sessionId);
+    if (switched && fromTranscript === switched.stale) return switched.model;
+    return fromTranscript ?? this.known.get(sessionId)?.model ?? null;
+  }
+
   /**
    * 事件自带的执行模式（`raw.permission_mode`）：每条事件都带、答的是「此刻」，故压过
    * 转录——宿主切模式（Shift+Tab）既不落转录也没有专门事件，转录那条只能追到上一次

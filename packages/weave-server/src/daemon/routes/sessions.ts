@@ -169,7 +169,9 @@ export async function handleSessionRoutes(
         const snap = light
           ? deps.sessionProbe?.lightSnapshotOf(s.sessionId, lastMain)
           : deps.sessionProbe?.snapshotOf(s.sessionId, lastMain);
-        const model = light ? null : (snap?.model ?? null);
+        const model = light
+          ? (deps.sessionProbe?.peekModel(s.sessionId) ?? null)
+          : (snap?.model ?? null);
         const present = snap?.transcriptPresent ?? null;
         // 会话 worktree 状态（B5 最小切片）：登记在 cache 档（只解 daemon 重启）。
         // 无登记 = null（大多数会话不隔离，字段缺席即普通会话）。
@@ -209,7 +211,7 @@ export async function handleSessionRoutes(
           model,
           // 同一个模型的**别名**（`/model` 收的那个）：网关把别名换成自家 ID，转录里
           // 只见真名；认不出 = null，前端回落显示真名。
-          modelAlias: light ? null : aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
+          modelAlias: aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
           // 执行模式（事件自带的 permission_mode 优先、转录兜底）：切模式既不落转录、
           // 也没有专门事件，故是「最后已知」。
           mode: light ? null : (snap?.mode ?? null),

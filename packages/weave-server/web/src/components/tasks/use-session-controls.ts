@@ -3,6 +3,7 @@ import { api, type HarnessDescriptor } from '@/lib/api';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { ModelAliasTarget } from '@weavecode/harness';
 import { effortLevelsForModelOf, modeTintOf } from '@/lib/harness-catalog-core';
+import { modelDisplayOf } from './session-list-model';
 import type { TFunc } from '@/i18n/t';
 
 /** 上下文占用读数（「上一轮完成时」）：humanize 到 k/M；没跑过一轮 = 不摆。 */
@@ -140,8 +141,7 @@ const modelOptions =
 const modelValue = sessionRow?.modelAlias ?? currentModel ?? '';
 /** 展示用真名（状态栏底条）：别名那档的真名与宿主 `display_name` 同形态
  *  （`<网关模型ID>[1M]`）；认不出别名就退回转录照会的真名——**别名不上展板**。 */
-const modelDisplay =
-  modelTargets.find((t) => t.alias === modelValue)?.actual ?? currentModel ?? (modelValue || null);
+const modelDisplay = modelDisplayOf(sessionRow, modelTargets);
 
   /** 上下文窗口大小（tokens）：模型真名带 `[1M]` 标注 = 1M 档，否则 200k 档——
    *  与 harness 侧 `bareModelName` 剥的是同一个约定（claude 只有这两档窗口）。

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { SessionRow } from '@/lib/api';
 import { byActivity, mergeNewRows } from '../SessionList';
+import { modelDisplayOf } from '../session-list-model';
 import type { SessionStatus } from '../session-status';
 
 const row = (over: Partial<SessionRow>): SessionRow => ({
@@ -11,6 +12,23 @@ const row = (over: Partial<SessionRow>): SessionRow => ({
   lastSeenAt: '2026-10-15T00:00:00.000Z',
   createdAt: '2026-10-15T00:00:00.000Z',
   ...over,
+});
+
+describe('modelDisplayOf（会话卡 / 状态栏模型标签）', () => {
+  it('别名有映射时显示映射后的真名', () => {
+    expect(
+      modelDisplayOf(
+        { model: 'claude-opus-4-6', modelAlias: 'opus' },
+        [{ alias: 'opus', actual: 'gateway-opus[1M]' }],
+      ),
+    ).toBe('gateway-opus[1M]');
+  });
+
+  it('没有别名时回落转录真名，未知时返回 null', () => {
+    expect(modelDisplayOf({ model: 'claude-sonnet-4-5' }, [])).toBe('claude-sonnet-4-5');
+    expect(modelDisplayOf({ model: null, modelAlias: null }, [])).toBeNull();
+    expect(modelDisplayOf(null, [])).toBeNull();
+  });
 });
 
 /**

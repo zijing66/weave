@@ -1,4 +1,5 @@
 import type { RefObject } from 'react';
+import type { ModelAliasTarget } from '@weavecode/harness';
 import {
   AlertTriangle,
   Bell,
@@ -39,7 +40,7 @@ import {
 } from './session-status';
 import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
-import { lastSeenLabel, messageSignalOf, messageSignalTooltip, remainingLabel, remainingMsOf } from './session-list-model';
+import { lastSeenLabel, messageSignalOf, messageSignalTooltip, modelDisplayOf, remainingLabel, remainingMsOf } from './session-list-model';
 import { SessionResourceChip, ShareBadgeMenu } from './session-row-extras';
 
 /** 行内动作按钮（常显示、20×20 正方形描边——与项目卡按钮同款视觉）。 */
@@ -71,6 +72,7 @@ export function SessionRowCard({
   draftUnsent,
   now,
   webMode,
+  modelCatalog,
   inputRef,
   shareMenuOpen,
   onSelect,
@@ -112,6 +114,7 @@ export function SessionRowCard({
   draftUnsent: boolean;
   now: number;
   webMode: boolean;
+  modelCatalog: Record<string, ModelAliasTarget[]>;
   inputRef: RefObject<HTMLInputElement | null>;
   shareMenuOpen: boolean;
   onSelect: () => void;
@@ -132,6 +135,10 @@ export function SessionRowCard({
   onShareCleared: () => void;
 }) {
   const t = useT();
+  const modelLabel = modelDisplayOf(
+    s,
+    s.harness ? (modelCatalog[s.harness] ?? []) : [],
+  );
   // 启动条目（未建档实例——卡片要等首条消息的 harness 新建后的卡片）不在状态总线的
   // 账上：恒为「启动中」，等首条消息。它还没有会话身份，改名/订阅/删会话不摆。
   const starting = s.placeholder === true;
@@ -567,6 +574,14 @@ export function SessionRowCard({
               <Badge className={cn('shrink-0', STATUS_BADGE[status])}>
                 {t(STATUS_KEY[status])}
               </Badge>
+              {modelLabel && (
+                <Badge
+                  title={modelLabel}
+                  className="max-w-56 shrink-0 bg-purple-900/40 text-purple-300"
+                >
+                  <span className="min-w-0 truncate">{modelLabel}</span>
+                </Badge>
+              )}
               {/* 剩余存活倒计时：服务端 autoDeleteAt 派生（两档——无 prompt 的
                   新会话 1 小时、收到过 prompt 的 n 天），SessionSweeper 过期即清
                   ——按剩余量级走天/时/分三档，到点前给用户留个明白账。 */}
