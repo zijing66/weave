@@ -12,7 +12,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'list_sessions',
     description:
-      'List sessions with full fields (status, harness, model, liveness, activity timestamps, terminal placement...). Returns { sessions: SessionRow[], modelCatalog }.',
+      "List sessions with status, harness, model, liveness, timestamps, terminal placement and project fields. Before dispatching work, confirm target project ownership with verify_session_target; ListAgents names are not project ownership.",
     inputSchema: { type: 'object', properties: { projectId: { type: 'number' } } },
     outputSchema: {
       type: 'object',
@@ -26,20 +26,46 @@ export const SESSIONS_TOOLS = [
   {
     name: 'get_session',
     description:
-      'Get one session row (same fields as list_sessions). Returns { session }; throws when the id is unknown.',
+      "Get one session row (same fields as list_sessions; throws if unknown). Confirm project ownership before dispatching work.",
     inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
     outputSchema: { type: 'object', properties: { session: SESSION_REF }, required: ['session'] },
   },
   {
+    name: 'verify_session_target',
+    description:
+      "Read-only preflight: verify a session belongs to the intended project before sending. Pass sessionId (weave id, never a ListAgents name) and at least one of expectedProjectId / expectedProjectPath. ok=false reasons: session-without-project, project-not-found, project-id-mismatch, project-path-mismatch. On mismatch do not send; create a session in the intended project instead.",
+    inputSchema: {
+      type: 'object',
+      required: ['sessionId'],
+      properties: {
+        sessionId: { type: 'string' },
+        expectedProjectId: { type: 'number', description: 'Intended project id from list_projects/get_project' },
+        expectedProjectPath: { type: 'string', description: 'Intended project root path from list_projects/get_project' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        ok: { type: 'boolean' },
+        reason: { type: 'string' },
+        session: { type: ['object', 'null'], additionalProperties: true },
+        project: { type: ['object', 'null'], additionalProperties: true },
+      },
+      required: ['ok', 'reason', 'session', 'project'],
+    },
+  },
+  {
     name: 'send_message',
     description:
-      'Send a prompt message to a session (goes through the prompt delivery channel; the message appears in the target session as if from another session, NOT as the user). First check whether the target is the same agent (same harness as you): for same-agent sessions always use the host\'s native channel (claude: SendMessage by peer name; codex: send_message_to_thread) — if the target is stopped, reopen it first with open_terminal and wait until ready (SessionStart / ListAgents shows it), then send natively; if the name does not match a ListAgents row, align rows by weave title / start time / recent activity before sending. Use this tool only when the target is a different agent/harness, cross-machine, or the host\'s native channel is unavailable. A target that is not running is automatically reopened first (resumed in a terminal) and waited until the host reports ready (SessionStart hook event, up to 15s; falls back to a live process registry) — you do NOT need to open it yourself; if reopening or waiting for readiness fails the send is rejected with the reason (502). Cross-machine: set sessionId to `peer:<peerName>/<sessionId>` to deliver into a session on a paired remote machine (peer name as configured in the dashboard federation settings; the remote session id is discoverable via the federation call service `sessions.list`) — the remote session then acts on it with its own local tools. In the text you may add recipient annotations `#<sessionId>「<session name>」` — these are labels for the target model to forward via its own native SendMessage; weave does not deliver them itself. Fast repeated sends to one session can be rejected (strict 1 send / 1 ack). Delivery success only means "handed over" — poll get_message_status to confirm the target host actually started/completed the turn (acked / executed). Returns { ok, messageId, status, message }.',
+      "Send a prompt message to a session (the target sees it as from another session, NOT the user). Verify target project ownership with verify_session_target; pass expectedProjectId and/or expectedProjectPath so mismatch returns 409 project-mismatch, or create a session in the intended project; for same-agent sessions always use the host native channel (claude: SendMessage by peer name; codex: send_message_to_thread): if stopped, reopen with open_terminal and wait for ready (SessionStart / ListAgents), then send natively. Use this tool only when the target is a different agent/harness, cross-machine, or the host native channel is unavailable. Dead targets are reopened automatically and waited up to 15s for SessionStart (502 on failure). Cross-machine: sessionId `peer:<peerName>/<sessionId>`. Text may include `#<sessionId>「<session name>」` annotations (not forwarded by weave). Delivery means handed over, not executed; poll get_message_status. Fast repeated sends are rejected (1 send / 1 ack).",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'text'],
       properties: {
         sessionId: { type: 'string' },
         text: { type: 'string', description: 'max 200000 chars; long text is pasted as one block' },
+        expectedProjectId: { type: 'number', description: 'When set, server returns 409 project-mismatch unless the target session belongs to this project id' },
+        expectedProjectPath: { type: 'string', description: 'When set, server returns 409 project-mismatch unless the target session project path matches' },
       },
     },
     outputSchema: {
@@ -56,7 +82,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'get_message_status',
     description:
-      'Check whether a sent message was actually picked up by the target host: status (pending | delivering | delivered | failed | timeout), acked (the target session accepted the prompt — its own UserPromptSubmit matched), executed (an orchestration-driven turn driven by this message finished; manual sends have no writer for this and stay null), plus timestamps (at / settledAt / completedAt) and via (socket | queue | relay | terminal). Throws 404 when the id is unknown or the row already aged out of the in-flight view — history lives in the session transcript.',
+      "Check delivery status of a sent message: acked (target accepted the prompt), executed (orchestration-driven turn finished; null for manual sends), timestamps and via. 404 when unknown or aged out of the in-flight view.",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'messageId'],
@@ -82,7 +108,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'request_user_input',
     description:
-      'Present an interactive MCP App form card to the user (dropdown/select, radio, checkbox/multi-select, text, textarea, number, confirm) and let them submit answers directly from the card. Use this instead of asking structured multiple-choice questions in plain chat. Returns { ok: true, awaitingUser: true } immediately; the user submission arrives later as a normal user message, so stop after calling this tool and wait for that message. Provide concise labels/options; use allowOther for a free-text fallback.',
+      "Show an interactive MCP App form card (select/radio/checkbox/multi-select/text/textarea/number/confirm) instead of asking structured choices in chat. Returns immediately with awaitingUser; stop and wait for the user's answer as a normal user message. Use allowOther for free text.",
     inputSchema: {
       type: 'object',
       required: ['title', 'fields'],
@@ -138,7 +164,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'list_questions',
     description:
-      'List sessions with a pending blocking question (AskUserQuestion / plan approval / permission dialog). Returns { questions: QuestionEntry[] }; each entry has sessionId, questions (with questionKey and options), mode. The result is rendered as an interactive MCP App card where the user can select options or type an answer; selections submit through answer_question.',
+      "List sessions with a pending blocking question (AskUserQuestion/plan approval/permission). Rendered as an interactive MCP App card; card selections submit through answer_question.",
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -152,7 +178,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'answer_question',
     description:
-      'Answer a pending blocking question: per question, pick option indices (multi-select allowed, empty = unanswered) and optionally text for a free-input row. Keys are composed server-side and typed into the terminal pane. Returns { ok, sessionId }; 409 when the session has no pending question.',
+      "Answer a pending blocking question: pick option indices per question (multi-select allowed) and optional text for free-input rows. 409 when no pending question.",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'answers'],
@@ -182,7 +208,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'interrupt_session',
     description:
-      'Interrupt a running session (key ladder: kitty Esc, raw Esc, Ctrl+B). Always 200; confirmed=false means the keys were sent but the host did not stop yet (the transcript marker lands 10-29s later). Returns { ok, sessionId, confirmed }.',
+      "Interrupt a running session via key ladder (kitty Esc, raw Esc, Ctrl+B); confirmed=false means keys were sent but the host did not stop yet.",
     inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
     outputSchema: {
       type: 'object',
@@ -193,7 +219,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'watch_session',
     description:
-      'Subscribe to a session: fire once (times, default 1) when it goes idle / ends a turn / has a failed delivery. Optional notify text. Returns { ok, watchId, watch }; 409 when the harness supports no such signal.',
+      "Subscribe to a session: fire once (or times) on idle/turnEnd/messageFailed, optional notify text. 409 when the harness has no such signal.",
     inputSchema: {
       type: 'object',
       required: ['sessionId'],
@@ -217,7 +243,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'get_session_edits',
     description:
-      'Summarize file changes made by the session (per file: additions/deletions/counts, clamped previews; diff computed by the caller). Optional since/until ISO window (default = the whole conversation). Returns { files: [...] , hunks, truncated } — files:null with a reason when the harness has no edit surface.',
+      "Summarize session file changes (per-file counts and clamped previews; caller computes diff). Optional since/until ISO window; files=null with reason when unsupported.",
     inputSchema: {
       type: 'object',
       required: ['sessionId'],
@@ -241,14 +267,14 @@ export const SESSIONS_TOOLS = [
   {
     name: 'get_session_activity',
     description:
-      'Live sub-activity of a session: subagents (with transcripts), task lists, background shells. Observation only. Returns the activity account; empty/unsupported harnesses return their natural empty shape.',
+      "Live session sub-activity: subagents, task lists, background shells. Observation only; unsupported harnesses return an empty shape.",
     inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'set_model',
     description:
-      "Switch the session's model via the host's own `/model <name>` built-in command (session-scoped, not persisted). The model name is typed into the terminal pane. Returns { ok, sessionId }; non-ok when the session is busy or has no terminal channel.",
+      "Switch model via host `/model <name>` (session-scoped, typed into the terminal; non-ok when busy or no terminal channel).",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'model'],
@@ -263,7 +289,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'set_effort',
     description:
-      "Set the session's thinking effort level via `/effort <level>` (closed vocabulary per harness — e.g. claude low/medium/high; an off-list level is rejected 400 without typing keys). Returns { ok, sessionId }.",
+      "Set thinking effort via `/effort <level>` (closed per-harness vocabulary; off-list rejected 400).",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'level'],
@@ -278,7 +304,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'resend_message',
     description:
-      'Manually resend a failed or delivered-but-unacked prompt message (also releases the delivery stall gate for that session). Returns { ok, messageId, status }; 409 when the message is not in a resolvable state.',
+      "Resend a failed or delivered-but-unacked message and release its delivery stall gate; 409 when not resolvable.",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'messageId'],
@@ -293,7 +319,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'dismiss_message',
     description:
-      'Remove a message row from the in-flight delivery view (a queued pending row = cancel the send; a stall cause row = removing it releases the gate). Returns { ok }; 404 when already gone.',
+      "Remove a message row from the in-flight delivery view (pending = cancel; stall cause releases gate). 404 when already gone.",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'messageId'],
@@ -304,7 +330,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'send_side_question',
     description:
-      'Ask a quick side question in the host\'s side-conversation panel (/btw for claude): the answer does not enter the main transcript and never interrupts the running turn. Requires the session to be idle (busy → 409). Returns { ok, sideQuestion }.',
+      "Ask a quick side question in the host side-conversation panel (e.g. claude /btw); answer does not enter the main transcript. Requires an idle session (409 if busy).",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'question'],
@@ -315,7 +341,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'list_side_questions',
     description:
-      'History of side questions asked in a session (weave\'s own record — the host panel is ephemeral). Newest first, limit default 20 max 100, beforeId for pagination. Returns { sideQuestions: [...] }.',
+      "History of side questions in a session (weave record; host panel is ephemeral), newest first; limit default 20/max 100, beforeId pagination.",
     inputSchema: {
       type: 'object',
       required: ['sessionId'],
@@ -330,21 +356,21 @@ export const SESSIONS_TOOLS = [
   {
     name: 'get_plan',
     description:
-      "The plan text the model most recently submitted via ExitPlanMode (waiting for user approval), extracted from events/transcript. Returns { plan: { at, text } | null } — null when no plan is pending or the harness has no plan surface.",
+      "Latest plan text submitted via ExitPlanMode (pending approval), or null when none/harness has no plan surface.",
     inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'list_commands',
     description:
-      "Slash-command candidates of the session's host (built-ins + custom commands + skills, discovery per harness), with the input-mode table (which sigils are host-executed, e.g. claude's `!` bash mode). Returns { supported, commands, inputModes }.",
+      "Host slash-command candidates (built-ins/custom/skills) with input-mode table (e.g. claude `!` bash mode).",
     inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'open_terminal',
     description:
-      "Open this session in a terminal (interactive resume, e.g. `claude --resume <id>`), spawned detached from the daemon. By default (wait=true) it waits until the session reports ready — a SessionStart hook event after the spawn baseline, up to 15s, falling back to a live process registry — and returns ack: 'session-start' (truly in the session) or 'registry' (process alive only); if it never becomes ready the call fails with 504 and the reason. Pass wait=false to return immediately after spawning (no ack). A restored session is ready for native SendMessage only once ack is 'session-start' (or ListAgents shows it). Optional target = a targetId from the projects service's list_terminals to attach into that exact tab as a split (enumerable presets only — wezterm/wt/Terminal.app); omitted = automatic placement (reuse the project's tab or open a new window). A gone or full target fails with the reason instead of silently moving elsewhere. Returns { ok, sessionId, command, cwd, target?, instanceId?, ack? }.",
+      "Open this session in a terminal (interactive resume, detached). By default wait=true waits for ready (SessionStart after spawn or live registry, up to 15s) and returns ack: session-start|registry; wait=false returns immediately. Failures return 504 with the reason. Optional target from list_terminals attaches as a split; gone/full targets fail with reason. A restored session is ready for native SendMessage once ack is session-start or ListAgents shows it.",
     inputSchema: {
       type: 'object',
       required: ['sessionId'],
@@ -368,7 +394,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'rename_session',
     description:
-      "Rename a session (the effective title used by list_sessions, search and the dashboard). For hosts with a title-write surface (codex) the host-side name is set first and the DB row follows; for others the title lands immediately in the DB and is synced to the host via the pending-title pipeline on the next hook event. Idempotent: renaming to the current effective title clears any pending rename instead. Returns { session }; 404 when the id is unknown, 400 when the title is empty or over 200 chars.",
+      "Rename a session (effective title used by list_sessions/search/dashboard). Host title syncs (codex first, others via pending-title). Idempotent; 404 unknown, 400 empty/>200 chars.",
     inputSchema: {
       type: 'object',
       required: ['sessionId', 'title'],
@@ -382,7 +408,7 @@ export const SESSIONS_TOOLS = [
   {
     name: 'search',
     description:
-      "Global search across all projects with GitHub-search-style syntax: `:file` (filenames only), `:content` (file contents only), `:chat-message` (chat messages) content scopes; `:project:<name|id>` filters by project (repeatable = union, omitted = all projects); `:session:<name|id>` filters by session; `\"quoted phrase\"` matches exactly, `-word` excludes. Empty q or filters-only returns an empty result. Omit group for the aggregate response { q, sessions, messages, files, content, truncated, pages }; pass group + optional cursor/limit/budgetMs for lazy paged results { q, group, searchId, items, page: { hasMore, nextCursor, nextOffset, total, truncated, pending, skippedProjects } } (cursor comes from page.nextCursor; 410 when expired). Message/content hits carry a text window with offset — this tool locates, transcript reading goes through list_events with sessionId.",
+      "Global search with GitHub-style syntax: `:file`, `:content`, `:chat-message`, `:project:<name|id>`, `:session:<name|id>`, quoted phrases, `-word` exclusion. Omit group for aggregate; pass group+cursor/limit/budgetMs for lazy paging (410 expired). Text hits locate matches; read transcripts via list_events with sessionId.",
     inputSchema: {
       type: 'object',
       required: ['q'],

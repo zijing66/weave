@@ -321,10 +321,12 @@ describe('scaffoldCoordinator', () => {
       if (!first.ok) return;
       expect(first.created).toEqual(['teams', 'playbooks', 'state', 'agents', 'projects']);
       expect(first.rolesSeeded).toHaveLength(7);
-      expect(first.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(first.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       expect(existsSync(path.join(root, 'playbooks'))).toBe(true);
       expect(existsSync(path.join(root, 'agents', 'roles', 'thinker', 'weave-plugin.json'))).toBe(true);
       expect(existsSync(path.join(root, '.claude', 'skills', 'supervise', 'SKILL.md'))).toBe(true);
+      expect(existsSync(path.join(root, '.claude', 'skills', 'dispatch', 'SKILL.md'))).toBe(true);
+      expect(readFileSync(path.join(root, '.claude', 'skills', 'dispatch', 'SKILL.md'), 'utf-8')).toContain('verify_session_target');
       expect(projects.getByPath(first.path)?.name).toBe('weave');
       const second = await scaffoldCoordinator({ projects, roles }, root);
       expect(second.reused).toBe(true);
@@ -425,7 +427,7 @@ describe('scaffoldCoordinator', () => {
       const projects = new ProjectRepository(db);
       const roles = new RpgRoleRepository(db);
       const first = await scaffoldCoordinator({ projects, roles }, root);
-      expect(first.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(first.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       expect(appliedVersionOf(projects, root)).toMatchObject({ version: WEAVE_VERSION });
       // 把出厂文件与机器本地文件的 mtime 拨到一小时前：再启动一次若写过任何一个，mtime 就会变
       const files = [...factoryFilesOf(root), path.join(root, '.mcp.json'), path.join(root, '.gitignore')];
@@ -471,7 +473,7 @@ describe('scaffoldCoordinator', () => {
       const upgraded = await scaffoldCoordinator({ projects, roles }, root);
       expect(upgraded.factoryOutdated).toBeUndefined();
       expect(upgraded.rolesSeeded).toHaveLength(7);
-      expect(upgraded.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(upgraded.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       expect(readFileSync(skillFile, 'utf-8')).not.toBe('user edited');
       expect(readStampVersion(stampFileOf(root))).toBe(WEAVE_VERSION);
       expect(appliedVersionOf(projects, root)).toMatchObject({ version: WEAVE_VERSION });
@@ -493,16 +495,16 @@ describe('scaffoldCoordinator', () => {
       writeFileSync(skillFile, 'user edited', 'utf-8');
       // 出厂源文本改了 = 指纹变（tsx watch 下版本号不动）
       const changed = await scaffoldCoordinator({ projects, roles, factoryFingerprint: 'edited' }, root);
-      expect(changed.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(changed.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       expect(readFileSync(skillFile, 'utf-8')).not.toBe('user edited');
       expect(appliedVersionOf(projects, root)).toMatchObject({ version: WEAVE_VERSION, fingerprint: 'edited' });
       // 换回另一个构建（指纹又不同）→ 再更新一遍
       const back = await scaffoldCoordinator({ projects, roles }, root);
-      expect(back.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(back.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       // 到了更新条件之外的 force（项目卡按钮）照旧无条件重写
       writeFileSync(skillFile, 'user edited again', 'utf-8');
       const forced = await scaffoldCoordinator({ projects, roles }, root, { force: true });
-      expect(forced.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(forced.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       expect(readFileSync(skillFile, 'utf-8')).not.toBe('user edited again');
       db.close();
     } finally {
@@ -522,7 +524,7 @@ describe('scaffoldCoordinator', () => {
       writeFileSync(stampFileOf(root), 'initVersion: 0.0.0-stale\n', 'utf-8');
       expect(await factoryStatusOf({ projects }, root)).toMatchObject({ outdated: true });
       const again = await scaffoldCoordinator({ projects, roles }, root);
-      expect(again.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(again.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       expect(readFileSync(skillFile, 'utf-8')).not.toBe('rolled back');
       expect(readStampVersion(stampFileOf(root))).toBe(WEAVE_VERSION);
       db.close();
@@ -592,7 +594,7 @@ describe('scaffoldCoordinator', () => {
       expect(forced).not.toBe(soft);
       expect(soft.factoryOutdated).toBeUndefined();
       expect(forced.factoryOutdated).toBeUndefined();
-      expect(forced.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade']);
+      expect(forced.skillsSeeded).toEqual(['supervise', 'breakout', 'downgrade', 'dispatch']);
       db.close();
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -6,7 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **编排/进程注入内置卡片与 MCP 上下文瘦身**：`weave-orchestration` 新增 `get_orchestration` 触发卡（入口节点选择、起始正文覆盖）与 `get_run` 取消卡；`weave-process-inject` 新增 `process_inject_get` 规则编辑/恢复内置卡；内置 MCP 工具描述与 schema 说明精简（architecture/launch/notify/orchestration/events/process-inject 合计约省 8.7k 字符上下文），新增卡片运行时与工作流卡片模块。
+- **编排/进程注入内置卡片与 MCP 上下文瘦身**：`weave-orchestration` 新增 `get_orchestration` 触发卡（入口节点选择、起始正文覆盖）与 `get_run` 取消卡；`weave-process-inject` 新增 `process_inject_get` 规则编辑/恢复内置卡；内置 MCP 工具描述与 schema 说明精简（首轮 architecture/launch/notify/orchestration/events/process-inject 约省 8.7k 字符；后续再清 sessions/projects 等工具描述，工具描述总量 21.6k→13.5k 字符，全量工具定义 74.1k→66.1k 字符，不动 inputSchema/outputSchema），新增卡片运行时与工作流卡片模块。
 - **领域内置 MCP 卡片（Phase 2）**：`weave-architecture` 新增提案审批卡（`architecture_proposal_get`）与运行时证据审批卡（`architecture_runtime_evidence_list`），`weave-launch` 新增 `launch_state` 启动控制卡（Run/Stop），`weave-notify` 新增 `notify_compose` 撰写卡（通道下拉、类型/标题/正文/链接/附件编辑后经 `notify_send` 发送）；所有领域卡只走标准 MCP Apps 桥，提交后以 `ui/message` 封口为只读快照并持久化时间/摘要。卡片公共运行时抽至 `builtin-card-runtime.ts`。
 - **内置 MCP 交互卡片与按调用实例历史**：`weave-sessions` 支持 MCP resources capability 与两张内置 MCP App 卡片——`request_user_input`（下拉/单选/复选/文本/多行文本/数字/确认表单，`ui/message` 提交）与 `list_questions`（待答问题选择/输入，直接调用 `answer_question` 作答）。右栏改为每个卡片工具一个页签、页签内按时间戳历史下拉切换调用实例（默认最新）；每次工具调用保持独立 View instance，不再按 `(server, resourceUri)` 合并。旧实例与已提交实例标记只读：宿主桥拒绝副作用方法并以 `inert` 冻结 iframe，服务端 `/widgets/tool-call` 校验 callId 与 `widget_instances` 封口状态；`/sessions/:id/widgets/consume` 记录完成摘要。
 - **子 agent 卡片展示所用模型徽标**：会话活动列表、活动详情头与对话中的子 agent 气泡新增模型 badge；Claude 从子转录 assistant 行读取实际模型（meta 兜底），Antigravity 从子转录 `PLANNER_RESPONSE` 读取；徽标限宽单行截断，悬停显示完整模型名，长模型名不会撑破卡片或挤掉描述/时间。

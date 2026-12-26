@@ -35,11 +35,24 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
       // 服务端没有单条 GET（只有列表）：按 id 过滤，找不到明确报错，
       // 绝不让 SPA 的 HTML 兜底页冒充会话行。
       return { method: 'GET', path: '/sessions' };
+    case 'verify_session_target':
+      return {
+        method: 'GET',
+        path: `/sessions/${idOf(args)}/target-check${qs({
+          expectedProjectId: num(args.expectedProjectId),
+          expectedProjectPath: str(args.expectedProjectPath),
+        })}`,
+      };
     case 'send_message':
       return {
         method: 'POST',
         path: `/sessions/${idOf(args)}/messages`,
-        body: { text: args.text, fromKind: 'session' },
+        body: {
+          text: args.text,
+          fromKind: 'session',
+          ...(num(args.expectedProjectId) !== undefined ? { expectedProjectId: num(args.expectedProjectId) } : {}),
+          ...(str(args.expectedProjectPath) ? { expectedProjectPath: str(args.expectedProjectPath) } : {}),
+        },
       };
     case 'get_message_status':
       return {

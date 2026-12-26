@@ -14,6 +14,7 @@ import { openSessionTerminal, transcriptState } from '../session-open.js';
 import { combinedInstancesOf, combinedLivenessOf } from '../liveness.js';
 import { sessionTitleSurfaceFor } from '../../surfaces.js';
 import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
+import { verifySessionTarget } from '../session-target.js';
 
 const RenameSessionBody = z.object({ title: z.string().min(1).max(200) });
 
@@ -45,6 +46,15 @@ export async function handleSessionRoutes(
       : undefined;
     const hookSessions = deps.hookSessions;
     const rows = hookSessions.listWithCounts(projectId, sessionIds);
+    const projectInfoCache = new Map<number, { name: string; path: string } | null>();
+    const projectInfoOf = (projectId: number | null): { name: string; path: string } | null => {
+      if (projectId === null) return null;
+      if (projectInfoCache.has(projectId)) return projectInfoCache.get(projectId)!;
+      const project = deps.projects.getById(projectId);
+      const info = project ? { name: project.name, path: project.path } : null;
+      projectInfoCache.set(projectId, info);
+      return info;
+    };
     // 判活随返回（claude 注册表 + codex 锁探针缓存）：true/false=判得动，
     // null=判不动（新鲜会话）不猜
     const liveness = combinedLivenessOf();
@@ -176,11 +186,14 @@ export async function handleSessionRoutes(
         // 会话 worktree 状态（B5 最小切片）：登记在 cache 档（只解 daemon 重启）。
         // 无登记 = null（大多数会话不隔离，字段缺席即普通会话）。
         const worktree = worktreeRegistry[s.sessionId] ?? null;
+        const projectInfo = projectInfoOf(s.projectId);
         // 「在终端打开」的能力位：harness 的 resume 槽声明了交互式 openArgs 才有。
         // web 只渲染这个字段，不自带 harness 白名单（路由侧仍做同样的 501 校验）。
         const resume = isHarness(s.harness) ? deps.harnesses?.get(s.harness)?.resume : undefined;
         return {
           ...s,
+          projectName: projectInfo?.name ?? null,
+          projectPath: projectInfo?.path ?? null,
           /** 宿主当前生效名（`#` 引用序列化用它；null = 读不到，前端回落 title）。 */
           effectiveTitle: effectiveTitles.get(s.sessionId) ?? s.title,
           // 判活三态（harness liveness 图）并 headless 实例账：实例账是 supervisor
@@ -255,6 +268,41 @@ export async function handleSessionRoutes(
       return true;
     }
     sendJson(res, 200, { counts: deps.hookSessions.unreadCountsFor(sessionIds) });
+    return true;
+  }
+
+  // ---- 派单前项目归属核验（只读） ----
+  const targetCheckMatch = pathname.match(/^\/sessions\/([^/]+)\/target-check$/);
+  if (targetCheckMatch && req.method === 'GET') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const sessionId = decodeURIComponent(targetCheckMatch[1]!);
+    const rawProjectId = url.searchParams.get('expectedProjectId');
+    const expectedProjectPath = url.searchParams.get('expectedProjectPath')?.trim() || undefined;
+    let expectedProjectId: number | undefined;
+    if (rawProjectId != null && rawProjectId !== '') {
+      const parsed = Number(rawProjectId);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        sendJson(res, 400, { error: 'Invalid expectedProjectId' });
+        return true;
+      }
+      expectedProjectId = parsed;
+    }
+    if (expectedProjectId === undefined && expectedProjectPath === undefined) {
+      sendJson(res, 400, { error: 'expectedProjectId or expectedProjectPath is required' });
+      return true;
+    }
+    const checked = verifySessionTarget(deps.hookSessions, deps.projects, sessionId, {
+      ...(expectedProjectId !== undefined ? { projectId: expectedProjectId } : {}),
+      ...(expectedProjectPath !== undefined ? { projectPath: expectedProjectPath } : {}),
+    });
+    if (checked.reason === 'session-not-found') {
+      sendJson(res, 404, { error: 'Session not found' });
+      return true;
+    }
+    sendJson(res, 200, checked);
     return true;
   }
 

@@ -3,6 +3,9 @@ import type { Harness } from '@weavecode/core';
 export interface SessionRow {
   sessionId: string;
   projectId: number | null;
+  /** 所属项目名/路径（GET /sessions 按 projectId 现算附加；仓储查询不填）。 */
+  projectName?: string | null;
+  projectPath?: string | null;
   /** 已生效的自定义标题（hook sessionTitle / dashboard 改名落地后）。 */
   title: string | null;
   /** dashboard 改名待生效：下次 SessionStart(resume)/UserPromptSubmit 时经 hook 下发。 */

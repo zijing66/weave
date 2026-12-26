@@ -15,6 +15,16 @@ description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标�
    - **同 harness 一律走原生通道**：目标已停先恢复原会话，等就绪后再原生发；名字对不上按 weave 标题 / 启动时间 / 最近活跃度把会话行与 `ListAgents` 行对齐（刚恢复的会话就是列表里刚出现的那一行），对齐后再原生发——不要因为名字对不上就降级走 API。
 2. **weave daemon HTTP**（仅跨 harness / 跨机 / 宿主原生通道确实不可用）：见下节。目标会话不活会**自动拉起**（在外部终端 resume）并等它就绪（SessionStart，最多 15s）后再投；拉起或等就绪失败即拒发并给原因。
 
+## 派单/实施任务前的项目归属核验（不可跳过）
+
+给另一个会话派实施 / 调研 / 验收任务前，先核对目标会话的项目归属；不能只看 ListAgents 显示名：
+
+1. **目标仓库**：用 weave-projects 的 `list_projects` / `get_project` 按项目根路径匹配出 `targetProjectId`、`targetProjectPath`。
+2. **目标会话**：用 weave-sessions 的 `get_session` / `list_sessions` 读 `projectId`、`projectName`、`projectPath`；需要显式断言时调 `verify_session_target { sessionId, expectedProjectId, expectedProjectPath }`，必须返回 `ok:true`。
+3. **ListAgents 显示名只是宿主通讯地址，不是归属证据**；同名、相似名或无法唯一对齐到 weave 会话行 → 停下问用户，不猜、不越项目发。
+4. **不一致 / 会话无项目 / 本项目下没有合适会话 → 不发送**：按目标 `projectId` 调 weave-projects `new_session { projectId, harness, title: 任务名 }` 新建，等就绪后再按通道发；同项目 + 同主题才可复用旧会话（已停先恢复）。跨项目误派零容忍。
+5. **留痕**：派单台账写 `targetProjectId`、`targetProjectPath`、`targetSessionId`、`title`、核对时刻。
+
 ## 目标已停：先就绪再发（闭环）
 
 - **同 harness 目标已停**：先恢复原会话——MCP `open_terminal` 默认等就绪并返回 `ack`（`session-start` = 真进了会话；`registry` = 仅进程/注册表活）；REST `POST /api/sessions/<id>/open-terminal` 缺省立即返回，要等就绪须带 `{"wait": true}`（返回 `ack`，超时 504）。等 `ack` 为 `session-start` 或 `ListAgents` 已出现目标后再走宿主原生通道。
@@ -24,8 +34,8 @@ description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标�
 ## daemon HTTP 投递
 
 ```bash
-# 1. 找目标会话 id（按名字/标题过滤；harness 字段告诉你要不要走跨 harness 兜底）
-curl -sk -H "x-weave-local: $TOKEN" "https://127.0.0.1:<port>/api/sessions" | jq -r '.sessions[] | "\(.sessionId)\t\(.harness)\t\(.effectiveTitle // .title)"'
+# 1. 找目标会话 id（同时看 projectId/projectPath 核对归属；harness 字段告诉你要不要走跨 harness 兜底）
+curl -sk -H "x-weave-local: $TOKEN" "https://127.0.0.1:<port>/api/sessions" | jq -r '.sessions[] | "\(.sessionId)\t\(.harness)\t\(.projectId)\t\(.projectPath)\t\(.effectiveTitle // .title)"'
 
 # 2. 投递（text 上限 200k 字符，长文不用摘要）
 curl -sk -X POST -H "x-weave-local: $TOKEN" -H "content-type: application/json" \

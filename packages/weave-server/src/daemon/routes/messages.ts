@@ -11,6 +11,7 @@ import { captureSurfaces, messagingSurfaces } from '../../surfaces.js';
 import { WEAVE_VERSION } from '../../version.js';
 import { getDataDir } from '../../db/paths.js';
 import { readDaemonSettingsSync, readHooksEnabled } from '../settings.js';
+import { verifySessionTarget } from '../session-target.js';
 
 /** 点对点消息投递（消息域重塑）：无模式入参——恒走 prompt 通道三层递送
  * （默认 = 原生 SendMessage 中继 + 未开会话积压队列；降级 = 终端 send-text，
@@ -31,6 +32,9 @@ const SendMessageBody = z.object({
   forceTerminal: z.boolean().optional(),
   /** MCP App 卡片实例 id：该实例已封口（用户提交过）时拒绝再次投递。 */
   widgetCallId: z.string().min(1).optional(),
+  /** 派单归属校验：目标会话所属项目必须匹配；不匹配 409 project-mismatch。 */
+  expectedProjectId: z.number().int().positive().optional(),
+  expectedProjectPath: z.string().trim().min(1).optional(),
 });
 
 /** prompt 通道可用性：派生单点 = MessageDeliverer.promptChannelOf（投递裁决同口径）。 */
@@ -119,6 +123,20 @@ export async function handleMessageRoutes(
       if (!body.text.trim() && attachmentIds.length === 0) {
         sendJson(res, 400, { error: 'Message is empty' });
         return true;
+      }
+      if (body.expectedProjectId !== undefined || body.expectedProjectPath !== undefined) {
+        const target = verifySessionTarget(hookSessions, deps.projects, sessionId, {
+          ...(body.expectedProjectId !== undefined ? { projectId: body.expectedProjectId } : {}),
+          ...(body.expectedProjectPath !== undefined ? { projectPath: body.expectedProjectPath } : {}),
+        });
+        if (!target.ok) {
+          sendJson(res, 409, {
+            error: `project-mismatch: ${target.reason}`,
+            reason: 'project-mismatch',
+            detail: target,
+          });
+          return true;
+        }
       }
       let attachments: MessageAttachment[] = [];
       if (attachmentIds.length > 0) {

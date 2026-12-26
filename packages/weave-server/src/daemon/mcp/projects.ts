@@ -31,7 +31,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'list_projects',
     description:
-      'List registered projects with the harnesses each one was initialized for (canStartSession / version / minVersion per harness). Returns { projects: ProjectRow[] }; token and UI-only fields are omitted.',
+      "List registered projects with initialized harnesses and capability info; resolve repository to projectId/path before starting or dispatching sessions.",
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -42,14 +42,14 @@ export const PROJECTS_TOOLS = [
   {
     name: 'get_project',
     description:
-      'Get one project row (same fields as list_projects). Returns { project }; throws when the id is unknown.',
+      "Get one project row (same fields as list_projects).",
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
     outputSchema: { type: 'object', properties: { project: PROJECT_REF }, required: ['project'] },
   },
   {
     name: 'get_config_catalog',
     description:
-      'Vocabulary of one harness config file (claude=JSON / codex=TOML): every manageable key with its shape/fields/valueType, plus env vars. Read this before get_config/set_config so you know what a value looks like. Returns { supported, rawFormat, files, keys, envVars }; supported=false when the harness has no config surface.',
+      "Vocabulary of one harness config file (claude JSON / codex TOML); read before get_config/set_config.",
     inputSchema: {
       type: 'object',
       required: ['harness'],
@@ -63,7 +63,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'get_config',
     description:
-      'Read one harness config file: live values (vocabulary keys only; unknown keys are preserved on write but not shown), managed keys, and whether the file drifted from its snapshot baseline. project/projectLocal files need projectId. Returns { path, exists, values, managedKeys, drifted }.',
+      "Read one harness config file: values (vocabulary keys only), managed keys and snapshot drift; project/projectLocal need projectId.",
     inputSchema: {
       type: 'object',
       required: ['harness', 'file'],
@@ -78,7 +78,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'set_config',
     description:
-      'Write a draft of one harness config file (vocabulary keys; unknown keys are preserved, a backup is kept, the snapshot baseline re-syncs). This is the plain form save — it does NOT cover profile switching or file-restore, which require the user-facing diff confirmation and are intentionally not exposed here. Returns the refreshed view { path, exists, values, managedKeys, drifted }.',
+      "Write a draft of one config file (vocabulary keys; unknown keys preserved, backup kept, snapshot resynced). Does not support profile switching or file restore (those need UI diff confirmation).",
     inputSchema: {
       type: 'object',
       required: ['harness', 'file', 'values'],
@@ -94,7 +94,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'list_plugins',
     description:
-      'List weave plugins (SPI load result across builtin/user/project roots) with load status and per-plugin rule counts. Returns { plugins: PluginInfo[] }; status rejected carries the reason in error.',
+      "List weave plugins (builtin/user/project roots) with load status and rule counts.",
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -105,7 +105,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'install_plugin',
     description:
-      'Install a weave plugin from a local directory or git URL into the global plugin root, then reload. Returns { installed: [{id,name,version,dir}], warnings }.',
+      "Install a weave plugin from a local directory or git URL, then reload.",
     inputSchema: { type: 'object', required: ['src'], properties: { src: { type: 'string' } } },
     outputSchema: {
       type: 'object',
@@ -119,14 +119,14 @@ export const PROJECTS_TOOLS = [
   {
     name: 'uninstall_plugin',
     description:
-      'Uninstall a weave plugin by id (removes its directory from the global plugin root and reloads). Returns { ok }; 404 when the id is unknown.',
+      "Uninstall a weave plugin by id; 404 unknown.",
     inputSchema: { type: 'object', required: ['pluginId'], properties: { pluginId: { type: 'string' } } },
     outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
   },
   {
     name: 'list_skills',
     description:
-      'List global skills of the host agents, grouped by source: personal dirs and installed plugins (plugin groups carry pluginKey + enabled; every group carries harness). Returns { groups: SkillGroup[] }.',
+      "List global host-agent skills grouped by personal dir or installed plugin (with pluginKey/enabled/harness).",
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -144,7 +144,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'list_market_items',
     description:
-      'List resource-market sources (libraries): managed market copies vs legacy external dirs, with asset-type tags. Returns { items: MarketItem[] }; 503 when the market subsystem is unavailable.',
+      "List resource-market sources (managed copies vs legacy dirs) with asset-type tags; 503 when unavailable.",
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -155,7 +155,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'new_session',
     description:
-      "Start a new harness session in the project's terminal (bin from the resume surface; no resume args). Opens a terminal itself if none exists; optional worktree=true isolates the session in a fresh git worktree; optional target = a targetId from list_terminals to attach into that exact tab as a split (enumerable presets only — wezterm/wt; a gone or full target fails with the reason instead of silently moving elsewhere); optional title renames the session after it registers (pass the current task, e.g. 'fix login race'). Sessions started via MCP are hidden from the taskbar by default — bring them back with set_terminal_visibility {visibility:'show'}. The new session's id is only assigned when it registers (host-generated) — claim it via weave-sessions list_sessions, matched by the title you passed. To then hand it work, wait until the session is ready and use the host's native channel (ListAgents name); weave-sessions send_message is only for cross-harness / cross-machine / when the native channel is unavailable. Returns { ok, command, cwd, worktree? }; 501 when the harness cannot start, 409 when not integrated.",
+      "Start a new harness session in projectId (resolve from list_projects by path; never reuse or message a session from another project). Pass a task-specific title and record targetProjectId/projectPath/sessionId in the ledger. Opens a terminal if needed; optional worktree=true isolates a git worktree; optional target from list_terminals attaches as a split (gone/full target fails with reason). MCP-started sessions are taskbar-hidden by default (show via set_terminal_visibility). Session id is assigned on registration — claim by projectId+title in list_sessions, then verify_session_target. Use the host native channel to hand off work; send_message is only for cross-harness/cross-machine/no native channel. 501 when harness cannot start, 409 when not integrated.",
     inputSchema: {
       type: 'object',
       required: ['projectId', 'harness'],
@@ -164,7 +164,7 @@ export const PROJECTS_TOOLS = [
         harness: { type: 'string', enum: [...HARNESS_NAMES] },
         worktree: { type: 'boolean' },
         target: { type: 'string', description: 'targetId from list_terminals — attach into that tab as a split' },
-        title: { type: 'string', description: 'rename the session to this after it registers (use the current task)' },
+        title: { type: 'string', description: 'rename the session to this after it registers (use the current task; required by coordinator dispatch policy)' },
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },
@@ -172,7 +172,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'list_terminals',
     description:
-      "Attachable terminal targets of a project across all enumerable backends (wezterm tabs, wt named windows), with per-tab pane counts and titles. all=true also lists tabs of OTHER projects (each row carries cwd) — those targets work as split destinations for cross-project side-by-side sessions. Returns { projectId, terminals: AttachTarget[] } — empty when none open or the preset cannot enumerate.",
+      "Attachable terminal targets (wezterm tabs, wt windows) with pane counts/titles; all=true includes other projects for cross-project splits; empty when none open or not enumerable.",
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -183,7 +183,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'set_terminal_visibility',
     description:
-      "System-level hide/show (SW_HIDE/SW_SHOW — gone from taskbar and Alt+Tab too) of a project's terminal windows: either one target (targetId) or all of the project's open windows (omit targetId). win32 only. Returns { ok, changed, failed } for the bulk form, { ok, visibility } for the single-target form.",
+      "Hide/show a project's terminal windows at OS level (win32 only), for one targetId or all windows.",
     inputSchema: {
       type: 'object',
       required: ['projectId', 'visibility'],
@@ -198,14 +198,14 @@ export const PROJECTS_TOOLS = [
   {
     name: 'check_updates',
     description:
-      "Detect drift between the project's installed assets and their market/init sources: skills, mcp, file assets, plugin templates, init files. Returns { skills, mcp, files, pluginTemplates, initFiles, available, needsInit, initVersionBehind, initVersion, weaveVersion } — available counts auto-syncable outdated items; initVersionBehind means the recorded weave init version predates the current weave (suggest re-running weave init).",
+      "Detect drift between project assets and market/init sources (skills, mcp, files, plugin templates, init files); initVersionBehind suggests re-running weave init.",
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'install_asset',
     description:
-      "Install one asset from a market library into a project (scope=project) or the global host location (scope=user): skills, commands, agents, rules, mcp, workflows, output-styles. Returns 201 { category, name, scope, harness, path }.",
+      "Install a market asset (scope project/user; skills/commands/agents/rules/mcp/workflows/output-styles).",
     inputSchema: {
       type: 'object',
       required: ['projectId', 'category', 'name', 'scope', 'source'],
