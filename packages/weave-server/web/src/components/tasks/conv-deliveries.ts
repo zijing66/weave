@@ -7,18 +7,12 @@ import type { ConvEntry } from './conv-types';
 const CLAIM_MS = 10 * 60_000;
 
 /**
- * 文案归一（`claims` 的比对形态）：会话那侧的原文外面会被加东西（`stripPromptDecor`
- * 剥的那些）——剥掉、折叠空白，两侧才是同一形态（服务端回执比对是同一条规则，
- * 见 `message-deliverer.ts` 的 normalizePromptText；它另外只剥壳、不剥注记，
- * 因为那边是包含匹配）。
+ * 文案归一（`claims` 的比对形态）：`stripPromptDecor` 剥运输装饰、宿主折叠标记与
+ * ANSI（超长粘贴 / 终端粘贴残留），再折叠空白；两侧才是同一形态（与服务端回执
+ * 比对同一条规则，见 `message-deliverer.ts` 的 normalizePromptText）。
  */
 function normalizeText(text: string): string {
-  return stripPromptDecor(text).text
-    // 宿主把超长 paste 段折成 `<pasted_content id>` 标记（两侧各塞一个换行）——
-    // 不剥它，长粘贴消息的气泡永远认领不到自己的投递行（2026-12-09 实测）。
-    .replace(/<\/?pasted_content[^>]*>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return stripPromptDecor(text).text.replace(/\s+/g, ' ').trim();
 }
 
 /** 归一结果记账（WeakMap 按 entry 引用）：attachDeliveries 每拍对每条 user 正文
@@ -43,6 +37,9 @@ function claims(entryNormalized: string, rowText: string, rowPaths: readonly str
   const a = entryNormalized;
   const b = normalizeText(rowText);
   if (a === b) return true;
+  // 宿主把多行 chunk 用空串拼接时折叠空白对不上，去尽空白再比一次（同服务端）。
+  const aCompact = a.replace(/\s+/g, '');
+  if (aCompact && aCompact === b.replace(/\s+/g, '')) return true;
   if (rowPaths.length === 0) return false;
   const drop = (s: string): string =>
     s

@@ -485,6 +485,7 @@ Web Push 细节：
 - **live 事件窗口按已加载对话范围与旁白时刻对齐（2026-12-23 / 2026-12-26）**：对话页按开/闭轮事件分页，工具调用/子 agent 事件密度高得多，固定条数窗口（`LIVE_HISTORY_FETCH=200`）只够覆盖对话页尾部，会把页内子 agent 叠层漏掉；`use-conv-thread` 用 `oldestConversationEventId` 取已加载最旧对话事件 id，经 `fetchEventsAfter` 补齐其后的全部 `LIVE_EVENT_TYPES`（分页拉全），向上翻页使最旧 id 变小时只补新增区间（`liveCoverageRef`）；转录旁白全量展示且没有 eventId、时刻可早于最旧已加载对话事件，另按 `oldestConversationAt` 经 `fetchLiveBefore` 从已加载最旧 live 条目往前补齐到最旧非 live 条目时刻；`syncLive` 固定窗口保留作增量/重连对账。
 - **过程输出叠层分组（2026-12-24）**：`stackUnitsOf` 中子 agent 条目（`agent:<id>` / `agent-reply:<id>`）只归自己的桶、**不重置主 agent 的 `main` 桶**——子 agent 与主 agent 交替输出时各自跨交替累加，主 agent 的工具调用若中间没有穿插主 agent 自己的其他类型输出，仍并进同一叠；主 agent 自己的 narration/live 等其他类型才断组另起气泡。
 - **路径 chip 的引用形态**：`remarkPaths` 除裸路径 / 包成行内 code 的路径 / 纯路径围栏外，也认标准 markdown 链接 `[label](path)`（相对/绝对/`file://`/`%20` 编码/`#L行号`）与 wiki 链接 `[[path]]`、`[[path|alias]]`；md 态保原文，rich 态统一出 `PathChip`，外链、锚点、普通链接文字与无路径的 wiki 链接不误映射。
+- **投递行时间线落位与 prompt 标记清理（2026-12-26）**：未认领投递行（已发出 / 在飞 / 失败 / 暂停）按 `at` 与渲染单元归并插入气泡顺序（连续投递行仍同框、多选态不摆，唯一实现 `interleaveOutbox`），不再一律挂尾巴；`stripPromptDecor` / `normalizePromptText` 剥宿主 `<pasted_content>` 折叠标记与终端 ANSI 转义再显示 / 比对（正文保留），避免用户气泡露出标记、长粘贴消息回执与认领失配。
 - `types` 为空（无闭轮事件的 harness）即无对话面。
 
 **气泡折叠（两侧同规）**：回复（左）与发送（右）的正文气泡都按「只展开最新那条、更早的收成三行并底部渐隐」收纳（两侧各认各的最新，`newestAssistantKey` / `newestUserKey`）；**收/展只有底部居中那枚箭头一个入口**——正文一概不接点击，拖选复制不会被顺手收掉气泡，箭头也不做上下浮动之类的常驻动效（慢机上白烧每帧合成）；唯一实现 `SessionMessages` 的 `Collapsible`——量过 `scrollHeight` **超过六行**才给渐隐与箭头（短回复不收，收起来只多一次点击），多选态里箭头不渲染、点击仍归勾选。发送气泡的带图分段与命令回显两支不收（前者收了把图藏进渐隐，后者的 `<pre>` 自己封顶）。

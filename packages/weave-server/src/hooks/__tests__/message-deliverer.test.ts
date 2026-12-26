@@ -1904,6 +1904,29 @@ describe('MessageDeliverer 裁决表', () => {
     expect(deliverer.getMessage(id)).toMatchObject({ acked: true, ackedEventId: 890 });
   });
 
+  it('回执比对：投递行带终端 ANSI 颜色码、宿主原文已剥 → 归一剥 ANSI 后再比', async () => {
+    pushEvent(SESSION_ID, 'Stop');
+    const { surface } = relaySurface();
+    const deliverer = new MessageDeliverer(
+      makeDeps({ spawnImpl: createFakeSpawn().spawnImpl, surfaceFor: () => surface, bin: 'fake-relay' }),
+    );
+    const body = '2026-12-26T12:20:38.1232617Z \u001b[36;1mnpx tsc -b\u001b[0m\nshell: /usr/bin/bash -e {0}';
+    const result = await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: body,
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+    });
+    const id = (result as { messageId: string }).messageId;
+    deliverer.onSessionPrompt(
+      SESSION_ID,
+      `<pasted_content id="8589">\n${body.replace(/\u001b\[[0-9;]*m/g, '')}\n</pasted_content id="8589">`,
+      891,
+    );
+    expect(deliverer.getMessage(id)).toMatchObject({ acked: true, ackedEventId: 891 });
+  });
+
   it('一条 UPS 核销多条在途：宿主把连着发的两次合成一次提交，不能只认第一条', async () => {
     db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
     const sendText = vi.fn().mockResolvedValue(undefined);

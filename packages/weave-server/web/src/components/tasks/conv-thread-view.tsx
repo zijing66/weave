@@ -1,5 +1,5 @@
 import type React from 'react';
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
@@ -16,7 +16,7 @@ import { ConvGateContext, ConvRowGate, createConvGateStore } from './conv-row-ga
 import { ConvLoadingTip } from './conv-loading-tip';
 import { ConvAssistantBubble } from './conv-assistant-bubble';
 import { ConvUserBubble } from './conv-user-bubble';
-import { ConvOutbox } from './conv-outbox';
+import { ConvOutbox, interleaveOutbox } from './conv-outbox';
 import { ConvStatusStrip } from './conv-status-strip';
 import { MarqueeText } from './conv-widgets';
 
@@ -427,6 +427,11 @@ export function ConvThreadView({
     if (gatesReady) setGateWaitDone(true);
   }, [cacheReady, gatesReady]);
   const masked = !cacheReady || (!gateWaitDone && !gatesReady);
+  const timeline = useMemo(
+    () => interleaveOutbox(convUnitsList, outbox, selecting),
+    [convUnitsList, outbox, selecting],
+  );
+  const firstOutboxKey = timeline.find((item) => item.kind === 'outbox')?.key;
   return (
     <div
       className={cn(
@@ -562,7 +567,22 @@ export function ConvThreadView({
                 {t('tasks.convFilterEmpty')}
               </p>
             )}
-            {convUnitsList.map((unit, ui) => {
+            {timeline.map((item) => {
+              if (item.kind === 'outbox') {
+                return (
+                  <ConvOutbox
+                    key={item.key}
+                    outbox={item.rows}
+                    answerPending={answerPending && item.key === firstOutboxKey}
+                    bashQueueIds={bashQueueIds}
+                    openQueued={openQueued}
+                    setOpenQueued={setOpenQueued}
+                    now={now}
+                    queueActions={queueActions}
+                  />
+                );
+              }
+              const unit = item.unit;
               const key =
                 unit.kind === 'entry'
                   ? unit.entry.key
@@ -573,7 +593,7 @@ export function ConvThreadView({
                 <ConvUnitRow
                   key={key}
                   unit={unit}
-                  eager={ui >= eagerFrom}
+                  eager={item.unitIndex >= eagerFrom}
                   sessionId={sessionId}
                   projectId={projectId}
                   harness={harness}
@@ -598,17 +618,6 @@ export function ConvThreadView({
                 />
               );
             })}
-            {!selecting && (
-              <ConvOutbox
-                outbox={outbox}
-                answerPending={answerPending}
-                bashQueueIds={bashQueueIds}
-                openQueued={openQueued}
-                setOpenQueued={setOpenQueued}
-                now={now}
-                queueActions={queueActions}
-              />
-            )}
           </>
         )}
         </div>

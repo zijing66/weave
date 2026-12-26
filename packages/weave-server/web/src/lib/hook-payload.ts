@@ -127,6 +127,15 @@ const FROM_NAME = /from-name="([^"]*)"/;
 /** 中继载荷首行的单向注记（mirror 同上 `ONE_WAY_NOTE`：手动面无接收方会话，故带注记）。 */
 const ONE_WAY_NOTE = /^\[weave one-way injection — no reply is expected[^\]]*\]\s*/;
 
+/** Claude Code 给超长粘贴段裹的折叠标记（开闭标签可带 id）；以及终端粘贴残留的 ANSI 转义。 */
+const PASTED_CONTENT_TAG = /<\/?pasted_content[^>]*>/g;
+const ANSI_ESCAPE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\))/g;
+
+/** 文本展示/比对用的清理：去宿主折叠标记与终端 ANSI 控制序列（内容原样保留）。 */
+export function stripPromptMarkup(text: string): string {
+  return text.replace(PASTED_CONTENT_TAG, '').replace(ANSI_ESCAPE, '');
+}
+
 /** prompt 原文剥掉运输装饰后的样子（气泡该显示的正文 + 它是谁发的）。 */
 export interface PromptDecor {
   text: string;
@@ -139,7 +148,8 @@ export interface PromptDecor {
 /**
  * 会话转录里的 prompt 原文 → 正文 + 来源：运输装饰（直投的来源标记、中继的 CC
  * 壳与壳内单向注记）不是内容，气泡里不该看见——它们也是「投递行认领不到自己
- * 的那条转录、同一条消息显示两遍」的成因。
+ * 的那条转录、同一条消息显示两遍」的成因。宿主折叠标记与 ANSI 控制序列只剥标记，
+ * 正文保留（否则气泡里会露出 `</pasted_content id="…">`）。
  */
 export function stripPromptDecor(raw: string): PromptDecor {
   let out = raw.startsWith(WEAVE_MARKER) ? raw.slice(WEAVE_MARKER.length) : raw;
@@ -150,7 +160,7 @@ export function stripPromptDecor(raw: string): PromptDecor {
     out = wrap[2];
     out = out.startsWith('\n') ? out.slice(1) : out;
   }
-  out = out.replace(ONE_WAY_NOTE, '');
+  out = stripPromptMarkup(out.replace(ONE_WAY_NOTE, ''));
   return { text: out.trim(), fromWeave: fromMarker || fromName === WEAVE_SENDER, fromName };
 }
 

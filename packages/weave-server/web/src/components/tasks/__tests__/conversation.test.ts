@@ -56,6 +56,7 @@ import {
 } from '../draft-editor';
 import { imageMarkerSegments, pipePathSegments } from '../conv-model';
 import { convUnits, stackUnitsOf } from '../conv-stack';
+import { interleaveOutbox } from '../conv-outbox';
 import { attachedFilesFrom } from '../attach';
 import { exportConversationText, exportConversationMarkdown, exportStamp } from '../conv-export';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
@@ -300,6 +301,20 @@ describe('attachDeliveries', () => {
     expect(outbox).toEqual([]);
   });
 
+  it('③c 终端粘贴的 ANSI 颜色码只在投递行里（宿主已剥）→ 归一剥 ANSI 后认领，气泡也不露标记', () => {
+    const ups = event(9, 'UserPromptSubmit', {
+      prompt: '\n\n<pasted_content id="8589">\n开始修复：\n```\n\u001b[36;1mRun tsc\u001b[0m\n```\n</pasted_content id="8589">\n',
+    });
+    const entries = conversationOf([ups], claude);
+    expect(entries[0]!.text).toBe('开始修复：\n```\nRun tsc\n```');
+    const { thread, outbox } = attachDeliveries(
+      entries,
+      [delivery({ id: 'm9', text: '开始修复：\n```\n\u001b[36;1mRun tsc\u001b[0m\n```', at: at(10), status: 'delivered' })],
+    );
+    expect(thread.map((e) => e.pipe?.id ?? e.key)).toEqual(['m9']);
+    expect(outbox).toEqual([]);
+  });
+
   it('⑦ 已执行的内建命令（无认领事件）：后继 prompt 一来就退场，还没有后继时保留', () => {
     const cmd = delivery({
       id: 'm-cmd',
@@ -393,6 +408,29 @@ describe('attachDeliveries', () => {
     ];
     const entry: ConvEntry = { ...userEntry, eventId: 7, text: '第一句\n第二句' };
     expect(attachDeliveries([entry], rows).outbox).toEqual([]);
+  });
+});
+
+describe('interleaveOutbox（未认领投递行按气泡顺序落位）', () => {
+  const units = stackUnitsOf([
+    { key: 'e10', eventId: 10, role: 'user', at: at(10), text: '问' },
+    { key: 'e30', eventId: 30, role: 'assistant', at: at(30), text: '答' },
+  ]);
+  const shape = (items: ReturnType<typeof interleaveOutbox>) =>
+    items.map((it) => (it.kind === 'unit' ? `u:${it.unitIndex}` : `o:${it.rows.map((r) => r.id).join(',')}`));
+
+  it('已发出行插在自己的时刻，不压在系统输出之后；连续投递行仍同框', () => {
+    const rows = [
+      delivery({ id: 'm20', text: '问', at: at(20), status: 'delivered' }),
+      delivery({ id: 'm21', text: '追', at: at(21), status: 'delivered' }),
+      delivery({ id: 'm40', text: '后', at: at(40), status: 'delivered' }),
+    ];
+    expect(shape(interleaveOutbox(units, rows))).toEqual(['u:0', 'o:m20,m21', 'u:1', 'o:m40']);
+  });
+
+  it('多选态不摆投递行', () => {
+    const rows = [delivery({ id: 'm20', text: '问', at: at(20), status: 'delivered' })];
+    expect(shape(interleaveOutbox(units, rows, true))).toEqual(['u:0', 'u:1']);
   });
 });
 
