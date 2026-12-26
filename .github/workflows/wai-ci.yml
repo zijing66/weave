@@ -29,7 +29,7 @@ jobs:
       - run: npx tsc -p packages/weave-harness/tsconfig.json --noEmit
       - run: npx tsc -p packages/weave-server/tsconfig.json --noEmit
       - run: npx tsc -p packages/weave-server/web/tsconfig.json --noEmit
-      - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-*.test.ts
+      - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-cli src/__tests__/architecture-providers-cli.test.ts
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-provider-typescript
       - run: node --test scripts/pack-weave.test.mjs scripts/wai-bench-diff.test.mjs
