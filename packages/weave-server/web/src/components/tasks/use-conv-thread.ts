@@ -42,6 +42,7 @@ import {
   CONV_HISTORY_TIMEOUT_MS,
   CONV_NETWORK_TIMEOUT_MS,
   CONV_PAGE,
+  NARRATION_PAGE,
   convKeys,
   LIVE_HISTORY_FETCH,
   LIVE_PAGE,
@@ -53,8 +54,8 @@ import {
   useConvRecapQuery,
   useConvNewestQuery,
   useConvWatermarkQuery,
-  fetchEventsAfter,
-  fetchLiveBefore,
+  fetchEventsAfterWindow,
+  fetchLiveBeforeWindow,
   withTimeout,
 } from './conv-thread-queries';
 import { useConvScroll } from './conv-thread-scroll';
@@ -123,6 +124,13 @@ export function useConvThread(deps: {
     from: null,
     atMs: null,
   });
+  const narrationCursorRef = useRef<{
+    sessionId: string;
+    generation: number | null;
+    beforeSeq: number | null;
+  }>({ sessionId: '', generation: null, beforeSeq: null });
+  const narrationResetRef = useRef(false);
+  const rewindsSigRef = useRef<{ sessionId: string; sig: string }>({ sessionId: '', sig: '' });
   /** live 历史首次对账落定（成功或失败）。 */
   const [liveSettledFor, setLiveSettledFor] = useState<string | null>(null);
   const sessionKeyRef = useRef(sessionId);
@@ -136,6 +144,9 @@ export function useConvThread(deps: {
     setLiveSettledFor(null);
     liveMoreRef.current = false;
     liveCoverageRef.current = { sessionId, from: null, atMs: null };
+    narrationCursorRef.current = { sessionId, generation: null, beforeSeq: null };
+    narrationResetRef.current = false;
+    rewindsSigRef.current = { sessionId, sig: '' };
   }
   const cacheSettled = cacheSettledFor === sessionId;
   const renderReady = revealedFor === sessionId;
@@ -198,8 +209,11 @@ export function useConvThread(deps: {
     setError(null);
     if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
     setEntries((prev) => {
-      if (data.page.length === 0) return prev ?? [];
-      return mergeCatchupPage(prev ?? [], data.page);
+      const base = data.resetWindow
+        ? (prev ?? []).filter((e) => e.eventId === undefined || e.live === true)
+        : (prev ?? []);
+      if (data.page.length === 0) return data.resetWindow ? base : (prev ?? []);
+      return mergeCatchupPage(base, data.page);
     });
   }, [catchupQuery.data]);
   useEffect(() => {
@@ -241,6 +255,7 @@ export function useConvThread(deps: {
    *  页里的工具调用/子 agent 事件（live 事件比开闭轮密得多），按最旧对话事件 id
    *  补齐缺口；向上翻页加载更早对话页时只补新增的那段区间。 */
   const oldestConvId = useMemo(() => oldestConversationEventId(entries ?? []), [entries]);
+  const oldestLiveId = useMemo(() => oldestLiveEventId(entries ?? []), [entries]);
   useEffect(() => {
     if (oldestConvId === undefined) return;
     if (liveCoverageRef.current.sessionId !== sessionId) {
@@ -248,12 +263,12 @@ export function useConvThread(deps: {
     }
     const coveredFrom = liveCoverageRef.current.from;
     if (coveredFrom !== null && oldestConvId >= coveredFrom) return;
-    const beforeId = coveredFrom ?? oldestLiveEventId(entries ?? []);
+    const beforeId = coveredFrom ?? oldestLiveId;
     const t = withTimeout(undefined, CONV_NETWORK_TIMEOUT_MS);
     let cancelled = false;
     void (async () => {
       try {
-        const rows = await fetchEventsAfter(
+        const { events: rows, complete } = await fetchEventsAfterWindow(
           projectId,
           sessionId,
           [...LIVE_EVENT_TYPES],
@@ -265,12 +280,14 @@ export function useConvThread(deps: {
         if (cancelled || sessionRef.current !== sessionId) return;
         const live = liveEntriesOf(rows);
         if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
-        const prev = liveCoverageRef.current;
-        liveCoverageRef.current = {
-          sessionId,
-          from: oldestConvId,
-          atMs: prev.sessionId === sessionId ? prev.atMs : null,
-        };
+        if (complete) {
+          const prev = liveCoverageRef.current;
+          liveCoverageRef.current = {
+            sessionId,
+            from: oldestConvId,
+            atMs: prev.sessionId === sessionId ? prev.atMs : null,
+          };
+        }
       } catch {
         // 装饰面，不挡对话；下次翻页/重连再补
       } finally {
@@ -295,20 +312,29 @@ export function useConvThread(deps: {
     }
     const coveredAt = liveCoverageRef.current.atMs;
     if (coveredAt !== null && coveredAt <= minAtMs) return;
-    const beforeId = oldestLiveEventId(entries ?? []);
+    const beforeId = oldestLiveId;
     const t = withTimeout(undefined, CONV_HISTORY_TIMEOUT_MS);
     let cancelled = false;
     void (async () => {
       try {
-        const rows = await fetchLiveBefore(projectId, sessionId, beforeId, minAtMs, t.signal, LIVE_PAGE);
+        const { events: rows, complete } = await fetchLiveBeforeWindow(
+          projectId,
+          sessionId,
+          beforeId,
+          minAtMs,
+          t.signal,
+          LIVE_PAGE,
+        );
         if (cancelled || sessionRef.current !== sessionId) return;
         const live = liveEntriesOf(rows);
         if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
-        liveCoverageRef.current = {
-          sessionId,
-          from: liveCoverageRef.current.from,
-          atMs: minAtMs,
-        };
+        if (complete) {
+          liveCoverageRef.current = {
+            sessionId,
+            from: liveCoverageRef.current.from,
+            atMs: minAtMs,
+          };
+        }
       } catch {
         // 装饰面，不挡对话；下次翻页/重连再补
       } finally {
@@ -392,9 +418,12 @@ export function useConvThread(deps: {
     if (!data) return;
     if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
     setEntries((prev) => {
+      const base = data.resetWindow
+        ? (prev ?? []).filter((e) => e.eventId === undefined || e.live === true)
+        : (prev ?? []);
       // 增量返回空 = 水位线之后没有新内容：原样保留现有条目
-      if (data.page.length === 0) return prev ?? [];
-      return mergeNewestPage(prev ?? [], data.page);
+      if (data.page.length === 0) return data.resetWindow ? base : (prev ?? []);
+      return mergeNewestPage(base, data.page);
     });
     setError(null);
   }, [newestQuery.data]);
@@ -410,8 +439,39 @@ export function useConvThread(deps: {
     if (messages) setError(null);
   }, [messages]);
   useEffect(() => {
-    if (narrationQuery.segs) mergeNarration(narrationQuery.segs, true);
-  }, [narrationQuery.segs, mergeNarration]);
+    const data = narrationQuery.data;
+    const segs = data?.narration;
+    if (!data || !segs) return;
+    const cur = narrationCursorRef.current;
+    const first = cur.sessionId !== sessionId;
+    const generationChanged =
+      !first && cur.generation !== null && data.generation !== null && cur.generation !== data.generation;
+    const reset = data.reset || first || generationChanged || narrationResetRef.current;
+    narrationResetRef.current = false;
+    if (reset) {
+      mergeNarration(segs, true);
+      narrationCursorRef.current = {
+        sessionId,
+        generation: data.generation,
+        beforeSeq: data.hasMore ? data.nextBeforeSeq : null,
+      };
+    } else {
+      mergeNarration(segs, false);
+    }
+  }, [narrationQuery.data, mergeNarration, sessionId]);
+
+  useEffect(() => {
+    const sig = JSON.stringify(aux.rewinds ?? []);
+    const prev = rewindsSigRef.current;
+    if (prev.sessionId !== sessionId) {
+      rewindsSigRef.current = { sessionId, sig };
+      return;
+    }
+    if (sig === prev.sig) return;
+    rewindsSigRef.current = { sessionId, sig };
+    narrationResetRef.current = true;
+    void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
+  }, [aux.rewinds, queryClient, sessionId]);
   // 揭幕闸：缓存读完结案 + 水位线已知 + 缓存到水位线的补齐落定（成功或失败）+
   // 历史派生面（旁白/命令回显/回退/计划/作答回显；widget 晚到不挡揭幕）与 live 历史首次落位后
   // 连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（气泡已激活渲染）。
@@ -765,27 +825,53 @@ export function useConvThread(deps: {
     setLoadingEarlier(true);
     try {
       const liveCursor = oldestLiveEventId(entries ?? []) ?? oldest;
-      const [events, liveRows] = await Promise.all([
+      const narCursor = narrationCursorRef.current;
+      const narrationPromise =
+        narCursor.sessionId === sessionId && narCursor.beforeSeq !== null
+          ? api.sessionNarrationPage(
+              sessionId,
+              {
+                limit: NARRATION_PAGE,
+                beforeSeq: narCursor.beforeSeq,
+                ...(narCursor.generation !== null ? { generation: narCursor.generation } : {}),
+              },
+            )
+          : Promise.resolve(null);
+      const [events, liveRows, narrationPage] = await Promise.all([
         api.listSessionHooks(projectId, sessionId, CONV_PAGE, oldest, convTypes),
         api.listSessionHooks(projectId, sessionId, LIVE_PAGE, liveCursor, LIVE_EVENT_TYPES),
+        narrationPromise,
       ]);
       liveMoreRef.current = liveRows.length >= LIVE_PAGE;
       setHeadDone(events.length < CONV_PAGE && !liveMoreRef.current);
       const older = conversationOf(events, lifecycle, compaction);
       const olderLive = liveEntriesOf(liveRows);
-      if (older.length > 0 || olderLive.length > 0) {
+      const olderNarration = narrationPage?.narration ?? null;
+      if (older.length > 0 || olderLive.length > 0 || (olderNarration && olderNarration.length > 0)) {
         // 视口锚：翻页那拍视口顶压着的那条气泡（含它到容器顶的偏移）。插入历史后
         // 按锚恢复原位（见 pageAnchor 的 layout effect），异步撑高期间反复重放。
         capturePageAnchor();
         // 按 key 去重合并：翻页与 SSE 增量竞态时同一条目会两路各到一份，
         // 不去重就是「历史里冒出重复气泡、中间还夹着断档」的观感。
         setEntries((prev) => {
-          const base = prev ?? [];
+          let base = prev ?? [];
           const seen = new Set(base.map((e) => e.key));
           const fresh = stampArrived(older).filter((e) => !seen.has(e.key));
-          const next = fresh.length > 0 ? [...fresh, ...base] : base;
-          return olderLive.length > 0 ? insertLiveEntries(next, olderLive) : next;
+          if (fresh.length > 0) base = [...fresh, ...base];
+          if (olderNarration && olderNarration.length > 0) {
+            base = narrationPage?.reset
+              ? reconcileNarrationSegs(base, olderNarration)
+              : insertNarrationSegs(base, olderNarration);
+          }
+          return olderLive.length > 0 ? insertLiveEntries(base, olderLive) : base;
         });
+      }
+      if (narrationPage) {
+        narrationCursorRef.current = {
+          sessionId,
+          generation: narrationPage.generation,
+          beforeSeq: narrationPage.hasMore ? narrationPage.nextBeforeSeq : null,
+        };
       }
     } catch (e) {
       fail(e);

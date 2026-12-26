@@ -135,6 +135,9 @@ export interface NarrationSeg {
   promptIndex?: number;
   turnIndex?: number;
   tokens?: { in: number; out: number };
+  key?: string;
+  seq?: number;
+  generation?: number;
 }
 
 /** 一枚内嵌 widget 的渲染绑定（server 派生；widget=null = 工具本无 App 界面，不摆）。 */

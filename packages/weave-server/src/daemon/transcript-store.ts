@@ -8,36 +8,23 @@ import type {
   RewindMark,
   RewindPoint,
   SessionRecap,
-  TranscriptProjector as HarnessProjector,
   WidgetCallRow,
 } from '@weavecode/harness';
 import {
+  fileIdentityOf,
+  IngestConflictError,
   ingestTranscriptFile,
   openTranscriptStore,
   type FactRow,
-  type TranscriptProjector as StoreProjector,
   type TranscriptStore,
 } from '@weavecode/transcript-store';
 import { getTranscriptStorePath } from '../db/paths.js';
 import { DEFAULT_EVENT_RETENTION_DAYS, readDaemonSettingsSync } from './settings.js';
-
-function asStoreProjector(projector: HarnessProjector): StoreProjector {
-  const adapter: StoreProjector = {
-    get seq() {
-      return projector.seq;
-    },
-    feed(line, out) {
-      projector.feed(line, out);
-    },
-    serialize() {
-      return projector.serialize();
-    },
-  };
-  if (projector.restore) {
-    adapter.restore = (state) => projector.restore!(state);
-  }
-  return adapter;
-}
+import {
+  asStoreProjector,
+  startTranscriptIngestWorker,
+  type TranscriptIngestWorker,
+} from './transcript-ingest-worker.js';
 
 function payloadOf(row: FactRow): Record<string, unknown> {
   return row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)
@@ -55,12 +42,15 @@ function mapRecap(row: FactRow): SessionRecap {
   return recap;
 }
 
-function mapNarration(row: FactRow): NarrationText {
+function mapNarration(row: FactRow, generation?: number): NarrationText {
   const p = payloadOf(row);
   const out: NarrationText = {
     at: row.at,
     text: typeof p.text === 'string' ? p.text : '',
+    key: row.key,
+    seq: row.seq,
   };
+  if (generation !== undefined) out.generation = generation;
   if (typeof p.uuid === 'string') out.uuid = p.uuid;
   if (typeof p.promptIndex === 'number') out.promptIndex = p.promptIndex;
   if (typeof p.turnIndex === 'number') out.turnIndex = p.turnIndex;
@@ -166,20 +156,43 @@ function mapPromptOrigins(rows: FactRow[]): PromptOriginSet[] {
 export class TranscriptStoreService {
   private readonly store: TranscriptStore;
   private readonly harnesses: HarnessRegistry;
-  private readonly inflight = new Map<string, Promise<void>>();
+  private readonly worker: TranscriptIngestWorker | null;
+  private workerFailed = false;
+  private readonly ingestInflight = new Map<string, Promise<boolean>>();
+  private readonly deleteTail = new Map<string, Promise<void>>();
+  private closePromise: Promise<void> | null = null;
   private lastPruneDay = -1;
 
-  constructor(options: { harnesses: HarnessRegistry; dbPath?: string }) {
+  constructor(options: { harnesses: HarnessRegistry; dbPath?: string; ingestWorker?: boolean }) {
     this.harnesses = options.harnesses;
-    this.store = openTranscriptStore(options.dbPath ?? getTranscriptStorePath(), {
-      synchronous: 'off',
-    });
+    const dbPath = options.dbPath ?? getTranscriptStorePath();
+    this.store = openTranscriptStore(dbPath, { synchronous: 'off' });
+    const useWorker =
+      options.ingestWorker ??
+      (dbPath !== ':memory:' && process.env.WEAVE_TRANSCRIPT_INGEST_WORKERS !== '0');
+    if (useWorker && dbPath !== ':memory:') {
+      try {
+        this.worker = startTranscriptIngestWorker(dbPath);
+      } catch {
+        this.worker = null;
+      }
+    } else {
+      this.worker = null;
+    }
+  }
+
+  supports(harness: Harness): boolean {
+    return Boolean(this.harnesses.get(harness)?.transcriptProjector);
   }
 
   private retentionCutoff(day: number): string {
     const retentionDays =
       readDaemonSettingsSync().events?.retentionDays ?? DEFAULT_EVENT_RETENTION_DAYS;
     return new Date((day - retentionDays) * 86_400_000).toISOString();
+  }
+
+  private todayCutoff(): string {
+    return this.retentionCutoff(Math.floor(Date.now() / 86_400_000));
   }
 
   resetPrune(): void {
@@ -190,8 +203,14 @@ export class TranscriptStoreService {
   pruneExpired(): number {
     const day = Math.floor(Date.now() / 86_400_000);
     if (day === this.lastPruneDay) return 0;
+    const cutoff = this.retentionCutoff(day);
+    if (this.worker && !this.workerFailed) {
+      this.worker.pruneBefore(cutoff);
+      this.lastPruneDay = day;
+      return 0;
+    }
     try {
-      const removed = this.store.pruneBefore(this.retentionCutoff(day));
+      const removed = this.store.pruneBefore(cutoff);
       this.lastPruneDay = day;
       return removed.facts + removed.events;
     } catch {
@@ -199,18 +218,21 @@ export class TranscriptStoreService {
     }
   }
 
-  private serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.inflight.get(key) ?? Promise.resolve();
-    const run = prev.then(fn, fn);
-    const tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.inflight.set(key, tail);
-    void tail.finally(() => {
-      if (this.inflight.get(key) === tail) this.inflight.delete(key);
-    });
-    return run;
+  private isFreshSource(sessionId: string, harness: Harness, transcriptPath: string): boolean {
+    const source = this.store.getSource(sessionId, transcriptPath);
+    if (!source || source.harness !== harness) return false;
+    if (source.projectorState === null || source.projectorState === undefined) return false;
+    try {
+      const stat = statSync(transcriptPath);
+      return (
+        source.ingestedOffset === stat.size &&
+        source.fileIdentity === fileIdentityOf(stat) &&
+        source.sourceMtimeMs !== null &&
+        source.sourceMtimeMs === stat.mtimeMs
+      );
+    } catch {
+      return false;
+    }
   }
 
   private async ensureIngested(
@@ -221,34 +243,76 @@ export class TranscriptStoreService {
     if (!transcriptPath) return false;
     const surface = this.harnesses.get(harness)?.transcriptProjector;
     if (!surface) return false;
-    return this.serialize(sessionId, async () => {
-      try {
-        const sources = this.store.listSources(sessionId);
-        if (sources.some((s) => s.sourceKey !== transcriptPath)) {
-          this.store.deleteScope(sessionId);
-        }
-        const ingested = await ingestTranscriptFile(this.store, {
-          scopeId: sessionId,
-          sourceKey: transcriptPath,
-          harness,
-          filePath: transcriptPath,
-          factory: () => asStoreProjector(surface.createProjector()),
-        });
-        if (ingested.rebuilt) {
-          try {
-            this.store.pruneBefore(
-              this.retentionCutoff(Math.floor(Date.now() / 86_400_000)),
-              sessionId,
-            );
-          } catch {
-            /* 缓存可重建：清理失败不拦查询 */
-          }
-        }
-        return true;
-      } catch {
-        return false;
-      }
+    const existing = this.ingestInflight.get(sessionId);
+    if (existing) return existing;
+    const run = this.runEnsure(sessionId, harness, transcriptPath).finally(() => {
+      if (this.ingestInflight.get(sessionId) === run) this.ingestInflight.delete(sessionId);
     });
+    this.ingestInflight.set(sessionId, run);
+    return run;
+  }
+
+  private async runEnsure(
+    sessionId: string,
+    harness: Harness,
+    transcriptPath: string,
+  ): Promise<boolean> {
+    const pendingDelete = this.deleteTail.get(sessionId);
+    if (pendingDelete) await pendingDelete;
+    if (this.worker && !this.workerFailed) {
+      try {
+        return await this.worker.ingest({
+          sessionId,
+          harness,
+          transcriptPath,
+          pruneBeforeIso: this.todayCutoff(),
+        });
+      } catch {
+        this.workerFailed = true;
+      }
+    }
+    return this.ensureInline(sessionId, harness, transcriptPath);
+  }
+
+  private async ensureInline(
+    sessionId: string,
+    harness: Harness,
+    transcriptPath: string,
+  ): Promise<boolean> {
+    const surface = this.harnesses.get(harness)?.transcriptProjector;
+    if (!surface) return false;
+    try {
+      if (this.isFreshSource(sessionId, harness, transcriptPath)) return true;
+      const sources = this.store.listSources(sessionId);
+      if (sources.some((s) => s.sourceKey !== transcriptPath)) {
+        this.store.deleteScope(sessionId);
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const ingested = await ingestTranscriptFile(this.store, {
+            scopeId: sessionId,
+            sourceKey: transcriptPath,
+            harness,
+            filePath: transcriptPath,
+            factory: () => asStoreProjector(surface.createProjector()),
+          });
+          if (ingested.rebuilt) {
+            try {
+              this.store.pruneBefore(this.todayCutoff(), sessionId);
+            } catch {
+              /* 缓存可重建：清理失败不拦查询 */
+            }
+          }
+          return true;
+        } catch (err) {
+          if (err instanceof IngestConflictError && attempt === 0) continue;
+          throw err;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   async narration(
@@ -263,6 +327,64 @@ export class TranscriptStoreService {
         .map(mapNarration);
     } catch {
       return null;
+    }
+  }
+
+  async narrationPage(
+    sessionId: string,
+    harness: Harness,
+    transcriptPath: string | null,
+    opts: { limit: number; beforeSeq?: number; generation?: number },
+  ): Promise<{
+    supported: true;
+    narration: NarrationText[] | null;
+    hasMore: boolean;
+    nextBeforeSeq: number | null;
+    generation: number | null;
+    reset: boolean;
+  }> {
+    if (!(await this.ensureIngested(sessionId, harness, transcriptPath))) {
+      return {
+        supported: true,
+        narration: null,
+        hasMore: false,
+        nextBeforeSeq: null,
+        generation: null,
+        reset: false,
+      };
+    }
+    try {
+      const snap = this.store.getSnapshot(sessionId);
+      const reset = opts.generation !== undefined && opts.generation !== snap.generation;
+      const limit = Math.max(1, Math.min(500, Math.floor(opts.limit)));
+      const rows = this.store.readFacts({
+        scopeId: sessionId,
+        kinds: ['narration'],
+        orderBy: 'seq',
+        orderDir: 'desc',
+        ...(!reset && opts.beforeSeq !== undefined ? { beforeSeq: opts.beforeSeq } : {}),
+        limit: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const page = rows.slice(0, limit).reverse();
+      const narration = page.map((row) => mapNarration(row, snap.generation));
+      return {
+        supported: true,
+        narration,
+        hasMore,
+        nextBeforeSeq: hasMore ? (page[0]?.seq ?? null) : null,
+        generation: snap.generation,
+        reset,
+      };
+    } catch {
+      return {
+        supported: true,
+        narration: null,
+        hasMore: false,
+        nextBeforeSeq: null,
+        generation: null,
+        reset: false,
+      };
     }
   }
 
@@ -350,18 +472,8 @@ export class TranscriptStoreService {
   ): Promise<PromptOriginSet[] | null> {
     if (opts?.wait === false) {
       if (!transcriptPath) return null;
-      const source = this.store
-        .listSources(sessionId)
-        .find((s) => s.sourceKey === transcriptPath && s.harness === harness);
-      let fresh = false;
-      if (source) {
-        try {
-          fresh = statSync(transcriptPath).size === source.ingestedOffset;
-        } catch {
-          fresh = false;
-        }
-      }
-      if (!fresh && !this.inflight.has(sessionId)) {
+      const fresh = this.isFreshSource(sessionId, harness, transcriptPath);
+      if (!fresh && !this.ingestInflight.has(sessionId)) {
         void this.ensureIngested(sessionId, harness, transcriptPath);
       }
       if (!fresh) return null;
@@ -384,6 +496,12 @@ export class TranscriptStoreService {
   }
 
   deleteScope(sessionId: string): void {
+    const prev = this.ingestInflight.get(sessionId);
+    this.ingestInflight.delete(sessionId);
+    if (this.worker && !this.workerFailed) {
+      this.worker.deleteScope(sessionId);
+      return;
+    }
     const remove = (): void => {
       try {
         this.store.deleteScope(sessionId);
@@ -391,19 +509,25 @@ export class TranscriptStoreService {
         /* 缓存可重建：删失败不拦会话清理 */
       }
     };
-    const prev = this.inflight.get(sessionId);
-    if (!prev) {
+    const pending = this.deleteTail.get(sessionId);
+    if (!prev && !pending) {
       remove();
       return;
     }
-    const tail = prev.then(remove, remove);
-    this.inflight.set(sessionId, tail);
-    void tail.finally(() => {
-      if (this.inflight.get(sessionId) === tail) this.inflight.delete(sessionId);
+    const base = pending ?? Promise.resolve();
+    const waitPrev = prev ? (prev.then(() => undefined, () => undefined) as Promise<void>) : Promise.resolve();
+    const run = Promise.all([base, waitPrev]).then(remove, remove);
+    this.deleteTail.set(sessionId, run);
+    void run.finally(() => {
+      if (this.deleteTail.get(sessionId) === run) this.deleteTail.delete(sessionId);
     });
   }
 
   pruneOrphans(validSessionIds: ReadonlySet<string>): number {
+    if (this.worker && !this.workerFailed) {
+      this.worker.pruneOrphans([...validSessionIds]);
+      return 0;
+    }
     let removed = 0;
     const scopes = new Set(this.store.listSources().map((source) => source.scopeId));
     for (const scopeId of scopes) {
@@ -418,7 +542,18 @@ export class TranscriptStoreService {
     return this.store.stats();
   }
 
-  close(): void {
-    this.store.close();
+  close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    const done = (): void => {
+      try {
+        this.store.close();
+      } catch {
+        /* already closed */
+      }
+    };
+    this.closePromise = this.worker
+      ? this.worker.close().then(done, done)
+      : (done(), Promise.resolve());
+    return this.closePromise;
   }
 }

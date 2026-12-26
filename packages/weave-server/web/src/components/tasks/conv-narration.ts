@@ -48,12 +48,56 @@ function sameNarrationEntry(cur: ConvEntry, seg: NarrationSeg): boolean {
   );
 }
 
+/** 已按时刻排序的 entries 与新增 assistant 条目做线性归并（同刻 assistant 排在非
+ *  assistant 之前，保持新增条目输入顺序）；取代逐条 findIndex + splice 的 O(N²)。 */
+export function mergeTimedEntries(
+  existing: readonly ConvEntry[],
+  additions: readonly ConvEntry[],
+): ConvEntry[] {
+  if (additions.length === 0) return [...existing];
+  const sorted = additions
+    .map((entry, order) => ({ entry, order }))
+    .sort((a, b) => (a.entry.at < b.entry.at ? -1 : a.entry.at > b.entry.at ? 1 : a.order - b.order))
+    .map((item) => item.entry);
+  const anchors: number[] = [];
+  for (const entry of sorted) {
+    let lo = 0;
+    let hi = existing.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (existing[mid]!.at < entry.at) lo = mid + 1;
+      else hi = mid;
+    }
+    while (lo < existing.length && existing[lo]!.at === entry.at && existing[lo]!.role === 'assistant') {
+      lo += 1;
+    }
+    anchors.push(lo);
+  }
+  const out: ConvEntry[] = [];
+  let cursor = 0;
+  for (let i = 0; i <= existing.length; i += 1) {
+    while (cursor < sorted.length && anchors[cursor] === i) {
+      out.push(sorted[cursor]!);
+      cursor += 1;
+    }
+    if (i < existing.length) out.push(existing[i]!);
+  }
+  return out;
+}
+
 export function insertNarrationSegs(
   entries: readonly ConvEntry[],
   segs: readonly NarrationSeg[],
   reuse?: ReadonlyMap<string, ConvEntry>,
 ): ConvEntry[] {
+  if (segs.length === 0) return [...entries];
   const out = [...entries];
+  const indexByKey = new Map<string, number>();
+  out.forEach((entry, index) => {
+    if (!indexByKey.has(entry.key)) indexByKey.set(entry.key, index);
+  });
+  const additions: ConvEntry[] = [];
+  const addIndexByKey = new Map<string, number>();
   for (const seg of segs) {
     const key = narrationKeyOf(seg);
     if (!key || !seg.text.trim()) continue;
@@ -68,19 +112,24 @@ export function insertNarrationSegs(
       ...(seg.promptIndex !== undefined ? { promptIndex: seg.promptIndex } : {}),
       ...(seg.tokens ? { tokens: seg.tokens } : {}),
     };
-    const i = out.findIndex((e) => e.key === key);
-    if (i >= 0) {
+    const i = indexByKey.get(key);
+    if (i !== undefined) {
       const cur = out[i]!;
       if (!sameNarrationEntry(cur, seg)) out[i] = { ...cur, ...entry };
       continue;
     }
+    const a = addIndexByKey.get(key);
+    if (a !== undefined) {
+      const cur = additions[a]!;
+      if (!sameNarrationEntry(cur, seg)) additions[a] = { ...cur, ...entry };
+      continue;
+    }
     const prev = reuse?.get(key);
     const next = prev ? (sameNarrationEntry(prev, seg) ? prev : { ...prev, ...entry }) : entry;
-    const idx = out.findIndex((e) => e.at > at0 || (e.at === at0 && e.role !== 'assistant'));
-    if (idx < 0) out.push(next);
-    else out.splice(idx, 0, next);
+    addIndexByKey.set(key, additions.length);
+    additions.push(next);
   }
-  return out;
+  return mergeTimedEntries(out, additions);
 }
 
 /**
@@ -281,33 +330,52 @@ export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
  *  晚于收尾的不认领（那是下一轮的同文案消息，等它自己的 Stop）。幸存者恒为事件
  *  气泡（有 eventId，翻页游标锚）；升格段带的 tokens 并过去（usage 读数不丢）。 */
 function dedupeNarrationClose(entries: ConvEntry[]): ConvEntry[] {
-  const out = [...entries];
-  let changed = false;
-  // 认领过的旁白摘除后下标移位，外层改顺序 + 认领计数同步：每枚收尾气泡只在
-  // 认领方向上前进一枚（i -= claimed），否则同一枚收尾把更早的同文案旁白也摘掉。
-  let i = out.length - 1;
-  while (i >= 0) {
-    const close = out[i]!;
-    if (close.role !== 'assistant' || close.narration === true || close.narrated === true || close.preQuestion === true) {
-      i -= 1;
+  const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim();
+  const byText = new Map<string, number[]>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]!;
+    if (e.role !== 'assistant' || e.live === true) continue;
+    if (e.narration !== true && e.narrated !== true) continue;
+    const key = normalize(e.text);
+    const list = byText.get(key);
+    if (list) list.push(i);
+    else byText.set(key, [i]);
+  }
+  const claimed = new Set<number>();
+  const tokenUpdates = new Map<number, ConvEntry>();
+  const pointers = new Map<string, number>();
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const close = tokenUpdates.get(i) ?? entries[i]!;
+    if (
+      close.role !== 'assistant' ||
+      close.narration === true ||
+      close.narrated === true ||
+      close.preQuestion === true
+    ) {
       continue;
     }
-    const key = close.text.replace(/\s+/g, ' ').trim();
-    // 向前找最近一枚同文案旁白（不限 narrated/narration——升格两态都是转录段）
-    let claimed = 0;
-    for (let j = i - 1; j >= 0; j--) {
-      const e = out[j]!;
-      if (e.role !== 'assistant' || e.live === true || (e.narration !== true && e.narrated !== true)) continue;
-      if (e.text.replace(/\s+/g, ' ').trim() !== key) continue;
-      if (e.tokens && close.tokens === undefined) out[i] = { ...close, tokens: e.tokens };
-      out.splice(j, 1);
-      changed = true;
-      claimed = 1;
-      break;
+    const key = normalize(close.text);
+    const list = byText.get(key);
+    if (!list || list.length === 0) continue;
+    let p = pointers.has(key) ? pointers.get(key)! : list.length - 1;
+    while (p >= 0 && (list[p]! >= i || claimed.has(list[p]!))) p -= 1;
+    pointers.set(key, p);
+    if (p < 0) continue;
+    const j = list[p]!;
+    claimed.add(j);
+    pointers.set(key, p - 1);
+    const e = entries[j]!;
+    if (e.tokens && close.tokens === undefined) {
+      tokenUpdates.set(i, { ...close, tokens: e.tokens });
     }
-    i -= 1 + claimed;
   }
-  return changed ? out : entries;
+  if (claimed.size === 0) return entries;
+  const out: ConvEntry[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    if (claimed.has(i)) continue;
+    out.push(tokenUpdates.get(i) ?? entries[i]!);
+  }
+  return out;
 }
 
 /**

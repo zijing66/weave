@@ -114,22 +114,59 @@ export async function handleSessionReadRoutes(
   if (narrationMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(narrationMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+    const limitRaw = url.searchParams.get('limit');
+    const limit = limitRaw !== null && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : null;
+    const beforeSeqRaw = url.searchParams.get('beforeSeq');
+    const beforeSeq =
+      beforeSeqRaw !== null && Number.isFinite(Number(beforeSeqRaw)) && Number(beforeSeqRaw) > 0
+        ? Math.floor(Number(beforeSeqRaw))
+        : undefined;
+    const generationRaw = url.searchParams.get('generation');
+    const generation =
+      generationRaw !== null && Number.isFinite(Number(generationRaw))
+        ? Math.floor(Number(generationRaw))
+        : undefined;
+    if (limit !== null && src && deps.transcriptStore) {
+      const page = await deps.transcriptStore.narrationPage(sessionId, src, transcriptPath, {
+        limit,
+        ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+        ...(generation !== undefined ? { generation } : {}),
+      });
+      if (page.narration !== null) {
+        sendJson(res, 200, page);
+        return true;
+      }
+    }
     const stored = src && deps.transcriptStore
       ? await deps.transcriptStore.narration(sessionId, src, transcriptPath)
       : null;
     if (stored !== null) {
-      sendJson(res, 200, { supported: true, narration: stored });
+      sendJson(res, 200, {
+        supported: true,
+        narration: stored,
+        hasMore: false,
+        nextBeforeSeq: null,
+        generation: null,
+        reset: false,
+      });
       return true;
     }
     const surface = src ? narrationSurfaceFor(src) : null;
     if (!surface) {
-      sendJson(res, 200, { supported: false, narration: null });
+      sendJson(res, 200, { supported: false, narration: null, hasMore: false, nextBeforeSeq: null, generation: null, reset: false });
       return true;
     }
     const narration = await surface.sessionNarration({ sessionId, transcriptPath });
-    sendJson(res, 200, { supported: narration !== null, narration });
+    sendJson(res, 200, {
+      supported: narration !== null,
+      narration,
+      hasMore: false,
+      nextBeforeSeq: null,
+      generation: null,
+      reset: false,
+    });
     return true;
   }
 
@@ -138,7 +175,7 @@ export async function handleSessionReadRoutes(
   if (recapMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(recapMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = src && deps.transcriptStore
       ? await deps.transcriptStore.recap(sessionId, src, transcriptPath)
@@ -163,7 +200,7 @@ export async function handleSessionReadRoutes(
   if (rewindMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(rewindMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = src && deps.transcriptStore
       ? await deps.transcriptStore.rewinds(sessionId, src, transcriptPath)
@@ -187,7 +224,7 @@ export async function handleSessionReadRoutes(
   if (rewindPointsMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(rewindPointsMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = src && deps.transcriptStore
       ? await deps.transcriptStore.rewindPoints(sessionId, src, transcriptPath)
@@ -211,7 +248,7 @@ export async function handleSessionReadRoutes(
   if (usageMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(usageMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const surface = src ? usageSurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, { supported: false, usage: null });
@@ -231,7 +268,7 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(commandsMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const surface = src ? commandsSurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, { supported: false, commands: [], inputModes: [] });
@@ -252,7 +289,7 @@ export async function handleSessionReadRoutes(
   if (execMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(execMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = src && deps.transcriptStore
       ? await deps.transcriptStore.commands(sessionId, src, transcriptPath)
@@ -279,7 +316,7 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(editsMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const surface = src ? editSurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, { files: null, hunks: 0, truncated: false, reason: 'unsupported' });

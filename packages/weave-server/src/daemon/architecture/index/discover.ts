@@ -71,7 +71,13 @@ function execText(file: string, args: string[], cwd: string): Promise<string | n
     execFile(
       file,
       args,
-      { cwd, timeout: 5_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      {
+        cwd,
+        timeout: 5_000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      },
       (err, stdout) => {
         resolve(err ? null : String(stdout).trim());
       },
@@ -94,7 +100,13 @@ function execGitStatus(root: string): Promise<string | null> {
     execFile(
       'git',
       DIRTY_STATUS_ARGS,
-      { cwd: root, timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+      {
+        cwd: root,
+        timeout: 5_000,
+        maxBuffer: 8 * 1024 * 1024,
+        windowsHide: true,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      },
       (err, stdout) => {
         resolve(err ? null : String(stdout));
       },
@@ -132,8 +144,8 @@ export async function workspaceGitStamp(rootInput: string): Promise<string | nul
   const initialStamp = await gitStamp(root);
   if (initialStamp === null) return null;
   const statusOut = await execGitStatus(root);
+  if (statusOut === null) return null;
   const baseStamp = (await gitStamp(root)) ?? initialStamp;
-  if (statusOut === null) return baseStamp;
   return composeStamp(baseStamp, statusOut, await dirtyStatusPaths(root, statusOut));
 }
 

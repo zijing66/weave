@@ -48,9 +48,14 @@ import { ArchitectureWorkspaceWatcher } from './watch.js';
 import { isSkippedArchitecturePath } from './baseline/scan-files.js';
 import {
   buildFreshnessReport,
+  collectReferencedFiles,
   verifyReferencedFiles,
   type FreshnessReport,
 } from './queries/freshness.js';
+import {
+  ArchitectureFreshnessPool,
+  type StaleCheckJobResult,
+} from './queries/freshness-worker.js';
 
 export { ArchitectureError } from './service-errors.js';
 
@@ -112,6 +117,8 @@ export interface ProjectEntry {
   semanticReview: SemanticReviewManager;
   inflight: InflightBuild | null;
   providerReloadPending: boolean;
+  epoch: number;
+  freshnessInflight: Set<Promise<unknown>>;
 }
 
 export class ArchitectureService {
@@ -127,6 +134,8 @@ export class ArchitectureService {
   private readonly dirtyPending = new Set<number>();
   private readonly buildPool = new ArchitectureBuildPool();
   private readonly queryPool = new ArchitectureQueryPool();
+  private readonly freshnessPool = new ArchitectureFreshnessPool();
+  private nextEntryEpoch = 0;
   private unsubscribeHookBus: (() => void) | null = null;
   private closed = false;
   private closePromise: Promise<void> | null = null;
@@ -268,6 +277,8 @@ export class ArchitectureService {
       }),
       inflight: null,
       providerReloadPending: false,
+      epoch: ++this.nextEntryEpoch,
+      freshnessInflight: new Set(),
     };
     this.entries.set(projectId, entry);
     this.ensureWatcher(project, entry);
@@ -475,6 +486,15 @@ export class ArchitectureService {
     return inflight;
   }
 
+  private trackFreshness<T>(entry: ProjectEntry, promise: Promise<T>): Promise<T> {
+    entry.freshnessInflight.add(promise);
+    const clear = (): void => {
+      entry.freshnessInflight.delete(promise);
+    };
+    void promise.then(clear, clear);
+    return promise;
+  }
+
   private async isStale(
     project: ProjectRow,
     entry: ProjectEntry,
@@ -489,7 +509,7 @@ export class ArchitectureService {
     ) {
       return true;
     }
-    const key = `${project.id}\u0000${workspaceId}\u0000${workspaceRoot}`;
+    const key = `${project.id}\u0000${workspaceId}\u0000${workspaceRoot}\u0000${active.snapshot_id}\u0000${entry.epoch}`;
     const pending = this.staleInflight.get(key);
     if (pending) return pending;
     const promise = this.computeIsStale(project, entry, active, workspaceId, workspaceRoot).finally(() => {
@@ -508,9 +528,76 @@ export class ArchitectureService {
   ): Promise<boolean> {
     if (!active) return false;
     const settings = this.settings();
+    const ws = entry.store.getWorkspace(workspaceId);
+    const entryEpoch = entry.epoch;
+    const activeSnapshotId = active.snapshot_id;
+    const activeStorageSnapshotId = active.storage_snapshot_id;
+    if (this.freshnessPool.available) {
+      let result: StaleCheckJobResult | null = null;
+      try {
+        result = await this.trackFreshness(
+          entry,
+          this.freshnessPool.staleCheck({
+            kind: 'stale-check',
+            dbPath: entry.dbPath,
+            workspaceId,
+            workspaceRoot,
+            active: {
+              snapshotId: active.snapshot_id,
+              storageSnapshotId: active.storage_snapshot_id,
+              manifestHash: active.manifest_hash,
+              providerSetHash: active.provider_set_hash,
+              configHash: active.config_hash,
+            },
+            hasWorkspace: ws !== null,
+            lastGitStamp: ws?.last_git_stamp ?? null,
+            settings,
+          }),
+        );
+      } catch {
+        result = null;
+      }
+      if (result) {
+        if (this.closed || this.entries.get(project.id) !== entry || entry.epoch !== entryEpoch) {
+          return true;
+        }
+        if (
+          this.inflightOf(entry, workspaceId) !== null ||
+          (workspaceId === 'baseline' && this.autoIndex.isIndexing(project.id))
+        ) {
+          return true;
+        }
+        const currentActive = entry.store.activeSnapshot(workspaceId);
+        if (
+          !currentActive ||
+          currentActive.snapshot_id !== activeSnapshotId ||
+          currentActive.storage_snapshot_id !== activeStorageSnapshotId
+        ) {
+          return true;
+        }
+        if (!result.stale && result.touchGit) {
+          try {
+            entry.store.touchWorkspace(workspaceId, result.touchGit);
+          } catch {
+            return true;
+          }
+        }
+        return result.stale;
+      }
+    }
+    return this.computeIsStaleInline(entry, active, workspaceId, workspaceRoot, settings);
+  }
+
+  private async computeIsStaleInline(
+    entry: ProjectEntry,
+    active: SnapshotRow,
+    workspaceId: string,
+    workspaceRoot: string,
+    settings: ArchitectureSettings,
+  ): Promise<boolean> {
+    if (active.config_hash !== architectureConfigHash(settings)) return true;
     const discovery = await discoverProviders(settings.providers);
     if (active.provider_set_hash !== providerSetHashOf(discovery.validated)) return true;
-    if (active.config_hash !== architectureConfigHash(settings)) return true;
     const stamp = await workspaceGitStamp(workspaceRoot);
     const ws = entry.store.getWorkspace(workspaceId);
     if (stamp !== null && (ws?.last_git_stamp ?? null) === stamp) return false;
@@ -650,7 +737,34 @@ export class ArchitectureService {
     let uncheckedFiles: string[] = [];
     const verifySnapshot = opts.verifySnapshot ?? active;
     if (verifySnapshot && result !== undefined) {
-      const verified = await verifyReferencedFiles(entry.db, verifySnapshot.snapshot_id, workspaceRoot, result);
+      const candidates = collectReferencedFiles(result);
+      let verified: { changedFiles: string[]; uncheckedFiles: string[] } | null = null;
+      if (candidates.length === 0) {
+        verified = { changedFiles: [], uncheckedFiles: [] };
+      } else if (this.freshnessPool.available) {
+        try {
+          verified = await this.trackFreshness(
+            entry,
+            this.freshnessPool.verifyFiles({
+              kind: 'verify-files',
+              dbPath: entry.dbPath,
+              snapshotId: verifySnapshot.snapshot_id,
+              workspaceRoot,
+              candidates,
+            }),
+          );
+        } catch {
+          verified = null;
+        }
+      }
+      if (!verified) {
+        verified = await verifyReferencedFiles(
+          entry.db,
+          verifySnapshot.snapshot_id,
+          workspaceRoot,
+          result,
+        );
+      }
       changedFiles = verified.changedFiles;
       uncheckedFiles = verified.uncheckedFiles;
     }
@@ -1211,6 +1325,7 @@ export class ArchitectureService {
   private onProviderCodeChanged(): void {
     if (this.closed || !this.isEnabled()) return;
     resetDiscoveryCache();
+    this.freshnessPool.resetDiscovery();
     for (const entry of this.entries.values()) {
       if (this.inflightOf(entry, 'baseline')) {
         entry.providerReloadPending = true;
@@ -1295,6 +1410,7 @@ export class ArchitectureService {
       const pending = [
         ...(entry.inflight ? [entry.inflight.promise] : []),
         ...[...entry.wsInflight.values()].map((inflight) => inflight.promise),
+        ...[...entry.freshnessInflight],
       ];
       this.closeEntry(entry);
       await Promise.all(pending.map((promise) => promise.catch(() => undefined)));
@@ -1321,6 +1437,7 @@ export class ArchitectureService {
     this.unsubscribeHookBus = null;
     for (const entry of [...this.entries.values()]) this.closeEntry(entry);
     this.queryPool.close();
+    this.freshnessPool.close();
     this.closePromise = this.buildPool.close();
     return this.closePromise;
   }

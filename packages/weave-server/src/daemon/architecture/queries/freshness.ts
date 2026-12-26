@@ -144,14 +144,14 @@ function indexedMtimeOf(metricsJson: string | null): number | null {
   }
 }
 
-export async function verifyReferencedFiles(
+export async function verifyReferencedPaths(
   db: DatabaseSync,
   snapshotId: string,
   projectRoot: string,
-  result: unknown,
+  inputCandidates: readonly string[],
   budget: { maxFiles?: number; maxBytes?: number; maxMs?: number } = {},
 ): Promise<{ changedFiles: string[]; uncheckedFiles: string[] }> {
-  const candidates = collectReferencedFiles(result).slice(0, budget.maxFiles ?? MAX_VERIFY_FILES);
+  const candidates = inputCandidates.slice(0, budget.maxFiles ?? MAX_VERIFY_FILES);
   if (candidates.length === 0) return { changedFiles: [], uncheckedFiles: [] };
   const placeholders = candidates.map(() => '?').join(',');
   const rows = db
@@ -202,6 +202,22 @@ export async function verifyReferencedFiles(
     }
   }
   return { changedFiles, uncheckedFiles };
+}
+
+export async function verifyReferencedFiles(
+  db: DatabaseSync,
+  snapshotId: string,
+  projectRoot: string,
+  result: unknown,
+  budget: { maxFiles?: number; maxBytes?: number; maxMs?: number } = {},
+): Promise<{ changedFiles: string[]; uncheckedFiles: string[] }> {
+  return verifyReferencedPaths(
+    db,
+    snapshotId,
+    projectRoot,
+    collectReferencedFiles(result),
+    budget,
+  );
 }
 
 function isFreshnessReport(value: unknown): value is FreshnessReport {

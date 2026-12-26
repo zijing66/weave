@@ -10,6 +10,15 @@ import type { NarrationSeg } from '@/components/tasks/conv-model';
  *  终态短时驻留：delivered/injected/succeeded 在 settledAt+60s 内可见（展示
  *  via/acked），过后消失；failed/timeout/暂停闸成因（stalled）常驻。
  *  历史在会话自己的转录里，管道不记录发起方。 */
+export interface NarrationPageResponse {
+  supported: boolean;
+  narration: NarrationSeg[] | null;
+  hasMore: boolean;
+  nextBeforeSeq: number | null;
+  generation: number | null;
+  reset: boolean;
+}
+
 export interface SessionMessageRow {
   /** 管道发号（uuid，全生命周期稳定；序列步 messageId 反查此值）。 */
   id: string;
@@ -295,6 +304,20 @@ export const messageApi = {
       `/sessions/${encodeURIComponent(sessionId)}/narration`,
       signal ? { signal } : undefined,
     ).then((r) => r.narration),
+  /** 旁白窗口页：按 seq 游标向更早取，带 generation 校验与 reset。 */
+  sessionNarrationPage: (
+    sessionId: string,
+    opts: { limit: number; beforeSeq?: number; generation?: number },
+    signal?: AbortSignal,
+  ): Promise<NarrationPageResponse> => {
+    const q = new URLSearchParams({ limit: String(opts.limit) });
+    if (opts.beforeSeq !== undefined) q.set('beforeSeq', String(opts.beforeSeq));
+    if (opts.generation !== undefined) q.set('generation', String(opts.generation));
+    return apiFetch<NarrationPageResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/narration?${q.toString()}`,
+      signal ? { signal } : undefined,
+    );
+  },
   /** 对话回退锚点（宿主 rewind 在转录里留的；无该面 / 读不到 = null）。 */
   sessionRewinds: (
     sessionId: string,

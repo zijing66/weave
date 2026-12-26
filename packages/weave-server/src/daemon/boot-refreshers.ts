@@ -1,6 +1,9 @@
 import { pidAliveOf } from '@weavecode/harness';
 import type { AgentInstanceRepository } from '../repositories/agent-instances.js';
 import { unboundRetentionOf, type SessionRepository } from '../repositories/sessions.js';
+import { sessionIdleRetentionMs } from '../repositories/session-retention.js';
+import type { SessionRow } from '../repositories/session-rows.js';
+import type { DbReadWorker } from '../db/read-worker.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 import type { RuntimeSupervisor } from '../runtime/supervisor.js';
@@ -46,6 +49,7 @@ export interface DaemonRefreshersDeps {
   runtimeSup: RuntimeSupervisor;
   messageDeliverer: MessageDeliverer;
   hookSessions: SessionRepository;
+  dbReads?: DbReadWorker;
   sessionProbe: SessionProbe;
   questionTracker: QuestionTracker;
   activityTracker: ActivityTracker;
@@ -64,11 +68,21 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
     runtimeSup,
     messageDeliverer,
     hookSessions,
+    dbReads,
     sessionProbe,
     questionTracker,
     activityTracker,
     pluginManager,
   } = deps;
+
+  const sessionRowsForRefresh = async (): Promise<SessionRow[]> => {
+    if (!dbReads) return hookSessions.listWithCounts();
+    try {
+      return await dbReads.listWithCounts(undefined, undefined, null, sessionIdleRetentionMs());
+    } catch {
+      return hookSessions.listWithCounts();
+    }
+  };
 
   // 项目行「有更新待同步」角标：项目插件源（`.weave/plugins` 的模板）变更 →
   // 重算全项目漂移、值变才推绝对值快照（含 0）。
@@ -151,10 +165,10 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
   // 会卡旧值——判活零 spawn（注册表 + kill 0；codex 走锁探针缓存），15s 一拍、
   // 只推判得动的快照。
   const livenessRefresher = new SnapshotRefresher(
-    () => {
+    async () => {
       const liveness = combinedLivenessOf();
       const alive: Record<string, boolean> = {};
-      for (const s of hookSessions.listWithCounts()) {
+      for (const s of await sessionRowsForRefresh()) {
         const v = pidAliveOf(s, liveness);
         if (v !== null) alive[s.sessionId] = v;
       }
@@ -220,14 +234,33 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
   // 会话会永远停在「生成中」。只探「看着还在跑」的会话（turnOpen），周期比判活短
   // ——零子进程，就一次 statSync（文件没长过连读都省）。
   const interruptRefresher = new SnapshotRefresher(
-    () => {
+    async () => {
       const interrupted: Record<string, number> = {};
-      for (const s of hookSessions.listWithCounts()) {
+      const rows = await sessionRowsForRefresh();
+      const openIds = rows.filter((s) => s.turnOpen === true).map((s) => s.sessionId);
+      let lastMainById: Record<string, string> = {};
+      if (openIds.length > 0) {
+        if (dbReads) {
+          try {
+            lastMainById = await dbReads.lastMainEventAtMany(openIds);
+          } catch {
+            lastMainById = Object.fromEntries(
+              openIds
+                .map((id) => [id, hookSessions.lastMainEventAtOf(id)] as const)
+                .filter((entry): entry is readonly [string, string] => entry[1] !== null),
+            );
+          }
+        } else {
+          lastMainById = Object.fromEntries(
+            openIds
+              .map((id) => [id, hookSessions.lastMainEventAtOf(id)] as const)
+              .filter((entry): entry is readonly [string, string] => entry[1] !== null),
+          );
+        }
+      }
+      for (const s of rows) {
         if (s.turnOpen !== true) continue;
-        const at = sessionProbe.interruptedAt(
-          s.sessionId,
-          hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt,
-        );
+        const at = sessionProbe.interruptedAt(s.sessionId, lastMainById[s.sessionId] ?? s.lastSeenAt);
         if (at !== null) interrupted[s.sessionId] = at;
       }
       return { interrupted };
@@ -242,7 +275,7 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
   const effortRefresher = new SnapshotRefresher(
     async () => {
       const efforts: Record<string, string> = {};
-      const rows = hookSessions.listWithCounts();
+      const rows = await sessionRowsForRefresh();
       let n = 0;
       for (const s of rows) {
         const effort = sessionProbe.currentEffort(s.sessionId);
@@ -265,10 +298,10 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
   // 前端重拉 /activity 合账，不带快照。jobs 目录的 mtime 指纹并入：bg 会话状态变化
   // （working→done）不产生父会话事件，是唯一的失效兜底。
   const activityRefresher = new SnapshotRefresher(
-    () => {
+    async () => {
       const out: Record<string, string> = {};
       const jobsStamp = activityStamp();
-      for (const s of hookSessions.listWithCounts()) {
+      for (const s of await sessionRowsForRefresh()) {
         if (s.turnOpen !== true) continue;
         const agentIds = [...activityTracker.agentsOf(s.sessionId).keys()];
         const taskIds = [...activityTracker.shellsOf(s.sessionId).keys()];

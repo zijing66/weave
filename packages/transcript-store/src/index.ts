@@ -1,6 +1,8 @@
 export {
   TranscriptStore,
   openTranscriptStore,
+  IngestConflictError,
+  SnapshotMismatchError,
   type EventDraft,
   type FactDraft,
   type FactQuery,
@@ -9,6 +11,7 @@ export {
   type IngestResult,
   type RetireOp,
   type SnapshotToken,
+  type SourceExpectation,
   type SourceState,
   type TranscriptStoreOptions,
 } from './store.js';

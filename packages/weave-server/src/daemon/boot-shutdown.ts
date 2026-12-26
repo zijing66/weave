@@ -25,7 +25,7 @@ export interface DaemonShutdownDeps {
   stopFederationHeartbeat: () => void;
   hookPipeline: { stop(): Promise<void> };
   builtinMarketWatch: Promise<{ close(): void } | null>;
-  transcriptStore?: { close(): void };
+  transcriptStore?: { close(): void | Promise<void> };
 }
 
 export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boolean) => void {
@@ -98,10 +98,14 @@ export function createDaemonShutdown(deps: DaemonShutdownDeps): (killHost: boole
       closeDb();
       process.exit(0);
     }, 3_000);
+    const transcriptClose = Promise.resolve()
+      .then(() => transcriptStore?.close())
+      .catch(() => undefined);
     Promise.all([
       hookPipeline.stop().catch(() => {}),
       builtinMarketWatch.then((watcher) => watcher?.close()).catch(() => {}),
       ...stopperTasks,
+      transcriptClose,
     ]).finally(() => {
         clearTimeout(forceExit);
         closeDb();

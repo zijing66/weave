@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type HookEventRow } from '@/lib/api';
-import { CATCHUP_PAGE, fetchEventsAfter, fetchLiveBefore } from '../conv-thread-queries';
+import { CATCHUP_PAGE, fetchEventsAfter, fetchEventsAfterWindow, fetchLiveBefore, fetchLiveBeforeWindow } from '../conv-thread-queries';
 
 function row(id: number): HookEventRow {
   return {
@@ -96,4 +96,44 @@ describe('fetchLiveBefore（按时刻往前补齐 live 事件）', () => {
     expect(out.map((e) => e.id)).toEqual(all.slice(-10).map((e) => e.id));
     expect(spy.mock.calls[0]?.[2]).toBe(10);
   });
+
+  it('截断时 complete=false，避免把被裁掉的区间误标为已覆盖', async () => {
+    const all = Array.from({ length: 50 }, (_, i) => row(i + 1));
+    vi.spyOn(api, 'listSessionHooks').mockImplementation(
+      async (_projectId, _sessionId, limit = 300, beforeId) => {
+        const filtered = all.filter((e) => beforeId === undefined || e.id < beforeId);
+        return filtered.slice(Math.max(0, filtered.length - limit));
+      },
+    );
+    const truncated = await fetchLiveBeforeWindow(1, 's', undefined, 0, undefined, 10);
+    expect(truncated.events.map((e) => e.id)).toEqual(all.slice(-10).map((e) => e.id));
+    expect(truncated.complete).toBe(false);
+    const full = await fetchLiveBeforeWindow(1, 's', undefined, 0, undefined, 60);
+    expect(full.events).toHaveLength(50);
+    expect(full.complete).toBe(true);
+
+    const afterTruncated = await fetchEventsAfterWindow(
+      1,
+      's',
+      ['Stop'],
+      0,
+      undefined,
+      undefined,
+      10,
+    );
+    expect(afterTruncated.events.map((e) => e.id)).toEqual(all.slice(-10).map((e) => e.id));
+    expect(afterTruncated.complete).toBe(false);
+    const afterFull = await fetchEventsAfterWindow(
+      1,
+      's',
+      ['Stop'],
+      0,
+      undefined,
+      undefined,
+      60,
+    );
+    expect(afterFull.events).toHaveLength(50);
+    expect(afterFull.complete).toBe(true);
+  });
 });
+

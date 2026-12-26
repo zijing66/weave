@@ -29,21 +29,31 @@ export function sessionExitEventOf(harness: string | null | undefined): string |
 export interface WorktreeMergeScanDeps {
   /** 会话行（listWithCounts 的派生字段 lastEventType / harness 是退出判据）；函数形态 = 每拍现取。 */
   sessions:
-    | Array<{
+    | ReadonlyArray<{
         sessionId: string;
         harness?: Harness | null;
         lastEventType?: string | null;
       }>
-    | (() => Array<{
-        sessionId: string;
-        harness?: Harness | null;
-        lastEventType?: string | null;
-      }>)
-    | (() => ReadonlyArray<{
-        sessionId: string;
-        harness?: Harness | null;
-        lastEventType?: string | null;
-      }>);
+    | Promise<
+        ReadonlyArray<{
+          sessionId: string;
+          harness?: Harness | null;
+          lastEventType?: string | null;
+        }>
+      >
+    | (() =>
+        | ReadonlyArray<{
+            sessionId: string;
+            harness?: Harness | null;
+            lastEventType?: string | null;
+          }>
+        | Promise<
+            ReadonlyArray<{
+              sessionId: string;
+              harness?: Harness | null;
+              lastEventType?: string | null;
+            }>
+          >);
   /** 项目路径反查（登记里的 projectId）。 */
   projectPathOf(projectId: number): string | undefined;
   /** 占位认领用：某项目最近的 hook 事件（payload 里带 cwd，事件序新→旧）。 */
@@ -93,7 +103,7 @@ export async function sweepWorktreeMerges(deps: WorktreeMergeScanDeps): Promise<
   let handled = 0;
   const active = Object.values(entries).filter((entry) => entry.status === 'active');
   if (active.length === 0) return 0;
-  const sessionRows = typeof deps.sessions === 'function' ? deps.sessions() : deps.sessions;
+  const sessionRows = await (typeof deps.sessions === 'function' ? deps.sessions() : deps.sessions);
   for (const entry of active) {
     const session = sessionRows.find((s) => s.sessionId === entry.sessionId);
     const exit = sessionExitEventOf(session?.harness);

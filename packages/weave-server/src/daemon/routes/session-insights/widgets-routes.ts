@@ -149,7 +149,7 @@ export async function handleSessionWidgetRoutes(
     const sessionId = decodeURIComponent(widgetsMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
     const stored = src && deps.transcriptStore
       ? await deps.transcriptStore.widgets(sessionId, src, transcriptPath)
@@ -175,7 +175,7 @@ export async function handleSessionWidgetRoutes(
     const sessionId = decodeURIComponent(widgetToolCallMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     if (!src) {
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
@@ -241,7 +241,7 @@ export async function handleSessionWidgetRoutes(
     const sessionId = decodeURIComponent(widgetToolsMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     if (!src) {
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
@@ -279,7 +279,7 @@ export async function handleSessionWidgetRoutes(
     const sessionId = decodeURIComponent(widgetDownloadMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     if (!src) {
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
@@ -396,7 +396,7 @@ export async function handleSessionWidgetRoutes(
     const sessionId = decodeURIComponent(widgetContextMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     if (!src) {
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
@@ -460,7 +460,7 @@ export async function handleSessionWidgetRoutes(
     const sessionId = decodeURIComponent(widgetConsumeMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     if (!src) {
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;

@@ -36,6 +36,7 @@ export type SessionOpenDeps = Pick<
   WeaveServerDeps,
   | 'hookSessions'
   | 'hookEvents'
+  | 'dbReads'
   | 'projects'
   | 'harnesses'
   | 'sessionProbe'
@@ -347,7 +348,11 @@ async function resolveResume(
   // 转录没了就别 spawn：--resume 认的是那份文件，开出去只会在 pane 里报
   // 「No conversation found」。判不动（null）照旧放行，不猜。
   const transcriptPresent = deps.sessionProbe?.transcriptPresent(sessionId) ?? null;
-  if (transcriptState(transcriptPresent, deps.hookSessions.hasRunOf(sessionId)) === false) {
+  const hasRun = deps.dbReads
+    ? ((await deps.dbReads.sessionSignal(sessionId).catch(() => null))?.hasRun ??
+        deps.hookSessions.hasRunOf(sessionId))
+    : deps.hookSessions.hasRunOf(sessionId);
+  if (transcriptState(transcriptPresent, hasRun) === false) {
     return { ok: false, status: 409, error: 'Session transcript is missing — nothing to resume' };
   }
   try {

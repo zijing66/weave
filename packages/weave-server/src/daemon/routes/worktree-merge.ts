@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import type { WeaveServerDeps } from '../server.js';
 import { sendJson } from '../http.js';
 import { hooksRoot } from '../../hooks/mirror.js';
+import { scopedProjectIds } from '../caller-scope.js';
+import { sessionIdleRetentionMs } from '../../repositories/session-retention.js';
 import {
   readWorktreeRegistry,
   sweepWorktreeMerges,
@@ -42,7 +44,17 @@ export async function handleWorktreeMergeRoutes(
     // 事件仍是退出事件 → sweep 立刻接上并回 + 同一套收尾（成功清 worktree/分支/登记）。
     upsertWorktreeEntry(hooksDir, { ...entry, status: 'active' });
     await sweepWorktreeMerges({
-      sessions: () => deps.hookSessions!.listWithCounts(),
+      sessions: deps.dbReads
+        ? () =>
+            deps
+              .dbReads!.listWithCounts(
+                undefined,
+                undefined,
+                scopedProjectIds(),
+                sessionIdleRetentionMs(),
+              )
+              .catch(() => deps.hookSessions!.listWithCounts())
+        : () => deps.hookSessions!.listWithCounts(),
       projectPathOf: (projectId) => deps.projects.getById(projectId)?.path,
       recentEventsOf: (projectId) =>
         deps.hookEvents!.listByProject(projectId, 50).map((e) => ({ sessionId: e.sessionId, payload: e.payload })),

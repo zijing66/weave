@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { HARNESS_LIFECYCLE, isHarness, type Harness } from '@weavecode/core';
-import { projectInScope, scopeProjectsFilter } from '../daemon/caller-scope.js';
+import { projectInScope, scopeProjectsFilter, scopedProjectIds } from '../daemon/caller-scope.js';
 import {
   conversationEventSpecs,
   failCloseSql,
@@ -134,19 +134,33 @@ export class SessionRepository {
    * 「最新事件 / 回合开合」判据，没必要为了一条事件把 200 行全部重算一遍。
    */
   listWithCounts(projectId?: number, sessionIds?: readonly string[]): SessionRow[] {
+    if (projectId !== undefined && !projectInScope(projectId)) return [];
+    return this.listWithCountsScoped(
+      projectId,
+      sessionIds,
+      scopedProjectIds(),
+      sessionIdleRetentionMs(),
+    );
+  }
+
+  /** 纯查询核心：不读 ALS / settings，上下文由调用方（含 worker 线程）显式传入。 */
+  listWithCountsScoped(
+    projectId: number | undefined,
+    sessionIds: readonly string[] | undefined,
+    scopeProjects: readonly number[] | null,
+    idleRetentionMs: number,
+  ): SessionRow[] {
     const where: string[] = [];
     const params: Array<number | string> = [];
     if (projectId !== undefined) {
-      // 显式 projectId 与联邦 caller 范围（ALS）取交集：范围外恒空
-      if (!projectInScope(projectId)) return [];
+      if (scopeProjects !== null && !scopeProjects.includes(projectId)) return [];
       where.push('s.project_id = ?');
       params.push(projectId);
     }
-    // ALS 范围只决定哪些行入选（SQL 过滤），派生值按会话缓存、与范围无关。
-    const scope = scopeProjectsFilter('s.project_id');
-    if (scope.sql) {
-      where.push(scope.sql.replace(/^ AND /, ''));
-      params.push(...scope.params);
+    if (scopeProjects !== null) {
+      if (scopeProjects.length === 0) return [];
+      where.push(`s.project_id IN (${scopeProjects.map(() => '?').join(',')})`);
+      params.push(...scopeProjects);
     }
     if (sessionIds && sessionIds.length > 0) {
       where.push(`s.session_id IN (${sessionIds.map(() => '?').join(',')})`);
@@ -172,7 +186,6 @@ export class SessionRepository {
         maxId: s.max_id == null ? null : Number(s.max_id),
       });
     }
-    const idleRetentionMs = sessionIdleRetentionMs();
     const derivedStmt = this.db.prepare(
       'SELECT ' +
         "(SELECT e2.source || char(31) || e2.event_type FROM hook_events e2 WHERE e2.session_id = s.session_id ORDER BY e2.id DESC LIMIT 1) AS last_event, " +
@@ -290,13 +303,27 @@ export class SessionRepository {
 
   /** 各会话按服务端已读位置之后的未读对话消息数（只算给定 id，一次批量）。 */
   unreadCountsFor(sessionIds: readonly string[]): Record<string, number> {
+    return this.unreadCountsForScoped(sessionIds, scopedProjectIds());
+  }
+
+  unreadCountsForScoped(
+    sessionIds: readonly string[],
+    scopeProjects: readonly number[] | null,
+  ): Record<string, number> {
     const ids = [...new Set(sessionIds.filter((s) => s !== ''))].slice(0, 200);
     if (ids.length === 0) return {};
+    if (scopeProjects !== null && scopeProjects.length === 0) return {};
+    const params: Array<string | number> = [...ids];
+    let scopeClause = '';
+    if (scopeProjects !== null) {
+      scopeClause = ` AND project_id IN (${scopeProjects.map(() => '?').join(',')})`;
+      params.push(...scopeProjects);
+    }
     const rows = this.db
       .prepare(
-        `SELECT session_id, last_read_event_id FROM sessions WHERE session_id IN (${ids.map(() => '?').join(',')})`,
+        `SELECT session_id, last_read_event_id FROM sessions WHERE session_id IN (${ids.map(() => '?').join(',')})${scopeClause}`,
       )
-      .all(...ids) as Array<{ session_id: string; last_read_event_id?: number | null }>;
+      .all(...params) as Array<{ session_id: string; last_read_event_id?: number | null }>;
     const offsets: Record<string, number> = {};
     for (const r of rows) {
       if (r.last_read_event_id != null && Number(r.last_read_event_id) > 0) {
@@ -390,6 +417,26 @@ export class SessionRepository {
       )
       .get(sessionId) as { created_at?: unknown } | undefined;
     return row ? String(row.created_at) : null;
+  }
+
+  lastMainEventAtOfMany(sessionIds: readonly string[]): Record<string, string> {
+    const ids = [...new Set(sessionIds.filter(Boolean))];
+    if (ids.length === 0) return {};
+    const excluded = [...new Set(Object.values(HARNESS_LIFECYCLE).map((l) => l.subagentStop))]
+      .map((t) => `'${t}'`)
+      .join(',');
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, created_at FROM (
+           SELECT session_id, created_at,
+                  ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY id DESC) AS rn
+           FROM hook_events
+           WHERE session_id IN (${ids.map(() => '?').join(',')})
+             AND event_type NOT IN (${excluded})
+         ) WHERE rn = 1`,
+      )
+      .all(...ids) as Array<{ session_id: string; created_at: string }>;
+    return Object.fromEntries(rows.map((row) => [String(row.session_id), String(row.created_at)]));
   }
 
   /**

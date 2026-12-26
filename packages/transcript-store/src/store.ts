@@ -6,6 +6,8 @@ export interface TranscriptStoreOptions {
   dbPath: string;
   /** WAL 同步档：`normal`（默认，进程崩溃安全）或 `off`（可重建缓存用，省 fsync）。 */
   synchronous?: 'normal' | 'off';
+  /** false = 跳过建表与迁移（主线程已初始化；worker 只连既有库）。 */
+  initialize?: boolean;
 }
 
 export interface SourceState {
@@ -18,6 +20,7 @@ export interface SourceState {
   ingestedSeq: number;
   projectorState: unknown;
   checkpointHash: string | null;
+  sourceMtimeMs: number | null;
   updatedAt: string;
 }
 
@@ -48,6 +51,14 @@ export interface RetireOp {
   retiredSeq: number;
 }
 
+export interface SourceExpectation {
+  present: boolean;
+  sourceKey?: string;
+  harness?: string;
+  generation?: number;
+  ingestedOffset?: number;
+}
+
 export interface IngestBatch {
   scopeId: string;
   sourceKey: string;
@@ -62,7 +73,23 @@ export interface IngestBatch {
   retire?: RetireOp[];
   projectorState?: unknown;
   checkpointHash?: string | null;
+  sourceMtimeMs?: number | null;
   reset?: boolean;
+  expected?: SourceExpectation;
+}
+
+export class IngestConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'IngestConflictError';
+  }
+}
+
+export class SnapshotMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SnapshotMismatchError';
+  }
 }
 
 export interface IngestResult {
@@ -75,11 +102,14 @@ export interface FactQuery {
   scopeId: string;
   kinds?: string[];
   snapshot?: number;
+  generation?: number;
   includeRetired?: boolean;
   key?: string;
   atFrom?: string;
   atTo?: string;
   orderBy?: 'seq' | 'at';
+  orderDir?: 'asc' | 'desc';
+  beforeSeq?: number;
   limit?: number;
 }
 
@@ -100,7 +130,7 @@ export interface SnapshotToken {
   seq: number;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS transcript_sources (
@@ -113,6 +143,7 @@ CREATE TABLE IF NOT EXISTS transcript_sources (
   ingested_seq INTEGER NOT NULL DEFAULT 0,
   projector_state_json TEXT,
   checkpoint_hash TEXT,
+  source_mtime_ms REAL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (scope_id, source_key)
 );
@@ -178,26 +209,41 @@ export class TranscriptStore {
     try {
       this.db.exec('PRAGMA busy_timeout = 5000');
       if (options.dbPath !== ':memory:') {
-        this.db.exec('PRAGMA journal_mode = WAL');
+        if (options.initialize !== false) this.db.exec('PRAGMA journal_mode = WAL');
         this.db.exec(`PRAGMA synchronous = ${options.synchronous === 'off' ? 'OFF' : 'NORMAL'}`);
       }
       this.db.exec('PRAGMA foreign_keys = ON');
-      this.db.exec(SCHEMA);
-      const row = this.db.prepare('PRAGMA user_version').get() as
-        | { user_version?: number }
-        | undefined;
-      const current = row?.user_version ?? 0;
-      if (current === 1) {
-        this.db.exec('ALTER TABLE transcript_sources ADD COLUMN projector_state_json TEXT');
-        this.db.exec('ALTER TABLE transcript_sources ADD COLUMN checkpoint_hash TEXT');
-        this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-      } else if (current === 2) {
-        this.db.exec('ALTER TABLE transcript_sources ADD COLUMN checkpoint_hash TEXT');
-        this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-      } else if (current === 0) {
-        this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-      } else if (current !== SCHEMA_VERSION) {
-        throw new Error(`unsupported transcript store schema version ${current}`);
+      if (options.initialize !== false) {
+        this.db.exec(SCHEMA);
+        const row = this.db.prepare('PRAGMA user_version').get() as
+          | { user_version?: number }
+          | undefined;
+        const current = row?.user_version ?? 0;
+        if (current === 1) {
+          this.db.exec('ALTER TABLE transcript_sources ADD COLUMN projector_state_json TEXT');
+          this.db.exec('ALTER TABLE transcript_sources ADD COLUMN checkpoint_hash TEXT');
+          this.db.exec('ALTER TABLE transcript_sources ADD COLUMN source_mtime_ms REAL');
+          this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        } else if (current === 2) {
+          this.db.exec('ALTER TABLE transcript_sources ADD COLUMN checkpoint_hash TEXT');
+          this.db.exec('ALTER TABLE transcript_sources ADD COLUMN source_mtime_ms REAL');
+          this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        } else if (current === 3) {
+          this.db.exec('ALTER TABLE transcript_sources ADD COLUMN source_mtime_ms REAL');
+          this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        } else if (current === 0) {
+          this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        } else if (current !== SCHEMA_VERSION) {
+          throw new Error(`unsupported transcript store schema version ${current}`);
+        }
+      } else {
+        const row = this.db.prepare('PRAGMA user_version').get() as
+          | { user_version?: number }
+          | undefined;
+        const current = row?.user_version ?? 0;
+        if (current !== SCHEMA_VERSION) {
+          throw new Error(`transcript store schema not initialized (version ${current})`);
+        }
       }
     } catch (err) {
       try {
@@ -213,7 +259,8 @@ export class TranscriptStore {
     const row = this.db
       .prepare(
         `SELECT scope_id, source_key, harness, generation, file_identity,
-                ingested_offset, ingested_seq, projector_state_json, checkpoint_hash, updated_at
+                ingested_offset, ingested_seq, projector_state_json, checkpoint_hash,
+                source_mtime_ms, updated_at
          FROM transcript_sources WHERE scope_id = ? AND source_key = ?`,
       )
       .get(scopeId, sourceKey) as
@@ -227,6 +274,7 @@ export class TranscriptStore {
           ingested_seq: number;
           projector_state_json: string | null;
           checkpoint_hash: string | null;
+          source_mtime_ms: number | null;
           updated_at: string;
         }
       | undefined;
@@ -241,6 +289,7 @@ export class TranscriptStore {
       ingestedSeq: row.ingested_seq,
       projectorState: parseJson(row.projector_state_json),
       checkpointHash: row.checkpoint_hash,
+      sourceMtimeMs: row.source_mtime_ms,
       updatedAt: row.updated_at,
     };
   }
@@ -256,13 +305,49 @@ export class TranscriptStore {
     return { scopeId, seq: row.seq, generation: row.generation };
   }
 
+  private checkExpectedSource(
+    scopeId: string,
+    sourceKey: string,
+    expected: SourceExpectation,
+  ): { generation: number | null; ingestedOffset: number | null } {
+    const rows = this.db
+      .prepare(
+        `SELECT source_key, harness, generation, ingested_offset
+         FROM transcript_sources WHERE scope_id = ?`,
+      )
+      .all(scopeId) as Array<{
+      source_key: string;
+      harness: string;
+      generation: number;
+      ingested_offset: number;
+    }>;
+    if (!expected.present) {
+      if (rows.length > 0) {
+        throw new IngestConflictError(`ingest conflict: source appeared for scope ${scopeId}`);
+      }
+      return { generation: null, ingestedOffset: null };
+    }
+    if (rows.length !== 1) {
+      throw new IngestConflictError(`ingest conflict: expected one source for scope ${scopeId}`);
+    }
+    const row = rows[0]!;
+    if (
+      row.source_key !== sourceKey ||
+      (expected.sourceKey !== undefined && row.source_key !== expected.sourceKey) ||
+      (expected.harness !== undefined && row.harness !== expected.harness) ||
+      (expected.generation !== undefined && row.generation !== expected.generation) ||
+      (expected.ingestedOffset !== undefined && row.ingested_offset !== expected.ingestedOffset)
+    ) {
+      throw new IngestConflictError(`ingest conflict: source state changed for scope ${scopeId}`);
+    }
+    return { generation: row.generation, ingestedOffset: row.ingested_offset };
+  }
+
   commitIngest(batch: IngestBatch): IngestResult {
     if (batch.toOffset < batch.fromOffset) throw new Error('toOffset < fromOffset');
     if (!Number.isInteger(batch.nextSeq) || batch.nextSeq < 1) {
       throw new Error('nextSeq must be a positive integer');
     }
-    const existing = this.getSource(batch.scopeId, batch.sourceKey);
-    const generation = batch.generation ?? existing?.generation ?? 1;
     const now = new Date().toISOString();
     let events = 0;
     let facts = 0;
@@ -270,6 +355,30 @@ export class TranscriptStore {
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      let currentGeneration: number | null = null;
+      let currentOffset: number | null = null;
+      if (batch.expected) {
+        const checked = this.checkExpectedSource(batch.scopeId, batch.sourceKey, batch.expected);
+        currentGeneration = checked.generation;
+        currentOffset = checked.ingestedOffset;
+        if (
+          batch.reset !== true &&
+          batch.expected.present &&
+          currentOffset !== null &&
+          batch.fromOffset !== currentOffset
+        ) {
+          throw new IngestConflictError(`ingest conflict: fromOffset does not match source state`);
+        }
+      } else {
+        const existing = this.getSource(batch.scopeId, batch.sourceKey);
+        currentGeneration = existing?.generation ?? null;
+        currentOffset = existing?.ingestedOffset ?? null;
+      }
+      const generation =
+        batch.generation ??
+        (batch.reset === true
+          ? (currentGeneration ?? 0) + 1
+          : (currentGeneration ?? 1));
       if (batch.reset === true) {
         this.db.prepare('DELETE FROM projection_facts WHERE scope_id = ?').run(batch.scopeId);
         this.db.prepare('DELETE FROM transcript_events WHERE scope_id = ?').run(batch.scopeId);
@@ -347,8 +456,9 @@ export class TranscriptStore {
         .prepare(
           `INSERT INTO transcript_sources
              (scope_id, source_key, harness, generation, file_identity,
-              ingested_offset, ingested_seq, projector_state_json, checkpoint_hash, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ingested_offset, ingested_seq, projector_state_json, checkpoint_hash,
+              source_mtime_ms, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(scope_id, source_key) DO UPDATE SET
              harness = excluded.harness,
              generation = excluded.generation,
@@ -357,6 +467,7 @@ export class TranscriptStore {
              ingested_seq = excluded.ingested_seq,
              projector_state_json = excluded.projector_state_json,
              checkpoint_hash = excluded.checkpoint_hash,
+             source_mtime_ms = excluded.source_mtime_ms,
              updated_at = excluded.updated_at`,
         )
         .run(
@@ -369,6 +480,7 @@ export class TranscriptStore {
           batch.nextSeq - 1,
           jsonOf(batch.projectorState),
           batch.checkpointHash ?? null,
+          batch.sourceMtimeMs ?? null,
           now,
         );
 
@@ -381,69 +493,95 @@ export class TranscriptStore {
   }
 
   readFacts(query: FactQuery): FactRow[] {
-    const snapshot = query.snapshot ?? this.getSnapshot(query.scopeId).seq;
     const includeRetired = query.includeRetired === true;
     const where: string[] = ['scope_id = ?'];
     const params: Array<string | number> = [query.scopeId];
 
-    where.push('born_seq <= ?');
-    params.push(snapshot);
-    if (!includeRetired) {
-      where.push('(retired_seq IS NULL OR retired_seq > ?)');
+    if (query.kinds !== undefined && query.kinds.length === 0) return [];
+    this.db.exec('BEGIN');
+    try {
+      const current = this.getSnapshot(query.scopeId);
+      if (query.generation !== undefined && current.generation !== query.generation) {
+        throw new SnapshotMismatchError(
+          `snapshot generation mismatch: expected ${query.generation}, current ${current.generation}`,
+        );
+      }
+      const snapshot = query.snapshot ?? current.seq;
+      where.push('born_seq <= ?');
       params.push(snapshot);
-    }
-    if (query.kinds !== undefined) {
-      if (query.kinds.length === 0) return [];
-      where.push(`kind IN (${query.kinds.map(() => '?').join(', ')})`);
-      params.push(...query.kinds);
-    }
-    if (query.key !== undefined) {
-      where.push('key = ?');
-      params.push(query.key);
-    }
-    if (query.atFrom !== undefined) {
-      where.push('at >= ?');
-      params.push(query.atFrom);
-    }
-    if (query.atTo !== undefined) {
-      where.push('at < ?');
-      params.push(query.atTo);
-    }
+      if (!includeRetired) {
+        where.push('(retired_seq IS NULL OR retired_seq > ?)');
+        params.push(snapshot);
+      }
+      if (query.kinds !== undefined) {
+        where.push(`kind IN (${query.kinds.map(() => '?').join(', ')})`);
+        params.push(...query.kinds);
+      }
+      if (query.key !== undefined) {
+        where.push('key = ?');
+        params.push(query.key);
+      }
+      if (query.atFrom !== undefined) {
+        where.push('at >= ?');
+        params.push(query.atFrom);
+      }
+      if (query.atTo !== undefined) {
+        where.push('at < ?');
+        params.push(query.atTo);
+      }
+      if (query.beforeSeq !== undefined) {
+        where.push('seq < ?');
+        params.push(query.beforeSeq);
+      }
 
-    const order =
-      query.orderBy === 'at' ? 'ORDER BY at ASC, seq ASC, kind ASC, key ASC' : 'ORDER BY seq ASC, kind ASC, key ASC';
-    const limit = query.limit !== undefined ? ` LIMIT ${Math.max(0, Math.floor(query.limit))}` : '';
-    const sql = `SELECT scope_id, kind, key, seq, born_seq, retired_seq, at, payload_json
-                 FROM projection_facts
-                 WHERE ${where.join(' AND ')}
-                 ${order}${limit}`;
-    const rows = this.db.prepare(sql).all(...params) as Array<{
-      scope_id: string;
-      kind: string;
-      key: string;
-      seq: number;
-      born_seq: number;
-      retired_seq: number | null;
-      at: string | null;
-      payload_json: string | null;
-    }>;
-    return rows.map((row) => ({
-      scopeId: row.scope_id,
-      kind: row.kind,
-      key: row.key,
-      seq: row.seq,
-      bornSeq: row.born_seq,
-      retiredSeq: row.retired_seq,
-      at: row.at,
-      payload: parseJson(row.payload_json),
-    }));
+      const dir = query.orderDir === 'desc' ? 'DESC' : 'ASC';
+      const order =
+        query.orderBy === 'at'
+          ? `ORDER BY at ${dir}, seq ${dir}, kind ASC, key ${dir}`
+          : `ORDER BY seq ${dir}, kind ASC, key ${dir}`;
+      const limit = query.limit !== undefined ? ` LIMIT ${Math.max(0, Math.floor(query.limit))}` : '';
+      const sql = `SELECT scope_id, kind, key, seq, born_seq, retired_seq, at, payload_json
+                   FROM projection_facts
+                   WHERE ${where.join(' AND ')}
+                   ${order}${limit}`;
+      const rows = this.db.prepare(sql).all(...params) as Array<{
+        scope_id: string;
+        kind: string;
+        key: string;
+        seq: number;
+        born_seq: number;
+        retired_seq: number | null;
+        at: string | null;
+        payload_json: string | null;
+      }>;
+      const result = rows.map((row) => ({
+        scopeId: row.scope_id,
+        kind: row.kind,
+        key: row.key,
+        seq: row.seq,
+        bornSeq: row.born_seq,
+        retiredSeq: row.retired_seq,
+        at: row.at,
+        payload: parseJson(row.payload_json),
+      }));
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        /* transaction already closed */
+      }
+      throw err;
+    }
   }
 
   listSources(scopeId?: string): SourceState[] {
     const rows = this.db
       .prepare(
         `SELECT scope_id, source_key, harness, generation, file_identity,
-                ingested_offset, ingested_seq, projector_state_json, checkpoint_hash, updated_at
+                ingested_offset, ingested_seq, projector_state_json, checkpoint_hash,
+                source_mtime_ms, updated_at
          FROM transcript_sources ${scopeId !== undefined ? 'WHERE scope_id = ?' : ''}
          ORDER BY scope_id ASC, source_key ASC`,
       )
@@ -457,6 +595,7 @@ export class TranscriptStore {
       ingested_seq: number;
       projector_state_json: string | null;
       checkpoint_hash: string | null;
+      source_mtime_ms: number | null;
       updated_at: string;
     }>;
     return rows.map((row) => ({
@@ -469,6 +608,7 @@ export class TranscriptStore {
       ingestedSeq: row.ingested_seq,
       projectorState: parseJson(row.projector_state_json),
       checkpointHash: row.checkpoint_hash,
+      sourceMtimeMs: row.source_mtime_ms,
       updatedAt: row.updated_at,
     }));
   }

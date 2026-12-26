@@ -3,6 +3,7 @@ import type { WatchEngine } from './watch-engine.js';
 import type { OrchestrationEngine } from './orchestration-engine.js';
 import { shellDiscardedByHost } from '@weavecode/harness';
 import { combinedLivenessOf } from '../daemon/liveness.js';
+import type { SessionRow } from '../repositories/session-rows.js';
 
 export const SWEEP_INTERVAL_MS = 5 * 60_000;
 
@@ -67,6 +68,8 @@ export class SessionSweeper {
       uploadSessions?: { sweep(): Promise<number> };
       /** 本轮清掉了会话行时回调（推 sessions 失效帧）。 */
       onPurged?: () => void;
+      /** 异步会话行来源（worker 读池）；缺席走同步 sessions.listWithCounts。 */
+      listSessionsAsync?: () => Promise<SessionRow[]>;
       /** 转录派生事实库：清会话 scope + 回收孤儿 scope + 按事件保留期清过期事实。 */
       transcriptStore?: {
         deleteScope(sessionId: string): void;
@@ -78,10 +81,16 @@ export class SessionSweeper {
   ) {}
 
   /** 清一轮，返回清掉的会话数（无候选即 0，可反复调用）。 */
-  sweep(): number {
+  sweep(): number | Promise<number> {
+    if (this.deps.listSessionsAsync) {
+      return this.deps.listSessionsAsync().then((rows) => this.sweepRows(rows));
+    }
+    return this.sweepRows(this.deps.sessions.listWithCounts());
+  }
+
+  private sweepRows(rows: SessionRow[]): number {
     const now = this.now();
     const liveness = this.deps.livenessOf?.();
-    const rows = this.deps.sessions.listWithCounts();
     let purged = 0;
     const purgedIds = new Set<string>();
     // 孤儿上传件本轮统一收一次（在循环外）：purgeSession 逐会话扫会重复 N 遍
@@ -149,12 +158,12 @@ export class SessionSweeper {
     // 只靠间隔赶不上第一拍；清理判据按 autoDeleteAt 算，起手扫安全。
     const delay = options?.initialDelayMs;
     if (delay != null) {
-      const initial = setTimeout(() => this.sweep(), delay);
+      const initial = setTimeout(() => void this.sweep(), delay);
       initial.unref();
     } else {
-      this.sweep();
+      void this.sweep();
     }
-    const timer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
+    const timer = setInterval(() => void this.sweep(), SWEEP_INTERVAL_MS);
     timer.unref();
     return timer;
   }
@@ -180,6 +189,8 @@ export function startSessionSweeper(
     terminalRefresher?: { refreshNow(): void | Promise<void> };
     /** 清掉会话行时回调。 */
     onPurged?: () => void;
+    /** worker 读池的异步会话行来源。 */
+    listSessionsAsync?: () => Promise<SessionRow[]>;
   },
 ): NodeJS.Timeout {
   return new SessionSweeper({ ...deps, livenessOf: deps.livenessOf ?? combinedLivenessOf }).start({

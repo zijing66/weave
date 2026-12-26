@@ -4,6 +4,7 @@ import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { pidAliveOf } from '@weavecode/harness';
 import { readDaemonSettingsSync, DEFAULT_AUTO_REVIVE_SETTINGS } from '../daemon/settings.js';
 import type { EnsureOpenResult } from '../daemon/session-open.js';
+import type { SessionRow } from '../repositories/session-rows.js';
 
 /**
  * 会话自动拉起（daemon 重启后）：非正常结束（回合开着 + 进程已死）或带定时任务
@@ -106,6 +107,9 @@ export function startSessionReviver(deps: {
   /** 中断标记探测（session-probe）：晚于基准才非 null。 */
   interruptedAt(sessionId: string, lastMainEventAt: string): number | null;
   lastMainEventAtOf(sessionId: string): string | null;
+  /** worker 读池的异步会话行 / 批量主回合时刻来源（缺席走同步单行）。 */
+  listSessionsAsync?: () => Promise<Array<Pick<SessionRow, 'sessionId' | 'turnOpen' | 'lastSeenAt'>>>;
+  lastMainEventAtManyAsync?: (sessionIds: readonly string[]) => Promise<Record<string, string>>;
   /** headless 实例绑定面（sessionId → projectId）：命中才有资格拉起。 */
   headlessBound(sessionId: string): boolean;
   /** 拉起执行（createEnsureOpen 工厂）：单飞 + 等 SessionStart。 */
@@ -120,8 +124,8 @@ export function startSessionReviver(deps: {
   const interval = deps.intervalMs ?? 5 * 60_000;
   const reviver = new SessionReviver(deps);
   const timer = setTimeout(() => {
-    reviver.sweep();
-    const loop = setInterval(() => reviver.sweep(), interval);
+    void reviver.sweep();
+    const loop = setInterval(() => void reviver.sweep(), interval);
     loop.unref();
   }, firstDelay);
   timer.unref();
@@ -132,7 +136,22 @@ export class SessionReviver {
   constructor(private readonly deps: Parameters<typeof startSessionReviver>[0]) {}
 
   /** 扫一轮，返回拉起的会话数（幂等，可反复调用）。 */
-  sweep(): number {
+  sweep(): number | Promise<number> {
+    if (this.deps.listSessionsAsync) {
+      return this.deps.listSessionsAsync().then(async (rows) => {
+        const lastMain = this.deps.lastMainEventAtManyAsync
+          ? await this.deps.lastMainEventAtManyAsync(rows.map((row) => row.sessionId))
+          : null;
+        return this.sweepRows(rows, lastMain);
+      });
+    }
+    return this.sweepRows(this.deps.sessions.listWithCounts(), null);
+  }
+
+  private sweepRows(
+    rows: Array<Pick<SessionRow, 'sessionId' | 'turnOpen' | 'lastSeenAt'>>,
+    lastMainById: Record<string, string> | null,
+  ): number {
     let revived = 0;
     try {
       const now = Date.now();
@@ -141,7 +160,6 @@ export class SessionReviver {
       const settings = readDaemonSettingsSync().sessions?.autoRevive ?? DEFAULT_AUTO_REVIVE_SETTINGS;
       if (!settings.enabled) return 0;
       const reasons = settings.reasons;
-      const rows = this.deps.sessions.listWithCounts();
       for (const row of rows) {
         if (!this.deps.headlessBound(row.sessionId)) continue;
         const reason = reviveReasonOf(row, {
@@ -152,7 +170,8 @@ export class SessionReviver {
           interrupted:
             this.deps.interruptedAt(
               row.sessionId,
-              this.deps.lastMainEventAtOf(row.sessionId) ?? row.lastSeenAt,
+              (lastMainById?.[row.sessionId] ?? this.deps.lastMainEventAtOf(row.sessionId)) ??
+                row.lastSeenAt,
             ) !== null,
           reasons,
         });

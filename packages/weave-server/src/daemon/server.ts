@@ -438,11 +438,14 @@ async function handleRequest(
       const events = deps.dbReads
         ? await deps.dbReads.listBySession(sessionId, limit ?? 300, beforeId, types, afterId)
         : deps.hookEvents.listBySession(sessionId, limit ?? 300, beforeId, types, afterId);
+      const hasImageMarker = events.some(
+        (e) => e.eventType === 'UserPromptSubmit' && e.payload.includes('[Image #'),
+      );
       // 消息随附图（对话气泡缩略图）：挂在开轮事件上，逐行带回。
-      let images = deps.uploads?.imagesBySession(sessionId);
+      let images = hasImageMarker ? deps.uploads?.imagesBySession(sessionId) : undefined;
       // 终端里粘的图只在转录里（hook 只有 `[Image #N]` 占位）：缺图就补采一次。
       // 等它一拍——历史会话不会再来事件帧，后台补完前端没有刷新时机。
-      if (needsImageImport(events, images)) {
+      if (hasImageMarker && needsImageImport(events, images)) {
         // 补采图落项目自定义存储目录（没配 = 全局默认）
         const meta = deps.projects.getMeta(projectId) as { storage?: { images?: string | null } } | null;
         const imported = await importPromptImagesOnce(
@@ -459,22 +462,27 @@ async function handleRequest(
       }
       // 开轮 prompt 的来源（定时任务/跨会话注入）：hook 载荷没带，转录 user 行顶层
       // 才有（turnOrigin）——按 promptId 对齐（hook `raw.prompt_id` = 转录行
-      // `promptId`，同形同值实测）。只在对话视图拉事件时读，passive 不进 ingest。
+      // `promptId`，同形同值实测）。只在当前页确有带 prompt_id 的开轮事件时才取。
       let origins: PromptOriginIndex | null = null;
       const src = harnessOf(events);
-      const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
-      const storedOrigins = src && deps.transcriptStore
-        ? await deps.transcriptStore.promptOrigins(sessionId, src, transcriptPath, { wait: false })
-        : null;
-      const originsSurface = src ? promptOriginsSurfaceFor(src) : null;
-      if (storedOrigins !== null) {
-        origins = originIndexOf(storedOrigins);
-      } else if (originsSurface) {
-        origins = await cachedPromptOrigins(
-          sessionId,
-          transcriptPath,
-          () => originsSurface.sessionPromptOrigins({ sessionId, transcriptPath }),
-        );
+      const needsOrigins = events.some(
+        (e) => e.eventType === 'UserPromptSubmit' && e.payload.includes('"prompt_id"'),
+      );
+      if (needsOrigins && src) {
+        const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
+        const storedOrigins = deps.transcriptStore
+          ? await deps.transcriptStore.promptOrigins(sessionId, src, transcriptPath, { wait: false })
+          : null;
+        const originsSurface = promptOriginsSurfaceFor(src);
+        if (storedOrigins !== null) {
+          origins = originIndexOf(storedOrigins);
+        } else if ((!deps.transcriptStore || !deps.transcriptStore.supports(src)) && originsSurface) {
+          origins = await cachedPromptOrigins(
+            sessionId,
+            transcriptPath,
+            () => originsSurface.sessionPromptOrigins({ sessionId, transcriptPath }),
+          );
+        }
       }
       sendJson(res, 200, {
         events: events.map((e) => {

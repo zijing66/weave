@@ -12,6 +12,9 @@ import { WEAVE_VERSION } from '../../version.js';
 import { getDataDir } from '../../db/paths.js';
 import { readDaemonSettingsSync, readHooksEnabled } from '../settings.js';
 import { verifySessionTarget } from '../session-target.js';
+import { scopedProjectIds } from '../caller-scope.js';
+import { sessionIdleRetentionMs } from '../../repositories/session-retention.js';
+import type { SessionRow } from '../../repositories/session-rows.js';
 
 /** 点对点消息投递（消息域重塑）：无模式入参——恒走 prompt 通道三层递送
  * （默认 = 原生 SendMessage 中继 + 未开会话积压队列；降级 = 终端 send-text，
@@ -154,7 +157,24 @@ export async function handleMessageRoutes(
       const refs = referencedSessionIds(body.text).filter((id) => id !== sessionId);
       const liveness = combinedLivenessOf();
       // 判活要用带派生的行（harness / lastEventType / eventCount），单条查询没有
-      const rows = hookSessions.listWithCounts();
+      const lookupIds = [...new Set([sessionId, ...refs])];
+      const scopeProjects = scopedProjectIds();
+      const idleRetentionMs = sessionIdleRetentionMs();
+      let rows: SessionRow[];
+      if (deps.dbReads) {
+        try {
+          rows = await deps.dbReads.listWithCounts(
+            undefined,
+            lookupIds,
+            scopeProjects,
+            idleRetentionMs,
+          );
+        } catch {
+          rows = hookSessions.listWithCounts(undefined, lookupIds);
+        }
+      } else {
+        rows = hookSessions.listWithCounts(undefined, lookupIds);
+      }
       const isDead = (id: string): boolean => {
         const row = rows.find((r) => r.sessionId === id);
         return !!row && pidAliveOf(row, liveness) === false;
@@ -362,9 +382,24 @@ export async function handleMessagingMetaRoutes(
         ?.captures.find((c) => c.harness === harness) ?? null;
 
     const liveness = combinedLivenessOf();
-    const rows = deps.hookSessions.listWithCounts(
-      sessionFilter ? undefined : projectFilter ? Number(projectFilter) : undefined,
-    );
+    const listProjectId = sessionFilter ? undefined : projectFilter ? Number(projectFilter) : undefined;
+    const scopeProjects = scopedProjectIds();
+    const idleRetentionMs = sessionIdleRetentionMs();
+    let rows: SessionRow[];
+    if (deps.dbReads) {
+      try {
+        rows = await deps.dbReads.listWithCounts(
+          listProjectId,
+          undefined,
+          scopeProjects,
+          idleRetentionMs,
+        );
+      } catch {
+        rows = deps.hookSessions.listWithCounts(listProjectId);
+      }
+    } else {
+      rows = deps.hookSessions.listWithCounts(listProjectId);
+    }
     const sessions = rows
       .filter((s) => (sessionFilter ? s.sessionId === sessionFilter : pidAliveOf(s, liveness) !== false))
       .map((s) => {

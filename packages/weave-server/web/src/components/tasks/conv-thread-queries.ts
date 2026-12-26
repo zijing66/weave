@@ -4,6 +4,7 @@ import {
   api,
   type HarnessDescriptor,
   type HookEventRow,
+  type NarrationPageResponse,
   type SessionMessageRow,
   type SessionWidgets,
 } from '@/lib/api';
@@ -19,6 +20,10 @@ export const CONV_NETWORK_TIMEOUT_MS = 10_000;
 /** 转录派生面（旁白/命令回显/widget/回退）首次扫描大会话转录可能十几秒，
  *  揭幕闸给它们更宽的落定上限（仍兜底，不让蒙版永久挂着）。 */
 export const CONV_HISTORY_TIMEOUT_MS = 30_000;
+/** 旁白窗口页宽（首屏只取最近一窗；向上翻页按 seq 游标补更早）。 */
+export const NARRATION_PAGE = 200;
+/** catchup/newest 单次最多翻回的原始事件数（超出按缺口处理，用户向上翻页再补）。 */
+export const CONV_WINDOW_MAX_ROWS = 1_000;
 
 export function withTimeout(
   signal: AbortSignal | undefined,
@@ -42,7 +47,7 @@ export function withTimeout(
 
 /** 取 afterId 之后（可选 beforeId 之前）的全部事件：服务端按 DESC LIMIT 返回最新一页，
  *  页满就继续往前翻，直到到达 afterId 或历史开头，保证中间不留空档。 */
-export async function fetchEventsAfter(
+export async function fetchEventsAfterWindow(
   projectId: number,
   sessionId: string,
   convTypes: string[],
@@ -50,9 +55,10 @@ export async function fetchEventsAfter(
   beforeId?: number,
   signal?: AbortSignal,
   maxRows?: number,
-): Promise<HookEventRow[]> {
+): Promise<{ events: HookEventRow[]; complete: boolean }> {
   let events: HookEventRow[] = [];
   let cursor = beforeId;
+  let truncated = false;
   const pageSize = maxRows !== undefined ? Math.min(CATCHUP_PAGE, Math.max(1, maxRows)) : CATCHUP_PAGE;
   for (;;) {
     const rows = await api.listSessionHooks(
@@ -67,7 +73,21 @@ export async function fetchEventsAfter(
     const fresh = rows.filter((e) => e.id > afterId);
     events = [...fresh, ...events];
     if (maxRows !== undefined && events.length >= maxRows) {
+      if (events.length > maxRows) truncated = true;
       events = events.slice(events.length - maxRows);
+      const head = rows[0]?.id;
+      if (rows.length >= pageSize && head !== undefined && head > afterId) {
+        const probe = await api.listSessionHooks(
+          projectId,
+          sessionId,
+          1,
+          head,
+          convTypes,
+          afterId,
+          signal,
+        );
+        if (probe.some((e) => e.id > afterId)) truncated = true;
+      }
       break;
     }
     if (rows.length < pageSize) break;
@@ -75,21 +95,44 @@ export async function fetchEventsAfter(
     if (head === undefined || head <= afterId) break;
     cursor = head;
   }
-  return events;
+  return { events, complete: !truncated };
+}
+
+export async function fetchEventsAfter(
+  projectId: number,
+  sessionId: string,
+  convTypes: string[],
+  afterId: number,
+  beforeId?: number,
+  signal?: AbortSignal,
+  maxRows?: number,
+): Promise<HookEventRow[]> {
+  return (
+    await fetchEventsAfterWindow(
+      projectId,
+      sessionId,
+      convTypes,
+      afterId,
+      beforeId,
+      signal,
+      maxRows,
+    )
+  ).events;
 }
 /** 取 beforeId 之前、时刻不早于 minAtMs 的全部 live 事件（分页往前翻，按 id 升序）。
  *  转录旁白全量展示、横跨整个会话：live 事件只按对话页范围对齐会漏掉历史工具
  *  调用 / 子 agent 事件。 */
-export async function fetchLiveBefore(
+export async function fetchLiveBeforeWindow(
   projectId: number,
   sessionId: string,
   beforeId: number | undefined,
   minAtMs: number,
   signal?: AbortSignal,
   maxRows?: number,
-): Promise<HookEventRow[]> {
+): Promise<{ events: HookEventRow[]; complete: boolean }> {
   let events: HookEventRow[] = [];
   let cursor = beforeId;
+  let truncated = false;
   const pageSize = maxRows !== undefined ? Math.min(CATCHUP_PAGE, Math.max(1, maxRows)) : CATCHUP_PAGE;
   for (;;) {
     const rows = await api.listSessionHooks(
@@ -107,7 +150,29 @@ export async function fetchLiveBefore(
     });
     events = [...fresh, ...events];
     if (maxRows !== undefined && events.length >= maxRows) {
+      if (events.length > maxRows) truncated = true;
       events = events.slice(events.length - maxRows);
+      const head = rows[0];
+      const headMs = head ? Date.parse(head.createdAt) : Number.NaN;
+      if (head && rows.length >= pageSize && (!Number.isFinite(headMs) || headMs > minAtMs)) {
+        const probe = await api.listSessionHooks(
+          projectId,
+          sessionId,
+          1,
+          head.id,
+          LIVE_EVENT_TYPES,
+          undefined,
+          signal,
+        );
+        if (
+          probe.some((e) => {
+            const ms = Date.parse(e.createdAt);
+            return Number.isFinite(ms) && ms >= minAtMs;
+          })
+        ) {
+          truncated = true;
+        }
+      }
       break;
     }
     if (rows.length < pageSize) break;
@@ -118,7 +183,20 @@ export async function fetchLiveBefore(
     if (cursor !== undefined && head.id >= cursor) break;
     cursor = head.id;
   }
-  return events;
+  return { events, complete: !truncated };
+}
+
+export async function fetchLiveBefore(
+  projectId: number,
+  sessionId: string,
+  beforeId: number | undefined,
+  minAtMs: number,
+  signal?: AbortSignal,
+  maxRows?: number,
+): Promise<HookEventRow[]> {
+  return (
+    await fetchLiveBeforeWindow(projectId, sessionId, beforeId, minAtMs, signal, maxRows)
+  ).events;
 }
 /** 首屏窗口按**渲染单元**计（连续过程输出整叠算 1 条，用户裁决）：页尾若落在
  *  叠层中间，最多再补拉这么多页凑单元数（防超长叠层把首屏拉爆）。 */
@@ -246,22 +324,28 @@ export function useConvCatchupQuery(deps: {
     ],
     enabled,
     gcTime: 0,
-    queryFn: async ({ signal }): Promise<{ page: ConvEntry[]; headDone?: boolean }> => {
+    queryFn: async ({
+      signal,
+    }): Promise<{ page: ConvEntry[]; headDone?: boolean; resetWindow?: boolean }> => {
       if (convTypes.length === 0) return { page: [], headDone: true };
       if (watermark === null) return { page: [], headDone: cacheOffset === undefined };
       if (cacheOffset !== undefined && cacheOffset >= watermark) return { page: [] };
       const t = withTimeout(signal, CONV_NETWORK_TIMEOUT_MS);
       try {
         if (cacheOffset !== undefined) {
-          const events = await fetchEventsAfter(
+          const { events, complete } = await fetchEventsAfterWindow(
             projectId,
             sessionId,
             convTypes,
             cacheOffset,
             watermark + 1,
             t.signal,
+            CONV_WINDOW_MAX_ROWS,
           );
-          return { page: conversationOf(events, descriptor.lifecycle, descriptor.compaction) };
+          return {
+            page: conversationOf(events, descriptor.lifecycle, descriptor.compaction),
+            resetWindow: !complete,
+          };
         }
         const { page, headDone } = await fetchNewestPage(
           projectId,
@@ -302,14 +386,27 @@ export function useConvNewestQuery(deps: {
     enabled,
     // 缓存读/揭幕完成前不取数；会话切走后立即丢弃旧查询，重进时按当时游标重取。
     gcTime: 0,
-    queryFn: async ({ signal }): Promise<{ page: ConvEntry[]; headDone?: boolean }> => {
+    queryFn: async ({
+      signal,
+    }): Promise<{ page: ConvEntry[]; headDone?: boolean; resetWindow?: boolean }> => {
       const afterId = afterIdRef.current;
       if (convTypes.length === 0) {
         return afterId === undefined ? { page: [], headDone: true } : { page: [] };
       }
       if (afterId !== undefined) {
-        const events = await fetchEventsAfter(projectId, sessionId, convTypes, afterId, undefined, signal);
-        return { page: conversationOf(events, descriptor.lifecycle, descriptor.compaction) };
+        const { events, complete } = await fetchEventsAfterWindow(
+          projectId,
+          sessionId,
+          convTypes,
+          afterId,
+          undefined,
+          signal,
+          CONV_WINDOW_MAX_ROWS,
+        );
+        return {
+          page: conversationOf(events, descriptor.lifecycle, descriptor.compaction),
+          resetWindow: !complete,
+        };
       }
       return fetchNewestPage(projectId, sessionId, descriptor, convTypes, undefined, signal);
     },
@@ -476,10 +573,10 @@ export function useConvRecapQuery(sessionId: string) {
 export function useConvNarrationQuery(sessionId: string) {
   const query = useQuery({
     queryKey: convKeys.narration(sessionId),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<NarrationPageResponse> => {
       const t = withTimeout(signal, CONV_HISTORY_TIMEOUT_MS);
       try {
-        return await api.sessionNarration(sessionId, t.signal);
+        return await api.sessionNarrationPage(sessionId, { limit: NARRATION_PAGE }, t.signal);
       } finally {
         t.dispose();
       }
@@ -488,5 +585,5 @@ export function useConvNarrationQuery(sessionId: string) {
     retryDelay: 5000,
   });
   const ready = query.isSuccess || query.isError || query.failureCount > 0;
-  return { segs: query.data ?? null, query, ready };
+  return { segs: query.data?.narration ?? null, data: query.data ?? null, query, ready };
 }

@@ -28,7 +28,7 @@ export async function handleSessionActivityRoutes(
     const sessionId = decodeURIComponent(activityMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const surface = src ? activitySurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 200, {
@@ -122,7 +122,7 @@ export async function handleSessionActivityRoutes(
     const sessionId = decodeURIComponent(agentTranscriptMatch[1]!);
     const agentId = agentTranscriptMatch[2]!.replace(/[^A-Za-z0-9-]/g, '');
     if (!agentId || !projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const surface = src ? activitySurfaceFor(src) : null;
     const dir = surface?.subagentsDirOf(deps.sessionProbe?.transcriptPathOf(sessionId) ?? null);
     if (!surface || !dir) {
@@ -147,7 +147,7 @@ export async function handleSessionActivityRoutes(
     const taskId = shellOutputMatch[2]!.replace(/[^A-Za-z0-9-]/g, '');
     const project = projectOfSession(res, deps, sessionId);
     if (!taskId || !project) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const surface = src ? activitySurfaceFor(src) : null;
     if (!surface) {
       sendJson(res, 404, { error: 'Shell output not found' });

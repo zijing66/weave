@@ -30,3 +30,8 @@ export function createRuntimeRegistry(): HarnessRegistry {
   registerRuntimeDrivers(reg);
   return reg;
 }
+
+/** worker 线程等非注册表场景按 harness 静态取转录投影面（不实例化注册表）。 */
+export function transcriptProjectorOf(harness: string): HarnessDriver['transcriptProjector'] {
+  return (HARNESS_DRIVERS as Record<string, HarnessDriver | undefined>)[harness]?.transcriptProjector;
+}

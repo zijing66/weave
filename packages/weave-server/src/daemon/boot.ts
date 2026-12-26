@@ -417,7 +417,16 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     hookBus,
     canAutoIndex: () => backgroundBoot?.isSettled() === true,
   });
-  const dbReadWorker = dbReadWorkersEnabled() ? startDbReadWorker(getDbPath()) : null;
+  const dbReadWorker =
+    dbReadWorkersEnabled() && getDbPath() !== ':memory:'
+      ? (() => {
+          try {
+            return startDbReadWorker(getDbPath());
+          } catch {
+            return null;
+          }
+        })()
+      : null;
   const {
     questionTracker,
     activityTracker,
@@ -482,6 +491,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     runtimeSup,
     messageDeliverer,
     hookSessions,
+    dbReads: dbReadWorker ?? undefined,
     sessionProbe,
     questionTracker,
     activityTracker,
@@ -503,6 +513,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     startBackgroundSweepers,
   } = createDaemonEngines({
     db,
+    dbReads: dbReadWorker ?? undefined,
     tree: prepare,
     projects,
     hookEvents,

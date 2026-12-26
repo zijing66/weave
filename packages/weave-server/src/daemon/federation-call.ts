@@ -6,7 +6,8 @@ import { FEDERATION_SERVICES } from './federation.js';
 import type { WeaveServerDeps } from './server.js';
 import { readPeerToken } from './peer-tokens.js';
 import { tokenFileOf } from '../repositories/peers.js';
-import { projectInScope } from './caller-scope.js';
+import { projectInScope, scopedProjectIds } from './caller-scope.js';
+import { sessionIdleRetentionMs } from '../repositories/session-retention.js';
 import { globalSearch, searchGroup } from './routes/search.js';
 import {
   CursorExpiredError,
@@ -232,7 +233,21 @@ export async function handleFederationCall(
       json(400, { error: p.error.issues.map((i) => i.message).join('; ') });
       return;
     }
-    const rows = deps.hookSessions.listWithCounts(undefined, undefined);
+    let rows;
+    if (deps.dbReads) {
+      try {
+        rows = await deps.dbReads.listWithCounts(
+          undefined,
+          undefined,
+          scopedProjectIds(),
+          sessionIdleRetentionMs(),
+        );
+      } catch {
+        rows = deps.hookSessions.listWithCounts(undefined, undefined);
+      }
+    } else {
+      rows = deps.hookSessions.listWithCounts(undefined, undefined);
+    }
     const limit = p.data.limit ?? 100;
     // 联邦子集：最小字段（策展原则，同 MCP list_sessions 先例）。
     json(200, {

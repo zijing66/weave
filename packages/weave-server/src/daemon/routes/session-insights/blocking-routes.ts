@@ -23,7 +23,7 @@ export async function handleSessionBlockingRoutes(
   if (preQMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(preQMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const spec = src ? blockingPromptFor(src) : null;
     const pre = await spec?.preQuestion?.(deps.sessionProbe?.transcriptPathOf(sessionId) ?? null);
     sendJson(res, 200, { preQuestion: pre ?? null });
@@ -37,7 +37,7 @@ export async function handleSessionBlockingRoutes(
     const sessionId = decodeURIComponent(answersMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
     const out: Array<{ at: string; question: string; answer: string }> = [];
-    const src = latestHarnessOf(deps, sessionId);
+    const src = await latestHarnessOf(deps, sessionId);
     const spec = src ? blockingPromptFor(src) : null;
     if (spec?.parseAnswers && (deps.dbReads || deps.hookEvents)) {
       const rows = deps.dbReads

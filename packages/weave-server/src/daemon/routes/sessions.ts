@@ -15,6 +15,9 @@ import { combinedInstancesOf, combinedLivenessOf } from '../liveness.js';
 import { sessionTitleSurfaceFor } from '../../surfaces.js';
 import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
 import { verifySessionTarget } from '../session-target.js';
+import { scopedProjectIds } from '../caller-scope.js';
+import { sessionIdleRetentionMs } from '../../repositories/session-retention.js';
+import type { SessionRow } from '../../repositories/session-rows.js';
 
 const RenameSessionBody = z.object({ title: z.string().min(1).max(200) });
 
@@ -45,7 +48,23 @@ export async function handleSessionRoutes(
           .slice(0, 100)
       : undefined;
     const hookSessions = deps.hookSessions;
-    const rows = hookSessions.listWithCounts(projectId, sessionIds);
+    const scopeProjects = scopedProjectIds();
+    const idleRetentionMs = sessionIdleRetentionMs();
+    let rows: SessionRow[];
+    if (deps.dbReads) {
+      try {
+        rows = await deps.dbReads.listWithCounts(
+          projectId,
+          sessionIds,
+          scopeProjects,
+          idleRetentionMs,
+        );
+      } catch {
+        rows = hookSessions.listWithCounts(projectId, sessionIds);
+      }
+    } else {
+      rows = hookSessions.listWithCounts(projectId, sessionIds);
+    }
     const projectInfoCache = new Map<number, { name: string; path: string } | null>();
     const projectInfoOf = (projectId: number | null): { name: string; path: string } | null => {
       if (projectId === null) return null;
@@ -170,11 +189,33 @@ export async function handleSessionRoutes(
       }
     }
     const worktreeRegistry = readWorktreeRegistry(deps.hooksDir ?? hooksRoot());
+    const turnOpenIds = sessions
+      .filter((s) => s.turnOpen === true)
+      .map((s) => s.sessionId);
+    const lastMainById = new Map<string, string>();
+    if (turnOpenIds.length > 0) {
+      if (deps.dbReads) {
+        try {
+          const batch = await deps.dbReads.lastMainEventAtMany(turnOpenIds);
+          for (const [id, at] of Object.entries(batch)) lastMainById.set(id, at);
+        } catch {
+          for (const id of turnOpenIds) {
+            const at = hookSessions.lastMainEventAtOf(id);
+            if (at !== null) lastMainById.set(id, at);
+          }
+        }
+      } else {
+        for (const id of turnOpenIds) {
+          const at = hookSessions.lastMainEventAtOf(id);
+          if (at !== null) lastMainById.set(id, at);
+        }
+      }
+    }
     sendJson(res, 200, {
       sessions: sessions.map((s) => {
         const lastMain =
           s.turnOpen === true
-            ? (hookSessions.lastMainEventAtOf(s.sessionId) ?? s.lastSeenAt)
+            ? (lastMainById.get(s.sessionId) ?? s.lastSeenAt)
             : undefined;
         const snap = light
           ? deps.sessionProbe?.lightSnapshotOf(s.sessionId, lastMain)
@@ -267,7 +308,18 @@ export async function handleSessionRoutes(
       sendJson(res, 400, { error: 'Invalid JSON body' });
       return true;
     }
-    sendJson(res, 200, { counts: deps.hookSessions.unreadCountsFor(sessionIds) });
+    const scopeProjects = scopedProjectIds();
+    let counts: Record<string, number>;
+    if (deps.dbReads) {
+      try {
+        counts = await deps.dbReads.unreadCountsFor(sessionIds, scopeProjects);
+      } catch {
+        counts = deps.hookSessions.unreadCountsFor(sessionIds);
+      }
+    } else {
+      counts = deps.hookSessions.unreadCountsFor(sessionIds);
+    }
+    sendJson(res, 200, { counts });
     return true;
   }
 

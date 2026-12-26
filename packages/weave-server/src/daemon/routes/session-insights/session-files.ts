@@ -151,7 +151,7 @@ async function handleSessionFilePreview(
   // Content-Disposition（浏览器 DownloadURL 拖出靠它认文件名）。权限闸同一套。
   const dl = url.searchParams.get('dl') === '1';
   const events = deps.hookEvents!;
-  const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
+  const abs = resolveSessionPath(rel, await pathBases(deps, sessionId, project));
   const inside = project.path.endsWith(path.sep)
     ? abs.startsWith(project.path)
     : abs.startsWith(project.path + path.sep) || abs === project.path;
@@ -192,7 +192,7 @@ export async function handleSessionFileRoutes(
       sendJson(res, 400, { error: 'Missing "rel" query' });
       return true;
     }
-    const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
+    const abs = resolveSessionPath(rel, await pathBases(deps, sessionId, project));
     try {
       const st = statSync(abs);
       sendJson(res, 200, { path: abs, kind: st.isDirectory() ? 'dir' : 'file' });
@@ -217,7 +217,7 @@ export async function handleSessionFileRoutes(
     const sessionId = decodeURIComponent(sessionCopyMatch[1]!);
     const project = projectOfSession(res, deps, sessionId);
     if (!project) return true;
-    const bases = pathBases(deps, sessionId, project);
+    const bases = await pathBases(deps, sessionId, project);
     const events = deps.hookEvents!;
     return handleFileCopyRoute(req, res, (rel) => {
       const abs = resolveSessionPath(rel, bases);
@@ -251,7 +251,7 @@ export async function handleSessionFileRoutes(
       sendJson(res, 400, { error: 'Missing "path"' });
       return true;
     }
-    const abs = resolveSessionPath(rel, pathBases(deps, sessionId, project));
+    const abs = resolveSessionPath(rel, await pathBases(deps, sessionId, project));
     let st: import('node:fs').Stats;
     try {
       st = statSync(abs);

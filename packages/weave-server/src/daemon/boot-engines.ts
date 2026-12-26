@@ -56,6 +56,8 @@ import {
 import { wireDaemonPeriodics } from './periodics.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
 import { startSessionReviver } from '../hooks/session-reviver.js';
+import { sessionIdleRetentionMs } from '../repositories/session-retention.js';
+import type { DbReadWorker } from '../db/read-worker.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
 import { startLaunchAutostart } from '../launch/autostart.js';
 import {
@@ -73,6 +75,7 @@ export interface DaemonEnginesDeps {
   projects: ProjectRepository;
   hookEvents: HookEventRepository;
   hookSessions: SessionRepository;
+  dbReads?: DbReadWorker;
   hookRegistry: HookRuleRegistry;
   hookDispatcher: HookDispatcher;
   hookDispatches: HookDispatchRepository;
@@ -201,6 +204,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
   const ensureOpen = createEnsureOpen({
     hookSessions,
     hookEvents,
+    dbReads: deps.dbReads,
     projects,
     harnesses,
     sessionProbe,
@@ -310,6 +314,14 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
       terminalRefresher,
       onPurged: () => dataBus.emit({ key: 'sessions' }),
+      ...(deps.dbReads
+        ? {
+            listSessionsAsync: () =>
+              deps
+                .dbReads!.listWithCounts(undefined, undefined, null, sessionIdleRetentionMs())
+                .catch(() => hookSessions.listWithCounts()),
+          }
+        : {}),
     });
     startStatuslineCacheSweeper();
   };
@@ -323,6 +335,15 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     headlessBound: (id) => agentInstances.unsettledBySession(id),
     ensureOpen,
     livenessOf: combinedLivenessOf,
+    ...(deps.dbReads
+      ? {
+          listSessionsAsync: () =>
+            deps
+              .dbReads!.listWithCounts(undefined, undefined, null, sessionIdleRetentionMs())
+              .catch(() => hookSessions.listWithCounts()),
+          lastMainEventAtManyAsync: (ids) => deps.dbReads!.lastMainEventAtMany(ids),
+        }
+      : {}),
   });
   // launch 条目 Host 自启（与 dev 入口同一装配点，2026-12-10 计划 §7）。
   startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);
@@ -337,7 +358,12 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
   // 会话 worktree 并回扫描（B5 最小切片）：退出事件落库后 15s 内把分支并回主干；
   // 重启恢复同一条路（登记在 cache，第一拍接上）。状态变化发 sessions 失效帧。
   startWorktreeMergeSweeper({
-    sessions: () => hookSessions.listWithCounts(),
+    sessions: deps.dbReads
+      ? () =>
+          deps
+            .dbReads!.listWithCounts(undefined, undefined, null, sessionIdleRetentionMs())
+            .catch(() => hookSessions.listWithCounts())
+      : () => hookSessions.listWithCounts(),
     projectPathOf: (projectId) => projects.getById(projectId)?.path,
     recentEventsOf: (projectId) =>
       hookEvents

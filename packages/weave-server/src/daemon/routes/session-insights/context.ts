@@ -48,9 +48,13 @@ export function projectOfSession(
 
 /** harness 归属 = 最新事件的 source（与 open-terminal / 投递器同口径）；
  *  占位会话无事件——从实例账取（与 projectOfSession 的 unbound 同源）。 */
-export function latestHarnessOf(deps: WeaveServerDeps, sessionId: string): Harness | null {
-  const latest = deps.hookEvents?.listBySession(sessionId, 1);
-  const src = latest?.[latest.length - 1]?.source;
+export async function latestHarnessOf(
+  deps: WeaveServerDeps,
+  sessionId: string,
+): Promise<Harness | null> {
+  const src = deps.dbReads
+    ? (await deps.dbReads.latestBySession(sessionId))?.source
+    : deps.hookEvents?.listBySession(sessionId, 1).at(-1)?.source;
   if (isHarness(src)) return src;
   return deps.unboundInstanceOf?.(sessionId)?.harness ?? null;
 }
@@ -63,8 +67,15 @@ export function expandHome(p: string): string {
 }
 
 /** 会话 cwd：最近事件的 payload.cwd（模型报相对路径时它正站在那里），缺失回落项目根。 */
-export function sessionCwdOf(deps: WeaveServerDeps, sessionId: string, project: ProjectRow): string {
-  for (const row of deps.hookEvents?.listBySession(sessionId, 8) ?? []) {
+export async function sessionCwdOf(
+  deps: WeaveServerDeps,
+  sessionId: string,
+  project: ProjectRow,
+): Promise<string> {
+  const rows = deps.dbReads
+    ? await deps.dbReads.listBySession(sessionId, 8)
+    : (deps.hookEvents?.listBySession(sessionId, 8) ?? []);
+  for (const row of rows) {
     try {
       const p = JSON.parse(row.payload) as { cwd?: unknown };
       if (typeof p.cwd === 'string' && p.cwd.trim()) return p.cwd;
@@ -81,8 +92,12 @@ export function sessionCwdOf(deps: WeaveServerDeps, sessionId: string, project: 
  * 相对基准是另一项目的上级目录，本会话自己的祖先链够不着）；同一目录只留第一次
  * 出现的位置。
  */
-export function pathBases(deps: WeaveServerDeps, sessionId: string, project: ProjectRow): string[] {
-  const roots = [sessionCwdOf(deps, sessionId, project), project.path];
+export async function pathBases(
+  deps: WeaveServerDeps,
+  sessionId: string,
+  project: ProjectRow,
+): Promise<string[]> {
+  const roots = [await sessionCwdOf(deps, sessionId, project), project.path];
   for (const p of deps.projects.list()) if (p.id !== project.id) roots.push(p.path);
   const out: string[] = [];
   for (const root of roots) {

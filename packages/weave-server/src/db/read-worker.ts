@@ -2,6 +2,8 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { openDatabase } from './db.js';
 import { getDbPath } from './paths.js';
 import { HookEventRepository, type HookEventRow, type SeedEventRow } from '../repositories/hook-events.js';
+import { SessionRepository } from '../repositories/sessions.js';
+import type { SessionRow } from '../repositories/session-rows.js';
 
 export interface DbReadWorker {
   recentBySessions(
@@ -26,6 +28,22 @@ export interface DbReadWorker {
     sessionId: string,
     types?: readonly string[],
   ): Promise<{ id: number; source: string; eventType: string } | null>;
+  listWithCounts(
+    projectId: number | undefined,
+    sessionIds: readonly string[] | undefined,
+    scopeProjects: readonly number[] | null,
+    idleRetentionMs: number,
+  ): Promise<SessionRow[]>;
+  unreadCountsFor(
+    sessionIds: readonly string[],
+    scopeProjects: readonly number[] | null,
+  ): Promise<Record<string, number>>;
+  lastMainEventAtMany(sessionIds: readonly string[]): Promise<Record<string, string>>;
+  sessionSignal(sessionId: string): Promise<{
+    turnOpen: boolean | null;
+    hasRun: boolean;
+    lastMainEventAt: string | null;
+  } | null>;
   close(): Promise<void>;
 }
 
@@ -59,6 +77,30 @@ type ReadJob =
       kind: 'latestBySession';
       sessionId: string;
       types?: string[];
+    }
+  | {
+      id: number;
+      kind: 'listWithCounts';
+      projectId?: number;
+      sessionIds?: string[];
+      scopeProjects: number[] | null;
+      idleRetentionMs: number;
+    }
+  | {
+      id: number;
+      kind: 'unreadCountsFor';
+      sessionIds: string[];
+      scopeProjects: number[] | null;
+    }
+  | {
+      id: number;
+      kind: 'lastMainEventAtMany';
+      sessionIds: string[];
+    }
+  | {
+      id: number;
+      kind: 'sessionSignal';
+      sessionId: string;
     };
 
 type ReadResult = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
@@ -66,7 +108,11 @@ type ReadJobInput =
   | Omit<Extract<ReadJob, { kind: 'recentBySessions' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'listBySession' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'listByTools' }>, 'id'>
-  | Omit<Extract<ReadJob, { kind: 'latestBySession' }>, 'id'>;
+  | Omit<Extract<ReadJob, { kind: 'latestBySession' }>, 'id'>
+  | Omit<Extract<ReadJob, { kind: 'listWithCounts' }>, 'id'>
+  | Omit<Extract<ReadJob, { kind: 'unreadCountsFor' }>, 'id'>
+  | Omit<Extract<ReadJob, { kind: 'lastMainEventAtMany' }>, 'id'>
+  | Omit<Extract<ReadJob, { kind: 'sessionSignal' }>, 'id'>;
 
 interface ReadWorkerData {
   dbReadWorker?: boolean;
@@ -234,6 +280,49 @@ export function startDbReadWorker(
         (value) => value as { id: number; source: string; eventType: string } | null,
       );
     },
+    listWithCounts(projectId, sessionIds, scopeProjects, idleRetentionMs) {
+      return enqueue<SessionRow[]>(
+        {
+          kind: 'listWithCounts',
+          ...(projectId !== undefined ? { projectId } : {}),
+          ...(sessionIds && sessionIds.length > 0 ? { sessionIds: [...sessionIds] } : {}),
+          scopeProjects: scopeProjects === null ? null : [...scopeProjects],
+          idleRetentionMs,
+        },
+        (value) => value as SessionRow[],
+      );
+    },
+    unreadCountsFor(sessionIds, scopeProjects) {
+      return enqueue<Record<string, number>>(
+        {
+          kind: 'unreadCountsFor',
+          sessionIds: [...sessionIds],
+          scopeProjects: scopeProjects === null ? null : [...scopeProjects],
+        },
+        (value) => value as Record<string, number>,
+      );
+    },
+    lastMainEventAtMany(sessionIds) {
+      return enqueue<Record<string, string>>(
+        { kind: 'lastMainEventAtMany', sessionIds: [...sessionIds] },
+        (value) => value as Record<string, string>,
+      );
+    },
+    sessionSignal(sessionId) {
+      return enqueue<{
+        turnOpen: boolean | null;
+        hasRun: boolean;
+        lastMainEventAt: string | null;
+      } | null>(
+        { kind: 'sessionSignal', sessionId },
+        (value) =>
+          value as {
+            turnOpen: boolean | null;
+            hasRun: boolean;
+            lastMainEventAt: string | null;
+          } | null,
+      );
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -251,6 +340,22 @@ if (!isMainThread && (workerData as ReadWorkerData | undefined)?.dbReadWorker ==
   const { dbPath } = workerData as ReadWorkerData;
   const db = openDatabase(dbPath, { migrate: false, readOnly: true });
   const repo = new HookEventRepository(db);
+  const sessions = new SessionRepository(db);
+  const withReadTx = <T>(fn: () => T): T => {
+    db.exec('BEGIN');
+    try {
+      const result = fn();
+      db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* closed */
+      }
+      throw err;
+    }
+  };
   let chain: Promise<void> = Promise.resolve();
   parentPort?.on('message', (job: ReadJob) => {
     chain = chain.then(async () => {
@@ -263,8 +368,31 @@ if (!isMainThread && (workerData as ReadWorkerData | undefined)?.dbReadWorker ==
           result = repo.listBySession(job.sessionId, job.limit, job.beforeId, job.types, job.afterId);
         } else if (job.kind === 'listByTools') {
           result = repo.listByTools(job.sessionId, job.tools, job.needle, job.limit, job.sinceId);
-        } else {
+        } else if (job.kind === 'latestBySession') {
           result = repo.latestMetaBySession(job.sessionId, job.types);
+        } else if (job.kind === 'listWithCounts') {
+          result = withReadTx(() =>
+            sessions.listWithCountsScoped(
+              job.projectId,
+              job.sessionIds,
+              job.scopeProjects,
+              job.idleRetentionMs,
+            ),
+          );
+        } else if (job.kind === 'unreadCountsFor') {
+          result = withReadTx(() =>
+            sessions.unreadCountsForScoped(job.sessionIds, job.scopeProjects),
+          );
+        } else if (job.kind === 'lastMainEventAtMany') {
+          result = sessions.lastMainEventAtOfMany(job.sessionIds);
+        } else {
+          result = sessions.getBySessionId(job.sessionId)
+            ? {
+                turnOpen: sessions.turnOpenOf(job.sessionId),
+                hasRun: sessions.hasRunOf(job.sessionId),
+                lastMainEventAt: sessions.lastMainEventAtOf(job.sessionId),
+              }
+            : null;
         }
         parentPort?.postMessage({ id: job.id, ok: true, result } satisfies ReadResult);
       } catch (err) {

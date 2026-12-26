@@ -321,4 +321,72 @@ describe('TranscriptStoreService', () => {
       service.close();
     }
   });
+
+  it('runs file-backed ingestion and cleanup through the single writer worker', async () => {
+    const workDir = mkdtempSync(path.join(os.tmpdir(), 'weave-transcript-worker-'));
+    dirs.push(workDir);
+    const dbPath = path.join(workDir, 'transcript-store.sqlite');
+    const file = tempTranscript([
+      humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),
+      assistantText('a1', '2026-01-01T00:00:01.000Z', 'answer one'),
+    ]);
+    const service = new TranscriptStoreService({
+      harnesses: createRuntimeRegistry(),
+      dbPath,
+    });
+    try {
+      const [narration, points, commands] = await Promise.all([
+        service.narration('s1', 'claude', file),
+        service.rewindPoints('s1', 'claude', file),
+        service.commands('s1', 'claude', file),
+      ]);
+      expect(narration?.map((n) => n.text)).toEqual(['answer one']);
+      expect(points).toMatchObject([{ index: 0, text: 'one', turnId: 'p1' }]);
+      expect(commands).toEqual([]);
+
+      appendFileSync(
+        file,
+        `${JSON.stringify(humanPrompt('p2', '2026-01-01T00:00:02.000Z', 2, 'two'))}
+` +
+          `${JSON.stringify(assistantText('a2', '2026-01-01T00:00:03.000Z', 'answer two'))}
+`,
+      );
+      expect((await service.narration('s1', 'claude', file))?.map((n) => n.text)).toEqual([
+        'answer one',
+        'answer two',
+      ]);
+      const latestPage = await service.narrationPage('s1', 'claude', file, { limit: 1 });
+      expect(latestPage.narration?.map((n) => n.text)).toEqual(['answer two']);
+      expect(latestPage.hasMore).toBe(true);
+      expect(latestPage.generation).toBe(1);
+      expect(latestPage.nextBeforeSeq).toEqual(expect.any(Number));
+      const olderPage = await service.narrationPage('s1', 'claude', file, {
+        limit: 1,
+        beforeSeq: latestPage.nextBeforeSeq!,
+        generation: latestPage.generation!,
+      });
+      expect(olderPage.narration?.map((n) => n.text)).toEqual(['answer one']);
+      expect(olderPage.hasMore).toBe(false);
+      expect(olderPage.reset).toBe(false);
+      const resetPage = await service.narrationPage('s1', 'claude', file, {
+        limit: 1,
+        generation: 99,
+      });
+      expect(resetPage.reset).toBe(true);
+      expect(resetPage.narration?.map((n) => n.text)).toEqual(['answer two']);
+
+      service.deleteScope('s1');
+      for (let i = 0; i < 100 && service.stats().sources > 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(service.stats().sources).toBe(0);
+      expect((await service.narration('s1', 'claude', file))?.map((n) => n.text)).toEqual([
+        'answer one',
+        'answer two',
+      ]);
+    } finally {
+      await service.close();
+    }
+  });
 });
+

@@ -28,6 +28,7 @@ export * from './conv-viz';
 export * from './conv-attachments';
 export * from './conv-deliveries';
 export * from './conv-narration';
+import { mergeTimedEntries } from './conv-narration';
 
 /**
  * 事件 → 对话条目：只认开轮（用户 prompt 原文）与闭轮（Stop 携带的最终
@@ -157,21 +158,41 @@ export function insertLiveEntries(
 ): ConvEntry[] {
   if (live.length === 0) return [...entries];
   const out = [...entries];
-  for (let entry of live) {
-    if (entry.agentId && !entry.agentType) {
-      const known = out.find((e) => e.agentId === entry.agentId && e.agentType);
-      if (known?.agentType) entry = { ...entry, agentType: known.agentType };
+  const indexByKey = new Map<string, number>();
+  out.forEach((entry, index) => {
+    if (!indexByKey.has(entry.key)) indexByKey.set(entry.key, index);
+  });
+  const agentTypes = new Map<string, string>();
+  for (const entry of out) {
+    if (entry.agentId && entry.agentType && !agentTypes.has(entry.agentId)) {
+      agentTypes.set(entry.agentId, entry.agentType);
     }
-    const i = out.findIndex((e) => e.key === entry.key);
-    if (i >= 0) {
+  }
+  const additions: ConvEntry[] = [];
+  const addIndexByKey = new Map<string, number>();
+  for (const raw of live) {
+    let entry = raw;
+    if (entry.agentId && !entry.agentType) {
+      const known = agentTypes.get(entry.agentId);
+      if (known) entry = { ...entry, agentType: known };
+    }
+    if (entry.agentId && entry.agentType && !agentTypes.has(entry.agentId)) {
+      agentTypes.set(entry.agentId, entry.agentType);
+    }
+    const i = indexByKey.get(entry.key);
+    if (i !== undefined) {
       out[i] = { ...out[i]!, ...entry };
       continue;
     }
-    const idx = out.findIndex((e) => e.at > entry.at || (e.at === entry.at && e.role !== 'assistant'));
-    if (idx < 0) out.push(entry);
-    else out.splice(idx, 0, entry);
+    const a = addIndexByKey.get(entry.key);
+    if (a !== undefined) {
+      additions[a] = { ...additions[a]!, ...entry };
+      continue;
+    }
+    addIndexByKey.set(entry.key, additions.length);
+    additions.push(entry);
   }
-  return out;
+  return mergeTimedEntries(out, additions);
 }
 
 /** 手上最旧的 live 条目对应的 hook 事件 id（翻页游标；没有 live 条目 → undefined）。 */

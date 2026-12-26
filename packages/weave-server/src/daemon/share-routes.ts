@@ -400,7 +400,10 @@ export async function handleShareGuestRoutes(
             lastSeenAt: session.lastSeenAt,
             createdAt: session.createdAt,
             // 回合开合服务端基线（主对话同源）：前端「生成中」优先认它，不再纯靠事件推断
-            turnOpen: deps.hookSessions?.turnOpenOf(share.sessionId) ?? null,
+            turnOpen:
+              (deps.dbReads
+                ? (await deps.dbReads.sessionSignal(share.sessionId).catch(() => null))?.turnOpen
+                : deps.hookSessions?.turnOpenOf(share.sessionId)) ?? null,
             // Web 终端锚点：该会话活着的 headless 实例（无 = 终端 tab 置灰）
             webInstanceId: liveInstanceIdOf(deps, share.sessionId),
           }

@@ -6,6 +6,7 @@ import { openDatabase } from '../db.js';
 import { startDbReadWorker } from '../read-worker.js';
 import { HookEventRepository } from '../../repositories/hook-events.js';
 import { ProjectRepository } from '../../repositories/projects.js';
+import { SessionRepository } from '../../repositories/sessions.js';
 
 const dirs: string[] = [];
 const tmpDbPath = (): string => {
@@ -123,4 +124,63 @@ describe('db read worker', () => {
       db.close();
     }
   });
+
+  it('runs scoped session list, unread counts and main-event batch reads off main thread', async () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    let worker: ReturnType<typeof startDbReadWorker> | null = null;
+    try {
+      const projects = new ProjectRepository(db);
+      const p1 = projects.register({ path: 'C:/p1', name: 'p1', token: 't1', source: 'init' }).id;
+      const p2 = projects.register({ path: 'C:/p2', name: 'p2', token: 't2', source: 'init' }).id;
+      const sessions = new SessionRepository(db);
+      sessions.touch('s1', p1);
+      sessions.touch('s2', p2);
+      const repo = new HookEventRepository(db);
+      const ups = repo.insert({
+        projectId: p1,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's1',
+        payload: JSON.stringify({ raw: { prompt: 'hi' } }),
+      });
+      repo.insert({
+        projectId: p1,
+        source: 'claude',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: JSON.stringify({ last_assistant_message: 'ok' }),
+      });
+      repo.insert({
+        projectId: p2,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's2',
+        payload: JSON.stringify({ raw: { prompt: 'other' } }),
+      });
+      sessions.markRead('s1', ups);
+      repo.insert({
+        projectId: p1,
+        source: 'claude',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: JSON.stringify({ raw: { last_assistant_message: 'ok2' } }),
+      });
+      worker = startDbReadWorker(dbPath, { workers: 2 });
+      const all = await worker.listWithCounts(undefined, undefined, [p1], 90 * 86_400_000);
+      expect(all.map((r) => r.sessionId)).toEqual(['s1']);
+      expect(all[0]?.turnOpen).toBe(false);
+      const none = await worker.listWithCounts(undefined, undefined, [], 90 * 86_400_000);
+      expect(none).toEqual([]);
+      const unread = await worker.unreadCountsFor(['s1', 's2'], [p1]);
+      expect(unread).toEqual({ s1: 1 });
+      const lastMain = await worker.lastMainEventAtMany(['s1', 's2']);
+      expect(Object.keys(lastMain).sort()).toEqual(['s1', 's2']);
+      expect(lastMain.s1).toBeTruthy();
+    } finally {
+      if (worker) await worker.close();
+      db.close();
+    }
+  });
 });
+

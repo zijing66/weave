@@ -6,6 +6,7 @@ import type {
   FactDraft,
   IngestResult,
   RetireOp,
+  SourceExpectation,
   SourceState,
   TranscriptStore,
 } from './store.js';
@@ -40,6 +41,17 @@ export interface IngestTranscriptOptions {
   chunkSize?: number;
   /** 每批提交的行数上限（分块提交让出事件循环，避免大转录把定时器饿死）。 */
   maxBatchLines?: number;
+  signal?: AbortSignal;
+}
+
+function abortError(): Error {
+  const err = new Error('The operation was aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
 }
 
 export interface IngestTranscriptResult {
@@ -98,11 +110,13 @@ async function* readLinesFrom(
   startOffset: number,
   size: number,
   chunkSize: number,
+  signal?: AbortSignal,
 ): AsyncGenerator<TranscriptLine> {
   let pos = startOffset;
   let carry = Buffer.alloc(0);
   let carryStart = startOffset;
   while (pos < size) {
+    throwIfAborted(signal);
     const want = Math.min(chunkSize, size - pos);
     const buf = Buffer.allocUnsafe(want);
     const { bytesRead } = await fh.read(buf, 0, want, pos);
@@ -130,6 +144,7 @@ async function* readLinesFrom(
       carryStart += data.length;
     }
     await yieldToLoop();
+    throwIfAborted(signal);
   }
 }
 
@@ -137,6 +152,7 @@ export async function ingestTranscriptFile(
   store: TranscriptStore,
   options: IngestTranscriptOptions,
 ): Promise<IngestTranscriptResult> {
+  throwIfAborted(options.signal);
   const chunkSize = options.chunkSize ?? 1024 * 1024;
   const maxBatchLines = options.maxBatchLines ?? 10_000;
   const fh = await open(options.filePath, 'r');
@@ -144,6 +160,15 @@ export async function ingestTranscriptFile(
     const stat = await fh.stat();
     const identity = fileIdentityOf(stat);
     const existing = store.getSource(options.scopeId, options.sourceKey);
+    let expected: SourceExpectation = existing
+      ? {
+          present: true,
+          sourceKey: existing.sourceKey,
+          harness: existing.harness,
+          generation: existing.generation,
+          ingestedOffset: existing.ingestedOffset,
+        }
+      : { present: false };
     let rebuilt = !(
       existing &&
       existing.harness === options.harness &&
@@ -212,6 +237,7 @@ export async function ingestTranscriptFile(
     let stateCommitted = false;
 
     const flush = async (final: boolean): Promise<void> => {
+      throwIfAborted(options.signal);
       const hasData =
         events.length > 0 || facts.length > 0 || retire.length > 0 || resetPending;
       if (!hasData && !final) return;
@@ -230,7 +256,9 @@ export async function ingestTranscriptFile(
         retire,
         projectorState: final ? projector.serialize() : null,
         checkpointHash: final ? await checkpointHashOf(fh, batchTo) : null,
+        sourceMtimeMs: stat.mtimeMs,
         reset: resetPending,
+        expected,
       });
       totals.events += result.events;
       totals.facts += result.facts;
@@ -240,13 +268,21 @@ export async function ingestTranscriptFile(
       stateCommitted = final;
       batchFrom = batchTo;
       batchLines = 0;
+      expected = {
+        present: true,
+        sourceKey: options.sourceKey,
+        harness: options.harness,
+        generation,
+        ingestedOffset: batchTo,
+      };
       events.length = 0;
       facts.length = 0;
       retire.length = 0;
       await yieldToLoop();
+      throwIfAborted(options.signal);
     };
 
-    for await (const line of readLinesFrom(fh, startOffset, stat.size, chunkSize)) {
+    for await (const line of readLinesFrom(fh, startOffset, stat.size, chunkSize, options.signal)) {
       projector.feed(line, { events, facts, retire });
       batchTo = line.end;
       batchLines += 1;

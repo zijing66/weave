@@ -126,6 +126,10 @@ export interface NarrationText {
   /** 该行 API usage（claude = message.usage；in 含 cache 读/建）：气泡时间旁的
    *  token 读数用。宿主没带 → 缺省。 */
   tokens?: { in: number; out: number };
+  /** 版本化事实库的稳定标识（游标/去重用；非 store 来源可缺席）。 */
+  key?: string;
+  seq?: number;
+  generation?: number;
 }
 
 /**

@@ -58,7 +58,9 @@ export async function handleSessionPlanRoute(
     return true;
   }
   // harness 归属 = 最新事件 source（同 open-terminal 口径）；没事件的会话没有计划
-  const latest = deps.hookEvents.latestMetaBySession(sessionId);
+  const latest = deps.dbReads
+    ? await deps.dbReads.latestBySession(sessionId)
+    : deps.hookEvents.latestMetaBySession(sessionId);
   const src = latest?.source;
   const spec = isHarness(src) ? (blockingPromptFor(src)?.plan ?? null) : null;
   if (!spec) {

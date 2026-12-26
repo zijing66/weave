@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openTranscriptStore, type FactDraft } from '../index.js';
+import { IngestConflictError, SnapshotMismatchError, openTranscriptStore, type FactDraft } from '../index.js';
 
 function fact(kind: string, key: string, bornSeq: number, at: string, payload?: unknown): FactDraft {
   return { kind, key, bornSeq, at, payload };
@@ -156,4 +156,46 @@ describe('TranscriptStore', () => {
     expect(store.stats()).toEqual({ sources: 1, events: 2, facts: 1, retired: 0 });
     store.close();
   });
+
+  it('rejects stale ingest expectations and mismatched snapshot generations', () => {
+    const store = openTranscriptStore(':memory:');
+    const initial = {
+      scopeId: 's1',
+      sourceKey: 'a.jsonl',
+      harness: 'test',
+      fromOffset: 0,
+      toOffset: 10,
+      nextSeq: 2,
+      facts: [fact('x', 'k1', 1, '2026-01-01T00:00:00.000Z')],
+      expected: { present: false as const },
+    };
+    store.commitIngest(initial);
+    store.commitIngest({
+      ...initial,
+      fromOffset: 10,
+      toOffset: 20,
+      nextSeq: 3,
+      facts: [fact('x', 'k2', 2, '2026-01-01T00:00:01.000Z')],
+      expected: { present: true, sourceKey: 'a.jsonl', harness: 'test', generation: 1, ingestedOffset: 10 },
+    });
+    expect(() =>
+      store.commitIngest({
+        ...initial,
+        fromOffset: 10,
+        toOffset: 30,
+        nextSeq: 4,
+        facts: [fact('x', 'k3', 3, '2026-01-01T00:00:02.000Z')],
+        expected: { present: true, sourceKey: 'a.jsonl', harness: 'test', generation: 1, ingestedOffset: 10 },
+      }),
+    ).toThrow(IngestConflictError);
+    expect(() => store.readFacts({ scopeId: 's1', kinds: ['x'], generation: 99 })).toThrow(
+      SnapshotMismatchError,
+    );
+    expect(store.readFacts({ scopeId: 's1', kinds: ['x'], generation: 1 }).map((r) => r.key)).toEqual([
+      'k1',
+      'k2',
+    ]);
+    store.close();
+  });
 });
+
