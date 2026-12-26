@@ -1,5 +1,5 @@
+import { memo, type RefObject } from 'react';
 import type React from 'react';
-import type { RefObject } from 'react';
 import { AlertTriangle, FileCode } from 'lucide-react';
 import type { ConvEntry } from './conv-model';
 import { hasVisualizeRef, visualizeSegments } from './conv-model';
@@ -19,7 +19,7 @@ const fmtTokens = (n: number): string =>
 
 /** 回复气泡（assistant）：markdown / 原样 / 富路径三态、渲染块分段、mermaid 与
  *  MCP widget 附着、失败收尾红字、回退虚线框。 */
-export function ConvAssistantBubble({
+function ConvAssistantBubbleInner({
   entry: m,
   sessionId,
   eager,
@@ -267,3 +267,22 @@ export function ConvAssistantBubble({
     </ConvRowGate>
   );
 }
+
+export const ConvAssistantBubble = memo(
+  ConvAssistantBubbleInner,
+  (a, b) =>
+    a.entry === b.entry &&
+    a.sessionId === b.sessionId &&
+    a.eager === b.eager &&
+    a.rootRef === b.rootRef &&
+    a.selecting === b.selecting &&
+    (!a.selecting || a.picked.has(a.entry.key) === b.picked.has(b.entry.key)) &&
+    a.toggleOpen === b.toggleOpen &&
+    a.rowProps === b.rowProps &&
+    a.agentName === b.agentName &&
+    a.agentModel === b.agentModel &&
+    a.harness === b.harness &&
+    a.projectId === b.projectId &&
+    a.onOpenWidget === b.onOpenWidget &&
+    a.isOpen(a.entry.key) === b.isOpen(b.entry.key),
+);

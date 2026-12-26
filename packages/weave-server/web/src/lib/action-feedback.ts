@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../components/Toast';
 import {
   SUCCESS_HOLD_MS,
@@ -74,7 +74,7 @@ export function useActionFeedback(): ActionFeedback {
 
   const stateOf = useCallback((key: string) => states[key] ?? 'idle', [states]);
 
-  return { stateOf, run };
+  return useMemo(() => ({ stateOf, run }), [stateOf, run]);
 }
 
 /** 报错文案里嵌错误摘要用（未知错误统一成字符串）。 */

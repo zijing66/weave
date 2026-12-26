@@ -761,6 +761,16 @@ describe('insertNarrationSegs（旁白段并进 entries——主对话并档后�
     expect(out.find((e) => e.key === 'u-b')?.narrated).toBe(true);
   });
 
+  it('promoteNarration：同一源条目复用升格对象（气泡 memo 依赖引用稳定）', () => {
+    const merged = insertNarrationSegs(base, [
+      { at: at(3), text: '先查', uuid: 'u-a', promptIndex: 0, turnIndex: 0 },
+      { at: at(5), text: '答完了', uuid: 'u-b', promptIndex: 0, turnIndex: 0 },
+    ]);
+    const first = promoteNarration(merged).find((e) => e.key === 'u-b');
+    const second = promoteNarration([...merged]).find((e) => e.key === 'u-b');
+    expect(first).toBe(second);
+  });
+
   it('reconcileNarrationSegs：摘掉全部旧旁白条目再并新段（转录重写自愈），事件条目原样', () => {
     const withStale = insertNarrationSegs(base, [{ at: at(5), text: '旧段', uuid: 'stale' }]);
     const out = reconcileNarrationSegs(withStale, [{ at: at(6), text: '新段', uuid: 'fresh' }]);

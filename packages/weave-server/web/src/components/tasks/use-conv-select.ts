@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type React from 'react';
 import { DOUBLE_TAP_MS, TAP_SLOP, type ConvMenu } from './conv-widgets';
 import type { ConvEntry } from './conv-model';
@@ -25,38 +25,47 @@ export function useConvSelect(deps: {
   /** 上一次轻点：同一条气泡、间隔够短 = 双击，开右键菜单。 */
   const lastTap = useRef<{ key: string; at: number } | null>(null);
 
-const togglePick = (key: string): void =>
+const togglePick = useCallback((key: string): void => {
   setPicked((prev) => {
     const next = new Set(prev);
     if (!next.delete(key)) next.add(key);
     return next;
   });
+}, []);
 
-const enterSelect = (key?: string): void => {
+const enterSelect = useCallback((key?: string): void => {
   setMenu(null);
   setSelecting(true);
   if (key !== undefined) setPicked(new Set([key]));
-};
+}, []);
 
 /** 勾上的条目（顺序 = 对话序，与手上这批的顺序一致）。 */
-const pickedEntries = (): ConvEntry[] => thread.filter((e) => picked.has(e.key));
+const pickedEntries = useCallback(
+  (): ConvEntry[] => thread.filter((e) => picked.has(e.key)),
+  [thread, picked],
+);
 
 /** 可勾选的条目 = 除压缩分隔（它不是谁说的话，没有可复制的正文）。 */
-const selectable = thread.filter((e) => e.role !== 'compaction');
+const selectable = useMemo(() => thread.filter((e) => e.role !== 'compaction'), [thread]);
 
 /** 全选的范围 = 已加载的全部条目（不是当前过滤可见的那些：过滤只看显示，
  *  勾选面不跟着变，正如过滤不收回已有的勾）。 */
 const allPicked = selectable.length > 0 && selectable.every((e) => picked.has(e.key));
-const toggleAll = (): void =>
+const toggleAll = useCallback((): void => {
   setPicked(allPicked ? new Set() : new Set(selectable.map((e) => e.key)));
+}, [allPicked, selectable]);
 
 /** 叠层局部勾选（牌堆保持收纳态，顶卡多选框 + 头部全选/取消——2026-11-28 用户裁决）：
  *  一叠内的已选数与全选态，toggleGroup 整叠置/清。 */
-const groupPickedCount = (segs: readonly ConvEntry[]): number =>
-  segs.filter((e) => picked.has(e.key)).length;
-const groupAllPicked = (segs: readonly ConvEntry[]): boolean =>
-  segs.length > 0 && segs.every((e) => picked.has(e.key));
-const toggleGroup = (segs: readonly ConvEntry[]): void =>
+const groupPickedCount = useCallback(
+  (segs: readonly ConvEntry[]): number => segs.filter((e) => picked.has(e.key)).length,
+  [picked],
+);
+const groupAllPicked = useCallback(
+  (segs: readonly ConvEntry[]): boolean => segs.length > 0 && segs.every((e) => picked.has(e.key)),
+  [picked],
+);
+const toggleGroup = useCallback((segs: readonly ConvEntry[]): void => {
   setPicked((prev) => {
     const next = new Set(prev);
     const all = segs.every((e) => next.has(e.key));
@@ -66,55 +75,65 @@ const toggleGroup = (segs: readonly ConvEntry[]): void =>
     }
     return next;
   });
+}, []);
 
 
 /** 触屏双击开菜单（桌面走右键；鼠标不该有双击这回事）。
  *  多选不再是长按直达——它只是菜单里的一项，双击也只开菜单。 */
-const onPressDown = (key: string) => (e: ReactPointerEvent): void => {
-  if (!coarse || selecting || e.button !== 0) return;
-  tap.current = { key, x: e.clientX, y: e.clientY };
-};
-const onPressMove = (e: ReactPointerEvent): void => {
+const onPressDown = useCallback(
+  (key: string) => (e: ReactPointerEvent): void => {
+    if (!coarse || selecting || e.button !== 0) return;
+    tap.current = { key, x: e.clientX, y: e.clientY };
+  },
+  [coarse, selecting],
+);
+const onPressMove = useCallback((e: ReactPointerEvent): void => {
   const t = tap.current;
   if (!t) return;
   if (Math.abs(e.clientX - t.x) > TAP_SLOP || Math.abs(e.clientY - t.y) > TAP_SLOP) {
     tap.current = null;
   }
-};
+}, []);
 /** 抬手定这一击：够近才算轻点，紧接着的下一击落在同一条气泡上就是双击。 */
-const onPressUp = (key: string) => (e: ReactPointerEvent): void => {
-  const t = tap.current;
+const onPressUp = useCallback(
+  (key: string) => (e: ReactPointerEvent): void => {
+    const t = tap.current;
+    tap.current = null;
+    if (!t || t.key !== key) return;
+    const now = Date.now();
+    const prev = lastTap.current;
+    lastTap.current = { key, at: now };
+    if (!prev || prev.key !== key || now - prev.at > DOUBLE_TAP_MS) return;
+    lastTap.current = null;
+    setMenu({ kind: 'bubble', x: e.clientX, y: e.clientY, key });
+  },
+  [],
+);
+const cancelTap = useCallback((): void => {
   tap.current = null;
-  if (!t || t.key !== key) return;
-  const now = Date.now();
-  const prev = lastTap.current;
-  lastTap.current = { key, at: now };
-  if (!prev || prev.key !== key || now - prev.at > DOUBLE_TAP_MS) return;
-  lastTap.current = null;
-  setMenu({ kind: 'bubble', x: e.clientX, y: e.clientY, key });
-};
-const cancelTap = (): void => {
-  tap.current = null;
-};
+}, []);
 
 
 /** 每条气泡的交互面：桌面右键开菜单（进多选并勾上这条），触屏双击同效；
  *  多选态里点气泡即勾选/取消。 */
-const rowProps = (key: string): React.HTMLAttributes<HTMLDivElement> => ({
-  onContextMenu: (e) => {
-    if (selecting) return;
-    // 触屏不压原生长按：那条路是「选中文字 + 系统复制」，压掉就再也复制不了；
-    // 自家菜单在触屏走双击（见 onPressUp），桌面才用右键接管
-    if (coarse) return;
-    e.preventDefault();
-    setMenu({ kind: 'bubble', x: e.clientX, y: e.clientY, key });
-  },
-  onPointerDown: onPressDown(key),
-  onPointerMove: onPressMove,
-  onPointerUp: onPressUp(key),
-  onPointerCancel: cancelTap,
-  onClick: selecting ? () => togglePick(key) : undefined,
-});
+const rowProps = useCallback(
+  (key: string): React.HTMLAttributes<HTMLDivElement> => ({
+    onContextMenu: (e) => {
+      if (selecting) return;
+      // 触屏不压原生长按：那条路是「选中文字 + 系统复制」，压掉就再也复制不了；
+      // 自家菜单在触屏走双击（见 onPressUp），桌面才用右键接管
+      if (coarse) return;
+      e.preventDefault();
+      setMenu({ kind: 'bubble', x: e.clientX, y: e.clientY, key });
+    },
+    onPointerDown: onPressDown(key),
+    onPointerMove: onPressMove,
+    onPointerUp: onPressUp(key),
+    onPointerCancel: cancelTap,
+    onClick: selecting ? () => togglePick(key) : undefined,
+  }),
+  [cancelTap, coarse, onPressDown, onPressMove, onPressUp, selecting, togglePick],
+);
   return {
     selecting, setSelecting, picked, setPicked, menu, setMenu,
     togglePick, enterSelect, pickedEntries, selectable, allPicked, toggleAll,

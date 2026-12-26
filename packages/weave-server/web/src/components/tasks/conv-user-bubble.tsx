@@ -1,5 +1,5 @@
+import { memo, type RefObject } from 'react';
 import type React from 'react';
-import type { RefObject } from 'react';
 import { FileCode, RotateCcw, Trash2 } from 'lucide-react';
 import { API_BASE, api, type UploadFile } from '@/lib/api';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
@@ -31,7 +31,7 @@ import { CheckBox, Collapsible, RawTextButton } from './conv-widgets';
 
 /** 发送气泡（user）：附件预览/内联图、命令胶囊与回显、markdown/原样/富路径三态、
  *  投递状态徽标与失败/暂停行的重发/删除。 */
-export function ConvUserBubble({
+function ConvUserBubbleInner({
   entry: m,
   sessionId,
   eager,
@@ -407,3 +407,21 @@ export function ConvUserBubble({
     </ConvRowGate>
   );
 }
+
+export const ConvUserBubble = memo(
+  ConvUserBubbleInner,
+  (a, b) =>
+    a.entry === b.entry &&
+    a.sessionId === b.sessionId &&
+    a.eager === b.eager &&
+    a.rootRef === b.rootRef &&
+    a.selecting === b.selecting &&
+    (!a.selecting || a.picked.has(a.entry.key) === b.picked.has(b.entry.key)) &&
+    a.toggleOpen === b.toggleOpen &&
+    a.rowProps === b.rowProps &&
+    a.commandInfoOf === b.commandInfoOf &&
+    a.setLightbox === b.setLightbox &&
+    a.fb === b.fb &&
+    a.refreshMessages === b.refreshMessages &&
+    a.isOpen(a.entry.key) === b.isOpen(b.entry.key),
+);

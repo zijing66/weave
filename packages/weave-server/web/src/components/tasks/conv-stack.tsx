@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { CheckCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileCode } from 'lucide-react';
 import { hasPathLike } from '@/components/ui/path-links';
 import { cn } from '@/lib/utils';
@@ -178,7 +178,7 @@ function rememberPage(key: string, idx: number, atLatest: boolean): void {
  * 一叠过程输出。翻页位置是内部状态：新段到达时若正看着最新段就自动跟进
  * （与对话面板贴底跟随同构），翻到历史段则留在原地、只让 ×N 跳动。
  */
-export function NarrationStack({
+function NarrationStackInner({
   group,
   sessionId,
   active,
@@ -676,3 +676,26 @@ export function NarrationStack({
     </div>
   );
 }
+
+export const NarrationStack = memo(
+  NarrationStackInner,
+  (a, b) =>
+    a.group.key === b.group.key &&
+    a.group.at === b.group.at &&
+    a.group.agentId === b.group.agentId &&
+    a.group.agentType === b.group.agentType &&
+    a.group.segs.length === b.group.segs.length &&
+    a.group.segs.every((s, i) => s === b.group.segs[i]) &&
+    a.sessionId === b.sessionId &&
+    a.active === b.active &&
+    a.selecting === b.selecting &&
+    a.coarse === b.coarse &&
+    a.pickedCount === b.pickedCount &&
+    a.allPicked === b.allPicked &&
+    a.segPickedKeys === b.segPickedKeys &&
+    a.onToggleSeg === b.onToggleSeg &&
+    a.previewable === b.previewable &&
+    a.agentNames === b.agentNames &&
+    a.agentModels === b.agentModels &&
+    a.isOpen(a.group.key) === b.isOpen(b.group.key),
+);

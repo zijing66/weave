@@ -1,4 +1,4 @@
-import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Minus } from 'lucide-react';
 import type {
   CommandInputModeRow,
@@ -201,10 +201,20 @@ export function ConvPanelMain({
   }, [convUnitsList]);
   /** 手动展开/收起的账（键 → 展开）：不记 = 按「最新那条展开、更早的收起」默认。 */
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const isOpen = (key: string): boolean =>
-    expanded.get(key) ?? (key === newestAssistantKey || key === newestUserKey);
-  const toggleOpen = (key: string): void =>
-    setExpanded((prev) => new Map(prev).set(key, !isOpen(key)));
+  const newestRef = useRef({ assistant: newestAssistantKey, user: newestUserKey });
+  newestRef.current = { assistant: newestAssistantKey, user: newestUserKey };
+  const isOpen = useCallback(
+    (key: string): boolean =>
+      expanded.get(key) ?? (key === newestAssistantKey || key === newestUserKey),
+    [expanded, newestAssistantKey, newestUserKey],
+  );
+  const toggleOpen = useCallback((key: string): void => {
+    setExpanded((prev) => {
+      const cur =
+        prev.get(key) ?? (key === newestRef.current.assistant || key === newestRef.current.user);
+      return new Map(prev).set(key, !cur);
+    });
+  }, []);
   /** 「滚到最下」按钮：距底超过一屏小半（240px）才显。 */
   const [showJump, setShowJump] = useState(false);
   /** 队列气泡里展开看全文的那一行（多条时每行一句，点开才完整）。 */

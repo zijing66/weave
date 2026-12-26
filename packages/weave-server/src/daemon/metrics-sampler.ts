@@ -187,7 +187,8 @@ export class MetricsSampler {
     this.deps.bus.emit({ kind: 'metrics.snapshot', at: new Date().toISOString(), snapshot: this.snapshot() });
   }
 
-  /** 增量拍：systemHistory 只带近 1h（窗口裁剪是读方既有逻辑，1h 是图窗可选档）。 */
+  /** 增量拍：只由 sampleDaemon 发（system/agents 异步采完随下一拍带走，不另发一帧）。
+   *  systemHistory 只带近 1h（窗口裁剪是读方既有逻辑，1h 是图窗可选档）。 */
   private emitIncremental(): void {
     const snap = this.snapshot();
     const cutoff = Date.now() - 3_600_000;
@@ -273,7 +274,6 @@ export class MetricsSampler {
       });
       if (this.systemHistory.length > SYSTEM_MAX) this.systemHistory.shift();
       this.systemDirty = true;
-      this.emitIncremental();
     } catch {
       /* 本枪失败：缺席而非 0 */
     }
@@ -387,7 +387,6 @@ export class MetricsSampler {
           }
         }
         this.agentSamples = new Map(samples.map((s) => [s.instanceId, s]));
-        this.emitIncremental();
         return;
       }
       const prev = this.prevPidReadings;
@@ -419,6 +418,5 @@ export class MetricsSampler {
     }
 
     this.agentSamples = new Map(samples.map((s) => [s.instanceId, s]));
-    this.emitIncremental();
   }
 }

@@ -185,6 +185,27 @@ export function withNarration(
  *   这串旁白的最后一段是事实上的收尾回复，后面紧跟下一条用户提问、中间没有闭轮
  *   事件。升格为普通气泡；有 Stop 的轮被闭轮气泡挡住不升。
  */
+/** 升格结果按源条目引用缓存：条目数组每次派生重建，不缓存的话同一段旁白
+ *  每拍都换新对象，气泡 memo 全失效（长会话每条事件全量重渲染）。 */
+const promotedCache = new WeakMap<ConvEntry, ConvEntry>();
+function promotedNarrationOf(last: ConvEntry): ConvEntry {
+  const hit = promotedCache.get(last);
+  if (hit) return hit;
+  const { narration: _drop, turnIndex: _t, promptIndex: _p, ...promoted } = last;
+  promoted.narrated = true;
+  promoted.tokens = last.tokens;
+  promotedCache.set(last, promoted);
+  return promoted;
+}
+const promotedLooseCache = new WeakMap<ConvEntry, ConvEntry>();
+function promotedLooseNarrationOf(last: ConvEntry): ConvEntry {
+  const hit = promotedLooseCache.get(last);
+  if (hit) return hit;
+  const { narration: _drop, ...promoted } = last;
+  promotedLooseCache.set(last, promoted);
+  return promoted;
+}
+
 export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
   const out = [...entries];
   // 显式轮次
@@ -205,10 +226,7 @@ export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
     )
       j += 1;
     const last = out[j]!;
-    const { narration: _drop, turnIndex: _t, promptIndex: _p, ...promoted } = last;
-    promoted.narrated = true;
-    promoted.tokens = last.tokens;
-    out[j] = promoted;
+    out[j] = promotedNarrationOf(last);
     i = j + 1;
   }
   // 降级路径（live 事件条目不是转录旁白，不参与升格）
@@ -231,8 +249,7 @@ export function promoteNarration(entries: readonly ConvEntry[]): ConvEntry[] {
       j += 1;
     const next = out[j + 1];
     if (next && (next.role === 'user' || next.role === 'compaction')) {
-      const { narration: _drop, ...promoted } = out[j]!;
-      out[j] = promoted;
+      out[j] = promotedLooseNarrationOf(out[j]!);
     }
     i = j;
   }
