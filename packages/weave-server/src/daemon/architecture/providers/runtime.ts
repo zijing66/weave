@@ -4,6 +4,7 @@ import { discoverProviders, type DiscoveryResult } from './discovery.js';
 import { providerSetHashOf, type ValidatedProvider } from './provider-set.js';
 import { ProviderHost, validateProviderFileResult } from './provider-host.js';
 import { LspProviderHost } from './lsp-adapter.js';
+import { missingBuildMetadata } from './manifest.js';
 import { clearProviderLease, recordProviderLease } from './lease-ledger.js';
 import { defaultProviderScheduler } from './provider-scheduler.js';
 import { sha256Hex } from '../index/discover.js';
@@ -86,6 +87,7 @@ export class ProviderRuntime {
       (v) =>
         (v.diagnostic.status === 'available' || v.diagnostic.status === 'degraded') &&
         (v.manifest.transport !== 'lsp' || Boolean(v.lspLaunch)) &&
+        !missingBuildMetadata(v.manifest, this.projectRoot).some((item) => !item.optional) &&
         !this.failureOpen(v.manifest.id) &&
         v.manifest.languages.some((l) => l.toLowerCase() === langLower) &&
         (v.manifest.extensionsByLanguage?.[langLower] ?? v.manifest.extensions).some(
@@ -176,6 +178,15 @@ export class ProviderRuntime {
     const id = provider.manifest.id;
     const cached = this.detectedLevels.get(id);
     if (cached) return cached === 'static-semantic' || cached === 'build-aware' ? 'semantic' : 'syntax';
+    const missingMetadata = missingBuildMetadata(provider.manifest, this.projectRoot);
+    if (missingMetadata.length > 0) {
+      provider.diagnostic.status = 'degraded';
+      for (const item of missingMetadata) {
+        if (!provider.diagnostic.reasons.some((existing) => existing.code === item.reason.code)) {
+          provider.diagnostic.reasons.push(item.reason);
+        }
+      }
+    }
     const host = this.hostFor(provider);
     try {
       const detected = await defaultProviderScheduler.run(() => host.detect(signal), {

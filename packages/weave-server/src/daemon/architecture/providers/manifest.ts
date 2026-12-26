@@ -6,9 +6,11 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import {
   ANALYSIS_LEVELS,
+  PROVIDER_BUILD_METADATA_KINDS,
   PROVIDER_FEATURE_NAMES,
   WAI_PROVIDER_PROTOCOL_VERSION,
   type ManagedExternalTool,
+  type ProviderBuildMetadataKind,
   type ProviderDiagnostic,
   type ProviderManagedToolInfo,
   type ProviderManifest,
@@ -19,6 +21,7 @@ import { WEAVE_VERSION } from '../../../version.js';
 import { isValidSemver, satisfiesRange } from './semver-range.js';
 import {
   managedToolPlatformKey,
+  readManagedToolLedger,
   resolveManagedToolBin,
   validateManagedDeclaration,
 } from './managed-tools.js';
@@ -117,6 +120,35 @@ export function externalBinExists(bin: string): boolean {
     }
   }
   return false;
+}
+
+const BUILD_METADATA_FILES: Record<ProviderBuildMetadataKind, string[]> = {
+  compile_commands: ['compile_commands.json'],
+  'go.mod': ['go.mod'],
+  'Cargo.toml': ['Cargo.toml'],
+  tsconfig: ['tsconfig.json', 'jsconfig.json'],
+  'package.json': ['package.json'],
+};
+
+export function missingBuildMetadata(
+  manifest: ProviderManifest,
+  projectRoot: string,
+): Array<{ kind: ProviderBuildMetadataKind; file: string; optional: boolean; reason: ProviderReason }> {
+  const requirements = manifest.requires?.buildMetadata;
+  if (!Array.isArray(requirements) || requirements.length === 0) return [];
+  const out: Array<{ kind: ProviderBuildMetadataKind; file: string; optional: boolean; reason: ProviderReason }> = [];
+  for (const item of requirements) {
+    if (!item || !(PROVIDER_BUILD_METADATA_KINDS as readonly string[]).includes(item.kind)) continue;
+    const files = BUILD_METADATA_FILES[item.kind];
+    if (files.some((file) => existsSync(path.join(projectRoot, file)))) continue;
+    out.push({
+      kind: item.kind,
+      file: files[0]!,
+      optional: item.optional === true,
+      reason: { code: 'build-metadata-missing', message: `build metadata not found: ${files.join(' or ')}` },
+    });
+  }
+  return out;
 }
 
 function validateEntry(entry: unknown, dir: string): Promise<{ entryPath?: string; reason?: ProviderReason }> {
@@ -456,6 +488,38 @@ export async function validateProviderPackage(
             }
           }
         }
+        if (m.requires !== undefined) {
+          if (!m.requires || typeof m.requires !== 'object' || Array.isArray(m.requires)) {
+            reasons.push({ code: 'requires-invalid', message: 'requires must be an object' });
+          } else {
+            const buildMetadata = (m.requires as { buildMetadata?: unknown }).buildMetadata;
+            if (buildMetadata !== undefined) {
+              if (!Array.isArray(buildMetadata)) {
+                reasons.push({ code: 'requires-invalid', message: 'requires.buildMetadata must be an array' });
+              } else {
+                for (const item of buildMetadata) {
+                  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                    reasons.push({ code: 'requires-invalid', message: 'requires.buildMetadata entries must be objects' });
+                    continue;
+                  }
+                  const entry = item as { kind?: unknown; optional?: unknown };
+                  if (
+                    typeof entry.kind !== 'string' ||
+                    !(PROVIDER_BUILD_METADATA_KINDS as readonly string[]).includes(entry.kind)
+                  ) {
+                    reasons.push({
+                      code: 'requires-invalid',
+                      message: `requires.buildMetadata kind must be one of ${PROVIDER_BUILD_METADATA_KINDS.join(', ')}`,
+                    });
+                  }
+                  if (entry.optional !== undefined && typeof entry.optional !== 'boolean') {
+                    reasons.push({ code: 'requires-invalid', message: 'requires.buildMetadata optional must be a boolean' });
+                  }
+                }
+              }
+            }
+          }
+        }
         if (m.transport !== 'wai-jsonrpc' && m.transport !== 'lsp') {
           reasons.push({ code: 'transport-invalid', message: 'transport must be wai-jsonrpc or lsp' });
         }
@@ -600,9 +664,11 @@ export async function validateProviderPackage(
       if (!managed || typeof entry.bin !== 'string') continue;
       if (typeof managed.version !== 'string') continue;
       const platformInfo = managed.platforms?.[platform];
-      const installedPath =
-        resolveManagedToolBin(entry.bin, { version: managed.version, platform }) ??
-        (externalBinExists(entry.bin) ? entry.bin : null);
+      const ledgerEntry = readManagedToolLedger().tools[entry.bin]?.[platform];
+      const versionInstalled = resolveManagedToolBin(entry.bin, { version: managed.version, platform });
+      const anyInstalled = resolveManagedToolBin(entry.bin, { platform });
+      const installedVersion = anyInstalled ? ledgerEntry?.version : undefined;
+      const installedPath = versionInstalled ?? (externalBinExists(entry.bin) ? entry.bin : null);
       managedTools.push({
         bin: entry.bin,
         version: managed.version,
@@ -610,6 +676,7 @@ export async function validateProviderPackage(
         ...(typeof managed.notice === 'string' ? { notice: managed.notice } : {}),
         ...(managed.archive ? { archive: managed.archive } : {}),
         installed: Boolean(installedPath),
+        ...(installedVersion ? { installedVersion } : {}),
         platform,
         platformSupported: Boolean(platformInfo),
         ...(platformInfo

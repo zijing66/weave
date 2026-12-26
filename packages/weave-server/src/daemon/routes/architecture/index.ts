@@ -188,6 +188,19 @@ export async function handleArchitectureRoutes(
       sendJson(res, 200, installed);
       return true;
     }
+    if (suffix === '/providers/tools/uninstall' && req.method === 'POST') {
+      const authType = callerAuthType() ?? 'local-token';
+      if (authType === 'project-token') {
+        throw new ArchitectureError('forbidden', 403, 'Managed tool uninstall requires local dashboard credentials');
+      }
+      const body = await parseJsonBody(req);
+      const bin = typeof body.bin === 'string' ? body.bin.trim() : '';
+      if (!bin) throw new ArchitectureError('invalid-input', 400, 'bin is required');
+      const providerId = typeof body.providerId === 'string' && body.providerId.trim() ? body.providerId.trim() : undefined;
+      const removed = await service.queries.uninstallProviderTool(projectId, { bin, providerId });
+      sendJson(res, 200, removed);
+      return true;
+    }
     if (suffix === '/snapshots' && req.method === 'GET') {
       validateCommonQuery(url);
       sendJson(res, 200, await service.queries.listSnapshots(projectId, url.searchParams.get('limit')));

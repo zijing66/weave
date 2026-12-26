@@ -3,6 +3,7 @@ import {
   installProviderTool,
   printProvidersList,
   removeProvider,
+  removeProviderTool,
   updateProvider,
   verifyProvider,
 } from './install.js';
@@ -86,6 +87,23 @@ export const removeProviderCommand: Command = {
       return;
     }
     const code = await removeProvider(name, { dryRun: ctx.flags.dryRun === true });
+    if (code !== 0) process.exitCode = code;
+  },
+};
+
+export const removeProviderToolCommand: Command = {
+  name: 'remove-tool',
+  description: 'cmd.arch.providers.removeTool.desc',
+  maxPositionals: 1,
+  options: [{ name: 'json', description: 'flag.arch.json', type: 'boolean', default: false }],
+  async action(ctx) {
+    const bin = ctx.positional[0];
+    if (!bin) {
+      console.error('usage: weave arch providers remove-tool <bin>');
+      process.exitCode = 1;
+      return;
+    }
+    const code = await removeProviderTool(bin, { json: ctx.flags.json === true });
     if (code !== 0) process.exitCode = code;
   },
 };
@@ -185,12 +203,13 @@ export const providersCommand: Command = {
     installProviderCommand,
     installProviderToolCommand,
     removeProviderCommand,
+    removeProviderToolCommand,
     updateProviderCommand,
     probeProviderCommand,
     verifyProviderCommand,
   ],
   async action() {
-    console.error('usage: weave arch providers <list|install|install-tool|remove|update|probe|verify>');
+    console.error('usage: weave arch providers <list|install|install-tool|remove|remove-tool|update|probe|verify>');
     process.exitCode = 1;
   },
 };

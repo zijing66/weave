@@ -25,6 +25,7 @@ export interface ManagedToolLedgerEntry {
   platform: string;
   archive: ManagedToolArchive | null;
   binRelativePath: string;
+  installDirRelativePath?: string;
   sha256: string;
   license?: string;
   notice?: string;
@@ -53,6 +54,7 @@ export interface InstallManagedToolResult {
   platform: string;
   binPath: string;
   binRelativePath: string;
+  installDirRelativePath?: string;
   sha256: string;
   verifyOutput?: string;
 }
@@ -386,6 +388,7 @@ function detectArchiveType(declared: ManagedToolArchive | undefined, archivePath
   if (lower.endsWith('.zip')) return 'zip';
   if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tar.gz';
   if (lower.endsWith('.tar')) return 'tar.gz';
+  if (lower.endsWith('.gz')) return 'gz';
   return 'none';
 }
 
@@ -454,6 +457,17 @@ export async function installManagedTool(opts: InstallManagedToolOptions): Promi
       const name = path.posix.basename(declaredBin);
       if (!name) throw new Error('managed tool binary name is empty');
       await writeFile(path.join(stageDir, name), buffer);
+    } else if (archiveType === 'gz') {
+      const declaredBin = platform.bin ?? managed.bin ?? bin;
+      const name = path.posix.basename(declaredBin);
+      if (!name) throw new Error('managed tool binary name is empty');
+      let raw: Buffer;
+      try {
+        raw = gunzipSync(buffer, { maxOutputLength: MAX_EXTRACT_BYTES });
+      } catch {
+        throw new Error('invalid gzip archive');
+      }
+      await writeFile(path.join(stageDir, name), raw);
     } else if (archiveType === 'zip') {
       await extractZip(buffer, stageDir);
     } else {
@@ -471,14 +485,17 @@ export async function installManagedTool(opts: InstallManagedToolOptions): Promi
     swapped = true;
     const binPath = path.join(destDir, relInStage);
     const binRelativePath = path.relative(dataDir, binPath).split(path.sep).join('/');
+    const installDirRelativePath = path.relative(dataDir, destDir).split(path.sep).join('/');
     const ledger = readManagedToolLedger(dataDir);
     const perTool = ledger.tools[bin] ?? {};
+    const previousEntry = perTool[platformKey];
     perTool[platformKey] = {
       bin,
       version: managed.version,
       platform: platformKey,
       archive: archiveType === 'none' ? null : archiveType,
       binRelativePath,
+      installDirRelativePath,
       sha256,
       ...(managed.license ? { license: managed.license } : {}),
       ...(managed.notice ? { notice: managed.notice } : {}),
@@ -488,6 +505,12 @@ export async function installManagedTool(opts: InstallManagedToolOptions): Promi
     ledger.tools[bin] = perTool;
     await writeLedgerAtomic(ledger, dataDir);
     if (hadDest) await rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
+    if (previousEntry?.installDirRelativePath && previousEntry.installDirRelativePath !== installDirRelativePath) {
+      if (isSafeRelativePath(previousEntry.installDirRelativePath)) {
+        const oldDir = path.resolve(dataDir, previousEntry.installDirRelativePath);
+        if (oldDir.startsWith(toolsRoot + path.sep)) await rm(oldDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
     return { bin, version: managed.version, platform: platformKey, binPath, binRelativePath, sha256, ...(verifyOutput ? { verifyOutput } : {}) };
   } catch (err) {
     if (swapped) {
@@ -514,13 +537,15 @@ export async function uninstallManagedTool(
   delete perTool[platformKey];
   if (Object.keys(perTool).length === 0) delete ledger.tools[bin];
   await writeLedgerAtomic(ledger, dataDir);
-  if (isSafeRelativePath(entry.binRelativePath)) {
-    const binPath = path.resolve(dataDir, entry.binRelativePath);
-    const installDir = path.dirname(path.dirname(binPath));
-    const root = managedToolsRoot(dataDir);
-    if (installDir.startsWith(root + path.sep)) {
-      await rm(installDir, { recursive: true, force: true }).catch(() => undefined);
-    }
+  const root = managedToolsRoot(dataDir);
+  let installDir: string | null = null;
+  if (entry.installDirRelativePath && isSafeRelativePath(entry.installDirRelativePath)) {
+    installDir = path.resolve(dataDir, entry.installDirRelativePath);
+  } else if (isSafeRelativePath(entry.binRelativePath)) {
+    installDir = path.dirname(path.dirname(path.resolve(dataDir, entry.binRelativePath)));
+  }
+  if (installDir && installDir !== root && installDir.startsWith(root + path.sep)) {
+    await rm(installDir, { recursive: true, force: true }).catch(() => undefined);
   }
   return true;
 }

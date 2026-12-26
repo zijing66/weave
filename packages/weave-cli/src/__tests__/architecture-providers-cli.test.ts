@@ -7,6 +7,7 @@ import {
   installProvider,
   installProviderTool,
   listProvidersJson,
+  removeProviderTool,
   providersInstallDir,
   removeProvider,
   resolveNpmInvocation,
@@ -79,7 +80,7 @@ if (cmd === 'install') {
 
 describe('weave arch providers CLI', () => {
   it('registers list/install/remove/update/probe under arch providers and validates arguments', async () => {
-    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'install-tool', 'remove', 'update', 'probe', 'verify']);
+    expect(providersCommand.subcommands?.map((s) => s.name)).toEqual(['list', 'install', 'install-tool', 'remove', 'remove-tool', 'update', 'probe', 'verify']);
     expect(updateProviderCommand.name).toBe('update');
     expect(validateProviderSpec('@weavecode/weave-provider-typescript@1.2.3')).toBeNull();
     expect(validateProviderSpec('../local.tgz')).toBe('tarball-not-found');
@@ -169,6 +170,10 @@ describe('weave arch providers CLI', () => {
       expect(existsSync(result.binPath)).toBe(true);
       const listed = await listProvidersJson();
       expect(listed.providers.find((p) => p.id === 'managed-cli-test')?.status).toBe('available');
+      logs.length = 0;
+      expect(await removeProviderTool(tool, { json: true })).toBe(0);
+      expect(JSON.parse(logs.join('\n'))).toMatchObject({ bin: tool, removed: true });
+      expect(existsSync(result.binPath)).toBe(false);
     } finally {
       console.log = prevLog;
       if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;

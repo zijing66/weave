@@ -11,6 +11,7 @@ import {
   getArchitectureProvidersDir,
   installManagedTool,
   readDaemonSettings,
+  uninstallManagedTool,
   readProviderLeases,
   resetDiscoveryCache,
   validateProviderPackage,
@@ -595,6 +596,23 @@ export async function installProviderTool(
     console.error(err instanceof Error ? err.message : String(err));
     return 1;
   }
+}
+
+export async function removeProviderTool(rawBin: string, opts: { json?: boolean } = {}): Promise<number> {
+  const bin = rawBin.trim();
+  if (!bin) {
+    console.error('usage: weave arch providers remove-tool <bin>');
+    return 1;
+  }
+  const removed = await uninstallManagedTool(bin);
+  if (!removed) {
+    console.error(`managed tool is not installed: ${bin}`);
+    return 1;
+  }
+  resetDiscoveryCache();
+  if (opts.json) console.log(JSON.stringify({ bin, removed: true }, null, 2));
+  else console.log(t('out.arch.providers.removeTool.done', { bin }));
+  return 0;
 }
 
 export async function listProvidersJson(): Promise<{

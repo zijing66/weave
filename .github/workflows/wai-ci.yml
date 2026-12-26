@@ -32,6 +32,7 @@ jobs:
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-*.test.ts
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-cli src/__tests__/architecture-providers-cli.test.ts
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-provider-typescript
+      - run: node --test scripts/pack-weave.test.mjs
       - run: node scripts/check-licenses.mjs
 
   privacy-scan:

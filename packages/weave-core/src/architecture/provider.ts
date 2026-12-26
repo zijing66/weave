@@ -39,7 +39,7 @@ export interface ProviderCapabilities {
 
 export type ProviderLifecycle = 'experimental' | 'stable' | 'deprecated';
 
-export const MANAGED_TOOL_ARCHIVES = ['zip', 'tar.gz', 'tgz', 'none'] as const;
+export const MANAGED_TOOL_ARCHIVES = ['zip', 'tar.gz', 'tgz', 'gz', 'none'] as const;
 export type ManagedToolArchive = (typeof MANAGED_TOOL_ARCHIVES)[number];
 
 export interface ManagedToolPlatform {
@@ -77,9 +77,18 @@ export interface ProviderManagedToolInfo {
   notice?: string;
   archive?: ManagedToolArchive;
   installed: boolean;
+  installedVersion?: string;
   platform: string;
   platformSupported: boolean;
   platformInfo?: ProviderManagedToolPlatformInfo;
+}
+
+export const PROVIDER_BUILD_METADATA_KINDS = ['compile_commands', 'go.mod', 'Cargo.toml', 'tsconfig', 'package.json'] as const;
+export type ProviderBuildMetadataKind = (typeof PROVIDER_BUILD_METADATA_KINDS)[number];
+
+export interface ProviderBuildMetadataRequirement {
+  kind: ProviderBuildMetadataKind;
+  optional?: boolean;
 }
 
 export interface ExternalBinRequirement {
@@ -120,6 +129,7 @@ export interface ProviderManifest {
   };
   requires?: {
     externalBins?: ExternalBinRequirement[];
+    buildMetadata?: ProviderBuildMetadataRequirement[];
   };
   limits?: {
     maxFileBytes?: number;

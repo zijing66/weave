@@ -12,7 +12,7 @@ import {
   uninstallManagedTool,
   validateManagedDeclaration,
 } from '../architecture/providers/managed-tools.js';
-import { validateProviderPackage } from '../architecture/providers/manifest.js';
+import { missingBuildMetadata, validateProviderPackage } from '../architecture/providers/manifest.js';
 
 function sha256(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex');
@@ -141,8 +141,106 @@ describe('managed external tools', () => {
     ).rejects.toThrow(/checksum mismatch/);
     expect(resolveManagedToolBin('gopls', { version: '0.1.0', dataDir })).toBe(installed.binPath);
 
-    expect(await uninstallManagedTool('gopls', { dataDir })).toBe(true);
+    const archiveNext = tgz({ 'bin/gopls': '#!/bin/sh\necho gopls-next\n' });
+    const nextPath = path.join(tempRoot, 'gopls-next.tar.gz');
+    writeFileSync(nextPath, archiveNext);
+    const installedNext = await installManagedTool({
+      bin: 'gopls',
+      managed: { ...managedFor(archiveNext), version: '0.2.0' },
+      archivePath: nextPath,
+      dataDir,
+    });
     expect(resolveManagedToolBin('gopls', { version: '0.1.0', dataDir })).toBeNull();
+    expect(existsSync(installed.binPath)).toBe(false);
+    expect(readFileSync(installedNext.binPath, 'utf-8')).toContain('gopls-next');
+    expect(readManagedToolLedger(dataDir).tools.gopls?.[managedToolPlatformKey()]?.version).toBe('0.2.0');
+
+    expect(await uninstallManagedTool('gopls', { dataDir })).toBe(true);
+    expect(resolveManagedToolBin('gopls', { version: '0.2.0', dataDir })).toBeNull();
+  });
+
+  it('installs a gzipped single-binary archive', async () => {
+    const payload = Buffer.from('single binary payload');
+    const archive = gzipSync(payload);
+    const archivePath = path.join(tempRoot, 'tool.gz');
+    writeFileSync(archivePath, archive);
+    const managed = {
+      version: '0.1.0',
+      license: 'MIT',
+      archive: 'gz' as const,
+      bin: 'tool',
+      platforms: {
+        [managedToolPlatformKey()]: {
+          sha256: sha256(archive),
+          sizeBytes: archive.length,
+          archive: 'gz' as const,
+        },
+      },
+    };
+    const installed = await installManagedTool({ bin: 'tool', managed, archivePath, dataDir });
+    expect(readFileSync(installed.binPath)).toEqual(payload);
+    expect(await uninstallManagedTool('tool', { dataDir })).toBe(true);
+  });
+
+  it('rejects project-token callers on managed tool install and uninstall routes', { timeout: 30_000 }, async () => {
+    const { Readable } = await import('node:stream');
+    const { handleArchitectureRoutes } = await import('../routes/architecture/index.js');
+    const { runWithCallerAuth } = await import('../caller-scope.js');
+    const call = async (urlPath: string, body: unknown) => {
+      const req = Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as import('node:http').IncomingMessage;
+      req.method = 'POST';
+      let out: Record<string, unknown> = {};
+      const res = {
+        statusCode: 0,
+        setHeader: () => undefined,
+        writeHead: (code: number) => {
+          res.statusCode = code;
+        },
+        end: (chunk?: unknown) => {
+          out = typeof chunk === 'string' ? (JSON.parse(chunk) as Record<string, unknown>) : {};
+        },
+      };
+      const url = new URL(urlPath, 'http://x');
+      await runWithCallerAuth('project-token', () =>
+        handleArchitectureRoutes(
+          req,
+          res as unknown as import('node:http').ServerResponse,
+          { projects: { getById: () => ({ id: 1, path: tempRoot }) }, architecture: {} } as never,
+          url.pathname,
+          url,
+        ),
+      );
+      return { status: res.statusCode, body: out };
+    };
+    const install = await call('/projects/1/architecture/providers/tools/install', { bin: 'gopls' });
+    expect(install.status).toBe(403);
+    expect(install.body.code).toBe('forbidden');
+    const uninstall = await call('/projects/1/architecture/providers/tools/uninstall', { bin: 'gopls' });
+    expect(uninstall.status).toBe(403);
+    expect(uninstall.body.code).toBe('forbidden');
+  });
+
+  it('validates build metadata requirements and reports build-metadata-missing per project', async () => {
+    const badDir = path.join(tempRoot, 'bad-metadata');
+    writeProviderDir(badDir, { requires: { buildMetadata: [{ kind: 'unknown-build-file' }] } });
+    const invalid = await validateProviderPackage(badDir, { source: 'settings-path' });
+    expect(invalid.diagnostic.reasons.map((reason) => reason.code)).toContain('requires-invalid');
+
+    const manifest = {
+      requires: { buildMetadata: [{ kind: 'compile_commands', optional: true }] },
+    } as unknown as import('@weavecode/core').ProviderManifest;
+    const projectRoot = path.join(tempRoot, 'project');
+    mkdirSync(projectRoot, { recursive: true });
+    expect(missingBuildMetadata(manifest, projectRoot)).toEqual([
+      expect.objectContaining({
+        kind: 'compile_commands',
+        file: 'compile_commands.json',
+        optional: true,
+        reason: expect.objectContaining({ code: 'build-metadata-missing' }),
+      }),
+    ]);
+    writeFileSync(path.join(projectRoot, 'compile_commands.json'), '[]');
+    expect(missingBuildMetadata(manifest, projectRoot)).toEqual([]);
   });
 
   it('resolves managed LSP binaries after PATH lookup and reports distinct diagnostics', async () => {

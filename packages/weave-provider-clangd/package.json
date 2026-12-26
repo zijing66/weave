@@ -63,6 +63,12 @@
             "bin": "clangd",
             "reason": "clangd language server"
           }
+        ],
+        "buildMetadata": [
+          {
+            "kind": "compile_commands",
+            "optional": true
+          }
         ]
       },
       "limits": {

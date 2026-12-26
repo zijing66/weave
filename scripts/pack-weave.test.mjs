@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertNoProviderInUmbrella, manifestGaps, prebuildDirsToPrune, resolvePackTargetPlatform } from './pack-weave.mjs';
 
 test('resolvePackTargetPlatform 默认 = 当前平台', () => {
@@ -87,4 +88,17 @@ test('assertNoProviderInUmbrella 拒绝伞包夹带 Provider/typescript', () => 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('主包 package.json 不声明或打包 Provider 与 typescript', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'packages', 'weave', 'package.json'), 'utf8'));
+  const declared = [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.optionalDependencies ?? {}),
+    ...Object.keys(pkg.peerDependencies ?? {}),
+    ...(Array.isArray(pkg.bundleDependencies) ? pkg.bundleDependencies : []),
+  ];
+  const banned = declared.filter((name) => name === 'typescript' || name.startsWith('@weavecode/weave-provider-'));
+  assert.deepEqual(banned, []);
 });

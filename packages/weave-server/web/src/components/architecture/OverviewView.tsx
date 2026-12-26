@@ -58,14 +58,19 @@ export function OverviewView({
   const queryClient = useQueryClient();
   const [installing, setInstalling] = useState(false);
   const [mcpBusy, setMcpBusy] = useState(false);
-  const [toolConfirm, setToolConfirm] = useState<{
-    providerId: string;
-    bin: string;
-    version: string;
-    url: string;
-    license?: string;
-    checksum: string;
-  } | null>(null);
+  const [toolConfirm, setToolConfirm] = useState<
+    | {
+        kind: 'install';
+        providerId: string;
+        bin: string;
+        version: string;
+        url: string;
+        license?: string;
+        checksum: string;
+      }
+    | { kind: 'uninstall'; providerId: string; bin: string; version: string }
+    | null
+  >(null);
   const mcpQuery = useQuery({
     queryKey: projectMcpKey(projectId),
     queryFn: () => api.listMcp(projectId),
@@ -146,20 +151,30 @@ export function OverviewView({
     }
   };
 
-  const installManagedTool = async (target: NonNullable<typeof toolConfirm>) => {
+  const runToolAction = async (target: NonNullable<typeof toolConfirm>) => {
     if (installing) return;
     setInstalling(true);
     try {
-      const result = await api.installArchitectureProviderTool(projectId, {
-        bin: target.bin,
-        providerId: target.providerId,
-        allowDownload: true,
-      });
-      queryClient.setQueryData(architectureKeys.providers(projectId), result);
-      show('success', t('arch.provider.toolInstallDone', { bin: target.bin, version: target.version }));
+      if (target.kind === 'install') {
+        const result = await api.installArchitectureProviderTool(projectId, {
+          bin: target.bin,
+          providerId: target.providerId,
+          allowDownload: true,
+        });
+        queryClient.setQueryData(architectureKeys.providers(projectId), result);
+        show('success', t('arch.provider.toolInstallDone', { bin: target.bin, version: target.version }));
+      } else {
+        const result = await api.uninstallArchitectureProviderTool(projectId, {
+          bin: target.bin,
+          providerId: target.providerId,
+        });
+        queryClient.setQueryData(architectureKeys.providers(projectId), result);
+        show('success', t('arch.provider.toolUninstalled', { bin: target.bin }));
+      }
       void queryClient.invalidateQueries({ queryKey: ['architecture'] });
     } catch (e) {
-      show('error', `${t('arch.provider.toolInstallFailed')}: ${e instanceof Error ? e.message : String(e)}`);
+      const key = target.kind === 'install' ? 'arch.provider.toolInstallFailed' : 'arch.provider.toolUninstallFailed';
+      show('error', `${t(key)}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setInstalling(false);
       setToolConfirm(null);
@@ -350,7 +365,11 @@ export function OverviewView({
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="font-mono text-10 text-neutral-300">{tool.bin}@{tool.version}</span>
                             <Badge variant={tool.installed ? 'skill' : 'warning'}>
-                              {tool.installed ? t('arch.provider.toolInstalled') : t('arch.provider.toolMissing')}
+                              {tool.installed
+                                ? t('arch.provider.toolInstalled')
+                                : tool.installedVersion
+                                  ? t('arch.provider.toolUpgrade')
+                                  : t('arch.provider.toolMissing')}
                             </Badge>
                             {!tool.installed && tool.platformSupported && tool.platformInfo?.url && (
                               <Button
@@ -359,6 +378,7 @@ export function OverviewView({
                                 disabled={installing}
                                 onClick={() =>
                                   setToolConfirm({
+                                    kind: 'install',
                                     providerId: p.id,
                                     bin: tool.bin,
                                     version: tool.version,
@@ -368,7 +388,24 @@ export function OverviewView({
                                   })
                                 }
                               >
-                                {t('arch.provider.toolInstall')}
+                                {tool.installedVersion ? t('arch.provider.toolUpgrade') : t('arch.provider.toolInstall')}
+                              </Button>
+                            )}
+                            {(tool.installed || tool.installedVersion) && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={installing}
+                                onClick={() =>
+                                  setToolConfirm({
+                                    kind: 'uninstall',
+                                    providerId: p.id,
+                                    bin: tool.bin,
+                                    version: tool.installedVersion ?? tool.version,
+                                  })
+                                }
+                              >
+                                {t('arch.provider.toolUninstall')}
                               </Button>
                             )}
                           </div>
@@ -377,7 +414,15 @@ export function OverviewView({
                               {t('arch.provider.toolLicense')}: {tool.license}
                             </div>
                           )}
-                          {!tool.installed && !tool.platformInfo?.url && (
+                          {tool.installedVersion && !tool.installed && (
+                            <div className="text-10 text-amber-400">
+                              {t('arch.provider.toolUpgradeHint', {
+                                from: tool.installedVersion,
+                                to: tool.version,
+                              })}
+                            </div>
+                          )}
+                          {!tool.installed && !tool.installedVersion && !tool.platformInfo?.url && (
                             <div className="text-10 text-neutral-500">{t('arch.provider.toolCliHint')}</div>
                           )}
                         </div>
@@ -443,21 +488,34 @@ export function OverviewView({
         </div>
         <ConfirmDialog
           open={toolConfirm !== null}
-          title={t('arch.provider.toolConfirmTitle')}
+          title={t(
+            toolConfirm?.kind === 'uninstall'
+              ? 'arch.provider.toolUninstallConfirmTitle'
+              : 'arch.provider.toolConfirmTitle',
+          )}
           message={
             toolConfirm
-              ? t('arch.provider.toolConfirmMessage', {
-                  bin: toolConfirm.bin,
-                  version: toolConfirm.version,
-                  source: toolConfirm.url,
-                  license: toolConfirm.license ?? '-',
-                  checksum: toolConfirm.checksum,
-                })
+              ? toolConfirm.kind === 'install'
+                ? t('arch.provider.toolConfirmMessage', {
+                    bin: toolConfirm.bin,
+                    version: toolConfirm.version,
+                    source: toolConfirm.url,
+                    license: toolConfirm.license ?? '-',
+                    checksum: toolConfirm.checksum,
+                  })
+                : t('arch.provider.toolUninstallConfirmMessage', {
+                    bin: toolConfirm.bin,
+                    version: toolConfirm.version,
+                  })
               : ''
           }
-          confirmLabel={t('arch.provider.toolConfirmAction')}
+          confirmLabel={t(
+            toolConfirm?.kind === 'uninstall'
+              ? 'arch.provider.toolUninstallConfirmAction'
+              : 'arch.provider.toolConfirmAction',
+          )}
           onConfirm={() => {
-            if (toolConfirm) void installManagedTool(toolConfirm);
+            if (toolConfirm) void runToolAction(toolConfirm);
           }}
           onClose={() => setToolConfirm(null)}
         />

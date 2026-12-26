@@ -102,6 +102,7 @@ export interface ArchitectureManagedToolInfo {
   notice?: string;
   archive?: string;
   installed: boolean;
+  installedVersion?: string;
   platform: string;
   platformSupported: boolean;
   platformInfo?: {
@@ -584,6 +585,11 @@ export const architectureApi = {
   ) =>
     apiFetch<ArchitectureProvidersResponse>(
       `${base(projectId)}/providers/tools/install`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  uninstallArchitectureProviderTool: (projectId: number, input: { bin: string; providerId?: string }) =>
+    apiFetch<ArchitectureProvidersResponse>(
+      `${base(projectId)}/providers/tools/uninstall`,
       { method: 'POST', body: JSON.stringify(input) },
     ),
   getArchitectureComposition: (

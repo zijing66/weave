@@ -60,6 +60,12 @@
             "bin": "gopls",
             "reason": "Go language server"
           }
+        ],
+        "buildMetadata": [
+          {
+            "kind": "go.mod",
+            "optional": true
+          }
         ]
       },
       "limits": {

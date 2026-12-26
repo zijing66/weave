@@ -18,7 +18,8 @@ import { RECOMMENDED_PROVIDER_PACKAGE, type ManagedExternalTool, type ProviderDi
 import { scanProjectFiles } from '../baseline/scan-files.js';
 import { languageOf } from '../index/discover.js';
 import { providerInstallMode } from '../providers/installer.js';
-import { installManagedTool, managedToolPlatformKey, resolveManagedToolBin } from '../providers/managed-tools.js';
+import { missingBuildMetadata } from '../providers/manifest.js';
+import { installManagedTool, managedToolPlatformKey, resolveManagedToolBin, uninstallManagedTool } from '../providers/managed-tools.js';
 import { readProviderLeases } from '../providers/lease-ledger.js';
 import type { WorkspaceInfo } from '../workspaces/registry.js';
 import { healthMetrics } from '../workspaces/compare.js';
@@ -585,10 +586,27 @@ export class QueryOps {
     const { project, entry } = await this.ctx.openEntry(projectId);
     const discovery = await discoverProviders(this.ctx.settings().providers, { force: opts.force });
     const leases = readProviderLeases();
-    const providers = discovery.providers.map((p) => ({
-      ...p,
-      activeLeaseCount: leases.filter((lease) => lease.providerId === p.id).length,
-    }));
+    const validatedById = new Map(discovery.validated.map((item) => [item.manifest.id, item]));
+    const providers = discovery.providers.map((p) => {
+      const validated = validatedById.get(p.id);
+      const missingMetadata = validated ? missingBuildMetadata(validated.manifest, project.path) : [];
+      if (missingMetadata.length === 0) {
+        return {
+          ...p,
+          activeLeaseCount: leases.filter((lease) => lease.providerId === p.id).length,
+        };
+      }
+      const reasons = [...p.reasons];
+      for (const item of missingMetadata) {
+        if (!reasons.some((reason) => reason.code === item.reason.code)) reasons.push(item.reason);
+      }
+      return {
+        ...p,
+        reasons,
+        status: p.status === 'available' ? 'degraded' : p.status,
+        activeLeaseCount: leases.filter((lease) => lease.providerId === p.id).length,
+      };
+    });
     const languages = [
       ...new Set([
         ...snapshotProjectLanguages(entry.db, entry.store.activeSnapshot('baseline')?.snapshot_id),
@@ -646,6 +664,30 @@ export class QueryOps {
     } catch (err) {
       throw new ArchitectureError('install-failed', 400, err instanceof Error ? err.message : String(err));
     }
+  }
+
+  async uninstallProviderTool(
+    projectId: number,
+    input: { bin: string; providerId?: string },
+  ): Promise<Record<string, unknown>> {
+    const discovery = await discoverProviders(this.ctx.settings().providers, { force: true });
+    const candidates = discovery.validated.filter((provider) => {
+      if (input.providerId && provider.manifest.id !== input.providerId) return false;
+      return Boolean(
+        provider.manifest.requires?.externalBins?.some((entry) => entry.bin === input.bin && entry.managed),
+      );
+    });
+    if (candidates.length === 0) {
+      throw new ArchitectureError('invalid-input', 400, `no managed tool declaration found for ${input.bin}`);
+    }
+    if (candidates.length > 1) {
+      throw new ArchitectureError('invalid-input', 400, 'providerId is required when multiple providers declare this tool');
+    }
+    const provider = candidates[0]!;
+    const removed = await uninstallManagedTool(input.bin);
+    if (!removed) throw new ArchitectureError('invalid-input', 400, `managed tool is not installed: ${input.bin}`);
+    const providers = await this.providersRescan(projectId);
+    return { ...providers, uninstalledTool: input.bin, providerId: provider.manifest.id };
   }
 
   async managedToolStatus(providerId: string, bin: string): Promise<{ installed: boolean; binPath?: string; platform: string }> {
