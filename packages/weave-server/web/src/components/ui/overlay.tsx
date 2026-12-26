@@ -141,7 +141,7 @@ export function Overlay({
       ref={rootRef}
       role={modal ? 'dialog' : undefined}
       aria-modal={modal ? 'true' : undefined}
-      className={cn('fixed', containerClassName ?? 'overlay-safe inset-0 flex items-center justify-center')}
+      className={cn('fixed outline-none', containerClassName ?? 'overlay-safe inset-0 flex items-center justify-center')}
       style={{ zIndex }}
       onClick={stopPropagation ? (e) => e.stopPropagation() : undefined}
     >
