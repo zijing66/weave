@@ -321,7 +321,8 @@ const VIRTUAL_OVERSCAN_PX = 1200;
 const VIRTUAL_FALLBACK_VIEWPORT = 800;
 
 /** 由缓存/估算高度算视口窗口。贴底跟随只在确实靠近尾部或首屏未滚动时启用；
- *  一旦滚动位置离开尾部（含滚动条/键盘这类不走 wheel 的滚动），按 scrollTop 现算。 */
+ *  一旦滚动位置离开尾部（含滚动条/键盘这类不走 wheel 的滚动），按 scrollTop 现算；
+ *  已贴底的窗口离开尾部时容差放宽一倍（滞回），避免滚动位置在阈值附近来回切分支。 */
 export function computeTimelineRange(args: {
   items: ReadonlyArray<{ key: string; estimate: number }>;
   heights: ReadonlyMap<string, number>;
@@ -330,10 +331,20 @@ export function computeTimelineRange(args: {
   scrollTop: number;
   viewport: number;
   forceKey?: string | null;
-}): { start: number; end: number } {
-  const { items: list, heights: cache, stick, scrolled, scrollTop, viewport, forceKey } = args;
+  tailSticky?: boolean;
+}): { start: number; end: number; tail: boolean } {
+  const {
+    items: list,
+    heights: cache,
+    stick,
+    scrolled,
+    scrollTop,
+    viewport,
+    forceKey,
+    tailSticky = false,
+  } = args;
   const n = list.length;
-  if (n === 0) return { start: 0, end: -1 };
+  if (n === 0) return { start: 0, end: -1, tail: false };
   const heights = list.map((item) => Math.max(1, cache.get(item.key) ?? item.estimate));
   const starts = new Array<number>(n);
   let acc = 0;
@@ -345,7 +356,9 @@ export function computeTimelineRange(args: {
   let start = 0;
   let end = n - 1;
   const tailDistance = total - (scrollTop + viewport);
-  if (stick && (!scrolled || tailDistance <= VIRTUAL_OVERSCAN_PX)) {
+  const tailThreshold = tailSticky ? VIRTUAL_OVERSCAN_PX * 2 : VIRTUAL_OVERSCAN_PX;
+  const useTail = stick && (!scrolled || tailDistance <= tailThreshold);
+  if (useTail) {
     let remaining = viewport + VIRTUAL_OVERSCAN_PX;
     start = n - 1;
     while (start > 0) {
@@ -379,7 +392,7 @@ export function computeTimelineRange(args: {
       }
     }
   }
-  return { start, end };
+  return { start, end, tail: useTail && end === n - 1 };
 }
 
 /** 对话时间线的 DOM 窗口：只挂视口附近条目，上下用 spacer 撑出总高；
@@ -391,9 +404,10 @@ export function useConvTimelineWindow(deps: {
   threadRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   stick: MutableRefObject<boolean>;
+  userScrolled: MutableRefObject<boolean>;
   forceKey?: string | null;
 }) {
-  const { sessionId, items, threadRef, contentRef, stick, forceKey } = deps;
+  const { sessionId, items, threadRef, contentRef, stick, userScrolled, forceKey } = deps;
   const heightsRef = useRef<{ sessionId: string; map: Map<string, number> }>({
     sessionId: '',
     map: new Map(),
@@ -404,32 +418,63 @@ export function useConvTimelineWindow(deps: {
   const nodesRef = useRef(new Map<string, HTMLElement>());
   const keyByNodeRef = useRef(new WeakMap<HTMLElement, string>());
   const rowObserverRef = useRef<ResizeObserver | null>(null);
-  const scrolledRef = useRef(false);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const forceKeyRef = useRef(forceKey ?? null);
   forceKeyRef.current = forceKey ?? null;
+  const tailStickyRef = useRef(true);
+  const flushRafRef = useRef<number | null>(null);
+  const heightsDirtyRef = useRef(false);
   const [measureTick, setMeasureTick] = useState(0);
   const [range, setRange] = useState(() => ({
     start: Math.max(0, items.length - 1),
     end: items.length - 1,
   }));
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
 
-  const updateRange = useCallback(() => {
+  const flushRange = useCallback(() => {
+    flushRafRef.current = null;
+    const dirtyHeights = heightsDirtyRef.current;
+    heightsDirtyRef.current = false;
     const el = threadRef.current;
     const scrollTop = el?.scrollTop ?? 0;
-    if (scrollTop > 0) scrolledRef.current = true;
     const next = computeTimelineRange({
       items: itemsRef.current,
       heights: heightsRef.current.map,
       stick: stick.current,
-      scrolled: scrolledRef.current,
+      scrolled: userScrolled.current,
       scrollTop,
       viewport: el?.clientHeight || VIRTUAL_FALLBACK_VIEWPORT,
       forceKey: forceKeyRef.current,
+      tailSticky: tailStickyRef.current,
     });
-    setRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
-  }, [stick, threadRef]);
+    tailStickyRef.current = next.tail;
+    const prev = rangeRef.current;
+    if (prev.start !== next.start || prev.end !== next.end) {
+      const nextRange = { start: next.start, end: next.end };
+      rangeRef.current = nextRange;
+      setRange(nextRange);
+    }
+    if (dirtyHeights) setMeasureTick((t) => t + 1);
+  }, [stick, threadRef, userScrolled]);
+
+  const scheduleFlush = useCallback(() => {
+    if (flushRafRef.current !== null) return;
+    flushRafRef.current = requestAnimationFrame(() => {
+      flushRange();
+    });
+  }, [flushRange]);
+
+  useEffect(
+    () => () => {
+      if (flushRafRef.current !== null) {
+        cancelAnimationFrame(flushRafRef.current);
+        flushRafRef.current = null;
+      }
+    },
+    [],
+  );
 
   const bindRow = useCallback((key: string, el: HTMLElement | null) => {
     if (el) {
@@ -466,8 +511,8 @@ export function useConvTimelineWindow(deps: {
               }
             }
             if (!changed) return;
-            updateRange();
-            setMeasureTick((t) => t + 1);
+            heightsDirtyRef.current = true;
+            scheduleFlush();
           });
     rowObserverRef.current = ro;
     if (ro) for (const node of nodesRef.current.values()) ro.observe(node);
@@ -475,7 +520,7 @@ export function useConvTimelineWindow(deps: {
       ro?.disconnect();
       rowObserverRef.current = null;
     };
-  }, [updateRange]);
+  }, [scheduleFlush]);
 
   useLayoutEffect(() => {
     let changed = false;
@@ -489,31 +534,24 @@ export function useConvTimelineWindow(deps: {
         changed = true;
       }
     }
-    updateRange();
-    if (changed) setMeasureTick((t) => t + 1);
-  }, [items, forceKey, measureTick, range.start, range.end, updateRange]);
+    if (changed) heightsDirtyRef.current = true;
+    // 同步 layout effect 只量高度写 cache；range/tick 的状态更新统一推迟到 rAF，
+    // 避免 layout 内连续 setState 把虚拟窗口的自持振荡放大成 React 无限更新错误。
+    scheduleFlush();
+  }, [items, forceKey, measureTick, range.start, range.end, scheduleFlush]);
 
   useEffect(() => {
     const el = threadRef.current;
     if (!el) return;
-    let raf = 0;
-    const schedule = (): void => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        updateRange();
-      });
-    };
-    el.addEventListener('scroll', schedule, { passive: true });
-    const observer = new ResizeObserver(schedule);
+    el.addEventListener('scroll', scheduleFlush, { passive: true });
+    const observer = new ResizeObserver(scheduleFlush);
     observer.observe(el);
     if (contentRef.current) observer.observe(contentRef.current);
     return () => {
-      el.removeEventListener('scroll', schedule);
+      el.removeEventListener('scroll', scheduleFlush);
       observer.disconnect();
-      if (raf) cancelAnimationFrame(raf);
     };
-  }, [contentRef, threadRef, updateRange]);
+  }, [contentRef, threadRef, scheduleFlush]);
 
   const n = items.length;
   const cache = heightsRef.current.map;

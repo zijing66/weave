@@ -60,4 +60,16 @@ describe('computeTimelineRange', () => {
     expect(r.start).toBeLessThanOrEqual(47);
     expect(r.end).toBeGreaterThanOrEqual(47);
   });
+
+  it('贴底分支带滞回：已贴底时离开尾部的容差放宽一倍，不来回切换分支', () => {
+    // total = 50 * 108 - 8 = 5392；滚动后尾部距离 = 5392 - (3292 + 600) = 1500。
+    const base = { items, heights: new Map(), stick: true, scrolled: true, scrollTop: 3292, viewport: 600 };
+    const scrolledAway = computeTimelineRange({ ...base, tailSticky: false });
+    expect(scrolledAway.end).toBeLessThan(49);
+    expect(scrolledAway.tail).toBe(false);
+
+    const stillTail = computeTimelineRange({ ...base, tailSticky: true });
+    expect(stillTail.end).toBe(49);
+    expect(stillTail.tail).toBe(true);
+  });
 });

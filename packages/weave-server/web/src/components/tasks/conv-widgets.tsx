@@ -394,7 +394,8 @@ export function Collapsible({
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLButtonElement | null>(null);
-  const [tall, setTall] = useState(false);
+  // 收起态首帧就按折叠高度占位：虚拟窗口挂载时若先按全文高度渲染再收起，行高测量会来回振荡。
+  const [tall, setTall] = useState(!open);
   const [bottomOut, setBottomOut] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;

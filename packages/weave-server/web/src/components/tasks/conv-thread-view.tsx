@@ -459,6 +459,7 @@ export function ConvThreadView({
     threadRef,
     contentRef,
     stick,
+    userScrolled,
     forceKey: windowAnchorKey ?? null,
   });
   return (
