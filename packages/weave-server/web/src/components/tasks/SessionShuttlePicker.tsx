@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
 import type { ProjectRow, SessionRow } from '@/lib/api';
 import type { FederatedPeerBucket } from './federation-buckets';
@@ -22,6 +22,7 @@ import { ShuttleProjectList } from './shuttle-project-list';
 import { ShuttleSessionList } from './shuttle-session-list';
 import { ShuttlePickedBar } from './shuttle-picked-bar';
 import { ShuttleFooter } from './shuttle-footer';
+import { useSessionStatus } from './session-status-store';
 
 export { shuttleVisibleProjects } from './session-shuttle-model';
 
@@ -89,6 +90,29 @@ export function SessionShuttlePicker({
 }) {
   const t = useT();
   const isDesktop = useUiMode().layout === 'desktop';
+  const {
+    archivedIds,
+    archivedByProject,
+    loadArchived: loadGlobalArchived,
+    archivedOpen,
+    setArchivedOpen,
+  } = useSessionStatus();
+  /** 展开已收纳时拉取中（折叠头转圈）；与列表共用同一份全局账。 */
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const loadArchived = useCallback((): void => {
+    setArchivedLoading(true);
+    void loadGlobalArchived().finally(() => setArchivedLoading(false));
+  }, [loadGlobalArchived]);
+  const toggleArchived = (): void => {
+    const next = !archivedOpen;
+    setArchivedOpen(next);
+    if (next) loadArchived();
+  };
+  useEffect(() => {
+    if (archivedOpen) loadArchived();
+    // 只认挂载那拍（记忆态）；之后展开由按钮触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // 内建仓库（RPG 角色仓/协调者仓）不进候选：行集与会话分组都在渲染层滤（use-projects 注）。
   const visibleProjects = useMemo(() => shuttleVisibleProjects(projects), [projects]);
   const hiddenProjectIds = useMemo(
@@ -127,37 +151,69 @@ export function SessionShuttlePicker({
     return m;
   }, [projects]);
 
-  const groups = useMemo(
-    () =>
-      buildShuttleGroups({
-        sessions,
-        visibleProjects,
-        hiddenProjectIds,
-        projectName,
-        noProjectLabel: t('tasks.sessionPickerNoProject'),
-      }),
-    [sessions, visibleProjects, hiddenProjectIds, projectName, t],
-  );
+  const groups = useMemo(() => {
+    const base = buildShuttleGroups({
+      sessions,
+      visibleProjects,
+      hiddenProjectIds,
+      projectName,
+      noProjectLabel: t('tasks.sessionPickerNoProject'),
+      archivedIds,
+    });
+    const present = new Set(base.map((g) => g.projectId));
+    const extras = visibleProjects
+      .filter((p) => !present.has(p.id) && (archivedByProject[String(p.id)] ?? 0) > 0)
+      .map((p) => ({
+        projectId: p.id,
+        name: p.name,
+        rows: [],
+        superagent: p.superagent === true,
+      }));
+    return extras.length === 0 ? base : [...base, ...extras];
+  }, [sessions, visibleProjects, hiddenProjectIds, projectName, t, archivedIds, archivedByProject]);
 
   // 打开那拍落在当前会话所属的项目上（惰性初始化：首算即定，之后不随数据刷新漂）
   const [projIdx, setProjIdx] = useState(() =>
     Math.max(0, groups.findIndex((g) => g.projectId === currentProjectId)),
   );
 
-  const flat = useMemo(
-    () => filterShuttleSessions(sessions, hiddenProjectIds, query),
-    [sessions, hiddenProjectIds, query],
-  );
+  const flat = useMemo(() => {
+    const all = filterShuttleSessions(sessions, hiddenProjectIds, query);
+    if (!all) return null;
+    return archivedOpen ? all : all.filter((s) => !archivedIds.has(s.sessionId));
+  }, [sessions, hiddenProjectIds, query, archivedOpen, archivedIds]);
 
   /** 焦点列：搜索态恒在会话栏；桌面由 ←→ 切，窄屏跟着下钻的屏走（两态合一，
-   *  不再用一个 effect 把 col 同步成 screen）。 */
+   *  不用一个 effect 把 col 同步成 screen）。 */
   const focusCol: 'projects' | 'sessions' = flat ? 'sessions' : isDesktop ? col : screen;
   /** 窄屏两屏下钻（桌面两栏、搜索态平铺都不适用）。 */
   const drilldown = !isDesktop && !flat;
 
-  /** 右栏此刻的行集：搜索态 = 平铺结果；焦点在 peer = 对端会话；否则焦点项目的会话。 */
+  /** 焦点项目的已收纳会话（打开面板与列表同一份账；展开才进右栏）。 */
+  const focusedGroup = peerIdx == null && !flat ? groups[projIdx] : undefined;
+  const focusedProjectId = focusedGroup?.projectId ?? null;
+  const projectArchivedRows = useMemo(() => {
+    if (peerIdx != null || flat || !focusedGroup) return [];
+    return sessions
+      .filter(
+        (s) =>
+          archivedIds.has(s.sessionId) && (s.projectId ?? null) === focusedProjectId,
+      )
+      .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt));
+  }, [sessions, archivedIds, peerIdx, flat, focusedGroup, focusedProjectId]);
+  const focusedArchivedCount =
+    peerIdx == null && !flat && focusedGroup
+      ? (archivedByProject[String(focusedGroup.projectId ?? '')] ?? 0)
+      : 0;
+
+  /** 右栏此刻的行集：搜索态 = 平铺结果；焦点在 peer = 对端会话；否则焦点项目的
+   *  会话 + 已展开的已收纳行（键盘/勾选/落定共用同一索引空间）。 */
+  const activeRows: Array<SessionRow | FederatedPeerBucket['sessions'][number]> =
+    flat ?? (peerIdx != null ? (federatedPeers?.[peerIdx]?.sessions ?? []) : (focusedGroup?.rows ?? []));
   const rightRows: Array<SessionRow | FederatedPeerBucket['sessions'][number]> =
-    flat ?? (peerIdx != null ? (federatedPeers?.[peerIdx]?.sessions ?? []) : (groups[projIdx]?.rows ?? []));
+    focusedGroup && archivedOpen
+      ? [...activeRows, ...projectArchivedRows]
+      : activeRows;
   /** 右栏行是不是联邦行（两形行的取值字段同名：sessionId/title；状态图标对端恒灰点）。 */
   const rightIsPeer = peerIdx != null && !flat;
   const peerName = peerIdx != null ? (federatedPeers?.[peerIdx]?.peerName ?? null) : null;
@@ -209,6 +265,14 @@ export function SessionShuttlePicker({
   /** 方向键/回车的导航（document 捕获阶段，FilePicker 同款）。 */
   const onKeyDown = (e: KeyboardEvent): void => {
     if (isImeComposing(e)) return;
+    // 焦点在「已收纳」折叠按钮上时，Enter/Space 归按钮自己（原生 click）
+    if (
+      (e.key === 'Enter' || e.key === ' ') &&
+      e.target instanceof HTMLElement &&
+      e.target.closest('[data-archived-toggle]')
+    ) {
+      return;
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       kbdNav.current = true;
@@ -480,6 +544,11 @@ export function SessionShuttlePicker({
             projectName={projectName}
             picked={picked}
             allowMultiPick={allowMultiPick}
+            activeCount={activeRows.length}
+            archivedCount={focusedArchivedCount}
+            archivedOpen={archivedOpen}
+            archivedLoading={archivedLoading}
+            onToggleArchived={!flat && !rightIsPeer ? toggleArchived : undefined}
             onMouseMove={() => {
               kbdNav.current = false;
             }}

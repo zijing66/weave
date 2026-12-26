@@ -35,22 +35,28 @@ export interface ShuttlePickedProject {
 }
 
 /** 项目桶：projectId → 该项目的会话（最近活跃在前）。无名项目垫底成「未归属」。
- *  隐藏项目（内建仓库）的会话整桶不进候选。 */
+ *  隐藏项目（内建仓库）的会话整桶不进候选；已收纳行不进行集但仍保留项目桶
+ *  （项目里只有已收纳会话时左栏也要进得去展开）。 */
 export function buildShuttleGroups(deps: {
   sessions: readonly SessionRow[];
   visibleProjects: readonly ProjectRow[];
   hiddenProjectIds: ReadonlySet<number>;
   projectName: ReadonlyMap<number, string>;
   noProjectLabel: string;
+  archivedIds?: ReadonlySet<string>;
 }): ShuttleGroup[] {
-  const { sessions, visibleProjects, hiddenProjectIds, projectName, noProjectLabel } = deps;
+  const { sessions, visibleProjects, hiddenProjectIds, projectName, noProjectLabel, archivedIds } = deps;
   const byProject = new Map<number | null, SessionRow[]>();
   for (const s of sessions) {
     const key = s.projectId ?? null;
     if (key != null && hiddenProjectIds.has(key)) continue;
-    const list = byProject.get(key) ?? [];
-    list.push(s);
-    byProject.set(key, list);
+    const list = byProject.get(key);
+    if (archivedIds?.has(s.sessionId)) {
+      if (!list) byProject.set(key, []);
+      continue;
+    }
+    if (list) list.push(s);
+    else byProject.set(key, [s]);
   }
   for (const list of byProject.values()) {
     list.sort((a, b) => (a.lastSeenAt < b.lastSeenAt ? 1 : -1));

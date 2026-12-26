@@ -51,6 +51,9 @@ interface SessionStatusValue {
   archivedByProject: Record<string, number>;
   /** 拉已收纳区（列表折叠头点开时调；每次展开都重拉，拿此刻事实）。 */
   loadArchived: () => Promise<void>;
+  /** 已收纳分区展开态（会话列表与 `#` 引用选择器共用同一份）。 */
+  archivedOpen: boolean;
+  setArchivedOpen: (open: boolean) => void;
   /** 全量派发窗口（最近 200）——任务视图分组/待派发区复用同一份。 */
   dispatches: HookDispatch[];
   /** sessionId → 状态。 */
@@ -99,13 +102,23 @@ function shareSnapshot(
   dispatches: HookDispatch[],
   questions: PendingQuestionEntry[],
   modelCatalog: Record<string, ModelAliasTarget[]>,
+  archivedIds: ReadonlySet<string>,
+  archivedByProject: Record<string, number>,
 ): void {
   if (isStandalonePreviewRoute()) return;
   if (popupPaneMode()) {
     mergeSharedAccount({ dispatches, questions, modelCatalog });
     return;
   }
-  writeSharedAccount({ at: Date.now(), sessions, dispatches, questions, modelCatalog });
+  writeSharedAccount({
+    at: Date.now(),
+    sessions,
+    dispatches,
+    questions,
+    modelCatalog,
+    archivedIds: [...archivedIds],
+    archivedByProject,
+  });
 }
 
 /** 后端 push 的行级补丁最新一份（terminal / pidAlive / interruptedAt / effort）。 */
@@ -161,6 +174,23 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   /** projectId（'' = 无项目）→ 已收纳条数（服务端计数）：折叠头显示它——未展开时
    *  行根本不在账上。 */
   const [archivedByProject, setArchivedByProject] = useState<Record<string, number>>({});
+  const archivedByProjectRef = useRef(archivedByProject);
+  archivedByProjectRef.current = archivedByProject;
+  const [archivedOpen, setArchivedOpenState] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('weave:sessions-archived-open') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setArchivedOpen = useCallback((open: boolean): void => {
+    setArchivedOpenState(open);
+    try {
+      sessionStorage.setItem('weave:sessions-archived-open', open ? '1' : '0');
+    } catch {
+      /* 隐私模式：内存态即可 */
+    }
+  }, []);
   const [dispatches, setDispatches] = useState<HookDispatch[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** 帧处理里要判「这个会话在不在列表上」（新会话第一笔事件得整套重拉一次）。 */
@@ -288,7 +318,14 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         }
         // 主窗生产者：行补丁落账即同步共享快照（消费窗靠它对齐）
         if (changed && !popupPaneMode()) {
-          shareSnapshot(next, dispatchesRef.current, [...questionsRef.current.values()], r.modelCatalog ?? {});
+          shareSnapshot(
+            next,
+            dispatchesRef.current,
+            [...questionsRef.current.values()],
+            r.modelCatalog ?? {},
+            archivedIdsRef.current,
+            archivedByProjectRef.current,
+          );
         }
         return changed ? next : prev;
       });
@@ -333,6 +370,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         return keep.length === 0 ? active : [...active, ...keep];
       });
       setArchivedByProject(full.archivedByProject ?? {});
+      archivedByProjectRef.current = full.archivedByProject ?? {};
       setModelCatalog(full.modelCatalog ?? {});
       // 对话 IndexedDB 缓存的全量清理（幂等，getAll + 批量 delete）：全量会话账
       // 到手的那拍——不活跃超 24h 的会话整批清，列表里没有的（已删）同批。
@@ -355,6 +393,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       d.status === 'fulfilled' ? d.value : dispatchesRef.current,
       q.status === 'fulfilled' ? q.value : [...questionsRef.current.values()],
       modelCatalogRef.current,
+      archivedIdsRef.current,
+      archivedByProjectRef.current,
     );
     setSettled({
       sessions: true,
@@ -420,6 +460,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         setDispatches(snap.dispatches);
         setQuestions(new Map(snap.questions.map((entry) => [entry.sessionId, entry])));
         setModelCatalog(snap.modelCatalog);
+        if (snap.archivedIds) setArchivedIds(new Set(snap.archivedIds));
+        if (snap.archivedByProject) setArchivedByProject(snap.archivedByProject);
         setSettled({ sessions: true, dispatches: true, questions: true });
       }
       void patchRows(paneSessionIds());
@@ -452,6 +494,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       setDispatches(snap.dispatches);
       setQuestions(new Map(snap.questions.map((entry) => [entry.sessionId, entry])));
       setModelCatalog(snap.modelCatalog);
+      if (snap.archivedIds) setArchivedIds(new Set(snap.archivedIds));
+      if (snap.archivedByProject) setArchivedByProject(snap.archivedByProject);
     });
   }, []);
 
@@ -766,6 +810,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       archivedIds,
       archivedByProject,
       loadArchived,
+      archivedOpen,
+      setArchivedOpen,
       dispatches,
       statuses,
       projectStats,
@@ -782,7 +828,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       refreshSession,
       terminalVisibility,
     }),
-    [sessions, archivedIds, archivedByProject, loadArchived, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupEntries, firstTurnHarnesses, refreshWithToast, refreshSession, terminalVisibility],
+    [sessions, archivedIds, archivedByProject, loadArchived, archivedOpen, setArchivedOpen, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupEntries, firstTurnHarnesses, refreshWithToast, refreshSession, terminalVisibility],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

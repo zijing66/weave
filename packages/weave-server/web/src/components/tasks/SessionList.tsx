@@ -155,7 +155,7 @@ export function SessionList({
   /** 窗口可见性（全局总线 terminalTopology 帧随推）+ 本地切换在途的目标：块头
    *  「眼睛」与网格背景同源读它——切换打完 API 后由下一帧对账回来（30s 内的
    *  在途态用 visBusy 摆）。 */
-  const { terminalVisibility, modelCatalog } = useSessionStatus();
+  const { terminalVisibility, modelCatalog, archivedOpen, setArchivedOpen } = useSessionStatus();
   const [visBusy, setVisBusy] = useState<string[]>([]);
   /** 切换落定覆盖：**回包才写**（loading 期间斜纹/图标保持原态——切换的感知 =
    *  「点下去 → 转圈 → 落定一拍翻」，不提前变）；全局帧追上同值后由 effect 让位。 */
@@ -283,24 +283,10 @@ export function SessionList({
     return [...unseen, ...ordered];
   }, [sessions, appliedIds]);
 
-  // ---- 收纳分区：服务端判出的「已收纳」行沉到列表底部（默认收起，展开状态记忆
-  // 在 sessionStorage）。**数据也是懒的**：默认查询不含这批行（老会话的标题反查/
-  // 转录探测不该每拍白算），点开展开才经 onLoadArchived 拉——收起时连 DOM 带数据
-  // 都没有。
-  const [archivedOpen, setArchivedOpen] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('weave:sessions-archived-open') === '1';
-    } catch {
-      return false;
-    }
-  });
-  useEffect(() => {
-    try {
-      sessionStorage.setItem('weave:sessions-archived-open', archivedOpen ? '1' : '0');
-    } catch {
-      /* 隐私模式：内存态即可 */
-    }
-  }, [archivedOpen]);
+  // ---- 收纳分区：服务端判出的「已收纳」行沉到列表底部（默认收起，展开态走全局
+  // 会话总线的 archivedOpen，与 `#` 引用选择器共用）。**数据也是懒的**：默认查询
+  // 不含这批行（老会话的标题反查/转录探测不该每拍白算），点开展开才经
+  // onLoadArchived 拉——收起时连 DOM 带数据都没有。
   /** 展开拉取的进行态（折叠头转圈）：只在展开时可能为真。 */
   const [archivedLoading, setArchivedLoading] = useState(false);
   const loadArchived = useCallback((): void => {

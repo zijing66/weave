@@ -15,6 +15,9 @@ export interface SharedAccountSnapshot {
   dispatches: HookDispatch[];
   questions: PendingQuestionEntry[];
   modelCatalog: Record<string, ModelAliasTarget[]>;
+  /** 已收纳分区元数据：pane 窗的选择器与列表读数复用主窗同一份。 */
+  archivedIds?: string[];
+  archivedByProject?: Record<string, number>;
 }
 
 const KEY = 'weave:shared-account';
@@ -60,6 +63,8 @@ export function mergeSharedAccount(patch: Partial<Omit<SharedAccountSnapshot, 'a
     dispatches: patch.dispatches ?? cur?.dispatches ?? [],
     questions: patch.questions ?? cur?.questions ?? [],
     modelCatalog: patch.modelCatalog ?? cur?.modelCatalog ?? {},
+    archivedIds: patch.archivedIds ?? cur?.archivedIds,
+    archivedByProject: patch.archivedByProject ?? cur?.archivedByProject,
   });
 }
 

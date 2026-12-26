@@ -1,5 +1,5 @@
-import type { RefObject } from 'react';
-import { Check } from 'lucide-react';
+import { Fragment, type RefObject } from 'react';
+import { Archive, Check, ChevronDown, Loader2 } from 'lucide-react';
 import type { SessionRow } from '@/lib/api';
 import { sessionLabel } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
@@ -29,6 +29,11 @@ export function ShuttleSessionList({
   projectName,
   picked,
   allowMultiPick = true,
+  activeCount,
+  archivedCount = 0,
+  archivedOpen = false,
+  archivedLoading = false,
+  onToggleArchived,
   onMouseMove,
   onHover,
   onClickRow,
@@ -48,6 +53,11 @@ export function ShuttleSessionList({
   projectName: ReadonlyMap<number, string>;
   picked: readonly ShuttlePickedSession[];
   allowMultiPick?: boolean;
+  activeCount: number;
+  archivedCount?: number;
+  archivedOpen?: boolean;
+  archivedLoading?: boolean;
+  onToggleArchived?: () => void;
   onMouseMove: () => void;
   onHover: (i: number) => void;
   onClickRow: (i: number, pick: () => void) => void;
@@ -55,6 +65,36 @@ export function ShuttleSessionList({
   onTogglePicked: (session: SessionRow | FederatedPeerBucket['sessions'][number], i: number) => void;
 }) {
   const t = useT();
+  const archivedStart = activeCount;
+  const archivedShown = Math.max(0, rows.length - archivedStart);
+  const showArchived = onToggleArchived != null && (archivedCount > 0 || archivedShown > 0);
+  const archivedToggle = showArchived ? (
+    <li>
+      <button
+        type="button"
+        data-archived-toggle=""
+        aria-expanded={archivedOpen}
+        onClick={onToggleArchived}
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-10 text-neutral-500 transition-colors hover:text-neutral-300"
+      >
+        <span className="h-px flex-1 border-t border-dashed border-edge/[0.12]" />
+        {archivedLoading ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+        ) : (
+          <Archive className="h-3 w-3 shrink-0" />
+        )}
+        <span className="shrink-0">
+          {t('tasks.archivedCount', {
+            n: archivedOpen && !archivedLoading ? archivedShown : archivedCount,
+          })}
+        </span>
+        <ChevronDown
+          className={cn('h-3 w-3 shrink-0 transition-transform', !archivedOpen && '-rotate-90')}
+        />
+        <span className="h-px flex-1 border-t border-dashed border-edge/[0.12]" />
+      </button>
+    </li>
+  ) : null;
   return (
     <ul
       ref={listRef}
@@ -67,7 +107,7 @@ export function ShuttleSessionList({
         drilldown && screen === 'projects' && 'hidden',
       )}
     >
-      {rows.length === 0 && (
+      {rows.length === 0 && !showArchived && (
         <li className="px-3 py-6 text-11 text-neutral-500">{t('orch.pickerEmpty')}</li>
       )}
       {rows.map((s, i) => {
@@ -76,8 +116,11 @@ export function ShuttleSessionList({
         const isPicked = picked.some((p) => p.sessionId === s.sessionId);
         const pickId = rightIsPeer && peerName ? `peer:${peerName}/${s.sessionId}` : s.sessionId;
         const pick = (): void => onPick(pickId, refNameOf(s as SessionRow));
+        const archivedRow = i >= archivedStart;
         return (
-          <li key={s.sessionId} className="relative">
+          <Fragment key={s.sessionId}>
+            {showArchived && i === archivedStart && archivedToggle}
+            <li className="relative">
             <button
               type="button"
               role="option"
@@ -91,6 +134,7 @@ export function ShuttleSessionList({
                   ? shuttleRowClass(focusCol === 'sessions', 'session')
                   : 'text-neutral-300 hover:bg-edge/[0.04]',
                 isPicked && i !== sessIdx && 'bg-violet-500/10',
+                archivedRow && i !== sessIdx && 'opacity-60 hover:opacity-100',
               )}
             >
               {i === sessIdx && focusCol === 'sessions' && (
@@ -139,9 +183,11 @@ export function ShuttleSessionList({
                 </span>
               )}
             </button>
-          </li>
+            </li>
+          </Fragment>
         );
       })}
+      {showArchived && rows.length === archivedStart && archivedToggle}
     </ul>
   );
 }
