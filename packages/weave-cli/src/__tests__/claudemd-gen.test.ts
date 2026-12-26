@@ -112,6 +112,25 @@ describe('generateClaudeMdSection', () => {
     setLocale('en');
   });
 
+  it('会话引用模板明确区分显式转达与仅上下文提及（中英）', () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      setLocale(locale);
+      for (const template of ['minimal', 'standard', 'full'] as const) {
+        const section = generateClaudeMdSection({ template, projectName: 'p' });
+        if (locale === 'zh-CN') {
+          expect(section).toContain('不是自动投递指令');
+          expect(section).toContain('仅当用户明确要求转达');
+          expect(section).toContain('不要向目标会话发消息');
+        } else {
+          expect(section).toContain('not an automatic delivery instruction');
+          expect(section).toContain('Relay only when the user explicitly asks to relay');
+          expect(section).toContain('do not message the target session');
+        }
+      }
+    }
+    setLocale('en');
+  });
+
   it('所有模板都先复用活 launch 实例，禁止失败时静默另起后台进程', () => {
     for (const locale of ['zh-CN', 'en'] as const) {
       setLocale(locale);

@@ -31,6 +31,13 @@ describe('协调者人设与跨会话投递 skill 的等待纪律', () => {
     expect(COORDINATOR_PERSONA).not.toContain('拿不准就直接用 weave-sessions');
   });
 
+  it('COORDINATOR_PERSONA：会话引用仅显式要求才转达，非自动投递指令', () => {
+    expect(COORDINATOR_PERSONA).toContain('不是自动投递指令');
+    expect(COORDINATOR_PERSONA).toContain('仅当用户明确要求转达');
+    expect(COORDINATOR_PERSONA).toContain('不要向目标会话发消息');
+    expect(COORDINATOR_PERSONA).not.toContain('用户要你把内容转达给那个会话');
+  });
+
   it('weave-relay skill：目标已停先就绪再发闭环', () => {
     const text = skill('weave-relay');
     expect(text).toContain('目标已停：先就绪再发');
@@ -40,6 +47,10 @@ describe('协调者人设与跨会话投递 skill 的等待纪律', () => {
     expect(text).toContain('同 harness 一律走原生通道');
     expect(text).toContain('不要因为名字对不上就降级走 API');
     expect(text).not.toContain('拿不准就直接走 `send_message`');
+    expect(text).toContain('不是自动投递指令');
+    expect(text).toContain('仅当用户明确要求转发时投递');
+    expect(text).toContain('仅提及会话作为上下文/定位对象时，不要投递');
+    expect(text).not.toContain('标注是发给目标会话的内容，不是给你的任务');
   });
 
   it('weave-user-guide skill：排障载明 wait 语义', () => {

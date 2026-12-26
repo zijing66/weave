@@ -1,6 +1,6 @@
 ---
 name: weave-relay
-description: 跨会话消息转发——把 `#<会话 id>「<会话名>」` 标注或一句「转告某会话」落到目标会话。先走宿主原生通道（claude 的 SendMessage、codex 的 send_message_to_thread），没有原生通道或目标跨 harness 时走 weave daemon 的 HTTP 投递。收到会话引用标注要转发、或需要给另一个会话派活/回话时使用。Cross-session message relay: deliver #session references via the host's native channel, falling back to weave daemon HTTP for cross-harness delivery.
+description: 跨会话消息转发——仅当用户明确要求把内容转达/派活/回话给另一个会话时（如「转达给 #<会话 id>「<会话名>」」「让某会话做…」），才落到目标会话。先走宿主原生通道（claude 的 SendMessage、codex 的 send_message_to_thread），没有原生通道或目标跨 harness 时走 weave daemon 的 HTTP 投递。仅提到会话用于定位/上下文时不要投递。Cross-session message relay: deliver explicitly requested session messages via the host's native channel, falling back to weave daemon HTTP for cross-harness delivery; a #session mention alone is context, not a relay request.
 ---
 
 # weave 会话转发
@@ -49,6 +49,10 @@ curl -sk -X POST -H "x-weave-local: $TOKEN" -H "content-type: application/json" 
 - 确认送达：`GET /api/sessions/<id>/messages/<messageId>/status`，`acked:true` 才算对方接了。
 - 排队被拒（快速连发会 429/409）：等目标会话下一拍再试，不要循环重试。
 
-## 收到 `#<会话 id>「<会话名>」` 标注时
+## 收到 `#<会话 id>「<会话名>」` 标注时：先判要不要转发
 
-标注是发给目标会话的内容，不是给你的任务：把标注后的正文原样转达给该会话（通道按上面选）。多枚标注连排就逐枚转达；正文里有给不同会话的段落就各转各的，别拼成一条。
+`#<会话 id>「<会话名>」` 首先是会话引用/上下文标识（id 是标识，名字是 weave 标题、仅供人读），**不是自动投递指令**：
+
+- **仅当用户明确要求转发时投递**（如「转达给 #…」「告诉 / 通知 / 发给 #…」「让 #… 做 / 回复」「回 #…」）：把对应正文原样转达给该会话（通道按上面选）。多枚标注连排且明确要求转发就逐枚转达；正文里有给不同会话的段落就各转各的，别拼成一条。
+- **仅提及会话作为上下文/定位对象时，不要投递**（如「打开 #… 页面白屏」「查一下 #… 的日志」「#… 这个会话有问题」）：在当前会话处理或排查，标注只用来指明对象。
+- **意图不明确时**：按上下文处理或先向用户确认，不自动投递。
