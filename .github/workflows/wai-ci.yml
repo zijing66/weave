@@ -32,7 +32,10 @@ jobs:
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-server src/daemon/__tests__/architecture-*.test.ts
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-cli src/__tests__/architecture-providers-cli.test.ts
       - run: npx vitest run --maxWorkers=1 --dir packages/weave-provider-typescript
-      - run: node --test scripts/pack-weave.test.mjs
+      - run: node --test scripts/pack-weave.test.mjs scripts/wai-bench-diff.test.mjs
+      - run: node scripts/wai-static-eval.mjs --out static-eval-report.json
+      - run: |
+          node -e "const r=require('./static-eval-report.json'); const fail=(m)=>{console.error(m);process.exit(1)}; if(r.truth.precision!==1||r.truth.recall!==1) fail('static truth ' + JSON.stringify(r.truth)); if(r.truth.unresolvedNegativesMatched!==r.corpus.expectedNegatives) fail('unresolved negatives'); if(!(r.coverage.resolvedRate>=0.8)) fail('static resolved rate'); if(!Number.isFinite(r.timings.fullMs)||r.timings.fullMs<=0||!Number.isFinite(r.timings.incrementalMs)||r.timings.incrementalMs<=0) fail('static timings'); console.log('static eval: PASS');"
       - run: node scripts/check-licenses.mjs
 
   privacy-scan:
@@ -127,4 +130,10 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node scripts/wai-bench.mjs --files 20 --packages 2 --with-ts-provider --out bench-report.json
       - run: |
-          node -e "const r=require('./bench-report.json'); const fail=(m)=>{console.error(m);process.exit(1)}; if(!['ready','partial'].includes(r.scale?.snapshotStatus)) fail('bad snapshot status'); if(!(r.scale?.filesIndexed>=20)||!(r.scale?.symbols>0)) fail('empty scale'); for (const k of ['firstFullMs','incrementalNoChangeMs','incrementalOneFileMs','statusMs','exploreMs']) if(!Number.isFinite(r.timings?.[k])||r.timings[k]<=0) fail('bad timing '+k); console.log('bench smoke: PASS');"
+          node -e "const r=require('./bench-report.json'); const fail=(m)=>{console.error(m);process.exit(1)}; if(!['ready','partial'].includes(r.scale?.snapshotStatus)) fail('bad snapshot status'); if(!(r.scale?.filesIndexed>=20)||!(r.scale?.symbols>0)) fail('empty scale'); for (const k of ['firstFullMs','incrementalNoChangeMs','incrementalOneFileMs','statusMs','exploreMs']) if(!Number.isFinite(r.timings?.[k])||r.timings[k]<=0) fail('bad timing '+k); if(!(r.timings.incrementalNoChangeMs<r.timings.firstFullMs)||!(r.timings.incrementalOneFileMs<r.timings.firstFullMs)) fail('incremental slope: '+JSON.stringify(r.timings)); if(!(r.memory?.rssBytes>0&&r.memory.rssBytes<2*1024*1024*1024)) fail('bad rss'); console.log('bench smoke: PASS');"
+      - run: |
+          if [ -f scripts/wai-bench-baseline.json ]; then
+            node scripts/wai-bench-diff.mjs --baseline scripts/wai-bench-baseline.json --current bench-report.json --percent 50 --advisory
+          else
+            echo "wai-bench baseline not committed yet; relative diff remains advisory-pending LP-04"
+          fi

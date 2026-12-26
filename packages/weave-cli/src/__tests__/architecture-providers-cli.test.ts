@@ -170,10 +170,38 @@ describe('weave arch providers CLI', () => {
       expect(existsSync(result.binPath)).toBe(true);
       const listed = await listProvidersJson();
       expect(listed.providers.find((p) => p.id === 'managed-cli-test')?.status).toBe('available');
+
+      const payloadNext = Buffer.from('managed cli payload v2');
+      const archiveNext = path.join(root, 'payload-next.bin');
+      writeFileSync(archiveNext, payloadNext);
+      const pkgPath = path.join(pkgDir, 'package.json');
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as {
+        weave: {
+          provider: {
+            requires: {
+              externalBins: Array<{
+                managed: { version: string; platforms: Record<string, { sha256: string; sizeBytes?: number }> };
+              }>;
+            };
+          };
+        };
+      };
+      const nextManaged = pkg.weave.provider.requires.externalBins[0]!.managed;
+      nextManaged.version = '0.2.0';
+      nextManaged.platforms[platformKey]!.sha256 = createHash('sha256').update(payloadNext).digest('hex');
+      nextManaged.platforms[platformKey]!.sizeBytes = payloadNext.length;
+      writeFileSync(pkgPath, JSON.stringify(pkg));
+      logs.length = 0;
+      expect(await installProviderTool(tool, { archivePath: archiveNext, json: true })).toBe(0);
+      const upgraded = JSON.parse(logs.join('\n')) as { bin: string; version: string; binPath: string };
+      expect(upgraded).toMatchObject({ bin: tool, version: '0.2.0' });
+      expect(existsSync(result.binPath)).toBe(false);
+      expect(existsSync(upgraded.binPath)).toBe(true);
+
       logs.length = 0;
       expect(await removeProviderTool(tool, { json: true })).toBe(0);
       expect(JSON.parse(logs.join('\n'))).toMatchObject({ bin: tool, removed: true });
-      expect(existsSync(result.binPath)).toBe(false);
+      expect(existsSync(upgraded.binPath)).toBe(false);
     } finally {
       console.log = prevLog;
       if (prevData === undefined) delete process.env.WEAVE_DATA_DIR;

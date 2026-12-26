@@ -4,6 +4,12 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-26
 
+- **WAI LP-44 收尾：静态解析门禁入 CI 与 bench 相对 diff 就绪（2026-12-26）**：`wai-ci.yml` typecheck 作业加 `scripts/wai-static-eval.mjs` 运行与断言（precision/recall=1、unresolved 负例全匹配、resolvedRate≥0.8、full/incremental 正耗时），CI 测试 step 纳入 `wai-bench-diff.test.mjs`；bench-smoke 同跑硬不变量增增量斜率（incrementalNoChangeMs 与 incrementalOneFileMs 均 < firstFullMs）与 RSS 上限（<2GiB）；原 `scripts/wai-bench-diff.mjs` 保留既有 percent 阈值逻辑，补 `--current` 别名与 `--advisory`（失败仍输出 JSON 但 exit 0），CI 在 `scripts/wai-bench-baseline.json` 存在时以 `--percent 50 --advisory` 运行，LP-04 固定 runner 基线获批后再入库并去掉 advisory。验证：pack-weave + bench-diff 9 例通过；本地 wai-bench 报告通过新不变量，static eval 断言通过。
+
+- **LP-42 rust-analyzer 真实下载 smoke 完成 + 系统代理回退（2026-12-26）**：ClashMi 代理启动（系统代理 127.0.0.1:7890）后实测 `installManagedTool({bin:'rust-analyzer', allowDownload:true})`：下载 18,325,094 字节、sha256 校验、zip 安全解包、`--version` 探测（rust-analyzer 0.3.3162-standalone）与卸载全通（~49s）；发现 Node global fetch 不读 Windows 系统代理且会长期挂起，`managed-tools.ts` 补 `resolveDownloadProxy`（HTTPS_PROXY/HTTP_PROXY/ALL_PROXY 环境变量优先，Windows 回退读 `HKCU\...\Internet Settings` ProxyEnable/ProxyServer）与 curl 显式代理下载（`--proto =https`/重定向 https/超时/大小上限，临时文件后清理），无代理时 fetch 加 60s 超时。managed-tools 6 例通过，server tsc 通过。
+
+- **WAI LP-45 静态解析真值/性能基线与 rust-analyzer 下载 smoke 环境结论（2026-12-26）**：新增 `scripts/wai-static-eval.mjs`（复用七语言 Provider 真值集，记录 full/incremental 耗时、call 边 resolution 分布、precision/recall、未解析负例匹配；本机首次基线：22 文件 / 7 语言、16 期望正例 + 3 负例、16 TP/0 FN/0 FP、precision 1/recall 1、负例 3/3、19 call 边 16 partially-resolved=84.2%、full 2875–3204ms、incremental 1216–1350ms 且 7 文件重解析/10 复用）；rust-analyzer 真实下载 smoke 在临时 dataDir 调 `installManagedTool({allowDownload:true})` 失败：本机无代理且 github.com / release 下载重定向不可达（api.github.com 可访问），非代码校验错误；待网络可达环境复跑，或在 CI/内网镜像验证；CLI 补受管工具升级路径断言（0.1.0→0.2.0、旧目录清理、remove-tool）。
+
 - **init 免登记名单收项目档 MCP 配置（用户裁决「给 init 增加忽略项，从根本上解决」）**：`weave init` 的 `.git/info/exclude` 标记块（`excludeEntries`）新增各 harness 项目档 MCP 配置文件（`.mcp.json` / `.codex/config.toml`，落点由 `AssetSurface.mcpDest` 派生，不写 harness 路径字面量）——daemon 托管 MCP 项目档写入项目 Bearer token，属机器本地凭据，不进版本历史；不纳入 `WEAVE_RUNTIME_EXCLUDES`（卸载不删用户 MCP 配置）。
 - **隐私校验规则增强与历史内网地址清理**（用户「2 你需要增强校验规则」）：`scripts/privacy-scan.mjs` 把内网/链路本地 IPv4（RFC1918、CGNAT、link-local）从提示升级为拦截（允许 `privacy-scan: ignore`），邮箱规则收紧 TLD 排除 `包@版本` 与源码扩展名类误报；打印一律只出类别 + 长度（不露首尾字符碎片），真实用户名路径匹配不区分大小写；同时清理已推送历史中的一处局域网 IPv4（重写提交并 force-push，本地旧历史保留备份）。
 

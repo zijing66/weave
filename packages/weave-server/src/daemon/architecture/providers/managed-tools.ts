@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import {
   MANAGED_TOOL_ARCHIVES,
@@ -392,6 +393,92 @@ function detectArchiveType(declared: ManagedToolArchive | undefined, archivePath
   return 'none';
 }
 
+function resolveDownloadProxy(): string | null {
+  const env = process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.ALL_PROXY ?? process.env.all_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy;
+  if (env && env.trim()) return env.trim();
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync(
+        'reg',
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+        { encoding: 'utf-8', timeout: 3000, windowsHide: true },
+      );
+      const enabled = /ProxyEnable\s+REG_DWORD\s+0x1/i.test(out);
+      const server = out.match(/ProxyServer\s+REG_SZ\s+(\S+)/)?.[1];
+      if (enabled && server) {
+        if (server.includes('=')) {
+          const map = new Map(
+            server
+              .split(';')
+              .map((item) => item.split('='))
+              .filter((item): item is [string, string] => item.length === 2),
+          );
+          const value = map.get('https') ?? map.get('http');
+          if (value) return value.includes('://') ? value : `http://${value}`;
+        }
+        return server.includes('://') ? server : `http://${server}`;
+      }
+    } catch {
+      /* registry proxy unavailable */
+    }
+  }
+  return null;
+}
+
+async function downloadViaCurl(
+  url: string,
+  proxy: string,
+  signal: AbortSignal | undefined,
+): Promise<Buffer> {
+  const tempPath = path.join(tmpdir(), `wai-tool-${randomBytes(8).toString('hex')}.download`);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        'curl',
+        [
+          '-fsSL',
+          '--proto',
+          '=https',
+          '--proto-redir',
+          '=https',
+          '--max-time',
+          '120',
+          '--max-filesize',
+          String(MAX_ARCHIVE_BYTES),
+          '--proxy',
+          proxy,
+          '--output',
+          tempPath,
+          url,
+        ],
+        { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      let stderr = '';
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr = `${stderr}${chunk.toString('utf8')}`.slice(-512);
+      });
+      const onAbort = (): void => {
+        child.kill();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      child.on('error', (err) => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(new Error(`managed tool download failed: curl unavailable (${err.message})`));
+      });
+      child.on('exit', (code) => {
+        signal?.removeEventListener('abort', onAbort);
+        if (code === 0) resolve();
+        else reject(new Error(`managed tool download failed: curl exited ${String(code)}${stderr ? ` (${stderr.trim()})` : ''}`));
+      });
+    });
+    const st = await stat(tempPath);
+    if (st.size > MAX_ARCHIVE_BYTES) throw new Error('managed tool download exceeds size limit');
+    return await readFile(tempPath);
+  } finally {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+  }
+}
+
 async function loadArchiveBuffer(opts: InstallManagedToolOptions, platform: ManagedToolPlatform): Promise<Buffer> {
   if (opts.archivePath) {
     const st = await stat(opts.archivePath).catch(() => null);
@@ -403,7 +490,11 @@ async function loadArchiveBuffer(opts: InstallManagedToolOptions, platform: Mana
   if (!platform.url) throw new Error('managed tool platform has no source url');
   const parsed = new URL(platform.url);
   if (parsed.protocol !== 'https:') throw new Error('managed tool source url must use https');
-  const response = await fetch(platform.url, { redirect: 'follow', signal: opts.signal });
+  const proxy = resolveDownloadProxy();
+  if (proxy) return downloadViaCurl(platform.url, proxy, opts.signal);
+  const timeout = AbortSignal.timeout(60_000);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  const response = await fetch(platform.url, { redirect: 'follow', signal });
   if (!response.ok) throw new Error(`managed tool download failed: HTTP ${response.status}`);
   const contentLength = Number(response.headers.get('content-length') ?? 0);
   if (contentLength > MAX_ARCHIVE_BYTES) throw new Error('managed tool download exceeds size limit');

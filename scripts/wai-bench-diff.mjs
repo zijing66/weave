@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 function parseArgs(argv) {
-  const out = { baseline: null, candidate: null, percent: 15, sigma: 3, json: false };
+  const out = { baseline: null, candidate: null, percent: 15, sigma: 3, json: false, advisory: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--baseline') out.baseline = argv[++i];
-    else if (arg === '--candidate') out.candidate = argv[++i];
+    else if (arg === '--candidate' || arg === '--current') out.candidate = argv[++i];
+    else if (arg === '--advisory') out.advisory = true;
     else if (arg === '--percent') out.percent = Number(argv[++i]) || out.percent;
     else if (arg === '--sigma') out.sigma = Number(argv[++i]) || out.sigma;
     else if (arg === '--json') out.json = true;
@@ -69,4 +70,4 @@ else {
   console.log(`wai-bench-diff: ${report.ok ? 'PASS' : 'FAIL'}`);
   for (const failure of failures) console.log(`  - ${failure.code}: ${JSON.stringify(failure)}`);
 }
-process.exit(report.ok ? 0 : 1);
+process.exit(report.ok || args.advisory ? 0 : 1);
