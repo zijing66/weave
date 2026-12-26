@@ -1,5 +1,6 @@
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
+import { ORCHESTRATION_RUN_URI, ORCHESTRATION_TRIGGER_URI } from './builtin-workflow-cards.js';
 
 /**
  * 编排内置 MCP 服务 `weave-orchestration`：工具面只转发 daemon 自己的 HTTP
@@ -20,14 +21,14 @@ const nodeSchema = {
   type: 'object',
   required: ['id', 'kind'],
   properties: {
-    id: { type: 'string', description: 'session id, "w:<uuid>" for a webhook node, "t:<name>" for a manual trigger entry, or "m:<name>" for a memory exit' },
+    id: { type: 'string', description: 'session id, w:/t:/m: prefixed node id' },
     kind: { type: 'string', enum: ['session', 'webhook', 'trigger', 'memory'] },
     webhookToken: { type: 'string' },
-    url: { type: 'string', description: 'webhook exit: outbound URL' },
-    secret: { type: 'string', description: 'webhook exit: optional HMAC secret' },
-    channelId: { type: 'string', description: 'webhook exit: send through a registered notify channel instead of url' },
-    autoFire: { type: 'boolean', description: 'intermediate session node: auto-start on natural turns' },
-    onBlocked: { type: 'boolean', description: 'memory node: write when blocked instead of dropping' },
+    url: { type: 'string', description: 'webhook outbound URL' },
+    secret: { type: 'string', description: 'webhook HMAC secret' },
+    channelId: { type: 'string', description: 'webhook notify channel id instead of url' },
+    autoFire: { type: 'boolean', description: 'auto-start on natural turns' },
+    onBlocked: { type: 'boolean', description: 'write when blocked instead of dropping' },
   },
 } as const;
 
@@ -38,10 +39,10 @@ const edgeSchema = {
     id: { type: 'string' },
     from: { type: 'string' },
     to: { type: 'string' },
-    text: { type: 'string', description: 'message body; {upstream}/{summary}/{session} are substituted' },
-    extract: { type: 'string', description: 'optional extraction prompt for {summary}' },
-    condition: { type: 'string', description: 'condition-edge gate question; evaluated by the decision chain' },
-    when: { type: 'string', description: 'cheap keyword prefilter (comma/newline separated); hit skips the condition judge' },
+    text: { type: 'string', description: 'message body; supports {upstream}/{summary}/{session}' },
+    extract: { type: 'string', description: 'extraction prompt for {summary}' },
+    condition: { type: 'string', description: 'condition gate question' },
+    when: { type: 'string', description: 'keyword prefilter; hit skips the judge' },
   },
 } as const;
 
@@ -53,7 +54,7 @@ export const TOOLS = [
   {
     name: 'list_orchestrations',
     description:
-      'List orchestrations (optionally by project). Returns { orchestrations: OrchestrationRow[] }; each row has id/name/projectId/startText/nodes/edges/enabled/cron/nextRunAt.',
+      'List orchestrations (optionally by project). Returns { orchestrations }.',
     inputSchema: { type: 'object', properties: { projectId: { type: 'number' } } },
     outputSchema: {
       type: 'object',
@@ -67,6 +68,7 @@ export const TOOLS = [
       'Get one orchestration definition (nodes, edges, startText, cron, enabled). Returns { orchestration }.',
     inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'number' } } },
     outputSchema: { type: 'object', properties: { orchestration: ORCH_REF }, required: ['orchestration'] },
+    _meta: { ui: { resourceUri: ORCHESTRATION_TRIGGER_URI, visibility: ['model', 'app'] } },
   },
   {
     name: 'create_orchestration',
@@ -128,7 +130,7 @@ export const TOOLS = [
   {
     name: 'trigger_orchestration',
     description:
-      'Start a run. Manual trigger works even when enabled=false. Optional text overrides startText; entries restricts which entry nodes run. Dead target sessions are opened automatically, and delivery waits for their SessionStart. Returns { ok, runId }.',
+      'Start a manual run (works even when disabled). Optional text overrides startText; entries restricts entry nodes. Returns { ok, runId }.',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -147,7 +149,7 @@ export const TOOLS = [
   {
     name: 'list_runs',
     description:
-      'List runs, newest first. Returns { runs: RunSummary[], nextBefore }. RunSummary has id/orchestrationId/name/status/deliveries/pendingCounts/createdAt.',
+      'List runs newest first. Returns { runs, nextBefore }.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -170,9 +172,10 @@ export const TOOLS = [
   {
     name: 'get_run',
     description:
-      'Get a run with state.events (deliveries and stage:"ensure" opens) and state.pending per session. Returns { run }. status becomes interrupted when the daemon restarts (runs are not resumed).',
+      'Get a run with events and pending sessions. Returns { run }; runs are not resumed after restart.',
     inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'number' } } },
     outputSchema: { type: 'object', properties: { run: RUN_REF }, required: ['run'] },
+    _meta: { ui: { resourceUri: ORCHESTRATION_RUN_URI, visibility: ['model', 'app'] } },
   },
   {
     name: 'cancel_run',
@@ -187,7 +190,7 @@ export const TOOLS = [
   {
     name: 'get_decision_model',
     description:
-      'Availability of the condition-edge decision model (Jev-compatible /v1/systemone caller; falls back to fork sub-agents when unconfigured or unsure). Returns { available, reason: string | null } — check this before relying on judge_condition.',
+      'Check condition decision-model availability. Returns { available, reason }.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -198,7 +201,7 @@ export const TOOLS = [
   {
     name: 'judge_condition',
     description:
-      'Run one condition evaluation through the wired judge chain (decision model first, fork sub-agent fallback). Returns { decision: { ok, reason?, source: "decision-model" | "fork", detail? } }. 503 when no judge is wired; 502 surfaces the underlying failure — do not retry blindly.',
+      'Evaluate one condition through the judge chain. Returns { decision }. 503 when no judge is wired; 502 on failure.',
     inputSchema: {
       type: 'object',
       required: ['condition'],

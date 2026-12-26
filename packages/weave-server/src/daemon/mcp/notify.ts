@@ -1,5 +1,6 @@
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
+import { NOTIFY_COMPOSE_URI } from './builtin-domain-cards.js';
 
 /**
  * 通知域内置 MCP 服务 `weave-notify`，两组工具：
@@ -40,7 +41,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_channels',
     description:
-      'List outbound notify channels in scope (WeCom / Lark / DingTalk bots, Lark / DingTalk app channels, email) with id / kind / name / types / target. Pass sessionId (your session id) to resolve the session/project selection; without it you get all enabled channels. Read this before notify_send to pick a channelId. Channel management is notify_channel_save / notify_channel_delete (superagent only). Returns { channels }.',
+      'List outbound notify channels in scope (WeCom/Lark/DingTalk/email) with id/kind/name/types/target. Pass sessionId to resolve the session/project selection; omit for all enabled. Returns { channels }.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -50,9 +51,45 @@ export const NOTIFY_TOOLS = [
     outputSchema: CHANNELS_RESULT,
   },
   {
+    name: 'notify_compose',
+    description:
+      'Open an interactive MCP App notification composer card; the user edits type/content and picks a channel, then sends via notify_send. Returns { ok: true, awaitingUser: true }; stop and wait for the user submission as a user message.',
+    inputSchema: {
+      type: 'object',
+      required: ['content'],
+      properties: {
+        sessionId: { type: 'string', description: 'your session id — resolves the cascaded channel scope' },
+        channelId: { type: 'string', description: 'preselected channel id' },
+        type: { type: 'string', enum: ['text', 'markdown', 'image', 'file', 'link', 'card'] },
+        title: { type: 'string' },
+        description: { type: 'string', description: 'Short card explanation shown above the form' },
+        sendLabel: { type: 'string', description: 'Optional send button label' },
+        content: { type: 'string', description: 'Initial message body' },
+        url: { type: 'string', description: 'Link target for type=link' },
+        attachments: { type: 'array', maxItems: 20, items: { type: 'string' } },
+        fields: {
+          type: 'array',
+          maxItems: 20,
+          items: { type: 'object', required: ['key', 'value'], properties: { key: { type: 'string' }, value: { type: 'string' } } },
+        },
+        buttons: {
+          type: 'array',
+          maxItems: 6,
+          items: { type: 'object', required: ['title', 'url'], properties: { title: { type: 'string' }, url: { type: 'string' } } },
+        },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { ok: { type: 'boolean' }, awaitingUser: { type: 'boolean' } },
+      required: ['ok'],
+    },
+    _meta: { ui: { resourceUri: NOTIFY_COMPOSE_URI, visibility: ['model', 'app'] } },
+  },
+  {
     name: 'notify_send',
     description:
-      "Send your own content through outbound notify channels (Agent-authored results, not the fixed daemon alerts). type: text | markdown | image | file | link | card. Without channelId = broadcast to every channel in the session/project notify scope that allows the type; with channelId = just that one (403 when it is outside the scope). image/file need a daemon-local absolute path in attachments[0] and the channel must allow the type (check notify_channels types first; WeCom: file ≤20MB, image ≤2MB JPG/PNG; app channels resolve their target group from the project/session selection). card = title + content + optional fields (key/value rows) + buttons (title/url). Pass sessionId so the scope resolves to your session's selection. Returns { result }.",
+      'Send content through outbound notify channels. type: text|markdown|image|file|link|card. Omit channelId to broadcast to scoped channels; pass sessionId for session/project scope. image/file need daemon-local attachments; card supports title/content/fields/buttons. Returns { result }.', 
     inputSchema: {
       type: 'object',
       required: ['content'],
@@ -67,7 +104,7 @@ export const NOTIFY_TOOLS = [
           type: 'array',
           maxItems: 20,
           items: { type: 'string' },
-          description: 'absolute file paths on the daemon machine (image/file source, email attachments)',
+          description: 'daemon-local absolute paths',
         },
         fields: {
           type: 'array',
@@ -96,7 +133,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_test',
     description:
-      "Send a fixed test message through one configured channel to verify it works. Optional type (default text), target (required for app channels — the target group id) and attachments (required for image/file — one daemon-local absolute path). Returns { result } with ok=true only when the platform accepted the message (business error codes are detected); ok=false carries the platform error. 404 when the channel id is unknown.",
+      'Send a fixed test message through one channel. Optional type/target/attachments. Returns { result } (ok=true only on platform acceptance); 404 unknown channel.', 
     inputSchema: {
       type: 'object',
       required: ['channelId'],
@@ -108,7 +145,7 @@ export const NOTIFY_TOOLS = [
           type: 'array',
           maxItems: 1,
           items: { type: 'string' },
-          description: 'absolute file path on the daemon machine (required for image/file)',
+          description: 'daemon-local absolute path',
         },
       },
     },
@@ -117,7 +154,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_capabilities',
     description:
-      'Per-channel-kind capability table: which send types each platform supports and size limits (WeCom file 20MB / image 2MB; app channels per platform limits). Read before sending image/file or card. Returns { kinds, limits, defaultTypes }.',
+      'Per-channel-kind capability table: send types, limits, defaultTypes.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -133,7 +170,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_channel_save',
     description:
-      'Create or update an outbound notify channel (superagent project only; others get 403). Pass id to update; omit it to create. config carries the platform credentials (url/secret for bots; host/port/user/pass/from/to for email; appId/appSecret (+robotCode) for feishu-app / dingtalk-app — their target group is set per project/session via notify_scope_set) plus allowedTypes (send-type gate, default text+markdown). Returns { channel }.',
+      'Create or update a notify channel (superagent only). Pass id to update; config carries platform credentials and allowedTypes. Returns { channel }.',
     inputSchema: {
       type: 'object',
       required: ['kind', 'name', 'config'],
@@ -154,7 +191,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_channel_delete',
     description:
-      'Delete an outbound notify channel by id (superagent project only; others get 403). Returns { ok }.',
+      'Delete a notify channel (superagent only). Returns { ok }.',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -169,7 +206,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_scope_get',
     description:
-      'Read the notify-channel selection of a project or session (superagent project only; others get 403). Returns { channelIds, targets } — channelIds: at session level null = inherit project, at project level null = none; [] = none, [ids] = only these; targets maps app-channel id → target group id.',
+      'Read notify channel selection (superagent only): channelIds and targets. At session level null inherits project; at project level null = none; [] = none.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -189,7 +226,7 @@ export const NOTIFY_TOOLS = [
   {
     name: 'notify_scope_set',
     description:
-      'Set the notify-channel selection of a project or session (superagent project only; others get 403). channelIds: null = inherit project at session level / none at project level, [] = send nothing outbound, [ids] = only these. targets: app-channel id → target group id (required at project level for every selected feishu-app / dingtalk-app channel; optional at session level = inherit project). Returns { channelIds, targets }.',
+      'Set notify channel selection (superagent only): channelIds null/[]/[ids] and optional targets map. Returns { channelIds, targets }.',
     inputSchema: {
       type: 'object',
       required: ['channelIds'],
@@ -218,6 +255,8 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : und
 /** 工具 → 它转发的 daemon 请求（对账测试遍历这张映射，逐条比对 daemon 路由表）。 */
 export function toolRequest(name: string, args: Args): McpToolRequest {
   switch (name) {
+    case 'notify_compose':
+      throw new Error('notify_compose is rendered by its MCP App card');
     case 'notify_channels': {
       const qs = str(args.sessionId) ? `?sessionId=${encodeURIComponent(str(args.sessionId)!)}` : '';
       return { method: 'GET', path: `/notify/available${qs}` };
@@ -294,6 +333,9 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
 }
 
 export async function callTool(ctx: McpHttpContext, name: string, args: Args): Promise<unknown> {
+  if (name === 'notify_compose') {
+    return { ok: true, awaitingUser: true };
+  }
   const req = toolRequest(name, args);
   return api(ctx, req.method, req.path, req.body);
 }

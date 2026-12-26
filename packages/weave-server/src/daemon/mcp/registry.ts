@@ -19,6 +19,12 @@ import * as notifyNs from './notify.js';
 import * as processInjectNs from './process-inject.js';
 import * as architectureNs from './architecture.js';
 import { BUILTIN_CARD_RESOURCES } from './builtin-cards.js';
+import {
+  ARCHITECTURE_CARD_RESOURCES,
+  LAUNCH_CARD_RESOURCES,
+  NOTIFY_CARD_RESOURCES,
+} from './builtin-domain-cards.js';
+import { ORCHESTRATION_CARD_RESOURCES, PROCESS_INJECT_CARD_RESOURCES } from './builtin-workflow-cards.js';
 import { WEAVE_VERSION } from '../../version.js';
 
 /**
@@ -91,6 +97,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     // `/mcp` 裸路径 = 编排（存量已装配置不断）；后续新服务走 `/mcp/<server>`。
     path: '/mcp',
     tools: TOOLS,
+    resources: ORCHESTRATION_CARD_RESOURCES,
     callTool,
   },
   {
@@ -120,6 +127,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     version: WEAVE_VERSION,
     path: '/mcp/launch',
     tools: launchNs.LAUNCH_TOOLS,
+    resources: LAUNCH_CARD_RESOURCES,
     callTool: launchNs.callTool,
   },
   {
@@ -127,6 +135,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     version: WEAVE_VERSION,
     path: '/mcp/notify',
     tools: notifyNs.NOTIFY_TOOLS,
+    resources: NOTIFY_CARD_RESOURCES,
     callTool: notifyNs.callTool,
   },
   {
@@ -134,6 +143,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     version: WEAVE_VERSION,
     path: '/mcp/process-inject',
     tools: processInjectNs.PROCESS_INJECT_TOOLS,
+    resources: PROCESS_INJECT_CARD_RESOURCES,
     callTool: processInjectNs.callTool,
   },
   {
@@ -141,6 +151,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     version: WEAVE_VERSION,
     path: '/mcp/architecture',
     tools: architectureNs.ARCHITECTURE_TOOLS,
+    resources: ARCHITECTURE_CARD_RESOURCES,
     callTool: architectureNs.callTool,
     formatText: architectureNs.formatArchitectureToolText,
   },

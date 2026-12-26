@@ -1,5 +1,6 @@
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
+import { PROCESS_INJECT_URI } from './builtin-workflow-cards.js';
 
 /**
  * 进程注入域内置 MCP 服务 `weave-process-inject`：读取/整份保存/恢复内置规则。
@@ -20,8 +21,8 @@ const RULE_SCHEMA = {
       type: 'object',
       additionalProperties: true,
       properties: {
-        command: { type: 'string', description: 'regex matched against executable basename (case-insensitive)' },
-        argsAll: { type: 'array', items: { type: 'string' }, description: 'every regex must match at least one arg' },
+        command: { type: 'string', description: 'regex on executable basename' },
+        argsAll: { type: 'array', items: { type: 'string' }, description: 'all regexes match some arg' },
         argsNone: { type: 'array', items: { type: 'string' }, description: 'no regex may match any arg' },
         env: { type: 'object', additionalProperties: { type: 'string' } },
       },
@@ -30,7 +31,7 @@ const RULE_SCHEMA = {
       type: 'object',
       additionalProperties: true,
       properties: {
-        args: { type: 'array', items: { type: 'string' }, description: 'args to append (idempotent by flag)' },
+        args: { type: 'array', items: { type: 'string' }, description: 'args to append (idempotent)' },
         env: { type: 'object', additionalProperties: { type: 'string' } },
       },
     },
@@ -47,14 +48,15 @@ export const PROCESS_INJECT_TOOLS = [
   {
     name: 'process_inject_get',
     description:
-      'Read the global process-injection configuration: { processInject: { enabled, rules } }. Rules append args and/or set env vars on processes launched by agent sessions (weave Runtime Host sessions + their Node descendants). Built-in rule builtin-cdp-chromium adds --remote-debugging-port=0 to Chromium processes launched with --remote-debugging-pipe. Returns { processInject }.',
+      'Read global process-injection rules. Returns { processInject: { enabled, rules } }.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: RESULT_SCHEMA,
+    _meta: { ui: { resourceUri: PROCESS_INJECT_URI, visibility: ['model', 'app'] } },
   },
   {
     name: 'process_inject_save',
     description:
-      'Replace the whole process-injection configuration. enabled is the master switch; rules is the full rule list. Each rule: { id, name, description?, enabled, match: { command? (regex on executable basename), argsAll?, argsNone?, env? }, inject: { args?, env? } }. Injected args are idempotent (same flag already present is skipped); env values override. Read process_inject_get first when adding/updating/removing one rule, then save the full list. Returns { processInject }.',
+      'Replace the full process-injection config (read get first, edit, then save). Returns { processInject }.',
     inputSchema: {
       type: 'object',
       required: ['enabled', 'rules'],
@@ -68,7 +70,7 @@ export const PROCESS_INJECT_TOOLS = [
   {
     name: 'process_inject_reset_builtins',
     description:
-      'Restore any missing built-in rules (currently builtin-cdp-chromium) without removing user rules. Returns { processInject }.',
+      'Restore missing built-in rules without removing user rules. Returns { processInject }.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: RESULT_SCHEMA,
   },

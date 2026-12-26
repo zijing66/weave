@@ -11,7 +11,7 @@ import { toolRequest as sessionsToolRequest, SESSIONS_TOOLS } from '../sessions.
 import { toolRequest as projectsToolRequest, PROJECTS_TOOLS } from '../projects.js';
 import { toolRequest as eventsToolRequest, EVENTS_TOOLS } from '../events.js';
 import { toolRequest as launchToolRequest, LAUNCH_TOOLS } from '../launch.js';
-import { toolRequest as notifyToolRequest, NOTIFY_TOOLS } from '../notify.js';
+import { callTool as notifyCallTool, toolRequest as notifyToolRequest, NOTIFY_TOOLS } from '../notify.js';
 import { toolRequest as processInjectToolRequest, PROCESS_INJECT_TOOLS } from '../process-inject.js';
 
 /**
@@ -43,6 +43,7 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
 const SESSION_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   list_sessions: {},
   get_session: { sessionId: 's1' },
+  verify_session_target: { sessionId: 's1', expectedProjectId: 1 },
   send_message: { sessionId: 's1', text: 'hi' },
   get_message_status: { sessionId: 's1', messageId: 'm-1' },
   request_user_input: {
@@ -94,6 +95,14 @@ describe('MCP 注册表', () => {
     expect(send.description).toContain('SessionStart');
     expect(send.description).toContain('for same-agent sessions always use the host');
     expect(send.description).toContain('cross-machine, or the host');
+    expect(send.description).toContain('verify_session_target');
+    expect(send.description).toContain('expectedProjectId');
+    expect(sessionsToolRequest('send_message', { sessionId: 's1', text: 'hi', expectedProjectId: 2 }).body).toMatchObject({
+      expectedProjectId: 2,
+    });
+    expect(
+      sessionsToolRequest('verify_session_target', { sessionId: 's1', expectedProjectId: 2, expectedProjectPath: '/repo/a' }).path,
+    ).toBe('/sessions/s1/target-check?expectedProjectId=2&expectedProjectPath=%2Frepo%2Fa');
   });
 
   it('/mcp/sessions 指向 weave-sessions；工具面全量、各自带 outputSchema', () => {
@@ -103,6 +112,7 @@ describe('MCP 注册表', () => {
     expect(SESSIONS_TOOLS.map((t) => t.name)).toEqual([
       'list_sessions',
       'get_session',
+      'verify_session_target',
       'send_message',
       'get_message_status',
       'request_user_input',
@@ -175,9 +185,41 @@ describe('MCP 注册表', () => {
       expect(
         listedSessions ?? `isError: ${(list.body.result.content as Array<{ text: string }>)[0]?.text}`,
       ).toHaveLength(2);
+      expect(listedSessions[0]).toMatchObject({ projectId, projectName: 'e2e', projectPath: projectDir });
 
       const got = await call('tools/call', { name: 'get_session', arguments: { sessionId: 's1' } });
       expect(got.body.result.structuredContent?.session?.sessionId).toBe('s1');
+      expect(got.body.result.structuredContent?.session).toMatchObject({
+        projectId,
+        projectName: 'e2e',
+        projectPath: projectDir,
+      });
+
+      const verified = await call('tools/call', {
+        name: 'verify_session_target',
+        arguments: { sessionId: 's1', expectedProjectId: projectId, expectedProjectPath: projectDir },
+      });
+      expect(verified.body.result.structuredContent).toMatchObject({
+        ok: true,
+        reason: 'ok',
+        project: { id: projectId, name: 'e2e' },
+      });
+      const wrongProject = await call('tools/call', {
+        name: 'verify_session_target',
+        arguments: { sessionId: 's1', expectedProjectId: projectId + 100 },
+      });
+      expect(wrongProject.body.result.structuredContent).toMatchObject({
+        ok: false,
+        reason: 'project-id-mismatch',
+      });
+      const wrongPath = await call('tools/call', {
+        name: 'verify_session_target',
+        arguments: { sessionId: 's1', expectedProjectPath: '/definitely/other-project' },
+      });
+      expect(wrongPath.body.result.structuredContent).toMatchObject({
+        ok: false,
+        reason: 'project-path-mismatch',
+      });
 
       const missing = await call('tools/call', { name: 'get_session', arguments: { sessionId: 'nope' } });
       expect(missing.body.result.isError).toBe(true);
@@ -450,6 +492,52 @@ describe('MCP 注册表', () => {
       '/mcp/process-inject',
       '/mcp/architecture',
     ]);
+  });
+
+  it('领域卡片绑定：architecture/launch/notify 的工具带 _meta.ui.resourceUri 且服务端声明 resources', () => {
+    const arch = mcpServerForPath('/mcp/architecture')!;
+    expect(arch.resources?.map((r) => r.uri)).toEqual([
+      'ui://weave/cards/architecture-proposal',
+      'ui://weave/cards/runtime-evidence',
+    ]);
+    expect(arch.tools.find((t) => t.name === 'architecture_proposal_get')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/architecture-proposal',
+    });
+    expect(arch.tools.find((t) => t.name === 'architecture_runtime_evidence_list')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/runtime-evidence',
+    });
+    const launch = mcpServerForPath('/mcp/launch')!;
+    expect(launch.resources?.map((r) => r.uri)).toEqual(['ui://weave/cards/launch-state']);
+    expect(launch.tools.find((t) => t.name === 'launch_state')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/launch-state',
+    });
+    const notify = mcpServerForPath('/mcp/notify')!;
+    expect(notify.resources?.map((r) => r.uri)).toEqual(['ui://weave/cards/notify-compose']);
+    expect(notify.tools.find((t) => t.name === 'notify_compose')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/notify-compose',
+    });
+    const orchestration = mcpServerForPath('/mcp')!;
+    expect(orchestration.resources?.map((r) => r.uri)).toEqual([
+      'ui://weave/cards/orchestration-trigger',
+      'ui://weave/cards/orchestration-run',
+    ]);
+    expect(orchestration.tools.find((t) => t.name === 'get_orchestration')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/orchestration-trigger',
+    });
+    expect(orchestration.tools.find((t) => t.name === 'get_run')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/orchestration-run',
+    });
+    const processInject = mcpServerForPath('/mcp/process-inject')!;
+    expect(processInject.resources?.map((r) => r.uri)).toEqual(['ui://weave/cards/process-inject']);
+    expect(processInject.tools.find((t) => t.name === 'process_inject_get')?._meta?.ui).toMatchObject({
+      resourceUri: 'ui://weave/cards/process-inject',
+    });
+  });
+
+  it('notify_compose 是纯卡片工具：直接返回 awaitingUser，不转发 REST', async () => {
+    await expect(
+      notifyCallTool({ port: 0, token: null }, 'notify_compose', { content: 'draft' }),
+    ).resolves.toEqual({ ok: true, awaitingUser: true });
   });
 
   it('weave-projects e2e：tools/list 出 10 工具、list_projects/set_config 走通真返回', { timeout: 30_000 }, async () => {
@@ -753,6 +841,7 @@ describe('MCP 注册表', () => {
         [processInjectToolRequest, PROCESS_INJECT_SAMPLE_ARGS, PROCESS_INJECT_TOOLS],
       ] as const) {
         for (const tool of tools) {
+          if (tool.name === 'notify_compose') continue;
           const req = toolRequest(tool.name, sample[tool.name] ?? {});
           const res = await fetch(`http://127.0.0.1:${port}/api${req.path}`, {
             method: req.method,

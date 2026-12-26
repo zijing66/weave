@@ -1,5 +1,6 @@
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
+import { LAUNCH_STATE_URI } from './builtin-domain-cards.js';
 
 /**
  * 启动条目域内置 MCP 服务 `weave-launch`：项目启动条目的增删改查/运行/停止/状态
@@ -12,20 +13,20 @@ const ENTRY_REF = { type: 'object', additionalProperties: true } as const;
 const STATE_ENTRY_REF = { type: 'object', additionalProperties: true } as const;
 
 const entryFields = {
-  name: { type: 'string', description: 'short human label, e.g. "dev server"' },
-  command: { type: 'string', description: 'shell command string, run with the platform shell' },
-  cwd: { type: 'string', description: 'working directory relative to the project root (default "."; must stay inside the project)' },
-  env: { type: 'object', additionalProperties: { type: 'string' }, description: 'extra env vars merged before server-injected WEAVE_* (which always win)' },
-  target: { type: 'string', enum: ['web', 'external'], description: 'web = Runtime Host PTY (viewable/stoppable in the dashboard); external = an external terminal window (no exit tracking, cannot be stopped remotely)' },
-  autostart: { type: 'boolean', description: 'start automatically when the runtime host connects (web target only)' },
-  sandbox: { type: 'string', enum: ['none', 'light', 'strict'], description: 'resource-limit tier — resource limits, NOT a security boundary' },
+  name: { type: 'string', description: 'short label' },
+  command: { type: 'string', description: 'shell command' },
+  cwd: { type: 'string', description: 'project-relative cwd (default .)' },
+  env: { type: 'object', additionalProperties: { type: 'string' }, description: 'extra env vars' },
+  target: { type: 'string', enum: ['web', 'external'], description: 'web = Runtime Host PTY; external = terminal window' },
+  autostart: { type: 'boolean', description: 'start when the runtime host connects (web only)' },
+  sandbox: { type: 'string', enum: ['none', 'light', 'strict'], description: 'resource-limit tier, not a security boundary' },
   sandboxLimits: {
     type: 'object',
     properties: {
-      memoryBytes: { type: 'number', description: 'strict-tier per-process memory cap in bytes (default 1 GiB when unset)' },
-      cpuRate: { type: 'number', description: 'strict-tier CPU hard cap in 1/10000 of TOTAL machine capacity (2500 = 25% of all cores; 100..10000)' },
+      memoryBytes: { type: 'number', description: 'strict-tier memory cap in bytes (default 1 GiB)' },
+      cpuRate: { type: 'number', description: 'strict-tier CPU cap per 10000 of total capacity (100..10000)' },
     },
-    description: 'strict-tier numeric caps; only applied when sandbox=strict. Evaluate against the machine specs (totalMemoryBytes / logicalCores) before choosing — e.g. a dev server usually deserves more than the 1 GiB default; a CPU-bound batch job deserves a tighter cap.',
+    description: 'strict-tier numeric caps; evaluate against machine specs first.',
   },
 } as const;
 
@@ -33,14 +34,15 @@ export const LAUNCH_TOOLS = [
   {
     name: 'launch_state',
     description:
-      'Full launch picture of one project: every entry with its live instances and full instance history (status / exitCode / errorMessage / preview availability with reason and transport). Read this before and after launch_run — the run call returning 200 only means the instance was queued; the truth is the status here. Returns { entries: [{ entry, live, history }] }.',
+      'Project launch picture: entries with live instances and instance history. Call after launch_run to confirm state. Returns { entries: [{ entry, live, history }] }.',
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
     outputSchema: { type: 'object', properties: { entries: { type: 'array', items: STATE_ENTRY_REF } }, required: ['entries'] },
+    _meta: { ui: { resourceUri: LAUNCH_STATE_URI, visibility: ['model', 'app'] } },
   },
   {
     name: 'launch_sandbox_capabilities',
     description:
-      'Sandbox capability probe for this machine: which tiers are available (light/strict) with reasons when not, plus machine specs — totalMemoryBytes and logicalCores — to evaluate strict-tier caps against (cpuRate is 1/10000 of TOTAL capacity; memoryBytes is per-process bytes). Call before launch_create/launch_update with sandbox=strict. Returns { platform, light, strict, reasons, totalMemoryBytes, logicalCores }.',
+      'Probe sandbox tiers and machine specs (totalMemoryBytes, logicalCores) before strict-tier launch_create/update. Returns { platform, light, strict, reasons, totalMemoryBytes, logicalCores }.',
     inputSchema: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'number' } } },
     outputSchema: { type: 'object', additionalProperties: true },
   },
@@ -76,7 +78,7 @@ export const LAUNCH_TOOLS = [
   {
     name: 'launch_run',
     description:
-      'Run a launch entry: starts the process (web target → Runtime Host PTY; external → an external terminal window). Parallel instances are allowed — running again just starts another one. Optional overrides apply to this run only. Returns { instanceId, target }; the instance starts async — confirm via launch_state.',
+      'Run a launch entry (parallel instances allowed). Returns { instanceId, target }; starts async — confirm via launch_state.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'entryId'],
@@ -92,7 +94,7 @@ export const LAUNCH_TOOLS = [
   {
     name: 'launch_stop',
     description:
-      "Stop a running launch instance (web target only — external instances have no handle and cannot be stopped remotely). Returns { ok }; 404 when the instance is unknown or belongs to another project, 409 when it already exited.",
+      'Stop a running web launch instance. Returns { ok }; 404 unknown, 409 already exited.', 
     inputSchema: {
       type: 'object',
       required: ['projectId', 'instanceId'],

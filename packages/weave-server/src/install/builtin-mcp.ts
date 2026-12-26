@@ -58,7 +58,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-launch',
     description:
-      '项目启动条目的增删改查/运行/停止/状态全景（项目 token 调用时只作用于本项目）。Project launch entries CRUD/run/stop/state (project-scoped unless superagent).',
+      '项目启动条目的增删改查/运行/停止/状态全景（项目 token 调用时只作用于本项目）。Project launch entries CRUD/run/stop/state with interactive MCP App launch state/control card (project-scoped unless superagent).',
     path: '/mcp/launch',
     audience: 'universal',
     roleRepo: false,
@@ -66,7 +66,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-notify',
     description:
-      '外发通知：发送组（任意内容发企微/飞书/钉钉群、飞书/钉钉应用、邮件，文本/Markdown/图片/文件/链接/卡片，所有项目可用）+ 控制组（通道与三级通道选择/目标群增删改，仅 superagent 项目）；daemon 托管的 Streamable HTTP MCP。Outbound notify: send group (any content to WeCom/Lark/DingTalk groups, Lark/DingTalk app bots, email as text/markdown/image/file/link/card; all projects) + control group (channel & scope/target management; superagent only).',
+      '外发通知：发送组（任意内容发企微/飞书/钉钉群、飞书/钉钉应用、邮件，文本/Markdown/图片/文件/链接/卡片，所有项目可用）+ 控制组（通道与三级通道选择/目标群增删改，仅 superagent 项目）；daemon 托管的 Streamable HTTP MCP。Outbound notify: send group (any content to WeCom/Lark/DingTalk groups, Lark/DingTalk app bots, email as text/markdown/image/file/link/card; all projects) + interactive notify_compose composer card + control group (channel & scope/target management; superagent only).',
     path: '/mcp/notify',
     audience: 'universal',
     roleRepo: true,
@@ -83,7 +83,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-architecture',
     description:
-      '架构索引面：概览/模块/符号检索/变更上下文/索引状态/依赖/证据/影响/校验/知识提案与审批/Provider/工作区比较/运行时证据提案、查询与审批（项目 token 调用时只作用于本项目，同一项目内闭环）。Architecture index surface: overview, modules, symbol search, change context, status, dependencies, evidence, impact, check, knowledge proposal list/get/decide, providers, workspace compare and runtime evidence propose/list/decide (project-scoped unless superagent).',
+      '架构索引面：概览/模块/符号检索/变更上下文/索引状态/依赖/证据/影响/校验/知识提案与审批（含提案与运行时证据 MCP App 审批卡）/Provider/工作区比较/运行时证据提案、查询与审批（项目 token 调用时只作用于本项目，同一项目内闭环）。Architecture index surface: overview, modules, symbol search, change context, status, dependencies, evidence, impact, check, knowledge proposal list/get/decide, providers, workspace compare and runtime evidence propose/list/decide (project-scoped unless superagent).',
     path: '/mcp/architecture',
     audience: 'universal',
     roleRepo: false,

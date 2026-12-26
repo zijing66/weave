@@ -1,5 +1,6 @@
 import type { McpHttpContext, McpToolDef, McpToolRequest } from './registry.js';
 import { api } from './api.js';
+import { ARCHITECTURE_PROPOSAL_URI, RUNTIME_EVIDENCE_LIST_URI } from './builtin-domain-cards.js';
 import { formatArchitectureToolText } from '../architecture/queries/freshness.js';
 
 export { formatArchitectureToolText };
@@ -22,7 +23,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_overview',
     description:
-      'Get architecture index overview for a project: indexed state, baseline snapshot, counts (files/packages/symbols/edges/unresolved/parseFailures/modules/rules/proposals), provider coverage, languages, providers, health and warnings. Read-only.',
+      'Project architecture overview: index state, snapshot, counts, providers, health, warnings. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -67,7 +68,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_get_module',
     description:
-      'Get one approved architecture module by id with its contracts, incoming/outgoing dependencies, decisionRefs, evidenceRefs and YAML etag. Read-only.',
+      'Get approved module by id with contracts, dependencies, refs, etag. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'moduleId'],
@@ -94,7 +95,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_find_symbol',
     description:
-      'Find indexed symbols by name/qualified-name substring, optionally filtered by kind or file. Results carry stableSymbolKey, filePath, span, analysisLevel and resolutionStatus. Read-only.',
+      'Find indexed symbols by name substring, optional kind/file filter. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'query'],
@@ -123,7 +124,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_change_context',
     description:
-      'Get bounded, relevance-ranked architecture context for planned changes (files/symbols/task): module hints, related symbols, contracts, upstream/downstream dependencies, forbidden dependencies, related tests, decisions, rules, coverage and evidence refs. Read-only; never returns the whole graph.',
+      'Bounded architecture context for planned changes (files/symbols/task). Read-only; never returns the whole graph.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -180,7 +181,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_index_status',
     description:
-      'Get architecture index status: state, building/active snapshot, progress, staleness, commits, degraded reasons, stats, limits, cache size and provider coverage. Read-only.',
+      'Architecture index status: state, snapshot, progress, staleness, stats, limits. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -207,7 +208,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_check',
     description:
-      'Run approved deterministic architecture rules against the active snapshot (optional scope/ruleIds). Returns violations, observations, insufficientEvidence, suppressedByException and notApplicableRuleIds. Read-only.',
+      'Run approved deterministic architecture rules against the active snapshot. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -245,7 +246,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_explore',
     description:
-      'Unified read-only exploration: match symbols by files/symbols/query, return bounded source slices, callers/callees, call paths, blast radius, unresolved edges, evidenceRefs and explicit budget/truncation. Never executes project scripts or uses the network.',
+      'Bounded architecture exploration: symbols, source slices, callers/callees, paths, impact. Read-only; no scripts or network.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -286,7 +287,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_propose_change',
     description:
-      'Create a pending architecture knowledge proposal (status forced to proposed; source=mcp). Returns { proposal, etag }. Use architecture_proposal_list/get/decide to review and decide the closed loop.',
+      'Create a pending knowledge proposal (status=proposed, source=mcp). Returns { proposal, etag }.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'kind', 'title'],
@@ -311,7 +312,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_proposal_list',
     description:
-      'List architecture knowledge proposals with optional decision/kind/status/cursor filters. Read-only.',
+      'List knowledge proposals with optional filters. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -332,7 +333,7 @@ export const ARCHITECTURE_TOOLS = [
   },
   {
     name: 'architecture_proposal_get',
-    description: 'Get one architecture knowledge proposal with its current etag and currentValue diff base. Read-only.',
+    description: 'Get one knowledge proposal with etag and current value. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'proposalId'],
@@ -346,11 +347,12 @@ export const ARCHITECTURE_TOOLS = [
       properties: { proposal: OBJECT, etag: { type: 'string' }, currentValue: OBJECT },
       required: ['proposal', 'etag'],
     },
+    _meta: { ui: { resourceUri: ARCHITECTURE_PROPOSAL_URI, visibility: ['model', 'app'] } },
   },
   {
     name: 'architecture_proposal_decide',
     description:
-      'Accept, reject, or defer an architecture knowledge proposal (project token scoped to its own project). Accept writes the approved knowledge YAML. Pass etag from architecture_proposal_get/list.',
+      'Accept/reject/defer a knowledge proposal; pass its etag. Accept writes approved YAML.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'proposalId', 'decision'],
@@ -371,7 +373,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_dependencies',
     description:
-      'Get grouped architecture dependency edges/matrix for a workspace (module or package grouping, optional relation/moduleId/direction). Read-only.',
+      'Get grouped dependency edges/matrix for a workspace. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -402,7 +404,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_evidence',
     description:
-      'Query architecture evidence records by snapshot, subjectRef, predicate, source or ids. Read-only.',
+      'Query architecture evidence by snapshot/subject/predicate/source/ids. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -432,7 +434,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_analyze_impact',
     description:
-      'Static change impact analysis for files/symbols: direct, transitive and inferred impact separated, with via paths, module boundaries, rule risks, tests and coverage. Does not call AI. Read-only.',
+      'Static change impact for files/symbols: direct/transitive/inferred, risks, tests. No AI; read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -471,7 +473,7 @@ export const ARCHITECTURE_TOOLS = [
   },
   {
     name: 'architecture_provider_status',
-    description: 'Get architecture provider discovery diagnostics, coverage and install directory. Read-only.',
+    description: 'Architecture provider diagnostics and coverage. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -491,7 +493,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_compare_workspaces',
     description:
-      'Compare two indexed architecture snapshots/workspaces (A vs B): files, symbols, edges, module boundaries, public API, rule violations, risks and coverage. Read-only.',
+      'Compare two indexed architecture snapshots/workspaces. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -525,7 +527,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_runtime_evidence_propose',
     description:
-      'Submit a pending runtime-evidence proposal (does NOT write active evidence; channel must be enabled; approve with architecture_runtime_evidence_decide for the project-scoped closed loop). subjectRef can be a module/symbol/file/package ref; predicate defaults to runtime-observed; location describes where it was observed (command/log/env/URL).',
+      'Submit a pending runtime-evidence proposal (does not write active evidence). Approve with architecture_runtime_evidence_decide.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'subjectRef'],
@@ -550,7 +552,7 @@ export const ARCHITECTURE_TOOLS = [
   {
     name: 'architecture_runtime_evidence_list',
     description:
-      'List runtime-evidence proposals and counts (pending/approved/rejected). Read-only; use architecture_runtime_evidence_decide to approve or reject.',
+      'List runtime-evidence proposals and counts. Read-only.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -568,11 +570,12 @@ export const ARCHITECTURE_TOOLS = [
       },
       required: ['items', 'counts'],
     },
+    _meta: { ui: { resourceUri: RUNTIME_EVIDENCE_LIST_URI, visibility: ['model', 'app'] } },
   },
   {
     name: 'architecture_runtime_evidence_decide',
     description:
-      'Approve or reject a pending runtime-evidence proposal (project token scoped to its own project). Approval writes runtime evidence into the active snapshot and claims the proposal.',
+      'Approve/reject a pending runtime-evidence proposal; approval writes it into the active snapshot.',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'proposalId', 'decision'],

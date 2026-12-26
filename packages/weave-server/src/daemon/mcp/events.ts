@@ -22,7 +22,7 @@ export const EVENTS_TOOLS = [
   {
     name: 'list_events',
     description:
-      'List captured harness events of a project, newest first (or a session chain when sessionId is given, ascending). Payload is the JSON the host hook reported. Returns { events: HookEventRow[] }.',
+      'List captured harness events newest first (or session chain ascending when sessionId given). Returns { events }.',
     inputSchema: {
       type: 'object',
       required: ['projectId'],
@@ -42,7 +42,7 @@ export const EVENTS_TOOLS = [
   {
     name: 'get_dashboard',
     description:
-      'Dashboard totals (projects/sessions/events/today) plus the last hour of event-rate buckets (10s each). Rate reads the in-process snapshot, NOT a time-window query. Returns { totals, series }.',
+      'Dashboard totals and last-hour event-rate buckets. Returns { totals, series }.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
@@ -56,7 +56,7 @@ export const EVENTS_TOOLS = [
   {
     name: 'query_api_logs',
     description:
-      'Query the daemon interface log (one JSONL row per HTTP request), newest first. Bodies (req/res payloads) are stripped here — ask for metadata only; raw rows stay on disk. Returns { entries: ApiLogEntry[], files }.',
+      'Query the daemon API log (metadata only; bodies stripped). Returns { entries, files }.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -80,21 +80,21 @@ export const EVENTS_TOOLS = [
   {
     name: 'get_session_usage',
     description:
-      'Per-turn token usage of a session (input/output/cache/reasoning/context), read passively from the transcript. Returns { supported, usage: UsageTurn[] | null }; usage=null means unreadable, supported=false means the harness has no usage surface. Requires the sessionProbe dep.',
+      'Per-turn token usage of a session from the transcript. Returns { supported, usage }.',
     inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'get_backup_status',
     description:
-      'Daily-backup subsystem: enabled/hour settings, last run result (or error), running progress (phase/ratio/etaSeconds), and the list of backup packages on disk. Returns { status, settings, packages }; 503 when the backup engine is unavailable.',
+      'Backup status: settings, last run, progress, and packages. Returns { status, settings, packages }.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: { type: 'object', additionalProperties: true },
   },
   {
     name: 'run_backup',
     description:
-      'Trigger a backup run now. includeHistory=true additionally packs the history domain (transcripts/sessions/events) and uploads — off by default (default pack = settings, projects, market git-tracked files, plugins). Returns { result, packages } when finished; 409 when a run is already in progress.',
+      'Trigger a backup run now; includeHistory also packs transcripts/sessions/events. Returns { result, packages }; 409 if already running.',
     inputSchema: {
       type: 'object',
       properties: { includeHistory: { type: 'boolean' } },
