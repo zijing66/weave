@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { anchorScrollTop, supportsNativeScrollAnchoring } from '@/lib/conv-scroll';
 import { usePullLoad } from '@/lib/pull-load';
 import type { ConvEntry } from './conv-model';
@@ -30,6 +30,7 @@ export function useConvScroll(deps: {
    *  锚定，保留重放循环。 */
   const nativeAnchor = useMemo(() => supportsNativeScrollAnchoring(), []);
   const pageAnchor = useRef<{ key: string; offset: number } | null>(null);
+  const [pageAnchorKey, setPageAnchorKey] = useState<string | null>(null);
   /** 锚重放的计数与收手判定：连续两拍 scrollHeight 不变且锚已落位 = 稳定。 */
   const anchorTicks = useRef(0);
   const lastHeight = useRef(0);
@@ -56,6 +57,7 @@ export function useConvScroll(deps: {
   }, []);
   const clearPageAnchor = useCallback((): void => {
     pageAnchor.current = null;
+    setPageAnchorKey(null);
     anchorTicks.current = 0;
     lastHeight.current = 0;
     if (anchorRaf.current !== null) {
@@ -65,7 +67,9 @@ export function useConvScroll(deps: {
   }, []);
   /** 翻页插入历史前抓拍视口锚与当前高度（插入后由 layout effect 重放恢复）。 */
   const capturePageAnchor = useCallback((): void => {
-    pageAnchor.current = anchorAtTop();
+    const anchor = anchorAtTop();
+    pageAnchor.current = anchor;
+    setPageAnchorKey(anchor?.key ?? null);
     anchorTicks.current = 0;
     lastHeight.current = threadRef.current?.scrollHeight ?? 0;
   }, [anchorAtTop]);
@@ -123,6 +127,7 @@ export function useConvScroll(deps: {
   const lastAnchor = useRef<{ key: string; offset: number } | null>(null);
   /** 用户手势一出现就让手动锚恢复让位（不再抢 scrollTop）。 */
   const restoreCancelled = useRef(false);
+  const [restoreAnchorKey, setRestoreAnchorKey] = useState<string | null>(null);
   const cancelManualRestore = useCallback((): void => {
     restoreCancelled.current = true;
     clearPageAnchor();
@@ -215,7 +220,12 @@ export function useConvScroll(deps: {
     restoredRef.current = true;
     try {
       const raw = sessionStorage.getItem(`weave:conv-anchor:${sessionId}`);
-      if (raw) anchorRef.current = JSON.parse(raw) as { key: string; offset: number } | null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as { key: string; offset: number } | null;
+        anchorRef.current = parsed;
+        lastAnchor.current = parsed;
+        if (parsed && !stick.current) setRestoreAnchorKey(parsed.key);
+      }
     } catch {
       anchorRef.current = null;
     }
@@ -225,7 +235,9 @@ export function useConvScroll(deps: {
     // （2026-11-15 裁决）。用户没滚过（stick=true）恒贴底；锚只在恢复用户
     // 上翻阅读位（stick=false）时才有发言权。
     requestAnimationFrame(() => {
-      if (anchorRef.current && !stick.current && !restoreCancelled.current) restoreAnchor();
+      if (anchorRef.current && !stick.current && !restoreCancelled.current) {
+        if (restoreAnchor()) setRestoreAnchorKey(null);
+      }
     });
   }, [entries, minimized, sessionId, restoreAnchor]);
 
@@ -299,5 +311,226 @@ export function useConvScroll(deps: {
     cancelScrollRestore: cancelManualRestore,
     capturePageAnchor,
     pull,
+    restoreAnchorKey,
+    pageAnchorKey,
   };
+}
+
+const VIRTUAL_GAP = 8;
+const VIRTUAL_OVERSCAN_PX = 1200;
+const VIRTUAL_FALLBACK_VIEWPORT = 800;
+
+/** 由缓存/估算高度算视口窗口。贴底跟随只在确实靠近尾部或首屏未滚动时启用；
+ *  一旦滚动位置离开尾部（含滚动条/键盘这类不走 wheel 的滚动），按 scrollTop 现算。 */
+export function computeTimelineRange(args: {
+  items: ReadonlyArray<{ key: string; estimate: number }>;
+  heights: ReadonlyMap<string, number>;
+  stick: boolean;
+  scrolled: boolean;
+  scrollTop: number;
+  viewport: number;
+  forceKey?: string | null;
+}): { start: number; end: number } {
+  const { items: list, heights: cache, stick, scrolled, scrollTop, viewport, forceKey } = args;
+  const n = list.length;
+  if (n === 0) return { start: 0, end: -1 };
+  const heights = list.map((item) => Math.max(1, cache.get(item.key) ?? item.estimate));
+  const starts = new Array<number>(n);
+  let acc = 0;
+  for (let i = 0; i < n; i += 1) {
+    starts[i] = acc;
+    acc += heights[i]! + VIRTUAL_GAP;
+  }
+  const total = acc - VIRTUAL_GAP;
+  let start = 0;
+  let end = n - 1;
+  const tailDistance = total - (scrollTop + viewport);
+  if (stick && (!scrolled || tailDistance <= VIRTUAL_OVERSCAN_PX)) {
+    let remaining = viewport + VIRTUAL_OVERSCAN_PX;
+    start = n - 1;
+    while (start > 0) {
+      remaining -= heights[start]! + VIRTUAL_GAP;
+      if (remaining <= 0) break;
+      start -= 1;
+    }
+  } else {
+    const top = Math.max(0, scrollTop - VIRTUAL_OVERSCAN_PX);
+    const bottom = scrollTop + viewport + VIRTUAL_OVERSCAN_PX;
+    while (start < n - 1 && starts[start]! + heights[start]! < top) start += 1;
+    end = start;
+    while (end < n - 1 && starts[end + 1]! <= bottom) end += 1;
+  }
+  if (forceKey) {
+    const idx = list.findIndex((item) => item.key === forceKey);
+    if (idx >= 0 && (idx < start || idx > end)) {
+      start = idx;
+      end = idx;
+      let remaining = viewport + VIRTUAL_OVERSCAN_PX;
+      while (start > 0) {
+        remaining -= heights[start]! + VIRTUAL_GAP;
+        if (remaining <= 0) break;
+        start -= 1;
+      }
+      remaining = viewport + VIRTUAL_OVERSCAN_PX;
+      while (end < n - 1) {
+        remaining -= heights[end]! + VIRTUAL_GAP;
+        if (remaining <= 0) break;
+        end += 1;
+      }
+    }
+  }
+  return { start, end };
+}
+
+/** 对话时间线的 DOM 窗口：只挂视口附近条目，上下用 spacer 撑出总高；
+ *  已测高度按 key 缓存（行内折叠/图片/异步渲染改变高度也经 ResizeObserver 跟踪），
+ *  滚动/尺寸变化 rAF 节流更新窗口。 */
+export function useConvTimelineWindow(deps: {
+  sessionId: string;
+  items: ReadonlyArray<{ key: string; estimate: number }>;
+  threadRef: RefObject<HTMLDivElement | null>;
+  contentRef: RefObject<HTMLDivElement | null>;
+  stick: MutableRefObject<boolean>;
+  forceKey?: string | null;
+}) {
+  const { sessionId, items, threadRef, contentRef, stick, forceKey } = deps;
+  const heightsRef = useRef<{ sessionId: string; map: Map<string, number> }>({
+    sessionId: '',
+    map: new Map(),
+  });
+  if (heightsRef.current.sessionId !== sessionId) {
+    heightsRef.current = { sessionId, map: new Map() };
+  }
+  const nodesRef = useRef(new Map<string, HTMLElement>());
+  const keyByNodeRef = useRef(new WeakMap<HTMLElement, string>());
+  const rowObserverRef = useRef<ResizeObserver | null>(null);
+  const scrolledRef = useRef(false);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const forceKeyRef = useRef(forceKey ?? null);
+  forceKeyRef.current = forceKey ?? null;
+  const [measureTick, setMeasureTick] = useState(0);
+  const [range, setRange] = useState(() => ({
+    start: Math.max(0, items.length - 1),
+    end: items.length - 1,
+  }));
+
+  const updateRange = useCallback(() => {
+    const el = threadRef.current;
+    const scrollTop = el?.scrollTop ?? 0;
+    if (scrollTop > 0) scrolledRef.current = true;
+    const next = computeTimelineRange({
+      items: itemsRef.current,
+      heights: heightsRef.current.map,
+      stick: stick.current,
+      scrolled: scrolledRef.current,
+      scrollTop,
+      viewport: el?.clientHeight || VIRTUAL_FALLBACK_VIEWPORT,
+      forceKey: forceKeyRef.current,
+    });
+    setRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+  }, [stick, threadRef]);
+
+  const bindRow = useCallback((key: string, el: HTMLElement | null) => {
+    if (el) {
+      nodesRef.current.set(key, el);
+      keyByNodeRef.current.set(el, key);
+      rowObserverRef.current?.observe(el);
+    } else {
+      for (const [k, node] of nodesRef.current) {
+        if (k !== key) continue;
+        nodesRef.current.delete(k);
+        rowObserverRef.current?.unobserve(node);
+        break;
+      }
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const ro =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver((entries) => {
+            let changed = false;
+            const cache = heightsRef.current.map;
+            for (const entry of entries) {
+              const node = entry.target as HTMLElement;
+              const key = keyByNodeRef.current.get(node);
+              if (!key) continue;
+              const height = node.offsetHeight;
+              if (height <= 0) continue;
+              const prev = cache.get(key);
+              if (prev === undefined || Math.abs(prev - height) > 0.5) {
+                cache.set(key, height);
+                changed = true;
+              }
+            }
+            if (!changed) return;
+            updateRange();
+            setMeasureTick((t) => t + 1);
+          });
+    rowObserverRef.current = ro;
+    if (ro) for (const node of nodesRef.current.values()) ro.observe(node);
+    return () => {
+      ro?.disconnect();
+      rowObserverRef.current = null;
+    };
+  }, [updateRange]);
+
+  useLayoutEffect(() => {
+    let changed = false;
+    const cache = heightsRef.current.map;
+    for (const [key, node] of nodesRef.current) {
+      const height = node.offsetHeight;
+      if (height <= 0) continue;
+      const prev = cache.get(key);
+      if (prev === undefined || Math.abs(prev - height) > 0.5) {
+        cache.set(key, height);
+        changed = true;
+      }
+    }
+    updateRange();
+    if (changed) setMeasureTick((t) => t + 1);
+  }, [items, forceKey, measureTick, range.start, range.end, updateRange]);
+
+  useEffect(() => {
+    const el = threadRef.current;
+    if (!el) return;
+    let raf = 0;
+    const schedule = (): void => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        updateRange();
+      });
+    };
+    el.addEventListener('scroll', schedule, { passive: true });
+    const observer = new ResizeObserver(schedule);
+    observer.observe(el);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => {
+      el.removeEventListener('scroll', schedule);
+      observer.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [contentRef, threadRef, updateRange]);
+
+  const n = items.length;
+  const cache = heightsRef.current.map;
+  const heights = items.map((item) => Math.max(1, cache.get(item.key) ?? item.estimate));
+  const starts = new Array<number>(n);
+  let acc = 0;
+  for (let i = 0; i < n; i += 1) {
+    starts[i] = acc;
+    acc += heights[i]! + VIRTUAL_GAP;
+  }
+  const total = n > 0 ? acc - VIRTUAL_GAP : 0;
+  const safeStart = n === 0 ? 0 : Math.max(0, Math.min(n - 1, range.start));
+  const safeEnd = n === 0 ? -1 : Math.max(safeStart, Math.min(n - 1, range.end));
+  const topHeight = safeStart > 0 ? Math.max(0, starts[safeStart]! - VIRTUAL_GAP) : 0;
+  const bottomHeight =
+    safeEnd >= 0 && safeEnd < n - 1
+      ? Math.max(0, total - (starts[safeEnd]! + heights[safeEnd]!) - VIRTUAL_GAP)
+      : 0;
+  return { start: safeStart, end: safeEnd, topHeight, bottomHeight, bindRow };
 }

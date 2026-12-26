@@ -939,6 +939,7 @@ export function useConvThread(deps: {
     threadRef: scroll.threadRef, contentRef: scroll.contentRef,
     stick: scroll.stick, atBottom: scroll.atBottom, lastScroll: scroll.lastScroll,
     lastAnchor: scroll.lastAnchor, restoreAnchor: scroll.restoreAnchor, anchorAtTop: scroll.anchorAtTop,
+    windowAnchorKey: scroll.restoreAnchorKey ?? scroll.pageAnchorKey,
     userScrolled: scroll.userScrolled, touching: scroll.touching,
     cancelScrollRestore: scroll.cancelScrollRestore,
     compacting, interrupted, generating, failed, liveText, liveEvent,

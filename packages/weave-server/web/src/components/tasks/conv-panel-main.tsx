@@ -31,7 +31,6 @@ import type { useConvActions } from './use-conv-actions';
 import type { useConvDialogState } from './use-conv-dialog-state';
 import type { ConvWorktree } from './conv-panel-header';
 import type { StagedFile } from './attach';
-import { EAGER_BUDGET_PX, approxUnitHeight } from './conv-row-gate';
 import { ConvFilterBar } from './conv-filter-bar';
 import { ConvThreadView } from './conv-thread-view';
 import { ConvComposer } from './conv-composer';
@@ -187,18 +186,7 @@ export function ConvPanelMain({
   } = actions;
   const { setLightbox, setPicker } = dialogs;
 
-  /** 对话渲染单元（含回退节点）+ 首屏预渲染起点：从尾部往前累计估算高度到
-   *  EAGER_BUDGET_PX，这一段首帧即渲染（最新几条不做纯文本占位、不二次渲染）。 */
   const convUnitsList = useMemo(() => convUnits(visible), [visible]);
-  const eagerFrom = useMemo(() => {
-    let h = 0;
-    let i = convUnitsList.length;
-    while (i > 0 && h < EAGER_BUDGET_PX) {
-      i--;
-      h += approxUnitHeight(convUnitsList[i]!);
-    }
-    return i;
-  }, [convUnitsList]);
   /** 手动展开/收起的账（键 → 展开）：不记 = 按「最新那条展开、更早的收起」默认。 */
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const newestRef = useRef({ assistant: newestAssistantKey, user: newestUserKey });
@@ -294,9 +282,9 @@ export function ConvPanelMain({
         entries={entries}
         thread={thread}
         outbox={outbox}
+        windowAnchorKey={conv.windowAnchorKey}
         visible={visible}
         convUnitsList={convUnitsList}
-        eagerFrom={eagerFrom}
         loadingEarlier={loadingEarlier}
         answerPending={answerPending}
         generating={generating}

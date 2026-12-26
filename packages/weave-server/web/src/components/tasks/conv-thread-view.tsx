@@ -12,11 +12,12 @@ import type { CmdInfo, CmdSigil } from './draft-editor';
 import type { ConvEntry } from './conv-model';
 import { convUnits, NarrationStack } from './conv-stack';
 import type { usePullLoad } from '@/lib/pull-load';
-import { ConvGateContext, ConvRowGate, createConvGateStore } from './conv-row-gate';
+import { approxUnitHeight, ConvGateContext, ConvRowGate, createConvGateStore } from './conv-row-gate';
 import { ConvLoadingTip } from './conv-loading-tip';
 import { ConvAssistantBubble } from './conv-assistant-bubble';
 import { ConvUserBubble } from './conv-user-bubble';
 import { ConvOutbox, interleaveOutbox } from './conv-outbox';
+import { useConvTimelineWindow } from './conv-thread-scroll';
 import { ConvStatusStrip } from './conv-status-strip';
 import { MarqueeText } from './conv-widgets';
 
@@ -296,9 +297,9 @@ export function ConvThreadView({
   entries,
   thread,
   outbox,
+  windowAnchorKey,
   visible,
   convUnitsList,
-  eagerFrom,
   loadingEarlier,
   answerPending,
   generating,
@@ -364,9 +365,9 @@ export function ConvThreadView({
   entries: ConvEntry[] | null;
   thread: ConvEntry[];
   outbox: SessionMessageRow[];
+  windowAnchorKey?: string | null;
   visible: ConvEntry[];
   convUnitsList: ReturnType<typeof convUnits>;
-  eagerFrom: number;
   loadingEarlier: boolean;
   answerPending: boolean;
   generating: boolean;
@@ -432,6 +433,34 @@ export function ConvThreadView({
     [convUnitsList, outbox, selecting],
   );
   const firstOutboxKey = timeline.find((item) => item.kind === 'outbox')?.key;
+  const timelineLayout = useMemo(
+    () =>
+      timeline.map((item) => ({
+        key:
+          item.kind === 'outbox'
+            ? item.key
+            : item.unit.kind === 'entry'
+              ? item.unit.entry.key
+              : item.unit.kind === 'group'
+                ? item.unit.group.key
+                : item.unit.key,
+        estimate:
+          item.kind === 'outbox'
+            ? Math.max(72, 72 * item.rows.length)
+            : item.unit.kind === 'entry'
+              ? Math.min(approxUnitHeight(item.unit), 120)
+              : approxUnitHeight(item.unit),
+      })),
+    [timeline],
+  );
+  const win = useConvTimelineWindow({
+    sessionId,
+    items: timelineLayout,
+    threadRef,
+    contentRef,
+    stick,
+    forceKey: windowAnchorKey ?? null,
+  });
   return (
     <div
       className={cn(
@@ -510,8 +539,25 @@ export function ConvThreadView({
           touching.current = false;
           pull.touchEnd();
         }}
-        onPointerDown={() => cancelScrollRestore()}
-        onKeyDown={() => cancelScrollRestore()}
+        onPointerDown={(e) => {
+          cancelScrollRestore();
+          // 点滚动条（目标是滚动容器本身）也算用户滚动：不置位会让 stick 一直
+          // 保持 true，虚拟窗口只挂尾部而把视口拖进空白 spacer。
+          if (e.target === e.currentTarget) userScrolled.current = true;
+        }}
+        onKeyDown={(e) => {
+          cancelScrollRestore();
+          if (
+            e.key === 'PageUp' ||
+            e.key === 'PageDown' ||
+            e.key === 'Home' ||
+            e.key === 'End' ||
+            e.key === 'ArrowUp' ||
+            e.key === 'ArrowDown' ||
+            e.key === ' '
+          )
+            userScrolled.current = true;
+        }}
         // 嵌入右栏时右栏本身没有卡片壳（见上面的面板类），气泡区就成了「白底上
         // 一片没有边的对话」——给滚动区自己描一圈（用户报「气泡显示区域没有边框」）。
         // 浮窗/全屏那份外层已经有一圈边框，这里不再叠。
@@ -567,19 +613,30 @@ export function ConvThreadView({
                 {t('tasks.convFilterEmpty')}
               </p>
             )}
-            {timeline.map((item) => {
+            {win.topHeight > 0 && (
+              <div
+                aria-hidden
+                className="shrink-0 [overflow-anchor:none]"
+                style={{ height: win.topHeight }}
+              />
+            )}
+            {timeline.slice(win.start, win.end + 1).map((item) => {
               if (item.kind === 'outbox') {
                 return (
-                  <ConvOutbox
+                  <div
                     key={item.key}
-                    outbox={item.rows}
-                    answerPending={answerPending && item.key === firstOutboxKey}
-                    bashQueueIds={bashQueueIds}
-                    openQueued={openQueued}
-                    setOpenQueued={setOpenQueued}
-                    now={now}
-                    queueActions={queueActions}
-                  />
+                    ref={(el) => win.bindRow(item.key, el)}
+                  >
+                    <ConvOutbox
+                      outbox={item.rows}
+                      answerPending={answerPending && item.key === firstOutboxKey}
+                      bashQueueIds={bashQueueIds}
+                      openQueued={openQueued}
+                      setOpenQueued={setOpenQueued}
+                      now={now}
+                      queueActions={queueActions}
+                    />
+                  </div>
                 );
               }
               const unit = item.unit;
@@ -590,34 +647,42 @@ export function ConvThreadView({
                     ? unit.group.key
                     : unit.key;
               return (
-                <ConvUnitRow
-                  key={key}
-                  unit={unit}
-                  eager={item.unitIndex >= eagerFrom}
-                  sessionId={sessionId}
-                  projectId={projectId}
-                  harness={harness}
-                  selecting={selecting}
-                  picked={picked}
-                  coarse={coarse}
-                  isOpen={isOpen}
-                  toggleOpen={toggleOpen}
-                  rowProps={rowProps}
-                  groupPickedCount={groupPickedCount}
-                  groupAllPicked={groupAllPicked}
-                  toggleGroup={toggleGroup}
-                  togglePick={togglePick}
-                  commandInfoOf={commandInfoOf}
-                  setLightbox={setLightbox}
-                  fb={fb}
-                  refreshMessages={refreshMessages}
-                  agentNames={agentNames}
-                  agentModels={agentModels}
-                  rootRef={threadRef}
-                  onOpenWidget={onOpenWidget}
-                />
+                <div key={key} ref={(el) => win.bindRow(key, el)}>
+                  <ConvUnitRow
+                    unit={unit}
+                    eager
+                    sessionId={sessionId}
+                    projectId={projectId}
+                    harness={harness}
+                    selecting={selecting}
+                    picked={picked}
+                    coarse={coarse}
+                    isOpen={isOpen}
+                    toggleOpen={toggleOpen}
+                    rowProps={rowProps}
+                    groupPickedCount={groupPickedCount}
+                    groupAllPicked={groupAllPicked}
+                    toggleGroup={toggleGroup}
+                    togglePick={togglePick}
+                    commandInfoOf={commandInfoOf}
+                    setLightbox={setLightbox}
+                    fb={fb}
+                    refreshMessages={refreshMessages}
+                    agentNames={agentNames}
+                    agentModels={agentModels}
+                    rootRef={threadRef}
+                    onOpenWidget={onOpenWidget}
+                  />
+                </div>
               );
             })}
+            {win.bottomHeight > 0 && (
+              <div
+                aria-hidden
+                className="shrink-0 [overflow-anchor:none]"
+                style={{ height: win.bottomHeight }}
+              />
+            )}
           </>
         )}
         </div>
