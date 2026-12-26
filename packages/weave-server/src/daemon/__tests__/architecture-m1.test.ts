@@ -256,6 +256,7 @@ describe('architecture service pipeline and routes', () => {
       providers: { ...DEFAULT_ARCHITECTURE_SETTINGS.providers },
       semanticReview: { ...DEFAULT_ARCHITECTURE_SETTINGS.semanticReview },
       hookContext: { ...DEFAULT_ARCHITECTURE_SETTINGS.hookContext },
+      autoIndex: { enabled: false, delayMs: 3000 },
     });
     service = new ArchitectureService({ projects, getSettings: () => settings });
   });

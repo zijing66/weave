@@ -25,6 +25,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: npx tsc -b
+      - run: |
+          pnpm --filter @weavecode/weave-provider-sdk build
+          pnpm --filter @weavecode/weave-provider-tree-sitter-core build
+          pnpm --filter @weavecode/weave-provider-typescript build
+          for pkg in c cpp csharp go java python ruby rust typescript; do
+            pnpm --filter "@weavecode/weave-provider-tree-sitter-$pkg" build
+          done
       - run: npx tsc -p packages/weave-core/tsconfig.json --noEmit
       - run: npx tsc -p packages/weave-harness/tsconfig.json --noEmit
       - run: npx tsc -p packages/weave-server/tsconfig.json --noEmit
