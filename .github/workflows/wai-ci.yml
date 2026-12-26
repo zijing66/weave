@@ -70,6 +70,7 @@ jobs:
       - run: pnpm --filter @weavecode/weave-provider-typescript build
       - run: pnpm --filter @weavecode/weave-provider-tree-sitter-python build
       - run: pnpm --filter @weavecode/weave-provider-tree-sitter-go build
+      - run: pnpm --filter @weavecode/weave-provider-tree-sitter-typescript build
       - run: node scripts/check-wai-grammar.mjs --provider packages/weave-provider-tree-sitter-python --json
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-python --fixtures packages/weave-provider-tree-sitter-python/fixtures --json
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-go --fixtures packages/weave-provider-tree-sitter-go/fixtures --json
@@ -121,6 +122,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm build
       - run: node scripts/wai-install-smoke.mjs
 
   bench-smoke:
@@ -135,8 +137,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm --filter @weavecode/weave-provider-sdk build
-      - run: pnpm --filter @weavecode/weave-provider-typescript build
+      - run: pnpm build
       - run: node scripts/wai-bench.mjs --files 20 --packages 2 --with-ts-provider --out bench-report.json
       - run: |
           node -e "const r=require('./bench-report.json'); const fail=(m)=>{console.error(m);process.exit(1)}; if(!['ready','partial'].includes(r.scale?.snapshotStatus)) fail('bad snapshot status'); if(!(r.scale?.filesIndexed>=20)||!(r.scale?.symbols>0)) fail('empty scale'); for (const k of ['firstFullMs','incrementalNoChangeMs','incrementalOneFileMs','statusMs','exploreMs']) if(!Number.isFinite(r.timings?.[k])||r.timings[k]<=0) fail('bad timing '+k); if(!(r.timings.incrementalNoChangeMs<r.timings.firstFullMs)||!(r.timings.incrementalOneFileMs<r.timings.firstFullMs)) fail('incremental slope: '+JSON.stringify(r.timings)); if(!(r.memory?.rssBytes>0&&r.memory.rssBytes<2*1024*1024*1024)) fail('bad rss'); console.log('bench smoke: PASS');"

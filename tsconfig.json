@@ -5,6 +5,7 @@
     { "path": "packages/weave-templates" },
     { "path": "packages/weave-harness" },
     { "path": "packages/transcript-store" },
+    { "path": "packages/weave-transport" },
     { "path": "packages/weave-server" },
     { "path": "packages/weave-cli" },
     { "path": "packages/weave-provider-sdk" },
