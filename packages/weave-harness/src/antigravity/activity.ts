@@ -5,7 +5,7 @@ import type {
   ActivitySurface,
   NarrationText,
 } from '../driver.js';
-import { readIncremental, readNewLines, transcriptSize, type IncrementalState, type LineCursor } from '../shared/transcript-cursor.js';
+import { readIncremental, readNewLines, readTail, transcriptSize, type IncrementalState, type LineCursor } from '../shared/transcript-cursor.js';
 import { agyHome } from './home.js';
 
 /**
@@ -37,6 +37,25 @@ interface SpawnReceipt {
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
+}
+
+/** 子转录最后一条 PLANNER_RESPONSE 的 model。 */
+function lastPlannerModelOf(path: string): string | undefined {
+  const tail = readTail(path, 64 * 1024);
+  if (!tail) return undefined;
+  let model: string | undefined;
+  for (const line of tail.split('\n')) {
+    if (!line.includes('"PLANNER_RESPONSE"')) continue;
+    try {
+      const entry = JSON.parse(line) as { type?: string; model?: unknown };
+      if (entry.type === 'PLANNER_RESPONSE' && typeof entry.model === 'string' && entry.model) {
+        model = entry.model;
+      }
+    } catch {
+      // 截断行跳过
+    }
+  }
+  return model;
 }
 
 /** 转录最后写入时刻（server 判「账上没有、但文件久未动」的静默期）。 */
@@ -129,8 +148,10 @@ export const ANTIGRAVITY_ACTIVITY: ActivitySurface = {
     const agents: ActivityAgentRow[] = [];
     if (transcriptPath) {
       for (const receipt of spawnReceiptsOf(transcriptPath)) {
+        const model = receipt.transcriptPath ? lastPlannerModelOf(receipt.transcriptPath) : undefined;
         agents.push({
           agentId: receipt.agentId,
+          ...(model ? { model } : {}),
           status: 'running', // 终态由 server 的事件账/静默期兜底翻转（claude 同一合账纪律）
           transcriptPath: receipt.transcriptPath,
           startedAt: receipt.at,

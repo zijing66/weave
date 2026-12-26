@@ -140,6 +140,7 @@ export function ConvThreadView({
   pull,
   onOpenAnswer,
   agentNames,
+  agentModels,
   harness,
   projectId,
   onOpenWidget,
@@ -149,6 +150,8 @@ export function ConvThreadView({
   recap: string | null;
   /** 子 agent 名称（agentId → 会话活动里的 description）。 */
   agentNames?: ReadonlyMap<string, string>;
+  /** 子 agent 模型（agentId → 会话活动里的 model）。 */
+  agentModels?: ReadonlyMap<string, string>;
   harness: string;
   projectId: number;
   onOpenWidget?: (key: string) => void;
@@ -387,6 +390,7 @@ export function ConvThreadView({
                           onToggleGroup={() => toggleGroup(g.segs)}
                           bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
                           agentNames={agentNames}
+                          agentModels={agentModels}
                         />
                       </div>
                     )}
@@ -420,6 +424,7 @@ export function ConvThreadView({
                     toggleOpen={toggleOpen}
                     rowProps={rowProps}
                     agentName={m.agentId ? agentNames?.get(m.agentId) : undefined}
+                    agentModel={m.agentId ? agentModels?.get(m.agentId) : undefined}
                     harness={harness}
                     projectId={projectId}
                     onOpenWidget={onOpenWidget}

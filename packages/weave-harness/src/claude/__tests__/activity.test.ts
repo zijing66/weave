@@ -36,7 +36,17 @@ describe('CLAUDE_ACTIVITY.sessionActivity', () => {
     const subagents = join(dir, 'sess', 'subagents');
     mkdirSync(subagents, { recursive: true });
     const transcript = join(subagents, 'agent-abc123.jsonl');
-    writeFileSync(transcript, JSON.stringify(assistantEntry('hello', '2026-11-04T10:00:00.000Z')));
+    writeFileSync(
+      transcript,
+      JSON.stringify({
+        ...assistantEntry('hello', '2026-11-04T10:00:00.000Z'),
+        message: {
+          id: 'm1',
+          model: 'claude-sonnet-4-5',
+          content: [{ type: 'text', text: 'hello' }],
+        },
+      }),
+    );
     writeFileSync(
       join(subagents, 'agent-abc123.meta.json'),
       JSON.stringify({ agentType: 'Explore', description: 'scan repo' }),
@@ -52,6 +62,7 @@ describe('CLAUDE_ACTIVITY.sessionActivity', () => {
       agentId: 'abc123',
       agentType: 'Explore',
       description: 'scan repo',
+      model: 'claude-sonnet-4-5',
       status: 'running',
       startedAt: '2026-11-04T10:00:00.000Z',
     });

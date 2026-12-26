@@ -4,7 +4,7 @@ import { hasPathLike } from '@/components/ui/path-links';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
 import { formatStamp } from '@/lib/hook-payload';
-import { AgentTag, CheckBox, Collapsible, ConvDiff, RawTextButton, agentToneOf } from './conv-widgets';
+import { AgentTag, CheckBox, Collapsible, ConvDiff, ModelBadge, RawTextButton, agentToneOf } from './conv-widgets';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
@@ -194,10 +194,13 @@ export function NarrationStack({
   bubbleGestures,
   previewable = true,
   agentNames,
+  agentModels,
 }: {
   group: NarrationGroup;
   /** 子 agent 名称（agentId → 会话活动里的 description）。 */
   agentNames?: ReadonlyMap<string, string>;
+  /** 子 agent 模型（agentId → 会话活动里的 model）。 */
+  agentModels?: ReadonlyMap<string, string>;
   /** 会话 id（富预览字节面 `/sessions/:id/file` 的定基与证据闸按它走）。 */
   sessionId: string;
   /** 视口稳定后才 true：此前只摆纯文本、不解析 markdown、不识别路径。 */
@@ -476,8 +479,9 @@ export function NarrationStack({
               </span>
             )}
             {agentId && (
-              <div className="mb-0.5 flex min-w-0 items-center">
+              <div className="mb-0.5 flex min-w-0 items-center gap-1.5">
                 <AgentTag agentId={agentId} agentType={agentType} name={agentNames?.get(agentId)} />
+                <ModelBadge model={agentModels?.get(agentId)} />
               </div>
             )}
             <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">

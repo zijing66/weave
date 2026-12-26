@@ -55,7 +55,7 @@ describe('会话活动路由', () => {
         type: 'assistant',
         timestamp: '2026-11-04T10:00:00.000Z',
         isSidechain: true,
-        message: { id: `m${id}`, content: [{ type: 'text', text }] },
+        message: { id: `m${id}`, model: `test-model-${id}`, content: [{ type: 'text', text }] },
       }),
     );
     writeFileSync(join(subagents, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'Explore', description: 'scan' }));
@@ -122,7 +122,12 @@ describe('会话活动路由', () => {
       shells: unknown[];
     };
     expect(body.supported).toBe(true);
-    expect(body.agents[0]).toMatchObject({ agentId: 'ag1', agentType: 'Explore', status: 'completed' });
+    expect(body.agents[0]).toMatchObject({
+      agentId: 'ag1',
+      agentType: 'Explore',
+      model: 'test-model-ag1',
+      status: 'completed',
+    });
     expect(body.tasks?.map((r) => r.status).sort()).toEqual(['completed', 'in_progress']);
     expect(body.shells).toEqual([]);
   });

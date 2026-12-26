@@ -55,12 +55,20 @@ describe('ANTIGRAVITY_ACTIVITY', () => {
     mkdirSync(join(agyRoot, 'brain', 'parent', '.system_generated', 'logs'), { recursive: true });
     const subLog = join(agyRoot, 'brain', subUuid, '.system_generated', 'logs', 'transcript.jsonl');
     mkdirSync(join(agyRoot, 'brain', subUuid, '.system_generated', 'logs'), { recursive: true });
-    writeFileSync(subLog, '');
+    writeFileSync(
+      subLog,
+      `${JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'gemini-4-carbon-medium', content: 'ok' })}\n`,
+    );
     writeFileSync(parent, [spawnLine(cid, subUuid), JSON.stringify({ type: 'USER_INPUT', content: 'x' })].join('\n') + '\n');
     const snap = await ANTIGRAVITY_ACTIVITY.sessionActivity({ sessionId: 's', transcriptPath: parent });
     expect(snap).not.toBeNull();
     expect(snap!.agents).toHaveLength(1);
-    expect(snap!.agents[0]).toMatchObject({ agentId: cid, transcriptPath: subLog, startedAt: '2026-12-08T08:00:00Z' });
+    expect(snap!.agents[0]).toMatchObject({
+      agentId: cid,
+      model: 'gemini-4-carbon-medium',
+      transcriptPath: subLog,
+      startedAt: '2026-12-08T08:00:00Z',
+    });
     expect(snap!.tasks).toBeNull();
     expect(snap!.crons).toEqual([]);
     expect(snap!.backgroundSessions).toEqual([]);

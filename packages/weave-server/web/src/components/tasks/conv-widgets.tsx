@@ -61,6 +61,23 @@ export function agentToneOf(agentId: string): AgentTone {
   };
 }
 
+/** 模型徽标：单行截断，超长用原生 title 揭示全文（不允许撑破卡片）。 */
+export function ModelBadge({ model, className }: { model?: string | null; className?: string }) {
+  const label = model?.trim();
+  if (!label) return null;
+  return (
+    <span
+      title={label}
+      className={cn(
+        'inline-block min-w-0 shrink truncate rounded bg-edge/[0.08] px-1 py-px font-mono text-10 text-neutral-400',
+        className ?? 'max-w-[9rem]',
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
 /** 子 agent 身份 tag（Bot 图标 + 类型 + 名称 + 短 id）：名称来自会话活动
  *  （description）；超长省略，仅溢出时悬停/点按看完整。 */
 export function AgentTag({
@@ -92,7 +109,7 @@ export function AgentTag({
     return () => ro.disconnect();
   }, [primary, typePrefix]);
   return (
-    <Tooltip label={clipped ? full : ''} tap className="max-w-full">
+    <Tooltip label={clipped ? full : ''} tap className="min-w-0 max-w-full shrink">
       <span
         className="inline-flex min-w-0 max-w-full shrink items-center gap-1 rounded px-1 py-px text-10 font-medium"
         style={tone.tag}
@@ -100,7 +117,7 @@ export function AgentTag({
         <Bot className="h-2.5 w-2.5 shrink-0" />
         {typePrefix && (
           <>
-            <span className="shrink-0">{typePrefix}</span>
+            <span className="max-w-[6rem] shrink-0 truncate">{typePrefix}</span>
             <span className="shrink-0 opacity-50">·</span>
           </>
         )}

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import type {
@@ -40,10 +40,52 @@ function cwdSlugOf(cwd: string): string {
 interface AgentMeta {
   agentType?: unknown;
   description?: unknown;
+  model?: unknown;
+  pickedEffortModel?: unknown;
 }
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
+}
+
+const AGENT_MODEL_HEAD_BYTES = 128 * 1024;
+const agentModelCache = new Map<string, { mtimeMs: number; model: string | null }>();
+
+/** 子转录里第一条 assistant 的 `message.model`（头窗读，按 mtime 缓存）。 */
+function firstAssistantModelOf(file: string): string | null {
+  try {
+    const st = statSync(file);
+    const cached = agentModelCache.get(file);
+    if (cached && cached.mtimeMs === st.mtimeMs) return cached.model;
+    const fd = openSync(file, 'r');
+    let text = '';
+    try {
+      const size = Math.min(AGENT_MODEL_HEAD_BYTES, st.size);
+      const buf = Buffer.alloc(size);
+      const n = readSync(fd, buf, 0, size, 0);
+      text = buf.subarray(0, n).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+    let model: string | null = null;
+    for (const line of text.split('\n')) {
+      if (!line.includes('"type":"assistant"')) continue;
+      try {
+        const entry = JSON.parse(line) as { message?: { model?: unknown } };
+        const value = entry.message?.model;
+        if (typeof value === 'string' && value) {
+          model = value;
+          break;
+        }
+      } catch {
+        // 截断行跳过
+      }
+    }
+    agentModelCache.set(file, { mtimeMs: st.mtimeMs, model });
+    return model;
+  } catch {
+    return null;
+  }
 }
 
 /** 首行 timestamp = 子 agent 出生时刻（转录 append-only，第一行最早）。 */
@@ -358,19 +400,23 @@ export const CLAUDE_ACTIVITY: ActivitySurface = {
         const file = join(dir, name);
         let agentType: string | undefined;
         let description: string | undefined;
+        let metaModel: string | null = null;
         try {
           const meta = JSON.parse(
             readFileSync(join(dir, `agent-${agentId}.meta.json`), 'utf8'),
           ) as AgentMeta;
           agentType = str(meta.agentType) ?? undefined;
           description = str(meta.description) ?? undefined;
+          metaModel = str(meta.model) ?? str(meta.pickedEffortModel);
         } catch {
           // meta 缺失/半行：只给 id（退化行仍要出现——账上它存在过）
         }
+        const model = firstAssistantModelOf(file) ?? metaModel;
         agents.push({
           agentId,
           ...(agentType ? { agentType } : {}),
           ...(description ? { description } : {}),
+          ...(model ? { model } : {}),
           status: 'running', // 终态由 server 的事件账翻转（SubagentStop）
           transcriptPath: file,
           startedAt: firstTimestampOf(file),

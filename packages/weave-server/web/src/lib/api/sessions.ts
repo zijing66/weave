@@ -207,6 +207,8 @@ export interface ActivityAgentRow {
   agentId: string;
   agentType?: string;
   description?: string;
+  /** 子 agent 实际使用的模型（转录/元数据可读时给出）。 */
+  model?: string | null;
   status: 'running' | 'completed';
   transcriptPath: string | null;
   startedAt: string | null;

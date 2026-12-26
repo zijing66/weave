@@ -144,6 +144,13 @@ export function ConvPanelMain({
     }
     return map;
   }, [sessionActivity]);
+  const agentModels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of sessionActivity?.agents ?? []) {
+      if (a.model) map.set(a.agentId, a.model);
+    }
+    return map;
+  }, [sessionActivity]);
   const {
     filter, setFilter,
     entries, cacheReady, loadingEarlier,
@@ -326,6 +333,7 @@ export function ConvPanelMain({
         pull={pull}
         onOpenAnswer={onOpenAnswer}
         agentNames={agentNames}
+        agentModels={agentModels}
         harness={capability.harness}
         projectId={projectId}
         onOpenWidget={onOpenWidget}

@@ -10,7 +10,7 @@ import type {
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
-import { MarqueeText } from './conv-widgets';
+import { MarqueeText, ModelBadge } from './conv-widgets';
 import {
   ActivityDotView,
   StateTag,
@@ -27,8 +27,9 @@ export function AgentRow({ agent: a, onOpen }: { agent: ActivityAgentRow; onOpen
       className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11 hover:bg-edge/[0.06]"
     >
       <ActivityDotView state={a.status === 'running' ? 'running' : 'done'} />
-      <span className="shrink-0 text-neutral-500">{a.agentType ?? 'agent'}</span>
+      <span className="max-w-[6rem] shrink truncate text-neutral-500">{a.agentType ?? 'agent'}</span>
       <MarqueeText text={a.description ?? a.agentId} className="min-w-0 flex-1 text-neutral-300" />
+      <ModelBadge model={a.model} className="max-w-[7rem]" />
       {stampOf(a) && <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{stampOf(a)}</span>}
     </button>
   );

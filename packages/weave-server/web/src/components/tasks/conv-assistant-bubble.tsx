@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { ConvRowGate } from './conv-row-gate';
-import { AgentTag, CheckBox, Collapsible, ConvDiff, RawTextButton, agentToneOf } from './conv-widgets';
+import { AgentTag, CheckBox, Collapsible, ConvDiff, ModelBadge, RawTextButton, agentToneOf } from './conv-widgets';
 import { VizSegments } from './VisualizationFrame';
 import { ConvInlineWidget } from './conv-widget-pane';
 
@@ -30,6 +30,7 @@ export function ConvAssistantBubble({
   toggleOpen,
   rowProps,
   agentName,
+  agentModel,
   harness,
   projectId,
   onOpenWidget,
@@ -37,6 +38,8 @@ export function ConvAssistantBubble({
   entry: ConvEntry;
   /** 子 agent 名称（会话活动里的 description）。 */
   agentName?: string;
+  /** 子 agent 使用的模型。 */
+  agentModel?: string | null;
   harness: string;
   projectId: number;
   sessionId: string;
@@ -100,8 +103,9 @@ export function ConvAssistantBubble({
               }
             >
               {m.agentId && (
-                <div className="mb-0.5 flex min-w-0 items-center">
+                <div className="mb-0.5 flex min-w-0 items-center gap-1.5">
                   <AgentTag agentId={m.agentId} agentType={m.agentType} name={agentName} />
+                  <ModelBadge model={agentModel} />
                 </div>
               )}
               <span className="mb-0.5 flex items-center gap-1.5 text-10 text-neutral-600">

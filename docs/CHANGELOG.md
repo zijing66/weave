@@ -6,6 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **子 agent 卡片展示所用模型徽标**：会话活动列表、活动详情头与对话中的子 agent 气泡新增模型 badge；Claude 从子转录 assistant 行读取实际模型（meta 兜底），Antigravity 从子转录 `PLANNER_RESPONSE` 读取；徽标限宽单行截断，悬停显示完整模型名，长模型名不会撑破卡片或挤掉描述/时间。
 - **MCP Apps 宿主能力补全**：标准绑定改为 tools/list 工具定义 `_meta.ui.resourceUri`（结果证据仅兜底）；新增 `ui/message`（文本/图片/混排写回主对话并触发用户消息投递）与 `ui/update-model-context`（上下文经 outbox last-write-wins 顺延到下一轮注入，不产生气泡）；新增 `ui/download-file`（资源解析、体积/危险扩展名闸、用户确认后下载）与 `tools/list` 代理、`ping`；`hostCapabilities` 声明实际支持的能力与内容模态；补齐 `ui/open-link`、`ui/resource-teardown`、HTML 资源 MIME 校验与 SEP-1865 规范方法。
 - **WAI 多语言语言解析 Provider 与平台加固**：新增 tree-sitter 公共核心包与 Python/Go/TypeScript试点/Java/C#/Rust/C/C++/Ruby/PHP/Kotlin/Swift/Dart/Objective-C/Bash 语法语言包（pinned wasm 随包、语法层只产 unresolved 调用候选）；Provider 单一枚举/语言注册表、写实 normalizer、schema v8 证据与符号来源表、per-workspace Provider 池/并发优先级调度/项目写队列、缓存键与指纹补全、跨文件目标符号存在性门禁与 LSP 引用目标升级；增量索引落 `unresolved_refs`/`definition_deltas` 并按目标符号/引用反查强制重解析受影响 consumer，LSP 适配器新增 implementation/typeDefinition/typeHierarchy/callHierarchy 语义边；`weave arch providers verify`、`install --offline <lock>`、`update` 固定版本与显式 `--latest`、release 包内容/许可/checksum 门禁；新增 grammar 健康/AST dump/conformance/bench diff 工具与 cleanup guard/CI；移除未接线 SCIP adapter 与空操作 lazyMaybe。
 - **架构索引改为手动 + 后端事件驱动防抖**：进入页面/读取查询不再自动建索引（`lazyMaybe` 空操作、stale 不再按 30s 强判）；hook 写入/编辑事件按项目合并为文件变更批次，静默期（`architecture.autoIndex.delayMs` 默认 3000ms，可配 200–300000ms）到点只触发一次增量重建，连续编辑超时强制落一次，构建忙碌时保留批次重试；未建快照项目仍需手动 reindex，已有快照项目自动增量且只复用/重解析变更文件；设置页新增自动索引开关与延迟输入。

@@ -12,6 +12,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { groupMessageThreads } from './activity-strip';
+import { ModelBadge } from './conv-widgets';
 import type { ActivityPhase } from './use-session-activity';
 import { useArrivalTracker, type Detail, type GroupKey } from './activity-atoms';
 import { ActivityGroups } from './activity-groups';
@@ -240,6 +241,9 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
                 : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId)
             : t('tasks.activityTitle')}
         </span>
+        {detail?.kind === 'agent' && detail.agent.model && (
+          <ModelBadge model={detail.agent.model} />
+        )}
         {!detail && !tabbed && <span className="shrink-0 text-10 text-neutral-600">{t('tasks.activityScope')}</span>}
         {detail?.kind === 'shell' && (
           <button
