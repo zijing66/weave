@@ -59,15 +59,22 @@ function workerExecArgv(): string[] | undefined {
 }
 
 export class ArchitectureBuildPool {
-  private worker: Worker | null = null;
-  private active: QueuedBuild | null = null;
+  private workers: Worker[] = [];
+  private active = new Map<Worker, QueuedBuild>();
+  private activeProjects = new Map<number, Worker>();
   private queue: QueuedBuild[] = [];
   private nextId = 1;
   private closed = false;
   private closePromise: Promise<void> | null = null;
+  private readonly size: number;
 
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
+  constructor(size = 2) {
+    const raw = process.env.WEAVE_ARCH_BUILD_WORKERS;
+    const envSize = raw ? Number(raw) : NaN;
+    this.size = Math.max(1, Math.min(4, Number.isInteger(envSize) && envSize > 0 ? envSize : size));
+  }
+
+  private spawnWorker(): Worker {
     const execArgv = workerExecArgv();
     const worker = new Worker(new URL(import.meta.url), {
       workerData: { architectureBuildWorker: true },
@@ -81,7 +88,7 @@ export class ArchitectureBuildPool {
       if (code !== 0) fail(new Error(`architecture build worker exited with code ${code}`));
       else this.onWorkerGone(worker, new Error('architecture build worker exited'));
     });
-    this.worker = worker;
+    this.workers.push(worker);
     return worker;
   }
 
@@ -92,55 +99,61 @@ export class ArchitectureBuildPool {
     entry.abortListener = undefined;
   }
 
+  private settle(worker: Worker, entry: QueuedBuild, err: Error | null, result?: PipelineResult): void {
+    this.active.delete(worker);
+    if (this.activeProjects.get(entry.job.projectId) === worker) {
+      this.activeProjects.delete(entry.job.projectId);
+    }
+    this.cleanup(entry);
+    if (err) entry.reject(err);
+    else entry.resolve(result!);
+    this.pump();
+  }
+
   private onMessage(worker: Worker, msg: BuildWorkerResponse): void {
-    if (this.worker !== worker) return;
     if (msg.type === 'shutdown-done') return;
-    const current = this.active;
+    const current = this.active.get(worker);
     if (!current || current.id !== msg.id) return;
     if (msg.type === 'progress') {
       current.onProgress?.(msg.progress);
       return;
     }
-    this.active = null;
-    this.cleanup(current);
-    if (msg.type === 'result') current.resolve(msg.result);
-    else current.reject(new Error(msg.error));
-    this.pump();
+    if (msg.type === 'result') this.settle(worker, current, null, msg.result);
+    else this.settle(worker, current, new Error(msg.error));
   }
 
   private onWorkerGone(worker: Worker, err: Error): void {
-    if (this.worker !== worker) return;
-    this.worker = null;
-    const current = this.active;
+    if (!this.workers.includes(worker)) return;
+    this.workers = this.workers.filter((w) => w !== worker);
+    const current = this.active.get(worker);
     if (current) {
-      this.active = null;
-      this.cleanup(current);
-      current.reject(err);
+      this.settle(worker, current, err);
+      return;
     }
     this.pump();
   }
 
   private pump(): void {
-    if (this.closed || this.active) return;
-    while (this.queue.length > 0) {
-      const entry = this.queue.shift()!;
-      if (entry.signal?.aborted) {
-        this.cleanup(entry);
-        entry.reject(abortError());
-        continue;
+    if (this.closed) return;
+    for (;;) {
+      for (const entry of this.queue) {
+        if (entry.signal?.aborted) {
+          this.cleanup(entry);
+          entry.reject(abortError());
+        }
       }
-      let worker: Worker;
-      try {
-        worker = this.ensureWorker();
-      } catch (err) {
-        this.cleanup(entry);
-        entry.reject(err instanceof Error ? err : new Error(String(err)));
-        continue;
-      }
-      this.active = entry;
+      this.queue = this.queue.filter((entry) => !entry.signal?.aborted);
+      const index = this.queue.findIndex((entry) => !this.activeProjects.has(entry.job.projectId));
+      if (index < 0) return;
+      let worker = this.workers.find((w) => !this.active.has(w)) ?? null;
+      if (!worker && this.workers.length < this.size) worker = this.spawnWorker();
+      if (!worker) return;
+      const entry = this.queue.splice(index, 1)[0]!;
+      this.active.set(worker, entry);
+      this.activeProjects.set(entry.job.projectId, worker);
       if (entry.signal) {
         entry.abortListener = () => {
-          if (this.active?.id === entry.id) {
+          if (this.active.get(worker)?.id === entry.id) {
             try {
               worker.postMessage({ type: 'cancel', id: entry.id } satisfies BuildWorkerRequest);
             } catch {
@@ -153,12 +166,8 @@ export class ArchitectureBuildPool {
       try {
         worker.postMessage({ type: 'run', id: entry.id, job: entry.job } satisfies BuildWorkerRequest);
       } catch (err) {
-        this.active = null;
-        this.cleanup(entry);
-        entry.reject(err instanceof Error ? err : new Error(String(err)));
-        continue;
+        this.settle(worker, entry, err instanceof Error ? err : new Error(String(err)));
       }
-      return;
     }
   }
 
@@ -188,54 +197,57 @@ export class ArchitectureBuildPool {
       this.cleanup(entry);
       entry.reject(new Error('architecture build pool closed'));
     }
-    const worker = this.worker;
-    if (!worker) {
-      const current = this.active;
-      if (current) {
-        this.active = null;
-        this.cleanup(current);
-        current.reject(new Error('architecture build pool closed'));
+    const workers = [...this.workers];
+    for (const worker of workers) {
+      const current = this.active.get(worker);
+      if (current?.signal && !current.signal.aborted) {
+        try {
+          worker.postMessage({ type: 'cancel', id: current.id } satisfies BuildWorkerRequest);
+        } catch {
+          /* ignore */
+        }
       }
-      this.closePromise = Promise.resolve();
-      return this.closePromise;
-    }
-    const current = this.active;
-    if (current?.signal && !current.signal.aborted) {
       try {
-        worker.postMessage({ type: 'cancel', id: current.id } satisfies BuildWorkerRequest);
+        worker.postMessage({ type: 'shutdown' } satisfies BuildWorkerRequest);
       } catch {
         /* ignore */
       }
     }
-    try {
-      worker.postMessage({ type: 'shutdown' } satisfies BuildWorkerRequest);
-    } catch {
-      /* ignore */
+    const rejectActive = (): void => {
+      for (const [worker, current] of [...this.active.entries()]) {
+        this.active.delete(worker);
+        this.cleanup(current);
+        current.reject(new Error('architecture build pool closed'));
+      }
+      this.activeProjects.clear();
+    };
+    if (workers.length === 0) {
+      rejectActive();
+      this.closePromise = Promise.resolve();
+      return this.closePromise;
     }
     this.closePromise = new Promise<void>((resolve) => {
+      let remaining = workers.length;
       let done = false;
       const finish = (): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        const active = this.active;
-        if (active) {
-          this.active = null;
-          this.cleanup(active);
-          active.reject(new Error('architecture build pool closed'));
-        }
-        if (this.worker === worker) this.worker = null;
+        rejectActive();
+        this.workers = this.workers.filter((w) => !workers.includes(w));
         resolve();
       };
       const timer = setTimeout(() => {
-        void worker.terminate().catch(() => undefined);
+        for (const worker of workers) void worker.terminate().catch(() => undefined);
         finish();
       }, 2_000);
       timer.unref?.();
-      worker.once('exit', finish);
-      worker.once('message', (msg: BuildWorkerResponse) => {
-        if (msg.type === 'shutdown-done') finish();
-      });
+      for (const worker of workers) {
+        worker.once('exit', () => {
+          remaining -= 1;
+          if (remaining <= 0) finish();
+        });
+      }
     });
     return this.closePromise;
   }

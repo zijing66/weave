@@ -53,11 +53,12 @@ export async function fetchEventsAfter(
 ): Promise<HookEventRow[]> {
   let events: HookEventRow[] = [];
   let cursor = beforeId;
+  const pageSize = maxRows !== undefined ? Math.min(CATCHUP_PAGE, Math.max(1, maxRows)) : CATCHUP_PAGE;
   for (;;) {
     const rows = await api.listSessionHooks(
       projectId,
       sessionId,
-      CATCHUP_PAGE,
+      pageSize,
       cursor,
       convTypes,
       afterId,
@@ -69,7 +70,7 @@ export async function fetchEventsAfter(
       events = events.slice(events.length - maxRows);
       break;
     }
-    if (rows.length < CATCHUP_PAGE) break;
+    if (rows.length < pageSize) break;
     const head = rows[0]?.id;
     if (head === undefined || head <= afterId) break;
     cursor = head;
@@ -89,11 +90,12 @@ export async function fetchLiveBefore(
 ): Promise<HookEventRow[]> {
   let events: HookEventRow[] = [];
   let cursor = beforeId;
+  const pageSize = maxRows !== undefined ? Math.min(CATCHUP_PAGE, Math.max(1, maxRows)) : CATCHUP_PAGE;
   for (;;) {
     const rows = await api.listSessionHooks(
       projectId,
       sessionId,
-      CATCHUP_PAGE,
+      pageSize,
       cursor,
       LIVE_EVENT_TYPES,
       undefined,
@@ -108,7 +110,7 @@ export async function fetchLiveBefore(
       events = events.slice(events.length - maxRows);
       break;
     }
-    if (rows.length < CATCHUP_PAGE) break;
+    if (rows.length < pageSize) break;
     const head = rows[0];
     if (!head) break;
     const headMs = Date.parse(head.createdAt);
@@ -316,7 +318,8 @@ export function useConvNewestQuery(deps: {
 
 /** 会话级只读派生面（计划/提问前说明/作答回显/回退锚点/命令回显/widget）：各是一次
  *  独立查询，SSE 帧驱动失效；取不到就当没有（null / 空面），不挡对话也不报错。
- *  `settled` = 六个面首拉全部落定（成功或失败），供揭幕闸等历史气泡落位。 */
+ *  `settled` = 关键五个派生面首拉全部落定（成功或失败）；widget 卡片不进揭幕闸，
+ *  到达后再附着，避免大卡片把整段对话的蒙版拖住。 */
 export function useConvAuxQueries(sessionId: string) {
   const timed = <T,>(fn: (signal: AbortSignal) => Promise<T>) => async ({
     signal,
@@ -354,11 +357,10 @@ export function useConvAuxQueries(sessionId: string) {
     queryKey: convKeys.rewinds(sessionId),
     queryFn: timed((signal) => api.sessionRewinds(sessionId, signal)),
   });
-  const settledOf = (q: { isSuccess: boolean; isError: boolean }): boolean =>
-    q.isSuccess || q.isError;
+  const settledOf = (q: { isSuccess: boolean; isError: boolean; failureCount: number }): boolean =>
+    q.isSuccess || q.isError || q.failureCount > 0;
   const settled =
     settledOf(executionsQuery) &&
-    settledOf(widgetsQuery) &&
     settledOf(planQuery) &&
     settledOf(preQuestionQuery) &&
     settledOf(answersQuery) &&

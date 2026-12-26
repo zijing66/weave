@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 10;
+export const ARCHITECTURE_SCHEMA_VERSION = 11;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -561,6 +561,28 @@ AFTER UPDATE OF snapshot_id, stable_symbol_key, file_path, name, qualified_name 
 END;
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V11 = `
+CREATE TABLE IF NOT EXISTS architecture_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_analysis_cache_bytes_insert AFTER INSERT ON analysis_cache BEGIN
+  UPDATE architecture_meta
+     SET value = CAST(value AS INTEGER) + NEW.payload_bytes
+   WHERE key = 'analysis_cache_bytes';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_analysis_cache_bytes_delete AFTER DELETE ON analysis_cache BEGIN
+  UPDATE architecture_meta
+     SET value = CAST(value AS INTEGER) - OLD.payload_bytes
+   WHERE key = 'analysis_cache_bytes';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_analysis_cache_bytes_update AFTER UPDATE OF payload_bytes ON analysis_cache BEGIN
+  UPDATE architecture_meta
+     SET value = CAST(value AS INTEGER) + NEW.payload_bytes - OLD.payload_bytes
+   WHERE key = 'analysis_cache_bytes';
+END;
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -583,6 +605,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 8) db.exec(ARCHITECTURE_SCHEMA_SQL_V8);
     if (version < 9) db.exec(ARCHITECTURE_SCHEMA_SQL_V9);
     if (version < 10) db.exec(ARCHITECTURE_SCHEMA_SQL_V10);
+    if (version < 11) db.exec(ARCHITECTURE_SCHEMA_SQL_V11);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

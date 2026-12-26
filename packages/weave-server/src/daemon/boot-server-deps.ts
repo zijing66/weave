@@ -12,6 +12,7 @@ export interface BootServerDepsInput {
   port: number;
   watch: WeaveServerDeps['watch'];
   hookEvents: WeaveServerDeps['hookEvents'];
+  dbReads?: WeaveServerDeps['dbReads'];
   adapters: WeaveServerDeps['adapters'];
   harnesses: WeaveServerDeps['harnesses'];
   libraries: WeaveServerDeps['libraries'];
@@ -91,6 +92,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     port,
     watch,
     hookEvents,
+    dbReads,
     adapters,
     harnesses,
     libraries,
@@ -168,6 +170,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     port,
     watch,
     hookEvents,
+    dbReads,
     adapters,
     harnesses,
     libraries,

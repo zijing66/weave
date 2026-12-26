@@ -143,9 +143,14 @@ function hourOf(file: string): string | null {
 
 /** 请求体旁路（readBody 收完流时上报）：登记的是**逐请求**闭包，并发请求各记各的。 */
 const bound = new WeakMap<IncomingMessage, (text: string) => void>();
+const responseJson = new WeakMap<ServerResponse, { text: string; bytes: number }>();
 
 export function noteRequestBody(req: IncomingMessage, text: string): void {
   bound.get(req)?.(text);
+}
+
+export function noteResponseJson(res: ServerResponse, text: string): void {
+  responseJson.set(res, { text, bytes: Buffer.byteLength(text, 'utf8') });
 }
 
 export class ApiLogger {
@@ -222,8 +227,11 @@ export class ApiLogger {
       };
       const ua = req.headers['user-agent'];
       if (typeof ua === 'string' && ua) entry.ua = ua.slice(0, 120);
+      const loggedJson = responseJson.get(res);
+      responseJson.delete(res);
       if (reqBytes) entry.req = shapeBody(reqText, reqBytes);
       if (stream) entry.stream = true;
+      else if (loggedJson) entry.res = shapeBody(loggedJson.text, loggedJson.bytes);
       else if (resBytes) entry.res = shapeBody(Buffer.concat(chunks).toString('utf8'), resBytes);
       if (!res.writableEnded) entry.aborted = true;
       this.write(logFileFor(this.dir, new Date(start)), `${JSON.stringify(entry)}\n`);

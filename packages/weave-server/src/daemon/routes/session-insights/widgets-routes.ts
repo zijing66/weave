@@ -67,6 +67,12 @@ function withInstanceStates(
   });
 }
 
+/** 响应里的绑定不重复带 input/status/output（调用清单 calls 已有）。 */
+function compactBindingOf(binding: WidgetBinding): Omit<WidgetBinding, 'input' | 'status' | 'output'> {
+  const { input: _input, status: _status, output: _output, ...rest } = binding;
+  return rest;
+}
+
 export function downloadNameOf(uri: string, fallback = 'download'): string {
   let raw = '';
   if (!uri.startsWith('data:')) {
@@ -159,7 +165,7 @@ export async function handleSessionWidgetRoutes(
       return true;
     }
     const bindings = withInstanceStates(deps, sessionId, await resolveBindings(calls, src!, project.path));
-    sendJson(res, 200, { supported: true, calls, bindings });
+    sendJson(res, 200, { supported: true, calls, bindings: bindings.map(compactBindingOf) });
     return true;
   }
 

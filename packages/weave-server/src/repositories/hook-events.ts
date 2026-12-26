@@ -350,6 +350,25 @@ export class HookEventRepository {
     return rows.map((row) => toHookEvent(row));
   }
 
+  /** 只取最新一条事件的窄投影（只看 source / event 类型，不搬运整行 payload）。 */
+  latestMetaBySession(
+    sessionId: string,
+    types?: readonly string[],
+  ): { id: number; source: string; eventType: string } | null {
+    const conds = ['session_id = ?'];
+    const params: (string | number)[] = [sessionId];
+    if (types?.length) {
+      conds.push(`event_type IN (${types.map(() => '?').join(',')})`);
+      params.push(...types);
+    }
+    const row = this.db
+      .prepare(
+        `SELECT id, source, event_type AS eventType FROM hook_events WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT 1`,
+      )
+      .get(...params) as { id: number; source: string; eventType: string } | undefined;
+    return row ? { id: Number(row.id), source: row.source, eventType: row.eventType } : null;
+  }
+
   /** `types` 非空只取这些事件类型（对话视图按开/闭轮类型翻页，不拉整条事件链）；
    *  afterId = 增量游标（只取该 id 之后——访客增量拍按游标取，不整窗重发）。 */
   listBySession(

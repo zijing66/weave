@@ -58,8 +58,8 @@ export async function handleSessionPlanRoute(
     return true;
   }
   // harness 归属 = 最新事件 source（同 open-terminal 口径）；没事件的会话没有计划
-  const latest = deps.hookEvents.listBySession(sessionId, 1);
-  const src = latest[latest.length - 1]?.source;
+  const latest = deps.hookEvents.latestMetaBySession(sessionId);
+  const src = latest?.source;
   const spec = isHarness(src) ? (blockingPromptFor(src)?.plan ?? null) : null;
   if (!spec) {
     sendJson(res, 200, { plan: null });
@@ -76,8 +76,12 @@ export async function handleSessionPlanRoute(
   // 渐进扫描：计划类工具在事件流里很稀有，全量按 payload LIKE 扫要读几十 MB
   // （3.8 万条事件的会话实测 0.7s）。先扫最近 PLAN_SCAN_WINDOW 条，命中就不用
   // 翻全史；没有才退回全量（老会话翻旧计划仍能找到）。
-  const latestId = latest[latest.length - 1]?.id ?? 0;
+  const latestId = latest?.id ?? 0;
   const events = deps.hookEvents;
+  const listTools = (tools: readonly string[], needle: string | null, limit: number, sinceId?: number) =>
+    deps.dbReads
+      ? deps.dbReads.listByTools(sessionId, tools, needle, limit, sinceId)
+      : Promise.resolve(events.listByTools(sessionId, tools, needle, limit, sinceId));
   // 事件流 append-only ⇒ 会话最新事件 id 没变，这次的结果和上次一模一样。老
   // 会话翻旧计划要全量扫（3.8 万条事件 1.4s），而对话页每次切换回来都问一次。
   const cached = planCache.get(sessionId);
@@ -85,7 +89,7 @@ export async function handleSessionPlanRoute(
     sendJson(res, 200, { plan: cached.plan });
     return true;
   }
-  if (cached && events.listByTools(sessionId, [spec.tool], null, 1, cached.latestId).length === 0) {
+  if (cached && (await listTools([spec.tool], null, 1, cached.latestId)).length === 0) {
     if (planCache.size >= PLAN_CACHE_MAX) planCache.clear();
     planCache.set(sessionId, { latestId, plan: cached.plan });
     sendJson(res, 200, { plan: cached.plan });
@@ -97,15 +101,15 @@ export async function handleSessionPlanRoute(
     sendJson(res, 200, { plan });
     return true;
   };
-  const rowsOf = (tools: readonly string[], needle: string | null) => {
-    const near = events.listByTools(sessionId, tools, needle, PLAN_SCAN, latestId - PLAN_SCAN_WINDOW);
-    return near.length > 0 ? near : events.listByTools(sessionId, tools, needle, PLAN_SCAN);
+  const rowsOf = async (tools: readonly string[], needle: string | null) => {
+    const near = await listTools(tools, needle, PLAN_SCAN, latestId - PLAN_SCAN_WINDOW);
+    return near.length > 0 ? near : listTools(tools, needle, PLAN_SCAN);
   };
-  const [commit] = scan(rowsOf([spec.tool], null));
+  const [commit] = scan(await rowsOf([spec.tool], null));
   if (!commit) return remember(null);
   // 只认**提交之前**的那次写盘：之后的写盘属于下一轮计划，拿它当这一份的正文
   // 就是张冠李戴（同一个会话可以来回好几轮计划模式）。
-  const [write] = scan(rowsOf(spec.writeTools, spec.fileHint)).filter(
+  const [write] = scan(await rowsOf(spec.writeTools, spec.fileHint)).filter(
     (w) => w.row.id < commit.row.id,
   );
   const text =

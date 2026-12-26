@@ -295,6 +295,28 @@ describe('截断与脱敏', () => {
     expect(entry!.req).toBe(`[truncated body ${JSON.stringify({ huge }).length} bytes]`);
     expect(entry!.res).toBe(`[truncated body ${JSON.stringify({ huge }).length} bytes]`);
   });
+
+  it('大 JSON 响应按 gzip 压缩传输，日志仍记解压后的原文脱敏', async () => {
+    const dir = tmpDir();
+    const logger = new ApiLogger({ dir });
+    const payload = { huge: 'z'.repeat(40_000) };
+    const server = await withServer(logger, (req, res) =>
+      sendJson(res, 200, req.url === '/tmp' ? { ok: true } : payload),
+    );
+    try {
+      const res = await fetch(`${server.url}/big`);
+      expect(res.headers.get('content-encoding')).toBe('gzip');
+      expect(await res.json()).toEqual(payload);
+      const small = await fetch(`${server.url}/tmp`);
+      expect(small.headers.get('content-encoding')).toBeNull();
+      expect(await small.json()).toEqual({ ok: true });
+      await logger.onIdle();
+    } finally {
+      await server.close();
+    }
+    const [entry] = entriesOf(dir);
+    expect(entry!.res).toBe(`[truncated body ${JSON.stringify(payload).length} bytes]`);
+  });
 });
 
 describe('query', () => {

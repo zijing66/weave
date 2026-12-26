@@ -123,6 +123,8 @@ export class ArchitectureService {
   private readonly autoIndex: ArchitectureAutoIndexScheduler;
   private readonly watchers = new Map<number, WatcherState>();
   private readonly autoIndexBuildStarted = new Map<string, number>();
+  private readonly staleInflight = new Map<string, Promise<boolean>>();
+  private readonly dirtyPending = new Set<number>();
   private readonly buildPool = new ArchitectureBuildPool();
   private readonly queryPool = new ArchitectureQueryPool();
   private unsubscribeHookBus: (() => void) | null = null;
@@ -274,6 +276,7 @@ export class ArchitectureService {
 
   private closeEntry(entry: ProjectEntry): void {
     this.stopWatcher(entry.projectId);
+    this.dirtyPending.delete(entry.projectId);
     entry.semanticReview.close();
     entry.inflight?.abort.abort();
     for (const inflight of entry.wsInflight.values()) inflight.abort.abort();
@@ -289,8 +292,8 @@ export class ArchitectureService {
     this.entries.delete(entry.projectId);
   }
 
-  private emitInvalidate(projectPath: string): void {
-    this.deps.dataBus?.emit({ key: 'architecture', projectPath });
+  private emitInvalidate(projectPath: string, progress = false): void {
+    this.deps.dataBus?.emit({ key: 'architecture', projectPath, ...(progress ? { progress: true } : {}) });
   }
 
   private onAutoIndexFlush(
@@ -357,10 +360,12 @@ export class ArchitectureService {
   }
 
   private resolveWorkspace(project: ProjectRow, entry: ProjectEntry, ref: string | null | undefined): WorkspaceInfo {
-    reconcileProjectWorkspaces(entry.db, project.id, project.path, this.deps.hooksDir);
     const resolved = resolveWorkspaceRow(entry.db, project.id, ref);
-    if (!resolved) throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
-    return resolved;
+    if (resolved) return resolved;
+    reconcileProjectWorkspaces(entry.db, project.id, project.path, this.deps.hooksDir);
+    const retried = resolveWorkspaceRow(entry.db, project.id, ref);
+    if (!retried) throw new ArchitectureError('workspace-not-in-project', 404, 'Workspace not found in project');
+    return retried;
   }
 
   private workspaceRoot(project: ProjectRow, info: WorkspaceInfo): string {
@@ -416,7 +421,8 @@ export class ArchitectureService {
           const stageChanged = p.stage !== progress.stage;
           progress.stage = p.stage; progress.processed = p.processed; progress.total = p.total;
           if (stageChanged || p.stage === 'publish' || now - progress.lastEmitAt >= 1000) {
-            progress.lastEmitAt = now; this.emitInvalidate(project.path);
+            progress.lastEmitAt = now;
+            this.emitInvalidate(project.path, true);
           }
         },
       })
@@ -442,6 +448,7 @@ export class ArchitectureService {
         if (workspaceId === 'baseline') {
           this.autoIndexBuildStarted.delete(snapshotId);
           if (entry.inflight?.snapshotId === snapshotId) entry.inflight = null;
+          if (this.dirtyPending.has(project.id)) this.writeDirty(entry, project.id);
         } else if (entry.wsInflight.get(workspaceId)?.snapshotId === snapshotId) {
           entry.wsInflight.delete(workspaceId);
         }
@@ -469,6 +476,30 @@ export class ArchitectureService {
   }
 
   private async isStale(
+    project: ProjectRow,
+    entry: ProjectEntry,
+    active: SnapshotRow | null,
+    workspaceId = 'baseline',
+    workspaceRoot = project.path,
+  ): Promise<boolean> {
+    if (!active) return false;
+    if (
+      this.inflightOf(entry, workspaceId) !== null ||
+      (workspaceId === 'baseline' && this.autoIndex.isIndexing(project.id))
+    ) {
+      return true;
+    }
+    const key = `${project.id}\u0000${workspaceId}\u0000${workspaceRoot}`;
+    const pending = this.staleInflight.get(key);
+    if (pending) return pending;
+    const promise = this.computeIsStale(project, entry, active, workspaceId, workspaceRoot).finally(() => {
+      if (this.staleInflight.get(key) === promise) this.staleInflight.delete(key);
+    });
+    this.staleInflight.set(key, promise);
+    return promise;
+  }
+
+  private async computeIsStale(
     project: ProjectRow,
     entry: ProjectEntry,
     active: SnapshotRow | null,
@@ -574,6 +605,7 @@ export class ArchitectureService {
     void this.isStale(project, entry, entry.store.activeSnapshot('baseline'), 'baseline', root)
       .then((stale) => {
         if (!stale || this.closed || this.watchers.get(project.id) !== state) return;
+        if (this.inflightOf(entry, 'baseline')) return;
         this.markDirty(project.id);
         this.autoIndex.recordFull(project.id);
       })
@@ -622,7 +654,8 @@ export class ArchitectureService {
       changedFiles = verified.changedFiles;
       uncheckedFiles = verified.uncheckedFiles;
     }
-    const reconcileStale = opts.full
+    const inflight = this.inflightOf(entry, workspaceId) !== null || (workspaceId === 'baseline' && this.autoIndex.isIndexing(project.id));
+    const reconcileStale = opts.full && !inflight
       ? await this.isStale(project, entry, active, workspaceId, workspaceRoot)
       : false;
     const pending = workspaceId === 'baseline' ? this.autoIndex.getPending(project.id) : [];
@@ -635,7 +668,7 @@ export class ArchitectureService {
       pendingFiles: pending,
       changedFiles,
       uncheckedFiles,
-      inflight: this.inflightOf(entry, workspaceId) !== null || (workspaceId === 'baseline' && this.autoIndex.isIndexing(project.id)),
+      inflight,
       watcherDegraded,
       reconcileStale,
     });
@@ -1159,10 +1192,19 @@ export class ArchitectureService {
   markDirty(projectId: number): void {
     const entry = this.entries.get(projectId);
     if (!entry || !this.isEnabled()) return;
+    if (this.inflightOf(entry, 'baseline')) {
+      this.dirtyPending.add(projectId);
+      return;
+    }
+    this.writeDirty(entry, projectId);
+  }
+
+  private writeDirty(entry: ProjectEntry, projectId: number): void {
     try {
       entry.store.markWorkspaceDirty('baseline');
+      this.dirtyPending.delete(projectId);
     } catch {
-      /* closed */
+      this.dirtyPending.add(projectId);
     }
   }
 

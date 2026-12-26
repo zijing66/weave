@@ -413,7 +413,7 @@ export function useConvThread(deps: {
     if (narrationQuery.segs) mergeNarration(narrationQuery.segs, true);
   }, [narrationQuery.segs, mergeNarration]);
   // 揭幕闸：缓存读完结案 + 水位线已知 + 缓存到水位线的补齐落定（成功或失败）+
-  // 历史派生面（旁白/命令回显/widget/回退/计划/作答回显）与 live 历史首次落位后
+  // 历史派生面（旁白/命令回显/回退/计划/作答回显；widget 晚到不挡揭幕）与 live 历史首次落位后
   // 连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（气泡已激活渲染）。
   // 只依赖布尔闸：流式期间 entries 持续变化，若把 entries 放进依赖，每次增量都会
   // 取消并重排双 rAF，高频率事件下蒙版永远等不到连续两帧。revealedFor 按会话记账：

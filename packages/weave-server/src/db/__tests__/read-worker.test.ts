@@ -65,4 +65,62 @@ describe('db read worker', () => {
       db.close();
     }
   });
+
+  it('并发 worker 池支持 listBySession / listByTools / latestBySession', async () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    let worker: ReturnType<typeof startDbReadWorker> | null = null;
+    try {
+      new ProjectRepository(db).register({
+        path: 'C:/proj',
+        name: 'proj',
+        token: 'tok',
+        source: 'init',
+      });
+      const repo = new HookEventRepository(db);
+      const ups = repo.insert({
+        projectId: 1,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's1',
+        payload: JSON.stringify({ eventType: 'UserPromptSubmit', raw: { prompt: 'hi' } }),
+      });
+      const stop = repo.insert({
+        projectId: 1,
+        source: 'claude',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: JSON.stringify({ eventType: 'Stop', raw: { prompt: 'done' } }),
+      });
+      const tool = repo.insert({
+        projectId: 1,
+        source: 'claude',
+        eventType: 'PostToolUse',
+        sessionId: 's1',
+        payload: JSON.stringify({
+          eventType: 'PostToolUse',
+          toolName: 'AskUserQuestion',
+          toolResponse: { answers: { q: 'a' } },
+        }),
+      });
+      worker = startDbReadWorker(dbPath, { workers: 2 });
+      const [all, typed, between, byTools, latest, latestStop] = await Promise.all([
+        worker.listBySession('s1', 10),
+        worker.listBySession('s1', 10, undefined, ['UserPromptSubmit']),
+        worker.listBySession('s1', 10, tool, undefined, ups),
+        worker.listByTools('s1', ['AskUserQuestion'], null, 10),
+        worker.latestBySession('s1'),
+        worker.latestBySession('s1', ['Stop']),
+      ]);
+      expect(all.map((r) => r.id)).toEqual([ups, stop, tool]);
+      expect(typed.map((r) => r.id)).toEqual([ups]);
+      expect(between.map((r) => r.id)).toEqual([stop]);
+      expect(byTools.map((r) => r.id)).toEqual([tool]);
+      expect(latest).toEqual({ id: tool, source: 'claude', eventType: 'PostToolUse' });
+      expect(latestStop).toEqual({ id: stop, source: 'claude', eventType: 'Stop' });
+    } finally {
+      if (worker) await worker.close();
+      db.close();
+    }
+  });
 });

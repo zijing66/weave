@@ -14,6 +14,8 @@ export { SCHEMA, SCHEMA_VERSION } from './schema.js';
 export interface OpenDatabaseOptions {
   /** false = 跳过建表/迁移（inbox worker 用：daemon 已迁移，避免启动期抢写锁）。 */
   migrate?: boolean;
+  /** 只读连接（读 worker 用：跳过 WAL pragma 与迁移，不抢写锁）。 */
+  readOnly?: boolean;
 }
 
 export function openDatabase(
@@ -23,7 +25,8 @@ export function openDatabase(
   if (dbPath !== ':memory:') {
     mkdirSync(path.dirname(dbPath), { recursive: true });
   }
-  const open = (p: string): DatabaseSync => openAndMigrate(p, opts.migrate !== false);
+  if (opts.readOnly) return openAndMigrate(dbPath, false, true);
+  const open = (p: string): DatabaseSync => openAndMigrate(p, opts.migrate !== false, false);
   try {
     return open(dbPath);
   } catch (err) {
@@ -32,19 +35,20 @@ export function openDatabase(
   }
 }
 
-function openAndMigrate(dbPath: string, migrate: boolean): DatabaseSync {
-  const db = new DatabaseSync(dbPath);
+function openAndMigrate(dbPath: string, migrate: boolean, readOnly: boolean): DatabaseSync {
+  const db = readOnly ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(dbPath);
   try {
     // WAL 允许跨连接并发读写，但写写仍互斥：inbox 消费线程持有第二个连接，
     // 默认 busy_timeout=0 会让瞬时争用直接抛 SQLITE_BUSY。必须先于下面那条
     // WAL pragma——后者是改写头部的独占写，daemon 正在启动（跑 SCHEMA/迁移）
     // 时另起的 CLI 撞上它就是无重试的 SQLITE_IOERR（Windows 上报 disk I/O error）。
     db.exec('PRAGMA busy_timeout = 5000');
-    db.exec('PRAGMA journal_mode = WAL');
+    if (!readOnly) db.exec('PRAGMA journal_mode = WAL');
     db.exec('PRAGMA foreign_keys = ON');
+    if (readOnly) db.exec('PRAGMA query_only = ON');
     // 注意：这里不做全库 quick_check——见 backupIfMigrating 里的说明（1GB 级
     // 的库每次启动逐页扫要几十秒）。schema 坏掉由 SQLite 解析时自己抛。
-    if (migrate) migrateDatabase(db, dbPath);
+    if (migrate && !readOnly) migrateDatabase(db, dbPath);
     return db;
   } catch (err) {
     // 抛错时连接还开着：Windows 上文件被占会让隔离改名失败，必须先关

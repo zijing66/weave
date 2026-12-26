@@ -397,16 +397,8 @@ export class QueryOps {
     const warnings = architectureLocationWarnings(project.path, entry.paths);
     const discovery = await discoverProviders(this.ctx.settings().providers);
     const cacheSnapshotId = active?.snapshot_id ?? latest?.storage_snapshot_id ?? latest?.snapshot_id ?? null;
-    const remoteStatus = await this.ctx.runQuery<{ analysisCacheBytes: number; languages: string[] }>({
-      kind: 'status-cache',
-      dbPath: entry.dbPath,
-      projectId,
-      projectRoot: project.path,
-      snapshotId: cacheSnapshotId,
-    });
-    const analysisCacheBytes = remoteStatus?.analysisCacheBytes ?? entry.cache.totalBytes();
-    const projectLanguages =
-      remoteStatus?.languages ?? snapshotProjectLanguages(entry.db, cacheSnapshotId);
+    const analysisCacheBytes = entry.cache.cachedTotalBytes();
+    const projectLanguages = snapshotProjectLanguages(entry.db, cacheSnapshotId);
     return {
       projectId,
       workspaceId,

@@ -56,10 +56,16 @@ export function useDashboardSse({
   // 架构域失效挂在 dashboard 常驻订阅上，架构面板未挂载时类别徽标与后续查询也能刷新。
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = registerInvalidator('architecture', () => {
+    let progress = false;
+    const off = registerInvalidator('architecture', (frame) => {
+      progress = frame.progress === true;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        if (progress) {
+          void queryClient.invalidateQueries({ queryKey: ['architecture', 'status'] });
+          return;
+        }
         void clearGraphCache().finally(() => {
           void queryClient.invalidateQueries({ queryKey: ['architecture'] });
         });

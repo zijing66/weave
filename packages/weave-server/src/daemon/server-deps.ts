@@ -2,6 +2,7 @@ import type { Harness } from '@weavecode/core';
 import type { EventSource, HarnessRegistry, PluginSurface } from '@weavecode/harness';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { HookEventRepository } from '../repositories/hook-events.js';
+import type { DbReadWorker } from '../db/read-worker.js';
 import type { LibraryRepository } from '../repositories/libraries.js';
 import type { HookDispatchRepository } from '../repositories/hook-dispatches.js';
 import type { SessionRepository } from '../repositories/sessions.js';
@@ -53,6 +54,8 @@ export interface WeaveServerDeps {
   watch?: WatchService;
   /** Hook event repository; optional so non-ingestion tests can omit it. */
   hookEvents?: HookEventRepository;
+  /** 主库热读只读 worker 池；缺省（测试/禁用）= 路由走同步读回落。 */
+  dbReads?: DbReadWorker;
   /** 渲染块 fragment 落点根；缺省 `<data>/visualizations`（测试注入临时目录）。 */
   visualizationsDir?: string;
   /** 本机停机入口（`POST /daemon/shutdown`）：走 start.ts 的 shutdown 链，先并 WAL 再退。 */

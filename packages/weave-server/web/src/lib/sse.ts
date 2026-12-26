@@ -118,7 +118,7 @@ const hookByKind = new Map<string, Set<(frame: HookFrame) => void>>();
  * 一个 key 常有多方关心（`settings` 就有设置弹窗、会话面板的能力矩阵、右下角 AI 助手三处），
  * 单槽 Map 会让后注册者挤掉先来的——典型症状是「设置里填完 AI 配置，助手浮层要刷新页面才出现」。
  */
-const invalidators = new Map<string, Set<() => void>>();
+const invalidators = new Map<string, Set<(frame: SseFrame) => void>>();
 let source: EventSource | null = null;
 /** 建连时订的会话集（pane 过滤流）：pane 增减后比对决定要不要重建。 */
 let currentSids: string[] = [];
@@ -232,7 +232,7 @@ function ensureSource(): EventSource | null {
       }
     }
     if (frame.type === 'invalidate') {
-      for (const run of invalidators.get(String(frame.key)) ?? []) run();
+      for (const run of invalidators.get(String(frame.key)) ?? []) run(frame);
     }
     for (const handler of handlers) handler(frame);
   };
@@ -383,9 +383,9 @@ export function subscribeHook(
  * 帧，这里就把它接到组件既有的 fetcher 上——组件不必再写「成功后手动 refresh」
  * 的胶水。同一 key 的每个注册者都会被调到（互不挤占），返回退订只摘自己那一个。
  */
-export function registerInvalidator(key: string, run: () => void): () => void {
+export function registerInvalidator(key: string, run: (frame: SseFrame) => void): () => void {
   ensureSource();
-  const set = invalidators.get(key) ?? new Set<() => void>();
+  const set = invalidators.get(key) ?? new Set<(frame: SseFrame) => void>();
   invalidators.set(key, set);
   set.add(run);
   return () => {

@@ -2,6 +2,10 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论记录在这里。append-only，新的在上。
 
+## 2026-12-27
+
+- **对话加载蒙版慢根治与异步化第三轮（2026-12-27）**：实测定位主因是架构缓存读路径的同步写锁/全表扫描拖住主线程（每请求 `reconcileProjectWorkspaces`/`markDirty`、status 全表 `SUM(payload_bytes)` 最长 72s、进度 invalidate 触发全量 refetch、构建期重复 `isStale`/discover、健康指标 SQL 大 join）。已落地：去请求路径写锁与 `isStale` 单飞/构建期短路、schema v11 `architecture_meta` 缓存字节触发器、overview worker 缓存与快照语言查询、健康指标边映射改 JS 合并、SSE 进度帧只失效 status、answers/widgets 重复解析与重复 MCP 行读取收敛。第三轮按子 agent 评估执行：`ArchitectureQueryPool` 扩成可配多 worker + fast/heavy 优先调度 + overview 缓存（默认 2，`WEAVE_ARCH_QUERY_WORKERS=0` 关）；`ArchitectureBuildPool` 按项目串行、跨项目并发（默认 2）；`db/read-worker.ts` 扩成只读连接池并接入 hooks 列表/水位线、计划扫描、作答回显（`:memory:` 回落）；`sendJson` 对 ≥32KB JSON 响应 gzip（API 日志走旁路保留脱敏原文）；widget 绑定去重 input/status/output；前端揭幕闸不再等 widgets 查询，`openWidget`/`closeWidget` 回调引用稳定。未执行项（高风险，待后续）：transcript ingest 搬 worker、`isStale`/discover 全量搬 worker、`/sessions` 全量 listWithCounts 进读池、catchup/narration 协议分页。验证：server/web tsc 通过；read-worker、api-log、widgets/binding、hooks-server、server、sse、conv-thread-queries、conversation(198) 与 architecture m1/freshness/auto-index/health/cleanup 等定向测试通过。
+
 ## 2026-12-26
 
 - **编排/进程注入卡片与 MCP 描述瘦身（2026-12-26 续）**：落地 `weave-orchestration`（`get_orchestration` 触发卡 + `get_run` 取消卡）与 `weave-process-inject`（规则 JSON 编辑/恢复内置卡）；按用户要求压缩内置 MCP 工具描述以减少常驻上下文（首轮覆盖 architecture/launch/notify/orchestration/events/process-inject（82.9k→74.1k 字符）；待并行会话提交后继续清 sessions/projects 等描述：工具描述 21.6k→13.5k 字符，全量工具定义 74.1k→66.1k 字符（inputSchema/outputSchema 不变）。四张新卡无头 Edge smoke（trigger/cancel/save + ui/message 摘要正确）通过。

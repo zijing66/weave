@@ -93,19 +93,23 @@ async function toolsOf(
   return fetch;
 }
 
+async function readHarnessMcpRows(harness: Harness, projectPath: string): Promise<McpToolRow[]> {
+  try {
+    return (await readMcpRows(projectPath)).filter((row) => row.harness === harness);
+  } catch {
+    return [];
+  }
+}
+
 async function toolEntryOf(
   harness: Harness,
   server: string,
   tool: string,
   projectPath: string,
+  rows?: readonly McpToolRow[],
 ): Promise<{ entry: McpToolListEntry | null; canonicalTool: string } | null> {
-  let rows: McpToolRow[] = [];
-  try {
-    rows = (await readMcpRows(projectPath)).filter((row) => row.harness === harness);
-  } catch {
-    return null;
-  }
-  const cfg = rows.find((r) => r.key === server)?.detail;
+  const list = rows ?? (await readHarnessMcpRows(harness, projectPath));
+  const cfg = list.find((r) => r.key === server)?.detail;
   if (!cfg) return null;
   const tools = await toolsOf(harness, server, cfg, projectPath);
   const entry = matchToolEntry(tools, tool);
@@ -121,8 +125,9 @@ async function widgetRefOf(
   server: string,
   tool: string,
   projectPath: string,
+  rows?: readonly McpToolRow[],
 ): Promise<{ widget: WidgetRef | null; canonicalTool: string } | null> {
-  const looked = await toolEntryOf(harness, server, tool, projectPath);
+  const looked = await toolEntryOf(harness, server, tool, projectPath, rows);
   if (!looked) return null;
   return {
     widget: looked.entry ? widgetMetaOf(looked.entry.meta) : null,
@@ -194,9 +199,10 @@ export async function resolveBindings(
   harness: Harness,
   projectPath: string,
 ): Promise<WidgetBinding[]> {
+  const rows = await readHarnessMcpRows(harness, projectPath);
   return Promise.all(
     calls.map(async (call) => {
-      const looked = await widgetRefOf(harness, call.server, call.tool, projectPath);
+      const looked = await widgetRefOf(harness, call.server, call.tool, projectPath, rows);
       const decl = looked?.widget ?? null;
       const evidence = call.widget;
       const base = decl ?? evidence;

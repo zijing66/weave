@@ -11,18 +11,20 @@ import {
 } from './model.js';
 
 export function loadSnapshotEdges(db: DatabaseSync, snapshotId: string): HealthEdgeFact[] {
+  const symbols = db
+    .prepare('SELECT stable_symbol_key, file_path FROM symbols WHERE snapshot_id = ?')
+    .all(snapshotId) as Array<{ stable_symbol_key: string; file_path: string }>;
+  const fileByKey = new Map(symbols.map((row) => [row.stable_symbol_key, row.file_path]));
   const rows = db
     .prepare(
-      `SELECT fs.file_path AS from_file, ts.file_path AS to_file, e.to_ref, e.relation,
-              e.resolution_status, e.origin, e.evidence_id
-       FROM edges e
-       LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
-       LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-       WHERE e.snapshot_id = ?`,
+      `SELECT from_symbol_key, to_symbol_key, to_ref, relation,
+              resolution_status, origin, evidence_id
+       FROM edges NOT INDEXED
+       WHERE snapshot_id = ?`,
     )
     .all(snapshotId) as Array<{
-    from_file: string | null;
-    to_file: string | null;
+    from_symbol_key: string;
+    to_symbol_key: string | null;
     to_ref: string | null;
     relation: string;
     resolution_status: string;
@@ -30,8 +32,8 @@ export function loadSnapshotEdges(db: DatabaseSync, snapshotId: string): HealthE
     evidence_id: string | null;
   }>;
   return rows.map((row) => ({
-    from_file: row.from_file,
-    to_file: row.to_file,
+    from_file: fileByKey.get(row.from_symbol_key) ?? null,
+    to_file: row.to_symbol_key ? fileByKey.get(row.to_symbol_key) ?? null : null,
     to_ref: row.to_ref,
     relation: row.relation,
     resolution_status: row.resolution_status,

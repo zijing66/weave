@@ -86,7 +86,7 @@ describe('fetchLiveBefore（按时刻往前补齐 live 事件）', () => {
 
   it('maxRows 封顶返回最新那批（长会话不做无界历史回灌）', async () => {
     const all = Array.from({ length: 50 }, (_, i) => row(i + 1));
-    vi.spyOn(api, 'listSessionHooks').mockImplementation(
+    const spy = vi.spyOn(api, 'listSessionHooks').mockImplementation(
       async (_projectId, _sessionId, limit = 300, beforeId) => {
         const filtered = all.filter((e) => beforeId === undefined || e.id < beforeId);
         return filtered.slice(Math.max(0, filtered.length - limit));
@@ -94,5 +94,6 @@ describe('fetchLiveBefore（按时刻往前补齐 live 事件）', () => {
     );
     const out = await fetchLiveBefore(1, 's', undefined, 0, undefined, 10);
     expect(out.map((e) => e.id)).toEqual(all.slice(-10).map((e) => e.id));
+    expect(spy.mock.calls[0]?.[2]).toBe(10);
   });
 });

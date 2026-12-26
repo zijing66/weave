@@ -42,7 +42,7 @@ export interface ArchitectureStatusResponse {
     stats: ArchitectureIndexStats;
   };
   limits: { maxIndexFiles: number; maxIndexFileBytes: number };
-  cache: { location: string; path: string; dbBytes: number; analysisCacheBytes: number; analysisCacheMaxBytes: number };
+  cache: { location: string; path: string; dbBytes: number; analysisCacheBytes: number | null; analysisCacheMaxBytes: number };
   providerCoverage: Array<{ language: string; status: string; providerId?: string | null; reason?: string; installCommand?: string }>;
   warnings: string[];
 }

@@ -78,11 +78,15 @@ describe('lib/sse', () => {
     const { subscribeSse, registerInvalidator } = await import('../sse');
     const offSubscribe = subscribeSse(() => {});
     const calls: string[] = [];
+    const frames: unknown[] = [];
     const offInvalidator = registerInvalidator('projects', () => calls.push('projects'));
+    const offFramed = registerInvalidator('architecture', (frame) => frames.push(frame));
     const source = FakeEventSource.latest!;
 
     source.emit({ type: 'invalidate', key: 'projects' });
     expect(calls).toEqual(['projects']);
+    source.emit({ type: 'invalidate', key: 'architecture', progress: true });
+    expect(frames).toEqual([{ type: 'invalidate', key: 'architecture', progress: true }]);
 
     // push 帧带 payload = 后端已算好，由订阅者写状态，不该触发重拉
     source.emit({ type: 'push', key: 'projects', payload: { counts: { 1: 2 } } });
@@ -92,8 +96,11 @@ describe('lib/sse', () => {
     expect(calls).toEqual(['projects']);
 
     offInvalidator();
+    offFramed();
     source.emit({ type: 'invalidate', key: 'projects' });
+    source.emit({ type: 'invalidate', key: 'architecture', progress: true });
     expect(calls).toEqual(['projects']); // 退订后不再触发
+    expect(frames).toHaveLength(1);
 
     offSubscribe();
   });

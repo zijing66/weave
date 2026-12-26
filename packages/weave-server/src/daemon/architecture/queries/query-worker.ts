@@ -186,19 +186,56 @@ export interface OverviewWorkerResult {
   criticalViolations: number | null;
 }
 
+type QueryPriority = 'fast' | 'heavy';
+
+interface QueuedQuery {
+  id: number;
+  job: ArchitectureQueryJob;
+  priority: QueryPriority;
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+function queryPriorityOf(kind: ArchitectureQueryJob['kind']): QueryPriority {
+  switch (kind) {
+    case 'overview':
+    case 'explore':
+    case 'impact':
+    case 'composition':
+    case 'dependencies':
+    case 'graph-bootstrap':
+    case 'graph-expand':
+    case 'graph-patch':
+      return 'heavy';
+    default:
+      return 'fast';
+  }
+}
+
 export class ArchitectureQueryPool {
   private workers: Worker[] = [];
+  private busy = new Map<Worker, number>();
   private pending = new Map<
     number,
-    { worker: Worker; resolve: (value: unknown) => void; reject: (err: Error) => void }
+    { worker: Worker; priority: QueryPriority; resolve: (value: unknown) => void; reject: (err: Error) => void }
   >();
+  private fastQueue: QueuedQuery[] = [];
+  private heavyQueue: QueuedQuery[] = [];
   private nextId = 1;
   private nextWorker = 0;
   private disabled = false;
   private closed = false;
+  private readonly size: number;
 
-  constructor(private readonly size = 2) {
-    if (process.env.WEAVE_ARCH_QUERY_WORKERS === '0') this.disabled = true;
+  constructor(size = 2) {
+    const raw = process.env.WEAVE_ARCH_QUERY_WORKERS;
+    if (raw === '0') {
+      this.disabled = true;
+      this.size = 0;
+      return;
+    }
+    const envSize = raw ? Number(raw) : NaN;
+    this.size = Math.min(4, Number.isInteger(envSize) && envSize > 0 ? envSize : size);
   }
 
   private spawnWorker(slot: number): void {
@@ -213,27 +250,33 @@ export class ArchitectureQueryPool {
       name: `weave-architecture-query-${slot}`,
       ...(execArgv ? { execArgv } : {}),
     });
+    this.busy.set(worker, 0);
     worker.on('message', (msg: QueryWorkerResponse) => {
       const pending = this.pending.get(msg.id);
       if (!pending) return;
       this.pending.delete(msg.id);
+      this.busy.set(worker, 0);
       if (msg.error !== undefined) pending.reject(new Error(msg.error));
       else pending.resolve(msg.result);
+      this.pump();
     });
     const fail = (err: Error): void => {
       if (this.closed || !this.workers.includes(worker)) return;
       this.workers = this.workers.filter((w) => w !== worker);
+      this.busy.delete(worker);
       for (const [id, pending] of [...this.pending.entries()]) {
         if (pending.worker !== worker) continue;
         this.pending.delete(id);
         pending.reject(err);
       }
       void worker.terminate().catch(() => undefined);
+      this.pump();
     };
     worker.on('error', fail);
     worker.on('exit', (code) => {
       if (this.closed) {
         this.workers = this.workers.filter((w) => w !== worker);
+        this.busy.delete(worker);
         return;
       }
       fail(new Error(`architecture query worker exited with code ${code}`));
@@ -244,31 +287,90 @@ export class ArchitectureQueryPool {
   private workerList(): Worker[] {
     if (this.disabled) throw new Error('architecture query worker unavailable');
     const target = Math.max(1, this.size);
-    for (let slot = 0; this.workers.length < target; slot += 1) this.spawnWorker(slot);
+    while (this.workers.length < target) this.spawnWorker(this.workers.length);
     return this.workers;
+  }
+
+  private activeHeavyCount(): number {
+    let count = 0;
+    for (const pending of this.pending.values()) {
+      if (pending.priority === 'heavy') count += 1;
+    }
+    return count;
+  }
+
+  private nextIdleWorker(): Worker | null {
+    const workers = this.workers;
+    for (let i = 0; i < workers.length; i += 1) {
+      const index = (this.nextWorker + i) % workers.length;
+      const worker = workers[index]!;
+      if ((this.busy.get(worker) ?? 0) === 0) {
+        this.nextWorker = (index + 1) % workers.length;
+        return worker;
+      }
+    }
+    return null;
+  }
+
+  private pump(): void {
+    if (this.closed || this.disabled) return;
+    for (;;) {
+      if (this.fastQueue.length === 0 && this.heavyQueue.length === 0) return;
+      const worker = this.nextIdleWorker();
+      if (!worker) return;
+      let next: QueuedQuery | undefined;
+      if (this.fastQueue.length > 0) {
+        next = this.fastQueue.shift();
+      } else {
+        const heavyLimit = Math.max(1, this.size - 1);
+        if (this.activeHeavyCount() >= heavyLimit) return;
+        next = this.heavyQueue.shift();
+      }
+      if (!next) return;
+      this.busy.set(worker, next.id);
+      this.pending.set(next.id, {
+        worker,
+        priority: next.priority,
+        resolve: next.resolve,
+        reject: next.reject,
+      });
+      try {
+        worker.postMessage({ id: next.id, job: next.job } satisfies QueryWorkerRequest);
+      } catch (err) {
+        this.pending.delete(next.id);
+        this.busy.set(worker, 0);
+        next.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
   }
 
   async run<T>(job: ArchitectureQueryJob): Promise<T> {
     if (this.closed) throw new Error('architecture query pool closed');
-    const workers = this.workerList();
-    const worker = workers[this.nextWorker++ % workers.length]!;
-    const id = this.nextId++;
+    this.workerList();
+    const priority = queryPriorityOf(job.kind);
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { worker, resolve: resolve as (value: unknown) => void, reject });
-      try {
-        worker.postMessage({ id, job } satisfies QueryWorkerRequest);
-      } catch (err) {
-        this.pending.delete(id);
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
+      const queued: QueuedQuery = {
+        id: this.nextId++,
+        job,
+        priority,
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      };
+      if (priority === 'heavy') this.heavyQueue.push(queued);
+      else this.fastQueue.push(queued);
+      this.pump();
     });
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    for (const queued of [...this.fastQueue.splice(0), ...this.heavyQueue.splice(0)]) {
+      queued.reject(new Error('architecture query pool closed'));
+    }
     for (const [, pending] of this.pending) pending.reject(new Error('architecture query pool closed'));
     this.pending.clear();
+    this.busy.clear();
     for (const worker of this.workers) void worker.terminate().catch(() => undefined);
     this.workers = [];
   }
@@ -286,12 +388,25 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
     return knowledge;
   };
 
+  const overviewCache = new Map<string, OverviewWorkerResult>();
   const runJob = async (job: ArchitectureQueryJob): Promise<unknown> => {
     const database = openArchitectureReadDatabase(job.dbPath);
     try {
       const db = database.db;
       switch (job.kind) {
         case 'overview': {
+          const cacheKey = JSON.stringify({
+            db: job.dbPath,
+            snapshot: job.active.snapshot_id,
+            publicSnapshot: job.active.public_snapshot_id ?? null,
+            workspace: job.workspaceId,
+            modules: job.modules,
+            rules: job.rules,
+            contracts: job.contracts,
+            thresholds: job.thresholds,
+          });
+          const cachedOverview = overviewCache.get(cacheKey);
+          if (cachedOverview) return cachedOverview;
           const knowledge = knowledgeFor(job.projectRoot, job.projectId);
           const counts = snapshotCounts(db, job.active.snapshot_id);
           const languages = (
@@ -315,13 +430,19 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
             job.projectRoot,
             { ruleCheck: check, workspaceId: job.workspaceId, thresholds: job.thresholds },
           );
-          return {
+          const result: OverviewWorkerResult = {
             counts,
             languages,
             metrics,
             ruleViolationCount: check ? check.violations.length : 0,
             criticalViolations: check ? check.violations.filter((v) => v.severity === 'critical').length : 0,
-          } satisfies OverviewWorkerResult;
+          };
+          if (overviewCache.size >= 16) {
+            const oldest = overviewCache.keys().next().value;
+            if (oldest !== undefined) overviewCache.delete(oldest);
+          }
+          overviewCache.set(cacheKey, result);
+          return result;
         }
         case 'explore':
           return await buildExplore({
@@ -355,9 +476,10 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
         case 'graph-patch':
           return buildGraphPatch(db, job.snapshotId, job.modules, { ...job.opts, readOnly: true });
         case 'status-cache': {
-          const row = db
-            .prepare('SELECT COALESCE(SUM(payload_bytes), 0) AS total FROM analysis_cache')
-            .get() as { total?: number } | undefined;
+          const meta = db
+            .prepare("SELECT value FROM architecture_meta WHERE key = 'analysis_cache_bytes'")
+            .get() as { value?: string } | undefined;
+          const analysisCacheBytes = meta?.value === undefined ? null : Number(meta.value);
           const languages = job.snapshotId
             ? (
                 db
@@ -369,7 +491,7 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
                 .map((item) => item.language)
                 .filter((language): language is string => Boolean(language))
             : [];
-          return { analysisCacheBytes: Number(row?.total ?? 0), languages };
+          return { analysisCacheBytes, languages };
         }
         case 'snapshot-files':
           return listSnapshotFiles(db, job.snapshotId, job.opts);

@@ -85,7 +85,7 @@ import { openPetWindow } from './pet-window.js';
 import { seedBuiltinPets } from './pet-seed.js';
 import { PeerRepository } from '../repositories/peers.js';
 import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath } from '../db/paths.js';
-import { startDbReadWorker } from '../db/read-worker.js';
+import { dbReadWorkersEnabled, startDbReadWorker } from '../db/read-worker.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
@@ -417,7 +417,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     hookBus,
     canAutoIndex: () => backgroundBoot?.isSettled() === true,
   });
-  const dbReadWorker = startDbReadWorker(getDbPath());
+  const dbReadWorker = dbReadWorkersEnabled() ? startDbReadWorker(getDbPath()) : null;
   const {
     questionTracker,
     activityTracker,
@@ -436,7 +436,8 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     sessionProbe,
     messageDeliverer,
     questionBlockedRef,
-    recentBySessions: (ids, limit) => dbReadWorker.recentBySessions(ids, limit),
+    recentBySessions: (ids, limit) =>
+      dbReadWorker ? dbReadWorker.recentBySessions(ids, limit) : hookEvents.recentBySessions(ids, limit),
   });
   trackersMark.end();
   const watchMark = prepare.section('watch', '项目监听与刷新器装配');
@@ -580,6 +581,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     port,
     watch,
     hookEvents,
+    dbReads: dbReadWorker ?? undefined,
     adapters,
     harnesses,
     libraries,
@@ -714,7 +716,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
       () => watch.stop(),
       () => unsubscribeFingerprint(),
       () => fingerprintCache.close(),
-      () => void dbReadWorker.close(),
+      () => void dbReadWorker?.close(),
       () => architecture.close(),
     ],
     headlessRunner,

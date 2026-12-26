@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { noteRequestBody } from './api-log.js';
+import { gzipSync } from 'node:zlib';
+import { noteRequestBody, noteResponseJson } from './api-log.js';
 
 /** Collect the request body into a string. */
 export function readBody(req: IncomingMessage): Promise<string> {
@@ -42,9 +43,26 @@ export function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buf
   });
 }
 
+const GZIP_MIN_BYTES = 32 * 1024;
+
 /** Write a JSON response with status. */
 export function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  const json = JSON.stringify(data);
+  noteResponseJson(res, json);
   res.statusCode = status;
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify(data));
+  const req = (res as { req?: IncomingMessage }).req;
+  const accept = req?.headers['accept-encoding'];
+  if (
+    typeof accept === 'string' &&
+    accept.includes('gzip') &&
+    Buffer.byteLength(json, 'utf8') >= GZIP_MIN_BYTES &&
+    !res.getHeader('content-encoding')
+  ) {
+    res.setHeader('content-encoding', 'gzip');
+    res.setHeader('vary', 'Accept-Encoding');
+    res.end(gzipSync(Buffer.from(json, 'utf8'), { level: 4 }));
+    return;
+  }
+  res.end(json);
 }

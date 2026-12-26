@@ -217,6 +217,10 @@ function SessionMessagesContent({
   /** 实时卡片：右列每个卡片工具一个页签，页签内按调用历史切换实例（旧实例只读）。 */
   const allWidgetTabs = useMemo(() => sessionWidgetToolTabsOf(conv.widgets), [conv.widgets]);
   const [closedWidgetAt, setClosedWidgetAt] = useState<Record<string, number>>({});
+  const allWidgetTabsRef = useRef(allWidgetTabs);
+  useEffect(() => {
+    allWidgetTabsRef.current = allWidgetTabs;
+  }, [allWidgetTabs]);
   const widgetTabs = useMemo(
     () => allWidgetTabs.filter((tab) => closedWidgetAt[tab.key] === undefined || tab.latestAt > (closedWidgetAt[tab.key] ?? Infinity)),
     [allWidgetTabs, closedWidgetAt],
@@ -225,13 +229,13 @@ function SessionMessagesContent({
   const [activeWidgetKey, setActiveWidgetKey] = useState<string | null>(null);
   const [activeWidgetCallId, setActiveWidgetCallId] = useState<string | null>(null);
   const closeWidget = useCallback((key: string) => {
-    const tab = allWidgetTabs.find((t) => t.key === key);
+    const tab = allWidgetTabsRef.current.find((t) => t.key === key);
     setClosedWidgetAt((prev) => ({ ...prev, [key]: tab?.latestAt ?? 0 }));
     setActiveWidgetKey((prev) => (prev === key ? null : prev));
     setActiveWidgetCallId((prev) => (prev && tab?.history.some((h) => h.callId === prev) ? null : prev));
-  }, [allWidgetTabs]);
+  }, []);
   const openWidget = useCallback((callId: string) => {
-    const tab = allWidgetTabs.find((t) => t.history.some((h) => h.callId === callId));
+    const tab = allWidgetTabsRef.current.find((t) => t.history.some((h) => h.callId === callId));
     if (!tab) return;
     setClosedWidgetAt((prev) => {
       if (!(tab.key in prev)) return prev;
@@ -243,7 +247,7 @@ function SessionMessagesContent({
     setActiveWidgetCallId(callId === tab.latest.callId ? null : callId);
     setSideTab('widgets');
     setActivityOpen(true);
-  }, [allWidgetTabs]);
+  }, []);
   const selectWidgetTab = useCallback((key: string) => {
     setActiveWidgetKey(key);
     setActiveWidgetCallId(null);

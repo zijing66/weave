@@ -50,6 +50,8 @@ export interface DataFrame {
   payload?: unknown;
   /** 失效域限定的项目路径（assets/toolkit 等按项目划分的域）。 */
   projectPath?: string;
+  /** 进行中的中间态通知：只刷新进度面，不触发整域重拉。 */
+  progress?: boolean;
 }
 
 export class DataBus {

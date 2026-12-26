@@ -39,8 +39,11 @@ export async function handleSessionBlockingRoutes(
     const out: Array<{ at: string; question: string; answer: string }> = [];
     const src = latestHarnessOf(deps, sessionId);
     const spec = src ? blockingPromptFor(src) : null;
-    if (spec?.parseAnswers && deps.hookEvents) {
-      for (const row of deps.hookEvents.listBySession(sessionId, ANSWER_SCAN_WINDOW)) {
+    if (spec?.parseAnswers && (deps.dbReads || deps.hookEvents)) {
+      const rows = deps.dbReads
+        ? await deps.dbReads.listByTools(sessionId, spec.blockingTools, null, ANSWER_SCAN_WINDOW)
+        : deps.hookEvents!.listByTools(sessionId, spec.blockingTools, null, ANSWER_SCAN_WINDOW);
+      for (const row of rows.reverse()) {
         let parsed0: { eventType?: unknown; toolName?: unknown; toolResponse?: unknown };
         try {
           parsed0 = JSON.parse(row.payload) as typeof parsed0;

@@ -103,11 +103,37 @@ export class ArchitectureAnalysisCache {
       );
   }
 
+  cachedTotalBytes(): number | null {
+    try {
+      const row = this.db
+        .prepare("SELECT value FROM architecture_meta WHERE key = 'analysis_cache_bytes'")
+        .get() as { value?: string } | undefined;
+      if (row?.value === undefined) return null;
+      const total = Number(row.value);
+      return Number.isFinite(total) ? total : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeTotalBytes(total: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO architecture_meta (key, value) VALUES ('analysis_cache_bytes', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(String(Math.max(0, Math.round(total))));
+  }
+
   totalBytes(): number {
+    const cached = this.cachedTotalBytes();
+    if (cached !== null) return cached;
     const row = this.db.prepare('SELECT COALESCE(SUM(payload_bytes), 0) AS total FROM analysis_cache').get() as {
       total?: number;
     };
-    return Number(row?.total ?? 0);
+    const total = Number(row?.total ?? 0);
+    this.writeTotalBytes(total);
+    return total;
   }
 
   prune(maxBytes: number): number {
@@ -124,6 +150,7 @@ export class ArchitectureAnalysisCache {
       total -= Number(row.payload_bytes);
       removed += 1;
     }
+    this.writeTotalBytes(total);
     return removed;
   }
 }

@@ -91,7 +91,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(10);
+      expect(version.user_version).toBe(11);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];
@@ -181,6 +181,15 @@ describe('architecture settings and persistence', () => {
         }, JSON.stringify({ payload: id.repeat(100) }));
       }
       expect(cache.totalBytes()).toBeGreaterThan(150);
+      const beforeAdd = cache.cachedTotalBytes();
+      cache.set('d'.repeat(64), {
+        contentHash: 'b'.repeat(64),
+        providerId: 'p',
+        providerVersion: '1',
+        configHash: 'c',
+        language: 'typescript',
+      }, JSON.stringify({ payload: 'd'.repeat(100) }));
+      expect(cache.cachedTotalBytes()).toBeGreaterThan(beforeAdd ?? 0);
       expect(cache.prune(120)).toBeGreaterThan(0);
       expect(cache.totalBytes()).toBeLessThanOrEqual(120);
     } finally {

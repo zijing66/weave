@@ -426,14 +426,18 @@ async function handleRequest(
         sendJson(res, 400, { error: 'types required' });
         return;
       }
-      const rows = deps.hookEvents.listBySession(sessionId, 1, undefined, types);
-      sendJson(res, 200, { watermark: rows[0]?.id ?? null });
+      const meta = deps.dbReads
+        ? await deps.dbReads.latestBySession(sessionId, types)
+        : deps.hookEvents.latestMetaBySession(sessionId, types);
+      sendJson(res, 200, { watermark: meta?.id ?? null });
       return;
     }
     // sessionId 过滤语义（任务视图按会话画事件链）：projectId 仅作鉴权锚点——
     // 会话可能采集到跨项目事件，双条件过滤会丢事件。
     if (sessionId) {
-      const events = deps.hookEvents.listBySession(sessionId, limit ?? 300, beforeId, types, afterId);
+      const events = deps.dbReads
+        ? await deps.dbReads.listBySession(sessionId, limit ?? 300, beforeId, types, afterId)
+        : deps.hookEvents.listBySession(sessionId, limit ?? 300, beforeId, types, afterId);
       // 消息随附图（对话气泡缩略图）：挂在开轮事件上，逐行带回。
       let images = deps.uploads?.imagesBySession(sessionId);
       // 终端里粘的图只在转录里（hook 只有 `[Image #N]` 占位）：缺图就补采一次。
