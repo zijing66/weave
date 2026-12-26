@@ -163,6 +163,64 @@ export function pathInToken(tok: string): PathHit | null {
 /** 伪协议前缀（a 组件据它分流到 openSessionPath）。 */
 export const WEAVE_PATH_SCHEME = 'weave-path:';
 
+function weavePathUrl(sessionId: string, path: string, line: number | null): string {
+  return `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(path)}${line != null ? `&line=${line}` : ''}`;
+}
+
+/** markdown 链接 / wiki 目标 → 路径（外链、锚点、普通链接文字返回 null）。
+ *  相对路径、绝对路径、`file://`、`%20` 编码与 `#L10` 行号都收；明确写在链接
+ *  里的单段文件名（`README.md`）也认。 */
+export function linkPathOf(raw: string): { path: string; line: number | null } | null {
+  let value = raw.trim();
+  if (!value || value.startsWith('#')) return null;
+  let hashLine: number | null = null;
+  if (/^file:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      value = decodeURIComponent(u.pathname);
+      if (/^\/[A-Za-z]:\//.test(value)) value = value.slice(1);
+      else if (u.host) value = `//${u.host}${value}`;
+      const m = /^#L?(\d+)(?:[-–]L?\d+)?(?:C\d+)?$/i.exec(u.hash);
+      if (m) hashLine = Number(m[1]);
+    } catch {
+      return null;
+    }
+  } else {
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) && !/^[A-Za-z]:[\\/]/.test(value)) return null;
+    const hashAt = value.indexOf('#');
+    if (hashAt >= 0) {
+      const hash = value.slice(hashAt + 1);
+      value = value.slice(0, hashAt);
+      const m = /^L?(\d+)(?:[-–]L?\d+)?(?:C\d+)?$/i.exec(hash);
+      if (m) hashLine = Number(m[1]);
+    }
+    const queryAt = value.indexOf('?');
+    if (queryAt >= 0) value = value.slice(0, queryAt);
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // 非法百分号序列按原文判
+    }
+  }
+  value = value.trim();
+  if (!value || /[\t\r\n]/.test(value)) return null;
+  // 解码后带空格的路径（`MCP%20UI...`）：先按占位符走同一形状判据（pathInToken
+  // 遇空格会右截成前缀，必须先替换）；长度一一对应，路径本体从原值切片。
+  if (value.includes(' ')) {
+    const relaxed = pathInToken(value.replace(/ /g, '~'));
+    if (relaxed) return { path: value.slice(0, relaxed.path.length), line: relaxed.line ?? hashLine };
+    return null;
+  }
+  const hit = pathInToken(value);
+  if (hit) return { path: value.slice(0, hit.path.length), line: hit.line ?? hashLine };
+  const segs = value.split(/[\\/]/).filter(Boolean);
+  if (segs.length === 1 && !STRONG_RE.test(value) && !isUrlShaped(segs[0]!) && FILE_SEG_RE.test(segs[0]!)) {
+    const ext = segs[0]!.slice(segs[0]!.lastIndexOf('.') + 1).toLowerCase();
+    if (KNOWN_EXT.has(ext)) return { path: value, line: hashLine };
+  }
+  return null;
+}
+
 /**
  * 气泡正文里是否识别得到路径（富预览开关只给带路径的气泡出图标）。
  * **判据与渲染同一条管线**（remarkPaths 变换后数 weave-path: link）——图标
@@ -212,39 +270,90 @@ export function remarkPaths(sessionId: string): () => (tree: unknown) => void {
     if (!node || !Array.isArray(node.children)) return;
     const out: MdNode[] = [];
     let changed = false;
+    const pushBare = (value: string): boolean => {
+      TOKEN_RE.lastIndex = 0;
+      let last = 0;
+      let any = false;
+      for (const m of value.matchAll(TOKEN_RE)) {
+        const hit = pathInToken(m[0]);
+        if (!hit) continue;
+        const idx = m.index ?? 0;
+        if (idx > last) out.push({ type: 'text', value: value.slice(last, idx) });
+        if (hit.lead) out.push({ type: 'text', value: hit.lead });
+        out.push({
+          type: 'link',
+          url: weavePathUrl(sessionId, hit.path, hit.line),
+          children: [{ type: 'text', value: hit.path }],
+        });
+        if (hit.tail) out.push({ type: 'text', value: hit.tail });
+        last = idx + m[0].length;
+        any = true;
+      }
+      if (any) {
+        if (last < value.length) out.push({ type: 'text', value: value.slice(last) });
+        return true;
+      }
+      return false;
+    };
     for (const child of node.children) {
       if (child.type === 'text' && typeof child.value === 'string') {
         const value = child.value;
-        TOKEN_RE.lastIndex = 0;
         let last = 0;
         let any = false;
-        for (const m of value.matchAll(TOKEN_RE)) {
-          const hit = pathInToken(m[0]);
-          if (!hit) continue;
+        for (const m of value.matchAll(/\[\[([^\[\]\n]+)\]\]/g)) {
           const idx = m.index ?? 0;
-          if (idx > last) out.push({ type: 'text', value: value.slice(last, idx) });
-          if (hit.lead) out.push({ type: 'text', value: hit.lead });
+          if (idx > 0 && value[idx - 1] === '!') continue;
+          const inner = m[1]!;
+          const pipe = inner.indexOf('|');
+          const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+          const ref = linkPathOf(target);
+          if (!ref) continue;
+          const before = value.slice(last, idx);
+          if (before && !pushBare(before)) out.push({ type: 'text', value: before });
           out.push({
             type: 'link',
-            url: `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(hit.path)}${hit.line != null ? `&line=${hit.line}` : ''}`,
-            children: [{ type: 'text', value: hit.path }],
+            url: weavePathUrl(sessionId, ref.path, ref.line),
+            children: [{ type: 'text', value: m[0] }],
           });
-          if (hit.tail) out.push({ type: 'text', value: hit.tail });
           last = idx + m[0].length;
           any = true;
         }
         if (any) {
-          if (last < value.length) out.push({ type: 'text', value: value.slice(last) });
+          const rest = value.slice(last);
+          if (rest && !pushBare(rest)) out.push({ type: 'text', value: rest });
           changed = true;
           continue;
         }
+        if (pushBare(value)) {
+          changed = true;
+          continue;
+        }
+      }
+      // 标准 markdown 链接指向文件路径时也接入路径管线：md 态保原文，
+      // rich 态出 chip；外链 / 锚点 / 非路径文字保持普通链接。
+      if (child.type === 'link') {
+        const url = typeof child.url === 'string' ? child.url : '';
+        if (!url.startsWith(WEAVE_PATH_SCHEME)) {
+          const ref = linkPathOf(url);
+          if (ref) {
+            out.push({
+              type: 'link',
+              url: weavePathUrl(sessionId, ref.path, ref.line),
+              children: child.children?.length ? child.children : [{ type: 'text', value: ref.path }],
+            });
+            changed = true;
+            continue;
+          }
+        }
+        out.push(child);
+        continue;
       }
       // 行内 code **整体就是一个路径**时（模型写路径习惯加反引号）也换 chip；
       // 带空格/不像路径的照旧原样。
       if (child.type === 'inlineCode' && typeof child.value === 'string' && isWholePathLike(child.value)) {
         out.push({
           type: 'link',
-          url: `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(child.value)}`,
+          url: weavePathUrl(sessionId, child.value, null),
           children: [{ type: 'text', value: child.value }],
         });
         changed = true;
@@ -259,7 +368,7 @@ export function remarkPaths(sessionId: string): () => (tree: unknown) => void {
           type: 'paragraph',
           children: [{
             type: 'link',
-            url: `${WEAVE_PATH_SCHEME}${encodeURIComponent(sessionId)}?p=${encodeURIComponent(p)}`,
+            url: weavePathUrl(sessionId, p, null),
             children: [{ type: 'text', value: p }],
           }],
         });

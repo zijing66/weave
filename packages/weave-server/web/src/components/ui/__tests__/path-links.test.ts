@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasPathLike, pathInToken, remarkPaths } from '../path-links';
+import { hasPathLike, linkPathOf, pathInToken, remarkPaths } from '../path-links';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
@@ -146,5 +146,56 @@ describe('hasPathLike', () => {
       expect(hasPathLike(md), md).toBe(want);
       expect(chipCount(md) > 0, md).toBe(want);
     }
+  });
+});
+
+describe('markdown 链接 / wiki 链接映射路径', () => {
+  it('linkPathOf 识别相对/绝对/编码/file 路径与外链边界', () => {
+    expect(linkPathOf('projects/vxdock-dev/文档整理/盘点清单-2026-12-26.md')).toEqual({
+      path: 'projects/vxdock-dev/文档整理/盘点清单-2026-12-26.md',
+      line: null,
+    });
+    expect(linkPathOf('projects/vxdock-dev/MCP%20UI交互卡片评估/方案.md')).toEqual({
+      path: 'projects/vxdock-dev/MCP UI交互卡片评估/方案.md',
+      line: null,
+    });
+    expect(linkPathOf('file:///D:/GitRepo/avic/.weave/previews/g6test-live.png')).toEqual({
+      path: 'D:/GitRepo/avic/.weave/previews/g6test-live.png',
+      line: null,
+    });
+    expect(linkPathOf('docs/a.md#L10')).toEqual({ path: 'docs/a.md', line: 10 });
+    expect(linkPathOf('D:\\GitRepo\\formal-tech\\x.md')).toEqual({
+      path: 'D:\\GitRepo\\formal-tech\\x.md',
+      line: null,
+    });
+    expect(linkPathOf('README.md')).toEqual({ path: 'README.md', line: null });
+    expect(linkPathOf('https://example.com/a')).toBeNull();
+    expect(linkPathOf('url')).toBeNull();
+    expect(linkPathOf('#section')).toBeNull();
+    expect(linkPathOf('weave-vitest-under-load')).toBeNull();
+  });
+
+  it('hasPathLike 同口径认 markdown 链接与 wiki 链接', () => {
+    expect(hasPathLike('见 [盘点清单](projects/vxdock-dev/文档整理/盘点清单-2026-12-26.md)。')).toBe(true);
+    expect(hasPathLike('见 [设计](projects/vxdock-dev/MCP%20UI交互卡片评估/方案.md)。')).toBe(true);
+    expect(hasPathLike('见 [[docs/RULES.md]] 与 [[docs/AGENTS.md|代理]]。')).toBe(true);
+    expect(hasPathLike('见 [外链](https://example.com/a)。')).toBe(false);
+    expect(hasPathLike('记忆链接 [[weave-vitest-under-load]]。')).toBe(false);
+  });
+
+  it('remarkPaths 把链接节点 / wiki 文本转成 weave-path 链接', () => {
+    const proc = unified().use(remarkParse).use(remarkPaths('s'));
+    const tree = proc.runSync(
+      proc.parse('见 [盘点清单](projects/a%20b/x.md#L10) 与 [[docs/RULES.md|规则]]，外链 [官网](https://a.b)。'),
+    ) as { children?: Array<{ children?: Array<{ type: string; url?: string }> }> };
+    const urls = (tree.children ?? [])
+      .flatMap((p) => p.children ?? [])
+      .map((n) => n.url)
+      .filter((u): u is string => typeof u === 'string');
+    expect(urls).toEqual([
+      'weave-path:s?p=projects%2Fa%20b%2Fx.md&line=10',
+      'weave-path:s?p=docs%2FRULES.md',
+      'https://a.b',
+    ]);
   });
 });
