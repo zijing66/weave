@@ -137,6 +137,7 @@ export class MetricsSampler {
   private systemHistory: SystemHistoryPoint[] = [];
   private systemDirty = false;
   private lastSystemPersistAt = 0;
+  private lastSentSystemAt = '';
   /** 整机 CPU 差分基线（/proc/stat 累计 jiffies / Windows 一次读两拍）。 */
   private prevSystemCpu: { idle: number; total: number } | null = null;
   private readonly platform: NodeJS.Platform;
@@ -184,15 +185,22 @@ export class MetricsSampler {
 
   /** 首连（SseHub onAttach）与手动刷新共用：全量快照一帧（systemHistory 带 24h 全量）。 */
   attach(): void {
-    this.deps.bus.emit({ kind: 'metrics.snapshot', at: new Date().toISOString(), snapshot: this.snapshot() });
+    const snap = this.snapshot();
+    this.lastSentSystemAt = snap.systemHistory[snap.systemHistory.length - 1]?.at ?? '';
+    this.deps.bus.emit({ kind: 'metrics.snapshot', at: new Date().toISOString(), snapshot: snap });
   }
 
-  /** 增量拍：只由 sampleDaemon 发（system/agents 异步采完随下一拍带走，不另发一帧）。
-   *  systemHistory 只带近 1h（窗口裁剪是读方既有逻辑，1h 是图窗可选档）。 */
+  /** 增量拍：只由 sampleDaemon 发（system/agents 异步采完随下一拍带走，不另发一帧）；
+   *  systemHistory 只带上次发送之后的新点——首连 attach 给全量，断流靠 SseHub 重放/gap 刷新。 */
   private emitIncremental(): void {
     const snap = this.snapshot();
-    const cutoff = Date.now() - 3_600_000;
-    snap.systemHistory = snap.systemHistory.filter((p) => Date.parse(`${p.at}Z`) >= cutoff);
+    const fresh = snap.systemHistory.filter((p) => p.at > this.lastSentSystemAt);
+    if (fresh.length > 0) {
+      this.lastSentSystemAt = fresh[fresh.length - 1]!.at;
+      snap.systemHistory = fresh;
+    } else {
+      snap.systemHistory = [];
+    }
     this.deps.bus.emit({ kind: 'metrics.snapshot', at: new Date().toISOString(), snapshot: snap });
   }
 

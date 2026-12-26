@@ -490,9 +490,19 @@ export function withWidgets(
     chosen.set(key, { index: at, atMs, attach });
   }
   const ordered = [...chosen.values()].sort((a, b) => a.atMs - b.atMs);
+  const sig = JSON.stringify(ordered.map((item) => [item.index, item.attach]));
   for (const item of ordered) {
     const target = out[item.index]!;
-    out[item.index] = { ...target, widgets: [...(target.widgets ?? []), item.attach] };
+    const hit = widgetCache.get(target);
+    if (hit && hit.sig === sig) {
+      out[item.index] = hit.out;
+      continue;
+    }
+    const next = { ...target, widgets: [...(target.widgets ?? []), item.attach] };
+    widgetCache.set(target, { sig, out: next });
+    out[item.index] = next;
   }
   return out;
 }
+
+const widgetCache = new WeakMap<ConvEntry, { sig: string; out: ConvEntry }>();

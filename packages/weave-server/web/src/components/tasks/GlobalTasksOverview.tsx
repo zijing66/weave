@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { Combobox } from '@/components/ui/combobox';
@@ -61,7 +61,7 @@ export function globalOverviewRows(
  * 落地、`useFlipRows` 滑动动画），跨项目混排不分组——服务端列表恒 created_at
  * 倒序，活动序是前端层的事；过滤条件换批则立即采用新序，不做增量合并。
  */
-export function GlobalTasksOverview({
+export const GlobalTasksOverview = memo(function GlobalTasksOverview({
   projects,
   onOpenSession,
 }: {
@@ -317,4 +317,4 @@ export function GlobalTasksOverview({
       )}
     </div>
   );
-}
+});

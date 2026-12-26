@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
@@ -83,6 +83,211 @@ function ConvRecapStrip({
     </div>
   );
 }
+
+const sameStringMap = (
+  a: ReadonlyMap<string, string> | undefined,
+  b: ReadonlyMap<string, string> | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k) !== v) return false;
+  return true;
+};
+
+type ConvUnit = ReturnType<typeof convUnits>[number];
+
+const sameUnit = (a: ConvUnit, b: ConvUnit): boolean => {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'rewind') return b.kind === 'rewind' && a.key === b.key && a.count === b.count;
+  if (a.kind === 'entry') return b.kind === 'entry' && a.entry === b.entry;
+  if (b.kind !== 'group') return false;
+  const ga = a.group;
+  const gb = b.group;
+  return (
+    ga.key === gb.key &&
+    ga.at === gb.at &&
+    ga.agentId === gb.agentId &&
+    ga.agentType === gb.agentType &&
+    ga.segs.length === gb.segs.length &&
+    ga.segs.every((seg, i) => seg === gb.segs[i])
+  );
+};
+
+/** 单个渲染单元（含 ConvRowGate）：会话外状态（状态总线/面板）刷新整棵树时，
+ *  未变单元在这里直接跳过，不再逐个重跑行门与气泡渲染。 */
+const ConvUnitRow = memo(
+  function ConvUnitRow({
+    unit,
+    eager,
+    sessionId,
+    projectId,
+    harness,
+    selecting,
+    picked,
+    coarse,
+    isOpen,
+    toggleOpen,
+    rowProps,
+    groupPickedCount,
+    groupAllPicked,
+    toggleGroup,
+    togglePick,
+    commandInfoOf,
+    setLightbox,
+    fb,
+    refreshMessages,
+    agentNames,
+    agentModels,
+    rootRef,
+    onOpenWidget,
+  }: {
+    unit: ConvUnit;
+    eager: boolean;
+    sessionId: string;
+    projectId: number;
+    harness: string;
+    selecting: boolean;
+    picked: ReadonlySet<string>;
+    coarse: boolean;
+    isOpen: (key: string) => boolean;
+    toggleOpen: (key: string) => void;
+    rowProps: (key: string) => React.HTMLAttributes<HTMLDivElement>;
+    groupPickedCount: (segs: readonly ConvEntry[]) => number;
+    groupAllPicked: (segs: readonly ConvEntry[]) => boolean;
+    toggleGroup: (segs: readonly ConvEntry[]) => void;
+    togglePick: (key: string) => void;
+    commandInfoOf: (sigil: CmdSigil, name: string) => CmdInfo | undefined;
+    setLightbox: (file: UploadFile | null) => void;
+    fb: ActionFeedback;
+    refreshMessages: () => Promise<void>;
+    agentNames?: ReadonlyMap<string, string>;
+    agentModels?: ReadonlyMap<string, string>;
+    rootRef: RefObject<HTMLDivElement | null>;
+    onOpenWidget?: (key: string) => void;
+  }) {
+    const t = useT();
+    if (unit.kind === 'rewind') {
+      return (
+        <div className="flex items-center gap-2 py-1 text-10 text-red-300/80">
+          <span className="h-px flex-1 border-t border-dashed border-red-500/40" />
+          <span className="shrink-0">{t('tasks.convRewindPoint', { n: unit.count })}</span>
+          <span className="h-px flex-1 border-t border-dashed border-red-500/40" />
+        </div>
+      );
+    }
+    if (unit.kind === 'group') {
+      const g = unit.group;
+      return (
+        <ConvRowGate key={g.key} bodyText={null} eager={eager} rootRef={rootRef}>
+          {({ rowRef, active }) => (
+            <div ref={rowRef} data-conv-anchor={g.key} className="weave-conv-row group/stack">
+              <NarrationStack
+                group={g}
+                sessionId={sessionId}
+                active={active}
+                selecting={selecting}
+                coarse={coarse}
+                isOpen={isOpen}
+                toggleOpen={toggleOpen}
+                pickedCount={groupPickedCount(g.segs)}
+                allPicked={groupAllPicked(g.segs)}
+                segPickedKeys={picked}
+                onToggleSeg={togglePick}
+                onToggleGroup={() => toggleGroup(g.segs)}
+                bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
+                agentNames={agentNames}
+                agentModels={agentModels}
+              />
+            </div>
+          )}
+        </ConvRowGate>
+      );
+    }
+    const m = unit.entry;
+    if (m.role === 'compaction') {
+      return (
+        <div className="weave-conv-row flex items-center gap-2 py-1 text-10 text-neutral-600">
+          <span className="h-px flex-1 bg-edge/[0.08]" />
+          <span className="shrink-0">
+            {t('hooks.mindmap.compactTag')} · {formatStamp(m.at)}
+          </span>
+          <span className="h-px flex-1 bg-edge/[0.08]" />
+        </div>
+      );
+    }
+    if (m.role === 'assistant') {
+      return (
+        <ConvAssistantBubble
+          entry={m}
+          sessionId={sessionId}
+          eager={eager}
+          rootRef={rootRef}
+          selecting={selecting}
+          picked={picked}
+          isOpen={isOpen}
+          toggleOpen={toggleOpen}
+          rowProps={rowProps}
+          agentName={m.agentId ? agentNames?.get(m.agentId) : undefined}
+          agentModel={m.agentId ? agentModels?.get(m.agentId) : undefined}
+          harness={harness}
+          projectId={projectId}
+          onOpenWidget={onOpenWidget}
+        />
+      );
+    }
+    return (
+      <ConvUserBubble
+        entry={m}
+        sessionId={sessionId}
+        eager={eager}
+        rootRef={rootRef}
+        selecting={selecting}
+        picked={picked}
+        isOpen={isOpen}
+        toggleOpen={toggleOpen}
+        rowProps={rowProps}
+        commandInfoOf={commandInfoOf}
+        setLightbox={setLightbox}
+        fb={fb}
+        refreshMessages={refreshMessages}
+      />
+    );
+  },
+  (a, b) => {
+    if (!sameUnit(a.unit, b.unit)) return false;
+    if (
+      a.eager !== b.eager ||
+      a.sessionId !== b.sessionId ||
+      a.projectId !== b.projectId ||
+      a.harness !== b.harness ||
+      a.selecting !== b.selecting ||
+      a.coarse !== b.coarse ||
+      a.toggleOpen !== b.toggleOpen ||
+      a.rowProps !== b.rowProps ||
+      a.toggleGroup !== b.toggleGroup ||
+      a.togglePick !== b.togglePick ||
+      a.commandInfoOf !== b.commandInfoOf ||
+      a.setLightbox !== b.setLightbox ||
+      a.fb !== b.fb ||
+      a.refreshMessages !== b.refreshMessages ||
+      a.rootRef !== b.rootRef ||
+      a.onOpenWidget !== b.onOpenWidget ||
+      !sameStringMap(a.agentNames, b.agentNames) ||
+      !sameStringMap(a.agentModels, b.agentModels) ||
+      a.groupPickedCount !== b.groupPickedCount ||
+      a.groupAllPicked !== b.groupAllPicked ||
+      (a.selecting && a.picked !== b.picked)
+    )
+      return false;
+    const key =
+      a.unit.kind === 'entry'
+        ? a.unit.entry.key
+        : a.unit.kind === 'group'
+          ? a.unit.group.key
+          : a.unit.key;
+    return a.isOpen(key) === b.isOpen(key);
+  },
+);
 
 export function ConvThreadView({
   embedded,
@@ -358,95 +563,38 @@ export function ConvThreadView({
               </p>
             )}
             {convUnitsList.map((unit, ui) => {
-              const eager = ui >= eagerFrom;
-              if (unit.kind === 'rewind') {
-                // 回退点：以上被退掉、以下从新分支继续（不是谁说的话，不参与勾选）
-                return (
-                  <div key={unit.key} className="flex items-center gap-2 py-1 text-10 text-red-300/80">
-                    <span className="h-px flex-1 border-t border-dashed border-red-500/40" />
-                    <span className="shrink-0">{t('tasks.convRewindPoint', { n: unit.count })}</span>
-                    <span className="h-px flex-1 border-t border-dashed border-red-500/40" />
-                  </div>
-                );
-              }
-              if (unit.kind === 'group') {
-                const g = unit.group;
-                return (
-                  <ConvRowGate key={g.key} bodyText={null} eager={eager} rootRef={threadRef}>
-                    {({ rowRef, active }) => (
-                      <div ref={rowRef} data-conv-anchor={g.key} className="weave-conv-row group/stack">
-                        <NarrationStack
-                          group={g}
-                          sessionId={sessionId}
-                          active={active}
-                          selecting={selecting}
-                          coarse={coarse}
-                          isOpen={isOpen}
-                          toggleOpen={toggleOpen}
-                          pickedCount={groupPickedCount(g.segs)}
-                          allPicked={groupAllPicked(g.segs)}
-                          segPickedKeys={picked}
-                          onToggleSeg={togglePick}
-                          onToggleGroup={() => toggleGroup(g.segs)}
-                          bubbleGestures={rowProps(g.segs[Math.max(0, g.segs.length - 1)]!.key)}
-                          agentNames={agentNames}
-                          agentModels={agentModels}
-                        />
-                      </div>
-                    )}
-                  </ConvRowGate>
-                );
-              }
-              const m = unit.entry;
-              if (m.role === 'compaction') {
-                // 压缩分隔：不是谁说的话，只标上下文在这里断过一次（不参与勾选）
-                return (
-                  <div key={m.key} className="weave-conv-row flex items-center gap-2 py-1 text-10 text-neutral-600">
-                    <span className="h-px flex-1 bg-edge/[0.08]" />
-                    <span className="shrink-0">
-                      {t('hooks.mindmap.compactTag')} · {formatStamp(m.at)}
-                    </span>
-                    <span className="h-px flex-1 bg-edge/[0.08]" />
-                  </div>
-                );
-              }
-              if (m.role === 'assistant') {
-                return (
-                  <ConvAssistantBubble
-                    key={m.key}
-                    entry={m}
-                    sessionId={sessionId}
-                    eager={eager}
-                    rootRef={threadRef}
-                    selecting={selecting}
-                    picked={picked}
-                    isOpen={isOpen}
-                    toggleOpen={toggleOpen}
-                    rowProps={rowProps}
-                    agentName={m.agentId ? agentNames?.get(m.agentId) : undefined}
-                    agentModel={m.agentId ? agentModels?.get(m.agentId) : undefined}
-                    harness={harness}
-                    projectId={projectId}
-                    onOpenWidget={onOpenWidget}
-                  />
-                );
-              }
+              const key =
+                unit.kind === 'entry'
+                  ? unit.entry.key
+                  : unit.kind === 'group'
+                    ? unit.group.key
+                    : unit.key;
               return (
-                <ConvUserBubble
-                  key={m.key}
-                  entry={m}
+                <ConvUnitRow
+                  key={key}
+                  unit={unit}
+                  eager={ui >= eagerFrom}
                   sessionId={sessionId}
-                  eager={eager}
-                  rootRef={threadRef}
+                  projectId={projectId}
+                  harness={harness}
                   selecting={selecting}
                   picked={picked}
+                  coarse={coarse}
                   isOpen={isOpen}
                   toggleOpen={toggleOpen}
                   rowProps={rowProps}
+                  groupPickedCount={groupPickedCount}
+                  groupAllPicked={groupAllPicked}
+                  toggleGroup={toggleGroup}
+                  togglePick={togglePick}
                   commandInfoOf={commandInfoOf}
                   setLightbox={setLightbox}
                   fb={fb}
                   refreshMessages={refreshMessages}
+                  agentNames={agentNames}
+                  agentModels={agentModels}
+                  rootRef={threadRef}
+                  onOpenWidget={onOpenWidget}
                 />
               );
             })}

@@ -29,7 +29,7 @@ import { ShareDialog } from './ShareDialog';
 import { WatchPicker } from './WatchPicker';
 import { QuestionAnswer } from './QuestionAnswer';
 import type { SessionStatus } from './session-status';
-import { byActivity, groupByTerminal } from './session-list-model';
+import { byActivity, groupByTerminal, lastSeenLabel, remainingLabel, remainingMsOf } from './session-list-model';
 import {
   useActivityOrder,
   useDraftSessionIds,
@@ -355,6 +355,33 @@ export function SessionList({
     else rowEls.current.delete(sessionId);
   };
 
+  /** 行内回调走最新引用：SessionRowCard 按语义 props memo，未变行跳过重渲染；
+   *  闭包即使来自旧渲染也调得到最新 handler/状态，不吃旧值。 */
+  const latestRef = useRef({
+    onSelect,
+    onRename,
+    onDropDispatch,
+    onOpenTerminal,
+    onClosePane,
+    onSetAnswerFor,
+    onDelete,
+    startRename,
+    commitRename,
+    copyId,
+  });
+  latestRef.current = {
+    onSelect,
+    onRename,
+    onDropDispatch,
+    onOpenTerminal,
+    onClosePane,
+    onSetAnswerFor,
+    onDelete,
+    startRename,
+    commitRename,
+    copyId,
+  };
+
   const renderRow = (s: SessionRow, archived = false) => (
     <SessionRowCard
       row={s}
@@ -377,27 +404,28 @@ export function SessionList({
       deleteState={deleteStateOf?.(s.sessionId) ?? 'idle'}
       question={questionOf?.(s.sessionId)}
       draftUnsent={draftIds.has(s.sessionId)}
-      now={now}
+      lastSeenText={lastSeenLabel(t, s.lastSeenAt, now)}
+      remainingText={s.autoDeleteAt ? remainingLabel(t, remainingMsOf(s, now)) : null}
       webMode={webMode}
       modelCatalog={modelCatalog}
       inputRef={inputRef}
       shareMenuOpen={shareMenuId === s.sessionId}
-      onSelect={() => onSelect(s.sessionId)}
-      onRenameStart={() => startRename(s)}
+      onSelect={() => latestRef.current.onSelect(s.sessionId)}
+      onRenameStart={() => latestRef.current.startRename(s)}
       onRenameDraftChange={setDraft}
-      onRenameCommit={commitRename}
+      onRenameCommit={() => latestRef.current.commitRename()}
       onRenameCancel={() => setEditingId(null)}
-      onCopyId={() => copyId(s.sessionId)}
+      onCopyId={() => latestRef.current.copyId(s.sessionId)}
       onDropHover={(active) => {
         if (active) setDroppingId(s.sessionId);
         else setDroppingId((prev) => (prev === s.sessionId ? null : prev));
       }}
-      onDropDispatch={(dispatchId) => onDropDispatch(dispatchId, s.sessionId)}
-      onOpenTerminal={() => onOpenTerminal(s.sessionId)}
-      onClosePane={() => onClosePane(s.sessionId)}
-      onAnswerOpen={() => onSetAnswerFor(s.sessionId)}
+      onDropDispatch={(dispatchId) => latestRef.current.onDropDispatch(dispatchId, s.sessionId)}
+      onOpenTerminal={() => latestRef.current.onOpenTerminal(s.sessionId)}
+      onClosePane={() => latestRef.current.onClosePane(s.sessionId)}
+      onAnswerOpen={() => latestRef.current.onSetAnswerFor(s.sessionId)}
       onWatchOpen={() => setWatchPickerFor(s.sessionId)}
-      onDelete={() => onDelete(s.sessionId)}
+      onDelete={() => latestRef.current.onDelete(s.sessionId)}
       onShareMenuToggle={() => setShareMenuId((cur) => (cur === s.sessionId ? null : s.sessionId))}
       onShareManage={() => {
         setShareMenuId(null);

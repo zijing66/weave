@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { memo, type RefObject } from 'react';
 import type { ModelAliasTarget } from '@weavecode/harness';
 import {
   AlertTriangle,
@@ -40,7 +40,7 @@ import {
 } from './session-status';
 import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
-import { lastSeenLabel, messageSignalOf, messageSignalTooltip, modelDisplayOf, remainingLabel, remainingMsOf } from './session-list-model';
+import { messageSignalOf, messageSignalTooltip, modelDisplayOf } from './session-list-model';
 import { SessionResourceChip, ShareBadgeMenu } from './session-row-extras';
 
 /** 行内动作按钮（常显示、20×20 正方形描边——与项目卡按钮同款视觉）。 */
@@ -49,7 +49,7 @@ const ACTION_BTN =
 
 /** 一行会话卡：分块内与散行共用同一份 JSX，位次容器由外层决定。
  *  `archived` = 已收纳区的行：整体灰色调（还在，但不常看）。 */
-export function SessionRowCard({
+function SessionRowCardInner({
   row: s,
   status,
   selected,
@@ -70,7 +70,8 @@ export function SessionRowCard({
   deleteState,
   question,
   draftUnsent,
-  now,
+  lastSeenText,
+  remainingText,
   webMode,
   modelCatalog,
   inputRef,
@@ -112,7 +113,8 @@ export function SessionRowCard({
   deleteState: ActionState;
   question: PendingQuestionEntry | undefined;
   draftUnsent: boolean;
-  now: number;
+  lastSeenText: string;
+  remainingText: string | null;
   webMode: boolean;
   modelCatalog: Record<string, ModelAliasTarget[]>;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -587,7 +589,7 @@ export function SessionRowCard({
                   ——按剩余量级走天/时/分三档，到点前给用户留个明白账。 */}
               {s.autoDeleteAt && (
                 <Badge className="shrink-0 bg-neutral-800/80 text-neutral-400">
-                  {remainingLabel(t, remainingMsOf(s, now))}
+                  {remainingText}
                 </Badge>
               )}
             </div>
@@ -599,7 +601,7 @@ export function SessionRowCard({
                 </span>
                 {/* 最后更新时刻（lastSeenAt = 最后一条 hook 事件），口径同全局总览会话行 */}
                 <span className="truncate text-10 text-neutral-500">
-                  {lastSeenLabel(t, s.lastSeenAt, now)}
+                  {lastSeenText}
                 </span>
               </span>
               <SessionResourceChip sessionId={s.sessionId} />
@@ -610,3 +612,35 @@ export function SessionRowCard({
     </Tooltip>
   );
 }
+
+export const SessionRowCard = memo(
+  SessionRowCardInner,
+  (a, b) =>
+    a.row === b.row &&
+    a.status === b.status &&
+    a.selected === b.selected &&
+    a.archived === b.archived &&
+    a.highlight === b.highlight &&
+    a.dropping === b.dropping &&
+    a.editing === b.editing &&
+    a.draft === b.draft &&
+    a.copied === b.copied &&
+    a.capability === b.capability &&
+    a.watch === b.watch &&
+    a.inflight === b.inflight &&
+    a.failedDeliveries === b.failedDeliveries &&
+    a.unread === b.unread &&
+    a.openTermState === b.openTermState &&
+    a.closePaneState === b.closePaneState &&
+    a.watchState === b.watchState &&
+    a.deleteState === b.deleteState &&
+    a.question === b.question &&
+    a.draftUnsent === b.draftUnsent &&
+    a.lastSeenText === b.lastSeenText &&
+    a.remainingText === b.remainingText &&
+    a.webMode === b.webMode &&
+    a.inputRef === b.inputRef &&
+    a.shareMenuOpen === b.shareMenuOpen &&
+    modelDisplayOf(a.row, a.row.harness ? (a.modelCatalog[a.row.harness] ?? []) : []) ===
+      modelDisplayOf(b.row, b.row.harness ? (b.modelCatalog[b.row.harness] ?? []) : []),
+);

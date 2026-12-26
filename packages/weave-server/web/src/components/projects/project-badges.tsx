@@ -5,7 +5,7 @@ import type { MessageKey } from '@/i18n/dict';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { HarnessIcon } from '@/components/tasks/HarnessIcon';
-import { useMetrics } from '@/hooks/use-metrics';
+import { useProjectMetrics } from '@/hooks/use-metrics';
 import { Loader2, Share2, TriangleAlert } from 'lucide-react';
 import { ResourceCapsule, fmtIo, fmtMem } from '@/components/ui/resource-capsule';
 import type { HarnessSessionCounts } from '@/components/tasks/session-status';
@@ -162,16 +162,7 @@ export function ProjectBadges({
 /** 项目卡资源徽标：本项目 Agent 进程的 CPU / 内存 / 磁盘 IO 合计（同一份 metrics
  *  帧切出，60s 粒度；无活实例也常驻，图标全灰、数值「—」占位）。 */
 export function ProjectResourceBadge({ projectId }: { projectId: number }) {
-  const metrics = useMetrics();
-  const agents = metrics?.agents.filter((a) => a.projectId === projectId) ?? [];
-  const active = agents.length > 0;
-  const cpu = agents.some((a) => a.cpuPercent !== undefined)
-    ? Math.round(agents.reduce((s, a) => s + (a.cpuPercent ?? 0), 0) * 10) / 10
-    : null;
-  const anyMem = agents.some((a) => a.memRssBytes !== undefined);
-  const mem = anyMem ? agents.reduce((s, a) => s + (a.memRssBytes ?? 0), 0) : null;
-  const anyIo = agents.some((a) => a.diskBytesPerSec !== undefined);
-  const io = anyIo ? Math.round(agents.reduce((s, a) => s + (a.diskBytesPerSec ?? 0), 0)) : null;
+  const { active, cpu, mem, io } = useProjectMetrics(projectId);
   return (
     <div className="flex min-w-0 justify-end px-2 pb-1">
       <ResourceCapsule

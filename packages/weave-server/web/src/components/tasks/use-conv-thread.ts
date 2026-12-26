@@ -248,7 +248,7 @@ export function useConvThread(deps: {
     }
     const coveredFrom = liveCoverageRef.current.from;
     if (coveredFrom !== null && oldestConvId >= coveredFrom) return;
-    const beforeId = coveredFrom ?? undefined;
+    const beforeId = coveredFrom ?? oldestLiveEventId(entries ?? []);
     const t = withTimeout(undefined, CONV_NETWORK_TIMEOUT_MS);
     let cancelled = false;
     void (async () => {
@@ -260,6 +260,7 @@ export function useConvThread(deps: {
           oldestConvId,
           beforeId,
           t.signal,
+          LIVE_PAGE,
         );
         if (cancelled || sessionRef.current !== sessionId) return;
         const live = liveEntriesOf(rows);
@@ -299,7 +300,7 @@ export function useConvThread(deps: {
     let cancelled = false;
     void (async () => {
       try {
-        const rows = await fetchLiveBefore(projectId, sessionId, beforeId, minAtMs, t.signal);
+        const rows = await fetchLiveBefore(projectId, sessionId, beforeId, minAtMs, t.signal, LIVE_PAGE);
         if (cancelled || sessionRef.current !== sessionId) return;
         const live = liveEntriesOf(rows);
         if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));

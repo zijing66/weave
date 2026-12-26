@@ -38,9 +38,20 @@ export function narrationKeyOf(seg: { at: string | null; text: string; uuid?: st
  * 键相同（uuid / 兜底键）= 同一段，后到覆盖（全量拉的字段更全，保留旧条目上
  * 的 cachedAt 等本地记账）。
  */
+function sameNarrationEntry(cur: ConvEntry, seg: NarrationSeg): boolean {
+  return (
+    cur.text === seg.text &&
+    cur.at === seg.at &&
+    cur.turnIndex === seg.turnIndex &&
+    cur.promptIndex === seg.promptIndex &&
+    JSON.stringify(cur.tokens ?? null) === JSON.stringify(seg.tokens ?? null)
+  );
+}
+
 export function insertNarrationSegs(
   entries: readonly ConvEntry[],
   segs: readonly NarrationSeg[],
+  reuse?: ReadonlyMap<string, ConvEntry>,
 ): ConvEntry[] {
   const out = [...entries];
   for (const seg of segs) {
@@ -59,12 +70,15 @@ export function insertNarrationSegs(
     };
     const i = out.findIndex((e) => e.key === key);
     if (i >= 0) {
-      out[i] = { ...out[i]!, ...entry };
+      const cur = out[i]!;
+      if (!sameNarrationEntry(cur, seg)) out[i] = { ...cur, ...entry };
       continue;
     }
+    const prev = reuse?.get(key);
+    const next = prev ? (sameNarrationEntry(prev, seg) ? prev : { ...prev, ...entry }) : entry;
     const idx = out.findIndex((e) => e.at > at0 || (e.at === at0 && e.role !== 'assistant'));
-    if (idx < 0) out.push(entry);
-    else out.splice(idx, 0, entry);
+    if (idx < 0) out.push(next);
+    else out.splice(idx, 0, next);
   }
   return out;
 }
@@ -78,10 +92,13 @@ export function reconcileNarrationSegs(
   entries: readonly ConvEntry[],
   segs: readonly NarrationSeg[],
 ): ConvEntry[] {
-  return insertNarrationSegs(
-    entries.filter((e) => e.live === true || (e.narration !== true && e.narrated !== true)),
-    segs,
-  );
+  const old = new Map<string, ConvEntry>();
+  const base: ConvEntry[] = [];
+  for (const e of entries) {
+    if (e.live === true || (e.narration !== true && e.narrated !== true)) base.push(e);
+    else if (e.narration === true) old.set(e.key, e);
+  }
+  return insertNarrationSegs(base, segs, old);
 }
 
 /**
@@ -300,6 +317,8 @@ function dedupeNarrationClose(entries: ConvEntry[]): ConvEntry[] {
  * 从转录的轮次计数给出（claude 的 `turnPosition.promptIndex` 严格下降）。
  * 多次回退各管各的段，取并集。
  */
+const rewindCache = new WeakMap<ConvEntry, { sig: string; out: ConvEntry }>();
+
 export function withRewinds(
   entries: readonly ConvEntry[],
   rewinds: ReadonlyArray<{ at: string; boundaryAt: string | null }> | null,
@@ -309,10 +328,17 @@ export function withRewinds(
     .map((r) => ({ from: r.boundaryAt === null ? -Infinity : Date.parse(r.boundaryAt), to: Date.parse(r.at) }))
     .filter((r) => Number.isFinite(r.to) && (r.from === -Infinity || Number.isFinite(r.from)));
   if (ranges.length === 0) return [...entries];
+  const sig = rewinds.map((r) => `${r.at}|${r.boundaryAt ?? ''}`).join('');
   return entries.map((e) => {
     const at = Date.parse(e.at);
     if (!Number.isFinite(at)) return e;
-    if (ranges.some((r) => at >= r.from && at < r.to)) return { ...e, rewound: true };
+    if (ranges.some((r) => at >= r.from && at < r.to)) {
+      const hit = rewindCache.get(e);
+      if (hit && hit.sig === sig) return hit.out;
+      const out = { ...e, rewound: true };
+      rewindCache.set(e, { sig, out });
+      return out;
+    }
     return e;
   });
 }

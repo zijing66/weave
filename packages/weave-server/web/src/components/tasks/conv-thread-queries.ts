@@ -49,6 +49,7 @@ export async function fetchEventsAfter(
   afterId: number,
   beforeId?: number,
   signal?: AbortSignal,
+  maxRows?: number,
 ): Promise<HookEventRow[]> {
   let events: HookEventRow[] = [];
   let cursor = beforeId;
@@ -64,6 +65,10 @@ export async function fetchEventsAfter(
     );
     const fresh = rows.filter((e) => e.id > afterId);
     events = [...fresh, ...events];
+    if (maxRows !== undefined && events.length >= maxRows) {
+      events = events.slice(events.length - maxRows);
+      break;
+    }
     if (rows.length < CATCHUP_PAGE) break;
     const head = rows[0]?.id;
     if (head === undefined || head <= afterId) break;
@@ -80,6 +85,7 @@ export async function fetchLiveBefore(
   beforeId: number | undefined,
   minAtMs: number,
   signal?: AbortSignal,
+  maxRows?: number,
 ): Promise<HookEventRow[]> {
   let events: HookEventRow[] = [];
   let cursor = beforeId;
@@ -98,6 +104,10 @@ export async function fetchLiveBefore(
       return Number.isFinite(ms) && ms >= minAtMs;
     });
     events = [...fresh, ...events];
+    if (maxRows !== undefined && events.length >= maxRows) {
+      events = events.slice(events.length - maxRows);
+      break;
+    }
     if (rows.length < CATCHUP_PAGE) break;
     const head = rows[0];
     if (!head) break;

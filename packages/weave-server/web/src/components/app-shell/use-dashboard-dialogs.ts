@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { closeExitedPanes, openPane } from '@/components/tasks/term-panes/term-pane-store';
 
 /**
@@ -60,32 +60,60 @@ export function useDashboardDialogs() {
   const openRemotePreview = useCallback(() => setRemotePreviewOpen(true), []);
   const closeRemotePreview = useCallback(() => setRemotePreviewOpen(false), []);
 
-  return {
-    settingsOpen,
-    settingsSection,
-    openSettings,
-    closeSettings,
-    globalSettingsOpen,
-    openGlobalSettings,
-    closeGlobalSettings,
-    paletteOpen,
-    openPalette,
-    closePalette,
-    togglePalette,
-    fileBrowser,
-    openFileBrowser,
-    closeFileBrowser,
-    browserPickerOpen,
-    openBrowserPicker,
-    closeBrowserPicker,
-    toggleBrowserPicker,
-    overlayOpen,
-    openOverlayPane,
-    closeOverlay,
-    remotePreviewOpen,
-    openRemotePreview,
-    closeRemotePreview,
-  };
+  return useMemo(
+    () => ({
+      settingsOpen,
+      settingsSection,
+      openSettings,
+      closeSettings,
+      globalSettingsOpen,
+      openGlobalSettings,
+      closeGlobalSettings,
+      paletteOpen,
+      openPalette,
+      closePalette,
+      togglePalette,
+      fileBrowser,
+      openFileBrowser,
+      closeFileBrowser,
+      browserPickerOpen,
+      openBrowserPicker,
+      closeBrowserPicker,
+      toggleBrowserPicker,
+      overlayOpen,
+      openOverlayPane,
+      closeOverlay,
+      remotePreviewOpen,
+      openRemotePreview,
+      closeRemotePreview,
+    }),
+    [
+      settingsOpen,
+      settingsSection,
+      openSettings,
+      closeSettings,
+      globalSettingsOpen,
+      openGlobalSettings,
+      closeGlobalSettings,
+      paletteOpen,
+      openPalette,
+      closePalette,
+      togglePalette,
+      fileBrowser,
+      openFileBrowser,
+      closeFileBrowser,
+      browserPickerOpen,
+      openBrowserPicker,
+      closeBrowserPicker,
+      toggleBrowserPicker,
+      overlayOpen,
+      openOverlayPane,
+      closeOverlay,
+      remotePreviewOpen,
+      openRemotePreview,
+      closeRemotePreview,
+    ],
+  );
 }
 
 export type DashboardDialogs = ReturnType<typeof useDashboardDialogs>;

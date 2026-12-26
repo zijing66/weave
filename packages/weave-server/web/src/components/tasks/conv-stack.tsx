@@ -677,6 +677,16 @@ function NarrationStackInner({
   );
 }
 
+const sameMap = (
+  a: ReadonlyMap<string, string> | undefined,
+  b: ReadonlyMap<string, string> | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k) !== v) return false;
+  return true;
+};
+
 export const NarrationStack = memo(
   NarrationStackInner,
   (a, b) =>
@@ -695,7 +705,7 @@ export const NarrationStack = memo(
     a.segPickedKeys === b.segPickedKeys &&
     a.onToggleSeg === b.onToggleSeg &&
     a.previewable === b.previewable &&
-    a.agentNames === b.agentNames &&
-    a.agentModels === b.agentModels &&
+    sameMap(a.agentNames, b.agentNames) &&
+    sameMap(a.agentModels, b.agentModels) &&
     a.isOpen(a.group.key) === b.isOpen(b.group.key),
 );

@@ -27,6 +27,24 @@ const chunkKey = (sessionId: string, tailEventId: number): string => `${sessionI
  *  （通知/错误等）不再进对话，读到/写回时一并剔除。 */
 const keepLiveEntry = (e: ConvEntry): boolean =>
   e.live !== true || e.toolCall === true || e.agentReply === true;
+/** 缓存/恢复只留最近这么多条 live 过程气泡：长会话历史工具事件成千上万，全量
+ *  回灌会把首屏 DOM 顶到几万节点；更早的随向上翻页按需补回。 */
+const LIVE_CACHE_MAX = 400;
+function capLiveEntries(entries: readonly ConvEntry[]): ConvEntry[] {
+  let liveCount = 0;
+  for (const e of entries) if (e.live === true) liveCount += 1;
+  if (liveCount <= LIVE_CACHE_MAX) return [...entries];
+  let drop = liveCount - LIVE_CACHE_MAX;
+  const out: ConvEntry[] = [];
+  for (const e of entries) {
+    if (e.live === true && drop > 0) {
+      drop -= 1;
+      continue;
+    }
+    out.push(e);
+  }
+  return out;
+}
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 /** 缓存是加速不是功能：open 被阻塞（onblocked）或长时间不回调时必须落定 null，
@@ -163,7 +181,7 @@ export async function readConvCache(sessionId: string): Promise<ConvEntry[] | nu
     }
     // 旁白/live 条目（无 eventId 的补采段）不按事件序、按时刻归位：块序拼回只保证
     // 事件段单调，补采条目夹在中间，读回来按时刻归一才与写盘前的 entries 同序。
-    return out.length > 0 ? chronologicalEntries(out) : null;
+    return out.length > 0 ? capLiveEntries(chronologicalEntries(out)) : null;
   } catch {
     return null;
   }
@@ -207,7 +225,7 @@ function chunkSigOf(entries: readonly ConvEntry[]): string {
 }
 
 export function writeConvCache(sessionId: string, entries: readonly ConvEntry[]): void {
-  const stamped = stampArrived(entries);
+  const stamped = stampArrived(capLiveEntries(entries));
   const cutoff = Date.now() - CONV_CACHE_TTL_MS;
   // 切块：以有 eventId 的条目为段界（它就是块键），无事件的补采条目并入当前段。
   const chunks: Array<{ key: string; chunk: ConvChunk }> = [];

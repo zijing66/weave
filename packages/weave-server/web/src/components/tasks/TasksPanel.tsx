@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ProjectHarness } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useActionFeedback } from '@/lib/action-feedback';
@@ -32,7 +32,7 @@ export { windowGroups } from './tasks-panel/window-groups';
  * 会话列表与状态来自全局状态总线（SessionStatusProvider）；本面板只自管事件链
  * 明细：SSE 总线的 hook 订阅驱动选中会话的事件按需刷新。
  */
-export function TasksPanel({
+export const TasksPanel = memo(function TasksPanel({
   projectId,
   initialSessionId,
   onSelectSession,
@@ -375,4 +375,4 @@ export function TasksPanel({
       )}
     </div>
   );
-}
+});

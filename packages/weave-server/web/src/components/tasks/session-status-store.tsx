@@ -3,9 +3,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -91,6 +93,15 @@ interface SessionStatusValue {
 
 const Ctx = createContext<SessionStatusValue | null>(null);
 
+let statusSnapshot: SessionStatusValue | null = null;
+const statusSnapshotSubs = new Set<() => void>();
+const subscribeStatusSnapshot = (cb: () => void): (() => void) => {
+  statusSnapshotSubs.add(cb);
+  return () => {
+    statusSnapshotSubs.delete(cb);
+  };
+};
+
 /** 落共享快照：主窗整份写（sessions 全量只它有）；pane 窗只写自己刷新出的
  *  dispatches/questions（派发/作答的写入口以对话窗为准，其余窗广播对齐）。 */
 function popupPaneMode(): boolean {
@@ -119,6 +130,52 @@ function shareSnapshot(
     archivedIds: [...archivedIds],
     archivedByProject,
   });
+}
+
+function sameShallowMap<K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) if (!b.has(k) || b.get(k) !== v) return false;
+  return true;
+}
+
+function sameQuestions(
+  a: ReadonlyMap<string, PendingQuestionEntry>,
+  b: ReadonlyMap<string, PendingQuestionEntry>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    const other = b.get(k);
+    if (other !== v && JSON.stringify(other) !== JSON.stringify(v)) return false;
+  }
+  return true;
+}
+
+function sameRow(a: SessionRow, b: SessionRow): boolean {
+  const ak = Object.keys(a) as Array<keyof SessionRow>;
+  if (ak.length !== Object.keys(b).length) return false;
+  for (const k of ak) {
+    const av = a[k];
+    const bv = b[k];
+    if (av === bv) continue;
+    if (typeof av === 'object' && typeof bv === 'object' && av !== null && bv !== null) {
+      if (JSON.stringify(av) !== JSON.stringify(bv)) return false;
+    } else return false;
+  }
+  return true;
+}
+
+function sameCatalog(a: Record<string, ModelAliasTarget[]>, b: Record<string, ModelAliasTarget[]>): boolean {
+  if (a === b) return true;
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (const k of ak) {
+    if (!(k in b)) return false;
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+  }
+  return true;
 }
 
 /** 后端 push 的行级补丁最新一份（terminal / pidAlive / interruptedAt / effort）。 */
@@ -296,7 +353,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           contextTokens: row.contextTokens ?? null,
         });
       }
-      setModelCatalog(r.modelCatalog ?? {});
+      const nextCatalog = r.modelCatalog ?? {};
+      setModelCatalog((prev) => (sameCatalog(prev, nextCatalog) ? prev : nextCatalog));
       setSessions((prev) => {
         const byId = new Map(r.sessions.map((s) => [s.sessionId, s]));
         // pane 窗没有全量账（窄窗只拉自己那条）：null 账直接以补丁行起账，
@@ -347,10 +405,14 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       api.listQuestions(),
     ]);
     // 派发列表失败不报错——状态推导降级为 lastSeenAt/turnOpen，不打扰用户
-    if (d.status === 'fulfilled') setDispatches(d.value);
+    if (d.status === 'fulfilled') {
+      const next = d.value;
+      setDispatches((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    }
     // 待答面同理静默降级（老 daemon 未升级 = 无此路由）
     if (q.status === 'fulfilled') {
-      setQuestions(new Map(q.value.map((entry) => [entry.sessionId, entry])));
+      const next = new Map(q.value.map((entry) => [entry.sessionId, entry]));
+      setQuestions((prev) => (sameQuestions(prev, next) ? prev : next));
     }
     if (s.status === 'fulfilled' && s.value) {
       const full = s.value;
@@ -364,14 +426,28 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       });
       setSessions((prev) => {
         const active = applyRowPush(applyHeavy(full.sessions), rowPush.current);
-        const keep = (prev ?? []).filter(
+        const prevRows = prev ?? [];
+        const byId = new Map(prevRows.map((row) => [row.sessionId, row] as const));
+        const merged = active.map((row) => {
+          const old = byId.get(row.sessionId);
+          return old && sameRow(old, row) ? old : row;
+        });
+        const keep = prevRows.filter(
           (row) => archivedIdsRef.current.has(row.sessionId) && !activeIds.has(row.sessionId),
         );
-        return keep.length === 0 ? active : [...active, ...keep];
+        const next = keep.length === 0 ? merged : [...merged, ...keep];
+        return prev !== null &&
+          next.length === prevRows.length &&
+          next.every((row, i) => row === prevRows[i])
+          ? prev
+          : next;
       });
-      setArchivedByProject(full.archivedByProject ?? {});
-      archivedByProjectRef.current = full.archivedByProject ?? {};
-      setModelCatalog(full.modelCatalog ?? {});
+      const nextArchivedByProject = full.archivedByProject ?? {};
+      setArchivedByProject((prev) =>
+        JSON.stringify(prev) === JSON.stringify(nextArchivedByProject) ? prev : nextArchivedByProject,
+      );
+      archivedByProjectRef.current = nextArchivedByProject;
+      setModelCatalog((prev) => (sameCatalog(prev, full.modelCatalog ?? {}) ? prev : full.modelCatalog ?? {}));
       // 对话 IndexedDB 缓存的全量清理（幂等，getAll + 批量 delete）：全量会话账
       // 到手的那拍——不活跃超 24h 的会话整批清，列表里没有的（已删）同批。
       // 全库扫描较重，节流到一分钟一次（全量重拉可能 15s 一拍）。
@@ -396,11 +472,18 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       archivedIdsRef.current,
       archivedByProjectRef.current,
     );
-    setSettled({
+    const nextSettled = {
       sessions: true,
       dispatches: d.status === 'fulfilled',
       questions: q.status === 'fulfilled',
-    });
+    };
+    setSettled((prev) =>
+      prev.sessions === nextSettled.sessions &&
+      prev.dispatches === nextSettled.dispatches &&
+      prev.questions === nextSettled.questions
+        ? prev
+        : nextSettled,
+    );
     if (!pane && s.status !== 'fulfilled') {
       const message = s.reason instanceof Error ? s.reason.message : String(s.reason);
       return message;
@@ -459,7 +542,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         setSessions(applyRowPush(snap.sessions, rowPush.current));
         setDispatches(snap.dispatches);
         setQuestions(new Map(snap.questions.map((entry) => [entry.sessionId, entry])));
-        setModelCatalog(snap.modelCatalog);
+        setModelCatalog((prev) => (sameCatalog(prev, snap.modelCatalog) ? prev : snap.modelCatalog));
         if (snap.archivedIds) setArchivedIds(new Set(snap.archivedIds));
         if (snap.archivedByProject) setArchivedByProject(snap.archivedByProject);
         setSettled({ sessions: true, dispatches: true, questions: true });
@@ -493,7 +576,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       });
       setDispatches(snap.dispatches);
       setQuestions(new Map(snap.questions.map((entry) => [entry.sessionId, entry])));
-      setModelCatalog(snap.modelCatalog);
+      setModelCatalog((prev) => (sameCatalog(prev, snap.modelCatalog) ? prev : snap.modelCatalog));
       if (snap.archivedIds) setArchivedIds(new Set(snap.archivedIds));
       if (snap.archivedByProject) setArchivedByProject(snap.archivedByProject);
     });
@@ -503,8 +586,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isStandalonePreviewRoute()) return;
     return subscribePush<{ counts: Record<string, number>; failed?: Record<string, number> }>('inflightCounts', (p) => {
-      setInflight(new Map(Object.entries(p.counts ?? {})));
-      setFailedDeliveries(new Map(Object.entries(p.failed ?? {})));
+      const nextCounts = new Map(Object.entries(p.counts ?? {}));
+      const nextFailed = new Map(Object.entries(p.failed ?? {}));
+      setInflight((prev) => (sameShallowMap(prev, nextCounts) ? prev : nextCounts));
+      setFailedDeliveries((prev) => (sameShallowMap(prev, nextFailed) ? prev : nextFailed));
     });
   }, []);
 
@@ -534,8 +619,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         visibilities?: Record<string, 'visible' | 'hidden'>;
       }>('terminalTopology', (p) => {
         if (p.terminals) rowPush.current.terminal = p.terminals;
-        if (p.visibilities)
-          setTerminalVisibility(new Map(Object.entries(p.visibilities)));
+        if (p.visibilities) {
+          const next = new Map(Object.entries(p.visibilities));
+          setTerminalVisibility((prev) => (sameShallowMap(prev, next) ? prev : next));
+        }
         land();
       }),
       subscribePush<{ efforts?: Record<string, string> }>('sessionEffort', (p) => {
@@ -559,7 +646,8 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       }),
       // 待答面绝对值快照（tracker 变化即推）：覆盖出现/作答/手动解除/中断摘面全路径。
       subscribePush<PendingQuestionEntry[]>('sessionQuestions', (entries) => {
-        setQuestions(new Map(entries.map((entry) => [entry.sessionId, entry])));
+        const next = new Map(entries.map((entry) => [entry.sessionId, entry]));
+        setQuestions((prev) => (sameQuestions(prev, next) ? prev : next));
       }),
       // Web 终端实例锚点快照：pane 账里的陈旧实例 id 就此闭环（清死 pane / 换绑）。
       subscribePush<{ bySession?: Record<string, string> }>('webInstance', (p) => {
@@ -607,7 +695,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       if (missed) {
         void refreshWithToast().then(() => {
           // API 数据已回，overlay 完成使命（started/finished 的行状态已落库）
-          setOverlay(new Map());
+          setOverlay((prev) => (prev.size === 0 ? prev : new Map()));
         });
       } else if (ids.length > 0) {
         void patchRows(ids);
@@ -831,6 +919,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     [sessions, archivedIds, archivedByProject, loadArchived, archivedOpen, setArchivedOpen, dispatches, statuses, projectStats, shareStats, error, inflight, failedDeliveries, questions, modelCatalog, settled, startupEntries, firstTurnHarnesses, refreshWithToast, refreshSession, terminalVisibility],
   );
 
+  statusSnapshot = value;
+  useLayoutEffect(() => {
+    for (const l of statusSnapshotSubs) l();
+  }, [value]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -839,5 +931,37 @@ export function useSessionStatus(): SessionStatusValue {
   const v = useContext(Ctx);
   if (!v) throw new Error('useSessionStatus must be used within SessionStatusProvider');
   return v;
+}
+
+/** 按选择器订阅状态总线：只在本组件选中的切片变化时重渲染，不随整份
+ *  value（会话列表/辅助状态）变化被拖动。key 变化（如选择器开关）时强制重算。 */
+export function useSessionStatusSelector<T>(
+  select: (v: SessionStatusValue) => T,
+  equal: (a: T, b: T) => boolean,
+  key?: unknown,
+): T {
+  const cache = useRef<{ snap: SessionStatusValue; key: unknown; value: T } | null>(null);
+  return useSyncExternalStore(subscribeStatusSnapshot, () => {
+    const snap = statusSnapshot;
+    if (!snap) throw new Error('useSessionStatusSelector must be used within SessionStatusProvider');
+    const cur = cache.current;
+    if (cur && cur.snap === snap && Object.is(cur.key, key)) return cur.value;
+    if (cur && cur.snap === snap) {
+      const next = select(snap);
+      if (equal(cur.value, next)) {
+        cache.current = { snap, key, value: cur.value };
+        return cur.value;
+      }
+      cache.current = { snap, key, value: next };
+      return next;
+    }
+    const next = select(snap);
+    if (cur && equal(cur.value, next)) {
+      cache.current = { snap, key, value: cur.value };
+      return cur.value;
+    }
+    cache.current = { snap, key, value: next };
+    return next;
+  });
 }
 

@@ -7,7 +7,7 @@ import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { errorText } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
-import { useMetrics } from '@/hooks/use-metrics';
+import { useAgentMetrics } from '@/hooks/use-metrics';
 import { ResourceCapsule, fmtIo, fmtMem } from '@/components/ui/resource-capsule';
 
 /** 分享徽标小菜单：管理分享（开 ShareDialog）/ 取消全部（二次确认后清该会话
@@ -120,8 +120,7 @@ export function ShareBadgeMenu({
 /** 会话卡资源芯片：该会话 Agent 进程的 CPU / 内存 / 磁盘 IO 速率（同一份 metrics
  *  帧切出，60s 粒度；未启动/没采到也常驻，图标全灰、数值「—」占位）。 */
 export function SessionResourceChip({ sessionId }: { sessionId: string }) {
-  const metrics = useMetrics();
-  const agent = metrics?.agents.find((a) => a.harnessSessionId === sessionId);
+  const agent = useAgentMetrics(sessionId);
   const active = !!agent && (agent.cpuPercent !== undefined || agent.memRssBytes !== undefined);
   const mem = agent?.memRssBytes ?? 0;
   return (

@@ -387,6 +387,29 @@ describe('MetricsSampler', () => {
     sampler.stop();
   });
 
+  it('增量帧 systemHistory 只带新点；attach 才发全量', async () => {
+    const sup = stubSupervisor();
+    const frames: HookBusMessage[] = [];
+    const sampler = new MetricsSampler({
+      bus: { emit: (m) => frames.push(m) },
+      supervisor: sup,
+      instances: { listHeadless: () => [] },
+      systemReader: () => Promise.resolve(stubSystemReading()),
+      systemCacheDir: newSystemCache(),
+    });
+    sampler.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const increments = frames
+      .filter((f) => f.kind === 'metrics.snapshot')
+      .map((f) => (f as unknown as { snapshot: MetricsSnapshot }).snapshot.systemHistory.length);
+    expect(increments.every((n) => n <= 1)).toBe(true);
+    expect(increments.some((n) => n === 1)).toBe(true);
+    sampler.attach();
+    const last = frames[frames.length - 1] as unknown as { snapshot: MetricsSnapshot };
+    expect(last.snapshot.systemHistory.length).toBeGreaterThanOrEqual(2);
+    sampler.stop();
+  });
+
   it('系统历史环形上限 8640（24h×10s）；读数枪失败缺席不中断', async () => {
     const sup = stubSupervisor();
     let fail = false;

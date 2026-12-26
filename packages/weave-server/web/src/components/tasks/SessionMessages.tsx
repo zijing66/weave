@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
@@ -10,7 +10,8 @@ import { useSessionActivity } from './use-session-activity';
 import { useActionFeedback } from '@/lib/action-feedback';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
 import type { HarnessDescriptor } from '@/lib/api';
-import { useSessionStatus } from './session-status-store';
+import { useSessionStatusSelector } from './session-status-store';
+import type { SessionStatus } from './session-status';
 import { setConvScreenOpen } from '@/lib/conv-screen';
 import { useSessionScopeOrNull } from './session-scope';
 import { useConvThread } from './use-conv-thread';
@@ -49,7 +50,7 @@ import type { SessionMessagesProps } from './session-messages-props';
  * 不新开轮询。两种形态共用同一份面板：任务视图右栏嵌入（`embedded`，事件链
  * 改从头部那枚按钮开弹窗），编排画布仍是浮窗。
  */
-export function SessionMessages(props: SessionMessagesProps) {
+function SessionMessagesInner(props: SessionMessagesProps) {
   const t = useT();
   const catalog = useHarnessCatalog();
   const descriptor = catalog.get(props.capability.harness);
@@ -64,6 +65,28 @@ export function SessionMessages(props: SessionMessagesProps) {
   }
   return <SessionMessagesContent {...props} descriptor={descriptor} />;
 }
+
+const EMPTY_STATUSES: ReadonlyMap<string, SessionStatus> = new Map();
+
+const sameSessionMessagesProps = (a: SessionMessagesProps, b: SessionMessagesProps): boolean =>
+  a.sessionId === b.sessionId &&
+  a.projectId === b.projectId &&
+  a.label === b.label &&
+  a.projectLabel === b.projectLabel &&
+  a.capability === b.capability &&
+  a.promptLimits === b.promptLimits &&
+  a.answerPending === b.answerPending &&
+  a.minimized === b.minimized &&
+  a.poppedOut === b.poppedOut &&
+  a.embedded === b.embedded &&
+  a.pane === b.pane &&
+  a.headerCursor === b.headerCursor &&
+  a.onInterrupt === b.onInterrupt &&
+  a.interruptStateOf(a.sessionId) === b.interruptStateOf(b.sessionId) &&
+  (a.webTerminal?.available ?? false) === (b.webTerminal?.available ?? false) &&
+  (a.paneTerminal?.instanceId ?? null) === (b.paneTerminal?.instanceId ?? null);
+
+export const SessionMessages = memo(SessionMessagesInner, sameSessionMessagesProps);
 
 function SessionMessagesContent({
   sessionId,
@@ -104,15 +127,28 @@ function SessionMessagesContent({
     fullscreen, setFullscreen, confirming, setConfirming, confirmMode, setConfirmMode,
   } = dialogs;
 
-  const { sessions, statuses, refresh, modelCatalog: globalModelCatalog, questions } = useSessionStatus();
+  const selected = useSessionStatusSelector(
+    (v) => ({
+      row: v.sessions?.find((s) => s.sessionId === sessionId) ?? null,
+      status: v.statuses.get(sessionId),
+      modelCatalog: v.modelCatalog,
+      hasQuestion: v.questions.has(sessionId),
+      refresh: v.refresh,
+    }),
+    (a, b) =>
+      a.row === b.row &&
+      a.status === b.status &&
+      a.modelCatalog === b.modelCatalog &&
+      a.hasQuestion === b.hasQuestion &&
+      a.refresh === b.refresh,
+    sessionId,
+  );
   /** 会话域缝：pane 形态走单会话域（结构隔离，pane 互不影响——见 session-scope.tsx），
    *  嵌入态走全局状态总线。两 hook 都调用再择值（不条件调用 hooks）。 */
   const scope = useSessionScopeOrNull();
-  const sessionRow = pane
-    ? (scope?.sessionRow ?? null)
-    : (sessions?.find((s) => s.sessionId === sessionId) ?? null);
-  const status = pane ? scope?.status : statuses.get(sessionId);
-  const modelCatalog = pane ? (scope?.modelCatalog ?? globalModelCatalog) : globalModelCatalog;
+  const sessionRow = pane ? (scope?.sessionRow ?? null) : selected.row;
+  const status = pane ? scope?.status : selected.status;
+  const modelCatalog = pane ? (scope?.modelCatalog ?? selected.modelCatalog) : selected.modelCatalog;
   /** pane 形态的「重拉」：会话域 refreshRow（行+目录），包成全局 refresh 的签名。 */
   const paneRefresh = useCallback(async (): Promise<string | null> => {
     await scope?.refreshRow();
@@ -131,14 +167,14 @@ function SessionMessagesContent({
       ),
     [termPanes.panes, sessionId],
   );
-  const asking = pane ? paneEntry != null : questions.has(sessionId);
+  const asking = pane ? paneEntry != null : selected.hasQuestion;
   const answerPending = pane ? asking : answerPendingProp ?? false;
   // 对话数据域：翻页/SSE 增量/投递认领/贴底跟随（数据形状与刷新节奏都在 hook 里）
   const conv = useConvThread({
     sessionId,
     projectId,
     descriptor,
-    sessionStatus: pane ? scope?.status : statuses.get(sessionId),
+    sessionStatus: pane ? scope?.status : selected.status,
     answerPending: answerPending === true,
     minimized,
   });
@@ -256,11 +292,19 @@ function SessionMessagesContent({
     setDraftText,
   } = editor;
 
+  const shuttleSlice = useSessionStatusSelector(
+    (v) =>
+      sessionPickerOpen
+        ? { sessions: v.sessions, statuses: v.statuses }
+        : { sessions: null, statuses: EMPTY_STATUSES },
+    (a, b) => a.sessions === b.sessions && a.statuses === b.statuses,
+    `${sessionId}|${sessionPickerOpen ? 1 : 0}`,
+  );
   const shuttle = useConvShuttle({
     sessionId,
     projectId,
     pane,
-    sessions,
+    sessions: shuttleSlice.sessions,
     sessionRow,
     sessionPickerOpen,
     insertSessionTarget,
@@ -320,7 +364,7 @@ function SessionMessagesContent({
     fb,
     t,
     show,
-    refresh: pane ? paneRefresh : refresh,
+    refresh: pane ? paneRefresh : selected.refresh,
   });
   const { sessionRow: controlsRow, cycleMode } = controls;
 
@@ -412,7 +456,7 @@ function SessionMessagesContent({
     fb,
     t,
     show,
-    refresh,
+    refresh: selected.refresh,
     setConfirming,
     onClose,
     onInterrupt,
@@ -665,7 +709,7 @@ function SessionMessagesContent({
           sessionPickerOpen={sessionPickerOpen}
           shuttleCandidates={shuttle.shuttleCandidates}
           shuttleProjects={shuttle.shuttleProjects}
-          statuses={statuses}
+          statuses={shuttleSlice.statuses}
           shuttleProjectId={shuttle.shuttleProjectId}
           federatedPeers={shuttle.federatedPeers}
           onShuttlePick={shuttle.handleShuttlePick}

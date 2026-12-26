@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { ProjectRow } from '@/lib/api';
 import { SettingsModal } from '@/components/SettingsModal';
 import { GlobalSettingsModal } from '@/components/GlobalSettingsModal';
@@ -14,7 +15,7 @@ import type { DashboardDialogs } from './use-dashboard-dialogs';
 
 /** Dashboard 全局弹层/浮层的组合根：设置、命令面板、文件浏览器、终端 overlay、
  *  远程预览选择器、实时画面墙、弹窗选择器、AI 助手、弹幕层。 */
-export function GlobalModals({
+export const GlobalModals = memo(function GlobalModals({
   dialogs,
   projects,
   selected,
@@ -85,4 +86,4 @@ export function GlobalModals({
       <DanmakuOverlay />
     </>
   );
-}
+});
