@@ -163,7 +163,8 @@ export class BrowserCapture implements ScreenCapture {
     if (msg.id && this.pending.has(msg.id)) {
       const p = this.pending.get(msg.id)!;
       this.pending.delete(msg.id);
-      msg.error ? p.reject(new Error(msg.error.message ?? 'CDP error')) : p.resolve(msg.result);
+      if (msg.error) p.reject(new Error(msg.error.message ?? 'CDP error'));
+      else p.resolve(msg.result);
       return;
     }
     if (msg.method === 'Runtime.bindingCalled') {

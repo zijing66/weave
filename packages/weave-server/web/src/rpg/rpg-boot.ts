@@ -37,7 +37,7 @@ const initialStates = (): States => {
   return s;
 };
 
-let states: States = initialStates();
+const states: States = initialStates();
 let snap = buildSnap();
 const listeners = new Set<() => void>();
 

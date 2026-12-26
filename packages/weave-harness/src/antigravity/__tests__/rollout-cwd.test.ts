@@ -62,6 +62,5 @@ describe('AgyLogSource 存量游标 cwd 回算', () => {
 });
 
 function readCursor(file: string): string {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require('node:fs').readFileSync(file, 'utf8');
 }

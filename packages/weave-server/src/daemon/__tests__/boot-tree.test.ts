@@ -26,12 +26,12 @@ describe('createBootTree', () => {
 
       expect(out[0]).toBe('[weave]: --start: 开始');
       expect(out).toContain('[weave]:  |-prepare: 启动前准备');
-      expect(out.some((l) => /^\[weave\]:    └─openDatabase: 打开数据库 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
-      expect(out.some((l) => /^\[weave\]:    └─resolvePort: 解析监听端口 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
-      expect(out.some((l) => /^\[weave\]:  └─prepare: 启动前准备 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
+      expect(out.some((l) => /^\[weave\]: {4}└─openDatabase: 打开数据库 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
+      expect(out.some((l) => /^\[weave\]: {4}└─resolvePort: 解析监听端口 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
+      expect(out.some((l) => /^\[weave\]: {2}└─prepare: 启动前准备 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
       expect(out).toContain('[weave-log]: port resolved');
       expect(console.log).toBe(mockedLog);
-      expect(out.some((l) => /^\[weave\]:  └─boom: 失败节点 !failed \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
+      expect(out.some((l) => /^\[weave\]: {2}└─boom: 失败节点 !failed \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
       expect(out.some((l) => /^\[weave\]: --ready: 就绪 \+\d+ms 累计\d+\.\ds$/.test(l))).toBe(true);
       expect(err).toEqual([]);
     } finally {

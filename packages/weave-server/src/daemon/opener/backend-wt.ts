@@ -327,7 +327,8 @@ export class WtBackend extends TerminalBackend {
       child.on('error', reject);
       child.on('close', (code) => {
         invalidateWtPaneCache();
-        code === 0 ? resolve() : reject(new Error(`taskkill exited ${code}`));
+        if (code === 0) resolve();
+        else reject(new Error(`taskkill exited ${code}`));
       });
     });
   }

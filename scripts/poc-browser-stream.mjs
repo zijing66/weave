@@ -82,7 +82,8 @@ ws.onmessage = (ev) => {
   if (msg.id && pending.has(msg.id)) {
     const { resolve, reject, method } = pending.get(msg.id);
     pending.delete(msg.id);
-    msg.error ? reject(new Error(`${method}: ${msg.error.message}`)) : resolve(msg.result);
+    if (msg.error) reject(new Error(`${method}: ${msg.error.message}`));
+    else resolve(msg.result);
     return;
   }
   if (msg.method === 'Page.screencastFrame') {

@@ -96,7 +96,7 @@ describe('MetricsSampler', () => {
 
   it('Host 实例吞吐差分进 Agent 行；shouldSampleAgents=false 不打枪（CPU/Mem 缺席）', () => {
     const sup = stubSupervisor();
-    let agentsShouldRun = false;
+    const agentsShouldRun = false;
     const sampler = new MetricsSampler({
       bus: { emit: () => {} },
       supervisor: sup,

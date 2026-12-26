@@ -63,12 +63,7 @@ export async function copyImage(render: () => Promise<Blob>): Promise<CopyImageR
   } catch {
     /* promise 形被拒（激活过期 / 老引擎构造即抛）→ 先把料等出来再补一枪 */
   }
-  let blob: Blob;
-  try {
-    blob = await renderP;
-  } catch (e) {
-    throw e; // 渲染失败：原样上抛，调用方按「生成图片失败」报
-  }
+  const blob = await renderP;
   try {
     await clip.write([new ClipboardItem({ 'image/png': blob })]);
     return 'ok';

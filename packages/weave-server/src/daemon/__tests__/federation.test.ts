@@ -64,7 +64,7 @@ describe('pairing 状态机', () => {
   const now = 1_000_000_000_000;
 
   it('要约：6 位短码 + 有效期；过期/核销后不再放行', () => {
-    let call = 0;
+    const call = 0;
     const session = createOffer({
       fingerprint: 'f'.repeat(64),
       hostname: 'host-a',

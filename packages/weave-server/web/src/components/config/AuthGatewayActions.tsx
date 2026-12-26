@@ -91,6 +91,8 @@ export function AuthGatewayActions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [harness, auth?.canCheckOfficial, auth?.canCheckGateway, gw?.state],
   );
+  const { show } = useToast();
+  const [switchingOfficial, setSwitchingOfficial] = useState(false);
   if (!auth && !gw) {
     return step.reason ? <p className="text-10 text-neutral-600">{step.reason}</p> : null;
   }
@@ -103,8 +105,6 @@ export function AuthGatewayActions({
   const officialActive = !effectiveGw;
   // 继承态（仅支持覆盖的项目视图）：项目没覆盖、全局网关在生效 → 网关条打「继承自全局」tag
   const inheritsGlobal = projSupported && gw?.current == null && (gw?.user?.current != null);
-  const { show } = useToast();
-  const [switchingOfficial, setSwitchingOfficial] = useState(false);
   /** 切回官方 = 清网关生效键（reset，只删网关键不动凭据；成功后 onDone 重拉步骤态）。
    * 只在全局视图出现（项目视图的清覆盖走网关区「清除项目覆盖」）。 */
   const switchToOfficial = async (): Promise<void> => {

@@ -28,7 +28,7 @@ describe('daemon server — codex MCP (config.toml)', () => {
   let projectId: number;
   let configFile: string;
   let projectDir: string;
-  let tempDirs: string[] = [];
+  const tempDirs: string[] = [];
   let origHome: string | undefined;
   let origProfile: string | undefined;
 

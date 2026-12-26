@@ -21,9 +21,8 @@ import type { MessageKey } from '@/i18n/dict';
 
 const KINDS: NotifyChannelKind[] = ['wecom', 'feishu', 'dingtalk', 'email', 'feishu-app', 'dingtalk-app'];
 
-/** 通用发送类型词表（与服务端 NotifySendType 同源；顺序即展示序）。 */
-const SEND_TYPES = ['text', 'markdown', 'image', 'file', 'link', 'card'] as const;
-type SendType = (typeof SEND_TYPES)[number];
+/** 通用发送类型词表（与服务端 NotifySendType 同源）。 */
+type SendType = 'text' | 'markdown' | 'image' | 'file' | 'link' | 'card';
 /** 平台实际支持的类型（与服务端 CHANNEL_TYPE_SUPPORT 同源；不支持的不出开关）。 */
 const KIND_SUPPORTED: Record<NotifyChannelKind, readonly SendType[]> = {
   wecom: ['text', 'markdown', 'image', 'file', 'link', 'card'],

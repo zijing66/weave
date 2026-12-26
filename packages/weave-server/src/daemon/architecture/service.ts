@@ -542,7 +542,6 @@ export class ArchitectureService {
       }
     }
     if (!entry.store.activeSnapshot('baseline')) return;
-    let state: WatcherState;
     const watcher = new ArchitectureWorkspaceWatcher(root, {
       onFile: (rel) => {
         if (this.closed || this.watchers.get(project.id) !== state) return;
@@ -565,7 +564,7 @@ export class ArchitectureService {
       isRelevant: (rel) => this.watchRelevant(rel),
       isFileStateCurrent: (rel, st) => this.isFileStateCurrent(project.id, rel, st),
     });
-    state = { root, watcher, idleTimer: null, degraded: null };
+    const state: WatcherState = { root, watcher, idleTimer: null, degraded: null };
     this.watchers.set(project.id, state);
     if (!watcher.start()) {
       state.degraded = 'watch-unavailable';

@@ -86,7 +86,7 @@ export async function ensureHarnessInstalled(
     logger.dim(t('init.install.running', { harness: h }));
     try {
       await io.runInstall(command);
-    } catch (err) {
+    } catch {
       logger.warn(t('init.install.verifyFailed', { harness: h, command }));
       continue;
     }

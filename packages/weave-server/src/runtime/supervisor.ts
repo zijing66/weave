@@ -151,8 +151,7 @@ export class RuntimeSupervisor {
     let busyRetries = 0;
     let healed = false;
     for (let tries = 0; ; tries++) {
-      let client!: RuntimeHostClient;
-      client = new RuntimeHostClient(this.pipePath, token, () => {
+      const client = new RuntimeHostClient(this.pipePath, token, () => {
         if (this.client !== client) return;
         this.log('runtime host disconnected');
         this.statusHandler?.(false);

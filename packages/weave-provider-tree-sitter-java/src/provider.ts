@@ -60,7 +60,7 @@ function extractJavaRoutes(source: string): FrameworkRouteSpec[] {
       pending = [];
       continue;
     }
-    const methodDecl = line.match(/^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|default)\s+)*[\w<>,.\[\]? ]+\s+([A-Za-z_$][\w$]*)\s*\(/);
+    const methodDecl = line.match(/^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|default)\s+)*[\w<>,.[\]? ]+\s+([A-Za-z_$][\w$]*)\s*\(/);
     if (methodDecl) {
       const handler = methodDecl[1]!;
       for (const item of pending) {

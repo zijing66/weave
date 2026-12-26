@@ -197,11 +197,10 @@ export function rgStream(
       let timedOut = false;
       let stopped = false;
       let spawnFailed = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = (): void => {
         if (settled) return;
         settled = true;
-        if (timer !== undefined) clearTimeout(timer);
+        clearTimeout(timer);
         opts.signal?.removeEventListener('abort', onAbort);
         try {
           child.kill();
@@ -214,7 +213,7 @@ export function rgStream(
         stopped = true;
         finish();
       };
-      timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         timedOut = true;
         finish();
       }, opts.timeoutMs);

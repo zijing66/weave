@@ -45,7 +45,7 @@ describe('外部 webhook 扇入（/webhooks/extensions/<token>）', () => {
   let hooksDir: string;
   let bindings: ExtensionBindingRepository;
   let engine: ExtensionEngine;
-  let webhookCalls: Array<{ url: string; body: unknown }> = [];
+  const webhookCalls: Array<{ url: string; body: unknown }> = [];
 
   beforeAll(async () => {
     db = openDatabase(':memory:');

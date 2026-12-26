@@ -204,7 +204,6 @@ export class HeadlessTerminal implements PromptTerminal {
 
 /** CSI/OSC/控制序列剥除（读屏判据只吃可见文本；与外部后端 capture-pane 同口径）。 */
 function stripAnsi(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f\x7f]/g, '');
 }
 

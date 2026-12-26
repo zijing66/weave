@@ -169,7 +169,7 @@ export async function attachIgnoreMarks(
   // 从当前目录向上找最近 `.git`（目录 = 普通仓，文件 = worktree/子模块同判），
   // 不越过项目根——根外不是 weave 的浏览范围
   let repoRoot: string | null = null;
-  let relBase = clean;
+  const relBase = clean;
   for (let at = clean; ; ) {
     try {
       const dotGit = path.join(root, at, '.git');

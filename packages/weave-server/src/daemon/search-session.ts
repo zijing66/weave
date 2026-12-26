@@ -151,18 +151,17 @@ function notify(g: GroupState): void {
 function waitForChange(g: GroupState, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (): void => {
       if (settled) return;
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(timer);
       g.listeners.delete(onChange);
       signal?.removeEventListener('abort', done);
       resolve();
     };
     const onChange = (): void => done();
     g.listeners.add(onChange);
-    timer = setTimeout(done, timeoutMs);
+    const timer = setTimeout(done, timeoutMs);
     signal?.addEventListener('abort', done, { once: true });
   });
 }

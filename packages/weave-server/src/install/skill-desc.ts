@@ -25,7 +25,7 @@ export async function skillDescriptionOf(dir: string): Promise<string | undefine
   } catch {
     return undefined;
   }
-  const fm = head.replace(/^﻿/, '').match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const fm = head.replace(/^\uFEFF/, '').match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!fm) return undefined;
   const lines = fm[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {

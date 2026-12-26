@@ -54,6 +54,7 @@ const NOTES_KEY = 'n';
 /** 备注行未聚焦时宿主的原文（dim italic 提示）。 */
 const NOTES_HINT = 'press n to add notes';
 /** 隐形 / 双向控制字符（宿主会把它们中和掉，改得动就整条不展示）。 */
+// eslint-disable-next-line no-misleading-character-class -- 逐字符过滤隐形/双向控制字符
 const INVISIBLE_CHARS = /[\p{M}\u200b-\u200f\u2028-\u202e\u2060-\u206f\u180b-\u180f\ufe0e\ufe0f]/u;
 
 /**

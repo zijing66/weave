@@ -411,7 +411,6 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   // questionTracker——它的 onChange 回调在 seedFromDb 那一拍就会 emit（v0.1.14~16
   // 顺序倒置，重放窗里有待答面事件的机器 daemon 启动即崩：Cannot access before initialization）。
   const dataBus = new DataBus();
-  let backgroundBoot!: ReturnType<typeof createBackgroundBoot>;
   const architecture = new ArchitectureService({
     projects,
     dataBus,
@@ -541,7 +540,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   const staticDir = resolveStaticDir();
   // 启动后台任务：listen 只等硬前置，业务数据/扫描/预热在 listen 后按序跑，
   // 经 /health 的 boot 字段可查，完成时用 dataBus 失效帧通知前端。
-  backgroundBoot = createBackgroundBoot({
+  const backgroundBoot = createBackgroundBoot({
     db,
     tag,
     tree,

@@ -300,7 +300,7 @@ export function remarkPaths(sessionId: string): () => (tree: unknown) => void {
         const value = child.value;
         let last = 0;
         let any = false;
-        for (const m of value.matchAll(/\[\[([^\[\]\n]+)\]\]/g)) {
+        for (const m of value.matchAll(/\[\[([^[\]\n]+)\]\]/g)) {
           const idx = m.index ?? 0;
           if (idx > 0 && value[idx - 1] === '!') continue;
           const inner = m[1]!;

@@ -16,7 +16,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ALLOWED_LICENSE = /^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i;
 const NATIVE_PACKAGE_RE = /^@weavecode\/weave-provider-tree-sitter-native-([a-z0-9]+)-([a-z0-9]+)$/;
 
 function fail(message) {

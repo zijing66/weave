@@ -266,7 +266,7 @@ export async function discoverWorkspace(
         warnings.push(`path-escaped:${rel}`);
         continue;
       }
-      let lstatResult = await lstat(abs).catch(() => null);
+      const lstatResult = await lstat(abs).catch(() => null);
       if (!lstatResult) continue;
       let st: Stats = lstatResult;
       let real = path.join(realDir, path.posix.basename(rel));

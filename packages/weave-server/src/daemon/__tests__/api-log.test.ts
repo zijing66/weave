@@ -140,7 +140,7 @@ describe('ApiLogger 落盘', () => {
     const logger = new ApiLogger({ dir });
     const server = await withServer(logger, (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write('data: {\"type\":\"hook\"}\n\n');
+      res.write('data: {"type":"hook"}\n\n');
       res.end();
     });
     try {

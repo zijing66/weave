@@ -346,7 +346,7 @@ describe('推进：idle 消费一条即 fan-out', () => {
     idleOf(engine, 'c');
     await flush();
     expect(d.send).toHaveBeenCalledTimes(4); // a + b + c + b
-    let run = runs.getById((result as { runId: number }).runId)!;
+    const run = runs.getById((result as { runId: number }).runId)!;
     expect(run.state.pending.b).toHaveLength(2);
     idleOf(engine, 'b');
     expect(runs.getById(run.id)!.state.pending.b).toHaveLength(1);

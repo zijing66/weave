@@ -36,7 +36,7 @@ const fakeChild = (onWrite?: (msg: ScriptedWrite) => void): FakeSpawned => {
   };
   const exitCbs: Array<(...args: never[]) => void> = [];
   const dataCbs: Array<(chunk: string) => void> = [];
-  let onWriteHook = onWrite;
+  const onWriteHook = onWrite;
   child.emitToStdout = (chunk: string) => {
     for (const cb of dataCbs) cb(chunk);
   };

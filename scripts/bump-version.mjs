@@ -153,11 +153,6 @@ function applyVersion(entries, version) {
   return changed;
 }
 
-function isUnder(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
 /** 目标文件里当前有未提交改动的那些（本次写的、以及外部先写成目标版本的一并算） */
 function dirtyTargets() {
   const out = execFileSync('git', ['status', '--porcelain', '--', ...TARGETS], { cwd: root, encoding: 'utf8' });

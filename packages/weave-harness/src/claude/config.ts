@@ -121,7 +121,7 @@ async function readRawObject(file: string): Promise<Record<string, unknown>> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw err;
   }
-  const body = text.replace(/^﻿/, '').trim();
+  const body = text.replace(/^\uFEFF/, '').trim();
   if (!body) return {};
   let parsed: unknown;
   try {

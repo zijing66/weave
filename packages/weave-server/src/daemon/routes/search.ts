@@ -296,7 +296,7 @@ function runnerFor(
   group: SearchGroup,
   ctx: SearchContext,
   profile: 'group' | 'aggregate',
-): GroupRunner<any> {
+): GroupRunner<SearchSessionHit | SearchMessageHit | SearchFileHit | SearchContentHit> {
   if (profile === 'aggregate') {
     switch (group) {
       case 'sessions':

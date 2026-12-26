@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +60,6 @@ function tryAutoRecover(
   dbPath: string,
   openAndMigrate: (dbPath: string) => DatabaseSync,
 ): boolean {
-  const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
   const candidates = [
     'sqlite3',
     path.join(path.dirname(fileURLToPath(import.meta.url)), '../../res/sqlite3/sqlite3'),

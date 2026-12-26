@@ -26,7 +26,7 @@ let base: string;
 // 接口日志写入是异步串行链：不注入就拿共享实例，清理时删不掉它的目录。
 let apiLog: ApiLogger;
 const envBak: Record<string, string | undefined> = {};
-let execCalls: string[][] = [];
+const execCalls: string[][] = [];
 let marketPackDir: string;
 
 const fakeExec: PluginExecutor = async (args) => {

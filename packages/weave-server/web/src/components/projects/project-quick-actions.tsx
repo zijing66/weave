@@ -156,7 +156,7 @@ export function ProjectQuickActions({
           <span
             className={cn(
               'pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-amber-400',
-              Boolean(pending) ? '-left-0.5 -top-0.5' : '-right-0.5 -top-0.5',
+              pending ? '-left-0.5 -top-0.5' : '-right-0.5 -top-0.5',
             )}
           />
         )}

@@ -23,7 +23,6 @@ const ALLOWED_PUBLIC_DEPS = new Set([
   '@weavecode/weave-provider-tree-sitter-core',
 ]);
 const ALLOWED_LICENSES = /^(MIT|BSD-[23]-Clause|Apache-2\.0|ISC|Unlicense|0BSD|MPL-2\.0)$/i;
-const PROVIDER_LICENSE_ALLOWED = ALLOWED_LICENSES;
 
 function workspacePackageMap() {
   const map = new Map();

@@ -99,7 +99,6 @@ export function MessageBodyPopup({ body, children }: { body: string; children: R
       window.removeEventListener('scroll', onHide, true);
       window.removeEventListener('resize', onHide);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   // 触屏点外部关闭（弹层与触发行内不算）。
@@ -113,7 +112,6 @@ export function MessageBodyPopup({ body, children }: { body: string; children: R
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, coarse]);
 
   return (

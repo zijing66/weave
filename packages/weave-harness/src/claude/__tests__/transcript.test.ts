@@ -206,7 +206,7 @@ describe('currentEffortAt', () => {
   it('没有该字段 / 坏行 / 非串一律 null（不猜）', () => {
     expect(currentEffortAt('')).toBeNull();
     expect(currentEffortAt(line({ type: 'assistant' }))).toBeNull();
-    expect(currentEffortAt('{\"broken\":')).toBeNull();
+    expect(currentEffortAt('{"broken":')).toBeNull();
     expect(currentEffortAt(line({ type: 'assistant', effort: { level: 'high' } }))).toBeNull();
   });
 

@@ -30,6 +30,7 @@
     "dev:server": "tsx watch --conditions=development packages/weave-server/src/daemon/dev-entry.ts",
     "dev:web": "pnpm -C packages/weave-server dev:web",
     "test": "vitest run",
+    "lint": "eslint .",
     "gen:catalog": "node scripts/gen-claude-catalog.mjs",
     "gen:codex-catalog": "node scripts/gen-codex-catalog.mjs",
     "test:watch": "vitest",
@@ -43,11 +44,16 @@
     "build:wai-native": "cargo build --release --manifest-path packages/wai-tree-sitter-native/Cargo.toml --bin weave-wai-native && node scripts/copy-wai-native.mjs"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^20.14.0",
     "esbuild": "^0.28.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "rimraf": "^6.0.0",
-    "typescript": "^5.6.0",
     "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.77.0",
     "vitest": "^3.0.0"
   },
   "engines": {

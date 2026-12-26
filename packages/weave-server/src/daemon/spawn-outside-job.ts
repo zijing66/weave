@@ -32,7 +32,6 @@ export async function spawnOutsideJob(exe: string, args: string[]): Promise<bool
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   return new Promise((resolve) => {
     let settled = false;
-    let timer: NodeJS.Timeout;
     const done = (ok: boolean): void => {
       if (settled) return;
       settled = true;
@@ -43,7 +42,7 @@ export async function spawnOutsideJob(exe: string, args: string[]): Promise<bool
       windowsHide: true,
       stdio: 'ignore',
     });
-    timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       try {
         ps.kill();
       } catch {

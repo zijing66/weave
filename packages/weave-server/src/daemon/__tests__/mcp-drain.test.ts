@@ -32,9 +32,8 @@ function get(port: number): Promise<{ status: number; retryAfter?: string }> {
 
 describe('MCP 停机排空语义', () => {
   it('排空前正常服务，beginDrain 后新请求 503 + Retry-After + connection: close', async () => {
-    let beginDrain: (() => void) | undefined;
     const handler = weaveRequestHandler({ ...minimalDeps(), requestShutdown: () => {} });
-    beginDrain = (handler as { beginDrain?: () => void }).beginDrain;
+    const beginDrain = (handler as { beginDrain?: () => void }).beginDrain;
     expect(beginDrain).toBeTypeOf('function');
     const server = http.createServer(handler);
     const port = await listen(server);
@@ -47,9 +46,8 @@ describe('MCP 停机排空语义', () => {
   });
 
   it('drainServerConnections：空闲 keep-alive 连接收 FIN，在飞请求 1s 宽限后断', async () => {
-    let beginDrain: (() => void) | undefined;
     const handler = weaveRequestHandler(minimalDeps());
-    beginDrain = (handler as { beginDrain?: () => void }).beginDrain;
+    const beginDrain = (handler as { beginDrain?: () => void }).beginDrain;
     const server = http.createServer(handler);
     const port = await listen(server);
     // keep-alive agent 复用连接

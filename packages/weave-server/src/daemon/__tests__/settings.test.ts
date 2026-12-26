@@ -958,8 +958,8 @@ describe('web 终端 shell（resolveWebShell）', () => {
       command: 'pwsh',
       args: ['-NoLogo'],
     });
-    expect(resolveWebShell('"C:\Program Files\Git\bin\bash.exe" -l', 'win32')).toEqual({
-      command: 'C:\Program Files\Git\bin\bash.exe',
+    expect(resolveWebShell('"C:\\Program Files\\Git\\bin\\bash.exe" -l', 'win32')).toEqual({
+      command: 'C:\\Program Files\\Git\\bin\\bash.exe',
       args: ['-l'],
     });
     expect(resolveWebShell("wsl.exe -d 'Ubuntu 22.04'", 'win32')).toEqual({

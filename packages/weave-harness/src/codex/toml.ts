@@ -385,7 +385,7 @@ export function setTomlValueInText(
   }
 
   // ensure the parent section exists (convert inline parents on the way)
-  let current = ensureSectionPath(text, parentPath);
+  const current = ensureSectionPath(text, parentPath);
   const sections = splitTomlSections(current);
   const idx = sections.findIndex((s) => sameKey(s.key, parentPath));
   if (idx < 0) return current; // ensureSectionPath guarantees this cannot happen

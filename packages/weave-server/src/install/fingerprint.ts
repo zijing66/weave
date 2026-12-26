@@ -530,8 +530,7 @@ export class FingerprintCache {
     if (existing) return existing;
     const gen = this.generations.get(canonical) ?? 0;
     const storePath = opts?.projectRoot ? this.projectStorePathFor(opts.projectRoot) : this.storePath;
-    let pending!: Promise<string>;
-    pending = this.compute(canonical, gen, storePath).finally(() => {
+    const pending = this.compute(canonical, gen, storePath).finally(() => {
       if (this.inflight.get(canonical) === pending) this.inflight.delete(canonical);
     });
     this.inflight.set(canonical, pending);

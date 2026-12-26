@@ -47,7 +47,6 @@ export function ShareBadgeMenu({
     const left = Math.min(Math.max(r.right - w, 8), window.innerWidth - w - 8);
     const top = r.bottom + 6 + h <= window.innerHeight - 8 ? r.bottom + 6 : r.top - 6 - h;
     setPos({ left, top });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // 点外面收起（弹确认框期间不收——ConfirmDialog 在 portal，会误判在外面）。
   // contains 必须连 **portal 菜单本体**一起判：它挂在 document.body，不在 ref
