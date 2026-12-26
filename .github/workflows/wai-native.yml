@@ -41,6 +41,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: cargo build --release --manifest-path packages/wai-tree-sitter-native/Cargo.toml --bin weave-wai-native
       - run: node scripts/copy-wai-native.mjs
+      - run: pnpm --filter @weavecode/weave-provider-sdk build
       - run: pnpm --filter @weavecode/weave-provider-tree-sitter-core build
       - run: pnpm --filter "./packages/weave-provider-tree-sitter-*" build
       - name: Native provider conformance
