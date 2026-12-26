@@ -3,7 +3,7 @@
 //
 // 只看**新增行**：高置信度凭据一律拦（exit 1），低置信度（邮箱 / 家目录路径 /
 // 非回环 IP）只提示不拦——仓库里本来就有假邮箱、判据噪声会把人逼去 --no-verify。
-// 打印恒为脱敏形状（类别 + 前后各几个字符 + 长度），**绝不回显原文**。
+// 打印恒为脱敏形状（类别 + 长度），**绝不回显原文，也不漏首尾字符碎片**。
 //
 //   node scripts/privacy-scan.mjs --staged          # pre-commit
 //   node scripts/privacy-scan.mjs --push            # pre-push（refs 走 stdin）
@@ -27,10 +27,23 @@ const BLOCK = [
 ];
 
 const WARN = [
-  ['email', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b/g],
-  ['home-path', /(?:[A-Za-z]:[\\/]{1,2}(?:Users|home)[\\/][A-Za-z0-9._-]+|(?:\/home|\/Users)\/[A-Za-z0-9._-]+)/g],
+  ['email', /\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}\b/g],
+  ['home-path', /(?:[A-Za-z]:[\\/]{1,2}(?:Users|home)[\\/][A-Za-z0-9._-]+|(?:\/home|\/Users)\/[A-Za-z0-9._-]+)/gi],
   ['ipv4', /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/g],
 ];
+
+/** 源码扩展名误命中邮箱（symbol@file.ts / pkg@1.2.3 已由 TLD 规则排除）。 */
+const CODE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|kt|cs|rb|php|md|json|ya?ml|toml|css|scss|html|vue|svelte|sh|ps1|sql)$/i;
+
+function isPrivateIpv4(value) {
+  const [a, b] = value.split('.').map(Number);
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
 
 /** 本机真实用户名：出现在家目录路径里 = 高置信度身份泄漏，升级为拦截。
  *  恒等号右边的正则**不含**用户名原文；用户名只进编译出的 RegExp（运行期数据，
@@ -41,13 +54,13 @@ const REAL_USER =
 const HOME_PREFIX_SRC = String.raw`(?:[A-Za-z]:[\\/]{1,2}(?:Users|home)[\\/]|(?:/home|/Users)/)`;
 const BLOCK_DYNAMIC =
   REAL_USER.length >= 3
-    ? [['home-path-real-user', new RegExp(HOME_PREFIX_SRC + escapeRegExp(REAL_USER), 'g')]]
+    ? [['home-path-real-user', new RegExp(HOME_PREFIX_SRC + escapeRegExp(REAL_USER), 'gi')]]
     : [];
 
 /** 占位符不是凭据：模板串、示例值、全同字符一律放过。 */
 const PLACEHOLDER = /(?:<[^>]*>|\.\.\.|\*\*\*|x{4,}|X{4,}|example|placeholder|redacted|dummy|changeme|your[-_]?|test)/i;
 
-const mask = (s) => (s.length <= 6 ? '***' : `${s.slice(0, 3)}…${s.slice(-2)}(${s.length})`);
+const mask = (s) => `***(${s.length})`;
 
 function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -107,14 +120,7 @@ function scan(diff) {
       while ((m = rule.exec(added))) {
         const value = m[1] ?? m[0];
         if (PLACEHOLDER.test(value)) continue;
-        // 身份类发现（真实用户名路径）打印也走「只出长度」形——mask 的首尾字符
-        // 会漏出用户名碎片（如 Alice.Smith → …th），对该类别等于没脱敏。
-        findings.block.push({
-          kind,
-          file,
-          at,
-          masked: kind === 'home-path-real-user' ? `***(${value.length})` : mask(value),
-        });
+        findings.block.push({ kind, file, at, masked: mask(value) });
       }
     }
     for (const [kind, rule] of WARN) {
@@ -124,7 +130,12 @@ function scan(diff) {
         const value = m[0];
         if (kind === 'ipv4' && /^(?:127\.|0\.0\.0\.0)/.test(value)) continue;
         if (PLACEHOLDER.test(value)) continue;
-        if (kind === 'home-path' && REAL_USER.length >= 3 && value.includes(REAL_USER)) continue;
+        if (kind === 'email' && CODE_EXT.test(value)) continue;
+        if (kind === 'ipv4' && isPrivateIpv4(value)) {
+          findings.block.push({ kind: 'private-ipv4', file, at, masked: mask(value) });
+          continue;
+        }
+        if (kind === 'home-path' && REAL_USER.length >= 3 && value.toLowerCase().includes(REAL_USER.toLowerCase())) continue;
         findings.warn.push({ kind, file, at, masked: mask(value) });
       }
     }
