@@ -212,6 +212,23 @@ export function oldestConversationEventId(entries: readonly ConvEntry[]): number
   return min;
 }
 
+/** 手上最旧的非 live 条目时刻：转录旁白横跨全会话、没有 eventId，live 事件窗口
+ *  也要按它对齐，否则历史旁白在而配套的工具调用 / 子 agent 事件不在。 */
+export function oldestConversationAt(entries: readonly ConvEntry[]): string | undefined {
+  let min: string | undefined;
+  let minMs = Infinity;
+  for (const e of entries) {
+    if (e.live === true) continue;
+    const ms = Date.parse(e.at);
+    if (!Number.isFinite(ms)) continue;
+    if (ms < minMs) {
+      minMs = ms;
+      min = e.at;
+    }
+  }
+  return min;
+}
+
 /** 按轮取数的窗口（改动汇总的取数范围）：锚及其后第一条回复的 `at` 为上界、
  *  锚之前最近一条回复的 `at` 为下界——同一轮里的气泡算出同一个窗口。全程没有
  *  回复条目 → 双 null = 退化为「全部」。轮界只认**带事件的**回复（Stop 收尾，

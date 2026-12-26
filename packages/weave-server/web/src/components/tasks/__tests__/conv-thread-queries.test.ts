@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, type HookEventRow } from '@/lib/api';
-import { CATCHUP_PAGE, fetchEventsAfter } from '../conv-thread-queries';
+import { CATCHUP_PAGE, fetchEventsAfter, fetchLiveBefore } from '../conv-thread-queries';
 
 function row(id: number): HookEventRow {
   return {
@@ -54,5 +54,33 @@ describe('fetchEventsAfter（增量游标之后全部事件）', () => {
     const out = await fetchEventsAfter(1, 's', ['Stop'], 0);
     expect(out.map((e) => e.id)).toEqual([1, 2, 3, 4, 5]);
     expect(CATCHUP_PAGE).toBe(500);
+  });
+});
+
+describe('fetchLiveBefore（按时刻往前补齐 live 事件）', () => {
+  it('从最新页往前翻到 minAt 时刻，不漏不重', async () => {
+    const all = Array.from({ length: 1200 }, (_, i) => row(i + 1));
+    const spy = vi
+      .spyOn(api, 'listSessionHooks')
+      .mockImplementation(async (_projectId, _sessionId, limit = 300, beforeId) => {
+        const filtered = all.filter((e) => beforeId === undefined || e.id < beforeId);
+        return filtered.slice(Math.max(0, filtered.length - limit));
+      });
+    const minAtMs = Date.parse(row(100).createdAt);
+    const out = await fetchLiveBefore(1, 's', undefined, minAtMs);
+    expect(out.map((e) => e.id)).toEqual(all.slice(99).map((e) => e.id));
+    expect(spy.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('beforeId 限定上界，只收 minAt 之后的事件', async () => {
+    const all = Array.from({ length: 30 }, (_, i) => row(i + 1));
+    vi.spyOn(api, 'listSessionHooks').mockImplementation(
+      async (_projectId, _sessionId, limit = 300, beforeId) => {
+        const filtered = all.filter((e) => beforeId === undefined || e.id < beforeId);
+        return filtered.slice(Math.max(0, filtered.length - limit));
+      },
+    );
+    const out = await fetchLiveBefore(1, 's', 21, Date.parse(row(10).createdAt));
+    expect(out.map((e) => e.id)).toEqual(all.slice(9, 20).map((e) => e.id));
   });
 });

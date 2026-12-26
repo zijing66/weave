@@ -482,7 +482,7 @@ Web Push 细节：
 - 用户投递的 prompt ∪ 每轮 Stop 的最终总结（`raw.last_assistant_message`；中间 assistant 输出与工具活动不进——转录在会话自己那边）。
 - **不落库、不复制存储**，直接查既有 `hook_events`（既有会话事件路由加 `types` 只取开/闭轮两类事件，`beforeId` 游标向前翻页），默认最新 10 条、向上**拉动**续翻（见 §11 ⑦）、翻过的页留前端（新页与手上重叠才续接，不重叠整批换新——宁可重翻也不留看不见的空档）、逐条时刻戳（跨天补月日）。
 - **加载态与水位线**：打开对话框那一刻取 `GET /projects/:id/hooks?sessionId=&watermark=1&types=…` 得该会话最新对话事件 id 作为水位线（无事件 = null，必须带非空 `types`）；加载蒙版覆盖「本地缓存 → 水位线」——缓存偏移量（缓存里最新对话事件 id）之后补到水位线（无缓存则取到水位线为止的最新一页），补齐落定且气泡渲染完成（双 rAF + 行门）即揭走。揭幕后新消息才从水位线之后增量拉取（`afterId` 游标，页满向前翻到游标不留空档）；补齐页并入保留区间之前（缓存旧条目）与区间之后（揭幕后已拉到的更新条目），区间内以补齐页为准。
-- **live 事件窗口按已加载对话范围对齐（2026-12-23）**：对话页按开/闭轮事件分页，工具调用/子 agent 事件密度高得多，固定条数窗口（`LIVE_HISTORY_FETCH=200`）只够覆盖对话页尾部，会把页内子 agent 叠层漏掉；`use-conv-thread` 用 `oldestConversationEventId` 取已加载最旧对话事件 id，经 `fetchEventsAfter` 补齐其后的全部 `LIVE_EVENT_TYPES`（分页拉全），向上翻页使最旧 id 变小时只补新增区间（`liveCoverageRef`）；`syncLive` 固定窗口保留作增量/重连对账。
+- **live 事件窗口按已加载对话范围与旁白时刻对齐（2026-12-23 / 2026-12-26）**：对话页按开/闭轮事件分页，工具调用/子 agent 事件密度高得多，固定条数窗口（`LIVE_HISTORY_FETCH=200`）只够覆盖对话页尾部，会把页内子 agent 叠层漏掉；`use-conv-thread` 用 `oldestConversationEventId` 取已加载最旧对话事件 id，经 `fetchEventsAfter` 补齐其后的全部 `LIVE_EVENT_TYPES`（分页拉全），向上翻页使最旧 id 变小时只补新增区间（`liveCoverageRef`）；转录旁白全量展示且没有 eventId、时刻可早于最旧已加载对话事件，另按 `oldestConversationAt` 经 `fetchLiveBefore` 从已加载最旧 live 条目往前补齐到最旧非 live 条目时刻；`syncLive` 固定窗口保留作增量/重连对账。
 - **过程输出叠层分组（2026-12-24）**：`stackUnitsOf` 中子 agent 条目（`agent:<id>` / `agent-reply:<id>`）只归自己的桶、**不重置主 agent 的 `main` 桶**——子 agent 与主 agent 交替输出时各自跨交替累加，主 agent 的工具调用若中间没有穿插主 agent 自己的其他类型输出，仍并进同一叠；主 agent 自己的 narration/live 等其他类型才断组另起气泡。
 - `types` 为空（无闭轮事件的 harness）即无对话面。
 

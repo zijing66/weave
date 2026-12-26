@@ -8,6 +8,7 @@ import {
   type SessionWidgets,
 } from '@/lib/api';
 import { conversationOf, withLocalOptimistic, type ConvEntry } from './conv-model';
+import { LIVE_EVENT_TYPES } from '@/lib/hook-payload';
 
 /** 一页对话条目（默认首屏窗口 = 最新这一页；向上翻页同宽）。 */
 export const CONV_PAGE = 10;
@@ -67,6 +68,43 @@ export async function fetchEventsAfter(
     const head = rows[0]?.id;
     if (head === undefined || head <= afterId) break;
     cursor = head;
+  }
+  return events;
+}
+/** 取 beforeId 之前、时刻不早于 minAtMs 的全部 live 事件（分页往前翻，按 id 升序）。
+ *  转录旁白全量展示、横跨整个会话：live 事件只按对话页范围对齐会漏掉历史工具
+ *  调用 / 子 agent 事件。 */
+export async function fetchLiveBefore(
+  projectId: number,
+  sessionId: string,
+  beforeId: number | undefined,
+  minAtMs: number,
+  signal?: AbortSignal,
+): Promise<HookEventRow[]> {
+  let events: HookEventRow[] = [];
+  let cursor = beforeId;
+  for (;;) {
+    const rows = await api.listSessionHooks(
+      projectId,
+      sessionId,
+      CATCHUP_PAGE,
+      cursor,
+      LIVE_EVENT_TYPES,
+      undefined,
+      signal,
+    );
+    const fresh = rows.filter((e) => {
+      const ms = Date.parse(e.createdAt);
+      return Number.isFinite(ms) && ms >= minAtMs;
+    });
+    events = [...fresh, ...events];
+    if (rows.length < CATCHUP_PAGE) break;
+    const head = rows[0];
+    if (!head) break;
+    const headMs = Date.parse(head.createdAt);
+    if (Number.isFinite(headMs) && headMs <= minAtMs) break;
+    if (cursor !== undefined && head.id >= cursor) break;
+    cursor = head.id;
   }
   return events;
 }

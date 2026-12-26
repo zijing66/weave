@@ -19,6 +19,7 @@ import {
   liveEntriesOf,
   mergeCatchupPage,
   mergeNewestPage,
+  oldestConversationAt,
   oldestConversationEventId,
   oldestLiveEventId,
   promoteNarration,
@@ -38,6 +39,7 @@ import {
   type NarrationSeg,
 } from './conv-model';
 import {
+  CONV_HISTORY_TIMEOUT_MS,
   CONV_NETWORK_TIMEOUT_MS,
   CONV_PAGE,
   convKeys,
@@ -52,6 +54,7 @@ import {
   useConvNewestQuery,
   useConvWatermarkQuery,
   fetchEventsAfter,
+  fetchLiveBefore,
   withTimeout,
 } from './conv-thread-queries';
 import { useConvScroll } from './conv-thread-scroll';
@@ -113,8 +116,13 @@ export function useConvThread(deps: {
   const [headDone, setHeadDone] = useState(false);
   /** live 事件那一路还有更早的可翻（对话页到头也要放开向上翻页）。 */
   const liveMoreRef = useRef(false);
-  /** live 事件已覆盖到的最旧对话事件 id（按已加载对话范围对齐 live 窗口）。 */
-  const liveCoverageRef = useRef<{ sessionId: string; from: number | null }>({ sessionId: '', from: null });
+  /** live 事件已覆盖到的最旧对话事件 id 与最旧非 live 条目时刻（按已加载对话
+   *  范围与旁白覆盖范围对齐 live 窗口）。 */
+  const liveCoverageRef = useRef<{ sessionId: string; from: number | null; atMs: number | null }>({
+    sessionId: '',
+    from: null,
+    atMs: null,
+  });
   /** live 历史首次对账落定（成功或失败）。 */
   const [liveSettledFor, setLiveSettledFor] = useState<string | null>(null);
   const sessionKeyRef = useRef(sessionId);
@@ -127,7 +135,7 @@ export function useConvThread(deps: {
     setHeadDone(false);
     setLiveSettledFor(null);
     liveMoreRef.current = false;
-    liveCoverageRef.current = { sessionId, from: null };
+    liveCoverageRef.current = { sessionId, from: null, atMs: null };
   }
   const cacheSettled = cacheSettledFor === sessionId;
   const renderReady = revealedFor === sessionId;
@@ -236,7 +244,7 @@ export function useConvThread(deps: {
   useEffect(() => {
     if (oldestConvId === undefined) return;
     if (liveCoverageRef.current.sessionId !== sessionId) {
-      liveCoverageRef.current = { sessionId, from: null };
+      liveCoverageRef.current = { sessionId, from: null, atMs: null };
     }
     const coveredFrom = liveCoverageRef.current.from;
     if (coveredFrom !== null && oldestConvId >= coveredFrom) return;
@@ -256,7 +264,12 @@ export function useConvThread(deps: {
         if (cancelled || sessionRef.current !== sessionId) return;
         const live = liveEntriesOf(rows);
         if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
-        liveCoverageRef.current = { sessionId, from: oldestConvId };
+        const prev = liveCoverageRef.current;
+        liveCoverageRef.current = {
+          sessionId,
+          from: oldestConvId,
+          atMs: prev.sessionId === sessionId ? prev.atMs : null,
+        };
       } catch {
         // 装饰面，不挡对话；下次翻页/重连再补
       } finally {
@@ -267,6 +280,44 @@ export function useConvThread(deps: {
       cancelled = true;
     };
   }, [oldestConvId, projectId, sessionId]);
+
+  /** live 事件按已展示旁白的时刻范围对齐：旁白是转录全量，横跨整个会话而对话
+   *  事件只加载一页；只按对话页对齐会让历史旁白在而配套工具调用 / 子 agent
+   *  事件缺席。从已加载最旧 live 条目往前翻到最旧非 live 条目时刻。 */
+  const oldestAt = useMemo(() => oldestConversationAt(entries ?? []), [entries]);
+  useEffect(() => {
+    if (oldestAt === undefined) return;
+    const minAtMs = Date.parse(oldestAt);
+    if (!Number.isFinite(minAtMs)) return;
+    if (liveCoverageRef.current.sessionId !== sessionId) {
+      liveCoverageRef.current = { sessionId, from: null, atMs: null };
+    }
+    const coveredAt = liveCoverageRef.current.atMs;
+    if (coveredAt !== null && coveredAt <= minAtMs) return;
+    const beforeId = oldestLiveEventId(entries ?? []);
+    const t = withTimeout(undefined, CONV_HISTORY_TIMEOUT_MS);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await fetchLiveBefore(projectId, sessionId, beforeId, minAtMs, t.signal);
+        if (cancelled || sessionRef.current !== sessionId) return;
+        const live = liveEntriesOf(rows);
+        if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
+        liveCoverageRef.current = {
+          sessionId,
+          from: liveCoverageRef.current.from,
+          atMs: minAtMs,
+        };
+      } catch {
+        // 装饰面，不挡对话；下次翻页/重连再补
+      } finally {
+        t.dispose();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [oldestAt, projectId, sessionId]);
 
   // 旁白：转录补采的中间 assistant 输出——并进 entries（narration 条目），
   // 这里只留全量对账的合并入口（SSE 增量与缓存同走 entries）。

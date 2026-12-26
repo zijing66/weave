@@ -17,6 +17,7 @@ import {
   mergeNewestPage,
   narrationKeyOf,
   oldestLiveEventId,
+  oldestConversationAt,
   oldestConversationEventId,
   promoteNarration,
   reconcileNarrationSegs,
@@ -2436,11 +2437,15 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     expect(oldestLiveEventId(base)).toBeUndefined();
     expect(oldestConversationEventId(merged)).toBe(1);
     expect(oldestConversationEventId(live)).toBeUndefined();
+    expect(oldestConversationAt(live)).toBeUndefined();
+    expect(oldestConversationAt(merged)).toBe(at(1));
     const reconciled = reconcileNarrationSegs(merged, [
       { at: at(5), text: '旁白段', uuid: 'n5' },
     ]);
     expect(reconciled.some((e) => e.key === 'live:3')).toBe(true);
     expect(reconciled.some((e) => e.key === 'n5')).toBe(true);
+    const withEarly = insertNarrationSegs(reconciled, [{ at: at(0), text: '早旁白', uuid: 'n0' }]);
+    expect(oldestConversationAt(withEarly)).toBe(at(0));
     const promoted = promoteNarration([...merged, { key: 'e10', eventId: 10, role: 'user', at: at(10), text: '下一问' }]);
     expect(promoted.find((e) => e.key === 'live:3')).toMatchObject({ live: true, narration: true });
   });
