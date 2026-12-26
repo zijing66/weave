@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { LOCAL_INSTRUCTION_FILES, logger } from '@weavecode/core';
+import { HARNESS_DRIVERS } from '@weavecode/harness';
 import { t } from '../i18n/index.js';
 import { findGitRepoRoot } from './git-commit.js';
 import { WEAVE_RUNTIME_EXCLUDES } from './weave-runtime-paths.js';
@@ -11,10 +12,12 @@ import { WEAVE_RUNTIME_EXCLUDES } from './weave-runtime-paths.js';
  *
  * `.claude/` / `.codex/` 里的 settings/skills/commands/agents 是用户可审阅、
  * 可提交的项目资产，weave 不替用户决定排除——整目录 exclude 会把它们从
- * `git status` 里藏掉。exclude 只收：`.weave/`（运行态）与本机私有指令文件
- * （`CLAUDE.local.md` / `AGENTS.override.md`，机器本地、不进仓）。用户的根
- * `.gitignore` 永不碰。exclude 的 per-clone 语义恰好正确：协作者自己跑
- * weave init 时各自拿到自己的 exclude 块。git 仓缺席时静默跳过。
+ * `git status` 里藏掉。exclude 只收：`.weave/`（运行态）、本机私有指令文件
+ * （`CLAUDE.local.md` / `AGENTS.override.md`，机器本地、不进仓）与各 harness
+ * 项目档 MCP 配置（daemon 托管 MCP 会写入项目 Bearer token，落点经
+ * `AssetSurface.mcpDest` 派生）。用户的根 `.gitignore` 永不碰。exclude 的
+ * per-clone 语义恰好正确：协作者自己跑 weave init 时各自拿到自己的 exclude
+ * 块。git 仓缺席时静默跳过。
  *
  * 写入走 `# weave:start/end` 标记块（与 CLAUDE.md 管理块同约定）：重跑 init
  * 原地替换，幂等（含 2026-11-13 旧形 `.claude/ .codex/` 整目录行的升级）。
@@ -23,9 +26,16 @@ import { WEAVE_RUNTIME_EXCLUDES } from './weave-runtime-paths.js';
 export const EXCLUDE_BLOCK_START = '# weave:start';
 export const EXCLUDE_BLOCK_END = '# weave:end';
 
-/** 免登记名单：weave 运行态目录 + local 指令文件（不含 harness 生成目录）。 */
+/** 免登记名单：weave 运行态目录 + local 指令文件 + 项目档 MCP 配置（含项目令牌）。 */
 export function excludeEntries(): readonly string[] {
-  return [...WEAVE_RUNTIME_EXCLUDES, ...LOCAL_INSTRUCTION_FILES];
+  const projectMcpFiles = new Set<string>();
+  for (const driver of Object.values(HARNESS_DRIVERS)) {
+    const assets = driver.assets;
+    if (!assets?.mcpScopes().includes('project')) continue;
+    const dest = assets.mcpDest('project', '');
+    if (dest) projectMcpFiles.add(dest);
+  }
+  return [...WEAVE_RUNTIME_EXCLUDES, ...LOCAL_INSTRUCTION_FILES, ...projectMcpFiles];
 }
 
 /**

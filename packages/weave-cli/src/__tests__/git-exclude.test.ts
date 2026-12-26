@@ -26,6 +26,8 @@ describe('excludeEntries', () => {
     expect(entries).not.toContain('.weave/');
     expect(entries).toContain('CLAUDE.local.md');
     expect(entries).toContain('AGENTS.override.md');
+    expect(entries).toContain('.mcp.json');
+    expect(entries).toContain('.codex/config.toml');
     // 2026-11-27 收窄裁决：.claude/.codex 里的 skills/commands 是可提交资产，
     // 不整目录排除（用户自己决定）；本机指令文件仍免登记
     expect(entries).not.toContain('.claude/');
@@ -43,6 +45,8 @@ describe('ensureGitExcludes', () => {
     expect(text).toContain('# weave:start');
     expect(text).toContain('CLAUDE.local.md');
     expect(text).toContain('AGENTS.override.md');
+    expect(text).toContain('.mcp.json');
+    expect(text).toContain('.codex/config.toml');
     expect(text).toContain('# weave:end');
   });
 
