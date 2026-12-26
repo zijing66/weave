@@ -17,7 +17,7 @@ test('rust syntax provider extracts symbols and unresolved calls', async () => {
     proc.stdout.on('data', (chunk) => { buffer += chunk; let idx; while ((idx = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, idx).trim(); buffer = buffer.slice(idx + 1); if (!line) continue; const msg = JSON.parse(line); if (typeof msg.id === 'number' && pending.has(msg.id)) { const resolve = pending.get(msg.id); pending.delete(msg.id); resolve(msg.result ?? msg.error); } } });
     try {
       const init = await rpc(proc, pending, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, client: { name: 'test', version: '0' }, workspace: { root, workspaceId: 'baseline' } } });
-      assert.equal(init.protocolVersion, 1);
+      assert.equal(init.protocolVersion, 2);
       const analyzed = await rpc(proc, pending, { jsonrpc: '2.0', id: 2, method: 'analyze', params: { workspaceId: 'baseline', root, mode: 'syntax', files: [{ path: 'sample.rs', contentHash: 'h1' }], workspaceFiles: [{ path: 'sample.rs', contentHash: 'h1' }], workspaceSetHash: 's' } });
       const file = analyzed.files[0];
       assert.equal(file.status, 'ok');

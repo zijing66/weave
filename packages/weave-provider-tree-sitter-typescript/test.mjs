@@ -55,7 +55,7 @@ test('typescript pilot provider extracts TS and TSX symbols with unresolved call
         jsonrpc: '2.0', id: 1, method: 'initialize',
         params: { protocolVersion: 2, client: { name: 'test', version: '0' }, workspace: { root, workspaceId: 'baseline' } },
       });
-      assert.equal(init.protocolVersion, 1);
+      assert.equal(init.protocolVersion, 2);
       const analyzed = await rpc(proc, pending, {
         jsonrpc: '2.0', id: 2, method: 'analyze',
         params: {
