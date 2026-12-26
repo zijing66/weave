@@ -626,6 +626,15 @@ CREATE TABLE IF NOT EXISTS widget_states (
   updated_at    TEXT NOT NULL,
   PRIMARY KEY (session_id, resource_uri)
 );
+
+-- MCP App 调用实例的完成状态（per-call，一次性封口；conversation 内的历史调用只读）。
+CREATE TABLE IF NOT EXISTS widget_instances (
+  session_id    TEXT NOT NULL,
+  call_id       TEXT NOT NULL,
+  consumed_at   TEXT NOT NULL,
+  summary       TEXT,
+  PRIMARY KEY (session_id, call_id)
+);
 `;
 
 /** schema 版本（写进 PRAGMA user_version）：结构有变就递增，迁移前据此备份。 */

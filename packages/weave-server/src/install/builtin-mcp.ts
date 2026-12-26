@@ -34,7 +34,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-sessions',
     description:
-      '活会话的观察/投递/问答/中断/订阅/改动汇总与检索（项目 token 调用时只作用于本项目；superagent 可跨项目）。Observe/deliver/answer/interrupt/subscribe live sessions, summarize edits and search (project-scoped unless superagent).',
+      '活会话的观察/投递/问答/中断/订阅/改动汇总与检索，含交互式 MCP App 卡片（request_user_input 提问表单、list_questions 待答问题作答）（项目 token 调用时只作用于本项目；superagent 可跨项目）。Observe/deliver/answer/interrupt/subscribe live sessions with interactive MCP App cards (request_user_input forms, list_questions answers), summarize edits and search (project-scoped unless superagent).',
     path: '/mcp/sessions',
     audience: 'universal',
     roleRepo: true,

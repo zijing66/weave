@@ -4,6 +4,8 @@ import {
   isBlockedDownloadName,
   renderModelContext,
 } from '../routes/session-insights/widgets-routes.js';
+import { openDatabase } from '../../db/db.js';
+import { WidgetStateRepository } from '../../repositories/widget-states.js';
 
 describe('renderModelContext', () => {
   it('合并 text/resource 与 structuredContent；空内容表示清空', () => {
@@ -36,5 +38,20 @@ describe('download 文件名与扩展名闸', () => {
     expect(downloadNameOf('data:text/plain;base64,YQ==', 'fallback.txt')).toBe('fallback.txt');
     expect(isBlockedDownloadName('setup.exe')).toBe(true);
     expect(isBlockedDownloadName('report.csv')).toBe(false);
+  });
+});
+
+
+describe('WidgetStateRepository 实例封口', () => {
+  it('consumeInstance 幂等保留首次结果，instances 按会话列出', () => {
+    const db = openDatabase(':memory:');
+    const repo = new WidgetStateRepository(db);
+    const first = repo.consumeInstance('s1', 'c1', 'picked A');
+    const again = repo.consumeInstance('s1', 'c1', 'picked B');
+    expect(first.consumedAt).toBe(again.consumedAt);
+    expect(repo.instance('s1', 'c1')?.summary).toBe('picked A');
+    expect(repo.instances('s1').get('c1')?.summary).toBe('picked A');
+    expect(repo.instances('s2').size).toBe(0);
+    db.close();
   });
 });

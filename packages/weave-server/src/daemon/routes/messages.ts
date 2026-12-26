@@ -29,6 +29,8 @@ const SendMessageBody = z.object({
   images: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(8).optional(),
   /** 强制层② 终端 send-text（发送人下拉选的通道；缺省 = 直投优先的自动层序）。 */
   forceTerminal: z.boolean().optional(),
+  /** MCP App 卡片实例 id：该实例已封口（用户提交过）时拒绝再次投递。 */
+  widgetCallId: z.string().min(1).optional(),
 });
 
 /** prompt 通道可用性：派生单点 = MessageDeliverer.promptChannelOf（投递裁决同口径）。 */
@@ -106,6 +108,10 @@ export async function handleMessageRoutes(
         body = SendMessageBody.parse(await readJson(req));
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid body' });
+        return true;
+      }
+      if (body.widgetCallId && deps.widgetStates?.instance(sessionId, body.widgetCallId)) {
+        sendJson(res, 409, { error: 'Widget instance is read-only (already completed)' });
         return true;
       }
       // 两种入参名并存：`attachments` 是新名，`images` 是既有调用方的旧名

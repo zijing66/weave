@@ -23,7 +23,7 @@ import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
 import { attachedFilesFrom, type StagedFile } from './attach';
 import { requeueSharedFiles, subscribeSharedFiles, takeSharedFiles } from '@/lib/share-target';
-import { editsWindowOf, sessionWidgetCardsOf } from './conv-model';
+import { editsWindowOf, sessionWidgetToolTabsOf } from './conv-model';
 import type { CmdInfo, CmdSigil } from './draft-editor';
 import { useConvCommands } from './use-conv-commands';
 import { useConvPanelLayout } from './use-conv-panel-layout';
@@ -214,41 +214,48 @@ function SessionMessagesContent({
   const terminalOpen = (embedded && !pane && panelPaneIds.length > 0) || (!!pane && !!paneTerminal);
   const activityShown = activityOpen && !terminalOpen;
 
-  /** 实时卡片：右列一级 tab（会话活动 / 实时卡片），卡片按 (server, resourceUri)
-   *  聚合；关掉的卡片记下当时最新调用时刻，后续再来新调用会重新露出。 */
-  const allWidgetCards = useMemo(() => sessionWidgetCardsOf(conv.widgets), [conv.widgets]);
+  /** 实时卡片：右列每个卡片工具一个页签，页签内按调用历史切换实例（旧实例只读）。 */
+  const allWidgetTabs = useMemo(() => sessionWidgetToolTabsOf(conv.widgets), [conv.widgets]);
   const [closedWidgetAt, setClosedWidgetAt] = useState<Record<string, number>>({});
-  const widgetCards = useMemo(
-    () =>
-      allWidgetCards.filter(
-        (c) => closedWidgetAt[c.key] === undefined || c.latestAt > (closedWidgetAt[c.key] ?? Infinity),
-      ),
-    [allWidgetCards, closedWidgetAt],
+  const widgetTabs = useMemo(
+    () => allWidgetTabs.filter((tab) => closedWidgetAt[tab.key] === undefined || tab.latestAt > (closedWidgetAt[tab.key] ?? Infinity)),
+    [allWidgetTabs, closedWidgetAt],
   );
   const [sideTab, setSideTab] = useState<SidePaneTab>('activity');
   const [activeWidgetKey, setActiveWidgetKey] = useState<string | null>(null);
-  const closeWidget = useCallback(
-    (key: string) => {
-      const card = allWidgetCards.find((c) => c.key === key);
-      setClosedWidgetAt((prev) => ({ ...prev, [key]: card?.latestAt ?? 0 }));
-      setActiveWidgetKey((prev) => (prev === key ? null : prev));
-    },
-    [allWidgetCards],
-  );
-  const openWidget = useCallback((key: string) => {
+  const [activeWidgetCallId, setActiveWidgetCallId] = useState<string | null>(null);
+  const closeWidget = useCallback((key: string) => {
+    const tab = allWidgetTabs.find((t) => t.key === key);
+    setClosedWidgetAt((prev) => ({ ...prev, [key]: tab?.latestAt ?? 0 }));
+    setActiveWidgetKey((prev) => (prev === key ? null : prev));
+    setActiveWidgetCallId((prev) => (prev && tab?.history.some((h) => h.callId === prev) ? null : prev));
+  }, [allWidgetTabs]);
+  const openWidget = useCallback((callId: string) => {
+    const tab = allWidgetTabs.find((t) => t.history.some((h) => h.callId === callId));
+    if (!tab) return;
     setClosedWidgetAt((prev) => {
-      if (!(key in prev)) return prev;
+      if (!(tab.key in prev)) return prev;
       const next = { ...prev };
-      delete next[key];
+      delete next[tab.key];
       return next;
     });
-    setActiveWidgetKey(key);
+    setActiveWidgetKey(tab.key);
+    setActiveWidgetCallId(callId === tab.latest.callId ? null : callId);
     setSideTab('widgets');
     setActivityOpen(true);
+  }, [allWidgetTabs]);
+  const selectWidgetTab = useCallback((key: string) => {
+    setActiveWidgetKey(key);
+    setActiveWidgetCallId(null);
   }, []);
+  const selectWidgetCall = useCallback((callId: string) => {
+    const tab = widgetTabs.find((t) => t.key === activeWidgetKey) ?? widgetTabs[widgetTabs.length - 1];
+    setActiveWidgetCallId(tab && callId === tab.latest.callId ? null : callId);
+  }, [widgetTabs, activeWidgetKey]);
   useEffect(() => {
     setClosedWidgetAt({});
     setActiveWidgetKey(null);
+    setActiveWidgetCallId(null);
     setSideTab('activity');
   }, [sessionId]);
 
@@ -614,7 +621,7 @@ function SessionMessagesContent({
                 setActivityOpen(true);
               }
             }}
-            widgetCount={widgetCards.length}
+            widgetCount={widgetTabs.length}
             onOpenWidget={openWidget}
             sessionActivity={sessionActivity}
             onMinimize={onMinimize}
@@ -636,9 +643,11 @@ function SessionMessagesContent({
           mobileModal={layoutMode === 'mobile'}
           tab={sideTab}
           onTabChange={setSideTab}
-          widgetCards={widgetCards}
+          widgetTabs={widgetTabs}
           activeWidgetKey={activeWidgetKey}
-          onSelectWidget={setActiveWidgetKey}
+          activeWidgetCallId={activeWidgetCallId}
+          onSelectWidget={selectWidgetTab}
+          onSelectWidgetCall={selectWidgetCall}
           onCloseWidget={closeWidget}
           onClose={() => setActivityOpen(false)}
           mobileBackRef={activityMobileBackRef}

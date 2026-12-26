@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { ActivityPanel } from './activity-panel';
 import { activityTagState, CountTag } from './activity-strip';
 import { ConvWidgetPane } from './conv-widget-pane';
-import type { WidgetCard } from './conv-model';
+import type { WidgetToolTab } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
 
 export type SidePaneTab = 'activity' | 'widgets';
@@ -24,9 +24,11 @@ export function ConvActivityPane({
   mobileModal,
   tab,
   onTabChange,
-  widgetCards,
+  widgetTabs,
   activeWidgetKey,
+  activeWidgetCallId,
   onSelectWidget,
+  onSelectWidgetCall,
   onCloseWidget,
   onClose,
   mobileBackRef,
@@ -43,9 +45,11 @@ export function ConvActivityPane({
   mobileModal: boolean;
   tab: SidePaneTab;
   onTabChange: (tab: SidePaneTab) => void;
-  widgetCards: readonly WidgetCard[];
+  widgetTabs: readonly WidgetToolTab[];
   activeWidgetKey: string | null;
+  activeWidgetCallId: string | null;
   onSelectWidget: (key: string) => void;
+  onSelectWidgetCall: (callId: string) => void;
   onCloseWidget: (key: string) => void;
   onClose: () => void;
   mobileBackRef: MutableRefObject<(() => boolean) | null>;
@@ -55,7 +59,7 @@ export function ConvActivityPane({
 }) {
   const t = useT();
   const { count: activityCount, active: activityActive } = activityTagState(activity);
-  const widgetCount = widgetCards.length;
+  const widgetCount = widgetTabs.length;
   const [widgetPaneVisited, setWidgetPaneVisited] = useState(tab === 'widgets');
   useEffect(() => {
     if (tab === 'widgets') setWidgetPaneVisited(true);
@@ -117,9 +121,11 @@ export function ConvActivityPane({
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'widgets' && 'hidden')}>
         {(widgetPaneVisited || tab === 'widgets') && (
           <ConvWidgetPane
-            cards={widgetCards}
+            tabs={widgetTabs}
             activeKey={activeWidgetKey}
+            activeCallId={activeWidgetCallId}
             onSelect={onSelectWidget}
+            onSelectCall={onSelectWidgetCall}
             onClose={onCloseWidget}
             sessionId={sessionId}
             harness={harness}

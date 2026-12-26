@@ -24,8 +24,8 @@ import {
   openTerminalStateOf,
   queueStatusKey,
   removableOf,
-  sessionWidgetCardsOf,
-  widgetCardKey,
+  sessionWidgetToolTabsOf,
+  widgetToolKey,
   withCommands,
   withLocalOptimistic,
   withPlan,
@@ -2711,26 +2711,44 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
   });
 });
 
-describe('sessionWidgetCardsOf（右列实时卡片页签）', () => {
+describe('sessionWidgetToolTabsOf（右列按卡片工具分页 + 历史实例）', () => {
   const widget = { resourceUri: 'ui://x/y.html', visibility: ['model' as const], displayMode: null };
-  it('按 (server, resourceUri) 聚合取最近成功调用；标题随最新工具名、按时间排序', () => {
-    const cards = sessionWidgetCardsOf({
+  const calls = [
+    { callId: 'a1', at: at(1), toolKey: 's/a', server: 's', tool: 'a', input: { n: 1 }, status: 'ok' as const, output: 'old', widget },
+    { callId: 'b1', at: at(2), toolKey: 's/b', server: 's', tool: 'b', input: {}, status: 'ok' as const, output: 'other', widget: { ...widget, resourceUri: 'ui://x/z.html' } },
+    { callId: 'a2', at: at(3), toolKey: 's/a', server: 's', tool: 'a', input: { n: 2 }, status: 'error' as const, output: 'bad', widget },
+  ];
+  const bindings = [
+    { callId: 'a1', server: 's', tool: 'a', widget },
+    { callId: 'b1', server: 's', tool: 'b', widget: { ...widget, resourceUri: 'ui://x/z.html' } },
+    { callId: 'a2', server: 's', tool: 'a', widget },
+  ];
+
+  it('按 (server, tool) 分页；每页保留全部调用历史，倒序且默认最新；旧实例只读', () => {
+    const tabs = sessionWidgetToolTabsOf({ supported: true, calls, bindings });
+    expect(tabs.map((t) => t.key)).toEqual([widgetToolKey('s', 'b'), widgetToolKey('s', 'a')]);
+    const a = tabs[1]!;
+    expect(a.latest.callId).toBe('a2');
+    expect(a.history.map((h) => h.callId)).toEqual(['a2', 'a1']);
+    expect(a.history.map((h) => h.readOnly)).toEqual([false, true]);
+    expect(a.history[0]!.binding).toMatchObject({ input: { n: 2 }, status: 'error', output: 'bad' });
+    expect(a.history[1]!.binding).toMatchObject({ input: { n: 1 }, status: 'ok', output: 'old' });
+  });
+
+  it('最新实例已提交（consumed）→ 只读；再来新调用后旧实例全部只读', () => {
+    const consumed = sessionWidgetToolTabsOf({
       supported: true,
-      calls: [
-        { callId: 'a1', at: at(1), toolKey: 's/a', server: 's', tool: 'a', input: { n: 1 }, status: 'ok', output: 'old', widget },
-        { callId: 'b1', at: at(2), toolKey: 's/b', server: 's', tool: 'b', input: {}, status: 'ok', output: 'other', widget: { ...widget, resourceUri: 'ui://x/z.html' } },
-        { callId: 'a2', at: at(3), toolKey: 's/a2', server: 's', tool: 'a2', input: { n: 2 }, status: 'error', output: 'bad', widget },
-        { callId: 'a3', at: at(4), toolKey: 's/a3', server: 's', tool: 'a3', input: { n: 3 }, status: 'ok', output: 'new', widget },
-      ],
-      bindings: [
-        { callId: 'a1', server: 's', tool: 'a', widget },
-        { callId: 'b1', server: 's', tool: 'b', widget: { ...widget, resourceUri: 'ui://x/z.html' } },
-        { callId: 'a2', server: 's', tool: 'a2', widget },
-        { callId: 'a3', server: 's', tool: 'a3', widget },
-      ],
+      calls: calls.slice(0, 1),
+      bindings: [{ ...bindings[0]!, consumed: true, consumedAt: at(2), consumedSummary: 'picked A' }],
     });
-    expect(cards.map((c) => c.key)).toEqual([widgetCardKey('s', 'ui://x/z.html'), widgetCardKey('s', 'ui://x/y.html')]);
-    expect(cards[0]).toMatchObject({ tool: 'b', binding: { output: 'other' } });
-    expect(cards[1]).toMatchObject({ tool: 'a3', binding: { input: { n: 3 }, status: 'ok', output: 'new' } });
+    expect(consumed[0]!.latest.readOnly).toBe(true);
+    expect(consumed[0]!.latest.consumedSummary).toBe('picked A');
+
+    const next = sessionWidgetToolTabsOf({
+      supported: true,
+      calls: [...calls, { callId: 'a3', at: at(4), toolKey: 's/a', server: 's', tool: 'a', input: {}, status: 'ok' as const, output: 'new', widget }],
+      bindings: [...bindings, { callId: 'a3', server: 's', tool: 'a', widget }],
+    });
+    expect(next[1]!.history.map((h) => h.readOnly)).toEqual([false, true, true]);
   });
 });

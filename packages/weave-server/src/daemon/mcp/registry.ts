@@ -1,7 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  McpError,
+  ReadResourceRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import { readBody, sendJson } from '../http.js';
 import { TOOLS, callTool } from './orchestration.js';
 import * as sessionsNs from './sessions.js';
@@ -11,6 +18,7 @@ import * as launchNs from './launch.js';
 import * as notifyNs from './notify.js';
 import * as processInjectNs from './process-inject.js';
 import * as architectureNs from './architecture.js';
+import { BUILTIN_CARD_RESOURCES } from './builtin-cards.js';
 import { WEAVE_VERSION } from '../../version.js';
 
 /**
@@ -41,6 +49,17 @@ export interface McpToolDef {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
+  /** MCP Apps 工具声明（如 `{ ui: { resourceUri, visibility } }`）。 */
+  _meta?: Record<string, unknown>;
+}
+
+/** MCP 资源声明（内置卡片 HTML 等静态资源）。 */
+export interface McpResourceDef {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType: string;
+  html: string;
 }
 
 /** 工具调用 = 一次对 daemon 自身 REST API 的转发请求。 */
@@ -58,6 +77,8 @@ export interface McpServerDef {
   /** 服务的端点路径段：`/mcp`（裸，留存量）或 `/mcp/<server>`。 */
   path: string;
   tools: readonly McpToolDef[];
+  /** 可选资源清单（声明 MCP resources capability）。 */
+  resources?: readonly McpResourceDef[];
   callTool: (ctx: McpHttpContext, name: string, args: Record<string, unknown>) => Promise<unknown>;
   formatText?: (result: unknown) => string;
 }
@@ -77,6 +98,7 @@ export const MCP_SERVERS: readonly McpServerDef[] = [
     version: WEAVE_VERSION,
     path: '/mcp/sessions',
     tools: sessionsNs.SESSIONS_TOOLS,
+    resources: BUILTIN_CARD_RESOURCES,
     callTool: sessionsNs.callTool,
   },
   {
@@ -131,11 +153,40 @@ export function mcpServerForPath(pathname: string): McpServerDef | null {
 }
 
 function buildServer(def: McpServerDef, ctx: McpHttpContext): Server {
+  const capabilities: { tools: Record<string, never>; resources?: Record<string, never> } = { tools: {} };
+  const resources = def.resources ?? [];
+  if (resources.length > 0) capabilities.resources = {};
   const server = new Server(
     { name: def.name, version: def.version },
-    { capabilities: { tools: {} } },
+    { capabilities },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: def.tools }));
+  if (resources.length > 0) {
+    server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+      resources: resources.map((r) => ({
+        uri: r.uri,
+        name: r.name,
+        ...(r.description ? { description: r.description } : {}),
+        mimeType: r.mimeType,
+      })),
+    }));
+    server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+      const resource = resources.find((r) => r.uri === request.params.uri);
+      if (!resource) {
+        throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${request.params.uri}`);
+      }
+      return {
+        contents: [
+          {
+            uri: resource.uri,
+            mimeType: resource.mimeType,
+            text: resource.html,
+            _meta: { ui: {} },
+          },
+        ],
+      };
+    });
+  }
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
     try {

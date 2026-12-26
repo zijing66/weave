@@ -52,6 +52,21 @@ async function sessionBindingsOf(
   return calls ? resolveBindings(calls, src, projectPath) : [];
 }
 
+function withInstanceStates(
+  deps: WeaveServerDeps,
+  sessionId: string,
+  bindings: WidgetBinding[],
+): WidgetBinding[] {
+  const instances = deps.widgetStates?.instances(sessionId);
+  if (!instances || instances.size === 0) return bindings;
+  return bindings.map((b) => {
+    const row = instances.get(b.callId);
+    return row
+      ? { ...b, consumed: true, consumedAt: row.consumedAt, consumedSummary: row.summary }
+      : b;
+  });
+}
+
 export function downloadNameOf(uri: string, fallback = 'download'): string {
   let raw = '';
   if (!uri.startsWith('data:')) {
@@ -143,7 +158,7 @@ export async function handleSessionWidgetRoutes(
       sendJson(res, 200, { supported: true, calls: null });
       return true;
     }
-    const bindings = await resolveBindings(calls, src!, project.path);
+    const bindings = withInstanceStates(deps, sessionId, await resolveBindings(calls, src!, project.path));
     sendJson(res, 200, { supported: true, calls, bindings });
     return true;
   }
@@ -159,7 +174,7 @@ export async function handleSessionWidgetRoutes(
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
     }
-    let body: { server?: unknown; tool?: unknown; args?: unknown; resourceUri?: unknown };
+    let body: { server?: unknown; tool?: unknown; args?: unknown; resourceUri?: unknown; callId?: unknown };
     try {
       body = JSON.parse(await readBody(req)) as typeof body;
     } catch {
@@ -169,8 +184,9 @@ export async function handleSessionWidgetRoutes(
     const server = typeof body.server === 'string' ? body.server : '';
     const tool = typeof body.tool === 'string' ? body.tool : '';
     const requestedResourceUri = typeof body.resourceUri === 'string' ? body.resourceUri : '';
-    if (!server || !tool || !requestedResourceUri) {
-      sendJson(res, 400, { error: 'Missing "server", "tool" or "resourceUri"' });
+    const callId = typeof body.callId === 'string' ? body.callId : '';
+    if (!server || !tool || !requestedResourceUri || !callId) {
+      sendJson(res, 400, { error: 'Missing "server", "tool", "resourceUri" or "callId"' });
       return true;
     }
     const argsStr = JSON.stringify(body.args ?? {});
@@ -185,10 +201,17 @@ export async function handleSessionWidgetRoutes(
     }
     const bindings = src ? await sessionBindingsOf(deps, sessionId, src, project.path) : [];
     const originBound = bindings.some(
-      (b) => b.server === server && b.widget?.resourceUri === requestedResourceUri,
+      (b) =>
+        b.callId === callId &&
+        b.server === server &&
+        b.widget?.resourceUri === requestedResourceUri,
     );
     if (!originBound) {
       sendJson(res, 403, { error: `Widget "${requestedResourceUri}" is not bound to server "${server}"` });
+      return true;
+    }
+    if (deps.widgetStates?.instance(sessionId, callId)) {
+      sendJson(res, 409, { error: 'Widget instance is read-only (already completed)' });
       return true;
     }
     const callable = await appCallableToolOf(src, server, tool, project.path);
@@ -372,7 +395,13 @@ export async function handleSessionWidgetRoutes(
       sendJson(res, 409, { error: 'Session harness unknown' });
       return true;
     }
-    let body: { server?: unknown; resourceUri?: unknown; content?: unknown; structuredContent?: unknown };
+    let body: {
+      server?: unknown;
+      resourceUri?: unknown;
+      content?: unknown;
+      structuredContent?: unknown;
+      callId?: unknown;
+    };
     try {
       body = JSON.parse(await readBody(req)) as typeof body;
     } catch {
@@ -381,13 +410,24 @@ export async function handleSessionWidgetRoutes(
     }
     const server = typeof body.server === 'string' ? body.server : '';
     const resourceUri = typeof body.resourceUri === 'string' ? body.resourceUri : '';
+    const callId = typeof body.callId === 'string' ? body.callId : '';
     if (!server || !resourceUri) {
       sendJson(res, 400, { error: 'Missing "server" or "resourceUri"' });
       return true;
     }
     const bindings = await sessionBindingsOf(deps, sessionId, src, project.path);
-    if (!bindings.some((b) => b.server === server && b.widget?.resourceUri === resourceUri)) {
+    const bound = bindings.find(
+      (b) =>
+        b.server === server &&
+        b.widget?.resourceUri === resourceUri &&
+        (callId === '' || b.callId === callId),
+    );
+    if (!bound) {
       sendJson(res, 403, { error: `Widget "${resourceUri}" is not bound to server "${server}"` });
+      return true;
+    }
+    if (callId && deps.widgetStates?.instance(sessionId, callId)) {
+      sendJson(res, 409, { error: 'Widget instance is read-only (already completed)' });
       return true;
     }
     const rendered = renderModelContext(body.content, body.structuredContent);
@@ -405,6 +445,44 @@ export async function handleSessionWidgetRoutes(
       ]);
     }
     sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  // ---- MCP App 实例一次性封口：用户提交成功后标记该 callId 已完成（旧卡片只读）----
+  const widgetConsumeMatch = pathname.match(/^\/sessions\/([^/]+)\/widgets\/consume$/);
+  if (widgetConsumeMatch && req.method === 'POST') {
+    const sessionId = decodeURIComponent(widgetConsumeMatch[1]!);
+    const project = projectOfSession(res, deps, sessionId);
+    if (!project) return true;
+    const src = latestHarnessOf(deps, sessionId);
+    if (!src) {
+      sendJson(res, 409, { error: 'Session harness unknown' });
+      return true;
+    }
+    if (!deps.widgetStates) {
+      sendJson(res, 503, { error: 'Widget state subsystem unavailable' });
+      return true;
+    }
+    let body: { callId?: unknown; summary?: unknown };
+    try {
+      body = JSON.parse(await readBody(req)) as typeof body;
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const callId = typeof body.callId === 'string' ? body.callId : '';
+    if (!callId) {
+      sendJson(res, 400, { error: 'Missing "callId"' });
+      return true;
+    }
+    const bindings = await sessionBindingsOf(deps, sessionId, src, project.path);
+    if (!bindings.some((b) => b.callId === callId && b.widget != null)) {
+      sendJson(res, 404, { error: `Widget call "${callId}" not found` });
+      return true;
+    }
+    const summary = typeof body.summary === 'string' ? body.summary.slice(0, 4000) : null;
+    const row = deps.widgetStates.consumeInstance(sessionId, callId, summary);
+    sendJson(res, 200, { ok: true, consumedAt: row.consumedAt });
     return true;
   }
 

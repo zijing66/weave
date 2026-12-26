@@ -60,6 +60,8 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
     }
     case 'list_questions':
       return { method: 'GET', path: '/messaging/questions' };
+    case 'request_user_input':
+      throw new Error('request_user_input is rendered by its MCP App card');
     case 'answer_question':
       return { method: 'POST', path: `/sessions/${idOf(args)}/answer`, body: { answers: args.answers } };
     case 'interrupt_session':
@@ -189,6 +191,9 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
 }
 
 export async function callTool(ctx: McpHttpContext, name: string, args: Args): Promise<unknown> {
+  if (name === 'request_user_input') {
+    return { ok: true, awaitingUser: true };
+  }
   const req = toolRequest(name, args);
   const data = await api(ctx, req.method, req.path, req.body);
   return postProcess(name, data, args);

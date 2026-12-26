@@ -20,6 +20,9 @@ export interface WidgetBinding {
   input?: unknown;
   status?: 'ok' | 'error' | null;
   output?: unknown;
+  consumed?: boolean;
+  consumedAt?: string | null;
+  consumedSummary?: string | null;
 }
 
 export interface WidgetCallRow {
@@ -75,7 +78,7 @@ export const widgetApi = {
     ),
   callWidgetTool: (
     sessionId: string,
-    body: { server: string; tool: string; args: unknown; resourceUri?: string },
+    body: { server: string; tool: string; args: unknown; resourceUri?: string; callId: string },
   ): Promise<{ result: unknown }> =>
     apiFetch<{ result: unknown }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/tool-call`, {
       method: 'POST',
@@ -84,7 +87,13 @@ export const widgetApi = {
     }),
   updateWidgetModelContext: (
     sessionId: string,
-    body: { server: string; resourceUri: string; content?: unknown; structuredContent?: unknown },
+    body: {
+      server: string;
+      resourceUri: string;
+      callId?: string;
+      content?: unknown;
+      structuredContent?: unknown;
+    },
   ): Promise<{ ok: boolean }> =>
     apiFetch<{ ok: boolean }>(`/sessions/${encodeURIComponent(sessionId)}/widgets/model-context`, {
       method: 'POST',
@@ -109,6 +118,14 @@ export const widgetApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  consumeWidgetInstance: (
+    sessionId: string,
+    body: { callId: string; summary?: string | null },
+  ): Promise<{ ok: boolean; consumedAt: string }> =>
+    apiFetch<{ ok: boolean; consumedAt: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/widgets/consume`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    ),
   getWidgetState: (sessionId: string, uri: string): Promise<{ state: unknown; updatedAt: string | null }> =>
     apiFetch<{ state: unknown; updatedAt: string | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/widgets/state?uri=${encodeURIComponent(uri)}`,

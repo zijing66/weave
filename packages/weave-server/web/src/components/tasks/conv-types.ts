@@ -152,6 +152,10 @@ export interface WidgetAttach {
   input?: unknown;
   status?: 'ok' | 'error' | null;
   output?: unknown;
+  /** 调用时刻（ms；无时间戳 = 0）与实例只读态（历史/已完成实例不允许再交互）。 */
+  at?: number;
+  readOnly?: boolean;
+  consumedSummary?: string | null;
 }
 
 /** 会话卡「有更新」判据：服务端已读位置早于最新一条助手侧消息（缺任一侧不亮）。

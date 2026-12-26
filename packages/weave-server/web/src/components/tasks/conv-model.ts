@@ -401,52 +401,105 @@ export function withAnswers(
   return out;
 }
 
-export interface WidgetCard {
-  key: string;
+export interface WidgetHistoryEntry {
+  callId: string;
   server: string;
   tool: string;
   resourceUri: string;
   binding: WidgetBinding;
+  /** 调用时刻（ms；未知 = 0）与原始 ISO。 */
+  at: number;
+  atIso: string | null;
+  /** 该实例是否只读（旧的/未处于最新的调用，或已提交封口的调用）。 */
+  readOnly: boolean;
+  consumedSummary: string | null;
+}
+
+/** 一个卡片工具的全部调用实例（一次调用 = 一个独立 MCP Apps View instance）。 */
+export interface WidgetToolTab {
+  key: string;
+  server: string;
+  tool: string;
   latestAt: number;
+  /** 最新一次调用；右栏默认选中它。 */
+  latest: WidgetHistoryEntry;
+  /** 全部实例，时间倒序（历史下拉列表顺序）。 */
+  history: WidgetHistoryEntry[];
 }
 
-export function widgetCardKey(server: string, resourceUri: string): string {
-  return `${server}\u0000${resourceUri}`;
+export function widgetToolKey(server: string, tool: string): string {
+  return `${server}\u0000${tool}`;
 }
 
-/** 会话级实时卡片列表：按 (server, resourceUri) 聚合，取最近一次成功调用。 */
-export function sessionWidgetCardsOf(widgets: SessionWidgets | null): WidgetCard[] {
+/** 会话级右栏标签页：按 (server, tool) 聚合，每个工具保留全部调用历史，不折叠实例。 */
+export function sessionWidgetToolTabsOf(widgets: SessionWidgets | null): WidgetToolTab[] {
   if (!widgets?.supported) return [];
   const calls = new Map((widgets.calls ?? []).map((c) => [c.callId, c]));
-  const byKey = new Map<string, WidgetCard>();
+  const grouped = new Map<
+    string,
+    {
+      server: string;
+      tool: string;
+      entries: Array<{
+        entry: WidgetHistoryEntry;
+        order: number;
+        consumed: boolean;
+      }>;
+    }
+  >();
+  let order = 0;
   for (const b of widgets.bindings ?? []) {
     if (!b.widget) continue;
     const call = calls.get(b.callId);
     const status = call?.status ?? b.status ?? null;
     const input = call?.input ?? b.input;
     const output = call?.output ?? b.output;
-    const latestAt = call?.at ? Date.parse(call.at) : 0;
-    const key = widgetCardKey(b.server, b.widget.resourceUri);
-    const next: WidgetCard = {
-      key,
-      server: b.server,
-      tool: b.tool,
-      resourceUri: b.widget.resourceUri,
-      binding: { ...b, input, status, output },
-      latestAt,
-    };
-    const prev = byKey.get(key);
-    if (!prev) {
-      byKey.set(key, next);
-      continue;
+    const atIso = call?.at ?? null;
+    const at = atIso ? Date.parse(atIso) : 0;
+    const key = widgetToolKey(b.server, b.tool);
+    let group = grouped.get(key);
+    if (!group) {
+      group = { server: b.server, tool: b.tool, entries: [] };
+      grouped.set(key, group);
     }
-    const nextOk = next.binding.status === 'ok';
-    const prevOk = prev.binding.status === 'ok';
-    if ((nextOk && !prevOk) || (nextOk === prevOk && latestAt >= prev.latestAt)) {
-      byKey.set(key, next);
-    }
+    group.entries.push({
+      order: order++,
+      consumed: b.consumed === true,
+      entry: {
+        callId: b.callId,
+        server: b.server,
+        tool: b.tool,
+        resourceUri: b.widget.resourceUri,
+        binding: { ...b, input, status, output },
+        at: Number.isFinite(at) ? at : 0,
+        atIso,
+        readOnly: false,
+        consumedSummary: b.consumedSummary ?? null,
+      },
+    });
   }
-  return [...byKey.values()].sort((a, b) => a.latestAt - b.latestAt);
+  const tabs: WidgetToolTab[] = [];
+  for (const [key, group] of grouped) {
+    group.entries.sort((a, b) => a.entry.at - b.entry.at || a.order - b.order);
+    const latestRaw = group.entries[group.entries.length - 1]!;
+    const history = group.entries
+      .slice()
+      .reverse()
+      .map(({ entry, consumed }) => ({
+        ...entry,
+        readOnly: consumed || entry.callId !== latestRaw.entry.callId,
+      }));
+    const latest = history[0]!;
+    tabs.push({
+      key,
+      server: group.server,
+      tool: group.tool,
+      latestAt: latest.at,
+      latest,
+      history,
+    });
+  }
+  return tabs.sort((a, b) => a.latestAt - b.latestAt);
 }
 
 /**
@@ -462,6 +515,16 @@ export function withWidgets(
   const usable = bindings.filter((b) => b.widget != null);
   if (usable.length === 0) return [...entries];
   const callById = new Map((widgets?.calls ?? []).map((c) => [c.callId, c]));
+  const latestByTool = new Map<string, { callId: string; at: number; order: number }>();
+  usable.forEach((b, index) => {
+    const call = callById.get(b.callId);
+    const at = call?.at ? Date.parse(call.at) : 0;
+    const key = widgetToolKey(b.server, b.tool);
+    const prev = latestByTool.get(key);
+    if (!prev || at > prev.at || (at === prev.at && index > prev.order)) {
+      latestByTool.set(key, { callId: b.callId, at, order: index });
+    }
+  });
   const out = [...entries];
   const chosen = new Map<
     string,
@@ -476,6 +539,7 @@ export function withWidgets(
       ? out.findIndex((e) => e.role === 'assistant' && !e.narration && Date.parse(e.at) >= Date.parse(callAt))
       : -1;
     if (at < 0) continue; // 生成中：等收尾落地后的下一拍重并
+    const latestOfTool = latestByTool.get(widgetToolKey(b.server, b.tool))?.callId;
     const attach: WidgetAttach = {
       callId: b.callId,
       server: b.server,
@@ -484,6 +548,9 @@ export function withWidgets(
       input: call?.input ?? b.input,
       status: call?.status ?? b.status ?? null,
       output: call?.output ?? b.output,
+      at: callAt ? Date.parse(callAt) : 0,
+      readOnly: b.consumed === true || latestOfTool !== b.callId,
+      consumedSummary: b.consumedSummary ?? null,
     };
     const key = `${at}\u0000${b.callId}`;
     const atMs = callAt ? Date.parse(callAt) : 0;

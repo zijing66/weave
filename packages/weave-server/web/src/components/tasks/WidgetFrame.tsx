@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import type { WidgetBinding, WidgetDownloadFile } from '@/lib/api';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -14,6 +15,7 @@ import {
 } from '@/lib/widget-runtime';
 import { useTheme } from '@/lib/theme';
 import { useT } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
 
 /**
  * MCP App widget 帧：气泡内联 / 右栏固定面板共用。只走 MCP Apps 标准 JSON-RPC 2.0 桥
@@ -27,6 +29,8 @@ export interface WidgetFrameProps {
   projectId: number;
   /** 实际宿主展示形态：会话气泡内联 = inline；右栏固定/常驻 = pip。 */
   displayMode?: 'inline' | 'pip';
+  /** 历史/已提交实例：只读快照，禁止副作用桥接方法。 */
+  readOnly?: boolean;
 }
 
 export function WidgetFrame({
@@ -35,9 +39,11 @@ export function WidgetFrame({
   harness,
   projectId,
   displayMode = 'inline',
+  readOnly = false,
 }: WidgetFrameProps) {
   const t = useT();
   const theme = useTheme();
+  const queryClient = useQueryClient();
   const widget = binding.widget!;
   const hostMode = displayMode;
   const [html, setHtml] = useState<string | null>(null);
@@ -48,6 +54,7 @@ export function WidgetFrame({
   const [inlineHeight, setInlineHeight] = useState(WIDGET_INLINE_DEFAULT_HEIGHT);
   const [widgetReady, setWidgetReady] = useState(false);
   const [downloadFiles, setDownloadFiles] = useState<WidgetDownloadFile[] | null>(null);
+  const [localConsumed, setLocalConsumed] = useState(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const lastWindowRef = useRef<Window | null>(null);
   const pendingDownloadRef = useRef<{ id: unknown; files: WidgetDownloadFile[] } | null>(null);
@@ -57,10 +64,13 @@ export function WidgetFrame({
   const sentInputRef = useRef(false);
   const sentResultRef = useRef<string | null>(null);
   const displayModeRef = useRef<'inline' | 'pip'>(hostMode);
+  const readOnlyRef = useRef(readOnly);
+  const effectiveReadOnly = readOnly || localConsumed;
   bindingRef.current = binding;
   themeRef.current = theme;
   sessionRef.current = sessionId;
   displayModeRef.current = hostMode;
+  readOnlyRef.current = effectiveReadOnly;
 
   useEffect(() => {
     let cancelled = false;
@@ -97,7 +107,7 @@ export function WidgetFrame({
       materializeWidget(html, {
         theme: themeRef.current,
         vars: themeVarsOf(),
-        connectDomains,
+        connectDomains: readOnlyRef.current ? [] : connectDomains,
       }),
     );
   }, [html, connectDomains]);
@@ -265,6 +275,14 @@ export function WidgetFrame({
         }
         if (method === 'ui/message') {
           if (id === undefined) return;
+          if (readOnlyRef.current) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32000, message: 'Widget instance is read-only' },
+            });
+            return;
+          }
           if (params.role !== undefined && params.role !== 'user') {
             postToWidget({
               jsonrpc: '2.0',
@@ -289,6 +307,21 @@ export function WidgetFrame({
                 text: parsed.text,
                 ...(uploads.length > 0 ? { attachments: uploads.map((u) => u.id) } : {}),
                 forceTerminal: true,
+                widgetCallId: bindingRef.current.callId,
+              });
+              try {
+                await api.consumeWidgetInstance(sessionRef.current, {
+                  callId: bindingRef.current.callId,
+                  summary: parsed.text,
+                });
+                setLocalConsumed(true);
+                readOnlyRef.current = true;
+              } catch {
+                /* 封口失败不重发消息；查询刷新后仍按实例状态收敛 */
+              }
+              void queryClient.invalidateQueries({
+                queryKey: ['conv', sessionRef.current, 'widgets'],
+                exact: true,
               });
               postToWidget({ jsonrpc: '2.0', id, result: {} });
             } catch {
@@ -299,11 +332,20 @@ export function WidgetFrame({
         }
         if (method === 'ui/update-model-context') {
           if (id === undefined) return;
+          if (readOnlyRef.current) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32000, message: 'Widget instance is read-only' },
+            });
+            return;
+          }
           const b = bindingRef.current;
           void api
             .updateWidgetModelContext(sessionRef.current, {
               server: b.server,
               resourceUri: b.widget?.resourceUri ?? widget.resourceUri,
+              callId: b.callId,
               ...(params.content !== undefined ? { content: params.content } : {}),
               ...(params.structuredContent !== undefined
                 ? { structuredContent: params.structuredContent }
@@ -378,6 +420,14 @@ export function WidgetFrame({
         }
         if (method === 'tools/call') {
           if (id === undefined) return;
+          if (readOnlyRef.current) {
+            postToWidget({
+              jsonrpc: '2.0',
+              id,
+              error: { code: -32000, message: 'Widget instance is read-only' },
+            });
+            return;
+          }
           const name = typeof params.name === 'string' ? params.name : '';
           if (!name) {
             postToWidget({
@@ -394,6 +444,7 @@ export function WidgetFrame({
               tool: name,
               args: params.arguments ?? {},
               resourceUri: b.widget?.resourceUri,
+              callId: b.callId,
             })
             .then((res) => postToWidget({ jsonrpc: '2.0', id, result: res.result }))
             .catch((err: unknown) => {
@@ -433,7 +484,7 @@ export function WidgetFrame({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postToWidget, sessionId, projectId, widget.resourceUri, finishDownload]);
+  }, [postToWidget, sessionId, projectId, widget.resourceUri, finishDownload, queryClient]);
 
   const prevTheme = useRef(theme);
   useEffect(() => {
@@ -468,15 +519,30 @@ export function WidgetFrame({
           </div>
         </div>
       )}
+      {effectiveReadOnly && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-edge/[0.08] bg-neutral-950/50 px-2 py-1 text-10 text-neutral-400">
+          <span className="shrink-0 rounded bg-neutral-700/60 px-1 py-px text-10 font-medium text-neutral-300">
+            {t('tasks.widgetReadOnly')}
+          </span>
+          {binding.consumedSummary && (
+            <span className="min-w-0 truncate text-neutral-500">{binding.consumedSummary}</span>
+          )}
+        </div>
+      )}
       {doc && (
-        <iframe
-          ref={frameRef}
-          key={nonce}
-          title={`${binding.server} / ${binding.tool}`}
-          sandbox="allow-scripts"
-          srcDoc={doc}
-          className="block h-full min-h-0 w-full flex-1 border-0"
-        />
+        <div
+          className={cn('flex min-h-0 flex-1 flex-col', effectiveReadOnly && 'pointer-events-none')}
+          inert={effectiveReadOnly ? true : undefined}
+        >
+          <iframe
+            ref={frameRef}
+            key={nonce}
+            title={`${binding.server} / ${binding.tool}`}
+            sandbox="allow-scripts"
+            srcDoc={doc}
+            className="block h-full min-h-0 w-full flex-1 border-0"
+          />
+        </div>
       )}
       {downloadFiles && (
         <ConfirmDialog

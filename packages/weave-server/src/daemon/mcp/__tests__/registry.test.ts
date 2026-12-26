@@ -45,6 +45,10 @@ const SESSION_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   get_session: { sessionId: 's1' },
   send_message: { sessionId: 's1', text: 'hi' },
   get_message_status: { sessionId: 's1', messageId: 'm-1' },
+  request_user_input: {
+    title: 'Pick',
+    fields: [{ id: 'mode', label: 'Mode', type: 'select', options: [{ value: 'a', label: 'A' }] }],
+  },
   list_questions: {},
   answer_question: { sessionId: 's1', answers: [{ questionKey: 'q', options: [0] }] },
   interrupt_session: { sessionId: 's1' },
@@ -101,6 +105,7 @@ describe('MCP 注册表', () => {
       'get_session',
       'send_message',
       'get_message_status',
+      'request_user_input',
       'list_questions',
       'answer_question',
       'interrupt_session',
@@ -180,6 +185,34 @@ describe('MCP 注册表', () => {
       const questions = await call('tools/call', { name: 'list_questions', arguments: {} });
       expect(questions.body.result.structuredContent).toMatchObject({ questions: [] });
 
+      const inputTool = (listed.body.result.tools as Array<{ name: string; _meta?: any }>).find(
+        (t) => t.name === 'request_user_input',
+      );
+      expect(inputTool?._meta?.ui?.resourceUri).toBe('ui://weave/forms/request-user-input');
+      const questionTool = (listed.body.result.tools as Array<{ name: string; _meta?: any }>).find(
+        (t) => t.name === 'list_questions',
+      );
+      expect(questionTool?._meta?.ui?.resourceUri).toBe('ui://weave/forms/answer-questions');
+
+      const resources = await call('resources/list');
+      expect(resources.body.result.resources.map((r: { uri: string }) => r.uri)).toEqual([
+        'ui://weave/forms/request-user-input',
+        'ui://weave/forms/answer-questions',
+      ]);
+      const readInput = await call('resources/read', { uri: 'ui://weave/forms/request-user-input' });
+      expect(readInput.body.result.contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app' });
+      expect(readInput.body.result.contents[0].text).toContain('ui/initialize');
+      const readQuestions = await call('resources/read', { uri: 'ui://weave/forms/answer-questions' });
+      expect(readQuestions.body.result.contents[0].text).toContain('answer_question');
+      const directInput = await call('tools/call', {
+        name: 'request_user_input',
+        arguments: {
+          title: 'Pick',
+          fields: [{ id: 'mode', label: 'Mode', type: 'select', options: [{ value: 'a', label: 'A' }] }],
+        },
+      });
+      expect(directInput.body.result.structuredContent).toMatchObject({ ok: true, awaitingUser: true });
+
       // rename_session：写回 effectiveTitle（title 落 sessions.title + pending_title）
       const renamed = await call('tools/call', {
         name: 'rename_session',
@@ -237,6 +270,7 @@ describe('MCP 注册表', () => {
     const port = (httpServer.address() as { port: number }).port;
     try {
       for (const tool of SESSIONS_TOOLS) {
+        if (tool.name === 'request_user_input') continue;
         const req = sessionsToolRequest(tool.name, SESSION_SAMPLE_ARGS[tool.name] ?? {});
         const res = await fetch(`http://127.0.0.1:${port}/api${req.path}`, {
           method: req.method,

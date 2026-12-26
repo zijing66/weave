@@ -1,4 +1,5 @@
 import type { McpToolDef } from './registry.js';
+import { ANSWER_QUESTIONS_URI, REQUEST_USER_INPUT_URI } from './builtin-cards.js';
 
 /**
  * 会话域内置 MCP 服务的工具声明（schema 与说明）；请求映射与回包整形在 sessions.ts。
@@ -79,14 +80,73 @@ export const SESSIONS_TOOLS = [
     },
   },
   {
+    name: 'request_user_input',
+    description:
+      'Present an interactive MCP App form card to the user (dropdown/select, radio, checkbox/multi-select, text, textarea, number, confirm) and let them submit answers directly from the card. Use this instead of asking structured multiple-choice questions in plain chat. Returns { ok: true, awaitingUser: true } immediately; the user submission arrives later as a normal user message, so stop after calling this tool and wait for that message. Provide concise labels/options; use allowOther for a free-text fallback.',
+    inputSchema: {
+      type: 'object',
+      required: ['title', 'fields'],
+      properties: {
+        title: { type: 'string', description: 'Card title' },
+        description: { type: 'string', description: 'Optional short explanation' },
+        submitLabel: { type: 'string', description: 'Optional submit button label' },
+        fields: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: 'object',
+            required: ['id', 'label', 'type'],
+            properties: {
+              id: { type: 'string', description: 'Stable field id' },
+              label: { type: 'string' },
+              type: {
+                type: 'string',
+                enum: ['select', 'radio', 'checkbox', 'multi-select', 'text', 'textarea', 'number', 'confirm'],
+              },
+              description: { type: 'string' },
+              required: { type: 'boolean' },
+              placeholder: { type: 'string' },
+              default: {},
+              allowOther: { type: 'boolean', description: 'Allow a free-text Other answer' },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['value', 'label'],
+                  properties: {
+                    value: { type: 'string' },
+                    label: { type: 'string' },
+                    description: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      properties: { ok: { type: 'boolean' }, awaitingUser: { type: 'boolean' } },
+      required: ['ok'],
+    },
+    _meta: {
+      ui: { resourceUri: REQUEST_USER_INPUT_URI, visibility: ['model', 'app'] },
+    },
+  },
+  {
     name: 'list_questions',
     description:
-      'List sessions with a pending blocking question (AskUserQuestion / plan approval / permission dialog). Returns { questions: QuestionEntry[] }; each entry has sessionId, questions (with questionKey and options), mode.',
+      'List sessions with a pending blocking question (AskUserQuestion / plan approval / permission dialog). Returns { questions: QuestionEntry[] }; each entry has sessionId, questions (with questionKey and options), mode. The result is rendered as an interactive MCP App card where the user can select options or type an answer; selections submit through answer_question.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: {
       type: 'object',
       properties: { questions: { type: 'array', items: QUESTION_REF } },
       required: ['questions'],
+    },
+    _meta: {
+      ui: { resourceUri: ANSWER_QUESTIONS_URI, visibility: ['model', 'app'] },
     },
   },
   {

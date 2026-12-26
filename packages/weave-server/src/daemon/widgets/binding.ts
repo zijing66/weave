@@ -177,6 +177,10 @@ export interface WidgetBinding {
   input: unknown;
   status: 'ok' | 'error' | null;
   output: unknown;
+  /** 该调用实例已由用户完成一次提交（只读封口）；由路由从 widget_instances 账补。 */
+  consumed?: boolean;
+  consumedAt?: string | null;
+  consumedSummary?: string | null;
 }
 
 /**
