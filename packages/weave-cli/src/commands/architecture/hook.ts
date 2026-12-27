@@ -6,7 +6,7 @@ import type { Command } from '../../parser.js';
 
 const START = '# weave-arch-hook:start';
 const END = '# weave-arch-hook:end';
-const BLOCK = `${START}\nWEAVE_ARCH_HOOK=1 weave arch check --project "$(git rev-parse --show-toplevel)" --changed >/dev/null || exit 1\n${END}`;
+const BLOCK = `${START}\nWEAVE_ARCH_HOOK=1 weave arch check --project "$(git rev-parse --show-toplevel)" --changed --require-fresh --reindex >/dev/null || exit 1\n${END}`;
 
 export function preCommitHookPath(projectPath: string): string {
   let hooksPath = '';

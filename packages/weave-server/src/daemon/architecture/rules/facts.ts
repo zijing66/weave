@@ -46,6 +46,7 @@ const MAX_SOURCE_BYTES = 1_048_576;
 
 export interface LoadRuleFactsOptions {
   edgeRelations?: readonly string[];
+  fileFilter?: (file: string) => boolean;
 }
 
 export function loadRuleFacts(
@@ -55,7 +56,7 @@ export function loadRuleFacts(
   snapshotId: string,
   opts: LoadRuleFactsOptions = {},
 ): RuleFacts {
-  const metaRows = db
+  const allMetaRows = db
     .prepare(
       `SELECT file_path, language, file_status, blob_hash, size_bytes, line_count
        FROM snapshot_files WHERE snapshot_id = ?`,
@@ -68,6 +69,7 @@ export function loadRuleFacts(
     size_bytes: number;
     line_count: number | null;
   }>;
+  const metaRows = opts.fileFilter ? allMetaRows.filter((r) => opts.fileFilter!(r.file_path)) : allMetaRows;
   const metaByPath = new Map(metaRows.map((r) => [r.file_path, r]));
   let filesCache: SnapshotFactFile[] | null = null;
   let edgesCache: SnapshotFactEdge[] | null = null;
@@ -97,7 +99,10 @@ export function loadRuleFacts(
     const rows = db
       .prepare('SELECT file_path, COUNT(*) AS n FROM symbols WHERE snapshot_id = ? GROUP BY file_path')
       .all(snapshotId) as Array<{ file_path: string; n: number }>;
-    for (const r of rows) counts.set(r.file_path, Number(r.n));
+    for (const r of rows) {
+      if (opts.fileFilter && !opts.fileFilter(r.file_path)) continue;
+      counts.set(r.file_path, Number(r.n));
+    }
     filesCache = metaRows.map((r) => ({
       file: r.file_path,
       language: r.language,
@@ -157,6 +162,7 @@ export function loadRuleFacts(
       if (typeof fromFile !== 'string') continue;
       const toKey = typeof r.to_symbol_key === 'string' ? r.to_symbol_key : null;
       const toFile = toKey === null ? null : symbolFiles.get(toKey) ?? null;
+      if (opts.fileFilter && !opts.fileFilter(fromFile) && !(toFile && opts.fileFilter(toFile))) continue;
       const evidenceKey = typeof r.evidence_id === 'string' ? r.evidence_id : null;
       const evidence = evidenceKey !== null ? evidenceByKey.get(evidenceKey) : undefined;
       edgesCache.push({

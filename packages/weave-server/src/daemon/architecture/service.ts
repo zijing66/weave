@@ -975,14 +975,15 @@ export class ArchitectureService {
       workspaceId,
       ruleIds: Array.isArray(body.ruleIds) ? body.ruleIds.filter((x): x is string => typeof x === 'string') : undefined,
       includeObservations: body.includeObservations !== false,
+      requireFresh: body.requireFresh === true,
       scope:
         body.scope && typeof body.scope === 'object'
           ? (body.scope as CheckRequest['scope'])
           : undefined,
     };
     const result = await runArchitectureCheck(entry.knowledge, entry.db, projectId, root, active.snapshot_id, req);
-    const freshness = await this.refreshFreshness(project, entry, active, workspaceId, root, result);
-    return freshness.stale ? { ...result, freshness } : result;
+    const freshness = await this.refreshFreshness(project, entry, active, workspaceId, root, result, { full: true });
+    return freshness.stale || req.requireFresh ? { ...result, freshness } : result;
   }
 
   async violations(projectId: number, raw: Record<string, string | null>): Promise<Record<string, unknown>> {

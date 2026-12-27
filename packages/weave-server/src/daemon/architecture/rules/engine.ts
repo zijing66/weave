@@ -12,6 +12,7 @@ export interface CheckRequest {
   ruleIds?: string[];
   scope?: { files?: string[]; modules?: string[] };
   includeObservations?: boolean;
+  requireFresh?: boolean;
   now?: number | Date;
 }
 
@@ -40,7 +41,14 @@ export interface CheckResponse {
     requiredLevel: string;
     candidates: Array<{ subjectRef: string; why: string; evidenceKeys: string[] }>;
   }>;
-  suppressedByException: Array<{ ruleId: string; subjectRef: string; exceptionId: string }>;
+  suppressedByException: Array<{
+    ruleId: string;
+    subjectRef: string;
+    exceptionId: string;
+    reason: string;
+    expiresAt: string | null;
+  }>;
+  expiredExceptions?: Array<{ exceptionId: string; ruleId: string; reason: string; expiresAt: string | null }>;
   notApplicableRuleIds: string[];
 }
 
@@ -115,14 +123,36 @@ export async function runArchitectureCheck(
     return context;
   };
 
+  const hasScope = Boolean(req.scope?.files?.length || req.scope?.modules?.length);
+  let fileFilter: ((file: string) => boolean) | undefined;
+  if (hasScope) {
+    const scopedModules = req.scope?.modules?.length ? (await ensureContext()).modules : [];
+    const selectedModules = scopedModules.filter((m) => req.scope!.modules!.includes(m.id));
+    fileFilter = (file) => {
+      if ((req.scope?.files ?? []).some((pattern) =>
+        pattern.includes('*') ? matchesGlob(file, pattern) : file === pattern,
+      )) return true;
+      return selectedModules.some((m) =>
+        matchesAnyGlob(file, m.includedPaths) && !matchesAnyGlob(file, m.excludedPaths),
+      );
+    };
+  }
+
   for (const rule of selectedRules) {
     if (!isEvaluableRule(rule)) {
       response.notApplicableRuleIds.push(rule.id);
       continue;
     }
+    if (hasScope && rule.condition.kind === 'structure-check') {
+      response.notApplicableRuleIds.push(rule.id);
+      continue;
+    }
     if (!facts) {
       // Edge rule handlers only inspect import/export edges.
-      facts = loadRuleFacts(db, projectId, projectRoot, snapshotId, { edgeRelations: ['imports', 'exports'] });
+      facts = loadRuleFacts(db, projectId, projectRoot, snapshotId, {
+        edgeRelations: ['imports', 'exports'],
+        fileFilter,
+      });
     }
     const evaluation = await evaluateRule(rule, facts);
     if (evaluation.status === 'not-applicable' && evaluation.findings.length === 0) {
@@ -158,6 +188,8 @@ export async function runArchitectureCheck(
           ruleId: rule.id,
           subjectRef: finding.subjectRef,
           exceptionId: matchedException.id,
+          reason: matchedException.reason,
+          expiresAt: matchedException.expiresAt,
         });
         continue;
       }
@@ -173,6 +205,25 @@ export async function runArchitectureCheck(
       };
       if (rule.enforcement === 'mandatory') response.violations.push(violation);
       else if (req.includeObservations !== false) response.observations.push(violation);
+    }
+  }
+
+  if (response.evaluatedRuleIds.length > 0) {
+    const { exceptions } = await ensureContext();
+    const evaluated = new Set(response.evaluatedRuleIds);
+    const nowMs = req.now instanceof Date ? req.now.getTime() : req.now ?? Date.now();
+    const expired = exceptions.filter((e) => {
+      if (!evaluated.has(e.ruleId) || e.status !== 'approved' || e.revokedAt !== null || e.expiresAt === null) return false;
+      const expiry = Date.parse(e.expiresAt);
+      return Number.isFinite(expiry) && expiry <= nowMs;
+    });
+    if (expired.length > 0) {
+      response.expiredExceptions = expired.map((e) => ({
+        exceptionId: e.id,
+        ruleId: e.ruleId,
+        reason: e.reason,
+        expiresAt: e.expiresAt,
+      }));
     }
   }
   return response;

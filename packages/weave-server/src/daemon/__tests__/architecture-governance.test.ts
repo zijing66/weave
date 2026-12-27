@@ -383,6 +383,22 @@ describe('deterministic contract engine', () => {
       await service.revokeException(granted.exception.id, { authType: 'local-token' });
       const recheck = await runArchitectureCheck(service, opened.db, 1, root, result.snapshotId);
       expect(recheck.violations.some((v) => v.ruleId === 'arch.core-no-outbound')).toBe(true);
+      expect(suppressed.suppressedByException.find((s) => s.exceptionId === granted.exception.id)).toMatchObject({
+        reason: 'temporary',
+        expiresAt: null,
+      });
+      const expiring = await service.grantException({
+        ruleId: 'arch.core-no-outbound',
+        scope: { files: ['packages/weave-core/src/**'] },
+        reason: 'expires soon',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        actor: { authType: 'local-token' },
+      });
+      const afterExpiry = await runArchitectureCheck(service, opened.db, 1, root, result.snapshotId, {
+        now: Date.parse(expiring.exception.expiresAt!) + 1000,
+      });
+      expect(afterExpiry.violations.some((v) => v.ruleId === 'arch.core-no-outbound')).toBe(true);
+      expect(afterExpiry.expiredExceptions?.some((e) => e.exceptionId === expiring.exception.id)).toBe(true);
     } finally {
       opened.close();
     }
@@ -453,6 +469,11 @@ describe('deterministic contract engine', () => {
       const check = await runArchitectureCheck(service, opened.db, 1, root, result.snapshotId);
       expect(check.violations.map((v) => v.subjectRef)).toContain('file:src/big.ts');
       expect(check.violations.map((v) => v.subjectRef)).not.toContain('file:src/small.ts');
+
+      const scoped = await runArchitectureCheck(service, opened.db, 1, root, result.snapshotId, {
+        scope: { files: ['src/big.ts'] },
+      });
+      expect(scoped.violations.map((v) => v.subjectRef)).toEqual(['file:src/big.ts']);
     } finally {
       opened.close();
     }
