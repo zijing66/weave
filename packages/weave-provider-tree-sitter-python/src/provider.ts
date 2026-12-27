@@ -134,21 +134,43 @@ function parsePythonImportsFromSource(source: string): TreeSitterImportSpec[] {
   return specs;
 }
 
+function pythonLineAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (source.charCodeAt(i) === 10) line += 1;
+  return line;
+}
+
 function pythonLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
   const bindings: TreeSitterImportBinding[] = [];
   const seen = new Set<string>();
-  const add = (local: string, imported: string): void => {
-    if (!local || !imported || seen.has(local)) return;
-    seen.add(local);
-    bindings.push({ local, imported, kind: 'named' });
+  const add = (local: string, imported: string, line: number): void => {
+    const key = `${local}:${line}`;
+    if (!local || !imported || seen.has(key)) return;
+    seen.add(key);
+    bindings.push({ local, imported, kind: 'named', line });
   };
   for (const match of source.matchAll(/\b([a-z_]\w*)\s*:\s*([A-Z][A-Za-z0-9_]*)\b/g)) {
-    add(match[1]!, match[2]!);
+    add(match[1]!, match[2]!, pythonLineAt(source, match.index ?? 0));
   }
   for (const match of source.matchAll(/^\s*([a-z_]\w*)\s*=\s*([A-Z][A-Za-z0-9_]*)\s*\(/gm)) {
-    add(match[1]!, match[2]!);
+    add(match[1]!, match[2]!, pythonLineAt(source, match.index ?? 0));
   }
   return bindings;
+}
+
+function pythonTypeHierarchyFromSource(source: string): Array<{ type: string; bases: string[] }> {
+  const out: Array<{ type: string; bases: string[] }> = [];
+  const re = /^[ \t]*class[ \t]+([A-Za-z_]\w*)[ \t]*(?:\(([^)]*)\))?[ \t]*:/gm;
+  for (const match of source.matchAll(re)) {
+    const raw = match[2]?.trim();
+    if (!raw) continue;
+    const bases = raw
+      .split(',')
+      .map((part) => part.trim().split('=')[0]!.trim().split('.').pop() ?? '')
+      .filter((name) => name && name !== 'object' && /^[A-Za-z_]\w*$/.test(name));
+    if (bases.length > 0) out.push({ type: match[1]!, bases: [...new Set(bases)] });
+  }
+  return out;
 }
 
 const spec: TreeSitterLanguageSpec = {
@@ -174,7 +196,12 @@ const spec: TreeSitterLanguageSpec = {
     moduleInfo: ({ file, source }) => {
       const info = pythonModuleInfo(file);
       const localBindings = pythonLocalBindingsFromSource(source);
-      return localBindings.length > 0 ? { ...info, localBindings } : info;
+      const typeHierarchy = pythonTypeHierarchyFromSource(source);
+      return {
+        ...info,
+        ...(localBindings.length > 0 ? { localBindings } : {}),
+        ...(typeHierarchy.length > 0 ? { typeHierarchy } : {}),
+      };
     },
     extractRoutes: ({ source }) => extractPythonRoutes(source),
   },

@@ -46,33 +46,55 @@ function parseCsharpImportsFromSource(source: string): TreeSitterImportSpec[] {
   return specs;
 }
 
+function csharpLineAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (source.charCodeAt(i) === 10) line += 1;
+  return line;
+}
+
 function csharpLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
   const bindings: TreeSitterImportBinding[] = [];
   const seen = new Set<string>();
-  const add = (local: string, typePath: string): void => {
-    if (!local || !typePath || seen.has(local)) return;
+  const add = (local: string, typePath: string, line: number): void => {
+    const key = `${local}:${line}`;
+    if (!local || !typePath || seen.has(key)) return;
     const tokens = typePath.split('.').filter(Boolean);
     const imported = tokens[tokens.length - 1];
     if (!imported) return;
-    seen.add(local);
+    seen.add(key);
     const module = tokens.length > 1 ? tokens.slice(0, -1).join('.') : undefined;
     bindings.push({
       local,
       imported,
       kind: 'named',
+      line,
       ...(module ? { module } : {}),
     });
   };
   for (const match of source.matchAll(/\bvar\s+([a-z_]\w*)\s*=\s*new\s+([A-Z][A-Za-z0-9_.]*)\s*\(/g)) {
-    add(match[1]!, match[2]!);
+    add(match[1]!, match[2]!, csharpLineAt(source, match.index ?? 0));
   }
   for (const match of source.matchAll(/\b([A-Z][A-Za-z0-9_.]*)\s+([a-z_]\w*)\s*=\s*new\s+([A-Z][A-Za-z0-9_.]*)\s*\(/g)) {
-    add(match[2]!, match[3]!);
+    add(match[2]!, match[3]!, csharpLineAt(source, match.index ?? 0));
   }
   for (const match of source.matchAll(/\b([A-Z][A-Za-z0-9_.]*)\s+([a-z_]\w*)\s*=/g)) {
-    add(match[2]!, match[1]!);
+    add(match[2]!, match[1]!, csharpLineAt(source, match.index ?? 0));
   }
   return bindings;
+}
+
+function csharpTypeHierarchyFromSource(source: string): Array<{ type: string; bases: string[] }> {
+  const out: Array<{ type: string; bases: string[] }> = [];
+  const re = /\b(?:class|record|struct|interface)\s+([A-Z]\w*)(?:<[^>{]*>)?\s*:\s*([^{]+?)\{/g;
+  for (const match of source.matchAll(re)) {
+    const bases = match[2]!
+      .replace(/<[^>]*>/g, '')
+      .split(',')
+      .map((part) => part.trim().split('.').pop() ?? '')
+      .filter((name) => /^[A-Za-z_]\w*$/.test(name));
+    if (bases.length > 0) out.push({ type: match[1]!, bases: [...new Set(bases)] });
+  }
+  return out;
 }
 
 const spec: TreeSitterLanguageSpec = {
@@ -103,7 +125,12 @@ const spec: TreeSitterLanguageSpec = {
     moduleInfo: ({ file, source }) => {
       const info = csharpModuleInfo(file, source);
       const localBindings = csharpLocalBindingsFromSource(source);
-      return localBindings.length > 0 ? { ...info, localBindings } : info;
+      const typeHierarchy = csharpTypeHierarchyFromSource(source);
+      return {
+        ...info,
+        ...(localBindings.length > 0 ? { localBindings } : {}),
+        ...(typeHierarchy.length > 0 ? { typeHierarchy } : {}),
+      };
     },
   },
 };

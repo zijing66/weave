@@ -495,16 +495,23 @@ fn extract_import_specifiers(spec: &LanguageSpec, node_text: &str) -> Vec<String
 }
 
 fn extract_call_target(node: Node<'_>, source: &str) -> Option<(String, bool)> {
-    let callee = node
-        .child_by_field_name("function")
-        .or_else(|| node.child_by_field_name("callee"))
-        .or_else(|| node.child_by_field_name("name"))
-        .or_else(|| node.child_by_field_name("method"))
-        .or_else(|| {
-            let mut cursor = node.walk();
-            node.named_children(&mut cursor).next()
-        })?;
-    let raw = text(callee, source).trim();
+    let object = node.child_by_field_name("object");
+    let name_field = node.child_by_field_name("name");
+    let raw = match (object, name_field) {
+        (Some(obj), Some(name)) => format!("{}.{}", text(obj, source).trim(), text(name, source).trim()),
+        _ => {
+            let callee = node
+                .child_by_field_name("function")
+                .or_else(|| node.child_by_field_name("callee"))
+                .or_else(|| node.child_by_field_name("name"))
+                .or_else(|| node.child_by_field_name("method"))
+                .or_else(|| {
+                    let mut cursor = node.walk();
+                    node.named_children(&mut cursor).next()
+                })?;
+            text(callee, source).trim().to_string()
+        }
+    };
     if raw.is_empty() {
         return None;
     }
@@ -513,7 +520,7 @@ fn extract_call_target(node: Node<'_>, source: &str) -> Option<(String, bool)> {
         .split(|c| c == '.' || c == '(' || c == ':')
         .filter(|part| !part.is_empty())
         .last()
-        .unwrap_or(raw);
+        .unwrap_or(&raw);
     let cleaned: String = last
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$' || (*c as u32) >= 0x80)

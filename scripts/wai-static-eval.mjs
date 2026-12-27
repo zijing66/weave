@@ -39,16 +39,22 @@ const expectedPositives = [
   { from: 'internal/app/app.go', toRef: 'util.Helper', toFile: 'internal/util/util.go' },
   { from: 'internal/app/app.go', toRef: 'u2.Helper', toFile: 'internal/util/util.go' },
   { from: 'py/app.py', toRef: 'Box', toFile: 'py/util.py' },
+  { from: 'py/app.py', toRef: 'ChildBox', toFile: 'py/util.py' },
   { from: 'py/app.py', toRef: 'b.run', toFile: 'py/util.py' },
+  { from: 'py/app.py', toRef: 'c.inherited', toFile: 'py/util.py' },
   { from: 'src/use.rs', toRef: 'h', toFile: 'src/util.rs' },
   { from: 'src/use.rs', toRef: 'Box2::make', toFile: 'src/util.rs' },
   { from: 'src/use.rs', toRef: 'util::helper', toFile: 'src/util.rs' },
   { from: 'src/use.rs', toRef: 'b.make', toFile: 'src/util.rs' },
   { from: 'src/com/foo/App.java', toRef: 'helper', toFile: 'src/com/foo/Util.java' },
   { from: 'src/com/foo/App.java', toRef: 'Util', toFile: 'src/com/foo/Util.java' },
+  { from: 'src/com/foo/App.java', toRef: 'Child', toFile: 'src/com/foo/Child.java' },
+  { from: 'src/com/foo/App.java', toRef: 'c.act', toFile: 'src/com/foo/Base.java' },
   { from: 'src/Demo/Services/App.cs', toRef: 'Helper', toFile: 'src/Demo/Services/Helper.cs' },
   { from: 'src/Demo/Services/App.cs', toRef: 'Helper.Do', toFile: 'src/Demo/Services/Helper.cs' },
   { from: 'src/Demo/Services/App.cs', toRef: 'h.Run', toFile: 'src/Demo/Services/Helper.cs' },
+  { from: 'src/Demo/Services/App.cs', toRef: 'Child', toFile: 'src/Demo/Services/Child.cs' },
+  { from: 'src/Demo/Services/App.cs', toRef: 'c.Act', toFile: 'src/Demo/Services/Base.cs' },
   { from: 'src/app.c', toRef: 'helper', toFile: 'src/util.c' },
   { from: 'src/app.cpp', toRef: 'util::helper', toFile: 'src/util.cpp' },
   { from: 'src/app2.cpp', toRef: 'util::answer', toFile: 'include/answer.cpp' },
@@ -72,17 +78,24 @@ write(
   'src/use.rs',
   'use crate::util::helper as h;\nuse crate::util::Box2;\nuse demo_crate::util;\npub fn run() { h(); Box2::make(); util::helper(); }\npub fn run_local() { let b = Box2; b.make(); }\n',
 );
-write('py/util.py', 'class Box:\n    def run(self):\n        return 1\n');
-write('py/app.py', 'from .util import Box\ndef use_box():\n    b = Box()\n    return b.run()\ndef use_missing():\n    return missing_call()\n');
+write('py/util.py', 'class Box:\n    def run(self):\n        return 1\nclass BaseBox:\n    def inherited(self):\n        return 1\nclass ChildBox(BaseBox):\n    pass\n');
+write(
+  'py/app.py',
+  'from .util import Box, ChildBox\ndef use_box():\n    b = Box()\n    return b.run()\ndef use_inherited():\n    c = ChildBox()\n    return c.inherited()\ndef scope_one():\n    b = Box()\n    return b.run()\ndef scope_two():\n    b = ChildBox()\n    return b.run()\ndef use_missing():\n    return missing_call()\n',
+);
 write('src/com/foo/Util.java', 'package com.foo;\npublic class Util {\n  public static int helper() { return 1; }\n}\n');
+write('src/com/foo/Base.java', 'package com.foo;\npublic class Base {\n  public void act() { }\n}\n');
+write('src/com/foo/Child.java', 'package com.foo;\npublic class Child extends Base {\n}\n');
 write(
   'src/com/foo/App.java',
-  'package com.foo;\nimport com.foo.Util;\nimport static com.foo.Util.helper;\npublic class App {\n  public Util make() { return new Util(); }\n  public int run() { return helper(); }\n}\n',
+  'package com.foo;\nimport com.foo.Util;\nimport com.foo.Child;\nimport static com.foo.Util.helper;\npublic class App {\n  public Util make() { return new Util(); }\n  public int run() { return helper(); }\n  public void runChild() { Child c = new Child(); c.act(); }\n}\n',
 );
 write('src/Demo/Services/Helper.cs', 'namespace Demo.Services {\n  public class Helper {\n    public static int Do() { return 1; }\n    public int Run() { return 2; }\n  }\n}\n');
+write('src/Demo/Services/Base.cs', 'namespace Demo.Services {\n  public class Base {\n    public void Act() { }\n  }\n}\n');
+write('src/Demo/Services/Child.cs', 'namespace Demo.Services {\n  public class Child : Base {\n  }\n}\n');
 write(
   'src/Demo/Services/App.cs',
-  'using Demo.Services;\nnamespace Demo.Services {\n  public class App {\n    public int Run() { var h = new Helper(); return Helper.Do() + h.Run(); }\n  }\n}\n',
+  'using Demo.Services;\nnamespace Demo.Services {\n  public class App {\n    public int Run() { var h = new Helper(); return Helper.Do() + h.Run(); }\n    public int RunChild() { var c = new Child(); return c.Act(); }\n  }\n}\n',
 );
 write('src/util.h', '#ifndef UTIL_H_\n#define UTIL_H_\nint helper(void);\n#endif\n');
 write('src/util.c', '#include "util.h"\nint helper(void) { return 1; }\n');

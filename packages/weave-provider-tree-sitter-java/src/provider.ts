@@ -3,6 +3,7 @@ import { readPackageVersion, type ProviderCapabilities } from '@weavecode/weave-
 import {
   runTreeSitterProvider,
   type FrameworkRouteSpec,
+  type TreeSitterImportBinding,
   type TreeSitterImportSpec,
   type TreeSitterLanguageSpec,
 } from '@weavecode/weave-provider-tree-sitter-core';
@@ -126,6 +127,53 @@ function parseJavaImportsFromSource(source: string): TreeSitterImportSpec[] {
   return specs;
 }
 
+function javaLineAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (source.charCodeAt(i) === 10) line += 1;
+  return line;
+}
+
+function javaLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
+  const bindings: TreeSitterImportBinding[] = [];
+  const seen = new Set<string>();
+  const add = (local: string, typePath: string, line: number): void => {
+    const key = `${local}:${line}`;
+    const tokens = typePath.split('.').filter(Boolean);
+    const imported = tokens[tokens.length - 1];
+    if (!local || !imported || seen.has(key)) return;
+    seen.add(key);
+    bindings.push({ local, imported, kind: 'named', line });
+  };
+  for (const match of source.matchAll(/\bvar\s+([a-z_]\w*)\s*=\s*new\s+([A-Z][A-Za-z0-9_.]*)\s*\(/g)) {
+    add(match[1]!, match[2]!, javaLineAt(source, match.index ?? 0));
+  }
+  for (const match of source.matchAll(/\b([A-Z][A-Za-z0-9_.]*)(?:<[^>{};]+>)?\s+([a-z_]\w*)\s*(?:=|;|\[)/g)) {
+    add(match[2]!, match[1]!, javaLineAt(source, match.index ?? 0));
+  }
+  return bindings;
+}
+
+function javaTypeHierarchyFromSource(source: string): Array<{ type: string; bases: string[] }> {
+  const out: Array<{ type: string; bases: string[] }> = [];
+  const re = /\b(?:class|interface|enum|record)\s+([A-Z]\w*)(?:<[^>{]*>)?[^{]*?\{/g;
+  const parseBases = (raw: string): string[] =>
+    raw
+      .split(',')
+      .map((part) => part.replace(/<[^>]*>/g, '').trim().split('.').pop() ?? '')
+      .filter((name) => /^[A-Za-z_]\w*$/.test(name));
+  for (const match of source.matchAll(re)) {
+    const header = match[0].slice(0, match[0].lastIndexOf('{'));
+    const bases = new Set<string>();
+    const extendsMatch = header.match(/\bextends\s+(.+?)(?=\bimplements\b|$)/);
+    const implementsMatch = header.match(/\bimplements\s+(.+?)$/);
+    for (const raw of [extendsMatch?.[1], implementsMatch?.[1]]) {
+      if (raw) for (const base of parseBases(raw)) bases.add(base);
+    }
+    if (bases.size > 0) out.push({ type: match[1]!, bases: [...bases] });
+  }
+  return out;
+}
+
 const spec: TreeSitterLanguageSpec = {
   id: 'java',
   extensions: ['.java'],
@@ -150,7 +198,16 @@ const spec: TreeSitterLanguageSpec = {
   hooks: {
     isExported: (nodeText) => /\bpublic\b/.test(nodeText),
     extractImportBindingsFromSource: (source) => parseJavaImportsFromSource(source),
-    moduleInfo: ({ file, source }) => javaModuleInfo(file, source),
+    moduleInfo: ({ file, source }) => {
+      const info = javaModuleInfo(file, source);
+      const localBindings = javaLocalBindingsFromSource(source);
+      const typeHierarchy = javaTypeHierarchyFromSource(source);
+      return {
+        ...info,
+        ...(localBindings.length > 0 ? { localBindings } : {}),
+        ...(typeHierarchy.length > 0 ? { typeHierarchy } : {}),
+      };
+    },
     extractRoutes: ({ source }) => extractJavaRoutes(source),
   },
 };

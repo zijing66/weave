@@ -69,6 +69,7 @@ export interface EdgeMatchFilter {
   fromFiles?: string[];
   toFiles?: string[];
   excludeDocumentation?: boolean;
+  includeEvidenceLocation?: boolean;
 }
 
 function symbolKeysInFiles(db: DatabaseSync, snapshotId: string, files: string[] | undefined): string[] {
@@ -89,15 +90,16 @@ function symbolKeysInFiles(db: DatabaseSync, snapshotId: string, files: string[]
 export function loadEdgesFor(db: DatabaseSync, snapshotId: string, filter: EdgeMatchFilter): EdgeRow[] {
   const out = new Map<string, EdgeRow>();
   const docClause = filter.excludeDocumentation ? " AND COALESCE(e.origin, '') <> 'documentation'" : '';
+  const withEvidence = filter.includeEvidenceLocation !== false;
   const select = `SELECT e.edge_key, e.from_symbol_key, e.to_symbol_key, e.to_ref, e.relation, e.origin, e.confidence,
               e.resolution_status, e.evidence_id,
               fs.file_path AS from_file, ts.file_path AS to_file,
               fs.analysis_level AS from_level, ts.analysis_level AS to_level,
-              ev.evidence_location AS evidence_location
+              ${withEvidence ? 'ev.evidence_location' : 'NULL'} AS evidence_location
        FROM edges e
        LEFT JOIN symbols fs ON fs.snapshot_id = e.snapshot_id AND fs.stable_symbol_key = e.from_symbol_key
        LEFT JOIN symbols ts ON ts.snapshot_id = e.snapshot_id AND ts.stable_symbol_key = e.to_symbol_key
-       LEFT JOIN evidence ev ON ev.snapshot_id = e.snapshot_id AND ev.evidence_id = e.evidence_id`;
+       ${withEvidence ? 'LEFT JOIN evidence ev ON ev.snapshot_id = e.snapshot_id AND ev.evidence_id = e.evidence_id' : ''}`;
   const add = (column: string, values: string[]): void => {
     if (values.length === 0) return;
     const unique = [...new Set(values)];

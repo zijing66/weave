@@ -90,20 +90,19 @@ export async function buildStaticImpact(args: {
         .all(snapshot.snapshot_id) as Array<{ file_path: string }>
     ).map((r) => r.file_path),
   );
-  const allSymbols = db
-    .prepare(
-      `SELECT stable_symbol_key, file_path, name, qualified_name, kind, analysis_level
-       FROM symbols WHERE snapshot_id = ? ORDER BY file_path ASC, start_line ASC LIMIT 5000`,
-    )
-    .all(snapshot.snapshot_id) as Array<{
+  type ImpactSymbol = {
     stable_symbol_key: string;
     file_path: string;
     name: string;
     qualified_name: string | null;
     kind: string;
     analysis_level: string;
-  }>;
-  const symbolByKey = new Map(allSymbols.map((s) => [s.stable_symbol_key, s]));
+  };
+  const symbolByKey = new Map<string, ImpactSymbol>();
+  const addSymbol = (row: ImpactSymbol): ImpactSymbol => {
+    if (!symbolByKey.has(row.stable_symbol_key)) symbolByKey.set(row.stable_symbol_key, row);
+    return row;
+  };
   const modules = (await knowledge.listModules('approved')).items;
 
   const warnings: string[] = [];
@@ -123,21 +122,28 @@ export async function buildStaticImpact(args: {
     existing.evidenceKeys = [...new Set([...existing.evidenceKeys, ...node.evidenceKeys])].slice(0, 20);
   };
   const fileLevel = new Map<string, AnalysisLevel>();
-  for (const s of allSymbols) {
-    if (s.analysis_level === 'syntax' || s.analysis_level === 'static-semantic' || s.analysis_level === 'build-aware' || s.analysis_level === 'runtime-evidence') {
-      fileLevel.set(s.file_path, (fileLevel.get(s.file_path) ?? 'syntax') as AnalysisLevel);
-    }
-  }
   const inputFileSet = new Set(files.filter((f) => presentFiles.has(f)));
   const inputSymbolSet = new Set<string>();
+  const symbolRowsForToken = (token: string): ImpactSymbol[] =>
+    (
+      db
+        .prepare(
+          `SELECT stable_symbol_key, file_path, name, qualified_name, kind, analysis_level
+             FROM symbols
+            WHERE snapshot_id = ? AND (stable_symbol_key = ? OR name = ? OR qualified_name = ?)
+            ORDER BY file_path ASC, start_line ASC`,
+        )
+        .all(snapshot.snapshot_id, token, token, token) as unknown as ImpactSymbol[]
+    ).map(addSymbol);
   for (const token of symbols) {
-    const exact = symbolByKey.get(token);
+    const rows = symbolRowsForToken(token);
+    const exact = rows.find((s) => s.stable_symbol_key === token);
     if (exact) {
       inputSymbolSet.add(exact.stable_symbol_key);
       inputFileSet.add(exact.file_path);
       continue;
     }
-    const byName = allSymbols.filter((s) => s.name === token || s.qualified_name === token);
+    const byName = rows.filter((s) => s.name === token || s.qualified_name === token);
     const picked = byName.length === 1 ? byName[0] : null;
     if (picked) {
       inputSymbolSet.add(picked.stable_symbol_key);
@@ -154,6 +160,18 @@ export async function buildStaticImpact(args: {
         evidenceKeys: [],
         moduleId: moduleForFile(candidate.file_path, modules)?.id ?? null,
       });
+    }
+  }
+  for (let i = 0; i < [...inputFileSet].length; i += 300) {
+    const chunk = [...inputFileSet].slice(i, i + 300);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT file_path, analysis_level FROM symbols WHERE snapshot_id = ? AND file_path IN (${placeholders})`)
+      .all(snapshot.snapshot_id, ...chunk) as Array<{ file_path: string; analysis_level: string }>;
+    for (const row of rows) {
+      if (row.analysis_level === 'syntax' || row.analysis_level === 'static-semantic' || row.analysis_level === 'build-aware' || row.analysis_level === 'runtime-evidence') {
+        fileLevel.set(row.file_path, row.analysis_level as AnalysisLevel);
+      }
     }
   }
 
@@ -189,6 +207,7 @@ export async function buildStaticImpact(args: {
         fromFiles: inputFileList,
         toFiles: inputFileList,
         excludeDocumentation,
+        includeEvidenceLocation: false,
       });
   const nodeForEdgeSource = (edge: EdgeRow, level: ImpactLevel, via: string): ImpactNode | null => {
     if (!edge.from_file || !presentFiles.has(edge.from_file)) return null;
@@ -237,9 +256,18 @@ export async function buildStaticImpact(args: {
   }
 
   const inputSymbolNames = new Set([...inputSymbolSet].map((k) => symbolByKey.get(k)?.name).filter((x): x is string => Boolean(x)));
-  for (const sym of allSymbols) {
-    if (inputSymbolSet.has(sym.stable_symbol_key) || inputFileSet.has(sym.file_path)) continue;
-    if (inputSymbolNames.has(sym.name)) {
+  for (const name of inputSymbolNames) {
+    if (inferredMap.size >= 80) break;
+    const rows = db
+      .prepare(
+        `SELECT stable_symbol_key, file_path, name, qualified_name, kind, analysis_level
+           FROM symbols WHERE snapshot_id = ? AND name = ? ORDER BY file_path ASC, start_line ASC LIMIT 20`,
+      )
+      .all(snapshot.snapshot_id, name) as unknown as ImpactSymbol[];
+    for (const sym of rows) {
+      if (inferredMap.size >= 80) break;
+      if (inputSymbolSet.has(sym.stable_symbol_key) || inputFileSet.has(sym.file_path)) continue;
+      addSymbol(sym);
       addNode(inferredMap, {
         ref: sym.stable_symbol_key,
         kind: 'symbol',
@@ -249,7 +277,6 @@ export async function buildStaticImpact(args: {
         evidenceKeys: [],
         moduleId: moduleForFile(sym.file_path, modules)?.id ?? null,
       });
-      if (inferredMap.size >= 80) break;
     }
   }
   for (const edge of loadUnresolvedEdgesTargetingFiles(db, snapshot.snapshot_id, inputFileList, excludeDocumentation)) {
@@ -274,6 +301,7 @@ export async function buildStaticImpact(args: {
     const incoming = loadEdgesFor(db, snapshot.snapshot_id, {
       toFiles: [...frontier.keys()],
       excludeDocumentation,
+      includeEvidenceLocation: false,
     }).filter((edge) => edge.resolution_status === 'resolved' && edge.to_file && edge.from_file);
     const next = new Map<string, string[]>();
     for (const edge of incoming) {
@@ -312,7 +340,11 @@ export async function buildStaticImpact(args: {
     const directTargetSet = new Set(affectedDirectFiles);
     const resolvedIntoAffected = affectedFiles.size === 0
       ? []
-      : loadEdgesFor(db, snapshot.snapshot_id, { toFiles: [...affectedFiles], excludeDocumentation });
+      : loadEdgesFor(db, snapshot.snapshot_id, {
+        toFiles: [...affectedFiles],
+        excludeDocumentation,
+        includeEvidenceLocation: false,
+      });
     for (const edge of resolvedIntoAffected) {
       if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
       if (!isTestPath(edge.from_file) || !affectedFiles.has(edge.to_file)) continue;
@@ -382,12 +414,13 @@ export async function buildStaticImpact(args: {
   );
 
   const boundaryChanges: ChangeImpactResult['boundaryChanges'] = [];
-  const boundaryEdges = affectedFiles.size === 0
+  const boundaryEdges = affectedFiles.size === 0 || modules.length === 0
     ? []
     : loadEdgesFor(db, snapshot.snapshot_id, {
         fromFiles: [...affectedFiles],
         toFiles: [...affectedFiles],
         excludeDocumentation,
+        includeEvidenceLocation: false,
       });
   for (const edge of boundaryEdges) {
     if (edge.resolution_status !== 'resolved' || !edge.from_file || !edge.to_file) continue;
@@ -470,6 +503,7 @@ export async function buildStaticImpact(args: {
     const outgoing = loadEdgesFor(db, snapshot.snapshot_id, {
       fromFiles: [...cycleFrontier],
       excludeDocumentation,
+      includeEvidenceLocation: false,
     });
     const nextFrontier = new Set<string>();
     for (const edge of outgoing) {

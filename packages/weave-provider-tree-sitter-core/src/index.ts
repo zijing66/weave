@@ -36,6 +36,7 @@ export interface TreeSitterImportBinding {
   imported?: string;
   module?: string;
   kind?: 'named' | 'module' | 'namespace' | 'wildcard' | 'default';
+  line?: number;
 }
 
 export interface TreeSitterImportSpec {
@@ -337,6 +338,8 @@ function extractImportSpecifiers(node: SyntaxNodeLike, hooks?: TreeSitterLanguag
 }
 
 function extractCallTarget(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec['hooks']): { name: string; qualified: boolean } | null {
+  const objectNode = node.childForFieldName('object');
+  const nameNode = node.childForFieldName('name');
   const fn =
     node.childForFieldName('function') ??
     node.childForFieldName('callee') ??
@@ -345,7 +348,7 @@ function extractCallTarget(node: SyntaxNodeLike, hooks?: TreeSitterLanguageSpec[
     node.namedChildren[0] ??
     null;
   if (!fn) return null;
-  const raw = fn.text.trim();
+  const raw = objectNode && nameNode ? `${objectNode.text.trim()}.${nameNode.text.trim()}` : fn.text.trim();
   if (!raw) return null;
   const hooked = hooks?.extractCallName?.(raw, node.type);
   const text = hooked ?? raw;

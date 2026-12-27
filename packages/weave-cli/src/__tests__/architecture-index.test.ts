@@ -15,6 +15,7 @@ import {
 import { indexCommand } from '../commands/architecture/index-cmd.js';
 import { archStatusCommand } from '../commands/architecture/status.js';
 import { reindexCommand } from '../commands/architecture/reindex.js';
+import { archChangeContextCommand, archExploreCommand, archImpactCommand } from '../commands/architecture/explore.js';
 import { archCommand } from '../commands/architecture/index.js';
 import type { CommandContext } from '../parser.js';
 
@@ -59,7 +60,7 @@ async function run(
 describe('weave arch index/status/reindex', () => {
   it('are registered under arch', () => {
     expect(archCommand.subcommands?.map((s) => s.name)).toEqual(
-      expect.arrayContaining(['baseline', 'index', 'status', 'reindex']),
+      expect.arrayContaining(['baseline', 'index', 'status', 'reindex', 'explore', 'impact', 'change-context']),
     );
   });
 
@@ -95,13 +96,27 @@ describe('weave arch index/status/reindex', () => {
       const body = JSON.parse(indexed.logs.join('\n')) as Record<string, unknown>;
       expect(body.status).toBe('ready');
       expect((body.counts as Record<string, number>).filesParsed).toBe(1);
-      expect(body.providerSet).toEqual(['typescript']);
+      expect(body.providerSet).toEqual(expect.arrayContaining(['typescript', 'builtin-document']));
       expect(existsSync(path.join(root, '.weave/architecture/cache/architecture.sqlite'))).toBe(true);
 
       const status = await run(archStatusCommand.action, { project: root, json: true });
       const statusBody = JSON.parse(status.logs.join('\n')) as { index: Record<string, unknown>; projectId: number };
       expect(statusBody.projectId).toBe(registered.id);
       expect(statusBody.index.state).toBe('ready');
+
+      const explored = await run(archExploreCommand.action, { project: root, json: true, query: 'alpha' });
+      expect(explored.code).toBe(0);
+      const exploredBody = JSON.parse(explored.logs.join('\n')) as { symbols?: Array<{ name: string }> };
+      expect(exploredBody.symbols?.some((s) => s.name === 'alpha')).toBe(true);
+
+      const impacted = await run(archImpactCommand.action, { project: root, json: true, files: 'src/a.ts' });
+      expect(impacted.code).toBe(0);
+      const impactedBody = JSON.parse(impacted.logs.join('\n')) as { direct?: Array<{ ref: string }> };
+      expect(impactedBody.direct?.some((n) => n.ref === 'src/a.ts')).toBe(true);
+
+      const context = await run(archChangeContextCommand.action, { project: root, json: true, files: 'src/a.ts' });
+      expect(context.code).toBe(0);
+      expect(JSON.parse(context.logs.join('\n'))).toMatchObject({ snapshotId: expect.any(String) });
 
       const full = await run(reindexCommand.action, { project: root, json: true, full: true });
       expect(full.code).toBe(0);

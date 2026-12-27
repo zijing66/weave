@@ -53,21 +53,29 @@ describe('static cross-file resolution facts', () => {
         'use crate::util::helper as h;\nuse crate::util::Box2;\nuse demo_crate::util;\npub fn run() { h(); Box2::make(); util::helper(); }\npub fn run_local() { let b = Box2; b.make(); }\n',
       );
 
-      write(root, 'py/util.py', 'class Box:\n    def run(self):\n        return 1\n');
-      write(root, 'py/app.py', 'from .util import Box\ndef use_box():\n    b = Box()\n    return b.run()\n');
+      write(root, 'py/util.py', 'class Box:\n    def run(self):\n        return 1\nclass BaseBox:\n    def inherited(self):\n        return 1\nclass ChildBox(BaseBox):\n    pass\n');
+      write(
+        root,
+        'py/app.py',
+        'from .util import Box, ChildBox\ndef use_box():\n    b = Box()\n    return b.run()\ndef use_inherited():\n    c = ChildBox()\n    return c.inherited()\ndef scope_one():\n    b = Box()\n    return b.run()\ndef scope_two():\n    b = ChildBox()\n    return b.run()\n',
+      );
 
       write(root, 'src/com/foo/Util.java', 'package com.foo;\npublic class Util {\n  public static int helper() { return 1; }\n}\n');
+      write(root, 'src/com/foo/Base.java', 'package com.foo;\npublic class Base {\n  public void act() { }\n}\n');
+      write(root, 'src/com/foo/Child.java', 'package com.foo;\npublic class Child extends Base {\n}\n');
       write(
         root,
         'src/com/foo/App.java',
-        'package com.foo;\nimport com.foo.Util;\nimport static com.foo.Util.helper;\npublic class App {\n  public Util make() { return new Util(); }\n  public int run() { return helper(); }\n}\n',
+        'package com.foo;\nimport com.foo.Util;\nimport com.foo.Child;\nimport static com.foo.Util.helper;\npublic class App {\n  public Util make() { return new Util(); }\n  public int run() { return helper(); }\n  public void runChild() { Child c = new Child(); c.act(); }\n}\n',
       );
 
       write(root, 'src/Demo/Services/Helper.cs', 'namespace Demo.Services {\n  public class Helper {\n    public static int Do() { return 1; }\n    public int Run() { return 2; }\n  }\n}\n');
+      write(root, 'src/Demo/Services/Base.cs', 'namespace Demo.Services {\n  public class Base {\n    public void Act() { }\n  }\n}\n');
+      write(root, 'src/Demo/Services/Child.cs', 'namespace Demo.Services {\n  public class Child : Base {\n  }\n}\n');
       write(
         root,
         'src/Demo/Services/App.cs',
-        'using Demo.Services;\nnamespace Demo.Services {\n  public class App {\n    public int Run() { var h = new Helper(); return Helper.Do() + h.Run(); }\n  }\n}\n',
+        'using Demo.Services;\nnamespace Demo.Services {\n  public class App {\n    public int Run() { var h = new Helper(); return Helper.Do() + h.Run(); }\n    public int RunChild() { var c = new Child(); return c.Act(); }\n  }\n}\n',
       );
 
       write(root, 'src/util.h', '#ifndef UTIL_H_\n#define UTIL_H_\nint helper(void);\n#endif\n');
@@ -160,7 +168,11 @@ describe('static cross-file resolution facts', () => {
         });
 
         const pythonCalls = calls('py/app.py');
-        expect(pythonCalls.find((e) => e.to_ref === 'b.run')).toMatchObject({
+        expect(pythonCalls.find((e) => e.to_ref === 'b.run' && e.resolution_status === 'partially-resolved')).toMatchObject({
+          to_file: 'py/util.py',
+        });
+        expect(pythonCalls.some((e) => e.to_ref === 'b.run' && e.resolution_status === 'unresolved')).toBe(true);
+        expect(pythonCalls.find((e) => e.to_ref === 'c.inherited')).toMatchObject({
           resolution_status: 'partially-resolved',
           to_file: 'py/util.py',
         });
@@ -174,6 +186,10 @@ describe('static cross-file resolution facts', () => {
           resolution_status: 'partially-resolved',
           to_file: 'src/com/foo/Util.java',
         });
+        expect(javaCalls.find((e) => e.to_ref === 'c.act')).toMatchObject({
+          resolution_status: 'partially-resolved',
+          to_file: 'src/com/foo/Base.java',
+        });
 
         const csharpCalls = calls('src/Demo/Services/App.cs');
         expect(csharpCalls.find((e) => e.to_ref === 'Helper.Do')).toMatchObject({
@@ -183,6 +199,10 @@ describe('static cross-file resolution facts', () => {
         expect(csharpCalls.find((e) => e.to_ref === 'h.Run')).toMatchObject({
           resolution_status: 'partially-resolved',
           to_file: 'src/Demo/Services/Helper.cs',
+        });
+        expect(csharpCalls.find((e) => e.to_ref === 'c.Act')).toMatchObject({
+          resolution_status: 'partially-resolved',
+          to_file: 'src/Demo/Services/Base.cs',
         });
 
         const cCalls = calls('src/app.c');

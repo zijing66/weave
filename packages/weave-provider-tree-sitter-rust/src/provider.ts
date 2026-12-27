@@ -191,24 +191,51 @@ function parseRustImportsFromSource(source: string, file: string, workspaceRoot?
   return specs;
 }
 
+function rustLineAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (source.charCodeAt(i) === 10) line += 1;
+  return line;
+}
+
 function rustLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
   const bindings: TreeSitterImportBinding[] = [];
   const seen = new Set<string>();
-  const add = (local: string, typePath: string): void => {
-    if (!local || !typePath || seen.has(local)) return;
+  const add = (local: string, typePath: string, line: number): void => {
+    const key = `${local}:${line}`;
+    if (!local || !typePath || seen.has(key)) return;
     const segments = typePath.split('::').filter(Boolean);
     const imported = segments[segments.length - 1];
     if (!imported) return;
-    seen.add(local);
-    bindings.push({ local, imported, kind: 'named' });
+    seen.add(key);
+    bindings.push({ local, imported, kind: 'named', line });
   };
   for (const match of source.matchAll(/\blet\s+(?:mut\s+)?([a-z_]\w*)\s*:\s*([A-Z][A-Za-z0-9_:]*)/g)) {
-    add(match[1]!, match[2]!);
+    add(match[1]!, match[2]!, rustLineAt(source, match.index ?? 0));
   }
   for (const match of source.matchAll(/\blet\s+(?:mut\s+)?([a-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*::)*([A-Z][A-Za-z0-9_]*)/g)) {
-    add(match[1]!, match[2]!);
+    add(match[1]!, match[2]!, rustLineAt(source, match.index ?? 0));
   }
   return bindings;
+}
+
+function rustTypeHierarchyFromSource(source: string): Array<{ type: string; bases: string[] }> {
+  const out: Array<{ type: string; bases: string[] }> = [];
+  const lastSegment = (raw: string): string => raw.replace(/<[^>]*>/g, '').trim().split('::').pop() ?? '';
+  for (const match of source.matchAll(/\btrait\s+([A-Z]\w*)(?:<[^>{]*>)?\s*:\s*([^{]+?)\{/g)) {
+    const bases = match[2]!
+      .split('+')
+      .map((part) => lastSegment(part))
+      .filter((name) => /^[A-Za-z_]\w*$/.test(name));
+    if (bases.length > 0) out.push({ type: match[1]!, bases: [...new Set(bases)] });
+  }
+  for (const match of source.matchAll(/\bimpl(?:<[^>]*>)?\s+([A-Z][A-Za-z0-9_:<>]*)\s+for\s+([A-Z][A-Za-z0-9_:<>]*)/g)) {
+    const base = lastSegment(match[1]!);
+    const type = lastSegment(match[2]!);
+    if (base && type && /^[A-Za-z_]\w*$/.test(base) && /^[A-Za-z_]\w*$/.test(type)) {
+      out.push({ type, bases: [base] });
+    }
+  }
+  return out;
 }
 
 const spec: TreeSitterLanguageSpec = {
@@ -241,7 +268,12 @@ const spec: TreeSitterLanguageSpec = {
     moduleInfo: ({ file, source, workspaceRoot }) => {
       const info = rustModuleInfo(file, workspaceRoot);
       const localBindings = rustLocalBindingsFromSource(source);
-      return localBindings.length > 0 ? { ...info, localBindings } : info;
+      const typeHierarchy = rustTypeHierarchyFromSource(source);
+      return {
+        ...info,
+        ...(localBindings.length > 0 ? { localBindings } : {}),
+        ...(typeHierarchy.length > 0 ? { typeHierarchy } : {}),
+      };
     },
   },
 };

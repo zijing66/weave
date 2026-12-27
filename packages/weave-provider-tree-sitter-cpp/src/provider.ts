@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readPackageVersion, type ProviderCapabilities } from '@weavecode/weave-provider-sdk';
 import {
   runTreeSitterProvider,
+  type TreeSitterImportBinding,
   type TreeSitterImportSpec,
   type TreeSitterLanguageSpec,
   type TreeSitterNodeLike,
@@ -37,6 +38,51 @@ function cppModuleInfo(file: string): Record<string, unknown> {
   const withoutExt = normalized.replace(/\.[A-Za-z0-9+]+$/, '');
   const parts = withoutExt.split('/').filter(Boolean);
   return { modulePath: parts, isPackage: false, moduleKind: 'cpp-source' };
+}
+
+function cppLineAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (source.charCodeAt(i) === 10) line += 1;
+  return line;
+}
+
+function cppLocalBindingsFromSource(source: string): TreeSitterImportBinding[] {
+  const bindings: TreeSitterImportBinding[] = [];
+  const seen = new Set<string>();
+  const add = (local: string, typePath: string, line: number): void => {
+    const key = `${local}:${line}`;
+    const imported = typePath.split('::').filter(Boolean).pop() ?? '';
+    if (!local || !imported || seen.has(key)) return;
+    seen.add(key);
+    bindings.push({ local, imported, kind: 'named', line });
+  };
+  for (const match of source.matchAll(/\bauto\s+([a-z_]\w*)\s*=\s*new\s+([A-Z][A-Za-z0-9_:]*)\s*\(/g)) {
+    add(match[1]!, match[2]!, cppLineAt(source, match.index ?? 0));
+  }
+  for (const match of source.matchAll(/\b([A-Z][A-Za-z0-9_:]*)(?:<[^>{};]+>)?\s+([a-z_]\w*)\s*[;=\[]/g)) {
+    add(match[2]!, match[1]!, cppLineAt(source, match.index ?? 0));
+  }
+  return bindings;
+}
+
+function cppTypeHierarchyFromSource(source: string): Array<{ type: string; bases: string[] }> {
+  const out: Array<{ type: string; bases: string[] }> = [];
+  const re = /\b(?:class|struct)\s+([A-Z]\w*)[^{;]*?:\s*([^{]+?)\{/g;
+  for (const match of source.matchAll(re)) {
+    const bases = match[2]!
+      .split(',')
+      .map((part) =>
+        part
+          .replace(/\b(?:public|private|protected|virtual)\b/g, '')
+          .replace(/<[^>]*>/g, '')
+          .trim()
+          .split('::')
+          .pop() ?? '',
+      )
+      .filter((name) => /^[A-Za-z_]\w*$/.test(name));
+    if (bases.length > 0) out.push({ type: match[1]!, bases: [...new Set(bases)] });
+  }
+  return out;
 }
 
 interface CompileCommandEntry {
@@ -156,7 +202,16 @@ const spec: TreeSitterLanguageSpec = {
   fields: { name: 'name', body: 'body', params: 'parameters', returnType: 'type' },
   hooks: {
     resolveName: resolveCName,
-    moduleInfo: ({ file }) => cppModuleInfo(file),
+    moduleInfo: ({ file, source }) => {
+      const info = cppModuleInfo(file);
+      const localBindings = cppLocalBindingsFromSource(source);
+      const typeHierarchy = cppTypeHierarchyFromSource(source);
+      return {
+        ...info,
+        ...(localBindings.length > 0 ? { localBindings } : {}),
+        ...(typeHierarchy.length > 0 ? { typeHierarchy } : {}),
+      };
+    },
     extractImportBindingsFromSource: (source, ctx) =>
       parseCppImportsFromSource(source, ctx.file, ctx.workspaceRoot),
   },
