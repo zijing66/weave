@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { LOCAL_INSTRUCTION_FILES, logger } from '@weavecode/core';
 import { HARNESS_DRIVERS } from '@weavecode/harness';
 import { t } from '../i18n/index.js';
-import { findGitRepoRoot } from './git-commit.js';
+import { findGitRepoRoot, resolveGitDir } from './git-commit.js';
 import { WEAVE_RUNTIME_EXCLUDES } from './weave-runtime-paths.js';
 
 /**
@@ -45,8 +45,10 @@ export function excludeEntries(): readonly string[] {
 export async function ensureGitExcludes(targetDir: string): Promise<void> {
   const repoRoot = await findGitRepoRoot(targetDir);
   if (!repoRoot) return;
+  const gitDir = await resolveGitDir(repoRoot);
+  if (!gitDir) return;
 
-  const excludePath = path.join(repoRoot, '.git', 'info', 'exclude');
+  const excludePath = path.join(gitDir, 'info', 'exclude');
   const existing = (await readFile(excludePath, 'utf-8').catch(() => null)) ?? '';
   const startIdx = existing.indexOf(EXCLUDE_BLOCK_START);
   const endIdx = existing.indexOf(EXCLUDE_BLOCK_END);

@@ -52,14 +52,18 @@ const ok = (stdout = ''): GitResult => ({ stdout, stderr: '', code: 0 });
 const exit = (code: number, stderr = ''): GitResult => ({ stdout: '', stderr, code });
 
 describe('findGitRepoRoot', () => {
-  it('finds a .git directory upward, rejects a .git file', async () => {
+  it('finds a .git directory upward, and resolves worktree/submodule gitdir files', async () => {
     await mkdir(path.join(tmpDir, '.git'));
     const nested = path.join(tmpDir, 'a', 'b');
     await mkdir(nested, { recursive: true });
     expect(await findGitRepoRoot(nested)).toBe(tmpDir);
 
     await rm(path.join(tmpDir, '.git'), { recursive: true });
-    await writeFile(path.join(tmpDir, '.git'), 'gitdir: elsewhere');
+    await mkdir(path.join(tmpDir, 'modules', 'sub'), { recursive: true });
+    await writeFile(path.join(tmpDir, '.git'), 'gitdir: modules/sub\n');
+    expect(await findGitRepoRoot(tmpDir)).toBe(tmpDir);
+
+    await writeFile(path.join(tmpDir, '.git'), 'gitdir: elsewhere\n');
     expect(await findGitRepoRoot(tmpDir)).toBeNull();
   });
 });

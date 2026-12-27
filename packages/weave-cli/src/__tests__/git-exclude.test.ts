@@ -108,4 +108,27 @@ describe('ensureGitExcludes', () => {
     await ensureGitExcludes(tmpDir);
     expect(await excludeOf()).toBe(first);
   });
+
+  it('resolves a submodule / worktree .git pointer file to its real gitdir', async () => {
+    await rm(path.join(tmpDir, '.git'), { recursive: true, force: true });
+    const gitDir = path.join(tmpDir, 'modules', 'sub');
+    await mkdir(gitDir, { recursive: true });
+    await writeFile(path.join(tmpDir, '.git'), 'gitdir: modules/sub\n');
+    await ensureGitExcludes(tmpDir);
+    const text = await readFile(path.join(gitDir, 'info', 'exclude'), 'utf-8');
+    expect(text).toContain('.weave/token');
+    expect(text).toContain('# weave:start');
+  });
+
+  it('follows commondir for a linked worktree', async () => {
+    await rm(path.join(tmpDir, '.git'), { recursive: true, force: true });
+    const common = path.join(tmpDir, 'common', '.git');
+    const wt = path.join(common, 'worktrees', 'wt');
+    await mkdir(wt, { recursive: true });
+    await writeFile(path.join(wt, 'commondir'), '../..\n');
+    await writeFile(path.join(tmpDir, '.git'), 'gitdir: common/.git/worktrees/wt\n');
+    await ensureGitExcludes(tmpDir);
+    const text = await readFile(path.join(common, 'info', 'exclude'), 'utf-8');
+    expect(text).toContain('.weave/token');
+  });
 });

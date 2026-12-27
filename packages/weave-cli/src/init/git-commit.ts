@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { lstat, stat } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import { HARNESS_DIRS, INSTRUCTION_FILES, type Harness, logger } from '@weavecode/core';
 import { t } from '../i18n/index.js';
 import type { PromptPort } from './prompt.js';
@@ -19,17 +19,58 @@ import type { PromptPort } from './prompt.js';
  */
 
 /**
+ * Resolve a repo's real git dir (also supports worktrees and submodules where
+ * `.git` is a `gitdir:` pointer file). For linked worktrees, returns the
+ * common dir (`commondir` file), which is where `info/exclude` lives.
+ */
+export async function resolveGitDir(repoRoot: string): Promise<string | null> {
+  const gitPath = path.join(repoRoot, '.git');
+  let gitDir: string | null = null;
+  try {
+    const st = await stat(gitPath);
+    if (st.isDirectory()) {
+      gitDir = gitPath;
+    } else {
+      const text = await readFile(gitPath, 'utf-8').catch(() => null);
+      const m = text?.match(/^gitdir:[ \t]*(.+?)\s*$/m);
+      if (m) {
+        const resolved = path.resolve(repoRoot, m[1]!);
+        try {
+          if ((await stat(resolved)).isDirectory()) gitDir = resolved;
+        } catch {
+          /* invalid pointer target */
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (!gitDir) return null;
+  const common = await readFile(path.join(gitDir, 'commondir'), 'utf-8').catch(() => null);
+  if (common?.trim()) {
+    const resolved = path.resolve(gitDir, common.trim());
+    try {
+      if ((await stat(resolved)).isDirectory()) return resolved;
+    } catch {
+      /* fall back to gitDir */
+    }
+  }
+  return gitDir;
+}
+
+/**
  * Walk up from `startDir` to find the enclosing git repository root (a
- * directory containing `.git`). Returns null when outside a repository, or
- * when `.git` is a file (worktree/submodule) — weave does not resolve gitdirs
- * and leaves those alone.
+ * directory containing `.git`, either a directory or a valid `gitdir:` file
+ * for worktrees/submodules).
  */
 export async function findGitRepoRoot(startDir: string): Promise<string | null> {
   let dir = path.resolve(startDir);
   for (;;) {
+    const gitPath = path.join(dir, '.git');
     try {
-      const st = await stat(path.join(dir, '.git'));
-      return st.isDirectory() ? dir : null;
+      const st = await stat(gitPath);
+      if (st.isDirectory()) return dir;
+      return (await resolveGitDir(dir)) ? dir : null;
     } catch {
       // no .git here — keep walking up
     }
