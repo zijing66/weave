@@ -37,6 +37,9 @@ export const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
 /** 文本预览上限：编辑器扛得动更大的，但一次预览不需要整份大文件。 */
 export const PREVIEW_MAX_TEXT_BYTES = 1024 * 1024;
 
+/** PDF / Office 在线查看的字节上限（浏览器端解析/渲染，独立于文本与图片预览上限）。 */
+export const DOCUMENT_PREVIEW_MAX_BYTES = 32 * 1024 * 1024;
+
 /** 拖出/复制的单文件字节上限（dl=1）：预览 4MB 的上限是给渲染器的；OS 级
  *  文件拖走的是原样整份，64MB 覆盖构建产物与压缩包的真实体量。 */
 export const DRAG_FILE_MAX_BYTES = 64 * 1024 * 1024;
@@ -44,7 +47,7 @@ export const DRAG_FILE_MAX_BYTES = 64 * 1024 * 1024;
 /** 二进制嗅探窗：前这么多字节里出现 NUL 就当二进制（编辑器渲不出它，别塞乱码）。 */
 export const BINARY_SNIFF_BYTES = 8192;
 
-export { imageTypeOf, iframeTypeOf, downloadTypeOf };
+export { imageTypeOf, iframeTypeOf, pdfTypeOf, officeTypeOf, downloadTypeOf };
 
 /** 列表条数：缺省 100，封顶 200。 */
 function clampLimit(raw: string | null): number {
@@ -72,10 +75,10 @@ function imageTypeOf(relPath: string): string | null {
 }
 
 /**
- * iframe 预览的类型（html/svg/pdf）。下发真实 content-type 时必须配 `sandbox`
+ * iframe 预览的类型（html/svg）。下发真实 content-type 时必须配 `sandbox`
  * 头：项目文件是任意内容，绝不能拿到 dashboard origin——纯 `sandbox`（不带任何
  * allow）= JS 不执行、opaque origin、表单/弹窗全关；CSS 与子资源（img/字体）
- * 照常加载，pdf 的内置 viewer 不受影响。svg 自带 script 的场合尤其靠它。
+ * 照常加载。svg 自带 script 的场合尤其靠它。
  */
 function iframeTypeOf(relPath: string): string | null {
   const ext = relPath.slice(relPath.lastIndexOf('.') + 1).toLowerCase();
@@ -85,8 +88,33 @@ function iframeTypeOf(relPath: string): string | null {
       return 'text/html; charset=utf-8';
     case 'svg':
       return 'image/svg+xml';
-    case 'pdf':
-      return 'application/pdf';
+    default:
+      return null;
+  }
+}
+
+/** PDF 走浏览器原生查看器（iframe 内联）；不带 sandbox 头，否则原生 viewer 不加载。 */
+function pdfTypeOf(relPath: string): string | null {
+  const ext = relPath.slice(relPath.lastIndexOf('.') + 1).toLowerCase();
+  return ext === 'pdf' ? 'application/pdf' : null;
+}
+
+/** Office 文档（前端动态加载解析库渲染）；旧版 .doc/.ppt 仍走下载。 */
+function officeTypeOf(relPath: string): string | null {
+  const ext = relPath.slice(relPath.lastIndexOf('.') + 1).toLowerCase();
+  switch (ext) {
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'xlsm':
+      return 'application/vnd.ms-excel.sheet.macroEnabled.12';
+    case 'xlsb':
+      return 'application/vnd.ms-excel.sheet.binary.macroEnabled.12';
+    case 'xls':
+      return 'application/vnd.ms-excel';
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     default:
       return null;
   }
@@ -94,11 +122,7 @@ function iframeTypeOf(relPath: string): string | null {
 
 /** 其余二进制（docx/xlsx/zip/…）：不预览，给下载（浏览器转交本地应用打开）。 */
 const DOWNLOAD_TYPES: ReadonlySet<string> = new Set([
-  'docx',
   'doc',
-  'xlsx',
-  'xls',
-  'pptx',
   'ppt',
   'zip',
   'gz',
@@ -285,15 +309,18 @@ export async function handleProjectFileRoutes(
       res.end(bytes);
       return true;
     }
-    if (info.size > PREVIEW_MAX_BYTES) {
+    const image = imageTypeOf(relPath);
+    const iframe = iframeTypeOf(relPath);
+    const pdf = pdfTypeOf(relPath);
+    const office = officeTypeOf(relPath);
+    const download = downloadTypeOf(relPath);
+    const limit = pdf || office ? DOCUMENT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
+    if (info.size > limit) {
       sendJson(res, 413, { error: 'File too large to preview' });
       return true;
     }
-    const image = imageTypeOf(relPath);
-    const iframe = iframeTypeOf(relPath);
-    const download = downloadTypeOf(relPath);
     let bytes = await readFile(abs);
-    if (!image && !iframe && !download) {
+    if (!image && !iframe && !pdf && !office && !download) {
       // 二进制（NUL 打头那种）不给编辑器：CM 渲出来是一片乱码占位符，不如明说没有预览
       if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
         sendJson(res, 415, { error: 'Binary file' });
@@ -312,7 +339,7 @@ export async function handleProjectFileRoutes(
       res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURI(path.basename(relPath))}`);
     }
     res.writeHead(200, {
-      'content-type': image ?? iframe ?? download ?? 'text/plain; charset=utf-8',
+      'content-type': image ?? iframe ?? pdf ?? office ?? download ?? 'text/plain; charset=utf-8',
       'content-length': String(bytes.length),
       'cache-control': 'private, max-age=60',
     });

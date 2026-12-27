@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, FileCode, FileText, Folder, Image as ImageIcon, Globe, Maximize, Minimize, Package, X } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -11,6 +11,9 @@ import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
 import { useUiMode } from '@/lib/ui-mode';
+import { resolveDocRelative } from '@/lib/markdown-path';
+import { documentKindOf } from '@/components/file-browser/preview-kind';
+import { OfficePreview } from '@/components/file-browser/OfficePreview';
 
 /**
  * 路径 chip（行内）：与文本同行高的「类型图标+文件名」，悬停 tooltip 显示原始
@@ -22,7 +25,8 @@ import { useUiMode } from '@/lib/ui-mode';
 
 /** 响应分派形状（mirror of 服务端 `/sessions/:id/file`）。 */
 type Preview =
-  | { kind: 'image' | 'iframe'; url: string }
+  | { kind: 'image' | 'iframe' | 'pdf'; url: string }
+  | { kind: 'document'; name: string; data: ArrayBuffer }
   | { kind: 'text'; text: string; truncated: boolean }
   | { kind: 'dir'; entries: { name: string; kind: 'file' | 'dir' }[] }
   | { kind: 'zip'; key: string; entries: { name: string; size: number; isDir: boolean }[] };
@@ -52,6 +56,10 @@ function chipParts(path: string): { name: string; Icon: typeof FileCode; tint: s
 }
 
 /** 拉预览（403 证据闸 / 404 / 413 / 415 原样带码上抛）。 */
+function sessionFileUrl(sessionId: string, path: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`;
+}
+
 async function fetchPreview(sessionId: string, path: string, entry?: { key: string; name: string }): Promise<Preview> {
   const qs = entry
     ? `zip=${encodeURIComponent(entry.key)}&entry=${encodeURIComponent(entry.name)}`
@@ -64,7 +72,15 @@ async function fetchPreview(sessionId: string, path: string, entry?: { key: stri
     if (body.kind === 'zip') return { kind: 'zip', key: body.key ?? '', entries: (body.entries ?? []) as { name: string; size: number; isDir: boolean }[] };
     return { kind: 'dir', entries: (body.entries ?? []) as { name: string; kind: 'file' | 'dir' }[] };
   }
-  if (mime.startsWith('image/') || mime === 'application/pdf' || mime.startsWith('text/html') || mime.includes('svg')) {
+  const previewName = entry?.name ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  const docKind = documentKindOf(previewName);
+  if (docKind === 'pdf' || mime === 'application/pdf') {
+    return { kind: 'pdf', url: URL.createObjectURL(await res.blob()) };
+  }
+  if (docKind) {
+    return { kind: 'document', name: previewName, data: await res.arrayBuffer() };
+  }
+  if (mime.startsWith('image/') || mime.startsWith('text/html') || mime.includes('svg')) {
     return { kind: mime.startsWith('image/') ? 'image' : 'iframe', url: URL.createObjectURL(await res.blob()) };
   }
   return { kind: 'text', text: await res.text(), truncated: res.headers.get('x-weave-truncated') === '1' };
@@ -77,6 +93,8 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewFor, setPreviewFor] = useState(path);
+  const [activePath, setActivePath] = useState(path);
   const [fail, setFail] = useState<Fail | null>(null);
   const [loading, setLoading] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -111,13 +129,41 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
 
   const openModal = (): void => {
     setOpen(true);
+    setActivePath(path);
     setFail(null);
-    if (preview || isDir) return;
+    if ((preview && previewFor === path) || isDir) return;
     setLoading(true);
     fetchPreview(sessionId, path)
-      .then(setPreview)
+      .then((p) => {
+        setPreview(p);
+        setPreviewFor(path);
+      })
       .catch((e: Fail) => setFail(e))
       .finally(() => setLoading(false));
+  };
+
+  const openRelative = (target: string): void => {
+    setActivePath(target);
+    setFail(null);
+    setPreview(null);
+    setLoading(true);
+    fetchPreview(sessionId, target)
+      .then((p) => {
+        setPreview(p);
+        setPreviewFor(target);
+      })
+      .catch((e: Fail) => setFail(e))
+      .finally(() => setLoading(false));
+  };
+
+  const closeModal = (): void => {
+    setOpen(false);
+    if (previewFor !== path) {
+      setPreview(null);
+      setPreviewFor(path);
+      setActivePath(path);
+      setFail(null);
+    }
   };
 
   /** 右键「复制文件」：本机访问 = daemon 直写系统剪贴板文件格式（粘贴即文件
@@ -254,14 +300,15 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
       {open && (
         <PathPreviewModal
           sessionId={sessionId}
-          path={path}
+          path={activePath}
           line={line}
           preview={preview}
           fail={fail}
           loading={loading}
           full={full}
           onToggleFull={() => setFull((v) => !v)}
-          onClose={() => setOpen(false)}
+          onClose={closeModal}
+          onOpenRelative={openRelative}
           onOpenEntry={(key, entryName) =>
             fetchPreview(sessionId, path, { key, name: entryName })
               .then((p) => {
@@ -287,6 +334,7 @@ function PathPreviewModal({
   onToggleFull,
   onClose,
   onOpenEntry,
+  onOpenRelative,
 }: {
   sessionId: string;
   path: string;
@@ -298,8 +346,26 @@ function PathPreviewModal({
   onToggleFull: () => void;
   onClose: () => void;
   onOpenEntry: (key: string, name: string) => void;
+  onOpenRelative: (path: string) => void;
 }) {
   const { show } = useToast();
+  const mdResolve = useMemo(
+    () => ({
+      image: (src: string): string => {
+        const resolved = resolveDocRelative(path, src, { root: 'absolute' });
+        return resolved ? sessionFileUrl(sessionId, resolved.path) : src;
+      },
+      link: (href: string): { href: string; open?: () => void } | null => {
+        const resolved = resolveDocRelative(path, href, { root: 'absolute' });
+        if (!resolved) return null;
+        return {
+          href: `${sessionFileUrl(sessionId, resolved.path)}${resolved.hash}`,
+          open: () => onOpenRelative(resolved.path),
+        };
+      },
+    }),
+    [onOpenRelative, path, sessionId],
+  );
   return (
     <Overlay
       open
@@ -361,11 +427,24 @@ function PathPreviewModal({
             <img src={preview.url} alt={path} className="mx-auto max-h-full max-w-full object-contain" />
           )}
           {preview?.kind === 'iframe' && <iframe src={preview.url} title={path} sandbox="" className="h-full min-h-[60vh] w-full rounded border border-edge/[0.08]" />}
+          {preview?.kind === 'pdf' && (
+            <iframe
+              key={preview.url}
+              src={preview.url}
+              title={path}
+              className="h-full min-h-[60vh] w-full rounded border border-edge/[0.08] bg-white"
+            />
+          )}
+          {preview?.kind === 'document' && (
+            <div className="flex h-full min-h-[60vh] flex-col overflow-hidden rounded border border-edge/[0.08]">
+              <OfficePreview name={preview.name} data={preview.data} />
+            </div>
+          )}
           {preview?.kind === 'text' &&
             (/\.(md|markdown|mdx)$/i.test(path) ? (
               // markdown 用当前这套渲染器渲染（不再是原始文本）
               <div className="max-w-none">
-                <AssistantMarkdown text={preview.text} />
+                <AssistantMarkdown text={preview.text} resolve={mdResolve} />
                 {preview.truncated && <p className="mt-1 text-10 text-neutral-500">已截断</p>}
               </div>
             ) : (

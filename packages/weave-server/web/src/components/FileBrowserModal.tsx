@@ -484,6 +484,30 @@ export function FileBrowserModal({
     </FileListPane>
   );
 
+  const openRelative = (targetPath: string): void => {
+    const targetDir = dirOfPath(targetPath);
+    setQuery('');
+    if (targetDir === dir) {
+      const at = entries.findIndex((e) => e.path === targetPath);
+      if (at >= 0) {
+        const target = entries[at]!;
+        userTouched.current = true;
+        setSelected(at);
+        if (target.kind === 'file') enter(target);
+        return;
+      }
+    }
+    userTouched.current = false;
+    focusPath.current = targetPath;
+    setViewing(null);
+    if (targetDir === dir) {
+      resetLastLoadKey();
+      reload(true);
+    } else {
+      setDir(targetDir);
+    }
+  };
+
   const previewPane = (
     <FileBrowserPreviewPane
       activeProjectId={activeProjectId}
@@ -496,6 +520,7 @@ export function FileBrowserModal({
       preview={preview}
       sub={sub}
       find={findCtl}
+      onOpenRelative={openRelative}
     />
   );
 

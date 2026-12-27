@@ -4,7 +4,16 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../../server.js';
 import { readBody, sendJson } from '../../http.js';
-import { imageTypeOf, iframeTypeOf, BINARY_SNIFF_BYTES, PREVIEW_MAX_BYTES, PREVIEW_MAX_TEXT_BYTES } from '../project-files.js';
+import {
+  imageTypeOf,
+  iframeTypeOf,
+  pdfTypeOf,
+  officeTypeOf,
+  BINARY_SNIFF_BYTES,
+  PREVIEW_MAX_BYTES,
+  PREVIEW_MAX_TEXT_BYTES,
+  DOCUMENT_PREVIEW_MAX_BYTES,
+} from '../project-files.js';
 import { handleFileCopyRoute } from '../../system-clipboard.js';
 import {
   pathBases,
@@ -84,12 +93,15 @@ async function readSessionPreviewFile(
   }
   const image = imageTypeOf(abs);
   const iframe = iframeTypeOf(abs);
-  if (info.size > PREVIEW_MAX_BYTES) {
+  const pdf = pdfTypeOf(abs);
+  const office = officeTypeOf(abs);
+  const limit = pdf || office ? DOCUMENT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
+  if (info.size > limit) {
     sendJson(res, 413, { error: 'File too large to preview' });
     return true;
   }
   let bytes = await readFile(abs);
-  if (!image && !iframe) {
+  if (!image && !iframe && !pdf && !office) {
     if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
       sendJson(res, 415, { error: 'Binary file' });
       return true;
@@ -103,7 +115,7 @@ async function readSessionPreviewFile(
   }
   if (iframe) res.setHeader('content-security-policy', 'sandbox');
   res.writeHead(200, {
-    'content-type': image ?? iframe ?? 'text/plain; charset=utf-8',
+    'content-type': image ?? iframe ?? pdf ?? office ?? 'text/plain; charset=utf-8',
     'content-length': String(bytes.length),
     'cache-control': 'private, max-age=60',
   });
@@ -130,9 +142,11 @@ async function handleSessionFilePreview(
       const name = zipEntryEarly.split('/').pop() ?? 'entry';
       const image = imageTypeOf(name);
       const iframe = iframeTypeOf(name);
+      const pdf = pdfTypeOf(name);
+      const office = officeTypeOf(name);
       if (iframe) res.setHeader('content-security-policy', 'sandbox');
       res.writeHead(200, {
-        'content-type': image ?? iframe ?? 'text/plain; charset=utf-8',
+        'content-type': image ?? iframe ?? pdf ?? office ?? 'text/plain; charset=utf-8',
         'content-length': String(bytes.length),
         'cache-control': 'private, max-age=60',
       });

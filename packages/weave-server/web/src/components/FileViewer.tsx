@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { useEffect, useMemo, useState } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import { X, FileText } from 'lucide-react';
@@ -9,6 +9,8 @@ import { FrontmatterCard } from '@/components/FrontmatterCard';
 import { AgentBadge } from '@/components/AgentBadge';
 import { SkeletonLines } from '@/components/ui/skeleton';
 import { markdownPre } from '@/components/ui/mermaid-block';
+import { cn } from '@/lib/utils';
+import { resolveDocRelative } from '@/lib/markdown-path';
 
 /**
  * Fetches and renders a project file. Markdown files are split into
@@ -52,6 +54,41 @@ export function FileViewer({
 
   const isMarkdown = relPath.endsWith('.md') || relPath.endsWith('.markdown');
   const parsed = content != null && isMarkdown ? splitFrontmatter(content) : null;
+  const mdComponents = useMemo<Components>(() => {
+    if (global) return { pre: markdownPre };
+    return {
+      pre: markdownPre,
+      img: ({ node: _node, src, alt, title, className, ...props }) => {
+        const resolved =
+          typeof src === 'string' ? resolveDocRelative(relPath, src, { root: 'project' }) : null;
+        return (
+          <img
+            {...props}
+            src={resolved ? api.projectFileUrl(projectId, resolved.path) : src}
+            alt={alt ?? ''}
+            title={title}
+            className={cn('max-w-full rounded', className)}
+            loading="lazy"
+          />
+        );
+      },
+      a: ({ node: _node, href, children, className, ...props }) => {
+        const resolved =
+          typeof href === 'string' ? resolveDocRelative(relPath, href, { root: 'project' }) : null;
+        return (
+          <a
+            {...props}
+            href={resolved ? `${api.projectFileUrl(projectId, resolved.path)}${resolved.hash}` : href}
+            className={className}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {children}
+          </a>
+        );
+      },
+    };
+  }, [global, projectId, relPath]);
 
   return (
     <div className="absolute right-0 top-0 h-full w-full lg:w-[min(720px,88%)] z-30 flex flex-col frosted-strong border-l border-edge/[0.08] shadow-mac">
@@ -73,7 +110,7 @@ export function FileViewer({
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={[rehypeHighlight]}
-                components={{ pre: markdownPre }}
+                components={mdComponents}
               >
                 {parsed.body}
               </ReactMarkdown>

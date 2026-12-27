@@ -164,7 +164,7 @@ describe('项目文件数据面路由', () => {
     expect(String(hit.body)).toContain('<script>');
   });
 
-  it('⑥b 预览：svg 给 image/svg+xml + sandbox；pdf 给 application/pdf + sandbox', async () => {
+  it('⑥b 预览：svg 给 image/svg+xml + sandbox；pdf 给 application/pdf 且不配 sandbox（浏览器原生 viewer 要能加载）', async () => {
     registerProject();
     writeFileSync(join(projectPath, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     writeFileSync(join(projectPath, 'doc.pdf'), '%PDF-1.4 fake');
@@ -173,17 +173,24 @@ describe('项目文件数据面路由', () => {
     expect(svg.headers['content-security-policy']).toBe('sandbox');
     const pdf = await call(`/projects/${projectId}/file?path=doc.pdf`);
     expect(pdf.headers['content-type']).toBe('application/pdf');
-    expect(pdf.headers['content-security-policy']).toBe('sandbox');
+    expect(pdf.headers['content-security-policy']).toBeUndefined();
   });
 
-  it('⑥c 预览：下载型（docx 等）给 octet-stream + attachment，不嗅探不 415', async () => {
+  it('⑥c 预览：Office 文档给真实 MIME 不出 attachment；旧版 doc 仍走下载', async () => {
     registerProject();
     writeFileSync(join(projectPath, 'r.docx'), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 1]));
     const hit = await call(`/projects/${projectId}/file?path=r.docx`);
     expect(hit.status).toBe(200);
-    expect(hit.headers['content-type']).toBe('application/octet-stream');
-    expect(hit.headers['content-disposition']).toContain('attachment');
-    expect(hit.headers['content-disposition']).toContain('r.docx');
+    expect(hit.headers['content-type']).toBe(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    expect(hit.headers['content-disposition']).toBeUndefined();
+    writeFileSync(join(projectPath, 'legacy.doc'), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 1]));
+    const legacy = await call(`/projects/${projectId}/file?path=legacy.doc`);
+    expect(legacy.status).toBe(200);
+    expect(legacy.headers['content-type']).toBe('application/octet-stream');
+    expect(legacy.headers['content-disposition']).toContain('attachment');
+    expect(legacy.headers['content-disposition']).toContain('legacy.doc');
   });
 
   it('⑦ 预览：图片按扩展名给 content-type', async () => {

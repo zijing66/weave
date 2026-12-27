@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type ImgHTMLAttributes } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markdownPre } from '@/components/ui/mermaid-block';
@@ -24,11 +24,17 @@ import { PathLinkAnchor, remarkPaths, WEAVE_PATH_SCHEME } from '@/components/ui/
  * 一遍。对话面板里敲一个字就会重渲染整串气泡——长会话下这是「打字/粘贴发卡」的
  * 主要来源，文本没变就不该重解析。
  */
+export interface MarkdownResolve {
+  image?: (src: string) => string;
+  link?: (href: string) => { href: string; open?: () => void } | null;
+}
+
 export const AssistantMarkdown = memo(function AssistantMarkdown({
   text,
   pathSessionId,
   richPaths,
   compact,
+  resolve,
 }: {
   text: string;
   /** 传了才启用路径识别（点击按该会话 cwd 定基验证）；不传 = 纯文本渲染。 */
@@ -37,6 +43,8 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   richPaths?: boolean;
   /** 紧凑字号（工具调用气泡用）：正文 11px，与 raw 原样文本同档。 */
   compact?: boolean;
+  /** 文档预览用：把相对图片/链接按文档所在目录改写到文件端点。 */
+  resolve?: MarkdownResolve;
 }) {
   return (
     <div
@@ -66,14 +74,48 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         // 视为不安全）——必须原样放行，否则 a 组件拿不到 scheme 认不出路径。
         urlTransform={(url) => (url.startsWith(WEAVE_PATH_SCHEME) ? url : defaultUrlTransform(url))}
         components={{
-          a: ({ node: _node, ...props }) =>
+          a: ({ node: _node, ...props }) => {
             // 路径伪协议走 PathLinkAnchor（点击验证打开；rich 时带内嵌卡片），
             // 普通链接照常新页签。
-            typeof props.href === 'string' && props.href.startsWith(WEAVE_PATH_SCHEME) ? (
-              <PathLinkAnchor {...props} rich={richPaths} />
-            ) : (
-              <a {...props} target="_blank" rel="noreferrer" />
-            ),
+            if (typeof props.href === 'string' && props.href.startsWith(WEAVE_PATH_SCHEME)) {
+              return <PathLinkAnchor {...props} rich={richPaths} />;
+            }
+            if (resolve?.link && typeof props.href === 'string') {
+              const linked = resolve.link(props.href);
+              if (linked) {
+                const open = linked.open;
+                return (
+                  <a
+                    {...props}
+                    href={linked.href}
+                    target={open ? undefined : '_blank'}
+                    rel="noreferrer"
+                    onClick={
+                      open
+                        ? (e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                            e.preventDefault();
+                            open();
+                          }
+                        : undefined
+                    }
+                  />
+                );
+              }
+            }
+            return <a {...props} target="_blank" rel="noreferrer" />;
+          },
+          ...(resolve?.image
+            ? {
+                img: ({ node: _node, src, ...props }: ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }) => (
+                  <img
+                    {...props}
+                    src={typeof src === 'string' ? resolve.image!(src) : src}
+                    loading="lazy"
+                  />
+                ),
+              }
+            : {}),
           pre: markdownPre,
           table: ({ node: _node, ...props }) => (
             <div className="my-1.5 max-w-full overflow-x-auto">

@@ -1,4 +1,5 @@
-import ReactMarkdown from 'react-markdown';
+import { useMemo } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import type { ProjectFileEntry, ProjectRow } from '@/lib/api';
@@ -11,20 +12,85 @@ import { markdownPre } from '@/components/ui/mermaid-block';
 import { Tooltip } from '@/components/ui/tooltip';
 import { AlignLeft, Download, Eye, FileCode, WrapText } from 'lucide-react';
 import { joinAbsPath, sizeText } from './entry-display';
-import { MARKDOWN_EXT, previewKindOf } from './preview-kind';
+import { documentKindOf, MARKDOWN_EXT, previewKindOf } from './preview-kind';
+import { OfficePreviewUrl } from './OfficePreview';
+import { resolveDocRelative } from '@/lib/markdown-path';
 import { FilePreviewChildren, FilePreviewImage, FilePreviewText } from './FilePreviewParts';
 import { PreviewFindBar, PreviewFindButtons } from './PreviewFindBar';
 import type { DirPreview, FilePreview } from './types';
 import type { PreviewFindController } from './usePreviewFind';
 
-/** markdown 预览：FileViewer 同款管线（frontmatter 卡 + remark-gfm + 代码高亮）。 */
-function MarkdownPreview({ text }: { text: string }) {
+/** markdown 预览：FileViewer 同款管线（frontmatter 卡 + remark-gfm + 代码高亮）。
+ *  相对图片/链接按当前文档所在目录解析到项目文件端点，图片可内嵌、链接就地切预览。 */
+function MarkdownPreview({
+  text,
+  projectId,
+  filePath,
+  onOpenRelative,
+}: {
+  text: string;
+  projectId: number;
+  filePath: string;
+  onOpenRelative?: (path: string) => void;
+}) {
   const parsed = splitFrontmatter(text);
+  const components = useMemo<Components>(
+    () => ({
+      pre: markdownPre,
+      img: ({ node: _node, src, alt, title, className, ...props }) => {
+        const resolved =
+          typeof src === 'string' ? resolveDocRelative(filePath, src, { root: 'project' }) : null;
+        const finalSrc = resolved ? api.projectFileUrl(projectId, resolved.path) : src;
+        return (
+          <img
+            {...props}
+            src={finalSrc}
+            alt={alt ?? ''}
+            title={title}
+            className={cn('max-w-full rounded', className)}
+            loading="lazy"
+          />
+        );
+      },
+      a: ({ node: _node, href, children, className, ...props }) => {
+        if (typeof href === 'string') {
+          const resolved = resolveDocRelative(filePath, href, { root: 'project' });
+          if (resolved) {
+            const url = `${api.projectFileUrl(projectId, resolved.path)}${resolved.hash}`;
+            return (
+              <a
+                {...props}
+                href={url}
+                className={className}
+                onClick={(e) => {
+                  if (!onOpenRelative || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onOpenRelative(resolved.path);
+                }}
+              >
+                {children}
+              </a>
+            );
+          }
+        }
+        return (
+          <a {...props} href={href} className={className} target="_blank" rel="noreferrer">
+            {children}
+          </a>
+        );
+      },
+    }),
+    [filePath, onOpenRelative, projectId],
+  );
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-4">
       {parsed.frontmatter && <FrontmatterCard data={parsed.frontmatter} />}
       <div className="prose prose-invert prose-sm max-w-none [&_pre]:whitespace-pre-wrap [&_pre]:overflow-x-hidden [&_a]:break-all [&_code]:break-words [&_code]:whitespace-pre-wrap [&_table]:block [&_table]:overflow-x-auto">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: markdownPre }}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeHighlight]}
+          components={components}
+        >
           {parsed.body}
         </ReactMarkdown>
       </div>
@@ -62,6 +128,7 @@ interface FileBrowserPreviewPaneProps {
   preview: FilePreview | null;
   sub: DirPreview | null;
   find: PreviewFindController;
+  onOpenRelative?: (path: string) => void;
 }
 
 export function FileBrowserPreviewPane({
@@ -75,6 +142,7 @@ export function FileBrowserPreviewPane({
   preview,
   sub,
   find,
+  onOpenRelative,
 }: FileBrowserPreviewPaneProps) {
   const t = useT();
   const { rawView, setRawView, wrapText, setWrapText, setBar, viewRef } = find;
@@ -158,7 +226,7 @@ export function FileBrowserPreviewPane({
       ) : settled && previewKindOf(settled.name) === 'image' ? (
         <FilePreviewImage projectId={activeProjectId} entry={settled} />
       ) : settled && previewKindOf(settled.name) === 'iframe' ? (
-        // html/svg/pdf：服务端给真实 content-type + 纯 sandbox 响应头（JS 不执行、
+        // html/svg：服务端给真实 content-type + 纯 sandbox 响应头（JS 不执行、
         // opaque origin），iframe 只管渲染——sandbox 由响应头负责，元素上不重复
         // 叠（双层 sandbox 会让 contentDocument 都读不到）。key 换文件强制重载。
         <iframe
@@ -167,6 +235,23 @@ export function FileBrowserPreviewPane({
           title={settled.name}
           className="min-h-0 flex-1 border-0 bg-white"
         />
+      ) : settled && previewKindOf(settled.name) === 'document' ? (
+        // PDF 交给浏览器原生 viewer（响应不带 CSP sandbox，否则 viewer 不加载）；
+        // docx/xlsx/pptx 在前端动态加载解析库渲染。
+        documentKindOf(settled.name) === 'pdf' ? (
+          <iframe
+            key={settled.path}
+            src={api.projectFileUrl(activeProjectId, settled.path)}
+            title={settled.name}
+            className="min-h-0 flex-1 border-0 bg-white"
+          />
+        ) : (
+          <OfficePreviewUrl
+            key={settled.path}
+            name={settled.name}
+            url={api.projectFileUrl(activeProjectId, settled.path)}
+          />
+        )
       ) : settled && previewKindOf(settled.name) === 'download' ? (
         // docx 这类浏览器渲不了的：给一枚下载按钮，转交本地应用打开。
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-3">
@@ -184,7 +269,12 @@ export function FileBrowserPreviewPane({
         settled && MARKDOWN_EXT.test(settled.name) && !rawView && preview?.path === settled.path && preview.text != null ? (
           // markdown 复用全局渲染管线（FileViewer 同款：frontmatter 卡 + prose）。
           // 原始视图（rawView）才走 CodeMirror——查找/跳行只在那里有落点。
-          <MarkdownPreview text={preview.text} />
+          <MarkdownPreview
+            text={preview.text}
+            projectId={activeProjectId}
+            filePath={settled.path}
+            onOpenRelative={onOpenRelative}
+          />
         ) : (
           <FilePreviewText entry={settled} preview={preview} wrap={wrapText} viewRef={viewRef} />
         )
