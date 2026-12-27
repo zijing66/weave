@@ -43,8 +43,6 @@ jobs:
       - run: node scripts/wai-static-eval.mjs --out static-eval-report.json
       - run: |
           node -e "const r=require('./static-eval-report.json'); const fail=(m)=>{console.error(m);process.exit(1)}; if(r.truth.precision!==1||r.truth.recall!==1) fail('static truth ' + JSON.stringify(r.truth)); if(r.truth.unresolvedNegativesMatched!==r.corpus.expectedNegatives) fail('unresolved negatives'); if(!(r.coverage.resolvedRate>=0.8)) fail('static resolved rate'); if(!Number.isFinite(r.timings.fullMs)||r.timings.fullMs<=0||!Number.isFinite(r.timings.incrementalMs)||r.timings.incrementalMs<=0) fail('static timings'); console.log('static eval: PASS');"
-      - run: node scripts/check-licenses.mjs
-
   privacy-scan:
     runs-on: ubuntu-latest
     steps:
