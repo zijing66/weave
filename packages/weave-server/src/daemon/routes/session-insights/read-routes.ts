@@ -12,6 +12,7 @@ import {
   usageSurfaceFor,
 } from '../../../surfaces.js';
 import { latestHarnessOf, projectOfSession } from './context.js';
+import { collectCommandExecutions } from './conversation-sources.js';
 
 /**
  * 改动汇总的取数上限：一次对话可以改几百处、整份 Write 也不小，全量回给浏览器
@@ -290,21 +291,7 @@ export async function handleSessionReadRoutes(
     const sessionId = decodeURIComponent(execMatch[1]!);
     if (!projectOfSession(res, deps, sessionId)) return true;
     const src = await latestHarnessOf(deps, sessionId);
-    const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
-    const stored = src && deps.transcriptStore
-      ? await deps.transcriptStore.commands(sessionId, src, transcriptPath)
-      : null;
-    if (stored !== null) {
-      sendJson(res, 200, { supported: true, executions: stored });
-      return true;
-    }
-    const surface = src ? commandsSurfaceFor(src) : null;
-    if (!surface) {
-      sendJson(res, 200, { supported: false, executions: null });
-      return true;
-    }
-    const executions = await surface.executions(transcriptPath);
-    sendJson(res, 200, { supported: executions !== null, executions });
+    sendJson(res, 200, await collectCommandExecutions(deps, sessionId, src));
     return true;
   }
 

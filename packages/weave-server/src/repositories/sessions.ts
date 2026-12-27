@@ -425,18 +425,17 @@ export class SessionRepository {
     const excluded = [...new Set(Object.values(HARNESS_LIFECYCLE).map((l) => l.subagentStop))]
       .map((t) => `'${t}'`)
       .join(',');
-    const rows = this.db
-      .prepare(
-        `SELECT session_id, created_at FROM (
-           SELECT session_id, created_at,
-                  ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY id DESC) AS rn
-           FROM hook_events
-           WHERE session_id IN (${ids.map(() => '?').join(',')})
-             AND event_type NOT IN (${excluded})
-         ) WHERE rn = 1`,
-      )
-      .all(...ids) as Array<{ session_id: string; created_at: string }>;
-    return Object.fromEntries(rows.map((row) => [String(row.session_id), String(row.created_at)]));
+    const stmt = this.db.prepare(
+      `SELECT created_at FROM hook_events
+       WHERE session_id = ? AND event_type NOT IN (${excluded})
+       ORDER BY id DESC LIMIT 1`,
+    );
+    const out: Record<string, string> = {};
+    for (const id of ids) {
+      const row = stmt.get(id) as { created_at?: unknown } | undefined;
+      if (row) out[id] = String(row.created_at);
+    }
+    return out;
   }
 
   /**

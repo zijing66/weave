@@ -6,6 +6,7 @@ import { handleSessionBlockingRoutes } from './session-insights/blocking-routes.
 import { handleSessionReadRoutes } from './session-insights/read-routes.js';
 import { handleSessionActivityRoutes } from './session-insights/activity-routes.js';
 import { handleSessionWidgetRoutes } from './session-insights/widgets-routes.js';
+import { handleSessionConversationRoutes } from './session-insights/conversation-routes.js';
 
 /**
  * 会话洞察域路由（只读）：计划模式正文、提问前说明、命令候选、命令返显、改动汇总。
@@ -22,6 +23,7 @@ export async function handleSessionInsightRoutes(
   if (await handleSessionPlanRoute(req, res, deps, pathname)) return true;
   if (await handleSessionFileRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionBlockingRoutes(req, res, deps, pathname)) return true;
+  if (await handleSessionConversationRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionReadRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionActivityRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionWidgetRoutes(req, res, deps, pathname, url)) return true;

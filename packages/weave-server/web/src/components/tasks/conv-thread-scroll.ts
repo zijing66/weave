@@ -25,14 +25,16 @@ export function useConvScroll(deps: {
    *  视口顶走，中间的气泡被整段跳过（报障：22:57 前后 7 条提问「丢失」）；锚法
    *  在异步内容陆续撑高期间反复重放（撑高→锚又偏了→再滚回去），锚落位且不再
    *  撑高才收手，不设固定拍数。
-   *  原生滚动锚定（Chrome/Edge/Firefox）自己会补偿上方高度变化：只做一次绝对
-   *  锚位兜底（顶边加载时原生锚定可能被抑制），不进入 rAF 重放；Safari 无原生
-   *  锚定，保留重放循环。 */
+   *  原生滚动锚定（Chrome/Edge/Firefox）自己会补偿上方高度变化：只手工绝对锚位
+   *  兜底一次（顶边加载时原生锚定可能被抑制），不进入 rAF 重放；Safari 无原生
+   *  锚定，保留重放循环。虚拟窗口下新页插入那一刻锚行可能还没挂上 DOM：先等它
+   *  渲染出来（最多若干帧）再补偿，不能第一拍找不到就摘账（会将视口顶到新页头）。 */
   const nativeAnchor = useMemo(() => supportsNativeScrollAnchoring(), []);
   const pageAnchor = useRef<{ key: string; offset: number } | null>(null);
   const [pageAnchorKey, setPageAnchorKey] = useState<string | null>(null);
   /** 锚重放的计数与收手判定：连续两拍 scrollHeight 不变且锚已落位 = 稳定。 */
   const anchorTicks = useRef(0);
+  const anchorMiss = useRef(0);
   const lastHeight = useRef(0);
   const anchorRaf = useRef<number | null>(null);
   /** 锚重放的驱动器：rAF 里递增触发上方 layout effect 重跑（entries 不变也要重放）。 */
@@ -59,6 +61,7 @@ export function useConvScroll(deps: {
     pageAnchor.current = null;
     setPageAnchorKey(null);
     anchorTicks.current = 0;
+    anchorMiss.current = 0;
     lastHeight.current = 0;
     if (anchorRaf.current !== null) {
       cancelAnimationFrame(anchorRaf.current);
@@ -71,6 +74,7 @@ export function useConvScroll(deps: {
     pageAnchor.current = anchor;
     setPageAnchorKey(anchor?.key ?? null);
     anchorTicks.current = 0;
+    anchorMiss.current = 0;
     lastHeight.current = threadRef.current?.scrollHeight ?? 0;
   }, [anchorAtTop]);
 
@@ -79,14 +83,25 @@ export function useConvScroll(deps: {
     const a = pageAnchor.current;
     if (!el || !a) return;
     const node = scrollOf(a.key);
-    if (node) {
-      el.scrollTop = anchorScrollTop(
-        node.getBoundingClientRect().top,
-        el.getBoundingClientRect().top,
-        el.scrollTop,
-        a.offset,
-      );
+    if (!node) {
+      anchorMiss.current += 1;
+      if (anchorMiss.current <= 30) {
+        anchorRaf.current = requestAnimationFrame(() => {
+          anchorRaf.current = null;
+          if (pageAnchor.current === a) setForceReflowTick((t) => t + 1);
+        });
+        return;
+      }
+      clearPageAnchor();
+      return;
     }
+    anchorMiss.current = 0;
+    el.scrollTop = anchorScrollTop(
+      node.getBoundingClientRect().top,
+      el.getBoundingClientRect().top,
+      el.scrollTop,
+      a.offset,
+    );
     if (nativeAnchor) {
       clearPageAnchor();
       return;

@@ -28,7 +28,7 @@ export * from './conv-viz';
 export * from './conv-attachments';
 export * from './conv-deliveries';
 export * from './conv-narration';
-import { mergeTimedEntries } from './conv-narration';
+import { chronologicalEntries, mergeTimedEntries } from './conv-narration';
 
 /**
  * 事件 → 对话条目：只认开轮（用户 prompt 原文）与闭轮（Stop 携带的最终
@@ -356,6 +356,63 @@ export function filterThread(
   if (filter === 'remote') return thread.filter(isRemotePrompt);
   if (filter === 'user') return thread.filter((e) => e.role === 'user' && !isRemotePrompt(e));
   return thread.filter((e) => e.role === filter);
+}
+
+/** 已加载统一时间线条目的最早时刻（ms）：窗口下界；没有时线条目时不裁剪。 */
+export function timelineWindowStart(entries: readonly ConvEntry[]): number | null {
+  let min = Number.POSITIVE_INFINITY;
+  for (const e of entries) {
+    if (e.live === true || (e.offset === undefined && e.eventId === undefined)) continue;
+    const at = Date.parse(e.at);
+    if (Number.isFinite(at) && at < min) min = at;
+  }
+  return Number.isFinite(min) ? min : null;
+}
+
+/** 一条带时刻的辅助产物是否落在窗口内（窗口未定或时刻不可解析 = 保留）。 */
+export function inTimelineWindow(at: string | null | undefined, fromMs: number | null): boolean {
+  if (fromMs === null || !at) return true;
+  const ms = Date.parse(at);
+  return !Number.isFinite(ms) || ms >= fromMs;
+}
+
+/** 裁掉窗口外的旁白/live 条目；时间线主条目（统一 offset / hook eventId）恒保留。 */
+export function clipEntriesToWindow(entries: readonly ConvEntry[], fromMs: number | null): ConvEntry[] {
+  if (fromMs === null) return [...entries];
+  return entries.filter(
+    (e) =>
+      (e.live !== true && (e.offset !== undefined || e.eventId !== undefined)) ||
+      inTimelineWindow(e.at, fromMs),
+  );
+}
+
+/** 已加载时间线条目里最新 / 最旧的统一游标（offset 定宽可字典序比较）。 */
+export function latestTimelineOffset(entries: readonly ConvEntry[]): string | undefined {
+  let max: string | undefined;
+  for (const e of entries) {
+    if (e.offset !== undefined && (max === undefined || e.offset > max)) max = e.offset;
+  }
+  return max;
+}
+
+export function oldestTimelineOffset(entries: readonly ConvEntry[]): string | undefined {
+  let min: string | undefined;
+  for (const e of entries) {
+    if (e.offset !== undefined && (min === undefined || e.offset < min)) min = e.offset;
+  }
+  return min;
+}
+
+/** 统一时间线分页合并：按 key 去重（page 权威覆盖旧条目），按时刻归位。 */
+export function mergeTimelineEntries(
+  prev: readonly ConvEntry[],
+  page: readonly ConvEntry[],
+): ConvEntry[] {
+  if (page.length === 0) return [...prev];
+  const byKey = new Map<string, ConvEntry>();
+  for (const e of prev) byKey.set(e.key, e);
+  for (const e of page) byKey.set(e.key, e);
+  return chronologicalEntries([...byKey.values()]);
 }
 
 /** 计划本体插进对话流（位置 = 提交那次工具调用的事件 id）：它不是某一轮的收尾

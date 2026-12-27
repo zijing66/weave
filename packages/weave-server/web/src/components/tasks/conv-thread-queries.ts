@@ -2,18 +2,32 @@ import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
+  type ConversationTimelineItem,
   type HarnessDescriptor,
   type HookEventRow,
   type NarrationPageResponse,
   type SessionMessageRow,
   type SessionWidgets,
 } from '@/lib/api';
-import { conversationOf, withLocalOptimistic, type ConvEntry } from './conv-model';
+import {
+  conversationOf,
+  filterThread,
+  withCommands,
+  withLocalOptimistic,
+  type ConvEntry,
+  type ConvFilter,
+} from './conv-model';
 import { LIVE_EVENT_TYPES } from '@/lib/hook-payload';
 
-/** 一页对话条目（默认首屏窗口 = 最新这一页；向上翻页同宽）。 */
-export const CONV_PAGE = 10;
-/** 缓存偏移量 → 打开时刻水位线的补齐页宽（server 上限 500）。 */
+/** 一页目标对话条目数（首屏最新页与向上翻页都按它凑页）。 */
+export const CONV_PAGE = 30;
+/** 每次向后取数的统一时间线 API 页大小。 */
+export const CONV_FETCH_BATCH = 50;
+/** 单次翻页最多连取几批（防极端稀疏过滤一次连拉几十页）。 */
+export const CONV_MAX_BATCHES = 4;
+/** 过滤态（我/回复/其他会话）一页至少凑够的匹配条目数。 */
+export const CONV_FILTER_MIN_VISIBLE = 20;
+/** 缓存偏移量 → 现状的补齐页宽（server 上限 500）。 */
 export const CATCHUP_PAGE = 500;
 /** 加载态网络查询的落定上限：请求挂起时按失败放行揭幕，不把蒙版永久挡住。 */
 export const CONV_NETWORK_TIMEOUT_MS = 10_000;
@@ -22,7 +36,7 @@ export const CONV_NETWORK_TIMEOUT_MS = 10_000;
 export const CONV_HISTORY_TIMEOUT_MS = 30_000;
 /** 旁白窗口页宽（首屏只取最近一窗；向上翻页按 seq 游标补更早）。 */
 export const NARRATION_PAGE = 200;
-/** catchup/newest 单次最多翻回的原始事件数（超出按缺口处理，用户向上翻页再补）。 */
+/** 补齐/增量单次最多跨过多少条目（超出按缺口处理，重置为最新页）。 */
 export const CONV_WINDOW_MAX_ROWS = 1_000;
 
 export function withTimeout(
@@ -198,9 +212,6 @@ export async function fetchLiveBefore(
     await fetchLiveBeforeWindow(projectId, sessionId, beforeId, minAtMs, signal, maxRows)
   ).events;
 }
-/** 首屏窗口按**渲染单元**计（连续过程输出整叠算 1 条，用户裁决）：页尾若落在
- *  叠层中间，最多再补拉这么多页凑单元数（防超长叠层把首屏拉爆）。 */
-export const CONV_UNIT_TOPUP = 4;
 /** 生成中那一行的素材窗口：取最近多少条事件（展示只挑最新那条有内容的）。 */
 export const LIVE_FETCH = 40;
 /** live 事件历史窗口（挂载/重连对账）：取最近多少条 live 事件落进对话流。 */
@@ -210,152 +221,182 @@ export const LIVE_PAGE = 100;
 
 export const convKeys = {
   newest: (sessionId: string) => ['conv', sessionId, 'newest'] as const,
-  watermark: (sessionId: string) => ['conv', sessionId, 'watermark'] as const,
   catchup: (sessionId: string) => ['conv', sessionId, 'catchup'] as const,
-  executions: (sessionId: string) => ['conv', sessionId, 'executions'] as const,
   widgets: (sessionId: string) => ['conv', sessionId, 'widgets'] as const,
   messages: (sessionId: string) => ['conv', sessionId, 'messages'] as const,
   live: (sessionId: string) => ['conv', sessionId, 'live'] as const,
   plan: (sessionId: string) => ['conv', sessionId, 'plan'] as const,
   preQuestion: (sessionId: string) => ['conv', sessionId, 'pre-question'] as const,
-  answers: (sessionId: string) => ['conv', sessionId, 'answers'] as const,
   narration: (sessionId: string) => ['conv', sessionId, 'narration'] as const,
   rewinds: (sessionId: string) => ['conv', sessionId, 'rewinds'] as const,
   recap: (sessionId: string) => ['conv', sessionId, 'recap'] as const,
 };
 
-/** 最新一页（可限定 beforeId 截止到水位线）：页尾落在叠层中间就往前补拉，
- *  直到凑满 CONV_PAGE 个渲染单元（或到头/补拉次数用尽）。 */
-async function fetchNewestPage(
-  projectId: number,
-  sessionId: string,
+/** 服务端统一时间线条目 → 页面 ConvEntry（来源装饰解析仍走 conv-model 同一套）。 */
+export function timelineItemsToEntries(
+  items: readonly ConversationTimelineItem[],
   descriptor: HarnessDescriptor,
-  convTypes: string[],
-  beforeId?: number,
-  signal?: AbortSignal,
-): Promise<{ page: ConvEntry[]; headDone: boolean }> {
-  const events = await api.listSessionHooks(
-    projectId,
+): ConvEntry[] {
+  const out: ConvEntry[] = [];
+  for (const item of items) {
+    if (item.kind === 'hook') {
+      const mapped = conversationOf(
+        [item.event],
+        descriptor.lifecycle,
+        descriptor.compaction,
+      );
+      for (const e of mapped) {
+        out.push({ ...e, at: item.at, offset: item.offset });
+      }
+    } else if (item.kind === 'command') {
+      const mapped = withCommands([], [item.execution]);
+      for (const e of mapped) {
+        out.push({ ...e, at: item.at, offset: item.offset });
+      }
+    } else if (item.answer.trim()) {
+      out.push({
+        key: item.key,
+        role: 'user',
+        at: item.at,
+        text: `${item.question}\n→ ${item.answer}`,
+        answer: true,
+        offset: item.offset,
+      });
+    }
+  }
+  return out;
+}
+
+/** 按对话条目向后取一页统一时间线：页首落在半轮时再往前补，过滤态按命中数凑页。 */
+export async function fetchConversationBackward(opts: {
+  sessionId: string;
+  descriptor: HarnessDescriptor;
+  before?: string;
+  filter?: ConvFilter;
+  minEntries?: number;
+  maxBatches?: number;
+  signal?: AbortSignal;
+}): Promise<{ entries: ConvEntry[]; headDone: boolean }> {
+  const {
     sessionId,
-    CONV_PAGE,
-    beforeId,
-    convTypes,
-    undefined,
+    descriptor,
+    before,
+    filter = 'all',
+    minEntries = CONV_PAGE,
+    maxBatches = CONV_MAX_BATCHES,
     signal,
-  );
-  let page = conversationOf(events, descriptor.lifecycle, descriptor.compaction);
-  let headDone = events.length < CONV_PAGE;
-  // 页首是一记闭轮/压缩而页内没有它的配对开轮 = limit 在轮中间截断（那轮的
-  // UPS 裁在页外）：往前补拉，直到页首是开轮、到头、或补拉次数用尽。
-  const headIsClose = (e: ConvEntry | undefined): boolean => e?.role !== 'user';
-  for (
-    let tops = 0;
-    !headDone &&
-    tops < CONV_UNIT_TOPUP &&
-    headIsClose(page[0]) &&
-    page.some((e) => e.role === 'user');
-    tops++
-  ) {
-    const older = await api.listSessionHooks(
-      projectId,
+  } = opts;
+  const target = Math.max(1, Math.floor(minEntries));
+  const batchCap = Math.max(1, Math.floor(maxBatches));
+  const countOf = (entries: readonly ConvEntry[]): number =>
+    filter === 'all' ? entries.length : filterThread(entries, filter).length;
+  let entries: ConvEntry[] = [];
+  let cursor = before;
+  let headDone = false;
+  let batches = 0;
+  for (;;) {
+    const countEnough = entries.length > 0 && countOf(entries) >= target;
+    const needBoundary =
+      countEnough &&
+      entries[0]?.role !== 'user' &&
+      entries.some((e) => e.role === 'user');
+    const limit = needBoundary ? 5 : CONV_FETCH_BATCH;
+    const res = await api.sessionConversation(
       sessionId,
-      CONV_PAGE,
-      page[0]?.eventId,
-      convTypes,
-      undefined,
+      {
+        limit,
+        ...(cursor !== undefined ? { before: cursor } : {}),
+      },
       signal,
     );
-    if (older.length === 0) {
+    batches += 1;
+    const pageEntries = timelineItemsToEntries(res.items, descriptor);
+    entries = [...pageEntries, ...entries];
+    const oldest = res.items[0]?.offset;
+    if (!res.hasMore || oldest === undefined) headDone = true;
+    const firstRole = entries[0]?.role;
+    const hasUser = entries.some((e) => e.role === 'user');
+    const completeTop = firstRole === 'user' || !hasUser;
+    if ((countOf(entries) >= target && completeTop) || headDone || batches >= batchCap) break;
+    if (cursor !== undefined && oldest >= cursor) {
       headDone = true;
       break;
     }
-    page = [...conversationOf(older, descriptor.lifecycle, descriptor.compaction), ...page];
-    headDone = older.length < CONV_PAGE;
+    cursor = oldest;
   }
-  return { page, headDone };
+  return { entries, headDone };
 }
 
-/** 打开对话框那一刻的水位线：该会话最新对话事件 id（无 = null）。挂载即取，
- *  不随后续失效重拉——它代表「打开那一刻」。 */
-export function useConvWatermarkQuery(deps: {
-  projectId: number;
-  sessionId: string;
-  convTypes: string[];
-}) {
-  const { projectId, sessionId, convTypes } = deps;
-  const typesKey = convTypes.join(',');
-  return useQuery({
-    queryKey: [...convKeys.watermark(sessionId), projectId, typesKey],
-    gcTime: 0,
-    queryFn: async ({ signal }): Promise<{ watermark: number | null }> => {
-      if (convTypes.length === 0) return { watermark: null };
-      const t = withTimeout(signal, CONV_NETWORK_TIMEOUT_MS);
-      try {
-        return {
-          watermark: await api.sessionConvWatermark(projectId, sessionId, convTypes, t.signal),
-        };
-      } finally {
-        t.dispose();
-      }
-    },
-  });
-}
-
-/** 加载态补齐：从缓存偏移量补到打开时刻水位线（无缓存 = 取到水位线为止的最新一页）。
- *  揭幕等它落定（成功或失败），揭幕后新消息才从水位线之后增量拉取。 */
-export function useConvCatchupQuery(deps: {
-  projectId: number;
+/** 从游标之后补拉新条目（补齐/增量共用）；超过 maxItems 或还有后续返回 truncated。 */
+export async function fetchConversationAfter(opts: {
   sessionId: string;
   descriptor: HarnessDescriptor;
-  convTypes: string[];
-  watermark: number | null;
-  cacheOffset: number | undefined;
+  after: string;
+  maxItems?: number;
+  signal?: AbortSignal;
+}): Promise<{ entries: ConvEntry[]; truncated: boolean }> {
+  const { sessionId, descriptor, after, maxItems = CONV_WINDOW_MAX_ROWS, signal } = opts;
+  const entries: ConvEntry[] = [];
+  let cursor = after;
+  for (;;) {
+    if (entries.length >= maxItems) return { entries: entries.slice(0, maxItems), truncated: true };
+    const res = await api.sessionConversation(
+      sessionId,
+      { limit: CATCHUP_PAGE, after: cursor },
+      signal,
+    );
+    const pageEntries = timelineItemsToEntries(res.items, descriptor);
+    entries.push(...pageEntries);
+    const next = res.items[res.items.length - 1]?.offset;
+    if (!res.hasMoreAfter || next === undefined || next === cursor) {
+      return { entries, truncated: entries.length > maxItems };
+    }
+    cursor = next;
+  }
+}
+
+/** 加载态补齐：有缓存游标 = 从游标之后补拉新条目；无缓存 = 取最新一页。
+ *  揭幕等它落定（成功或失败），揭幕后新消息再从当前游标之后增量拉取。 */
+export function useConvCatchupQuery(deps: {
+  sessionId: string;
+  descriptor: HarnessDescriptor;
+  cacheOffset: string | undefined;
   enabled: boolean;
 }) {
-  const { projectId, sessionId, descriptor, convTypes, watermark, cacheOffset, enabled } = deps;
-  const typesKey = convTypes.join(',');
+  const { sessionId, descriptor, cacheOffset, enabled } = deps;
   return useQuery({
-    queryKey: [
-      ...convKeys.catchup(sessionId),
-      projectId,
-      typesKey,
-      watermark ?? 'none',
-      cacheOffset ?? 'none',
-    ],
+    queryKey: [...convKeys.catchup(sessionId), cacheOffset ?? 'none'],
     enabled,
     gcTime: 0,
     queryFn: async ({
       signal,
     }): Promise<{ page: ConvEntry[]; headDone?: boolean; resetWindow?: boolean }> => {
-      if (convTypes.length === 0) return { page: [], headDone: true };
-      if (watermark === null) return { page: [], headDone: cacheOffset === undefined };
-      if (cacheOffset !== undefined && cacheOffset >= watermark) return { page: [] };
       const t = withTimeout(signal, CONV_NETWORK_TIMEOUT_MS);
       try {
         if (cacheOffset !== undefined) {
-          const { events, complete } = await fetchEventsAfterWindow(
-            projectId,
+          const res = await fetchConversationAfter({
             sessionId,
-            convTypes,
-            cacheOffset,
-            watermark + 1,
-            t.signal,
-            CONV_WINDOW_MAX_ROWS,
-          );
-          return {
-            page: conversationOf(events, descriptor.lifecycle, descriptor.compaction),
-            resetWindow: !complete,
-          };
+            descriptor,
+            after: cacheOffset,
+            maxItems: CONV_WINDOW_MAX_ROWS,
+            signal: t.signal,
+          });
+          if (!res.truncated) return { page: res.entries };
+          const latest = await fetchConversationBackward({
+            sessionId,
+            descriptor,
+            minEntries: CONV_PAGE,
+            signal: t.signal,
+          });
+          return { page: latest.entries, resetWindow: true, headDone: latest.headDone };
         }
-        const { page, headDone } = await fetchNewestPage(
-          projectId,
+        const latest = await fetchConversationBackward({
           sessionId,
           descriptor,
-          convTypes,
-          watermark + 1,
-          t.signal,
-        );
-        return { page, headDone };
+          minEntries: CONV_PAGE,
+          signal: t.signal,
+        });
+        return { page: latest.entries, headDone: latest.headDone };
       } finally {
         t.dispose();
       }
@@ -363,60 +404,62 @@ export function useConvCatchupQuery(deps: {
   });
 }
 
-/** 最新一页 / 水位线之后的新内容：
- *  - `afterIdRef.current` 有值（手上有缓存或已有条目）= 增量模式：取该 id 之后的
- *    全部新事件（页满就往前翻到游标，不留空档），不重取已加载的内容；
- *  - 无游标（无缓存且水位线无事件）= 最新一页：与手上这批重叠就续接（保留翻过的
- *    旧页），不重叠整批换成新页——宁可重翻，也不留一段看不见的空档。首屏窗口按
- *    渲染单元计：页尾落在叠层中间就再往前补拉，直到凑满 CONV_PAGE 个单元（或到头/
- *    补拉次数用尽）。 */
+/** 最新一页 / 当前游标之后的新内容：
+ *  - `afterOffsetRef.current` 有值（手上有缓存或已有条目）= 增量拉取该游标之后
+ *    的全部新条目；超过窗口上限则重置为最新一页；
+ *  - 无游标（空会话/无缓存）= 最新一页。 */
 export function useConvNewestQuery(deps: {
-  projectId: number;
   sessionId: string;
   descriptor: HarnessDescriptor;
-  convTypes: string[];
-  /** 增量游标（当前手上最新事件 id）；undefined = 首屏最新一页。 */
-  afterIdRef: { current: number | undefined };
+  /** 增量游标（当前手上最新统一 offset）；undefined = 没有已加载条目。 */
+  afterOffsetRef: { current: string | undefined };
   enabled: boolean;
 }) {
-  const { projectId, sessionId, descriptor, convTypes, afterIdRef, enabled } = deps;
-  const typesKey = convTypes.join(',');
+  const { sessionId, descriptor, afterOffsetRef, enabled } = deps;
   return useQuery({
-    queryKey: [...convKeys.newest(sessionId), projectId, typesKey],
+    queryKey: [...convKeys.newest(sessionId), 'unified'],
     enabled,
-    // 缓存读/揭幕完成前不取数；会话切走后立即丢弃旧查询，重进时按当时游标重取。
     gcTime: 0,
     queryFn: async ({
       signal,
     }): Promise<{ page: ConvEntry[]; headDone?: boolean; resetWindow?: boolean }> => {
-      const afterId = afterIdRef.current;
-      if (convTypes.length === 0) {
-        return afterId === undefined ? { page: [], headDone: true } : { page: [] };
-      }
-      if (afterId !== undefined) {
-        const { events, complete } = await fetchEventsAfterWindow(
-          projectId,
+      const t = withTimeout(signal, CONV_NETWORK_TIMEOUT_MS);
+      try {
+        const after = afterOffsetRef.current;
+        if (after === undefined) {
+          const latest = await fetchConversationBackward({
+            sessionId,
+            descriptor,
+            minEntries: CONV_PAGE,
+            signal: t.signal,
+          });
+          return { page: latest.entries, headDone: latest.headDone };
+        }
+        const res = await fetchConversationAfter({
           sessionId,
-          convTypes,
-          afterId,
-          undefined,
-          signal,
-          CONV_WINDOW_MAX_ROWS,
-        );
-        return {
-          page: conversationOf(events, descriptor.lifecycle, descriptor.compaction),
-          resetWindow: !complete,
-        };
+          descriptor,
+          after,
+          maxItems: CONV_WINDOW_MAX_ROWS,
+          signal: t.signal,
+        });
+        if (!res.truncated) return { page: res.entries };
+        const latest = await fetchConversationBackward({
+          sessionId,
+          descriptor,
+          minEntries: CONV_PAGE,
+          signal: t.signal,
+        });
+        return { page: latest.entries, resetWindow: true, headDone: latest.headDone };
+      } finally {
+        t.dispose();
       }
-      return fetchNewestPage(projectId, sessionId, descriptor, convTypes, undefined, signal);
     },
   });
 }
 
-/** 会话级只读派生面（计划/提问前说明/作答回显/回退锚点/命令回显/widget）：各是一次
- *  独立查询，SSE 帧驱动失效；取不到就当没有（null / 空面），不挡对话也不报错。
- *  `settled` = 关键五个派生面首拉全部落定（成功或失败）；widget 卡片不进揭幕闸，
- *  到达后再附着，避免大卡片把整段对话的蒙版拖住。 */
+/** 会话级只读派生面（计划/提问前说明/回退锚点/widget）：各是一次独立查询，
+ *  SSE 帧驱动失效；取不到就当没有（null / 空面），不挡对话也不报错。
+ *  hook 对话事件、命令回显、作答回显统一进 `/conversation` 时间线。 */
 export function useConvAuxQueries(sessionId: string) {
   const timed = <T,>(fn: (signal: AbortSignal) => Promise<T>) => async ({
     signal,
@@ -430,10 +473,6 @@ export function useConvAuxQueries(sessionId: string) {
       t.dispose();
     }
   };
-  const executionsQuery = useQuery({
-    queryKey: convKeys.executions(sessionId),
-    queryFn: timed(async (signal) => (await api.listCommandExecutions(sessionId, signal)).executions),
-  });
   const widgetsQuery = useQuery({
     queryKey: convKeys.widgets(sessionId),
     queryFn: timed((signal) => api.sessionWidgets(sessionId, signal)),
@@ -446,10 +485,6 @@ export function useConvAuxQueries(sessionId: string) {
     queryKey: convKeys.preQuestion(sessionId),
     queryFn: timed((signal) => api.sessionPreQuestion(sessionId, signal)),
   });
-  const answersQuery = useQuery({
-    queryKey: convKeys.answers(sessionId),
-    queryFn: timed((signal) => api.sessionAnswers(sessionId, signal)),
-  });
   const rewindsQuery = useQuery({
     queryKey: convKeys.rewinds(sessionId),
     queryFn: timed((signal) => api.sessionRewinds(sessionId, signal)),
@@ -457,19 +492,13 @@ export function useConvAuxQueries(sessionId: string) {
   const settledOf = (q: { isSuccess: boolean; isError: boolean; failureCount: number }): boolean =>
     q.isSuccess || q.isError || q.failureCount > 0;
   const settled =
-    settledOf(executionsQuery) &&
-    settledOf(planQuery) &&
-    settledOf(preQuestionQuery) &&
-    settledOf(answersQuery) &&
-    settledOf(rewindsQuery);
+    settledOf(planQuery) && settledOf(preQuestionQuery) && settledOf(rewindsQuery);
   const widgets: SessionWidgets | null =
     widgetsQuery.data ?? (widgetsQuery.isError ? { supported: false, calls: null } : null);
   return {
     plan: planQuery.data ?? null,
     preQuestion: preQuestionQuery.data ?? null,
-    answers: answersQuery.data ?? null,
     rewinds: rewindsQuery.data ?? null,
-    executions: executionsQuery.data ?? null,
     widgets,
     settled,
   };

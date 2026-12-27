@@ -21,6 +21,9 @@ import { useConvTimelineWindow } from './conv-thread-scroll';
 import { ConvStatusStrip } from './conv-status-strip';
 import { MarqueeText } from './conv-widgets';
 
+/** 距离顶部多少像素开始预取更早历史（滚动加载，不等贴顶/越界拉）。 */
+const NEAR_TOP_LOAD_PX = 400;
+
 /** 对话气泡区：加载蒙版、滚动容器（贴底/翻页锚/拉动加载手势）、渲染单元列表
  *  （回退点/过程输出叠层/压缩分隔/回复与发送气泡/发送队列）、回底按钮与状态条。 */
 /** 会话回顾条：悬浮在气泡区顶部（同状态条：absolute 挂外层 relative 壳，
@@ -350,6 +353,7 @@ export function ConvThreadView({
   harness,
   projectId,
   onOpenWidget,
+  onNearTop,
 }: {
   embedded?: boolean;
   /** 会话回顾正文（无 / 无该面 = null）：悬浮在气泡区顶部，不占布局。 */
@@ -361,6 +365,7 @@ export function ConvThreadView({
   harness: string;
   projectId: number;
   onOpenWidget?: (key: string) => void;
+  onNearTop?: () => void;
   cacheReady: boolean;
   entries: ConvEntry[] | null;
   thread: ConvEntry[];
@@ -511,6 +516,7 @@ export function ConvThreadView({
             else stick.current = bottom;
             // 锚抓拍与 lastScroll 同拍：切走那刻布局盒已拆、事后抓不到，只能滚动时记
             lastAnchor.current = anchorAtTop();
+            if (userScrolled.current && el.scrollTop <= NEAR_TOP_LOAD_PX) onNearTop?.();
           }
           cancelTap(); // 手指在滑 = 这一击不算轻点
           pull.syncEdge();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, type HarnessDescriptor } from '@/lib/api';
+import { api, type HarnessDescriptor, type HookEventRow } from '@/lib/api';
 import { LIVE_EVENT_TYPES, summarizeEvent, taskNotificationOf } from '@/lib/hook-payload';
 import { subscribeHook, subscribePush, subscribeSseConnection, sseConnected, type HookFrame } from '@/lib/sse';
 import { isCompactionEnd } from '@/lib/harness-catalog-core';
@@ -8,41 +8,45 @@ import type { SessionStatus } from './session-status';
 import {
   attachDeliveries,
   chronologicalEntries,
-  conversationOf,
+  clipEntriesToWindow,
   currentRecapOf,
   filterThread,
+  inTimelineWindow,
   isGenerating,
   isNarrating,
   failedTail,
   insertLiveEntries,
   insertNarrationSegs,
+  latestTimelineOffset,
   liveEntriesOf,
-  mergeCatchupPage,
-  mergeNewestPage,
+  mergeTimelineEntries,
   oldestConversationAt,
   oldestConversationEventId,
   oldestLiveEventId,
+  oldestTimelineOffset,
   promoteNarration,
   reconcileNarrationSegs,
   removableOf,
-  withCommands,
   withPlan,
   withPreQuestion,
-  withAnswers,
   withRewinds,
   withWidgets,
   readConvCache,
   writeConvCache,
   stampArrived,
+  timelineWindowStart,
   type ConvEntry,
   type ConvFilter,
   type NarrationSeg,
 } from './conv-model';
 import {
+  CONV_FILTER_MIN_VISIBLE,
   CONV_HISTORY_TIMEOUT_MS,
+  CONV_MAX_BATCHES,
   CONV_NETWORK_TIMEOUT_MS,
   CONV_PAGE,
   NARRATION_PAGE,
+  fetchConversationBackward,
   convKeys,
   LIVE_HISTORY_FETCH,
   LIVE_PAGE,
@@ -53,7 +57,6 @@ import {
   useConvNarrationQuery,
   useConvRecapQuery,
   useConvNewestQuery,
-  useConvWatermarkQuery,
   fetchEventsAfterWindow,
   fetchLiveBeforeWindow,
   withTimeout,
@@ -93,26 +96,18 @@ export function useConvThread(deps: {
     setError(e instanceof Error ? e.message : String(e));
   }, []);
 
-  /** 对话事件类型（开轮 + 闭轮 + 压缩收尾笔）：闭轮表为空的 harness 没有对话面可取。 */
-  const convTypes = useMemo(
-    () =>
-      [lifecycle.open, ...lifecycle.close, compaction.end ?? ''].filter(Boolean),
-    [lifecycle, compaction],
-  );
-
-  // 首屏先给缓存（有就即时出画），loadNewest 那一页回来按 eventId 对账。
+  // 首屏先给缓存（有就即时出画），统一时间线那一页回来按 offset 对账。
   // 缓存走 IndexedDB 异步读：首拍 null（加载中），读到即并入（不盖掉 SSE 已到的）。
   // 旁白段住在这同一份列表里（narration: true 条目），缓存只有一份数据。
   const [entries, setEntries] = useState<ConvEntry[] | null>(null);
-  // 蒙版揭走：缓存读完结案 + 打开时刻水位线 + 从缓存偏移量补到水位线的补齐都
-  // 落定后，连等两帧 rAF（第一帧 commit、第二帧 paint），再由 ConvThreadView 等
-  // 行门落定即揭走。水位线 = 打开对话框那一刻该会话最新的对话事件 id；加载态
-  // 覆盖「缓存 → 水位线」，新消息等揭幕后才从水位线之后增量拉取。缓存读挂起
-  // （IDB 事务不回调等）也按超时落定：缓存是加速不是功能。
+  // 蒙版揭走：缓存读完结案 + 补齐都落定后，连等两帧 rAF（第一帧 commit、第二帧
+  // paint），再由 ConvThreadView 等行门落定即揭走。加载态覆盖「缓存 → 打开时刻
+  // 现状」，新消息等揭幕后从当前游标之后增量拉取。缓存读挂起（IDB 事务不回调等）
+  // 也按超时落定：缓存是加速不是功能。
   const [revealedFor, setRevealedFor] = useState<string | null>(null);
   const [cacheSettledFor, setCacheSettledFor] = useState<string | null>(null);
-  /** 缓存快照的偏移量（缓存里最新对话事件 id）：补齐从它之后到水位线。 */
-  const [cacheOffsetFor, setCacheOffsetFor] = useState<{ sessionId: string; offset: number } | null>(null);
+  /** 缓存快照的统一游标（缓存里最新条目 offset）：补齐从它之后拉新条目。 */
+  const [cacheOffsetFor, setCacheOffsetFor] = useState<{ sessionId: string; offset: string } | null>(null);
   /** 更早的那头翻到底了（事件保留期的起点）。 */
   const [headDone, setHeadDone] = useState(false);
   /** live 事件那一路还有更早的可翻（对话页到头也要放开向上翻页）。 */
@@ -174,11 +169,7 @@ export function useConvThread(deps: {
             }
             return cached;
           });
-          let offset: number | undefined;
-          for (const e of cached) {
-            if (e.live === true || e.eventId === undefined) continue;
-            if (offset === undefined || e.eventId > offset) offset = e.eventId;
-          }
+          const offset = latestTimelineOffset(cached);
           if (offset !== undefined) setCacheOffsetFor({ sessionId, offset });
         }
         setCacheSettledFor(sessionId);
@@ -191,16 +182,18 @@ export function useConvThread(deps: {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   /** 历史过滤：全部 / 我 / 宿主回复 / 其他会话投递（只改显示，不动翻页游标与勾选）。 */
   const [filter, setFilter] = useState<ConvFilter>('all');
-  const watermarkQuery = useConvWatermarkQuery({ projectId, sessionId, convTypes });
-  const watermarkSettled = watermarkQuery.isSuccess || watermarkQuery.isError;
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const filterBackfillRef = useRef('');
+  useEffect(() => {
+    filterBackfillRef.current = '';
+  }, [sessionId]);
+  const loadingEarlierRef = useRef(false);
   const catchupQuery = useConvCatchupQuery({
-    projectId,
     sessionId,
     descriptor,
-    convTypes,
-    watermark: watermarkQuery.data?.watermark ?? null,
     cacheOffset,
-    enabled: cacheSettled && watermarkSettled,
+    enabled: cacheSettled,
   });
   const catchupSettled = catchupQuery.isSuccess || catchupQuery.isError;
   useEffect(() => {
@@ -210,10 +203,10 @@ export function useConvThread(deps: {
     if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
     setEntries((prev) => {
       const base = data.resetWindow
-        ? (prev ?? []).filter((e) => e.eventId === undefined || e.live === true)
+        ? (prev ?? []).filter((e) => e.offset === undefined)
         : (prev ?? []);
       if (data.page.length === 0) return data.resetWindow ? base : (prev ?? []);
-      return mergeCatchupPage(base, data.page);
+      return mergeTimelineEntries(base, data.page);
     });
   }, [catchupQuery.data]);
   useEffect(() => {
@@ -385,26 +378,15 @@ export function useConvThread(deps: {
     [],
   );
 
-  // 增量游标 = 手上最新对话事件 id（揭幕时 = 水位线或缓存偏移量；live 条目与无
-  // 事件补采条目不算——live 事件 id 可能远高于缓存偏移量，拿它当游标会跳过中间
-  // 的对话事件）。无游标（无缓存且水位线无事件）= 首屏最新页。
-  const entriesTailRef = useRef<number | undefined>(undefined);
-  {
-    let tail: number | undefined;
-    for (const e of entries ?? []) {
-      if (e.live === true || e.eventId === undefined) continue;
-      if (tail === undefined || e.eventId > tail) tail = e.eventId;
-    }
-    entriesTailRef.current = tail;
-  }
-  // 揭幕完成后才从水位线之后增量加载新内容（加载态已把缓存补到水位线）。
+  // 增量游标 = 手上最新统一 offset（来自服务端统一时间线）；无游标（空会话/无缓存）
+  // = 最新一页。
+  const afterOffsetRef = useRef<string | undefined>(undefined);
+  afterOffsetRef.current = latestTimelineOffset(entries ?? []);
   const newestEnabled = renderReady;
   const newestQuery = useConvNewestQuery({
-    projectId,
     sessionId,
     descriptor,
-    convTypes,
-    afterIdRef: entriesTailRef,
+    afterOffsetRef,
     enabled: newestEnabled,
   });
   const aux = useConvAuxQueries(sessionId);
@@ -419,11 +401,11 @@ export function useConvThread(deps: {
     if (data.headDone !== undefined) setHeadDone(data.headDone && !liveMoreRef.current);
     setEntries((prev) => {
       const base = data.resetWindow
-        ? (prev ?? []).filter((e) => e.eventId === undefined || e.live === true)
+        ? (prev ?? []).filter((e) => e.offset === undefined)
         : (prev ?? []);
-      // 增量返回空 = 水位线之后没有新内容：原样保留现有条目
+      // 增量返回空 = 游标之后没有新内容：原样保留现有条目
       if (data.page.length === 0) return data.resetWindow ? base : (prev ?? []);
-      return mergeNewestPage(base, data.page);
+      return mergeTimelineEntries(base, data.page);
     });
     setError(null);
   }, [newestQuery.data]);
@@ -472,15 +454,14 @@ export function useConvThread(deps: {
     narrationResetRef.current = true;
     void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
   }, [aux.rewinds, queryClient, sessionId]);
-  // 揭幕闸：缓存读完结案 + 水位线已知 + 缓存到水位线的补齐落定（成功或失败）+
-  // 历史派生面（旁白/命令回显/回退/计划/作答回显；widget 晚到不挡揭幕）与 live 历史首次落位后
-  // 连等两帧 rAF；实际揭蒙版还要等 ConvThreadView 的行门落定（气泡已激活渲染）。
+  // 揭幕闸：缓存读完结案 + 补齐落定（成功或失败）+ 派生面（旁白/回退/计划/提问
+  // 前说明；widget 晚到不挡揭幕）与 live 历史首次落位后连等两帧 rAF；实际揭蒙版
+  // 还要等 ConvThreadView 的行门落定（气泡已激活渲染）。
   // 只依赖布尔闸：流式期间 entries 持续变化，若把 entries 放进依赖，每次增量都会
   // 取消并重排双 rAF，高频率事件下蒙版永远等不到连续两帧。revealedFor 按会话记账：
   // 切会话后旧会话的 rAF 落定不会顶掉新会话。
   const revealGate =
     cacheSettled &&
-    watermarkSettled &&
     catchupSettled &&
     liveSettled &&
     narrationQuery.ready &&
@@ -508,7 +489,7 @@ export function useConvThread(deps: {
     }
     if (wasAnswerPending.current) {
       wasAnswerPending.current = false;
-      void queryClient.invalidateQueries({ queryKey: convKeys.answers(sessionId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
     }
   }, [answerPending, queryClient, sessionId]);
 
@@ -577,7 +558,6 @@ export function useConvThread(deps: {
           convDirty = false;
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) }),
-            queryClient.invalidateQueries({ queryKey: convKeys.executions(sessionId), exact: true }),
             queryClient.invalidateQueries({ queryKey: convKeys.widgets(sessionId), exact: true }),
             queryClient.invalidateQueries({ queryKey: convKeys.rewinds(sessionId), exact: true }),
           ]);
@@ -690,15 +670,14 @@ export function useConvThread(deps: {
   }, [queryClient, sessionId]);
 
   // 档位快照帧（`/effort` 在 hook 域零事件，SSE 开闭轮那两条路全不通）：本会话的
-  // 档位变了 = 转录里落了新的命令执行行（命令回显读的就是转录）——补一拍
-  // command-executions，让 /effort 行 + stdout 出现在对话流里。
+  // 档位变了 = 转录里落了新的命令执行行——补一拍统一时间线，让 /effort 行 + stdout 出现。
   const lastEffort = useRef<string | null>(null);
   useEffect(() => {
     return subscribePush<{ efforts?: Record<string, string> }>('sessionEffort', (p) => {
       const effort = p.efforts?.[sessionId] ?? null;
       if (effort === lastEffort.current) return;
       lastEffort.current = effort;
-      void queryClient.invalidateQueries({ queryKey: convKeys.executions(sessionId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
     });
   }, [queryClient, sessionId]);
 
@@ -707,20 +686,44 @@ export function useConvThread(deps: {
     () => (messages ?? []).filter((m) => m.mode === 'prompt'),
     [messages],
   );
-  const orderedEntries = useMemo(() => chronologicalEntries(entries ?? []), [entries]);
+  /** 统一时间窗口下界：已加载时间线条目的最早时刻；窗口外的旁白/live/计划/
+   *  提问前说明先不露头，随上翻扩窗自然出现，避免历史中间留孤岛。 */
+  const windowFromMs = useMemo(() => timelineWindowStart(entries ?? []), [entries]);
+  const orderedEntries = useMemo(
+    () => clipEntriesToWindow(chronologicalEntries(entries ?? []), windowFromMs),
+    [entries, windowFromMs],
+  );
+  const windowedPlan = useMemo(
+    () => (aux.plan && inTimelineWindow(aux.plan.at, windowFromMs) ? aux.plan : null),
+    [aux.plan, windowFromMs],
+  );
+  const windowedPreQuestion = useMemo(
+    () => (aux.preQuestion && inTimelineWindow(aux.preQuestion.at, windowFromMs) ? aux.preQuestion : null),
+    [aux.preQuestion, windowFromMs],
+  );
   const { thread, outbox } = useMemo(
     () =>
       attachDeliveries(
         withWidgets(
-          withCommands(
-            withRewinds(withPlan(promoteNarration(withPreQuestion(withAnswers(orderedEntries, aux.answers), aux.preQuestion)), aux.plan), aux.rewinds),
-            aux.executions,
+          withRewinds(
+            withPlan(
+              promoteNarration(withPreQuestion(orderedEntries, windowedPreQuestion)),
+              windowedPlan,
+            ),
+            aux.rewinds,
           ),
           aux.widgets,
         ),
         manualDeliveries,
       ),
-    [aux.answers, aux.executions, aux.plan, aux.preQuestion, aux.rewinds, aux.widgets, orderedEntries, manualDeliveries],
+    [
+      aux.rewinds,
+      aux.widgets,
+      windowedPlan,
+      windowedPreQuestion,
+      orderedEntries,
+      manualDeliveries,
+    ],
   );
   /** 最新那条回复（计划也算一条）：缺省只展开它，更早的回复在气泡里收成三行。 */
   const newestAssistantKey = useMemo(() => {
@@ -816,15 +819,16 @@ export function useConvThread(deps: {
   });
   const { capturePageAnchor } = scroll;
 
-  /** 向上翻页：游标 = 手上最旧**有事件 id**那条（旁白/命令/作答回显这些转录补采
-   *  条目没有事件、eventId undefined，且常被按时刻插到流的最前面——拿它当游标
-   *  翻页就静默失效，历史加载不出来）。 */
+  /** 向上翻页：游标 = 手上最旧统一 offset（由服务端 `/conversation` 分配，客户端只原样
+   *  透传）；分页按真实对话条目凑页，过滤态按命中数凑页。 */
   const loadEarlier = useCallback(async (): Promise<void> => {
-    const oldest = entries?.find((e) => e.eventId !== undefined)?.eventId;
-    if (oldest === undefined || loadingEarlier || headDone) return;
+    const oldestOffset = oldestTimelineOffset(entries ?? []);
+    if (oldestOffset === undefined || loadingEarlierRef.current || headDone) return;
+    loadingEarlierRef.current = true;
     setLoadingEarlier(true);
+    const activeFilter = filterRef.current;
     try {
-      const liveCursor = oldestLiveEventId(entries ?? []) ?? oldest;
+      const liveCursor = oldestLiveEventId(entries ?? []) ?? oldestConversationEventId(entries ?? []);
       const narCursor = narrationCursorRef.current;
       const narrationPromise =
         narCursor.sessionId === sessionId && narCursor.beforeSeq !== null
@@ -837,27 +841,35 @@ export function useConvThread(deps: {
               },
             )
           : Promise.resolve(null);
-      const [events, liveRows, narrationPage] = await Promise.all([
-        api.listSessionHooks(projectId, sessionId, CONV_PAGE, oldest, convTypes),
-        api.listSessionHooks(projectId, sessionId, LIVE_PAGE, liveCursor, LIVE_EVENT_TYPES),
+      const [page, liveRows, narrationPage] = await Promise.all([
+        fetchConversationBackward({
+          sessionId,
+          descriptor,
+          before: oldestOffset,
+          filter: activeFilter,
+          minEntries: activeFilter === 'all' ? CONV_PAGE : CONV_FILTER_MIN_VISIBLE,
+          maxBatches: CONV_MAX_BATCHES,
+        }),
+        liveCursor !== undefined
+          ? api.listSessionHooks(projectId, sessionId, LIVE_PAGE, liveCursor, LIVE_EVENT_TYPES)
+          : Promise.resolve([] as HookEventRow[]),
         narrationPromise,
       ]);
       liveMoreRef.current = liveRows.length >= LIVE_PAGE;
-      setHeadDone(events.length < CONV_PAGE && !liveMoreRef.current);
-      const older = conversationOf(events, lifecycle, compaction);
+      setHeadDone(page.headDone && !liveMoreRef.current);
+      const older = page.entries;
       const olderLive = liveEntriesOf(liveRows);
       const olderNarration = narrationPage?.narration ?? null;
       if (older.length > 0 || olderLive.length > 0 || (olderNarration && olderNarration.length > 0)) {
         // 视口锚：翻页那拍视口顶压着的那条气泡（含它到容器顶的偏移）。插入历史后
         // 按锚恢复原位（见 pageAnchor 的 layout effect），异步撑高期间反复重放。
         capturePageAnchor();
-        // 按 key 去重合并：翻页与 SSE 增量竞态时同一条目会两路各到一份，
-        // 不去重就是「历史里冒出重复气泡、中间还夹着断档」的观感。
+        // 按 key 去重并按统一时刻归位：翻页与 SSE 增量竞态时同一条目会两路各到一份。
         setEntries((prev) => {
           let base = prev ?? [];
           const seen = new Set(base.map((e) => e.key));
           const fresh = stampArrived(older).filter((e) => !seen.has(e.key));
-          if (fresh.length > 0) base = [...fresh, ...base];
+          if (fresh.length > 0) base = mergeTimelineEntries(fresh, base);
           if (olderNarration && olderNarration.length > 0) {
             base = narrationPage?.reset
               ? reconcileNarrationSegs(base, olderNarration)
@@ -876,18 +888,15 @@ export function useConvThread(deps: {
     } catch (e) {
       fail(e);
     } finally {
+      loadingEarlierRef.current = false;
       setLoadingEarlier(false);
     }
   }, [
     capturePageAnchor,
-    convTypes,
+    descriptor,
     entries,
     fail,
     headDone,
-    lifecycle,
-    compaction,
-    harness,
-    loadingEarlier,
     projectId,
     sessionId,
   ]);
@@ -916,6 +925,17 @@ export function useConvThread(deps: {
   }, [entries, sessionId]);
 
   const visible = useMemo(() => filterThread(thread, filter), [thread, filter]);
+  /** 过滤态首屏自动补页：切到「我/回复/其他会话」时可见条目太少，就按该过滤命中
+   *  数向后取一页，免去用户手动连拉很多次；每个会话每种过滤只自动补一次，继续看
+   *  更早仍靠滚动/拉动。 */
+  useEffect(() => {
+    if (!renderReady || filter === 'all' || headDone || loadingEarlier) return;
+    if (visible.length >= CONV_FILTER_MIN_VISIBLE) return;
+    const key = `${sessionId}:${filter}`;
+    if (filterBackfillRef.current === key) return;
+    filterBackfillRef.current = key;
+    void loadEarlierRef.current();
+  }, [renderReady, filter, headDone, loadingEarlier, visible.length, sessionId]);
   const currentRecap = useMemo(
     () => (entries === null ? null : currentRecapOf(recapQuery.data ?? null, entries)),
     [entries, recapQuery.data],

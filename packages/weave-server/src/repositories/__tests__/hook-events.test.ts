@@ -169,6 +169,101 @@ describe('searchConversationTexts（全局搜索的聊天记录路）', () => {
   });
 });
 
+describe('listConversationByTime（统一时间线按事件类型走会话索引）', () => {
+  it('按 created_at/id 排序、只取对话类事件、支持游标与项目过滤', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1, p2] = projectIds(d, ['/p1', '/p2']);
+      const put = (projectId: number, sessionId: string, eventType: string, payload: unknown, at: string): number =>
+        repo.insert({ projectId, source: 'claude', eventType, sessionId, payload: JSON.stringify(payload), createdAt: at });
+      put(p1!, 's1', 'UserPromptSubmit', { raw: { prompt: 'first' } }, '2026-01-01T00:00:01.000Z');
+      put(p1!, 's1', 'PostToolUse', { toolName: 'Read' }, '2026-01-01T00:00:02.000Z');
+      const stop = put(p1!, 's1', 'Stop', { raw: { last_assistant_message: 'done' } }, '2026-01-01T00:00:03.000Z');
+      put(p1!, 's1', 'Stop', { raw: { last_assistant_message: '' } }, '2026-01-01T00:00:04.000Z');
+      put(p1!, 's2', 'UserPromptSubmit', { raw: { prompt: 'other session' } }, '2026-01-01T00:00:05.000Z');
+
+      const newest = repo.listConversationByTime({
+        projectId: p1!,
+        sessionId: 's1',
+        limit: 10,
+        order: 'desc',
+      });
+      expect(newest.map((row) => row.eventType)).toEqual(['Stop', 'UserPromptSubmit']);
+      expect(newest[0]!.id).toBe(stop);
+
+      const older = repo.listConversationByTime({
+        projectId: p1!,
+        sessionId: 's1',
+        before: { at: '2026-01-01T00:00:03.000Z', rank: 0, hookId: stop },
+        limit: 10,
+        order: 'desc',
+      });
+      expect(older.map((row) => row.eventType)).toEqual(['UserPromptSubmit']);
+      expect(repo.listConversationByTime({
+        projectId: p2!,
+        sessionId: 's1',
+        limit: 10,
+        order: 'desc',
+      })).toEqual([]);
+    } finally {
+      d.close();
+    }
+  });
+});
+
+describe('lastMainEventAtOfMany（逐会话取最新非子代理收尾事件）', () => {
+  it('排除 SubagentStop，按会话各自返回最新主事件时刻', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const sessions = new SessionRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      sessions.touch('s1', p1!);
+      sessions.touch('s2', p1!);
+      const ups = repo.insert({
+        projectId: p1!,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's1',
+        payload: '{}',
+        createdAt: '2026-01-01T00:00:01.000Z',
+      });
+      const stop = repo.insert({
+        projectId: p1!,
+        source: 'claude',
+        eventType: 'Stop',
+        sessionId: 's1',
+        payload: '{}',
+        createdAt: '2026-01-01T00:00:02.000Z',
+      });
+      repo.insert({
+        projectId: p1!,
+        source: 'claude',
+        eventType: 'SubagentStop',
+        sessionId: 's1',
+        payload: '{}',
+        createdAt: '2026-01-01T00:00:03.000Z',
+      });
+      repo.insert({
+        projectId: p1!,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's2',
+        payload: '{}',
+        createdAt: '2026-01-01T00:00:04.000Z',
+      });
+      expect(sessions.lastMainEventAtOfMany(['s1', 's2', 'missing'])).toEqual({
+        s1: '2026-01-01T00:00:02.000Z',
+        s2: '2026-01-01T00:00:04.000Z',
+      });
+      expect(ups).toBeLessThan(stop);
+    } finally {
+      d.close();
+    }
+  });
+});
+
 describe('prompt_hash（开轮事件正文剔除宿主生成文本后的 hash，投递重发的快路径）', () => {
   const ups = (prompt: string): string => JSON.stringify({ raw: { prompt } });
   const hashOf = (d: DatabaseSync, id: number): string | null =>

@@ -3,9 +3,9 @@ import { chronologicalEntries } from './conv-narration';
 
 /**
  * 对话缓存（IndexedDB，分块）：重开弹窗先拿缓存即时出画，再被服务端那一页对账
- * 续接/替换——省掉每次开弹窗都等服务端那一趟。**时序由条目自带的 eventId 定**
- * （合并游标就是它），缓存只是同一批条目的提前副本，不引入第二事实源：过期条目
- * 按 eventId 被服务端页覆盖，投递行（pipe）恒现拉。
+ * 续接/替换——省掉每次开弹窗都等服务端那一趟。**时间线游标是条目自带的统一
+ * offset**（分块键沿用 eventId 段），缓存只是同一批条目的提前副本，不引入第二
+ * 事实源：过期条目按 key/offset 被服务端页覆盖，投递行（pipe）恒现拉。
  *
  * 存储 24h 窗（用户裁决 2026-11-28）：条目带 `cachedAt`（到达本地时刻——翻页
  * 加载的历史也记到达，旧会话的历史一到就续窗，不会一刷新就丢翻过的数据）；
@@ -65,9 +65,15 @@ function convDb(): Promise<IDBDatabase | null> {
     };
     const timer = setTimeout(() => finish(null), CONV_DB_OPEN_TIMEOUT_MS);
     try {
-      const req = indexedDB.open(CONV_DB, 1);
+      // v2：对话时间线改由服务端统一 offset 分页；升级时清掉 v1 无 offset 的旧缓存。
+      const req = indexedDB.open(CONV_DB, 2);
       req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(CONV_STORE)) req.result.createObjectStore(CONV_STORE);
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CONV_STORE)) {
+          db.createObjectStore(CONV_STORE);
+        } else {
+          req.transaction?.objectStore(CONV_STORE).clear();
+        }
       };
       req.onsuccess = () => finish(req.result);
       req.onerror = () => finish(null);

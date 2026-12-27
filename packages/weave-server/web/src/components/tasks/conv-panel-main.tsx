@@ -152,7 +152,7 @@ export function ConvPanelMain({
   }, [sessionActivity]);
   const {
     filter, setFilter,
-    entries, cacheReady, loadingEarlier,
+    entries, cacheReady, loadingEarlier, headDone, loadEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, now,
     error,
     threadRef,
@@ -334,6 +334,10 @@ export function ConvPanelMain({
         anchorAtTop={anchorAtTop}
         cancelScrollRestore={cancelScrollRestore}
         pull={pull}
+        onNearTop={() => {
+          if (!cacheReady || loadingEarlier || headDone) return;
+          void loadEarlier();
+        }}
         onOpenAnswer={onOpenAnswer}
         agentNames={agentNames}
         agentModels={agentModels}

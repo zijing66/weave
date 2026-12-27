@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, type HookEventRow } from '@/lib/api';
-import { CATCHUP_PAGE, fetchEventsAfter, fetchEventsAfterWindow, fetchLiveBefore, fetchLiveBeforeWindow } from '../conv-thread-queries';
+import { api, type ConversationTimelineItem, type HarnessDescriptor, type HookEventRow } from '@/lib/api';
+import {
+  CATCHUP_PAGE,
+  CONV_MAX_BATCHES,
+  fetchConversationAfter,
+  fetchConversationBackward,
+  fetchEventsAfter,
+  fetchEventsAfterWindow,
+  fetchLiveBefore,
+  fetchLiveBeforeWindow,
+  timelineItemsToEntries,
+} from '../conv-thread-queries';
 
 function row(id: number): HookEventRow {
   return {
@@ -137,3 +147,179 @@ describe('fetchLiveBefore（按时刻往前补齐 live 事件）', () => {
   });
 });
 
+
+
+const convDescriptor = {
+  lifecycle: { open: 'UserPromptSubmit', close: ['Stop', 'StopFailure'], closeFailed: ['StopFailure'] },
+} as unknown as HarnessDescriptor;
+
+const atOf = (n: number): string => new Date(Date.UTC(2026, 11, 27, 0, 0, n)).toISOString();
+const offsetOf = (n: number): string =>
+  `${String(n).padStart(16, '0')}.0.h${String(n).padStart(16, '0')}`;
+
+function hookItem(
+  id: number,
+  role: 'user' | 'assistant',
+  opts?: { remote?: boolean },
+): ConversationTimelineItem {
+  const at = atOf(id * 2);
+  const eventType = role === 'user' ? 'UserPromptSubmit' : 'Stop';
+  const payload =
+    role === 'user'
+      ? JSON.stringify({
+          raw: {
+            prompt: opts?.remote
+              ? `<cross-session-message from="uds" from-name="peer">q${id}</cross-session-message>`
+              : `q${id}`,
+          },
+        })
+      : JSON.stringify({ raw: { last_assistant_message: `a${id}` } });
+  return {
+    kind: 'hook',
+    at,
+    offset: offsetOf(id),
+    event: {
+      id,
+      projectId: 1,
+      source: 'claude',
+      eventType,
+      sessionId: 's',
+      payload,
+      createdAt: at,
+    },
+  };
+}
+
+function mockConversation(all: ConversationTimelineItem[]) {
+  return vi
+    .spyOn(api, 'sessionConversation')
+    .mockImplementation(async (_sessionId, opts) => {
+      const limit = opts?.limit ?? 50;
+      const sorted = [...all].sort((a, b) => (a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : 0));
+      if (opts?.after) {
+        const newer = sorted.filter((x) => x.offset > opts.after!);
+        const page = newer.slice(0, limit);
+        return { items: page, hasMore: false, hasMoreAfter: newer.length > page.length };
+      }
+      const older = sorted.filter((x) => !opts?.before || x.offset < opts.before);
+      const page = older.slice(Math.max(0, older.length - limit));
+      return { items: page, hasMore: older.length > page.length, hasMoreAfter: false };
+    });
+}
+
+describe('统一对话时间线客户端分页', () => {
+  it('时间线条目转换：hook/命令/作答都带统一 offset，文案保持既有形状', () => {
+    const items: ConversationTimelineItem[] = [
+      hookItem(1, 'user'),
+      {
+        kind: 'command',
+        at: atOf(10),
+        offset: offsetOf(10),
+        execution: { name: 'model', args: 'fable', at: atOf(10), output: 'Set model', sigil: '/' },
+      },
+      {
+        kind: 'answer',
+        at: atOf(12),
+        offset: offsetOf(12),
+        key: 'answer:5:0',
+        question: '选哪个？',
+        answer: 'A',
+      },
+    ];
+    const entries = timelineItemsToEntries(items, convDescriptor);
+    expect(entries.map((e) => [e.key, e.role, e.offset])).toEqual([
+      ['e1', 'user', offsetOf(1)],
+      ['x' + atOf(10) + ':model', 'user', offsetOf(10)],
+      ['answer:5:0', 'user', offsetOf(12)],
+    ]);
+    expect(entries[1]!.commandOutput).toBe('Set model');
+    expect(entries[2]!.answer).toBe(true);
+    expect(entries[2]!.text).toBe('选哪个？\n→ A');
+  });
+
+  it('最新一页按对话条目凑页：统一 API 一次取够，页首不落在半轮', async () => {
+    const all = Array.from({ length: 120 }, (_, i) =>
+      hookItem(i + 1, i % 2 === 0 ? 'user' : 'assistant'),
+    );
+    const spy = mockConversation(all);
+    const out = await fetchConversationBackward({ sessionId: 's', descriptor: convDescriptor });
+    expect(out.entries.length).toBeGreaterThanOrEqual(30);
+    expect(out.entries[0]?.role).toBe('user');
+    expect(out.entries.every((e) => e.offset !== undefined)).toBe(true);
+    expect(out.headDone).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('页首落在闭轮时用小批向前补齐到开轮，不整页多取', async () => {
+    const all = Array.from({ length: 121 }, (_, i) =>
+      hookItem(i + 1, i % 2 === 0 ? 'user' : 'assistant'),
+    );
+    const spy = mockConversation(all);
+    const out = await fetchConversationBackward({ sessionId: 's', descriptor: convDescriptor });
+    expect(out.entries[0]?.role).toBe('user');
+    expect(out.headDone).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1]?.[1]?.limit).toBeLessThan(50);
+  });
+
+  it('过滤态按命中数向后补页：我不因跨会话消息被稀释', async () => {
+    const all: ConversationTimelineItem[] = [];
+    for (let turn = 1; turn <= 60; turn += 1) {
+      all.push(hookItem(turn * 2 - 1, 'user', { remote: turn % 2 === 0 }));
+      all.push(hookItem(turn * 2, 'assistant'));
+    }
+    const spy = mockConversation(all);
+    const out = await fetchConversationBackward({
+      sessionId: 's',
+      descriptor: convDescriptor,
+      filter: 'user',
+      minEntries: 20,
+    });
+    expect(out.entries[0]?.role).toBe('user');
+    expect(out.headDone).toBe(false);
+    expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(
+      out.entries.filter((e) => e.role === 'user' && e.fromName == null).length,
+    ).toBeGreaterThanOrEqual(20);
+  });
+
+  it('过滤命中极少时批量上限收口：不无限往后拉', async () => {
+    const all = Array.from({ length: 300 }, (_, i) =>
+      hookItem(i + 1, i % 2 === 0 ? 'user' : 'assistant', { remote: true }),
+    );
+    const spy = mockConversation(all);
+    const out = await fetchConversationBackward({
+      sessionId: 's',
+      descriptor: convDescriptor,
+      filter: 'user',
+      minEntries: 20,
+    });
+    expect(spy).toHaveBeenCalledTimes(CONV_MAX_BATCHES);
+    expect(out.headDone).toBe(false);
+    expect(out.entries.every((e) => e.role !== 'user' || e.fromName != null)).toBe(true);
+  });
+
+  it('after 游标补拉新条目，超过窗口返回 truncated 交调用方重置', async () => {
+    const small = Array.from({ length: 10 }, (_, i) => hookItem(i + 1, i % 2 === 0 ? 'user' : 'assistant'));
+    mockConversation(small);
+    const after = await fetchConversationAfter({
+      sessionId: 's',
+      descriptor: convDescriptor,
+      after: offsetOf(3),
+      maxItems: 100,
+    });
+    expect(after.entries.map((e) => e.eventId)).toEqual([4, 5, 6, 7, 8, 9, 10]);
+    expect(after.truncated).toBe(false);
+
+    vi.restoreAllMocks();
+    const many = Array.from({ length: 250 }, (_, i) => hookItem(i + 1, i % 2 === 0 ? 'user' : 'assistant'));
+    mockConversation(many);
+    const truncated = await fetchConversationAfter({
+      sessionId: 's',
+      descriptor: convDescriptor,
+      after: offsetOf(1),
+      maxItems: 100,
+    });
+    expect(truncated.truncated).toBe(true);
+  });
+});

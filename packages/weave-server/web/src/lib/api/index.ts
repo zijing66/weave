@@ -92,6 +92,8 @@ export type {
   HarnessCommandRow,
   CommandInputModeRow,
   CommandExecutionRow,
+  ConversationTimelineItem,
+  SessionConversationPage,
   SessionPlan,
   SessionEditHunk,
   SessionEdits,

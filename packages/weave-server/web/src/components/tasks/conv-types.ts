@@ -57,8 +57,10 @@ export function countdownLabel(releaseAt: string, now: number): string {
  *  对话内容，只标「上下文在这里断过一次」——正文恒空）。 */
 export interface ConvEntry {
   key: string;
-  /** 事件 id（向上翻页的游标锚）；只在尾巴上的投递行没有。 */
+  /** 事件 id（hook 事件来源的标识；统一时间线条目的主游标是 offset）。 */
   eventId?: number;
+  /** 服务端统一对话时间线的游标（可字典序比较）；转录补采的旁白/live 没有。 */
+  offset?: string;
   role: 'user' | 'assistant' | 'compaction';
   at: string;
   text: string;

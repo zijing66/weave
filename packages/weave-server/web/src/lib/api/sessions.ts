@@ -4,6 +4,7 @@ import type { ModelAliasTarget, RewindPickerOption, RewindPickerView, RewindPoin
 import type { Harness } from '@weavecode/core/harness';
 import { apiFetch } from './client';
 import type { SessionTerminal } from './projects';
+import type { HookEventRow } from './hooks';
 
 /** mirror of `SessionRow` in packages/weave-server/src/repositories/sessions.ts。 */
 export interface SessionRow {
@@ -130,6 +131,25 @@ export interface CommandExecutionRow {
   output?: string;
   /** 触发符（缺省 `/`）：bash 模式是 `!`——气泡按它拼展示原文并染品红。 */
   sigil?: '/' | '!';
+}
+
+/** 服务端统一对话时间线条目：所有来源共用同一 `at` 时间戳与 `offset` 游标。 */
+export type ConversationTimelineItem =
+  | { kind: 'hook'; at: string; offset: string; event: HookEventRow }
+  | { kind: 'command'; at: string; offset: string; execution: CommandExecutionRow }
+  | {
+      kind: 'answer';
+      at: string;
+      offset: string;
+      key: string;
+      question: string;
+      answer: string;
+    };
+
+export interface SessionConversationPage {
+  items: ConversationTimelineItem[];
+  hasMore: boolean;
+  hasMoreAfter: boolean;
 }
 
 /** 计划模式交出的计划正文（最近一次 ExitPlanMode）：对话面当一条气泡摆出来批阅。 */
@@ -396,6 +416,22 @@ export const sessionApi = {
     commands: HarnessCommandRow[];
     inputModes: CommandInputModeRow[];
   }> => apiFetch(`/sessions/${encodeURIComponent(sessionId)}/commands`),
+  /** 统一对话时间线（hook 对话事件 + 命令回显 + 作答回显，统一时间戳/游标分页）。 */
+  sessionConversation: (
+    sessionId: string,
+    opts?: { limit?: number; before?: string; after?: string },
+    signal?: AbortSignal,
+  ): Promise<SessionConversationPage> => {
+    const q = new URLSearchParams();
+    if (opts?.limit !== undefined) q.set('limit', String(opts.limit));
+    if (opts?.before) q.set('before', opts.before);
+    if (opts?.after) q.set('after', opts.after);
+    const qs = q.toString();
+    return apiFetch<SessionConversationPage>(
+      `/sessions/${encodeURIComponent(sessionId)}/conversation${qs ? `?${qs}` : ''}`,
+      signal ? { signal } : undefined,
+    );
+  },
   /** 命令执行的返显（内建命令不发 hook 事件，只有转录记着）。`executions: null` =
    *  该 harness 不记命令执行（前端如实说明）。 */
   listCommandExecutions: (

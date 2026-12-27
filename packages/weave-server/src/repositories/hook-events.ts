@@ -4,6 +4,20 @@ import { readDaemonSettingsSync, DEFAULT_EVENT_RETENTION_DAYS } from '../daemon/
 import { scopeProjectsFilter } from '../daemon/caller-scope.js';
 import { promptHashOf } from '../hooks/delivery/ack-gate.js';
 import type { NormalizedHookPayload } from '../hooks/types.js';
+import { conversationEventSpecs } from './session-events.js';
+
+export interface ConversationTimeBound {
+  at: string;
+  rank: number;
+  hookId: number | null;
+}
+
+/** 作答回显按时间线游标取源时的同刻界（answer rank=1）。 */
+export interface ToolEchoBound {
+  at: string;
+  includeSameTime: boolean;
+  idBound: { id: number; above: boolean } | null;
+}
 
 export interface HookEventInput {
   projectId: number;
@@ -350,6 +364,59 @@ export class HookEventRepository {
     return rows.map((row) => toHookEvent(row));
   }
 
+  /** 按统一时间线游标取阻塞工具事件的 PostToolUse 行（作答回显源，分页不截历史）。 */
+  listByToolsInTime(opts: {
+    sessionId: string;
+    tools: readonly string[];
+    needle: string | null;
+    before?: ToolEchoBound;
+    after?: ToolEchoBound;
+    limit: number;
+    order: 'asc' | 'desc';
+  }): HookEventRow[] {
+    if (opts.tools.length === 0) return [];
+    const conds = [
+      'session_id = ?',
+      "event_type = 'PostToolUse'",
+      `(${opts.tools.map(() => 'substr(payload, 1, 256) LIKE ?').join(' OR ')})`,
+    ];
+    const params: Array<string | number> = [
+      opts.sessionId,
+      ...opts.tools.map((t) => `%"toolName":"${t}"%`),
+    ];
+    if (opts.needle) {
+      conds.push('substr(payload, 1, 8192) LIKE ?');
+      params.push(`%${opts.needle}%`);
+    }
+    const pushBound = (b: ToolEchoBound, dir: 'before' | 'after'): void => {
+      if (!b.includeSameTime) {
+        conds.push(`created_at ${dir === 'before' ? '<' : '>'} ?`);
+        params.push(b.at);
+        return;
+      }
+      if (!b.idBound) {
+        conds.push(`created_at ${dir === 'before' ? '<=' : '>='} ?`);
+        params.push(b.at);
+        return;
+      }
+      const idOp = b.idBound.above ? '>=' : '<=';
+      conds.push(
+        `(created_at ${dir === 'before' ? '<' : '>'} ? OR (created_at = ? AND id ${idOp} ?))`,
+      );
+      params.push(b.at, b.at, b.idBound.id);
+    };
+    if (opts.before) pushBound(opts.before, 'before');
+    if (opts.after) pushBound(opts.after, 'after');
+    const dir = opts.order === 'asc' ? 'ASC' : 'DESC';
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM hook_events WHERE ${conds.join(' AND ')}
+         ORDER BY created_at ${dir}, id ${dir} LIMIT ?`,
+      )
+      .all(...params, Math.max(1, Math.floor(opts.limit))) as Array<Record<string, unknown>>;
+    return rows.map((row) => toHookEvent(row));
+  }
+
   /** 只取最新一条事件的窄投影（只看 source / event 类型，不搬运整行 payload）。 */
   latestMetaBySession(
     sessionId: string,
@@ -396,6 +463,69 @@ export class HookEventRepository {
       .prepare(`SELECT * FROM hook_events WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT ?`)
       .all(...params, limit);
     return rows.map((row) => toHookEvent(row)).reverse();
+  }
+
+  /**
+   * 对话类事件按统一游标读（开轮/闭轮/压缩收尾，条件与 web conversationOf 同口径）。
+   * 按事件类型逐类走 (session_id, event_type, id) 索引取行再合并排序：单条 OR
+   * 谓词 + ORDER BY created_at 会走项目索引扫整项目历史（大项目单页 20s+）。
+   * 游标 rank = 0（hook）时用 (created_at, id) 精确界；rank > 0（answer/command 同刻
+   * 排在其后）时 hook 同刻整体归前/后一侧，避免大量同刻 hook 把 LIMIT 撑满后丢页。
+   */
+  listConversationByTime(opts: {
+    projectId: number;
+    sessionId: string;
+    before?: ConversationTimeBound;
+    after?: ConversationTimeBound;
+    limit: number;
+    order: 'asc' | 'desc';
+  }): HookEventRow[] {
+    const bounds: string[] = [];
+    const boundParams: Array<string | number> = [];
+    if (opts.before) {
+      const b = opts.before;
+      if (b.rank === 0 && b.hookId != null) {
+        bounds.push('(e.created_at < ? OR (e.created_at = ? AND e.id < ?))');
+        boundParams.push(b.at, b.at, b.hookId);
+      } else {
+        bounds.push('e.created_at <= ?');
+        boundParams.push(b.at);
+      }
+    }
+    if (opts.after) {
+      const a = opts.after;
+      if (a.rank === 0 && a.hookId != null) {
+        bounds.push('(e.created_at > ? OR (e.created_at = ? AND e.id > ?))');
+        boundParams.push(a.at, a.at, a.hookId);
+      } else {
+        bounds.push('e.created_at > ?');
+        boundParams.push(a.at);
+      }
+    }
+    const limit = Math.max(1, Math.floor(opts.limit));
+    const dir = opts.order === 'asc' ? 'ASC' : 'DESC';
+    const boundSql = bounds.length > 0 ? ` AND ${bounds.join(' AND ')}` : '';
+    const byId = new Map<number, HookEventRow>();
+    for (const { type, cond } of conversationEventSpecs()) {
+      const rows = this.db
+        .prepare(
+          `SELECT e.* FROM hook_events e INDEXED BY idx_hook_events_session_type
+           WHERE e.project_id = ? AND e.session_id = ? AND e.event_type = ?${boundSql}
+             AND (${cond('e')})
+           ORDER BY e.created_at ${dir}, e.id ${dir} LIMIT ?`,
+        )
+        .all(opts.projectId, opts.sessionId, type, ...boundParams, limit) as Array<Record<string, unknown>>;
+      for (const row of rows) {
+        const event = toHookEvent(row);
+        byId.set(event.id, event);
+      }
+    }
+    return [...byId.values()]
+      .sort((a, b) => {
+        const order = a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id - b.id;
+        return opts.order === 'asc' ? order : -order;
+      })
+      .slice(0, limit);
   }
 
   /**

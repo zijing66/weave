@@ -1,7 +1,13 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { openDatabase } from './db.js';
 import { getDbPath } from './paths.js';
-import { HookEventRepository, type HookEventRow, type SeedEventRow } from '../repositories/hook-events.js';
+import {
+  HookEventRepository,
+  type ConversationTimeBound,
+  type HookEventRow,
+  type SeedEventRow,
+  type ToolEchoBound,
+} from '../repositories/hook-events.js';
 import { SessionRepository } from '../repositories/sessions.js';
 import type { SessionRow } from '../repositories/session-rows.js';
 
@@ -24,10 +30,27 @@ export interface DbReadWorker {
     limit: number,
     sinceId?: number,
   ): Promise<HookEventRow[]>;
+  listByToolsInTime(opts: {
+    sessionId: string;
+    tools: readonly string[];
+    needle: string | null;
+    before?: ToolEchoBound;
+    after?: ToolEchoBound;
+    limit: number;
+    order: 'asc' | 'desc';
+  }): Promise<HookEventRow[]>;
   latestBySession(
     sessionId: string,
     types?: readonly string[],
   ): Promise<{ id: number; source: string; eventType: string } | null>;
+  listConversationByTime(opts: {
+    projectId: number;
+    sessionId: string;
+    before?: ConversationTimeBound;
+    after?: ConversationTimeBound;
+    limit: number;
+    order: 'asc' | 'desc';
+  }): Promise<HookEventRow[]>;
   listWithCounts(
     projectId: number | undefined,
     sessionIds: readonly string[] | undefined,
@@ -74,9 +97,30 @@ type ReadJob =
     }
   | {
       id: number;
+      kind: 'listByToolsInTime';
+      sessionId: string;
+      tools: string[];
+      needle: string | null;
+      before?: ToolEchoBound;
+      after?: ToolEchoBound;
+      limit: number;
+      order: 'asc' | 'desc';
+    }
+  | {
+      id: number;
       kind: 'latestBySession';
       sessionId: string;
       types?: string[];
+    }
+  | {
+      id: number;
+      kind: 'listConversationByTime';
+      projectId: number;
+      sessionId: string;
+      before?: ConversationTimeBound;
+      after?: ConversationTimeBound;
+      limit: number;
+      order: 'asc' | 'desc';
     }
   | {
       id: number;
@@ -108,7 +152,9 @@ type ReadJobInput =
   | Omit<Extract<ReadJob, { kind: 'recentBySessions' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'listBySession' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'listByTools' }>, 'id'>
+  | Omit<Extract<ReadJob, { kind: 'listByToolsInTime' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'latestBySession' }>, 'id'>
+  | Omit<Extract<ReadJob, { kind: 'listConversationByTime' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'listWithCounts' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'unreadCountsFor' }>, 'id'>
   | Omit<Extract<ReadJob, { kind: 'lastMainEventAtMany' }>, 'id'>
@@ -270,6 +316,16 @@ export function startDbReadWorker(
         (value) => value as HookEventRow[],
       );
     },
+    listByToolsInTime(opts) {
+      return enqueue<HookEventRow[]>(
+        {
+          kind: 'listByToolsInTime',
+          ...opts,
+          tools: [...opts.tools],
+        },
+        (value) => value as HookEventRow[],
+      );
+    },
     latestBySession(sessionId, types) {
       return enqueue<{ id: number; source: string; eventType: string } | null>(
         {
@@ -278,6 +334,15 @@ export function startDbReadWorker(
           ...(types?.length ? { types: [...types] } : {}),
         },
         (value) => value as { id: number; source: string; eventType: string } | null,
+      );
+    },
+    listConversationByTime(opts) {
+      return enqueue<HookEventRow[]>(
+        {
+          kind: 'listConversationByTime',
+          ...opts,
+        },
+        (value) => value as HookEventRow[],
       );
     },
     listWithCounts(projectId, sessionIds, scopeProjects, idleRetentionMs) {
@@ -368,8 +433,12 @@ if (!isMainThread && (workerData as ReadWorkerData | undefined)?.dbReadWorker ==
           result = repo.listBySession(job.sessionId, job.limit, job.beforeId, job.types, job.afterId);
         } else if (job.kind === 'listByTools') {
           result = repo.listByTools(job.sessionId, job.tools, job.needle, job.limit, job.sinceId);
+        } else if (job.kind === 'listByToolsInTime') {
+          result = repo.listByToolsInTime(job);
         } else if (job.kind === 'latestBySession') {
           result = repo.latestMetaBySession(job.sessionId, job.types);
+        } else if (job.kind === 'listConversationByTime') {
+          result = repo.listConversationByTime(job);
         } else if (job.kind === 'listWithCounts') {
           result = withReadTx(() =>
             sessions.listWithCountsScoped(
