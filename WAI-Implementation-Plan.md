@@ -1851,7 +1851,7 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 
 ## 11. 后续里程碑 M6：代码探索与 codegraph 替代
 
-**用户裁决（2026-12-23）**：参考 codegraph，调研分析并最终用 WAI 原生能力替换现有 codegraph，而不是长期保留两套索引。**前置已收尾**：M0–M5、PR-1~PR-4、M7 均已落地，基线产物已移除；M6-01 审计已完成，当前待办 = **M6-02 方案确认**后进入实施。
+**用户裁决（2026-12-23）**：参考 codegraph，调研分析并最终用 WAI 原生能力替换现有 codegraph，而不是长期保留两套索引。**前置已收尾**：M0–M5、PR-1~PR-4、M7 均已落地，基线产物已移除；M6-01 审计与 M6-02 方案确认已完成，M6-03/04/05/06/08 已完成，M6-07 切换完成（2026-12-27 已清理 weave `.codegraph` 与全局/项目本地 MCP 配置；就绪验收与切换记录见 `docs/plan/wai-codegraph-replacement.md` §7）。
 
 **调研范围（只读审计先行，不直接抄 codegraph 代码）**：
 
@@ -1866,13 +1866,13 @@ npx vitest run --maxWorkers=1 --dir <repo> packages/weave-server/src/daemon/arch
 | 编号 | 工作项 | 依赖 | 状态/验收 |
 |---|---|---|---|
 | WAI-M6-01 | codegraph 能力/性能/许可证只读审计与调研报告 | — | ✅ 已完成（`docs/plan/wai-codegraph-replacement.md`） |
-| WAI-M6-02 | WAI 差距分析与替代架构方案评审（数据模型、调用图、源码检索、增量策略、MCP 契约） | M6-01 | 方案经用户确认；不新增第二事实源；不引入不合规依赖 |
-| WAI-M6-03 | 调用图与代码探索查询能力（symbol source slice、callers/callees、call path、blast radius、evidence 关联） | M6-02 | 真实仓验证：输入符号/文件可返回源码 + 调用关系 + 路径 + 影响；未解析/不确定结果如实标注 |
-| WAI-M6-04 | 探索面增量刷新与缓存策略（复用现有快照/GraphPatch/防抖 autoIndex 事件链，按需/事件驱动，不建第二事实源） | M6-03 | 变更后查询结果及时更新；缓存可重建；性能基准记录 |
-| WAI-M6-05 | 语言 Provider 覆盖扩展与优先级评估（至少覆盖目标仓库实际使用语言；其余按需/显式安装） | M6-02 | 未覆盖语言显示 degraded/missing 与原因；Provider 可独立安装/升级/禁用 |
-| WAI-M6-06 | MCP/CLI 探索工具对齐与性能验收（`architecture_explore` 类工具、REST、分页/限额、只读安全） | M6-03/04/05 | 工具契约与测试；对照 codegraph 常用场景不降级；低配机器记录基准 |
-| WAI-M6-07 | 并行运行对照与切换收尾（WAI 与 codegraph 双跑对照、差异清单、回退开关、下线清单） | M6-06 | 用户确认通过后移除对 codegraph 的工作流依赖（本地 `.codegraph` 索引与 MCP 配置由用户确认清理）；文档与默认配置同步更新 |
-| WAI-M6-08 | Provider 架构偏差收敛（移除 server 内语言硬编码，manifest 驱动语言/扩展名/优先级路由，builtin-basic 保持声明式 syntax 兜底） | M6-02、M6-05 | server/pipeline 不再写 TS/JS 判断；Provider 不可用/越界状态如实标 degraded；既有 TS/JS 行为与证据等级不倒退 |
+| WAI-M6-02 | WAI 差距分析与替代架构方案评审（数据模型、调用图、源码检索、增量策略、MCP 契约） | M6-01 | ✅ 方案经用户确认（2026-12-23）；不新增第二事实源；不引入不合规依赖 |
+| WAI-M6-03 | 调用图与代码探索查询能力（symbol source slice、callers/callees、call path、blast radius、evidence 关联） | M6-02 | ✅ 已完成：REST/MCP/CLI 探索面 + 证据/预算/未解析标注；M3 18 例通过 |
+| WAI-M6-04 | 探索面增量刷新与缓存策略（复用现有快照/GraphPatch/防抖 autoIndex 事件链，按需/事件驱动，不建第二事实源） | M6-03 | ✅ 已完成：stat 指纹复用 + LP-43 freshness/watcher/pending；增量 benchmark 记录 |
+| WAI-M6-05 | 语言 Provider 覆盖扩展与优先级评估（至少覆盖目标仓库实际使用语言；其余按需/显式安装） | M6-02 | ✅ 已完成：目标仓 TS/TSX/JS 语义 + Rust/C# 等 tree-sitter/LSP Provider；未覆盖语言如实 degraded/missing，Provider 可独立安装/升级/禁用 |
+| WAI-M6-06 | MCP/CLI 探索工具对齐与性能验收（`architecture_explore` 类工具、REST、分页/限额、只读安全） | M6-03/04/05 | ✅ 已完成：MCP 19 工具 + REST + CLI `arch explore/impact/change-context`；同仓对比与低内存基准见 replacement §7 |
+| WAI-M6-07 | 并行运行对照与切换收尾（WAI 与 codegraph 双跑对照、差异清单、回退开关、下线清单） | M6-06 | ✅ 已完成（2026-12-27）：weave `.codegraph/` 已删除，全局与项目本地 MCP 配置已移除，CLI 保留以便回退；差异/回退/清理记录见 replacement §7 |
+| WAI-M6-08 | Provider 架构偏差收敛（移除 server 内语言硬编码，manifest 驱动语言/扩展名/优先级路由，builtin-basic 保持声明式 syntax 兜底） | M6-02、M6-05 | ✅ 已完成：server/pipeline 不再写 TS/JS 判断；Provider 不可用/越界状态如实标 degraded；既有 TS/JS 行为与证据等级不倒退 |
 
 **非目标**：不复制 codegraph 源码；不引入与许可证不相容的依赖；不破坏 WAI 现有 Graph Projection/治理/架构图边界。
 

@@ -377,4 +377,42 @@ describe('普通项目 MCP：项目 token 作用域 + 按需安装内置服务',
     expect(orchestration.status).toBe(400);
     expect(((await orchestration.json()) as { error: string }).error).toMatch(/superagent-only/);
   });
+
+  it('安装/卸载 weave-architecture 时同步项目 instruction block', async () => {
+    const claudeMd = path.join(p1.path, 'CLAUDE.md');
+    const codexOverride = path.join(p1.path, 'AGENTS.override.md');
+
+    const claude = await call(`/projects/${p1.id}/mcp/builtin`, {
+      method: 'POST',
+      token: p1.token,
+      body: { name: 'weave-architecture', harness: 'claude' },
+    });
+    expect(claude.status).toBe(201);
+    expect(readFileSync(claudeMd, 'utf-8')).toContain('<!-- weave-architecture:start -->');
+
+    const codex = await call(`/projects/${p1.id}/mcp/builtin`, {
+      method: 'POST',
+      token: p1.token,
+      body: { name: 'weave-architecture', harness: 'codex' },
+    });
+    expect(codex.status).toBe(201);
+    expect(readFileSync(codexOverride, 'utf-8')).toContain('<!-- weave-architecture:start -->');
+
+    const removeClaude = await call(`/projects/${p1.id}/uninstall`, {
+      method: 'POST',
+      token: p1.token,
+      body: { category: 'mcp', name: 'weave-architecture', scope: 'project', harness: 'claude' },
+    });
+    expect(removeClaude.status).toBe(200);
+    expect(readFileSync(claudeMd, 'utf-8')).toContain('<!-- weave-architecture:start -->');
+
+    const removeCodex = await call(`/projects/${p1.id}/uninstall`, {
+      method: 'POST',
+      token: p1.token,
+      body: { category: 'mcp', name: 'weave-architecture', scope: 'project', harness: 'codex' },
+    });
+    expect(removeCodex.status).toBe(200);
+    expect(existsSync(claudeMd)).toBe(false);
+    expect(existsSync(codexOverride)).toBe(false);
+  });
 });

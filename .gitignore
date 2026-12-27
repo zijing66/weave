@@ -22,9 +22,6 @@ packages/screen-capture/target/
 .claude/settings.local.json
 .claude/plans/
 
-# codegraph
-.codegraph/
-
 # 本地草稿/生成物（不提交）
 .codex/
 temp/

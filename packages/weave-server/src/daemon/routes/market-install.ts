@@ -19,6 +19,10 @@ import { ClaudeJsonCorruptError } from '../../install/global-config.js';
 import { installGlobalSkill, uninstallGlobalSkill } from '../../install/global-skills.js';
 import { forgetInstalled, recordInstalled } from '../../install/install-ledger.js';
 import { BUILTIN_MCP_SERVERS } from '../../install/builtin-mcp.js';
+import {
+  ensureArchitectureInstructions,
+  removeArchitectureInstructions,
+} from '../../install/architecture-instructions.js';
 import { installPluginPack } from '../../install/plugin-install.js';
 import { assetSurfaces } from '../../surfaces.js';
 import { harnessParamOf, resolveProjectHarness } from '../project-harnesses.js';
@@ -63,6 +67,18 @@ function needsProjectPath(
 function mcpSurfaceOf(harness: Harness | undefined) {
   if (!harness) return undefined;
   return assetSurfaces().find((s) => s.harness === harness);
+}
+
+async function hasArchitectureMcpInstalled(projectPath: string): Promise<boolean> {
+  for (const surface of assetSurfaces()) {
+    if (!surface.mcpScopes().includes('project')) continue;
+    try {
+      if ('weave-architecture' in (await surface.mcpRead('project', projectPath, homedir()))) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** 源目录落在哪个库下面（按路径前缀认领；不属于任何库 → undefined，如 RPG 装的）。 */
@@ -190,6 +206,9 @@ export async function handleMarketInstallRoutes(
           return true;
         }
         await surface.mcpWrite(scope, projectPath, homedir(), body.name, body.mcpConfig as McpServerConfig);
+        if (scope === 'project' && body.name === 'weave-architecture') {
+          await ensureArchitectureInstructions(projectPath, harness);
+        }
         // 安装台账挂在项目上：只有项目档有它（user 档是全局的，无项目可挂）。
         if (scope === 'project') {
           await recordInstalled(projectPath, { category: 'mcp', name: body.name, agent: harness });
@@ -285,6 +304,9 @@ export async function handleMarketInstallRoutes(
     };
     try {
       await surface.mcpWrite('project', project.path, homedir(), builtin.name, config);
+      if (builtin.name === 'weave-architecture') {
+        await ensureArchitectureInstructions(project.path, harness);
+      }
       if (surface.mcpEnableRead && surface.mcpEnableWrite) {
         const { overrides } = await surface.mcpEnableRead(project.path);
         const state = overrides[builtin.name];
@@ -386,6 +408,9 @@ export async function handleMarketInstallRoutes(
         }
         if (scope === 'project') {
           await forgetInstalled(projectPath, { category: 'mcp', name: body.name, agent: harness });
+          if (body.name === 'weave-architecture' && project && !(await hasArchitectureMcpInstalled(project.path))) {
+            await removeArchitectureInstructions(project.path);
+          }
         }
       } else {
         sendJson(res, 400, { error: 'Invalid "category" (skill|mcp|command|agent|workflow|rule|output-style)' });
