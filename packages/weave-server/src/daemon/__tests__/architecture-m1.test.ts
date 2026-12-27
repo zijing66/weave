@@ -91,7 +91,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(11);
+      expect(version.user_version).toBe(12);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];

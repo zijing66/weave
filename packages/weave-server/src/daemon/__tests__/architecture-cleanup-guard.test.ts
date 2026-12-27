@@ -72,7 +72,7 @@ describe('architecture cleanup guard', () => {
     expect(result.diagnostics?.some((d) => d.message.includes('dropped'))).toBe(true);
   });
 
-  it('keeps schema CHECKs aligned with the core enum tables and migrates v7 to v10', () => {
+  it('keeps schema CHECKs aligned with the core enum tables and migrates v7 to the current schema', () => {
     const schemaSource = readFileSync(
       path.resolve(import.meta.dirname, '..', 'architecture', 'persistence', 'schema.ts'),
       'utf-8',
@@ -86,7 +86,7 @@ describe('architecture cleanup guard', () => {
     for (const level of ANALYSIS_LEVELS) {
       expect(schemaSource).toContain(`'${level}'`);
     }
-    expect(ARCHITECTURE_SCHEMA_VERSION).toBe(11);
+    expect(ARCHITECTURE_SCHEMA_VERSION).toBe(12);
 
     const dir = mkdtempSync(path.join(tmpdir(), 'wai-schema-v7-'));
     try {
@@ -112,13 +112,27 @@ describe('architecture cleanup guard', () => {
           payload_json TEXT NOT NULL, payload_bytes INTEGER NOT NULL, created_at TEXT NOT NULL,
           last_used_at TEXT NOT NULL
         );
+        CREATE TABLE edges (
+          snapshot_id TEXT NOT NULL, edge_key TEXT NOT NULL, from_symbol_key TEXT NOT NULL,
+          to_symbol_key TEXT, to_ref TEXT, relation TEXT NOT NULL,
+          PRIMARY KEY (snapshot_id, edge_key)
+        );
+        CREATE INDEX idx_edges_from ON edges(snapshot_id, from_symbol_key, relation);
+        CREATE INDEX idx_edges_to ON edges(snapshot_id, to_symbol_key, relation);
+        CREATE TABLE evidence (
+          snapshot_id TEXT NOT NULL, evidence_id TEXT NOT NULL, subject_ref TEXT NOT NULL,
+          predicate TEXT NOT NULL, source TEXT NOT NULL,
+          PRIMARY KEY (snapshot_id, evidence_id)
+        );
+        CREATE INDEX idx_evidence_snapshot_subject ON evidence(snapshot_id, subject_ref);
+        CREATE INDEX idx_evidence_snapshot_predicate ON evidence(snapshot_id, predicate);
         PRAGMA user_version = 7;
       `);
       raw.close();
       const opened = openArchitectureDatabase(dbPath);
       try {
         const version = opened.db.prepare('PRAGMA user_version').get() as { user_version: number };
-        expect(version.user_version).toBe(11);
+        expect(version.user_version).toBe(12);
         const columns = opened.db.prepare('PRAGMA table_info(symbols)').all() as Array<{ name: string }>;
         expect(columns.map((c) => c.name)).toEqual(
           expect.arrayContaining(['parent_symbol_key', 'exported', 'metadata_json']),
@@ -131,6 +145,82 @@ describe('architecture cleanup guard', () => {
         expect(tables.map((t) => t.name)).toEqual(
           expect.arrayContaining(['symbol_sources', 'edge_evidence', 'unresolved_refs', 'definition_deltas', 'symbols_fts']),
         );
+        const indexColumns = (name: string): string[] =>
+          (opened.db.prepare(`PRAGMA index_info(${name})`).all() as Array<{ name: string }>).map((c) => c.name);
+        expect(indexColumns('idx_edges_from')).toEqual(['snapshot_id', 'from_symbol_key', 'edge_key']);
+        expect(indexColumns('idx_edges_to')).toEqual(['snapshot_id', 'to_symbol_key', 'edge_key']);
+        expect(indexColumns('idx_evidence_snapshot_subject')).toEqual(['snapshot_id', 'subject_ref', 'evidence_id']);
+        expect(indexColumns('idx_evidence_snapshot_predicate')).toEqual(['snapshot_id', 'predicate', 'evidence_id']);
+        expect(indexColumns('idx_evidence_snapshot_source')).toEqual(['snapshot_id', 'source', 'evidence_id']);
+        expect(indexColumns('idx_symbols_file')).toEqual(['snapshot_id', 'file_path', 'start_line', 'stable_symbol_key']);
+      } finally {
+        opened.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
+  it('uses order-preserving indexes for filtered edge, evidence and symbol queries', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'wai-query-plan-'));
+    try {
+      const opened = openArchitectureDatabase(path.join(dir, 'architecture.sqlite'));
+      try {
+        const plan = (sql: string, ...args: Array<string | number>): string =>
+          (opened.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as Array<{ detail: string }>)
+            .map((row) => row.detail)
+            .join('\n');
+        const usesIndex = (sqlPlan: string, name: string): boolean =>
+          new RegExp(`USING (?:COVERING )?INDEX ${name}\\b`).test(sqlPlan);
+
+        const edgeFrom = plan(
+          'SELECT * FROM edges WHERE snapshot_id = ? AND from_symbol_key = ? ORDER BY edge_key ASC LIMIT ?',
+          's',
+          'k',
+          51,
+        );
+        expect(usesIndex(edgeFrom, 'idx_edges_from')).toBe(true);
+        expect(edgeFrom).not.toContain('TEMP B-TREE');
+
+        const edgeFromRelation = plan(
+          'SELECT * FROM edges WHERE snapshot_id = ? AND from_symbol_key = ? AND relation = ? ORDER BY edge_key ASC LIMIT ?',
+          's',
+          'k',
+          'calls',
+          51,
+        );
+        expect(usesIndex(edgeFromRelation, 'idx_edges_from')).toBe(true);
+        expect(edgeFromRelation).not.toContain('TEMP B-TREE');
+
+        expect(
+          usesIndex(
+            plan('SELECT e.edge_key FROM edges e WHERE e.snapshot_id = ? AND e.to_symbol_key IN (?)', 's', 'k'),
+            'idx_edges_to',
+          ),
+        ).toBe(true);
+
+        for (const [column, indexName] of [
+          ['subject_ref', 'idx_evidence_snapshot_subject'],
+          ['predicate', 'idx_evidence_snapshot_predicate'],
+          ['source', 'idx_evidence_snapshot_source'],
+        ] as const) {
+          const evidencePlan = plan(
+            `SELECT * FROM evidence WHERE snapshot_id = ? AND ${column} = ? ORDER BY evidence_id ASC LIMIT ?`,
+            's',
+            'k',
+            51,
+          );
+          expect(usesIndex(evidencePlan, indexName)).toBe(true);
+          expect(evidencePlan).not.toContain('TEMP B-TREE');
+        }
+
+        const symbols = plan(
+          'SELECT * FROM symbols WHERE snapshot_id = ? ORDER BY file_path ASC, start_line ASC, stable_symbol_key ASC LIMIT ?',
+          's',
+          51,
+        );
+        expect(usesIndex(symbols, 'idx_symbols_file')).toBe(true);
+        expect(symbols).not.toContain('TEMP B-TREE');
       } finally {
         opened.close();
       }

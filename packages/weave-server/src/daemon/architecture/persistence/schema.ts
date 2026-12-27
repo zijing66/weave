@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 11;
+export const ARCHITECTURE_SCHEMA_VERSION = 12;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -583,6 +583,20 @@ CREATE TRIGGER IF NOT EXISTS trg_analysis_cache_bytes_update AFTER UPDATE OF pay
 END;
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V12 = `
+DROP INDEX IF EXISTS idx_edges_from;
+CREATE INDEX idx_edges_from ON edges(snapshot_id, from_symbol_key, edge_key);
+DROP INDEX IF EXISTS idx_edges_to;
+CREATE INDEX idx_edges_to ON edges(snapshot_id, to_symbol_key, edge_key);
+DROP INDEX IF EXISTS idx_evidence_snapshot_subject;
+CREATE INDEX idx_evidence_snapshot_subject ON evidence(snapshot_id, subject_ref, evidence_id);
+DROP INDEX IF EXISTS idx_evidence_snapshot_predicate;
+CREATE INDEX idx_evidence_snapshot_predicate ON evidence(snapshot_id, predicate, evidence_id);
+CREATE INDEX IF NOT EXISTS idx_evidence_snapshot_source ON evidence(snapshot_id, source, evidence_id);
+DROP INDEX IF EXISTS idx_symbols_file;
+CREATE INDEX idx_symbols_file ON symbols(snapshot_id, file_path, start_line, stable_symbol_key);
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -606,6 +620,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 9) db.exec(ARCHITECTURE_SCHEMA_SQL_V9);
     if (version < 10) db.exec(ARCHITECTURE_SCHEMA_SQL_V10);
     if (version < 11) db.exec(ARCHITECTURE_SCHEMA_SQL_V11);
+    if (version < 12) db.exec(ARCHITECTURE_SCHEMA_SQL_V12);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {
