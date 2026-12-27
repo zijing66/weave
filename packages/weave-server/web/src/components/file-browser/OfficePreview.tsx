@@ -55,7 +55,7 @@ function DocxPreview({ data }: { data: ArrayBuffer }) {
     };
   }, [data]);
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-auto bg-neutral-800">
+    <div className="office-docx-host relative flex min-h-0 flex-1 flex-col overflow-auto bg-neutral-800">
       {loading && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-neutral-900/50 text-11 text-neutral-400">
           <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />

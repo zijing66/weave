@@ -1334,3 +1334,48 @@
     overflow-x: auto;
   }
 }
+
+/* Word 预览（docx-preview）按容器宽度自适应：默认固定纸张宽 + 居中，容器窄于纸张时
+   左右同时溢出且左侧不可滚到。改为撑满容器宽度、限制最大宽，图片/表格/绘图容器
+   跟随缩放；窄容器再收侧边留白，避免内边距把正文挤没。 */
+.office-docx-host {
+  container-type: inline-size;
+}
+.office-docx-host .docx-preview-wrapper {
+  align-items: stretch !important;
+  padding: 12px !important;
+  width: auto !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+.office-docx-host .docx-preview-wrapper > section.docx-preview {
+  width: 100% !important;
+  max-width: 820px !important;
+  min-height: 0 !important;
+  margin: 0 auto 12px !important;
+  box-shadow: none !important;
+}
+.office-docx-host .docx-preview-wrapper > section.docx-preview:last-child {
+  margin-bottom: 0 !important;
+}
+.office-docx-host .docx-preview img,
+.office-docx-host .docx-preview svg {
+  max-width: 100% !important;
+  height: auto !important;
+}
+.office-docx-host .docx-preview div:has(> img) {
+  max-width: 100% !important;
+  height: auto !important;
+}
+.office-docx-host .docx-preview table {
+  max-width: 100% !important;
+}
+@container (max-width: 860px) {
+  .office-docx-host .docx-preview-wrapper {
+    padding: 8px !important;
+  }
+  .office-docx-host .docx-preview-wrapper > section.docx-preview {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+}
