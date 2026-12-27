@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setGlobalStatuslineDir } from '../../statusline/manager.js';
 import { WEAVE_VERSION } from '../../version.js';
-import { applyInitFile, detectInitFileUpdates, detectInitVersionLag, needsInit } from '../init-files.js';
+import { applyInitFile, detectInitFileUpdates, detectInitHealth, detectInitVersionLag, needsInit } from '../init-files.js';
 
 /**
  * init 生成物的漂移自愈：不进 git 的自动代写刷新，会进 git 的只报不写。
@@ -73,6 +73,7 @@ describe('detectInitFileUpdates', () => {
     const updates = await detectInitFileUpdates(projectDir);
     expect(updates.length).toBeGreaterThan(2);
     expect(updates.every((u) => u.outdated)).toBe(true);
+    expect(updates.every((u) => u.missing)).toBe(true);
     expect(updates.every((u) => u.syncClass === 'auto')).toBe(true);
     expect(needsInit(updates)).toBe(false);
   });
@@ -205,5 +206,18 @@ describe('detectInitVersionLag', () => {
 
     rmSync(path.join(projectDir, '.weave'), { recursive: true, force: true });
     expect(await detectInitVersionLag(projectDir)).toEqual({ behind: false, initVersion: null });
+  });
+});
+
+describe('detectInitHealth', () => {
+  it('缺 config/token 会上报；补齐 config 与 token 后清空', async () => {
+    expect(await detectInitHealth(projectDir)).toEqual({
+      missing: ['.weave/config.yaml', '.weave/token'],
+    });
+    writeConfig();
+    expect(await detectInitHealth(projectDir)).toEqual({ missing: ['.weave/token'] });
+    mkdirSync(path.join(projectDir, '.weave'), { recursive: true });
+    writeFileSync(path.join(projectDir, '.weave', 'token'), 'tok\n');
+    expect(await detectInitHealth(projectDir)).toEqual({ missing: [] });
   });
 });

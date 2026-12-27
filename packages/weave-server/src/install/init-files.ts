@@ -58,6 +58,8 @@ export interface InitFileUpdate {
   targetPath: string;
   /** 盘上缺失或内容与期望不同。 */
   outdated: boolean;
+  /** 期望文件在盘上不存在（outdated 的子集，UI 用来报「文件缺失」）。 */
+  missing: boolean;
   /** `auto` = 可代写自愈；`manual` = 会进 git，只报不写；null = 没漂移，未归类。 */
   syncClass: SyncClass | null;
   /** 期望全文；null = 判不出来（盘上不可合并等）→ 不写。 */
@@ -256,6 +258,7 @@ export async function detectInitFileUpdates(projectPath: string): Promise<InitFi
       outdated:
         expectedContent !== null &&
         withoutVersionMarkers(expectedContent) !== withoutVersionMarkers(onDisk ?? ''),
+      missing: onDisk === null,
       syncClass: null,
       expectedContent,
     });
@@ -299,6 +302,28 @@ function versionLt(a: string, b: string): boolean {
     if (va > vb) return false;
   }
   return false;
+}
+
+/** weave 运行态关键文件健康度：缺失的 config/token 会让 hook 静默停投。 */
+export interface InitHealth {
+  missing: string[];
+}
+
+export async function detectInitHealth(projectPath: string): Promise<InitHealth> {
+  const missing: string[] = [];
+  const exists = async (rel: string): Promise<boolean> => {
+    try {
+      await readFile(path.join(projectPath, ...rel.split('/')), 'utf-8');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const hasConfig = await exists('.weave/config.yaml');
+  const hasScaffold = await exists('.weave/scaffold-version');
+  if (!hasConfig && !hasScaffold) missing.push('.weave/config.yaml');
+  if (!(await exists('.weave/token'))) missing.push('.weave/token');
+  return { missing };
 }
 
 export interface InitVersionLag {

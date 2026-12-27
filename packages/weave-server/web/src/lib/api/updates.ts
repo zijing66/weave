@@ -61,6 +61,8 @@ export interface UpdateReport {
   needsInit: boolean;
   /** init 落档版本落后于当前 weave → 提醒重跑 `weave init`（与文件漂移互补的口径）。 */
   initVersionBehind: boolean;
+  /** 缺失的关键/生成文件（`.weave/token`、config、init 生成物；旧响应容缺）。 */
+  missingFiles?: string[];
   /** `.weave/config.yaml` 的 `initVersion`（展示用；null = 无版本戳的极旧 init）。 */
   initVersion: string | null;
   /** 当前 weave 版本（展示用，行文案 `旧 → 新`）。 */
@@ -81,6 +83,8 @@ export interface ProjectUpdateSummary {
   available: number;
   needsInit: boolean;
   initVersionBehind: boolean;
+  /** 缺失的关键/生成文件（旧帧容缺）。 */
+  missingFiles?: string[];
   /** 分类计数（hover 懒拉 / 推送帧都带；旧帧容缺）。 */
   cats?: ProjectUpdateCats;
   /** `.weave/config.yaml` 的 `initVersion`（tooltip 展示；null = 无版本戳的极旧 init）。 */

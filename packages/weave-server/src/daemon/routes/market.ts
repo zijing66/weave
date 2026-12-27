@@ -24,7 +24,7 @@ import { applyUpdate, syncAll } from '../../install/apply-update.js';
 import { buildLibraryIndex } from '../../install/library-index.js';
 import { detectUpdates } from '../../install/updates.js';
 import { detectPluginTemplateUpdates } from '../../install/plugin-templates.js';
-import { detectInitFileUpdates, detectInitVersionLag, needsInit } from '../../install/init-files.js';
+import { detectInitFileUpdates, detectInitHealth, detectInitVersionLag, needsInit } from '../../install/init-files.js';
 import { WEAVE_VERSION } from '../../version.js';
 import { AssetNotFoundError } from '../../install/installer.js';
 import { readPluginRows } from '../../install/plugin-rows.js';
@@ -568,6 +568,13 @@ export async function handleMarketRoutes(
       const pluginTemplates = await detectPluginTemplateUpdates(project.path, cache);
       const initFiles = await detectInitFileUpdates(project.path);
       const versionLag = await detectInitVersionLag(project.path);
+      const initHealth = await detectInitHealth(project.path);
+      const missingFiles = [
+        ...new Set([
+          ...initHealth.missing,
+          ...initFiles.filter((f) => f.outdated && f.missing).map((f) => f.relPath),
+        ]),
+      ];
       sendJson(res, 200, {
         skills: [],
         mcp: [],
@@ -579,6 +586,7 @@ export async function handleMarketRoutes(
           + initFiles.filter((f) => f.outdated && f.syncClass === 'auto').length,
         needsInit: needsInit(initFiles),
         initVersionBehind: versionLag.behind,
+        missingFiles,
         initVersion: versionLag.initVersion,
         weaveVersion: WEAVE_VERSION,
       });

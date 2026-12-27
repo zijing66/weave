@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
 import { readBody, sendJson } from '../http.js';
 import { readInitRuntime } from '../../install/init-files.js';
+import { projectHarnessIds } from '../project-harnesses.js';
 
 /**
  * POST /projects/:id/init — dashboard 触发 `weave init`（用户裁决按路径 B：
@@ -58,13 +59,13 @@ export async function handleProjectInit(
   }
   const runtime = await readInitRuntime(project.path);
   const flag = runtime.preset === 'minimal' ? '--preset=minimal' : runtime.preset === 'full' ? '--preset=full' : null;
-  const harnesses = bodyHarnesses ?? runtime.harnesses;
-  if (harnesses.length === 0) {
-    sendJson(res, 409, {
-      error: 'Project has no harnesses on record; run `weave init` in a terminal first',
-    });
-    return true;
-  }
+  // 落档丢失（如 .weave 被清）时仍允许卡片自愈：按项目已接入口径回落（缺档 = 注册表首个）。
+  const harnesses =
+    bodyHarnesses && bodyHarnesses.length > 0
+      ? bodyHarnesses
+      : runtime.harnesses.length > 0
+        ? runtime.harnesses
+        : await projectHarnessIds(project.path);
   if (inflight.has(projectId)) {
     sendJson(res, 409, { error: 'An init is already running for this project' });
     return true;
@@ -73,6 +74,15 @@ export async function handleProjectInit(
   inflight.set(projectId, run);
   try {
     await run;
+    const tokenPath = path.join(project.path, '.weave', 'token');
+    if (typeof project.token === 'string' && project.token && !fs.existsSync(tokenPath)) {
+      try {
+        fs.mkdirSync(path.join(project.path, '.weave'), { recursive: true });
+        fs.writeFileSync(tokenPath, project.token + '\n', { encoding: 'utf-8', mode: 0o600 });
+      } catch {
+        /* CLI registerProject is the primary writer */
+      }
+    }
     sendJson(res, 200, { ok: true });
   } catch (err) {
     sendJson(res, 500, { ok: false, error: String((err as Error).message ?? err) });

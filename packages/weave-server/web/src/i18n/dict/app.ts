@@ -24,6 +24,7 @@ export const appZh = {
   'app.updateKindTemplate': '插件模板',
   'app.updateKindInit': '初始化文件',
   'app.updateKindInitVersion': '初始化版本',
+  'app.updateKindMissing': '缺失文件',
   'app.updateInitLagOnly': 'init 待更新',
   'app.syncAllTooltip': '同步全部 {n} 项：更新过期、装回缺失',
   'app.syncAll': '全部同步',
@@ -150,6 +151,7 @@ export const appZh = {
   'project.syncCat.files': '文件 {n} 项待更新',
   'project.syncCat.templates': '插件模板 {n} 项待更新',
   'project.syncCat.init': 'init 生成物 {n} 项待更新（可代写）',
+  'project.syncMissingFiles': '缺失文件：{files}——点击刷新会重跑 init 补回',
   'project.syncManualHint': '以上须点击更新（或全部同步）才会写入',
   // 会进 git 的 init 文件漂移了：同步域不代写，只提醒用户去终端跑 init
   'project.needsInit': '待 init',
@@ -492,6 +494,7 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'app.updateKindTemplate': 'Plugin template',
   'app.updateKindInit': 'Init file',
   'app.updateKindInitVersion': 'Init version',
+  'app.updateKindMissing': 'Missing file',
   'app.updateInitLagOnly': 'init outdated',
   'app.syncAllTooltip': 'Sync all {n}: update outdated, reinstall missing',
   'app.syncAll': 'Sync all',
@@ -615,6 +618,7 @@ export const appEn: Record<keyof typeof appZh, string> = {
   'project.syncCat.files': '{n} file asset(s) outdated',
   'project.syncCat.templates': '{n} plugin template(s) outdated',
   'project.syncCat.init': '{n} init artefact(s) outdated (auto-writable)',
+  'project.syncMissingFiles': 'Missing file(s): {files} — click refresh to rerun init and restore',
   'project.syncManualHint': 'The above are written only when you click update (or sync all)',
   'project.needsInit': 'needs init',
   'project.needsInitTip':

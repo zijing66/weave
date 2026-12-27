@@ -198,7 +198,10 @@ export function useProjectActions({
           // init 生成物，这两条路在同一个按钮里串行收口）。「没有需要同步的项」
           // 只在文件面真空且 init 也不需要时才说——init 需要时那不是「没有」。
           const summary = updatesMap[p.id];
-          const initNeeded = summary?.initVersionBehind === true || summary?.needsInit === true;
+          const initNeeded =
+            summary?.initVersionBehind === true ||
+            summary?.needsInit === true ||
+            (summary?.missingFiles?.length ?? 0) > 0;
           if (updated > 0) show('success', t('toast.synced', { n: updated }));
           else if (!initNeeded) show('info', t('toast.nothingToSync'));
           if (initNeeded) {

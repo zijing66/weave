@@ -21,6 +21,7 @@ import {
 import {
   detectInitFileUpdates,
   detectInitVersionLag,
+  detectInitHealth,
   needsInit,
   type InitFileUpdate,
 } from './init-files.js';
@@ -100,6 +101,8 @@ export interface UpdateReport {
   needsInit: boolean;
   /** init 落档版本落后于当前 weave → 提醒重跑 `weave init`（与文件漂移互补的口径）。 */
   initVersionBehind: boolean;
+  /** 缺失的关键/生成文件（`.weave/token`、`.weave/config.yaml`、缺失的 init 生成物）。 */
+  missingFiles: string[];
   /** `.weave/config.yaml` 的 `initVersion`（展示用；null = 无版本戳的极旧 init）。 */
   initVersion: string | null;
   /** 当前 weave 版本（展示用，行文案 `旧 → 新`）。 */
@@ -121,7 +124,7 @@ export async function detectUpdates(
   const idx = index ?? (await buildLibraryIndex(libraries));
   // 四路各自独立（技能哈希的 stat 往返、init 文件的 git 子进程、配置读取），
   // 串起来就是四段耗时相加；并行后总耗时为最慢那一路。
-  const [projectSkills, mcp, files, pluginTemplates, initFiles, versionLag] = await Promise.all([
+  const [projectSkills, mcp, files, pluginTemplates, initFiles, versionLag, initHealth] = await Promise.all([
     detectProjectSkillUpdates(projectPath, cache, idx),
     detectMcpUpdates(projectPath, idx),
     detectFileAssetUpdates(projectPath, cache, idx),
@@ -131,6 +134,7 @@ export async function detectUpdates(
     detectInitFileUpdates(projectPath),
     // init 版本滞后（提醒口径）：只读 config.yaml，与前几路互不依赖。
     detectInitVersionLag(projectPath),
+    detectInitHealth(projectPath),
   ]);
   const skills = [...projectSkills, ...(userSkills ?? (await detectUserSkillUpdates(cache, idx)))];
   // 账本补齐：报告是按盘面枚举的，"账上有、报告里没有"就等于盘上已被删除。
@@ -140,6 +144,12 @@ export async function detectUpdates(
     + files.filter((s) => !s.custom && s.outdated).length
     + pluginTemplates.filter((t) => t.outdated).length
     + initFiles.filter((f) => f.outdated && f.syncClass === 'auto').length;
+  const missingFiles = [
+    ...new Set([
+      ...initHealth.missing,
+      ...initFiles.filter((f) => f.outdated && f.missing).map((f) => f.relPath),
+    ]),
+  ];
   return {
     skills,
     mcp,
@@ -149,6 +159,7 @@ export async function detectUpdates(
     available,
     needsInit: needsInit(initFiles),
     initVersionBehind: versionLag.behind,
+    missingFiles,
     initVersion: versionLag.initVersion,
     weaveVersion: WEAVE_VERSION,
   };
@@ -171,6 +182,8 @@ export interface ProjectUpdateSummary {
   needsInit: boolean;
   /** init 落档版本落后于当前 weave → 提醒重跑 `weave init`。 */
   initVersionBehind: boolean;
+  /** 缺失的关键/生成文件（旧帧容缺）。 */
+  missingFiles?: string[];
   /** 分类计数（hover 懒拉 / 推送帧都带；旧客户端容缺）。 */
   cats?: ProjectUpdateCats;
   /** `.weave/config.yaml` 的 `initVersion`（tooltip 展示；null = 无版本戳的极旧 init）。 */
@@ -199,6 +212,7 @@ export async function detectProjectUpdateCounts(
       available: report.available,
       needsInit: report.needsInit,
       initVersionBehind: report.initVersionBehind,
+      missingFiles: report.missingFiles,
       cats: {
         skills: report.skills.filter((s) => !s.custom && s.outdated).length,
         mcp: report.mcp.filter((s) => !s.custom && s.outdated).length,

@@ -30,6 +30,8 @@ function syncTooltipOf(
   const cats = summary?.cats;
   const hasUpdates = (summary?.available ?? 0) > 0;
   const initLag = summary?.initVersionBehind === true;
+  const needsInit = summary?.needsInit === true;
+  const missingFiles = summary?.missingFiles ?? [];
   const kv = (
     <>
       <div className="text-neutral-400">
@@ -66,6 +68,16 @@ function syncTooltipOf(
         </div>
       ) : (
         kv
+      )}
+      {missingFiles.length > 0 && (
+        <div className="text-red-400">
+          {t('project.syncMissingFiles', { files: missingFiles.join(', ') })}
+        </div>
+      )}
+      {needsInit && (
+        <div className="text-amber-300">
+          {t('project.needsInitTip')}
+        </div>
       )}
       {initLag && (
         <div className="text-amber-300">
@@ -128,6 +140,10 @@ export function ProjectQuickActions({
   const t = useT();
   const pending = summary?.available;
   const initVersionLag = summary?.initVersionBehind;
+  const initAttention =
+    initVersionLag === true ||
+    summary?.needsInit === true ||
+    (summary?.missingFiles?.length ?? 0) > 0;
   return (
     <div className="flex items-center gap-1 px-2 pb-1 pl-9">
       <span className="relative inline-flex">
@@ -139,7 +155,7 @@ export function ProjectQuickActions({
               <RefreshCw
                 className={cn(
                   'h-3.5 w-3.5',
-                  initVersionLag
+                  initAttention
                     ? 'text-amber-300'
                     : pending
                       ? 'text-orange-300'
@@ -152,7 +168,7 @@ export function ProjectQuickActions({
         {Boolean(pending) && (
           <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-orange-500" />
         )}
-        {initVersionLag && (
+        {initAttention && (
           <span
             className={cn(
               'pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-amber-400',

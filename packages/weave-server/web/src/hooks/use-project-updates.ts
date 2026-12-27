@@ -45,6 +45,7 @@ export function useProjectUpdates() {
               available: r.available,
               needsInit: r.needsInit,
               initVersionBehind: r.initVersionBehind,
+              missingFiles: r.missingFiles ?? [],
               cats: {
                 skills: r.skills.filter((s) => !s.custom && s.outdated).length,
                 mcp: r.mcp.filter((s) => !s.custom && s.outdated).length,

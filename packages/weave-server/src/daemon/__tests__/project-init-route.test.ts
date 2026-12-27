@@ -71,17 +71,21 @@ describe('POST /projects/:id/init', () => {
     expect(status()).toBe(404);
   });
 
-  it('没跑过 init（无 .weave/config.yaml）→ 409', async () => {
+  it('落档缺失（无 .weave/config.yaml）仍能卡片自愈：按默认 harness 跑 init 并生成 token', { timeout: 90_000 }, async () => {
     const dir = path.join(root, 'empty');
     mkdirSync(dir, { recursive: true });
-    const { res, status } = resStub();
+    const { res, status, body } = resStub();
     await handleProjectInit(
       {} as IncomingMessage,
       res,
       1,
       depsOf(new Map([[1, { id: 1, path: dir }]])),
     );
-    expect(status()).toBe(409);
+    expect(status()).toBe(200);
+    expect(body()).toEqual({ ok: true });
+    const fs = await import('node:fs');
+    expect(fs.existsSync(path.join(dir, '.weave', 'config.yaml'))).toBe(true);
+    expect(fs.readFileSync(path.join(dir, '.weave', 'token'), 'utf-8').trim().length).toBeGreaterThan(0);
   });
 
   it('真跑 init：ok 且 initVersion 刷到当前版本（进程隔离不杀测试进程）', { timeout: 90_000 }, async () => {

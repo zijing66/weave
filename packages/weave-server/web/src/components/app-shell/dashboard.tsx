@@ -184,6 +184,7 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
           available: updates.available,
           needsInit: updates.needsInit,
           initVersionBehind: updates.initVersionBehind,
+          missingFiles: updates.missingFiles ?? [],
         },
       }));
     }

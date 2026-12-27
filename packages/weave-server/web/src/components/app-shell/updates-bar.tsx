@@ -48,11 +48,14 @@ export function UpdatesBar({
   const [updatesAnchor, setUpdatesAnchor] = useState<HTMLElement | null>(null);
 
   // 换项目/更新清零时收起，免得展开的面指向别处。
-  useEffect(() => setUpdatesOpen(false), [selected?.id, updates?.available]);
+  useEffect(() => setUpdatesOpen(false), [selected?.id, updates]);
 
   const updateRows = useMemo<UpdateRow[]>(() => {
     if (!updates) return [];
+    const missing = updates.missingFiles ?? [];
+    const missingSet = new Set(missing);
     return [
+      ...(missing.map((name): UpdateRow => ({ kind: 'app.updateKindMissing', name, scope: null, note: null }))),
       ...updates.skills
         .filter((u) => !u.custom && u.outdated)
         .map((u): UpdateRow => ({ kind: 'app.updateKindSkill', name: u.name, scope: u.scope, harness: u.harness, note: null })),
@@ -66,7 +69,7 @@ export function UpdatesBar({
         .filter((u) => u.outdated)
         .map((u): UpdateRow => ({ kind: 'app.updateKindTemplate', name: u.name, scope: null, note: u.pluginId })),
       ...(updates.initFiles ?? [])
-        .filter((u) => u.outdated && u.syncClass === 'auto')
+        .filter((u) => u.outdated && !missingSet.has(u.relPath))
         .map((u): UpdateRow => ({ kind: 'app.updateKindInit', name: u.relPath, scope: null, note: null })),
       // init 版本滞后：不是可同步项，是「请去终端重跑 weave init」的提醒行。
       ...(updates.initVersionBehind
@@ -83,7 +86,11 @@ export function UpdatesBar({
   if (globalMode) return null;
   return (
     <>
-      {updates && (updates.available > 0 || updates.initVersionBehind) && (
+      {updates &&
+        (updates.available > 0 ||
+          updates.initVersionBehind ||
+          updates.needsInit ||
+          (updates.missingFiles?.length ?? 0) > 0) && (
         // 窄屏外层 display:contents（无盒子，面板退回按表头定位于整行宽），
         // 桌面才成为定位盒让面板挂在这枚标签上。
         <span className="contents lg:relative lg:inline-block lg:shrink-0">
@@ -167,10 +174,19 @@ export function UpdatesBar({
           </button>
         </Tooltip>
       )}
-      {/* 会进 git 的 init 文件漂移了：第二更新入口（点击即重跑 init，
-          与「全部同步」并列、各管各的——同步不代写 init 生成物）。 */}
-      {updates?.needsInit && (
-        <Tooltip label={t('project.needsInitTip')} side="top">
+      {/* 会进 git 的 init 文件漂移 / 关键文件缺失：第二更新入口（点击即重跑
+          init，与「全部同步」并列、各管各的——同步不代写 init 生成物）。 */}
+      {updates && (updates.needsInit || (updates.missingFiles?.length ?? 0) > 0) && (
+        <Tooltip
+          label={
+            (updates.missingFiles?.length ?? 0) > 0
+              ? `${t('project.syncMissingFiles', { files: (updates.missingFiles ?? []).join(', ') })}
+
+${t('project.runInit')}`
+              : t('project.needsInitTip')
+          }
+          side="top"
+        >
           <button
             onClick={() => selected && void runInitWithFeedback(selected)}
             className="shrink-0 inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-900/40 text-amber-300 px-2.5 py-1 text-xs font-medium hover:bg-amber-900/60"
