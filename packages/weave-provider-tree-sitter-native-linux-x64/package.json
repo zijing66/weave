@@ -19,6 +19,6 @@
     "registry": "https://registry.npmjs.org/"
   },
   "weave": {
-    "packageType": "library"
+    "packageType": "platform-optional"
   }
 }

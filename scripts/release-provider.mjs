@@ -31,7 +31,13 @@ function workspacePackageMap() {
     if (!entry.isDirectory()) continue;
     try {
       const pkg = JSON.parse(readFileSync(path.join(base, entry.name, 'package.json'), 'utf8'));
-      if (typeof pkg.name === 'string') map.set(pkg.name, { dir: path.join(base, entry.name), version: pkg.version });
+      if (typeof pkg.name === 'string') {
+        map.set(pkg.name, {
+          dir: path.join(base, entry.name),
+          version: pkg.version,
+          packageType: pkg.weave?.packageType,
+        });
+      }
     } catch {
       /* not a package */
     }
@@ -149,7 +155,7 @@ export function validateProviderDir(dir, weaveVersion, workspaceMap = workspaceP
     fail('publishConfig must be {access:"public", registry:"https://registry.npmjs.org/"}');
   }
   const packageType = pkg.weave?.packageType ?? (pkg.weave?.provider ? 'provider' : 'provider');
-  const platformOptional = packageType === 'platform-optional' || /^@weavecode\/weave-provider-tree-sitter-native-/.test(pkg.name ?? '');
+  const platformOptional = packageType === 'platform-optional';
   if (platformOptional) {
     if (!Array.isArray(pkg.os) || pkg.os.length === 0) fail('platform package must declare os');
     if (!Array.isArray(pkg.cpu) || pkg.cpu.length === 0) fail('platform package must declare cpu');
@@ -162,7 +168,11 @@ export function validateProviderDir(dir, weaveVersion, workspaceMap = workspaceP
   if (!pkg.exports || typeof pkg.exports !== 'object' || !pkg.exports['.']) fail('package.json exports must define "."');
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.optionalDependencies ?? {}) };
   for (const [name, range] of Object.entries(deps)) {
-    if (name.startsWith('@weavecode/') && !ALLOWED_PUBLIC_DEPS.has(name)) {
+    if (
+      name.startsWith('@weavecode/') &&
+      !ALLOWED_PUBLIC_DEPS.has(name) &&
+      workspaceMap.get(name)?.packageType !== 'platform-optional'
+    ) {
       fail(`runtime dependency on non-public/unsupported package ${name}`);
     }
     if (String(range).startsWith('workspace:')) fail(`runtime dependency ${name} uses workspace: range`);
@@ -268,8 +278,37 @@ async function listDist(rootDir) {
   return out.sort();
 }
 
+function releasePackageDirs() {
+  const base = path.join(root, 'packages');
+  const dirs = [];
+  for (const entry of readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue;
+    const pkgPath = path.join(base, entry.name, 'package.json');
+    if (!existsSync(pkgPath)) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+      if (
+        pkg.private === false &&
+        typeof pkg.name === 'string' &&
+        pkg.name.startsWith('@weavecode/weave-provider') &&
+        pkg.weave?.packageType !== 'platform-optional'
+      ) {
+        dirs.push(`packages/${entry.name}`);
+      }
+    } catch {
+      /* not a package */
+    }
+  }
+  return dirs;
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--list')) {
+    const include = releasePackageDirs().map((pkg) => ({ dist: 'ubuntu-latest', pkg }));
+    console.log(JSON.stringify({ include }));
+    return;
+  }
   const dryRun = args.includes('--dry-run');
   const proxyIdx = args.indexOf('--proxy');
   const proxy = proxyIdx !== -1 ? args[proxyIdx + 1] : process.env.HTTPS_PROXY || process.env.https_proxy || '';
@@ -284,7 +323,7 @@ async function main() {
   const rawPkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
   const pkg = validateProviderDir(dir, weavePkg.version, workspaceMap);
   const packageType = pkg.weave?.packageType ?? (pkg.weave?.provider ? 'provider' : 'provider');
-  const platformOptional = packageType === 'platform-optional' || /^@weavecode\/weave-provider-tree-sitter-native-/.test(pkg.name ?? '');
+  const platformOptional = packageType === 'platform-optional';
   console.log(`[release-provider] ${pkg.name}@${pkg.version}`);
 
   const run = (cmd, opts = {}) => {

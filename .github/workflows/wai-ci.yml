@@ -81,21 +81,23 @@ jobs:
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-go --fixtures packages/weave-provider-tree-sitter-go/fixtures --json
       - run: node scripts/wai-conformance.mjs --provider packages/weave-provider-tree-sitter-typescript --fixtures packages/weave-provider-tree-sitter-typescript/fixtures --json
 
+  release-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: list
+        run: echo "matrix=$(node scripts/release-provider.mjs --list)" >> "$GITHUB_OUTPUT"
+
   provider-release-dry-run:
+    needs: release-matrix
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - dist: ubuntu-latest
-            pkg: packages/weave-provider-sdk
-          - dist: ubuntu-latest
-            pkg: packages/weave-provider-typescript
-          - dist: ubuntu-latest
-            pkg: packages/weave-provider-tree-sitter-python
-          - dist: ubuntu-latest
-            pkg: packages/weave-provider-tree-sitter-go
-          - dist: ubuntu-latest
-            pkg: packages/weave-provider-tree-sitter-rust
+      matrix: ${{ fromJSON(needs.release-matrix.outputs.matrix) }}
     runs-on: ${{ matrix.dist }}
     steps:
       - uses: actions/checkout@v4
