@@ -254,74 +254,69 @@ function ConvUserBubbleInner({
             占位记号把图内联回去（内联了的不再进预览行）。记号位置
             是宿主给的——恒聚在消息开头（粘贴处理器先插记号后插
             剩余文本，都落在光标点），气泡照实渲染。 */}
-        {inlineSegs ? (
-          <div className="flex flex-col gap-1 [&_p]:whitespace-pre-wrap">
-            {inlineSegs.map((seg, i) =>
-              seg.kind === 'image' ? (
-                <Tooltip key={i} label={seg.image.name} side="top">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      if (selecting) return;
-                      e.stopPropagation();
-                      setLightbox(seg.image);
-                    }}
-                    className="block h-20 w-20 overflow-hidden rounded border border-edge/[0.12] bg-neutral-950"
-                  >
-                    <img
-                      src={`${API_BASE}/images/${seg.image.id}`}
-                      alt={seg.image.name}
-                      className="h-full w-full object-cover"
-                      loading="lazy"
-                    />
-                  </button>
-                </Tooltip>
-              ) : seg.text.trim() ? (
-                active ? (
-                  userMode === 'raw' ? (
-                    <p key={i} className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{seg.text}</p>
-                  ) : (
-                    <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userMode === 'rich'} />
-                  )
-                ) : (
-                  <p key={i} className="whitespace-pre-wrap break-words text-xs leading-relaxed">{seg.text}</p>
-                )
-              ) : null,
-            )}
-          </div>
-        ) : cmdTokens.some((tok) => 'cmd' in tok) || m.commandOutput ? (
-          <div className="flex flex-col gap-1">
-            <p className="flex flex-wrap items-baseline whitespace-pre-wrap break-words text-xs leading-relaxed">
-              {cmdTokens.map((tok, i) =>
-                'cmd' in tok ? (
-                  <span key={i} className={cmdChipClass(tok.source)}>
-                    {`${tok.sigil}${tok.cmd}`}
-                  </span>
-                ) : (
-                  <span key={i}>{tok.text}</span>
-                ),
-              )}
-            </p>
-            {/* 内建命令的宿主回显（转录里的 local-command-stdout） */}
-            {m.commandOutput && (
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-neutral-950/70 px-1.5 py-1 font-mono text-10 leading-4 text-neutral-400">
-                {m.commandOutput}
-              </pre>
-            )}
-          </div>
+        {!active ? (
+          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{m.text}</p>
         ) : (
-          /* 长发送气泡与左侧回复同规收纳：超过六行收成三行 + 底部渐隐，
-              箭头是唯一收/展入口（缺省只展开最新那条）。带图分段与命令
-              回显两支不收——前者收了会把图藏进渐隐里，后者的 `<pre>`
-              自己封顶 max-h-40。 */
-          active ? (
+          /* 所有发送气泡（正文 / 带图内联 / 命令回显）与左侧回复同规收纳：
+             超过六行收成三行 + 底部渐隐，箭头是唯一收/展入口。 */
           <Collapsible
             text={m.text}
             open={isOpen(m.key)}
             onToggle={() => toggleOpen(m.key)}
             disabled={selecting}
           >
-            {userMode === 'raw' ? (
+            {inlineSegs ? (
+              <div className="flex flex-col gap-1 [&_p]:whitespace-pre-wrap">
+                {inlineSegs.map((seg, i) =>
+                  seg.kind === 'image' ? (
+                    <Tooltip key={i} label={seg.image.name} side="top">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          if (selecting) return;
+                          e.stopPropagation();
+                          setLightbox(seg.image);
+                        }}
+                        className="block h-20 w-20 overflow-hidden rounded border border-edge/[0.12] bg-neutral-950"
+                      >
+                        <img
+                          src={`${API_BASE}/images/${seg.image.id}`}
+                          alt={seg.image.name}
+                          className="h-full w-full object-cover"
+                          loading="lazy"
+                        />
+                      </button>
+                    </Tooltip>
+                  ) : seg.text.trim() ? (
+                    userMode === 'raw' ? (
+                      <p key={i} className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{seg.text}</p>
+                    ) : (
+                      <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userMode === 'rich'} />
+                    )
+                  ) : null,
+                )}
+              </div>
+            ) : cmdTokens.some((tok) => 'cmd' in tok) || m.commandOutput ? (
+              <div className="flex flex-col gap-1">
+                <p className="flex flex-wrap items-baseline whitespace-pre-wrap break-words text-xs leading-relaxed">
+                  {cmdTokens.map((tok, i) =>
+                    'cmd' in tok ? (
+                      <span key={i} className={cmdChipClass(tok.source)}>
+                        {`${tok.sigil}${tok.cmd}`}
+                      </span>
+                    ) : (
+                      <span key={i}>{tok.text}</span>
+                    ),
+                  )}
+                </p>
+                {/* 内建命令的宿主回显（转录里的 local-command-stdout） */}
+                {m.commandOutput && (
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-neutral-950/70 px-1.5 py-1 font-mono text-10 leading-4 text-neutral-400">
+                    {m.commandOutput}
+                  </pre>
+                )}
+              </div>
+            ) : userMode === 'raw' ? (
               <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{m.text}</p>
             ) : (
               <div className="[&_p]:whitespace-pre-wrap">
@@ -329,9 +324,6 @@ function ConvUserBubbleInner({
               </div>
             )}
           </Collapsible>
-          ) : (
-            <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">{m.text}</p>
-          )
         )}
         {/* 判死落定（会话进程不在）：说人话，别把英文技术串端上来 */}
         {pipe?.reason === 'offline' ? (

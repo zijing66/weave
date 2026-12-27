@@ -187,19 +187,24 @@ export function ConvPanelMain({
   const { setLightbox, setPicker } = dialogs;
 
   const convUnitsList = useMemo(() => convUnits(visible), [visible]);
-  /** 手动展开/收起的账（键 → 展开）：不记 = 按「最新那条展开、更早的收起」默认。 */
+  /** 手动展开/收起的账（键 → 展开）：不记 = 最新那条系统回复展开；最新用户气泡
+   *  只在仍是尾条（还没开始回话）时展开，助手一回话就及时折叠，与更早的回复同规。 */
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const newestRef = useRef({ assistant: newestAssistantKey, user: newestUserKey });
-  newestRef.current = { assistant: newestAssistantKey, user: newestUserKey };
+  const userTailOpen = newestUserKey != null && thread[thread.length - 1]?.key === newestUserKey;
+  const newestRef = useRef({ assistant: newestAssistantKey, user: newestUserKey, userTailOpen });
+  newestRef.current = { assistant: newestAssistantKey, user: newestUserKey, userTailOpen };
   const isOpen = useCallback(
     (key: string): boolean =>
-      expanded.get(key) ?? (key === newestAssistantKey || key === newestUserKey),
-    [expanded, newestAssistantKey, newestUserKey],
+      expanded.get(key) ??
+      (key === newestAssistantKey || (key === newestUserKey && userTailOpen)),
+    [expanded, newestAssistantKey, newestUserKey, userTailOpen],
   );
   const toggleOpen = useCallback((key: string): void => {
     setExpanded((prev) => {
       const cur =
-        prev.get(key) ?? (key === newestRef.current.assistant || key === newestRef.current.user);
+        prev.get(key) ??
+        (key === newestRef.current.assistant ||
+          (key === newestRef.current.user && newestRef.current.userTailOpen));
       return new Map(prev).set(key, !cur);
     });
   }, []);
