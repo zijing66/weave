@@ -42,6 +42,7 @@ export function TasksDetailPane({
   messagingCaps,
   startupSelected,
   promotedId,
+  paneHidden = false,
 }: {
   selectedId: string | null;
   projectId: number;
@@ -63,6 +64,9 @@ export function TasksDetailPane({
   messagingCaps: MessagingCapability[] | null;
   startupSelected: SessionRow | undefined;
   promotedId: string | null;
+  /** 移动端抽屉收起时右栏整体隐藏（组件不卸）：对话据此进入「藏起来」态，
+   *  重新展开时触发最新页校验。 */
+  paneHidden?: boolean;
 }) {
   const t = useT();
   /** 事件链弹窗：右栏被对话占着时从对话头部那枚按钮开（右栏没对话面时事件链仍在原位）。 */
@@ -148,7 +152,7 @@ export function TasksDetailPane({
             projectLabel={projectLabel}
             capability={c.capability}
             promptLimits={promptLimits}
-            minimized={c.sessionId !== selectedId || poppedConvs[c.sessionId] != null}
+            minimized={paneHidden || c.sessionId !== selectedId || poppedConvs[c.sessionId] != null}
             poppedOut={poppedConvs[c.sessionId] != null}
             answerPending={!!questionOf(c.sessionId)}
             onOpenAnswer={() => onOpenAnswer(c.sessionId)}

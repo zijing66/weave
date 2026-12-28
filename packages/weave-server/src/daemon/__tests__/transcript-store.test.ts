@@ -309,6 +309,39 @@ describe('TranscriptStoreService', () => {
     }
   });
 
+  it('returns command executions without blocking on cold ingestion when wait=false', async () => {
+    const file = tempTranscript([
+      humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),
+      {
+        type: 'user',
+        uuid: 'u3',
+        timestamp: '2026-01-01T00:00:04.000Z',
+        message: { content: '<command-name>/model</command-name><command-args>sonnet</command-args>' },
+      },
+      {
+        type: 'user',
+        uuid: 'u4',
+        timestamp: '2026-01-01T00:00:05.000Z',
+        message: { content: '<local-command-stdout>done</local-command-stdout>' },
+      },
+    ]);
+    const service = new TranscriptStoreService({
+      harnesses: createRuntimeRegistry(),
+      dbPath: ':memory:',
+    });
+    try {
+      expect(await service.commands('s1', 'claude', file, { wait: false })).toBeNull();
+      expect(await service.commands('s1', 'claude', file)).toEqual([
+        { name: 'model', args: 'sonnet', at: '2026-01-01T00:00:04.000Z', output: 'done' },
+      ]);
+      expect(await service.commands('s1', 'claude', file, { wait: false })).toEqual([
+        { name: 'model', args: 'sonnet', at: '2026-01-01T00:00:04.000Z', output: 'done' },
+      ]);
+    } finally {
+      service.close();
+    }
+  });
+
   it('returns null when no projector exists for the harness', async () => {
     const file = tempTranscript([]);
     const service = new TranscriptStoreService({

@@ -183,7 +183,7 @@ export async function handleSessionConversationRoutes(
       limit: fetchLimit,
       order: hookOpts.order,
     }),
-    collectCommandExecutions(deps, sessionId, src),
+    collectCommandExecutions(deps, sessionId, src, { wait: false }),
   ]);
 
   const candidates: Candidate[] = [];

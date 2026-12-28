@@ -2,6 +2,10 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论记录在这里。append-only，新的在上。
 
+## 2026-12-29
+
+- **会话卡「有新消息」点进不加载且提示不熄灭根治（2026-12-29，用户「需要，要彻底根治」）**：实测 `runtime项目` 会话（约 8996 条 PostToolUse、1668 条 UPS、1404 条 Stop，转录约 157MB）的接口日志：`/conversation?after=…` 单次耗时 19.9s/13.8s/9.2s，加载失败后 `/read` 停在旧 `lastReadEventId`，而 `lastMessageEventId` 已推进，于是未读提示一直亮着。根因三层：① `listConversationByTime` / `listByToolsInTime` 排序 `ORDER BY created_at, id`，既有索引只有 `(session_id, event_type, id)`，SQLite 必须把该会话该类型全部事件读进 TEMP B-TREE 再排序（实测作答回扫 8–11s、UPS 2.5s、Stop 1.3s）；② 对话路由的 `collectCommandExecutions` 等待转录存储 ingest 落定；③ 前端加载态网络查询 10s 超时后直接失败（QueryClient `retry:false`），且切走/移动端抽屉收起的已挂载对话不重验最新页，已读上报失败一次即停。修复：新增复合索引 `idx_hook_events_session_type_time(session_id, event_type, created_at, id)`，两条查询显式 `INDEXED BY` 并补冗余 `created_at >=/<=` 范围界（同刻游标仍按 `(created_at,id)` 精确分界），EXPLAIN 无 TEMP B-TREE；`TranscriptStoreService.commands` 增 `{ wait?: boolean }`（与 promptOrigins 同型），有缓存源立即返回旧账并后台增量 ingest、不阻塞请求，对话路由走 `wait:false`（独立命令回显端点仍等待）；前端 `CONV_NETWORK_TIMEOUT_MS` 10s→20s、catchup/newest 失败重试一次（1s）、`markSessionRead` 失败重试一次，隐藏态重新可见（切回会话或移动端抽屉展开）时失效最新页与队列并重报已读。验证：hook-events 14 例、transcript-store 9 例、session-conversation-route 5 例、web conversation 200 例 / conv-thread-queries 13 例 / conv-timeline-window 9 例通过，server/web tsc 通过；活库补索引后实测 UPS 24ms、Stop 10ms、作答回扫 23ms，`/conversation` 静默态约 40–299ms（此前 9–20s）。
+
 ## 2026-12-28
 
 - **WAI 自动增量索引：动态全量对账阈值（2026-12-28，用户「阈值应当动态，而不应当写死，比如用代码量的百分比」）**：移除 `ArchitectureAutoIndexScheduler` 的固定 `MAX_BATCH_FILES = 5000` 截断（原来超限直接丢弃后续文件事件）；pending 台账不再按路径数截断，`flush` 时按 active baseline 快照 `stats_json.filesDiscovered`（已索引文件量）计算阈值 `max(1, ceil(indexedFiles × 20%))`（`FULL_RESCAN_FILE_RATIO = 0.2`），pending 唯一文件数超过阈值即升级为 `fullRescan`（`refresh` 全量发现 + 未变文件复用），仍保留全部 pending 路径用于 freshness 追踪与成功提交后的 `lastSeenMs <= startedAt` 清理。阈值随仓库代码规模动态变化（大仓不再撞固定上限，小仓不会因绝对文件数被误判）；`indexedFilesOf` 由 service 从当前 active snapshot 提供（读不到快照/统计返回 0 不升级）。测试：`architecture-auto-index.test.ts` 4 例（含 6000 路径不截断、10 文件超 20% 升级 fullRescan、未超阈值保持增量），server tsc 通过。

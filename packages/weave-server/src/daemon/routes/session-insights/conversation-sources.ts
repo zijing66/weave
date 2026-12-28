@@ -86,11 +86,12 @@ export async function collectCommandExecutions(
   deps: WeaveServerDeps,
   sessionId: string,
   src: Harness | null,
+  opts?: { wait?: boolean },
 ): Promise<{ supported: boolean; executions: CommandExecution[] | null }> {
   const transcriptPath = deps.sessionProbe?.transcriptPathOf(sessionId) ?? null;
   const stored =
     src && deps.transcriptStore
-      ? await deps.transcriptStore.commands(sessionId, src, transcriptPath)
+      ? await deps.transcriptStore.commands(sessionId, src, transcriptPath, opts)
       : null;
   if (stored !== null) return { supported: true, executions: stored };
   const surface = src ? commandsSurfaceFor(src) : null;

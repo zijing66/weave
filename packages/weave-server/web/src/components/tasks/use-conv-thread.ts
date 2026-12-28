@@ -390,6 +390,44 @@ export function useConvThread(deps: {
     enabled: newestEnabled,
   });
   const aux = useConvAuxQueries(sessionId);
+  const tailEventRef = useRef(0);
+  const markedRef = useRef<{ sessionId: string; tail: number }>({ sessionId: '', tail: 0 });
+  const reportRead = useCallback(
+    (tail: number): void => {
+      if (tail <= 0) return;
+      const prev = markedRef.current;
+      if (prev.sessionId === sessionId && prev.tail >= tail) return;
+      markedRef.current = { sessionId, tail };
+      const send = (attempt: number): void => {
+        void api.markSessionRead(sessionId, tail).catch(() => {
+          if (attempt >= 1) {
+            if (markedRef.current.sessionId === sessionId && markedRef.current.tail === tail) {
+              markedRef.current = { sessionId: '', tail: 0 };
+            }
+            return;
+          }
+          window.setTimeout(() => {
+            if (sessionRef.current === sessionId) send(attempt + 1);
+          }, 1000);
+        });
+      };
+      send(0);
+    },
+    [sessionId],
+  );
+  const hiddenWhileMounted = useRef(minimized);
+  useEffect(() => {
+    if (minimized) {
+      hiddenWhileMounted.current = true;
+      return;
+    }
+    if (!hiddenWhileMounted.current) return;
+    hiddenWhileMounted.current = false;
+    void queryClient.invalidateQueries({ queryKey: convKeys.messages(sessionId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
+    reportRead(tailEventRef.current);
+    void syncLive();
+  }, [minimized, queryClient, reportRead, sessionId, syncLive]);
   const { messages, setMessages, refreshMessages, error: messagesError } = useConvMessagesQuery(sessionId);
   const { liveEvents, absorbLive, resetLive, refreshLive } = useConvLiveQuery({ projectId, sessionId, harness });
   const narrationQuery = useConvNarrationQuery(sessionId);
@@ -503,11 +541,12 @@ export function useConvThread(deps: {
       void queryClient.invalidateQueries({ queryKey: convKeys.newest(sessionId) });
       void queryClient.invalidateQueries({ queryKey: convKeys.narration(sessionId), exact: true });
       void queryClient.invalidateQueries({ queryKey: convKeys.recap(sessionId), exact: true });
+      reportRead(tailEventRef.current);
       void syncLive();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [queryClient, sessionId, syncLive]);
+  }, [queryClient, reportRead, sessionId, syncLive]);
 
   // SSE 断→通补拍：daemon 热重启窗口（tsx watch 数秒）里 EventSource 自带重连，
   // 但 connected 未翻转时订阅者收不到「恢复」——sse.ts 在每次 onopen（含重连）
@@ -912,17 +951,16 @@ export function useConvThread(deps: {
     writeConvCache(sessionId, entries);
   }, [entries, sessionId]);
   // 标记已读：对话 entries 尾部最大 eventId 推进时上报服务端（跨终端共享的已读位置）
-  const markedRef = useRef<{ sessionId: string; tail: number }>({ sessionId: '', tail: 0 });
   useEffect(() => {
-    if (!entries || entries.length === 0) return;
+    if (!entries || entries.length === 0) {
+      tailEventRef.current = 0;
+      return;
+    }
     let tail = 0;
     for (const e of entries) if (e.eventId !== undefined && e.eventId > tail) tail = e.eventId;
-    if (tail <= 0) return;
-    const prev = markedRef.current;
-    if (prev.sessionId === sessionId && prev.tail >= tail) return;
-    markedRef.current = { sessionId, tail };
-    void api.markSessionRead(sessionId, tail).catch(() => {});
-  }, [entries, sessionId]);
+    tailEventRef.current = tail;
+    reportRead(tail);
+  }, [entries, reportRead]);
 
   const visible = useMemo(() => filterThread(thread, filter), [thread, filter]);
   /** 过滤态首屏自动补页：切到「我/回复/其他会话」时可见条目太少，就按该过滤命中

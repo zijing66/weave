@@ -37,6 +37,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **会话卡「有新消息」点开不加载且提示不熄灭**：大会话（数万事件）对话时间线按 `created_at` 排序落入临时 B-TREE，单次 `/conversation` 实测 13–20s；新增 `(session_id, event_type, created_at, id)` 索引并让对话/作答回扫显式走索引范围扫（实测 40–300ms），对话路由的命令回显不再阻塞等待转录摄入；前端加载网络超时放宽到 20s 并重试一次，被切走或移动端抽屉收起的已挂载对话重新可见时自动重验最新页与队列，已读上报失败重试一次，加载成功即推进已读位熄灭提示。
 - **工具调用气泡信息不完整**：工具调用解析下沉 harness 非槽面 `ToolPreviewSurface`（claude/codex/antigravity 各自实现），server 随事件行与 SSE 下发抽象 `toolPreview`；web 只按抽象模型渲染——Skill 展示 skill 名与参数，Bash/Read/Grep/Glob/WebFetch/WebSearch/Agent/AskUserQuestion 等展示各自关键参数与结果，Edit/Write 保留 diff，未知/MCP 工具降级标量字段；事件链/分享页同步适配，`isPreviewTool` 改认抽象 `opensPreview`。
 - **后台 shell 状态长期挂运行中与会话状态误判**：右侧活动面板的后台 shell 按输出文件退出标记与任务完成通知收口，已结束的不再长期显示运行中；输出尾部按宿主散列目录定位（不再按 cwd slug 拼路径）。`/sessions` 下发 `hasRunningShell`，后台 shell 运行期间会话状态保持「运行中」，不再因回合静默超时或 Stop 误判为打开；活动刷新器同步对账并失效前端状态。
 - **连续发送队列消息丢失/时间错位**：发送不再与上一发送共享 loading 锁（发送中按钮与回车均可用），前端按会话串行发出并保留每条乐观行，失败各自恢复草稿；后端同会话直投原子抢占（后来者入 promptbox 排队，回执后自动续发），发送时刻以用户点击/请求到达为准并随队列行落盘，不再被自动拉起会话的耗时或入队时刻推后。

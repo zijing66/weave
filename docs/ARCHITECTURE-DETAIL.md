@@ -490,6 +490,8 @@ Web Push 细节：
 - **投递行时间线落位与 prompt 标记清理（2026-12-26）**：未认领投递行（已发出 / 在飞 / 失败 / 暂停）按 `at` 与渲染单元归并插入气泡顺序（连续投递行仍同框、多选态不摆，唯一实现 `interleaveOutbox`），不再一律挂尾巴；`stripPromptDecor` / `normalizePromptText` 剥宿主 `<pasted_content>` 折叠标记与终端 ANSI 转义再显示 / 比对（正文保留），避免用户气泡露出标记、长粘贴消息回执与认领失配。
 - `types` 为空（无闭轮事件的 harness）即无对话面。
 
+- **取源性能与加载韧性（2026-12-29）**：`hook_events` 增复合索引 `idx_hook_events_session_type_time(session_id, event_type, created_at, id)`；`listConversationByTime` / `listByToolsInTime` 显式 `INDEXED BY` 该索引并带冗余 `created_at >=/<=` 范围界（同刻游标仍按 `(created_at,id)` 精确分界），消除大会话排序的 TEMP B-TREE（实测 8996 条 PostToolUse 作答回扫 8–11s → ~20ms，UPS 2.5s → ~24ms）。对话路由命令回显走 `TranscriptStoreService.commands(..., { wait: false })`：已有缓存源立即返回旧账并在后台增量摄入，不阻塞请求等待 ingest；无缓存源才回落命令面（独立 `/command-executions` 端点仍等落定）。前端 `CONV_NETWORK_TIMEOUT_MS` = 20s，catchup/newest 失败重试一次（1s）；被切走或移动端抽屉收起（`paneHidden`）的已挂载对话重新可见时失效最新页与队列查询并重报已读；`markSessionRead` 失败重试一次，`reportRead` 只在 tail 推进时上报。
+
 **气泡折叠（两侧同规）**：回复（左）与发送（右）的正文气泡都按「只展开最新那条、更早的收成三行并底部渐隐」收纳（两侧各认各的最新，`newestAssistantKey` / `newestUserKey`）；**收/展只有底部居中那枚箭头一个入口**——正文一概不接点击，拖选复制不会被顺手收掉气泡，箭头也不做上下浮动之类的常驻动效（慢机上白烧每帧合成）；唯一实现 `SessionMessages` 的 `Collapsible`——量过 `scrollHeight` **超过六行**才给渐隐与箭头（短回复不收，收起来只多一次点击），多选态里箭头不渲染、点击仍归勾选。发送气泡的带图分段与命令回显两支不收（前者收了把图藏进渐隐，后者的 `<pre>` 自己封顶）。
 
 **装饰与认领**：

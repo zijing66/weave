@@ -169,6 +169,74 @@ describe('searchConversationTexts（全局搜索的聊天记录路）', () => {
   });
 });
 
+describe('listByToolsInTime（作答回显按 created_at 索引范围扫）', () => {
+  it('同刻游标按 id 精确分界，且查询走 session_type_time 索引不建临时排序', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      const at = '2026-01-01T00:00:01.000Z';
+      const payload = JSON.stringify({ toolName: 'AskUserQuestion', toolResponse: { answers: { q: 'a' } } });
+      const a = repo.insert({ projectId: p1!, source: 'claude', eventType: 'PostToolUse', sessionId: 's1', payload, createdAt: at });
+      const b = repo.insert({ projectId: p1!, source: 'claude', eventType: 'PostToolUse', sessionId: 's1', payload, createdAt: at });
+
+      const after = repo.listByToolsInTime({
+        sessionId: 's1',
+        tools: ['AskUserQuestion'],
+        needle: null,
+        after: { at, includeSameTime: true, idBound: { id: a, above: true } },
+        limit: 10,
+        order: 'asc',
+      });
+      expect(after.map((row) => row.id)).toEqual([a, b]);
+      const afterNext = repo.listByToolsInTime({
+        sessionId: 's1',
+        tools: ['AskUserQuestion'],
+        needle: null,
+        after: { at, includeSameTime: true, idBound: { id: b, above: true } },
+        limit: 10,
+        order: 'asc',
+      });
+      expect(afterNext.map((row) => row.id)).toEqual([b]);
+      const before = repo.listByToolsInTime({
+        sessionId: 's1',
+        tools: ['AskUserQuestion'],
+        needle: null,
+        before: { at, includeSameTime: true, idBound: { id: a, above: false } },
+        limit: 10,
+        order: 'desc',
+      });
+      expect(before.map((row) => row.id)).toEqual([a]);
+
+      const plans = [
+        d
+          .prepare(
+            `EXPLAIN QUERY PLAN SELECT e.* FROM hook_events e INDEXED BY idx_hook_events_session_type_time
+             WHERE e.project_id = ? AND e.session_id = ? AND e.event_type = ?
+               AND e.created_at >= ? AND (e.created_at > ? OR (e.created_at = ? AND e.id > ?))
+             ORDER BY e.created_at ASC, e.id ASC LIMIT ?`,
+          )
+          .all(p1!, 's1', 'Stop', at, at, at, a, 10),
+        d
+          .prepare(
+            `EXPLAIN QUERY PLAN SELECT * FROM hook_events INDEXED BY idx_hook_events_session_type_time
+             WHERE session_id = ? AND event_type = ? AND (substr(payload, 1, 256) LIKE ?)
+               AND created_at >= ? AND (created_at > ? OR (created_at = ? AND id > ?))
+             ORDER BY created_at ASC, id ASC LIMIT ?`,
+          )
+          .all('s1', 'PostToolUse', '%"toolName":"AskUserQuestion"%', at, at, at, a, 10),
+      ];
+      for (const plan of plans) {
+        const detail = plan.map((row) => String((row as { detail?: unknown }).detail ?? '')).join('\n');
+        expect(detail).toContain('idx_hook_events_session_type_time');
+        expect(detail).not.toContain('TEMP B-TREE');
+      }
+    } finally {
+      d.close();
+    }
+  });
+});
+
 describe('listConversationByTime（统一时间线按事件类型走会话索引）', () => {
   it('按 created_at/id 排序、只取对话类事件、支持游标与项目过滤', () => {
     const d = db();

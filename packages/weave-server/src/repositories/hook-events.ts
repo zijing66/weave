@@ -401,16 +401,18 @@ export class HookEventRepository {
       }
       const idOp = b.idBound.above ? '>=' : '<=';
       conds.push(
+        `created_at ${dir === 'before' ? '<=' : '>='} ?`,
         `(created_at ${dir === 'before' ? '<' : '>'} ? OR (created_at = ? AND id ${idOp} ?))`,
       );
-      params.push(b.at, b.at, b.idBound.id);
+      params.push(b.at, b.at, b.at, b.idBound.id);
     };
     if (opts.before) pushBound(opts.before, 'before');
     if (opts.after) pushBound(opts.after, 'after');
     const dir = opts.order === 'asc' ? 'ASC' : 'DESC';
     const rows = this.db
       .prepare(
-        `SELECT * FROM hook_events WHERE ${conds.join(' AND ')}
+        `SELECT * FROM hook_events INDEXED BY idx_hook_events_session_type_time
+         WHERE ${conds.join(' AND ')}
          ORDER BY created_at ${dir}, id ${dir} LIMIT ?`,
       )
       .all(...params, Math.max(1, Math.floor(opts.limit))) as Array<Record<string, unknown>>;
@@ -485,8 +487,8 @@ export class HookEventRepository {
     if (opts.before) {
       const b = opts.before;
       if (b.rank === 0 && b.hookId != null) {
-        bounds.push('(e.created_at < ? OR (e.created_at = ? AND e.id < ?))');
-        boundParams.push(b.at, b.at, b.hookId);
+        bounds.push('e.created_at <= ?', '(e.created_at < ? OR (e.created_at = ? AND e.id < ?))');
+        boundParams.push(b.at, b.at, b.at, b.hookId);
       } else {
         bounds.push('e.created_at <= ?');
         boundParams.push(b.at);
@@ -495,8 +497,8 @@ export class HookEventRepository {
     if (opts.after) {
       const a = opts.after;
       if (a.rank === 0 && a.hookId != null) {
-        bounds.push('(e.created_at > ? OR (e.created_at = ? AND e.id > ?))');
-        boundParams.push(a.at, a.at, a.hookId);
+        bounds.push('e.created_at >= ?', '(e.created_at > ? OR (e.created_at = ? AND e.id > ?))');
+        boundParams.push(a.at, a.at, a.at, a.hookId);
       } else {
         bounds.push('e.created_at > ?');
         boundParams.push(a.at);
@@ -509,7 +511,7 @@ export class HookEventRepository {
     for (const { type, cond } of conversationEventSpecs()) {
       const rows = this.db
         .prepare(
-          `SELECT e.* FROM hook_events e INDEXED BY idx_hook_events_session_type
+          `SELECT e.* FROM hook_events e INDEXED BY idx_hook_events_session_type_time
            WHERE e.project_id = ? AND e.session_id = ? AND e.event_type = ?${boundSql}
              AND (${cond('e')})
            ORDER BY e.created_at ${dir}, e.id ${dir} LIMIT ?`,

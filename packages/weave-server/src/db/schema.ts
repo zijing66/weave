@@ -45,6 +45,11 @@ CREATE INDEX IF NOT EXISTS idx_hook_events_session ON hook_events(session_id);
 -- event_type IN (…)。只有 (session_id) 时每个子查询都要扫该会话全部事件（最大的
 -- 会话几万条），实测 63 个会话 3.9s；带上 event_type 后每个类型一次定位，2.6ms。
 CREATE INDEX IF NOT EXISTS idx_hook_events_session_type ON hook_events(session_id, event_type, id);
+-- 对话时间线 / 作答回显按 created_at 排序并带 after/before 时间界：只有上一条索引时
+-- ORDER BY created_at 要把该会话该类型的全部事件读进 TEMP B-TREE 再排序（大会话
+-- 8996 条 PostToolUse 实测 8–11s，1668 条 UPS 2.5s）。把 created_at 放进索引尾后，
+-- 区间扫描与倒序 LIMIT 都免排序，新消息增量只扫游标之后那几条。
+CREATE INDEX IF NOT EXISTS idx_hook_events_session_type_time ON hook_events(session_id, event_type, created_at, id);
 -- 全局搜索（GET /search）的聊天记录路：event_type 先收窄到对话类（约占 2%），
 -- 再对 payload 做 json_extract + LIKE——没有这把索引就是 20 万行全表扫。
 CREATE INDEX IF NOT EXISTS idx_hook_events_type ON hook_events(event_type);

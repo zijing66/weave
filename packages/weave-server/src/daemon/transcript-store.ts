@@ -438,7 +438,30 @@ export class TranscriptStoreService {
     sessionId: string,
     harness: Harness,
     transcriptPath: string | null,
+    opts?: { wait?: boolean },
   ): Promise<CommandExecution[] | null> {
+    if (opts?.wait === false) {
+      if (!transcriptPath || !this.supports(harness)) return null;
+      if (!this.isFreshSource(sessionId, harness, transcriptPath) && !this.ingestInflight.has(sessionId)) {
+        void this.ensureIngested(sessionId, harness, transcriptPath);
+      }
+      const source = this.store.getSource(sessionId, transcriptPath);
+      if (
+        !source ||
+        source.harness !== harness ||
+        source.projectorState === null ||
+        source.projectorState === undefined
+      ) {
+        return null;
+      }
+      try {
+        return mapCommands(
+          this.store.readFacts({ scopeId: sessionId, kinds: ['command', 'command_output'] }),
+        );
+      } catch {
+        return null;
+      }
+    }
     if (!(await this.ensureIngested(sessionId, harness, transcriptPath))) return null;
     try {
       return mapCommands(

@@ -29,8 +29,9 @@ export const CONV_MAX_BATCHES = 4;
 export const CONV_FILTER_MIN_VISIBLE = 20;
 /** 缓存偏移量 → 现状的补齐页宽（server 上限 500）。 */
 export const CATCHUP_PAGE = 500;
-/** 加载态网络查询的落定上限：请求挂起时按失败放行揭幕，不把蒙版永久挡住。 */
-export const CONV_NETWORK_TIMEOUT_MS = 10_000;
+/** 加载态网络查询的落定上限：大会话转录派生面/历史回补在负载高时会超过 10s，
+ *  放宽到 20s（另配一次重试），不再把合法慢响应在 10s 截断丢弃、只留旧缓存。 */
+export const CONV_NETWORK_TIMEOUT_MS = 20_000;
 /** 转录派生面（旁白/命令回显/widget/回退）首次扫描大会话转录可能十几秒，
  *  揭幕闸给它们更宽的落定上限（仍兜底，不让蒙版永久挂着）。 */
 export const CONV_HISTORY_TIMEOUT_MS = 30_000;
@@ -368,6 +369,8 @@ export function useConvCatchupQuery(deps: {
     queryKey: [...convKeys.catchup(sessionId), cacheOffset ?? 'none'],
     enabled,
     gcTime: 0,
+    retry: 1,
+    retryDelay: 1000,
     queryFn: async ({
       signal,
     }): Promise<{ page: ConvEntry[]; headDone?: boolean; resetWindow?: boolean }> => {
@@ -420,6 +423,8 @@ export function useConvNewestQuery(deps: {
     queryKey: [...convKeys.newest(sessionId), 'unified'],
     enabled,
     gcTime: 0,
+    retry: 1,
+    retryDelay: 1000,
     queryFn: async ({
       signal,
     }): Promise<{ page: ConvEntry[]; headDone?: boolean; resetWindow?: boolean }> => {
