@@ -89,6 +89,9 @@ export {
 export type {
   SessionRow,
   SessionListResult,
+  GitStatusCounts,
+  SessionGitSummary,
+  SessionGitStatus,
   HarnessCommandRow,
   CommandInputModeRow,
   CommandExecutionRow,

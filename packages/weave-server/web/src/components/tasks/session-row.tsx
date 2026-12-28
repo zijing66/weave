@@ -41,7 +41,7 @@ import {
 import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './conv-model';
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { messageSignalOf, messageSignalTooltip, modelDisplayOf } from './session-list-model';
-import { SessionResourceChip, ShareBadgeMenu } from './session-row-extras';
+import { SessionGitBadge, SessionResourceChip, ShareBadgeMenu, WorktreeBadge } from './session-row-extras';
 
 /** 行内动作按钮（常显示、20×20 正方形描边——与项目卡按钮同款视觉）。 */
 const ACTION_BTN =
@@ -576,6 +576,8 @@ function SessionRowCardInner({
               <Badge className={cn('shrink-0', STATUS_BADGE[status])}>
                 {t(STATUS_KEY[status])}
               </Badge>
+              {s.worktree && <WorktreeBadge worktree={s.worktree} />}
+              <SessionGitBadge sessionId={s.sessionId} git={s.git} />
               {modelLabel && (
                 <Badge
                   title={modelLabel}

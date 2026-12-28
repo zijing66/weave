@@ -15,6 +15,7 @@ import {
   api,
   type HookDispatch,
   type PendingQuestionEntry,
+  type SessionGitSummary,
   type SessionRow,
   type SessionTerminal,
 } from '@/lib/api';
@@ -658,6 +659,19 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
       subscribePush<AgentInstancesSnapshot>('agentInstances', (p) => {
         setStartupInstances(p.instances ?? []);
         reconcileUnboundPanes(new Set((p.instances ?? []).map((inst) => inst.id)));
+      }),
+      // 仓库 git 快照（按 repoKey 共享）：手动刷新后同仓库的所有会话卡一起更新。
+      subscribePush<{ repoKey?: string; summary?: SessionGitSummary | null }>('sessionGit', (p) => {
+        if (!p?.repoKey) return;
+        const repoKey = p.repoKey;
+        const summary = p.summary ?? null;
+        setSessions((prev) =>
+          prev
+            ? prev.map((row) =>
+                (row.gitKey ?? row.git?.repoKey) === repoKey ? { ...row, git: summary } : row,
+              )
+            : prev,
+        );
       }),
     ];
     return () => {

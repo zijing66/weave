@@ -8,14 +8,21 @@ import { purgeSession } from '../../hooks/session-purge.js';
 import { isArchivedSession } from '../../hooks/session-sweeper.js';
 import { readSessionArchiveDays } from '../settings.js';
 import { activeViewers } from '../share-auth.js';
-import { readWorktreeRegistry } from '../worktree.js';
+import { defaultWorktreeGitExec, readWorktreeRegistry } from '../worktree.js';
+import {
+  gitSummaryOf,
+  peekSessionGitSummaries,
+  readSessionGitStatus,
+  sessionGitRepoKey,
+} from '../session-git.js';
+import { projectOfSession } from './session-insights/context.js';
 import { hooksRoot } from '../../hooks/mirror.js';
 import { openSessionTerminal, transcriptState } from '../session-open.js';
 import { combinedInstancesOf, combinedLivenessOf } from '../liveness.js';
 import { activitySurfaceFor, sessionTitleSurfaceFor } from '../../surfaces.js';
 import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
 import { verifySessionTarget } from '../session-target.js';
-import { scopedProjectIds } from '../caller-scope.js';
+import { projectInScope, scopedProjectIds } from '../caller-scope.js';
 import { sessionIdleRetentionMs } from '../../repositories/session-retention.js';
 import type { SessionRow } from '../../repositories/session-rows.js';
 
@@ -29,6 +36,58 @@ export async function handleSessionRoutes(
   pathname: string,
   url: URL,
 ): Promise<boolean> {
+  // ---- 前端前台会话/项目上报：只刷新当前有效会话对应仓库的 git 状态 ----
+  if (pathname === '/session-git/foreground' && req.method === 'POST') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    let body: { projectId?: unknown; sessionIds?: unknown };
+    try {
+      body = (await readJson(req)) as typeof body;
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const projectId =
+      typeof body?.projectId === 'number' && Number.isInteger(body.projectId) && body.projectId > 0
+        ? body.projectId
+        : undefined;
+    const sessionIds = Array.isArray(body?.sessionIds)
+      ? body.sessionIds
+          .filter((id): id is string => typeof id === 'string' && id !== '')
+          .slice(0, 32)
+      : [];
+    if (projectId === undefined && sessionIds.length === 0) {
+      sendJson(res, 400, { error: 'Missing "projectId" or "sessionIds"' });
+      return true;
+    }
+    const worktrees = readWorktreeRegistry(deps.hooksDir ?? hooksRoot());
+    const cwds = new Set<string>();
+    if (projectId !== undefined) {
+      const project = deps.projects.getById(projectId);
+      if (project && projectInScope(project.id)) cwds.add(project.path);
+    }
+    for (const sessionId of sessionIds) {
+      const session = deps.hookSessions.getBySessionId(sessionId);
+      if (!session?.projectId) continue;
+      const project = deps.projects.getById(session.projectId);
+      if (!project || !projectInScope(project.id)) continue;
+      cwds.add(worktrees[sessionId]?.path ?? project.path);
+    }
+    const exec = deps.worktreeGitExec ?? defaultWorktreeGitExec;
+    for (const cwd of cwds) {
+      const status = await readSessionGitStatus(cwd, exec, { fresh: true });
+      const summary = gitSummaryOf(status);
+      deps.dataBus?.emit({
+        key: 'sessionGit',
+        payload: { repoKey: status.repoKey ?? sessionGitRepoKey(cwd), summary },
+      });
+    }
+    sendJson(res, 200, { ok: true, repos: cwds.size });
+    return true;
+  }
+
   // ---- 会话列表 / 改名 / 已读 / 删除 / 在默认终端打开 ----
   if (pathname === '/sessions' && req.method === 'GET') {
     if (!deps.hookSessions) {
@@ -214,6 +273,11 @@ export async function handleSessionRoutes(
       }
     }
     const worktreeRegistry = readWorktreeRegistry(deps.hooksDir ?? hooksRoot());
+    const gitCwdOf = (s: { sessionId: string; projectId: number | null }): string | null =>
+      worktreeRegistry[s.sessionId]?.path ?? projectInfoOf(s.projectId)?.path ?? null;
+    const gitByCwd = peekSessionGitSummaries(
+      sessions.map(gitCwdOf).filter((cwd): cwd is string => cwd !== null),
+    );
     const turnOpenIds = sessions
       .filter((s) => s.turnOpen === true)
       .map((s) => s.sessionId);
@@ -285,6 +349,14 @@ export async function handleSessionRoutes(
             status: worktree.status,
             ...(worktree.message ? { message: worktree.message } : {}),
           },
+          gitKey: (() => {
+            const cwd = gitCwdOf(s);
+            return cwd ? sessionGitRepoKey(cwd) : null;
+          })(),
+          git: (() => {
+            const cwd = gitCwdOf(s);
+            return cwd ? (gitByCwd.get(cwd) ?? null) : null;
+          })(),
           // 已中断（转录最后一条标记晚于最后一条主回合事件）：只有「看着还在跑」的会话才现算
           interruptedAt: snap?.interruptedAt ?? null,
           // 当前模型：换模型落定由 `PostModelSwitch` 先说（标签立刻跟得上），转录
@@ -347,6 +419,36 @@ export async function handleSessionRoutes(
       counts = deps.hookSessions.unreadCountsFor(sessionIds);
     }
     sendJson(res, 200, { counts });
+    return true;
+  }
+
+  // ---- 会话 git 状态（按仓库共享快照；手动刷新后经 sessionGit 推送同步全部卡片） ----
+  const gitMatch = pathname.match(/^\/sessions\/([^/]+)\/git-status$/);
+  if (gitMatch && req.method === 'GET') {
+    const sessionId = decodeURIComponent(gitMatch[1]!);
+    const project = projectOfSession(res, deps, sessionId);
+    if (!project) return true;
+    const worktree = readWorktreeRegistry(deps.hooksDir ?? hooksRoot())[sessionId];
+    const cwd = worktree?.path ?? project.path;
+    const status = await readSessionGitStatus(cwd, deps.worktreeGitExec ?? defaultWorktreeGitExec);
+    sendJson(res, 200, status);
+    return true;
+  }
+  const gitRefreshMatch = pathname.match(/^\/sessions\/([^/]+)\/git-status\/refresh$/);
+  if (gitRefreshMatch && req.method === 'POST') {
+    const sessionId = decodeURIComponent(gitRefreshMatch[1]!);
+    const project = projectOfSession(res, deps, sessionId);
+    if (!project) return true;
+    const worktree = readWorktreeRegistry(deps.hooksDir ?? hooksRoot())[sessionId];
+    const cwd = worktree?.path ?? project.path;
+    const status = await readSessionGitStatus(cwd, deps.worktreeGitExec ?? defaultWorktreeGitExec, {
+      fresh: true,
+    });
+    const summary = gitSummaryOf(status);
+    if (status.repoKey) {
+      deps.dataBus?.emit({ key: 'sessionGit', payload: { repoKey: status.repoKey, summary } });
+    }
+    sendJson(res, 200, status);
     return true;
   }
 

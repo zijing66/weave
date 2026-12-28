@@ -3,6 +3,7 @@ import type { ProjectHarness } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { useActionFeedback } from '@/lib/action-feedback';
 import { useUiMode } from '@/lib/ui-mode';
+import { useSessionGitForeground } from '@/hooks/use-session-git-foreground';
 import { cn } from '@/lib/utils';
 import { setConvScreenOpen } from '@/lib/conv-screen';
 import { Overlay } from '@/components/ui/overlay';
@@ -113,6 +114,9 @@ export const TasksPanel = memo(function TasksPanel({
     loadArchived,
     isDesktop,
   });
+
+  // 默认选中（URL 尚未带 sessionId）也要让后端知道当前前台会话；用户点击后由路由上报。
+  useSessionGitForeground(null, initialSessionId == null && selectedId ? [selectedId] : []);
 
   const { convs, openConv, poppedConvs, popupWindows, popoutConversation, reclaimConversation } =
     useConversations({
@@ -227,6 +231,7 @@ export const TasksPanel = memo(function TasksPanel({
       messagingCaps={messagingCaps}
       startupSelected={startupSelected}
       promotedId={promotedId}
+      paneHidden={!isDesktop && !paneOpen}
     />
   );
 

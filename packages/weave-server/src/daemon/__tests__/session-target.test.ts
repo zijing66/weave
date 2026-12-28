@@ -10,6 +10,7 @@ import { SessionRepository } from '../../repositories/sessions.js';
 import { handleHooksRoutes } from '../hooks-routes.js';
 import { resetCombinedLivenessForTest } from '../liveness.js';
 import { verifySessionTarget } from '../session-target.js';
+import { resetSessionGitCacheForTest } from '../session-git.js';
 import type { WeaveServerDeps } from '../server.js';
 
 describe('派单前项目归属核验', () => {
@@ -116,6 +117,63 @@ describe('派单前项目归属核验', () => {
       projectName: null,
       projectPath: null,
     });
+  });
+
+  it('GET /sessions 下发 git 摘要，git-status 路由返回文件级改动（含未追踪）', async () => {
+    resetSessionGitCacheForTest();
+    deps.worktreeGitExec = async () => ({
+      code: 0,
+      stdout: '## feature...origin/feature\0 M a.txt\0?? u.txt\0',
+      stderr: '',
+    });
+    deps.hookEvents = {
+      listBySession: () => [],
+      listByProject: () => [],
+    } as unknown as WeaveServerDeps['hookEvents'];
+    const emit = vi.fn();
+    deps.dataBus = { emit } as unknown as WeaveServerDeps['dataBus'];
+    const before = await call('GET', '/sessions');
+    expect(before.status).toBe(200);
+    expect(before.body.sessions.find((s: { sessionId: string }) => s.sessionId === TARGET).git).toBeNull();
+    const targetProjectId = sessions.getBySessionId(TARGET)!.projectId!;
+    const foreground = await call('POST', '/session-git/foreground', { sessionIds: [TARGET] });
+    expect(foreground.status).toBe(200);
+    expect(foreground.body).toEqual({ ok: true, repos: 1 });
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'sessionGit',
+        payload: expect.objectContaining({
+          summary: expect.objectContaining({
+            branch: 'feature',
+            detached: false,
+            clean: false,
+            counts: expect.objectContaining({ total: 2, modified: 1, untracked: 1 }),
+          }),
+        }),
+      }),
+    );
+    const listed = await call('GET', '/sessions');
+    expect(listed.status).toBe(200);
+    expect(listed.body.sessions.find((s: { sessionId: string }) => s.sessionId === TARGET).git).toMatchObject({
+      branch: 'feature',
+      detached: false,
+      clean: false,
+      counts: { total: 2, modified: 1, untracked: 1 },
+    });
+    expect(listed.body.sessions.find((s: { sessionId: string }) => s.sessionId === TARGET).gitKey).toBeTruthy();
+    const detail = await call('GET', `/sessions/${TARGET}/git-status`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({
+      available: true,
+      branch: 'feature',
+      clean: false,
+      counts: { total: 2, untracked: 1 },
+    });
+    const refreshed = await call('POST', `/sessions/${TARGET}/git-status/refresh`);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body).toMatchObject({ available: true, branch: 'feature' });
+    expect(emit).toHaveBeenCalledTimes(2);
+    expect(targetProjectId).toBeGreaterThan(0);
   });
 
   it('GET /sessions/:id/target-check 校验预期项目并拒绝缺参数 / 未知会话', async () => {

@@ -17,6 +17,7 @@ import { SessionMessages } from '../SessionMessages';
 import { SessionScopeProvider, useSessionScope } from '../session-scope';
 import { webTerminalAvailabilityOf } from '../conv-model';
 import { clearPresence, setPresence } from '@/components/popup/core/presence';
+import { useSessionGitForeground } from '@/hooks/use-session-git-foreground';
 
 export function ConversationPane({
   sessionId,
@@ -83,6 +84,7 @@ function ConversationPaneInner({
 }) {
   const t = useT();
   const fb = useActionFeedback();
+  useSessionGitForeground(projectId, [sessionId]);
   const scope = useSessionScope();
   const [caps, setCaps] = useState<{ capability: MessagingCapability; promptLimits: PromptLimits | null } | null>(
     null,

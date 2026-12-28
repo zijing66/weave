@@ -16,8 +16,9 @@ export const defaultWorktreeGitExec: WorktreeGitExec = async (file, args, option
     const { stdout, stderr } = await execFileAsync(file, args, {
       cwd: options.cwd,
       windowsHide: true,
-      timeout: 60_000,
+      timeout: options.timeoutMs ?? 60_000,
       maxBuffer: 16 * 1024 * 1024,
+      ...(options.env ? { env: options.env } : {}),
     });
     return { stdout: String(stdout), stderr: String(stderr), code: 0 };
   } catch (err) {

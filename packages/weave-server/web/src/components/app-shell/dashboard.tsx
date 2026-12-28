@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { useProjects } from '@/hooks/use-projects';
 import { useRoutePath, parseRoute, navigate } from '@/lib/route';
+import { useSessionGitForeground } from '@/hooks/use-session-git-foreground';
 import { useSessionStatus } from '@/components/tasks/session-status-store';
 import { useCardCounts } from '@/hooks/use-card-counts';
 import { useProjectUpdates } from '@/hooks/use-project-updates';
@@ -107,6 +108,13 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
     setUpdates,
     refreshUpdates,
   });
+  const gitRoute = parseRoute(path);
+  useSessionGitForeground(
+    gitRoute.kind === 'project' ? gitRoute.projectId : null,
+    gitRoute.kind === 'project' && gitRoute.category === 'tasks' && gitRoute.sessionId
+      ? [gitRoute.sessionId]
+      : [],
+  );
   const data = useDashboardData({
     selected: nav.selected,
     globalMode: nav.globalMode,

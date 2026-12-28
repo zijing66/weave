@@ -6,6 +6,31 @@ import { apiFetch } from './client';
 import type { SessionTerminal } from './projects';
 import type { HookEventRow } from './hooks';
 
+export interface GitStatusCounts {
+  total: number;
+  staged: number;
+  modified: number;
+  added: number;
+  deleted: number;
+  renamed: number;
+  untracked: number;
+  conflicted: number;
+}
+
+export interface SessionGitSummary {
+  repoKey?: string;
+  branch: string | null;
+  detached: boolean;
+  clean: boolean;
+  counts: GitStatusCounts;
+  checkedAt: string;
+}
+
+export interface SessionGitStatus extends SessionGitSummary {
+  available: boolean;
+  reason?: string;
+}
+
 /** mirror of `SessionRow` in packages/weave-server/src/repositories/sessions.ts。 */
 export interface SessionRow {
   sessionId: string;
@@ -77,6 +102,10 @@ export interface SessionRow {
   worktree?:
     | { path: string; branch: string; status: 'active' | 'merged' | 'conflict' | 'error'; message?: string }
     | null;
+  /** 该会话所在仓库的稳定键（服务端按项目/worktree cwd 派生；与 git 快照推送匹配）。 */
+  gitKey?: string | null;
+  /** 会话工作区的 git 分支/改动摘要（服务端按项目/worktree cwd 派生并缓存）。 */
+  git?: SessionGitSummary | null;
   /** 还没等到用户 prompt（1 小时快速过期档）：编排的会话选择器按它排除。 */
   promptless?: boolean;
   /** 启动实例条目（客户端从 agentInstances 快照派生，sessionId = instanceId；服务端
@@ -410,6 +439,25 @@ export const sessionApi = {
       `/sessions/${encodeURIComponent(sessionId)}/worktree/repair`,
       { method: 'POST' },
     ),
+  /** 会话 git 快照（按仓库缓存；同仓库会话共享同一份）。 */
+  getSessionGitStatus: (sessionId: string, signal?: AbortSignal): Promise<SessionGitStatus> =>
+    apiFetch<SessionGitStatus>(`/sessions/${encodeURIComponent(sessionId)}/git-status`, {
+      signal,
+    }),
+  /** 手动刷新仓库 git 状态；新快照经 SSE sessionGit 推送同步所有相关卡片。 */
+  refreshSessionGitStatus: (sessionId: string): Promise<SessionGitStatus> =>
+    apiFetch<SessionGitStatus>(`/sessions/${encodeURIComponent(sessionId)}/git-status/refresh`, {
+      method: 'POST',
+    }),
+  /** 上报当前前台会话/项目：服务端只刷新这些会话对应仓库的 git 快照并推送。 */
+  reportSessionGitForeground: (body: {
+    projectId?: number;
+    sessionIds?: string[];
+  }): Promise<{ ok: boolean; repos?: number }> =>
+    apiFetch('/session-git/foreground', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   /** 聊天窗口 `/` 的命令候选（发现规则归 harness；supported=false = 没有命令面）。 */
   listSessionCommands: (
     sessionId: string,

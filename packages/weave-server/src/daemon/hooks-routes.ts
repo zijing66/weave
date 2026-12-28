@@ -38,6 +38,7 @@ export async function handleHooksRoutes(
     pathname === '/dashboard/refresh' ||
     pathname === '/sessions' ||
     pathname.startsWith('/sessions/') ||
+    pathname.startsWith('/session-git/') ||
     pathname.startsWith('/messaging') ||
     pathname === '/decision/status' ||
     pathname === '/decision/judge' ||

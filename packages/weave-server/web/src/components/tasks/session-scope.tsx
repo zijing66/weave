@@ -24,6 +24,7 @@ import {
 import {
   api,
   type PendingQuestionEntry,
+  type SessionGitSummary,
   type SessionRow,
 } from '@/lib/api';
 import type { ModelAliasTarget } from '@weavecode/harness';
@@ -170,6 +171,13 @@ export function SessionScopeProvider({
       // 待答面绝对值快照：过滤出本会话条目（消失 → null）。
       subscribePush<PendingQuestionEntry[]>('sessionQuestions', (entries) => {
         setQuestion(entries.find((entry) => entry.sessionId === sessionId) ?? null);
+      }),
+      // 仓库 git 快照更新（按 repoKey 共享，同仓库卡片同步）。
+      subscribePush<{ repoKey?: string; summary?: SessionGitSummary | null }>('sessionGit', (p) => {
+        if (!p?.repoKey) return;
+        const repoKey = p.repoKey;
+        const summary = p.summary ?? null;
+        setRow((prev) => (prev && (prev.gitKey ?? prev.git?.repoKey) === repoKey ? { ...prev, git: summary } : prev));
       }),
     ];
     return () => {

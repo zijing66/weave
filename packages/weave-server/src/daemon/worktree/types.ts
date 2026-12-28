@@ -9,7 +9,7 @@ export interface GitResult {
 export type WorktreeGitExec = (
   file: string,
   args: string[],
-  options: { cwd: string },
+  options: { cwd: string; timeoutMs?: number; env?: NodeJS.ProcessEnv },
 ) => Promise<GitResult>;
 
 /**

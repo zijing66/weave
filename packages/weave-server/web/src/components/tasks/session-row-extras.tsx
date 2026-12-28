@@ -1,14 +1,172 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Share2, Trash2 } from 'lucide-react';
+import { GitBranch, RefreshCw, Share2, Trash2 } from 'lucide-react';
+import type { SessionGitSummary, SessionRow } from '@/lib/api';
 import { cssRect } from '@/lib/font-scale';
 import { api } from '@/lib/api';
+import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
+import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 import { useAgentMetrics } from '@/hooks/use-metrics';
 import { ResourceCapsule, fmtIo, fmtMem } from '@/components/ui/resource-capsule';
+
+const WORKTREE_BADGE_STYLE: Record<NonNullable<SessionRow['worktree']>['status'], string> = {
+  active: 'bg-sky-900/40 text-sky-300',
+  merged: 'bg-emerald-900/40 text-emerald-300',
+  conflict: 'bg-amber-900/40 text-amber-300',
+  error: 'bg-red-900/40 text-red-300',
+};
+
+type GitCountKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
+
+const GIT_COUNT_ORDER: readonly GitCountKind[] = [
+  'modified',
+  'added',
+  'deleted',
+  'renamed',
+  'untracked',
+  'conflicted',
+];
+
+const GIT_STATUS_STYLE: Record<GitCountKind, string> = {
+  modified: 'bg-amber-900/40 text-amber-300',
+  added: 'bg-emerald-900/40 text-emerald-300',
+  deleted: 'bg-rose-900/40 text-rose-300',
+  renamed: 'bg-sky-900/40 text-sky-300',
+  untracked: 'bg-neutral-800/80 text-neutral-300',
+  conflicted: 'bg-red-900/40 text-red-300',
+};
+
+export function WorktreeBadge({ worktree }: { worktree: NonNullable<SessionRow['worktree']> }) {
+  const t = useT();
+  const label = t(`tasks.worktreeStatus.${worktree.status}` as Parameters<typeof t>[0]);
+  const tip =
+    worktree.status === 'conflict' || worktree.status === 'error'
+      ? worktree.message ?? worktree.branch
+      : worktree.branch;
+  return (
+    <Tooltip label={tip}>
+      <Badge className={cn('shrink-0 gap-1', WORKTREE_BADGE_STYLE[worktree.status])}>
+        <GitBranch className="h-3 w-3" />
+        {label}
+      </Badge>
+    </Tooltip>
+  );
+}
+
+function SessionGitStatusPopover({
+  sessionId,
+  git,
+  anchor,
+  onClose,
+}: {
+  sessionId: string;
+  git: SessionGitSummary;
+  anchor: HTMLElement;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const branchLabel = git.detached ? t('tasks.gitDetached') : gitBranchLabel(t, git.branch);
+  const counts = GIT_COUNT_ORDER.map((kind) => [kind, git.counts[kind]] as const).filter(([, n]) => n > 0);
+  const refresh = (): void => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError(null);
+    void api
+      .refreshSessionGitStatus(sessionId)
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setRefreshing(false));
+  };
+  return (
+    <AnchorPopover anchor={anchor} onClose={onClose} className="w-72 max-w-[calc(100vw-16px)] p-2">
+      <div className="space-y-2 text-xs text-neutral-200" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-1.5">
+          <GitBranch className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+          <span className="min-w-0 truncate font-medium">{branchLabel}</span>
+          <button
+            type="button"
+            aria-label={t('tasks.gitRefresh')}
+            disabled={refreshing}
+            onClick={refresh}
+            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-10 text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
+          >
+            <RefreshCw className={cn('h-3 w-3', refreshing && 'animate-spin')} />
+            {t('tasks.gitRefresh')}
+          </button>
+        </div>
+        {error && <p className="text-11 text-rose-300">{t('tasks.gitLoadFailed')}</p>}
+        {git.clean && <p className="text-11 text-neutral-500">{t('tasks.gitClean')}</p>}
+        {!git.clean && (
+          <div className="flex flex-wrap gap-1">
+            {counts.map(([kind, n]) => (
+              <Badge key={kind} className={cn('px-1 py-0 text-9', GIT_STATUS_STYLE[kind])}>
+                {t(`tasks.gitStatus.${kind}` as Parameters<typeof t>[0])} {n}
+              </Badge>
+            ))}
+          </div>
+        )}
+      </div>
+    </AnchorPopover>
+  );
+}
+
+function gitBranchLabel(t: ReturnType<typeof useT>, branch: string | null): string {
+  return branch ?? t('tasks.gitBranchUnknown');
+}
+
+export function SessionGitBadge({
+  sessionId,
+  git,
+}: {
+  sessionId: string;
+  git?: SessionGitSummary | null;
+}) {
+  const t = useT();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  if (!git) return null;
+  const label = git.detached ? t('tasks.gitDetached') : gitBranchLabel(t, git.branch);
+  return (
+    <>
+      <Tooltip label={t('tasks.gitBadgeTip')}>
+        <button
+          type="button"
+          aria-label={label}
+          onClick={(e) => {
+            e.stopPropagation();
+            setAnchor(anchor ? null : e.currentTarget);
+          }}
+          className="min-w-0 shrink-0"
+        >
+          <Badge
+            className={cn(
+              'max-w-48 gap-1',
+              git.clean ? 'bg-neutral-800/80 text-neutral-400' : 'bg-amber-900/40 text-amber-300',
+            )}
+          >
+            <GitBranch className="h-3 w-3 shrink-0" />
+            <span className="min-w-0 truncate">{label}</span>
+            {!git.clean && <span className="shrink-0">{git.counts.total}</span>}
+          </Badge>
+        </button>
+      </Tooltip>
+      {anchor && (
+        <SessionGitStatusPopover
+          sessionId={sessionId}
+          git={git}
+          anchor={anchor}
+          onClose={() => setAnchor(null)}
+        />
+      )}
+    </>
+  );
+}
 
 /** 分享徽标小菜单：管理分享（开 ShareDialog）/ 取消全部（二次确认后清该会话
  *  所有分享）。**portal + fixed 贴锚**（锚 = 触发按钮矩形，右缘对齐、下侧偏移）
