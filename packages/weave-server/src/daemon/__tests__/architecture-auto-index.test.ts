@@ -76,6 +76,7 @@ describe('architecture event-driven auto indexing', () => {
     let busy = false;
     const scheduler = new ArchitectureAutoIndexScheduler({
       config: () => ({ enabled: true, delayMs: 1000 }),
+      indexedFilesOf: () => 100000,
       onFlush: (projectId, files, startedAt) => {
         calls.push({ projectId, files, startedAt });
         return !busy;
@@ -109,6 +110,45 @@ describe('architecture event-driven auto indexing', () => {
     vi.advanceTimersByTime(1000);
     expect(calls).toHaveLength(4);
     expect(calls[3]).toMatchObject({ projectId: 2, files: ['src/c.ts'] });
+    scheduler.close();
+  });
+
+  it('escalates to a full rescan above a ratio of indexed files without dropping a fixed-size batch', () => {
+    vi.useFakeTimers();
+    const calls: Array<{ projectId: number; files: string[]; startedAt: number; fullRescan: boolean }> = [];
+    const scheduler = new ArchitectureAutoIndexScheduler({
+      config: () => ({ enabled: true, delayMs: 1000 }),
+      indexedFilesOf: (projectId) => (projectId === 1 ? 100_000 : 10),
+      onFlush: (projectId, files, startedAt, fullRescan) => {
+        calls.push({ projectId, files, startedAt, fullRescan });
+        return true;
+      },
+    });
+
+    for (let i = 0; i < 6000; i += 1) scheduler.record(1, `src/file-${i}.ts`);
+    vi.advanceTimersByTime(1000);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.fullRescan).toBe(false);
+    expect(calls[0]!.files).toHaveLength(6000);
+    scheduler.complete(1, calls[0]!.startedAt, true);
+    expect(scheduler.getPending(1)).toEqual([]);
+
+    scheduler.record(2, 'src/a.ts');
+    scheduler.record(2, 'src/b.ts');
+    vi.advanceTimersByTime(1000);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.fullRescan).toBe(false);
+    scheduler.complete(2, calls[1]!.startedAt, true);
+
+    scheduler.record(2, 'src/a.ts');
+    scheduler.record(2, 'src/b.ts');
+    scheduler.record(2, 'src/c.ts');
+    vi.advanceTimersByTime(1000);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.fullRescan).toBe(true);
+    expect([...calls[2]!.files].sort()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    scheduler.complete(2, calls[2]!.startedAt, true);
+    expect(scheduler.getPending(2)).toEqual([]);
     scheduler.close();
   });
 

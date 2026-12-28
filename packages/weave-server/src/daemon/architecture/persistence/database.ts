@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isCorruptionError } from '../../../db/recovery.js';
@@ -8,6 +8,28 @@ export interface ArchitectureDatabase {
   db: DatabaseSync;
   dbPath: string;
   close(): void;
+}
+
+const JOURNAL_SIZE_LIMIT = 67108864;
+export const ARCHITECTURE_WAL_TRIM_BYTES = 128 * 1024 * 1024;
+
+export function architectureWalBytes(dbPath: string): number {
+  try {
+    return statSync(`${dbPath}-wal`).size;
+  } catch {
+    return 0;
+  }
+}
+
+export function trimArchitectureWal(dbPath: string): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } finally {
+    db.close();
+  }
 }
 
 function cleanupCorruptFiles(dir: string, keep: string): void {
@@ -36,7 +58,7 @@ function openRaw(dbPath: string): DatabaseSync {
     db.exec('PRAGMA journal_mode = WAL');
     db.exec('PRAGMA foreign_keys = ON');
     db.exec('PRAGMA synchronous = NORMAL');
-    db.exec('PRAGMA journal_size_limit = 67108864');
+    db.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
     db.exec('PRAGMA cache_size = -64000');
     db.exec('PRAGMA temp_store = MEMORY');
     try {

@@ -211,6 +211,7 @@ export class TranscriptStore {
       if (options.dbPath !== ':memory:') {
         if (options.initialize !== false) this.db.exec('PRAGMA journal_mode = WAL');
         this.db.exec(`PRAGMA synchronous = ${options.synchronous === 'off' ? 'OFF' : 'NORMAL'}`);
+        this.db.exec('PRAGMA journal_size_limit = 67108864');
       }
       this.db.exec('PRAGMA foreign_keys = ON');
       if (options.initialize !== false) {

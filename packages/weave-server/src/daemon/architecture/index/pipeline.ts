@@ -222,7 +222,7 @@ export async function buildArchitectureSnapshot(
       };
     }
 
-    await writer.enqueue(() => db.exec('PRAGMA wal_autocheckpoint = 0'));
+    await writer.enqueue(() => db.exec('PRAGMA wal_autocheckpoint = 16384'));
     bulkWal = true;
     const createdBuilding = await writer.enqueue(() => store.createBuilding({
       workspaceId,

@@ -43,7 +43,11 @@ function openAndMigrate(dbPath: string, migrate: boolean, readOnly: boolean): Da
     // WAL pragma——后者是改写头部的独占写，daemon 正在启动（跑 SCHEMA/迁移）
     // 时另起的 CLI 撞上它就是无重试的 SQLITE_IOERR（Windows 上报 disk I/O error）。
     db.exec('PRAGMA busy_timeout = 5000');
-    if (!readOnly) db.exec('PRAGMA journal_mode = WAL');
+    if (!readOnly) {
+      db.exec('PRAGMA journal_mode = WAL');
+      // 有界 WAL：checkpoint 后截回 64MB，批量事务的 -wal 高水位不长期占盘
+      db.exec('PRAGMA journal_size_limit = 67108864');
+    }
     db.exec('PRAGMA foreign_keys = ON');
     if (readOnly) db.exec('PRAGMA query_only = ON');
     // 注意：这里不做全库 quick_check——见 backupIfMigrating 里的说明（1GB 级

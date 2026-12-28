@@ -32,6 +32,9 @@ describe('openDatabase 的自我保护', () => {
   it('新库建好即写入 user_version', () => {
     const db = openDatabase(dbPath);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(1);
+    expect((db.prepare('PRAGMA journal_size_limit').get() as { journal_size_limit: number }).journal_size_limit).toBe(
+      67108864,
+    );
     db.close();
   });
 

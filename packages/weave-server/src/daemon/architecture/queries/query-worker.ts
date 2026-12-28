@@ -1,6 +1,6 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { ArchitectureContract, ArchitectureModule, ArchitectureRule } from '@weavecode/core';
-import { openArchitectureReadDatabase } from '../persistence/database.js';
+import { openArchitectureReadDatabase, trimArchitectureWal } from '../persistence/database.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
   listSnapshotEdges,
@@ -165,6 +165,9 @@ export type ArchitectureQueryJob =
     })
   | (QueryJobBase & {
       kind: 'recover-probe';
+    })
+  | (QueryJobBase & {
+      kind: 'wal-trim';
     });
 
 interface QueryWorkerRequest {
@@ -206,6 +209,7 @@ function queryPriorityOf(kind: ArchitectureQueryJob['kind']): QueryPriority {
     case 'graph-bootstrap':
     case 'graph-expand':
     case 'graph-patch':
+    case 'wal-trim':
       return 'heavy';
     default:
       return 'fast';
@@ -390,6 +394,10 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
 
   const overviewCache = new Map<string, OverviewWorkerResult>();
   const runJob = async (job: ArchitectureQueryJob): Promise<unknown> => {
+    if (job.kind === 'wal-trim') {
+      trimArchitectureWal(job.dbPath);
+      return { trimmed: true };
+    }
     const database = openArchitectureReadDatabase(job.dbPath);
     try {
       const db = database.db;

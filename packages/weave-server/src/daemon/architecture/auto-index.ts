@@ -25,7 +25,7 @@ interface ProjectState {
   firstAt: number;
 }
 
-const MAX_BATCH_FILES = 5000;
+const FULL_RESCAN_FILE_RATIO = 0.2;
 const MAX_WAIT_FACTOR = 5;
 const MIN_MAX_WAIT_MS = 10_000;
 const MIN_DELAY_MS = 200;
@@ -56,6 +56,7 @@ export class ArchitectureAutoIndexScheduler {
   constructor(
     private readonly opts: {
       config: () => AutoIndexConfig;
+      indexedFilesOf: (projectId: number) => number;
       onFlush: (projectId: number, changedFiles: string[], startedAt: number, fullRescan: boolean) => boolean | 'done';
     },
   ) {}
@@ -85,7 +86,6 @@ export class ArchitectureAutoIndexScheduler {
     if (state.degradedReason) return;
     const now = Date.now();
     const existing = state.files.get(filePath);
-    if (!existing && state.files.size >= MAX_BATCH_FILES) return;
     state.files.set(filePath, {
       firstSeenMs: existing?.firstSeenMs ?? now,
       lastSeenMs: now,
@@ -125,6 +125,13 @@ export class ArchitectureAutoIndexScheduler {
     state.timer.unref?.();
   }
 
+  private exceedsFullRescanRatio(projectId: number, state: ProjectState): boolean {
+    const indexedFiles = this.opts.indexedFilesOf(projectId);
+    if (!Number.isFinite(indexedFiles) || indexedFiles <= 0) return false;
+    const threshold = Math.max(1, Math.ceil(indexedFiles * FULL_RESCAN_FILE_RATIO));
+    return state.files.size > threshold;
+  }
+
   private flush(projectId: number): void {
     const state = this.states.get(projectId);
     if (!state) return;
@@ -132,7 +139,7 @@ export class ArchitectureAutoIndexScheduler {
     if (this.closed || state.degradedReason || state.inflightStartedAt !== null) return;
     if (state.files.size === 0 && !state.fullRescan) return;
     const files = [...state.files.keys()];
-    const fullRescan = state.fullRescan;
+    const fullRescan = state.fullRescan || this.exceedsFullRescanRatio(projectId, state);
     const startedAt = Date.now();
     let accepted: boolean | 'done' = false;
     try {

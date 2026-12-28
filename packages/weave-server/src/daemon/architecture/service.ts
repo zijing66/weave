@@ -14,7 +14,13 @@ import {
   resolveArchitectureCachePaths,
   type ArchitectureCachePaths,
 } from './paths.js';
-import { openArchitectureDatabase, openArchitectureReadDatabase } from './persistence/database.js';
+import {
+  ARCHITECTURE_WAL_TRIM_BYTES,
+  architectureWalBytes,
+  openArchitectureDatabase,
+  openArchitectureReadDatabase,
+  trimArchitectureWal,
+} from './persistence/database.js';
 import { ArchitectureAnalysisCache } from './persistence/analysis-cache.js';
 import { ArchitectureSnapshotStore, type SnapshotRow } from './persistence/snapshot-store.js';
 import { queryEvidence, searchSymbols } from './persistence/query.js';
@@ -153,6 +159,7 @@ export class ArchitectureService {
     });
     this.autoIndex = new ArchitectureAutoIndexScheduler({
       config: () => this.settings().autoIndex ?? { enabled: true, delayMs: 3000 },
+      indexedFilesOf: (projectId) => this.indexedFilesOf(projectId),
       onFlush: (projectId, changedFiles, startedAt, fullRescan) =>
         this.onAutoIndexFlush(projectId, changedFiles, startedAt, fullRescan),
     });
@@ -194,12 +201,36 @@ export class ArchitectureService {
     return this.deps.getSettings?.() ?? readDaemonSettingsSync().architecture ?? DEFAULT_ARCHITECTURE_SETTINGS;
   }
 
+  private indexedFilesOf(projectId: number): number {
+    const active = this.entries.get(projectId)?.store.activeSnapshot('baseline');
+    if (!active?.stats_json) return 0;
+    try {
+      const stats = JSON.parse(active.stats_json) as { filesDiscovered?: unknown };
+      return typeof stats.filesDiscovered === 'number' && Number.isFinite(stats.filesDiscovered)
+        ? Math.max(0, Math.floor(stats.filesDiscovered))
+        : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   private async runQueryJob<T>(job: ArchitectureQueryJob): Promise<T | null> {
     try {
       return await this.queryPool.run<T>(job);
     } catch {
       return null;
     }
+  }
+
+  private async trimWalIfNeeded(dbPath: string): Promise<void> {
+    if (architectureWalBytes(dbPath) < ARCHITECTURE_WAL_TRIM_BYTES) return;
+    const remote = await this.runQueryJob<{ trimmed: boolean }>({
+      kind: 'wal-trim',
+      dbPath,
+      projectId: 0,
+      projectRoot: '',
+    });
+    if (remote === null) trimArchitectureWal(dbPath);
   }
 
   private isEnabled(): boolean {
@@ -231,6 +262,7 @@ export class ArchitectureService {
     } catch {
       throw new ArchitectureError('cache-unwritable', 503, 'Architecture cache directory is not writable');
     }
+    await this.trimWalIfNeeded(paths.dbPath);
     let opened = openArchitectureDatabase(paths.dbPath);
     let store = new ArchitectureSnapshotStore(opened.db);
     const baseline = store.getWorkspace('baseline');
@@ -1360,6 +1392,7 @@ export class ArchitectureService {
     const probed = await Promise.all(
       targets.map(async ({ project, paths }) => {
         try {
+          await this.trimWalIfNeeded(paths.dbPath);
           const remote = await this.runQueryJob<{ interrupted: boolean }>({
             kind: 'recover-probe',
             dbPath: paths.dbPath,
