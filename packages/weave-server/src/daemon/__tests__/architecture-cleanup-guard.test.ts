@@ -86,7 +86,7 @@ describe('architecture cleanup guard', () => {
     for (const level of ANALYSIS_LEVELS) {
       expect(schemaSource).toContain(`'${level}'`);
     }
-    expect(ARCHITECTURE_SCHEMA_VERSION).toBe(12);
+    expect(ARCHITECTURE_SCHEMA_VERSION).toBe(13);
 
     const dir = mkdtempSync(path.join(tmpdir(), 'wai-schema-v7-'));
     try {
@@ -132,7 +132,7 @@ describe('architecture cleanup guard', () => {
       const opened = openArchitectureDatabase(dbPath);
       try {
         const version = opened.db.prepare('PRAGMA user_version').get() as { user_version: number };
-        expect(version.user_version).toBe(12);
+        expect(version.user_version).toBe(13);
         const columns = opened.db.prepare('PRAGMA table_info(symbols)').all() as Array<{ name: string }>;
         expect(columns.map((c) => c.name)).toEqual(
           expect.arrayContaining(['parent_symbol_key', 'exported', 'metadata_json']),

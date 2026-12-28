@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 12;
+export const ARCHITECTURE_SCHEMA_VERSION = 13;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -597,6 +597,17 @@ DROP INDEX IF EXISTS idx_symbols_file;
 CREATE INDEX idx_symbols_file ON symbols(snapshot_id, file_path, start_line, stable_symbol_key);
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V13 = `
+DROP TABLE IF EXISTS analysis_cache;
+DROP TRIGGER IF EXISTS trg_symbols_fts_update;
+CREATE TRIGGER trg_symbols_fts_update
+AFTER UPDATE OF stable_symbol_key, file_path, name, qualified_name ON symbols BEGIN
+  DELETE FROM symbols_fts WHERE rowid = OLD.rowid;
+  INSERT INTO symbols_fts(rowid, snapshot_id, stable_symbol_key, file_path, name, qualified_name)
+  VALUES (NEW.rowid, NEW.snapshot_id, NEW.stable_symbol_key, NEW.file_path, NEW.name, NEW.qualified_name);
+END;
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -621,6 +632,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 10) db.exec(ARCHITECTURE_SCHEMA_SQL_V10);
     if (version < 11) db.exec(ARCHITECTURE_SCHEMA_SQL_V11);
     if (version < 12) db.exec(ARCHITECTURE_SCHEMA_SQL_V12);
+    if (version < 13) db.exec(ARCHITECTURE_SCHEMA_SQL_V13);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

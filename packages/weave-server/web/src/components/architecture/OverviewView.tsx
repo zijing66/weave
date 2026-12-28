@@ -612,7 +612,7 @@ export function OverviewView({
             <span>peak RSS: {(status.index.stats.peakRssBytes / 1048576).toFixed(1)} MB</span>
             <span>files: {formatMetricValue(status.index.stats.filesDiscovered)}/{formatMetricValue(status.index.stats.filesIndexed)}</span>
             <span>limit: {formatMetricValue(status.limits.maxIndexFiles)} files / {formatMetricValue(status.limits.maxIndexFileBytes)} bytes</span>
-            <span className="break-all">cache: {status.cache.path} ({formatMetricValue(status.cache.dbBytes)} B)</span>
+            <span className="break-all">cache: {status.cache.path} ({formatMetricValue(status.cache.dbBytes + (status.cache.cacheDbBytes ?? 0))} B)</span>
             <span>analysis cache: {formatMetricValue(status.cache.analysisCacheBytes)} / {formatMetricValue(status.cache.analysisCacheMaxBytes)}</span>
           </div>
           {status.index.degradedReasons.length > 0 && (

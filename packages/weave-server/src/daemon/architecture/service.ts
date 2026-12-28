@@ -16,7 +16,11 @@ import {
 } from './paths.js';
 import {
   ARCHITECTURE_WAL_TRIM_BYTES,
+  architectureNeedsReclaim,
+  architectureNeedsVacuumMode,
   architectureWalBytes,
+  needsArchitectureVacuumMigration,
+  openArchitectureCacheDatabase,
   openArchitectureDatabase,
   openArchitectureReadDatabase,
   trimArchitectureWal,
@@ -113,6 +117,7 @@ export interface ProjectEntry {
   root: string;
   db: DatabaseSync;
   dbPath: string;
+  cacheDb: DatabaseSync;
   paths: ArchitectureCachePaths;
   store: ArchitectureSnapshotStore;
   cache: ArchitectureAnalysisCache;
@@ -136,6 +141,8 @@ export class ArchitectureService {
   private readonly autoIndex: ArchitectureAutoIndexScheduler;
   private readonly watchers = new Map<number, WatcherState>();
   private readonly autoIndexBuildStarted = new Map<string, number>();
+  private readonly maintenanceInflight = new Set<number>();
+  private readonly maintenanceAttemptAt = new Map<number, number>();
   private readonly staleInflight = new Map<string, Promise<boolean>>();
   private readonly dirtyPending = new Set<number>();
   private readonly buildPool = new ArchitectureBuildPool();
@@ -282,12 +289,14 @@ export class ArchitectureService {
     store.ensureBaselineWorkspace(projectId, path.resolve(project.path).split(path.sep).join('/'));
     reconcileProjectWorkspaces(opened.db, projectId, project.path, this.deps.hooksDir);
     const knowledge = new KnowledgeService(project.path, projectId);
-    const cache = new ArchitectureAnalysisCache(opened.db);
+    const cacheOpened = openArchitectureCacheDatabase(paths.cachePath);
+    const cache = new ArchitectureAnalysisCache(cacheOpened.db);
     const entry: ProjectEntry = {
       projectId,
       root: project.path,
       db: opened.db,
       dbPath: opened.dbPath,
+      cacheDb: cacheOpened.db,
       paths,
       store,
       cache,
@@ -297,6 +306,7 @@ export class ArchitectureService {
       knowledge,
       semanticReview: new SemanticReviewManager({
         db: opened.db,
+        cacheDb: cacheOpened.db,
         knowledge,
         projectId,
         projectRoot: project.path,
@@ -314,6 +324,7 @@ export class ArchitectureService {
     };
     this.entries.set(projectId, entry);
     this.ensureWatcher(project, entry);
+    this.scheduleStorageMaintenance(entry);
     return { project, entry };
   }
 
@@ -328,11 +339,43 @@ export class ArchitectureService {
     entry.wsLocks.clear();
     entry.lock.release();
     try {
+      entry.cacheDb.close();
+    } catch {
+      /* closed */
+    }
+    try {
       entry.db.close();
     } catch {
       /* closed */
     }
     this.entries.delete(entry.projectId);
+  }
+
+  private scheduleStorageMaintenance(entry: ProjectEntry): void {
+    if (this.closed || this.entries.get(entry.projectId) !== entry) return;
+    if (entry.inflight || entry.wsInflight.size > 0) return;
+    if (
+      !needsArchitectureVacuumMigration(entry.db) &&
+      !architectureNeedsReclaim(entry.db) &&
+      !architectureNeedsVacuumMode(entry.cacheDb) &&
+      !architectureNeedsReclaim(entry.cacheDb)
+    )
+      return;
+    if (this.maintenanceInflight.has(entry.projectId)) return;
+    const now = Date.now();
+    if (now - (this.maintenanceAttemptAt.get(entry.projectId) ?? 0) < 30_000) return;
+    this.maintenanceAttemptAt.set(entry.projectId, now);
+    this.maintenanceInflight.add(entry.projectId);
+    void this.runQueryJob({
+      kind: 'storage-maintenance',
+      dbPath: entry.dbPath,
+      projectId: entry.projectId,
+      projectRoot: entry.root,
+    })
+      .catch(() => null)
+      .finally(() => {
+        this.maintenanceInflight.delete(entry.projectId);
+      });
   }
 
   private emitInvalidate(projectPath: string, progress = false): void {
@@ -445,6 +488,7 @@ export class ArchitectureService {
     const progress = { stage: 'discover', processed: 0, total: 0, startedAt: Date.now(), lastEmitAt: 0 };
     const job: ArchitectureBuildJob = {
       dbPath: entry.dbPath,
+      cachePath: entry.paths.cachePath,
       projectId: project.id,
       projectRoot: workspaceRoot,
       workspaceId,
@@ -496,6 +540,7 @@ export class ArchitectureService {
           entry.wsInflight.delete(workspaceId);
         }
         lock.release();
+        this.scheduleStorageMaintenance(entry);
         if (
           workspaceId === 'baseline' &&
           entry.providerReloadPending &&

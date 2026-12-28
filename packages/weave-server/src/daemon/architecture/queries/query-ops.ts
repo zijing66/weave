@@ -387,13 +387,16 @@ export class QueryOps {
         : latest?.status === 'failed'
           ? 'failed'
           : 'empty';
-    const dbBytes = ['', '-wal', '-shm'].reduce((sum, suffix) => {
-      try {
-        return sum + (existsSync(entry.dbPath + suffix) ? statSync(entry.dbPath + suffix).size : 0);
-      } catch {
-        return sum;
-      }
-    }, 0);
+    const fileBytes = (base: string): number =>
+      ['', '-wal', '-shm'].reduce((sum, suffix) => {
+        try {
+          return sum + (existsSync(base + suffix) ? statSync(base + suffix).size : 0);
+        } catch {
+          return sum;
+        }
+      }, 0);
+    const dbBytes = fileBytes(entry.dbPath);
+    const cacheDbBytes = fileBytes(entry.paths.cachePath);
     const warnings = architectureLocationWarnings(project.path, entry.paths);
     const discovery = await discoverProviders(this.ctx.settings().providers);
     const cacheSnapshotId = active?.snapshot_id ?? latest?.storage_snapshot_id ?? latest?.snapshot_id ?? null;
@@ -429,6 +432,7 @@ export class QueryOps {
         location: entry.paths.location,
         path: entry.paths.location === 'project' ? '.weave/architecture/cache' : `<cache>/architecture/${projectId}`,
         dbBytes,
+        cacheDbBytes,
         analysisCacheBytes,
         analysisCacheMaxBytes: this.ctx.settings().cache.analysisMaxBytes,
       },

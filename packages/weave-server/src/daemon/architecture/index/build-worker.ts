@@ -1,11 +1,13 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { ArchitectureSettings } from '../../settings/schema.js';
-import { openArchitectureDatabase, type ArchitectureDatabase } from '../persistence/database.js';
+import { openArchitectureCacheDatabase, openArchitectureDatabase, type ArchitectureDatabase } from '../persistence/database.js';
+import { ArchitectureAnalysisCache } from '../persistence/analysis-cache.js';
 import { resetDiscoveryCache } from '../providers/discovery.js';
 import { buildArchitectureSnapshot, type PipelineResult } from './pipeline.js';
 
 export interface ArchitectureBuildJob {
   dbPath: string;
+  cachePath: string;
   projectId: number;
   projectRoot: string;
   workspaceId: string;
@@ -264,10 +266,12 @@ if (!isMainThread && (workerData as { architectureBuildWorker?: boolean } | unde
     const controller = new AbortController();
     controllers.set(id, controller);
     let database: ArchitectureDatabase | null = null;
+    let cacheDatabase: ArchitectureDatabase | null = null;
     let response: BuildWorkerResponse;
     try {
       if (job.resetDiscovery) resetDiscoveryCache();
       database = openArchitectureDatabase(job.dbPath);
+      cacheDatabase = openArchitectureCacheDatabase(job.cachePath);
       const result = await buildArchitectureSnapshot(database.db, {
         projectId: job.projectId,
         projectRoot: job.projectRoot,
@@ -278,6 +282,7 @@ if (!isMainThread && (workerData as { architectureBuildWorker?: boolean } | unde
         changedFiles: job.changedFiles,
         refreshDiscovery: job.refreshDiscovery,
         signal: controller.signal,
+        cache: new ArchitectureAnalysisCache(cacheDatabase.db),
         onProgress: (progress) => post({ type: 'progress', id, progress }),
       });
       response = { type: 'result', id, result };
@@ -285,6 +290,7 @@ if (!isMainThread && (workerData as { architectureBuildWorker?: boolean } | unde
       response = { type: 'error', id, error: err instanceof Error ? err.message : String(err) };
     } finally {
       controllers.delete(id);
+      cacheDatabase?.close();
       database?.close();
     }
     post(response);

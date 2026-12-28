@@ -127,11 +127,12 @@ async function dirtyStatusPaths(root: string, statusOut: string): Promise<string
       if (orig) paths.add(orig);
     }
   }
-  const rows: string[] = [];
-  for (const rel of [...paths].sort()) {
-    const st = await stat(path.join(root, rel)).catch(() => null);
-    rows.push(st && st.isFile() ? `${rel}:${st.mtimeMs}:${st.size}` : `${rel}:missing`);
-  }
+  const rows = await Promise.all(
+    [...paths].sort().map(async (rel) => {
+      const st = await stat(path.join(root, rel)).catch(() => null);
+      return st && st.isFile() ? `${rel}:${st.mtimeMs}:${st.size}` : `${rel}:missing`;
+    }),
+  );
   return rows.join('\n');
 }
 

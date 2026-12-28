@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { openDatabase } from '../../db/db.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { ArchitectureService } from '../architecture/service.js';
-import { openArchitectureDatabase } from '../architecture/persistence/database.js';
+import { openArchitectureCacheDatabase, openArchitectureDatabase } from '../architecture/persistence/database.js';
 import { ArchitectureSnapshotStore } from '../architecture/persistence/snapshot-store.js';
 import { ArchitectureAnalysisCache } from '../architecture/persistence/analysis-cache.js';
 import { handleArchitectureRoutes } from '../routes/architecture/index.js';
@@ -91,7 +91,7 @@ describe('architecture settings and persistence', () => {
       const dbPath = path.join(root, 'architecture.sqlite');
       const first = openArchitectureDatabase(dbPath);
       const version = first.db.prepare('PRAGMA user_version').get() as { user_version: number };
-      expect(version.user_version).toBe(12);
+      expect(version.user_version).toBe(13);
       const tables = first.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as { name: string }[];
@@ -168,7 +168,7 @@ describe('architecture settings and persistence', () => {
 
   it('prunes analysis cache by LRU capacity', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'wai-cache-'));
-    const opened = openArchitectureDatabase(path.join(root, 'architecture.sqlite'));
+    const opened = openArchitectureCacheDatabase(path.join(root, 'analysis-cache.sqlite'));
     try {
       const cache = new ArchitectureAnalysisCache(opened.db);
       for (const id of ['a', 'b', 'c']) {

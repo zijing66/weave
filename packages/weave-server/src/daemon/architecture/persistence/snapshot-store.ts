@@ -979,24 +979,50 @@ export class ArchitectureSnapshotStore {
     return published;
   }
 
+  private deleteSnapshotData(snapshotId: string): void {
+    for (const table of [
+      'snapshot_files',
+      'symbols',
+      'symbol_sources',
+      'edges',
+      'evidence',
+      'edge_evidence',
+      'unresolved_refs',
+      'definition_deltas',
+      'workspace_changes',
+      'graph_projections',
+    ]) {
+      this.prep(`DELETE FROM ${table} WHERE snapshot_id = ?`).run(snapshotId);
+    }
+  }
+
   fail(snapshotId: string, reason: string): boolean {
     const now = new Date().toISOString();
-    const res = this.prep(
-        `UPDATE index_snapshots SET status = 'failed', failure_reason = ?, completed_at = ?
-         WHERE snapshot_id = ? AND status = 'building'`,
-      )
-      .run(reason.slice(0, 500), now, snapshotId);
-    return Number(res.changes) > 0;
+    return this.transaction(() => {
+      const res = this.prep(
+          `UPDATE index_snapshots SET status = 'failed', failure_reason = ?, completed_at = ?
+           WHERE snapshot_id = ? AND status = 'building'`,
+        )
+        .run(reason.slice(0, 500), now, snapshotId);
+      if (Number(res.changes) > 0) this.deleteSnapshotData(snapshotId);
+      return Number(res.changes) > 0;
+    });
   }
 
   recoverOnBoot(): number {
     const now = new Date().toISOString();
-    const res = this.prep(
-        `UPDATE index_snapshots SET status = 'failed', failure_reason = 'daemon-restart', completed_at = ?
-         WHERE status = 'building'`,
-      )
-      .run(now);
-    return Number(res.changes);
+    return this.transaction(() => {
+      const building = this.prep("SELECT snapshot_id FROM index_snapshots WHERE status = 'building'").all() as Array<{
+        snapshot_id: string;
+      }>;
+      for (const row of building) this.deleteSnapshotData(row.snapshot_id);
+      const res = this.prep(
+          `UPDATE index_snapshots SET status = 'failed', failure_reason = 'daemon-restart', completed_at = ?
+           WHERE status = 'building'`,
+        )
+        .run(now);
+      return Number(res.changes);
+    });
   }
 
   withDataSnapshot(row: SnapshotRow): SnapshotRow {

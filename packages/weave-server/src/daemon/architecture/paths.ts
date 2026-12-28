@@ -8,6 +8,7 @@ export interface ArchitectureCachePaths {
   location: 'project' | 'global';
   dir: string;
   dbPath: string;
+  cachePath: string;
 }
 
 export function resolveArchitectureCachePaths(
@@ -20,7 +21,12 @@ export function resolveArchitectureCachePaths(
     location === 'global'
       ? getArchitectureProjectCacheDir(projectId)
       : path.join(projectRoot, '.weave', 'architecture', 'cache');
-  return { location, dir, dbPath: path.join(dir, 'architecture.sqlite') };
+  return {
+    location,
+    dir,
+    dbPath: path.join(dir, 'architecture.sqlite'),
+    cachePath: path.join(dir, 'analysis-cache.sqlite'),
+  };
 }
 
 export function isUncPath(p: string): boolean {

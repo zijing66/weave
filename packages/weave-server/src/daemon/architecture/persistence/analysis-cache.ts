@@ -68,6 +68,10 @@ export class ArchitectureAnalysisCache {
     this.db.prepare('UPDATE analysis_cache SET pinned = ? WHERE cache_key = ?').run(pinned ? 1 : 0, cacheKey);
   }
 
+  clearPinned(): void {
+    this.db.prepare('UPDATE analysis_cache SET pinned = 0 WHERE pinned <> 0').run();
+  }
+
   set(cacheKey: string, meta: {
     contentHash: string;
     providerId: string;

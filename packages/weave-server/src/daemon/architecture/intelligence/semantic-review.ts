@@ -32,6 +32,7 @@ export interface SemanticReviewTargets {
 
 export interface SemanticReviewManagerDeps {
   db: DatabaseSync;
+  cacheDb: DatabaseSync;
   knowledge: KnowledgeService;
   projectId: number;
   projectRoot: string;
@@ -442,7 +443,7 @@ export class SemanticReviewManager {
              WHERE job_id = ? AND status = 'running'`,
           )
           .run(JSON.stringify(cached.proposalIds), now, jobId);
-        this.deps.db
+        this.deps.cacheDb
           .prepare('UPDATE analysis_cache SET last_used_at = ? WHERE cache_key = ?')
           .run(now, row.cache_key);
         this.deps.emitInvalidate();
@@ -595,7 +596,7 @@ export class SemanticReviewManager {
   }
 
   private readCache(cacheKey: string, ttlMs: number): { proposalIds: string[] } | null {
-    const row = this.deps.db
+    const row = this.deps.cacheDb
       .prepare('SELECT payload_json, created_at FROM analysis_cache WHERE cache_key = ?')
       .get(cacheKey) as { payload_json?: string; created_at?: string } | undefined;
     if (!row?.payload_json) return null;
@@ -613,7 +614,7 @@ export class SemanticReviewManager {
     const configHash = sha256(row.prompt_version);
     const payload = JSON.stringify({ proposalIds, evidenceRefs: [] });
     try {
-      this.deps.db
+      this.deps.cacheDb
         .prepare(
           `INSERT INTO analysis_cache
              (cache_key, content_hash, provider_id, provider_version, config_hash, language, payload_json, payload_bytes, created_at, last_used_at)

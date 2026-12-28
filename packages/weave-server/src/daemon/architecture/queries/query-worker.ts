@@ -1,6 +1,7 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { ArchitectureContract, ArchitectureModule, ArchitectureRule } from '@weavecode/core';
-import { openArchitectureReadDatabase, trimArchitectureWal } from '../persistence/database.js';
+import path from 'node:path';
+import { maintainArchitectureStorage, openArchitectureReadDatabase, trimArchitectureWal } from '../persistence/database.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
   listSnapshotEdges,
@@ -168,6 +169,9 @@ export type ArchitectureQueryJob =
     })
   | (QueryJobBase & {
       kind: 'wal-trim';
+    })
+  | (QueryJobBase & {
+      kind: 'storage-maintenance';
     });
 
 interface QueryWorkerRequest {
@@ -210,6 +214,7 @@ function queryPriorityOf(kind: ArchitectureQueryJob['kind']): QueryPriority {
     case 'graph-expand':
     case 'graph-patch':
     case 'wal-trim':
+    case 'storage-maintenance':
       return 'heavy';
     default:
       return 'fast';
@@ -398,6 +403,9 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
       trimArchitectureWal(job.dbPath);
       return { trimmed: true };
     }
+    if (job.kind === 'storage-maintenance') {
+      return maintainArchitectureStorage(job.dbPath);
+    }
     const database = openArchitectureReadDatabase(job.dbPath);
     try {
       const db = database.db;
@@ -484,10 +492,20 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
         case 'graph-patch':
           return buildGraphPatch(db, job.snapshotId, job.modules, { ...job.opts, readOnly: true });
         case 'status-cache': {
-          const meta = db
-            .prepare("SELECT value FROM architecture_meta WHERE key = 'analysis_cache_bytes'")
-            .get() as { value?: string } | undefined;
-          const analysisCacheBytes = meta?.value === undefined ? null : Number(meta.value);
+          let analysisCacheBytes: number | null = null;
+          try {
+            const cacheDb = openArchitectureReadDatabase(path.join(path.dirname(job.dbPath), 'analysis-cache.sqlite'));
+            try {
+              const meta = cacheDb.db
+                .prepare("SELECT value FROM architecture_meta WHERE key = 'analysis_cache_bytes'")
+                .get() as { value?: string } | undefined;
+              analysisCacheBytes = meta?.value === undefined ? null : Number(meta.value);
+            } finally {
+              cacheDb.close();
+            }
+          } catch {
+            analysisCacheBytes = null;
+          }
           const languages = job.snapshotId
             ? (
                 db

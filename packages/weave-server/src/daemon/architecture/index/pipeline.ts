@@ -7,6 +7,7 @@ import { buildPackageGraph } from '../baseline/package-graph.js';
 import { createWorkspaceReader } from '../baseline/scan-files.js';
 import type { ArchitectureSettings } from '../../settings/schema.js';
 import { ArchitectureAnalysisCache, analysisCacheKey } from '../persistence/analysis-cache.js';
+import { openArchitectureCacheDatabase } from '../persistence/database.js';
 import {
   ArchitectureSnapshotStore,
   type ProviderWriteMeta,
@@ -41,6 +42,7 @@ export interface PipelineOptions {
   signal?: AbortSignal;
   writer?: WriteQueue;
   providerPool?: ProviderPool;
+  cache?: ArchitectureAnalysisCache;
   onProgress?: (progress: { stage: string; processed: number; total: number }) => void;
 }
 
@@ -115,7 +117,9 @@ export async function buildArchitectureSnapshot(
   const startedAt = Date.now();
   const workspaceId = opts.workspaceId ?? 'baseline';
   const store = new ArchitectureSnapshotStore(db);
-  const cache = new ArchitectureAnalysisCache(db);
+  const ownedCache = opts.cache ? null : openArchitectureCacheDatabase(':memory:');
+  const cache = opts.cache ?? new ArchitectureAnalysisCache(ownedCache!.db);
+  cache.clearPinned();
   const writer = opts.writer ?? new WriteQueue();
   const pinnedCacheKeys = new Set<string>();
   if (workspaceId === 'baseline') {
@@ -926,6 +930,7 @@ export async function buildArchitectureSnapshot(
         })
         .catch(() => undefined);
     }
+    ownedCache?.close();
     if (releaseRuntime) releaseRuntime();
     else await runtime?.close().catch(() => undefined);
     if (bulkWal) {

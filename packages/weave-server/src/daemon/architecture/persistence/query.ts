@@ -117,7 +117,7 @@ export function searchSymbols(
   const clauses: string[] = [];
   const args: Array<string | number> = [];
   if (useFts) {
-    clauses.push('symbols_fts.snapshot_id = ?', 'symbols_fts MATCH ?');
+    clauses.push('s.snapshot_id = ?', 'symbols_fts MATCH ?');
     args.push(snapshotId, `{name qualified_name} : "${params.query}"`);
   } else {
     clauses.push('snapshot_id = ?', '(name LIKE ? OR qualified_name LIKE ?)');
