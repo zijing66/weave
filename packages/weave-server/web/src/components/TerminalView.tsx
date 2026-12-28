@@ -6,7 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, Keyboard } from 'lucide-react';
 import { TerminalClient, keepScrolledOff, type TerminalFrame } from '@/lib/terminal';
-import { useFontScale } from '@/lib/font-scale';
+import { cssPx, useFontScale } from '@/lib/font-scale';
 import { useUiMode } from '@/lib/ui-mode';
 
 /**
@@ -37,6 +37,21 @@ const baseTermFontPx = (scale: number): number => Math.max(8, Math.round(12 * (s
  *  取 64ms；上限防连续快流饿死。交互回显多在 64ms 内成帧，体感无延迟。 */
 const COALESCE_MS = 64;
 const COALESCE_MAX_MS = 250;
+
+const KEY_BTN_SIZE = 28;
+const KEY_BTN_MARGIN = 4;
+const KEY_BTN_DEFAULT = { left: 12, bottom: 12 };
+
+function clampKeyPos(pos: { left: number; bottom: number }, container: HTMLElement | null) {
+  if (!container) return pos;
+  const rect = container.getBoundingClientRect();
+  const maxLeft = Math.max(KEY_BTN_MARGIN, cssPx(rect.width) - KEY_BTN_SIZE - KEY_BTN_MARGIN);
+  const maxBottom = Math.max(KEY_BTN_MARGIN, cssPx(rect.height) - KEY_BTN_SIZE - KEY_BTN_MARGIN);
+  return {
+    left: Math.min(Math.max(KEY_BTN_MARGIN, pos.left), maxLeft),
+    bottom: Math.min(Math.max(KEY_BTN_MARGIN, pos.bottom), maxBottom),
+  };
+}
 
 /** 移动端快捷键面板（软键盘出不了的键）：字节序列 = 物理键盘经 xterm 按同一键会发出的那一份。 */
 const KEY_PAD: Array<{ label: string; data: string }> = [
@@ -105,6 +120,35 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
   const fontScale = useFontScale();
   const [showKeys, setShowKeys] = useState(false);
   const sendKey = (data: string): void => clientRef.current?.stdin(data);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [keyPos, setKeyPos] = useState({ ...KEY_BTN_DEFAULT });
+  const keyDragRef = useRef<{
+    startX: number;
+    startY: number;
+    origLeft: number;
+    origBottom: number;
+    moved: boolean;
+    pointerId: number;
+  } | null>(null);
+  const keyMovedClickRef = useRef(false);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const clamp = (): void => {
+      setKeyPos((p) => {
+        const next = clampKeyPos(p, el);
+        return next.left === p.left && next.bottom === p.bottom ? p : next;
+      });
+    };
+    const ro = new ResizeObserver(clamp);
+    ro.observe(el);
+    window.addEventListener('resize', clamp);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', clamp);
+    };
+  }, []);
 
   // 界面缩放变化：字号跟 dashboard 同步重设，PTY 几何跟着重 fit（列行数随
   // 字号重算——缩放不是纯视觉放大，宿主拿到的 cols/rows 与屏上所见一致）。
@@ -122,6 +166,8 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
   useEffect(() => {
     setStatus('connecting');
     setLease('pending');
+    setKeyPos({ ...KEY_BTN_DEFAULT });
+    setShowKeys(false);
     initialSentRef.current = false;
     const term = new Terminal({
       fontFamily: "'Weave Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace",
@@ -439,12 +485,12 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
           </span>
         )}
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div ref={viewportRef} className="relative min-h-0 flex-1">
         <div ref={holder} className="h-full overflow-hidden bg-black/90 p-1" />
         {coarse && interactive && status === 'live' && lease === 'granted' && (
           <>
             {showKeys && (
-              <div className="absolute inset-x-2 bottom-12 flex flex-wrap gap-1 rounded-lg border border-edge/[0.16] bg-neutral-900/95 p-1.5 shadow-mac">
+              <div className="absolute inset-x-2 bottom-12 z-10 flex flex-wrap gap-1 rounded-lg border border-edge/[0.16] bg-neutral-900/95 p-1.5 shadow-mac">
                 {KEY_PAD.map((k) => (
                   <button
                     key={k.label}
@@ -461,8 +507,73 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
               type="button"
               aria-label="快捷键"
               aria-expanded={showKeys}
-              onClick={() => setShowKeys((v) => !v)}
-              className="absolute left-3 bottom-3 flex size-7 items-center justify-center rounded-full border border-edge/[0.16] bg-neutral-900/90 text-neutral-300 shadow-mac transition-colors hover:border-edge/[0.3] hover:text-neutral-100"
+              style={{ left: keyPos.left, bottom: keyPos.bottom }}
+              onPointerDown={(e) => {
+                if (keyDragRef.current) return;
+                keyDragRef.current = {
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origLeft: keyPos.left,
+                  origBottom: keyPos.bottom,
+                  moved: false,
+                  pointerId: e.pointerId,
+                };
+              }}
+              onPointerMove={(e) => {
+                const d = keyDragRef.current;
+                if (!d || d.pointerId !== e.pointerId) return;
+                const dx = e.clientX - d.startX;
+                const dy = e.clientY - d.startY;
+                if (!d.moved && Math.hypot(dx, dy) < 5) return;
+                if (!d.moved) {
+                  d.moved = true;
+                  try {
+                    e.currentTarget.setPointerCapture(d.pointerId);
+                  } catch {
+                    /* 指针已走 */
+                  }
+                }
+                setKeyPos(
+                  clampKeyPos(
+                    { left: d.origLeft + cssPx(dx), bottom: d.origBottom - cssPx(dy) },
+                    viewportRef.current,
+                  ),
+                );
+              }}
+              onPointerUp={(e) => {
+                const d = keyDragRef.current;
+                if (!d || d.pointerId !== e.pointerId) return;
+                keyDragRef.current = null;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  /* 已释放 */
+                }
+                if (d.moved) {
+                  keyMovedClickRef.current = true;
+                  setShowKeys(false);
+                  e.preventDefault();
+                }
+              }}
+              onPointerCancel={(e) => {
+                const d = keyDragRef.current;
+                if (!d || d.pointerId !== e.pointerId) return;
+                keyDragRef.current = null;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  /* 已释放 */
+                }
+                if (d.moved) keyMovedClickRef.current = true;
+              }}
+              onClick={() => {
+                if (keyMovedClickRef.current) {
+                  keyMovedClickRef.current = false;
+                  return;
+                }
+                setShowKeys((v) => !v);
+              }}
+              className="absolute z-20 flex size-7 cursor-move touch-none select-none items-center justify-center rounded-full border border-edge/[0.16] bg-neutral-900/90 text-neutral-300 shadow-mac transition-colors hover:border-edge/[0.3] hover:text-neutral-100"
             >
               <Keyboard className="h-4 w-4" />
             </button>
