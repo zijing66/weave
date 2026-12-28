@@ -198,6 +198,8 @@ export const messageApi = {
       text: string;
       attachments?: string[];
       forceTerminal?: boolean;
+      /** 用户点发送的时刻；排队串行时保住原点击时间。 */
+      sentAt?: string;
       /** 来自 MCP App 卡片提交时的实例 id（服务端据此拒绝已封口的旧实例重复提交）。 */
       widgetCallId?: string;
     },

@@ -646,6 +646,88 @@ describe('MessageDeliverer 裁决表', () => {
     expect(readPromptbox(hooksDir, TOKEN)).toHaveLength(5);
   });
 
+  it('并发直投：后到的那条不能越过前一条打终端，只能排队等回执后续发', async () => {
+    db.prepare('UPDATE sessions SET title = ? WHERE session_id = ?').run('msg-target', SESSION_ID);
+    const sent: string[] = [];
+    const noNative: MessagingSurface = {
+      harness: 'codex',
+      discovery: true,
+      prompt: null,
+      queuedPrompt: null,
+      promptInbox: null,
+      inject: null,
+      headless: null,
+      idleSignals: [],
+    };
+    const panes = [{ id: 'p1', title: 'msg-target', cwd: PROJECT_PATH }];
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        surfaceFor: () => noNative,
+        flushGapMs: 0,
+        terminal: {
+          available: () => true,
+          listPanes: async () => panes,
+          sendText: async (_paneId, text) => {
+            sent.push(text);
+          },
+          sendKeys: vi.fn(),
+          closePane: vi.fn(),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop', 'codex');
+    const [first, second] = await Promise.all([
+      deliverer.send({ toSessionId: SESSION_ID, text: 'first', mode: 'prompt', fromKind: 'dashboard', oneWay: true }),
+      deliverer.send({ toSessionId: SESSION_ID, text: 'second', mode: 'prompt', fromKind: 'dashboard', oneWay: true }),
+    ]);
+    expect(first.status).toBe('delivering');
+    expect(second.status).toBe('pending');
+    await vi.waitFor(() => expect(sent).toEqual(['first']));
+    expect(readPromptbox(hooksDir, TOKEN).map((e) => e.text)).toEqual(['second']);
+
+    deliverer.onSessionPrompt(SESSION_ID, 'first');
+    await vi.waitFor(() => expect(sent).toEqual(['first', 'second']));
+    expect(readPromptbox(hooksDir, TOKEN)).toHaveLength(0);
+  });
+
+  it('发送时刻：以入参 at 为准，排队落盘保留原时刻（不被拉起耗时/入队时刻改写）', async () => {
+    const noNative: MessagingSurface = {
+      harness: 'codex',
+      discovery: true,
+      prompt: null,
+      queuedPrompt: null,
+      promptInbox: null,
+      inject: null,
+      headless: null,
+      idleSignals: [],
+    };
+    const deliverer = new MessageDeliverer(
+      makeDeps({
+        surfaceFor: () => noNative,
+        terminal: {
+          available: () => true,
+          listPanes: async () => [],
+          sendText: vi.fn(),
+          sendKeys: vi.fn(),
+          closePane: vi.fn(),
+        },
+      }),
+    );
+    pushEvent(SESSION_ID, 'Stop', 'codex');
+    const at = '2026-01-02T03:04:05.000Z';
+    const result = await deliverer.send({
+      toSessionId: SESSION_ID,
+      text: 'timed',
+      mode: 'prompt',
+      fromKind: 'dashboard',
+      oneWay: true,
+      at,
+    });
+    expect(result.status).toBe('pending');
+    expect(result.message?.at).toBe(at);
+    expect(readPromptbox(hooksDir, TOKEN)[0]?.at).toBe(at);
+  });
+
   it('中继作为子进程启动（非 detached）——三平台同一语义，并随 daemon 退出被回收', async () => {
     const fake = createFakeSpawn();
     const killImpl = vi.fn();

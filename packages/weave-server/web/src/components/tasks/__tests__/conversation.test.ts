@@ -2601,6 +2601,12 @@ describe('withLocalOptimistic（全量刷新保住还没落定的乐观行）', 
     expect(run(prev, rows).map((m) => m.id)).toEqual(['m1', 'local:2']);
   });
 
+  it('③′ 前一条已换成服务端行（已在 prev 里）时，同文案的后一条乐观行仍保留', () => {
+    const first = delivery({ id: 'm1', text: 'hi', at: at(10), status: 'delivering' });
+    const prev = [first, local({ id: 'local:2', at: at(11) })];
+    expect(run(prev, [first]).map((m) => m.id)).toEqual(['m1', 'local:2']);
+  });
+
   it('④ 同文案即让位（POST 在飞的兜底窗口只有 1–2s，误接历史行的代价是行短暂消失，比恒久双行小）', () => {
     const rows = [delivery({ id: 'm-old', text: 'hi', at: at(5), status: 'delivered' })];
     expect(run([local()], rows).map((m) => m.id)).toEqual(['m-old']);

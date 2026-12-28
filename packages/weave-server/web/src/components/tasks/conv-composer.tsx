@@ -136,8 +136,7 @@ export function ConvComposer({
     !capability.prompt ||
     (!draft.trim() && staged.length === 0) ||
     // 附件还在传：此刻发出去等于把它悄悄丢掉
-    staged.some((s) => s.state === 'uploading') ||
-    fb.stateOf(`sendMsg:${sessionId}`) === 'loading';
+    staged.some((s) => s.state === 'uploading');
   return (
     /* Composer：无模式选择（服务端恒 prompt 通道全自动）；发送键旁的箭头
        只选**投递通道**（自动 / 强制终端），不是 inject/headless 那套模式。

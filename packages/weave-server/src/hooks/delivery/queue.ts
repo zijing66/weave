@@ -29,6 +29,7 @@ export function appendQueueEntry(hooksDir: string, token: string, entry: PipeMes
       oneWay: entry.oneWay === true,
       ...(entry.forceTerminal === true ? { forceTerminal: true } : {}),
       ...(entry.attachments && entry.attachments.length > 0 ? { attachments: entry.attachments } : {}),
+      at: entry.at,
     },
   ]);
 }

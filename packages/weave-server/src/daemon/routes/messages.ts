@@ -38,6 +38,8 @@ const SendMessageBody = z.object({
   /** 派单归属校验：目标会话所属项目必须匹配；不匹配 409 project-mismatch。 */
   expectedProjectId: z.number().int().positive().optional(),
   expectedProjectPath: z.string().trim().min(1).optional(),
+  /** 用户点发送的时刻（前端排队串行时保住原点击时间；劣质/未来时刻回落服务端时刻）。 */
+  sentAt: z.string().optional(),
 });
 
 /** prompt 通道可用性：派生单点 = MessageDeliverer.promptChannelOf（投递裁决同口径）。 */
@@ -117,6 +119,13 @@ export async function handleMessageRoutes(
         sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid body' });
         return true;
       }
+      // 发送时刻以请求到达为准：后面可能先自动拉起会话（数秒），不能把排队/展示时间推后
+      const now = Date.now();
+      const clientAt = body.sentAt ? Date.parse(body.sentAt) : NaN;
+      const receivedAt =
+        Number.isFinite(clientAt) && clientAt <= now
+          ? new Date(clientAt).toISOString()
+          : new Date(now).toISOString();
       if (body.widgetCallId && deps.widgetStates?.instance(sessionId, body.widgetCallId)) {
         sendJson(res, 409, { error: 'Widget instance is read-only (already completed)' });
         return true;
@@ -226,6 +235,7 @@ export async function handleMessageRoutes(
         // 手动面 = 单向注入：没有接收方会话，中继载荷带「无需回复」注记
         // （编排域不置 = 双向对话保留）。
         oneWay: true,
+        at: receivedAt,
       });
       if (result.ok) {
         sendJson(res, 201, {

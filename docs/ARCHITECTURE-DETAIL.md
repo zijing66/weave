@@ -252,6 +252,8 @@ claude 专属机制（inbox socket）；其他 harness 的 `PromptInboxSpec` = n
 
 发送键就是一枚（旧的那枚箭头下拉与它记的 localStorage 已删）：路由无 `mode` 入参、恒走 prompt 通道，且**手动面恒带 `forceTerminal: true`**——直投与中继不带发送方名字，宿主也不把它们当用户输入（socket 直投被包成「另一个会话发的」、对方会话可能答给一个随机同伴），人工对话要的是用户权威。**层①-q 宿主队列例外**：codex queue 的投递在宿主眼里就是用户输入（见 4.4a），故手动面也先走它、终端击键回落。
 
+同会话发送串行：`DeliveryQueue.tryStartSend` / `endSend` 同步抢占直投权，并发或前一条还在等回执的后来者一律入 promptbox 排队（不存在两条直投同时打终端）；前端发送走每会话一条 Promise 串行链，发送中不再锁死发送按钮/回车，本地乐观行立即可见且不被同文案服务端行误吞（`withLocalOptimistic` 跳过已在 prev 里的服务端行）。发送时刻以请求到达时刻为准（`sentAt` 随请求带用户点击时刻，未来/坏值回落服务端当前时刻），路由在自动拉起会话之前就算好并随 `SendInput.at` 落到内存行与 promptbox 行（`appendPromptbox` 读侧优先用行内 `at`，不再被入队时刻覆盖）。
+
 ### 4.4 层序随面变
 
 唯一实现 = `MessageDeliverer` 的队列先行 + 两处按 `forceTerminal` 定的层序；调用方不自排。

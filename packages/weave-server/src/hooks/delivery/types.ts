@@ -239,6 +239,9 @@ export interface SendInput {
   forceTerminal?: boolean;
   /** 随附文件（已落盘的上传件）；目标 harness 的 `attach` 面不收该类型即 409。 */
   attachments?: readonly MessageAttachment[];
+  /** 请求到达时刻（路由层在拉起会话之前记下）：排队/展示/回执复核统一用它，
+   *  不让自动拉起耗时把发送时间推后。 */
+  at?: string;
 }
 
 /** send() 返回：ok 由路由映射 200，否则 status 即 HTTP 码（502/503 = 跨机分支

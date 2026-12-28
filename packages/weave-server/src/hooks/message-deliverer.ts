@@ -265,7 +265,7 @@ export class MessageDeliverer implements QueueHost {
 
     const meta: MessageMeta = {
       fromLabel: input.fromKind === 'session' ? `session ${input.fromSessionId ?? 'unknown'}` : input.fromKind,
-      at: new Date().toISOString(),
+      at: input.at ?? new Date().toISOString(),
       mode: channel,
     };
     const entry: PipeMessage = {
@@ -280,28 +280,36 @@ export class MessageDeliverer implements QueueHost {
       status: 'pending',
       at: meta.at,
     };
-    // 队头还压着（等回执 / 有积压 / 泵在推进）→ 只能排到队尾：越过前面那条先投，
-    // 到达顺序就和发送顺序不一致了（带图走终端、纯文本走直投在同一秒里就撞上）。
-    const queuedAhead = channel === 'prompt' && this.queue.isBlockedAhead(entry.sessionId);
+    // 队头还压着（等回执 / 有积压 / 泵在推进 / 另一条直投还在途中）→ 只能排到队尾：
+    // 越过前面那条先投，到达顺序就和发送顺序不一致了。抢占是同步的，两个并发请求
+    // 只有一个拿得到直投权。
+    const queuedAhead = channel === 'prompt' && !this.queue.tryStartSend(entry.sessionId);
     if (queuedAhead) {
       queueEntry(this, entry, project.token);
       this.scheduleFlushContinuation(entry.sessionId);
     }
-    const result = queuedAhead
-      ? { ok: true as const, messageId: entry.id, status: 'pending' as const, message: entry }
-      : channel === 'inject'
-        ? deliverInject(this, entry, project.token, meta, surface)
-        : channel === 'headless'
-          ? deliverHeadless(this, entry, project.path, meta, surface)
-          : await deliverPrompt(
-              this,
-              entry,
-              // 占位会话无库行：pane 定位只用到 id/title 两字段，合成之
-              //（title null = 跳过标题启发式，直接走 paneOfSession 实例锚）。
-              session ?? { sessionId: input.toSessionId, title: null },
-              project,
-              surface,
-            );
+    let result: SendResult;
+    if (queuedAhead) {
+      result = { ok: true, messageId: entry.id, status: 'pending', message: entry };
+    } else if (channel === 'inject') {
+      result = deliverInject(this, entry, project.token, meta, surface);
+    } else if (channel === 'headless') {
+      result = deliverHeadless(this, entry, project.path, meta, surface);
+    } else {
+      try {
+        result = await deliverPrompt(
+          this,
+          entry,
+          // 占位会话无库行：pane 定位只用到 id/title 两字段，合成之
+          //（title null = 跳过标题启发式，直接走 paneOfSession 实例锚）。
+          session ?? { sessionId: input.toSessionId, title: null },
+          project,
+          surface,
+        );
+      } finally {
+        this.queue.endSend(entry.sessionId);
+      }
+    }
     // 诱导登记（outbox 写入单点，唯一咽喉）：非 manual 来源的成功投递都会让
     // 目标会话出一个回合——登记它，天然回合判定据此豁免（一次性核销）。
     if (result.ok && (input.origin ?? 'manual') !== 'manual') {

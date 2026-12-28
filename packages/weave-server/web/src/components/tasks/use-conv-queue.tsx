@@ -61,7 +61,7 @@ export function useConvQueue(deps: {
           setMessages((prev) => {
             if (!prev?.length) return prev;
             let idx = -1;
-            for (let i = prev.length - 1; i >= 0; i -= 1) {
+            for (let i = 0; i < prev.length; i += 1) {
               const m = prev[i]!;
               if (m.id.startsWith('local:') && m.status === 'pending') {
                 idx = i;
@@ -82,6 +82,9 @@ export function useConvQueue(deps: {
   const uploadAborters = useRef(new Map<string, AbortController>());
   /** staged 本地键的自增尾号（同名同大小的两个文件各占一格）。 */
   const stagedSeq = useRef(0);
+  /** 发送串行链（按会话）：前一条 POST 返回前，后一条已在本地排队，依次发出不丢。 */
+  const sendChains = useRef(new Map<string, Promise<void>>());
+  const sendSeq = useRef(0);
 
 /** 选文件（文件选择器 / 粘贴 / 拖放三个入口共用）：类型与大小就地挡，
  *  上传进度画在自己的图标上，失败也挂在那一格（不弹窗、不吞）。 */
@@ -198,7 +201,8 @@ const send = (): void => {
   setDraftText('');
   setStaged((s) => s.filter((x) => x.state !== 'done' || !x.upload));
   stick.current = true; // 自己发的必然要看一眼，不因正翻历史而沉在底下
-  const localId = `local:${Date.now()}`;
+  const sentAt = new Date().toISOString();
+  const localId = `local:${Date.now()}:${++sendSeq.current}`;
   const restore = (): void => {
     // 发送失败：草稿与附件原样放回输入框，不让用户重打一遍（offline 不抛——
     // 那趟已落成 failed 行、重发按钮在行上）；飞行途中敲下的字垫在后面。
@@ -220,50 +224,55 @@ const send = (): void => {
       status: 'pending',
       output: null,
       error: null,
-      at: new Date().toISOString(),
+      at: sentAt,
       ...(files.length > 0 ? { attachments: files } : {}),
     },
   ]);
-  void fb.run(
-    `sendMsg:${sessionId}`,
-    async () => {
-      try {
-        const res = await api.sendSessionMessage(sessionId, {
-          text,
-          ...(files.length > 0 ? { attachments: files.map((i) => i.id) } : {}),
-          // 手动面恒走层② 终端击键：直投/中继在宿主眼里都是「另一个会话发的」、
-          // 且不带发送方，对方会话可能答给一个随机同伴——人工对话要的是用户权威
-          forceTerminal: true,
-        });
-        // 目标会话判死 → 后端当场落 failed（reason=offline）：行会说清，但发送
-        // 这个手势本身也要有回音（「发了没反应」正是用户撞过的坑）。
-        if (res.message?.reason === 'offline') show('error', t('tasks.msgOfflineToast'));
-        // 唯一身份落定：本地行的 `local:` id 就地换成服务端 messageId——此后它就是
-        // 那条真实投递行的本地镜像，全量刷新直接按 id 覆盖，不再靠文案/时间窗匹配
-        // （两钟有差时匹配不上，乐观行滞留成第二条「排队中」，2026-11-07 实测）。
-        // `at` 一并对齐服务端钟，后续认领/排序不再夹着两个时源。**只换身份不洗状态**：
-        // 其余字段（status/attachments/…）原样展开保留，「排队中」徽章等本地呈现
-        // 平滑过渡到服务端行（POST 返回时该行必已在 listVisible 的 promptbox ∪
-        // memory 里——层② delivering / 队列 pending / failed 三分支全覆盖），
-        // message.acknowledged 帧的就地标回执也从这拍起按真 id 命中。
-        const serverId = res.message?.id ?? res.messageId;
-        const serverAt = res.message?.at;
-        if (serverId) {
-          setMessages((prev) =>
-            (prev ?? []).map((m) =>
-              m.id === localId ? { ...m, id: serverId, ...(serverAt ? { at: serverAt } : {}) } : m,
-            ),
-          );
-        }
-      } catch (e) {
-        setMessages((prev) => (prev ?? []).filter((m) => m.id !== localId));
-        restore();
-        throw e;
+  const request = async (): Promise<void> => {
+    try {
+      const res = await api.sendSessionMessage(sessionId, {
+        text,
+        ...(files.length > 0 ? { attachments: files.map((i) => i.id) } : {}),
+        // 手动面恒走层② 终端击键：直投/中继在宿主眼里都是「另一个会话发的」、
+        // 且不带发送方，对方会话可能答给一个随机同伴——人工对话要的是用户权威
+        forceTerminal: true,
+        sentAt,
+      });
+      // 目标会话判死 → 后端当场落 failed（reason=offline）：行会说清，但发送
+      // 这个手势本身也要有回音（「发了没反应」正是用户撞过的坑）。
+      if (res.message?.reason === 'offline') show('error', t('tasks.msgOfflineToast'));
+      // 唯一身份落定：本地行的 `local:` id 就地换成服务端 messageId——此后它就是
+      // 那条真实投递行的本地镜像，全量刷新直接按 id 覆盖，不再靠文案/时间窗匹配
+      // （两钟有差时匹配不上，乐观行滞留成第二条「排队中」，2026-11-07 实测）。
+      // `at` 一并对齐服务端钟，后续认领/排序不再夹着两个时源。**只换身份不洗状态**：
+      // 其余字段（status/attachments/…）原样展开保留，「排队中」徽章等本地呈现
+      // 平滑过渡到服务端行（POST 返回时该行必已在 listVisible 的 promptbox ∪
+      // memory 里——层② delivering / 队列 pending / failed 三分支全覆盖），
+      // message.acknowledged 帧的就地标回执也从这拍起按真 id 命中。
+      const serverId = res.message?.id ?? res.messageId;
+      const serverAt = res.message?.at;
+      if (serverId) {
+        setMessages((prev) =>
+          (prev ?? []).map((m) =>
+            m.id === localId ? { ...m, id: serverId, ...(serverAt ? { at: serverAt } : {}) } : m,
+          ),
+        );
       }
-      await refreshMessages();
-    },
-    { fail: (e) => t('tasks.msgSendFailed', { error: errorText(e) }) },
-  );
+    } catch (e) {
+      setMessages((prev) => (prev ?? []).filter((m) => m.id !== localId));
+      restore();
+      show('error', t('tasks.msgSendFailed', { error: errorText(e) }));
+      return;
+    }
+    await refreshMessages();
+  };
+  const prev = sendChains.current.get(sessionId) ?? Promise.resolve();
+  const next = prev.then(request, request);
+  sendChains.current.set(sessionId, next);
+  const cleanup = (): void => {
+    if (sendChains.current.get(sessionId) === next) sendChains.current.delete(sessionId);
+  };
+  void next.then(cleanup, cleanup);
 };
 
 /** 出队编辑：从队列里取回队尾那条（最新未发送），放回输入框改完再发。 */

@@ -88,6 +88,7 @@ export function appendPromptbox(
     oneWay?: boolean;
     forceTerminal?: boolean;
     attachments?: PromptboxAttachment[];
+    at?: string;
   }>,
 ): void {
   if (entries.length === 0) return;
@@ -101,7 +102,7 @@ export function appendPromptbox(
       kept = [];
     }
     const at = new Date().toISOString();
-    for (const entry of entries) kept.push(JSON.stringify({ ...entry, at }));
+    for (const entry of entries) kept.push(JSON.stringify({ ...entry, at: entry.at ?? at }));
     const bounded = kept.slice(-PROMPTBOX_MAX_LINES);
     const tmp = `${file}.tmp`;
     writeFileSync(tmp, bounded.length ? bounded.join('\n') + '\n' : '', { mode: 0o600 });

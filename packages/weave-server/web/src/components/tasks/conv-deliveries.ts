@@ -168,8 +168,11 @@ export function withLocalOptimistic(
   const local = (prev ?? []).filter((m) => isLocalOptimistic(m, sessionId, now));
   if (local.length === 0) return [...rows];
   const claimed = new Set<string>();
+  const known = new Set(
+    (prev ?? []).filter((m) => !m.id.startsWith('local:')).map((m) => m.id),
+  );
   const kept = local.filter((m) => {
-    const hit = rows.find((r) => !claimed.has(r.id) && r.text === m.text);
+    const hit = rows.find((r) => !claimed.has(r.id) && !known.has(r.id) && r.text === m.text);
     if (hit) {
       claimed.add(hit.id);
       return false;

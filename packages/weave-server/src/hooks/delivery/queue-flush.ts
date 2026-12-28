@@ -39,6 +39,7 @@ export class DeliveryQueue {
   readonly dismissedIds = new Set<string>();
   readonly flushing = new Map<string, symbol>();
   private readonly flushScheduled = new Set<string>();
+  private readonly sending = new Set<string>();
 
   constructor(
     private readonly host: QueueHost,
@@ -71,12 +72,24 @@ export class DeliveryQueue {
 
   private blockedAhead(sessionId: string): boolean {
     if (!this.ackGateOpen(sessionId)) return true;
-    return this.queuedSessions.has(sessionId) || this.flushing.has(sessionId);
+    return (
+      this.queuedSessions.has(sessionId) ||
+      this.flushing.has(sessionId) ||
+      this.sending.has(sessionId)
+    );
   }
 
-  /** 队头是否还压着（send 的即时路径裁决用）。 */
-  isBlockedAhead(sessionId: string): boolean {
-    return this.blockedAhead(sessionId);
+  /** 抢占该会话的直接投递权（与入队/冲洗互斥）：抢到才可走即时路径，否则排队。 */
+  tryStartSend(sessionId: string): boolean {
+    if (this.blockedAhead(sessionId)) return false;
+    this.sending.add(sessionId);
+    return true;
+  }
+
+  /** 直接投递路径收手：放行并让已排队的后续消息续上。 */
+  endSend(sessionId: string): void {
+    if (!this.sending.delete(sessionId)) return;
+    if (this.queuedSessions.has(sessionId)) this.scheduleFlushContinuation(sessionId);
   }
 
   async resend(messageId: string): Promise<SendResult> {
@@ -263,6 +276,7 @@ export class DeliveryQueue {
   async flushSession(sessionId: string): Promise<void> {
     if (this.host.stalled.has(sessionId)) return;
     if (this.flushing.has(sessionId)) return;
+    if (this.sending.has(sessionId)) return;
     if (!this.queuedSessions.has(sessionId)) return;
     const token = Symbol(sessionId);
     this.flushing.set(sessionId, token);
