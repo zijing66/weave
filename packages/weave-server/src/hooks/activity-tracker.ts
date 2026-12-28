@@ -30,15 +30,18 @@ export type {
  *
  * 存量口径 = 「当前还在的」（用户裁决：已移除的不显示，不管运行状态）：
  * - 子 agent 的存量由文件面（subagents 目录里的转录）决定，账只管状态；
- * - 后台 shell 没有文件面判据，账本只增不删：快照里没有的说明它结束了，
- *   翻 completed 交给前端收纳（已停止的仍要可查）。
+ * - 后台 shell 没有「当前清单」文件面，账本只增不删：快照里没有的说明它结束了，
+ *   翻 completed 交给前端收纳（已停止的仍要可查）；运行态另由 task-notification /
+ *   输出文件退出标记收口（无 hook 事件时也能翻 completed）。
  *
  * 置位/翻转（状态机输入 = 归一化 payload）：
  * - PostToolUse(Agent) 带 isAsync+agentId → 子 agent 出生（running，后台 agent）；
  * - SubagentStart 的 agent_id → 子 agent 出生（running，前台 agent 唯一的结构化信号）；
  * - PostToolUse(Bash) 带 backgroundTaskId → 后台 shell 出生（running，command 取
- *   本次 toolInput.command——同帧就有，不必等 background_tasks 快照）；
+ *   本次 toolInput.command——同帧就有，不必等 background_tasks 快照；outputPath 记
+ *   backgroundOutputPath 供文件面判退出）；
  * - agent_id（子 agent 自身事件）→ 活性续期；
+ * - UserPromptSubmit 的 task-notification（非 running）→ 对应 shell completed；
  * - Stop/SubagentStop 的 background_tasks 快照 → 整集对账（status 翻转 + 存量权威）；
  * - SubagentStop 的 agent_id → 该子 agent completed。
  *
@@ -91,7 +94,11 @@ export class ActivityTracker {
     }
     // 后台 shell 出生（Bash 异步返回），command 取同帧 toolInput。
     if (eventType === 'PostToolUse' && toolName === 'Bash') {
-      if (input.bgShell) {
+      const resp = payload.toolResponse as { backgroundTaskId?: unknown; backgroundOutputPath?: unknown } | null;
+      const taskId =
+        input.bgShell?.taskId ??
+        (typeof resp?.backgroundTaskId === 'string' && resp.backgroundTaskId ? resp.backgroundTaskId : null);
+      if (taskId) {
         const cmd =
           payload.toolInput && typeof payload.toolInput === 'object'
             ? (payload.toolInput as { command?: unknown }).command
@@ -100,11 +107,16 @@ export class ActivityTracker {
           payload.toolInput && typeof payload.toolInput === 'object'
             ? (payload.toolInput as { description?: unknown }).description
             : undefined;
-        this.shellMap(sessionId).set(input.bgShell.taskId, {
-          taskId: input.bgShell.taskId,
+        const outputPath =
+          typeof resp?.backgroundOutputPath === 'string' && resp.backgroundOutputPath
+            ? resp.backgroundOutputPath
+            : undefined;
+        this.shellMap(sessionId).set(taskId, {
+          taskId,
           status: 'running',
           ...(typeof cmd === 'string' && cmd ? { command: cmd } : {}),
           ...(typeof desc === 'string' && desc ? { description: desc } : {}),
+          ...(outputPath ? { outputPath } : {}),
           lastSeenAt: now,
         });
       }
@@ -125,6 +137,19 @@ export class ActivityTracker {
       if (typeof rawPrompt === 'string' && rawPrompt.startsWith('<cross-session-message')) {
         this.messages.recordIncoming(sessionId, rawPrompt, now);
         return;
+      }
+      // 后台任务完成通知以 task-notification 形态进 user turn：按 task-id 收口对应 shell。
+      if (typeof rawPrompt === 'string' && rawPrompt.startsWith('<task-notification>')) {
+        const taskId = /<task-id>([^<]+)<\/task-id>/.exec(rawPrompt)?.[1]?.trim();
+        const status = /<status>([^<]+)<\/status>/.exec(rawPrompt)?.[1]?.trim();
+        if (taskId && status && status !== 'running') {
+          const hit = this.shells.get(sessionId)?.get(taskId);
+          if (hit) {
+            hit.status = 'completed';
+            hit.lastSeenAt = now;
+          }
+          return;
+        }
       }
     }
     // 子 agent 出生（SubagentStart）：前台的子 agent 没有 Agent 工具的 isAsync 回执，
@@ -259,6 +284,37 @@ export class ActivityTracker {
   /** 某会话的后台 shell 账。 */
   shellsOf(sessionId: string): Map<string, TrackedShell> {
     return this.shells.get(sessionId) ?? new Map();
+  }
+
+  /** 用文件面退出判据把仍标 running 的后台 shell 翻 completed。 */
+  async reconcileShells(
+    sessionId: string,
+    surface: { shellExited?: (req: { taskId: string; sessionId: string; cwd: string | null; outputPath?: string | null }) => Promise<boolean | null> } | null,
+    cwd: string | null,
+  ): Promise<boolean> {
+    const map = this.shells.get(sessionId);
+    if (!map || !surface?.shellExited) return false;
+    let changed = false;
+    await Promise.all(
+      [...map.values()].map(async (shell) => {
+        if (shell.status !== 'running') return;
+        try {
+          const exited = await surface.shellExited!({
+            taskId: shell.taskId,
+            sessionId,
+            cwd,
+            outputPath: shell.outputPath ?? null,
+          });
+          if (exited === true) {
+            shell.status = 'completed';
+            changed = true;
+          }
+        } catch {
+          /* 文件面判不动：保持原状态，下拍再试 */
+        }
+      }),
+    );
+    return changed;
   }
 
   /** 某会话的 crons 账（快照替换语义，见 onEvent）。 */

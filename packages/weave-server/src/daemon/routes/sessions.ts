@@ -12,7 +12,7 @@ import { readWorktreeRegistry } from '../worktree.js';
 import { hooksRoot } from '../../hooks/mirror.js';
 import { openSessionTerminal, transcriptState } from '../session-open.js';
 import { combinedInstancesOf, combinedLivenessOf } from '../liveness.js';
-import { sessionTitleSurfaceFor } from '../../surfaces.js';
+import { activitySurfaceFor, sessionTitleSurfaceFor } from '../../surfaces.js';
 import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
 import { verifySessionTarget } from '../session-target.js';
 import { scopedProjectIds } from '../caller-scope.js';
@@ -132,6 +132,31 @@ export async function handleSessionRoutes(
         : archiveMode === 'only'
           ? rows.filter((s) => archivedIds.has(s.sessionId))
           : rows;
+    const tracker = deps.activityTracker;
+    if (tracker) {
+      await Promise.all(
+        sessions.map(async (s) => {
+          if (!s.harness || typeof tracker.reconcileShells !== 'function') return;
+          let running = false;
+          for (const sh of tracker.shellsOf(s.sessionId).values()) {
+            if (sh.status === 'running') {
+              running = true;
+              break;
+            }
+          }
+          if (!running) return;
+          const surface = activitySurfaceFor(s.harness);
+          if (!surface?.shellExited) return;
+          await tracker.reconcileShells(s.sessionId, surface, projectInfoOf(s.projectId)?.path ?? null);
+        }),
+      );
+    }
+    const hasRunningShellOf = (sessionId: string): boolean => {
+      const shells = tracker?.shellsOf(sessionId);
+      if (!shells) return false;
+      for (const sh of shells.values()) if (sh.status === 'running') return true;
+      return false;
+    };
     // 分享角标（会话卡分享图标 + 观看数；项目卡聚合同一批）：一次全表，不逐行查。
     const shareCounts = new Map<string, number>();
     const shareViewers = new Map<string, number>();
@@ -244,6 +269,8 @@ export async function handleSessionRoutes(
           pidAlive: aliveBySession.get(s.sessionId) ?? (liveHeadless.has(s.sessionId) ? true : null),
           /** 该会话当前的活实例数（0/1/2+）：>1 = 双开，写入会交错。 */
           liveInstances: (instancesById.get(s.sessionId) ?? []).length,
+          /** 后台 shell 有 running 项（状态机据此保持运行中，不按回合静默超时误判）。 */
+          hasRunningShell: hasRunningShellOf(s.sessionId),
           canOpenTerminal: !!(resume?.supported && resume.openArgs),
           /** Web 终端锚点（活着的 headless 实例 id）；null = 没有可 attach 的实例。 */
           webInstanceId: liveHeadless.get(s.sessionId) ?? null,

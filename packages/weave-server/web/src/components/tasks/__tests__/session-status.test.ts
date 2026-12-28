@@ -127,6 +127,29 @@ describe('deriveSessionStatus', () => {
     expect(deriveSessionStatus({ ...base, lastSeenAt: ago(600_000), turnOpen: false })).toBe('open');
   });
 
+  it('后台 shell 正在跑 → running，压过回合静默超时与 turnOpen=false', () => {
+    expect(
+      deriveSessionStatus({ ...base, lastSeenAt: ago(301_000), turnOpen: true, hasRunningShell: true }),
+    ).toBe('running');
+    expect(
+      deriveSessionStatus({ ...base, lastSeenAt: ago(3_600_000), turnOpen: false, hasRunningShell: true }),
+    ).toBe('running');
+    // 显式终态/中断仍优先
+    expect(
+      deriveSessionStatus({ ...base, latestEventType: 'SessionEnd', hasRunningShell: true }),
+    ).toBe('closed');
+    expect(deriveSessionStatus({ ...base, pidAlive: false, hasRunningShell: true })).toBe('terminated');
+    expect(
+      deriveSessionStatus({
+        ...base,
+        lastSeenAt: ago(60_000),
+        turnOpen: true,
+        interruptedAt: NOW - 30_000,
+        hasRunningShell: true,
+      }),
+    ).toBe('interrupted');
+  });
+
   it('回合开合未知（旧 daemon / 无 UPS）→ 30s 窗口内有活动算 running，否则 open', () => {
     expect(deriveSessionStatus({ ...base, lastSeenAt: ago(5_000) })).toBe('running');
     expect(deriveSessionStatus({ ...base, lastSeenAt: ago(31_000) })).toBe('open');

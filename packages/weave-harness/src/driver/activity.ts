@@ -155,16 +155,25 @@ export interface ActivitySurface {
     offset?: number;
   }): Promise<{ segs: NarrationText[]; nextOffset: number | null } | null>;
   /**
-   * 后台 shell 输出尾部。路径**只从盘上找**（`<tmp>/claude/<cwdSlug>/<会话id>/tasks/<taskId>.output`
-   * 扫描；resume 换过会话 id 的目录段 ≠ 现会话 id，实测 84ac7ff3 vs 6e3e6094
-   * ——绝不由会话 id 拼路径），白名单 = 命中文件必须落在该扫描目录内。
+   * 后台 shell 输出尾部。路径**只从盘上找**（`<tmp>/claude/<目录段>/<会话id>/tasks/<taskId>.output`
+   * 扫描；目录段是宿主散列、resume 后会话 id 段也会换，实测 84ac7ff3 vs 6e3e6094
+   * ——绝不由 cwd/会话 id 拼路径），白名单 = 命中文件必须落在 tmpdir/claude 下。
    */
   shellOutput(req: {
     taskId: string;
     cwd: string | null;
     sessionId: string;
+    /** 事件回执里的 backgroundOutputPath（有则优先；仍需过白名单）。 */
+    outputPath?: string | null;
     bytes?: number;
   }): Promise<{ text: string; truncated: boolean } | null>;
+  /** 后台 shell 是否已退出（输出文件尾部有退出标记）；null = 文件缺失/判不动。 */
+  shellExited?(req: {
+    taskId: string;
+    cwd: string | null;
+    sessionId: string;
+    outputPath?: string | null;
+  }): Promise<boolean | null>;
   /** 子 agent 转录目录（详情端点白名单判据用）；null = 主转录路径未知。 */
   subagentsDirOf(transcriptPath: string | null): string | null;
   /**

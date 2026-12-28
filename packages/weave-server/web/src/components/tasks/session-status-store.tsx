@@ -794,10 +794,20 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
     // 实例起/停/绑定落定（server onStatusChange）→ 会话域失效：列表与归档判据
     // 即时刷新（活实例不判收纳、真行 webInstance 锚随行下发）。
     const offSessions = registerInvalidator('sessions', invalidate);
+    // 后台 shell 收尾无 hook 事件（output 标记/任务通知）：只补仍标 running shell 的行。
+    const offActivity = registerInvalidator('sessionActivity', () => {
+      const ids = (sessionsRef.current ?? [])
+        .filter((s) => s.hasRunningShell === true)
+        .map((s) => s.sessionId);
+      if (ids.length === 0) return;
+      for (const id of ids) dirty.add(id);
+      refetch();
+    });
     return () => {
       off();
       offShare();
       offSessions();
+      offActivity();
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [patchRows, refresh]);
@@ -839,6 +849,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           pidAlive: s.pidAlive ?? undefined,
           hasRunningDispatch: mine.some((d) => d.status === 'running'),
           hasRunningSubagent,
+          hasRunningShell: s.hasRunningShell === true,
           latestDispatchFailed:
             latest !== undefined && (latest.status === 'failed' || latest.status === 'timeout'),
           lastTurnFailed: s.lastTurnFailed === true,

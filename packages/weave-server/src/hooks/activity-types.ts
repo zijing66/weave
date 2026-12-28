@@ -17,6 +17,8 @@ export interface TrackedShell {
   status: string;
   command?: string;
   description?: string;
+  /** 宿主写出的后台输出文件路径（文件面判退出用；不在 API 下发）。 */
+  outputPath?: string;
   lastSeenAt: string;
 }
 

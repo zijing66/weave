@@ -31,10 +31,49 @@ const AGENT_FILE = /^agent-([A-Za-z0-9-]+)\.jsonl$/;
 const TASK_FILE = /^\d+\.json$/;
 const WORKFLOW_DIR = /^wf_[A-Za-z0-9-]+$/;
 
-/** 会话 cwd → 宿主 tmp 目录名：**每个**非 `[A-Za-z0-9.-]` 字符各换一个 `-`
- *  （`D:\GitRepo\AIRepo\weave` → `D--GitRepo-AIRepo-weave`，盘符后是两个横线）。 */
-function cwdSlugOf(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9.-]/g, '-');
+/** shell 输出文件定位：事件回执 outputPath 优先（仍须过白名单），否则扫 tmpdir/claude
+ *  下各目录段找 `<目录段>/<会话id>/tasks/<taskId>.output`。白名单 = 文件必须落在
+ *  tmpdir/claude 内且形如 `<...>/tasks/<taskId>.output`（不深扫别的会话目录——
+ *  84 个目录段 / 886 个会话目录，同步扫一遍 ~1s）。 */
+function shellOutputFileOf(req: {
+  taskId: string;
+  sessionId: string;
+  outputPath?: string | null;
+}): string | null {
+  const taskId = req.taskId;
+  if (!/^[A-Za-z0-9-]+$/.test(taskId)) return null;
+  const root = resolve(tmpdir(), 'claude');
+  const valid = (path: string): string | null => {
+    const resolved = resolve(path);
+    if (!resolved.startsWith(root + sep)) return null;
+    if (basename(resolved) !== `${taskId}.output`) return null;
+    if (basename(dirname(resolved)) !== 'tasks') return null;
+    try {
+      return statSync(resolved).isFile() ? resolved : null;
+    } catch {
+      return null;
+    }
+  };
+  if (req.outputPath) {
+    const hit = valid(req.outputPath);
+    if (hit) return hit;
+  }
+  let slugs: string[];
+  try {
+    slugs = readdirSync(root);
+  } catch {
+    return null;
+  }
+  const safeDir = (name: string): boolean =>
+    /^[A-Za-z0-9.-]+$/.test(name) && name !== '.' && name !== '..';
+  if (/^[A-Za-z0-9-]+$/.test(req.sessionId)) {
+    for (const slug of slugs) {
+      if (!safeDir(slug)) continue;
+      const hit = valid(join(root, slug, req.sessionId, 'tasks', `${taskId}.output`));
+      if (hit) return hit;
+    }
+  }
+  return null;
 }
 
 interface AgentMeta {
@@ -459,18 +498,9 @@ export const CLAUDE_ACTIVITY: ActivitySurface = {
     return { segs, nextOffset: cur.offset >= size ? null : cur.offset };
   },
 
-  async shellOutput({ taskId, cwd, sessionId, bytes }) {
-    if (!cwd) return null;
-    const dir = resolve(
-      tmpdir(),
-      'claude',
-      cwdSlugOf(cwd),
-      sessionId,
-      'tasks',
-    );
-    const file = join(dir, `${taskId}.output`);
-    // 白名单：解析后的路径必须就在这个 tasks 目录下（taskId 带 .. 之类逃逸即拒）。
-    if (dirname(resolve(file)) + sep !== dir + sep) return null;
+  async shellOutput({ taskId, sessionId, outputPath, bytes }) {
+    const file = shellOutputFileOf({ taskId, sessionId, outputPath });
+    if (!file) return null;
     let size: number;
     try {
       size = statSync(file).size;
@@ -481,6 +511,14 @@ export const CLAUDE_ACTIVITY: ActivitySurface = {
     const text = readTail(file, cap);
     if (text === null) return null;
     return { text, truncated: size > cap };
+  },
+
+  async shellExited({ taskId, sessionId, outputPath }) {
+    const file = shellOutputFileOf({ taskId, sessionId, outputPath });
+    if (!file) return null;
+    const tail = readTail(file, 512);
+    if (tail === null) return null;
+    return /\[(?:exited with code -?\d+|killed)\]\s*$/.test(tail);
   },
 
   subagentsDirOf(transcriptPath) {

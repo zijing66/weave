@@ -29,7 +29,7 @@ import { combinedInstancesWithHarness, combinedLivenessOf } from './liveness.js'
 import { readStatuslineFacts } from '../statusline/manager.js';
 import { projectHarnessIdsSync } from './project-harnesses.js';
 import { detectProjectUpdateCounts } from '../install/updates.js';
-import { activitySurfaces } from '../surfaces.js';
+import { activitySurfaceFor, activitySurfaces } from '../surfaces.js';
 
 /** 各 harness 活动面指纹拼接（后台会话等文件面变化无 hook 事件 → 兜底失效）。 */
 function activityStamp(): string {
@@ -301,23 +301,42 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
     async () => {
       const out: Record<string, string> = {};
       const jobsStamp = activityStamp();
-      for (const s of await sessionRowsForRefresh()) {
-        if (s.turnOpen !== true) continue;
+      const rows = await sessionRowsForRefresh();
+      await Promise.all(
+        rows.map(async (s) => {
+          const map = activityTracker.shellsOf(s.sessionId);
+          let running = false;
+          for (const sh of map.values()) {
+            if (sh.status === 'running') {
+              running = true;
+              break;
+            }
+          }
+          if (!running || !s.harness) return;
+          const surface = activitySurfaceFor(s.harness);
+          if (!surface?.shellExited) return;
+          const cwd = s.projectId === null ? null : (projects.getById(s.projectId)?.path ?? null);
+          await activityTracker.reconcileShells(s.sessionId, surface, cwd);
+        }),
+      );
+      for (const s of rows) {
+        const shells = [...activityTracker.shellsOf(s.sessionId).values()];
+        const runningShells = shells.filter((sh) => sh.status === 'running').length;
+        if (s.turnOpen !== true && runningShells === 0) continue;
         const agentIds = [...activityTracker.agentsOf(s.sessionId).keys()];
-        const taskIds = [...activityTracker.shellsOf(s.sessionId).keys()];
         const workflowIds = [...activityTracker.workflowsOf(s.sessionId).keys()];
         const cronN = activityTracker.cronsOf(s.sessionId).length;
         const msgN = activityTracker.messagesOf(s.sessionId).length;
         if (
           agentIds.length === 0 &&
-          taskIds.length === 0 &&
+          shells.length === 0 &&
           workflowIds.length === 0 &&
           cronN === 0 &&
           msgN === 0 &&
           jobsStamp === ''
         )
           continue;
-        out[s.sessionId] = `${agentIds.length}:${taskIds.length}:${workflowIds.length}:${cronN}:${msgN}:${jobsStamp}`;
+        out[s.sessionId] = `${agentIds.length}:${shells.length}:${runningShells}:${workflowIds.length}:${cronN}:${msgN}:${jobsStamp}`;
       }
       return out;
     },

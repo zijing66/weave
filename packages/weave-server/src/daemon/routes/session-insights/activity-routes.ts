@@ -53,6 +53,9 @@ export async function handleSessionActivityRoutes(
     // 的前提是事件面也建了（这两类的账全靠 server frameFacts 喂）。
     const kinds = new Set(surface.kinds);
     const agents = kinds.has('agents') ? deps.activityTracker?.agentsOf(sessionId) : undefined;
+    if (kinds.has('shells')) {
+      await deps.activityTracker?.reconcileShells?.(sessionId, surface, project.path);
+    }
     const shells = kinds.has('shells') ? deps.activityTracker?.shellsOf(sessionId) : undefined;
     // 账上没有的子 agent（daemon 重启后窗口外、或 spawn/stop 帧都没采到）：子 agent
     // 必在父会话某一轮内活着 ⇒ 父会话不忙时一律 completed；忙时再看转录静默期
@@ -153,8 +156,9 @@ export async function handleSessionActivityRoutes(
       sendJson(res, 404, { error: 'Shell output not found' });
       return true;
     }
-    // cwd = 项目路径（tmp 目录名的派生源；hook payload.raw.cwd 会漂，以项目为准）。
-    const result = await surface.shellOutput({ taskId, sessionId, cwd: project.path });
+    // cwd = 项目路径（hook payload.raw.cwd 会漂，以项目为准）。
+    const outputPath = deps.activityTracker?.shellsOf(sessionId)?.get(taskId)?.outputPath ?? null;
+    const result = await surface.shellOutput({ taskId, sessionId, cwd: project.path, outputPath });
     if (!result) {
       sendJson(res, 404, { error: 'Shell output not found' });
       return true;

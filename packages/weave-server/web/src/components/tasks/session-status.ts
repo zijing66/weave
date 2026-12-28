@@ -53,6 +53,9 @@ export interface StatusInput {
   /** 后台子 agent 进行中（spawn 已见且未 Stop、且 10 分钟内有该 agent 的事件）。
    *  子 agent 静默可远超主会话窗口——单独一条 running 通路，调用方负责过期。 */
   hasRunningSubagent?: boolean;
+  /** 后台 shell 有 running 项（服务端活动账派生）：压过回合静默超时与 turnOpen=false，
+   *  但让位显式的关闭/终止/失败/中断/压缩态。 */
+  hasRunningShell?: boolean;
   /** 最新 dispatch 为 failed/timeout 且其后无 running/succeeded。 */
   latestDispatchFailed?: boolean;
   /** 最新回合以失败收尾且其后无实质活动（服务端 listWithCounts 派生）：
@@ -126,6 +129,9 @@ export function deriveSessionStatus(input: StatusInput): SessionStatus {
   ) {
     return 'compacting';
   }
+
+  // 后台 shell 正在跑：宿主回合可能早已 Stop 或长静默超窗，但会话仍有活 → 运行中
+  if (input.hasRunningShell) return 'running';
 
   // 回合开着且未静默超时 → 运行中（无视 30s 窗口——长工具/长思考不丢状态）
   if (input.turnOpen === true && quietMs < STALE_TURN_MS) return 'running';

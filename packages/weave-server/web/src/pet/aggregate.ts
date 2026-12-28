@@ -82,6 +82,7 @@ export function aggregate(input: AggregateInput): Aggregated {
       hasRunningDispatch: (dispatchBySession.get(s.sessionId) ?? []).some(
         (d) => d.status === 'running',
       ),
+      hasRunningShell: s.hasRunningShell === true,
       latestDispatchFailed: (dispatchBySession.get(s.sessionId) ?? [])[0]?.status === 'failed' ||
         (dispatchBySession.get(s.sessionId) ?? [])[0]?.status === 'timeout',
       turnOpen: s.turnOpen,

@@ -25,6 +25,8 @@ export interface SessionRow {
   harness?: Harness | null;
   /** 回合开合服务端基线：最后 UPS 晚于最后 Stop/SessionEnd（listWithCounts 填充）。 */
   turnOpen?: boolean;
+  /** 后台 shell 有 running 项（服务端活动账派生）：状态机据此保持运行中。 */
+  hasRunningShell?: boolean;
   /** 最新一条 hook 事件类型（listWithCounts 填充）——状态总线判「关闭」用。 */
   lastEventType?: string | null;
   /** 最新回合以失败收尾且其后无实质活动（listWithCounts 填充）——状态机判 failed

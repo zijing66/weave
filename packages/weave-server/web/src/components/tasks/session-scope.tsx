@@ -27,7 +27,7 @@ import {
   type SessionRow,
 } from '@/lib/api';
 import type { ModelAliasTarget } from '@weavecode/harness';
-import { subscribeHook, subscribePush, type HookFrame } from '@/lib/sse';
+import { registerInvalidator, subscribeHook, subscribePush, type HookFrame } from '@/lib/sse';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { applyRowPush, type RowPushPatch } from './session-status-store';
 import {
@@ -117,6 +117,7 @@ export function SessionScopeProvider({
       pidAlive: row.pidAlive ?? undefined,
       hasRunningDispatch: false,
       hasRunningSubagent,
+      hasRunningShell: row.hasRunningShell === true,
       lastTurnFailed: row.lastTurnFailed === true,
       overlay: overlay ?? undefined,
       turnOpen: row.turnOpen,
@@ -126,6 +127,14 @@ export function SessionScopeProvider({
       now,
     });
   }, [row, overlay, subagents, catalog]);
+
+  // 后台 shell 收尾无 hook 事件：活动指纹失效即补拉本会话行。
+  useEffect(() => {
+    if (!row?.hasRunningShell) return;
+    return registerInvalidator('sessionActivity', () => {
+      void fetchRow();
+    });
+  }, [row?.hasRunningShell, fetchRow]);
 
   // push 补丁帧：只取本会话键（先存后并，行已在则立即并上）。
   useEffect(() => {

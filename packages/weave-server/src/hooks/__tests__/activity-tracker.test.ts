@@ -97,6 +97,66 @@ describe('ActivityTracker 状态机', () => {
     });
   });
 
+  it('payload 里的 backgroundTaskId/backgroundOutputPath 也能建账（seed 重放无 bgShell）', async () => {
+    const events = new HookEventRepository(db);
+    events.insert({
+      projectId: 1,
+      source: 'claude',
+      eventType: 'PostToolUse',
+      sessionId: SESSION,
+      payload: JSON.stringify(
+        payload({
+          toolName: 'Bash',
+          toolInput: { command: 'make' },
+          toolResponse: { backgroundTaskId: 'sh7', backgroundOutputPath: 'C:\\tmp\\tasks\\sh7.output' },
+        }),
+      ),
+    });
+    const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
+    await fresh.seedFromDb();
+    expect(fresh.shellsOf(SESSION).get('sh7')).toMatchObject({
+      status: 'running',
+      command: 'make',
+      outputPath: 'C:\\tmp\\tasks\\sh7.output',
+    });
+  });
+
+  it('task-notification 的 UserPromptSubmit → 对应 shell 翻 completed', () => {
+    feed({
+      payload: payload({
+        toolName: 'Bash',
+        toolInput: { command: 'npm test' },
+        toolResponse: { backgroundTaskId: 'sh1' },
+      }),
+    });
+    feed({
+      payload: payload({
+        eventType: 'UserPromptSubmit',
+        raw: { prompt: '<task-notification><task-id>sh1</task-id><status>completed</status></task-notification>' },
+      }),
+    });
+    expect(tracker.shellsOf(SESSION).get('sh1')!.status).toBe('completed');
+  });
+
+  it('reconcileShells：文件面判已退出翻 completed；判不动保持原状', async () => {
+    feed({
+      payload: payload({ toolName: 'Bash', toolInput: { command: 'a' }, toolResponse: { backgroundTaskId: 'sh1' } }),
+    });
+    feed({
+      payload: payload({ toolName: 'Bash', toolInput: { command: 'b' }, toolResponse: { backgroundTaskId: 'sh2' } }),
+    });
+    const changed = await tracker.reconcileShells(
+      SESSION,
+      {
+        shellExited: async ({ taskId }) => (taskId === 'sh1' ? true : null),
+      },
+      '/a-proj',
+    );
+    expect(changed).toBe(true);
+    expect(tracker.shellsOf(SESSION).get('sh1')!.status).toBe('completed');
+    expect(tracker.shellsOf(SESSION).get('sh2')!.status).toBe('running');
+  });
+
   it('background_tasks 整集对账：subagent 翻 completed、shell 更新 status', () => {
     feed({
       payload: payload({ toolName: 'Agent', toolResponse: { isAsync: true, agentId: 'ag1' } }),

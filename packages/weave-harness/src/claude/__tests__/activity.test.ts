@@ -127,6 +127,45 @@ describe('CLAUDE_ACTIVITY.shellOutput', () => {
     expect(await CLAUDE_ACTIVITY.shellOutput({ taskId: 't', sessionId: 's', cwd: null })).toBeNull();
     expect(await CLAUDE_ACTIVITY.shellOutput({ taskId: 'nope', sessionId: 's', cwd: dir })).toBeNull();
   });
+
+  it('目录段是宿主散列：按盘上扫找输出；outputPath 优先；尾部退出标记', async () => {
+    const slug = `hash-${process.pid}-${Date.now()}`;
+    const outDir = join(tmpdir(), 'claude', slug, 'old-sess', 'tasks');
+    mkdirSync(outDir, { recursive: true });
+    try {
+      const outPath = join(outDir, 'th1.output');
+      writeFileSync(outPath, 'building...\n');
+      const r = await CLAUDE_ACTIVITY.shellOutput({ taskId: 'th1', sessionId: 'old-sess', cwd: dir });
+      expect(r?.text).toContain('building...');
+      // outputPath 命中优先（即使会话段不同）
+      writeFileSync(outPath, 'from-path\n');
+      const viaPath = await CLAUDE_ACTIVITY.shellOutput({
+        taskId: 'th1',
+        sessionId: 'whatever',
+        cwd: null,
+        outputPath: outPath,
+      });
+      expect(viaPath?.text).toContain('from-path');
+      // 输出尾部退出标记
+      expect(await CLAUDE_ACTIVITY.shellExited?.({ taskId: 'th1', sessionId: 'old-sess', cwd: dir })).toBe(false);
+      writeFileSync(outPath, 'done\n[exited with code 0]\n');
+      expect(await CLAUDE_ACTIVITY.shellExited?.({ taskId: 'th1', sessionId: 'old-sess', cwd: dir })).toBe(true);
+      writeFileSync(outPath, 'stopped\n[killed]\n');
+      expect(await CLAUDE_ACTIVITY.shellExited?.({ taskId: 'th1', sessionId: 'old-sess', cwd: dir })).toBe(true);
+      // 白名单：tmpdir/claude 之外的 outputPath 不认（回落盘上合法文件）
+      const outside = join(dir, 'th1.output');
+      writeFileSync(outside, 'outside\n');
+      const hit = await CLAUDE_ACTIVITY.shellOutput({
+        taskId: 'th1',
+        sessionId: 'old-sess',
+        cwd: null,
+        outputPath: outside,
+      });
+      expect(hit?.text).toContain('[killed]');
+    } finally {
+      rmSync(join(tmpdir(), 'claude', slug), { recursive: true, force: true });
+    }
+  });
 });
 
 describe('frameFacts：backgroundTasks 元数据与 bgShell', () => {
