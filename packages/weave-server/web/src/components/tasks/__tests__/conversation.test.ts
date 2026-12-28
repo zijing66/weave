@@ -2383,15 +2383,73 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     id: number,
     eventType: string,
     payload: Record<string, unknown>,
-  ): HookEventRow => ({
-    id,
-    projectId: 1,
-    source: 'claude',
-    eventType,
-    sessionId: 's1',
-    payload: JSON.stringify(payload),
-    createdAt: at(id),
-  });
+  ): HookEventRow => {
+    const base: HookEventRow = {
+      id,
+      projectId: 1,
+      source: 'claude',
+      eventType,
+      sessionId: 's1',
+      payload: JSON.stringify(payload),
+      createdAt: at(id),
+    };
+    const toolName = typeof payload.toolName === 'string' ? payload.toolName : null;
+    if (!toolName || !eventType.includes('ToolUse')) return base;
+    const input = (payload.toolInput && typeof payload.toolInput === 'object'
+      ? payload.toolInput
+      : {}) as Record<string, unknown>;
+    const response = (payload.toolResponse && typeof payload.toolResponse === 'object'
+      ? payload.toolResponse
+      : {}) as Record<string, unknown>;
+    const raw = (payload.raw && typeof payload.raw === 'object'
+      ? payload.raw
+      : {}) as Record<string, unknown>;
+    const s = (v: unknown): string => (typeof v === 'string' ? v : '');
+    const body = s(input.command);
+    const primary =
+      s(input.file_path) ||
+      s(input.skill) ||
+      s(input.pattern) ||
+      s(input.description) ||
+      s(input.query) ||
+      undefined;
+    const secondary = s(input.args) || undefined;
+    const result =
+      eventType === 'PostToolUseFailure'
+        ? s(raw.error) || undefined
+        : eventType === 'PostToolUse' && typeof response.stdout === 'string'
+          ? response.stdout
+          : undefined;
+    const summary =
+      toolName === 'Bash' || toolName === 'exec_command'
+        ? `${toolName} ${body}`.trim()
+        : toolName === 'Skill'
+          ? [toolName, primary, secondary].filter(Boolean).join(' ')
+          : primary
+            ? `${toolName} ${primary}`
+            : toolName;
+    const diff =
+      toolName === 'Edit'
+        ? { before: s(input.old_string), after: s(input.new_string) }
+        : toolName === 'Write'
+          ? { before: s(response.prepend), after: s(input.content) }
+          : undefined;
+    const fields =
+      toolName === 'Grep' && s(input.path) ? [{ label: 'path', value: s(input.path) }] : undefined;
+    return {
+      ...base,
+      toolPreview: {
+        name: toolName,
+        summary,
+        ...(primary ? { primary } : {}),
+        ...(secondary ? { secondary } : {}),
+        ...(body ? { body } : {}),
+        ...(fields ? { fields } : {}),
+        ...(result !== undefined ? { result } : {}),
+        ...(diff ? { diff } : {}),
+      },
+    };
+  };
 
   it('① 只取工具调用（PreToolUse/PostToolUse 带 toolName）；通知/子 agent 收尾/普通 prompt 不进', () => {
     const events = [
@@ -2412,6 +2470,28 @@ describe('liveEntriesOf（生成中事件 → 过程输出气泡）', () => {
     expect(out.every((e) => e.role === 'assistant' && e.narration === true && e.live === true && e.toolCall === true)).toBe(true);
     expect(out[0]).toMatchObject({ text: 'Bash ls' });
     expect(out[1]).toMatchObject({ text: 'Read a.ts' });
+  });
+
+  it('①b Skill / Grep 工具条目透传抽象 tool 预览（气泡展示 skill 名与参数）', () => {
+    const out = liveEntriesOf([
+      row(1, 'PostToolUse', {
+        toolName: 'Skill',
+        toolInput: { skill: 'playwright-cli', args: '打开页面截图' },
+        toolResponse: { success: true, commandName: 'playwright-cli' },
+      }),
+      row(2, 'PreToolUse', {
+        toolName: 'Grep',
+        toolInput: { pattern: 'foo', path: 'src' },
+      }),
+    ]);
+    expect(out[0]).toMatchObject({
+      text: 'Skill playwright-cli 打开页面截图',
+      tool: { name: 'Skill', primary: 'playwright-cli', secondary: '打开页面截图' },
+    });
+    expect(out[1]).toMatchObject({
+      text: 'Grep foo',
+      tool: { name: 'Grep', primary: 'foo', fields: [{ label: 'path', value: 'src' }] },
+    });
   });
 
   it('② 非工具事件排除；Edit/Write 带 diff 对', () => {

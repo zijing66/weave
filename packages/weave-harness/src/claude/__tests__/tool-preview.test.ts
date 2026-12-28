@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest';
+import { CLAUDE_TOOL_PREVIEW } from '../tool-preview.js';
+import type { ToolPreviewInput } from '../../driver/tool-preview.js';
+
+const preview = (partial: Partial<ToolPreviewInput> & { toolName: string }) =>
+  CLAUDE_TOOL_PREVIEW.toolPreviewOf({
+    eventType: 'PreToolUse',
+    toolInput: null,
+    toolResponse: null,
+    raw: null,
+    ...partial,
+  });
+
+describe('CLAUDE_TOOL_PREVIEW — 按工具类型抽取抽象展示模型', () => {
+  it('Skill 展示 skill 与 args', () => {
+    expect(
+      preview({
+        toolName: 'Skill',
+        toolInput: { skill: 'playwright-cli', args: '打开页面截图' },
+      }),
+    ).toMatchObject({
+      name: 'Skill',
+      summary: 'Skill playwright-cli 打开页面截图',
+      primary: 'playwright-cli',
+      secondary: '打开页面截图',
+      opensPreview: true,
+    });
+    const post = preview({
+      eventType: 'PostToolUse',
+      toolName: 'Skill',
+      toolInput: { skill: 'weave-harness-onboarding' },
+      toolResponse: { success: true, commandName: 'weave-harness-onboarding' },
+    });
+    expect(post).toMatchObject({
+      summary: 'Skill weave-harness-onboarding',
+      primary: 'weave-harness-onboarding',
+    });
+  });
+
+  it('WebSearch / Grep / Glob / AskUserQuestion 按类型取关键参数', () => {
+    expect(preview({ toolName: 'WebSearch', toolInput: { query: 'foo bar' } })).toMatchObject({
+      summary: 'WebSearch foo bar',
+      primary: 'foo bar',
+    });
+    expect(
+      preview({ toolName: 'Grep', toolInput: { pattern: 'foo', path: 'src', output_mode: 'content' } }),
+    ).toMatchObject({
+      summary: 'Grep foo',
+      primary: 'foo',
+      fields: [
+        { label: 'path', value: 'src' },
+        { label: 'output_mode', value: 'content' },
+      ],
+    });
+    expect(
+      preview({
+        toolName: 'AskUserQuestion',
+        toolInput: {
+          questions: [{ header: '确认操作', question: '继续吗？', options: [{ label: '是' }, { label: '否' }] }],
+        },
+      }),
+    ).toMatchObject({
+      summary: 'AskUserQuestion 确认操作',
+      primary: '确认操作',
+      secondary: '继续吗？',
+      fields: [{ label: 'options', value: '是 / 否' }],
+    });
+  });
+
+  it('MCP / 未知工具降级到标量参数', () => {
+    expect(
+      preview({
+        toolName: 'mcp__weave-sessions__open_terminal',
+        toolInput: { sessionId: 's-1', wait: true },
+      }),
+    ).toMatchObject({
+      summary: 'mcp__weave-sessions__open_terminal s-1',
+      primary: 's-1',
+      fields: [{ label: 'wait', value: 'true' }],
+    });
+  });
+
+  it('Bash 的命令/说明/结果与 Read 的路径/行窗字段拆分', () => {
+    expect(
+      preview({
+        eventType: 'PostToolUse',
+        toolName: 'Bash',
+        toolInput: { command: 'pnpm test', description: '跑测试' },
+        toolResponse: { stdout: '870 passed\nline2' },
+      }),
+    ).toMatchObject({
+      name: 'Bash',
+      summary: 'Bash pnpm test',
+      secondary: '跑测试',
+      body: 'pnpm test',
+      result: '870 passed\nline2',
+    });
+    expect(
+      preview({
+        toolName: 'Read',
+        toolInput: { file_path: 'a.ts', offset: 10, limit: 20 },
+      }),
+    ).toMatchObject({
+      summary: 'Read a.ts',
+      primary: 'a.ts',
+      fields: [
+        { label: 'offset', value: '10' },
+        { label: 'limit', value: '20' },
+      ],
+    });
+  });
+
+  it('Edit / Write 产出 diff 对；PostToolUseFailure 的 result 取错误文本', () => {
+    expect(
+      preview({
+        toolName: 'Edit',
+        toolInput: { file_path: 'a.ts', old_string: 'old', new_string: 'new' },
+      }),
+    ).toMatchObject({
+      summary: 'Edit a.ts',
+      primary: 'a.ts',
+      diff: { before: 'old', after: 'new' },
+    });
+    expect(
+      preview({
+        eventType: 'PostToolUse',
+        toolName: 'Write',
+        toolInput: { file_path: 'b.ts', content: 'new' },
+        toolResponse: { prepend: 'old' },
+      }),
+    ).toMatchObject({
+      summary: 'Write b.ts',
+      diff: { before: 'old', after: 'new' },
+    });
+    expect(
+      preview({
+        eventType: 'PostToolUseFailure',
+        toolName: 'Read',
+        toolInput: { file_path: 'x' },
+        raw: { error: 'boom' },
+      }),
+    ).toMatchObject({
+      summary: 'Read x',
+      result: 'boom',
+    });
+  });
+});

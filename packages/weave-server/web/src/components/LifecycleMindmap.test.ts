@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { HookDispatch, HookEventRow } from '@/lib/api';
-import { summarizeEvent } from '@/lib/hook-payload';
+import { summarizeEvent, type ToolPreview } from '@/lib/hook-payload';
 import type { LifecycleGroup } from '@/components/tasks/build-lifecycle-groups';
 import { layoutMindmap } from './LifecycleMindmap';
 
@@ -23,6 +23,11 @@ const ev = (id: number, eventType = 'PostToolUse', payload = '{}'): HookEventRow
   sessionId: 's1',
   payload,
   createdAt: '2026-10-04T10:00:00.000Z',
+});
+
+const withTool = (e: HookEventRow, toolPreview: ToolPreview): HookEventRow => ({
+  ...e,
+  toolPreview,
 });
 
 const dispatch = (id: number, eventId: number | null, status: HookDispatch['status'] = 'pending'): HookDispatch => ({
@@ -400,15 +405,10 @@ describe('summarizeEvent — 按 hook 类型提取完整信息', () => {
     expect(summarizeEvent(e)).toBe('修复 403 报错');
   });
 
-  it('PostToolUse 展示 tool 参数与结果首行（不只路径）', () => {
-    const e = ev(
-      2,
-      'PostToolUse',
-      JSON.stringify({
-        toolName: 'Bash',
-        toolInput: { command: 'pnpm test\n' },
-        toolResponse: { stdout: '870 passed' },
-      }),
+  it('PostToolUse 展示抽象 preview 的摘要与结果首行（不只路径）', () => {
+    const e = withTool(
+      ev(2, 'PostToolUse', JSON.stringify({ toolName: 'Bash' })),
+      { name: 'Bash', summary: 'Bash pnpm test', result: '870 passed' },
     );
     expect(summarizeEvent(e)).toBe('Bash pnpm test → 870 passed');
   });
@@ -416,14 +416,13 @@ describe('summarizeEvent — 按 hook 类型提取完整信息', () => {
   it('PostToolUse 结果取首行不截 90 字（长告警完整保留，后续行忽略）', () => {
     const warning =
       "warning: in the working copy of 'docs/ARCHITECTURE-DETAIL.md', LF will be replaced by CRLF the next time Git touches it";
-    const e = ev(
-      6,
-      'PostToolUse',
-      JSON.stringify({
-        toolName: 'Bash',
-        toolInput: { command: 'git add docs/ARCHITECTURE-DETAIL.md' },
-        toolResponse: { stdout: `\n${warning}\nsecond line` },
-      }),
+    const e = withTool(
+      ev(6, 'PostToolUse', JSON.stringify({ toolName: 'Bash' })),
+      {
+        name: 'Bash',
+        summary: 'Bash git add docs/ARCHITECTURE-DETAIL.md',
+        result: `\n${warning}\nsecond line`,
+      },
     );
     expect(summarizeEvent(e)).toBe(`Bash git add docs/ARCHITECTURE-DETAIL.md → ${warning}`);
   });
@@ -444,5 +443,59 @@ describe('summarizeEvent — 按 hook 类型提取完整信息', () => {
   it('task-notification 取 status/summary，不展示整段 XML', () => {
     const e = notif(5, 'agent-x', 'call-1');
     expect(summarizeEvent(e)).toBe('completed · Agent "x" finished');
+  });
+
+  it('Skill 摘要来自 harness 下发的抽象 preview', () => {
+    const preview: ToolPreview = {
+      name: 'Skill',
+      summary: 'Skill playwright-cli 打开页面截图',
+      primary: 'playwright-cli',
+      secondary: '打开页面截图',
+    };
+    const e = withTool(
+      ev(7, 'PreToolUse', JSON.stringify({ toolName: 'Skill' })),
+      preview,
+    );
+    expect(summarizeEvent(e)).toBe('Skill playwright-cli 打开页面截图');
+    expect(e.toolPreview).toMatchObject({
+      name: 'Skill',
+      primary: 'playwright-cli',
+      secondary: '打开页面截图',
+    });
+  });
+
+  it('工具摘要只读抽象 preview：summary + result 首行；失败走 result', () => {
+    const search = withTool(ev(9, 'PreToolUse', '{}'), {
+      name: 'WebSearch',
+      summary: 'WebSearch foo bar',
+      primary: 'foo bar',
+    });
+    expect(summarizeEvent(search)).toBe('WebSearch foo bar');
+
+    const grep = withTool(ev(10, 'PreToolUse', '{}'), {
+      name: 'Grep',
+      summary: 'Grep foo',
+      primary: 'foo',
+      fields: [
+        { label: 'path', value: 'src' },
+        { label: 'output_mode', value: 'content' },
+      ],
+    });
+    expect(summarizeEvent(grep)).toBe('Grep foo');
+    expect(grep.toolPreview).toMatchObject({
+      primary: 'foo',
+      fields: [
+        { label: 'path', value: 'src' },
+        { label: 'output_mode', value: 'content' },
+      ],
+    });
+
+    const failed = withTool(ev(11, 'PostToolUseFailure', '{}'), {
+      name: 'Read',
+      summary: 'Read x',
+      primary: 'x',
+      result: 'boom',
+    });
+    expect(summarizeEvent(failed)).toBe('Read x → boom');
   });
 });

@@ -14,6 +14,7 @@ import type { HookDispatcher } from './dispatcher.js';
 import { appendOutbox } from './mirror.js';
 import { editedFilePathOf } from './match.js';
 import type { NormalizedHookPayload } from './types.js';
+import { toolPreviewFor } from '../daemon/tool-previews.js';
 import type { WatchEngine } from './watch-engine.js';
 import type { OrchestrationEngine } from './orchestration-engine.js';
 import type { MessageDeliverer } from './message-deliverer.js';
@@ -142,6 +143,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       payload = null;
     }
     const editedFile = editedFilePathOf(payload);
+    const toolPreview = toolPreviewFor(record.input.source, payload);
     deps.bus?.emit({
       kind: 'event.ingested',
       eventId: record.eventId,
@@ -149,6 +151,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       sessionId: record.input.sessionId ?? null,
       eventType: record.input.eventType,
       ...(editedFile ? { editedFile } : {}),
+      ...(toolPreview ? { toolPreview } : {}),
       ...frameFacts(payload),
       ...(LIVE_EVENT_TYPE_SET.has(record.input.eventType) ? { livePayload: record.input.payload } : {}),
       at: record.input.createdAt ?? new Date().toISOString(),

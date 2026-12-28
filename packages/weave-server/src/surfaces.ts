@@ -21,6 +21,7 @@ import {
   type RewindSurface,
   type SessionTitleSurface,
   type StatuslineSurface,
+  type ToolPreviewSurface,
   type TranscriptProbeSurface,
   type UsageSurface,
   type WidgetsSurface,
@@ -198,6 +199,11 @@ export function recapSurfaceFor(harness: Harness): RecapSurface | null {
 /** 按 harness 取转录探测面；null = 该 harness 无转录事实探测。 */
 export function transcriptProbeFor(harness: Harness): TranscriptProbeSurface | null {
   return registry.get(harness)?.transcriptProbe ?? null;
+}
+
+/** 按 harness 取工具调用展示面；null = 该 harness 不产出工具展示模型。 */
+export function toolPreviewSurfaceFor(harness: Harness): ToolPreviewSurface | null {
+  return registry.get(harness)?.toolPreview ?? null;
 }
 
 /** 按 harness 取会话存活面；null = 该 harness 无判活面。 */

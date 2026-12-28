@@ -544,7 +544,13 @@ export function useConvLiveQuery(deps: { projectId: number; sessionId: string; h
     enabled: false,
   });
   const absorbLive = useCallback(
-    (eventId: number, eventType: string, payload: string, at?: string): HookEventRow => {
+    (
+      eventId: number,
+      eventType: string,
+      payload: string,
+      at?: string,
+      toolPreview?: HookEventRow['toolPreview'],
+    ): HookEventRow => {
       const row: HookEventRow = {
         id: eventId,
         projectId,
@@ -553,6 +559,7 @@ export function useConvLiveQuery(deps: { projectId: number; sessionId: string; h
         sessionId,
         payload,
         createdAt: at ?? new Date().toISOString(),
+        ...(toolPreview ? { toolPreview } : {}),
       };
       queryClient.setQueryData<HookEventRow[]>([...convKeys.live(sessionId), projectId], (prev) => {
         const list = prev ?? [];

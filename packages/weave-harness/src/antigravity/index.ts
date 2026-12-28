@@ -14,6 +14,7 @@ import { ANTIGRAVITY_ACTIVITY } from './activity.js';
 import { ANTIGRAVITY_AUTH_PROBE } from './auth.js';
 import { ANTIGRAVITY_RESUME } from './resume.js';
 import { ANTIGRAVITY_STATUSLINE } from './statusline.js';
+import { ANTIGRAVITY_TOOL_PREVIEW } from './tool-preview.js';
 
 export { ANTIGRAVITY_DETECTOR } from './detect.js';
 export { ANTIGRAVITY_RESUME } from './resume.js';
@@ -41,6 +42,7 @@ export { ANTIGRAVITY_AUTH_PROBE, agyAuthStateOf, type AgyAuthState } from './aut
 export { ANTIGRAVITY_CONFIG } from './config.js';
 export { ANTIGRAVITY_ASSETS } from './assets.js';
 export { ANTIGRAVITY_STATUSLINE } from './statusline.js';
+export { ANTIGRAVITY_TOOL_PREVIEW } from './tool-preview.js';
 export { agyHome, agySharedConfigDir } from './home.js';
 
 /**
@@ -89,4 +91,5 @@ export const ANTIGRAVITY_DRIVER: HarnessDriver = {
   authProbe: ANTIGRAVITY_AUTH_PROBE,
   transcriptProbe: ANTIGRAVITY_TRANSCRIPT_PROBE,
   assets: ANTIGRAVITY_ASSETS,
+  toolPreview: ANTIGRAVITY_TOOL_PREVIEW,
 };

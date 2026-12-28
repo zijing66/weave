@@ -1,5 +1,6 @@
 import type { SessionMessageRow, SessionWidgets, UploadFile } from '@/lib/api';
 import type { ActionState } from '@/lib/action-feedback';
+import type { ToolPreview } from '@weavecode/harness';
 
 /** 消息状态徽标（在途 = 冷色，终态 = 绿/红）。 */
 export const STATUS_BADGE: Record<SessionMessageRow['status'], string> = {
@@ -96,6 +97,8 @@ export interface ConvEntry {
   live?: boolean;
   /** 工具调用的改动对（Edit/MultiEdit/Write）：气泡里摆 diff。 */
   diff?: { before: string; after: string };
+  /** 工具调用的结构化关键信息（skill/命令/路径/查询/结果等）：气泡按类型展示。 */
+  tool?: ToolPreview;
   /** 曾是旁白段、被升格为回答气泡（显式轮次末段）：收尾 Stop 还没落时它仍是
    *  「过程输出」——「生成中…」判据认它，别当已回话。 */
   narrated?: boolean;

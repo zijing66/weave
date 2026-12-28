@@ -16,6 +16,7 @@ import type { RewindSurface } from './driver/rewind.js';
 import type { SessionTitleSurface, MemorySinkSurface, AuthProbeSurface, TranscriptProbeSurface } from './driver/session.js';
 import type { ActivitySurface } from './driver/activity.js';
 import type { TranscriptProjectorSurface } from './driver/transcript.js';
+import type { ToolPreviewSurface } from './driver/tool-preview.js';
 
 
 /**
@@ -92,6 +93,8 @@ export interface HarnessDriver {
   transcriptProbe?: TranscriptProbeSurface;
   /** 转录投影面（非能力槽）；缺席 = 该 harness 不参与版本化事实索引。 */
   transcriptProjector?: TranscriptProjectorSurface;
+  /** 工具调用展示面（非能力槽）；缺席 = 该 harness 不产出工具调用展示模型。 */
+  toolPreview?: ToolPreviewSurface;
 }
 
 /**
@@ -164,3 +167,4 @@ export * from './driver/rewind.js';
 export * from './driver/session.js';
 export * from './driver/activity.js';
 export * from './driver/transcript.js';
+export * from './driver/tool-preview.js';

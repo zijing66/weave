@@ -11,6 +11,7 @@ import type { PromptOriginSet } from '@weavecode/harness';
 import { SseHub } from './sse-hub.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
 import { promptOriginsSurfaceFor } from '../surfaces.js';
+import { withToolPreviews } from './tool-previews.js';
 import { attachDaemonWebSockets } from './ws-router.js';
 import { sendJson } from './http.js';
 import { projectInScope, runWithCallerAuth, runWithCallerScope } from './caller-scope.js';
@@ -435,9 +436,10 @@ async function handleRequest(
     // sessionId 过滤语义（任务视图按会话画事件链）：projectId 仅作鉴权锚点——
     // 会话可能采集到跨项目事件，双条件过滤会丢事件。
     if (sessionId) {
-      const events = deps.dbReads
+      const rawEvents = deps.dbReads
         ? await deps.dbReads.listBySession(sessionId, limit ?? 300, beforeId, types, afterId)
         : deps.hookEvents.listBySession(sessionId, limit ?? 300, beforeId, types, afterId);
+      const events = withToolPreviews(rawEvents);
       const hasImageMarker = events.some(
         (e) => e.eventType === 'UserPromptSubmit' && e.payload.includes('[Image #'),
       );
@@ -524,7 +526,7 @@ async function handleRequest(
       });
       return;
     }
-    sendJson(res, 200, { events: deps.hookEvents.listByProject(projectId, limit) });
+    sendJson(res, 200, { events: withToolPreviews(deps.hookEvents.listByProject(projectId, limit)) });
     return;
   }
 

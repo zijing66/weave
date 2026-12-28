@@ -76,19 +76,12 @@ describe('预览目标构造', () => {
 });
 
 describe('computer-use 类工具判据', () => {
-  it('认 computer / cua_repl / Playwright MCP 工具名', () => {
-    expect(isPreviewTool({ tool: 'mcp__cua_repl__js' })).toBe(true);
-    expect(isPreviewTool({ tool: 'cua_repl.js' })).toBe(true);
-    expect(isPreviewTool({ tool: 'computer' })).toBe(true);
-    expect(isPreviewTool({ tool: 'mcp__computer-use__computer' })).toBe(true);
-    expect(isPreviewTool({ tool: 'mcp__playwright__browser_click' })).toBe(true);
-    expect(isPreviewTool({ tool: 'exec_command' })).toBe(false);
-  });
-
-  it('Skill / Bash 按 toolInput 认 playwright', () => {
-    expect(isPreviewTool({ tool: 'Skill', livePayload: JSON.stringify({ skill: 'playwright-cli' }) })).toBe(true);
-    expect(isPreviewTool({ tool: 'Bash', livePayload: JSON.stringify({ command: 'playwright-cli open' }) })).toBe(true);
-    expect(isPreviewTool({ tool: 'Bash', livePayload: JSON.stringify({ command: 'pnpm test' }) })).toBe(false);
-    expect(isPreviewTool({ tool: 'Bash', livePayload: 'not json' })).toBe(false);
+  it('判据只看 harness 面下发的抽象 toolPreview.opensPreview', () => {
+    const preview = (opensPreview?: boolean) => ({
+      toolPreview: { name: 'tool', summary: 'tool', ...(opensPreview != null ? { opensPreview } : {}) },
+    });
+    expect(isPreviewTool(preview(true))).toBe(true);
+    expect(isPreviewTool(preview(false))).toBe(false);
+    expect(isPreviewTool({})).toBe(false);
   });
 });

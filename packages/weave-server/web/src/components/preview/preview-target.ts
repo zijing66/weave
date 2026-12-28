@@ -1,3 +1,4 @@
+import type { ToolPreview } from '@weavecode/harness';
 import type { PreviewCandidate } from '@/lib/api';
 import type { ScreenTarget } from '@/components/popup/core/screen-target';
 import type { MessageKey } from '@/i18n/dict';
@@ -56,19 +57,10 @@ export function previewUnavailableKey(reason?: string): MessageKey {
   return 'preview.unavailable';
 }
 
-/** computer-use 类工具（computer / cua_repl / Playwright MCP / playwright-cli）按 toolInput 认。 */
-export function isPreviewTool(frame: { tool?: string; livePayload?: string }): boolean {
-  if (frame.tool && (/computer|cua_repl/i.test(frame.tool) || frame.tool.startsWith('mcp__playwright__'))) return true;
-  if (frame.tool !== 'Skill' && frame.tool !== 'Bash') return false;
-  try {
-    const input = JSON.parse(frame.livePayload ?? '') as { skill?: unknown; command?: unknown };
-    return (
-      (typeof input.skill === 'string' && /playwright/i.test(input.skill)) ||
-      (typeof input.command === 'string' && /playwright-cli/.test(input.command))
-    );
-  } catch {
-    return false;
-  }
+/** computer-use 类工具（computer / cua_repl / Playwright MCP / playwright-cli）；
+ *  判据归 harness 工具展示面（`toolPreview.opensPreview`），web 不认工具名与输入键形。 */
+export function isPreviewTool(frame: { toolPreview?: ToolPreview | null }): boolean {
+  return frame.toolPreview?.opensPreview === true;
 }
 
 /** 远程预览实例 → 画面目标。 */

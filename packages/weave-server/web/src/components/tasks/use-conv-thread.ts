@@ -598,7 +598,7 @@ export function useConvThread(deps: {
         if (f.eventId !== undefined && f.eventType && f.livePayload) {
           // 滚动带数据进帧：当场并进素材窗（capFields 裁过的入库原文，直接出摘要），
           // 免回查 GET——回查降为轮边界与重连沿的对账。
-          const row = absorbLive(f.eventId, f.eventType, f.livePayload, f.at);
+          const row = absorbLive(f.eventId, f.eventType, f.livePayload, f.at, f.toolPreview);
           const live = liveEntriesOf([row]);
           if (live.length > 0) setEntries((prev) => insertLiveEntries(prev ?? [], live));
         } else {

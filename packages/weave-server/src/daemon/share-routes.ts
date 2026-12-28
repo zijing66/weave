@@ -19,6 +19,7 @@ import { readJson, sendJson } from './http.js';
 import { narrationSurfaceFor } from '../surfaces.js';
 import { LIVE_EVENT_TYPES } from '../hooks/ingest-handler.js';
 import { importPromptImagesOnce, needsImageImport } from './prompt-images.js';
+import { withToolPreviews } from './tool-previews.js';
 import {
   HARNESS_COMPACTION,
   HARNESS_LIFECYCLE,
@@ -408,12 +409,14 @@ export async function handleShareGuestRoutes(
             webInstanceId: liveInstanceIdOf(deps, share.sessionId),
           }
         : null,
-      events: withImages,
+      events: withToolPreviews(withImages),
       // 生成中滚动带素材 + 工具调用气泡：最近一窗 live 事件（工具调用/通知才有
       // 「在动」的证据）——访客「生成中」条的摘要与停滞计时判据，与主对话 liveText
       // 同源同判据；分享下限之前的事件裁掉
-      live: (deps.hookEvents?.listBySession(share.sessionId, 200, undefined, LIVE_EVENT_TYPES) ?? []).filter(
-        (e) => fromAt == null || e.createdAt >= fromAt,
+      live: withToolPreviews(
+        (deps.hookEvents?.listBySession(share.sessionId, 200, undefined, LIVE_EVENT_TYPES) ?? []).filter(
+          (e) => fromAt == null || e.createdAt >= fromAt,
+        ),
       ),
       hasMore,
       narration,

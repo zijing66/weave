@@ -12,6 +12,7 @@ import { ConvRowGate } from './conv-row-gate';
 import { AgentTag, CheckBox, Collapsible, ConvDiff, ModelBadge, RawTextButton, agentToneOf } from './conv-widgets';
 import { VizSegments } from './VisualizationFrame';
 import { ConvInlineWidget } from './conv-widget-pane';
+import { ConvToolPreview } from './conv-tool-preview';
 
 /** token 读数的紧凑形（1.2k / 3.4m）：气泡头一行的空间只够短串。 */
 const fmtTokens = (n: number): string =>
@@ -168,15 +169,16 @@ function ConvAssistantBubbleInner({
                   </Tooltip>
                 )}
                 {/* raw 在富预览左侧：正文形态三态互斥（md/raw/rich），
-                    无 tokens 徽标时由 raw 接手 ml-auto（按钮组第一个） */}
-                {active && (
+                    无 tokens 徽标时由 raw 接手 ml-auto（按钮组第一个）；工具调用
+                    有结构化预览时不走三态按钮 */}
+                {active && !m.tool && (
                   <RawTextButton
                     active={mode === 'raw'}
                     onToggle={() => setMode(mode === 'raw' ? 'md' : 'raw')}
                     mlAuto={!(m.tokens && (m.tokens.in > 0 || m.tokens.out > 0))}
                   />
                 )}
-                {richable && (
+                {richable && !m.tool && (
                   <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
                     <button
                       type="button"
@@ -215,7 +217,9 @@ function ConvAssistantBubbleInner({
                       user 气泡同款包装）。形态三态互斥：raw = 原样
                       文本（引用行/记号都按原文，不切段不排 md）；
                       md/rich 才按渲染块切段——rich 时路径出 chip。 */}
-                  {mode === 'raw' ? (
+                  {m.tool ? (
+                    <ConvToolPreview tool={m.tool} failed={m.toolFailed === true} />
+                  ) : mode === 'raw' ? (
                     <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{m.text}</p>
                   ) : vizSegs ? (
                     <VizSegments
@@ -235,14 +239,18 @@ function ConvAssistantBubbleInner({
                     // 未激活（滚动中/未进视口）：纯文本占位，可选中可搜索，
                     // 不解析 markdown、不识别路径——重活等视口稳定再做。
                     <>
-                      <p
-                        className={cn(
-                          'whitespace-pre-wrap break-words text-neutral-200',
-                          m.toolCall === true ? 'text-11 leading-4' : 'text-xs leading-relaxed',
-                        )}
-                      >
-                        {m.text}
-                      </p>
+                      {m.tool ? (
+                        <ConvToolPreview tool={m.tool} failed={m.toolFailed === true} />
+                      ) : (
+                        <p
+                          className={cn(
+                            'whitespace-pre-wrap break-words text-neutral-200',
+                            m.toolCall === true ? 'text-11 leading-4' : 'text-xs leading-relaxed',
+                          )}
+                        >
+                          {m.text}
+                        </p>
+                      )}
                       {m.diff && <ConvDiff diff={m.diff} />}
                     </>
                   )}

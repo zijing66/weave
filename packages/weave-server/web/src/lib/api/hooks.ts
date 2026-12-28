@@ -1,6 +1,7 @@
 /** hooks 域：事件行、规则、插件、指令池派发与工具包（toolkit）。 */
 
 import type { Harness } from '@weavecode/core/harness';
+import type { ToolPreview } from '@weavecode/harness';
 import { HARNESS_EVENTS, HARNESS_EVENT_UNION } from '@weavecode/core/harness';
 import { apiFetch } from './client';
 import type { UploadFile } from './uploads';
@@ -18,6 +19,8 @@ export interface HookEventRow {
   /** 开轮 prompt 的来源（转录 turnOrigin 对齐，scheduled = 定时任务触发）；
    *  human/缺席 = 用户手敲（缺省形态，不带）。 */
   turnOrigin?: string;
+  /** 工具事件的抽象展示模型（server 按事件源 harness 解析下发；非工具/旧 daemon 缺席）。 */
+  toolPreview?: ToolPreview;
 }
 
 /**

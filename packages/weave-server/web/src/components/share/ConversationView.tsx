@@ -9,6 +9,7 @@ import { API_BASE } from '@/lib/api';
 import { conversationOf, imageMarkerSegments, insertLiveEntries, liveEntriesOf, withNarration } from '@/components/tasks/conv-model';
 import { convUnits, NarrationStack } from '@/components/tasks/conv-stack';
 import { Collapsible, ConvDiff, ImageLightbox } from '@/components/tasks/conv-widgets';
+import { ConvToolPreview } from '@/components/tasks/conv-tool-preview';
 import { isImageUpload } from '@/components/tasks/attach';
 import type { HookEventRow, UploadFile } from '@/lib/api';
 import { STALL_SHOW_AFTER_S } from './share-data';
@@ -273,9 +274,13 @@ export function ConversationView({
                   )}
                 </div>
                 <Collapsible text={m.text} open={isOpen(m.key)} onToggle={() => toggleOpen(m.key)} disabled={false}>
-                  <div className="[&_p]:whitespace-pre-wrap">
-                    <AssistantMarkdown text={m.text} compact={m.toolCall === true} />
-                  </div>
+                  {m.tool ? (
+                    <ConvToolPreview tool={m.tool} failed={m.toolFailed === true} />
+                  ) : (
+                    <div className="[&_p]:whitespace-pre-wrap">
+                      <AssistantMarkdown text={m.text} compact={m.toolCall === true} />
+                    </div>
+                  )}
                   {m.diff && <ConvDiff diff={m.diff} />}
                 </Collapsible>
               </div>

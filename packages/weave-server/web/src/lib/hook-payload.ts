@@ -1,3 +1,4 @@
+import type { ToolPreview } from '@weavecode/harness';
 import type { HookEventRow } from './api';
 
 /** Hook 事件 payload 的可选字段（服务端 NormalizedHookPayload 容忍缺失）。 */
@@ -58,23 +59,12 @@ export function agentOf(event: HookEventRow): { agentId: string; agentType: stri
   return { agentId, agentType: str(raw.agent_type) };
 }
 
-/** tool_input 里抓 diff 对：Edit/MultiEdit 的 old_string/new_string、Write 的
- *  旧内容（toolResponse.prepend）与新 content。抓得到才出 diff 块。 */
+/** 工具事件的抽象展示模型（server 按事件源 harness 解析后随行下发）。 */
+export type { ToolPreview };
+
+/** 工具调用气泡的 diff 对（模型已由 harness 面解析好；旧事件无预览则无 diff）。 */
 export function diffPairOf(event: HookEventRow): { before: string; after: string } | null {
-  const d = detailOf(event);
-  const input = (d.toolInput ?? {}) as Record<string, unknown>;
-  const response = (d.toolResponse ?? {}) as Record<string, unknown>;
-  const s = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-  if (d.toolName === 'Edit' || d.toolName === 'MultiEdit') {
-    const before = s(input.old_string);
-    const after = s(input.new_string);
-    if (before != null || after != null) return { before: before ?? '', after: after ?? '' };
-  }
-  if (d.toolName === 'Write') {
-    const after = s(input.content);
-    if (after != null) return { before: s(response.prepend) ?? '', after };
-  }
-  return null;
+  return event.toolPreview?.diff ?? null;
 }
 
 /** 事件类型 → Badge 配色（任务视图事件链节点/日志共用）。 */
@@ -290,31 +280,11 @@ export function summarizeEvent(
     case 'PreToolUse':
     case 'PostToolUse':
     case 'PostToolUseFailure': {
-      const input = (detail.toolInput ?? {}) as Record<string, unknown>;
-      const arg =
-        str(input.file_path) ??
-        str(input.path) ??
-        str(input.description) ??
-        str(input.pattern) ??
-        str(input.url) ??
-        str(input.command) ??
-        '';
-      const head = flat([detail.toolName, arg].filter(Boolean).join(' '));
-      if (event.eventType === 'PostToolUse') {
-        const r = detail.toolResponse as Record<string, unknown> | null;
-        const out =
-          r && typeof r === 'object'
-            ? (str((r as Record<string, unknown>).stdout) ??
-              str((r as Record<string, unknown>).type))
-            : null;
-        if (out) {
-          const line = opts?.fullResult === true ? flat(out) : firstLine(out);
-          if (line) return `${head} → ${line}`;
-        }
-      }
-      if (event.eventType === 'PostToolUseFailure') {
-        const err = str(raw.error);
-        const line = err ? (opts?.fullResult === true ? flat(err) : firstLine(err)) : '';
+      const preview = event.toolPreview;
+      const head = preview ? flat(preview.summary) : flat(detail.toolName ?? '');
+      if ((event.eventType === 'PostToolUse' || event.eventType === 'PostToolUseFailure') && preview?.result) {
+        const line =
+          opts?.fullResult === true ? flat(preview.result) : firstLine(preview.result);
         if (line) return `${head} → ${line}`;
       }
       return head;

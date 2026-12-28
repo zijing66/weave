@@ -134,7 +134,8 @@ export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
     if (detailOf(e).toolName == null) continue;
     const text = summarizeEvent(e, { fullResult: true }).trim();
     if (!text) continue;
-    const diff = e.eventType === 'PostToolUseFailure' ? null : diffPairOf(e);
+    const tool = e.toolPreview;
+    const diff = e.eventType === 'PostToolUseFailure' ? null : (tool?.diff ?? diffPairOf(e));
     out.push({
       key: `live:${e.id}`,
       role: 'assistant',
@@ -145,6 +146,7 @@ export function liveEntriesOf(events: readonly HookEventRow[]): ConvEntry[] {
       toolCall: true,
       ...(e.eventType === 'PostToolUseFailure' ? { toolFailed: true } : {}),
       ...(diff ? { diff } : {}),
+      ...(tool ? { tool } : {}),
       ...agentFields,
     });
   }

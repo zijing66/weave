@@ -9,6 +9,7 @@ import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
 import { VizSegments } from './VisualizationFrame';
+import { ConvToolPreview } from './conv-tool-preview';
 
 /**
  * 过程输出叠层（扑克牌堆）：两条最终消息之间的连续 narration 段收纳成一叠。
@@ -604,15 +605,16 @@ function NarrationStackInner({
                   ))}
                 </span>
               )}
-              {/* raw 在富预览左侧：与普通气泡同一组形态按钮（三态互斥） */}
-              {active && (
+              {/* raw 在富预览左侧：与普通气泡同一组形态按钮（三态互斥）；工具调用
+                  有结构化预览时不走三态按钮 */}
+              {active && !seg.tool && (
                 <RawTextButton
                   active={segModeOf === 'raw'}
                   onToggle={() => setSegMode(segModeOf === 'raw' ? 'md' : 'raw')}
                   mlAuto
                 />
               )}
-              {segRichable && (
+              {segRichable && !seg.tool && (
                 <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
                   <button
                     type="button"
@@ -641,7 +643,9 @@ function NarrationStackInner({
             >
               {/* raw = 原样文本（引用行/记号按原文，不切段不排 md）；
                   md/rich 才按渲染块切段，rich 时路径出 chip——与 assistant 气泡同口径 */}
-              {segModeOf === 'raw' ? (
+              {seg.tool ? (
+                <ConvToolPreview tool={seg.tool} failed={seg.toolFailed === true} />
+              ) : segModeOf === 'raw' ? (
                 <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{seg.text}</p>
               ) : vizSegs ? (
                 <VizSegments
@@ -659,14 +663,18 @@ function NarrationStackInner({
             </Collapsible>
             ) : (
               <>
-                <p
-                  className={cn(
-                    'whitespace-pre-wrap break-words text-neutral-200',
-                    seg.toolCall === true ? 'text-11 leading-4' : 'text-xs leading-relaxed',
-                  )}
-                >
-                  {seg.text}
-                </p>
+                {seg.tool ? (
+                  <ConvToolPreview tool={seg.tool} failed={seg.toolFailed === true} />
+                ) : (
+                  <p
+                    className={cn(
+                      'whitespace-pre-wrap break-words text-neutral-200',
+                      seg.toolCall === true ? 'text-11 leading-4' : 'text-xs leading-relaxed',
+                    )}
+                  >
+                    {seg.text}
+                  </p>
+                )}
                 {seg.diff && <ConvDiff diff={seg.diff} />}
               </>
             )}

@@ -1,4 +1,5 @@
 import { api, type SessionRecap } from './api';
+import type { ToolPreview } from '@weavecode/harness';
 import { authState, recheckAuth, subscribeAuth } from './auth';
 import { parseWindowName } from '../components/popup/core/policy';
 import type { NarrationSeg } from '../components/tasks/conv-model';
@@ -57,6 +58,8 @@ export interface HookFrame {
   taskTools?: boolean;
   /** 工具名（Pre/PostToolUse）：computer-use 类工具自动开预览的判据。 */
   tool?: string;
+  /** 工具事件的抽象展示模型（server 按 harness 面解析下发）。 */
+  toolPreview?: ToolPreview;
   /** raw.source（SessionStart 的 startup/resume/compact/clear——压缩收尾笔靠它认）。 */
   rawSource?: string;
   /** live 滚动带素材：入库的归一化 payload 原文（capFields 已裁）——滚动带据它
