@@ -142,6 +142,7 @@ export class ArchitectureService {
   private readonly watchers = new Map<number, WatcherState>();
   private readonly autoIndexBuildStarted = new Map<string, number>();
   private readonly maintenanceInflight = new Set<number>();
+  private readonly maintenancePromises = new Map<number, Promise<unknown>>();
   private readonly maintenanceAttemptAt = new Map<number, number>();
   private readonly staleInflight = new Map<string, Promise<boolean>>();
   private readonly dirtyPending = new Set<number>();
@@ -351,31 +352,40 @@ export class ArchitectureService {
     this.entries.delete(entry.projectId);
   }
 
-  private scheduleStorageMaintenance(entry: ProjectEntry): void {
+  private needsStorageMaintenance(entry: ProjectEntry): boolean {
+    return (
+      needsArchitectureVacuumMigration(entry.db) ||
+      architectureNeedsVacuumMode(entry.db) ||
+      architectureNeedsReclaim(entry.db) ||
+      architectureNeedsVacuumMode(entry.cacheDb) ||
+      architectureNeedsReclaim(entry.cacheDb)
+    );
+  }
+
+  private scheduleStorageMaintenance(entry: ProjectEntry, force = false): void {
     if (this.closed || this.entries.get(entry.projectId) !== entry) return;
     if (entry.inflight || entry.wsInflight.size > 0) return;
-    if (
-      !needsArchitectureVacuumMigration(entry.db) &&
-      !architectureNeedsReclaim(entry.db) &&
-      !architectureNeedsVacuumMode(entry.cacheDb) &&
-      !architectureNeedsReclaim(entry.cacheDb)
-    )
-      return;
+    if (!this.needsStorageMaintenance(entry)) return;
     if (this.maintenanceInflight.has(entry.projectId)) return;
     const now = Date.now();
-    if (now - (this.maintenanceAttemptAt.get(entry.projectId) ?? 0) < 30_000) return;
+    if (!force && now - (this.maintenanceAttemptAt.get(entry.projectId) ?? 0) < 30_000) return;
     this.maintenanceAttemptAt.set(entry.projectId, now);
     this.maintenanceInflight.add(entry.projectId);
-    void this.runQueryJob({
+    const task = this.runQueryJob({
       kind: 'storage-maintenance',
       dbPath: entry.dbPath,
       projectId: entry.projectId,
       projectRoot: entry.root,
-    })
-      .catch(() => null)
-      .finally(() => {
-        this.maintenanceInflight.delete(entry.projectId);
-      });
+    }).catch(() => null);
+    this.maintenancePromises.set(entry.projectId, task);
+    void task.finally(() => {
+      this.maintenanceInflight.delete(entry.projectId);
+      if (this.maintenancePromises.get(entry.projectId) === task) this.maintenancePromises.delete(entry.projectId);
+      if (this.closed || this.entries.get(entry.projectId) !== entry) return;
+      if (!this.needsStorageMaintenance(entry)) return;
+      const timer = setTimeout(() => this.scheduleStorageMaintenance(entry, true), 2_000);
+      timer.unref?.();
+    });
   }
 
   private emitInvalidate(projectPath: string, progress = false): void {
@@ -500,8 +510,10 @@ export class ArchitectureService {
       resetDiscovery: discovery.refreshProviders === true,
     };
     const buildStartedAt = Date.now();
-    const promise = this.buildPool
-      .run(job, {
+    const pendingMaintenance = this.maintenancePromises.get(entry.projectId);
+    const runBuild = async (): Promise<PipelineResult> => {
+      if (pendingMaintenance) await pendingMaintenance.catch(() => null);
+      return this.buildPool.run(job, {
         signal: abort.signal,
         onProgress: (p) => {
           const now = Date.now();
@@ -512,7 +524,9 @@ export class ArchitectureService {
             this.emitInvalidate(project.path, true);
           }
         },
-      })
+      });
+    };
+    const promise = runBuild()
       .then((result) => {
         if (workspaceId === 'baseline') {
           const autoStartedAt = this.autoIndexBuildStarted.get(snapshotId);

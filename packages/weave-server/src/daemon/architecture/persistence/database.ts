@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isCorruptionError } from '../../../db/recovery.js';
 import { applyArchitectureSchema } from './schema.js';
+import { ARCHITECTURE_CACHE_DB_FILENAME } from '../paths.js';
 
 export interface ArchitectureDatabase {
   db: DatabaseSync;
@@ -14,7 +15,7 @@ const JOURNAL_SIZE_LIMIT = 67108864;
 export const ARCHITECTURE_WAL_TRIM_BYTES = 128 * 1024 * 1024;
 export const ARCHITECTURE_AUTO_VACUUM_READY_KEY = 'storage.auto_vacuum';
 const AUTO_VACUUM_READY_VALUE = 'incremental';
-export const ARCHITECTURE_FREELIST_RATIO = 0.1;
+export const ARCHITECTURE_FREELIST_RATIO = 0.05;
 export const ARCHITECTURE_MIN_FREE_PAGES = 1024;
 const INCREMENTAL_VACUUM_BATCH = 512;
 const INCREMENTAL_VACUUM_MAX_BATCHES = 64;
@@ -115,9 +116,16 @@ export function architectureNeedsVacuumMode(db: DatabaseSync): boolean {
 }
 
 function cleanupFailedSnapshotRows(db: DatabaseSync): void {
-  const rows = db.prepare("SELECT snapshot_id FROM index_snapshots WHERE status = 'failed'").all() as Array<{
-    snapshot_id: string;
-  }>;
+  const rows = db
+    .prepare(
+      `SELECT snapshot_id FROM index_snapshots
+       WHERE status = 'failed'
+         AND snapshot_id NOT IN (
+           SELECT COALESCE(storage_snapshot_id, snapshot_id) FROM index_snapshots
+           WHERE status IN ('ready', 'partial')
+         )`,
+    )
+    .all() as Array<{ snapshot_id: string }>;
   if (rows.length === 0) return;
   const tables = [
     'snapshot_files',
@@ -125,7 +133,6 @@ function cleanupFailedSnapshotRows(db: DatabaseSync): void {
     'symbol_sources',
     'edges',
     'evidence',
-    'edge_evidence',
     'unresolved_refs',
     'definition_deltas',
     'workspace_changes',
@@ -138,8 +145,22 @@ function cleanupFailedSnapshotRows(db: DatabaseSync): void {
   }
 }
 
+function checkpointTruncate(db: DatabaseSync): void {
+  try {
+    const result = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy?: number } | undefined;
+    if (Number(result?.busy ?? 0) === 0) return;
+  } catch {
+    /* fall through to passive */
+  }
+  try {
+    db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+  } catch {
+    /* best-effort */
+  }
+}
+
 function maintainCacheDatabase(dbPath: string): void {
-  const cachePath = path.join(path.dirname(dbPath), 'analysis-cache.sqlite');
+  const cachePath = path.join(path.dirname(dbPath), ARCHITECTURE_CACHE_DB_FILENAME);
   if (!existsSync(cachePath)) return;
   const cache = new DatabaseSync(cachePath);
   try {
@@ -164,13 +185,7 @@ function maintainCacheDatabase(dbPath: string): void {
         }
       }
     }
-    if (changed) {
-      try {
-        cache.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch {
-        /* best-effort */
-      }
-    }
+    if (changed) checkpointTruncate(cache);
   } catch {
     /* cache maintenance is best-effort */
   } finally {
@@ -190,7 +205,7 @@ export function maintainArchitectureStorage(dbPath: string): ArchitectureMainten
     db.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
     const before = pageStats(db);
     let vacuumed = false;
-    if (!isAutoVacuumReady(db)) {
+    if (!isAutoVacuumReady(db) || architectureNeedsVacuumMode(db)) {
       db.exec('PRAGMA auto_vacuum = INCREMENTAL');
       db.exec('VACUUM');
       markAutoVacuumReady(db);
@@ -214,17 +229,7 @@ export function maintainArchitectureStorage(dbPath: string): ArchitectureMainten
         current = next;
       }
     }
-    if (vacuumed || reclaimedPages > 0) {
-      try {
-        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch {
-        try {
-          db.exec('PRAGMA wal_checkpoint(PASSIVE)');
-        } catch {
-          /* best-effort */
-        }
-      }
-    }
+    if (vacuumed || reclaimedPages > 0) checkpointTruncate(db);
     const after = pageStats(db);
     db.close();
     maintainCacheDatabase(dbPath);
@@ -265,7 +270,7 @@ export function architectureWalBytes(dbPath: string): number {
 export function trimArchitectureWal(dbPath: string): void {
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA busy_timeout = 15000');
     db.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
@@ -295,7 +300,7 @@ function cleanupCorruptFiles(dir: string, keep: string): void {
 function openRaw(dbPath: string): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA busy_timeout = 15000');
     const fresh =
       Number((db.prepare('PRAGMA user_version').get() as { user_version?: number })?.user_version ?? 0) === 0;
     db.exec('PRAGMA auto_vacuum = INCREMENTAL');
@@ -369,7 +374,7 @@ export function openArchitectureCacheDatabase(cachePath: string): ArchitectureDa
   const open = (): DatabaseSync => {
     const db = new DatabaseSync(cachePath);
     try {
-      db.exec('PRAGMA busy_timeout = 5000');
+      db.exec('PRAGMA busy_timeout = 15000');
       db.exec('PRAGMA auto_vacuum = INCREMENTAL');
       db.exec('PRAGMA journal_mode = WAL');
       db.exec('PRAGMA synchronous = NORMAL');
@@ -389,8 +394,8 @@ export function openArchitectureCacheDatabase(cachePath: string): ArchitectureDa
   let db: DatabaseSync;
   try {
     db = open();
-  } catch {
-    if (cachePath === ':memory:') throw new Error('cannot open in-memory architecture cache');
+  } catch (err) {
+    if (!isCorruptionError(err) || cachePath === ':memory:') throw err;
     for (const suffix of ['', '-wal', '-shm']) {
       try {
         unlinkSync(cachePath + suffix);
@@ -419,7 +424,7 @@ export function openArchitectureCacheDatabase(cachePath: string): ArchitectureDa
 export function openArchitectureReadDatabase(dbPath: string): ArchitectureDatabase {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA busy_timeout = 15000');
     db.exec('PRAGMA query_only = ON');
     db.exec('PRAGMA cache_size = -16000');
     db.exec('PRAGMA temp_store = MEMORY');

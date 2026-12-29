@@ -2,6 +2,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import type { ArchitectureContract, ArchitectureModule, ArchitectureRule } from '@weavecode/core';
 import path from 'node:path';
 import { maintainArchitectureStorage, openArchitectureReadDatabase, trimArchitectureWal } from '../persistence/database.js';
+import { ARCHITECTURE_CACHE_DB_FILENAME } from '../paths.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
   listSnapshotEdges,
@@ -494,7 +495,7 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
         case 'status-cache': {
           let analysisCacheBytes: number | null = null;
           try {
-            const cacheDb = openArchitectureReadDatabase(path.join(path.dirname(job.dbPath), 'analysis-cache.sqlite'));
+            const cacheDb = openArchitectureReadDatabase(path.join(path.dirname(job.dbPath), ARCHITECTURE_CACHE_DB_FILENAME));
             try {
               const meta = cacheDb.db
                 .prepare("SELECT value FROM architecture_meta WHERE key = 'analysis_cache_bytes'")

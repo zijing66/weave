@@ -1,6 +1,6 @@
 # 架构索引库存储回收与写放大根治
 
-状态：已评估（2026-12-29），按评审结论修订后实施
+状态：已收口（核心 df938dbf、可靠性/去重收尾 cec886ec；剩余暂缓项见文末归档，2026-12-29）
 
 ## 背景与实测
 
@@ -76,3 +76,32 @@
 - 失败/取消构建后 staging 行被清理、无孤儿；连续失败 10 次文件/空闲页有界。
 - 缓存分库：旧库迁移后主库缩小；新缓存库读写/prune/bytes meta/semantic review 缓存正常；pinned 崩溃恢复；status 分别报两个文件大小。
 - 回归：连续 10 轮增量/全量/失败后文件大小不超过活跃数据约 1.2 倍；架构查询/图投影/workspace overlay/自动索引现有测试全绿；server/web tsc。
+
+
+## 二次评估与收尾（2026-12-29）
+
+二次评估结论：核心根治成立（文件不再无界膨胀、未发现损坏现有数据的路径）；P2 旧 storage 即时释放属于优化（当前 retention 以 storage 代际保留，最多 2 代、有界，改动会改变旧逻辑 snapshot API 语义），P4 搬行重构收益低。真正需要收尾的是维护/构建并发互斥与回收覆盖度：
+
+- **维护与构建互斥**：`scheduleStorageMaintenance` 维护任务期间 `startBuild` 等待维护完成后再派发构建，避免迁移 VACUUM/批量回收与构建争锁导致首个构建失败；`openRaw` busy_timeout 提到 15s。
+- **回收覆盖度**：单轮达到批次上限或仍高于阈值时 2s 后强制续跑；阈值从 10% 收紧到 5%。
+- **迁移可靠性**：迁移条件同时检查 `PRAGMA auto_vacuum` 模式（防 meta 标记与模式漂移）；`wal_checkpoint(TRUNCATE)` 检查 busy 结果并回退 PASSIVE。
+- **缓存卫生**：`openArchitectureCacheDatabase` 只在 corruption 时删缓存文件；semantic-review cache 字节按 UTF-8 计算；缓存文件名收敛为 `ARCHITECTURE_CACHE_DB_FILENAME` 常量。
+- **失败清理纵深防御**：`cleanupFailedSnapshotRows` 排除 ready/partial 引用的 storage id。
+- **删除 `edge_evidence`**（schema v14）：全仓无 SELECT，数据与 `edges`/`evidence` 重复；删除写入/更新/复制/清理点后活跃数据再降约 30–40MB，每条边少一次插入与索引写。
+- **FTS**：补增量 merge/失败清理后的 FTS 孤儿断言；`symbols_fts.snapshot_id` 为陈旧列，搜索过滤只认 `symbols.snapshot_id`（由 `query.ts` 测试固化）。
+
+P2 旧 storage 释放暂不做（当前有界）；P4 搬行保持不变、FTS 外部内容化与 evidence 其他冗余暂缓。活库落地后：schema v14、`auto_vacuum=2`、`page_count=58560`（约 229MB）、`freelist_count=0`。
+
+## 剩余暂缓项归档（2026-12-29）
+
+核心根治已落地（`df938dbf` + `cec886ec`），以下经二次评估判定为「有界/优化项」，统一归档，待触发条件出现再单独评估实施：
+
+| 项 | 评估结论 | 当前状态/上界 | 未来触发与落点 |
+| --- | --- | --- | --- |
+| P2 旧 storage 即时释放 | 非根治必需；retention 以 storage 代际保留最多 2 代，有界；立即删除会改变旧逻辑 snapshot API 语义（旧 snapshotId 查询/compare 返回） | 保持现状：磁盘上界约 `2× 活跃快照 + <5% freelist`；当前活库只有 1 个 storage 代际 | 若全量重建频繁导致峰值磁盘不可接受：按「代际保留」设计改 `snapshot-store.ts` retention/publish、`workspaces/ops.ts` snapshotRef、`queries/query-ops.ts`、`service.ts requireSnapshot`，旧 snapshotId 改 404；同步 `architecture-m1` retention、providers、m4 测试 |
+| P4 增量发布不搬行 | 当前 `mergeSnapshotIntoStorage` 仅搬本次重解析文件的新行（几百到几千行），且与 publish/retention 同事务保证一致性；搬行收益低于构建期读隔离风险 | 保持现状；FTS 触发器已去掉 snapshot_id 变更重建 | 若遥测显示搬行仍占主要写放大：另设计构建期 staging/临时表隔离再改，不改现有原子性 |
+| FTS 外部内容化 | `symbols_fts_content` 等约 12MB，改动面较大；`symbols_fts.snapshot_id` 已是陈旧列（搜索只认 `symbols.snapshot_id`） | 保持现状；需在 schema 注释/查询侧固化只按 symbols 过滤 | 若索引库继续偏大或 FTS 写成本突出：评估 fts5 external content 或去掉 content 存储 |
+| `evidence` 与 `edges` 其余冗余字段 | `evidence` 有真实查询与规则依赖（`query.ts`、`rules/facts.ts`、`intelligence/common.ts`），仅 `edge_evidence` 可安全删除（已做） | `edge_evidence` 已删除；`evidence` 保留 | 需做证据去重或字段归一化时单独评估 facts/规则查询链 |
+| `analysis_cache` 进一步压缩/上限下调 | 当前默认上限 256MB，实测两次增量为 cacheHits=0，收益待遥测 | 保持 256MB 常量与独立库；缓存库自身已开 incremental auto_vacuum | 补命中率遥测后再评估下调默认上限或压缩 payload；per-hit `touch+pin` 批量更新、semantic-review 缓存纳入 prune 也可同批做（`analysis-cache.ts`、`semantic-review.ts`） |
+| `storage-maintenance` 长任务占 heavy 槽 | 维护与构建已互斥，2 worker 下仅 1 个 heavy 槽；1GB 级迁移期间 overview/explore 等 heavy 查询可能排队 | 当前接受：fast 查询可用另一 worker；迁移为低频一次性 | 若大库迁移体验成问题：拆独立 maintenance worker 或把维护降级为专用队列 |
+

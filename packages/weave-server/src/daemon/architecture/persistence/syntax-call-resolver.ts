@@ -62,10 +62,6 @@ export function resolveSyntaxCallReferences(db: DatabaseSync, snapshotId: string
     `UPDATE edges SET to_symbol_key = ?, resolution_status = 'partially-resolved', confidence = MAX(confidence, ?)
      WHERE snapshot_id = ? AND edge_key = ?`,
   );
-  const updateEvidence = db.prepare(
-    `UPDATE edge_evidence SET resolution_status = 'partially-resolved', confidence = MAX(confidence, ?)
-     WHERE snapshot_id = ? AND edge_key = ?`,
-  );
   let resolved = 0;
   for (const row of rows) {
     if (!row.language || isQualifiedCall(row.metadata_json)) continue;
@@ -77,7 +73,6 @@ export function resolveSyntaxCallReferences(db: DatabaseSync, snapshotId: string
     if (!pick) continue;
     const confidence = sameFile.length === 1 ? 0.8 : 0.7;
     updateEdge.run(pick.key, confidence, snapshotId, row.edge_key);
-    updateEvidence.run(confidence, snapshotId, row.edge_key);
     resolved += 1;
   }
   return resolved;

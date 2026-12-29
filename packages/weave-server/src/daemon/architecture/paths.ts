@@ -4,6 +4,8 @@ import path from 'node:path';
 import { getArchitectureProjectCacheDir } from '../../db/paths.js';
 import type { ArchitectureSettings } from '../settings/schema.js';
 
+export const ARCHITECTURE_CACHE_DB_FILENAME = 'analysis-cache.sqlite';
+
 export interface ArchitectureCachePaths {
   location: 'project' | 'global';
   dir: string;
@@ -25,7 +27,7 @@ export function resolveArchitectureCachePaths(
     location,
     dir,
     dbPath: path.join(dir, 'architecture.sqlite'),
-    cachePath: path.join(dir, 'analysis-cache.sqlite'),
+    cachePath: path.join(dir, ARCHITECTURE_CACHE_DB_FILENAME),
   };
 }
 

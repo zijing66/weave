@@ -149,10 +149,8 @@ function deletePreviousEdges(db: DatabaseSync, snapshotId: string): void {
     .all(snapshotId) as unknown as Array<{ edge_key: string; evidence_id: string | null }>;
   if (previous.length === 0) return;
   const deleteEdge = db.prepare('DELETE FROM edges WHERE snapshot_id = ? AND edge_key = ?');
-  const deleteEdgeEvidence = db.prepare('DELETE FROM edge_evidence WHERE snapshot_id = ? AND edge_key = ?');
   const deleteEvidence = db.prepare('DELETE FROM evidence WHERE snapshot_id = ? AND evidence_id = ?');
   for (const row of previous) {
-    deleteEdgeEvidence.run(snapshotId, row.edge_key);
     deleteEdge.run(snapshotId, row.edge_key);
     if (row.evidence_id) deleteEvidence.run(snapshotId, row.evidence_id);
   }
@@ -176,12 +174,6 @@ export function resolveExplicitContracts(db: DatabaseSync, projectRoot: string, 
        (snapshot_id, evidence_id, subject_ref, predicate, object_ref, source, analysis_level, provider_id,
         provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
      VALUES (?, ?, ?, ?, ?, 'inferred', 'syntax', 'explicit-contract', '1', ?, 'partially-resolved', ?, NULL, ?)`,
-  );
-  const insertEdgeEvidence = db.prepare(
-    `INSERT OR REPLACE INTO edge_evidence
-       (snapshot_id, edge_key, evidence_id, provider_id, provider_version, origin, analysis_level,
-        resolution_status, confidence, evidence_location, details_json)
-     VALUES (?, ?, ?, 'explicit-contract', '1', 'inferred', 'syntax', 'partially-resolved', ?, ?, ?)`,
   );
 
   let created = 0;
@@ -244,7 +236,6 @@ export function resolveExplicitContracts(db: DatabaseSync, projectRoot: string, 
       location,
       now,
     );
-    insertEdgeEvidence.run(snapshotId, edgeKey, evidenceId, confidence, location, metadata);
     if (Number(inserted.changes) > 0) created += 1;
   }
   return created;

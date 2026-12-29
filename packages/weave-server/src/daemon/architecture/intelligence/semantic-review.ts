@@ -622,7 +622,7 @@ export class SemanticReviewManager {
            ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json,
              payload_bytes = excluded.payload_bytes, created_at = excluded.created_at, last_used_at = excluded.last_used_at`,
         )
-        .run(cacheKey, contentHash, row.prompt_version, configHash, payload, payload.length, now, now);
+        .run(cacheKey, contentHash, row.prompt_version, configHash, payload, Buffer.byteLength(payload, 'utf8'), now, now);
     } catch {
       /* cache is best-effort */
     }

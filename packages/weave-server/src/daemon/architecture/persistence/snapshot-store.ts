@@ -344,12 +344,6 @@ export class ArchitectureSnapshotStore {
             provider_version, confidence, resolution_status, evidence_location, details_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
       );
-      const insertEdgeEvidence = this.prep(
-        `INSERT OR REPLACE INTO edge_evidence
-           (snapshot_id, edge_key, evidence_id, provider_id, provider_version, origin, analysis_level,
-            resolution_status, confidence, evidence_location, details_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
       const insertUnresolved = this.prep(
         `INSERT OR REPLACE INTO unresolved_refs
            (snapshot_id, ref_id, from_symbol_key, from_file, language, relation, ref_name, ref_qualifier,
@@ -453,19 +447,6 @@ export class ArchitectureSnapshotStore {
           location,
           now,
         );
-        insertEdgeEvidence.run(
-          snapshotId,
-          edgeKey,
-          evidenceId,
-          providerId,
-          providerVersion,
-          edgeOrigin,
-          edgeLevel,
-          resolutionStatus,
-          confidence,
-          location,
-          metadata,
-        );
         counts.evidence += 1;
         if (resolutionStatus !== 'resolved') {
           const refName = edge.to.ref ?? edge.to.file ?? edge.to.symbolKey ?? '';
@@ -522,10 +503,6 @@ export class ArchitectureSnapshotStore {
       `UPDATE edges SET to_symbol_key = ?, resolution_status = 'resolved', confidence = MAX(confidence, 0.9), metadata_json = ?
        WHERE snapshot_id = ? AND edge_key = ?`,
     );
-    const updateEvidence = this.prep(
-      `UPDATE edge_evidence SET resolution_status = 'resolved', confidence = MAX(confidence, 0.9)
-       WHERE snapshot_id = ? AND edge_key = ?`,
-    );
     this.transaction(() => {
       for (const row of rows) {
         let metadata: Record<string, unknown> | null = null;
@@ -571,7 +548,6 @@ export class ArchitectureSnapshotStore {
         const target = ranked[0]!;
         const nextMetadata = { ...(metadata ?? {}), targetSymbolKey: target.stable_symbol_key };
         updateEdge.run(target.stable_symbol_key, JSON.stringify(nextMetadata), snapshotId, row.edge_key);
-        updateEvidence.run(snapshotId, row.edge_key);
         resolved += 1;
       }
     });
@@ -618,18 +594,7 @@ export class ArchitectureSnapshotStore {
                  SELECT 1 FROM symbols s WHERE s.snapshot_id = edges.snapshot_id AND s.stable_symbol_key = edges.to_symbol_key
                )`,
           ).run(snapshotId);
-      const changed = Number(updated.changes);
-      if (changed > 0) {
-        this.prep(
-          `UPDATE edge_evidence SET resolution_status = 'unresolved', confidence = MIN(confidence, 0.4)
-           WHERE snapshot_id = ? AND edge_key IN (
-             SELECT edge_key FROM edges
-             WHERE snapshot_id = ? AND resolution_status = 'unresolved'
-               AND json_extract(metadata_json, '$.staleTargetRemoved') = 1
-           )`,
-        ).run(snapshotId, snapshotId);
-      }
-      return changed;
+      return Number(updated.changes);
     });
   }
 
@@ -683,10 +648,6 @@ export class ArchitectureSnapshotStore {
          WHERE e.snapshot_id = ? AND e.from_symbol_key = ds.stable_symbol_key`,
       ).run(baseSnapshotId);
       this.prep(
-        `DELETE FROM edge_evidence
-         WHERE snapshot_id = ? AND edge_key IN (SELECT edge_key FROM temp._wai_merge_del_edges)`,
-      ).run(baseSnapshotId);
-      this.prep(
         `DELETE FROM evidence
          WHERE snapshot_id = ? AND subject_ref IN (SELECT 'edge:' || edge_key FROM temp._wai_merge_del_edges)`,
       ).run(baseSnapshotId);
@@ -716,7 +677,6 @@ export class ArchitectureSnapshotStore {
         'symbol_sources',
         'edges',
         'evidence',
-        'edge_evidence',
         'unresolved_refs',
       ]) {
         this.prep(`UPDATE ${table} SET snapshot_id = ? WHERE snapshot_id = ?`).run(baseSnapshotId, newSnapshotId);
@@ -844,15 +804,6 @@ export class ArchitectureSnapshotStore {
            AND ev.subject_ref IN (SELECT 'edge:' || edge_key FROM temp._wai_copy_edge_keys)`,
       ).run(newSnapshotId, oldSnapshotId);
       counts.evidence += Number(evidence.changes);
-      this.prep(
-        `INSERT INTO edge_evidence
-           (snapshot_id, edge_key, evidence_id, provider_id, provider_version, origin, analysis_level,
-            resolution_status, confidence, evidence_location, details_json)
-         SELECT ?, ee.edge_key, ee.evidence_id, ee.provider_id, ee.provider_version, ee.origin, ee.analysis_level,
-            ee.resolution_status, ee.confidence, ee.evidence_location, ee.details_json
-         FROM edge_evidence ee
-         WHERE ee.snapshot_id = ? AND ee.edge_key IN (SELECT edge_key FROM temp._wai_copy_edge_keys)`,
-      ).run(newSnapshotId, oldSnapshotId);
       this.prep(
         `INSERT INTO unresolved_refs
            (snapshot_id, ref_id, from_symbol_key, from_file, language, relation, ref_name, ref_qualifier,
@@ -986,7 +937,6 @@ export class ArchitectureSnapshotStore {
       'symbol_sources',
       'edges',
       'evidence',
-      'edge_evidence',
       'unresolved_refs',
       'definition_deltas',
       'workspace_changes',

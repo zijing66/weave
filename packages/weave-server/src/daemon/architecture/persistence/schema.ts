@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 13;
+export const ARCHITECTURE_SCHEMA_VERSION = 14;
 
 export const ARCHITECTURE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -608,6 +608,10 @@ AFTER UPDATE OF stable_symbol_key, file_path, name, qualified_name ON symbols BE
 END;
 `;
 
+export const ARCHITECTURE_SCHEMA_SQL_V14 = `
+DROP TABLE IF EXISTS edge_evidence;
+`;
+
 export function applyArchitectureSchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
   const version = Number(row?.user_version ?? 0);
@@ -633,6 +637,7 @@ export function applyArchitectureSchema(db: DatabaseSync): void {
     if (version < 11) db.exec(ARCHITECTURE_SCHEMA_SQL_V11);
     if (version < 12) db.exec(ARCHITECTURE_SCHEMA_SQL_V12);
     if (version < 13) db.exec(ARCHITECTURE_SCHEMA_SQL_V13);
+    if (version < 14) db.exec(ARCHITECTURE_SCHEMA_SQL_V14);
     db.exec(`PRAGMA user_version = ${ARCHITECTURE_SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

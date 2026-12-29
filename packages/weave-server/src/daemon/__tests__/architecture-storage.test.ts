@@ -14,6 +14,7 @@ import {
   openArchitectureDatabase,
 } from '../architecture/persistence/database.js';
 import { ArchitectureSnapshotStore } from '../architecture/persistence/snapshot-store.js';
+import { ArchitectureQueryPool } from '../architecture/queries/query-worker.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -96,6 +97,20 @@ describe('architecture storage reclaim', () => {
     }
   });
 
+  it('meta 标记存在但 auto_vacuum 模式漂移时维护仍会迁移', () => {
+    const { dbPath } = tempDb();
+    const first = openArchitectureDatabase(dbPath);
+    first.close();
+    const raw = new DatabaseSync(dbPath);
+    raw.exec('PRAGMA auto_vacuum = 0');
+    raw.exec('VACUUM');
+    raw.close();
+    expect(stats(dbPath).autoVacuum).toBe(0);
+    const result = maintainArchitectureStorage(dbPath);
+    expect(result.vacuumed).toBe(true);
+    expect(stats(dbPath).autoVacuum).toBe(2);
+  });
+
   it('incremental auto_vacuum 下按阈值批量回收空闲页', () => {
     const { dbPath } = tempDb();
     const opened = openArchitectureDatabase(dbPath);
@@ -130,14 +145,43 @@ describe('architecture storage reclaim', () => {
       store.fail(first.snapshotId, 'boom');
       expect(store.getSnapshot(first.snapshotId)?.status).toBe('failed');
       expect((opened.db.prepare('SELECT COUNT(*) AS n FROM symbols WHERE snapshot_id = ?').get(first.snapshotId) as { n: number }).n).toBe(0);
+      expect((opened.db.prepare('SELECT COUNT(*) AS n FROM symbols_fts').get() as { n: number }).n).toBe(0);
 
       const second = store.createBuilding({ workspaceId: 'baseline', projectId: 1, manifestHash: 'a'.repeat(64), providerSetHash: 'p', configHash: 'c', git: { headCommit: null, treeOid: null, dirtyTree: false, stamp: null }, indexVersion: 1 });
       insert.run(second.snapshotId, 'k2');
       store.recoverOnBoot();
       expect(store.getSnapshot(second.snapshotId)?.status).toBe('failed');
       expect((opened.db.prepare('SELECT COUNT(*) AS n FROM symbols WHERE snapshot_id = ?').get(second.snapshotId) as { n: number }).n).toBe(0);
+      expect((opened.db.prepare('SELECT COUNT(*) AS n FROM symbols_fts').get() as { n: number }).n).toBe(0);
     } finally {
       opened.close();
+    }
+  });
+
+  it('查询 worker 执行 storage-maintenance 作业', async () => {
+    const { dbPath } = tempDb();
+    const first = openArchitectureDatabase(dbPath);
+    first.close();
+    const raw = new DatabaseSync(dbPath);
+    raw.exec('PRAGMA auto_vacuum = 0');
+    raw.exec('VACUUM');
+    insertBlobRows(raw, 1200);
+    raw.exec('DELETE FROM bloat_fixture');
+    raw.close();
+    const pool = new ArchitectureQueryPool();
+    try {
+      const result = await pool.run<{ vacuumed: boolean; afterFreelist: number }>({
+        kind: 'storage-maintenance',
+        dbPath,
+        projectId: 0,
+        projectRoot: '',
+      });
+      expect(result.vacuumed).toBe(true);
+      expect(result.afterFreelist).toBe(0);
+      expect(stats(dbPath).autoVacuum).toBe(2);
+    } finally {
+      pool.close();
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
   });
 

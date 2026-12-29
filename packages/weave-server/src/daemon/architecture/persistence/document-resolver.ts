@@ -104,10 +104,6 @@ export function resolveDocumentReferences(db: DatabaseSync, snapshotId: string):
     `UPDATE edges SET to_symbol_key = ?, resolution_status = ?, confidence = ?, metadata_json = ?
      WHERE snapshot_id = ? AND edge_key = ?`,
   );
-  const updateEdgeEvidence = db.prepare(
-    `UPDATE edge_evidence SET resolution_status = ?, confidence = MAX(confidence, ?)
-     WHERE snapshot_id = ? AND edge_key = ?`,
-  );
   const updateUnresolved = db.prepare(
     `UPDATE unresolved_refs SET status = ?
      WHERE snapshot_id = ? AND from_file = ? AND from_symbol_key = ?
@@ -205,7 +201,6 @@ export function resolveDocumentReferences(db: DatabaseSync, snapshotId: string):
     };
     const nextMetadata = JSON.stringify({ ...(metadata ?? {}), documentReference: nextReference });
     updateEdge.run(target?.key ?? null, status, Math.max(row.confidence ?? 0, confidence), nextMetadata, snapshotId, row.edge_key);
-    updateEdgeEvidence.run(status, confidence, snapshotId, row.edge_key);
     if (status === 'resolved' || status === 'ambiguous') {
       const loc = locationLineColumn(row.evidence_location);
       const refName = row.to_ref ?? targetFile ?? ref ?? '';

@@ -265,13 +265,8 @@ export function resolveModuleReferences(db: DatabaseSync, snapshotId: string): n
     `UPDATE edges SET to_symbol_key = ?, resolution_status = 'partially-resolved', confidence = MAX(confidence, ?)
      WHERE snapshot_id = ? AND edge_key = ?`,
   );
-  const updateEvidence = db.prepare(
-    `UPDATE edge_evidence SET resolution_status = 'partially-resolved', confidence = MAX(confidence, ?)
-     WHERE snapshot_id = ? AND edge_key = ?`,
-  );
   const resolveEdge = (edgeKey: string, targetKey: string, confidence: number): void => {
     updateEdge.run(targetKey, confidence, snapshotId, edgeKey);
-    updateEvidence.run(confidence, snapshotId, edgeKey);
   };
 
   const bindingsByFile = new Map<string, Map<string, LocalBinding[]>>();
