@@ -241,20 +241,17 @@ export function ActivityButton({
   const artifacts = useSessionArtifacts(sessionId);
   const outputCount = artifacts.data?.items.length ?? 0;
   const hasAny = hasActivity || widgetCount > 0 || outputCount > 0;
+  const summary = `${t('tasks.activityTitle')} ${activityCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}${widgetCount > 0 ? ` · ${t('tasks.convWidget')} ${widgetCount}` : ''}`;
 
   return (
     <Tooltip
-      label={
-        hasAny
-          ? `${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}`
-          : t('tasks.activityNone')
-      }
+      label={hasAny ? summary : t('tasks.activityNone')}
       className="shrink-0"
     >
       <button
         type="button"
         disabled={!hasAny}
-        aria-label={`${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}`}
+        aria-label={summary}
         aria-expanded={open}
         onClick={onToggle}
         className={cn(
@@ -281,8 +278,8 @@ export function ActivityButton({
         {hasAny && (
           <span className="flex shrink-0 items-center gap-1 tabular-nums">
             <CountTag kind="activity" active={activityActive} count={activityCount} />
-            <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
             {outputCount > 0 && <CountTag kind="output" active={outputCount > 0} count={outputCount} />}
+            {widgetCount > 0 && <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />}
           </span>
         )}
       </button>
