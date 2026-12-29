@@ -42,7 +42,7 @@ export function GlobalAiSection({
           {t('settings.ai')}
           <FieldHint>{t('settings.aiHint')}</FieldHint>
         </label>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <div className="min-w-0 space-y-1">
             <FieldLabel>{t('settings.aiBaseUrl')}</FieldLabel>
             <Input
@@ -139,7 +139,7 @@ export function GlobalAiSection({
           <Scale className="h-3.5 w-3.5 text-neutral-500" />
           {t('settings.decision')}
         </label>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <div className="min-w-0 space-y-1">
             <FieldLabel>{t('settings.aiBaseUrl')}</FieldLabel>
             <Input

@@ -45,7 +45,7 @@ export function GlobalPreviewSection({
               : s,
           );
         return (
-          <div key={kind} className="flex items-center gap-2">
+          <div key={kind} className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
               <Monitor className="h-3.5 w-3.5 text-neutral-500" />
               {label}

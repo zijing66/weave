@@ -177,9 +177,9 @@ export function GlobalSessionsSection({
             />
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+            <span className="min-w-0 flex-1 text-11 leading-snug text-neutral-500">
               {t('settings.memoryPressureLow')}
             </span>
             <NumberStepper
@@ -192,7 +192,7 @@ export function GlobalSessionsSection({
             <span className="text-11 text-neutral-500">%</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+            <span className="min-w-0 flex-1 text-11 leading-snug text-neutral-500">
               {t('settings.memoryPressureHigh')}
             </span>
             <NumberStepper
@@ -205,7 +205,7 @@ export function GlobalSessionsSection({
             <span className="text-11 text-neutral-500">%</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+            <span className="min-w-0 flex-1 text-11 leading-snug text-neutral-500">
               {t('settings.memoryPressureMaxEvict')}
             </span>
             <NumberStepper
@@ -217,7 +217,7 @@ export function GlobalSessionsSection({
             />
           </div>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+            <span className="min-w-0 flex-1 text-11 leading-snug text-neutral-500">
               {t('settings.memoryPressureMinIdle')}
             </span>
             <NumberStepper
@@ -230,7 +230,7 @@ export function GlobalSessionsSection({
             <span className="text-11 text-neutral-500">{t('settings.minutesUnit')}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+            <span className="min-w-0 flex-1 text-11 leading-snug text-neutral-500">
               {t('settings.memoryPressureInterval')}
             </span>
             <NumberStepper
@@ -244,7 +244,7 @@ export function GlobalSessionsSection({
             <span className="text-11 text-neutral-500">{t('settings.secondsUnit')}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+            <span className="min-w-0 flex-1 text-11 leading-snug text-neutral-500">
               {t('settings.memoryPressureCooldown')}
             </span>
             <NumberStepper

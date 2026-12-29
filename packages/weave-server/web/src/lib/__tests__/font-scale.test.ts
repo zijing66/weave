@@ -34,3 +34,34 @@ describe('anchorPos（贴着触发按钮摆的弹层）', () => {
     expect(anchorPos({ ...button, left: 280, right: 300 }, 288, 149)).toEqual({ left: 8, top: 455 });
   });
 });
+
+describe('界面缩放：预览 / 保存 / 回退', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('预览实时生效但不落盘；保存才写 localStorage；关闭未保存回退到已保存值', async () => {
+    const store = new Map<string, string>([['weave:fontScale', '100']]);
+    const style = { zoom: '' };
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    });
+    vi.stubGlobal('document', { documentElement: { style } });
+    vi.resetModules();
+    const m = await import('../font-scale');
+    m.setFontScale(110);
+    expect(m.savedFontScale()).toBe(110);
+    expect(store.get('weave:fontScale')).toBe('110');
+    m.previewFontScale(125);
+    expect(m.fontScale()).toBe(125);
+    expect(m.savedFontScale()).toBe(110);
+    expect(store.get('weave:fontScale')).toBe('110');
+    expect(style.zoom).toBe('1.25');
+    m.previewFontScale(m.savedFontScale());
+    expect(m.fontScale()).toBe(110);
+    expect(style.zoom).toBe('1.1');
+  });
+});

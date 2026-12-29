@@ -23,6 +23,7 @@ function stored(): number {
   }
 }
 
+let saved = FONT_SCALE_DEFAULT;
 let current = FONT_SCALE_DEFAULT;
 const listeners = new Set<() => void>();
 
@@ -34,10 +35,24 @@ export function fontScale(): number {
   return current;
 }
 
+export function savedFontScale(): number {
+  return saved;
+}
+
+/** 仅预览（实时生效、不落 localStorage）；关闭设置未保存时回退到 savedFontScale()。 */
+export function previewFontScale(scale: number): void {
+  const next = clamp(scale);
+  if (next === current) return;
+  current = next;
+  applyFontScale(current);
+  for (const listener of listeners) listener();
+}
+
 export function setFontScale(scale: number): void {
-  current = clamp(scale);
+  saved = clamp(scale);
+  current = saved;
   try {
-    localStorage.setItem(KEY, String(current));
+    localStorage.setItem(KEY, String(saved));
   } catch {
     // 隐私模式写不进去：本次会话内照样生效，下次开页面回到默认
   }
@@ -125,6 +140,7 @@ function clampToViewport(left: number, top: number, w: number, h: number): { lef
 
 /** 单测（node）里没有 document：那里只 import 类型，不落缩放。 */
 if (typeof document !== 'undefined') {
-  current = stored();
+  saved = stored();
+  current = saved;
   applyFontScale(current);
 }

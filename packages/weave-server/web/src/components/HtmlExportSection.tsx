@@ -50,12 +50,12 @@ export function HtmlExportSection(props: {
             key={profile.id}
             className="space-y-1.5 rounded-lg border border-edge/[0.08] bg-neutral-900/60 p-2"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Input
                 value={profile.name}
                 onChange={(e) => patchProfile(profile.id, { name: e.target.value })}
                 placeholder={t('settings.htmlExportName')}
-                className="min-w-0 flex-1 rounded bg-neutral-800 border border-edge/[0.08] px-2 py-1 text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="min-w-[10rem] flex-1 rounded bg-neutral-800 border border-edge/[0.08] px-2 py-1 text-xs text-neutral-200 placeholder:text-neutral-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
               <label className="flex shrink-0 items-center gap-1 text-11 text-neutral-400">
                 <input

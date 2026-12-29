@@ -10,7 +10,12 @@ import {
 } from '@/lib/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { registerInvalidator } from '@/lib/sse';
-import { setFontScale, useFontScale } from '@/lib/font-scale';
+import {
+  previewFontScale,
+  savedFontScale,
+  setFontScale,
+  useFontScale,
+} from '@/lib/font-scale';
 import type { DaemonSettingsExt } from './settings-model';
 
 /** 系统设置草稿：daemon 设置查询（TanStack Query）、脏段判定与保存。 */
@@ -45,7 +50,12 @@ export function useSettingsForm({
   /** 逐行复制 URL 的反馈（1.5s ✓，折叠条同款惯例）。 */
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const scale = useFontScale();
-  const [scaleDraft, setScaleDraft] = useState(scale);
+  const savedScale = savedFontScale();
+  const [scaleDraft, setScaleDraftState] = useState(scale);
+  const setScaleDraft = useCallback((value: number): void => {
+    setScaleDraftState(value);
+    previewFontScale(value);
+  }, []);
 
   // 服务端设置数据到达/刷新 → 重建草稿与基线（写路径自身在 handleSave 里刷新）。
   useEffect(() => {
@@ -62,10 +72,17 @@ export function useSettingsForm({
     setError(null);
   }, [open, settingsQuery.data]);
 
+  // 打开设置时草稿对齐已保存值；关闭/卸载未保存时把预览回退。
   useEffect(() => {
-    if (!open) return;
-    setScaleDraft(scale);
-  }, [open, scale]);
+    if (!open) {
+      setScaleDraftState(savedFontScale());
+      previewFontScale(savedFontScale());
+      return;
+    }
+    setScaleDraftState(savedFontScale());
+    previewFontScale(savedFontScale());
+    return () => previewFontScale(savedFontScale());
+  }, [open]);
 
   // 设置被别处写（另一个页签保存）→ 服务端推 invalidate('settings')；只在弹窗
   // 打开时重拉，关着不用管。写路径自身的刷新在 handleSave 里，不必等这一枪。
@@ -79,7 +96,7 @@ export function useSettingsForm({
   const eq = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
   const dirtySections = new Set<string>();
   if (settings && baseline) {
-    if (settings.locale !== baseline.locale || scaleDraft !== scale) dirtySections.add('general');
+    if (settings.locale !== baseline.locale || scaleDraft !== savedScale) dirtySections.add('general');
     if (
       !eq(settings.terminal, baseline.terminal) ||
       !eq(settings.terminalFocus, baseline.terminalFocus) ||
@@ -112,7 +129,7 @@ export function useSettingsForm({
       const savedExt = saved as DaemonSettingsExt;
       setSettings(savedExt);
       setBaseline(JSON.parse(JSON.stringify(savedExt)) as DaemonSettingsExt);
-      if (scaleDraft !== scale) setFontScale(scaleDraft);
+      if (scaleDraft !== savedFontScale()) setFontScale(scaleDraft);
       setLocale(saved.locale);
       queryClient.setQueryData<DaemonSettingsBundle>(['daemon-settings'], (prev) =>
         prev ? { ...prev, settings: saved } : prev,
@@ -123,7 +140,7 @@ export function useSettingsForm({
     } finally {
       setSaving(false);
     }
-  }, [settings, scaleDraft, scale, setLocale, queryClient, onClose]);
+  }, [settings, scaleDraft, setLocale, queryClient, onClose]);
 
   return {
     settings,
