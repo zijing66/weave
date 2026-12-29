@@ -439,11 +439,13 @@ export function OutputsPanel({
         >
           {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
           <Folder className="h-3 w-3 shrink-0 text-amber-400/70" />
-          <span className="min-w-0 flex-1 truncate" title={node.key}>
+          <span className="min-w-0 truncate" title={node.key}>
             {node.name || '/'}
           </span>
-          <span className="shrink-0 tabular-nums text-neutral-500">{node.count}</span>
-          <span className="shrink-0 tabular-nums text-neutral-600">{node.latest ? formatStamp(node.latest) : ''}</span>
+          <span className="shrink-0 rounded bg-edge/[0.08] px-1 text-9 tabular-nums text-neutral-400">
+            {node.count}
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums text-neutral-600">{node.latest ? formatStamp(node.latest) : ''}</span>
         </button>
         {open && (
           <div>

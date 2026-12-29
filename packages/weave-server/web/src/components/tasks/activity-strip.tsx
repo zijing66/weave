@@ -66,13 +66,12 @@ export function runningCountsOf(activity: SessionActivity | null): {
   };
 }
 
-/** 活动 tag 的取值与态：有运行中按运行总数标蓝，没有运行中退回总数并置灰。 */
+/** 活动 tag 的取值与态：只统计仍在运行的活动。 */
 export function activityTagState(activity: SessionActivity | null): { count: number; active: boolean } {
-  const counts = activityCountsOf(activity);
   const running = runningCountsOf(activity);
   const runningTotal = running.agents + running.tasks + running.shells + running.workflows;
   return {
-    count: runningTotal > 0 ? runningTotal : counts.total,
+    count: runningTotal,
     active: runningTotal > 0,
   };
 }
@@ -253,7 +252,12 @@ export function ActivityButton({
       : previewActive
         ? ` · ${t('tasks.previewLive')}`
         : '';
-  const summary = `${t('tasks.activityTitle')} ${activityCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}${widgetCount > 0 ? ` · ${t('tasks.convWidget')} ${widgetCount}` : ''}${previewSummary}`;
+  const summaryParts = [
+    activityCount > 0 ? `${t('tasks.activityTitle')} ${activityCount}` : '',
+    outputCount > 0 ? `${t('tasks.outputsTab')} ${outputCount}` : '',
+    widgetCount > 0 ? `${t('tasks.convWidget')} ${widgetCount}` : '',
+  ].filter(Boolean);
+  const summary = `${summaryParts.length > 0 ? summaryParts.join(' · ') : t('tasks.activityTitle')}${previewSummary}`;
 
   return (
     <Tooltip
@@ -289,7 +293,7 @@ export function ActivityButton({
         <span className="conv-toolbar-label max-lg:hidden">{t('tasks.activityButton')}</span>
         {hasAny && (
           <span className="flex shrink-0 items-center gap-1 tabular-nums">
-            <CountTag kind="activity" active={activityActive} count={activityCount} />
+            {activityCount > 0 && <CountTag kind="activity" active={activityActive} count={activityCount} />}
             {outputCount > 0 && <CountTag kind="output" active={outputCount > 0} count={outputCount} />}
             {widgetCount > 0 && <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />}
             {previewCount > 0 && <CountTag kind="preview" active={previewActive || previewCount > 0} count={previewCount} />}

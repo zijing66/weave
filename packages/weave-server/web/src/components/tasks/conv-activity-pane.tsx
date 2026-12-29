@@ -93,7 +93,7 @@ export function ConvActivityPane({
           className={tabClass(tab === 'activity')}
         >
           <span className="truncate">{t('tasks.activityTitle')}</span>
-          <CountTag kind="activity" active={activityActive} count={activityCount} />
+          {activityCount > 0 && <CountTag kind="activity" active={activityActive} count={activityCount} />}
         </button>
         <button
           type="button"
