@@ -23,6 +23,7 @@ export type MessageThread = ActivityMessageThread;
 export function activityCountsOf(activity: SessionActivity | null): {
   agents: number;
   shells: number;
+  monitors: number;
   tasksDone: number;
   tasksTotal: number;
   total: number;
@@ -34,6 +35,7 @@ export function activityCountsOf(activity: SessionActivity | null): {
   // 只数「当前还在的」——server 已按存量过滤（已移除的不下发），状态照实展示。
   const agents = count('agents', activity?.agents);
   const shells = count('shells', activity?.shells);
+  const monitors = count('monitors', activity?.monitors);
   const rows = declared && !declared.has('tasks') ? [] : (activity?.tasks ?? []);
   const tasksDone = rows.filter((r) => r.status === 'completed').length;
   // 四类扩展也在「有没有活动」的判据里（只有 workflow / 消息的会话按钮不能置灰）。
@@ -43,8 +45,8 @@ export function activityCountsOf(activity: SessionActivity | null): {
     count('backgroundSessions', activity?.backgroundSessions) +
     count('workflows', activity?.workflows) +
     messageRows;
-  const total = agents + shells + rows.length + ext;
-  return { agents, shells, tasksDone, tasksTotal: rows.length, total, has: total > 0 };
+  const total = agents + shells + monitors + rows.length + ext;
+  return { agents, shells, monitors, tasksDone, tasksTotal: rows.length, total, has: total > 0 };
 }
 
 /** 行时刻：子 agent 取最近写入、shell 取最近事件（缺省退回出生时刻）。 */
@@ -59,12 +61,14 @@ export function runningCountsOf(activity: SessionActivity | null): {
   agents: number;
   tasks: number;
   shells: number;
+  monitors: number;
   workflows: number;
 } {
   return {
     agents: (activity?.agents ?? []).filter((a) => a.status === 'running').length,
     tasks: (activity?.tasks ?? []).filter((t) => t.status === 'in_progress').length,
     shells: (activity?.shells ?? []).filter((s) => s.status === 'running').length,
+    monitors: (activity?.monitors ?? []).filter((m) => m.status === 'running').length,
     workflows: (activity?.workflows ?? []).filter((w) => w.status === 'running').length,
   };
 }
@@ -72,7 +76,7 @@ export function runningCountsOf(activity: SessionActivity | null): {
 /** 活动 tag 的取值与态：只统计仍在运行的活动。 */
 export function activityTagState(activity: SessionActivity | null): { count: number; active: boolean } {
   const running = runningCountsOf(activity);
-  const runningTotal = running.agents + running.tasks + running.shells + running.workflows;
+  const runningTotal = running.agents + running.tasks + running.shells + running.monitors + running.workflows;
   return {
     count: runningTotal,
     active: runningTotal > 0,
@@ -177,7 +181,7 @@ export function ActivityButton({
   const hasActivity = counts.has;
   const running = runningCountsOf(activity);
   const runningTotal =
-    running.agents + running.tasks + running.shells + running.workflows;
+    running.agents + running.tasks + running.shells + running.monitors + running.workflows;
   const { count: activityCount, active: activityActive } = activityTagState(activity);
   const artifacts = useSessionArtifacts(sessionId);
   const outputCount = artifacts.data?.items.length ?? 0;

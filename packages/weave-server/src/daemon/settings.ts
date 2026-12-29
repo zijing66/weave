@@ -42,6 +42,7 @@ export {
   type HooksSettings,
   type EventsSettings,
   type SessionsSettings,
+  type MemoryPressureSettings,
   type AutoReviveReason,
   type AutoReviveSettings,
   type ExtensionsSettings,
@@ -57,6 +58,7 @@ export {
   SUPPORTED_LOCALES,
   DEFAULT_LOCALE,
   DEFAULT_AUTO_REVIVE_SETTINGS,
+  DEFAULT_MEMORY_PRESSURE_SETTINGS,
   DEFAULT_HOOKS_SETTINGS,
   DEFAULT_EVENT_RETENTION_DAYS,
   DEFAULT_EVENTS_SETTINGS,
@@ -77,7 +79,7 @@ export {
   DEFAULT_DAEMON_SETTINGS,
   resolveLocale,
 } from './settings/schema.js';
-export { mergeDefaults } from './settings/normalize.js';
+export { mergeDefaults, normalizeMemoryPressure } from './settings/normalize.js';
 export {
   setDaemonSettingsDb,
   readDaemonSettings,

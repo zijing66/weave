@@ -90,7 +90,18 @@ export interface DaemonSettings {
     idleDays: number;
     archiveDays?: number;
     autoRevive?: { enabled: boolean; reasons: ReadonlyArray<'abnormalEnd' | 'crons' | 'aborted'> };
+    memoryPressure?: MemoryPressureSettings;
   };
+}
+
+export interface MemoryPressureSettings {
+  enabled: boolean;
+  intervalMs: number;
+  lowAvailablePercent: number;
+  highAvailablePercent: number;
+  minIdleMs: number;
+  maxEvictPerRound: number;
+  cooldownMs: number;
 }
 
 /** 一份自定义头（原样注入导出 HTML 的 `</head>` 之前；只在导出文件里生效）。 */

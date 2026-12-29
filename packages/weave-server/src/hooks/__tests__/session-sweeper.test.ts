@@ -150,6 +150,49 @@ describe('SessionSweeper.sweep', () => {
     expect(hourLater.sweep()).toBe(0);
   });
 
+  it('带定时任务的会话不被过期清理删除，也不被归档自动关 pane', () => {
+    seed('cron-expire', ['SessionStart', 'UserPromptSubmit', 'Stop']);
+    age('cron-expire', IDLE_MS + 60_000);
+    seed('cron-archive', ['SessionStart', 'UserPromptSubmit', 'Stop']);
+    age('cron-archive', 6 * 86_400_000);
+    const closePane = vi.fn(async () => ({}));
+    const sweeper = new SessionSweeper({
+      sessions,
+      events,
+      dispatches,
+      isScheduled: (id) => id === 'cron-expire' || id === 'cron-archive',
+      archiveCloser: { closePane },
+      archiveDays: 5,
+      livenessOf: () => new Map([['cron-archive', true]]),
+    });
+    expect(sweeper.sweep()).toBe(0);
+    expect(sessions.getBySessionId('cron-expire')).toBeDefined();
+    expect(sessions.getBySessionId('cron-archive')).toBeDefined();
+    expect(closePane).not.toHaveBeenCalled();
+  });
+
+  it('异步定时任务判据（durable cron 文件面）同样保留会话，不清理不归档关闭', async () => {
+    seed('durable-expire', ['SessionStart', 'UserPromptSubmit', 'Stop']);
+    age('durable-expire', IDLE_MS + 60_000);
+    seed('durable-archive', ['SessionStart', 'UserPromptSubmit', 'Stop']);
+    age('durable-archive', 6 * 86_400_000);
+    const closePane = vi.fn(async () => ({}));
+    const sweeper = new SessionSweeper({
+      sessions,
+      events,
+      dispatches,
+      isScheduledAsync: async (row) =>
+        row.sessionId === 'durable-expire' || row.sessionId === 'durable-archive',
+      archiveCloser: { closePane },
+      archiveDays: 5,
+      livenessOf: () => new Map([['durable-archive', true]]),
+    });
+    expect(await sweeper.sweep()).toBe(0);
+    expect(sessions.getBySessionId('durable-expire')).toBeDefined();
+    expect(sessions.getBySessionId('durable-archive')).toBeDefined();
+    expect(closePane).not.toHaveBeenCalled();
+  });
+
   it('start() 启动即扫一轮（不等首个 5 分钟间隔——dev 重启周期常短于间隔）', () => {
     seed('a-boot', ['SessionStart', 'Notification']);
     age('a-boot', PROMPTLESS_GRACE_MS + 60_000);

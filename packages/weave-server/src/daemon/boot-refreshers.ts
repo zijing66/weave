@@ -352,8 +352,10 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
       for (const s of rows) {
         const shells = [...activityTracker.shellsOf(s.sessionId).values()];
         const runningShells = shells.filter((sh) => sh.status === 'running').length;
+        const monitors = [...activityTracker.monitorsOf(s.sessionId).values()];
+        const runningMonitors = monitors.filter((m) => m.status === 'running').length;
         const msgN = activityTracker.messagesOf(s.sessionId).length;
-        if (s.turnOpen !== true && runningShells === 0 && msgN === 0) continue;
+        if (s.turnOpen !== true && runningShells === 0 && runningMonitors === 0 && msgN === 0) continue;
         const agentIds = [...activityTracker.agentsOf(s.sessionId).keys()];
         const workflowIds = [...activityTracker.workflowsOf(s.sessionId).keys()];
         const cronN = activityTracker.cronsOf(s.sessionId).length;
@@ -367,13 +369,14 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
         if (
           agentIds.length === 0 &&
           shells.length === 0 &&
+          monitors.length === 0 &&
           workflowIds.length === 0 &&
           cronN === 0 &&
           msgN === 0 &&
           jobsStamp === ''
         )
           continue;
-        out[s.sessionId] = `${agentIds.length}:${shells.length}:${runningShells}:${workflowIds.length}:${cronN}:${msgN}:${msgLifecycle}:${jobsStamp}`;
+        out[s.sessionId] = `${agentIds.length}:${shells.length}:${runningShells}:${monitors.length}:${runningMonitors}:${workflowIds.length}:${cronN}:${msgN}:${msgLifecycle}:${jobsStamp}`;
       }
       return out;
     },

@@ -36,6 +36,14 @@ export interface ActivityShellRow {
   outputPath: string | null;
 }
 
+/** Monitor 工具启动的监视任务（后台任务 type:'monitor'；与 shell 同形）。 */
+export interface ActivityMonitorRow {
+  taskId: string;
+  command?: string;
+  description?: string;
+  status: string;
+}
+
 /** 会话内定时任务（hook `session_crons` 快照；宿主 2.1.319 schema 实测恒 4 键）。 */
 export interface ActivityCronRow {
   id: string;
@@ -110,6 +118,7 @@ export interface ActivitySnapshot {
   /** 当前存在的任务清单（宿主清空目录后文件没了 ⇒ null，不再从事件账重建）。 */
   tasks: ActivityTaskRow[] | null;
   shells: ActivityShellRow[];
+  monitors?: ActivityMonitorRow[] | null;
   /** 四类扩展全部可空：null = 该 harness 不报/本会话没有（不摆空壳）。 */
   crons?: ActivityCronRow[] | null;
   backgroundSessions?: ActivityBackgroundSessionRow[] | null;
@@ -117,11 +126,12 @@ export interface ActivitySnapshot {
   messages?: ActivityMessageRow[] | null;
 }
 
-/** 会话活动的七个类（面板分组固定序）。 */
+/** 会话活动的八个类（面板分组固定序）。 */
 export type ActivityKind =
   | 'agents'
   | 'tasks'
   | 'shells'
+  | 'monitors'
   | 'crons'
   | 'backgroundSessions'
   | 'workflows'
@@ -131,7 +141,7 @@ export interface ActivitySurface {
   /**
    * 本 harness 声明支持的活动类（面板分组与端点合账按它过滤——**不同 harness
    * 支持范围不一样，不与 claude 对齐**）：未声明的类 server 不合账不下发、web
-   * 不摆分组。claude = 全七类；shells/messages 两类是 server 事件账
+   * 不摆分组。claude = 全八类；shells/monitors/messages 三类是 server 事件账
    * （frameFacts 协议扩展）喂的，声明它们的前提是事件面也建了。
    */
   kinds: readonly ActivityKind[];

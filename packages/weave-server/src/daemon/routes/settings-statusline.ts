@@ -148,6 +148,15 @@ export async function handleSettingsRoutes(
         decision: body.decision ? stripApiKey(body.decision) : current.decision,
         // terminal 段字段级合并：旧构建的设置页不带 webShell，整段替换会把它打回空。
         terminal: body.terminal ? { ...current.terminal, ...body.terminal } : current.terminal,
+        sessions: body.sessions
+          ? {
+              ...current.sessions,
+              ...body.sessions,
+              memoryPressure: body.sessions.memoryPressure
+                ? { ...current.sessions?.memoryPressure, ...body.sessions.memoryPressure }
+                : current.sessions?.memoryPressure,
+            }
+          : current.sessions,
         // pet 段字段级合并：右键菜单只发 {size}（或 {enabled:false}）单字段，
         // 整段替换会把缺席字段打回默认值（enabled 丢 → 窗被误关）。
         pet: body.pet ? { ...current.pet, ...body.pet } : current.pet,

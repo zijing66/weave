@@ -32,7 +32,7 @@ export interface ManagedInstance {
   ringBytes: number;
   /** 自 spawn 起累计输出字节（ring 会被裁，这个只增——资源监控的吞吐面）。 */
   outputBytes: number;
-  /** sandbox 的 Job（win32 strict/light 带；close = 整树终止）。 */
+  /** win32 进程树 Job（close = 整树终止；sandbox 档位另带资源限制）。 */
   job?: JobHandle;
   /** 待应答的终端能力查询（DA）兜底定时器（无终端客户端附着时代答，见 noteDaProbe）。 */
   daTimers: NodeJS.Timeout[];
@@ -91,19 +91,24 @@ export class InstanceManager {
     inst.osPid = pty.pid;
     inst.status = 'running';
     inst.startedAt = Date.now();
-    // sandbox 资源限制在 spawn 点当场 attach（race 窗口毫秒级；assign 失败按
-    // 「限制没生效」如实运行，不回滚不重试——kill 句柄还在，KILL_ON_JOB_CLOSE 兜底）。
-    if (payload.sandbox && process.platform === 'win32') {
+    // win32 一律挂 Job：kill/close 走 TerminateJobObject 收整棵进程树（含 MCP
+    // 子进程）；sandbox 档位再把资源限制一并写进同一 Job（assign 失败按「限制
+    // 没生效」如实运行，不回滚不重试——落库走 Host 事件泵）。
+    if (process.platform === 'win32') {
       try {
-        const job = createJob({
-          memoryBytes: payload.sandbox.memoryBytes,
-          cpuRate: payload.sandbox.cpuRate,
-          belowNormalPriority: true,
-        });
+        const job = createJob(
+          payload.sandbox
+            ? {
+                memoryBytes: payload.sandbox.memoryBytes,
+                cpuRate: payload.sandbox.cpuRate,
+                belowNormalPriority: true,
+              }
+            : {},
+        );
         if (job.assign(pty.pid)) inst.job = job;
         else job.close();
       } catch {
-        /* koffi 缺席/装载失败 = 该实例无 sandbox 运行（能力探测面已如实上报） */
+        /* koffi 缺席/装载失败 = 该实例无 Job（sandbox 能力探测面已如实上报） */
       }
     }
     pty.onData((data) => this.pushOutput(inst, data));

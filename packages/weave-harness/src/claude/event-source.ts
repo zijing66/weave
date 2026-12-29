@@ -192,6 +192,8 @@ export interface ClaudeFrameFacts {
   backgroundTasks?: BackgroundTaskFact[];
   /** 后台 shell 出生信号：PostToolUse(Bash) 异步返回的 backgroundTaskId。 */
   bgShell?: { taskId: string };
+  /** Monitor 出生信号：PostToolUse(Monitor) 返回的 taskId（+ 本次输入的描述/命令）。 */
+  bgMonitor?: { taskId: string; description?: string; command?: string };
   /** Stop/SubagentStop 的 session_crons 快照（声明性全集，crons 账整账替换的输入）。 */
   sessionCrons?: SessionCronFact[];
   /** PostToolUse(SendMessage) 出生标记（messages 流水的补拉触发位）。 */
@@ -210,6 +212,7 @@ export interface ClaudeFrameFacts {
 export interface FramePayloadLike {
   eventType: string;
   toolName: string | null;
+  toolInput?: unknown;
   toolResponse: unknown;
   raw: unknown;
 }
@@ -297,11 +300,27 @@ export function frameFacts(payload: FramePayloadLike | null): ClaudeFrameFacts {
       bgShell = { taskId: resp.backgroundTaskId };
     }
   }
+  let bgMonitor: ClaudeFrameFacts['bgMonitor'];
+  if (payload?.eventType === 'PostToolUse' && payload.toolName === 'Monitor') {
+    const resp = payload.toolResponse as { taskId?: unknown } | null;
+    if (resp && typeof resp.taskId === 'string' && resp.taskId) {
+      const input =
+        payload.toolInput && typeof payload.toolInput === 'object'
+          ? (payload.toolInput as { description?: unknown; command?: unknown })
+          : null;
+      bgMonitor = {
+        taskId: resp.taskId,
+        ...(typeof input?.description === 'string' && input.description ? { description: input.description } : {}),
+        ...(typeof input?.command === 'string' && input.command ? { command: input.command } : {}),
+      };
+    }
+  }
   const facts: ClaudeFrameFacts = {};
   if (agentId) facts.agentId = agentId;
   if (spawnAgentId) facts.spawnAgentId = spawnAgentId;
   if (backgroundTasks) facts.backgroundTasks = backgroundTasks;
   if (bgShell) facts.bgShell = bgShell;
+  if (bgMonitor) facts.bgMonitor = bgMonitor;
   if (sessionCrons) facts.sessionCrons = sessionCrons;
   if (sentMessage) facts.sentMessage = true;
   if (crossSessionMessage) facts.crossSessionMessage = true;

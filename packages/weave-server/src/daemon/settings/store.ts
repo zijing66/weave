@@ -15,6 +15,7 @@ import {
   DEFAULT_EXTENSIONS_SETTINGS,
   DEFAULT_FEDERATION_SETTINGS,
   DEFAULT_HTML_EXPORT_SETTINGS,
+  DEFAULT_MEMORY_PRESSURE_SETTINGS,
   DEFAULT_PET_SETTINGS,
   DEFAULT_SESSION_ARCHIVE_DAYS,
   DEFAULT_SESSION_IDLE_DAYS,
@@ -24,6 +25,7 @@ import {
   type DaemonSettings,
   type FederationSettings,
   type HtmlExportSettings,
+  type MemoryPressureSettings,
   type PetSettings,
 } from './schema.js';
 
@@ -60,6 +62,8 @@ const KEYS = {
   terminalFocus: 'terminal.focusConfig',
   /** 整段 JSON：会话自动拉起（enabled/reasons）。 */
   autoRevive: 'sessions.autoRevive',
+  /** 整段 JSON：内存压力 LRU 回收设置。 */
+  memoryPressure: 'sessions.memoryPressure',
   /** 整段 JSON：实时预览画质与传输。 */
   preview: 'preview.config',
   /** 整段 JSON：进程注入规则。 */
@@ -127,7 +131,10 @@ function fromMap(map: Map<string, string>): DaemonSettings {
     ...(map.has(KEYS.eventRetentionDays)
       ? { events: { retentionDays: Number(map.get(KEYS.eventRetentionDays)) } }
       : {}),
-    ...(map.has(KEYS.sessionIdleDays) || map.has(KEYS.sessionArchiveDays) || map.has(KEYS.autoRevive)
+    ...(map.has(KEYS.sessionIdleDays) ||
+    map.has(KEYS.sessionArchiveDays) ||
+    map.has(KEYS.autoRevive) ||
+    map.has(KEYS.memoryPressure)
       ? {
           sessions: {
             ...(map.has(KEYS.sessionIdleDays)
@@ -138,6 +145,9 @@ function fromMap(map: Map<string, string>): DaemonSettings {
               : {}),
             ...(jsonOf(map.get(KEYS.autoRevive)) != null
               ? { autoRevive: jsonOf(map.get(KEYS.autoRevive)) as Partial<AutoReviveSettings> }
+              : {}),
+            ...(jsonOf(map.get(KEYS.memoryPressure)) != null
+              ? { memoryPressure: jsonOf(map.get(KEYS.memoryPressure)) as Partial<MemoryPressureSettings> }
               : {}),
           },
         }
@@ -227,6 +237,10 @@ function toEntries(settings: DaemonSettings): [string, string][] {
     [
       KEYS.autoRevive,
       JSON.stringify(settings.sessions?.autoRevive ?? DEFAULT_AUTO_REVIVE_SETTINGS),
+    ],
+    [
+      KEYS.memoryPressure,
+      JSON.stringify(settings.sessions?.memoryPressure ?? DEFAULT_MEMORY_PRESSURE_SETTINGS),
     ],
     [
       KEYS.extensionStaleMs,

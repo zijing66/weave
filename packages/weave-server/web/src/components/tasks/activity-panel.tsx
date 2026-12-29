@@ -3,6 +3,7 @@ import { ChevronLeft, RefreshCw } from 'lucide-react';
 import {
   api,
   type ActivityAgentRow,
+  type ActivityMonitorRow,
   type ActivityShellRow,
   type ActivityTranscriptSeg,
   type ActivityWorkflowRow,
@@ -49,6 +50,7 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
     agents: true,
     tasks: true,
     shells: true,
+    monitors: true,
     crons: true,
     backgroundSessions: true,
     workflows: true,
@@ -61,6 +63,7 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
     agents: false,
     tasks: false,
     shells: false,
+    monitors: false,
     backgroundSessions: false,
     workflows: false,
   });
@@ -93,6 +96,7 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
 
   const agents = activity?.agents ?? [];
   const shells = activity?.shells ?? [];
+  const monitors = activity?.monitors ?? [];
   const taskRows = activity?.tasks ?? [];
   const crons = activity?.crons ?? [];
   const bgSessions = activity?.backgroundSessions ?? [];
@@ -101,12 +105,15 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
   const messages = useMemo(() => messageThreads.flatMap((th) => th.rows), [messageThreads]);
   /** 本 harness 声明支持的活动类：未声明的组不渲染（无对应概念，不摆空组）。
    *  kinds 缺席（旧 daemon）= 全组照旧（向后兼容）。 */
-  const declared = new Set(activity?.kinds ?? ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages']);
+  const declared = new Set(
+    activity?.kinds ?? ['agents', 'tasks', 'shells', 'monitors', 'crons', 'backgroundSessions', 'workflows', 'messages'],
+  );
 
   const running = {
     agents: agents.filter((a) => a.status === 'running').length,
     tasks: taskRows.filter((r) => r.status === 'in_progress').length,
     shells: shells.filter((s) => s.status === 'running').length,
+    monitors: monitors.filter((m) => m.status === 'running').length,
     bgs: bgSessions.filter((s) => s.state === 'working' || s.state === 'idle').length,
     workflows: workflows.filter((w) => w.status === 'running').length,
   };
@@ -154,9 +161,16 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
     api.shellOutput(sessionId, shell.taskId).then(setShellText).catch(() => setShellText(null));
   };
 
+  const openMonitor = (monitor: ActivityMonitorRow): void => {
+    setDetail({ kind: 'monitor', monitor });
+    setShellText(null);
+    api.shellOutput(sessionId, monitor.taskId).then(setShellText).catch(() => setShellText(null));
+  };
+
   const refreshShell = (): void => {
-    if (detail?.kind !== 'shell') return;
-    api.shellOutput(sessionId, detail.shell.taskId).then(setShellText).catch(() => setShellText(null));
+    if (detail?.kind !== 'shell' && detail?.kind !== 'monitor') return;
+    const taskId = detail.kind === 'shell' ? detail.shell.taskId : detail.monitor.taskId;
+    api.shellOutput(sessionId, taskId).then(setShellText).catch(() => setShellText(null));
   };
 
   // 下钻时记列表滚动、返回时还原（spec §7.1「返回列表后保留折叠状态与滚动位置」）。
@@ -198,6 +212,16 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
     setDetail({ kind: 'workflow', workflow });
   };
 
+  const detailTitle = !detail
+    ? undefined
+    : detail.kind === 'workflow'
+      ? (detail.workflow.name ?? detail.workflow.description ?? detail.workflow.runId)
+      : detail.kind === 'agent'
+        ? `${detail.agent.agentType ?? 'agent'} · ${detail.agent.description ?? detail.agent.agentId}`
+        : detail.kind === 'monitor'
+          ? (detail.monitor.description ?? detail.monitor.command ?? detail.monitor.taskId)
+          : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Header（固定 ~44px）：返回键（仅详情）· 标题 + 范围提示 · 刷新（仅 shell 详情）· 关闭 */}
@@ -215,29 +239,15 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
         )}
         <span
           className="min-w-0 truncate text-12 font-semibold text-neutral-200"
-          title={
-            detail
-              ? detail.kind === 'workflow'
-                ? (detail.workflow.name ?? detail.workflow.description ?? detail.workflow.runId)
-                : detail.kind === 'agent'
-                  ? `${detail.agent.agentType ?? 'agent'} · ${detail.agent.description ?? detail.agent.agentId}`
-                  : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId)
-              : undefined
-          }
+          title={detailTitle}
         >
-          {detail
-            ? detail.kind === 'workflow'
-              ? (detail.workflow.name ?? detail.workflow.description ?? detail.workflow.runId)
-              : detail.kind === 'agent'
-                ? `${detail.agent.agentType ?? 'agent'} · ${detail.agent.description ?? detail.agent.agentId}`
-                : (detail.shell.command ?? detail.shell.description ?? detail.shell.taskId)
-            : t('tasks.activityTitle')}
+          {detailTitle ?? t('tasks.activityTitle')}
         </span>
         {detail?.kind === 'agent' && detail.agent.model && (
           <ModelBadge model={detail.agent.model} />
         )}
         {!detail && !tabbed && <span className="shrink-0 text-10 text-neutral-600">{t('tasks.activityScope')}</span>}
-        {detail?.kind === 'shell' && (
+        {(detail?.kind === 'shell' || detail?.kind === 'monitor') && (
           <button
             type="button"
             aria-label={t('tasks.activityRefresh')}
@@ -252,7 +262,10 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
             type="button"
             aria-label={t('tasks.activityClose')}
             onClick={onClose}
-            className={cn('rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200', !detail?.kind || detail.kind !== 'shell' ? 'ml-auto' : '')}
+            className={cn(
+              'rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200',
+              detail?.kind !== 'shell' && detail?.kind !== 'monitor' ? 'ml-auto' : '',
+            )}
           >
             <span className="text-12 leading-none">✕</span>
           </button>
@@ -281,6 +294,7 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
           agents={agents}
           taskRows={taskRows}
           shells={shells}
+          monitors={monitors}
           crons={crons}
           bgSessions={bgSessions}
           workflows={workflows}
@@ -306,6 +320,10 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
           onOpenShell={(shell) => {
             enterDetail();
             openShell(shell);
+          }}
+          onOpenMonitor={(monitor) => {
+            enterDetail();
+            openMonitor(monitor);
           }}
           onOpenWorkflow={openWorkflow}
         />

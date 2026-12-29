@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import type {
   ActivityAgentRow,
+  ActivityMonitorRow,
   ActivityShellRow,
   ActivityWorkflowRow,
 } from '@/lib/api';
@@ -13,10 +14,19 @@ import { timeOf } from './activity-strip';
 export type Detail =
   | { kind: 'agent'; agent: ActivityAgentRow }
   | { kind: 'shell'; shell: ActivityShellRow }
+  | { kind: 'monitor'; monitor: ActivityMonitorRow }
   | { kind: 'workflow'; workflow: ActivityWorkflowRow };
 
 /** 组 key（固定顺序见 spec §3.2；messages 排最后——流水类）。 */
-export type GroupKey = 'agents' | 'tasks' | 'shells' | 'crons' | 'backgroundSessions' | 'workflows' | 'messages';
+export type GroupKey =
+  | 'agents'
+  | 'tasks'
+  | 'shells'
+  | 'monitors'
+  | 'crons'
+  | 'backgroundSessions'
+  | 'workflows'
+  | 'messages';
 
 /**
  * 活动实体的统一五态（spec §5.1；由各类行数据映射）：

@@ -1,8 +1,9 @@
-import { FolderGit2, Terminal, Workflow } from 'lucide-react';
+import { FolderGit2, Radar, Terminal, Workflow } from 'lucide-react';
 import type {
   ActivityAgentRow,
   ActivityBackgroundSessionRow,
   ActivityCronRow,
+  ActivityMonitorRow,
   ActivityShellRow,
   ActivityTaskRow,
   ActivityWorkflowRow,
@@ -46,6 +47,21 @@ export function ShellRow({ shell: s, onOpen }: { shell: ActivityShellRow; onOpen
       <Terminal className="h-3 w-3 shrink-0 text-purple-400/80" />
       <MarqueeText text={s.command ?? s.description ?? s.taskId} className="min-w-0 flex-1 font-mono text-neutral-300" />
       {stampOf(s) && <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{stampOf(s)}</span>}
+    </button>
+  );
+}
+
+export function MonitorRow({ monitor: m, onOpen }: { monitor: ActivityMonitorRow; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-2 rounded py-1.5 pr-1.5 text-left text-11 hover:bg-edge/[0.06]"
+    >
+      <ActivityDotView state={m.status === 'running' ? 'running' : 'done'} />
+      <Radar className="h-3 w-3 shrink-0 text-sky-400/80" />
+      <MarqueeText text={m.description ?? m.command ?? m.taskId} className="min-w-0 flex-1 text-neutral-300" />
+      {stampOf(m) && <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{stampOf(m)}</span>}
     </button>
   );
 }

@@ -1,12 +1,16 @@
 import type { Dispatch, SetStateAction } from 'react';
-import type { DaemonSettings } from '@/lib/api';
+import type { DaemonSettings, MemoryPressureSettings } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { FieldHint } from '@/components/ui/field-hint';
 import { NumberStepper } from '@/components/ui/number-stepper';
 import { Switch } from '@/components/ui/switch';
 import { SettingsSection } from '@/components/SettingsShared';
-import { Archive, Clock, Power } from 'lucide-react';
-import { DEFAULT_SESSION_ARCHIVE_DAYS, DEFAULT_SESSION_IDLE_DAYS } from './global-settings-model';
+import { Archive, Clock, Gauge, Power } from 'lucide-react';
+import {
+  DEFAULT_MEMORY_PRESSURE_SETTINGS,
+  DEFAULT_SESSION_ARCHIVE_DAYS,
+  DEFAULT_SESSION_IDLE_DAYS,
+} from './global-settings-model';
 
 export function GlobalSessionsSection({
   settings,
@@ -18,6 +22,19 @@ export function GlobalSessionsSection({
   dirty: boolean;
 }) {
   const t = useT();
+  const memoryPressure = settings?.sessions?.memoryPressure ?? DEFAULT_MEMORY_PRESSURE_SETTINGS;
+  const patchMemoryPressure = (patch: Partial<MemoryPressureSettings>) =>
+    setSettings((s) =>
+      s
+        ? {
+            ...s,
+            sessions: {
+              ...(s.sessions ?? { idleDays: DEFAULT_SESSION_IDLE_DAYS }),
+              memoryPressure: { ...DEFAULT_MEMORY_PRESSURE_SETTINGS, ...s.sessions?.memoryPressure, ...patch },
+            },
+          }
+        : s,
+    );
   return (
     <SettingsSection id="sessions" icon={Clock} title={t('settings.sectionSessions')} dirty={dirty}>
       <div className="space-y-1.5">
@@ -141,6 +158,105 @@ export function GlobalSessionsSection({
               {t(`settings.autoReviveReason.${reason}` as Parameters<typeof t>[0])}
             </label>
           ))}
+        </div>
+      </div>
+
+      <div className="space-y-1.5 border-t border-edge/[0.06] pt-2">
+        <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+          <Gauge className="h-3.5 w-3.5 text-neutral-500" />
+          {t('settings.memoryPressure')}
+          <FieldHint>{t('settings.memoryPressureHint')}</FieldHint>
+        </label>
+        <div className="flex items-center gap-2">
+          <span className="text-11 text-neutral-500">{t('settings.memoryPressureEnable')}</span>
+          <span className="ml-auto">
+            <Switch
+              checked={memoryPressure.enabled}
+              onChange={(v) => patchMemoryPressure({ enabled: v })}
+              title={t('settings.memoryPressure')}
+            />
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+              {t('settings.memoryPressureLow')}
+            </span>
+            <NumberStepper
+              value={memoryPressure.lowAvailablePercent}
+              min={1}
+              max={90}
+              onChange={(v) => patchMemoryPressure({ lowAvailablePercent: v })}
+              title={t('settings.memoryPressureLow')}
+            />
+            <span className="text-11 text-neutral-500">%</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+              {t('settings.memoryPressureHigh')}
+            </span>
+            <NumberStepper
+              value={memoryPressure.highAvailablePercent}
+              min={2}
+              max={99}
+              onChange={(v) => patchMemoryPressure({ highAvailablePercent: v })}
+              title={t('settings.memoryPressureHigh')}
+            />
+            <span className="text-11 text-neutral-500">%</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+              {t('settings.memoryPressureMaxEvict')}
+            </span>
+            <NumberStepper
+              value={memoryPressure.maxEvictPerRound}
+              min={1}
+              max={50}
+              onChange={(v) => patchMemoryPressure({ maxEvictPerRound: v })}
+              title={t('settings.memoryPressureMaxEvict')}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+              {t('settings.memoryPressureMinIdle')}
+            </span>
+            <NumberStepper
+              value={Math.round(memoryPressure.minIdleMs / 60_000)}
+              min={0}
+              max={1440}
+              onChange={(v) => patchMemoryPressure({ minIdleMs: v * 60_000 })}
+              title={t('settings.memoryPressureMinIdle')}
+            />
+            <span className="text-11 text-neutral-500">{t('settings.minutesUnit')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+              {t('settings.memoryPressureInterval')}
+            </span>
+            <NumberStepper
+              value={Math.round(memoryPressure.intervalMs / 1000)}
+              min={5}
+              max={600}
+              step={5}
+              onChange={(v) => patchMemoryPressure({ intervalMs: v * 1000 })}
+              title={t('settings.memoryPressureInterval')}
+            />
+            <span className="text-11 text-neutral-500">{t('settings.secondsUnit')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-11 text-neutral-500">
+              {t('settings.memoryPressureCooldown')}
+            </span>
+            <NumberStepper
+              value={Math.round(memoryPressure.cooldownMs / 1000)}
+              min={0}
+              max={3600}
+              step={5}
+              onChange={(v) => patchMemoryPressure({ cooldownMs: v * 1000 })}
+              title={t('settings.memoryPressureCooldown')}
+            />
+            <span className="text-11 text-neutral-500">{t('settings.secondsUnit')}</span>
+          </div>
         </div>
       </div>
     </SettingsSection>

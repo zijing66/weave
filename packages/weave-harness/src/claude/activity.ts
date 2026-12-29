@@ -450,9 +450,9 @@ function readWorkflowPhases(subagentsDir: string): ActivityWorkflowRow[] {
 
 export const CLAUDE_ACTIVITY: ActivitySurface = {
   stamp: jobsStamp,
-  // claude 全七类（agents/tasks/crons/backgroundSessions/workflows = 文件面；
-  // shells/messages = 事件面 frameFacts 喂的 server 账）。
-  kinds: ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages'],
+  // claude 全八类（agents/tasks/crons/backgroundSessions/workflows = 文件面；
+  // shells/monitors/messages = 事件面 frameFacts 喂的 server 账）。
+  kinds: ['agents', 'tasks', 'shells', 'monitors', 'crons', 'backgroundSessions', 'workflows', 'messages'],
   async sessionActivity({ sessionId, transcriptPath, projectPath }) {
     const agents: ActivityAgentRow[] = [];
     const dir = this.subagentsDirOf(transcriptPath);

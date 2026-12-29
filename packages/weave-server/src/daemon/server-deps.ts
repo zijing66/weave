@@ -164,7 +164,7 @@ export interface WeaveServerDeps {
   /** 会话活动账（子 agent/后台 shell/任务清单/crons/workflows/messages 的事件面）；/sessions/:id/activity 合账依赖它。 */
   activityTracker?: Pick<
     ActivityTracker,
-    'agentsOf' | 'shellsOf' | 'cronsOf' | 'workflowsOf' | 'messagesOf' | 'messageThreadsOf' | 'ensureWorkflowAliases' | 'reconcileShells'
+    'agentsOf' | 'shellsOf' | 'monitorsOf' | 'cronsOf' | 'workflowsOf' | 'messagesOf' | 'messageThreadsOf' | 'ensureWorkflowAliases' | 'reconcileShells'
   >;
   /** 旁路会话历史（claude = /btw）：问句只有 weave 自己发过才知道，故得自己记；
    *  `/sessions/:id/side-question(s)` 与删会话级联依赖它。 */

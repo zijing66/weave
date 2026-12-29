@@ -38,6 +38,7 @@ export async function handleSessionActivityRoutes(
         agents: null,
         tasks: null,
         shells: null,
+        monitors: null,
         crons: null,
         backgroundSessions: null,
         workflows: null,
@@ -59,6 +60,7 @@ export async function handleSessionActivityRoutes(
       await deps.activityTracker?.reconcileShells?.(sessionId, surface, project.path);
     }
     const shells = kinds.has('shells') ? deps.activityTracker?.shellsOf(sessionId) : undefined;
+    const monitors = kinds.has('monitors') ? deps.activityTracker?.monitorsOf(sessionId) : undefined;
     // 账上没有的子 agent（daemon 重启后窗口外、或 spawn/stop 帧都没采到）：子 agent
     // 必在父会话某一轮内活着 ⇒ 父会话不忙时一律 completed；忙时再看转录静默期
     // （超过 AGENT_STALE_MS 没写 = 已结束，避免历史转录永远挂着 running）。
@@ -144,6 +146,15 @@ export async function handleSessionActivityRoutes(
             lastSeenAt: s.lastSeenAt,
           }))
         : null,
+      monitors: kinds.has('monitors')
+        ? [...(monitors?.values() ?? [])].map((m) => ({
+            taskId: m.taskId,
+            ...(m.command ? { command: m.command } : {}),
+            ...(m.description ? { description: m.description } : {}),
+            status: m.status,
+            lastSeenAt: m.lastSeenAt,
+          }))
+        : null,
       crons: kinds.has('crons')
         ? [...snapshotCrons.map((c) => ({ ...c.cron, source: 'session' as const })), ...durableCrons]
         : null,
@@ -192,7 +203,10 @@ export async function handleSessionActivityRoutes(
       return true;
     }
     // cwd = 项目路径（hook payload.raw.cwd 会漂，以项目为准）。
-    const outputPath = deps.activityTracker?.shellsOf(sessionId)?.get(taskId)?.outputPath ?? null;
+    const outputPath =
+      deps.activityTracker?.shellsOf(sessionId)?.get(taskId)?.outputPath ??
+      deps.activityTracker?.monitorsOf(sessionId)?.get(taskId)?.outputPath ??
+      null;
     const result = await surface.shellOutput({ taskId, sessionId, cwd: project.path, outputPath });
     if (!result) {
       sendJson(res, 404, { error: 'Shell output not found' });

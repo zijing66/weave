@@ -92,6 +92,7 @@ describe('会话活动路由', () => {
       activityTracker: {
         agentsOf: () => new Map([['ag1', { status: 'completed', lastSeenAt: '2026-11-04T10:01:00.000Z' }]]),
         shellsOf: () => new Map(),
+        monitorsOf: () => new Map(),
         cronsOf: () => [],
         workflowsOf: () => new Map(),
         messagesOf: () => [],
@@ -156,6 +157,7 @@ describe('会话活动路由', () => {
       ...deps.activityTracker,
       agentsOf: () => new Map(),
       shellsOf: () => new Map([['sh1', { taskId: 'sh1', status: 'running', lastSeenAt: '2026-11-04T10:00:00.000Z' }]]),
+      monitorsOf: () => new Map(),
       cronsOf: () => [],
       workflowsOf: () => new Map(),
       messagesOf: () => [

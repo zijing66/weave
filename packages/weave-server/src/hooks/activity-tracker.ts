@@ -7,6 +7,7 @@ import {
   type MessagePeerState,
   type TrackedAgent,
   type TrackedCron,
+  type TrackedMonitor,
   type TrackedShell,
   type TrackedWorkflow,
 } from './activity-types.js';
@@ -19,6 +20,7 @@ export type {
   TrackedAgent,
   TrackedCron,
   TrackedMessage,
+  TrackedMonitor,
   TrackedShell,
   TrackedWorkflow,
 } from './activity-types.js';
@@ -31,9 +33,9 @@ export type {
  *
  * 存量口径 = 「当前还在的」（用户裁决：已移除的不显示，不管运行状态）：
  * - 子 agent 的存量由文件面（subagents 目录里的转录）决定，账只管状态；
- * - 后台 shell 没有「当前清单」文件面，账本只增不删：快照里没有的说明它结束了，
- *   翻 completed 交给前端收纳（已停止的仍要可查）；运行态另由 task-notification /
- *   输出文件退出标记收口（无 hook 事件时也能翻 completed）。
+ * - 后台 shell / Monitor 没有「当前清单」文件面，账本只增不删：快照里没有的说明
+ *   它结束了，翻 completed 交给前端收纳（已停止的仍要可查）；运行态另由
+ *   task-notification / 输出文件退出标记收口（无 hook 事件时也能翻 completed）。
  *
  * 置位/翻转（状态机输入 = 归一化 payload）：
  * - PostToolUse(Agent) 带 isAsync+agentId → 子 agent 出生（running，后台 agent）；
@@ -53,6 +55,7 @@ export class ActivityTracker {
   private readonly agents = new Map<string, Map<string, TrackedAgent>>();
   /** sessionId → taskId → 账。 */
   private readonly shells = new Map<string, Map<string, TrackedShell>>();
+  private readonly monitors = new Map<string, Map<string, TrackedMonitor>>();
   /** sessionId → crons 账（最后一条快照整体替换）。 */
   private readonly crons = new Map<string, TrackedCron[]>();
   private readonly messages: MessageLedger;
@@ -123,6 +126,29 @@ export class ActivityTracker {
       }
       return;
     }
+    if (input.bgMonitor) {
+      this.registerMonitor(sessionId, input.bgMonitor, now);
+      return;
+    }
+    if (eventType === 'PostToolUse' && toolName === 'Monitor') {
+      const resp = payload.toolResponse as { taskId?: unknown } | null;
+      const taskId = typeof resp?.taskId === 'string' ? resp.taskId : null;
+      if (taskId) {
+        const ti = payload.toolInput && typeof payload.toolInput === 'object'
+          ? (payload.toolInput as { description?: unknown; command?: unknown })
+          : null;
+        this.registerMonitor(
+          sessionId,
+          {
+            taskId,
+            ...(typeof ti?.description === 'string' && ti.description ? { description: ti.description } : {}),
+            ...(typeof ti?.command === 'string' && ti.command ? { command: ti.command } : {}),
+          },
+          now,
+        );
+      }
+      return;
+    }
     // 跨会话消息发出（宿主原生 SendMessage 工具）：append-only 流水。
     if (eventType === 'PostToolUse' && toolName === 'SendMessage') {
       this.messages.recordOutgoing(sessionId, payload, now);
@@ -144,7 +170,7 @@ export class ActivityTracker {
         const taskId = /<task-id>([^<]+)<\/task-id>/.exec(rawPrompt)?.[1]?.trim();
         const status = /<status>([^<]+)<\/status>/.exec(rawPrompt)?.[1]?.trim();
         if (taskId && status && status !== 'running') {
-          const hit = this.shells.get(sessionId)?.get(taskId);
+          const hit = this.shells.get(sessionId)?.get(taskId) ?? this.monitors.get(sessionId)?.get(taskId);
           if (hit) {
             hit.status = 'completed';
             hit.lastSeenAt = now;
@@ -237,15 +263,17 @@ export class ActivityTracker {
             lastSeenAt: now,
           });
         }
-      } else if (task.type === 'shell') {
-        const hit = this.shells.get(sessionId)?.get(task.id);
+      } else if (task.type === 'shell' || task.type === 'monitor') {
+        const map = task.type === 'monitor' ? this.monitors.get(sessionId) : this.shells.get(sessionId);
+        const hit = map?.get(task.id);
         if (hit) {
           hit.status = task.status;
           hit.lastSeenAt = now;
           if (task.description && !hit.description) hit.description = task.description;
           if (task.command && !hit.command) hit.command = task.command;
         } else {
-          this.shellMap(sessionId).set(task.id, {
+          const target = task.type === 'monitor' ? this.monitorMap(sessionId) : this.shellMap(sessionId);
+          target.set(task.id, {
             taskId: task.id,
             status: task.status,
             ...(task.command ? { command: task.command } : {}),
@@ -255,12 +283,17 @@ export class ActivityTracker {
         }
       }
     }
-    // 快照 = 宿主此刻的后台任务列表：不在里面的 shell 已经结束了，翻 completed
-    // 留给前端收纳（**不删账**——已停止的仍要可查），避免永远挂着 running。
+    // 快照 = 宿主此刻的后台任务列表：不在里面的 shell/monitor 已经结束了，翻
+    // completed 留给前端收纳（**不删账**——已停止的仍要可查），避免永远挂着 running。
     const shellMap = this.shells.get(sessionId);
     if (shellMap) {
       const alive = new Set(tasks.filter((t) => t.type === 'shell').map((t) => t.id));
       for (const [id, hit] of shellMap) if (!alive.has(id)) hit.status = 'completed';
+    }
+    const monitorMap = this.monitors.get(sessionId);
+    if (monitorMap) {
+      const alive = new Set(tasks.filter((t) => t.type === 'monitor').map((t) => t.id));
+      for (const [id, hit] of monitorMap) if (!alive.has(id)) hit.status = 'completed';
     }
     this.workflows.reconcile(sessionId, tasks, now);
   }
@@ -277,6 +310,26 @@ export class ActivityTracker {
     return map;
   }
 
+  private monitorMap(sessionId: string): Map<string, TrackedMonitor> {
+    const map = this.monitors.get(sessionId) ?? new Map<string, TrackedMonitor>();
+    this.monitors.set(sessionId, map);
+    return map;
+  }
+
+  private registerMonitor(
+    sessionId: string,
+    fact: { taskId: string; description?: string; command?: string },
+    now: string,
+  ): void {
+    this.monitorMap(sessionId).set(fact.taskId, {
+      taskId: fact.taskId,
+      status: 'running',
+      ...(fact.command ? { command: fact.command } : {}),
+      ...(fact.description ? { description: fact.description } : {}),
+      lastSeenAt: now,
+    });
+  }
+
   /** 某会话的子 agent 账（端点合账用）。 */
   agentsOf(sessionId: string): Map<string, TrackedAgent> {
     return this.agents.get(sessionId) ?? new Map();
@@ -285,6 +338,11 @@ export class ActivityTracker {
   /** 某会话的后台 shell 账。 */
   shellsOf(sessionId: string): Map<string, TrackedShell> {
     return this.shells.get(sessionId) ?? new Map();
+  }
+
+  /** 某会话的 Monitor 监视任务账。 */
+  monitorsOf(sessionId: string): Map<string, TrackedMonitor> {
+    return this.monitors.get(sessionId) ?? new Map();
   }
 
   /** 用文件面退出判据把仍标 running 的后台 shell 翻 completed。 */
@@ -392,6 +450,7 @@ export class ActivityTracker {
   forgetSession(sessionId: string): void {
     this.agents.delete(sessionId);
     this.shells.delete(sessionId);
+    this.monitors.delete(sessionId);
     this.crons.delete(sessionId);
     this.workflows.forget(sessionId);
     this.messages.forget(sessionId);

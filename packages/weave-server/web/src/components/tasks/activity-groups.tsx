@@ -6,6 +6,7 @@ import {
   FolderGit2,
   ListChecks,
   Mail,
+  Radar,
   Terminal,
   Workflow,
   type LucideIcon,
@@ -15,6 +16,7 @@ import type {
   ActivityBackgroundSessionRow,
   ActivityCronRow,
   ActivityMessageRow,
+  ActivityMonitorRow,
   ActivityShellRow,
   ActivityTaskRow,
   ActivityWorkflowRow,
@@ -29,6 +31,7 @@ import {
   AgentRow,
   BgSessionRow,
   CronRow,
+  MonitorRow,
   ShellRow,
   TaskRow,
   WorkflowRow,
@@ -41,6 +44,7 @@ export function ActivityGroups({
   agents,
   taskRows,
   shells,
+  monitors,
   crons,
   bgSessions,
   workflows,
@@ -61,6 +65,7 @@ export function ActivityGroups({
   setOpenThreads,
   onOpenAgent,
   onOpenShell,
+  onOpenMonitor,
   onOpenWorkflow,
 }: {
   listScrollRef: RefObject<HTMLDivElement | null>;
@@ -68,17 +73,39 @@ export function ActivityGroups({
   agents: readonly ActivityAgentRow[];
   taskRows: readonly ActivityTaskRow[];
   shells: readonly ActivityShellRow[];
+  monitors: readonly ActivityMonitorRow[];
   crons: readonly ActivityCronRow[];
   bgSessions: readonly ActivityBackgroundSessionRow[];
   workflows: readonly ActivityWorkflowRow[];
   messages: readonly ActivityMessageRow[];
   declared: ReadonlySet<string>;
-  running: { agents: number; tasks: number; shells: number; bgs: number; workflows: number };
+  running: {
+    agents: number;
+    tasks: number;
+    shells: number;
+    monitors: number;
+    bgs: number;
+    workflows: number;
+  };
   openGroups: Record<GroupKey, boolean>;
   setOpenGroups: Dispatch<SetStateAction<Record<GroupKey, boolean>>>;
-  showStopped: { agents: boolean; tasks: boolean; shells: boolean; backgroundSessions: boolean; workflows: boolean };
+  showStopped: {
+    agents: boolean;
+    tasks: boolean;
+    shells: boolean;
+    monitors: boolean;
+    backgroundSessions: boolean;
+    workflows: boolean;
+  };
   setShowStopped: Dispatch<
-    SetStateAction<{ agents: boolean; tasks: boolean; shells: boolean; backgroundSessions: boolean; workflows: boolean }>
+    SetStateAction<{
+      agents: boolean;
+      tasks: boolean;
+      shells: boolean;
+      monitors: boolean;
+      backgroundSessions: boolean;
+      workflows: boolean;
+    }>
   >;
   freshMessages: ReadonlySet<string>;
   messageThreads: readonly MessageThread[];
@@ -90,6 +117,7 @@ export function ActivityGroups({
   setOpenThreads: Dispatch<SetStateAction<Set<string>>>;
   onOpenAgent: (agent: ActivityAgentRow) => void;
   onOpenShell: (shell: ActivityShellRow) => void;
+  onOpenMonitor: (monitor: ActivityMonitorRow) => void;
   onOpenWorkflow: (workflow: ActivityWorkflowRow) => void;
 }) {
   const t = useT();
@@ -130,7 +158,7 @@ export function ActivityGroups({
 
   /** 已停止/已完成收纳条（组内二级折叠；bg 停态 = done/failed/stopped——idle 算活跃）。 */
   const stoppedToggle = (
-    key: 'agents' | 'tasks' | 'shells' | 'backgroundSessions' | 'workflows',
+    key: 'agents' | 'tasks' | 'shells' | 'monitors' | 'backgroundSessions' | 'workflows',
     n: number,
   ) => (
     <button
@@ -273,6 +301,44 @@ export function ActivityGroups({
                     ) : null;
                   })()}
                   {shells.length === 0 && emptyHint(t('tasks.activityShellsEmpty'))}
+                </div>
+              )}
+            </section>
+          )}
+          {declared.has('monitors') && (
+            <section className="pb-1.5">
+              {groupHeader(
+                'monitors',
+                Radar,
+                t('tasks.activityMonitors'),
+                running.monitors,
+                monitors.length,
+                <BulkToggle
+                  onExpand={() => setShowStopped((v) => ({ ...v, monitors: true }))}
+                  onCollapse={() => setShowStopped((v) => ({ ...v, monitors: false }))}
+                />,
+              )}
+              {openGroups.monitors && (
+                <div className="pl-4">
+                  {recentFirst(monitors.filter((m) => m.status === 'running')).map((m) => (
+                    <MonitorRow key={m.taskId} monitor={m} onOpen={() => onOpenMonitor(m)} />
+                  ))}
+                  {(() => {
+                    const stopped = recentFirst(monitors.filter((m) => m.status !== 'running'));
+                    return stopped.length > 0 ? (
+                      <>
+                        {stoppedToggle('monitors', stopped.length)}
+                        {showStopped.monitors && (
+                          <div className="pl-4">
+                            {stopped.map((m) => (
+                              <MonitorRow key={m.taskId} monitor={m} onOpen={() => onOpenMonitor(m)} />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : null;
+                  })()}
+                  {monitors.length === 0 && emptyHint(t('tasks.activityMonitorsEmpty'))}
                 </div>
               )}
             </section>

@@ -4,10 +4,11 @@ import type { ActivityMessageThread, SessionActivity } from '@/lib/api';
 
 const base = (partial: Partial<SessionActivity>): SessionActivity => ({
   supported: true,
-  kinds: ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages'],
+  kinds: ['agents', 'tasks', 'shells', 'monitors', 'crons', 'backgroundSessions', 'workflows', 'messages'],
   agents: [],
   tasks: null,
   shells: [],
+  monitors: [],
   crons: null,
   backgroundSessions: null,
   workflows: null,
@@ -40,12 +41,21 @@ describe('activityCountsOf', () => {
         agents: null,
         tasks: null,
         shells: null,
+        monitors: null,
         crons: null,
         backgroundSessions: null,
         workflows: null,
         messageThreads: null,
       }).has,
     ).toBe(false);
+  });
+
+  it('monitors 计入活动总数与运行计数', () => {
+    const a = base({
+      monitors: [{ taskId: 'mon1', status: 'running', lastSeenAt: '2026-12-04T00:00:00Z' }],
+    });
+    expect(activityCountsOf(a)).toMatchObject({ monitors: 1, total: 1, has: true });
+    expect(runningCountsOf(a)).toMatchObject({ monitors: 1 });
   });
 
   it('kinds 未声明的类不计（agy 只声明 agents）', () => {
@@ -142,11 +152,11 @@ describe('runningCountsOf（图标上的分色计数）', () => {
           workflows: [{ runId: 'wf_1', status: 'running' }],
         }),
       ),
-    ).toEqual({ agents: 1, tasks: 1, shells: 1, workflows: 1 });
+    ).toEqual({ agents: 1, tasks: 1, shells: 1, monitors: 0, workflows: 1 });
   });
 
   it('全停了 → 四个都是 0（按钮退回总数）', () => {
-    expect(runningCountsOf(null)).toEqual({ agents: 0, tasks: 0, shells: 0, workflows: 0 });
+    expect(runningCountsOf(null)).toEqual({ agents: 0, tasks: 0, shells: 0, monitors: 0, workflows: 0 });
   });
 });
 

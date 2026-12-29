@@ -172,6 +172,7 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
           payload,
           ...(facts.backgroundTasks ? { backgroundTasks: facts.backgroundTasks } : {}),
           ...(facts.bgShell ? { bgShell: facts.bgShell } : {}),
+          ...(facts.bgMonitor ? { bgMonitor: facts.bgMonitor } : {}),
           ...(facts.sessionCrons ? { sessionCrons: facts.sessionCrons } : {}),
         });
       }

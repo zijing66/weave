@@ -109,6 +109,7 @@ export type {
   ActivityAgentRow,
   ActivityTaskRow,
   ActivityShellRow,
+  ActivityMonitorRow,
   ActivityCronRow,
   ActivityBackgroundSessionRow,
   ActivityWorkflowPhase,
@@ -289,6 +290,7 @@ export type {
   ProcessInjectRule,
   ProcessInjectMatch,
   ProcessInjectAction,
+  MemoryPressureSettings,
 } from './settings';
 export type { SearchSessionHit, SearchMessageHit, SearchFileHit, SearchContentHit, SearchGroup, SearchPageMeta, SearchGroupResponse, SearchResult, MessageContextResult } from './search';
 export type { VisualizationFragment } from './visualizations';

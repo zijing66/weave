@@ -64,6 +64,10 @@ export class SessionSweeper {
       archiveDays?: number | (() => number);
       /** 关完补一拍终端分块刷新（角标/分组立刻跟上）；缺省不打。 */
       terminalRefresher?: { refreshNow(): void | Promise<void> };
+      /** 带定时任务的会话（内存压力/闲置清理都要保留，不能归档关终端或过期删除）。 */
+      isScheduled?: (sessionId: string) => boolean;
+      /** 异步定时任务判据（文件面 durable cron）；命中同样保留。 */
+      isScheduledAsync?: (row: SessionRow) => Promise<boolean>;
       /** 分块上传的半截件（过期回收；同轮顺带扫）。 */
       uploadSessions?: { sweep(): Promise<number> };
       /** 本轮清掉了会话行时回调（推 sessions 失效帧）。 */
@@ -82,13 +86,37 @@ export class SessionSweeper {
 
   /** 清一轮，返回清掉的会话数（无候选即 0，可反复调用）。 */
   sweep(): number | Promise<number> {
-    if (this.deps.listSessionsAsync) {
-      return this.deps.listSessionsAsync().then((rows) => this.sweepRows(rows));
+    const rowsP: Promise<SessionRow[]> | SessionRow[] = this.deps.listSessionsAsync
+      ? this.deps.listSessionsAsync()
+      : this.deps.sessions.listWithCounts();
+    if (!(rowsP instanceof Promise)) {
+      return this.deps.isScheduledAsync ? this.sweepRowsAsync(rowsP) : this.sweepRows(rowsP);
     }
-    return this.sweepRows(this.deps.sessions.listWithCounts());
+    return rowsP.then((rows) =>
+      this.deps.isScheduledAsync ? this.sweepRowsAsync(rows) : this.sweepRows(rows),
+    );
   }
 
-  private sweepRows(rows: SessionRow[]): number {
+  private async sweepRowsAsync(rows: SessionRow[]): Promise<number> {
+    const scheduled = new Set<string>();
+    await Promise.all(
+      rows.map(async (row) => {
+        try {
+          if (
+            this.deps.isScheduled?.(row.sessionId) === true ||
+            (await this.deps.isScheduledAsync?.(row))
+          ) {
+            scheduled.add(row.sessionId);
+          }
+        } catch {
+          /* 判不动不保护：按现有清理规则处理 */
+        }
+      }),
+    );
+    return this.sweepRows(rows, scheduled);
+  }
+
+  private sweepRows(rows: SessionRow[], scheduledIds?: ReadonlySet<string>): number {
     const now = this.now();
     const liveness = this.deps.livenessOf?.();
     let purged = 0;
@@ -99,7 +127,11 @@ export class SessionSweeper {
      *  不吊 sweep 的同步路径）。 */
     const toArchiveClose: string[] = [];
     for (const row of rows) {
-      if (liveness && shellDiscardedByHost(row, liveness, now)) {
+      const scheduled =
+        scheduledIds?.has(row.sessionId) === true ||
+        (this.deps.isScheduledAsync === undefined &&
+          this.deps.isScheduled?.(row.sessionId) === true);
+      if (liveness && shellDiscardedByHost(row, liveness, now) && !scheduled) {
         purgeSession(purgeDeps, row.sessionId);
         purgedIds.add(row.sessionId);
         purged++;
@@ -113,6 +145,7 @@ export class SessionSweeper {
         const rawDays = this.deps.archiveDays;
         const days = typeof rawDays === 'function' ? rawDays() : (rawDays ?? 0);
         if (
+          !scheduled &&
           days > 0 &&
           this.deps.archiveCloser &&
           liveness?.get(row.sessionId) === true &&
@@ -123,6 +156,7 @@ export class SessionSweeper {
         }
         continue;
       }
+      if (scheduled) continue;
       purgeSession(purgeDeps, row.sessionId);
       purgedIds.add(row.sessionId);
       purged++;
@@ -186,6 +220,9 @@ export function startSessionSweeper(
     archiveCloser?: { closePane(sessionId: string): Promise<unknown> } | null;
     /** 收纳阈值（天；现取函数或常量）。 */
     archiveDays?: number | (() => number);
+    /** 带定时任务的会话保留。 */
+    isScheduled?: (sessionId: string) => boolean;
+    isScheduledAsync?: (row: SessionRow) => Promise<boolean>;
     /** 关完补一拍终端分块刷新。 */
     terminalRefresher?: { refreshNow(): void | Promise<void> };
     /** 清掉会话行时回调。 */

@@ -217,6 +217,52 @@ describe('ActivityTracker 状态机', () => {
     expect(fresh.shellsOf(SESSION).get('sh9')).toMatchObject({ status: 'running', command: 'npm run dev' });
   });
 
+  it('PostToolUse(Monitor) / bgMonitor → Monitor 账出生；task-notification 与快照缺项翻 completed', () => {
+    feed({
+      payload: payload({
+        toolName: 'Monitor',
+        toolInput: { description: 'watch build', command: 'while true; do sleep 1; done' },
+        toolResponse: { taskId: 'mon1' },
+      }),
+    });
+    expect(tracker.monitorsOf(SESSION).get('mon1')).toMatchObject({
+      status: 'running',
+      description: 'watch build',
+      command: 'while true; do sleep 1; done',
+    });
+    feed({
+      payload: payload({ toolName: 'Monitor', toolInput: { description: 'watch deploy' } }),
+      bgMonitor: { taskId: 'mon2', description: 'watch deploy' },
+    });
+    feed({
+      payload: payload({
+        eventType: 'UserPromptSubmit',
+        raw: { prompt: '<task-notification><task-id>mon1</task-id><status>completed</status></task-notification>' },
+      }),
+    });
+    expect(tracker.monitorsOf(SESSION).get('mon1')!.status).toBe('completed');
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'mon2', status: 'running', type: 'monitor', description: 'watch deploy' }],
+    });
+    expect(tracker.monitorsOf(SESSION).get('mon2')!.status).toBe('running');
+    feed({ payload: payload({ eventType: 'Stop', raw: {} }), backgroundTasks: [] });
+    expect(tracker.monitorsOf(SESSION).get('mon2')!.status).toBe('completed');
+    expect([...tracker.monitorsOf(SESSION).keys()]).toEqual(['mon1', 'mon2']);
+  });
+
+  it('background_tasks 快照里的 monitor 条目直接建账（seed 重放）', () => {
+    feed({
+      payload: payload({ eventType: 'Stop', raw: {} }),
+      backgroundTasks: [{ id: 'mon9', status: 'running', type: 'monitor', description: 'bg watch', command: 'sleep' }],
+    });
+    expect(tracker.monitorsOf(SESSION).get('mon9')).toMatchObject({
+      status: 'running',
+      description: 'bg watch',
+      command: 'sleep',
+    });
+  });
+
   it('forgetSession 清两账', () => {
     feed({
       payload: payload({ toolName: 'Agent', toolResponse: { isAsync: true, agentId: 'ag1' } }),

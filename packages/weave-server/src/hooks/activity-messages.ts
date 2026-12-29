@@ -82,6 +82,8 @@ export function hasRunningActivityOf(
     | {
         agentsOf(id: string): Map<string, { status: string }>;
         shellsOf(id: string): Map<string, { status: string }>;
+        monitorsOf?(id: string): Map<string, { status: string }>;
+        workflowsOf?(id: string): Map<string, { status: string }>;
       }
     | undefined,
   sessionId: string,
@@ -89,6 +91,8 @@ export function hasRunningActivityOf(
   if (!tracker) return false;
   for (const a of tracker.agentsOf(sessionId).values()) if (a.status === 'running') return true;
   for (const s of tracker.shellsOf(sessionId).values()) if (s.status === 'running') return true;
+  for (const m of tracker.monitorsOf?.(sessionId).values() ?? []) if (m.status === 'running') return true;
+  for (const w of tracker.workflowsOf?.(sessionId).values() ?? []) if (w.status === 'running') return true;
   return false;
 }
 

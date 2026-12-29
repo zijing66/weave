@@ -286,6 +286,15 @@ export interface ActivityShellRow {
   lastSeenAt: string;
 }
 
+/** mirror of `ActivityMonitorRow`（Monitor 监视任务，与 shell 同形）。 */
+export interface ActivityMonitorRow {
+  taskId: string;
+  command?: string;
+  description?: string;
+  status: string;
+  lastSeenAt: string;
+}
+
 /** mirror of `ActivityCronRow` in packages/weave-harness/src/driver.ts。 */
 export interface ActivityCronRow {
   id: string;
@@ -363,6 +372,7 @@ export interface SessionActivity {
   agents: ActivityAgentRow[] | null;
   tasks: ActivityTaskRow[] | null;
   shells: ActivityShellRow[] | null;
+  monitors: ActivityMonitorRow[] | null;
   crons: ActivityCronRow[] | null;
   backgroundSessions: ActivityBackgroundSessionRow[] | null;
   workflows: ActivityWorkflowRow[] | null;

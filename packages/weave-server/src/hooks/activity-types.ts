@@ -22,6 +22,8 @@ export interface TrackedShell {
   lastSeenAt: string;
 }
 
+export type TrackedMonitor = TrackedShell;
+
 /** crons 账：声明性清单，最后一条快照即全集（与 background_tasks 的翻转语义不同）。 */
 export interface TrackedCron {
   cron: SessionCronFact;
@@ -91,6 +93,8 @@ export interface ActivityEventInput {
   backgroundTasks?: BackgroundTaskFact[];
   /** PostToolUse(Bash) 的后台 shell 出生信号。 */
   bgShell?: { taskId: string };
+  /** PostToolUse(Monitor) 的监视任务出生信号。 */
+  bgMonitor?: { taskId: string; description?: string; command?: string };
   /** Stop/SubagentStop 的 session_crons 快照（声明性全集，整账替换）。 */
   sessionCrons?: SessionCronFact[];
   /** 事件真实时刻（seed 重放传 created_at——重放用墙钟会把历史消息时间全刷成

@@ -4,6 +4,7 @@ import type { HarnessRegistry } from '@weavecode/harness';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { HookEventRepository } from '../repositories/hook-events.js';
 import type { SessionRepository } from '../repositories/sessions.js';
+import type { SessionRow } from '../repositories/session-rows.js';
 import type { OrchestrationRepository, OrchestrationRunRepository } from '../repositories/orchestrations.js';
 import type { RpgRoleRepository } from '../rpg/roles.js';
 import type { NotifyChannelRepository } from '../repositories/notify-channels.js';
@@ -29,12 +30,12 @@ import type { DataBus } from './data-bus.js';
 import type { TerminalTopologyRefresher } from './terminal-topology-refresher.js';
 import { claimSideAnswer } from '../hooks/side-questions.js';
 import { syntheticSessionIds } from '../hooks/synthetic-sessions.js';
-import { memorySinkFor, messagingSurfaceFor } from '../surfaces.js';
+import { activitySurfaceFor, memorySinkFor, messagingSurfaceFor } from '../surfaces.js';
 import { createEdgeExtract } from '../hooks/edge-extract.js';
 import { createMemoryExit } from '../hooks/memory-exit.js';
 import { createEnsureOpen } from './session-open.js';
 import { readDecisionKey } from './decision-config.js';
-import { readDaemonSettingsSync } from './settings.js';
+import { DEFAULT_MEMORY_PRESSURE_SETTINGS, readDaemonSettingsSync } from './settings.js';
 import { combinedLivenessOf } from './liveness.js';
 import { hooksRoot } from '../hooks/mirror.js';
 import { defaultUploadSessions } from './upload-sessions.js';
@@ -56,6 +57,7 @@ import {
 import { wireDaemonPeriodics } from './periodics.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
 import { startSessionReviver } from '../hooks/session-reviver.js';
+import { startSessionMemoryPressureEvictor } from '../hooks/session-memory-pressure.js';
 import { sessionIdleRetentionMs } from '../repositories/session-retention.js';
 import type { DbReadWorker } from '../db/read-worker.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
@@ -292,6 +294,23 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
   // 空会话自动清理 + statusline 缓存回收：首轮 sweep 是同步重活，listen 后由
   // boot 的后台任务调用（不拦首屏）。
   const startBackgroundSweepers = (): void => {
+    const sessionHasScheduledTasks = async (row: SessionRow): Promise<boolean> => {
+      if (activityTracker.cronsOf(row.sessionId).length > 0) return true;
+      if (!row.harness || !isHarness(row.harness)) return false;
+      const surface = activitySurfaceFor(row.harness);
+      if (!surface?.kinds.includes('crons')) return false;
+      const projectPath = row.projectId == null ? undefined : projects.getById(row.projectId)?.path;
+      try {
+        const face = await surface.sessionActivity({
+          sessionId: row.sessionId,
+          transcriptPath: sessionProbe.transcriptPathOf(row.sessionId),
+          projectPath,
+        });
+        return (face?.crons?.length ?? 0) > 0;
+      } catch {
+        return false;
+      }
+    };
     startSessionSweeper({
       sessions: hookSessions,
       events: hookEvents,
@@ -316,6 +335,8 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       // 列表收纳的自动关 pane：超收纳天数还开着终端的会话收尾（会话行保留）
       archiveCloser: messageDeliverer,
       archiveDays: () => readDaemonSettingsSync().sessions?.archiveDays ?? 5,
+      isScheduled: (sessionId) => activityTracker.cronsOf(sessionId).length > 0,
+      isScheduledAsync: sessionHasScheduledTasks,
       terminalRefresher,
       onPurged: () => dataBus.emit({ key: 'sessions' }),
       ...(deps.dbReads
@@ -328,6 +349,61 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
         : {}),
     });
     startStatuslineCacheSweeper();
+    startSessionMemoryPressureEvictor({
+      settings: () =>
+        readDaemonSettingsSync().sessions?.memoryPressure ?? DEFAULT_MEMORY_PRESSURE_SETTINGS,
+      listSessions: deps.dbReads
+        ? () =>
+            deps
+              .dbReads!.listWithCounts(undefined, undefined, null, sessionIdleRetentionMs())
+              .catch(() => hookSessions.listWithCounts())
+        : () => hookSessions.listWithCounts(),
+      livenessOf: combinedLivenessOf,
+      hasRunningActivity: (sessionId) => {
+        for (const a of activityTracker.agentsOf(sessionId).values()) {
+          if (a.status === 'running') return true;
+        }
+        for (const s of activityTracker.shellsOf(sessionId).values()) {
+          if (s.status === 'running') return true;
+        }
+        for (const m of activityTracker.monitorsOf(sessionId).values()) {
+          if (m.status === 'running') return true;
+        }
+        for (const w of activityTracker.workflowsOf(sessionId).values()) {
+          if (w.status === 'running') return true;
+        }
+        return false;
+      },
+      pendingIds: () =>
+        new Set((questionTracker.snapshot() ?? []).map((entry) => entry.sessionId)),
+      runningDispatchIds: () =>
+        new Set(
+          (hookDispatches.list({ status: 'running', limit: 200 }) ?? [])
+            .map((d) => d.sessionId)
+            .filter((id): id is string => typeof id === 'string' && id !== ''),
+        ),
+      cronCountOf: (sessionId) => activityTracker.cronsOf(sessionId).length,
+      hasScheduledTasks: sessionHasScheduledTasks,
+      stopSession: async (sessionId) => {
+        const result = await messageDeliverer.closePane(sessionId);
+        let killedInstances = 0;
+        for (const inst of agentInstances.liveBySession(sessionId)) {
+          try {
+            await runtimeSup.killInstance(inst.id);
+            killedInstances++;
+          } catch {
+            /* Host 侧实例已退出/失联：继续收其余实例 */
+          }
+        }
+        if (result.ok || killedInstances > 0) return { ok: true };
+        return result;
+      },
+      log: (message) => console.log(`[weave] memory-pressure: ${message}`),
+      onChange: () => {
+        dataBus.emit({ key: 'sessions' });
+        void terminalRefresher?.refreshNow();
+      },
+    });
   };
   // 会话自动拉起（与 dev 入口同一装配点）：非正常结束 / 带定时任务的 Runtime
   // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。

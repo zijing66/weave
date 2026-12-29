@@ -16,6 +16,7 @@ import {
   DEFAULT_EXTENSIONS_SETTINGS,
   DEFAULT_FEDERATION_SETTINGS,
   DEFAULT_HOOKS_SETTINGS,
+  DEFAULT_MEMORY_PRESSURE_SETTINGS,
   DEFAULT_PET_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_SESSION_ARCHIVE_DAYS,
@@ -36,6 +37,7 @@ import {
   type HooksSettings,
   type HtmlExportProfile,
   type HtmlExportSettings,
+  type MemoryPressureSettings,
   type PetSettings,
   type ServerSettings,
   type SessionsSettings,
@@ -241,6 +243,59 @@ function normalizeArtifacts(raw: unknown): ArtifactsSettings {
   return { extensions: [...seen] };
 }
 
+export function normalizeMemoryPressure(raw: unknown): MemoryPressureSettings {
+  const obj = (raw ?? {}) as Partial<MemoryPressureSettings>;
+  const num = (v: unknown, min: number, max: number, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? Math.min(max, Math.max(min, Math.round(v)))
+      : fallback;
+  const low = num(
+    obj.lowAvailablePercent,
+    1,
+    90,
+    DEFAULT_MEMORY_PRESSURE_SETTINGS.lowAvailablePercent,
+  );
+  let high = num(
+    obj.highAvailablePercent,
+    2,
+    99,
+    DEFAULT_MEMORY_PRESSURE_SETTINGS.highAvailablePercent,
+  );
+  if (high <= low) high = Math.min(99, low + 1);
+  return {
+    enabled:
+      typeof obj.enabled === 'boolean'
+        ? obj.enabled
+        : DEFAULT_MEMORY_PRESSURE_SETTINGS.enabled,
+    intervalMs: num(
+      obj.intervalMs,
+      5_000,
+      600_000,
+      DEFAULT_MEMORY_PRESSURE_SETTINGS.intervalMs,
+    ),
+    lowAvailablePercent: low,
+    highAvailablePercent: high,
+    minIdleMs: num(
+      obj.minIdleMs,
+      0,
+      86_400_000,
+      DEFAULT_MEMORY_PRESSURE_SETTINGS.minIdleMs,
+    ),
+    maxEvictPerRound: num(
+      obj.maxEvictPerRound,
+      1,
+      50,
+      DEFAULT_MEMORY_PRESSURE_SETTINGS.maxEvictPerRound,
+    ),
+    cooldownMs: num(
+      obj.cooldownMs,
+      0,
+      3_600_000,
+      DEFAULT_MEMORY_PRESSURE_SETTINGS.cooldownMs,
+    ),
+  };
+}
+
 export function mergeDefaults(raw: unknown): DaemonSettings {
   const obj = (raw ?? {}) as Partial<DaemonSettings>;
   const term = (obj.terminal ?? {}) as Partial<TerminalSettings>;
@@ -307,7 +362,12 @@ export function mergeDefaults(raw: unknown): DaemonSettings {
       enabled: typeof hooks.enabled === 'boolean' ? hooks.enabled : DEFAULT_HOOKS_SETTINGS.enabled,
     },
     events: { retentionDays: retention },
-    sessions: { idleDays, archiveDays, autoRevive },
+    sessions: {
+      idleDays,
+      archiveDays,
+      autoRevive,
+      memoryPressure: normalizeMemoryPressure(sessions.memoryPressure),
+    },
     extensions: {
       staleMs:
         Number.isFinite(extensions.staleMs) && (extensions.staleMs as number) > 0

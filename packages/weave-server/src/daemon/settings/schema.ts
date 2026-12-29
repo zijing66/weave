@@ -153,7 +153,35 @@ export interface SessionsSettings {
   archiveDays: number;
   /** daemon 重启后自动拉起（仅 Runtime Host 形态的会话；缺省开）。 */
   autoRevive?: AutoReviveSettings;
+  /** 系统内存压力触发的 LRU 会话回收（可用物理内存低于阈值时淘汰闲置会话进程）。 */
+  memoryPressure?: MemoryPressureSettings;
 }
+
+export interface MemoryPressureSettings {
+  enabled: boolean;
+  /** 检查间隔（ms）。 */
+  intervalMs: number;
+  /** 可用物理内存占比低于此值进入压力态并开始回收。 */
+  lowAvailablePercent: number;
+  /** 可用物理内存占比恢复到此值以上退出压力态（迟滞）。 */
+  highAvailablePercent: number;
+  /** 会话最近活跃距今不足此时长不淘汰（保护刚被操作的会话）。 */
+  minIdleMs: number;
+  /** 每轮最多淘汰几个会话。 */
+  maxEvictPerRound: number;
+  /** 两次淘汰批次之间的冷却（ms）。 */
+  cooldownMs: number;
+}
+
+export const DEFAULT_MEMORY_PRESSURE_SETTINGS: MemoryPressureSettings = {
+  enabled: true,
+  intervalMs: 30_000,
+  lowAvailablePercent: 10,
+  highAvailablePercent: 15,
+  minIdleMs: 10 * 60_000,
+  maxEvictPerRound: 1,
+  cooldownMs: 60_000,
+};
 
 /** 自动拉起的触发理由（用户裁决 2026-12-12：主动中断默认不拉——aborted 是
  *  想要「中断的也续上」时才开的子项）。 */
@@ -238,6 +266,7 @@ export const DEFAULT_SESSIONS_SETTINGS: SessionsSettings = {
   idleDays: DEFAULT_SESSION_IDLE_DAYS,
   archiveDays: DEFAULT_SESSION_ARCHIVE_DAYS,
   autoRevive: DEFAULT_AUTO_REVIVE_SETTINGS,
+  memoryPressure: DEFAULT_MEMORY_PRESSURE_SETTINGS,
 };
 
 export const DEFAULT_EXTENSION_STALE_MS = 10 * 60_000;
