@@ -59,7 +59,7 @@ describe('GET /sessions/:id/conversation', () => {
         payload: JSON.stringify(payload),
         createdAt,
       });
-    return { call, push, commands, db };
+    return { call, push, commands, db, deps };
   };
 
   it('hook/answer/command 混排、同刻稳定次序、before/after 游标', async () => {
@@ -198,6 +198,37 @@ describe('GET /sessions/:id/conversation', () => {
         if (!res.body.hasMoreAfter) break;
       }
       expect(forward).toEqual(expected.slice(1));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('开轮事件回落随附图（气泡按路径内联预览图）', async () => {
+    const { call, push, db, deps } = setup();
+    try {
+      const eventId = push(
+        'UserPromptSubmit',
+        { raw: { prompt: 'D:/up/aa.png' } },
+        '2026-01-01T00:00:01.000Z',
+      );
+      const row = {
+        id: 'a'.repeat(64),
+        name: 'aa.png',
+        mediaType: 'image/png',
+        size: 10,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        dir: null,
+      };
+      (deps as unknown as { uploads: unknown }).uploads = {
+        imagesBySession: () => new Map([[eventId, [row]]]),
+        pathOf: () => 'D:/up/aa.png',
+      };
+      const res = await call('?limit=10');
+      const items = res.body.items as Array<{ kind: string; event?: { images?: unknown } }>;
+      expect(items[0]?.kind).toBe('hook');
+      expect(items[0]?.event?.images).toEqual([
+        { id: 'a'.repeat(64), name: 'aa.png', mediaType: 'image/png', size: 10, path: 'D:/up/aa.png' },
+      ]);
     } finally {
       db.close();
     }

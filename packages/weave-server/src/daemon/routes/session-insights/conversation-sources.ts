@@ -2,6 +2,7 @@ import type { Harness } from '@weavecode/core';
 import type { CommandExecution } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../../server.js';
 import type { HookEventRow, ToolEchoBound } from '../../../repositories/hook-events.js';
+import { importPromptImagesOnce, needsImageImport } from '../../prompt-images.js';
 import { blockingPromptFor, commandsSurfaceFor } from '../../../surfaces.js';
 
 /** 作答回显扫描窗口（最近阻塞工具事件条数）：问答低频，覆盖最近几轮足够。 */
@@ -79,6 +80,51 @@ export async function collectAnswerEchoes(
     ? await deps.dbReads.listByTools(sessionId, spec.blockingTools, null, ANSWER_SCAN_WINDOW)
     : deps.hookEvents!.listByTools(sessionId, spec.blockingTools, null, ANSWER_SCAN_WINDOW);
   return parseAnswerRows([...rows].reverse(), spec);
+}
+
+export type ConversationEventRow = HookEventRow & {
+  images?: Array<{ id: string; name: string; mediaType: string; size: number; path: string }>;
+};
+
+/** 给对话事件挂上随附图（与 `/projects/:id/hooks` 同一份来源：event_images + 转录补采）。 */
+export async function attachConversationImages(
+  deps: WeaveServerDeps,
+  sessionId: string,
+  projectId: number,
+  src: Harness | null,
+  rows: HookEventRow[],
+): Promise<ConversationEventRow[]> {
+  let images = deps.uploads?.imagesBySession(sessionId);
+  if (deps.uploads && needsImageImport(rows, images)) {
+    const meta = deps.projects.getMeta(projectId) as { storage?: { images?: string | null } } | null;
+    const imported = await importPromptImagesOnce(
+      {
+        hookEvents: deps.hookEvents,
+        uploads: deps.uploads,
+        sessionProbe: deps.sessionProbe,
+        uploadDir: meta?.storage?.images ?? null,
+      },
+      sessionId,
+      src,
+    );
+    if (imported) images = deps.uploads.imagesBySession(sessionId);
+  }
+  if (!images || images.size === 0) return rows;
+  return rows.map((row) => {
+    const attached = images.get(row.id);
+    return attached?.length
+      ? {
+          ...row,
+          images: attached.map((r) => ({
+            id: r.id,
+            name: r.name,
+            mediaType: r.mediaType,
+            size: r.size,
+            path: deps.uploads!.pathOf(r),
+          })),
+        }
+      : row;
+  });
 }
 
 /** 内建命令执行返显（转录派生；hook 域没有命令事件）。 */

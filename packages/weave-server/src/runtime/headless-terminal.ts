@@ -59,6 +59,8 @@ export class HeadlessTerminal implements PromptTerminal {
     private readonly supervisor: RuntimeSupervisor,
     private readonly repo: AgentInstanceRepository,
     private readonly gateway?: TerminalGateway,
+    private readonly clipboard: (text: string) => void = setClipboard,
+    private readonly imagePasteWindowMs: number = IMAGE_PASTE_WINDOW_MS,
   ) {}
 
   /** Host 在线 = 通道可用（headless 实例能不能投还要看实例本身活着）。 */
@@ -103,17 +105,23 @@ export class HeadlessTerminal implements PromptTerminal {
    * 无差），找到 = 宿主已把 paste 收进输入框，此刻发 CR 才不会被吞；超窗（回显
    * 形态未知/通道关了）按旧口径盲发一次，交给未回执闸兜底。 */
   async sendText(paneId: string, text: string): Promise<void> {
-    const tail = text.replace(/\s+/g, '').slice(-ECHO_PROBE_TAIL_CHARS);
-    if (text) {
-      await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_START);
-      for (const chunk of chunkByUtf8Bytes(text, STDIN_CHUNK_BYTES)) {
-        await this.supervisor.sendStdin(paneId, chunk);
-        await sleep(STDIN_CHUNK_GAP_MS);
-      }
-      await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_END);
-      await this.awaitPasteEcho(paneId, tail);
-    }
+    if (text) await this.pasteBracketedText(paneId, text);
     await this.supervisor.sendStdin(paneId, '\r');
+  }
+
+  private async pasteBracketedText(
+    paneId: string,
+    text: string,
+    echoSource: string = text,
+  ): Promise<void> {
+    const tail = echoSource.replace(/\s+/g, '').slice(-ECHO_PROBE_TAIL_CHARS);
+    await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_START);
+    for (const chunk of chunkByUtf8Bytes(text, STDIN_CHUNK_BYTES)) {
+      await this.supervisor.sendStdin(paneId, chunk);
+      await sleep(STDIN_CHUNK_GAP_MS);
+    }
+    await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_END);
+    await this.awaitPasteEcho(paneId, tail);
   }
 
   /** 轮询输出流等宿主回显 paste 正文尾（剥空白包含比对）；找到即返回。
@@ -149,20 +157,25 @@ export class HeadlessTerminal implements PromptTerminal {
     text: string,
   ): Promise<void> {
     const base = this.countPlaceholders(paneId);
+    let clipboardOk = true;
     for (let i = 0; i < images.length; i++) {
-      await setClipboard(images[i]!.path);
+      this.clipboard(images[i]!.path);
       await this.supervisor.sendStdin(paneId, IMAGE_PASTE_KEY_SEQUENCE);
-      await this.awaitPlaceholder(paneId, base + i + 1);
-    }
-    if (text) {
-      const tail = text.replace(/\s+/g, '').slice(-ECHO_PROBE_TAIL_CHARS);
-      await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_START);
-      for (const chunk of chunkByUtf8Bytes(text, STDIN_CHUNK_BYTES)) {
-        await this.supervisor.sendStdin(paneId, chunk);
-        await sleep(STDIN_CHUNK_GAP_MS);
+      if (!(await this.awaitPlaceholder(paneId, base + i + 1))) {
+        clipboardOk = false;
+        break;
       }
-      await this.supervisor.sendStdin(paneId, BRACKETED_PASTE_END);
-      await this.awaitPasteEcho(paneId, tail);
+    }
+    if (!clipboardOk) {
+      // alt+v 失败时宿主会把路径贴成普通文本；清掉输入框后走 bracketed paste
+      // 路径行（2.1.337 起宿主会把粘贴里的图片路径行转成占位 + image block）。
+      await this.supervisor.sendStdin(paneId, '\x15');
+      await sleep(STDIN_CHUNK_GAP_MS);
+      const fallback = `${[...images.map((i) => i.path), ...(text ? [text] : [])].join('\n')}\n`;
+      await this.pasteBracketedText(paneId, fallback, text);
+      await this.awaitPlaceholder(paneId, base + images.length);
+    } else if (text) {
+      await this.pasteBracketedText(paneId, text);
     }
     await this.supervisor.sendStdin(paneId, '\r');
   }
@@ -175,12 +188,13 @@ export class HeadlessTerminal implements PromptTerminal {
   }
 
   /** 等屏面占位符数涨到 want（宿主粘贴 job 落位的正面证据）；超窗照发正文。 */
-  private async awaitPlaceholder(paneId: string, want: number): Promise<void> {
-    const deadline = Date.now() + IMAGE_PASTE_WINDOW_MS;
+  private async awaitPlaceholder(paneId: string, want: number): Promise<boolean> {
+    const deadline = Date.now() + this.imagePasteWindowMs;
     while (Date.now() < deadline) {
-      if (this.countPlaceholders(paneId) >= want) return;
+      if (this.countPlaceholders(paneId) >= want) return true;
       await sleep(IMAGE_PASTE_POLL_MS);
     }
+    return this.countPlaceholders(paneId) >= want;
   }
 
   /**

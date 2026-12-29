@@ -182,6 +182,41 @@ describe('TerminalGateway 实例终态（恢复向导的判据面）', () => {
     expect(chunks.length).toBe(3);
     for (const c of chunks) expect(Buffer.byteLength(c, 'utf8')).toBeLessThanOrEqual(512);
   });
+  it('HeadlessTerminal.pasteImages alt+v 未出占位 → Ctrl+U 清输入并回落 bracketed paste 路径行', async () => {
+    let screen = '❯ ';
+    const written: string[] = [];
+    const sup = {
+      sendStdin: async (_id: string, data: string) => {
+        written.push(data);
+        if (data === '\x1bv') screen = '❯ D:\\up\\aa.png';
+        else if (data === '\x15') screen = '❯ ';
+        else if (data === 'D:\\up\\aa.png\n') screen = '❯ [Image #1]';
+      },
+    };
+    const gateway = { tailText: () => screen } as never;
+    const term = new HeadlessTerminal(sup as never, { get: () => null } as never, gateway, () => {}, 10);
+    await term.pasteImages('wvi-test', [{ path: 'D:\\up\\aa.png', mediaType: 'image/png', name: 'aa.png' }], '');
+    expect(written).toContain('\x15');
+    expect(written.join('|')).toContain('\x1b[200~|D:\\up\\aa.png\n|\x1b[201~|\r');
+  });
+
+  it('HeadlessTerminal.pasteImages alt+v 正常出占位 → 只贴正文，不回落路径行', async () => {
+    let screen = '❯ ';
+    const written: string[] = [];
+    const sup = {
+      sendStdin: async (_id: string, data: string) => {
+        written.push(data);
+        if (data === '\x1bv') screen = '❯ [Image #1]';
+        else if (data === '看图') screen = '❯ [Image #1]看图';
+      },
+    };
+    const gateway = { tailText: () => screen } as never;
+    const term = new HeadlessTerminal(sup as never, { get: () => null } as never, gateway, () => {}, 10);
+    await term.pasteImages('wvi-test', [{ path: 'D:\\up\\aa.png', mediaType: 'image/png', name: 'aa.png' }], '看图');
+    expect(written).not.toContain('\x15');
+    expect(written).toEqual(['\x1bv', '\x1b[200~', '看图', '\x1b[201~', '\r']);
+  });
+
   it('attach 时 Host 已不报该实例 → 回致命 error，不装「已连接」', async () => {
     const { sup } = fakeSupervisor([], undefined, []);
     const frames = attachOnce(new TerminalGateway(sup), { clientId: 'late' });

@@ -3,12 +3,16 @@ import type { CommandExecution } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../../server.js';
 import type {
   ConversationTimeBound,
-  HookEventRow,
   ToolEchoBound,
 } from '../../../repositories/hook-events.js';
 import { sendJson } from '../../http.js';
 import { latestHarnessOf, projectOfSession } from './context.js';
-import { collectAnswerEchoes, collectCommandExecutions } from './conversation-sources.js';
+import {
+  attachConversationImages,
+  collectAnswerEchoes,
+  collectCommandExecutions,
+  type ConversationEventRow,
+} from './conversation-sources.js';
 
 /**
  * 会话统一对话时间线：hook 开轮/闭轮/压缩收尾 + 转录命令回显 + 作答回显合并成
@@ -17,7 +21,7 @@ import { collectAnswerEchoes, collectCommandExecutions } from './conversation-so
  */
 
 export type ConversationTimelineItem =
-  | { kind: 'hook'; at: string; offset: string; event: HookEventRow }
+  | { kind: 'hook'; at: string; offset: string; event: ConversationEventRow }
   | { kind: 'command'; at: string; offset: string; execution: CommandExecution }
   | {
       kind: 'answer';
@@ -186,8 +190,9 @@ export async function handleSessionConversationRoutes(
     collectCommandExecutions(deps, sessionId, src, { wait: false }),
   ]);
 
+  const events = await attachConversationImages(deps, sessionId, project.id, src, hookRows);
   const candidates: Candidate[] = [];
-  for (const event of hookRows) {
+  for (const event of events) {
     const norm = normalizeAt(event.createdAt);
     if (!norm) continue;
     const cursor: TimelineCursor = {
