@@ -4,7 +4,9 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-30
 
+- **超级代理仓流水账改为每项目一份（2026-12-30，用户「需要每项目一份」）**：流水账从仓根单个 `state/ledger.jsonl` 改为按项目落 `projects/<项目>/ledger.jsonl`（每个项目一份，仍一行一条紧凑 JSON，字段 `ts`/`kind`/`project`/`summary` 等不变；派单、巡检、验收、提交都记入所属项目的 ledger）；纪要与报告仍以 Markdown 落在项目目录下按会话/主题。`COORDINATOR_PERSONA` 与 `supervise`/`dispatch` 出厂 skill 同步更新。
 - **MCP 实时卡片右栏改为只读归档历史（2026-12-30，用户「是否不应当出现在右栏？或者是已经进历史的才进入右栏，相当于右栏只是展示已经归档的历史，不做任何交互」）**：定案为后者——右栏 tab 更名「卡片历史」，只收录已归档实例（旧调用或已提交 consumed），全部以只读 `WidgetFrame` 展示，同一时刻只挂当前选中历史的一条 iframe；当前活跃（每资源最新、未提交）实例只留在对话气泡内联且可交互，不再在右栏出现第二份；内联「在右侧面板查看」入口只在只读归档实例上显示。`sessionWidgetToolTabsOf` 只分组归档条目并按最新时间排序；`withWidgets` 仍按资源最新调用标可交互。状态错乱风险从单活并发降为「归档只读 + 活跃唯一」。
+- **超级代理仓流水账改用单个 state/ledger.jsonl（2026-12-30，用户确认「按你建议」）**：确认现有脚手架并未要求每笔流水账一个 MD——督导底稿是单文件 `state/supervise.md` 追加，项目台账也是主题 MD 持续追加，只有「每次重要会话一页纪要」按会话建 MD。定案：巡检/派单/验收/commit 等逐笔流水统一追加到单个 `state/ledger.jsonl`（一行一条紧凑 JSON，字段 `ts`/`kind`/`project`/`summary`，派单带 `targetProjectId`/`targetProjectPath`/`targetSessionId`/`title`/`checkedAt`，巡检带 `target`/`decision`/`action`，提交带 `commit`；涉及会话带 `sessionId`+`title`，只追加不改旧行）；纪要与方案报告仍用 Markdown 落 `projects/<项目>/`，同一笔不双写。落地：`COORDINATOR_PERSONA` 与 `supervise`/`dispatch` 出厂 skill 同步更新（weave 代码不解析台账文件）；活仓旧 `state/supervise.md` 与历史台账 MD 保留作历史，daemon 下次启动按 `factoryStamp` 自动刷新出厂提示词。
 - **MCP 实时卡片单活实例（2026-12-30，用户「MCP实时卡片是否不应当出现在右侧栏总汇总？对于有很多有状态要求的实时卡片，同时打开两个，会有错误状态吧」）**：确认有问题——右栏 `ConvWidgetPane` 原先把每个工具页签的 `WidgetFrame` 全部挂载（隐藏页签也保活），同一 `callId` 还会与气泡内联卡各挂一个可交互 iframe；有状态卡片（串口/CANFD 等）等于同一实例多个 View 并发初始化/轮询/`tools/call`，状态会互相覆盖。定案：① 同一 widget 资源（`server + resourceUri`）只有最新一次调用可交互，其余历史（含跨工具共享同一资源）一律只读（`withWidgets` / `sessionWidgetToolTabsOf` 的 `latestByResource`）；② 右栏同一时刻只挂当前选中页签的一个 iframe，切页签/切离实时卡片 tab/收起右栏即卸载（不再全部保活）；③ 右栏当前展示的 `callId` 经 `PinnedWidgetCallProvider` 告知气泡内联卡，同一 `callId` 内联卡让位占位，保证每个 View instance 只有一个活 iframe；④ 右栏汇总与历史下拉保留，不直接移除入口。
 
 ## 2026-12-29

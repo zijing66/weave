@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { COORDINATOR_PERSONA } from '../role-manifests.js';
+import { COORDINATOR_PERSONA, COORDINATOR_SKILLS } from '../role-manifests.js';
 
 const skill = (name: string): string =>
   readFileSync(
@@ -36,6 +36,21 @@ describe('协调者人设与跨会话投递 skill 的等待纪律', () => {
     expect(COORDINATOR_PERSONA).toContain('仅当用户明确要求转达');
     expect(COORDINATOR_PERSONA).toContain('不要向目标会话发消息');
     expect(COORDINATOR_PERSONA).not.toContain('用户要你把内容转达给那个会话');
+  });
+
+  it('协调者流水账按项目追加 projects/<项目>/ledger.jsonl，纪要仍用 Markdown', () => {
+    expect(COORDINATOR_PERSONA).toContain('projects/<项目>/ledger.jsonl');
+    expect(COORDINATOR_PERSONA).toContain('每个项目一份');
+    expect(COORDINATOR_PERSONA).toContain('一行一条紧凑 JSON');
+    expect(COORDINATOR_PERSONA).toContain('纪要（做了什么、关键决定、产物位置）');
+    expect(COORDINATOR_PERSONA).not.toContain('state/ledger.jsonl');
+    const supervise = COORDINATOR_SKILLS.find((s) => s.name === 'supervise')?.body ?? '';
+    expect(supervise).toContain('projects/<项目>/ledger.jsonl');
+    expect(supervise).toContain('"kind":"patrol"');
+    expect(supervise).not.toContain('state/supervise.md');
+    const dispatch = COORDINATOR_SKILLS.find((s) => s.name === 'dispatch')?.body ?? '';
+    expect(dispatch).toContain('projects/<项目>/ledger.jsonl');
+    expect(dispatch).toContain('kind=dispatch');
   });
 
   it('weave-relay skill：目标已停先就绪再发闭环', () => {
