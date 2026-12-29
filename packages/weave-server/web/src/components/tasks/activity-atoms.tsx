@@ -22,13 +22,14 @@ export type GroupKey = 'agents' | 'tasks' | 'shells' | 'crons' | 'backgroundSess
  * 活动实体的统一五态（spec §5.1；由各类行数据映射）：
  * running 蓝（脉动）/ finished·stopped 灰 / waiting 琥珀 / failed 红。
  */
-export type ActivityDot = 'running' | 'done' | 'failed' | 'waiting';
+export type ActivityDot = 'running' | 'done' | 'failed' | 'waiting' | 'replied';
 
 const DOT_CLASS: Record<ActivityDot, string> = {
   running: 'bg-blue-400 activity-dot-run',
   done: 'bg-neutral-600',
   failed: 'bg-red-400',
-  waiting: 'bg-amber-400',
+  waiting: 'bg-amber-500',
+  replied: 'bg-emerald-400',
 };
 
 /** 活动状态点（脉动光环在 index.css：低频 1.8s 一轮；状态转灰走 transition）。 */

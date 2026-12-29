@@ -51,6 +51,15 @@ export class SessionRepository {
     return row ? toSession(row) : undefined;
   }
 
+  getByTitle(title: string): SessionRow | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM sessions WHERE title = ? OR pending_title = ? ORDER BY last_seen_at DESC LIMIT 1',
+      )
+      .get(title, title);
+    return row ? toSession(row) : undefined;
+  }
+
   /** 仪表盘用：会话总数不受列表 200 上限影响。 */
   countAll(): number {
     return Number(

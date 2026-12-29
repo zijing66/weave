@@ -52,7 +52,6 @@ export function ActivityGroups({
   showStopped,
   setShowStopped,
   freshMessages,
-  nowTick,
   messageThreads,
   openMsgSections,
   setOpenMsgSections,
@@ -77,10 +76,11 @@ export function ActivityGroups({
   running: { agents: number; tasks: number; shells: number; bgs: number; workflows: number };
   openGroups: Record<GroupKey, boolean>;
   setOpenGroups: Dispatch<SetStateAction<Record<GroupKey, boolean>>>;
-  showStopped: { agents: boolean; shells: boolean; backgroundSessions: boolean };
-  setShowStopped: Dispatch<SetStateAction<{ agents: boolean; shells: boolean; backgroundSessions: boolean }>>;
+  showStopped: { agents: boolean; tasks: boolean; shells: boolean; backgroundSessions: boolean; workflows: boolean };
+  setShowStopped: Dispatch<
+    SetStateAction<{ agents: boolean; tasks: boolean; shells: boolean; backgroundSessions: boolean; workflows: boolean }>
+  >;
   freshMessages: ReadonlySet<string>;
-  nowTick: number;
   messageThreads: readonly MessageThread[];
   openMsgSections: Record<'msgOut' | 'msgIn' | 'msgFail', boolean>;
   setOpenMsgSections: Dispatch<SetStateAction<Record<'msgOut' | 'msgIn' | 'msgFail', boolean>>>;
@@ -126,14 +126,17 @@ export function ActivityGroups({
     );
   };
 
-  const emptyHint = (text: string) => <p className="px-1.5 pb-1.5 pl-[34px] text-10 text-neutral-600">{text}</p>;
+  const emptyHint = (text: string) => <p className="px-1 pb-1.5 text-10 text-neutral-600">{text}</p>;
 
-  /** 已停止收纳条（组内二级折叠；bg 停态 = done/failed/stopped——idle 算活跃）。 */
-  const stoppedToggle = (key: 'agents' | 'shells' | 'backgroundSessions', n: number) => (
+  /** 已停止/已完成收纳条（组内二级折叠；bg 停态 = done/failed/stopped——idle 算活跃）。 */
+  const stoppedToggle = (
+    key: 'agents' | 'tasks' | 'shells' | 'backgroundSessions' | 'workflows',
+    n: number,
+  ) => (
     <button
       type="button"
       onClick={() => setShowStopped((v) => ({ ...v, [key]: !v[key] }))}
-      className="flex w-full items-center gap-1 rounded px-1.5 py-1 pl-[34px] text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
+      className="flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
     >
       <ChevronRight className={cn('h-3 w-3 shrink-0 transition-transform duration-150', showStopped[key] && 'rotate-90')} />
       <span className="min-w-0 flex-1 truncate">{t('tasks.activityStopped')}</span>
@@ -172,7 +175,7 @@ export function ActivityGroups({
                 />,
               )}
               {openGroups.agents && (
-                <div>
+                <div className="pl-4">
                   {recentFirst(agents.filter((a) => a.status === 'running')).map((a) => (
                     <AgentRow key={a.agentId} agent={a} onOpen={() => onOpenAgent(a)} />
                   ))}
@@ -181,9 +184,13 @@ export function ActivityGroups({
                     return stopped.length > 0 ? (
                       <>
                         {stoppedToggle('agents', stopped.length)}
-                        {showStopped.agents && stopped.map((a) => (
-                          <AgentRow key={a.agentId} agent={a} onOpen={() => onOpenAgent(a)} />
-                        ))}
+                        {showStopped.agents && (
+                          <div className="pl-4">
+                            {stopped.map((a) => (
+                              <AgentRow key={a.agentId} agent={a} onOpen={() => onOpenAgent(a)} />
+                            ))}
+                          </div>
+                        )}
                       </>
                     ) : null;
                   })()}
@@ -194,12 +201,39 @@ export function ActivityGroups({
           )}
           {declared.has('tasks') && (
             <section className="pb-1.5">
-              {groupHeader('tasks', ListChecks, t('tasks.activityTasks'), running.tasks, taskRows.length)}
+              {groupHeader(
+                'tasks',
+                ListChecks,
+                t('tasks.activityTasks'),
+                running.tasks,
+                taskRows.length,
+                <BulkToggle
+                  onExpand={() => setShowStopped((v) => ({ ...v, tasks: true }))}
+                  onCollapse={() => setShowStopped((v) => ({ ...v, tasks: false }))}
+                />,
+              )}
               {openGroups.tasks && (
-                <div>
-                  {taskRows.map((row) => (
-                    <TaskRow key={row.id} row={row} />
-                  ))}
+                <div className="pl-4">
+                  {taskRows
+                    .filter((row) => row.status !== 'completed')
+                    .map((row) => (
+                      <TaskRow key={row.id} row={row} />
+                    ))}
+                  {(() => {
+                    const completed = taskRows.filter((row) => row.status === 'completed');
+                    return completed.length > 0 ? (
+                      <>
+                        {stoppedToggle('tasks', completed.length)}
+                        {showStopped.tasks && (
+                          <div className="pl-4">
+                            {completed.map((row) => (
+                              <TaskRow key={row.id} row={row} />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : null;
+                  })()}
                   {taskRows.length === 0 && emptyHint(t('tasks.activityTasksEmpty'))}
                 </div>
               )}
@@ -219,7 +253,7 @@ export function ActivityGroups({
                 />,
               )}
               {openGroups.shells && (
-                <div>
+                <div className="pl-4">
                   {recentFirst(shells.filter((s) => s.status === 'running')).map((s) => (
                     <ShellRow key={s.taskId} shell={s} onOpen={() => onOpenShell(s)} />
                   ))}
@@ -228,9 +262,13 @@ export function ActivityGroups({
                     return stopped.length > 0 ? (
                       <>
                         {stoppedToggle('shells', stopped.length)}
-                        {showStopped.shells && stopped.map((s) => (
-                          <ShellRow key={s.taskId} shell={s} onOpen={() => onOpenShell(s)} />
-                        ))}
+                        {showStopped.shells && (
+                          <div className="pl-4">
+                            {stopped.map((s) => (
+                              <ShellRow key={s.taskId} shell={s} onOpen={() => onOpenShell(s)} />
+                            ))}
+                          </div>
+                        )}
                       </>
                     ) : null;
                   })()}
@@ -243,7 +281,7 @@ export function ActivityGroups({
             <section className="pb-1.5">
               {groupHeader('crons', Clock, t('tasks.activityCrons'), 0, crons.length)}
               {openGroups.crons && (
-                <div>
+                <div className="pl-4">
                   {crons.map((c) => (
                     <CronRow key={`${c.source}:${c.id}`} cron={c} />
                   ))}
@@ -266,16 +304,20 @@ export function ActivityGroups({
                 />,
               )}
               {openGroups.backgroundSessions && (
-                <div>
+                <div className="pl-4">
                   {recentFirst(runningBgs).map((s) => (
                     <BgSessionRow key={s.jobId} session={s} />
                   ))}
                   {stoppedBgs.length > 0 && (
                     <>
                       {stoppedToggle('backgroundSessions', stoppedBgs.length)}
-                      {showStopped.backgroundSessions && stoppedBgs.map((s) => (
-                        <BgSessionRow key={s.jobId} session={s} />
-                      ))}
+                      {showStopped.backgroundSessions && (
+                        <div className="pl-4">
+                          {stoppedBgs.map((s) => (
+                            <BgSessionRow key={s.jobId} session={s} />
+                          ))}
+                        </div>
+                      )}
                     </>
                   )}
                   {bgSessions.length === 0 && emptyHint(t('tasks.activityBgsEmpty'))}
@@ -285,12 +327,39 @@ export function ActivityGroups({
           )}
           {declared.has('workflows') && (
             <section className="pb-1.5">
-              {groupHeader('workflows', Workflow, t('tasks.activityWorkflows'), running.workflows, workflows.length)}
+              {groupHeader(
+                'workflows',
+                Workflow,
+                t('tasks.activityWorkflows'),
+                running.workflows,
+                workflows.length,
+                <BulkToggle
+                  onExpand={() => setShowStopped((v) => ({ ...v, workflows: true }))}
+                  onCollapse={() => setShowStopped((v) => ({ ...v, workflows: false }))}
+                />,
+              )}
               {openGroups.workflows && (
-                <div>
-                  {workflows.map((w) => (
-                    <WorkflowRow key={w.runId} workflow={w} onOpen={() => onOpenWorkflow(w)} />
-                  ))}
+                <div className="pl-4">
+                  {workflows
+                    .filter((w) => w.status === 'running')
+                    .map((w) => (
+                      <WorkflowRow key={w.runId} workflow={w} onOpen={() => onOpenWorkflow(w)} />
+                    ))}
+                  {(() => {
+                    const stopped = workflows.filter((w) => w.status !== 'running');
+                    return stopped.length > 0 ? (
+                      <>
+                        {stoppedToggle('workflows', stopped.length)}
+                        {showStopped.workflows && (
+                          <div className="pl-4">
+                            {stopped.map((w) => (
+                              <WorkflowRow key={w.runId} workflow={w} onOpen={() => onOpenWorkflow(w)} />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : null;
+                  })()}
                   {workflows.length === 0 && emptyHint(t('tasks.activityWorkflowsEmpty'))}
                 </div>
               )}
@@ -318,10 +387,9 @@ export function ActivityGroups({
                 />,
               )}
               {openGroups.messages && (
-                <div>
+                <div className="pl-4">
                   <ActivityMessages
                     messageThreads={messageThreads}
-                    nowTick={nowTick}
                     freshMessages={freshMessages}
                     openSections={openMsgSections}
                     setOpenSections={setOpenMsgSections}

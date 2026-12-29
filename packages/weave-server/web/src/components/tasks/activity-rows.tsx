@@ -24,7 +24,7 @@ export function AgentRow({ agent: a, onOpen }: { agent: ActivityAgentRow; onOpen
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11 hover:bg-edge/[0.06]"
+      className="flex w-full items-center gap-2 rounded py-1.5 pr-1.5 text-left text-11 hover:bg-edge/[0.06]"
     >
       <ActivityDotView state={a.status === 'running' ? 'running' : 'done'} />
       <span className="max-w-[6rem] shrink truncate text-neutral-500">{a.agentType ?? 'agent'}</span>
@@ -40,7 +40,7 @@ export function ShellRow({ shell: s, onOpen }: { shell: ActivityShellRow; onOpen
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11 hover:bg-edge/[0.06]"
+      className="flex w-full items-center gap-2 rounded py-1.5 pr-1.5 text-left text-11 hover:bg-edge/[0.06]"
     >
       <ActivityDotView state={s.status === 'running' ? 'running' : 'done'} />
       <Terminal className="h-3 w-3 shrink-0 text-purple-400/80" />
@@ -56,7 +56,7 @@ const bgDot = (s: ActivityBackgroundSessionRow): ActivityDot =>
 
 export function BgSessionRow({ session: s }: { session: ActivityBackgroundSessionRow }) {
   return (
-    <div className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11">
+    <div className="flex w-full items-center gap-2 rounded py-1.5 pr-1.5 text-left text-11">
       <ActivityDotView state={bgDot(s)} />
       <FolderGit2 className="h-3 w-3 shrink-0 text-neutral-500" />
       <MarqueeText text={s.name ?? s.detail ?? s.jobId} className="min-w-0 flex-1 text-neutral-300" />
@@ -74,7 +74,7 @@ export function WorkflowRow({ workflow: w, onOpen }: { workflow: ActivityWorkflo
     <button
       type="button"
       onClick={clickable ? onOpen : undefined}
-      className={cn('flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-11', clickable && 'hover:bg-edge/[0.06]')}
+      className={cn('flex w-full items-center gap-2 rounded py-1.5 pr-1.5 text-left text-11', clickable && 'hover:bg-edge/[0.06]')}
     >
       <ActivityDotView state={w.status === 'running' ? 'running' : w.status === 'failed' ? 'failed' : 'done'} />
       <Workflow className="h-3 w-3 shrink-0 text-neutral-500" />
@@ -86,7 +86,7 @@ export function WorkflowRow({ workflow: w, onOpen }: { workflow: ActivityWorkflo
 
 export function CronRow({ cron: c }: { cron: ActivityCronRow }) {
   return (
-    <Tooltip label={c.prompt} className="block px-1.5 py-1">
+    <Tooltip label={c.prompt} className="block py-1 pr-1.5">
       <div className="flex w-full items-center gap-2 text-11">
         <ActivityDotView state="waiting" />
         <span className="shrink-0 font-mono text-neutral-400">{c.schedule}</span>
@@ -100,7 +100,7 @@ export function CronRow({ cron: c }: { cron: ActivityCronRow }) {
 export function TaskRow({ row }: { row: ActivityTaskRow }) {
   const t = useT();
   return (
-    <Tooltip label={row.subject} className="block px-1.5 py-1.5">
+    <Tooltip label={row.subject} className="block py-1.5 pr-1.5">
       <div className="flex items-center gap-2 text-11">
         <TaskDotView status={row.status} />
         <MarqueeText text={row.activeForm ?? row.subject} className="min-w-0 flex-1 text-neutral-300" />

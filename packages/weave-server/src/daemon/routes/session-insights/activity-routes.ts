@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../../server.js';
 import { sendJson } from '../../http.js';
 import { activitySurfaceFor } from '../../../surfaces.js';
+import { hasRunningActivityOf, sessionBusyForRetire } from '../../../hooks/activity-messages.js';
+import type { MessagePeerState } from '../../../hooks/activity-types.js';
 import { latestHarnessOf, projectOfSession } from './context.js';
 
 /** 子 agent 转录静默期（事件账缺账时的终态判据）：超过这么久没写 = 已结束。 */
@@ -39,7 +41,7 @@ export async function handleSessionActivityRoutes(
         crons: null,
         backgroundSessions: null,
         workflows: null,
-        messages: null,
+        messageThreads: null,
       });
       return true;
     }
@@ -95,6 +97,39 @@ export async function handleSessionActivityRoutes(
         ...(disk?.startedAt ? { startedAt: disk.startedAt, updatedAt: disk.updatedAt } : {}),
       };
     });
+    const now = Date.now();
+    const messageThreads = kinds.has('messages')
+      ? (() => {
+          const tracker = deps.activityTracker;
+          if (!tracker) return [];
+          const peerStates = new Map<string, MessagePeerState | null>();
+          const peerStateOf = (peerId: string): MessagePeerState | null => {
+            if (peerStates.has(peerId)) return peerStates.get(peerId) ?? null;
+            const sessions = deps.hookSessions;
+            let state: MessagePeerState | null = null;
+            if (sessions) {
+              const row = sessions.getBySessionId(peerId);
+              if (row) {
+                state = {
+                  busy: sessionBusyForRetire(
+                    { lastSeenAt: row.lastSeenAt, turnOpen: sessions.turnOpenOf(peerId) },
+                    {
+                      runningActivity: hasRunningActivityOf(tracker, peerId),
+                      runningDispatch:
+                        (deps.hookDispatches?.list({ sessionId: peerId, status: 'running', limit: 1 }).length ?? 0) > 0,
+                    },
+                    now,
+                  ),
+                  lastSeenAt: row.lastSeenAt,
+                };
+              }
+            }
+            peerStates.set(peerId, state);
+            return state;
+          };
+          return tracker.messageThreadsOf(sessionId, peerStateOf, now);
+        })()
+      : null;
     sendJson(res, 200, {
       supported: true,
       kinds: [...surface.kinds],
@@ -114,7 +149,7 @@ export async function handleSessionActivityRoutes(
         : null,
       backgroundSessions: kinds.has('backgroundSessions') ? (fileFace?.backgroundSessions ?? null) : null,
       workflows: kinds.has('workflows') && mergedWorkflows.length > 0 ? mergedWorkflows : null,
-      messages: kinds.has('messages') ? (deps.activityTracker?.messagesOf(sessionId) ?? null) : null,
+      messageThreads,
     });
     return true;
   }

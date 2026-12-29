@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot } from 'lucide-react';
-import { api, type ActivityMessageRow, type SessionActivity } from '@/lib/api';
+import { api, type ActivityMessageThread, type SessionActivity } from '@/lib/api';
 import { useSessionArtifacts } from './use-session-artifacts';
 import { useSessionPreviewActive, useSessionPreviewTarget } from '@/components/preview/session-preview-store';
 import { registerInvalidator, subscribeHook, type HookFrame } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
+
+export type MessageThread = ActivityMessageThread;
 
 /**
  * 会话活动按钮（第 21 能力槽 activity）：输入框工具栏的一枚开关 + 数量徽标。
@@ -35,11 +37,12 @@ export function activityCountsOf(activity: SessionActivity | null): {
   const rows = declared && !declared.has('tasks') ? [] : (activity?.tasks ?? []);
   const tasksDone = rows.filter((r) => r.status === 'completed').length;
   // 四类扩展也在「有没有活动」的判据里（只有 workflow / 消息的会话按钮不能置灰）。
+  const messageRows = declared && !declared.has('messages') ? 0 : (activity?.messageThreads ?? []).reduce((n, th) => n + th.rows.length, 0);
   const ext =
     count('crons', activity?.crons) +
     count('backgroundSessions', activity?.backgroundSessions) +
     count('workflows', activity?.workflows) +
-    count('messages', activity?.messages);
+    messageRows;
   const total = agents + shells + rows.length + ext;
   return { agents, shells, tasksDone, tasksTotal: rows.length, total, has: total > 0 };
 }
@@ -113,70 +116,6 @@ export function recentFirst<T extends Timed>(rows: readonly T[]): T[] {
     return Number.isFinite(at) ? at : 0;
   };
   return [...rows].sort((a, b) => ms(b) - ms(a));
-}
-
-// ---- 跨会话消息的轮次（thread）分组：发送+（收到的）回应算一轮；收到+（本会话
-// 随后的）回复也算一轮。市场参照 = 邮件线程 + IM 送达语义：回应成对即闭环、
-// 只有发送 = 等回应（超时琥珀）、失败单独标、纯接收自成轮。 ----
-
-/** 消息轮次：一组（方向交替的对话往返）+ 状态（照实，不猜）。 */
-export interface MessageThread {
-  /** 轮次内消息行（时序）。 */
-  rows: ActivityMessageRow[];
-  /** 对端（组内第一行的 peer；组内 peer 变化罕见，如实并组不拆）。 */
-  peer: string;
-  /** replied = 有来有回；sent = 只有发出（等回应）；failed = 发出且明确失败；
-   *  received = 只有收到。 */
-  state: 'replied' | 'sent' | 'failed' | 'received';
-  /** 轮次起止（组内首末行的 at）。 */
-  startedAt: string;
-  lastAt: string;
-  /** 最后一刻起算的驻留截止（组末 + 10 分钟）——UI 据此决定驻留或收历史。 */
-  retireAt: number;
-}
-
-/** 轮次驻留窗：结束后的轮次在前端展示 10 分钟，过了收进「历史」。 */
-export const THREAD_RETIRE_MS = 10 * 60_000;
-/** 等回应超时：发出后这么久没有回应，行标「待回应」（琥珀）。 */
-export const THREAD_AWAIT_MS = 5 * 60_000;
-
-/** 时序分轮：out 开新轮，同 peer 的 in 并进最近的 open 轮；in 先到自成轮，
- *  随后同 peer 的 out 并进去（接收+回复 = 一轮）。peer 变化即换轮。 */
-export function groupMessageThreads(rows: readonly ActivityMessageRow[], now = Date.now()): MessageThread[] {
-  const threads: MessageThread[] = [];
-  for (const m of rows) {
-    const last = threads[threads.length - 1];
-    const joinable =
-      last !== undefined &&
-      // 同 peer 才算同轮（换对端即换轮）。
-      last.peer === m.peer &&
-      // out 接在纯收轮之后 = 那轮的回复；in 接在含 out 的轮之后 = 那轮的回应。
-      (m.direction === 'in' ? last.rows.some((r) => r.direction === 'out') : !last.rows.some((r) => r.direction === 'out'));
-    if (joinable && last) {
-      last.rows.push(m);
-      last.lastAt = m.at;
-    } else {
-      threads.push({
-        rows: [m],
-        peer: m.peer,
-        state: 'received',
-        startedAt: m.at,
-        lastAt: m.at,
-        retireAt: 0,
-      });
-    }
-  }
-  for (const th of threads) {
-    const hasOut = th.rows.some((r) => r.direction === 'out');
-    const hasIn = th.rows.some((r) => r.direction === 'in');
-    const failed = th.rows.some((r) => r.direction === 'out' && r.ok === false);
-    th.state = failed ? 'failed' : hasOut && hasIn ? 'replied' : hasOut ? 'sent' : 'received';
-    const lastMs = Date.parse(th.lastAt);
-    th.retireAt = (Number.isFinite(lastMs) ? lastMs : 0) + THREAD_RETIRE_MS;
-    // sent 轮的超时改判（awaiting 由 UI 按 now 对比，这里只给原始状态）。
-    void now;
-  }
-  return threads;
 }
 
 /** 数据单点拉取（按钮徽标与活动面板共用一个 hook，防双订阅双请求）。 */

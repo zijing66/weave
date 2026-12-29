@@ -4,6 +4,8 @@ import { ProjectRepository } from '../../repositories/projects.js';
 import { HookEventRepository } from '../../repositories/hook-events.js';
 import { SessionRepository } from '../../repositories/sessions.js';
 import { ActivityTracker, type ActivityEventInput } from '../activity-tracker.js';
+import { buildMessageThreads, sessionBusyForRetire } from '../activity-messages.js';
+import type { TrackedMessage } from '../activity-types.js';
 import type { NormalizedHookPayload } from '../types.js';
 
 const SESSION = 'sess-a';
@@ -286,6 +288,40 @@ describe('ActivityTracker 状态机', () => {
     expect(rows[0]).toMatchObject({ direction: 'in', peer: '打包集成', preview: '正文第一行 正文第二行', ok: null });
   });
 
+  it('对端名字带宿主 ref 时按会话表归一，并记录 canonical sessionId 与 projectId', () => {
+    const sessions = new SessionRepository(db);
+    const projectId = new ProjectRepository(db).list()[0]!.id;
+    sessions.touch('peer-session', projectId);
+    sessions.setTitle('peer-session', '目标会话');
+    feed({
+      payload: payload({
+        toolName: 'SendMessage',
+        toolInput: { to: '目标会话 [0ba552]', message: 'hello' },
+        toolResponse: { success: true },
+      }),
+    });
+    feed({
+      payload: payload({
+        eventType: 'UserPromptSubmit',
+        raw: {
+          prompt: '<cross-session-message from="uds:x" from-name="目标会话">reply</cross-session-message>',
+        },
+      }),
+    });
+    const rows = tracker.messagesOf(SESSION);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      peer: '目标会话',
+      peerSessionId: 'peer-session',
+      peerProjectId: projectId,
+    });
+    expect(rows[1]).toMatchObject({
+      peer: '目标会话',
+      peerSessionId: 'peer-session',
+      peerProjectId: projectId,
+    });
+  });
+
   it('background_tasks 的 workflow 型 → workflow 账 upsert；缺席快照翻 completed', () => {
     feed({
       payload: payload({ eventType: 'Stop', raw: {} }),
@@ -430,5 +466,84 @@ describe('ActivityTracker 状态机', () => {
     const map = fresh.workflowsOf(SESSION);
     expect(map.size).toBe(1);
     expect(map.get('wf_r9')).toMatchObject({ status: 'running', name: 'deep-research' });
+  });
+});
+
+describe('跨会话消息轮次（服务端判定归档/待回应）', () => {
+  const row = (direction: 'out' | 'in', at: string): TrackedMessage => ({
+    direction,
+    peer: 'peer',
+    peerSessionId: 'peer',
+    ok: direction === 'out' ? true : null,
+    at,
+  });
+  const t0 = Date.parse('2026-12-04T00:00:00Z');
+  const min = 60_000;
+
+  it('分轮与状态：发送+回应 = replied；接收+回复 = replied；失败 = failed', () => {
+    const threads = buildMessageThreads(
+      [
+        row('out', '2026-12-04T00:00:00Z'),
+        row('in', '2026-12-04T00:01:00Z'),
+        { ...row('out', '2026-12-04T00:02:00Z'), peer: 'b', peerSessionId: 'b', ok: false },
+      ],
+      () => null,
+      t0 + min,
+    );
+    expect(threads).toHaveLength(2);
+    expect(threads[0]).toMatchObject({ state: 'replied' });
+    expect(threads[1]).toMatchObject({ peer: 'b', state: 'failed' });
+  });
+
+  it('目标会话运行中不归档；停止后在最后活动/轮次末满 5 分钟才归档', () => {
+    const rows = [row('out', '2026-12-04T00:00:00Z')];
+    expect(
+      buildMessageThreads(rows, () => ({ busy: true, lastSeenAt: '2026-12-04T00:00:00Z' }), t0 + 60 * min)[0]!.retired,
+    ).toBe(false);
+    expect(
+      buildMessageThreads(rows, () => ({ busy: false, lastSeenAt: '2026-12-04T00:00:00Z' }), t0 + 4 * min)[0]!.retired,
+    ).toBe(false);
+    expect(
+      buildMessageThreads(rows, () => ({ busy: false, lastSeenAt: '2026-12-04T00:00:00Z' }), t0 + 5 * min)[0]!.retired,
+    ).toBe(true);
+    // 目标会话之后又活动过：从它的最后活动起算
+    expect(
+      buildMessageThreads(rows, () => ({ busy: false, lastSeenAt: '2026-12-04T00:03:00Z' }), t0 + 6 * min)[0]!.retired,
+    ).toBe(false);
+    expect(
+      buildMessageThreads(rows, () => ({ busy: false, lastSeenAt: '2026-12-04T00:03:00Z' }), t0 + 8 * min)[0]!.retired,
+    ).toBe(true);
+  });
+
+  it('归档粘住：目标会话重新运行不弹回；同轮来了新消息才重新计', () => {
+    const keys = new Set<string>();
+    const rows = [row('out', '2026-12-04T00:00:00Z')];
+    expect(buildMessageThreads(rows, () => ({ busy: false }), t0 + 5 * min, keys)[0]!.retired).toBe(true);
+    expect(buildMessageThreads(rows, () => ({ busy: true }), t0 + 6 * min, keys)[0]!.retired).toBe(true);
+    const newer = [...rows, row('in', '2026-12-04T00:10:00Z')];
+    expect(buildMessageThreads(newer, () => ({ busy: true }), t0 + 11 * min, keys)[0]!.retired).toBe(false);
+  });
+
+  it('待回应：只发出且超过 5 分钟；有回应/失败不标', () => {
+    expect(
+      buildMessageThreads([row('out', '2026-12-04T00:00:00Z')], () => null, t0 + 4 * min)[0]!.awaiting,
+    ).toBe(false);
+    expect(
+      buildMessageThreads([row('out', '2026-12-04T00:00:00Z')], () => null, t0 + 6 * min)[0]!.awaiting,
+    ).toBe(true);
+    expect(
+      buildMessageThreads(
+        [row('out', '2026-12-04T00:00:00Z'), row('in', '2026-12-04T00:01:00Z')],
+        () => null,
+        t0 + 10 * min,
+      )[0]!.awaiting,
+    ).toBe(false);
+  });
+
+  it('sessionBusyForRetire：running 活动/dispatch 恒忙；turnOpen 静默超 5 分钟视为已停', () => {
+    expect(sessionBusyForRetire({ lastSeenAt: '2026-12-04T00:00:00Z', turnOpen: false }, { runningActivity: false, runningDispatch: false }, t0 + min)).toBe(false);
+    expect(sessionBusyForRetire({ lastSeenAt: '2026-12-04T00:00:00Z', turnOpen: false }, { runningActivity: true, runningDispatch: false }, t0 + 60 * min)).toBe(true);
+    expect(sessionBusyForRetire({ lastSeenAt: '2026-12-04T00:00:00Z', turnOpen: true }, { runningActivity: false, runningDispatch: false }, t0 + 4 * min)).toBe(true);
+    expect(sessionBusyForRetire({ lastSeenAt: '2026-12-04T00:00:00Z', turnOpen: true }, { runningActivity: false, runningDispatch: false }, t0 + 6 * min)).toBe(false);
   });
 });

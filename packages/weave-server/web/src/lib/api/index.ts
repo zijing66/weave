@@ -114,6 +114,7 @@ export type {
   ActivityWorkflowPhase,
   ActivityWorkflowRow,
   ActivityMessageRow,
+  ActivityMessageThread,
   SessionActivity,
   ActivityTranscriptSeg,
 } from './sessions';

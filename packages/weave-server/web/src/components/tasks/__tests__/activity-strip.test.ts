@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  activityCountsOf,
-  groupMessageThreads,
-  recentFirst,
-  runningCountsOf,
-  THREAD_RETIRE_MS,
-} from '../activity-strip';
-import type { SessionActivity } from '@/lib/api';
+import { activityCountsOf, recentFirst, runningCountsOf } from '../activity-strip';
+import type { ActivityMessageThread, SessionActivity } from '@/lib/api';
 
 const base = (partial: Partial<SessionActivity>): SessionActivity => ({
   supported: true,
@@ -17,7 +11,18 @@ const base = (partial: Partial<SessionActivity>): SessionActivity => ({
   crons: null,
   backgroundSessions: null,
   workflows: null,
-  messages: null,
+  messageThreads: null,
+  ...partial,
+});
+
+const thread = (partial: Partial<ActivityMessageThread> = {}): ActivityMessageThread => ({
+  rows: [{ direction: 'out', peer: 'other', ok: true, at: '2026-12-04T00:00:00Z' }],
+  peer: 'other',
+  state: 'sent',
+  startedAt: '2026-12-04T00:00:00Z',
+  lastAt: '2026-12-04T00:00:00Z',
+  retired: false,
+  awaiting: false,
   ...partial,
 });
 
@@ -38,7 +43,7 @@ describe('activityCountsOf', () => {
         crons: null,
         backgroundSessions: null,
         workflows: null,
-        messages: null,
+        messageThreads: null,
       }).has,
     ).toBe(false);
   });
@@ -109,11 +114,14 @@ describe('activityCountsOf', () => {
     expect(
       activityCountsOf(
         base({
-          messages: [{ direction: 'out', peer: 'other', ok: true, at: '2026-12-04T00:00:00Z' }],
+          messageThreads: [thread({ rows: [
+            { direction: 'out', peer: 'other', ok: true, at: '2026-12-04T00:00:00Z' },
+            { direction: 'in', peer: 'other', ok: null, at: '2026-12-04T00:01:00Z' },
+          ] })],
           crons: [{ id: 'c', schedule: '* * * * *', recurring: true, prompt: 'p', source: 'durable' }],
         }),
       ),
-    ).toMatchObject({ has: true, total: 2 });
+    ).toMatchObject({ has: true, total: 3 });
   });
 });
 
@@ -162,52 +170,13 @@ describe('recentFirst', () => {
   });
 });
 
-describe('groupMessageThreads（跨会话消息轮次分组）', () => {
-  const msg = (direction: 'out' | 'in', peer: string, at: string, ok: boolean | null = true) => ({
-    direction,
-    peer,
-    ok,
-    at,
-  });
-
-  it('发送+收到回应 = 一轮 replied；换对端即换轮', () => {
-    const threads = groupMessageThreads([
-      msg('out', 'alpha', '2026-12-04T00:00:00Z'),
-      msg('in', 'alpha', '2026-12-04T00:01:00Z'),
-      msg('out', 'beta', '2026-12-04T00:02:00Z'),
-    ]);
-    expect(threads).toHaveLength(2);
-    expect(threads[0]).toMatchObject({ peer: 'alpha', state: 'replied' });
-    expect(threads[0]?.rows).toHaveLength(2);
-    expect(threads[1]).toMatchObject({ peer: 'beta', state: 'sent' });
-  });
-
-  it('收到+随后回复 = 一轮（in 开轮、out 并入）；纯接收自成轮 received', () => {
-    const threads = groupMessageThreads([
-      msg('in', 'gamma', '2026-12-04T00:00:00Z', null),
-      msg('out', 'gamma', '2026-12-04T00:03:00Z'),
-      msg('in', 'delta', '2026-12-04T00:05:00Z', null),
-    ]);
-    expect(threads).toHaveLength(2);
-    expect(threads[0]).toMatchObject({ peer: 'gamma', state: 'replied' });
-    expect(threads[1]).toMatchObject({ peer: 'delta', state: 'received' });
-  });
-
-  it('发送失败（ok:false）→ 轮次 failed；已闭环轮次后再发起 = 新一轮', () => {
-    const threads = groupMessageThreads([
-      msg('out', 'eps', '2026-12-04T00:00:00Z', false),
-      msg('out', 'zeta', '2026-12-04T00:01:00Z'),
-      msg('in', 'zeta', '2026-12-04T00:02:00Z', null),
-      msg('out', 'zeta', '2026-12-04T00:03:00Z', false),
-    ]);
-    expect(threads[0]).toMatchObject({ peer: 'eps', state: 'failed' });
-    // zeta 第一轮 out→in 已闭环（replied）；随后的 out 是新一轮，失败标 failed。
-    expect(threads[1]).toMatchObject({ peer: 'zeta', state: 'replied' });
-    expect(threads[2]).toMatchObject({ peer: 'zeta', state: 'failed' });
-  });
-
-  it('驻留截止 = 组末 + 10 分钟', () => {
-    const threads = groupMessageThreads([msg('out', 'eta', '2026-12-04T00:00:00Z')]);
-    expect(threads[0]?.retireAt).toBe(Date.parse('2026-12-04T00:00:00Z') + THREAD_RETIRE_MS);
+describe('消息计数', () => {
+  it('messages 计数 = 各轮次消息行数之和', () => {
+    expect(
+      activityCountsOf(base({ messageThreads: [thread()] })),
+    ).toMatchObject({ total: 1, has: true });
+    expect(
+      activityCountsOf(base({ messageThreads: [thread({ rows: thread().rows.concat(thread().rows) })] })),
+    ).toMatchObject({ total: 2, has: true });
   });
 });

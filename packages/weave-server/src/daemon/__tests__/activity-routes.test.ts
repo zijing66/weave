@@ -95,6 +95,7 @@ describe('会话活动路由', () => {
         cronsOf: () => [],
         workflowsOf: () => new Map(),
         messagesOf: () => [],
+        messageThreadsOf: () => [],
         ensureWorkflowAliases: () => {},
       },
     } as unknown as WeaveServerDeps;
@@ -160,6 +161,7 @@ describe('会话活动路由', () => {
       messagesOf: () => [
         { direction: 'out', peer: 'x', ok: true, at: '2026-11-04T10:00:00.000Z' },
       ],
+      messageThreadsOf: () => [],
       ensureWorkflowAliases: () => {},
     };
     // monkey-patch surface 查询：latestHarnessOf 按事件 source 取 harness——
@@ -169,12 +171,12 @@ describe('会话活动路由', () => {
     };
     void ANTIGRAVITY_ACTIVITY;
     const hit = await call('/sessions/sess/activity');
-    const body = hit.body as { supported: boolean; kinds: string[]; agents: unknown[]; shells: unknown[] | null; messages: unknown[] | null; tasks: unknown };
+    const body = hit.body as { supported: boolean; kinds: string[]; agents: unknown[]; shells: unknown[] | null; messageThreads: unknown[] | null; tasks: unknown };
     expect(body.supported).toBe(true);
     expect(body.kinds).toEqual(['agents']);
     expect(body.agents).toEqual([]);
     expect(body.shells).toBeNull();
-    expect(body.messages).toBeNull();
+    expect(body.messageThreads).toBeNull();
     expect(body.tasks).toBeNull();
   });
 

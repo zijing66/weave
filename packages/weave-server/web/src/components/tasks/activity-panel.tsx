@@ -11,7 +11,6 @@ import {
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
-import { groupMessageThreads } from './activity-strip';
 import { ModelBadge } from './conv-widgets';
 import type { ActivityPhase } from './use-session-activity';
 import { useArrivalTracker, type Detail, type GroupKey } from './activity-atoms';
@@ -57,8 +56,14 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
   });
   /** 列表滚动位置（下钻返回保留——spec §7.1）。 */
   const listScrollRef = useRef<HTMLDivElement | null>(null);
-  /** 「已停止」组内收纳（默认折叠）。 */
-  const [showStopped, setShowStopped] = useState({ agents: false, shells: false, backgroundSessions: false });
+  /** 「已停止/已完成」组内收纳（默认折叠）。 */
+  const [showStopped, setShowStopped] = useState({
+    agents: false,
+    tasks: false,
+    shells: false,
+    backgroundSessions: false,
+    workflows: false,
+  });
   const offsetRef = useRef<number | undefined>(undefined);
   const [agentSegs, setAgentSegs] = useState<ActivityTranscriptSeg[]>([]);
   const [agentLoading, setAgentLoading] = useState(false);
@@ -92,7 +97,8 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
   const crons = activity?.crons ?? [];
   const bgSessions = activity?.backgroundSessions ?? [];
   const workflows = activity?.workflows ?? [];
-  const messages = activity?.messages ?? [];
+  const messageThreads = activity?.messageThreads ?? [];
+  const messages = useMemo(() => messageThreads.flatMap((th) => th.rows), [messageThreads]);
   /** 本 harness 声明支持的活动类：未声明的组不渲染（无对应概念，不摆空组）。
    *  kinds 缺席（旧 daemon）= 全组照旧（向后兼容）。 */
   const declared = new Set(activity?.kinds ?? ['agents', 'tasks', 'shells', 'crons', 'backgroundSessions', 'workflows', 'messages']);
@@ -110,13 +116,6 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
     messages.map((m, i) => `${m.at}:${m.direction}:${m.peer}:${i}`),
     messages.length > 0,
   );
-  /** 轮次驻留/待回应的时钟（30s 一拍——到期判定不需要秒级）。 */
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  useEffect(() => {
-    if (messages.length === 0) return;
-    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, [messages.length]);
 
   const openAgent = (agent: ActivityAgentRow): void => {
     offsetRef.current = undefined;
@@ -182,13 +181,6 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
     }
   }, [detail]);
 
-  /** 跨会话消息按轮次分组（发送+回应 / 接收+回复 各算一轮）；三分模块（用户裁决
-   *  2026-12-04）：发送（等回信）/ 接收（待回信）/ 失败，各桶内新→旧；已闭环
-   *  （replied）且过驻留窗的及时收进「历史」折叠段（懒加载）。 */
-  const messageThreads = useMemo(
-    () => groupMessageThreads(messages, nowTick),
-    [messages, nowTick],
-  );
   /** 「历史」折叠段（默认收起；懒加载——折叠态不渲染行）。 */
   const [msgHistoryOpen, setMsgHistoryOpen] = useState(false);
   /** 三分模块折叠条（发送/接收/失败）：默认展开——有新消息的桶一眼可见。 */
@@ -300,7 +292,6 @@ export function ActivityPanel({ sessionId, activity, phase, tabbed, onClose, mob
           showStopped={showStopped}
           setShowStopped={setShowStopped}
           freshMessages={freshMessages}
-          nowTick={nowTick}
           messageThreads={messageThreads}
           openMsgSections={openMsgSections}
           setOpenMsgSections={setOpenMsgSections}

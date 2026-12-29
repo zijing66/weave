@@ -40,6 +40,8 @@ export interface TrackedWorkflow {
 export interface TrackedMessage {
   direction: 'out' | 'in';
   peer: string;
+  peerSessionId?: string;
+  peerProjectId?: number | null;
   summary?: string;
   preview?: string;
   /** 完整正文（popup 查看用；4k 上限裁尾，与 capFields 口径对齐）。 */
@@ -47,6 +49,33 @@ export interface TrackedMessage {
   ok: boolean | null;
   at: string;
 }
+
+/** 跨会话消息轮次：同一对端的往返为一轮；lifecycle 由服务端判定。 */
+export interface TrackedMessageThread {
+  rows: TrackedMessage[];
+  peer: string;
+  peerSessionId?: string | null;
+  peerProjectId?: number | null;
+  state: 'replied' | 'sent' | 'failed' | 'received';
+  startedAt: string;
+  lastAt: string;
+  /** 目标会话已停止运行满 5 分钟（或目标未知且轮次末已过 5 分钟）→ 收进历史。 */
+  retired: boolean;
+  /** 只发出且超过 5 分钟无回应。 */
+  awaiting: boolean;
+}
+
+export interface MessagePeerState {
+  busy: boolean;
+  lastSeenAt?: string | null;
+}
+
+/** 目标会话停止运行满 5 分钟才归档消息轮次。 */
+export const MESSAGE_THREAD_RETIRE_MS = 5 * 60_000;
+/** 发出后无回应超过 5 分钟标「待回应」。 */
+export const MESSAGE_THREAD_AWAIT_MS = 5 * 60_000;
+/** 回合开着但静默超过此时长视为已停止（与前端 status 的回合兜底同窗）。 */
+export const MESSAGE_TURN_STALE_MS = 5 * 60_000;
 
 /** messages 流水封顶（滑窗，超出裁最旧）。 */
 export const MESSAGES_CAP = 50;
@@ -70,7 +99,7 @@ export interface ActivityEventInput {
 }
 
 export interface ActivityTrackerDeps {
-  sessions: Pick<SessionRepository, 'allSessionIds' | 'getBySessionId'>;
+  sessions: Pick<SessionRepository, 'allSessionIds' | 'getBySessionId' | 'getByTitle'>;
   hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions'>;
 }
 

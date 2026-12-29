@@ -492,6 +492,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     runtimeSup,
     messageDeliverer,
     hookSessions,
+    hookDispatches,
     dbReads: dbReadWorker ?? undefined,
     sessionProbe,
     questionTracker,

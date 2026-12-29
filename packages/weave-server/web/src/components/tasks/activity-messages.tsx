@@ -1,18 +1,99 @@
 import type { Dispatch, SetStateAction } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Mail } from 'lucide-react';
-import type { ActivityMessageRow } from '@/lib/api';
+import type { ActivityMessageRow, ProjectRow } from '@/lib/api';
 import { formatStamp } from '@/lib/hook-payload';
+import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { MarqueeText } from './conv-widgets';
-import { THREAD_AWAIT_MS, type MessageThread } from './activity-strip';
+import type { MessageThread } from './activity-strip';
 import { ActivityDotView, BulkToggle, PeerDot, StateTag, type ActivityDot } from './activity-atoms';
 import { MessageBodyPopup } from './activity-message-popup';
+import { useSessionStatusSelector } from './session-status-store';
+import { SessionStatusIcon } from './SessionStatusIcon';
+
+interface PeerSessionInfo {
+  sessionId: string;
+  title: string | null;
+  harness: Parameters<typeof SessionStatusIcon>[0]['harness'];
+  status: Parameters<typeof SessionStatusIcon>[0]['status'] | null;
+  projectId: number | null;
+}
+
+function usePeerSession(sessionId: string | null | undefined): PeerSessionInfo | null {
+  return useSessionStatusSelector(
+    (v) => {
+      if (!sessionId) return null;
+      const row = v.sessions?.find((s) => s.sessionId === sessionId);
+      if (!row) return null;
+      return {
+        sessionId: row.sessionId,
+        title: row.title ?? row.effectiveTitle ?? null,
+        harness: row.harness,
+        status: v.statuses.get(row.sessionId) ?? null,
+        projectId: row.projectId ?? null,
+      };
+    },
+    (a, b) =>
+      a === b ||
+      (a !== null &&
+        b !== null &&
+        a.sessionId === b.sessionId &&
+        a.title === b.title &&
+        a.harness === b.harness &&
+        a.status === b.status &&
+        a.projectId === b.projectId),
+    sessionId ?? '',
+  );
+}
+
+function PeerIdentity({
+  peer,
+  peerSessionId,
+  peerProjectId,
+  projects,
+  className,
+  grow,
+}: {
+  peer: string;
+  peerSessionId?: string | null;
+  peerProjectId?: number | null;
+  projects: readonly ProjectRow[] | undefined;
+  className?: string;
+  grow?: boolean;
+}) {
+  const info = usePeerSession(peerSessionId);
+  const projectId = info?.projectId ?? peerProjectId ?? null;
+  const projectName = projectId != null ? projects?.find((p) => p.id === projectId)?.name ?? null : null;
+  const shortId = info ? info.sessionId.slice(0, 8) : null;
+  const label = info
+    ? info.title
+      ? `${info.title} [${shortId}]`
+      : (shortId ?? peer)
+    : peer;
+  return (
+    <>
+      {info?.status ? (
+        <SessionStatusIcon status={info.status} harness={info.harness} />
+      ) : peerSessionId && info ? (
+        <span className="h-2 w-2 shrink-0 rounded-full bg-neutral-600" />
+      ) : (
+        <PeerDot peer={peer} />
+      )}
+      <MarqueeText text={label} grow={grow} className={className} />
+      {projectName && (
+        <span className="max-w-[96px] shrink-0 truncate rounded border border-edge/[0.1] px-1 text-9 leading-4 text-neutral-500">
+          {projectName}
+        </span>
+      )}
+    </>
+  );
+}
 
 /** 跨会话消息组：发送 / 接收 / 失败三条折叠条 + 历史收纳条（懒加载）。 */
 export function ActivityMessages({
   messageThreads,
-  nowTick,
   freshMessages,
   openSections,
   setOpenSections,
@@ -22,7 +103,6 @@ export function ActivityMessages({
   setOpenThreads,
 }: {
   messageThreads: readonly MessageThread[];
-  nowTick: number;
   freshMessages: ReadonlySet<string>;
   openSections: Record<'msgOut' | 'msgIn' | 'msgFail', boolean>;
   setOpenSections: Dispatch<SetStateAction<Record<'msgOut' | 'msgIn' | 'msgFail', boolean>>>;
@@ -32,20 +112,16 @@ export function ActivityMessages({
   setOpenThreads: Dispatch<SetStateAction<Set<string>>>;
 }) {
   const t = useT();
+  const projects = useQuery(PROJECTS_QUERY).data;
   const sentThreads: MessageThread[] = [];
   const receivedThreads: MessageThread[] = [];
   const failedThreads: MessageThread[] = [];
   const historyThreads: MessageThread[] = [];
   for (const th of messageThreads) {
-    // 已完成（replied/failed 闭环）的过驻留窗即收纳；sent/received 还在等回信，
-    // 驻留窗不收纳（等回信的状态本身就是活跃信息）。
-    // 归档 = 收进「历史」折叠段（懒加载可展开看），不是消失：全部轮次过驻留窗
-    // 即收纳——sent 也不例外（「还没回」在历史段里照样可见）。
-    if (th.retireAt <= nowTick) {
-      historyThreads.push(th);
-    } else if (th.state === 'failed') failedThreads.push(th);
-    else if (th.state === 'received') receivedThreads.push(th);
-    else sentThreads.push(th); // sent 与 replied 都算「发送」桶（replied = 已收到回信的发送轮）
+    if (th.retired) historyThreads.push(th);
+    else if (th.state === 'failed') failedThreads.push(th);
+    else if (th.rows[0]?.direction === 'in') receivedThreads.push(th);
+    else sentThreads.push(th);
   }
 
   /** 消息行：方向 + 对端 + 时刻；对端名挂正文弹层（hover/focus 查看完整正文，
@@ -55,7 +131,15 @@ export function ActivityMessages({
   const messageRow = (m: ActivityMessageRow, i: number) => {
     const key = `${m.at}:${m.direction}:${m.peer}:${i}`;
     const fresh = freshMessages.has(key);
-    const peerEl = <MarqueeText text={m.peer} className="min-w-0 flex-1 text-neutral-300" />;
+    const peerEl = (
+      <PeerIdentity
+        peer={m.peer}
+        peerSessionId={m.peerSessionId}
+        peerProjectId={m.peerProjectId}
+        projects={projects}
+        className="min-w-0 flex-1 text-neutral-300"
+      />
+    );
     return (
       <div
         key={key}
@@ -81,16 +165,10 @@ export function ActivityMessages({
         </span>
         {m.body ? (
           <MessageBodyPopup body={m.body}>
-            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
-              <PeerDot peer={m.peer} />
-              {peerEl}
-            </span>
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">{peerEl}</span>
           </MessageBodyPopup>
         ) : (
-          <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
-            <PeerDot peer={m.peer} />
-            {peerEl}
-          </span>
+          <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">{peerEl}</span>
         )}
         {m.ok === false && <StateTag text="✕" tone="red" />}
         <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{formatStamp(m.at)}</span>
@@ -98,22 +176,17 @@ export function ActivityMessages({
     );
   };
 
-  /** 轮次状态点与文案：replied 绿 / sent 琥珀（超时待回应）/ failed 红 / received 蓝。 */
+  /** 轮次状态点：在途无回复黄、已回复绿、失败红。 */
   const threadDot = (th: MessageThread): ActivityDot =>
-    th.state === 'failed' ? 'failed' : th.state === 'sent' ? 'waiting' : th.state === 'replied' ? 'done' : 'waiting';
+    th.state === 'failed' ? 'failed' : th.state === 'replied' ? 'replied' : 'waiting';
   const threadTag = (th: MessageThread): { text: string; tone: 'default' | 'amber' | 'red' } | null => {
     if (th.state === 'failed') return { text: t('tasks.activityMsgFailed'), tone: 'red' };
-    if (th.state === 'sent' && nowTick - Date.parse(th.lastAt) > THREAD_AWAIT_MS)
-      return { text: t('tasks.activityMsgAwaiting'), tone: 'amber' };
+    if (th.awaiting) return { text: t('tasks.activityMsgAwaiting'), tone: 'amber' };
     return null;
   };
   /** 跑马灯文字色跟轮次状态走：等回信琥珀、失败红、其余常态。 */
   const threadMarqueeTone = (th: MessageThread): string =>
-    th.state === 'failed'
-      ? 'text-red-300'
-      : th.state === 'sent' && nowTick - Date.parse(th.lastAt) > THREAD_AWAIT_MS
-        ? 'text-amber-300'
-        : 'text-neutral-300';
+    th.state === 'failed' ? 'text-red-300' : th.awaiting ? 'text-amber-300' : 'text-neutral-300';
 
   /** 轮次行（折叠条）：头行 = 箭头 + 状态点 + 对端（跑马灯色跟状态走）+ 条数统计
    *  + 状态 tag + 末时刻；展开才渲染消息行。树状展开换多层折叠（用户裁决
@@ -124,7 +197,7 @@ export function ActivityMessages({
     return (
       <div
         key={`th:${th.startedAt}:${th.peer}:${idx}`}
-        className="ml-[38px] overflow-hidden rounded border border-edge/[0.08] bg-edge/[0.03]"
+        className="ml-4 w-[calc(100%-1rem)] overflow-hidden rounded border border-edge/[0.08] bg-edge/[0.03]"
       >
         <button
           type="button"
@@ -141,14 +214,20 @@ export function ActivityMessages({
         >
           <ChevronRight className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')} />
           <ActivityDotView state={threadDot(th)} />
-          <PeerDot peer={th.peer} />
-          <MarqueeText text={th.peer} grow={false} className={cn('min-w-0 flex-1 font-medium', threadMarqueeTone(th))} />
+          <PeerIdentity
+            peer={th.peer}
+            peerSessionId={th.peerSessionId}
+            peerProjectId={th.peerProjectId}
+            projects={projects}
+            grow={false}
+            className={cn('min-w-0 flex-1 font-medium', threadMarqueeTone(th))}
+          />
           <span className="shrink-0 font-mono text-10 tabular-nums text-neutral-600">{th.rows.length}条</span>
           {tag && <StateTag text={tag.text} tone={tag.tone} />}
           <span className="shrink-0 font-mono tabular-nums text-neutral-600">{formatStamp(th.lastAt)}</span>
         </button>
         {open && (
-          <div className="ml-[10px] border-l border-edge/[0.08] pl-1">
+          <div className="ml-3 border-l border-edge/[0.08] pl-2">
             {th.rows.map((m, i) => messageRow(m, i))}
           </div>
         )}
@@ -180,7 +259,7 @@ export function ActivityMessages({
               setOpenSections((v) => ({ ...v, [key]: !v[key] }));
             }
           }}
-          className="ml-[22px] mt-1 flex w-[calc(100%-22px)] cursor-pointer select-none items-center gap-1.5 rounded px-1 py-1 text-left text-10 font-semibold transition-colors hover:bg-edge/[0.04]"
+          className="mt-1 flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1 py-1 text-left text-10 font-semibold transition-colors hover:bg-edge/[0.04]"
         >
           <ChevronRight className={cn('h-3 w-3 shrink-0 text-neutral-600 transition-transform duration-150', open && 'rotate-90')} />
           <span
@@ -231,7 +310,7 @@ export function ActivityMessages({
       {msgSection('msgIn', t('tasks.activityMsgIn'), receivedThreads, 'amber', sentThreads.length)}
       {msgSection('msgFail', t('tasks.activityMsgFailed'), failedThreads, 'red', sentThreads.length + receivedThreads.length)}
       {sentThreads.length + receivedThreads.length + failedThreads.length === 0 && historyThreads.length > 0 && (
-        <p className="ml-[22px] px-1 py-0.5 text-10 text-neutral-600">{t('tasks.activityMsgHistory')}</p>
+        <p className="px-1 py-0.5 text-10 text-neutral-600">{t('tasks.activityMsgHistory')}</p>
       )}
       {historyThreads.length > 0 && (
         <div
@@ -244,7 +323,7 @@ export function ActivityMessages({
               setHistoryOpen((v) => !v);
             }
           }}
-          className="ml-[22px] mt-0.5 flex w-[calc(100%-22px)] cursor-pointer select-none items-center gap-1 rounded px-1.5 py-1 text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
+          className="mt-0.5 flex w-full cursor-pointer select-none items-center gap-1 rounded px-1 py-1 text-left text-10 text-neutral-500 hover:bg-edge/[0.04] hover:text-neutral-300"
         >
           <ChevronRight
             className={cn('h-3 w-3 shrink-0 transition-transform duration-150', historyOpen && 'rotate-90')}

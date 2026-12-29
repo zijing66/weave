@@ -4,6 +4,7 @@ import {
   SEED_WINDOW,
   type ActivityEventInput,
   type ActivityTrackerDeps,
+  type MessagePeerState,
   type TrackedAgent,
   type TrackedCron,
   type TrackedShell,
@@ -335,6 +336,15 @@ export class ActivityTracker {
   /** 某会话的跨会话消息流水（append-only）。 */
   messagesOf(sessionId: string) {
     return this.messages.messagesOf(sessionId);
+  }
+
+  /** 某会话的消息轮次（服务端判定归档与待回应）。 */
+  messageThreadsOf(
+    sessionId: string,
+    peerStateOf: (peerSessionId: string) => MessagePeerState | null,
+    now = Date.now(),
+  ) {
+    return this.messages.threadsOf(sessionId, peerStateOf, now);
   }
 
   /** daemon 重启重建：每会话重放最近事件窗口（分块让出事件循环）。 */

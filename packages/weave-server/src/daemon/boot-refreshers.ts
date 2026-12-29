@@ -11,6 +11,8 @@ import type { MessageDeliverer } from '../hooks/message-deliverer.js';
 import type { SessionProbe } from './session-probe.js';
 import type { QuestionTracker } from '../hooks/question-tracker.js';
 import type { ActivityTracker } from '../hooks/activity-tracker.js';
+import type { HookDispatchRepository } from '../repositories/hook-dispatches.js';
+import { hasRunningActivityOf, sessionBusyForRetire } from '../hooks/activity-messages.js';
 import type { PluginManager } from '../hooks/plugin-loader.js';
 import type { HookEventBus } from '../hooks/bus.js';
 import type { FingerprintCache } from '../install/fingerprint.js';
@@ -49,6 +51,7 @@ export interface DaemonRefreshersDeps {
   runtimeSup: RuntimeSupervisor;
   messageDeliverer: MessageDeliverer;
   hookSessions: SessionRepository;
+  hookDispatches?: Pick<HookDispatchRepository, 'list'>;
   dbReads?: DbReadWorker;
   sessionProbe: SessionProbe;
   questionTracker: QuestionTracker;
@@ -68,6 +71,7 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
     runtimeSup,
     messageDeliverer,
     hookSessions,
+    hookDispatches,
     dbReads,
     sessionProbe,
     questionTracker,
@@ -301,7 +305,33 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
     async () => {
       const out: Record<string, string> = {};
       const jobsStamp = activityStamp();
+      const now = Date.now();
       const rows = await sessionRowsForRefresh();
+      const rowById = new Map(rows.map((r) => [r.sessionId, r]));
+      const runningDispatchIds = new Set<string>();
+      for (const d of hookDispatches?.list({ status: 'running', limit: 200 }) ?? []) {
+        if (d.sessionId) runningDispatchIds.add(d.sessionId);
+      }
+      const peerStates = new Map<string, { busy: boolean; lastSeenAt: string } | null>();
+      const peerStateOf = (peerId: string) => {
+        if (peerStates.has(peerId)) return peerStates.get(peerId) ?? null;
+        const row = rowById.get(peerId);
+        const state = row
+          ? {
+              busy: sessionBusyForRetire(
+                row,
+                {
+                  runningActivity: hasRunningActivityOf(activityTracker, peerId),
+                  runningDispatch: runningDispatchIds.has(peerId),
+                },
+                now,
+              ),
+              lastSeenAt: row.lastSeenAt,
+            }
+          : null;
+        peerStates.set(peerId, state);
+        return state;
+      };
       await Promise.all(
         rows.map(async (s) => {
           const map = activityTracker.shellsOf(s.sessionId);
@@ -322,11 +352,18 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
       for (const s of rows) {
         const shells = [...activityTracker.shellsOf(s.sessionId).values()];
         const runningShells = shells.filter((sh) => sh.status === 'running').length;
-        if (s.turnOpen !== true && runningShells === 0) continue;
+        const msgN = activityTracker.messagesOf(s.sessionId).length;
+        if (s.turnOpen !== true && runningShells === 0 && msgN === 0) continue;
         const agentIds = [...activityTracker.agentsOf(s.sessionId).keys()];
         const workflowIds = [...activityTracker.workflowsOf(s.sessionId).keys()];
         const cronN = activityTracker.cronsOf(s.sessionId).length;
-        const msgN = activityTracker.messagesOf(s.sessionId).length;
+        const msgLifecycle =
+          msgN > 0
+            ? activityTracker
+                .messageThreadsOf(s.sessionId, peerStateOf, now)
+                .map((th) => `${th.state}:${th.retired ? 1 : 0}${th.awaiting ? 1 : 0}`)
+                .join('/')
+            : '';
         if (
           agentIds.length === 0 &&
           shells.length === 0 &&
@@ -336,7 +373,7 @@ export function createDaemonRefreshers(deps: DaemonRefreshersDeps) {
           jobsStamp === ''
         )
           continue;
-        out[s.sessionId] = `${agentIds.length}:${shells.length}:${runningShells}:${workflowIds.length}:${cronN}:${msgN}:${jobsStamp}`;
+        out[s.sessionId] = `${agentIds.length}:${shells.length}:${runningShells}:${workflowIds.length}:${cronN}:${msgN}:${msgLifecycle}:${jobsStamp}`;
       }
       return out;
     },

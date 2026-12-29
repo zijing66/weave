@@ -330,11 +330,26 @@ export interface ActivityWorkflowRow {
 export interface ActivityMessageRow {
   direction: 'out' | 'in';
   peer: string;
+  peerSessionId?: string | null;
+  peerProjectId?: number | null;
   summary?: string;
   preview?: string;
   body?: string;
   ok: boolean | null;
   at: string;
+}
+
+/** mirror of `TrackedMessageThread`（服务端分轮并判定归档/待回应）。 */
+export interface ActivityMessageThread {
+  rows: ActivityMessageRow[];
+  peer: string;
+  peerSessionId?: string | null;
+  peerProjectId?: number | null;
+  state: 'replied' | 'sent' | 'failed' | 'received';
+  startedAt: string;
+  lastAt: string;
+  retired: boolean;
+  awaiting: boolean;
 }
 
 /** 会话活动快照（GET /sessions/:id/activity）。三类基础只含**当前还在的**
@@ -351,7 +366,7 @@ export interface SessionActivity {
   crons: ActivityCronRow[] | null;
   backgroundSessions: ActivityBackgroundSessionRow[] | null;
   workflows: ActivityWorkflowRow[] | null;
-  messages: ActivityMessageRow[] | null;
+  messageThreads: ActivityMessageThread[] | null;
 }
 
 /** 子 agent 转录的一段 assistant 正文（narration 文法）。 */
