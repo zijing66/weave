@@ -150,16 +150,19 @@ export type AddPreviewResult = {
   windowId?: string;
 };
 
-export function addPreviewTargetToWall(target: ScreenTarget): AddPreviewResult {
+export function addPreviewTargetToWall(
+  target: ScreenTarget,
+  opts?: { open?: boolean },
+): AddPreviewResult {
   const key = targetKeyOf(target);
   if (findPreviewInWall(state.panes, key)) {
-    if (!state.open) set({ ...state, open: true });
+    if (opts?.open !== false && !state.open) set({ ...state, open: true });
     return { ok: false, reason: 'duplicate' };
   }
   const vp = viewport();
   const capacity = capacityFor('preview', vp);
   if (Object.keys(state.panes).length >= capacity) {
-    if (!state.open) set({ ...state, open: true });
+    if (opts?.open !== false && !state.open) set({ ...state, open: true });
     return { ok: false, reason: 'limit' };
   }
   const paneId = newPaneId();
@@ -170,13 +173,21 @@ export function addPreviewTargetToWall(target: ScreenTarget): AddPreviewResult {
       ? placePane(state.layout, paneIdsOf(state.layout).at(-1)!, null, 'right', paneId, capacity)
       : ({ kind: 'pane', paneId } as LayoutNode));
   if (!nextLayout) return { ok: false, reason: 'limit' };
-  set({ ...state, open: true, panes: { ...state.panes, [paneId]: target }, layout: nextLayout });
+  set({
+    ...state,
+    open: opts?.open === false ? state.open : true,
+    panes: { ...state.panes, [paneId]: target },
+    layout: nextLayout,
+  });
   return { ok: true };
 }
 
 /** 加一格画面（重复目标 = 聚焦已有；主墙满时用户手势自动新开预览弹窗，
  *  异步自动添加只进 pending 队列）。 */
-export function addPreviewTarget(target: ScreenTarget, opts?: { gesture?: boolean }): AddPreviewResult {
+export function addPreviewTarget(
+  target: ScreenTarget,
+  opts?: { gesture?: boolean; open?: boolean },
+): AddPreviewResult {
   const key = targetKeyOf(target);
   const popup = findPreviewInPopups(listPopupWindows(), key);
   if (popup) {
@@ -189,15 +200,15 @@ export function addPreviewTarget(target: ScreenTarget, opts?: { gesture?: boolea
             break;
           }
         }
-        return addPreviewTargetToWall(target);
+        return addPreviewTargetToWall(target, opts);
       }
     }
-    focusPopupRecord(popup, `preview:${key}`);
+    if (opts?.open !== false) focusPopupRecord(popup, `preview:${key}`);
     return { ok: false, reason: 'duplicate', windowId: popup.windowId };
   }
   const wallPane = findPreviewInWall(state.panes, key);
   if (wallPane) {
-    if (!state.open) set({ ...state, open: true });
+    if (opts?.open !== false && !state.open) set({ ...state, open: true });
     return { ok: false, reason: 'duplicate' };
   }
   const vp = viewport();
@@ -211,7 +222,7 @@ export function addPreviewTarget(target: ScreenTarget, opts?: { gesture?: boolea
     if (!opened.ok) return { ok: false, reason: 'blocked' };
     return { ok: true, reason: 'spawned', windowId: opened.windowId };
   }
-  return addPreviewTargetToWall(target);
+  return addPreviewTargetToWall(target, opts);
 }
 
 export function takePendingPreviewTarget(): ScreenTarget | null {

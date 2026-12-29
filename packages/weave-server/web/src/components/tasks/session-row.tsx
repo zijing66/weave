@@ -10,6 +10,7 @@ import {
   FileWarning,
   HelpCircle,
   MessageSquareText,
+  MonitorPlay,
   Pencil,
   Power,
   Share2,
@@ -42,6 +43,7 @@ import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './con
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { messageSignalOf, messageSignalTooltip, modelDisplayOf } from './session-list-model';
 import { SessionGitBadge, SessionResourceChip, ShareBadgeMenu, WorktreeBadge } from './session-row-extras';
+import { requestPreviewTab, useSessionPreviewActive } from '@/components/preview/session-preview-store';
 
 /** 行内动作按钮（常显示、20×20 正方形描边——与项目卡按钮同款视觉）。 */
 const ACTION_BTN =
@@ -137,6 +139,7 @@ function SessionRowCardInner({
   onShareCleared: () => void;
 }) {
   const t = useT();
+  const previewActive = useSessionPreviewActive(s.sessionId);
   const modelLabel = modelDisplayOf(
     s,
     s.harness ? (modelCatalog[s.harness] ?? []) : [],
@@ -256,6 +259,22 @@ function SessionRowCardInner({
                     {sessionLabel(s.title, s.sessionId)}
                   </span>
                 </Tooltip>
+                {previewActive && (
+                  <Tooltip label={t('tasks.previewLive')}>
+                    <button
+                      type="button"
+                      aria-label={t('preview.open')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        requestPreviewTab(s.sessionId);
+                        onSelect();
+                      }}
+                      className="inline-flex h-5 shrink-0 items-center justify-center rounded border border-sky-400/40 bg-sky-500/10 px-1.5 text-sky-300 transition-colors hover:bg-sky-500/20"
+                    >
+                      <MonitorPlay className="h-3 w-3 animate-pulse" />
+                    </button>
+                  </Tooltip>
+                )}
               </div>
               <span className="ml-auto flex shrink-0 items-center gap-1 [&_svg]:pointer-events-none">
               {/* 双开告警：同一会话有多个活实例（Web 终端 PTY + 外部终端 resume），

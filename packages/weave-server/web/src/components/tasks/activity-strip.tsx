@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { api, type ActivityMessageRow, type SessionActivity } from '@/lib/api';
 import { useSessionArtifacts } from './use-session-artifacts';
+import { usePreviewWall } from '@/components/preview-wall-store';
+import { useSessionPreviewActive } from '@/components/preview/session-preview-store';
 import { registerInvalidator, subscribeHook, type HookFrame } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -76,13 +78,13 @@ export function activityTagState(activity: SessionActivity | null): { count: num
   };
 }
 
-/** 活动按钮与右栏 tab 共用的数量 tag（蓝=会话活动活跃、青=有实时卡片、灰=无活跃）。 */
+/** 活动按钮与右栏 tab 共用的数量 tag（蓝=会话活动活跃、青=有实时卡片、绿=输出产物、天蓝=实时画面、灰=无活跃）。 */
 export function CountTag({
   kind,
   active,
   count,
 }: {
-  kind: 'activity' | 'widget' | 'output';
+  kind: 'activity' | 'widget' | 'output' | 'preview';
   active: boolean;
   count: number;
 }) {
@@ -95,7 +97,9 @@ export function CountTag({
             ? 'bg-blue-500/15 text-blue-300'
             : kind === 'output'
               ? 'bg-emerald-500/15 text-emerald-300'
-              : 'bg-cyan-500/15 text-cyan-300'
+              : kind === 'preview'
+                ? 'bg-sky-500/15 text-sky-300'
+                : 'bg-cyan-500/15 text-cyan-300'
           : 'bg-neutral-500/15 text-neutral-400',
       )}
     >
@@ -240,8 +244,17 @@ export function ActivityButton({
   const { count: activityCount, active: activityActive } = activityTagState(activity);
   const artifacts = useSessionArtifacts(sessionId);
   const outputCount = artifacts.data?.items.length ?? 0;
-  const hasAny = hasActivity || widgetCount > 0 || outputCount > 0;
-  const summary = `${t('tasks.activityTitle')} ${activityCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}${widgetCount > 0 ? ` · ${t('tasks.convWidget')} ${widgetCount}` : ''}`;
+  const wall = usePreviewWall();
+  const previewCount = Object.keys(wall.panes).length;
+  const previewActive = useSessionPreviewActive(sessionId);
+  const hasAny = hasActivity || widgetCount > 0 || outputCount > 0 || previewActive || previewCount > 0;
+  const previewSummary =
+    previewCount > 0
+      ? ` · ${t('preview.open')} ${previewCount}`
+      : previewActive
+        ? ` · ${t('tasks.previewLive')}`
+        : '';
+  const summary = `${t('tasks.activityTitle')} ${activityCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}${widgetCount > 0 ? ` · ${t('tasks.convWidget')} ${widgetCount}` : ''}${previewSummary}`;
 
   return (
     <Tooltip
@@ -280,6 +293,7 @@ export function ActivityButton({
             <CountTag kind="activity" active={activityActive} count={activityCount} />
             {outputCount > 0 && <CountTag kind="output" active={outputCount > 0} count={outputCount} />}
             {widgetCount > 0 && <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />}
+            {previewCount > 0 && <CountTag kind="preview" active={previewActive || previewCount > 0} count={previewCount} />}
           </span>
         )}
       </button>

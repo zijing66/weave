@@ -52,7 +52,7 @@ export function toolResultTextOf(input: ToolPreviewInput): string | null {
 export function previewOpenHint(toolName: string, skill?: string, command?: string): boolean {
   if (/computer|cua_repl/i.test(toolName) || toolName.startsWith('mcp__playwright__')) return true;
   if (skill && /playwright/i.test(skill)) return true;
-  if (command && /playwright-cli/.test(command)) return true;
+  if (command && /(^|[^.\w-])playwright-cli(?=\s|$)/.test(command)) return true;
   return false;
 }
 

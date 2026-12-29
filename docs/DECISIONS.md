@@ -4,6 +4,8 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-29
 
+- **实时画面不再自动弹窗，改为会话卡片图标 + 右栏「实时画面」页签（2026-12-29，用户「不用拉起弹窗。你考虑一个其他的打开提示的入口，比如会话卡片显示图标，会动中，增加一个tab，实时画面」）**：根因 = `PreviewWall` 的 SSE 自动 effect 检测到 `toolPreview.opensPreview` 就把首个目标加进画面墙并打开（`.playwright-cli` 路径命令经 `previewOpenHint` 误命中后反复拉起）。现改为：`session-preview-store.ts` 监听预览类工具事件，会话卡片亮脉动图标（120s 活跃窗），首个目标静默加入画面墙（`addPreviewTarget` 支持 `open:false`，墙满仍进 pending，不打开浮窗/弹窗）；会话右栏新增「实时画面」页签内嵌 `PreviewWall`（不调用打开全局浮层），点卡片图标选中会话并切到该页签；`previewOpenHint` 的 Bash 判据收紧为真正的 `playwright-cli` 命令（排除路径中的 `.playwright-cli`）。
+
 - **消息投递再次超时真因 = 会话输出产物扫描卡死主线程（2026-12-29，用户「当前消息投递又开始超时了，daemon启动正常，但无法投递消息」）**：daemon 启动日志正常、`/health` 超时；inspector 抓到主线程在 `session-artifacts.ts refresh → scanTranscriptLines → extractArtifactTokens` 同步扫 154MB 转录（68k 行）的 tight loop，单机 CPU 跑掉 8–15 分钟；`UserPromptSubmit hook timed out after 30s` 同因。三层根因：① `pathTokenRegex` 带嵌套量词（字符类含 `/` 又叠 `(?:seg+[/])*`），在长 token 上灾难性回溯——实测 136 条 >100KB 行里几十条单次 `exec` >1.5s，改写后仍有一条卡死；② `scanTranscriptLines` 虽是 async 但用同步 `readNewLinesEach` 在主线程全量读盘+解析，首次扫描无游标从 offset 0 起；③ server `refresh` 在 `await` 后用同步 `resolveCandidatePath`+`statSync` 对 13,789 个候选（2,423 唯一）各自探 49 个 base，实测同步阻塞约 40s（625k 次 existsSync）。修复：`extractArtifactTokens` 改线性 token 切分 + 逐 token 简单后缀正则（实测 137MB→2.2s 扫描、增量 1ms）；`transcript-cursor` 增 `readNewLinesEachAsync`（异步分块读 + 每 200 行让出事件循环，游标/tail/半行语义同同步版），`scanTranscriptLines` 改走它；server `refresh` 先把候选按路径合并（write>command>mention + 最新 at），再 16 并发异步 stat 解析、按 artifactId 去重后入库。验证：harness artifacts 4 例（含 12 万字符单 token 回溯回归）、server session-artifacts 4 例、两侧 tsc 通过；活 daemon 实测 GET `/sessions/:id/artifacts` 25ms 返回 `refreshing:true`，后台刷新期间 `/health` 178 次全 200（p95 9ms / max 57ms），修复前健康接口 40s 无响应。残余：首次扫描大转录后台约 37s（49 base × 2.4k 唯一路径的 ls 开销），不再堵主线程/消息投递。
 
 

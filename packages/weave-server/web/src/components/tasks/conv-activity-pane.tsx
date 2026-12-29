@@ -10,12 +10,15 @@ import { activityTagState, CountTag } from './activity-strip';
 import { ConvWidgetPane } from './conv-widget-pane';
 import { OutputsPanel } from './outputs-panel';
 import { useSessionArtifacts } from './use-session-artifacts';
+import { PreviewWall } from '@/components/PreviewWall';
+import { usePreviewWall } from '@/components/preview-wall-store';
+import { useSessionPreviewActive } from '@/components/preview/session-preview-store';
 import type { WidgetToolTab } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
 
-export type SidePaneTab = 'activity' | 'outputs' | 'widgets';
+export type SidePaneTab = 'activity' | 'outputs' | 'widgets' | 'preview';
 
-/** 右侧固定面板：浏览器式一级 tab（会话活动 / 实时卡片）+ 实时卡片内二级卡片 tab。 */
+/** 右侧固定面板：浏览器式一级 tab（会话活动 / 输出产物 / 实时卡片 / 实时画面）+ 实时卡片内二级卡片 tab。 */
 export function ConvActivityPane({
   sessionId,
   harness,
@@ -64,6 +67,9 @@ export function ConvActivityPane({
   const widgetCount = widgetTabs.length;
   const artifactsQuery = useSessionArtifacts(sessionId);
   const outputCount = artifactsQuery.data?.items.length ?? 0;
+  const wall = usePreviewWall();
+  const previewCount = Object.keys(wall.panes).length;
+  const previewActive = useSessionPreviewActive(sessionId);
   const [widgetPaneVisited, setWidgetPaneVisited] = useState(tab === 'widgets');
   useEffect(() => {
     if (tab === 'widgets') setWidgetPaneVisited(true);
@@ -110,6 +116,16 @@ export function ConvActivityPane({
           <span className="truncate">{t('tasks.convWidget')}</span>
           <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'preview'}
+          onClick={() => onTabChange('preview')}
+          className={tabClass(tab === 'preview')}
+        >
+          <span className="truncate">{t('preview.open')}</span>
+          <CountTag kind="preview" active={previewActive || previewCount > 0} count={previewCount} />
+        </button>
         <Tooltip label={t('tasks.activityClose')} className="mb-1 ml-auto shrink-0">
           <button
             type="button"
@@ -149,6 +165,9 @@ export function ConvActivityPane({
             projectId={projectId}
           />
         )}
+      </div>
+      <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'preview' && 'hidden')}>
+        {tab === 'preview' && <PreviewWall embedded />}
       </div>
     </div>
   );

@@ -36,6 +36,7 @@ import { useConvInteractions } from './use-conv-interactions';
 import { ConvPanelMain } from './conv-panel-main';
 import { ConvPanelHeader } from './conv-panel-header';
 import { ConvActivityPane, type SidePaneTab } from './conv-activity-pane';
+import { consumePreviewTab, usePreviewTabPending } from '@/components/preview/session-preview-store';
 import { ConvPanelOverlays } from './conv-panel-overlays';
 import type { SessionMessagesProps } from './session-messages-props';
 
@@ -262,6 +263,13 @@ function SessionMessagesContent({
     setActiveWidgetCallId(null);
     setSideTab('activity');
   }, [sessionId]);
+  const previewTabPending = usePreviewTabPending(sessionId);
+  useEffect(() => {
+    if (!previewTabPending) return;
+    setSideTab('preview');
+    setActivityOpen(true);
+    consumePreviewTab(sessionId);
+  }, [previewTabPending, sessionId, setActivityOpen]);
 
   /** 本条待发的附件（上传中/已落盘/失败三态都在这一份里）；发走或关弹窗即清。 */
   const [staged, setStaged] = useState<StagedFile[]>([]);

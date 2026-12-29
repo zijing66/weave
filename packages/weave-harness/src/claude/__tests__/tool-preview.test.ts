@@ -110,6 +110,27 @@ describe('CLAUDE_TOOL_PREVIEW — 按工具类型抽取抽象展示模型', () =
     });
   });
 
+  it('Bash 只有真正的 playwright-cli 命令触发预览，路径里的 .playwright-cli 不触发', () => {
+    expect(
+      preview({
+        toolName: 'Bash',
+        toolInput: { command: 'ls -la "src/.playwright-cli" | grep x' },
+      }).opensPreview,
+    ).toBeUndefined();
+    expect(
+      preview({
+        toolName: 'Bash',
+        toolInput: { command: 'playwright-cli open http://x' },
+      }).opensPreview,
+    ).toBe(true);
+    expect(
+      preview({
+        toolName: 'Bash',
+        toolInput: { command: 'npx playwright-cli -s=abc open http://x' },
+      }).opensPreview,
+    ).toBe(true);
+  });
+
   it('Edit / Write 产出 diff 对；PostToolUseFailure 的 result 取错误文本', () => {
     expect(
       preview({

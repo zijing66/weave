@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, ExternalLink, Monitor, Plus, Square, X } from 'lucide-react';
 import { ScreenPane } from '@/components/ScreenPane';
 import { LocalPreviewPicker } from '@/components/LocalPreviewPicker';
-import { getPreviewTargets } from '@/lib/preview-targets-store';
 import {
   addPreviewTarget,
   addPreviewTargetToWall,
@@ -35,9 +34,7 @@ import {
 } from '@/components/popup/core/window';
 import { capacityFor, parseWindowName } from '@/components/popup/core/policy';
 import { PopupWindowPage } from '@/components/popup/compose/PopupWindowPage';
-import { api } from '@/lib/api';
-import { isPreviewTool, screenTargetOfCandidate } from '@/components/preview/preview-target';
-import { subscribeHook } from '@/lib/sse';
+import { ensureSessionPreviewWatch } from '@/components/preview/session-preview-store';
 import { useBackPop } from '@/lib/back-pop';
 import { useT } from '@/i18n/I18nProvider';
 import { useUiMode } from '@/lib/ui-mode';
@@ -52,7 +49,13 @@ import { FloatingWindow } from '@/components/ui/floating-window';
  * 目标在墙里现选（浏览器页面 / 窗口 / 本机网页服务）。
  */
 
-export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
+export function PreviewWall({
+  standalone = false,
+  embedded = false,
+}: {
+  standalone?: boolean;
+  embedded?: boolean;
+}) {
   const t = useT();
   const { layout } = useUiMode();
   const state = usePreviewWall();
@@ -77,13 +80,14 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const holder = useRef<HTMLDivElement | null>(null);
   const geo = useMemo(() => (state.layout ? layoutGeometry(state.layout) : null), [state.layout]);
 
-  useBackPop(!standalone && state.open, () => {
+  useBackPop(!standalone && !embedded && state.open, () => {
     closePreviewWall();
     return true;
   });
 
   useEffect(() => {
-    if (standalone) return;
+    if (standalone || embedded) return;
+    ensureSessionPreviewWatch();
     return subscribeLifecycle((msg) => {
       if (msg.type !== 'focus-wall') return;
       openPreviewWall();
@@ -93,34 +97,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
         /* ignore */
       }
     });
-  }, [standalone]);
-
-  // computer-use 类工具一开跑就把目标加进墙并打开；同一会话 60s 冷却
-  // （用户手动关掉后不会被下一记工具立即顶开）。仅主窗运行。
-  // codex 只订阅 PostToolUse（未订阅 PreToolUse），两种事件都认。
-  const autoAt = useRef<Record<string, number>>({});
-  useEffect(() => {
-    if (standalone) return;
-    return subscribeHook(
-      (frame) => {
-        if ((frame.eventType !== 'PreToolUse' && frame.eventType !== 'PostToolUse') || !frame.sessionId) return;
-        if (!isPreviewTool(frame)) return;
-        const now = Date.now();
-        if (now - (autoAt.current[frame.sessionId] ?? 0) < 60_000) return;
-        autoAt.current[frame.sessionId] = now;
-        const cached = getPreviewTargets();
-        void (cached && cached.length > 0 ? Promise.resolve({ targets: cached }) : api.previewTargets())
-          .then((r) => {
-            const first = r.targets.find((c) => c.kind === 'cdp') ?? r.targets[0];
-            if (!first) return;
-            const result = addPreviewTarget(screenTargetOfCandidate(first), { gesture: false });
-            if (result.reason === 'queued') show('info', t('preview.wallPending'));
-          })
-          .catch(() => {});
-      },
-      ['event.ingested'],
-    );
-  }, [standalone, show, t]);
+  }, [standalone, embedded]);
 
   const onDrop = (info: PaneDropInfo): void => {
     const target = state.panes[info.paneId];
@@ -195,7 +172,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     });
   }, [state.panes, layout]);
 
-  if (!state.open && !standalone) return null;
+  if (!state.open && !standalone && !embedded) return null;
 
   const popout = (): void => {
     const targets = Object.values(state.panes);
@@ -225,7 +202,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   };
 
   const add = (target: ScreenTarget): void => {
-    const result = addPreviewTarget(target, { gesture: true });
+    const result = addPreviewTarget(target, { gesture: true, open: !embedded });
     if (!result.ok && result.reason === 'limit') show('error', t('preview.wallLimit'));
     if (!result.ok && result.reason === 'blocked') show('error', t('preview.popoutBlocked'));
     setPickerOpen(false);
@@ -242,6 +219,27 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
     </button>
   );
 
+  const pendingButton =
+    state.pending.length > 0 ? (
+      <button
+        type="button"
+        onClick={() => {
+          const target = state.pending[0];
+          if (!target) return;
+          const result = addPreviewTarget(target, { gesture: true, open: !embedded });
+          if (result.reason === 'blocked') {
+            show('error', t('preview.popoutBlocked'));
+            return;
+          }
+          if (!result.ok && result.reason !== 'duplicate') return;
+          takePendingPreviewTarget();
+        }}
+        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-200 transition-colors hover:bg-amber-500/20"
+      >
+        {t('preview.pending', { n: state.pending.length })}
+      </button>
+    ) : null;
+
   const iconBtnClass =
     layout === 'mobile'
       ? 'shrink-0 rounded-md p-2 text-neutral-400 transition-colors hover:bg-edge/[0.06] hover:text-neutral-200'
@@ -252,25 +250,7 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
       <Monitor className="h-4 w-4 shrink-0 text-neutral-400" />
       <span className="min-w-0 truncate text-sm font-semibold text-neutral-200">{t('preview.wallTitle')}</span>
       {addButton}
-      {state.pending.length > 0 && (
-        <button
-          type="button"
-          onClick={() => {
-            const target = state.pending[0];
-            if (!target) return;
-            const result = addPreviewTarget(target, { gesture: true });
-            if (result.reason === 'blocked') {
-              show('error', t('preview.popoutBlocked'));
-              return;
-            }
-            if (!result.ok && result.reason !== 'duplicate') return;
-            takePendingPreviewTarget();
-          }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-xs text-amber-200 transition-colors hover:bg-amber-500/20"
-        >
-          {t('preview.pending', { n: state.pending.length })}
-        </button>
-      )}
+      {pendingButton}
       <span className="flex-1" />
       {!standalone && layout !== 'mobile' && (
         <span className="flex shrink-0 items-center gap-1.5" data-no-drag>
@@ -367,6 +347,19 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
       }
     />
   );
+
+  if (embedded) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
+          {addButton}
+          {pendingButton}
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">{wall}</div>
+        <LocalPreviewPicker open={pickerOpen} onPick={add} onClose={() => setPickerOpen(false)} />
+      </div>
+    );
+  }
 
   if (standalone) {
     return (
