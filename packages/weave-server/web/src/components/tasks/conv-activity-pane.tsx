@@ -10,9 +10,8 @@ import { activityTagState, CountTag } from './activity-strip';
 import { ConvWidgetPane } from './conv-widget-pane';
 import { OutputsPanel } from './outputs-panel';
 import { useSessionArtifacts } from './use-session-artifacts';
-import { PreviewWall } from '@/components/PreviewWall';
-import { usePreviewWall } from '@/components/preview-wall-store';
-import { useSessionPreviewActive } from '@/components/preview/session-preview-store';
+import { SessionPreviewPane } from '@/components/preview/SessionPreviewPane';
+import { useSessionPreviewActive, useSessionPreviewTarget } from '@/components/preview/session-preview-store';
 import type { WidgetToolTab } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
 
@@ -67,8 +66,8 @@ export function ConvActivityPane({
   const widgetCount = widgetTabs.length;
   const artifactsQuery = useSessionArtifacts(sessionId);
   const outputCount = artifactsQuery.data?.items.length ?? 0;
-  const wall = usePreviewWall();
-  const previewCount = Object.keys(wall.panes).length;
+  const previewTarget = useSessionPreviewTarget(sessionId);
+  const previewCount = previewTarget ? 1 : 0;
   const previewActive = useSessionPreviewActive(sessionId);
   const [widgetPaneVisited, setWidgetPaneVisited] = useState(tab === 'widgets');
   useEffect(() => {
@@ -167,7 +166,7 @@ export function ConvActivityPane({
         )}
       </div>
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'preview' && 'hidden')}>
-        {tab === 'preview' && <PreviewWall embedded />}
+        {tab === 'preview' && <SessionPreviewPane sessionId={sessionId} />}
       </div>
     </div>
   );

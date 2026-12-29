@@ -493,6 +493,10 @@ export class MessageDeliverer implements QueueHost {
     this.paneLocator.notePaneEnv(sessionId, env, harness);
   }
 
+  paneEnvOf(sessionId: string): Record<string, string> | undefined {
+    return this.paneLocator.envOf(sessionId);
+  }
+
   paneEnvConflictOf(sessionId: string): string | null {
     return this.paneLocator.conflictOf(sessionId);
   }

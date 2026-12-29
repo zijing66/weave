@@ -22,7 +22,29 @@ export async function handlePreviewRoutes(
     return true;
   }
   if (pathname === '/preview-targets' && req.method === 'GET') {
-    const targets = await discoverPreviewTargets(deps);
+    const sessionId = url.searchParams.get('sessionId')?.trim() || undefined;
+    if (sessionId) {
+      if (!deps.hookSessions) {
+        sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+        return true;
+      }
+      const session = deps.hookSessions.getBySessionId(sessionId);
+      const unbound = session ? null : (deps.unboundInstanceOf?.(sessionId) ?? null);
+      if (!session && !unbound) {
+        sendJson(res, 404, { error: 'Session not found' });
+        return true;
+      }
+    }
+    const sinceRaw = url.searchParams.get('since');
+    const since = sinceRaw ? Number(sinceRaw) : undefined;
+    const scope =
+      sessionId !== undefined
+        ? {
+            sessionId,
+            ...(since !== undefined && Number.isFinite(since) && since > 0 ? { since } : {}),
+          }
+        : undefined;
+    const targets = await discoverPreviewTargets(deps, scope);
     sendJson(res, 200, {
       targets: applyPreviewHealth(targets, screenTargetHealthOf, Date.now()),
     });

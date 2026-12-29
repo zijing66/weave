@@ -1,10 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Globe, Monitor } from 'lucide-react';
-import type { PreviewCandidate } from '@/lib/api';
+import { api, type PreviewCandidate } from '@/lib/api';
 import type { ScreenTarget } from '@/components/popup/core/screen-target';
 import { beginPreviewPicker, usePreviewTargets } from '@/lib/preview-targets-store';
 import { useT } from '@/i18n/I18nProvider';
 import { PreviewPickerDialog } from '@/components/preview/PreviewPickerDialog';
+import { getSessionPreviewSince } from '@/components/preview/session-preview-store';
 import { previewUnavailableKey, screenTargetOfCandidate } from '@/components/preview/preview-target';
 
 /**
@@ -15,18 +16,45 @@ export function LocalPreviewPicker({
   open,
   onPick,
   onClose,
+  sessionId,
 }: {
   open: boolean;
   onPick: (target: ScreenTarget) => void;
   onClose: () => void;
+  sessionId?: string;
 }) {
   const t = useT();
-  const { targets, error } = usePreviewTargets();
+  const globalSnapshot = usePreviewTargets();
+  const [scoped, setScoped] = useState<{
+    targets: PreviewCandidate[] | null;
+    error: string | null;
+  }>({ targets: null, error: null });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !sessionId) return;
+    let cancelled = false;
+    setScoped({ targets: null, error: null });
+    api
+      .previewTargets(sessionId, getSessionPreviewSince(sessionId))
+      .then((r) => {
+        if (!cancelled) setScoped({ targets: r.targets, error: null });
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setScoped({ targets: null, error: e instanceof Error ? e.message : String(e) });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, sessionId]);
+
+  useEffect(() => {
+    if (!open || sessionId) return;
     return beginPreviewPicker();
-  }, [open]);
+  }, [open, sessionId]);
+
+  const { targets, error } = sessionId ? scoped : globalSnapshot;
 
   const kindLabel = (kind: PreviewCandidate['kind']): string =>
     kind === 'cdp'
@@ -41,11 +69,11 @@ export function LocalPreviewPicker({
     <PreviewPickerDialog
       open={open}
       onClose={onClose}
-      title={t('preview.pickTitle')}
+      title={sessionId ? t('preview.pickSessionTitle') : t('preview.pickTitle')}
       icon={<Monitor className="h-3.5 w-3.5 shrink-0 text-neutral-400" />}
       error={error}
       loading={targets === null}
-      emptyText={t('preview.noTargets')}
+      emptyText={sessionId ? t('preview.sessionEmpty') : t('preview.noTargets')}
       options={(targets ?? []).map((c) => ({
         key: c.key,
         icon:

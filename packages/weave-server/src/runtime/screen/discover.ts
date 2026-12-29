@@ -5,6 +5,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { WeaveServerDeps } from '../../daemon/server.js';
+import { RUNTIME_INSTANCE_ENV } from '@weavecode/core';
 import { combinedInstancesOf } from '../../daemon/liveness.js';
 import { findBrowser } from './capabilities.js';
 import { sidecarBinaryPath } from './binary.js';
@@ -14,7 +15,9 @@ import { sidecarBinaryPath } from './binary.js';
  * 选择器打开期间由 PreviewTargetsRefresher 反复现扫（进程表 + 端口表各一次），关掉即停。
  */
 
-export type ScreenDiscoverDeps = Pick<WeaveServerDeps, 'projects' | 'agentInstances' | 'hookSessions'>;
+export type ScreenDiscoverDeps = Pick<WeaveServerDeps, 'projects' | 'agentInstances' | 'hookSessions'> & {
+  messageDeliverer?: { paneEnvOf(sessionId: string): Record<string, string> | undefined };
+};
 
 const run = promisify(execFile);
 
@@ -35,12 +38,15 @@ export interface PreviewCandidate {
   minimized?: boolean;
   /** weave = 会话/实例进程树内；external = 全机其他窗口/进程。 */
   origin?: 'weave' | 'external';
+  /** 进程启动时刻（epoch ms；CDP 浏览器用于按预览工具窗口认领脱离进程树的子进程）。 */
+  startedAt?: number;
 }
 
 interface ProcRow {
   pid: number;
   ppid: number;
   command: string;
+  startedAt?: number;
 }
 
 /** 浏览器开发者工具窗口不是可预览目标（控制台窗口，且常抓不到帧）。 */
@@ -63,24 +69,32 @@ async function listProcesses(): Promise<ProcRow[]> {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress',
+      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,@{n='StartedAtMs';e={ if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 } }} | ConvertTo-Json -Compress",
     ], { maxBuffer: 32 * 1024 * 1024, timeout: 15_000 });
     const raw = JSON.parse(stdout || '[]') as
-      | { ProcessId?: number; ParentProcessId?: number; CommandLine?: string | null }
-      | Array<{ ProcessId?: number; ParentProcessId?: number; CommandLine?: string | null }>;
+      | { ProcessId?: number; ParentProcessId?: number; CommandLine?: string | null; StartedAtMs?: number }
+      | Array<{ ProcessId?: number; ParentProcessId?: number; CommandLine?: string | null; StartedAtMs?: number }>;
     return (Array.isArray(raw) ? raw : [raw])
       .filter((r) => typeof r.ProcessId === 'number')
       .map((r) => ({
         pid: r.ProcessId!,
         ppid: r.ParentProcessId ?? 0,
         command: r.CommandLine ?? '',
+        ...(typeof r.StartedAtMs === 'number' && r.StartedAtMs > 0 ? { startedAt: r.StartedAtMs } : {}),
       }));
   }
-  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,command='], { maxBuffer: 32 * 1024 * 1024, timeout: 15_000 });
+  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,lstart=,command='], { maxBuffer: 32 * 1024 * 1024, timeout: 15_000 });
   const rows: ProcRow[] = [];
   for (const line of stdout.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] ?? '' });
+    const m = /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+\d+:\d+:\d+\s+\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const startedAt = Date.parse(m[3] ?? '');
+    rows.push({
+      pid: Number(m[1]),
+      ppid: Number(m[2]),
+      command: m[4] ?? '',
+      ...(Number.isFinite(startedAt) ? { startedAt } : {}),
+    });
   }
   return rows;
 }
@@ -123,6 +137,28 @@ async function rootPids(deps: ScreenDiscoverDeps, projectId?: number): Promise<n
   const sessions = deps.hookSessions?.list(projectId) ?? [];
   for (const s of sessions) {
     for (const pid of live.get(s.sessionId) ?? []) roots.add(pid);
+  }
+  return [...roots];
+}
+
+/** 单个会话的活根进程：harness 实例登记 + 该会话的 Runtime Host 实例。 */
+function sessionRootPids(deps: ScreenDiscoverDeps, sessionId: string): number[] {
+  const roots = new Set<number>();
+  for (const pid of combinedInstancesOf().get(sessionId) ?? []) roots.add(pid);
+  for (const row of deps.agentInstances?.liveBySession(sessionId) ?? []) {
+    if (row.osPid) roots.add(row.osPid);
+  }
+  const direct = deps.agentInstances?.get(sessionId);
+  if (direct?.osPid && ['created', 'starting', 'running', 'launched'].includes(direct.status)) {
+    roots.add(direct.osPid);
+  }
+  const envInstanceId = deps.messageDeliverer?.paneEnvOf(sessionId)?.[RUNTIME_INSTANCE_ENV];
+  const envInstance = envInstanceId ? deps.agentInstances?.get(envInstanceId) : null;
+  if (
+    envInstance?.osPid &&
+    ['created', 'starting', 'running', 'launched'].includes(envInstance.status)
+  ) {
+    roots.add(envInstance.osPid);
   }
   return [...roots];
 }
@@ -334,12 +370,27 @@ async function allWindows(roots: readonly number[]): Promise<SidecarListResult> 
   return { windows: [...found.values()], displays };
 }
 
-/** 发现可预览的目标（CDP 优先，其次窗口，最后 web 端口）。不给 projectId = 全机：
- *  CDP 浏览器全机扫（含 weave 之外起的），窗口全机列（外部窗口标 origin=external），端口仍只认进程树。 */
-export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId?: number): Promise<PreviewCandidate[]> {
-  const roots = await rootPids(deps, projectId);
-  const hostWide = projectId === undefined;
-  if (roots.length === 0 && !hostWide) return [];
+export interface PreviewTargetScope {
+  projectId?: number;
+  sessionId?: string;
+  /** 会话维度：还认领该时刻之后启动的脱离进程树 CDP（如 playwright-cli detached daemon）。 */
+  since?: number;
+}
+
+/** 发现可预览的目标（CDP 优先，其次窗口，最后 web 端口）。不给 scope = 全机：
+ *  CDP 浏览器全机扫（含 weave 之外起的），窗口全机列（外部窗口标 origin=external），端口仍只认进程树。
+ *  sessionId = 只返回该会话进程树内的目标（桌面显示器排最后当 computer-use 兜底）；
+ *  带 since 时额外认领 since 之后启动的脱离进程树 CDP。 */
+export async function discoverPreviewTargets(
+  deps: ScreenDiscoverDeps,
+  scope?: PreviewTargetScope,
+): Promise<PreviewCandidate[]> {
+  const sessionScoped = scope?.sessionId !== undefined;
+  const sessionSince = sessionScoped && scope?.since !== undefined ? scope.since : undefined;
+  const projectId = sessionScoped ? undefined : scope?.projectId;
+  const roots = sessionScoped ? sessionRootPids(deps, scope!.sessionId!) : await rootPids(deps, projectId);
+  const hostWide = !sessionScoped && projectId === undefined;
+  if (roots.length === 0 && !hostWide && sessionSince === undefined) return [];
   // 三份现扫互不依赖：并行跑（进程表 ~2s、窗口枚举 ~3s、端口表 ~0.1s）。
   const [rows, ports, sidecar] = await Promise.all([
     listProcesses(),
@@ -352,16 +403,20 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
 
   const out: PreviewCandidate[] = [];
   const cdpPids = new Set<number>();
-  const cdpScan = hostWide ? rows.map((r) => r.pid) : [...tree];
+  const cdpScan = hostWide || sessionSince !== undefined ? rows.map((r) => r.pid) : [...tree];
   for (const pid of cdpScan) {
     const command = byPid.get(pid)?.command ?? '';
     if (!/--remote-debugging-port=/.test(command) || /weave-screen-/.test(command)) continue;
+    const startedAt = byPid.get(pid)?.startedAt;
+    const claimedBySince =
+      sessionSince !== undefined && startedAt !== undefined && startedAt >= sessionSince - 2_000;
+    if (sessionScoped && !tree.has(pid) && !claimedBySince) continue;
     const port = await cdpPortOf(command);
     if (!port || out.some((c) => c.port === port)) continue;
     const probe = await cdpProbe(port);
     if (probe.reachable && !probe.label) continue;
     cdpPids.add(pid);
-    const origin = tree.has(pid) ? 'weave' : 'external';
+    const origin = tree.has(pid) || claimedBySince ? 'weave' : 'external';
     if (!probe.reachable) {
       out.push({
         kind: 'cdp',
@@ -372,10 +427,19 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
         status: 'unavailable',
         reason: 'cdp-unreachable',
         origin,
+        ...(startedAt !== undefined ? { startedAt } : {}),
       });
       continue;
     }
-    out.push({ kind: 'cdp', key: `cdp:${port}`, label: probe.label!, pid, port, origin });
+    out.push({
+      kind: 'cdp',
+      key: `cdp:${port}`,
+      label: probe.label!,
+      pid,
+      port,
+      origin,
+      ...(startedAt !== undefined ? { startedAt } : {}),
+    });
   }
 
   if (desktopReady()) {
@@ -396,6 +460,7 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
 
   const windowKeys = new Set<string>();
   const orderedWindows = [...windows]
+    .filter((w) => !sessionScoped || tree.has(w.pid))
     .map((w) => ({ ...w, origin: tree.has(w.pid) ? ('weave' as const) : ('external' as const) }))
     .sort((a, b) => {
       if (a.origin !== b.origin) return a.origin === 'weave' ? -1 : 1;
@@ -434,6 +499,9 @@ export async function discoverPreviewTargets(deps: ScreenDiscoverDeps, projectId
       const url = `http://127.0.0.1:${hit.port}/`;
       out.push({ kind: 'url', key: `url:${url}`, label: url, pid: hit.pid, port: hit.port, url, origin: 'weave' });
     }
+  }
+  if (sessionScoped) {
+    out.sort((a, b) => Number(a.kind === 'desktop') - Number(b.kind === 'desktop'));
   }
   return out;
 }

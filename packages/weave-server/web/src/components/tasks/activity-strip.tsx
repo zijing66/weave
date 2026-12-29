@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { api, type ActivityMessageRow, type SessionActivity } from '@/lib/api';
 import { useSessionArtifacts } from './use-session-artifacts';
-import { usePreviewWall } from '@/components/preview-wall-store';
-import { useSessionPreviewActive } from '@/components/preview/session-preview-store';
+import { useSessionPreviewActive, useSessionPreviewTarget } from '@/components/preview/session-preview-store';
 import { registerInvalidator, subscribeHook, type HookFrame } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -244,8 +243,8 @@ export function ActivityButton({
   const { count: activityCount, active: activityActive } = activityTagState(activity);
   const artifacts = useSessionArtifacts(sessionId);
   const outputCount = artifacts.data?.items.length ?? 0;
-  const wall = usePreviewWall();
-  const previewCount = Object.keys(wall.panes).length;
+  const previewTarget = useSessionPreviewTarget(sessionId);
+  const previewCount = previewTarget ? 1 : 0;
   const previewActive = useSessionPreviewActive(sessionId);
   const hasAny = hasActivity || widgetCount > 0 || outputCount > 0 || previewActive || previewCount > 0;
   const previewSummary =

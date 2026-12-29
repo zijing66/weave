@@ -81,10 +81,18 @@ export interface PreviewCandidate {
   minimized?: boolean;
   /** weave = 会话/实例进程树内；external = 全机其他窗口/进程。 */
   origin?: 'weave' | 'external';
+  /** 进程启动时刻（epoch ms；CDP 浏览器用于按预览工具窗口认领脱离进程树的子进程）。 */
+  startedAt?: number;
 }
 
 export const launchApi = {
-  previewTargets: (): Promise<{ targets: PreviewCandidate[] }> => apiFetch('/preview-targets'),
+  previewTargets: (sessionId?: string, since?: number): Promise<{ targets: PreviewCandidate[] }> => {
+    const query = new URLSearchParams();
+    if (sessionId) query.set('sessionId', sessionId);
+    if (since !== undefined && Number.isFinite(since) && since > 0) query.set('since', String(Math.floor(since)));
+    const qs = query.toString();
+    return apiFetch(`/preview-targets${qs ? `?${qs}` : ''}`);
+  },
   watchPreviewTargets: (active: boolean): Promise<{ ok: boolean }> =>
     apiFetch('/preview-targets/watch', { method: 'POST', body: JSON.stringify({ active }) }),
   launchState: (projectId: number): Promise<{ entries: LaunchStateEntry[] }> =>

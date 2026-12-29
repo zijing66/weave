@@ -6,7 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
-- **实时画面改为会话内提示与页签查看**：computer-use 类工具开跑不再自动弹出实时画面窗口，改为静默将目标加入画面墙；会话卡片显示脉动实时画面图标，点击进入会话并切到右栏「实时画面」页签内嵌查看画面墙（调用按钮计数同步计入画面）；Bash 仅真正的 `playwright-cli` 命令触发提示，路径中的 `.playwright-cli` 不再误报。
+- **实时画面改为会话内提示与页签查看**：computer-use 类工具开跑不再自动弹出实时画面窗口，按会话进程树筛选属于该会话的可预览窗口/浏览器/web 服务（`GET /preview-targets?sessionId=`，优先 CDP，其次会话窗口/web，桌面兜底；无归属目标时不拿其他窗口凑数）；会话卡片显示脉动实时画面图标，点击进入会话并切到右栏「实时画面」页签内嵌查看，页签与选择器只显示本会话目标（不混入全局画面墙）；Bash 仅真正的 `playwright-cli` 命令触发提示，路径中的 `.playwright-cli` 不再误报。
 - **会话输出产物**：自动识别会话中生成的文档资源（默认 `md/docx/pdf`，扩展名可在「功能设置」全局配置），右栏新增「输出产物」页签，按项目内/项目外分组，支持直接预览、打开文件夹与来源/历史详情；历史记录默认折叠懒加载，事件与历史按 `events.retentionDays` 过期清理，会话存在期间在架产物持续可看。
 - **编排/进程注入内置卡片与 MCP 上下文瘦身**：`weave-orchestration` 新增 `get_orchestration` 触发卡（入口节点选择、起始正文覆盖）与 `get_run` 取消卡；`weave-process-inject` 新增 `process_inject_get` 规则编辑/恢复内置卡；内置 MCP 工具描述与 schema 说明精简（首轮 architecture/launch/notify/orchestration/events/process-inject 约省 8.7k 字符；后续再清 sessions/projects 等工具描述，工具描述总量 21.6k→13.5k 字符，全量工具定义 74.1k→66.1k 字符，不动 inputSchema/outputSchema），新增卡片运行时与工作流卡片模块。
 - **领域内置 MCP 卡片（Phase 2）**：`weave-architecture` 新增提案审批卡（`architecture_proposal_get`）与运行时证据审批卡（`architecture_runtime_evidence_list`），`weave-launch` 新增 `launch_state` 启动控制卡（Run/Stop），`weave-notify` 新增 `notify_compose` 撰写卡（通道下拉、类型/标题/正文/链接/附件编辑后经 `notify_send` 发送）；所有领域卡只走标准 MCP Apps 桥，提交后以 `ui/message` 封口为只读快照并持久化时间/摘要。卡片公共运行时抽至 `builtin-card-runtime.ts`。

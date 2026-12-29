@@ -49,13 +49,7 @@ import { FloatingWindow } from '@/components/ui/floating-window';
  * 目标在墙里现选（浏览器页面 / 窗口 / 本机网页服务）。
  */
 
-export function PreviewWall({
-  standalone = false,
-  embedded = false,
-}: {
-  standalone?: boolean;
-  embedded?: boolean;
-}) {
+export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   const t = useT();
   const { layout } = useUiMode();
   const state = usePreviewWall();
@@ -80,13 +74,13 @@ export function PreviewWall({
   const holder = useRef<HTMLDivElement | null>(null);
   const geo = useMemo(() => (state.layout ? layoutGeometry(state.layout) : null), [state.layout]);
 
-  useBackPop(!standalone && !embedded && state.open, () => {
+  useBackPop(!standalone && state.open, () => {
     closePreviewWall();
     return true;
   });
 
   useEffect(() => {
-    if (standalone || embedded) return;
+    if (standalone) return;
     ensureSessionPreviewWatch();
     return subscribeLifecycle((msg) => {
       if (msg.type !== 'focus-wall') return;
@@ -97,7 +91,7 @@ export function PreviewWall({
         /* ignore */
       }
     });
-  }, [standalone, embedded]);
+  }, [standalone]);
 
   const onDrop = (info: PaneDropInfo): void => {
     const target = state.panes[info.paneId];
@@ -172,7 +166,7 @@ export function PreviewWall({
     });
   }, [state.panes, layout]);
 
-  if (!state.open && !standalone && !embedded) return null;
+  if (!state.open && !standalone) return null;
 
   const popout = (): void => {
     const targets = Object.values(state.panes);
@@ -202,7 +196,7 @@ export function PreviewWall({
   };
 
   const add = (target: ScreenTarget): void => {
-    const result = addPreviewTarget(target, { gesture: true, open: !embedded });
+    const result = addPreviewTarget(target, { gesture: true });
     if (!result.ok && result.reason === 'limit') show('error', t('preview.wallLimit'));
     if (!result.ok && result.reason === 'blocked') show('error', t('preview.popoutBlocked'));
     setPickerOpen(false);
@@ -226,7 +220,7 @@ export function PreviewWall({
         onClick={() => {
           const target = state.pending[0];
           if (!target) return;
-          const result = addPreviewTarget(target, { gesture: true, open: !embedded });
+          const result = addPreviewTarget(target, { gesture: true });
           if (result.reason === 'blocked') {
             show('error', t('preview.popoutBlocked'));
             return;
@@ -347,19 +341,6 @@ export function PreviewWall({
       }
     />
   );
-
-  if (embedded) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
-          {addButton}
-          {pendingButton}
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">{wall}</div>
-        <LocalPreviewPicker open={pickerOpen} onPick={add} onClose={() => setPickerOpen(false)} />
-      </div>
-    );
-  }
 
   if (standalone) {
     return (
