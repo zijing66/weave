@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
+import { type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
 import { Minus } from 'lucide-react';
 import type { SessionActivity } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
@@ -17,7 +17,7 @@ import type { ActivityPhase } from './use-session-activity';
 
 export type SidePaneTab = 'activity' | 'outputs' | 'widgets' | 'preview';
 
-/** 右侧固定面板：浏览器式一级 tab（会话活动 / 输出产物 / 实时卡片 / 实时画面）+ 实时卡片内二级卡片 tab。 */
+/** 右侧固定面板：浏览器式一级 tab（会话活动 / 输出产物 / 卡片历史 / 实时画面）+ 卡片历史内二级卡片 tab。 */
 export function ConvActivityPane({
   sessionId,
   harness,
@@ -69,10 +69,6 @@ export function ConvActivityPane({
   const previewTarget = useSessionPreviewTarget(sessionId);
   const previewCount = previewTarget ? 1 : 0;
   const previewActive = useSessionPreviewActive(sessionId);
-  const [widgetPaneVisited, setWidgetPaneVisited] = useState(tab === 'widgets');
-  useEffect(() => {
-    if (tab === 'widgets') setWidgetPaneVisited(true);
-  }, [tab]);
 
   const tabClass = (selected: boolean): string =>
     cn(
@@ -112,7 +108,7 @@ export function ConvActivityPane({
           onClick={() => onTabChange('widgets')}
           className={tabClass(tab === 'widgets')}
         >
-          <span className="truncate">{t('tasks.convWidget')}</span>
+          <span className="truncate">{t('tasks.widgetHistoryTab')}</span>
           <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
         </button>
         <button
@@ -151,7 +147,7 @@ export function ConvActivityPane({
         {tab === 'outputs' && <OutputsPanel sessionId={sessionId} mobileBackRef={mobileModal ? mobileBackRef : undefined} />}
       </div>
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'widgets' && 'hidden')}>
-        {(widgetPaneVisited || tab === 'widgets') && (
+        {tab === 'widgets' && shown && (
           <ConvWidgetPane
             tabs={widgetTabs}
             activeKey={activeWidgetKey}

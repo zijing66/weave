@@ -2790,6 +2790,7 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
     });
     expect(out[1]?.widgets).toHaveLength(3);
     expect(out[1]?.widgets?.map((w) => w.callId)).toEqual(['c1', 'c2', 'c3']);
+    expect(out[1]?.widgets?.map((w) => w.readOnly)).toEqual([true, true, false]);
     expect(out[1]?.widgets?.[0]).toMatchObject({
       callId: 'c1',
       input: { slot: 1 },
@@ -2805,7 +2806,7 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
   });
 });
 
-describe('sessionWidgetToolTabsOf（右列按卡片工具分页 + 历史实例）', () => {
+describe('sessionWidgetToolTabsOf（右列按卡片工具分页 + 归档历史）', () => {
   const widget = { resourceUri: 'ui://x/y.html', visibility: ['model' as const], displayMode: null };
   const calls = [
     { callId: 'a1', at: at(1), toolKey: 's/a', server: 's', tool: 'a', input: { n: 1 }, status: 'ok' as const, output: 'old', widget },
@@ -2818,18 +2819,17 @@ describe('sessionWidgetToolTabsOf（右列按卡片工具分页 + 历史实例�
     { callId: 'a2', server: 's', tool: 'a', widget },
   ];
 
-  it('按 (server, tool) 分页；每页保留全部调用历史，倒序且默认最新；旧实例只读', () => {
+  it('只把已归档实例放进右栏；当前活跃实例留在气泡内联', () => {
     const tabs = sessionWidgetToolTabsOf({ supported: true, calls, bindings });
-    expect(tabs.map((t) => t.key)).toEqual([widgetToolKey('s', 'b'), widgetToolKey('s', 'a')]);
-    const a = tabs[1]!;
-    expect(a.latest.callId).toBe('a2');
-    expect(a.history.map((h) => h.callId)).toEqual(['a2', 'a1']);
-    expect(a.history.map((h) => h.readOnly)).toEqual([false, true]);
-    expect(a.history[0]!.binding).toMatchObject({ input: { n: 2 }, status: 'error', output: 'bad' });
-    expect(a.history[1]!.binding).toMatchObject({ input: { n: 1 }, status: 'ok', output: 'old' });
+    expect(tabs.map((t) => t.key)).toEqual([widgetToolKey('s', 'a')]);
+    const a = tabs[0]!;
+    expect(a.latest.callId).toBe('a1');
+    expect(a.history.map((h) => h.callId)).toEqual(['a1']);
+    expect(a.history.map((h) => h.readOnly)).toEqual([true]);
+    expect(a.history[0]!.binding).toMatchObject({ input: { n: 1 }, status: 'ok', output: 'old' });
   });
 
-  it('最新实例已提交（consumed）→ 只读；再来新调用后旧实例全部只读', () => {
+  it('已提交实例进入归档；新调用后旧实例归档、新实例不进右栏', () => {
     const consumed = sessionWidgetToolTabsOf({
       supported: true,
       calls: calls.slice(0, 1),
@@ -2843,6 +2843,25 @@ describe('sessionWidgetToolTabsOf（右列按卡片工具分页 + 历史实例�
       calls: [...calls, { callId: 'a3', at: at(4), toolKey: 's/a', server: 's', tool: 'a', input: {}, status: 'ok' as const, output: 'new', widget }],
       bindings: [...bindings, { callId: 'a3', server: 's', tool: 'a', widget }],
     });
-    expect(next[1]!.history.map((h) => h.readOnly)).toEqual([false, true, true]);
+    expect(next.map((t) => t.key)).toEqual([widgetToolKey('s', 'a')]);
+    expect(next[0]!.history.map((h) => h.callId)).toEqual(['a2', 'a1']);
+    expect(next[0]!.history.map((h) => h.readOnly)).toEqual([true, true]);
+  });
+
+  it('同一资源跨工具时，旧调用归档进对应工具页，只有最新实例留在内联', () => {
+    const tabs = sessionWidgetToolTabsOf({
+      supported: true,
+      calls: [
+        { callId: 'a1', at: at(1), toolKey: 's/a', server: 's', tool: 'a', input: {}, status: 'ok' as const, output: 'old', widget },
+        { callId: 'b1', at: at(2), toolKey: 's/b', server: 's', tool: 'b', input: {}, status: 'ok' as const, output: 'new', widget },
+      ],
+      bindings: [
+        { callId: 'a1', server: 's', tool: 'a', widget },
+        { callId: 'b1', server: 's', tool: 'b', widget },
+      ],
+    });
+    expect(tabs.map((tab) => tab.tool)).toEqual(['a']);
+    expect(tabs[0]!.latest.callId).toBe('a1');
+    expect(tabs[0]!.latest.readOnly).toBe(true);
   });
 });

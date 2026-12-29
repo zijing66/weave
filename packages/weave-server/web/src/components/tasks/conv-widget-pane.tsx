@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { ExternalLink, RefreshCw, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -9,10 +9,23 @@ import { WidgetFrame } from './WidgetFrame';
 import type { WidgetHistoryEntry, WidgetToolTab } from './conv-model';
 import type { WidgetAttach } from './conv-types';
 
-function historyLabel(entry: WidgetHistoryEntry, readOnlyLabel: string): string {
+function historyLabel(entry: WidgetHistoryEntry): string {
   const stamp = entry.atIso ? formatStamp(entry.atIso) : entry.callId.slice(0, 8);
   const tail = entry.binding.status === 'error' ? ' · error' : '';
-  return `${stamp}${tail}${entry.readOnly ? ` · ${readOnlyLabel}` : ''}`;
+  return `${stamp}${tail}`;
+}
+
+const PinnedWidgetCallContext = createContext<string | null>(null);
+
+/** 右栏当前展示的卡片实例（同一 call 只允许一个活 iframe，气泡内联让位）。 */
+export function PinnedWidgetCallProvider({
+  value,
+  children,
+}: {
+  value: string | null;
+  children: ReactNode;
+}) {
+  return <PinnedWidgetCallContext.Provider value={value}>{children}</PinnedWidgetCallContext.Provider>;
 }
 
 /** 气泡内联 MCP App 卡片（规范默认 inline 形态）：与这次工具调用绑定。 */
@@ -32,6 +45,7 @@ export function ConvInlineWidget({
   onOpenWidget?: (callId: string) => void;
 }) {
   const t = useT();
+  const pinnedCallId = useContext(PinnedWidgetCallContext);
   const widget = attach.widget;
   if (!widget) return null;
   return (
@@ -43,7 +57,7 @@ export function ConvInlineWidget({
           </span>
           <MarqueeText text={`${attach.server} / ${attach.tool}`} className="min-w-0" />
         </span>
-        {onOpenWidget && (
+        {onOpenWidget && attach.readOnly === true && (
           <Tooltip label={t('tasks.widgetOpenPanel')}>
             <button
               type="button"
@@ -56,7 +70,11 @@ export function ConvInlineWidget({
           </Tooltip>
         )}
       </div>
-      {active ? (
+      {pinnedCallId === attach.callId ? (
+        <div className="flex h-24 items-center justify-center text-10 text-neutral-600">
+          {t('tasks.widgetInPane')}
+        </div>
+      ) : active ? (
         <WidgetFrame
           binding={{
             callId: attach.callId,
@@ -82,7 +100,7 @@ export function ConvInlineWidget({
   );
 }
 
-/** 实时卡片 tab 内容：一个卡片工具一个页签，页签内按历史下拉切换调用实例。 */
+/** 卡片历史 tab 内容：只读展示已归档实例（旧调用/已提交），按工具分页签、按历史下拉切换。 */
 export function ConvWidgetPane({
   tabs,
   activeKey,
@@ -173,7 +191,7 @@ export function ConvWidgetPane({
           >
             {active.history.map((entry) => (
               <option key={entry.callId} value={entry.callId}>
-                {historyLabel(entry, t('tasks.widgetReadOnly'))}
+                {historyLabel(entry)}
               </option>
             ))}
           </select>
@@ -195,26 +213,17 @@ export function ConvWidgetPane({
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {tabs.map((tab) => {
-          const selectedTab = tab.key === active?.key;
-          const entry = selectedTab ? activeEntry ?? tab.latest : tab.latest;
-          return (
-            <div
-              key={tab.key}
-              className={cn('flex min-h-0 flex-1 flex-col', !selectedTab && 'hidden')}
-            >
-              <WidgetFrame
-                key={`${entry.callId}:${refreshTick[entry.callId] ?? 0}`}
-                binding={entry.binding}
-                sessionId={sessionId}
-                harness={harness}
-                projectId={projectId}
-                displayMode="pip"
-                readOnly={entry.readOnly}
-              />
-            </div>
-          );
-        })}
+        {active && activeEntry && (
+          <WidgetFrame
+            key={`${activeEntry.callId}:${refreshTick[activeEntry.callId] ?? 0}`}
+            binding={activeEntry.binding}
+            sessionId={sessionId}
+            harness={harness}
+            projectId={projectId}
+            displayMode="pip"
+            readOnly
+          />
+        )}
       </div>
     </div>
   );

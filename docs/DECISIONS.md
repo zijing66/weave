@@ -2,6 +2,11 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论记录在这里。append-only，新的在上。
 
+## 2026-12-30
+
+- **MCP 实时卡片右栏改为只读归档历史（2026-12-30，用户「是否不应当出现在右栏？或者是已经进历史的才进入右栏，相当于右栏只是展示已经归档的历史，不做任何交互」）**：定案为后者——右栏 tab 更名「卡片历史」，只收录已归档实例（旧调用或已提交 consumed），全部以只读 `WidgetFrame` 展示，同一时刻只挂当前选中历史的一条 iframe；当前活跃（每资源最新、未提交）实例只留在对话气泡内联且可交互，不再在右栏出现第二份；内联「在右侧面板查看」入口只在只读归档实例上显示。`sessionWidgetToolTabsOf` 只分组归档条目并按最新时间排序；`withWidgets` 仍按资源最新调用标可交互。状态错乱风险从单活并发降为「归档只读 + 活跃唯一」。
+- **MCP 实时卡片单活实例（2026-12-30，用户「MCP实时卡片是否不应当出现在右侧栏总汇总？对于有很多有状态要求的实时卡片，同时打开两个，会有错误状态吧」）**：确认有问题——右栏 `ConvWidgetPane` 原先把每个工具页签的 `WidgetFrame` 全部挂载（隐藏页签也保活），同一 `callId` 还会与气泡内联卡各挂一个可交互 iframe；有状态卡片（串口/CANFD 等）等于同一实例多个 View 并发初始化/轮询/`tools/call`，状态会互相覆盖。定案：① 同一 widget 资源（`server + resourceUri`）只有最新一次调用可交互，其余历史（含跨工具共享同一资源）一律只读（`withWidgets` / `sessionWidgetToolTabsOf` 的 `latestByResource`）；② 右栏同一时刻只挂当前选中页签的一个 iframe，切页签/切离实时卡片 tab/收起右栏即卸载（不再全部保活）；③ 右栏当前展示的 `callId` 经 `PinnedWidgetCallProvider` 告知气泡内联卡，同一 `callId` 内联卡让位占位，保证每个 View instance 只有一个活 iframe；④ 右栏汇总与历史下拉保留，不直接移除入口。
+
 ## 2026-12-29
 
 - **实时画面按会话归属过滤（2026-12-29，用户「画面应当选择属于这个会话的画面，而不是其他窗口，你确认是否可以实现」）**：可以实现。`GET /preview-targets?sessionId=` 走 `discoverPreviewTargets(..., { sessionId })`：根进程 = `combinedInstancesOf` 的会话实例 pid + `agentInstances.liveBySession` 的 osPid + `paneEnvOf` 的 `WEAVE_INSTANCE_ID` 对应 Runtime Host 实例，只返回该进程树内的 CDP 浏览器 / 窗口 / 本机 web 服务（桌面显示器排最后当 computer-use 兜底）；无根进程时返回空、不拿别的窗口凑数。实测 `playwright-cli open` 起的浏览器父进程是 detached daemon（daemon 的父进程即退出，浏览器不在任何会话进程树里），单靠进程树会漏；故会话维度加 `since` 认领：前端记该会话预览类工具首个 PreToolUse 时刻，启动时刻 ≥ `since − 2s` 的带调试端口浏览器认作本会话目标（实测 `--remote-debugging-port=0` + profile `DevToolsActivePort` 能拿到端口，浏览器带真实页面标题）。`session-preview-store.ts` 保存本会话目标（与全局画面墙状态隔离），PostToolUse 自动选可用目标（优先 CDP，其次会话窗口/web，最后桌面），右栏「实时画面」页签内嵌 `SessionPreviewPane` 只显示和选择本会话目标；全局画面墙仍是全机手动入口。外部终端里拿不到进程根 pid 的 harness（如 codex/agy 外窗）该会话返回空，不误选其他窗口。

@@ -198,7 +198,7 @@ export function ActivityButton({
   const summaryParts = [
     activityCount > 0 ? `${t('tasks.activityTitle')} ${activityCount}` : '',
     outputCount > 0 ? `${t('tasks.outputsTab')} ${outputCount}` : '',
-    widgetCount > 0 ? `${t('tasks.convWidget')} ${widgetCount}` : '',
+    widgetCount > 0 ? `${t('tasks.widgetHistoryTab')} ${widgetCount}` : '',
   ].filter(Boolean);
   const summary = `${summaryParts.length > 0 ? summaryParts.join(' · ') : t('tasks.activityTitle')}${previewSummary}`;
 

@@ -36,6 +36,7 @@ import { useConvInteractions } from './use-conv-interactions';
 import { ConvPanelMain } from './conv-panel-main';
 import { ConvPanelHeader } from './conv-panel-header';
 import { ConvActivityPane, type SidePaneTab } from './conv-activity-pane';
+import { PinnedWidgetCallProvider } from './conv-widget-pane';
 import { consumePreviewTab, usePreviewTabPending } from '@/components/preview/session-preview-store';
 import { ConvPanelOverlays } from './conv-panel-overlays';
 import type { SessionMessagesProps } from './session-messages-props';
@@ -263,6 +264,15 @@ function SessionMessagesContent({
     setActiveWidgetCallId(null);
     setSideTab('activity');
   }, [sessionId]);
+  const pinnedWidgetCallId = useMemo(() => {
+    if (!activityShown || sideTab !== 'widgets') return null;
+    const tab = widgetTabs.find((item) => item.key === activeWidgetKey) ?? widgetTabs[widgetTabs.length - 1];
+    if (!tab) return null;
+    return (activeWidgetCallId
+      ? tab.history.find((entry) => entry.callId === activeWidgetCallId) ?? tab.latest
+      : tab.latest
+    ).callId;
+  }, [activityShown, sideTab, widgetTabs, activeWidgetKey, activeWidgetCallId]);
   const previewTabPending = usePreviewTabPending(sessionId);
   useEffect(() => {
     if (!previewTabPending) return;
@@ -759,6 +769,9 @@ function SessionMessagesContent({
         />
       </div>
   );
+  const pinnedBody = (
+    <PinnedWidgetCallProvider value={pinnedWidgetCallId}>{body}</PinnedWidgetCallProvider>
+  );
 
   // 嵌入右栏时 body 本来就在文档流里；全屏要脱离右栏的容器（祖先可能有
   // transform/filter 建了包含块），故那一刻改走 portal。
@@ -773,10 +786,10 @@ function SessionMessagesContent({
         containerClassName="inset-0 z-[55] flex"
         className="contents"
       >
-        {body}
+        {pinnedBody}
       </Overlay>
     ) : (
-      body
+      pinnedBody
     );
   }
 
@@ -794,7 +807,7 @@ function SessionMessagesContent({
       backdrop="bg-black/50"
       className="contents"
     >
-      {body}
+      {pinnedBody}
     </Overlay>
   );
 }
