@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ArrowLeft, ChevronDown, ChevronRight, Eye, FileText, Folder, FolderOpen, History, Info, Search } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, Eye, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, History, Info, Presentation, Search } from 'lucide-react';
 import { api, type SessionArtifact, type SessionArtifactEvent } from '@/lib/api';
 import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
@@ -24,6 +24,16 @@ function sizeText(bytes: number | null): string {
 
 function isMarkdown(ext: string): boolean {
   return ext === 'md' || ext === 'markdown';
+}
+
+function formatIconOf(ext: string): { Icon: typeof FileText; className: string } {
+  const normalized = ext.toLowerCase();
+  if (normalized === 'md' || normalized === 'markdown') return { Icon: FileText, className: 'text-sky-300' };
+  if (normalized === 'pdf') return { Icon: FileType, className: 'text-rose-300' };
+  if (normalized === 'docx' || normalized === 'doc') return { Icon: FileText, className: 'text-blue-300' };
+  if (normalized === 'xlsx' || normalized === 'xls' || normalized === 'csv') return { Icon: FileSpreadsheet, className: 'text-emerald-300' };
+  if (normalized === 'pptx' || normalized === 'ppt') return { Icon: Presentation, className: 'text-orange-300' };
+  return { Icon: File, className: 'text-neutral-400' };
 }
 
 interface DirNode {
@@ -286,6 +296,7 @@ export function OutputsPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
+  const [extFilter, setExtFilter] = useState<string | null>(null);
   const searching = search.trim().length > 0;
   const historyQuery = useSessionArtifacts(sessionId, { history: true, enabled: historyOpen || searching });
   const data = query.data;
@@ -335,17 +346,31 @@ export function OutputsPanel({
     return <p className="p-4 text-center text-11 text-rose-300">{t('tasks.outputsPreviewFailed')}</p>;
   }
   const needle = search.trim().toLowerCase();
-  const matches = (a: SessionArtifact): boolean => !needle || a.name.toLowerCase().includes(needle);
+  const allArtifacts = [...data.items, ...(historyQuery.data?.history ?? data.history ?? [])];
+  const formatCounts = new Map<string, number>();
+  for (const artifact of allArtifacts) {
+    const ext = artifact.ext.toLowerCase();
+    if (!ext) continue;
+    formatCounts.set(ext, (formatCounts.get(ext) ?? 0) + 1);
+  }
+  const formats = [...formatCounts.keys()].sort();
+  const activeExt = extFilter && (formats.includes(extFilter) || data.items.some((a) => a.ext.toLowerCase() === extFilter)) ? extFilter : null;
+  const matches = (a: SessionArtifact): boolean =>
+    (!needle || a.name.toLowerCase().includes(needle)) &&
+    (!activeExt || a.ext.toLowerCase() === activeExt);
   const filteredItems = data.items.filter(matches);
   const projectItems = filteredItems.filter((a) => a.scope === 'project');
   const externalItems = filteredItems.filter((a) => a.scope === 'external');
   const historyItems = (historyQuery.data?.history ?? data.history ?? []).filter(matches);
-  const showHistory = historyOpen || searching;
-  const noMatches = searching && !historyQuery.isPending && filteredItems.length === 0 && historyItems.length === 0;
+  const filtering = searching || activeExt !== null;
+  const showHistory = historyOpen || filtering;
+  const noMatches = filtering && !historyQuery.isPending && filteredItems.length === 0 && historyItems.length === 0;
 
-  const renderRow = (artifact: SessionArtifact, depth: number): ReactElement => (
+  const renderRow = (artifact: SessionArtifact, depth: number): ReactElement => {
+    const { Icon, className } = formatIconOf(artifact.ext);
+    return (
     <li key={artifact.artifactId} className="group flex items-center gap-1.5 border-b border-edge/[0.04] py-1.5 pr-2 text-11" style={{ paddingLeft: 8 + depth * 12 }}>
-      <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+      <Icon className={cn('h-3.5 w-3.5 shrink-0', className)} />
       <button
         type="button"
         onClick={() => setSelectedId(artifact.artifactId)}
@@ -353,6 +378,11 @@ export function OutputsPanel({
       >
         <span className="block truncate text-neutral-200">{artifact.name}</span>
       </button>
+      {artifact.ext && (
+        <span className="shrink-0 rounded bg-edge/[0.08] px-1 text-9 uppercase text-neutral-400">
+          .{artifact.ext}
+        </span>
+      )}
       <span className="shrink-0 text-10 tabular-nums text-neutral-500">{sizeText(artifact.size)}</span>
       <span className="shrink-0 text-10 tabular-nums text-neutral-600">
         {formatStamp(mtimeOf(artifact))}
@@ -383,7 +413,8 @@ export function OutputsPanel({
         </button>
       </Tooltip>
     </li>
-  );
+    );
+  };
 
   const toggleDir = (key: string): void => {
     setCollapsed((prev) => {
@@ -444,35 +475,73 @@ export function OutputsPanel({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {(data.items.length > 0 || data.historyCount > 0) && (
-        <div className="flex items-center gap-1 border-b border-edge/[0.06] px-2 py-1">
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-500" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('tasks.outputsSearch')}
-              className="w-full py-0.5 pl-6 text-10"
-            />
+        <div className="border-b border-edge/[0.06] px-2 py-1">
+          <div className="flex items-center gap-1">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-500" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('tasks.outputsSearch')}
+                className="w-full py-0.5 pl-6 text-10"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setCollapsed(new Set())}
+              className="shrink-0 rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
+            >
+              {t('tasks.outputsExpandAll')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const keys = new Set<string>();
+                collectDirKeys(buildArtifactForest(filteredItems), keys);
+                collectDirKeys(buildArtifactForest(historyItems), keys);
+                setCollapsed(keys);
+              }}
+              className="shrink-0 rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
+            >
+              {t('tasks.outputsCollapseAll')}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setCollapsed(new Set())}
-            className="shrink-0 rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
-          >
-            {t('tasks.outputsExpandAll')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const keys = new Set<string>();
-              collectDirKeys(buildArtifactForest(filteredItems), keys);
-              collectDirKeys(buildArtifactForest(historyItems), keys);
-              setCollapsed(keys);
-            }}
-            className="shrink-0 rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
-          >
-            {t('tasks.outputsCollapseAll')}
-          </button>
+          {formats.length > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setExtFilter(null)}
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-10',
+                  activeExt === null
+                    ? 'bg-edge/[0.12] text-neutral-100'
+                    : 'text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-300',
+                )}
+              >
+                {t('tasks.outputsAllFormats')}
+              </button>
+              {formats.map((ext) => {
+                const { Icon, className } = formatIconOf(ext);
+                return (
+                  <button
+                    key={ext}
+                    type="button"
+                    onClick={() => setExtFilter((cur) => (cur === ext ? null : ext))}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-10',
+                      activeExt === ext
+                        ? 'bg-edge/[0.12] text-neutral-100'
+                        : 'text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-300',
+                    )}
+                  >
+                    <Icon className={cn('h-3 w-3', className)} />
+                    .{ext}
+                    <span className="tabular-nums text-neutral-600">{formatCounts.get(ext)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
       {data.items.length === 0 && data.historyCount === 0 && (
