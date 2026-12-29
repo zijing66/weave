@@ -254,5 +254,36 @@ describe('architecture web structure anchors', () => {
     expect(html).toContain('架构分析');
     expect(html).toContain('索引缓存位置');
     expect(html).toContain('启用架构分析');
+    expect(html).toContain('自动更新索引');
+    expect(html).toContain('高级设置');
+    expect(html).toContain('例如 /path/to/my-provider');
+  });
+
+  it('shows source snippets option only when semantic review is enabled', () => {
+    const settings = {
+      architecture: {
+        enabled: true,
+        cache: { location: 'project', analysisMaxBytes: 1 },
+        providers: { extraPaths: [], extraPackages: [], disabled: [] },
+        semanticReview: {
+          enabled: true,
+          sendSourceSnippets: false,
+          maxCharsPerFile: 1,
+          maxFilesPerRun: 1,
+          maxCharsPerRun: 1,
+          timeoutMs: 1,
+          maxRunsPerHour: 1,
+          cacheTtlMs: 1,
+          promptVersion: 'v',
+        },
+        hookContext: { enabled: false, maxChars: 1 },
+      },
+    } as never;
+    const html = renderToString(
+      <I18nProvider>
+        <GlobalArchitectureSection settings={settings} setSettings={() => {}} dirty={false} />
+      </I18nProvider>,
+    );
+    expect(html).toContain('审查时发送源码片段');
   });
 });
