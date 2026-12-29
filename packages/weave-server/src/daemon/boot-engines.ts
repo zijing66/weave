@@ -385,18 +385,20 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       cronCountOf: (sessionId) => activityTracker.cronsOf(sessionId).length,
       hasScheduledTasks: sessionHasScheduledTasks,
       stopSession: async (sessionId) => {
-        const result = await messageDeliverer.closePane(sessionId);
-        let killedInstances = 0;
-        for (const inst of agentInstances.liveBySession(sessionId)) {
-          try {
-            await runtimeSup.killInstance(inst.id);
-            killedInstances++;
-          } catch {
-            /* Host 侧实例已退出/失联：继续收其余实例 */
+        const live = agentInstances.liveBySession(sessionId);
+        if (live.length > 0) {
+          let killedInstances = 0;
+          for (const inst of live) {
+            try {
+              await runtimeSup.killInstance(inst.id);
+              killedInstances++;
+            } catch {
+              /* Host 侧实例已退出/失联：继续收其余实例 */
+            }
           }
+          if (killedInstances > 0) return { ok: true };
         }
-        if (result.ok || killedInstances > 0) return { ok: true };
-        return result;
+        return messageDeliverer.closePane(sessionId);
       },
       log: (message) => console.log(`[weave] memory-pressure: ${message}`),
       onChange: () => {
@@ -414,6 +416,13 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     lastMainEventAtOf: (id) => hookSessions.lastMainEventAtOf(id),
     headlessBound: (id) => agentInstances.unsettledBySession(id),
     ensureOpen,
+    onOpening: (sessionId) =>
+      hookBus.emit({
+        kind: 'message.opening',
+        sessionId,
+        targets: [sessionId],
+        at: new Date().toISOString(),
+      }),
     livenessOf: combinedLivenessOf,
     ...(deps.dbReads
       ? {

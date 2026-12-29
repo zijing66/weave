@@ -24,6 +24,8 @@ export interface ManagedInstance {
   cols: number;
   rows: number;
   status: 'starting' | 'running' | 'exited';
+  /** 已发起终止：重复 kill 请求直接跳过（closePane 与回收循环可能各发一次）。 */
+  killing?: boolean;
   startedAt?: number;
   exitedAt?: number;
   exitCode?: number;
@@ -204,6 +206,8 @@ export class InstanceManager {
   }
 
   private terminate(inst: ManagedInstance): void {
+    if (inst.status === 'exited' || inst.killing) return;
+    inst.killing = true;
     try {
       inst.job?.terminate();
     } catch {

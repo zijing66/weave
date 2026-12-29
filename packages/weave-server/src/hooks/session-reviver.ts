@@ -114,6 +114,8 @@ export function startSessionReviver(deps: {
   headlessBound(sessionId: string): boolean;
   /** 拉起执行（createEnsureOpen 工厂）：单飞 + 等 SessionStart。 */
   ensureOpen(sessionId: string): Promise<EnsureOpenResult>;
+  /** 拉起开始广播（前端终端按钮转 loading）；缺省静默。 */
+  onOpening?: (sessionId: string) => void;
   /** 存活图（合并图，三态语义由 pidAliveOf 合成）。 */
   livenessOf(): Map<string, boolean>;
   /** 周期与首轮延迟注入（测试用）；缺省 60s 首轮 / 5min 周期。 */
@@ -179,6 +181,7 @@ export class SessionReviver {
         ledger.revivedAt[row.sessionId] = now;
         writeJsonLedger(ledgerPath(), ledger);
         revived++;
+        this.deps.onOpening?.(row.sessionId);
         // 逐个 await 慢操作不吊扫描：错误只记冷却（失败也冷却，防失败风暴）。
         void this.deps.ensureOpen(row.sessionId).catch(() => {});
       }

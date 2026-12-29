@@ -44,9 +44,9 @@ export function useTerminalControls({
   const catalog = useHarnessCatalog();
   const { show } = useToast();
 
-  /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前对判死目标走
-   *  `ensureOpen`，最长 15s）：会话行的终端按钮这期间必须转圈并禁用，否则再点一次
-   *  会 spawn 第二个 resume 抢同一会话。失败不收绿也要收圈，故挂兜底超时。 */
+  /** 服务端正在为它拉起终端的会话（`message.opening` 帧 = 投递前或自动拉起对判死
+   *  会话走 `ensureOpen`，最长 15s）：会话行的终端按钮这期间必须转圈并禁用，否则
+   *  再点一次会 spawn 第二个 resume 抢同一会话。失败不收绿也要收圈，故挂兜底超时。 */
   const [openingIds, setOpeningIds] = useState<ReadonlySet<string>>(() => new Set());
   const openingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const clearOpening = useCallback((sessionId: string): void => {

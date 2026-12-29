@@ -115,15 +115,18 @@ describe('resolvePosixCommand', () => {
 });
 
 /** 假 PTY：按需手动触发 onExit / 不真开进程。 */
-function fakePty(pid: number): PtyProcess & { exitNow(code: number): void; writes: string[] } {
+function fakePty(pid: number): PtyProcess & { exitNow(code: number): void; writes: string[]; killCalls: number } {
   let dataCb: ((d: string) => void) | null = null;
   const exitCbs: Array<(e: { exitCode: number }) => void> = [];
   const writes: string[] = [];
-  return {
+  const fake = {
     pid,
-    write: (d) => writes.push(d),
+    killCalls: 0,
+    write: (d: string) => writes.push(d),
     resize: () => {},
-    kill: () => {},
+    kill: () => {
+      fake.killCalls += 1;
+    },
     onData: (cb) => (dataCb = cb),
     onExit: (cb) => exitCbs.push(cb),
     exitNow(code) {
@@ -133,7 +136,8 @@ function fakePty(pid: number): PtyProcess & { exitNow(code: number): void; write
     get dataOut(): (d: string) => void {
       return (d: string) => dataCb?.(d);
     },
-  } as never;
+  };
+  return fake as never;
 }
 
 describe('InstanceManager', () => {
@@ -189,6 +193,16 @@ describe('InstanceManager', () => {
     await new Promise((r) => setTimeout(r, 250));
     expect(second.fake.writes).toEqual(['\x1b[?1;2c']);
     await second.mgr.killAll();
+  });
+
+  it('重复 kill 只终止一次（closePane 与内存回收循环各发一次也不重复 pty.kill）', async () => {
+    const { mgr, fake } = await makeManager();
+    mgr.kill('i1');
+    mgr.kill('i1');
+    expect(fake.killCalls).toBe(1);
+    fake.exitNow(1);
+    mgr.kill('i1');
+    expect(fake.killCalls).toBe(1);
   });
 
   it('onExit 落 exited 事件，activeCount 归零', async () => {

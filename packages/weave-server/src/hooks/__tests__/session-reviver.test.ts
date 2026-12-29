@@ -106,6 +106,7 @@ describe('SessionReviver.sweep — 装配扫描', () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'reviver-test-'));
     setReviveLedgerDirForTest(tmpDir);
     const opened: string[] = [];
+    const opening: string[] = [];
     const reviver = new SessionReviver({
       sessions: {
         listWithCounts: () => [
@@ -122,12 +123,14 @@ describe('SessionReviver.sweep — 装配扫描', () => {
         opened.push(id);
         return { ok: true, ack: 'registry' };
       },
+      onOpening: (id) => opening.push(id),
       // 存活图登记 false（注册表/锁面明确说死了）——空图会让 pidAliveOf 回
       // 三态 null（不猜），那是判不了不是判死。
       livenessOf: () => new Map([['s1', false], ['s2', false]]),
     });
     expect(reviver.sweep()).toBe(1);
     expect(opened).toEqual(['s1']);
+    expect(opening).toEqual(['s1']);
   });
 
   it('settings.enabled=false → 全局短路', () => {
