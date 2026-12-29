@@ -5,6 +5,7 @@ import { mergedTerminalChannel } from '../runtime/terminal-channel.js';
 import { promptTerminalChannel } from './opener.js';
 import { getPeerTokensDir } from '../db/paths.js';
 import { readDaemonSettingsSync } from './settings.js';
+import { SessionArtifactsService } from './session-artifacts.js';
 
 /** 启动装配：把各子系统收拢成 server 依赖对象（boot.ts 拆出）。 */
 export interface BootServerDepsInput {
@@ -29,6 +30,7 @@ export interface BootServerDepsInput {
   effortRefresher: WeaveServerDeps['effortRefresher'];
   livenessRefresher: WeaveServerDeps['livenessRefresher'];
   sessionProbe: WeaveServerDeps['sessionProbe'];
+  sessionArtifacts?: WeaveServerDeps['sessionArtifacts'];
   transcriptStore: WeaveServerDeps['transcriptStore'];
   inflightRefresher: WeaveServerDeps['inflightRefresher'];
   updatesRefresher: WeaveServerDeps['updatesRefresher'];
@@ -109,6 +111,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     effortRefresher,
     livenessRefresher,
     sessionProbe,
+    sessionArtifacts: sessionArtifactsIn,
     transcriptStore,
     inflightRefresher,
     updatesRefresher,
@@ -165,6 +168,18 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     auth,
     architecture,
   } = input;
+  const sessionArtifacts =
+    sessionArtifactsIn ??
+    (hookEvents && hookSessions
+      ? new SessionArtifactsService({
+          db,
+          events: hookEvents,
+          projects,
+          sessions: hookSessions,
+          transcriptPathOf: (sessionId) => sessionProbe?.transcriptPathOf(sessionId) ?? null,
+          onChanged: (sessionId) => dataBus?.emit({ key: 'sessionArtifacts', payload: { sessionId } }),
+        })
+      : undefined);
   return {
     projects,
     port,
@@ -206,6 +221,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     uploads,
     questionTracker,
     activityTracker,
+    sessionArtifacts,
     runtimeSupervisor: runtimeSup,
     agentInstances,
     terminalGateway,

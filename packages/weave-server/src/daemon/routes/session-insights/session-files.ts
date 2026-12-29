@@ -44,7 +44,7 @@ async function readSessionDirListing(
   sendJson(res, 200, { kind: 'dir', entries });
 }
 
-async function readSessionPreviewFile(
+export async function readSessionPreviewFile(
   res: ServerResponse,
   abs: string,
   /** dl=1 时的原样字节面：传 rel 路径（拼 Content-Disposition 用），缺省 = 预览分派。 */
@@ -61,20 +61,6 @@ async function readSessionPreviewFile(
     await readSessionDirListing(res, abs);
     return true;
   }
-  // zip：解压到 tmp（TTL 即「关闭即删」），回 JSON 清单 + 解压 key（成员读走
-  // `?zip=<key>&entry=`，同一鉴权链）。
-  if (/\.zip$/i.test(abs)) {
-    const { createHash } = await import('node:crypto');
-    const { extractZipForPreview } = await import('../../zip-preview.js');
-    try {
-      const entries = extractZipForPreview(abs);
-      const key = createHash('sha256').update(abs).digest('hex').slice(0, 16);
-      sendJson(res, 200, { kind: 'zip', key, entries });
-    } catch {
-      sendJson(res, 415, { error: 'Not a readable zip' });
-    }
-    return true;
-  }
   // 拖出/复制的字节面：不嗅探二进制、不截断；只拦「超出拖得动的体量」。
   if (dlRel !== undefined) {
     if (info.size > DRAG_FILE_MAX_BYTES) {
@@ -89,6 +75,20 @@ async function readSessionPreviewFile(
       'cache-control': 'private, max-age=60',
     });
     res.end(bytes);
+    return true;
+  }
+  // zip：解压到 tmp（TTL 即「关闭即删」），回 JSON 清单 + 解压 key（成员读走
+  // `?zip=<key>&entry=`，同一鉴权链）。
+  if (/\.zip$/i.test(abs)) {
+    const { createHash } = await import('node:crypto');
+    const { extractZipForPreview } = await import('../../zip-preview.js');
+    try {
+      const entries = extractZipForPreview(abs);
+      const key = createHash('sha256').update(abs).digest('hex').slice(0, 16);
+      sendJson(res, 200, { kind: 'zip', key, entries });
+    } catch {
+      sendJson(res, 415, { error: 'Not a readable zip' });
+    }
     return true;
   }
   const image = imageTypeOf(abs);

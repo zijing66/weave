@@ -27,6 +27,7 @@ import { sessionIdleRetentionMs } from '../../repositories/session-retention.js'
 import type { SessionRow } from '../../repositories/session-rows.js';
 
 const RenameSessionBody = z.object({ title: z.string().min(1).max(200) });
+const foregroundRefreshedAt = new Map<string, number>();
 
 /** 会话列表 / 改名 / 已读 / 删除 / 在默认终端打开（hooks-routes 拆出）。 */
 export async function handleSessionRoutes(
@@ -77,11 +78,15 @@ export async function handleSessionRoutes(
     }
     const exec = deps.worktreeGitExec ?? defaultWorktreeGitExec;
     for (const cwd of cwds) {
+      const repoKey = sessionGitRepoKey(cwd);
+      const now = Date.now();
+      if (now - (foregroundRefreshedAt.get(repoKey) ?? 0) < 2_000) continue;
+      foregroundRefreshedAt.set(repoKey, now);
       const status = await readSessionGitStatus(cwd, exec, { fresh: true });
       const summary = gitSummaryOf(status);
       deps.dataBus?.emit({
         key: 'sessionGit',
-        payload: { repoKey: status.repoKey ?? sessionGitRepoKey(cwd), summary },
+        payload: { repoKey: status.repoKey ?? repoKey, summary },
       });
     }
     sendJson(res, 200, { ok: true, repos: cwds.size });
@@ -588,6 +593,7 @@ export async function handleSessionRoutes(
         probe: deps.sessionProbe,
         uploads: deps.uploads,
         transcriptStore: deps.transcriptStore,
+        artifacts: deps.sessionArtifacts,
       },
       sessionId,
     );

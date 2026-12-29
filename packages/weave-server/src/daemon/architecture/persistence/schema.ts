@@ -599,6 +599,7 @@ CREATE INDEX idx_symbols_file ON symbols(snapshot_id, file_path, start_line, sta
 
 export const ARCHITECTURE_SCHEMA_SQL_V13 = `
 DROP TABLE IF EXISTS analysis_cache;
+DELETE FROM architecture_meta WHERE key = 'analysis_cache_bytes';
 DROP TRIGGER IF EXISTS trg_symbols_fts_update;
 CREATE TRIGGER trg_symbols_fts_update
 AFTER UPDATE OF stable_symbol_key, file_path, name, qualified_name ON symbols BEGIN

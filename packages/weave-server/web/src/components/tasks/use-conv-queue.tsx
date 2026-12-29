@@ -273,6 +273,13 @@ const send = (): void => {
     if (sendChains.current.get(sessionId) === next) sendChains.current.delete(sessionId);
   };
   void next.then(cleanup, cleanup);
+  void fb.run(
+    `sendMsg:${sessionId}`,
+    async () => {
+      await next;
+    },
+    { fail: (e) => t('tasks.msgSendFailed', { error: errorText(e) }) },
+  );
 };
 
 /** 出队编辑：从队列里取回队尾那条（最新未发送），放回输入框改完再发。 */

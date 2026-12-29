@@ -17,6 +17,7 @@ import type { SessionTitleSurface, MemorySinkSurface, AuthProbeSurface, Transcri
 import type { ActivitySurface } from './driver/activity.js';
 import type { TranscriptProjectorSurface } from './driver/transcript.js';
 import type { ToolPreviewSurface } from './driver/tool-preview.js';
+import type { ArtifactsSurface } from './driver/artifacts.js';
 
 
 /**
@@ -95,6 +96,8 @@ export interface HarnessDriver {
   transcriptProjector?: TranscriptProjectorSurface;
   /** 工具调用展示面（非能力槽）；缺席 = 该 harness 不产出工具调用展示模型。 */
   toolPreview?: ToolPreviewSurface;
+  /** 输出产物面（非能力槽）；缺席 = 该 harness 不从转录提取产出文档路径。 */
+  artifacts?: ArtifactsSurface;
 }
 
 /**
@@ -168,3 +171,4 @@ export * from './driver/session.js';
 export * from './driver/activity.js';
 export * from './driver/transcript.js';
 export * from './driver/tool-preview.js';
+export * from './driver/artifacts.js';

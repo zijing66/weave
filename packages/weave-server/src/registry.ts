@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { openTranscriptStore } from '@weavecode/transcript-store';
 import { openDatabase } from './db/db.js';
+import { deleteSessionArtifacts } from './daemon/session-artifacts.js';
 import { getTranscriptStorePath } from './db/paths.js';
 import { ProjectRepository } from './repositories/projects.js';
 import { HookDispatchRepository } from './repositories/hook-dispatches.js';
@@ -105,6 +106,7 @@ export function unregisterProject(
         session_id: string;
       }>
     ).map((r) => String(r.session_id));
+    for (const sessionId of sessionIds) deleteSessionArtifacts(db, sessionId);
     const sessions = new SessionRepository(db).removeByProject(row.id);
     deleteTranscriptScopes(
       transcriptStorePath ?? transcriptStorePathFor(dbPath),

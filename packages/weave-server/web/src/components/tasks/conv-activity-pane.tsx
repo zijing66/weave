@@ -8,10 +8,12 @@ import { cn } from '@/lib/utils';
 import { ActivityPanel } from './activity-panel';
 import { activityTagState, CountTag } from './activity-strip';
 import { ConvWidgetPane } from './conv-widget-pane';
+import { OutputsPanel } from './outputs-panel';
+import { useSessionArtifacts } from './use-session-artifacts';
 import type { WidgetToolTab } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
 
-export type SidePaneTab = 'activity' | 'widgets';
+export type SidePaneTab = 'activity' | 'outputs' | 'widgets';
 
 /** 右侧固定面板：浏览器式一级 tab（会话活动 / 实时卡片）+ 实时卡片内二级卡片 tab。 */
 export function ConvActivityPane({
@@ -60,6 +62,8 @@ export function ConvActivityPane({
   const t = useT();
   const { count: activityCount, active: activityActive } = activityTagState(activity);
   const widgetCount = widgetTabs.length;
+  const artifactsQuery = useSessionArtifacts(sessionId);
+  const outputCount = artifactsQuery.data?.items.length ?? 0;
   const [widgetPaneVisited, setWidgetPaneVisited] = useState(tab === 'widgets');
   useEffect(() => {
     if (tab === 'widgets') setWidgetPaneVisited(true);
@@ -85,6 +89,16 @@ export function ConvActivityPane({
         >
           <span className="truncate">{t('tasks.activityTitle')}</span>
           <CountTag kind="activity" active={activityActive} count={activityCount} />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'outputs'}
+          onClick={() => onTabChange('outputs')}
+          className={tabClass(tab === 'outputs')}
+        >
+          <span className="truncate">{t('tasks.outputsTab')}</span>
+          <CountTag kind="output" active={outputCount > 0} count={outputCount} />
         </button>
         <button
           type="button"
@@ -117,6 +131,9 @@ export function ConvActivityPane({
           onClose={onClose}
           mobileBackRef={mobileModal ? mobileBackRef : undefined}
         />
+      </div>
+      <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'outputs' && 'hidden')}>
+        {tab === 'outputs' && <OutputsPanel sessionId={sessionId} mobileBackRef={mobileModal ? mobileBackRef : undefined} />}
       </div>
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'widgets' && 'hidden')}>
         {(widgetPaneVisited || tab === 'widgets') && (

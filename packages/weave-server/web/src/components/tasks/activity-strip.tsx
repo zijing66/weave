@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { api, type ActivityMessageRow, type SessionActivity } from '@/lib/api';
+import { useSessionArtifacts } from './use-session-artifacts';
 import { registerInvalidator, subscribeHook, type HookFrame } from '@/lib/sse';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -81,7 +82,7 @@ export function CountTag({
   active,
   count,
 }: {
-  kind: 'activity' | 'widget';
+  kind: 'activity' | 'widget' | 'output';
   active: boolean;
   count: number;
 }) {
@@ -92,7 +93,9 @@ export function CountTag({
         active
           ? kind === 'activity'
             ? 'bg-blue-500/15 text-blue-300'
-            : 'bg-cyan-500/15 text-cyan-300'
+            : kind === 'output'
+              ? 'bg-emerald-500/15 text-emerald-300'
+              : 'bg-cyan-500/15 text-cyan-300'
           : 'bg-neutral-500/15 text-neutral-400',
       )}
     >
@@ -213,6 +216,7 @@ export function useSessionActivity(sessionId: string): SessionActivity | null {
 }
 
 export function ActivityButton({
+  sessionId,
   open,
   onToggle,
   activity,
@@ -234,13 +238,15 @@ export function ActivityButton({
   const runningTotal =
     running.agents + running.tasks + running.shells + running.workflows;
   const { count: activityCount, active: activityActive } = activityTagState(activity);
-  const hasAny = hasActivity || widgetCount > 0;
+  const artifacts = useSessionArtifacts(sessionId);
+  const outputCount = artifacts.data?.items.length ?? 0;
+  const hasAny = hasActivity || widgetCount > 0 || outputCount > 0;
 
   return (
     <Tooltip
       label={
         hasAny
-          ? `${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}`
+          ? `${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}`
           : t('tasks.activityNone')
       }
       className="shrink-0"
@@ -248,7 +254,7 @@ export function ActivityButton({
       <button
         type="button"
         disabled={!hasAny}
-        aria-label={`${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}`}
+        aria-label={`${t('tasks.activityTitle')} ${activityCount} · ${t('tasks.convWidget')} ${widgetCount}${outputCount > 0 ? ` · ${t('tasks.outputsTab')} ${outputCount}` : ''}`}
         aria-expanded={open}
         onClick={onToggle}
         className={cn(
@@ -276,6 +282,7 @@ export function ActivityButton({
           <span className="flex shrink-0 items-center gap-1 tabular-nums">
             <CountTag kind="activity" active={activityActive} count={activityCount} />
             <CountTag kind="widget" active={widgetCount > 0} count={widgetCount} />
+            {outputCount > 0 && <CountTag kind="output" active={outputCount > 0} count={outputCount} />}
           </span>
         )}
       </button>

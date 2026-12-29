@@ -36,6 +36,8 @@ export interface SessionPurgeDeps {
   uploads?: { pruneUnreferenced(): number };
   /** 转录派生事实库：删会话时一并清掉该 scope（可重建缓存，不计数）。 */
   transcriptStore?: { deleteScope(sessionId: string): void };
+  /** 会话输出产物索引（可重建缓存，不计数）。 */
+  artifacts?: { deleteBySession(sessionId: string): void; pruneExpired?(): number };
 }
 
 /**
@@ -61,6 +63,7 @@ export function purgeSession(
   deps.routingDecisions?.deleteBySession(sessionId);
   deps.probe?.forget(sessionId);
   deps.transcriptStore?.deleteScope(sessionId);
+  deps.artifacts?.deleteBySession(sessionId);
   deps.sessions.remove(sessionId);
   return { events, dispatches, messages };
 }

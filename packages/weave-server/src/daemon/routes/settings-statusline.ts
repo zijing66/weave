@@ -175,6 +175,7 @@ export async function handleSettingsRoutes(
       // 就按新配置重扫（否则要等次日跨天）。
       deps.hookEvents?.resetPrune();
       deps.transcriptStore?.resetPrune();
+      deps.sessionArtifacts?.resetPrune();
       // 开机自启即刻注册/注销（内部吞错，不阻塞保存响应）。
       (deps.autoStart ?? applyLaunchOnLogin)(saved.startup?.launchOnLogin ?? false);
       // 宠物窗联动：enabled 开 → 拉起（已在跑则不动）；关 → 收窗。

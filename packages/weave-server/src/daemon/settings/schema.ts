@@ -68,7 +68,17 @@ export interface DaemonSettings {
   processInject?: ProcessInjectSettings;
   /** 架构分析（缓存位置/Provider/AI 审查/Hook 注入——读时归一化）。 */
   architecture?: ArchitectureSettings;
+  /** 会话输出产物（按扩展名识别并落库索引——读时归一化）。 */
+  artifacts?: ArtifactsSettings;
 }
+
+export interface ArtifactsSettings {
+  extensions: string[];
+}
+
+export const DEFAULT_ARTIFACTS_SETTINGS: ArtifactsSettings = {
+  extensions: ['md', 'docx', 'pdf'],
+};
 
 export interface ArchitectureCacheSettings {
   location: 'project' | 'global';
@@ -370,6 +380,7 @@ export const DEFAULT_DAEMON_SETTINGS: DaemonSettings = {
   preview: DEFAULT_PREVIEW_SETTINGS,
   processInject: DEFAULT_PROCESS_INJECT_SETTINGS,
   architecture: DEFAULT_ARCHITECTURE_SETTINGS,
+  artifacts: DEFAULT_ARTIFACTS_SETTINGS,
 };
 
 /** Coerce a stored locale to a supported one (whitelist, never throws). */

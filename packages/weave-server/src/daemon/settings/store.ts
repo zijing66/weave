@@ -7,6 +7,7 @@ import { DEFAULT_PREVIEW_SETTINGS, type PreviewSettings } from './preview.js';
 import { DEFAULT_PROCESS_INJECT_SETTINGS, type ProcessInjectSettings } from './process-inject.js';
 import { DEFAULT_TERMINAL_FOCUS_SETTINGS, type TerminalFocusSettings } from './terminal.js';
 import {
+  DEFAULT_ARTIFACTS_SETTINGS,
   DEFAULT_AUTO_REVIVE_SETTINGS,
   DEFAULT_BACKUP_SETTINGS,
   DEFAULT_DAEMON_SETTINGS,
@@ -17,6 +18,7 @@ import {
   DEFAULT_PET_SETTINGS,
   DEFAULT_SESSION_ARCHIVE_DAYS,
   DEFAULT_SESSION_IDLE_DAYS,
+  type ArtifactsSettings,
   type AutoReviveSettings,
   type BackupSettings,
   type DaemonSettings,
@@ -64,6 +66,8 @@ const KEYS = {
   processInject: 'processInject.config',
   /** 整段 JSON：架构分析设置。 */
   architecture: 'architecture.config',
+  /** 整段 JSON：会话输出产物扩展名配置。 */
+  artifacts: 'artifacts.config',
 } as const;
 
 /** 测试注入（内存库）；null = 未注入。 */
@@ -183,6 +187,9 @@ function fromMap(map: Map<string, string>): DaemonSettings {
     ...(jsonOf(map.get(KEYS.architecture)) != null
       ? { architecture: jsonOf(map.get(KEYS.architecture)) as Partial<NonNullable<DaemonSettings['architecture']>> }
       : {}),
+    ...(jsonOf(map.get(KEYS.artifacts)) != null
+      ? { artifacts: jsonOf(map.get(KEYS.artifacts)) as Partial<ArtifactsSettings> }
+      : {}),
   });
 }
 
@@ -254,6 +261,7 @@ function toEntries(settings: DaemonSettings): [string, string][] {
       KEYS.architecture,
       JSON.stringify(settings.architecture ?? DEFAULT_DAEMON_SETTINGS.architecture),
     ],
+    [KEYS.artifacts, JSON.stringify(settings.artifacts ?? DEFAULT_ARTIFACTS_SETTINGS)],
   ];
 }
 

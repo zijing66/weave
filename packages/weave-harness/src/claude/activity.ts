@@ -35,6 +35,18 @@ const WORKFLOW_DIR = /^wf_[A-Za-z0-9-]+$/;
  *  下各目录段找 `<目录段>/<会话id>/tasks/<taskId>.output`。白名单 = 文件必须落在
  *  tmpdir/claude 内且形如 `<...>/tasks/<taskId>.output`（不深扫别的会话目录——
  *  84 个目录段 / 886 个会话目录，同步扫一遍 ~1s）。 */
+const shellOutputPathCache = new Map<string, { path: string | null; at: number }>();
+const SHELL_PATH_NEG_TTL_MS = 10_000;
+
+function rememberShellPath(key: string, path: string | null): void {
+  shellOutputPathCache.delete(key);
+  shellOutputPathCache.set(key, { path, at: Date.now() });
+  if (shellOutputPathCache.size > 500) {
+    const oldest = shellOutputPathCache.keys().next().value;
+    if (oldest !== undefined) shellOutputPathCache.delete(oldest);
+  }
+}
+
 function shellOutputFileOf(req: {
   taskId: string;
   sessionId: string;
@@ -54,14 +66,29 @@ function shellOutputFileOf(req: {
       return null;
     }
   };
+  const cacheKey = `${req.sessionId}:${taskId}:${req.outputPath ?? ''}`;
+  const cached = shellOutputPathCache.get(cacheKey);
+  if (cached) {
+    if (cached.path) {
+      const hit = valid(cached.path);
+      if (hit) return hit;
+      shellOutputPathCache.delete(cacheKey);
+    } else if (Date.now() - cached.at < SHELL_PATH_NEG_TTL_MS) {
+      return null;
+    }
+  }
   if (req.outputPath) {
     const hit = valid(req.outputPath);
-    if (hit) return hit;
+    if (hit) {
+      rememberShellPath(cacheKey, hit);
+      return hit;
+    }
   }
   let slugs: string[];
   try {
     slugs = readdirSync(root);
   } catch {
+    rememberShellPath(cacheKey, null);
     return null;
   }
   const safeDir = (name: string): boolean =>
@@ -70,9 +97,13 @@ function shellOutputFileOf(req: {
     for (const slug of slugs) {
       if (!safeDir(slug)) continue;
       const hit = valid(join(root, slug, req.sessionId, 'tasks', `${taskId}.output`));
-      if (hit) return hit;
+      if (hit) {
+        rememberShellPath(cacheKey, hit);
+        return hit;
+      }
     }
   }
+  rememberShellPath(cacheKey, null);
   return null;
 }
 

@@ -144,6 +144,7 @@ export class ArchitectureService {
   private readonly maintenanceInflight = new Set<number>();
   private readonly maintenancePromises = new Map<number, Promise<unknown>>();
   private readonly maintenanceAttemptAt = new Map<number, number>();
+  private readonly maintenanceFailures = new Map<number, number>();
   private readonly staleInflight = new Map<string, Promise<boolean>>();
   private readonly dirtyPending = new Set<number>();
   private readonly buildPool = new ArchitectureBuildPool();
@@ -210,9 +211,9 @@ export class ArchitectureService {
   }
 
   private indexedFilesOf(projectId: number): number {
-    const active = this.entries.get(projectId)?.store.activeSnapshot('baseline');
-    if (!active?.stats_json) return 0;
     try {
+      const active = this.entries.get(projectId)?.store.activeSnapshot('baseline');
+      if (!active?.stats_json) return 0;
       const stats = JSON.parse(active.stats_json) as { filesDiscovered?: unknown };
       return typeof stats.filesDiscovered === 'number' && Number.isFinite(stats.filesDiscovered)
         ? Math.max(0, Math.floor(stats.filesDiscovered))
@@ -232,13 +233,17 @@ export class ArchitectureService {
 
   private async trimWalIfNeeded(dbPath: string): Promise<void> {
     if (architectureWalBytes(dbPath) < ARCHITECTURE_WAL_TRIM_BYTES) return;
-    const remote = await this.runQueryJob<{ trimmed: boolean }>({
-      kind: 'wal-trim',
-      dbPath,
-      projectId: 0,
-      projectRoot: '',
-    });
-    if (remote === null) trimArchitectureWal(dbPath);
+    try {
+      const remote = await this.runQueryJob<{ trimmed: boolean }>({
+        kind: 'wal-trim',
+        dbPath,
+        projectId: 0,
+        projectRoot: '',
+      });
+      if (remote === null) trimArchitectureWal(dbPath);
+    } catch {
+      /* best-effort: opening path owns corruption recovery */
+    }
   }
 
   private isEnabled(): boolean {
@@ -252,7 +257,10 @@ export class ArchitectureService {
     return project;
   }
 
-  private async openEntry(projectId: number): Promise<{ project: ProjectRow; entry: ProjectEntry }> {
+  private async openEntry(
+    projectId: number,
+    opts?: { deferMaintenance?: boolean },
+  ): Promise<{ project: ProjectRow; entry: ProjectEntry }> {
     if (!this.isEnabled()) throw new ArchitectureError('architecture-disabled', 503, 'Architecture analysis is disabled');
     const project = this.projectOf(projectId);
     const settings = this.settings();
@@ -325,7 +333,7 @@ export class ArchitectureService {
     };
     this.entries.set(projectId, entry);
     this.ensureWatcher(project, entry);
-    this.scheduleStorageMaintenance(entry);
+    if (!opts?.deferMaintenance) this.scheduleStorageMaintenance(entry);
     return { project, entry };
   }
 
@@ -371,21 +379,36 @@ export class ArchitectureService {
     if (!force && now - (this.maintenanceAttemptAt.get(entry.projectId) ?? 0) < 30_000) return;
     this.maintenanceAttemptAt.set(entry.projectId, now);
     this.maintenanceInflight.add(entry.projectId);
-    const task = this.runQueryJob({
+    const task = this.runQueryJob<unknown>({
       kind: 'storage-maintenance',
       dbPath: entry.dbPath,
       projectId: entry.projectId,
       projectRoot: entry.root,
-    }).catch(() => null);
+    })
+      .catch(() => null)
+      .then((result) => {
+        if (result !== null) {
+          this.maintenanceFailures.delete(entry.projectId);
+        } else {
+          const fails = (this.maintenanceFailures.get(entry.projectId) ?? 0) + 1;
+          this.maintenanceFailures.set(entry.projectId, fails);
+        }
+        this.maintenanceInflight.delete(entry.projectId);
+        if (this.maintenancePromises.get(entry.projectId) === task) this.maintenancePromises.delete(entry.projectId);
+        if (this.closed) return;
+        const current = this.entries.get(entry.projectId);
+        if (!current) return;
+        if (current !== entry) {
+          this.scheduleStorageMaintenance(current, true);
+          return;
+        }
+        if (!this.needsStorageMaintenance(current)) return;
+        const fails = this.maintenanceFailures.get(entry.projectId) ?? 0;
+        const delay = result === null ? Math.min(300_000, 2_000 * 2 ** Math.min(Math.max(0, fails - 1), 7)) : 2_000;
+        const timer = setTimeout(() => this.scheduleStorageMaintenance(current, true), delay);
+        timer.unref?.();
+      });
     this.maintenancePromises.set(entry.projectId, task);
-    void task.finally(() => {
-      this.maintenanceInflight.delete(entry.projectId);
-      if (this.maintenancePromises.get(entry.projectId) === task) this.maintenancePromises.delete(entry.projectId);
-      if (this.closed || this.entries.get(entry.projectId) !== entry) return;
-      if (!this.needsStorageMaintenance(entry)) return;
-      const timer = setTimeout(() => this.scheduleStorageMaintenance(entry, true), 2_000);
-      timer.unref?.();
-    });
   }
 
   private emitInvalidate(projectPath: string, progress = false): void {
@@ -1488,9 +1511,13 @@ export class ArchitectureService {
     for (const { project, interrupted } of probed) {
       if (!interrupted) continue;
       try {
-        const { entry } = await this.openEntry(project.id);
-        entry.store.recoverOnBoot();
-        entry.semanticReview.recoverOnBoot();
+        const { entry } = await this.openEntry(project.id, { deferMaintenance: true });
+        try {
+          entry.store.recoverOnBoot();
+          entry.semanticReview.recoverOnBoot();
+        } finally {
+          this.scheduleStorageMaintenance(entry);
+        }
       } catch {
         /* per-project failure must not block boot */
       }
@@ -1504,6 +1531,7 @@ export class ArchitectureService {
         ...(entry.inflight ? [entry.inflight.promise] : []),
         ...[...entry.wsInflight.values()].map((inflight) => inflight.promise),
         ...[...entry.freshnessInflight],
+        ...[...this.maintenancePromises.values()],
       ];
       this.closeEntry(entry);
       await Promise.all(pending.map((promise) => promise.catch(() => undefined)));

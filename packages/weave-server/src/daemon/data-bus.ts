@@ -28,6 +28,7 @@ export type DataKey =
   | 'launchLive'
   | 'previewTargets'
   | 'sessionActivity'
+  | 'sessionArtifacts'
   | 'sessionGit'
   | 'sessionQuestions'
   | 'inflightCounts'

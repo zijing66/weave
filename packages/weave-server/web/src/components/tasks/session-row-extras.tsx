@@ -73,14 +73,17 @@ function SessionGitStatusPopover({
   const t = useT();
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const branchLabel = git.detached ? t('tasks.gitDetached') : gitBranchLabel(t, git.branch);
-  const counts = GIT_COUNT_ORDER.map((kind) => [kind, git.counts[kind]] as const).filter(([, n]) => n > 0);
+  const [latest, setLatest] = useState<SessionGitSummary>(git);
+  const view = Date.parse(latest.checkedAt) >= Date.parse(git.checkedAt) ? latest : git;
+  const branchLabel = view.detached ? t('tasks.gitDetached') : gitBranchLabel(t, view.branch);
+  const counts = GIT_COUNT_ORDER.map((kind) => [kind, view.counts[kind]] as const).filter(([, n]) => n > 0);
   const refresh = (): void => {
     if (refreshing) return;
     setRefreshing(true);
     setError(null);
     void api
       .refreshSessionGitStatus(sessionId)
+      .then((status) => setLatest(status))
       .catch((e) => setError(errorText(e)))
       .finally(() => setRefreshing(false));
   };
@@ -101,9 +104,9 @@ function SessionGitStatusPopover({
             {t('tasks.gitRefresh')}
           </button>
         </div>
-        {error && <p className="text-11 text-rose-300">{t('tasks.gitLoadFailed')}</p>}
-        {git.clean && <p className="text-11 text-neutral-500">{t('tasks.gitClean')}</p>}
-        {!git.clean && (
+        {error && <p className="text-11 text-rose-300">{`${t('tasks.gitLoadFailed')}: ${error}`}</p>}
+        {view.clean && <p className="text-11 text-neutral-500">{t('tasks.gitClean')}</p>}
+        {!view.clean && (
           <div className="flex flex-wrap gap-1">
             {counts.map(([kind, n]) => (
               <Badge key={kind} className={cn('px-1 py-0 text-9', GIT_STATUS_STYLE[kind])}>

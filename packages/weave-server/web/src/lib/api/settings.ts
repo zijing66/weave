@@ -77,6 +77,8 @@ export interface DaemonSettings {
   };
   /** 架构分析设置（mirror of daemon settings；M1/M2）。 */
   architecture?: ArchitectureSettings;
+  /** 会话输出产物扩展名（mirror of daemon settings）。 */
+  artifacts?: { extensions: string[] };
   /** 进程注入规则（mirror of daemon settings；全局管理入口读写 /process-inject）。 */
   processInject?: ProcessInjectSettings;
   /** 每日自动备份设置（mirror of daemon settings；统一保存走 PUT /settings）。 */

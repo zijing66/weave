@@ -159,6 +159,8 @@ export interface WeaveServerDeps {
   uploadSessions?: UploadSessions;
   /** 阻塞问答跟踪器（AskUserQuestion / 计划与权限确认）；/messaging/questions 与 /sessions/:id/answer 依赖它。 */
   questionTracker?: QuestionTracker;
+  /** 会话输出产物索引（转录派生文档产物列表/详情/预览）；/sessions/:id/artifacts 依赖它。 */
+  sessionArtifacts?: import('./session-artifacts.js').SessionArtifactsService;
   /** 会话活动账（子 agent/后台 shell/任务清单/crons/workflows/messages 的事件面）；/sessions/:id/activity 合账依赖它。 */
   activityTracker?: Pick<
     ActivityTracker,

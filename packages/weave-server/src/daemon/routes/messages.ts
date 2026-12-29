@@ -123,7 +123,7 @@ export async function handleMessageRoutes(
       const now = Date.now();
       const clientAt = body.sentAt ? Date.parse(body.sentAt) : NaN;
       const receivedAt =
-        Number.isFinite(clientAt) && clientAt <= now
+        Number.isFinite(clientAt) && clientAt <= now && clientAt >= now - 300_000
           ? new Date(clientAt).toISOString()
           : new Date(now).toISOString();
       if (body.widgetCallId && deps.widgetStates?.instance(sessionId, body.widgetCallId)) {

@@ -141,20 +141,38 @@ export class ArchitectureAnalysisCache {
   }
 
   prune(maxBytes: number): number {
-    let total = this.totalBytes();
-    if (total <= maxBytes) return 0;
-    let removed = 0;
-    const rows = this.db
-      .prepare('SELECT cache_key, payload_bytes FROM analysis_cache WHERE pinned = 0 ORDER BY last_used_at ASC, cache_key ASC')
-      .all() as { cache_key: string; payload_bytes: number }[];
-    const del = this.db.prepare('DELETE FROM analysis_cache WHERE cache_key = ?');
-    for (const row of rows) {
-      if (total <= maxBytes) break;
-      del.run(row.cache_key);
-      total -= Number(row.payload_bytes);
-      removed += 1;
+    const sum = (): number => {
+      const row = this.db.prepare('SELECT COALESCE(SUM(payload_bytes), 0) AS total FROM analysis_cache').get() as {
+        total?: number;
+      };
+      return Number(row?.total ?? 0);
+    };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      let total = sum();
+      let removed = 0;
+      if (total > maxBytes) {
+        const rows = this.db
+          .prepare('SELECT cache_key, payload_bytes FROM analysis_cache WHERE pinned = 0 ORDER BY last_used_at ASC, cache_key ASC')
+          .all() as { cache_key: string; payload_bytes: number }[];
+        const del = this.db.prepare('DELETE FROM analysis_cache WHERE cache_key = ?');
+        for (const row of rows) {
+          if (total <= maxBytes) break;
+          del.run(row.cache_key);
+          total -= Number(row.payload_bytes);
+          removed += 1;
+        }
+      }
+      this.writeTotalBytes(sum());
+      this.db.exec('COMMIT');
+      return removed;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        /* ignore */
+      }
+      throw err;
     }
-    this.writeTotalBytes(total);
-    return removed;
   }
 }

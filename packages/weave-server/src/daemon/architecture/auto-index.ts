@@ -132,6 +132,14 @@ export class ArchitectureAutoIndexScheduler {
     return state.files.size > threshold;
   }
 
+  private safeExceedsFullRescanRatio(projectId: number, state: ProjectState): boolean {
+    try {
+      return this.exceedsFullRescanRatio(projectId, state);
+    } catch {
+      return false;
+    }
+  }
+
   private flush(projectId: number): void {
     const state = this.states.get(projectId);
     if (!state) return;
@@ -139,7 +147,7 @@ export class ArchitectureAutoIndexScheduler {
     if (this.closed || state.degradedReason || state.inflightStartedAt !== null) return;
     if (state.files.size === 0 && !state.fullRescan) return;
     const files = [...state.files.keys()];
-    const fullRescan = state.fullRescan || this.exceedsFullRescanRatio(projectId, state);
+    const fullRescan = state.fullRescan || this.safeExceedsFullRescanRatio(projectId, state);
     const startedAt = Date.now();
     let accepted: boolean | 'done' = false;
     try {

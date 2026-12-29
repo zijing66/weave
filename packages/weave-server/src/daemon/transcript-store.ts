@@ -442,8 +442,11 @@ export class TranscriptStoreService {
   ): Promise<CommandExecution[] | null> {
     if (opts?.wait === false) {
       if (!transcriptPath || !this.supports(harness)) return null;
-      if (!this.isFreshSource(sessionId, harness, transcriptPath) && !this.ingestInflight.has(sessionId)) {
-        void this.ensureIngested(sessionId, harness, transcriptPath);
+      if (!this.isFreshSource(sessionId, harness, transcriptPath)) {
+        if (!this.ingestInflight.has(sessionId)) {
+          void this.ensureIngested(sessionId, harness, transcriptPath);
+        }
+        return null;
       }
       const source = this.store.getSource(sessionId, transcriptPath);
       if (

@@ -135,6 +135,7 @@ export async function handleProjectLifecycleRoutes(
     deps.sideQuestions?.repo.deleteByProject(project.id);
     for (const session of deps.hookSessions?.list(project.id) ?? []) {
       deps.transcriptStore?.deleteScope(session.sessionId);
+      deps.sessionArtifacts?.deleteBySession(session.sessionId);
     }
     const sessions = deps.hookSessions?.removeByProject(project.id) ?? 0;
     deps.transcriptStore?.pruneOrphans(new Set(deps.hookSessions?.allSessionIds() ?? []));

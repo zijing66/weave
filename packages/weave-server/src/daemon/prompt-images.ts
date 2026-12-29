@@ -192,8 +192,8 @@ export function needsImageImport(
   });
 }
 
-/** 进程内只试一次（读不了转录的会话别每次取数都重扫一遍）。 */
-const attempted = new Set<string>();
+/** 进程内只试一次（读不了转录的会话别每次取数都重扫一遍）；并发调用共享同一次补采。 */
+const attempts = new Map<string, Promise<boolean>>();
 
 /**
  * 补采一次（同一会话进程内只扫一次）；true = 这次确实搬进了图。
@@ -205,11 +205,12 @@ export async function importPromptImagesOnce(
   sessionId: string,
   harness: Harness | null,
 ): Promise<boolean> {
-  if (attempted.has(sessionId)) return false;
-  attempted.add(sessionId);
-  try {
-    return (await importPromptImages(deps, sessionId, harness)) > 0;
-  } catch {
-    return false;
+  let pending = attempts.get(sessionId);
+  if (!pending) {
+    pending = importPromptImages(deps, sessionId, harness)
+      .then((n) => n > 0)
+      .catch(() => false);
+    attempts.set(sessionId, pending);
   }
+  return pending;
 }

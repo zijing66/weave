@@ -108,6 +108,7 @@ export function architectureNeedsReclaim(db: DatabaseSync): boolean {
 
 export function architectureNeedsVacuumMode(db: DatabaseSync): boolean {
   try {
+    db.prepare('PRAGMA page_count').get();
     const mode = Number((db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum?: number })?.auto_vacuum ?? 0);
     return mode !== 2;
   } catch {
@@ -120,7 +121,7 @@ function cleanupFailedSnapshotRows(db: DatabaseSync): void {
     .prepare(
       `SELECT snapshot_id FROM index_snapshots
        WHERE status = 'failed'
-         AND snapshot_id NOT IN (
+         AND COALESCE(storage_snapshot_id, snapshot_id) NOT IN (
            SELECT COALESCE(storage_snapshot_id, snapshot_id) FROM index_snapshots
            WHERE status IN ('ready', 'partial')
          )`,
@@ -138,10 +139,21 @@ function cleanupFailedSnapshotRows(db: DatabaseSync): void {
     'workspace_changes',
     'graph_projections',
   ];
-  for (const { snapshot_id: snapshotId } of rows) {
-    for (const table of tables) {
-      db.prepare(`DELETE FROM ${table} WHERE snapshot_id = ?`).run(snapshotId);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const { snapshot_id: snapshotId } of rows) {
+      for (const table of tables) {
+        db.prepare(`DELETE FROM ${table} WHERE snapshot_id = ?`).run(snapshotId);
+      }
     }
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
+    throw err;
   }
 }
 
@@ -159,13 +171,14 @@ function checkpointTruncate(db: DatabaseSync): void {
   }
 }
 
-function maintainCacheDatabase(dbPath: string): void {
+function maintainCacheDatabase(dbPath: string): boolean {
   const cachePath = path.join(path.dirname(dbPath), ARCHITECTURE_CACHE_DB_FILENAME);
-  if (!existsSync(cachePath)) return;
+  if (!existsSync(cachePath)) return true;
   const cache = new DatabaseSync(cachePath);
   try {
     cache.exec('PRAGMA busy_timeout = 10000');
     cache.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
+    cache.prepare('PRAGMA page_count').get();
     const mode = Number((cache.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum?: number })?.auto_vacuum ?? 0);
     let changed = false;
     if (mode !== 2) {
@@ -186,8 +199,9 @@ function maintainCacheDatabase(dbPath: string): void {
       }
     }
     if (changed) checkpointTruncate(cache);
+    return true;
   } catch {
-    /* cache maintenance is best-effort */
+    return false;
   } finally {
     try {
       cache.close();
@@ -232,7 +246,9 @@ export function maintainArchitectureStorage(dbPath: string): ArchitectureMainten
     if (vacuumed || reclaimedPages > 0) checkpointTruncate(db);
     const after = pageStats(db);
     db.close();
-    maintainCacheDatabase(dbPath);
+    if (!maintainCacheDatabase(dbPath)) {
+      throw new Error('architecture cache maintenance failed');
+    }
     return {
       vacuumed,
       reclaimedPages,
@@ -272,7 +288,14 @@ export function trimArchitectureWal(dbPath: string): void {
   try {
     db.exec('PRAGMA busy_timeout = 15000');
     db.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT}`);
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    const result = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy?: number } | undefined;
+    if (Number(result?.busy ?? 0) !== 0) {
+      try {
+        db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+      } catch {
+        /* best-effort */
+      }
+    }
   } finally {
     db.close();
   }

@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 
 /**
  * 转录的两种读法（旁白 / 回退 / 命令回显 / prompt 来源 / widget 等共用）：
@@ -156,6 +157,136 @@ export function readNewLinesEach(
     return true;
   } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * `readNewLinesEach` 的异步版：分块读盘并周期性让出事件循环，大转录扫描不堵
+ * 主线程。语义（游标推进、tail 指纹、末尾半行）与同步版一致。
+ */
+export async function readNewLinesEachAsync(
+  path: string,
+  cursor: LineCursor,
+  size: number,
+  onLine: (line: string) => void,
+  isComplete: (line: string) => boolean = isCompleteJsonLine,
+  onReset?: () => void,
+): Promise<boolean> {
+  if (size === 0) {
+    cursor.offset = 0;
+    cursor.tail = undefined;
+    cursor.pendingNewline = false;
+    return true;
+  }
+  let handle: FileHandle;
+  try {
+    handle = await open(path, 'r');
+  } catch {
+    return false;
+  }
+  const readFp = async (offset: number): Promise<string | undefined> => {
+    if (offset <= 0) return undefined;
+    const n = Math.min(TAIL_FINGERPRINT_BYTES, offset);
+    const buf = Buffer.allocUnsafe(n);
+    const { bytesRead } = await handle.read(buf, 0, n, offset - n);
+    return bytesRead === n ? buf.toString('hex') : undefined;
+  };
+  try {
+    if (size < cursor.offset) {
+      const fp = await readFp(size).catch(() => undefined);
+      cursor.offset = size;
+      cursor.tail = fp;
+      cursor.pendingNewline = false;
+      onReset?.();
+      return true;
+    }
+    if (cursor.offset > 0 && cursor.tail !== undefined) {
+      let fp: string | undefined;
+      try {
+        fp = await readFp(cursor.offset);
+      } catch {
+        return false;
+      }
+      if (fp !== cursor.tail) {
+        const atEnd = await readFp(size).catch(() => undefined);
+        cursor.offset = size;
+        cursor.tail = atEnd;
+        cursor.pendingNewline = false;
+        onReset?.();
+        return true;
+      }
+    }
+    if (cursor.pendingNewline) {
+      if (size <= cursor.offset) return true;
+      const one = Buffer.allocUnsafe(1);
+      let read: number;
+      try {
+        ({ bytesRead: read } = await handle.read(one, 0, 1, cursor.offset));
+      } catch {
+        return false;
+      }
+      if (read === 1 && one[0] === 0x0a) cursor.offset += 1;
+      cursor.pendingNewline = false;
+    }
+    if (size === cursor.offset) {
+      try {
+        cursor.tail = await readFp(cursor.offset);
+      } catch {
+        return false;
+      }
+      return true;
+    }
+    const buf = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, size - cursor.offset));
+    let pos = cursor.offset;
+    let pending: Buffer[] = [];
+    let linesSinceYield = 0;
+    while (pos < size) {
+      const want = Math.min(buf.length, size - pos);
+      let read: number;
+      try {
+        ({ bytesRead: read } = await handle.read(buf, 0, want, pos));
+      } catch {
+        return false;
+      }
+      if (read <= 0) break;
+      const chunkStart = pos;
+      pos += read;
+      let start = 0;
+      for (;;) {
+        const nl = buf.indexOf(0x0a, start);
+        if (nl < 0 || nl >= read) break;
+        const lineBuf =
+          pending.length > 0
+            ? Buffer.concat([...pending, buf.subarray(start, nl)])
+            : buf.subarray(start, nl);
+        pending = [];
+        onLine(lineBuf.toString('utf8'));
+        cursor.offset = chunkStart + nl + 1;
+        start = nl + 1;
+        linesSinceYield += 1;
+        if (linesSinceYield >= 200) {
+          linesSinceYield = 0;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+      if (start < read) pending.push(Buffer.from(buf.subarray(start, read)));
+    }
+    if (pending.length > 0) {
+      const rest = Buffer.concat(pending).toString('utf8');
+      if (isComplete(rest)) {
+        onLine(rest);
+        cursor.offset = pos;
+        cursor.pendingNewline = true;
+      }
+    }
+    try {
+      cursor.tail = await readFp(cursor.offset);
+    } catch {
+      return false;
+    }
+    return true;
+  } finally {
+    await handle.close().catch(() => undefined);
   }
 }
 

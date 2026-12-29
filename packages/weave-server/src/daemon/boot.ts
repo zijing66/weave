@@ -67,6 +67,7 @@ import {
   dbTranscriptPathResolver,
 } from './session-probe.js';
 import { TranscriptStoreService } from './transcript-store.js';
+import { SessionArtifactsService } from './session-artifacts.js';
 import { NarrationWatcher } from './narration-watcher.js';
 import { combinedLivenessOf, setLiveInstanceSource } from './liveness.js';
 import { promptTerminalChannel } from './opener.js';
@@ -499,6 +500,14 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     syncSchedulerEnabled: opts.syncScheduler !== false,
   });
   watchMark.end();
+  const sessionArtifacts = new SessionArtifactsService({
+    db,
+    events: hookEvents,
+    projects,
+    sessions: hookSessions,
+    transcriptPathOf: (sessionId) => sessionProbe.transcriptPathOf(sessionId),
+    onChanged: (sessionId) => dataBus.emit({ key: 'sessionArtifacts', payload: { sessionId } }),
+  });
   const {
     conditionJudge,
     ensureOpen,
@@ -528,6 +537,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     messageDeliverer,
     questionTracker,
     activityTracker,
+    sessionArtifacts,
     sideQuestions,
     sideQuestionDeps,
     dashboardRate,
@@ -609,6 +619,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     effortRefresher,
     livenessRefresher,
     sessionProbe,
+    sessionArtifacts,
     transcriptStore,
     inflightRefresher,
     updatesRefresher,

@@ -194,14 +194,17 @@ export async function readSessionGitStatus(
   opts: { fresh?: boolean } = {},
 ): Promise<SessionGitStatus> {
   const key = cacheKeyOf(cwd);
-  if (!opts.fresh) {
-    const hit = cache.get(key);
-    if (hit) {
-      if (Date.now() - hit.at >= GIT_STATUS_TTL_MS) {
-        void refreshSessionGitStatus(key, cwd, exec);
-      }
-      return hit.status;
+  if (opts.fresh) {
+    const pending = inflight.get(key);
+    if (pending) await pending.catch(() => undefined);
+    return refreshSessionGitStatus(key, cwd, exec);
+  }
+  const hit = cache.get(key);
+  if (hit) {
+    if (Date.now() - hit.at >= GIT_STATUS_TTL_MS) {
+      void refreshSessionGitStatus(key, cwd, exec);
     }
+    return hit.status;
   }
   return refreshSessionGitStatus(key, cwd, exec);
 }

@@ -25,12 +25,15 @@ import { GlobalPetSection } from './settings/GlobalPetSection';
 import { GlobalAiSection } from './settings/GlobalAiSection';
 import { useGlobalSettings } from './settings/use-global-settings';
 import { GlobalArchitectureSection } from './settings/GlobalArchitectureSection';
+import { GlobalArtifactsSection } from './settings/GlobalArtifactsSection';
+import { FileText } from 'lucide-react';
 
 const SECTIONS: Array<{ id: string; key: MessageKey; icon: LucideIcon }> = [
   { id: 'processInject', key: 'processInject.title', icon: SlidersHorizontal },
   { id: 'architecture', key: 'catbar.architecture', icon: Network },
   { id: 'preview', key: 'settings.sectionPreview', icon: Monitor },
   { id: 'sessions', key: 'settings.sectionSessions', icon: Clock },
+  { id: 'artifacts', key: 'settings.sectionArtifacts', icon: FileText },
   { id: 'pet', key: 'settings.sectionPet', icon: Cat },
   { id: 'federation', key: 'settings.sectionFederation', icon: Globe },
   { id: 'ai', key: 'settings.sectionAi', icon: Sparkles },
@@ -156,6 +159,8 @@ export function GlobalSettingsModal({ open, onClose, initialSection }: GlobalSet
             <GlobalPreviewSection settings={settings} setSettings={setSettings} dirty={dirtySections.has('preview')} />
 
             <GlobalSessionsSection settings={settings} setSettings={setSettings} dirty={dirtySections.has('sessions')} />
+
+            <GlobalArtifactsSection settings={settings} setSettings={setSettings} dirty={dirtySections.has('artifacts')} />
 
             <GlobalPetSection settings={settings} setSettings={setSettings} pets={pets} dirty={dirtySections.has('pet')} />
 

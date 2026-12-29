@@ -27,6 +27,7 @@ import { CLAUDE_RECAP } from './recap.js';
 import { CLAUDE_TRANSCRIPT_PROBE } from './transcript.js';
 import { CLAUDE_TRANSCRIPT_PROJECTOR } from './transcript-projector.js';
 import { CLAUDE_TOOL_PREVIEW } from './tool-preview.js';
+import { CLAUDE_ARTIFACTS } from './artifacts.js';
 
 export { ClaudeEventSource, CLAUDE_EVENT_SOURCE, frameFacts, expandPayloadRefs } from './event-source.js';
 export type { ClaudeFrameFacts, FramePayloadLike, BackgroundTaskFact, SessionCronFact } from './event-source.js';
@@ -63,6 +64,7 @@ export { CLAUDE_RECAP, recapOfLine, recapOfEntry } from './recap.js';
 export { CLAUDE_REWIND, stepRewind, type RewindState } from './rewind.js';
 export { CLAUDE_TRANSCRIPT_PROJECTOR, ClaudeTranscriptProjector } from './transcript-projector.js';
 export { CLAUDE_TOOL_PREVIEW } from './tool-preview.js';
+export { CLAUDE_ARTIFACTS } from './artifacts.js';
 export {
   CLAUDE_REWIND_PICKER,
   parseRewindList,
@@ -170,6 +172,7 @@ export const CLAUDE_DRIVER: HarnessDriver = {
   transcriptProbe: CLAUDE_TRANSCRIPT_PROBE,
   transcriptProjector: CLAUDE_TRANSCRIPT_PROJECTOR,
   toolPreview: CLAUDE_TOOL_PREVIEW,
+  artifacts: CLAUDE_ARTIFACTS,
   edits: CLAUDE_EDITS,
   images: CLAUDE_IMAGES,
   promptOrigins: CLAUDE_PROMPT_ORIGINS,

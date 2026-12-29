@@ -24,6 +24,7 @@ import { CODEX_MEMORY } from './memory.js';
 import { CODEX_WIDGETS } from './widgets.js';
 import { CODEX_TRANSCRIPT_PROBE } from './transcript.js';
 import { CODEX_TOOL_PREVIEW } from './tool-preview.js';
+import { CODEX_ARTIFACTS } from './artifacts.js';
 
 export { CODEX_DETECTOR } from './detect.js';
 export { CODEX_PLUGIN_STATE } from './plugin-state.js';
@@ -41,6 +42,7 @@ export { CODEX_LOG_SOURCE, CodexLogSource } from './rollout.js';
 export { CODEX_CAPTURE } from './capture.js';
 export { CODEX_TRANSCRIPT_PROBE, codexInterruptMarkerAt } from './transcript.js';
 export { CODEX_TOOL_PREVIEW } from './tool-preview.js';
+export { CODEX_ARTIFACTS } from './artifacts.js';
 export { CODEX_PLUGINS, createCodexPluginSurface, CODEX_MARKETPLACE } from './plugins.js';
 export { CODEX_CONFIG, ensureTrustAccepted as ensureCodexTrustAccepted } from './config.js';
 export { CODEX_PROVISION, codexProvisionCheck } from './provision.js';
@@ -123,4 +125,5 @@ export const CODEX_DRIVER: HarnessDriver = {
   titles: CODEX_TITLES,
   memorySink: CODEX_MEMORY,
   toolPreview: CODEX_TOOL_PREVIEW,
+  artifacts: CODEX_ARTIFACTS,
 };

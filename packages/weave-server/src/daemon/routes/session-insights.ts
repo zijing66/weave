@@ -5,6 +5,7 @@ import { handleSessionFileRoutes } from './session-insights/session-files.js';
 import { handleSessionBlockingRoutes } from './session-insights/blocking-routes.js';
 import { handleSessionReadRoutes } from './session-insights/read-routes.js';
 import { handleSessionActivityRoutes } from './session-insights/activity-routes.js';
+import { handleSessionArtifactRoutes } from './session-insights/artifacts-routes.js';
 import { handleSessionWidgetRoutes } from './session-insights/widgets-routes.js';
 import { handleSessionConversationRoutes } from './session-insights/conversation-routes.js';
 
@@ -26,6 +27,7 @@ export async function handleSessionInsightRoutes(
   if (await handleSessionConversationRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionReadRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionActivityRoutes(req, res, deps, pathname, url)) return true;
+  if (await handleSessionArtifactRoutes(req, res, deps, pathname, url)) return true;
   if (await handleSessionWidgetRoutes(req, res, deps, pathname, url)) return true;
   return false;
 }

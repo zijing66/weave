@@ -510,6 +510,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
               style={{ left: keyPos.left, bottom: keyPos.bottom }}
               onPointerDown={(e) => {
                 if (keyDragRef.current) return;
+                keyMovedClickRef.current = false;
                 keyDragRef.current = {
                   startX: e.clientX,
                   startY: e.clientY,
@@ -564,7 +565,7 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
                 } catch {
                   /* 已释放 */
                 }
-                if (d.moved) keyMovedClickRef.current = true;
+                if (d.moved) keyMovedClickRef.current = false;
               }}
               onClick={() => {
                 if (keyMovedClickRef.current) {

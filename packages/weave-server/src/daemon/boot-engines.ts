@@ -66,6 +66,7 @@ import {
   type SessionWorktreeEntry,
 } from './worktree.js';
 import { wireHookFilePipeline } from './hook-pipeline.js';
+import { deleteSessionArtifacts, type SessionArtifactsService } from './session-artifacts.js';
 import type { BootScope } from './boot-tree.js';
 
 /** 启动装配的引擎/管线族（boot.ts 拆出；编排/扩展/RPG 引擎、清扫器与 hook 管道）。 */
@@ -86,6 +87,7 @@ export interface DaemonEnginesDeps {
   messageDeliverer: MessageDeliverer;
   questionTracker: QuestionTracker;
   activityTracker: ActivityTracker;
+  sessionArtifacts?: SessionArtifactsService;
   sideQuestions: SideQuestionRepository;
   sideQuestionDeps: SideQuestionDeps;
   dashboardRate: DashboardRateCache;
@@ -129,6 +131,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     messageDeliverer,
     questionTracker,
     activityTracker,
+    sessionArtifacts,
     sideQuestions,
     sideQuestionDeps,
     dashboardRate,
@@ -306,6 +309,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       routingDecisions: rpgRoles && new RpgRoutingDecisionRepository(rpgRoles.db),
       probe: sessionProbe,
       transcriptStore,
+      artifacts: sessionArtifacts ?? { deleteBySession: (sessionId) => deleteSessionArtifacts(db, sessionId) },
       uploads,
       uploadSessions: defaultUploadSessions,
       livenessOf: combinedLivenessOf,

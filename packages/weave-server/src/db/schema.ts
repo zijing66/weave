@@ -640,6 +640,49 @@ CREATE TABLE IF NOT EXISTS widget_instances (
   summary       TEXT,
   PRIMARY KEY (session_id, call_id)
 );
+
+-- 会话输出产物索引（从转录/工具路径派生的文档产出；可重建）
+CREATE TABLE IF NOT EXISTS session_artifacts (
+  session_id         TEXT NOT NULL,
+  artifact_id        TEXT NOT NULL,
+  path               TEXT NOT NULL,
+  scope              TEXT NOT NULL CHECK (scope IN ('project', 'external')),
+  ext                TEXT NOT NULL,
+  name               TEXT NOT NULL,
+  status             TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+  size_bytes         INTEGER,
+  mtime              TEXT,
+  first_seen_at      TEXT NOT NULL,
+  last_seen_at       TEXT NOT NULL,
+  last_source_kind   TEXT NOT NULL DEFAULT 'mention',
+  last_source_summary TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (session_id, artifact_id)
+);
+CREATE INDEX IF NOT EXISTS idx_session_artifacts_list
+  ON session_artifacts(session_id, status, last_seen_at DESC);
+CREATE TABLE IF NOT EXISTS session_artifact_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id  TEXT NOT NULL,
+  artifact_id TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  action      TEXT NOT NULL CHECK (action IN ('created', 'modified', 'archived', 'restored')),
+  source_kind TEXT NOT NULL DEFAULT 'mention',
+  tool_name   TEXT NOT NULL DEFAULT '',
+  snippet     TEXT NOT NULL DEFAULT '',
+  size_bytes  INTEGER,
+  signature   TEXT NOT NULL,
+  UNIQUE (session_id, signature)
+);
+CREATE INDEX IF NOT EXISTS idx_session_artifact_events_lookup
+  ON session_artifact_events(session_id, artifact_id, at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS session_artifact_state (
+  session_id      TEXT PRIMARY KEY,
+  transcript_path TEXT,
+  scan_offset     INTEGER NOT NULL DEFAULT 0,
+  scan_tail       TEXT,
+  extensions_hash TEXT NOT NULL DEFAULT '',
+  updated_at      TEXT NOT NULL
+);
 `;
 
 /** schema 版本（写进 PRAGMA user_version）：结构有变就递增，迁移前据此备份。 */

@@ -9,4 +9,5 @@ export type GlobalDirtySections =
   | 'federation'
   | 'ai'
   | 'export'
-  | 'architecture';
+  | 'architecture'
+  | 'artifacts';

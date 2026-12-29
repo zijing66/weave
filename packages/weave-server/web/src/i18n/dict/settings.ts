@@ -272,6 +272,13 @@ export const settingsZh = {
   'settings.htmlExportEmpty': '还没有配置——导出将不带自定义头。',
   'settings.htmlExportExpand': '展开',
   'settings.htmlExportCollapse': '收起',
+  'settings.sectionArtifacts': '输出产物',
+  'settings.artifactsExtensions': '识别扩展名',
+  'settings.artifactsExtensionsHint': '会话中产出且命中这些扩展名的文档会出现在活动侧栏的输出产物中',
+  'settings.artifactsAddPlaceholder': '如 xlsx',
+  'settings.artifactsAdd': '添加',
+  'settings.artifactsRemove': '移除 {ext}',
+  'settings.artifactsDisabled': '未配置扩展名，输出产物识别已关闭',
 };
 
 export const settingsEn: Record<keyof typeof settingsZh, string> = {
@@ -558,4 +565,11 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.htmlExportEmpty': 'No profiles yet — exports will have no custom head.',
   'settings.htmlExportExpand': 'Expand',
   'settings.htmlExportCollapse': 'Collapse',
+  'settings.sectionArtifacts': 'Output artifacts',
+  'settings.artifactsExtensions': 'Extensions',
+  'settings.artifactsExtensionsHint': 'Documents produced in a session matching these extensions appear in the Output artifacts sidebar tab',
+  'settings.artifactsAddPlaceholder': 'e.g. xlsx',
+  'settings.artifactsAdd': 'Add',
+  'settings.artifactsRemove': 'Remove {ext}',
+  'settings.artifactsDisabled': 'No extensions configured; output artifact detection is off',
 };

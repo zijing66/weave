@@ -95,6 +95,20 @@ export class DeliveryQueue {
   async resend(messageId: string): Promise<SendResult> {
     const msg = this.host.memory.get(messageId);
     if (!msg) return { ok: false, status: 404, error: 'Message not found' };
+    if (this.sending.has(msg.sessionId)) {
+      return { ok: false, status: 409, error: 'Another message is being sent for this session' };
+    }
+    this.sending.add(msg.sessionId);
+    try {
+      return await this.resendUnlocked(messageId);
+    } finally {
+      this.endSend(msg.sessionId);
+    }
+  }
+
+  private async resendUnlocked(messageId: string): Promise<SendResult> {
+    const msg = this.host.memory.get(messageId);
+    if (!msg) return { ok: false, status: 404, error: 'Message not found' };
     const resendable =
       msg.channel === 'prompt' &&
       (msg.status === 'failed' || (msg.status === 'delivered' && !msg.acked));

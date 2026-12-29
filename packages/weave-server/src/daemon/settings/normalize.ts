@@ -10,6 +10,7 @@ import { normalizeProcessInject } from './process-inject.js';
 import {
   DEFAULT_AUTO_REVIVE_SETTINGS,
   DEFAULT_ARCHITECTURE_SETTINGS,
+  DEFAULT_ARTIFACTS_SETTINGS,
   DEFAULT_BACKUP_SETTINGS,
   DEFAULT_EVENTS_SETTINGS,
   DEFAULT_EXTENSIONS_SETTINGS,
@@ -23,6 +24,7 @@ import {
   resolveLocale,
   type AiSettings,
   type ArchitectureSettings,
+  type ArtifactsSettings,
   type AutoReviveReason,
   type AutoReviveSettings,
   type BackupSettings,
@@ -225,6 +227,20 @@ function normalizeArchitecture(raw: unknown): ArchitectureSettings {
   };
 }
 
+function normalizeArtifacts(raw: unknown): ArtifactsSettings {
+  const obj = (raw ?? {}) as Partial<ArtifactsSettings>;
+  if (!Array.isArray(obj.extensions)) return { extensions: [...DEFAULT_ARTIFACTS_SETTINGS.extensions] };
+  const seen = new Set<string>();
+  for (const item of obj.extensions) {
+    if (typeof item !== 'string') continue;
+    const ext = item.trim().toLowerCase().replace(/^\.+/, '');
+    if (!/^[a-z0-9][a-z0-9+_-]{0,15}$/.test(ext)) continue;
+    seen.add(ext);
+    if (seen.size >= 30) break;
+  }
+  return { extensions: [...seen] };
+}
+
 export function mergeDefaults(raw: unknown): DaemonSettings {
   const obj = (raw ?? {}) as Partial<DaemonSettings>;
   const term = (obj.terminal ?? {}) as Partial<TerminalSettings>;
@@ -326,5 +342,6 @@ export function mergeDefaults(raw: unknown): DaemonSettings {
     preview: normalizePreview(obj.preview),
     processInject: normalizeProcessInject(obj.processInject),
     architecture: normalizeArchitecture(obj.architecture),
+    artifacts: normalizeArtifacts(obj.artifacts),
   };
 }

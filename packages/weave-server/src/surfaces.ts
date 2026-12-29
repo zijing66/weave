@@ -2,6 +2,7 @@ import type { Harness } from '@weavecode/core';
 import {
   createRuntimeRegistry,
   type ActivitySurface,
+  type ArtifactsSurface,
   type AssetSurface,
   type BlockingPromptSpec,
   type CaptureSurface,
@@ -204,6 +205,11 @@ export function transcriptProbeFor(harness: Harness): TranscriptProbeSurface | n
 /** 按 harness 取工具调用展示面；null = 该 harness 不产出工具展示模型。 */
 export function toolPreviewSurfaceFor(harness: Harness): ToolPreviewSurface | null {
   return registry.get(harness)?.toolPreview ?? null;
+}
+
+/** 按 harness 取输出产物面；null = 该 harness 不从转录提取产出文档路径。 */
+export function artifactsSurfaceFor(harness: Harness): ArtifactsSurface | null {
+  return registry.get(harness)?.artifacts ?? null;
 }
 
 /** 按 harness 取会话存活面；null = 该 harness 无判活面。 */

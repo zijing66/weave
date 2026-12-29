@@ -30,6 +30,7 @@ import { extensionApi } from './extensions';
 import { rpgApi } from './rpg';
 import { federationApi } from './federation';
 import { launchApi } from './launch-api';
+import { artifactsApi } from './artifacts';
 import { architectureApi } from './architecture';
 import { refreshDashboard, eventsUrl, runtimeHostAction, runtimeHostStatus } from './client';
 
@@ -58,6 +59,7 @@ export const api = {
   ...federationApi,
   ...architectureApi,
   ...launchApi,
+  ...artifactsApi,
   refreshDashboard,
   eventsUrl,
   runtimeHostAction,
@@ -338,3 +340,4 @@ export type {
 } from './rpg';
 export type { PeerRow, DiscoveredPeer, PairingOfferResult, RpgInvitationView, PeerSessionsView } from './federation';
 export type { ClipboardTransferStatus, TransferProgress, ReceivedFileInfo } from './clipboard-transfer';
+export type { SessionArtifact, SessionArtifactEvent, SessionArtifactsResult, SessionArtifactDetail } from './artifacts';
