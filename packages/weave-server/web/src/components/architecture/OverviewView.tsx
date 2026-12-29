@@ -78,9 +78,10 @@ export function OverviewView({
     retry: false,
   });
   const archMcpRows = (mcpQuery.data ?? []).filter((row) => row.key === 'weave-architecture' && row.scope === 'project');
-  const installedHarnesses = new Set(archMcpRows.map((row) => row.harness));
-  const mcpChecked = archMcpRows.length > 0;
-  const installedCount = mcpHarnesses.filter((harness) => installedHarnesses.has(harness)).length;
+  const enabledRows = archMcpRows.filter((row) => row.effective);
+  const enabledHarnesses = new Set(enabledRows.map((row) => row.harness));
+  const mcpChecked = enabledRows.length > 0;
+  const installedCount = mcpHarnesses.filter((harness) => enabledHarnesses.has(harness)).length;
   const counts = overview.counts;
   const health = overview.health;
   const providersQuery = useArchitectureProviders(projectId);
@@ -188,12 +189,19 @@ export function OverviewView({
     try {
       if (next) {
         for (const harness of mcpHarnesses) {
-          if (!installedHarnesses.has(harness)) {
+          const row = archMcpRows.find((r) => r.harness === harness);
+          if (!row) {
             await api.installBuiltinMcp(projectId, 'weave-architecture', harness);
+          } else if (row.enable !== null && !row.effective) {
+            await api.putMcpEnable(projectId, 'weave-architecture', 'on', harness);
           }
         }
       } else {
         for (const row of archMcpRows) {
+          if (row.enable !== null) {
+            await api.putMcpEnable(projectId, 'weave-architecture', 'off', row.harness);
+            continue;
+          }
           const res = await api.uninstall(projectId, {
             category: 'mcp',
             name: 'weave-architecture',

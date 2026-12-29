@@ -308,11 +308,7 @@ export async function handleMarketInstallRoutes(
         await ensureArchitectureInstructions(project.path, harness);
       }
       if (surface.mcpEnableRead && surface.mcpEnableWrite) {
-        const { overrides } = await surface.mcpEnableRead(project.path);
-        const state = overrides[builtin.name];
-        if (state !== 'enabled' && state !== 'disabled') {
-          await surface.mcpEnableWrite(project.path, builtin.name, 'enabled');
-        }
+        await surface.mcpEnableWrite(project.path, builtin.name, 'enabled');
       }
       if (builtin.name === 'weave-architecture' && deps.toolkit) {
         try {
