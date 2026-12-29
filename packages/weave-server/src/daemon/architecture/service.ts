@@ -1471,43 +1471,38 @@ export class ArchitectureService {
         paths: resolveArchitectureCachePaths(project.path, project.id, settings),
       }))
       .filter(({ paths }) => existsSync(paths.dbPath));
-    const probed = await Promise.all(
-      targets.map(async ({ project, paths }) => {
+    const probed: Array<{ project: ProjectRow; interrupted: boolean }> = [];
+    let index = 0;
+    for (const { project, paths } of targets) {
+      try {
+        await this.trimWalIfNeeded(paths.dbPath);
+        const probe = openArchitectureReadDatabase(paths.dbPath);
         try {
-          await this.trimWalIfNeeded(paths.dbPath);
-          const remote = await this.runQueryJob<{ interrupted: boolean }>({
-            kind: 'recover-probe',
-            dbPath: paths.dbPath,
-            projectId: project.id,
-            projectRoot: project.path,
-          });
-          if (remote) return { project, interrupted: remote.interrupted };
-          const probe = openArchitectureReadDatabase(paths.dbPath);
+          const building = probe.db
+            .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
+            .get();
+          let runningReview = false;
           try {
-            const building = probe.db
-              .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
-              .get();
-            let runningReview = false;
-            try {
-              runningReview = Boolean(
-                probe.db
-                  .prepare(
-                    "SELECT 1 AS hit FROM semantic_review_jobs WHERE project_id = ? AND status = 'running' LIMIT 1",
-                  )
-                  .get(project.id),
-              );
-            } catch {
-              /* older cache schema without semantic_review_jobs */
-            }
-            return { project, interrupted: Boolean(building) || runningReview };
-          } finally {
-            probe.close();
+            runningReview = Boolean(
+              probe.db
+                .prepare(
+                  "SELECT 1 AS hit FROM semantic_review_jobs WHERE project_id = ? AND status = 'running' LIMIT 1",
+                )
+                .get(project.id),
+            );
+          } catch {
+            /* older cache schema without semantic_review_jobs */
           }
-        } catch {
-          return { project, interrupted: false };
+          probed.push({ project, interrupted: Boolean(building) || runningReview });
+        } finally {
+          probe.close();
         }
-      }),
-    );
+      } catch {
+        probed.push({ project, interrupted: false });
+      }
+      index += 1;
+      if (index % 4 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     for (const { project, interrupted } of probed) {
       if (!interrupted) continue;
       try {
