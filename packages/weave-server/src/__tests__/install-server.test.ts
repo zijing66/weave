@@ -84,6 +84,20 @@ describe('daemon server — libraries + install/uninstall', () => {
     ]);
   });
 
+  it('GET /libraries/:id/asset-files 允许空 rel 表示库根，缺 rel 才 400', async () => {
+    const root = await fetch(`http://127.0.0.1:${port}/api/libraries/${libId}/asset-files?rel=`);
+    expect(root.status).toBe(200);
+    const data = (await root.json()) as { files: Array<{ relPath: string }> };
+    expect(data.files.some((f) => f.relPath === 'commands/hello.md')).toBe(true);
+    const file = await fetch(
+      `http://127.0.0.1:${port}/api/libraries/${libId}/asset-file?rel=&path=${encodeURIComponent('commands/hello.md')}`,
+    );
+    expect(file.status).toBe(200);
+    expect(((await file.json()) as { content: string }).content).toContain('# hello');
+    const missing = await fetch(`http://127.0.0.1:${port}/api/libraries/${libId}/asset-files`);
+    expect(missing.status).toBe(400);
+  });
+
   it('POST /projects/:id/install skill copies files into the project', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/projects/${projectId}/install`, {
       method: 'POST',

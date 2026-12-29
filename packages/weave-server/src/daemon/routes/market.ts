@@ -238,13 +238,14 @@ export async function handleMarketRoutes(
       sendJson(res, 404, { error: 'Library not found' });
       return true;
     }
-    const rel = url.searchParams.get('rel');
-    if (!rel) {
+    const relParam = url.searchParams.get('rel');
+    if (relParam === null) {
       sendJson(res, 400, { error: 'Missing "rel" query parameter' });
       return true;
     }
+    const rel = relParam === '' ? '.' : relParam;
     const posix = path.normalize(rel).replace(/\\/g, '/');
-    if (path.isAbsolute(rel) || posix.split('/').some((seg) => seg === '..')) {
+    if (path.isAbsolute(relParam) || posix.split('/').some((seg) => seg === '..')) {
       sendJson(res, 400, { error: 'Invalid "rel"' });
       return true;
     }
@@ -267,14 +268,15 @@ export async function handleMarketRoutes(
       sendJson(res, 404, { error: 'Library not found' });
       return true;
     }
-    const rel = url.searchParams.get('rel');
+    const relParam = url.searchParams.get('rel');
     const filePath = url.searchParams.get('path');
-    if (!rel || !filePath) {
+    if (relParam === null || !filePath) {
       sendJson(res, 400, { error: 'Missing "rel" or "path" query parameter' });
       return true;
     }
+    const rel = relParam === '' ? '.' : relParam;
     const posix = path.normalize(rel).replace(/\\/g, '/');
-    if (path.isAbsolute(rel) || posix.split('/').some((seg) => seg === '..')) {
+    if (path.isAbsolute(relParam) || posix.split('/').some((seg) => seg === '..')) {
       sendJson(res, 400, { error: 'Invalid "rel"' });
       return true;
     }
