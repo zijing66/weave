@@ -613,12 +613,21 @@ export function withWidgets(
   for (const b of usable) {
     const call = callById.get(b.callId);
     const callAt = call?.at ?? null;
+    const callAtMs = callAt ? Date.parse(callAt) : Number.NaN;
     // 落点 = 时刻晚于调用时刻的**第一枚 assistant 收尾气泡**（即所属轮的收尾）；
-    // 找不到（调用轮还在跑）挂到流尾。
-    const at = callAt
-      ? out.findIndex((e) => e.role === 'assistant' && !e.narration && Date.parse(e.at) >= Date.parse(callAt))
+    // 找不到（调用轮还在跑）挂到流尾。若中间隔着更晚的 user prompt，说明调用
+    // 所属的旧轮不在当前已加载窗口里，别误挂到当前窗口第一枚助手气泡上。
+    const at = Number.isFinite(callAtMs)
+      ? out.findIndex((e) => e.role === 'assistant' && !e.narration && Date.parse(e.at) >= callAtMs)
       : -1;
     if (at < 0) continue; // 生成中：等收尾落地后的下一拍重并
+    let lastUserBefore: number | null = null;
+    for (let i = at - 1; i >= 0; i -= 1) {
+      if (out[i]!.role !== 'user') continue;
+      lastUserBefore = Date.parse(out[i]!.at);
+      break;
+    }
+    if (lastUserBefore !== null && Number.isFinite(lastUserBefore) && lastUserBefore > callAtMs) continue;
     const latestOfTool = latestByTool.get(widgetToolKey(b.server, b.tool))?.callId;
     const attach: WidgetAttach = {
       callId: b.callId,

@@ -2765,6 +2765,14 @@ describe('withWidgets（widget 附着按时刻落轮）', () => {
     expect(out.every((e) => e.widgets === undefined)).toBe(true);
   });
 
+  it('调用所属旧轮不在已加载窗口 → 不误挂到窗口里第一枚助手气泡', () => {
+    const entries = [conv(10, { role: 'user' }), conv(20, { role: 'assistant' })];
+    const out = withWidgets(entries, widgets('c1', 3));
+    expect(out.every((e) => e.widgets === undefined)).toBe(true);
+    const sameTurn = withWidgets(entries, widgets('c2', 15));
+    expect(sameTurn[1]?.widgets?.[0]?.callId).toBe('c2');
+  });
+
   it('同轮多次调用各自保留一个 widget 实例（按调用时刻排序，不按 server+uri 折叠）', () => {
     const entries = [conv(1), conv(9, { role: 'assistant' })];
     const out = withWidgets(entries, {
