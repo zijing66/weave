@@ -3,13 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ArrowLeft, ChevronDown, ChevronRight, Eye, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, History, Info, Presentation, Search } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, Eye, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, History, Info, Maximize2, Minimize2, Presentation, Search } from 'lucide-react';
 import { api, type SessionArtifact, type SessionArtifactEvent } from '@/lib/api';
 import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
+import { Overlay } from '@/components/ui/overlay';
 import { useToast } from '@/components/Toast';
 import { OfficePreviewUrl } from '@/components/file-browser/OfficePreview';
 import { documentKindOf } from '@/components/file-browser/preview-kind';
@@ -178,6 +179,7 @@ function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: 
   const t = useT();
   const toast = useToast();
   const [mode, setMode] = useState<'preview' | 'detail'>('preview');
+  const [fullscreen, setFullscreen] = useState(false);
   const detail = useQuery({
     queryKey: ['session-artifact-detail', sessionId, artifact.artifactId],
     queryFn: () => api.sessionArtifactDetail(sessionId, artifact.artifactId),
@@ -223,6 +225,18 @@ function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: 
             {m === 'preview' ? t('tasks.outputsPreview') : t('tasks.outputsDetails')}
           </button>
         ))}
+        {mode === 'preview' && artifact.status === 'active' && (
+          <Tooltip label={t('tasks.outputsFullscreen')} className="ml-auto">
+            <button
+              type="button"
+              aria-label={t('tasks.outputsFullscreen')}
+              onClick={() => setFullscreen(true)}
+              className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        )}
       </div>
       {mode === 'preview' ? (
         <ArtifactPreview sessionId={sessionId} artifact={artifact} />
@@ -278,6 +292,32 @@ function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: 
           </div>
         </div>
       )}
+      <Overlay
+        open={fullscreen}
+        onClose={() => setFullscreen(false)}
+        zIndex={60}
+        backdrop={false}
+        containerClassName="inset-0"
+      >
+        <div className="flex h-full w-full flex-col bg-neutral-950">
+          <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-2">
+            <p className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-200">{artifact.name}</p>
+            <Tooltip label={t('tasks.outputsExitFullscreen')}>
+              <button
+                type="button"
+                aria-label={t('tasks.outputsExitFullscreen')}
+                onClick={() => setFullscreen(false)}
+                className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
+              >
+                <Minimize2 className="h-4 w-4" />
+              </button>
+            </Tooltip>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <ArtifactPreview sessionId={sessionId} artifact={artifact} />
+          </div>
+        </div>
+      </Overlay>
     </div>
   );
 }
