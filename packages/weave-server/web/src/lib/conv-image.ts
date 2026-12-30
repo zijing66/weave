@@ -37,7 +37,6 @@ export { IMG_WIDTH, META_ROW_H, paletteFor } from './conv-image-types';
 export { layoutConversation, pickScale, variantOf, wrapSpans } from './conv-image-layout';
 export { drawConversation } from './conv-image-draw';
 export {
-  downloadBlob,
   imageFileName,
   prepareDiagrams,
   prepareFrags,

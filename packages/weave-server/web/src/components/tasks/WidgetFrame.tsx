@@ -16,6 +16,7 @@ import {
 import { useTheme } from '@/lib/theme';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
+import { saveBlob } from '@/lib/file-download';
 
 /**
  * MCP App widget 帧：气泡内联 / 右栏固定面板共用。只走 MCP Apps 标准 JSON-RPC 2.0 桥
@@ -140,17 +141,10 @@ export function WidgetFrame({
         const bin = atob(file.data);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const url = URL.createObjectURL(
+        saveBlob(
           new Blob([bytes], { type: file.mimeType || 'application/octet-stream' }),
+          file.name,
         );
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = file.name;
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
       postToWidget({ jsonrpc: '2.0', id: pending.id, result: {} });
     },

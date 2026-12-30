@@ -14,6 +14,7 @@ import type { ConvImageEntry, ConvImageTag } from '@/lib/conv-image';
 import { collapseDiff, diffLines } from '@/lib/text-diff';
 import { CONV_SCROLLER_ATTR } from '@/lib/visualization';
 import { DiffRows } from '@/components/ui/diff-rows';
+import { DownloadButton } from '@/components/ui/download-button';
 
 /** 工具调用气泡里的 diff 块（Edit/MultiEdit/Write）：增行绿、删行红，折叠长段。 */
 export function ConvDiff({ diff }: { diff: { before: string; after: string } }) {
@@ -549,10 +550,12 @@ const ZOOM_MAX = 8;
 export function ImageLightbox({
   src,
   alt,
+  download,
   onClose,
 }: {
   src: string;
   alt: string;
+  download?: { url: string; name: string };
   onClose: () => void;
 }) {
   const t = useT();
@@ -658,6 +661,13 @@ export function ImageLightbox({
       {/* 按钮行/倍率读数必须压在图上方：img 在 DOM 序后到，放大（transform 合成
           层）后会把不带 z-index 的先到兄弟盖住。 */}
       <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5">
+        {download && (
+          <DownloadButton
+            url={download.url}
+            name={download.name}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-edge/[0.15] bg-neutral-900 p-0 text-neutral-300 hover:bg-neutral-900 hover:text-neutral-100"
+          />
+        )}
         {zoom > 1.001 && (
           <Tooltip label={t('tasks.msgImageReset')}>
             <button

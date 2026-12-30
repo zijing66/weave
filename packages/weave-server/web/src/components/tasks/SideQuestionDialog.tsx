@@ -5,11 +5,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/Toast';
 import { api, type SideQuestionRow } from '@/lib/api';
 import { copyImage, copyText, type CopyImageResult } from '@/lib/clipboard';
-import {
-  downloadBlob,
-  imageFileName,
-  renderConversationImage,
-} from '@/lib/conv-image';
+import { imageFileName, renderConversationImage } from '@/lib/conv-image';
+import { saveBlob } from '@/lib/file-download';
 import { usePullLoad } from '@/lib/pull-load';
 import { useBackPop } from '@/lib/back-pop';
 import { cssRect } from '@/lib/font-scale';
@@ -248,7 +245,7 @@ export function SideQuestionDialog({
           } catch (e) {
             throw new Error(t('tasks.convImgFailed', { error: errorText(e) }));
           }
-          downloadBlob(blob, imageFileName(label));
+          saveBlob(blob, imageFileName(label));
           show('success', t('tasks.convImgSaved'));
         } else {
           let copied: CopyImageResult;

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
 import { readJson, readRawBody, sendJson } from '../http.js';
+import { sendFileDownload } from '../file-response.js';
 import { isImageMediaType, maxUploadBytes, type UploadRow } from '../../repositories/uploads.js';
 import { defaultUploadSessions } from '../upload-sessions.js';
 import type { ProjectStorage } from './projects.js';
@@ -291,6 +292,12 @@ export async function handleUploadRoutes(
     const file = deps.uploads.fileStatOf(imageMatch[1]!);
     if (!file) {
       sendJson(res, 404, { error: 'Image not found' });
+      return true;
+    }
+    if (url.searchParams.get('dl') === '1') {
+      sendFileDownload(req, res, file.file, file.row.name, {
+        cacheControl: 'private, max-age=31536000, immutable',
+      });
       return true;
     }
     // 内容寻址（id = sha256）→ 永不改写，可长缓存。流式回显：512MB 的附件

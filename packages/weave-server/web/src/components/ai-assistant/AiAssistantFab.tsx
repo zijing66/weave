@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, ClipboardList, MessagesSquare, Monitor, Sparkles } from 'lucide-react';
+import { ArrowUpDown, Bot, MessagesSquare, Monitor, Sparkles } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
+import { useTransferProgress } from '@/lib/transfer-progress';
 
 export function AiAssistantFab({
   previewCount,
+  aiEnabled,
   onOpenPreview,
   onOpenClip,
   onOpenWall,
@@ -12,6 +14,7 @@ export function AiAssistantFab({
   onCollapsePanels,
 }: {
   previewCount: number;
+  aiEnabled: boolean;
   onOpenPreview: () => void;
   onOpenClip: () => void;
   onOpenWall: () => void;
@@ -19,6 +22,7 @@ export function AiAssistantFab({
   onCollapsePanels: () => void;
 }) {
   const t = useT();
+  const progress = useTransferProgress();
   const [fabOpen, setFabOpen] = useState(false);
   // 浮球位置：右下角缺省，拖动后 localStorage 记忆（right/bottom 像素，CSS px
   // 量纲——与 fixed 定位同尺，zoom 换算不掺和）。读入越界按缺省，视口变化 clamp。
@@ -158,7 +162,7 @@ export function AiAssistantFab({
             }}
             className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-emerald-300 transition-colors hover:bg-neutral-800"
           >
-            <ClipboardList className="h-3.5 w-3.5" />
+            <ArrowUpDown className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
         <Tooltip label={t('share.danmakuWall')} side="left">
@@ -174,38 +178,62 @@ export function AiAssistantFab({
             <MessagesSquare className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
-        <Tooltip label={t('ai.title')} side="left">
-          <button
-            type="button"
-            tabIndex={fabOpen ? 0 : -1}
-            onClick={() => {
-              onOpenAi();
-              setFabOpen(false);
-            }}
-            className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-violet-300 transition-colors hover:bg-neutral-800"
-          >
-            <Bot className="h-3.5 w-3.5" />
-          </button>
-        </Tooltip>
+        {aiEnabled && (
+          <Tooltip label={t('ai.title')} side="left">
+            <button
+              type="button"
+              tabIndex={fabOpen ? 0 : -1}
+              onClick={() => {
+                onOpenAi();
+                setFabOpen(false);
+              }}
+              className="grid h-7 w-7 place-items-center rounded-full border border-edge/[0.08] bg-neutral-900/90 text-violet-300 transition-colors hover:bg-neutral-800"
+            >
+              <Bot className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        )}
       </div>
       {/* 浮球：未聚焦收缩微旋（scale-90 -rotate-12），聚焦旋正放大（组 hover 驱动，
           子按钮也被算进聚焦区）；点击展开菜单，再点收纳；按住可拖到任意角落
           （外层 pointer 拖动，位移 <5px 判为点击落到这里）。shrink-0 = 高度过渡时
-          不被压缩（展开组 max-h 归零不牵连浮球自身）。 */}
-      <button
-        type="button"
-        onClick={() => {
-          if (fabMovedClickRef.current) {
-            fabMovedClickRef.current = false;
-            return; // 拖动收尾的合成 click 不当点击
-          }
-          setFabOpen((value) => !value);
-          onCollapsePanels();
-        }}
-        className="grid h-8 w-8 shrink-0 scale-90 place-items-center -rotate-12 rounded-full border border-edge/[0.08] bg-neutral-900/90 text-neutral-300 shadow-mac-sm transition-all duration-300 ease-out group-hover:scale-100 group-hover:rotate-0 group-hover:text-neutral-100"
-      >
-        <Sparkles className={`h-4 w-4 transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`} />
-      </button>
+          不被压缩（展开组 max-h 归零不牵连浮球自身）。外圈进度环复用下载/接收进度。 */}
+      <span className="relative inline-flex shrink-0">
+        {progress && (
+          <svg
+            viewBox="0 0 40 40"
+            className="pointer-events-none absolute -inset-1 h-10 w-10 -rotate-90"
+            aria-hidden
+          >
+            <circle cx="20" cy="20" r="18" fill="none" strokeWidth="2" className="stroke-neutral-700" />
+            <circle
+              cx="20"
+              cy="20"
+              r="18"
+              fill="none"
+              strokeWidth="2"
+              strokeLinecap="round"
+              className="stroke-sky-400 transition-[stroke-dashoffset] duration-300"
+              strokeDasharray={2 * Math.PI * 18}
+              strokeDashoffset={2 * Math.PI * 18 * (1 - progress.ratio)}
+            />
+          </svg>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (fabMovedClickRef.current) {
+              fabMovedClickRef.current = false;
+              return; // 拖动收尾的合成 click 不当点击
+            }
+            setFabOpen((value) => !value);
+            onCollapsePanels();
+          }}
+          className="grid h-8 w-8 shrink-0 scale-90 place-items-center -rotate-12 rounded-full border border-edge/[0.08] bg-neutral-900/90 text-neutral-300 shadow-mac-sm transition-all duration-300 ease-out group-hover:scale-100 group-hover:rotate-0 group-hover:text-neutral-100"
+        >
+          <Sparkles className={`h-4 w-4 transition-transform duration-300 ${fabOpen ? 'rotate-45' : ''}`} />
+        </button>
+      </span>
     </span>
   );
 }

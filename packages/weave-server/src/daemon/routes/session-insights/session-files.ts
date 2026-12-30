@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../../server.js';
 import { readBody, sendJson } from '../../http.js';
+import { MAX_DOWNLOAD_BYTES, sendBufferDownload, sendFileDownload } from '../../file-response.js';
 import {
   imageTypeOf,
   iframeTypeOf,
@@ -22,9 +23,6 @@ import {
   sessionPathVariants,
 } from './context.js';
 
-/** 拖出/复制的单文件字节上限（dl=1）：预览 4MB 的上限是给渲染器的；OS 级
- *  文件拖走的是原样整份，64MB 覆盖构建产物与压缩包的真实体量。 */
-const DRAG_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
 /** 目录卡清单：目录不是字节面，回 JSON 清单（前端出图标+名称的文件夹卡）。 */
 async function readSessionDirListing(
@@ -45,6 +43,7 @@ async function readSessionDirListing(
 }
 
 export async function readSessionPreviewFile(
+  req: IncomingMessage,
   res: ServerResponse,
   abs: string,
   /** dl=1 时的原样字节面：传 rel 路径（拼 Content-Disposition 用），缺省 = 预览分派。 */
@@ -63,18 +62,7 @@ export async function readSessionPreviewFile(
   }
   // 拖出/复制的字节面：不嗅探二进制、不截断；只拦「超出拖得动的体量」。
   if (dlRel !== undefined) {
-    if (info.size > DRAG_FILE_MAX_BYTES) {
-      sendJson(res, 413, { error: 'File too large to drag out' });
-      return true;
-    }
-    const bytes = await readFile(abs);
-    res.writeHead(200, {
-      'content-type': 'application/octet-stream',
-      'content-length': String(bytes.length),
-      'content-disposition': `attachment; filename*=UTF-8''${encodeURI(path.basename(dlRel))}`,
-      'cache-control': 'private, max-age=60',
-    });
-    res.end(bytes);
+    sendFileDownload(req, res, abs, path.basename(dlRel), { maxBytes: MAX_DOWNLOAD_BYTES });
     return true;
   }
   // zip：解压到 tmp（TTL 即「关闭即删」），回 JSON 清单 + 解压 key（成员读走
@@ -124,6 +112,7 @@ export async function readSessionPreviewFile(
 }
 
 async function handleSessionFilePreview(
+  req: IncomingMessage,
   res: ServerResponse,
   deps: WeaveServerDeps,
   sessionId: string,
@@ -140,6 +129,10 @@ async function handleSessionFilePreview(
     try {
       const bytes = readZipEntry(zipKeyEarly, zipEntryEarly);
       const name = zipEntryEarly.split('/').pop() ?? 'entry';
+      if (url.searchParams.get('dl') === '1') {
+        sendBufferDownload(req, res, bytes, name);
+        return;
+      }
       const image = imageTypeOf(name);
       const iframe = iframeTypeOf(name);
       const pdf = pdfTypeOf(name);
@@ -170,7 +163,7 @@ async function handleSessionFilePreview(
     ? abs.startsWith(project.path)
     : abs.startsWith(project.path + path.sep) || abs === project.path;
   if (inside) {
-    await readSessionPreviewFile(res, abs, dl ? rel : undefined);
+    await readSessionPreviewFile(req, res, abs, dl ? rel : undefined);
     return;
   }
   // 项目外：证据闸——该会话对话正文里出现过这个路径（原文或变体）才放行
@@ -179,7 +172,7 @@ async function handleSessionFilePreview(
     sendJson(res, 403, { error: 'Path not mentioned in this conversation; inline preview denied' });
     return;
   }
-  await readSessionPreviewFile(res, abs, dl ? rel : undefined);
+  await readSessionPreviewFile(req, res, abs, dl ? rel : undefined);
 }
 
 /**
@@ -219,7 +212,7 @@ export async function handleSessionFileRoutes(
   // ---- 气泡富预览字节面：GET ?path=<识别出的原文>（定基同 resolve-path）。 ----
   const sessionFileMatch = pathname.match(/^\/sessions\/([^/]+)\/file$/);
   if (sessionFileMatch && req.method === 'GET') {
-    await handleSessionFilePreview(res, deps, decodeURIComponent(sessionFileMatch[1]!), url);
+    await handleSessionFilePreview(req, res, deps, decodeURIComponent(sessionFileMatch[1]!), url);
     return true;
   }
 

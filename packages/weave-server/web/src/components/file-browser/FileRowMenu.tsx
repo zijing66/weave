@@ -5,6 +5,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { menuPos } from '@/lib/font-scale';
 import { copyImage, copyText } from '@/lib/clipboard';
 import { projectFileDragUrl } from '@/lib/file-drag';
+import { projectDownloadUrl, startDownload } from '@/lib/file-download';
 import { useActionFeedback } from '@/lib/action-feedback';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { Copy } from 'lucide-react';
@@ -27,7 +28,6 @@ export function FileRowMenu({ menu, menuRef, activeProjectId, root, onClose }: F
   if (!menu) return null;
 
   return createPortal(
-    // 菜单里放 <a download>：click 时浏览器原生转交下载管理器/本地应用，
     // 不用 fetch 拼字节（认证 cookie 同域自动带上）。
     <div
       ref={menuRef}
@@ -96,14 +96,16 @@ export function FileRowMenu({ menu, menuRef, activeProjectId, root, onClose }: F
               icon={<Copy className="h-3 w-3" />}
             />
           </button>
-          <a
-            href={api.projectFileUrl(activeProjectId, menu.entry.path)}
-            download={menu.entry.name}
-            onClick={onClose}
+          <button
+            type="button"
+            onClick={() => {
+              startDownload({ url: projectDownloadUrl(activeProjectId, menu.entry.path), name: menu.entry.name });
+              onClose();
+            }}
             className="flex w-full items-center px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
           >
             {t('tasks.fileDownload')}
-          </a>
+          </button>
         </>
       )}
     </div>,

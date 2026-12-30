@@ -5,7 +5,7 @@ import { readJson, sendJson } from '../http.js';
 import { clipboardTransferService } from '../clipboard-transfer.js';
 
 /**
- * 传输服务（右下浮球「发送接收」页）：SCP/USCP 经可插拔通路摆渡文件。
+ * 传输服务（右下浮球「传输」面板）：SCP/USCP 经可插拔通路摆渡文件。
  * 引擎与介质注册表在 daemon/clipboard-transfer.ts；本路由只做参数校验与快照透出。
  */
 

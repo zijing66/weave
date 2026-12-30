@@ -8,6 +8,7 @@ import { FieldHint } from '@/components/ui/field-hint';
 import { Tooltip } from '@/components/ui/tooltip';
 import { WeaveMark } from '@/components/WeaveLogo';
 import { nextTip } from '@/lib/tips';
+import { saveBlob } from '@/lib/file-download';
 
 /** 轮播间隔：一条读得完的最短节奏（用户裁决 2026-12-06：登录框下方轮播 tips）。 */
 const LOGIN_TIP_ROTATE_MS = 6000;
@@ -103,15 +104,7 @@ export function LoginPage() {
                   const res = await fetch('/cert');
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   const blob = await res.blob();
-                  const url = URL.createObjectURL(blob);
-                  try {
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = 'weave-daemon.crt';
-                    a.click();
-                  } finally {
-                    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-                  }
+                  saveBlob(blob, 'weave-daemon.crt');
                   setCertInfo(certInstallInfo());
                 },
                 { fail: () => t('auth.certDownloadFailed') },

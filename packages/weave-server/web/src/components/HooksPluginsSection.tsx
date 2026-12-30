@@ -6,7 +6,9 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Switch } from '@/components/ui/switch';
 import { useT } from '@/i18n/I18nProvider';
-import { ChevronDown, ChevronRight, Download, Package, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Package, RotateCw } from 'lucide-react';
+import { DownloadButton } from '@/components/ui/download-button';
+import { hookPluginExportDownloadUrl } from '@/lib/file-download';
 import { useToast } from '@/components/Toast';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { errorText, useActionFeedback } from '@/lib/action-feedback';
@@ -204,16 +206,12 @@ export function HooksPluginsSection({
                   </Tooltip>
                 )}
                 {p.status !== 'rejected' && (
-                  <Tooltip label={t('hooks.plugins.exportTip')}>
-                    {/* 同源 <a download> 自动带会话 cookie（零 apiFetch 依赖），端点回 zip 字节流 */}
-                    <a
-                      href={`/api/hooks/plugins/${encodeURIComponent(p.id)}/export`}
-                      download
-                      className="rounded px-1 text-11 text-neutral-600 hover:text-neutral-200 [&_svg]:pointer-events-none"
-                    >
-                      <Download className="h-3 w-3" />
-                    </a>
-                  </Tooltip>
+                  <DownloadButton
+                    url={hookPluginExportDownloadUrl(p.id)}
+                    name={`${p.id}.zip`}
+                    label={t('hooks.plugins.exportTip')}
+                    className="px-1 text-11 text-neutral-600 hover:bg-transparent hover:text-neutral-200"
+                  />
                 )}
                 <Tooltip
                   label={

@@ -278,11 +278,11 @@ export async function listGlobalSkillFiles(
   return out.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
-/** Read a text file inside a global skill directory, following symlinks. The
- * `relPath` is relative to `dir`; absolute paths and `..` segments are rejected,
- * and the resolved real path must stay within the (possibly symlinked) skill
- * dir — so a symlinked file pointing outside the skill is refused. */
-export async function readGlobalSkillFile(dir: string, relPath: string): Promise<ProjectFile> {
+/** Resolve a file inside a global skill directory with symlink containment. */
+export async function resolveGlobalSkillFile(
+  dir: string,
+  relPath: string,
+): Promise<{ abs: string; size: number }> {
   const posix = path.normalize(relPath).replace(/\\/g, '/');
   if (path.isAbsolute(relPath)) {
     throw new AssetNotFoundError(`Absolute paths are not allowed: "${relPath}"`);
@@ -300,11 +300,6 @@ export async function readGlobalSkillFile(dir: string, relPath: string): Promise
   if (!s.isFile()) {
     throw new AssetNotFoundError(`Not a file: "${relPath}"`);
   }
-  if (s.size > MAX_BYTES) {
-    throw new FileTooLargeError(`File exceeds ${MAX_BYTES} bytes: "${relPath}"`);
-  }
-  // Containment: resolve symlinks on both the file and the skill dir, then
-  // ensure the file's real path is nested under the dir's real path.
   let dirReal = dir;
   let absReal = abs;
   try {
@@ -316,6 +311,18 @@ export async function readGlobalSkillFile(dir: string, relPath: string): Promise
   if (absReal !== dirReal && !absReal.startsWith(root)) {
     throw new AssetNotFoundError(`Resolved path escapes the skill directory: "${relPath}"`);
   }
+  return { abs, size: s.size };
+}
+
+/** Read a text file inside a global skill directory, following symlinks. The
+ * `relPath` is relative to `dir`; absolute paths and `..` segments are rejected,
+ * and the resolved real path must stay within the (possibly symlinked) skill
+ * dir — so a symlinked file pointing outside the skill is refused. */
+export async function readGlobalSkillFile(dir: string, relPath: string): Promise<ProjectFile> {
+  const { abs, size } = await resolveGlobalSkillFile(dir, relPath);
+  if (size > MAX_BYTES) {
+    throw new FileTooLargeError(`File exceeds ${MAX_BYTES} bytes: "${relPath}"`);
+  }
   const content = await readFile(abs, 'utf-8');
-  return { content, size: s.size };
+  return { content, size };
 }

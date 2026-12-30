@@ -10,6 +10,7 @@ import {
 } from '@weavecode/core';
 import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
+import { sendBufferDownload } from '../file-response.js';
 import { exportPluginZip, installPlugin, searchPlugins, uninstallPlugin } from '../../hooks/plugin-installer.js';
 import { effective, setProjectEnabled } from '../../hooks/plugin-project-state.js';
 
@@ -219,12 +220,7 @@ export async function handleHookAdminRoutes(
     const root = info ? path.dirname(info.dir) : undefined;
     try {
       const buf = await exportPluginZip(id, { root });
-      res.writeHead(200, {
-        'content-type': 'application/zip',
-        'content-disposition': `attachment; filename="${id}.zip"`,
-        'content-length': buf.length,
-      });
-      res.end(buf);
+      sendBufferDownload(req, res, buf, `${id}.zip`, { contentType: 'application/zip' });
     } catch (err) {
       sendJson(res, 404, { error: err instanceof Error ? err.message : 'Export failed' });
     }

@@ -112,7 +112,7 @@ export async function handleHooksRoutes(
   // ---- 宠物域 → routes/pets.ts（桌面宠物资产列举与 spritesheet 回吐）----
   if (await handlePetRoutes(req, res, deps, pathname, url)) return true;
 
-  // ---- 剪贴板传输域 → routes/clipboard-transfer.ts（浮球「发送接收」页引擎）----
+  // ---- 剪贴板传输域 → routes/clipboard-transfer.ts（浮球「传输」面板引擎）----
   if (await handleClipboardTransferRoutes(req, res, deps, pathname)) return true;
 
   if (await handleMessageOpsRoutes(req, res, deps, pathname)) return true;

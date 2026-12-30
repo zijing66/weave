@@ -11,6 +11,8 @@ import { SkeletonLines } from '@/components/ui/skeleton';
 import { markdownPre } from '@/components/ui/mermaid-block';
 import { cn } from '@/lib/utils';
 import { resolveDocRelative } from '@/lib/markdown-path';
+import { DownloadButton } from '@/components/ui/download-button';
+import { globalFileDownloadUrl, projectAssetDownloadUrl, projectDownloadUrl } from '@/lib/file-download';
 
 /**
  * Fetches and renders a project file. Markdown files are split into
@@ -90,13 +92,21 @@ export function FileViewer({
     };
   }, [global, projectId, relPath]);
 
+  const downloadUrl =
+    mode === 'source'
+      ? projectDownloadUrl(projectId, relPath)
+      : global
+        ? globalFileDownloadUrl(relPath)
+        : projectAssetDownloadUrl(projectId, relPath);
+  const fileName = relPath.split(/[\/]/).pop() || relPath;
   return (
     <div className="absolute right-0 top-0 h-full w-full lg:w-[min(720px,88%)] z-30 flex flex-col frosted-strong border-l border-edge/[0.08] shadow-mac">
       <div className="flex items-center gap-2 p-3 border-b border-edge/[0.06]">
         <FileText className="h-4 w-4 shrink-0 text-neutral-500" />
         <span className="text-xs font-mono text-neutral-300 truncate">{relPath}</span>
         {agent && <AgentBadge agent={agent} className="shrink-0" />}
-        <button onClick={onClose} className="ml-auto text-neutral-500 hover:text-neutral-300">
+        <DownloadButton url={downloadUrl} name={fileName} className="ml-auto" />
+        <button onClick={onClose} className="text-neutral-500 hover:text-neutral-300">
           <X className="h-4 w-4" />
         </button>
       </div>

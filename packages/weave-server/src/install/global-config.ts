@@ -144,9 +144,8 @@ export async function listAssetDirFiles(dir: string): Promise<AssetEntry[]> {
   return out.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
-/** Read a text file from an absolute directory, confined to it (relative posix
- * path, `..` rejected, symlink-resolved containment). */
-export async function readAssetDirFile(dir: string, relPath: string): Promise<ProjectFile> {
+/** Resolve a file inside an absolute asset directory with symlink containment. */
+export async function resolveAssetDirFile(dir: string, relPath: string): Promise<{ abs: string; size: number }> {
   const posix = path.normalize(relPath).replace(/\\/g, '/');
   if (path.isAbsolute(relPath)) {
     throw new AssetNotFoundError(`Absolute paths are not allowed: "${relPath}"`);
@@ -164,9 +163,6 @@ export async function readAssetDirFile(dir: string, relPath: string): Promise<Pr
   if (!s.isFile()) {
     throw new AssetNotFoundError(`Not a file: "${relPath}"`);
   }
-  if (s.size > MAX_BYTES) {
-    throw new FileTooLargeError(`File exceeds ${MAX_BYTES} bytes: "${relPath}"`);
-  }
   let dirReal = dir;
   let absReal = abs;
   try {
@@ -178,6 +174,16 @@ export async function readAssetDirFile(dir: string, relPath: string): Promise<Pr
   if (absReal !== dirReal && !absReal.startsWith(root)) {
     throw new AssetNotFoundError(`Resolved path escapes the asset directory: "${relPath}"`);
   }
+  return { abs, size: s.size };
+}
+
+/** Read a text file from an absolute directory, confined to it (relative posix
+ * path, `..` rejected, symlink-resolved containment). */
+export async function readAssetDirFile(dir: string, relPath: string): Promise<ProjectFile> {
+  const { abs, size } = await resolveAssetDirFile(dir, relPath);
+  if (size > MAX_BYTES) {
+    throw new FileTooLargeError(`File exceeds ${MAX_BYTES} bytes: "${relPath}"`);
+  }
   const content = await readFile(abs, 'utf-8');
-  return { content, size: s.size };
+  return { content, size };
 }

@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { isImageUpload, sizeLabel } from './attach';
+import { startDownload, uploadDownloadUrl } from '@/lib/file-download';
 import {
   BASH_ECHO_CLASS,
   cmdChipClass,
@@ -53,6 +54,7 @@ function ConvUserBubbleInner({
   refreshMessages,
   assetUrl = defaultAssetUrl,
   pathSessionId = sessionId,
+  allowDownload = true,
 }: {
   entry: ConvEntry;
   sessionId: string;
@@ -69,6 +71,8 @@ function ConvUserBubbleInner({
   refreshMessages?: () => Promise<void>;
   assetUrl?: (file: UploadFile) => string;
   pathSessionId?: string | null;
+  /** 只读分享访客面不出下载入口。 */
+  allowDownload?: boolean;
 }) {
   const t = useT();
   const pipe = m.pipe;
@@ -238,21 +242,25 @@ function ConvUserBubbleInner({
                 </Tooltip>
               ) : (
                 <Tooltip key={a.id} label={[a.name, sizeLabel(a.size ?? 0)].filter(Boolean).join(' · ')} side="top" className="max-w-full">
-                  <a
-                    href={assetUrl(a)}
-                    download={a.name}
-                    onClick={(e) => {
-                      if (selecting) {
-                        e.preventDefault();
-                        return;
-                      }
-                      e.stopPropagation();
-                    }}
-                    className="inline-flex max-w-full items-center gap-1 rounded border border-edge/[0.12] bg-neutral-950 px-1.5 py-1 text-10 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300"
-                  >
-                    <FileCode className="h-3 w-3 shrink-0" />
-                    <span className="min-w-0 truncate">{a.name}</span>
-                  </a>
+                  {allowDownload ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        if (selecting) return;
+                        e.stopPropagation();
+                        startDownload({ url: uploadDownloadUrl(a.id), name: a.name });
+                      }}
+                      className="inline-flex max-w-full items-center gap-1 rounded border border-edge/[0.12] bg-neutral-950 px-1.5 py-1 text-10 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300"
+                    >
+                      <FileCode className="h-3 w-3 shrink-0" />
+                      <span className="min-w-0 truncate">{a.name}</span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex max-w-full items-center gap-1 rounded border border-edge/[0.12] bg-neutral-950 px-1.5 py-1 text-10 text-neutral-300">
+                      <FileCode className="h-3 w-3 shrink-0" />
+                      <span className="min-w-0 truncate">{a.name}</span>
+                    </span>
+                  )}
                 </Tooltip>
               ),
             )}
@@ -427,6 +435,7 @@ export const ConvUserBubble = memo(
     a.fb === b.fb &&
     a.refreshMessages === b.refreshMessages &&
     a.assetUrl === b.assetUrl &&
+    a.allowDownload === b.allowDownload &&
     a.pathSessionId === b.pathSessionId &&
     a.isOpen(a.entry.key) === b.isOpen(b.entry.key),
 );

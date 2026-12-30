@@ -2,11 +2,15 @@ import { ChevronLeft, Loader2 } from 'lucide-react';
 import type { ProjectFileEntry } from '@/lib/api';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
-import { IMAGE_EXT } from '@/components/file-browser/preview-kind';
+import { IMAGE_EXT, documentKindOf, previewKindOf } from '@/components/file-browser/preview-kind';
 import { FilePreviewChildren, FilePreviewImage, FilePreviewText } from '@/components/file-browser/FilePreviewParts';
 import { PreviewFindBar, PreviewFindButtons } from '@/components/file-browser/PreviewFindBar';
 import type { PreviewFindController } from '@/components/file-browser/useCodePreviewFind';
 import type { DirPreview, FilePreview } from '@/components/file-browser/types';
+import { OfficePreviewUrl } from '@/components/file-browser/OfficePreview';
+import { DownloadButton } from '@/components/ui/download-button';
+import { projectDownloadUrl } from '@/lib/file-download';
+import { api } from '@/lib/api';
 
 /** 第三栏预览：目录子项 / 图片 / 只读代码视图 + 查找跳行条 + 底部落定条。 */
 export function FilePickerPreview({
@@ -71,8 +75,11 @@ export function FilePickerPreview({
         >
           {(searching ? settled?.path : settled?.name) ?? ''}
         </span>
+        {settled?.kind === 'file' && (
+          <DownloadButton url={projectDownloadUrl(projectId, settled.path)} name={settled.name} />
+        )}
         {settled?.kind === 'file' &&
-          !IMAGE_EXT.test(settled.name) &&
+          previewKindOf(settled.name) === 'text' &&
           preview?.path === settled.path &&
           preview.text != null && <PreviewFindButtons controller={findCtrl} />}
       </div>
@@ -88,6 +95,33 @@ export function FilePickerPreview({
         />
       ) : settled && IMAGE_EXT.test(settled.name) ? (
         <FilePreviewImage projectId={projectId} entry={settled} />
+      ) : settled && previewKindOf(settled.name) === 'iframe' ? (
+        <iframe
+          key={settled.path}
+          src={api.projectFileUrl(projectId, settled.path)}
+          title={settled.name}
+          className="min-h-0 flex-1 border-0 bg-white"
+        />
+      ) : settled && previewKindOf(settled.name) === 'document' ? (
+        documentKindOf(settled.name) === 'pdf' ? (
+          <iframe
+            key={settled.path}
+            src={api.projectFileUrl(projectId, settled.path)}
+            title={settled.name}
+            className="min-h-0 flex-1 border-0 bg-white"
+          />
+        ) : (
+          <OfficePreviewUrl
+            key={settled.path}
+            name={settled.name}
+            url={api.projectFileUrl(projectId, settled.path)}
+          />
+        )
+      ) : settled?.kind === 'file' && previewKindOf(settled.name) === 'download' ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-3">
+          <p className="text-11 text-neutral-500">{t('tasks.fileDownloadHint')}</p>
+          <DownloadButton url={projectDownloadUrl(projectId, settled.path)} name={settled.name} variant="label" />
+        </div>
       ) : settled?.kind === 'file' ? (
         <FilePreviewText
           entry={settled}

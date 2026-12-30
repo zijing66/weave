@@ -8,7 +8,7 @@ import { useFilePreview } from '@/components/file-browser/useFilePreview';
 import { useCodePreviewFind } from '@/components/file-browser/useCodePreviewFind';
 import { useFinderColumns } from '@/components/file-browser/useFinderColumns';
 import { dirOfPath, parentDirOf, parentFocusPath } from '@/components/file-browser/path-nav';
-import { IMAGE_EXT } from '@/components/file-browser/preview-kind';
+import { previewKindOf } from '@/components/file-browser/preview-kind';
 import { useFileListing } from './file-picker/use-file-listing';
 import { useFileSelection } from './file-picker/use-file-selection';
 import { usePickerKeyboard } from './file-picker/use-picker-keyboard';
@@ -23,7 +23,7 @@ import { FilePickerFooter } from './file-picker/FilePickerFooter';
 export type { PickItem, PickTarget } from './file-picker/selection';
 export { togglePick, rangePick } from './file-picker/selection';
 
-const isTextFileForPicker = (entry: ProjectFileEntry): boolean => !IMAGE_EXT.test(entry.name);
+const isTextFileForPicker = (entry: ProjectFileEntry): boolean => previewKindOf(entry.name) === 'text';
 
 /**
  * 项目文件引用选择器（superfile 式三栏）：父目录 | 当前目录 | 预览。

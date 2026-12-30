@@ -12,6 +12,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
 import { useToast } from '@/components/Toast';
 import { OfficePreviewUrl } from '@/components/file-browser/OfficePreview';
+import { DownloadButton } from '@/components/ui/download-button';
 import { documentKindOf } from '@/components/file-browser/preview-kind';
 import { useSessionArtifacts } from './use-session-artifacts';
 
@@ -171,12 +172,7 @@ function ArtifactPreview({ sessionId, artifact }: { sessionId: string; artifact:
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
       <p className="text-11 text-neutral-500">{t('tasks.outputsNoPreview')}</p>
-      <a
-        href={downloadUrl}
-        className="rounded border border-edge/[0.14] px-2 py-1 text-11 text-neutral-200 hover:bg-edge/[0.06]"
-      >
-        {t('tasks.fileDownload')}
-      </a>
+      <DownloadButton url={downloadUrl} name={artifact.name} variant="label" />
     </div>
   );
 }
@@ -198,6 +194,7 @@ function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: 
       toast.show('error', t('tasks.outputsOpenFolderFailed'));
     });
   };
+  const downloadUrl = api.sessionArtifactFileUrl(sessionId, artifact.artifactId, artifact.mtime, true);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1 border-b border-edge/[0.06] px-2 py-1.5">
@@ -205,6 +202,7 @@ function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: 
           <p className="truncate text-11 font-medium text-neutral-200">{artifact.name}</p>
           <p className="truncate text-10 text-neutral-500">{artifact.path}</p>
         </div>
+        <DownloadButton url={downloadUrl} name={artifact.name} />
         <Tooltip label={t('tasks.outputsOpenFolder')}>
           <button
             type="button"
@@ -308,6 +306,7 @@ function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: 
         <div className="flex h-full w-full flex-col bg-neutral-950">
           <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-2">
             <p className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-200">{artifact.name}</p>
+            <DownloadButton url={downloadUrl} name={artifact.name} />
             <Tooltip label={t('tasks.outputsExitFullscreen')}>
               <button
                 type="button"

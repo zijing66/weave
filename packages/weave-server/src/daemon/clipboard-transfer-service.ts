@@ -9,7 +9,7 @@ import {
 import type { TransferMedium } from './clipboard-transfer-media.js';
 
 /**
- * 传输服务（右下浮球「发送接收」页的引擎）：SCP/USCP 协议经可插拔介质摆渡文件。
+ * 传输服务（右下浮球「传输」面板的引擎）：SCP/USCP 协议经可插拔介质摆渡文件。
  * 协议引擎 = @weavecode/transport 的 ScpTransport/ScpReceiver；本文件补三块：
  * 介质注册表（系统剪贴板 / 共享文件夹——虚拟机共享目录即Horizon场景）、
  * 每介质单监听闸、重发逻辑（发送中自动响应 RETRANSMIT + 手动从第 N 块重发）。

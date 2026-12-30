@@ -9,7 +9,7 @@ import type { DirPreview, FilePreview } from './types';
 export type { DirPreview, FilePreview } from './types';
 
 /** 第三栏要读的东西：目录 → 子项列表，文本文件 → 正文；图片/iframe/下载型
- *  什么也不读（<img>/<iframe>/<a download> 自己取字节）。
+ *  什么也不读（<img>/<iframe>/下载按钮自己取字节）。
  *  防抖 + 缓存：hover 换行与箭头连滑是高频动作，逐行打请求既慢又白烧。 */
 export function useFilePreview({
   projectId,

@@ -1,11 +1,7 @@
 import { canShareImage, copyImage, copyText, type CopyImageResult } from '@/lib/clipboard';
 import { api } from '@/lib/api';
-import {
-  downloadBlob,
-  imageFileName,
-  renderConversationImage,
-  renderFragmentPng,
-} from '@/lib/conv-image';
+import { imageFileName, renderConversationImage, renderFragmentPng } from '@/lib/conv-image';
+import { saveBlob } from '@/lib/file-download';
 import { conversationHtml, htmlFileName } from '@/lib/conv-html';
 import { parseMarkdown } from '@/lib/conv-markdown';
 import { renderMermaidSvg } from '@/lib/mermaid';
@@ -109,7 +105,7 @@ const shareImage = (to: 'clipboard' | 'share' | 'download'): void => {
         } catch (e) {
           throw new Error(t('tasks.convImgFailed', { error: errorText(e) }));
         }
-        downloadBlob(blob, imageFileName(label));
+        saveBlob(blob, imageFileName(label));
         show('success', t('tasks.convImgSaved'));
       } else {
         let copied: CopyImageResult;
@@ -193,7 +189,7 @@ const exportHtml = (): void => {
         diagrams,
         fragments,
       });
-      downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), htmlFileName(label));
+      saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), htmlFileName(label));
       show('success', t('tasks.convHtmlSaved', { n: chosen.length }));
     },
     { fail: (e) => t('tasks.convHtmlFailed', { error: errorText(e) }) },
@@ -211,7 +207,7 @@ const exportMarkdown = (entries: readonly ConvEntry[]): void => {
     plan: t('tasks.convPlan'),
     title: label,
   });
-  downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), markdownFileName(label));
+  saveBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), markdownFileName(label));
 };
 
 /** 分享菜单像 select 一样择向：下方放得下（视口底边距按钮底 ≥ 菜单上限）就向下弹，

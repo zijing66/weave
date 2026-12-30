@@ -159,12 +159,3 @@ export function imageFileName(label: string, at: Date = new Date()): string {
   return `${safe || 'conversation'}-${ts}.png`;
 }
 
-export function downloadBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  // 立即 revoke 会让 Safari 拿不到数据，留一拍再释放
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}

@@ -5,6 +5,8 @@ import { sendJson } from '../../http.js';
 import { readDaemonSettingsSync } from '../../settings.js';
 import { DEFAULT_ARTIFACTS_SETTINGS } from '../../settings/schema.js';
 import { latestHarnessOf, projectOfSession } from './context.js';
+import { projectInScope } from '../../caller-scope.js';
+import { sendFileDownload } from '../../file-response.js';
 import { readSessionPreviewFile } from './session-files.js';
 
 function artifactExtensions(): string[] {
@@ -68,7 +70,12 @@ export async function handleSessionArtifactRoutes(
   const fileMatch = pathname.match(/^\/sessions\/([^/]+)\/artifacts\/([^/]+)\/file$/);
   if (fileMatch && req.method === 'GET') {
     const sessionId = decodeURIComponent(fileMatch[1]!);
-    if (!projectOfSession(res, deps, sessionId)) return true;
+    const project = projectOfSession(res, deps, sessionId);
+    if (!project) return true;
+    if (!projectInScope(project.id)) {
+      sendJson(res, 403, { error: 'project outside the sharing scope of this peer' });
+      return true;
+    }
     if (!deps.sessionArtifacts) {
       sendJson(res, 503, { error: 'Session artifacts unavailable' });
       return true;
@@ -87,7 +94,11 @@ export async function handleSessionArtifactRoutes(
       sendJson(res, 404, { error: 'Artifact file not found' });
       return true;
     }
-    await readSessionPreviewFile(res, artifact.path, url.searchParams.get('dl') === '1' ? artifact.name : undefined);
+    if (url.searchParams.get('dl') === '1') {
+      sendFileDownload(req, res, artifact.path, artifact.name);
+      return true;
+    }
+    await readSessionPreviewFile(req, res, artifact.path);
     return true;
   }
 

@@ -121,16 +121,6 @@ export async function mermaidPngFile(svg: string, theme: Theme, scale = 2): Prom
   return blob;
 }
 
-/** 触发浏览器下载（同源 blob，不出网）。 */
-export function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
 /** 下载文件名：`weave-mermaid-<YYYYMMDD-HHmmss>.<ext>`。 */
 export function mermaidFileName(ext: 'svg' | 'png', at: Date = new Date()): string {
   const p = (n: number): string => String(n).padStart(2, '0');

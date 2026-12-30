@@ -15,8 +15,8 @@ import {
   mermaidPngFile,
   mermaidSvgFile,
   renderMermaidSvg,
-  saveBlob,
 } from '@/lib/mermaid';
+import { saveBlob } from '@/lib/file-download';
 
 /**
  * ```mermaid 围栏的图渲染（加载器与消毒口径都在 `lib/mermaid`，导出图片共用同一份）。

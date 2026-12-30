@@ -1,13 +1,16 @@
 import path from 'node:path';
+import { homedir } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { HARNESS_DIRS, HARNESS_INSTRUCTION_FILES, HARNESS_NAMES, type Harness, type ToolScope } from '@weavecode/core';
 import { checkHarness } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { readBody, sendJson } from '../http.js';
+import { sendFileDownload } from '../file-response.js';
 import { FingerprintCache } from '../../install/fingerprint.js';
 import {
   listAssetDirFiles,
   readAssetDirFile,
+  resolveAssetDirFile,
   isDirectoryFollow,
 } from '../../install/global-config.js';
 import {
@@ -15,10 +18,11 @@ import {
   resolveGlobalSkillDir,
   listGlobalSkillFiles,
   readGlobalSkillFile,
+  resolveGlobalSkillFile,
   skillSourceHarness,
 } from '../../install/global-skills.js';
 import type { GlobalSkillSource } from '../../install/global-skills.js';
-import { readProjectFile, readGlobalFile, PathEscapeError, FileTooLargeError } from '../../install/reader.js';
+import { readProjectFile, readGlobalFile, resolveProjectFile, PathEscapeError, FileTooLargeError } from '../../install/reader.js';
 import { readMcpRows } from '../../install/mcp-rows.js';
 import { applyUpdate, syncAll } from '../../install/apply-update.js';
 import { buildLibraryIndex } from '../../install/library-index.js';
@@ -160,6 +164,11 @@ export async function handleMarketRoutes(
       return true;
     }
     try {
+      if (url.searchParams.get('dl') === '1') {
+        const abs = resolveProjectFile(project.path, relPath);
+        sendFileDownload(req, res, abs, path.posix.basename(relPath));
+        return true;
+      }
       const file = await readProjectFile(project.path, relPath);
       sendJson(res, 200, { path: relPath, content: file.content, size: file.size });
     } catch (e) {
@@ -187,6 +196,11 @@ export async function handleMarketRoutes(
     }
     const harness = hq.harness ?? owner;
     try {
+      if (url.searchParams.get('dl') === '1') {
+        const abs = resolveProjectFile(homedir(), relPath);
+        sendFileDownload(req, res, abs, path.posix.basename(relPath));
+        return true;
+      }
       const file = await readGlobalFile(relPath);
       sendJson(res, 200, {
         path: relPath,
@@ -286,6 +300,11 @@ export async function handleMarketRoutes(
       return true;
     }
     try {
+      if (url.searchParams.get('dl') === '1') {
+        const { abs } = await resolveAssetDirFile(dir, filePath);
+        sendFileDownload(req, res, abs, path.posix.basename(filePath));
+        return true;
+      }
       const file = await readAssetDirFile(dir, filePath);
       sendJson(res, 200, { path: filePath, content: file.content, size: file.size });
     } catch (e) {
@@ -375,6 +394,11 @@ export async function handleMarketRoutes(
       return true;
     }
     try {
+      if (url.searchParams.get('dl') === '1') {
+        const { abs } = await resolveGlobalSkillFile(dir, relPath);
+        sendFileDownload(req, res, abs, path.posix.basename(relPath));
+        return true;
+      }
       const file = await readGlobalSkillFile(dir, relPath);
       sendJson(res, 200, { path: relPath, content: file.content, size: file.size, harness: sourceHarness });
     } catch (e) {

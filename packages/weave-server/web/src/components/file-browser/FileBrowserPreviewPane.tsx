@@ -10,7 +10,7 @@ import { splitFrontmatter } from '@/lib/markdown';
 import { FrontmatterCard } from '@/components/FrontmatterCard';
 import { markdownPre } from '@/components/ui/mermaid-block';
 import { Tooltip } from '@/components/ui/tooltip';
-import { AlignLeft, Download, Eye, FileCode, WrapText } from 'lucide-react';
+import { AlignLeft, Eye, FileCode, WrapText } from 'lucide-react';
 import { joinAbsPath, sizeText } from './entry-display';
 import { documentKindOf, MARKDOWN_EXT, previewKindOf } from './preview-kind';
 import { OfficePreviewUrl } from './OfficePreview';
@@ -19,6 +19,8 @@ import { FilePreviewChildren, FilePreviewImage, FilePreviewText } from './FilePr
 import { PreviewFindBar, PreviewFindButtons } from './PreviewFindBar';
 import type { DirPreview, FilePreview } from './types';
 import type { PreviewFindController } from './usePreviewFind';
+import { DownloadButton } from '@/components/ui/download-button';
+import { projectDownloadUrl } from '@/lib/file-download';
 
 /** markdown 预览：FileViewer 同款管线（frontmatter 卡 + remark-gfm + 代码高亮）。
  *  相对图片/链接按当前文档所在目录解析到项目文件端点，图片可内嵌、链接就地切预览。 */
@@ -158,6 +160,9 @@ export function FileBrowserPreviewPane({
         >
           {!picked && focused ? focused.path : settled ? joinAbsPath(root, settled.path, false) : ''}
         </span>
+        {settled?.kind === 'file' && (
+          <DownloadButton url={projectDownloadUrl(activeProjectId, settled.path)} name={settled.name} />
+        )}
         {settled?.kind === 'file' && previewKindOf(settled.name) === 'text' && preview?.text != null && (
           <>
             {/* markdown 专有：渲染 ⇄ 原始切换（渲染态 CodeMirror 不在，查找无落点） */}
@@ -256,14 +261,11 @@ export function FileBrowserPreviewPane({
         // docx 这类浏览器渲不了的：给一枚下载按钮，转交本地应用打开。
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-3">
           <p className="text-11 text-neutral-500">{t('tasks.fileDownloadHint')}</p>
-          <a
-            href={api.projectFileUrl(activeProjectId, settled.path)}
-            download={settled.name}
-            className="flex items-center gap-1.5 rounded border border-edge/[0.14] px-3 py-1.5 text-xs text-neutral-200 hover:bg-edge/[0.06]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t('tasks.fileDownload')}
-          </a>
+          <DownloadButton
+            url={projectDownloadUrl(activeProjectId, settled.path)}
+            name={settled.name}
+            variant="label"
+          />
         </div>
       ) : settled?.kind === 'file' ? (
         settled && MARKDOWN_EXT.test(settled.name) && !rawView && preview?.path === settled.path && preview.text != null ? (

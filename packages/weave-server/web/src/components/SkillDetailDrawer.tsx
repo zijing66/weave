@@ -36,6 +36,8 @@ import { MobileFadePanels } from '@/components/FileColumnsBrowser';
 import { Resizer } from '@/components/Resizer';
 import { useUiMode } from '@/lib/ui-mode';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
+import { DownloadButton } from '@/components/ui/download-button';
+import { globalSkillDownloadUrl, libraryAssetDownloadUrl, projectAssetDownloadUrl } from '@/lib/file-download';
 
 type FileNode = { type: 'file'; file: AssetEntry };
 type DirNode = { type: 'dir'; name: string; path: string; children: TreeNode[] };
@@ -397,6 +399,19 @@ export function SkillDetailDrawer({
   const runtimeLabel = source ? catalog.labelOf(skillSourceRuntime(source)) : '';
   // 项目级 skill 的落面根目录（footer 提示用）：取服务端给的 relPath 首段，不写死。
   const skillRoot = files[0]?.relPath.split('/')[0] ?? '';
+  const downloadUrl = !selected
+    ? null
+    : isMarket
+      ? libraryAssetDownloadUrl(marketLibraryId!, marketRel!, selected.relPath)
+      : isGlobal
+        ? globalSkillDownloadUrl(projectId, {
+            source: source!,
+            name,
+            pluginKey,
+            path: selected.relPath,
+          })
+        : projectAssetDownloadUrl(projectId, selected.relPath);
+  const downloadName = selected ? lastSegment(selected.relPath) : '';
 
   return (
     <div
@@ -443,6 +458,7 @@ export function SkillDetailDrawer({
         {outdated && <Badge variant="warning">{t('skillDetail.update')}</Badge>}
         {custom && <Badge variant="other">{t('skillDetail.custom')}</Badge>}
         <div className="ml-auto flex items-center gap-2 shrink-0">
+          {downloadUrl && <DownloadButton url={downloadUrl} name={downloadName} />}
           {!readOnly && (
             /* 无按钮三态：App 侧 onUninstall 即关抽屉（组件随卸载卸载），且失败
                toast 已由 App 的 *Safely 包装兜底——此处再发成功 toast 会与真实

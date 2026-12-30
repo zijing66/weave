@@ -232,6 +232,7 @@ export function ConversationView({
               setLightbox={openLightbox}
               assetUrl={assetUrl}
               pathSessionId={null}
+              allowDownload={false}
             />
           );
         }

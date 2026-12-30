@@ -6,6 +6,8 @@ import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
 import { copyImage } from '@/lib/clipboard';
 import { sessionFileDragUrl, setFileDrag, warmFileDrag } from '@/lib/file-drag';
+import { sessionDownloadUrl, sessionZipEntryDownloadUrl, startDownload } from '@/lib/file-download';
+import { DownloadButton } from '@/components/ui/download-button';
 import { menuPos } from '@/lib/font-scale';
 import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -285,15 +287,17 @@ export function PathChip({ sessionId, path, line }: { sessionId: string; path: s
               <Copy className="h-3 w-3 text-neutral-500" />
               复制文件
             </button>
-            <a
-              href={dragUrl ?? '#'}
-              download={name}
-              onClick={() => setMenu(null)}
+            <button
+              type="button"
+              onClick={() => {
+                setMenu(null);
+                if (dragUrl) startDownload({ url: sessionDownloadUrl(sessionId, path), name });
+              }}
               className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
             >
               <X className="h-3 w-3 rotate-45 text-neutral-500" />
               下载文件
-            </a>
+            </button>
           </div>,
           document.body,
         )}
@@ -385,6 +389,9 @@ function PathPreviewModal({
         {/* 标题条：原始路径（tooltip 之外的长文落点）+ 全屏 + 关 */}
         <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-1.5">
           <span className="min-w-0 flex-1 truncate text-11 text-neutral-400">{path}</span>
+          {preview?.kind !== 'dir' && (
+            <DownloadButton url={sessionDownloadUrl(sessionId, path)} name={path.split(/[\/]/).pop() || path} />
+          )}
           <Tooltip label="全屏切换">
             <button
               type="button"
@@ -472,17 +479,26 @@ function PathPreviewModal({
           {preview?.kind === 'zip' && (
             <div className="flex flex-col gap-px text-11 text-neutral-300">
               {preview.entries.map((e) => (
-                <button
-                  key={e.name}
-                  type="button"
-                  disabled={e.isDir}
-                  onClick={() => onOpenEntry(preview.key, e.name)}
-                  className="flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-neutral-800 disabled:opacity-70"
-                >
-                  {e.isDir ? <Folder className="h-3 w-3 shrink-0 text-sky-400" /> : <FileText className="h-3 w-3 shrink-0 text-neutral-500" />}
-                  <span className="min-w-0 flex-1 truncate">{e.name}</span>
-                  {!e.isDir && <span className="shrink-0 text-10 text-neutral-600">{fmtSize(e.size)}</span>}
-                </button>
+                <div key={e.name} className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-neutral-800">
+                  <button
+                    type="button"
+                    disabled={e.isDir}
+                    onClick={() => onOpenEntry(preview.key, e.name)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:opacity-70"
+                  >
+                    {e.isDir ? <Folder className="h-3 w-3 shrink-0 text-sky-400" /> : <FileText className="h-3 w-3 shrink-0 text-neutral-500" />}
+                    <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                  </button>
+                  {!e.isDir && (
+                    <>
+                      <span className="shrink-0 text-10 text-neutral-600">{fmtSize(e.size)}</span>
+                      <DownloadButton
+                        url={sessionZipEntryDownloadUrl(sessionId, preview.key, e.name)}
+                        name={e.name.split('/').pop() ?? e.name}
+                      />
+                    </>
+                  )}
+                </div>
               ))}
             </div>
           )}
